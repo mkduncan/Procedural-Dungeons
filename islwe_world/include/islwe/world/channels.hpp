@@ -1,0 +1,566 @@
+#pragma once
+
+#include "islwe/config/config.hpp"
+#include "islwe/core/crypto.hpp"
+#include "islwe/core/spatial.hpp"
+#include "islwe/core/types.hpp"
+#include "islwe/core/utf8_json.hpp"
+#include "islwe/geometry/sdf_graph.hpp"
+#include "islwe/geometry/sparse_volume.hpp"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace islwe::world {
+
+// Channel state durability class (§5.1, §12.1.3)
+enum class StateClass : std::uint8_t {
+    Authoritative = 0,
+    Irreversible = 1,
+    Derivable = 2,
+    Reconstructible = 3,
+    Presentation = 4,
+};
+
+enum class RealizationTier : std::uint8_t {
+    R0 = 0, // Latent seed + Theta/Dcal
+    R1 = 1, // Statistical basin/hold aggregates
+    R2 = 2, // Abstract graph cohorts/caravans
+    R3 = 3, // 3D millimetre kinematics
+    R4 = 4, // Full physical + GPU + 48 kHz FDN audio
+};
+
+// 1. Omega — Global World Context (Authoritative)
+struct OmegaChannel {
+    WorldId world_id{};
+    Seed128 master_seed{};
+    WorldKey world_key{};
+    config::RuleStack rules{};
+    WorldTime now{};
+};
+
+// 2. Gcal — Geology & Crust Cache (Derivable)
+struct GeologySummaryEntry {
+    ChunkCoord3D chunk{};
+    std::uint8_t primary_rock_id{2};
+    std::uint8_t depth_regime{0};
+    bool has_intrusion{false};
+    bool has_fault{false};
+    bool has_ore{false};
+    std::int32_t mag_deflection_mdeg{0};
+};
+struct GeologyChannel {
+    std::map<ChunkCoord3D, GeologySummaryEntry> chunk_cache;
+};
+
+// 3. Phi — Implicit Fields (Derivable)
+struct ChunkSdfLayers {
+    ChunkCoord3D chunk{};
+    std::uint32_t geology_root{geometry::SdfGraph::kInvalidNode};
+    std::uint32_t natural_void_root{geometry::SdfGraph::kInvalidNode};
+    std::uint32_t constructed_void_root{geometry::SdfGraph::kInvalidNode};
+    std::int64_t water_surface_y_mm{-12000};
+};
+struct ImplicitFieldsChannel {
+    std::map<ChunkCoord3D, ChunkSdfLayers> chunks;
+};
+
+// 4. Gamma — Topology Graphs (Derivable)
+enum class TraversalCapability : std::uint8_t {
+    Walk  = 1u << 0,
+    Crawl = 1u << 1,
+    Climb = 1u << 2,
+    Swim  = 1u << 3,
+    Dive  = 1u << 4,
+    Fluid = 1u << 5,
+    Fly   = 1u << 6,
+};
+
+struct TopologyNode {
+    StableId id{};
+    ChunkCoord3D chunk{};
+    Vec3Mm pos_mm{};
+    std::int32_t radius_mm{2400};
+    std::uint8_t kind{0}; // 0=chamber, 1=portal, 2=shaft, 3=junction
+};
+
+struct TopologyEdge {
+    std::uint32_t from{0};
+    std::uint32_t to{0};
+    std::int32_t length_mm{0};
+    std::int32_t min_width_mm{2000};
+    std::int32_t min_height_mm{2400};
+    std::uint8_t capabilities{0}; // bitmask of TraversalCapability
+    bool blocked{false};
+    bool has_door{false};
+    bool door_open{true};
+};
+
+struct TopologyChannel {
+    std::vector<TopologyNode> nodes;
+    std::vector<TopologyEdge> edges;
+};
+
+// 5. Hcal — Hydrology, Surge & 3-Zone Gas Stratification (Authoritative)
+enum class GasSpecies : std::uint8_t {
+    N2 = 0,
+    O2 = 1,
+    CO2 = 2,
+    CH4 = 3,
+    CO = 4,
+    H2S = 5,
+    RadonTrace = 6,
+    SmokeSpores = 7,
+    Count = 8,
+};
+
+enum class HydraulicEdgeModelId : std::uint8_t {
+    FreeSurfaceWeir = 0,
+    SubmergedOrifice = 1,
+    PressurizedPipe = 2,
+    SluiceGate = 3,
+};
+
+struct HydroChamberNode {
+    StableId id{};
+    ChunkCoord3D chunk{};
+    std::int64_t floor_y_mm{0};
+    std::int64_t ceil_y_mm{6000};
+    std::int64_t capacity_mL{1'000'000};
+    std::int64_t water_mL{0};
+    std::int32_t pH_q8{1894};           // 7.40 * 256 = 1894
+    std::int32_t temperature_mK{286000}; // 286 K
+    std::int32_t pressure_Pa{101325};
+    bool sealed{false};
+    bool vented{true};
+    bool exposes_sulfide{false};
+    bool exposes_coal{false};
+    std::int32_t silt_turbidity_q16{0}; // 0..65536+ (underwater silt-out)
+    // 3 buoyancy zones: [0]=Floor Sump, [1]=Breathable Mid-Column, [2]=Ceiling Dome Crown
+    std::array<std::array<std::int64_t, 8>, 3> gas_umol{};
+};
+
+struct HydroConduitEdge {
+    std::uint32_t node_a{0};
+    std::uint32_t node_b{0};
+    HydraulicEdgeModelId model{HydraulicEdgeModelId::FreeSurfaceWeir};
+    std::int64_t crest_y_mm{0};
+    std::int64_t conductance{120};
+    std::uint16_t aperture_u16{65535}; // Sluice gate opening [0..65535]
+    std::int64_t air_conductance{80};
+    std::int64_t last_water_flux_mL{0};
+    std::int64_t last_air_flux_mL{0};
+};
+
+// Local 32x32 hydrostatic pipe-model shallow-water surge grid (§8.1)
+struct FlashFloodGrid {
+    ChunkCoord3D chunk{};
+    std::uint32_t target_sump_node{0};
+    std::array<std::int32_t, 32 * 32> floor_mm{};
+    std::array<std::int64_t, 32 * 32> water_mL{}; // exact mL per 1.024m x 1.024m cell
+    std::array<std::int32_t, 32 * 32> flux_n_mL{};
+    std::array<std::int32_t, 32 * 32> flux_s_mL{};
+    std::array<std::int32_t, 32 * 32> flux_e_mL{};
+    std::array<std::int32_t, 32 * 32> flux_w_mL{};
+    bool active{false};
+};
+
+struct HydroGasChannel {
+    std::vector<HydroChamberNode> chambers;
+    std::vector<HydroConduitEdge> conduits;
+    std::map<ChunkCoord3D, FlashFloodGrid> surge_grids;
+    std::int64_t barometric_phase_ticks{0};
+    std::int64_t conserved_vapor_sink_mL{0}; // Exact mL water sink from crafting/fire
+    std::int64_t conserved_co2_sink_g{0};    // Exact g CO2 sink from smelting/fire
+};
+
+// 6. V — Sparse Volumes (Reconstructible)
+struct SparseVolumeChannel {
+    std::map<ChunkCoord3D, std::shared_ptr<geometry::SparseChunkVolume>> chunks;
+};
+
+// 7. Dcal — Persistent Deltas (Irreversible)
+struct ChalkBlaze {
+    StableId id{};
+    ChunkCoord3D chunk{};
+    Vec3Mm local_mm{};
+    std::string symbol; // "ARROW_N", "GAS", "SUMP", "UNSTABLE", clan rune
+    std::int64_t tick{0};
+};
+
+struct GuidelineAnchor {
+    StableId id{};
+    Vec3Mm start_mm{};
+    Vec3Mm end_mm{};
+    std::int32_t length_mm{0};
+};
+
+struct PersistentDeltaChannel {
+    std::map<ChunkCoord3D, std::vector<geometry::SdfEditDelta>> sdf_edits;
+    std::map<StableId, std::uint16_t> sluice_apertures;
+    std::map<StableId, bool> door_states;
+    std::vector<ChalkBlaze> chalk_blazes;
+    std::vector<GuidelineAnchor> guidelines;
+    std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> undo_stack;
+    std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> redo_stack;
+};
+
+// 8. A — Spatial Anchors (Authoritative)
+struct SpatialAnchor {
+    StableId id{};
+    std::string kind; // "dungeon", "mine", "settlement", "aqueduct"
+    AabbMm bounds{};
+    std::uint32_t priority{100};
+};
+struct SpatialAnchorChannel {
+    std::vector<SpatialAnchor> anchors;
+    bool try_reserve(const SpatialAnchor& anchor);
+    [[nodiscard]] bool intersects_any(const AabbMm& box) const noexcept;
+};
+
+// 9. E — Realized Entities (Authoritative)
+enum class EntityKind : std::uint8_t {
+    Player = 0,
+    Npc = 1,
+    Fauna = 2,
+    Minecart = 3,
+    HoistCage = 4,
+    Caravan = 5,
+    Item = 6,
+    GuidelineReel = 7,
+};
+
+struct EntityRecord {
+    ObjectId id{};
+    EntityKind kind{EntityKind::Npc};
+    std::string tag;
+    QuantizedWorldPoint pos{};
+    Vec3Mm vel_mm_s{};
+    std::int32_t yaw_mdeg{0};
+    std::int32_t pitch_mdeg{0};
+    std::uint8_t posture{0}; // 0=Stand,1=Crouch,2=Crawl,3=Climb,4=Swim,5=SubmergedDive
+    std::int32_t health_hp{100};
+    std::int32_t stamina_ms{10000};
+    std::int32_t pulmonary_o2_ms{45000};
+    bool lantern_lit{true};
+    bool safety_lamp_intact{true};
+    StableId faction_id{};
+    std::array<std::int64_t, 18> inventory_units{};
+    std::int64_t credits{0};
+};
+
+struct EntityChannel {
+    std::vector<EntityRecord> entities;
+};
+
+// 10. Theta — Immutable Objective World History & Artifact Provenance (Irreversible)
+enum class WorldEventType : std::uint8_t {
+    ExpeditionFounded = 0,
+    OreVeinDiscovered = 1,
+    MineExcavated = 2,
+    SettlementFounded = 3,
+    ArtifactForged = 4,
+    CustodyTransferred = 5,
+    TreatyOrTrade = 6,
+    SiegeOrSkirmish = 7,
+    AquiferFlood = 8,
+    RoofCollapse = 9,
+};
+
+struct WorldEvent {
+    std::uint64_t sequence{0};
+    WorldTime timestamp{};
+    WorldEventType type{WorldEventType::ExpeditionFounded};
+    StableId actor_id{};
+    StableId target_id{};
+    ChunkCoord3D location_chunk{};
+    Vec3Mm location_mm{};
+    std::string summary;
+};
+
+struct ProvenanceRecord {
+    ObjectId artifact_id{};
+    std::string name;
+    WorldTime forged_at{};
+    ObjectId current_custodian{};
+    ChunkCoord3D current_chunk{};
+    Vec3Mm current_pos_mm{};
+    std::vector<std::uint64_t> event_chain;
+};
+
+struct HistoryChannel {
+    std::vector<WorldEvent> events;
+    std::vector<ProvenanceRecord> artifacts;
+    std::uint64_t next_seq{1};
+
+    std::uint64_t append_event(WorldTime t, WorldEventType type, StableId actor, StableId target,
+                               ChunkCoord3D chunk, Vec3Mm pos, std::string summary);
+};
+
+// 11. Kappa — Subjective Epistemic Lore & Parchment Maps (Authoritative, strictly separate from Theta!)
+struct BeliefRecord {
+    StableId subject_id{};
+    ChunkCoord3D believed_chunk{};
+    std::string claim;
+    std::int32_t confidence_q16{65536};
+    WorldTime last_updated{};
+    bool stale_or_distorted{false};
+};
+
+struct RumorPacket {
+    StableId origin_agent{};
+    std::string claim;
+    ChunkCoord3D chunk{};
+    std::int32_t hops{0};
+    WorldTime emitted_at{};
+};
+
+struct ParchmentMapItem {
+    ObjectId map_id{};
+    ObjectId author_id{};
+    WorldTime authored_at{};
+    std::vector<ChunkCoord3D> known_chunks;
+    std::vector<std::string> annotations;
+    bool contains_outdated_drift{false};
+};
+
+struct AgentKnowledge {
+    ObjectId agent_id{};
+    std::vector<BeliefRecord> beliefs;
+    std::vector<ParchmentMapItem> maps;
+    std::vector<ChunkCoord3D> visited_chunks;
+};
+
+struct EpistemicChannel {
+    std::map<ObjectId, AgentKnowledge> agent_knowledge;
+    std::vector<RumorPacket> in_flight_rumors;
+};
+
+// 12. Lambda — Sunlight-Free Stratified Troglomorphic Biosphere (Authoritative)
+struct RegionEcology {
+    ChunkCoord3D region_chunk{};
+    // Primary productivity fluxes (mg-equivalent/day); ZERO solar input!
+    std::int64_t e_sulfide_iron{0};
+    std::int64_t e_serpentinization_h2{0};
+    std::int64_t e_radiolysis{0};
+    std::int64_t e_detritus{0};
+    // 12 canonical species biomass stocks in exact milligrams (>= 0)
+    std::array<std::int64_t, 12> biomass_mg{};
+    std::int64_t mycelial_vibration_tick{-1};
+    Vec3Mm mycelial_vibration_src{};
+};
+
+struct EcologyChannel {
+    std::map<ChunkCoord3D, RegionEcology> regions;
+};
+
+// 13. Xi — Strictly Gram-Conserved Economy (Authoritative)
+struct HoldStockpile {
+    StableId hold_id{};
+    ChunkCoord3D chunk{};
+    std::string name;
+    std::array<std::int64_t, 18> goods_units{};
+    std::int64_t credits{1000};
+};
+
+struct ActiveCaravan {
+    ObjectId caravan_id{};
+    StableId from_hold{};
+    StableId to_hold{};
+    std::uint8_t good_id{0};
+    std::int64_t units{0};
+    std::int64_t remaining_ticks{0};
+    ChunkCoord3D current_chunk{};
+};
+
+struct EconomyChannel {
+    std::vector<HoldStockpile> holds;
+    std::vector<ActiveCaravan> caravans;
+    std::int64_t total_crafted_recipes{0};
+};
+
+// 14. Sigma — Social, Cultural Grammars, Rescue Expeditions & Sensory AI (Authoritative)
+enum class CultureId : std::uint8_t {
+    Delver = 0,
+    Deepfolk = 1,
+    Wardens = 2,
+};
+
+struct FactionRecord {
+    StableId id{};
+    std::string name;
+    CultureId culture{CultureId::Delver};
+    StableId home_hold{};
+    std::int32_t relation_to_player{0};
+};
+
+struct ExpeditionCharter {
+    StableId charter_id{};
+    StableId hold_id{};
+    std::vector<ObjectId> members;
+    std::vector<ChunkCoord3D> filed_route;
+    WorldTime departed_at{};
+    WorldTime expected_return{};
+    std::int64_t grace_ticks{120'000};
+    bool trapped{false};
+    bool returned{false};
+    bool rescue_dispatched{false};
+    StableId rescue_charter_id{};
+};
+
+struct SocialChannel {
+    std::vector<FactionRecord> factions;
+    std::vector<ExpeditionCharter> expeditions;
+};
+
+// 15. Rho — Hoek-Brown Rock Mechanics, Rockbursts, Fire & Corrosion (Authoritative)
+struct StructuralSpan {
+    StableId id{};
+    ChunkCoord3D chunk{};
+    Vec3Mm center_mm{};
+    std::uint8_t rock_unit_id{2};
+    std::int32_t gsi{68};
+    std::int32_t sigma_ci_mpa{55};
+    std::int32_t density_kg_m3{2600};
+    std::int32_t span_mm{6000};
+    std::int32_t arch_thickness_mm{1800};
+    std::int32_t shoring_support_mm{0};
+    std::int32_t depth_m{200};
+    std::int64_t safety_factor_q16{131072};
+    bool collapsed{false};
+    bool precursor_pop_emitted{false};
+    bool rockburst_triggered{false};
+    std::int32_t iron_corrosion_u16{0};
+};
+
+struct ActiveFire {
+    StableId id{};
+    std::uint32_t chamber_index{0};
+    std::uint8_t gas_zone{1};
+    std::int64_t fuel_g{0};
+    std::int32_t temperature_mK{900000};
+    bool shielded_safety_lamp{false};
+    bool active{false};
+};
+
+struct StructureChannel {
+    std::vector<StructuralSpan> spans;
+    std::vector<ActiveFire> fires;
+};
+
+// 16. N — 3D Navigation Cache (Derivable)
+struct NavigationChannel {
+    std::uint64_t version{0};
+    std::size_t cached_portal_edges{0};
+};
+
+// 17. M — Surface State (Derivable)
+struct SurfacePatchState {
+    ChunkCoord3D chunk{};
+    std::uint16_t wetness_u16{16384};
+    std::uint16_t yellowboy_ochre_u16{0};
+    std::uint16_t soot_u16{0};
+    std::uint16_t oxidation_u16{0};
+    std::uint16_t flowstone_sheen_u16{8192};
+};
+struct SurfaceStateChannel {
+    std::map<ChunkCoord3D, SurfacePatchState> chunks;
+};
+
+// 18. Psi — Cavern Acoustics (Presentation)
+struct ChamberAcoustics {
+    ChunkCoord3D chunk{};
+    float volume_m3{1200.0f};
+    float surface_area_m2{850.0f};
+    float mean_absorption{0.08f};
+    float rt60_s{1.85f};
+    float last_echo_delay_s{0.0f};
+    float last_drumminess_ratio{1.0f};
+};
+struct AcousticsChannel {
+    std::map<ChunkCoord3D, ChamberAcoustics> chunks;
+};
+
+// 19. S — Cultural Style (Derivable)
+struct CulturalStyleEntry {
+    ChunkCoord3D chunk{};
+    CultureId culture{CultureId::Delver};
+    std::uint8_t masonry_motif{0};
+    std::uint8_t musical_mode{0};
+};
+struct CulturalStyleChannel {
+    std::map<ChunkCoord3D, CulturalStyleEntry> chunks;
+};
+
+// 20. Rcal — Realization Index & Conserved Stock Summaries (Authoritative)
+struct RegionRealizationRecord {
+    ChunkCoord3D region_chunk{};
+    RealizationTier tier{RealizationTier::R0};
+    std::int64_t stock_water_mL{0};
+    std::int64_t stock_biomass_mg{0};
+    std::int64_t stock_goods_g{0};
+    std::int64_t stock_credits{0};
+    std::uint32_t artifact_count{0};
+};
+
+struct RealizationChannel {
+    std::map<ChunkCoord3D, RegionRealizationRecord> regions;
+};
+
+// Deterministic Concurrent Proposal & Tick Barrier Protocol (§5.2)
+struct StateProposal {
+    StableId proposer_id{};
+    StableId scope_id{};
+    std::uint32_t priority{0};
+    std::uint64_t sequence{0};
+    AabbMm conflict_aabb{};
+    bool exclusive_spatial{false};
+    std::string payload_tag;
+    std::vector<std::uint8_t> payload_bytes;
+};
+
+struct ProposalResolution {
+    std::vector<StateProposal> accepted;
+    std::vector<StateProposal> rejected;
+};
+
+[[nodiscard]] ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> proposals);
+
+// Master World Container owning all 20 strongly typed channels (§5.1)
+struct World {
+    OmegaChannel Omega{};
+    GeologyChannel Gcal{};
+    ImplicitFieldsChannel Phi{};
+    TopologyChannel Gamma{};
+    HydroGasChannel Hcal{};
+    SparseVolumeChannel V{};
+    PersistentDeltaChannel Dcal{};
+    SpatialAnchorChannel A{};
+    EntityChannel E{};
+    HistoryChannel Theta{};
+    EpistemicChannel Kappa{};
+    EcologyChannel Lambda{};
+    EconomyChannel Xi{};
+    SocialChannel Sigma{};
+    StructureChannel Rho{};
+    NavigationChannel N{};
+    SurfaceStateChannel M{};
+    AcousticsChannel Psi{};
+    CulturalStyleChannel S{};
+    RealizationChannel Rcal{};
+
+    static World create(const Seed128& seed, const config::RuleStack& rules);
+
+    // Clears only Derivable & Presentation channels (Gcal, Phi, Gamma, N, M, Psi, S)
+    void drop_derivable_caches();
+
+    // Canonical authoritative state hash (invariant under dropping derivable/presentation caches & quality tiers)
+    [[nodiscard]] Blake3Hash compute_authoritative_hash() const;
+    [[nodiscard]] JsonValue summarize_canonical() const;
+};
+
+} // namespace islwe::world

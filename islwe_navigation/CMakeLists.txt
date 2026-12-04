@@ -1,0 +1,7 @@
+add_library(islwe_navigation STATIC
+    src/navigation.cpp
+)
+add_library(ISLWE::navigation ALIAS islwe_navigation)
+target_include_directories(islwe_navigation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(islwe_navigation PUBLIC ISLWE::core ISLWE::math ISLWE::geometry ISLWE::world)
+islwe_configure_target(islwe_navigation)

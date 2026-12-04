@@ -1,0 +1,280 @@
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cfenv>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+
+namespace islwe {
+
+enum class StatusCode : std::uint8_t {
+    Ok = 0,
+    InvalidArgument = 1,
+    OutOfRange = 2,
+    Overflow = 3,
+    NotFound = 4,
+    AlreadyExists = 5,
+    Cancelled = 6,
+    CorruptedData = 7,
+    Unsupported = 8,
+    Unavailable = 9,
+    MissingDependency = 10,
+    BackendFailure = 11,
+};
+
+struct Status {
+    StatusCode code{StatusCode::Ok};
+    const char* message{""};
+    [[nodiscard]] constexpr bool ok() const noexcept { return code == StatusCode::Ok; }
+};
+inline constexpr Status kStatusOk{StatusCode::Ok, ""};
+
+enum class FailureKind : std::uint8_t {
+    None = 0,
+    InputValidationFailure = 1,
+    OverflowFailure = 2,
+    ParserBoundFailure = 3,
+    Utf8Failure = 4,
+    SchemaFailure = 5,
+    ChecksumFailure = 6,
+    CancelledFailure = 7,
+    ResourceExhaustedFailure = 8,
+    InternalInvariantFailure = 9,
+};
+
+struct Error {
+    FailureKind kind{FailureKind::InternalInvariantFailure};
+    std::string message;
+    std::string origin_algorithm;
+};
+
+template <typename T>
+using Result = std::expected<T, Error>;
+
+class CancellationToken {
+public:
+    void request_stop() noexcept { stopped_.store(true, std::memory_order_relaxed); }
+    [[nodiscard]] bool stop_requested() const noexcept {
+        return stopped_.load(std::memory_order_relaxed);
+    }
+private:
+    std::atomic<bool> stopped_{false};
+};
+
+// Canonical 128-bit Stable Identity (lexicographically ordered by hi, then lo).
+struct StableId {
+    std::uint64_t hi{};
+    std::uint64_t lo{};
+    [[nodiscard]] constexpr std::uint64_t high() const noexcept { return hi; }
+    [[nodiscard]] constexpr std::uint64_t low() const noexcept { return lo; }
+    [[nodiscard]] constexpr bool is_null() const noexcept { return hi == 0 && lo == 0; }
+    friend constexpr bool operator==(StableId, StableId) noexcept = default;
+    friend constexpr auto operator<=>(StableId, StableId) noexcept = default;
+};
+
+using ObjectId   = StableId;
+using WorldId    = StableId;
+using ProvinceId = StableId;
+using Blake3Hash = std::array<std::uint8_t, 32>;
+using Seed128    = std::array<std::uint8_t, 16>;
+using WorldKey   = std::array<std::uint8_t, 32>;
+
+struct WorldTime {
+    std::int64_t ticks{}; // 1 tick = 1 ms of authoritative simulation time (1,000 ticks = 1.0 s)
+    friend constexpr bool operator==(WorldTime, WorldTime) noexcept = default;
+    friend constexpr auto operator<=>(WorldTime, WorldTime) noexcept = default;
+};
+
+// RAII hardware FP determinism guard (§2.1): forces FE_TONEAREST and clears FTZ/DAZ.
+class ScopedDeterministicFp {
+public:
+    ScopedDeterministicFp() noexcept {
+        prev_round_ = std::fegetround();
+        (void)std::fesetround(FE_TONEAREST);
+#if defined(_M_X64) || defined(__x86_64__)
+        prev_mxcsr_ = _mm_getcsr();
+        // Clear bit 15 (FTZ) and bit 6 (DAZ), keep rounding bits 14:13 = 00 (round-to-nearest-even)
+        constexpr unsigned int kClearMask = (1u << 15) | (1u << 6) | (3u << 13);
+        _mm_setcsr(prev_mxcsr_ & ~kClearMask);
+#elif defined(__aarch64__)
+        std::uint64_t fpcr = 0;
+        __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+        prev_fpcr_ = fpcr;
+        // Clear bit 24 (FZ) and bits 23:22 (RMode = 00 RN)
+        fpcr &= ~((1ull << 24) | (3ull << 22));
+        __asm__ volatile("msr fpcr, %0" :: "r"(fpcr));
+#endif
+    }
+
+    ~ScopedDeterministicFp() noexcept {
+#if defined(_M_X64) || defined(__x86_64__)
+        _mm_setcsr(prev_mxcsr_);
+#elif defined(__aarch64__)
+        __asm__ volatile("msr fpcr, %0" :: "r"(prev_fpcr_));
+#endif
+        if (prev_round_ >= 0) {
+            (void)std::fesetround(prev_round_);
+        }
+    }
+
+    ScopedDeterministicFp(const ScopedDeterministicFp&) = delete;
+    ScopedDeterministicFp& operator=(const ScopedDeterministicFp&) = delete;
+
+private:
+    int prev_round_{FE_TONEAREST};
+#if defined(_M_X64) || defined(__x86_64__)
+    unsigned int prev_mxcsr_{0};
+#elif defined(__aarch64__)
+    std::uint64_t prev_fpcr_{0};
+#endif
+};
+
+// Explicit two's-complement little-endian encoding/decoding (§3.1)
+constexpr void encode_u16_le(std::uint8_t* dst, std::uint16_t v) noexcept {
+    dst[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    dst[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+}
+
+constexpr void encode_u32_le(std::uint8_t* dst, std::uint32_t v) noexcept {
+    dst[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    dst[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    dst[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    dst[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+constexpr void encode_u64_le(std::uint8_t* dst, std::uint64_t v) noexcept {
+    for (int i = 0; i < 8; ++i) {
+        dst[i] = static_cast<std::uint8_t>((v >> (i * 8)) & 0xFFull);
+    }
+}
+
+constexpr void encode_i32_le(std::uint8_t* dst, std::int32_t v) noexcept {
+    encode_u32_le(dst, static_cast<std::uint32_t>(v));
+}
+
+constexpr void encode_i64_le(std::uint8_t* dst, std::int64_t v) noexcept {
+    encode_u64_le(dst, static_cast<std::uint64_t>(v));
+}
+
+constexpr std::uint16_t decode_u16_le(const std::uint8_t* src) noexcept {
+    return static_cast<std::uint16_t>(
+        static_cast<std::uint16_t>(src[0]) |
+        (static_cast<std::uint16_t>(src[1]) << 8));
+}
+
+constexpr std::uint32_t decode_u32_le(const std::uint8_t* src) noexcept {
+    return static_cast<std::uint32_t>(src[0]) |
+           (static_cast<std::uint32_t>(src[1]) << 8) |
+           (static_cast<std::uint32_t>(src[2]) << 16) |
+           (static_cast<std::uint32_t>(src[3]) << 24);
+}
+
+constexpr std::uint64_t decode_u64_le(const std::uint8_t* src) noexcept {
+    std::uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) {
+        v |= static_cast<std::uint64_t>(src[i]) << (i * 8);
+    }
+    return v;
+}
+
+constexpr std::int32_t decode_i32_le(const std::uint8_t* src) noexcept {
+    return static_cast<std::int32_t>(decode_u32_le(src));
+}
+
+constexpr std::int64_t decode_i64_le(const std::uint8_t* src) noexcept {
+    return static_cast<std::int64_t>(decode_u64_le(src));
+}
+
+constexpr void encode_stable_id_le(std::uint8_t* dst, StableId id) noexcept {
+    encode_u64_le(dst, id.hi);
+    encode_u64_le(dst + 8, id.lo);
+}
+
+constexpr StableId decode_stable_id_le(const std::uint8_t* src) noexcept {
+    return StableId{decode_u64_le(src), decode_u64_le(src + 8)};
+}
+
+inline void append_u16_le(std::vector<std::uint8_t>& out, std::uint16_t v) {
+    std::uint8_t b[2];
+    encode_u16_le(b, v);
+    out.insert(out.end(), b, b + 2);
+}
+
+inline void append_u32_le(std::vector<std::uint8_t>& out, std::uint32_t v) {
+    std::uint8_t b[4];
+    encode_u32_le(b, v);
+    out.insert(out.end(), b, b + 4);
+}
+
+inline void append_u64_le(std::vector<std::uint8_t>& out, std::uint64_t v) {
+    std::uint8_t b[8];
+    encode_u64_le(b, v);
+    out.insert(out.end(), b, b + 8);
+}
+
+inline void append_i32_le(std::vector<std::uint8_t>& out, std::int32_t v) {
+    append_u32_le(out, static_cast<std::uint32_t>(v));
+}
+
+inline void append_i64_le(std::vector<std::uint8_t>& out, std::int64_t v) {
+    append_u64_le(out, static_cast<std::uint64_t>(v));
+}
+
+inline void append_stable_id_le(std::vector<std::uint8_t>& out, StableId id) {
+    append_u64_le(out, id.hi);
+    append_u64_le(out, id.lo);
+}
+
+inline std::string hex_encode(std::span<const std::uint8_t> bytes) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (std::uint8_t b : bytes) {
+        out.push_back(kHex[(b >> 4) & 0x0Fu]);
+        out.push_back(kHex[b & 0x0Fu]);
+    }
+    return out;
+}
+
+inline Result<std::vector<std::uint8_t>> hex_decode(std::string_view hex) {
+    if ((hex.size() & 1u) != 0) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure, "odd hex length", "hex_decode"});
+    }
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    std::vector<std::uint8_t> out;
+    out.reserve(hex.size() / 2);
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        const int hi = nibble(hex[i]);
+        const int lo = nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) {
+            return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid hex char", "hex_decode"});
+        }
+        out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
+    }
+    return out;
+}
+
+inline Seed128 seed128_from_u64(std::uint64_t hi, std::uint64_t lo) noexcept {
+    Seed128 s{};
+    encode_u64_le(s.data(), hi);
+    encode_u64_le(s.data() + 8, lo);
+    return s;
+}
+
+} // namespace islwe

@@ -1,0 +1,682 @@
+#pragma once
+
+#include "islwe/core/crypto.hpp"
+#include "islwe/core/job_system.hpp"
+#include "islwe/core/spatial.hpp"
+#include "islwe/generation/constructed_spaces.hpp"
+#include "islwe/generation/geology.hpp"
+#include "islwe/generation/hydrology.hpp"
+#include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/sparse_volume.hpp"
+#include "islwe/geometry/surface_nets.hpp"
+#include "islwe/media/geometry_assets.hpp"
+#include "islwe/physics/physics.hpp"
+#include "islwe/render/renderer.hpp"
+#include "islwe/simulation/living_world.hpp"
+#include "islwe/world/stream_director.hpp"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace islwe::runtime {
+
+enum class ChunkArchetype : std::uint8_t {
+    NaturalCavern = 0,
+    AncientDungeon = 1,
+    DelverMine = 2,
+    CrystalRift = 3,
+    SeleniteGeode = 4,
+    FloodedGrotto = 5,
+    LavaTubeGallery = 6,
+    AbyssalVentChamber = 7,
+};
+
+[[nodiscard]] const char* chunk_archetype_name(ChunkArchetype a) noexcept;
+
+struct Aabb3f {
+    float min_x{}, min_y{}, min_z{};
+    float max_x{}, max_y{}, max_z{};
+    [[nodiscard]] bool contains(float x, float y, float z) const noexcept {
+        return x >= min_x && x <= max_x && y >= min_y && y <= max_y && z >= min_z && z <= max_z;
+    }
+    [[nodiscard]] bool intersects(const Aabb3f& o) const noexcept {
+        return min_x <= o.max_x && max_x >= o.min_x &&
+               min_y <= o.max_y && max_y >= o.min_y &&
+               min_z <= o.max_z && max_z >= o.min_z;
+    }
+};
+
+struct SdfCapsule3f {
+    float ax{}, ay{}, az{};
+    float bx{}, by{}, bz{};
+    float ra{3.0f}, rb{3.0f};
+    float floor_a{0.0f}, floor_b{0.0f};
+    bool has_floor{true};
+    bool is_arch_vault{false};
+    Aabb3f bounds{};
+};
+
+struct SdfLobe3f {
+    float cx{}, cy{}, cz{};
+    float rx{6.0f}, ry{4.5f}, rz{6.0f};
+    Aabb3f bounds{};
+};
+
+struct WorldLightPoint {
+    float gx{}, gy{}, gz{}; // Global chunk-lattice meters (relative to macro origin)
+    float radius{12.0f};
+    float r{1.0f}, g{0.7f}, b{0.35f};
+    float intensity{1.6f};
+};
+
+// Solid 3D physical collider for props, columns, timbers, gates, minecarts, boulders & ladders
+enum class ColliderShape : std::uint8_t {
+    CylinderY = 0,
+    Box = 1,
+    Sphere = 2,
+};
+
+struct SolidCollider3f {
+    ColliderShape shape{ColliderShape::CylinderY};
+    float cx{}, cy{}, cz{}; // Global meters relative to macro origin
+    float hx{0.5f}, hy{1.0f}, hz{0.5f}; // Cylinder: hx=radius, hy=half_height; Box: half-extents; Sphere: hx=radius
+    std::uint16_t mat_id{1};
+    bool climbable{false};  // True for shaft ladders & anchored climbing ropes!
+    bool is_gate{false};    // Disabled dynamically when chunk's portcullis gate is open!
+};
+
+enum class InteractiveKind : std::uint8_t {
+    NpcExplorer = 0,
+    FaunaCreature = 1,
+    PortcullisLever = 2,
+    SluiceWheel = 3,
+    Minecart = 4,
+    CollectibleArtifact = 5,
+    CollectibleMap = 6,
+    CollectibleOre = 7,
+    CollectibleOil = 8,
+    Brazier = 9,
+    HostilePredator = 10,
+    HarvestableFlora = 11,
+    HoistLift = 12,
+    PressureTrap = 13,
+};
+
+struct WorldInteractiveEntity {
+    StableId id{};
+    ChunkCoord3D home_chunk{};
+    InteractiveKind kind{InteractiveKind::NpcExplorer};
+    std::uint8_t subtype{0}; // NPC: 0=Delver,1=Deepfolk,2=Warden | Fauna: 0=Fish,1=Salamander,2=Isopod,3=Cricket,4=Bat,5=Glowworm | Predator: 0=EchoStalker,1=AbyssalLurker
+    std::string name;
+    std::string speech_or_lore;
+    float gx{}, gy{}, gz{}; // Global meters relative to macro origin
+    float base_gx{}, base_gy{}, base_gz{};
+    float vx{0.0f}, vy{0.0f}, vz{0.0f};
+    float yaw{0.0f};
+    float radius_m{0.42f};
+    float half_h_m{0.85f};
+    float rail_min_z{0.0f}, rail_max_z{0.0f};
+    float hp{80.0f};
+    float max_hp{80.0f};
+    float windup_s{0.0f};
+    float attack_cooldown_s{0.0f};
+    float vocal_cooldown_s{2.5f};
+    float walk_cycle_phase{0.0f};
+    float alert_hold_s{0.0f};
+    float idle_pause_s{0.0f};
+    float nav_repath_timer_s{0.0f};
+    float last_target_gx{0.0f}, last_target_gz{0.0f};
+    std::uint8_t patrol_idx{0};
+    std::size_t nav_wp_idx{0};
+    std::vector<std::array<float, 3>> nav_waypoints;
+    bool active{true};
+    bool toggled{false}; // Lever/gate open, sluice open, brazier lit
+    bool alerted_sight{false};
+    bool alerted_sound{false};
+};
+
+struct GuidelineAnchor {
+    float gx{}, gy{}, gz{};
+};
+
+struct LocalEnvironmentSample {
+    int gas_zone{1};          // 0=Floor Sump (CO2/H2S), 1=Mid Breathable, 2=Ceiling Dome (CH4)
+    float o2_pct{20.9f};
+    float ch4_pct{0.0f};
+    float co2_pct{0.04f};
+    float ch4_halo{0.0f};     // [0..1] Davy safety lamp pale-blue aureole cap
+    float safety_factor{2.4f};// Hoek-Brown roof arch SF
+    bool lamp_choked{false};  // True when O2 < 12.5% extinguishes flame
+    bool near_waterfall{false};
+    float waterfall_az_rad{0.0f};
+    float wind_speed_mps{0.35f};
+    float wind_az_rad{0.0f};
+    float compass_dev_deg{0.0f};
+    float nearest_danger_q16{0.0f};
+};
+
+struct LivingWorldAudioEvents {
+    bool player_attacked{false};
+    float attack_damage{0.0f};
+    bool predator_shriek{false};
+    float predator_az_rad{0.0f};
+    std::string predator_mimic_speech;
+    bool stepped_mycelium{false};
+    bool firedamp_deflagration{false};
+    bool trap_triggered{false};
+    bool hoist_moving{false};
+    bool water_surge_active{false};
+    bool fauna_call{false};
+    std::uint8_t fauna_species_idx{5};
+    float fauna_az_rad{0.0f};
+};
+
+struct ThrownProjectile {
+    float gx{}, gy{}, gz{};
+    float vx{}, vy{}, vz{};
+    float life_s{22.0f};
+    bool is_flare{true};
+    bool in_water{false};
+    bool settled{false};
+};
+
+struct ChalkBlazeMark {
+    ChunkCoord3D chunk{};
+    float lx{}, ly{}, lz{};
+    float nx{}, ny{}, nz{};
+    std::uint8_t symbol{0}; // 0=Arrow, 1=Safe, 2=Hazard
+};
+
+struct ChunkPlan {
+    ChunkCoord3D coord{};
+    MacroCoord macro_shift{};
+    ChunkArchetype archetype{ChunkArchetype::NaturalCavern};
+    generation::geology::GeologySample geo{};
+    generation::speleogenesis::CaveSample cave{};
+    generation::hydrology::HydrologySample hydro{};
+
+    // 6-face boundary portal flags (±X, ±Y, ±Z)
+    bool portal_w{false}, portal_e{false};
+    bool portal_down{false}, portal_up{false};
+    bool portal_n{false}, portal_s{false};
+    float portal_w_u{}, portal_w_v{}, portal_w_r{};
+    float portal_e_u{}, portal_e_v{}, portal_e_r{};
+    float portal_n_u{}, portal_n_v{}, portal_n_r{};
+    float portal_s_u{}, portal_s_v{}, portal_s_r{};
+
+    // Vertical shaft horizontal center (if portal_down or portal_up is open)
+    float down_shaft_x{0.0f}, down_shaft_z{0.0f}, down_shaft_r{0.0f};
+    float up_shaft_x{0.0f}, up_shaft_z{0.0f}, up_shaft_r{0.0f};
+
+    // Central chamber hub in global meters relative to macro origin
+    float hub_cx{}, hub_cy{}, hub_cz{};
+    float hub_rx{11.0f}, hub_ry{6.8f}, hub_rz{11.0f};
+    float floor_y{0.0f};
+    float water_y{-100.0f};
+    bool has_water{false};
+    bool gas_hazard{false};
+    bool has_portcullis_gate{false};
+    bool has_secret_vault{false};
+    float secret_vault_x{0.0f}, secret_vault_y{0.0f}, secret_vault_z{0.0f}, secret_vault_r{2.85f};
+    std::vector<std::array<float, 3>> mycelial_webs;
+
+    // Sabine cavern acoustic metrics & 3D barometric/chimney cave wind (§8.2.4, §14.2)
+    float chamber_volume_m3{1800.0f};
+    float chamber_surface_m2{820.0f};
+    float rock_absorption{0.06f};
+    float wind_vx{0.25f}, wind_vy{0.0f}, wind_vz{-0.18f};
+    float compass_deviation_deg{0.0f};
+
+    // Base rock color (vertex tint) and primary surface material tag
+    float rock_r{0.56f}, rock_g{0.53f}, rock_b{0.48f}, rock_wet{0.22f};
+    std::uint16_t primary_mat_id{0};
+
+    Aabb3f expanded_bounds_3d{};
+    std::vector<SdfLobe3f> secondary_lobes;
+    std::vector<SdfCapsule3f> horiz_capsules;
+    std::vector<SdfCapsule3f> spiral_ramps;
+    std::vector<SdfCapsule3f> vertical_shafts;
+    std::vector<SolidCollider3f> prop_colliders;
+    std::vector<WorldLightPoint> lights;
+    std::uint64_t last_used_frame{0};
+};
+
+// Sealed rock bulkhead cap closing an outer-frontier portal when its neighbor mesh isn't resident
+struct PortalBulkheadCap {
+    std::vector<render::GpuPresentationVertex> vertices;
+    std::vector<std::uint32_t> indices;
+};
+
+struct ChunkMeshEntry {
+    ChunkCoord3D coord{};
+    std::uint8_t lod{0};
+    std::vector<render::GpuPresentationVertex> vertices; // Solid terrain + closed props (0..32.768 m)
+    std::vector<std::uint32_t> indices;
+    std::vector<render::GpuPresentationVertex> water_vertices; // Double-sided shoreline-welded water
+    std::vector<std::uint32_t> water_indices;
+    // [0]=-X(W), [1]=+X(E), [2]=-Y(Down), [3]=+Y(Up), [4]=-Z(N), [5]=+Z(S)
+    std::array<PortalBulkheadCap, 6> frontier_caps{};
+    std::uint64_t last_used_frame{0};
+};
+
+struct ChunkMapEntry {
+    std::int64_t cx{}, cy{}, cz{};
+    ChunkArchetype archetype{ChunkArchetype::NaturalCavern};
+    bool portal_n{}, portal_s{}, portal_e{}, portal_w{}, portal_up{}, portal_down{};
+    bool resident{false};
+    std::uint8_t resident_lod{255};
+    bool has_water{false};
+    bool has_ore{false};
+    bool gas_hazard{false};
+    const char* rock_name{"rock.limestone"};
+};
+
+struct LodRenderStats {
+    std::uint32_t lod0_chunks{0};
+    std::uint32_t lod1_chunks{0};
+    std::uint32_t lod2_chunks{0};
+    std::uint32_t culled_chunks{0};
+    std::uint32_t pending_jobs{0};
+    std::uint32_t total_triangles{0};
+    std::uint32_t shadow_triangles{0};
+    std::uint32_t active_entities{0};
+    float last_lod0_mesh_ms{0.0f};
+};
+
+// Hyper-Realistic 6-Mode Physical First-Person Controller State
+// (Walk, Crouch, Crawl, Climb/Mantle, Swim, SubmergedDive + Fall Trauma & Hydrodynamic Plunge)
+struct FpsControllerState {
+    float vx{0.0f}, vy{0.0f}, vz{0.0f};
+    float eye_height_m{1.68f};
+    float radius_m{0.36f};
+    bool grounded{false};
+    bool free_fly{false};
+    bool crouching{false};
+    bool crawling{false};
+    bool climbing{false};
+    bool swimming{false};
+    bool diving{false};
+    bool in_water{false};
+    float submergence{0.0f}; // [0..1] fraction of body submerged in water
+
+    // Hard-surface & hydrodynamic water-entry impact telemetry
+    bool landed_this_frame{false};
+    float impact_speed_mps{0.0f};
+    float impact_energy_joules{0.0f};
+    std::uint16_t impact_mat_id{0};
+    bool entered_water_this_frame{false};
+    float water_entry_speed_mps{0.0f};
+    bool exited_water_this_frame{false};
+
+    // Material-aware footstep & climb cadence
+    bool footstep_this_frame{false};
+    std::uint16_t footstep_mat_id{0};
+    bool footstep_wading{false};
+    float stride_accum_m{0.0f};
+
+    // Damped spring-mass camera compression, head-bob & landing stagger
+    float camera_dip_m{0.0f};
+    float camera_dip_vel{0.0f};
+    float camera_roll_rad{0.0f};
+    float walk_bob_phase{0.0f};
+    float stagger_timer_s{0.0f};
+
+    // Survival physiology, lethal hazards, death & checkpoint respawn, and diegetic tools
+    float health_hp{100.0f};
+    float max_health_hp{100.0f};
+    float regen_delay_s{0.0f};
+    float damage_flash_s{0.0f};
+    bool is_dead{false};
+    bool just_died_this_frame{false};
+    bool just_respawned_this_frame{false};
+    float death_timer_s{0.0f};
+    std::uint32_t death_count{0};
+    std::string last_death_cause;
+    float stamina{100.0f};
+    float breath_o2_s{45.0f};
+    float lamp_oil{100.0f};
+    float dynamic_silt_turbidity{0.0f};
+    bool lantern_lit{true};
+    float hammer_swing_phase{0.0f}; // 0 = idle, (0..1] = Windup -> Strike -> Recovery
+
+    std::uint32_t collected_artifacts{0};
+    std::uint32_t collected_maps{0};
+    std::uint32_t collected_ore{0};
+    std::uint32_t collected_flora{0};
+    std::uint32_t defeated_predators{0};
+    std::uint32_t piton_count{6};
+    std::uint32_t flare_count{5};
+    float view_sway_x{0.0f};
+    float view_sway_y{0.0f};
+    bool stepped_mycelium_this_frame{false};
+};
+
+struct BreadcrumbStatus {
+    bool placed{false};
+    ChunkCoord3D chunk{};
+    Vec3Mm global_mm{};
+    std::string message;
+};
+
+struct BeaconStatus {
+    bool active{false};
+    bool path_found{false};
+    std::size_t waypoint_count{0};
+    float path_length_m{0.0f};
+    std::string message;
+};
+
+struct InteractionResult {
+    bool triggered{false};
+    InteractiveKind kind{InteractiveKind::NpcExplorer};
+    std::string prompt_or_status;
+    std::string klatt_speech_text;
+    std::int32_t voice_pitch_hz{125};
+    bool gate_toggled{false};
+    bool water_changed{false};
+    bool item_collected{false};
+    bool minecart_pushed{false};
+};
+
+struct HammerStrikeResult {
+    bool hit_rock{false};
+    bool hit_prop{false};
+    bool hit_enemy{false};
+    bool defeated_enemy{false};
+    bool hit_crystal{false};
+    float distance_m{0.0f};
+    bool hollow_behind{false};
+    float wall_thickness_m{4.0f};
+    bool carved_voxel{false};
+    bool yielded_ore{false};
+    bool triggered_collapse{false};
+    float post_strike_sf{2.4f};
+    float echo_distance_m{12.0f};
+    std::string report;
+};
+
+// Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§15)
+class InfiniteWorldStreamer {
+public:
+    static constexpr std::size_t kDefaultInteractiveMeshCache = 448u;
+    static constexpr std::size_t kDefaultInteractivePlanCache = 1024u;
+
+    explicit InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads = 0u,
+                                   std::size_t max_cached_meshes = kDefaultInteractiveMeshCache,
+                                   std::size_t max_cached_plans = kDefaultInteractivePlanCache);
+    ~InfiniteWorldStreamer();
+
+    // Exact integer WorldPosition of chunk center (zero <cmath>) (§15.1)
+    [[nodiscard]] WorldPosition chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const noexcept;
+
+    // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
+    std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
+
+    // True 3D Volumetric SDF evaluated across 3x3x3 neighbor ChunkPlans (§15.2)
+    [[nodiscard]] float eval_world_sdf_3d(double gx_m, double gy_m, double gz_m,
+                                          const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                          std::uint16_t* mat_id_out = nullptr) const noexcept;
+
+    // Evaluates global rock SDF at arbitrary global integer millimetre coordinate
+    [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm);
+
+    // Evaluates rock SDF at origin-chunk-local coordinates (lx, ly, lz)
+    [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
+    [[nodiscard]] std::array<float, 3> eval_local_sdf_grad(float lx_m, float ly_m, float lz_m);
+
+    // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders!)
+    [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
+                                                 std::uint16_t* hit_mat_out = nullptr,
+                                                 bool* near_climbable_out = nullptr,
+                                                 StableId ignore_entity = {});
+    [[nodiscard]] std::array<float, 3> eval_local_collision_grad(float lx_m, float ly_m, float lz_m,
+                                                                 StableId ignore_entity = {});
+
+    // Effective water surface height in global meters for a chunk (includes dynamic sluice-wheel adjustments!)
+    [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const;
+
+    // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma & water plunge!
+    void step_fps_controller(float& lx_m, float& ly_m, float& lz_m,
+                             FpsControllerState& ctrl,
+                             float wish_x, float wish_z, float fly_y,
+                             bool sprint, bool jump, bool crouch, bool crawl,
+                             float dt_s,
+                             float look_pitch_rad = 0.0f,
+                             float look_yaw_rad = 0.0f);
+
+    // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0!
+    void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
+
+    // Respawns fallen player at placed Checkpoint Breadcrumb (or initial Sanctum (0,0,0) if none placed)!
+    void respawn_player(float& lx_m, float& ly_m, float& lz_m,
+                        FpsControllerState& ctrl,
+                        bool synchronous_fill = true);
+
+    // Records player's traversed & visually-observed walkable space into the epistemic navigation graph!
+    void record_player_exploration(float lx_m, float ly_m, float lz_m,
+                                   const FpsControllerState& ctrl,
+                                   float cam_yaw = 0.0f,
+                                   bool include_sight_fan = true);
+
+    // Places a persistent Checkpoint Breadcrumb at the player's current location (also acts as respawn anchor)!
+    BreadcrumbStatus place_checkpoint_breadcrumb(float lx_m, float ly_m, float lz_m,
+                                                 const FpsControllerState& ctrl,
+                                                 float cam_yaw = 0.0f);
+
+    // Toggles or sets the Return Path Beacon, computing a realistic return route strictly through explored/observed space!
+    BeaconStatus toggle_breadcrumb_beacon(float lx_m, float ly_m, float lz_m,
+                                          const FpsControllerState& ctrl,
+                                          float cam_yaw = 0.0f);
+    BeaconStatus set_breadcrumb_beacon_active(bool active,
+                                              float lx_m, float ly_m, float lz_m,
+                                              const FpsControllerState& ctrl,
+                                              float cam_yaw = 0.0f);
+
+    // Steps living 3D NPCs, troglomorphic fauna, hostile predators, rolling minecarts, and thrown flares/stones!
+    void step_living_entities(float cam_lx, float cam_ly, float cam_lz,
+                              FpsControllerState& ctrl,
+                              float dt_s,
+                              float* out_proj_impact_mps = nullptr,
+                              bool* out_proj_water_splash = nullptr,
+                              LivingWorldAudioEvents* out_events = nullptr,
+                              float cam_yaw = 0.0f);
+
+    // Samples live 3-zone buoyancy gas stratification (Zone 0 CO2, Zone 1 O2, Zone 2 CH4) & Hoek-Brown arch SF!
+    [[nodiscard]] LocalEnvironmentSample sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
+                                                                  const FpsControllerState& ctrl,
+                                                                  float cam_yaw = 0.0f);
+
+    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord (§9.3.2)!
+    bool anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz,
+                                float dir_x, float dir_y, float dir_z);
+
+    // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§9.3.2)!
+    [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz,
+                                                     float yaw, float pitch);
+
+    // Context-sensitive interaction (NPC speech/trade, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
+    [[nodiscard]] std::string peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz,
+                                                      float dir_x, float dir_y, float dir_z);
+    InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz,
+                                   float dir_x, float dir_y, float dir_z,
+                                   FpsControllerState* ctrl = nullptr);
+
+    // Survey hammer acoustic hollow-wall probe (< 1.8m) & live 128mm SparseChunkVolume rock/ore excavation!
+    HammerStrikeResult strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz,
+                                            float dir_x, float dir_y, float dir_z,
+                                            bool excavate_rock,
+                                            FpsControllerState& ctrl);
+
+    // Launches a physical rigid-body stone or glowing magnesium flare into the cavern!
+    void throw_flare_or_stone(float cam_lx, float cam_ly, float cam_lz,
+                              float dir_x, float dir_y, float dir_z,
+                              bool is_flare = true);
+
+    // Places a persistent glowing mineral/chalk survey blaze onto the facing rock wall!
+    bool place_chalk_blaze(float cam_lx, float cam_ly, float cam_lz,
+                           float dir_x, float dir_y, float dir_z,
+                           std::uint8_t symbol = 0u);
+
+    // Extracts watertight 6-face LOD0/LOD1/LOD2 chunk mesh + closed 2-manifold props + shoreline-welded water
+    [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz, std::uint8_t lod = 0);
+
+    // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§15.3)
+    bool update_player(float& lx_m, float& ly_m, float& lz_m,
+                       float vx_mps = 0.0f, float vy_mps = 0.0f, float vz_mps = 0.0f,
+                       bool synchronous_fill = false);
+
+    // Waits for any in-flight async chunk jobs and commits them to the mesh cache
+    void flush_streaming();
+
+    // Teleport to exact chunk (cx, cy, cz) and ground player safely on dry floor / shore
+    void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                           float& lx_m, float& ly_m, float& lz_m,
+                           bool synchronous_fill = true);
+
+    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1)
+    void shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz);
+
+    // Appends persistent SDF edit delta into Dcal sparse bricks for a chunk and invalidates its meshes
+    void apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta);
+    void reset_chunk_edits(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits);
+
+    // Gathers frustum-culled 3x3x3 LOD0 + 5x5x5 LOD1 + 7x7x7 LOD2 meshes, frontier caps, live 3D NPCs/fauna,
+    // operable mechanisms, water, flares, and optional 1st-person held Davy lamp & survey hammer!
+    void build_render_scene(float time_s,
+                            float cam_lx, float cam_ly, float cam_lz,
+                            float ch4_halo, float piezo_flash, float silt_turbidity,
+                            float shade_mode,
+                            std::vector<render::GpuPresentationVertex>& verts_out,
+                            std::vector<std::uint32_t>& indices_out,
+                            render::SceneLightsUbo& lights_out,
+                            std::uint32_t* shadow_index_count_out = nullptr,
+                            const std::array<float, 16>* view_proj_cull = nullptr,
+                            const FpsControllerState* viewmodel_ctrl = nullptr,
+                            float cam_yaw = 0.0f,
+                            float cam_pitch = 0.0f);
+
+    // Multi-slice 2D/3D underground radar (§15.3)
+    [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);
+
+    [[nodiscard]] ChunkCoord3D origin_chunk() const noexcept { return origin_chunk_; }
+    [[nodiscard]] MacroCoord macro_shift() const noexcept { return macro_shift_; }
+    [[nodiscard]] std::uint64_t rebase_events() const noexcept { return rebase_events_; }
+    [[nodiscard]] std::uint64_t total_chunks_generated() const noexcept { return total_chunks_generated_; }
+    [[nodiscard]] std::uint64_t evicted_meshes() const noexcept { return evicted_meshes_; }
+    [[nodiscard]] LodRenderStats last_lod_stats() const noexcept { return last_lod_stats_; }
+    [[nodiscard]] std::size_t cached_mesh_count() const;
+    [[nodiscard]] std::size_t cached_plan_count() const;
+    [[nodiscard]] std::size_t active_entity_count() const;
+    [[nodiscard]] std::vector<WorldInteractiveEntity> snapshot_entities() const;
+    [[nodiscard]] bool has_checkpoint_breadcrumb() const noexcept;
+    [[nodiscard]] bool is_breadcrumb_beacon_active() const noexcept;
+    [[nodiscard]] std::size_t active_beacon_waypoint_count() const;
+    [[nodiscard]] float active_beacon_distance_m() const;
+    [[nodiscard]] std::size_t explored_node_count() const;
+    [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
+
+private:
+    struct ExploredNavNode {
+        Vec3Mm pos_mm{};
+        bool climb_or_swim{false};
+        std::vector<std::uint32_t> neighbors;
+    };
+    struct MeshKey {
+        ChunkCoord3D c{};
+        std::uint8_t lod{0};
+        friend constexpr bool operator==(MeshKey, MeshKey) noexcept = default;
+        friend constexpr auto operator<=>(MeshKey, MeshKey) noexcept = default;
+    };
+
+    struct SubjectGpuTemplate {
+        std::vector<render::GpuPresentationVertex> verts;
+        std::vector<std::uint32_t> indices;
+    };
+
+    void init_subject_templates();
+    void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    void evict_lru_locked();
+    std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, std::int64_t cz);
+    std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
+    BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
+
+    Seed128 master_seed_{};
+    WorldKey world_key_{};
+    generation::geology::GeologyContext geo_ctx_{};
+    JobSystem jobs_;
+    world::streaming::StreamDirector director_;
+
+    MacroCoord macro_shift_{};
+    ChunkCoord3D origin_chunk_{0, 0, 0};
+    std::size_t max_cached_meshes_{kDefaultInteractiveMeshCache};
+    std::size_t max_cached_plans_{kDefaultInteractivePlanCache};
+
+    // Pre-compiled canonical procedural 3D meshes (§13.2) for zero-stall 3D entity & tool rendering
+    SubjectGpuTemplate tpl_safety_lamp_{};
+    SubjectGpuTemplate tpl_survey_hammer_{};
+    SubjectGpuTemplate tpl_minecart_{};
+    SubjectGpuTemplate tpl_sluice_wheel_{};
+    SubjectGpuTemplate tpl_votive_amulet_{};
+    SubjectGpuTemplate tpl_parchment_map_{};
+    SubjectGpuTemplate tpl_ore_lump_{};
+    SubjectGpuTemplate tpl_lamp_oil_{};
+    SubjectGpuTemplate tpl_glow_flora_{};
+    SubjectGpuTemplate tpl_mycelial_cord_{};
+    SubjectGpuTemplate tpl_selenite_beam_{};
+    SubjectGpuTemplate tpl_climb_piton_{};
+    SubjectGpuTemplate tpl_survey_transit_{};
+    SubjectGpuTemplate tpl_xpbd_banner_{};
+    std::array<SubjectGpuTemplate, 6> tpl_fauna_{};
+
+    struct TalusMound {
+        ChunkCoord3D chunk{};
+        float gx{}, gy{}, gz{};
+        float radius_m{1.35f};
+    };
+
+    mutable std::mutex cache_mtx_;
+    std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
+    std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
+    std::map<ChunkCoord3D, bool> gate_open_states_;
+    std::map<ChunkCoord3D, float> sluice_water_deltas_;
+    std::map<ChunkCoord3D, float> sluice_target_deltas_;
+    std::map<ChunkCoord3D, float> sluice_built_deltas_;
+    std::map<ChunkCoord3D, std::uint32_t> chunk_excavations_;
+    std::map<ChunkCoord3D, bool> chunk_collapsed_;
+    std::vector<TalusMound> talus_mounds_;
+    std::vector<WorldInteractiveEntity> entities_;
+    std::vector<ThrownProjectile> projectiles_;
+    std::vector<ChalkBlazeMark> chalk_blazes_;
+    std::vector<GuidelineAnchor> guideline_anchors_;
+
+    // Epistemic Explored-Space Graph + Checkpoint Breadcrumb & Return Beacon
+    std::vector<ExploredNavNode> explored_nodes_;
+    float explore_sight_timer_s_{0.0f};
+    float beacon_refresh_timer_s_{0.0f};
+    bool has_breadcrumb_{false};
+    bool beacon_active_{false};
+    ChunkCoord3D breadcrumb_chunk_{0, 0, 0};
+    Vec3Mm breadcrumb_mm_{};
+    std::vector<Vec3Mm> beacon_path_mm_;
+    float beacon_path_length_m_{0.0f};
+
+    std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
+    std::set<MeshKey> in_flight_;
+    std::map<ChunkCoord3D, std::shared_ptr<geometry::SparseChunkVolume>> sparse_edits_;
+    std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
+
+    std::uint64_t frame_counter_{1};
+    std::uint64_t rebase_events_{0};
+    std::uint64_t total_chunks_generated_{0};
+    std::uint64_t evicted_meshes_{0};
+    float last_lod0_mesh_ms_{0.0f};
+    LodRenderStats last_lod_stats_{};
+};
+
+} // namespace islwe::runtime

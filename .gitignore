@@ -1,0 +1,42 @@
+# Build directories
+/build/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+
+# IDE & OS metadata
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Compiler & linker intermediates
+*.obj
+*.o
+*.pdb
+*.ilk
+*.idb
+*.lib
+*.a
+*.exe
+*.dll
+*.so
+*.dylib
+*.exp
+*.spv
+*.dmp
+
+# Runtime world containers, bundles & transient captures
+*.islwe
+*.islwe.tmp
+*.islwepak
+*.bmp
+*.wav
+crash_reports/
+support_bundle*/
+qa_captures/
+test_out/
+
+# Allow curated documentation screenshots
+!docs/images/*.png

@@ -1,0 +1,237 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+
+namespace islwe {
+
+// Two's-complement 128-bit integer (negative iff (hi >> 63) != 0)
+struct WideInt128 {
+    std::uint64_t lo{};
+    std::uint64_t hi{};
+
+    friend constexpr bool operator==(WideInt128, WideInt128) noexcept = default;
+};
+
+[[nodiscard]] constexpr WideInt128 wide_from_u64(std::uint64_t v) noexcept {
+    return WideInt128{v, 0ull};
+}
+
+[[nodiscard]] constexpr WideInt128 wide_from_i64(std::int64_t v) noexcept {
+    const std::uint64_t lo = static_cast<std::uint64_t>(v);
+    const std::uint64_t hi = (v < 0) ? ~0ull : 0ull;
+    return WideInt128{lo, hi};
+}
+
+[[nodiscard]] constexpr bool wide_is_neg(WideInt128 x) noexcept {
+    return (x.hi >> 63) != 0;
+}
+
+[[nodiscard]] constexpr bool wide_is_zero(WideInt128 x) noexcept {
+    return x.lo == 0 && x.hi == 0;
+}
+
+[[nodiscard]] constexpr WideInt128 wide_add(WideInt128 a, WideInt128 b) noexcept {
+    const std::uint64_t lo = a.lo + b.lo;
+    const std::uint64_t carry = (lo < a.lo) ? 1ull : 0ull;
+    return WideInt128{lo, a.hi + b.hi + carry};
+}
+
+[[nodiscard]] constexpr WideInt128 wide_neg(WideInt128 a) noexcept {
+    return wide_add(WideInt128{~a.lo, ~a.hi}, WideInt128{1ull, 0ull});
+}
+
+[[nodiscard]] constexpr WideInt128 wide_sub(WideInt128 a, WideInt128 b) noexcept {
+    const std::uint64_t lo = a.lo - b.lo;
+    const std::uint64_t borrow = (a.lo < b.lo) ? 1ull : 0ull;
+    return WideInt128{lo, a.hi - b.hi - borrow};
+}
+
+[[nodiscard]] constexpr int wide_cmp_u(WideInt128 a, WideInt128 b) noexcept {
+    if (a.hi != b.hi) return (a.hi < b.hi) ? -1 : 1;
+    if (a.lo != b.lo) return (a.lo < b.lo) ? -1 : 1;
+    return 0;
+}
+
+[[nodiscard]] constexpr int wide_cmp_s(WideInt128 a, WideInt128 b) noexcept {
+    const bool na = wide_is_neg(a);
+    const bool nb = wide_is_neg(b);
+    if (na != nb) return na ? -1 : 1;
+    return wide_cmp_u(a, b);
+}
+
+[[nodiscard]] constexpr WideInt128 wide_shl(WideInt128 a, unsigned shift) noexcept {
+    if (shift == 0) return a;
+    if (shift >= 128) return WideInt128{0, 0};
+    if (shift >= 64) return WideInt128{0, a.lo << (shift - 64)};
+    return WideInt128{a.lo << shift, (a.hi << shift) | (a.lo >> (64 - shift))};
+}
+
+[[nodiscard]] constexpr WideInt128 wide_shr_u(WideInt128 a, unsigned shift) noexcept {
+    if (shift == 0) return a;
+    if (shift >= 128) return WideInt128{0, 0};
+    if (shift >= 64) return WideInt128{a.hi >> (shift - 64), 0};
+    return WideInt128{(a.lo >> shift) | (a.hi << (64 - shift)), a.hi >> shift};
+}
+
+// Exact unsigned 64x64 -> 128 multiplication via four 32x32 partial products (portable constexpr)
+[[nodiscard]] constexpr WideInt128 wide_mul_u64(std::uint64_t a, std::uint64_t b) noexcept {
+    const std::uint64_t a0 = a & 0xFFFFFFFFull;
+    const std::uint64_t a1 = a >> 32;
+    const std::uint64_t b0 = b & 0xFFFFFFFFull;
+    const std::uint64_t b1 = b >> 32;
+
+    const std::uint64_t p00 = a0 * b0;
+    const std::uint64_t p01 = a0 * b1;
+    const std::uint64_t p10 = a1 * b0;
+    const std::uint64_t p11 = a1 * b1;
+
+    const std::uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFull) + (p10 & 0xFFFFFFFFull);
+    const std::uint64_t lo = (p00 & 0xFFFFFFFFull) | (mid << 32);
+    const std::uint64_t hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return WideInt128{lo, hi};
+}
+
+// Exact signed 64x64 -> 128 multiplication
+[[nodiscard]] constexpr WideInt128 wide_mul_i64(std::int64_t a, std::int64_t b) noexcept {
+    const bool neg = (a < 0) != (b < 0);
+    const std::uint64_t ua = (a < 0) ? (0ull - static_cast<std::uint64_t>(a)) : static_cast<std::uint64_t>(a);
+    const std::uint64_t ub = (b < 0) ? (0ull - static_cast<std::uint64_t>(b)) : static_cast<std::uint64_t>(b);
+    const WideInt128 prod = wide_mul_u64(ua, ub);
+    return neg ? wide_neg(prod) : prod;
+}
+
+// Wrapping 128x128 -> 128 multiplication
+[[nodiscard]] constexpr WideInt128 wide_mul(WideInt128 a, WideInt128 b) noexcept {
+    WideInt128 r = wide_mul_u64(a.lo, b.lo);
+    r.hi += a.hi * b.lo + a.lo * b.hi;
+    return r;
+}
+
+struct WideDivResult {
+    WideInt128 quotient{};
+    WideInt128 remainder{};
+};
+
+// 128-step binary shift-subtract restoring unsigned division
+[[nodiscard]] constexpr WideDivResult wide_divmod_u(WideInt128 num, WideInt128 den) noexcept {
+    if (wide_is_zero(den)) return {};
+    WideInt128 q{0, 0};
+    WideInt128 r{0, 0};
+    for (int i = 127; i >= 0; --i) {
+        r = wide_shl(r, 1);
+        const std::uint64_t bit = (i >= 64) ? ((num.hi >> (i - 64)) & 1ull) : ((num.lo >> i) & 1ull);
+        r.lo |= bit;
+        if (wide_cmp_u(r, den) >= 0) {
+            r = wide_sub(r, den);
+            if (i >= 64) {
+                q.hi |= (1ull << (i - 64));
+            } else {
+                q.lo |= (1ull << i);
+            }
+        }
+    }
+    return WideDivResult{q, r};
+}
+
+[[nodiscard]] constexpr WideInt128 wide_div_u(WideInt128 num, WideInt128 den) noexcept {
+    return wide_divmod_u(num, den).quotient;
+}
+
+[[nodiscard]] constexpr WideInt128 wide_div_s(WideInt128 num, WideInt128 den) noexcept {
+    if (wide_is_zero(den)) return {};
+    const bool neg = wide_is_neg(num) != wide_is_neg(den);
+    const WideInt128 un = wide_is_neg(num) ? wide_neg(num) : num;
+    const WideInt128 ud = wide_is_neg(den) ? wide_neg(den) : den;
+    const WideInt128 q = wide_div_u(un, ud);
+    return neg ? wide_neg(q) : q;
+}
+
+// Checked 64-bit signed arithmetic (§3.2) - never triggers signed UB
+[[nodiscard]] constexpr bool checked_add(std::int64_t a, std::int64_t b, std::int64_t* out) noexcept {
+    const std::uint64_t ua = static_cast<std::uint64_t>(a);
+    const std::uint64_t ub = static_cast<std::uint64_t>(b);
+    const std::uint64_t ur = ua + ub;
+    const std::int64_t r = static_cast<std::int64_t>(ur);
+    if ((b > 0 && r < a) || (b < 0 && r > a)) return false;
+    if (out) *out = r;
+    return true;
+}
+
+[[nodiscard]] constexpr bool checked_sub(std::int64_t a, std::int64_t b, std::int64_t* out) noexcept {
+    const std::uint64_t ua = static_cast<std::uint64_t>(a);
+    const std::uint64_t ub = static_cast<std::uint64_t>(b);
+    const std::uint64_t ur = ua - ub;
+    const std::int64_t r = static_cast<std::int64_t>(ur);
+    if ((b > 0 && r > a) || (b < 0 && r < a)) return false;
+    if (out) *out = r;
+    return true;
+}
+
+[[nodiscard]] constexpr bool checked_neg(std::int64_t a, std::int64_t* out) noexcept {
+    if (a == std::numeric_limits<std::int64_t>::min()) return false;
+    if (out) *out = -a;
+    return true;
+}
+
+[[nodiscard]] constexpr bool checked_mul(std::int64_t a, std::int64_t b, std::int64_t* out) noexcept {
+    const WideInt128 p = wide_mul_i64(a, b);
+    const std::int64_t lo_s = static_cast<std::int64_t>(p.lo);
+    const std::uint64_t expected_hi = (lo_s < 0) ? ~0ull : 0ull;
+    if (p.hi != expected_hi) return false;
+    if (out) *out = lo_s;
+    return true;
+}
+
+// Exact integer square roots (§3.2)
+[[nodiscard]] constexpr std::uint32_t isqrt64(std::uint64_t x) noexcept {
+    std::uint64_t rem = x;
+    std::uint64_t res = 0;
+    std::uint64_t bit = 1ull << 62;
+    while (bit > rem) bit >>= 2;
+    while (bit != 0) {
+        if (rem >= res + bit) {
+            rem -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return static_cast<std::uint32_t>(res);
+}
+
+[[nodiscard]] constexpr std::uint64_t isqrt128(WideInt128 x) noexcept {
+    WideInt128 rem = x;
+    WideInt128 res{0, 0};
+    WideInt128 bit{0, 1ull << 62}; // 1 << 126
+    while (wide_cmp_u(bit, rem) > 0) {
+        bit = wide_shr_u(bit, 2);
+    }
+    while (!wide_is_zero(bit)) {
+        const WideInt128 sum = wide_add(res, bit);
+        if (wide_cmp_u(rem, sum) >= 0) {
+            rem = wide_sub(rem, sum);
+            res = wide_add(wide_shr_u(res, 1), bit);
+        } else {
+            res = wide_shr_u(res, 1);
+        }
+        bit = wide_shr_u(bit, 2);
+    }
+    return res.lo;
+}
+
+// Canonical floor division & modulus (m > 0) (§3.2)
+[[nodiscard]] constexpr std::int64_t floor_div(std::int64_t a, std::int64_t m) noexcept {
+    const std::int64_t q = a / m;
+    const std::int64_t r = a % m;
+    return (r < 0) ? (q - 1) : q;
+}
+
+[[nodiscard]] constexpr std::int64_t floor_mod(std::int64_t a, std::int64_t m) noexcept {
+    const std::int64_t r = a % m;
+    return (r < 0) ? (r + m) : r;
+}
+
+} // namespace islwe

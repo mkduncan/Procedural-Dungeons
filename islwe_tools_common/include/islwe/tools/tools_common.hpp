@@ -1,0 +1,52 @@
+#pragma once
+
+#include "islwe/core/types.hpp"
+#include "islwe/core/utf8_json.hpp"
+#include "islwe/persistence/container_v2.hpp"
+#include "islwe/world/mod_sandbox.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace islwe::tools {
+
+// Unified CLI parser (§2.2)
+struct CliArgs {
+    std::string command;
+    std::map<std::string, std::string> options;
+    std::vector<std::string> positional;
+
+    static CliArgs parse(int argc, char** argv);
+    [[nodiscard]] bool has(std::string_view key) const noexcept;
+    [[nodiscard]] std::string get(std::string_view key, std::string_view def = "") const;
+    [[nodiscard]] std::int64_t get_i64(std::string_view key, std::int64_t def = 0) const;
+};
+
+// .islwepak deterministic content packager (§2.2, §19)
+struct PakBuildResult {
+    bool ok{false};
+    std::size_t entry_count{0};
+    Blake3Hash package_hash{};
+    std::string error;
+};
+
+[[nodiscard]] PakBuildResult build_islwepak(const std::filesystem::path& source_dir,
+                                            const std::filesystem::path& out_pak_path,
+                                            std::string_view package_id,
+                                            std::uint32_t explicit_load_rank = 100u);
+
+[[nodiscard]] Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path);
+
+// World tool helpers: diff, repair, compact, seedscan, conformance, slo (§2.2, §18.3)
+[[nodiscard]] JsonValue diff_world_containers(const std::filesystem::path& a, const std::filesystem::path& b);
+[[nodiscard]] JsonValue repair_world_container(const std::filesystem::path& path);
+[[nodiscard]] JsonValue compact_world_container(const std::filesystem::path& path);
+[[nodiscard]] JsonValue scan_seeds(std::uint64_t seed_start, std::uint32_t count);
+[[nodiscard]] JsonValue run_conformance_audit();
+[[nodiscard]] JsonValue run_slo_check();
+
+} // namespace islwe::tools

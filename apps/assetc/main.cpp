@@ -1,0 +1,46 @@
+#include "islwe/tools/tools_common.hpp"
+
+#include <iostream>
+
+// .islwepak Deterministic Content Packager & Sandbox Verifier (§2.2, §18.3, §19)
+int main(int argc, char** argv) {
+    using namespace islwe;
+    const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("help") || args.command == "help") {
+        std::cout << "Usage: islwe_assetc pack --in <dir> --out <file.islwepak> [--id <pkg_id>] [--rank <n>]\n"
+                  << "       islwe_assetc verify <file.islwepak>\n";
+        return 0;
+    }
+    const std::string cmd = args.command.empty() ? "help" : args.command;
+
+    JsonValue j = JsonValue::object();
+    if (cmd == "pack") {
+        const std::string src = args.get("in", "");
+        const std::string out = args.get("out", "");
+        const std::string id  = args.get("id", "islwe.content.pack");
+        const auto rank = static_cast<std::uint32_t>(args.get_i64("rank", 100));
+        const auto r = tools::build_islwepak(src, out, id, rank);
+        j["ok"] = r.ok;
+        j["entries"] = static_cast<std::int64_t>(r.entry_count);
+        j["package_hash"] = hex_encode(r.package_hash);
+        if (!r.ok) j["error"] = r.error;
+    } else if (cmd == "verify") {
+        const std::string pak = args.get("in", args.positional.empty() ? "" : args.positional[0]);
+        auto res = tools::verify_islwepak(pak);
+        j["ok"] = res.has_value();
+        if (res) {
+            j["package_id"] = res->package_id_utf8;
+            j["load_rank"] = static_cast<std::int64_t>(res->explicit_load_rank);
+            j["entries"] = static_cast<std::int64_t>(res->entry_paths.size());
+            j["content_hash"] = hex_encode(res->content_hash);
+        } else {
+            j["error"] = res.error().message;
+        }
+    } else {
+        j["ok"] = true;
+        j["usage"] = "islwe_assetc pack --in <dir> --out <file.islwepak> [--id <pkg_id>] | verify <file.islwepak>";
+    }
+
+    std::cout << j.to_canonical_json() << "\n";
+    return j["ok"].as_bool() ? 0 : 1;
+}

@@ -1,0 +1,130 @@
+#pragma once
+
+#include "islwe/core/checked_math.hpp"
+#include "islwe/core/crypto.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
+
+namespace islwe::math {
+
+inline constexpr std::int64_t kOneQ16    = 65536LL;
+inline constexpr std::int64_t kHalfQ16   = 32768LL;
+inline constexpr std::int64_t kPiQ16     = 205887LL;
+inline constexpr std::int64_t kTwoPiQ16  = 411775LL;
+inline constexpr std::int64_t kHalfPiQ16 = 102944LL;
+
+struct FixedRatioQ16_16 {
+    std::int64_t raw{}; // 65536 == 1.0
+    [[nodiscard]] static constexpr FixedRatioQ16_16 from_int(std::int64_t v) noexcept {
+        return FixedRatioQ16_16{v * kOneQ16};
+    }
+    [[nodiscard]] constexpr double to_double() const noexcept {
+        return static_cast<double>(raw) / 65536.0;
+    }
+    friend constexpr bool operator==(FixedRatioQ16_16, FixedRatioQ16_16) noexcept = default;
+    friend constexpr auto operator<=>(FixedRatioQ16_16, FixedRatioQ16_16) noexcept = default;
+};
+
+struct UnitRatioU16 {
+    std::uint16_t raw{}; // [0, 65535] -> raw / 65535
+    [[nodiscard]] constexpr double to_double() const noexcept {
+        return static_cast<double>(raw) / 65535.0;
+    }
+    friend constexpr bool operator==(UnitRatioU16, UnitRatioU16) noexcept = default;
+    friend constexpr auto operator<=>(UnitRatioU16, UnitRatioU16) noexcept = default;
+};
+
+// Overflow-free rounded Q16.16 multiplication, bit-identical to floor_div(a * b + 32768LL, 65536LL)
+[[nodiscard]] constexpr std::int64_t mul_q16(std::int64_t a, std::int64_t b) noexcept {
+    const WideInt128 p = wide_add(wide_mul_i64(a, b), wide_from_i64(32768LL));
+    const std::uint64_t shifted = (p.lo >> 16) | (p.hi << 48);
+    return static_cast<std::int64_t>(shifted);
+}
+
+[[nodiscard]] constexpr std::int64_t div_q16(std::int64_t a, std::int64_t b) noexcept {
+    if (b == 0) return (a >= 0) ? 0x7FFFFFFFLL : -0x7FFFFFFFLL;
+    const WideInt128 num = wide_shl(wide_from_i64(a), 16);
+    const WideInt128 q = wide_div_s(num, wide_from_i64(b));
+    return static_cast<std::int64_t>(q.lo);
+}
+
+[[nodiscard]] constexpr std::int64_t sqrt_q16(std::int64_t x_q16) noexcept {
+    if (x_q16 <= 0) return 0;
+    const WideInt128 scaled = wide_shl(wide_from_u64(static_cast<std::uint64_t>(x_q16)), 16);
+    return static_cast<std::int64_t>(isqrt128(scaled));
+}
+
+[[nodiscard]] constexpr std::int64_t lerp_q16(std::int64_t a, std::int64_t b, std::int64_t t_q16) noexcept {
+    return a + mul_q16(b - a, t_q16);
+}
+
+// Overflow-free Minimax Horner sin_q16 & cos_q16 (§3.3)
+[[nodiscard]] constexpr std::int64_t sin_q16(std::int64_t angle_q16) noexcept {
+    std::int64_t a = floor_mod(angle_q16 + 205887LL, 411775LL) - 205887LL;
+    if (a > 102944LL) a = 205887LL - a;
+    else if (a < -102944LL) a = -205887LL - a;
+    const std::int64_t x2 = mul_q16(a, a);
+    std::int64_t p = 542LL - mul_q16(x2, 11LL);
+    p = 10922LL - mul_q16(x2, p);
+    p = 65536LL - mul_q16(x2, p);
+    return std::clamp<std::int64_t>(mul_q16(a, p), -65536LL, 65536LL);
+}
+
+[[nodiscard]] constexpr std::int64_t cos_q16(std::int64_t angle_q16) noexcept {
+    return sin_q16(angle_q16 + 102944LL);
+}
+
+// Single Canonical 16-Iteration Integer CORDIC atan2_q16 (INT64_MIN-safe) (§3.3)
+inline constexpr std::int64_t kCordicAtanQ16[16] = {
+    51472, 30386, 16055, 8150, 4091, 2047, 1024, 512,
+    256,   128,   64,    32,   16,   8,    4,    2
+};
+
+[[nodiscard]] constexpr std::int64_t atan2_q16(std::int64_t y, std::int64_t x) noexcept {
+    if (x == 0 && y == 0) return 0;
+    const std::uint64_t ax = (x < 0) ? (0ull - static_cast<std::uint64_t>(x)) : static_cast<std::uint64_t>(x);
+    const std::uint64_t ay = (y < 0) ? (0ull - static_cast<std::uint64_t>(y)) : static_cast<std::uint64_t>(y);
+    const int bw = std::bit_width(std::max(ax, ay));
+    const int shift = (bw > 30) ? (bw - 30) : 0;
+    std::int64_t u = static_cast<std::int64_t>(ax >> shift) << 16;
+    std::int64_t v = static_cast<std::int64_t>(ay >> shift) << 16;
+    std::int64_t z = 0;
+    for (int i = 0; i < 16 && v != 0; ++i) {
+        const std::int64_t du = (v < 0) ? -((-v) >> i) : (v >> i);
+        const std::int64_t dv = u >> i;
+        if (v > 0) { u += du; v -= dv; z += kCordicAtanQ16[i]; }
+        else       { u -= du; v += dv; z -= kCordicAtanQ16[i]; }
+    }
+    if (x < 0) z = 205887LL - z;
+    return (y < 0) ? -z : z;
+}
+
+// Octave-Continuous exp2_q16 & exp_q16 (§3.3)
+[[nodiscard]] constexpr std::int64_t exp2_q16(std::int64_t x_q16) noexcept {
+    if (x_q16 <= -1048576LL) return 0;
+    if (x_q16 >= 983040LL)   return 0x7FFFFFFFLL;
+    const std::int64_t n = floor_div(x_q16, 65536LL);
+    const std::int64_t f = floor_mod(x_q16, 65536LL);
+    std::int64_t p = 11LL;
+    p = 87LL    + mul_q16(f, p);
+    p = 630LL   + mul_q16(f, p);
+    p = 3638LL  + mul_q16(f, p);
+    p = 15744LL + mul_q16(f, p);
+    p = 45426LL + mul_q16(f, p);
+    const std::int64_t val = 65536LL + mul_q16(f, p);
+    return (n >= 0) ? (val << n) : (val >> (-n));
+}
+
+[[nodiscard]] constexpr std::int64_t exp_q16(std::int64_t x_q16) noexcept {
+    return exp2_q16(mul_q16(x_q16, 94548LL)); // log2(e) * 65536 = 94548
+}
+
+// Single-formula canonical Bernoulli (§3.5)
+[[nodiscard]] constexpr bool bernoulli(UnitRatioU16 p, const std::array<std::uint32_t, 4>& block) noexcept {
+    return bernoulli_raw(p.raw, block);
+}
+
+} // namespace islwe::math

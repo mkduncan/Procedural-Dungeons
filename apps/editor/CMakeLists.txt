@@ -1,0 +1,20 @@
+add_executable(islwe_editor
+    main.cpp
+)
+target_link_libraries(islwe_editor PRIVATE
+    ISLWE::core
+    ISLWE::math
+    ISLWE::config
+    ISLWE::geometry
+    ISLWE::world
+    ISLWE::generation
+    ISLWE::persistence
+    ISLWE::simulation
+    ISLWE::text
+    ISLWE::platform
+    ISLWE::render_vk
+    ISLWE::debug_deck
+    ISLWE::tools_common
+    ISLWE::infinite_streamer
+)
+islwe_configure_target(islwe_editor)

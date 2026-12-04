@@ -1,0 +1,25 @@
+add_executable(islwe_showcase
+    main.cpp
+)
+target_link_libraries(islwe_showcase PRIVATE
+    ISLWE::core
+    ISLWE::math
+    ISLWE::config
+    ISLWE::geometry
+    ISLWE::world
+    ISLWE::generation
+    ISLWE::persistence
+    ISLWE::physics
+    ISLWE::navigation
+    ISLWE::simulation
+    ISLWE::media
+    ISLWE::audio
+    ISLWE::text
+    ISLWE::platform
+    ISLWE::render_vk
+    ISLWE::debug_deck
+    ISLWE::release_support
+    ISLWE::tools_common
+    ISLWE::infinite_streamer
+)
+islwe_configure_target(islwe_showcase)

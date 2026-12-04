@@ -1,0 +1,163 @@
+#pragma once
+
+#include "islwe/core/spatial.hpp"
+#include "islwe/core/types.hpp"
+#include "islwe/generation/geology.hpp"
+#include "islwe/world/channels.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace islwe::generation::constructed {
+
+// 9.1 Multi-Story Ancient Subterranean Dungeon (ALG-DUNGEON-GRAMMAR-v2)
+enum class DungeonRoomRole : std::uint8_t {
+    EntryVestibule = 0,
+    PillaredNave = 1,
+    SpiralStepwellShaft = 2,
+    BridgeCrossing = 3,
+    Guardroom = 4,
+    CatacombCrypt = 5,
+    HydraulicSluiceChamber = 6,
+    SanctumAltar = 7,
+    SecretHollowVault = 8, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess!)
+};
+
+enum class GateMechanismKind : std::uint8_t {
+    KeyRingEmblem = 0,     // Non-consumable persistent emblem
+    CounterweightLever = 1,// Mechanical counterweight lever
+    HydraulicSluiceWheel = 2,
+};
+
+struct DungeonRoom {
+    std::uint32_t id{0};
+    DungeonRoomRole role{DungeonRoomRole::PillaredNave};
+    AabbMm bounds{};
+    std::int32_t story_level{0};
+    bool has_fair_trap{false};
+    std::string trap_telegraph; // "protruding_35mm_plate" | "visible_dart_embrasure" | "audible_tripwire"
+    std::int32_t secret_wall_thickness_mm{0}; // 850 mm for SecretHollowVault
+};
+
+struct DungeonEdge {
+    std::uint32_t from{0};
+    std::uint32_t to{0};
+    bool gated{false};
+    std::uint8_t gate_bit{0}; // 0..3
+    bool one_way_shortcut{false};
+    bool requires_drained_water{false};
+};
+
+struct LockKeyPlacement {
+    std::uint8_t gate_bit{0};
+    GateMechanismKind mechanism{GateMechanismKind::CounterweightLever};
+    std::uint32_t placed_in_room{0};
+    std::uint32_t unlocks_edge_index{0};
+};
+
+struct LockKeyPlan {
+    std::vector<LockKeyPlacement> placements;
+    std::uint32_t sluice_wheel_room{0};
+    bool has_water_puzzle{false};
+};
+
+struct DungeonPlan {
+    StableId dungeon_id{};
+    AabbMm bounds{};
+    std::uint32_t entry_room{0};
+    std::uint32_t sanctum_room{0};
+    std::uint32_t secret_vault_room{0};
+    std::vector<DungeonRoom> rooms;
+    std::vector<DungeonEdge> edges;
+    LockKeyPlan lock_plan{};
+    bool verified_no_softlock{false};
+};
+
+[[nodiscard]] DungeonPlan generate_dungeon(const WorldKey& world_key,
+                                           ChunkCoord3D chunk,
+                                           AabbMm volume_bounds);
+
+// Exhaustive state-space BFS over (room, gate_bitmask, water_level_state):
+// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§9.1)!
+[[nodiscard]] bool verify_no_softlock_states(const DungeonPlan& plan);
+
+// 9.2 Historical Mine Optimization Planner (ALG-MINE-HISTORICAL-OPT-v2)
+struct MineExtractionBlock {
+    Vec3Mm center_mm{};
+    std::int64_t mineral_value{0};
+    std::int64_t excavate_cost{0};
+    std::int64_t hoist_cost{0};
+    std::int64_t shoring_cost{0};
+    std::int64_t drainage_cost{0};
+    std::int64_t net_profit_j{0};
+    bool mined{false};
+};
+
+struct MinePlan {
+    StableId mine_id{};
+    ChunkCoord3D chunk{};
+    Vec3Mm collar_mm{};
+    std::vector<MineExtractionBlock> blocks;
+    std::vector<Vec3Mm> hoist_shaft_stations;
+    std::vector<std::pair<Vec3Mm, Vec3Mm>> haulage_drifts;
+    bool has_counterweight_hoist{false};
+    bool has_minecart_rails{false};
+    bool has_gravity_sough{false};
+    bool has_ventilation_brattices{false};
+    bool has_oak_shoring{false};
+    bool abandoned{false};
+    std::string abandonment_reason;
+};
+
+[[nodiscard]] MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
+                                 ChunkCoord3D chunk,
+                                 const WorldPosition& center_pos);
+
+// 9.3 Hydraulic Infrastructure & Subterranean Settlements
+struct HydraulicWorksPlan {
+    bool has_arched_bridge{false};
+    std::int32_t bridge_approach_clearance_mm{3400}; // >= 3.2 m
+    bool bridge_perpendicular_to_river{true};
+    bool has_sluice_gate{false};
+    bool has_inverted_u_siphon{false};
+    bool has_undershot_waterwheel{false};
+    std::string driven_machine{"ore_stamp_mill"};
+};
+
+enum class SettlementPlotKind : std::uint8_t {
+    CommonsHall = 0,
+    HydraulicForge = 1,
+    MushroomTerrace = 2,
+    Cistern = 3,
+    WatchBastion = 4,
+    LiftHeadframe = 5,
+    DeepObservatory = 6,
+};
+
+struct SettlementPlot {
+    StableId plot_id{};
+    SettlementPlotKind kind{SettlementPlotKind::CommonsHall};
+    AabbMm bounds{};
+};
+
+struct SettlementPlan {
+    StableId hold_id{};
+    std::string name;
+    world::CultureId culture{world::CultureId::Delver};
+    HydraulicWorksPlan hydraulics{};
+    std::vector<SettlementPlot> plots;
+};
+
+[[nodiscard]] HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key,
+                                                      ChunkCoord3D chunk,
+                                                      bool has_river,
+                                                      std::int32_t river_width_mm);
+
+[[nodiscard]] SettlementPlan plan_settlement(const WorldKey& world_key,
+                                             ChunkCoord3D chunk,
+                                             Vec3Mm origin_mm,
+                                             world::CultureId culture,
+                                             world::SpatialAnchorChannel& anchors);
+
+} // namespace islwe::generation::constructed

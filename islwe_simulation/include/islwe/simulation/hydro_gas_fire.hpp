@@ -1,0 +1,57 @@
+#pragma once
+
+#include "islwe/core/types.hpp"
+#include "islwe/world/channels.hpp"
+
+#include <cstdint>
+
+namespace islwe::simulation {
+
+struct SafetyLampReading {
+    std::int32_t o2_permille{209};      // e.g., 209 == 20.9%
+    std::int32_t ch4_permille{0};       // e.g., 25 == 2.5%
+    std::int32_t co2_permille{8};
+    std::int32_t methane_halo_q16{0};   // Pale-blue aureole cap when CH4 in [1.0%, 4.9%]
+    bool flame_dim_red{false};          // True when O2 < 16.5%
+    bool flame_extinguished{false};     // True when O2 < 12.5%
+    bool explosive_envelope{false};     // True when CH4 in [5.0%, 15.0%] and O2 >= 12.0%
+};
+
+struct FireStepReport {
+    std::uint32_t fires_burned{0};
+    std::uint32_t fires_extinguished_low_o2{0};
+    std::uint32_t firedamp_deflagrations{0};
+};
+
+// Total conserved liquid water across all HydroGraph chambers + active FlashFloodGrids (exact mL)
+[[nodiscard]] std::int64_t total_hydro_water_mL(const world::World& w) noexcept;
+
+// Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1)
+void step_hydrology(world::World& w, std::int32_t dt_ms);
+
+// Injects conserved water volume from chamber into chunk-local 32x32 FlashFloodGrid (§8.1)
+bool inject_flash_flood_surge(world::World& w,
+                              std::uint32_t donor_chamber_idx,
+                              ChunkCoord3D chunk,
+                              int cell_x,
+                              int cell_z,
+                              std::int64_t volume_mL,
+                              std::uint32_t target_sump_idx);
+
+// Steps local 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ms);
+
+// Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms);
+
+// 3-Zone vertical buoyancy stratification + barometric/chimney wind mixing (§8.2)
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms);
+
+// Shielded Davy/Geordie Miner's Safety Lamp diegetic gas diagnostics (§8.2)
+[[nodiscard]] SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
+                                                     std::uint8_t gas_zone) noexcept;
+
+// Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§8.2)
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms);
+
+} // namespace islwe::simulation

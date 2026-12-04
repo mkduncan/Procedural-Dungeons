@@ -1,0 +1,140 @@
+#pragma once
+
+#include "islwe/core/types.hpp"
+#include "islwe/world/channels.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+namespace islwe::simulation {
+
+// 10.2 Sunlight-Free 12-Species Troglomorphic Biosphere Catalog
+struct SpeciesDef {
+    std::uint8_t id{};
+    std::string_view logical_id;
+    std::uint8_t trophic_level{}; // 0=primary/chemo, 1=grazer/detritivore, 2=predator
+    std::int64_t adult_mass_mg{};
+    std::uint8_t min_regime{};
+    std::uint8_t max_regime{};
+    bool blind_predator{false};
+};
+
+[[nodiscard]] const std::array<SpeciesDef, 12>& species_catalog() noexcept;
+
+// 10.3 Strictly Gram-Conserved 18 Goods & 12 Recipes Catalog
+struct GoodDef {
+    std::uint8_t id{};
+    std::string_view logical_id;
+    std::int32_t base_credits{};
+    std::int64_t unit_mass_g{};
+};
+
+struct Ingredient {
+    std::uint8_t good_id{};
+    std::int64_t count{};
+};
+
+struct RecipeDef {
+    std::uint8_t id{};
+    std::string_view recipe_id;
+    std::array<Ingredient, 3> inputs{};
+    std::uint8_t input_count{};
+    std::array<Ingredient, 2> outputs{};
+    std::uint8_t output_count{};
+    std::int64_t hcal_h2o_sink_g{}; // Exact mL water vapor sink into Hcal
+    std::int64_t hcal_co2_sink_g{}; // Exact g CO2 exhaust sink into Hcal
+    std::int64_t duration_ticks{};
+};
+
+[[nodiscard]] const std::array<GoodDef, 18>& goods_catalog() noexcept;
+[[nodiscard]] const std::array<RecipeDef, 12>& recipes_catalog() noexcept;
+
+// Verifies exact integer gram equality (inputs_g == outputs_g + hcal_h2o_sink_g + hcal_co2_sink_g)
+[[nodiscard]] bool verify_recipe_gram_balance(const RecipeDef& r,
+                                              std::int64_t* inputs_g_out = nullptr,
+                                              std::int64_t* outputs_plus_sinks_g_out = nullptr) noexcept;
+
+// Executes a crafting recipe on a hold stockpile, conserving 100% mass across Xi goods + Hcal sinks
+[[nodiscard]] bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe_id);
+
+// 10.1 Epochal Pre-Play World History Genesis (100..500 years across all 10 WorldEventTypes)
+void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
+
+// 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
+void step_ecology(world::World& w, std::int32_t dt_ms);
+
+// 10.3 Economy & Physical Caravan Transit Step
+void step_economy(world::World& w, std::int32_t dt_ms);
+
+// 10.4 Tri-Modal Subterranean Sensory AI (Zero Omniscience)
+struct SensoryQuery {
+    bool observer_is_blind_troglomorph{false};
+    std::int32_t target_illuminance_millilux{0}; // 0 when lantern doused in pitch blackness!
+    std::int32_t distance_mm{5000};
+    std::int32_t emitted_sound_db{40};
+    std::int32_t portal_bends{0};
+    std::int32_t closed_doors{0};
+    bool downwind_from_target{false};
+    std::int32_t wind_flux_mL{0};
+};
+
+struct SensoryResult {
+    bool detected_by_sight{false};
+    bool detected_by_hearing{false};
+    bool detected_by_scent{false};
+    std::int32_t max_sight_range_mm{0};
+    std::int32_t received_sound_db{0};
+};
+
+[[nodiscard]] SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept;
+
+// 10.4 Overdue Expedition Rescue Dispatch & Epistemic Parchment Map Authoring (Kappa != Theta)
+std::uint32_t step_expeditions_and_rescues(world::World& w);
+world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_id);
+
+// 10.5 Five Realization Tiers (R0 <-> R4) conserving exact integer stocks & single-custodian artifacts
+void transition_region_tier(world::World& w, ChunkCoord3D region, world::RealizationTier target_tier);
+[[nodiscard]] bool verify_single_custodian_artifacts(const world::World& w) noexcept;
+
+// Master fixed-step authoritative simulation tick (20 Hz / 50 ms)
+void step_world_tick(world::World& w, std::int32_t dt_ms = 50);
+
+// Clock Drivers (§10.5)
+enum class ClockDriverKind : std::uint8_t {
+    RealTime = 0,  // 20 Hz / 50 ms fixed authoritative step
+    TurnBased = 1, // Explicit turn advance
+    Replay = 2,    // Deterministic recorded input playback
+};
+
+struct RecordedCommand {
+    WorldTime at_tick{};
+    std::string command_type;
+    std::int64_t arg0{0};
+    std::int64_t arg1{0};
+};
+
+class ClockSession {
+public:
+    explicit ClockSession(ClockDriverKind kind = ClockDriverKind::RealTime, std::int32_t fixed_step_ms = 50)
+        : kind_(kind), fixed_step_ms_(fixed_step_ms) {}
+
+    void set_replay_log(std::vector<RecordedCommand> log);
+    std::uint32_t advance_real_time(world::World& w, std::int32_t elapsed_ms);
+    void advance_turn(world::World& w, std::int32_t turn_ms = 1000);
+    std::uint32_t advance_replay_to(world::World& w, WorldTime target_tick);
+
+    [[nodiscard]] ClockDriverKind kind() const noexcept { return kind_; }
+    [[nodiscard]] std::uint64_t total_steps() const noexcept { return total_steps_; }
+
+private:
+    ClockDriverKind kind_{ClockDriverKind::RealTime};
+    std::int32_t fixed_step_ms_{50};
+    std::int32_t accumulator_ms_{0};
+    std::uint64_t total_steps_{0};
+    std::vector<RecordedCommand> replay_log_;
+    std::size_t replay_cursor_{0};
+};
+
+} // namespace islwe::simulation

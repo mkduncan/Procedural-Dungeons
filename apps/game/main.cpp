@@ -1,0 +1,986 @@
+#include "infinite_world.hpp"
+#include "loopback_server.hpp"
+
+#include "islwe/audio/audio_engine.hpp"
+#include "islwe/config/config.hpp"
+#include "islwe/media/audio_synth.hpp"
+#include "islwe/media/voice_klatt.hpp"
+#include "islwe/persistence/container_v2.hpp"
+#include "islwe/physics/physics.hpp"
+#include "islwe/platform/platform.hpp"
+#include "islwe/release_support/release_support.hpp"
+#include "islwe/render/renderer.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
+#include "islwe/simulation/living_world.hpp"
+#include "islwe/text/text_shaper.hpp"
+#include "islwe/tools/tools_common.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+
+// NOTE: islwe_game MUST NEVER include or link islwe/ui/immediate_deck.hpp (§1.3 #7, §16.4 #3).
+
+namespace {
+
+using namespace islwe;
+
+int run_smoke(std::uint32_t threads) {
+    ScopedDeterministicFp fp;
+    const Seed128 seed = seed128_from_u64(0x1517E2026ull, 777ull);
+    auto rules = config::resolve_rule_stack("determinism_reference", seed);
+    if (!rules) return 1;
+
+    world::World w = world::World::create(seed, *rules);
+    simulation::run_world_genesis(w, 200u);
+
+    JobSystem jobs(threads);
+    std::vector<std::uint64_t> job_vals(16u, 0u);
+    jobs.parallel_for_deterministic(job_vals.size(), [&](std::size_t idx) {
+        job_vals[idx] = static_cast<std::uint64_t>(idx * idx + 17u);
+    });
+    std::uint64_t job_sum = 0;
+    for (auto v : job_vals) job_sum += v;
+
+    simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
+    clock.advance_real_time(w, 1000); // 20 authoritative ticks
+
+    runtime::InfiniteWorldStreamer streamer(seed, threads);
+    float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+    streamer.update_player(lx, ly, lz, 0.0f, 0.0f, -4.0f, true);
+    lz -= 34.0f; // Walk North into (0, 0, -1)
+    streamer.update_player(lx, ly, lz, 0.0f, 0.0f, -4.0f, true);
+
+    JsonValue j = JsonValue::object();
+    j["ok"] = (streamer.origin_chunk().z == -1 && streamer.rebase_events() >= 1u);
+    j["mode"] = "smoke";
+    j["authoritative_hash"] = hex_encode(w.compute_authoritative_hash());
+    j["identity_hash"] = hex_encode(w.Omega.rules.identity_hash);
+    j["gameplay_hash"] = hex_encode(w.Omega.rules.gameplay_hash);
+    j["chunk_z"] = streamer.origin_chunk().z;
+    j["rebase_events"] = static_cast<std::int64_t>(streamer.rebase_events());
+    j["job_sum"] = static_cast<std::int64_t>(job_sum);
+    std::cout << j.to_canonical_json() << "\n";
+    return j["ok"].as_bool() ? 0 : 1;
+}
+
+int run_determinism_check(std::uint32_t threads) {
+    ScopedDeterministicFp fp;
+    const Seed128 seed = seed128_from_u64(0x5EED1234ull, 0xCAFEBABEull);
+    auto run_once = [&](std::uint32_t th) -> std::string {
+        auto rules = config::resolve_rule_stack("determinism_reference", seed);
+        world::World w = world::World::create(seed, *rules);
+        simulation::run_world_genesis(w, 220u);
+        for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50);
+        JobSystem js(th);
+        std::vector<Blake3Hash> hashes(8);
+        js.parallel_for_deterministic(8u, [&](std::size_t idx) {
+            std::uint8_t b[8];
+            encode_u64_le(b, static_cast<std::uint64_t>(idx));
+            hashes[idx] = blake3_keyed_hash(w.Omega.world_key, b);
+        });
+        std::vector<std::uint8_t> agg;
+        for (const auto& h : hashes) agg.insert(agg.end(), h.begin(), h.end());
+        const Blake3Hash par_h = blake3_hash(agg);
+        JsonValue r = w.summarize_canonical();
+        r["parallel_hash"] = hex_encode(par_h);
+        return r.to_canonical_json();
+    };
+
+    const std::string h1 = run_once(1u);
+    const std::string hn = run_once(std::max(1u, threads));
+    const bool eq = (h1 == hn);
+    JsonValue out = JsonValue::object();
+    out["ok"] = eq;
+    out["mode"] = "determinism-check";
+    out["single_vs_multi_identical"] = eq;
+    out["digest"] = hex_encode(blake3_hash(h1));
+    std::cout << out.to_canonical_json() << "\n";
+    return eq ? 0 : 1;
+}
+
+int run_inspect_presentation(const tools::CliArgs& args) {
+    const Seed128 seed = seed128_from_u64(0x1517E2026ull, 42ull);
+    runtime::InfiniteWorldStreamer streamer(seed, 1u);
+    float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+    streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+
+    render::VulkanRenderer vk;
+    render::RendererInitOptions opts{};
+    opts.width = 1280; opts.height = 720; opts.offscreen = true; opts.shadow_cubemap_size = 512;
+    const Status st = vk.init(opts);
+
+    bool rendered = false;
+    bool captured = false;
+    if (st.ok()) {
+        text::GlyphAtlas512 atlas;
+        render::HudCanvas hud(opts.width, opts.height, &atlas);
+        hud.add_rect(14.0f, 14.0f, 520.0f, 44.0f, 0.04f, 0.06f, 0.10f, 0.78f);
+        hud.add_text(22.0f, 22.0f, 1.5f, "CHUNK (0,0,0) | DEPTH -12M | O2 20.9% | CH4 0.0%", 0.94f, 0.96f, 0.98f, 1.0f);
+        vk.upload_glyph_atlas(atlas);
+
+        render::RenderFrameDesc frame{};
+        streamer.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    frame.world_vertices, frame.world_indices, frame.lights);
+        const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(opts.width) / static_cast<float>(opts.height));
+        const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
+        frame.push.mvp = render::mul_mat4(proj, view);
+        frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
+        frame.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
+        frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.032f};
+        frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+        frame.hud_vertices = hud.vertices();
+        frame.render_shadows = true;
+        rendered = vk.render_frame(frame).ok();
+        if (rendered && args.has("screenshot")) {
+            captured = vk.capture_screenshot_bmp(args.get("screenshot")).ok();
+        }
+        vk.shutdown();
+    }
+
+    JsonValue j = JsonValue::object();
+    j["ok"] = rendered;
+    j["mode"] = "inspect-presentation";
+    j["vulkan_ok"] = st.ok();
+    j["rendered"] = rendered;
+    j["captured"] = captured;
+    std::cout << j.to_canonical_json() << "\n";
+    return rendered ? 0 : 1;
+}
+
+int run_play(const tools::CliArgs& args) {
+    release_support::install_crash_handlers("crash_reports");
+    const std::string preset = args.get("preset", "default");
+    if (!config::is_valid_rule_preset(preset)) {
+        JsonValue err = JsonValue::object();
+        err["ok"] = false;
+        err["error"] = "invalid preset: " + preset;
+        std::cout << err.to_canonical_json() << "\n";
+        return 2; // Fail closed on invalid preset (§18.1)
+    }
+
+    const Seed128 seed = seed128_from_u64(0x1517E2026ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
+    auto rules_res = config::resolve_rule_stack(preset, seed);
+    if (!rules_res) return 2;
+
+    const std::string world_path = args.get("world", "");
+    const bool create_new = args.has("new");
+    world::World w = world::World::create(seed, *rules_res);
+
+    if (!world_path.empty()) {
+        if (std::filesystem::exists(world_path)) {
+            auto sc = persistence::SaveContainer::open_existing(world_path);
+            if (!sc) {
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = "failed to open world: " + sc.error().message;
+                std::cout << err.to_canonical_json() << "\n";
+                return 2;
+            }
+            auto loaded = sc->load_world_snapshot();
+            if (!loaded) {
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = "failed to load world snapshot";
+                std::cout << err.to_canonical_json() << "\n";
+                return 2;
+            }
+            w = std::move(*loaded);
+        } else if (create_new) {
+            simulation::run_world_genesis(w, rules_res->identity.history_years);
+            auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, w.Omega.master_seed);
+            if (sc) (void)sc->save_world_snapshot(w, true);
+        } else {
+            // Fail closed if --world is missing without --new (§18.1)
+            JsonValue err = JsonValue::object();
+            err["ok"] = false;
+            err["error"] = "world file does not exist (pass --new to create): " + world_path;
+            std::cout << err.to_canonical_json() << "\n";
+            return 2;
+        }
+    } else {
+        simulation::run_world_genesis(w, rules_res->identity.history_years);
+    }
+
+    const bool offscreen = args.has("offscreen");
+    const std::int64_t max_frames = args.get_i64("frames", offscreen ? 4 : 0);
+
+    platform::Platform plat;
+    if (!offscreen) {
+        platform::WindowConfig wcfg{};
+        wcfg.title = "ISLWE — Infinite Subterranean Living-World Engine";
+        wcfg.width = 1440;
+        wcfg.height = 900;
+        wcfg.video = true;
+        if (!plat.init(wcfg)) return 1;
+    }
+
+    render::VulkanRenderer vk;
+    render::RendererInitOptions ropts{};
+    ropts.width = offscreen ? 1280u : plat.width();
+    ropts.height = offscreen ? 720u : plat.height();
+    ropts.offscreen = offscreen;
+    ropts.shadow_cubemap_size = w.Omega.rules.presentation.shadow_cubemap_size;
+    ropts.window = plat.native_handle();
+    if (!vk.init(ropts).ok()) return 1;
+
+    audio::Mixer mixer;
+    audio::AudioDevice audio_dev;
+    audio_dev.start(&mixer, !offscreen);
+
+    // Pre-bake rich 48 kHz multi-variant physical SFX bank + start non-repetitive generative soundscape & music!
+    const auto& wk = w.Omega.world_key;
+    const std::array<std::vector<float>, 4> sfx_step_stone = {
+        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.5f, 130u, 11u).pcm_mono,
+        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.8f, 135u, 12u).pcm_mono,
+        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.2f, 125u, 13u).pcm_mono,
+        media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 4.0f, 140u, 14u).pcm_mono,
+    };
+    const std::array<std::vector<float>, 4> sfx_drips = {
+        media::audio::synthesize_water(wk, 1.2f, 220u, 21u),
+        media::audio::synthesize_water(wk, 2.0f, 240u, 22u),
+        media::audio::synthesize_water(wk, 3.1f, 260u, 23u),
+        media::audio::synthesize_water(wk, 4.4f, 280u, 24u),
+    };
+    const auto sfx_step_wood     = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 1.1f, 120u, 2u).pcm_mono;
+    const auto sfx_step_iron     = media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 2.5f, 140u, 3u).pcm_mono;
+    const auto sfx_step_mycelium = media::audio::synthesize_organic(wk, 3u, 240u, 30u);
+    const auto sfx_wade_slosh    = media::audio::synthesize_water(wk, 3.1f, 220u, 4u);
+    const auto sfx_plunge        = media::audio::synthesize_water(wk, 1.4f, 540u, 5u);
+    const auto sfx_hard_impact   = media::audio::synthesize_modal(wk, media::audio::ModalPreset::RockStressMicroPop, 1.4f, 340u, 6u).pcm_mono;
+    const auto sfx_rock_pop      = media::audio::synthesize_modal(wk, media::audio::ModalPreset::RockStressMicroPop, 2.8f, 280u, 31u).pcm_mono;
+    const auto sfx_crystal_chime = media::audio::synthesize_modal(wk, media::audio::ModalPreset::CrystalChime, 4.0f, 480u, 32u).pcm_mono;
+    const auto sfx_iron_gate     = media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 2.0f, 380u, 7u).pcm_mono;
+    const auto sfx_piton         = media::audio::synthesize_modal(wk, media::audio::ModalPreset::IronClank, 3.4f, 220u, 33u).pcm_mono;
+    const auto sfx_cart_roll     = media::audio::synthesize_scrape(wk, 3.6f, 480u, 8u);
+    const auto sfx_flare_hiss    = media::audio::synthesize_fire(wk, 1.4f, 520u, 34u);
+    const auto sfx_blast         = media::audio::synthesize_waveguide(wk, 8.5f, 680u, 35u);
+    const auto sfx_shaft_moan    = media::audio::synthesize_waveguide(wk, 21.0f, 950u, 36u);
+    const auto sfx_stalker_roar  = media::audio::synthesize_organic(wk, 11u, 620u, 37u);
+    const auto sfx_cricket       = media::audio::synthesize_organic(wk, 5u, 320u, 38u);
+    const auto sfx_bat_sonar     = media::audio::synthesize_organic(wk, 10u, 300u, 39u);
+
+    if (!offscreen) {
+        auto air_bed = media::audio::synthesize_nhpp_ambience(wk, media::audio::AmbienceFamily::Airflow, 9500u, 90u);
+        mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f, true);
+    }
+
+    runtime::LoopbackQaServer qa_srv;
+    if (args.has("input-listen")) {
+        const auto port = static_cast<std::uint16_t>(args.get_i64("input-listen", 19777));
+        (void)qa_srv.start(port);
+    }
+
+    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, static_cast<std::uint32_t>(args.get_i64("threads", 0)));
+    float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+    streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+    float yaw = 0.0f, pitch = -0.05f;
+    runtime::FpsControllerState fps_ctrl{};
+    fps_ctrl.free_fly = false;
+    bool paused = false;
+    bool prefer_natural_voice = true;
+    bool expanded_radar = false;
+    std::int64_t radar_slice_dy = 0;
+    float hoist_sfx_cd = 0.0f;
+    float surge_sfx_cd = 0.0f;
+    const std::filesystem::path save_file_path = world_path.empty()
+        ? (std::filesystem::current_path() / "quicksave.islwe")
+        : std::filesystem::path(world_path);
+    std::string caption = "WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-3 Craft | V Voice | F5/F9 Save/Load";
+    text::GlyphAtlas512 atlas;
+    ChunkCoord3D prev_acoustics_chunk{999999, 999999, 999999};
+    std::uint32_t step_cycle = 0u;
+    std::uint32_t music_section = 0u;
+    float music_timer_s = 0.0f;
+    float drip_timer_s = 1.8f;
+    float geology_timer_s = 7.5f;
+    float waterfall_timer_s = 0.2f;
+    float piezo_flash = 0.0f;
+    std::uint32_t nhpp_rng = 0x9E3779B9u;
+    auto next_nhpp_u01 = [&]() noexcept -> float {
+        nhpp_rng ^= nhpp_rng << 13; nhpp_rng ^= nhpp_rng >> 17; nhpp_rng ^= nhpp_rng << 5;
+        return static_cast<float>(nhpp_rng & 0xFFFFu) / 65535.0f;
+    };
+
+    std::uint64_t frame_num = 0;
+    const std::uint64_t t0_us = platform::Platform::monotonic_time_us();
+    std::uint64_t prev_us = t0_us;
+
+    while (!plat.input().quit_requested) {
+        if (!offscreen) plat.poll_events();
+        const auto& in = plat.input();
+        if (in.keys_pressed[platform::Platform::kKeyEscape]) {
+            if (in.mouse_captured) {
+                plat.set_mouse_capture(false);
+            } else {
+                break;
+            }
+        }
+        if (in.keys_pressed['F']) {
+            fps_ctrl.free_fly = !fps_ctrl.free_fly;
+            fps_ctrl.vy = 0.0f;
+            caption = fps_ctrl.free_fly ? "[MODE] Free-Fly Spectator (E/Q vertical)" : "[MODE] Grounded First-Person Physics";
+        }
+        if (in.keys_pressed['M'] && !offscreen) {
+            plat.set_mouse_capture(!in.mouse_captured);
+        }
+        if (in.keys_pressed['L']) {
+            fps_ctrl.lantern_lit = !fps_ctrl.lantern_lit;
+            caption = fps_ctrl.lantern_lit
+                ? "[LAMP] Davy Safety Lantern ignited."
+                : "[LAMP] Lantern doused — sighted NPCs lose visual lock in darkness!";
+        }
+
+        const std::uint64_t now_us = platform::Platform::monotonic_time_us();
+        const float dt_s = std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
+        prev_us = now_us;
+
+        const float look_dx = std::sin(yaw) * std::cos(pitch);
+        const float look_dy = std::sin(pitch);
+        const float look_dz = -std::cos(yaw) * std::cos(pitch);
+        const float lp_cut = fps_ctrl.diving ? 650.0f : 16500.0f;
+
+        qa_srv.poll([&](const JsonValue& cmd) -> JsonValue {
+            JsonValue rep = JsonValue::object();
+            rep["ok"] = true;
+            const auto& obj = cmd.as_object();
+            const std::string op = (obj.count("op") && obj.at("op").is_string()) ? obj.at("op").as_string() : "status";
+            if (op == "move") {
+                if (obj.count("dx")) lx += static_cast<float>(obj.at("dx").as_int()) * 0.001f;
+                if (obj.count("dy")) ly += static_cast<float>(obj.at("dy").as_int()) * 0.001f;
+                if (obj.count("dz")) lz += static_cast<float>(obj.at("dz").as_int()) * 0.001f;
+            } else if (op == "look") {
+                if (obj.count("dyaw_mrad")) yaw += static_cast<float>(obj.at("dyaw_mrad").as_int()) * 0.001f;
+                if (obj.count("dpitch_mrad")) pitch = std::clamp(pitch + static_cast<float>(obj.at("dpitch_mrad").as_int()) * 0.001f, -1.42f, 1.42f);
+            } else if (op == "stance") {
+                const std::string st = (obj.count("mode") && obj.at("mode").is_string()) ? obj.at("mode").as_string() : "walk";
+                fps_ctrl.crouching = (st == "crouch");
+                fps_ctrl.crawling = (st == "crawl");
+            } else if (op == "pause") {
+                paused = !paused;
+            } else if (op == "hammer_tap") {
+                const auto hr = streamer.strike_survey_hammer(lx, ly, lz, look_dx, look_dy, look_dz, false, fps_ctrl);
+                auto tap = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap,
+                                                          hr.hollow_behind ? hr.wall_thickness_m : 3.6f, 260u);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, std::move(tap.pcm_mono), 0.85f, 0.0f, lp_cut);
+                mixer.trigger_echolocation_reflection(hr.echo_distance_m);
+                caption = hr.report;
+            } else if (op == "sluice" || op == "interact") {
+                const auto ir = streamer.try_interact(lx, ly, lz, look_dx, look_dy, look_dz, &fps_ctrl);
+                if (ir.triggered) caption = ir.prompt_or_status;
+            } else if (op == "blaze") {
+                (void)streamer.place_chalk_blaze(lx, ly, lz, look_dx, look_dy, look_dz, 0u);
+                w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
+                    StableId{frame_num + 1, 1}, streamer.origin_chunk(),
+                    Vec3Mm{static_cast<std::int64_t>(lx * 1000.0f), static_cast<std::int64_t>(ly * 1000.0f), static_cast<std::int64_t>(lz * 1000.0f)},
+                    "ARROW_N", w.Omega.now.ticks
+                });
+            }
+            rep["cx"] = streamer.origin_chunk().x;
+            rep["cy"] = streamer.origin_chunk().y;
+            rep["cz"] = streamer.origin_chunk().z;
+            rep["tick"] = w.Omega.now.ticks;
+            rep["paused"] = paused;
+            rep["hp"] = static_cast<std::int64_t>(fps_ctrl.health_hp);
+            rep["entities"] = static_cast<std::int64_t>(streamer.active_entity_count());
+            return rep;
+        });
+
+        runtime::LocalEnvironmentSample env{};
+        if (!paused) {
+            const float fx = std::sin(yaw), fz = -std::cos(yaw);
+            const float rx = std::cos(yaw), rz = std::sin(yaw);
+            float wish_x = 0.0f, wish_z = 0.0f, fly_y = 0.0f;
+            if (in.keys['W']) { wish_x += fx; wish_z += fz; }
+            if (in.keys['S']) { wish_x -= fx; wish_z -= fz; }
+            if (in.keys['D']) { wish_x += rx; wish_z += rz; }
+            if (in.keys['A']) { wish_x -= rx; wish_z -= rz; }
+            if (in.keys['Q']) { fly_y -= 1.0f; }
+            float dyaw_frame = 0.0f, dpitch_frame = 0.0f;
+            if (in.keys[0x25]) dyaw_frame -= 1.8f * dt_s;
+            if (in.keys[0x27]) dyaw_frame += 1.8f * dt_s;
+            if (in.keys[0x26]) dpitch_frame += 1.4f * dt_s;
+            if (in.keys[0x28]) dpitch_frame -= 1.4f * dt_s;
+            if (in.rmb_down || in.mouse_captured) {
+                dyaw_frame += in.raw_mouse_dx * 0.0032f;
+                dpitch_frame -= in.raw_mouse_dy * 0.0032f;
+            }
+            yaw += dyaw_frame;
+            pitch = std::clamp(pitch + dpitch_frame, -1.42f, 1.42f);
+            fps_ctrl.view_sway_x += (-std::clamp(dyaw_frame * 0.35f, -0.045f, 0.045f) - fps_ctrl.view_sway_x) * std::min(1.0f, dt_s * 12.0f);
+            fps_ctrl.view_sway_y += (-std::clamp(dpitch_frame * 0.35f, -0.040f, 0.040f) - fps_ctrl.view_sway_y) * std::min(1.0f, dt_s * 12.0f);
+
+            if (in.keys_pressed[platform::Platform::kKeyTab]) {
+                expanded_radar = !expanded_radar;
+            }
+            if (in.keys_pressed[0xDB] || in.keys_pressed['[']) {
+                radar_slice_dy = std::max<std::int64_t>(-2, radar_slice_dy - 1);
+            }
+            if (in.keys_pressed[0xDD] || in.keys_pressed[']']) {
+                radar_slice_dy = std::min<std::int64_t>(2, radar_slice_dy + 1);
+            }
+
+            if (in.keys_pressed['E']) {
+                if (fps_ctrl.free_fly) {
+                    fly_y += 1.0f;
+                } else {
+                    const auto ir = streamer.try_interact(lx, ly, lz, look_dx, look_dy, look_dz, &fps_ctrl);
+                    if (ir.triggered) {
+                        caption = ir.prompt_or_status;
+                        if (!ir.klatt_speech_text.empty()) {
+                            auto tts = audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
+                                                                    static_cast<std::uint32_t>(frame_num), prefer_natural_voice);
+                            mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.94f, 0.0f, lp_cut);
+                        } else if (ir.gate_toggled || ir.item_collected) {
+                            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_iron_gate, 0.85f, 0.0f, lp_cut);
+                        } else if (ir.water_changed) {
+                            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_plunge, 0.85f, 0.0f, lp_cut);
+                        } else if (ir.minecart_pushed) {
+                            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_cart_roll, 0.85f, 0.0f, lp_cut);
+                        }
+                    }
+                }
+            }
+            if (in.keys_pressed['H'] || (in.mouse_captured && in.lmb_pressed) || in.keys_pressed['R']) {
+                const bool excavate = in.keys_pressed['R'];
+                const auto hr = streamer.strike_survey_hammer(lx, ly, lz, look_dx, look_dy, look_dz, excavate, fps_ctrl);
+                caption = hr.report;
+                if (hr.triggered_collapse) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_blast, 0.95f, 0.0f, 3800.0f);
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_hard_impact, 0.92f, 0.0f, lp_cut);
+                } else if (hr.hit_enemy) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_hard_impact, 0.90f, 0.0f, lp_cut);
+                    if (hr.defeated_enemy) mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_stalker_roar, 0.72f, 0.0f, lp_cut);
+                } else if (hr.hit_crystal) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_crystal_chime, 0.85f, 0.0f, lp_cut);
+                } else {
+                    auto tap = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap,
+                                                              hr.hollow_behind ? hr.wall_thickness_m : 3.6f, 260u, static_cast<std::uint32_t>(frame_num & 63u));
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, std::move(tap.pcm_mono), 0.88f, 0.0f, lp_cut);
+                    mixer.trigger_echolocation_reflection(hr.echo_distance_m);
+                }
+            }
+            if (in.keys_pressed['G']) {
+                if (fps_ctrl.flare_count > 0u || fps_ctrl.free_fly) {
+                    if (!fps_ctrl.free_fly) --fps_ctrl.flare_count;
+                    streamer.throw_flare_or_stone(lx, ly, lz, look_dx, look_dy, look_dz, true);
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_flare_hiss, 0.72f, 0.0f, lp_cut);
+                    caption = "[FLARE] Threw magnesium flare — illuminates shafts & dazzles rock-lurkers!";
+                } else {
+                    streamer.throw_flare_or_stone(lx, ly, lz, look_dx, look_dy, look_dz, false);
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_stone[0], 0.55f, 0.0f, lp_cut);
+                    caption = "[STONE] Out of flares (Press 3 to forge from Ore) — threw acoustic echo stone!";
+                }
+            }
+            if (in.keys_pressed['B']) {
+                if (streamer.place_chalk_blaze(lx, ly, lz, look_dx, look_dy, look_dz, 0u)) {
+                    w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
+                        StableId{frame_num + 1, 1}, streamer.origin_chunk(),
+                        Vec3Mm{static_cast<std::int64_t>(lx * 1000.0f), static_cast<std::int64_t>(ly * 1000.0f), static_cast<std::int64_t>(lz * 1000.0f)},
+                        "ARROW_N", w.Omega.now.ticks
+                    });
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_stone[0], 0.45f, 0.0f, lp_cut);
+                    caption = "[SURVEY] Marked rock wall with luminous mineral chalk blaze.";
+                }
+            }
+            if (in.keys_pressed['T']) {
+                if (fps_ctrl.piton_count > 0u || fps_ctrl.free_fly) {
+                    if (streamer.anchor_guideline_piton(lx, ly, lz, look_dx, look_dy, look_dz)) {
+                        if (!fps_ctrl.free_fly) --fps_ctrl.piton_count;
+                        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_piton, 0.78f, 0.0f, lp_cut);
+                        caption = "[GUIDELINE] Anchored steel piton & paid out taut 3D guideline cord!";
+                    }
+                } else {
+                    caption = "[PITON] No steel pitons remaining — press [3] to field-forge from mined Sulfide Ore!";
+                }
+            }
+            // Diegetic Mass-Balanced Field Crafting & Survival Kit (Keys 1, 2, 3 — §10.3)!
+            if (in.keys_pressed['1'] && !fps_ctrl.is_dead) {
+                if (fps_ctrl.collected_flora > 0u && fps_ctrl.health_hp < fps_ctrl.max_health_hp) {
+                    --fps_ctrl.collected_flora;
+                    fps_ctrl.health_hp = std::min(fps_ctrl.max_health_hp, fps_ctrl.health_hp + 35.0f);
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_mycelium, 0.70f, 0.0f, lp_cut);
+                    caption = "[CRAFT 1] Applied Fungal-Sulfur Antiseptic Poultice (+35 HP restored)!";
+                } else {
+                    caption = (fps_ctrl.collected_flora == 0u)
+                        ? "[CRAFT 1] Need harvested Bioluminescent Flora (Press E on mushrooms) for Poultice!"
+                        : "[CRAFT 1] Health is already at 100%.";
+                }
+            }
+            if (in.keys_pressed['2'] && !fps_ctrl.is_dead) {
+                if (fps_ctrl.collected_flora > 0u) {
+                    --fps_ctrl.collected_flora;
+                    fps_ctrl.lamp_oil = std::min(100.0f, fps_ctrl.lamp_oil + 55.0f);
+                    fps_ctrl.lantern_lit = true;
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_flare_hiss, 0.55f, 0.0f, lp_cut);
+                    caption = "[CRAFT 2] Pressed Fungal-Lipid Lamp Oil (+55% Oil, Davy Safety Lamp relit)!";
+                } else {
+                    caption = "[CRAFT 2] Need harvested Bioluminescent Flora (Press E on mushrooms) to press Lamp Oil!";
+                }
+            }
+            if (in.keys_pressed['3'] && !fps_ctrl.is_dead) {
+                if (fps_ctrl.collected_ore > 0u) {
+                    --fps_ctrl.collected_ore;
+                    fps_ctrl.piton_count += 2u;
+                    fps_ctrl.flare_count += 2u;
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_piton, 0.82f, 0.0f, lp_cut);
+                    caption = "[CRAFT 3] Field-forged +2 Climbing Pitons & +2 Magnesium Flares from Sulfide Ore!";
+                } else {
+                    caption = "[CRAFT 3] Need mined Sulfide Ore (Press R on ore veins or E on cobbles) to forge Pitons/Flares!";
+                }
+            }
+            // Transactional V2 .islwe Quick-Save (F5 = 0x74) & Quick-Load (F9 = 0x78) (§12)!
+            if (in.keys_pressed[0x74]) {
+                const ChunkCoord3D oc = streamer.origin_chunk();
+                world::EntityRecord* p_ent = nullptr;
+                for (auto& ent : w.E.entities) {
+                    if (ent.kind == world::EntityKind::Player) { p_ent = &ent; break; }
+                }
+                if (!p_ent) {
+                    w.E.entities.push_back(world::EntityRecord{StableId{1, 1}, world::EntityKind::Player, "player"});
+                    p_ent = &w.E.entities.back();
+                }
+                p_ent->pos = QuantizedWorldPoint{
+                    oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx * 1000.0)),
+                    oc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(ly * 1000.0)),
+                    oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz * 1000.0))
+                };
+                p_ent->health_hp = static_cast<std::int32_t>(std::llround(fps_ctrl.health_hp));
+                p_ent->lantern_lit = fps_ctrl.lantern_lit;
+                auto sc = std::filesystem::exists(save_file_path)
+                    ? persistence::SaveContainer::open_existing(save_file_path)
+                    : persistence::SaveContainer::create_new(save_file_path, w.Omega.world_id, w.Omega.master_seed);
+                if (sc && sc->save_world_snapshot(w, true)) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_crystal_chime, 0.82f, 0.0f, lp_cut);
+                    caption = "[QUICKSAVE F5] Transactional V2 128B-Superblock snapshot saved to " + save_file_path.filename().string() + "!";
+                }
+            }
+            if (in.keys_pressed[0x78] && std::filesystem::exists(save_file_path)) {
+                auto sc = persistence::SaveContainer::open_existing(save_file_path);
+                if (sc) {
+                    auto loaded = sc->load_world_snapshot();
+                    if (loaded) {
+                        w = std::move(*loaded);
+                        for (const auto& ent : w.E.entities) {
+                            if (ent.kind == world::EntityKind::Player) {
+                                const std::int64_t tcx = floor_div(ent.pos.x_mm, kChunkExtentMm);
+                                const std::int64_t tcy = floor_div(ent.pos.y_mm, kChunkExtentMm);
+                                const std::int64_t tcz = floor_div(ent.pos.z_mm, kChunkExtentMm);
+                                streamer.teleport_to_chunk(tcx, tcy, tcz, lx, ly, lz, true);
+                                lx = static_cast<float>(floor_mod(ent.pos.x_mm, kChunkExtentMm)) * 0.001f;
+                                ly = static_cast<float>(floor_mod(ent.pos.y_mm, kChunkExtentMm)) * 0.001f;
+                                lz = static_cast<float>(floor_mod(ent.pos.z_mm, kChunkExtentMm)) * 0.001f;
+                                fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ent.health_hp), 10.0f, 100.0f);
+                                fps_ctrl.lantern_lit = ent.lantern_lit;
+                                break;
+                            }
+                        }
+                        fps_ctrl.is_dead = false;
+                        fps_ctrl.vx = fps_ctrl.vy = fps_ctrl.vz = 0.0f;
+                        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_crystal_chime, 0.88f, 0.0f, lp_cut);
+                        caption = "[QUICKLOAD F9] Restored verified V2 snapshot from " + save_file_path.filename().string() + "!";
+                    }
+                }
+            }
+            if (in.keys_pressed['Y']) {
+                caption = streamer.inspect_survey_transit(lx, ly, lz, yaw, pitch);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_piton, 0.35f, 0.0f, lp_cut);
+            }
+            if (in.keys_pressed['K'] && !fps_ctrl.is_dead) {
+                const auto bc = streamer.place_checkpoint_breadcrumb(lx, ly, lz, fps_ctrl, yaw);
+                caption = bc.message;
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_crystal_chime, 0.78f, 0.0f, lp_cut);
+            }
+            if (in.keys_pressed['X'] && !fps_ctrl.is_dead) {
+                const auto bs = streamer.toggle_breadcrumb_beacon(lx, ly, lz, fps_ctrl, yaw);
+                caption = bs.message;
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_crystal_chime, 0.85f, 0.0f, lp_cut);
+            }
+            if (in.keys_pressed['V']) {
+                if (in.keys[platform::Platform::kKeyShift]) {
+                    prefer_natural_voice = !prefer_natural_voice;
+                }
+                const char* msg = prefer_natural_voice
+                    ? "Safety lamp is steady, and the cavern air is clear and breathable."
+                    : "Diagnostic Klatt formant synthesizer active. Subterranean air is breathable.";
+                auto tts = audio::synthesize_speech_48k(wk, msg, 120, static_cast<std::uint32_t>(frame_num), prefer_natural_voice);
+                mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.94f, 0.0f, lp_cut);
+                caption = std::string("[") + tts.backend_tag + "] " + tts.subtitle_text;
+            }
+            if (fps_ctrl.is_dead && in.keys_pressed[platform::Platform::kKeySpace]) {
+                streamer.respawn_player(lx, ly, lz, fps_ctrl, true);
+            }
+
+            streamer.step_fps_controller(lx, ly, lz, fps_ctrl,
+                                         wish_x, wish_z, fly_y,
+                                         in.keys[platform::Platform::kKeyShift],
+                                         in.keys[platform::Platform::kKeySpace],
+                                         in.keys['C'],
+                                         in.keys[platform::Platform::kKeyCtrl],
+                                         dt_s, pitch, yaw);
+
+            float proj_imp = 0.0f;
+            bool proj_splash = false;
+            runtime::LivingWorldAudioEvents ev{};
+            streamer.step_living_entities(lx, ly, lz, fps_ctrl, dt_s, &proj_imp, &proj_splash, &ev, yaw);
+            env = streamer.sample_local_environment(lx, ly, lz, fps_ctrl, yaw);
+            if (env.o2_pct < 11.8f) {
+                streamer.apply_player_damage(fps_ctrl, 8.5f * dt_s, "Chokedamp CO2 asphyxiation");
+            }
+            if (fps_ctrl.just_died_this_frame) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_hard_impact, 0.95f, 0.0f, 950.0f);
+                caption = "[FALLEN!] " + fps_ctrl.last_death_cause + " — Respawning at Checkpoint!";
+            } else if (fps_ctrl.just_respawned_this_frame) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_crystal_chime, 0.88f, 0.0f, lp_cut);
+                caption = streamer.has_checkpoint_breadcrumb()
+                    ? "[RESPAWNED] Restored to 100% Health at your Checkpoint Breadcrumb!"
+                    : "[RESPAWNED] Restored to 100% Health at Sanctum Checkpoint (0,0,0)!";
+            }
+            if (env.lamp_choked && fps_ctrl.lantern_lit) {
+                fps_ctrl.lantern_lit = false;
+                caption = "[CHOKEDAMP!] O2 below 12.5% in floor sump — Davy Safety Lamp extinguished!";
+            }
+            if (ev.firedamp_deflagration) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_blast, 1.0f, 0.0f, 6500.0f);
+                piezo_flash = 0.85f;
+                caption = "[DEFLAGRATION!] Open flare ignited ceiling CH4 firedamp pocket!";
+            } else {
+                piezo_flash = std::max(0.0f, piezo_flash - dt_s * 1.8f);
+            }
+            if (ev.player_attacked) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_stalker_roar, 0.95f, ev.predator_az_rad, lp_cut);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_hard_impact, 0.85f, ev.predator_az_rad, lp_cut);
+                char abuf[128];
+                std::snprintf(abuf, sizeof(abuf), "[AMBUSH!] Subterranean predator struck you (-%.0f HP)! Swing Hammer (H/LMB)!", ev.attack_damage);
+                caption = abuf;
+            } else if (ev.predator_shriek) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_stalker_roar, 0.78f, ev.predator_az_rad, lp_cut);
+                caption = "[PREDATOR!] Blind Echo Stalker heard your noise — crouch (C) or ready hammer!";
+            } else if (!ev.predator_mimic_speech.empty() && !offscreen) {
+                auto mimic = audio::synthesize_speech_48k(wk, ev.predator_mimic_speech, 94,
+                                                          static_cast<std::uint32_t>(frame_num), prefer_natural_voice);
+                mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Sfx, std::move(mimic.pcm_mono_48k), 0.46f, ev.predator_az_rad, 2200.0f);
+            }
+            if (ev.trap_triggered) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_piton, 0.92f, 0.0f, lp_cut);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_hard_impact, 0.78f, 0.0f, lp_cut);
+                caption = "[TRAP!] Stepped on protruding 35 mm pressure plate (-20 HP)! Crouch (C) or press [E] to wedge!";
+            }
+            hoist_sfx_cd = std::max(0.0f, hoist_sfx_cd - dt_s);
+            if (ev.hoist_moving && hoist_sfx_cd <= 0.0f) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, sfx_cart_roll, 0.38f, 0.0f, lp_cut);
+                hoist_sfx_cd = 0.55f;
+            }
+            surge_sfx_cd = std::max(0.0f, surge_sfx_cd - dt_s);
+            if (ev.water_surge_active && surge_sfx_cd <= 0.0f) {
+                mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx_wade_slosh, 0.40f, 0.0f, lp_cut);
+                surge_sfx_cd = 0.45f;
+            }
+            if (ev.fauna_call && !offscreen) {
+                const auto& fclip = (ev.fauna_species_idx == 10u) ? sfx_bat_sonar : sfx_cricket;
+                mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, fclip, 0.26f, ev.fauna_az_rad, lp_cut);
+            }
+            if (ev.stepped_mycelium) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_mycelium, 0.55f, 0.0f, lp_cut);
+                caption = "[MYCELIUM] Stepped on conductive rhizomorph web — seismic pulse sent 20 m!";
+            }
+
+            if (proj_splash) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_wade_slosh, 0.65f, 0.0f, lp_cut);
+            } else if (proj_imp > 1.8f) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_stone[step_cycle++ & 3u], std::clamp(proj_imp * 0.06f, 0.2f, 0.75f), 0.15f, lp_cut);
+            }
+
+            if (fps_ctrl.entered_water_this_frame) {
+                const float g = std::clamp(fps_ctrl.water_entry_speed_mps * 0.07f, 0.35f, 1.0f);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_plunge, g, 0.0f, 1800.0f);
+                char wbuf[128];
+                std::snprintf(wbuf, sizeof(wbuf), "[PLUNGE] Entered water at %.1f m/s — quadratic drag cushioning!", fps_ctrl.water_entry_speed_mps);
+                caption = wbuf;
+            }
+            if (fps_ctrl.landed_this_frame && fps_ctrl.impact_speed_mps > 3.2f) {
+                const float gain = std::clamp(fps_ctrl.impact_speed_mps * 0.075f, 0.28f, 1.0f);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx,
+                                (fps_ctrl.impact_speed_mps > 8.5f) ? sfx_hard_impact : sfx_step_stone[step_cycle++ & 3u], gain, 0.0f, lp_cut);
+                if (fps_ctrl.impact_speed_mps > 8.5f) {
+                    char ibuf[128];
+                    std::snprintf(ibuf, sizeof(ibuf), "[IMPACT] %.1f m/s (%.0f J) hard landing! HP: %.0f%%",
+                                  fps_ctrl.impact_speed_mps, fps_ctrl.impact_energy_joules, fps_ctrl.health_hp);
+                    caption = ibuf;
+                }
+            } else if (fps_ctrl.footstep_this_frame) {
+                if (fps_ctrl.footstep_wading) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, sfx_wade_slosh, 0.42f, 0.0f, lp_cut);
+                } else {
+                    const auto& clip = (fps_ctrl.footstep_mat_id == 2u) ? sfx_step_wood
+                                     : ((fps_ctrl.footstep_mat_id == 3u) ? sfx_step_iron
+                                     : ((fps_ctrl.footstep_mat_id == 6u) ? sfx_step_mycelium
+                                     : sfx_step_stone[step_cycle++ & 3u]));
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, clip, fps_ctrl.crouching ? 0.14f : 0.34f, 0.0f, lp_cut);
+                }
+            }
+
+            // Non-Repetitive NHPP Stochastic Cave Soundscape + Evolving Cultural Music Streamer!
+            if (!offscreen) {
+                drip_timer_s -= dt_s;
+                if (drip_timer_s <= 0.0f) {
+                    const float az = (next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
+                    const std::size_t di = static_cast<std::size_t>(nhpp_rng & 3u);
+                    mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx_drips[di], 0.18f + 0.16f * next_nhpp_u01(), az, lp_cut);
+                    drip_timer_s = 1.4f + next_nhpp_u01() * 4.2f;
+                }
+                geology_timer_s -= dt_s;
+                if (geology_timer_s <= 0.0f) {
+                    const float az = (next_nhpp_u01() * 2.0f - 1.0f) * 2.9f;
+                    const bool shaft_event = (next_nhpp_u01() > 0.55f);
+                    mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient,
+                                    shaft_event ? sfx_shaft_moan : sfx_rock_pop, 0.16f, az, 4800.0f);
+                    geology_timer_s = (env.safety_factor < 1.35f ? 3.5f : 8.5f) + next_nhpp_u01() * 9.0f;
+                }
+                if (env.near_waterfall) {
+                    waterfall_timer_s -= dt_s;
+                    if (waterfall_timer_s <= 0.0f) {
+                        mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx_plunge, 0.24f, env.waterfall_az_rad, 5500.0f);
+                        waterfall_timer_s = 0.48f;
+                    }
+                }
+                music_timer_s -= dt_s;
+                if (music_timer_s <= 0.0f) {
+                    const auto cur_p = streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
+                    const auto cult = (cur_p->archetype == runtime::ChunkArchetype::AncientDungeon) ? media::audio::MusicCulture::PluckedChamber
+                                    : ((cur_p->archetype == runtime::ChunkArchetype::DelverMine) ? media::audio::MusicCulture::Delver
+                                    : media::audio::MusicCulture::Deepfolk);
+                    const auto danger_i = static_cast<std::int32_t>(env.nearest_danger_q16);
+                    auto phr = media::audio::compose_cultural_music(wk, cult, w.Omega.now,
+                                                                    music_section++, 24000 + danger_i / 2, danger_i, 7600u);
+                    mixer.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, std::move(phr.pcm_stereo), 0.34f, false);
+                    music_timer_s = 7.4f;
+                }
+            }
+
+            simulation::step_world_tick(w, 50);
+            streamer.update_player(lx, ly, lz, fps_ctrl.vx, fps_ctrl.vy, fps_ctrl.vz, offscreen);
+            if (streamer.origin_chunk() != prev_acoustics_chunk) {
+                prev_acoustics_chunk = streamer.origin_chunk();
+                const auto acp = streamer.ensure_plan(prev_acoustics_chunk.x, prev_acoustics_chunk.y, prev_acoustics_chunk.z);
+                mixer.configure_cavern_acoustics(acp->chamber_volume_m3, acp->chamber_surface_m2, acp->rock_absorption);
+            }
+        }
+
+        audio_dev.pump();
+
+        const float time_s = static_cast<float>(now_us - t0_us) * 1e-6f;
+        const auto cur_plan = streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
+
+        // First-party shipping HUD (Safety-lamp gas gauge, compass anomaly, depth, stance, physiology, prompts, captions)
+        render::HudCanvas hud(ropts.width, ropts.height, &atlas);
+        const auto lamp = !w.Hcal.chambers.empty() ? simulation::evaluate_safety_lamp(w.Hcal.chambers[0], 1) : simulation::SafetyLampReading{};
+        const std::int64_t depth_m = -static_cast<std::int64_t>(streamer.origin_chunk().y * 32.768f + ly);
+        const char* stance_str = fps_ctrl.free_fly ? "FLY"
+                               : (fps_ctrl.diving ? "DIVE"
+                               : (fps_ctrl.swimming ? "SWIM"
+                               : (fps_ctrl.climbing ? "CLIMB"
+                               : (fps_ctrl.crawling ? "CRAWL"
+                               : (fps_ctrl.crouching ? "CROUCH"
+                               : (fps_ctrl.grounded ? "WALK" : "FALL"))))));
+        char top_bar[280];
+        std::snprintf(top_bar, sizeof(top_bar),
+                      "CHUNK (%lld,%lld,%lld) | %lldM | %s | %s | HP %.0f%% | O2 %.0fs | ORE %u ART %u | CH4 %d.%d%%",
+                      static_cast<long long>(streamer.origin_chunk().x),
+                      static_cast<long long>(streamer.origin_chunk().y),
+                      static_cast<long long>(streamer.origin_chunk().z),
+                      static_cast<long long>(depth_m),
+                      runtime::chunk_archetype_name(cur_plan->archetype),
+                      stance_str,
+                      fps_ctrl.health_hp, fps_ctrl.breath_o2_s,
+                      fps_ctrl.collected_ore, fps_ctrl.collected_artifacts + fps_ctrl.collected_maps,
+                      lamp.ch4_permille / 10, lamp.ch4_permille % 10);
+
+        hud.add_rect(12.0f, 12.0f, 1080.0f, 34.0f, 0.04f, 0.06f, 0.10f, 0.80f);
+        hud.add_rect_outline(12.0f, 12.0f, 1080.0f, 34.0f, 1.0f, 0.34f, 0.56f, 0.74f, 0.85f);
+        hud.add_text(22.0f, 20.0f, 1.15f, top_bar, 0.94f, 0.97f, 1.0f, 1.0f);
+
+        // Live Survival Health Bar + Checkpoint Breadcrumb / Beacon Status Strip
+        const float hp_frac = std::clamp(fps_ctrl.health_hp / std::max(1.0f, fps_ctrl.max_health_hp), 0.0f, 1.0f);
+        hud.add_rect(12.0f, 52.0f, 240.0f, 20.0f, 0.06f, 0.05f, 0.07f, 0.84f);
+        const float h_r = (hp_frac < 0.5f) ? 0.95f : (0.95f - (hp_frac - 0.5f) * 1.4f);
+        const float h_g = (hp_frac > 0.5f) ? 0.86f : (hp_frac * 1.6f);
+        hud.add_rect(14.0f, 54.0f, 236.0f * hp_frac, 16.0f, h_r, h_g, 0.28f, 0.92f);
+        hud.add_rect_outline(12.0f, 52.0f, 240.0f, 20.0f, 1.0f, 0.75f, 0.78f, 0.82f, 0.85f);
+
+        char bc_bar[160];
+        if (streamer.is_breadcrumb_beacon_active()) {
+            std::snprintf(bc_bar, sizeof(bc_bar), "BEACON ON [X]: %.1fm TO BREADCRUMB", streamer.active_beacon_distance_m());
+        } else if (streamer.has_checkpoint_breadcrumb()) {
+            std::snprintf(bc_bar, sizeof(bc_bar), "BREADCRUMB SET [K] | PRESS [X] FOR BEACON");
+        } else {
+            std::snprintf(bc_bar, sizeof(bc_bar), "PRESS [K] LEAVE BREADCRUMB | [X] BEACON");
+        }
+        hud.add_rect(260.0f, 52.0f, 410.0f, 20.0f, 0.03f, 0.07f, 0.10f, 0.82f);
+        hud.add_rect_outline(260.0f, 52.0f, 410.0f, 20.0f, 1.0f, 0.30f, 0.88f, 0.76f, 0.85f);
+        hud.add_text(268.0f, 56.0f, 0.96f, bc_bar, 0.78f, 0.98f, 0.92f, 1.0f);
+
+        // Diegetic Lamp-Oil, Stamina, Roof-SF & Field-Crafting Kit Strip
+        char kit_bar[200];
+        std::snprintf(kit_bar, sizeof(kit_bar),
+                      "OIL %.0f%% | STAM %.0f%% | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1]Heal [2]Oil [3]Forge",
+                      fps_ctrl.lamp_oil, fps_ctrl.stamina, env.safety_factor,
+                      fps_ctrl.collected_flora, fps_ctrl.collected_ore, fps_ctrl.piton_count, fps_ctrl.flare_count);
+        hud.add_rect(12.0f, 76.0f, 780.0f, 20.0f, 0.04f, 0.06f, 0.09f, 0.80f);
+        hud.add_rect_outline(12.0f, 76.0f, 780.0f, 20.0f, 1.0f, 0.56f, 0.52f, 0.34f, 0.78f);
+        hud.add_text(20.0f, 80.0f, 0.92f, kit_bar, 0.92f, 0.88f, 0.74f, 1.0f);
+
+        // Top-Right Multi-Slice Subterranean Survey Radar & Magnetic/Gyro Compass ([ / ] slice, Tab expand) (§15.3, §18.1)
+        {
+            const int rad_r = expanded_radar ? 3 : 2;
+            const int side = 2 * rad_r + 1;
+            const float cell_px = expanded_radar ? 26.0f : 22.0f;
+            const float map_w = static_cast<float>(side) * cell_px + 16.0f;
+            const float map_h = static_cast<float>(side) * cell_px + 42.0f;
+            const float mx0 = static_cast<float>(ropts.width) - map_w - 14.0f;
+            const float my0 = 12.0f;
+            hud.add_rect(mx0, my0, map_w, map_h, 0.03f, 0.05f, 0.08f, 0.84f);
+            hud.add_rect_outline(mx0, my0, map_w, map_h, 1.2f, 0.34f, 0.62f, 0.78f, 0.88f);
+
+            float gyro_deg = std::fmod(yaw * (180.0f / 3.14159265f), 360.0f);
+            if (gyro_deg < 0.0f) gyro_deg += 360.0f;
+            float mag_deg = std::fmod(gyro_deg + env.compass_dev_deg + 360.0f, 360.0f);
+            char rhead[80];
+            std::snprintf(rhead, sizeof(rhead), "RADAR dY=%+lld | MAG %.0f",
+                          static_cast<long long>(radar_slice_dy), mag_deg);
+            hud.add_text(mx0 + 6.0f, my0 + 6.0f, 0.84f, rhead, 0.76f, 0.94f, 1.0f, 1.0f);
+
+            const auto snap = streamer.map_snapshot(rad_r, radar_slice_dy);
+            for (std::size_t idx_m = 0; idx_m < snap.size(); ++idx_m) {
+                const int gx_i = static_cast<int>(idx_m) % side;
+                const int gz_i = static_cast<int>(idx_m) / side;
+                const auto& ce = snap[idx_m];
+                const float tx = mx0 + 8.0f + static_cast<float>(gx_i) * cell_px;
+                const float ty = my0 + 22.0f + static_cast<float>(gz_i) * cell_px;
+                float cr = 0.16f, cg = 0.20f, cb = 0.24f;
+                if (ce.archetype == runtime::ChunkArchetype::AncientDungeon) { cr = 0.42f; cg = 0.36f; cb = 0.24f; }
+                else if (ce.archetype == runtime::ChunkArchetype::DelverMine) { cr = 0.38f; cg = 0.28f; cb = 0.18f; }
+                else if (ce.has_water) { cr = 0.12f; cg = 0.38f; cb = 0.48f; }
+                else if (ce.archetype == runtime::ChunkArchetype::CrystalRift || ce.archetype == runtime::ChunkArchetype::SeleniteGeode) { cr = 0.24f; cg = 0.34f; cb = 0.52f; }
+                hud.add_rect(tx + 1.0f, ty + 1.0f, cell_px - 2.0f, cell_px - 2.0f, cr, cg, cb, ce.resident ? 0.92f : 0.45f);
+                if (ce.portal_n) hud.add_rect(tx + cell_px * 0.42f, ty, cell_px * 0.16f, 3.0f, 0.75f, 0.90f, 0.95f, 0.9f);
+                if (ce.portal_s) hud.add_rect(tx + cell_px * 0.42f, ty + cell_px - 3.0f, cell_px * 0.16f, 3.0f, 0.75f, 0.90f, 0.95f, 0.9f);
+                if (ce.portal_w) hud.add_rect(tx, ty + cell_px * 0.42f, 3.0f, cell_px * 0.16f, 0.75f, 0.90f, 0.95f, 0.9f);
+                if (ce.portal_e) hud.add_rect(tx + cell_px - 3.0f, ty + cell_px * 0.42f, 3.0f, cell_px * 0.16f, 0.75f, 0.90f, 0.95f, 0.9f);
+                if (ce.portal_down) hud.add_rect(tx + 3.0f, ty + 3.0f, 4.0f, 4.0f, 0.98f, 0.52f, 0.22f, 0.95f);
+                if (ce.portal_up)   hud.add_rect(tx + cell_px - 7.0f, ty + 3.0f, 4.0f, 4.0f, 0.35f, 0.98f, 0.68f, 0.95f);
+                if (gx_i == rad_r && gz_i == rad_r && radar_slice_dy == 0) {
+                    hud.add_rect(tx + cell_px * 0.36f, ty + cell_px * 0.36f, cell_px * 0.28f, cell_px * 0.28f, 1.0f, 0.95f, 0.32f, 1.0f);
+                }
+            }
+            hud.add_text(mx0 + 6.0f, my0 + map_h - 15.0f, 0.78f, "[ / ] SLICE | TAB ZOOM", 0.68f, 0.82f, 0.90f, 0.95f);
+        }
+
+        if (fps_ctrl.damage_flash_s > 0.01f || fps_ctrl.is_dead) {
+            const float a_fl = fps_ctrl.is_dead ? 0.52f : (fps_ctrl.damage_flash_s * 0.34f);
+            hud.add_rect(0.0f, 0.0f, static_cast<float>(ropts.width), static_cast<float>(ropts.height), 0.72f, 0.06f, 0.06f, a_fl);
+        }
+        if (fps_ctrl.is_dead) {
+            const float bx_d = static_cast<float>(ropts.width) * 0.5f - 290.0f;
+            const float by_d = static_cast<float>(ropts.height) * 0.5f - 36.0f;
+            hud.add_rect(bx_d, by_d, 580.0f, 72.0f, 0.08f, 0.02f, 0.03f, 0.92f);
+            hud.add_rect_outline(bx_d, by_d, 580.0f, 72.0f, 2.0f, 0.96f, 0.28f, 0.24f, 0.95f);
+            hud.add_text(bx_d + 24.0f, by_d + 18.0f, 1.32f, "YOU HAVE FALLEN IN THE DEEP", 1.0f, 0.48f, 0.42f, 1.0f);
+            hud.add_text(bx_d + 24.0f, by_d + 44.0f, 1.05f, "RESPAWNING AT CHECKPOINT BREADCRUMB...", 0.95f, 0.88f, 0.78f, 1.0f);
+        }
+
+        // Center reticle + live context-sensitive interaction prompt
+        const float cx_px = static_cast<float>(ropts.width) * 0.5f;
+        const float cy_px = static_cast<float>(ropts.height) * 0.5f;
+        hud.add_rect(cx_px - 5.0f, cy_px - 1.0f, 10.0f, 2.0f, 0.95f, 0.88f, 0.65f, 0.72f);
+        hud.add_rect(cx_px - 1.0f, cy_px - 5.0f, 2.0f, 10.0f, 0.95f, 0.88f, 0.65f, 0.72f);
+        const std::string prompt = streamer.peek_interaction_prompt(lx, ly, lz, look_dx, look_dy, look_dz);
+        if (!prompt.empty()) {
+            hud.add_rect(cx_px - 230.0f, cy_px + 22.0f, 460.0f, 28.0f, 0.03f, 0.06f, 0.10f, 0.82f);
+            hud.add_rect_outline(cx_px - 230.0f, cy_px + 22.0f, 460.0f, 28.0f, 1.0f, 0.90f, 0.72f, 0.32f, 0.90f);
+            hud.add_text(cx_px - 218.0f, cy_px + 29.0f, 1.08f, prompt, 1.0f, 0.92f, 0.62f, 1.0f);
+        }
+
+        // Subtitle / caption strip at bottom (§19 Accessibility)
+        hud.add_rect(12.0f, static_cast<float>(ropts.height) - 44.0f, 940.0f, 32.0f, 0.03f, 0.05f, 0.08f, 0.80f);
+        hud.add_text(22.0f, static_cast<float>(ropts.height) - 36.0f, 1.15f, caption, 0.92f, 0.88f, 0.62f, 1.0f);
+
+        vk.upload_glyph_atlas(atlas);
+
+        // Apply physical landing spring dip, stride head-bob & camera roll
+        const float horiz_spd = std::sqrt(fps_ctrl.vx * fps_ctrl.vx + fps_ctrl.vz * fps_ctrl.vz);
+        const float bob_y = (fps_ctrl.grounded && !fps_ctrl.free_fly)
+            ? std::sin(fps_ctrl.walk_bob_phase) * std::min(0.038f, horiz_spd * 0.008f) : 0.0f;
+        const float cam_y = ly - fps_ctrl.camera_dip_m + bob_y;
+        const float look_x = lx + look_dx;
+        const float look_y = cam_y + look_dy;
+        const float look_z = lz + look_dz;
+        const float up_x = std::sin(fps_ctrl.camera_roll_rad);
+        const float up_y = std::cos(fps_ctrl.camera_roll_rad);
+        const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
+        const auto view = render::make_look_at(lx, cam_y, lz, look_x, look_y, look_z, up_x, up_y, 0.0f);
+        const auto mvp = render::mul_mat4(proj, view);
+
+        render::RenderFrameDesc frame{};
+        const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
+        const float total_silt = std::clamp(fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
+        streamer.build_render_scene(time_s, lx, cam_y, lz, ch4_halo, piezo_flash, total_silt, 0.0f,
+                                    frame.world_vertices, frame.world_indices, frame.lights,
+                                    &frame.shadow_index_count, &mvp,
+                                    fps_ctrl.free_fly ? nullptr : &fps_ctrl, yaw, pitch);
+
+        frame.push.mvp = mvp;
+        frame.push.camera_pos_mode = {lx, cam_y, lz, 1.0f};
+        const float lamp_r = fps_ctrl.lantern_lit ? (fps_ctrl.diving ? 13.5f : 18.5f) : 2.8f;
+        frame.push.light_pos_radius = {lx + 0.28f * std::cos(yaw), cam_y - 0.18f, lz + 0.28f * std::sin(yaw), lamp_r};
+        if (fps_ctrl.diving) {
+            frame.push.fog_color_density = {0.015f, 0.085f, 0.095f, 0.085f + total_silt * 0.14f};
+            frame.push.key_color_shade = {0.58f, 0.92f, 0.88f, 0.0f};
+        } else {
+            frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.024f};
+            frame.push.key_color_shade = {fps_ctrl.lantern_lit ? 1.0f : 0.24f,
+                                          fps_ctrl.lantern_lit ? 0.78f : 0.28f,
+                                          fps_ctrl.lantern_lit ? 0.48f : 0.36f, 0.0f};
+        }
+        frame.hud_vertices = hud.vertices();
+        frame.render_shadows = w.Omega.rules.presentation.shadows_enabled && fps_ctrl.lantern_lit;
+
+        (void)vk.render_frame(frame);
+        ++frame_num;
+
+        if (max_frames > 0 && static_cast<std::int64_t>(frame_num) >= max_frames) {
+            if (args.has("screenshot")) {
+                (void)vk.capture_screenshot_bmp(args.get("screenshot"));
+            }
+            break;
+        }
+    }
+
+    audio_dev.stop();
+    qa_srv.stop();
+    vk.shutdown();
+    plat.shutdown();
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const auto args = islwe::tools::CliArgs::parse(argc, argv);
+    if (args.has("help") || args.command == "help") {
+        std::cout << "Usage: islwe_game [--play] [--seed <u64>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+                  << "                  [--cx <i64> --cy <i64> --cz <i64>] [--threads <n>] [--qa-port <port>]\n"
+                  << "                  [--smoke | --determinism-check | --inspect-presentation]\n"
+                  << "                  [--offscreen --frames <n> --screenshot <out.bmp>]\n";
+        return 0;
+    }
+    const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
+    if (args.has("smoke")) return run_smoke(threads);
+    if (args.has("determinism-check")) return run_determinism_check(threads);
+    if (args.has("inspect-presentation")) return run_inspect_presentation(args);
+    if (args.has("slice")) return run_smoke(threads);
+    if (args.has("play")) return run_play(args);
+    return run_smoke(threads);
+}

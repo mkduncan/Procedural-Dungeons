@@ -1,0 +1,159 @@
+#pragma once
+
+#include "islwe/core/types.hpp"
+#include "islwe/platform/platform.hpp"
+#include "islwe/text/text_shaper.hpp"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace islwe::render {
+
+// 48-Byte Smooth-Normal Vertex (§16.1)
+struct GpuPresentationVertex {
+    float x{}, y{}, z{};       // location 0: VK_FORMAT_R32G32B32_SFLOAT    (offset 0)
+    float nx{}, ny{}, nz{};    // location 1: VK_FORMAT_R32G32B32_SFLOAT    (offset 12)
+    float u{}, v{};            // location 2: VK_FORMAT_R32G32_SFLOAT       (offset 24)
+    float r{}, g{}, b{}, a{};  // location 3: VK_FORMAT_R32G32B32A32_SFLOAT (offset 32)
+};
+static_assert(sizeof(GpuPresentationVertex) == 48, "GpuPresentationVertex must be 48 bytes");
+
+// 32-Byte 2D HUD Vertex (§16.4)
+struct HudVertex {
+    float x{}, y{};            // NDC [-1, +1]^2
+    float u{-1.0f}, v{-1.0f};  // (-1,-1) solid; >= 0 samples uGlyphAtlas
+    float r{1.0f}, g{1.0f}, b{1.0f}, a{1.0f};
+};
+static_assert(sizeof(HudVertex) == 32, "HudVertex must be 32 bytes");
+
+// 128-Byte Main Push Constants (§16.2)
+struct PushConstants {
+    std::array<float, 16> mvp{};
+    std::array<float, 4> camera_pos_mode{};   // xyz eye, w=1.0 world tagged else 0.0 UV PBR
+    std::array<float, 4> light_pos_radius{};  // xyz lantern pos, w=radius
+    std::array<float, 4> fog_color_density{}; // rgb fog, w=base density
+    std::array<float, 4> key_color_shade{};   // rgb lamp color, w=shade_mode (0=Lit,1=Normals,2=Albedo,3=Depth)
+};
+static_assert(sizeof(PushConstants) == 128, "PushConstants must be 128 bytes");
+
+// 80-Byte Shadow Cubemap Push Constants (§16.3)
+struct ShadowPushConstants {
+    std::array<float, 16> face_vp{};
+    std::array<float, 4> light_pos_maxr{};
+};
+static_assert(sizeof(ShadowPushConstants) == 80, "ShadowPushConstants must be 80 bytes");
+
+// Exact 544-Byte std140 SceneLights Uniform Buffer (§16.2)
+struct SceneLightsUbo {
+    std::array<float, 4> meta{};              // x=count, y=time_s, z=water_y_m, w=flags (bit0=is_srgb, bit1=shadows_on)
+    std::array<float, 4> env_params{};        // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
+    std::array<std::array<float, 4>, 16> pos_rad{};
+    std::array<std::array<float, 4>, 16> col_int{};
+};
+static_assert(sizeof(SceneLightsUbo) == 544, "SceneLightsUbo must be exactly 544 bytes");
+
+// Right-handed Vulkan [0, 1] Y-flipped Perspective Matrix & LookAt (§16.2)
+[[nodiscard]] std::array<float, 16> make_vulkan_perspective(float fov_y_rad, float aspect, float zn = 0.10f, float zf = 256.0f) noexcept;
+[[nodiscard]] std::array<float, 16> make_look_at(float ex, float ey, float ez,
+                                                 float cx, float cy, float cz,
+                                                 float ux, float uy, float uz) noexcept;
+[[nodiscard]] std::array<float, 16> mul_mat4(const std::array<float, 16>& a, const std::array<float, 16>& b) noexcept;
+[[nodiscard]] std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, float lz, float zn, float zf) noexcept;
+
+// Shipping 2D HUD Canvas builder (used by both islwe_game and showcase/editor)
+class HudCanvas {
+public:
+    HudCanvas(std::uint32_t width, std::uint32_t height, text::GlyphAtlas512* atlas)
+        : w_(static_cast<float>(width > 0 ? width : 1u)),
+          h_(static_cast<float>(height > 0 ? height : 1u)),
+          atlas_(atlas) {}
+
+    void clear() { vertices_.clear(); }
+    void add_rect(float x, float y, float w, float h, float r, float g, float b, float a);
+    void add_rect_outline(float x, float y, float w, float h, float thick, float r, float g, float b, float a);
+    void add_line(float x0, float y0, float x1, float y1, float thick, float r, float g, float b, float a);
+    // Draws UTF-8 text (Latin, en-XA accented, and shaped RTL Arabic) via uGlyphAtlas
+    void add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b, float a = 1.0f);
+
+    [[nodiscard]] const std::vector<HudVertex>& vertices() const noexcept { return vertices_; }
+    [[nodiscard]] float width() const noexcept { return w_; }
+    [[nodiscard]] float height() const noexcept { return h_; }
+
+private:
+    [[nodiscard]] float to_ndc_x(float px) const noexcept { return (px / w_) * 2.0f - 1.0f; }
+    [[nodiscard]] float to_ndc_y(float py) const noexcept { return (py / h_) * 2.0f - 1.0f; }
+
+    float w_{1440.0f};
+    float h_{900.0f};
+    text::GlyphAtlas512* atlas_{nullptr};
+    std::vector<HudVertex> vertices_;
+};
+
+struct RenderFrameDesc {
+    std::vector<GpuPresentationVertex> world_vertices;
+    std::vector<std::uint32_t> world_indices;
+    std::vector<HudVertex> hud_vertices;
+    PushConstants push{};
+    SceneLightsUbo lights{};
+    bool render_shadows{true};
+    std::uint32_t shadow_index_count{0}; // 0 = draw all world_indices; >0 = draw only [0..shadow_index_count)
+};
+
+struct RendererInitOptions {
+    std::uint32_t width{1440};
+    std::uint32_t height{900};
+    bool offscreen{false}; // True = headless Vulkan offscreen image (zero window needed!)
+    std::uint32_t shadow_cubemap_size{512};
+    platform::NativeWindowHandle window{};
+};
+
+struct RendererTelemetry {
+    std::string gpu_name;
+    std::uint32_t api_version{0};
+    bool is_srgb{true};
+    bool offscreen{false};
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    std::uint32_t shadow_cubemap_size{512};
+    std::uint64_t frames_rendered{0};
+};
+
+// Production Vulkan 1.3 GGX PBR + 6-Face Omnidirectional Lantern Shadow Cubemap + 2D HUD Renderer (§16)
+class VulkanRenderer {
+public:
+    VulkanRenderer();
+    ~VulkanRenderer();
+
+    VulkanRenderer(const VulkanRenderer&) = delete;
+    VulkanRenderer& operator=(const VulkanRenderer&) = delete;
+
+    Status init(const RendererInitOptions& opts);
+    void shutdown();
+
+    // Uploads coupled PBR textures (uAlbedoAo + uNormalRoughMetal) for UV-mode asset shading (§13.3, §16.2)
+    Status upload_pbr_textures(std::uint32_t width, std::uint32_t height,
+                               const std::uint8_t* albedo_ao_rgba8,
+                               const std::uint8_t* normal_rough_metal_rgba8);
+
+    // Uploads 512x512 R8_UNORM glyph atlas into HUD descriptor binding 0
+    Status upload_glyph_atlas(const text::GlyphAtlas512& atlas);
+
+    // Renders shadow cubemap (6 faces) + main GGX 3D pass + 2D HUD overlay
+    Status render_frame(const RenderFrameDesc& frame);
+
+    // Captures last rendered swapchain or offscreen image to 24-bit bottom-up .bmp (§16.4)
+    Status capture_screenshot_bmp(const std::filesystem::path& out_bmp_path);
+
+    [[nodiscard]] bool initialized() const noexcept;
+    [[nodiscard]] RendererTelemetry telemetry() const;
+
+private:
+    struct Impl;
+    Impl* impl_{nullptr};
+};
+
+} // namespace islwe::render

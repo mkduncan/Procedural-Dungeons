@@ -1,0 +1,97 @@
+#pragma once
+
+#include "islwe/core/spatial.hpp"
+#include "islwe/core/types.hpp"
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <vector>
+
+namespace islwe::world::streaming {
+
+inline constexpr std::size_t kMaxCachedChunkMeshes = 96;
+inline constexpr std::size_t kMaxCachedChunkPlans  = 320;
+
+enum class StreamableKind : std::uint8_t {
+    ChunkPlan = 0,
+    ChunkMeshLod0 = 1,
+    ChunkMeshLod1 = 2,
+    SparseBricks = 3,
+    NavTile = 4,
+};
+
+enum class StreamState : std::uint8_t {
+    Unrequested = 0,
+    Queued = 1,
+    Loading = 2,
+    ReadyToCommit = 3,
+    Resident = 4,
+    Unloaded = 5,
+};
+
+struct StreamItemKey {
+    StreamableKind kind{StreamableKind::ChunkMeshLod0};
+    StableId region_id{};
+    ChunkCoord3D chunk{};
+    std::uint8_t lod{0};
+
+    friend constexpr bool operator==(const StreamItemKey&, const StreamItemKey&) noexcept = default;
+    friend constexpr auto operator<=>(const StreamItemKey&, const StreamItemKey&) noexcept = default;
+};
+
+struct PrefetchQuery {
+    ChunkCoord3D origin_chunk{};
+    float vel_x_mps{0.0f};
+    float vel_y_mps{0.0f};
+    float vel_z_mps{0.0f};
+    int max_ahead_chunks{6};
+    bool include_megachamber_lod1{true};
+};
+
+struct StreamSlot {
+    StreamState state{StreamState::Unrequested};
+    std::uint64_t last_touch_frame{0};
+    bool pinned{false};
+    std::size_t bytes_used{0};
+};
+
+// Asynchronous 3D StreamDirector state machine (§15.1)
+class StreamDirector {
+public:
+    explicit StreamDirector(std::size_t max_meshes = kMaxCachedChunkMeshes,
+                            std::size_t max_plans = kMaxCachedChunkPlans);
+
+    void begin_frame(std::uint64_t frame_index) noexcept { frame_ = frame_index; }
+    void request(const StreamItemKey& key, bool pin = false);
+    void set_pinned(const StreamItemKey& key, bool pin);
+
+    // Transitions Queued -> Loading (returns keys ready for worker thread execution)
+    [[nodiscard]] std::vector<StreamItemKey> pop_queued(std::size_t max_batch);
+
+    // Worker marks item Loading -> ReadyToCommit
+    void mark_ready_to_commit(const StreamItemKey& key, std::size_t bytes_used);
+
+    // Main-thread barrier atomically promotes ReadyToCommit -> Resident
+    std::size_t commit_barrier();
+
+    // Projects 3D velocity up to 6 chunks ahead and queues LOD0/LOD1 items
+    std::vector<StreamItemKey> prefetch(const PrefetchQuery& query);
+
+    // Evicts non-pinned LRU items beyond budget, returning evicted keys
+    std::vector<StreamItemKey> evict_to_budget();
+
+    [[nodiscard]] StreamState state_of(const StreamItemKey& key) const noexcept;
+    [[nodiscard]] std::size_t resident_count(StreamableKind kind) const noexcept;
+    [[nodiscard]] std::size_t total_evictions() const noexcept { return total_evictions_; }
+
+private:
+    std::size_t max_meshes_{kMaxCachedChunkMeshes};
+    std::size_t max_plans_{kMaxCachedChunkPlans};
+    std::uint64_t frame_{0};
+    std::size_t total_evictions_{0};
+    std::map<StreamItemKey, StreamSlot> slots_;
+};
+
+} // namespace islwe::world::streaming
