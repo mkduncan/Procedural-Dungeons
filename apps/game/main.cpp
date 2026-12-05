@@ -309,7 +309,16 @@ int run_play(const tools::CliArgs& args) {
     std::uint64_t prev_us = t0_us;
 
     while (!plat.input().quit_requested) {
-        if (!offscreen) plat.poll_events();
+        if (!offscreen) {
+            plat.poll_events();
+            const auto tel0 = vk.telemetry();
+            if (plat.width() >= 64u && plat.height() >= 64u &&
+                (plat.width() != tel0.width || plat.height() != tel0.height)) {
+                (void)vk.resize(plat.width(), plat.height());
+                ropts.width = vk.telemetry().width;
+                ropts.height = vk.telemetry().height;
+            }
+        }
         const auto& in = plat.input();
         if (in.keys_pressed[platform::Platform::kKeyEscape]) {
             if (in.mouse_captured) {

@@ -116,6 +116,8 @@ struct RendererTelemetry {
     std::uint32_t api_version{0};
     bool is_srgb{true};
     bool offscreen{false};
+    bool dynamic_rendering{false};
+    bool synchronization2{false};
     std::uint32_t width{0};
     std::uint32_t height{0};
     std::uint32_t shadow_cubemap_size{512};
@@ -132,6 +134,7 @@ public:
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
 
     Status init(const RendererInitOptions& opts);
+    Status resize(std::uint32_t width, std::uint32_t height);
     void shutdown();
 
     // Uploads coupled PBR textures (uAlbedoAo + uNormalRoughMetal) for UV-mode asset shading (§13.3, §16.2)
