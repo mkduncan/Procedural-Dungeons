@@ -40,16 +40,16 @@ public:
     [[nodiscard]] static std::uint32_t default_worker_count() noexcept;
 
 private:
-    void worker_loop(std::stop_token st);
+    void worker_loop();
 
     std::uint32_t worker_count_{1};
     std::mutex mutex_;
-    std::condition_variable_any cv_;
+    std::condition_variable cv_;
     std::condition_variable idle_cv_;
     std::deque<std::function<void()>> queue_;
     std::size_t active_tasks_{0};
     bool stopping_{false};
-    std::vector<std::jthread> workers_;
+    std::vector<std::thread> workers_;
 };
 
 } // namespace islwe

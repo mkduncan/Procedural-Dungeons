@@ -15,7 +15,7 @@ JobSystem::JobSystem(std::uint32_t thread_count) {
     if (worker_count_ > 1u) {
         workers_.reserve(worker_count_);
         for (std::uint32_t i = 0; i < worker_count_; ++i) {
-            workers_.emplace_back([this](std::stop_token st) { worker_loop(st); });
+            workers_.emplace_back([this]() { worker_loop(); });
         }
     }
 }
@@ -25,20 +25,22 @@ JobSystem::~JobSystem() {
         std::lock_guard<std::mutex> lk(mutex_);
         stopping_ = true;
     }
-    for (auto& w : workers_) w.request_stop();
     cv_.notify_all();
+    for (auto& w : workers_) {
+        if (w.joinable()) w.join();
+    }
     workers_.clear();
 }
 
-void JobSystem::worker_loop(std::stop_token st) {
+void JobSystem::worker_loop() {
     ScopedDeterministicFp fp_guard;
     for (;;) {
         std::function<void()> task;
         {
             std::unique_lock<std::mutex> lk(mutex_);
-            cv_.wait(lk, st, [this]() { return stopping_ || !queue_.empty(); });
+            cv_.wait(lk, [this]() { return stopping_ || !queue_.empty(); });
             if (queue_.empty()) {
-                if (stopping_ || st.stop_requested()) return;
+                if (stopping_) return;
                 continue;
             }
             task = std::move(queue_.front());
