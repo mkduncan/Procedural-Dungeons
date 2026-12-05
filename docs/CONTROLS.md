@@ -1,6 +1,8 @@
 # Controls & Workbench Reference
 
-## 1. Shipping First-Person Game (`islwe_game --play` / `launch_game`)
+> **Platform Note:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) is supported on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd`).
+
+## 1. Shipping First-Person Game (`islwe_game --play` / `launch_game.cmd`)
 
 ### Movement & 6-Mode Traversal
 | Input | Action |
@@ -15,7 +17,7 @@
 ### Subterranean Equipment, Interaction & Navigation
 | Input | Action |
 | :--- | :--- |
-| `E` | Contextual interact: talk with NPCs, operatesluice floodgates, ride counterweight mine hoist cages, inspect lore tablets, collect ore/fungi/crystals |
+| `E` | Contextual interact: talk with NPCs, operate sluice floodgates, ride counterweight mine hoist cages, inspect lore tablets, collect ore/fungi/crystals |
 | `L` | Toggle Davy safety-lamp flame on/off (prevents `CH4` firedamp ignition above `5.0%` LEL while sacrificing illumination) |
 | `R` or `Left Click` | Strike rock face with geologist hammer (excavates persistent `Dcal` SDF spheres, triggers Hoek-Brown over-mining check, harvests mineral veins) |
 | `H` | Acoustic hammer tap & echolocation probe (estimates chamber distance and roof stability via return-echo timing) |
@@ -38,7 +40,7 @@
 
 ---
 
-## 2. Visual & Audio QA Workbench (`islwe_showcase` / `launch_qa_showcase`)
+## 2. Visual & Audio QA Workbench (`islwe_showcase` / `launch_qa_showcase.cmd`)
 
 Provides a `1440×900` interactive Vulkan 1.3 viewport with five diagnostic tabs:
 
@@ -50,7 +52,7 @@ Provides a `1440×900` interactive Vulkan 1.3 viewport with five diagnostic tabs
 
 ---
 
-## 3. 3D Causal World Editor (`islwe_editor --ui` / `launch_editor`)
+## 3. 3D Causal World Editor (`islwe_editor --ui` / `launch_editor.cmd`)
 
 - **Viewport Navigation:** Hold `Right Mouse Button` + move mouse to look; `W`/`A`/`S`/`D` to fly horizontally; `E`/`Q` to ascend/descend.
 - **Four Epistemic & Provenance Panels:**

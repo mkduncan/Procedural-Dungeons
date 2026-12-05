@@ -1,78 +1,96 @@
 # Architecture Overview
 
-**Procedural-Dungeons** (*Infinite Subterranean Living-World Engine — ISLWE*) is a clean-room, deterministic C++23 and Vulkan 1.3 engine that synthesizes, simulates, renders, and persists an unbounded three-dimensional subterranean world without external C/C++ libraries, pre-authored asset packs, or neural inference.
+**Procedural-Dungeons** (*Infinite Subterranean Living-World Engine — ISLWE*) is a deterministic C++23 and Vulkan engine built from scratch with zero third-party C/C++ library dependencies beyond the C++ standard library, OS APIs, and the Vulkan headers/SDK.
 
-For full mathematical, physical, and algorithmic contracts across all subsystems, see [`SPECIFICATION.md`](../SPECIFICATION.md).
+For the full design blueprint, see [`SPECIFICATION.md`](../SPECIFICATION.md). For an honest section-by-section breakdown of what is implemented versus partial or unimplemented, see [`STATUS.md`](STATUS.md).
 
 ---
 
-## 1. Strict 8-Layer Acyclic Module Graph
+## 1. Strict Acyclic Library Graph (19 Static Targets)
 
-Every library at Layer $L$ depends strictly on libraries at Layers $< L$. Layers `0` through `5` and `islwe_headless` never include Vulkan, OS windowing, or audio-device headers, enabling pure headless deterministic simulation and verification on servers without GPU or sound hardware.
+The codebase is organized into **17 engine libraries across 8 strict dependency layers (`Layers 0–7`)** plus **2 application-support static libraries (`Layer 8`)** — **19 static library targets in total**.
+
+Every static library at Layer $L$ may depend **only** on targets at strictly lower Layers $< L$. Layers `0` through `5` and `islwe_headless` never include or link Vulkan, OS windowing, or audio-device backends, and `islwe_game` never links `islwe_debug_deck`. These invariants are enforced automatically at CMake configure time by [`cmake/VerifyLayering.cmake`](../cmake/VerifyLayering.cmake).
 
 ```mermaid
 flowchart TD
-    L7["Layer 7: islwe_tools_common"] --> L6A["Layer 6: islwe_audio"]
-    L7 --> L6T["Layer 6: islwe_text"]
-    L7 --> L6P["Layer 6: islwe_platform"]
-    L7 --> L6R["Layer 6: islwe_render_vk"]
-    L7 --> L6S["Layer 6: islwe_release_support"]
-    L6A --> L5M["Layer 5: islwe_media"]
-    L6R --> L6T
-    L6R --> L6P
-    L5S["Layer 5: islwe_simulation"] --> L4G["Layer 4: islwe_generation"]
-    L5S --> L4P["Layer 4: islwe_persistence"]
+    L8D["Layer 8 (App Support): islwe_debug_deck"] --> L7R["Layer 7: islwe_render_vk"]
+    L8D --> L6T["Layer 6: islwe_text"]
+    L8S["Layer 8 (App Support): islwe_infinite_streamer"] --> L7R
+    L8S --> L5S["Layer 5: islwe_simulation"]
+    L8S --> L5M["Layer 5: islwe_media"]
+    L7R --> L6T
+    L7R --> L6P["Layer 6: islwe_platform"]
+    L7T["Layer 7: islwe_tools_common"] --> L6S["Layer 6: islwe_release_support"]
+    L7T --> L5S
+    L7T --> L5M
+    L7T --> L4P["Layer 4: islwe_persistence"]
+    L6A["Layer 6: islwe_audio"] --> L5M
+    L5S --> L4G["Layer 4: islwe_generation"]
     L5S --> L4X["Layer 4: islwe_physics"]
     L5S --> L4N["Layer 4: islwe_navigation"]
-    L5M --> L4G
+    L5M --> L2G["Layer 2: islwe_geometry"]
     L4G --> L3W["Layer 3: islwe_world"]
     L4P --> L3W
     L4X --> L3W
     L4N --> L3W
-    L3W --> L2G["Layer 2: islwe_geometry"]
+    L3W --> L2G
+    L3W --> L1C["Layer 1: islwe_config"]
     L2G --> L1M["Layer 1: islwe_math"]
-    L2G --> L1C["Layer 1: islwe_config"]
     L1M --> L0["Layer 0: islwe_core"]
     L1C --> L0
+    L6T --> L0
+    L6P --> L0
+    L6S --> L0
 ```
 
-| Layer | Target | Core Responsibilities |
-| :---: | :--- | :--- |
-| **0** | `islwe_core` | Checked 64/128-bit integer math (`WideInt128`, `isqrt64`/`isqrt128`), CRC32C, BLAKE3, Philox-4x32-10, 3D integer coordinates, canonical JSON/TOML, deterministic `JobSystem`, `ScopedDeterministicFp` |
-| **1** | `islwe_math` | `Q16.16` fixed-point arithmetic, Horner polynomial `sin`/`cos`/`exp`, CORDIC `atan2`, 3D gradient & Worley noise, exact geometric predicates |
-| **1** | `islwe_config` | Typed rule catalog, preset stack resolver (`default`, `determinism_reference`), quality-tier gameplay invariance (`identity_hash == gameplay_hash`) |
-| **2** | `islwe_geometry` | Evaluable CSG/SDF DAG (`SdfGraph`), `SweepSegFrame`, sparse $16^3$ voxel bricks, 6-face Dual-Feature Surface Nets with interior Lipschitz acceleration, manifold mesh audit |
-| **3** | `islwe_world` | Authoritative typed channels ($\Omega, \Gamma, \mathcal{H}, \mathcal{D}, \Lambda, \Xi, \Theta, \mathcal{K}, \mathcal{E}$), async 3D `StreamDirector`, `R0`–`R4` realization tiers, `.islwepak` path sandboxing |
-| **4** | `islwe_generation` | 12-rock crustal stratigraphy, plutons, dipping faults, 8 piezometric speleogenesis regimes, 6-face $\mathbb{Z}^3$ portal lattice, non-softlockable multi-story dungeons, Hoek-Brown mines |
-| **4** | `islwe_persistence` | Transactional V2 `.islwe` container, `LzBlock` / `FramedLzBlock` compression, dual 128-byte superblocks, reverse-scan crash recovery, compaction |
-| **4** | `islwe_physics` | Millimetre-resolved 6-mode character controller (`Walk`, `Crouch/Crawl`, `Climb`, `Wading`, `Swim`, `Dive`), SDF/AABB swept collision, buoyancy & current drag |
-| **4** | `islwe_navigation` | Macro 3D portal graph + local 3D walkable/climbable/swimmable voxel A* with line-of-sight string-pulling |
-| **5** | `islwe_simulation` | Multi-century pre-play genesis, progressive sluice surge waves, 3-zone chamber gas (`O2`/`CO2`/`CH4`/`CO`/`H2S`), safety-lamp physics, Hoek-Brown rockfall, 12-species troglomorphic ecology, gram-balanced crafting, non-omniscient utility AI |
-| **5** | `islwe_media` | 24 procedural skeletal/rigid 3D subject recipes, 12 coupled 64×64 PBR materials, modal/waveguide/granular SFX, dynamic-programming cultural music, `Q16.16` Klatt formant synthesis |
-| **6** | `islwe_audio` | Portal-graph acoustic diffraction, Sabine 8-line Hadamard FDN cavern reverb, hammer echolocation, 48 kHz binaural 5-bus mixer, offline SAPI5 + Klatt speech synthesis |
-| **6** | `islwe_text` | Localization catalog (`en`, `en-XA`, `ar`), UTF-8 NFC normalization, self-contained Arabic contextual shaper, UAX #9 Bidi, `512×512` R8 glyph atlas |
-| **6** | `islwe_platform` | Native Win32 / POSIX-XCB windowing, raw mouse delta, XInput gamepad, monotonic microsecond clock |
-| **6** | `islwe_render_vk` | Direct Vulkan 1.3 renderer, Turquin multi-scattering GGX PBR, 6-face `512×512` lantern shadow cubemap, volumetric methane/silt scatter, shipping 2D HUD (`islwe_debug_deck` isolated from `islwe_game`) |
-| **6** | `islwe_release_support` | Unhandled crash signal handler, structured support bundle writer, runtime manifest audit |
-| **7** | `islwe_tools_common` | CLI parser, `.islwepak` builder/verifier, `.islwe` container diff/repair/compact/seedscan/conformance/SLO runners |
+### Engine Libraries (17 Targets, Layers 0–7)
+
+| Layer | Target | Direct `ISLWE::*` Dependencies | Core Responsibilities |
+| :---: | :--- | :--- | :--- |
+| **0** | `islwe_core` | *(none)* | Checked 64/128-bit integer math (`WideInt128`, `isqrt64`/`isqrt128`), CRC32C, BLAKE3, Philox-4x32-10, 3D integer coordinates, canonical JSON/UTF-8, deterministic `JobSystem`, `ScopedDeterministicFp` |
+| **1** | `islwe_math` | `core` | `Q16.16` fixed-point arithmetic, Horner polynomial `sin`/`cos`/`exp`, CORDIC `atan2`, 3D gradient & Worley noise, exact 256-bit geometric predicates |
+| **1** | `islwe_config` | `core` | Typed rule catalog, 5 presets (`default`, `hardcore_karst`, `abyssal_expedition`, `peaceful_survey`, `determinism_reference`), quality-tier gameplay invariance |
+| **2** | `islwe_geometry` | `core`, `math` | Evaluable CSG/SDF DAG (`SdfGraph`), sparse $16^3$ voxel bricks (`128 mm`), 6-face QEF-regularized Surface Nets at 3 LODs with Lipschitz interior acceleration |
+| **3** | `islwe_world` | `core`, `math`, `config`, `geometry` | Authoritative typed channels ($\Omega, \Gamma, \mathcal{H}, \mathcal{D}, \Lambda, \Xi, \Theta, \mathcal{K}, \mathcal{E}$), async 3D `StreamDirector`, `R0`–`R4` realization tiers, `.islwepak` path sandboxing |
+| **4** | `islwe_generation` | `core`, `math`, `config`, `geometry`, `world` | 12-rock stratigraphy, plutons, dipping faults, 8 piezometric speleogenesis regimes, 6-face $\mathbb{Z}^3$ spanning portal lattice, non-softlock dungeons, Hoek-Brown mines |
+| **4** | `islwe_persistence` | `core`, `world` | Transactional V2 `.islwe` container, `LzBlock` / `FramedLzBlock` compression, dual 128-byte superblocks, reverse-scan crash recovery, online compaction |
+| **4** | `islwe_physics` | `core`, `math`, `geometry`, `world` | Millimetre-resolved 6-mode character controller (`Stand`/`Crouch`/`Crawl`/`Climb`/`Swim`/`SubmergedDive`), SDF collision, survey-hammer acoustic probe |
+| **4** | `islwe_navigation` | `core`, `math`, `geometry`, `world` | Two-tier 3D navigation: macro $\mathbb{Z}^3$ portal A* and local `512 mm` 3D voxel/ledge/fluid A* |
+| **5** | `islwe_simulation` | `core`, `math`, `config`, `geometry`, `world`, `generation`, `physics`, `navigation` | Multi-century genesis, surge hydrology, 3-zone gas (`O2`/`CO2`/`CH4`/`CO`/`H2S`), safety-lamp & firedamp rules, Hoek-Brown rockfall, 12-species ecology, 18-good/12-recipe gram-balanced economy, non-omniscient sensory AI |
+| **5** | `islwe_media` | `core`, `math`, `geometry` | 24+ procedural skeletal/rigid 3D subject recipes, 12 coupled `64×64` PBR material classes, modal/waveguide/granular SFX, DP cultural music, `Q16.16` Klatt formant speech |
+| **6** | `islwe_audio` | `core`, `math`, `media` | Portal-graph diffraction, Sabine 8-line Hadamard FDN cavern reverb, echolocation, 48 kHz binaural 5-bus mixer, Windows WASAPI output & offline SAPI5 speech (silent software backend + Klatt on Linux) |
+| **6** | `islwe_text` | `core` | Localization catalog (`en`, `en-XA`, `ar`), UTF-8 NFC normalization, self-contained Arabic contextual shaper, UAX #9 Bidi, `512×512` R8 glyph atlas |
+| **6** | `islwe_platform` | `core` | Win32 windowing, HID raw mouse, XInput gamepad, monotonic microsecond clock (non-Windows windowed init fails closed) |
+| **6** | `islwe_release_support` | `core` | Crash signal handler, structured support bundle writer, working-set RSS reporting (Win32 PSAPI & Linux `/proc/self/statm`), manifest integrity audit |
+| **7** | `islwe_render_vk` | `core`, `text`, `platform`, `Vulkan` | Direct Vulkan renderer targeting the Vulkan 1.3 API (classic render passes), multi-scattering GGX PBR, 6-face `512×512` lantern shadow cubemap, volumetric scatter, shipping 2D HUD, BMP readback |
+| **7** | `islwe_tools_common` | `core`, `config`, `world`, `persistence`, `generation`, `simulation`, `media`, `release_support` | CLI parser, `.islwepak` builder/verifier, `.islwe` diff/repair/compact/seedscan/conformance/SLO runners |
+
+### Application-Support Static Libraries (2 Targets, Layer 8)
+
+| Layer | Target | Direct `ISLWE::*` Dependencies | Purpose & Isolation Rules |
+| :---: | :--- | :--- | :--- |
+| **8** | `islwe_debug_deck` | `render_vk`, `text` | Immediate-mode developer/editor UI panels (`ImmediateDeck`). **Forbidden from linking into `islwe_game`** (enforced by `VerifyLayering.cmake`). |
+| **8** | `islwe_infinite_streamer` | `core`, `math`, `geometry`, `world`, `generation`, `physics`, `simulation`, `media`, `render_vk` *(or header-only POD structs in `ISLWE_HEADLESS_ONLY` mode)* | Split across five translation units (`infinite_world_{planning,physics,entities,meshing,scene}.cpp`) plus `loopback_server.cpp`; shared by `islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_bench`, and `islwe_tests`. |
 
 ---
 
 ## 2. Exact Binary Spatial Hierarchy & Floating-Origin Streaming
 
-All authoritative world positions are stored at exact **1 millimetre** integer resolution across a three-tier power-of-two coordinate hierarchy:
+All authoritative world positions use exact **1 millimetre** integer resolution across a three-tier power-of-two hierarchy (`islwe_core/include/islwe/core/spatial.hpp`):
 
 - **`MacroCoord`** ($2^{30}\text{ mm} = 1,073.741824\text{ km}$ tectonic provinces)
+- **`CellCoord`** ($2^{16}\text{ mm} = 65.536\text{ m}$ macro sub-cells; `2×2×2` chunks)
 - **`ChunkCoord3D`** ($2^{15}\text{ mm} = 32.768\text{ m}$ streaming 3D chunks in $\mathbb{Z}^3$)
-- **`Voxel Brick`** ($2^{11}\text{ mm} = 2.048\text{ m}$ $16^3$ sparse SDF bricks; `1,024 mm` LOD0 Surface Nets cells; `128 mm` fine detail)
+- **`Voxel Brick`** ($2^{11}\text{ mm} = 2.048\text{ m}$ $16^3$ sparse SDF bricks; `1,024 mm` LOD0 Surface Nets cells; `128 mm` fine voxel edits)
 
-Floating-point (`float`) coordinates exist strictly inside a camera-local origin-rebased window around the active observer chunk (`origin_chunk`), preventing precision degradation whether the player is $10\text{ m}$ or $1,000,000\text{ km}$ from $(0,0,0)$.
+Floating-point (`float`) coordinates exist strictly inside a camera-relative origin-rebased window around `origin_chunk`, avoiding precision loss at arbitrary world coordinates.
 
 ---
 
 ## 3. Causal World Pipeline & Epistemic Separation ($\Theta$ vs. $\mathcal{K}$)
 
-1. **Causal Generation Chain:** Tectonic province & crustal depth $\rightarrow$ 12-unit host lithology, intrusions & fault permeability $\rightarrow$ 3D piezometric water table & 8 speleogenetic cave regimes $\rightarrow$ 6-model hydrothermal/magmatic ore genesis $\rightarrow$ historical mine excavation & Hoek-Brown roof stability $\rightarrow$ chemosynthetic & detrital cave ecology $\rightarrow$ factions, hydraulic sluices, multi-story dungeons, and pre-play history.
+1. **Causal Generation Chain:** Tectonic province & crustal depth $\rightarrow$ 12-unit host lithology, intrusions & fault permeability $\rightarrow$ 3D piezometric water table & 8 speleogenetic cave regimes $\rightarrow$ 6-model ore genesis $\rightarrow$ historical mine excavation & Hoek-Brown roof stability $\rightarrow$ chemosynthetic & detrital ecology $\rightarrow$ factions, hydraulic works, dungeons, and pre-play history.
 2. **Epistemic Split:**
    - **$\Theta$ (Objective History):** Immutable ledger of physical events, collapses, excavations, and single-custodian artifact provenance.
-   - **$\mathcal{K}$ (Subjective Knowledge):** Per-NPC and per-faction belief records, rumors, and maps propagating across finite-speed social/acoustic links. NPCs never query $\Theta$ directly, and the player's **Explored-Only Return Path Beacon** (`Key X`) likewise restricts pathfinding strictly to chunks and corridors the player has physically traversed or observed.
+   - **$\mathcal{K}$ (Subjective Knowledge):** Per-NPC and per-faction belief records, rumors, and hand-drawn maps that may become stale relative to $\Theta$. Likewise, the player's **Explored-Only Return Path Beacon** (`Key X`) routes back to the active **Checkpoint Breadcrumb** (`Key K`) strictly through nodes recorded from physical traversal and line-of-sight observation.

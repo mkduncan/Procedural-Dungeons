@@ -94,26 +94,32 @@ An implementation generated from this specification `MUST` organize its reposito
 
 ```text
 Procedural-Dungeons/
+├── .github/workflows/                # CI matrix (MSVC, GCC, Clang, ASan+UBSan, hash check) & release
 ├── CMakeLists.txt
 ├── CMakePresets.json
+├── CHANGELOG.md
+├── CONTRIBUTING.md
 ├── LICENSE                           # MIT License
 ├── README.md                         # Public repository overview, quick-start & architecture guide
+├── SECURITY.md
 ├── SPECIFICATION.md                  # Authoritative mathematical, physical & systems specification
+├── .clang-format
+├── .clang-tidy
+├── .editorconfig
 ├── .gitignore
 ├── .gitattributes
 ├── cmake/
 │   ├── CompileSpirvHeader.cmake      # Portable GLSL 460 -> constexpr uint32_t[] SPIR-V embedder
-│   └── FindOrSynthesizeVulkan.cmake  # Portable Vulkan 1.3 SDK / build-tree import library resolver
+│   ├── FindOrSynthesizeVulkan.cmake  # Portable Vulkan SDK / build-tree import library resolver
+│   └── VerifyLayering.cmake          # Configure-time strict acyclic layer & isolation checker
 ├── docs/
-│   ├── ARCHITECTURE.md               # 8-layer acyclic module graph & spatial/causal architecture
+│   ├── ARCHITECTURE.md               # 19-target acyclic module graph & spatial/causal architecture
 │   ├── CONTROLS.md                   # First-person gameplay, QA workbench & causal editor reference
-│   └── images/                       # Verified Vulkan 1.3 live engine screenshots
+│   ├── STATUS.md                     # Section-by-section specification conformance matrix
+│   └── images/                       # Verified Vulkan live engine screenshots
 ├── launch_game.cmd                   # Windows shipping game launcher (islwe_game --play)
-├── launch_game.sh                    # POSIX/Linux shipping game launcher (islwe_game --play)
 ├── launch_editor.cmd                 # Windows 3D causal world editor launcher (islwe_editor --ui)
-├── launch_editor.sh                  # POSIX/Linux 3D causal world editor launcher (islwe_editor --ui)
 ├── launch_qa_showcase.cmd            # Windows QA workbench launcher preferring Determinism build
-├── launch_qa_showcase.sh             # POSIX/Linux QA workbench launcher preferring Determinism build
 ├── islwe_core/                       # Layer 0: Types, checked 64/128 math, CRC32C, BLAKE3, Philox, 3D coords, JSON/TOML, jobs
 ├── islwe_math/                       # Layer 1: Q16.16 fixed-point, Horner trig/exp, CORDIC atan2, 3D noise/Worley, exact predicates
 ├── islwe_config/                     # Layer 1: Rule catalog, preset stack resolver, quality-tier invariance
