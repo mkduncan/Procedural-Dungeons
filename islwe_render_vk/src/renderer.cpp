@@ -513,6 +513,22 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         inst_exts.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
 #ifdef _WIN32
         inst_exts.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#else
+        if (opts.window.backend == platform::WindowBackend::Xcb) {
+#ifdef VK_USE_PLATFORM_XCB_KHR
+            inst_exts.push_back(VK_KHR_XCB_SURFACE_EXTENSION_NAME);
+#else
+            return Status{StatusCode::Unsupported, "Vulkan XCB surface extension was not compiled in"};
+#endif
+        } else if (opts.window.backend == platform::WindowBackend::Wayland) {
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+            inst_exts.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+#else
+            return Status{StatusCode::Unsupported, "Vulkan Wayland surface extension was not compiled in"};
+#endif
+        } else {
+            return Status{StatusCode::InvalidArgument, "missing native Linux XCB/Wayland window handle for windowed Vulkan"};
+        }
 #endif
     }
 
@@ -536,7 +552,33 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return Status{StatusCode::BackendFailure, "vkCreateWin32SurfaceKHR failed"};
         }
 #else
-        return Status{StatusCode::Unsupported, "windowed Vulkan presentation is supported on Windows x64 only (use --offscreen)"};
+        if (opts.window.backend == platform::WindowBackend::Xcb) {
+#ifdef VK_USE_PLATFORM_XCB_KHR
+            if (!opts.window.native_instance || opts.window.xcb_window_id == 0u) {
+                return Status{StatusCode::InvalidArgument, "invalid XCB window handle"};
+            }
+            auto sci = vk_init<VkXcbSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR);
+            sci.connection = static_cast<xcb_connection_t*>(opts.window.native_instance);
+            sci.window = opts.window.xcb_window_id;
+            if (vkCreateXcbSurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
+                return Status{StatusCode::BackendFailure, "vkCreateXcbSurfaceKHR failed"};
+            }
+#endif
+        } else if (opts.window.backend == platform::WindowBackend::Wayland) {
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+            if (!opts.window.native_instance || !opts.window.native_window) {
+                return Status{StatusCode::InvalidArgument, "invalid Wayland surface handle"};
+            }
+            auto sci = vk_init<VkWaylandSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR);
+            sci.display = static_cast<wl_display*>(opts.window.native_instance);
+            sci.surface = static_cast<wl_surface*>(opts.window.native_window);
+            if (vkCreateWaylandSurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
+                return Status{StatusCode::BackendFailure, "vkCreateWaylandSurfaceKHR failed"};
+            }
+#endif
+        } else {
+            return Status{StatusCode::Unsupported, "unsupported window backend for Vulkan surface"};
+        }
 #endif
     }
 
