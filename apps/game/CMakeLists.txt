@@ -1,6 +1,10 @@
 # Shared Infinite 3D Volumetric World Streamer + Loopback QA Server library
 add_library(islwe_infinite_streamer STATIC
-    infinite_world.cpp
+    infinite_world_planning.cpp
+    infinite_world_physics.cpp
+    infinite_world_entities.cpp
+    infinite_world_meshing.cpp
+    infinite_world_scene.cpp
     loopback_server.cpp
 )
 add_library(ISLWE::infinite_streamer ALIAS islwe_infinite_streamer)
