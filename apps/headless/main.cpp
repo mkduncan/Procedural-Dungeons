@@ -20,8 +20,9 @@ int main(int argc, char** argv) {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_headless " << kEngineVersion << "\n"
-                  << "Usage: islwe_headless <genesis|simulate|stats|region|audit|replay> [--seed <u64>] [--preset <name>]\n"
-                  << "                      [--world <file.islwe>] [--years <n>] [--ticks <n>] [--threads <n>]\n"
+                  << "Usage: islwe_headless <genesis|simulate|stats|region|audit|record|replay> [--seed <u64>] [--preset <name>]\n"
+                  << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out <session.replay.json>]\n"
+                  << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
                   << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
         return 0;
     }
@@ -134,7 +135,88 @@ int main(int argc, char** argv) {
         return out["ok"].as_bool() ? 0 : 1;
     }
 
+    if (cmd == "record") {
+        const std::uint32_t years = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("years", 200)));
+        const std::int64_t ticks = std::max<std::int64_t>(4, args.get_i64("ticks", 20));
+        const std::string out_path = args.get("out", args.get("file", ""));
+
+        world::World w = world::World::create(seed, *rules);
+        simulation::run_world_genesis(w, years);
+
+        simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
+        for (std::int64_t step = 0; step < ticks; ++step) {
+            if (step == 1) {
+                clock.record_and_apply(w, {w.Omega.now, "craft", 0, 0});
+                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL});
+            } else if (step == ticks / 2) {
+                clock.record_and_apply(w, {w.Omega.now, "craft", 0, 2});
+                clock.record_and_apply(w, {w.Omega.now, "blaze", 14800, 12600, 16000, 0, {0, 0, 0}, "ARROW_N"});
+                clock.record_and_apply(w, {w.Omega.now, "excavate", 18000, 12400, 15000, 1100, {0, 0, 0}, ""});
+            } else if (step + 1 == ticks) {
+                clock.record_and_apply(w, {w.Omega.now, "sluice", 0, 32768});
+                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 12100, (92LL << 16) | (1LL << 8) | 1LL});
+            }
+            simulation::step_world_tick(w, 50);
+        }
+
+        simulation::ReplaySession sess{};
+        sess.master_seed = seed;
+        sess.preset_id = preset;
+        sess.history_years = years;
+        sess.fixed_step_ms = 50;
+        sess.end_tick = w.Omega.now;
+        sess.identity_hash = w.Omega.rules.identity_hash;
+        sess.gameplay_hash = w.Omega.rules.gameplay_hash;
+        sess.expected_final_hash = w.compute_authoritative_hash();
+        sess.commands = clock.recorded_log();
+
+        Blake3Hash sig{};
+        if (!out_path.empty()) {
+            if (!sess.save_to_file(out_path, &sig)) {
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = "failed to write replay session file: " + out_path;
+                std::cout << err.to_canonical_json() << "\n";
+                return 1;
+            }
+        } else {
+            (void)sess.to_canonical_json_signed(&sig);
+        }
+
+        JsonValue out = w.summarize_canonical();
+        out["ok"] = true;
+        out["command"] = "record";
+        out["commands_recorded"] = static_cast<std::int64_t>(sess.commands.size());
+        out["session_blake3"] = hex_encode(sig);
+        if (!out_path.empty()) out["file"] = out_path;
+        std::cout << out.to_canonical_json() << "\n";
+        return 0;
+    }
+
     if (cmd == "replay") {
+        const std::string replay_file = args.get("file", "");
+        if (!replay_file.empty()) {
+            auto loaded = simulation::ReplaySession::load_from_file(replay_file);
+            if (!loaded) {
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = loaded.error().message;
+                std::cout << err.to_canonical_json() << "\n";
+                return 1;
+            }
+            auto ver = simulation::run_verified_replay(*loaded);
+            JsonValue out = ver.final_world.summarize_canonical();
+            out["ok"] = ver.ok;
+            out["command"] = "replay";
+            out["verified_hash_match"] = ver.ok;
+            out["expected_final_hash"] = hex_encode(ver.expected_final_hash);
+            out["commands_applied"] = static_cast<std::int64_t>(ver.commands_applied);
+            out["steps_executed"] = static_cast<std::int64_t>(ver.steps_executed);
+            if (!ver.ok) out["error"] = ver.error;
+            std::cout << out.to_canonical_json() << "\n";
+            return ver.ok ? 0 : 1;
+        }
+
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 200u);
         simulation::ClockSession clock(simulation::ClockDriverKind::Replay, 50);
@@ -143,12 +225,28 @@ int main(int argc, char** argv) {
             {WorldTime{250}, "craft", 0, 2},
         });
         clock.advance_replay_to(w, WorldTime{500});
+
+        // Verify signed canonical JSON round-trip determinism inline
+        simulation::ReplaySession sess{};
+        sess.master_seed = seed;
+        sess.preset_id = preset;
+        sess.history_years = 200u;
+        sess.fixed_step_ms = 50;
+        sess.end_tick = WorldTime{500};
+        sess.identity_hash = w.Omega.rules.identity_hash;
+        sess.gameplay_hash = w.Omega.rules.gameplay_hash;
+        sess.expected_final_hash = w.compute_authoritative_hash();
+        sess.commands = clock.recorded_log();
+        const auto rt = simulation::ReplaySession::from_json_verified(sess.to_canonical_json_signed());
+        const bool rt_ok = rt.has_value() && simulation::run_verified_replay(*rt).ok;
+
         JsonValue out = w.summarize_canonical();
-        out["ok"] = true;
+        out["ok"] = rt_ok;
         out["command"] = "replay";
         out["crafted"] = w.Xi.total_crafted_recipes;
+        out["verified_hash_match"] = rt_ok;
         std::cout << out.to_canonical_json() << "\n";
-        return 0;
+        return rt_ok ? 0 : 1;
     }
 
     JsonValue err = JsonValue::object();

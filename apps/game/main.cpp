@@ -150,6 +150,33 @@ int run_inspect_presentation(const tools::CliArgs& args) {
     return rendered ? 0 : 1;
 }
 
+int run_replay_file(const tools::CliArgs& args) {
+    const std::string path = args.get("replay-file");
+    auto loaded = simulation::ReplaySession::load_from_file(path);
+    if (!loaded) {
+        JsonValue err = JsonValue::object();
+        err["ok"] = false;
+        err["error"] = loaded.error().message;
+        std::cout << err.to_canonical_json() << "\n";
+        return 2;
+    }
+    const auto vr = simulation::run_verified_replay(*loaded);
+    JsonValue j = JsonValue::object();
+    j["ok"] = vr.ok;
+    j["mode"] = "replay-file";
+    j["file"] = path;
+    j["preset"] = loaded->preset_id;
+    j["end_ticks"] = loaded->end_tick.ticks;
+    j["steps_executed"] = static_cast<std::int64_t>(vr.steps_executed);
+    j["commands"] = static_cast<std::int64_t>(vr.commands_applied);
+    j["final_hash"] = hex_encode(vr.actual_final_hash);
+    j["expected_final_hash"] = hex_encode(vr.expected_final_hash);
+    j["verified_hash_match"] = vr.ok;
+    if (!vr.error.empty()) j["error"] = vr.error;
+    std::cout << j.to_canonical_json() << "\n";
+    return vr.ok ? 0 : 2;
+}
+
 int run_play(const tools::CliArgs& args) {
     release_support::install_crash_handlers("crash_reports");
     const std::string preset = args.get("preset", "default");
@@ -206,6 +233,17 @@ int run_play(const tools::CliArgs& args) {
 
     const bool offscreen = args.has("offscreen");
     const std::int64_t max_frames = args.get_i64("frames", offscreen ? 4 : 0);
+    const std::string record_replay_path = args.get("record-replay", "");
+    const bool recording_replay = !record_replay_path.empty();
+    simulation::ReplaySession replay_rec{};
+    if (recording_replay) {
+        replay_rec.master_seed = w.Omega.master_seed;
+        replay_rec.preset_id = preset;
+        replay_rec.history_years = rules_res->identity.history_years;
+        replay_rec.fixed_step_ms = 50;
+        replay_rec.identity_hash = w.Omega.rules.identity_hash;
+        replay_rec.gameplay_hash = w.Omega.rules.gameplay_hash;
+    }
 
     platform::Platform plat;
     if (!offscreen) {
@@ -455,6 +493,18 @@ int run_play(const tools::CliArgs& args) {
             if (in.keys_pressed['H'] || (in.mouse_captured && in.lmb_pressed) || in.keys_pressed['R']) {
                 const bool excavate = in.keys_pressed['R'];
                 const auto hr = streamer.strike_survey_hammer(lx, ly, lz, look_dx, look_dy, look_dz, excavate, fps_ctrl);
+                if (excavate) {
+                    simulation::RecordedCommand cmd{};
+                    cmd.at_tick = w.Omega.now;
+                    cmd.command_type = "excavate";
+                    cmd.chunk = streamer.origin_chunk();
+                    cmd.arg0 = static_cast<std::int64_t>(std::llround((lx + look_dx * 1.6f) * 1000.0f));
+                    cmd.arg1 = static_cast<std::int64_t>(std::llround((ly + look_dy * 1.6f) * 1000.0f));
+                    cmd.arg2 = static_cast<std::int64_t>(std::llround((lz + look_dz * 1.6f) * 1000.0f));
+                    cmd.arg3 = 650;
+                    simulation::apply_recorded_command(w, cmd);
+                    if (recording_replay) replay_rec.commands.push_back(std::move(cmd));
+                }
                 caption = hr.report;
                 if (hr.triggered_collapse) {
                     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx_blast, 0.95f, 0.0f, 3800.0f);
@@ -485,11 +535,16 @@ int run_play(const tools::CliArgs& args) {
             }
             if (in.keys_pressed['B']) {
                 if (streamer.place_chalk_blaze(lx, ly, lz, look_dx, look_dy, look_dz, 0u)) {
-                    w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
-                        StableId{frame_num + 1, 1}, streamer.origin_chunk(),
-                        Vec3Mm{static_cast<std::int64_t>(lx * 1000.0f), static_cast<std::int64_t>(ly * 1000.0f), static_cast<std::int64_t>(lz * 1000.0f)},
-                        "ARROW_N", w.Omega.now.ticks
-                    });
+                    simulation::RecordedCommand cmd{};
+                    cmd.at_tick = w.Omega.now;
+                    cmd.command_type = "blaze";
+                    cmd.chunk = streamer.origin_chunk();
+                    cmd.arg0 = static_cast<std::int64_t>(lx * 1000.0f);
+                    cmd.arg1 = static_cast<std::int64_t>(ly * 1000.0f);
+                    cmd.arg2 = static_cast<std::int64_t>(lz * 1000.0f);
+                    cmd.tag = "ARROW_N";
+                    simulation::apply_recorded_command(w, cmd);
+                    if (recording_replay) replay_rec.commands.push_back(std::move(cmd));
                     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_stone[0], 0.45f, 0.0f, lp_cut);
                     caption = "[SURVEY] Marked rock wall with luminous mineral chalk blaze.";
                 }
@@ -769,6 +824,20 @@ int run_play(const tools::CliArgs& args) {
                 }
             }
 
+            if (recording_replay) {
+                const ChunkCoord3D oc = streamer.origin_chunk();
+                simulation::RecordedCommand ps_cmd{};
+                ps_cmd.at_tick = w.Omega.now;
+                ps_cmd.command_type = "player_state";
+                ps_cmd.chunk = oc;
+                ps_cmd.arg0 = oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx * 1000.0));
+                ps_cmd.arg1 = oc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(ly * 1000.0));
+                ps_cmd.arg2 = oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz * 1000.0));
+                const std::int64_t hp_i = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(fps_ctrl.health_hp)), 0LL, 100LL);
+                ps_cmd.arg3 = (fps_ctrl.lantern_lit ? (1LL << 8) : 0LL) | (hp_i << 16);
+                simulation::apply_recorded_command(w, ps_cmd);
+                replay_rec.commands.push_back(std::move(ps_cmd));
+            }
             simulation::step_world_tick(w, 50);
             streamer.update_player(lx, ly, lz, fps_ctrl.vx, fps_ctrl.vy, fps_ctrl.vz, offscreen);
             if (streamer.origin_chunk() != prev_acoustics_chunk) {
@@ -967,6 +1036,18 @@ int run_play(const tools::CliArgs& args) {
         }
     }
 
+    if (recording_replay) {
+        replay_rec.end_tick = w.Omega.now;
+        replay_rec.expected_final_hash = w.compute_authoritative_hash();
+        if (!replay_rec.save_to_file(record_replay_path)) {
+            audio_dev.stop();
+            qa_srv.stop();
+            vk.shutdown();
+            plat.shutdown();
+            return 2;
+        }
+    }
+
     audio_dev.stop();
     qa_srv.stop();
     vk.shutdown();
@@ -986,11 +1067,13 @@ int main(int argc, char** argv) {
         std::cout << "islwe_game " << islwe::kEngineVersion << "\n"
                   << "Usage: islwe_game [--play] [--seed <u64>] [--preset <name>] [--world <file.islwe> [--new]]\n"
                   << "                  [--cx <i64> --cy <i64> --cz <i64>] [--threads <n>] [--qa-port <port>]\n"
+                  << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
                   << "                  [--smoke | --determinism-check | --inspect-presentation | --version]\n"
                   << "                  [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
     const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
+    if (args.has("replay-file")) return run_replay_file(args);
     if (args.has("smoke")) return run_smoke(threads);
     if (args.has("determinism-check")) return run_determinism_check(threads);
     if (args.has("inspect-presentation")) return run_inspect_presentation(args);

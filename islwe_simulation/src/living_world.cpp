@@ -7,7 +7,9 @@
 #include "islwe/simulation/rock_mechanics.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <set>
+#include <sstream>
 
 namespace islwe::simulation {
 
@@ -526,9 +528,83 @@ void step_world_tick(world::World& w, std::int32_t dt_ms) {
     (void)step_expeditions_and_rescues(w);
 }
 
+void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
+    if (cmd.command_type == "craft") {
+        if (cmd.arg0 >= 0 && cmd.arg1 >= 0) {
+            (void)execute_recipe(w, static_cast<std::size_t>(cmd.arg0), static_cast<std::uint8_t>(cmd.arg1));
+        }
+    } else if (cmd.command_type == "sluice") {
+        if (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Hcal.conduits.size()) {
+            const auto ap = static_cast<std::uint16_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 65535LL));
+            w.Hcal.conduits[static_cast<std::size_t>(cmd.arg0)].aperture_u16 = ap;
+            w.Dcal.sluice_apertures[StableId{0x5101CEull, static_cast<std::uint64_t>(cmd.arg0)}] = ap;
+        }
+    } else if (cmd.command_type == "excavate") {
+        const std::int32_t rad_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1200LL, 128LL, 8000LL));
+        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{
+            geometry::SdfEditKind::CarveSphere,
+            Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2},
+            Vec3Mm{},
+            rad_mm,
+            0,
+            0,
+            w.Omega.now.ticks
+        });
+    } else if (cmd.command_type == "blaze") {
+        const StableId bid = derive_stable_id(
+            w.Omega.world_key, "ISLWE/REPLAY/BLAZE", w.Omega.master_seed,
+            static_cast<std::uint32_t>(w.Dcal.chalk_blazes.size() + 1u));
+        w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
+            bid,
+            cmd.chunk,
+            Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2},
+            cmd.tag.empty() ? std::string("ARROW_N") : cmd.tag,
+            w.Omega.now.ticks
+        });
+    } else if (cmd.command_type == "player_state") {
+        world::EntityRecord* p_ent = nullptr;
+        for (auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) { p_ent = &ent; break; }
+        }
+        if (!p_ent) {
+            w.E.entities.push_back(world::EntityRecord{StableId{1, 1}, world::EntityKind::Player, "player"});
+            p_ent = &w.E.entities.back();
+        }
+        p_ent->pos = QuantizedWorldPoint{cmd.arg0, cmd.arg1, cmd.arg2};
+        p_ent->posture = static_cast<std::uint8_t>(cmd.arg3 & 0xFF);
+        p_ent->lantern_lit = ((cmd.arg3 >> 8) & 1LL) != 0;
+        const std::int64_t hp_packed = (cmd.arg3 >> 16);
+        if (hp_packed > 0) {
+            p_ent->health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(hp_packed, 0LL, 100LL));
+        }
+    } else if (cmd.command_type == "surge") {
+        if (cmd.arg0 >= 0) {
+            (void)inject_flash_flood_surge(
+                w,
+                static_cast<std::uint32_t>(cmd.arg0),
+                cmd.chunk,
+                static_cast<int>(cmd.arg1),
+                static_cast<int>(cmd.arg2),
+                cmd.arg3,
+                0u);
+        }
+    } else if (cmd.command_type == "trap_expedition") {
+        if (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Sigma.expeditions.size()) {
+            w.Sigma.expeditions[static_cast<std::size_t>(cmd.arg0)].trapped = true;
+        }
+    }
+}
+
 void ClockSession::set_replay_log(std::vector<RecordedCommand> log) {
     replay_log_ = std::move(log);
     replay_cursor_ = 0;
+}
+
+void ClockSession::record_and_apply(world::World& w, RecordedCommand cmd) {
+    cmd.at_tick = w.Omega.now;
+    apply_recorded_command(w, cmd);
+    replay_log_.push_back(std::move(cmd));
+    ++replay_cursor_;
 }
 
 std::uint32_t ClockSession::advance_real_time(world::World& w, std::int32_t elapsed_ms) {
@@ -558,17 +634,195 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
     std::uint32_t steps = 0;
     while (w.Omega.now.ticks < target_tick.ticks) {
         while (replay_cursor_ < replay_log_.size() && replay_log_[replay_cursor_].at_tick.ticks <= w.Omega.now.ticks) {
-            const auto& cmd = replay_log_[replay_cursor_++];
-            if (cmd.command_type == "craft" && cmd.arg0 >= 0 && cmd.arg1 >= 0) {
-                (void)execute_recipe(w, static_cast<std::size_t>(cmd.arg0), static_cast<std::uint8_t>(cmd.arg1));
-            }
+            apply_recorded_command(w, replay_log_[replay_cursor_++]);
         }
         const std::int32_t dt = static_cast<std::int32_t>(std::min<std::int64_t>(fixed_step_ms_, target_tick.ticks - w.Omega.now.ticks));
         step_world_tick(w, dt);
         ++steps;
         ++total_steps_;
     }
+    while (replay_cursor_ < replay_log_.size() && replay_log_[replay_cursor_].at_tick.ticks <= w.Omega.now.ticks) {
+        apply_recorded_command(w, replay_log_[replay_cursor_++]);
+    }
     return steps;
+}
+
+std::string ReplaySession::to_canonical_json_signed(Blake3Hash* out_session_hash) const {
+    JsonValue payload = JsonValue::object();
+    payload["format"] = "ISLWE-REPLAY-V2";
+    payload["master_seed_hex"] = hex_encode(master_seed);
+    payload["preset_id"] = preset_id;
+    payload["history_years"] = static_cast<std::int64_t>(history_years);
+    payload["fixed_step_ms"] = static_cast<std::int64_t>(fixed_step_ms);
+    payload["end_tick"] = end_tick.ticks;
+    payload["identity_hash"] = hex_encode(identity_hash);
+    payload["gameplay_hash"] = hex_encode(gameplay_hash);
+    payload["expected_final_hash"] = hex_encode(expected_final_hash);
+
+    JsonValue cmds = JsonValue::array();
+    auto& arr = cmds.mutable_array();
+    arr.reserve(commands.size());
+    for (const auto& c : commands) {
+        JsonValue jc = JsonValue::object();
+        jc["at_tick"] = c.at_tick.ticks;
+        jc["type"] = c.command_type;
+        jc["arg0"] = c.arg0;
+        jc["arg1"] = c.arg1;
+        jc["arg2"] = c.arg2;
+        jc["arg3"] = c.arg3;
+        jc["cx"] = c.chunk.x;
+        jc["cy"] = c.chunk.y;
+        jc["cz"] = c.chunk.z;
+        if (!c.tag.empty()) jc["tag"] = c.tag;
+        arr.push_back(std::move(jc));
+    }
+    payload["commands"] = std::move(cmds);
+
+    const std::string canonical_payload = payload.to_canonical_json();
+    const Blake3Hash sig = blake3_hash(canonical_payload);
+    if (out_session_hash) *out_session_hash = sig;
+
+    JsonValue env = JsonValue::object();
+    env["payload"] = std::move(payload);
+    env["session_blake3"] = hex_encode(sig);
+    return env.to_canonical_json();
+}
+
+Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_text) {
+    auto parsed = parse_json(json_text);
+    if (!parsed) return std::unexpected(parsed.error());
+    if (!parsed->is_object()) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "replay root must be JSON object", "ReplaySession::from_json_verified"});
+    }
+    const auto& root = parsed->as_object();
+    auto it_pay = root.find("payload");
+    auto it_sig = root.find("session_blake3");
+    if (it_pay == root.end() || !it_pay->second.is_object() || it_sig == root.end() || !it_sig->second.is_string()) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "missing replay payload or session_blake3", "ReplaySession::from_json_verified"});
+    }
+
+    const std::string canonical_payload = it_pay->second.to_canonical_json();
+    const Blake3Hash actual_sig = blake3_hash(canonical_payload);
+    auto exp_sig_bytes = hex_decode(it_sig->second.as_string());
+    if (!exp_sig_bytes || exp_sig_bytes->size() != 32u ||
+        !std::equal(actual_sig.begin(), actual_sig.end(), exp_sig_bytes->begin())) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "replay session_blake3 integrity check failed", "ReplaySession::from_json_verified"});
+    }
+
+    const auto& p = it_pay->second.as_object();
+    if (!p.count("format") || p.at("format").as_string() != "ISLWE-REPLAY-V2") {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported replay format version", "ReplaySession::from_json_verified"});
+    }
+
+    auto decode_hash32 = [&](const char* key, Blake3Hash& dst) -> bool {
+        auto it = p.find(key);
+        if (it == p.end() || !it->second.is_string()) return false;
+        auto b = hex_decode(it->second.as_string());
+        if (!b || b->size() != 32u) return false;
+        std::copy(b->begin(), b->end(), dst.begin());
+        return true;
+    };
+
+    ReplaySession s{};
+    if (!p.count("master_seed_hex") || !p.at("master_seed_hex").is_string()) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "missing master_seed_hex", "ReplaySession::from_json_verified"});
+    }
+    auto seed_bytes = hex_decode(p.at("master_seed_hex").as_string());
+    if (!seed_bytes || seed_bytes->size() != 16u) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid master_seed_hex", "ReplaySession::from_json_verified"});
+    }
+    std::copy(seed_bytes->begin(), seed_bytes->end(), s.master_seed.begin());
+
+    s.preset_id = p.count("preset_id") ? p.at("preset_id").as_string() : "default";
+    s.history_years = static_cast<std::uint32_t>(std::clamp<std::int64_t>(p.count("history_years") ? p.at("history_years").as_int(200) : 200, 1, 5000));
+    s.fixed_step_ms = static_cast<std::int32_t>(std::clamp<std::int64_t>(p.count("fixed_step_ms") ? p.at("fixed_step_ms").as_int(50) : 50, 1, 10000));
+    s.end_tick = WorldTime{p.count("end_tick") ? p.at("end_tick").as_int(0) : 0};
+
+    if (!decode_hash32("identity_hash", s.identity_hash) ||
+        !decode_hash32("gameplay_hash", s.gameplay_hash) ||
+        !decode_hash32("expected_final_hash", s.expected_final_hash))
+    {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay verification hashes", "ReplaySession::from_json_verified"});
+    }
+
+    if (p.count("commands") && p.at("commands").is_array()) {
+        for (const auto& item : p.at("commands").as_array()) {
+            if (!item.is_object()) continue;
+            const auto& co = item.as_object();
+            RecordedCommand rc{};
+            rc.at_tick = WorldTime{co.count("at_tick") ? co.at("at_tick").as_int(0) : 0};
+            rc.command_type = co.count("type") ? co.at("type").as_string() : "";
+            rc.arg0 = co.count("arg0") ? co.at("arg0").as_int(0) : 0;
+            rc.arg1 = co.count("arg1") ? co.at("arg1").as_int(0) : 0;
+            rc.arg2 = co.count("arg2") ? co.at("arg2").as_int(0) : 0;
+            rc.arg3 = co.count("arg3") ? co.at("arg3").as_int(0) : 0;
+            rc.chunk.x = co.count("cx") ? co.at("cx").as_int(0) : 0;
+            rc.chunk.y = co.count("cy") ? co.at("cy").as_int(0) : 0;
+            rc.chunk.z = co.count("cz") ? co.at("cz").as_int(0) : 0;
+            if (co.count("tag") && co.at("tag").is_string()) rc.tag = co.at("tag").as_string();
+            s.commands.push_back(std::move(rc));
+        }
+    }
+    return Result<ReplaySession>(std::in_place, std::move(s));
+}
+
+bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* out_session_hash) const {
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+    const std::string text = to_canonical_json_signed(out_session_hash) + "\n";
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
+    return static_cast<bool>(ofs);
+}
+
+Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path& path) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure, "failed to open replay file: " + path.string(), "ReplaySession::load_from_file"});
+    }
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    return from_json_verified(oss.str());
+}
+
+ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
+    ScopedDeterministicFp fp_guard;
+    ReplayVerificationResult out{};
+    out.expected_final_hash = session.expected_final_hash;
+
+    auto rules = config::resolve_rule_stack(session.preset_id, session.master_seed);
+    if (!rules) {
+        out.error = rules.error().message;
+        return out;
+    }
+    if (rules->identity_hash != session.identity_hash) {
+        out.error = "replay identity_hash mismatch against resolved preset";
+        return out;
+    }
+    if (rules->gameplay_hash != session.gameplay_hash) {
+        out.error = "replay gameplay_hash mismatch against resolved preset";
+        return out;
+    }
+
+    world::World w = world::World::create(session.master_seed, *rules);
+    run_world_genesis(w, session.history_years);
+
+    ClockSession clock(ClockDriverKind::Replay, session.fixed_step_ms);
+    clock.set_replay_log(session.commands);
+    clock.advance_replay_to(w, session.end_tick);
+
+    out.steps_executed = clock.total_steps();
+    out.commands_applied = clock.commands_applied();
+    out.actual_final_hash = w.compute_authoritative_hash();
+    out.ok = (out.actual_final_hash == session.expected_final_hash);
+    if (!out.ok) {
+        out.error = "authoritative_hash mismatch after deterministic replay";
+    }
+    out.final_world = std::move(w);
+    return out;
 }
 
 } // namespace islwe::simulation

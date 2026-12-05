@@ -5,6 +5,8 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -113,7 +115,14 @@ struct RecordedCommand {
     std::string command_type;
     std::int64_t arg0{0};
     std::int64_t arg1{0};
+    std::int64_t arg2{0};
+    std::int64_t arg3{0};
+    ChunkCoord3D chunk{};
+    std::string tag;
 };
+
+// Deterministically applies a single authoritative command to World state (§10.5)
+void apply_recorded_command(world::World& w, const RecordedCommand& cmd);
 
 class ClockSession {
 public:
@@ -121,12 +130,15 @@ public:
         : kind_(kind), fixed_step_ms_(fixed_step_ms) {}
 
     void set_replay_log(std::vector<RecordedCommand> log);
+    void record_and_apply(world::World& w, RecordedCommand cmd);
     std::uint32_t advance_real_time(world::World& w, std::int32_t elapsed_ms);
     void advance_turn(world::World& w, std::int32_t turn_ms = 1000);
     std::uint32_t advance_replay_to(world::World& w, WorldTime target_tick);
 
     [[nodiscard]] ClockDriverKind kind() const noexcept { return kind_; }
     [[nodiscard]] std::uint64_t total_steps() const noexcept { return total_steps_; }
+    [[nodiscard]] std::size_t commands_applied() const noexcept { return replay_cursor_; }
+    [[nodiscard]] const std::vector<RecordedCommand>& recorded_log() const noexcept { return replay_log_; }
 
 private:
     ClockDriverKind kind_{ClockDriverKind::RealTime};
@@ -136,5 +148,35 @@ private:
     std::vector<RecordedCommand> replay_log_;
     std::size_t replay_cursor_{0};
 };
+
+// Cryptographically Signed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §10.5, §18)
+struct ReplaySession {
+    Seed128 master_seed{};
+    std::string preset_id{"default"};
+    std::uint32_t history_years{200};
+    std::int32_t fixed_step_ms{50};
+    WorldTime end_tick{0};
+    Blake3Hash identity_hash{};
+    Blake3Hash gameplay_hash{};
+    Blake3Hash expected_final_hash{};
+    std::vector<RecordedCommand> commands;
+
+    [[nodiscard]] std::string to_canonical_json_signed(Blake3Hash* out_session_hash = nullptr) const;
+    [[nodiscard]] static Result<ReplaySession> from_json_verified(std::string_view json_text);
+    [[nodiscard]] bool save_to_file(const std::filesystem::path& path, Blake3Hash* out_session_hash = nullptr) const;
+    [[nodiscard]] static Result<ReplaySession> load_from_file(const std::filesystem::path& path);
+};
+
+struct ReplayVerificationResult {
+    bool ok{false};
+    std::string error;
+    std::uint64_t steps_executed{0};
+    std::size_t commands_applied{0};
+    Blake3Hash actual_final_hash{};
+    Blake3Hash expected_final_hash{};
+    world::World final_world{};
+};
+
+[[nodiscard]] ReplayVerificationResult run_verified_replay(const ReplaySession& session);
 
 } // namespace islwe::simulation
