@@ -156,13 +156,77 @@ bool inject_flash_flood_surge(world::World& w,
     return true;
 }
 
+world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
+                                                 ChunkCoord3D chunk,
+                                                 std::uint32_t target_sump_idx)
+{
+    auto& grid = w.Hcal.surge_grids[chunk];
+    grid.chunk = chunk;
+    grid.target_sump_node = target_sump_idx;
+    grid.active = true;
+    return grid;
+}
+
+Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
+                                   int cell_x,
+                                   int cell_z,
+                                   Vec3Mm entity_vel_mm_s,
+                                   std::int32_t cross_section_cm2) noexcept
+{
+    if (!grid.active || cross_section_cm2 <= 0) return Vec3Mm{};
+    const int cx = std::clamp(cell_x, 0, 31);
+    const int cz = std::clamp(cell_z, 0, 31);
+    const std::size_t idx = static_cast<std::size_t>(cz * 32 + cx);
+    const std::int64_t cell_mL = grid.water_mL[idx];
+    if (cell_mL <= 1049LL) return Vec3Mm{}; // < 1 mm film exerts negligible drag
+
+    const std::int64_t depth_mm = std::max<std::int64_t>(1LL, cell_mL / 1049LL);
+    // Estimate horizontal water velocity (mm/s) from net pipe volumetric flux (mL per 50 ms step)
+    const std::int64_t net_fx_mL = static_cast<std::int64_t>(grid.flux_e_mL[idx]) - static_cast<std::int64_t>(grid.flux_w_mL[idx]);
+    const std::int64_t net_fz_mL = static_cast<std::int64_t>(grid.flux_s_mL[idx]) - static_cast<std::int64_t>(grid.flux_n_mL[idx]);
+    const std::int64_t denom_h = std::max<std::int64_t>(50LL, depth_mm);
+    const std::int64_t vw_x = std::clamp<std::int64_t>((net_fx_mL * 20LL) / denom_h, -12'000LL, 12'000LL);
+    const std::int64_t vw_z = std::clamp<std::int64_t>((net_fz_mL * 20LL) / denom_h, -12'000LL, 12'000LL);
+
+    const std::int64_t dv_x = vw_x - entity_vel_mm_s.x;
+    const std::int64_t dv_y = -entity_vel_mm_s.y;
+    const std::int64_t dv_z = vw_z - entity_vel_mm_s.z;
+    const std::uint64_t speed2 = static_cast<std::uint64_t>(dv_x * dv_x + dv_y * dv_y + dv_z * dv_z);
+    const std::int64_t speed_mm_s = static_cast<std::int64_t>(isqrt64(speed2));
+    if (speed_mm_s <= 0) return Vec3Mm{};
+
+    // Scale submerged cross-section up to full area at 1,200 mm submergence
+    const std::int64_t sub_num = std::min<std::int64_t>(1200LL, depth_mm);
+    const std::int64_t a_eff_cm2 = std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(cross_section_cm2) * sub_num) / 1200LL);
+
+    // F_mN = 0.5 * rho(1000) * Cd(1.1) * A_m2 * |dv| * dv = (55 * A_cm2 * |dv|_mm_s * dv_mm_s) / 1,000,000
+    const std::int64_t coeff = 55LL * a_eff_cm2 * speed_mm_s;
+    auto scale_axis = [coeff](std::int64_t dv_axis) noexcept -> std::int64_t {
+        const bool neg = (dv_axis < 0);
+        const std::uint64_t abs_dv = static_cast<std::uint64_t>(neg ? -dv_axis : dv_axis);
+        const WideInt128 prod = wide_mul_u64(static_cast<std::uint64_t>(coeff), abs_dv);
+        const std::int64_t mag = static_cast<std::int64_t>(wide_div_u(prod, wide_from_u64(1'000'000ull)).lo);
+        return neg ? -mag : mag;
+    };
+    return Vec3Mm{scale_axis(dv_x), scale_axis(dv_y), scale_axis(dv_z)};
+}
+
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
-    if (dt_ms <= 0) return;
+    if (dt_ms <= 0 || w.Hcal.surge_grids.empty()) return;
+
+    // Jacobi snapshot across all resident surge grids so cross-chunk boundary spillover is
+    // strictly order-independent and conserves water to the exact 1 mL (§8.1).
+    std::map<ChunkCoord3D, std::array<std::int64_t, 32 * 32>> next_waters;
+    for (const auto& [cc, grid] : w.Hcal.surge_grids) {
+        next_waters[cc] = grid.water_mL;
+    }
 
     for (auto& [cc, grid] : w.Hcal.surge_grids) {
         if (!grid.active) continue;
-        std::array<std::int64_t, 32 * 32> next_water = grid.water_mL;
-        std::int64_t total_rem = 0;
+        grid.flux_n_mL.fill(0);
+        grid.flux_s_mL.fill(0);
+        grid.flux_e_mL.fill(0);
+        grid.flux_w_mL.fill(0);
 
         for (int z = 0; z < 32; ++z) {
             for (int x = 0; x < 32; ++x) {
@@ -173,35 +237,61 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
                 // 1 cell = 1.024 m x 1.024 m ~= 1.048576 m^2 -> 1 mm depth ~= 1049 mL
                 const std::int64_t h_self = static_cast<std::int64_t>(grid.floor_mm[idx]) + (cur_mL / 1049LL);
 
-                std::int64_t out_n = 0, out_s = 0, out_e = 0, out_w = 0;
-                auto calc_out = [&](int nx, int nz) -> std::int64_t {
-                    if (nx < 0 || nx >= 32 || nz < 0 || nz >= 32) return 0;
-                    const std::size_t ni = static_cast<std::size_t>(nz * 32 + nx);
-                    const std::int64_t h_nb = static_cast<std::int64_t>(grid.floor_mm[ni]) + (grid.water_mL[ni] / 1049LL);
-                    if (h_self <= h_nb) return 0;
-                    return ((h_self - h_nb) * 200LL * dt_ms) / 1000LL;
+                struct NeighborTarget {
+                    ChunkCoord3D target_cc{};
+                    std::size_t target_idx{0};
+                    std::int64_t raw_out_mL{0};
+                    bool valid{false};
                 };
-                out_n = calc_out(x, z - 1);
-                out_s = calc_out(x, z + 1);
-                out_e = calc_out(x + 1, z);
-                out_w = calc_out(x - 1, z);
 
-                const std::int64_t sum_out = out_n + out_s + out_e + out_w;
+                auto eval_neighbor = [&](int nx, int nz) -> NeighborTarget {
+                    NeighborTarget nt{};
+                    ChunkCoord3D ncc = cc;
+                    int tx = nx;
+                    int tz = nz;
+                    if (tx < 0)       { --ncc.x; tx = 31; }
+                    else if (tx > 31) { ++ncc.x; tx = 0;  }
+                    if (tz < 0)       { --ncc.z; tz = 31; }
+                    else if (tz > 31) { ++ncc.z; tz = 0;  }
+
+                    const world::FlashFloodGrid* ngrid = &grid;
+                    if (!(ncc == cc)) {
+                        auto it = w.Hcal.surge_grids.find(ncc);
+                        if (it == w.Hcal.surge_grids.end()) return nt;
+                        ngrid = &it->second;
+                    }
+                    const std::size_t ni = static_cast<std::size_t>(tz * 32 + tx);
+                    const std::int64_t h_nb = static_cast<std::int64_t>(ngrid->floor_mm[ni]) + (ngrid->water_mL[ni] / 1049LL);
+                    nt.target_cc = ncc;
+                    nt.target_idx = ni;
+                    nt.valid = true;
+                    if (h_self > h_nb) {
+                        nt.raw_out_mL = ((h_self - h_nb) * 200LL * dt_ms) / 1000LL;
+                    }
+                    return nt;
+                };
+
+                const NeighborTarget nb_n = eval_neighbor(x, z - 1);
+                const NeighborTarget nb_s = eval_neighbor(x, z + 1);
+                const NeighborTarget nb_e = eval_neighbor(x + 1, z);
+                const NeighborTarget nb_w = eval_neighbor(x - 1, z);
+
+                const std::int64_t sum_out = nb_n.raw_out_mL + nb_s.raw_out_mL + nb_e.raw_out_mL + nb_w.raw_out_mL;
                 if (sum_out > 0) {
                     const std::int64_t cap_out = std::min<std::int64_t>(cur_mL, sum_out);
                     auto scale = [&](std::int64_t o) -> std::int64_t {
                         return (o * cap_out) / sum_out;
                     };
-                    const std::int64_t fn = scale(out_n);
-                    const std::int64_t fs = scale(out_s);
-                    const std::int64_t fe = scale(out_e);
-                    const std::int64_t fw = scale(out_w);
+                    const std::int64_t fn = scale(nb_n.raw_out_mL);
+                    const std::int64_t fs = scale(nb_s.raw_out_mL);
+                    const std::int64_t fe = scale(nb_e.raw_out_mL);
+                    const std::int64_t fw = scale(nb_w.raw_out_mL);
                     const std::int64_t actual = fn + fs + fe + fw;
-                    next_water[idx] -= actual;
-                    if (z > 0)  next_water[static_cast<std::size_t>((z - 1) * 32 + x)] += fn;
-                    if (z < 31) next_water[static_cast<std::size_t>((z + 1) * 32 + x)] += fs;
-                    if (x < 31) next_water[static_cast<std::size_t>(z * 32 + (x + 1))] += fe;
-                    if (x > 0)  next_water[static_cast<std::size_t>(z * 32 + (x - 1))] += fw;
+                    next_waters[cc][idx] -= actual;
+                    if (fn > 0 && nb_n.valid) next_waters[nb_n.target_cc][nb_n.target_idx] += fn;
+                    if (fs > 0 && nb_s.valid) next_waters[nb_s.target_cc][nb_s.target_idx] += fs;
+                    if (fe > 0 && nb_e.valid) next_waters[nb_e.target_cc][nb_e.target_idx] += fe;
+                    if (fw > 0 && nb_w.valid) next_waters[nb_w.target_cc][nb_w.target_idx] += fw;
                     grid.flux_n_mL[idx] = static_cast<std::int32_t>(fn);
                     grid.flux_s_mL[idx] = static_cast<std::int32_t>(fs);
                     grid.flux_e_mL[idx] = static_cast<std::int32_t>(fe);
@@ -209,29 +299,33 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
                 }
             }
         }
+    }
 
+    for (auto& [cc, grid] : w.Hcal.surge_grids) {
+        auto& nw = next_waters[cc];
         // Drain conservatively from lowest sump corner (31, 31) into receiving HydroGraph sump node
-        if (grid.target_sump_node < w.Hcal.chambers.size()) {
+        if (grid.target_sump_node < w.Hcal.chambers.size() && nw[31u * 32u + 31u] > 0) {
             auto& sump = w.Hcal.chambers[grid.target_sump_node];
             const std::size_t drain_idx = 31u * 32u + 31u;
             const std::int64_t room = std::max<std::int64_t>(0LL, sump.capacity_mL - sump.water_mL);
-            const std::int64_t drain = std::min({next_water[drain_idx], room, std::max<std::int64_t>(1000LL, next_water[drain_idx] / 4)});
-            next_water[drain_idx] -= drain;
+            const std::int64_t drain = std::min({nw[drain_idx], room, std::max<std::int64_t>(1000LL, nw[drain_idx] / 4)});
+            nw[drain_idx] -= drain;
             sump.water_mL += drain;
         }
 
-        // Extinguish floor-level fires in chunks with active surge water
-        for (std::int64_t v : next_water) total_rem += v;
+        std::int64_t total_rem = 0;
+        for (std::int64_t v : nw) total_rem += v;
         if (total_rem > 0) {
+            grid.active = true;
             for (auto& fire : w.Rho.fires) {
                 if (fire.active && fire.gas_zone == 0 && fire.chamber_index == grid.target_sump_node) {
                     fire.active = false;
                 }
             }
+        } else {
+            grid.active = false;
         }
-
-        grid.water_mL = next_water;
-        if (total_rem == 0) grid.active = false;
+        grid.water_mL = nw;
     }
 }
 
@@ -323,9 +417,31 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms) {
         const std::int64_t dp_total = (static_cast<std::int64_t>(a.pressure_Pa) - b.pressure_Pa) + dp_chimney + baro_Pa;
 
         const std::int64_t abs_dp = (dp_total < 0) ? -dp_total : dp_total;
-        const std::int64_t q_air = (dp_total >= 0 ? 1LL : -1LL) * edge.air_conductance *
+        const std::int64_t eff_air_c = (edge.model == world::HydraulicEdgeModelId::SluiceGate)
+            ? ((edge.air_conductance * static_cast<std::int64_t>(edge.aperture_u16)) / 65535LL)
+            : edge.air_conductance;
+        const std::int64_t q_air = (dp_total >= 0 ? 1LL : -1LL) * eff_air_c *
                                    static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(abs_dp)));
         edge.last_air_flux_mL = q_air;
+
+        // Multi-chamber wind gas & spore/smoke advection across conduits (§8.2.4):
+        // Conserves exact integer umol across connected chambers!
+        if (q_air != 0) {
+            auto& donor = (q_air > 0) ? a : b;
+            auto& recv  = (q_air > 0) ? b : a;
+            const std::int64_t abs_q = (q_air > 0) ? q_air : -q_air;
+            const std::int64_t air_vol_mL = (abs_q * static_cast<std::int64_t>(dt_ms)) / 1000LL;
+            const std::int64_t donor_gas_vol_mL = std::max<std::int64_t>(10'000LL, donor.capacity_mL - donor.water_mL);
+            const std::int64_t adv_ppm = std::clamp<std::int64_t>((air_vol_mL * 1'000'000LL) / donor_gas_vol_mL, 0LL, 250'000LL);
+            if (adv_ppm > 0) {
+                for (int s = 0; s < 8; ++s) {
+                    const std::int64_t avail = std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
+                    const std::int64_t adv_umol = (avail * adv_ppm) / 1'000'000LL;
+                    donor.gas_umol[1][s] -= adv_umol;
+                    recv.gas_umol[1][s]  += adv_umol;
+                }
+            }
+        }
 
         // Turbulent airflow mixes zones when strong draft exists
         if (abs_dp > 25) {
@@ -435,6 +551,22 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
             }
             // Deposit soot onto M
             w.M.chunks[ch.chunk].soot_u16 = 65535u;
+
+            // Propagate attenuated blast overpressure & afterdamp smoke across open conduits (§8.2.5)
+            for (const auto& edge : w.Hcal.conduits) {
+                const bool from_a = (edge.node_a == fire.chamber_index && edge.node_b < w.Hcal.chambers.size());
+                const bool from_b = (edge.node_b == fire.chamber_index && edge.node_a < w.Hcal.chambers.size());
+                if (!from_a && !from_b) continue;
+                if (edge.model == world::HydraulicEdgeModelId::SluiceGate && edge.aperture_u16 == 0u) continue;
+                auto& adj = w.Hcal.chambers[from_a ? edge.node_b : edge.node_a];
+                const std::int32_t pulse_Pa = (edge.model == world::HydraulicEdgeModelId::SluiceGate)
+                    ? static_cast<std::int32_t>((65'000LL * edge.aperture_u16) / 65535LL)
+                    : 65'000;
+                adj.pressure_Pa = std::min<std::int32_t>(550'000, adj.pressure_Pa + pulse_Pa);
+                const std::int64_t smoke_push = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] / 8LL;
+                ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] -= smoke_push;
+                adj.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] += smoke_push;
+            }
             ++rep.firedamp_deflagrations;
             continue;
         }

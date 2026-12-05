@@ -907,10 +907,11 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         } else if (best->kind == InteractiveKind::SluiceWheel) {
             best->toggled = !best->toggled;
             sluice_target_deltas_[best->home_chunk] = best->toggled ? +0.46f : -0.34f;
+            rebuild_water_chunk = best->home_chunk;
             res.water_changed = true;
             res.prompt_or_status = best->toggled
-                ? "[HYDRO] Sluice gate opened: flash-flood surge rising (+0.46 m) with current drift!"
-                : "[HYDRO] Sluice drainage weir opened: water surging downward (-0.34 m)!";
+                ? "[SURGE] Sluice gate opened: multi-chunk flash-flood surge rising (+0.46 m) with hydrodynamic drag!"
+                : "[SURGE] Sluice drainage weir opened: water surging downward (-0.34 m) across connected channels!";
         } else if (best->kind == InteractiveKind::HoistLift) {
             best->toggled = !best->toggled;
             res.gate_toggled = true;
@@ -958,6 +959,17 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         }
     }
 
+    if (res.water_changed) {
+        const auto sp = ensure_plan(rebuild_water_chunk.x, rebuild_water_chunk.y, rebuild_water_chunk.z);
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        const float primary_d = sluice_target_deltas_[rebuild_water_chunk];
+        const float coupled_d = primary_d * 0.65f;
+        if (sp->portal_n) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z - 1}] = coupled_d;
+        if (sp->portal_s) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z + 1}] = coupled_d;
+        if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
+        if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
+    }
+
     if (need_water_rebuild) {
         auto m0 = std::make_shared<ChunkMeshEntry>(build_chunk_mesh(rebuild_water_chunk.x, rebuild_water_chunk.y, rebuild_water_chunk.z, 0u));
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -973,6 +985,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
 {
     HammerStrikeResult out{};
     ctrl.hammer_swing_phase = 1.0f;
+    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, true);
 
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;

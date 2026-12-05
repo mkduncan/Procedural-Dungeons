@@ -38,7 +38,20 @@ bool inject_flash_flood_surge(world::World& w,
                               std::int64_t volume_mL,
                               std::uint32_t target_sump_idx);
 
-// Steps local 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
+// Registers an adjacent chunk's 32x32 FlashFloodGrid for seamless conserved cross-chunk spillover (§8.1)
+world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
+                                                 ChunkCoord3D chunk,
+                                                 std::uint32_t target_sump_idx);
+
+// Computes deterministic hydrodynamic surge drag force in milliNewtons (§8.1.4):
+// F_drag = 0.5 * rho_w * C_d * A_perp * ||v_w - v_e|| * (v_w - v_e)
+[[nodiscard]] Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
+                                                 int cell_x,
+                                                 int cell_z,
+                                                 Vec3Mm entity_vel_mm_s,
+                                                 std::int32_t cross_section_cm2 = 5000) noexcept;
+
+// Steps coupled multi-chunk 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ms);
 
 // Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)

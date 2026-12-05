@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <span>
 
 namespace islwe::physics {
 
@@ -84,6 +85,39 @@ struct EcholocationProbeResult {
     float drumminess_pitch_ratio{1.0f}; // < 1.0 when wall_thickness_mm < 1800 mm!
 };
 
+// Authoritative Millimetre Rigid-Body & XPBD Rope/Cable Constraint Solver (§11.3)
+enum class RigidShapeKind : std::uint8_t {
+    Sphere = 0,
+    Box = 1,
+};
+
+struct RigidBodyMm {
+    std::uint32_t id{0};
+    RigidShapeKind shape{RigidShapeKind::Box};
+    Vec3Mm pos_mm{};                         // Center of mass in integer mm
+    Vec3Mm prev_pos_mm{};
+    Vec3Mm vel_mm_s{};
+    Vec3Mm half_extents_mm{250, 250, 250};   // Sphere uses half_extents_mm.x as radius_mm
+    std::int32_t mass_g{10'000};             // <= 0 or kinematic == true => infinite mass
+    std::uint16_t restitution_u16{13'107};   // 0.20 in Q0.16
+    std::uint16_t friction_u16{39'321};      // 0.60 in Q0.16
+    std::int32_t cross_section_cm2{2'500};
+    bool kinematic{false};
+    bool grounded{false};
+    bool sleeping{false};
+};
+
+struct XpbdDistanceConstraintMm {
+    std::uint32_t body_a{0};
+    std::uint32_t body_b{0};
+    Vec3Mm world_anchor_mm{};
+    bool anchor_to_world{false};             // True => constrains body_a to world_anchor_mm (piton/hoist drum)
+    std::int32_t rest_length_mm{2'000};
+    std::int32_t compliance_mm_per_kN{0};    // 0 => inextensible steel cable; > 0 => elastic hemp rope
+    bool unilateral_rope{true};              // True => slack when dist <= rest_length_mm; False => rigid rod
+    std::int64_t tension_mN{0};              // Solved constraint tension diagnostic (mN)
+};
+
 class PhysicsWorld {
 public:
     using SdfMmFn = std::function<std::int64_t(Vec3Mm pos_mm)>;
@@ -105,6 +139,15 @@ public:
         Vec3Mm dir_q16,
         const SdfMmFn& sdf_mm_fn,
         std::int64_t max_range_mm = 48'000LL);
+
+    // Deterministic millimetre multi-body rigid-body stacking, SDF contact, flood drag & XPBD rope/cable solver (§11.3)
+    static void step_rigid_bodies_and_constraints(
+        std::span<RigidBodyMm> bodies,
+        std::span<XpbdDistanceConstraintMm> constraints,
+        const SdfMmFn& sdf_mm_fn,
+        std::int32_t dt_ms,
+        Vec3Mm flood_vel_mm_s = {},
+        std::int64_t water_y_mm = std::numeric_limits<std::int64_t>::min() / 2);
 };
 
 } // namespace islwe::physics

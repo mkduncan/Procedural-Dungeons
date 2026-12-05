@@ -344,6 +344,8 @@ struct FpsControllerState {
     float dynamic_silt_turbidity{0.0f};
     bool lantern_lit{true};
     float hammer_swing_phase{0.0f}; // 0 = idle, (0..1] = Windup -> Strike -> Recovery
+    physics::CombatSwingState hammer_combat_state{};
+    std::int64_t combat_clock_ms{0};
 
     std::uint32_t collected_artifacts{0};
     std::uint32_t collected_maps{0};
