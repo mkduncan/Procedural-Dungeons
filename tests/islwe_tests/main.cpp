@@ -42,10 +42,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <queue>
 #include <set>
 #include <string>
@@ -561,7 +564,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(ls.lod1_chunks >= 12u, "Expected >=12 LOD1 chunks, got " + std::to_string(ls.lod1_chunks));
         CHECK_MSG(ls.lod2_chunks >= 4u,  "Expected >=4 LOD2 chunks, got "  + std::to_string(ls.lod2_chunks));
         CHECK_MSG(ls.total_triangles > 10000u, "Expected >10000 rendered triangles, got " + std::to_string(ls.total_triangles));
-#ifdef NDEBUG
+#if defined(ISLWE_SANITIZED_BUILD)
+        constexpr float kLod0MeshBudgetMs = 1500.0f;
+#elif defined(NDEBUG)
         constexpr float kLod0MeshBudgetMs = 85.0f;
 #else
         constexpr float kLod0MeshBudgetMs = 220.0f;
@@ -1066,6 +1071,96 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
         }
     }
+
+    // 3.15 Surface Nets Closed 2-Manifold Topology, Non-Degenerate Triangles & Cross-Thread Mesh Identity
+    {
+        auto enclosed_sphere_sdf = [](Vec3Mm g_mm) -> float {
+            const float dx = static_cast<float>(g_mm.x - 16'384LL) * 0.001f;
+            const float dy = static_cast<float>(g_mm.y - 16'384LL) * 0.001f;
+            const float dz = static_cast<float>(g_mm.z - 16'384LL) * 0.001f;
+            return std::sqrt(dx * dx + dy * dy + dz * dz) - 7.5f;
+        };
+
+        for (std::uint8_t lod : {std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
+            const auto sm = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, lod, enclosed_sphere_sdf);
+            CHECK(!sm.vertices.empty() && !sm.indices.empty() && (sm.indices.size() % 3u) == 0u);
+
+            bool all_finite_unit = true;
+            for (const auto& v : sm.vertices) {
+                const float nl = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+                    !std::isfinite(nl) || std::fabs(nl - 1.0f) > 1e-3f) {
+                    all_finite_unit = false;
+                    break;
+                }
+            }
+            CHECK_MSG(all_finite_unit, "Non-finite vertex or non-unit normal at LOD" + std::to_string(lod));
+
+            bool no_degenerate_tris = true;
+            std::map<std::pair<std::uint32_t, std::uint32_t>, int> half_edges;
+            for (std::size_t t = 0; t + 2u < sm.indices.size(); t += 3u) {
+                const std::uint32_t i0 = sm.indices[t + 0u];
+                const std::uint32_t i1 = sm.indices[t + 1u];
+                const std::uint32_t i2 = sm.indices[t + 2u];
+                if (i0 == i1 || i1 == i2 || i2 == i0 ||
+                    i0 >= sm.vertices.size() || i1 >= sm.vertices.size() || i2 >= sm.vertices.size()) {
+                    no_degenerate_tris = false;
+                    break;
+                }
+                const auto& a = sm.vertices[i0];
+                const auto& b = sm.vertices[i1];
+                const auto& c = sm.vertices[i2];
+                const float e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+                const float e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+                const float cx = e1y * e2z - e1z * e2y;
+                const float cy = e1z * e2x - e1x * e2z;
+                const float cz = e1x * e2y - e1y * e2x;
+                const float area2 = std::sqrt(cx * cx + cy * cy + cz * cz);
+                if (!std::isfinite(area2) || area2 <= 1e-6f) {
+                    no_degenerate_tris = false;
+                    break;
+                }
+                if (lod == 0u) {
+                    ++half_edges[{i0, i1}];
+                    ++half_edges[{i1, i2}];
+                    ++half_edges[{i2, i0}];
+                }
+            }
+            CHECK_MSG(no_degenerate_tris, "Degenerate triangle detected at LOD" + std::to_string(lod));
+
+            if (lod == 0u) {
+                bool closed_manifold = !half_edges.empty();
+                for (const auto& [he, cnt] : half_edges) {
+                    auto twin = half_edges.find({he.second, he.first});
+                    if (cnt != 1 || twin == half_edges.end() || twin->second != 1) {
+                        closed_manifold = false;
+                        break;
+                    }
+                }
+                CHECK_MSG(closed_manifold, "Enclosed LOD0 Surface Nets sphere failed closed 2-manifold half-edge pairing");
+            }
+        }
+
+        // Cross-thread determinism for full chunk mesh extraction (1 thread vs 4 threads)
+        runtime::InfiniteWorldStreamer st1(seed, 1u);
+        runtime::InfiniteWorldStreamer st4(seed, 4u);
+        for (const ChunkCoord3D cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, -1}}) {
+            for (std::uint8_t lod : {std::uint8_t{0}, std::uint8_t{1}}) {
+                const auto m1 = st1.build_chunk_mesh(cc.x, cc.y, cc.z, lod);
+                const auto m4 = st4.build_chunk_mesh(cc.x, cc.y, cc.z, lod);
+                CHECK(m1.vertices.size() == m4.vertices.size() && !m1.vertices.empty());
+                CHECK(m1.indices == m4.indices);
+                CHECK(std::memcmp(m1.vertices.data(), m4.vertices.data(),
+                                  m1.vertices.size() * sizeof(render::GpuPresentationVertex)) == 0);
+                CHECK(m1.water_vertices.size() == m4.water_vertices.size());
+                CHECK(m1.water_indices == m4.water_indices);
+                if (!m1.water_vertices.empty()) {
+                    CHECK(std::memcmp(m1.water_vertices.data(), m4.water_vertices.data(),
+                                      m1.water_vertices.size() * sizeof(render::GpuPresentationVertex)) == 0);
+                }
+            }
+        }
+    }
 }
 
 // =============================================================================
@@ -1292,20 +1387,109 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     CHECK(echo_res.hollow_behind_wall);
     CHECK(echo_res.drumminess_pitch_ratio < 0.99f);
 
-    // 2-tier 3D A* Navigation across forced spanning portal lattice
+    // 2-tier 3D A* Navigation across forced spanning portal lattice & local 512 mm voxel A*
+    const auto portal_pred = [](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
+        const std::int64_t ix = from.x + ((axis == 0 && dir > 0) ? 1 : 0);
+        const std::int64_t iy = from.y + ((axis == 1 && dir > 0) ? 1 : 0);
+        const std::int64_t iz = from.z + ((axis == 2 && dir > 0) ? 1 : 0);
+        if (!generation::speleogenesis::is_forced_spanning_portal_3d(ix, iy, iz, axis)) return 0u;
+        return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
+                           : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+    };
+    const std::uint8_t cap_walk  = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+    const std::uint8_t cap_climb = static_cast<std::uint8_t>(world::TraversalCapability::Climb);
+    const std::uint8_t cap_swim  = static_cast<std::uint8_t>(world::TraversalCapability::Swim);
+    const std::uint8_t cap_dive  = static_cast<std::uint8_t>(world::TraversalCapability::Dive);
+    const std::uint8_t cap_fly   = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
+
     const auto mpath = navigation::NavigationRuntime::find_macro_path_3d(
-        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{2, -1, 2},
-        static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-        static_cast<std::uint8_t>(world::TraversalCapability::Climb),
-        [](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
-            const std::int64_t ix = from.x + ((axis == 0 && dir > 0) ? 1 : 0);
-            const std::int64_t iy = from.y + ((axis == 1 && dir > 0) ? 1 : 0);
-            const std::int64_t iz = from.z + ((axis == 2 && dir > 0) ? 1 : 0);
-            if (!generation::speleogenesis::is_forced_spanning_portal_3d(ix, iy, iz, axis)) return 0u;
-            return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
-                               : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
-        }, 8);
+        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{2, -1, 2}, cap_walk | cap_climb, portal_pred, 8);
     CHECK(mpath.found && mpath.chunks.size() >= 5u);
+    CHECK(mpath.chunks.front() == (ChunkCoord3D{0, 0, 0}) && mpath.chunks.back() == (ChunkCoord3D{2, -1, 2}));
+
+    // Deterministic repeatability of macro A*
+    const auto mpath_repeat = navigation::NavigationRuntime::find_macro_path_3d(
+        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{2, -1, 2}, cap_walk | cap_climb, portal_pred, 8);
+    CHECK(mpath_repeat.found && mpath_repeat.chunks == mpath.chunks && mpath_repeat.total_cost == mpath.total_cost);
+
+    // Start == Goal trivial macro path & null predicate guard
+    const auto mpath_same = navigation::NavigationRuntime::find_macro_path_3d(
+        ChunkCoord3D{1, -1, 0}, ChunkCoord3D{1, -1, 0}, cap_walk, portal_pred, 4);
+    CHECK(mpath_same.found && mpath_same.chunks.size() == 1u && mpath_same.total_cost == 0);
+    const auto mpath_null = navigation::NavigationRuntime::find_macro_path_3d(
+        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}, cap_walk, nullptr, 4);
+    CHECK(!mpath_null.found);
+
+    // Capability filtering: Walk-only agent cannot traverse Climb-gated vertical shaft; radius bound rejects far goal
+    const auto mpath_no_climb = navigation::NavigationRuntime::find_macro_path_3d(
+        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, -1, 0}, cap_walk, portal_pred, 8);
+    CHECK(!mpath_no_climb.found);
+    const auto mpath_climb_ok = navigation::NavigationRuntime::find_macro_path_3d(
+        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, -1, 0}, cap_walk | cap_climb, portal_pred, 8);
+    CHECK(mpath_climb_ok.found && mpath_climb_ok.chunks.size() == 2u && mpath_climb_ok.total_cost == 14);
+    const auto mpath_oob = navigation::NavigationRuntime::find_macro_path_3d(
+        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{4, 0, 0}, cap_walk | cap_climb, portal_pred, 2);
+    CHECK(!mpath_oob.found);
+
+    // Tier 2 local 3D voxel A* (512 mm cells): wall-with-doorway detour, blocked room, underwater dive, vertical climb
+    auto room_with_wall_sdf = [](Vec3Mm p) -> std::int64_t {
+        // Open box x in [0, 8000], y in [0, 4000], z in [0, 8000]
+        if (p.x <= 256 || p.x >= 7744 || p.y <= 0 || p.y >= 3800 || p.z <= 256 || p.z >= 7744) {
+            return 1000LL;
+        }
+        // Solid dividing wall at x in [3500, 4500] except doorway at z in [5000, 6800]
+        if (p.x >= 3500 && p.x <= 4500 && (p.z < 5000 || p.z > 6800)) {
+            return 800LL;
+        }
+        return -1000LL;
+    };
+    const auto lpath_same = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1200, 768, 1200}, Vec3Mm{1300, 768, 1300}, cap_walk, room_with_wall_sdf);
+    CHECK(lpath_same.found && lpath_same.waypoints_mm.size() == 1u);
+
+    const auto lpath_detour = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 1500}, Vec3Mm{6000, 768, 1500}, cap_walk, room_with_wall_sdf);
+    CHECK(lpath_detour.found && lpath_detour.waypoints_mm.size() >= 10u);
+    bool passed_doorway = false;
+    bool all_open_void = true;
+    for (const auto& wp : lpath_detour.waypoints_mm) {
+        if (room_with_wall_sdf(wp) >= -200LL) all_open_void = false;
+        if (wp.x >= 3500 && wp.x <= 4500 && wp.z >= 5000 && wp.z <= 6800) passed_doorway = true;
+    }
+    CHECK(all_open_void && passed_doorway);
+
+    // Completely sealed wall with no doorway must fail cleanly
+    auto sealed_wall_sdf = [](Vec3Mm p) -> std::int64_t {
+        if (p.x <= 256 || p.x >= 7744 || p.y <= 0 || p.y >= 3800 || p.z <= 256 || p.z >= 7744) return 1000LL;
+        if (p.x >= 3500 && p.x <= 4500) return 800LL;
+        return -1000LL;
+    };
+    const auto lpath_blocked = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 1500}, Vec3Mm{6000, 768, 1500}, cap_walk, sealed_wall_sdf, -1'000'000LL, 512u);
+    CHECK(!lpath_blocked.found);
+
+    // Submerged siphon conduit: water at y = 2500 mm, corridor at y = 768 mm (< water - 500 mm)
+    const auto lpath_no_dive = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 5600}, Vec3Mm{6000, 768, 5600}, cap_walk | cap_swim, room_with_wall_sdf, 2500LL, 1024u);
+    CHECK(!lpath_no_dive.found);
+    const auto lpath_dive_ok = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 5600}, Vec3Mm{6000, 768, 5600}, cap_walk | cap_swim | cap_dive, room_with_wall_sdf, 2500LL, 1024u);
+    CHECK(lpath_dive_ok.found && lpath_dive_ok.waypoints_mm.size() >= 8u);
+
+    // Open vertical chimney ascent: Walk-only cannot climb mid-air, Climb and Fly succeed
+    auto open_chimney_sdf = [](Vec3Mm p) -> std::int64_t {
+        if (p.x <= 0 || p.x >= 3000 || p.z <= 0 || p.z >= 3000 || p.y <= 0 || p.y >= 6000) return 1000LL;
+        return -1000LL;
+    };
+    const auto lpath_no_climb = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_walk, open_chimney_sdf, -1'000'000LL, 1024u);
+    CHECK(!lpath_no_climb.found);
+    const auto lpath_climb_local = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_walk | cap_climb, open_chimney_sdf, -1'000'000LL, 1024u);
+    CHECK(lpath_climb_local.found && lpath_climb_local.waypoints_mm.size() >= 6u);
+    const auto lpath_fly_local = navigation::NavigationRuntime::find_local_path_3d(
+        Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_fly, open_chimney_sdf, -1'000'000LL, 1024u);
+    CHECK(lpath_fly_local.found && lpath_fly_local.waypoints_mm.size() >= 6u);
 }
 
 // =============================================================================
@@ -1482,14 +1666,128 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK_MSG(reopened.has_value(), "open_existing failed after fault_phase=" + std::to_string(fault_phase));
         if (reopened.has_value()) {
             if (fault_phase <= 4) {
-                // Uncommitted transaction must roll back cleanly to gen1
+                // Uncommitted transaction must roll back cleanly to gen1 with full world intact
                 CHECK(rep.active_generation == gen1);
                 CHECK(reopened->world_checkpoint_hash() == hash1);
+                const auto lw = reopened->load_world_snapshot();
+                CHECK(lw.has_value() && lw->compute_authoritative_hash() == w.compute_authoritative_hash());
             } else {
-                // Phase 5/6 wrote valid superblock -> reverse-scan must recover gen1 + 1 cleanly!
+                // Phase 5/6 wrote valid superblock -> reverse-scan must recover gen1 + 1 and new delta!
                 CHECK(rep.recovered_via_reverse_scan);
                 CHECK(rep.active_generation == gen1 + 1);
+                const auto live_segs = reopened->read_all_live_segments();
+                CHECK(live_segs.has_value());
+                bool found_delta = false;
+                if (live_segs) {
+                    for (const auto& ls : *live_segs) {
+                        if (ls.entry.segment_type == static_cast<std::uint32_t>(persistence::SegmentTypeV2::DeltaArchive) &&
+                            ls.raw_payload == delta.raw_payload) {
+                            found_delta = true;
+                        }
+                    }
+                }
+                CHECK(found_delta);
             }
+        }
+    }
+
+    // Dual Superblock A/B alternation, corrupted newer superblock fallback, and checksum/header tampering
+    {
+        const auto ab_path = tmp_dir / "dual_superblock_ab.islwe";
+        auto c = *persistence::SaveContainer::create_new(ab_path, w.Omega.world_id, seed);
+        const auto sb1 = c.save_world_snapshot(w, true); // gen 1 -> Slot A
+        CHECK(sb1.has_value() && c.header().superblock_a_generation == 1u && c.header().superblock_b_generation == 0u);
+
+        persistence::SegmentWriteSpec d2{};
+        d2.segment_type = persistence::SegmentTypeV2::DeltaArchive;
+        d2.scope_id = StableId{500, 2};
+        d2.logical_sequence = 2;
+        d2.state_class = world::StateClass::Irreversible;
+        d2.raw_payload = {10, 20, 30, 40};
+        const auto sb2 = c.commit_transaction({d2}); // gen 2 -> Slot B
+        CHECK(sb2.has_value() && c.header().superblock_b_generation == 2u);
+        const auto h_gen2 = c.world_checkpoint_hash();
+
+        persistence::SegmentWriteSpec d3 = d2;
+        d3.scope_id = StableId{500, 3};
+        d3.logical_sequence = 3;
+        d3.raw_payload = {99, 88, 77, 66};
+        const auto sb3 = c.commit_transaction({d3}); // gen 3 -> Slot A (Slot B stays gen 2)
+        CHECK(sb3.has_value() && c.header().superblock_a_generation == 3u && c.header().superblock_b_generation == 2u);
+        CHECK(c.header().superblock_a_offset != c.header().superblock_b_offset);
+        const std::uint64_t sb3_off = c.header().superblock_a_offset;
+        const std::uint64_t dir3_off = sb3->directory_record_offset;
+
+        // Corrupt Slot A's (gen 3) superblock record on disk -> open_existing must fall back cleanly to Slot B (gen 2)!
+        {
+            const auto fb_path = tmp_dir / "dual_superblock_fallback.islwe";
+            std::filesystem::copy_file(ab_path, fb_path, std::filesystem::copy_options::overwrite_existing);
+            std::fstream fs(fb_path, std::ios::binary | std::ios::in | std::ios::out);
+            fs.seekp(static_cast<std::streamoff>(sb3_off + 72u), std::ios::beg);
+            char bad = '\x5A';
+            fs.write(&bad, 1);
+            fs.close();
+
+            persistence::RecoveryReport rep{};
+            const auto reopened = persistence::SaveContainer::open_existing(fb_path, ParserLimits{}, &rep);
+            CHECK(reopened.has_value());
+            if (reopened) {
+                CHECK(rep.active_generation == 2u);
+                CHECK(reopened->world_checkpoint_hash() == h_gen2);
+            }
+        }
+
+        // Corrupt Slot A's (gen 3) directory record -> validation rejects gen 3 and falls back to Slot B (gen 2)!
+        {
+            const auto dir_bad_path = tmp_dir / "dual_superblock_bad_dir.islwe";
+            std::filesystem::copy_file(ab_path, dir_bad_path, std::filesystem::copy_options::overwrite_existing);
+            std::fstream fs(dir_bad_path, std::ios::binary | std::ios::in | std::ios::out);
+            fs.seekp(static_cast<std::streamoff>(dir3_off + 64u), std::ios::beg);
+            char bad = '\xA5';
+            fs.write(&bad, 1);
+            fs.close();
+
+            persistence::RecoveryReport rep{};
+            const auto reopened = persistence::SaveContainer::open_existing(dir_bad_path, ParserLimits{}, &rep);
+            CHECK(reopened.has_value() && rep.active_generation == 2u && reopened->world_checkpoint_hash() == h_gen2);
+        }
+
+        // Corrupt a live segment payload byte -> read_all_live_segments rejects with ChecksumFailure!
+        {
+            const auto seg_bad_path = tmp_dir / "corrupt_segment_payload.islwe";
+            std::filesystem::copy_file(ab_path, seg_bad_path, std::filesystem::copy_options::overwrite_existing);
+            CHECK(!c.directory().empty());
+            const std::uint64_t seg_off = c.directory().back().record_offset;
+            std::fstream fs(seg_bad_path, std::ios::binary | std::ios::in | std::ios::out);
+            fs.seekp(static_cast<std::streamoff>(seg_off + 64u), std::ios::beg);
+            char orig = 0;
+            fs.read(&orig, 1);
+            orig ^= static_cast<char>(0xFF);
+            fs.seekp(static_cast<std::streamoff>(seg_off + 64u), std::ios::beg);
+            fs.write(&orig, 1);
+            fs.close();
+
+            const auto reopened = persistence::SaveContainer::open_existing(seg_bad_path);
+            CHECK(reopened.has_value());
+            if (reopened) {
+                const auto segs = reopened->read_all_live_segments();
+                CHECK(!segs.has_value() && segs.error().kind == FailureKind::ChecksumFailure);
+            }
+        }
+
+        // Header-only container with non-zero reserved byte must be rejected!
+        {
+            const auto hdr_bad_path = tmp_dir / "bad_reserved_hdr.islwe";
+            auto hc = persistence::SaveContainer::create_new(hdr_bad_path, w.Omega.world_id, seed);
+            CHECK(hc.has_value());
+            std::fstream fs(hdr_bad_path, std::ios::binary | std::ios::in | std::ios::out);
+            fs.seekp(0x098, std::ios::beg);
+            char nz = '\x01';
+            fs.write(&nz, 1);
+            fs.close();
+
+            const auto bad_open = persistence::SaveContainer::open_existing(hdr_bad_path);
+            CHECK(!bad_open.has_value());
         }
     }
 
@@ -2335,10 +2633,16 @@ int main(int argc, char** argv) {
     std::filesystem::path capture_dir = std::filesystem::temp_directory_path() / "islwe_vk_screenshots";
     bool keep_captures = false;
     bool skip_gpu = false;
+    std::set<int> selected_gates;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help" || arg == "-h") {
-            std::cout << "Usage: islwe_tests [--capture-dir <dir>] [--skip-gpu]\n";
+            std::cout << "islwe_tests " << kEngineVersion << "\n"
+                      << "Usage: islwe_tests [--gate <1..8>] [--capture-dir <dir>] [--skip-gpu]\n";
+            return 0;
+        }
+        if (arg == "--version" || arg == "-V") {
+            std::cout << "islwe_tests " << kEngineVersion << "\n";
             return 0;
         }
         if (arg == "--skip-gpu") {
@@ -2346,27 +2650,60 @@ int main(int argc, char** argv) {
         } else if (arg == "--capture-dir" && i + 1 < argc) {
             capture_dir = argv[++i];
             keep_captures = true;
+        } else if (arg == "--gate" && i + 1 < argc) {
+            const int g = std::atoi(argv[++i]);
+            if (g < 1 || g > 8) {
+                std::cerr << "Invalid --gate value (expected 1..8): " << g << "\n";
+                return 2;
+            }
+            selected_gates.insert(g);
         }
     }
 
-    gate_1_crypto_math_config();
-    gate_2_spatial_and_predicates();
-    gate_3_sdf_surfacenets_portal_lattice();
-    gate_4_geology_hydro_gas_structure_dungeons();
-    gate_5_ecology_economy_epistemic_realization();
-    gate_6_persistence_crash_recovery_sandbox();
-    gate_7_media_audio_klatt_bidi();
+    auto should_run = [&](int gate_num) -> bool {
+        return selected_gates.empty() || selected_gates.contains(gate_num);
+    };
+
+    auto run_gate = [&](int gate_num, const char* gate_name, auto&& fn) {
+        if (!should_run(gate_num)) return;
+        const int a0 = g_assertions;
+        const int f0 = g_failures;
+        fn();
+        const int a_run = g_assertions - a0;
+        const int f_run = g_failures - f0;
+        std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): "
+                  << (a_run - f_run) << "/" << a_run << " assertions passed ("
+                  << f_run << " failures)\n";
+    };
+
+    run_gate(1, "crypto_math_config", gate_1_crypto_math_config);
+    run_gate(2, "spatial_and_predicates", gate_2_spatial_and_predicates);
+    run_gate(3, "sdf_surfacenets_portal_lattice", gate_3_sdf_surfacenets_portal_lattice);
+    run_gate(4, "geology_hydro_gas_structure_dungeons", gate_4_geology_hydro_gas_structure_dungeons);
+    run_gate(5, "ecology_economy_epistemic_realization", gate_5_ecology_economy_epistemic_realization);
+    run_gate(6, "persistence_crash_recovery_sandbox", gate_6_persistence_crash_recovery_sandbox);
+    run_gate(7, "media_audio_klatt_bidi", gate_7_media_audio_klatt_bidi);
 #ifndef ISLWE_HEADLESS_ONLY
-    if (!skip_gpu) {
-        gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
-    } else {
-        std::cout << "[Gate 8] Skipped (--skip-gpu)\n";
+    if (should_run(8)) {
+        if (!skip_gpu) {
+            run_gate(8, "vulkan_shadowed_ggx_screenshots", [&]() {
+                gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
+            });
+        } else {
+            std::cout << "[Gate 8] Skipped (--skip-gpu)\n";
+        }
     }
 #else
     (void)capture_dir;
     (void)keep_captures;
     (void)skip_gpu;
-    std::cout << "[Gate 8] Skipped (ISLWE_HEADLESS_ONLY build)\n";
+    if (should_run(8)) {
+        if (!selected_gates.empty()) {
+            std::cerr << "[Gate 8] Unavailable in ISLWE_HEADLESS_ONLY build.\n";
+            return 2;
+        }
+        std::cout << "[Gate 8] Skipped (ISLWE_HEADLESS_ONLY build)\n";
+    }
 #endif
 
     std::cout << "\n========================================\n"
