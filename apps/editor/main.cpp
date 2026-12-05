@@ -35,6 +35,11 @@ int main(int argc, char** argv) {
     runtime::InfiniteWorldStreamer streamer(seed, 1u);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
     streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+    if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
+        lx = cp0->hub_cx - 3.2f;
+        ly = cp0->floor_y + 2.6f;
+        lz = cp0->hub_cz + 5.4f;
+    }
 
     auto apply_edit_undoable = [&](ChunkCoord3D c, geometry::SdfEditDelta delta) {
         w.Dcal.sdf_edits[c].push_back(delta);
@@ -94,8 +99,8 @@ int main(int argc, char** argv) {
 
     text::GlyphAtlas512 atlas;
     ui::ImmediateDeck deck;
-    int panel_tab = 0;
-    float yaw = 0.0f, pitch = -0.10f;
+    int panel_tab = std::clamp(static_cast<int>(args.get_i64("tab", 0)), 0, 3);
+    float yaw = 0.45f, pitch = -0.18f;
     std::uint64_t frame_num = 0;
     std::uint64_t prev_us = platform::Platform::monotonic_time_us();
 
