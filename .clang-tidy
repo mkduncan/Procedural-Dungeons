@@ -1,0 +1,24 @@
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-char-misuse,
+  -bugprone-suspicious-include,
+  performance-*,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-emplace,
+  readability-const-return-type,
+  readability-redundant-control-flow,
+  readability-redundant-member-init,
+  readability-redundant-string-init
+WarningsAsErrors: ''
+HeaderFilterRegex: '^(islwe_|apps/)'
+FormatStyle: file
+...
