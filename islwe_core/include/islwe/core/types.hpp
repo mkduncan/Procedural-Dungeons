@@ -16,7 +16,13 @@
 #include <xmmintrin.h>
 #endif
 
+#ifndef ISLWE_VERSION_STRING
+#define ISLWE_VERSION_STRING "2.0.0"
+#endif
+
 namespace islwe {
+
+inline constexpr std::string_view kEngineVersion = ISLWE_VERSION_STRING;
 
 enum class StatusCode : std::uint8_t {
     Ok = 0,

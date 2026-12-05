@@ -15,8 +15,13 @@ int main(int argc, char** argv) {
     using namespace islwe;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a(argv[i]);
+        if (a == "--version" || a == "-V" || a == "-v") {
+            std::cout << "islwe_bench " << kEngineVersion << "\n";
+            return 0;
+        }
         if (a == "--help" || a == "-h" || a == "-?" || a == "/?" || a == "help") {
-            std::cout << "Usage: islwe_bench\n"
+            std::cout << "islwe_bench " << kEngineVersion << "\n"
+                      << "Usage: islwe_bench [--version]\n"
                       << "  Runs deterministic 20 Hz simulation tick, LOD0 Surface Nets, and 48 kHz Hadamard FDN benchmarks.\n";
             return 0;
         }

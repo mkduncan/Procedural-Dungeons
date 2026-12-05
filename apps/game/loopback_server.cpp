@@ -130,7 +130,7 @@ void LoopbackQaServer::poll(const CommandHandler& handler) {
     if (client_sock_ == invalid) return;
 
     char buf[1024];
-    const int n = recv(static_cast<int>(client_sock_), buf, sizeof(buf), 0);
+    const auto n = recv(static_cast<int>(client_sock_), buf, sizeof(buf), 0);
     if (n > 0) {
         recv_buf_.append(buf, static_cast<std::size_t>(n));
         std::size_t nl = 0;
@@ -151,7 +151,11 @@ void LoopbackQaServer::poll(const CommandHandler& handler) {
                 resp["ok"] = true;
             }
             const std::string reply = resp.to_canonical_json() + "\n";
+#ifdef _WIN32
             (void)send(static_cast<int>(client_sock_), reply.data(), static_cast<int>(reply.size()), 0);
+#else
+            (void)send(static_cast<int>(client_sock_), reply.data(), reply.size(), 0);
+#endif
         }
     } else if (n == 0) {
         close_sock(client_sock_);

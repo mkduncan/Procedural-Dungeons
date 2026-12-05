@@ -6,8 +6,13 @@
 int main(int argc, char** argv) {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_worldtool " << kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact> [options]\n"
+        std::cout << "islwe_worldtool " << kEngineVersion << "\n"
+                  << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact> [options]\n"
                   << "  diff <a.islwe> <b.islwe>             Compare world container hashes and generations\n"
                   << "  repair <world.islwe>                 Recover latest valid superblock and compact\n"
                   << "  compact <world.islwe>                Compact append-only segments preserving checkpoint hash\n"

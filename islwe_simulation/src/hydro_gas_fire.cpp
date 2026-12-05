@@ -418,7 +418,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
             // CH4 + 2 O2 -> CO2 + 2 H2O
             const std::int64_t avail_ch4 = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)];
             const std::int64_t avail_o2  = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)];
-            const std::int64_t react_ch4 = std::min(avail_ch4, avail_o2 / 2LL);
+            const std::int64_t react_ch4 = std::min<std::int64_t>(avail_ch4, avail_o2 / 2LL);
             ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] -= react_ch4;
             ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)]  -= react_ch4 * 2LL;
             ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)] += react_ch4;
@@ -442,7 +442,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         // Standard stoichiometric combustion
         const std::int64_t burn_g = std::min<std::int64_t>(fire.fuel_g, std::max<std::int64_t>(1LL, dt_ms / 50));
         fire.fuel_g -= burn_g;
-        const std::int64_t o2_burn_umol = std::min(ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)], burn_g * 30'000LL);
+        const std::int64_t o2_burn_umol = std::min<std::int64_t>(ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)], burn_g * 30'000LL);
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] -= o2_burn_umol;
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)] += (o2_burn_umol * 90) / 100;
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)]  += (o2_burn_umol * 8)  / 100;

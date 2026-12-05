@@ -14,10 +14,15 @@ int main(int argc, char** argv) {
     using namespace islwe;
     ScopedDeterministicFp fp;
     const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_headless " << kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_headless <genesis|simulate|stats|region|audit|replay> [--seed <u64>] [--preset <name>]\n"
+        std::cout << "islwe_headless " << kEngineVersion << "\n"
+                  << "Usage: islwe_headless <genesis|simulate|stats|region|audit|replay> [--seed <u64>] [--preset <name>]\n"
                   << "                      [--world <file.islwe>] [--years <n>] [--ticks <n>] [--threads <n>]\n"
-                  << "                      [--cx <i64> --cy <i64> --cz <i64>]\n";
+                  << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
         return 0;
     }
     const std::string cmd = args.command.empty() ? "genesis" : args.command;

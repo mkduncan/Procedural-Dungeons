@@ -17,8 +17,13 @@
 int main(int argc, char** argv) {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_editor " << kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_editor [--ui] [--seed <u64>] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
+        std::cout << "islwe_editor " << kEngineVersion << "\n"
+                  << "Usage: islwe_editor [--ui] [--seed <u64>] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
 

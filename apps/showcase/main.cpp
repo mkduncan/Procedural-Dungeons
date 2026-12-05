@@ -124,9 +124,14 @@ void build_asset_turntable_mesh(const media::geometry::ProceduralMesh& pm,
 
 int main(int argc, char** argv) {
     const auto args = islwe::tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_showcase " << islwe::kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_showcase [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--threads <n>]\n"
-                  << "                      [--tab <0..4>] [--smoke] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
+        std::cout << "islwe_showcase " << islwe::kEngineVersion << "\n"
+                  << "Usage: islwe_showcase [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--threads <n>]\n"
+                  << "                      [--tab <0..4>] [--smoke] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
     const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));

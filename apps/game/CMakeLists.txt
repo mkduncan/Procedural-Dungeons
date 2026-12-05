@@ -14,13 +14,22 @@ target_link_libraries(islwe_infinite_streamer PUBLIC
     ISLWE::physics
     ISLWE::simulation
     ISLWE::media
-    ISLWE::render_vk
 )
+if(NOT ISLWE_HEADLESS_ONLY)
+    target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::render_vk)
+else()
+    # Uses pure-CPU POD vertex/UBO structs from renderer.hpp without linking Vulkan
+    target_include_directories(islwe_infinite_streamer PUBLIC
+        "${CMAKE_SOURCE_DIR}/islwe_render_vk/include"
+    )
+    target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::text ISLWE::platform)
+endif()
 islwe_configure_target(islwe_infinite_streamer)
 if(WIN32)
     target_link_libraries(islwe_infinite_streamer PUBLIC ws2_32)
 endif()
 
+if(NOT ISLWE_HEADLESS_ONLY)
 # Shipping game executable — MUST NOT link ISLWE::debug_deck (ImmediateDeck)! (§1.3 #7, §16.4 #3)
 add_executable(islwe_game
     main.cpp
@@ -46,3 +55,4 @@ target_link_libraries(islwe_game PRIVATE
     ISLWE::infinite_streamer
 )
 islwe_configure_target(islwe_game)
+endif()

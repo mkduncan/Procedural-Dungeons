@@ -6,9 +6,14 @@
 int main(int argc, char** argv) {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_assetc " << kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_assetc pack --in <dir> --out <file.islwepak> [--id <pkg_id>] [--rank <n>]\n"
-                  << "       islwe_assetc verify <file.islwepak>\n";
+        std::cout << "islwe_assetc " << kEngineVersion << "\n"
+                  << "Usage: islwe_assetc pack --in <dir> --out <file.islwepak> [--id <pkg_id>] [--rank <n>]\n"
+                  << "       islwe_assetc verify <file.islwepak> | --version\n";
         return 0;
     }
     const std::string cmd = args.command.empty() ? "help" : args.command;

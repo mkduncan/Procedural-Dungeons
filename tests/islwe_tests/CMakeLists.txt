@@ -19,11 +19,14 @@ target_link_libraries(islwe_tests PRIVATE
     ISLWE::audio
     ISLWE::text
     ISLWE::platform
-    ISLWE::render_vk
-    ISLWE::debug_deck
     ISLWE::release_support
     ISLWE::tools_common
     ISLWE::infinite_streamer
 )
+if(NOT ISLWE_HEADLESS_ONLY)
+    target_link_libraries(islwe_tests PRIVATE ISLWE::render_vk ISLWE::debug_deck)
+else()
+    target_compile_definitions(islwe_tests PRIVATE ISLWE_HEADLESS_ONLY=1)
+endif()
 
 add_test(NAME islwe_all_gates COMMAND islwe_tests)

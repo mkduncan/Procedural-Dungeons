@@ -26,12 +26,14 @@
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/persistence/lz_block.hpp"
 #include "islwe/physics/physics.hpp"
+#ifndef ISLWE_HEADLESS_ONLY
 #include "islwe/render/renderer.hpp"
+#include "islwe/ui/immediate_deck.hpp"
+#endif
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/text/text_shaper.hpp"
-#include "islwe/ui/immediate_deck.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/mod_sandbox.hpp"
 
@@ -1687,6 +1689,7 @@ void gate_7_media_audio_klatt_bidi() {
     CHECK(nonzero_px > 500);
 }
 
+#ifndef ISLWE_HEADLESS_ONLY
 // =============================================================================
 // GATE 8: Live Vulkan 1.3 GGX PBR + 6-Face Cubemap Shadow Screenshot Gate (>= 8 .bmp)
 // =============================================================================
@@ -2323,6 +2326,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         std::filesystem::remove_all(capture_dir, ec);
     }
 }
+#endif // !ISLWE_HEADLESS_ONLY
 
 } // namespace
 
@@ -2352,11 +2356,18 @@ int main(int argc, char** argv) {
     gate_5_ecology_economy_epistemic_realization();
     gate_6_persistence_crash_recovery_sandbox();
     gate_7_media_audio_klatt_bidi();
+#ifndef ISLWE_HEADLESS_ONLY
     if (!skip_gpu) {
         gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
     } else {
         std::cout << "[Gate 8] Skipped (--skip-gpu)\n";
     }
+#else
+    (void)capture_dir;
+    (void)keep_captures;
+    (void)skip_gpu;
+    std::cout << "[Gate 8] Skipped (ISLWE_HEADLESS_ONLY build)\n";
+#endif
 
     std::cout << "\n========================================\n"
               << "ISLWE Verification Suite: " << (g_assertions - g_failures) << "/" << g_assertions

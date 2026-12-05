@@ -51,7 +51,7 @@ world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key,
     n.id = derive_stable_id(world_key, "ISLWE/HYDRO/CHAMBER", scope, 0u);
     n.chunk = chunk;
     n.floor_y_mm = floor_y_mm;
-    n.ceil_y_mm = std::max(floor_y_mm + 2000LL, ceil_y_mm);
+    n.ceil_y_mm = std::max<std::int64_t>(floor_y_mm + 2000LL, ceil_y_mm);
     n.capacity_mL = sphere_capacity_mL(radius_mm);
 
     const std::int64_t clamped_f = std::clamp<std::int64_t>(fill_fraction_q16, 0LL, math::kOneQ16);

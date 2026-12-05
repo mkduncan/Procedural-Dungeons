@@ -19,6 +19,8 @@ CliArgs CliArgs::parse(int argc, char** argv) {
         std::string_view arg(argv[i]);
         if (arg == "-h" || arg == "-?" || arg == "/?") {
             out.options["help"] = "true";
+        } else if (arg == "-V" || arg == "-v") {
+            out.options["version"] = "true";
         } else if (arg.starts_with("--")) {
             const std::size_t eq = arg.find('=');
             if (eq != std::string_view::npos) {

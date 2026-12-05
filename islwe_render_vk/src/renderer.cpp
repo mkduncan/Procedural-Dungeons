@@ -487,6 +487,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (vkCreateWin32SurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
             return Status{StatusCode::BackendFailure, "vkCreateWin32SurfaceKHR failed"};
         }
+#else
+        return Status{StatusCode::Unsupported, "windowed Vulkan presentation is supported on Windows x64 only (use --offscreen)"};
 #endif
     }
 
