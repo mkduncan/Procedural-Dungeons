@@ -7,6 +7,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <unistd.h>
 #endif
 
 namespace islwe::release_support {
@@ -54,6 +56,15 @@ std::uint64_t process_working_set_bytes() noexcept {
     PROCESS_MEMORY_COUNTERS pmc{};
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
         return static_cast<std::uint64_t>(pmc.WorkingSetSize);
+    }
+#elif defined(__linux__)
+    std::ifstream statm("/proc/self/statm");
+    std::uint64_t total_pages = 0, rss_pages = 0;
+    if (statm >> total_pages >> rss_pages) {
+        const long page_sz = sysconf(_SC_PAGESIZE);
+        if (page_sz > 0) {
+            return rss_pages * static_cast<std::uint64_t>(page_sz);
+        }
     }
 #endif
     return 0ull;

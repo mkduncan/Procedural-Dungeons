@@ -5,6 +5,14 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(ISLWE_HEADLESS_ONLY "Build only headless libraries, CLI tools, and Gates 1-7 (no Vulkan or GUI)" OFF)
+option(ISLWE_SANITIZE "Enable AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) or ASan (MSVC)" OFF)
+option(ISLWE_ENABLE_GPU_TESTS "Register Gate 8 (live Vulkan GPU rendering test) in CTest" ON)
+
+if(ISLWE_HEADLESS_ONLY)
+    set(ISLWE_ENABLE_GPU_TESTS OFF CACHE BOOL "" FORCE)
+endif()
+
 # Supported build configurations: Dev, Release, Determinism
 get_property(_is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(_is_multi_config)
@@ -17,8 +25,14 @@ else()
 endif()
 
 if(MSVC)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Dev>:Debug>DLL")
-    set(CMAKE_CXX_FLAGS_DEV "/Od /Zi /RTC1 /DISLWE_BUILD_DEV=1" CACHE STRING "" FORCE)
+    if(ISLWE_SANITIZE)
+        # MSVC ASan uses dynamic release CRT cleanly without /RTC1 incompatibilities
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        set(CMAKE_CXX_FLAGS_DEV "/O1 /Zi /DISLWE_BUILD_DEV=1" CACHE STRING "" FORCE)
+    else()
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Dev>:Debug>DLL")
+        set(CMAKE_CXX_FLAGS_DEV "/Od /Zi /RTC1 /DISLWE_BUILD_DEV=1" CACHE STRING "" FORCE)
+    endif()
     set(CMAKE_CXX_FLAGS_RELEASE "/O2 /DNDEBUG /DISLWE_BUILD_RELEASE=1" CACHE STRING "" FORCE)
     set(CMAKE_CXX_FLAGS_DETERMINISM "/O2 /DNDEBUG /WX /DISLWE_BUILD_DETERMINISM=1" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEV "/DEBUG" CACHE STRING "" FORCE)
@@ -28,7 +42,11 @@ if(MSVC)
     set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "" CACHE STRING "" FORCE)
     set(CMAKE_STATIC_LINKER_FLAGS_DETERMINISM "" CACHE STRING "" FORCE)
 else()
-    set(CMAKE_CXX_FLAGS_DEV "-O0 -g -DISLWE_BUILD_DEV=1" CACHE STRING "" FORCE)
+    if(ISLWE_SANITIZE)
+        set(CMAKE_CXX_FLAGS_DEV "-O1 -g -DISLWE_BUILD_DEV=1" CACHE STRING "" FORCE)
+    else()
+        set(CMAKE_CXX_FLAGS_DEV "-O0 -g -DISLWE_BUILD_DEV=1" CACHE STRING "" FORCE)
+    endif()
     set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -DISLWE_BUILD_RELEASE=1" CACHE STRING "" FORCE)
     set(CMAKE_CXX_FLAGS_DETERMINISM "-O2 -DNDEBUG -Werror -DISLWE_BUILD_DETERMINISM=1" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEV "" CACHE STRING "" FORCE)
@@ -36,26 +54,46 @@ else()
     set(CMAKE_EXE_LINKER_FLAGS_DETERMINISM "" CACHE STRING "" FORCE)
 endif()
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileSpirvHeader.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FindOrSynthesizeVulkan.cmake")
+if(NOT ISLWE_HEADLESS_ONLY)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileSpirvHeader.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FindOrSynthesizeVulkan.cmake")
+endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyLayering.cmake")
 
 function(islwe_configure_target target_name)
     target_compile_features(${target_name} PUBLIC cxx_std_23)
+    target_compile_definitions(${target_name} PRIVATE
+        ISLWE_VERSION_STRING="${PROJECT_VERSION}"
+    )
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE
-            /std:c++latest
-            /utf-8
-            /W4
-            /permissive-
-            /fp:strict
-            /EHsc
-            /Zc:__cplusplus
-        )
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            target_compile_options(${target_name} PRIVATE
+                /utf-8
+                /W4
+                /fp:strict
+                /EHsc
+                -clang:-ffp-contract=off
+            )
+        else()
+            target_compile_options(${target_name} PRIVATE
+                /std:c++latest
+                /utf-8
+                /W4
+                /permissive-
+                /fp:strict
+                /EHsc
+                /Zc:__cplusplus
+            )
+        endif()
         target_compile_definitions(${target_name} PRIVATE
             NOMINMAX
             WIN32_LEAN_AND_MEAN
             _CRT_SECURE_NO_WARNINGS
         )
+        if(ISLWE_SANITIZE)
+            target_compile_options(${target_name} PRIVATE /fsanitize=address)
+            target_compile_definitions(${target_name} PRIVATE ISLWE_SANITIZED_BUILD=1)
+        endif()
     else()
         target_compile_options(${target_name} PRIVATE
             -Wall
@@ -64,6 +102,18 @@ function(islwe_configure_target target_name)
             -ffp-contract=off
             -fno-fast-math
         )
+        if(ISLWE_SANITIZE)
+            target_compile_options(${target_name} PRIVATE
+                -fsanitize=address,undefined
+                -fno-sanitize-recover=all
+                -fno-omit-frame-pointer
+            )
+            target_compile_definitions(${target_name} PRIVATE ISLWE_SANITIZED_BUILD=1)
+            target_link_options(${target_name} PRIVATE
+                -fsanitize=address,undefined
+                -fno-sanitize-recover=all
+            )
+        endif()
     endif()
 endfunction()
 
@@ -92,18 +142,29 @@ foreach(_mod IN ITEMS islwe_simulation islwe_media)
     add_subdirectory(${_mod})
 endforeach()
 
-# Layer 6
-foreach(_mod IN ITEMS islwe_audio islwe_text islwe_platform islwe_render_vk islwe_release_support)
+# Layer 6 (Platform, Text, Audio, Release Support — zero intra-layer deps)
+foreach(_mod IN ITEMS islwe_audio islwe_text islwe_platform islwe_release_support)
     add_subdirectory(${_mod})
 endforeach()
 
-# Layer 7
+# Layer 7 (Renderer & Tools Common — depend strictly on Layers 0..6)
+if(NOT ISLWE_HEADLESS_ONLY)
+    add_subdirectory(islwe_render_vk)
+endif()
 add_subdirectory(islwe_tools_common)
 
-# Applications (8 shipping + CLI binaries)
-foreach(_app IN ITEMS game showcase editor headless worldtool mediagen assetc bench)
+# Applications (headless CLI tools + streamer + bench always built; GUI/Vulkan apps built unless ISLWE_HEADLESS_ONLY)
+foreach(_app IN ITEMS headless worldtool mediagen assetc game bench)
     add_subdirectory("apps/${_app}")
 endforeach()
+if(NOT ISLWE_HEADLESS_ONLY)
+    foreach(_app IN ITEMS showcase editor)
+        add_subdirectory("apps/${_app}")
+    endforeach()
+endif()
 
-# Unified Automated Verification Suite (Gates 1-8)
+# Unified Automated Verification Suite (per-gate CTest entries)
 add_subdirectory(tests/islwe_tests)
+
+# Configure-time strict layering & isolation check
+islwe_verify_target_layering()

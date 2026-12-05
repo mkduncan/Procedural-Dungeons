@@ -148,6 +148,9 @@ bool Platform::init(const WindowConfig& cfg) {
     return true;
 #else
     has_window_ = false;
+    if (cfg.video) {
+        return false;
+    }
     return true;
 #endif
 }

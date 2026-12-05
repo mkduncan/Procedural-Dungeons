@@ -969,10 +969,15 @@ int run_play(const tools::CliArgs& args) {
 
 int main(int argc, char** argv) {
     const auto args = islwe::tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_game " << islwe::kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_game [--play] [--seed <u64>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+        std::cout << "islwe_game " << islwe::kEngineVersion << "\n"
+                  << "Usage: islwe_game [--play] [--seed <u64>] [--preset <name>] [--world <file.islwe> [--new]]\n"
                   << "                  [--cx <i64> --cy <i64> --cz <i64>] [--threads <n>] [--qa-port <port>]\n"
-                  << "                  [--smoke | --determinism-check | --inspect-presentation]\n"
+                  << "                  [--smoke | --determinism-check | --inspect-presentation | --version]\n"
                   << "                  [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }

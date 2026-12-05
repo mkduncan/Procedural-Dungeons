@@ -579,6 +579,7 @@ public:
     [[nodiscard]] std::size_t active_beacon_waypoint_count() const;
     [[nodiscard]] float active_beacon_distance_m() const;
     [[nodiscard]] std::size_t explored_node_count() const;
+    [[nodiscard]] const Seed128& master_seed() const noexcept { return master_seed_; }
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
 
 private:

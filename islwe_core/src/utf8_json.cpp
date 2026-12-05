@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cstdio>
+#include <utility>
 
 namespace islwe {
 
@@ -197,18 +198,18 @@ private:
         if (c == '"') {
             auto str = parse_string();
             if (!str) return std::unexpected(str.error());
-            return JsonValue(std::move(*str));
+            return Result<JsonValue>(std::in_place, std::move(*str));
         }
         if (c == 't') {
-            if (s_.substr(pos_, 4) == "true") { pos_ += 4; return JsonValue(true); }
+            if (s_.substr(pos_, 4) == "true") { pos_ += 4; return Result<JsonValue>(std::in_place, true); }
             return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid literal", "parse_json"});
         }
         if (c == 'f') {
-            if (s_.substr(pos_, 5) == "false") { pos_ += 5; return JsonValue(false); }
+            if (s_.substr(pos_, 5) == "false") { pos_ += 5; return Result<JsonValue>(std::in_place, false); }
             return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid literal", "parse_json"});
         }
         if (c == 'n') {
-            if (s_.substr(pos_, 4) == "null") { pos_ += 4; return JsonValue(nullptr); }
+            if (s_.substr(pos_, 4) == "null") { pos_ += 4; return Result<JsonValue>(std::in_place, nullptr); }
             return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid literal", "parse_json"});
         }
         if (c == '-' || (c >= '0' && c <= '9')) {
@@ -301,7 +302,7 @@ private:
         if (res.ec != std::errc{} || res.ptr != s_.data() + pos_) {
             return std::unexpected(Error{FailureKind::OverflowFailure, "integer out of range", "parse_json"});
         }
-        return JsonValue(val);
+        return Result<JsonValue>(std::in_place, val);
     }
 
     Result<JsonValue> parse_array(std::size_t depth) {
@@ -310,7 +311,7 @@ private:
         skip_ws();
         if (pos_ < s_.size() && s_[pos_] == ']') {
             ++pos_;
-            return JsonValue(std::move(arr));
+            return Result<JsonValue>(std::in_place, std::move(arr));
         }
         for (;;) {
             auto elem = parse_value(depth);
@@ -320,7 +321,7 @@ private:
             if (pos_ >= s_.size()) {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "unterminated array", "parse_json"});
             }
-            if (s_[pos_] == ']') { ++pos_; return JsonValue(std::move(arr)); }
+            if (s_[pos_] == ']') { ++pos_; return Result<JsonValue>(std::in_place, std::move(arr)); }
             if (s_[pos_] != ',') {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "expected comma", "parse_json"});
             }
@@ -334,7 +335,7 @@ private:
         skip_ws();
         if (pos_ < s_.size() && s_[pos_] == '}') {
             ++pos_;
-            return JsonValue(std::move(obj));
+            return Result<JsonValue>(std::in_place, std::move(obj));
         }
         for (;;) {
             skip_ws();
@@ -352,7 +353,7 @@ private:
             if (pos_ >= s_.size()) {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "unterminated object", "parse_json"});
             }
-            if (s_[pos_] == '}') { ++pos_; return JsonValue(std::move(obj)); }
+            if (s_[pos_] == '}') { ++pos_; return Result<JsonValue>(std::in_place, std::move(obj)); }
             if (s_[pos_] != ',') {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "expected comma", "parse_json"});
             }

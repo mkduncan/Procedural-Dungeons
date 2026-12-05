@@ -48,8 +48,13 @@ bool write_rgba8_bmp(const std::filesystem::path& path, std::uint32_t w, std::ui
 int main(int argc, char** argv) {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_mediagen " << kEngineVersion << "\n";
+        return 0;
+    }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Usage: islwe_mediagen [--seed <u64>] [--out <directory>]\n"
+        std::cout << "islwe_mediagen " << kEngineVersion << "\n"
+                  << "Usage: islwe_mediagen [--seed <u64>] [--out <directory>] [--version]\n"
                   << "  Compiles all 24 procedural 3D subject meshes and 12 coupled PBR materials,\n"
                   << "  optionally exporting .obj meshes and albedo/normal .bmp maps to --out.\n";
         return 0;

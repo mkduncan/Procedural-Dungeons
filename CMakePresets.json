@@ -32,6 +32,27 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Determinism"
       }
+    },
+    {
+      "name": "headless",
+      "displayName": "ISLWE Headless Determinism (Ninja, Zero-GPU)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Determinism",
+        "ISLWE_HEADLESS_ONLY": "ON"
+      }
+    },
+    {
+      "name": "sanitizer",
+      "displayName": "ISLWE Headless Sanitizers (Ninja, ASan + UBSan)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/sanitizer",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Dev",
+        "ISLWE_HEADLESS_ONLY": "ON",
+        "ISLWE_SANITIZE": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -46,6 +67,14 @@
     {
       "name": "determinism",
       "configurePreset": "determinism"
+    },
+    {
+      "name": "headless",
+      "configurePreset": "headless"
+    },
+    {
+      "name": "sanitizer",
+      "configurePreset": "sanitizer"
     }
   ],
   "testPresets": [
@@ -66,6 +95,20 @@
     {
       "name": "determinism",
       "configurePreset": "determinism",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "headless",
+      "configurePreset": "headless",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "sanitizer",
+      "configurePreset": "sanitizer",
       "output": {
         "outputOnFailure": true
       }

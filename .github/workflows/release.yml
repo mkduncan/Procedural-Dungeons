@@ -1,0 +1,139 @@
+name: Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package-windows:
+    name: Build & Package Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve latest LunarG Vulkan SDK version
+        id: vkver
+        shell: pwsh
+        run: |
+          $ver = (Invoke-WebRequest -UseBasicParsing "https://vulkan.lunarg.com/sdk/latest/windows.txt").Content.Trim()
+          if (-not $ver) { throw "Failed to resolve latest Vulkan SDK version" }
+          Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Cache Vulkan SDK
+        id: vkcache
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK\${{ steps.vkver.outputs.version }}
+          key: vulkan-sdk-win64-${{ steps.vkver.outputs.version }}
+
+      - name: Install LunarG Vulkan SDK
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.vkver.outputs.version }}"
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\${{ steps.vkver.outputs.version }}"
+          if (-not (Test-Path "$sdk\Include\vulkan\vulkan.h")) {
+            $found = Get-ChildItem "C:\VulkanSDK" -Directory | Select-Object -Last 1 -ExpandProperty FullName
+            if ($found) { $sdk = $found }
+          }
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ensure Ninja is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+
+      - name: Configure, build, and test Release preset
+        shell: pwsh
+        run: |
+          cmake --preset release -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset release
+          ctest --preset release --output-on-failure
+
+      - name: Verify executable versions and package Windows x64 archive
+        id: pkg
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.0.0-dev" }
+          $stage = "$env:RUNNER_TEMP\Procedural-Dungeons-$tag-win64"
+          New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\docs" | Out-Null
+
+          $exes = @(
+            "build\release\apps\game\islwe_game.exe",
+            "build\release\apps\showcase\islwe_showcase.exe",
+            "build\release\apps\editor\islwe_editor.exe",
+            "build\release\apps\headless\islwe_headless.exe",
+            "build\release\apps\worldtool\islwe_worldtool.exe",
+            "build\release\apps\mediagen\islwe_mediagen.exe",
+            "build\release\apps\assetc\islwe_assetc.exe",
+            "build\release\apps\bench\islwe_bench.exe"
+          )
+          foreach ($e in $exes) {
+            $vout = & $e --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Host $vout
+            Copy-Item $e -Destination "$stage\bin\"
+          }
+
+          foreach ($f in @("README.md", "LICENSE", "CHANGELOG.md")) {
+            if (Test-Path $f) { Copy-Item $f -Destination "$stage\" }
+          }
+          foreach ($d in @("docs\ARCHITECTURE.md", "docs\CONTROLS.md", "docs\STATUS.md")) {
+            if (Test-Path $d) { Copy-Item $d -Destination "$stage\docs\" }
+          }
+
+          # Standalone release-archive launchers pointing directly to bin\*.exe
+          Set-Content -Encoding Ascii -NoNewline -Path "$stage\play_game.cmd" -Value "@echo off`r`n`"%~dp0bin\islwe_game.exe`" --play %*`r`n"
+          Set-Content -Encoding Ascii -NoNewline -Path "$stage\open_showcase.cmd" -Value "@echo off`r`n`"%~dp0bin\islwe_showcase.exe`" %*`r`n"
+          Set-Content -Encoding Ascii -NoNewline -Path "$stage\open_editor.cmd" -Value "@echo off`r`n`"%~dp0bin\islwe_editor.exe`" --ui %*`r`n"
+
+          $zipName = "Procedural-Dungeons-$tag-win64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath "$PWD\$zipName" -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path "$PWD\$zipName").Hash.ToLowerInvariant()
+          "$hash  $zipName" | Out-File -Encoding ascii -FilePath "$PWD\SHA256SUMS.txt"
+
+          Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Output "zip=$zipName" >> $env:GITHUB_OUTPUT
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.zip }}
+          path: |
+            ${{ steps.pkg.outputs.zip }}
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release on version tag
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.pkg.outputs.tag }}" \
+            "${{ steps.pkg.outputs.zip }}" \
+            SHA256SUMS.txt \
+            --title "Procedural-Dungeons ${{ steps.pkg.outputs.tag }}" \
+            --generate-notes

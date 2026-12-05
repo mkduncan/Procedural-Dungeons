@@ -1,0 +1,346 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DETERMINISM_SEEDS: "42 108 777 2026 99999"
+
+jobs:
+  windows-msvc:
+    name: Windows x64 (MSVC Determinism)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve latest LunarG Vulkan SDK version
+        id: vkver
+        shell: pwsh
+        run: |
+          $ver = (Invoke-WebRequest -UseBasicParsing "https://vulkan.lunarg.com/sdk/latest/windows.txt").Content.Trim()
+          if (-not $ver) { throw "Failed to resolve latest Vulkan SDK version" }
+          Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved Vulkan SDK version: $ver"
+
+      - name: Cache Vulkan SDK
+        id: vkcache
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK\${{ steps.vkver.outputs.version }}
+          key: vulkan-sdk-win64-${{ steps.vkver.outputs.version }}
+
+      - name: Install LunarG Vulkan SDK
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.vkver.outputs.version }}"
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\${{ steps.vkver.outputs.version }}"
+          if (-not (Test-Path "$sdk\Include\vulkan\vulkan.h")) {
+            $found = Get-ChildItem "C:\VulkanSDK" -Directory | Select-Object -Last 1 -ExpandProperty FullName
+            if ($found) { $sdk = $found }
+          }
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+          & "$sdk\Bin\glslc.exe" --version
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ensure Ninja is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          ninja --version
+
+      - name: Configure and build (Determinism preset)
+        shell: pwsh
+        run: |
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset determinism
+
+      - name: Run per-gate CTest suite (Gates 1-7; hosted runner has no GPU)
+        shell: pwsh
+        run: |
+          ctest --preset determinism --output-on-failure
+
+      - name: Run CLI, version, smoke, and determinism checks
+        shell: pwsh
+        run: |
+          $bin = "build\determinism\apps"
+          foreach ($exe in @(
+            "game\islwe_game.exe",
+            "showcase\islwe_showcase.exe",
+            "editor\islwe_editor.exe",
+            "headless\islwe_headless.exe",
+            "worldtool\islwe_worldtool.exe",
+            "mediagen\islwe_mediagen.exe",
+            "assetc\islwe_assetc.exe",
+            "bench\islwe_bench.exe"
+          )) {
+            & "$bin\$exe" --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & "$bin\game\islwe_game.exe" --determinism-check --threads 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\game\islwe_game.exe" --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\showcase\islwe_showcase.exe" --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\editor\islwe_editor.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" conformance
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\bench\islwe_bench.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Record fixed-seed world hashes (MSVC)
+        shell: pwsh
+        run: |
+          $hl = "build\determinism\apps\headless\islwe_headless.exe"
+          $out = @()
+          foreach ($s in ($env:DETERMINISM_SEEDS -split " ")) {
+            $g = & $hl genesis --seed $s --years 200
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sim = & $hl simulate --seed $s --ticks 40 --threads 4
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $out += "SEED_${s}_GENESIS: $g"
+            $out += "SEED_${s}_SIM40: $sim"
+          }
+          [System.IO.File]::WriteAllText("$PWD\hashes-windows-msvc.txt", ($out -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content hashes-windows-msvc.txt
+
+      - name: Upload MSVC world hashes
+        uses: actions/upload-artifact@v4
+        with:
+          name: hashes-windows-msvc
+          path: hashes-windows-msvc.txt
+
+  linux-gcc:
+    name: Linux x64 (GCC 14 Determinism)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GCC 14, Ninja, Vulkan headers, and glslangValidator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++-14 ninja-build cmake libvulkan-dev glslang-tools
+          g++-14 --version
+          glslangValidator --version
+
+      - name: Configure and build (Determinism preset)
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset determinism
+
+      - name: Run per-gate CTest suite (Gates 1-7)
+        run: |
+          ctest --preset determinism --output-on-failure
+
+      - name: Run CLI, version, smoke, and determinism checks
+        run: |
+          BIN="build/determinism/apps"
+          for exe in \
+            game/islwe_game \
+            showcase/islwe_showcase \
+            editor/islwe_editor \
+            headless/islwe_headless \
+            worldtool/islwe_worldtool \
+            mediagen/islwe_mediagen \
+            assetc/islwe_assetc \
+            bench/islwe_bench; do
+            "$BIN/$exe" --version
+          done
+          "$BIN/game/islwe_game" --determinism-check --threads 4
+          "$BIN/game/islwe_game" --smoke
+          "$BIN/showcase/islwe_showcase" --smoke
+          "$BIN/editor/islwe_editor"
+          "$BIN/worldtool/islwe_worldtool" conformance
+          "$BIN/bench/islwe_bench"
+
+      - name: Record fixed-seed world hashes (GCC 14)
+        run: |
+          HL="build/determinism/apps/headless/islwe_headless"
+          : > hashes-linux-gcc.txt
+          for s in $DETERMINISM_SEEDS; do
+            echo "SEED_${s}_GENESIS: $("$HL" genesis --seed "$s" --years 200)" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_SIM40: $("$HL" simulate --seed "$s" --ticks 40 --threads 4)" >> hashes-linux-gcc.txt
+          done
+          cat hashes-linux-gcc.txt
+
+      - name: Upload GCC world hashes
+        uses: actions/upload-artifact@v4
+        with:
+          name: hashes-linux-gcc
+          path: hashes-linux-gcc.txt
+
+  linux-clang:
+    name: Linux x64 (Clang 18 Determinism)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan headers, and glslangValidator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake libvulkan-dev glslang-tools
+          clang++-18 --version
+          glslangValidator --version
+
+      - name: Configure and build (Determinism preset)
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build --preset determinism
+
+      - name: Run per-gate CTest suite (Gates 1-7)
+        run: |
+          ctest --preset determinism --output-on-failure
+
+      - name: Run CLI, version, smoke, and determinism checks
+        run: |
+          BIN="build/determinism/apps"
+          for exe in \
+            game/islwe_game \
+            showcase/islwe_showcase \
+            editor/islwe_editor \
+            headless/islwe_headless \
+            worldtool/islwe_worldtool \
+            mediagen/islwe_mediagen \
+            assetc/islwe_assetc \
+            bench/islwe_bench; do
+            "$BIN/$exe" --version
+          done
+          "$BIN/game/islwe_game" --determinism-check --threads 4
+          "$BIN/game/islwe_game" --smoke
+          "$BIN/showcase/islwe_showcase" --smoke
+          "$BIN/editor/islwe_editor"
+          "$BIN/worldtool/islwe_worldtool" conformance
+          "$BIN/bench/islwe_bench"
+
+      - name: Record fixed-seed world hashes (Clang 18)
+        run: |
+          HL="build/determinism/apps/headless/islwe_headless"
+          : > hashes-linux-clang.txt
+          for s in $DETERMINISM_SEEDS; do
+            echo "SEED_${s}_GENESIS: $("$HL" genesis --seed "$s" --years 200)" >> hashes-linux-clang.txt
+            echo "SEED_${s}_SIM40: $("$HL" simulate --seed "$s" --ticks 40 --threads 4)" >> hashes-linux-clang.txt
+          done
+          cat hashes-linux-clang.txt
+
+      - name: Upload Clang world hashes
+        uses: actions/upload-artifact@v4
+        with:
+          name: hashes-linux-clang
+          path: hashes-linux-clang.txt
+
+  linux-sanitizers:
+    name: Linux x64 (Clang 18 ASan + UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang 18, libc++ 18, Ninja, and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake
+          clang++-18 --version
+
+      - name: Configure and build headless libraries & tests with ASan + UBSan
+        run: |
+          cmake --preset sanitizer \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++"
+          cmake --build --preset sanitizer
+
+      - name: Run Gates 1-7 under ASan + UBSan
+        env:
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+        run: |
+          ctest --preset sanitizer --output-on-failure
+
+  cross-compiler-determinism:
+    name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
+    needs: [windows-msvc, linux-gcc, linux-clang]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download MSVC hashes
+        uses: actions/download-artifact@v4
+        with:
+          name: hashes-windows-msvc
+          path: hashes
+
+      - name: Download GCC hashes
+        uses: actions/download-artifact@v4
+        with:
+          name: hashes-linux-gcc
+          path: hashes
+
+      - name: Download Clang hashes
+        uses: actions/download-artifact@v4
+        with:
+          name: hashes-linux-clang
+          path: hashes
+
+      - name: Compare world hashes byte-for-byte across MSVC, GCC, and Clang
+        run: |
+          tr -d '\r' < hashes/hashes-windows-msvc.txt > hashes/msvc.norm
+          tr -d '\r' < hashes/hashes-linux-gcc.txt  > hashes/gcc.norm
+          tr -d '\r' < hashes/hashes-linux-clang.txt > hashes/clang.norm
+
+          echo "=== Diff: Windows MSVC vs Linux GCC ==="
+          diff -u hashes/msvc.norm hashes/gcc.norm
+
+          echo "=== Diff: Windows MSVC vs Linux Clang ==="
+          diff -u hashes/msvc.norm hashes/clang.norm
+
+          echo "ALL_THREE_COMPILERS_BIT_IDENTICAL"
+          {
+            cat <<'EOF'
+          ### Cross-Compiler Determinism Verified
+
+          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical genesis and 40-tick simulation outputs for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
+
+          ```text
+          EOF
+            cat hashes/msvc.norm
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
