@@ -1,6 +1,8 @@
 #include "islwe/config/config.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 
 namespace islwe::config {
 
@@ -113,6 +115,7 @@ Blake3Hash compute_presentation_hash(const RuleStack& stack) {
     j["locale"] = stack.presentation.locale;
     j["ui_scale_q8"] = static_cast<std::int64_t>(stack.presentation.ui_scale_q8);
     j["flicker_cap_u16"] = static_cast<std::int64_t>(stack.presentation.flicker_cap_u16);
+    j["bindings"] = input_bindings_to_json(stack.presentation.bindings);
     return blake3_hash(j.to_canonical_json());
 }
 
@@ -170,6 +173,132 @@ const char* quality_tier_name(QualityTier tier) noexcept {
     case QualityTier::Ultra:  return "Ultra";
     }
     return "High";
+}
+
+JsonValue input_bindings_to_json(const InputBindings& b) {
+    JsonValue j = JsonValue::object();
+    j["key_forward"] = static_cast<std::int64_t>(b.key_forward);
+    j["key_back"] = static_cast<std::int64_t>(b.key_back);
+    j["key_left"] = static_cast<std::int64_t>(b.key_left);
+    j["key_right"] = static_cast<std::int64_t>(b.key_right);
+    j["key_jump"] = static_cast<std::int64_t>(b.key_jump);
+    j["key_crouch"] = static_cast<std::int64_t>(b.key_crouch);
+    j["key_crawl"] = static_cast<std::int64_t>(b.key_crawl);
+    j["key_sprint"] = static_cast<std::int64_t>(b.key_sprint);
+    j["key_interact"] = static_cast<std::int64_t>(b.key_interact);
+    j["key_hammer"] = static_cast<std::int64_t>(b.key_hammer);
+    j["key_excavate"] = static_cast<std::int64_t>(b.key_excavate);
+    j["key_lantern"] = static_cast<std::int64_t>(b.key_lantern);
+    j["key_flare"] = static_cast<std::int64_t>(b.key_flare);
+    j["key_blaze"] = static_cast<std::int64_t>(b.key_blaze);
+    j["key_piton"] = static_cast<std::int64_t>(b.key_piton);
+    j["key_breadcrumb"] = static_cast<std::int64_t>(b.key_breadcrumb);
+    j["key_beacon"] = static_cast<std::int64_t>(b.key_beacon);
+    j["key_voice"] = static_cast<std::int64_t>(b.key_voice);
+    j["key_transit"] = static_cast<std::int64_t>(b.key_transit);
+    j["key_free_fly"] = static_cast<std::int64_t>(b.key_free_fly);
+    j["mouse_sensitivity_q8"] = static_cast<std::int64_t>(b.mouse_sensitivity_q8);
+    j["gamepad_look_sensitivity_q8"] = static_cast<std::int64_t>(b.gamepad_look_sensitivity_q8);
+    j["gamepad_deadzone_u16"] = static_cast<std::int64_t>(b.gamepad_deadzone_u16);
+    j["invert_look_y"] = b.invert_look_y;
+    j["toggle_crouch"] = b.toggle_crouch;
+    j["toggle_crawl"] = b.toggle_crawl;
+    j["toggle_sprint"] = b.toggle_sprint;
+    j["toggle_climb"] = b.toggle_climb;
+    return j;
+}
+
+Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
+    auto parsed = parse_json(json_text);
+    if (!parsed) return std::unexpected(parsed.error());
+    if (!parsed->is_object()) {
+        return std::unexpected(Error{
+            FailureKind::SchemaFailure,
+            "InputBindings JSON root must be an object",
+            "parse_input_bindings_json"
+        });
+    }
+    const auto& obj = parsed->as_object();
+    InputBindings b{};
+    auto read_key = [&](const char* field, std::uint8_t& dst) -> bool {
+        auto it = obj.find(field);
+        if (it == obj.end()) return true;
+        if (it->second.is_int()) {
+            const std::int64_t v = it->second.as_int();
+            if (v < 1 || v > 255) return false;
+            dst = static_cast<std::uint8_t>(v);
+            return true;
+        }
+        if (it->second.is_string()) {
+            const std::string& s = it->second.as_string();
+            if (s.size() == 1u) {
+                dst = static_cast<std::uint8_t>(std::toupper(static_cast<unsigned char>(s[0])));
+                return true;
+            }
+            if (s == "SPACE") { dst = 0x20; return true; }
+            if (s == "SHIFT") { dst = 0x10; return true; }
+            if (s == "CTRL")  { dst = 0x11; return true; }
+            if (s == "TAB")   { dst = 0x09; return true; }
+        }
+        return false;
+    };
+
+    if (!read_key("key_forward", b.key_forward) ||
+        !read_key("key_back", b.key_back) ||
+        !read_key("key_left", b.key_left) ||
+        !read_key("key_right", b.key_right) ||
+        !read_key("key_jump", b.key_jump) ||
+        !read_key("key_crouch", b.key_crouch) ||
+        !read_key("key_crawl", b.key_crawl) ||
+        !read_key("key_sprint", b.key_sprint) ||
+        !read_key("key_interact", b.key_interact) ||
+        !read_key("key_hammer", b.key_hammer) ||
+        !read_key("key_excavate", b.key_excavate) ||
+        !read_key("key_lantern", b.key_lantern) ||
+        !read_key("key_flare", b.key_flare) ||
+        !read_key("key_blaze", b.key_blaze) ||
+        !read_key("key_piton", b.key_piton) ||
+        !read_key("key_breadcrumb", b.key_breadcrumb) ||
+        !read_key("key_beacon", b.key_beacon) ||
+        !read_key("key_voice", b.key_voice) ||
+        !read_key("key_transit", b.key_transit) ||
+        !read_key("key_free_fly", b.key_free_fly))
+    {
+        return std::unexpected(Error{
+            FailureKind::InputValidationFailure,
+            "Invalid virtual key binding in InputBindings JSON",
+            "parse_input_bindings_json"
+        });
+    }
+
+    if (obj.count("mouse_sensitivity_q8") && obj.at("mouse_sensitivity_q8").is_int()) {
+        b.mouse_sensitivity_q8 = static_cast<std::uint16_t>(
+            std::clamp<std::int64_t>(obj.at("mouse_sensitivity_q8").as_int(), 32, 1024));
+    }
+    if (obj.count("gamepad_look_sensitivity_q8") && obj.at("gamepad_look_sensitivity_q8").is_int()) {
+        b.gamepad_look_sensitivity_q8 = static_cast<std::uint16_t>(
+            std::clamp<std::int64_t>(obj.at("gamepad_look_sensitivity_q8").as_int(), 32, 1024));
+    }
+    if (obj.count("gamepad_deadzone_u16") && obj.at("gamepad_deadzone_u16").is_int()) {
+        b.gamepad_deadzone_u16 = static_cast<std::uint16_t>(
+            std::clamp<std::int64_t>(obj.at("gamepad_deadzone_u16").as_int(), 0, 32768));
+    }
+    if (obj.count("invert_look_y") && obj.at("invert_look_y").is_bool()) {
+        b.invert_look_y = obj.at("invert_look_y").as_bool();
+    }
+    if (obj.count("toggle_crouch") && obj.at("toggle_crouch").is_bool()) {
+        b.toggle_crouch = obj.at("toggle_crouch").as_bool();
+    }
+    if (obj.count("toggle_crawl") && obj.at("toggle_crawl").is_bool()) {
+        b.toggle_crawl = obj.at("toggle_crawl").as_bool();
+    }
+    if (obj.count("toggle_sprint") && obj.at("toggle_sprint").is_bool()) {
+        b.toggle_sprint = obj.at("toggle_sprint").as_bool();
+    }
+    if (obj.count("toggle_climb") && obj.at("toggle_climb").is_bool()) {
+        b.toggle_climb = obj.at("toggle_climb").as_bool();
+    }
+    return Result<InputBindings>(std::in_place, b);
 }
 
 JsonValue rule_stack_to_json(const RuleStack& stack) {
