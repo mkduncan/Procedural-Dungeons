@@ -209,11 +209,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Clang 18, Ninja, Vulkan headers, and glslangValidator
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan headers, and glslangValidator
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 ninja-build cmake libvulkan-dev glslang-tools
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake libvulkan-dev glslang-tools
           clang++-18 --version
           glslangValidator --version
 
@@ -221,6 +221,8 @@ jobs:
         run: |
           cmake --preset determinism \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build --preset determinism
 
@@ -272,16 +274,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Clang 18, Ninja, and CMake
+      - name: Install Clang 18, libc++ 18, Ninja, and CMake
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 llvm-18 ninja-build cmake
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake
           clang++-18 --version
 
       - name: Configure and build headless libraries & tests with ASan + UBSan
         run: |
-          cmake --preset sanitizer -DCMAKE_CXX_COMPILER=clang++-18
+          cmake --preset sanitizer \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++"
           cmake --build --preset sanitizer
 
       - name: Run Gates 1-7 under ASan + UBSan
@@ -329,11 +334,13 @@ jobs:
 
           echo "ALL_THREE_COMPILERS_BIT_IDENTICAL"
           {
-            echo "### Cross-Compiler Determinism Verified"
-            echo ""
-            echo "Windows MSVC, Linux GCC 14, and Linux Clang 18 produced bit-identical canonical genesis and 40-tick simulation outputs for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`)."
-            echo ""
-            echo '```text'
+            cat <<'EOF'
+          ### Cross-Compiler Determinism Verified
+
+          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical genesis and 40-tick simulation outputs for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
+
+          ```text
+          EOF
             cat hashes/msvc.norm
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
