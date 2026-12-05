@@ -96,6 +96,13 @@ inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz
         const float arch = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 4.0f, p.hub_cz,
                                             p.hub_rx * 0.88f, 4.6f, p.hub_rz * 0.80f);
         d = smin_f(box, arch, 1.1f);
+    } else if (p.archetype == ChunkArchetype::SubterraneanSettlement) {
+        // Grand cathedral-vaulted subterranean hold chamber housing multi-district stone settlement & river (§9.3)
+        const float plaza = eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 3.6f, p.hub_cz,
+                                       12.4f, 4.0f, 12.4f);
+        const float dome = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 5.8f, p.hub_cz,
+                                            13.8f, 7.0f, 13.8f);
+        d = smin_f(plaza, dome, 1.25f);
     } else {
         d = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.hub_cy, p.hub_cz, p.hub_rx, p.hub_ry, p.hub_rz);
         for (const auto& lobe : p.secondary_lobes) {
@@ -119,6 +126,30 @@ inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz
 inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexcept {
     float y_fl = nb.floor_y;
     if (!nb.has_water) return y_fl;
+
+    if (nb.archetype == ChunkArchetype::SubterraneanSettlement) {
+        // East-West dressed-masonry subterranean river canal bisecting the dry North & South settlement plazas (§9.3.1)!
+        const float abs_dz = std::fabs(wz - nb.hub_cz);
+        constexpr float kBankInner = 1.55f;
+        constexpr float kBankOuter = 2.35f;
+        if (abs_dz < kBankOuter) {
+            const float t = 1.0f - std::clamp((abs_dz - kBankInner) / (kBankOuter - kBankInner), 0.0f, 1.0f);
+            const float smooth = t * t * (3.0f - 2.0f * t);
+            y_fl -= 1.36f * smooth; // water_y = floor_y - 0.28m => 1.08m flowing river depth, dry paved banks!
+        }
+        if (nb.portal_down) {
+            const float sx = wx - nb.down_shaft_x, sz = wz - nb.down_shaft_z;
+            const float sd = std::sqrt(sx * sx + sz * sz);
+            const float r0 = nb.down_shaft_r + 0.10f;
+            const float r1 = nb.down_shaft_r + 2.35f;
+            if (sd < r1) {
+                const float t = 1.0f - std::clamp((sd - r0) / std::max(r1 - r0, 0.2f), 0.0f, 1.0f);
+                const float lip_y = nb.water_y - 0.16f;
+                y_fl = std::max(y_fl, (nb.floor_y - 0.85f) + (lip_y - (nb.floor_y - 0.85f)) * (t * t * (3.0f - 2.0f * t)));
+            }
+        }
+        return y_fl;
+    }
 
     const float dx = wx - nb.hub_cx;
     const float dz = wz - nb.hub_cz;

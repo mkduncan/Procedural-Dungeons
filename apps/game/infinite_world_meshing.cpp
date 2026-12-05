@@ -178,6 +178,14 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     }
                 }
             }
+        } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+            append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod);
+            if (lod == 0 && !tpl_survey_transit_.verts.empty()) {
+                append_transformed_template(out.vertices, out.indices,
+                                            tpl_survey_transit_.verts, tpl_survey_transit_.indices,
+                                            cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
+                                            0.45f, 0.0f, 1.25f);
+            }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
             for (float dz : {-4.6f, 0.0f, 4.6f}) {
                 const float z = cz_l + dz;
@@ -244,7 +252,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         }
 
-        if (self_plan->archetype != ChunkArchetype::AncientDungeon) {
+        if (self_plan->archetype != ChunkArchetype::AncientDungeon &&
+            self_plan->archetype != ChunkArchetype::SubterraneanSettlement) {
             const std::uint32_t s_max = (lod == 0) ? 9u : 4u;
             for (std::uint32_t si = 0; si < s_max; ++si) {
                 const float ang = deterministic_unit(cx, cy, cz, 200u + si) * 2.0f * kPiF;

@@ -16,8 +16,9 @@ const char* chunk_archetype_name(ChunkArchetype a) noexcept {
     case ChunkArchetype::CrystalRift:        return "CrystalRift";
     case ChunkArchetype::SeleniteGeode:      return "SeleniteGeode";
     case ChunkArchetype::FloodedGrotto:      return "FloodedGrotto";
-    case ChunkArchetype::LavaTubeGallery:    return "LavaTubeGallery";
-    case ChunkArchetype::AbyssalVentChamber: return "AbyssalVentChamber";
+    case ChunkArchetype::LavaTubeGallery:        return "LavaTubeGallery";
+    case ChunkArchetype::AbyssalVentChamber:     return "AbyssalVentChamber";
+    case ChunkArchetype::SubterraneanSettlement: return "SubterraneanSettlement";
     }
     return "NaturalCavern";
 }
@@ -119,13 +120,18 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             npc.subtype = 0u; // Delver
             npc.name = "Master Delver Khar-Bram";
             npc.speech_or_lore = "Rich sulfide seam on these walls! Watch for rock lurkers in dark stopes, and tap stone with your hammer.";
+        } else if (plan.archetype == ChunkArchetype::SubterraneanSettlement) {
+            npc.subtype = 0u; // Hold-Steward
+            npc.name = "Hold-Steward Brenna of Khar-Vael";
+            npc.speech_or_lore = "Welcome to Khar-Vael Hold! Our arched bridge spans the mill river, the waterwheel drives our trip-hammer forge, and the siphon fills the cistern.";
         } else {
             npc.subtype = 1u; // Deepfolk
             npc.name = "Deepfolk Cartographer Sael-Nai";
             npc.speech_or_lore = "Listen to the water echo. Blind cavefish and giant isopods gather where clean springs well up.";
         }
-        const float off_x = (plan.archetype == ChunkArchetype::AncientDungeon) ? 2.6f : -2.8f;
-        const float off_z = -2.4f;
+        const float off_x = (plan.archetype == ChunkArchetype::AncientDungeon) ? 2.6f
+                          : ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -3.2f : -2.8f);
+        const float off_z = (plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -4.2f : -2.4f;
         npc.gx = plan.hub_cx + off_x;
         npc.gz = plan.hub_cz + off_z;
         npc.gy = eval_chamber_floor_y(plan, npc.gx, npc.gz);
@@ -265,14 +271,16 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     // 3. Hostile Subterranean Predators (§10.2 #12, §10.4, §11.2):
     //    Keep initial spawn (0,0,0) sanctum safe; place an EchoStalker right in (0,0,-1) North Crypt & deep caves,
     //    and an Abyssal Rock-Lurker in (1,0,0) East Mine back-stope & dark rifts!
-    const bool spawn_stalker = (c.x == 0 && c.y == 0 && c.z == -1) ||
-                               (c.x == 0 && c.y == -2 && c.z == 0) ||
-                               (!(c.x == 0 && c.y == 0 && c.z == 0) &&
-                                !plan.has_water &&
-                                deterministic_unit(c.x, c.y, c.z, 811u) < 0.42f);
-    const bool spawn_lurker  = (c.x == 1 && c.y == 0 && c.z == 0) ||
-                               (!(c.x == 0 && c.y == 0 && c.z == 0) && !spawn_stalker &&
-                                deterministic_unit(c.x, c.y, c.z, 812u) < 0.36f);
+    const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
+                               ((c.x == 0 && c.y == 0 && c.z == -1) ||
+                                (c.x == 0 && c.y == -2 && c.z == 0) ||
+                                (!(c.x == 0 && c.y == 0 && c.z == 0) &&
+                                 !plan.has_water &&
+                                 deterministic_unit(c.x, c.y, c.z, 811u) < 0.42f));
+    const bool spawn_lurker  = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
+                               ((c.x == 1 && c.y == 0 && c.z == 0) ||
+                                (!(c.x == 0 && c.y == 0 && c.z == 0) && !spawn_stalker &&
+                                 deterministic_unit(c.x, c.y, c.z, 812u) < 0.36f));
     if (spawn_stalker || spawn_lurker) {
         WorldInteractiveEntity pred{};
         pred.id = StableId{0xF000ull, id_base + 80u};
@@ -430,6 +438,56 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             hoist.half_h_m = 1.20f;
             entities_.push_back(hoist);
         }
+    } else if (plan.archetype == ChunkArchetype::SubterraneanSettlement) {
+        WorldInteractiveEntity smith{};
+        smith.id = StableId{0xA080ull, id_base + 61u};
+        smith.home_chunk = c;
+        smith.kind = InteractiveKind::NpcExplorer;
+        smith.subtype = 0u;
+        smith.name = "Hydraulic Forge-Wright Torin";
+        smith.speech_or_lore = "The undershot cavern wheel turns day and night on subterranean river head, driving our iron trip-hammer without burning scarce timber!";
+        smith.gx = smith.base_gx = plan.hub_cx + 3.4f;
+        smith.gz = smith.base_gz = plan.hub_cz + 4.0f;
+        smith.gy = smith.base_gy = plan.floor_y;
+        smith.yaw = -1.2f;
+        entities_.push_back(smith);
+
+        WorldInteractiveEntity sluice{};
+        sluice.id = StableId{0xC200ull, id_base + 62u};
+        sluice.home_chunk = c;
+        sluice.kind = InteractiveKind::SluiceWheel;
+        sluice.name = "Settlement Mill-Race & Siphon Sluice Capstan";
+        sluice.speech_or_lore = "Regulates river weir head feeding the Undershot Waterwheel and Inverted-U Cistern Siphon.";
+        sluice.gx = sluice.base_gx = plan.hub_cx + 3.6f;
+        sluice.gz = sluice.base_gz = plan.hub_cz - 4.2f;
+        sluice.gy = sluice.base_gy = plan.floor_y;
+        sluice.radius_m = 0.45f;
+        sluice.half_h_m = 0.65f;
+        entities_.push_back(sluice);
+
+        WorldInteractiveEntity ingot{};
+        ingot.id = StableId{0xD100ull, id_base + 63u};
+        ingot.home_chunk = c;
+        ingot.kind = InteractiveKind::CollectibleOre;
+        ingot.name = "Water-Hammered Sulfide Iron Billet (3.0 kg)";
+        ingot.speech_or_lore = "Stamped beneath the waterwheel trip-hammer of Khar-Vael Hold.";
+        ingot.gx = ingot.base_gx = plan.hub_cx + 4.4f;
+        ingot.gz = ingot.base_gz = plan.hub_cz + 3.4f;
+        ingot.gy = ingot.base_gy = plan.floor_y + 0.32f;
+        ingot.radius_m = 0.32f;
+        entities_.push_back(ingot);
+
+        WorldInteractiveEntity chart{};
+        chart.id = StableId{0xD000ull, id_base + 64u};
+        chart.home_chunk = c;
+        chart.kind = InteractiveKind::CollectibleMap;
+        chart.name = "Hold Charter & Hydraulic Survey Roll (Kappa)";
+        chart.speech_or_lore = "Records the parabolic river bridge, cistern siphon, and trade drifts of the Hold.";
+        chart.gx = chart.base_gx = plan.hub_cx - 4.2f;
+        chart.gz = chart.base_gz = plan.hub_cz - 5.2f;
+        chart.gy = chart.base_gy = plan.floor_y + 0.36f;
+        chart.radius_m = 0.35f;
+        entities_.push_back(chart);
     } else if (plan.has_water) {
         WorldInteractiveEntity sluice{};
         sluice.id = StableId{0xC200ull, id_base + 60u};
@@ -492,12 +550,17 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
 
     if (cx == 0 && cy == 0 && (cz == 0 || cz == -1)) {
         plan->archetype = ChunkArchetype::AncientDungeon;
+    } else if (cx == 0 && cy == 0 && cz == 1) {
+        plan->archetype = ChunkArchetype::SubterraneanSettlement;
     } else if ((cx == 1 && cy == 0 && cz == 0) || (cx == 2 && cy == 0 && cz == 3)) {
         plan->archetype = ChunkArchetype::DelverMine;
     } else if (cx == -1 && cy == 0 && cz == 0) {
         plan->archetype = ChunkArchetype::CrystalRift;
     } else if (cx == 0 && cy == -1 && cz == 0) {
         plan->archetype = ChunkArchetype::FloodedGrotto;
+    } else if ((std::llabs(cx) >= 2 || std::llabs(cz) >= 2) && cy <= 0 &&
+               deterministic_unit(cx, cy, cz, 909u) < 0.12f) {
+        plan->archetype = ChunkArchetype::SubterraneanSettlement;
     } else if (plan->geo.ore.present) {
         plan->archetype = ChunkArchetype::DelverMine;
     } else if (plan->geo.regime == generation::geology::DepthRegime::AbyssalUltramafic) {
@@ -516,22 +579,44 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     const float oy = static_cast<float>(cy) * kChunkM;
     const float oz = static_cast<float>(cz) * kChunkM;
 
-    const float jx = (plan->archetype == ChunkArchetype::AncientDungeon) ? 0.0f
-                   : (deterministic_unit(cx, cy, cz, 11u) - 0.5f) * 3.0f;
-    const float jz = (plan->archetype == ChunkArchetype::AncientDungeon) ? 0.0f
-                   : (deterministic_unit(cx, cy, cz, 12u) - 0.5f) * 3.0f;
+    const bool structured_hub = (plan->archetype == ChunkArchetype::AncientDungeon ||
+                                 plan->archetype == ChunkArchetype::SubterraneanSettlement);
+    const float jx = structured_hub ? 0.0f : (deterministic_unit(cx, cy, cz, 11u) - 0.5f) * 3.0f;
+    const float jz = structured_hub ? 0.0f : (deterministic_unit(cx, cy, cz, 12u) - 0.5f) * 3.0f;
 
     plan->hub_cx = ox + 16.384f + jx;
     plan->hub_cy = oy + 14.400f;
     plan->hub_cz = oz + 16.384f + jz;
-    plan->hub_rx = (plan->cave.is_megachamber ? 13.4f : 11.2f);
-    plan->hub_ry = (plan->cave.is_megachamber ? 8.8f : 6.8f);
-    plan->hub_rz = (plan->cave.is_megachamber ? 13.4f : 11.2f);
+    if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        plan->hub_rx = 13.8f;
+        plan->hub_ry = 8.8f;
+        plan->hub_rz = 13.8f;
+    } else {
+        plan->hub_rx = (plan->cave.is_megachamber ? 13.4f : 11.2f);
+        plan->hub_ry = (plan->cave.is_megachamber ? 8.8f : 6.8f);
+        plan->hub_rz = (plan->cave.is_megachamber ? 13.4f : 11.2f);
+    }
     plan->floor_y = oy + 10.600f;
-    plan->has_water = (cy < 0) && ((plan->archetype == ChunkArchetype::FloodedGrotto) ||
-                      (plan->hydro.has_river_channel && plan->archetype != ChunkArchetype::AncientDungeon));
-    plan->water_y = plan->has_water ? (plan->floor_y + 0.58f) : (oy - 40.0f);
-    plan->gas_hazard = plan->geo.ore.emits_ch4 || plan->geo.h2s_upwelling;
+    if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        plan->has_water = true;
+        plan->water_y = plan->floor_y - 0.28f;
+        plan->has_settlement = true;
+        world::SpatialAnchorChannel local_anchors;
+        const auto cult = (deterministic_unit(cx, cy, cz, 911u) < 0.55f)
+            ? world::CultureId::Delver : world::CultureId::Deepfolk;
+        plan->settlement = generation::constructed::plan_settlement(
+            world_key_, key,
+            Vec3Mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm},
+            cult, local_anchors);
+        plan->settlement.hydraulics = generation::constructed::plan_hydraulic_works(
+            world_key_, key, true, 4'500);
+    } else {
+        plan->has_water = (cy < 0) && ((plan->archetype == ChunkArchetype::FloodedGrotto) ||
+                          (plan->hydro.has_river_channel && plan->archetype != ChunkArchetype::AncientDungeon));
+        plan->water_y = plan->has_water ? (plan->floor_y + 0.58f) : (oy - 40.0f);
+    }
+    plan->gas_hazard = (plan->archetype != ChunkArchetype::SubterraneanSettlement) &&
+                       (plan->geo.ore.emits_ch4 || plan->geo.h2s_upwelling);
     // Operable portcullis gate on AncientDungeon chunks (other than (0,0,0) smoke-walk doorway, or openable at (0,0,-1)!)
     plan->has_portcullis_gate = (plan->archetype == ChunkArchetype::AncientDungeon && plan->portal_n && !(cx == 0 && cy == 0 && cz == 0));
 
@@ -553,7 +638,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->wind_vz = draft_z;
     plan->compass_deviation_deg = static_cast<float>(plan->geo.magnetic_deflection_mdeg) * 0.001f;
 
-    if (plan->archetype != ChunkArchetype::AncientDungeon) {
+    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
         for (std::uint32_t li = 0; li < 2u; ++li) {
             const float ang = deterministic_unit(cx, cy, cz, 20u + li) * 2.0f * kPiF;
             const float dist = 5.5f + deterministic_unit(cx, cy, cz, 30u + li) * 3.5f;
@@ -575,6 +661,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     case ChunkArchetype::AncientDungeon:
         plan->primary_mat_id = 1;
         plan->rock_r = 0.62f; plan->rock_g = 0.58f; plan->rock_b = 0.51f; plan->rock_wet = 0.25f;
+        break;
+    case ChunkArchetype::SubterraneanSettlement:
+        plan->primary_mat_id = 1;
+        plan->rock_r = 0.64f; plan->rock_g = 0.59f; plan->rock_b = 0.52f; plan->rock_wet = 0.28f;
         break;
     case ChunkArchetype::DelverMine:
         plan->primary_mat_id = 8;
@@ -604,7 +694,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     }
 
     const bool arch_style = (plan->archetype == ChunkArchetype::AncientDungeon ||
-                             plan->archetype == ChunkArchetype::DelverMine);
+                             plan->archetype == ChunkArchetype::DelverMine ||
+                             plan->archetype == ChunkArchetype::SubterraneanSettlement);
 
     auto push_capsule = [&](std::vector<SdfCapsule3f>& dst,
                             float ax, float ay, float az,
@@ -633,7 +724,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         const float end_y = std::max(plan->floor_y + 2.2f, ty);
         const float end_fl = std::max(plan->floor_y, end_y - r_use * 0.62f);
 
-        if (plan->archetype == ChunkArchetype::AncientDungeon) {
+        if (plan->archetype == ChunkArchetype::AncientDungeon ||
+            plan->archetype == ChunkArchetype::SubterraneanSettlement) {
             push_capsule(plan->horiz_capsules, start_x, start_y, start_z, tx, end_y, tz,
                          r_use, r_use, true, plan->floor_y, end_fl, true);
         } else {
@@ -847,6 +939,41 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_cx + 3.5f, plan->floor_y + 2.4f, gz, 0.22f, 2.5f, 0.22f, 2u, false, false});
             }
         }
+    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        const std::array<std::pair<float, float>, 5> bridge_steps = {{
+            {-2.70f, 0.18f}, {-1.35f, 0.40f}, {0.0f, 0.56f}, {1.35f, 0.40f}, {2.70f, 0.18f}
+        }};
+        for (const auto& [bz_off, top_rise] : bridge_steps) {
+            const float cy_box = plan->floor_y + 0.5f * (top_rise - 1.20f);
+            const float hy_box = 0.5f * (top_rise + 1.20f);
+            plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_cx, cy_box, plan->hub_cz + bz_off,
+                                            1.62f, hy_box, 0.72f, 1u, false, false});
+        }
+        for (float sx : {-1.62f, 1.62f}) {
+            plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_cx + sx, plan->floor_y + 0.72f, plan->hub_cz,
+                                            0.18f, 0.46f, 3.45f, 1u, false, false});
+        }
+        const float hx = plan->hub_cx - 6.0f, hz = plan->hub_cz - 5.8f;
+        if (!near_shaft_plan(hx, hz, 2.6f)) {
+            for (float sx : {-1.95f, 1.95f}) {
+                for (float sz : {-1.75f, 1.75f}) {
+                    plan->prop_colliders.push_back({ColliderShape::Box, hx + sx, plan->floor_y + 1.55f, hz + sz, 0.28f, 1.45f, 0.28f, 1u, false, false});
+                }
+            }
+        }
+        const float fx = plan->hub_cx + 5.8f, fz = plan->hub_cz + 3.8f;
+        if (!near_shaft_plan(fx, fz, 2.2f)) {
+            plan->prop_colliders.push_back({ColliderShape::Box, fx + 0.95f, plan->floor_y + 1.35f, fz + 0.85f, 0.72f, 1.35f, 0.66f, 1u, false, false});
+            plan->prop_colliders.push_back({ColliderShape::Box, fx, plan->floor_y + 0.58f, fz + 0.32f, 0.32f, 0.58f, 0.44f, 3u, false, false});
+        }
+        const float kx = plan->hub_cx + 5.8f, kz = plan->hub_cz - 5.6f;
+        if (!near_shaft_plan(kx, kz, 2.0f)) {
+            plan->prop_colliders.push_back({ColliderShape::Box, kx, plan->floor_y + 0.45f, kz, 1.65f, 0.52f, 1.65f, 1u, false, false});
+        }
+        const float bx = plan->hub_cx + 6.3f, bz = plan->hub_cz + 7.2f;
+        if (!near_shaft_plan(bx, bz, 1.8f)) {
+            plan->prop_colliders.push_back({ColliderShape::Box, bx, plan->floor_y + 0.75f, bz, 1.35f, 0.78f, 1.35f, 1u, false, false});
+        }
     } else if (plan->archetype == ChunkArchetype::CrystalRift || plan->archetype == ChunkArchetype::SeleniteGeode) {
         const std::array<std::array<float, 3>, 4> cpos = {{{3.0f, -2.5f, 1.25f}, {-3.8f, 2.8f, 1.10f}, {1.2f, 4.2f, 0.85f}, {-4.5f, -3.6f, 0.95f}}};
         for (const auto& cp : cpos) {
@@ -858,8 +985,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
-    // Natural stalagmite colliders in non-dungeon caverns
-    if (plan->archetype != ChunkArchetype::AncientDungeon) {
+    // Natural stalagmite colliders in non-dungeon / non-settlement caverns
+    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
         for (std::uint32_t si = 1; si < 4u; ++si) {
             const float ang = deterministic_unit(cx, cy, cz, 200u + si) * 2.0f * kPiF;
             const float dist = 3.2f + deterministic_unit(cx, cy, cz, 210u + si) * 5.8f;
@@ -881,6 +1009,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
         plan->lights.push_back({plan->hub_cx - 3.4f, plan->floor_y + 2.2f, plan->hub_cz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f});
         plan->lights.push_back({plan->hub_cx + 3.4f, plan->floor_y + 2.2f, plan->hub_cz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f});
+    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        plan->lights.push_back({plan->hub_cx - 6.0f, plan->floor_y + 2.1f, plan->hub_cz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f});
+        plan->lights.push_back({plan->hub_cx + 5.8f, plan->floor_y + 2.0f, plan->hub_cz + 3.8f, 18.0f, 1.00f, 0.48f, 0.18f, 2.45f});
+        plan->lights.push_back({plan->hub_cx,        plan->floor_y + 2.6f, plan->hub_cz,        17.0f, 0.98f, 0.78f, 0.46f, 2.05f});
+        plan->lights.push_back({plan->hub_cx - 6.0f, plan->floor_y + 2.0f, plan->hub_cz + 5.8f, 15.0f, 0.22f, 0.96f, 0.80f, 1.95f});
     } else if (plan->archetype == ChunkArchetype::CrystalRift || plan->archetype == ChunkArchetype::SeleniteGeode) {
         plan->lights.push_back({plan->hub_cx + 3.0f, plan->floor_y + 2.4f, plan->hub_cz - 2.5f, 19.0f, 0.30f, 0.80f, 1.00f, 2.5f});
         plan->lights.push_back({plan->hub_cx - 3.8f, plan->floor_y + 2.8f, plan->hub_cz + 2.8f, 16.0f, 0.62f, 0.44f, 1.00f, 2.0f});

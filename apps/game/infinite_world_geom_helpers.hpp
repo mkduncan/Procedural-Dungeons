@@ -43,6 +43,47 @@ inline void append_box_mesh(std::vector<render::GpuPresentationVertex>& verts,
     }
 }
 
+// Fully closed 2-manifold oriented box along orthonormal basis U, V, W (6 quads = 12 triangles, 0 boundary edges)
+inline void append_oriented_box_mesh(std::vector<render::GpuPresentationVertex>& verts,
+                                     std::vector<std::uint32_t>& idx,
+                                     float cx, float cy, float cz,
+                                     float ux, float uy, float uz,
+                                     float vx, float vy, float vz,
+                                     float wx, float wy, float wz,
+                                     float hu, float hv, float hw,
+                                     std::uint16_t mat_id, float r, float g, float b, float wet,
+                                     std::uint8_t lod = 0u)
+{
+    const float tag_u = 100.0f + static_cast<float>(mat_id) + static_cast<float>(lod) * 20.0f;
+    struct LocalFace { float nu, nv, nw; float c[4][3]; };
+    const LocalFace faces[6] = {
+        { 0, 0, 1, {{-hu,-hv, hw}, { hu,-hv, hw}, { hu, hv, hw}, {-hu, hv, hw}}},
+        { 0, 0,-1, {{ hu,-hv,-hw}, {-hu,-hv,-hw}, {-hu, hv,-hw}, { hu, hv,-hw}}},
+        { 1, 0, 0, {{ hu,-hv, hw}, { hu,-hv,-hw}, { hu, hv,-hw}, { hu, hv, hw}}},
+        {-1, 0, 0, {{-hu,-hv,-hw}, {-hu,-hv, hw}, {-hu, hv, hw}, {-hu, hv,-hw}}},
+        { 0, 1, 0, {{-hu, hv, hw}, { hu, hv, hw}, { hu, hv,-hw}, {-hu, hv,-hw}}},
+        { 0,-1, 0, {{-hu,-hv,-hw}, { hu,-hv,-hw}, { hu,-hv, hw}, {-hu,-hv, hw}}},
+    };
+    for (const auto& f : faces) {
+        const auto base = static_cast<std::uint32_t>(verts.size());
+        const float nx = ux * f.nu + vx * f.nv + wx * f.nw;
+        const float ny = uy * f.nu + vy * f.nv + wy * f.nw;
+        const float nz = uz * f.nu + vz * f.nv + wz * f.nw;
+        const float ao = (ny < -0.5f) ? 0.48f : 0.88f;
+        for (int k = 0; k < 4; ++k) {
+            const float lu = f.c[k][0], lv = f.c[k][1], lw = f.c[k][2];
+            verts.push_back(render::GpuPresentationVertex{
+                cx + ux * lu + vx * lv + wx * lw,
+                cy + uy * lu + vy * lv + wy * lw,
+                cz + uz * lu + vz * lv + wz * lw,
+                nx, ny, nz, tag_u, ao, r, g, b, wet
+            });
+        }
+        idx.push_back(base + 0); idx.push_back(base + 1); idx.push_back(base + 2);
+        idx.push_back(base + 0); idx.push_back(base + 2); idx.push_back(base + 3);
+    }
+}
+
 // Fully closed 2-manifold revolved lathe prop (includes bottom & top end-caps!)
 inline void append_lathe_prop(std::vector<render::GpuPresentationVertex>& verts,
                               std::vector<std::uint32_t>& idx,
@@ -724,6 +765,250 @@ inline void append_talus_rubble_mound(std::vector<render::GpuPresentationVertex>
     for (const auto& rk : rocks) {
         append_box_mesh(verts, idx, bx + rk[0], floor_y + rk[1], bz + rk[2],
                         rk[3], rk[4], rk[3] * 0.92f, 0u, 0.52f, 0.48f, 0.43f, 0.25f);
+    }
+}
+
+// =============================================================================
+// Subterranean Settlement & Hydraulic Infrastructure 2-Manifold Builders (§9.3)
+// =============================================================================
+
+// Parabolic Arched Stone Bridge perpendicular across the East-West river canal (§9.3.1)
+inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVertex>& verts,
+                                           std::vector<std::uint32_t>& idx,
+                                           float cx, float floor_y, float cz,
+                                           float half_span_z, float half_width_x, float arch_rise,
+                                           std::uint8_t lod)
+{
+    const int n_segs = (lod == 0) ? 7 : 3;
+    const float dz = (2.0f * half_span_z) / static_cast<float>(n_segs);
+
+    // Stone abutment piers seated firmly into North & South masonry riverbanks
+    for (float sz : {-half_span_z + 0.35f, half_span_z - 0.35f}) {
+        append_box_mesh(verts, idx, cx, floor_y - 0.45f, cz + sz,
+                        half_width_x + 0.18f, 0.62f, 0.46f, 1u, 0.60f, 0.56f, 0.49f, 0.38f, lod);
+    }
+
+    for (int i = 0; i < n_segs; ++i) {
+        const float z0 = -half_span_z + static_cast<float>(i) * dz;
+        const float z1 = z0 + dz;
+        const float zm = 0.5f * (z0 + z1);
+        auto arch_y = [&](float z_rel) noexcept -> float {
+            const float u = z_rel / std::max(half_span_z, 0.5f);
+            return arch_rise * std::max(0.0f, 1.0f - u * u);
+        };
+        const float y0 = arch_y(z0);
+        const float y1 = arch_y(z1);
+        const float ym = 0.5f * (y0 + y1);
+        const float seg_len = std::hypot(dz, y1 - y0);
+        const float wz = dz / seg_len;
+        const float wy = (y1 - y0) / seg_len;
+        const float vz = -wy;
+        const float vy = wz;
+
+        // Parabolic voussoir arch barrel + paved stone roadway slab
+        append_oriented_box_mesh(verts, idx,
+                                 cx, floor_y + ym - 0.12f, cz + zm,
+                                 1.0f, 0.0f, 0.0f,
+                                 0.0f, vy, vz,
+                                 0.0f, wy, wz,
+                                 half_width_x, 0.22f, seg_len * 0.52f,
+                                 1u, 0.66f, 0.62f, 0.54f, 0.24f, lod);
+
+        // Chiseled stone side parapets along bridge roadway
+        if (lod <= 1) {
+            for (float sx : {-(half_width_x - 0.15f), (half_width_x - 0.15f)}) {
+                append_oriented_box_mesh(verts, idx,
+                                         cx + sx, floor_y + ym + 0.42f, cz + zm,
+                                         1.0f, 0.0f, 0.0f,
+                                         0.0f, vy, vz,
+                                         0.0f, wy, wz,
+                                         0.15f, 0.34f, seg_len * 0.51f,
+                                         1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
+            }
+        }
+    }
+}
+
+// Rotating Undershot Cavern Waterwheel + Oscillating Hydraulic Forge Trip-Hammer (§9.3.1)
+inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentationVertex>& verts,
+                                                std::vector<std::uint32_t>& idx,
+                                                float wheel_x, float axle_y, float wheel_z,
+                                                float forge_x, float forge_fl_y, float forge_z,
+                                                float time_s)
+{
+    const float radius = 1.65f;
+    const float half_w = 0.52f;
+    const float theta = time_s * 1.45f;
+
+    // Forged-iron main drive shaft coupling river wheel to forge cam
+    const float shaft_min_z = std::min(wheel_z - 0.4f, forge_z);
+    const float shaft_max_z = std::max(wheel_z + 0.4f, forge_z);
+    // Axle runs along X through wheel hub, plus bevel-coupled cam shaft along Z into forge!
+    append_box_mesh(verts, idx, wheel_x, axle_y, wheel_z, half_w + 0.38f, 0.11f, 0.11f, 3u, 0.42f, 0.44f, 0.48f, 0.35f);
+    append_box_mesh(verts, idx, wheel_x + half_w + 0.24f, axle_y, 0.5f * (shaft_min_z + shaft_max_z),
+                    0.09f, 0.09f, 0.5f * (shaft_max_z - shaft_min_z), 3u, 0.46f, 0.48f, 0.52f, 0.28f);
+
+    // 12-segment closed timber wheel rims, radial spokes & wet oak undershot paddles!
+    constexpr int kBlades = 12;
+    const float chord_half = radius * std::sin(kPiF / static_cast<float>(kBlades)) * 1.04f;
+    for (int k = 0; k < kBlades; ++k) {
+        const float a = theta + static_cast<float>(k) * (2.0f * kPiF / static_cast<float>(kBlades));
+        const float ca = std::cos(a), sa = std::sin(a); // radial in (Y=sa, Z=ca)
+        const float ty = ca, tz = -sa;                  // tangent in (Y, Z)
+
+        // Left & right circular wheel shroud rims
+        for (float sx : {-(half_w - 0.07f), (half_w - 0.07f)}) {
+            append_oriented_box_mesh(verts, idx,
+                                     wheel_x + sx, axle_y + sa * (radius - 0.14f), wheel_z + ca * (radius - 0.14f),
+                                     1.0f, 0.0f, 0.0f,
+                                     0.0f, sa, ca,
+                                     0.0f, ty, tz,
+                                     0.07f, 0.11f, chord_half,
+                                     2u, 0.44f, 0.31f, 0.19f, 0.65f);
+        }
+        // Alternate radial oak spokes
+        if ((k & 1) == 0) {
+            for (float sx : {-(half_w - 0.07f), (half_w - 0.07f)}) {
+                append_oriented_box_mesh(verts, idx,
+                                         wheel_x + sx, axle_y + sa * (radius * 0.48f), wheel_z + ca * (radius * 0.48f),
+                                         1.0f, 0.0f, 0.0f,
+                                         0.0f, ty, tz,
+                                         0.0f, sa, ca,
+                                         0.055f, 0.065f, radius * 0.46f,
+                                         2u, 0.48f, 0.34f, 0.21f, 0.55f);
+            }
+        }
+        // Undershot oak paddle board (dips directly into flowing river channel!)
+        const float wet = (sa < -0.25f) ? 0.92f : 0.62f;
+        append_oriented_box_mesh(verts, idx,
+                                 wheel_x, axle_y + sa * radius, wheel_z + ca * radius,
+                                 1.0f, 0.0f, 0.0f,
+                                 0.0f, ty, tz,
+                                 0.0f, sa, ca,
+                                 half_w, 0.045f, 0.24f,
+                                 2u, 0.40f, 0.28f, 0.17f, wet);
+    }
+
+    // Oscillating water-driven trip-hammer helve & heavy iron striker head over the forge anvil!
+    const float strike_wave = std::max(0.0f, std::sin(theta * 3.0f));
+    const float helve_pitch = -0.18f + 0.34f * strike_wave;
+    const float cp = std::cos(helve_pitch), sp = std::sin(helve_pitch);
+    const float pivot_y = forge_fl_y + 1.28f;
+    const float pivot_z = forge_z - 0.85f;
+    append_oriented_box_mesh(verts, idx,
+                             forge_x, pivot_y + sp * 0.62f, pivot_z + cp * 0.62f,
+                             1.0f, 0.0f, 0.0f,
+                             0.0f, cp, -sp,
+                             0.0f, sp, cp,
+                             0.09f, 0.09f, 0.68f,
+                             2u, 0.48f, 0.35f, 0.22f, 0.20f);
+    append_oriented_box_mesh(verts, idx,
+                             forge_x, pivot_y + sp * 1.18f - cp * 0.18f, pivot_z + cp * 1.18f + sp * 0.18f,
+                             1.0f, 0.0f, 0.0f,
+                             0.0f, cp, -sp,
+                             0.0f, sp, cp,
+                             0.16f, 0.22f, 0.16f,
+                             3u, 0.50f, 0.52f, 0.56f, 0.15f);
+}
+
+// Subterranean Settlement Districts: CommonsHall, HydraulicForge, MushroomTerrace, Cistern + Inverted-U Siphon, WatchBastion & DeepObservatory (§9.3.2)
+inline void append_settlement_districts(std::vector<render::GpuPresentationVertex>& verts,
+                                        std::vector<std::uint32_t>& idx,
+                                        float cx_l, float floor_y, float cz_l,
+                                        std::uint8_t lod)
+{
+    // 1. Central Parabolic Arched Stone Bridge perpendicular across E-W river canal
+    append_parabolic_arched_bridge(verts, idx, cx_l, floor_y, cz_l, 3.55f, 1.70f, 0.56f, lod);
+
+    // 2. NW District: CommonsHall (dressed ashlar hall plinth, 4 corner columns, pitched stone vault roof & hearth)
+    {
+        const float hx = cx_l - 6.0f, hz = cz_l - 5.8f;
+        append_box_mesh(verts, idx, hx, floor_y + 0.14f, hz, 2.35f, 0.20f, 2.15f, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
+        for (float sx : {-1.95f, 1.95f}) {
+            for (float sz : {-1.75f, 1.75f}) {
+                append_box_mesh(verts, idx, hx + sx, floor_y + 1.55f, hz + sz, 0.26f, 1.35f, 0.26f, 1u, 0.68f, 0.63f, 0.55f, 0.18f, lod);
+            }
+        }
+        // Dual-pitched stone slab roof
+        const float ca = std::cos(0.42f), sa = std::sin(0.42f);
+        append_oriented_box_mesh(verts, idx, hx - 1.12f, floor_y + 3.28f, hz,
+                                 ca, sa, 0.0f, -sa, ca, 0.0f, 0.0f, 0.0f, 1.0f,
+                                 1.38f, 0.14f, 2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
+        append_oriented_box_mesh(verts, idx, hx + 1.12f, floor_y + 3.28f, hz,
+                                 ca, -sa, 0.0f, sa, ca, 0.0f, 0.0f, 0.0f, 1.0f,
+                                 1.38f, 0.14f, 2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
+        if (lod == 0) {
+            append_brazier(verts, idx, hx, floor_y + 0.32f, hz, true);
+        }
+    }
+
+    // 3. SE Riverbank: HydraulicForge + Stone Mill-Race Piers + Glowing Coal Forge & Iron Anvil
+    {
+        const float fx = cx_l + 5.8f, fz = cz_l + 3.8f;
+        const float wz = cz_l + 0.90f;
+        // Twin mill-race stone bearing piers flanking the Undershot Waterwheel
+        for (float sx : {-0.76f, 0.76f}) {
+            append_box_mesh(verts, idx, fx + sx, floor_y - 0.10f, wz, 0.20f, 1.35f, 0.42f, 1u, 0.58f, 0.54f, 0.48f, 0.52f, lod);
+        }
+        // Forge plinth, glowing coal furnace hood & chimney stack, and anvil block
+        append_box_mesh(verts, idx, fx, floor_y + 0.12f, fz, 1.95f, 0.18f, 1.75f, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
+        append_box_mesh(verts, idx, fx + 0.95f, floor_y + 1.05f, fz + 0.85f, 0.68f, 0.85f, 0.62f, 1u, 0.46f, 0.42f, 0.39f, 0.18f, lod);
+        append_box_mesh(verts, idx, fx + 0.95f, floor_y + 2.55f, fz + 0.85f, 0.36f, 0.95f, 0.36f, 1u, 0.42f, 0.39f, 0.36f, 0.18f, lod);
+        append_box_mesh(verts, idx, fx + 0.62f, floor_y + 0.98f, fz + 0.62f, 0.34f, 0.14f, 0.34f, 6u, 2.15f, 0.82f, 0.22f, 0.75f, lod);
+        // Anvil oak stump + forged steel anvil + trip-hammer fulcrum post
+        append_box_mesh(verts, idx, fx, floor_y + 0.52f, fz + 0.32f, 0.28f, 0.34f, 0.28f, 2u, 0.42f, 0.29f, 0.18f, 0.20f, lod);
+        append_box_mesh(verts, idx, fx, floor_y + 0.96f, fz + 0.32f, 0.22f, 0.14f, 0.42f, 3u, 0.52f, 0.54f, 0.58f, 0.12f, lod);
+        append_box_mesh(verts, idx, fx, floor_y + 0.78f, fz - 0.85f, 0.22f, 0.62f, 0.22f, 2u, 0.44f, 0.31f, 0.19f, 0.22f, lod);
+    }
+
+    // 4. SW District: Stepped Agricultural MushroomTerrace (§9.3.2)
+    {
+        const float mx = cx_l - 6.0f, mz = cz_l + 5.8f;
+        for (int tier = 0; tier < 3; ++tier) {
+            const float ft = static_cast<float>(tier);
+            const float ty = floor_y + 0.14f + ft * 0.26f;
+            const float tz = mz - 1.15f + ft * 1.15f;
+            append_box_mesh(verts, idx, mx, ty, tz, 2.15f - ft * 0.16f, 0.16f + ft * 0.13f, 0.56f,
+                            1u, 0.56f, 0.53f, 0.46f, 0.42f, lod);
+            if (lod == 0) {
+                const float top_y = ty + (0.16f + ft * 0.13f);
+                append_biolum_mushroom_cluster(verts, idx, mx - 0.95f + ft * 0.25f, top_y, tz);
+                append_biolum_mushroom_cluster(verts, idx, mx + 0.90f - ft * 0.20f, top_y, tz);
+            }
+        }
+    }
+
+    // 5. NE District: Masonry Cistern + Riveted Cast-Iron Inverted-U Pressurized Siphon Pipe (§9.3.1, §9.3.2)
+    {
+        const float kx = cx_l + 5.8f, kz = cz_l - 5.6f;
+        // 4 dressed-stone cistern curb walls + dark impounded water prism
+        append_box_mesh(verts, idx, kx, floor_y + 0.45f, kz - 1.45f, 1.65f, 0.52f, 0.20f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        append_box_mesh(verts, idx, kx, floor_y + 0.45f, kz + 1.45f, 1.65f, 0.52f, 0.20f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        append_box_mesh(verts, idx, kx - 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        append_box_mesh(verts, idx, kx + 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
+        append_box_mesh(verts, idx, kx, floor_y + 0.34f, kz, 1.26f, 0.36f, 1.26f, 7u, 0.14f, 0.40f, 0.48f, 0.92f, lod);
+
+        // Inverted-U Pressurized Siphon Pipe arching high (3.35 m clearance) from river intake to cistern!
+        const float z_intake = cz_l - 1.55f;
+        const float z_out = kz + 0.95f;
+        append_box_mesh(verts, idx, kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f, lod);
+        append_box_mesh(verts, idx, kx, floor_y + 1.90f, z_out,    0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f, lod);
+        append_box_mesh(verts, idx, kx, floor_y + 3.32f, 0.5f * (z_intake + z_out),
+                        0.18f, 0.18f, 0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
+    }
+
+    // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§9.3.2)
+    if (lod <= 1) {
+        const float bx = cx_l + 6.3f, bz = cz_l + 7.2f;
+        append_box_mesh(verts, idx, bx, floor_y + 0.72f, bz, 1.35f, 0.78f, 1.35f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
+        for (float sx : {-1.12f, 1.12f}) {
+            for (float sz : {-1.12f, 1.12f}) {
+                append_box_mesh(verts, idx, bx + sx, floor_y + 1.72f, bz + sz, 0.24f, 0.26f, 0.24f, 1u, 0.66f, 0.61f, 0.53f, 0.18f, lod);
+            }
+        }
+        // DeepObservatory gyroscopic transit pedestal beside the bastion
+        append_box_mesh(verts, idx, bx - 2.15f, floor_y + 0.52f, bz, 0.42f, 0.56f, 0.42f, 1u, 0.66f, 0.62f, 0.55f, 0.16f, lod);
+        append_box_mesh(verts, idx, bx - 2.15f, floor_y + 1.16f, bz, 0.24f, 0.10f, 0.24f, 3u, 0.78f, 0.64f, 0.30f, 0.12f, lod);
     }
 }
 
