@@ -18,6 +18,7 @@ target_link_libraries(islwe_infinite_streamer PUBLIC
     ISLWE::physics
     ISLWE::simulation
     ISLWE::media
+    ISLWE::text
 )
 if(NOT ISLWE_HEADLESS_ONLY)
     target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::render_vk)
@@ -26,7 +27,7 @@ else()
     target_include_directories(islwe_infinite_streamer PUBLIC
         "${CMAKE_SOURCE_DIR}/islwe_render_vk/include"
     )
-    target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::text ISLWE::platform)
+    target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::platform)
 endif()
 islwe_configure_target(islwe_infinite_streamer)
 if(WIN32)

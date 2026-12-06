@@ -23,7 +23,9 @@ int main(int argc, char** argv) {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_editor " << kEngineVersion << "\n"
-                  << "Usage: islwe_editor [--ui] [--seed <u64>] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
+                  << "Usage: islwe_editor [--ui] [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--tab <0..3>]\n"
+                  << "                    [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] [--capture-time <sec>]\n"
+                  << "                    [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
 
@@ -34,11 +36,16 @@ int main(int argc, char** argv) {
 
     runtime::InfiniteWorldStreamer streamer(seed, 1u);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
-    streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
-    if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
-        lx = cp0->hub_cx - 3.2f;
-        ly = cp0->floor_y + 2.6f;
-        lz = cp0->hub_cz + 5.4f;
+    const std::int64_t init_cx = args.get_i64("cx", 0);
+    const std::int64_t init_cy = args.get_i64("cy", 0);
+    const std::int64_t init_cz = args.get_i64("cz", 0);
+    streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
+    if (init_cx == 0 && init_cy == 0 && init_cz == 0) {
+        if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
+            lx = cp0->hub_cx - 3.2f;
+            ly = cp0->floor_y + 2.6f;
+            lz = cp0->hub_cz + 5.4f;
+        }
     }
 
     auto apply_edit_undoable = [&](ChunkCoord3D c, geometry::SdfEditDelta delta) {
@@ -87,16 +94,23 @@ int main(int argc, char** argv) {
 
     const bool offscreen = args.has("offscreen");
     const std::int64_t max_frames = args.get_i64("frames", offscreen ? 2 : 0);
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
+    const float capture_time_s = args.has("capture-time")
+        ? static_cast<float>(std::atof(args.get("capture-time", "0.5").c_str()))
+        : 0.5f;
 
     platform::Platform plat;
     if (!offscreen) {
-        platform::WindowConfig wcfg{"ISLWE 3D Causal World Editor", 1440, 900, true, true};
+        platform::WindowConfig wcfg{"ISLWE 3D Causal World Editor", req_w, req_h, true, true};
         if (!plat.init(wcfg)) return 1;
+        std::cerr << "[ISLWE] platform_backend="
+                  << platform::window_backend_name(plat.native_handle().backend) << "\n";
     }
     render::VulkanRenderer vk;
     render::RendererInitOptions ropts{};
-    ropts.width = offscreen ? 1440u : plat.width();
-    ropts.height = offscreen ? 900u : plat.height();
+    ropts.width = offscreen ? req_w : plat.width();
+    ropts.height = offscreen ? req_h : plat.height();
     ropts.offscreen = offscreen;
     ropts.shadow_cubemap_size = 512u;
     ropts.window = plat.native_handle();
@@ -105,7 +119,12 @@ int main(int argc, char** argv) {
     text::GlyphAtlas512 atlas;
     ui::ImmediateDeck deck;
     int panel_tab = std::clamp(static_cast<int>(args.get_i64("tab", 0)), 0, 3);
-    float yaw = 0.45f, pitch = -0.18f;
+    float yaw = args.has("yaw-deg")
+        ? static_cast<float>(std::atof(args.get("yaw-deg", "25.8").c_str())) * (3.14159265f / 180.0f)
+        : 0.45f;
+    float pitch = args.has("pitch-deg")
+        ? std::clamp(static_cast<float>(std::atof(args.get("pitch-deg", "-10.3").c_str())) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+        : -0.18f;
     std::uint64_t frame_num = 0;
     std::uint64_t prev_us = platform::Platform::monotonic_time_us();
 
@@ -124,7 +143,7 @@ int main(int argc, char** argv) {
         if (in.keys_pressed[platform::Platform::kKeyEscape]) break;
 
         const std::uint64_t now_us = platform::Platform::monotonic_time_us();
-        const float dt_s = std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
+        const float dt_s = offscreen ? 0.025f : std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
         prev_us = now_us;
         if (in.rmb_down) {
             yaw += in.raw_mouse_dx * 0.0032f;
@@ -228,7 +247,7 @@ int main(int argc, char** argv) {
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc frame{};
-        streamer.build_render_scene(0.5f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f,
+        streamer.build_render_scene(capture_time_s, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f,
                                     frame.world_vertices, frame.world_indices, frame.lights,
                                     &frame.shadow_index_count, &mvp);
         frame.push.mvp = mvp;

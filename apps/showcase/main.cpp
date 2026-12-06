@@ -130,8 +130,9 @@ int main(int argc, char** argv) {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_showcase " << islwe::kEngineVersion << "\n"
-                  << "Usage: islwe_showcase [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--threads <n>]\n"
-                  << "                      [--tab <0..4>] [--smoke] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
+                  << "Usage: islwe_showcase [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--dx <f> --dy <f> --dz <f>]\n"
+                  << "                      [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] [--capture-time <sec>]\n"
+                  << "                      [--threads <n>] [--tab <0..4>] [--smoke] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
     const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
@@ -139,21 +140,27 @@ int main(int argc, char** argv) {
 
     const bool offscreen = args.has("offscreen");
     const std::int64_t max_frames = args.get_i64("frames", offscreen ? 2 : 0);
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
+    const bool has_capture_time = args.has("capture-time");
+    const float capture_time_s = has_capture_time ? static_cast<float>(std::atof(args.get("capture-time", "2.5").c_str())) : 0.0f;
 
     platform::Platform plat;
     if (!offscreen) {
         platform::WindowConfig wcfg{};
-        wcfg.title = "ISLWE Visual & Audio QA Workbench (1440x900)";
-        wcfg.width = 1440;
-        wcfg.height = 900;
+        wcfg.title = "ISLWE Visual & Audio QA Workbench";
+        wcfg.width = req_w;
+        wcfg.height = req_h;
         wcfg.video = true;
         if (!plat.init(wcfg)) return 1;
+        std::cerr << "[ISLWE] platform_backend="
+                  << platform::window_backend_name(plat.native_handle().backend) << "\n";
     }
 
     render::VulkanRenderer vk;
     render::RendererInitOptions ropts{};
-    ropts.width = offscreen ? 1440u : plat.width();
-    ropts.height = offscreen ? 900u : plat.height();
+    ropts.width = offscreen ? req_w : plat.width();
+    ropts.height = offscreen ? req_h : plat.height();
     ropts.offscreen = offscreen;
     ropts.shadow_cubemap_size = 512u;
     ropts.window = plat.native_handle();
@@ -167,6 +174,9 @@ int main(int argc, char** argv) {
     std::int64_t init_cy = args.get_i64("cy", 0);
     std::int64_t init_cz = args.get_i64("cz", 0);
     streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
+    if (args.has("dx")) lx += static_cast<float>(std::atof(args.get("dx", "0").c_str()));
+    if (args.has("dy")) ly += static_cast<float>(std::atof(args.get("dy", "0").c_str()));
+    if (args.has("dz")) lz += static_cast<float>(std::atof(args.get("dz", "0").c_str()));
 
     audio::Mixer mixer;
     audio::AudioDevice audio_dev;
@@ -234,12 +244,17 @@ int main(int argc, char** argv) {
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f, true);
     }
 
-    float yaw = 0.0f, pitch = -0.08f;
+    float yaw = args.has("yaw-deg")
+        ? static_cast<float>(std::atof(args.get("yaw-deg", "0").c_str())) * (3.14159265f / 180.0f)
+        : 0.0f;
+    float pitch = args.has("pitch-deg")
+        ? std::clamp(static_cast<float>(std::atof(args.get("pitch-deg", "-4.5").c_str())) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+        : -0.08f;
     runtime::FpsControllerState fps_ctrl{};
     fps_ctrl.free_fly = false;
     bool show_viewmodels = true;
     int voice_mode_idx = 0; // 0 = Deterministic Klatt Q16.16, 1 = Natural Offline OS Voice (48 kHz SAPI5)
-    std::string live_status = "WASD Move | E Interact | H/LMB Strike | R Mine | L Lamp | G Flare | T Piton | Y Transit";
+    std::string live_status = "WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-4 Craft/Shore | V Voice";
     ChunkCoord3D prev_acoustics_chunk{999999, 999999, 999999};
     std::uint32_t step_cycle = 0u;
     std::uint32_t music_section = 0u;
@@ -295,7 +310,9 @@ int main(int argc, char** argv) {
         }
 
         const std::uint64_t now_us = platform::Platform::monotonic_time_us();
-        const float dt_s = std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
+        const float dt_s = (offscreen || has_capture_time)
+            ? 0.025f
+            : std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
         prev_us = now_us;
 
         const float fx = std::sin(yaw), fz = -std::cos(yaw);
@@ -541,13 +558,16 @@ int main(int argc, char** argv) {
         }
         audio_dev.pump();
 
-        const float time_s = static_cast<float>(now_us - t0_us) * 1e-6f;
+        const float time_s = has_capture_time
+            ? capture_time_s
+            : (offscreen ? static_cast<float>(frame_num) * 0.05f : static_cast<float>(now_us - t0_us) * 1e-6f);
         render::HudCanvas hud(ropts.width, ropts.height, &atlas);
 
         if (show_ui) {
             deck.begin_frame(&hud, in.mouse_x, in.mouse_y, in.lmb_down, in.lmb_pressed);
             deck.begin_panel("ISLWE QA WORKBENCH (TAB/F1)", 14.0f, 14.0f, 440.0f, 620.0f);
             active_tab = deck.tab_bar({"UNIV", "ASSETS", "AUDIO", "TTS/UX", "QA"}, active_tab);
+            const std::string_view active_loc = (locale_idx == 1) ? "ar" : ((locale_idx == 2) ? "en-XA" : "en");
 
             if (active_tab == 0) {
                 const auto cp = streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
@@ -555,10 +575,12 @@ int main(int argc, char** argv) {
                 const char* mode_str = fps_ctrl.free_fly ? "FLY"
                     : (fps_ctrl.diving ? "DIVE" : (fps_ctrl.swimming ? "SWIM"
                     : (fps_ctrl.climbing ? "CLIMB" : (fps_ctrl.grounded ? "WALK" : "FALL"))));
+                const std::string_view arch_label = runtime::chunk_archetype_display_name(cp->archetype, active_loc);
                 char info[160];
-                std::snprintf(info, sizeof(info), "CHUNK (%lld,%lld,%lld) %s | %s | HP:%.0f%%",
+                std::snprintf(info, sizeof(info), "CHUNK (%lld,%lld,%lld) %.*s | %s | HP:%.0f%%",
                               static_cast<long long>(cp->coord.x), static_cast<long long>(cp->coord.y),
-                              static_cast<long long>(cp->coord.z), runtime::chunk_archetype_name(cp->archetype),
+                              static_cast<long long>(cp->coord.z),
+                              static_cast<int>(arch_label.size()), arch_label.data(),
                               mode_str, fps_ctrl.health_hp);
                 deck.text_line(info);
                 char lod_info[160];
@@ -775,8 +797,9 @@ int main(int argc, char** argv) {
                 hud.add_text(cx_scr - 235.0f, cy_scr - 12.0f, 1.25f, "FALLEN — RESPAWNING AT CHECKPOINT...", 1.0f, 0.52f, 0.44f, 1.0f);
             }
 
-            hud.add_rect(470.0f, static_cast<float>(ropts.height) - 42.0f, 920.0f, 28.0f, 0.03f, 0.05f, 0.08f, 0.80f);
-            hud.add_text(480.0f, static_cast<float>(ropts.height) - 35.0f, 1.10f, live_status, 0.90f, 0.94f, 0.84f, 1.0f);
+            const float sb_w = std::max(300.0f, static_cast<float>(ropts.width) - 484.0f);
+            hud.add_rect(470.0f, static_cast<float>(ropts.height) - 42.0f, sb_w, 28.0f, 0.03f, 0.05f, 0.08f, 0.80f);
+            hud.add_text(480.0f, static_cast<float>(ropts.height) - 35.0f, 1.00f, live_status, 0.90f, 0.94f, 0.84f, 1.0f);
 
             const float cam_eff_y = ly - fps_ctrl.camera_dip_m + std::sin(fps_ctrl.walk_bob_phase) * 0.022f;
             const float look_x = lx + look_dx;

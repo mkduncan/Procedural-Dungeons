@@ -1,5 +1,6 @@
 #include "infinite_world_internal.hpp"
 #include "islwe/math/predicates.hpp"
+#include "islwe/text/text_shaper.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,25 @@ const char* chunk_archetype_name(ChunkArchetype a) noexcept {
     case ChunkArchetype::SubterraneanSettlement: return "SubterraneanSettlement";
     }
     return "NaturalCavern";
+}
+
+std::string_view chunk_archetype_l10n_key(ChunkArchetype a) noexcept {
+    switch (a) {
+    case ChunkArchetype::NaturalCavern:          return "archetype.natural_cavern";
+    case ChunkArchetype::AncientDungeon:         return "archetype.ancient_dungeon";
+    case ChunkArchetype::DelverMine:             return "archetype.delver_mine";
+    case ChunkArchetype::CrystalRift:            return "archetype.crystal_rift";
+    case ChunkArchetype::SeleniteGeode:          return "archetype.selenite_geode";
+    case ChunkArchetype::FloodedGrotto:          return "archetype.flooded_grotto";
+    case ChunkArchetype::LavaTubeGallery:        return "archetype.lava_tube_gallery";
+    case ChunkArchetype::AbyssalVentChamber:     return "archetype.abyssal_vent_chamber";
+    case ChunkArchetype::SubterraneanSettlement: return "archetype.subterranean_settlement";
+    }
+    return "archetype.natural_cavern";
+}
+
+std::string_view chunk_archetype_display_name(ChunkArchetype a, std::string_view locale) noexcept {
+    return text::localize_string(locale, chunk_archetype_l10n_key(a));
 }
 
 InfiniteWorldStreamer::InfiniteWorldStreamer(const Seed128& seed, std::uint32_t worker_threads,

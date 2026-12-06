@@ -1,5 +1,7 @@
 #include "test_harness.hpp"
 
+#include "infinite_world.hpp"
+
 #include "islwe/audio/audio_engine.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
@@ -362,6 +364,38 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK(ev_in.keys['H'] && ev_in.keys_pressed['H']);
         ev_reader.eof_at_end = true;
         CHECK(!ev_dec.poll_evdev(ev_reader, ev_in));
+    }
+
+    // 7.9 Localized HUD archetype display names through islwe_text (no raw enum names on HUD)
+    {
+        using runtime::ChunkArchetype;
+        constexpr std::array<ChunkArchetype, 9> kAllArchetypes = {
+            ChunkArchetype::NaturalCavern,
+            ChunkArchetype::AncientDungeon,
+            ChunkArchetype::DelverMine,
+            ChunkArchetype::CrystalRift,
+            ChunkArchetype::SeleniteGeode,
+            ChunkArchetype::FloodedGrotto,
+            ChunkArchetype::LavaTubeGallery,
+            ChunkArchetype::AbyssalVentChamber,
+            ChunkArchetype::SubterraneanSettlement,
+        };
+        text::GlyphAtlas512 hud_atlas;
+        for (const auto arch : kAllArchetypes) {
+            const std::string_view key = runtime::chunk_archetype_l10n_key(arch);
+            const std::string_view en = runtime::chunk_archetype_display_name(arch, "en");
+            const std::string_view ar = runtime::chunk_archetype_display_name(arch, "ar");
+            const std::string_view xa = runtime::chunk_archetype_display_name(arch, "en-XA");
+            CHECK(en != key && ar != key && xa != key);
+            CHECK(en.find(' ') != std::string_view::npos);
+            CHECK(en != runtime::chunk_archetype_name(arch));
+            CHECK(!hud_atlas.shape_and_layout_utf8(en).empty());
+            CHECK(!hud_atlas.shape_and_layout_utf8(ar).empty());
+            CHECK(!hud_atlas.shape_and_layout_utf8(xa).empty());
+        }
+        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::SubterraneanSettlement, "en") == "Subterranean Settlement");
+        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::AncientDungeon, "en") == "Ancient Dungeon");
+        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::DelverMine, "en") == "Delver Mine");
     }
 }
 

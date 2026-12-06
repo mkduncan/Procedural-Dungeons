@@ -23,6 +23,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace islwe::runtime {
@@ -40,6 +41,9 @@ enum class ChunkArchetype : std::uint8_t {
 };
 
 [[nodiscard]] const char* chunk_archetype_name(ChunkArchetype a) noexcept;
+[[nodiscard]] std::string_view chunk_archetype_l10n_key(ChunkArchetype a) noexcept;
+[[nodiscard]] std::string_view chunk_archetype_display_name(ChunkArchetype a,
+                                                            std::string_view locale = "en") noexcept;
 
 struct Aabb3f {
     float min_x{}, min_y{}, min_z{};

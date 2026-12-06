@@ -1239,26 +1239,32 @@ void build_play_hud(render::HudCanvas& hud,
                            : (st.fps_ctrl.crouching ? "CROUCH"
                            : (st.fps_ctrl.grounded ? "WALK" : "FALL"))))));
     char top_bar[320];
+    const std::string_view arch_label = runtime::chunk_archetype_display_name(cur_plan.archetype, pres.locale);
     std::snprintf(top_bar, sizeof(top_bar),
-                  "CHUNK (%lld,%lld,%lld) | %lldM | %s | %s | HP %.0f%% | O2 %.0fs | %s | CH4 %d.%d%%",
+                  "CHUNK (%lld,%lld,%lld) | %lldM | %.*s | %s | HP %.0f%% | O2 %.0fs | %s | CH4 %d.%d%%",
                   static_cast<long long>(streamer.origin_chunk().x),
                   static_cast<long long>(streamer.origin_chunk().y),
                   static_cast<long long>(streamer.origin_chunk().z),
                   static_cast<long long>(depth_m),
-                  runtime::chunk_archetype_name(cur_plan.archetype),
+                  static_cast<int>(arch_label.size()), arch_label.data(),
                   stance_str,
                   st.fps_ctrl.health_hp, st.fps_ctrl.breath_o2_s,
                   lamp_badge,
                   lamp.ch4_permille / 10, lamp.ch4_permille % 10);
 
+    const int rad_r_est = st.expanded_radar ? 3 : 2;
+    const float rad_cell_est = st.expanded_radar ? 26.0f : 22.0f;
+    const float rad_w_est = std::max(static_cast<float>(2 * rad_r_est + 1) * rad_cell_est + 16.0f, 184.0f);
+    const float rad_left = static_cast<float>(width) - rad_w_est - 14.0f;
+
     const float top_h = 34.0f * ui_sc;
-    const float top_w = std::min(max_hud_w, 1090.0f * ui_sc);
+    const float top_w = std::min(max_hud_w, std::min(1068.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
     hud.add_rect(12.0f, 12.0f, top_w, top_h, 0.04f, 0.06f, 0.10f, 0.80f);
     hud.add_rect_outline(12.0f, 12.0f, top_w, top_h, 1.0f, 0.34f, 0.56f, 0.74f, 0.85f);
-    hud.add_text(22.0f, 12.0f + 8.0f * ui_sc, 1.12f * ui_sc, top_bar, 0.94f, 0.97f, 1.0f, 1.0f);
+    hud.add_text(22.0f, 12.0f + 8.0f * ui_sc, 1.08f * ui_sc, top_bar, 0.94f, 0.97f, 1.0f, 1.0f);
 
     const float row2_y = 18.0f + top_h;
-    const float row2_h = 20.0f * ui_sc;
+    const float row2_h = 22.0f * ui_sc;
     const float hp_w = 240.0f * ui_sc;
     const float hp_frac = std::clamp(st.fps_ctrl.health_hp / std::max(1.0f, st.fps_ctrl.max_health_hp), 0.0f, 1.0f);
     hud.add_rect(12.0f, row2_y, hp_w, row2_h, 0.06f, 0.05f, 0.07f, 0.84f);
@@ -1276,23 +1282,23 @@ void build_play_hud(render::HudCanvas& hud,
         std::snprintf(bc_bar, sizeof(bc_bar), "PRESS [K] LEAVE BREADCRUMB | [X] BEACON");
     }
     const float bc_x = 20.0f + hp_w;
-    const float bc_w = std::min(410.0f * ui_sc, std::max(120.0f, max_hud_w - bc_x));
+    const float bc_w = std::min(440.0f * ui_sc, std::max(120.0f, max_hud_w - bc_x));
     hud.add_rect(bc_x, row2_y, bc_w, row2_h, 0.03f, 0.07f, 0.10f, 0.82f);
     hud.add_rect_outline(bc_x, row2_y, bc_w, row2_h, 1.0f, 0.30f, 0.88f, 0.76f, 0.85f);
-    hud.add_text(bc_x + 8.0f, row2_y + 4.0f * ui_sc, 0.94f * ui_sc, bc_bar, 0.78f, 0.98f, 0.92f, 1.0f);
+    hud.add_text(bc_x + 8.0f, row2_y + 4.0f * ui_sc, 1.00f * ui_sc, bc_bar, 0.78f, 0.98f, 0.92f, 1.0f);
 
     const float row3_y = row2_y + row2_h + 4.0f;
     char kit_bar[240];
     std::snprintf(kit_bar, sizeof(kit_bar),
-                  "OIL %.0f%% | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4]Craft/Shore",
+                  "OIL %.0f%% | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4] Craft/Shore",
                   st.fps_ctrl.lamp_oil, st.fps_ctrl.stamina,
                   st.fps_ctrl.body_temp_c, (st.fps_ctrl.wetness > 25.0f ? "[WET]" : ""),
                   env.safety_factor,
                   st.fps_ctrl.collected_flora, st.fps_ctrl.collected_ore, st.fps_ctrl.piton_count, st.fps_ctrl.flare_count);
-    const float kit_w = std::min(max_hud_w, 820.0f * ui_sc);
+    const float kit_w = std::min(max_hud_w, 920.0f * ui_sc);
     hud.add_rect(12.0f, row3_y, kit_w, row2_h, 0.04f, 0.06f, 0.09f, 0.80f);
     hud.add_rect_outline(12.0f, row3_y, kit_w, row2_h, 1.0f, 0.56f, 0.52f, 0.34f, 0.78f);
-    hud.add_text(20.0f, row3_y + 4.0f * ui_sc, 0.90f * ui_sc, kit_bar, 0.92f, 0.88f, 0.74f, 1.0f);
+    hud.add_text(20.0f, row3_y + 4.0f * ui_sc, 1.00f * ui_sc, kit_bar, 0.92f, 0.88f, 0.74f, 1.0f);
     if (pres.locale != "en") {
         const float loc_y = row3_y + row2_h + 4.0f;
         hud.add_rect(12.0f, loc_y, 320.0f * ui_sc, row2_h, 0.05f, 0.07f, 0.11f, 0.84f);
@@ -1305,10 +1311,12 @@ void build_play_hud(render::HudCanvas& hud,
         const int rad_r = st.expanded_radar ? 3 : 2;
         const int side = 2 * rad_r + 1;
         const float cell_px = st.expanded_radar ? 26.0f : 22.0f;
-        const float map_w = static_cast<float>(side) * cell_px + 16.0f;
-        const float map_h = static_cast<float>(side) * cell_px + 42.0f;
+        const float grid_w = static_cast<float>(side) * cell_px;
+        const float map_w = std::max(grid_w + 16.0f, 184.0f);
+        const float map_h = grid_w + 46.0f;
         const float mx0 = static_cast<float>(width) - map_w - 14.0f;
         const float my0 = 12.0f;
+        const float grid_x0 = mx0 + (map_w - grid_w) * 0.5f;
         hud.add_rect(mx0, my0, map_w, map_h, 0.03f, 0.05f, 0.08f, 0.84f);
         hud.add_rect_outline(mx0, my0, map_w, map_h, 1.2f, 0.34f, 0.62f, 0.78f, 0.88f);
 
@@ -1318,15 +1326,15 @@ void build_play_hud(render::HudCanvas& hud,
         char rhead[80];
         std::snprintf(rhead, sizeof(rhead), "RADAR dY=%+lld | MAG %.0f",
                       static_cast<long long>(st.radar_slice_dy), mag_deg);
-        hud.add_text(mx0 + 6.0f, my0 + 6.0f, 0.84f, rhead, 0.76f, 0.94f, 1.0f, 1.0f);
+        hud.add_text(mx0 + 6.0f, my0 + 6.0f, 0.90f, rhead, 0.76f, 0.94f, 1.0f, 1.0f);
 
         const auto snap = streamer.map_snapshot(rad_r, st.radar_slice_dy);
         for (std::size_t idx_m = 0; idx_m < snap.size(); ++idx_m) {
             const int gx_i = static_cast<int>(idx_m) % side;
             const int gz_i = static_cast<int>(idx_m) / side;
             const auto& ce = snap[idx_m];
-            const float tx = mx0 + 8.0f + static_cast<float>(gx_i) * cell_px;
-            const float ty = my0 + 22.0f + static_cast<float>(gz_i) * cell_px;
+            const float tx = grid_x0 + static_cast<float>(gx_i) * cell_px;
+            const float ty = my0 + 24.0f + static_cast<float>(gz_i) * cell_px;
             float cr = 0.16f, cg = 0.20f, cb = 0.24f;
             if (ce.archetype == runtime::ChunkArchetype::SubterraneanSettlement) { cr = 0.48f; cg = 0.42f; cb = 0.20f; }
             else if (ce.archetype == runtime::ChunkArchetype::AncientDungeon) { cr = 0.42f; cg = 0.36f; cb = 0.24f; }
@@ -1477,20 +1485,27 @@ int run_play(const tools::CliArgs& args) {
         replay_rec.gameplay_hash = w.Omega.rules.gameplay_hash;
     }
 
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
+    const bool has_capture_time = args.has("capture-time");
+    const float capture_time_s = has_capture_time ? static_cast<float>(std::atof(args.get("capture-time", "2.5").c_str())) : 0.0f;
+
     platform::Platform plat;
     if (!offscreen) {
         platform::WindowConfig wcfg{};
         wcfg.title = "ISLWE — Infinite Subterranean Living-World Engine";
-        wcfg.width = 1440;
-        wcfg.height = 900;
+        wcfg.width = req_w;
+        wcfg.height = req_h;
         wcfg.video = true;
         if (!plat.init(wcfg)) return 1;
+        std::cerr << "[ISLWE] platform_backend="
+                  << platform::window_backend_name(plat.native_handle().backend) << "\n";
     }
 
     render::VulkanRenderer vk;
     render::RendererInitOptions ropts{};
-    ropts.width = offscreen ? 1280u : plat.width();
-    ropts.height = offscreen ? 720u : plat.height();
+    ropts.width = offscreen ? req_w : plat.width();
+    ropts.height = offscreen ? req_h : plat.height();
     ropts.offscreen = offscreen;
     ropts.shadow_cubemap_size = w.Omega.rules.presentation.shadow_cubemap_size;
     ropts.window = plat.native_handle();
@@ -1523,6 +1538,9 @@ int run_play(const tools::CliArgs& args) {
     const std::int64_t start_cy = args.get_i64("cy", 0);
     const std::int64_t start_cz = args.get_i64("cz", 0);
     streamer.teleport_to_chunk(start_cx, start_cy, start_cz, st.lx, st.ly, st.lz, true);
+    if (args.has("dx")) st.lx += static_cast<float>(std::atof(args.get("dx", "0").c_str()));
+    if (args.has("dy")) st.ly += static_cast<float>(std::atof(args.get("dy", "0").c_str()));
+    if (args.has("dz")) st.lz += static_cast<float>(std::atof(args.get("dz", "0").c_str()));
     if (args.has("yaw-deg")) {
         st.yaw = static_cast<float>(std::atof(args.get("yaw-deg", "0").c_str())) * (3.14159265f / 180.0f);
     }
@@ -1590,7 +1608,9 @@ int run_play(const tools::CliArgs& args) {
         }
 
         const std::uint64_t now_us = platform::Platform::monotonic_time_us();
-        const float dt_s = std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
+        const float dt_s = (offscreen || has_capture_time)
+            ? 0.025f
+            : std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
         prev_us = now_us;
 
         const float look_dx = std::sin(st.yaw) * std::cos(st.pitch);
@@ -1655,7 +1675,9 @@ int run_play(const tools::CliArgs& args) {
         audio_dev.pump();
 
         if (!no_gpu) {
-            const float time_s = static_cast<float>(now_us - t0_us) * 1e-6f;
+            const float time_s = has_capture_time
+                ? capture_time_s
+                : (offscreen ? static_cast<float>(st.frame_num) * 0.05f : static_cast<float>(now_us - t0_us) * 1e-6f);
             const auto cur_plan = streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
             render_play_frame(vk, ropts, w, streamer, *cur_plan, env, st, atlas, time_s, look_dx, look_dy, look_dz);
         }
@@ -1699,7 +1721,8 @@ int main(int argc, char** argv) {
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_game " << islwe::kEngineVersion << "\n"
                   << "Usage: islwe_game [--play] [--seed <u64>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-                  << "                  [--cx <i64> --cy <i64> --cz <i64>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
+                  << "                  [--cx <i64> --cy <i64> --cz <i64>] [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
+                  << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
                   << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
                   << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
                   << "                  [--toggle-crouch] [--toggle-sprint] [--toggle-climb] [--flicker-cap <0..8>]\n"

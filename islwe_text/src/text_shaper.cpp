@@ -99,24 +99,51 @@ JoinClass arabic_join_class(char32_t cp) noexcept {
 
 std::string_view localize_string(std::string_view locale, std::string_view key) noexcept {
     if (locale == "ar") {
-        if (key == "ui.ok")        return "موافق";
-        if (key == "ui.new_world") return "عالم جوفي جديد";
-        if (key == "ui.pause")     return "متوقف مؤقتا";
-        if (key == "ui.depth")     return "العمق";
+        if (key == "ui.ok")                             return "موافق";
+        if (key == "ui.new_world")                      return "عالم جوفي جديد";
+        if (key == "ui.pause")                          return "متوقف مؤقتا";
+        if (key == "ui.depth")                          return "العمق";
+        if (key == "archetype.natural_cavern")          return "كهف طبيعي";
+        if (key == "archetype.ancient_dungeon")         return "زنزانة قديمة";
+        if (key == "archetype.delver_mine")             return "منجم الحفارين";
+        if (key == "archetype.crystal_rift")            return "صدع بلوري";
+        if (key == "archetype.selenite_geode")          return "جيود السيلينيت";
+        if (key == "archetype.flooded_grotto")          return "مغارة مغمورة";
+        if (key == "archetype.lava_tube_gallery")       return "نفق حمم بركانية";
+        if (key == "archetype.abyssal_vent_chamber")    return "حجرة فوهة سحيقة";
+        if (key == "archetype.subterranean_settlement") return "مستوطنة جوفية";
         return key;
     }
     if (locale == "en-XA") {
-        if (key == "ui.ok")        return "[!! ÓĶ !!]";
-        if (key == "ui.new_world") return "[!! Ñéŵ Śúbtéŕŕáñéáñ Ŵóŕĺd !!]";
-        if (key == "ui.pause")     return "[!! Þáúśéd !!]";
-        if (key == "ui.depth")     return "[!! Déþth !!]";
+        if (key == "ui.ok")                             return "[!! ÓĶ !!]";
+        if (key == "ui.new_world")                      return "[!! Ñéŵ Śúbtéŕŕáñéáñ Ŵóŕĺd !!]";
+        if (key == "ui.pause")                          return "[!! Þáúśéd !!]";
+        if (key == "ui.depth")                          return "[!! Déþth !!]";
+        if (key == "archetype.natural_cavern")          return "[!! Ñátúŕáĺ Cáṽéŕñ !!]";
+        if (key == "archetype.ancient_dungeon")         return "[!! Áñćíéñt Dúñgéóñ !!]";
+        if (key == "archetype.delver_mine")             return "[!! Déĺṽéŕ Míñé !!]";
+        if (key == "archetype.crystal_rift")            return "[!! Ćŕýśtáĺ Ŕíft !!]";
+        if (key == "archetype.selenite_geode")          return "[!! Śéĺéñíté Géódé !!]";
+        if (key == "archetype.flooded_grotto")          return "[!! Fĺóódéd Gŕóttó !!]";
+        if (key == "archetype.lava_tube_gallery")       return "[!! Ĺáṽá Túbé Gáĺĺéŕý !!]";
+        if (key == "archetype.abyssal_vent_chamber")    return "[!! Ábýśśáĺ Véñt Ćhámbéŕ !!]";
+        if (key == "archetype.subterranean_settlement") return "[!! Śúbtéŕŕáñéáñ Śéttĺéméñt !!]";
         return key;
     }
     // Default en
-    if (key == "ui.ok")        return "OK";
-    if (key == "ui.new_world") return "New Subterranean World";
-    if (key == "ui.pause")     return "Paused";
-    if (key == "ui.depth")     return "Depth";
+    if (key == "ui.ok")                             return "OK";
+    if (key == "ui.new_world")                      return "New Subterranean World";
+    if (key == "ui.pause")                          return "Paused";
+    if (key == "ui.depth")                          return "Depth";
+    if (key == "archetype.natural_cavern")          return "Natural Cavern";
+    if (key == "archetype.ancient_dungeon")         return "Ancient Dungeon";
+    if (key == "archetype.delver_mine")             return "Delver Mine";
+    if (key == "archetype.crystal_rift")            return "Crystal Rift";
+    if (key == "archetype.selenite_geode")          return "Selenite Geode";
+    if (key == "archetype.flooded_grotto")          return "Flooded Grotto";
+    if (key == "archetype.lava_tube_gallery")       return "Lava Tube Gallery";
+    if (key == "archetype.abyssal_vent_chamber")    return "Abyssal Vent Chamber";
+    if (key == "archetype.subterranean_settlement") return "Subterranean Settlement";
     return key;
 }
 
