@@ -329,7 +329,7 @@ int main(int argc, char** argv) {
                     live_status = ir.prompt_or_status;
                     if (!ir.klatt_speech_text.empty()) {
                         auto tts = audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
-                                                                static_cast<std::uint32_t>(frame_num), voice_mode_idx == 0);
+                                                                static_cast<std::uint32_t>(frame_num), voice_mode_idx == 1);
                         mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.94f, 0.0f, lp_cut);
                     } else if (ir.gate_toggled || ir.item_collected) {
                         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_iron_gate, 0.82f, 0.0f, lp_cut);
@@ -444,7 +444,7 @@ int main(int argc, char** argv) {
             live_status = "[PREDATOR!] Blind Echo Stalker heard your noise — crouch (C) or ready hammer!";
         } else if (!ev.predator_mimic_speech.empty() && !offscreen) {
             auto mimic = audio::synthesize_speech_48k(wk, ev.predator_mimic_speech, 94,
-                                                      static_cast<std::uint32_t>(frame_num), voice_mode_idx == 0);
+                                                      static_cast<std::uint32_t>(frame_num), voice_mode_idx == 1);
             mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Sfx, std::move(mimic.pcm_mono_48k), 0.46f, ev.predator_az_rad, 2200.0f);
         }
         if (ev.trap_triggered) {
@@ -674,7 +674,7 @@ int main(int argc, char** argv) {
                 const std::string_view loc = (locale_idx == 1) ? "ar" : ((locale_idx == 2) ? "en-XA" : "en");
                 deck.text_line(text::localize_string(loc, "ui.new_world"), 0.96f, 0.88f, 0.52f);
                 deck.text_line(text::localize_string(loc, "ui.ok"), 0.75f, 0.95f, 0.78f);
-                deck.combo_cycle("VOICE", voice_mode_idx, {"Natural OS 48kHz", "Klatt Q16.16"});
+                deck.combo_cycle("VOICE", voice_mode_idx, {"Klatt Q16.16", "Natural OS 48kHz"});
                 if (deck.button("Speak Natural Voice")) {
                     auto tts = audio::synthesize_speech_48k(wk, "Hold the lantern high, and follow the glowing beacon back to your checkpoint.", 118, 1u, true);
                     mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, tts.pcm_mono_48k, 0.95f);
