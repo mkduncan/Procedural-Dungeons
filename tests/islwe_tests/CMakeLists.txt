@@ -37,6 +37,9 @@ target_link_libraries(islwe_tests PRIVATE
 )
 if(NOT ISLWE_HEADLESS_ONLY)
     target_link_libraries(islwe_tests PRIVATE ISLWE::render_vk ISLWE::debug_deck)
+    target_compile_definitions(islwe_tests PRIVATE
+        ISLWE_TEST_REF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/references"
+    )
 else()
     target_compile_definitions(islwe_tests PRIVATE ISLWE_HEADLESS_ONLY=1)
 endif()
