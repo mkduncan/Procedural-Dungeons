@@ -11,9 +11,14 @@
 #include <windows.h>
 #include <xinput.h>
 #else
+#include <cstdio>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
+#ifdef ISLWE_HAS_LINUX_EVDEV
+#include <linux/input.h>
+#endif
 #ifdef ISLWE_HAS_LINUX_JOYSTICK
 #include <linux/joystick.h>
 #endif
@@ -191,9 +196,10 @@ struct LinuxPlatformState {
     float last_mouse_x{0.0f};
     float last_mouse_y{0.0f};
 
-    int js_fd{-1};
-    std::uint32_t js_probe_counter{0};
-    std::array<std::int16_t, 8> js_axes{};
+    int pad_fd{-1};
+    bool pad_is_evdev{false};
+    std::uint32_t pad_probe_counter{0};
+    LinuxGamepadDecoder pad_decoder{};
 
 #ifdef ISLWE_HAS_XCB
     xcb_connection_t* xcb_conn{nullptr};
@@ -682,9 +688,9 @@ void Platform::shutdown() {
 #else
     if (linux_state_) {
         auto* st = static_cast<LinuxPlatformState*>(linux_state_);
-        if (st->js_fd >= 0) {
-            close(st->js_fd);
-            st->js_fd = -1;
+        if (st->pad_fd >= 0) {
+            close(st->pad_fd);
+            st->pad_fd = -1;
         }
 #ifdef ISLWE_HAS_WAYLAND
         cleanup_wayland_state(st);
@@ -870,51 +876,76 @@ void Platform::poll_events() {
     }
 #endif
 
-#ifdef ISLWE_HAS_LINUX_JOYSTICK
-    if (st->js_fd < 0 && (st->js_probe_counter++ % 120u) == 0u) {
-        st->js_fd = open("/dev/input/js0", O_RDONLY | O_NONBLOCK);
-    }
-    if (st->js_fd >= 0) {
-        js_event je{};
-        for (;;) {
-            const ssize_t n = read(st->js_fd, &je, sizeof(je));
-            if (n != static_cast<ssize_t>(sizeof(je))) {
-                if (n == 0) {
-                    close(st->js_fd);
-                    st->js_fd = -1;
-                }
-                break;
+#if defined(ISLWE_HAS_LINUX_EVDEV) || defined(ISLWE_HAS_LINUX_JOYSTICK)
+    struct FdGamepadReader final : GamepadEventReader {
+        int fd{-1};
+        std::ptrdiff_t read_bytes(void* dst, std::size_t cap) override {
+            if (fd < 0) return 0;
+            return static_cast<std::ptrdiff_t>(read(fd, dst, cap));
+        }
+    };
+
+    if (st->pad_fd < 0 && (st->pad_probe_counter++ % 120u) == 0u) {
+#ifdef ISLWE_HAS_LINUX_EVDEV
+        // Prefer modern Linux evdev (/dev/input/event*) when a device advertises gamepad keys and axes
+        for (int idx = 0; idx < 16 && st->pad_fd < 0; ++idx) {
+            char dev_path[32];
+            std::snprintf(dev_path, sizeof(dev_path), "/dev/input/event%d", idx);
+            const int fd = open(dev_path, O_RDONLY | O_NONBLOCK);
+            if (fd < 0) continue;
+            unsigned long ev_bits[2]{};
+            unsigned long key_bits[(KEY_MAX / (sizeof(unsigned long) * 8u)) + 2u]{};
+            auto test_bit = [](const unsigned long* bits, unsigned bit) -> bool {
+                const unsigned w = bit / (static_cast<unsigned>(sizeof(unsigned long)) * 8u);
+                const unsigned b = bit % (static_cast<unsigned>(sizeof(unsigned long)) * 8u);
+                return ((bits[w] >> b) & 1ul) != 0ul;
+            };
+            bool is_pad = false;
+            if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), ev_bits) >= 0 &&
+                test_bit(ev_bits, EV_ABS) && test_bit(ev_bits, EV_KEY) &&
+                ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) >= 0 &&
+                (test_bit(key_bits, BTN_GAMEPAD) || test_bit(key_bits, BTN_SOUTH))) {
+                is_pad = true;
             }
-            const std::uint8_t jtype = static_cast<std::uint8_t>(je.type & ~JS_EVENT_INIT);
-            if (jtype == JS_EVENT_AXIS && je.number < st->js_axes.size()) {
-                st->js_axes[je.number] = je.value;
-            } else if (jtype == JS_EVENT_BUTTON) {
-                const bool down = (je.value != 0);
-                // Standard Linux gamepad buttons: 0=South(Jump/Space), 1=East(Crouch/C), 2=West(Interact/E), 3=North(Hammer/H)
-                int vk = 0;
-                if (je.number == 0) vk = Platform::kKeySpace;
-                else if (je.number == 1) vk = 'C';
-                else if (je.number == 2) vk = 'E';
-                else if (je.number == 3) vk = 'H';
-                if (vk > 0) {
-                    if (down && !input_.keys[static_cast<std::size_t>(vk)]) {
-                        input_.keys_pressed[static_cast<std::size_t>(vk)] = true;
+            if (is_pad) {
+                st->pad_decoder.reset();
+                for (std::uint16_t abs_code : {LinuxGamepadDecoder::kAbsX, LinuxGamepadDecoder::kAbsY,
+                                               LinuxGamepadDecoder::kAbsRx, LinuxGamepadDecoder::kAbsRy}) {
+                    input_absinfo ai{};
+                    if (ioctl(fd, EVIOCGABS(abs_code), &ai) >= 0 && ai.maximum > ai.minimum) {
+                        st->pad_decoder.set_evdev_axis_range(abs_code, ai.minimum, ai.maximum);
                     }
-                    input_.keys[static_cast<std::size_t>(vk)] = down;
                 }
+                st->pad_fd = fd;
+                st->pad_is_evdev = true;
+            } else {
+                close(fd);
             }
         }
-        if (st->js_fd >= 0) {
-            input_.pad_connected = true;
-            auto norm_js = [](std::int16_t v) -> float {
-                if (std::abs(static_cast<int>(v)) < 4200) return 0.0f;
-                return std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
-            };
-            input_.pad_lx =  norm_js(st->js_axes[0]);
-            input_.pad_ly = -norm_js(st->js_axes[1]);
-            input_.pad_rx =  norm_js(st->js_axes[3]);
-            input_.pad_ry = -norm_js(st->js_axes[4]);
-        } else {
+#endif
+#ifdef ISLWE_HAS_LINUX_JOYSTICK
+        if (st->pad_fd < 0) {
+            const int fd = open("/dev/input/js0", O_RDONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                st->pad_decoder.reset();
+                st->pad_fd = fd;
+                st->pad_is_evdev = false;
+            }
+        }
+#endif
+    }
+
+    if (st->pad_fd >= 0) {
+        FdGamepadReader reader{};
+        reader.fd = st->pad_fd;
+        const bool alive = st->pad_is_evdev
+            ? st->pad_decoder.poll_evdev(reader, input_)
+            : st->pad_decoder.poll_js(reader, input_);
+        if (!alive) {
+            close(st->pad_fd);
+            st->pad_fd = -1;
+            st->pad_is_evdev = false;
+            st->pad_decoder.reset();
             input_.pad_connected = false;
             input_.pad_lx = input_.pad_ly = input_.pad_rx = input_.pad_ry = 0.0f;
         }
@@ -1007,6 +1038,94 @@ std::uint64_t Platform::monotonic_time_us() noexcept {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(clock::now().time_since_epoch()).count());
 #endif
+}
+
+void LinuxGamepadDecoder::set_evdev_axis_range(std::uint16_t abs_code, std::int32_t min_val, std::int32_t max_val) noexcept {
+    if (abs_code < ev_ranges_.size() && max_val > min_val) {
+        ev_ranges_[abs_code] = EvdevAxisRange{min_val, max_val};
+    }
+}
+
+void LinuxGamepadDecoder::reset() noexcept {
+    js_axes_.fill(0);
+    ev_axes_.fill(0.0f);
+}
+
+float LinuxGamepadDecoder::normalize_axis(std::int32_t v, EvdevAxisRange range) noexcept {
+    const double span = static_cast<double>(range.max_val) - static_cast<double>(range.min_val);
+    if (span <= 0.0) return 0.0f;
+    const double mid = 0.5 * (static_cast<double>(range.min_val) + static_cast<double>(range.max_val));
+    const double norm = (static_cast<double>(v) - mid) / (0.5 * span);
+    if (std::fabs(norm) < 0.13) return 0.0f;
+    return static_cast<float>(std::clamp(norm, -1.0, 1.0));
+}
+
+void LinuxGamepadDecoder::apply_button(InputState& input, int vk, bool down) noexcept {
+    if (vk <= 0 || vk >= 256) return;
+    if (down && !input.keys[static_cast<std::size_t>(vk)]) {
+        input.keys_pressed[static_cast<std::size_t>(vk)] = true;
+    }
+    input.keys[static_cast<std::size_t>(vk)] = down;
+}
+
+bool LinuxGamepadDecoder::poll_js(GamepadEventReader& reader, InputState& input) {
+    LinuxJsEventPacket pkt{};
+    for (;;) {
+        const std::ptrdiff_t n = reader.read_bytes(&pkt, sizeof(pkt));
+        if (n == 0) return false;
+        if (n != static_cast<std::ptrdiff_t>(sizeof(pkt))) break;
+        const std::uint8_t jtype = static_cast<std::uint8_t>(pkt.type & ~kJsEventInit);
+        if (jtype == kJsEventAxis && pkt.number < js_axes_.size()) {
+            js_axes_[pkt.number] = pkt.value;
+        } else if (jtype == kJsEventButton) {
+            const bool down = (pkt.value != 0);
+            int vk = 0;
+            if (pkt.number == 0u) vk = Platform::kKeySpace;
+            else if (pkt.number == 1u) vk = 'C';
+            else if (pkt.number == 2u) vk = 'E';
+            else if (pkt.number == 3u) vk = 'H';
+            apply_button(input, vk, down);
+        }
+    }
+    input.pad_connected = true;
+    auto norm_js = [](std::int16_t v) -> float {
+        if (std::abs(static_cast<int>(v)) < 4200) return 0.0f;
+        return std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
+    };
+    input.pad_lx =  norm_js(js_axes_[0]);
+    input.pad_ly = -norm_js(js_axes_[1]);
+    input.pad_rx =  norm_js(js_axes_[3]);
+    input.pad_ry = -norm_js(js_axes_[4]);
+    return true;
+}
+
+bool LinuxGamepadDecoder::poll_evdev(GamepadEventReader& reader, InputState& input) {
+    LinuxEvdevEventPacket pkt{};
+    for (;;) {
+        const std::ptrdiff_t n = reader.read_bytes(&pkt, sizeof(pkt));
+        if (n == 0) return false;
+        if (n != static_cast<std::ptrdiff_t>(sizeof(pkt))) break;
+        if (pkt.type == kEvAbs) {
+            if (pkt.code == kAbsX)       ev_axes_[0] =  normalize_axis(pkt.value, ev_ranges_[kAbsX]);
+            else if (pkt.code == kAbsY)  ev_axes_[1] = -normalize_axis(pkt.value, ev_ranges_[kAbsY]);
+            else if (pkt.code == kAbsRx) ev_axes_[2] =  normalize_axis(pkt.value, ev_ranges_[kAbsRx]);
+            else if (pkt.code == kAbsRy) ev_axes_[3] = -normalize_axis(pkt.value, ev_ranges_[kAbsRy]);
+        } else if (pkt.type == kEvKey) {
+            const bool down = (pkt.value != 0);
+            int vk = 0;
+            if (pkt.code == kBtnSouth)      vk = Platform::kKeySpace;
+            else if (pkt.code == kBtnEast)  vk = 'C';
+            else if (pkt.code == kBtnNorth) vk = 'E';
+            else if (pkt.code == kBtnWest)  vk = 'H';
+            apply_button(input, vk, down);
+        }
+    }
+    input.pad_connected = true;
+    input.pad_lx = ev_axes_[0];
+    input.pad_ly = ev_axes_[1];
+    input.pad_rx = ev_axes_[2];
+    input.pad_ry = ev_axes_[3];
+    return true;
 }
 
 } // namespace islwe::platform

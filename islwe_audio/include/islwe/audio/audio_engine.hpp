@@ -204,6 +204,19 @@ struct SpeechAudioResult {
 [[nodiscard]] bool write_wav_mono_48k(const std::filesystem::path& path,
                                       std::span<const float> pcm_mono_48k);
 
+// Deterministic offline audio mix verification (§14.1, §14.2, §14.4)
+struct OfflineAudioAuditResult {
+    bool ok{false};
+    std::size_t stereo_frames{0};
+    float peak_abs{0.0f};
+    bool clipped{false};
+    double tone_target_band_ratio{0.0};
+    double klatt_speech_band_ratio{0.0};
+    Blake3Hash mix_pcm16_hash{};
+};
+
+[[nodiscard]] OfflineAudioAuditResult run_offline_audio_audit(const WorldKey& key);
+
 // Queue-Paced Real-Time 48 kHz Stereo Float32 Audio Output Device (WASAPI / ALSA / Silent fallback) (§17)
 class AudioDevice {
 public:

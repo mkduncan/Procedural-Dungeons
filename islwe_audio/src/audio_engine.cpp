@@ -1,4 +1,5 @@
 #include "islwe/audio/audio_engine.hpp"
+#include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,7 +55,11 @@ float FdnReverb::calibrate_sabine(float volume_m3, float surface_area_m2, float 
     for (std::size_t k = 0; k < 8; ++k) {
         const float exp_arg = (-3.0f * static_cast<float>(kPrimeDelays[k])) /
                               (static_cast<float>(kAudioSampleRate) * rt60_s_);
-        gains_[k] = std::clamp(std::pow(10.0f, exp_arg), 0.05f, 0.992f);
+        // 10^x = exp(x * ln(10)) evaluated in Q16.16 for cross-compiler determinism
+        const std::int64_t x_q16 = static_cast<std::int64_t>(
+            std::floor(static_cast<double>(exp_arg) * 2.302585092994045684 * 65536.0 + 0.5));
+        const float g = static_cast<float>(math::exp_q16(x_q16)) / 65536.0f;
+        gains_[k] = std::clamp(g, 0.05f, 0.992f);
     }
     return rt60_s_;
 }
@@ -293,8 +298,10 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         const std::size_t total_frames = v.stereo ? (v.pcm.size() / 2u) : v.pcm.size();
         if (total_frames == 0) { v.active = false; continue; }
 
-        // One-pole low-pass occlusion + physical head/pinna rear-hemisphere diffraction shadow (c/D_head ~ 1.65 kHz behind listener!)
-        const float cos_az = std::cos(v.azimuth_rad);
+        // One-pole low-pass occlusion + head/pinna rear-hemisphere diffraction shadow (c/D_head ~ 1.65 kHz behind listener)
+        const std::int64_t az_q16 = static_cast<std::int64_t>(
+            std::floor(static_cast<double>(v.azimuth_rad) * 65536.0 + 0.5));
+        const float cos_az = static_cast<float>(math::cos_q16(az_q16)) / 65536.0f;
         const float u_front = std::clamp(0.5f + 0.5f * cos_az, 0.0f, 1.0f);
         const float pinna_cap_hz = (v.stereo || v.bus == BusId::Music)
             ? 20'000.0f
@@ -304,12 +311,14 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         const float dt = 1.0f / static_cast<float>(kAudioSampleRate);
         const float alpha = dt / (rc + dt);
 
-        // Per-voice Binaural ITD (up to +/-30 samples, zero inter-voice crosstalk!) & constant-power head-shadow ILD
-        const float sin_az = std::sin(v.azimuth_rad);
+        // Per-voice binaural ITD (up to +/-30 samples, zero inter-voice crosstalk) and constant-power head-shadow ILD
+        const float sin_az = static_cast<float>(math::sin_q16(az_q16)) / 65536.0f;
         const int itd_samples = std::clamp(static_cast<int>(std::floor(0.00062f * static_cast<float>(kAudioSampleRate) * sin_az)), -30, 30);
         const float pan01 = std::clamp(0.5f + 0.5f * sin_az, 0.0f, 1.0f);
-        const float gain_l = std::cos(pan01 * 1.5707963f);
-        const float gain_r = std::sin(pan01 * 1.5707963f);
+        const std::int64_t pan_rad_q16 = static_cast<std::int64_t>(
+            std::floor(static_cast<double>(pan01) * 102943.726 + 0.5));
+        const float gain_l = static_cast<float>(math::cos_q16(pan_rad_q16)) / 65536.0f;
+        const float gain_r = static_cast<float>(math::sin_q16(pan_rad_q16)) / 65536.0f;
 
         for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
             if (v.cursor_frame >= total_frames) {
@@ -1076,6 +1085,93 @@ bool write_wav_mono_48k(const std::filesystem::path& path,
         ofs.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
     }
     return static_cast<bool>(ofs);
+}
+
+OfflineAudioAuditResult run_offline_audio_audit(const WorldKey& key) {
+    OfflineAudioAuditResult res{};
+    auto goertzel_power = [](const std::vector<float>& mono, double freq_hz) -> double {
+        if (mono.empty()) return 0.0;
+        const double omega = (2.0 * 3.14159265358979323846 * freq_hz) / static_cast<double>(kAudioSampleRate);
+        const double coeff = 2.0 * std::cos(omega);
+        double s1 = 0.0, s2 = 0.0;
+        for (float x : mono) {
+            const double s0 = static_cast<double>(x) + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const double p = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return std::max(0.0, p) / static_cast<double>(mono.size());
+    };
+
+    std::vector<std::uint8_t> pcm16_bytes;
+    auto append_block = [&](const std::array<float, kMixerBlockFrames * 2u>& blk, std::vector<float>& mono_out) {
+        for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
+            const float l = blk[i * 2u + 0u];
+            const float r = blk[i * 2u + 1u];
+            if (!std::isfinite(l) || !std::isfinite(r) || std::fabs(l) > 1.0001f || std::fabs(r) > 1.0001f) {
+                res.clipped = true;
+            }
+            res.peak_abs = std::max(res.peak_abs, std::max(std::fabs(l), std::fabs(r)));
+            mono_out.push_back(0.5f * (l + r));
+            const auto ql = static_cast<std::int16_t>(std::clamp<long long>(
+                static_cast<long long>(std::floor(static_cast<double>(std::clamp(l, -1.0f, 1.0f)) * 32767.0 + 0.5)),
+                -32768LL, 32767LL));
+            const auto qr = static_cast<std::int16_t>(std::clamp<long long>(
+                static_cast<long long>(std::floor(static_cast<double>(std::clamp(r, -1.0f, 1.0f)) * 32767.0 + 0.5)),
+                -32768LL, 32767LL));
+            append_u16_le(pcm16_bytes, static_cast<std::uint16_t>(ql));
+            append_u16_le(pcm16_bytes, static_cast<std::uint16_t>(qr));
+        }
+        res.stereo_frames += kMixerBlockFrames;
+    };
+
+    // 1. Deterministic 440 Hz Q16.16 reference sine tone mixed through Mixer
+    {
+        Mixer tone_mixer;
+        tone_mixer.configure_cavern_acoustics(1600.0f, 900.0f, 0.10f);
+        std::vector<float> tone_pcm(4800u, 0.0f);
+        for (std::size_t i = 0; i < tone_pcm.size(); ++i) {
+            const std::int64_t ph_q16 = (static_cast<std::int64_t>(i) * 411775LL * 440LL) / 48000LL;
+            tone_pcm[i] = 0.50f * (static_cast<float>(math::sin_q16(ph_q16)) / 65536.0f);
+        }
+        (void)tone_mixer.play_mono(BusId::Music, VoicePriority::Ambient, std::move(tone_pcm), 0.85f, 0.0f, 18'000.0f, false);
+        std::vector<float> tone_mono;
+        tone_mono.reserve(16u * kMixerBlockFrames);
+        std::array<float, kMixerBlockFrames * 2u> blk{};
+        for (int b = 0; b < 16; ++b) {
+            tone_mixer.render_block(blk);
+            append_block(blk, tone_mono);
+        }
+        const double p_440 = goertzel_power(tone_mono, 440.0);
+        const double p_1100 = std::max(1e-12, goertzel_power(tone_mono, 1100.0));
+        res.tone_target_band_ratio = p_440 / p_1100;
+    }
+
+    // 2. Deterministic Q16.16 Klatt voice mixed through early reflections + 8-line Sabine Hadamard FDN
+    {
+        Mixer speech_mixer;
+        speech_mixer.configure_cavern_acoustics(2400.0f, 1100.0f, 0.08f);
+        const auto klatt = media::voice::synthesize_klatt_speech(
+            key, "Hold the lamp high. Listen to the water echo.", 122);
+        (void)speech_mixer.play_mono(BusId::Dialogue, VoicePriority::Dialogue, klatt.pcm_mono_48k, 0.90f, 0.25f, 18'000.0f, false);
+        std::vector<float> speech_mono;
+        speech_mono.reserve(96u * kMixerBlockFrames);
+        std::array<float, kMixerBlockFrames * 2u> blk{};
+        for (int b = 0; b < 96; ++b) {
+            speech_mixer.render_block(blk);
+            append_block(blk, speech_mono);
+        }
+        double in_band = 0.0, out_band = 0.0;
+        for (double f : {350.0, 600.0, 950.0, 1450.0, 2200.0, 2900.0}) in_band += goertzel_power(speech_mono, f);
+        for (double f : {40.0, 7500.0, 11000.0, 15000.0}) out_band += goertzel_power(speech_mono, f);
+        res.klatt_speech_band_ratio = in_band / std::max(1e-12, in_band + out_band);
+    }
+
+    res.mix_pcm16_hash = blake3_hash(pcm16_bytes);
+    res.ok = !res.clipped && res.peak_abs > 0.05f &&
+             res.tone_target_band_ratio > 20.0 &&
+             res.klatt_speech_band_ratio > 0.60;
+    return res;
 }
 
 } // namespace islwe::audio

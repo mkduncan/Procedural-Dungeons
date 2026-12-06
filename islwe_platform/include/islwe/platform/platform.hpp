@@ -45,11 +45,89 @@ enum class WindowBackend : std::uint8_t {
     Wayland = 3,
 };
 
+[[nodiscard]] constexpr const char* window_backend_name(WindowBackend b) noexcept {
+    switch (b) {
+    case WindowBackend::Win32:   return "win32";
+    case WindowBackend::Xcb:     return "xcb";
+    case WindowBackend::Wayland: return "wayland";
+    case WindowBackend::None:    return "none";
+    }
+    return "none";
+}
+
 struct NativeWindowHandle {
     WindowBackend backend{WindowBackend::None};
     void* native_window{nullptr};   // HWND on Win32, wl_surface* on Wayland
     void* native_instance{nullptr}; // HINSTANCE on Win32, xcb_connection_t* on XCB, wl_display* on Wayland
     std::uint32_t xcb_window_id{0}; // xcb_window_t on XCB
+};
+
+// Abstract device event stream for testable Linux gamepad input (§17.1)
+struct GamepadEventReader {
+    virtual ~GamepadEventReader() = default;
+    // Returns bytes read (>0), 0 on EOF/disconnect, or <0 when no non-blocking event is pending (EAGAIN).
+    virtual std::ptrdiff_t read_bytes(void* dst, std::size_t cap) = 0;
+};
+
+// Portable wire-compatible Linux /dev/input/js* packet (8 bytes, matches struct js_event)
+struct LinuxJsEventPacket {
+    std::uint32_t time_ms{0};
+    std::int16_t value{0};
+    std::uint8_t type{0};
+    std::uint8_t number{0};
+};
+static_assert(sizeof(LinuxJsEventPacket) == 8, "LinuxJsEventPacket must match 8-byte struct js_event");
+
+// Portable wire-compatible 64-bit Linux /dev/input/event* packet (24 bytes, matches struct input_event)
+struct LinuxEvdevEventPacket {
+    std::int64_t tv_sec{0};
+    std::int64_t tv_usec{0};
+    std::uint16_t type{0};
+    std::uint16_t code{0};
+    std::int32_t value{0};
+};
+static_assert(sizeof(LinuxEvdevEventPacket) == 24, "LinuxEvdevEventPacket must match 24-byte 64-bit struct input_event");
+
+struct EvdevAxisRange {
+    std::int32_t min_val{-32768};
+    std::int32_t max_val{32767};
+};
+
+// Decodes Linux evdev (/dev/input/event*) and legacy joystick (/dev/input/js*) packets into InputState
+class LinuxGamepadDecoder {
+public:
+    static constexpr std::uint8_t kJsEventButton = 0x01u;
+    static constexpr std::uint8_t kJsEventAxis   = 0x02u;
+    static constexpr std::uint8_t kJsEventInit   = 0x80u;
+
+    static constexpr std::uint16_t kEvKey       = 0x01u;
+    static constexpr std::uint16_t kEvAbs       = 0x03u;
+    static constexpr std::uint16_t kAbsX        = 0x00u;
+    static constexpr std::uint16_t kAbsY        = 0x01u;
+    static constexpr std::uint16_t kAbsRx       = 0x03u;
+    static constexpr std::uint16_t kAbsRy       = 0x04u;
+    static constexpr std::uint16_t kBtnSouth    = 0x130u; // 304 (A / Cross)
+    static constexpr std::uint16_t kBtnEast     = 0x131u; // 305 (B / Circle)
+    static constexpr std::uint16_t kBtnNorth    = 0x133u; // 307 (X / Triangle)
+    static constexpr std::uint16_t kBtnWest     = 0x134u; // 308 (Y / Square)
+
+    void set_evdev_axis_range(std::uint16_t abs_code, std::int32_t min_val, std::int32_t max_val) noexcept;
+    void reset() noexcept;
+
+    // Reads all pending events from reader; returns false if reader signaled EOF/disconnect (0 bytes).
+    bool poll_js(GamepadEventReader& reader, InputState& input);
+    bool poll_evdev(GamepadEventReader& reader, InputState& input);
+
+private:
+    static float normalize_axis(std::int32_t v, EvdevAxisRange range) noexcept;
+    static void apply_button(InputState& input, int vk, bool down) noexcept;
+
+    std::array<std::int16_t, 8> js_axes_{};
+    std::array<float, 4> ev_axes_{}; // lx, ly, rx, ry
+    std::array<EvdevAxisRange, 6> ev_ranges_{{
+        {-32768, 32767}, {-32768, 32767}, {-32768, 32767},
+        {-32768, 32767}, {-32768, 32767}, {-32768, 32767}
+    }};
 };
 
 // Native OS Windowing, HID Raw Mouse, XInput Gamepad & High-Res Monotonic Timing (§17)

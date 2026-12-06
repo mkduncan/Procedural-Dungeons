@@ -38,6 +38,8 @@ int main(int argc, char** argv) {
     using namespace islwe;
     int runs = 3;
     bool offscreen_render = false;
+    bool hash_audio = false;
+    std::uint64_t seed_u64 = 42ull;
     int render_frames = 12;
 
     for (int i = 1; i < argc; ++i) {
@@ -48,21 +50,40 @@ int main(int argc, char** argv) {
         }
         if (a == "--help" || a == "-h" || a == "-?" || a == "/?" || a == "help") {
             std::cout << "islwe_bench " << kEngineVersion << "\n"
-                      << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--version]\n"
+                      << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed <u64>] [--version]\n"
                       << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
-                      << "  48 kHz Hadamard FDN audio, and optional Vulkan offscreen CPU/GPU frame-time benchmarks.\n";
+                      << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time benchmarks.\n";
             return 0;
         }
         if (a == "--runs" && i + 1 < argc) {
             runs = std::clamp(std::atoi(argv[++i]), 1, 15);
         } else if (a == "--offscreen-render") {
             offscreen_render = true;
+        } else if (a == "--hash-audio") {
+            hash_audio = true;
+        } else if (a == "--seed" && i + 1 < argc) {
+            seed_u64 = static_cast<std::uint64_t>(std::strtoull(argv[++i], nullptr, 10));
         } else if (a == "--frames" && i + 1 < argc) {
             render_frames = std::clamp(std::atoi(argv[++i]), 4, 120);
         }
     }
 
     ScopedDeterministicFp fp;
+    if (hash_audio) {
+        const Seed128 audio_seed = seed128_from_u64(0x1517E2026ull, seed_u64);
+        const auto aud = audio::run_offline_audio_audit(derive_world_key(audio_seed));
+        JsonValue aj = JsonValue::object();
+        aj["ok"] = aud.ok;
+        aj["mode"] = "hash-audio";
+        aj["seed"] = static_cast<std::int64_t>(seed_u64);
+        aj["stereo_frames"] = static_cast<std::int64_t>(aud.stereo_frames);
+        aj["clipped"] = aud.clipped;
+        aj["tone_target_band_ratio_x100"] = static_cast<std::int64_t>(std::llround(aud.tone_target_band_ratio * 100.0));
+        aj["klatt_speech_band_ratio_x1000"] = static_cast<std::int64_t>(std::llround(aud.klatt_speech_band_ratio * 1000.0));
+        aj["audio_mix_hash"] = hex_encode(aud.mix_pcm16_hash);
+        std::cout << aj.to_canonical_json() << "\n";
+        return aud.ok ? 0 : 1;
+    }
     const Seed128 seed = seed128_from_u64(0xBE4C0001ull, 2026ull);
     auto rules = config::resolve_rule_stack("determinism_reference", seed);
     world::World w = world::World::create(seed, *rules);

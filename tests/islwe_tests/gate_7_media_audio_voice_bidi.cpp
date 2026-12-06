@@ -7,12 +7,14 @@
 #include "islwe/media/geometry_assets.hpp"
 #include "islwe/media/materials.hpp"
 #include "islwe/media/voice_klatt.hpp"
+#include "islwe/platform/platform.hpp"
 #include "islwe/text/text_shaper.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -279,6 +281,87 @@ void gate_7_media_audio_klatt_bidi() {
             }
         }
         CHECK_MSG(ink > 0, "Missing glyph bitmap ink for codepoint U+" + std::to_string(static_cast<unsigned>(gl.codepoint)));
+    }
+
+    // 7.7 Deterministic Offline Audio Render & Spectral Content Audit (§14.1, §14.2, §14.4)
+    {
+        const auto aud1 = audio::run_offline_audio_audit(wk);
+        const auto aud2 = audio::run_offline_audio_audit(wk);
+        CHECK_MSG(aud1.ok, "offline audio audit failed");
+        CHECK(!aud1.clipped);
+        CHECK(aud1.stereo_frames == (16u + 96u) * audio::kMixerBlockFrames);
+        CHECK(aud1.peak_abs > 0.05f && aud1.peak_abs <= 1.0001f);
+        CHECK_MSG(aud1.tone_target_band_ratio > 20.0,
+                  "440 Hz tone spectral purity ratio=" + std::to_string(aud1.tone_target_band_ratio));
+        CHECK_MSG(aud1.klatt_speech_band_ratio > 0.60,
+                  "Klatt formant band energy ratio=" + std::to_string(aud1.klatt_speech_band_ratio));
+        CHECK(aud1.mix_pcm16_hash == aud2.mix_pcm16_hash);
+    }
+
+    // 7.8 Linux Evdev (/dev/input/event*) and Legacy Joystick (/dev/input/js0) Gamepad Decoder (§17.1)
+    {
+        struct MemoryGamepadReader final : platform::GamepadEventReader {
+            std::vector<std::uint8_t> bytes;
+            std::size_t pos{0};
+            bool eof_at_end{false};
+            std::ptrdiff_t read_bytes(void* dst, std::size_t cap) override {
+                if (pos >= bytes.size()) return eof_at_end ? 0 : -1;
+                const std::size_t n = std::min(cap, bytes.size() - pos);
+                std::memcpy(dst, bytes.data() + pos, n);
+                pos += n;
+                return static_cast<std::ptrdiff_t>(n);
+            }
+        };
+
+        // Recorded /dev/input/js0 packets: deadzone axis, active X/Y axes, South button press & release, then EOF
+        MemoryGamepadReader js_reader;
+        auto push_js = [&](std::int16_t val, std::uint8_t type, std::uint8_t num) {
+            platform::LinuxJsEventPacket p{10u, val, type, num};
+            const auto* raw = reinterpret_cast<const std::uint8_t*>(&p);
+            js_reader.bytes.insert(js_reader.bytes.end(), raw, raw + sizeof(p));
+        };
+        push_js(2000, platform::LinuxGamepadDecoder::kJsEventAxis, 0u);    // Inside deadzone -> 0
+        push_js(-24576, platform::LinuxGamepadDecoder::kJsEventAxis, 1u);  // Up on left stick -> +0.75
+        push_js(16384, platform::LinuxGamepadDecoder::kJsEventAxis, 3u);   // Right stick X -> +0.50
+        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 0u);     // South -> Space pressed
+        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 2u);     // West -> 'E' pressed
+
+        platform::LinuxGamepadDecoder js_dec;
+        platform::InputState in{};
+        CHECK(js_dec.poll_js(js_reader, in));
+        CHECK(in.pad_connected);
+        CHECK(std::fabs(in.pad_lx) < 1e-4f);
+        CHECK(in.pad_ly > 0.70f && in.pad_ly < 0.80f);
+        CHECK(in.pad_rx > 0.45f && in.pad_rx < 0.55f);
+        CHECK(in.keys[platform::Platform::kKeySpace] && in.keys_pressed[platform::Platform::kKeySpace]);
+        CHECK(in.keys['E'] && in.keys_pressed['E']);
+        js_reader.eof_at_end = true;
+        CHECK(!js_dec.poll_js(js_reader, in)); // Disconnect signaled cleanly on EOF
+
+        // Recorded /dev/input/event* (evdev) packets with custom [0..255] axis range + BTN_NORTH/BTN_EAST
+        MemoryGamepadReader ev_reader;
+        auto push_ev = [&](std::uint16_t type, std::uint16_t code, std::int32_t value) {
+            platform::LinuxEvdevEventPacket p{1, 1000, type, code, value};
+            const auto* raw = reinterpret_cast<const std::uint8_t*>(&p);
+            ev_reader.bytes.insert(ev_reader.bytes.end(), raw, raw + sizeof(p));
+        };
+        push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsX, 255); // Full right -> +1.0
+        push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsY, 128); // Center -> 0.0
+        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnEast, 1); // Crouch 'C'
+        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnWest, 1); // Hammer 'H'
+
+        platform::LinuxGamepadDecoder ev_dec;
+        ev_dec.set_evdev_axis_range(platform::LinuxGamepadDecoder::kAbsX, 0, 255);
+        ev_dec.set_evdev_axis_range(platform::LinuxGamepadDecoder::kAbsY, 0, 255);
+        platform::InputState ev_in{};
+        CHECK(ev_dec.poll_evdev(ev_reader, ev_in));
+        CHECK(ev_in.pad_connected);
+        CHECK(ev_in.pad_lx > 0.98f);
+        CHECK(std::fabs(ev_in.pad_ly) < 1e-4f);
+        CHECK(ev_in.keys['C'] && ev_in.keys_pressed['C']);
+        CHECK(ev_in.keys['H'] && ev_in.keys_pressed['H']);
+        ev_reader.eof_at_end = true;
+        CHECK(!ev_dec.poll_evdev(ev_reader, ev_in));
     }
 }
 
