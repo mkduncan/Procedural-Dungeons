@@ -70,6 +70,9 @@ function(islwe_configure_target target_name)
     target_compile_features(${target_name} PUBLIC cxx_std_23)
     target_compile_definitions(${target_name} PRIVATE
         ISLWE_VERSION_STRING="${PROJECT_VERSION}"
+        ISLWE_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+        ISLWE_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+        ISLWE_VERSION_PATCH=${PROJECT_VERSION_PATCH}
     )
     if(MSVC)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

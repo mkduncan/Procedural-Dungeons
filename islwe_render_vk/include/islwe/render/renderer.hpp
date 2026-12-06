@@ -117,11 +117,17 @@ struct RendererTelemetry {
     std::uint32_t api_version{0};
     bool is_srgb{true};
     bool offscreen{false};
+    bool is_software_rasterizer{false};
     bool dynamic_rendering{false};
     bool synchronization2{false};
     bool queue_submit2{false};
     bool validation_active{false};
     std::uint32_t validation_errors{0};
+    bool has_timestamp_queries{false};
+    double last_gpu_frame_us{0.0};
+    bool has_memory_budget_ext{false};
+    std::uint64_t device_vram_used_bytes{0};
+    std::uint64_t device_vram_budget_bytes{0};
     std::uint32_t width{0};
     std::uint32_t height{0};
     std::uint32_t shadow_cubemap_size{512};

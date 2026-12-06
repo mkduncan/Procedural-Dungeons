@@ -209,6 +209,7 @@ struct VulkanRenderer::Impl {
     PFN_vkCmdEndRendering pfn_end_rendering{nullptr};
     PFN_vkCmdPipelineBarrier2 pfn_pipeline_barrier2{nullptr};
     PFN_vkQueueSubmit2 pfn_queue_submit2{nullptr};
+    PFN_vkGetPhysicalDeviceMemoryProperties2 pfn_get_mem_props2{nullptr};
     PFN_vkDestroyDebugUtilsMessengerEXT pfn_destroy_debug_messenger{nullptr};
     VkDebugUtilsMessengerEXT debug_messenger{VK_NULL_HANDLE};
 
@@ -224,6 +225,9 @@ struct VulkanRenderer::Impl {
     VkFence render_fence{VK_NULL_HANDLE};
     VkSemaphore sem_avail{VK_NULL_HANDLE};
     VkSemaphore sem_done{VK_NULL_HANDLE};
+    VkQueryPool ts_query_pool{VK_NULL_HANDLE};
+    float timestamp_period_ns{0.0f};
+    bool ts_written_prev_frame{false};
 
     // Swapchain or Offscreen render targets
     VkSwapchainKHR swapchain{VK_NULL_HANDLE};
@@ -506,7 +510,28 @@ VulkanRenderer::~VulkanRenderer() {
 }
 
 bool VulkanRenderer::initialized() const noexcept { return impl_ && impl_->ok; }
-RendererTelemetry VulkanRenderer::telemetry() const { return impl_ ? impl_->telem : RendererTelemetry{}; }
+RendererTelemetry VulkanRenderer::telemetry() const {
+    if (!impl_) return RendererTelemetry{};
+    RendererTelemetry t = impl_->telem;
+    if (impl_->ok && t.has_memory_budget_ext && impl_->pfn_get_mem_props2 && impl_->phys_device) {
+        auto budget = vk_init<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
+        auto mem2 = vk_init<VkPhysicalDeviceMemoryProperties2>(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2);
+        mem2.pNext = &budget;
+        impl_->pfn_get_mem_props2(impl_->phys_device, &mem2);
+        std::uint64_t used = 0, avail_budget = 0;
+        for (std::uint32_t i = 0; i < mem2.memoryProperties.memoryHeapCount && i < VK_MAX_MEMORY_HEAPS; ++i) {
+            if ((mem2.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u) {
+                used += budget.heapUsage[i];
+                avail_budget += budget.heapBudget[i];
+            }
+        }
+        t.device_vram_used_bytes = used;
+        t.device_vram_budget_bytes = avail_budget;
+    }
+    return t;
+}
 
 Status VulkanRenderer::init(const RendererInitOptions& opts) {
     shutdown();
@@ -517,9 +542,9 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
     auto app = vk_init<VkApplicationInfo>(VK_STRUCTURE_TYPE_APPLICATION_INFO);
     app.pApplicationName = "ISLWE";
-    app.applicationVersion = VK_MAKE_VERSION(2, 1, 0);
+    app.applicationVersion = VK_MAKE_VERSION(ISLWE_VERSION_MAJOR, ISLWE_VERSION_MINOR, ISLWE_VERSION_PATCH);
     app.pEngineName = "ISLWE";
-    app.engineVersion = VK_MAKE_VERSION(2, 1, 0);
+    app.engineVersion = VK_MAKE_VERSION(ISLWE_VERSION_MAJOR, ISLWE_VERSION_MINOR, ISLWE_VERSION_PATCH);
     app.apiVersion = VK_API_VERSION_1_3;
 
     const char* env_val = std::getenv("ISLWE_VK_VALIDATION");
@@ -675,6 +700,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     std::vector<VkPhysicalDevice> gpus(gpu_count);
     vkEnumeratePhysicalDevices(s.instance, &gpu_count, gpus.data());
 
+    std::uint32_t selected_ts_valid_bits = 0;
     for (VkPhysicalDevice pd : gpus) {
         std::uint32_t qf_count = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qf_count, nullptr);
@@ -689,6 +715,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             if (pres) {
                 s.phys_device = pd;
                 s.queue_family = qi;
+                selected_ts_valid_bits = qfs[qi].timestampValidBits;
                 break;
             }
         }
@@ -707,6 +734,18 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     s.telem.width = s.extent.width;
     s.telem.height = s.extent.height;
     s.telem.shadow_cubemap_size = s.shadow_size;
+    s.timestamp_period_ns = props.limits.timestampPeriod;
+    {
+        std::string lower_gpu = s.telem.gpu_name;
+        for (char& ch : lower_gpu) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        s.telem.is_software_rasterizer =
+            (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) ||
+            (lower_gpu.find("llvmpipe") != std::string::npos) ||
+            (lower_gpu.find("lavapipe") != std::string::npos) ||
+            (lower_gpu.find("swiftshader") != std::string::npos);
+    }
 
     const float qprio = 1.0f;
     auto qci = vk_init<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
@@ -716,6 +755,26 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
     std::vector<const char*> dev_exts;
     if (!opts.offscreen) dev_exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+
+    // Detect VK_EXT_memory_budget for device-local VRAM reporting (§19.2)
+    {
+        std::uint32_t dext_count = 0;
+        vkEnumerateDeviceExtensionProperties(s.phys_device, nullptr, &dext_count, nullptr);
+        std::vector<VkExtensionProperties> dexts(dext_count);
+        if (dext_count > 0) {
+            vkEnumerateDeviceExtensionProperties(s.phys_device, nullptr, &dext_count, dexts.data());
+        }
+        for (const auto& ep : dexts) {
+            if (std::strcmp(ep.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0 &&
+                props.apiVersion >= VK_API_VERSION_1_1) {
+                dev_exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+                s.telem.has_memory_budget_ext = true;
+                s.pfn_get_mem_props2 = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(
+                    vkGetInstanceProcAddr(s.instance, "vkGetPhysicalDeviceMemoryProperties2"));
+                break;
+            }
+        }
+    }
 
     // Query & enable Vulkan 1.3 Core Dynamic Rendering + Synchronization2 (§16)
     auto vk13_supported = vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
@@ -781,6 +840,15 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     auto smci = vk_init<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
     vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_avail);
     vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_done);
+
+    if (selected_ts_valid_bits > 0u && s.timestamp_period_ns > 0.0f) {
+        auto qpci = vk_init<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+        qpci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qpci.queryCount = 2u;
+        if (vkCreateQueryPool(s.device, &qpci, nullptr, &s.ts_query_pool) == VK_SUCCESS) {
+            s.telem.has_timestamp_queries = true;
+        }
+    }
 
     // Swapchain or Offscreen Color Target (§16.1: prefer SRGB, FIFO, COLOR_ATTACHMENT | TRANSFER_SRC)
     if (!opts.offscreen) {
@@ -1321,6 +1389,7 @@ void VulkanRenderer::shutdown() {
             if (s.swapchain) vkDestroySwapchainKHR(s.device, s.swapchain, nullptr);
         }
         if (s.main_render_pass) vkDestroyRenderPass(s.device, s.main_render_pass, nullptr);
+        if (s.ts_query_pool) vkDestroyQueryPool(s.device, s.ts_query_pool, nullptr);
         if (s.render_fence) vkDestroyFence(s.device, s.render_fence, nullptr);
         if (s.sem_avail) vkDestroySemaphore(s.device, s.sem_avail, nullptr);
         if (s.sem_done) vkDestroySemaphore(s.device, s.sem_done, nullptr);
@@ -1502,6 +1571,14 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     auto& s = *impl_;
 
     vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+    if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
+        std::uint64_t ts[2]{0, 0};
+        if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 2u, sizeof(ts), ts, sizeof(std::uint64_t),
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] >= ts[0]) {
+            s.telem.last_gpu_frame_us =
+                static_cast<double>(ts[1] - ts[0]) * static_cast<double>(s.timestamp_period_ns) * 1e-3;
+        }
+    }
 
     std::uint32_t img_idx = 0;
     if (!s.opts.offscreen) {
@@ -1549,6 +1626,10 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     vkResetCommandBuffer(s.cmd_buf, 0);
     auto cbi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     vkBeginCommandBuffer(s.cmd_buf, &cbi);
+    if (s.ts_query_pool) {
+        vkCmdResetQueryPool(s.cmd_buf, s.ts_query_pool, 0u, 2u);
+        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.ts_query_pool, 0u);
+    }
 
     // 1. 6-Face Omnidirectional Lantern Depth Cubemap Pass (§16.1, §16.3)
     const float max_sh_r = std::max(frame.push.light_pos_radius[3] * 2.0f, 10.0f);
@@ -1728,6 +1809,9 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         draw_main_and_hud();
         vkCmdEndRenderPass(s.cmd_buf);
     }
+    if (s.ts_query_pool) {
+        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 1u);
+    }
     vkEndCommandBuffer(s.cmd_buf);
 
     if (s.use_vk13_dynamic && s.pfn_queue_submit2) {
@@ -1781,7 +1865,17 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         }
     } else {
         vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+        if (s.ts_query_pool) {
+            std::uint64_t ts[2]{0, 0};
+            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 2u, sizeof(ts), ts, sizeof(std::uint64_t),
+                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS &&
+                ts[1] >= ts[0]) {
+                s.telem.last_gpu_frame_us =
+                    static_cast<double>(ts[1] - ts[0]) * static_cast<double>(s.timestamp_period_ns) * 1e-3;
+            }
+        }
     }
+    if (s.ts_query_pool) s.ts_written_prev_frame = true;
 
     ++s.telem.frames_rendered;
     return kStatusOk;
