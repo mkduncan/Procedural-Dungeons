@@ -13,14 +13,12 @@ GATE_LINE_RE = re.compile(r"->\s+Gate\s+(\d+)\s+\([^)]+\):\s+(\d+)/(\d+)\s+asser
 TOTAL_LINE_RE = re.compile(r"ISLWE Verification Suite:\s+(\d+)/(\d+)\s+assertions passed\s+\((\d+)\s+failures\)")
 
 BANNED_PHRASES = [
-    ("native wayland", "Linux backend is XCB-only (runs on X11 and XWayland)"),
     ("hardware gpus in ci", "CI runs Mesa Lavapipe software Vulkan 1.3"),
-    ("complete 20-part", "Some specification components are Partial or Library and tests only"),
+    ("complete 20-part", "Physical Linux desktop/audio/gamepad auditioning remains outside automated CI"),
     ("cryptographically signed", "Replays use unkeyed BLAKE3 checksums, not signatures"),
     ("blake3-signed", "Replays use unkeyed BLAKE3 checksums, not signatures"),
     ("signed session replay", "Replays use unkeyed BLAKE3 checksums, not signatures"),
     ("signed replay", "Replays use unkeyed BLAKE3 checksums, not signatures"),
-    ("multi-threaded simulation", "Authoritative simulation ticks are single-threaded; chunk meshing is multi-threaded"),
     ("clean-room", "Avoid unverified clean-room claims"),
     ("420+", "Use exact Klatt lexicon entry count verified from voice_klatt.cpp"),
 ]

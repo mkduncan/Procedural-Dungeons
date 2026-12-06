@@ -1,6 +1,6 @@
 # Controls & Workbench Reference
 
-> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — **XCB** on X11/XWayland + `/dev/input/js0` gamepad + ALSA `48 kHz`; verified under `Xvfb` + Mesa Lavapipe in CI, untested on physical Linux desktops and audio/gamepad hardware).
+> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — native **`xdg-shell` Wayland** + **XCB** fallback selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb` + `/dev/input/js0` gamepad + ALSA `48 kHz` with `ISLWE_ALSA_DEVICE` override; all three `.sh` launchers are verified live under headless **Weston** and **`Xvfb`** + Mesa Lavapipe + ALSA `null` in CI, while physical Linux speaker/desktop/gamepad hardware auditioning remains outside CI).
 
 ## 1. Shipping First-Person Game (`islwe_game --play`)
 
@@ -36,6 +36,8 @@
 | `--bindings <file.json>` | Load custom JSON keymap, mouse/gamepad sensitivity, deadzone, and hold/toggle preferences |
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |
 | `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V2` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu` on GPU-less hosts) |
+| `--determinism-check [--threads <n>]` / `--verify-budgets [--frames <n>] [--threads <n>]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce CPU tick (`<= 4 ms`), working-set RAM (`<= 640 MiB`), estimated VRAM (`<= 512 MiB`), and `0` main-thread mesh stalls |
+| `--natural-voice` / `--threads <n>` | Enable opt-in Windows offline SAPI5 voice on launch (default is deterministic `Q16.16` Klatt on all platforms) / set parallel simulation worker thread count |
 | `--cx <x> --cy <y> --cz <z> [--yaw-deg <d>] [--pitch-deg <d>]` | Start `--play` directly at chunk `(x, y, z)` with optional initial camera angles (useful with `--offscreen --screenshot <out.bmp>`) |
 | `--hash-geometry [--seed <u64>]` | Deterministically hash generated chunk SDFs and Surface Nets meshes (LOD 0, 1, 2) across `(0,0,0)`, `(1,0,0)`, `(0,-1,0)`, `(0,0,1)` |
 
