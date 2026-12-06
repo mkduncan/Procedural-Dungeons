@@ -611,13 +611,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
-          LVP_LIB="$(python3 -c "import glob, json, sys
-for p in sorted(glob.glob('/usr/share/vulkan/icd.d/lvp_icd*.json')):
-    lib = json.load(open(p)).get('ICD', {}).get('library_path', '')
-    if lib:
-        print(lib)
-        sys.exit(0)
-")"
+          LVP_LIB="$(python3 -c "import glob, json; paths = sorted(glob.glob('/usr/share/vulkan/icd.d/lvp_icd*.json')); libs = [json.load(open(p)).get('ICD', {}).get('library_path', '') for p in paths]; print(next((x for x in libs if x), ''))")"
           if [ -z "$LVP_LIB" ] || [ ! -f "$LVP_LIB" ]; then
             LVP_LIB="$(find /usr/lib /usr/lib64 -name 'libvulkan_lvp.so' 2>/dev/null | head -n 1)"
           fi
