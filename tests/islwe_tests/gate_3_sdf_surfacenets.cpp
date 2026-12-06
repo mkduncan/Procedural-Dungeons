@@ -1063,6 +1063,23 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK_MSG(stayed_dry && br_z > (p_settle->hub_cz - 32.768f) + 3.6f && peak_eye_y > p_settle->floor_y + 1.68f + 0.35f,
                   "Player failed to cross Parabolic Arched Stone Bridge dry! br_z=" + std::to_string(br_z) + " peak_y=" + std::to_string(peak_eye_y));
+
+        // 3.17 Multi-Chunk Settlement (0,0,1)<->(1,0,1) + Wired Dungeon/Mine/CSG Plans + Authoritative Character Sync
+        const auto p_dng = st1.ensure_plan(0, 0, 0);
+        CHECK(p_dng->has_dungeon_plan && p_dng->dungeon_plan.verified_no_softlock);
+        CHECK(p_dng->csg_graph != nullptr && p_dng->csg_root != geometry::SdfGraph::kInvalidNode);
+        const auto p_mine = st1.ensure_plan(1, 0, 0);
+        CHECK(p_mine->has_mine_plan && !p_mine->mine_plan.blocks.empty());
+        const auto p_annex = st1.ensure_plan(1, 0, 1);
+        CHECK(p_settle->settlement_district_role == 0u && p_settle->portal_e);
+        CHECK(p_annex->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
+        CHECK(p_annex->settlement_district_role == 1u && p_annex->portal_w && p_annex->has_settlement);
+        const auto m_annex_sn = extract_raw_sn(ChunkCoord3D{1, 0, 1});
+        check_seam(m001, m_annex_sn, 0, +32.768, "+X settlement seam (0,0,1)<->(1,0,1)");
+        const auto m_annex = st1.build_chunk_mesh(1, 0, 1, 0u);
+        CHECK(!m_annex.vertices.empty() && !m_annex.indices.empty());
+        CHECK(br_stream.estimated_vram_bytes() > 0u);
+        CHECK(br_stream.last_breathing_gas_zone() <= 2u);
     }
 }
 

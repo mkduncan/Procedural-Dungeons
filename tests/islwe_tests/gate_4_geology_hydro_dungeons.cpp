@@ -13,6 +13,7 @@
 #include "islwe/navigation/navigation.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
+#include "islwe/simulation/living_world.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
 
@@ -481,6 +482,87 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(swing.phase == physics::CombatPhase::Recovery);
         physics::PhysicsWorld::step_combat_swing(swing, WorldTime{670}, false);
         CHECK(swing.phase == physics::CombatPhase::Idle);
+
+        // D. Rotational 3D Rigid-Body Dynamics: Principal Inertia, Off-Center Torque, Q16.16 Quaternion & Rolling Coupling (§11.3)
+        std::array<physics::RigidBodyMm, 1> spin_box{};
+        spin_box[0].id = 10;
+        spin_box[0].shape = physics::RigidShapeKind::Box;
+        spin_box[0].pos_mm = Vec3Mm{0, 15'000, 0};
+        spin_box[0].half_extents_mm = Vec3Mm{300, 220, 260};
+        spin_box[0].mass_g = 12'000;
+        const Vec3Mm inertia_box = physics::PhysicsWorld::compute_principal_inertia_g_mm2(spin_box[0]);
+        CHECK(inertia_box.x > 0 && inertia_box.y > 0 && inertia_box.z > 0);
+        physics::PhysicsWorld::apply_impulse_at_offset_mm(spin_box[0], Vec3Mm{24'000, 0, 0}, Vec3Mm{0, 180, 120});
+        CHECK(spin_box[0].vel_mm_s.x > 0);
+        CHECK(spin_box[0].ang_vel_mrad_s.y != 0 || spin_box[0].ang_vel_mrad_s.z != 0);
+        for (int s = 0; s < 30; ++s) {
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(spin_box, no_constraints, nullptr, 20);
+        }
+        const auto& q = spin_box[0].orient_q16;
+        CHECK(q.x != 0 || q.y != 0 || q.z != 0);
+        const std::uint64_t qn2 = static_cast<std::uint64_t>(static_cast<std::int64_t>(q.x) * q.x +
+                                                             static_cast<std::int64_t>(q.y) * q.y +
+                                                             static_cast<std::int64_t>(q.z) * q.z +
+                                                             static_cast<std::int64_t>(q.w) * q.w);
+        const std::int64_t q_len = static_cast<std::int64_t>(isqrt64(qn2));
+        CHECK_MSG(std::llabs(q_len - 65536LL) <= 8LL, "Quaternion norm drifted: " + std::to_string(q_len));
+        const auto basis = physics::PhysicsWorld::quat_to_basis3(q);
+        const float det = basis[0] * (basis[4] * basis[8] - basis[5] * basis[7]) -
+                          basis[1] * (basis[3] * basis[8] - basis[5] * basis[6]) +
+                          basis[2] * (basis[3] * basis[7] - basis[4] * basis[6]);
+        CHECK(std::fabs(det - 1.0f) < 0.02f);
+
+        // No-slip rolling sphere along flat SDF floor couples horizontal velocity into angular spin
+        std::array<physics::RigidBodyMm, 1> roller{};
+        roller[0].id = 11;
+        roller[0].shape = physics::RigidShapeKind::Sphere;
+        roller[0].pos_mm = Vec3Mm{0, 10'250, 0};
+        roller[0].vel_mm_s = Vec3Mm{2'000, 0, 0};
+        roller[0].half_extents_mm = Vec3Mm{250, 250, 250};
+        roller[0].mass_g = 10'000;
+        for (int s = 0; s < 15; ++s) {
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(roller, no_constraints, flat_floor_sdf, 20);
+        }
+        CHECK(roller[0].ang_vel_mrad_s.z != 0);
+    }
+
+    // 4.9 Spatial 3D Gas Advection-Diffusion Grid (16x3x16), Vertical Buoyancy & Exact 1 umol Conservation (§8.2)
+    {
+        const auto rules_g = *config::resolve_rule_stack("determinism_reference", seed);
+        world::World wg = world::World::create(seed, rules_g);
+        simulation::run_world_genesis(wg, 100u);
+        auto& g0 = simulation::enable_spatial_gas_grid(wg, ChunkCoord3D{0, 0, 0}, 0u, 650, 0);
+        auto& g1 = simulation::enable_spatial_gas_grid(wg, ChunkCoord3D{1, 0, 0}, 0u, 650, 0);
+        (void)g1;
+        // Inject concentrated CH4 in floor sump near East boundary + CO2 in ceiling dome
+        g0.gas_umol[world::SpatialGasGrid::cell_index(15, 0, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)] += 450'000LL;
+        g0.gas_umol[world::SpatialGasGrid::cell_index(8, 2, 8)][static_cast<std::size_t>(world::GasSpecies::CO2)] += 450'000LL;
+
+        const std::int64_t tot_ch4_0 = simulation::total_spatial_gas_umol(wg, world::GasSpecies::CH4);
+        const std::int64_t tot_co2_0 = simulation::total_spatial_gas_umol(wg, world::GasSpecies::CO2);
+        const std::int64_t tot_o2_0  = simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2);
+
+        for (int s = 0; s < 30; ++s) {
+            simulation::step_spatial_gas_grids(wg, 50);
+        }
+
+        CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::CH4) == tot_ch4_0);
+        CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::CO2) == tot_co2_0);
+        CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2)  == tot_o2_0);
+
+        const auto& g0_after = wg.Hcal.gas_grids.at(ChunkCoord3D{0, 0, 0});
+        const auto& g1_after = wg.Hcal.gas_grids.at(ChunkCoord3D{1, 0, 0});
+        // Buoyancy lifted CH4 to ceiling zone 2 and sank CO2 to floor zone 0
+        CHECK(g0_after.gas_umol[world::SpatialGasGrid::cell_index(15, 2, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)] > 50'000LL);
+        CHECK(g0_after.gas_umol[world::SpatialGasGrid::cell_index(8, 0, 8)][static_cast<std::size_t>(world::GasSpecies::CO2)] > 50'000LL);
+        // Eastward draft advected CH4 across chunk boundary into (1,0,0)
+        std::int64_t east_ch4 = 0;
+        for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
+            east_ch4 += g1_after.gas_umol[world::SpatialGasGrid::cell_index(0, y, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)];
+        }
+        CHECK_MSG(east_ch4 > 0, "SpatialGasGrid failed to advect CH4 eastward into neighbor chunk (1,0,0)");
+        const auto lamp_ceil = simulation::sample_spatial_gas_lamp(g0_after, 31.0f, 2u, 16.5f);
+        CHECK(lamp_ceil.ch4_permille > 0);
     }
 }
 

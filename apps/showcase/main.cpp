@@ -238,7 +238,7 @@ int main(int argc, char** argv) {
     runtime::FpsControllerState fps_ctrl{};
     fps_ctrl.free_fly = false;
     bool show_viewmodels = true;
-    int voice_mode_idx = 0; // 0 = Natural Offline OS Voice (48 kHz SAPI5), 1 = Deterministic Klatt Q16.16
+    int voice_mode_idx = 0; // 0 = Deterministic Klatt Q16.16, 1 = Natural Offline OS Voice (48 kHz SAPI5)
     std::string live_status = "WASD Move | E Interact | H/LMB Strike | R Mine | L Lamp | G Flare | T Piton | Y Transit";
     ChunkCoord3D prev_acoustics_chunk{999999, 999999, 999999};
     std::uint32_t step_cycle = 0u;

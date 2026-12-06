@@ -3,6 +3,7 @@
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/world/channels.hpp"
 
@@ -176,6 +177,91 @@ void gate_5_ecology_economy_epistemic_realization() {
         mismatched.identity_hash[0] ^= 0xFFu;
         const auto vr_mismatch = simulation::run_verified_replay(mismatched);
         CHECK(!vr_mismatch.ok);
+    }
+
+    // 5.5 Parallel Simulation Determinism (1T == 4T Bit-Identical) & StateProposal Conflict Resolution (§3.3, §4.4)
+    {
+        auto build_multi_world = [&]() -> world::World {
+            world::World wm = world::World::create(seed, rs);
+            simulation::run_world_genesis(wm, 200u);
+            for (std::int64_t cx = 0; cx < 3; ++cx) {
+                (void)simulation::enable_coupled_surge_grid(wm, ChunkCoord3D{cx, 0, 0}, 0u);
+                (void)simulation::enable_spatial_gas_grid(wm, ChunkCoord3D{cx, 0, 0}, 0u, 420, -160);
+            }
+            (void)simulation::inject_flash_flood_surge(wm, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 6'000'000LL, 0u);
+            // Populate >= 16 chambers, spans, and ecology regions so ALL 6 parallelized phases fan out on 4T!
+            for (std::int64_t k = 0; k < 18; ++k) {
+                world::HydroChamberNode ch = wm.Hcal.chambers[0];
+                ch.id = StableId{8000ull + static_cast<std::uint64_t>(k), 1};
+                ch.chunk = ChunkCoord3D{k, 0, 1};
+                ch.exposes_sulfide = ((k & 1) == 0);
+                wm.Hcal.chambers.push_back(ch);
+
+                world::StructuralSpan sp{};
+                sp.id = StableId{9000ull + static_cast<std::uint64_t>(k), 1};
+                sp.chunk = ChunkCoord3D{k, -1, 0};
+                sp.rock_unit_id = 3u;
+                sp.gsi = (k == 0) ? 32 : 68;
+                sp.sigma_ci_mpa = (k == 0) ? 20 : 85;
+                sp.density_kg_m3 = 2450;
+                sp.span_mm = (k == 0) ? 19'000 : 7'000;
+                sp.arch_thickness_mm = (k == 0) ? 550 : 2'600;
+                sp.depth_m = 420;
+                wm.Rho.spans.push_back(sp);
+
+                if (!wm.Lambda.regions.empty()) {
+                    world::RegionEcology reg = wm.Lambda.regions.begin()->second;
+                    reg.region_chunk = ChunkCoord3D{k, -1, 1};
+                    wm.Lambda.regions[reg.region_chunk] = reg;
+                }
+            }
+            return wm;
+        };
+
+        world::World w1 = build_multi_world();
+        world::World w4 = build_multi_world();
+        JobSystem pool4(4u);
+        for (int t = 0; t < 30; ++t) {
+            simulation::step_world_tick(w1, 50, nullptr);
+            simulation::step_world_tick(w4, 50, &pool4);
+        }
+        CHECK_MSG(w1.compute_authoritative_hash() == w4.compute_authoritative_hash(),
+                  "Parallel 4T step_world_tick diverged from 1T single-threaded hash!");
+
+        // Direct StateProposal deterministic conflict resolution (order-invariant priority DESC + AABB exclusivity)
+        world::StateProposal p_hi{};
+        p_hi.proposer_id = StableId{1, 1};
+        p_hi.priority = 200u;
+        p_hi.sequence = 1u;
+        p_hi.conflict_aabb = AabbMm{{0, 0, 0}, {1000, 1000, 1000}};
+        p_hi.exclusive_spatial = true;
+        p_hi.payload_tag = "roof_a";
+
+        world::StateProposal p_lo{};
+        p_lo.proposer_id = StableId{2, 1};
+        p_lo.priority = 100u;
+        p_lo.sequence = 2u;
+        p_lo.conflict_aabb = AabbMm{{500, 500, 500}, {1500, 1500, 1500}};
+        p_lo.exclusive_spatial = true;
+        p_lo.payload_tag = "roof_b";
+
+        world::StateProposal p_ok{};
+        p_ok.proposer_id = StableId{3, 1};
+        p_ok.priority = 150u;
+        p_ok.sequence = 3u;
+        p_ok.conflict_aabb = AabbMm{{3000, 0, 0}, {4000, 1000, 1000}};
+        p_ok.exclusive_spatial = true;
+        p_ok.payload_tag = "roof_c";
+
+        std::vector<world::StateProposal> order_a{p_lo, p_ok, p_hi};
+        std::vector<world::StateProposal> order_b{p_hi, p_lo, p_ok};
+        const auto res_a = world::resolve_proposals_deterministic(order_a);
+        const auto res_b = world::resolve_proposals_deterministic(order_b);
+        CHECK(res_a.accepted.size() == 2u && res_a.rejected.size() == 1u);
+        CHECK(res_a.accepted[0].proposer_id == p_hi.proposer_id && res_a.accepted[1].proposer_id == p_ok.proposer_id);
+        CHECK(res_a.rejected[0].proposer_id == p_lo.proposer_id);
+        CHECK(res_a.accepted.size() == res_b.accepted.size() && res_a.rejected.size() == res_b.rejected.size());
+        CHECK(res_a.accepted[0].proposer_id == res_b.accepted[0].proposer_id);
     }
 }
 

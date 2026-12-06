@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
         std::cout << "islwe_headless " << kEngineVersion << "\n"
                   << "Usage: islwe_headless <genesis|simulate|hash-geometry|stats|region|audit|record|replay> [--seed <u64>] [--preset <name>]\n"
                   << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out <session.replay.json>]\n"
-                  << "                      [--years <n>] [--ticks <n>]\n"
+                  << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
                   << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
         return 0;
     }
@@ -68,7 +68,10 @@ int main(int argc, char** argv) {
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 200u);
         const std::int64_t ticks = std::max<std::int64_t>(1, args.get_i64("ticks", 20));
-        for (std::int64_t i = 0; i < ticks; ++i) simulation::step_world_tick(w, 50);
+        const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 1)));
+        JobSystem sim_jobs(threads);
+        JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
+        for (std::int64_t i = 0; i < ticks; ++i) simulation::step_world_tick(w, 50, sim_pool);
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
             if (sc) (void)sc->save_world_snapshot(w, true);
@@ -77,6 +80,7 @@ int main(int argc, char** argv) {
         out["ok"] = true;
         out["command"] = "simulate";
         out["steps_run"] = ticks;
+        out["threads_used"] = static_cast<std::int64_t>(threads);
         std::cout << out.to_canonical_json() << "\n";
         return 0;
     }

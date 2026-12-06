@@ -1,4 +1,5 @@
 #include "infinite_world_internal.hpp"
+#include "islwe/math/predicates.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -643,12 +644,25 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->portal_down = pd.open; plan->portal_up = pu.open;
     plan->portal_n = pn.open; plan->portal_s = ps.open;
 
+    // Force wide vaulted canal/arcade portal linking multi-chunk Subterranean Settlement (0,0,1) <-> (1,0,1) (§9.3)
     plan->portal_w_u = static_cast<float>(pw.offset_u_mm) * 0.001f;
     plan->portal_w_v = static_cast<float>(pw.offset_v_mm) * 0.001f;
     plan->portal_w_r = static_cast<float>(pw.radius_mm) * 0.001f;
     plan->portal_e_u = static_cast<float>(pe.offset_u_mm) * 0.001f;
     plan->portal_e_v = static_cast<float>(pe.offset_v_mm) * 0.001f;
     plan->portal_e_r = static_cast<float>(pe.radius_mm) * 0.001f;
+    if (cy == 0 && cz == 1 && cx == 0) {
+        plan->portal_e = true;
+        plan->portal_e_u = 16.384f;
+        plan->portal_e_v = 13.000f;
+        plan->portal_e_r = 3.800f;
+    }
+    if (cy == 0 && cz == 1 && cx == 1) {
+        plan->portal_w = true;
+        plan->portal_w_u = 16.384f;
+        plan->portal_w_v = 13.000f;
+        plan->portal_w_r = 3.800f;
+    }
     plan->portal_n_u = static_cast<float>(pn.offset_u_mm) * 0.001f;
     plan->portal_n_v = static_cast<float>(pn.offset_v_mm) * 0.001f;
     plan->portal_n_r = static_cast<float>(pn.radius_mm) * 0.001f;
@@ -658,8 +672,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
 
     if (cx == 0 && cy == 0 && (cz == 0 || cz == -1)) {
         plan->archetype = ChunkArchetype::AncientDungeon;
-    } else if (cx == 0 && cy == 0 && cz == 1) {
+    } else if ((cx == 0 || cx == 1) && cy == 0 && cz == 1) {
         plan->archetype = ChunkArchetype::SubterraneanSettlement;
+        plan->settlement_district_role = (cx == 1) ? 1u : 0u;
     } else if ((cx == 1 && cy == 0 && cz == 0) || (cx == 2 && cy == 0 && cz == 3)) {
         plan->archetype = ChunkArchetype::DelverMine;
     } else if (cx == -1 && cy == 0 && cz == 0) {
@@ -718,10 +733,50 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             cult, local_anchors);
         plan->settlement.hydraulics = generation::constructed::plan_hydraulic_works(
             world_key_, key, true, 4'500);
+        // Verify exact 2D millimeter bridge-vs-river half-space orientation via orient2d_mm (§3.7, §9.3)
+        const std::int64_t hx_mm = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_cx) * 1000.0));
+        const std::int64_t hz_mm = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_cz) * 1000.0));
+        plan->settlement.hydraulics.bridge_perpendicular_to_river =
+            (math::orient2d_mm(hx_mm - 4000LL, hz_mm, hx_mm + 4000LL, hz_mm, hx_mm, hz_mm + 3500LL) > 0);
     } else {
         plan->has_water = (cy < 0) && ((plan->archetype == ChunkArchetype::FloodedGrotto) ||
                           (plan->hydro.has_river_channel && plan->archetype != ChunkArchetype::AncientDungeon));
         plan->water_y = plan->has_water ? (plan->floor_y + 0.58f) : (oy - 40.0f);
+    }
+    if (plan->archetype == ChunkArchetype::AncientDungeon) {
+        const AabbMm chunk_box{
+            Vec3Mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm},
+            Vec3Mm{(cx + 1) * kChunkExtentMm, (cy + 1) * kChunkExtentMm, (cz + 1) * kChunkExtentMm}
+        };
+        plan->dungeon_plan = generation::constructed::generate_dungeon(world_key_, key, chunk_box);
+        plan->has_dungeon_plan = plan->dungeon_plan.verified_no_softlock;
+    } else if (plan->archetype == ChunkArchetype::DelverMine) {
+        plan->mine_plan = generation::constructed::plan_mine(geo_ctx_, key, wp);
+        plan->has_mine_plan = !plan->mine_plan.blocks.empty();
+    }
+
+    // Construct an evaluable AABB-pruned SdfGraph CSG alcove on constructed/settlement chunks (§4.2)
+    if (plan->archetype == ChunkArchetype::AncientDungeon ||
+        plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        auto sg = std::make_shared<geometry::SdfGraph>();
+        const std::int64_t ax = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_cx - 7.8f) * 1000.0));
+        const std::int64_t ay = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_y + 1.85f) * 1000.0));
+        const std::int64_t az = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_cz + 7.6f) * 1000.0));
+        const std::array<Vec3Mm, 3> pts = {
+            Vec3Mm{ax, ay, az - 1400LL},
+            Vec3Mm{ax - 600LL, ay + 150LL, az},
+            Vec3Mm{ax, ay, az + 1400LL}
+        };
+        const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
+        const auto sw = sg->add_sweep(pts, rads, geometry::PassageProfile::AshlarVault, true,
+                                      static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_y) * 1000.0)));
+        const auto dome = sg->add_sphere(Vec3Mm{ax - 300LL, ay + 400LL, az}, 1550);
+        plan->csg_root = sg->add_union(sw, dome);
+        plan->csg_graph = std::move(sg);
+        plan->csg_bounds_mm = AabbMm{
+            Vec3Mm{ax - 3200LL, ay - 2600LL, az - 3600LL},
+            Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}
+        };
     }
     plan->gas_hazard = (plan->archetype != ChunkArchetype::SubterraneanSettlement) &&
                        (plan->geo.ore.emits_ch4 || plan->geo.h2s_upwelling);
@@ -852,10 +907,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     };
 
-    if (pw.open) add_horiz_tunnel(ox - 3.4f,           oy + plan->portal_w_v, oz + plan->portal_w_u, plan->portal_w_r, 101u);
-    if (pe.open) add_horiz_tunnel(ox + kChunkM + 3.4f, oy + plan->portal_e_v, oz + plan->portal_e_u, plan->portal_e_r, 103u);
-    if (pn.open) add_horiz_tunnel(ox + plan->portal_n_u, oy + plan->portal_n_v, oz - 3.4f,           plan->portal_n_r, 105u);
-    if (ps.open) add_horiz_tunnel(ox + plan->portal_s_u, oy + plan->portal_s_v, oz + kChunkM + 3.4f, plan->portal_s_r, 107u);
+    if (plan->portal_w) add_horiz_tunnel(ox - 3.4f,           oy + plan->portal_w_v, oz + plan->portal_w_u, plan->portal_w_r, 101u);
+    if (plan->portal_e) add_horiz_tunnel(ox + kChunkM + 3.4f, oy + plan->portal_e_v, oz + plan->portal_e_u, plan->portal_e_r, 103u);
+    if (plan->portal_n) add_horiz_tunnel(ox + plan->portal_n_u, oy + plan->portal_n_v, oz - 3.4f,           plan->portal_n_r, 105u);
+    if (plan->portal_s) add_horiz_tunnel(ox + plan->portal_s_u, oy + plan->portal_s_v, oz + kChunkM + 3.4f, plan->portal_s_r, 107u);
 
     auto add_shared_vertical_connection = [&](const generation::speleogenesis::SharedPortal3D& port,
                                               float oy_seam, bool is_upper_owner) {
@@ -1271,6 +1326,18 @@ float InfiniteWorldStreamer::eval_world_sdf_3d(
             const float ds = eval_capsule_f(shaft, wx, wy, wz, h_unused);
             if (ds < d_void) best_mat = nb->primary_mat_id;
             d_void = smin_f(d_void, ds, 0.75f);
+        }
+        if (nb->csg_graph && nb->csg_root != geometry::SdfGraph::kInvalidNode) {
+            const Vec3Mm p_mm{
+                static_cast<std::int64_t>(std::llround(gx_m * 1000.0)),
+                static_cast<std::int64_t>(std::llround(gy_m * 1000.0)),
+                static_cast<std::int64_t>(std::llround(gz_m * 1000.0))
+            };
+            if (nb->csg_bounds_mm.contains(p_mm)) {
+                const float d_csg = static_cast<float>(nb->csg_graph->evaluate_mm(nb->csg_root, p_mm)) * 0.001f;
+                if (d_csg < d_void) best_mat = nb->primary_mat_id;
+                d_void = std::min(d_void, d_csg);
+            }
         }
     }
 

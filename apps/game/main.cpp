@@ -159,15 +159,23 @@ int run_determinism_check(std::uint32_t threads) {
     const Seed128 seed = seed128_from_u64(0x5EED1234ull, 0xCAFEBABEull);
     const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
 
-    // Compare (1) repeated serial 40-tick simulation runs AND (2) real 1-thread vs N-thread chunk meshing!
-    auto run_once = [&](std::uint32_t mesh_threads) -> std::string {
+    // Compare (1) real 1-thread vs N-thread parallel step_world_tick() (with spatial gas + surge grids)
+    // AND (2) real 1-thread vs N-thread parallel chunk meshing!
+    auto run_once = [&](std::uint32_t worker_threads) -> std::string {
         auto rules = config::resolve_rule_stack("determinism_reference", seed);
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 220u);
-        for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50);
+        for (const auto& c : chunks) {
+            (void)simulation::enable_spatial_gas_grid(w, c, 0u, 350, -180);
+            (void)simulation::enable_coupled_surge_grid(w, c, 0u);
+        }
+        (void)simulation::inject_flash_flood_surge(w, 0u, {0, 0, 0}, 16, 16, 4'500'000LL, 0u);
+
+        JobSystem js(std::max(1u, worker_threads));
+        JobSystem* sim_pool = (worker_threads > 1u) ? &js : nullptr;
+        for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50, sim_pool);
 
         runtime::InfiniteWorldStreamer streamer(seed, 0u);
-        JobSystem js(std::max(1u, mesh_threads));
         std::array<Blake3Hash, 4> mesh_hashes{};
         js.parallel_for_deterministic(chunks.size(), [&](std::size_t idx) {
             const auto& c = chunks[idx];
@@ -189,11 +197,85 @@ int run_determinism_check(std::uint32_t threads) {
     JsonValue out = JsonValue::object();
     out["ok"] = eq;
     out["mode"] = "determinism-check";
-    out["mesh_threads_tested"] = static_cast<std::int64_t>(eff_threads);
-    out["single_vs_multi_mesh_identical"] = eq;
+    out["threads_tested"] = static_cast<std::int64_t>(eff_threads);
+    out["single_vs_multi_sim_and_mesh_identical"] = eq;
     out["digest"] = hex_encode(blake3_hash(h1));
     std::cout << out.to_canonical_json() << "\n";
     return eq ? 0 : 1;
+}
+
+int run_verify_budgets(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const Seed128 seed = seed128_from_u64(0x1517E2026ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
+    const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 2)));
+    const std::int64_t frames = std::clamp<std::int64_t>(args.get_i64("frames", 20), 4, 240);
+
+    auto rules = config::resolve_rule_stack("default", seed);
+    if (!rules) return 2;
+    world::World w = world::World::create(seed, *rules);
+    simulation::run_world_genesis(w, rules->identity.history_years);
+
+    JobSystem sim_jobs(threads);
+    runtime::InfiniteWorldStreamer streamer(seed, threads);
+    float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+    streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+
+    const ChunkCoord3D oc = streamer.origin_chunk();
+    simulation::transition_region_tier(w, oc, world::RealizationTier::R4);
+    (void)simulation::enable_spatial_gas_grid(w, oc, 0u, 280, -140);
+    (void)simulation::enable_coupled_surge_grid(w, oc, 0u);
+
+    runtime::FpsControllerState ctrl{};
+    std::vector<render::GpuPresentationVertex> verts;
+    std::vector<std::uint32_t> indices;
+    render::SceneLightsUbo lights{};
+
+    std::uint64_t total_sim_us = 0;
+    for (std::int64_t f = 0; f < frames; ++f) {
+        Vec3Mm drag{};
+        if (auto it = w.Hcal.surge_grids.find(streamer.origin_chunk()); it != w.Hcal.surge_grids.end()) {
+            const int gx = std::clamp(static_cast<int>(lx / 1.024f), 0, 31);
+            const int gz = std::clamp(static_cast<int>(lz / 1.024f), 0, 31);
+            drag = simulation::compute_surge_drag_force_mN(it->second, gx, gz,
+                Vec3Mm{static_cast<std::int64_t>(ctrl.vx * 1000.0f), 0, static_cast<std::int64_t>(ctrl.vz * 1000.0f)});
+        }
+        streamer.step_fps_controller(lx, ly, lz, ctrl, 0.0f, -0.5f, 0.0f, false, false, false, false, 0.05f, 0.0f, 0.0f, drag);
+        streamer.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+
+        const std::uint64_t t0 = platform::Platform::monotonic_time_us();
+        simulation::step_world_tick(w, 50, &sim_jobs);
+        const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+        total_sim_us += (t1 >= t0) ? (t1 - t0) : 0u;
+
+        streamer.update_player(lx, ly, lz, ctrl.vx, ctrl.vy, ctrl.vz, false);
+        streamer.build_render_scene(static_cast<float>(f) * 0.05f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    verts, indices, lights, nullptr, nullptr, &ctrl, 0.0f, 0.0f);
+    }
+    streamer.flush_streaming();
+
+    const std::uint64_t sim_avg_us = total_sim_us / static_cast<std::uint64_t>(frames);
+    const std::uint64_t rss_bytes = release_support::process_working_set_bytes();
+    const std::uint64_t vram_est = static_cast<std::uint64_t>(streamer.estimated_vram_bytes());
+    const std::uint32_t stalls = streamer.main_thread_mesh_stalls();
+
+    constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
+    constexpr std::uint64_t kVramBudget = 512ull * 1024ull * 1024ull;
+    const bool ok = (sim_avg_us <= 4000u) && (rss_bytes <= kRamBudget) && (vram_est <= kVramBudget) && (stalls == 0u);
+
+    JsonValue j = JsonValue::object();
+    j["ok"] = ok;
+    j["mode"] = "verify-budgets";
+    j["frames"] = frames;
+    j["sim_threads"] = static_cast<std::int64_t>(sim_jobs.worker_count());
+    j["sim_tick_avg_us"] = static_cast<std::int64_t>(sim_avg_us);
+    j["sim_budget_us"] = 4000;
+    j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);
+    j["ram_budget_bytes"] = static_cast<std::int64_t>(kRamBudget);
+    j["estimated_vram_bytes"] = static_cast<std::int64_t>(vram_est);
+    j["vram_budget_bytes"] = static_cast<std::int64_t>(kVramBudget);
+    j["main_thread_mesh_stalls"] = static_cast<std::int64_t>(stalls);
+    std::cout << j.to_canonical_json() << "\n";
+    return ok ? 0 : 1;
 }
 
 int run_inspect_presentation(const tools::CliArgs& args) {
@@ -768,14 +850,69 @@ void process_play_actions_and_movement(const platform::InputState& in,
     const bool eff_crawl_in  = bind.toggle_crawl  ? st.crawl_latched  : in.keys[bind.key_crawl];
     const bool eff_jump_in   = in.keys[bind.key_jump] || (bind.toggle_climb && st.climb_latched);
 
+    Vec3Mm surge_drag_mN{};
+    if (auto it = w.Hcal.surge_grids.find(streamer.origin_chunk()); it != w.Hcal.surge_grids.end()) {
+        const int gx = std::clamp(static_cast<int>(st.lx / 1.024f), 0, 31);
+        const int gz = std::clamp(static_cast<int>(st.lz / 1.024f), 0, 31);
+        const Vec3Mm pvel{
+            static_cast<std::int64_t>(std::llround(st.fps_ctrl.vx * 1000.0)),
+            static_cast<std::int64_t>(std::llround(st.fps_ctrl.vy * 1000.0)),
+            static_cast<std::int64_t>(std::llround(st.fps_ctrl.vz * 1000.0))
+        };
+        surge_drag_mN = simulation::compute_surge_drag_force_mN(it->second, gx, gz, pvel, 4500);
+    }
+
     streamer.step_fps_controller(st.lx, st.ly, st.lz, st.fps_ctrl,
                                  wish_x, wish_z, fly_y,
                                  eff_sprint_in, eff_jump_in, eff_crouch_in, eff_crawl_in,
-                                 dt_s, st.pitch, st.yaw);
+                                 dt_s, st.pitch, st.yaw, surge_drag_mN);
+}
+
+void sync_play_tiers_and_grids(world::World& w,
+                               runtime::InfiniteWorldStreamer& streamer,
+                               ChunkCoord3D prev_c,
+                               ChunkCoord3D cur_c)
+{
+    if (prev_c.x != 999999 && prev_c != cur_c) {
+        for (std::int64_t dz = -2; dz <= 2; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                    const ChunkCoord3D old_c{prev_c.x + dx, prev_c.y + dy, prev_c.z + dz};
+                    const std::int64_t dist = std::max({std::llabs(old_c.x - cur_c.x),
+                                                        std::llabs(old_c.y - cur_c.y),
+                                                        std::llabs(old_c.z - cur_c.z)});
+                    if (dist > 2) {
+                        simulation::transition_region_tier(w, old_c, world::RealizationTier::R0);
+                    }
+                }
+            }
+        }
+    }
+    for (std::int64_t dz = -2; dz <= 2; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                const ChunkCoord3D c{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz};
+                const std::int64_t dist = std::max({std::llabs(dx), std::llabs(dy), std::llabs(dz)});
+                const auto tier = (dist <= 1) ? world::RealizationTier::R4 : world::RealizationTier::R3;
+                simulation::transition_region_tier(w, c, tier);
+            }
+        }
+    }
+    const auto plan = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
+    if (plan) {
+        (void)simulation::enable_spatial_gas_grid(
+            w, cur_c, 0u,
+            static_cast<std::int32_t>(std::llround(plan->wind_vx * 1000.0)),
+            static_cast<std::int32_t>(std::llround(plan->wind_vz * 1000.0)));
+        if (plan->has_water) {
+            (void)simulation::enable_coupled_surge_grid(w, cur_c, 0u);
+        }
+    }
 }
 
 runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w,
                                                           runtime::InfiniteWorldStreamer& streamer,
+                                                          JobSystem& sim_jobs,
                                                           audio::Mixer& mixer,
                                                           const PlaySfxBank& sfx,
                                                           PlayState& st,
@@ -958,13 +1095,17 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w,
     if (recording_replay && st.frame_num > 0u && (st.frame_num % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
     }
-    simulation::step_world_tick(w, 50);
+    simulation::step_world_tick(w, 50, &sim_jobs);
 
     streamer.update_player(st.lx, st.ly, st.lz, st.fps_ctrl.vx, st.fps_ctrl.vy, st.fps_ctrl.vz, offscreen);
     if (streamer.origin_chunk() != st.prev_acoustics_chunk) {
+        const ChunkCoord3D prev_c = st.prev_acoustics_chunk;
         st.prev_acoustics_chunk = streamer.origin_chunk();
         const auto acp = streamer.ensure_plan(st.prev_acoustics_chunk.x, st.prev_acoustics_chunk.y, st.prev_acoustics_chunk.z);
         mixer.configure_cavern_acoustics(acp->chamber_volume_m3, acp->chamber_surface_m2, acp->rock_absorption);
+        if (!recording_replay) {
+            sync_play_tiers_and_grids(w, streamer, prev_c, st.prev_acoustics_chunk);
+        }
     }
     return env;
 }
@@ -1154,9 +1295,12 @@ void render_play_frame(render::VulkanRenderer& vk,
                        float look_dx, float look_dy, float look_dz)
 {
     render::HudCanvas hud(ropts.width, ropts.height, &atlas);
-    const auto lamp = !w.Hcal.chambers.empty()
-        ? simulation::evaluate_safety_lamp(w.Hcal.chambers[0], 1)
-        : simulation::SafetyLampReading{};
+    simulation::SafetyLampReading lamp{};
+    if (auto git = w.Hcal.gas_grids.find(streamer.origin_chunk()); git != w.Hcal.gas_grids.end()) {
+        lamp = simulation::sample_spatial_gas_lamp(git->second, st.lx, streamer.last_breathing_gas_zone(), st.lz);
+    } else if (!w.Hcal.chambers.empty()) {
+        lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
+    }
     build_play_hud(hud, ropts.width, ropts.height, w, streamer, cur_plan, env, lamp, st, look_dx, look_dy, look_dz);
     vk.upload_glyph_atlas(atlas);
 
@@ -1265,7 +1409,9 @@ int run_play(const tools::CliArgs& args) {
         (void)qa_srv.start(static_cast<std::uint16_t>(args.get_i64("input-listen", 19777)));
     }
 
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, static_cast<std::uint32_t>(args.get_i64("threads", 0)));
+    const std::uint32_t sim_threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
+    JobSystem sim_jobs(sim_threads);
+    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads);
     PlayState st{};
     st.prefer_natural_voice = args.has("natural-voice");
     const std::string world_path = args.get("world", "");
@@ -1400,7 +1546,7 @@ int run_play(const tools::CliArgs& args) {
         if (!st.paused) {
             process_play_actions_and_movement(in, w, streamer, mixer, sfx, st, recording_replay, replay_rec,
                                               dt_s, look_dx, look_dy, look_dz, lp_cut);
-            env = step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay, replay_rec,
+            env = step_play_world_and_audio(w, streamer, sim_jobs, mixer, sfx, st, offscreen, recording_replay, replay_rec,
                                             dt_s, lp_cut);
         }
 
@@ -1456,13 +1602,14 @@ int main(int argc, char** argv) {
                   << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
                   << "                  [--toggle-crouch] [--toggle-sprint] [--toggle-climb] [--flicker-cap <0..8>]\n"
                   << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
-                  << "                  [--smoke | --determinism-check | --hash-geometry | --inspect-presentation | --version]\n"
+                  << "                  [--smoke | --determinism-check | --verify-budgets | --hash-geometry | --inspect-presentation | --version]\n"
                   << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n";
         return 0;
     }
     const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
     if (args.has("replay-file")) return run_replay_file(args);
     if (args.has("hash-geometry")) return run_hash_geometry(args);
+    if (args.has("verify-budgets")) return run_verify_budgets(args);
     if (args.has("smoke")) return run_smoke(threads);
     if (args.has("determinism-check")) return run_determinism_check(threads);
     if (args.has("inspect-presentation")) return run_inspect_presentation(args);
