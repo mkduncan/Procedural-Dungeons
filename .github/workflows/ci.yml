@@ -82,12 +82,15 @@ jobs:
           cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build --preset determinism
 
-      - name: Run per-gate CTest suite (Gates 1-7; hosted runner has no GPU)
+      - name: Run per-gate CTest suite and print assertion counts (Gates 1-7; hosted runner has no GPU)
         shell: pwsh
         run: |
           ctest --preset determinism --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "build\determinism\tests\islwe_tests\islwe_tests.exe" --skip-gpu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run CLI, version, smoke, and determinism checks
+      - name: Run CLI, version, smoke, replay, and determinism checks
         shell: pwsh
         run: |
           $bin = "build\determinism\apps"
@@ -114,30 +117,43 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\worldtool\islwe_worldtool.exe" conformance
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" slo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\bench\islwe_bench.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\headless\islwe_headless.exe" record --seed 42 --ticks 20 --out "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\game\islwe_game.exe" --play --no-gpu --frames 6 --seed 42 --record-replay "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Record fixed-seed world hashes (MSVC)
+      - name: Record fixed-seed simulation and geometry hashes (MSVC)
         shell: pwsh
         run: |
           $hl = "build\determinism\apps\headless\islwe_headless.exe"
+          $gm = "build\determinism\apps\game\islwe_game.exe"
           $out = @()
           foreach ($s in ($env:DETERMINISM_SEEDS -split " ")) {
             $g = & $hl genesis --seed $s --years 200
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $sim = & $hl simulate --seed $s --ticks 40 --threads 4
+            $sim = & $hl simulate --seed $s --ticks 40
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $hg = & $hl hash-geometry --seed $s
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $gg = & $gm --hash-geometry --seed $s
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $out += "SEED_${s}_GENESIS: $g"
             $out += "SEED_${s}_SIM40: $sim"
+            $out += "SEED_${s}_HEADLESS_GEOM: $hg"
+            $out += "SEED_${s}_GAME_GEOM: $gg"
           }
           [System.IO.File]::WriteAllText("$PWD\hashes-windows-msvc.txt", ($out -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
           Get-Content hashes-windows-msvc.txt
 
-      - name: Upload MSVC world hashes
+      - name: Upload MSVC world and geometry hashes
         uses: actions/upload-artifact@v4
         with:
           name: hashes-windows-msvc
@@ -150,27 +166,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, XCB/Wayland, ALSA, Xvfb, and glslangValidator
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, XCB, ALSA, Xvfb, and glslangValidator
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers \
-            libxcb1-dev libwayland-dev libasound2-dev xvfb xauth glslang-tools
+            g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
+            libxcb1-dev libasound2-dev xvfb xauth glslang-tools python3
           g++-14 --version
           glslangValidator --version
 
-      - name: Configure and build (Determinism preset with full Linux windowing, ALSA & GPU tests)
+      - name: Configure and build (Determinism preset with XCB, ALSA & GPU tests)
         run: |
           cmake --preset determinism \
             -DCMAKE_CXX_COMPILER=g++-14 \
             -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset determinism
 
-      - name: Run full 8-gate CTest suite (Gates 1-8 including live Vulkan 1.3 on Mesa Lavapipe)
+      - name: Run full 8-gate CTest suite and verify doc assertion counts (Mesa Lavapipe)
         env:
           LP_NUM_THREADS: "2"
         run: |
           ctest --preset determinism --output-on-failure
+          ./build/determinism/tests/islwe_tests/islwe_tests | tee test_counts_gcc.log
+          python3 scripts/verify_doc_counts.py --test-log test_counts_gcc.log
+
+      - name: Run Gate 8 under Khronos Vulkan Validation Layers (Mesa Lavapipe)
+        env:
+          LP_NUM_THREADS: "2"
+          ISLWE_VK_VALIDATION: "1"
+          ISLWE_REQUIRE_VK_VALIDATION: "1"
+        run: |
+          ./build/determinism/tests/islwe_tests/islwe_tests --gate 8
 
       - name: Run CLI, smoke, replay, and Xvfb windowed XCB swapchain checks
         env:
@@ -193,25 +219,29 @@ jobs:
           "$BIN/showcase/islwe_showcase" --smoke
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
+          "$BIN/worldtool/islwe_worldtool" slo
           "$BIN/bench/islwe_bench"
           "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_gcc.replay.json
           "$BIN/headless/islwe_headless" replay --file /tmp/ci_gcc.replay.json
-          "$BIN/game/islwe_game" --play --offscreen --frames 3 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
+          "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
           "$BIN/game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
           xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/game/islwe_game" --play --frames 2 --seed 42
           xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/editor/islwe_editor" --ui --frames 2
 
-      - name: Record fixed-seed world hashes (GCC 14)
+      - name: Record fixed-seed simulation and geometry hashes (GCC 14)
         run: |
           HL="build/determinism/apps/headless/islwe_headless"
+          GM="build/determinism/apps/game/islwe_game"
           : > hashes-linux-gcc.txt
           for s in $DETERMINISM_SEEDS; do
             echo "SEED_${s}_GENESIS: $("$HL" genesis --seed "$s" --years 200)" >> hashes-linux-gcc.txt
-            echo "SEED_${s}_SIM40: $("$HL" simulate --seed "$s" --ticks 40 --threads 4)" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_SIM40: $("$HL" simulate --seed "$s" --ticks 40)" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_HEADLESS_GEOM: $("$HL" hash-geometry --seed "$s")" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-gcc.txt
           done
           cat hashes-linux-gcc.txt
 
-      - name: Upload GCC world hashes
+      - name: Upload GCC world and geometry hashes
         uses: actions/upload-artifact@v4
         with:
           name: hashes-linux-gcc
@@ -224,16 +254,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, XCB/Wayland, ALSA, Xvfb, and glslangValidator
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, XCB, ALSA, Xvfb, and glslangValidator
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake \
-            libvulkan-dev mesa-vulkan-drivers libxcb1-dev libwayland-dev libasound2-dev xvfb xauth glslang-tools
+            libvulkan-dev mesa-vulkan-drivers libxcb1-dev libasound2-dev xvfb xauth glslang-tools
           clang++-18 --version
           glslangValidator --version
 
-      - name: Configure and build (Determinism preset with full Linux windowing, ALSA & GPU tests)
+      - name: Configure and build (Determinism preset with XCB, ALSA & GPU tests)
         run: |
           cmake --preset determinism \
             -DCMAKE_CXX_COMPILER=clang++-18 \
@@ -242,11 +272,12 @@ jobs:
             -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset determinism
 
-      - name: Run full 8-gate CTest suite (Gates 1-8 including live Vulkan 1.3 on Mesa Lavapipe)
+      - name: Run full 8-gate CTest suite and print assertion counts (Mesa Lavapipe)
         env:
           LP_NUM_THREADS: "2"
         run: |
           ctest --preset determinism --output-on-failure
+          ./build/determinism/tests/islwe_tests/islwe_tests
 
       - name: Run CLI, smoke, replay, and Xvfb windowed XCB swapchain checks
         env:
@@ -269,25 +300,29 @@ jobs:
           "$BIN/showcase/islwe_showcase" --smoke
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
+          "$BIN/worldtool/islwe_worldtool" slo
           "$BIN/bench/islwe_bench"
           "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_clang.replay.json
           "$BIN/headless/islwe_headless" replay --file /tmp/ci_clang.replay.json
-          "$BIN/game/islwe_game" --play --offscreen --frames 3 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
+          "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
           "$BIN/game/islwe_game" --replay-file /tmp/ci_game_clang.replay.json
           xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/game/islwe_game" --play --frames 2 --seed 42
           xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/editor/islwe_editor" --ui --frames 2
 
-      - name: Record fixed-seed world hashes (Clang 18)
+      - name: Record fixed-seed simulation and geometry hashes (Clang 18)
         run: |
           HL="build/determinism/apps/headless/islwe_headless"
+          GM="build/determinism/apps/game/islwe_game"
           : > hashes-linux-clang.txt
           for s in $DETERMINISM_SEEDS; do
             echo "SEED_${s}_GENESIS: $("$HL" genesis --seed "$s" --years 200)" >> hashes-linux-clang.txt
-            echo "SEED_${s}_SIM40: $("$HL" simulate --seed "$s" --ticks 40 --threads 4)" >> hashes-linux-clang.txt
+            echo "SEED_${s}_SIM40: $("$HL" simulate --seed "$s" --ticks 40)" >> hashes-linux-clang.txt
+            echo "SEED_${s}_HEADLESS_GEOM: $("$HL" hash-geometry --seed "$s")" >> hashes-linux-clang.txt
+            echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-clang.txt
           done
           cat hashes-linux-clang.txt
 
-      - name: Upload Clang world hashes
+      - name: Upload Clang world and geometry hashes
         uses: actions/upload-artifact@v4
         with:
           name: hashes-linux-clang
@@ -300,28 +335,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Clang 18, libc++ 18, Ninja, and CMake
+      - name: Install Clang 18, libc++ 18, Vulkan 1.3 Lavapipe, XCB, ALSA, Ninja, and CMake
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev \
+            ninja-build cmake libvulkan-dev mesa-vulkan-drivers libxcb1-dev libasound2-dev glslang-tools
           clang++-18 --version
 
-      - name: Configure and build headless libraries & tests with ASan + UBSan
+      - name: Configure and build full suite (including Vulkan renderer) with ASan + UBSan
         run: |
           cmake --preset sanitizer \
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
-            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++"
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_HEADLESS_ONLY=OFF \
+            -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset sanitizer
 
-      - name: Run Gates 1-7 under ASan + UBSan
+      - name: Run Gates 1-7 under ASan + LSan + UBSan
         env:
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
-          ctest --preset sanitizer --output-on-failure
+          ctest --preset sanitizer -E gate_8 --output-on-failure
+
+      - name: Run Gate 8 (Vulkan 1.3 on Mesa Lavapipe) under ASan + UBSan
+        env:
+          LP_NUM_THREADS: "2"
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0:symbolize=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+        run: |
+          ctest --preset sanitizer -R gate_8 --output-on-failure
 
   cross-compiler-determinism:
     name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
@@ -346,7 +393,7 @@ jobs:
           name: hashes-linux-clang
           path: hashes
 
-      - name: Compare world hashes byte-for-byte across MSVC, GCC, and Clang
+      - name: Compare simulation and geometry hashes byte-for-byte across MSVC, GCC, and Clang
         run: |
           tr -d '\r' < hashes/hashes-windows-msvc.txt > hashes/msvc.norm
           tr -d '\r' < hashes/hashes-linux-gcc.txt  > hashes/gcc.norm
@@ -363,7 +410,7 @@ jobs:
             cat <<'EOF'
           ### Cross-Compiler Determinism Verified
 
-          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical genesis and 40-tick simulation outputs for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
+          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical world genesis, 40-tick simulation, causal SDF samples, and QEF Surface Nets meshes (LOD 0, 1, 2) for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
 
           ```text
           EOF

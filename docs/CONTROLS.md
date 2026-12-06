@@ -1,6 +1,6 @@
 # Controls & Workbench Reference
 
-> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) is supported natively on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — XCB / Wayland + `/dev/input/js0` gamepad + ALSA `48 kHz`).
+> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — **XCB** on X11/XWayland + `/dev/input/js0` gamepad + ALSA `48 kHz`; verified under `Xvfb` + Mesa Lavapipe in CI, untested on physical Linux desktops and audio/gamepad hardware).
 
 ## 1. Shipping First-Person Game (`islwe_game --play`)
 
@@ -24,7 +24,7 @@
 | `G` | Throw ignited magnesium flare (illuminates shafts & dazzles photophobic lurkers; ignites `5%–15% CH4` pockets!) or acoustic echo stone |
 | `B` / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Anchor forged steel piton & guideline cord / Inspect gyroscopic survey transit |
 | `K` / `X` | Place **Checkpoint Breadcrumb Waystone** (respawn anchor) / Toggle **Explored-Only Return Path Beacon** |
-| `V` (`Shift+V`) | Synthesize spoken safety status (`Shift+V` toggles Natural OS SAPI5 voice vs. `Q16.16` Klatt formant voice on Windows) |
+| `V` (`Shift+V`) | Synthesize spoken safety status using built-in deterministic `Q16.16` Klatt speech (`Shift+V` or `--natural-voice` toggles optional offline Windows SAPI5 voice) |
 
 ### Field Crafting, Accessibility, Session Replays & Persistence
 | Input / CLI Flag | Action |
@@ -35,7 +35,9 @@
 | `F5` / `F9` | Transactional Quick-Save (`quicksave.islwe` dual-superblock commit) / Quick-Load |
 | `--bindings <file.json>` | Load custom JSON keymap, mouse/gamepad sensitivity, deadzone, and hold/toggle preferences |
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |
-| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-signed `ISLWE-REPLAY-V2` deterministic session or verify bit-identical playback |
+| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V2` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu` on GPU-less hosts) |
+| `--cx <x> --cy <y> --cz <z> [--yaw-deg <d>] [--pitch-deg <d>]` | Start `--play` directly at chunk `(x, y, z)` with optional initial camera angles (useful with `--offscreen --screenshot <out.bmp>`) |
+| `--hash-geometry [--seed <u64>]` | Deterministically hash generated chunk SDFs and Surface Nets meshes (LOD 0, 1, 2) across `(0,0,0)`, `(1,0,0)`, `(0,-1,0)`, `(0,0,1)` |
 
 ---
 
@@ -45,7 +47,7 @@ Provides a resizable `1440×900` interactive Vulkan 1.3 viewport with five diagn
 
 1. **`WORLD 3D`:** Live infinite $\mathbb{Z}^3$ cavern streaming, 7×7 click-to-teleport multi-slice radar, shade-mode selector (`Lit GGX PBR`, `Normals`, `Albedo`, `Depth`, `LOD Tiers`), `CH4` halo / silt turbidity / piezoelectric flash sliders, Breadcrumb (`K`) & Return Beacon (`X`) controls, and `+1,073 km` macro-province jump.
 2. **`ASSETS & PBR`:** Interactive turntable for all **24 procedural 3D skeletal/rigid subjects** and **12 coupled PBR material classes** with live English, `en-XA` pseudo-locale, and shaped Right-to-Left Arabic (`ar`) HUD verification.
-3. **`AUDIO & VOICE`:** Live 48 kHz 5-bus mixer telemetry, physical modal/waveguide SFX triggers, cultural DP music generator (`Delver`, `Deepfolk`, `PluckedChamber`), and natural 48 kHz + Klatt formant speech synthesis through Sabine 8-line Hadamard FDN cavern reverb.
+3. **`AUDIO & VOICE`:** Live 48 kHz 5-bus mixer telemetry, physical modal/waveguide SFX triggers, cultural DP music generator (`Delver`, `Deepfolk`, `PluckedChamber`), and deterministic `Q16.16` Klatt formant speech (default; optional offline Windows SAPI5 mode) through Sabine 8-line Hadamard FDN cavern reverb.
 4. **`GEOLOGY & HYDRO`:** Real-time lithology, depth regime, speleogenetic process, hydrothermal ore grade, chamber gas (`O2`/`CH4`/pH), and Hoek-Brown safety factor readout.
 5. **`PERSISTENCE`:** Live `.islwe` V2 container checkpoint save, corruption injection, reverse-scan recovery, and compaction verification.
 

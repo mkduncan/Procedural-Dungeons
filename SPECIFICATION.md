@@ -11,7 +11,7 @@
 ## Table of Contents
 
 - **Part 1 — Product Vision, Normative Conventions, and Architectural Axioms**
-- **Part 2 — Clean-Room Repository Layout, Acyclic Module Graph, and CMake Build System**
+- **Part 2 — Repository Layout, Acyclic Module Graph, and CMake Build System**
 - **Part 3 — Foundational Types, Checked Numerics, Cryptographic Primitives, Randomness, Unbounded 3D Coordinates, Noise, and Serialization**
 - **Part 4 — True 3D Volumetric Signed Distance Fields (SDF), Sparse Bricks, and 6-Face Watertight Dual-Feature Surface Extraction**
 - **Part 5 — Typed World State Channels and Multi-Scale Causal Architecture**
@@ -76,7 +76,7 @@ This specification is completely self-contained and requires zero external docum
 
 ---
 
-# Part 2 — Clean-Room Repository Layout, Acyclic Module Graph, and CMake Build System
+# Part 2 — Repository Layout, Acyclic Module Graph, and CMake Build System
 
 ## 2.1 Compiler & Floating-Point Determinism Discipline
 
@@ -133,8 +133,8 @@ Procedural-Dungeons/
 ├── islwe_media/                      # Layer 5: 24 procedural 3D subjects, 12 coupled PBR maps, physical SFX, DP music, Klatt TTS
 ├── islwe_audio/                      # Layer 6: Portal diffraction, Sabine 8-line Hadamard FDN, echolocation, binaural 5-bus mixer
 ├── islwe_text/                       # Layer 6: Localization catalog, UTF-8 NFC, self-contained Arabic shaper, Bidi, R8 glyph atlas
-├── islwe_platform/                   # Layer 6: Native OS windowing (Win32 / XCB-Wayland), raw mouse, gamepad, high-res timing
-├── islwe_render_vk/                  # Layer 6: Vulkan 1.3 GGX PBR, 6-face lantern shadow cubemap, volumetric scatter, 2D HUD, BMP
+├── islwe_platform/                   # Layer 6: Native OS windowing (Win32 / XCB), raw mouse, gamepad, high-res timing
+├── islwe_render_vk/                  # Layer 7: Vulkan 1.3 GGX PBR, 6-face lantern shadow cubemap, volumetric scatter, 2D HUD, BMP
 ├── islwe_release_support/            # Layer 6: Crash signal handler, structured support bundle writer, manifest integrity audit
 ├── islwe_tools_common/               # Layer 7: CLI parser, .islwepak packager, world diff/repair/compact/seedscan helpers
 ├── apps/
@@ -725,7 +725,7 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
 3. **Boyle's-Law Sealed Air-Bells & Millilitre Conservation:**
    - Sealed chambers (`sealed == true && !vented`) track compressible headspace $P_{\text{gas}} = n_{\text{tot}} R T_{\text{mK}} / \max(V_{\text{gross}} - V_{\text{water}}, V_{\text{gas,min}})$, creating pressurized **air-bell pockets** beyond flooded phreatic siphons.
    - Across every tick with zero external boundary source/sink: $\sum_i V_{\text{water},i}(t + \Delta t) \equiv \sum_i V_{\text{water},i}(t)$ **to the exact millilitre**.
-4. **Coupled Local 2.5D Shallow-Water Surge Waves (`FlashFloodGrid`):**
+### 8.1.4 Coupled Local 2.5D Shallow-Water Surge Waves (`FlashFloodGrid`)
    - Whenever a `SluiceGate` opens, mining breaches an adjacent water-filled chamber ($\Delta h > 0.35\text{ m}$), or an `AquiferFlood` triggers in an `R4` chunk, conserved transfer volume $\Delta V_{\text{mL}}$ injects into a chunk-local `32 × 32` (`1.024 m` cell) hydrostatic pipe-model shallow-water grid (`water_col_mm[x][z]`, `flux_n/s/e/w_mL`):
      - Water cascades visibly down stairs, drifts, and canyons at gravity wave speed $c = \sqrt{g h}$, applying drag impulse $\mathbf{F}_{\text{drag}} = \frac{1}{2}\rho C_d A \|\mathbf{v}_w - \mathbf{v}_e\|(\mathbf{v}_w - \mathbf{v}_e)$ to loose items, crates, and wading characters, extinguishing floor-level flames with steam hiss, and draining conservatively into the receiving `HydroGraph` sump node!
 5. **Exothermic Pyrite Acid Mine Drainage (`AMD`):**
@@ -746,7 +746,7 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
    - Its fine brass/iron wire-gauze cylinder cools flame fronts below $\text{CH}_4$ ignition temperature (never triggering deflagration while intact) and provides diegetic real-time gas diagnostics:
      - **$X_{\text{CH4}} \in [0.010, 0.049]$:** A **pale-blue methane aureole cap ("gas halo")** rises above the yellow wick flame (`uLights.env_params.z` shifts halo height & cyan-blue tint proportionally).
      - **$X_{\text{O2}} < 0.165$:** Flame dims, reddens, and **extinguishes at $X_{\text{O2}} < 0.125$**, giving unmistakable advance warning of chokedamp before player hypoxia ($X_{\text{O2}} < 0.100$).
-4. **Barometric Tide & Thermal Chimney-Effect Cave Wind:**
+### 8.2.4 Barometric Tide & Thermal Chimney-Effect Cave Wind
    - Conduit air draft solves $Q_{ij} = G_{ij}\operatorname{sgn}(\Delta P_{\text{draft}})\sqrt{|\Delta P_{\text{draft}}|}$ driven by slow planetary barometric oscillation $P_{\text{baro}}(t)$ across surface-linked epikarst shafts and thermal buoyancy head $\Delta P_{\text{chimney}} = (\rho_i - \rho_j) g (z_j - z_i)$ above deep geothermal vents—advecting smoke, spores, steam, and olfactory scent trails across `Gamma`.
 
 ## 8.3 Hoek-Brown / Voussoir Arch Rock Mechanics & Deep Rockbursts (`islwe_simulation::structure`)
@@ -1163,9 +1163,9 @@ All synthesizers output finite `[-1.0f, +1.0f]` float32 PCM (zero `NaN`/`Inf`):
    - `r2_q16 = mul_q16(r_q16, r_q16)`, `b1_q16 = 2LL * mul_q16(r_q16, cos_q16(w_q16))`
    - **Exact Unity-DC Gain:** `A_q16 = 65536LL - b1_q16 + r2_q16` (`A_q16 + b1_q16 - r2_q16 == 65536` identically!)
    - Step `y_k[n] = mul_q16(A_q16, x_k[n]) + mul_q16(b1_q16, y_k[n-1]) - mul_q16(r2_q16, y_k[n-2])`, coupled with a `Q16.16` **Klatt nasal pole-zero anti-resonator pair** (`r_np` at `270 Hz` + `AntiResonatorQ16 z_nz` notch at `465 Hz` with anticipatory/carryover vowel nasalization), `165 Hz` subglottal chest resonance, lip radiation `y_out[n] = y_5[n] - mul_q16(62915LL, y_5[n-1])`, and a 3-band parallel consonant bank. Subtitles `MUST` always derive directly from `plan.surface_nfc`.
-   - **Expressive Per-Clause ToBI Prosody, 420+ Word CMU-Stressed Lexicon & Connected-Speech Allophony:** Segments text at punctuation/conjunctions into `ClauseSpan` intonation phrases (`CommaContinuation` `L-H%` pre-boundary rise + fresh F0 reset, `DeclarativeStop` `!H*` downstepped nuclear accents + `L-L%` cadence, `YesNoQuestion` `L* H-H%` interrogative rise, `WhQuestion` early focus peak, and `Exclamation` `H*!` expanded register); resolves primary/secondary/unstressed lexical stress (`0` schwa reduction vs. `1` nuclear prominence) via a 420+ word CMU ARPAbet lexicon + morphological prefix/suffix rules; applies `28 ms` voiced intervocalic alveolar flapping (`P_DX` `[ɾ]` in `"water"`, `"steady"`, cross-word sandhi), post-`/s/` stop de-aspiration, softened coda stops, dynamic Fant-LF open quotient (`OQ`), segmental microprosody, and pre-phrase inhalation whispers.
-4. **Presentation-Layer Multi-Persona Offline OS Speech Extension (`islwe_audio::synthesize_speech_48k`):**
-   - Alongside `islwe_media::voice::synthesize_klatt_speech` (`Layer 5`), interactive presentation (`Layer 6`, `islwe_audio`) `MAY` expose `VoiceEngineMode::NaturalOfflineOs` (`"VOICE-SAPI5-OFFLINE-48KHZ"` on Windows via built-in offline COM `ISpVoice` enumerating `Speech_OneCore\Voices` + `SPCAT_VOICES` to match gender/persona from `pitch_hz` & `voice_seed`, driving clause-by-clause SAPI5 `<rate>`/`<pitch>`/`<volume>`/`<emph>`/`<silence>` prosody contours into `CreateStreamOnHGlobal` at `48,000 Hz` PCM with `175 Hz` vocal-chest warmth and dynamic `>4.8 kHz` sibilance de-essing, zero external libraries, zero network calls, zero temporary files).
+   - **Expressive Per-Clause ToBI Prosody, 744-Word CMU-Stressed Lexicon & Connected-Speech Allophony:** Segments text at punctuation/conjunctions into `ClauseSpan` intonation phrases (`CommaContinuation` `L-H%` pre-boundary rise + fresh F0 reset, `DeclarativeStop` `!H*` downstepped nuclear accents + `L-L%` cadence, `YesNoQuestion` `L* H-H%` interrogative rise, `WhQuestion` early focus peak, and `Exclamation` `H*!` expanded register); resolves primary/secondary/unstressed lexical stress (`0` schwa reduction vs. `1` nuclear prominence) via a 744-word CMU ARPAbet lexicon + morphological prefix/suffix rules; applies `28 ms` voiced intervocalic alveolar flapping (`P_DX` `[ɾ]` in `"water"`, `"steady"`, cross-word sandhi), post-`/s/` stop de-aspiration, softened coda stops, dynamic Fant-LF open quotient (`OQ`), segmental microprosody, and pre-phrase inhalation whispers.
+4. **Optional Presentation-Layer Offline OS Speech Extension (`islwe_audio::synthesize_speech_48k`):**
+   - Built-in deterministic `islwe_media::voice::synthesize_klatt_speech` (`VOICE-KLATT-DIAGNOSTIC-v2`) `SHOULD` be the default voice backend on all platforms. Alongside it, interactive presentation (`Layer 6`, `islwe_audio`) `MAY` expose opt-in `VoiceEngineMode::NaturalOfflineOs` (`"VOICE-SAPI5-OFFLINE-48KHZ"` on Windows via built-in offline COM `ISpVoice` enumerating `Speech_OneCore\Voices` + `SPCAT_VOICES` to match gender/persona from `pitch_hz` & `voice_seed`, driving clause-by-clause SAPI5 `<rate>`/`<pitch>`/`<volume>`/`<emph>`/`<silence>` prosody contours into `CreateStreamOnHGlobal` at `48,000 Hz` PCM with `175 Hz` vocal-chest warmth and dynamic `>4.8 kHz` sibilance de-essing, zero external libraries, zero network calls, zero temporary files).
    - Output is routed directly through per-voice binaural ITD/ILD spatialization, portal low-pass occlusion, and Sabine 8-line Walsh-Hadamard FDN cavern reverb, with live user toggle (`Shift+V` / Showcase `VOICE` selector) and automatic deterministic fallback to `VOICE-KLATT-DIAGNOSTIC-v2` on headless/POSIX hosts without altering `identity_hash` or `gameplay_hash`.
 
 ## 14.5 Self-Contained Multilingual Catalog, Contextual Arabic Shaper, Bidi Resolver, and `R8` Glyph Atlas (`islwe_text`)
@@ -1691,7 +1691,7 @@ void main() {
 
 # Part 17 — Platform Windowing, Input Mapping, Loopback Automation Protocol, and Queue-Paced Audio Output
 
-1. **`islwe::platform::Platform`:** Native Win32 (`RegisterClassExW`, `CreateWindowExW`, `WM_INPUT` HID `0x01/0x02` raw mouse deltas, XInput gamepad, `vkCreateWin32SurfaceKHR`) and POSIX/Linux XCB/Wayland (`vkCreateXcbSurfaceKHR` / `vkCreateWaylandSurfaceKHR`), cleanly bypassing window creation when `video == false`.
+1. **`islwe::platform::Platform`:** Native Win32 (`RegisterClassExW`, `CreateWindowExW`, `WM_INPUT` HID `0x01/0x02` raw mouse deltas, XInput gamepad, `vkCreateWin32SurfaceKHR`) and POSIX/Linux XCB (`vkCreateXcbSurfaceKHR`, running on X11 and XWayland), cleanly bypassing window creation when `video == false`.
 2. **`islwe::audio::AudioDevice`:** Lock-free SPSC queue-paced `48,000 Hz` 2-channel interleaved `float32` output (WASAPI shared-mode `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` on Windows; non-blocking ALSA `SND_PCM_FORMAT_FLOAT_LE` on Linux), pumping `Mixer::render_block` until `queued_bytes() >= 38,400` (`100 ms`) with zero frame-rate pitch coupling and graceful silent mixing on hardware-free hosts.
 3. **Loopback NDJSON QA Server (`--input-listen [port]`):** Binds strictly to `127.0.0.1`, accepting `move`, `look`, `stance`, `hammer_tap`, `sluice`, `blaze`, `interact`, `pause`, and `status`.
 
@@ -1703,7 +1703,7 @@ void main() {
 
 - **`--play [--windowed] [--new] [--world <path.islwe>] [--preset <stack_id>] [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>] [--flicker-cap <0..8>] [--toggle-crouch] [--toggle-sprint] [--toggle-climb] [--record-replay <out.replay.json>] [--input-listen [port]]`:**
   Launches the live 3D Vulkan 1.3 subterranean universe (`vkCmdBeginRendering` + `vkCmdPipelineBarrier2`, live window resize) across Ancient Dungeons, Delver Mines, Crystal Rifts, Flooded Grottoes, and multi-district 3D `SubterraneanSettlement` holds (`(0,0,1)` and procedural hold coordinates) with async $3 \times 3 \times 3$ `LOD0` + `LOD1`/`LOD2` `InfiniteWorldStreamer`, 6-face cubemap lantern shadows, multi-scattering GGX PBR, top-right multi-slice subterranean radar & magnetic/gyro compass (`[`/`]` slice, `Tab` zoom, non-color-solely geometric icons), lamp-oil/stamina/HP survival gauges, mass-balanced field crafting (`1` Fungal Poultice, `2` Lamp Oil Press, `3` Piton/Flare Forge), Checkpoint Breadcrumb & Explored-Only Return Beacon (`K`/`X`), live V2 `.islwe` transactional quick-save/load (`F5`/`F9`), hammer-tap echolocation, chalk blazes, guideline reels, adaptive 48 kHz music, Hadamard FDN cavern acoustics, and dual-tier Natural OS / Klatt speech (`V` / `Shift+V`) with synchronous captions. Fails closed if `--world` is missing without `--new` or `--preset` is invalid.
-- **`--replay-file <in.replay.json>`:** Verifies the BLAKE3 signature (`session_blake3`), `identity_hash`, and `gameplay_hash` of a recorded `ISLWE-REPLAY-V2` session, replays all recorded commands deterministically, and exits `0` iff the resulting `authoritative_hash` matches `expected_final_hash` (`exit 2` on tamper or mismatch).
+- **`--replay-file <in.replay.json>`:** Verifies the BLAKE3 integrity checksum (`session_blake3`), `identity_hash`, `gameplay_hash`, and intermediate `checkpoints[]` of a recorded `ISLWE-REPLAY-V2` command-and-checkpoint session, replays all recorded commands deterministically, and exits `0` iff all checkpoints and the final `authoritative_hash` match (`exit 2` on tamper or mismatch).
 - **`--smoke`, `--determinism-check`, `--inspect-presentation`, `--slice`:** Headless/verification modes printing canonical JSON (`exit 0` iff `"ok":true`).
 
 ## 18.2 `islwe_showcase` — Interactive Visual & Audio QA Workbench (`launch_qa_showcase.cmd` / `.sh`)
@@ -1765,7 +1765,7 @@ A conformant implementation `MUST` ship a self-contained C++23 `islwe_tests` exe
 8. **Cross-Build Determinism & Shadowed GGX Vulkan Render Gate:**
    - Verify bit-identical canonical JSON stdout between `Dev` and `Determinism` builds (`--threads 1` vs `--threads 4`), and capture $\ge 8$ multi-chunk/multi-depth Vulkan `.bmp` screenshots verifying smooth-normal GGX lighting, 6-face cubemap lantern shadows, and readable HUD text.
 
-## 20.2 Recommended 10-Phase Clean-Room Implementation Sequence for an Autonomous C/C++ Agent
+## 20.2 Recommended 10-Phase Implementation Sequence for an Autonomous C/C++ Agent
 
 1. **Phase 1 — Foundation (`islwe_core`, `islwe_math`, `islwe_config`):** `Status`/`Result`, `JobSystem`, checked 64/128 math, `isqrt64`/`isqrt128`, `floor_div`/`floor_mod`, warning-clean `CRC-32C`, full `BLAKE3-256`, `Philox-4x32-10`, power-of-two 3D `WorldPosition`, minimax `Q16.16` trig/exp & CORDIC `atan2`, 3D noise/Worley, exact 256-bit predicates, `ScopedDeterministicFp`, UTF-8, Canonical JSON, and Quality-Tier config stack.
 2. **Phase 2 — Volumetric SDF & 6-Face Surface Extraction (`islwe_geometry`):** `SdfGraph`, `SweepSegFrame`, AABB-pruned CSG, sparse `128 mm` $16^3$ bricks, and 6-face haloed (`35³`) QEF Dual-Feature Surface Nets with analytical SDF normals.
