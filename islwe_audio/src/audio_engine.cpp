@@ -582,9 +582,11 @@ void AudioDevice::hardware_thread_main() {
     cleanup();
 #elif defined(ISLWE_HAS_ALSA)
     // Non-blocking ALSA 48,000 Hz 2-channel interleaved SND_PCM_FORMAT_FLOAT_LE output (§17.2)
-    // Gracefully falls back to silent software mixing on soundcard-less hosts/containers.
+    // Supports ISLWE_ALSA_DEVICE override (e.g. "null" in CI); gracefully falls back on cardless hosts.
+    const char* env_dev = std::getenv("ISLWE_ALSA_DEVICE");
+    const char* alsa_dev = (env_dev && env_dev[0] != '\0') ? env_dev : "default";
     snd_pcm_t* pcm = nullptr;
-    if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0 || !pcm) {
+    if (snd_pcm_open(&pcm, alsa_dev, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0 || !pcm) {
         return;
     }
     if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
@@ -596,7 +598,7 @@ void AudioDevice::hardware_thread_main() {
 
     {
         std::lock_guard<std::mutex> lk(state_mtx_);
-        backend_name_ = "ALSA-Float32-48kHz";
+        backend_name_ = std::string("ALSA-Float32-48kHz (") + alsa_dev + ")";
     }
     hardware_active_.store(true, std::memory_order_release);
 

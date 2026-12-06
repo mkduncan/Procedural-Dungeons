@@ -571,8 +571,14 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 #else
             return Status{StatusCode::Unsupported, "Vulkan XCB surface extension was not compiled in"};
 #endif
+        } else if (opts.window.backend == platform::WindowBackend::Wayland) {
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+            inst_exts.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+#else
+            return Status{StatusCode::Unsupported, "Vulkan Wayland surface extension was not compiled in"};
+#endif
         } else {
-            return Status{StatusCode::InvalidArgument, "missing native Linux XCB window handle for windowed Vulkan"};
+            return Status{StatusCode::InvalidArgument, "missing native Linux Wayland/XCB window handle for windowed Vulkan"};
         }
 #endif
     }
@@ -643,6 +649,18 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             sci.window = opts.window.xcb_window_id;
             if (vkCreateXcbSurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
                 return Status{StatusCode::BackendFailure, "vkCreateXcbSurfaceKHR failed"};
+            }
+#endif
+        } else if (opts.window.backend == platform::WindowBackend::Wayland) {
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+            if (!opts.window.native_instance || !opts.window.native_window) {
+                return Status{StatusCode::InvalidArgument, "invalid Wayland window handle"};
+            }
+            auto sci = vk_init<VkWaylandSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR);
+            sci.display = static_cast<wl_display*>(opts.window.native_instance);
+            sci.surface = static_cast<wl_surface*>(opts.window.native_window);
+            if (vkCreateWaylandSurfaceKHR(s.instance, &sci, nullptr, &s.surface) != VK_SUCCESS) {
+                return Status{StatusCode::BackendFailure, "vkCreateWaylandSurfaceKHR failed"};
             }
 #endif
         } else {
@@ -783,12 +801,26 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.telem.is_srgb = (s.color_format == VK_FORMAT_B8G8R8A8_SRGB || s.color_format == VK_FORMAT_R8G8B8A8_SRGB);
         if (caps.currentExtent.width != 0xFFFFFFFFu && caps.currentExtent.width > 0) {
             s.extent = caps.currentExtent;
+        } else {
+            s.extent.width = std::clamp(s.extent.width, caps.minImageExtent.width, std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
+            s.extent.height = std::clamp(s.extent.height, caps.minImageExtent.height, std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
         }
         s.telem.width = s.extent.width;
         s.telem.height = s.extent.height;
 
         std::uint32_t img_n = std::max(2u, caps.minImageCount);
         if (caps.maxImageCount > 0 && img_n > caps.maxImageCount) img_n = caps.maxImageCount;
+
+        VkCompositeAlphaFlagBitsKHR comp_alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0u) {
+            if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+            } else if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+            } else {
+                comp_alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+            }
+        }
 
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
         sw.surface = s.surface;
@@ -797,10 +829,11 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         sw.imageColorSpace = chosen.colorSpace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
-        sw.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        sw.compositeAlpha = comp_alpha;
         sw.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         sw.clipped = VK_TRUE;
         if (vkCreateSwapchainKHR(s.device, &sw, nullptr, &s.swapchain) != VK_SUCCESS) {
@@ -1388,6 +1421,17 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
             }
         }
 
+        VkCompositeAlphaFlagBitsKHR comp_alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0u) {
+            if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+            } else if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+            } else {
+                comp_alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+            }
+        }
+
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
         sw.surface = s.surface;
         sw.minImageCount = img_n;
@@ -1395,10 +1439,11 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         sw.imageColorSpace = cspace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
-        sw.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        sw.compositeAlpha = comp_alpha;
         sw.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         sw.clipped = VK_TRUE;
         sw.oldSwapchain = old_swapchain;

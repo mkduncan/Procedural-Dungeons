@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ISLWE VERSION 2.1.0 LANGUAGES CXX)
+project(ISLWE VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,6 +35,9 @@ if(MSVC)
     endif()
     set(CMAKE_CXX_FLAGS_RELEASE "/O2 /DNDEBUG /DISLWE_BUILD_RELEASE=1" CACHE STRING "" FORCE)
     set(CMAKE_CXX_FLAGS_DETERMINISM "/O2 /DNDEBUG /WX /DISLWE_BUILD_DETERMINISM=1" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DEV "/Od /Zi" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_RELEASE "/O2 /DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DETERMINISM "/O2 /DNDEBUG" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEV "/DEBUG" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/INCREMENTAL:NO" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DETERMINISM "/INCREMENTAL:NO" CACHE STRING "" FORCE)
@@ -49,6 +52,9 @@ else()
     endif()
     set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -DISLWE_BUILD_RELEASE=1" CACHE STRING "" FORCE)
     set(CMAKE_CXX_FLAGS_DETERMINISM "-O2 -DNDEBUG -Werror -DISLWE_BUILD_DETERMINISM=1" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DEV "-O0 -g" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DETERMINISM "-O2 -DNDEBUG" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEV "" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_RELEASE "" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DETERMINISM "" CACHE STRING "" FORCE)
@@ -68,21 +74,11 @@ function(islwe_configure_target target_name)
     if(MSVC)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             target_compile_options(${target_name} PRIVATE
-                /utf-8
-                /W4
-                /fp:strict
-                /EHsc
-                -clang:-ffp-contract=off
+                $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/fp:strict;/EHsc;-clang:-ffp-contract=off>
             )
         else()
             target_compile_options(${target_name} PRIVATE
-                /std:c++latest
-                /utf-8
-                /W4
-                /permissive-
-                /fp:strict
-                /EHsc
-                /Zc:__cplusplus
+                $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest;/utf-8;/W4;/permissive-;/fp:strict;/EHsc;/Zc:__cplusplus>
             )
         endif()
         target_compile_definitions(${target_name} PRIVATE
@@ -96,11 +92,7 @@ function(islwe_configure_target target_name)
         endif()
     else()
         target_compile_options(${target_name} PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -ffp-contract=off
-            -fno-fast-math
+            $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-ffp-contract=off;-fno-fast-math>
         )
         if(ISLWE_SANITIZE)
             target_compile_options(${target_name} PRIVATE

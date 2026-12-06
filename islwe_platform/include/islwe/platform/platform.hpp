@@ -42,12 +42,13 @@ enum class WindowBackend : std::uint8_t {
     None = 0,
     Win32 = 1,
     Xcb = 2,
+    Wayland = 3,
 };
 
 struct NativeWindowHandle {
     WindowBackend backend{WindowBackend::None};
-    void* native_window{nullptr};   // HWND on Win32
-    void* native_instance{nullptr}; // HINSTANCE on Win32, xcb_connection_t* on XCB
+    void* native_window{nullptr};   // HWND on Win32, wl_surface* on Wayland
+    void* native_instance{nullptr}; // HINSTANCE on Win32, xcb_connection_t* on XCB, wl_display* on Wayland
     std::uint32_t xcb_window_id{0}; // xcb_window_t on XCB
 };
 
