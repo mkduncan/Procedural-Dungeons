@@ -14,7 +14,7 @@ using namespace detail;
 // =============================================================================
 // Hyper-Realistic 6-Mode Physical Controller:
 //   Walk / Crouch / Crawl / Ladder-Rope Climb + Mantle / Buoyant Swim / Siphon Dive
-//   + Solid Prop Collisions + Hard-Surface Fall Trauma + Quadratic Water Plunge Drag!
+//   + Solid Prop Collisions + Hard-Surface Fall Trauma + Quadratic Water Plunge Drag.
 // =============================================================================
 void InfiniteWorldStreamer::apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause) {
     if (ctrl.free_fly || ctrl.is_dead || dmg_hp <= 0.0f) return;
@@ -140,7 +140,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     if (ctrl.regen_delay_s > 0.0f) ctrl.regen_delay_s = std::max(0.0f, ctrl.regen_delay_s - dt);
     if (ctrl.damage_flash_s > 0.0f) ctrl.damage_flash_s = std::max(0.0f, ctrl.damage_flash_s - dt * 2.2f);
 
-    // Handle fallen/dead state -> brief collapse then automatic respawn at Checkpoint!
+    // Handle fallen/dead state -> brief collapse then automatic respawn at Checkpoint.
     if (ctrl.is_dead) {
         ctrl.eye_height_m += (0.38f - ctrl.eye_height_m) * std::min(1.0f, dt * 8.0f);
         ctrl.camera_roll_rad += (0.36f - ctrl.camera_roll_rad) * std::min(1.0f, dt * 6.0f);
@@ -153,7 +153,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         return;
     }
 
-    // Advance hammer swing animation timer [0..1] + authoritative Windup -> ActiveArc -> Recovery state machine (§11.2)
+    // Advance hammer swing animation timer [0.1] + authoritative Windup -> ActiveArc -> Recovery state machine (§11.2)
     ctrl.combat_clock_ms += static_cast<std::int64_t>(std::max(1L, std::lround(dt * 1000.0f)));
     physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, false);
     if (ctrl.hammer_swing_phase > 0.0f) {
@@ -182,7 +182,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         return;
     }
 
-    // Evaluate water surface in the exact chunk containing the player's current global Y!
+    // Evaluate water surface in the exact chunk containing the player's current global Y.
     const double g_y_cur = static_cast<double>(origin_chunk_.y) * kChunkM + static_cast<double>(ly_m - ctrl.eye_height_m + 0.5f);
     const std::int64_t cur_cy = floor_div(static_cast<std::int64_t>(std::llround(g_y_cur * 1000.0)), kChunkExtentMm);
     const auto cp = ensure_plan(origin_chunk_.x, cur_cy, origin_chunk_.z);
@@ -205,7 +205,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const float water_depth_at_feet = cp->has_water ? (local_wy - fy) : -10.0f;
     ctrl.submergence = std::clamp(water_depth_at_feet / 1.65f, 0.0f, 1.0f);
 
-    // Check if player is inside a plunging 3D waterfall shaft column (from a flooded chunk above or at a flooded hole!)
+    // Check if player is inside a plunging 3D waterfall shaft column (from a flooded chunk above or at a flooded hole)
     bool in_waterfall_col = false;
     const float pgx_w = static_cast<float>(origin_chunk_.x) * kChunkM + lx_m;
     const float pgz_w = static_cast<float>(origin_chunk_.z) * kChunkM + lz_m;
@@ -225,7 +225,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
     ctrl.in_water = (ctrl.submergence > 0.08f);
 
-    // Hydrodynamic water-entry plunge detection (e.g. falling 33m down a shaft into a Flooded Grotto!)
+    // Hydrodynamic water-entry plunge detection (e.g. falling 33m down a shaft into a Flooded Grotto)
     if (ctrl.in_water && !was_in_water && ctrl.vy < -2.2f) {
         ctrl.entered_water_this_frame = true;
         ctrl.water_entry_speed_mps = -ctrl.vy;
@@ -264,7 +264,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // Engage vertical shaft ladder/rope climbing when touching ladder & pressing move/jump/fly_y
     ctrl.climbing = near_ladder && !ctrl.swimming && (wish_len > 0.1f || jump || std::fabs(fly_y) > 0.1f);
 
-    // Realistic Davy Safety Lamp fungal-lipid oil consumption, Subterranean Thermoregulation & Stamina!
+    // Realistic Davy Safety Lamp fungal-lipid oil consumption, Subterranean Thermoregulation & Stamina.
     if (ctrl.lantern_lit && !ctrl.free_fly && !ctrl.is_dead) {
         ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - 0.22f * dt);
         if (ctrl.lamp_oil <= 0.0f) ctrl.lantern_lit = false;
@@ -311,11 +311,11 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
     const bool eff_sprint = sprint && (ctrl.stamina > 4.0f);
 
-    // Couple physical quadratic hydrodynamic river/surge drag force (§8.1.4: F = 0.5 * rho_w * Cd * A * |v_rel| * v_rel)!
+    // Couple physical quadratic hydrodynamic river/surge drag force (§8.1.4: F = 0.5 * rho_w * Cd * A * |v_rel| * v_rel).
     if (ctrl.in_water && !ctrl.free_fly) {
         float flow_vx = 0.0f, flow_vz = 0.0f;
         if (cp->archetype == ChunkArchetype::SubterraneanSettlement && std::fabs(pgz_w - cp->hub_cz) < 2.25f) {
-            flow_vx = 1.35f; // 1.35 m/s Eastward millrace driving the Undershot Cavern Waterwheel!
+            flow_vx = 1.35f; // 1.35 m/s Eastward millrace driving the Undershot Cavern Waterwheel.
         } else if (cp->has_water && (cp->portal_e || cp->portal_s)) {
             flow_vx = cp->portal_e ? 0.38f : 0.0f;
             flow_vz = cp->portal_s ? 0.32f : 0.0f;
@@ -349,7 +349,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const float wz = (wish_len > 1e-4f) ? (wish_z / wish_len) * move_spd : 0.0f;
 
     if (ctrl.climbing) {
-        // Smooth ladder ascent/descent + top ledge mantle!
+        // Smooth ladder ascent/descent + top ledge mantle.
         ctrl.vx = wx * 0.45f;
         ctrl.vz = wz * 0.45f;
         float climb_dir = fly_y;
@@ -361,11 +361,11 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.vy = climb_dir * (sprint ? 3.8f : 2.6f);
         ctrl.grounded = false;
     } else if (ctrl.swimming) {
-        // Archimedes buoyancy + quadratic hydrodynamic plunge & swim drag!
+        // Archimedes buoyancy + quadratic hydrodynamic plunge & swim drag.
         ctrl.vx += (wx - ctrl.vx) * std::min(1.0f, dt * 5.5f);
         ctrl.vz += (wz - ctrl.vz) * std::min(1.0f, dt * 5.5f);
 
-        // Quadratic drag rapidly & realistically cushions high-speed shaft plunges into water!
+        // Quadratic drag rapidly & realistically cushions high-speed shaft plunges into water.
         const float drag_ay = -1.85f * ctrl.vy * std::fabs(ctrl.vy) - 3.2f * ctrl.vy;
         // Buoyancy floats player's eyes +0.28 m above water surface unless actively diving
         const float target_fy = local_wy - (ctrl.eye_height_m - 0.28f);
@@ -389,8 +389,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             ctrl.vy = 5.4f * wade_drag;
             ctrl.grounded = false;
         }
-        // In shallow wading water (e.g. 0.72m cobble shoal under a waterfall shaft!), apply hydrodynamic plunge drag
-        // so falling 33m into 0.72m water decelerates from ~22 m/s to ~11.5 m/s before hitting the cobble bed!
+        // In shallow wading water (e.g. 0.72m cobble shoal under a waterfall shaft), apply hydrodynamic plunge drag
+        // so falling 33m into 0.72m water decelerates from ~22 m/s to ~11.5 m/s before hitting the cobble bed.
         if (ctrl.in_water && ctrl.vy < -2.0f) {
             const float wade_plunge_drag = 0.65f * ctrl.submergence * ctrl.vy * std::fabs(ctrl.vy);
             ctrl.vy = std::min(0.0f, ctrl.vy - wade_plunge_drag * dt);
@@ -407,7 +407,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         const float cand_x = fx + ctrl.vx * sub_dt;
         const float cand_z = fz + ctrl.vz * sub_dt;
         const float d_waist = eval_local_collision_sdf(cand_x, fy + 0.55f, cand_z);
-        // Automatic stair/ledge step-up (<= 0.55 m grounded) OR Mantle out of water/ladder onto rim (<= 1.25 m)!
+        // Automatic stair/ledge step-up (<= 0.55 m grounded) OR Mantle out of water/ladder onto rim (<= 1.25 m).
         if (d_waist > -rad && (ctrl.grounded || ((ctrl.climbing || ctrl.swimming) && (jump || wish_len > 0.1f)))) {
             const float max_step = (ctrl.climbing || ctrl.swimming) ? 1.15f : 0.45f;
             if (eval_local_collision_sdf(cand_x, fy + max_step + 0.65f, cand_z) < -rad) {
@@ -445,7 +445,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                             ctrl.stagger_timer_s = std::clamp((impact_v - 8.0f) * 0.08f, 0.20f, 0.85f);
                             ctrl.camera_roll_rad = (impact_v > 13.0f) ? 0.12f : 0.06f;
                         }
-                        // Realistic hard-surface fall trauma above 10.5 m/s (~5.6m free-fall onto stone; lethal at extreme heights!)
+                        // Realistic hard-surface fall trauma above 10.5 m/s (~5.6m free-fall onto stone; lethal at extreme heights)
                         if (impact_v > 10.5f && !ctrl.swimming) {
                             const float dmg = (impact_v - 10.5f) * (impact_v - 10.5f) * 0.48f;
                             apply_player_damage(ctrl, dmg, "Lethal fall onto subterranean rock");
@@ -526,7 +526,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             ctrl.footstep_this_frame = true;
             ctrl.footstep_wading = ctrl.in_water && !ctrl.climbing;
             if (ctrl.climbing) ctrl.footstep_mat_id = 2u;
-            // Check conductive floor mycelial cord webs (§10.2 #4: stepping transmits 20m alert wave!)
+            // Check conductive floor mycelial cord webs (§10.2 #4: stepping transmits 20m alert wave)
             for (const auto& mw : cp->mycelial_webs) {
                 if (std::hypot(pgx_w - mw[0], pgz_w - mw[2]) < 1.35f) {
                     ctrl.stepped_mycelium_this_frame = true;
@@ -543,7 +543,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.health_hp = std::min(ctrl.max_health_hp, ctrl.health_hp + dt * 1.25f);
     }
 
-    // 2nd-order damped physical pendulum inertia for handheld Davy Safety Lamp bail!
+    // 2nd-order damped physical pendulum inertia for handheld Davy Safety Lamp bail.
     {
         const float target_sx = std::clamp(-ctrl.view_sway_x * 0.55f + std::sin(ctrl.walk_bob_phase) * (horiz_spd * 0.0035f), -0.055f, 0.055f);
         const float target_sy = std::clamp(-ctrl.camera_dip_m * 0.28f + std::abs(std::cos(ctrl.walk_bob_phase)) * (horiz_spd * 0.0028f) +
@@ -559,7 +559,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     lz_m = fz;
 
     // Step authoritative millimetre 6-mode character controller (§11.1) to keep breathing gas zone,
-    // pulmonary O2, stealth footstep dB, and silt-out turbidity synchronized with islwe_physics!
+    // pulmonary O2, stealth footstep dB, and silt-out turbidity synchronized with islwe_physics.
     {
         auth_char_body_.pos = QuantizedWorldPoint{
             origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
@@ -608,7 +608,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         }
     }
 
-    // Continuously record player's traversed & visually-observed walkable space for Epistemic Breadcrumb Navigation!
+    // Continuously record player's traversed & visually-observed walkable space for Epistemic Breadcrumb Navigation.
     explore_sight_timer_s_ -= dt;
     const bool do_sight = (explore_sight_timer_s_ <= 0.0f);
     if (do_sight) explore_sight_timer_s_ = 0.32f;
@@ -655,7 +655,7 @@ std::uint32_t InfiniteWorldStreamer::insert_explored_node(Vec3Mm pos_mm, bool cl
     explored_nodes_.push_back(node);
 
     // 2. Connect to existing explored nodes within 4.35 m ONLY when 3D line-of-sight is unobstructed by rock
-    //    AND midpoint has realistic floor/climb/swim support (never bridges mid-air across open drop shafts!)
+    //    AND midpoint has realistic floor/climb/swim support (never bridges mid-air across open drop shafts)
     for (std::uint32_t j = 0; j < new_idx; ++j) {
         const Vec3Mm b = explored_nodes_[j].pos_mm;
         const double dx = static_cast<double>(b.x - pos_mm.x);
@@ -713,7 +713,7 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
 
     if (!include_sight_fan) return;
 
-    // Cast short epistemic sight-fan rays across walkable floor actually visible to the player!
+    // Cast short epistemic sight-fan rays across walkable floor actually visible to the player.
     const float max_sight_m = ctrl.lantern_lit ? 5.6f : 2.2f;
     static constexpr std::array<float, 5> kFanAngles = {-0.75f, -0.36f, 0.0f, 0.36f, 0.75f};
     for (float da : kFanAngles) {
@@ -721,7 +721,7 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
         const float rx = std::sin(a), rz = -std::cos(a);
         for (float dist : {2.5f, max_sight_m}) {
             if (dist > max_sight_m + 0.01f) continue;
-            // Verify clear visual line-of-sight from player's eyes!
+            // Verify clear visual line-of-sight from player's eyes.
             if (eval_local_sdf(lx_m + rx * (dist * 0.5f), ly_m - 0.25f, lz_m + rz * (dist * 0.5f)) >= -0.18f) break;
             if (eval_local_sdf(lx_m + rx * dist,          ly_m - 0.25f, lz_m + rz * dist)          >= -0.22f) break;
 
@@ -764,7 +764,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         return st;
     }
 
-    // Tier-1 Macro Explored-Chunk Connectivity Verification via NavigationRuntime::find_macro_path_3d (§11.2)!
+    // Tier-1 Macro Explored-Chunk Connectivity Verification via NavigationRuntime::find_macro_path_3d (§11.2).
     const ChunkCoord3D start_chunk{
         floor_div(player_mm.x, kChunkExtentMm),
         floor_div(player_mm.y, kChunkExtentMm),
@@ -845,7 +845,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         return st;
     }
 
-    // Dijkstra / A* strictly over the player's ExploredNavGraph with realistic directed return-traversability!
+    // Dijkstra / A* strictly over the player's ExploredNavGraph with realistic directed return-traversability.
     const std::size_t n_nodes = explored_nodes_.size();
     std::vector<double> best_g(n_nodes, 1e18);
     std::vector<int> parent(n_nodes, -1);
@@ -885,7 +885,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
             const double dz_m = static_cast<double>(v_node.pos_mm.z - u_node.pos_mm.z) * 0.001;
             const double dh_m = std::hypot(dx_m, dz_m);
 
-            // Realistic retracing constraint: cannot walk straight up >1.35m of empty air without ladder/water!
+            // Realistic retracing constraint: cannot walk straight up >1.35m of empty air without ladder/water.
             const bool can_traverse = (u_node.climb_or_swim || v_node.climb_or_swim) ||
                                       (dy_m <= 1.35 && dy_m >= -4.20 && (dy_m <= 0.52 || dy_m <= dh_m * 1.15));
             if (!can_traverse) continue;
@@ -922,7 +922,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         raw_chain.push_back(goal_mm);
     }
 
-    // String-pull short coplanar explored segments for smooth organic floor-hugging curves (never cutting walls!)
+    // String-pull short coplanar explored segments for smooth organic floor-hugging curves (never cutting walls)
     std::vector<Vec3Mm> smooth_pts;
     smooth_pts.push_back(raw_chain.front());
     std::size_t anchor = 0;

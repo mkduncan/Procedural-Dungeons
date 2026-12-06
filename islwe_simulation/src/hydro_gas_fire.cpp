@@ -216,7 +216,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 
     // Parallel Jacobi snapshot across all resident surge grids: workers read strictly from immutable
     // grid snapshots and emit per-grid delta/spill buffers merged in canonical sorted ChunkCoord3D order
-    // (100% bit-identical across 1T..NT and exact 1 mL conservation, §8.1).
+    // (100% bit-identical across 1T.NT and exact 1 mL conservation, §8.1).
     std::vector<ChunkCoord3D> keys;
     std::vector<world::FlashFloodGrid*> grids;
     keys.reserve(w.Hcal.surge_grids.size());
@@ -620,7 +620,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
         const std::int64_t o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)];
         if (o2 <= 0) return;
 
-        // Pyrite oxidation lowers pH_q8 toward 563..1024 (2.20..4.00) and releases exothermic heat (§8.1)
+        // Pyrite oxidation lowers pH_q8 toward 563.1024 (2.20.4.00) and releases exothermic heat (§8.1)
         const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
         if (ch.pH_q8 > target_pH_q8) {
             const std::int32_t drop = std::max<std::int32_t>(1, (dt_ms * 4) / 1000);
@@ -660,7 +660,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
     w.Hcal.barometric_phase_ticks += dt_ms;
 
     // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§8.2)
-    // Conserves exact total umol per species! Each chamber is strictly independent -> data-parallel!
+    // Conserves exact total umol per species. Each chamber is strictly independent -> data-parallel.
     auto stratify_ch = [&](std::size_t ci) {
         auto& ch = w.Hcal.chambers[ci];
         // Desorb CH4 firedamp in coal-measure chambers into Zone 2
@@ -726,7 +726,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         edge.last_air_flux_mL = q_air;
 
         // Multi-chamber wind gas & spore/smoke advection across conduits (§8.2.4):
-        // Conserves exact integer umol across connected chambers!
+        // Conserves exact integer umol across connected chambers.
         if (q_air != 0) {
             auto& donor = (q_air > 0) ? a : b;
             auto& recv  = (q_air > 0) ? b : a;
@@ -754,7 +754,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                     const std::int64_t d2 = ((avg - ch.gas_umol[2][s]) * mix_bp) / 10000LL;
                     ch.gas_umol[0][s] += d0;
                     ch.gas_umol[2][s] += d2;
-                    ch.gas_umol[1][s] -= (d0 + d2); // Exact umol conservation!
+                    ch.gas_umol[1][s] -= (d0 + d2); // Exact umol conservation.
                 }
             };
             mix_chamber(a);
@@ -826,7 +826,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
             continue;
         }
 
-        // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration!
+        // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration.
         // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§8.2).
         if (!fire.shielded_safety_lamp &&
             w.Omega.rules.gameplay.enable_firedamp_deflagration &&

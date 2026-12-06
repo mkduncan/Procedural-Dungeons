@@ -31,7 +31,7 @@ struct CharacterBody {
     std::int32_t eye_offset_mm{1720};
     std::int32_t stamina_ms{10'000};
     std::int32_t pulmonary_o2_ms{45'000};
-    std::int32_t silt_turbidity_q16{0}; // 0..121242 (0.08 baseline -> 1.85 silt-out)
+    std::int32_t silt_turbidity_q16{0}; // 0.121242 (0.08 baseline -> 1.85 silt-out)
     std::uint8_t breathing_gas_zone{1}; // 0=FloorSump, 1=MidColumn, 2=DomeCrown
     std::int32_t footstep_db{42};
     bool grounded{false};
@@ -83,7 +83,7 @@ struct EcholocationProbeResult {
     std::int64_t distance_mm{0};
     bool hollow_behind_wall{false};
     std::int64_t wall_thickness_mm{10'000};
-    float drumminess_pitch_ratio{1.0f}; // < 1.0 when wall_thickness_mm < 1800 mm!
+    float drumminess_pitch_ratio{1.0f}; // < 1.0 when wall_thickness_mm < 1800 mm.
 };
 
 // Authoritative Millimetre Rigid-Body & XPBD Rope/Cable Constraint Solver (§11.3)
@@ -135,7 +135,7 @@ public:
     using SdfMmFn = std::function<std::int64_t(Vec3Mm pos_mm)>;
 
     // Authoritative millimetre 6-mode character controller (§11.1)
-    // Floor search initializes strictly to INT64_MIN / 2 (never 0!).
+    // Floor search initializes strictly to INT64_MIN / 2 (never 0).
     static void move_character(CharacterBody& body,
                                const MoveInput& input,
                                const EnvironmentProbe& env,

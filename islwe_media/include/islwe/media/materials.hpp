@@ -30,8 +30,8 @@ struct PbrMaps {
     std::uint32_t width{64};
     std::uint32_t height{64};
     // Packed RGBA8 GPU textures (§13.3, §16.2):
-    // uAlbedoAo:         R,G,B = albedo [0..255], A = ao [0..255]
-    // uNormalRoughMetal: R,G = tangent normal XY in [0..255], B = roughness [0..255], A = metallic [0..255]
+    // uAlbedoAo:         R,G,B = albedo [0.255], A = ao [0.255]
+    // uNormalRoughMetal: R,G = tangent normal XY in [0.255], B = roughness [0.255], A = metallic [0.255]
     std::vector<std::uint8_t> albedo_ao_rgba8;
     std::vector<std::uint8_t> normal_rough_metal_rgba8;
     float mean_roughness{0.7f};

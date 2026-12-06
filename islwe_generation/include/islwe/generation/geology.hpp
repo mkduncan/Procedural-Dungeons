@@ -48,7 +48,7 @@ struct RockUnit {
     bool h2_serpentinizing{false};
 };
 
-// All 12 canonical RockUnits (IDs 1..12) (§6.2)
+// All 12 canonical RockUnits (IDs 1.12) (§6.2)
 [[nodiscard]] const std::array<RockUnit, 12>& rock_unit_catalog() noexcept;
 [[nodiscard]] const RockUnit& rock_unit_by_id(std::uint8_t id) noexcept;
 [[nodiscard]] DepthRegime depth_regime_from_y_mm(std::int64_t y_mm) noexcept;
@@ -83,8 +83,8 @@ struct FaultRecord {
     bool present{false};
     std::int64_t strike_nx_q16{65536};
     std::int64_t strike_nz_q16{0};
-    std::int64_t dip_q16{75000};         // ~48..78 deg in radians Q16.16
-    std::int64_t slip_mm{12000};         // [8000..32000]
+    std::int64_t dip_q16{75000};         // ~48.78 deg in radians Q16.16
+    std::int64_t slip_mm{12000};         // [8000.32000]
     std::int64_t damage_half_width_mm{1500}; // max(1500, floor(0.08 * slip_mm))
     std::int64_t dist_to_fault_mm{1'000'000};
     std::int32_t aperture_mm{0};
@@ -121,7 +121,7 @@ struct GeologySample {
     std::int32_t effective_gsi{68};
     std::int32_t temperature_mK{286000};
     std::int32_t permeability_u16{4096};
-    std::int32_t magnetic_deflection_mdeg{0}; // [-65000..+65000] mdeg
+    std::int32_t magnetic_deflection_mdeg{0}; // [-65000.+65000] mdeg
     bool piezo_active{false};
     bool h2s_upwelling{false};
     OreSample ore{};

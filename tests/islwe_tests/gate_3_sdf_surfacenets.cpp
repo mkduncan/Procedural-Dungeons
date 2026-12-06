@@ -45,7 +45,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     std::uint64_t pruned = 0;
     const std::int64_t d_near_s1 = g.evaluate_mm(u, Vec3Mm{100, 0, 0}, nullptr, &pruned);
     CHECK(d_near_s1 < 0);
-    CHECK(pruned > 0); // Far spheres pruned via AABB lower bound!
+    CHECK(pruned > 0); // Far spheres pruned via AABB lower bound.
 
     // 3.2 SparseChunkVolume zero-alloc unmodified bricks + CarveSphere edit delta
     geometry::SparseChunkVolume vol;
@@ -81,14 +81,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     CHECK(p000->portal_down);
     const auto pd = generation::speleogenesis::compute_shared_portal_3d(streamer.world_key(), 0, 0, 0, 1);
     CHECK(pd.open);
-    // Walk down along shaft axis from y = +12m down through y = 0m to y = -18m: must stay strictly open void!
+    // Walk down along shaft axis from y = +12m down through y = 0m to y = -18m: must stay strictly open void.
     for (int ym = -16; ym <= 12; ym += 2) {
         const float d_shaft = streamer.eval_world_sdf_global_mm(
             Vec3Mm{pd.offset_u_mm, static_cast<std::int64_t>(ym) * 1000LL, pd.offset_v_mm});
         CHECK_MSG(d_shaft < -0.5f, "shaft blocked at y=" + std::to_string(ym) + " d=" + std::to_string(d_shaft));
     }
 
-    // 3.4 Extract 3D neighbor chunks (0,0,0), (1,0,0), (0,-1,0), (0,0,1) & assert ZERO boundary cracks (< 1e-6 m)!
+    // 3.4 Extract 3D neighbor chunks (0,0,0), (1,0,0), (0,-1,0), (0,0,1) & assert ZERO boundary cracks (< 1e-6 m).
     auto extract_raw_sn = [&](ChunkCoord3D c) {
         const Vec3Mm origin_mm{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
         std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
@@ -120,7 +120,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(v.ao >= 0.179f && v.ao <= 1.001f);
     }
 
-    // Check boundary vertex seam match (< 1e-6 m) across +X, -Y, +Z!
+    // Check boundary vertex seam match (< 1e-6 m) across +X, -Y, +Z.
     // Shared halo cell on +X seam: in A=(0,0,0), x in [31.744, 32.768] (cell x=32);
     // in B=(1,0,0), x in [-1.024, 0.0] (cell x=0), whose global x = 32.768 + b.x.
     auto check_seam = [&](const geometry::SurfaceNetMesh& a, const geometry::SurfaceNetMesh& b,
@@ -204,7 +204,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (visited.count(ChunkCoord3D{x, y, z})) ++reached_5;
         CHECK_MSG(reached_5 == 1331, "3D BFS reached " + std::to_string(reached_5) + "/1331");
 
-        // Every horizontal plane cy in [-5, 5] (both even & odd!) reaches 121/121 via horizontal portals ONLY!
+        // Every horizontal plane cy in [-5, 5] (both even & odd) reaches 121/121 via horizontal portals ONLY.
         for (int cy = -5; cy <= 5; ++cy) {
             std::set<std::pair<int, int>> hv;
             std::queue<std::pair<int, int>> hq;
@@ -281,7 +281,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const ChunkCoord3D expected_start{0, 0, 0};
         CHECK(phys_stream.origin_chunk() == expected_start);
 
-        // Step over open drop shaft -> gravity must drop player smoothly across y=0 into (0,-1,0) and land on floor!
+        // Step over open drop shaft -> gravity must drop player smoothly across y=0 into (0,-1,0) and land on floor.
         const auto p_top = phys_stream.ensure_plan(0, 0, 0);
         px = p_top->down_shaft_x;
         pz = p_top->down_shaft_z;
@@ -373,7 +373,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto p0 = sim_stream.ensure_plan(0, 0, 0);
         CHECK(!p0->prop_colliders.empty());
 
-        // Find a tall carved stone pillar inside (0,0,0) and prove collision SDF is solid (> 0) & blocks player!
+        // Find a tall carved stone pillar inside (0,0,0) and prove collision SDF is solid (> 0) & blocks player.
         const runtime::SolidCollider3f* solid_col = nullptr;
         for (const auto& col : p0->prop_colliders) {
             if (!col.climbable && !col.is_gate && col.hy > 1.2f && col.hx > 0.35f) {
@@ -440,7 +440,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK_MSG(saw_plunge && saw_swim, "Expected water plunge + Archimedes swimming in deep FloodedGrotto basin");
 
-        // Now crouch + pitch downward to engage SubmergedDive and consume breath O2!
+        // Now crouch + pitch downward to engage SubmergedDive and consume breath O2.
         const float o2_before = c_water.breath_o2_s;
         for (int i = 0; i < 40; ++i) {
             sim_stream.step_fps_controller(bx, by, bz, c_water, 0.0f, -1.0f, 0.0f, false, false, true, false, 0.025f, -0.85f);
@@ -516,7 +516,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // 5. Live 128 mm Survey Hammer Excavation & Thrown Magnesium Flare
         live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
         {
-            // March diagonally NE (between cardinal portals) until within 1.5 m of solid chamber wall, then excavate!
+            // March diagonally NE (between cardinal portals) until within 1.5 m of solid chamber wall, then excavate.
             const float dx_w = 0.70710678f, dz_w = -0.70710678f;
             float hx = p0->hub_cx, hy = p0->floor_y + 1.5f, hz = p0->hub_cz;
             for (int s = 0; s < 45; ++s) {
@@ -542,7 +542,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // 3.12 Flooded-Hole 3D Waterfall Continuity, Hostile Predators & Combat, Flora, Secret Vault, Piton & Transit
         {
             // A. Scan for a flooded chunk with an open downward drop hole (has_water && portal_down) and prove
-            //    seamless 3D waterfall curtain plunging across the -Y seam into the receiving chamber below!
+            //    seamless 3D waterfall curtain plunging across the -Y seam into the receiving chamber below.
             bool found_flooded_hole = false;
             for (std::int64_t wy_c = -1; wy_c >= -3 && !found_flooded_hole; --wy_c) {
                 for (std::int64_t wz_c = -3; wz_c <= 3 && !found_flooded_hole; ++wz_c) {
@@ -620,7 +620,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(hr_probe.hit_rock && hr_probe.hollow_behind && hr_probe.wall_thickness_m < 1.8f,
                           "Acoustic hammer tap failed to detect thin hollow wall in front of SecretHollowVault! report=" + hr_probe.report);
 
-                // Breach the 0.88m ashlar wall into the concealed treasure room!
+                // Breach the 0.88m ashlar wall into the concealed treasure room.
                 (void)live_stream.strike_survey_hammer(probe_x, probe_y, probe_z, dir_x, 0.0f, dir_z, true, vctrl);
                 (void)live_stream.strike_survey_hammer(probe_x + dir_x * 0.65f, probe_y, probe_z + dir_z * 0.65f, dir_x, 0.0f, dir_z, true, vctrl);
                 const float mid_wall_x = p_sv->hub_cx + dir_x * ((dir_x != 0.0f) ? (p_sv->hub_rx * 0.78f + 0.44f) : ddx);
@@ -628,7 +628,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float d_breach = live_stream.eval_local_sdf(mid_wall_x, probe_y, mid_wall_z);
                 CHECK_MSG(d_breach < -0.05f, "Excavating thin wall did not open breach into SecretHollowVault! d=" + std::to_string(d_breach));
 
-                // D. Anchor steel piton + taut guideline cord & inspect gyroscopic survey transit!
+                // D. Anchor steel piton + taut guideline cord & inspect gyroscopic survey transit.
                 const float rev_x = (dir_x != 0.0f) ? -dir_x : 0.0f;
                 const float rev_z = (dir_z != 0.0f) ? -dir_z : 0.0f;
                 const float wall_opp_x = p_sv->hub_cx + rev_x * (p_sv->hub_rx * 0.78f - 1.2f);
@@ -643,7 +643,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // 3.13 Smooth Non-Jumpy A* NPC Kinematics, Player Death/Respawn, & Epistemic Checkpoint Breadcrumb/Beacon
         {
-            // A. Prove NPCs, Predators & Fauna NEVER teleport/snap position or yaw even under rapid footstep/alert transitions!
+            // A. Prove NPCs, Predators & Fauna NEVER teleport/snap position or yaw even under rapid footstep/alert transitions.
             runtime::InfiniteWorldStreamer nav_stream(seed, 0u);
             float npx = 16.384f, npy = 12.4f, npz = 16.384f;
             nav_stream.teleport_to_chunk(0, 0, 0, npx, npy, npz, true);
@@ -656,7 +656,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             runtime::FpsControllerState nctrl{};
 
             for (int step_k = 0; step_k < 160; ++step_k) {
-                // Deliberately alternate loud footsteps & player distance across the alert threshold!
+                // Deliberately alternate loud footsteps & player distance across the alert threshold.
                 nctrl.footstep_this_frame = ((step_k % 3) == 0);
                 nctrl.vx = nctrl.footstep_this_frame ? 4.2f : 0.0f;
                 const float test_cam_x = (step_k < 50) ? 24.5f : ((step_k < 95) ? 18.2f : 25.0f);
@@ -689,7 +689,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(max_npc_dyaw < 0.25f, "NPC/Predator yaw snapped discontinuously! max_npc_dyaw=" + std::to_string(max_npc_dyaw));
             CHECK_MSG(total_npc_travel > 0.85f, "NPC failed to walk smoothly along A* patrol! travel=" + std::to_string(total_npc_travel));
 
-            // B. Epistemic Checkpoint Breadcrumb & Explored-Only Return Beacon + C. Lethal Health & Checkpoint Respawn!
+            // B. Epistemic Checkpoint Breadcrumb & Explored-Only Return Beacon + C. Lethal Health & Checkpoint Respawn.
             runtime::InfiniteWorldStreamer bc_stream(seed, 0u);
             float bx = 16.384f, by = 12.4f, bz = 16.384f;
             bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
@@ -704,8 +704,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const auto bc_res = bc_stream.place_checkpoint_breadcrumb(bx, by, bz, bctrl, 0.0f);
             CHECK(bc_res.placed && bc_stream.has_checkpoint_breadcrumb());
 
-            // Epistemic Honesty Test: Teleport to distant UNEXPLORED chunk (3, 0, 3) without walking there!
-            // Activating the Beacon MUST NOT fabricate a path through unexplored solid rock!
+            // Epistemic Honesty Test: Teleport to distant UNEXPLORED chunk (3, 0, 3) without walking there.
+            // Activating the Beacon MUST NOT fabricate a path through unexplored solid rock.
             float ux = 16.384f, uy = 12.4f, uz = 16.384f;
             bc_stream.teleport_to_chunk(3, 0, 3, ux, uy, uz, true);
             const auto bs_unexplored = bc_stream.set_breadcrumb_beacon_active(true, ux, uy, uz, bctrl, 0.0f);
@@ -713,7 +713,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "Beacon cheated across unexplored space from (3,0,3) to (0,0,0)!");
             (void)bc_stream.set_breadcrumb_beacon_active(false, ux, uy, uz, bctrl, 0.0f);
 
-            // Return to Breadcrumb in (0,0,0) and physically walk North down the vaulted stone gallery!
+            // Return to Breadcrumb in (0,0,0) and physically walk North down the vaulted stone gallery.
             bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
             bx = bc_start_x; bz = bc_start_z; by = p0_bc->floor_y + 1.68f;
             for (int step_w = 0; step_w < 80; ++step_w) {
@@ -728,14 +728,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(bs_explored.active && bs_explored.path_found && bs_explored.waypoint_count >= 5u && bs_explored.path_length_m >= 4.0f,
                       "Beacon failed to compute glowing return path over explored space! msg=" + bs_explored.message);
 
-            // Verify 3D Waystone + Glowing Chevron Trail emit geometry & guide lights in build_render_scene!
+            // Verify 3D Waystone + Glowing Chevron Trail emit geometry & guide lights in build_render_scene.
             std::vector<render::GpuPresentationVertex> r_verts;
             std::vector<std::uint32_t> r_idx;
             render::SceneLightsUbo r_lights{};
             bc_stream.build_render_scene(1.5f, bx, by, bz, 0.0f, 0.0f, 0.0f, 0.0f, r_verts, r_idx, r_lights);
             CHECK(!r_verts.empty() && r_lights.meta[0] >= 3.0f);
 
-            // C. Inflict lethal damage -> verify death state -> step collapse timer -> verify automatic Checkpoint Respawn!
+            // C. Inflict lethal damage -> verify death state -> step collapse timer -> verify automatic Checkpoint Respawn.
             bc_stream.apply_player_damage(bctrl, 140.0f, "Lethal fall test");
             CHECK(bctrl.is_dead && bctrl.just_died_this_frame && bctrl.health_hp == 0.0f && bctrl.death_count == 1u);
             bool saw_respawn_flag = false;
@@ -786,19 +786,19 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 tctrl.eye_height_m = 1.12f;
                 runtime::LivingWorldAudioEvents tev{};
                 t_stream.step_living_entities(trap_lx, trap_ly, trap_lz, tctrl, 0.025f, nullptr, nullptr, &tev);
-                CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Crouching sneaks safely across!
+                CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Crouching sneaks safely across.
 
                 tctrl.crouching = false;
                 tctrl.eye_height_m = 1.68f;
                 t_stream.step_living_entities(trap_lx, pm1->floor_y + 1.68f, trap_lz, tctrl, 0.025f, nullptr, nullptr, &tev);
-                CHECK(tev.trap_triggered && tctrl.health_hp < 85.0f); // Standing weight triggers dart trap!
+                CHECK(tev.trap_triggered && tctrl.health_hp < 85.0f); // Standing weight triggers dart trap.
 
                 const auto dis = t_stream.try_interact(trap_lx, pm1->floor_y + 1.68f, trap_lz - 1.2f, 0.0f, -0.65f, 0.76f, &tctrl);
                 CHECK(dis.triggered && dis.kind == runtime::InteractiveKind::PressureTrap);
                 tctrl.health_hp = 100.0f;
                 tev = {};
                 t_stream.step_living_entities(trap_lx, pm1->floor_y + 1.68f, trap_lz, tctrl, 0.05f, nullptr, nullptr, &tev);
-                CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Permanently wedged flush!
+                CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Permanently wedged flush.
             }
 
             // F. Continuous Sluice Surge Wave & G. Hoek-Brown Over-Mining Roof Collapse (§8.1.4, §8.3.1)
@@ -816,9 +816,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK(sir.triggered && sir.kind == runtime::InteractiveKind::SluiceWheel);
                 m_stream.step_living_entities(sl_lx, sl_ly, sl_lz, mctrl, 0.05f);
                 const float mid_wy = m_stream.effective_chunk_water_y(*pgrotto);
-                CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave!
+                CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave.
 
-                // Over-excavate rock wall in (1, 0, 0) until Hoek-Brown SF drops < 1.0 -> triggers roof breakout & talus!
+                // Over-excavate rock wall in (1, 0, 0) until Hoek-Brown SF drops < 1.0 -> triggers roof breakout & talus.
                 m_stream.teleport_to_chunk(1, 0, 0, mx, my, mz, true);
                 const auto pmine = m_stream.ensure_plan(1, 0, 0);
                 bool saw_collapse = false;
@@ -995,7 +995,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
         }
 
-        // Cross-thread determinism for full chunk mesh extraction (1 thread vs 4 threads), including SubterraneanSettlement (0,0,1)!
+        // Cross-thread determinism for full chunk mesh extraction (1 thread vs 4 threads), including SubterraneanSettlement (0,0,1).
         runtime::InfiniteWorldStreamer st1(seed, 1u);
         runtime::InfiniteWorldStreamer st4(seed, 4u);
         for (const ChunkCoord3D cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, -1}, ChunkCoord3D{0, 0, 1}}) {
@@ -1046,7 +1046,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(settle_tris_valid, "SubterraneanSettlement (0,0,1) mesh emitted a degenerate triangle");
 
         // Walk North-to-South across the Parabolic Arched Stone Bridge over the flowing river in (0,0,1):
-        // player must climb the arch crown smoothly and stay completely dry above the river channel!
+        // player must climb the arch crown smoothly and stay completely dry above the river channel.
         runtime::InfiniteWorldStreamer br_stream(seed, 0u);
         float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
         br_stream.teleport_to_chunk(0, 0, 1, br_x, br_y, br_z, true);

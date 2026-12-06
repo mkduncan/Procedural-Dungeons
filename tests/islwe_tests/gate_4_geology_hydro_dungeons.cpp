@@ -135,7 +135,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(simulation::inject_flash_flood_surge(w, 0u, c000, 16, 31, 500'000LL, 1u));
         CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL);
         simulation::step_flash_flood_grids(w, 50);
-        CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL); // Exact 1 mL conservation across chunk seam!
+        CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL); // Exact 1 mL conservation across chunk seam.
         CHECK_MSG(w.Hcal.surge_grids[c001].water_mL[0u * 32u + 16u] > 0,
                   "Surge failed to spill across +Z chunk boundary into (0,0,1)");
         const Vec3Mm drag_f = simulation::compute_surge_drag_force_mN(
@@ -153,7 +153,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     CHECK(w.Rho.spans[0].iron_corrosion_u16 > 0);
 
     // 4.4 3-Zone Buoyancy Stratification (quiescent) + Turbulent Draft Mixing, Safety Lamp & Firedamp Deflagration
-    w.Hcal.conduits.clear(); // Quiescent chamber: verify pure buoyancy stratification without turbulent mixing!
+    w.Hcal.conduits.clear(); // Quiescent chamber: verify pure buoyancy stratification without turbulent mixing.
     auto& gc = w.Hcal.chambers[0];
     gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)] = 10'000;
     gc.gas_umol[1][static_cast<int>(world::GasSpecies::CO2)] = 80'000;
@@ -167,7 +167,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     for (int i = 0; i < 20; ++i) simulation::step_three_zone_gases_and_wind(w, 250);
     CHECK(gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)] > co2_z0_before); // CO2 sinks to floor sump
     CHECK(gc.gas_umol[2][static_cast<int>(world::GasSpecies::CH4)] > ch4_z2_before); // CH4 rises to dome crown
-    CHECK((gc.gas_umol[0][2] + gc.gas_umol[1][2] + gc.gas_umol[2][2]) == co2_tot_before); // Exact umol conservation!
+    CHECK((gc.gas_umol[0][2] + gc.gas_umol[1][2] + gc.gas_umol[2][2]) == co2_tot_before); // Exact umol conservation.
 
     // Safety lamp thresholds
     world::HydroChamberNode lamp_ch{};
@@ -183,7 +183,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     auto lr_ext = simulation::evaluate_safety_lamp(lamp_ch, 1u);
     CHECK(lr_ext.flame_extinguished);
 
-    // Shielded Davy lamp must NOT detonate 8% CH4; unshielded open flame MUST trigger firedamp deflagration!
+    // Shielded Davy lamp must NOT detonate 8% CH4; unshielded open flame MUST trigger firedamp deflagration.
     w.Hcal.chambers[1].gas_umol[2] = {720'000, 200'000, 0, 80'000, 0, 0, 0, 0}; // 8.0% CH4 in Zone 2
     w.Rho.fires.clear();
     world::ActiveFire shielded{};
@@ -245,7 +245,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     world::StructuralSpan deep_granite{};
     deep_granite.rock_unit_id = 1; // Brittle granite
     deep_granite.gsi = 80; deep_granite.sigma_ci_mpa = 150; deep_granite.density_kg_m3 = 2700;
-    deep_granite.depth_m = 3600; // sigma_theta = 2.4 * 2700 * 9.81 * 3600 = 228 MPa > 0.45 * 150 = 67.5 MPa!
+    deep_granite.depth_m = 3600; // sigma_theta = 2.4 * 2700 * 9.81 * 3600 = 228 MPa > 0.45 * 150 = 67.5 MPa.
     CHECK(simulation::structure::check_deep_rockburst_risk(deep_granite));
 
     // 4.6 100% State-Space Non-Softlock Dungeon Verification + Adversarial Negative Softlock Detection
@@ -254,7 +254,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         auto dp = generation::constructed::generate_dungeon(wk, ChunkCoord3D{i, -i, 0}, bounds);
         CHECK(dp.verified_no_softlock);
         CHECK(generation::constructed::verify_no_softlock_states(dp));
-        // Adversarial injection: gate the first edge behind an unplaced key bit 3 -> MUST FAIL verification!
+        // Adversarial injection: gate the first edge behind an unplaced key bit 3 -> MUST FAIL verification.
         dp.edges[0].gated = true;
         dp.edges[0].gate_bit = 3;
         CHECK(!generation::constructed::verify_no_softlock_states(dp));
@@ -279,9 +279,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     physics::PhysicsWorld::move_character(body, crawl_in, env, flat_floor_sdf, 50);
     CHECK(body.mode == physics::LocomotionMode::Crawl);
     CHECK(body.height_mm == 680);
-    CHECK(body.breathing_gas_zone == 0u); // Floor Sump Zone 0!
+    CHECK(body.breathing_gas_zone == 0u); // Floor Sump Zone 0.
 
-    // SubmergedDive drains pulmonary O2; calm dive stays clear, kicking near sediment triggers silt-out!
+    // SubmergedDive drains pulmonary O2; calm dive stays clear, kicking near sediment triggers silt-out.
     physics::MoveInput dive_in{};
     dive_in.want_dive = true;
     dive_in.wish_dir_x_q16 = 65536;
@@ -291,14 +291,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     physics::PhysicsWorld::move_character(body, dive_in, env, flat_floor_sdf, 500);
     CHECK(body.mode == physics::LocomotionMode::SubmergedDive);
     CHECK(body.pulmonary_o2_ms < o2_before);
-    CHECK(body.silt_turbidity_q16 == 0); // Calm dive does not kick up silt!
+    CHECK(body.silt_turbidity_q16 == 0); // Calm dive does not kick up silt.
     dive_in.jump_or_kick = true;
     physics::PhysicsWorld::move_character(body, dive_in, env, flat_floor_sdf, 500);
-    CHECK(body.silt_plume_triggered && body.silt_turbidity_q16 == 121'242); // Frantic kick triggers silt-out!
+    CHECK(body.silt_plume_triggered && body.silt_turbidity_q16 == 121'242); // Frantic kick triggers silt-out.
 
     // Survey hammer hollow-wall detection (< 1.8 m thin slab separating two voids)
     auto thin_wall_sdf = [](Vec3Mm p) -> std::int64_t {
-        // Wall spans x in [3000, 3850] (thickness 850 mm < 1800 mm!)
+        // Wall spans x in [3000, 3850] (thickness 850 mm < 1800 mm)
         if (p.x < 3000) return p.x - 3000;
         if (p.x > 3850) return 3850 - p.x;
         return std::min(p.x - 3000, 3850 - p.x);
@@ -415,7 +415,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
     // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§11.2, §11.3)
     {
-        // A. Two 500 mm stone crates dropped onto flat SDF floor y = 10,000 mm -> exact vertical stacking equilibrium!
+        // A. Two 500 mm stone crates dropped onto flat SDF floor y = 10,000 mm -> exact vertical stacking equilibrium.
         std::array<physics::RigidBodyMm, 2> stack_boxes{};
         stack_boxes[0].id = 0;
         stack_boxes[0].shape = physics::RigidShapeKind::Box;
@@ -440,11 +440,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK_MSG(stack_boxes[1].grounded && std::llabs(stack_boxes[1].pos_mm.y - 10'750LL) <= 12LL,
                   "Stacked upper crate y=" + std::to_string(stack_boxes[1].pos_mm.y));
 
-        // B. Unilateral XPBD piton rope: slack when dist < rest_length_mm, taut & load-bearing at rest_length_mm!
+        // B. Unilateral XPBD piton rope: slack when dist < rest_length_mm, taut & load-bearing at rest_length_mm.
         std::array<physics::RigidBodyMm, 1> load{};
         load[0].id = 0;
         load[0].shape = physics::RigidShapeKind::Sphere;
-        load[0].pos_mm = Vec3Mm{0, 14'200, 0}; // 800 mm below anchor (slack!)
+        load[0].pos_mm = Vec3Mm{0, 14'200, 0}; // 800 mm below anchor (slack)
         load[0].half_extents_mm = Vec3Mm{200, 200, 200};
         load[0].mass_g = 10'000;
 
@@ -459,7 +459,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         physics::PhysicsWorld::step_rigid_bodies_and_constraints(load, rope, nullptr, 20);
         CHECK_MSG(rope[0].tension_mN == 0, "Slack unilateral rope reported non-zero tension!");
 
-        // Now hang load directly at 2,000 mm below piton anchor under gravity -> XPBD rope arrests fall & holds T ~= m*g (~98,100 mN)!
+        // Now hang load directly at 2,000 mm below piton anchor under gravity -> XPBD rope arrests fall & holds T ~= m*g (~98,100 mN).
         load[0].pos_mm = Vec3Mm{0, 13'000, 0};
         load[0].vel_mm_s = Vec3Mm{0, -600, 0};
         for (int s = 0; s < 20; ++s) {

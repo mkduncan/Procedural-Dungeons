@@ -65,14 +65,14 @@ struct FileHeaderV2 {
     std::uint64_t superblock_b_offset;    // 0x088
     std::uint64_t superblock_b_generation;// 0x090
     std::uint8_t reserved[32];            // 0x098 (must be all 0x00)
-    std::uint32_t header_crc32c;          // 0x0B8 crc32c(bytes[0x000..0x0B7])
+    std::uint32_t header_crc32c;          // 0x0B8 crc32c(bytes[0x000.0x0B7])
     std::uint32_t reserved_trailer;       // 0x0BC (must be 0x00000000)
 };
 
 // Exact 64-byte Framed Record Header (§12.1.2)
 struct RecordHeaderV2 {
     std::uint32_t record_magic;           // 0x00 == 0x32525749 ("IWR2")
-    std::uint16_t record_type;            // 0x04 1..6
+    std::uint16_t record_type;            // 0x04 1.6
     std::uint16_t header_bytes;           // 0x06 == 64
     std::uint32_t schema_version;         // 0x08 == 1
     std::uint32_t flags;                  // 0x0C (bit 0 = SafeToSkip)
@@ -81,12 +81,12 @@ struct RecordHeaderV2 {
     std::uint64_t raw_bytes;              // 0x20
     std::uint32_t codec_id;               // 0x28 0=None,1=LzBlock,2=FramedLzBlock
     std::uint32_t payload_crc32c;         // 0x2C
-    std::uint8_t payload_hash_prefix[16]; // 0x30 blake3(stored_payload)[0..15]
+    std::uint8_t payload_hash_prefix[16]; // 0x30 blake3(stored_payload)[0.15]
 };
 
 // Exact 116-byte Directory Entry (§12.1.3)
 struct DirectoryEntryV2 {
-    std::uint32_t segment_type;           // 0x00 1..10
+    std::uint32_t segment_type;           // 0x00 1.10
     std::uint8_t scope_id[16];            // 0x04
     std::uint64_t logical_sequence;       // 0x14
     std::uint64_t record_offset;          // 0x1C
@@ -155,7 +155,7 @@ public:
                                                RecoveryReport* report_out = nullptr);
 
     // 7-phase transactional commit (§12.2):
-    // fault_after_phase in [1..6] simulates a power-loss / torn write after that phase for crash-recovery testing!
+    // fault_after_phase in [1.6] simulates a power-loss / torn write after that phase for crash-recovery testing.
     //   Phase 1: TxBegin written
     //   Phase 2: Segments written
     //   Phase 3: TxCommit written

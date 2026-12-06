@@ -255,7 +255,7 @@ inline RebaseResult3D rebase_origin(ChunkCoord3D& origin_chunk,
 {
     constexpr double kChunkM = static_cast<double>(kChunkExtentMm) * 0.001; // 32.768 exact in binary? Wait: 32768/1000
     auto rebase_axis = [&](double& l, std::int64_t& oc) -> std::int64_t {
-        // Integer floor without std::floor (<cmath> free!)
+        // Integer floor without std::floor (<cmath> free)
         const double scaled = l / kChunkM;
         auto q = static_cast<std::int64_t>(scaled);
         if (static_cast<double>(q) > scaled) --q;

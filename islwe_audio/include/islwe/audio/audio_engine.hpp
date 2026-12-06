@@ -180,8 +180,8 @@ private:
 
 // Dual-Tier Speech Synthesis (§14.4.4):
 //   1. Native Offline OS Concatenative Voice (Windows SAPI5 48 kHz in-memory PCM, zero network/DLLs,
-//      routed through binaural ITD/ILD + Sabine 8-line Hadamard cavern FDN!)
-//   2. Pure-Q16.16 Deterministic Articulatory-Klatt Formant Synthesizer fallback / diagnostic mode!
+//      routed through binaural ITD/ILD + Sabine 8-line Hadamard cavern FDN)
+//   2. Pure-Q16.16 Deterministic Articulatory-Klatt Formant Synthesizer fallback / diagnostic mode.
 enum class VoiceEngineMode : std::uint8_t {
     NaturalOfflineOs = 0,
     DeterministicKlatt = 1,

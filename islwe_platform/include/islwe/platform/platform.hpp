@@ -29,7 +29,7 @@ struct InputState {
     bool rmb_down{false};
     bool rmb_pressed{false};
     bool mouse_captured{false};
-    // XInput / Gamepad axes [-1..1]
+    // XInput / Gamepad axes [-1.1]
     float pad_lx{0.0f};
     float pad_ly{0.0f};
     float pad_rx{0.0f};

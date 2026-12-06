@@ -85,7 +85,7 @@ void PhysicsWorld::move_character(CharacterBody& body,
         body.mode = LocomotionMode::Crawl;
         body.height_mm = 680;
         body.eye_offset_mm = 520;
-        body.breathing_gas_zone = 0; // Crawling samples Zone 0 (Floor Sump) directly! (§8.2, §11.1)
+        body.breathing_gas_zone = 0; // Crawling samples Zone 0 (Floor Sump) directly. (§8.2, §11.1)
     } else if (input.want_crouch) {
         if (body.mode == LocomotionMode::Crawl &&
             !has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm}, 1200, body.radius_mm)) {
@@ -481,7 +481,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
     if (dt_ms <= 0 || bodies.empty()) return;
 
     // Integrate internally in exact integer micrometres (1 mm = 1,000 um) across 4 substeps
-    // so sub-millimetre gravitational increments from rest never truncate to zero!
+    // so sub-millimetre gravitational increments from rest never truncate to zero.
     constexpr int kSubsteps = 4;
     const std::int64_t sub_us = std::max<std::int64_t>(250LL, (static_cast<std::int64_t>(dt_ms) * 1000LL) / kSubsteps);
 

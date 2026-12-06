@@ -89,7 +89,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         });
     }
 
-    // Build 6 Frontier Bulkhead Caps (rendered ONLY when an outer chunk's neighbor is not yet resident -> ZERO open holes!)
+    // Build 6 Frontier Bulkhead Caps (rendered ONLY when an outer chunk's neighbor is not yet resident -> ZERO open holes)
     if (self_plan->portal_w) build_portal_bulkhead(out.frontier_caps[0], 0.45f, self_plan->portal_w_v, self_plan->portal_w_u, 0.55f, self_plan->portal_w_r + 1.4f, self_plan->portal_w_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
     if (self_plan->portal_e) build_portal_bulkhead(out.frontier_caps[1], kChunkM - 0.45f, self_plan->portal_e_v, self_plan->portal_e_u, 0.55f, self_plan->portal_e_r + 1.4f, self_plan->portal_e_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
     if (self_plan->portal_down) build_portal_bulkhead(out.frontier_caps[2], self_plan->down_shaft_x - ox, 0.45f, self_plan->down_shaft_z - oz, self_plan->down_shaft_r + 1.4f, 0.55f, self_plan->down_shaft_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
@@ -101,7 +101,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     const float cx_l = self_plan->hub_cx - ox;
     const float cz_l = self_plan->hub_cz - oz;
 
-    // Grounded 2-Manifold Props across BOTH LOD0 (full detail) & LOD1 (distant silhouettes -> ZERO pop-in!)
+    // Grounded 2-Manifold Props across BOTH LOD0 (full detail) & LOD1 (distant silhouettes -> ZERO pop-in)
     if (lod <= 1) {
         auto find_surface_y = [&](float lx, float lz, float start_ly, float dir, float max_d, float& hit_ly) -> bool {
             const float gx = ox + lx, gz = oz + lz;
@@ -134,7 +134,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             return false;
         };
 
-        // Climbable shaft ladders anchored cleanly inside rock shaft walls (never freestanding in open chamber air!)
+        // Climbable shaft ladders anchored cleanly inside rock shaft walls (never freestanding in open chamber air)
         if (self_plan->portal_down) {
             append_shaft_ladder(out.vertices, out.indices,
                                 (self_plan->down_shaft_x - ox) + self_plan->down_shaft_r - 0.14f,
@@ -173,7 +173,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     append_box_mesh(out.vertices, out.indices, cx_l + 3.4f, loc_fl + 0.25f, cz_l - 3.2f,
                                     0.65f, 0.26f, 0.65f, 1u, 0.58f, 0.54f, 0.48f, 0.20f);
                 }
-                // Damp corner bioluminescent fungi & ceiling glowworm threads in ancient dungeon alcoves!
+                // Damp corner bioluminescent fungi & ceiling glowworm threads in ancient dungeon alcoves.
                 for (auto [fx_o, fz_o] : std::array<std::pair<float, float>, 2>{{{-6.2f, 5.4f}, {6.2f, -5.4f}}}) {
                     float fy_d = loc_fl;
                     if (!near_drop_shaft(cx_l + fx_o, cz_l + fz_o, 1.4f) &&
@@ -226,7 +226,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 if (self_plan->portal_down && std::fabs((ox + rail_lx) - self_plan->down_shaft_x) < self_plan->down_shaft_r + 1.4f) {
                     rail_lx = (self_plan->down_shaft_x - ox) + ((ox + cx_l >= self_plan->down_shaft_x) ? (self_plan->down_shaft_r + 1.5f) : -(self_plan->down_shaft_r + 1.5f));
                 }
-                // Graded timber sleepers + two unbroken continuous 12.0m forged-steel haulage rails!
+                // Graded timber sleepers + two unbroken continuous 12.0m forged-steel haulage rails.
                 append_box_mesh(out.vertices, out.indices, rail_lx - 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f, 3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
                 append_box_mesh(out.vertices, out.indices, rail_lx + 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f, 3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
                 if (lod == 0) {
@@ -260,7 +260,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                   0.38f, 6.4f, -0.48f, -0.32f, 0.84f, 0.92f, 1.15f, lod);
         }
 
-        // Conductive bioluminescent floor mycelial cord webs (§10.2 #4 — organic swept-tube rhizomorph tendrils!)
+        // Conductive bioluminescent floor mycelial cord webs (§10.2 #4 — organic swept-tube rhizomorph tendrils)
         if (lod == 0 && !tpl_mycelial_cord_.verts.empty()) {
             for (std::size_t mwi = 0; mwi < self_plan->mycelial_webs.size(); ++mwi) {
                 const auto& mw = self_plan->mycelial_webs[mwi];
@@ -292,7 +292,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 const bool has_flr  = find_surface_y(x, z, loc_fl + 2.8f, -1.0f, 5.2f, fy_hit);
 
                 if (si == 5u && has_ceil && has_flr && (cy_hit - fy_hit) < 7.8f) {
-                    // Joined floor-to-ceiling calcite column (§7.4 #3)!
+                    // Joined floor-to-ceiling calcite column (§7.4 #3).
                     append_fluted_column(out.vertices, out.indices, x, fy_hit - 0.25f, cy_hit + 0.25f, z,
                                          self_plan->rock_r * 1.08f, self_plan->rock_g * 1.06f, self_plan->rock_b, lod);
                     continue;
@@ -300,11 +300,11 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
                 if (has_ceil) {
                     if (si == 6u && lod == 0) {
-                        // Inclined translucent ceiling calcite "bacon-rind" drapery (§7.4 #4)!
+                        // Inclined translucent ceiling calcite "bacon-rind" drapery (§7.4 #4).
                         append_ceiling_drapery(out.vertices, out.indices, x, cy_hit, z, ang, 1.65f, 2.2f,
                                                self_plan->rock_r * 1.15f, self_plan->rock_g * 1.12f, self_plan->rock_b * 1.05f);
                     } else if (si >= 7u && lod == 0) {
-                        // Starry ceiling Arachnocampa snare_glowworm colony (§10.2 #9)!
+                        // Starry ceiling Arachnocampa snare_glowworm colony (§10.2 #9).
                         for (int gw = 0; gw < 4; ++gw) {
                             const float gx_o = (static_cast<float>(gw % 2) - 0.5f) * 0.65f;
                             const float gz_o = (static_cast<float>(gw / 2) - 0.5f) * 0.65f;
@@ -339,10 +339,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     }
 
     // =========================================================================
-    // Gap-Free Radial-Snapped Shoreline-Welded Water + 3D Flooded-Hole Waterfalls!
-    //   1. Penetrates +2.65 m inside solid rock walls & sloped floors -> 0.000 mm shoreline gap!
-    //   2. Snaps straddling vertices onto exact circle r = R_stitch around flooded drop holes -> ZERO square cutouts!
-    //   3. Stitches seamless 3D polar annular meniscus + cylindrical plunging waterfall down flooded shafts!
+    // Gap-Free Radial-Snapped Shoreline-Welded Water + 3D Flooded-Hole Waterfalls.
+    //   1. Penetrates +2.65 m inside solid rock walls & sloped floors -> 0.000 mm shoreline gap.
+    //   2. Snaps straddling vertices onto exact circle r = R_stitch around flooded drop holes -> ZERO square cutouts.
+    //   3. Stitches seamless 3D polar annular meniscus + cylindrical plunging waterfall down flooded shafts.
     // =========================================================================
     const float w_tag = 105.0f + lod_u_bias;
     const float wy_l = (self_plan->water_y + water_delta) - oy;
@@ -382,7 +382,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     const float r11 = std::hypot(x1_raw - dsx_l, z1_raw - dsz_l);
                     const float r01 = std::hypot(x0_raw - dsx_l, z1_raw - dsz_l);
                     if (r00 < r_stitch && r10 < r_stitch && r11 < r_stitch && r01 < r_stitch) {
-                        continue; // Strictly inside polar waterfall collar!
+                        continue; // Strictly inside polar waterfall collar.
                     }
                 }
 
@@ -393,7 +393,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 const float xm = 0.25f * (p0x + p1x + p2x + p3x);
                 const float zm = 0.25f * (p0z + p1z + p2z + p3z);
 
-                // Include quad whenever ANY corner/center is inside void or <= 2.65m into surrounding rock!
+                // Include quad whenever ANY corner/center is inside void or <= 2.65m into surrounding rock.
                 const float d_c = std::min({
                     accel.eval(ox + xm,  oy + wy_l, oz + zm),
                     accel.eval(ox + p0x, oy + wy_l, oz + p0z),
@@ -412,7 +412,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 out.water_indices.push_back(wb + 0); out.water_indices.push_back(wb + 1); out.water_indices.push_back(wb + 2);
                 out.water_indices.push_back(wb + 0); out.water_indices.push_back(wb + 2); out.water_indices.push_back(wb + 3);
 
-                // Underside Snell's-window water surface (viewed when diving underwater!)
+                // Underside Snell's-window water surface (viewed when diving underwater)
                 if (lod <= 1) {
                     const auto ub = static_cast<std::uint32_t>(out.water_vertices.size());
                     out.water_vertices.push_back({p0x, wy_l - 0.01f, p0z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
@@ -425,14 +425,14 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         }
 
-        // Stitch continuous 3D polar waterfall collar & plunging shaft curtain for flooded holes!
+        // Stitch continuous 3D polar waterfall collar & plunging shaft curtain for flooded holes.
         if (has_flooded_hole) {
             append_polar_waterfall_collar(out.water_vertices, out.water_indices,
                                           dsx_l, dsz_l, wy_l, self_plan->down_shaft_r, r_stitch, w_tag, lod);
         }
     }
 
-    // If chunk above (cx, cy + 1, cz) is flooded with an open downward shaft, cascade its 3D waterfall column into this room!
+    // If chunk above (cx, cy + 1, cz) is flooded with an open downward shaft, cascade its 3D waterfall column into this room.
     if (self_plan->portal_up && nb[16] && nb[16]->has_water && nb[16]->portal_down) {
         const float usx_l = self_plan->up_shaft_x - ox;
         const float usz_l = self_plan->up_shaft_z - oz;

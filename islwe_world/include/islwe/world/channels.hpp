@@ -139,7 +139,7 @@ struct HydroChamberNode {
     bool vented{true};
     bool exposes_sulfide{false};
     bool exposes_coal{false};
-    std::int32_t silt_turbidity_q16{0}; // 0..65536+ (underwater silt-out)
+    std::int32_t silt_turbidity_q16{0}; // 0.65536+ (underwater silt-out)
     // 3 buoyancy zones: [0]=Floor Sump, [1]=Breathable Mid-Column, [2]=Ceiling Dome Crown
     std::array<std::array<std::int64_t, 8>, 3> gas_umol{};
 };
@@ -150,7 +150,7 @@ struct HydroConduitEdge {
     HydraulicEdgeModelId model{HydraulicEdgeModelId::FreeSurfaceWeir};
     std::int64_t crest_y_mm{0};
     std::int64_t conductance{120};
-    std::uint16_t aperture_u16{65535}; // Sluice gate opening [0..65535]
+    std::uint16_t aperture_u16{65535}; // Sluice gate opening [0.65535]
     std::int64_t air_conductance{80};
     std::int64_t last_water_flux_mL{0};
     std::int64_t last_air_flux_mL{0};
@@ -322,7 +322,7 @@ struct HistoryChannel {
                                ChunkCoord3D chunk, Vec3Mm pos, std::string summary);
 };
 
-// 11. Kappa — Subjective Epistemic Lore & Parchment Maps (Authoritative, strictly separate from Theta!)
+// 11. Kappa — Subjective Epistemic Lore & Parchment Maps (Authoritative, strictly separate from Theta)
 struct BeliefRecord {
     StableId subject_id{};
     ChunkCoord3D believed_chunk{};
@@ -364,7 +364,7 @@ struct EpistemicChannel {
 // 12. Lambda — Sunlight-Free Stratified Troglomorphic Biosphere (Authoritative)
 struct RegionEcology {
     ChunkCoord3D region_chunk{};
-    // Primary productivity fluxes (mg-equivalent/day); ZERO solar input!
+    // Primary productivity fluxes (mg-equivalent/day); ZERO solar input.
     std::int64_t e_sulfide_iron{0};
     std::int64_t e_serpentinization_h2{0};
     std::int64_t e_radiolysis{0};

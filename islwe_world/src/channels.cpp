@@ -82,7 +82,7 @@ Blake3Hash World::compute_authoritative_hash() const {
     std::vector<std::uint8_t> buf;
     buf.reserve(4096);
 
-    // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash!)
+    // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash)
     append_stable_id_le(buf, Omega.world_id);
     buf.insert(buf.end(), Omega.master_seed.begin(), Omega.master_seed.end());
     buf.insert(buf.end(), Omega.rules.identity_hash.begin(), Omega.rules.identity_hash.end());

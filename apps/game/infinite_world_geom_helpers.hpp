@@ -84,7 +84,7 @@ inline void append_oriented_box_mesh(std::vector<render::GpuPresentationVertex>&
     }
 }
 
-// Fully closed 2-manifold revolved lathe prop (includes bottom & top end-caps!)
+// Fully closed 2-manifold revolved lathe prop (includes bottom & top end-caps)
 inline void append_lathe_prop(std::vector<render::GpuPresentationVertex>& verts,
                               std::vector<std::uint32_t>& idx,
                               float bx, float by, float bz,
@@ -142,7 +142,7 @@ inline void append_lathe_prop(std::vector<render::GpuPresentationVertex>& verts,
         }
     }
 
-    // Seal first & last profile rings into a closed 2-manifold volume!
+    // Seal first & last profile rings into a closed 2-manifold volume.
     const auto cap0 = static_cast<std::uint32_t>(verts.size());
     verts.push_back(render::GpuPresentationVertex{
         bx, by + profile_ry.front().second, bz, 0.0f, ascending ? -1.0f : 1.0f, 0.0f, tag_u, 0.48f, r, g, b, wet
@@ -200,7 +200,7 @@ inline void append_brazier(std::vector<render::GpuPresentationVertex>& verts,
     }
 }
 
-// Fully closed 2-manifold tilted hexagonal crystal prism (includes sealed bottom cap!)
+// Fully closed 2-manifold tilted hexagonal crystal prism (includes sealed bottom cap)
 inline void append_tilted_crystal(std::vector<render::GpuPresentationVertex>& verts,
                                   std::vector<std::uint32_t>& idx,
                                   float bx, float by, float bz,
@@ -353,7 +353,7 @@ inline void append_mine_shoring_bent(std::vector<render::GpuPresentationVertex>&
     }
 }
 
-// Climbable vertical wooden/iron shaft ladder & piton rope inside vertical drop shafts!
+// Climbable vertical wooden/iron shaft ladder & piton rope inside vertical drop shafts.
 inline void append_shaft_ladder(std::vector<render::GpuPresentationVertex>& verts,
                                 std::vector<std::uint32_t>& idx,
                                 float lx, float y_bot, float y_top, float lz,
@@ -372,7 +372,7 @@ inline void append_shaft_ladder(std::vector<render::GpuPresentationVertex>& vert
     }
 }
 
-// Sealed rock bulkhead closing an outer-frontier portal when its neighbor chunk is not yet resident!
+// Sealed rock bulkhead closing an outer-frontier portal when its neighbor chunk is not yet resident.
 inline void build_portal_bulkhead(PortalBulkheadCap& cap,
                                   float cx, float cy, float cz,
                                   float rx, float ry, float rz,
@@ -496,13 +496,13 @@ inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex
     append_lathe_prop(verts, idx, x, floor_y, z, gem, 6, 0.0f, 0, 6u, cr, cg, cb, 0.90f);
 
     if (beacon_active) {
-        // Tall slender harmonic beacon light-column rising above the checkpoint waystone!
+        // Tall slender harmonic beacon light-column rising above the checkpoint waystone.
         append_box_mesh(verts, idx, x, floor_y + 1.45f, z, 0.032f, 0.95f, 0.032f,
                         6u, 0.45f * pulse, 1.95f * pulse, 1.65f * pulse, 0.95f);
     }
 }
 
-// Glowing Epistemic Return Path Trail: 3D Directional V-Chevrons + Traveling Light Wave Toward Breadcrumb!
+// Glowing Epistemic Return Path Trail: 3D Directional V-Chevrons + Traveling Light Wave Toward Breadcrumb.
 inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx,
                                         const std::vector<std::array<float, 3>>& local_pts,
@@ -527,7 +527,7 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
         const float my = 0.5f * (p0[1] + p1[1]) + 0.04f * std::sin(time_s * 3.0f + arc_m * 0.9f);
         const float mz = 0.5f * (p0[2] + p1[2]);
 
-        // Traveling wave sweeps strictly forward along arc_m toward the Breadcrumb!
+        // Traveling wave sweeps strictly forward along arc_m toward the Breadcrumb.
         const float wave = 0.5f + 0.5f * std::sin(arc_m * 1.9f - time_s * 6.4f);
         const float inten = 0.62f + 0.78f * (wave * wave);
         const float cr = 0.36f * inten + 0.28f * wave;
@@ -541,7 +541,7 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
                               0.024f, seg_len * 0.82f,
                               cr * 0.85f, cg * 0.85f, cb * 0.85f, 0u);
 
-        // Directional V-chevron wings pointing toward p1 (Breadcrumb direction!)
+        // Directional V-chevron wings pointing toward p1 (Breadcrumb direction)
         const float tip_x = mx + ux * 0.20f, tip_y = my + uy * 0.20f, tip_z = mz + uz * 0.20f;
         for (float side : {-1.0f, 1.0f}) {
             const float wx = mx - ux * 0.14f + px * (side * 0.22f);
@@ -569,7 +569,7 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
     };
     const float rear = std::clamp(windup_s * 1.8f, 0.0f, 1.0f);
 
-    // Armored dark-iridescent domed cephalothorax + segmented metasoma abdomen (organic lathe carapace, mat_id = 9!)
+    // Armored dark-iridescent domed cephalothorax + segmented metasoma abdomen (organic lathe carapace, mat_id = 9)
     const auto thorax = rot_pt(0.0f, 0.48f + rear * 0.22f, -0.06f);
     std::vector<std::pair<float, float>> th_prof = {
         {0.18f, 0.0f}, {0.42f, 0.10f}, {0.46f, 0.26f}, {0.34f, 0.40f}, {0.10f, 0.46f}
@@ -582,7 +582,7 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
     };
     append_lathe_prop(verts, idx, abdom[0], abdom[1], abdom[2], ab_prof, 10, 0.10f, 5, 9u, 0.18f, 0.11f, 0.16f, 0.35f);
 
-    // Bioluminescent parabolic acoustic-dish crest + sensory thoracic nodes (glow brighter during lunge windup!)
+    // Bioluminescent parabolic acoustic-dish crest + sensory thoracic nodes (glow brighter during lunge windup)
     const float glow = 1.30f + rear * 1.15f;
     const auto crest = rot_pt(0.0f, 0.88f + rear * 0.28f, -0.28f);
     std::vector<std::pair<float, float>> cr_prof = {
@@ -590,7 +590,7 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
     };
     append_lathe_prop(verts, idx, crest[0], crest[1], crest[2], cr_prof, 9, 0.0f, 0, 6u, 1.45f * glow, 0.32f * glow, 0.24f * glow, 0.88f);
 
-    // Twin serrated raptorial scythe mandibles (spread & rear upward to telegraph lunge strike!)
+    // Twin serrated raptorial scythe mandibles (spread & rear upward to telegraph lunge strike)
     for (float side : {-1.0f, 1.0f}) {
         const auto m1 = rot_pt(side * (0.28f + rear * 0.16f), 0.68f + rear * 0.32f, -0.44f);
         const auto m2 = rot_pt(side * (0.18f + rear * 0.12f), 0.54f + rear * 0.28f, -0.76f);
@@ -721,7 +721,7 @@ inline void append_hoist_cage_lift(std::vector<render::GpuPresentationVertex>& v
             append_box_mesh(verts, idx, cx + sx, cage_y + 1.18f, cz + sz, 0.045f, 1.20f, 0.045f, 3u, 0.46f, 0.48f, 0.52f, 0.15f);
         }
     }
-    // Waist rails on East/West sides (North/South open for boarding!)
+    // Waist rails on East/West sides (North/South open for boarding)
     for (float sx : {-0.98f, 0.98f}) {
         append_box_mesh(verts, idx, cx + sx, cage_y + 1.02f, cz, 0.04f, 0.04f, 0.96f, 3u, 0.50f, 0.46f, 0.36f, 0.15f);
     }
@@ -740,7 +740,7 @@ inline void append_pressure_trap_plate(std::vector<render::GpuPresentationVertex
                                        std::vector<std::uint32_t>& idx,
                                        float x, float floor_y, float z, bool disarmed)
 {
-    const float proud_h = disarmed ? 0.008f : 0.035f; // Visibly protruding 35 mm when armed!
+    const float proud_h = disarmed ? 0.008f : 0.035f; // Visibly protruding 35 mm when armed.
     // Recessed bronze bezel collar + chiseled stone trigger slab + caution rune inlay
     append_box_mesh(verts, idx, x, floor_y + 0.012f, z, 0.68f, 0.015f, 0.68f, 3u, 0.64f, 0.48f, 0.24f, 0.18f);
     append_box_mesh(verts, idx, x, floor_y + proud_h, z, 0.58f, proud_h, 0.58f, 1u, 0.68f, 0.62f, 0.52f, 0.20f);
@@ -843,12 +843,12 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
     // Forged-iron main drive shaft coupling river wheel to forge cam
     const float shaft_min_z = std::min(wheel_z - 0.4f, forge_z);
     const float shaft_max_z = std::max(wheel_z + 0.4f, forge_z);
-    // Axle runs along X through wheel hub, plus bevel-coupled cam shaft along Z into forge!
+    // Axle runs along X through wheel hub, plus bevel-coupled cam shaft along Z into forge.
     append_box_mesh(verts, idx, wheel_x, axle_y, wheel_z, half_w + 0.38f, 0.11f, 0.11f, 3u, 0.42f, 0.44f, 0.48f, 0.35f);
     append_box_mesh(verts, idx, wheel_x + half_w + 0.24f, axle_y, 0.5f * (shaft_min_z + shaft_max_z),
                     0.09f, 0.09f, 0.5f * (shaft_max_z - shaft_min_z), 3u, 0.46f, 0.48f, 0.52f, 0.28f);
 
-    // 12-segment closed timber wheel rims, radial spokes & wet oak undershot paddles!
+    // 12-segment closed timber wheel rims, radial spokes & wet oak undershot paddles.
     constexpr int kBlades = 12;
     const float chord_half = radius * std::sin(kPiF / static_cast<float>(kBlades)) * 1.04f;
     for (int k = 0; k < kBlades; ++k) {
@@ -878,7 +878,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
                                          2u, 0.48f, 0.34f, 0.21f, 0.55f);
             }
         }
-        // Undershot oak paddle board (dips directly into flowing river channel!)
+        // Undershot oak paddle board (dips directly into flowing river channel)
         const float wet = (sa < -0.25f) ? 0.92f : 0.62f;
         append_oriented_box_mesh(verts, idx,
                                  wheel_x, axle_y + sa * radius, wheel_z + ca * radius,
@@ -889,7 +889,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
                                  2u, 0.40f, 0.28f, 0.17f, wet);
     }
 
-    // Oscillating water-driven trip-hammer helve & heavy iron striker head over the forge anvil!
+    // Oscillating water-driven trip-hammer helve & heavy iron striker head over the forge anvil.
     const float strike_wave = std::max(0.0f, std::sin(theta * 3.0f));
     const float helve_pitch = -0.18f + 0.34f * strike_wave;
     const float cp = std::cos(helve_pitch), sp = std::sin(helve_pitch);
@@ -988,7 +988,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
         append_box_mesh(verts, idx, kx + 1.45f, floor_y + 0.45f, kz, 0.20f, 0.52f, 1.25f, 1u, 0.58f, 0.55f, 0.49f, 0.48f, lod);
         append_box_mesh(verts, idx, kx, floor_y + 0.34f, kz, 1.26f, 0.36f, 1.26f, 7u, 0.14f, 0.40f, 0.48f, 0.92f, lod);
 
-        // Inverted-U Pressurized Siphon Pipe arching high (3.35 m clearance) from river intake to cistern!
+        // Inverted-U Pressurized Siphon Pipe arching high (3.35 m clearance) from river intake to cistern.
         const float z_intake = cz_l - 1.55f;
         const float z_out = kz + 0.95f;
         append_box_mesh(verts, idx, kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f, lod);
@@ -1012,7 +1012,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
     }
 }
 
-// 3D Wind-Advected Subterranean Dust & Bioluminescent Spore Motes inside Lantern Cone!
+// 3D Wind-Advected Subterranean Dust & Bioluminescent Spore Motes inside Lantern Cone.
 inline void append_lantern_dust_motes(std::vector<render::GpuPresentationVertex>& verts,
                                       std::vector<std::uint32_t>& idx,
                                       float cam_x, float cam_y, float cam_z,
@@ -1044,7 +1044,7 @@ inline void append_lantern_dust_motes(std::vector<render::GpuPresentationVertex>
     }
 }
 
-// Seamless 3D Polar Annular Weir & Plunging Waterfall Curtain for Flooded Drop Holes (Zero Gaps!)
+// Seamless 3D Polar Annular Weir & Plunging Waterfall Curtain for Flooded Drop Holes (Zero Gaps)
 inline void append_polar_waterfall_collar(std::vector<render::GpuPresentationVertex>& wv,
                                           std::vector<std::uint32_t>& wi,
                                           float sx, float sz, float wy_l,
@@ -1052,13 +1052,13 @@ inline void append_polar_waterfall_collar(std::vector<render::GpuPresentationVer
                                           float w_tag, std::uint8_t lod)
 {
     const int segs = (lod == 0) ? 28 : ((lod == 1) ? 14 : 8);
-    // 5 concentric rings: outer stitch overlap -> smooth submerged brim -> rounded waterfall lip -> inner throat curtain!
+    // 5 concentric rings: outer stitch overlap -> smooth submerged brim -> rounded waterfall lip -> inner throat curtain.
     const std::array<std::array<float, 4>, 5> rings = {{
         {r_stitch + 0.18f, wy_l,          0.0f, 0.08f}, // Ring 0: coplanar overlap with snapped water grid
         {r_shaft + 0.68f,  wy_l - 0.02f,  0.14f, 0.22f},// Ring 1: accelerating smooth brim over submerged funnel
         {r_shaft - 0.12f,  wy_l - 0.20f,  0.68f, 0.58f},// Ring 2: rounded waterfall crest inside shaft rim
         {r_shaft - 0.34f,  wy_l - 0.85f,  0.96f, 0.86f},// Ring 3: unobstructed 3D frothy waterfall cylinder
-        {r_shaft - 0.42f,  -0.45f,        1.00f, 0.94f},// Ring 4: plunges cleanly across y=0 into cy-1!
+        {r_shaft - 0.42f,  -0.45f,        1.00f, 0.94f},// Ring 4: plunges cleanly across y=0 into cy-1.
     }};
     const auto base = static_cast<std::uint32_t>(wv.size());
     for (std::size_t ri = 0; ri < rings.size(); ++ri) {
@@ -1070,7 +1070,7 @@ inline void append_polar_waterfall_collar(std::vector<render::GpuPresentationVer
         for (int s = 0; s <= segs; ++s) {
             const float a = static_cast<float>(s) * (2.0f * kPiF / static_cast<float>(segs));
             const float ca = det_cos_f(a), sa = det_sin_f(a);
-            // Normal points upward on pool rim and inward toward shaft center along the plunging curtain!
+            // Normal points upward on pool rim and inward toward shaft center along the plunging curtain.
             wv.push_back({sx + ca * rad, y, sz + sa * rad,
                           -ca * horiz_n, ny, -sa * horiz_n,
                           w_tag, 0.96f, 0.14f + foam * 0.18f, 0.38f + foam * 0.18f, 0.46f + foam * 0.16f, foam});
@@ -1093,7 +1093,7 @@ inline void append_polar_waterfall_collar(std::vector<render::GpuPresentationVer
     }
 }
 
-// Continuing 3D Cylindrical Waterfall Column + Plunge-Pool Foam Ring in chunk below a flooded drop shaft!
+// Continuing 3D Cylindrical Waterfall Column + Plunge-Pool Foam Ring in chunk below a flooded drop shaft.
 inline void append_incoming_waterfall_column(std::vector<render::GpuPresentationVertex>& wv,
                                              std::vector<std::uint32_t>& wi,
                                              float sx, float sz, float y_bot, float y_top,
@@ -1104,7 +1104,7 @@ inline void append_incoming_waterfall_column(std::vector<render::GpuPresentation
     const auto base = static_cast<std::uint32_t>(wv.size());
     for (int ring = 0; ring < 3; ++ring) {
         const float y = (ring == 0) ? y_top : ((ring == 1) ? (y_bot + 0.35f) : y_bot);
-        const float rad = (ring == 2) ? (r_col + 1.15f) : r_col; // Flaring frothy splash skirt at base!
+        const float rad = (ring == 2) ? (r_col + 1.15f) : r_col; // Flaring frothy splash skirt at base.
         const float ny = (ring == 2) ? 0.88f : 0.08f;
         const float nr = (ring == 2) ? 0.45f : 0.99f;
         for (int s = 0; s <= segs; ++s) {

@@ -12,7 +12,7 @@ namespace islwe::runtime::detail {
 inline constexpr float kChunkM = 32.768f;
 inline constexpr float kPiF = 3.14159265358979323846f;
 
-// Cross-compiler bit-identical Q16.16 trig wrappers (zero platform libm drift across MSVC/GCC/Clang!)
+// Cross-compiler bit-identical Q16.16 trig wrappers (zero platform libm drift across MSVC/GCC/Clang)
 inline float det_sin_f(float rad) noexcept {
     const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
     return static_cast<float>(math::sin_q16(q)) * (1.0f / 65536.0f);
@@ -128,7 +128,7 @@ inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz
         }
     }
     if (p.has_secret_vault) {
-        // Hard union preserves the exact ~0.88m thin ashlar wall in front of the SecretHollowVault (§9.1, §14.1)!
+        // Hard union preserves the exact ~0.88m thin ashlar wall in front of the SecretHollowVault (§9.1, §14.1).
         const float d_sv = eval_box_f(wx, wy, wz, p.secret_vault_x, p.secret_vault_y, p.secret_vault_z,
                                       p.secret_vault_r, 1.95f, p.secret_vault_r);
         d = std::min(d, d_sv);
@@ -137,21 +137,21 @@ inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz
 }
 
 // Hydrological basin floor profile: carves a realistic 2.05 m deep swimming/diving pool in flooded chunks,
-// shallowing to a 0.72 m submerged cobble shoal directly beneath overhead shafts (cushioning falls while grounding!)
-// and raising natural calcite rimstone weirs (+0.68 m) around downward drop holes so water NEVER floats over edges!
+// shallowing to a 0.72 m submerged cobble shoal directly beneath overhead shafts (cushioning falls while grounding)
+// and raising natural calcite rimstone weirs (+0.68 m) around downward drop holes so water NEVER floats over edges.
 inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexcept {
     float y_fl = nb.floor_y;
     if (!nb.has_water) return y_fl;
 
     if (nb.archetype == ChunkArchetype::SubterraneanSettlement) {
-        // East-West dressed-masonry subterranean river canal bisecting the dry North & South settlement plazas (§9.3.1)!
+        // East-West dressed-masonry subterranean river canal bisecting the dry North & South settlement plazas (§9.3.1).
         const float abs_dz = std::fabs(wz - nb.hub_cz);
         constexpr float kBankInner = 1.55f;
         constexpr float kBankOuter = 2.35f;
         if (abs_dz < kBankOuter) {
             const float t = 1.0f - std::clamp((abs_dz - kBankInner) / (kBankOuter - kBankInner), 0.0f, 1.0f);
             const float smooth = t * t * (3.0f - 2.0f * t);
-            y_fl -= 1.36f * smooth; // water_y = floor_y - 0.28m => 1.08m flowing river depth, dry paved banks!
+            y_fl -= 1.36f * smooth; // water_y = floor_y - 0.28m => 1.08m flowing river depth, dry paved banks.
         }
         if (nb.portal_down) {
             const float sx = wx - nb.down_shaft_x, sz = wz - nb.down_shaft_z;
@@ -172,23 +172,23 @@ inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexc
     const float r_norm2 = (dx * dx) / std::max(nb.hub_rx * nb.hub_rx * 0.56f, 4.0f) +
                           (dz * dz) / std::max(nb.hub_rz * nb.hub_rz * 0.56f, 4.0f);
     // Broad flat-bottomed karst pool inside chamber hub (1.38m below floor_y + 0.58m water head = 1.96m swimming/diving depth,
-    // while keeping floor_y - 2.0m strictly > +0.55m solid bedrock!)
+    // while keeping floor_y - 2.0m strictly > +0.55m solid bedrock)
     const float bowl = std::clamp((1.0f - r_norm2) * 1.85f, 0.0f, 1.0f);
     y_fl -= 1.38f * (bowl * bowl * (3.0f - 2.0f * bowl));
 
-    // Submerged landing cobble shoal beneath upward waterfall/drop shaft (depth ~0.72 m -> plunge cushion + grounded!)
+    // Submerged landing cobble shoal beneath upward waterfall/drop shaft (depth ~0.72 m -> plunge cushion + grounded)
     if (nb.portal_up) {
         const float ux = wx - nb.up_shaft_x, uz = wz - nb.up_shaft_z;
         const float ud2 = ux * ux + uz * uz;
         const float shoal_r = nb.up_shaft_r + 1.15f;
         if (ud2 < shoal_r * shoal_r) {
             const float st = 1.0f - std::sqrt(ud2) / shoal_r;
-            const float shoal_y = nb.floor_y + 0.08f; // water_y is floor_y + 0.58 => ~0.50 m wading shoal!
+            const float shoal_y = nb.floor_y + 0.08f; // water_y is floor_y + 0.58 => ~0.50 m wading shoal.
             y_fl = y_fl + (shoal_y - y_fl) * std::clamp(st * 1.8f, 0.0f, 1.0f);
         }
     }
 
-    // Smooth submerged water-worn travertine funnel lip around flooded downward drop shaft (lip_y = floor_y + 0.24 < water_y = floor_y + 0.58!)
+    // Smooth submerged water-worn travertine funnel lip around flooded downward drop shaft (lip_y = floor_y + 0.24 < water_y = floor_y + 0.58)
     if (nb.portal_down) {
         const float sx = wx - nb.down_shaft_x, sz = wz - nb.down_shaft_z;
         const float sd = std::sqrt(sx * sx + sz * sz);
@@ -203,7 +203,7 @@ inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexc
     return y_fl;
 }
 
-// Fast branchless integer PCG lattice hash (zero std::fmod -> 10x faster than CRT fmod!)
+// Fast branchless integer PCG lattice hash (zero std::fmod -> 10x faster than CRT fmod)
 inline float hash3_fast(int ix, int iy, int iz) noexcept {
     std::uint32_t h = static_cast<std::uint32_t>(ix) * 0x27D4EB2Du
                     ^ static_cast<std::uint32_t>(iy) * 0x165667B1u
@@ -267,7 +267,7 @@ inline float deterministic_unit(std::int64_t a, std::int64_t b, std::int64_t c, 
 }
 
 // Pre-culled per-chunk SDF accelerator: filters 3x3x3 neighbor primitives ONCE per chunk
-// so build_chunk_mesh evaluates only the ~4-8 overlapping primitives instead of ~400!
+// so build_chunk_mesh evaluates only the ~4-8 overlapping primitives instead of ~400.
 struct ChunkEvalAccelerator {
     struct TaggedCapsule {
         SdfCapsule3f cap;

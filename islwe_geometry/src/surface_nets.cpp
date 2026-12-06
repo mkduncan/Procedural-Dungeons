@@ -56,7 +56,7 @@ SurfaceNetMesh extract_chunk_surface(
     const float delta_m = static_cast<float>(delta_mm) * 0.001f;
     // 2-cell halo corner lattice [-2, N + 2]^3 => C = N + 5 (37 for LOD0, 21 for LOD1, 13 for LOD2)
     // Guarantees every active cell [0, N + 1]^3 (corners [1, N + 3]^3) has full central-difference
-    // neighbor corners in L1 cache with 0 extra field_fn calls and 0-ULP cross-chunk seam identity!
+    // neighbor corners in L1 cache with 0 extra field_fn calls and 0-ULP cross-chunk seam identity.
     const int C = N + 5;
     const int G = N + 2; // Active dual cells in [0, N + 1]^3
 
@@ -75,7 +75,7 @@ SurfaceNetMesh extract_chunk_surface(
     const float macro_skip_d = 4.95f * delta_m + 1.10f;
 
     if (lod == 0) {
-        // Tier-0 coarse 4x4x4 deep-rock skip strictly inside [7..C-8]^3 (skips 125 corners per probe with 0-ULP surface identity!)
+        // Tier-0 coarse 4x4x4 deep-rock skip strictly inside [7.C-8]^3 (skips 125 corners per probe with 0-ULP surface identity)
         for (int k = 7; k <= C - 8; k += 4) {
             const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
             for (int j = 7; j <= C - 8; j += 4) {
@@ -104,8 +104,8 @@ SurfaceNetMesh extract_chunk_surface(
     }
 
     if (lod <= 1) {
-        // Probe 2x2x2 centers; strictly interior cells [5..C-6]^3 use tight Lipschitz bound while
-        // boundary halo cells preserve exact 0-ULP cross-chunk seam identity!
+        // Probe 2x2x2 centers; strictly interior cells [5.C-6]^3 use tight Lipschitz bound while
+        // boundary halo cells preserve exact 0-ULP cross-chunk seam identity.
         for (int k = 1; k < C - 1; k += 2) {
             const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
             const bool int_z = (k >= 5 && k <= C - 6);
@@ -154,7 +154,7 @@ SurfaceNetMesh extract_chunk_surface(
         }
     }
 
-    // Fast O(1) trilinear SDF & central-difference gradient evaluator over corners[0..C-1]^3
+    // Fast O(1) trilinear SDF & central-difference gradient evaluator over corners[0.C-1]^3
     const float* const c_ptr = corners.data();
     const std::size_t stride_y = static_cast<std::size_t>(C);
     const std::size_t stride_z = stride_y * stride_y;
@@ -222,7 +222,7 @@ SurfaceNetMesh extract_chunk_surface(
                 };
 
                 // Compute edge intersections & grid gradients strictly in cell-local [0, delta_m]^3
-                // so shared halo cells across adjacent chunk boundaries produce 0-ULP identical vertices!
+                // so shared halo cells across adjacent chunk boundaries produce 0-ULP identical vertices.
                 Vec3f edge_pts_rel[12];
                 Vec3f edge_nrm[12];
                 int n_edges = 0;
@@ -292,7 +292,7 @@ SurfaceNetMesh extract_chunk_surface(
                     v_rel = Vec3f{cur[0], cur[1], cur[2]};
                 }
 
-                // Snap dual vertex to exact integer millimetres for 0-ULP cross-chunk float32 identity!
+                // Snap dual vertex to exact integer millimetres for 0-ULP cross-chunk float32 identity.
                 const Vec3Mm v_rel_mm{
                     static_cast<std::int64_t>(std::llround(static_cast<double>(v_rel.x) * 1000.0)),
                     static_cast<std::int64_t>(std::llround(static_cast<double>(v_rel.y) * 1000.0)),
@@ -329,7 +329,7 @@ SurfaceNetMesh extract_chunk_surface(
                     norm3(nrm * 0.80f - t2 * 0.60f),
                 };
                 const int n_rays = (lod == 0) ? 4 : ((lod == 1) ? 2 : 1);
-                const float step_g = 0.88f; // In grid units (stays strictly inside [0, C-1]^3!)
+                const float step_g = 0.88f; // In grid units (stays strictly inside [0, C-1]^3)
                 const float step_m = step_g * delta_m;
                 float ao_accum = 0.0f;
                 for (int r = 0; r < n_rays; ++r) {
@@ -365,8 +365,8 @@ SurfaceNetMesh extract_chunk_surface(
         }
     }
 
-    // 3. Emit quads for owned interior grid edges [1, N]^3 on LOD0 (exact 0-overlap 2-manifold!),
-    //    and [1, N+1]^3 + rock-inward flange skirts on LOD1/LOD2 to guarantee ZERO T-junction cracks!
+    // 3. Emit quads for owned interior grid edges [1, N]^3 on LOD0 (exact 0-overlap 2-manifold),
+    //    and [1, N+1]^3 + rock-inward flange skirts on LOD1/LOD2 to guarantee ZERO T-junction cracks.
     auto emit_quad = [&](std::uint32_t i0, std::uint32_t i1, std::uint32_t i2, std::uint32_t i3, bool flip) {
         if (i0 == 0xFFFFFFFFu || i1 == 0xFFFFFFFFu || i2 == 0xFFFFFFFFu || i3 == 0xFFFFFFFFu) return;
         if (flip) std::swap(i1, i3);
@@ -439,7 +439,7 @@ SurfaceNetMesh extract_chunk_surface(
     }
 
     // 4. For LOD1 & LOD2, emit solid rock-inward boundary flange skirts along the 6 chunk faces
-    //    so LOD0 <-> LOD1 and LOD1 <-> LOD2 transitions NEVER show crescent T-junction gaps!
+    //    so LOD0 <-> LOD1 and LOD1 <-> LOD2 transitions NEVER show crescent T-junction gaps.
     if (lod >= 1 && !mesh.vertices.empty()) {
         const float skirt_d = 1.05f * delta_m;
         std::vector<std::uint32_t> skirt_v(mesh.vertices.size(), 0xFFFFFFFFu);

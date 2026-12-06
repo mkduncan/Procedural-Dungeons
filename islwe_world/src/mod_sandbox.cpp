@@ -55,7 +55,7 @@ Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path) {
         return std::unexpected(Error{FailureKind::InputValidationFailure, "executable extension rejected", "mod_sandbox"});
     }
 
-    // Split on '/' or '\\' and reject '..' or '.' traversal segments
+    // Split on '/' or '\\' and reject '.' or '.' traversal segments
     std::string normalized;
     normalized.reserve(raw_path.size());
     std::size_t pos = 0;

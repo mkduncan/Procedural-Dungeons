@@ -55,7 +55,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         projs_copy = projectiles_;
     }
 
-    // Check if any hostile EchoStalker is active nearby (suppresses cave-cricket chirps per §10.2 #6!)
+    // Check if any hostile EchoStalker is active nearby (suppresses cave-cricket chirps per §10.2 #6)
     bool stalker_nearby = false;
     for (const auto& e : ents_work) {
         if (e.active && e.kind == InteractiveKind::HostilePredator && e.subtype == 0u) {
@@ -70,7 +70,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     const float origin_gy = static_cast<float>(origin_chunk_.y) * kChunkM;
     const float origin_gz = static_cast<float>(origin_chunk_.z) * kChunkM;
 
-    // Helper: A* local 3D path planner + line-of-sight string-pulling around columns, braziers, walls & drop shafts!
+    // Helper: A* local 3D path planner + line-of-sight string-pulling around columns, braziers, walls & drop shafts.
     auto plan_smooth_entity_path = [&](WorldInteractiveEntity& e, float goal_gx, float goal_gy, float goal_gz,
                                        const ChunkPlan& home_p) {
         e.nav_waypoints.clear();
@@ -93,7 +93,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const float gz_p = static_cast<float>(pos_mm.z) * 0.001f;
             if (home_p.portal_down &&
                 std::hypot(gx_p - home_p.down_shaft_x, gz_p - home_p.down_shaft_z) < home_p.down_shaft_r + 1.25f) {
-                return 600LL; // Treat open 33m vertical drop shaft as solid keep-out hazard!
+                return 600LL; // Treat open 33m vertical drop shaft as solid keep-out hazard.
             }
             const float d_m = eval_local_collision_sdf(gx_p - origin_gx, gy_p - origin_gy, gz_p - origin_gz,
                                                        nullptr, nullptr, e.id);
@@ -118,7 +118,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             raw.back()[0] = goal_gx;
             raw.back()[2] = goal_gz;
 
-            // String-pull intermediate Manhattan staircase corners when line-of-sight is clear!
+            // String-pull intermediate Manhattan staircase corners when line-of-sight is clear.
             std::size_t cur_i = 0;
             while (cur_i + 1 < raw.size()) {
                 std::size_t fur = cur_i + 1;
@@ -150,7 +150,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     };
 
-    // Helper: Smooth inertial steering + collision-SDF obstacle sliding + drop-shaft keepout + floor grounding!
+    // Helper: Smooth inertial steering + collision-SDF obstacle sliding + drop-shaft keepout + floor grounding.
     auto steer_and_ground_walker = [&](WorldInteractiveEntity& e,
                                        float wish_vx, float wish_vz,
                                        float accel, float max_turn_rate,
@@ -556,7 +556,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Advance continuous Flash-Flood Sluice Water-Level Surge Waves (§8.1.4)!
+    // Advance continuous Flash-Flood Sluice Water-Level Surge Waves (§8.1.4).
     std::vector<ChunkCoord3D> water_rebuilds;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -570,7 +570,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     out_events->water_surge_active = true;
                 }
                 if (sc == origin_chunk_ && ctrl.in_water && !ctrl.free_fly) {
-                    // Hydrodynamic surge drag current pushes wading/swimming player!
+                    // Hydrodynamic surge drag current pushes wading/swimming player.
                     const float dir_s = (tgt_d > 0.0f) ? 1.0f : -1.0f;
                     ctrl.vx += 0.85f * dir_s * dt;
                     ctrl.vz += 0.65f * dir_s * dt;
@@ -617,7 +617,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§8.2.2)!
+    // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§8.2.2).
     for (auto& pr : projs_copy) {
         pr.life_s -= dt;
         if (pr.settled || pr.life_s <= 0.0f) continue;
@@ -627,7 +627,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const std::int64_t pcz = floor_div(static_cast<std::int64_t>(std::llround(pr.gz * 1000.0)), kChunkExtentMm);
         const auto pplan = ensure_plan(pcx, pcy, pcz);
 
-        // Open-flame Magnesium Flare entering ceiling Zone-2 methane pocket triggers Firedamp Deflagration!
+        // Open-flame Magnesium Flare entering ceiling Zone-2 methane pocket triggers Firedamp Deflagration.
         if (pr.is_flare && !pr.in_water && pplan->gas_hazard && pr.gy > pplan->floor_y + 3.5f) {
             pr.life_s = 0.25f;
             pr.settled = true;
@@ -707,7 +707,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Step Live Millimetre Multi-Body Rigid Bodies & XPBD Tethered Hanging Lanterns (§11.3)!
+    // Step Live Millimetre Multi-Body Rigid Bodies & XPBD Tethered Hanging Lanterns (§11.3).
     {
         const auto cur_p = ensure_plan(origin_chunk_.x, origin_chunk_.y, origin_chunk_.z);
         const auto nb_phys = gather_neighbors_3x3x3(origin_chunk_.x, origin_chunk_.y, origin_chunk_.z);
@@ -769,7 +769,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const float d_m = eval_world_sdf_3d(static_cast<double>(pos_mm.x) * 0.001,
                                                     static_cast<double>(pos_mm.y) * 0.001,
                                                     static_cast<double>(pos_mm.z) * 0.001, nb_phys);
-                // Matches eval_world_sdf_3d sign convention: <0 in open air, >0 inside solid rock!
+                // Matches eval_world_sdf_3d sign convention: <0 in open air, >0 inside solid rock.
                 return static_cast<std::int64_t>(std::llround(d_m * 1000.0f));
             };
 
@@ -862,7 +862,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     out.wind_az_rad = std::atan2(cp->wind_vx, -cp->wind_vz) - cam_yaw;
     out.compass_dev_deg = cp->compass_deviation_deg;
 
-    // Check nearby waterfall spatial emitter & predator danger tension for adaptive music!
+    // Check nearby waterfall spatial emitter & predator danger tension for adaptive music.
     const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
     const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
     if (cp->has_water && cp->portal_down) {
@@ -892,7 +892,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     std::lock_guard<std::mutex> lk(cache_mtx_);
     const std::uint32_t shored = chunk_shoring_count_.count(origin_chunk_) ? chunk_shoring_count_.at(origin_chunk_) : 0u;
     if (chunk_collapsed_.count(origin_chunk_) && chunk_collapsed_.at(origin_chunk_)) {
-        out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f; // Stabilized natural breakout arch post-collapse!
+        out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f; // Stabilized natural breakout arch post-collapse.
     } else {
         const std::uint32_t bores = chunk_excavations_.count(origin_chunk_) ? chunk_excavations_.at(origin_chunk_) : 0u;
         out.safety_factor = std::clamp(base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
@@ -1136,7 +1136,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
 
-    // 1. Check close-quarters melee combat strike against HostilePredator entities (§11.2)!
+    // 1. Check close-quarters melee combat strike against HostilePredator entities (§11.2).
     {
         const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
         const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
@@ -1174,7 +1174,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (XPBD Hanging Lanterns, Supply Crates, Spall Boulders) (§11.3)!
+    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (XPBD Hanging Lanterns, Supply Crates, Spall Boulders) (§11.3).
     if (!excavate_rock) {
         const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
         const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
@@ -1195,7 +1195,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 static_cast<std::int64_t>(std::max(7'500.0f, uy * 18'000.0f + 8'500.0f)),
                 static_cast<std::int64_t>(uz * 26'000.0f)
             };
-            // Off-center impact lever arm induces realistic tumbling torque (r x J) via PhysicsWorld (§11.3)!
+            // Off-center impact lever arm induces realistic tumbling torque (r x J) via PhysicsWorld (§11.3).
             const Vec3Mm offset_mm{
                 static_cast<std::int64_t>(-ux * static_cast<float>(pp.body.half_extents_mm.x) * 0.65f),
                 static_cast<std::int64_t>(static_cast<float>(pp.body.half_extents_mm.y) * 0.55f),
@@ -1226,7 +1226,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // Authoritative acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1)!
+    // Authoritative acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1).
     const Vec3Mm probe_origin_mm{
         static_cast<std::int64_t>(std::llround(cam_lx * 1000.0)),
         static_cast<std::int64_t>(std::llround(cam_ly * 1000.0)),
@@ -1269,7 +1269,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.hit_crystal = (hit_mat == 4u);
     out.distance_m = first_hit_t;
 
-    // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point!
+    // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point.
     {
         const float hgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx + ux * (first_hit_t - 0.08f);
         const float hgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly + uy * (first_hit_t - 0.08f);
@@ -1311,7 +1311,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         carve.radius_mm = 1150;
         apply_chunk_edit(hc, carve);
 
-        // Evaluate Hoek-Brown arch stability degradation from over-excavation (§8.3.1)!
+        // Evaluate Hoek-Brown arch stability degradation from over-excavation (§8.3.1).
         const auto hplan = ensure_plan(hc.x, hc.y, hc.z);
         const float base_sf = std::clamp(1.12f + (static_cast<float>(hplan->geo.effective_gsi) - 35.0f) * 0.038f, 1.08f, 3.80f);
         bool do_collapse = false;
@@ -1332,7 +1332,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
 
         if (do_collapse) {
-            // Carve stable upward breakout arch dome, deposit conserved 3D talus mound & spawn live falling spall boulders!
+            // Carve stable upward breakout arch dome, deposit conserved 3D talus mound & spawn live falling spall boulders.
             geometry::SdfEditDelta breakout{};
             breakout.kind = geometry::SdfEditKind::CarveSphere;
             breakout.local_center_mm = Vec3Mm{loc_mm.x, std::min<std::int64_t>(kChunkExtentMm - 1800, loc_mm.y + 1650), loc_mm.z};

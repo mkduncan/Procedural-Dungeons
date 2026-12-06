@@ -407,7 +407,7 @@ const char* asset_family_name(AssetFamily f) noexcept {
 }
 
 const std::vector<SubjectRecipeId>& canonical_subject_recipes() {
-    // All 27 addressable (AssetFamily, subject_id) entries covering rows 1..26 of §13.2
+    // All 27 addressable (AssetFamily, subject_id) entries covering rows 1.26 of §13.2
     static const std::vector<SubjectRecipeId> kRecipes = {
         {AssetFamily::Manufactured, "item.lantern",            "Forged Oil Lantern"},
         {AssetFamily::Manufactured, "item.miners_safety_lamp", "Davy Miner's Safety Lamp"},

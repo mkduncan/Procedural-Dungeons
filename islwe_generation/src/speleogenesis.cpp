@@ -139,7 +139,7 @@ SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key,
         p.radius_mm = 2600 + static_cast<std::int32_t>(w[3] % 1200u);
     } else {
         p.offset_u_mm = 11'000 + static_cast<std::int32_t>(w[1] % 10'768u);
-        // Horizontal portal elevation centered around local mid-lower floor [11.5m .. 16.5m]
+        // Horizontal portal elevation centered around local mid-lower floor [11.5m . 16.5m]
         p.offset_v_mm = 11'500 + static_cast<std::int32_t>(w[2] % 5'000u);
         p.radius_mm = 3100 + static_cast<std::int32_t>(w[3] % 1300u);
     }
@@ -159,7 +159,7 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
     encode_i64_le(scope.data() + 16, chunk.z);
     auto st = derive_philox_stream(world_key, "ISLWE/CAVE/SKELETON", scope, 0u);
 
-    const std::uint32_t node_count = 12u + uniform_int(25u, st.counter, st.key); // 12..36 CaveNodes (§7.2)
+    const std::uint32_t node_count = 12u + uniform_int(25u, st.counter, st.key); // 12.36 CaveNodes (§7.2)
     sk.nodes.reserve(node_count);
 
     // Node 0 is always the central chamber hub
@@ -376,7 +376,7 @@ std::vector<SpeleothemInstance> generate_speleothems(
                 sp.base_radius_mm = 380 + static_cast<std::int32_t>(w[0] % 260u);
                 sp.root_burial_mm = -650;
                 sp.mat_id = 7;
-                sp.structural_support_mm = sp.base_radius_mm * 3; // Contributes structural roof support to Rho!
+                sp.structural_support_mm = sp.base_radius_mm * 3; // Contributes structural roof support to Rho.
                 out.push_back(sp);
             } else if (sel >= 82u && sel < 92u) {
                 // 5. Wet Flowstone Cascade

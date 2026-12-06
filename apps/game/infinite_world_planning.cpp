@@ -190,7 +190,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
 
     // 2. Diverse 12-Species Troglomorphic Fauna & Bioluminescent Harvestable Flora (§10.2)
     if (plan.has_water) {
-        // School of 3 blind cavefish + 1 olm salamander + 2 giant bathynomid cave isopods on shore!
+        // School of 3 blind cavefish + 1 olm salamander + 2 giant bathynomid cave isopods on shore.
         for (std::uint32_t fi = 0; fi < 4u; ++fi) {
             WorldInteractiveEntity aq{};
             aq.id = StableId{0xB000ull, id_base + 10u + fi};
@@ -235,7 +235,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(iso);
         }
     } else {
-        // Flock of 3 echolocating vault bats overhead + 2 saltatorial cave crickets on chamber margins!
+        // Flock of 3 echolocating vault bats overhead + 2 saltatorial cave crickets on chamber margins.
         for (std::uint32_t bi = 0; bi < 3u; ++bi) {
             WorldInteractiveEntity bat{};
             bat.id = StableId{0xB100ull, id_base + 20u + bi};
@@ -269,7 +269,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
     }
 
-    // Harvestable Bioluminescent Glow-Fungus Grove in every chunk (damp alcove in dungeons, lush floor in caverns!)
+    // Harvestable Bioluminescent Glow-Fungus Grove in every chunk (damp alcove in dungeons, lush floor in caverns)
     {
         WorldInteractiveEntity flora{};
         flora.id = StableId{0xE000ull, id_base + 70u};
@@ -291,7 +291,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
 
     // 3. Hostile Subterranean Predators (§10.2 #12, §10.4, §11.2):
     //    Keep initial spawn (0,0,0) sanctum safe; place an EchoStalker right in (0,0,-1) North Crypt & deep caves,
-    //    and an Abyssal Rock-Lurker in (1,0,0) East Mine back-stope & dark rifts!
+    //    and an Abyssal Rock-Lurker in (1,0,0) East Mine back-stope & dark rifts.
     const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
                                ((c.x == 0 && c.y == 0 && c.z == -1) ||
                                 (c.x == 0 && c.y == -2 && c.z == 0) ||
@@ -379,7 +379,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         item.half_h_m = 0.30f;
         entities_.push_back(item);
 
-        // Secret Hollow Vault treasure hidden behind 0.90m thin stone wall (§9.1)!
+        // Secret Hollow Vault treasure hidden behind 0.90m thin stone wall (§9.1).
         if (plan.has_secret_vault) {
             WorldInteractiveEntity relic{};
             relic.id = StableId{0xD080ull, id_base + 45u};
@@ -395,7 +395,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(relic);
         }
 
-        // Physically Telegraphed Stone Pressure Plate & Wall Dart Trap outside (0,0,0) spawn sanctuary (§9.1.3)!
+        // Physically Telegraphed Stone Pressure Plate & Wall Dart Trap outside (0,0,0) spawn sanctuary (§9.1.3).
         if (!(c.x == 0 && c.y == 0 && c.z == 0)) {
             WorldInteractiveEntity trap{};
             trap.id = StableId{0xC300ull, id_base + 48u};
@@ -442,7 +442,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         ore.radius_m = 0.32f;
         entities_.push_back(ore);
 
-        // Operable Vertical Hoist Cage Lift inside DelverMine drop shafts (§9.2.2)!
+        // Operable Vertical Hoist Cage Lift inside DelverMine drop shafts (§9.2.2).
         if (plan.portal_down) {
             WorldInteractiveEntity hoist{};
             hoist.id = StableId{0xC400ull, id_base + 55u};
@@ -524,7 +524,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         entities_.push_back(sluice);
     }
 
-    // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§11.3)!
+    // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§11.3).
     if (physics_props_.size() < 512u) {
         auto safe_alcove = [&](float& px, float& pz) {
             if (plan.portal_down) {
@@ -543,7 +543,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             plan.archetype == ChunkArchetype::DelverMine ||
             plan.archetype == ChunkArchetype::SubterraneanSettlement)
         {
-            // A. XPBD Chain-Suspended Swinging Brass Safety Lantern (casts real moving 6-face cubemap shadows!)
+            // A. XPBD Chain-Suspended Swinging Brass Safety Lantern (casts real moving 6-face cubemap shadows)
             float lx_g = plan.hub_cx - 1.95f;
             float lz_g = plan.hub_cz - 1.35f;
             safe_alcove(lx_g, lz_g);
@@ -580,7 +580,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             lamp.tether.unilateral_rope = true;
             physics_props_.push_back(lamp);
 
-            // B. Stacked Wooden Expedition Supply Crates in side alcove (climbable / pushable / hammer-reactive!)
+            // B. Stacked Wooden Expedition Supply Crates in side alcove (climbable / pushable / hammer-reactive)
             float cx_g = plan.hub_cx - 5.15f;
             float cz_g = plan.hub_cz + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -5.8f : 2.15f);
             safe_alcove(cx_g, cz_g);
@@ -607,7 +607,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 physics_props_.push_back(crate);
             }
         } else {
-            // Natural Karst Cavern / Flooded Grotto: loose spall boulder (+ buoyant driftwood crate in water!)
+            // Natural Karst Cavern / Flooded Grotto: loose spall boulder (+ buoyant driftwood crate in water)
             float bx_g = plan.hub_cx + 4.85f;
             float bz_g = plan.hub_cz - 2.65f;
             safe_alcove(bx_g, bz_g);
@@ -800,10 +800,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     }
     plan->gas_hazard = (plan->archetype != ChunkArchetype::SubterraneanSettlement) &&
                        (plan->geo.ore.emits_ch4 || plan->geo.h2s_upwelling);
-    // Operable portcullis gate on AncientDungeon chunks (other than (0,0,0) smoke-walk doorway, or openable at (0,0,-1)!)
+    // Operable portcullis gate on AncientDungeon chunks (other than (0,0,0) smoke-walk doorway, or openable at (0,0,-1))
     plan->has_portcullis_gate = (plan->archetype == ChunkArchetype::AncientDungeon && plan->portal_n && !(cx == 0 && cy == 0 && cz == 0));
 
-    // Sabine acoustic geometry metrics + 3D Barometric/Thermal Chimney Cave Wind + Magnetite Compass Deviation!
+    // Sabine acoustic geometry metrics + 3D Barometric/Thermal Chimney Cave Wind + Magnetite Compass Deviation.
     plan->chamber_volume_m3 = (4.188f * plan->hub_rx * plan->hub_ry * plan->hub_rz) * 0.55f;
     plan->chamber_surface_m2 = 4.0f * kPiF * plan->hub_rx * plan->hub_ry * 0.85f;
     plan->rock_absorption = (plan->archetype == ChunkArchetype::FloodedGrotto || plan->archetype == ChunkArchetype::CrystalRift)
@@ -948,7 +948,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                          r_drop, r_drop, false, 0.0f, 0.0f, false);
             push_capsule(plan->horiz_capsules, plan->hub_cx, floor_up + 2.4f, plan->hub_cz,
                          sx, floor_up + 2.4f, sz, 3.1f, 2.9f, true, floor_up, floor_up, arch_style);
-            // Climbable wooden/iron shaft ladder mounted flush on +X wall of drop shaft!
+            // Climbable wooden/iron shaft ladder mounted flush on +X wall of drop shaft.
             plan->prop_colliders.push_back(SolidCollider3f{
                 ColliderShape::Box, sx + r_drop - 0.16f, 0.5f * (oy_seam + floor_up + 1.2f), sz,
                 0.28f, 0.5f * (floor_up + 1.2f - oy_seam), 0.36f, 2u, true, false
@@ -1023,9 +1023,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     if (pd.open) add_shared_vertical_connection(pd, oy, true);
     if (pu.open) add_shared_vertical_connection(pu, oy + kChunkM, false);
 
-    // Concealed SecretHollowVault behind ~0.88m ashlar wall in AncientDungeon chunks (§9.1, §14.1)!
+    // Concealed SecretHollowVault behind ~0.88m ashlar wall in AncientDungeon chunks (§9.1, §14.1).
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
-        // Place off the ±X or ±Z ashlar wall (at hub_rx * 0.78f + 0.88m + 1.75m), offset away from portals/shafts/ramps!
+        // Place off the ±X or ±Z ashlar wall (at hub_rx * 0.78f + 0.88m + 1.75m), offset away from portals/shafts/ramps.
         const float wall_hx = plan->hub_rx * 0.78f;
         const float sv_r = 1.75f;
         const float wall_thick = 0.88f;
@@ -1062,7 +1062,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
-    // Register conductive floor species.mycelial_cord webs (§10.2 #4: stepping transmits 20m alert vibration!)
+    // Register conductive floor species.mycelial_cord webs (§10.2 #4: stepping transmits 20m alert vibration)
     if (!plan->has_water) {
         for (int mw = 0; mw < 2; ++mw) {
             const float ang = deterministic_unit(cx, cy, cz, 510u + static_cast<std::uint32_t>(mw)) * 2.0f * kPiF;
@@ -1076,7 +1076,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     }
 
     // =========================================================================
-    // Register Solid Physical Colliders for All Props, Columns, Timbers & Gates!
+    // Register Solid Physical Colliders for All Props, Columns, Timbers & Gates.
     // =========================================================================
     auto near_shaft_plan = [&](float gx, float gz, float margin) -> bool {
         if (plan->portal_down) {
@@ -1449,7 +1449,7 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
                     if (dc < 0.48f) near_climb = true;
                     continue; // Ladders guide climbing without blocking shaft interior
                 }
-                // dc < 0 inside solid prop -> -dc > 0 solid convention matching rock SDF!
+                // dc < 0 inside solid prop -> -dc > 0 solid convention matching rock SDF.
                 if (-dc > d) {
                     d = -dc;
                     best_mat = col.mat_id;
@@ -1465,7 +1465,7 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
                 continue;
             }
             if (e.kind == InteractiveKind::HoistLift) {
-                // Solid walkable cage deck slab (1.08m x 0.12m x 1.08m) so player can stand inside the hoist over open shafts!
+                // Solid walkable cage deck slab (1.08m x 0.12m x 1.08m) so player can stand inside the hoist over open shafts.
                 const float qx = std::fabs(wx - e.gx) - 1.08f;
                 const float qy = std::fabs(wy - (e.gy - 0.08f)) - 0.10f;
                 const float qz = std::fabs(wz - e.gz) - 1.08f;

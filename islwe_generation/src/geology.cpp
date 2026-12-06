@@ -111,7 +111,7 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
                 const std::int64_t rx = sx - loc.x;
                 const std::int64_t ry = sy - loc.y;
                 const std::int64_t rz = sz - loc.z;
-                // Scale down by 1024 mm (~1m) before squaring? Wait: |rx| <= 2*10^9 mm -> rx^2 <= 4*10^18, fits easily in WideInt128 with ZERO scaling!
+                // Scale down by 1024 mm (~1m) before squaring? Wait: |rx| <= 2*10^9 mm -> rx^2 <= 4*10^18, fits easily in WideInt128 with ZERO scaling.
                 const WideInt128 d2 = wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)),
                                                wide_mul_i64(rz, rz));
                 if (wide_cmp_u(d2, best_d2) < 0) {
@@ -165,7 +165,7 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
                 const std::int64_t cy = nby * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[2] % 600'000u);
                 const std::int64_t cz = nbz * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[3] % 600'000u);
 
-                // Radii 120..420 m (§6.3)
+                // Radii 120.420 m (§6.3)
                 const std::int64_t rx = 120'000LL + static_cast<std::int64_t>(w1[0] % 300'001u);
                 const std::int64_t ry = 120'000LL + static_cast<std::int64_t>(w1[1] % 300'001u);
                 const std::int64_t rz = 120'000LL + static_cast<std::int64_t>(w1[2] % 300'001u);
@@ -184,7 +184,7 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
                 const std::int64_t r_min = std::min({rx, ry, rz});
                 const std::int64_t dist_mm = math::mul_q16(norm_q16 - math::kOneQ16, r_min);
 
-                // Radial feeder dikes (1..3 dikes, thickness 1.8..6.0 m)
+                // Radial feeder dikes (1.3 dikes, thickness 1.8.6.0 m)
                 bool hit_dike = false;
                 std::int64_t dike_dist = dist_mm;
                 const int num_dikes = 1 + static_cast<int>((w1[3] >> 8) % 3u);
@@ -193,7 +193,7 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
                     const std::int64_t nx_q16 = math::cos_q16(ang);
                     const std::int64_t nz_q16 = math::sin_q16(ang);
                     const std::int64_t plane_d = iabs64(math::mul_q16(px, nx_q16) + math::mul_q16(pz, nz_q16));
-                    const std::int64_t half_th = 900LL + static_cast<std::int64_t>((w0[0] + static_cast<std::uint32_t>(dk) * 733u) % 2101u); // 0.9..3.0m half-thick
+                    const std::int64_t half_th = 900LL + static_cast<std::int64_t>((w0[0] + static_cast<std::uint32_t>(dk) * 733u) % 2101u); // 0.9.3.0m half-thick
                     if (dist_mm < 220'000LL && plane_d <= half_th) {
                         hit_dike = true;
                         dike_dist = std::min(dike_dist, plane_d - half_th);
@@ -247,7 +247,7 @@ FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) no
             const std::int64_t snx = math::cos_q16(strike_ang);
             const std::int64_t snz = math::sin_q16(strike_ang);
 
-            // Dip angle in [48..78] degrees (§6.3)
+            // Dip angle in [48.78] degrees (§6.3)
             const std::int64_t dip_deg = 48 + static_cast<std::int64_t>((w[0] >> 8) % 31u);
             const std::int64_t dip_q16 = dip_deg * math::kPiQ16 / 180;
             const std::int64_t sin_dip = math::sin_q16(dip_q16);
@@ -267,7 +267,7 @@ FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) no
                 out.strike_nx_q16 = snx;
                 out.strike_nz_q16 = snz;
                 out.dip_q16 = dip_q16;
-                out.slip_mm = 8'000LL + static_cast<std::int64_t>((w[3] >> 12) % 24'001u); // 8..32 m
+                out.slip_mm = 8'000LL + static_cast<std::int64_t>((w[3] >> 12) % 24'001u); // 8.32 m
                 out.damage_half_width_mm = std::max<std::int64_t>(1'500LL, (out.slip_mm * 8LL) / 100LL);
                 out.dist_to_fault_mm = abs_d;
                 out.hanging_wall = (signed_d > 0);
@@ -305,7 +305,7 @@ std::uint8_t sample_stratum(const GeologyContext& ctx,
         y_unfaulted -= math::mul_q16(fault.slip_mm, math::sin_q16(fault.dip_q16));
     }
 
-    // 3D folded stratigraphic elevation y_base(x,z) with amplitude 35..110 m (§6.3)
+    // 3D folded stratigraphic elevation y_base(x,z) with amplitude 35.110 m (§6.3)
     const std::int64_t tilt_mm = (loc.x / 18) + (loc.z / 24);
     const std::int64_t fold_phase = floor_div(loc.x * 3 + loc.z * 2, 1600LL);
     const std::int64_t fold_mm = math::mul_q16(math::sin_q16(fold_phase), 68'000LL);

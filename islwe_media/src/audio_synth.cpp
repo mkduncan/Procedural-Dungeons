@@ -151,14 +151,14 @@ ModalSynthResult synthesize_modal(const WorldKey& key,
     }
 
     // Hollow-Wall Drumminess coupling (§14.1):
-    // When solid stone thickness t_wall < 1.8m, scale f1 by max(0.42, t_wall / 1.8) and damping eta by 0.55x!
+    // When solid stone thickness t_wall < 1.8m, scale f1 by max(0.42, t_wall / 1.8) and damping eta by 0.55x.
     float hollow_freq_scale = 1.0f;
     if (wall_thickness_m < 1.8f) {
         hollow_freq_scale = std::max(0.42f, wall_thickness_m / 1.8f);
         eta *= 0.55f;
     }
 
-    // Subtle ±6% per-seed pitch micro-variation when seed_ordinal > 0 so footsteps/impacts never machine-gun!
+    // Subtle ±6% per-seed pitch micro-variation when seed_ordinal > 0 so footsteps/impacts never machine-gun.
     FastPrng rng(key, "ISLWE/AUDIO/MODAL", seed_ordinal + static_cast<std::uint32_t>(preset) * 97u);
     const float seed_detune = (seed_ordinal == 0u) ? 1.0f : (0.94f + 0.12f * rng.next_unit());
     const float base_f = (wave_speed_c / (2.0f * length_L)) * hollow_freq_scale * seed_detune;
@@ -375,7 +375,7 @@ std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_
             }
         }
     } else if (sp == 11u) {
-        // EchoStalker (Apex Blind Predator): Chitinous mandible rattle + eerie hollow formant groan mimic!
+        // EchoStalker (Apex Blind Predator): Chitinous mandible rattle + eerie hollow formant groan mimic.
         float phase1 = 0.0f, phase2 = 0.0f, lp = 0.0f;
         for (std::size_t i = 0; i < n; ++i) {
             const float t = static_cast<float>(i) / kFs;
@@ -485,7 +485,7 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
         brightness = 0.54f;
     }
 
-    // Scale phrase step count naturally with duration_ms so 8-14s sections evolve richly without rushing or dragging!
+    // Scale phrase step count naturally with duration_ms so 8-14s sections evolve richly without rushing or dragging.
     const int num_bars = std::clamp(static_cast<int>(duration_ms / 2400u), 1, 6);
     const int steps = bar_steps * num_bars;
     const auto base_euc = bjorklund_euclidean_rhythm(bar_pulses, bar_steps);
@@ -583,7 +583,7 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
     // 2. Physical Karplus-Strong plucked lute/dulcimer voice-led melody + fifth/octave counterpoint + soft frame-drum
     for (int st = 0; st < steps; ++st) {
         const std::size_t start_f = static_cast<std::size_t>(st) * step_frames;
-        // Subterranean frame-drum heartbeat on bar downbeats (intensifies under danger!)
+        // Subterranean frame-drum heartbeat on bar downbeats (intensifies under danger)
         if ((st % bar_steps) == 0 || (danger_q16 > 32768 && (st % (bar_steps / 2)) == 0)) {
             const std::size_t drum_len = std::min<std::size_t>(total_frames - start_f, 9600u);
             const float drum_gain = (danger_q16 > 32768) ? 0.26f : 0.14f;
@@ -607,7 +607,7 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
         const std::size_t ring_frames = std::min<std::size_t>(step_frames * 3u, 48000u);
         add_plucked_string(phrase.pcm_stereo, start_f, ring_frames, note_hz, 0.42f, pan, brightness, rng);
 
-        // Gentle consonant counterpoint pluck on strong beats + Deepfolk crystalline bell overtones!
+        // Gentle consonant counterpoint pluck on strong beats + Deepfolk crystalline bell overtones.
         if ((st % (bar_steps / 2)) == 0) {
             const float harm_hz = note_hz * ((culture == MusicCulture::Deepfolk) ? 2.0f : 0.5f);
             add_plucked_string(phrase.pcm_stereo, start_f + std::min<std::size_t>(360u, step_frames / 4u),

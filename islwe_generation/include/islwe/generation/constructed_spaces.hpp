@@ -21,7 +21,7 @@ enum class DungeonRoomRole : std::uint8_t {
     CatacombCrypt = 5,
     HydraulicSluiceChamber = 6,
     SanctumAltar = 7,
-    SecretHollowVault = 8, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess!)
+    SecretHollowVault = 8, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess)
 };
 
 enum class GateMechanismKind : std::uint8_t {
@@ -44,7 +44,7 @@ struct DungeonEdge {
     std::uint32_t from{0};
     std::uint32_t to{0};
     bool gated{false};
-    std::uint8_t gate_bit{0}; // 0..3
+    std::uint8_t gate_bit{0}; // 0.3
     bool one_way_shortcut{false};
     bool requires_drained_water{false};
 };
@@ -79,7 +79,7 @@ struct DungeonPlan {
                                            AabbMm volume_bounds);
 
 // Exhaustive state-space BFS over (room, gate_bitmask, water_level_state):
-// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§9.1)!
+// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§9.1).
 [[nodiscard]] bool verify_no_softlock_states(const DungeonPlan& plan);
 
 // 9.2 Historical Mine Optimization Planner (ALG-MINE-HISTORICAL-OPT-v2)

@@ -638,7 +638,7 @@ bool Platform::init(const WindowConfig& cfg) {
                                     st->wm_protocols_atom, XCB_ATOM_ATOM, 32, 1, &st->wm_delete_atom);
             }
 
-            // Query core X11 keyboard mapping table (zero extra keysyms library needed!)
+            // Query core X11 keyboard mapping table (zero extra keysyms library needed)
             const xcb_keycode_t min_kc = setup->min_keycode;
             const xcb_keycode_t max_kc = setup->max_keycode;
             if (max_kc >= min_kc) {

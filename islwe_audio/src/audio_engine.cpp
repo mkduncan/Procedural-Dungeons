@@ -118,7 +118,7 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
 }
 
 void EarlyReflections::calibrate(float volume_m3, float surface_area_m2, float mean_absorption) noexcept {
-    // Derive chamber mean free path l_mfp = 4*V / S (m) -> physical early reflection arrival samples!
+    // Derive chamber mean free path l_mfp = 4*V / S (m) -> physical early reflection arrival samples.
     const float mfp_m = std::clamp((4.0f * std::max(4.0f, volume_m3)) / std::max(12.0f, surface_area_m2), 2.2f, 24.0f);
     const float base_samp = (mfp_m / 343.0f) * static_cast<float>(kAudioSampleRate);
     static constexpr std::array<float, 6> kTapMults = {0.42f, 0.59f, 0.78f, 1.03f, 1.31f, 1.67f};
@@ -164,7 +164,7 @@ void EarlyReflections::process_block(const float* in_lr, float* early_out_lr, st
 }
 
 void EchoTapState::configure(float ray_distance_m, float gain) {
-    // tau_echo = 2 * d_ray / 343.0 s (§14.2) with finite 1.15s acoustic decay (never comb-flanges dialogue!)
+    // tau_echo = 2 * d_ray / 343.0 s (§14.2) with finite 1.15s acoustic decay (never comb-flanges dialogue)
     const float delay_s = std::clamp((2.0f * std::max(0.5f, ray_distance_m)) / 343.0f, 0.004f, 1.5f);
     delay_frames = static_cast<std::size_t>(std::llround(delay_s * static_cast<float>(kAudioSampleRate)));
     if (ring.size() < delay_frames + 16u) {
@@ -348,7 +348,7 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
             const float fr = v.lp_state_r * bg;
 
             if (v.bus == BusId::Dialogue) {
-                // Crisp dry foreground speech + 38% cavern FDN reverb send for natural chamber presence!
+                // Crisp dry foreground speech + 38% cavern FDN reverb send for natural chamber presence.
                 out_stereo[i * 2u + 0u] += fl * 0.78f;
                 out_stereo[i * 2u + 1u] += fr * 0.78f;
                 wet_bus[i * 2u + 0u]    += fl * 0.38f;
@@ -366,7 +366,7 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         }
     }
 
-    // Apply hammer-tap echolocation reflection strictly to SFX impulses, then merge into Sabine FDN cavern reverb!
+    // Apply hammer-tap echolocation reflection strictly to SFX impulses, then merge into Sabine FDN cavern reverb.
     for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
         float sl = sfx_echo_bus[i * 2u + 0u];
         float sr = sfx_echo_bus[i * 2u + 1u];
@@ -379,11 +379,11 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         wet_bus[i * 2u + 0u] += sl;
         wet_bus[i * 2u + 1u] += sr;
     }
-    // Compute 6-tap discrete early lateral cavern reflections before diffuse Sabine FDN tail!
+    // Compute 6-tap discrete early lateral cavern reflections before diffuse Sabine FDN tail.
     std::array<float, kMixerBlockFrames * 2u> early_bus{};
     early_reflections_.process_block(wet_bus.data(), early_bus.data(), kMixerBlockFrames);
     for (std::size_t i = 0; i < kMixerBlockFrames * 2u; ++i) {
-        wet_bus[i] += early_bus[i] * 0.35f; // Early reflections also seed diffuse late reverberation!
+        wet_bus[i] += early_bus[i] * 0.35f; // Early reflections also seed diffuse late reverberation.
     }
     reverb_.process_stereo_inplace(wet_bus.data(), kMixerBlockFrames);
 
@@ -708,7 +708,7 @@ bool is_unstressed_short_word(std::string_view w) noexcept {
 }
 
 // Builds expressive multi-clause SAPI5 prosody markup with natural breath pauses,
-// focal-word emphasis, comma continuation rises, question lifts, and sentence-final cadences!
+// focal-word emphasis, comma continuation rises, question lifts, and sentence-final cadences.
 std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t pitch_hz) {
     const int base_pitch = std::clamp((static_cast<int>(pitch_hz) - 126) / 7, -8, 8);
     const int base_rate  = (pitch_hz < 100) ? -1 : 0;
@@ -864,7 +864,7 @@ void select_best_sapi_voice(ISpVoice* voice, std::int32_t pitch_hz, std::uint32_
             }
         }
         cat->Release();
-        // Prefer Speech_OneCore neural/concatenative voices whenever available!
+        // Prefer Speech_OneCore neural/concatenative voices whenever available.
         if (!any_tokens.empty()) break;
     }
 
@@ -937,7 +937,7 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
     WAVEFORMATEX wfx{};
     wfx.wFormatTag = WAVE_FORMAT_PCM;
     wfx.nChannels = 1;
-    wfx.nSamplesPerSec = kAudioSampleRate; // 48,000 Hz exact!
+    wfx.nSamplesPerSec = kAudioSampleRate; // 48,000 Hz exact.
     wfx.wBitsPerSample = 16;
     wfx.nBlockAlign = 2;
     wfx.nAvgBytesPerSec = kAudioSampleRate * 2u;

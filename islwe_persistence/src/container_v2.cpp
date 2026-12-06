@@ -524,7 +524,7 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
 
     // Reverse scan from EOF on 8-byte boundaries for valid "IWR2" Superblock records (§12.2).
     // Runs BOTH when the 192B header is corrupt (Phase 6 torn write) AND whenever trailing bytes
-    // after the header's best superblock may hold a newer durable Phase 5 superblock!
+    // after the header's best superblock may hold a newer durable Phase 5 superblock.
     const bool may_have_newer_tail_sb =
         (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
         (have_valid_sb && sc.active_sb_offset_ + 64u + 128u + 8u <= bytes.size());
@@ -691,7 +691,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     flush_and_sync(fp);
 
     if (fault_after_phase == 5) {
-        // Superblock durable on disk, header NOT yet updated -> reverse scan recovers new generation!
+        // Superblock durable on disk, header NOT yet updated -> reverse scan recovers new generation.
         std::fclose(fp);
         return sb;
     }
@@ -709,7 +709,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     next_hdr.header_crc32c = decode_u32_le(hdr_bytes.data() + 0x0B8);
 
     if (fault_after_phase == 6) {
-        // Simulate torn header overwrite (corrupts CRC while Superblock on disk is intact!)
+        // Simulate torn header overwrite (corrupts CRC while Superblock on disk is intact)
         hdr_bytes[0x0B8] ^= 0xFFu;
         std::fseek(fp, 0, SEEK_SET);
         (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
@@ -1383,7 +1383,7 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         segs.push_back(std::move(s));
     }
 
-    // 3. Optional DerivedCache (Derivable — excluded from world_checkpoint_hash!)
+    // 3. Optional DerivedCache (Derivable — excluded from world_checkpoint_hash)
     if (include_derivable_cache) {
         JsonValue dc = JsonValue::object();
         dc["cached_geology_chunks"] = static_cast<std::int64_t>(w.Gcal.chunk_cache.size());

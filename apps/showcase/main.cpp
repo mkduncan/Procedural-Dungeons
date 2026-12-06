@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
     auto rules_res = config::resolve_rule_stack("default", seed);
     config::RuleStack rules = *rules_res;
 
-    // Pre-bake rich 48 kHz multi-variant physical SFX bank + start non-repetitive generative soundscape & music!
+    // Pre-bake rich 48 kHz multi-variant physical SFX bank + start non-repetitive generative soundscape & music.
     const std::array<std::vector<float>, 4> sfx_step_stone = {
         media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.5f, 130u, 11u).pcm_mono,
         media::audio::synthesize_modal(wk, media::audio::ModalPreset::StoneFootstep, 3.8f, 135u, 12u).pcm_mono,
@@ -512,7 +512,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Non-Repetitive NHPP Stochastic Cave Soundscape + Evolving Cultural Music Streamer!
+        // Non-Repetitive NHPP Stochastic Cave Soundscape + Evolving Cultural Music Streamer.
         if (!offscreen) {
             drip_timer_s -= dt_s;
             if (drip_timer_s <= 0.0f) {
@@ -631,7 +631,7 @@ int main(int argc, char** argv) {
                         if (cell.portal_s) hud.add_rect(x + 9.0f, y + cs - 4.0f, 6.0f, 4.0f, 0.85f, 0.88f, 0.94f, 0.90f);
                         if (cell.portal_up)   hud.add_rect(x + 3.0f,  y + 3.0f, 6.0f, 6.0f, 0.30f, 0.96f, 0.55f, 1.0f);
                         if (cell.portal_down) hud.add_rect(x + 15.0f, y + 15.0f, 6.0f, 6.0f, 0.98f, 0.38f, 0.28f, 1.0f);
-                        // Click radar cell to teleport to that chunk!
+                        // Click radar cell to teleport to that chunk.
                         if (in.lmb_pressed &&
                             in.mouse_x >= x && in.mouse_x <= x + cs - 4.0f &&
                             in.mouse_y >= y && in.mouse_y <= y + cs - 4.0f) {
@@ -749,7 +749,7 @@ int main(int argc, char** argv) {
             const auto proj = render::make_vulkan_perspective(0.95f, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
             const auto view = render::make_look_at(0.0f, 0.45f, 1.45f, 0.0f, 0.20f, 0.0f, 0.0f, 1.0f, 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
-            frame.push.camera_pos_mode = {0.0f, 0.45f, 1.45f, 0.0f}; // UV PBR mode!
+            frame.push.camera_pos_mode = {0.0f, 0.45f, 1.45f, 0.0f}; // UV PBR mode.
             frame.push.light_pos_radius = {1.2f, 1.4f, 1.4f, 8.0f};
             frame.push.fog_color_density = {0.01f, 0.015f, 0.025f, 0.01f};
             frame.push.key_color_shade = {1.0f, 0.92f, 0.82f, static_cast<float>(shade_mode)};
@@ -757,7 +757,7 @@ int main(int argc, char** argv) {
             frame.lights.pos_rad[0] = {-1.4f, 0.9f, -1.0f, 8.0f};
             frame.lights.col_int[0] = {0.35f, 0.65f, 1.0f, 1.2f};
         } else {
-            // Center reticle + live context-sensitive interaction prompt + status banner!
+            // Center reticle + live context-sensitive interaction prompt + status banner.
             const float cx_scr = static_cast<float>(ropts.width) * 0.5f;
             const float cy_scr = static_cast<float>(ropts.height) * 0.5f;
             hud.add_rect(cx_scr - 6.0f, cy_scr - 1.0f, 12.0f, 2.0f, 0.95f, 0.92f, 0.78f, 0.75f);
@@ -769,7 +769,7 @@ int main(int argc, char** argv) {
                 hud.add_rect_outline(cx_scr - 210.0f, cy_scr + 22.0f, 420.0f, 28.0f, 1.5f, 0.95f, 0.78f, 0.32f, 0.92f);
                 hud.add_text(cx_scr - 198.0f, cy_scr + 28.0f, 1.15f, prompt, 0.98f, 0.92f, 0.65f, 1.0f);
             }
-            // Health & Checkpoint Beacon badge in top-right corner + Damage/Fallen overlay!
+            // Health & Checkpoint Beacon badge in top-right corner + Damage/Fallen overlay.
             const float hp_frac = std::clamp(fps_ctrl.health_hp / std::max(1.0f, fps_ctrl.max_health_hp), 0.0f, 1.0f);
             const float hbx = static_cast<float>(ropts.width) - 340.0f;
             hud.add_rect(hbx, 14.0f, 322.0f, 44.0f, 0.04f, 0.06f, 0.10f, 0.84f);

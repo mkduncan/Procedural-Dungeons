@@ -115,7 +115,7 @@ bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe
     for (std::uint8_t i = 0; i < r.output_count; ++i) {
         h.goods_units[r.outputs[i].good_id] += r.outputs[i].count;
     }
-    // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into Hcal!
+    // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into Hcal.
     w.Hcal.conserved_vapor_sink_mL += r.hcal_h2o_sink_g;
     w.Hcal.conserved_co2_sink_g += r.hcal_co2_sink_g;
     if (!w.Hcal.chambers.empty() && r.hcal_co2_sink_g > 0) {
@@ -186,7 +186,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
         w.Rho.spans.push_back(sp);
 
-        // Create sunlight-free troglomorphic RegionEcology (ZERO solar!)
+        // Create sunlight-free troglomorphic RegionEcology (ZERO solar)
         world::RegionEcology eco{};
         eco.region_chunk = kHoldChunks[i];
         eco.e_sulfide_iron = 180'000;
@@ -225,7 +225,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         w.E.entities.push_back(npc);
     }
 
-    // 3. Simulate causal epochs across all 10 WorldEventTypes (0..9) (§10.1)
+    // 3. Simulate causal epochs across all 10 WorldEventTypes (0.9) (§10.1)
     const std::int64_t ticks_per_year = 31'536'000'000LL;
     const std::int64_t epoch_step = (static_cast<std::int64_t>(years) * ticks_per_year) / 12LL;
     std::int64_t hist_tick = -static_cast<std::int64_t>(years) * ticks_per_year;
@@ -236,7 +236,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     const ObjectId npc0 = w.E.entities[1].id;
     const ObjectId npc1 = w.E.entities[2].id;
 
-    // Emit every single WorldEventType (0..9) causally
+    // Emit every single WorldEventType (0.9) causally
     w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::ExpeditionFounded, f0, StableId{}, {0,0,0}, {16384,12000,16384}, "First survey shaft sunk at Khar-Dum");
     w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::OreVeinDiscovered, f0, StableId{}, {1,0,0}, {49152,10000,16384}, "Rich chalcopyrite contact skarn struck east");
     w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::MineExcavated, f0, StableId{}, {1,0,0}, {49152,8000,16384}, "Counterweight hoist and timbered drifts driven");
@@ -273,14 +273,14 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         {1, 0, 0}, {14000, 12500, 16000}, "UNSTABLE", -1000
     });
 
-    // 4. Populate subjective NPC Knowledge in Kappa (strictly distinct from objective Theta!) (§1.3, §10.4)
-    // NPC0 holds an OUTDATED belief that East Drift (1,0,0) is still open and uncollapsed (Kappa != Theta!).
+    // 4. Populate subjective NPC Knowledge in Kappa (strictly distinct from objective Theta) (§1.3, §10.4)
+    // NPC0 holds an OUTDATED belief that East Drift (1,0,0) is still open and uncollapsed (Kappa != Theta).
     auto& k0 = w.Kappa.agent_knowledge[npc0];
     k0.agent_id = npc0;
     k0.visited_chunks = {{0, 0, 0}, {0, 0, -1}, {1, 0, 0}};
     k0.beliefs.push_back(world::BeliefRecord{
         art_id, {0, 0, 0}, "East drift open; Brass Transit stored in Khar-Dum vault",
-        52000, WorldTime{-epoch_step * 4}, true // Stale! Objective Theta moved artifact to (1,0,0) and collapsed East drift!
+        52000, WorldTime{-epoch_step * 4}, true // Stale. Objective Theta moved artifact to (1,0,0) and collapsed East drift.
     });
     k0.maps.push_back(author_npc_parchment_map(w, npc0));
 
@@ -318,13 +318,13 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         const std::int64_t e_in = reg.e_sulfide_iron + reg.e_serpentinization_h2 + reg.e_radiolysis + reg.e_detritus;
         const std::int64_t prod_gain = (e_in * dt_ms) / 100'000LL;
 
-        // Trophic 0 producers (indices 0..3) grow from geochemical/detrital flux
+        // Trophic 0 producers (indices 0.3) grow from geochemical/detrital flux
         for (int i = 0; i < 4; ++i) {
             const std::int64_t cap = std::max<std::int64_t>(50'000LL, e_in * 4LL);
             reg.biomass_mg[i] = std::min(cap, std::max<std::int64_t>(0LL, reg.biomass_mg[i] + prod_gain / 4));
         }
 
-        // Trophic 1 grazers (indices 4..7) consume Trophic 0 with trophic transfer efficiency eta <= 0.15
+        // Trophic 1 grazers (indices 4.7) consume Trophic 0 with trophic transfer efficiency eta <= 0.15
         std::int64_t t0_sum = reg.biomass_mg[0] + reg.biomass_mg[1] + reg.biomass_mg[2] + reg.biomass_mg[3];
         const std::int64_t graze_total = std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL);
         if (graze_total > 0) {
@@ -340,7 +340,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
             }
         }
 
-        // Trophic 2 predators (indices 8..11) consume Trophic 1 with eta <= 0.15
+        // Trophic 2 predators (indices 8.11) consume Trophic 1 with eta <= 0.15
         std::int64_t t1_sum = reg.biomass_mg[4] + reg.biomass_mg[5] + reg.biomass_mg[6] + reg.biomass_mg[7];
         const std::int64_t pred_total = std::min(t1_sum / 100LL, (t1_sum * dt_ms) / 600'000LL);
         if (pred_total > 0) {
@@ -366,7 +366,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
 
 void step_economy(world::World& w, std::int32_t dt_ms) {
     if (dt_ms <= 0) return;
-    // Advance physical caravans in real travel ticks (zero instantaneous stock teleportation!) (§10.3)
+    // Advance physical caravans in real travel ticks (zero instantaneous stock teleportation) (§10.3)
     for (auto it = w.Xi.caravans.begin(); it != w.Xi.caravans.end(); ) {
         it->remaining_ticks -= dt_ms;
         if (it->remaining_ticks <= 0) {
@@ -388,7 +388,7 @@ SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
     SensoryResult r{};
 
     // 1. Photonic Sight (§10.4):
-    // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for sighted agents!
+    // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for sighted agents.
     // Blind troglomorphic predators never use sight (unaffected by lantern dousing).
     if (!q.observer_is_blind_troglomorph && q.target_illuminance_millilux > 0) {
         // Range ~ 2.5m * sqrt(lux) capped at 40m
@@ -472,7 +472,7 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 
     auto it = w.Kappa.agent_knowledge.find(npc_id);
     if (it != w.Kappa.agent_knowledge.end()) {
-        // Strictly derived from subjective Kappa_a — NEVER reads Theta directly! (§1.3, §10.4)
+        // Strictly derived from subjective Kappa_a — NEVER reads Theta directly. (§1.3, §10.4)
         map.known_chunks = it->second.visited_chunks;
         for (const auto& b : it->second.beliefs) {
             map.annotations.push_back(b.claim);
@@ -520,7 +520,7 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
     std::set<ObjectId> seen_ids;
     for (const auto& a : w.Theta.artifacts) {
         if (a.artifact_id.is_null() || a.current_custodian.is_null()) return false;
-        if (!seen_ids.insert(a.artifact_id).second) return false; // Duplicate artifact forbidden!
+        if (!seen_ids.insert(a.artifact_id).second) return false; // Duplicate artifact forbidden.
         if (a.event_chain.empty()) return false;
     }
     return true;

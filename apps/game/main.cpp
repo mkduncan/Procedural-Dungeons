@@ -862,7 +862,7 @@ void process_play_actions_and_movement(const platform::InputState& in,
         }
     }
 
-    // Field Crafting & Timber Shoring (Keys 1..4)
+    // Field Crafting & Timber Shoring (Keys 1.4)
     if (in.keys_pressed['1'] && !st.fps_ctrl.is_dead) {
         if (st.fps_ctrl.collected_flora > 0u && st.fps_ctrl.health_hp < st.fps_ctrl.max_health_hp) {
             --st.fps_ctrl.collected_flora;

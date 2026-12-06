@@ -107,7 +107,7 @@ void gate_7_media_audio_klatt_bidi() {
     CHECK(sp.max_abs > 0.15f);
     CHECK(media::audio::verify_pcm_finite_clamped(sp.pcm_mono_48k));
     {
-        // Prove legible upper-formant (F2/F3 > 1 kHz) energy & multi-syllable envelope modulation!
+        // Prove legible upper-formant (F2/F3 > 1 kHz) energy & multi-syllable envelope modulation.
         double sum_sq = 0.0, diff_sq = 0.0;
         for (std::size_t i = 1; i < sp.pcm_mono_48k.size(); ++i) {
             const double x = sp.pcm_mono_48k[i];
@@ -119,7 +119,7 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK_MSG(hf_ratio > 0.12 && hf_ratio < 1.35,
                   "Klatt speech lacks balanced F2/F3 formant intelligibility! hf_ratio=" + std::to_string(hf_ratio));
 
-        // Prove front vowel ("see", F2 ~ 2290 Hz) has substantially higher F2 centroid than back vowel ("saw", F2 ~ 840 Hz)!
+        // Prove front vowel ("see", F2 ~ 2290 Hz) has substantially higher F2 centroid than back vowel ("saw", F2 ~ 840 Hz).
         auto hf_metric = [&](std::string_view word) -> double {
             const auto w_sp = media::voice::synthesize_klatt_speech(wk, word, 120);
             double s2 = 0.0, d2 = 0.0;
@@ -136,7 +136,7 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK_MSG(hf_see > hf_saw * 1.22,
                   "Front vs back vowel F2 distinction too weak: hf_see=" + std::to_string(hf_see) + " hf_saw=" + std::to_string(hf_saw));
 
-        // Prove connected non-robotic speech: continuous voiced phrase ("Hold the warm glow") has ZERO >24ms dead-silent word chops!
+        // Prove connected non-robotic speech: continuous voiced phrase ("Hold the warm glow") has ZERO >24ms dead-silent word chops.
         const auto sp_conn = media::voice::synthesize_klatt_speech(wk, "Hold the warm glow", 118);
         std::size_t max_zero_run = 0, cur_zero_run = 0;
         const std::size_t trim = std::min<std::size_t>(2400u, sp_conn.pcm_mono_48k.size() / 5u);
@@ -150,13 +150,13 @@ void gate_7_media_audio_klatt_bidi() {
         }
         CHECK_MSG(max_zero_run < 1150u, "Connected speech still contains robotic inter-word dead silence! max_zero_run=" + std::to_string(max_zero_run));
 
-        // Prove generative music evolves non-repetitively across consecutive section_ids!
+        // Prove generative music evolves non-repetitively across consecutive section_ids.
         const auto m0 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber, WorldTime{1000}, 0u, 28000, 8192, 1800u);
         const auto m1 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber, WorldTime{1000}, 1u, 28000, 8192, 1800u);
         CHECK(m0.midi_notes != m1.midi_notes && m0.pcm_stereo != m1.pcm_stereo);
 
         // Adversarial Prosody & Allophony Verification (§14.4):
-        // 1. Intervocalic alveolar tap [ɾ] on "water" has ZERO >14ms voiceless stop silence!
+        // 1. Intervocalic alveolar tap [ɾ] on "water" has ZERO >14ms voiceless stop silence.
         const auto sp_water = media::voice::synthesize_klatt_speech(wk, "water", 120);
         std::size_t w_zero_max = 0, w_zero_cur = 0;
         const std::size_t w_trim = sp_water.pcm_mono_48k.size() / 5u;
@@ -170,7 +170,7 @@ void gate_7_media_audio_klatt_bidi() {
         }
         CHECK_MSG(w_zero_max < 650u, "Intervocalic tap in 'water' had robotic stop silence! w_zero_max=" + std::to_string(w_zero_max));
 
-        // 2. Iambic lexical stress ("below" = B IH0 L OW1): 2nd half (stressed OW1) has greater RMS energy than unstressed 1st half!
+        // 2. Iambic lexical stress ("below" = B IH0 L OW1): 2nd half (stressed OW1) has greater RMS energy than unstressed 1st half.
         const auto sp_below = media::voice::synthesize_klatt_speech(wk, "below", 120);
         CHECK(sp_below.pcm_mono_48k.size() > 4000u);
         const std::size_t mid_b = sp_below.pcm_mono_48k.size() * 38u / 100u;
@@ -185,14 +185,14 @@ void gate_7_media_audio_klatt_bidi() {
         const double rms2 = std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
         CHECK_MSG(rms2 > rms1 * 1.08, "Iambic word 'below' misplaced stress onto prefix syllable! rms1=" + std::to_string(rms1) + " rms2=" + std::to_string(rms2));
 
-        // 3. ToBI Interrogative Rise ('?') vs Declarative Cadence Fall ('.'): measure autocorrelation F0 on final nuclear vowel!
+        // 3. ToBI Interrogative Rise ('?') vs Declarative Cadence Fall ('.'): measure autocorrelation F0 on final nuclear vowel.
         auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {
             if (pcm.size() < 4800u) return 0.0;
             const std::size_t win = 1920u; // 40 ms window inside final stressed syllable
             const std::size_t start = pcm.size() - 2800u;
             double best_corr = -1e30;
             std::size_t best_lag = 400u;
-            for (std::size_t lag = 180u; lag <= 640u; ++lag) { // 75 Hz .. 266 Hz
+            for (std::size_t lag = 180u; lag <= 640u; ++lag) { // 75 Hz . 266 Hz
                 double corr = 0.0, n0 = 0.0, n1 = 0.0;
                 for (std::size_t i = 0; i < win; ++i) {
                     const double a = pcm[start + i];
@@ -340,7 +340,7 @@ void gate_7_media_audio_klatt_bidi() {
         js_reader.eof_at_end = true;
         CHECK(!js_dec.poll_js(js_reader, in)); // Disconnect signaled cleanly on EOF
 
-        // Recorded /dev/input/event* (evdev) packets with custom [0..255] axis range + BTN_NORTH/BTN_EAST
+        // Recorded /dev/input/event* (evdev) packets with custom [0.255] axis range + BTN_NORTH/BTN_EAST
         MemoryGamepadReader ev_reader;
         auto push_ev = [&](std::uint16_t type, std::uint16_t code, std::int32_t value) {
             platform::LinuxEvdevEventPacket p{1, 1000, type, code, value};

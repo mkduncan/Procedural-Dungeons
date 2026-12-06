@@ -81,7 +81,7 @@ public:
 
     GlyphAtlas512();
 
-    // Shapes UTF-8 text (Latin, accented en-XA U+00C0..U+017F, contextual Arabic U+0621..U+064A + LamAlef)
+    // Shapes UTF-8 text (Latin, accented en-XA U+00C0.U+017F, contextual Arabic U+0621.U+064A + LamAlef)
     // and resolves visual Bidi order (keeping embedded digits LTR inside RTL runs).
     [[nodiscard]] std::vector<ShapedGlyph> shape_and_layout_utf8(std::string_view utf8_text);
 

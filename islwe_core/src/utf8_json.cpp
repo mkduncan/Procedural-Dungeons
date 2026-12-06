@@ -30,7 +30,7 @@ bool utf8_decode_next(std::string_view s, std::size_t& index, char32_t& cp_out) 
         if (b0 == 0xE0u) {
             if (b1 < 0xA0u || b1 > 0xBFu) return false;
         } else if (b0 == 0xEDu) {
-            if (b1 < 0x80u || b1 > 0x9Fu) return false; // Rejects UTF-16 surrogates U+D800..U+DFFF
+            if (b1 < 0x80u || b1 > 0x9Fu) return false; // Rejects UTF-16 surrogates U+D800.U+DFFF
         } else {
             if (b1 < 0x80u || b1 > 0xBFu) return false;
         }

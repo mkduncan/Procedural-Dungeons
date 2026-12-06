@@ -37,7 +37,7 @@ void bsp_split_3d(const AabbMm& box,
     else if (can_x) axis = 0;
     else axis = 2;
 
-    const std::int64_t frac_q16 = 26'214LL + static_cast<std::int64_t>(uniform_int(13'108u, ctr, key)); // 0.40..0.60
+    const std::int64_t frac_q16 = 26'214LL + static_cast<std::int64_t>(uniform_int(13'108u, ctr, key)); // 0.40.0.60
     AabbMm left = box;
     AabbMm right = box;
     if (axis == 0) {
@@ -91,7 +91,7 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     const std::size_t n = plan.rooms.size();
     if (n == 0 || plan.entry_room >= n || plan.sanctum_room >= n) return false;
 
-    // State tuple: (room, gate_bitmask [0..15], water_drained [0..1])
+    // State tuple: (room, gate_bitmask [0.15], water_drained [0.1])
     constexpr int kMaxMask = 16;
     const std::size_t total_states = n * kMaxMask * 2u;
     auto encode = [n](std::uint32_t room, int mask, int drained) -> std::size_t {
@@ -144,7 +144,7 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
         }
     }
 
-    // Build reverse graph to check that from EVERY reachable state, BOTH sanctum and entry remain reachable!
+    // Build reverse graph to check that from EVERY reachable state, BOTH sanctum and entry remain reachable.
     std::vector<std::vector<std::size_t>> radj(total_states);
     for (std::size_t u = 0; u < total_states; ++u) {
         for (std::size_t v : adj[u]) radj[v].push_back(u);
@@ -178,7 +178,7 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     const auto can_sanctum = can_reach_room(plan.sanctum_room);
     const auto can_exit = can_reach_room(plan.entry_room);
 
-    // Every reachable state MUST be able to reach both sanctum and exit (zero softlocks!)
+    // Every reachable state MUST be able to reach both sanctum and exit (zero softlocks)
     for (std::size_t s = 0; s < total_states; ++s) {
         if (reachable[s] && (!can_sanctum[s] || !can_exit[s])) {
             return false;
@@ -237,7 +237,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
     plan.rooms[plan.entry_room].role = DungeonRoomRole::EntryVestibule;
     plan.rooms[plan.sanctum_room].role = DungeonRoomRole::SanctumAltar;
     plan.rooms[plan.secret_vault_room].role = DungeonRoomRole::SecretHollowVault;
-    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall!
+    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall.
 
     static constexpr std::array<DungeonRoomRole, 6> kMidRoles = {
         DungeonRoomRole::PillaredNave,

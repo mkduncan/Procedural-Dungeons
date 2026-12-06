@@ -983,7 +983,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
     }
 
-    // Shadow & Main Render Passes (skipped completely when Vulkan 1.3 Dynamic Rendering is active!)
+    // Shadow & Main Render Passes (skipped completely when Vulkan 1.3 Dynamic Rendering is active)
     if (!s.use_vk13_dynamic) {
         VkAttachmentDescription att{};
         att.format = VK_FORMAT_D16_UNORM;

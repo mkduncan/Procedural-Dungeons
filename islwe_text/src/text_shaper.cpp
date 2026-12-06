@@ -195,7 +195,7 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
         pixels_[static_cast<std::size_t>((oy + ly) * static_cast<int>(kAtlasSize) + (ox + lx))] = val;
     };
 
-    // 1. ASCII [0x20..0x7E]: blit 5x7 base glyph into rows 4..10, cols 1..5
+    // 1. ASCII [0x20.0x7E]: blit 5x7 base glyph into rows 4.10, cols 1.5
     if (!key.lam_alef && key.cp >= 0x20u && key.cp <= 0x7Eu) {
         const auto cols = hud_glyph_cols(static_cast<char>(key.cp));
         for (int cx = 0; cx < 5; ++cx) {
@@ -208,7 +208,7 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
         return;
     }
 
-    // 2. Accented Latin (U+00C0..U+017F) (§14.5)
+    // 2. Accented Latin (U+00C0.U+017F) (§14.5)
     if (!key.lam_alef && key.cp >= 0x00C0u && key.cp <= 0x017Fu) {
         const auto m = decompose_latin_accent(key.cp);
         const auto cols = hud_glyph_cols(m.base);
@@ -399,7 +399,7 @@ std::vector<ShapedGlyph> GlyphAtlas512::shape_and_layout_utf8(std::string_view u
         if (is_arabic_letter(cur)) {
             u.level = 1;
         } else if (cur >= '0' && cur <= '9') {
-            u.level = has_rtl ? 2 : 0; // Keep multi-digit numbers LTR even inside RTL runs! (§14.5)
+            u.level = has_rtl ? 2 : 0; // Keep multi-digit numbers LTR even inside RTL runs. (§14.5)
         } else if (cur == ' ' && has_rtl) {
             u.level = 1;
         } else {
@@ -428,7 +428,7 @@ std::vector<ShapedGlyph> GlyphAtlas512::shape_and_layout_utf8(std::string_view u
     }
 
     // 3. Bidi Visual Reordering (UAX #9 L2-style reversal of maximal runs >= level)
-    // Reverse maximal runs of level >= 1, then re-reverse maximal runs of level >= 2 (digits stay LTR!)
+    // Reverse maximal runs of level >= 1, then re-reverse maximal runs of level >= 2 (digits stay LTR)
     auto reverse_runs = [&](int min_level) {
         std::size_t i = 0;
         while (i < units.size()) {

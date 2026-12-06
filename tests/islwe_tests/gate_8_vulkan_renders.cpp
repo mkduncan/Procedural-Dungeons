@@ -274,7 +274,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                  const std::string& hud_title) -> BmpStats {
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true);
-        // Back camera slightly off-center while guaranteeing camera stays strictly inside open void!
+        // Back camera slightly off-center while guaranteeing camera stays strictly inside open void.
         float cam_x = lx - 1.2f;
         float cam_y = ly + 0.55f;
         float cam_z = lz + 5.6f;
@@ -298,7 +298,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        // Offset lantern slightly to the side of camera so shadows cast visibly behind pillars!
+        // Offset lantern slightly to the side of camera so shadows cast visibly behind pillars.
         fr.push.light_pos_radius = {cam_x + 2.2f, cam_y + 0.4f, cam_z - 1.6f, 18.0f};
         fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.022f};
         fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, shade_mode};
@@ -321,11 +321,11 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         return st;
     };
 
-    // 1..8: Multi-chunk, multi-depth, multi-mode subterranean captures + Shadow ON vs OFF proof!
+    // 1.8: Multi-chunk, multi-depth, multi-mode subterranean captures + Shadow ON vs OFF proof.
     const auto shot_lit    = render_chunk_shot("01_chunk_0_0_0_ancient_dungeon_lit.bmp",  {0, 0, 0},  0.0f, true,  0.0f,  "CHUNK (0,0,0) | ANCIENT DUNGEON | GGX + 6-FACE SHADOWS");
     check_reference_thumbnail(shot_lit, kW, kH, kRefThumb01Dungeon, "01_chunk_0_0_0_ancient_dungeon_lit");
     const auto shot_noshad = render_chunk_shot("01b_chunk_0_0_0_no_shadows.bmp",          {0, 0, 0},  0.0f, false, 0.0f,  "CHUNK (0,0,0) | SHADOWS OFF COMPARE");
-    // Prove 6-face cubemap shadows actively occlude light (pixel delta between shadows ON vs OFF!)
+    // Prove 6-face cubemap shadows actively occlude light (pixel delta between shadows ON vs OFF)
     std::uint64_t diff_pixels = 0;
     for (std::size_t i = 0; i + 2 < shot_lit.rgb.size() && i + 2 < shot_noshad.rgb.size(); i += 3) {
         const int dr = std::abs(static_cast<int>(shot_lit.rgb[i]) - static_cast<int>(shot_noshad.rgb[i]));
@@ -383,7 +383,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
         const auto p0 = streamer.ensure_plan(0, 0, 0);
-        // Position camera on the chamber side of the drop shaft rim, looking down into the open drop pit!
+        // Position camera on the chamber side of the drop shaft rim, looking down into the open drop pit.
         const float dx_to_hub = p0->hub_cx - p0->down_shaft_x;
         const float dz_to_hub = p0->hub_cz - p0->down_shaft_z;
         const float dl = std::max(std::sqrt(dx_to_hub * dx_to_hub + dz_to_hub * dz_to_hub), 0.1f);
@@ -507,7 +507,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto pf = streamer.ensure_plan(0, -1, 0);
         const float local_wy = pf->water_y - (-32.768f);
         const float cam_x = pf->hub_cx - 2.2f;
-        const float cam_y = local_wy - 0.62f; // Submerged below water_y!
+        const float cam_y = local_wy - 0.62f; // Submerged below water_y.
         const float cam_z = pf->hub_cz + 3.2f;
         const float tgt_x = pf->hub_cx + 1.6f;
         const float tgt_y = local_wy - 0.30f;
@@ -579,7 +579,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(st15.valid_header && st15.mean_luma > 4.0 && st15.stddev_luma > 6.0);
     }
 
-    // 16: Flooded Hole Seamless Rimstone Collar + Plunging 3D Waterfall Curtain (Zero Water Gaps!)
+    // 16: Flooded Hole Seamless Rimstone Collar + Plunging 3D Waterfall Curtain (Zero Water Gaps)
     {
         std::int64_t fcx = 0, fcy = -1, fcz = 0;
         for (std::int64_t wy_c = -1; wy_c >= -3; --wy_c) {
@@ -640,7 +640,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(st16.valid_header && st16.mean_luma > 4.0 && st16.stddev_luma > 6.0);
     }
 
-    // 17: Epistemic Checkpoint Breadcrumb Waystone + Glowing Directional Chevron Return Path Trail!
+    // 17: Epistemic Checkpoint Breadcrumb Waystone + Glowing Directional Chevron Return Path Trail.
     {
         runtime::InfiniteWorldStreamer bc_vis(seed, 0u);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
@@ -693,7 +693,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(st17.valid_header && st17.mean_luma > 4.0 && st17.stddev_luma > 6.0);
     }
 
-    // 18: DelverMine Vertical Hoist Cage Lift + Graded Forged-Steel Haulage Rails & Timber Shoring in (2, 0, 3)!
+    // 18: DelverMine Vertical Hoist Cage Lift + Graded Forged-Steel Haulage Rails & Timber Shoring in (2, 0, 3).
     {
         runtime::InfiniteWorldStreamer hoist_vis(seed, 0u);
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
@@ -731,7 +731,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(st18.valid_header && st18.mean_luma > 3.5 && st18.stddev_luma > 5.0);
     }
 
-    // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot Waterwheel & Forge (§9.3) + Live Offscreen Resize!
+    // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot Waterwheel & Forge (§9.3) + Live Offscreen Resize.
     {
         runtime::InfiniteWorldStreamer set_vis(seed, 0u);
         float sx = 16.384f, sy = 12.4f, sz = 16.384f;
@@ -744,7 +744,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float tgt_y = ps->floor_y + 1.15f;
         const float tgt_z = (ps->hub_cz - 32.768f) + 2.2f;
 
-        // Verify live VulkanRenderer::resize(960, 540) -> render -> resize(1280, 720) cleanly recreates attachments!
+        // Verify live VulkanRenderer::resize(960, 540) -> render -> resize(1280, 720) cleanly recreates attachments.
         CHECK(vk.resize(960u, 540u).ok());
         CHECK(vk.telemetry().width == 960u && vk.telemetry().height == 540u);
         {
@@ -820,7 +820,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto proj = render::make_vulkan_perspective(0.85f, static_cast<float>(kW) / static_cast<float>(kH), 0.05f, 40.0f);
         const auto view = render::make_look_at(0.75f, 0.52f, 1.15f, 0.0f, 0.22f, 0.0f, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
-        fr.push.camera_pos_mode = {0.75f, 0.52f, 1.15f, 0.0f}; // w=0.0 => UV-mode coupled PBR textures!
+        fr.push.camera_pos_mode = {0.75f, 0.52f, 1.15f, 0.0f}; // w=0.0 => UV-mode coupled PBR textures.
         fr.push.light_pos_radius = {1.4f, 1.6f, 1.2f, 12.0f};
         fr.push.fog_color_density = {0.02f, 0.025f, 0.035f, 0.01f};
         fr.push.key_color_shade = {1.15f, 0.98f, 0.82f, 0.0f};
@@ -850,7 +850,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto st9 = inspect_bmp_file(p9, kW, kH);
         CHECK(st9.valid_header && st9.mean_luma > 3.0 && st9.stddev_luma > 5.0);
 
-        // Export & verify both Natural Offline OS Voice and Pure-Q16.16 Klatt Voice .wav clips!
+        // Export & verify both Natural Offline OS Voice and Pure-Q16.16 Klatt Voice .wav clips.
         const auto sp_nat = audio::synthesize_speech_48k(
             wk, "Master Delver here. Safety lamp is steady, and the cavern air is clear and breathable.", 118, 1u, true);
         const auto sp_klt = audio::synthesize_speech_48k(
@@ -861,10 +861,10 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             CHECK(audio::write_wav_mono_48k(capture_dir / "tts_natural_os.wav", sp_nat.pcm_mono_48k));
             CHECK(audio::write_wav_mono_48k(capture_dir / "tts_klatt_q16.wav", sp_klt.pcm_mono_48k));
 
-            // End-to-end In-Game Mixer + Ambience + Prior Hammer Echo + Binaural ITD + Sabine Cavern Reverb Proof!
+            // End-to-end In-Game Mixer + Ambience + Prior Hammer Echo + Binaural ITD + Sabine Cavern Reverb Proof.
             audio::Mixer live_mix;
             live_mix.configure_cavern_acoustics(1950.0f, 860.0f, 0.065f);
-            live_mix.trigger_echolocation_reflection(3.2f); // Previously caused permanent Dalek comb flanging!
+            live_mix.trigger_echolocation_reflection(3.2f); // Previously caused permanent Dalek comb flanging.
             auto air_bed = media::audio::synthesize_nhpp_ambience(wk, media::audio::AmbienceFamily::Airflow, 4500u, 90u);
             live_mix.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.12f, 0.0f, 9000.0f, true);
             live_mix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_nat.pcm_mono_48k, 0.94f, -0.35f, 16500.0f, false);

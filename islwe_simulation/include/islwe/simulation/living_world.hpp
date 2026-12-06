@@ -62,7 +62,7 @@ struct RecipeDef {
 // Executes a crafting recipe on a hold stockpile, conserving 100% mass across Xi goods + Hcal sinks
 [[nodiscard]] bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe_id);
 
-// 10.1 Epochal Pre-Play World History Genesis (100..500 years across all 10 WorldEventTypes)
+// 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
@@ -74,7 +74,7 @@ void step_economy(world::World& w, std::int32_t dt_ms);
 // 10.4 Tri-Modal Subterranean Sensory AI (Zero Omniscience)
 struct SensoryQuery {
     bool observer_is_blind_troglomorph{false};
-    std::int32_t target_illuminance_millilux{0}; // 0 when lantern doused in pitch blackness!
+    std::int32_t target_illuminance_millilux{0}; // 0 when lantern doused in pitch blackness.
     std::int32_t distance_mm{5000};
     std::int32_t emitted_sound_db{40};
     std::int32_t portal_bends{0};

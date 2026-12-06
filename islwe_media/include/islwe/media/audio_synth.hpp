@@ -41,7 +41,7 @@ struct ModalSynthResult {
 };
 
 // 1. 12-mode dispersive Euler-Bernoulli Modal Resonator Bank + Hollow-Wall Drumminess (§14.1)
-// When wall_thickness_m < 1.8f, scales f1 by max(0.42f, wall_thickness_m / 1.8f) and damping by 0.55x!
+// When wall_thickness_m < 1.8f, scales f1 by max(0.42f, wall_thickness_m / 1.8f) and damping by 0.55x.
 [[nodiscard]] ModalSynthResult synthesize_modal(const WorldKey& key,
                                                 ModalPreset preset,
                                                 float wall_thickness_m = 4.0f,

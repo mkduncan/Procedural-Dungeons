@@ -44,7 +44,7 @@ struct CaveSample {
                                      const geology::GeologySample& geo) noexcept;
 
 // Mathematically Proven Single-Component Z^3 Spanning Portal Lattice (§7.3)
-// Exact verbatim function guaranteeing 100% reachability in Z^3 and on every horizontal plane cy in Z!
+// Exact verbatim function guaranteeing 100% reachability in Z^3 and on every horizontal plane cy in Z.
 [[nodiscard]] constexpr bool is_forced_spanning_portal_3d(
     std::int64_t ix, std::int64_t iy, std::int64_t iz, int axis) noexcept
 {
@@ -77,8 +77,8 @@ struct SharedPortal3D {
     bool open{false};
     bool forced_spanning{false};
     int axis{0}; // 0=X, 1=Y, 2=Z
-    std::int32_t offset_u_mm{16'384}; // Position along face tangent U in [4096..28672]
-    std::int32_t offset_v_mm{16'384}; // Position along face tangent V in [4096..28672]
+    std::int32_t offset_u_mm{16'384}; // Position along face tangent U in [4096.28672]
+    std::int32_t offset_v_mm{16'384}; // Position along face tangent V in [4096.28672]
     std::int32_t radius_mm{3200};
 };
 
@@ -141,7 +141,7 @@ struct SpeleothemInstance {
     std::int32_t root_burial_mm{0}; // +1450 mm into ceiling / -650 mm into floor
     std::uint16_t mat_id{7};
     bool emits_drips{false};
-    std::int32_t structural_support_mm{0}; // Joined columns contribute roof support to Rho!
+    std::int32_t structural_support_mm{0}; // Joined columns contribute roof support to Rho.
 };
 
 // Generates grounded speleothems by ray-marching SDF and verifying solid overburden (§7.4)

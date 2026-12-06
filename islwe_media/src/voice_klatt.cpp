@@ -14,7 +14,7 @@ namespace islwe::media::voice {
 
 namespace {
 
-// Zero standard-library floating-point math in this translation unit! Pure Q16.16 fixed-point Klatt & Klatt (1990)
+// Zero standard-library floating-point math in this translation unit. Pure Q16.16 fixed-point Klatt & Klatt (1990)
 // expressive human speech synthesizer with:
 //   - Per-clause ToBI / Fujisaki intonation phrases (L-H% comma continuation rise + F0 reset,
 //     !H* downstepped nuclear accents, L-L% declarative cadence, L* H-H% yes/no questions,
@@ -54,9 +54,9 @@ struct PhTarget {
     std::int32_t f3{2500}, b3{145};
     std::int32_t fric_hz{0}, fric_bw{550};
     std::int32_t dur_ms{80};
-    std::int32_t av_q16{65536};   // Voicing amplitude [0..65536]
-    std::int32_t af_q16{0};       // Frication amplitude [0..65536]
-    std::int32_t ah_q16{2200};    // Aspiration breathiness [0..65536]
+    std::int32_t av_q16{65536};   // Voicing amplitude [0.65536]
+    std::int32_t af_q16{0};       // Frication amplitude [0.65536]
+    std::int32_t ah_q16{2200};    // Aspiration breathiness [0.65536]
     std::uint8_t stress{0};       // 0=unstressed, 1=primary pitch accent, 2=secondary
     bool word_initial{false};
     bool word_final{false};
@@ -113,7 +113,7 @@ inline constexpr PhTarget P_G  {PhClass::VoicedStop,    245,100, 2080,155, 2420,
 inline constexpr PhTarget P_CH {PhClass::Affricate,     360,135, 1980,175, 2580,225, 3250, 800,  80,     0, 38000, 15000};
 inline constexpr PhTarget P_JH {PhClass::Affricate,     275,110, 1980,165, 2580,215, 3150, 800,  72, 37000, 29000,  6000};
 
-// Breath-group punctuation pauses ONLY (words within a clause flow continuously with zero robotic gaps!)
+// Breath-group punctuation pauses ONLY (words within a clause flow continuously with zero robotic gaps)
 inline constexpr PhTarget P_COMMA_GAP {PhClass::Pause, 500,130, 1500,150, 2500,170, 0, 0, 150, 0, 0, 0};
 inline constexpr PhTarget P_STOP_GAP  {PhClass::Pause, 500,130, 1500,150, 2500,170, 0, 0, 240, 0, 0, 0};
 
@@ -125,7 +125,7 @@ struct CascadeResonatorQ16 {
     std::int64_t y2{0};
 
     // Exact verbatim fixed-point unity-DC cascade equations (§14.4):
-    // A_q16 + b1_q16 - r2_q16 == 65536 identically!
+    // A_q16 + b1_q16 - r2_q16 == 65536 identically.
     void configure(std::int64_t f_hz, std::int64_t bw_hz) noexcept {
         const std::int64_t f_clamped = std::clamp<std::int64_t>(f_hz, 120LL, 10000LL);
         const std::int64_t bw_clamped = std::clamp<std::int64_t>(bw_hz, 50LL, 4000LL);
@@ -311,7 +311,7 @@ void append_arpabet_string(std::vector<PhTarget>& out, std::string_view arpa, bo
 bool lookup_lexicon_word(std::string_view w, std::vector<PhTarget>& out, bool allow_stress) {
     struct LexEntry { std::string_view word; std::string_view arpa; };
     // Sorted / comprehensive CMU-stressed lexicon with accurate primary (1), secondary (2),
-    // unstressed schwa (AH0), and alveolar tap (DX) transcriptions!
+    // unstressed schwa (AH0), and alveolar tap (DX) transcriptions.
     static constexpr LexEntry kLex[] = {
         {"a", "AH0"}, {"above", "AH0 B AH1 V"}, {"abyss", "AH0 B IH1 S"}, {"abyssal", "AH0 B IH1 S AH0 L"},
         {"acoustic", "AH0 K UW1 S T IH0 K"}, {"across", "AH0 K R AO1 S"}, {"active", "AE1 K T IH0 V"},
@@ -550,7 +550,7 @@ void g2p_word_rules(std::string_view w, std::vector<PhTarget>& out) {
     if (!lookup_lexicon_word(w, out, !func_w)) {
         const std::size_t n = w.size();
         const bool magic_e = (n >= 4 && w[n - 1] == 'e' && !is_vowel_ch(w[n - 2]) && is_vowel_ch(w[n - 3]));
-        // Detect unstressed English iambic prefixes (be-, re-, de-, ex-, in-, un-, a-) on longer words!
+        // Detect unstressed English iambic prefixes (be-, re-, de-, ex-, in-, un-, a-) on longer words.
         std::size_t defer_stress_until = 0;
         if (!func_w && n >= 6) {
             if ((w.substr(0, 2) == "be" || w.substr(0, 2) == "re" || w.substr(0, 2) == "de" ||
@@ -735,7 +735,7 @@ void mark_clause_boundary(std::vector<PhTarget>& seq, std::size_t clause_start, 
             if (acc < 6u) ++acc;
         }
     }
-    // Pre-boundary rhyme lengthening (Wightman et al. 1992: final vowel + coda consonant lengthen smoothly!)
+    // Pre-boundary rhyme lengthening (Wightman et al. 1992: final vowel + coda consonant lengthen smoothly)
     int lengthened = 0;
     for (std::size_t k = seq.size(); k > clause_start && lengthened < 2; --k) {
         auto& p = seq[k - 1];
@@ -882,18 +882,18 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
             noise_idx = 0;
         }
         const std::uint32_t w = noise_blk[static_cast<std::size_t>(noise_idx++)];
-        return static_cast<std::int64_t>(w >> 15) - 65536LL; // [-65536..+65536]
+        return static_cast<std::int64_t>(w >> 15) - 65536LL; // [-65536.+65536]
     };
 
-    // Speaker vocal-tract length scaling: deeper voices naturally have longer vocal tracts!
+    // Speaker vocal-tract length scaling: deeper voices naturally have longer vocal tracts.
     const std::int64_t vt_scale_q16 = std::clamp<std::int64_t>(
         65536LL + ((static_cast<std::int64_t>(res.plan.pitch_hz) - 120LL) * 150LL),
-        59637LL, 72745LL); // [0.91x .. 1.11x]
+        59637LL, 72745LL); // [0.91x . 1.11x]
     auto scale_vt = [&](std::int64_t hz) noexcept -> std::int64_t {
         return math::mul_q16(hz, vt_scale_q16);
     };
 
-    // 5-formant cascade vocal tract (r1..r5) + nasal pole-zero pair (r_np, z_nz) +
+    // 5-formant cascade vocal tract (r1.r5) + nasal pole-zero pair (r_np, z_nz) +
     // subglottal chest resonance (r_chest) + parallel articulation & 3-band consonant bank
     CascadeResonatorQ16 r1{}, r2{}, r3{}, r4{}, r5{};
     CascadeResonatorQ16 r_np{}, r_chest{};
@@ -1003,7 +1003,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
             std::int64_t tgt_f2 = scale_vt(base_f2);
             std::int64_t tgt_f3 = scale_vt(base_f3);
 
-            // Anticipatory & carryover velopharyngeal nasal coupling (softly nasalizes pre-nasal vowel tail!)
+            // Anticipatory & carryover velopharyngeal nasal coupling (softly nasalizes pre-nasal vowel tail)
             std::int64_t tgt_nasal = (ph.cls == PhClass::Nasal) ? 58000LL : 0LL;
             if (ph.cls == PhClass::Vowel && next_ph && next_ph->cls == PhClass::Nasal && u_ph_q16 > 44000LL) {
                 tgt_nasal = ((u_ph_q16 - 44000LL) * 32000LL) / 21536LL;
@@ -1041,7 +1041,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
                     tgt_ah += 2800LL;
                 }
             } else if (ph.cls == PhClass::AlveolarFlap) {
-                // Rapid 28 ms voiced tongue-tip tap [ɾ]: brief mid-tap amplitude & F1 dip without dead silence!
+                // Rapid 28 ms voiced tongue-tip tap [ɾ]: brief mid-tap amplitude & F1 dip without dead silence.
                 const std::int64_t tap_ang = floor_div(u_ph_q16 * math::kPiQ16, 65536LL);
                 const std::int64_t dip = math::sin_q16(tap_ang);
                 tgt_av = ph.av_q16 - math::mul_q16(dip, 16000LL);
@@ -1077,7 +1077,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
                 }
             } else if (ph.cls == PhClass::Pause) {
                 tgt_av = 0; tgt_af = 0;
-                // Soft human pre-phrase inhalation whisper during final 45 ms of a sentence break!
+                // Soft human pre-phrase inhalation whisper during final 45 ms of a sentence break.
                 if (next_ph != nullptr && ph.dur_ms >= 200 && u_ph_q16 > 50000LL) {
                     const std::int64_t br_ang = floor_div((u_ph_q16 - 50000LL) * math::kPiQ16, 15536LL);
                     tgt_ah = math::mul_q16(math::sin_q16(br_ang), 6200LL);
@@ -1130,7 +1130,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
             }
 
             // =================================================================
-            // Expressive Per-Clause ToBI / Fujisaki Intonation & Microprosody!
+            // Expressive Per-Clause ToBI / Fujisaki Intonation & Microprosody.
             // =================================================================
             const std::int64_t c_prog_q16 = static_cast<std::int64_t>(
                 std::min<std::size_t>(clause_samp, clause_total) * 65536ull / clause_total);
@@ -1138,7 +1138,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
             std::int64_t tgt_f0_scale = 65536LL;
             switch (ph.boundary) {
             case BoundaryKind::CommaContinuation:
-                // Gentle mid-clause declination (+5% -> -3%) then ToBI L-H% continuation rise!
+                // Gentle mid-clause declination (+5% -> -3%) then ToBI L-H% continuation rise.
                 tgt_f0_scale = 68800LL - math::mul_q16(c_prog_q16, 5400LL);
                 if (ph.phrase_final && u_ph_q16 > 24000LL) {
                     tgt_f0_scale += ((u_ph_q16 - 24000LL) * 6200LL) / 41536LL;
@@ -1175,7 +1175,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
                 tgt_f0_scale -= static_cast<std::int64_t>((2640u - clause_samp) * 3400ull / 2640ull);
             }
 
-            // Pierrehumbert !H* Downstepped Pitch Accents on Stressed Syllables (delayed peak at ~58% into vowel!)
+            // Pierrehumbert !H* Downstepped Pitch Accents on Stressed Syllables (delayed peak at ~58% into vowel)
             if (ph.cls == PhClass::Vowel && ph.stress > 0) {
                 const std::int64_t shifted_u = std::clamp<std::int64_t>(
                     (u_ph_q16 < 38000LL) ? floor_div(u_ph_q16 * 32768LL, 38000LL)
@@ -1220,7 +1220,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
             }
 
             // Stressed vowels have firmer glottal adduction (open_end=35500, ret_dur=1950);
-            // unstressed/phrase-final syllables relax vocal folds (open_end=41000, ret_dur=2900) -> silky human trail-off!
+            // unstressed/phrase-final syllables relax vocal folds (open_end=41000, ret_dur=2900) -> silky human trail-off.
             const std::int64_t open_end = (ph.stress == 1) ? 35500LL : (ph.phrase_final ? 41000LL : 38200LL);
             const std::int64_t ret_dur  = (ph.stress == 1) ? 1950LL  : (ph.phrase_final ? 2900LL  : 2300LL);
 
@@ -1309,7 +1309,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
         }
     }
 
-    // Gentle warm soft-knee normalization to [-0.88, +0.88] with smooth 8 ms fade-in/out!
+    // Gentle warm soft-knee normalization to [-0.88, +0.88] with smooth 8 ms fade-in/out.
     const std::int64_t norm_div = std::max<std::int64_t>(peak_q16, 16384LL);
     const std::size_t n_out = raw_q16.size();
     float max_abs = 0.0f;

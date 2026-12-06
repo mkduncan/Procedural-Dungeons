@@ -10,10 +10,10 @@ using namespace detail;
 
 // =============================================================================
 // High-Performance Scene Gather:
-//   - Two-pass ordering: [0 .. shadow_index_count) = near shadow casters (r <= 1 + entities!)
-//                        [shadow_index_count .. end) = frustum-culled distant LOD1/LOD2 + water + viewmodel!
-//   - Cuts 6-face shadow cubemap triangle load by 6x-10x and main pass by 2.5x!
-//   - Automatically seals any outer-frontier portal whose neighbor mesh isn't resident yet!
+//   - Two-pass ordering: [0 . shadow_index_count) = near shadow casters (r <= 1 + entities)
+//                        [shadow_index_count . end) = frustum-culled distant LOD1/LOD2 + water + viewmodel.
+//   - Cuts 6-face shadow cubemap triangle load by 6x-10x and main pass by 2.5x.
+//   - Automatically seals any outer-frontier portal whose neighbor mesh isn't resident yet.
 // =============================================================================
 void InfiniteWorldStreamer::build_render_scene(float time_s,
                                                float cam_lx, float cam_ly, float cam_lz,
@@ -105,7 +105,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                         else if (chosen->lod == 1u) ++stats.lod1_chunks;
                         else ++stats.lod2_chunks;
 
-                        // View-frustum cull chunks outside r == 0 when view_proj_cull is provided!
+                        // View-frustum cull chunks outside r == 0 when view_proj_cull is provided.
                         if (view_proj_cull && r >= 1) {
                             const float bx0 = static_cast<float>(dx) * kChunkM - 3.0f;
                             const float by0 = static_cast<float>(dy) * kChunkM - 3.0f;
@@ -198,7 +198,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         snap_beacon_path_mm = beacon_path_mm_;
     }
 
-    // Exact pre-count reserve -> ZERO mid-frame std::vector reallocations across 150k+ vertices!
+    // Exact pre-count reserve -> ZERO mid-frame std::vector reallocations across 150k+ vertices.
     std::size_t est_v = 4096u, est_i = 12288u;
     for (const auto& sc : near_chunks) {
         est_v += sc.mesh->vertices.size() + sc.mesh->water_vertices.size() + 128u;
@@ -226,7 +226,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
         for (std::uint32_t i : sc.mesh->indices) indices_out.push_back(vbase + i);
 
-        // Seal any open portal whose neighbor chunk has NO resident mesh yet -> ZERO exposure to empty void!
+        // Seal any open portal whose neighbor chunk has NO resident mesh yet -> ZERO exposure to empty void.
         const ChunkCoord3D ncoords[6] = {
             {sc.c.x - 1, sc.c.y, sc.c.z}, {sc.c.x + 1, sc.c.y, sc.c.z},
             {sc.c.x, sc.c.y - 1, sc.c.z}, {sc.c.x, sc.c.y + 1, sc.c.z},
@@ -245,7 +245,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     };
 
-    // PASS A: Near LOD0 Solid Terrain + Shadow-Casting 3D Entities/Gates/Hoists/Minecarts!
+    // PASS A: Near LOD0 Solid Terrain + Shadow-Casting 3D Entities/Gates/Hoists/Minecarts.
     for (const auto& sc : near_chunks) {
         append_chunk_solid(sc);
         const auto plan = sc.plan ? sc.plan : ensure_plan(sc.c.x, sc.c.y, sc.c.z);
@@ -261,7 +261,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                                 0.055f, 2.15f, 0.055f, 3u, 0.40f, 0.42f, 0.46f, 0.15f);
             }
         }
-        // Hanging XPBD Expedition Cloth Banners swaying in real barometric cave draft (§8.2.4, §9.1.3)!
+        // Hanging XPBD Expedition Cloth Banners swaying in real barometric cave draft (§8.2.4, §9.1.3).
         if ((plan->archetype == ChunkArchetype::AncientDungeon ||
              plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
             sc.r <= 1 && !tpl_xpbd_banner_.verts.empty())
@@ -273,7 +273,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
             append_transformed_template(verts_out, indices_out, tpl_xpbd_banner_.verts, tpl_xpbd_banner_.indices,
                                         bx_l, by_l, bz_l, 0.0f, sway, 1.25f, 0.88f, 0.32f, 0.24f);
         }
-        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary Settlement Hold (§9.3.1)!
+        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary Settlement Hold (§9.3.1).
         if (plan->archetype == ChunkArchetype::SubterraneanSettlement &&
             plan->settlement_district_role == 0u && sc.r <= 1) {
             const float hc_x = plan->hub_cx - origin_gx;
@@ -305,7 +305,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         append_box_mesh(verts_out, indices_out, sx, sfy + 0.08f, sz, 0.24f, 0.08f, 0.24f, 3u, 0.38f, 0.40f, 0.44f, 0.18f);
     }
 
-    // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows!) (§11.3)
+    // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows) (§11.3)
     for (const auto& pp : local_phys_props) {
         const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f - origin_gx;
         const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f - origin_gy;
@@ -342,7 +342,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
             append_oriented_box_mesh(verts_out, indices_out, px, py, pz,
                                      cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
                                      hx, hy, hz, 2u, 0.48f, 0.35f, 0.22f, 0.22f);
-            // Forged-iron reinforcement corner straps rotated cleanly with the live 3D quaternion basis!
+            // Forged-iron reinforcement corner straps rotated cleanly with the live 3D quaternion basis.
             const float up_off = hy - 0.03f;
             append_oriented_box_mesh(verts_out, indices_out,
                                      px + cb[3] * up_off, py + cb[4] * up_off, pz + cb[5] * up_off,
@@ -363,7 +363,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     }
 
-    // Render Live 3D NPCs, Troglomorphic Fauna, Minecarts, Sluice Wheels & Collectible Artifacts (cast real shadows!)
+    // Render Live 3D NPCs, Troglomorphic Fauna, Minecarts, Sluice Wheels & Collectible Artifacts (cast real shadows)
     stats.active_entities = static_cast<std::uint32_t>(visible_entities.size() + active_projs.size());
     for (const auto& e : visible_entities) {
         const float lx = e.gx - origin_gx;
@@ -400,7 +400,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
             const auto& ftpl = tpl_fauna_[std::min<std::size_t>(e.subtype, 5u)];
             const float f_scale = (e.subtype == 0u) ? 1.55f   // Clearly visible 45cm blind cavefish
                                 : ((e.subtype == 1u) ? 1.95f  // 1.1m olm cave salamander
-                                : ((e.subtype == 2u) ? 3.20f  // 50cm giant bathynomid cave isopod!
+                                : ((e.subtype == 2u) ? 3.20f  // 50cm giant bathynomid cave isopod.
                                 : ((e.subtype == 3u) ? 2.40f  // Large cave cricket
                                 : 1.35f)));                   // Vault bat
             const float pitch_anim = (e.subtype == 4u)
@@ -436,7 +436,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     }
 
-    // Record exact shadow-caster index boundary BEFORE appending far LOD1/LOD2, water, flares & 1st-person viewmodel!
+    // Record exact shadow-caster index boundary BEFORE appending far LOD1/LOD2, water, flares & 1st-person viewmodel.
     const auto shadow_idx_end = static_cast<std::uint32_t>(indices_out.size());
     stats.shadow_triangles = shadow_idx_end / 3u;
     if (shadow_index_count_out) *shadow_index_count_out = shadow_idx_end;
@@ -466,7 +466,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                         0.16f, 0.04f, 0.16f, 6u, 0.35f, 1.75f, 1.35f, 0.85f);
     }
 
-    // Incandescent 3D Ballistic Hammer-Strike Sparks + Waterfall Plunge Spray Droplets!
+    // Incandescent 3D Ballistic Hammer-Strike Sparks + Waterfall Plunge Spray Droplets.
     if (!local_sparks.empty()) {
         for (const auto& sp : local_sparks) {
             const float sx = sp.gx - origin_gx, sy = sp.gy - origin_gy, sz = sp.gz - origin_gz;
@@ -498,7 +498,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     }
 
-    // Spooling Guideline Reel (§9.3.2): forged steel pitons + taut 3D braided guideline cord!
+    // Spooling Guideline Reel (§9.3.2): forged steel pitons + taut 3D braided guideline cord.
     for (std::size_t ai = 0; ai < local_anchors.size(); ++ai) {
         const float ax = local_anchors[ai].gx - origin_gx;
         const float ay = local_anchors[ai].gy - origin_gy;
@@ -525,7 +525,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     }
 
-    // Checkpoint Breadcrumb Waystone & Epistemic Explored-Space Return Beacon Trail!
+    // Checkpoint Breadcrumb Waystone & Epistemic Explored-Space Return Beacon Trail.
     if (snap_has_bc) {
         const float bc_lx = static_cast<float>(snap_bc_mm.x - origin_chunk_.x * kChunkExtentMm) * 0.001f;
         const float bc_ly = static_cast<float>(snap_bc_mm.y - origin_chunk_.y * kChunkExtentMm) * 0.001f - 0.30f;
@@ -567,7 +567,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     }
 
-    // PASS D: Shoreline-Welded Double-Sided Water Surfaces (never cast shadows into lantern cubemap!)
+    // PASS D: Shoreline-Welded Double-Sided Water Surfaces (never cast shadows into lantern cubemap)
     auto append_chunk_water = [&](const SelectedChunk& sc) {
         if (sc.mesh->water_indices.empty()) return;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
@@ -584,7 +584,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
     for (const auto& sc : near_chunks) append_chunk_water(sc);
     for (const auto& sc : far_chunks)  append_chunk_water(sc);
 
-    // PASS E: 3D Wind-Drifted Lantern Spore/Dust Motes + First-Person Held Davy Safety Lamp & Survey Hammer!
+    // PASS E: 3D Wind-Drifted Lantern Spore/Dust Motes + First-Person Held Davy Safety Lamp & Survey Hammer.
     if (viewmodel_ctrl) {
         if (viewmodel_ctrl->lantern_lit && !viewmodel_ctrl->diving) {
             append_lantern_dust_motes(verts_out, indices_out, cam_lx, cam_ly, cam_lz,
@@ -601,7 +601,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         const float bob_x = std::cos(viewmodel_ctrl->walk_bob_phase * 0.5f) * 0.014f + viewmodel_ctrl->view_sway_x + viewmodel_ctrl->lantern_sway_x;
         const float bob_y = std::sin(viewmodel_ctrl->walk_bob_phase) * 0.016f - viewmodel_ctrl->camera_dip_m * 0.25f + viewmodel_ctrl->view_sway_y + viewmodel_ctrl->lantern_sway_y;
 
-        // Right-hand Davy Safety Lamp + live animated wick flame & diagnostic CH4 methane blue aureole cap!
+        // Right-hand Davy Safety Lamp + live animated wick flame & diagnostic CH4 methane blue aureole cap.
         const float lx_vm = cam_lx + fx * 0.48f + rx * (0.28f + bob_x) + ux * (-0.26f + bob_y);
         const float ly_vm = cam_ly + fy * 0.48f + ry * (0.28f + bob_x) + uy * (-0.26f + bob_y);
         const float lz_vm = cam_lz + fz * 0.48f + rz * (0.28f + bob_x) + uz * (-0.26f + bob_y);
@@ -621,7 +621,7 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                             (0.42f + ch4_halo * 1.65f) * sputter, 0.92f);
         }
 
-        // Left-hand Survey Hammer (animates forward strike arc when swung!)
+        // Left-hand Survey Hammer (animates forward strike arc when swung)
         const float sw = std::sin(viewmodel_ctrl->hammer_swing_phase * kPiF);
         const float hx_vm = cam_lx + fx * (0.46f + sw * 0.28f) - rx * (0.28f - sw * 0.12f) + ux * (-0.28f + bob_y + sw * 0.08f);
         const float hy_vm = cam_ly + fy * (0.46f + sw * 0.28f) - ry * (0.28f - sw * 0.12f) + uy * (-0.28f + bob_y + sw * 0.08f);
