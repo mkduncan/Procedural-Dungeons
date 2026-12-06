@@ -56,13 +56,13 @@ void gate_2_spatial_and_predicates() {
     CHECK(ly >= 0.0 && ly < 32.768);
     CHECK(lz >= 0.0 && lz < 32.768);
 
-    // Exact orient2d_mm & 256-bit orient3d_mm (including huge coordinates breaking IEEE double!)
+    // Exact orient2d_mm & 256-bit orient3d_mm (including huge coordinates breaking IEEE double)
     CHECK(math::orient2d_mm(0, 0, 10, 0, 5, 5) == 1);
     CHECK(math::orient2d_mm(0, 0, 10, 0, 5, -5) == -1);
     CHECK(math::orient2d_mm(0, 0, 10, 0, 5, 0) == 0);
 
-    // Adversarial huge-coordinate nearly-coplanar test (double has only 53 bits, loses 1 mm perturbation at 10^15!)
-    const std::int64_t B = 1'000'000'000'000LL; // 10^12 mm (det ~ 10^36 -> needs > 120 bits!)
+    // Adversarial huge-coordinate nearly-coplanar test (double has only 53 bits, loses 1 mm perturbation at 10^15)
+    const std::int64_t B = 1'000'000'000'000LL; // 10^12 mm (det ~ 10^36 -> needs > 120 bits)
     const Vec3Mm a{0, 0, 0};
     const Vec3Mm b{B, 0, 0};
     const Vec3Mm c{0, B, 0};
@@ -70,6 +70,5 @@ void gate_2_spatial_and_predicates() {
     CHECK(math::orient3d_mm(a, b, c, Vec3Mm{B / 2, B / 2, -1}) == -1);
     CHECK(math::orient3d_mm(a, b, c, Vec3Mm{B / 2, B / 2, 0}) == 0);
 }
-
 
 } // namespace islwe::tests

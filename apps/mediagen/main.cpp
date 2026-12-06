@@ -4,6 +4,8 @@
 #include "islwe/tools/tools_common.hpp"
 
 #include <array>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,7 +16,8 @@ bool write_rgba8_bmp(const std::filesystem::path& path, std::uint32_t w, std::ui
     const std::uint32_t row_stride = ((w * 3u) + 3u) & ~3u;
     const std::uint32_t pbytes = row_stride * h;
     std::array<std::uint8_t, 54> hdr{};
-    hdr[0] = 'B'; hdr[1] = 'M';
+    hdr[0] = 'B';
+    hdr[1] = 'M';
     islwe::encode_u32_le(hdr.data() + 2, 54u + pbytes);
     islwe::encode_u32_le(hdr.data() + 10, 54u);
     islwe::encode_u32_le(hdr.data() + 14, 40u);
@@ -45,7 +48,7 @@ bool write_rgba8_bmp(const std::filesystem::path& path, std::uint32_t w, std::ui
 } // namespace
 
 // Procedural 3D Subject & Coupled PBR Material Compiler + .OBJ/.BMP Exporter (§2.2, §18.3)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
@@ -55,7 +58,7 @@ int main(int argc, char** argv) {
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_mediagen " << kEngineVersion << "\n"
                   << "Usage: islwe_mediagen [--seed <u64>] [--out <directory>] [--version]\n"
-                  << "  Compiles all 24 procedural 3D subject meshes and 12 coupled PBR materials,\n"
+                  << "  Compiles all 27 procedural 3D subject meshes and 12 coupled PBR materials,\n"
                   << "  optionally exporting .obj meshes and albedo/normal .bmp maps to --out.\n";
         return 0;
     }
@@ -75,7 +78,10 @@ int main(int argc, char** argv) {
 
     for (std::size_t i = 0; i < recipes.size(); ++i) {
         auto m = media::geometry::compile_subject_mesh(wk, recipes[i].family, recipes[i].subject_id);
-        if (!m) { all_bones_ok = false; continue; }
+        if (!m) {
+            all_bones_ok = false;
+            continue;
+        }
         ++compiled_meshes;
         total_verts += m->vertices.size();
         if (!m->verify_bone_weight_sums()) all_bones_ok = false;
@@ -90,15 +96,15 @@ int main(int argc, char** argv) {
 
     std::size_t compiled_mats = 0;
     for (int mc = 0; mc < 12; ++mc) {
-        const auto pbr = media::materials::synthesize_pbr_material(
-            wk, static_cast<media::materials::MaterialClass>(mc), 64u);
+        const auto pbr =
+            media::materials::synthesize_pbr_material(wk, static_cast<media::materials::MaterialClass>(mc), 64u);
         ++compiled_mats;
         if (!out_dir.empty()) {
             const std::string base = media::materials::material_class_name(pbr.material_class);
-            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_albedo.bmp"),
-                                  pbr.width, pbr.height, pbr.albedo_ao_rgba8.data());
-            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_nrm.bmp"),
-                                  pbr.width, pbr.height, pbr.normal_rough_metal_rgba8.data());
+            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_albedo.bmp"), pbr.width, pbr.height,
+                                  pbr.albedo_ao_rgba8.data());
+            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_nrm.bmp"), pbr.width, pbr.height,
+                                  pbr.normal_rough_metal_rgba8.data());
         }
     }
 
@@ -110,4 +116,10 @@ int main(int argc, char** argv) {
     j["all_bone_weights_65535"] = all_bones_ok;
     std::cout << j.to_canonical_json() << "\n";
     return j["ok"].as_bool() ? 0 : 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

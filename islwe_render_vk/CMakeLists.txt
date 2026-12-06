@@ -17,7 +17,8 @@ set(_gen_headers
 )
 
 add_library(islwe_render_vk STATIC
-    src/renderer.cpp
+    src/renderer_init.cpp
+    src/renderer_frame.cpp
     ${_gen_headers}
 )
 add_library(ISLWE::render_vk ALIAS islwe_render_vk)

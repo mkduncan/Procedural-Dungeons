@@ -51,28 +51,28 @@ enum class SegmentTypeV2 : std::uint32_t {
 
 // Exact 192-byte File Header (§12.1.1)
 struct FileHeaderV2 {
-    std::uint8_t magic[8];                // 0x000
-    std::uint32_t container_version;      // 0x008 == 2
-    std::uint32_t header_size;            // 0x00C == 192
-    std::uint32_t flags;                  // 0x010
-    std::uint32_t endian_marker;          // 0x014 == 0x01020304
-    std::uint8_t world_id[16];            // 0x018
-    std::uint8_t master_seed[16];         // 0x028
-    std::uint8_t content_manifest_hash[32];  // 0x038
-    std::uint8_t generator_bundle_hash[32];  // 0x058
-    std::uint64_t superblock_a_offset;    // 0x078
-    std::uint64_t superblock_a_generation;// 0x080
-    std::uint64_t superblock_b_offset;    // 0x088
-    std::uint64_t superblock_b_generation;// 0x090
-    std::uint8_t reserved[32];            // 0x098 (must be all 0x00)
-    std::uint32_t header_crc32c;          // 0x0B8 crc32c(bytes[0x000..0x0B7])
-    std::uint32_t reserved_trailer;       // 0x0BC (must be 0x00000000)
+    std::uint8_t magic[8];                  // 0x000
+    std::uint32_t container_version;        // 0x008 == 2
+    std::uint32_t header_size;              // 0x00C == 192
+    std::uint32_t flags;                    // 0x010
+    std::uint32_t endian_marker;            // 0x014 == 0x01020304
+    std::uint8_t world_id[16];              // 0x018
+    std::uint8_t master_seed[16];           // 0x028
+    std::uint8_t content_manifest_hash[32]; // 0x038
+    std::uint8_t generator_bundle_hash[32]; // 0x058
+    std::uint64_t superblock_a_offset;      // 0x078
+    std::uint64_t superblock_a_generation;  // 0x080
+    std::uint64_t superblock_b_offset;      // 0x088
+    std::uint64_t superblock_b_generation;  // 0x090
+    std::uint8_t reserved[32];              // 0x098 (must be all 0x00)
+    std::uint32_t header_crc32c;            // 0x0B8 crc32c(bytes[0x000.0x0B7])
+    std::uint32_t reserved_trailer;         // 0x0BC (must be 0x00000000)
 };
 
 // Exact 64-byte Framed Record Header (§12.1.2)
 struct RecordHeaderV2 {
     std::uint32_t record_magic;           // 0x00 == 0x32525749 ("IWR2")
-    std::uint16_t record_type;            // 0x04 1..6
+    std::uint16_t record_type;            // 0x04 1.6
     std::uint16_t header_bytes;           // 0x06 == 64
     std::uint32_t schema_version;         // 0x08 == 1
     std::uint32_t flags;                  // 0x0C (bit 0 = SafeToSkip)
@@ -81,31 +81,31 @@ struct RecordHeaderV2 {
     std::uint64_t raw_bytes;              // 0x20
     std::uint32_t codec_id;               // 0x28 0=None,1=LzBlock,2=FramedLzBlock
     std::uint32_t payload_crc32c;         // 0x2C
-    std::uint8_t payload_hash_prefix[16]; // 0x30 blake3(stored_payload)[0..15]
+    std::uint8_t payload_hash_prefix[16]; // 0x30 blake3(stored_payload)[0.15]
 };
 
 // Exact 116-byte Directory Entry (§12.1.3)
 struct DirectoryEntryV2 {
-    std::uint32_t segment_type;           // 0x00 1..10
-    std::uint8_t scope_id[16];            // 0x04
-    std::uint64_t logical_sequence;       // 0x14
-    std::uint64_t record_offset;          // 0x1C
-    std::uint64_t record_length;          // 0x24
-    std::uint8_t payload_hash[32];        // 0x2C
-    std::uint8_t state_class;             // 0x4C
-    std::uint8_t pad[3];                  // 0x4D == {0,0,0}
-    std::uint32_t flags;                  // 0x50
-    std::uint8_t semantic_hash[32];       // 0x54
+    std::uint32_t segment_type;     // 0x00 1.10
+    std::uint8_t scope_id[16];      // 0x04
+    std::uint64_t logical_sequence; // 0x14
+    std::uint64_t record_offset;    // 0x1C
+    std::uint64_t record_length;    // 0x24
+    std::uint8_t payload_hash[32];  // 0x2C
+    std::uint8_t state_class;       // 0x4C
+    std::uint8_t pad[3];            // 0x4D == {0,0,0}
+    std::uint32_t flags;            // 0x50
+    std::uint8_t semantic_hash[32]; // 0x54
 };
 
 // Exact 128-byte Superblock Payload (§12.1.3)
 struct SuperblockPayloadV2 {
-    std::uint64_t generation;             // 0x00
-    std::uint64_t committed_tx_seq;       // 0x08
-    std::uint8_t committed_tx_hash[32];   // 0x10
-    std::uint64_t directory_record_offset;// 0x30
-    std::uint8_t directory_hash[32];      // 0x38
-    std::uint64_t prev_superblock_offset; // 0x58
+    std::uint64_t generation;               // 0x00
+    std::uint64_t committed_tx_seq;         // 0x08
+    std::uint8_t committed_tx_hash[32];     // 0x10
+    std::uint64_t directory_record_offset;  // 0x30
+    std::uint8_t directory_hash[32];        // 0x38
+    std::uint64_t prev_superblock_offset;   // 0x58
     std::uint8_t world_checkpoint_hash[32]; // 0x60
 };
 
@@ -144,18 +144,15 @@ class SaveContainer {
 public:
     SaveContainer() = default;
 
-    static Result<SaveContainer> create_new(const std::filesystem::path& path,
-                                            WorldId world_id,
-                                            const Seed128& master_seed,
-                                            const Blake3Hash& content_manifest_hash = {},
+    static Result<SaveContainer> create_new(const std::filesystem::path& path, WorldId world_id,
+                                            const Seed128& master_seed, const Blake3Hash& content_manifest_hash = {},
                                             const Blake3Hash& generator_bundle_hash = {});
 
-    static Result<SaveContainer> open_existing(const std::filesystem::path& path,
-                                               const ParserLimits& limits = {},
+    static Result<SaveContainer> open_existing(const std::filesystem::path& path, const ParserLimits& limits = {},
                                                RecoveryReport* report_out = nullptr);
 
     // 7-phase transactional commit (§12.2):
-    // fault_after_phase in [1..6] simulates a power-loss / torn write after that phase for crash-recovery testing!
+    // fault_after_phase in [1.6] simulates a power-loss / torn write after that phase for crash-recovery testing.
     //   Phase 1: TxBegin written
     //   Phase 2: Segments written
     //   Phase 3: TxCommit written

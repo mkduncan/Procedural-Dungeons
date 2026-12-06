@@ -23,6 +23,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace islwe::runtime {
@@ -40,6 +41,8 @@ enum class ChunkArchetype : std::uint8_t {
 };
 
 [[nodiscard]] const char* chunk_archetype_name(ChunkArchetype a) noexcept;
+[[nodiscard]] std::string_view chunk_archetype_l10n_key(ChunkArchetype a) noexcept;
+[[nodiscard]] std::string_view chunk_archetype_display_name(ChunkArchetype a, std::string_view locale = "en") noexcept;
 
 struct Aabb3f {
     float min_x{}, min_y{}, min_z{};
@@ -48,9 +51,8 @@ struct Aabb3f {
         return x >= min_x && x <= max_x && y >= min_y && y <= max_y && z >= min_z && z <= max_z;
     }
     [[nodiscard]] bool intersects(const Aabb3f& o) const noexcept {
-        return min_x <= o.max_x && max_x >= o.min_x &&
-               min_y <= o.max_y && max_y >= o.min_y &&
-               min_z <= o.max_z && max_z >= o.min_z;
+        return min_x <= o.max_x && max_x >= o.min_x && min_y <= o.max_y && max_y >= o.min_y && min_z <= o.max_z &&
+               max_z >= o.min_z;
     }
 };
 
@@ -86,11 +88,11 @@ enum class ColliderShape : std::uint8_t {
 
 struct SolidCollider3f {
     ColliderShape shape{ColliderShape::CylinderY};
-    float cx{}, cy{}, cz{}; // Global meters relative to macro origin
+    float cx{}, cy{}, cz{};             // Global meters relative to macro origin
     float hx{0.5f}, hy{1.0f}, hz{0.5f}; // Cylinder: hx=radius, hy=half_height; Box: half-extents; Sphere: hx=radius
     std::uint16_t mat_id{1};
-    bool climbable{false};  // True for shaft ladders & anchored climbing ropes!
-    bool is_gate{false};    // Disabled dynamically when chunk's portcullis gate is open!
+    bool climbable{false}; // True for shaft ladders & anchored climbing ropes.
+    bool is_gate{false};   // Disabled dynamically when chunk's portcullis gate is open.
 };
 
 enum class InteractiveKind : std::uint8_t {
@@ -114,7 +116,9 @@ struct WorldInteractiveEntity {
     StableId id{};
     ChunkCoord3D home_chunk{};
     InteractiveKind kind{InteractiveKind::NpcExplorer};
-    std::uint8_t subtype{0}; // NPC: 0=Delver,1=Deepfolk,2=Warden | Fauna: 0=Fish,1=Salamander,2=Isopod,3=Cricket,4=Bat,5=Glowworm | Predator: 0=EchoStalker,1=AbyssalLurker
+    std::uint8_t subtype{
+        0}; // NPC: 0=Delver,1=Deepfolk,2=Warden | Fauna: 0=Fish,1=Salamander,2=Isopod,3=Cricket,4=Bat,5=Glowworm |
+            // Predator: 0=EchoStalker,1=AbyssalLurker
     std::string name;
     std::string speech_or_lore;
     float gx{}, gy{}, gz{}; // Global meters relative to macro origin
@@ -148,22 +152,22 @@ struct GuidelineAnchor {
 };
 
 struct LocalEnvironmentSample {
-    int gas_zone{1};          // 0=Floor Sump (CO2/H2S), 1=Mid Breathable, 2=Ceiling Dome (CH4)
+    int gas_zone{1}; // 0=Floor Sump (CO2/H2S), 1=Mid Breathable, 2=Ceiling Dome (CH4)
     float o2_pct{20.9f};
     float ch4_pct{0.0f};
     float co2_pct{0.04f};
-    float ch4_halo{0.0f};     // [0..1] Davy safety lamp pale-blue aureole cap
-    float safety_factor{2.4f};// Hoek-Brown roof arch SF
-    bool lamp_choked{false};  // True when O2 < 12.5% extinguishes flame
+    float ch4_halo{0.0f};      // [0.1] Davy safety lamp pale-blue aureole cap
+    float safety_factor{2.4f}; // Hoek-Brown roof arch SF
+    bool lamp_choked{false};   // True when O2 < 12.5% extinguishes flame
     bool near_waterfall{false};
     float waterfall_az_rad{0.0f};
     float wind_speed_mps{0.35f};
     float wind_az_rad{0.0f};
     float compass_dev_deg{0.0f};
     float nearest_danger_q16{0.0f};
-    float ambient_temp_c{13.5f};      // Physical subterranean air/geothermal temperature (°C)
-    float water_temp_c{9.5f};         // Karst groundwater vs hydrothermal water temperature (°C)
-    float radiant_heat_kw{0.0f};      // Inverse-square radiant flux from braziers, forges, flares & vents
+    float ambient_temp_c{13.5f}; // Physical subterranean air/geothermal temperature (°C)
+    float water_temp_c{9.5f};    // Karst groundwater vs hydrothermal water temperature (°C)
+    float radiant_heat_kw{0.0f}; // Inverse-square radiant flux from braziers, forges, flares & vents
 };
 
 enum class PhysicsPropKind : std::uint8_t {
@@ -264,7 +268,8 @@ struct ChunkPlan {
     bool has_secret_vault{false};
     float secret_vault_x{0.0f}, secret_vault_y{0.0f}, secret_vault_z{0.0f}, secret_vault_r{2.85f};
     bool has_settlement{false};
-    std::uint8_t settlement_district_role{0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
+    std::uint8_t settlement_district_role{
+        0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::SettlementPlan settlement{};
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};
@@ -305,7 +310,7 @@ struct PortalBulkheadCap {
 struct ChunkMeshEntry {
     ChunkCoord3D coord{};
     std::uint8_t lod{0};
-    std::vector<render::GpuPresentationVertex> vertices; // Solid terrain + closed props (0..32.768 m)
+    std::vector<render::GpuPresentationVertex> vertices; // Solid terrain + closed props (0.32.768 m)
     std::vector<std::uint32_t> indices;
     std::vector<render::GpuPresentationVertex> water_vertices; // Double-sided shoreline-welded water
     std::vector<std::uint32_t> water_indices;
@@ -352,7 +357,7 @@ struct FpsControllerState {
     bool swimming{false};
     bool diving{false};
     bool in_water{false};
-    float submergence{0.0f}; // [0..1] fraction of body submerged in water
+    float submergence{0.0f}; // [0.1] fraction of body submerged in water
 
     // Hard-surface & hydrodynamic water-entry impact telemetry
     bool landed_this_frame{false};
@@ -391,14 +396,14 @@ struct FpsControllerState {
     float breath_o2_s{45.0f};
     float lamp_oil{100.0f};
     float body_temp_c{37.0f};   // Core body temperature (°C; 37.0 nominal, <35.2 mild chill, <33.0 hypothermia)
-    float wetness{0.0f};        // [0..100%] clothing water saturation
+    float wetness{0.0f};        // [0.100%] clothing water saturation
     float lantern_sway_x{0.0f}; // 2nd-order handheld lantern pendulum state
     float lantern_sway_vx{0.0f};
     float lantern_sway_y{0.0f};
     float lantern_sway_vy{0.0f};
     float dynamic_silt_turbidity{0.0f};
     bool lantern_lit{true};
-    float hammer_swing_phase{0.0f}; // 0 = idle, (0..1] = Windup -> Strike -> Recovery
+    float hammer_swing_phase{0.0f}; // 0 = idle, (0.1] = Windup -> Strike -> Recovery
     physics::CombatSwingState hammer_combat_state{};
     std::int64_t combat_clock_ms{0};
 
@@ -470,7 +475,7 @@ public:
     ~InfiniteWorldStreamer();
 
     // Exact integer WorldPosition of chunk center (zero <cmath>) (§15.1)
-    [[nodiscard]] WorldPosition chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const noexcept;
+    [[nodiscard]] WorldPosition chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const;
 
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
@@ -487,26 +492,20 @@ public:
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
     [[nodiscard]] std::array<float, 3> eval_local_sdf_grad(float lx_m, float ly_m, float lz_m);
 
-    // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders!)
+    // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
     [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
                                                  std::uint16_t* hit_mat_out = nullptr,
-                                                 bool* near_climbable_out = nullptr,
-                                                 StableId ignore_entity = {});
+                                                 bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::array<float, 3> eval_local_collision_grad(float lx_m, float ly_m, float lz_m,
                                                                  StableId ignore_entity = {});
 
-    // Effective water surface height in global meters for a chunk (includes dynamic sluice-wheel adjustments!)
+    // Effective water surface height in global meters for a chunk (includes dynamic sluice-wheel adjustments)
     [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const;
 
-    // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma, water plunge & surge drag!
-    void step_fps_controller(float& lx_m, float& ly_m, float& lz_m,
-                             FpsControllerState& ctrl,
-                             float wish_x, float wish_z, float fly_y,
-                             bool sprint, bool jump, bool crouch, bool crawl,
-                             float dt_s,
-                             float look_pitch_rad = 0.0f,
-                             float look_yaw_rad = 0.0f,
-                             Vec3Mm surge_drag_mN = {});
+    // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma, water plunge & surge drag.
+    void step_fps_controller(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl, float wish_x,
+                             float wish_z, float fly_y, bool sprint, bool jump, bool crouch, bool crawl, float dt_s,
+                             float look_pitch_rad = 0.0f, float look_yaw_rad = 0.0f, Vec3Mm surge_drag_mN = {});
 
     [[nodiscard]] std::uint8_t last_breathing_gas_zone() const noexcept { return auth_char_body_.breathing_gas_zone; }
     [[nodiscard]] float last_silt_turbidity() const noexcept {
@@ -515,101 +514,81 @@ public:
     [[nodiscard]] std::size_t estimated_vram_bytes() const;
     [[nodiscard]] std::uint32_t main_thread_mesh_stalls() const noexcept { return main_thread_mesh_stalls_; }
 
-    // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0!
+    // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0.
     void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
 
-    // Respawns fallen player at placed Checkpoint Breadcrumb (or initial Sanctum (0,0,0) if none placed)!
-    void respawn_player(float& lx_m, float& ly_m, float& lz_m,
-                        FpsControllerState& ctrl,
-                        bool synchronous_fill = true);
+    // Respawns fallen player at placed Checkpoint Breadcrumb (or initial Sanctum (0,0,0) if none placed).
+    void respawn_player(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl, bool synchronous_fill = true);
 
-    // Records player's traversed & visually-observed walkable space into the epistemic navigation graph!
-    void record_player_exploration(float lx_m, float ly_m, float lz_m,
-                                   const FpsControllerState& ctrl,
-                                   float cam_yaw = 0.0f,
-                                   bool include_sight_fan = true);
+    // Records player's traversed & visually-observed walkable space into the epistemic navigation graph.
+    void record_player_exploration(float lx_m, float ly_m, float lz_m, const FpsControllerState& ctrl,
+                                   float cam_yaw = 0.0f, bool include_sight_fan = true);
 
-    // Places a persistent Checkpoint Breadcrumb at the player's current location (also acts as respawn anchor)!
-    BreadcrumbStatus place_checkpoint_breadcrumb(float lx_m, float ly_m, float lz_m,
-                                                 const FpsControllerState& ctrl,
+    // Places a persistent Checkpoint Breadcrumb at the player's current location (also acts as respawn anchor).
+    BreadcrumbStatus place_checkpoint_breadcrumb(float lx_m, float ly_m, float lz_m, const FpsControllerState& ctrl,
                                                  float cam_yaw = 0.0f);
 
-    // Toggles or sets the Return Path Beacon, computing a realistic return route strictly through explored/observed space!
-    BeaconStatus toggle_breadcrumb_beacon(float lx_m, float ly_m, float lz_m,
-                                          const FpsControllerState& ctrl,
+    // Toggles or sets the Return Path Beacon, computing a realistic return route strictly through explored/observed
+    // space.
+    BeaconStatus toggle_breadcrumb_beacon(float lx_m, float ly_m, float lz_m, const FpsControllerState& ctrl,
                                           float cam_yaw = 0.0f);
-    BeaconStatus set_breadcrumb_beacon_active(bool active,
-                                              float lx_m, float ly_m, float lz_m,
-                                              const FpsControllerState& ctrl,
-                                              float cam_yaw = 0.0f);
+    BeaconStatus set_breadcrumb_beacon_active(bool active, float lx_m, float ly_m, float lz_m,
+                                              const FpsControllerState& ctrl, float cam_yaw = 0.0f);
 
-    // Steps living 3D NPCs, troglomorphic fauna, hostile predators, rolling minecarts, and thrown flares/stones!
-    void step_living_entities(float cam_lx, float cam_ly, float cam_lz,
-                              FpsControllerState& ctrl,
-                              float dt_s,
-                              float* out_proj_impact_mps = nullptr,
-                              bool* out_proj_water_splash = nullptr,
-                              LivingWorldAudioEvents* out_events = nullptr,
-                              float cam_yaw = 0.0f);
+    // Steps living 3D NPCs, troglomorphic fauna, hostile predators, rolling minecarts, and thrown flares/stones.
+    void step_living_entities(float cam_lx, float cam_ly, float cam_lz, FpsControllerState& ctrl, float dt_s,
+                              float* out_proj_impact_mps = nullptr, bool* out_proj_water_splash = nullptr,
+                              LivingWorldAudioEvents* out_events = nullptr, float cam_yaw = 0.0f);
 
-    // Samples live 3-zone buoyancy gas stratification (Zone 0 CO2, Zone 1 O2, Zone 2 CH4) & Hoek-Brown arch SF!
+    // Samples live 3-zone buoyancy gas stratification (Zone 0 CO2, Zone 1 O2, Zone 2 CH4) & Hoek-Brown arch SF.
     [[nodiscard]] LocalEnvironmentSample sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
-                                                                  const FpsControllerState& ctrl,
-                                                                  float cam_yaw = 0.0f);
+                                                                  const FpsControllerState& ctrl, float cam_yaw = 0.0f);
 
-    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord (§9.3.2)!
-    bool anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz,
-                                float dir_x, float dir_y, float dir_z);
+    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord (§9.3.2).
+    bool anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z);
 
-    // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§9.3.2)!
-    [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz,
-                                                     float yaw, float pitch);
+    // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§9.3.2).
+    [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz, float yaw, float pitch);
 
     // Context-sensitive interaction (NPC speech/trade, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
-    [[nodiscard]] std::string peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz,
-                                                      float dir_x, float dir_y, float dir_z);
-    InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz,
-                                   float dir_x, float dir_y, float dir_z,
+    [[nodiscard]] std::string peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz, float dir_x,
+                                                      float dir_y, float dir_z);
+    InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
                                    FpsControllerState* ctrl = nullptr);
 
-    // Survey hammer acoustic hollow-wall probe (< 1.8m) & live 128mm SparseChunkVolume rock/ore excavation!
-    HammerStrikeResult strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz,
-                                            float dir_x, float dir_y, float dir_z,
-                                            bool excavate_rock,
-                                            FpsControllerState& ctrl);
+    // Survey hammer acoustic hollow-wall probe (< 1.8m) & live 128mm SparseChunkVolume rock/ore excavation.
+    HammerStrikeResult strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y,
+                                            float dir_z, bool excavate_rock, FpsControllerState& ctrl);
 
-    // Launches a physical rigid-body stone or glowing magnesium flare into the cavern!
-    void throw_flare_or_stone(float cam_lx, float cam_ly, float cam_lz,
-                              float dir_x, float dir_y, float dir_z,
+    // Launches a physical rigid-body stone or glowing magnesium flare into the cavern.
+    void throw_flare_or_stone(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
                               bool is_flare = true);
 
-    // Places a persistent glowing mineral/chalk survey blaze onto the facing rock wall!
-    bool place_chalk_blaze(float cam_lx, float cam_ly, float cam_lz,
-                           float dir_x, float dir_y, float dir_z,
+    // Places a persistent glowing mineral/chalk survey blaze onto the facing rock wall.
+    bool place_chalk_blaze(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
                            std::uint8_t symbol = 0u);
 
-    // Erects a floor-to-ceiling mortised timber shoring post that increases Hoek-Brown roof arch Safety Factor (+0.60 SF)!
-    bool erect_timber_shoring(float cam_lx, float cam_ly, float cam_lz,
-                              float dir_x, float dir_z,
+    // Erects a floor-to-ceiling mortised timber shoring post that increases Hoek-Brown roof arch Safety Factor (+0.60
+    // SF).
+    bool erect_timber_shoring(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_z,
                               std::string* out_status = nullptr);
 
     [[nodiscard]] std::vector<LivePhysicsProp> snapshot_physics_props() const;
     [[nodiscard]] std::size_t shoring_post_count(ChunkCoord3D c) const;
 
     // Extracts watertight 6-face LOD0/LOD1/LOD2 chunk mesh + closed 2-manifold props + shoreline-welded water
-    [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz, std::uint8_t lod = 0);
+    [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                                                  std::uint8_t lod = 0);
 
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§15.3)
-    bool update_player(float& lx_m, float& ly_m, float& lz_m,
-                       float vx_mps = 0.0f, float vy_mps = 0.0f, float vz_mps = 0.0f,
-                       bool synchronous_fill = false);
+    bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
+                       float vz_mps = 0.0f, bool synchronous_fill = false);
 
     // Waits for any in-flight async chunk jobs and commits them to the mesh cache
     void flush_streaming();
 
     // Teleport to exact chunk (cx, cy, cz) and ground player safely on dry floor / shore
-    void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz,
-                           float& lx_m, float& ly_m, float& lz_m,
+    void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz, float& lx_m, float& ly_m, float& lz_m,
                            bool synchronous_fill = true);
 
     // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1)
@@ -620,18 +599,14 @@ public:
     void reset_chunk_edits(ChunkCoord3D c, const std::vector<geometry::SdfEditDelta>& edits);
 
     // Gathers frustum-culled 3x3x3 LOD0 + 5x5x5 LOD1 + 7x7x7 LOD2 meshes, frontier caps, live 3D NPCs/fauna,
-    // operable mechanisms, water, flares, and optional 1st-person held Davy lamp & survey hammer!
-    void build_render_scene(float time_s,
-                            float cam_lx, float cam_ly, float cam_lz,
-                            float ch4_halo, float piezo_flash, float silt_turbidity,
-                            float shade_mode,
+    // operable mechanisms, water, flares, and optional 1st-person held Davy lamp & survey hammer.
+    void build_render_scene(float time_s, float cam_lx, float cam_ly, float cam_lz, float ch4_halo, float piezo_flash,
+                            float silt_turbidity, float shade_mode,
                             std::vector<render::GpuPresentationVertex>& verts_out,
-                            std::vector<std::uint32_t>& indices_out,
-                            render::SceneLightsUbo& lights_out,
+                            std::vector<std::uint32_t>& indices_out, render::SceneLightsUbo& lights_out,
                             std::uint32_t* shadow_index_count_out = nullptr,
                             const std::array<float, 16>* view_proj_cull = nullptr,
-                            const FpsControllerState* viewmodel_ctrl = nullptr,
-                            float cam_yaw = 0.0f,
+                            const FpsControllerState* viewmodel_ctrl = nullptr, float cam_yaw = 0.0f,
                             float cam_pitch = 0.0f);
 
     // Multi-slice 2D/3D underground radar (§15.3)
@@ -676,7 +651,8 @@ private:
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
     void evict_lru_locked();
-    std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, std::int64_t cz);
+    std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
+                                                                            std::int64_t cz);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
 

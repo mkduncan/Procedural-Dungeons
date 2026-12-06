@@ -21,12 +21,12 @@ enum class DungeonRoomRole : std::uint8_t {
     CatacombCrypt = 5,
     HydraulicSluiceChamber = 6,
     SanctumAltar = 7,
-    SecretHollowVault = 8, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess!)
+    SecretHollowVault = 8, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess)
 };
 
 enum class GateMechanismKind : std::uint8_t {
-    KeyRingEmblem = 0,     // Non-consumable persistent emblem
-    CounterweightLever = 1,// Mechanical counterweight lever
+    KeyRingEmblem = 0,      // Non-consumable persistent emblem
+    CounterweightLever = 1, // Mechanical counterweight lever
     HydraulicSluiceWheel = 2,
 };
 
@@ -36,7 +36,7 @@ struct DungeonRoom {
     AabbMm bounds{};
     std::int32_t story_level{0};
     bool has_fair_trap{false};
-    std::string trap_telegraph; // "protruding_35mm_plate" | "visible_dart_embrasure" | "audible_tripwire"
+    std::string trap_telegraph;               // "protruding_35mm_plate" | "visible_dart_embrasure" | "audible_tripwire"
     std::int32_t secret_wall_thickness_mm{0}; // 850 mm for SecretHollowVault
 };
 
@@ -44,7 +44,7 @@ struct DungeonEdge {
     std::uint32_t from{0};
     std::uint32_t to{0};
     bool gated{false};
-    std::uint8_t gate_bit{0}; // 0..3
+    std::uint8_t gate_bit{0}; // 0.3
     bool one_way_shortcut{false};
     bool requires_drained_water{false};
 };
@@ -74,12 +74,10 @@ struct DungeonPlan {
     bool verified_no_softlock{false};
 };
 
-[[nodiscard]] DungeonPlan generate_dungeon(const WorldKey& world_key,
-                                           ChunkCoord3D chunk,
-                                           AabbMm volume_bounds);
+[[nodiscard]] DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds);
 
 // Exhaustive state-space BFS over (room, gate_bitmask, water_level_state):
-// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§9.1)!
+// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§9.1).
 [[nodiscard]] bool verify_no_softlock_states(const DungeonPlan& plan);
 
 // 9.2 Historical Mine Optimization Planner (ALG-MINE-HISTORICAL-OPT-v2)
@@ -110,8 +108,7 @@ struct MinePlan {
     std::string abandonment_reason;
 };
 
-[[nodiscard]] MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
-                                 ChunkCoord3D chunk,
+[[nodiscard]] MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
                                  const WorldPosition& center_pos);
 
 // 9.3 Hydraulic Infrastructure & Subterranean Settlements
@@ -149,15 +146,10 @@ struct SettlementPlan {
     std::vector<SettlementPlot> plots;
 };
 
-[[nodiscard]] HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key,
-                                                      ChunkCoord3D chunk,
-                                                      bool has_river,
+[[nodiscard]] HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D chunk, bool has_river,
                                                       std::int32_t river_width_mm);
 
-[[nodiscard]] SettlementPlan plan_settlement(const WorldKey& world_key,
-                                             ChunkCoord3D chunk,
-                                             Vec3Mm origin_mm,
-                                             world::CultureId culture,
-                                             world::SpatialAnchorChannel& anchors);
+[[nodiscard]] SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm origin_mm,
+                                             world::CultureId culture, world::SpatialAnchorChannel& anchors);
 
 } // namespace islwe::generation::constructed

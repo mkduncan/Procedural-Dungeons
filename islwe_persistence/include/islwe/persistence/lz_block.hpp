@@ -29,18 +29,16 @@ namespace islwe::persistence {
     };
     std::size_t anchor = 0, pos = 0;
     while (pos + 4 <= raw.size()) {
-        const std::uint32_t w = static_cast<std::uint32_t>(raw[pos])
-            | (static_cast<std::uint32_t>(raw[pos + 1]) << 8)
-            | (static_cast<std::uint32_t>(raw[pos + 2]) << 16)
-            | (static_cast<std::uint32_t>(raw[pos + 3]) << 24);
+        const std::uint32_t w = static_cast<std::uint32_t>(raw[pos]) | (static_cast<std::uint32_t>(raw[pos + 1]) << 8) |
+                                (static_cast<std::uint32_t>(raw[pos + 2]) << 16) |
+                                (static_cast<std::uint32_t>(raw[pos + 3]) << 24);
         const std::uint32_t h = (w * 2654435761u) >> 20;
         const std::int32_t ref = htab[h];
         htab[h] = static_cast<std::int32_t>(pos);
         if (ref >= 0 && (pos - static_cast<std::size_t>(ref)) <= 65535u &&
-            std::memcmp(raw.data() + ref, raw.data() + pos, 4) == 0)
-        {
+            std::memcmp(raw.data() + ref, raw.data() + pos, 4) == 0) {
             const std::size_t lit_len = pos - anchor;
-            const std::size_t offset  = pos - static_cast<std::size_t>(ref);
+            const std::size_t offset = pos - static_cast<std::size_t>(ref);
             std::size_t mlen = 4;
             while (pos + mlen < raw.size() && raw[static_cast<std::size_t>(ref) + mlen] == raw[pos + mlen]) {
                 ++mlen;
@@ -68,10 +66,8 @@ namespace islwe::persistence {
 }
 
 // Verbatim Exact LzBlock Decompressor (§12.2)
-[[nodiscard]] inline Result<std::vector<std::uint8_t>> lz_block_decompress(
-    std::span<const std::uint8_t> src, std::size_t raw_bytes,
-    const ParserLimits& limits = {})
-{
+[[nodiscard]] inline Result<std::vector<std::uint8_t>>
+lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, const ParserLimits& limits = {}) {
     if (raw_bytes > limits.max_record_raw_bytes) {
         return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw_bytes", "lz"});
     }
@@ -113,8 +109,7 @@ namespace islwe::persistence {
         if (pos + 2 > src.size()) {
             return std::unexpected(Error{FailureKind::ChecksumFailure, "off_eof", "lz"});
         }
-        const std::size_t offset = static_cast<std::size_t>(src[pos]) |
-                                   (static_cast<std::size_t>(src[pos + 1]) << 8);
+        const std::size_t offset = static_cast<std::size_t>(src[pos]) | (static_cast<std::size_t>(src[pos + 1]) << 8);
         pos += 2;
         if (offset == 0 || offset > out.size()) {
             return std::unexpected(Error{FailureKind::ChecksumFailure, "bad_offset", "lz"});
@@ -149,10 +144,8 @@ namespace islwe::persistence {
     return out;
 }
 
-[[nodiscard]] inline Result<std::vector<std::uint8_t>> framed_lz_block_decompress(
-    std::span<const std::uint8_t> src, std::size_t raw_bytes,
-    const ParserLimits& limits = {})
-{
+[[nodiscard]] inline Result<std::vector<std::uint8_t>>
+framed_lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, const ParserLimits& limits = {}) {
     if (src.size() < 4u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "framed_lz_short", "framed_lz"});
     }

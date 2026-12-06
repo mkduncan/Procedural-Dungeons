@@ -1,4 +1,5 @@
 #include "islwe/audio/audio_engine.hpp"
+#include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,9 +13,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
 #include <audioclient.h>
-#include <mmdeviceapi.h>
 #include <ksmedia.h>
+#include <mmdeviceapi.h>
 #pragma warning(push, 0)
 #include <sapi.h>
 #pragma warning(pop)
@@ -26,17 +28,18 @@
 
 namespace islwe::audio {
 
-PortalDiffractionResult compute_portal_diffraction(
-    float source_db, float path_distance_m, int portal_bends, int closed_doors) noexcept
-{
+PortalDiffractionResult compute_portal_diffraction(float source_db, float path_distance_m, int portal_bends,
+                                                   int closed_doors) noexcept {
     const float d = std::max(1.0f, path_distance_m);
     const int bends = std::max(0, portal_bends);
     const int doors = std::max(0, closed_doors);
     PortalDiffractionResult r{};
-    r.level_db = source_db - 20.0f * std::log10(d) - 4.5f * static_cast<float>(bends) - 18.0f * static_cast<float>(doors);
+    r.level_db =
+        source_db - 20.0f * std::log10(d) - 4.5f * static_cast<float>(bends) - 18.0f * static_cast<float>(doors);
     const float atten_db = r.level_db - source_db;
     r.linear_gain = std::clamp(std::pow(10.0f, atten_db / 20.0f), 0.0f, 1.0f);
-    r.lowpass_cutoff_hz = std::clamp(18'000.0f * std::pow(2.0f, -0.65f * static_cast<float>(bends + doors * 2)), 350.0f, 18'000.0f);
+    r.lowpass_cutoff_hz =
+        std::clamp(18'000.0f * std::pow(2.0f, -0.65f * static_cast<float>(bends + doors * 2)), 350.0f, 18'000.0f);
     return r;
 }
 
@@ -52,9 +55,13 @@ float FdnReverb::calibrate_sabine(float volume_m3, float surface_area_m2, float 
     rt60_s_ = std::clamp((0.161f * std::max(1.0f, volume_m3)) / denom, 0.14f, 4.80f);
     damp_coeff_ = std::clamp(0.10f + mean_absorption * 1.4f, 0.08f, 0.65f);
     for (std::size_t k = 0; k < 8; ++k) {
-        const float exp_arg = (-3.0f * static_cast<float>(kPrimeDelays[k])) /
-                              (static_cast<float>(kAudioSampleRate) * rt60_s_);
-        gains_[k] = std::clamp(std::pow(10.0f, exp_arg), 0.05f, 0.992f);
+        const float exp_arg =
+            (-3.0f * static_cast<float>(kPrimeDelays[k])) / (static_cast<float>(kAudioSampleRate) * rt60_s_);
+        // 10^x = exp(x * ln(10)) evaluated in Q16.16 for cross-compiler determinism
+        const std::int64_t x_q16 =
+            static_cast<std::int64_t>(std::floor(static_cast<double>(exp_arg) * 2.302585092994045684 * 65536.0 + 0.5));
+        const float g = static_cast<float>(math::exp_q16(x_q16)) / 65536.0f;
+        gains_[k] = std::clamp(g, 0.05f, 0.992f);
     }
     return rt60_s_;
 }
@@ -88,13 +95,27 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
 
         // Fast 3-stage Walsh-Hadamard butterfly (exact orthogonal energy preservation)
         float t0, t1;
-        for (int i = 0; i < 8; i += 2) { t0 = x[i] + x[i + 1]; t1 = x[i] - x[i + 1]; x[i] = t0; x[i + 1] = t1; }
+        for (int i = 0; i < 8; i += 2) {
+            t0 = x[i] + x[i + 1];
+            t1 = x[i] - x[i + 1];
+            x[i] = t0;
+            x[i + 1] = t1;
+        }
         for (int i = 0; i < 8; i += 4) {
-            t0 = x[i] + x[i + 2]; t1 = x[i] - x[i + 2]; x[i] = t0; x[i + 2] = t1;
-            t0 = x[i + 1] + x[i + 3]; t1 = x[i + 1] - x[i + 3]; x[i + 1] = t0; x[i + 3] = t1;
+            t0 = x[i] + x[i + 2];
+            t1 = x[i] - x[i + 2];
+            x[i] = t0;
+            x[i + 2] = t1;
+            t0 = x[i + 1] + x[i + 3];
+            t1 = x[i + 1] - x[i + 3];
+            x[i + 1] = t0;
+            x[i + 3] = t1;
         }
         for (int i = 0; i < 4; ++i) {
-            t0 = x[i] + x[i + 4]; t1 = x[i] - x[i + 4]; x[i] = t0; x[i + 4] = t1;
+            t0 = x[i] + x[i + 4];
+            t1 = x[i] - x[i + 4];
+            x[i] = t0;
+            x[i + 4] = t1;
         }
 
         float wet_l = 0.0f, wet_r = 0.0f;
@@ -103,8 +124,10 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
             const float inject = ((k & 1u) == 0u) ? in_l : in_r;
             lines_[k][idx_[k]] = std::clamp(inject * 0.25f + fb, -2.0f, 2.0f);
             idx_[k] = (idx_[k] + 1u) % kPrimeDelays[k];
-            if ((k & 1u) == 0u) wet_l += fb;
-            else wet_r += fb;
+            if ((k & 1u) == 0u)
+                wet_l += fb;
+            else
+                wet_r += fb;
         }
 
         interleaved_lr[n * 2u + 0u] = std::clamp(in_l * (1.0f - wet_mix_ * 0.4f) + wet_l * wet_mix_, -1.0f, 1.0f);
@@ -113,14 +136,14 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
 }
 
 void EarlyReflections::calibrate(float volume_m3, float surface_area_m2, float mean_absorption) noexcept {
-    // Derive chamber mean free path l_mfp = 4*V / S (m) -> physical early reflection arrival samples!
+    // Derive chamber mean free path l_mfp = 4*V / S (m) -> physical early reflection arrival samples.
     const float mfp_m = std::clamp((4.0f * std::max(4.0f, volume_m3)) / std::max(12.0f, surface_area_m2), 2.2f, 24.0f);
     const float base_samp = (mfp_m / 343.0f) * static_cast<float>(kAudioSampleRate);
     static constexpr std::array<float, 6> kTapMults = {0.42f, 0.59f, 0.78f, 1.03f, 1.31f, 1.67f};
     const float refl = std::sqrt(std::clamp(1.0f - mean_absorption, 0.15f, 0.96f));
     for (std::size_t k = 0; k < 6u; ++k) {
-        tap_delays[k] = static_cast<std::size_t>(std::clamp(
-            static_cast<int>(std::llround(base_samp * kTapMults[k])), 96, static_cast<int>(kRingSize - 32u)));
+        tap_delays[k] = static_cast<std::size_t>(std::clamp(static_cast<int>(std::llround(base_samp * kTapMults[k])),
+                                                            96, static_cast<int>(kRingSize - 32u)));
         tap_gains[k] = refl * (0.30f - 0.032f * static_cast<float>(k));
     }
     damp = std::clamp(0.18f + mean_absorption * 1.15f, 0.16f, 0.68f);
@@ -159,7 +182,7 @@ void EarlyReflections::process_block(const float* in_lr, float* early_out_lr, st
 }
 
 void EchoTapState::configure(float ray_distance_m, float gain) {
-    // tau_echo = 2 * d_ray / 343.0 s (§14.2) with finite 1.15s acoustic decay (never comb-flanges dialogue!)
+    // tau_echo = 2 * d_ray / 343.0 s (§14.2) with finite 1.15s acoustic decay (never comb-flanges dialogue)
     const float delay_s = std::clamp((2.0f * std::max(0.5f, ray_distance_m)) / 343.0f, 0.004f, 1.5f);
     delay_frames = static_cast<std::size_t>(std::llround(delay_s * static_cast<float>(kAudioSampleRate)));
     if (ring.size() < delay_frames + 16u) {
@@ -180,7 +203,8 @@ float EchoTapState::process(float in_sample) noexcept {
         enabled = false;
         return in_sample;
     }
-    const float env = static_cast<float>(remaining_frames) / static_cast<float>(std::max<std::size_t>(1u, total_decay_frames));
+    const float env =
+        static_cast<float>(remaining_frames) / static_cast<float>(std::max<std::size_t>(1u, total_decay_frames));
     --remaining_frames;
     if (remaining_frames == 0) enabled = false;
     const std::size_t read_pos = (write_pos + ring.size() - delay_frames) % ring.size();
@@ -202,16 +226,18 @@ float Mixer::bus_gain(BusId bus) const noexcept {
     return bus_gains_[static_cast<std::size_t>(bus)];
 }
 
-VoiceHandle Mixer::play_mono(BusId bus, VoicePriority prio, std::vector<float> pcm_mono,
-                             float gain, float azimuth_rad, float lowpass_cutoff_hz, bool loop)
-{
+VoiceHandle Mixer::play_mono(BusId bus, VoicePriority prio, std::vector<float> pcm_mono, float gain, float azimuth_rad,
+                             float lowpass_cutoff_hz, bool loop) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (pcm_mono.empty()) return {};
 
     // Priority stealing: Dialogue > Sfx > Ambient (§14.2)
     std::size_t slot = kMaxVoices;
     for (std::size_t i = 0; i < kMaxVoices; ++i) {
-        if (!voices_[i].active) { slot = i; break; }
+        if (!voices_[i].active) {
+            slot = i;
+            break;
+        }
     }
     if (slot == kMaxVoices) {
         VoicePriority lowest = prio;
@@ -239,14 +265,15 @@ VoiceHandle Mixer::play_mono(BusId bus, VoicePriority prio, std::vector<float> p
     return VoiceHandle{v.id};
 }
 
-VoiceHandle Mixer::play_stereo(BusId bus, VoicePriority prio, std::vector<float> pcm_stereo,
-                               float gain, bool loop)
-{
+VoiceHandle Mixer::play_stereo(BusId bus, VoicePriority prio, std::vector<float> pcm_stereo, float gain, bool loop) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (pcm_stereo.size() < 2u) return {};
     std::size_t slot = kMaxVoices;
     for (std::size_t i = 0; i < kMaxVoices; ++i) {
-        if (!voices_[i].active) { slot = i; break; }
+        if (!voices_[i].active) {
+            slot = i;
+            break;
+        }
     }
     if (slot == kMaxVoices) slot = 0;
     auto& v = voices_[slot];
@@ -264,7 +291,8 @@ VoiceHandle Mixer::play_stereo(BusId bus, VoicePriority prio, std::vector<float>
 
 void Mixer::stop_all() {
     std::lock_guard<std::mutex> lk(mutex_);
-    for (auto& v : voices_) v.active = false;
+    for (auto& v : voices_)
+        v.active = false;
     early_reflections_.clear();
     reverb_.clear();
 }
@@ -291,30 +319,42 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         if (!v.active || v.pcm.empty()) continue;
         const float bg = bus_gains_[static_cast<std::size_t>(v.bus)] * v.gain;
         const std::size_t total_frames = v.stereo ? (v.pcm.size() / 2u) : v.pcm.size();
-        if (total_frames == 0) { v.active = false; continue; }
+        if (total_frames == 0) {
+            v.active = false;
+            continue;
+        }
 
-        // One-pole low-pass occlusion + physical head/pinna rear-hemisphere diffraction shadow (c/D_head ~ 1.65 kHz behind listener!)
-        const float cos_az = std::cos(v.azimuth_rad);
+        // One-pole low-pass occlusion + head/pinna rear-hemisphere diffraction shadow (c/D_head ~ 1.65 kHz behind
+        // listener)
+        const std::int64_t az_q16 =
+            static_cast<std::int64_t>(std::floor(static_cast<double>(v.azimuth_rad) * 65536.0 + 0.5));
+        const float cos_az = static_cast<float>(math::cos_q16(az_q16)) / 65536.0f;
         const float u_front = std::clamp(0.5f + 0.5f * cos_az, 0.0f, 1.0f);
-        const float pinna_cap_hz = (v.stereo || v.bus == BusId::Music)
-            ? 20'000.0f
-            : (1'650.0f + 18'350.0f * (u_front * u_front));
+        const float pinna_cap_hz =
+            (v.stereo || v.bus == BusId::Music) ? 20'000.0f : (1'650.0f + 18'350.0f * (u_front * u_front));
         const float eff_cutoff = std::clamp(std::min(v.lowpass_cutoff_hz, pinna_cap_hz), 300.0f, 20'000.0f);
         const float rc = 1.0f / (6.2831853f * eff_cutoff);
         const float dt = 1.0f / static_cast<float>(kAudioSampleRate);
         const float alpha = dt / (rc + dt);
 
-        // Per-voice Binaural ITD (up to +/-30 samples, zero inter-voice crosstalk!) & constant-power head-shadow ILD
-        const float sin_az = std::sin(v.azimuth_rad);
-        const int itd_samples = std::clamp(static_cast<int>(std::floor(0.00062f * static_cast<float>(kAudioSampleRate) * sin_az)), -30, 30);
+        // Per-voice binaural ITD (up to +/-30 samples, zero inter-voice crosstalk) and constant-power head-shadow ILD
+        const float sin_az = static_cast<float>(math::sin_q16(az_q16)) / 65536.0f;
+        const int itd_samples =
+            std::clamp(static_cast<int>(std::floor(0.00062f * static_cast<float>(kAudioSampleRate) * sin_az)), -30, 30);
         const float pan01 = std::clamp(0.5f + 0.5f * sin_az, 0.0f, 1.0f);
-        const float gain_l = std::cos(pan01 * 1.5707963f);
-        const float gain_r = std::sin(pan01 * 1.5707963f);
+        const std::int64_t pan_rad_q16 =
+            static_cast<std::int64_t>(std::floor(static_cast<double>(pan01) * 102943.726 + 0.5));
+        const float gain_l = static_cast<float>(math::cos_q16(pan_rad_q16)) / 65536.0f;
+        const float gain_r = static_cast<float>(math::sin_q16(pan_rad_q16)) / 65536.0f;
 
         for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
             if (v.cursor_frame >= total_frames) {
-                if (v.loop) v.cursor_frame = 0;
-                else { v.active = false; break; }
+                if (v.loop)
+                    v.cursor_frame = 0;
+                else {
+                    v.active = false;
+                    break;
+                }
             }
             float sl = 0.0f, sr = 0.0f;
             if (v.stereo) {
@@ -339,11 +379,11 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
             const float fr = v.lp_state_r * bg;
 
             if (v.bus == BusId::Dialogue) {
-                // Crisp dry foreground speech + 38% cavern FDN reverb send for natural chamber presence!
+                // Crisp dry foreground speech + 38% cavern FDN reverb send for natural chamber presence.
                 out_stereo[i * 2u + 0u] += fl * 0.78f;
                 out_stereo[i * 2u + 1u] += fr * 0.78f;
-                wet_bus[i * 2u + 0u]    += fl * 0.38f;
-                wet_bus[i * 2u + 1u]    += fr * 0.38f;
+                wet_bus[i * 2u + 0u] += fl * 0.38f;
+                wet_bus[i * 2u + 1u] += fr * 0.38f;
             } else if (v.bus == BusId::Sfx) {
                 sfx_echo_bus[i * 2u + 0u] += fl;
                 sfx_echo_bus[i * 2u + 1u] += fr;
@@ -357,7 +397,7 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         }
     }
 
-    // Apply hammer-tap echolocation reflection strictly to SFX impulses, then merge into Sabine FDN cavern reverb!
+    // Apply hammer-tap echolocation reflection strictly to SFX impulses, then merge into Sabine FDN cavern reverb.
     for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
         float sl = sfx_echo_bus[i * 2u + 0u];
         float sr = sfx_echo_bus[i * 2u + 1u];
@@ -370,18 +410,20 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         wet_bus[i * 2u + 0u] += sl;
         wet_bus[i * 2u + 1u] += sr;
     }
-    // Compute 6-tap discrete early lateral cavern reflections before diffuse Sabine FDN tail!
+    // Compute 6-tap discrete early lateral cavern reflections before diffuse Sabine FDN tail.
     std::array<float, kMixerBlockFrames * 2u> early_bus{};
     early_reflections_.process_block(wet_bus.data(), early_bus.data(), kMixerBlockFrames);
     for (std::size_t i = 0; i < kMixerBlockFrames * 2u; ++i) {
-        wet_bus[i] += early_bus[i] * 0.35f; // Early reflections also seed diffuse late reverberation!
+        wet_bus[i] += early_bus[i] * 0.35f; // Early reflections also seed diffuse late reverberation.
     }
     reverb_.process_stereo_inplace(wet_bus.data(), kMixerBlockFrames);
 
     const float master = bus_gains_[static_cast<std::size_t>(BusId::Master)];
     for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
-        const float l = std::clamp((out_stereo[i * 2u + 0u] + early_bus[i * 2u + 0u] * 0.52f + wet_bus[i * 2u + 0u]) * master, -1.0f, 1.0f);
-        const float r = std::clamp((out_stereo[i * 2u + 1u] + early_bus[i * 2u + 1u] * 0.52f + wet_bus[i * 2u + 1u]) * master, -1.0f, 1.0f);
+        const float l = std::clamp(
+            (out_stereo[i * 2u + 0u] + early_bus[i * 2u + 0u] * 0.52f + wet_bus[i * 2u + 0u]) * master, -1.0f, 1.0f);
+        const float r = std::clamp(
+            (out_stereo[i * 2u + 1u] + early_bus[i * 2u + 1u] * 0.52f + wet_bus[i * 2u + 1u]) * master, -1.0f, 1.0f);
         out_stereo[i * 2u + 0u] = std::isfinite(l) ? l : 0.0f;
         out_stereo[i * 2u + 1u] = std::isfinite(r) ? r : 0.0f;
 
@@ -405,7 +447,8 @@ void Mixer::copy_oscilloscope(std::vector<float>& left_out, std::vector<float>& 
 std::size_t Mixer::active_voice_count() const {
     std::lock_guard<std::mutex> lk(mutex_);
     std::size_t cnt = 0;
-    for (const auto& v : voices_) if (v.active) ++cnt;
+    for (const auto& v : voices_)
+        if (v.active) ++cnt;
     return cnt;
 }
 
@@ -505,22 +548,34 @@ void AudioDevice::hardware_thread_main() {
     IAudioRenderClient* render_client = nullptr;
 
     auto cleanup = [&]() {
-        if (client) { client->Stop(); client->Release(); }
+        if (client) {
+            client->Stop();
+            client->Release();
+        }
         if (render_client) render_client->Release();
         if (device) device->Release();
         if (enumerator) enumerator->Release();
         if (com_init) CoUninitialize();
     };
 
-    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                          __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&enumerator));
-    if (FAILED(hr) || !enumerator) { cleanup(); return; }
+    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                          reinterpret_cast<void**>(&enumerator));
+    if (FAILED(hr) || !enumerator) {
+        cleanup();
+        return;
+    }
 
     hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-    if (FAILED(hr) || !device) { cleanup(); return; }
+    if (FAILED(hr) || !device) {
+        cleanup();
+        return;
+    }
 
     hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
-    if (FAILED(hr) || !client) { cleanup(); return; }
+    if (FAILED(hr) || !client) {
+        cleanup();
+        return;
+    }
 
     WAVEFORMATEXTENSIBLE wf{};
     wf.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
@@ -537,17 +592,29 @@ void AudioDevice::hardware_thread_main() {
     const REFERENCE_TIME buf_duration = 1'000'000; // 100 ms
     const DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buf_duration, 0, &wf.Format, nullptr);
-    if (FAILED(hr)) { cleanup(); return; }
+    if (FAILED(hr)) {
+        cleanup();
+        return;
+    }
 
     UINT32 buffer_frames = 0;
     hr = client->GetBufferSize(&buffer_frames);
-    if (FAILED(hr) || buffer_frames == 0) { cleanup(); return; }
+    if (FAILED(hr) || buffer_frames == 0) {
+        cleanup();
+        return;
+    }
 
     hr = client->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void**>(&render_client));
-    if (FAILED(hr) || !render_client) { cleanup(); return; }
+    if (FAILED(hr) || !render_client) {
+        cleanup();
+        return;
+    }
 
     hr = client->Start();
-    if (FAILED(hr)) { cleanup(); return; }
+    if (FAILED(hr)) {
+        cleanup();
+        return;
+    }
 
     hardware_active_.store(true, std::memory_order_release);
 
@@ -589,9 +656,8 @@ void AudioDevice::hardware_thread_main() {
     if (snd_pcm_open(&pcm, alsa_dev, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0 || !pcm) {
         return;
     }
-    if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                           2u, kAudioSampleRate, 1, 100'000u) < 0)
-    {
+    if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2u, kAudioSampleRate, 1,
+                           100'000u) < 0) {
         snd_pcm_close(pcm);
         return;
     }
@@ -624,7 +690,8 @@ void AudioDevice::hardware_thread_main() {
                 std::memset(staging.data() + copy_n, 0, (need_floats - copy_n) * sizeof(float));
                 underflows_.fetch_add(1, std::memory_order_relaxed);
             }
-            const snd_pcm_sframes_t written = snd_pcm_writei(pcm, staging.data(), static_cast<snd_pcm_uframes_t>(frames_to_write));
+            const snd_pcm_sframes_t written =
+                snd_pcm_writei(pcm, staging.data(), static_cast<snd_pcm_uframes_t>(frames_to_write));
             if (written > 0) {
                 const std::size_t consumed_floats = std::min(copy_n, static_cast<std::size_t>(written) * 2u);
                 read_idx_.store(r + consumed_floats, std::memory_order_release);
@@ -650,12 +717,11 @@ void polish_vocal_presence_48k(std::vector<float>& pcm) noexcept {
     float sib_env = 0.0f;
     float peak = 0.01f;
     for (float& s : pcm) {
-        chest_lp += 0.0225f * (s - chest_lp);          // ~175 Hz warm vocal chest body
-        sib_lp   += 0.4600f * (s - sib_lp);            // Split >4.8 kHz sibilance band
+        chest_lp += 0.0225f * (s - chest_lp); // ~175 Hz warm vocal chest body
+        sib_lp += 0.4600f * (s - sib_lp);     // Split >4.8 kHz sibilance band
         const float hi = s - sib_lp;
         const float abs_hi = std::fabs(hi);
-        sib_env = (abs_hi > sib_env) ? (sib_env + 0.25f * (abs_hi - sib_env))
-                                     : (sib_env * 0.996f);
+        sib_env = (abs_hi > sib_env) ? (sib_env + 0.25f * (abs_hi - sib_env)) : (sib_env * 0.996f);
         // Smoothly tame harsh synthetic sibilance peaks while keeping crisp consonant clarity
         const float de_ess = (sib_env > 0.14f) ? (0.14f / (sib_env + 0.02f)) : 1.0f;
         s = sib_lp + hi * std::clamp(de_ess, 0.48f, 1.0f) + chest_lp * 0.18f;
@@ -670,27 +736,35 @@ void polish_vocal_presence_48k(std::vector<float>& pcm) noexcept {
 #ifdef _WIN32
 void append_xml_escaped(std::string& out, std::string_view s) {
     for (char ch : s) {
-        if (ch == '&') out += "&amp;";
-        else if (ch == '<') out += "&lt;";
-        else if (ch == '>') out += "&gt;";
-        else if (ch == '"') out += "&quot;";
-        else if (ch == '\'') out += "&apos;";
-        else out.push_back(ch);
+        if (ch == '&')
+            out += "&amp;";
+        else if (ch == '<')
+            out += "&lt;";
+        else if (ch == '>')
+            out += "&gt;";
+        else if (ch == '"')
+            out += "&quot;";
+        else if (ch == '\'')
+            out += "&apos;";
+        else
+            out.push_back(ch);
     }
 }
 
 bool is_unstressed_short_word(std::string_view w) noexcept {
-    static constexpr std::string_view kShort[] = {
-        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into",
-        "is", "it", "of", "on", "or", "that", "the", "to", "up", "was", "with", "you", "your"
-    };
+    static constexpr std::string_view kShort[] = {"a",    "an", "and",  "are", "as",   "at",  "be",  "by", "for",
+                                                  "from", "in", "into", "is",  "it",   "of",  "on",  "or", "that",
+                                                  "the",  "to", "up",   "was", "with", "you", "your"};
     for (auto sw : kShort) {
         if (w.size() == sw.size()) {
             bool eq = true;
             for (std::size_t i = 0; i < sw.size(); ++i) {
                 char c = w[i];
                 if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-                if (c != sw[i]) { eq = false; break; }
+                if (c != sw[i]) {
+                    eq = false;
+                    break;
+                }
             }
             if (eq) return true;
         }
@@ -699,10 +773,10 @@ bool is_unstressed_short_word(std::string_view w) noexcept {
 }
 
 // Builds expressive multi-clause SAPI5 prosody markup with natural breath pauses,
-// focal-word emphasis, comma continuation rises, question lifts, and sentence-final cadences!
+// focal-word emphasis, comma continuation rises, question lifts, and sentence-final cadences.
 std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t pitch_hz) {
     const int base_pitch = std::clamp((static_cast<int>(pitch_hz) - 126) / 7, -8, 8);
-    const int base_rate  = (pitch_hz < 100) ? -1 : 0;
+    const int base_rate = (pitch_hz < 100) ? -1 : 0;
 
     std::string xml;
     xml.reserve(text_utf8.size() * 2u + 256u);
@@ -710,7 +784,8 @@ std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t p
     std::size_t pos = 0;
     std::size_t clause_num = 0;
     while (pos < text_utf8.size()) {
-        while (pos < text_utf8.size() && text_utf8[pos] == ' ') ++pos;
+        while (pos < text_utf8.size() && text_utf8[pos] == ' ')
+            ++pos;
         if (pos >= text_utf8.size()) break;
 
         std::size_t end = pos;
@@ -723,8 +798,8 @@ std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t p
                 has_punct = true;
                 break;
             }
-            if (ch == '-' && end > pos && end + 1 < text_utf8.size() &&
-                text_utf8[end - 1] == ' ' && text_utf8[end + 1] == ' ') {
+            if (ch == '-' && end > pos && end + 1 < text_utf8.size() && text_utf8[end - 1] == ' ' &&
+                text_utf8[end + 1] == ' ') {
                 punct = ',';
                 has_punct = true;
                 break;
@@ -739,10 +814,12 @@ std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t p
         std::vector<std::string_view> words;
         std::size_t wi = 0;
         while (wi < clause_txt.size()) {
-            while (wi < clause_txt.size() && clause_txt[wi] == ' ') ++wi;
+            while (wi < clause_txt.size() && clause_txt[wi] == ' ')
+                ++wi;
             if (wi >= clause_txt.size()) break;
             std::size_t wj = wi;
-            while (wj < clause_txt.size() && clause_txt[wj] != ' ') ++wj;
+            while (wj < clause_txt.size() && clause_txt[wj] != ' ')
+                ++wj;
             words.push_back(clause_txt.substr(wi, wj - wi));
             wi = wj;
         }
@@ -752,9 +829,9 @@ std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t p
         const bool is_ques = (punct == '?');
         const bool is_cont = (punct == ',' || punct == ';' || punct == ':');
 
-        const int cl_rate  = std::clamp(base_rate + (is_excl ? 1 : 0), -4, 4);
+        const int cl_rate = std::clamp(base_rate + (is_excl ? 1 : 0), -4, 4);
         const int cl_pitch = std::clamp(base_pitch + (is_excl ? 2 : (clause_num == 0 ? 1 : 0)), -10, 10);
-        const int cl_vol   = is_excl ? 98 : 92;
+        const int cl_vol = is_excl ? 98 : 92;
 
         // Identify primary content focus word near the middle of the clause (never on function words)
         std::size_t focus_idx = words.size();
@@ -768,9 +845,8 @@ std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t p
         }
 
         char tag_open[128];
-        std::snprintf(tag_open, sizeof(tag_open),
-                      "<volume level='%d'><rate absspeed='%d'><pitch middle='%d'>",
-                      cl_vol, cl_rate, cl_pitch);
+        std::snprintf(tag_open, sizeof(tag_open), "<volume level='%d'><rate absspeed='%d'><pitch middle='%d'>", cl_vol,
+                      cl_rate, cl_pitch);
         xml += tag_open;
 
         for (std::size_t k = 0; k < words.size(); ++k) {
@@ -809,17 +885,16 @@ void select_best_sapi_voice(ISpVoice* voice, std::int32_t pitch_hz, std::uint32_
     const bool want_female = (pitch_hz >= 136);
 
     static constexpr const wchar_t* kCategories[2] = {
-        L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices",
-        SPCAT_VOICES
-    };
+        L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices", SPCAT_VOICES};
 
     std::vector<ISpObjectToken*> matching_gender;
     std::vector<ISpObjectToken*> any_tokens;
 
     for (const wchar_t* cat_id : kCategories) {
         ISpObjectTokenCategory* cat = nullptr;
-        if (FAILED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL,
-                                    IID_ISpObjectTokenCategory, reinterpret_cast<void**>(&cat))) || !cat) {
+        if (FAILED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL, IID_ISpObjectTokenCategory,
+                                    reinterpret_cast<void**>(&cat))) ||
+            !cat) {
             continue;
         }
         if (SUCCEEDED(cat->SetId(cat_id, FALSE))) {
@@ -855,7 +930,7 @@ void select_best_sapi_voice(ISpVoice* voice, std::int32_t pitch_hz, std::uint32_
             }
         }
         cat->Release();
-        // Prefer Speech_OneCore neural/concatenative voices whenever available!
+        // Prefer Speech_OneCore neural/concatenative voices whenever available.
         if (!any_tokens.empty()) break;
     }
 
@@ -864,15 +939,14 @@ void select_best_sapi_voice(ISpVoice* voice, std::int32_t pitch_hz, std::uint32_
         const std::size_t idx = static_cast<std::size_t>(voice_seed) % pool.size();
         (void)voice->SetVoice(pool[idx]);
     }
-    for (auto* t : matching_gender) t->Release();
-    for (auto* t : any_tokens) t->Release();
+    for (auto* t : matching_gender)
+        t->Release();
+    for (auto* t : any_tokens)
+        t->Release();
 }
 
-bool try_synthesize_sapi5_48k(std::string_view text_utf8,
-                              std::int32_t pitch_hz,
-                              std::uint32_t voice_seed,
-                              std::vector<float>& out_pcm)
-{
+bool try_synthesize_sapi5_48k(std::string_view text_utf8, std::int32_t pitch_hz, std::uint32_t voice_seed,
+                              std::vector<float>& out_pcm) {
     if (text_utf8.empty()) return false;
 
     struct CachedClip {
@@ -920,7 +994,8 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
         return false;
     }
     if (FAILED(CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_ISpStream,
-                                reinterpret_cast<void**>(&sp_stream))) || !sp_stream) {
+                                reinterpret_cast<void**>(&sp_stream))) ||
+        !sp_stream) {
         release_all();
         return false;
     }
@@ -928,7 +1003,7 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
     WAVEFORMATEX wfx{};
     wfx.wFormatTag = WAVE_FORMAT_PCM;
     wfx.nChannels = 1;
-    wfx.nSamplesPerSec = kAudioSampleRate; // 48,000 Hz exact!
+    wfx.nSamplesPerSec = kAudioSampleRate; // 48,000 Hz exact.
     wfx.wBitsPerSample = 16;
     wfx.nBlockAlign = 2;
     wfx.nAvgBytesPerSec = kAudioSampleRate * 2u;
@@ -936,15 +1011,14 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
 
     // SPDFID_WaveFormatEx = {C31ADBAE-527F-4FF5-A230-F62BB61FF70C}
     static constexpr GUID kWaveFormatExGuid = {
-        0xC31ADBAE, 0x527F, 0x4FF5, {0xA2, 0x30, 0xF6, 0x2B, 0xB6, 0x1F, 0xF7, 0x0C}
-    };
+        0xC31ADBAE, 0x527F, 0x4FF5, {0xA2, 0x30, 0xF6, 0x2B, 0xB6, 0x1F, 0xF7, 0x0C}};
     if (FAILED(sp_stream->SetBaseStream(mem_stream, kWaveFormatExGuid, &wfx))) {
         release_all();
         return false;
     }
 
-    if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice,
-                                reinterpret_cast<void**>(&voice))) || !voice) {
+    if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, reinterpret_cast<void**>(&voice))) ||
+        !voice) {
         release_all();
         return false;
     }
@@ -963,7 +1037,8 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
         return false;
     }
 
-    const std::size_t n_bytes = static_cast<std::size_t>(std::min<ULONGLONG>(stat.cbSize.QuadPart, 48'000ull * 2ull * 25ull));
+    const std::size_t n_bytes =
+        static_cast<std::size_t>(std::min<ULONGLONG>(stat.cbSize.QuadPart, 48'000ull * 2ull * 25ull));
     const std::size_t n_samp = n_bytes / 2u;
     std::vector<std::int16_t> raw_i16(n_samp, 0);
     LARGE_INTEGER zero{};
@@ -977,10 +1052,12 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
 
     // Trim excess leading/trailing silence while keeping 18 ms natural attack/release margin
     std::size_t first_nz = 0;
-    while (first_nz < valid_samp && std::abs(static_cast<int>(raw_i16[first_nz])) < 48) ++first_nz;
+    while (first_nz < valid_samp && std::abs(static_cast<int>(raw_i16[first_nz])) < 48)
+        ++first_nz;
     if (first_nz >= valid_samp) return false;
     std::size_t last_nz = valid_samp - 1u;
-    while (last_nz > first_nz && std::abs(static_cast<int>(raw_i16[last_nz])) < 48) --last_nz;
+    while (last_nz > first_nz && std::abs(static_cast<int>(raw_i16[last_nz])) < 48)
+        --last_nz;
 
     const std::size_t margin = 864u; // 18 ms @ 48 kHz
     const std::size_t i0 = (first_nz > margin) ? (first_nz - margin) : 0u;
@@ -998,8 +1075,10 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
     const std::size_t fade_n = std::min<std::size_t>(240u, out_pcm.size() / 4u);
     for (std::size_t i = 0; i < out_pcm.size(); ++i) {
         float env = 1.0f;
-        if (fade_n > 0 && i < fade_n) env = static_cast<float>(i) / static_cast<float>(fade_n);
-        else if (fade_n > 0 && out_pcm.size() - i < fade_n) env = static_cast<float>(out_pcm.size() - i) / static_cast<float>(fade_n);
+        if (fade_n > 0 && i < fade_n)
+            env = static_cast<float>(i) / static_cast<float>(fade_n);
+        else if (fade_n > 0 && out_pcm.size() - i < fade_n)
+            env = static_cast<float>(out_pcm.size() - i) / static_cast<float>(fade_n);
         out_pcm[i] = std::clamp(out_pcm[i] * gain * env, -0.98f, 0.98f);
     }
     polish_vocal_presence_48k(out_pcm);
@@ -1015,12 +1094,8 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
 
 } // namespace
 
-SpeechAudioResult synthesize_speech_48k(const WorldKey& wk,
-                                        std::string_view text_utf8,
-                                        std::int32_t pitch_hz,
-                                        std::uint32_t voice_seed,
-                                        bool prefer_natural_os_voice)
-{
+SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8, std::int32_t pitch_hz,
+                                        std::uint32_t voice_seed, bool prefer_natural_os_voice) {
     SpeechAudioResult out{};
     out.subtitle_text = std::string(text_utf8);
 
@@ -1043,9 +1118,7 @@ SpeechAudioResult synthesize_speech_48k(const WorldKey& wk,
     return out;
 }
 
-bool write_wav_mono_48k(const std::filesystem::path& path,
-                        std::span<const float> pcm_mono_48k)
-{
+bool write_wav_mono_48k(const std::filesystem::path& path, std::span<const float> pcm_mono_48k) {
     const auto data_bytes = static_cast<std::uint32_t>(pcm_mono_48k.size() * 2u);
     std::array<std::uint8_t, 44> hdr{};
     std::memcpy(hdr.data() + 0, "RIFF", 4);
@@ -1076,6 +1149,96 @@ bool write_wav_mono_48k(const std::filesystem::path& path,
         ofs.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
     }
     return static_cast<bool>(ofs);
+}
+
+OfflineAudioAuditResult run_offline_audio_audit(const WorldKey& key) {
+    OfflineAudioAuditResult res{};
+    auto goertzel_power = [](const std::vector<float>& mono, double freq_hz) -> double {
+        if (mono.empty()) return 0.0;
+        const double omega = (2.0 * 3.14159265358979323846 * freq_hz) / static_cast<double>(kAudioSampleRate);
+        const double coeff = 2.0 * std::cos(omega);
+        double s1 = 0.0, s2 = 0.0;
+        for (float x : mono) {
+            const double s0 = static_cast<double>(x) + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const double p = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        return std::max(0.0, p) / static_cast<double>(mono.size());
+    };
+
+    std::vector<std::uint8_t> pcm16_bytes;
+    auto append_block = [&](const std::array<float, kMixerBlockFrames * 2u>& blk, std::vector<float>& mono_out) {
+        for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
+            const float l = blk[i * 2u + 0u];
+            const float r = blk[i * 2u + 1u];
+            if (!std::isfinite(l) || !std::isfinite(r) || std::fabs(l) > 1.0001f || std::fabs(r) > 1.0001f) {
+                res.clipped = true;
+            }
+            res.peak_abs = std::max(res.peak_abs, std::max(std::fabs(l), std::fabs(r)));
+            mono_out.push_back(0.5f * (l + r));
+            const auto ql = static_cast<std::int16_t>(std::clamp<long long>(
+                static_cast<long long>(std::floor(static_cast<double>(std::clamp(l, -1.0f, 1.0f)) * 32767.0 + 0.5)),
+                -32768LL, 32767LL));
+            const auto qr = static_cast<std::int16_t>(std::clamp<long long>(
+                static_cast<long long>(std::floor(static_cast<double>(std::clamp(r, -1.0f, 1.0f)) * 32767.0 + 0.5)),
+                -32768LL, 32767LL));
+            append_u16_le(pcm16_bytes, static_cast<std::uint16_t>(ql));
+            append_u16_le(pcm16_bytes, static_cast<std::uint16_t>(qr));
+        }
+        res.stereo_frames += kMixerBlockFrames;
+    };
+
+    // 1. Deterministic 440 Hz Q16.16 reference sine tone mixed through Mixer
+    {
+        Mixer tone_mixer;
+        tone_mixer.configure_cavern_acoustics(1600.0f, 900.0f, 0.10f);
+        std::vector<float> tone_pcm(4800u, 0.0f);
+        for (std::size_t i = 0; i < tone_pcm.size(); ++i) {
+            const std::int64_t ph_q16 = (static_cast<std::int64_t>(i) * 411775LL * 440LL) / 48000LL;
+            tone_pcm[i] = 0.50f * (static_cast<float>(math::sin_q16(ph_q16)) / 65536.0f);
+        }
+        (void)tone_mixer.play_mono(BusId::Music, VoicePriority::Ambient, std::move(tone_pcm), 0.85f, 0.0f, 18'000.0f,
+                                   false);
+        std::vector<float> tone_mono;
+        tone_mono.reserve(16u * kMixerBlockFrames);
+        std::array<float, kMixerBlockFrames * 2u> blk{};
+        for (int b = 0; b < 16; ++b) {
+            tone_mixer.render_block(blk);
+            append_block(blk, tone_mono);
+        }
+        const double p_440 = goertzel_power(tone_mono, 440.0);
+        const double p_1100 = std::max(1e-12, goertzel_power(tone_mono, 1100.0));
+        res.tone_target_band_ratio = p_440 / p_1100;
+    }
+
+    // 2. Deterministic Q16.16 Klatt voice mixed through early reflections + 8-line Sabine Hadamard FDN
+    {
+        Mixer speech_mixer;
+        speech_mixer.configure_cavern_acoustics(2400.0f, 1100.0f, 0.08f);
+        const auto klatt =
+            media::voice::synthesize_klatt_speech(key, "Hold the lamp high. Listen to the water echo.", 122);
+        (void)speech_mixer.play_mono(BusId::Dialogue, VoicePriority::Dialogue, klatt.pcm_mono_48k, 0.90f, 0.25f,
+                                     18'000.0f, false);
+        std::vector<float> speech_mono;
+        speech_mono.reserve(96u * kMixerBlockFrames);
+        std::array<float, kMixerBlockFrames * 2u> blk{};
+        for (int b = 0; b < 96; ++b) {
+            speech_mixer.render_block(blk);
+            append_block(blk, speech_mono);
+        }
+        double in_band = 0.0, out_band = 0.0;
+        for (double f : {350.0, 600.0, 950.0, 1450.0, 2200.0, 2900.0})
+            in_band += goertzel_power(speech_mono, f);
+        for (double f : {40.0, 7500.0, 11000.0, 15000.0})
+            out_band += goertzel_power(speech_mono, f);
+        res.klatt_speech_band_ratio = in_band / std::max(1e-12, in_band + out_band);
+    }
+
+    res.mix_pcm16_hash = blake3_hash(pcm16_bytes);
+    res.ok =
+        !res.clipped && res.peak_abs > 0.05f && res.tone_target_band_ratio > 20.0 && res.klatt_speech_band_ratio > 0.60;
+    return res;
 }
 
 } // namespace islwe::audio

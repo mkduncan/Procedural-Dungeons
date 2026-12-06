@@ -5,14 +5,45 @@
 #include "islwe/media/audio_synth.hpp"
 #include "islwe/release_support/release_support.hpp"
 #include "islwe/simulation/living_world.hpp"
+#ifndef ISLWE_HEADLESS_ONLY
+#include "islwe/render/renderer.hpp"
+#include "islwe/text/text_shaper.hpp"
+#endif
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <vector>
 
-// Deterministic Throughput & Memory Benchmark Runner (§18.3, §19 Budgets)
-int main(int argc, char** argv) {
+namespace {
+
+std::int64_t percentile_i64(std::vector<std::int64_t> samples, double pct) {
+    if (samples.empty()) return 0;
+    std::sort(samples.begin(), samples.end());
+    const double idx_f = (pct / 100.0) * static_cast<double>(samples.size() - 1u);
+    const std::size_t idx = std::min(samples.size() - 1u, static_cast<std::size_t>(std::llround(idx_f)));
+    return samples[idx];
+}
+
+} // namespace
+
+// Deterministic Throughput, Frame-Time & Memory Benchmark Runner (§18.3, §19.2 Budgets)
+int main(int argc, char** argv) try {
     using namespace islwe;
+    int runs = 3;
+    bool offscreen_render = false;
+    bool hash_audio = false;
+    std::uint64_t seed_u64 = 42ull;
+    int render_frames = 12;
+
     for (int i = 1; i < argc; ++i) {
         const std::string_view a(argv[i]);
         if (a == "--version" || a == "-V" || a == "-v") {
@@ -21,65 +52,233 @@ int main(int argc, char** argv) {
         }
         if (a == "--help" || a == "-h" || a == "-?" || a == "/?" || a == "help") {
             std::cout << "islwe_bench " << kEngineVersion << "\n"
-                      << "Usage: islwe_bench [--version]\n"
-                      << "  Runs deterministic 20 Hz simulation tick, LOD0 Surface Nets, and 48 kHz Hadamard FDN benchmarks.\n";
+                      << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed "
+                         "<u64>] [--version]\n"
+                      << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
+                      << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time "
+                         "benchmarks.\n";
             return 0;
         }
+        if (a == "--runs" && i + 1 < argc) {
+            runs = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 1, 15);
+        } else if (a == "--offscreen-render") {
+            offscreen_render = true;
+        } else if (a == "--hash-audio") {
+            hash_audio = true;
+        } else if (a == "--seed" && i + 1 < argc) {
+            seed_u64 = static_cast<std::uint64_t>(std::strtoull(argv[++i], nullptr, 10));
+        } else if (a == "--frames" && i + 1 < argc) {
+            render_frames = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 4, 120);
+        }
     }
+
     ScopedDeterministicFp fp;
+    if (hash_audio) {
+        const Seed128 audio_seed = seed128_from_u64(0x1517E2026ull, seed_u64);
+        const auto aud = audio::run_offline_audio_audit(derive_world_key(audio_seed));
+        JsonValue aj = JsonValue::object();
+        aj["ok"] = aud.ok;
+        aj["mode"] = "hash-audio";
+        aj["seed"] = static_cast<std::int64_t>(seed_u64);
+        aj["stereo_frames"] = static_cast<std::int64_t>(aud.stereo_frames);
+        aj["clipped"] = aud.clipped;
+        aj["tone_target_band_ratio_x100"] = static_cast<std::int64_t>(std::llround(aud.tone_target_band_ratio * 100.0));
+        aj["klatt_speech_band_ratio_x1000"] =
+            static_cast<std::int64_t>(std::llround(aud.klatt_speech_band_ratio * 1000.0));
+        aj["audio_mix_hash"] = hex_encode(aud.mix_pcm16_hash);
+        std::cout << aj.to_canonical_json() << "\n";
+        return aud.ok ? 0 : 1;
+    }
     const Seed128 seed = seed128_from_u64(0xBE4C0001ull, 2026ull);
     auto rules = config::resolve_rule_stack("determinism_reference", seed);
     world::World w = world::World::create(seed, *rules);
     simulation::run_world_genesis(w, 200u);
 
-    // 1. Authoritative 20 Hz simulation tick budget (<= 4.0 ms per 50 ms step) — 1T and Parallel NT
-    const auto t_sim0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50, nullptr);
-    const auto t_sim1 = std::chrono::steady_clock::now();
-    const std::int64_t sim_us = std::chrono::duration_cast<std::chrono::microseconds>(t_sim1 - t_sim0).count() / 40;
-
     JobSystem sim_jobs(0u);
-    const auto t_psim0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50, &sim_jobs);
-    const auto t_psim1 = std::chrono::steady_clock::now();
-    const std::int64_t sim_par_us = std::chrono::duration_cast<std::chrono::microseconds>(t_psim1 - t_psim0).count() / 40;
+    std::vector<std::int64_t> sim_samples;
+    std::vector<std::int64_t> sim_par_samples;
+    std::vector<std::int64_t> mesh_samples;
+    std::vector<std::int64_t> audio_samples;
+    std::int64_t lod0_verts = 0;
+    std::uint64_t vram_est = 0;
 
-    // 2. Surface Nets 3D chunk extraction throughput
-    runtime::InfiniteWorldStreamer streamer(seed, 1u);
-    const auto t_mesh0 = std::chrono::steady_clock::now();
-    const auto m0 = streamer.build_chunk_mesh(0, 0, 0, 0);
-    const auto t_mesh1 = std::chrono::steady_clock::now();
-    const std::int64_t mesh_us = std::chrono::duration_cast<std::chrono::microseconds>(t_mesh1 - t_mesh0).count();
+    // 1. Authoritative 20 Hz simulation tick budget (<= 4.0 ms per 50 ms step) — 1T and Parallel NT
+    for (int r = 0; r < runs; ++r) {
+        const auto t_sim0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 40; ++i)
+            simulation::step_world_tick(w, 50, nullptr);
+        const auto t_sim1 = std::chrono::steady_clock::now();
+        sim_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_sim1 - t_sim0).count() / 40);
+
+        const auto t_psim0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 40; ++i)
+            simulation::step_world_tick(w, 50, &sim_jobs);
+        const auto t_psim1 = std::chrono::steady_clock::now();
+        sim_par_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_psim1 - t_psim0).count() /
+                                  40);
+    }
+
+    // 2. Surface Nets 3D cold chunk extraction throughput (budget <= 85 ms in NDEBUG)
+    for (int r = 0; r < runs; ++r) {
+        runtime::InfiniteWorldStreamer streamer(seed, 1u);
+        const auto t_mesh0 = std::chrono::steady_clock::now();
+        const auto m0 = streamer.build_chunk_mesh(0, 0, 0, 0);
+        const auto t_mesh1 = std::chrono::steady_clock::now();
+        mesh_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_mesh1 - t_mesh0).count());
+        lod0_verts = static_cast<std::int64_t>(m0.vertices.size());
+        vram_est = static_cast<std::uint64_t>(streamer.estimated_vram_bytes());
+    }
 
     // 3. Real-time 48 kHz audio + 8-line Hadamard FDN block DSP budget (<= 600 us per 5.33 ms block)
     audio::Mixer mixer;
-    auto phrase = media::audio::compose_cultural_music(w.Omega.world_key, media::audio::MusicCulture::Delver, WorldTime{0}, 0, 16384, 8192, 1000u);
+    auto phrase = media::audio::compose_cultural_music(w.Omega.world_key, media::audio::MusicCulture::Delver,
+                                                       WorldTime{0}, 0, 16384, 8192, 1000u);
     mixer.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, phrase.pcm_stereo, 0.5f, true);
     std::array<float, audio::kMixerBlockFrames * 2u> blk{};
-    const auto t_aud0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 64; ++i) mixer.render_block(blk);
-    const auto t_aud1 = std::chrono::steady_clock::now();
-    const std::int64_t audio_us = std::chrono::duration_cast<std::chrono::microseconds>(t_aud1 - t_aud0).count() / 64;
+    for (int r = 0; r < runs; ++r) {
+        const auto t_aud0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 64; ++i)
+            mixer.render_block(blk);
+        const auto t_aud1 = std::chrono::steady_clock::now();
+        audio_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_aud1 - t_aud0).count() / 64);
+    }
+
+    const std::int64_t sim_us = percentile_i64(sim_samples, 50.0);
+    const std::int64_t sim_par_us = percentile_i64(sim_par_samples, 50.0);
+    const std::int64_t mesh_us = percentile_i64(mesh_samples, 50.0);
+    const std::int64_t audio_us = percentile_i64(audio_samples, 50.0);
 
     const std::uint64_t rss_bytes = release_support::process_working_set_bytes();
-    const std::uint64_t vram_est = static_cast<std::uint64_t>(streamer.estimated_vram_bytes());
+    constexpr std::int64_t kSimBudgetUs = 4000;
+    constexpr std::int64_t kMeshBudgetUs = 85000;
+    constexpr std::int64_t kAudioBudgetUs = 600;
     constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
     constexpr std::uint64_t kVramBudget = 512ull * 1024ull * 1024ull;
+#ifdef NDEBUG
+    constexpr bool kEnforceMeshBudget = true;
+#else
+    constexpr bool kEnforceMeshBudget = false;
+#endif
+
+    bool ok = (sim_us <= kSimBudgetUs) && (sim_par_us <= kSimBudgetUs) && (audio_us <= kAudioBudgetUs) &&
+              (rss_bytes <= kRamBudget) && (vram_est <= kVramBudget);
+    if (kEnforceMeshBudget) {
+        ok = ok && (mesh_us <= kMeshBudgetUs);
+    }
 
     JsonValue j = JsonValue::object();
-    j["ok"] = (sim_us <= 4000 && sim_par_us <= 4000 && audio_us <= 600 && rss_bytes <= kRamBudget && vram_est <= kVramBudget);
+    j["runs"] = static_cast<std::int64_t>(runs);
     j["sim_tick_avg_us"] = sim_us;
     j["sim_parallel_tick_avg_us"] = sim_par_us;
     j["sim_parallel_threads"] = static_cast<std::int64_t>(sim_jobs.worker_count());
-    j["sim_budget_us"] = 4000;
+    j["sim_budget_us"] = kSimBudgetUs;
+    j["sim_margin_us"] = kSimBudgetUs - sim_us;
     j["chunk_lod0_mesh_us"] = mesh_us;
-    j["chunk_lod0_verts"] = static_cast<std::int64_t>(m0.vertices.size());
+    j["chunk_lod0_mesh_budget_us"] = kMeshBudgetUs;
+    j["chunk_lod0_mesh_enforced"] = kEnforceMeshBudget;
+    j["chunk_lod0_mesh_margin_us"] = kMeshBudgetUs - mesh_us;
+    j["chunk_lod0_verts"] = lod0_verts;
     j["audio_block_avg_us"] = audio_us;
-    j["audio_budget_us"] = 600;
+    j["audio_budget_us"] = kAudioBudgetUs;
+    j["audio_margin_us"] = kAudioBudgetUs - audio_us;
     j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);
     j["ram_budget_bytes"] = static_cast<std::int64_t>(kRamBudget);
     j["estimated_vram_bytes"] = static_cast<std::int64_t>(vram_est);
     j["vram_budget_bytes"] = static_cast<std::int64_t>(kVramBudget);
+
+#ifndef ISLWE_HEADLESS_ONLY
+    if (offscreen_render) {
+        runtime::InfiniteWorldStreamer render_streamer(seed, 2u);
+        float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+        render_streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+
+        render::VulkanRenderer vk;
+        render::RendererInitOptions ropts{};
+        ropts.width = 1280u;
+        ropts.height = 720u;
+        ropts.offscreen = true;
+        ropts.shadow_cubemap_size = 512u;
+        const Status vst = vk.init(ropts);
+        j["offscreen_render_ok"] = vst.ok();
+        if (vst.ok()) {
+            text::GlyphAtlas512 atlas;
+            render::HudCanvas hud(ropts.width, ropts.height, &atlas);
+            hud.add_rect(14.0f, 14.0f, 460.0f, 38.0f, 0.04f, 0.06f, 0.10f, 0.78f);
+            hud.add_text(22.0f, 22.0f, 1.4f, "ISLWE BENCH OFFSCREEN 1280x720", 0.94f, 0.96f, 0.98f, 1.0f);
+            (void)vk.upload_glyph_atlas(atlas);
+
+            render::RenderFrameDesc frame{};
+            render_streamer.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, frame.world_vertices,
+                                               frame.world_indices, frame.lights);
+            const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) /
+                                                                         static_cast<float>(ropts.height));
+            const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
+            frame.push.mvp = render::mul_mat4(proj, view);
+            frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
+            frame.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
+            frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.032f};
+            frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+            frame.hud_vertices = hud.vertices();
+            frame.render_shadows = true;
+
+            // 2 warmup frames followed by render_frames measured frames
+            std::vector<std::int64_t> cpu_us;
+            std::vector<std::int64_t> gpu_us;
+            cpu_us.reserve(static_cast<std::size_t>(render_frames));
+            gpu_us.reserve(static_cast<std::size_t>(render_frames));
+            bool render_ok = true;
+            for (int f = 0; f < render_frames + 2; ++f) {
+                const auto tf0 = std::chrono::steady_clock::now();
+                const Status rst = vk.render_frame(frame);
+                const auto tf1 = std::chrono::steady_clock::now();
+                if (!rst.ok()) {
+                    render_ok = false;
+                    break;
+                }
+                if (f >= 2) {
+                    cpu_us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(tf1 - tf0).count());
+                    const auto tel = vk.telemetry();
+                    if (tel.has_timestamp_queries) {
+                        gpu_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_frame_us)));
+                    }
+                }
+            }
+            const auto tel = vk.telemetry();
+            j["offscreen_render_ok"] = render_ok;
+            j["render_frames"] = static_cast<std::int64_t>(cpu_us.size());
+            j["render_width"] = static_cast<std::int64_t>(ropts.width);
+            j["render_height"] = static_cast<std::int64_t>(ropts.height);
+            j["gpu_name"] = tel.gpu_name;
+            j["gpu_is_software_rasterizer"] = tel.is_software_rasterizer;
+            j["gpu_timestamps_valid"] = tel.has_timestamp_queries && !gpu_us.empty();
+            j["cpu_frame_p50_us"] = percentile_i64(cpu_us, 50.0);
+            j["cpu_frame_p95_us"] = percentile_i64(cpu_us, 95.0);
+            j["cpu_frame_p99_us"] = percentile_i64(cpu_us, 99.0);
+            j["gpu_frame_p50_us"] = percentile_i64(gpu_us, 50.0);
+            j["gpu_frame_p95_us"] = percentile_i64(gpu_us, 95.0);
+            j["gpu_frame_p99_us"] = percentile_i64(gpu_us, 99.0);
+            j["vram_memory_budget_ext"] = tel.has_memory_budget_ext;
+            j["device_vram_used_bytes"] = static_cast<std::int64_t>(tel.device_vram_used_bytes);
+            j["device_vram_budget_bytes"] = static_cast<std::int64_t>(tel.device_vram_budget_bytes);
+            j["estimated_vram_bytes"] = static_cast<std::int64_t>(render_streamer.estimated_vram_bytes());
+            ok = ok && render_ok;
+            vk.shutdown();
+        } else {
+            ok = false;
+        }
+    }
+#else
+    (void)offscreen_render;
+    (void)render_frames;
+#endif
+
+    j["ok"] = ok;
     std::cout << j.to_canonical_json() << "\n";
-    return j["ok"].as_bool() ? 0 : 1;
+    return ok ? 0 : 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

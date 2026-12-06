@@ -70,7 +70,8 @@ std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) 
                 const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy, query.origin_chunk.z + dz};
                 StreamItemKey pk{StreamableKind::ChunkPlan, StableId{}, c, 0};
                 StreamItemKey mk{StreamableKind::ChunkMeshLod0, StableId{}, c, 0};
-                const bool was_new = (state_of(mk) == StreamState::Unrequested || state_of(mk) == StreamState::Unloaded);
+                const bool was_new =
+                    (state_of(mk) == StreamState::Unrequested || state_of(mk) == StreamState::Unloaded);
                 request(pk, true);
                 request(mk, true);
                 if (was_new) newly_queued.push_back(mk);
@@ -84,9 +85,11 @@ std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) 
             for (std::int64_t dy = -2; dy <= 2; ++dy) {
                 for (std::int64_t dx = -2; dx <= 2; ++dx) {
                     if (std::abs(dx) <= 1 && std::abs(dy) <= 1 && std::abs(dz) <= 1) continue;
-                    const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy, query.origin_chunk.z + dz};
+                    const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy,
+                                         query.origin_chunk.z + dz};
                     StreamItemKey lk{StreamableKind::ChunkMeshLod1, StableId{}, c, 1};
-                    const bool was_new = (state_of(lk) == StreamState::Unrequested || state_of(lk) == StreamState::Unloaded);
+                    const bool was_new =
+                        (state_of(lk) == StreamState::Unrequested || state_of(lk) == StreamState::Unloaded);
                     request(lk, false);
                     if (was_new) newly_queued.push_back(lk);
                 }
@@ -95,8 +98,7 @@ std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) 
     }
 
     // Project 3D velocity up to max_ahead_chunks (default 6)
-    const float spd = std::sqrt(query.vel_x_mps * query.vel_x_mps +
-                                query.vel_y_mps * query.vel_y_mps +
+    const float spd = std::sqrt(query.vel_x_mps * query.vel_x_mps + query.vel_y_mps * query.vel_y_mps +
                                 query.vel_z_mps * query.vel_z_mps);
     if (spd > 0.25f) {
         const float nx = query.vel_x_mps / spd;
@@ -107,8 +109,7 @@ std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) 
             const ChunkCoord3D c{
                 query.origin_chunk.x + static_cast<std::int64_t>(std::llround(nx * static_cast<float>(s))),
                 query.origin_chunk.y + static_cast<std::int64_t>(std::llround(ny * static_cast<float>(s))),
-                query.origin_chunk.z + static_cast<std::int64_t>(std::llround(nz * static_cast<float>(s)))
-            };
+                query.origin_chunk.z + static_cast<std::int64_t>(std::llround(nz * static_cast<float>(s)))};
             StreamItemKey pk{StreamableKind::ChunkPlan, StableId{}, c, 0};
             request(pk, false);
         }
@@ -150,13 +151,11 @@ std::vector<StreamItemKey> StreamDirector::evict_to_budget() {
         }
     };
 
-    evict_kind([](StreamableKind k) {
-        return k == StreamableKind::ChunkMeshLod0 || k == StreamableKind::ChunkMeshLod1;
-    }, max_meshes_);
+    evict_kind(
+        [](StreamableKind k) { return k == StreamableKind::ChunkMeshLod0 || k == StreamableKind::ChunkMeshLod1; },
+        max_meshes_);
 
-    evict_kind([](StreamableKind k) {
-        return k == StreamableKind::ChunkPlan;
-    }, max_plans_);
+    evict_kind([](StreamableKind k) { return k == StreamableKind::ChunkPlan; }, max_plans_);
 
     return evicted;
 }

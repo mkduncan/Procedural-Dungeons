@@ -17,13 +17,14 @@ namespace islwe::tools {
 // Unified CLI parser (§2.2)
 struct CliArgs {
     std::string command;
-    std::map<std::string, std::string> options;
+    std::map<std::string, std::string, std::less<>> options;
     std::vector<std::string> positional;
 
     static CliArgs parse(int argc, char** argv);
     [[nodiscard]] bool has(std::string_view key) const noexcept;
     [[nodiscard]] std::string get(std::string_view key, std::string_view def = "") const;
     [[nodiscard]] std::int64_t get_i64(std::string_view key, std::int64_t def = 0) const;
+    [[nodiscard]] double get_f64(std::string_view key, double def = 0.0) const;
 };
 
 // .islwepak deterministic content packager (§2.2, §19)
@@ -35,8 +36,7 @@ struct PakBuildResult {
 };
 
 [[nodiscard]] PakBuildResult build_islwepak(const std::filesystem::path& source_dir,
-                                            const std::filesystem::path& out_pak_path,
-                                            std::string_view package_id,
+                                            const std::filesystem::path& out_pak_path, std::string_view package_id,
                                             std::uint32_t explicit_load_rank = 100u);
 
 [[nodiscard]] Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path);

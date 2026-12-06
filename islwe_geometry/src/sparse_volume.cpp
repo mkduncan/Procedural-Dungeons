@@ -37,15 +37,15 @@ SparseChunkVolume::SparseChunkVolume() {
 
 void SparseChunkVolume::clear() {
     tags_.fill(BrickTag::ProceduralImplicit);
-    for (auto& b : bricks_) b.reset();
+    for (auto& b : bricks_)
+        b.reset();
     materialized_count_ = 0;
     edit_log_.clear();
 }
 
 BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
-    if (bx < 0 || bx >= kBricksPerChunkAxis ||
-        by < 0 || by >= kBricksPerChunkAxis ||
-        bz < 0 || bz >= kBricksPerChunkAxis) {
+    if (bx < 0 || bx >= kBricksPerChunkAxis || by < 0 || by >= kBricksPerChunkAxis || bz < 0 ||
+        bz >= kBricksPerChunkAxis) {
         return BrickTag::HomogeneousSolid;
     }
     return tags_[brick_index(bx, by, bz)];
@@ -54,16 +54,23 @@ BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
 void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval) {
     edit_log_.push_back(delta);
 
-    const std::int64_t pad = (delta.kind == SdfEditKind::CarveBox || delta.kind == SdfEditKind::PlaceMasonry)
-        ? (std::max({delta.half_extents_mm.x, delta.half_extents_mm.y, delta.half_extents_mm.z}) + 256LL)
-        : (static_cast<std::int64_t>(delta.radius_mm) + 256LL);
+    const std::int64_t pad =
+        (delta.kind == SdfEditKind::CarveBox || delta.kind == SdfEditKind::PlaceMasonry)
+            ? (std::max({delta.half_extents_mm.x, delta.half_extents_mm.y, delta.half_extents_mm.z}) + 256LL)
+            : (static_cast<std::int64_t>(delta.radius_mm) + 256LL);
 
-    const int bx0 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.x - pad, kBrickExtentMm), 0LL, kBricksPerChunkAxis - 1LL));
-    const int bx1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.x + pad, kBrickExtentMm), 0LL, kBricksPerChunkAxis - 1LL));
-    const int by0 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.y - pad, kBrickExtentMm), 0LL, kBricksPerChunkAxis - 1LL));
-    const int by1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.y + pad, kBrickExtentMm), 0LL, kBricksPerChunkAxis - 1LL));
-    const int bz0 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.z - pad, kBrickExtentMm), 0LL, kBricksPerChunkAxis - 1LL));
-    const int bz1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.z + pad, kBrickExtentMm), 0LL, kBricksPerChunkAxis - 1LL));
+    const int bx0 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.x - pad, kBrickExtentMm),
+                                                              0LL, kBricksPerChunkAxis - 1LL));
+    const int bx1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.x + pad, kBrickExtentMm),
+                                                              0LL, kBricksPerChunkAxis - 1LL));
+    const int by0 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.y - pad, kBrickExtentMm),
+                                                              0LL, kBricksPerChunkAxis - 1LL));
+    const int by1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.y + pad, kBrickExtentMm),
+                                                              0LL, kBricksPerChunkAxis - 1LL));
+    const int bz0 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.z - pad, kBrickExtentMm),
+                                                              0LL, kBricksPerChunkAxis - 1LL));
+    const int bz1 = static_cast<int>(std::clamp<std::int64_t>(floor_div(delta.local_center_mm.z + pad, kBrickExtentMm),
+                                                              0LL, kBricksPerChunkAxis - 1LL));
 
     for (int bz = bz0; bz <= bz1; ++bz) {
         for (int by = by0; by <= by1; ++by) {
@@ -75,11 +82,12 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                     for (int vz = 0; vz < kVoxelsPerBrickAxis; ++vz) {
                         for (int vy = 0; vy < kVoxelsPerBrickAxis; ++vy) {
                             for (int vx = 0; vx < kVoxelsPerBrickAxis; ++vx) {
-                                const Vec3Mm vp{
-                                    static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),
-                                    static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),
-                                    static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm + kBrickVoxelMm / 2)
-                                };
+                                const Vec3Mm vp{static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm +
+                                                                          kBrickVoxelMm / 2),
+                                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm +
+                                                                          kBrickVoxelMm / 2),
+                                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
+                                                                          kBrickVoxelMm / 2)};
                                 const std::size_t vi = voxel_index(vx, vy, vz);
                                 br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : 16384LL);
                                 br.mat_id[vi] = 0;
@@ -97,8 +105,8 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                             const Vec3Mm vp{
                                 static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm + kBrickVoxelMm / 2),
                                 static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm + kBrickVoxelMm / 2),
-                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm + kBrickVoxelMm / 2)
-                            };
+                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
+                                                          kBrickVoxelMm / 2)};
                             const std::int64_t d_prim = eval_edit_primitive_mm(delta, vp);
                             const std::size_t vi = voxel_index(vx, vy, vz);
                             const std::int64_t d_cur = br.dist_mm[vi];
@@ -135,12 +143,9 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
     }
 }
 
-std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm,
-                                          std::int64_t procedural_d_mm,
-                                          std::uint16_t* mat_id_out) const noexcept
-{
-    if (local_mm.x < 0 || local_mm.x >= kChunkExtentMm ||
-        local_mm.y < 0 || local_mm.y >= kChunkExtentMm ||
+std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedural_d_mm,
+                                          std::uint16_t* mat_id_out) const noexcept {
+    if (local_mm.x < 0 || local_mm.x >= kChunkExtentMm || local_mm.y < 0 || local_mm.y >= kChunkExtentMm ||
         local_mm.z < 0 || local_mm.z >= kChunkExtentMm) {
         return procedural_d_mm;
     }

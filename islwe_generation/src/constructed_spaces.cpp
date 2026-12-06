@@ -10,12 +10,7 @@ namespace islwe::generation::constructed {
 
 namespace {
 
-void bsp_split_3d(const AabbMm& box,
-                  int depth,
-                  PhiloxCounter& ctr,
-                  PhiloxKey key,
-                  std::vector<AabbMm>& leaves)
-{
+void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey key, std::vector<AabbMm>& leaves) {
     const std::int64_t sx = box.max.x - box.min.x;
     const std::int64_t sy = box.max.y - box.min.y;
     const std::int64_t sz = box.max.z - box.min.z;
@@ -31,13 +26,18 @@ void bsp_split_3d(const AabbMm& box,
     }
 
     int axis = -1;
-    if (can_x && (!can_z || sx >= sz) && (!can_y || sx >= sy)) axis = 0;
-    else if (can_z && (!can_y || sz >= sy)) axis = 2;
-    else if (can_y) axis = 1;
-    else if (can_x) axis = 0;
-    else axis = 2;
+    if (can_x && (!can_z || sx >= sz) && (!can_y || sx >= sy))
+        axis = 0;
+    else if (can_z && (!can_y || sz >= sy))
+        axis = 2;
+    else if (can_y)
+        axis = 1;
+    else if (can_x)
+        axis = 0;
+    else
+        axis = 2;
 
-    const std::int64_t frac_q16 = 26'214LL + static_cast<std::int64_t>(uniform_int(13'108u, ctr, key)); // 0.40..0.60
+    const std::int64_t frac_q16 = 26'214LL + static_cast<std::int64_t>(uniform_int(13'108u, ctr, key)); // 0.40.0.60
     AabbMm left = box;
     AabbMm right = box;
     if (axis == 0) {
@@ -58,10 +58,7 @@ void bsp_split_3d(const AabbMm& box,
     bsp_split_3d(right, depth + 1, ctr, key, leaves);
 }
 
-std::vector<bool> reachable_without_edge(const DungeonPlan& plan,
-                                         std::uint32_t start,
-                                         std::size_t forbidden_edge_idx)
-{
+std::vector<bool> reachable_without_edge(const DungeonPlan& plan, std::uint32_t start, std::size_t forbidden_edge_idx) {
     std::vector<bool> vis(plan.rooms.size(), false);
     std::queue<std::uint32_t> q;
     vis[start] = true;
@@ -91,7 +88,7 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     const std::size_t n = plan.rooms.size();
     if (n == 0 || plan.entry_room >= n || plan.sanctum_room >= n) return false;
 
-    // State tuple: (room, gate_bitmask [0..15], water_drained [0..1])
+    // State tuple: (room, gate_bitmask [0.15], water_drained [0.1])
     constexpr int kMaxMask = 16;
     const std::size_t total_states = n * kMaxMask * 2u;
     auto encode = [n](std::uint32_t room, int mask, int drained) -> std::size_t {
@@ -144,10 +141,11 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
         }
     }
 
-    // Build reverse graph to check that from EVERY reachable state, BOTH sanctum and entry remain reachable!
+    // Build reverse graph to check that from EVERY reachable state, BOTH sanctum and entry remain reachable.
     std::vector<std::vector<std::size_t>> radj(total_states);
     for (std::size_t u = 0; u < total_states; ++u) {
-        for (std::size_t v : adj[u]) radj[v].push_back(u);
+        for (std::size_t v : adj[u])
+            radj[v].push_back(u);
     }
 
     auto can_reach_room = [&](std::uint32_t target_room) -> std::vector<bool> {
@@ -178,7 +176,7 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     const auto can_sanctum = can_reach_room(plan.sanctum_room);
     const auto can_exit = can_reach_room(plan.entry_room);
 
-    // Every reachable state MUST be able to reach both sanctum and exit (zero softlocks!)
+    // Every reachable state MUST be able to reach both sanctum and exit (zero softlocks)
     for (std::size_t s = 0; s < total_states; ++s) {
         if (reachable[s] && (!can_sanctum[s] || !can_exit[s])) {
             return false;
@@ -187,10 +185,7 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     return can_sanctum[start_state] && can_exit[start_state];
 }
 
-DungeonPlan generate_dungeon(const WorldKey& world_key,
-                             ChunkCoord3D chunk,
-                             AabbMm volume_bounds)
-{
+DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds) {
     DungeonPlan plan{};
     plan.bounds = volume_bounds;
 
@@ -212,8 +207,10 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
         AabbMm b = leaves.back();
         leaves.pop_back();
         const std::int64_t mid = (b.min.x + b.max.x) / 2;
-        AabbMm a = b; a.max.x = mid - 200;
-        AabbMm c = b; c.min.x = mid + 200;
+        AabbMm a = b;
+        a.max.x = mid - 200;
+        AabbMm c = b;
+        c.min.x = mid + 200;
         leaves.push_back(a);
         leaves.push_back(c);
     }
@@ -237,21 +234,14 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
     plan.rooms[plan.entry_room].role = DungeonRoomRole::EntryVestibule;
     plan.rooms[plan.sanctum_room].role = DungeonRoomRole::SanctumAltar;
     plan.rooms[plan.secret_vault_room].role = DungeonRoomRole::SecretHollowVault;
-    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall!
+    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall.
 
     static constexpr std::array<DungeonRoomRole, 6> kMidRoles = {
-        DungeonRoomRole::PillaredNave,
-        DungeonRoomRole::SpiralStepwellShaft,
-        DungeonRoomRole::BridgeCrossing,
-        DungeonRoomRole::Guardroom,
-        DungeonRoomRole::CatacombCrypt,
-        DungeonRoomRole::HydraulicSluiceChamber,
+        DungeonRoomRole::PillaredNave, DungeonRoomRole::SpiralStepwellShaft, DungeonRoomRole::BridgeCrossing,
+        DungeonRoomRole::Guardroom,    DungeonRoomRole::CatacombCrypt,       DungeonRoomRole::HydraulicSluiceChamber,
     };
-    static constexpr std::array<const char*, 3> kTrapTelegraphs = {
-        "protruding_35mm_plate",
-        "visible_dart_embrasure",
-        "audible_tripwire"
-    };
+    static constexpr std::array<const char*, 3> kTrapTelegraphs = {"protruding_35mm_plate", "visible_dart_embrasure",
+                                                                   "audible_tripwire"};
 
     for (std::uint32_t i = 1; i + 2 < n; ++i) {
         plan.rooms[i].role = kMidRoles[(i - 1u) % kMidRoles.size()];
@@ -266,7 +256,8 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
         plan.edges.push_back(DungeonEdge{i, i + 1u, false, 0u, false, false});
     }
     // Attach secret hollow vault to room right before sanctum (bidirectional once breached)
-    plan.edges.push_back(DungeonEdge{std::max<std::uint32_t>(1u, plan.sanctum_room - 1u), plan.secret_vault_room, false, 0u, false, false});
+    plan.edges.push_back(DungeonEdge{std::max<std::uint32_t>(1u, plan.sanctum_room - 1u), plan.secret_vault_room, false,
+                                     0u, false, false});
     // Add one-way loop-back barred shortcut from sanctum toward entry vestibule (§9.1)
     if (n >= 5u) {
         plan.edges.push_back(DungeonEdge{plan.sanctum_room, 1u, false, 0u, true, false});
@@ -276,8 +267,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
     std::uint8_t next_gate_bit = 0u;
     const std::size_t cut_candidates[2] = {
         static_cast<std::size_t>(std::max<std::uint32_t>(1u, plan.sanctum_room / 2u)),
-        static_cast<std::size_t>(std::max<std::uint32_t>(2u, plan.sanctum_room - 1u))
-    };
+        static_cast<std::size_t>(std::max<std::uint32_t>(2u, plan.sanctum_room - 1u))};
     for (std::size_t ei : cut_candidates) {
         if (ei >= plan.edges.size() || plan.edges[ei].gated || plan.edges[ei].one_way_shortcut) continue;
         const auto vis = reachable_without_edge(plan, plan.entry_room, ei);
@@ -290,7 +280,8 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
         plan.edges[ei].gate_bit = next_gate_bit;
         LockKeyPlacement lkp{};
         lkp.gate_bit = next_gate_bit;
-        lkp.mechanism = (next_gate_bit == 0u) ? GateMechanismKind::CounterweightLever : GateMechanismKind::KeyRingEmblem;
+        lkp.mechanism =
+            (next_gate_bit == 0u) ? GateMechanismKind::CounterweightLever : GateMechanismKind::KeyRingEmblem;
         lkp.placed_in_room = place_room;
         lkp.unlocks_edge_index = static_cast<std::uint32_t>(ei);
         plan.lock_plan.placements.push_back(lkp);
@@ -309,10 +300,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key,
     return plan;
 }
 
-MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
-                   ChunkCoord3D chunk,
-                   const WorldPosition& center_pos)
-{
+MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, const WorldPosition& center_pos) {
     MinePlan mp{};
     mp.chunk = chunk;
     std::array<std::uint8_t, 24> scope{};
@@ -328,11 +316,9 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
     for (int by = 0; by < 2; ++by) {
         for (int bz = 0; bz < 3; ++bz) {
             for (int bx = 0; bx < 3; ++bx) {
-                const Vec3Mm off{
-                    static_cast<std::int64_t>((bx - 1) * 9'000),
-                    static_cast<std::int64_t>(-by * 8'000 - 4'000),
-                    static_cast<std::int64_t>((bz - 1) * 9'000)
-                };
+                const Vec3Mm off{static_cast<std::int64_t>((bx - 1) * 9'000),
+                                 static_cast<std::int64_t>(-by * 8'000 - 4'000),
+                                 static_cast<std::int64_t>((bz - 1) * 9'000)};
                 auto p_res = offset_world_position(center_pos, off);
                 const WorldPosition sample_pos = p_res ? *p_res : center_pos;
                 const auto geo = geology::sample_geology(geo_ctx, sample_pos);
@@ -348,7 +334,8 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
                 blk.hoist_cost = lift_m * 110LL + hdist_m * 45LL;
                 blk.shoring_cost = std::max<std::int64_t>(200LL, (90 - geo.effective_gsi) * 75LL);
                 blk.drainage_cost = (geo.ore.amd_reactive ? 1800LL : 400LL) + (geo.permeability_u16 / 16);
-                blk.net_profit_j = blk.mineral_value - blk.excavate_cost - blk.hoist_cost - blk.shoring_cost - blk.drainage_cost;
+                blk.net_profit_j =
+                    blk.mineral_value - blk.excavate_cost - blk.hoist_cost - blk.shoring_cost - blk.drainage_cost;
                 blk.mined = (blk.net_profit_j > 0);
                 if (blk.mined) {
                     ++profitable_count;
@@ -364,7 +351,7 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
     mp.hoist_shaft_stations = {
         Vec3Mm{16'384, 24'000, 16'384},
         Vec3Mm{16'384, 14'000, 16'384},
-        Vec3Mm{16'384,  6'000, 16'384},
+        Vec3Mm{16'384, 6'000, 16'384},
     };
     mp.has_counterweight_hoist = (profitable_count > 0);
     mp.has_minecart_rails = (profitable_count >= 2);
@@ -381,11 +368,8 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx,
     return mp;
 }
 
-HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key,
-                                        ChunkCoord3D chunk,
-                                        bool has_river,
-                                        std::int32_t river_width_mm)
-{
+HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D chunk, bool has_river,
+                                        std::int32_t river_width_mm) {
     HydraulicWorksPlan h{};
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
@@ -401,20 +385,15 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key,
         h.has_sluice_gate = true;
         h.has_undershot_waterwheel = true;
         h.has_inverted_u_siphon = ((w[0] & 1u) == 0u);
-        static constexpr std::array<const char*, 3> kMachines = {
-            "forge_trip_hammer", "ore_stamp_mill", "ventilation_bellows"
-        };
+        static constexpr std::array<const char*, 3> kMachines = {"forge_trip_hammer", "ore_stamp_mill",
+                                                                 "ventilation_bellows"};
         h.driven_machine = kMachines[w[1] % kMachines.size()];
     }
     return h;
 }
 
-SettlementPlan plan_settlement(const WorldKey& world_key,
-                               ChunkCoord3D chunk,
-                               Vec3Mm origin_mm,
-                               world::CultureId culture,
-                               world::SpatialAnchorChannel& anchors)
-{
+SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm origin_mm,
+                               world::CultureId culture, world::SpatialAnchorChannel& anchors) {
     SettlementPlan sp{};
     sp.culture = culture;
     std::array<std::uint8_t, 24> scope{};
@@ -425,32 +404,28 @@ SettlementPlan plan_settlement(const WorldKey& world_key,
     const auto st = derive_philox_stream(world_key, "ISLWE/HOLD/NAME", scope, 0u);
     const auto w = philox4x32_10(st.counter, st.key);
 
-    static constexpr std::array<const char*, 3> kDelverNames   = {"Khar-Dum", "Varn-Hold", "Durn-Delve"};
+    static constexpr std::array<const char*, 3> kDelverNames = {"Khar-Dum", "Varn-Hold", "Durn-Delve"};
     static constexpr std::array<const char*, 3> kDeepfolkNames = {"Sael-Vora", "Thul-Nai", "Orel-Vein"};
-    static constexpr std::array<const char*, 3> kWardenNames   = {"Ironwatch", "Deepgate", "Stoneward"};
-    if (culture == world::CultureId::Delver) sp.name = kDelverNames[w[0] % 3u];
-    else if (culture == world::CultureId::Deepfolk) sp.name = kDeepfolkNames[w[0] % 3u];
-    else sp.name = kWardenNames[w[0] % 3u];
+    static constexpr std::array<const char*, 3> kWardenNames = {"Ironwatch", "Deepgate", "Stoneward"};
+    if (culture == world::CultureId::Delver)
+        sp.name = kDelverNames[w[0] % 3u];
+    else if (culture == world::CultureId::Deepfolk)
+        sp.name = kDeepfolkNames[w[0] % 3u];
+    else
+        sp.name = kWardenNames[w[0] % 3u];
 
     sp.hydraulics = plan_hydraulic_works(world_key, chunk, true, 4'000);
 
     static constexpr std::array<SettlementPlotKind, 7> kAllPlots = {
-        SettlementPlotKind::CommonsHall,
-        SettlementPlotKind::HydraulicForge,
-        SettlementPlotKind::MushroomTerrace,
-        SettlementPlotKind::Cistern,
-        SettlementPlotKind::WatchBastion,
-        SettlementPlotKind::LiftHeadframe,
+        SettlementPlotKind::CommonsHall,     SettlementPlotKind::HydraulicForge, SettlementPlotKind::MushroomTerrace,
+        SettlementPlotKind::Cistern,         SettlementPlotKind::WatchBastion,   SettlementPlotKind::LiftHeadframe,
         SettlementPlotKind::DeepObservatory,
     };
 
     for (std::size_t i = 0; i < kAllPlots.size(); ++i) {
         const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>((i % 4u) * 8'500LL);
         const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>((i / 4u) * 9'500LL);
-        const AabbMm box{
-            Vec3Mm{gx, origin_mm.y, gz},
-            Vec3Mm{gx + 7'200LL, origin_mm.y + 5'200LL, gz + 7'800LL}
-        };
+        const AabbMm box{Vec3Mm{gx, origin_mm.y, gz}, Vec3Mm{gx + 7'200LL, origin_mm.y + 5'200LL, gz + 7'800LL}};
         const StableId pid = derive_stable_id(world_key, "ISLWE/HOLD/PLOT", scope, static_cast<std::uint32_t>(i));
         world::SpatialAnchor anc{pid, "settlement", box, 100u};
         if (anchors.try_reserve(anc)) {

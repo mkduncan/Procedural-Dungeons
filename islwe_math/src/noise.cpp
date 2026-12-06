@@ -9,9 +9,18 @@ namespace {
 
 // 12 cube-edge gradient vectors (§3.7)
 inline constexpr std::array<std::array<std::int64_t, 3>, 12> kGrad12 = {{
-    { 1,  1,  0}, {-1,  1,  0}, { 1, -1,  0}, {-1, -1,  0},
-    { 1,  0,  1}, {-1,  0,  1}, { 1,  0, -1}, {-1,  0, -1},
-    { 0,  1,  1}, { 0, -1,  1}, { 0,  1, -1}, { 0, -1, -1},
+    {1, 1, 0},
+    {-1, 1, 0},
+    {1, -1, 0},
+    {-1, -1, 0},
+    {1, 0, 1},
+    {-1, 0, 1},
+    {1, 0, -1},
+    {-1, 0, -1},
+    {0, 1, 1},
+    {0, -1, 1},
+    {0, 1, -1},
+    {0, -1, -1},
 }};
 
 inline PhiloxKey noise_key_from_world(const WorldKey& key, std::uint32_t salt) noexcept {
@@ -20,20 +29,14 @@ inline PhiloxKey noise_key_from_world(const WorldKey& key, std::uint32_t salt) n
     return PhiloxKey{k0, k1};
 }
 
-inline std::array<std::uint32_t, 4> lattice_hash(PhiloxKey pk,
-                                                 std::int64_t ix,
-                                                 std::int64_t iy,
-                                                 std::int64_t iz) noexcept
-{
+inline std::array<std::uint32_t, 4> lattice_hash(PhiloxKey pk, std::int64_t ix, std::int64_t iy,
+                                                 std::int64_t iz) noexcept {
     const auto ux = static_cast<std::uint64_t>(ix);
     const auto uy = static_cast<std::uint64_t>(iy);
     const auto uz = static_cast<std::uint64_t>(iz);
     const PhiloxCounter ctr{
-        static_cast<std::uint32_t>(ux),
-        static_cast<std::uint32_t>(uy),
-        static_cast<std::uint32_t>(uz),
-        static_cast<std::uint32_t>((ux >> 32) ^ ((uy >> 32) * 0x85EBCA6Bu) ^ ((uz >> 32) * 0xC2B2AE35u))
-    };
+        static_cast<std::uint32_t>(ux), static_cast<std::uint32_t>(uy), static_cast<std::uint32_t>(uz),
+        static_cast<std::uint32_t>((ux >> 32) ^ ((uy >> 32) * 0x85EBCA6Bu) ^ ((uz >> 32) * 0xC2B2AE35u))};
     return philox4x32_10(ctr, pk);
 }
 
@@ -63,11 +66,8 @@ constexpr std::int64_t frac_q16(std::int64_t coord_mm, std::int64_t wave_mm, std
 
 } // namespace
 
-GradNoise3Sample grad_noise3_q16(const WorldKey& key,
-                                 std::uint32_t salt,
-                                 Vec3Mm pos_mm,
-                                 std::int64_t wavelength_mm) noexcept
-{
+GradNoise3Sample grad_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,
+                                 std::int64_t wavelength_mm) noexcept {
     if (wavelength_mm <= 0) return {};
     std::int64_t ix = 0, iy = 0, iz = 0;
     const std::int64_t ux = frac_q16(pos_mm.x, wavelength_mm, ix);
@@ -111,10 +111,8 @@ GradNoise3Sample grad_noise3_q16(const WorldKey& key,
     const std::int64_t sxsz = mul_q16(sx, sz);
     const std::int64_t sxsysz = mul_q16(sxsy, sz);
 
-    const std::int64_t val = k0
-        + mul_q16(k1, sx) + mul_q16(k2, sy) + mul_q16(k3, sz)
-        + mul_q16(k4, sxsy) + mul_q16(k5, sysz) + mul_q16(k6, sxsz)
-        + mul_q16(k7, sxsysz);
+    const std::int64_t val = k0 + mul_q16(k1, sx) + mul_q16(k2, sy) + mul_q16(k3, sz) + mul_q16(k4, sxsy) +
+                             mul_q16(k5, sysz) + mul_q16(k6, sxsz) + mul_q16(k7, sxsysz);
 
     auto trilerp_grad = [&](int axis) -> std::int64_t {
         const std::int64_t c00 = lerp_q16(g[0][axis] * kOneQ16, g[1][axis] * kOneQ16, sx);
@@ -124,18 +122,18 @@ GradNoise3Sample grad_noise3_q16(const WorldKey& key,
         return lerp_q16(lerp_q16(c00, c10, sy), lerp_q16(c01, c11, sy), sz);
     };
 
-    const std::int64_t dval_dx = trilerp_grad(0) + mul_q16(dsx, k1 + mul_q16(k4, sy) + mul_q16(k6, sz) + mul_q16(k7, sysz));
-    const std::int64_t dval_dy = trilerp_grad(1) + mul_q16(dsy, k2 + mul_q16(k5, sz) + mul_q16(k4, sx) + mul_q16(k7, sxsz));
-    const std::int64_t dval_dz = trilerp_grad(2) + mul_q16(dsz, k3 + mul_q16(k6, sx) + mul_q16(k5, sy) + mul_q16(k7, sxsy));
+    const std::int64_t dval_dx =
+        trilerp_grad(0) + mul_q16(dsx, k1 + mul_q16(k4, sy) + mul_q16(k6, sz) + mul_q16(k7, sysz));
+    const std::int64_t dval_dy =
+        trilerp_grad(1) + mul_q16(dsy, k2 + mul_q16(k5, sz) + mul_q16(k4, sx) + mul_q16(k7, sxsz));
+    const std::int64_t dval_dz =
+        trilerp_grad(2) + mul_q16(dsz, k3 + mul_q16(k6, sx) + mul_q16(k5, sy) + mul_q16(k7, sxsy));
 
     return GradNoise3Sample{val, dval_dx, dval_dy, dval_dz};
 }
 
-std::int64_t value_noise3_q16(const WorldKey& key,
-                              std::uint32_t salt,
-                              Vec3Mm pos_mm,
-                              std::int64_t wavelength_mm) noexcept
-{
+std::int64_t value_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,
+                              std::int64_t wavelength_mm) noexcept {
     if (wavelength_mm <= 0) return 0;
     std::int64_t ix = 0, iy = 0, iz = 0;
     const std::int64_t sx = fade_q16(frac_q16(pos_mm.x, wavelength_mm, ix));
@@ -150,13 +148,13 @@ std::int64_t value_noise3_q16(const WorldKey& key,
         return std::clamp<std::int64_t>(v, -kOneQ16, kOneQ16);
     };
 
-    const std::int64_t c000 = corner_val(ix,     iy,     iz);
-    const std::int64_t c100 = corner_val(ix + 1, iy,     iz);
-    const std::int64_t c010 = corner_val(ix,     iy + 1, iz);
+    const std::int64_t c000 = corner_val(ix, iy, iz);
+    const std::int64_t c100 = corner_val(ix + 1, iy, iz);
+    const std::int64_t c010 = corner_val(ix, iy + 1, iz);
     const std::int64_t c110 = corner_val(ix + 1, iy + 1, iz);
-    const std::int64_t c001 = corner_val(ix,     iy,     iz + 1);
-    const std::int64_t c101 = corner_val(ix + 1, iy,     iz + 1);
-    const std::int64_t c011 = corner_val(ix,     iy + 1, iz + 1);
+    const std::int64_t c001 = corner_val(ix, iy, iz + 1);
+    const std::int64_t c101 = corner_val(ix + 1, iy, iz + 1);
+    const std::int64_t c011 = corner_val(ix, iy + 1, iz + 1);
     const std::int64_t c111 = corner_val(ix + 1, iy + 1, iz + 1);
 
     const std::int64_t x00 = lerp_q16(c000, c100, sx);
@@ -166,13 +164,8 @@ std::int64_t value_noise3_q16(const WorldKey& key,
     return lerp_q16(lerp_q16(x00, x10, sy), lerp_q16(x01, x11, sy), sz);
 }
 
-std::int64_t fbm_gradient_noise3(const WorldKey& key,
-                                 std::uint32_t salt,
-                                 Vec3Mm pos_mm,
-                                 std::int64_t base_wavelength_mm,
-                                 int octaves,
-                                 std::int64_t persistence_q16) noexcept
-{
+std::int64_t fbm_gradient_noise3(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,
+                                 std::int64_t base_wavelength_mm, int octaves, std::int64_t persistence_q16) noexcept {
     const int k = std::clamp(octaves, 1, 8);
     std::int64_t sum = 0;
     std::int64_t norm = 0;
@@ -189,11 +182,7 @@ std::int64_t fbm_gradient_noise3(const WorldKey& key,
     return (norm > 0) ? div_q16(sum, norm) : 0LL;
 }
 
-Worley3Sample worley3_q16(const WorldKey& key,
-                          std::uint32_t salt,
-                          Vec3Mm pos_mm,
-                          std::int64_t cell_size_mm) noexcept
-{
+Worley3Sample worley3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm, std::int64_t cell_size_mm) noexcept {
     if (cell_size_mm <= 0) return {};
     std::int64_t cx = 0, cy = 0, cz = 0;
     const std::int64_t fx = frac_q16(pos_mm.x, cell_size_mm, cx);
@@ -219,10 +208,9 @@ Worley3Sample worley3_q16(const WorldKey& key,
                 const std::int64_t ddy = static_cast<std::int64_t>(dy) * kOneQ16 + jy - fy;
                 const std::int64_t ddz = static_cast<std::int64_t>(dz) * kOneQ16 + jz - fz;
 
-                const std::uint64_t dist_sq =
-                    static_cast<std::uint64_t>(ddx * ddx) +
-                    static_cast<std::uint64_t>(ddy * ddy) +
-                    static_cast<std::uint64_t>(ddz * ddz);
+                const std::uint64_t dist_sq = static_cast<std::uint64_t>(ddx * ddx) +
+                                              static_cast<std::uint64_t>(ddy * ddy) +
+                                              static_cast<std::uint64_t>(ddz * ddz);
 
                 if (dist_sq < best1_sq) {
                     best2_sq = best1_sq;

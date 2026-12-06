@@ -1,0 +1,22 @@
+# LeakSanitizer (LSan) suppression list for Gate 8 on Mesa Lavapipe (software Vulkan 1.3).
+#
+# Purpose: keep leak detection ENABLED (detect_leaks=1) for all ISLWE engine,
+# renderer, platform, audio, and test code during Gate 8 ASan+UBSan CI runs
+# while suppressing only driver-owned, process-lifetime allocations inside the
+# Vulkan loader, Mesa Gallium/Lavapipe software ICD, and its LLVM JIT backend.
+#
+# Why the CI sanitizer job preloads libvulkan_lvp.so via LD_PRELOAD:
+#   vkDestroyInstance() calls dlclose() on Mesa's ICD before LSan runs at
+#   process exit, which would unmap Lavapipe's symbols and turn driver frames
+#   into `(<unknown module>)`. Preloading the ICD keeps its ELF mapping intact
+#   so LSan resolves every frame accurately and only driver-owned shared
+#   objects below are ever matched (never islwe_* or application code).
+
+leak:libvulkan_lvp.so
+leak:libvulkan.so
+leak:libLLVM
+leak:libgallium
+leak:libmesa
+leak:libdrm
+leak:libVkLayer_khronos_validation.so
+leak:ld-linux

@@ -39,30 +39,28 @@ struct CaveSample {
                                                    const WorldPosition& pos) noexcept;
 
 // Causal 8-process speleogenesis dispatcher ALG-CAVE-DISPATCH-v2 (§7.1)
-[[nodiscard]] CaveSample sample_cave(const geology::GeologyContext& ctx,
-                                     const WorldPosition& pos,
+[[nodiscard]] CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& pos,
                                      const geology::GeologySample& geo) noexcept;
 
 // Mathematically Proven Single-Component Z^3 Spanning Portal Lattice (§7.3)
-// Exact verbatim function guaranteeing 100% reachability in Z^3 and on every horizontal plane cy in Z!
-[[nodiscard]] constexpr bool is_forced_spanning_portal_3d(
-    std::int64_t ix, std::int64_t iy, std::int64_t iz, int axis) noexcept
-{
+// Exact verbatim function guaranteeing 100% reachability in Z^3 and on every horizontal plane cy in Z.
+[[nodiscard]] constexpr bool is_forced_spanning_portal_3d(std::int64_t ix, std::int64_t iy, std::int64_t iz,
+                                                          int axis) noexcept {
     const std::int64_t y_par = floor_mod(iy, 2LL);
     if (axis == 0) { // X-face between lx = ix - 1 and ix on plane iy
         if (iy == 0 && iz == 0 && (ix == 0 || ix == 1)) return true;
         const std::int64_t lx = ix - 1;
-        const std::int64_t u  = (lx - iz) + y_par;
+        const std::int64_t u = (lx - iz) + y_par;
         if (floor_mod(u, 2LL) == 0) return true;
-        const std::int64_t m  = floor_div(u, 2LL);
+        const std::int64_t m = floor_div(u, 2LL);
         return floor_mod(lx + iz + 2LL * m + iy, 4LL) == 1;
     }
     if (axis == 2) { // Z-face between tz = iz - 1 and iz on plane iy
         if (iy == 0 && ix == 0 && (iz == 0 || iz == 1)) return true;
         const std::int64_t tz = iz - 1;
-        const std::int64_t u  = (ix - tz) + y_par;
+        const std::int64_t u = (ix - tz) + y_par;
         if (floor_mod(u, 2LL) != 0) return true;
-        const std::int64_t m  = floor_div(u, 2LL);
+        const std::int64_t m = floor_div(u, 2LL);
         return floor_mod(ix + tz + 2LL * m + 3LL * iy, 8LL) == 2;
     }
     if (axis == 1) { // Y-face (vertical vadose shaft / stair / winze) between by = iy - 1 and iy
@@ -76,18 +74,15 @@ struct CaveSample {
 struct SharedPortal3D {
     bool open{false};
     bool forced_spanning{false};
-    int axis{0}; // 0=X, 1=Y, 2=Z
-    std::int32_t offset_u_mm{16'384}; // Position along face tangent U in [4096..28672]
-    std::int32_t offset_v_mm{16'384}; // Position along face tangent V in [4096..28672]
+    int axis{0};                      // 0=X, 1=Y, 2=Z
+    std::int32_t offset_u_mm{16'384}; // Position along face tangent U in [4096.28672]
+    std::int32_t offset_v_mm{16'384}; // Position along face tangent V in [4096.28672]
     std::int32_t radius_mm{3200};
 };
 
 // Purely boundary-keyed shared portal evaluation (zero inter-chunk communication) (§7.3)
-[[nodiscard]] SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key,
-                                                      std::int64_t ix,
-                                                      std::int64_t iy,
-                                                      std::int64_t iz,
-                                                      int axis) noexcept;
+[[nodiscard]] SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key, std::int64_t ix, std::int64_t iy,
+                                                      std::int64_t iz, int axis) noexcept;
 
 // 3D CaveSkeleton Weaving & Capability Graphs (§7.2)
 struct CaveNode {
@@ -117,8 +112,7 @@ struct CaveSkeleton {
     std::size_t g_fluid_edges{0};
 };
 
-[[nodiscard]] CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
-                                                  ChunkCoord3D chunk,
+[[nodiscard]] CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chunk,
                                                   const CaveSample& cave_sample);
 
 // Eight-Class Grounded Speleothem Mineralogy (§7.4)
@@ -141,15 +135,12 @@ struct SpeleothemInstance {
     std::int32_t root_burial_mm{0}; // +1450 mm into ceiling / -650 mm into floor
     std::uint16_t mat_id{7};
     bool emits_drips{false};
-    std::int32_t structural_support_mm{0}; // Joined columns contribute roof support to Rho!
+    std::int32_t structural_support_mm{0}; // Joined columns contribute roof support to Rho.
 };
 
 // Generates grounded speleothems by ray-marching SDF and verifying solid overburden (§7.4)
-[[nodiscard]] std::vector<SpeleothemInstance> generate_speleothems(
-    const WorldKey& world_key,
-    ChunkCoord3D chunk,
-    Vec3Mm chunk_origin_mm,
-    const CaveSample& cave_sample,
-    const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn);
+[[nodiscard]] std::vector<SpeleothemInstance>
+generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
+                     const CaveSample& cave_sample, const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn);
 
 } // namespace islwe::generation::speleogenesis

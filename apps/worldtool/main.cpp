@@ -1,9 +1,11 @@
 #include "islwe/tools/tools_common.hpp"
 
+#include <cstdio>
+#include <exception>
 #include <iostream>
 
 // World inspection & maintenance CLI: diff, repair, compact, seedscan, conformance, slo (§18.3)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
@@ -26,7 +28,8 @@ int main(int argc, char** argv) {
     JsonValue out = JsonValue::object();
     if (cmd == "diff") {
         if (args.positional.size() < 2u) {
-            out["ok"] = false; out["error"] = "usage: islwe_worldtool diff <a.islwe> <b.islwe>";
+            out["ok"] = false;
+            out["error"] = "usage: islwe_worldtool diff <a.islwe> <b.islwe>";
         } else {
             out = tools::diff_world_containers(args.positional[0], args.positional[1]);
         }
@@ -50,4 +53,10 @@ int main(int argc, char** argv) {
 
     std::cout << out.to_canonical_json() << "\n";
     return out["ok"].as_bool() ? 0 : 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

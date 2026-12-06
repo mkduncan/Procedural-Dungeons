@@ -12,7 +12,7 @@
 namespace islwe::world::streaming {
 
 inline constexpr std::size_t kMaxCachedChunkMeshes = 96;
-inline constexpr std::size_t kMaxCachedChunkPlans  = 320;
+inline constexpr std::size_t kMaxCachedChunkPlans = 320;
 
 enum class StreamableKind : std::uint8_t {
     ChunkPlan = 0,

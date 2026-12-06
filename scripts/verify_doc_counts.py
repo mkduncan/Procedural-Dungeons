@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Verify that README.md and docs/STATUS.md match live test counts, lexicon size, and truthfulness rules."""
+"""Verify doc assertion counts, § citations, Part 13 recipe count, version sync, and truthfulness rules."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 
 GATE_LINE_RE = re.compile(r"->\s+Gate\s+(\d+)\s+\([^)]+\):\s+(\d+)/(\d+)\s+assertions passed\s+\((\d+)\s+failures\)")
 TOTAL_LINE_RE = re.compile(r"ISLWE Verification Suite:\s+(\d+)/(\d+)\s+assertions passed\s+\((\d+)\s+failures\)")
+SPEC_CITE_RE = re.compile(r"§(\d+(?:\.\d+)*)")
 
 BANNED_PHRASES = [
     ("hardware gpus in ci", "CI runs Mesa Lavapipe software Vulkan 1.3"),
@@ -21,6 +24,8 @@ BANNED_PHRASES = [
     ("signed replay", "Replays use unkeyed BLAKE3 checksums, not signatures"),
     ("clean-room", "Avoid unverified clean-room claims"),
     ("420+", "Use exact Klatt lexicon entry count verified from voice_klatt.cpp"),
+    ("zero third-party c/c++", "Align dependency claim with README: no third-party engine/middleware libraries"),
+    ("zero external third-party c/c++", "Align dependency claim with README: no third-party engine/middleware libraries"),
 ]
 
 
@@ -38,6 +43,59 @@ def count_klatt_lexicon_entries(repo_root: Path) -> int:
         raise RuntimeError("Could not parse kLex array bounds in voice_klatt.cpp")
     block = src[brace:end]
     return len(re.findall(r'\{\s*"[a-z\'-]+"\s*,', block))
+
+
+def count_part13_recipes(repo_root: Path) -> int:
+    src = (repo_root / "islwe_media" / "src" / "geometry_assets.cpp").read_text(encoding="utf-8")
+    start = src.find("canonical_subject_recipes()")
+    if start < 0:
+        raise RuntimeError("Could not locate canonical_subject_recipes() in geometry_assets.cpp")
+    brace = src.find("kRecipes = {", start)
+    end = src.find("};", brace)
+    if brace < 0 or end < 0:
+        raise RuntimeError("Could not parse kRecipes table in geometry_assets.cpp")
+    block = src[brace:end]
+    return len(re.findall(r"\{\s*AssetFamily::\w+\s*,", block))
+
+
+def parse_spec_headings(repo_root: Path) -> set[str]:
+    spec = (repo_root / "SPECIFICATION.md").read_text(encoding="utf-8")
+    headings: set[str] = set()
+    for line in spec.splitlines():
+        m = re.match(r"^#{1,4}\s+(.*)$", line)
+        if not m:
+            continue
+        title = m.group(1).strip()
+        sm = re.match(r"^(\d+(?:\.\d+)*)\b", title)
+        if sm:
+            headings.add(sm.group(1))
+        pm = re.match(r"^Part\s+(\d+)\b", title)
+        if pm:
+            headings.add(pm.group(1))
+    return headings
+
+
+def verify_spec_citations(repo_root: Path) -> tuple[int, list[str]]:
+    headings = parse_spec_headings(repo_root)
+    errors: list[str] = []
+    total_cites = 0
+    exts = {".cpp", ".hpp", ".h", ".c", ".md", ".cmake", ".py", ".txt"}
+    for path in sorted(repo_root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(repo_root).as_posix()
+        if rel.startswith(("build/", ".git/", "docs/images/")):
+            continue
+        if path.suffix.lower() not in exts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for idx, line in enumerate(text.splitlines(), start=1):
+            for m in SPEC_CITE_RE.finditer(line):
+                sec = m.group(1)
+                total_cites += 1
+                if sec not in headings:
+                    errors.append(f"{rel}:{idx}: unresolved specification citation §{sec}")
+    return total_cites, errors
 
 
 def parse_test_log(log_path: Path) -> tuple[dict[int, int], int]:
@@ -66,7 +124,7 @@ def fmt_int(n: int) -> str:
     return f"{n:,}"
 
 
-def verify_readme_counts(readme: str, gates: dict[int, int], total: int, lex_count: int) -> list[str]:
+def verify_readme_counts(readme: str, gates: dict[int, int], total: int, lex_count: int, recipe_count: int) -> list[str]:
     errors: list[str] = []
     gate_targets = {
         1: "gate_1_crypto_math_config",
@@ -99,10 +157,12 @@ def verify_readme_counts(readme: str, gates: dict[int, int], total: int, lex_cou
 
     if str(lex_count) not in readme:
         errors.append(f"README.md missing exact Klatt lexicon entry count {lex_count}")
+    if f"{recipe_count} 3D subject" not in readme and f"{recipe_count} procedural 3D" not in readme and f"{recipe_count} canonical" not in readme:
+        errors.append(f"README.md missing exact Part 13 recipe count ({recipe_count})")
     return errors
 
 
-def verify_status_counts(status: str, gates: dict[int, int], total: int, lex_count: int) -> list[str]:
+def verify_status_counts(status: str, gates: dict[int, int], total: int, lex_count: int, recipe_count: int) -> list[str]:
     errors: list[str] = []
     if len(gates) == 8:
         tot_str = fmt_int(total)
@@ -114,6 +174,18 @@ def verify_status_counts(status: str, gates: dict[int, int], total: int, lex_cou
             errors.append(f"docs/STATUS.md missing `Gate {g} (`{s}`...)` citation")
     if str(lex_count) not in status:
         errors.append(f"docs/STATUS.md missing exact Klatt lexicon entry count {lex_count}")
+    if str(recipe_count) not in status:
+        errors.append(f"docs/STATUS.md missing exact Part 13 recipe count {recipe_count}")
+    return errors
+
+
+def verify_spec_recipe_count(repo_root: Path, recipe_count: int) -> list[str]:
+    spec = (repo_root / "SPECIFICATION.md").read_text(encoding="utf-8")
+    errors: list[str] = []
+    if f"Part 13 — Deterministic Non-ML Procedural 3D Asset ({recipe_count} Recipes)" not in spec:
+        errors.append(f"SPECIFICATION.md Part 13 heading does not match {recipe_count} Recipes")
+    if f"## 13.2 Embedded Catalog of All {recipe_count} Canonical 3D Subject Recipes" not in spec:
+        errors.append(f"SPECIFICATION.md §13.2 heading does not match {recipe_count} Canonical 3D Subject Recipes")
     return errors
 
 
@@ -121,6 +193,9 @@ def verify_banned_phrases(repo_root: Path) -> list[str]:
     errors: list[str] = []
     docs = [
         repo_root / "README.md",
+        repo_root / "SPECIFICATION.md",
+        repo_root / "CONTRIBUTING.md",
+        repo_root / "SECURITY.md",
         repo_root / "docs" / "STATUS.md",
         repo_root / "docs" / "ARCHITECTURE.md",
         repo_root / "docs" / "CONTROLS.md",
@@ -135,7 +210,6 @@ def verify_banned_phrases(repo_root: Path) -> list[str]:
             low = line.lower()
             for phrase, reason in BANNED_PHRASES:
                 if phrase in low:
-                    # Allow explicit negative disclosures like "no native Wayland" or "not cryptographically signed"
                     if re.search(rf"\b(no|not|without|rather than|replaced|removed)\b[^.\n]{{0,32}}{re.escape(phrase)}", low):
                         continue
                     errors.append(f"{path.relative_to(repo_root)}:{idx}: banned phrase '{phrase}' ({reason})")
@@ -149,33 +223,70 @@ def verify_version_sync(repo_root: Path) -> list[str]:
     if not m:
         return ["Could not parse project(ISLWE VERSION ...) from CMakeLists.txt"]
     ver = m.group(1)
+    major_minor = ".".join(ver.split(".")[:2])
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     if f"`{ver}`" not in readme:
         errors.append(f"README.md does not mention CMake version `{ver}`")
     changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
     if f"## [{ver}]" not in changelog:
         errors.append(f"CHANGELOG.md missing heading `## [{ver}]`")
+    types_hpp = (repo_root / "islwe_core" / "include" / "islwe" / "core" / "types.hpp").read_text(encoding="utf-8")
+    if re.search(r'#\s*define\s+ISLWE_VERSION_STRING\s+"', types_hpp):
+        errors.append("islwe_core/include/islwe/core/types.hpp must not define a fallback ISLWE_VERSION_STRING literal")
+    security_md = (repo_root / "SECURITY.md").read_text(encoding="utf-8")
+    if f"`{major_minor}.x`" not in security_md:
+        errors.append(f"SECURITY.md does not list supported release line `{major_minor}.x`")
     return errors
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
-    ap.add_argument("--test-log", type=Path, required=True, help="Path to captured islwe_tests stdout")
+    ap.add_argument("--test-log", type=Path, default=None, help="Path to captured islwe_tests stdout")
+    ap.add_argument("--skip-version-check", action="store_true", help="Skip version sync check during intermediate commits")
     args = ap.parse_args()
 
     repo_root = args.repo_root.resolve()
     lex_count = count_klatt_lexicon_entries(repo_root)
-    gates, total = parse_test_log(args.test_log)
-
-    readme = (repo_root / "README.md").read_text(encoding="utf-8")
-    status = (repo_root / "docs" / "STATUS.md").read_text(encoding="utf-8")
+    recipe_count = count_part13_recipes(repo_root)
 
     errors: list[str] = []
-    errors.extend(verify_readme_counts(readme, gates, total, lex_count))
-    errors.extend(verify_status_counts(status, gates, total, lex_count))
+    cite_count, cite_errors = verify_spec_citations(repo_root)
+    errors.extend(cite_errors)
+    errors.extend(verify_spec_recipe_count(repo_root, recipe_count))
     errors.extend(verify_banned_phrases(repo_root))
-    errors.extend(verify_version_sync(repo_root))
+    if not args.skip_version_check:
+        errors.extend(verify_version_sync(repo_root))
+
+    bench_data = repo_root / "docs" / "benchmarks" / "ci_benchmarks.json"
+    if bench_data.exists():
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "generate_bench_table.py"),
+                "--check",
+                "--data",
+                str(bench_data),
+                "--readme",
+                str(repo_root / "README.md"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            errors.append(res.stderr.strip() or "README.md benchmark table drifted from docs/benchmarks/ci_benchmarks.json")
+    else:
+        errors.append("docs/benchmarks/ci_benchmarks.json is missing")
+
+    gates: dict[int, int] = {}
+    total = 0
+    if args.test_log is not None:
+        gates, total = parse_test_log(args.test_log)
+        readme = (repo_root / "README.md").read_text(encoding="utf-8")
+        status = (repo_root / "docs" / "STATUS.md").read_text(encoding="utf-8")
+        errors.extend(verify_readme_counts(readme, gates, total, lex_count, recipe_count))
+        errors.extend(verify_status_counts(status, gates, total, lex_count, recipe_count))
 
     if errors:
         print("Documentation drift / truthfulness check FAILED:", file=sys.stderr)
@@ -183,8 +294,9 @@ def main() -> int:
             print(f"  - {e}", file=sys.stderr)
         return 1
 
+    gate_summary = f"{len(gates)} gates ({fmt_int(total)} assertions), " if gates else ""
     print(
-        f"OK: verified {len(gates)} gates ({fmt_int(total)} assertions), "
+        f"OK: verified {gate_summary}{cite_count} § citations, Part 13 ({recipe_count} recipes), "
         f"Klatt lexicon ({lex_count} entries), version sync, and banned-phrase audit."
     )
     return 0

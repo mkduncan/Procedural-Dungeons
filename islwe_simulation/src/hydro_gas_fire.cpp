@@ -11,14 +11,14 @@ namespace {
 
 // Molar masses (g/mol * 100) for buoyancy sorting against standard air (28.97 g/mol = 2897)
 inline constexpr std::array<std::int32_t, 8> kMolarMassCenti = {
-    2801, // N2
-    3200, // O2
-    4401, // CO2 (heavy -> Zone 0)
-    1604, // CH4 (light -> Zone 2)
-    2801, // CO (slightly buoyant warm -> Zone 2)
-    3408, // H2S (heavy -> Zone 0)
-    22200,// RadonTrace (very heavy -> Zone 0)
-    2950  // SmokeSpores
+    2801,  // N2
+    3200,  // O2
+    4401,  // CO2 (heavy -> Zone 0)
+    1604,  // CH4 (light -> Zone 2)
+    2801,  // CO (slightly buoyant warm -> Zone 2)
+    3408,  // H2S (heavy -> Zone 0)
+    22200, // RadonTrace (very heavy -> Zone 0)
+    2950   // SmokeSpores
 };
 
 inline std::int64_t chamber_water_level_mm(const world::HydroChamberNode& c) noexcept {
@@ -26,7 +26,8 @@ inline std::int64_t chamber_water_level_mm(const world::HydroChamberNode& c) noe
     const std::int64_t h = std::max<std::int64_t>(1000LL, c.ceil_y_mm - c.floor_y_mm);
     const WideInt128 num = wide_mul_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, c.water_mL)),
                                         static_cast<std::uint64_t>(h));
-    const std::int64_t fill_mm = static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(c.capacity_mL))).lo);
+    const std::int64_t fill_mm =
+        static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(c.capacity_mL))).lo);
     return c.floor_y_mm + std::min(h, fill_mm);
 }
 
@@ -46,13 +47,15 @@ inline void update_sealed_air_bell_pressure(world::HydroChamberNode& c) noexcept
     // Boyle's law: P = P_atm * (0.5 * V_cap) / v_gas * (T / 286K)
     const std::int64_t v_ref = std::max<std::int64_t>(v_min, c.capacity_mL / 2LL);
     const WideInt128 num = wide_mul_u64(101'325ull, static_cast<std::uint64_t>(v_ref));
-    const std::int64_t p_raw = static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(v_gas))).lo);
+    const std::int64_t p_raw =
+        static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(v_gas))).lo);
     c.pressure_Pa = static_cast<std::int32_t>(std::clamp<std::int64_t>(p_raw, 40'000LL, 500'000LL));
 }
 
 inline std::int64_t zone_total_umol(const world::HydroChamberNode& c, std::uint8_t zone) noexcept {
     std::int64_t sum = 0;
-    for (int s = 0; s < 8; ++s) sum += std::max<std::int64_t>(0LL, c.gas_umol[zone][s]);
+    for (int s = 0; s < 8; ++s)
+        sum += std::max<std::int64_t>(0LL, c.gas_umol[zone][s]);
     return sum;
 }
 
@@ -60,9 +63,11 @@ inline std::int64_t zone_total_umol(const world::HydroChamberNode& c, std::uint8
 
 std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
     std::int64_t total = 0;
-    for (const auto& ch : w.Hcal.chambers) total += ch.water_mL;
+    for (const auto& ch : w.Hcal.chambers)
+        total += ch.water_mL;
     for (const auto& [cc, grid] : w.Hcal.surge_grids) {
-        for (std::int64_t cell_mL : grid.water_mL) total += cell_mL;
+        for (std::int64_t cell_mL : grid.water_mL)
+            total += cell_mL;
     }
     return total;
 }
@@ -121,7 +126,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ms) {
         std::int64_t transfer_mL = (q_rate * static_cast<std::int64_t>(dt_ms)) / 1000LL;
         // Clamp to exact physical bounds (prevent overshoot past head equilibrium or capacity)
         const std::int64_t max_room = std::max<std::int64_t>(0LL, recv.capacity_mL - recv.water_mL);
-        transfer_mL = std::clamp<std::int64_t>(transfer_mL, 0LL, std::min({donor.water_mL, max_room, donor.water_mL / 2 + 1}));
+        transfer_mL =
+            std::clamp<std::int64_t>(transfer_mL, 0LL, std::min({donor.water_mL, max_room, donor.water_mL / 2 + 1}));
 
         donor.water_mL -= transfer_mL;
         recv.water_mL += transfer_mL;
@@ -132,14 +138,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ms) {
     }
 }
 
-bool inject_flash_flood_surge(world::World& w,
-                              std::uint32_t donor_chamber_idx,
-                              ChunkCoord3D chunk,
-                              int cell_x,
-                              int cell_z,
-                              std::int64_t volume_mL,
-                              std::uint32_t target_sump_idx)
-{
+bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
+                              int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx) {
     if (donor_chamber_idx >= w.Hcal.chambers.size() || target_sump_idx >= w.Hcal.chambers.size()) return false;
     auto& donor = w.Hcal.chambers[donor_chamber_idx];
     const std::int64_t take = std::clamp<std::int64_t>(volume_mL, 0LL, donor.water_mL);
@@ -152,14 +152,11 @@ bool inject_flash_flood_surge(world::World& w,
     const int cx = std::clamp(cell_x, 0, 31);
     const int cz = std::clamp(cell_z, 0, 31);
     donor.water_mL -= take;
-    grid.water_mL[static_cast<std::size_t>(cz * 32 + cx)] += take;
+    grid.water_mL[static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx)] += take;
     return true;
 }
 
-world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
-                                                 ChunkCoord3D chunk,
-                                                 std::uint32_t target_sump_idx)
-{
+world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t target_sump_idx) {
     auto& grid = w.Hcal.surge_grids[chunk];
     grid.chunk = chunk;
     grid.target_sump_node = target_sump_idx;
@@ -167,23 +164,21 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
     return grid;
 }
 
-Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
-                                   int cell_x,
-                                   int cell_z,
-                                   Vec3Mm entity_vel_mm_s,
-                                   std::int32_t cross_section_cm2) noexcept
-{
+Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid, int cell_x, int cell_z, Vec3Mm entity_vel_mm_s,
+                                   std::int32_t cross_section_cm2) noexcept {
     if (!grid.active || cross_section_cm2 <= 0) return Vec3Mm{};
     const int cx = std::clamp(cell_x, 0, 31);
     const int cz = std::clamp(cell_z, 0, 31);
-    const std::size_t idx = static_cast<std::size_t>(cz * 32 + cx);
+    const std::size_t idx = static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx);
     const std::int64_t cell_mL = grid.water_mL[idx];
     if (cell_mL <= 1049LL) return Vec3Mm{}; // < 1 mm film exerts negligible drag
 
     const std::int64_t depth_mm = std::max<std::int64_t>(1LL, cell_mL / 1049LL);
     // Estimate horizontal water velocity (mm/s) from net pipe volumetric flux (mL per 50 ms step)
-    const std::int64_t net_fx_mL = static_cast<std::int64_t>(grid.flux_e_mL[idx]) - static_cast<std::int64_t>(grid.flux_w_mL[idx]);
-    const std::int64_t net_fz_mL = static_cast<std::int64_t>(grid.flux_s_mL[idx]) - static_cast<std::int64_t>(grid.flux_n_mL[idx]);
+    const std::int64_t net_fx_mL =
+        static_cast<std::int64_t>(grid.flux_e_mL[idx]) - static_cast<std::int64_t>(grid.flux_w_mL[idx]);
+    const std::int64_t net_fz_mL =
+        static_cast<std::int64_t>(grid.flux_s_mL[idx]) - static_cast<std::int64_t>(grid.flux_n_mL[idx]);
     const std::int64_t denom_h = std::max<std::int64_t>(50LL, depth_mm);
     const std::int64_t vw_x = std::clamp<std::int64_t>((net_fx_mL * 20LL) / denom_h, -12'000LL, 12'000LL);
     const std::int64_t vw_z = std::clamp<std::int64_t>((net_fz_mL * 20LL) / denom_h, -12'000LL, 12'000LL);
@@ -197,7 +192,8 @@ Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
 
     // Scale submerged cross-section up to full area at 1,200 mm submergence
     const std::int64_t sub_num = std::min<std::int64_t>(1200LL, depth_mm);
-    const std::int64_t a_eff_cm2 = std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(cross_section_cm2) * sub_num) / 1200LL);
+    const std::int64_t a_eff_cm2 =
+        std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(cross_section_cm2) * sub_num) / 1200LL);
 
     // F_mN = 0.5 * rho(1000) * Cd(1.1) * A_m2 * |dv| * dv = (55 * A_cm2 * |dv|_mm_s * dv_mm_s) / 1,000,000
     const std::int64_t coeff = 55LL * a_eff_cm2 * speed_mm_s;
@@ -216,7 +212,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 
     // Parallel Jacobi snapshot across all resident surge grids: workers read strictly from immutable
     // grid snapshots and emit per-grid delta/spill buffers merged in canonical sorted ChunkCoord3D order
-    // (100% bit-identical across 1T..NT and exact 1 mL conservation, §8.1).
+    // (100% bit-identical across 1T.NT and exact 1 mL conservation, §8.1).
     std::vector<ChunkCoord3D> keys;
     std::vector<world::FlashFloodGrid*> grids;
     keys.reserve(w.Hcal.surge_grids.size());
@@ -250,7 +246,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 
         for (int z = 0; z < 32; ++z) {
             for (int x = 0; x < 32; ++x) {
-                const std::size_t idx = static_cast<std::size_t>(z * 32 + x);
+                const std::size_t idx = static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x);
                 const std::int64_t cur_mL = grid.water_mL[idx];
                 if (cur_mL <= 0) continue;
 
@@ -269,10 +265,20 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                     ChunkCoord3D ncc = cc;
                     int tx = nx;
                     int tz = nz;
-                    if (tx < 0)       { --ncc.x; tx = 31; }
-                    else if (tx > 31) { ++ncc.x; tx = 0;  }
-                    if (tz < 0)       { --ncc.z; tz = 31; }
-                    else if (tz > 31) { ++ncc.z; tz = 0;  }
+                    if (tx < 0) {
+                        --ncc.x;
+                        tx = 31;
+                    } else if (tx > 31) {
+                        ++ncc.x;
+                        tx = 0;
+                    }
+                    if (tz < 0) {
+                        --ncc.z;
+                        tz = 31;
+                    } else if (tz > 31) {
+                        ++ncc.z;
+                        tz = 0;
+                    }
 
                     const world::FlashFloodGrid* ngrid = &grid;
                     if (!(ncc == cc)) {
@@ -280,8 +286,9 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                         if (it == w.Hcal.surge_grids.end()) return nt;
                         ngrid = &it->second;
                     }
-                    const std::size_t ni = static_cast<std::size_t>(tz * 32 + tx);
-                    const std::int64_t h_nb = static_cast<std::int64_t>(ngrid->floor_mm[ni]) + (ngrid->water_mL[ni] / 1049LL);
+                    const std::size_t ni = static_cast<std::size_t>(tz) * 32u + static_cast<std::size_t>(tx);
+                    const std::int64_t h_nb =
+                        static_cast<std::int64_t>(ngrid->floor_mm[ni]) + (ngrid->water_mL[ni] / 1049LL);
                     nt.target_cc = ncc;
                     nt.target_idx = ni;
                     nt.valid = true;
@@ -299,9 +306,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                 const std::int64_t sum_out = nb_n.raw_out_mL + nb_s.raw_out_mL + nb_e.raw_out_mL + nb_w.raw_out_mL;
                 if (sum_out > 0) {
                     const std::int64_t cap_out = std::min<std::int64_t>(cur_mL, sum_out);
-                    auto scale = [&](std::int64_t o) -> std::int64_t {
-                        return (o * cap_out) / sum_out;
-                    };
+                    auto scale = [&](std::int64_t o) -> std::int64_t { return (o * cap_out) / sum_out; };
                     const std::int64_t fn = scale(nb_n.raw_out_mL);
                     const std::int64_t fs = scale(nb_s.raw_out_mL);
                     const std::int64_t fe = scale(nb_e.raw_out_mL);
@@ -332,7 +337,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
     if (jobs && jobs->worker_count() > 1u && grids.size() > 1u) {
         jobs->parallel_for_deterministic(grids.size(), eval_grid);
     } else {
-        for (std::size_t gi = 0; gi < grids.size(); ++gi) eval_grid(gi);
+        for (std::size_t gi = 0; gi < grids.size(); ++gi)
+            eval_grid(gi);
     }
 
     // Canonical deterministic merge in sorted ChunkCoord3D order
@@ -355,13 +361,15 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
             auto& sump = w.Hcal.chambers[grid.target_sump_node];
             const std::size_t drain_idx = 31u * 32u + 31u;
             const std::int64_t room = std::max<std::int64_t>(0LL, sump.capacity_mL - sump.water_mL);
-            const std::int64_t drain = std::min({nw[drain_idx], room, std::max<std::int64_t>(1000LL, nw[drain_idx] / 4)});
+            const std::int64_t drain =
+                std::min({nw[drain_idx], room, std::max<std::int64_t>(1000LL, nw[drain_idx] / 4)});
             nw[drain_idx] -= drain;
             sump.water_mL += drain;
         }
 
         std::int64_t total_rem = 0;
-        for (std::int64_t v : nw) total_rem += v;
+        for (std::int64_t v : nw)
+            total_rem += v;
         if (total_rem > 0) {
             grid.active = true;
             for (auto& fire : w.Rho.fires) {
@@ -375,12 +383,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
     }
 }
 
-world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
-                                               ChunkCoord3D chunk,
-                                               std::uint32_t parent_chamber_idx,
-                                               std::int32_t draft_vx_mm_s,
-                                               std::int32_t draft_vz_mm_s)
-{
+world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t parent_chamber_idx,
+                                               std::int32_t draft_vx_mm_s, std::int32_t draft_vz_mm_s) {
     auto it = w.Hcal.gas_grids.find(chunk);
     if (it != w.Hcal.gas_grids.end() && it->second.active) {
         it->second.draft_vx_mm_s = draft_vx_mm_s;
@@ -403,10 +407,12 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
         }
     }
 
-    constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
+    constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(world::SpatialGasGrid::kDimX) *
+                                         static_cast<std::int64_t>(world::SpatialGasGrid::kDimZ);
     for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
         for (int s = 0; s < 8; ++s) {
-            const std::int64_t total = std::max<std::int64_t>(0LL, base_zones[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)]);
+            const std::int64_t total =
+                std::max<std::int64_t>(0LL, base_zones[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)]);
             const std::int64_t per_cell = total / kHorizCells;
             const std::int64_t rem = total - per_cell * kHorizCells;
             for (int z = 0; z < world::SpatialGasGrid::kDimZ; ++z) {
@@ -426,7 +432,8 @@ std::int64_t total_spatial_gas_umol(const world::World& w, world::GasSpecies sp)
     std::int64_t tot = 0;
     for (const auto& [cc, grid] : w.Hcal.gas_grids) {
         (void)cc;
-        for (const auto& cell : grid.gas_umol) tot += cell[si];
+        for (const auto& cell : grid.gas_umol)
+            tot += cell[si];
     }
     return tot;
 }
@@ -467,8 +474,10 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 
         // Horizontal upwind draft fraction (in basis points / 10000) + isotropic diffusion
         const std::int64_t diff_bp = std::min<std::int64_t>(250LL, std::max<std::int64_t>(20LL, (dt_ms * 2LL)));
-        const std::int64_t adv_x_bp = std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vx_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
-        const std::int64_t adv_z_bp = std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vz_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
+        const std::int64_t adv_x_bp =
+            std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vx_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
+        const std::int64_t adv_z_bp =
+            std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vz_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
 
         for (int y = 0; y < kDY; ++y) {
             for (int z = 0; z < kDZ; ++z) {
@@ -486,10 +495,20 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                         HNb out{};
                         out.tcc = cc;
                         int tx = nx, tz = nz;
-                        if (tx < 0)        { --out.tcc.x; tx = kDX - 1; }
-                        else if (tx >= kDX){ ++out.tcc.x; tx = 0; }
-                        if (tz < 0)        { --out.tcc.z; tz = kDZ - 1; }
-                        else if (tz >= kDZ){ ++out.tcc.z; tz = 0; }
+                        if (tx < 0) {
+                            --out.tcc.x;
+                            tx = kDX - 1;
+                        } else if (tx >= kDX) {
+                            ++out.tcc.x;
+                            tx = 0;
+                        }
+                        if (tz < 0) {
+                            --out.tcc.z;
+                            tz = kDZ - 1;
+                        } else if (tz >= kDZ) {
+                            ++out.tcc.z;
+                            tz = 0;
+                        }
                         if (out.tcc == cc) {
                             out.gptr = &grid;
                         } else {
@@ -531,7 +550,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                         int vy = y;
                         if (abs_dm >= 50) {
                             // Physical buoyant stratification (~8% per 50 ms tick for CH4 / ~9% for CO2)
-                            const std::int64_t buoy_bp = std::min<std::int64_t>(1600LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 80LL);
+                            const std::int64_t buoy_bp =
+                                std::min<std::int64_t>(1600LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 80LL);
                             if (dm > 0 && y > 0) {
                                 vy = y - 1;
                                 raw_v = (cur * buoy_bp) / 10000LL;
@@ -553,7 +573,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                             if (nbs[d].tcc == cc) {
                                 sc.self_delta[nbs[d].tidx][si] += amt;
                             } else {
-                                sc.external_spills.push_back(GasBoundarySpill{nbs[d].tcc, nbs[d].tidx, static_cast<std::uint8_t>(s), amt});
+                                sc.external_spills.push_back(
+                                    GasBoundarySpill{nbs[d].tcc, nbs[d].tidx, static_cast<std::uint8_t>(s), amt});
                             }
                         }
                         if (raw_v > 0 && vy != y) {
@@ -573,7 +594,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
     if (jobs && jobs->worker_count() > 1u && grids.size() > 1u) {
         jobs->parallel_for_deterministic(grids.size(), eval_gas_grid);
     } else {
-        for (std::size_t gi = 0; gi < grids.size(); ++gi) eval_gas_grid(gi);
+        for (std::size_t gi = 0; gi < grids.size(); ++gi)
+            eval_gas_grid(gi);
     }
 
     for (std::size_t gi = 0; gi < grids.size(); ++gi) {
@@ -590,11 +612,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
     }
 }
 
-SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid,
-                                          float local_x_m,
-                                          std::uint8_t gas_zone,
-                                          float local_z_m) noexcept
-{
+SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m, std::uint8_t gas_zone,
+                                          float local_z_m) noexcept {
     const int cx = std::clamp(static_cast<int>(local_x_m / 2.048f), 0, world::SpatialGasGrid::kDimX - 1);
     const int cz = std::clamp(static_cast<int>(local_z_m / 2.048f), 0, world::SpatialGasGrid::kDimZ - 1);
     const int cy = std::clamp(static_cast<int>(gas_zone), 0, world::SpatialGasGrid::kDimY - 1);
@@ -620,7 +639,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
         const std::int64_t o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)];
         if (o2 <= 0) return;
 
-        // Pyrite oxidation lowers pH_q8 toward 563..1024 (2.20..4.00) and releases exothermic heat (§8.1)
+        // Pyrite oxidation lowers pH_q8 toward 563.1024 (2.20.4.00) and releases exothermic heat (§8.1)
         const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
         if (ch.pH_q8 > target_pH_q8) {
             const std::int32_t drop = std::max<std::int32_t>(1, (dt_ms * 4) / 1000);
@@ -633,7 +652,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
     if (jobs && jobs->worker_count() > 1u && n >= 16u) {
         jobs->parallel_for_deterministic(n, eval_ch);
     } else {
-        for (std::size_t i = 0; i < n; ++i) eval_ch(i);
+        for (std::size_t i = 0; i < n; ++i)
+            eval_ch(i);
     }
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -648,7 +668,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
         if (marks[i].acidic) {
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == marks[i].chunk) {
-                    sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + 6 * std::max<std::int32_t>(1, dt_ms / 50));
+                    sp.iron_corrosion_u16 = std::min<std::int32_t>(
+                        65535, sp.iron_corrosion_u16 + 6 * std::max<std::int32_t>(1, dt_ms / 50));
                 }
             }
         }
@@ -660,12 +681,13 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
     w.Hcal.barometric_phase_ticks += dt_ms;
 
     // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§8.2)
-    // Conserves exact total umol per species! Each chamber is strictly independent -> data-parallel!
+    // Conserves exact total umol per species. Each chamber is strictly independent -> data-parallel.
     auto stratify_ch = [&](std::size_t ci) {
         auto& ch = w.Hcal.chambers[ci];
         // Desorb CH4 firedamp in coal-measure chambers into Zone 2
         if (ch.exposes_coal) {
-            ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += std::max<std::int64_t>(1LL, dt_ms * 8LL);
+            ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] +=
+                std::max<std::int64_t>(1LL, dt_ms * 8LL);
         }
 
         for (int s = 0; s < 8; ++s) {
@@ -674,7 +696,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
             if (abs_dm < 50) continue;
 
             // Rate scaled in per-10000 units (up to 4% per second for very heavy/light gases)
-            const std::int64_t rate_bp = std::min<std::int64_t>(400LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 4000LL);
+            const std::int64_t rate_bp =
+                std::min<std::int64_t>(400LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 4000LL);
             if (rate_bp <= 0) continue;
 
             if (dm > 0) {
@@ -699,7 +722,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
     if (jobs && jobs->worker_count() > 1u && nc >= 16u) {
         jobs->parallel_for_deterministic(nc, stratify_ch);
     } else {
-        for (std::size_t ci = 0; ci < nc; ++ci) stratify_ch(ci);
+        for (std::size_t ci = 0; ci < nc; ++ci)
+            stratify_ch(ci);
     }
 
     // 2. Barometric tide & thermal chimney-effect wind across conduits (§8.2)
@@ -718,28 +742,30 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         const std::int64_t dp_total = (static_cast<std::int64_t>(a.pressure_Pa) - b.pressure_Pa) + dp_chimney + baro_Pa;
 
         const std::int64_t abs_dp = (dp_total < 0) ? -dp_total : dp_total;
-        const std::int64_t eff_air_c = (edge.model == world::HydraulicEdgeModelId::SluiceGate)
-            ? ((edge.air_conductance * static_cast<std::int64_t>(edge.aperture_u16)) / 65535LL)
-            : edge.air_conductance;
+        const std::int64_t eff_air_c =
+            (edge.model == world::HydraulicEdgeModelId::SluiceGate)
+                ? ((edge.air_conductance * static_cast<std::int64_t>(edge.aperture_u16)) / 65535LL)
+                : edge.air_conductance;
         const std::int64_t q_air = (dp_total >= 0 ? 1LL : -1LL) * eff_air_c *
                                    static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(abs_dp)));
         edge.last_air_flux_mL = q_air;
 
         // Multi-chamber wind gas & spore/smoke advection across conduits (§8.2.4):
-        // Conserves exact integer umol across connected chambers!
+        // Conserves exact integer umol across connected chambers.
         if (q_air != 0) {
             auto& donor = (q_air > 0) ? a : b;
-            auto& recv  = (q_air > 0) ? b : a;
+            auto& recv = (q_air > 0) ? b : a;
             const std::int64_t abs_q = (q_air > 0) ? q_air : -q_air;
             const std::int64_t air_vol_mL = (abs_q * static_cast<std::int64_t>(dt_ms)) / 1000LL;
             const std::int64_t donor_gas_vol_mL = std::max<std::int64_t>(10'000LL, donor.capacity_mL - donor.water_mL);
-            const std::int64_t adv_ppm = std::clamp<std::int64_t>((air_vol_mL * 1'000'000LL) / donor_gas_vol_mL, 0LL, 250'000LL);
+            const std::int64_t adv_ppm =
+                std::clamp<std::int64_t>((air_vol_mL * 1'000'000LL) / donor_gas_vol_mL, 0LL, 250'000LL);
             if (adv_ppm > 0) {
                 for (int s = 0; s < 8; ++s) {
                     const std::int64_t avail = std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
                     const std::int64_t adv_umol = (avail * adv_ppm) / 1'000'000LL;
                     donor.gas_umol[1][s] -= adv_umol;
-                    recv.gas_umol[1][s]  += adv_umol;
+                    recv.gas_umol[1][s] += adv_umol;
                 }
             }
         }
@@ -754,7 +780,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                     const std::int64_t d2 = ((avg - ch.gas_umol[2][s]) * mix_bp) / 10000LL;
                     ch.gas_umol[0][s] += d0;
                     ch.gas_umol[2][s] += d2;
-                    ch.gas_umol[1][s] -= (d0 + d2); // Exact umol conservation!
+                    ch.gas_umol[1][s] -= (d0 + d2); // Exact umol conservation.
                 }
             };
             mix_chamber(a);
@@ -763,9 +789,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
     }
 }
 
-SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
-                                       std::uint8_t gas_zone) noexcept
-{
+SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, std::uint8_t gas_zone) noexcept {
     SafetyLampReading r{};
     const std::uint8_t z = std::min<std::uint8_t>(gas_zone, 2u);
     const std::int64_t tot = zone_total_umol(chamber, z);
@@ -776,11 +800,11 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
         return r;
     }
 
-    const std::int64_t o2  = chamber.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)];
+    const std::int64_t o2 = chamber.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)];
     const std::int64_t ch4 = chamber.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)];
     const std::int64_t co2 = chamber.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)];
 
-    r.o2_permille  = static_cast<std::int32_t>((o2  * 1000LL) / tot);
+    r.o2_permille = static_cast<std::int32_t>((o2 * 1000LL) / tot);
     r.ch4_permille = static_cast<std::int32_t>((ch4 * 1000LL) / tot);
     r.co2_permille = static_cast<std::int32_t>((co2 * 1000LL) / tot);
 
@@ -816,8 +840,10 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
             continue;
         }
 
-        const std::int64_t o2_permille  = (ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)]  * 1000LL) / tot;
-        const std::int64_t ch4_permille = (ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] * 1000LL) / tot;
+        const std::int64_t o2_permille =
+            (ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] * 1000LL) / tot;
+        const std::int64_t ch4_permille =
+            (ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] * 1000LL) / tot;
 
         // Self-extinguishes below 12.0% O2 or out of fuel (§8.2)
         if (o2_permille < 120 || fire.fuel_g <= 0 || fire.temperature_mK < 520'000) {
@@ -826,18 +852,16 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
             continue;
         }
 
-        // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration!
+        // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration.
         // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§8.2).
-        if (!fire.shielded_safety_lamp &&
-            w.Omega.rules.gameplay.enable_firedamp_deflagration &&
-            ch4_permille >= 50 && ch4_permille <= 150 && o2_permille >= 120)
-        {
+        if (!fire.shielded_safety_lamp && w.Omega.rules.gameplay.enable_firedamp_deflagration && ch4_permille >= 50 &&
+            ch4_permille <= 150 && o2_permille >= 120) {
             // CH4 + 2 O2 -> CO2 + 2 H2O
             const std::int64_t avail_ch4 = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)];
-            const std::int64_t avail_o2  = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)];
+            const std::int64_t avail_o2 = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)];
             const std::int64_t react_ch4 = std::min<std::int64_t>(avail_ch4, avail_o2 / 2LL);
             ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] -= react_ch4;
-            ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)]  -= react_ch4 * 2LL;
+            ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] -= react_ch4 * 2LL;
             ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)] += react_ch4;
             ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] += react_ch4 / 4LL;
             ch.pressure_Pa = std::min<std::int32_t>(650'000, ch.pressure_Pa + 240'000);
@@ -861,10 +885,11 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
                 if (edge.model == world::HydraulicEdgeModelId::SluiceGate && edge.aperture_u16 == 0u) continue;
                 auto& adj = w.Hcal.chambers[from_a ? edge.node_b : edge.node_a];
                 const std::int32_t pulse_Pa = (edge.model == world::HydraulicEdgeModelId::SluiceGate)
-                    ? static_cast<std::int32_t>((65'000LL * edge.aperture_u16) / 65535LL)
-                    : 65'000;
+                                                  ? static_cast<std::int32_t>((65'000LL * edge.aperture_u16) / 65535LL)
+                                                  : 65'000;
                 adj.pressure_Pa = std::min<std::int32_t>(550'000, adj.pressure_Pa + pulse_Pa);
-                const std::int64_t smoke_push = ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] / 8LL;
+                const std::int64_t smoke_push =
+                    ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] / 8LL;
                 ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] -= smoke_push;
                 adj.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] += smoke_push;
             }
@@ -875,10 +900,11 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         // Standard stoichiometric combustion
         const std::int64_t burn_g = std::min<std::int64_t>(fire.fuel_g, std::max<std::int64_t>(1LL, dt_ms / 50));
         fire.fuel_g -= burn_g;
-        const std::int64_t o2_burn_umol = std::min<std::int64_t>(ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)], burn_g * 30'000LL);
+        const std::int64_t o2_burn_umol =
+            std::min<std::int64_t>(ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)], burn_g * 30'000LL);
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] -= o2_burn_umol;
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)] += (o2_burn_umol * 90) / 100;
-        ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)]  += (o2_burn_umol * 8)  / 100;
+        ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)] += (o2_burn_umol * 8) / 100;
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] += (o2_burn_umol * 2) / 100;
         ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + static_cast<std::int32_t>(burn_g * 80));
         ++rep.fires_burned;

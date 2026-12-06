@@ -17,74 +17,79 @@ namespace {
 
 // §10.2 Exact 12 Troglomorphic Species Catalog
 inline const std::array<SpeciesDef, 12> kSpecies = {{
-    {0,  "species.chemo_mat",          0,   1'000, 0, 4, false},
-    {1,  "species.abyssal_lithotroph", 0,     800, 4, 5, false},
-    {2,  "species.glow_fungus",        0,  25'000, 0, 3, false},
-    {3,  "species.mycelial_cord",      0,  15'000, 1, 3, false},
-    {4,  "species.cave_isopod",        1,   1'800, 0, 3, false},
-    {5,  "species.cave_cricket",       1,   3'200, 0, 2, false},
-    {6,  "species.blind_cavefish",     1,  18'000, 1, 3, true },
-    {7,  "species.vent_tubeworm",      1, 140'000, 3, 5, true },
-    {8,  "species.snare_glowworm",     2,   4'500, 0, 2, true },
-    {9,  "species.cave_salamander",    2,  42'000, 0, 3, true },
-    {10, "species.cave_bat",           2,  28'000, 0, 1, false},
-    {11, "species.echo_stalker",       2, 950'000, 2, 4, true },
+    {0, "species.chemo_mat", 0, 1'000, 0, 4, false},
+    {1, "species.abyssal_lithotroph", 0, 800, 4, 5, false},
+    {2, "species.glow_fungus", 0, 25'000, 0, 3, false},
+    {3, "species.mycelial_cord", 0, 15'000, 1, 3, false},
+    {4, "species.cave_isopod", 1, 1'800, 0, 3, false},
+    {5, "species.cave_cricket", 1, 3'200, 0, 2, false},
+    {6, "species.blind_cavefish", 1, 18'000, 1, 3, true},
+    {7, "species.vent_tubeworm", 1, 140'000, 3, 5, true},
+    {8, "species.snare_glowworm", 2, 4'500, 0, 2, true},
+    {9, "species.cave_salamander", 2, 42'000, 0, 3, true},
+    {10, "species.cave_bat", 2, 28'000, 0, 1, false},
+    {11, "species.echo_stalker", 2, 950'000, 2, 4, true},
 }};
 
 // §10.3 Exact 18 Reference Goods Catalog
 inline const std::array<GoodDef, 18> kGoods = {{
-    {0,  "good.water",             4, 1000},
-    {1,  "good.organic_substrate", 6,  500},
-    {2,  "good.rations",          12,  500},
-    {3,  "good.timber",           14, 4000},
-    {4,  "good.wood_scrap",        2,  500},
-    {5,  "good.coal_lump",        16, 2000},
-    {6,  "good.ore_lump",         20, 3000},
-    {7,  "good.slag",              2,  500},
-    {8,  "good.iron_ingot",       52, 2000},
-    {9,  "good.steel_ingot",      90, 2000},
-    {10, "good.lamp_oil",         24,  500},
-    {11, "good.tools",            80, 2500},
-    {12, "good.broken_tool",      15, 2500},
-    {13, "good.climb_piton",      35,  500},
-    {14, "good.rope_coil",        38, 1000},
-    {15, "good.sulfur_salt",      28,  500},
-    {16, "good.medicine",         65,  250},
-    {17, "good.crystal_shard",    95,  500},
+    {0, "good.water", 4, 1000},
+    {1, "good.organic_substrate", 6, 500},
+    {2, "good.rations", 12, 500},
+    {3, "good.timber", 14, 4000},
+    {4, "good.wood_scrap", 2, 500},
+    {5, "good.coal_lump", 16, 2000},
+    {6, "good.ore_lump", 20, 3000},
+    {7, "good.slag", 2, 500},
+    {8, "good.iron_ingot", 52, 2000},
+    {9, "good.steel_ingot", 90, 2000},
+    {10, "good.lamp_oil", 24, 500},
+    {11, "good.tools", 80, 2500},
+    {12, "good.broken_tool", 15, 2500},
+    {13, "good.climb_piton", 35, 500},
+    {14, "good.rope_coil", 38, 1000},
+    {15, "good.sulfur_salt", 28, 500},
+    {16, "good.medicine", 65, 250},
+    {17, "good.crystal_shard", 95, 500},
 }};
 
 // §10.3 Exact 12 Gram-Balanced Production Recipes
 inline const std::array<RecipeDef, 12> kRecipes = {{
-    {0,  "recipe.cultivate_rations",    {{{0,1},{1,2},{0,0}}}, 2, {{{2,3},{0,0}}},  1,  500,    0, 40'000},
-    {1,  "recipe.compost_substrate",    {{{4,2},{0,1},{0,0}}}, 2, {{{1,4},{0,0}}},  1,    0,    0, 20'000},
-    {2,  "recipe.smelt_iron",           {{{6,2},{5,1},{0,0}}}, 2, {{{8,2},{7,6}}},  2,    0, 1000, 30'000},
-    {3,  "recipe.smelt_iron_charcoal",  {{{6,2},{3,1},{0,0}}}, 2, {{{8,1},{7,12}}}, 2, 1000, 1000, 35'000},
-    {4,  "recipe.refine_steel",         {{{8,1},{5,1},{0,0}}}, 2, {{{9,1},{7,2}}},  2,    0, 1000, 35'000},
-    {5,  "recipe.forge_tools",          {{{8,1},{3,1},{0,0}}}, 2, {{{11,2},{4,2}}}, 2,    0,    0, 25'000},
-    {6,  "recipe.forge_pitons",         {{{9,1},{0,0},{0,0}}}, 1, {{{13,4},{0,0}}}, 1,    0,    0, 18'000},
-    {7,  "recipe.braid_rope",           {{{1,3},{0,0},{0,0}}}, 1, {{{14,1},{4,1}}}, 2,    0,    0, 16'000},
-    {8,  "recipe.press_lamp_oil",       {{{2,2},{0,0},{0,0}}}, 1, {{{10,1},{1,1}}}, 2,    0,    0, 20'000},
-    {9,  "recipe.extract_sulfur",       {{{6,1},{0,0},{0,0}}}, 1, {{{15,2},{7,4}}}, 2,    0,    0, 24'000},
-    {10, "recipe.brew_medicine",        {{{2,1},{15,1},{17,1}}},3,{{{16,4},{7,1}}}, 2,    0,    0, 32'000},
-    {11, "recipe.salvage_broken_tool",  {{{12,1},{0,0},{0,0}}},1, {{{8,1},{4,1}}},  2,    0,    0, 12'000},
+    {0, "recipe.cultivate_rations", {{{0, 1}, {1, 2}, {0, 0}}}, 2, {{{2, 3}, {0, 0}}}, 1, 500, 0, 40'000},
+    {1, "recipe.compost_substrate", {{{4, 2}, {0, 1}, {0, 0}}}, 2, {{{1, 4}, {0, 0}}}, 1, 0, 0, 20'000},
+    {2, "recipe.smelt_iron", {{{6, 2}, {5, 1}, {0, 0}}}, 2, {{{8, 2}, {7, 6}}}, 2, 0, 1000, 30'000},
+    {3, "recipe.smelt_iron_charcoal", {{{6, 2}, {3, 1}, {0, 0}}}, 2, {{{8, 1}, {7, 12}}}, 2, 1000, 1000, 35'000},
+    {4, "recipe.refine_steel", {{{8, 1}, {5, 1}, {0, 0}}}, 2, {{{9, 1}, {7, 2}}}, 2, 0, 1000, 35'000},
+    {5, "recipe.forge_tools", {{{8, 1}, {3, 1}, {0, 0}}}, 2, {{{11, 2}, {4, 2}}}, 2, 0, 0, 25'000},
+    {6, "recipe.forge_pitons", {{{9, 1}, {0, 0}, {0, 0}}}, 1, {{{13, 4}, {0, 0}}}, 1, 0, 0, 18'000},
+    {7, "recipe.braid_rope", {{{1, 3}, {0, 0}, {0, 0}}}, 1, {{{14, 1}, {4, 1}}}, 2, 0, 0, 16'000},
+    {8, "recipe.press_lamp_oil", {{{2, 2}, {0, 0}, {0, 0}}}, 1, {{{10, 1}, {1, 1}}}, 2, 0, 0, 20'000},
+    {9, "recipe.extract_sulfur", {{{6, 1}, {0, 0}, {0, 0}}}, 1, {{{15, 2}, {7, 4}}}, 2, 0, 0, 24'000},
+    {10, "recipe.brew_medicine", {{{2, 1}, {15, 1}, {17, 1}}}, 3, {{{16, 4}, {7, 1}}}, 2, 0, 0, 32'000},
+    {11, "recipe.salvage_broken_tool", {{{12, 1}, {0, 0}, {0, 0}}}, 1, {{{8, 1}, {4, 1}}}, 2, 0, 0, 12'000},
 }};
 
 inline std::int64_t sum_hold_goods_g(const world::HoldStockpile& h) noexcept {
     std::int64_t g = 0;
-    for (std::size_t i = 0; i < 18; ++i) g += h.goods_units[i] * kGoods[i].unit_mass_g;
+    for (std::size_t i = 0; i < 18; ++i)
+        g += h.goods_units[i] * kGoods[i].unit_mass_g;
     return g;
 }
 
 } // namespace
 
-const std::array<SpeciesDef, 12>& species_catalog() noexcept { return kSpecies; }
-const std::array<GoodDef, 18>& goods_catalog() noexcept { return kGoods; }
-const std::array<RecipeDef, 12>& recipes_catalog() noexcept { return kRecipes; }
+const std::array<SpeciesDef, 12>& species_catalog() noexcept {
+    return kSpecies;
+}
+const std::array<GoodDef, 18>& goods_catalog() noexcept {
+    return kGoods;
+}
+const std::array<RecipeDef, 12>& recipes_catalog() noexcept {
+    return kRecipes;
+}
 
-bool verify_recipe_gram_balance(const RecipeDef& r,
-                                std::int64_t* inputs_g_out,
-                                std::int64_t* outputs_plus_sinks_g_out) noexcept
-{
+bool verify_recipe_gram_balance(const RecipeDef& r, std::int64_t* inputs_g_out,
+                                std::int64_t* outputs_plus_sinks_g_out) noexcept {
     std::int64_t in_g = 0;
     for (std::uint8_t i = 0; i < r.input_count; ++i) {
         in_g += r.inputs[i].count * kGoods[r.inputs[i].good_id].unit_mass_g;
@@ -115,11 +120,12 @@ bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe
     for (std::uint8_t i = 0; i < r.output_count; ++i) {
         h.goods_units[r.outputs[i].good_id] += r.outputs[i].count;
     }
-    // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into Hcal!
+    // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into Hcal.
     w.Hcal.conserved_vapor_sink_mL += r.hcal_h2o_sink_g;
     w.Hcal.conserved_co2_sink_g += r.hcal_co2_sink_g;
     if (!w.Hcal.chambers.empty() && r.hcal_co2_sink_g > 0) {
-        w.Hcal.chambers[0].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] += r.hcal_co2_sink_g * 22'727LL;
+        w.Hcal.chambers[0].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] +=
+            r.hcal_co2_sink_g * 22'727LL;
     }
     ++w.Xi.total_crafted_recipes;
     return true;
@@ -135,17 +141,14 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     gctx.geothermal_bias_mK_per_m = w.Omega.rules.identity.geothermal_bias_mK_per_m;
 
     // 1. Seed 3 cultural factions & holds (§10.4)
-    static constexpr std::array<world::CultureId, 3> kCultures = {
-        world::CultureId::Delver, world::CultureId::Deepfolk, world::CultureId::Wardens
-    };
-    static constexpr std::array<ChunkCoord3D, 3> kHoldChunks = {{
-        {0, 0, 0}, {1, 0, 0}, {0, 0, -1}
-    }};
+    static constexpr std::array<world::CultureId, 3> kCultures = {world::CultureId::Delver, world::CultureId::Deepfolk,
+                                                                  world::CultureId::Wardens};
+    static constexpr std::array<ChunkCoord3D, 3> kHoldChunks = {{{0, 0, 0}, {1, 0, 0}, {0, 0, -1}}};
 
     for (std::size_t i = 0; i < 3; ++i) {
         const auto plan = generation::constructed::plan_settlement(
-            w.Omega.world_key, kHoldChunks[i], Vec3Mm{kHoldChunks[i].x * kChunkExtentMm, 0, kHoldChunks[i].z * kChunkExtentMm},
-            kCultures[i], w.A);
+            w.Omega.world_key, kHoldChunks[i],
+            Vec3Mm{kHoldChunks[i].x * kChunkExtentMm, 0, kHoldChunks[i].z * kChunkExtentMm}, kCultures[i], w.A);
         world::FactionRecord f{};
         f.id = derive_stable_id(w.Omega.world_key, "ISLWE/FACTION", w.Omega.master_seed, static_cast<std::uint32_t>(i));
         f.name = plan.name + " Guild";
@@ -165,8 +168,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         // Create conserved HydroChamberNode for each hold
         auto wp = chunk_to_world_center(MacroCoord{}, kHoldChunks[i]);
         const auto geo = generation::geology::sample_geology(gctx, wp ? *wp : WorldPosition{});
-        auto ch = generation::hydrology::make_hydro_chamber(
-            w.Omega.world_key, kHoldChunks[i], 8'000LL, 20'000LL, 6'000LL, 16'384LL, (i == 2), geo);
+        auto ch = generation::hydrology::make_hydro_chamber(w.Omega.world_key, kHoldChunks[i], 8'000LL, 20'000LL,
+                                                            6'000LL, 16'384LL, (i == 2), geo);
         w.Hcal.chambers.push_back(ch);
 
         // Create monitored Hoek-Brown roof span
@@ -174,7 +177,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         world::StructuralSpan sp{};
         sp.id = derive_stable_id(w.Omega.world_key, "ISLWE/SPAN", w.Omega.master_seed, static_cast<std::uint32_t>(i));
         sp.chunk = kHoldChunks[i];
-        sp.center_mm = Vec3Mm{kHoldChunks[i].x * kChunkExtentMm + 16'384, 18'000, kHoldChunks[i].z * kChunkExtentMm + 16'384};
+        sp.center_mm =
+            Vec3Mm{kHoldChunks[i].x * kChunkExtentMm + 16'384, 18'000, kHoldChunks[i].z * kChunkExtentMm + 16'384};
         sp.rock_unit_id = geo.rock_id;
         sp.gsi = geo.effective_gsi;
         sp.sigma_ci_mpa = ru.sigma_ci_mpa;
@@ -186,20 +190,23 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
         w.Rho.spans.push_back(sp);
 
-        // Create sunlight-free troglomorphic RegionEcology (ZERO solar!)
+        // Create sunlight-free troglomorphic RegionEcology (ZERO solar)
         world::RegionEcology eco{};
         eco.region_chunk = kHoldChunks[i];
         eco.e_sulfide_iron = 180'000;
         eco.e_serpentinization_h2 = 45'000;
         eco.e_radiolysis = 22'000;
         eco.e_detritus = 95'000;
-        eco.biomass_mg = {450'000, 120'000, 380'000, 260'000, 54'000, 48'000, 72'000, 42'000, 18'000, 21'000, 28'000, 9'500};
+        eco.biomass_mg = {450'000, 120'000, 380'000, 260'000, 54'000, 48'000,
+                          72'000,  42'000,  18'000,  21'000,  28'000, 9'500};
         w.Lambda.regions[kHoldChunks[i]] = eco;
     }
 
     // Link hold chambers hydraulically
-    w.Hcal.conduits.push_back(world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 11'000, 160, 65535, 120, 0, 0});
-    w.Hcal.conduits.push_back(world::HydroConduitEdge{1, 2, world::HydraulicEdgeModelId::SluiceGate, 10'500, 140, 32768, 90, 0, 0});
+    w.Hcal.conduits.push_back(
+        world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 11'000, 160, 65535, 120, 0, 0});
+    w.Hcal.conduits.push_back(
+        world::HydroConduitEdge{1, 2, world::HydraulicEdgeModelId::SluiceGate, 10'500, 140, 32768, 90, 0, 0});
 
     // 2. Seed initial entities: Player + 3 NPC surveyors/archivers
     {
@@ -219,13 +226,14 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         npc.id = derive_stable_id(w.Omega.world_key, "ISLWE/ENTITY/NPC", w.Omega.master_seed, i);
         npc.kind = world::EntityKind::Npc;
         npc.tag = (i == 0) ? "surveyor" : ((i == 1) ? "miner_captain" : "archivist");
-        npc.pos = QuantizedWorldPoint{kHoldChunks[i].x * kChunkExtentMm + 16'384, 12'000, kHoldChunks[i].z * kChunkExtentMm + 16'384};
+        npc.pos = QuantizedWorldPoint{kHoldChunks[i].x * kChunkExtentMm + 16'384, 12'000,
+                                      kHoldChunks[i].z * kChunkExtentMm + 16'384};
         npc.faction_id = w.Sigma.factions[i].id;
         npc.credits = 400;
         w.E.entities.push_back(npc);
     }
 
-    // 3. Simulate causal epochs across all 10 WorldEventTypes (0..9) (§10.1)
+    // 3. Simulate causal epochs across all 10 WorldEventTypes (0.9) (§10.1)
     const std::int64_t ticks_per_year = 31'536'000'000LL;
     const std::int64_t epoch_step = (static_cast<std::int64_t>(years) * ticks_per_year) / 12LL;
     std::int64_t hist_tick = -static_cast<std::int64_t>(years) * ticks_per_year;
@@ -236,20 +244,24 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     const ObjectId npc0 = w.E.entities[1].id;
     const ObjectId npc1 = w.E.entities[2].id;
 
-    // Emit every single WorldEventType (0..9) causally
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::ExpeditionFounded, f0, StableId{}, {0,0,0}, {16384,12000,16384}, "First survey shaft sunk at Khar-Dum");
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::OreVeinDiscovered, f0, StableId{}, {1,0,0}, {49152,10000,16384}, "Rich chalcopyrite contact skarn struck east");
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::MineExcavated, f0, StableId{}, {1,0,0}, {49152,8000,16384}, "Counterweight hoist and timbered drifts driven");
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::SettlementFounded, f1, StableId{}, {0,0,-1}, {16384,12000,-16384}, "Deepfolk cistern & mycelial terrace chartered");
+    // Emit every single WorldEventType (0.9) causally
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::ExpeditionFounded, f0, StableId{},
+                         {0, 0, 0}, {16384, 12000, 16384}, "First survey shaft sunk at Khar-Dum");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::OreVeinDiscovered, f0, StableId{},
+                         {1, 0, 0}, {49152, 10000, 16384}, "Rich chalcopyrite contact skarn struck east");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::MineExcavated, f0, StableId{},
+                         {1, 0, 0}, {49152, 8000, 16384}, "Counterweight hoist and timbered drifts driven");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::SettlementFounded, f1, StableId{},
+                         {0, 0, -1}, {16384, 12000, -16384}, "Deepfolk cistern & mycelial terrace chartered");
 
     // Unique historical artifact with unbroken single-custodian ProvenanceRecord
     const ObjectId art_id = derive_stable_id(w.Omega.world_key, "ISLWE/ARTIFACT", w.Omega.master_seed, 0u);
     const std::uint64_t ev_forge = w.Theta.append_event(
-        WorldTime{hist_tick += epoch_step}, world::WorldEventType::ArtifactForged, f0, art_id, {0,0,0}, {16384,12000,16384},
-        "Gyroscopic brass survey transit forged at hydraulic forge");
+        WorldTime{hist_tick += epoch_step}, world::WorldEventType::ArtifactForged, f0, art_id, {0, 0, 0},
+        {16384, 12000, 16384}, "Gyroscopic brass survey transit forged at hydraulic forge");
     const std::uint64_t ev_xfer = w.Theta.append_event(
-        WorldTime{hist_tick += epoch_step}, world::WorldEventType::CustodyTransferred, npc0, art_id, {1,0,0}, {49152,12000,16384},
-        "Survey transit entrusted to eastern mining expedition");
+        WorldTime{hist_tick += epoch_step}, world::WorldEventType::CustodyTransferred, npc0, art_id, {1, 0, 0},
+        {49152, 12000, 16384}, "Survey transit entrusted to eastern mining expedition");
     world::ProvenanceRecord art{};
     art.artifact_id = art_id;
     art.name = "Brass Transit of Khar-Dum";
@@ -260,27 +272,37 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     art.event_chain = {ev_forge, ev_xfer};
     w.Theta.artifacts.push_back(art);
 
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::TreatyOrTrade, f0, f1, {0,0,0}, {16384,12000,16384}, "Iron-for-oil subterranean caravan compact ratified");
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::SiegeOrSkirmish, f2, f0, {0,0,-1}, {16384,12000,-16384}, "Skirmish at Deepgate sluice bastion");
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::AquiferFlood, StableId{}, f0, {0,-1,0}, {16384,-16000,16384}, "Lower epiphreatic siphon breached during deep crosscut");
-    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::RoofCollapse, StableId{}, f0, {1,0,0}, {49152,12000,16384}, "East drift shale roof caved; drift sealed by talus");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::TreatyOrTrade, f0, f1, {0, 0, 0},
+                         {16384, 12000, 16384}, "Iron-for-oil subterranean caravan compact ratified");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::SiegeOrSkirmish, f2, f0, {0, 0, -1},
+                         {16384, 12000, -16384}, "Skirmish at Deepgate sluice bastion");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::AquiferFlood, StableId{}, f0,
+                         {0, -1, 0}, {16384, -16000, 16384}, "Lower epiphreatic siphon breached during deep crosscut");
+    w.Theta.append_event(WorldTime{hist_tick += epoch_step}, world::WorldEventType::RoofCollapse, StableId{}, f0,
+                         {1, 0, 0}, {49152, 12000, 16384}, "East drift shale roof caved; drift sealed by talus");
 
     // Project retrospective archaeology into Dcal & M (§10.1)
     w.M.chunks[{0, -1, 0}].wetness_u16 = 60000u; // Flood mineral watermark
     w.M.chunks[{1, 0, 0}].soot_u16 = 28000u;     // Blast soot fan
-    w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
-        derive_stable_id(w.Omega.world_key, "ISLWE/BLAZE", w.Omega.master_seed, 0u),
-        {1, 0, 0}, {14000, 12500, 16000}, "UNSTABLE", -1000
-    });
+    w.Dcal.chalk_blazes.push_back(
+        world::ChalkBlaze{derive_stable_id(w.Omega.world_key, "ISLWE/BLAZE", w.Omega.master_seed, 0u),
+                          {1, 0, 0},
+                          {14000, 12500, 16000},
+                          "UNSTABLE",
+                          -1000});
 
-    // 4. Populate subjective NPC Knowledge in Kappa (strictly distinct from objective Theta!) (§1.3, §10.4)
-    // NPC0 holds an OUTDATED belief that East Drift (1,0,0) is still open and uncollapsed (Kappa != Theta!).
+    // 4. Populate subjective NPC Knowledge in Kappa (strictly distinct from objective Theta) (§1.3, §10.4)
+    // NPC0 holds an OUTDATED belief that East Drift (1,0,0) is still open and uncollapsed (Kappa != Theta).
     auto& k0 = w.Kappa.agent_knowledge[npc0];
     k0.agent_id = npc0;
     k0.visited_chunks = {{0, 0, 0}, {0, 0, -1}, {1, 0, 0}};
     k0.beliefs.push_back(world::BeliefRecord{
-        art_id, {0, 0, 0}, "East drift open; Brass Transit stored in Khar-Dum vault",
-        52000, WorldTime{-epoch_step * 4}, true // Stale! Objective Theta moved artifact to (1,0,0) and collapsed East drift!
+        art_id,
+        {0, 0, 0},
+        "East drift open; Brass Transit stored in Khar-Dum vault",
+        52000,
+        WorldTime{-epoch_step * 4},
+        true // Stale. Objective Theta moved artifact to (1,0,0) and collapsed East drift.
     });
     k0.maps.push_back(author_npc_parchment_map(w, npc0));
 
@@ -318,13 +340,13 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         const std::int64_t e_in = reg.e_sulfide_iron + reg.e_serpentinization_h2 + reg.e_radiolysis + reg.e_detritus;
         const std::int64_t prod_gain = (e_in * dt_ms) / 100'000LL;
 
-        // Trophic 0 producers (indices 0..3) grow from geochemical/detrital flux
+        // Trophic 0 producers (indices 0.3) grow from geochemical/detrital flux
         for (int i = 0; i < 4; ++i) {
             const std::int64_t cap = std::max<std::int64_t>(50'000LL, e_in * 4LL);
             reg.biomass_mg[i] = std::min(cap, std::max<std::int64_t>(0LL, reg.biomass_mg[i] + prod_gain / 4));
         }
 
-        // Trophic 1 grazers (indices 4..7) consume Trophic 0 with trophic transfer efficiency eta <= 0.15
+        // Trophic 1 grazers (indices 4.7) consume Trophic 0 with trophic transfer efficiency eta <= 0.15
         std::int64_t t0_sum = reg.biomass_mg[0] + reg.biomass_mg[1] + reg.biomass_mg[2] + reg.biomass_mg[3];
         const std::int64_t graze_total = std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL);
         if (graze_total > 0) {
@@ -340,7 +362,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
             }
         }
 
-        // Trophic 2 predators (indices 8..11) consume Trophic 1 with eta <= 0.15
+        // Trophic 2 predators (indices 8.11) consume Trophic 1 with eta <= 0.15
         std::int64_t t1_sum = reg.biomass_mg[4] + reg.biomass_mg[5] + reg.biomass_mg[6] + reg.biomass_mg[7];
         const std::int64_t pred_total = std::min(t1_sum / 100LL, (t1_sum * dt_ms) / 600'000LL);
         if (pred_total > 0) {
@@ -360,14 +382,15 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     if (jobs && jobs->worker_count() > 1u && regs.size() >= 16u) {
         jobs->parallel_for_deterministic(regs.size(), update_region);
     } else {
-        for (std::size_t i = 0; i < regs.size(); ++i) update_region(i);
+        for (std::size_t i = 0; i < regs.size(); ++i)
+            update_region(i);
     }
 }
 
 void step_economy(world::World& w, std::int32_t dt_ms) {
     if (dt_ms <= 0) return;
-    // Advance physical caravans in real travel ticks (zero instantaneous stock teleportation!) (§10.3)
-    for (auto it = w.Xi.caravans.begin(); it != w.Xi.caravans.end(); ) {
+    // Advance physical caravans in real travel ticks (zero instantaneous stock teleportation) (§10.3)
+    for (auto it = w.Xi.caravans.begin(); it != w.Xi.caravans.end();) {
         it->remaining_ticks -= dt_ms;
         if (it->remaining_ticks <= 0) {
             // Deliver cargo physically to destination hold
@@ -388,11 +411,12 @@ SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
     SensoryResult r{};
 
     // 1. Photonic Sight (§10.4):
-    // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for sighted agents!
-    // Blind troglomorphic predators never use sight (unaffected by lantern dousing).
+    // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for
+    // sighted agents. Blind troglomorphic predators never use sight (unaffected by lantern dousing).
     if (!q.observer_is_blind_troglomorph && q.target_illuminance_millilux > 0) {
         // Range ~ 2.5m * sqrt(lux) capped at 40m
-        const std::int64_t sq = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(q.target_illuminance_millilux)));
+        const std::int64_t sq =
+            static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(q.target_illuminance_millilux)));
         r.max_sight_range_mm = static_cast<std::int32_t>(std::min<std::int64_t>(40'000LL, sq * 120LL));
         r.detected_by_sight = (q.distance_mm <= r.max_sight_range_mm) && (q.closed_doors == 0);
     } else {
@@ -405,14 +429,16 @@ SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
     const std::int32_t dist_m = std::max<std::int32_t>(1, q.distance_mm / 1000);
     // Integer 20*log10(d): log2(d) * 6 dB
     std::int32_t log2_d = 0;
-    for (std::int32_t v = dist_m; v > 1; v >>= 1) ++log2_d;
+    for (std::int32_t v = dist_m; v > 1; v >>= 1)
+        ++log2_d;
     const std::int32_t atten_db = log2_d * 6 + (q.portal_bends * 9) / 2 + q.closed_doors * 18;
     r.received_sound_db = q.emitted_sound_db - atten_db;
     const std::int32_t hearing_threshold = q.observer_is_blind_troglomorph ? 14 : 22;
     r.detected_by_hearing = (r.received_sound_db >= hearing_threshold);
 
     // 3. Advected Olfaction along Hcal barometric/chimney wind edges
-    r.detected_by_scent = q.downwind_from_target && (q.wind_flux_mL > 10 || q.wind_flux_mL < -10) && (q.distance_mm <= 24'000);
+    r.detected_by_scent =
+        q.downwind_from_target && (q.wind_flux_mL > 10 || q.wind_flux_mL < -10) && (q.distance_mm <= 24'000);
     return r;
 }
 
@@ -437,10 +463,14 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
             rescue.expected_return = WorldTime{w.Omega.now.ticks + 300'000};
             ex.rescue_charter_id = rescue.charter_id;
 
-            // Spawn physical Rescue Party entity provisioned with pitons (13), rope (14), medicine (16), intact safety lamp
+            // Spawn physical Rescue Party entity provisioned with pitons (13), rope (14), medicine (16), intact safety
+            // lamp
             world::EntityRecord rescuer{};
-            rescuer.id = derive_stable_id(w.Omega.world_key, "ISLWE/RESCUER",
-                                          std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(&rescue.charter_id), sizeof(StableId)), 0u);
+            rescuer.id =
+                derive_stable_id(w.Omega.world_key, "ISLWE/RESCUER",
+                                 std::span<const std::uint8_t>(
+                                     reinterpret_cast<const std::uint8_t*>(&rescue.charter_id), sizeof(StableId)),
+                                 0u);
             rescuer.kind = world::EntityKind::Npc;
             rescuer.tag = "rescue_expedition";
             rescuer.safety_lamp_intact = true;
@@ -472,7 +502,7 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 
     auto it = w.Kappa.agent_knowledge.find(npc_id);
     if (it != w.Kappa.agent_knowledge.end()) {
-        // Strictly derived from subjective Kappa_a — NEVER reads Theta directly! (§1.3, §10.4)
+        // Strictly derived from subjective Kappa_a — NEVER reads Theta directly. (§1.3, §10.4)
         map.known_chunks = it->second.visited_chunks;
         for (const auto& b : it->second.beliefs) {
             map.annotations.push_back(b.claim);
@@ -494,7 +524,8 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
     }
     std::int64_t bio = 0;
     if (auto it = w.Lambda.regions.find(region); it != w.Lambda.regions.end()) {
-        for (std::int64_t m : it->second.biomass_mg) bio += m;
+        for (std::int64_t m : it->second.biomass_mg)
+            bio += m;
     }
     std::int64_t goods_g = 0;
     std::int64_t credits = 0;
@@ -517,11 +548,14 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
 }
 
 bool verify_single_custodian_artifacts(const world::World& w) noexcept {
-    std::set<ObjectId> seen_ids;
-    for (const auto& a : w.Theta.artifacts) {
+    const auto& arts = w.Theta.artifacts;
+    for (std::size_t i = 0; i < arts.size(); ++i) {
+        const auto& a = arts[i];
         if (a.artifact_id.is_null() || a.current_custodian.is_null()) return false;
-        if (!seen_ids.insert(a.artifact_id).second) return false; // Duplicate artifact forbidden!
         if (a.event_chain.empty()) return false;
+        for (std::size_t j = 0; j < i; ++j) {
+            if (arts[j].artifact_id == a.artifact_id) return false; // Duplicate artifact forbidden.
+        }
     }
     return true;
 }
@@ -553,31 +587,24 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             w.Dcal.sluice_apertures[StableId{0x5101CEull, static_cast<std::uint64_t>(cmd.arg0)}] = ap;
         }
     } else if (cmd.command_type == "excavate") {
-        const std::int32_t rad_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1200LL, 128LL, 8000LL));
-        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{
-            geometry::SdfEditKind::CarveSphere,
-            Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2},
-            Vec3Mm{},
-            rad_mm,
-            0,
-            0,
-            w.Omega.now.ticks
-        });
+        const std::int32_t rad_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1200LL, 128LL, 8000LL));
+        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
+                                                                     Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2}, Vec3Mm{},
+                                                                     rad_mm, 0, 0, w.Omega.now.ticks});
     } else if (cmd.command_type == "blaze") {
-        const StableId bid = derive_stable_id(
-            w.Omega.world_key, "ISLWE/REPLAY/BLAZE", w.Omega.master_seed,
-            static_cast<std::uint32_t>(w.Dcal.chalk_blazes.size() + 1u));
-        w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
-            bid,
-            cmd.chunk,
-            Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2},
-            cmd.tag.empty() ? std::string("ARROW_N") : cmd.tag,
-            w.Omega.now.ticks
-        });
+        const StableId bid = derive_stable_id(w.Omega.world_key, "ISLWE/REPLAY/BLAZE", w.Omega.master_seed,
+                                              static_cast<std::uint32_t>(w.Dcal.chalk_blazes.size() + 1u));
+        w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{bid, cmd.chunk, Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2},
+                                                        cmd.tag.empty() ? std::string("ARROW_N") : cmd.tag,
+                                                        w.Omega.now.ticks});
     } else if (cmd.command_type == "player_state") {
         world::EntityRecord* p_ent = nullptr;
         for (auto& ent : w.E.entities) {
-            if (ent.kind == world::EntityKind::Player) { p_ent = &ent; break; }
+            if (ent.kind == world::EntityKind::Player) {
+                p_ent = &ent;
+                break;
+            }
         }
         if (!p_ent) {
             w.E.entities.push_back(world::EntityRecord{StableId{1, 1}, world::EntityKind::Player, "player"});
@@ -592,14 +619,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
     } else if (cmd.command_type == "surge") {
         if (cmd.arg0 >= 0) {
-            (void)inject_flash_flood_surge(
-                w,
-                static_cast<std::uint32_t>(cmd.arg0),
-                cmd.chunk,
-                static_cast<int>(cmd.arg1),
-                static_cast<int>(cmd.arg2),
-                cmd.arg3,
-                0u);
+            (void)inject_flash_flood_surge(w, static_cast<std::uint32_t>(cmd.arg0), cmd.chunk,
+                                           static_cast<int>(cmd.arg1), static_cast<int>(cmd.arg2), cmd.arg3, 0u);
         }
     } else if (cmd.command_type == "trap_expedition") {
         if (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Sigma.expeditions.size()) {
@@ -649,7 +670,8 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
         while (replay_cursor_ < replay_log_.size() && replay_log_[replay_cursor_].at_tick.ticks <= w.Omega.now.ticks) {
             apply_recorded_command(w, replay_log_[replay_cursor_++]);
         }
-        const std::int32_t dt = static_cast<std::int32_t>(std::min<std::int64_t>(fixed_step_ms_, target_tick.ticks - w.Omega.now.ticks));
+        const std::int32_t dt =
+            static_cast<std::int32_t>(std::min<std::int64_t>(fixed_step_ms_, target_tick.ticks - w.Omega.now.ticks));
         step_world_tick(w, dt);
         ++steps;
         ++total_steps_;
@@ -718,13 +740,15 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     auto parsed = parse_json(json_text);
     if (!parsed) return std::unexpected(parsed.error());
     if (!parsed->is_object()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "replay root must be JSON object", "ReplaySession::from_json_verified"});
+        return std::unexpected(
+            Error{FailureKind::SchemaFailure, "replay root must be JSON object", "ReplaySession::from_json_verified"});
     }
     const auto& root = parsed->as_object();
     auto it_pay = root.find("payload");
     auto it_sig = root.find("session_blake3");
     if (it_pay == root.end() || !it_pay->second.is_object() || it_sig == root.end() || !it_sig->second.is_string()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "missing replay payload or session_blake3", "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::SchemaFailure, "missing replay payload or session_blake3",
+                                     "ReplaySession::from_json_verified"});
     }
 
     const std::string canonical_payload = it_pay->second.to_canonical_json();
@@ -732,12 +756,14 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     auto exp_sig_bytes = hex_decode(it_sig->second.as_string());
     if (!exp_sig_bytes || exp_sig_bytes->size() != 32u ||
         !std::equal(actual_sig.begin(), actual_sig.end(), exp_sig_bytes->begin())) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "replay session_blake3 integrity check failed", "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "replay session_blake3 integrity check failed",
+                                     "ReplaySession::from_json_verified"});
     }
 
     const auto& p = it_pay->second.as_object();
     if (!p.count("format") || p.at("format").as_string() != "ISLWE-REPLAY-V2") {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported replay format version", "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported replay format version",
+                                     "ReplaySession::from_json_verified"});
     }
 
     auto decode_hash32 = [&](const char* key, Blake3Hash& dst) -> bool {
@@ -751,24 +777,27 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
 
     ReplaySession s{};
     if (!p.count("master_seed_hex") || !p.at("master_seed_hex").is_string()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "missing master_seed_hex", "ReplaySession::from_json_verified"});
+        return std::unexpected(
+            Error{FailureKind::SchemaFailure, "missing master_seed_hex", "ReplaySession::from_json_verified"});
     }
     auto seed_bytes = hex_decode(p.at("master_seed_hex").as_string());
     if (!seed_bytes || seed_bytes->size() != 16u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid master_seed_hex", "ReplaySession::from_json_verified"});
+        return std::unexpected(
+            Error{FailureKind::SchemaFailure, "invalid master_seed_hex", "ReplaySession::from_json_verified"});
     }
     std::copy(seed_bytes->begin(), seed_bytes->end(), s.master_seed.begin());
 
     s.preset_id = p.count("preset_id") ? p.at("preset_id").as_string() : "default";
-    s.history_years = static_cast<std::uint32_t>(std::clamp<std::int64_t>(p.count("history_years") ? p.at("history_years").as_int(200) : 200, 1, 5000));
-    s.fixed_step_ms = static_cast<std::int32_t>(std::clamp<std::int64_t>(p.count("fixed_step_ms") ? p.at("fixed_step_ms").as_int(50) : 50, 1, 10000));
+    s.history_years = static_cast<std::uint32_t>(
+        std::clamp<std::int64_t>(p.count("history_years") ? p.at("history_years").as_int(200) : 200, 1, 5000));
+    s.fixed_step_ms = static_cast<std::int32_t>(
+        std::clamp<std::int64_t>(p.count("fixed_step_ms") ? p.at("fixed_step_ms").as_int(50) : 50, 1, 10000));
     s.end_tick = WorldTime{p.count("end_tick") ? p.at("end_tick").as_int(0) : 0};
 
-    if (!decode_hash32("identity_hash", s.identity_hash) ||
-        !decode_hash32("gameplay_hash", s.gameplay_hash) ||
-        !decode_hash32("expected_final_hash", s.expected_final_hash))
-    {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay verification hashes", "ReplaySession::from_json_verified"});
+    if (!decode_hash32("identity_hash", s.identity_hash) || !decode_hash32("gameplay_hash", s.gameplay_hash) ||
+        !decode_hash32("expected_final_hash", s.expected_final_hash)) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay verification hashes",
+                                     "ReplaySession::from_json_verified"});
     }
 
     if (p.count("commands") && p.at("commands").is_array()) {
@@ -795,11 +824,13 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             const auto& cpo = item.as_object();
             auto it_h = cpo.find("state_hash");
             if (it_h == cpo.end() || !it_h->second.is_string()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash", "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash",
+                                             "ReplaySession::from_json_verified"});
             }
             auto hb = hex_decode(it_h->second.as_string());
             if (!hb || hb->size() != 32u) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash length", "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash length",
+                                             "ReplaySession::from_json_verified"});
             }
             ReplayCheckpoint cp{};
             cp.at_tick = WorldTime{cpo.count("at_tick") ? cpo.at("at_tick").as_int(0) : 0};
@@ -825,7 +856,8 @@ bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* 
 Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path& path) {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "failed to open replay file: " + path.string(), "ReplaySession::load_from_file"});
+        return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                     "failed to open replay file: " + path.string(), "ReplaySession::load_from_file"});
     }
     std::ostringstream oss;
     oss << ifs.rdbuf();

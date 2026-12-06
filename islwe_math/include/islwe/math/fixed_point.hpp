@@ -10,10 +10,10 @@
 
 namespace islwe::math {
 
-inline constexpr std::int64_t kOneQ16    = 65536LL;
-inline constexpr std::int64_t kHalfQ16   = 32768LL;
-inline constexpr std::int64_t kPiQ16     = 205887LL;
-inline constexpr std::int64_t kTwoPiQ16  = 411775LL;
+inline constexpr std::int64_t kOneQ16 = 65536LL;
+inline constexpr std::int64_t kHalfQ16 = 32768LL;
+inline constexpr std::int64_t kPiQ16 = 205887LL;
+inline constexpr std::int64_t kTwoPiQ16 = 411775LL;
 inline constexpr std::int64_t kHalfPiQ16 = 102944LL;
 
 struct FixedRatioQ16_16 {
@@ -21,18 +21,14 @@ struct FixedRatioQ16_16 {
     [[nodiscard]] static constexpr FixedRatioQ16_16 from_int(std::int64_t v) noexcept {
         return FixedRatioQ16_16{v * kOneQ16};
     }
-    [[nodiscard]] constexpr double to_double() const noexcept {
-        return static_cast<double>(raw) / 65536.0;
-    }
+    [[nodiscard]] constexpr double to_double() const noexcept { return static_cast<double>(raw) / 65536.0; }
     friend constexpr bool operator==(FixedRatioQ16_16, FixedRatioQ16_16) noexcept = default;
     friend constexpr auto operator<=>(FixedRatioQ16_16, FixedRatioQ16_16) noexcept = default;
 };
 
 struct UnitRatioU16 {
     std::uint16_t raw{}; // [0, 65535] -> raw / 65535
-    [[nodiscard]] constexpr double to_double() const noexcept {
-        return static_cast<double>(raw) / 65535.0;
-    }
+    [[nodiscard]] constexpr double to_double() const noexcept { return static_cast<double>(raw) / 65535.0; }
     friend constexpr bool operator==(UnitRatioU16, UnitRatioU16) noexcept = default;
     friend constexpr auto operator<=>(UnitRatioU16, UnitRatioU16) noexcept = default;
 };
@@ -64,8 +60,10 @@ struct UnitRatioU16 {
 // Overflow-free Minimax Horner sin_q16 & cos_q16 (§3.3)
 [[nodiscard]] constexpr std::int64_t sin_q16(std::int64_t angle_q16) noexcept {
     std::int64_t a = floor_mod(angle_q16 + 205887LL, 411775LL) - 205887LL;
-    if (a > 102944LL) a = 205887LL - a;
-    else if (a < -102944LL) a = -205887LL - a;
+    if (a > 102944LL)
+        a = 205887LL - a;
+    else if (a < -102944LL)
+        a = -205887LL - a;
     const std::int64_t x2 = mul_q16(a, a);
     std::int64_t p = 542LL - mul_q16(x2, 11LL);
     p = 10922LL - mul_q16(x2, p);
@@ -78,10 +76,8 @@ struct UnitRatioU16 {
 }
 
 // Single Canonical 16-Iteration Integer CORDIC atan2_q16 (INT64_MIN-safe) (§3.3)
-inline constexpr std::int64_t kCordicAtanQ16[16] = {
-    51472, 30386, 16055, 8150, 4091, 2047, 1024, 512,
-    256,   128,   64,    32,   16,   8,    4,    2
-};
+inline constexpr std::int64_t kCordicAtanQ16[16] = {51472, 30386, 16055, 8150, 4091, 2047, 1024, 512,
+                                                    256,   128,   64,    32,   16,   8,    4,    2};
 
 [[nodiscard]] constexpr std::int64_t atan2_q16(std::int64_t y, std::int64_t x) noexcept {
     if (x == 0 && y == 0) return 0;
@@ -95,8 +91,15 @@ inline constexpr std::int64_t kCordicAtanQ16[16] = {
     for (int i = 0; i < 16 && v != 0; ++i) {
         const std::int64_t du = (v < 0) ? -((-v) >> i) : (v >> i);
         const std::int64_t dv = u >> i;
-        if (v > 0) { u += du; v -= dv; z += kCordicAtanQ16[i]; }
-        else       { u -= du; v += dv; z -= kCordicAtanQ16[i]; }
+        if (v > 0) {
+            u += du;
+            v -= dv;
+            z += kCordicAtanQ16[i];
+        } else {
+            u -= du;
+            v += dv;
+            z -= kCordicAtanQ16[i];
+        }
     }
     if (x < 0) z = 205887LL - z;
     return (y < 0) ? -z : z;
@@ -105,13 +108,13 @@ inline constexpr std::int64_t kCordicAtanQ16[16] = {
 // Octave-Continuous exp2_q16 & exp_q16 (§3.3)
 [[nodiscard]] constexpr std::int64_t exp2_q16(std::int64_t x_q16) noexcept {
     if (x_q16 <= -1048576LL) return 0;
-    if (x_q16 >= 983040LL)   return 0x7FFFFFFFLL;
+    if (x_q16 >= 983040LL) return 0x7FFFFFFFLL;
     const std::int64_t n = floor_div(x_q16, 65536LL);
     const std::int64_t f = floor_mod(x_q16, 65536LL);
     std::int64_t p = 11LL;
-    p = 87LL    + mul_q16(f, p);
-    p = 630LL   + mul_q16(f, p);
-    p = 3638LL  + mul_q16(f, p);
+    p = 87LL + mul_q16(f, p);
+    p = 630LL + mul_q16(f, p);
+    p = 3638LL + mul_q16(f, p);
     p = 15744LL + mul_q16(f, p);
     p = 45426LL + mul_q16(f, p);
     const std::int64_t val = 65536LL + mul_q16(f, p);

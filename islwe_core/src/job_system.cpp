@@ -62,7 +62,8 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
     if (count == 0) return;
     if (worker_count_ <= 1u || count == 1) {
         ScopedDeterministicFp fp_guard;
-        for (std::size_t i = 0; i < count; ++i) fn(i);
+        for (std::size_t i = 0; i < count; ++i)
+            fn(i);
         return;
     }
 

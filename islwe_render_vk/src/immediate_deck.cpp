@@ -6,10 +6,8 @@
 
 namespace islwe::ui {
 
-void ImmediateDeck::begin_frame(render::HudCanvas* canvas,
-                                float mouse_x, float mouse_y,
-                                bool lmb_down, bool lmb_pressed)
-{
+void ImmediateDeck::begin_frame(render::HudCanvas* canvas, float mouse_x, float mouse_y, bool lmb_down,
+                                bool lmb_pressed) {
     canvas_ = canvas;
     mx_ = mouse_x;
     my_ = mouse_y;
@@ -25,7 +23,10 @@ bool ImmediateDeck::point_in_rect(float x, float y, float w, float h) const noex
 }
 
 void ImmediateDeck::begin_panel(std::string_view title, float x, float y, float w, float h) {
-    panel_x_ = x; panel_y_ = y; panel_w_ = w; panel_h_ = h;
+    panel_x_ = x;
+    panel_y_ = y;
+    panel_w_ = w;
+    panel_h_ = h;
     cur_x_ = x + 12.0f;
     cur_y_ = y + 32.0f;
     same_line_next_ = false;
@@ -81,7 +82,10 @@ bool ImmediateDeck::button(std::string_view label, float w, float h) {
         canvas_->add_rect_outline(x, y, w, h, 1.0f, 0.40f, 0.62f, 0.82f, 0.90f);
         canvas_->add_text(x + 6.0f, y + 5.0f, 1.0f, label, 0.96f, 0.97f, 1.0f, 1.0f);
     }
-    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h;
+    last_x_ = x;
+    last_y_ = y;
+    last_w_ = w;
+    last_h_ = h;
     cur_y_ = std::max(cur_y_, y + h + 6.0f);
     return clicked;
 }
@@ -103,7 +107,10 @@ bool ImmediateDeck::checkbox(std::string_view label, bool& value) {
         }
         canvas_->add_text(x + 22.0f, y + 3.0f, 1.0f, label, 0.92f, 0.94f, 0.97f, 1.0f);
     }
-    last_x_ = x; last_y_ = y; last_w_ = w; last_h_ = h;
+    last_x_ = x;
+    last_y_ = y;
+    last_w_ = w;
+    last_h_ = h;
     cur_y_ = std::max(cur_y_, y + h + 6.0f);
     return clicked;
 }
@@ -118,7 +125,10 @@ bool ImmediateDeck::slider_float(std::string_view label, float& value, float min
     if (active_id_ == id && lmb_down_) {
         const float t = std::clamp((mx_ - x) / std::max(width, 1.0f), 0.0f, 1.0f);
         const float nv = min_v + t * (max_v - min_v);
-        if (nv != value) { value = nv; changed = true; }
+        if (nv != value) {
+            value = nv;
+            changed = true;
+        }
     }
     const float frac = (max_v > min_v) ? std::clamp((value - min_v) / (max_v - min_v), 0.0f, 1.0f) : 0.0f;
     if (canvas_) {
@@ -129,7 +139,10 @@ bool ImmediateDeck::slider_float(std::string_view label, float& value, float min
         std::snprintf(buf, sizeof(buf), "%.*s: %.2f", static_cast<int>(label.size()), label.data(), value);
         canvas_->add_text(x + 6.0f, y + 3.0f, 1.0f, buf, 0.95f, 0.97f, 1.0f, 1.0f);
     }
-    last_x_ = x; last_y_ = y; last_w_ = width; last_h_ = h;
+    last_x_ = x;
+    last_y_ = y;
+    last_w_ = width;
+    last_h_ = h;
     cur_y_ += h + 6.0f;
     return changed;
 }
@@ -138,7 +151,10 @@ bool ImmediateDeck::slider_int(std::string_view label, int& value, int min_v, in
     float fv = static_cast<float>(value);
     const bool ch = slider_float(label, fv, static_cast<float>(min_v), static_cast<float>(max_v), width);
     const int iv = std::clamp(static_cast<int>(std::llround(fv)), min_v, max_v);
-    if (iv != value) { value = iv; return true; }
+    if (iv != value) {
+        value = iv;
+        return true;
+    }
     return ch;
 }
 
@@ -160,9 +176,8 @@ void ImmediateDeck::text_line(std::string_view text, float r, float g, float b) 
     cur_y_ += 17.0f;
 }
 
-void ImmediateDeck::plot_lines(std::string_view label, const std::vector<float>& samples, float w, float h,
-                               float r, float g, float b)
-{
+void ImmediateDeck::plot_lines(std::string_view label, const std::vector<float>& samples, float w, float h, float r,
+                               float g, float b) {
     const float x = panel_x_ + 12.0f;
     const float y = cur_y_;
     if (canvas_) {

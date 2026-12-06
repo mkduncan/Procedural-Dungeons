@@ -162,7 +162,7 @@ vec3 eval_ggx_direct(vec3 n, vec3 v, vec3 l, vec3 albedo, float rough, float met
     float G = (ndotl / (ndotl * (1.0 - k) + k)) * (ndotv / (ndotv * (1.0 - k) + k));
     vec3 F0 = mix(vec3(0.04), albedo, metal);
     vec3 F = F0 + (1.0 - F0) * pow(1.0 - vdoth, 5.0);
-    // Turquin (2019) energy-conserving multi-scattering GGX compensation for realistic rough metals & wet stone!
+    // Turquin (2019) energy-conserving multi-scattering GGX compensation for realistic rough metals & wet stone.
     float ess = clamp(1.0 - rough * (0.42 + 0.35 * (1.0 - ndotv)), 0.25, 1.0);
     vec3 multi_scatter = vec3(1.0) + F0 * ((1.0 - ess) / ess);
     vec3 spec = ((D * G * F) / max(4.0 * ndotv * ndotl, 1e-4)) * multi_scatter;
@@ -170,7 +170,7 @@ vec3 eval_ggx_direct(vec3 n, vec3 v, vec3 l, vec3 albedo, float rough, float met
     float wrap_diff = sss > 0.01 ? max((dot(n, l) + sss) / (1.0 + sss), 0.0) : ndotl;
     vec3 base_brdf = kD * albedo * (wrap_diff / PI) + spec * ndotl;
 
-    // Physical Dielectric Water-Meniscus Clearcoat (IOR=1.333 => F0=0.021, alpha_c=0.055) on wet subterranean surfaces!
+    // Physical Dielectric Water-Meniscus Clearcoat (IOR=1.333 => F0=0.021, alpha_c=0.055) on wet subterranean surfaces.
     if (wet_coat > 0.02) {
         const float ac = 0.0032; // rough_c ~ 0.056
         float dc_den = ndoth * ndoth * (ac - 1.0) + 1.0;
@@ -240,7 +240,7 @@ void main() {
     bool shadows_on = (flags & 2) != 0;
     float time_s = uLights.meta.y, water_y = uLights.meta.z;
 
-    // Decode non-interpolated flat material tag + encoded LOD tier (zero rainbow stripes across transitions!)
+    // Decode non-interpolated flat material tag + encoded LOD tier (zero rainbow stripes across transitions)
     bool tagged = (pc.camera_pos_mode.w > 0.5) && (v_mat_tag >= 99.5) && (v_mat_tag <= 155.5);
     int tag_raw = tagged ? int(floor(v_mat_tag - 100.0 + 0.5)) : 0;
     int lod_tier = clamp(tag_raw / 20, 0, 2);
@@ -261,8 +261,8 @@ void main() {
         if (is_emissive) {
             albedo = pow(clamp(v_color * 0.52, 0.0, 1.0), vec3(2.0));
             roughness = 0.24; sss = 0.55;
-        } else if (mat_id == 5) { // Realistic Optical Subterranean Water + 3D Plunging Waterfall Curtains!
-            float cascade = 1.0 - abs(n_geom.y); // 0 on flat pool, 1 on vertical waterfall shaft wall!
+        } else if (mat_id == 5) { // Realistic Optical Subterranean Water + 3D Plunging Waterfall Curtains.
+            float cascade = 1.0 - abs(n_geom.y); // 0 on flat pool, 1 on vertical waterfall shaft wall.
             float foam_hint = clamp(v_rgba.a, 0.0, 1.0);
             vec2 flow_uv = (cascade > 0.22)
                 ? vec2(atan(n_geom.z, n_geom.x) * 2.4, wp.y * 1.45 + time_s * 4.8)
@@ -276,7 +276,7 @@ void main() {
             float c1 = voronoi2_caustic(flow_uv * 1.85 + vec2(time_s * 0.28, -time_s * 0.21), time_s * 1.15);
             float c2 = voronoi2_caustic(flow_uv * 2.40 + vec2(-time_s * 0.22, time_s * 0.31) + 4.3, time_s * 0.95);
             float caust_web = pow(clamp(min(c1, c2) * 1.35, 0.0, 1.0), 3.4);
-            // Expanding concentric ceiling-drip capillary rings on calm pools!
+            // Expanding concentric ceiling-drip capillary rings on calm pools.
             float drip_ring = 0.0;
             if (cascade < 0.20) {
                 vec2 cell_id = floor(wp.xz * 0.25);
@@ -296,14 +296,14 @@ void main() {
             roughness = mix(0.036, 0.28, foam);
             sss = mix(0.18, 0.54, foam);
             wet_coat = 1.0 - foam * 0.65;
-            // Underwater Snell's Window (48.6 deg critical angle, cos_crit = 0.661): Total Internal Reflection outside cone!
+            // Underwater Snell's Window (48.6 deg critical angle, cos_crit = 0.661): Total Internal Reflection outside cone.
             if (cam_underwater && raw_nrm.y < -0.5) {
                 float cos_inc = max(dot(n, view_dir), 0.0);
                 float tir = 1.0 - smoothstep(0.58, 0.72, cos_inc);
                 albedo = mix(albedo * 1.35 + vec3(0.06, 0.18, 0.22), vec3(0.015, 0.095, 0.125) + caust_web * 0.18, tir);
                 roughness = mix(0.05, 0.025, tir);
             }
-        } else if (mat_id == 1) { // True Triplanar Carved Ashlar Masonry (Zero Vault Stretching!)
+        } else if (mat_id == 1) { // True Triplanar Carved Ashlar Masonry (Zero Vault Stretching)
             vec3 tw = pow(abs(n_geom), vec3(6.0));
             tw /= (tw.x + tw.y + tw.z + 1e-5);
             vec4 ax = eval_ashlar_2d(vec2(wp.z, wp.y), 0.46, 0.94);
@@ -437,7 +437,7 @@ void main() {
             sss = (mat_id == 7) ? 0.22 : 0.0;
             wet_coat = (mat_id == 7) ? clamp(0.45 + wet * 0.55, 0.0, 1.0) : (wet * 0.85);
 
-            // Subtle shoreline meniscus & underwater refracted caustics on submerged basin rock!
+            // Subtle shoreline meniscus & underwater refracted caustics on submerged basin rock.
             if (water_y > -90.0) {
                 float shore_meniscus = exp(-abs(wp.y - water_y) * 18.0);
                 albedo = mix(albedo, albedo + vec3(0.08, 0.14, 0.16), shore_meniscus * 0.55);
@@ -539,7 +539,7 @@ void main() {
     }
 
     vec3 piezo = vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm4(wp * 3.5), 4.0));
-    // 4-step Volumetric Shadow-Masked Cave Mist & Dust Mie Scattering (real 3D lantern light shafts!)
+    // 4-step Volumetric Shadow-Masked Cave Mist & Dust Mie Scattering (real 3D lantern light shafts)
     float ray_max = min(cam_dist, 15.0);
     float vol_acc = 0.0;
     const float t_fracs[4] = float[4](0.18, 0.42, 0.66, 0.88);
@@ -561,7 +561,7 @@ void main() {
     vec3 emissive = is_emissive ? pow(v_color / max(max_c, 1.0), vec3(1.6)) * clamp((max_c - 1.0) * 1.35, 0.25, 2.4) : vec3(0.0);
     vec3 lit = direct * mix(0.24, 1.0, ao) + ambient + emissive + piezo + lamp_col * vol_scatter;
 
-    // Distance-matched subterranean depth fog + underwater Beer-Lambert absorption & silt-out turbidity!
+    // Distance-matched subterranean depth fog + underwater Beer-Lambert absorption & silt-out turbidity.
     float eff_fog_d = max(pc.fog_color_density.w, 0.028) + uLights.env_params.w;
     vec3 eff_fog_c = mix(pc.fog_color_density.rgb, vec3(0.08, 0.065, 0.045), clamp(uLights.env_params.w, 0.0, 0.85));
     if (cam_underwater) {

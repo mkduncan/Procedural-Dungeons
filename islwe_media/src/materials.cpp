@@ -16,27 +16,37 @@ inline std::uint8_t to_u8(float v) noexcept {
 
 const char* material_class_name(MaterialClass mc) noexcept {
     switch (mc) {
-    case MaterialClass::Stone:             return "Stone";
-    case MaterialClass::Wood:              return "Wood";
-    case MaterialClass::Metal:             return "Metal";
-    case MaterialClass::OxidizedMetal:     return "OxidizedMetal";
-    case MaterialClass::Fabric:            return "Fabric";
-    case MaterialClass::Leather:           return "Leather";
-    case MaterialClass::Masonry:           return "Masonry";
-    case MaterialClass::Biological:        return "Biological";
-    case MaterialClass::WetFlowstone:      return "WetFlowstone";
-    case MaterialClass::EvaporiteSelenite: return "EvaporiteSelenite";
-    case MaterialClass::AnthraciteCoal:    return "AnthraciteCoal";
-    case MaterialClass::SulfurOchreCrust:  return "SulfurOchreCrust";
-    default:                               return "Unknown";
+    case MaterialClass::Stone:
+        return "Stone";
+    case MaterialClass::Wood:
+        return "Wood";
+    case MaterialClass::Metal:
+        return "Metal";
+    case MaterialClass::OxidizedMetal:
+        return "OxidizedMetal";
+    case MaterialClass::Fabric:
+        return "Fabric";
+    case MaterialClass::Leather:
+        return "Leather";
+    case MaterialClass::Masonry:
+        return "Masonry";
+    case MaterialClass::Biological:
+        return "Biological";
+    case MaterialClass::WetFlowstone:
+        return "WetFlowstone";
+    case MaterialClass::EvaporiteSelenite:
+        return "EvaporiteSelenite";
+    case MaterialClass::AnthraciteCoal:
+        return "AnthraciteCoal";
+    case MaterialClass::SulfurOchreCrust:
+        return "SulfurOchreCrust";
+    default:
+        return "Unknown";
     }
 }
 
-PbrMaps synthesize_pbr_material(const WorldKey& key,
-                                MaterialClass mc,
-                                std::uint32_t resolution,
-                                std::uint32_t variant)
-{
+PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint32_t resolution,
+                                std::uint32_t variant) {
     const std::uint32_t res = (resolution >= 128u) ? 128u : 64u;
     PbrMaps out{};
     out.material_class = mc;
@@ -55,7 +65,8 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
         const float v = static_cast<float>(y) / static_cast<float>(res);
         for (std::uint32_t x = 0; x < res; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(res);
-            const std::size_t i = static_cast<std::size_t>(y * res + x);
+            const std::size_t i =
+                static_cast<std::size_t>(y) * static_cast<std::size_t>(res) + static_cast<std::size_t>(x);
             const Vec3Mm p{static_cast<std::int64_t>(x * 256u), static_cast<std::int64_t>(y * 256u), 0};
             const float fbm = static_cast<float>(math::fbm_gradient_noise3(key, salt, p, 4096LL, 4)) / 65536.0f;
             const auto wor = math::worley3_q16(key, salt + 3u, p, 4096LL);
@@ -66,19 +77,30 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
 
             switch (mc) {
             case MaterialClass::Stone:
-                cr = 0.44f + 0.18f * n01; cg = 0.42f + 0.16f * n01; cb = 0.39f + 0.14f * n01;
-                rh = 0.72f + 0.18f * (1.0f - n01); mt = 0.0f;
+                cr = 0.44f + 0.18f * n01;
+                cg = 0.42f + 0.16f * n01;
+                cb = 0.39f + 0.14f * n01;
+                rh = 0.72f + 0.18f * (1.0f - n01);
+                mt = 0.0f;
                 h = 0.6f * n01 + 0.4f * std::clamp(cell, 0.0f, 1.0f);
                 break;
             case MaterialClass::Wood: {
                 const float grain = 0.5f + 0.5f * std::sin((u * 18.0f + fbm * 2.5f) * 3.14159f);
-                cr = 0.38f + 0.18f * grain; cg = 0.25f + 0.12f * grain; cb = 0.14f + 0.07f * grain;
-                rh = 0.76f + 0.14f * (1.0f - grain); mt = 0.0f; h = grain;
+                cr = 0.38f + 0.18f * grain;
+                cg = 0.25f + 0.12f * grain;
+                cb = 0.14f + 0.07f * grain;
+                rh = 0.76f + 0.14f * (1.0f - grain);
+                mt = 0.0f;
+                h = grain;
                 break;
             }
             case MaterialClass::Metal:
-                cr = 0.56f + 0.12f * n01; cg = 0.58f + 0.12f * n01; cb = 0.62f + 0.12f * n01;
-                rh = 0.22f + 0.14f * n01; mt = 0.90f; h = 0.45f + 0.15f * n01;
+                cr = 0.56f + 0.12f * n01;
+                cg = 0.58f + 0.12f * n01;
+                cb = 0.62f + 0.12f * n01;
+                rh = 0.22f + 0.14f * n01;
+                mt = 0.90f;
+                h = 0.45f + 0.15f * n01;
                 break;
             case MaterialClass::OxidizedMetal: {
                 // Crevice-coupled rust/verdigris: metallic drops to 0.08, roughness rises to 0.85 (§13.3)
@@ -95,13 +117,21 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
             }
             case MaterialClass::Fabric: {
                 const float weave = ((x % 4u < 2u) ^ (y % 4u < 2u)) ? 1.0f : 0.65f;
-                cr = 0.58f * weave; cg = 0.19f * weave; cb = 0.16f * weave;
-                rh = 0.88f; mt = 0.0f; h = weave * 0.7f + 0.3f * n01;
+                cr = 0.58f * weave;
+                cg = 0.19f * weave;
+                cb = 0.16f * weave;
+                rh = 0.88f;
+                mt = 0.0f;
+                h = weave * 0.7f + 0.3f * n01;
                 break;
             }
             case MaterialClass::Leather:
-                cr = 0.34f + 0.10f * n01; cg = 0.21f + 0.07f * n01; cb = 0.13f + 0.05f * n01;
-                rh = 0.58f + 0.18f * cell; mt = 0.0f; h = 0.5f + 0.3f * cell;
+                cr = 0.34f + 0.10f * n01;
+                cg = 0.21f + 0.07f * n01;
+                cb = 0.13f + 0.05f * n01;
+                rh = 0.58f + 0.18f * cell;
+                mt = 0.0f;
+                h = 0.5f + 0.3f * cell;
                 break;
             case MaterialClass::Masonry: {
                 const int row = static_cast<int>(v * 6.0f);
@@ -111,40 +141,66 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
                 cr = (0.50f + 0.14f * n01) * (0.28f + 0.72f * mortar);
                 cg = (0.47f + 0.13f * n01) * (0.28f + 0.72f * mortar);
                 cb = (0.42f + 0.11f * n01) * (0.28f + 0.72f * mortar);
-                rh = 0.76f + 0.16f * (1.0f - mortar); mt = 0.0f; h = 0.2f + 0.7f * mortar + 0.1f * n01;
+                rh = 0.76f + 0.16f * (1.0f - mortar);
+                mt = 0.0f;
+                h = 0.2f + 0.7f * mortar + 0.1f * n01;
                 aov = 0.45f + 0.55f * mortar;
                 break;
             }
             case MaterialClass::Biological:
-                cr = 0.22f + 0.20f * n01; cg = 0.64f + 0.22f * n01; cb = 0.54f + 0.22f * n01;
-                rh = 0.50f + 0.15f * n01; mt = 0.0f; h = 0.4f + 0.5f * cell;
+                cr = 0.22f + 0.20f * n01;
+                cg = 0.64f + 0.22f * n01;
+                cb = 0.54f + 0.22f * n01;
+                rh = 0.50f + 0.15f * n01;
+                mt = 0.0f;
+                h = 0.4f + 0.5f * cell;
                 break;
             case MaterialClass::WetFlowstone: {
                 const float rib = 0.5f + 0.5f * std::sin(u * 24.0f + fbm * 3.2f);
-                cr = 0.66f + 0.16f * rib; cg = 0.58f + 0.14f * rib; cb = 0.46f + 0.12f * rib;
-                rh = 0.16f; mt = 0.0f; h = rib; // Exact roughness = 0.16 (§13.3)
+                cr = 0.66f + 0.16f * rib;
+                cg = 0.58f + 0.14f * rib;
+                cb = 0.46f + 0.12f * rib;
+                rh = 0.16f;
+                mt = 0.0f;
+                h = rib; // Exact roughness = 0.16 (§13.3)
                 break;
             }
             case MaterialClass::EvaporiteSelenite:
-                cr = 0.86f + 0.10f * n01; cg = 0.90f + 0.08f * n01; cb = 0.94f + 0.05f * n01;
-                rh = 0.09f; mt = 0.0f; h = 0.5f + 0.35f * cell; // Exact roughness = 0.09 (§13.3)
+                cr = 0.86f + 0.10f * n01;
+                cg = 0.90f + 0.08f * n01;
+                cb = 0.94f + 0.05f * n01;
+                rh = 0.09f;
+                mt = 0.0f;
+                h = 0.5f + 0.35f * cell; // Exact roughness = 0.09 (§13.3)
                 break;
             case MaterialClass::AnthraciteCoal:
-                cr = 0.08f + 0.05f * n01; cg = 0.08f + 0.05f * n01; cb = 0.10f + 0.06f * n01;
-                rh = 0.24f; mt = 0.05f; h = 0.4f + 0.5f * cell; // Exact roughness = 0.24 (§13.3)
+                cr = 0.08f + 0.05f * n01;
+                cg = 0.08f + 0.05f * n01;
+                cb = 0.10f + 0.06f * n01;
+                rh = 0.24f;
+                mt = 0.05f;
+                h = 0.4f + 0.5f * cell; // Exact roughness = 0.24 (§13.3)
                 break;
             case MaterialClass::SulfurOchreCrust:
                 // Acid-drainage yellowboy ochre + yellow sulfur crystal specks
-                cr = 0.72f + 0.20f * n01; cg = 0.48f + 0.26f * cell; cb = 0.10f + 0.08f * n01;
-                rh = 0.78f - 0.22f * std::clamp(cell, 0.0f, 1.0f); mt = 0.0f; h = 0.35f + 0.6f * cell;
+                cr = 0.72f + 0.20f * n01;
+                cg = 0.48f + 0.26f * cell;
+                cb = 0.10f + 0.08f * n01;
+                rh = 0.78f - 0.22f * std::clamp(cell, 0.0f, 1.0f);
+                mt = 0.0f;
+                h = 0.35f + 0.6f * cell;
                 break;
             default:
                 break;
             }
 
             height_map[i] = h;
-            base_r[i] = cr; base_g[i] = cg; base_b[i] = cb;
-            rough[i] = rh; metal[i] = mt; ao[i] = aov;
+            base_r[i] = cr;
+            base_g[i] = cg;
+            base_b[i] = cb;
+            rough[i] = rh;
+            metal[i] = mt;
+            ao[i] = aov;
         }
     }
 
@@ -156,14 +212,18 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
         for (std::uint32_t x = 0; x < res; ++x) {
             const std::uint32_t xm = (x + res - 1u) % res;
             const std::uint32_t xp = (x + 1u) % res;
-            const std::size_t i = static_cast<std::size_t>(y * res + x);
-            const float dhdx = (height_map[static_cast<std::size_t>(y * res + xp)] -
-                                height_map[static_cast<std::size_t>(y * res + xm)]) * 2.2f;
-            const float dhdy = (height_map[static_cast<std::size_t>(yp * res + x)] -
-                                height_map[static_cast<std::size_t>(ym * res + x)]) * 2.2f;
+            const std::size_t res_sz = static_cast<std::size_t>(res);
+            const std::size_t i = static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(x);
+            const float dhdx = (height_map[static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(xp)] -
+                                height_map[static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(xm)]) *
+                               2.2f;
+            const float dhdy = (height_map[static_cast<std::size_t>(yp) * res_sz + static_cast<std::size_t>(x)] -
+                                height_map[static_cast<std::size_t>(ym) * res_sz + static_cast<std::size_t>(x)]) *
+                               2.2f;
             float nx = -dhdx, ny = -dhdy, nz = 1.0f;
             const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
-            nx /= nl; ny /= nl;
+            nx /= nl;
+            ny /= nl;
 
             out.albedo_ao_rgba8[i * 4 + 0] = to_u8(base_r[i]);
             out.albedo_ao_rgba8[i * 4 + 1] = to_u8(base_g[i]);

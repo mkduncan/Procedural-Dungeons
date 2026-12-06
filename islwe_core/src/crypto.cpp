@@ -4,6 +4,8 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <vector>
 
 namespace islwe {
@@ -11,29 +13,24 @@ namespace islwe {
 namespace {
 
 inline constexpr std::array<std::uint32_t, 8> kBlake3IV = {
-    0x6A09E667u, 0xBB67AE85u, 0x3C6EF372u, 0xA54FF53Au,
-    0x510E527Fu, 0x9B05688Cu, 0x1F83D9ABu, 0x5BE0CD19u,
+    0x6A09E667u, 0xBB67AE85u, 0x3C6EF372u, 0xA54FF53Au, 0x510E527Fu, 0x9B05688Cu, 0x1F83D9ABu, 0x5BE0CD19u,
 };
 
-inline constexpr std::uint32_t kFlagChunkStart        = 1u;
-inline constexpr std::uint32_t kFlagChunkEnd          = 2u;
-inline constexpr std::uint32_t kFlagParent            = 4u;
-inline constexpr std::uint32_t kFlagRoot              = 8u;
-inline constexpr std::uint32_t kFlagKeyedHash         = 16u;
-inline constexpr std::uint32_t kFlagDeriveKeyContext  = 32u;
+inline constexpr std::uint32_t kFlagChunkStart = 1u;
+inline constexpr std::uint32_t kFlagChunkEnd = 2u;
+inline constexpr std::uint32_t kFlagParent = 4u;
+inline constexpr std::uint32_t kFlagRoot = 8u;
+inline constexpr std::uint32_t kFlagKeyedHash = 16u;
+inline constexpr std::uint32_t kFlagDeriveKeyContext = 32u;
 inline constexpr std::uint32_t kFlagDeriveKeyMaterial = 64u;
 
 inline constexpr std::size_t kBlockLen = 64;
 inline constexpr std::size_t kChunkLen = 1024;
 
-inline constexpr std::array<std::size_t, 16> kMsgPerm = {
-    2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8
-};
+inline constexpr std::array<std::size_t, 16> kMsgPerm = {2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8};
 
-inline void g_round(std::array<std::uint32_t, 16>& v,
-                    std::size_t a, std::size_t b, std::size_t c, std::size_t d,
-                    std::uint32_t mx, std::uint32_t my) noexcept
-{
+inline void g_round(std::array<std::uint32_t, 16>& v, std::size_t a, std::size_t b, std::size_t c, std::size_t d,
+                    std::uint32_t mx, std::uint32_t my) noexcept {
     v[a] = v[a] + v[b] + mx;
     v[d] = std::rotr(v[d] ^ v[a], 16);
     v[c] = v[c] + v[d];
@@ -45,31 +42,36 @@ inline void g_round(std::array<std::uint32_t, 16>& v,
 }
 
 std::array<std::uint32_t, 8> compress(const std::array<std::uint32_t, 8>& cv,
-                                      const std::array<std::uint32_t, 16>& block_words,
-                                      std::uint64_t counter,
-                                      std::uint32_t block_len,
-                                      std::uint32_t flags) noexcept
-{
-    std::array<std::uint32_t, 16> v = {
-        cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
-        kBlake3IV[0], kBlake3IV[1], kBlake3IV[2], kBlake3IV[3],
-        static_cast<std::uint32_t>(counter),
-        static_cast<std::uint32_t>(counter >> 32),
-        block_len,
-        flags
-    };
+                                      const std::array<std::uint32_t, 16>& block_words, std::uint64_t counter,
+                                      std::uint32_t block_len, std::uint32_t flags) noexcept {
+    std::array<std::uint32_t, 16> v = {cv[0],
+                                       cv[1],
+                                       cv[2],
+                                       cv[3],
+                                       cv[4],
+                                       cv[5],
+                                       cv[6],
+                                       cv[7],
+                                       kBlake3IV[0],
+                                       kBlake3IV[1],
+                                       kBlake3IV[2],
+                                       kBlake3IV[3],
+                                       static_cast<std::uint32_t>(counter),
+                                       static_cast<std::uint32_t>(counter >> 32),
+                                       block_len,
+                                       flags};
 
     std::array<std::uint32_t, 16> m = block_words;
     for (int r = 0; r < 7; ++r) {
-        g_round(v, 0, 4,  8, 12, m[0],  m[1]);
-        g_round(v, 1, 5,  9, 13, m[2],  m[3]);
-        g_round(v, 2, 6, 10, 14, m[4],  m[5]);
-        g_round(v, 3, 7, 11, 15, m[6],  m[7]);
+        g_round(v, 0, 4, 8, 12, m[0], m[1]);
+        g_round(v, 1, 5, 9, 13, m[2], m[3]);
+        g_round(v, 2, 6, 10, 14, m[4], m[5]);
+        g_round(v, 3, 7, 11, 15, m[6], m[7]);
 
-        g_round(v, 0, 5, 10, 15, m[8],  m[9]);
+        g_round(v, 0, 5, 10, 15, m[8], m[9]);
         g_round(v, 1, 6, 11, 12, m[10], m[11]);
-        g_round(v, 2, 7,  8, 13, m[12], m[13]);
-        g_round(v, 3, 4,  9, 14, m[14], m[15]);
+        g_round(v, 2, 7, 8, 13, m[12], m[13]);
+        g_round(v, 3, 4, 9, 14, m[14], m[15]);
 
         if (r < 6) {
             std::array<std::uint32_t, 16> m_next{};
@@ -100,11 +102,8 @@ std::array<std::uint32_t, 16> words_from_padded_block(std::span<const std::uint8
 }
 
 std::array<std::uint32_t, 8> hash_chunk(const std::array<std::uint32_t, 8>& key_words,
-                                        std::span<const std::uint8_t> chunk,
-                                        std::uint64_t chunk_counter,
-                                        std::uint32_t base_flags,
-                                        bool is_root_single_chunk) noexcept
-{
+                                        std::span<const std::uint8_t> chunk, std::uint64_t chunk_counter,
+                                        std::uint32_t base_flags, bool is_root_single_chunk) noexcept {
     std::array<std::uint32_t, 8> cv = key_words;
     if (chunk.empty()) {
         std::array<std::uint32_t, 16> zero_words{};
@@ -131,10 +130,8 @@ std::array<std::uint32_t, 8> hash_chunk(const std::array<std::uint32_t, 8>& key_
 
 std::array<std::uint32_t, 8> compress_parent(const std::array<std::uint32_t, 8>& key_words,
                                              const std::array<std::uint32_t, 8>& left_cv,
-                                             const std::array<std::uint32_t, 8>& right_cv,
-                                             std::uint32_t base_flags,
-                                             bool is_root) noexcept
-{
+                                             const std::array<std::uint32_t, 8>& right_cv, std::uint32_t base_flags,
+                                             bool is_root) noexcept {
     std::array<std::uint32_t, 16> words{};
     for (std::size_t i = 0; i < 8; ++i) {
         words[i] = left_cv[i];
@@ -146,9 +143,7 @@ std::array<std::uint32_t, 8> compress_parent(const std::array<std::uint32_t, 8>&
 }
 
 std::array<std::uint32_t, 8> blake3_core_words(const std::array<std::uint32_t, 8>& key_words,
-                                               std::span<const std::uint8_t> data,
-                                               std::uint32_t base_flags) noexcept
-{
+                                               std::span<const std::uint8_t> data, std::uint32_t base_flags) noexcept {
     if (data.size() <= kChunkLen) {
         return hash_chunk(key_words, data, 0ull, base_flags, true);
     }
@@ -198,13 +193,10 @@ Blake3Hash blake3_hash(std::span<const std::uint8_t> data) noexcept {
 }
 
 Blake3Hash blake3_hash(std::string_view text) noexcept {
-    return blake3_hash(std::span<const std::uint8_t>(
-        reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+    return blake3_hash(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
 }
 
-Blake3Hash blake3_keyed_hash(const std::array<std::uint8_t, 32>& key32,
-                             std::span<const std::uint8_t> data) noexcept
-{
+Blake3Hash blake3_keyed_hash(const std::array<std::uint8_t, 32>& key32, std::span<const std::uint8_t> data) noexcept {
     std::array<std::uint32_t, 8> key_words{};
     for (std::size_t i = 0; i < 8; ++i) {
         key_words[i] = decode_u32_le(key32.data() + i * 4);
@@ -212,14 +204,12 @@ Blake3Hash blake3_keyed_hash(const std::array<std::uint8_t, 32>& key32,
     return words_to_hash(blake3_core_words(key_words, data, kFlagKeyedHash));
 }
 
-Blake3Hash blake3_derive_key(std::string_view context_ascii,
-                             std::span<const std::uint8_t> key_material) noexcept
-{
-    const auto ctx_words = blake3_core_words(
-        kBlake3IV,
-        std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(context_ascii.data()), context_ascii.size()),
-        kFlagDeriveKeyContext);
+Blake3Hash blake3_derive_key(std::string_view context_ascii, std::span<const std::uint8_t> key_material) noexcept {
+    const auto ctx_words =
+        blake3_core_words(kBlake3IV,
+                          std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(context_ascii.data()),
+                                                        context_ascii.size()),
+                          kFlagDeriveKeyContext);
     return words_to_hash(blake3_core_words(ctx_words, key_material, kFlagDeriveKeyMaterial));
 }
 
@@ -227,18 +217,20 @@ WorldKey derive_world_key(const Seed128& master_seed) noexcept {
     return blake3_derive_key("ISLWE/MASTER-SEED-KEY/v1", master_seed);
 }
 
-PhiloxStream derive_philox_stream(const WorldKey& world_key,
-                                  std::string_view domain_tag_ascii,
-                                  std::span<const std::uint8_t> scope_bytes,
-                                  std::uint32_t sample_ordinal) noexcept
-{
-    std::uint8_t stack_buf[256];
+PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                  std::span<const std::uint8_t> scope_bytes, std::uint32_t sample_ordinal) noexcept {
+    std::uint8_t stack_buf[512];
     const std::size_t needed = domain_tag_ascii.size() + 1 + scope_bytes.size() + 4;
-    std::vector<std::uint8_t> heap_buf;
+    std::unique_ptr<std::uint8_t[]> heap_buf;
     std::uint8_t* ptr = stack_buf;
     if (needed > sizeof(stack_buf)) {
-        heap_buf.resize(needed);
-        ptr = heap_buf.data();
+        heap_buf.reset(new (std::nothrow) std::uint8_t[needed]);
+        if (heap_buf) {
+            ptr = heap_buf.get();
+        } else {
+            // Fallback bounded to stack_buf on extreme allocation failure
+            return PhiloxStream{};
+        }
     }
     std::size_t off = 0;
     if (!domain_tag_ascii.empty()) {
@@ -263,11 +255,8 @@ PhiloxStream derive_philox_stream(const WorldKey& world_key,
     return s;
 }
 
-StableId derive_stable_id(const WorldKey& world_key,
-                          std::string_view domain_tag_ascii,
-                          std::span<const std::uint8_t> scope_bytes,
-                          std::uint32_t ordinal) noexcept
-{
+StableId derive_stable_id(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                          std::span<const std::uint8_t> scope_bytes, std::uint32_t ordinal) noexcept {
     const auto stream = derive_philox_stream(world_key, domain_tag_ascii, scope_bytes, ordinal);
     const auto w = philox4x32_10(stream.counter, stream.key);
     StableId id{};

@@ -30,13 +30,15 @@ void gate_5_ecology_economy_epistemic_realization() {
 
     // 5.1 12-Species Sunlight-Free Ecology
     CHECK(simulation::species_catalog().size() == 12u);
-    for (int i = 0; i < 40; ++i) simulation::step_ecology(w, 1000);
+    for (int i = 0; i < 40; ++i)
+        simulation::step_ecology(w, 1000);
     for (const auto& [cc, reg] : w.Lambda.regions) {
         (void)cc;
-        for (std::int64_t b : reg.biomass_mg) CHECK(b >= 0);
+        for (std::int64_t b : reg.biomass_mg)
+            CHECK(b >= 0);
     }
 
-    // 5.2 Exact Integer Gram Equality across ALL 12 Recipes + Live execute_recipe Conservation!
+    // 5.2 Exact Integer Gram Equality across ALL 12 Recipes + Live execute_recipe Conservation.
     CHECK(simulation::goods_catalog().size() == 18u);
     const auto& recipes = simulation::recipes_catalog();
     CHECK(recipes.size() == 12u);
@@ -50,7 +52,8 @@ void gate_5_ecology_economy_epistemic_realization() {
     // Live execution conservation test across all 12 recipes
     CHECK(!w.Xi.holds.empty());
     auto& hold = w.Xi.holds[0];
-    for (std::size_t g = 0; g < 18u; ++g) hold.goods_units[g] = 100;
+    for (std::size_t g = 0; g < 18u; ++g)
+        hold.goods_units[g] = 100;
     auto total_system_mass_g = [&]() -> std::int64_t {
         std::int64_t m = w.Hcal.conserved_vapor_sink_mL + w.Hcal.conserved_co2_sink_g;
         const auto& goods = simulation::goods_catalog();
@@ -84,14 +87,14 @@ void gate_5_ecology_economy_epistemic_realization() {
     overdue.grace_ticks = 500;
     overdue.trapped = true;
     w.Sigma.expeditions.push_back(overdue);
-    w.Omega.now.ticks = 5000; // Past expected_return + grace_ticks!
+    w.Omega.now.ticks = 5000; // Past expected_return + grace_ticks.
     const std::uint32_t rescues = simulation::step_expeditions_and_rescues(w);
     CHECK(rescues >= 1u);
 
     // 5.5 Tri-Modal Sensory AI (Zero Omniscience: lantern doused -> 0 m sight)
     simulation::SensoryQuery dark_q{};
     dark_q.observer_is_blind_troglomorph = false;
-    dark_q.target_illuminance_millilux = 0; // Pitch black!
+    dark_q.target_illuminance_millilux = 0; // Pitch black.
     dark_q.distance_mm = 2000;
     dark_q.emitted_sound_db = 10;
     const auto dark_res = simulation::evaluate_sensory_detection(dark_q);
@@ -108,10 +111,9 @@ void gate_5_ecology_economy_epistemic_realization() {
     auto& ak = w.Kappa.agent_knowledge[npc_id];
     ak.agent_id = npc_id;
     ak.visited_chunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}};
-    ak.beliefs.push_back(world::BeliefRecord{
-        w.Theta.artifacts[0].artifact_id, ChunkCoord3D{1, 0, 0}, "Artifact still in old vault", 50000, WorldTime{100}, true
-    });
-    // Objective Theta moves artifact to (5, -2, 3), while NPC's Kappa stays stale!
+    ak.beliefs.push_back(world::BeliefRecord{w.Theta.artifacts[0].artifact_id, ChunkCoord3D{1, 0, 0},
+                                             "Artifact still in old vault", 50000, WorldTime{100}, true});
+    // Objective Theta moves artifact to (5, -2, 3), while NPC's Kappa stays stale.
     w.Theta.artifacts[0].current_chunk = ChunkCoord3D{5, -2, 3};
     const auto map_item = simulation::author_npc_parchment_map(w, npc_id);
     CHECK(map_item.contains_outdated_drift);
@@ -131,11 +133,15 @@ void gate_5_ecology_economy_epistemic_realization() {
         recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
         recorder.advance_real_time(rw, 150);
-        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "excavate", 16000, 12000, 16000, 800, ChunkCoord3D{0, 0, 0}, ""});
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "excavate", 16000, 12000, 16000, 800,
+                                                                  ChunkCoord3D{0, 0, 0}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
         recorder.advance_real_time(rw, 100);
-        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "blaze", 16384, 11200, 15000, 0, ChunkCoord3D{0, 0, 0}, "GAS"});
-        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "player_state", 16384, 12320, 15200, (92LL << 16) | (1LL << 8), ChunkCoord3D{0, 0, 0}, ""});
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "blaze", 16384, 11200, 15000, 0,
+                                                                  ChunkCoord3D{0, 0, 0}, "GAS"});
+        recorder.record_and_apply(rw,
+                                  simulation::RecordedCommand{rw.Omega.now, "player_state", 16384, 12320, 15200,
+                                                              (92LL << 16) | (1LL << 8), ChunkCoord3D{0, 0, 0}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
         recorder.advance_real_time(rw, 200);
 
@@ -156,9 +162,10 @@ void gate_5_ecology_economy_epistemic_realization() {
         const auto parsed_sess = simulation::ReplaySession::from_json_verified(checksummed_json);
         CHECK(parsed_sess.has_value());
         const auto vr = simulation::run_verified_replay(*parsed_sess);
-        CHECK(vr.ok && vr.commands_applied == 5u && vr.checkpoints_verified == 3u && vr.actual_final_hash == sess.expected_final_hash);
+        CHECK(vr.ok && vr.commands_applied == 5u && vr.checkpoints_verified == 3u &&
+              vr.actual_final_hash == sess.expected_final_hash);
 
-        // Adversarial tamper test: alter payload without updating session_blake3 -> MUST reject with ChecksumFailure!
+        // Adversarial tamper test: alter payload without updating session_blake3 -> MUST reject with ChecksumFailure.
         std::string tampered = checksummed_json;
         const auto pos = tampered.find("\"GAS\"");
         CHECK(pos != std::string::npos);
@@ -166,13 +173,13 @@ void gate_5_ecology_economy_epistemic_realization() {
         const auto bad_parse = simulation::ReplaySession::from_json_verified(tampered);
         CHECK(!bad_parse.has_value() && bad_parse.error().kind == FailureKind::ChecksumFailure);
 
-        // Intermediate checkpoint divergence rejection: corrupt checkpoint[1] hash -> MUST fail closed!
+        // Intermediate checkpoint divergence rejection: corrupt checkpoint[1] hash -> MUST fail closed.
         simulation::ReplaySession bad_cp = sess;
         bad_cp.checkpoints[1].state_hash[0] ^= 0xFFu;
         const auto vr_cp = simulation::run_verified_replay(bad_cp);
         CHECK(!vr_cp.ok && vr_cp.checkpoints_verified == 1u);
 
-        // Rule-hash mismatch rejection: corrupt identity_hash -> run_verified_replay MUST fail closed!
+        // Rule-hash mismatch rejection: corrupt identity_hash -> run_verified_replay MUST fail closed.
         simulation::ReplaySession mismatched = sess;
         mismatched.identity_hash[0] ^= 0xFFu;
         const auto vr_mismatch = simulation::run_verified_replay(mismatched);
@@ -189,7 +196,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                 (void)simulation::enable_spatial_gas_grid(wm, ChunkCoord3D{cx, 0, 0}, 0u, 420, -160);
             }
             (void)simulation::inject_flash_flood_surge(wm, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 6'000'000LL, 0u);
-            // Populate >= 16 chambers, spans, and ecology regions so ALL 6 parallelized phases fan out on 4T!
+            // Populate >= 16 chambers, spans, and ecology regions so ALL 6 parallelized phases fan out on 4T.
             for (std::int64_t k = 0; k < 18; ++k) {
                 world::HydroChamberNode ch = wm.Hcal.chambers[0];
                 ch.id = StableId{8000ull + static_cast<std::uint64_t>(k), 1};
@@ -264,6 +271,5 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(res_a.accepted[0].proposer_id == res_b.accepted[0].proposer_id);
     }
 }
-
 
 } // namespace islwe::tests

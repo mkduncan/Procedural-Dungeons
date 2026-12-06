@@ -38,7 +38,7 @@ enum class SdfEditKind : std::uint8_t {
 
 struct SdfEditDelta {
     SdfEditKind kind{SdfEditKind::CarveSphere};
-    Vec3Mm local_center_mm{};  // Relative to chunk origin [0, 32768)^3
+    Vec3Mm local_center_mm{}; // Relative to chunk origin [0, 32768)^3
     Vec3Mm half_extents_mm{};
     std::int32_t radius_mm{512};
     std::uint16_t mat_id{0};
@@ -61,8 +61,7 @@ public:
     void apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval);
 
     // Samples SDF with brick overrides (returns procedural_d_mm untouched for ProceduralImplicit bricks)
-    [[nodiscard]] std::int64_t sample_mm(Vec3Mm local_mm,
-                                         std::int64_t procedural_d_mm,
+    [[nodiscard]] std::int64_t sample_mm(Vec3Mm local_mm, std::int64_t procedural_d_mm,
                                          std::uint16_t* mat_id_out = nullptr) const noexcept;
 
     [[nodiscard]] const std::vector<SdfEditDelta>& edit_log() const noexcept { return edit_log_; }

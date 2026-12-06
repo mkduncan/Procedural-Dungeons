@@ -30,12 +30,11 @@ bool utf8_decode_next(std::string_view s, std::size_t& index, char32_t& cp_out) 
         if (b0 == 0xE0u) {
             if (b1 < 0xA0u || b1 > 0xBFu) return false;
         } else if (b0 == 0xEDu) {
-            if (b1 < 0x80u || b1 > 0x9Fu) return false; // Rejects UTF-16 surrogates U+D800..U+DFFF
+            if (b1 < 0x80u || b1 > 0x9Fu) return false; // Rejects UTF-16 surrogates U+D800.U+DFFF
         } else {
             if (b1 < 0x80u || b1 > 0xBFu) return false;
         }
-        cp_out = (static_cast<char32_t>(b0 & 0x0Fu) << 12) |
-                 (static_cast<char32_t>(b1 & 0x3Fu) << 6) |
+        cp_out = (static_cast<char32_t>(b0 & 0x0Fu) << 12) | (static_cast<char32_t>(b1 & 0x3Fu) << 6) |
                  static_cast<char32_t>(b2 & 0x3Fu);
         index += 3;
         return true;
@@ -53,10 +52,8 @@ bool utf8_decode_next(std::string_view s, std::size_t& index, char32_t& cp_out) 
         } else {
             if (b1 < 0x80u || b1 > 0xBFu) return false;
         }
-        cp_out = (static_cast<char32_t>(b0 & 0x07u) << 18) |
-                 (static_cast<char32_t>(b1 & 0x3Fu) << 12) |
-                 (static_cast<char32_t>(b2 & 0x3Fu) << 6) |
-                 static_cast<char32_t>(b3 & 0x3Fu);
+        cp_out = (static_cast<char32_t>(b0 & 0x07u) << 18) | (static_cast<char32_t>(b1 & 0x3Fu) << 12) |
+                 (static_cast<char32_t>(b2 & 0x3Fu) << 6) | static_cast<char32_t>(b3 & 0x3Fu);
         index += 4;
         return true;
     }
@@ -99,13 +96,27 @@ void append_escaped_json_string(std::string& out, std::string_view s) {
     out.push_back('"');
     for (unsigned char ch : s) {
         switch (ch) {
-        case '"':  out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\b': out += "\\b"; break;
-        case '\f': out += "\\f"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
         default:
             if (ch < 0x20u) {
                 char buf[8];
@@ -170,7 +181,8 @@ public:
         if (!val) return val;
         skip_ws();
         if (pos_ != s_.size()) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure, "trailing json characters", "parse_json"});
+            return std::unexpected(
+                Error{FailureKind::InputValidationFailure, "trailing json characters", "parse_json"});
         }
         return val;
     }
@@ -179,8 +191,10 @@ private:
     void skip_ws() noexcept {
         while (pos_ < s_.size()) {
             const char c = s_[pos_];
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') ++pos_;
-            else break;
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+                ++pos_;
+            else
+                break;
         }
     }
 
@@ -201,15 +215,24 @@ private:
             return Result<JsonValue>(std::in_place, std::move(*str));
         }
         if (c == 't') {
-            if (s_.substr(pos_, 4) == "true") { pos_ += 4; return Result<JsonValue>(std::in_place, true); }
+            if (s_.substr(pos_, 4) == "true") {
+                pos_ += 4;
+                return Result<JsonValue>(std::in_place, true);
+            }
             return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid literal", "parse_json"});
         }
         if (c == 'f') {
-            if (s_.substr(pos_, 5) == "false") { pos_ += 5; return Result<JsonValue>(std::in_place, false); }
+            if (s_.substr(pos_, 5) == "false") {
+                pos_ += 5;
+                return Result<JsonValue>(std::in_place, false);
+            }
             return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid literal", "parse_json"});
         }
         if (c == 'n') {
-            if (s_.substr(pos_, 4) == "null") { pos_ += 4; return Result<JsonValue>(std::in_place, nullptr); }
+            if (s_.substr(pos_, 4) == "null") {
+                pos_ += 4;
+                return Result<JsonValue>(std::in_place, nullptr);
+            }
             return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid literal", "parse_json"});
         }
         if (c == '-' || (c >= '0' && c <= '9')) {
@@ -228,25 +251,44 @@ private:
             const unsigned char c = static_cast<unsigned char>(s_[pos_++]);
             if (c == '"') return out;
             if (c < 0x20u) {
-                return std::unexpected(Error{FailureKind::InputValidationFailure, "unescaped control char", "parse_json"});
+                return std::unexpected(
+                    Error{FailureKind::InputValidationFailure, "unescaped control char", "parse_json"});
             }
             if (c == '\\') {
                 if (pos_ >= s_.size()) {
-                    return std::unexpected(Error{FailureKind::InputValidationFailure, "truncated escape", "parse_json"});
+                    return std::unexpected(
+                        Error{FailureKind::InputValidationFailure, "truncated escape", "parse_json"});
                 }
                 const char esc = s_[pos_++];
                 switch (esc) {
-                case '"':  out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                case '/':  out.push_back('/'); break;
-                case 'b':  out.push_back('\b'); break;
-                case 'f':  out.push_back('\f'); break;
-                case 'n':  out.push_back('\n'); break;
-                case 'r':  out.push_back('\r'); break;
-                case 't':  out.push_back('\t'); break;
+                case '"':
+                    out.push_back('"');
+                    break;
+                case '\\':
+                    out.push_back('\\');
+                    break;
+                case '/':
+                    out.push_back('/');
+                    break;
+                case 'b':
+                    out.push_back('\b');
+                    break;
+                case 'f':
+                    out.push_back('\f');
+                    break;
+                case 'n':
+                    out.push_back('\n');
+                    break;
+                case 'r':
+                    out.push_back('\r');
+                    break;
+                case 't':
+                    out.push_back('\t');
+                    break;
                 case 'u': {
                     if (pos_ + 4 > s_.size()) {
-                        return std::unexpected(Error{FailureKind::InputValidationFailure, "short \\u escape", "parse_json"});
+                        return std::unexpected(
+                            Error{FailureKind::InputValidationFailure, "short \\u escape", "parse_json"});
                     }
                     std::uint32_t u = 0;
                     auto res = std::from_chars(s_.data() + pos_, s_.data() + pos_ + 4, u, 16);
@@ -256,12 +298,14 @@ private:
                     pos_ += 4;
                     if (u >= 0xD800u && u <= 0xDBFFu) {
                         if (pos_ + 6 > s_.size() || s_[pos_] != '\\' || s_[pos_ + 1] != 'u') {
-                            return std::unexpected(Error{FailureKind::Utf8Failure, "unpaired high surrogate", "parse_json"});
+                            return std::unexpected(
+                                Error{FailureKind::Utf8Failure, "unpaired high surrogate", "parse_json"});
                         }
                         std::uint32_t lo = 0;
                         auto res2 = std::from_chars(s_.data() + pos_ + 2, s_.data() + pos_ + 6, lo, 16);
                         if (res2.ec != std::errc{} || lo < 0xDC00u || lo > 0xDFFFu) {
-                            return std::unexpected(Error{FailureKind::Utf8Failure, "invalid low surrogate", "parse_json"});
+                            return std::unexpected(
+                                Error{FailureKind::Utf8Failure, "invalid low surrogate", "parse_json"});
                         }
                         pos_ += 6;
                         const char32_t cp = 0x10000u + (((u - 0xD800u) << 10) | (lo - 0xDC00u));
@@ -292,10 +336,12 @@ private:
         if (s_[pos_] == '0') {
             ++pos_;
         } else {
-            while (pos_ < s_.size() && s_[pos_] >= '0' && s_[pos_] <= '9') ++pos_;
+            while (pos_ < s_.size() && s_[pos_] >= '0' && s_[pos_] <= '9')
+                ++pos_;
         }
         if (pos_ < s_.size() && (s_[pos_] == '.' || s_[pos_] == 'e' || s_[pos_] == 'E')) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "floating numbers disallowed in canonical integer json", "parse_json"});
+            return std::unexpected(Error{FailureKind::SchemaFailure,
+                                         "floating numbers disallowed in canonical integer json", "parse_json"});
         }
         std::int64_t val = 0;
         const auto res = std::from_chars(s_.data() + start, s_.data() + pos_, val);
@@ -321,7 +367,10 @@ private:
             if (pos_ >= s_.size()) {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "unterminated array", "parse_json"});
             }
-            if (s_[pos_] == ']') { ++pos_; return Result<JsonValue>(std::in_place, std::move(arr)); }
+            if (s_[pos_] == ']') {
+                ++pos_;
+                return Result<JsonValue>(std::in_place, std::move(arr));
+            }
             if (s_[pos_] != ',') {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "expected comma", "parse_json"});
             }
@@ -353,7 +402,10 @@ private:
             if (pos_ >= s_.size()) {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "unterminated object", "parse_json"});
             }
-            if (s_[pos_] == '}') { ++pos_; return Result<JsonValue>(std::in_place, std::move(obj)); }
+            if (s_[pos_] == '}') {
+                ++pos_;
+                return Result<JsonValue>(std::in_place, std::move(obj));
+            }
             if (s_[pos_] != ',') {
                 return std::unexpected(Error{FailureKind::InputValidationFailure, "expected comma", "parse_json"});
             }
@@ -391,8 +443,10 @@ Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits)
     std::string section;
     std::size_t pos = 0;
     auto trim = [](std::string_view sv) -> std::string_view {
-        while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r')) sv.remove_prefix(1);
-        while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r')) sv.remove_suffix(1);
+        while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r'))
+            sv.remove_prefix(1);
+        while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r'))
+            sv.remove_suffix(1);
         return sv;
     };
     while (pos < input.size()) {
@@ -422,7 +476,8 @@ Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits)
         const std::string_view key = trim(line.substr(0, eq));
         const std::string_view val_sv = trim(line.substr(eq + 1));
         if (key.empty() || val_sv.empty()) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure, "empty key or value in toml", "parse_toml"});
+            return std::unexpected(
+                Error{FailureKind::InputValidationFailure, "empty key or value in toml", "parse_toml"});
         }
         const std::string full_key = section.empty() ? std::string(key) : (section + "." + std::string(key));
         if (val_sv == "true") {

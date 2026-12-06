@@ -2,7 +2,9 @@
 
 #include "islwe/core/types.hpp"
 
+#include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <set>
@@ -13,7 +15,7 @@ int g_assertions = 0;
 int g_failures = 0;
 } // namespace islwe::tests
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     using namespace islwe::tests;
 
@@ -41,7 +43,9 @@ int main(int argc, char** argv) {
             capture_dir = argv[++i];
             keep_captures = true;
         } else if (arg == "--gate" && i + 1 < argc) {
-            const int g = std::atoi(argv[++i]);
+            char* end = nullptr;
+            const long g_long = std::strtol(argv[++i], &end, 10);
+            const int g = (end != nullptr && *end == '\0') ? static_cast<int>(g_long) : 0;
             if (g < 1 || g > 8) {
                 std::cerr << "Invalid --gate value (expected 1..8): " << g << "\n";
                 return 2;
@@ -50,9 +54,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto should_run = [&](int gate_num) -> bool {
-        return selected_gates.empty() || selected_gates.contains(gate_num);
-    };
+    auto should_run = [&](int gate_num) -> bool { return selected_gates.empty() || selected_gates.contains(gate_num); };
 
     auto run_gate = [&](int gate_num, const char* gate_name, auto&& fn) {
         if (!should_run(gate_num)) return;
@@ -61,9 +63,8 @@ int main(int argc, char** argv) {
         fn();
         const int a_run = g_assertions - a0;
         const int f_run = g_failures - f0;
-        std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): "
-                  << (a_run - f_run) << "/" << a_run << " assertions passed ("
-                  << f_run << " failures)\n";
+        std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): " << (a_run - f_run) << "/" << a_run
+                  << " assertions passed (" << f_run << " failures)\n";
     };
 
     run_gate(1, "crypto_math_config", gate_1_crypto_math_config);
@@ -76,9 +77,8 @@ int main(int argc, char** argv) {
 #ifndef ISLWE_HEADLESS_ONLY
     if (should_run(8)) {
         if (!skip_gpu) {
-            run_gate(8, "vulkan_shadowed_ggx_screenshots", [&]() {
-                gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
-            });
+            run_gate(8, "vulkan_shadowed_ggx_screenshots",
+                     [&]() { gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures); });
         } else {
             std::cout << "[Gate 8] Skipped (--skip-gpu)\n";
         }
@@ -101,4 +101,10 @@ int main(int argc, char** argv) {
               << " assertions passed (" << g_failures << " failures)\n"
               << "========================================\n";
     return (g_failures == 0) ? 0 : 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

@@ -36,7 +36,9 @@ inline void set_nonblocking(std::uintptr_t s) {
     ioctlsocket(static_cast<SOCKET>(s), FIONBIO, &mode);
 }
 #else
-inline bool ensure_wsa() { return true; }
+inline bool ensure_wsa() {
+    return true;
+}
 inline void close_sock(std::uintptr_t& s) {
     if (s != static_cast<std::uintptr_t>(-1)) {
         close(static_cast<int>(s));
@@ -76,8 +78,7 @@ bool LoopbackQaServer::start(std::uint16_t port) {
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (bind(static_cast<int>(s), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        listen(static_cast<int>(s), 4) != 0)
-    {
+        listen(static_cast<int>(s), 4) != 0) {
         auto tmp = s;
         close_sock(tmp);
         return false;

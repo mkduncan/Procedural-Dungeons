@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
-project(ISLWE VERSION 2.1.0 LANGUAGES C CXX)
+project(ISLWE VERSION 2.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(ISLWE_HEADLESS_ONLY "Build only headless libraries, CLI tools, and Gates 1-7 (no Vulkan or GUI)" OFF)
 option(ISLWE_SANITIZE "Enable AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) or ASan (MSVC)" OFF)
@@ -68,8 +69,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyLayering.cmake")
 
 function(islwe_configure_target target_name)
     target_compile_features(${target_name} PUBLIC cxx_std_23)
-    target_compile_definitions(${target_name} PRIVATE
+    target_compile_definitions(${target_name} PUBLIC
         ISLWE_VERSION_STRING="${PROJECT_VERSION}"
+        ISLWE_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+        ISLWE_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+        ISLWE_VERSION_PATCH=${PROJECT_VERSION_PATCH}
     )
     if(MSVC)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

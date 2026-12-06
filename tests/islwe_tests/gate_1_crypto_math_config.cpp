@@ -21,18 +21,23 @@ namespace islwe::tests {
 void gate_1_crypto_math_config() {
     std::cout << "[Gate 1] Cryptographic, PRNG & Fixed-Point Transcendental Oracles...\n";
 
+    // 1.0 CMake-derived semantic version consistency (§2.3)
+    CHECK(!kEngineVersion.empty());
+    CHECK(kEngineVersion == (std::to_string(kEngineVersionMajor) + "." + std::to_string(kEngineVersionMinor) + "." +
+                             std::to_string(kEngineVersionPatch)));
+
     // 1.1 CRC-32C exact oracle (§3.4.1, §20.1)
     CHECK(crc32c_str("123456789") == 0xE3069283u);
     CHECK(crc32c_str("") == 0x00000000u);
 
     // 1.2 BLAKE3-256 exact empty oracle + multi-chunk (> 2048 B) + keyed + derive_key (§3.4.2, §20.1)
-    CHECK(hex_encode(blake3_hash("")) ==
-          "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+    CHECK(hex_encode(blake3_hash("")) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
 
     // Official BLAKE3 sequential input vectors (byte[i] = i % 251)
     auto make_b3_seq = [](std::size_t n) {
         std::vector<std::uint8_t> v(n);
-        for (std::size_t i = 0; i < n; ++i) v[i] = static_cast<std::uint8_t>(i % 251u);
+        for (std::size_t i = 0; i < n; ++i)
+            v[i] = static_cast<std::uint8_t>(i % 251u);
         return v;
     };
     const auto h1 = blake3_hash(make_b3_seq(1));
@@ -88,8 +93,8 @@ void gate_1_crypto_math_config() {
     CHECK(math::atan2_q16(65536, 65536) == 51472);
     CHECK(math::atan2_q16(32768, 56756) == 34315);
     CHECK(math::atan2_q16(0, -100) == 205887);
-    CHECK(math::atan2_q16(std::numeric_limits<std::int64_t>::min(),
-                          std::numeric_limits<std::int64_t>::min()) == -154415);
+    CHECK(math::atan2_q16(std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::min()) ==
+          -154415);
 
     CHECK(math::exp2_q16(0) == 65536);
     CHECK(math::exp2_q16(65535) == 131071);
@@ -145,18 +150,18 @@ void gate_1_crypto_math_config() {
     const auto parsed_bind = config::parse_input_bindings_json(
         R"({"key_forward":"I","key_jump":"SPACE","key_sprint":"SHIFT","toggle_crouch":true,"toggle_sprint":true,"mouse_sensitivity_q8":320})");
     CHECK(parsed_bind.has_value());
-    CHECK(parsed_bind->key_forward == 'I' && parsed_bind->key_jump == 0x20 && parsed_bind->toggle_crouch && parsed_bind->toggle_sprint);
+    CHECK(parsed_bind->key_forward == 'I' && parsed_bind->key_jump == 0x20 && parsed_bind->toggle_crouch &&
+          parsed_bind->toggle_sprint);
     CHECK(!config::parse_input_bindings_json(R"({"key_forward":999})").has_value());
 
     rs.presentation.bindings = *parsed_bind;
-    rs.presentation.ui_scale_q8 = 448u;     // 1.75x UI scale
-    rs.presentation.locale = "ar";          // Arabic RTL locale
-    rs.presentation.flicker_cap_u16 = 2621u;// 4.0% <= 8.0% photophobia cap
+    rs.presentation.ui_scale_q8 = 448u;      // 1.75x UI scale
+    rs.presentation.locale = "ar";           // Arabic RTL locale
+    rs.presentation.flicker_cap_u16 = 2621u; // 4.0% <= 8.0% photophobia cap
     config::recompute_hashes(rs);
     CHECK(rs.identity_hash == id_h0);
     CHECK(rs.gameplay_hash == gp_h0);
     CHECK(rs.presentation_hash != pr_ultra);
 }
-
 
 } // namespace islwe::tests

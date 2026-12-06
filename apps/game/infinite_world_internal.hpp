@@ -12,7 +12,7 @@ namespace islwe::runtime::detail {
 inline constexpr float kChunkM = 32.768f;
 inline constexpr float kPiF = 3.14159265358979323846f;
 
-// Cross-compiler bit-identical Q16.16 trig wrappers (zero platform libm drift across MSVC/GCC/Clang!)
+// Cross-compiler bit-identical Q16.16 trig wrappers (zero platform libm drift across MSVC/GCC/Clang)
 inline float det_sin_f(float rad) noexcept {
     const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
     return static_cast<float>(math::sin_q16(q)) * (1.0f / 65536.0f);
@@ -55,10 +55,8 @@ inline float eval_capsule_f(const SdfCapsule3f& c, float wx, float wy, float wz,
     return std::sqrt(dx * dx + dy * dy + dz * dz) - r;
 }
 
-inline float eval_ellipsoid_f(float wx, float wy, float wz,
-                              float cx, float cy, float cz,
-                              float rx, float ry, float rz) noexcept
-{
+inline float eval_ellipsoid_f(float wx, float wy, float wz, float cx, float cy, float cz, float rx, float ry,
+                              float rz) noexcept {
     const float irx = 1.0f / std::max(rx, 1.0f);
     const float iry = 1.0f / std::max(ry, 1.0f);
     const float irz = 1.0f / std::max(rz, 1.0f);
@@ -72,10 +70,8 @@ inline float eval_ellipsoid_f(float wx, float wy, float wz,
     return k0 * (k0 - 1.0f) / k1;
 }
 
-inline float eval_box_f(float wx, float wy, float wz,
-                        float cx, float cy, float cz,
-                        float hx, float hy, float hz) noexcept
-{
+inline float eval_box_f(float wx, float wy, float wz, float cx, float cy, float cz, float hx, float hy,
+                        float hz) noexcept {
     const float qx = std::fabs(wx - cx) - hx;
     const float qy = std::fabs(wy - cy) - hy;
     const float qz = std::fabs(wz - cz) - hz;
@@ -101,23 +97,21 @@ inline float eval_collider_f(const SolidCollider3f& c, float wx, float wy, float
 inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz) noexcept {
     float d = 0.0f;
     if (p.archetype == ChunkArchetype::AncientDungeon) {
-        const float bx = eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 2.6f, p.hub_cz,
-                                    p.hub_rx * 0.78f, 3.0f, p.hub_rz * 0.78f);
-        const float dome = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 4.4f, p.hub_cz,
-                                            p.hub_rx * 0.86f, 5.2f, p.hub_rz * 0.86f);
+        const float bx =
+            eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 2.6f, p.hub_cz, p.hub_rx * 0.78f, 3.0f, p.hub_rz * 0.78f);
+        const float dome = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 4.4f, p.hub_cz, p.hub_rx * 0.86f, 5.2f,
+                                            p.hub_rz * 0.86f);
         d = smin_f(bx, dome, 0.85f);
     } else if (p.archetype == ChunkArchetype::DelverMine) {
-        const float box = eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 2.4f, p.hub_cz,
-                                     p.hub_rx * 0.82f, 2.8f, p.hub_rz * 0.72f);
-        const float arch = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 4.0f, p.hub_cz,
-                                            p.hub_rx * 0.88f, 4.6f, p.hub_rz * 0.80f);
+        const float box =
+            eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 2.4f, p.hub_cz, p.hub_rx * 0.82f, 2.8f, p.hub_rz * 0.72f);
+        const float arch = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 4.0f, p.hub_cz, p.hub_rx * 0.88f, 4.6f,
+                                            p.hub_rz * 0.80f);
         d = smin_f(box, arch, 1.1f);
     } else if (p.archetype == ChunkArchetype::SubterraneanSettlement) {
         // Grand cathedral-vaulted subterranean hold chamber housing multi-district stone settlement & river (§9.3)
-        const float plaza = eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 3.6f, p.hub_cz,
-                                       12.4f, 4.0f, 12.4f);
-        const float dome = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 5.8f, p.hub_cz,
-                                            13.8f, 7.0f, 13.8f);
+        const float plaza = eval_box_f(wx, wy, wz, p.hub_cx, p.floor_y + 3.6f, p.hub_cz, 12.4f, 4.0f, 12.4f);
+        const float dome = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.floor_y + 5.8f, p.hub_cz, 13.8f, 7.0f, 13.8f);
         d = smin_f(plaza, dome, 1.25f);
     } else {
         d = eval_ellipsoid_f(wx, wy, wz, p.hub_cx, p.hub_cy, p.hub_cz, p.hub_rx, p.hub_ry, p.hub_rz);
@@ -128,7 +122,7 @@ inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz
         }
     }
     if (p.has_secret_vault) {
-        // Hard union preserves the exact ~0.88m thin ashlar wall in front of the SecretHollowVault (§9.1, §14.1)!
+        // Hard union preserves the exact ~0.88m thin ashlar wall in front of the SecretHollowVault (§9.1, §14.1).
         const float d_sv = eval_box_f(wx, wy, wz, p.secret_vault_x, p.secret_vault_y, p.secret_vault_z,
                                       p.secret_vault_r, 1.95f, p.secret_vault_r);
         d = std::min(d, d_sv);
@@ -137,21 +131,22 @@ inline float eval_chamber_shell(const ChunkPlan& p, float wx, float wy, float wz
 }
 
 // Hydrological basin floor profile: carves a realistic 2.05 m deep swimming/diving pool in flooded chunks,
-// shallowing to a 0.72 m submerged cobble shoal directly beneath overhead shafts (cushioning falls while grounding!)
-// and raising natural calcite rimstone weirs (+0.68 m) around downward drop holes so water NEVER floats over edges!
+// shallowing to a 0.72 m submerged cobble shoal directly beneath overhead shafts (cushioning falls while grounding)
+// and raising natural calcite rimstone weirs (+0.68 m) around downward drop holes so water NEVER floats over edges.
 inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexcept {
     float y_fl = nb.floor_y;
     if (!nb.has_water) return y_fl;
 
     if (nb.archetype == ChunkArchetype::SubterraneanSettlement) {
-        // East-West dressed-masonry subterranean river canal bisecting the dry North & South settlement plazas (§9.3.1)!
+        // East-West dressed-masonry subterranean river canal bisecting the dry North & South settlement plazas
+        // (§9.3.1).
         const float abs_dz = std::fabs(wz - nb.hub_cz);
         constexpr float kBankInner = 1.55f;
         constexpr float kBankOuter = 2.35f;
         if (abs_dz < kBankOuter) {
             const float t = 1.0f - std::clamp((abs_dz - kBankInner) / (kBankOuter - kBankInner), 0.0f, 1.0f);
             const float smooth = t * t * (3.0f - 2.0f * t);
-            y_fl -= 1.36f * smooth; // water_y = floor_y - 0.28m => 1.08m flowing river depth, dry paved banks!
+            y_fl -= 1.36f * smooth; // water_y = floor_y - 0.28m => 1.08m flowing river depth, dry paved banks.
         }
         if (nb.portal_down) {
             const float sx = wx - nb.down_shaft_x, sz = wz - nb.down_shaft_z;
@@ -161,7 +156,8 @@ inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexc
             if (sd < r1) {
                 const float t = 1.0f - std::clamp((sd - r0) / std::max(r1 - r0, 0.2f), 0.0f, 1.0f);
                 const float lip_y = nb.water_y - 0.16f;
-                y_fl = std::max(y_fl, (nb.floor_y - 0.85f) + (lip_y - (nb.floor_y - 0.85f)) * (t * t * (3.0f - 2.0f * t)));
+                y_fl =
+                    std::max(y_fl, (nb.floor_y - 0.85f) + (lip_y - (nb.floor_y - 0.85f)) * (t * t * (3.0f - 2.0f * t)));
             }
         }
         return y_fl;
@@ -171,24 +167,25 @@ inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexc
     const float dz = wz - nb.hub_cz;
     const float r_norm2 = (dx * dx) / std::max(nb.hub_rx * nb.hub_rx * 0.56f, 4.0f) +
                           (dz * dz) / std::max(nb.hub_rz * nb.hub_rz * 0.56f, 4.0f);
-    // Broad flat-bottomed karst pool inside chamber hub (1.38m below floor_y + 0.58m water head = 1.96m swimming/diving depth,
-    // while keeping floor_y - 2.0m strictly > +0.55m solid bedrock!)
+    // Broad flat-bottomed karst pool inside chamber hub (1.38m below floor_y + 0.58m water head = 1.96m swimming/diving
+    // depth, while keeping floor_y - 2.0m strictly > +0.55m solid bedrock)
     const float bowl = std::clamp((1.0f - r_norm2) * 1.85f, 0.0f, 1.0f);
     y_fl -= 1.38f * (bowl * bowl * (3.0f - 2.0f * bowl));
 
-    // Submerged landing cobble shoal beneath upward waterfall/drop shaft (depth ~0.72 m -> plunge cushion + grounded!)
+    // Submerged landing cobble shoal beneath upward waterfall/drop shaft (depth ~0.72 m -> plunge cushion + grounded)
     if (nb.portal_up) {
         const float ux = wx - nb.up_shaft_x, uz = wz - nb.up_shaft_z;
         const float ud2 = ux * ux + uz * uz;
         const float shoal_r = nb.up_shaft_r + 1.15f;
         if (ud2 < shoal_r * shoal_r) {
             const float st = 1.0f - std::sqrt(ud2) / shoal_r;
-            const float shoal_y = nb.floor_y + 0.08f; // water_y is floor_y + 0.58 => ~0.50 m wading shoal!
+            const float shoal_y = nb.floor_y + 0.08f; // water_y is floor_y + 0.58 => ~0.50 m wading shoal.
             y_fl = y_fl + (shoal_y - y_fl) * std::clamp(st * 1.8f, 0.0f, 1.0f);
         }
     }
 
-    // Smooth submerged water-worn travertine funnel lip around flooded downward drop shaft (lip_y = floor_y + 0.24 < water_y = floor_y + 0.58!)
+    // Smooth submerged water-worn travertine funnel lip around flooded downward drop shaft (lip_y = floor_y + 0.24 <
+    // water_y = floor_y + 0.58)
     if (nb.portal_down) {
         const float sx = wx - nb.down_shaft_x, sz = wz - nb.down_shaft_z;
         const float sd = std::sqrt(sx * sx + sz * sz);
@@ -203,11 +200,10 @@ inline float eval_chamber_floor_y(const ChunkPlan& nb, float wx, float wz) noexc
     return y_fl;
 }
 
-// Fast branchless integer PCG lattice hash (zero std::fmod -> 10x faster than CRT fmod!)
+// Fast branchless integer PCG lattice hash (zero std::fmod -> 10x faster than CRT fmod)
 inline float hash3_fast(int ix, int iy, int iz) noexcept {
-    std::uint32_t h = static_cast<std::uint32_t>(ix) * 0x27D4EB2Du
-                    ^ static_cast<std::uint32_t>(iy) * 0x165667B1u
-                    ^ static_cast<std::uint32_t>(iz) * 0x9E3779B9u;
+    std::uint32_t h = static_cast<std::uint32_t>(ix) * 0x27D4EB2Du ^ static_cast<std::uint32_t>(iy) * 0x165667B1u ^
+                      static_cast<std::uint32_t>(iz) * 0x9E3779B9u;
     h ^= h >> 15;
     h *= 0x85EBCA6Bu;
     h ^= h >> 13;
@@ -223,13 +219,13 @@ inline float vnoise3_f(float x, float y, float z) noexcept {
     fx = fx * fx * (3.0f - 2.0f * fx);
     fy = fy * fy * (3.0f - 2.0f * fy);
     fz = fz * fz * (3.0f - 2.0f * fz);
-    const float c000 = hash3_fast(ix,     iy,     iz    );
-    const float c100 = hash3_fast(ix + 1, iy,     iz    );
-    const float c010 = hash3_fast(ix,     iy + 1, iz    );
-    const float c110 = hash3_fast(ix + 1, iy + 1, iz    );
-    const float c001 = hash3_fast(ix,     iy,     iz + 1);
-    const float c101 = hash3_fast(ix + 1, iy,     iz + 1);
-    const float c011 = hash3_fast(ix,     iy + 1, iz + 1);
+    const float c000 = hash3_fast(ix, iy, iz);
+    const float c100 = hash3_fast(ix + 1, iy, iz);
+    const float c010 = hash3_fast(ix, iy + 1, iz);
+    const float c110 = hash3_fast(ix + 1, iy + 1, iz);
+    const float c001 = hash3_fast(ix, iy, iz + 1);
+    const float c101 = hash3_fast(ix + 1, iy, iz + 1);
+    const float c011 = hash3_fast(ix, iy + 1, iz + 1);
     const float c111 = hash3_fast(ix + 1, iy + 1, iz + 1);
     const float c00 = c000 + (c100 - c000) * fx;
     const float c10 = c010 + (c110 - c010) * fx;
@@ -256,18 +252,20 @@ inline float rock_geological_relief(float wx, float wy, float wz, std::uint16_t 
 }
 
 inline float deterministic_unit(std::int64_t a, std::int64_t b, std::int64_t c, std::uint32_t salt) noexcept {
-    std::uint64_t h = static_cast<std::uint64_t>(a) * 0x9E3779B97F4A7C15ull
-                    ^ static_cast<std::uint64_t>(b) * 0xBF58476D1CE4E5B9ull
-                    ^ static_cast<std::uint64_t>(c) * 0x94D049BB133111EBull
-                    ^ (static_cast<std::uint64_t>(salt) * 0x517CC1B727220A95ull);
-    h ^= h >> 30; h *= 0xBF58476D1CE4E5B9ull;
-    h ^= h >> 27; h *= 0x94D049BB133111EBull;
+    std::uint64_t h = static_cast<std::uint64_t>(a) * 0x9E3779B97F4A7C15ull ^
+                      static_cast<std::uint64_t>(b) * 0xBF58476D1CE4E5B9ull ^
+                      static_cast<std::uint64_t>(c) * 0x94D049BB133111EBull ^
+                      (static_cast<std::uint64_t>(salt) * 0x517CC1B727220A95ull);
+    h ^= h >> 30;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 27;
+    h *= 0x94D049BB133111EBull;
     h ^= h >> 31;
     return static_cast<float>(h & 0xFFFFFFull) / 16777215.0f;
 }
 
 // Pre-culled per-chunk SDF accelerator: filters 3x3x3 neighbor primitives ONCE per chunk
-// so build_chunk_mesh evaluates only the ~4-8 overlapping primitives instead of ~400!
+// so build_chunk_mesh evaluates only the ~4-8 overlapping primitives instead of ~400.
 struct ChunkEvalAccelerator {
     struct TaggedCapsule {
         SdfCapsule3f cap;

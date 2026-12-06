@@ -18,8 +18,7 @@ bool SpatialAnchorChannel::try_reserve(const SpatialAnchor& anchor) {
 }
 
 std::uint64_t HistoryChannel::append_event(WorldTime t, WorldEventType type, StableId actor, StableId target,
-                                           ChunkCoord3D chunk, Vec3Mm pos, std::string summary)
-{
+                                           ChunkCoord3D chunk, Vec3Mm pos, std::string summary) {
     const std::uint64_t seq = next_seq++;
     events.push_back(WorldEvent{seq, t, type, actor, target, chunk, pos, std::move(summary)});
     return seq;
@@ -82,7 +81,7 @@ Blake3Hash World::compute_authoritative_hash() const {
     std::vector<std::uint8_t> buf;
     buf.reserve(4096);
 
-    // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash!)
+    // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash)
     append_stable_id_le(buf, Omega.world_id);
     buf.insert(buf.end(), Omega.master_seed.begin(), Omega.master_seed.end());
     buf.insert(buf.end(), Omega.rules.identity_hash.begin(), Omega.rules.identity_hash.end());
@@ -116,7 +115,8 @@ Blake3Hash World::compute_authoritative_hash() const {
             append_i32_le(buf, gg.draft_vx_mm_s);
             append_i32_le(buf, gg.draft_vz_mm_s);
             for (const auto& cell : gg.gas_umol) {
-                for (std::int64_t m : cell) append_i64_le(buf, m);
+                for (std::int64_t m : cell)
+                    append_i64_le(buf, m);
             }
         }
     }
@@ -199,7 +199,8 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, cc.x);
         append_i64_le(buf, cc.y);
         append_i64_le(buf, cc.z);
-        for (std::int64_t b : reg.biomass_mg) append_i64_le(buf, b);
+        for (std::int64_t b : reg.biomass_mg)
+            append_i64_le(buf, b);
     }
 
     // Xi
@@ -207,7 +208,8 @@ Blake3Hash World::compute_authoritative_hash() const {
     for (const auto& h : Xi.holds) {
         append_stable_id_le(buf, h.hold_id);
         append_i64_le(buf, h.credits);
-        for (std::int64_t u : h.goods_units) append_i64_le(buf, u);
+        for (std::int64_t u : h.goods_units)
+            append_i64_le(buf, u);
     }
     append_u64_le(buf, Xi.caravans.size());
     append_i64_le(buf, Xi.total_crafted_recipes);

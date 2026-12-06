@@ -63,9 +63,7 @@ struct ProceduralMesh {
 [[nodiscard]] const char* asset_family_name(AssetFamily f) noexcept;
 
 // Deterministically compiles any canonical 3D subject from WorldKey + (family, subject_id)
-[[nodiscard]] Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key,
-                                                          AssetFamily family,
-                                                          std::string_view subject_id,
-                                                          std::uint32_t variant = 0);
+[[nodiscard]] Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily family,
+                                                          std::string_view subject_id, std::uint32_t variant = 0);
 
 } // namespace islwe::media::geometry

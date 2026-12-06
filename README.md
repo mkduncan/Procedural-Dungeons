@@ -6,35 +6,37 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
-![Version: 2.1.0](https://img.shields.io/badge/Version-2.1.0-2ea44f.svg)
+![Version: 2.2.0](https://img.shields.io/badge/Version-2.2.0-2ea44f.svg)
 
 ![First-Person Subterranean Settlement Gameplay HUD, Arched Bridge, Waterwheel Forge, and Multi-Slice Radar](docs/images/08_gameplay_hud_settlement.png)
 
 **Procedural-Dungeons** generates, simulates, renders, records/replays, and persists an unbounded three-dimensional underground world—spanning vaulted stone dungeons, mines, multi-chunk subterranean settlements with river-driven waterwheels and arched bridges, piezometric karst caverns, flooded grottoes, and selenite crystal rifts—from a single 128-bit seed. BLAKE3, CRC32C, Philox-4x32-10, `Q16.16` fixed-point transcendentals, exact 256-bit geometric predicates, an LZ/FramedLZ codec, JSON parsing, QEF-regularized Surface Nets, procedural 3D meshes and PBR maps, Sabine 8-line Hadamard FDN cavern reverb, `Q16.16` Klatt speech synthesis, and Arabic contextual shaping + UAX #9 Bidi are all implemented directly in this repository without external asset packs or neural inference.
 
 > **Platform Support at a Glance:**
-> - **Windows x64 (MSVC):** Interactive game (`islwe_game --play`), 5-tab QA Workbench (`islwe_showcase`), 3D Causal World Editor (`islwe_editor --ui`), Win32 windowing, HID raw mouse, XInput gamepad, WASAPI `48 kHz` audio, deterministic `Q16.16` Klatt speech by default (with optional offline SAPI5 natural voice via `Shift+V` / `--natural-voice`), Vulkan 1.3 dynamic rendering + `vkQueueSubmit2` + live resize, `.cmd` launchers, and CLI tools. *(GitHub-hosted `windows-latest` runners have no Vulkan GPU, so Windows CI runs Gates 1–7, `--verify-budgets`, and game-level `--no-gpu` replay verification; Gate 8 runs locally on Windows GPU hardware.)*
-> - **Linux x64 (GCC 14+ / Clang 18+):** Native **`xdg-shell` Wayland** (`wayland-client` + build-time `wayland-scanner` codegen + `VK_KHR_wayland_surface`) and **XCB** (`VK_KHR_xcb_surface`, X11/XWayland fallback; selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb`), `/dev/input/js0` gamepad polling, non-blocking **ALSA** `48 kHz` `SND_PCM_FORMAT_FLOAT_LE` audio (with `ISLWE_ALSA_DEVICE` override and silent fallback), `Q16.16` Klatt speech, `.sh` launchers, CLI tools, Clang 18 ASan + UBSan across Gates 1–8, and all 8 verification gates (including Gate 8 + Khronos Vulkan validation layers on **Mesa Lavapipe** software Vulkan 1.3, live windowed runs of all three `.sh` launchers under both headless **Weston** Wayland and **`Xvfb`** XCB, and ALSA PCM `null` device verification in CI). *(Interactive play on a physical Linux workstation with physical speakers and USB gamepad hardware remains outside automated CI.)*
+> - **Windows x64 (MSVC):** Prebuilt `.zip` release archive, interactive game (`islwe_game --play`), 5-tab QA Workbench (`islwe_showcase`), 3D Causal World Editor (`islwe_editor --ui`), Win32 windowing, HID raw mouse, XInput gamepad, WASAPI `48 kHz` audio, deterministic `Q16.16` Klatt speech by default (with optional offline SAPI5 natural voice via `Shift+V` / `--natural-voice`), Vulkan 1.3 dynamic rendering + `vkQueueSubmit2` + GPU timestamp queries + `VK_EXT_memory_budget` + live resize, `.cmd` launchers, and CLI tools. *(GitHub-hosted `windows-2025` runners have no Vulkan GPU, so Windows CI runs Gates 1–7, `--verify-budgets`, and game-level `--no-gpu` replay verification; Gate 8 runs locally on Windows GPU hardware.)*
+> - **Linux x64 (GCC 14+ / Clang 18+):** Prebuilt `.tar.gz` release archive, native **`xdg-shell` Wayland** (`wayland-client` + build-time `wayland-scanner` codegen + `VK_KHR_wayland_surface`) and **XCB** (`VK_KHR_xcb_surface`, X11/XWayland fallback; selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb`), modern Linux `evdev` (`/dev/input/event*`) + legacy `/dev/input/js0` gamepad polling (verified with recorded-event unit tests), non-blocking **ALSA** `48 kHz` `SND_PCM_FORMAT_FLOAT_LE` audio (with `ISLWE_ALSA_DEVICE` override and silent fallback), `Q16.16` Klatt speech, `.sh` launchers, CLI tools, Clang 18 ASan + LSan (with driver-scoped Lavapipe suppressions) + UBSan across Gates 1–8, and all 8 verification gates (including Gate 8 + Khronos Vulkan validation layers on **Mesa Lavapipe** software Vulkan 1.3 on both GCC 14 and Clang 18, live windowed runs of all three `.sh` launchers and unpacked release tarballs under both headless **Weston** Wayland and **`Xvfb`** XCB asserting the active backend, and ALSA PCM `null` device verification in CI). *(Interactive play on a physical Linux workstation with physical speakers and USB gamepad hardware remains outside automated CI.)*
 
 ---
 
 ## Visual Gallery
 
+All nine gallery captures below are regenerated deterministically at **`1280×720`** via [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py):
+
 ### Real Shipping Gameplay HUD (`islwe_game --play --offscreen`)
 
-| Ancient Dungeon Spawn, Safety Lamp & Multi-Slice Radar | Delver Mine Haulage Rails, Ore Veins & `LAMP:HALO[^]` HUD |
+| Ancient Dungeon Spawn (`ANCIENT DUNGEON`), Warden NPC, Safety Lamp & Radar | Delver Mine (`DELVER MINE`), Haulage Rails, Ore Veins & `LAMP:HALO[^]` HUD |
 | :---: | :---: |
-| ![First-Person Dungeon Exploration, Safety-Lamp Viewmodel, and Multi-Slice Subterranean Radar](docs/images/01_gameplay_hud_dungeon.png) | ![Delver Mine First-Person Gameplay HUD with Haulage Rails and Ore Veins](docs/images/09_gameplay_hud_delver_mine.png) |
+| ![First-Person Ancient Dungeon Gameplay HUD, Warden-Surveyor Torvath, Davy Safety Lamp, Survey Hammer, and Multi-Slice Radar](docs/images/01_gameplay_hud_dungeon.png) | ![Delver Mine First-Person Gameplay HUD with Steel Haulage Rails, Timber Shoring, and Sulfide Ore Veins](docs/images/09_gameplay_hud_delver_mine.png) |
 
 ### Verification Harness Captures (`islwe_tests --gate 8`) & Interactive Tools
 
-| Multi-Chunk Settlement `(0,0,1) <-> (1,0,1)` Bridge & Canal Arcade *(Gate 8)* | Checkpoint Breadcrumb & Explored-Only Return Beacon *(Gate 8)* |
+| Subterranean Settlement `(0,0,1)` Arched Bridge, Sluice & Waterwheel Forge *(Gate 8)* | Checkpoint Breadcrumb Waystone & Explored-Only Return Beacon *(Gate 8)* |
 | :---: | :---: |
-| ![Subterranean Settlement, Parabolic Arched Stone Bridge, East Annex Arcade, and Rotating Undershot Waterwheel](docs/images/07_subterranean_settlement.png) | ![Breadcrumb Waystone and Return Path Beacon](docs/images/02_breadcrumb_return_beacon.png) |
-| **Delver Mine Hoist Cage & Timber Shoring *(Gate 8)*** | **Selenite Crystal Rift Cavern *(Gate 8)*** |
-| ![Delver Mine Counterweight Hoist Lift](docs/images/03_delver_mine_hoist.png) | ![Crystal Rift Cavern](docs/images/04_crystal_rift_cavern.png) |
-| **5-Tab Visual & Audio QA Workbench (`islwe_showcase`)** | **3D Causal World Editor (`islwe_editor --ui`)** |
-| ![QA Showcase Workbench](docs/images/05_qa_showcase_workbench.png) | ![3D Causal World Editor](docs/images/06_causal_world_editor.png) |
+| ![Subterranean Settlement, Parabolic Arched Stone Bridge, Sluice Gate, and Rotating Undershot Waterwheel Forge](docs/images/07_subterranean_settlement.png) | ![Breadcrumb Waystone and Explored-Only Glowing Directional Return Beacon Path](docs/images/02_breadcrumb_return_beacon.png) |
+| **Delver Mine `(2,0,3)` Counterweight Hoist Cage & Timber Shoring *(Gate 8)*** | **Crystal Rift Cavern `(-1,0,0)` *(Gate 8)*** |
+| ![Delver Mine Counterweight Hoist Cage Lift and Timber Shoring](docs/images/03_delver_mine_hoist.png) | ![Crystal Rift Cavern with Illuminated Crystal Clusters and Surveyor NPC](docs/images/04_crystal_rift_cavern.png) |
+| **5-Tab Visual & Audio QA Workbench (`islwe_showcase`, `1280×720`)** | **3D Causal World Editor (`islwe_editor --ui`, `1280×720`)** |
+| ![QA Showcase Workbench showing Ancient Dungeon HUD, 7x7 Multi-Slice Radar, and Controls](docs/images/05_qa_showcase_workbench.png) | ![3D Causal World Editor showing Why Exists Provenance Panel, Dungeon Plan, CSG Graph, and Drop Shaft](docs/images/06_causal_world_editor.png) |
 
 ---
 
@@ -59,11 +61,18 @@
 
 ### 4. Transactional Persistence, Checksummed Replays & Cross-Compiler Determinism
 - **Crash-Safe V2 `.islwe` Container & BLAKE3-Checksummed `ISLWE-REPLAY-V2` Replays:** Dual 128-byte superblocks (`Slot A` / `Slot B`), `LzBlock` / `FramedLzBlock` compression, BLAKE3/CRC32C tamper rejection, 7-phase crash recovery, `F5`/`F9` quick-save/load, and BLAKE3-checksummed command-and-checkpoint session recording & fail-closed verification (`islwe_headless record`/`replay --file`, `islwe_game --record-replay`/`--replay-file`). See [`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md).
-- **Verified Cross-Compiler & Multi-Threaded Determinism:** World genesis, single- and 4-thread 40-tick simulation (`--threads 1` vs. `--threads 4`), causal SDF samples, and QEF Surface Nets chunk meshes (LOD 0, 1, 2) are verified **byte-for-byte identical** across **Windows MSVC**, **Linux GCC 14 (`libstdc++`)**, and **Linux Clang 18 (`libc++`)** on five fixed seeds (`42`, `108`, `777`, `2026`, `99999`) on every CI run.
+- **Verified Cross-Compiler & Multi-Threaded Determinism:** World genesis, single- and 4-thread 40-tick simulation (`--threads 1` vs. `--threads 4`), 80-tick multi-subsystem `simulate-heavy` (`1T == 4T` with coupled flood surges, 3D spatial gas grids, collapses, and 6-DOF rotational physics), causal SDF samples, QEF Surface Nets chunk meshes (LOD 0, 1, 2), and 48 kHz offline audio mix hashes (`islwe_bench --hash-audio`) are verified **byte-for-byte identical** across **Windows MSVC**, **Linux GCC 14 (`libstdc++`)**, and **Linux Clang 18 (`libc++`)** on five fixed seeds (`42`, `108`, `777`, `2026`, `99999`) on every CI run.
 
 ---
 
-## Prerequisites
+## Prebuilt Releases & Runtime Requirements
+
+Tagged GitHub Releases publish prebuilt **Windows x64** (`Procedural-Dungeons-<tag>-win64.zip`) and **Linux x64** (`Procedural-Dungeons-<tag>-linux-x64.tar.gz`) archives with combined `SHA256SUMS.txt`:
+
+- **Windows x64 Runtime Requirements:** Windows 10/11 x64 with a Vulkan 1.2/1.3 GPU driver; extract the `.zip` and launch `play_game.cmd`, `open_showcase.cmd`, or `open_editor.cmd`.
+- **Linux x64 Runtime Requirements:** Ubuntu 24.04+ (glibc 2.39+) x64 with a Vulkan loader and ICD driver (`libvulkan1` + GPU driver or `mesa-vulkan-drivers`), a Wayland compositor (`libwayland-client0`) or X11/XWayland server (`libxcb1`), and ALSA (`libasound2t64` / `libasound2`); extract the `.tar.gz` and run `./play_game.sh`, `./open_showcase.sh`, or `./open_editor.sh`.
+
+## Build Prerequisites
 
 - **Compiler (C++23 + C):**
   - Windows x64: **MSVC 19.38+** (Visual Studio 2022 / 2026)
@@ -85,7 +94,7 @@ From a Visual Studio x64 Developer Command Prompt / PowerShell:
 cmake --preset determinism
 cmake --build --preset determinism
 
-# Run all 8 verification gates (or omit Gate 8 on GPU-less machines via --skip-gpu)
+# Run all 8 verification gates (on GPU-less machines, exclude Gate 8 via `ctest --preset determinism -E gate_8` or run `.\build\determinism\tests\islwe_tests\islwe_tests.exe --skip-gpu`)
 ctest --preset determinism --output-on-failure
 
 # Verify 1T vs 4T simulation + chunk-meshing determinism and runtime memory/tick budgets
@@ -146,7 +155,7 @@ See [`docs/CONTROLS.md`](docs/CONTROLS.md) for the complete gameplay, accessibil
 
 ## Executable Suite & Verification
 
-All 8 executables report version `2.1.0` via `--version` and document their flags via `--help`:
+All 8 executables report version `2.2.0` via `--version` and document their flags via `--help`:
 
 | Executable | Purpose | Verified Command Example |
 | :--- | :--- | :--- |
@@ -161,33 +170,43 @@ All 8 executables report version `2.1.0` via `--version` and document their flag
 
 ### Automated Verification Suite (`ctest`)
 
-`islwe_tests` (split into one source file per gate under `tests/islwe_tests/`) registers **8 independent CTest gates** executing **`162,275` runtime assertions**, verified automatically against this table in CI by [`scripts/verify_doc_counts.py`](scripts/verify_doc_counts.py):
+`islwe_tests` (split into one source file per gate under `tests/islwe_tests/`) registers **8 independent CTest gates** executing **`162,356` runtime assertions**, verified automatically against this table in CI by [`scripts/verify_doc_counts.py`](scripts/verify_doc_counts.py):
 
 | CTest Target | Scope | Executed Assertions |
 | :--- | :--- | :---: |
-| `gate_1_crypto_math_config` | CRC32C, BLAKE3, Philox, `Q16.16` trig/exp/CORDIC, UTF-8/JSON, presets, `InputBindings` & accessibility hash invariance | `121` |
+| `gate_1_crypto_math_config` | CRC32C, BLAKE3, Philox, `Q16.16` trig/exp/CORDIC, UTF-8/JSON, presets, `InputBindings`, accessibility hash invariance & CMake version sync | `123` |
 | `gate_2_spatial_and_predicates` | 1 mm power-of-two 3D coords, origin rebasing, exact 256-bit geometric predicates | `25` |
 | `gate_3_sdf_surfacenets_portal_lattice` | SDF DAG (`SdfGraph`), sparse bricks, Surface Nets (`orient3d_mm`, closed 2-manifold, 1T/4T identity), multi-chunk settlement `(0,0,1)<->(1,0,1)`, wired `dungeon_plan`/`mine_plan`, XPBD props, thermoregulation, shoring, beacon, traps, hoist | `7,950` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | 12 rocks, 8 caves, coupled surge spillover & drag, 3-zone & `16×3×16` `SpatialGasGrid` buoyancy/cross-chunk advection (`1 µmol`), Hoek-Brown, non-softlock dungeons, rotational 6-DOF rigid bodies (`QuatQ16`, inertia, torque, rolling) & XPBD ropes, 3D A* | `119` |
 | `gate_5_ecology_economy_epistemic_realization` | 12-species ecology, 18-good/12-recipe gram balance, sensory AI, $\mathcal{K} \neq \Theta$, `R0`–`R4`, order-invariant `resolve_proposals_deterministic`, `1T == 4T` parallel `step_world_tick` hash identity, BLAKE3-checksummed `ISLWE-REPLAY-V2` replay & checkpoints | `99` |
 | `gate_6_persistence_crash_recovery_sandbox` | LZ bounds, dual superblock A/B fallback, CRC/BLAKE3 tamper rejection, phased commit fault injection (`1..6`), compaction, `.islwepak` sandbox | `77` |
-| `gate_7_media_audio_klatt_bidi` | 26 3D subject recipes, 12 PBR maps, early reflections + Sabine FDN, pinna rear cueing, DP music, ToBI `Q16.16` Klatt (`744`-word lexicon), Arabic/Bidi + symbol glyph ink checks | `153,755` |
-| `gate_8_vulkan_shadowed_ggx_screenshots` | Live Vulkan 1.3 dynamic rendering + sync2 + `vkQueueSubmit2`, validation-error check, 12-tap shadow cubemap, 4 16×9 reference thumbnail checks *(runs on local GPU hardware & Linux CI Mesa Lavapipe)* | `129` |
-| **Total** | **Gates 1–8 (`162,146` headless in Gates 1–7 + `129` live Vulkan 1.3 in Gate 8)** | **`162,275`** |
+| `gate_7_media_audio_klatt_bidi` | 27 3D subject recipes, 12 PBR maps, early reflections + Sabine FDN, pinna rear cueing, DP music, ToBI `Q16.16` Klatt (`744`-word lexicon), offline 48 kHz audio spectral/hash audit, Linux `evdev`+`js0` gamepad decoder, Arabic/Bidi + localized HUD archetype names | `153,834` |
+| `gate_8_vulkan_shadowed_ggx_screenshots` | Live Vulkan 1.3 dynamic rendering + sync2 + `vkQueueSubmit2`, validation-error check, 12-tap shadow cubemap, 4 `256×144` P6 PPM reference image checks *(runs on local GPU hardware & Linux CI Mesa Lavapipe with driver-scoped LSan suppressions)* | `129` |
+| **Total** | **Gates 1–8 (`162,227` headless in Gates 1–7 + `129` live Vulkan 1.3 in Gate 8)** | **`162,356`** |
 
 ### Measured Benchmarks (`islwe_bench` & `islwe_game --verify-budgets`)
 
-Recorded on **Windows 11 x64**, **11th Gen Intel Core i5-1135G7 @ 2.40 GHz**, MSVC `Determinism` (`-O2 /fp:strict`) build:
+<!-- BENCH_TABLE_START -->
+Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py) (verified in CI against drift).
 
-| Metric | Measured | Enforced Budget |
-| :--- | :---: | :---: |
-| Authoritative 20 Hz simulation tick (`islwe_bench`: `sim_tick_avg_us` / `sim_parallel_tick_avg_us` on 7T) | `4 µs` / `3 µs` | `<= 4,000 µs` |
-| Full-world `islwe_game --verify-budgets` 20 Hz tick (`sim_tick_avg_us`, 4T + `R4` grids) | `122 µs` | `<= 4,000 µs` |
-| 48 kHz Early Reflections + 8-line Hadamard FDN block (`audio_block_avg_us`) | `16 µs` | `<= 600 µs` |
-| Chunk `(0,0,0)` cold 27-plan + LOD0 QEF Surface Nets (`6,014` vertices) | `37.5 ms` (`37,531 µs`) | `<= 85 ms` (`NDEBUG`) |
-| Full-world working-set RAM (`islwe_game --verify-budgets`: `working_set_bytes`) | `61.0 MiB` (`64,000,000 B`) | `<= 640 MiB` |
-| Full-world estimated VRAM (`islwe_game --verify-budgets`: `estimated_vram_bytes`) | `44.2 MiB` (`46,391,880 B`) | `<= 512 MiB` |
-| Main-thread synchronous chunk-mesh stalls (`main_thread_mesh_stalls`) | `0` | `== 0` |
+- **CI Source:** [GitHub Actions run `47702889530`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/47702889530) on commit `78aa36e` (2026-12-06); median of `3` runs per runner.
+- **Local Hardware Source:** 11th Gen Intel Core i5-1135G7 @ 2.40 GHz (Windows 11 x64, MSVC Determinism (-O2 /fp:strict), GPU `Intel(R) Iris(R) Xe Graphics`), commit `78aa36e` (2026-12-06); median of `3` runs.
+
+| Metric | Spec Budget (§19.2) | Enforced in CI | Windows MSVC (CI) | Linux GCC 14 (CI) | Linux Clang 18 (CI) | Local Hardware |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 20 Hz sim tick 1T / NT (`islwe_bench`) | `<= 4.00 ms` | Yes | `2 µs` / `2 µs` | `2 µs` / `2 µs` | `3 µs` / `3 µs` | `8 µs` / `8 µs` |
+| Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids) | `<= 4.00 ms` | Yes | `70 µs` | `86 µs` | `105 µs` | `200 µs` |
+| Cold chunk `(0,0,0)` LOD0 Surface Nets (`6,014` verts) | `<= 85.00 ms` (`NDEBUG`) | Yes (`NDEBUG`) | `26.08 ms` | `22.15 ms` | `22.87 ms` | `83.47 ms` |
+| 48 kHz Early Reflections + 8-line FDN block (`islwe_bench`) | `<= 600 µs` | Yes | `10 µs` | `12 µs` | `12 µs` | `36 µs` |
+| Full-world working-set RAM (`--verify-budgets`) | `<= 640 MiB` | Yes | `63.20 MiB` (`66,269,184 B`) | `308.59 MiB` (`323,584,000 B`) | `310.47 MiB` (`325,550,080 B`) | `132.43 MiB` (`138,866,688 B`) |
+| Streamer estimated VRAM (`estimated_vram_bytes`, estimate) | `<= 512 MiB` | Yes | `44.24 MiB` (`46,391,880 B`) | `44.24 MiB` (`46,391,880 B`) | `44.24 MiB` (`46,391,880 B`) | `44.24 MiB` (`46,391,880 B`) |
+| Vulkan device-local VRAM (`VK_EXT_memory_budget`) | `<= 512 MiB` | No *(telemetry)* | — *(no GPU)* | `1047.63 MiB` (`1,098,518,528 B`) *(host RAM, Lavapipe)* | `1058.46 MiB` (`1,109,880,832 B`) *(host RAM, Lavapipe)* | `57.34 MiB` (`60,125,184 B`) |
+| Main-thread synchronous mesh stalls (`--verify-budgets`) | `0` | Yes | `0` | `0` | `0` | `0` |
+| Offscreen `1280×720` CPU frame time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `417.64 ms` / `418.69 ms` / `421.21 ms` *(Lavapipe SW)* | `575.78 ms` / `582.53 ms` / `597.94 ms` *(Lavapipe SW)* | `59.23 ms` / `60.80 ms` / `74.79 ms` |
+| Offscreen `1280×720` GPU timestamp time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `416.45 ms` / `417.50 ms` / `420.00 ms` *(Lavapipe SW)* | `574.20 ms` / `581.05 ms` / `596.45 ms` *(Lavapipe SW)* | `56.53 ms` / `57.35 ms` / `71.56 ms` |
+
+> **Caveat on frame-time measurements:** Linux CI renders offscreen on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. The Part 19 `60 FPS` (`16.6 ms`) interactive target on desktop GPU hardware is **not verified in CI**; local integrated/discrete GPU measurements are reported separately in the rightmost column.
+<!-- BENCH_TABLE_END -->
 
 ---
 
@@ -195,7 +214,7 @@ Recorded on **Windows 11 x64**, **11th Gen Intel Core i5-1135G7 @ 2.40 GHz**, MS
 
 A transparent summary of current physical-hardware boundaries and intentional design scope (detailed further in [`docs/STATUS.md`](docs/STATUS.md)):
 
-1. **Physical Linux workstation hardware auditioning:** Linux CI automatically verifies native **`xdg-shell` Wayland** (under headless **Weston**), **XCB** (under **`Xvfb`**), all three `.sh` launchers (`launch_game.sh`, `launch_qa_showcase.sh`, `launch_editor.sh`), **ALSA** PCM setup/write/teardown (`ISLWE_ALSA_DEVICE=null`), and Gate 8 + Khronos Vulkan validation layers on **Mesa Lavapipe** software Vulkan 1.3. Interactive human playtesting on a physical Linux desktop, audible verification on physical Linux speaker hardware, and physical `/dev/input/js0` USB gamepad testing remain outside automated CI.
+1. **Physical Linux workstation hardware auditioning:** Linux CI automatically verifies native **`xdg-shell` Wayland** (under headless **Weston**), **XCB** (under **`Xvfb`**), all three `.sh` launchers and unpacked Linux release tarballs (asserting `[ISLWE] platform_backend=wayland|xcb`), **ALSA** PCM setup/write/teardown (`ISLWE_ALSA_DEVICE=null`), offline 48 kHz audio spectral/hash audits (`islwe_bench --hash-audio`), recorded `evdev`/`js0` gamepad decoding, and Gate 8 + Khronos Vulkan validation layers on **Mesa Lavapipe** software Vulkan 1.3. Interactive human playtesting on a physical Linux desktop, audible verification on physical Linux speaker hardware, and physical USB gamepad hardware testing remain manual (see the checklist in [`docs/STATUS.md`](docs/STATUS.md)).
 2. **GPU frame-time budget is hardware-dependent:** `islwe_game --verify-budgets` continuously enforces CPU simulation tick latency (`<= 4 ms`), working-set RAM (`<= 640 MiB`), estimated VRAM (`<= 512 MiB`), and `0` main-thread mesh stalls in CI, and `islwe_bench` verifies audio DSP latency (`<= 600 µs`). Interactive `60 FPS` (`16.6 ms`) GPU rendering performance depends on the user's GPU hardware and is not gated on Mesa Lavapipe CPU software rasterization in CI.
 3. **Fluid & gas discretization scope:** Water surges use coupled multi-chunk `32×32` 2.5D hydrostatic pipe-model `FlashFloodGrid`s plus lumped `HydroGraph` conservation (`1 mL` exact), and resident atmospheric plumes use coupled `16×3×16` 3D `SpatialGasGrid`s plus 3-zone chamber columns (`1 µmol` exact), rather than full 3D Navier-Stokes volumetric CFD.
 4. **Replays are command-and-checkpoint logs with unkeyed BLAKE3 checksums:** `ISLWE-REPLAY-V2` records authoritative simulation commands and intermediate state checkpoints (not raw per-frame input) and guards them with an unkeyed BLAKE3-256 digest (`session_blake3`), not a public-key or HMAC signature. See [`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md).
@@ -215,16 +234,17 @@ A transparent summary of current physical-hardware boundaries and intentional de
 
 ```text
 Procedural-Dungeons/
-├── .github/workflows/            # CI (MSVC, GCC 14 + Lavapipe/Validation/Weston/Xvfb, Clang 18, ASan+UBSan, 3-way hash diff)
-├── CMakeLists.txt                # C++23 build (v2.1.0; Dev, Release, Determinism, Headless, Sanitizer)
+├── .github/                      # CI (format+tidy, MSVC, GCC 14, Clang 18, ASan+LSan+UBSan, 3-way hash diff), dual-OS release, Dependabot
+├── CMakeLists.txt                # C++23 build (v2.2.0; Dev, Release, Determinism, Headless, Sanitizer)
 ├── CMakePresets.json             # Configure, build, and test presets
+├── .clang-format / .clang-tidy   # Code formatting and static-analysis rules (+ .git-blame-ignore-revs)
 ├── cmake/                        # CompileSpirvHeader, FindOrSynthesizeVulkan, VerifyLayering
-├── scripts/                      # verify_doc_counts.py (CI assertion-count & doc-drift guard)
-├── docs/                         # ARCHITECTURE.md, CONTROLS.md, REPLAY_FORMAT.md, STATUS.md, screenshots
+├── scripts/                      # verify_doc_counts, generate_bench_table, capture_screenshots, check_format, run_clang_tidy, extract_release_notes, package_linux_release
+├── docs/                         # ARCHITECTURE.md, CONTROLS.md, REPLAY_FORMAT.md, STATUS.md, benchmarks/, releases/, 1280x720 images/
 ├── launch_{game,qa_showcase,editor}.{cmd,sh}  # Windows & Linux interactive launchers
 ├── islwe_core/ .. islwe_tools_common/         # 17 engine libraries across 8 strict layers (Layers 0-7)
 ├── apps/                         # 8 executables + 2 Layer-8 support libs (islwe_debug_deck, islwe_infinite_streamer)
-└── tests/islwe_tests/            # 8 per-gate C++23 test files + shared harness (8 CTest entries)
+└── tests/                        # 8 per-gate C++23 tests, 256x144 Gate 8 reference PPMs, lsan_lavapipe.supp
 ```
 
 ---

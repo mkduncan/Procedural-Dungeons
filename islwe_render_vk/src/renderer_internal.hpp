@@ -1,0 +1,371 @@
+#pragma once
+
+#include "islwe/render/renderer.hpp"
+
+#include <vulkan/vulkan.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace islwe::render {
+
+template <typename T> inline T vk_init(VkStructureType st) noexcept {
+    T v{};
+    v.sType = st;
+    return v;
+}
+
+// Zero-Dependency Vulkan Memory Selector (§16.4)
+inline std::uint32_t find_memory_type(const VkPhysicalDeviceMemoryProperties& mp, std::uint32_t type_bits,
+                                      VkMemoryPropertyFlags req) noexcept {
+    for (std::uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+        if (((type_bits >> i) & 1u) != 0 && (mp.memoryTypes[i].propertyFlags & req) == req) {
+            return i;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+struct VkBufferRes {
+    VkBuffer buffer{VK_NULL_HANDLE};
+    VkDeviceMemory memory{VK_NULL_HANDLE};
+    VkDeviceSize capacity{0};
+    void* mapped{nullptr};
+};
+
+struct VkImageRes {
+    VkImage image{VK_NULL_HANDLE};
+    VkDeviceMemory memory{VK_NULL_HANDLE};
+    VkImageView view{VK_NULL_HANDLE};
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    VkFormat format{VK_FORMAT_UNDEFINED};
+    VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
+};
+
+struct VulkanRenderer::Impl {
+    bool ok{false};
+    bool use_vk13_dynamic{false};
+    RendererInitOptions opts{};
+    RendererTelemetry telem{};
+
+    PFN_vkCmdBeginRendering pfn_begin_rendering{nullptr};
+    PFN_vkCmdEndRendering pfn_end_rendering{nullptr};
+    PFN_vkCmdPipelineBarrier2 pfn_pipeline_barrier2{nullptr};
+    PFN_vkQueueSubmit2 pfn_queue_submit2{nullptr};
+    PFN_vkGetPhysicalDeviceMemoryProperties2 pfn_get_mem_props2{nullptr};
+    PFN_vkDestroyDebugUtilsMessengerEXT pfn_destroy_debug_messenger{nullptr};
+    VkDebugUtilsMessengerEXT debug_messenger{VK_NULL_HANDLE};
+
+    VkInstance instance{VK_NULL_HANDLE};
+    VkSurfaceKHR surface{VK_NULL_HANDLE};
+    VkPhysicalDevice phys_device{VK_NULL_HANDLE};
+    VkPhysicalDeviceMemoryProperties mem_props{};
+    VkDevice device{VK_NULL_HANDLE};
+    std::uint32_t queue_family{0};
+    VkQueue queue{VK_NULL_HANDLE};
+    VkCommandPool cmd_pool{VK_NULL_HANDLE};
+    VkCommandBuffer cmd_buf{VK_NULL_HANDLE};
+    VkFence render_fence{VK_NULL_HANDLE};
+    VkSemaphore sem_avail{VK_NULL_HANDLE};
+    VkSemaphore sem_done{VK_NULL_HANDLE};
+    VkQueryPool ts_query_pool{VK_NULL_HANDLE};
+    float timestamp_period_ns{0.0f};
+    bool ts_written_prev_frame{false};
+
+    // Swapchain or Offscreen render targets
+    VkSwapchainKHR swapchain{VK_NULL_HANDLE};
+    VkFormat color_format{VK_FORMAT_B8G8R8A8_SRGB};
+    VkExtent2D extent{1440, 900};
+    std::vector<VkImage> target_images;
+    std::vector<VkImageView> target_views;
+    std::vector<VkFramebuffer> main_framebuffers;
+    VkImageRes offscreen_color{};
+    VkImageRes main_depth{};
+    std::uint32_t last_image_index{0};
+
+    // 6-Face Omnidirectional Lantern Depth Cubemap (§16.1)
+    std::uint32_t shadow_size{512};
+    VkImage shadow_cube_image{VK_NULL_HANDLE};
+    VkDeviceMemory shadow_cube_mem{VK_NULL_HANDLE};
+    VkImageView shadow_cube_view{VK_NULL_HANDLE};
+    std::array<VkImageView, 6> shadow_face_views{};
+    std::array<VkFramebuffer, 6> shadow_framebuffers{};
+    VkRenderPass shadow_render_pass{VK_NULL_HANDLE};
+    VkPipelineLayout shadow_pipe_layout{VK_NULL_HANDLE};
+    VkPipeline shadow_pipeline{VK_NULL_HANDLE};
+
+    // Main Render Pass & Pipelines
+    VkRenderPass main_render_pass{VK_NULL_HANDLE};
+    VkSampler linear_sampler{VK_NULL_HANDLE};
+    VkSampler nearest_sampler{VK_NULL_HANDLE};
+
+    VkDescriptorPool desc_pool{VK_NULL_HANDLE};
+    VkDescriptorSetLayout main_dsl{VK_NULL_HANDLE};
+    VkDescriptorSet main_ds{VK_NULL_HANDLE};
+    VkPipelineLayout main_pipe_layout{VK_NULL_HANDLE};
+    VkPipeline main_pipeline{VK_NULL_HANDLE};
+
+    VkDescriptorSetLayout hud_dsl{VK_NULL_HANDLE};
+    VkDescriptorSet hud_ds{VK_NULL_HANDLE};
+    VkPipelineLayout hud_pipe_layout{VK_NULL_HANDLE};
+    VkPipeline hud_pipeline{VK_NULL_HANDLE};
+
+    // GPU Resources
+    VkBufferRes lights_ubo{};
+    VkBufferRes world_vbo{};
+    VkBufferRes world_ibo{};
+    VkBufferRes hud_vbo{};
+    VkImageRes albedo_ao_tex{};
+    VkImageRes normal_rm_tex{};
+    VkImageRes glyph_atlas_tex{};
+    std::uint64_t uploaded_atlas_gen{0};
+
+    void destroy_buffer(VkBufferRes& b) {
+        if (b.mapped && b.memory) {
+            vkUnmapMemory(device, b.memory);
+            b.mapped = nullptr;
+        }
+        if (b.buffer) {
+            vkDestroyBuffer(device, b.buffer, nullptr);
+            b.buffer = VK_NULL_HANDLE;
+        }
+        if (b.memory) {
+            vkFreeMemory(device, b.memory, nullptr);
+            b.memory = VK_NULL_HANDLE;
+        }
+        b.capacity = 0;
+    }
+
+    void destroy_image(VkImageRes& img) {
+        if (img.view) {
+            vkDestroyImageView(device, img.view, nullptr);
+            img.view = VK_NULL_HANDLE;
+        }
+        if (img.image) {
+            vkDestroyImage(device, img.image, nullptr);
+            img.image = VK_NULL_HANDLE;
+        }
+        if (img.memory) {
+            vkFreeMemory(device, img.memory, nullptr);
+            img.memory = VK_NULL_HANDLE;
+        }
+        img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+
+    bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBufferRes& out,
+                       bool map_persist = false) {
+        destroy_buffer(out);
+        auto bi = vk_init<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
+        bi.size = std::max<VkDeviceSize>(size, 256u);
+        bi.usage = usage;
+        bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(device, &bi, nullptr, &out.buffer) != VK_SUCCESS) return false;
+        VkMemoryRequirements mr{};
+        vkGetBufferMemoryRequirements(device, out.buffer, &mr);
+        const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, props);
+        if (mt == 0xFFFFFFFFu) return false;
+        auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = mt;
+        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) return false;
+        if (vkBindBufferMemory(device, out.buffer, out.memory, 0) != VK_SUCCESS) return false;
+        out.capacity = bi.size;
+        if (map_persist) {
+            if (vkMapMemory(device, out.memory, 0, bi.size, 0, &out.mapped) != VK_SUCCESS) return false;
+        }
+        return true;
+    }
+
+    bool create_image_2d(std::uint32_t w, std::uint32_t h, VkFormat fmt, VkImageUsageFlags usage,
+                         VkImageAspectFlags aspect, VkImageRes& out) {
+        destroy_image(out);
+        auto ii = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+        ii.imageType = VK_IMAGE_TYPE_2D;
+        ii.format = fmt;
+        ii.extent = {w, h, 1u};
+        ii.mipLevels = 1u;
+        ii.arrayLayers = 1u;
+        ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ii.usage = usage;
+        ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (vkCreateImage(device, &ii, nullptr, &out.image) != VK_SUCCESS) return false;
+        VkMemoryRequirements mr{};
+        vkGetImageMemoryRequirements(device, out.image, &mr);
+        const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (mt == 0xFFFFFFFFu) return false;
+        auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = mt;
+        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) return false;
+        if (vkBindImageMemory(device, out.image, out.memory, 0) != VK_SUCCESS) return false;
+
+        auto vi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+        vi.image = out.image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = fmt;
+        vi.subresourceRange.aspectMask = aspect;
+        vi.subresourceRange.levelCount = 1u;
+        vi.subresourceRange.layerCount = 1u;
+        if (vkCreateImageView(device, &vi, nullptr, &out.view) != VK_SUCCESS) return false;
+        out.width = w;
+        out.height = h;
+        out.format = fmt;
+        out.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        return true;
+    }
+
+    VkCommandBuffer begin_one_shot() {
+        auto ai = vk_init<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
+        ai.commandPool = cmd_pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1u;
+        VkCommandBuffer cb = VK_NULL_HANDLE;
+        vkAllocateCommandBuffers(device, &ai, &cb);
+        auto bi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cb, &bi);
+        return cb;
+    }
+
+    void end_one_shot(VkCommandBuffer cb) {
+        vkEndCommandBuffer(cb);
+        if (use_vk13_dynamic && pfn_queue_submit2) {
+            auto cbi = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
+            cbi.commandBuffer = cb;
+            auto si2 = vk_init<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
+            si2.commandBufferInfoCount = 1u;
+            si2.pCommandBufferInfos = &cbi;
+            pfn_queue_submit2(queue, 1u, &si2, VK_NULL_HANDLE);
+        } else {
+            auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
+            si.commandBufferCount = 1u;
+            si.pCommandBuffers = &cb;
+            vkQueueSubmit(queue, 1u, &si, VK_NULL_HANDLE);
+        }
+        vkQueueWaitIdle(queue);
+        vkFreeCommandBuffers(device, cmd_pool, 1u, &cb);
+    }
+
+    void transition_image_sync2(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, std::uint32_t layer_count,
+                                VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                                VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access, VkImageLayout old_l,
+                                VkImageLayout new_l) {
+        if (use_vk13_dynamic && pfn_pipeline_barrier2) {
+            auto b = vk_init<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
+            b.srcStageMask = src_stage;
+            b.srcAccessMask = src_access;
+            b.dstStageMask = dst_stage;
+            b.dstAccessMask = dst_access;
+            b.oldLayout = old_l;
+            b.newLayout = new_l;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = img;
+            b.subresourceRange.aspectMask = aspect;
+            b.subresourceRange.baseMipLevel = 0;
+            b.subresourceRange.levelCount = 1;
+            b.subresourceRange.baseArrayLayer = 0;
+            b.subresourceRange.layerCount = layer_count;
+            auto dep = vk_init<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+            dep.imageMemoryBarrierCount = 1u;
+            dep.pImageMemoryBarriers = &b;
+            pfn_pipeline_barrier2(cb, &dep);
+            return;
+        }
+        auto b = vk_init<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+        b.oldLayout = old_l;
+        b.newLayout = new_l;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = img;
+        b.subresourceRange.aspectMask = aspect;
+        b.subresourceRange.baseMipLevel = 0;
+        b.subresourceRange.levelCount = 1;
+        b.subresourceRange.baseArrayLayer = 0;
+        b.subresourceRange.layerCount = layer_count;
+        b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
+        b.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                             0, nullptr, 1u, &b);
+    }
+
+    void transition_image(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, std::uint32_t layer_count,
+                          VkImageLayout old_l, VkImageLayout new_l) {
+        transition_image_sync2(cb, img, aspect, layer_count, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
+                               VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT, old_l, new_l);
+    }
+
+    bool upload_texture_2d(VkImageRes& dst, std::uint32_t w, std::uint32_t h, VkFormat fmt, const std::uint8_t* pixels,
+                           std::size_t byte_count) {
+        if (dst.image == VK_NULL_HANDLE || dst.width != w || dst.height != h || dst.format != fmt) {
+            if (!create_image_2d(w, h, fmt, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                 VK_IMAGE_ASPECT_COLOR_BIT, dst)) {
+                return false;
+            }
+        }
+        VkBufferRes stg{};
+        if (!create_buffer(byte_count, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stg, true)) {
+            return false;
+        }
+        std::memcpy(stg.mapped, pixels, byte_count);
+        VkCommandBuffer cb = begin_one_shot();
+        transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, dst.layout,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkBufferImageCopy reg{};
+        reg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        reg.imageSubresource.layerCount = 1u;
+        reg.imageExtent = {w, h, 1u};
+        vkCmdCopyBufferToImage(cb, stg.buffer, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &reg);
+        transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        end_one_shot(cb);
+        dst.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        destroy_buffer(stg);
+        return true;
+    }
+
+    VkShaderModule make_shader(const std::uint32_t* words, std::size_t size_bytes) {
+        auto ci = vk_init<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        ci.codeSize = size_bytes;
+        ci.pCode = words;
+        VkShaderModule mod = VK_NULL_HANDLE;
+        vkCreateShaderModule(device, &ci, nullptr, &mod);
+        return mod;
+    }
+
+    void update_main_descriptors() {
+        VkDescriptorImageInfo img0{linear_sampler, albedo_ao_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorBufferInfo buf1{lights_ubo.buffer, 0, sizeof(SceneLightsUbo)};
+        VkDescriptorImageInfo img2{nearest_sampler, shadow_cube_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo img3{linear_sampler, normal_rm_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+
+        std::array<VkWriteDescriptorSet, 4> w{};
+        w[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 0,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
+        w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 1,      0, 1,
+                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,      nullptr, &buf1,   nullptr};
+        w[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 2,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img2,   nullptr, nullptr};
+        w[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 3,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img3,   nullptr, nullptr};
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(w.size()), w.data(), 0, nullptr);
+    }
+
+    void update_hud_descriptors() {
+        VkDescriptorImageInfo img0{nearest_sampler, glyph_atlas_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, hud_ds,  0,      0, 1,
+                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
+        vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
+    }
+};
+
+} // namespace islwe::render

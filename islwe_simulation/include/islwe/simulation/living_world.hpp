@@ -55,14 +55,13 @@ struct RecipeDef {
 [[nodiscard]] const std::array<RecipeDef, 12>& recipes_catalog() noexcept;
 
 // Verifies exact integer gram equality (inputs_g == outputs_g + hcal_h2o_sink_g + hcal_co2_sink_g)
-[[nodiscard]] bool verify_recipe_gram_balance(const RecipeDef& r,
-                                              std::int64_t* inputs_g_out = nullptr,
+[[nodiscard]] bool verify_recipe_gram_balance(const RecipeDef& r, std::int64_t* inputs_g_out = nullptr,
                                               std::int64_t* outputs_plus_sinks_g_out = nullptr) noexcept;
 
 // Executes a crafting recipe on a hold stockpile, conserving 100% mass across Xi goods + Hcal sinks
 [[nodiscard]] bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe_id);
 
-// 10.1 Epochal Pre-Play World History Genesis (100..500 years across all 10 WorldEventTypes)
+// 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
@@ -74,7 +73,7 @@ void step_economy(world::World& w, std::int32_t dt_ms);
 // 10.4 Tri-Modal Subterranean Sensory AI (Zero Omniscience)
 struct SensoryQuery {
     bool observer_is_blind_troglomorph{false};
-    std::int32_t target_illuminance_millilux{0}; // 0 when lantern doused in pitch blackness!
+    std::int32_t target_illuminance_millilux{0}; // 0 when lantern doused in pitch blackness.
     std::int32_t distance_mm{5000};
     std::int32_t emitted_sound_db{40};
     std::int32_t portal_bends{0};

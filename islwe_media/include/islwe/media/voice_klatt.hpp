@@ -28,10 +28,8 @@ struct SpeechSynthResult {
     std::string subtitle_text; // Always derived directly from plan.surface_nfc
 };
 
-// Pure-Q16.16 Unity-DC Klatt Formant Cascade Speech Synthesis (ZERO <cmath>!) (§14.4)
-[[nodiscard]] SpeechSynthResult synthesize_klatt_speech(const WorldKey& key,
-                                                        std::string_view text_utf8,
-                                                        std::int32_t pitch_hz = 128,
-                                                        std::uint32_t voice_seed = 0u);
+// Pure-Q16.16 Unity-DC Klatt Formant Cascade Speech Synthesis (ZERO <cmath>) (§14.4)
+[[nodiscard]] SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view text_utf8,
+                                                        std::int32_t pitch_hz = 128, std::uint32_t voice_seed = 0u);
 
 } // namespace islwe::media::voice

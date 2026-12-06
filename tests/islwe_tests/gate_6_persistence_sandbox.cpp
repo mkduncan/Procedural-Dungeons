@@ -30,6 +30,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
     // 6.1 LzBlock & FramedLzBlock round-trip, bit-flip rejection, ratio bomb rejection
     std::vector<std::uint8_t> payload;
+    payload.reserve(4096u);
     for (int i = 0; i < 4096; ++i) {
         payload.push_back(static_cast<std::uint8_t>((i < 2048) ? (i % 13) : ((i * 73) & 0xFF)));
     }
@@ -41,16 +42,16 @@ void gate_6_persistence_crash_recovery_sandbox() {
     auto fcomp = persistence::framed_lz_block_compress(payload);
     const auto fdec = persistence::framed_lz_block_decompress(fcomp, payload.size());
     CHECK(fdec.has_value() && *fdec == payload);
-    // Flip 1 bit in CRC trailer -> MUST fail checksum!
+    // Flip 1 bit in CRC trailer -> MUST fail checksum.
     fcomp.back() ^= 0x01u;
     CHECK(!persistence::framed_lz_block_decompress(fcomp, payload.size()).has_value());
-    // Ratio bomb test: claim 10 MiB raw from 10-byte compressed buffer -> MUST fail ParserBoundFailure!
+    // Ratio bomb test: claim 10 MiB raw from 10-byte compressed buffer -> MUST fail ParserBoundFailure.
     ParserLimits strict_lim{};
     strict_lim.max_decompression_ratio = 8u;
     const auto bomb = persistence::lz_block_decompress(comp, 10'000'000u, strict_lim);
     CHECK(!bomb.has_value() && bomb.error().kind == FailureKind::ParserBoundFailure);
 
-    // 6.2 7-Phase Crash Recovery across fault_after_phase = 1..6 + drop_derivable_caches + compact()
+    // 6.2 7-Phase Crash Recovery across fault_after_phase = 1.6 + drop_derivable_caches + compact()
     const auto tmp_dir = std::filesystem::temp_directory_path() / "islwe_gate6_tests";
     std::error_code ec;
     std::filesystem::remove_all(tmp_dir, ec);
@@ -92,7 +93,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 const auto lw = reopened->load_world_snapshot();
                 CHECK(lw.has_value() && lw->compute_authoritative_hash() == w.compute_authoritative_hash());
             } else {
-                // Phase 5/6 wrote valid superblock -> reverse-scan must recover gen1 + 1 and new delta!
+                // Phase 5/6 wrote valid superblock -> reverse-scan must recover gen1 + 1 and new delta.
                 CHECK(rep.recovered_via_reverse_scan);
                 CHECK(rep.active_generation == gen1 + 1);
                 const auto live_segs = reopened->read_all_live_segments();
@@ -100,7 +101,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 bool found_delta = false;
                 if (live_segs) {
                     for (const auto& ls : *live_segs) {
-                        if (ls.entry.segment_type == static_cast<std::uint32_t>(persistence::SegmentTypeV2::DeltaArchive) &&
+                        if (ls.entry.segment_type ==
+                                static_cast<std::uint32_t>(persistence::SegmentTypeV2::DeltaArchive) &&
                             ls.raw_payload == delta.raw_payload) {
                             found_delta = true;
                         }
@@ -138,12 +140,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
         const std::uint64_t sb3_off = c.header().superblock_a_offset;
         const std::uint64_t dir3_off = sb3->directory_record_offset;
 
-        // Corrupt Slot A's (gen 3) superblock record on disk -> open_existing must fall back cleanly to Slot B (gen 2)!
+        // Corrupt Slot A's (gen 3) superblock record on disk -> open_existing must fall back cleanly to Slot B (gen 2).
         {
             const auto fb_path = tmp_dir / "dual_superblock_fallback.islwe";
             std::filesystem::copy_file(ab_path, fb_path, std::filesystem::copy_options::overwrite_existing);
             std::fstream fs(fb_path, std::ios::binary | std::ios::in | std::ios::out);
-            fs.seekp(static_cast<std::streamoff>(sb3_off + 72u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(sb3_off) + 72, std::ios::beg);
             char bad = '\x5A';
             fs.write(&bad, 1);
             fs.close();
@@ -157,12 +159,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
             }
         }
 
-        // Corrupt Slot A's (gen 3) directory record -> validation rejects gen 3 and falls back to Slot B (gen 2)!
+        // Corrupt Slot A's (gen 3) directory record -> validation rejects gen 3 and falls back to Slot B (gen 2).
         {
             const auto dir_bad_path = tmp_dir / "dual_superblock_bad_dir.islwe";
             std::filesystem::copy_file(ab_path, dir_bad_path, std::filesystem::copy_options::overwrite_existing);
             std::fstream fs(dir_bad_path, std::ios::binary | std::ios::in | std::ios::out);
-            fs.seekp(static_cast<std::streamoff>(dir3_off + 64u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(dir3_off) + 64, std::ios::beg);
             char bad = '\xA5';
             fs.write(&bad, 1);
             fs.close();
@@ -172,18 +174,18 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(reopened.has_value() && rep.active_generation == 2u && reopened->world_checkpoint_hash() == h_gen2);
         }
 
-        // Corrupt a live segment payload byte -> read_all_live_segments rejects with ChecksumFailure!
+        // Corrupt a live segment payload byte -> read_all_live_segments rejects with ChecksumFailure.
         {
             const auto seg_bad_path = tmp_dir / "corrupt_segment_payload.islwe";
             std::filesystem::copy_file(ab_path, seg_bad_path, std::filesystem::copy_options::overwrite_existing);
             CHECK(!c.directory().empty());
             const std::uint64_t seg_off = c.directory().back().record_offset;
             std::fstream fs(seg_bad_path, std::ios::binary | std::ios::in | std::ios::out);
-            fs.seekp(static_cast<std::streamoff>(seg_off + 64u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(seg_off) + 64, std::ios::beg);
             char orig = 0;
             fs.read(&orig, 1);
             orig ^= static_cast<char>(0xFF);
-            fs.seekp(static_cast<std::streamoff>(seg_off + 64u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(seg_off) + 64, std::ios::beg);
             fs.write(&orig, 1);
             fs.close();
 
@@ -195,7 +197,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             }
         }
 
-        // Header-only container with non-zero reserved byte must be rejected!
+        // Header-only container with non-zero reserved byte must be rejected.
         {
             const auto hdr_bad_path = tmp_dir / "bad_reserved_hdr.islwe";
             auto hc = persistence::SaveContainer::create_new(hdr_bad_path, w.Omega.world_id, seed);
@@ -211,7 +213,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         }
     }
 
-    // Drop derivable caches + compact() preserve world_checkpoint_hash bit-identically!
+    // Drop derivable caches + compact() preserve world_checkpoint_hash bit-identically.
     {
         const auto cpath = tmp_dir / "compact_test.islwe";
         auto c = *persistence::SaveContainer::create_new(cpath, w.Omega.world_id, seed);
@@ -245,12 +247,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
     std::vector<world::ModPackageManifest> mods = {
         {"mod.z", 10, {}, {}},
-        {"mod.b", 5,  {}, {}},
-        {"mod.a", 5,  {}, {}},
+        {"mod.b", 5, {}, {}},
+        {"mod.a", 5, {}, {}},
     };
     world::sort_mod_packages_deterministic(mods);
-    CHECK(mods[0].package_id_utf8 == "mod.a" && mods[1].package_id_utf8 == "mod.b" && mods[2].package_id_utf8 == "mod.z");
+    CHECK(mods[0].package_id_utf8 == "mod.a" && mods[1].package_id_utf8 == "mod.b" &&
+          mods[2].package_id_utf8 == "mod.z");
 }
-
 
 } // namespace islwe::tests

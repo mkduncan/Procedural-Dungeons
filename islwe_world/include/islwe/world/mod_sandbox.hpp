@@ -18,14 +18,13 @@ struct ModPackageManifest {
     std::vector<std::string> entry_paths;
 };
 
-// Rejects '..', leading '/' or '\', drive letters, NUL bytes, symlink-like markers, and executable extensions
+// Rejects '.', leading '/' or '\', drive letters, NUL bytes, symlink-like markers, and executable extensions
 [[nodiscard]] Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path);
 
 // Sorts packages deterministically by (explicit_load_rank ASC, package_id_utf8 ASC)
 void sort_mod_packages_deterministic(std::vector<ModPackageManifest>& packages);
 
 // Validates every entry path and manifest limits fail-closed
-[[nodiscard]] Status validate_mod_package(const ModPackageManifest& manifest,
-                                          const ParserLimits& limits = {});
+[[nodiscard]] Status validate_mod_package(const ModPackageManifest& manifest, const ParserLimits& limits = {});
 
 } // namespace islwe::world

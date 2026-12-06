@@ -43,10 +43,10 @@ struct InputBindings {
     std::uint8_t key_back{'S'};
     std::uint8_t key_left{'A'};
     std::uint8_t key_right{'D'};
-    std::uint8_t key_jump{0x20};       // Space
+    std::uint8_t key_jump{0x20}; // Space
     std::uint8_t key_crouch{'C'};
-    std::uint8_t key_crawl{0x11};      // Ctrl
-    std::uint8_t key_sprint{0x10};     // Shift
+    std::uint8_t key_crawl{0x11};  // Ctrl
+    std::uint8_t key_sprint{0x10}; // Shift
     std::uint8_t key_interact{'E'};
     std::uint8_t key_hammer{'H'};
     std::uint8_t key_excavate{'R'};
@@ -81,7 +81,7 @@ struct PresentationConfig {
     std::uint32_t max_cached_chunk_meshes{96};
     std::uint32_t pbr_texture_size{128};
     std::string locale{"en"};
-    std::uint16_t ui_scale_q8{256};      // 1.0x (range 256..448 -> 1.0x..1.75x)
+    std::uint16_t ui_scale_q8{256};      // 1.0x (range 256.448 -> 1.0x.1.75x)
     std::uint16_t flicker_cap_u16{5243}; // <= 8% flicker amplitude cap (§19)
     InputBindings bindings{};
 };
@@ -97,7 +97,7 @@ struct RuleStack {
     Blake3Hash presentation_hash{};
 };
 
-[[nodiscard]] std::vector<std::string_view> list_rule_presets() noexcept;
+[[nodiscard]] std::vector<std::string_view> list_rule_presets();
 [[nodiscard]] bool is_valid_rule_preset(std::string_view preset_id) noexcept;
 [[nodiscard]] Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed);
 

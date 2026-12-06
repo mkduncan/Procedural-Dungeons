@@ -11,10 +11,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 
 // 3D Causal World Editor with 4 provenance & epistemic inspection panels + reversible Dcal undo/redo (§18.3)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
@@ -23,7 +24,10 @@ int main(int argc, char** argv) {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_editor " << kEngineVersion << "\n"
-                  << "Usage: islwe_editor [--ui] [--seed <u64>] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
+                  << "Usage: islwe_editor [--ui] [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--tab <0..3>]\n"
+                  << "                    [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] "
+                     "[--capture-time <sec>]\n"
+                  << "                    [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
 
@@ -34,11 +38,16 @@ int main(int argc, char** argv) {
 
     runtime::InfiniteWorldStreamer streamer(seed, 1u);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
-    streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
-    if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
-        lx = cp0->hub_cx - 3.2f;
-        ly = cp0->floor_y + 2.6f;
-        lz = cp0->hub_cz + 5.4f;
+    const std::int64_t init_cx = args.get_i64("cx", 0);
+    const std::int64_t init_cy = args.get_i64("cy", 0);
+    const std::int64_t init_cz = args.get_i64("cz", 0);
+    streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
+    if (init_cx == 0 && init_cy == 0 && init_cz == 0) {
+        if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
+            lx = cp0->hub_cx - 3.2f;
+            ly = cp0->floor_y + 2.6f;
+            lz = cp0->hub_cz + 5.4f;
+        }
     }
 
     auto apply_edit_undoable = [&](ChunkCoord3D c, geometry::SdfEditDelta delta) {
@@ -87,16 +96,23 @@ int main(int argc, char** argv) {
 
     const bool offscreen = args.has("offscreen");
     const std::int64_t max_frames = args.get_i64("frames", offscreen ? 2 : 0);
+    const std::uint32_t req_w =
+        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
+    const std::uint32_t req_h =
+        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
+    const float capture_time_s =
+        args.has("capture-time") ? static_cast<float>(args.get_f64("capture-time", 0.5)) : 0.5f;
 
     platform::Platform plat;
     if (!offscreen) {
-        platform::WindowConfig wcfg{"ISLWE 3D Causal World Editor", 1440, 900, true, true};
+        platform::WindowConfig wcfg{"ISLWE 3D Causal World Editor", req_w, req_h, true, true};
         if (!plat.init(wcfg)) return 1;
+        std::cerr << "[ISLWE] platform_backend=" << platform::window_backend_name(plat.native_handle().backend) << "\n";
     }
     render::VulkanRenderer vk;
     render::RendererInitOptions ropts{};
-    ropts.width = offscreen ? 1440u : plat.width();
-    ropts.height = offscreen ? 900u : plat.height();
+    ropts.width = offscreen ? req_w : plat.width();
+    ropts.height = offscreen ? req_h : plat.height();
     ropts.offscreen = offscreen;
     ropts.shadow_cubemap_size = 512u;
     ropts.window = plat.native_handle();
@@ -105,7 +121,12 @@ int main(int argc, char** argv) {
     text::GlyphAtlas512 atlas;
     ui::ImmediateDeck deck;
     int panel_tab = std::clamp(static_cast<int>(args.get_i64("tab", 0)), 0, 3);
-    float yaw = 0.45f, pitch = -0.18f;
+    float yaw =
+        args.has("yaw-deg") ? static_cast<float>(args.get_f64("yaw-deg", 25.8)) * (3.14159265f / 180.0f) : 0.45f;
+    float pitch =
+        args.has("pitch-deg")
+            ? std::clamp(static_cast<float>(args.get_f64("pitch-deg", -10.3)) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+            : -0.18f;
     std::uint64_t frame_num = 0;
     std::uint64_t prev_us = platform::Platform::monotonic_time_us();
 
@@ -124,7 +145,7 @@ int main(int argc, char** argv) {
         if (in.keys_pressed[platform::Platform::kKeyEscape]) break;
 
         const std::uint64_t now_us = platform::Platform::monotonic_time_us();
-        const float dt_s = std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
+        const float dt_s = offscreen ? 0.025f : std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
         prev_us = now_us;
         if (in.rmb_down) {
             yaw += in.raw_mouse_dx * 0.0032f;
@@ -132,12 +153,28 @@ int main(int argc, char** argv) {
         }
         const float fx = std::sin(yaw), fz = -std::cos(yaw);
         const float rx = std::cos(yaw), rz = std::sin(yaw);
-        if (in.keys['W']) { lx += fx * 8.0f * dt_s; lz += fz * 8.0f * dt_s; }
-        if (in.keys['S']) { lx -= fx * 8.0f * dt_s; lz -= fz * 8.0f * dt_s; }
-        if (in.keys['D']) { lx += rx * 8.0f * dt_s; lz += rz * 8.0f * dt_s; }
-        if (in.keys['A']) { lx -= rx * 8.0f * dt_s; lz -= rz * 8.0f * dt_s; }
-        if (in.keys['E']) { ly += 6.0f * dt_s; }
-        if (in.keys['Q']) { ly -= 6.0f * dt_s; }
+        if (in.keys['W']) {
+            lx += fx * 8.0f * dt_s;
+            lz += fz * 8.0f * dt_s;
+        }
+        if (in.keys['S']) {
+            lx -= fx * 8.0f * dt_s;
+            lz -= fz * 8.0f * dt_s;
+        }
+        if (in.keys['D']) {
+            lx += rx * 8.0f * dt_s;
+            lz += rz * 8.0f * dt_s;
+        }
+        if (in.keys['A']) {
+            lx -= rx * 8.0f * dt_s;
+            lz -= rz * 8.0f * dt_s;
+        }
+        if (in.keys['E']) {
+            ly += 6.0f * dt_s;
+        }
+        if (in.keys['Q']) {
+            ly -= 6.0f * dt_s;
+        }
         streamer.update_player(lx, ly, lz, 0.0f, 0.0f, 0.0f, offscreen);
 
         render::HudCanvas hud(ropts.width, ropts.height, &atlas);
@@ -145,26 +182,32 @@ int main(int argc, char** argv) {
         deck.begin_panel("ISLWE CAUSAL WORLD EDITOR", 14.0f, 14.0f, 480.0f, 460.0f);
         panel_tab = deck.tab_bar({"WHY EXISTS", "PROVENANCE", "NPC KAPPA", "SIMULATED"}, panel_tab);
 
-        const auto cp = streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
+        const auto cp =
+            streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
         simulation::transition_region_tier(w, streamer.origin_chunk(), world::RealizationTier::R4);
         if (panel_tab == 0) {
             deck.text_line("1. WHY DOES THIS EXIST?", 0.96f, 0.85f, 0.45f);
-            deck.text_line(std::string("Rock: ") + std::string(generation::geology::rock_unit_by_id(cp->geo.rock_id).logical_id));
+            deck.text_line(std::string("Rock: ") +
+                           std::string(generation::geology::rock_unit_by_id(cp->geo.rock_id).logical_id));
             deck.text_line(std::string("Regime: ") + generation::geology::depth_regime_name(cp->geo.regime));
             deck.text_line(std::string("Speleogenesis: ") + cp->cave.component_id);
             deck.text_line(std::string("Ore: ") + std::string(cp->geo.ore.logical_id));
             if (cp->has_dungeon_plan) {
                 deck.text_line("Dungeon Plan: " + std::to_string(cp->dungeon_plan.rooms.size()) + " rooms / " +
-                               std::to_string(cp->dungeon_plan.edges.size()) + " edges", 0.72f, 0.92f, 0.85f);
+                                   std::to_string(cp->dungeon_plan.edges.size()) + " edges",
+                               0.72f, 0.92f, 0.85f);
             } else if (cp->has_mine_plan) {
                 deck.text_line("Mine Plan: " + std::to_string(cp->mine_plan.haulage_drifts.size()) + " drifts / " +
-                               std::to_string(cp->mine_plan.blocks.size()) + " blocks", 0.96f, 0.78f, 0.48f);
+                                   std::to_string(cp->mine_plan.blocks.size()) + " blocks",
+                               0.96f, 0.78f, 0.48f);
             } else if (cp->has_settlement) {
-                deck.text_line(std::string("Settlement: ") + (cp->settlement_district_role == 0u ? "Primary Hold (0,0,1)" : "East Annex (1,0,1)"),
+                deck.text_line(std::string("Settlement: ") +
+                                   (cp->settlement_district_role == 0u ? "Primary Hold (0,0,1)" : "East Annex (1,0,1)"),
                                0.92f, 0.88f, 0.56f);
             }
             if (cp->csg_graph && cp->csg_root != geometry::SdfGraph::kInvalidNode) {
-                deck.text_line("CSG Graph: Active (" + std::to_string(cp->csg_graph->node_count()) + " nodes)", 0.65f, 0.88f, 0.98f);
+                deck.text_line("CSG Graph: Active (" + std::to_string(cp->csg_graph->node_count()) + " nodes)", 0.65f,
+                               0.88f, 0.98f);
             }
         } else if (panel_tab == 1) {
             deck.text_line("2. WHERE DID THIS COME FROM? (THETA)", 0.96f, 0.85f, 0.45f);
@@ -179,7 +222,8 @@ int main(int argc, char** argv) {
             if (!w.Kappa.agent_knowledge.empty()) {
                 const auto& ak = w.Kappa.agent_knowledge.begin()->second;
                 for (const auto& b : ak.beliefs) {
-                    deck.text_line("Belief: " + b.claim.substr(0, 46), b.stale_or_distorted ? 0.98f : 0.72f, 0.72f, 0.55f);
+                    deck.text_line("Belief: " + b.claim.substr(0, 46), b.stale_or_distorted ? 0.98f : 0.72f, 0.72f,
+                                   0.55f);
                 }
             }
             deck.text_line("Objective Theta: East drift collapsed!", 0.52f, 0.92f, 0.65f);
@@ -188,9 +232,8 @@ int main(int argc, char** argv) {
             if (!w.Hcal.chambers.empty()) {
                 const auto lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], 1);
                 char gbuf[96];
-                std::snprintf(gbuf, sizeof(gbuf), "Gas Zone1 O2=%d.%d%% CH4=%d.%d%% pH=%.2f",
-                              lamp.o2_permille / 10, lamp.o2_permille % 10,
-                              lamp.ch4_permille / 10, lamp.ch4_permille % 10,
+                std::snprintf(gbuf, sizeof(gbuf), "Gas Zone1 O2=%d.%d%% CH4=%d.%d%% pH=%.2f", lamp.o2_permille / 10,
+                              lamp.o2_permille % 10, lamp.ch4_permille / 10, lamp.ch4_permille % 10,
                               static_cast<double>(w.Hcal.chambers[0].pH_q8) / 256.0);
                 deck.text_line(gbuf);
             }
@@ -199,8 +242,8 @@ int main(int argc, char** argv) {
                 const auto tit = w.Rcal.regions.find(streamer.origin_chunk());
                 const int tier_i = (tit != w.Rcal.regions.end()) ? static_cast<int>(tit->second.tier) : 0;
                 std::snprintf(sbuf, sizeof(sbuf), "Hoek-Brown SF=%.2f | Tier=R%d | Holds=%zu | Eco=%zu",
-                              static_cast<double>(w.Rho.spans[0].safety_factor_q16) / 65536.0,
-                              tier_i, w.Xi.holds.size(), w.Lambda.regions.size());
+                              static_cast<double>(w.Rho.spans[0].safety_factor_q16) / 65536.0, tier_i,
+                              w.Xi.holds.size(), w.Lambda.regions.size());
                 deck.text_line(sbuf);
             }
         }
@@ -209,7 +252,9 @@ int main(int argc, char** argv) {
             const std::int64_t ex_mm = static_cast<std::int64_t>((lx + std::sin(yaw) * 3.0f) * 1000.0f);
             const std::int64_t ey_mm = static_cast<std::int64_t>(ly * 1000.0f);
             const std::int64_t ez_mm = static_cast<std::int64_t>((lz - std::cos(yaw) * 3.0f) * 1000.0f);
-            apply_edit_undoable(streamer.origin_chunk(), {geometry::SdfEditKind::CarveSphere, {ex_mm, ey_mm, ez_mm}, {}, 1400, 0, 0, w.Omega.now.ticks});
+            apply_edit_undoable(
+                streamer.origin_chunk(),
+                {geometry::SdfEditKind::CarveSphere, {ex_mm, ey_mm, ez_mm}, {}, 1400, 0, 0, w.Omega.now.ticks});
         }
         deck.same_line();
         if (deck.button("Undo")) (void)undo_edit();
@@ -219,18 +264,15 @@ int main(int argc, char** argv) {
 
         vk.upload_glyph_atlas(atlas);
 
-        const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
-        const auto view = render::make_look_at(lx, ly, lz,
-                                               lx + std::sin(yaw) * std::cos(pitch),
-                                               ly + std::sin(pitch),
-                                               lz - std::cos(yaw) * std::cos(pitch),
-                                               0.0f, 1.0f, 0.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
+        const auto view = render::make_look_at(lx, ly, lz, lx + std::sin(yaw) * std::cos(pitch), ly + std::sin(pitch),
+                                               lz - std::cos(yaw) * std::cos(pitch), 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc frame{};
-        streamer.build_render_scene(0.5f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f,
-                                    frame.world_vertices, frame.world_indices, frame.lights,
-                                    &frame.shadow_index_count, &mvp);
+        streamer.build_render_scene(capture_time_s, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, frame.world_vertices,
+                                    frame.world_indices, frame.lights, &frame.shadow_index_count, &mvp);
         frame.push.mvp = mvp;
         frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
         frame.push.light_pos_radius = {lx + 0.3f, ly - 0.2f, lz - 0.4f, 16.0f};
@@ -250,4 +292,10 @@ int main(int argc, char** argv) {
     vk.shutdown();
     plat.shutdown();
     return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }
