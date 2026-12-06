@@ -112,6 +112,52 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
     }
 }
 
+void EarlyReflections::calibrate(float volume_m3, float surface_area_m2, float mean_absorption) noexcept {
+    // Derive chamber mean free path l_mfp = 4*V / S (m) -> physical early reflection arrival samples!
+    const float mfp_m = std::clamp((4.0f * std::max(4.0f, volume_m3)) / std::max(12.0f, surface_area_m2), 2.2f, 24.0f);
+    const float base_samp = (mfp_m / 343.0f) * static_cast<float>(kAudioSampleRate);
+    static constexpr std::array<float, 6> kTapMults = {0.42f, 0.59f, 0.78f, 1.03f, 1.31f, 1.67f};
+    const float refl = std::sqrt(std::clamp(1.0f - mean_absorption, 0.15f, 0.96f));
+    for (std::size_t k = 0; k < 6u; ++k) {
+        tap_delays[k] = static_cast<std::size_t>(std::clamp(
+            static_cast<int>(std::llround(base_samp * kTapMults[k])), 96, static_cast<int>(kRingSize - 32u)));
+        tap_gains[k] = refl * (0.30f - 0.032f * static_cast<float>(k));
+    }
+    damp = std::clamp(0.18f + mean_absorption * 1.15f, 0.16f, 0.68f);
+}
+
+void EarlyReflections::clear() noexcept {
+    ring_l.fill(0.0f);
+    ring_r.fill(0.0f);
+    write_pos = 0;
+    lp_l = 0.0f;
+    lp_r = 0.0f;
+}
+
+void EarlyReflections::process_block(const float* in_lr, float* early_out_lr, std::size_t frames) noexcept {
+    for (std::size_t n = 0; n < frames; ++n) {
+        ring_l[write_pos] = in_lr[n * 2u + 0u];
+        ring_r[write_pos] = in_lr[n * 2u + 1u];
+
+        // Cross-coupled lateral & floor/vault image-source reflections for 3D stereo chamber width
+        const float e0 = ring_l[(write_pos + kRingSize - tap_delays[0]) & kRingMask] * tap_gains[0];
+        const float e1 = ring_r[(write_pos + kRingSize - tap_delays[1]) & kRingMask] * tap_gains[1];
+        const float e2 = ring_r[(write_pos + kRingSize - tap_delays[2]) & kRingMask] * tap_gains[2];
+        const float e3 = ring_l[(write_pos + kRingSize - tap_delays[3]) & kRingMask] * tap_gains[3];
+        const float e4 = ring_l[(write_pos + kRingSize - tap_delays[4]) & kRingMask] * tap_gains[4];
+        const float e5 = ring_r[(write_pos + kRingSize - tap_delays[5]) & kRingMask] * tap_gains[5];
+
+        const float raw_l = e0 + e2 * 0.85f - e4 * 0.70f;
+        const float raw_r = e1 + e3 * 0.85f - e5 * 0.70f;
+        lp_l += (1.0f - damp) * (raw_l - lp_l);
+        lp_r += (1.0f - damp) * (raw_r - lp_r);
+
+        early_out_lr[n * 2u + 0u] = lp_l;
+        early_out_lr[n * 2u + 1u] = lp_r;
+        write_pos = (write_pos + 1u) & kRingMask;
+    }
+}
+
 void EchoTapState::configure(float ray_distance_m, float gain) {
     // tau_echo = 2 * d_ray / 343.0 s (§14.2) with finite 1.15s acoustic decay (never comb-flanges dialogue!)
     const float delay_s = std::clamp((2.0f * std::max(0.5f, ray_distance_m)) / 343.0f, 0.004f, 1.5f);
@@ -219,11 +265,13 @@ VoiceHandle Mixer::play_stereo(BusId bus, VoicePriority prio, std::vector<float>
 void Mixer::stop_all() {
     std::lock_guard<std::mutex> lk(mutex_);
     for (auto& v : voices_) v.active = false;
+    early_reflections_.clear();
     reverb_.clear();
 }
 
 void Mixer::configure_cavern_acoustics(float volume_m3, float surface_area_m2, float mean_absorption) {
     std::lock_guard<std::mutex> lk(mutex_);
+    early_reflections_.calibrate(volume_m3, surface_area_m2, mean_absorption);
     reverb_.calibrate_sabine(volume_m3, surface_area_m2, mean_absorption);
 }
 
@@ -245,8 +293,14 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         const std::size_t total_frames = v.stereo ? (v.pcm.size() / 2u) : v.pcm.size();
         if (total_frames == 0) { v.active = false; continue; }
 
-        // One-pole low-pass occlusion coefficient
-        const float rc = 1.0f / (6.2831853f * v.lowpass_cutoff_hz);
+        // One-pole low-pass occlusion + physical head/pinna rear-hemisphere diffraction shadow (c/D_head ~ 1.65 kHz behind listener!)
+        const float cos_az = std::cos(v.azimuth_rad);
+        const float u_front = std::clamp(0.5f + 0.5f * cos_az, 0.0f, 1.0f);
+        const float pinna_cap_hz = (v.stereo || v.bus == BusId::Music)
+            ? 20'000.0f
+            : (1'650.0f + 18'350.0f * (u_front * u_front));
+        const float eff_cutoff = std::clamp(std::min(v.lowpass_cutoff_hz, pinna_cap_hz), 300.0f, 20'000.0f);
+        const float rc = 1.0f / (6.2831853f * eff_cutoff);
         const float dt = 1.0f / static_cast<float>(kAudioSampleRate);
         const float alpha = dt / (rc + dt);
 
@@ -316,12 +370,18 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         wet_bus[i * 2u + 0u] += sl;
         wet_bus[i * 2u + 1u] += sr;
     }
+    // Compute 6-tap discrete early lateral cavern reflections before diffuse Sabine FDN tail!
+    std::array<float, kMixerBlockFrames * 2u> early_bus{};
+    early_reflections_.process_block(wet_bus.data(), early_bus.data(), kMixerBlockFrames);
+    for (std::size_t i = 0; i < kMixerBlockFrames * 2u; ++i) {
+        wet_bus[i] += early_bus[i] * 0.35f; // Early reflections also seed diffuse late reverberation!
+    }
     reverb_.process_stereo_inplace(wet_bus.data(), kMixerBlockFrames);
 
     const float master = bus_gains_[static_cast<std::size_t>(BusId::Master)];
     for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
-        const float l = std::clamp((out_stereo[i * 2u + 0u] + wet_bus[i * 2u + 0u]) * master, -1.0f, 1.0f);
-        const float r = std::clamp((out_stereo[i * 2u + 1u] + wet_bus[i * 2u + 1u]) * master, -1.0f, 1.0f);
+        const float l = std::clamp((out_stereo[i * 2u + 0u] + early_bus[i * 2u + 0u] * 0.52f + wet_bus[i * 2u + 0u]) * master, -1.0f, 1.0f);
+        const float r = std::clamp((out_stereo[i * 2u + 1u] + early_bus[i * 2u + 1u] * 0.52f + wet_bus[i * 2u + 1u]) * master, -1.0f, 1.0f);
         out_stereo[i * 2u + 0u] = std::isfinite(l) ? l : 0.0f;
         out_stereo[i * 2u + 1u] = std::isfinite(r) ? r : 0.0f;
 
@@ -580,9 +640,235 @@ void AudioDevice::hardware_thread_main() {
 
 namespace {
 
+// Studio-grade 48 kHz vocal chest-resonance warmth + dynamic sibilance de-esser
+void polish_vocal_presence_48k(std::vector<float>& pcm) noexcept {
+    if (pcm.size() < 64u) return;
+    float chest_lp = 0.0f;
+    float sib_lp = 0.0f;
+    float sib_env = 0.0f;
+    float peak = 0.01f;
+    for (float& s : pcm) {
+        chest_lp += 0.0225f * (s - chest_lp);          // ~175 Hz warm vocal chest body
+        sib_lp   += 0.4600f * (s - sib_lp);            // Split >4.8 kHz sibilance band
+        const float hi = s - sib_lp;
+        const float abs_hi = std::fabs(hi);
+        sib_env = (abs_hi > sib_env) ? (sib_env + 0.25f * (abs_hi - sib_env))
+                                     : (sib_env * 0.996f);
+        // Smoothly tame harsh synthetic sibilance peaks while keeping crisp consonant clarity
+        const float de_ess = (sib_env > 0.14f) ? (0.14f / (sib_env + 0.02f)) : 1.0f;
+        s = sib_lp + hi * std::clamp(de_ess, 0.48f, 1.0f) + chest_lp * 0.18f;
+        peak = std::max(peak, std::fabs(s));
+    }
+    const float norm = (peak > 0.90f) ? (0.89f / peak) : 1.0f;
+    for (float& s : pcm) {
+        s = std::clamp(s * norm, -0.98f, 0.98f);
+    }
+}
+
 #ifdef _WIN32
+void append_xml_escaped(std::string& out, std::string_view s) {
+    for (char ch : s) {
+        if (ch == '&') out += "&amp;";
+        else if (ch == '<') out += "&lt;";
+        else if (ch == '>') out += "&gt;";
+        else if (ch == '"') out += "&quot;";
+        else if (ch == '\'') out += "&apos;";
+        else out.push_back(ch);
+    }
+}
+
+bool is_unstressed_short_word(std::string_view w) noexcept {
+    static constexpr std::string_view kShort[] = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into",
+        "is", "it", "of", "on", "or", "that", "the", "to", "up", "was", "with", "you", "your"
+    };
+    for (auto sw : kShort) {
+        if (w.size() == sw.size()) {
+            bool eq = true;
+            for (std::size_t i = 0; i < sw.size(); ++i) {
+                char c = w[i];
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (c != sw[i]) { eq = false; break; }
+            }
+            if (eq) return true;
+        }
+    }
+    return false;
+}
+
+// Builds expressive multi-clause SAPI5 prosody markup with natural breath pauses,
+// focal-word emphasis, comma continuation rises, question lifts, and sentence-final cadences!
+std::string build_expressive_sapi_xml(std::string_view text_utf8, std::int32_t pitch_hz) {
+    const int base_pitch = std::clamp((static_cast<int>(pitch_hz) - 126) / 7, -8, 8);
+    const int base_rate  = (pitch_hz < 100) ? -1 : 0;
+
+    std::string xml;
+    xml.reserve(text_utf8.size() * 2u + 256u);
+
+    std::size_t pos = 0;
+    std::size_t clause_num = 0;
+    while (pos < text_utf8.size()) {
+        while (pos < text_utf8.size() && text_utf8[pos] == ' ') ++pos;
+        if (pos >= text_utf8.size()) break;
+
+        std::size_t end = pos;
+        char punct = '.';
+        bool has_punct = false;
+        while (end < text_utf8.size()) {
+            const char ch = text_utf8[end];
+            if (ch == ',' || ch == ';' || ch == ':' || ch == '.' || ch == '!' || ch == '?') {
+                punct = ch;
+                has_punct = true;
+                break;
+            }
+            if (ch == '-' && end > pos && end + 1 < text_utf8.size() &&
+                text_utf8[end - 1] == ' ' && text_utf8[end + 1] == ' ') {
+                punct = ',';
+                has_punct = true;
+                break;
+            }
+            ++end;
+        }
+
+        const std::string_view clause_txt = text_utf8.substr(pos, end - pos);
+        pos = has_punct ? (end + 1u) : end;
+
+        // Split clause into space-delimited words for natural nuclear-accent & cadence shaping
+        std::vector<std::string_view> words;
+        std::size_t wi = 0;
+        while (wi < clause_txt.size()) {
+            while (wi < clause_txt.size() && clause_txt[wi] == ' ') ++wi;
+            if (wi >= clause_txt.size()) break;
+            std::size_t wj = wi;
+            while (wj < clause_txt.size() && clause_txt[wj] != ' ') ++wj;
+            words.push_back(clause_txt.substr(wi, wj - wi));
+            wi = wj;
+        }
+        if (words.empty()) continue;
+
+        const bool is_excl = (punct == '!');
+        const bool is_ques = (punct == '?');
+        const bool is_cont = (punct == ',' || punct == ';' || punct == ':');
+
+        const int cl_rate  = std::clamp(base_rate + (is_excl ? 1 : 0), -4, 4);
+        const int cl_pitch = std::clamp(base_pitch + (is_excl ? 2 : (clause_num == 0 ? 1 : 0)), -10, 10);
+        const int cl_vol   = is_excl ? 98 : 92;
+
+        // Identify primary content focus word near the middle of the clause (never on function words)
+        std::size_t focus_idx = words.size();
+        if (words.size() >= 4u) {
+            for (std::size_t k = 1; k + 1 < words.size(); ++k) {
+                if (!is_unstressed_short_word(words[k]) && words[k].size() >= 4u) {
+                    focus_idx = k;
+                    break;
+                }
+            }
+        }
+
+        char tag_open[128];
+        std::snprintf(tag_open, sizeof(tag_open),
+                      "<volume level='%d'><rate absspeed='%d'><pitch middle='%d'>",
+                      cl_vol, cl_rate, cl_pitch);
+        xml += tag_open;
+
+        for (std::size_t k = 0; k < words.size(); ++k) {
+            if (k > 0) xml.push_back(' ');
+            const bool is_last = (k + 1u == words.size());
+            if (is_last && words.size() >= 2u) {
+                const int end_delta = is_ques ? +3 : (is_cont ? +1 : -2);
+                char ptag[48];
+                std::snprintf(ptag, sizeof(ptag), "<pitch middle='%+d'>", end_delta);
+                xml += ptag;
+                append_xml_escaped(xml, words[k]);
+                if (has_punct) xml.push_back(punct);
+                xml += "</pitch>";
+            } else if (k == focus_idx) {
+                xml += "<emph>";
+                append_xml_escaped(xml, words[k]);
+                xml += "</emph>";
+            } else {
+                append_xml_escaped(xml, words[k]);
+                if (is_last && has_punct) xml.push_back(punct);
+            }
+        }
+
+        xml += "</pitch></rate></volume>";
+        if (has_punct && pos < text_utf8.size()) {
+            xml += is_cont ? "<silence msec='75'/> " : "<silence msec='135'/> ";
+        }
+        ++clause_num;
+    }
+    return xml;
+}
+
+// Selects the highest-clarity installed Windows OneCore / SAPI5 voice matching speaker pitch & persona
+void select_best_sapi_voice(ISpVoice* voice, std::int32_t pitch_hz, std::uint32_t voice_seed) {
+    if (!voice) return;
+    const bool want_female = (pitch_hz >= 136);
+
+    static constexpr const wchar_t* kCategories[2] = {
+        L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices",
+        SPCAT_VOICES
+    };
+
+    std::vector<ISpObjectToken*> matching_gender;
+    std::vector<ISpObjectToken*> any_tokens;
+
+    for (const wchar_t* cat_id : kCategories) {
+        ISpObjectTokenCategory* cat = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL,
+                                    IID_ISpObjectTokenCategory, reinterpret_cast<void**>(&cat))) || !cat) {
+            continue;
+        }
+        if (SUCCEEDED(cat->SetId(cat_id, FALSE))) {
+            IEnumSpObjectTokens* enum_tok = nullptr;
+            if (SUCCEEDED(cat->EnumTokens(nullptr, nullptr, &enum_tok)) && enum_tok) {
+                ULONG count = 0;
+                if (SUCCEEDED(enum_tok->GetCount(&count))) {
+                    for (ULONG i = 0; i < count && i < 16u; ++i) {
+                        ISpObjectToken* tok = nullptr;
+                        if (SUCCEEDED(enum_tok->Item(i, &tok)) && tok) {
+                            bool gender_match = false;
+                            ISpDataKey* attrs = nullptr;
+                            if (SUCCEEDED(tok->OpenKey(L"Attributes", &attrs)) && attrs) {
+                                wchar_t* gval = nullptr;
+                                if (SUCCEEDED(attrs->GetStringValue(L"Gender", &gval)) && gval) {
+                                    const bool is_fem = (_wcsicmp(gval, L"Female") == 0);
+                                    gender_match = (is_fem == want_female);
+                                    CoTaskMemFree(gval);
+                                }
+                                attrs->Release();
+                            }
+                            tok->AddRef();
+                            any_tokens.push_back(tok);
+                            if (gender_match) {
+                                tok->AddRef();
+                                matching_gender.push_back(tok);
+                            }
+                            tok->Release();
+                        }
+                    }
+                }
+                enum_tok->Release();
+            }
+        }
+        cat->Release();
+        // Prefer Speech_OneCore neural/concatenative voices whenever available!
+        if (!any_tokens.empty()) break;
+    }
+
+    const auto& pool = !matching_gender.empty() ? matching_gender : any_tokens;
+    if (!pool.empty()) {
+        const std::size_t idx = static_cast<std::size_t>(voice_seed) % pool.size();
+        (void)voice->SetVoice(pool[idx]);
+    }
+    for (auto* t : matching_gender) t->Release();
+    for (auto* t : any_tokens) t->Release();
+}
+
 bool try_synthesize_sapi5_48k(std::string_view text_utf8,
                               std::int32_t pitch_hz,
+                              std::uint32_t voice_seed,
                               std::vector<float>& out_pcm)
 {
     if (text_utf8.empty()) return false;
@@ -590,38 +876,24 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
     struct CachedClip {
         std::string text;
         std::int32_t pitch_hz{};
+        std::uint32_t persona_slot{};
         std::vector<float> pcm;
     };
     static std::mutex s_tts_mtx;
     static std::vector<CachedClip> s_cache;
+    const std::uint32_t persona_slot = voice_seed & 3u;
 
     {
         std::lock_guard<std::mutex> lk(s_tts_mtx);
         for (const auto& c : s_cache) {
-            if (c.pitch_hz == pitch_hz && c.text == text_utf8) {
+            if (c.pitch_hz == pitch_hz && c.persona_slot == persona_slot && c.text == text_utf8) {
                 out_pcm = c.pcm;
                 return !out_pcm.empty();
             }
         }
     }
 
-    // Build XML-escaped SAPI5 prosody markup (<pitch middle='...'/><rate absspeed='...'/>)
-    const int pitch_mid = std::clamp((static_cast<int>(pitch_hz) - 126) / 6, -10, 10);
-    const int rate_spd  = (pitch_hz < 100) ? -2 : 0;
-    std::string xml;
-    xml.reserve(text_utf8.size() + 96u);
-    char hdr[80];
-    std::snprintf(hdr, sizeof(hdr), "<pitch middle='%d'><rate absspeed='%d'>", pitch_mid, rate_spd);
-    xml += hdr;
-    for (char ch : text_utf8) {
-        if (ch == '&') xml += "&amp;";
-        else if (ch == '<') xml += "&lt;";
-        else if (ch == '>') xml += "&gt;";
-        else if (ch == '"') xml += "&quot;";
-        else if (ch == '\'') xml += "&apos;";
-        else xml.push_back(ch);
-    }
-    xml += "</rate></pitch>";
+    const std::string xml = build_expressive_sapi_xml(text_utf8, pitch_hz);
 
     const int wlen = MultiByteToWideChar(CP_UTF8, 0, xml.data(), static_cast<int>(xml.size()), nullptr, 0);
     if (wlen <= 0) return false;
@@ -675,6 +947,8 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
         return false;
     }
 
+    select_best_sapi_voice(voice, pitch_hz, persona_slot);
+
     if (FAILED(voice->SetOutput(sp_stream, FALSE)) ||
         FAILED(voice->Speak(wxml.c_str(), SPF_DEFAULT | SPF_IS_XML, nullptr))) {
         release_all();
@@ -726,11 +1000,12 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8,
         else if (fade_n > 0 && out_pcm.size() - i < fade_n) env = static_cast<float>(out_pcm.size() - i) / static_cast<float>(fade_n);
         out_pcm[i] = std::clamp(out_pcm[i] * gain * env, -0.98f, 0.98f);
     }
+    polish_vocal_presence_48k(out_pcm);
 
     {
         std::lock_guard<std::mutex> lk(s_tts_mtx);
         if (s_cache.size() >= 24u) s_cache.erase(s_cache.begin());
-        s_cache.push_back(CachedClip{std::string(text_utf8), pitch_hz, out_pcm});
+        s_cache.push_back(CachedClip{std::string(text_utf8), pitch_hz, persona_slot, out_pcm});
     }
     return true;
 }
@@ -748,9 +1023,9 @@ SpeechAudioResult synthesize_speech_48k(const WorldKey& wk,
     out.subtitle_text = std::string(text_utf8);
 
 #ifdef _WIN32
-    if (prefer_natural_os_voice && try_synthesize_sapi5_48k(text_utf8, pitch_hz, out.pcm_mono_48k)) {
+    if (prefer_natural_os_voice && try_synthesize_sapi5_48k(text_utf8, pitch_hz, voice_seed, out.pcm_mono_48k)) {
         out.used_natural_os_voice = true;
-        out.backend_tag = "VOICE-SAPI5-OFFLINE-48KHZ";
+        out.backend_tag = "VOICE-SAPI5-ONECORE-PROSODY-48KHZ";
         return out;
     }
 #else
@@ -759,6 +1034,7 @@ SpeechAudioResult synthesize_speech_48k(const WorldKey& wk,
 
     auto klatt = media::voice::synthesize_klatt_speech(wk, text_utf8, pitch_hz, voice_seed);
     out.pcm_mono_48k = std::move(klatt.pcm_mono_48k);
+    polish_vocal_presence_48k(out.pcm_mono_48k);
     out.subtitle_text = std::move(klatt.subtitle_text);
     out.backend_tag = std::move(klatt.plan.claim_tag);
     out.used_natural_os_voice = false;

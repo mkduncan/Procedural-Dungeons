@@ -607,11 +607,23 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
         const std::size_t ring_frames = std::min<std::size_t>(step_frames * 3u, 48000u);
         add_plucked_string(phrase.pcm_stereo, start_f, ring_frames, note_hz, 0.42f, pan, brightness, rng);
 
-        // Gentle consonant counterpoint pluck on strong beats
+        // Gentle consonant counterpoint pluck on strong beats + Deepfolk crystalline bell overtones!
         if ((st % (bar_steps / 2)) == 0) {
             const float harm_hz = note_hz * ((culture == MusicCulture::Deepfolk) ? 2.0f : 0.5f);
             add_plucked_string(phrase.pcm_stereo, start_f + std::min<std::size_t>(360u, step_frames / 4u),
                                ring_frames, harm_hz, 0.22f, 1.0f - pan, brightness * 0.85f, rng);
+            if (culture == MusicCulture::Deepfolk && (st % bar_steps) == 0) {
+                const std::size_t bell_len = std::min<std::size_t>(total_frames - start_f, 24000u);
+                const float bell_f1 = std::min(0.42f * kFs, note_hz * 3.0f);
+                const float bell_f2 = std::min(0.44f * kFs, note_hz * 5.42f); // Natural selenite crystal chime partial
+                for (std::size_t k = 0; k < bell_len; ++k) {
+                    const float kt = static_cast<float>(k) / kFs;
+                    const float be = 0.085f * std::exp(-kt * 2.8f) * std::min(1.0f, kt * 180.0f);
+                    const float bs = be * (0.72f * std::sin(kTwoPi * bell_f1 * kt) + 0.28f * std::sin(kTwoPi * bell_f2 * kt));
+                    phrase.pcm_stereo[(start_f + k) * 2u + 0u] += bs * (1.0f - pan * 0.5f);
+                    phrase.pcm_stereo[(start_f + k) * 2u + 1u] += bs * (0.5f + pan * 0.5f);
+                }
+            }
         }
     }
 

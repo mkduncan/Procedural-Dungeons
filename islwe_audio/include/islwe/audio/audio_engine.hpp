@@ -77,6 +77,24 @@ private:
     float wet_mix_{0.35f};
 };
 
+// 6-Tap Shoebox Image-Source Early Lateral Cavern Reflections (§14.2)
+struct EarlyReflections {
+    static constexpr std::size_t kRingSize = 4096u; // ~85.3 ms @ 48 kHz
+    static constexpr std::size_t kRingMask = kRingSize - 1u;
+    std::array<float, kRingSize> ring_l{};
+    std::array<float, kRingSize> ring_r{};
+    std::size_t write_pos{0};
+    std::array<std::size_t, 6> tap_delays{283u, 397u, 521u, 677u, 859u, 1093u};
+    std::array<float, 6> tap_gains{0.30f, 0.27f, 0.23f, 0.20f, 0.16f, 0.13f};
+    float lp_l{0.0f};
+    float lp_r{0.0f};
+    float damp{0.30f};
+
+    void calibrate(float volume_m3, float surface_area_m2, float mean_absorption) noexcept;
+    void process_block(const float* in_lr, float* early_out_lr, std::size_t frames) noexcept;
+    void clear() noexcept;
+};
+
 // Hammer-Tap Echolocation Early Reflection Delay Line (§14.2)
 struct EchoTapState {
     std::vector<float> ring;
@@ -150,6 +168,7 @@ private:
     std::array<float, 5> bus_gains_{0.90f, 0.55f, 0.65f, 0.90f, 0.95f};
     std::array<ActiveVoice, kMaxVoices> voices_{};
     std::uint32_t next_voice_id_{1};
+    EarlyReflections early_reflections_{};
     FdnReverb reverb_{};
     EchoTapState echo_tap_{};
     float last_echo_delay_s_{0.0f};
