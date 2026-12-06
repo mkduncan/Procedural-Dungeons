@@ -255,11 +255,32 @@ void wl_ptr_frame(void*, wl_pointer*) {}
 void wl_ptr_axis_source(void*, wl_pointer*, std::uint32_t) {}
 void wl_ptr_axis_stop(void*, wl_pointer*, std::uint32_t, std::uint32_t) {}
 void wl_ptr_axis_discrete(void*, wl_pointer*, std::uint32_t, std::int32_t) {}
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+void wl_ptr_axis_value120(void*, wl_pointer*, std::uint32_t, std::int32_t) {}
+#endif
+#ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
+void wl_ptr_axis_relative_direction(void*, wl_pointer*, std::uint32_t, std::uint32_t) {}
+#endif
 
-const wl_pointer_listener kWlPointerListener = {
-    wl_ptr_enter, wl_ptr_leave, wl_ptr_motion, wl_ptr_button, wl_ptr_axis,
-    wl_ptr_frame, wl_ptr_axis_source, wl_ptr_axis_stop, wl_ptr_axis_discrete
-};
+const wl_pointer_listener kWlPointerListener = []() {
+    wl_pointer_listener l{};
+    l.enter = wl_ptr_enter;
+    l.leave = wl_ptr_leave;
+    l.motion = wl_ptr_motion;
+    l.button = wl_ptr_button;
+    l.axis = wl_ptr_axis;
+    l.frame = wl_ptr_frame;
+    l.axis_source = wl_ptr_axis_source;
+    l.axis_stop = wl_ptr_axis_stop;
+    l.axis_discrete = wl_ptr_axis_discrete;
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+    l.axis_value120 = wl_ptr_axis_value120;
+#endif
+#ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
+    l.axis_relative_direction = wl_ptr_axis_relative_direction;
+#endif
+    return l;
+}();
 
 void wl_kbd_keymap(void*, wl_keyboard*, std::uint32_t, std::int32_t fd, std::uint32_t) {
     if (fd >= 0) close(fd);
@@ -282,9 +303,16 @@ void wl_kbd_key(void* data, wl_keyboard*, std::uint32_t, std::uint32_t, std::uin
 void wl_kbd_modifiers(void*, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
 void wl_kbd_repeat_info(void*, wl_keyboard*, std::int32_t, std::int32_t) {}
 
-const wl_keyboard_listener kWlKeyboardListener = {
-    wl_kbd_keymap, wl_kbd_enter, wl_kbd_leave, wl_kbd_key, wl_kbd_modifiers, wl_kbd_repeat_info
-};
+const wl_keyboard_listener kWlKeyboardListener = []() {
+    wl_keyboard_listener l{};
+    l.keymap = wl_kbd_keymap;
+    l.enter = wl_kbd_enter;
+    l.leave = wl_kbd_leave;
+    l.key = wl_kbd_key;
+    l.modifiers = wl_kbd_modifiers;
+    l.repeat_info = wl_kbd_repeat_info;
+    return l;
+}();
 
 void wl_seat_capabilities(void* data, wl_seat* seat, std::uint32_t caps) {
     auto* st = static_cast<LinuxPlatformState*>(data);
@@ -300,7 +328,12 @@ void wl_seat_capabilities(void* data, wl_seat* seat, std::uint32_t caps) {
 }
 void wl_seat_name(void*, wl_seat*, const char*) {}
 
-const wl_seat_listener kWlSeatListener = {wl_seat_capabilities, wl_seat_name};
+const wl_seat_listener kWlSeatListener = []() {
+    wl_seat_listener l{};
+    l.capabilities = wl_seat_capabilities;
+    l.name = wl_seat_name;
+    return l;
+}();
 
 void wl_sh_ping(void*, wl_shell_surface* sh_surf, std::uint32_t serial) {
     wl_shell_surface_pong(sh_surf, serial);
@@ -308,7 +341,13 @@ void wl_sh_ping(void*, wl_shell_surface* sh_surf, std::uint32_t serial) {
 void wl_sh_configure(void*, wl_shell_surface*, std::uint32_t, std::int32_t, std::int32_t) {}
 void wl_sh_popup_done(void*, wl_shell_surface*) {}
 
-const wl_shell_surface_listener kWlShellSurfListener = {wl_sh_ping, wl_sh_configure, wl_sh_popup_done};
+const wl_shell_surface_listener kWlShellSurfListener = []() {
+    wl_shell_surface_listener l{};
+    l.ping = wl_sh_ping;
+    l.configure = wl_sh_configure;
+    l.popup_done = wl_sh_popup_done;
+    return l;
+}();
 
 void wl_reg_global(void* data, wl_registry* reg, std::uint32_t name, const char* iface, std::uint32_t ver) {
     auto* st = static_cast<LinuxPlatformState*>(data);
@@ -324,7 +363,12 @@ void wl_reg_global(void* data, wl_registry* reg, std::uint32_t name, const char*
 }
 void wl_reg_remove(void*, wl_registry*, std::uint32_t) {}
 
-const wl_registry_listener kWlRegistryListener = {wl_reg_global, wl_reg_remove};
+const wl_registry_listener kWlRegistryListener = []() {
+    wl_registry_listener l{};
+    l.global = wl_reg_global;
+    l.global_remove = wl_reg_remove;
+    return l;
+}();
 #endif
 
 #ifdef ISLWE_HAS_XCB
