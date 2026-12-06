@@ -1,4 +1,5 @@
 #include "islwe/geometry/surface_nets.hpp"
+#include "islwe/math/predicates.hpp"
 
 #include <algorithm>
 #include <array>
@@ -375,7 +376,19 @@ SurfaceNetMesh extract_chunk_surface(
         const auto& v3 = mesh.vertices[i3];
         const float d02 = v0.nx * v2.nx + v0.ny * v2.ny + v0.nz * v2.nz;
         const float d13 = v1.nx * v3.nx + v1.ny * v3.ny + v1.nz * v3.nz;
-        if (d02 >= d13) {
+        bool split_02 = (d02 >= d13);
+        if (std::fabs(d02 - d13) < 0.05f) {
+            // Exact 256-bit millimeter orientation predicate tie-breaker for nearly-flat quads (§3.7, §4.4)
+            auto to_mm = [](const SurfaceNetVertex& v) noexcept -> Vec3Mm {
+                return Vec3Mm{
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(v.x) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(v.y) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(v.z) * 1000.0))
+                };
+            };
+            split_02 = (math::orient3d_mm(to_mm(v0), to_mm(v1), to_mm(v2), to_mm(v3)) >= 0);
+        }
+        if (split_02) {
             mesh.indices.push_back(i0); mesh.indices.push_back(i1); mesh.indices.push_back(i2);
             mesh.indices.push_back(i0); mesh.indices.push_back(i2); mesh.indices.push_back(i3);
         } else {

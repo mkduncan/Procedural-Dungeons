@@ -169,10 +169,31 @@ struct FlashFloodGrid {
     bool active{false};
 };
 
+// Local 16x3x16 spatial 3D gas advection-diffusion grid for R4 resident chunks (§8.2)
+// Horizontal cell = 2.048 m x 2.048 m; vertical layers y in {0=FloorSump, 1=MidColumn, 2=DomeCrown}.
+struct SpatialGasGrid {
+    static constexpr int kDimX = 16;
+    static constexpr int kDimY = 3;
+    static constexpr int kDimZ = 16;
+    static constexpr std::size_t kCellCount = static_cast<std::size_t>(kDimX * kDimY * kDimZ);
+
+    ChunkCoord3D chunk{};
+    std::uint32_t parent_chamber_idx{0};
+    std::int32_t draft_vx_mm_s{0};
+    std::int32_t draft_vz_mm_s{0};
+    std::array<std::array<std::int64_t, 8>, kCellCount> gas_umol{};
+    bool active{false};
+
+    [[nodiscard]] static constexpr std::size_t cell_index(int x, int y, int z) noexcept {
+        return static_cast<std::size_t>((y * kDimZ + z) * kDimX + x);
+    }
+};
+
 struct HydroGasChannel {
     std::vector<HydroChamberNode> chambers;
     std::vector<HydroConduitEdge> conduits;
     std::map<ChunkCoord3D, FlashFloodGrid> surge_grids;
+    std::map<ChunkCoord3D, SpatialGasGrid> gas_grids;
     std::int64_t barometric_phase_ticks{0};
     std::int64_t conserved_vapor_sink_mL{0}; // Exact mL water sink from crafting/fire
     std::int64_t conserved_co2_sink_g{0};    // Exact g CO2 sink from smelting/fire

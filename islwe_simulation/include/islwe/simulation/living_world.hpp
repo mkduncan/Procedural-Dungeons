@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/world/channels.hpp"
 
@@ -65,7 +66,7 @@ struct RecipeDef {
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
-void step_ecology(world::World& w, std::int32_t dt_ms);
+void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // 10.3 Economy & Physical Caravan Transit Step
 void step_economy(world::World& w, std::int32_t dt_ms);
@@ -101,7 +102,9 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
 [[nodiscard]] bool verify_single_custodian_artifacts(const world::World& w) noexcept;
 
 // Master fixed-step authoritative simulation tick (20 Hz / 50 ms)
-void step_world_tick(world::World& w, std::int32_t dt_ms = 50);
+// When jobs != nullptr and jobs->worker_count() > 1, executes data-parallel simulation phases
+// deterministically (bit-identical to jobs == nullptr single-threaded execution).
+void step_world_tick(world::World& w, std::int32_t dt_ms = 50, JobSystem* jobs = nullptr);
 
 // Clock Drivers (§10.5)
 enum class ClockDriverKind : std::uint8_t {

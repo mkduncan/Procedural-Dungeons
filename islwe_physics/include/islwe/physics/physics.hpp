@@ -4,6 +4,7 @@
 #include "islwe/core/types.hpp"
 #include "islwe/world/channels.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -91,12 +92,23 @@ enum class RigidShapeKind : std::uint8_t {
     Box = 1,
 };
 
+// Deterministic unit quaternion in Q16.16 fixed-point (65536 == 1.0) (§11.3)
+struct QuatQ16 {
+    std::int32_t x{0};
+    std::int32_t y{0};
+    std::int32_t z{0};
+    std::int32_t w{65536};
+};
+
 struct RigidBodyMm {
     std::uint32_t id{0};
     RigidShapeKind shape{RigidShapeKind::Box};
     Vec3Mm pos_mm{};                         // Center of mass in integer mm
     Vec3Mm prev_pos_mm{};
     Vec3Mm vel_mm_s{};
+    QuatQ16 orient_q16{};                    // Unit orientation quaternion in Q16.16
+    Vec3Mm ang_vel_mrad_s{};                 // Angular velocity (milliradians / s)
+    Vec3Mm inertia_g_mm2{};                  // Principal diagonal inertia (g*mm^2; 0 => auto-derived from shape/mass)
     Vec3Mm half_extents_mm{250, 250, 250};   // Sphere uses half_extents_mm.x as radius_mm
     std::int32_t mass_g{10'000};             // <= 0 or kinematic == true => infinite mass
     std::uint16_t restitution_u16{13'107};   // 0.20 in Q0.16
@@ -140,7 +152,16 @@ public:
         const SdfMmFn& sdf_mm_fn,
         std::int64_t max_range_mm = 48'000LL);
 
-    // Deterministic millimetre multi-body rigid-body stacking, SDF contact, flood drag & XPBD rope/cable solver (§11.3)
+    // Principal diagonal inertia tensor (g*mm^2) for solid box or sphere
+    [[nodiscard]] static Vec3Mm compute_principal_inertia_g_mm2(const RigidBodyMm& body) noexcept;
+
+    // Applies linear impulse (mN*s) at center-of-mass offset (mm), updating vel_mm_s and ang_vel_mrad_s
+    static void apply_impulse_at_offset_mm(RigidBodyMm& body, Vec3Mm impulse_mN_s, Vec3Mm offset_mm) noexcept;
+
+    // Converts Q16.16 unit orientation quaternion to row-major 3x3 basis [rx,ry,rz, ux,uy,uz, fx,fy,fz]
+    [[nodiscard]] static std::array<float, 9> quat_to_basis3(const QuatQ16& q) noexcept;
+
+    // Deterministic millimetre multi-body rigid-body stacking, rotational dynamics, SDF contact, flood drag & XPBD rope/cable solver (§11.3)
     static void step_rigid_bodies_and_constraints(
         std::span<RigidBodyMm> bodies,
         std::span<XpbdDistanceConstraintMm> constraints,

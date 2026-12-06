@@ -360,6 +360,116 @@ EcholocationProbeResult PhysicsWorld::survey_hammer_echolocation_probe(
     return res;
 }
 
+Vec3Mm PhysicsWorld::compute_principal_inertia_g_mm2(const RigidBodyMm& body) noexcept {
+    const std::int64_t m = std::max<std::int64_t>(1LL, body.mass_g);
+    const std::int64_t hx = std::max<std::int64_t>(10LL, body.half_extents_mm.x);
+    if (body.shape == RigidShapeKind::Sphere) {
+        // Solid sphere: I = (2/5) * m * r^2
+        const std::int64_t i_sph = std::max<std::int64_t>(1000LL, (2LL * m * hx * hx) / 5LL);
+        return Vec3Mm{i_sph, i_sph, i_sph};
+    }
+    const std::int64_t hy = std::max<std::int64_t>(10LL, body.half_extents_mm.y);
+    const std::int64_t hz = std::max<std::int64_t>(10LL, body.half_extents_mm.z);
+    // Solid cuboid with full dimensions (2*hx, 2*hy, 2*hz): I_x = (1/3)*m*(hy^2 + hz^2)
+    return Vec3Mm{
+        std::max<std::int64_t>(1000LL, (m * (hy * hy + hz * hz)) / 3LL),
+        std::max<std::int64_t>(1000LL, (m * (hx * hx + hz * hz)) / 3LL),
+        std::max<std::int64_t>(1000LL, (m * (hx * hx + hy * hy)) / 3LL)
+    };
+}
+
+void PhysicsWorld::apply_impulse_at_offset_mm(RigidBodyMm& body, Vec3Mm impulse_mN_s, Vec3Mm offset_mm) noexcept {
+    if (body.kinematic || body.mass_g <= 0) return;
+    body.sleeping = false;
+
+    // Linear impulse: 1 mN*s = 1000 g*mm/s => dv_mm_s = (J_mN_s * 1000) / mass_g
+    const std::int64_t m = std::max<std::int64_t>(1LL, body.mass_g);
+    body.vel_mm_s.x = std::clamp<std::int64_t>(body.vel_mm_s.x + (impulse_mN_s.x * 1000LL) / m, -30'000LL, 30'000LL);
+    body.vel_mm_s.y = std::clamp<std::int64_t>(body.vel_mm_s.y + (impulse_mN_s.y * 1000LL) / m, -30'000LL, 30'000LL);
+    body.vel_mm_s.z = std::clamp<std::int64_t>(body.vel_mm_s.z + (impulse_mN_s.z * 1000LL) / m, -30'000LL, 30'000LL);
+
+    // Angular impulse: L = r x J (units mm*mN*s = 1000 g*mm^2/s); d_omega_mrad_s = (L * 1e6) / I_g_mm2
+    if (body.inertia_g_mm2.x <= 0 || body.inertia_g_mm2.y <= 0 || body.inertia_g_mm2.z <= 0) {
+        body.inertia_g_mm2 = compute_principal_inertia_g_mm2(body);
+    }
+    const std::int64_t lx = offset_mm.y * impulse_mN_s.z - offset_mm.z * impulse_mN_s.y;
+    const std::int64_t ly = offset_mm.z * impulse_mN_s.x - offset_mm.x * impulse_mN_s.z;
+    const std::int64_t lz = offset_mm.x * impulse_mN_s.y - offset_mm.y * impulse_mN_s.x;
+
+    auto div_torque = [](std::int64_t l_axis, std::int64_t inertia) noexcept -> std::int64_t {
+        if (l_axis == 0 || inertia <= 0) return 0LL;
+        const bool neg = (l_axis < 0);
+        const std::uint64_t abs_l = static_cast<std::uint64_t>(neg ? -l_axis : l_axis);
+        const WideInt128 num = wide_mul_u64(abs_l, 1'000'000ull);
+        const std::int64_t mag = static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(inertia))).lo);
+        return neg ? -mag : mag;
+    };
+
+    body.ang_vel_mrad_s.x = std::clamp<std::int64_t>(body.ang_vel_mrad_s.x + div_torque(lx, body.inertia_g_mm2.x), -25'000LL, 25'000LL);
+    body.ang_vel_mrad_s.y = std::clamp<std::int64_t>(body.ang_vel_mrad_s.y + div_torque(ly, body.inertia_g_mm2.y), -25'000LL, 25'000LL);
+    body.ang_vel_mrad_s.z = std::clamp<std::int64_t>(body.ang_vel_mrad_s.z + div_torque(lz, body.inertia_g_mm2.z), -25'000LL, 25'000LL);
+}
+
+std::array<float, 9> PhysicsWorld::quat_to_basis3(const QuatQ16& q) noexcept {
+    const float x = static_cast<float>(q.x) / 65536.0f;
+    const float y = static_cast<float>(q.y) / 65536.0f;
+    const float z = static_cast<float>(q.z) / 65536.0f;
+    const float w = static_cast<float>(q.w) / 65536.0f;
+    const float xx = x * x, yy = y * y, zz = z * z;
+    const float xy = x * y, xz = x * z, yz = y * z;
+    const float wx = w * x, wy = w * y, wz = w * z;
+    return {
+        1.0f - 2.0f * (yy + zz), 2.0f * (xy + wz),        2.0f * (xz - wy),        // local +X (right)
+        2.0f * (xy - wz),        1.0f - 2.0f * (xx + zz), 2.0f * (yz + wx),        // local +Y (up)
+        2.0f * (xz + wy),        2.0f * (yz - wx),        1.0f - 2.0f * (xx + yy)  // local +Z (forward)
+    };
+}
+
+namespace {
+
+QuatQ16 normalize_quat_q16(std::int64_t x, std::int64_t y, std::int64_t z, std::int64_t w) noexcept {
+    const std::uint64_t n2 = static_cast<std::uint64_t>(x * x + y * y + z * z + w * w);
+    if (n2 == 0ull) return QuatQ16{0, 0, 0, 65536};
+    const std::int64_t len = static_cast<std::int64_t>(isqrt64(n2));
+    if (len <= 0) return QuatQ16{0, 0, 0, 65536};
+    return QuatQ16{
+        static_cast<std::int32_t>((x * 65536LL) / len),
+        static_cast<std::int32_t>((y * 65536LL) / len),
+        static_cast<std::int32_t>((z * 65536LL) / len),
+        static_cast<std::int32_t>((w * 65536LL) / len)
+    };
+}
+
+void integrate_orientation_q16(QuatQ16& q, Vec3Mm ang_vel_mrad_s, std::int64_t sub_us) noexcept {
+    if (ang_vel_mrad_s.x == 0 && ang_vel_mrad_s.y == 0 && ang_vel_mrad_s.z == 0) return;
+    // dtheta_q16 = (omega_mrad_s * sub_us * 65536) / 1e9
+    auto to_dtheta = [sub_us](std::int64_t w_mrad) noexcept -> std::int64_t {
+        if (w_mrad == 0) return 0LL;
+        const bool neg = (w_mrad < 0);
+        const std::uint64_t aw = static_cast<std::uint64_t>(neg ? -w_mrad : w_mrad);
+        const WideInt128 num = wide_shl(wide_mul_u64(aw, static_cast<std::uint64_t>(sub_us)), 16);
+        const std::int64_t mag = static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(1'000'000'000ull)).lo);
+        return neg ? -mag : mag;
+    };
+    const std::int64_t tx = to_dtheta(ang_vel_mrad_s.x);
+    const std::int64_t ty = to_dtheta(ang_vel_mrad_s.y);
+    const std::int64_t tz = to_dtheta(ang_vel_mrad_s.z);
+
+    // dq = 0.5 * (tx, ty, tz, 0) * (qx, qy, qz, qw)
+    const std::int64_t dqx = (math::mul_q16(tx, q.w) + math::mul_q16(ty, q.z) - math::mul_q16(tz, q.y)) / 2LL;
+    const std::int64_t dqy = (math::mul_q16(ty, q.w) + math::mul_q16(tz, q.x) - math::mul_q16(tx, q.z)) / 2LL;
+    const std::int64_t dqz = (math::mul_q16(tz, q.w) + math::mul_q16(tx, q.y) - math::mul_q16(ty, q.x)) / 2LL;
+    const std::int64_t dqw = (-math::mul_q16(tx, q.x) - math::mul_q16(ty, q.y) - math::mul_q16(tz, q.z)) / 2LL;
+
+    q = normalize_quat_q16(
+        static_cast<std::int64_t>(q.x) + dqx,
+        static_cast<std::int64_t>(q.y) + dqy,
+        static_cast<std::int64_t>(q.z) + dqz,
+        static_cast<std::int64_t>(q.w) + dqw);
+}
+
+} // namespace
+
 void PhysicsWorld::step_rigid_bodies_and_constraints(
     std::span<RigidBodyMm> bodies,
     std::span<XpbdDistanceConstraintMm> constraints,
@@ -394,6 +504,13 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
     std::vector<Vec3Mm> prev_um(bodies.size());
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         bodies[i].prev_pos_mm = bodies[i].pos_mm;
+        if (bodies[i].inertia_g_mm2.x <= 0 || bodies[i].inertia_g_mm2.y <= 0 || bodies[i].inertia_g_mm2.z <= 0) {
+            bodies[i].inertia_g_mm2 = compute_principal_inertia_g_mm2(bodies[i]);
+        }
+        if (bodies[i].orient_q16.x == 0 && bodies[i].orient_q16.y == 0 &&
+            bodies[i].orient_q16.z == 0 && bodies[i].orient_q16.w == 0) {
+            bodies[i].orient_q16 = QuatQ16{0, 0, 0, 65536};
+        }
         pos_um[i] = Vec3Mm{bodies[i].pos_mm.x * 1000LL, bodies[i].pos_mm.y * 1000LL, bodies[i].pos_mm.z * 1000LL};
         prev_um[i] = pos_um[i];
     }
@@ -539,10 +656,16 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
                         if (n.y > 36'000) {
                             pos_um[i].y += d_bot_mm * 1000LL;
                             b.grounded = true;
-                            const std::int64_t dx_slip = pos_um[i].x - prev_um[i].x;
-                            const std::int64_t dz_slip = pos_um[i].z - prev_um[i].z;
-                            pos_um[i].x -= math::mul_q16(dx_slip, b.friction_u16);
-                            pos_um[i].z -= math::mul_q16(dz_slip, b.friction_u16);
+                            if (iter == 0) {
+                                const std::int64_t dx_slip = pos_um[i].x - prev_um[i].x;
+                                const std::int64_t dz_slip = pos_um[i].z - prev_um[i].z;
+                                // Spheres roll with low rolling resistance; boxes slide with Coulomb friction once per substep
+                                const std::int64_t fric_q16 = (b.shape == RigidShapeKind::Sphere)
+                                    ? static_cast<std::int64_t>(b.friction_u16 / 24u)
+                                    : static_cast<std::int64_t>(b.friction_u16 / 4u);
+                                pos_um[i].x -= math::mul_q16(dx_slip, fric_q16);
+                                pos_um[i].z -= math::mul_q16(dz_slip, fric_q16);
+                            }
                         } else {
                             pos_um[i].x += math::mul_q16(n.x, d_bot_mm * 1000LL);
                             pos_um[i].y += math::mul_q16(n.y, d_bot_mm * 1000LL);
@@ -638,15 +761,58 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
                 } else if (b.vel_mm_s.y < 0) {
                     b.vel_mm_s.y = 0;
                 }
-                if (std::llabs(b.vel_mm_s.x) < 15LL && std::llabs(b.vel_mm_s.y) < 15LL && std::llabs(b.vel_mm_s.z) < 15LL) {
+                if (b.shape == RigidShapeKind::Sphere) {
+                    const std::int64_t r_mm = std::max<std::int64_t>(20LL, b.half_extents_mm.x);
+                    // No-slip rolling coupling: omega = (n x v) / r => wx = +vz/r, wz = -vx/r (mrad/s = mm/s * 1000 / r_mm)
+                    b.ang_vel_mrad_s.x = (b.vel_mm_s.z * 1000LL) / r_mm;
+                    b.ang_vel_mrad_s.z = -(b.vel_mm_s.x * 1000LL) / r_mm;
+                    b.ang_vel_mrad_s.y = (b.ang_vel_mrad_s.y * 92LL) / 100LL;
+                } else {
+                    // Ground contact friction damps tumbling box angular velocity
+                    b.ang_vel_mrad_s.x = (b.ang_vel_mrad_s.x * 88LL) / 100LL;
+                    b.ang_vel_mrad_s.y = (b.ang_vel_mrad_s.y * 90LL) / 100LL;
+                    b.ang_vel_mrad_s.z = (b.ang_vel_mrad_s.z * 88LL) / 100LL;
+                }
+                if (std::llabs(b.vel_mm_s.x) < 15LL && std::llabs(b.vel_mm_s.y) < 15LL && std::llabs(b.vel_mm_s.z) < 15LL &&
+                    std::llabs(b.ang_vel_mrad_s.x) < 25LL && std::llabs(b.ang_vel_mrad_s.y) < 25LL && std::llabs(b.ang_vel_mrad_s.z) < 25LL) {
                     b.vel_mm_s = Vec3Mm{};
+                    b.ang_vel_mrad_s = Vec3Mm{};
                     b.sleeping = true;
                 } else {
                     b.sleeping = false;
                 }
             } else {
+                // Gentle aerodynamic rotational drag in cavern air / water
+                b.ang_vel_mrad_s.x = (b.ang_vel_mrad_s.x * 995LL) / 1000LL;
+                b.ang_vel_mrad_s.y = (b.ang_vel_mrad_s.y * 995LL) / 1000LL;
+                b.ang_vel_mrad_s.z = (b.ang_vel_mrad_s.z * 995LL) / 1000LL;
                 b.sleeping = false;
             }
+            integrate_orientation_q16(b.orient_q16, b.ang_vel_mrad_s, sub_us);
+        }
+
+        // 4. Tether pendulum rotational alignment torque for world-anchored hanging bodies (lanterns, hoists)
+        for (const auto& c : constraints) {
+            if (!c.anchor_to_world || c.body_a >= bodies.size()) continue;
+            auto& b = bodies[c.body_a];
+            if (!is_dynamic(b)) continue;
+            const std::int64_t dx_mm = (c.world_anchor_mm.x * 1000LL - pos_um[c.body_a].x) / 1000LL;
+            const std::int64_t dy_mm = (c.world_anchor_mm.y * 1000LL - pos_um[c.body_a].y) / 1000LL;
+            const std::int64_t dz_mm = (c.world_anchor_mm.z * 1000LL - pos_um[c.body_a].z) / 1000LL;
+            const std::int64_t l_mm = std::max<std::int64_t>(200LL, static_cast<std::int64_t>(isqrt64(
+                static_cast<std::uint64_t>(dx_mm * dx_mm + dy_mm * dy_mm + dz_mm * dz_mm))));
+            // Pure-integer local +Y axis of unit quaternion orient_q16 crossed with tether direction
+            const std::int64_t qx = b.orient_q16.x, qy = b.orient_q16.y, qz = b.orient_q16.z, qw = b.orient_q16.w;
+            const std::int64_t ux_q16 = 2LL * (math::mul_q16(qx, qy) - math::mul_q16(qw, qz));
+            const std::int64_t uy_q16 = 65536LL - 2LL * (math::mul_q16(qx, qx) + math::mul_q16(qz, qz));
+            const std::int64_t uz_q16 = 2LL * (math::mul_q16(qy, qz) + math::mul_q16(qw, qx));
+            const std::int64_t tx_q16 = (dx_mm * 65536LL) / l_mm;
+            const std::int64_t ty_q16 = (dy_mm * 65536LL) / l_mm;
+            const std::int64_t tz_q16 = (dz_mm * 65536LL) / l_mm;
+            const std::int64_t ex = math::mul_q16(uy_q16, tz_q16) - math::mul_q16(uz_q16, ty_q16);
+            const std::int64_t ez = math::mul_q16(ux_q16, ty_q16) - math::mul_q16(uy_q16, tx_q16);
+            b.ang_vel_mrad_s.x = std::clamp<std::int64_t>((b.ang_vel_mrad_s.x * 92LL) / 100LL + (ex * 1200LL) / 65536LL, -12'000LL, 12'000LL);
+            b.ang_vel_mrad_s.z = std::clamp<std::int64_t>((b.ang_vel_mrad_s.z * 92LL) / 100LL + (ez * 1200LL) / 65536LL, -12'000LL, 12'000LL);
         }
     }
 

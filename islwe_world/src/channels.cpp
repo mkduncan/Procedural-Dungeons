@@ -107,6 +107,19 @@ Blake3Hash World::compute_authoritative_hash() const {
     }
     append_i64_le(buf, Hcal.conserved_vapor_sink_mL);
     append_i64_le(buf, Hcal.conserved_co2_sink_g);
+    if (!Hcal.gas_grids.empty()) {
+        append_u64_le(buf, Hcal.gas_grids.size());
+        for (const auto& [cc, gg] : Hcal.gas_grids) {
+            append_i64_le(buf, cc.x);
+            append_i64_le(buf, cc.y);
+            append_i64_le(buf, cc.z);
+            append_i32_le(buf, gg.draft_vx_mm_s);
+            append_i32_le(buf, gg.draft_vz_mm_s);
+            for (const auto& cell : gg.gas_umol) {
+                for (std::int64_t m : cell) append_i64_le(buf, m);
+            }
+        }
+    }
 
     // Dcal
     append_u64_le(buf, Dcal.sdf_edits.size());

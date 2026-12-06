@@ -54,20 +54,66 @@ bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept {
     return sigma_theta_pa > limit_pa;
 }
 
-RockMechanicsStepReport step_rock_mechanics(world::World& w) {
+RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
     RockMechanicsStepReport rep{};
-    for (auto& sp : w.Rho.spans) {
-        if (sp.collapsed) continue;
-        sp.safety_factor_q16 = compute_hoek_brown_sf_q16(sp);
+    const std::size_t n = w.Rho.spans.size();
+    if (n == 0) return rep;
 
-        // Precursor fair telegraphing when 1.00 <= SF < 1.25 (65536 .. 81920) (§8.3)
-        if (sp.safety_factor_q16 >= 65536LL && sp.safety_factor_q16 < 81920LL) {
+    struct SpanEval {
+        std::int64_t sf_q16{65536};
+        bool precursor{false};
+        bool collapse{false};
+        bool rockburst{false};
+    };
+    std::vector<SpanEval> evals(n);
+
+    auto eval_one = [&](std::size_t idx) {
+        const auto& sp = w.Rho.spans[idx];
+        if (sp.collapsed) return;
+        SpanEval ev{};
+        ev.sf_q16 = compute_hoek_brown_sf_q16(sp);
+        ev.precursor = (ev.sf_q16 >= 65536LL && ev.sf_q16 < 81920LL);
+        ev.collapse = (ev.sf_q16 < 65536LL);
+        ev.rockburst = (!sp.rockburst_triggered && check_deep_rockburst_risk(sp));
+        evals[idx] = ev;
+    };
+
+    if (jobs && jobs->worker_count() > 1u && n >= 16u) {
+        jobs->parallel_for_deterministic(n, eval_one);
+    } else {
+        for (std::size_t i = 0; i < n; ++i) eval_one(i);
+    }
+
+    // Collect collapse mutations as typed StateProposals and resolve via resolve_proposals_deterministic (§5.2)
+    std::vector<world::StateProposal> proposals;
+    for (std::size_t i = 0; i < n; ++i) {
+        auto& sp = w.Rho.spans[i];
+        if (sp.collapsed) continue;
+        sp.safety_factor_q16 = evals[i].sf_q16;
+        if (evals[i].precursor) {
             sp.precursor_pop_emitted = true;
             ++rep.precursor_pops;
         }
+        if (evals[i].collapse) {
+            world::StateProposal prop{};
+            prop.proposer_id = StableId{0ull, static_cast<std::uint64_t>(i)};
+            prop.priority = 1000u;
+            prop.sequence = static_cast<std::uint64_t>(i);
+            prop.payload_tag = "Dcal.RoofCollapse";
+            prop.exclusive_spatial = false;
+            proposals.push_back(std::move(prop));
+        }
+        if (evals[i].rockburst) {
+            sp.rockburst_triggered = true;
+            ++rep.rockbursts;
+        }
+    }
 
-        // Roof collapse when SF < 1.00
-        if (sp.safety_factor_q16 < 65536LL) {
+    if (!proposals.empty()) {
+        const auto resolved = world::resolve_proposals_deterministic(std::move(proposals));
+        for (const auto& acc : resolved.accepted) {
+            const std::size_t idx = static_cast<std::size_t>(acc.sequence);
+            auto& sp = w.Rho.spans[idx];
             sp.collapsed = true;
             ++rep.roof_collapses;
 
@@ -87,11 +133,6 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w) {
             talus.mat_id = 0;
             talus.tick = w.Omega.now.ticks;
             w.Dcal.sdf_edits[sp.chunk].push_back(talus);
-        }
-
-        if (!sp.rockburst_triggered && check_deep_rockburst_risk(sp)) {
-            sp.rockburst_triggered = true;
-            ++rep.rockbursts;
         }
     }
     return rep;

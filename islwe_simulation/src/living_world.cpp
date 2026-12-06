@@ -303,10 +303,18 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     (void)st;
 }
 
-void step_ecology(world::World& w, std::int32_t dt_ms) {
-    if (dt_ms <= 0) return;
+void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
+    if (dt_ms <= 0 || w.Lambda.regions.empty()) return;
     // Zero solar photosynthesis; E_in = sulfide_iron + serpentinization_H2 + radiolysis + detritus (§10.2)
+    std::vector<world::RegionEcology*> regs;
+    regs.reserve(w.Lambda.regions.size());
     for (auto& [cc, reg] : w.Lambda.regions) {
+        (void)cc;
+        regs.push_back(&reg);
+    }
+
+    auto update_region = [dt_ms, &regs](std::size_t idx) {
+        auto& reg = *regs[idx];
         const std::int64_t e_in = reg.e_sulfide_iron + reg.e_serpentinization_h2 + reg.e_radiolysis + reg.e_detritus;
         const std::int64_t prod_gain = (e_in * dt_ms) / 100'000LL;
 
@@ -320,14 +328,12 @@ void step_ecology(world::World& w, std::int32_t dt_ms) {
         std::int64_t t0_sum = reg.biomass_mg[0] + reg.biomass_mg[1] + reg.biomass_mg[2] + reg.biomass_mg[3];
         const std::int64_t graze_total = std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL);
         if (graze_total > 0) {
-            // Deduct from T0
             std::int64_t rem = graze_total;
             for (int i = 0; i < 4 && rem > 0; ++i) {
                 const std::int64_t take = std::min(reg.biomass_mg[i], rem / (4 - i) + 1);
                 reg.biomass_mg[i] -= take;
                 rem -= take;
             }
-            // Convert with exact eta = 15% (15 / 100 <= 0.15) into T1
             const std::int64_t t1_gain = ((graze_total - rem) * 15LL) / 100LL;
             for (int i = 4; i < 8; ++i) {
                 reg.biomass_mg[i] = std::max<std::int64_t>(0LL, reg.biomass_mg[i] + t1_gain / 4);
@@ -349,6 +355,12 @@ void step_ecology(world::World& w, std::int32_t dt_ms) {
                 reg.biomass_mg[i] = std::max<std::int64_t>(0LL, reg.biomass_mg[i] + t2_gain / 4);
             }
         }
+    };
+
+    if (jobs && jobs->worker_count() > 1u && regs.size() >= 16u) {
+        jobs->parallel_for_deterministic(regs.size(), update_region);
+    } else {
+        for (std::size_t i = 0; i < regs.size(); ++i) update_region(i);
     }
 }
 
@@ -514,16 +526,17 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
     return true;
 }
 
-void step_world_tick(world::World& w, std::int32_t dt_ms) {
+void step_world_tick(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     ScopedDeterministicFp fp_guard;
     w.Omega.now.ticks += dt_ms;
     step_hydrology(w, dt_ms);
-    step_flash_flood_grids(w, dt_ms);
-    step_acid_mine_drainage(w, dt_ms);
-    step_three_zone_gases_and_wind(w, dt_ms);
+    step_flash_flood_grids(w, dt_ms, jobs);
+    step_acid_mine_drainage(w, dt_ms, jobs);
+    step_three_zone_gases_and_wind(w, dt_ms, jobs);
+    step_spatial_gas_grids(w, dt_ms, jobs);
     (void)step_fire_and_deflagration(w, dt_ms);
-    (void)structure::step_rock_mechanics(w);
-    step_ecology(w, dt_ms);
+    (void)structure::step_rock_mechanics(w, jobs);
+    step_ecology(w, dt_ms, jobs);
     step_economy(w, dt_ms);
     (void)step_expeditions_and_rescues(w);
 }

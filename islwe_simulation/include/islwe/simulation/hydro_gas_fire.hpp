@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/world/channels.hpp"
 
@@ -52,13 +53,32 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
                                                  std::int32_t cross_section_cm2 = 5000) noexcept;
 
 // Steps coupled multi-chunk 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ms);
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+
+// Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§8.2)
+world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
+                                               ChunkCoord3D chunk,
+                                               std::uint32_t parent_chamber_idx = 0u,
+                                               std::int32_t draft_vx_mm_s = 0,
+                                               std::int32_t draft_vz_mm_s = 0);
+
+// Exact conserved total micromoles of a gas species across all active SpatialGasGrids
+[[nodiscard]] std::int64_t total_spatial_gas_umol(const world::World& w, world::GasSpecies sp) noexcept;
+
+// Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol conservation (§8.2)
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+
+// Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
+[[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid,
+                                                        float local_x_m,
+                                                        std::uint8_t gas_zone,
+                                                        float local_z_m) noexcept;
 
 // Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms);
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // 3-Zone vertical buoyancy stratification + barometric/chimney wind mixing (§8.2)
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms);
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // Shielded Davy/Geordie Miner's Safety Lamp diegetic gas diagnostics (§8.2)
 [[nodiscard]] SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
