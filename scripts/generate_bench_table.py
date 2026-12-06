@@ -49,7 +49,7 @@ def render_table(data: dict) -> str:
     lines = [
         f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py) (verified in CI against drift).",
         "",
-        f"- **CI Source:** GitHub Actions run `{ci_meta['run_id']}` on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
+        f"- **CI Source:** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
     ]
     if local:
         lines.append(
@@ -133,14 +133,22 @@ def render_table(data: dict) -> str:
         fmt_mib(cv["estimated_vram_bytes"]),
         fmt_mib(lv.get("estimated_vram_bytes")),
     ))
+    def fmt_vram(obj: dict | None) -> str:
+        if not obj or not obj.get("vram_memory_budget_ext"):
+            return "— *(no GPU)*"
+        base = fmt_mib(obj.get("device_vram_used_bytes"))
+        if obj.get("gpu_is_software_rasterizer"):
+            return f"{base} *(host RAM, Lavapipe)*"
+        return base
+
     lines.append(row(
         "Vulkan device-local VRAM (`VK_EXT_memory_budget`)",
         "`<= 512 MiB`",
         "No *(telemetry)*",
         "— *(no GPU)*",
-        fmt_mib(gb.get("device_vram_used_bytes")) if gb.get("vram_memory_budget_ext") else "— *(ext unavailable)*",
-        fmt_mib(cb.get("device_vram_used_bytes")) if cb.get("vram_memory_budget_ext") else "— *(ext unavailable)*",
-        fmt_mib(lb.get("device_vram_used_bytes")) if lb.get("vram_memory_budget_ext") else "— *(ext unavailable)*",
+        fmt_vram(gb),
+        fmt_vram(cb),
+        fmt_vram(lb),
     ))
     lines.append(row(
         "Main-thread synchronous mesh stalls (`--verify-budgets`)",

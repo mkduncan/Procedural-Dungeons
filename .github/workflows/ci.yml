@@ -611,8 +611,18 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
-          LVP_LIB="$(python3 -c "import json; print(json.load(open('/usr/share/vulkan/icd.d/lvp_icd.x86_64.json'))['ICD']['library_path'])")"
+          LVP_LIB="$(python3 -c "import glob, json, sys
+for p in sorted(glob.glob('/usr/share/vulkan/icd.d/lvp_icd*.json')):
+    lib = json.load(open(p)).get('ICD', {}).get('library_path', '')
+    if lib:
+        print(lib)
+        sys.exit(0)
+")"
+          if [ -z "$LVP_LIB" ] || [ ! -f "$LVP_LIB" ]; then
+            LVP_LIB="$(find /usr/lib /usr/lib64 -name 'libvulkan_lvp.so' 2>/dev/null | head -n 1)"
+          fi
           echo "Preloading Lavapipe ICD to retain driver symbols across vkDestroyInstance() dlclose: $LVP_LIB"
+          test -n "$LVP_LIB" && test -f "$LVP_LIB"
           LD_PRELOAD="$LVP_LIB" ctest --preset sanitizer -R gate_8 --output-on-failure
 
   cross-compiler-determinism:

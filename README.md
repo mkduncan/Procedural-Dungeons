@@ -187,17 +187,25 @@ All 8 executables report version `2.2.0` via `--version` and document their flag
 ### Measured Benchmarks (`islwe_bench` & `islwe_game --verify-budgets`)
 
 <!-- BENCH_TABLE_START -->
-Recorded on **Windows 11 x64**, **11th Gen Intel Core i5-1135G7 @ 2.40 GHz**, MSVC `Determinism` (`-O2 /fp:strict`) build:
+Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py) (verified in CI against drift).
 
-| Metric | Measured | Enforced Budget |
-| :--- | :---: | :---: |
-| Authoritative 20 Hz simulation tick (`islwe_bench`: `sim_tick_avg_us` / `sim_parallel_tick_avg_us` on 7T) | `7 µs` / `7 µs` | `<= 4,000 µs` |
-| Full-world `islwe_game --verify-budgets` 20 Hz tick (`sim_tick_avg_us`, 4T + `R4` grids) | `127 µs` | `<= 4,000 µs` |
-| 48 kHz Early Reflections + 8-line Hadamard FDN block (`audio_block_avg_us`) | `33 µs` | `<= 600 µs` |
-| Chunk `(0,0,0)` cold 27-plan + LOD0 QEF Surface Nets (`6,014` vertices) | `64.5 ms` (`64,518 µs`) | `<= 85 ms` (`NDEBUG`) |
-| Full-world working-set RAM (`islwe_game --verify-budgets`: `working_set_bytes`) | `131.5 MiB` (`137,867,264 B`) | `<= 640 MiB` |
-| Full-world estimated / `VK_EXT_memory_budget` VRAM (`islwe_game --verify-budgets`) | `44.2 MiB` est. / `53.7 MiB` device | `<= 512 MiB` |
-| Main-thread synchronous chunk-mesh stalls (`main_thread_mesh_stalls`) | `0` | `== 0` |
+- **CI Source:** [GitHub Actions run `47702889530`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/47702889530) on commit `78aa36e` (2026-12-06); median of `3` runs per runner.
+- **Local Hardware Source:** 11th Gen Intel Core i5-1135G7 @ 2.40 GHz (Windows 11 x64, MSVC Determinism (-O2 /fp:strict), GPU `Intel(R) Iris(R) Xe Graphics`), commit `78aa36e` (2026-12-06); median of `3` runs.
+
+| Metric | Spec Budget (§19.2) | Enforced in CI | Windows MSVC (CI) | Linux GCC 14 (CI) | Linux Clang 18 (CI) | Local Hardware |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 20 Hz sim tick 1T / NT (`islwe_bench`) | `<= 4.00 ms` | Yes | `2 µs` / `2 µs` | `2 µs` / `2 µs` | `3 µs` / `3 µs` | `8 µs` / `8 µs` |
+| Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids) | `<= 4.00 ms` | Yes | `70 µs` | `86 µs` | `105 µs` | `200 µs` |
+| Cold chunk `(0,0,0)` LOD0 Surface Nets (`6,014` verts) | `<= 85.00 ms` (`NDEBUG`) | Yes (`NDEBUG`) | `26.08 ms` | `22.15 ms` | `22.87 ms` | `83.47 ms` |
+| 48 kHz Early Reflections + 8-line FDN block (`islwe_bench`) | `<= 600 µs` | Yes | `10 µs` | `12 µs` | `12 µs` | `36 µs` |
+| Full-world working-set RAM (`--verify-budgets`) | `<= 640 MiB` | Yes | `63.20 MiB` (`66,269,184 B`) | `308.59 MiB` (`323,584,000 B`) | `310.47 MiB` (`325,550,080 B`) | `132.43 MiB` (`138,866,688 B`) |
+| Streamer estimated VRAM (`estimated_vram_bytes`, estimate) | `<= 512 MiB` | Yes | `44.24 MiB` (`46,391,880 B`) | `44.24 MiB` (`46,391,880 B`) | `44.24 MiB` (`46,391,880 B`) | `44.24 MiB` (`46,391,880 B`) |
+| Vulkan device-local VRAM (`VK_EXT_memory_budget`) | `<= 512 MiB` | No *(telemetry)* | — *(no GPU)* | `1047.63 MiB` (`1,098,518,528 B`) *(host RAM, Lavapipe)* | `1058.46 MiB` (`1,109,880,832 B`) *(host RAM, Lavapipe)* | `57.34 MiB` (`60,125,184 B`) |
+| Main-thread synchronous mesh stalls (`--verify-budgets`) | `0` | Yes | `0` | `0` | `0` | `0` |
+| Offscreen `1280×720` CPU frame time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `417.64 ms` / `418.69 ms` / `421.21 ms` *(Lavapipe SW)* | `575.78 ms` / `582.53 ms` / `597.94 ms` *(Lavapipe SW)* | `59.23 ms` / `60.80 ms` / `74.79 ms` |
+| Offscreen `1280×720` GPU timestamp time (`p50` / `p95` / `p99`) | `<= 16.6 ms` *(60 FPS HW target)* | No *(SW in CI)* | — *(no GPU)* | `416.45 ms` / `417.50 ms` / `420.00 ms` *(Lavapipe SW)* | `574.20 ms` / `581.05 ms` / `596.45 ms` *(Lavapipe SW)* | `56.53 ms` / `57.35 ms` / `71.56 ms` |
+
+> **Caveat on frame-time measurements:** Linux CI renders offscreen on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. The Part 19 `60 FPS` (`16.6 ms`) interactive target on desktop GPU hardware is **not verified in CI**; local integrated/discrete GPU measurements are reported separately in the rightmost column.
 <!-- BENCH_TABLE_END -->
 
 ---

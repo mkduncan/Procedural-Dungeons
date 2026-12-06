@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -255,6 +257,27 @@ def main() -> int:
     errors.extend(verify_banned_phrases(repo_root))
     if not args.skip_version_check:
         errors.extend(verify_version_sync(repo_root))
+
+    bench_data = repo_root / "docs" / "benchmarks" / "ci_benchmarks.json"
+    if bench_data.exists():
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "generate_bench_table.py"),
+                "--check",
+                "--data",
+                str(bench_data),
+                "--readme",
+                str(repo_root / "README.md"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            errors.append(res.stderr.strip() or "README.md benchmark table drifted from docs/benchmarks/ci_benchmarks.json")
+    else:
+        errors.append("docs/benchmarks/ci_benchmarks.json is missing")
 
     gates: dict[int, int] = {}
     total = 0
