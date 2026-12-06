@@ -1686,8 +1686,9 @@ void main() {
 
 ## 18.1 `islwe_game` — Shipping Interactive 3D Subterranean Universe
 
-- **`--play [--windowed] [--new] [--world <path.islwe>] [--preset <stack_id>] [--input-listen [port]]`:**
-  Launches the live 3D Vulkan subterranean universe with async $3 \times 3 \times 3$ `LOD0` + `LOD1`/`LOD2` `InfiniteWorldStreamer`, 6-face cubemap lantern shadows, multi-scattering GGX PBR, top-right multi-slice subterranean radar & magnetic/gyro compass (`[`/`]` slice, `Tab` zoom), lamp-oil/stamina/HP survival gauges, mass-balanced field crafting (`1` Fungal Poultice, `2` Lamp Oil Press, `3` Piton/Flare Forge), Checkpoint Breadcrumb & Explored-Only Return Beacon (`K`/`X`), live V2 `.islwe` transactional quick-save/load (`F5`/`F9`), hammer-tap echolocation, chalk blazes, guideline reels, adaptive 48 kHz music, Hadamard FDN cavern acoustics, and dual-tier Natural OS / Klatt speech (`V` / `Shift+V`) with synchronous captions. Fails closed if `--world` is missing without `--new` or `--preset` is invalid.
+- **`--play [--windowed] [--new] [--world <path.islwe>] [--preset <stack_id>] [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>] [--flicker-cap <0..8>] [--toggle-crouch] [--toggle-sprint] [--toggle-climb] [--record-replay <out.replay.json>] [--input-listen [port]]`:**
+  Launches the live 3D Vulkan 1.3 subterranean universe (`vkCmdBeginRendering` + `vkCmdPipelineBarrier2`, live window resize) across Ancient Dungeons, Delver Mines, Crystal Rifts, Flooded Grottoes, and multi-district 3D `SubterraneanSettlement` holds (`(0,0,1)` and procedural hold coordinates) with async $3 \times 3 \times 3$ `LOD0` + `LOD1`/`LOD2` `InfiniteWorldStreamer`, 6-face cubemap lantern shadows, multi-scattering GGX PBR, top-right multi-slice subterranean radar & magnetic/gyro compass (`[`/`]` slice, `Tab` zoom, non-color-solely geometric icons), lamp-oil/stamina/HP survival gauges, mass-balanced field crafting (`1` Fungal Poultice, `2` Lamp Oil Press, `3` Piton/Flare Forge), Checkpoint Breadcrumb & Explored-Only Return Beacon (`K`/`X`), live V2 `.islwe` transactional quick-save/load (`F5`/`F9`), hammer-tap echolocation, chalk blazes, guideline reels, adaptive 48 kHz music, Hadamard FDN cavern acoustics, and dual-tier Natural OS / Klatt speech (`V` / `Shift+V`) with synchronous captions. Fails closed if `--world` is missing without `--new` or `--preset` is invalid.
+- **`--replay-file <in.replay.json>`:** Verifies the BLAKE3 signature (`session_blake3`), `identity_hash`, and `gameplay_hash` of a recorded `ISLWE-REPLAY-V2` session, replays all recorded commands deterministically, and exits `0` iff the resulting `authoritative_hash` matches `expected_final_hash` (`exit 2` on tamper or mismatch).
 - **`--smoke`, `--determinism-check`, `--inspect-presentation`, `--slice`:** Headless/verification modes printing canonical JSON (`exit 0` iff `"ok":true`).
 
 ## 18.2 `islwe_showcase` — Interactive Visual & Audio QA Workbench (`launch_qa_showcase.cmd` / `.sh`)
@@ -1703,7 +1704,7 @@ Opens a `1440 × 900` Vulkan 3D + 48 kHz Audio workbench (`Tab` / `F1` toggles U
 ## 18.3 `islwe_editor` and Deterministic CLI Suite
 
 - **`islwe_editor [--ui]`:** 3D Vulkan viewport + 4 causal inspection panels (*"Why Does This Exist?"*, *"Where Did This Come From?"*, *"What Does This NPC Know?"* comparing $\Kappa_a$ parchment maps vs. $\Theta$ truth, and *"What Is Simulated Here?"* inspecting 3-zone gases, Hoek-Brown `SF`, `HydroGraph`, `Lambda`, and `Xi`) + reversible `Dcal` undo/redo.
-- **CLI Executables:** `islwe_headless` (`genesis, simulate, stats, region, audit, replay`), `islwe_worldtool` (`diff, repair, compact, seedscan, conformance, slo`), `islwe_mediagen`, `islwe_assetc`, and `islwe_bench`.
+- **CLI Executables:** `islwe_headless` (`genesis, simulate, stats, region, audit, record, replay [--file <in.replay.json>]`), `islwe_worldtool` (`diff, repair, compact, seedscan, conformance, slo`), `islwe_mediagen`, `islwe_assetc`, and `islwe_bench`.
 
 ---
 

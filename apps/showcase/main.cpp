@@ -258,7 +258,16 @@ int main(int argc, char** argv) {
     std::uint64_t prev_us = t0_us;
 
     while (!plat.input().quit_requested) {
-        if (!offscreen) plat.poll_events();
+        if (!offscreen) {
+            plat.poll_events();
+            const auto tel0 = vk.telemetry();
+            if (plat.width() >= 64u && plat.height() >= 64u &&
+                (plat.width() != tel0.width || plat.height() != tel0.height)) {
+                (void)vk.resize(plat.width(), plat.height());
+                ropts.width = vk.telemetry().width;
+                ropts.height = vk.telemetry().height;
+            }
+        }
         const auto& in = plat.input();
         if (in.keys_pressed[platform::Platform::kKeyEscape]) {
             if (in.mouse_captured) {
@@ -685,6 +694,9 @@ int main(int argc, char** argv) {
             } else {
                 const auto tel = vk.telemetry();
                 deck.text_line("GPU: " + tel.gpu_name);
+                deck.text_line(std::string("VK 1.3: ") +
+                               (tel.dynamic_rendering ? "DYN_RENDER=ON " : "DYN_RENDER=OFF ") +
+                               (tel.synchronization2 ? "SYNC2=ON" : "SYNC2=OFF"));
                 deck.text_line("AUDIO: " + audio_dev.backend_name());
                 deck.text_line(qa_status, 0.45f, 0.95f, 0.65f);
                 if (deck.button("Verify V2 .islwe")) {

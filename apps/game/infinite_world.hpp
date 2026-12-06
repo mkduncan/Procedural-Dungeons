@@ -35,6 +35,7 @@ enum class ChunkArchetype : std::uint8_t {
     FloodedGrotto = 5,
     LavaTubeGallery = 6,
     AbyssalVentChamber = 7,
+    SubterraneanSettlement = 8,
 };
 
 [[nodiscard]] const char* chunk_archetype_name(ChunkArchetype a) noexcept;
@@ -224,6 +225,8 @@ struct ChunkPlan {
     bool has_portcullis_gate{false};
     bool has_secret_vault{false};
     float secret_vault_x{0.0f}, secret_vault_y{0.0f}, secret_vault_z{0.0f}, secret_vault_r{2.85f};
+    bool has_settlement{false};
+    generation::constructed::SettlementPlan settlement{};
     std::vector<std::array<float, 3>> mycelial_webs;
 
     // Sabine cavern acoustic metrics & 3D barometric/chimney cave wind (§8.2.4, §14.2)
@@ -344,6 +347,8 @@ struct FpsControllerState {
     float dynamic_silt_turbidity{0.0f};
     bool lantern_lit{true};
     float hammer_swing_phase{0.0f}; // 0 = idle, (0..1] = Windup -> Strike -> Recovery
+    physics::CombatSwingState hammer_combat_state{};
+    std::int64_t combat_clock_ms{0};
 
     std::uint32_t collected_artifacts{0};
     std::uint32_t collected_maps{0};

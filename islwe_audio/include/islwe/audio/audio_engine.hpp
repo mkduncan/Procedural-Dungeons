@@ -203,7 +203,7 @@ public:
     [[nodiscard]] std::size_t queued_bytes() const noexcept;
     [[nodiscard]] bool hardware_active() const noexcept { return hardware_active_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::uint64_t underflow_count() const noexcept { return underflows_.load(std::memory_order_relaxed); }
-    [[nodiscard]] const std::string& backend_name() const noexcept { return backend_name_; }
+    [[nodiscard]] std::string backend_name() const;
 
 private:
     // Lock-free SPSC float ring buffer (65536 floats = 256 KB ~ 682 ms stereo @ 48 kHz)
@@ -219,6 +219,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> hardware_active_{false};
     std::atomic<std::uint64_t> underflows_{0};
+    mutable std::mutex state_mtx_;
     std::string backend_name_{"SilentSoftware"};
     std::thread hw_thread_;
 };

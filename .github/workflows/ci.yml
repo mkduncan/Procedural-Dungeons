@@ -116,6 +116,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\bench\islwe_bench.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\headless\islwe_headless.exe" record --seed 42 --ticks 20 --out "$env:RUNNER_TEMP\ci_msvc.replay.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\ci_msvc.replay.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Record fixed-seed world hashes (MSVC)
         shell: pwsh
@@ -146,26 +150,31 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install GCC 14, Ninja, Vulkan headers, and glslangValidator
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, XCB/Wayland, ALSA, Xvfb, and glslangValidator
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            g++-14 ninja-build cmake libvulkan-dev glslang-tools
+            g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers \
+            libxcb1-dev libwayland-dev libasound2-dev xvfb xauth glslang-tools
           g++-14 --version
           glslangValidator --version
 
-      - name: Configure and build (Determinism preset)
+      - name: Configure and build (Determinism preset with full Linux windowing, ALSA & GPU tests)
         run: |
           cmake --preset determinism \
             -DCMAKE_CXX_COMPILER=g++-14 \
-            -DISLWE_ENABLE_GPU_TESTS=OFF
+            -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset determinism
 
-      - name: Run per-gate CTest suite (Gates 1-7)
+      - name: Run full 8-gate CTest suite (Gates 1-8 including live Vulkan 1.3 on Mesa Lavapipe)
+        env:
+          LP_NUM_THREADS: "2"
         run: |
           ctest --preset determinism --output-on-failure
 
-      - name: Run CLI, version, smoke, and determinism checks
+      - name: Run CLI, smoke, replay, and Xvfb windowed XCB swapchain checks
+        env:
+          LP_NUM_THREADS: "2"
         run: |
           BIN="build/determinism/apps"
           for exe in \
@@ -185,6 +194,12 @@ jobs:
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
           "$BIN/bench/islwe_bench"
+          "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_gcc.replay.json
+          "$BIN/headless/islwe_headless" replay --file /tmp/ci_gcc.replay.json
+          "$BIN/game/islwe_game" --play --offscreen --frames 3 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
+          "$BIN/game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
+          xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/game/islwe_game" --play --frames 2 --seed 42
+          xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/editor/islwe_editor" --ui --frames 2
 
       - name: Record fixed-seed world hashes (GCC 14)
         run: |
@@ -209,28 +224,33 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Clang 18, libc++ 18, Ninja, Vulkan headers, and glslangValidator
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, XCB/Wayland, ALSA, Xvfb, and glslangValidator
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake libvulkan-dev glslang-tools
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake \
+            libvulkan-dev mesa-vulkan-drivers libxcb1-dev libwayland-dev libasound2-dev xvfb xauth glslang-tools
           clang++-18 --version
           glslangValidator --version
 
-      - name: Configure and build (Determinism preset)
+      - name: Configure and build (Determinism preset with full Linux windowing, ALSA & GPU tests)
         run: |
           cmake --preset determinism \
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
-            -DISLWE_ENABLE_GPU_TESTS=OFF
+            -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset determinism
 
-      - name: Run per-gate CTest suite (Gates 1-7)
+      - name: Run full 8-gate CTest suite (Gates 1-8 including live Vulkan 1.3 on Mesa Lavapipe)
+        env:
+          LP_NUM_THREADS: "2"
         run: |
           ctest --preset determinism --output-on-failure
 
-      - name: Run CLI, version, smoke, and determinism checks
+      - name: Run CLI, smoke, replay, and Xvfb windowed XCB swapchain checks
+        env:
+          LP_NUM_THREADS: "2"
         run: |
           BIN="build/determinism/apps"
           for exe in \
@@ -250,6 +270,12 @@ jobs:
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
           "$BIN/bench/islwe_bench"
+          "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_clang.replay.json
+          "$BIN/headless/islwe_headless" replay --file /tmp/ci_clang.replay.json
+          "$BIN/game/islwe_game" --play --offscreen --frames 3 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
+          "$BIN/game/islwe_game" --replay-file /tmp/ci_game_clang.replay.json
+          xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/game/islwe_game" --play --frames 2 --seed 42
+          xvfb-run -a -s "-screen 0 1280x720x24" "$BIN/editor/islwe_editor" --ui --frames 2
 
       - name: Record fixed-seed world hashes (Clang 18)
         run: |

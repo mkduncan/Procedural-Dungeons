@@ -144,7 +144,9 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         return;
     }
 
-    // Advance hammer swing animation timer [0..1]
+    // Advance hammer swing animation timer [0..1] + authoritative Windup -> ActiveArc -> Recovery state machine (§11.2)
+    ctrl.combat_clock_ms += static_cast<std::int64_t>(std::max(1L, std::lround(dt * 1000.0f)));
+    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, false);
     if (ctrl.hammer_swing_phase > 0.0f) {
         ctrl.hammer_swing_phase = std::max(0.0f, ctrl.hammer_swing_phase - dt * 2.6f);
     }
@@ -232,7 +234,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     ctrl.swimming = (ctrl.submergence >= 0.65f);
     ctrl.diving = ctrl.swimming && ((fy + ctrl.eye_height_m) < local_wy - 0.05f || ((crouch || crawl) && water_depth_at_feet > 1.35f));
 
-    // Pulmonary breath O2, drowning hypoxia & underwater silt-out turbidity (§11.1)
+    // Pulmonary breath O2, sealed air-bell pocket replenishment, drowning hypoxia & silt-out turbidity (§11.1)
     if (ctrl.diving) {
         ctrl.breath_o2_s = std::max(0.0f, ctrl.breath_o2_s - dt);
         if (ctrl.breath_o2_s <= 0.0f) {
@@ -241,6 +243,10 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         if (sprint && water_depth_at_feet < 2.2f && wish_len > 0.1f) {
             ctrl.dynamic_silt_turbidity = std::min(1.65f, ctrl.dynamic_silt_turbidity + dt * 0.85f);
         }
+    } else if (ctrl.swimming && !cp->gas_hazard &&
+               eval_local_sdf(lx_m, fy + ctrl.eye_height_m + 0.18f, lz_m) < -0.22f) {
+        // Surfacing into a breathable cavern or sealed air-bell pocket replenishes pulmonary O2 (§11.1)
+        ctrl.breath_o2_s = std::min(45.0f, ctrl.breath_o2_s + dt * 15.0f);
     } else {
         ctrl.breath_o2_s = std::min(45.0f, ctrl.breath_o2_s + dt * 9.0f);
     }

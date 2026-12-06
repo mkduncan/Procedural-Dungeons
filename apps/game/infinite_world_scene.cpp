@@ -243,13 +243,27 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
             }
         }
         // Hanging XPBD Expedition Cloth Banners swaying in real barometric cave draft (§8.2.4, §9.1.3)!
-        if (plan->archetype == ChunkArchetype::AncientDungeon && sc.r == 0 && !tpl_xpbd_banner_.verts.empty()) {
+        if ((plan->archetype == ChunkArchetype::AncientDungeon ||
+             plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
+            sc.r <= 1 && !tpl_xpbd_banner_.verts.empty())
+        {
             const float sway = std::sin(time_s * 2.1f) * (0.06f + std::hypot(plan->wind_vx, plan->wind_vz) * 0.10f);
-            const float bx_l = (plan->hub_cx - origin_gx) - 4.4f;
+            const float bx_l = (plan->hub_cx - origin_gx) - ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
             const float bz_l = (plan->hub_cz - origin_gz) - 3.65f;
             const float by_l = (plan->floor_y - origin_gy) + 2.85f;
             append_transformed_template(verts_out, indices_out, tpl_xpbd_banner_.verts, tpl_xpbd_banner_.indices,
                                         bx_l, by_l, bz_l, 0.0f, sway, 1.25f, 0.88f, 0.32f, 0.24f);
+        }
+        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Subterranean Settlements (§9.3.1)!
+        if (plan->archetype == ChunkArchetype::SubterraneanSettlement && sc.r <= 1) {
+            const float hc_x = plan->hub_cx - origin_gx;
+            const float hc_z = plan->hub_cz - origin_gz;
+            const float fl_y = plan->floor_y - origin_gy;
+            append_undershot_waterwheel_dynamic(
+                verts_out, indices_out,
+                hc_x + 5.8f, fl_y + 0.58f, hc_z + 0.90f,
+                hc_x + 5.8f, fl_y,         hc_z + 3.80f,
+                time_s);
         }
     }
 

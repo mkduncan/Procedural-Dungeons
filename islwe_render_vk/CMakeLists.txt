@@ -29,6 +29,17 @@ target_include_directories(islwe_render_vk
 target_link_libraries(islwe_render_vk PUBLIC ISLWE::core ISLWE::text ISLWE::platform ISLWE::Vulkan)
 islwe_configure_target(islwe_render_vk)
 
+if(UNIX AND NOT APPLE)
+    if(ISLWE_XCB_INCLUDE_DIR AND EXISTS "${ISLWE_VULKAN_INCLUDE_DIR}/vulkan/vulkan_xcb.h")
+        target_compile_definitions(islwe_render_vk PRIVATE VK_USE_PLATFORM_XCB_KHR)
+        target_include_directories(islwe_render_vk PRIVATE "${ISLWE_XCB_INCLUDE_DIR}")
+    endif()
+    if(ISLWE_WAYLAND_INCLUDE_DIR AND EXISTS "${ISLWE_VULKAN_INCLUDE_DIR}/vulkan/vulkan_wayland.h")
+        target_compile_definitions(islwe_render_vk PRIVATE VK_USE_PLATFORM_WAYLAND_KHR)
+        target_include_directories(islwe_render_vk PRIVATE "${ISLWE_WAYLAND_INCLUDE_DIR}")
+    endif()
+endif()
+
 # Separate developer/editor debug UI library (ImmediateDeck) — NEVER linked by islwe_game (§1.3 #7, §16.4 #3)
 add_library(islwe_debug_deck STATIC
     src/immediate_deck.cpp

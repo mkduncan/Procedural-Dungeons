@@ -18,6 +18,10 @@
 #pragma warning(push, 0)
 #include <sapi.h>
 #pragma warning(pop)
+#elif defined(ISLWE_HAS_ALSA)
+#include <alsa/asoundlib.h>
+#include <cerrno>
+#include <chrono>
 #endif
 
 namespace islwe::audio {
@@ -349,6 +353,11 @@ AudioDevice::~AudioDevice() {
     stop();
 }
 
+std::string AudioDevice::backend_name() const {
+    std::lock_guard<std::mutex> lk(state_mtx_);
+    return backend_name_;
+}
+
 bool AudioDevice::start(Mixer* mixer, bool allow_hardware) {
     stop();
     mixer_ = mixer;
@@ -358,17 +367,32 @@ bool AudioDevice::start(Mixer* mixer, bool allow_hardware) {
     underflows_.store(0, std::memory_order_relaxed);
     running_.store(true, std::memory_order_release);
     hardware_active_.store(false, std::memory_order_relaxed);
-    backend_name_ = "SilentSoftware";
+    {
+        std::lock_guard<std::mutex> lk(state_mtx_);
+        backend_name_ = "SilentSoftware";
+    }
 
     // Pre-fill initial 100 ms queue
     pump();
 
     if (allow_hardware) {
 #ifdef _WIN32
-        backend_name_ = "WASAPI-Float32-48kHz";
+        {
+            std::lock_guard<std::mutex> lk(state_mtx_);
+            backend_name_ = "WASAPI-Float32-48kHz";
+        }
+        hw_thread_ = std::thread([this]() { hardware_thread_main(); });
+#elif defined(ISLWE_HAS_ALSA)
+        {
+            std::lock_guard<std::mutex> lk(state_mtx_);
+            backend_name_ = "POSIX-SilentSoftware";
+        }
         hw_thread_ = std::thread([this]() { hardware_thread_main(); });
 #else
-        backend_name_ = "POSIX-SilentSoftware";
+        {
+            std::lock_guard<std::mutex> lk(state_mtx_);
+            backend_name_ = "POSIX-SilentSoftware";
+        }
 #endif
     }
     return true;
@@ -496,6 +520,61 @@ void AudioDevice::hardware_thread_main() {
 
     hardware_active_.store(false, std::memory_order_release);
     cleanup();
+#elif defined(ISLWE_HAS_ALSA)
+    // Non-blocking ALSA 48,000 Hz 2-channel interleaved SND_PCM_FORMAT_FLOAT_LE output (§17.2)
+    // Gracefully falls back to silent software mixing on soundcard-less hosts/containers.
+    snd_pcm_t* pcm = nullptr;
+    if (snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0 || !pcm) {
+        return;
+    }
+    if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
+                           2u, kAudioSampleRate, 1, 100'000u) < 0)
+    {
+        snd_pcm_close(pcm);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(state_mtx_);
+        backend_name_ = "ALSA-Float32-48kHz";
+    }
+    hardware_active_.store(true, std::memory_order_release);
+
+    std::vector<float> staging(2048u * 2u, 0.0f);
+    while (running_.load(std::memory_order_acquire)) {
+        snd_pcm_sframes_t avail = snd_pcm_avail_update(pcm);
+        if (avail < 0) {
+            avail = snd_pcm_recover(pcm, static_cast<int>(avail), 1);
+            if (avail < 0) break;
+            avail = snd_pcm_avail_update(pcm);
+        }
+        if (avail > 0) {
+            const std::size_t frames_to_write = std::min<std::size_t>(static_cast<std::size_t>(avail), 2048u);
+            const std::size_t need_floats = frames_to_write * 2u;
+            const std::size_t w = write_idx_.load(std::memory_order_acquire);
+            const std::size_t r = read_idx_.load(std::memory_order_relaxed);
+            const std::size_t have_floats = w - r;
+            const std::size_t copy_n = std::min(need_floats, have_floats);
+            for (std::size_t i = 0; i < copy_n; ++i) {
+                staging[i] = ring_[(r + i) & kRingMask];
+            }
+            if (copy_n < need_floats) {
+                std::memset(staging.data() + copy_n, 0, (need_floats - copy_n) * sizeof(float));
+                underflows_.fetch_add(1, std::memory_order_relaxed);
+            }
+            const snd_pcm_sframes_t written = snd_pcm_writei(pcm, staging.data(), static_cast<snd_pcm_uframes_t>(frames_to_write));
+            if (written > 0) {
+                const std::size_t consumed_floats = std::min(copy_n, static_cast<std::size_t>(written) * 2u);
+                read_idx_.store(r + consumed_floats, std::memory_order_release);
+            } else if (written < 0 && written != -EAGAIN) {
+                (void)snd_pcm_recover(pcm, static_cast<int>(written), 1);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    hardware_active_.store(false, std::memory_order_release);
+    snd_pcm_close(pcm);
 #endif
 }
 
