@@ -61,10 +61,12 @@ SurfaceNetMesh extract_chunk_surface(
     const int G = N + 2; // Active dual cells in [0, N + 1]^3
 
     auto cidx = [C](int i, int j, int k) noexcept -> std::size_t {
-        return static_cast<std::size_t>((k * C + j) * C + i);
+        const auto cs = static_cast<std::size_t>(C);
+        return (static_cast<std::size_t>(k) * cs + static_cast<std::size_t>(j)) * cs + static_cast<std::size_t>(i);
     };
     auto gidx = [G](int x, int y, int z) noexcept -> std::size_t {
-        return static_cast<std::size_t>((z * G + y) * G + x);
+        const auto gs = static_cast<std::size_t>(G);
+        return (static_cast<std::size_t>(z) * gs + static_cast<std::size_t>(y)) * gs + static_cast<std::size_t>(x);
     };
 
     // 1. Sample SDF on corner lattice [0, C)^3 with conservative Lipschitz 2x2x2 interior-rock skip

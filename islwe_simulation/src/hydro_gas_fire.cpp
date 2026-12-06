@@ -152,7 +152,7 @@ bool inject_flash_flood_surge(world::World& w,
     const int cx = std::clamp(cell_x, 0, 31);
     const int cz = std::clamp(cell_z, 0, 31);
     donor.water_mL -= take;
-    grid.water_mL[static_cast<std::size_t>(cz * 32 + cx)] += take;
+    grid.water_mL[static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx)] += take;
     return true;
 }
 
@@ -176,7 +176,7 @@ Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
     if (!grid.active || cross_section_cm2 <= 0) return Vec3Mm{};
     const int cx = std::clamp(cell_x, 0, 31);
     const int cz = std::clamp(cell_z, 0, 31);
-    const std::size_t idx = static_cast<std::size_t>(cz * 32 + cx);
+    const std::size_t idx = static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx);
     const std::int64_t cell_mL = grid.water_mL[idx];
     if (cell_mL <= 1049LL) return Vec3Mm{}; // < 1 mm film exerts negligible drag
 
@@ -250,7 +250,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 
         for (int z = 0; z < 32; ++z) {
             for (int x = 0; x < 32; ++x) {
-                const std::size_t idx = static_cast<std::size_t>(z * 32 + x);
+                const std::size_t idx = static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x);
                 const std::int64_t cur_mL = grid.water_mL[idx];
                 if (cur_mL <= 0) continue;
 
@@ -280,7 +280,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                         if (it == w.Hcal.surge_grids.end()) return nt;
                         ngrid = &it->second;
                     }
-                    const std::size_t ni = static_cast<std::size_t>(tz * 32 + tx);
+                    const std::size_t ni = static_cast<std::size_t>(tz) * 32u + static_cast<std::size_t>(tx);
                     const std::int64_t h_nb = static_cast<std::int64_t>(ngrid->floor_mm[ni]) + (ngrid->water_mL[ni] / 1049LL);
                     nt.target_cc = ncc;
                     nt.target_idx = ni;
@@ -403,7 +403,8 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
         }
     }
 
-    constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
+    constexpr std::int64_t kHorizCells =
+        static_cast<std::int64_t>(world::SpatialGasGrid::kDimX) * static_cast<std::int64_t>(world::SpatialGasGrid::kDimZ);
     for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
         for (int s = 0; s < 8; ++s) {
             const std::int64_t total = std::max<std::int64_t>(0LL, base_zones[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)]);

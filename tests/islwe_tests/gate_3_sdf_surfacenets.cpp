@@ -208,7 +208,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         for (int cy = -5; cy <= 5; ++cy) {
             std::set<std::pair<int, int>> hv;
             std::queue<std::pair<int, int>> hq;
-            hq.push({0, 0});
+            hq.emplace(0, 0);
             hv.insert({0, 0});
             while (!hq.empty()) {
                 const auto [x, z] = hq.front();
@@ -218,7 +218,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (hv.count({nx, nz})) return;
                     if (generation::speleogenesis::is_forced_spanning_portal_3d(ix, cy, iz, axis)) {
                         hv.insert({nx, nz});
-                        hq.push({nx, nz});
+                        hq.emplace(nx, nz);
                     }
                 };
                 try_h(x - 1, z, x, z, 0);

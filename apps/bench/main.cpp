@@ -16,6 +16,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
+#include <exception>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -34,7 +36,7 @@ std::int64_t percentile_i64(std::vector<std::int64_t> samples, double pct) {
 } // namespace
 
 // Deterministic Throughput, Frame-Time & Memory Benchmark Runner (§18.3, §19.2 Budgets)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     int runs = 3;
     bool offscreen_render = false;
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (a == "--runs" && i + 1 < argc) {
-            runs = std::clamp(std::atoi(argv[++i]), 1, 15);
+            runs = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 1, 15);
         } else if (a == "--offscreen-render") {
             offscreen_render = true;
         } else if (a == "--hash-audio") {
@@ -64,7 +66,7 @@ int main(int argc, char** argv) {
         } else if (a == "--seed" && i + 1 < argc) {
             seed_u64 = static_cast<std::uint64_t>(std::strtoull(argv[++i], nullptr, 10));
         } else if (a == "--frames" && i + 1 < argc) {
-            render_frames = std::clamp(std::atoi(argv[++i]), 4, 120);
+            render_frames = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 4, 120);
         }
     }
 
@@ -267,4 +269,10 @@ int main(int argc, char** argv) {
     j["ok"] = ok;
     std::cout << j.to_canonical_json() << "\n";
     return ok ? 0 : 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

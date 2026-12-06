@@ -100,7 +100,9 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
     float ax = cam_lx, ay = cam_ly - 1.25f, az = cam_lz;
-    for (float t = 0.4f; t <= 3.6f; t += 0.14f) {
+    for (int step = 0; step <= 23; ++step) {
+        const float t = 0.4f + static_cast<float>(step) * 0.14f;
+        if (t > 3.6f) break;
         if (eval_local_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t) >= 0.0f) {
             ax = cam_lx + ux * (t - 0.06f);
             ay = cam_ly + uy * (t - 0.06f);
@@ -125,7 +127,9 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
     const float uy = std::sin(pitch);
     const float uz = -std::cos(yaw) * std::cos(pitch);
     float range_m = 48.0f;
-    for (float t = 0.3f; t <= 48.0f; t += 0.25f) {
+    for (int step = 0; step <= 192; ++step) {
+        const float t = 0.3f + static_cast<float>(step) * 0.25f;
+        if (t > 48.0f) break;
         if (eval_local_collision_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t) >= 0.0f) {
             range_m = t;
             break;
@@ -140,8 +144,10 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
     const auto env = sample_local_environment(cam_lx, cam_ly, cam_lz, dummy, yaw);
     char buf[220];
     std::snprintf(buf, sizeof(buf),
-                  "[TRANSIT] Gyro Az %.1f deg | Inc %+.1f deg | Range %.1f m | %s | Hoek-Brown SF=%.2f | Zone%d O2=%.1f%% CH4=%.1f%%",
-                  az_deg, inc_deg, range_m, rock.logical_id.data(), env.safety_factor, env.gas_zone, env.o2_pct, env.ch4_pct);
+                  "[TRANSIT] Gyro Az %.1f deg | Inc %+.1f deg | Range %.1f m | %.*s | Hoek-Brown SF=%.2f | Zone%d O2=%.1f%% CH4=%.1f%%",
+                  az_deg, inc_deg, range_m,
+                  static_cast<int>(rock.logical_id.size()), rock.logical_id.data(),
+                  env.safety_factor, env.gas_zone, env.o2_pct, env.ch4_pct);
     return buf;
 }
 
@@ -614,7 +620,9 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
 {
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
-    for (float t = 0.3f; t <= 3.8f; t += 0.12f) {
+    for (int step = 0; step <= 30; ++step) {
+        const float t = 0.3f + static_cast<float>(step) * 0.12f;
+        if (t > 3.8f) break;
         const float px = cam_lx + ux * t, py = cam_ly + uy * t, pz = cam_lz + uz * t;
         if (eval_local_sdf(px, py, pz) >= 0.0f) {
             const auto n = eval_local_sdf_grad(px, py, pz);
@@ -644,14 +652,18 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
     }
 
     float fl_ly = cam_ly - 1.68f;
-    for (float s = 0.2f; s <= 4.5f; s += 0.15f) {
+    for (int step = 0; step <= 29; ++step) {
+        const float s = 0.2f + static_cast<float>(step) * 0.15f;
+        if (s > 4.5f) break;
         if (eval_local_sdf(px, cam_ly - s, pz) >= 0.0f) {
             fl_ly = cam_ly - s;
             break;
         }
     }
     float cl_ly = fl_ly + 4.4f;
-    for (float s = 0.4f; s <= 11.0f; s += 0.20f) {
+    for (int step = 0; step <= 54; ++step) {
+        const float s = 0.4f + static_cast<float>(step) * 0.20f;
+        if (s > 11.0f) break;
         if (eval_local_sdf(px, cam_ly + s, pz) >= 0.0f) {
             cl_ly = cam_ly + s;
             break;

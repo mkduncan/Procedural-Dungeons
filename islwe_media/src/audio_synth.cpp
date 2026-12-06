@@ -54,7 +54,7 @@ void normalize_and_clamp(std::vector<float>& pcm, float target_peak = 0.85f) noe
     }
 }
 
-void apply_loop_crossfade(std::vector<float>& pcm, std::size_t fade_frames = 1024u) noexcept {
+void apply_loop_crossfade(std::vector<float>& pcm, std::size_t fade_frames = 1024u) {
     if (pcm.size() < fade_frames * 2u) return;
     const std::size_t n = pcm.size();
     for (std::size_t i = 0; i < fade_frames; ++i) {
@@ -72,7 +72,7 @@ void add_plucked_string(std::vector<float>& stereo,
                         float gain,
                         float pan,
                         float brightness,
-                        FastPrng& rng) noexcept
+                        FastPrng& rng)
 {
     const std::size_t total_frames = stereo.size() / 2u;
     if (start_frame >= total_frames || freq_hz < 28.0f) return;
@@ -498,7 +498,7 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
             bool on = base_euc[static_cast<std::size_t>((s + rot) % bar_steps)];
             // Leave gentle breathing rests at phrase cadences when danger is low
             if (danger_q16 < 24000 && b == num_bars - 1 && s >= bar_steps - 2) on = (s == bar_steps - 2);
-            phrase.rhythm_pulses[static_cast<std::size_t>(b * bar_steps + s)] = on;
+            phrase.rhythm_pulses[static_cast<std::size_t>(b) * static_cast<std::size_t>(bar_steps) + static_cast<std::size_t>(s)] = on;
         }
     }
 

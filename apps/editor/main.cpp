@@ -11,10 +11,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 
 // 3D Causal World Editor with 4 provenance & epistemic inspection panels + reversible Dcal undo/redo (§18.3)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
     const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
     const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
     const float capture_time_s = args.has("capture-time")
-        ? static_cast<float>(std::atof(args.get("capture-time", "0.5").c_str()))
+        ? static_cast<float>(args.get_f64("capture-time", 0.5))
         : 0.5f;
 
     platform::Platform plat;
@@ -120,10 +121,10 @@ int main(int argc, char** argv) {
     ui::ImmediateDeck deck;
     int panel_tab = std::clamp(static_cast<int>(args.get_i64("tab", 0)), 0, 3);
     float yaw = args.has("yaw-deg")
-        ? static_cast<float>(std::atof(args.get("yaw-deg", "25.8").c_str())) * (3.14159265f / 180.0f)
+        ? static_cast<float>(args.get_f64("yaw-deg", 25.8)) * (3.14159265f / 180.0f)
         : 0.45f;
     float pitch = args.has("pitch-deg")
-        ? std::clamp(static_cast<float>(std::atof(args.get("pitch-deg", "-10.3").c_str())) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+        ? std::clamp(static_cast<float>(args.get_f64("pitch-deg", -10.3)) * (3.14159265f / 180.0f), -1.42f, 1.42f)
         : -0.18f;
     std::uint64_t frame_num = 0;
     std::uint64_t prev_us = platform::Platform::monotonic_time_us();
@@ -269,4 +270,10 @@ int main(int argc, char** argv) {
     vk.shutdown();
     plat.shutdown();
     return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

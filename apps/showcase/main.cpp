@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -122,7 +123,7 @@ void build_asset_turntable_mesh(const media::geometry::ProceduralMesh& pm,
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     const auto args = islwe::tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_showcase " << islwe::kEngineVersion << "\n";
@@ -143,7 +144,7 @@ int main(int argc, char** argv) {
     const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
     const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
     const bool has_capture_time = args.has("capture-time");
-    const float capture_time_s = has_capture_time ? static_cast<float>(std::atof(args.get("capture-time", "2.5").c_str())) : 0.0f;
+    const float capture_time_s = has_capture_time ? static_cast<float>(args.get_f64("capture-time", 2.5)) : 0.0f;
 
     platform::Platform plat;
     if (!offscreen) {
@@ -174,9 +175,9 @@ int main(int argc, char** argv) {
     std::int64_t init_cy = args.get_i64("cy", 0);
     std::int64_t init_cz = args.get_i64("cz", 0);
     streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
-    if (args.has("dx")) lx += static_cast<float>(std::atof(args.get("dx", "0").c_str()));
-    if (args.has("dy")) ly += static_cast<float>(std::atof(args.get("dy", "0").c_str()));
-    if (args.has("dz")) lz += static_cast<float>(std::atof(args.get("dz", "0").c_str()));
+    if (args.has("dx")) lx += static_cast<float>(args.get_f64("dx", 0.0));
+    if (args.has("dy")) ly += static_cast<float>(args.get_f64("dy", 0.0));
+    if (args.has("dz")) lz += static_cast<float>(args.get_f64("dz", 0.0));
 
     audio::Mixer mixer;
     audio::AudioDevice audio_dev;
@@ -245,10 +246,10 @@ int main(int argc, char** argv) {
     }
 
     float yaw = args.has("yaw-deg")
-        ? static_cast<float>(std::atof(args.get("yaw-deg", "0").c_str())) * (3.14159265f / 180.0f)
+        ? static_cast<float>(args.get_f64("yaw-deg", 0.0)) * (3.14159265f / 180.0f)
         : 0.0f;
     float pitch = args.has("pitch-deg")
-        ? std::clamp(static_cast<float>(std::atof(args.get("pitch-deg", "-4.5").c_str())) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+        ? std::clamp(static_cast<float>(args.get_f64("pitch-deg", -4.5)) * (3.14159265f / 180.0f), -1.42f, 1.42f)
         : -0.08f;
     runtime::FpsControllerState fps_ctrl{};
     fps_ctrl.free_fly = false;
@@ -617,7 +618,7 @@ int main(int argc, char** argv) {
                 const float rx0 = 32.0f, ry0 = 408.0f, cs = 28.0f;
                 for (int r = 0; r < 7; ++r) {
                     for (int c = 0; c < 7; ++c) {
-                        const auto& cell = map[static_cast<std::size_t>(r * 7 + c)];
+                        const auto& cell = map[static_cast<std::size_t>(r) * 7u + static_cast<std::size_t>(c)];
                         const float x = rx0 + static_cast<float>(c) * cs;
                         const float y = ry0 + static_cast<float>(r) * cs;
                         const bool is_cur = (r == 3 && c == 3 && slice_dy == 0);
@@ -841,4 +842,10 @@ int main(int argc, char** argv) {
     vk.shutdown();
     plat.shutdown();
     return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

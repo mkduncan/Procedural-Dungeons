@@ -4,6 +4,8 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <vector>
 
 namespace islwe {
@@ -232,13 +234,18 @@ PhiloxStream derive_philox_stream(const WorldKey& world_key,
                                   std::span<const std::uint8_t> scope_bytes,
                                   std::uint32_t sample_ordinal) noexcept
 {
-    std::uint8_t stack_buf[256];
+    std::uint8_t stack_buf[512];
     const std::size_t needed = domain_tag_ascii.size() + 1 + scope_bytes.size() + 4;
-    std::vector<std::uint8_t> heap_buf;
+    std::unique_ptr<std::uint8_t[]> heap_buf;
     std::uint8_t* ptr = stack_buf;
     if (needed > sizeof(stack_buf)) {
-        heap_buf.resize(needed);
-        ptr = heap_buf.data();
+        heap_buf.reset(new (std::nothrow) std::uint8_t[needed]);
+        if (heap_buf) {
+            ptr = heap_buf.get();
+        } else {
+            // Fallback bounded to stack_buf on extreme allocation failure
+            return PhiloxStream{};
+        }
     }
     std::size_t off = 0;
     if (!domain_tag_ascii.empty()) {

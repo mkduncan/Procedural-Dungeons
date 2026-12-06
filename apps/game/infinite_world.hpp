@@ -474,7 +474,7 @@ public:
     ~InfiniteWorldStreamer();
 
     // Exact integer WorldPosition of chunk center (zero <cmath>) (§15.1)
-    [[nodiscard]] WorldPosition chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const noexcept;
+    [[nodiscard]] WorldPosition chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const;
 
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);

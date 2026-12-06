@@ -30,6 +30,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
     // 6.1 LzBlock & FramedLzBlock round-trip, bit-flip rejection, ratio bomb rejection
     std::vector<std::uint8_t> payload;
+    payload.reserve(4096u);
     for (int i = 0; i < 4096; ++i) {
         payload.push_back(static_cast<std::uint8_t>((i < 2048) ? (i % 13) : ((i * 73) & 0xFF)));
     }

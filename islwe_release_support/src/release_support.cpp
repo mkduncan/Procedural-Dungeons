@@ -95,7 +95,7 @@ Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& 
     }
     root["files"] = std::move(files);
 
-    const auto manifest_path = out_dir / "support_manifest.json";
+    auto manifest_path = out_dir / "support_manifest.json";
     std::ofstream ofs(manifest_path, std::ios::binary | std::ios::trunc);
     if (!ofs) {
         return std::unexpected(Error{FailureKind::InternalInvariantFailure, "cannot write support manifest", "write_support_bundle"});
@@ -110,19 +110,19 @@ ManifestAuditReport audit_manifest_integrity(const std::filesystem::path& manife
     ManifestAuditReport rep{};
     std::ifstream ifs(manifest_json_path, std::ios::binary);
     if (!ifs) {
-        rep.errors.push_back("manifest not found");
+        rep.errors.emplace_back("manifest not found");
         return rep;
     }
     std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     auto parsed = parse_json(raw);
     if (!parsed || !parsed->is_object()) {
-        rep.errors.push_back("invalid manifest json");
+        rep.errors.emplace_back("invalid manifest json");
         return rep;
     }
     const auto& obj = parsed->as_object();
     auto it = obj.find("files");
     if (it == obj.end() || !it->second.is_array()) {
-        rep.errors.push_back("missing files array");
+        rep.errors.emplace_back("missing files array");
         return rep;
     }
     for (const auto& item : it->second.as_array()) {

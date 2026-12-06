@@ -517,11 +517,14 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
 }
 
 bool verify_single_custodian_artifacts(const world::World& w) noexcept {
-    std::set<ObjectId> seen_ids;
-    for (const auto& a : w.Theta.artifacts) {
+    const auto& arts = w.Theta.artifacts;
+    for (std::size_t i = 0; i < arts.size(); ++i) {
+        const auto& a = arts[i];
         if (a.artifact_id.is_null() || a.current_custodian.is_null()) return false;
-        if (!seen_ids.insert(a.artifact_id).second) return false; // Duplicate artifact forbidden.
         if (a.event_chain.empty()) return false;
+        for (std::size_t j = 0; j < i; ++j) {
+            if (arts[j].artifact_id == a.artifact_id) return false; // Duplicate artifact forbidden.
+        }
     }
     return true;
 }

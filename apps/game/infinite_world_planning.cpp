@@ -109,7 +109,7 @@ void InfiniteWorldStreamer::init_subject_templates() {
     tpl_fauna_[5] = convert(media::geometry::AssetFamily::Creature, "species.snare_glowworm",  6u);
 }
 
-WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const noexcept {
+WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const {
     auto res = chunk_to_world_center(macro_shift_, ChunkCoord3D{cx, cy, cz});
     return res ? *res : WorldPosition{};
 }

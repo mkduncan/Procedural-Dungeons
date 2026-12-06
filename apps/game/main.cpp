@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -583,11 +584,11 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
         rules.presentation.locale = args.get("locale", "en");
     }
     if (args.has("ui-scale")) {
-        const double sc_d = std::clamp(std::atof(args.get("ui-scale", "1.0").c_str()), 1.0, 1.75);
+        const double sc_d = std::clamp(args.get_f64("ui-scale", 1.0), 1.0, 1.75);
         rules.presentation.ui_scale_q8 = static_cast<std::uint16_t>(std::llround(sc_d * 256.0));
     }
     if (args.has("flicker-cap")) {
-        const double fc_pct = std::clamp(std::atof(args.get("flicker-cap", "8.0").c_str()), 0.0, 8.0);
+        const double fc_pct = std::clamp(args.get_f64("flicker-cap", 8.0), 0.0, 8.0);
         rules.presentation.flicker_cap_u16 = static_cast<std::uint16_t>(std::llround((fc_pct / 100.0) * 65535.0));
     }
     rules.presentation_hash = config::compute_presentation_hash(rules);
@@ -623,7 +624,13 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
         } else if (create_new) {
             simulation::run_world_genesis(w, rules.identity.history_years);
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, w.Omega.master_seed);
-            if (sc) (void)sc->save_world_snapshot(w, true);
+            if (!sc || !sc->save_world_snapshot(w, true)) {
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = "failed to save new world snapshot: " + world_path;
+                std::cout << err.to_canonical_json() << "\n";
+                return false;
+            }
         } else {
             JsonValue err = JsonValue::object();
             err["ok"] = false;
@@ -1488,7 +1495,7 @@ int run_play(const tools::CliArgs& args) {
     const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
     const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
     const bool has_capture_time = args.has("capture-time");
-    const float capture_time_s = has_capture_time ? static_cast<float>(std::atof(args.get("capture-time", "2.5").c_str())) : 0.0f;
+    const float capture_time_s = has_capture_time ? static_cast<float>(args.get_f64("capture-time", 2.5)) : 0.0f;
 
     platform::Platform plat;
     if (!offscreen) {
@@ -1538,14 +1545,14 @@ int run_play(const tools::CliArgs& args) {
     const std::int64_t start_cy = args.get_i64("cy", 0);
     const std::int64_t start_cz = args.get_i64("cz", 0);
     streamer.teleport_to_chunk(start_cx, start_cy, start_cz, st.lx, st.ly, st.lz, true);
-    if (args.has("dx")) st.lx += static_cast<float>(std::atof(args.get("dx", "0").c_str()));
-    if (args.has("dy")) st.ly += static_cast<float>(std::atof(args.get("dy", "0").c_str()));
-    if (args.has("dz")) st.lz += static_cast<float>(std::atof(args.get("dz", "0").c_str()));
+    if (args.has("dx")) st.lx += static_cast<float>(args.get_f64("dx", 0.0));
+    if (args.has("dy")) st.ly += static_cast<float>(args.get_f64("dy", 0.0));
+    if (args.has("dz")) st.lz += static_cast<float>(args.get_f64("dz", 0.0));
     if (args.has("yaw-deg")) {
-        st.yaw = static_cast<float>(std::atof(args.get("yaw-deg", "0").c_str())) * (3.14159265f / 180.0f);
+        st.yaw = static_cast<float>(args.get_f64("yaw-deg", 0.0)) * (3.14159265f / 180.0f);
     }
     if (args.has("pitch-deg")) {
-        st.pitch = std::clamp(static_cast<float>(std::atof(args.get("pitch-deg", "-3").c_str())) * (3.14159265f / 180.0f), -1.42f, 1.42f);
+        st.pitch = std::clamp(static_cast<float>(args.get_f64("pitch-deg", -3.0)) * (3.14159265f / 180.0f), -1.42f, 1.42f);
     }
 
     text::GlyphAtlas512 atlas;
@@ -1712,7 +1719,7 @@ int run_play(const tools::CliArgs& args) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     const auto args = islwe::tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_game " << islwe::kEngineVersion << "\n";
@@ -1741,4 +1748,10 @@ int main(int argc, char** argv) {
     if (args.has("slice")) return run_smoke(threads);
     if (args.has("play")) return run_play(args);
     return run_smoke(threads);
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

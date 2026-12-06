@@ -97,7 +97,7 @@ struct RuleStack {
     Blake3Hash presentation_hash{};
 };
 
-[[nodiscard]] std::vector<std::string_view> list_rule_presets() noexcept;
+[[nodiscard]] std::vector<std::string_view> list_rule_presets();
 [[nodiscard]] bool is_valid_rule_preset(std::string_view preset_id) noexcept;
 [[nodiscard]] Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed);
 

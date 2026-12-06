@@ -55,7 +55,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
         const float v = static_cast<float>(y) / static_cast<float>(res);
         for (std::uint32_t x = 0; x < res; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(res);
-            const std::size_t i = static_cast<std::size_t>(y * res + x);
+            const std::size_t i = static_cast<std::size_t>(y) * static_cast<std::size_t>(res) + static_cast<std::size_t>(x);
             const Vec3Mm p{static_cast<std::int64_t>(x * 256u), static_cast<std::int64_t>(y * 256u), 0};
             const float fbm = static_cast<float>(math::fbm_gradient_noise3(key, salt, p, 4096LL, 4)) / 65536.0f;
             const auto wor = math::worley3_q16(key, salt + 3u, p, 4096LL);
@@ -156,11 +156,12 @@ PbrMaps synthesize_pbr_material(const WorldKey& key,
         for (std::uint32_t x = 0; x < res; ++x) {
             const std::uint32_t xm = (x + res - 1u) % res;
             const std::uint32_t xp = (x + 1u) % res;
-            const std::size_t i = static_cast<std::size_t>(y * res + x);
-            const float dhdx = (height_map[static_cast<std::size_t>(y * res + xp)] -
-                                height_map[static_cast<std::size_t>(y * res + xm)]) * 2.2f;
-            const float dhdy = (height_map[static_cast<std::size_t>(yp * res + x)] -
-                                height_map[static_cast<std::size_t>(ym * res + x)]) * 2.2f;
+            const std::size_t res_sz = static_cast<std::size_t>(res);
+            const std::size_t i = static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(x);
+            const float dhdx = (height_map[static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(xp)] -
+                                height_map[static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(xm)]) * 2.2f;
+            const float dhdy = (height_map[static_cast<std::size_t>(yp) * res_sz + static_cast<std::size_t>(x)] -
+                                height_map[static_cast<std::size_t>(ym) * res_sz + static_cast<std::size_t>(x)]) * 2.2f;
             float nx = -dhdx, ny = -dhdy, nz = 1.0f;
             const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
             nx /= nl; ny /= nl;

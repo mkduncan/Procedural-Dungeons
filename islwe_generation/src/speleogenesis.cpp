@@ -233,7 +233,7 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
         for (const auto& prev : sk.edges) {
             const Vec3Mm pm = prev.control_points[1];
             const std::int64_t vsep = (mid.y > pm.y) ? (mid.y - pm.y) : (pm.y - mid.y);
-            if (vsep >= static_cast<std::int64_t>(e.radius_mm + prev.radius_mm + 2400)) {
+            if (vsep >= static_cast<std::int64_t>(e.radius_mm) + static_cast<std::int64_t>(prev.radius_mm) + 2400) {
                 e.grade_separated_overpass = true;
                 break;
             }

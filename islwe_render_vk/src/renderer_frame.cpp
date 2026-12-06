@@ -50,13 +50,13 @@ std::array<float, 16> make_look_at(float ex, float ey, float ez,
 
 std::array<float, 16> mul_mat4(const std::array<float, 16>& a, const std::array<float, 16>& b) noexcept {
     std::array<float, 16> r{};
-    for (int c = 0; c < 4; ++c) {
-        for (int row = 0; row < 4; ++row) {
-            r[static_cast<std::size_t>(c * 4 + row)] =
-                a[static_cast<std::size_t>(0 * 4 + row)] * b[static_cast<std::size_t>(c * 4 + 0)] +
-                a[static_cast<std::size_t>(1 * 4 + row)] * b[static_cast<std::size_t>(c * 4 + 1)] +
-                a[static_cast<std::size_t>(2 * 4 + row)] * b[static_cast<std::size_t>(c * 4 + 2)] +
-                a[static_cast<std::size_t>(3 * 4 + row)] * b[static_cast<std::size_t>(c * 4 + 3)];
+    for (std::size_t c = 0; c < 4u; ++c) {
+        for (std::size_t row = 0; row < 4u; ++row) {
+            r[c * 4u + row] =
+                a[0u * 4u + row] * b[c * 4u + 0u] +
+                a[1u * 4u + row] * b[c * 4u + 1u] +
+                a[2u * 4u + row] * b[c * 4u + 2u] +
+                a[3u * 4u + row] * b[c * 4u + 3u];
         }
     }
     return r;

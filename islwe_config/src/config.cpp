@@ -14,52 +14,59 @@ struct PresetDef {
     GameplayConfig gameplay;
 };
 
-inline const std::array<PresetDef, 5> kPresets = {{
-    {
-        "default",
-        IdentityConfig{"default", 2, 250, 0, 32768, 32768},
-        GameplayConfig{50, 32768, 32768, 32768, true, true, true}
-    },
-    {
-        "hardcore_karst",
-        IdentityConfig{"hardcore_karst", 2, 350, 4, 49152, 28672},
-        GameplayConfig{50, 49152, 45056, 45056, true, true, true}
-    },
-    {
-        "abyssal_expedition",
-        IdentityConfig{"abyssal_expedition", 2, 450, 12, 36864, 49152},
-        GameplayConfig{50, 40960, 40960, 49152, true, true, true}
-    },
-    {
-        "peaceful_survey",
-        IdentityConfig{"peaceful_survey", 2, 180, -4, 32768, 36864},
-        GameplayConfig{50, 12288, 16384, 16384, false, true, true}
-    },
-    {
-        "determinism_reference",
-        IdentityConfig{"determinism_reference", 2, 200, 0, 32768, 32768},
-        GameplayConfig{50, 32768, 32768, 32768, true, true, true}
-    }
-}};
+const std::array<PresetDef, 5>& presets_table() {
+    static const std::array<PresetDef, 5> kTable = {{
+        {
+            "default",
+            IdentityConfig{"default", 2, 250, 0, 32768, 32768},
+            GameplayConfig{50, 32768, 32768, 32768, true, true, true}
+        },
+        {
+            "hardcore_karst",
+            IdentityConfig{"hardcore_karst", 2, 350, 4, 49152, 28672},
+            GameplayConfig{50, 49152, 45056, 45056, true, true, true}
+        },
+        {
+            "abyssal_expedition",
+            IdentityConfig{"abyssal_expedition", 2, 450, 12, 36864, 49152},
+            GameplayConfig{50, 40960, 40960, 49152, true, true, true}
+        },
+        {
+            "peaceful_survey",
+            IdentityConfig{"peaceful_survey", 2, 180, -4, 32768, 36864},
+            GameplayConfig{50, 12288, 16384, 16384, false, true, true}
+        },
+        {
+            "determinism_reference",
+            IdentityConfig{"determinism_reference", 2, 200, 0, 32768, 32768},
+            GameplayConfig{50, 32768, 32768, 32768, true, true, true}
+        }
+    }};
+    return kTable;
+}
 
 } // namespace
 
-std::vector<std::string_view> list_rule_presets() noexcept {
+std::vector<std::string_view> list_rule_presets() {
+    const auto& presets = presets_table();
     std::vector<std::string_view> out;
-    out.reserve(kPresets.size());
-    for (const auto& p : kPresets) out.push_back(p.id);
+    out.reserve(presets.size());
+    for (const auto& p : presets) out.push_back(p.id);
     return out;
 }
 
 bool is_valid_rule_preset(std::string_view preset_id) noexcept {
-    for (const auto& p : kPresets) {
-        if (p.id == preset_id) return true;
+    constexpr std::array<std::string_view, 5> kPresetIds = {
+        "default", "hardcore_karst", "abyssal_expedition", "peaceful_survey", "determinism_reference"
+    };
+    for (const auto id : kPresetIds) {
+        if (id == preset_id) return true;
     }
     return false;
 }
 
 Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& seed) {
-    for (const auto& p : kPresets) {
+    for (const auto& p : presets_table()) {
         if (p.id == preset_id) {
             RuleStack s{};
             s.master_seed = seed;

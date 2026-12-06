@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 
@@ -44,20 +45,28 @@ CliArgs CliArgs::parse(int argc, char** argv) {
 }
 
 bool CliArgs::has(std::string_view key) const noexcept {
-    return options.find(std::string(key)) != options.end();
+    return options.find(key) != options.end();
 }
 
 std::string CliArgs::get(std::string_view key, std::string_view def) const {
-    auto it = options.find(std::string(key));
+    auto it = options.find(key);
     return (it == options.end()) ? std::string(def) : it->second;
 }
 
 std::int64_t CliArgs::get_i64(std::string_view key, std::int64_t def) const {
-    auto it = options.find(std::string(key));
+    auto it = options.find(key);
     if (it == options.end()) return def;
     std::int64_t v = def;
     std::from_chars(it->second.data(), it->second.data() + it->second.size(), v);
     return v;
+}
+
+double CliArgs::get_f64(std::string_view key, double def) const {
+    auto it = options.find(key);
+    if (it == options.end() || it->second.empty()) return def;
+    char* end = nullptr;
+    const double v = std::strtod(it->second.c_str(), &end);
+    return (end != it->second.c_str()) ? v : def;
 }
 
 PakBuildResult build_islwepak(const std::filesystem::path& source_dir,

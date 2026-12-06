@@ -107,7 +107,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             const float gx = ox + lx, gz = oz + lz;
             float prev = accel.eval(gx, oy + start_ly, gz);
             if (prev >= 0.0f) return false;
-            for (float s = 0.25f; s <= max_d; s += 0.25f) {
+            const int max_steps = static_cast<int>(max_d / 0.25f) + 1;
+            for (int step = 1; step <= max_steps; ++step) {
+                const float s = static_cast<float>(step) * 0.25f;
+                if (s > max_d) break;
                 const float y_try = start_ly + dir * s;
                 const float d = accel.eval(gx, oy + y_try, gz);
                 if (d >= 0.0f) {
@@ -230,7 +233,9 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 append_box_mesh(out.vertices, out.indices, rail_lx - 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f, 3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
                 append_box_mesh(out.vertices, out.indices, rail_lx + 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f, 3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
                 if (lod == 0) {
-                    for (float dz = -5.8f; dz <= 5.8f; dz += 0.95f) {
+                    for (int tie = 0; tie <= 12; ++tie) {
+                        const float dz = -5.8f + static_cast<float>(tie) * 0.95f;
+                        if (dz > 5.8f) break;
                         append_box_mesh(out.vertices, out.indices, rail_lx, loc_fl + 0.02f, cz_l + dz, 0.92f, 0.15f, 0.11f, 2u, 0.38f, 0.27f, 0.18f, 0.30f);
                     }
                 }
@@ -306,8 +311,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     } else if (si >= 7u && lod == 0) {
                         // Starry ceiling Arachnocampa snare_glowworm colony (§10.2 #9).
                         for (int gw = 0; gw < 4; ++gw) {
-                            const float gx_o = (static_cast<float>(gw % 2) - 0.5f) * 0.65f;
-                            const float gz_o = (static_cast<float>(gw / 2) - 0.5f) * 0.65f;
+                            const float gx_o = (static_cast<float>(gw & 1) - 0.5f) * 0.65f;
+                            const float gz_o = (static_cast<float>(gw >> 1) - 0.5f) * 0.65f;
                             const float sl = 0.75f + 0.35f * static_cast<float>(gw);
                             append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - sl * 0.5f, z + gz_o,
                                             0.012f, sl * 0.5f, 0.012f, 6u, 0.22f, 1.35f, 1.55f, 0.90f);
@@ -626,7 +631,9 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     }
     float ground_y = p->floor_y - oy;
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
-    for (float y_try = ground_y + 3.2f; y_try >= ground_y - 3.0f; y_try -= 0.10f) {
+    for (int step = 0; step <= 62; ++step) {
+        const float y_try = (ground_y + 3.2f) - static_cast<float>(step) * 0.10f;
+        if (y_try < ground_y - 3.0f) break;
         if (eval_world_sdf_3d(static_cast<double>(ox + lx_m),
                               static_cast<double>(oy + y_try),
                               static_cast<double>(oz + lz_m), nb) >= 0.0f) {

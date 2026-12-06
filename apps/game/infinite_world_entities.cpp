@@ -196,7 +196,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
 
         float target_ly = home_p.floor_y - origin_gy;
-        for (float y_p = ly + 0.95f; y_p >= ly - 1.35f; y_p -= 0.12f) {
+        for (int step = 0; step < 20; ++step) {
+            const float y_p = (ly + 0.95f) - static_cast<float>(step) * 0.12f;
+            if (y_p < ly - 1.35f) break;
             if (eval_local_sdf(lx, y_p, lz) >= 0.0f) {
                 target_ly = y_p;
                 break;

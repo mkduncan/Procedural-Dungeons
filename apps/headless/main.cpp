@@ -13,12 +13,14 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <exception>
 #include <iostream>
 #include <vector>
 
 // Zero-GPU / Zero-Window Headless Simulation & World Tool:
 // genesis, simulate, stats, region, audit, replay (§2.2, §18.3)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;
     const auto args = tools::CliArgs::parse(argc, argv);
@@ -77,7 +79,13 @@ int main(int argc, char** argv) {
         for (std::int64_t i = 0; i < ticks; ++i) simulation::step_world_tick(w, 50, sim_pool);
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
-            if (sc) (void)sc->save_world_snapshot(w, true);
+            if (!sc || !sc->save_world_snapshot(w, true)) {
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = "failed to write world snapshot: " + world_path;
+                std::cout << err.to_canonical_json() << "\n";
+                return 2;
+            }
         }
         JsonValue out = w.summarize_canonical();
         out["ok"] = true;
@@ -511,4 +519,10 @@ int main(int argc, char** argv) {
     err["error"] = "unknown command: " + cmd;
     std::cout << err.to_canonical_json() << "\n";
     return 2;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

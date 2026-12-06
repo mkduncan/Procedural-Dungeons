@@ -46,7 +46,7 @@ std::wstring utf8_to_wide(std::string_view s) {
 }
 
 LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* self = reinterpret_cast<Platform*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    auto* self = reinterpret_cast<Platform*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)); // NOLINT(performance-no-int-to-ptr)
     if (!self) {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
@@ -87,10 +87,10 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INPUT: {
         // HID 0x01/0x02 raw mouse deltas (§17)
         UINT sz = 0;
-        GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz, sizeof(RAWINPUTHEADER));
+        GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz, sizeof(RAWINPUTHEADER)); // NOLINT(performance-no-int-to-ptr)
         if (sz > 0 && sz <= 256u) {
             std::uint8_t buf[256];
-            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) == sz) {
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) == sz) { // NOLINT(performance-no-int-to-ptr)
                 const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                 if (raw->header.dwType == RIM_TYPEMOUSE) {
                     in.raw_mouse_dx += static_cast<float>(raw->data.mouse.lLastX);

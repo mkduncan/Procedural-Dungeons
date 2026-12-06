@@ -192,7 +192,7 @@ GlyphAtlas512::AtlasRect GlyphAtlas512::ensure_glyph_cached(GlyphKey key) {
 void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
     auto plot = [&](int lx, int ly, std::uint8_t val = 255u) {
         if (lx < 0 || lx >= kCellW || ly < 0 || ly >= kCellH) return;
-        pixels_[static_cast<std::size_t>((oy + ly) * static_cast<int>(kAtlasSize) + (ox + lx))] = val;
+        pixels_[static_cast<std::size_t>(oy + ly) * static_cast<std::size_t>(kAtlasSize) + static_cast<std::size_t>(ox + lx)] = val;
     };
 
     // 1. ASCII [0x20.0x7E]: blit 5x7 base glyph into rows 4.10, cols 1.5

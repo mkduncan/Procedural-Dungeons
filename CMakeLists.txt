@@ -4,6 +4,7 @@ project(ISLWE VERSION 2.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(ISLWE_HEADLESS_ONLY "Build only headless libraries, CLI tools, and Gates 1-7 (no Vulkan or GUI)" OFF)
 option(ISLWE_SANITIZE "Enable AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) or ASan (MSVC)" OFF)

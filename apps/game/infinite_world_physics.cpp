@@ -728,7 +728,9 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
             // Find observed walkable floor directly beneath the visible point
             const float tx = lx_m + rx * dist;
             const float tz = lz_m + rz * dist;
-            for (float y_probe = fy + 1.1f; y_probe >= fy - 1.6f; y_probe -= 0.25f) {
+            for (int step = 0; step <= 11; ++step) {
+                const float y_probe = (fy + 1.1f) - static_cast<float>(step) * 0.25f;
+                if (y_probe < fy - 1.6f) break;
                 if (eval_local_sdf(tx, y_probe, tz) >= 0.0f &&
                     eval_local_sdf(tx, y_probe + 0.55f, tz) < -0.28f) {
                     const Vec3Mm obs_mm{

@@ -1,9 +1,11 @@
 #include "islwe/tools/tools_common.hpp"
 
+#include <cstdio>
+#include <exception>
 #include <iostream>
 
 // .islwepak Deterministic Content Packager & Sandbox Verifier (§2.2, §18.3, §19)
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     using namespace islwe;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
@@ -48,4 +50,10 @@ int main(int argc, char** argv) {
 
     std::cout << j.to_canonical_json() << "\n";
     return j["ok"].as_bool() ? 0 : 1;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "fatal: %s\n", e.what());
+    return 1;
+} catch (...) {
+    std::fputs("fatal: unknown exception\n", stderr);
+    return 1;
 }

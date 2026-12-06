@@ -207,7 +207,9 @@ struct MeshBuilder {
     void add_xpbd_banner(int nx, int ny, float width, float height, float r, float g, float b) {
         std::vector<std::array<float, 3>> pos(static_cast<std::size_t>((nx + 1) * (ny + 1)));
         std::vector<bool> pinned(pos.size(), false);
-        auto idx = [nx](int ix, int iy) { return static_cast<std::size_t>(iy * (nx + 1) + ix); };
+        auto idx = [nx](int ix, int iy) {
+            return static_cast<std::size_t>(iy) * static_cast<std::size_t>(nx + 1) + static_cast<std::size_t>(ix);
+        };
 
         for (int iy = 0; iy <= ny; ++iy) {
             for (int ix = 0; ix <= nx; ++ix) {

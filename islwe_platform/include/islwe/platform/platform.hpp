@@ -172,7 +172,9 @@ private:
     std::uint32_t width_{1440};
     std::uint32_t height_{900};
     NativeWindowHandle handle_{};
+#ifndef _WIN32
     void* linux_state_{nullptr};
+#endif
     InputState input_{};
 };
 

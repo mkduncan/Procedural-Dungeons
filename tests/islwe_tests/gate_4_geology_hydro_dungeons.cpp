@@ -126,8 +126,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // Gently southward-graded subterranean gallery floor sloping from (0,0,0) down into (0,0,1)
         for (int z = 0; z < 32; ++z) {
             for (int x = 0; x < 32; ++x) {
-                g0.floor_mm[static_cast<std::size_t>(z * 32 + x)]      = 2'000 - z * 40;
-                nb_grid.floor_mm[static_cast<std::size_t>(z * 32 + x)] = 680 - z * 20;
+                g0.floor_mm[static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x)]      = 2'000 - z * 40;
+                nb_grid.floor_mm[static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x)] = 680 - z * 20;
             }
         }
         w.Hcal.chambers[0].water_mL += 600'000LL;

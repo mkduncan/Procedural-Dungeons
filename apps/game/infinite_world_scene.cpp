@@ -651,7 +651,8 @@ std::vector<ChunkMapEntry> InfiniteWorldStreamer::map_snapshot(int radius, std::
     const int r = std::clamp(radius, 1, 5);
     const std::int64_t cy = origin_chunk_.y + slice_dy;
     std::vector<ChunkMapEntry> out;
-    out.reserve(static_cast<std::size_t>((2 * r + 1) * (2 * r + 1)));
+    const std::size_t side = static_cast<std::size_t>(r) * 2u + 1u;
+    out.reserve(side * side);
 
     for (std::int64_t dz = -r; dz <= r; ++dz) {
         for (std::int64_t dx = -r; dx <= r; ++dx) {
