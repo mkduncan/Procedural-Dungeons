@@ -19,9 +19,6 @@
 #ifdef ISLWE_HAS_XCB
 #include <xcb/xcb.h>
 #endif
-#ifdef ISLWE_HAS_WAYLAND
-#include <wayland-client.h>
-#endif
 #endif
 
 namespace islwe::platform {
@@ -202,174 +199,7 @@ struct LinuxPlatformState {
     xcb_atom_t utf8_string_atom{0};
     std::array<std::uint32_t, 256> xcb_keysyms{};
 #endif
-
-#ifdef ISLWE_HAS_WAYLAND
-    wl_display* wl_disp{nullptr};
-    wl_registry* wl_reg{nullptr};
-    wl_compositor* wl_comp{nullptr};
-    wl_shell* wl_sh{nullptr};
-    wl_surface* wl_surf{nullptr};
-    wl_shell_surface* wl_sh_surf{nullptr};
-    wl_seat* wl_st{nullptr};
-    wl_pointer* wl_ptr{nullptr};
-    wl_keyboard* wl_kbd{nullptr};
-#endif
 };
-
-#ifdef ISLWE_HAS_WAYLAND
-void wl_ptr_enter(void*, wl_pointer*, std::uint32_t, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
-    (void)sx; (void)sy;
-}
-void wl_ptr_leave(void*, wl_pointer*, std::uint32_t, wl_surface*) {}
-void wl_ptr_motion(void* data, wl_pointer*, std::uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
-    auto* st = static_cast<LinuxPlatformState*>(data);
-    if (!st || !st->owner) return;
-    auto& in = st->owner->mutable_input();
-    const float mx = static_cast<float>(wl_fixed_to_double(sx));
-    const float my = static_cast<float>(wl_fixed_to_double(sy));
-    if (st->has_last_mouse) {
-        in.raw_mouse_dx += (mx - st->last_mouse_x);
-        in.raw_mouse_dy += (my - st->last_mouse_y);
-    }
-    st->last_mouse_x = mx;
-    st->last_mouse_y = my;
-    st->has_last_mouse = true;
-    in.mouse_x = mx;
-    in.mouse_y = my;
-}
-void wl_ptr_button(void* data, wl_pointer*, std::uint32_t, std::uint32_t, std::uint32_t button, std::uint32_t state_w) {
-    auto* st = static_cast<LinuxPlatformState*>(data);
-    if (!st || !st->owner) return;
-    auto& in = st->owner->mutable_input();
-    const bool down = (state_w == WL_POINTER_BUTTON_STATE_PRESSED);
-    if (button == 0x110u) { // BTN_LEFT
-        if (down && !in.lmb_down) in.lmb_pressed = true;
-        in.lmb_down = down;
-    } else if (button == 0x111u) { // BTN_RIGHT
-        if (down && !in.rmb_down) in.rmb_pressed = true;
-        in.rmb_down = down;
-    }
-}
-void wl_ptr_axis(void*, wl_pointer*, std::uint32_t, std::uint32_t, wl_fixed_t) {}
-void wl_ptr_frame(void*, wl_pointer*) {}
-void wl_ptr_axis_source(void*, wl_pointer*, std::uint32_t) {}
-void wl_ptr_axis_stop(void*, wl_pointer*, std::uint32_t, std::uint32_t) {}
-void wl_ptr_axis_discrete(void*, wl_pointer*, std::uint32_t, std::int32_t) {}
-#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
-void wl_ptr_axis_value120(void*, wl_pointer*, std::uint32_t, std::int32_t) {}
-#endif
-#ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
-void wl_ptr_axis_relative_direction(void*, wl_pointer*, std::uint32_t, std::uint32_t) {}
-#endif
-
-const wl_pointer_listener kWlPointerListener = []() {
-    wl_pointer_listener l{};
-    l.enter = wl_ptr_enter;
-    l.leave = wl_ptr_leave;
-    l.motion = wl_ptr_motion;
-    l.button = wl_ptr_button;
-    l.axis = wl_ptr_axis;
-    l.frame = wl_ptr_frame;
-    l.axis_source = wl_ptr_axis_source;
-    l.axis_stop = wl_ptr_axis_stop;
-    l.axis_discrete = wl_ptr_axis_discrete;
-#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
-    l.axis_value120 = wl_ptr_axis_value120;
-#endif
-#ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
-    l.axis_relative_direction = wl_ptr_axis_relative_direction;
-#endif
-    return l;
-}();
-
-void wl_kbd_keymap(void*, wl_keyboard*, std::uint32_t, std::int32_t fd, std::uint32_t) {
-    if (fd >= 0) close(fd);
-}
-void wl_kbd_enter(void*, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*) {}
-void wl_kbd_leave(void*, wl_keyboard*, std::uint32_t, wl_surface*) {}
-void wl_kbd_key(void* data, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t key, std::uint32_t state_w) {
-    auto* st = static_cast<LinuxPlatformState*>(data);
-    if (!st || !st->owner) return;
-    const int vk = map_evdev_key_to_vk(key);
-    if (vk > 0 && vk < 256) {
-        auto& in = st->owner->mutable_input();
-        const bool down = (state_w == WL_KEYBOARD_KEY_STATE_PRESSED);
-        if (down && !in.keys[static_cast<std::size_t>(vk)]) {
-            in.keys_pressed[static_cast<std::size_t>(vk)] = true;
-        }
-        in.keys[static_cast<std::size_t>(vk)] = down;
-    }
-}
-void wl_kbd_modifiers(void*, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
-void wl_kbd_repeat_info(void*, wl_keyboard*, std::int32_t, std::int32_t) {}
-
-const wl_keyboard_listener kWlKeyboardListener = []() {
-    wl_keyboard_listener l{};
-    l.keymap = wl_kbd_keymap;
-    l.enter = wl_kbd_enter;
-    l.leave = wl_kbd_leave;
-    l.key = wl_kbd_key;
-    l.modifiers = wl_kbd_modifiers;
-    l.repeat_info = wl_kbd_repeat_info;
-    return l;
-}();
-
-void wl_seat_capabilities(void* data, wl_seat* seat, std::uint32_t caps) {
-    auto* st = static_cast<LinuxPlatformState*>(data);
-    if (!st) return;
-    if ((caps & WL_SEAT_CAPABILITY_POINTER) != 0u && !st->wl_ptr) {
-        st->wl_ptr = wl_seat_get_pointer(seat);
-        if (st->wl_ptr) wl_pointer_add_listener(st->wl_ptr, &kWlPointerListener, st);
-    }
-    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0u && !st->wl_kbd) {
-        st->wl_kbd = wl_seat_get_keyboard(seat);
-        if (st->wl_kbd) wl_keyboard_add_listener(st->wl_kbd, &kWlKeyboardListener, st);
-    }
-}
-void wl_seat_name(void*, wl_seat*, const char*) {}
-
-const wl_seat_listener kWlSeatListener = []() {
-    wl_seat_listener l{};
-    l.capabilities = wl_seat_capabilities;
-    l.name = wl_seat_name;
-    return l;
-}();
-
-void wl_sh_ping(void*, wl_shell_surface* sh_surf, std::uint32_t serial) {
-    wl_shell_surface_pong(sh_surf, serial);
-}
-void wl_sh_configure(void*, wl_shell_surface*, std::uint32_t, std::int32_t, std::int32_t) {}
-void wl_sh_popup_done(void*, wl_shell_surface*) {}
-
-const wl_shell_surface_listener kWlShellSurfListener = []() {
-    wl_shell_surface_listener l{};
-    l.ping = wl_sh_ping;
-    l.configure = wl_sh_configure;
-    l.popup_done = wl_sh_popup_done;
-    return l;
-}();
-
-void wl_reg_global(void* data, wl_registry* reg, std::uint32_t name, const char* iface, std::uint32_t ver) {
-    auto* st = static_cast<LinuxPlatformState*>(data);
-    if (!st || !iface) return;
-    if (std::strcmp(iface, wl_compositor_interface.name) == 0) {
-        st->wl_comp = static_cast<wl_compositor*>(wl_registry_bind(reg, name, &wl_compositor_interface, std::min<std::uint32_t>(ver, 4u)));
-    } else if (std::strcmp(iface, wl_shell_interface.name) == 0) {
-        st->wl_sh = static_cast<wl_shell*>(wl_registry_bind(reg, name, &wl_shell_interface, 1u));
-    } else if (std::strcmp(iface, wl_seat_interface.name) == 0) {
-        st->wl_st = static_cast<wl_seat*>(wl_registry_bind(reg, name, &wl_seat_interface, std::min<std::uint32_t>(ver, 5u)));
-        if (st->wl_st) wl_seat_add_listener(st->wl_st, &kWlSeatListener, st);
-    }
-}
-void wl_reg_remove(void*, wl_registry*, std::uint32_t) {}
-
-const wl_registry_listener kWlRegistryListener = []() {
-    wl_registry_listener l{};
-    l.global = wl_reg_global;
-    l.global_remove = wl_reg_remove;
-    return l;
-}();
-#endif
 
 #ifdef ISLWE_HAS_XCB
 xcb_atom_t intern_xcb_atom(xcb_connection_t* conn, std::string_view name) {
@@ -450,60 +280,6 @@ bool Platform::init(const WindowConfig& cfg) {
     auto* st = new LinuxPlatformState();
     st->owner = this;
     linux_state_ = st;
-
-    const char* force_xcb = std::getenv("ISLWE_FORCE_XCB");
-    const char* force_wl  = std::getenv("ISLWE_FORCE_WAYLAND");
-    const char* wl_env    = std::getenv("WAYLAND_DISPLAY");
-
-#ifdef ISLWE_HAS_WAYLAND
-    if ((!force_xcb || std::strcmp(force_xcb, "1") != 0) &&
-        ((wl_env && wl_env[0] != '\0') || (force_wl && std::strcmp(force_wl, "1") == 0)))
-    {
-        st->wl_disp = wl_display_connect(nullptr);
-        if (st->wl_disp) {
-            st->wl_reg = wl_display_get_registry(st->wl_disp);
-            if (st->wl_reg) {
-                wl_registry_add_listener(st->wl_reg, &kWlRegistryListener, st);
-                wl_display_roundtrip(st->wl_disp);
-                wl_display_roundtrip(st->wl_disp);
-            }
-            const bool allow_bare_wl = (force_wl && std::strcmp(force_wl, "1") == 0);
-            if (st->wl_comp && (st->wl_sh || allow_bare_wl)) {
-                st->wl_surf = wl_compositor_create_surface(st->wl_comp);
-                if (st->wl_surf) {
-                    if (st->wl_sh) {
-                        st->wl_sh_surf = wl_shell_get_shell_surface(st->wl_sh, st->wl_surf);
-                        if (st->wl_sh_surf) {
-                            wl_shell_surface_add_listener(st->wl_sh_surf, &kWlShellSurfListener, st);
-                            wl_shell_surface_set_toplevel(st->wl_sh_surf);
-                            wl_shell_surface_set_title(st->wl_sh_surf, cfg.title.c_str());
-                        }
-                    }
-                    wl_surface_commit(st->wl_surf);
-                    wl_display_flush(st->wl_disp);
-                    handle_.backend = WindowBackend::Wayland;
-                    handle_.native_window = st->wl_surf;
-                    handle_.native_instance = st->wl_disp;
-                    has_window_ = true;
-                    return true;
-                }
-            }
-            // Clean up partial Wayland connection and fall through to XCB / XWayland
-            if (st->wl_kbd) { wl_keyboard_destroy(st->wl_kbd); st->wl_kbd = nullptr; }
-            if (st->wl_ptr) { wl_pointer_destroy(st->wl_ptr); st->wl_ptr = nullptr; }
-            if (st->wl_st)  { wl_seat_destroy(st->wl_st); st->wl_st = nullptr; }
-            if (st->wl_sh)  { wl_shell_destroy(st->wl_sh); st->wl_sh = nullptr; }
-            if (st->wl_comp){ wl_compositor_destroy(st->wl_comp); st->wl_comp = nullptr; }
-            if (st->wl_reg) { wl_registry_destroy(st->wl_reg); st->wl_reg = nullptr; }
-            wl_display_disconnect(st->wl_disp);
-            st->wl_disp = nullptr;
-        }
-    }
-#else
-    (void)force_xcb;
-    (void)force_wl;
-    (void)wl_env;
-#endif
 
 #ifdef ISLWE_HAS_XCB
     int screen_num = 0;
@@ -605,17 +381,6 @@ void Platform::shutdown() {
             close(st->js_fd);
             st->js_fd = -1;
         }
-#ifdef ISLWE_HAS_WAYLAND
-        if (st->wl_sh_surf) wl_shell_surface_destroy(st->wl_sh_surf);
-        if (st->wl_surf)    wl_surface_destroy(st->wl_surf);
-        if (st->wl_kbd)     wl_keyboard_destroy(st->wl_kbd);
-        if (st->wl_ptr)     wl_pointer_destroy(st->wl_ptr);
-        if (st->wl_st)      wl_seat_destroy(st->wl_st);
-        if (st->wl_sh)      wl_shell_destroy(st->wl_sh);
-        if (st->wl_comp)    wl_compositor_destroy(st->wl_comp);
-        if (st->wl_reg)     wl_registry_destroy(st->wl_reg);
-        if (st->wl_disp)    wl_display_disconnect(st->wl_disp);
-#endif
 #ifdef ISLWE_HAS_XCB
         if (st->xcb_conn) {
             if (st->xcb_win != 0) {
@@ -678,17 +443,6 @@ void Platform::poll_events() {
 #else
     if (!linux_state_) return;
     auto* st = static_cast<LinuxPlatformState*>(linux_state_);
-
-#ifdef ISLWE_HAS_WAYLAND
-    if (handle_.backend == WindowBackend::Wayland && st->wl_disp) {
-        wl_display_dispatch_pending(st->wl_disp);
-        wl_display_flush(st->wl_disp);
-        if (wl_display_prepare_read(st->wl_disp) == 0) {
-            wl_display_read_events(st->wl_disp);
-            wl_display_dispatch_pending(st->wl_disp);
-        }
-    }
-#endif
 
 #ifdef ISLWE_HAS_XCB
     if (handle_.backend == WindowBackend::Xcb && st->xcb_conn) {
@@ -878,13 +632,6 @@ void Platform::set_title(std::string_view title) {
 #else
     if (!has_window_ || !linux_state_) return;
     auto* st = static_cast<LinuxPlatformState*>(linux_state_);
-#ifdef ISLWE_HAS_WAYLAND
-    if (handle_.backend == WindowBackend::Wayland && st->wl_sh_surf) {
-        const std::string s(title);
-        wl_shell_surface_set_title(st->wl_sh_surf, s.c_str());
-        wl_display_flush(st->wl_disp);
-    }
-#endif
 #ifdef ISLWE_HAS_XCB
     if (handle_.backend == WindowBackend::Xcb && st->xcb_conn && st->xcb_win != 0) {
         xcb_change_property(st->xcb_conn, XCB_PROP_MODE_REPLACE, st->xcb_win,

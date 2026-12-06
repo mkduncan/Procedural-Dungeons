@@ -94,7 +94,12 @@ int main(int argc, char** argv) {
         if (!plat.init(wcfg)) return 1;
     }
     render::VulkanRenderer vk;
-    render::RendererInitOptions ropts{offscreen ? 1440u : plat.width(), offscreen ? 900u : plat.height(), offscreen, 512u, plat.native_handle()};
+    render::RendererInitOptions ropts{};
+    ropts.width = offscreen ? 1440u : plat.width();
+    ropts.height = offscreen ? 900u : plat.height();
+    ropts.offscreen = offscreen;
+    ropts.shadow_cubemap_size = 512u;
+    ropts.window = plat.native_handle();
     if (!vk.init(ropts).ok()) return 1;
 
     text::GlyphAtlas512 atlas;

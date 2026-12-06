@@ -107,6 +107,7 @@ struct RendererInitOptions {
     std::uint32_t width{1440};
     std::uint32_t height{900};
     bool offscreen{false}; // True = headless Vulkan offscreen image (zero window needed!)
+    bool enable_validation{false}; // Also enabled via ISLWE_VK_VALIDATION=1 environment variable
     std::uint32_t shadow_cubemap_size{512};
     platform::NativeWindowHandle window{};
 };
@@ -118,6 +119,9 @@ struct RendererTelemetry {
     bool offscreen{false};
     bool dynamic_rendering{false};
     bool synchronization2{false};
+    bool queue_submit2{false};
+    bool validation_active{false};
+    std::uint32_t validation_errors{0};
     std::uint32_t width{0};
     std::uint32_t height{0};
     std::uint32_t shadow_cubemap_size{512};
