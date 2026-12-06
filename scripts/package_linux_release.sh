@@ -114,7 +114,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         errlog="$STAGE_ROOT/xcb_${script}.err"
         # shellcheck disable=SC2086
         xvfb-run -a -s "-screen 0 1280x720x24" env LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
-            "$DIST/$script" $flags 2>"$errlog"
+            "$DIST/$script" $flags >"$errlog" 2>&1
         cat "$errlog" >&2
         grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
     done
@@ -147,7 +147,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         errlog="$STAGE_ROOT/wl_${script}.err"
         # shellcheck disable=SC2086
         WAYLAND_DISPLAY=wayland-islwe-pkg LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
-            "$DIST/$script" $flags 2>"$errlog"
+            "$DIST/$script" $flags >"$errlog" 2>&1
         cat "$errlog" >&2
         grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
     done

@@ -5,8 +5,12 @@
 # while suppressing only driver-owned, process-lifetime allocations inside the
 # Vulkan loader, Mesa Gallium/Lavapipe software ICD, and its LLVM JIT backend.
 #
-# Every entry below is intentionally scoped to external driver shared objects
-# (never to islwe_* symbols or application code).
+# Why the CI sanitizer job preloads libvulkan_lvp.so via LD_PRELOAD:
+#   vkDestroyInstance() calls dlclose() on Mesa's ICD before LSan runs at
+#   process exit, which would unmap Lavapipe's symbols and turn driver frames
+#   into `(<unknown module>)`. Preloading the ICD keeps its ELF mapping intact
+#   so LSan resolves every frame accurately and only driver-owned shared
+#   objects below are ever matched (never islwe_* or application code).
 
 leak:libvulkan_lvp.so
 leak:libvulkan.so

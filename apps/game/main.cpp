@@ -539,7 +539,7 @@ struct PlayState {
     std::int64_t radar_slice_dy{0};
     float hoist_sfx_cd{0.0f};
     float surge_sfx_cd{0.0f};
-    std::filesystem::path save_file_path{};
+    std::filesystem::path save_file_path;
     std::string caption{"WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-4 Craft/Shore | V Voice "
                         "| F5/F9 Save/Load"};
     ChunkCoord3D prev_acoustics_chunk{999999, 999999, 999999};

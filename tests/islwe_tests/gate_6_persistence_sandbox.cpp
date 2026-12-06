@@ -145,7 +145,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             const auto fb_path = tmp_dir / "dual_superblock_fallback.islwe";
             std::filesystem::copy_file(ab_path, fb_path, std::filesystem::copy_options::overwrite_existing);
             std::fstream fs(fb_path, std::ios::binary | std::ios::in | std::ios::out);
-            fs.seekp(static_cast<std::streamoff>(sb3_off + 72u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(sb3_off) + 72, std::ios::beg);
             char bad = '\x5A';
             fs.write(&bad, 1);
             fs.close();
@@ -164,7 +164,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             const auto dir_bad_path = tmp_dir / "dual_superblock_bad_dir.islwe";
             std::filesystem::copy_file(ab_path, dir_bad_path, std::filesystem::copy_options::overwrite_existing);
             std::fstream fs(dir_bad_path, std::ios::binary | std::ios::in | std::ios::out);
-            fs.seekp(static_cast<std::streamoff>(dir3_off + 64u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(dir3_off) + 64, std::ios::beg);
             char bad = '\xA5';
             fs.write(&bad, 1);
             fs.close();
@@ -181,11 +181,11 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(!c.directory().empty());
             const std::uint64_t seg_off = c.directory().back().record_offset;
             std::fstream fs(seg_bad_path, std::ios::binary | std::ios::in | std::ios::out);
-            fs.seekp(static_cast<std::streamoff>(seg_off + 64u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(seg_off) + 64, std::ios::beg);
             char orig = 0;
             fs.read(&orig, 1);
             orig ^= static_cast<char>(0xFF);
-            fs.seekp(static_cast<std::streamoff>(seg_off + 64u), std::ios::beg);
+            fs.seekp(static_cast<std::streamoff>(seg_off) + 64, std::ios::beg);
             fs.write(&orig, 1);
             fs.close();
 

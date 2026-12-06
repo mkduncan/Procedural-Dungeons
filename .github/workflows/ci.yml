@@ -332,7 +332,7 @@ jobs:
             errlog="/tmp/gcc_xcb_${script}.err"
             # shellcheck disable=SC2086
             xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
-              sh "./$script" $flags 2>"$errlog"
+              sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
             grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
           done
@@ -357,7 +357,7 @@ jobs:
             errlog="/tmp/gcc_wl_${script}.err"
             # shellcheck disable=SC2086
             WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
-              sh "./$script" $flags 2>"$errlog"
+              sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
             grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
           done
@@ -494,7 +494,7 @@ jobs:
             errlog="/tmp/clang_xcb_${script}.err"
             # shellcheck disable=SC2086
             xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
-              sh "./$script" $flags 2>"$errlog"
+              sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
             grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
           done
@@ -519,7 +519,7 @@ jobs:
             errlog="/tmp/clang_wl_${script}.err"
             # shellcheck disable=SC2086
             WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
-              sh "./$script" $flags 2>"$errlog"
+              sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
             grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
           done
@@ -611,7 +611,9 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
-          ctest --preset sanitizer -R gate_8 --output-on-failure
+          LVP_LIB="$(python3 -c "import json; print(json.load(open('/usr/share/vulkan/icd.d/lvp_icd.x86_64.json'))['ICD']['library_path'])")"
+          echo "Preloading Lavapipe ICD to retain driver symbols across vkDestroyInstance() dlclose: $LVP_LIB"
+          LD_PRELOAD="$LVP_LIB" ctest --preset sanitizer -R gate_8 --output-on-failure
 
   cross-compiler-determinism:
     name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
