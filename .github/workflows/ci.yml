@@ -2,6 +2,10 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
   pull_request:
   workflow_dispatch:
 
@@ -14,39 +18,76 @@ concurrency:
 
 env:
   DETERMINISM_SEEDS: "42 108 777 2026 99999"
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
 
 jobs:
-  windows-msvc:
-    name: Windows x64 (MSVC Determinism)
-    runs-on: windows-latest
+  format-and-tidy:
+    name: Format & Static Analysis (clang-format-18 / clang-tidy-18)
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Resolve latest LunarG Vulkan SDK version
-        id: vkver
-        shell: pwsh
+      - name: Install clang-format-18, clang-tidy-18, Clang 18, and build headers
         run: |
-          $ver = (Invoke-WebRequest -UseBasicParsing "https://vulkan.lunarg.com/sdk/latest/windows.txt").Content.Trim()
-          if (-not $ver) { throw "Failed to resolve latest Vulkan SDK version" }
-          Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved Vulkan SDK version: $ver"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-format-18 clang-tidy-18 clang-18 libc++-18-dev libc++abi-18-dev \
+            ninja-build cmake libvulkan-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev glslang-tools python3
+          clang-format-18 --version
+          clang-tidy-18 --version
+          clang++-18 --version
 
-      - name: Cache Vulkan SDK
+      - name: Check C++ formatting (clang-format-18)
+        run: |
+          python3 scripts/check_format.py --clang-format clang-format-18
+
+      - name: Configure and generate SPIR-V / Wayland headers for clang-tidy-18
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
+            -DISLWE_ENABLE_GPU_TESTS=ON
+          cmake --build --preset determinism --target islwe_render_vk islwe_platform
+
+      - name: Run clang-tidy-18 across all C++ translation units
+        run: |
+          python3 scripts/run_clang_tidy.py \
+            --build-dir build/determinism \
+            --clang-tidy clang-tidy-18 \
+            --warnings-as-errors
+
+  windows-msvc:
+    name: Windows x64 (MSVC Determinism)
+    runs-on: windows-2025
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
         id: vkcache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: C:\VulkanSDK\${{ steps.vkver.outputs.version }}
-          key: vulkan-sdk-win64-${{ steps.vkver.outputs.version }}
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
 
-      - name: Install LunarG Vulkan SDK
+      - name: Install and verify pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
         if: steps.vkcache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $ver = "${{ steps.vkver.outputs.version }}"
+          $ver = $env:VULKAN_SDK_VERSION
           $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
           $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
           Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) {
+            throw "Vulkan SDK SHA256 mismatch: expected $($env:VULKAN_SDK_SHA256), got $actual"
+          }
+          Write-Host "Verified Vulkan SDK $ver SHA256: $actual"
           $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
           if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
           Remove-Item -Force $installer
@@ -54,26 +95,27 @@ jobs:
       - name: Configure Vulkan SDK environment
         shell: pwsh
         run: |
-          $sdk = "C:\VulkanSDK\${{ steps.vkver.outputs.version }}"
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
           if (-not (Test-Path "$sdk\Include\vulkan\vulkan.h")) {
-            $found = Get-ChildItem "C:\VulkanSDK" -Directory | Select-Object -Last 1 -ExpandProperty FullName
-            if ($found) { $sdk = $found }
+            throw "Expected pinned Vulkan SDK headers at $sdk\Include\vulkan\vulkan.h"
           }
           Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
           Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
           & "$sdk\Bin\glslc.exe" --version
 
       - name: Setup MSVC x64 Developer Command Prompt
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         with:
           arch: x64
 
-      - name: Ensure Ninja is installed
+      - name: Record toolchain versions and ensure Ninja is installed
         shell: pwsh
         run: |
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
             choco install ninja -y --no-progress
           }
+          cl 2>&1 | Select-Object -First 2
+          cmake --version
           ninja --version
 
       - name: Configure and build (Determinism preset)
@@ -82,7 +124,7 @@ jobs:
           cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build --preset determinism
 
-      - name: Run per-gate CTest suite and print assertion counts (Gates 1-7; hosted runner has no GPU)
+      - name: Run per-gate CTest suite and README --skip-gpu command (Gates 1-7; hosted runner has no GPU)
         shell: pwsh
         run: |
           ctest --preset determinism --output-on-failure
@@ -90,7 +132,7 @@ jobs:
           & "build\determinism\tests\islwe_tests\islwe_tests.exe" --skip-gpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run CLI, version, smoke, budget, replay, and determinism checks
+      - name: Run CLI, version, smoke, median budget/bench, replay, and determinism checks
         shell: pwsh
         run: |
           $bin = "build\determinism\apps"
@@ -107,10 +149,25 @@ jobs:
             & "$bin\$exe" --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          & "$bin\game\islwe_game.exe" --determinism-check --threads 4
+          $det42 = & "$bin\game\islwe_game.exe" --determinism-check --seed 42 --threads 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\game\islwe_game.exe" --verify-budgets --frames 20 --threads 4
+          Write-Host $det42
+          $det2026 = & "$bin\game\islwe_game.exe" --determinism-check --seed 2026 --threads 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host $det2026
+          if (($det42 | ConvertFrom-Json).digest -eq ($det2026 | ConvertFrom-Json).digest) {
+            throw "--determinism-check ignored --seed (identical digests for 42 and 2026)"
+          }
+          $budJson = & "$bin\game\islwe_game.exe" --verify-budgets --runs 3 --frames 20 --threads 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host $budJson
+          [System.IO.File]::WriteAllText("$PWD\budgets-windows-msvc.json", $budJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
+
+          $benchJson = & "$bin\bench\islwe_bench.exe" --runs 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host $benchJson
+          [System.IO.File]::WriteAllText("$PWD\bench-windows-msvc.json", $benchJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
+
           & "$bin\game\islwe_game.exe" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\showcase\islwe_showcase.exe" --smoke
@@ -121,22 +178,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\worldtool\islwe_worldtool.exe" slo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\bench\islwe_bench.exe"
+          & "$bin\mediagen\islwe_mediagen.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\assetc\islwe_assetc.exe" --help | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\headless\islwe_headless.exe" record --seed 42 --ticks 20 --out "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\game\islwe_game.exe" --play --no-gpu --frames 6 --seed 42 --record-replay "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
+          & "$bin\game\islwe_game.exe" --play --no-gpu --frames 20 --seed 2026 --record-replay "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Record fixed-seed simulation (1T & 4T) and geometry hashes (MSVC)
+      - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
         shell: pwsh
         run: |
           $hl = "build\determinism\apps\headless\islwe_headless.exe"
           $gm = "build\determinism\apps\game\islwe_game.exe"
+          $bn = "build\determinism\apps\bench\islwe_bench.exe"
           $out = @()
           foreach ($s in ($env:DETERMINISM_SEEDS -split " ")) {
             $g = & $hl genesis --seed $s --years 200
@@ -145,34 +205,49 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sim4 = & $hl simulate --seed $s --ticks 40 --threads 4
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $sim1Norm = $sim1 -replace '"threads_used":\d+', '"threads_used":N'
-            $sim4Norm = $sim4 -replace '"threads_used":\d+', '"threads_used":N'
-            if ($sim1Norm -ne $sim4Norm) { throw "1T vs 4T simulation mismatch on seed ${s}: $sim1 vs $sim4" }
+            if (($sim1 -replace '"threads_used":\d+', '"threads_used":N') -ne ($sim4 -replace '"threads_used":\d+', '"threads_used":N')) {
+              throw "1T vs 4T simulation mismatch on seed ${s}: $sim1 vs $sim4"
+            }
+            $hvy1 = & $hl simulate-heavy --seed $s --ticks 80 --threads 1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $hvy4 = & $hl simulate-heavy --seed $s --ticks 80 --threads 4
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (($hvy1 -replace '"threads_used":\d+', '"threads_used":N') -ne ($hvy4 -replace '"threads_used":\d+', '"threads_used":N')) {
+              throw "1T vs 4T simulate-heavy mismatch on seed ${s}: $hvy1 vs $hvy4"
+            }
             $hg = & $hl hash-geometry --seed $s
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $gg = & $gm --hash-geometry --seed $s
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $aud = & $bn --hash-audio --seed $s
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $out += "SEED_${s}_GENESIS: $g"
             $out += "SEED_${s}_SIM40: $sim1"
             $out += "SEED_${s}_SIM40_4T: $sim4"
+            $out += "SEED_${s}_SIMHEAVY80: $hvy1"
+            $out += "SEED_${s}_SIMHEAVY80_4T: $hvy4"
             $out += "SEED_${s}_HEADLESS_GEOM: $hg"
             $out += "SEED_${s}_GAME_GEOM: $gg"
+            $out += "SEED_${s}_AUDIO_MIX: $aud"
           }
           [System.IO.File]::WriteAllText("$PWD\hashes-windows-msvc.txt", ($out -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
           Get-Content hashes-windows-msvc.txt
 
-      - name: Upload MSVC world and geometry hashes
-        uses: actions/upload-artifact@v4
+      - name: Upload MSVC hashes and benchmark JSON
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hashes-windows-msvc
-          path: hashes-windows-msvc.txt
+          path: |
+            hashes-windows-msvc.txt
+            bench-windows-msvc.json
+            budgets-windows-msvc.json
 
   linux-gcc:
     name: Linux x64 (GCC 14 Determinism)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and glslangValidator
         run: |
@@ -182,6 +257,8 @@ jobs:
             libwayland-dev libwayland-bin wayland-protocols weston \
             libxcb1-dev libasound2-dev xvfb xauth glslang-tools python3
           g++-14 --version
+          cmake --version
+          ninja --version
           wayland-scanner --version
           weston --version
           glslangValidator --version
@@ -196,7 +273,7 @@ jobs:
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_gcc.log
           cmake --build --preset determinism
 
-      - name: Run full 8-gate CTest suite and verify doc assertion counts (Mesa Lavapipe)
+      - name: Run full 8-gate CTest suite and verify doc/citation/recipe counts (Mesa Lavapipe)
         env:
           LP_NUM_THREADS: "2"
         run: |
@@ -212,7 +289,7 @@ jobs:
         run: |
           ./build/determinism/tests/islwe_tests/islwe_tests --gate 8
 
-      - name: Run CLI, smoke, budget, replay, Xvfb XCB, and headless Weston Wayland checks
+      - name: Run CLI, smoke, median budget/bench, replay, Xvfb XCB, Weston Wayland, and Linux tarball smoke checks
         env:
           LP_NUM_THREADS: "2"
         run: |
@@ -228,25 +305,39 @@ jobs:
             bench/islwe_bench; do
             "$BIN/$exe" --version
           done
-          "$BIN/game/islwe_game" --determinism-check --threads 4
-          "$BIN/game/islwe_game" --verify-budgets --frames 20 --threads 4
+          D42="$("$BIN/game/islwe_game" --determinism-check --seed 42 --threads 4)"
+          D2026="$("$BIN/game/islwe_game" --determinism-check --seed 2026 --threads 4)"
+          echo "$D42"
+          echo "$D2026"
+          [ "$D42" != "$D2026" ]
+
+          "$BIN/game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
+          "$BIN/bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
           "$BIN/game/islwe_game" --smoke
           "$BIN/showcase/islwe_showcase" --smoke
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
           "$BIN/worldtool/islwe_worldtool" slo
-          "$BIN/bench/islwe_bench"
+          "$BIN/mediagen/islwe_mediagen"
+          "$BIN/assetc/islwe_assetc" --help >/dev/null
           "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_gcc.replay.json
           "$BIN/headless/islwe_headless" replay --file /tmp/ci_gcc.replay.json
           "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
           "$BIN/game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
 
-          echo "=== Xvfb XCB + ALSA null launcher verification ==="
-          xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null sh ./launch_game.sh --frames 2 --seed 42
-          xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null sh ./launch_qa_showcase.sh --frames 2
-          xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null sh ./launch_editor.sh --frames 2
+          echo "=== Xvfb XCB + ALSA null launcher verification (asserting platform_backend=xcb) ==="
+          for entry in "launch_game.sh:--frames 2 --seed 42" "launch_qa_showcase.sh:--frames 2" "launch_editor.sh:--frames 2"; do
+            script="${entry%%:*}"
+            flags="${entry#*:}"
+            errlog="/tmp/gcc_xcb_${script}.err"
+            # shellcheck disable=SC2086
+            xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
+              sh "./$script" $flags 2>"$errlog"
+            cat "$errlog" >&2
+            grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
+          done
 
-          echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification ==="
+          echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification (asserting platform_backend=wayland) ==="
           mkdir -p /tmp/wl-ci-gcc && chmod 700 /tmp/wl-ci-gcc
           export XDG_RUNTIME_DIR=/tmp/wl-ci-gcc
           weston --backend=headless --no-config --socket=wayland-islwe-ci --width=1280 --height=720 --idle-time=0 > /tmp/weston-gcc.log 2>&1 &
@@ -260,59 +351,83 @@ jobs:
             cat /tmp/weston-gcc.log
             exit 1
           fi
-          WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null sh ./launch_game.sh --frames 2 --seed 42
-          WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null sh ./launch_qa_showcase.sh --frames 2
-          WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null sh ./launch_editor.sh --frames 2
+          for entry in "launch_game.sh:--frames 2 --seed 42" "launch_qa_showcase.sh:--frames 2" "launch_editor.sh:--frames 2"; do
+            script="${entry%%:*}"
+            flags="${entry#*:}"
+            errlog="/tmp/gcc_wl_${script}.err"
+            # shellcheck disable=SC2086
+            WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
+              sh "./$script" $flags 2>"$errlog"
+            cat "$errlog" >&2
+            grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
+          done
           kill "$WESTON_PID" 2>/dev/null || true
           wait "$WESTON_PID" 2>/dev/null || true
           trap - EXIT
 
-      - name: Record fixed-seed simulation (1T & 4T) and geometry hashes (GCC 14)
+          echo "=== Linux release tarball packaging and unpacked smoke test ==="
+          bash scripts/package_linux_release.sh build/determinism ci-smoke /tmp/pkg-smoke-gcc --smoke-test
+
+      - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (GCC 14)
         run: |
           HL="build/determinism/apps/headless/islwe_headless"
           GM="build/determinism/apps/game/islwe_game"
+          BN="build/determinism/apps/bench/islwe_bench"
           : > hashes-linux-gcc.txt
           for s in $DETERMINISM_SEEDS; do
             G="$("$HL" genesis --seed "$s" --years 200)"
             S1="$("$HL" simulate --seed "$s" --ticks 40 --threads 1)"
             S4="$("$HL" simulate --seed "$s" --ticks 40 --threads 4)"
-            S1_NORM="$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
-            S4_NORM="$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
-            if [ "$S1_NORM" != "$S4_NORM" ]; then
+            if [ "$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" != "$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" ]; then
               echo "1T vs 4T simulation mismatch on seed $s: $S1 vs $S4" >&2
+              exit 1
+            fi
+            H1="$("$HL" simulate-heavy --seed "$s" --ticks 80 --threads 1)"
+            H4="$("$HL" simulate-heavy --seed "$s" --ticks 80 --threads 4)"
+            if [ "$(printf '%s' "$H1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" != "$(printf '%s' "$H4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" ]; then
+              echo "1T vs 4T simulate-heavy mismatch on seed $s: $H1 vs $H4" >&2
               exit 1
             fi
             echo "SEED_${s}_GENESIS: $G" >> hashes-linux-gcc.txt
             echo "SEED_${s}_SIM40: $S1" >> hashes-linux-gcc.txt
             echo "SEED_${s}_SIM40_4T: $S4" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_SIMHEAVY80: $H1" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_SIMHEAVY80_4T: $H4" >> hashes-linux-gcc.txt
             echo "SEED_${s}_HEADLESS_GEOM: $("$HL" hash-geometry --seed "$s")" >> hashes-linux-gcc.txt
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-gcc.txt
+            echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-gcc.txt
           done
           cat hashes-linux-gcc.txt
 
-      - name: Upload GCC world and geometry hashes
-        uses: actions/upload-artifact@v4
+      - name: Upload GCC hashes and benchmark JSON
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hashes-linux-gcc
-          path: hashes-linux-gcc.txt
+          path: |
+            hashes-linux-gcc.txt
+            bench-linux-gcc.json
+            budgets-linux-gcc.json
 
   linux-clang:
     name: Linux x64 (Clang 18 Determinism)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, Wayland, Weston, XCB, ALSA, Xvfb, and glslangValidator
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and glslangValidator
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake \
-            libvulkan-dev mesa-vulkan-drivers \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
             libwayland-dev libwayland-bin wayland-protocols weston \
-            libxcb1-dev libasound2-dev xvfb xauth glslang-tools
+            libxcb1-dev libasound2-dev xvfb xauth glslang-tools python3
           clang++-18 --version
+          cmake --version
+          ninja --version
           wayland-scanner --version
+          weston --version
           glslangValidator --version
 
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
@@ -327,14 +442,23 @@ jobs:
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_clang.log
           cmake --build --preset determinism
 
-      - name: Run full 8-gate CTest suite and print assertion counts (Mesa Lavapipe)
+      - name: Run full 8-gate CTest suite and verify doc/citation/recipe counts (Mesa Lavapipe)
         env:
           LP_NUM_THREADS: "2"
         run: |
           ctest --preset determinism --output-on-failure
-          ./build/determinism/tests/islwe_tests/islwe_tests
+          ./build/determinism/tests/islwe_tests/islwe_tests | tee test_counts_clang.log
+          python3 scripts/verify_doc_counts.py --test-log test_counts_clang.log
 
-      - name: Run CLI, smoke, budget, replay, Xvfb XCB, and headless Weston Wayland checks
+      - name: Run Gate 8 under Khronos Vulkan Validation Layers (Mesa Lavapipe)
+        env:
+          LP_NUM_THREADS: "2"
+          ISLWE_VK_VALIDATION: "1"
+          ISLWE_REQUIRE_VK_VALIDATION: "1"
+        run: |
+          ./build/determinism/tests/islwe_tests/islwe_tests --gate 8
+
+      - name: Run CLI, smoke, median budget/bench, replay, Xvfb XCB, and headless Weston Wayland checks
         env:
           LP_NUM_THREADS: "2"
         run: |
@@ -350,25 +474,32 @@ jobs:
             bench/islwe_bench; do
             "$BIN/$exe" --version
           done
-          "$BIN/game/islwe_game" --determinism-check --threads 4
-          "$BIN/game/islwe_game" --verify-budgets --frames 20 --threads 4
+          "$BIN/game/islwe_game" --determinism-check --seed 42 --threads 4
+          "$BIN/game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-clang.json
+          "$BIN/bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-clang.json
           "$BIN/game/islwe_game" --smoke
           "$BIN/showcase/islwe_showcase" --smoke
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
           "$BIN/worldtool/islwe_worldtool" slo
-          "$BIN/bench/islwe_bench"
           "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_clang.replay.json
           "$BIN/headless/islwe_headless" replay --file /tmp/ci_clang.replay.json
           "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
           "$BIN/game/islwe_game" --replay-file /tmp/ci_game_clang.replay.json
 
-          echo "=== Xvfb XCB + ALSA null launcher verification ==="
-          xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null sh ./launch_game.sh --frames 2 --seed 42
-          xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null sh ./launch_qa_showcase.sh --frames 2
-          xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null sh ./launch_editor.sh --frames 2
+          echo "=== Xvfb XCB + ALSA null launcher verification (asserting platform_backend=xcb) ==="
+          for entry in "launch_game.sh:--frames 2 --seed 42" "launch_qa_showcase.sh:--frames 2" "launch_editor.sh:--frames 2"; do
+            script="${entry%%:*}"
+            flags="${entry#*:}"
+            errlog="/tmp/clang_xcb_${script}.err"
+            # shellcheck disable=SC2086
+            xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
+              sh "./$script" $flags 2>"$errlog"
+            cat "$errlog" >&2
+            grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
+          done
 
-          echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification ==="
+          echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification (asserting platform_backend=wayland) ==="
           mkdir -p /tmp/wl-ci-clang && chmod 700 /tmp/wl-ci-clang
           export XDG_RUNTIME_DIR=/tmp/wl-ci-clang
           weston --backend=headless --no-config --socket=wayland-islwe-ci --width=1280 --height=720 --idle-time=0 > /tmp/weston-clang.log 2>&1 &
@@ -382,48 +513,66 @@ jobs:
             cat /tmp/weston-clang.log
             exit 1
           fi
-          WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null sh ./launch_game.sh --frames 2 --seed 42
-          WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null sh ./launch_qa_showcase.sh --frames 2
-          WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null sh ./launch_editor.sh --frames 2
+          for entry in "launch_game.sh:--frames 2 --seed 42" "launch_qa_showcase.sh:--frames 2" "launch_editor.sh:--frames 2"; do
+            script="${entry%%:*}"
+            flags="${entry#*:}"
+            errlog="/tmp/clang_wl_${script}.err"
+            # shellcheck disable=SC2086
+            WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
+              sh "./$script" $flags 2>"$errlog"
+            cat "$errlog" >&2
+            grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
+          done
           kill "$WESTON_PID" 2>/dev/null || true
           wait "$WESTON_PID" 2>/dev/null || true
           trap - EXIT
 
-      - name: Record fixed-seed simulation (1T & 4T) and geometry hashes (Clang 18)
+      - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (Clang 18)
         run: |
           HL="build/determinism/apps/headless/islwe_headless"
           GM="build/determinism/apps/game/islwe_game"
+          BN="build/determinism/apps/bench/islwe_bench"
           : > hashes-linux-clang.txt
           for s in $DETERMINISM_SEEDS; do
             G="$("$HL" genesis --seed "$s" --years 200)"
             S1="$("$HL" simulate --seed "$s" --ticks 40 --threads 1)"
             S4="$("$HL" simulate --seed "$s" --ticks 40 --threads 4)"
-            S1_NORM="$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
-            S4_NORM="$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
-            if [ "$S1_NORM" != "$S4_NORM" ]; then
+            if [ "$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" != "$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" ]; then
               echo "1T vs 4T simulation mismatch on seed $s: $S1 vs $S4" >&2
+              exit 1
+            fi
+            H1="$("$HL" simulate-heavy --seed "$s" --ticks 80 --threads 1)"
+            H4="$("$HL" simulate-heavy --seed "$s" --ticks 80 --threads 4)"
+            if [ "$(printf '%s' "$H1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" != "$(printf '%s' "$H4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" ]; then
+              echo "1T vs 4T simulate-heavy mismatch on seed $s: $H1 vs $H4" >&2
               exit 1
             fi
             echo "SEED_${s}_GENESIS: $G" >> hashes-linux-clang.txt
             echo "SEED_${s}_SIM40: $S1" >> hashes-linux-clang.txt
             echo "SEED_${s}_SIM40_4T: $S4" >> hashes-linux-clang.txt
+            echo "SEED_${s}_SIMHEAVY80: $H1" >> hashes-linux-clang.txt
+            echo "SEED_${s}_SIMHEAVY80_4T: $H4" >> hashes-linux-clang.txt
             echo "SEED_${s}_HEADLESS_GEOM: $("$HL" hash-geometry --seed "$s")" >> hashes-linux-clang.txt
             echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-clang.txt
+            echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-clang.txt
           done
           cat hashes-linux-clang.txt
 
-      - name: Upload Clang world and geometry hashes
-        uses: actions/upload-artifact@v4
+      - name: Upload Clang hashes and benchmark JSON
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hashes-linux-clang
-          path: hashes-linux-clang.txt
+          path: |
+            hashes-linux-clang.txt
+            bench-linux-clang.json
+            budgets-linux-clang.json
 
   linux-sanitizers:
-    name: Linux x64 (Clang 18 ASan + UBSan)
+    name: Linux x64 (Clang 18 ASan + LSan + UBSan)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Clang 18, libc++ 18, Vulkan 1.3 Lavapipe, Wayland, XCB, ALSA, Ninja, and CMake
         run: |
@@ -454,10 +603,11 @@ jobs:
         run: |
           ctest --preset sanitizer -E gate_8 --output-on-failure
 
-      - name: Run Gate 8 (Vulkan 1.3 on Mesa Lavapipe) under ASan + UBSan
+      - name: Run Gate 8 (Vulkan 1.3 on Mesa Lavapipe) under ASan + LSan (driver-scoped suppressions) + UBSan
         env:
           LP_NUM_THREADS: "2"
-          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0:symbolize=1
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_lavapipe.supp:print_suppressions=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
@@ -469,24 +619,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download MSVC hashes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: hashes-windows-msvc
           path: hashes
 
       - name: Download GCC hashes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: hashes-linux-gcc
           path: hashes
 
       - name: Download Clang hashes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: hashes-linux-clang
           path: hashes
 
-      - name: Compare simulation (1T & 4T) and geometry hashes byte-for-byte across MSVC, GCC, and Clang
+      - name: Compare simulation (1T & 4T, standard & heavy), geometry, and audio hashes byte-for-byte across MSVC, GCC, and Clang
         run: |
           tr -d '\r' < hashes/hashes-windows-msvc.txt > hashes/msvc.norm
           tr -d '\r' < hashes/hashes-linux-gcc.txt  > hashes/gcc.norm
@@ -503,7 +653,7 @@ jobs:
             cat <<'EOF'
           ### Cross-Compiler & Multi-Threaded Determinism Verified
 
-          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical world genesis, single- and 4-thread 40-tick simulation (`1T == 4T`), causal SDF samples, and QEF Surface Nets meshes (LOD 0, 1, 2) for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
+          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical world genesis, single- and 4-thread 40-tick simulation (`1T == 4T`), 80-tick multi-subsystem `simulate-heavy` (`1T == 4T` with coupled flood surges, 3D spatial gas grids, collapses, and 6-DOF rotational physics), causal SDF samples, QEF Surface Nets meshes (LOD 0, 1, 2), and 48 kHz offline audio mix hashes for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
 
           ```text
           EOF
