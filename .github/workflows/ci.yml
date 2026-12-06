@@ -145,7 +145,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sim4 = & $hl simulate --seed $s --ticks 40 --threads 4
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if ($sim1 -ne $sim4) { throw "1T vs 4T simulation mismatch on seed ${s}: $sim1 vs $sim4" }
+            $sim1Norm = $sim1 -replace '"threads_used":\d+', '"threads_used":N'
+            $sim4Norm = $sim4 -replace '"threads_used":\d+', '"threads_used":N'
+            if ($sim1Norm -ne $sim4Norm) { throw "1T vs 4T simulation mismatch on seed ${s}: $sim1 vs $sim4" }
             $hg = & $hl hash-geometry --seed $s
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $gg = & $gm --hash-geometry --seed $s
@@ -274,7 +276,9 @@ jobs:
             G="$("$HL" genesis --seed "$s" --years 200)"
             S1="$("$HL" simulate --seed "$s" --ticks 40 --threads 1)"
             S4="$("$HL" simulate --seed "$s" --ticks 40 --threads 4)"
-            if [ "$S1" != "$S4" ]; then
+            S1_NORM="$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
+            S4_NORM="$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
+            if [ "$S1_NORM" != "$S4_NORM" ]; then
               echo "1T vs 4T simulation mismatch on seed $s: $S1 vs $S4" >&2
               exit 1
             fi
@@ -394,7 +398,9 @@ jobs:
             G="$("$HL" genesis --seed "$s" --years 200)"
             S1="$("$HL" simulate --seed "$s" --ticks 40 --threads 1)"
             S4="$("$HL" simulate --seed "$s" --ticks 40 --threads 4)"
-            if [ "$S1" != "$S4" ]; then
+            S1_NORM="$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
+            S4_NORM="$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')"
+            if [ "$S1_NORM" != "$S4_NORM" ]; then
               echo "1T vs 4T simulation mismatch on seed $s: $S1 vs $S4" >&2
               exit 1
             fi

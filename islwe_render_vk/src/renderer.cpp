@@ -829,8 +829,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         sw.imageColorSpace = chosen.colorSpace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
+        sw.imageUsage = static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u
+                             ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
         sw.compositeAlpha = comp_alpha;
@@ -1439,8 +1441,10 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         sw.imageColorSpace = cspace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
+        sw.imageUsage = static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u
+                             ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
         sw.compositeAlpha = comp_alpha;
