@@ -149,7 +149,13 @@ private:
     std::size_t replay_cursor_{0};
 };
 
-// Cryptographically Signed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §10.5, §18)
+// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §10.5, §18)
+// Records authoritative commands and intermediate state checkpoints (not raw per-frame input).
+struct ReplayCheckpoint {
+    WorldTime at_tick{};
+    Blake3Hash state_hash{};
+};
+
 struct ReplaySession {
     Seed128 master_seed{};
     std::string preset_id{"default"};
@@ -160,8 +166,9 @@ struct ReplaySession {
     Blake3Hash gameplay_hash{};
     Blake3Hash expected_final_hash{};
     std::vector<RecordedCommand> commands;
+    std::vector<ReplayCheckpoint> checkpoints;
 
-    [[nodiscard]] std::string to_canonical_json_signed(Blake3Hash* out_session_hash = nullptr) const;
+    [[nodiscard]] std::string to_canonical_json_checksummed(Blake3Hash* out_session_hash = nullptr) const;
     [[nodiscard]] static Result<ReplaySession> from_json_verified(std::string_view json_text);
     [[nodiscard]] bool save_to_file(const std::filesystem::path& path, Blake3Hash* out_session_hash = nullptr) const;
     [[nodiscard]] static Result<ReplaySession> load_from_file(const std::filesystem::path& path);
@@ -172,6 +179,7 @@ struct ReplayVerificationResult {
     std::string error;
     std::uint64_t steps_executed{0};
     std::size_t commands_applied{0};
+    std::size_t checkpoints_verified{0};
     Blake3Hash actual_final_hash{};
     Blake3Hash expected_final_hash{};
     world::World final_world{};

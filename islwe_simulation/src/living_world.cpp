@@ -647,7 +647,7 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
     return steps;
 }
 
-std::string ReplaySession::to_canonical_json_signed(Blake3Hash* out_session_hash) const {
+std::string ReplaySession::to_canonical_json_checksummed(Blake3Hash* out_session_hash) const {
     JsonValue payload = JsonValue::object();
     payload["format"] = "ISLWE-REPLAY-V2";
     payload["master_seed_hex"] = hex_encode(master_seed);
@@ -678,13 +678,26 @@ std::string ReplaySession::to_canonical_json_signed(Blake3Hash* out_session_hash
     }
     payload["commands"] = std::move(cmds);
 
+    if (!checkpoints.empty()) {
+        JsonValue cps = JsonValue::array();
+        auto& carr = cps.mutable_array();
+        carr.reserve(checkpoints.size());
+        for (const auto& cp : checkpoints) {
+            JsonValue jcp = JsonValue::object();
+            jcp["at_tick"] = cp.at_tick.ticks;
+            jcp["state_hash"] = hex_encode(cp.state_hash);
+            carr.push_back(std::move(jcp));
+        }
+        payload["checkpoints"] = std::move(cps);
+    }
+
     const std::string canonical_payload = payload.to_canonical_json();
-    const Blake3Hash sig = blake3_hash(canonical_payload);
-    if (out_session_hash) *out_session_hash = sig;
+    const Blake3Hash checksum = blake3_hash(canonical_payload);
+    if (out_session_hash) *out_session_hash = checksum;
 
     JsonValue env = JsonValue::object();
     env["payload"] = std::move(payload);
-    env["session_blake3"] = hex_encode(sig);
+    env["session_blake3"] = hex_encode(checksum);
     return env.to_canonical_json();
 }
 
@@ -763,6 +776,24 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             s.commands.push_back(std::move(rc));
         }
     }
+    if (p.count("checkpoints") && p.at("checkpoints").is_array()) {
+        for (const auto& item : p.at("checkpoints").as_array()) {
+            if (!item.is_object()) continue;
+            const auto& cpo = item.as_object();
+            auto it_h = cpo.find("state_hash");
+            if (it_h == cpo.end() || !it_h->second.is_string()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash", "ReplaySession::from_json_verified"});
+            }
+            auto hb = hex_decode(it_h->second.as_string());
+            if (!hb || hb->size() != 32u) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash length", "ReplaySession::from_json_verified"});
+            }
+            ReplayCheckpoint cp{};
+            cp.at_tick = WorldTime{cpo.count("at_tick") ? cpo.at("at_tick").as_int(0) : 0};
+            std::copy(hb->begin(), hb->end(), cp.state_hash.begin());
+            s.checkpoints.push_back(cp);
+        }
+    }
     return Result<ReplaySession>(std::in_place, std::move(s));
 }
 
@@ -771,7 +802,7 @@ bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* 
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
     }
-    const std::string text = to_canonical_json_signed(out_session_hash) + "\n";
+    const std::string text = to_canonical_json_checksummed(out_session_hash) + "\n";
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs) return false;
     ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -812,6 +843,29 @@ ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
 
     ClockSession clock(ClockDriverKind::Replay, session.fixed_step_ms);
     clock.set_replay_log(session.commands);
+
+    std::vector<ReplayCheckpoint> sorted_cps = session.checkpoints;
+    std::stable_sort(sorted_cps.begin(), sorted_cps.end(), [](const ReplayCheckpoint& a, const ReplayCheckpoint& b) {
+        return a.at_tick.ticks < b.at_tick.ticks;
+    });
+    for (const auto& cp : sorted_cps) {
+        if (cp.at_tick.ticks < w.Omega.now.ticks || cp.at_tick.ticks > session.end_tick.ticks) {
+            out.error = "replay checkpoint tick out of range";
+            return out;
+        }
+        clock.advance_replay_to(w, cp.at_tick);
+        const Blake3Hash cur_h = w.compute_authoritative_hash();
+        if (cur_h != cp.state_hash) {
+            out.steps_executed = clock.total_steps();
+            out.commands_applied = clock.commands_applied();
+            out.actual_final_hash = cur_h;
+            out.error = "intermediate checkpoint hash mismatch at tick " + std::to_string(cp.at_tick.ticks);
+            out.final_world = std::move(w);
+            return out;
+        }
+        ++out.checkpoints_verified;
+    }
+
     clock.advance_replay_to(w, session.end_tick);
 
     out.steps_executed = clock.total_steps();

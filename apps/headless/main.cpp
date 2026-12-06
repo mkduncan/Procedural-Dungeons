@@ -1,12 +1,17 @@
 #include "islwe/config/config.hpp"
-#include "islwe/core/job_system.hpp"
 #include "islwe/generation/geology.hpp"
+#include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/surface_nets.hpp"
+#include "islwe/math/fixed_point.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/tools/tools_common.hpp"
 
+#include <array>
+#include <cmath>
 #include <iostream>
+#include <vector>
 
 // Zero-GPU / Zero-Window Headless Simulation & World Tool:
 // genesis, simulate, stats, region, audit, replay (§2.2, §18.3)
@@ -20,9 +25,9 @@ int main(int argc, char** argv) {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_headless " << kEngineVersion << "\n"
-                  << "Usage: islwe_headless <genesis|simulate|stats|region|audit|record|replay> [--seed <u64>] [--preset <name>]\n"
+                  << "Usage: islwe_headless <genesis|simulate|hash-geometry|stats|region|audit|record|replay> [--seed <u64>] [--preset <name>]\n"
                   << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out <session.replay.json>]\n"
-                  << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
+                  << "                      [--years <n>] [--ticks <n>]\n"
                   << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
         return 0;
     }
@@ -40,7 +45,6 @@ int main(int argc, char** argv) {
     }
 
     const std::string world_path = args.get("world", "");
-    const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 1)));
 
     if (cmd == "genesis") {
         world::World w = world::World::create(seed, *rules);
@@ -64,9 +68,6 @@ int main(int argc, char** argv) {
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 200u);
         const std::int64_t ticks = std::max<std::int64_t>(1, args.get_i64("ticks", 20));
-        JobSystem jobs(threads);
-        std::vector<std::uint64_t> work(16, 0);
-        jobs.parallel_for_deterministic(16u, [&](std::size_t i) { work[i] = i * 31u + 7u; });
         for (std::int64_t i = 0; i < ticks; ++i) simulation::step_world_tick(w, 50);
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
@@ -76,6 +77,96 @@ int main(int argc, char** argv) {
         out["ok"] = true;
         out["command"] = "simulate";
         out["steps_run"] = ticks;
+        std::cout << out.to_canonical_json() << "\n";
+        return 0;
+    }
+
+    if (cmd == "hash-geometry") {
+        // Deterministically hashes causal geology/speleogenesis/hydrology + SDF field samples +
+        // QEF-regularized Surface Nets meshes across 3 chunks at LOD 0, 1, and 2 (zero platform libm trig).
+        generation::geology::GeologyContext gctx{};
+        gctx.world_key = derive_world_key(seed);
+        const std::array<ChunkCoord3D, 3> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}}};
+        std::vector<std::uint8_t> sdf_buf;
+        std::array<std::vector<std::uint8_t>, 3> lod_bufs{};
+        std::array<std::int64_t, 3> lod_verts{0, 0, 0};
+        std::array<std::int64_t, 3> lod_tris{0, 0, 0};
+
+        for (const auto& cc : chunks) {
+            auto wp = chunk_to_world_center(MacroCoord{}, cc);
+            const WorldPosition center_wp = wp ? *wp : WorldPosition{};
+            const auto geo = generation::geology::sample_geology(gctx, center_wp);
+            const auto cave = generation::speleogenesis::sample_cave(gctx, center_wp, geo);
+            const auto hydro = generation::hydrology::sample_hydrology(gctx, center_wp, geo, cave);
+
+            append_u32_le(sdf_buf, static_cast<std::uint32_t>(geo.rock_id));
+            append_u32_le(sdf_buf, static_cast<std::uint32_t>(geo.regime));
+            append_i64_le(sdf_buf, geo.magnetic_deflection_mdeg);
+            append_u32_le(sdf_buf, static_cast<std::uint32_t>(cave.process));
+            append_i64_le(sdf_buf, hydro.water_surface_y_mm);
+
+            const Vec3Mm origin_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
+            const std::int64_t hub_x = origin_mm.x + 16'384LL + ((static_cast<std::int64_t>(geo.rock_id) - 6LL) * 256LL);
+            const std::int64_t hub_y = origin_mm.y + 16'384LL;
+            const std::int64_t hub_z = origin_mm.z + 16'384LL;
+            const float rx = 7.4f + static_cast<float>(cave.process) * 0.25f;
+            const float ry = 5.2f;
+            const float rz = 7.8f;
+
+            auto chunk_sdf = [&](Vec3Mm p) noexcept -> float {
+                const float dx = static_cast<float>(p.x - hub_x) * 0.001f;
+                const float dy = static_cast<float>(p.y - hub_y) * 0.001f;
+                const float dz = static_cast<float>(p.z - hub_z) * 0.001f;
+                const float qx = dx / rx, qy = dy / ry, qz = dz / rz;
+                const float d_cav = (std::sqrt(qx * qx + qy * qy + qz * qz) - 1.0f) * ry;
+                const float strata = static_cast<float>(math::sin_q16((p.y * 65536LL) / 1000LL)) * (0.22f / 65536.0f);
+                return std::max(d_cav + strata, (static_cast<float>(origin_mm.y + 11'264LL - p.y) * 0.001f));
+            };
+
+            // Sample fixed 5x5x5 SDF probe lattice per chunk at exact 1 mm integer coordinates
+            for (int iz = 0; iz < 5; ++iz) {
+                for (int iy = 0; iy < 5; ++iy) {
+                    for (int ix = 0; ix < 5; ++ix) {
+                        const Vec3Mm pt{origin_mm.x + ix * 8192LL, origin_mm.y + iy * 8192LL, origin_mm.z + iz * 8192LL};
+                        const float d = chunk_sdf(pt);
+                        append_i32_le(sdf_buf, static_cast<std::int32_t>(std::floor(static_cast<double>(d) * 1000.0 + 0.5)));
+                    }
+                }
+            }
+
+            for (std::uint8_t lod = 0; lod < 3u; ++lod) {
+                const auto mesh = geometry::extract_chunk_surface(cc, origin_mm, lod, chunk_sdf);
+                auto& b = lod_bufs[lod];
+                append_u32_le(b, static_cast<std::uint32_t>(mesh.vertices.size()));
+                append_u32_le(b, static_cast<std::uint32_t>(mesh.indices.size()));
+                lod_verts[lod] += static_cast<std::int64_t>(mesh.vertices.size());
+                lod_tris[lod] += static_cast<std::int64_t>(mesh.indices.size() / 3u);
+                for (const auto& v : mesh.vertices) {
+                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.x) * 1000.0 + 0.5)));
+                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.y) * 1000.0 + 0.5)));
+                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.z) * 1000.0 + 0.5)));
+                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nx) * 1000.0 + 0.5)));
+                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.ny) * 1000.0 + 0.5)));
+                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nz) * 1000.0 + 0.5)));
+                }
+                for (const auto idx : mesh.indices) append_u32_le(b, idx);
+            }
+        }
+
+        JsonValue out = JsonValue::object();
+        out["ok"] = true;
+        out["command"] = "hash-geometry";
+        out["chunks"] = static_cast<std::int64_t>(chunks.size());
+        out["sdf_geology_hash"] = hex_encode(blake3_hash(sdf_buf));
+        out["lod0_mesh_hash"] = hex_encode(blake3_hash(lod_bufs[0]));
+        out["lod1_mesh_hash"] = hex_encode(blake3_hash(lod_bufs[1]));
+        out["lod2_mesh_hash"] = hex_encode(blake3_hash(lod_bufs[2]));
+        out["lod0_verts"] = lod_verts[0];
+        out["lod1_verts"] = lod_verts[1];
+        out["lod2_verts"] = lod_verts[2];
+        out["lod0_tris"] = lod_tris[0];
+        out["lod1_tris"] = lod_tris[1];
+        out["lod2_tris"] = lod_tris[2];
         std::cout << out.to_canonical_json() << "\n";
         return 0;
     }
@@ -144,6 +235,7 @@ int main(int argc, char** argv) {
         simulation::run_world_genesis(w, years);
 
         simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
+        std::vector<simulation::ReplayCheckpoint> cps;
         for (std::int64_t step = 0; step < ticks; ++step) {
             if (step == 1) {
                 clock.record_and_apply(w, {w.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
@@ -155,6 +247,9 @@ int main(int argc, char** argv) {
             } else if (step + 1 == ticks) {
                 clock.record_and_apply(w, {w.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
                 clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 12100, (92LL << 16) | (1LL << 8) | 1LL, {}, ""});
+            }
+            if (step > 0 && (step % 5) == 0) {
+                cps.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
             }
             simulation::step_world_tick(w, 50);
         }
@@ -169,10 +264,11 @@ int main(int argc, char** argv) {
         sess.gameplay_hash = w.Omega.rules.gameplay_hash;
         sess.expected_final_hash = w.compute_authoritative_hash();
         sess.commands = clock.recorded_log();
+        sess.checkpoints = std::move(cps);
 
-        Blake3Hash sig{};
+        Blake3Hash checksum{};
         if (!out_path.empty()) {
-            if (!sess.save_to_file(out_path, &sig)) {
+            if (!sess.save_to_file(out_path, &checksum)) {
                 JsonValue err = JsonValue::object();
                 err["ok"] = false;
                 err["error"] = "failed to write replay session file: " + out_path;
@@ -180,14 +276,15 @@ int main(int argc, char** argv) {
                 return 1;
             }
         } else {
-            (void)sess.to_canonical_json_signed(&sig);
+            (void)sess.to_canonical_json_checksummed(&checksum);
         }
 
         JsonValue out = w.summarize_canonical();
         out["ok"] = true;
         out["command"] = "record";
         out["commands_recorded"] = static_cast<std::int64_t>(sess.commands.size());
-        out["session_blake3"] = hex_encode(sig);
+        out["checkpoints_recorded"] = static_cast<std::int64_t>(sess.checkpoints.size());
+        out["session_blake3"] = hex_encode(checksum);
         if (!out_path.empty()) out["file"] = out_path;
         std::cout << out.to_canonical_json() << "\n";
         return 0;
@@ -211,6 +308,7 @@ int main(int argc, char** argv) {
             out["verified_hash_match"] = ver.ok;
             out["expected_final_hash"] = hex_encode(ver.expected_final_hash);
             out["commands_applied"] = static_cast<std::int64_t>(ver.commands_applied);
+            out["checkpoints_verified"] = static_cast<std::int64_t>(ver.checkpoints_verified);
             out["steps_executed"] = static_cast<std::int64_t>(ver.steps_executed);
             if (!ver.ok) out["error"] = ver.error;
             std::cout << out.to_canonical_json() << "\n";
@@ -226,7 +324,7 @@ int main(int argc, char** argv) {
         });
         clock.advance_replay_to(w, WorldTime{500});
 
-        // Verify signed canonical JSON round-trip determinism inline
+        // Verify checksummed canonical JSON round-trip determinism inline
         simulation::ReplaySession sess{};
         sess.master_seed = seed;
         sess.preset_id = preset;
@@ -237,7 +335,7 @@ int main(int argc, char** argv) {
         sess.gameplay_hash = w.Omega.rules.gameplay_hash;
         sess.expected_final_hash = w.compute_authoritative_hash();
         sess.commands = clock.recorded_log();
-        const auto rt = simulation::ReplaySession::from_json_verified(sess.to_canonical_json_signed());
+        const auto rt = simulation::ReplaySession::from_json_verified(sess.to_canonical_json_checksummed());
         const bool rt_ok = rt.has_value() && simulation::run_verified_replay(*rt).ok;
 
         JsonValue out = w.summarize_canonical();

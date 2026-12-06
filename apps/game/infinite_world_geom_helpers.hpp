@@ -113,9 +113,9 @@ inline void append_lathe_prop(std::vector<render::GpuPresentationVertex>& verts,
 
         for (int s = 0; s < slices; ++s) {
             const float ang = (2.0f * kPiF * static_cast<float>(s)) / static_cast<float>(slices);
-            const float flute = (flute_amp > 0.0f) ? (1.0f - flute_amp * (0.5f + 0.5f * std::cos(ang * static_cast<float>(flute_freq)))) : 1.0f;
+            const float flute = (flute_amp > 0.0f) ? (1.0f - flute_amp * (0.5f + 0.5f * det_cos_f(ang * static_cast<float>(flute_freq)))) : 1.0f;
             const float rad = rad_base * flute;
-            const float ca = std::cos(ang), sa = std::sin(ang);
+            const float ca = det_cos_f(ang), sa = det_sin_f(ang);
             const float nl = std::max(std::sqrt(ca * ca + slope_ny * slope_ny + sa * sa), 1e-5f);
             verts.push_back(render::GpuPresentationVertex{
                 bx + ca * rad, y, bz + sa * rad,
@@ -227,7 +227,7 @@ inline void append_tilted_crystal(std::vector<render::GpuPresentationVertex>& ve
 
     for (int k = 0; k < 6; ++k) {
         const float ang = static_cast<float>(k) * (kPiF / 3.0f);
-        const float ca = std::cos(ang), sa = std::sin(ang);
+        const float ca = det_cos_f(ang), sa = det_sin_f(ang);
         const float nx = tx * ca + qx * sa;
         const float ny = ty * ca + qy * sa;
         const float nz = tz * ca + qz * sa;
@@ -263,7 +263,7 @@ inline void append_crystal_cluster(std::vector<render::GpuPresentationVertex>& v
                                    float scale, float r, float g, float b, float phase,
                                    std::uint8_t lod = 0u)
 {
-    append_tilted_crystal(verts, idx, bx, by - 0.25f, bz, 0.09f * std::cos(phase), 1.0f, 0.09f * std::sin(phase),
+    append_tilted_crystal(verts, idx, bx, by - 0.25f, bz, 0.09f * det_cos_f(phase), 1.0f, 0.09f * det_sin_f(phase),
                           0.34f * scale, 3.2f * scale, r, g, b, lod);
     const int count = (lod == 0) ? 5 : 2;
     for (int i = 0; i < count; ++i) {
@@ -271,8 +271,8 @@ inline void append_crystal_cluster(std::vector<render::GpuPresentationVertex>& v
         const float tilt = 0.38f + 0.16f * static_cast<float>(i % 2);
         const float h_sc = (0.72f + 0.14f * static_cast<float>((i * 3) % 3)) * scale;
         append_tilted_crystal(verts, idx,
-                              bx + std::cos(a) * 0.28f * scale, by - 0.20f, bz + std::sin(a) * 0.28f * scale,
-                              std::cos(a) * tilt, 1.0f, std::sin(a) * tilt,
+                              bx + det_cos_f(a) * 0.28f * scale, by - 0.20f, bz + det_sin_f(a) * 0.28f * scale,
+                              det_cos_f(a) * tilt, 1.0f, det_sin_f(a) * tilt,
                               0.22f * scale, 2.55f * h_sc, r * 0.95f, g * 0.98f, b * 1.05f, lod);
     }
 }
@@ -930,7 +930,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
             }
         }
         // Dual-pitched stone slab roof
-        const float ca = std::cos(0.42f), sa = std::sin(0.42f);
+        const float ca = det_cos_f(0.42f), sa = det_sin_f(0.42f);
         append_oriented_box_mesh(verts, idx, hx - 1.12f, floor_y + 3.28f, hz,
                                  ca, sa, 0.0f, -sa, ca, 0.0f, 0.0f, 0.0f, 1.0f,
                                  1.38f, 0.14f, 2.28f, 1u, 0.54f, 0.50f, 0.45f, 0.24f, lod);
@@ -1069,7 +1069,7 @@ inline void append_polar_waterfall_collar(std::vector<render::GpuPresentationVer
         const float foam = rings[ri][3];
         for (int s = 0; s <= segs; ++s) {
             const float a = static_cast<float>(s) * (2.0f * kPiF / static_cast<float>(segs));
-            const float ca = std::cos(a), sa = std::sin(a);
+            const float ca = det_cos_f(a), sa = det_sin_f(a);
             // Normal points upward on pool rim and inward toward shaft center along the plunging curtain!
             wv.push_back({sx + ca * rad, y, sz + sa * rad,
                           -ca * horiz_n, ny, -sa * horiz_n,
@@ -1109,7 +1109,7 @@ inline void append_incoming_waterfall_column(std::vector<render::GpuPresentation
         const float nr = (ring == 2) ? 0.45f : 0.99f;
         for (int s = 0; s <= segs; ++s) {
             const float a = static_cast<float>(s) * (2.0f * kPiF / static_cast<float>(segs));
-            const float ca = std::cos(a), sa = std::sin(a);
+            const float ca = det_cos_f(a), sa = det_sin_f(a);
             wv.push_back({sx + ca * rad, y, sz + sa * rad,
                           ca * nr, ny, sa * nr,
                           w_tag, 0.98f, 0.28f, 0.52f, 0.58f, 0.90f});

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "infinite_world.hpp"
+#include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,21 @@ namespace islwe::runtime::detail {
 
 inline constexpr float kChunkM = 32.768f;
 inline constexpr float kPiF = 3.14159265358979323846f;
+
+// Cross-compiler bit-identical Q16.16 trig wrappers (zero platform libm drift across MSVC/GCC/Clang!)
+inline float det_sin_f(float rad) noexcept {
+    const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
+    return static_cast<float>(math::sin_q16(q)) * (1.0f / 65536.0f);
+}
+inline float det_cos_f(float rad) noexcept {
+    const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
+    return static_cast<float>(math::cos_q16(q)) * (1.0f / 65536.0f);
+}
+inline float det_atan2_f(float y, float x) noexcept {
+    const auto yq = static_cast<std::int64_t>(std::floor(static_cast<double>(y) * 65536.0 + 0.5));
+    const auto xq = static_cast<std::int64_t>(std::floor(static_cast<double>(x) * 65536.0 + 0.5));
+    return static_cast<float>(math::atan2_q16(yq, xq)) * (1.0f / 65536.0f);
+}
 
 inline float smin_f(float a, float b, float k) noexcept {
     if (k <= 1e-5f) return std::min(a, b);
@@ -231,11 +247,11 @@ inline float rock_geological_relief(float wx, float wy, float wz, std::uint16_t 
         return n1 * 0.10f + n2 * 0.05f;
     }
     const float ridge = 1.0f - std::fabs(n2);
-    const float strata = std::sin(wy * 1.65f + n1 * 1.85f + std::sin(wx * 0.08f + wz * 0.09f) * 1.2f);
+    const float strata = det_sin_f(wy * 1.65f + n1 * 1.85f + det_sin_f(wx * 0.08f + wz * 0.09f) * 1.2f);
     if (mat_id == 7) {
         return n1 * 0.40f + (ridge - 0.55f) * 0.48f + strata * 0.20f;
     }
-    const float shelf = std::sin(wy * 0.72f + n1 * 0.9f) * 0.22f;
+    const float shelf = det_sin_f(wy * 0.72f + n1 * 0.9f) * 0.22f;
     return n1 * 0.44f + (ridge - 0.50f) * 0.42f + strata * 0.24f + shelf;
 }
 

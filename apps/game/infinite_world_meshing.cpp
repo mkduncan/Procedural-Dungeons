@@ -262,8 +262,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             for (std::uint32_t si = 0; si < s_max; ++si) {
                 const float ang = deterministic_unit(cx, cy, cz, 200u + si) * 2.0f * kPiF;
                 const float dist = 3.0f + deterministic_unit(cx, cy, cz, 210u + si) * 6.0f;
-                const float x = cx_l + std::cos(ang) * dist;
-                const float z = cz_l + std::sin(ang) * dist;
+                const float x = cx_l + det_cos_f(ang) * dist;
+                const float z = cz_l + det_sin_f(ang) * dist;
                 if (near_drop_shaft(x, z, 1.4f)) continue;
 
                 float cy_hit = 0.0f;
