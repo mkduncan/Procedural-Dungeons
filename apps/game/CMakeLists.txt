@@ -1,8 +1,11 @@
 # Shared Infinite 3D Volumetric World Streamer + Loopback QA Server library
 add_library(islwe_infinite_streamer STATIC
     infinite_world_planning.cpp
+    infinite_world_spawning.cpp
+    infinite_world_sdf.cpp
     infinite_world_physics.cpp
     infinite_world_entities.cpp
+    infinite_world_interactions.cpp
     infinite_world_meshing.cpp
     infinite_world_scene.cpp
     loopback_server.cpp
