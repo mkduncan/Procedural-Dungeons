@@ -17,12 +17,18 @@
 #endif
 
 #ifndef ISLWE_VERSION_STRING
-#define ISLWE_VERSION_STRING "2.0.0"
+#error "ISLWE_VERSION_STRING must be provided by CMake project(ISLWE VERSION ...)"
+#endif
+#if !defined(ISLWE_VERSION_MAJOR) || !defined(ISLWE_VERSION_MINOR) || !defined(ISLWE_VERSION_PATCH)
+#error "ISLWE_VERSION_MAJOR/MINOR/PATCH must be provided by CMake project(ISLWE VERSION ...)"
 #endif
 
 namespace islwe {
 
 inline constexpr std::string_view kEngineVersion = ISLWE_VERSION_STRING;
+inline constexpr int kEngineVersionMajor = ISLWE_VERSION_MAJOR;
+inline constexpr int kEngineVersionMinor = ISLWE_VERSION_MINOR;
+inline constexpr int kEngineVersionPatch = ISLWE_VERSION_PATCH;
 
 enum class StatusCode : std::uint8_t {
     Ok = 0,

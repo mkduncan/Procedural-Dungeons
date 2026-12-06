@@ -4,6 +4,14 @@ All notable changes to **Procedural-Dungeons (ISLWE)** are documented in this fi
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Automated specification `§` citation resolution and Part 13 recipe-count (`27`) verification in `scripts/verify_doc_counts.py`.
+- Vulkan GPU timestamp queries, `VK_EXT_memory_budget` VRAM telemetry, offscreen CPU/GPU frame-time percentiles (`p50`/`p95`/`p99`), enforced cold-chunk LOD0 mesh budget (`<= 85 ms` in `NDEBUG`), median repeated bench runs, and generated/drift-checked `README.md` benchmark table (`scripts/generate_bench_table.py`).
+- Cross-compiler deterministic offline audio spectral/hash audit (`run_offline_audio_audit`, `islwe_bench --hash-audio`), testable Linux `evdev` (`/dev/input/event*`) + legacy `/dev/input/js0` gamepad decoder (`GamepadEventReader` / `LinuxGamepadDecoder`), and heavy multi-subsystem deterministic scenario (`islwe_headless simulate-heavy`).
+- Scripted deterministic screenshot capture workflow, localized human-readable HUD archetype display names, `256×144` Gate 8 reference images, Linux x64 release builds, pinned Vulkan SDK + SHA256 verification, pinned GitHub Actions SHAs, Dependabot, `clang-format`/`clang-tidy` checks, and LSan leak-detection suppressions for Mesa Lavapipe.
+
 ## [2.1.0] - 2026-12-06
 
 ### Added
@@ -36,5 +44,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [2.0.0] - 2026-12-04
 
+*(Initial repository baseline commit `176529e`; never tagged as a GitHub release.)*
+
 ### Added
-- Initial public release of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
+- Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
+
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/176529ef764ced94ebaae3d64f433d26b937d922...v2.1.0
+[2.0.0]: https://github.com/mkduncan/Procedural-Dungeons/commit/176529ef764ced94ebaae3d64f433d26b937d922

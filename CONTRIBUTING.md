@@ -22,16 +22,20 @@ cmake --build --preset determinism
 ctest --preset determinism --output-on-failure
 ```
 
-### Linux x64 (GCC 13+ or Clang 17+, headless libraries, CLI tools, Gates 1–7)
+### Linux x64 (GCC 14+ or Clang 18+, headless libraries, CLI tools, Gates 1–7)
 
 ```bash
 # Full compile including shaders (requires libvulkan-dev and glslang-tools)
-cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF
+cmake --preset determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DISLWE_ENABLE_GPU_TESTS=OFF
 cmake --build --preset determinism
 ctest --preset determinism --output-on-failure
 
 # Pure zero-Vulkan headless build + ASan/UBSan
-cmake --preset sanitizer -DCMAKE_CXX_COMPILER=clang++
+cmake --preset sanitizer \
+  -DCMAKE_C_COMPILER=clang-18 \
+  -DCMAKE_CXX_COMPILER=clang++-18 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+  -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++"
 cmake --build --preset sanitizer
 ASAN_OPTIONS=abort_on_error=1:detect_leaks=1 \
 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \

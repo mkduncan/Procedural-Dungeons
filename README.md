@@ -85,7 +85,7 @@ From a Visual Studio x64 Developer Command Prompt / PowerShell:
 cmake --preset determinism
 cmake --build --preset determinism
 
-# Run all 8 verification gates (or omit Gate 8 on GPU-less machines via --skip-gpu)
+# Run all 8 verification gates (on GPU-less machines, exclude Gate 8 via `ctest --preset determinism -E gate_8` or run `.\build\determinism\tests\islwe_tests\islwe_tests.exe --skip-gpu`)
 ctest --preset determinism --output-on-failure
 
 # Verify 1T vs 4T simulation + chunk-meshing determinism and runtime memory/tick budgets

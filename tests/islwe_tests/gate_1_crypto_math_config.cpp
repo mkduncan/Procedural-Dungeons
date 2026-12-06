@@ -21,6 +21,12 @@ namespace islwe::tests {
 void gate_1_crypto_math_config() {
     std::cout << "[Gate 1] Cryptographic, PRNG & Fixed-Point Transcendental Oracles...\n";
 
+    // 1.0 CMake-derived semantic version consistency (§2.3)
+    CHECK(!kEngineVersion.empty());
+    CHECK(kEngineVersion == (std::to_string(kEngineVersionMajor) + "." +
+                             std::to_string(kEngineVersionMinor) + "." +
+                             std::to_string(kEngineVersionPatch)));
+
     // 1.1 CRC-32C exact oracle (§3.4.1, §20.1)
     CHECK(crc32c_str("123456789") == 0xE3069283u);
     CHECK(crc32c_str("") == 0x00000000u);
