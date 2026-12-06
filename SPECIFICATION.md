@@ -158,7 +158,7 @@ A library at Layer $L$ `MUST NOT` `#include` headers from or link against any li
 
 ## 2.3 CMake Build & Portable SPIR-V Header Embedding Contract
 
-Zero external third-party C/C++ libraries are permitted. The root `CMakeLists.txt` `MUST` define `Dev`, `Release`, and `Determinism` configurations and expose all 17 `islwe_*` static libraries via `ISLWE::<name>` alias targets. Platform system link libraries on Windows x64 are `vulkan-1`, `user32`, `gdi32`, `ole32`, `mmdevapi`, `uuid`, `xinput`, `ws2_32`, `dbghelp`, and `psapi` (on Linux/POSIX: `vulkan`, `pthread`, `dl`, `xcb` / `X11`, `asound`).
+No third-party engine or middleware C/C++ libraries are permitted; targets `MUST` link only the C++23 standard library, OS system libraries, and Vulkan. The root `CMakeLists.txt` `MUST` define `Dev`, `Release`, and `Determinism` configurations and expose all 17 `islwe_*` static libraries via `ISLWE::<name>` alias targets. Platform system link libraries on Windows x64 are `vulkan-1`, `user32`, `gdi32`, `ole32`, `mmdevapi`, `uuid`, `xinput`, `ws2_32`, `dbghelp`, and `psapi` (on Linux/POSIX: `vulkan`, `pthread`, `dl`, `wayland-client`, `xcb`, `asound`).
 
 `cmake/CompileSpirvHeader.cmake` `MUST` compile verbatim GLSL 460 `.vert`/`.frag` shaders (§16.3–§16.4) at build time into raw `.spv` binaries using whichever Vulkan SDK compiler is present (`glslc --target-env=vulkan1.3 -O -o <out.spv> <in>` or `glslangValidator -V --target-env vulkan1.3 -o <out.spv> <in>`), and convert the `.spv` binary via a self-contained CMake script (`file(READ "${SPV}" HEX_BYTES HEX)` grouped into little-endian 32-bit hex words `0x07230203u, ...`) into a generated C++ header containing `inline constexpr std::uint32_t <symbol>[] = { ... };`.
 
@@ -733,21 +733,25 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
 
 ## 8.2 Three-Zone Buoyancy Gas Stratification, Safety-Lamp Diagnostics, Barometric Wind, and Fire
 
-1. **Three-Zone Vertical Gas Column per Chamber (`gas_umol[3][8]`):**
+### 8.2.1 Three-Zone Vertical Gas Column per Chamber (`gas_umol[3][8]`)
    Each chamber divides its vertical height $H = y_{\text{ceil}} - y_{\text{floor}}$ into three buoyancy-coupled molar zones across species `N2`, `O2`, `CO2` ($44\text{ g/mol}$), `CH4` ($16\text{ g/mol}$), `CO` ($28\text{ g/mol}$), `H2S` ($34\text{ g/mol}$), `RadonTrace`, and `SmokeSpores`:
-   - **Zone 0 — Floor Sump ($[y_{\text{floor}}, y_{\text{floor}} + 0.25 H]$):** Pools dense **$\text{CO}_2$ chokedamp**, **$\text{H}_2\text{S}$ stinkdamp**, and heavy **Radon** in unventilated pits and crawlways. Crawling (`eye_mm = 520`) samples Zone 0 directly—so a low crawlway can be hypoxic even while standing air above is breathable!
+   - **Zone 0 — Floor Sump ($[y_{\text{floor}}, y_{\text{floor}} + 0.25 H]$):** Pools dense **$\text{CO}_2$ chokedamp**, **$\text{H}_2\text{S}$ stinkdamp**, and heavy **Radon** in unventilated pits and crawlways. Crawling (`eye_mm = 520`) samples Zone 0 directly—so a low crawlway can be hypoxic even while standing air above is breathable.
    - **Zone 1 — Breathable Mid-Column ($[y_{\text{floor}} + 0.25 H, y_{\text{floor}} + 0.78 H]$):** Primary standing breathing and hand-lantern zone.
    - **Zone 2 — Ceiling Dome Crown ($[y_{\text{floor}} + 0.78 H, y_{\text{ceil}}]$):** Pools buoyant **$\text{CH}_4$ firedamp**, warm **$\text{CO}$ whitedamp**, and geothermal steam in roof cupolas and high stopes.
    - Quiescent ticks relax heavy species downward and light species upward by molar-mass buoyancy rate $k_b \propto |M_s - 28.97|$; ventilation airflow $Q_{\text{wind}}$ turbulently mixes all three zones proportionally to conduit Reynolds/Richardson number.
-2. **Stoichiometric Combustion & `5%–15%` Firedamp Deflagration:**
+
+### 8.2.2 Stoichiometric Combustion & `5%–15%` Firedamp Deflagration
    - Standard fire (`step_fire`) requires `fuel_g > 0`, $X_{\text{O2}} \ge 0.120$, and $T \ge T_{\text{ign}}$; consumes stoichiometric $\text{O}_2$ and fuel, emits heat + $\text{CO}_2$ + $\text{CO}$ + `SmokeSpores`, and self-extinguishes below $12\%\text{ O}_2$.
-   - **Explosive Firedamp Envelope:** If an unshielded flame (`brazier`, `torch`, flint spark, or shattered lantern) enters a zone with $X_{\text{CH4}} \in [0.050, 0.150]$ (`5.0%–15.0%` LEL–UEL) and $X_{\text{O2}} \ge 0.120$, trigger stoichiometric **Firedamp Deflagration** ($\text{CH}_4 + 2\text{O}_2 \to \text{CO}_2 + 2\text{H}_2\text{O}$): instant overpressure wave $\Delta P$ across `G_fluid`, flash temperature spike, shockwave impulse in `Psi`, and structural blast damage to nearby `Rho` timber shoring and brattices!
-3. **Shielded Davy/Geordie Miner's Safety Lamp (`item.miners_safety_lamp`):**
+   - **Explosive Firedamp Envelope:** If an unshielded flame (`brazier`, `torch`, flint spark, or shattered lantern) enters a zone with $X_{\text{CH4}} \in [0.050, 0.150]$ (`5.0%–15.0%` LEL–UEL) and $X_{\text{O2}} \ge 0.120$, trigger stoichiometric **Firedamp Deflagration** ($\text{CH}_4 + 2\text{O}_2 \to \text{CO}_2 + 2\text{H}_2\text{O}$): instant overpressure wave $\Delta P$ across `G_fluid`, flash temperature spike, shockwave impulse in `Psi`, and structural blast damage to nearby `Rho` timber shoring and brattices.
+
+### 8.2.3 Shielded Davy/Geordie Miner's Safety Lamp (`item.miners_safety_lamp`)
    - Its fine brass/iron wire-gauze cylinder cools flame fronts below $\text{CH}_4$ ignition temperature (never triggering deflagration while intact) and provides diegetic real-time gas diagnostics:
      - **$X_{\text{CH4}} \in [0.010, 0.049]$:** A **pale-blue methane aureole cap ("gas halo")** rises above the yellow wick flame (`uLights.env_params.z` shifts halo height & cyan-blue tint proportionally).
      - **$X_{\text{O2}} < 0.165$:** Flame dims, reddens, and **extinguishes at $X_{\text{O2}} < 0.125$**, giving unmistakable advance warning of chokedamp before player hypoxia ($X_{\text{O2}} < 0.100$).
+
 ### 8.2.4 Barometric Tide & Thermal Chimney-Effect Cave Wind
    - Conduit air draft solves $Q_{ij} = G_{ij}\operatorname{sgn}(\Delta P_{\text{draft}})\sqrt{|\Delta P_{\text{draft}}|}$ driven by slow planetary barometric oscillation $P_{\text{baro}}(t)$ across surface-linked epikarst shafts and thermal buoyancy head $\Delta P_{\text{chimney}} = (\rho_i - \rho_j) g (z_j - z_i)$ above deep geothermal vents—advecting smoke, spores, steam, and olfactory scent trails across `Gamma`.
+
 ### 8.2.5 Resident Spatial 3D Gas Advection-Diffusion Grid (`SpatialGasGrid`)
    - Active `R4` chunks optionally materialize a chunk-local `16 × 3 × 16` (`2.048 m` horizontal × 3 vertical buoyancy strata) integer micromole grid (`Hcal.gas_grids`) stepped in parallel by `step_spatial_gas_grids`:
      - Applies molar-mass vertical buoyancy (light `CH4` rising to crown layer `y=2`, dense `CO2`/`H2S` settling into floor sump `y=0`), horizontal Fickian diffusion, wind-driven upwind advection, and seamless cross-chunk boundary exchange across adjacent `R4` grids while conserving every species to the exact micromole (`1 µmol`).
@@ -755,14 +759,15 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
 
 ## 8.3 Hoek-Brown / Voussoir Arch Rock Mechanics & Deep Rockbursts (`islwe_simulation::structure`)
 
-1. **Rock-Mass Flexural & Voussoir Arch Safety Factor (`SF`):**
+### 8.3.1 Rock-Mass Flexural & Voussoir Arch Safety Factor (`SF`)
    - Given intact uniaxial strength $\sigma_{ci}$ (Pa), local `GSI` $\in [15, 90]$ (degraded by fault breccia, blast shock, and high pore pressure), effective unsupported span $L_{\text{eff}} = \max(0.5\text{ m}, L_{\text{raw}} - \sum S_{\text{pillars/columns/shoring}})$, and arch roof thickness $t_{\text{arch}}$:
      - Rock-mass flexural/arch capacity (evaluated deterministically via `exp_q16`):
        $$\sigma_{\text{rm}} = \left\lfloor \frac{\sigma_{ci}}{10} \cdot \frac{\operatorname{exp\_q16}\!\big(\lfloor (\text{GSI} - 100) \cdot 65536 / 28 \rfloor\big)}{65536} \right\rfloor$$
      - Bending + loosened dead-load stress ($q_{\text{loose}} = 0.35 \rho g L_{\text{eff}}$):
        $$\sigma_{\text{demand}} = \frac{(\rho g t_{\text{arch}} + q_{\text{loose}}) L_{\text{eff}}^2}{2 t_{\text{arch}}^2}, \qquad \text{SF}_{\text{q16}} = \left\lfloor \frac{\sigma_{\text{rm}} \cdot 65536}{\max(1, \sigma_{\text{demand}})} \right\rfloor$$
-   - **Precursor Fair Telegraphing:** When $1.00 \le \text{SF} < 1.25$, emit periodic audible rock-stress micro-fracture pops (`synthesize_modal`) and falling dust/grit wisps. When $\text{SF} < 1.00$ (from over-mining a pillar, fire burning oak shoring, or seismic slip), append `RoofCollapse` to $\Theta$, apply a volume-conserved `CollapseTalus` `SdfEditDelta` to `Dcal` (caving ceiling upward into a stable breakout arch while depositing conserved rubble scree on the floor below), and propagate a shockwave!
-2. **Deep-Crustal Hoop-Stress Rockbursts ($Z_{\text{depth}} > 2{,}500\text{ m}$):**
+   - **Precursor Fair Telegraphing:** When $1.00 \le \text{SF} < 1.25$, emit periodic audible rock-stress micro-fracture pops (`synthesize_modal`) and falling dust/grit wisps. When $\text{SF} < 1.00$ (from over-mining a pillar, fire burning oak shoring, or seismic slip), append `RoofCollapse` to $\Theta$, apply a volume-conserved `CollapseTalus` `SdfEditDelta` to `Dcal` (caving ceiling upward into a stable breakout arch while depositing conserved rubble scree on the floor below), and propagate a shockwave.
+
+### 8.3.2 Deep-Crustal Hoop-Stress Rockbursts ($Z_{\text{depth}} > 2{,}500\text{ m}$)
    - In brittle high-modulus rock (`Granite`, `Basalt`, `Peridotite`), tangential wall stress $\sigma_\theta = 2.4 \rho g Z_{\text{depth}}$ exceeding $0.45 \sigma_{ci}$ without yielding iron rock-bolts/shoring triggers sudden brittle slab spalling with sharp rifle-crack acoustics and piezoelectric quartz flashes.
 
 ---
@@ -771,33 +776,45 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
 
 ## 9.1 Multi-Story Ancient Subterranean Dungeon Generator (`ALG-DUNGEON-GRAMMAR-v2`)
 
-1. **3D Spatial BSP + Architectural Room Grammar (`generate_dungeon`):**
-   - Recursively partitions the 3D `AabbMm` volume (`min room 6.0m × 4.2m × 6.0m`, $8\text{–}32$ multi-level rooms) and assigns causal roles: `EntryVestibule` $\to$ `PillaredNave` / `SpiralStepwellShaft` / `BridgeCrossing` $\to$ `Guardroom` / `CatacombCrypt` / `HydraulicSluiceChamber` $\to$ `SanctumAltar` + `SecretHollowVault` (concealed behind a $0.85\text{ m}$ ashlar wall detectable via survey-hammer acoustic drumminess!) + one-way loop-back barred shortcut.
-2. **Mathematically Non-Softlockable Lock, Lever & Sluice Planner (`LockKeyPlan`):**
+### 9.1.1 3D Spatial BSP + Architectural Room Grammar (`generate_dungeon`)
+   - Recursively partitions the 3D `AabbMm` volume (`min room 6.0m × 4.2m × 6.0m`, $8\text{–}32$ multi-level rooms) and assigns causal roles: `EntryVestibule` $\to$ `PillaredNave` / `SpiralStepwellShaft` / `BridgeCrossing` $\to$ `Guardroom` / `CatacombCrypt` / `HydraulicSluiceChamber` $\to$ `SanctumAltar` + `SecretHollowVault` (concealed behind a $0.85\text{ m}$ ashlar wall detectable via survey-hammer acoustic drumminess) + one-way loop-back barred shortcut.
+
+### 9.1.2 Mathematically Non-Softlockable Lock, Lever & Sluice Planner (`LockKeyPlan`)
    - Constructs the dominator tree from `entry` to `sanctum`.
    - **Strict Non-Softlock Invariant:** Every gate on cut edge $(u \to v)$ is unlocked by a **non-consumable persistent `KeyRing` emblem, mechanical counterweight lever, or hydraulic water-level sluice wheel** placed strictly inside `visited_without_edge(entry, u->v)`. Full state-space reachability (`verify_no_softlock_states`) `MUST` prove that from **every** reachable `(player_room, gate_bitmask, water_level_state)` tuple, `sanctum` and `exit` remain 100% reachable—eliminating consumable-key softlocks completely.
-3. **3D Architectural & Fair-Trap Realization:**
+
+### 9.1.3 3D Architectural & Fair-Trap Realization
    - Running-bond ashlar walls/vaults (`mat_id = 1`), fluted 8-sided pillars on stepped plinths, semicircular ribbed voussoir arches with protruding keystones and forged-iron portcullises (`mat_id = 3`), stepped octagonal sanctum daises, XPBD cloth banners, flickering braziers, and **physically telegraphed traps** (protruding 35 mm stone pressure plates, visible wall dart embrasures, audible tensioned tripwires, and floor scorch/acid wear decals—zero invisible instant-kill triggers).
 
 ## 9.2 Historical Mine Optimization Planner (`ALG-MINE-HISTORICAL-OPT-v2`)
 
 Mines `MUST` solve a historical economic optimization over real 3D `Gcal` ore and coal grades (`plan_mine`):
-1. Evaluate candidate 3D extraction blocks $b_k$:
-   $$J(b_k) = V_{\text{mineral}}(b_k) - C_{\text{excavate}}(\text{Mohs}) - C_{\text{hoist}}(\text{dist}, \Delta y_{\text{lift}}) - C_{\text{shoring}}(\text{GSI}, \text{span}) - C_{\text{drainage}}(Q_{\text{water}}, \text{AMD})$$
-2. Connect profitable blocks ($J > 0$, plus bounded exploratory crosscuts) via:
-   - **Vertical Hoist Shafts** equipped with operable **Counterweight Cage Lifts** (`HoistEntity`) and ladderways.
-   - **Graded Haulage Drifts** laid with **Iron Minecart Rails** (`MinecartEntity` rolling on conserved momentum + brake levers).
-   - **Gravity Drainage Soughs** draining water to lower valleys, **Wooden Ventilation Brattices** directing `Hcal` air past gassy coal faces, and **Mortise-and-Tenon Oak Timber Shoring** (`mat_id = 2`).
-3. Depletion ($J \le 0$), unpumpable aquifer breach, firedamp blast, or haulage collapse transitions the mine to `abandoned = true`, leaving authentic industrial archaeology, tools, and uncollected ore piles.
+
+### 9.2.1 3D Extraction Block Economic Objective
+   - Evaluate candidate 3D extraction blocks $b_k$:
+     $$J(b_k) = V_{\text{mineral}}(b_k) - C_{\text{excavate}}(\text{Mohs}) - C_{\text{hoist}}(\text{dist}, \Delta y_{\text{lift}}) - C_{\text{shoring}}(\text{GSI}, \text{span}) - C_{\text{drainage}}(Q_{\text{water}}, \text{AMD})$$
+
+### 9.2.2 Vertical Hoist Shafts, Haulage Rails, Drainage Soughs & Timber Shoring
+   - Connect profitable blocks ($J > 0$, plus bounded exploratory crosscuts) via:
+     - **Vertical Hoist Shafts** equipped with operable **Counterweight Cage Lifts** (`HoistEntity`) and ladderways.
+     - **Graded Haulage Drifts** laid with **Iron Minecart Rails** (`MinecartEntity` rolling on conserved momentum + brake levers).
+     - **Gravity Drainage Soughs** draining water to lower valleys, **Wooden Ventilation Brattices** directing `Hcal` air past gassy coal faces, and **Mortise-and-Tenon Oak Timber Shoring** (`mat_id = 2`).
+
+### 9.2.3 Depletion & Abandonment Transitions
+   - Depletion ($J \le 0$), unpumpable aquifer breach, firedamp blast, or haulage collapse transitions the mine to `abandoned = true`, leaving authentic industrial archaeology, tools, and uncollected ore piles.
 
 ## 9.3 Subterranean Hydraulic Infrastructure, Diegetic Surveying Tools, and Settlements
 
-1. **Hydraulic Engineering:** Settlements and dungeons along underground rivers construct **Parabolic Arched Stone Bridges** (oriented strictly perpendicular to river channels with $\ge 3.2\text{ m}$ clear approaches), **Operable Capstan Sluice Gates**, **Inverted-U Pressurized Siphon Pipes**, and **Undershot Cavern Waterwheels** driving forge trip-hammers, ore stamp mills, and ventilation bellows!
-2. **Diegetic Subterranean Surveying & Darkness Navigation Tools:**
+### 9.3.1 Hydraulic Engineering
+   - Settlements and dungeons along underground rivers construct **Parabolic Arched Stone Bridges** (oriented strictly perpendicular to river channels with $\ge 3.2\text{ m}$ clear approaches), **Operable Capstan Sluice Gates**, **Inverted-U Pressurized Siphon Pipes**, and **Undershot Cavern Waterwheels** driving forge trip-hammers, ore stamp mills, and ventilation bellows.
+
+### 9.3.2 Diegetic Subterranean Surveying & Darkness Navigation Tools
    - **Chalk & Mineral Wall Blazes (`Dcal` Surface Marks):** Players and NPC surveyors can mark rock/masonry faces with directional arrows, hazard crosses (`GAS`, `SUMP`, `UNSTABLE`), and clan runes persisted in `Dcal`.
-   - **Spooling Guideline Reel (`good.rope_coil`):** Anchors to a piton or stalagmite and pays out taut physical line (`100 m` per coil) through complex mazes and zero-visibility silt-out siphons!
+   - **Spooling Guideline Reel (`good.rope_coil`):** Anchors to a piton or stalagmite and pays out taut physical line (`100 m` per coil) through complex mazes and zero-visibility silt-out siphons.
    - **Optical/Gyroscopic Survey Transit (`item.survey_transit`):** Immune to magnetite skarn compass deviation; measures exact inclination, azimuth, and acoustic/optical range to record accurate chunk entries into $\Kappa$.
-3. **Multi-Chunk Subterranean Settlements:** Grow organically along $G_{\text{walk}}$ from water + ore/chemosynthetic anchors across non-overlapping 3D `AabbMm` plots (`CommonsHall`, `HydraulicForge`, `MushroomTerrace`, `Cistern`, `WatchBastion`, `LiftHeadframe`, `DeepObservatory`) spanning adjacent district chunks (e.g., primary hold `(0,0,1)` with arched bridge and undershot waterwheel forge linked via a forced shared vaulted canal arcade into the East Annex `(1,0,1)` housing market terraces, canal quays, granary silos, and bastion pillars).
+
+### 9.3.3 Multi-Chunk Subterranean Settlements
+   - Grow organically along $G_{\text{walk}}$ from water + ore/chemosynthetic anchors across non-overlapping 3D `AabbMm` plots (`CommonsHall`, `HydraulicForge`, `MushroomTerrace`, `Cistern`, `WatchBastion`, `LiftHeadframe`, `DeepObservatory`) spanning adjacent district chunks (e.g., primary hold `(0,0,1)` with arched bridge and undershot waterwheel forge linked via a forced shared vaulted canal arcade into the East Annex `(1,0,1)` housing market terraces, canal quays, granary silos, and bastion pillars).
 
 ---
 
@@ -1080,16 +1097,16 @@ Authoritative positions use `QuantizedWorldPoint { int64_t x_mm, y_mm, z_mm }` (
 
 ---
 
-# Part 13 — Deterministic Non-ML Procedural 3D Asset (24 Subjects) & Coupled PBR Material (12 Classes) Synthesis
+# Part 13 — Deterministic Non-ML Procedural 3D Asset (27 Recipes) & Coupled PBR Material (12 Classes) Synthesis
 
 ## 13.1 Procedural 3D Mesh Data Structures & Compilation Solvers (`islwe_media::geometry`)
 
 - `MeshVertex` stores millimetre `Vec3Mm p`, smooth analytical/averaged `nx_q16, ny_q16, nz_q16`, `u_q16, v_q16`, and 4-bone weights (`bone_idx[4]`, `bone_w_u16[4]` summing to `65535`).
 - **Required Solvers:** Revolved `add_lathe` (with optional radial fluting), signed-power `add_superquadric`, `add_hex_crystal`, Frenet swept tubes, **Hermite Dual-Contouring Manifold Boolean CSG** (self-intersection-free union/subtract/chamfer), Catmull-Clark/Loop subdivision, 64-iteration Conjugate-Gradient LSCM conformal UV unwrapping + deterministic Skyline rectangle packing, 32-iteration screened-Poisson 4-bone heat skinning, 24-iteration XPBD cloth draping, 3D bracketed L-system flora, and Voronoi corner-chipping / plastic dent damage.
 
-## 13.2 Embedded Catalog of All 24 Canonical 3D Subject Recipes
+## 13.2 Embedded Catalog of All 27 Canonical 3D Subject Recipes
 
-*(Preserves all 17 baseline `(AssetFamily, subject_id)` pairs while adding 9 subterranean survival/infrastructure/ecology subjects; note rows 24a–24c list `Cloth` and both `Damaged` subjects explicitly for a total of 26 addressable `(family, subject_id)` recipes across 24 distinct physical forms.)*
+*(Preserves all baseline `(AssetFamily, subject_id)` entries and subterranean survival, infrastructure, ecology, cloth, and damaged variants for a total of 27 addressable `(AssetFamily, subject_id)` recipes returned by `canonical_subject_recipes()`.)*
 
 | # | `AssetFamily` | `subject_id` | Constructive 3D Recipe & Semantic Anchors |
 |---|---|---|---|
@@ -1118,7 +1135,8 @@ Authoritative positions use `QuantizedWorldPoint { int64_t x_mm, y_mm, z_mm }` (
 | 23 | `Creature` | `species.blind_cavefish` | Streamlined depigmented fusiform body + translucent fins (`tail_fin`) |
 | 24 | `Creature` | `species.snare_glowworm` | Translucent ceiling larva + hanging beaded mucilage silk snare threads |
 | 25 | `Cloth` | `""` (Expedition Banner) | Forged iron crossbar + 24-iteration XPBD swallowtail clan pennant |
-| 26 | `Damaged` | `material.limestone` / `material.metal` | Voronoi-chipped ashlar limestone block; impact-dented & torn forged iron plate |
+| 26 | `Damaged` | `material.limestone` | Voronoi-chipped ashlar limestone block |
+| 27 | `Damaged` | `material.metal` | Impact-dented & torn forged iron plate |
 
 ## 13.3 Twelve Coupled Procedural PBR Material Classes (`islwe_media::materials`)
 
@@ -1156,21 +1174,25 @@ All synthesizers output finite `[-1.0f, +1.0f]` float32 PCM (zero `NaN`/`Inf`):
 
 ## 14.4 Pure-`Q16.16` Unity-DC Klatt Formant Cascade Speech Synthesis (`islwe_media::voice`)
 
-1. **Honest Disclosure:** Reports `VoiceClaim::DiagnosticParametricFormant` (`"VOICE-KLATT-DIAGNOSTIC-v2"`).
-2. **G2P & Explicit Formant/Bandwidth Table ($F_1, B_1, F_2, B_2, F_3, B_3$ in Hz):**
+### 14.4.1 Honest Disclosure
+   - Reports `VoiceClaim::DiagnosticParametricFormant` (`"VOICE-KLATT-DIAGNOSTIC-v2"`).
+
+### 14.4.2 G2P & Explicit Formant/Bandwidth Table ($F_1, B_1, F_2, B_2, F_3, B_3$ in Hz)
    - `AA:(730,80, 1090,90, 2440,120)` | `AE:(660,75, 1720,100, 2410,120)` | `AH:(520,70, 1190,90, 2390,120)` | `AO:(570,75, 840,80, 2410,120)`
    - `EH:(530,70, 1840,100, 2480,120)` | `ER:(490,70, 1350,90, 1690,110)` | `EY:(460,65, 1980,100, 2550,130)` | `IH:(390,65, 1990,100, 2550,130)`
    - `IY:(270,60, 2290,100, 3010,140)` | `OW:(450,70, 900,80, 2450,120)` | `UW:(300,65, 870,80, 2240,115)`
    - `L:(380,70, 1150,95, 2600,130)` | `R:(420,70, 1300,95, 1650,115)` | `M/N:(280,90, 1200,130, 2400,150 + 450 Hz nasal zero)`
    - Parallel frication (`2200–5800 Hz`) for `S/SH/F/TH/HH/V/DH/Z` and `25 ms` closure + burst for `P/T/K/B/D/G`.
-3. **Deterministic Fixed-Point Unity-DC Cascade Filter (Zero `-41 dB` Attenuation & Zero `<cmath>`):**
+
+### 14.4.3 Deterministic Fixed-Point Unity-DC Cascade Filter (Zero `-41 dB` Attenuation & Zero `<cmath>`)
    For each stage $k \in \{1, 2, 3\}$ at $f_s = 48{,}000$, compute in `Q16.16`:
    - `r_q16 = exp_q16(floor_div(-205887LL * B_k, 48000LL))`, `w_q16 = floor_div(411775LL * F_k, 48000LL)`
    - `r2_q16 = mul_q16(r_q16, r_q16)`, `b1_q16 = 2LL * mul_q16(r_q16, cos_q16(w_q16))`
-   - **Exact Unity-DC Gain:** `A_q16 = 65536LL - b1_q16 + r2_q16` (`A_q16 + b1_q16 - r2_q16 == 65536` identically!)
+   - **Exact Unity-DC Gain:** `A_q16 = 65536LL - b1_q16 + r2_q16` (`A_q16 + b1_q16 - r2_q16 == 65536` identically)
    - Step `y_k[n] = mul_q16(A_q16, x_k[n]) + mul_q16(b1_q16, y_k[n-1]) - mul_q16(r2_q16, y_k[n-2])`, coupled with a `Q16.16` **Klatt nasal pole-zero anti-resonator pair** (`r_np` at `270 Hz` + `AntiResonatorQ16 z_nz` notch at `465 Hz` with anticipatory/carryover vowel nasalization), `165 Hz` subglottal chest resonance, lip radiation `y_out[n] = y_5[n] - mul_q16(62915LL, y_5[n-1])`, and a 3-band parallel consonant bank. Subtitles `MUST` always derive directly from `plan.surface_nfc`.
    - **Expressive Per-Clause ToBI Prosody, 744-Word CMU-Stressed Lexicon & Connected-Speech Allophony:** Segments text at punctuation/conjunctions into `ClauseSpan` intonation phrases (`CommaContinuation` `L-H%` pre-boundary rise + fresh F0 reset, `DeclarativeStop` `!H*` downstepped nuclear accents + `L-L%` cadence, `YesNoQuestion` `L* H-H%` interrogative rise, `WhQuestion` early focus peak, and `Exclamation` `H*!` expanded register); resolves primary/secondary/unstressed lexical stress (`0` schwa reduction vs. `1` nuclear prominence) via a 744-word CMU ARPAbet lexicon + morphological prefix/suffix rules; applies `28 ms` voiced intervocalic alveolar flapping (`P_DX` `[ɾ]` in `"water"`, `"steady"`, cross-word sandhi), post-`/s/` stop de-aspiration, softened coda stops, dynamic Fant-LF open quotient (`OQ`), segmental microprosody, and pre-phrase inhalation whispers.
-4. **Optional Presentation-Layer Offline OS Speech Extension (`islwe_audio::synthesize_speech_48k`):**
+
+### 14.4.4 Optional Presentation-Layer Offline OS Speech Extension (`islwe_audio::synthesize_speech_48k`)
    - Built-in deterministic `islwe_media::voice::synthesize_klatt_speech` (`VOICE-KLATT-DIAGNOSTIC-v2`, `744`-word lexicon) `MUST` be the default voice backend on all platforms (including Windows). Alongside it, interactive presentation (`Layer 6`, `islwe_audio`) `MAY` expose opt-in `VoiceEngineMode::NaturalOfflineOs` (`"VOICE-SAPI5-OFFLINE-48KHZ"` on Windows via `Shift+V` or `--natural-voice`, using built-in offline COM `ISpVoice` enumerating `Speech_OneCore\Voices` + `SPCAT_VOICES` to match gender/persona from `pitch_hz` & `voice_seed`, driving clause-by-clause SAPI5 `<rate>`/`<pitch>`/`<volume>`/`<emph>`/`<silence>` prosody contours into `CreateStreamOnHGlobal` at `48,000 Hz` PCM with `175 Hz` vocal-chest warmth and dynamic `>4.8 kHz` sibilance de-essing, zero external libraries, zero network calls, zero temporary files).
    - Output is routed directly through per-voice binaural ITD/ILD spatialization, portal low-pass occlusion, and Sabine 8-line Walsh-Hadamard FDN cavern reverb, with live user toggle (`Shift+V` / Showcase `VOICE` selector) and automatic deterministic fallback to `VOICE-KLATT-DIAGNOSTIC-v2` on headless/POSIX hosts without altering `identity_hash` or `gameplay_hash`.
 
@@ -1697,11 +1719,15 @@ void main() {
 
 # Part 17 — Platform Windowing, Input Mapping, Loopback Automation Protocol, and Queue-Paced Audio Output
 
-1. **`islwe::platform::Platform`:**
+## 17.1 `islwe::platform::Platform` Windowing & Input Mapping
    - **Windows:** Native Win32 (`RegisterClassExW`, `CreateWindowExW`, `WM_INPUT` HID `0x01/0x02` raw mouse deltas, XInput gamepad, `vkCreateWin32SurfaceKHR`).
-   - **Linux:** Native **`xdg-shell` Wayland** (`wayland-client` + build-time `wayland-scanner` codegen from `wayland-protocols` `stable/xdg-shell/xdg-shell.xml`, `wl_compositor`/`wl_surface`/`xdg_wm_base`/`xdg_surface`/`xdg_toplevel`/`wl_seat`/`wl_keyboard`/`wl_pointer`, non-blocking `wl_display_prepare_read` + `poll`, `vkCreateWaylandSurfaceKHR`) alongside **XCB** (`vkCreateXcbSurfaceKHR`, X11 and XWayland fallback) and `/dev/input/js0` gamepad polling. Automatically selects Wayland when `WAYLAND_DISPLAY` is set (falling back to XCB if unavailable) and honors `ISLWE_PLATFORM_BACKEND=wayland|xcb` override; cleanly bypasses window creation when `video == false`.
-2. **`islwe::audio::AudioDevice`:** Lock-free SPSC queue-paced `48,000 Hz` 2-channel interleaved `float32` output (WASAPI shared-mode `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` on Windows; non-blocking ALSA `SND_PCM_FORMAT_FLOAT_LE` on Linux, honoring optional `ISLWE_ALSA_DEVICE` device override such as `null` for headless PCM verification), pumping `Mixer::render_block` until `queued_bytes() >= 38,400` (`100 ms`) with zero frame-rate pitch coupling and graceful silent mixing on hardware-free hosts.
-3. **Loopback NDJSON QA Server (`--input-listen [port]`):** Binds strictly to `127.0.0.1`, accepting `move`, `look`, `stance`, `hammer_tap`, `sluice`, `blaze`, `interact`, `pause`, and `status`.
+   - **Linux:** Native **`xdg-shell` Wayland** (`wayland-client` + build-time `wayland-scanner` codegen from `wayland-protocols` `stable/xdg-shell/xdg-shell.xml`, `wl_compositor`/`wl_surface`/`xdg_wm_base`/`xdg_surface`/`xdg_toplevel`/`wl_seat`/`wl_keyboard`/`wl_pointer`, non-blocking `wl_display_prepare_read` + `poll`, `vkCreateWaylandSurfaceKHR`) alongside **XCB** (`vkCreateXcbSurfaceKHR`, X11 and XWayland fallback) and Linux gamepad input (`/dev/input/event*` evdev and `/dev/input/js0` joystick interfaces via an injectable event reader). Automatically selects Wayland when `WAYLAND_DISPLAY` is set (falling back to XCB if unavailable) and honors `ISLWE_PLATFORM_BACKEND=wayland|xcb` override; cleanly bypasses window creation when `video == false`.
+
+## 17.2 `islwe::audio::AudioDevice` Queue-Paced Audio Output
+   - Lock-free SPSC queue-paced `48,000 Hz` 2-channel interleaved `float32` output (WASAPI shared-mode `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` on Windows; non-blocking ALSA `SND_PCM_FORMAT_FLOAT_LE` on Linux, honoring optional `ISLWE_ALSA_DEVICE` device override such as `null` for headless PCM verification), pumping `Mixer::render_block` until `queued_bytes() >= 38,400` (`100 ms`) with zero frame-rate pitch coupling and graceful silent mixing on hardware-free hosts.
+
+## 17.3 Loopback NDJSON QA Server (`--input-listen [port]`)
+   - Binds strictly to `127.0.0.1`, accepting `move`, `look`, `stance`, `hammer_tap`, `sluice`, `blaze`, `interact`, `pause`, and `status`.
 
 ---
 
@@ -1718,7 +1744,7 @@ void main() {
 
 Opens a `1440 × 900` Vulkan 3D + 48 kHz Audio workbench (`Tab` / `F1` toggles UI; supports `--frames <n>` for scripted smoke runs) with **5 interactive tabs**:
 1. **`Universe`:** Live $7 \times 7$ Underground Radar Map with **Elevation Slice Selector (`dCY = -2..+2`)**, Up/Down vertical shaft icons, click-to-teleport, `--chunk X Z` & `--chunk3 X Y Z` jump inputs, `Macro ±1024 km`, Crustal Depth Regime & Piezometric Water-Table readouts, Gas/Safety-Lamp/Silt simulator, lighting rigs, and shading modes (`Lit GGX PBR`, `Normals`, `Albedo`, `Depth`).
-2. **`Assets`:** Orbiting 3-point GGX studio turntable for all **24 procedural 3D subjects** (26 `(family, subject_id)` entries) and **12 coupled PBR materials** (`uAlbedoAo` + `uNormalRoughMetal`), plus one-click `.OBJ` export.
+2. **`Assets`:** Orbiting 3-point GGX studio turntable for all **27 canonical procedural 3D recipes** and **12 coupled PBR materials** (`uAlbedoAo` + `uNormalRoughMetal`), plus one-click `.OBJ` export.
 3. **`Audio`:** Live L/R stereo oscilloscope (`512` samples), 9 physical SFX + **Hollow-Wall Drumminess & Shaft Echolocation tester**, 7 NHPP ambiences, 3-culture DP music composer, and Sabine 8-line Hadamard FDN controls.
 4. **`TTS/UX`:** Pure-`Q16.16` Klatt unity-DC speech studio (default on all platforms; optional Windows SAPI5 toggle), live `en`/`ar`/`en-XA` shaped Bidi rendering proof, and `Low`/`Medium`/`High`/`Ultra` `identity_hash == gameplay_hash` invariance proof.
 5. **`QA`:** Vulkan/WASAPI/ALSA telemetry + V2 `.islwe` (`128B` superblock) create/save/compact/reload round-trip verifier.
@@ -1733,14 +1759,19 @@ Opens a `1440 × 900` Vulkan 3D + 48 kHz Audio workbench (`Tab` / `F1` toggles U
 
 # Part 19 — Mod Sandboxing, Input Security, Performance Budgets, Quality-Tier Invariance, and Accessibility
 
-1. **Mod Sandboxing & Parser Hardening:** Deterministic `(explicit_load_rank ASC, package_id_utf8 ASC)` `.islwepak` mounting; strict rejection of `..`, leading `/` or `\`, drive letters, NUL bytes, symlink escapes, executable DLLs, and payloads exceeding `ParserLimits` (`max_record_raw_bytes = 64 MiB`, `max_decompression_ratio = 64`, `max_directory_entries = 262,144`).
-2. **Desktop Reference Performance & Memory Budgets (`Release` / `Determinism` x64):**
+## 19.1 Mod Sandboxing & Parser Hardening
+   - Deterministic `(explicit_load_rank ASC, package_id_utf8 ASC)` `.islwepak` mounting; strict rejection of `..`, leading `/` or `\`, drive letters, NUL bytes, symlink escapes, executable DLLs, and payloads exceeding `ParserLimits` (`max_record_raw_bytes = 64 MiB`, `max_decompression_ratio = 64`, `max_directory_entries = 262,144`).
+
+## 19.2 Desktop Reference Performance & Memory Budgets (`Release` / `Determinism` x64)
    - Interactive GPU frame rate (`1440×900` / `1080p`, $3 \times 3 \times 3$ `LOD0` + `LOD1` shell, 16 GGX lights + 6-face lantern shadow cubemap): target $\ge 60\text{ FPS}$ (`16.6 ms` frame budget on desktop GPU hardware) with **`0` main-thread meshing stalls**.
    - Authoritative `20 Hz` background simulation tick: $\le 4.0\text{ ms}$ per `50 ms` step.
-   - Resident 3D chunk & brick memory (`96` cached meshes + `320` plans + sparse `128 mm` bricks): $\le 640\text{ MiB}$ RAM, $\le 512\text{ MiB}$ VRAM.
+   - Single-chunk cold `LOD0` Surface Nets extraction (`chunk_lod0_mesh_us` in `NDEBUG`): $\le 85\text{ ms}$.
+   - Resident 3D chunk & brick memory (`96` cached meshes + `320` plans + sparse `128 mm` bricks): $\le 640\text{ MiB}$ RAM, $\le 512\text{ MiB}$ VRAM (estimated or queried via `VK_EXT_memory_budget` where supported).
    - Real-time audio DSP (`256` stereo frames @ `48 kHz` + 8-line Hadamard FDN): $\le 0.6\text{ ms}$ CPU per `5.33 ms` block; `0` underflows.
-   - **Continuous Automated Verification (`islwe_game --verify-budgets` & `islwe_bench`):** CI and local verification enforce `sim_tick_avg_us <= 4000`, `working_set_bytes <= 640 MiB`, `estimated_vram_bytes <= 512 MiB`, `main_thread_mesh_stalls == 0`, and `audio_block_avg_us <= 600` on every build (GPU frame pacing remains hardware-dependent).
-3. **Accessibility:** Complete keyboard/mouse/gamepad remapping, hold-to-toggle stance/climb/sprint options, scalable UTF-8/Arabic UI (`1.0x–1.75x`), non-color-solely safety-lamp & radar iconography, $\le 8\%$ flicker amplitude cap, and synchronous surface-derived captions (`[VOICE]`, `[ECHO]`, `[GAS]`, `[ROCK-STRESS]`, `[SURGE]`).
+   - **Continuous Automated Verification (`islwe_game --verify-budgets` & `islwe_bench`):** CI and local verification enforce `sim_tick_avg_us <= 4000`, `chunk_lod0_mesh_us <= 85000` (in `NDEBUG`), `working_set_bytes <= 640 MiB`, `estimated_vram_bytes <= 512 MiB`, `main_thread_mesh_stalls == 0`, and `audio_block_avg_us <= 600` on every build, and measure CPU + Vulkan timestamp GPU frame-time percentiles (`p50`/`p95`/`p99`) in offscreen render runs (hardware `60 FPS` pacing remains hardware-dependent).
+
+## 19.3 Accessibility
+   - Complete keyboard/mouse/gamepad remapping, hold-to-toggle stance/climb/sprint options, scalable UTF-8/Arabic UI (`1.0x–1.75x`), non-color-solely safety-lamp & radar iconography, $\le 8\%$ flicker amplitude cap, and synchronous surface-derived captions (`[VOICE]`, `[ECHO]`, `[GAS]`, `[ROCK-STRESS]`, `[SURGE]`).
 
 ---
 
@@ -1769,8 +1800,8 @@ A conformant implementation `MUST` ship a self-contained C++23 `islwe_tests` exe
    - Assert zero solar input in `Lambda`, **exact integer gram equality (`inputs_g == outputs_g + Hcal_H2O_g + Hcal_CO2_g`) across all 12 crafting recipes**, single-custodian artifact invariance across `R0 <-> R4`, overdue expedition rescue dispatch, strict $\Kappa \neq \Theta$, order-invariant `resolve_proposals_deterministic`, and bit-identical `1T == 4T` parallel `step_world_tick` hashes across multi-chamber/multi-grid worlds.
 6. **V2 Persistence (`128B` Superblock), `LzBlock` Round-Trip, Crash Recovery & Compaction:**
    - Assert `sizeof(FileHeaderV2) == 192`, `sizeof(RecordHeaderV2) == 64`, `sizeof(DirectoryEntryV2) == 116`, and `sizeof(SuperblockPayloadV2) == 128`; verify `lz_block_decompress(lz_block_compress(buf)) == buf` and `FramedLzBlock` bit-flip rejection; simulate torn writes across all 7 commit phases and verify reverse-scan recovery; verify `drop_derivable_caches()` and `SaveContainer::compact()` preserve `world_checkpoint_hash` bit-identically.
-7. **24 Procedural 3D Subjects, 12 Coupled PBR Maps, Sabine FDN Audio, `Q16.16` Klatt TTS & Shaped Bidi:**
-   - Compile all 26 `(AssetFamily, subject_id)` recipes (`sum(bone_w_u16) == 65535`) and all 12 PBR classes (`uAlbedoAo` + `uNormalRoughMetal`); verify hollow-wall drumminess frequency shift, echolocation delay tap, Sabine 8-line Hadamard FDN stability, 3 DP music cultures, pure-`Q16.16` Klatt unity-DC speech (`max_abs > 1e-3f`, zero `NaN`/`Inf`), and `en`/`ar`/`en-XA` shaped Bidi glyph atlas rendering.
+7. **27 Procedural 3D Subject Recipes, 12 Coupled PBR Maps, Sabine FDN Audio, `Q16.16` Klatt TTS & Shaped Bidi:**
+   - Compile all 27 `(AssetFamily, subject_id)` recipes (`sum(bone_w_u16) == 65535`) and all 12 PBR classes (`uAlbedoAo` + `uNormalRoughMetal`); verify hollow-wall drumminess frequency shift, echolocation delay tap, Sabine 8-line Hadamard FDN stability, 3 DP music cultures, pure-`Q16.16` Klatt unity-DC speech (`max_abs > 1e-3f`, zero `NaN`/`Inf`), and `en`/`ar`/`en-XA` shaped Bidi glyph atlas rendering.
 8. **Cross-Build Determinism & Shadowed GGX Vulkan Render Gate:**
    - Verify bit-identical canonical JSON stdout between `Dev` and `Determinism` builds (`--threads 1` vs `--threads 4`), and capture $\ge 8$ multi-chunk/multi-depth Vulkan `.bmp` screenshots verifying smooth-normal GGX lighting, 6-face cubemap lantern shadows, and readable HUD text.
 
@@ -1781,7 +1812,7 @@ A conformant implementation `MUST` ship a self-contained C++23 `islwe_tests` exe
 3. **Phase 3 — Typed Channels & V2 Persistence (`islwe_world`, `islwe_persistence`):** 20 typed channels, async 3D `StreamDirector`, 192B header, 64B records, verbatim `LzBlock` compressor/decompressor + `FramedLzBlock`, 116B directory, **128B superblock**, reverse-scan recovery, and `compact()`.
 4. **Phase 4 — Causal 3D Subterranean Generation (`islwe_generation`):** 12-unit geology, 6 depth regimes, pluton intrusions, dipping faults, magnetite/piezo fields, 6-model ore/coal genesis, piezometric speleogenesis, proven $\mathbb{Z}^3$ spanning portal lattice, 8 speleothem classes, conserved `HydroGraph` + AMD, non-softlock dungeons, hydraulic sluices/waterwheels, and historical mines.
 5. **Phase 5 — Living-World Simulation, 6-Mode Physics & 3D Navigation (`islwe_simulation`, `islwe_physics`, `islwe_navigation`):** Epochal $\Theta$ history & archaeology, `FlashFloodGrid` surge waves, 3-zone gas buoyancy/safety-lamp/barometric wind/fire, Hoek-Brown `SF` + deep rockbursts, 12-species troglomorphic ecology, 18 goods & 12 gram-balanced recipes, rescue expeditions, epistemic $\Kappa$ parchment maps, light/sound/scent AI, `R0`–`R4` tiers, walk/crawl/climb/swim/silt-out siphon-dive physics, and $\mathbb{Z}^3$ A* navigation.
-6. **Phase 6 — Procedural 3D Media, Sabine FDN Audio, `Q16.16` Klatt TTS & Shaped Bidi (`islwe_media`, `islwe_audio`, `islwe_text`):** All 24 3D subjects (26 recipes), 12 coupled PBR materials, physical SFX + echolocation/drumminess, DP music, `Q16.16` Klatt unity-DC TTS, Sabine 8-line Hadamard FDN binaural mixer, and self-contained diacritic + Arabic-shaped Bidi `R8_UNORM` glyph atlas.
+6. **Phase 6 — Procedural 3D Media, Sabine FDN Audio, `Q16.16` Klatt TTS & Shaped Bidi (`islwe_media`, `islwe_audio`, `islwe_text`):** All 27 3D subject recipes, 12 coupled PBR materials, physical SFX + echolocation/drumminess, DP music, `Q16.16` Klatt unity-DC TTS, Sabine 8-line Hadamard FDN binaural mixer, and self-contained diacritic + Arabic-shaped Bidi `R8_UNORM` glyph atlas.
 7. **Phase 7 — Platform & Vulkan 1.3 GGX Renderer (`islwe_platform`, `islwe_render_vk`, `islwe_release_support`):** Win32/POSIX windowing + WASAPI/ALSA queue-paced audio, 48-byte smooth-normal GGX pipeline, 6-face omnidirectional lantern shadow cubemap, full PBR texture binding, atlas-backed 2D HUD + `ImmediateDeck`, and 24-bit `.bmp` capture.
 8. **Phase 8 — Async Infinite 3D Volumetric World Streamer (`InfiniteWorldStreamer`):** Background worker meshing across $3 \times 3 \times 3$ `LOD0` + $5 \times 5 \times 5$ `LOD1` megachamber shells, true 3D scoped-floor SDF + vertical shaft carving, 3D `(X, Y, Z)` floating-origin rebasing, 16-light gather, and multi-slice radar.
 9. **Phase 9 — Shipping Applications & Tooling (`islwe_game`, `islwe_showcase`, `islwe_editor`, CLI tools, launchers):** Full playable game loop + diegetic surveying/safety-lamp/guideline gameplay, loopback QA server, 5-tab showcase workbench, 4-panel causal provenance editor, and CLI suite.

@@ -21,16 +21,16 @@
 namespace islwe::tests {
 
 // =============================================================================
-// GATE 7: 24+ 3D Subjects, 12 PBR Maps, Sabine FDN Audio, Q16.16 Klatt TTS, Bidi
+// GATE 7: 27 3D Subject Recipes, 12 PBR Maps, Sabine FDN Audio, Q16.16 Klatt TTS, Bidi
 // =============================================================================
 void gate_7_media_audio_klatt_bidi() {
     std::cout << "[Gate 7] Procedural 3D Subjects, 12 PBR Maps, Sabine FDN, Q16.16 Klatt TTS & Bidi...\n";
 
     const auto wk = derive_world_key(seed128_from_u64(0x77777777ull, 0x88888888ull));
 
-    // 7.1 All canonical 3D subject recipes (>= 26)
+    // 7.1 All 27 canonical 3D subject recipes (§13.2)
     const auto& recipes = media::geometry::canonical_subject_recipes();
-    CHECK(recipes.size() >= 26u);
+    CHECK(recipes.size() == 27u);
     for (const auto& r : recipes) {
         const auto m = media::geometry::compile_subject_mesh(wk, r.family, r.subject_id);
         CHECK_MSG(m.has_value(), std::string(r.subject_id) + " failed");

@@ -911,7 +911,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
                              3u, 0.50f, 0.52f, 0.56f, 0.15f);
 }
 
-// Subterranean Settlement Districts: CommonsHall, HydraulicForge, MushroomTerrace, Cistern + Inverted-U Siphon, WatchBastion & DeepObservatory (§9.3.2)
+// Subterranean Settlement Districts: CommonsHall, HydraulicForge, MushroomTerrace, Cistern + Inverted-U Siphon, WatchBastion & DeepObservatory (§9.3.3)
 inline void append_settlement_districts(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx,
                                         float cx_l, float floor_y, float cz_l,
@@ -961,7 +961,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
         append_box_mesh(verts, idx, fx, floor_y + 0.78f, fz - 0.85f, 0.22f, 0.62f, 0.22f, 2u, 0.44f, 0.31f, 0.19f, 0.22f, lod);
     }
 
-    // 4. SW District: Stepped Agricultural MushroomTerrace (§9.3.2)
+    // 4. SW District: Stepped Agricultural MushroomTerrace (§9.3.3)
     {
         const float mx = cx_l - 6.0f, mz = cz_l + 5.8f;
         for (int tier = 0; tier < 3; ++tier) {
@@ -978,7 +978,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
         }
     }
 
-    // 5. NE District: Masonry Cistern + Riveted Cast-Iron Inverted-U Pressurized Siphon Pipe (§9.3.1, §9.3.2)
+    // 5. NE District: Masonry Cistern + Riveted Cast-Iron Inverted-U Pressurized Siphon Pipe (§9.3.1, §9.3.3)
     {
         const float kx = cx_l + 5.8f, kz = cz_l - 5.6f;
         // 4 dressed-stone cistern curb walls + dark impounded water prism
@@ -997,7 +997,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
                         0.18f, 0.18f, 0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
     }
 
-    // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§9.3.2)
+    // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§9.3.3)
     if (lod <= 1) {
         const float bx = cx_l + 6.3f, bz = cz_l + 7.2f;
         append_box_mesh(verts, idx, bx, floor_y + 0.72f, bz, 1.35f, 0.78f, 1.35f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);

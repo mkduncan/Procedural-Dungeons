@@ -1,6 +1,6 @@
 # Contributing to Procedural-Dungeons (ISLWE)
 
-Thank you for your interest in contributing. This codebase is designed around strict determinism, zero third-party C/C++ dependencies, and clean acyclic library boundaries.
+Thank you for your interest in contributing. This codebase is designed around strict determinism, no third-party engine or middleware libraries (linking only the C++23 standard library, OS system libraries, and Vulkan), and clean acyclic library boundaries.
 
 ## Core Engineering Rules
 
