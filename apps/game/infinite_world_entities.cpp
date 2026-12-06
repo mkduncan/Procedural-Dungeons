@@ -634,14 +634,30 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             if (out_events) out_events->firedamp_deflagration = true;
             const float bdx = player_gx - pr.gx, bdz = player_gz - pr.gz;
             const float bd = std::max(std::hypot(bdx, bdz), 0.5f);
-            if (bd < 10.0f) {
-                apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration");
-                ctrl.vx += (bdx / bd) * (12.0f / bd);
-                ctrl.vz += (bdz / bd) * (12.0f / bd);
-                ctrl.camera_roll_rad = 0.16f;
+                if (bd < 10.0f) {
+                    apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration");
+                    ctrl.vx += (bdx / bd) * (12.0f / bd);
+                    ctrl.vz += (bdz / bd) * (12.0f / bd);
+                    ctrl.camera_roll_rad = 0.16f;
+                }
+                {
+                    std::lock_guard<std::mutex> lk(cache_mtx_);
+                    for (auto& pp : physics_props_) {
+                        if (!pp.active || pp.home_chunk != pplan->coord) continue;
+                        const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f - pr.gx;
+                        const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f - pr.gz;
+                        const float pd = std::max(std::hypot(px, pz), 0.4f);
+                        if (pd < 11.0f) {
+                            const float imp_mm_s = (8500.0f / pd);
+                            pp.body.vel_mm_s.x += static_cast<std::int64_t>((px / pd) * imp_mm_s);
+                            pp.body.vel_mm_s.y += 2600LL;
+                            pp.body.vel_mm_s.z += static_cast<std::int64_t>((pz / pd) * imp_mm_s);
+                            pp.body.sleeping = false;
+                        }
+                    }
+                }
+                continue;
             }
-            continue;
-        }
 
         const float wy = effective_chunk_water_y(*pplan);
         if (pplan->has_water && pr.gy < wy) {
@@ -688,6 +704,122 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         projectiles_.clear();
         for (const auto& pr : projs_copy) {
             if (pr.life_s > 0.0f) projectiles_.push_back(pr);
+        }
+    }
+
+    // Step Live Millimetre Multi-Body Rigid Bodies & XPBD Tethered Hanging Lanterns (§11.3)!
+    {
+        const auto cur_p = ensure_plan(origin_chunk_.x, origin_chunk_.y, origin_chunk_.z);
+        const auto nb_phys = gather_neighbors_3x3x3(origin_chunk_.x, origin_chunk_.y, origin_chunk_.z);
+        std::vector<std::size_t> prop_indices;
+        std::vector<physics::RigidBodyMm> bodies_step;
+        std::vector<physics::XpbdDistanceConstraintMm> tethers_step;
+        std::vector<Vec3Mm> prev_vels;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (std::size_t i = 0; i < physics_props_.size(); ++i) {
+                auto& pp = physics_props_[i];
+                if (!pp.active || pp.home_chunk != origin_chunk_) continue;
+                // Couple barometric cave draft onto XPBD hanging lanterns + player body push onto crates/boulders
+                if (pp.kind == PhysicsPropKind::HangingLantern) {
+                    const float gust = std::sin(static_cast<float>(frame_counter_) * 0.045f + static_cast<float>(pp.body.id));
+                    pp.body.vel_mm_s.x += static_cast<std::int64_t>((cur_p->wind_vx * 180.0f + gust * 95.0f) * dt);
+                    pp.body.vel_mm_s.z += static_cast<std::int64_t>((cur_p->wind_vz * 180.0f - gust * 75.0f) * dt);
+                } else if (!ctrl.free_fly && !ctrl.is_dead) {
+                    const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f;
+                    const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f;
+                    const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f;
+                    const float pdx = px - player_gx;
+                    const float pdy = py - (player_gy - ctrl.eye_height_m + 0.45f);
+                    const float pdz = pz - player_gz;
+                    const float hd = std::hypot(pdx, pdz);
+                    if (hd < 0.88f && hd > 1e-3f && std::fabs(pdy) < 0.65f && player_spd > 0.3f) {
+                        const float push_v = player_spd * 620.0f;
+                        pp.body.vel_mm_s.x += static_cast<std::int64_t>((pdx / hd) * push_v * dt * 8.0f);
+                        pp.body.vel_mm_s.z += static_cast<std::int64_t>((pdz / hd) * push_v * dt * 8.0f);
+                        pp.body.sleeping = false;
+                    }
+                }
+                const std::uint32_t local_bi = static_cast<std::uint32_t>(bodies_step.size());
+                prop_indices.push_back(i);
+                prev_vels.push_back(pp.body.vel_mm_s);
+                bodies_step.push_back(pp.body);
+                if (pp.has_tether) {
+                    auto t_loc = pp.tether;
+                    t_loc.body_a = local_bi;
+                    t_loc.anchor_to_world = true;
+                    tethers_step.push_back(t_loc);
+                }
+            }
+        }
+
+        if (!bodies_step.empty()) {
+            const std::int32_t step_ms = std::clamp(static_cast<std::int32_t>(std::lround(dt * 1000.0f)), 4, 50);
+            Vec3Mm flood_v{0, 0, 0};
+            if (cur_p->archetype == ChunkArchetype::SubterraneanSettlement) {
+                flood_v.x = 1350;
+            } else if (cur_p->has_water && cur_p->portal_e) {
+                flood_v.x = 380;
+            }
+            const std::int64_t wy_mm = cur_p->has_water
+                ? static_cast<std::int64_t>(std::llround(effective_chunk_water_y(*cur_p) * 1000.0f))
+                : (std::numeric_limits<std::int64_t>::min() / 2);
+
+            auto rock_sdf_mm = [&](Vec3Mm pos_mm) -> std::int64_t {
+                const float d_m = eval_world_sdf_3d(static_cast<double>(pos_mm.x) * 0.001,
+                                                    static_cast<double>(pos_mm.y) * 0.001,
+                                                    static_cast<double>(pos_mm.z) * 0.001, nb_phys);
+                // Matches eval_world_sdf_3d sign convention: <0 in open air, >0 inside solid rock!
+                return static_cast<std::int64_t>(std::llround(d_m * 1000.0f));
+            };
+
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(
+                bodies_step, tethers_step, rock_sdf_mm, step_ms, flood_v, wy_mm);
+
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            std::size_t ti = 0;
+            for (std::size_t bi = 0; bi < prop_indices.size(); ++bi) {
+                const std::size_t idx = prop_indices[bi];
+                if (idx >= physics_props_.size()) continue;
+                auto& dst = physics_props_[idx];
+                const Vec3Mm dv{
+                    bodies_step[bi].vel_mm_s.x - prev_vels[bi].x,
+                    bodies_step[bi].vel_mm_s.y - prev_vels[bi].y,
+                    bodies_step[bi].vel_mm_s.z - prev_vels[bi].z
+                };
+                const float dv_mps = std::sqrt(static_cast<float>(dv.x * dv.x + dv.y * dv.y + dv.z * dv.z)) * 0.001f;
+                if (dv_mps > 2.2f && out_events && dv_mps > out_events->prop_impact_mps) {
+                    out_events->prop_impact_mps = dv_mps;
+                    out_events->prop_impact_mat = (dst.kind == PhysicsPropKind::HangingLantern) ? 3u
+                                                : ((dst.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u);
+                }
+                dst.body = bodies_step[bi];
+                if (dst.has_tether && ti < tethers_step.size()) {
+                    dst.tether.tension_mN = tethers_step[ti++].tension_mN;
+                    const float dx_t = static_cast<float>(dst.body.pos_mm.x - dst.tether.world_anchor_mm.x);
+                    const float dy_t = static_cast<float>(dst.tether.world_anchor_mm.y - dst.body.pos_mm.y);
+                    const float dz_t = static_cast<float>(dst.body.pos_mm.z - dst.tether.world_anchor_mm.z);
+                    const float len_t = std::max(dy_t, 250.0f);
+                    dst.pitch_tilt = std::clamp(dz_t / len_t, -0.55f, 0.55f);
+                    dst.roll_tilt  = std::clamp(-dx_t / len_t, -0.55f, 0.55f);
+                }
+            }
+        }
+
+        // Step incandescent 3D hammer-strike ballistic sparks
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (std::size_t si = 0; si < spark_particles_.size(); ) {
+            auto& sp = spark_particles_[si];
+            sp.life_s -= dt;
+            if (sp.life_s <= 0.0f) {
+                spark_particles_.erase(spark_particles_.begin() + static_cast<std::ptrdiff_t>(si));
+                continue;
+            }
+            sp.vy -= 9.81f * dt;
+            sp.gx += sp.vx * dt;
+            sp.gy += sp.vy * dt;
+            sp.gz += sp.vz * dt;
+            ++si;
         }
     }
 }
@@ -744,12 +876,26 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
         }
     }
 
+    const bool hydrothermal = (cp->archetype == ChunkArchetype::AbyssalVentChamber ||
+                               cp->archetype == ChunkArchetype::LavaTubeGallery);
+    out.ambient_temp_c = hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
+    out.water_temp_c   = hydrothermal ? 26.0f : 9.2f;
+    out.radiant_heat_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
+    const float pgy = oy + cam_ly;
+    for (const auto& lp : cp->lights) {
+        if (lp.r > lp.b * 1.25f) {
+            const float d2 = (pgx - lp.gx) * (pgx - lp.gx) + (pgy - lp.gy) * (pgy - lp.gy) + (pgz - lp.gz) * (pgz - lp.gz);
+            if (d2 < 36.0f) out.radiant_heat_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
+        }
+    }
+
     std::lock_guard<std::mutex> lk(cache_mtx_);
+    const std::uint32_t shored = chunk_shoring_count_.count(origin_chunk_) ? chunk_shoring_count_.at(origin_chunk_) : 0u;
     if (chunk_collapsed_.count(origin_chunk_) && chunk_collapsed_.at(origin_chunk_)) {
-        out.safety_factor = 1.85f; // Stabilized natural breakout arch post-collapse!
+        out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f; // Stabilized natural breakout arch post-collapse!
     } else {
         const std::uint32_t bores = chunk_excavations_.count(origin_chunk_) ? chunk_excavations_.at(origin_chunk_) : 0u;
-        out.safety_factor = std::max(0.75f, base_sf - static_cast<float>(bores) * 0.42f);
+        out.safety_factor = std::clamp(base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
     }
     for (const auto& e : entities_) {
         if (e.active && e.kind == InteractiveKind::HostilePredator) {
@@ -1028,6 +1174,50 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
+    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (XPBD Hanging Lanterns, Supply Crates, Spall Boulders) (§11.3)!
+    if (!excavate_rock) {
+        const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
+        const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
+        const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (auto& pp : physics_props_) {
+            if (!pp.active || pp.home_chunk != origin_chunk_) continue;
+            const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f;
+            const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f;
+            const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f;
+            const float dx = px - pgx, dy = py - pgy, dz = pz - pgz;
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist > 3.15f || dist < 1e-3f) continue;
+            if ((dx * ux + dy * uy + dz * uz) / dist < 0.78f) continue;
+
+            pp.body.vel_mm_s.x += static_cast<std::int64_t>(ux * 3400.0f);
+            pp.body.vel_mm_s.y += static_cast<std::int64_t>(std::max(850.0f, uy * 2400.0f + 950.0f));
+            pp.body.vel_mm_s.z += static_cast<std::int64_t>(uz * 3400.0f);
+            pp.body.sleeping = false;
+
+            for (int sk = 0; sk < 8 && spark_particles_.size() < 96u; ++sk) {
+                const float a = static_cast<float>(sk) * 0.785f;
+                SparkBurstParticle sp{};
+                sp.gx = px - ux * 0.15f; sp.gy = py; sp.gz = pz - uz * 0.15f;
+                sp.vx = -ux * 2.2f + std::cos(a) * 2.4f;
+                sp.vy = 1.8f + (sk & 1) * 1.4f;
+                sp.vz = -uz * 2.2f + std::sin(a) * 2.4f;
+                sp.life_s = sp.max_life_s = 0.42f;
+                spark_particles_.push_back(sp);
+            }
+
+            out.hit_prop = true;
+            out.distance_m = dist;
+            out.echo_distance_m = dist;
+            out.report = (pp.kind == PhysicsPropKind::HangingLantern)
+                ? "[PHYSICS] Struck XPBD Chain-Suspended Brass Lantern — swinging shadows cast across chamber!"
+                : ((pp.kind == PhysicsPropKind::SupplyCrate)
+                   ? "[PHYSICS] Struck Wooden Expedition Supply Crate — millimetre rigid-body impulse applied!"
+                   : "[PHYSICS] Struck Loose Karst Spall Boulder — rolling on millimetre SDF floor!");
+            return out;
+        }
+    }
+
     // Ray-march up to 36 m for acoustic echolocation reflection, and check <= 3.2 m for physical rock strike!
     float first_hit_t = -1.0f;
     std::uint16_t hit_mat = 0u;
@@ -1059,6 +1249,27 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.hit_rock = true;
     out.hit_crystal = (hit_mat == 4u);
     out.distance_m = first_hit_t;
+
+    // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point!
+    {
+        const float hgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx + ux * (first_hit_t - 0.08f);
+        const float hgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly + uy * (first_hit_t - 0.08f);
+        const float hgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz + uz * (first_hit_t - 0.08f);
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (int sk = 0; sk < 10 && spark_particles_.size() < 96u; ++sk) {
+            const float a = static_cast<float>(sk) * 0.6283f + first_hit_t;
+            SparkBurstParticle sp{};
+            sp.gx = hgx; sp.gy = hgy; sp.gz = hgz;
+            sp.vx = -ux * 2.4f + std::cos(a) * (1.5f + 0.35f * static_cast<float>(sk & 3));
+            sp.vy = -uy * 1.6f + 1.6f + 0.45f * static_cast<float>(sk % 3);
+            sp.vz = -uz * 2.4f + std::sin(a) * (1.5f + 0.35f * static_cast<float>(sk & 3));
+            sp.life_s = sp.max_life_s = 0.46f;
+            if (out.hit_crystal) { sp.r = 0.55f; sp.g = 1.65f; sp.b = 2.15f; }
+            else if (hit_mat == 8u) { sp.r = 2.35f; sp.g = 1.55f; sp.b = 0.42f; }
+            else { sp.r = 2.05f; sp.g = 1.15f; sp.b = 0.36f; }
+            spark_particles_.push_back(sp);
+        }
+    }
 
     // Probe through solid rock beyond strike point to test < 1.8 m hollow-wall drumminess (§11.2, §14.1)!
     for (float pen = 0.20f; pen <= 2.20f; pen += 0.15f) {
@@ -1097,8 +1308,11 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             const std::uint32_t bores = ++chunk_excavations_[hc];
+            const std::uint32_t shored = chunk_shoring_count_.count(hc) ? chunk_shoring_count_.at(hc) : 0u;
             const bool already_col = chunk_collapsed_.count(hc) ? chunk_collapsed_[hc] : false;
-            out.post_strike_sf = already_col ? 1.85f : std::max(0.70f, base_sf - static_cast<float>(bores) * 0.42f);
+            out.post_strike_sf = already_col
+                ? (1.85f + static_cast<float>(shored) * 0.60f)
+                : std::max(0.70f, base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f);
             if (!already_col && out.post_strike_sf < 1.00f) {
                 chunk_collapsed_[hc] = true;
                 do_collapse = true;
@@ -1108,7 +1322,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
 
         if (do_collapse) {
-            // Carve stable upward breakout arch dome & deposit conserved 3D talus rubble mound on chamber floor!
+            // Carve stable upward breakout arch dome, deposit conserved 3D talus mound & spawn live falling spall boulders!
             geometry::SdfEditDelta breakout{};
             breakout.kind = geometry::SdfEditKind::CarveSphere;
             breakout.local_center_mm = Vec3Mm{loc_mm.x, std::min<std::int64_t>(kChunkExtentMm - 1800, loc_mm.y + 1650), loc_mm.z};
@@ -1119,6 +1333,25 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 talus_mounds_.push_back(TalusMound{hc, static_cast<float>(hit_gx), fl_y, static_cast<float>(hit_gz), 1.35f});
+                for (int bi = 0; bi < 2 && physics_props_.size() < 512u; ++bi) {
+                    LivePhysicsProp spall{};
+                    spall.home_chunk = hc;
+                    spall.kind = PhysicsPropKind::SpallBoulder;
+                    spall.body.id = next_phys_prop_id_++;
+                    spall.body.shape = physics::RigidShapeKind::Sphere;
+                    spall.body.half_extents_mm = {260, 260, 260};
+                    spall.body.mass_g = 24'000;
+                    spall.body.restitution_u16 = 16'384;
+                    spall.body.friction_u16 = 39'321;
+                    spall.body.cross_section_cm2 = 2'100;
+                    spall.body.pos_mm = Vec3Mm{
+                        g_mm.x + (bi == 0 ? -420LL : 420LL),
+                        g_mm.y + 950LL + static_cast<std::int64_t>(bi) * 380LL,
+                        g_mm.z + (bi == 0 ? 320LL : -320LL)
+                    };
+                    spall.body.prev_pos_mm = spall.body.pos_mm;
+                    physics_props_.push_back(spall);
+                }
             }
             if (first_hit_t < 3.6f) {
                 apply_player_damage(ctrl, 24.0f, "Hoek-Brown roof arch spall collapse");
@@ -1199,6 +1432,72 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
         }
     }
     return false;
+}
+
+bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, float cam_lz,
+                                                 float dir_x, float dir_z,
+                                                 std::string* out_status)
+{
+    const float hlen = std::hypot(dir_x, dir_z);
+    const float ux = (hlen > 1e-4f) ? (dir_x / hlen) : 0.0f;
+    const float uz = (hlen > 1e-4f) ? (dir_z / hlen) : -1.0f;
+    const float px = cam_lx + ux * 1.55f;
+    const float pz = cam_lz + uz * 1.55f;
+    if (eval_local_sdf(px, cam_ly - 0.35f, pz) >= -0.20f) {
+        if (out_status) *out_status = "[SHORING] Need open chamber headroom in front of you to erect timber shoring!";
+        return false;
+    }
+
+    float fl_ly = cam_ly - 1.68f;
+    for (float s = 0.2f; s <= 4.5f; s += 0.15f) {
+        if (eval_local_sdf(px, cam_ly - s, pz) >= 0.0f) {
+            fl_ly = cam_ly - s;
+            break;
+        }
+    }
+    float cl_ly = fl_ly + 4.4f;
+    for (float s = 0.4f; s <= 11.0f; s += 0.20f) {
+        if (eval_local_sdf(px, cam_ly + s, pz) >= 0.0f) {
+            cl_ly = cam_ly + s;
+            break;
+        }
+    }
+    if (cl_ly - fl_ly < 1.6f || cl_ly - fl_ly > 11.5f) {
+        if (out_status) *out_status = "[SHORING] Roof span unsuitable for standard timber shoring post (>11.5 m void).";
+        return false;
+    }
+
+    const float ox = static_cast<float>(origin_chunk_.x) * kChunkM;
+    const float oy = static_cast<float>(origin_chunk_.y) * kChunkM;
+    const float oz = static_cast<float>(origin_chunk_.z) * kChunkM;
+    float new_sf = 2.4f;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (shoring_posts_.size() >= 64u) shoring_posts_.erase(shoring_posts_.begin());
+        shoring_posts_.push_back(TimberShoringPost{origin_chunk_, ox + px, oy + fl_ly, oy + cl_ly, oz + pz});
+        ++chunk_shoring_count_[origin_chunk_];
+    }
+    const FpsControllerState dummy{};
+    new_sf = sample_local_environment(cam_lx, cam_ly, cam_lz, dummy, 0.0f).safety_factor;
+    if (out_status) {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+                      "[SHORING] Erected mortised floor-to-ceiling Timber Shoring Post (+0.60 Hoek-Brown SF -> %.2f)!",
+                      new_sf);
+        *out_status = buf;
+    }
+    return true;
+}
+
+std::vector<LivePhysicsProp> InfiniteWorldStreamer::snapshot_physics_props() const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    return physics_props_;
+}
+
+std::size_t InfiniteWorldStreamer::shoring_post_count(ChunkCoord3D c) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    const auto it = chunk_shoring_count_.find(c);
+    return (it != chunk_shoring_count_.end()) ? static_cast<std::size_t>(it->second) : 0u;
 }
 
 } // namespace islwe::runtime

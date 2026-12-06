@@ -55,9 +55,13 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     auto mat_fn = [&](Vec3Mm g_mm, float /*nx*/, float /*ny*/, float /*nz*/) -> geometry::SurfaceMaterialSample {
         geometry::SurfaceMaterialSample ms{};
         std::uint16_t mid = self_plan->primary_mat_id;
-        (void)accel.eval(static_cast<float>(static_cast<double>(g_mm.x) * 0.001),
-                         static_cast<float>(static_cast<double>(g_mm.y) * 0.001),
-                         static_cast<float>(static_cast<double>(g_mm.z) * 0.001), &mid);
+        if (accel.uniform_mat) {
+            mid = accel.single_mat_id;
+        } else {
+            (void)accel.eval(static_cast<float>(static_cast<double>(g_mm.x) * 0.001),
+                             static_cast<float>(static_cast<double>(g_mm.y) * 0.001),
+                             static_cast<float>(static_cast<double>(g_mm.z) * 0.001), &mid);
+        }
         ms.mat_id = mid;
         ms.r = self_plan->rock_r;
         ms.g = self_plan->rock_g;
@@ -627,6 +631,10 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     meshes_.clear();
     spawned_entity_chunks_.clear();
     entities_.clear();
+    physics_props_.clear();
+    shoring_posts_.clear();
+    chunk_shoring_count_.clear();
+    spark_particles_.clear();
     projectiles_.clear();
     chalk_blazes_.clear();
     guideline_anchors_.clear();

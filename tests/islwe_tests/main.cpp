@@ -1086,6 +1086,97 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
                 CHECK_MSG(saw_collapse, "Repeated over-excavation failed to trigger Hoek-Brown roof breakout & talus mound!");
             }
+
+            // H. Adversarial Live XPBD Hanging Lantern Swing, Stacked Crates, River Current Drag, Thermoregulation & Timber Shoring (§8.1.4, §8.3, §11.3)
+            {
+                runtime::InfiniteWorldStreamer p_stream(seed, 0u);
+                float p_lx = 16.384f, p_ly = 12.4f, p_lz = 16.384f;
+                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
+                const auto props0 = p_stream.snapshot_physics_props();
+                const runtime::LivePhysicsProp* lamp_ptr = nullptr;
+                int crate_cnt = 0;
+                for (const auto& pp : props0) {
+                    if (pp.home_chunk == ChunkCoord3D{0, 0, 0}) {
+                        if (pp.kind == runtime::PhysicsPropKind::HangingLantern) lamp_ptr = &pp;
+                        else if (pp.kind == runtime::PhysicsPropKind::SupplyCrate) ++crate_cnt;
+                    }
+                }
+                CHECK_MSG(lamp_ptr != nullptr && lamp_ptr->has_tether && crate_cnt >= 2,
+                          "Chunk (0,0,0) failed to spawn XPBD HangingLantern + 2 stacked SupplyCrates!");
+
+                if (lamp_ptr) {
+                    const Vec3Mm orig_pos = lamp_ptr->body.pos_mm;
+                    const float l_lx = static_cast<float>(orig_pos.x) * 0.001f;
+                    const float l_ly = static_cast<float>(orig_pos.y) * 0.001f;
+                    const float l_lz = static_cast<float>(orig_pos.z) * 0.001f;
+                    runtime::FpsControllerState pctrl{};
+                    const auto h_res = p_stream.strike_survey_hammer(
+                        l_lx, l_ly - 0.1f, l_lz + 1.45f, 0.0f, 0.06f, -1.0f, false, pctrl);
+                    CHECK_MSG(h_res.hit_prop, "Survey hammer failed to strike XPBD HangingLantern: " + h_res.report);
+
+                    for (int s = 0; s < 16; ++s) {
+                        p_stream.step_living_entities(l_lx, l_ly - 1.2f, l_lz + 2.0f, pctrl, 0.025f);
+                    }
+                    Vec3Mm swung_pos = orig_pos;
+                    Vec3Mm anch_mm{};
+                    std::int32_t rest_mm = 1350;
+                    for (const auto& pp : p_stream.snapshot_physics_props()) {
+                        if (pp.body.id == lamp_ptr->body.id) {
+                            swung_pos = pp.body.pos_mm;
+                            anch_mm = pp.tether.world_anchor_mm;
+                            rest_mm = pp.tether.rest_length_mm;
+                            break;
+                        }
+                    }
+                    const double disp_mm = std::hypot(static_cast<double>(swung_pos.x - orig_pos.x),
+                                                      static_cast<double>(swung_pos.z - orig_pos.z));
+                    const double chain_d = std::sqrt(
+                        static_cast<double>((swung_pos.x - anch_mm.x) * (swung_pos.x - anch_mm.x)) +
+                        static_cast<double>((swung_pos.y - anch_mm.y) * (swung_pos.y - anch_mm.y)) +
+                        static_cast<double>((swung_pos.z - anch_mm.z) * (swung_pos.z - anch_mm.z)));
+                    CHECK_MSG(disp_mm > 65.0 && chain_d <= static_cast<double>(rest_mm) + 25.0,
+                              "XPBD HangingLantern failed pendulum constraint! disp_mm=" + std::to_string(disp_mm) +
+                              " chain_d=" + std::to_string(chain_d));
+                }
+
+                // Constructive Timber Shoring (+0.60 Hoek-Brown SF)
+                runtime::FpsControllerState sctrl{};
+                const float sf_before = p_stream.sample_local_environment(p_lx, p_ly, p_lz, sctrl, 0.0f).safety_factor;
+                std::string sh_status;
+                CHECK_MSG(p_stream.erect_timber_shoring(p_lx, p_ly, p_lz, 0.0f, -1.0f, &sh_status),
+                          "Failed to erect timber shoring: " + sh_status);
+                const float sf_after = p_stream.sample_local_environment(p_lx, p_ly, p_lz, sctrl, 0.0f).safety_factor;
+                CHECK(p_stream.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 1u);
+                CHECK_MSG(sf_after >= sf_before + 0.55f, "Timber shoring failed to increase Hoek-Brown SF!");
+
+                // Hydrodynamic Mill-River Current Drag in SubterraneanSettlement (0, 0, 1)
+                p_stream.teleport_to_chunk(0, 0, 1, p_lx, p_ly, p_lz, true);
+                const auto pset = p_stream.ensure_plan(0, 0, 1);
+                float rx_l = pset->hub_cx - 4.8f; // Upstream West of arched bridge
+                float rz_l = pset->hub_cz - 32.768f;
+                float ry_l = (pset->water_y - 0.65f) + 1.68f;
+                runtime::FpsControllerState rctrl{};
+                for (int s = 0; s < 20; ++s) {
+                    p_stream.step_fps_controller(rx_l, ry_l, rz_l, rctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+                }
+                CHECK_MSG(rctrl.in_water && rctrl.vx > 0.06f && rctrl.wetness > 30.0f && rctrl.body_temp_c < 37.0f,
+                          "Settlement millrace failed to apply Eastward hydrodynamic drag & cold-water thermoregulation! vx=" +
+                          std::to_string(rctrl.vx) + " wet=" + std::to_string(rctrl.wetness));
+
+                // Radiant Brazier Drying & Re-Warming in (0, 0, 0)
+                const float chilled_temp = rctrl.body_temp_c;
+                const float soaked_wet = rctrl.wetness;
+                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
+                const auto p0_warm = p_stream.ensure_plan(0, 0, 0);
+                float wx_l = p0_warm->hub_cx - 2.6f; // Next to lit dungeon brazier at (-3.4, -3.2)
+                float wz_l = p0_warm->hub_cz - 2.6f;
+                float wy_l = p0_warm->floor_y + 1.68f;
+                for (int s = 0; s < 40; ++s) {
+                    p_stream.step_fps_controller(wx_l, wy_l, wz_l, rctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f);
+                }
+                CHECK_MSG(rctrl.wetness < soaked_wet - 5.0f && rctrl.body_temp_c > chilled_temp,
+                          "Radiant brazier failed to dry clothing & warm core body temperature!");
+            }
         }
     }
 
@@ -2206,6 +2297,93 @@ void gate_7_media_audio_klatt_bidi() {
         const auto m0 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber, WorldTime{1000}, 0u, 28000, 8192, 1800u);
         const auto m1 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber, WorldTime{1000}, 1u, 28000, 8192, 1800u);
         CHECK(m0.midi_notes != m1.midi_notes && m0.pcm_stereo != m1.pcm_stereo);
+
+        // Adversarial Prosody & Allophony Verification (§14.4):
+        // 1. Intervocalic alveolar tap [ɾ] on "water" has ZERO >14ms voiceless stop silence!
+        const auto sp_water = media::voice::synthesize_klatt_speech(wk, "water", 120);
+        std::size_t w_zero_max = 0, w_zero_cur = 0;
+        const std::size_t w_trim = sp_water.pcm_mono_48k.size() / 5u;
+        for (std::size_t k = w_trim; k + w_trim < sp_water.pcm_mono_48k.size(); ++k) {
+            if (std::fabs(sp_water.pcm_mono_48k[k]) < 0.004f) {
+                ++w_zero_cur;
+                w_zero_max = std::max(w_zero_max, w_zero_cur);
+            } else {
+                w_zero_cur = 0;
+            }
+        }
+        CHECK_MSG(w_zero_max < 650u, "Intervocalic tap in 'water' had robotic stop silence! w_zero_max=" + std::to_string(w_zero_max));
+
+        // 2. Iambic lexical stress ("below" = B IH0 L OW1): 2nd half (stressed OW1) has greater RMS energy than unstressed 1st half!
+        const auto sp_below = media::voice::synthesize_klatt_speech(wk, "below", 120);
+        CHECK(sp_below.pcm_mono_48k.size() > 4000u);
+        const std::size_t mid_b = sp_below.pcm_mono_48k.size() * 38u / 100u;
+        double e_syl1 = 0.0, e_syl2 = 0.0;
+        for (std::size_t k = 480u; k < mid_b; ++k) {
+            e_syl1 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
+        }
+        for (std::size_t k = mid_b; k + 480u < sp_below.pcm_mono_48k.size(); ++k) {
+            e_syl2 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
+        }
+        const double rms1 = std::sqrt(e_syl1 / std::max<std::size_t>(1u, mid_b - 480u));
+        const double rms2 = std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
+        CHECK_MSG(rms2 > rms1 * 1.08, "Iambic word 'below' misplaced stress onto prefix syllable! rms1=" + std::to_string(rms1) + " rms2=" + std::to_string(rms2));
+
+        // 3. ToBI Interrogative Rise ('?') vs Declarative Cadence Fall ('.'): measure autocorrelation F0 on final nuclear vowel!
+        auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {
+            if (pcm.size() < 4800u) return 0.0;
+            const std::size_t win = 1920u; // 40 ms window inside final stressed syllable
+            const std::size_t start = pcm.size() - 2800u;
+            double best_corr = -1e30;
+            std::size_t best_lag = 400u;
+            for (std::size_t lag = 180u; lag <= 640u; ++lag) { // 75 Hz .. 266 Hz
+                double corr = 0.0, n0 = 0.0, n1 = 0.0;
+                for (std::size_t i = 0; i < win; ++i) {
+                    const double a = pcm[start + i];
+                    const double b = pcm[start + i - lag];
+                    corr += a * b;
+                    n0 += a * a;
+                    n1 += b * b;
+                }
+                const double norm_c = corr / std::sqrt(std::max(n0 * n1, 1e-12));
+                if (norm_c > best_corr) {
+                    best_corr = norm_c;
+                    best_lag = lag;
+                }
+            }
+            return 48000.0 / static_cast<double>(best_lag);
+        };
+        const auto sp_decl = media::voice::synthesize_klatt_speech(wk, "The cavern air is clear.", 125);
+        const auto sp_ques = media::voice::synthesize_klatt_speech(wk, "Is the cavern air clear?", 125);
+        const double f0_decl_tail = estimate_tail_f0_hz(sp_decl.pcm_mono_48k);
+        const double f0_ques_tail = estimate_tail_f0_hz(sp_ques.pcm_mono_48k);
+        CHECK_MSG(f0_ques_tail > f0_decl_tail * 1.15,
+                  "Yes/No question failed to produce rising ToBI H-H% intonation! f0_ques=" +
+                  std::to_string(f0_ques_tail) + " f0_decl=" + std::to_string(f0_decl_tail));
+
+        // 4. Pinna Rear-Hemisphere Spectral Cueing (cos(az) < 0 attenuates high frequencies relative to front az = 0)
+        auto render_azimuth_hf = [&](float az_rad) -> double {
+            audio::Mixer pmix;
+            pmix.set_bus_gain(audio::BusId::Ambience, 0.0f);
+            pmix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_water.pcm_mono_48k, 0.9f, az_rad, 16000.0f);
+            double s2 = 0.0, d2 = 0.0;
+            std::array<float, audio::kMixerBlockFrames * 2u> blk{};
+            float prev = 0.0f;
+            for (int b = 0; b < 40; ++b) {
+                pmix.render_block(blk);
+                for (std::size_t i = 0; i < audio::kMixerBlockFrames; ++i) {
+                    const float m = 0.5f * (blk[i * 2u + 0u] + blk[i * 2u + 1u]);
+                    const float dm = m - prev;
+                    prev = m;
+                    s2 += static_cast<double>(m) * m;
+                    d2 += static_cast<double>(dm) * dm;
+                }
+            }
+            return std::sqrt(d2 / std::max(s2, 1e-12));
+        };
+        const double hf_front = render_azimuth_hf(0.0f);
+        const double hf_rear  = render_azimuth_hf(3.14159f);
+        CHECK_MSG(hf_rear < hf_front * 0.92,
+                  "Pinna rear-hemisphere spectral cueing failed! hf_front=" + std::to_string(hf_front) + " hf_rear=" + std::to_string(hf_rear));
     }
 
     // 7.6 Shaped Bidi + Contextual Arabic + LamAlef + 512x512 R8_UNORM Glyph Atlas (§14.5)
