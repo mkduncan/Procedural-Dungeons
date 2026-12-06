@@ -29,7 +29,7 @@
 ### Field Crafting, Accessibility, Session Replays & Persistence
 | Input / CLI Flag | Action |
 | :--- | :--- |
-| `1` / `2` / `3` | Field craft: **Fungal-Sulfur Poultice** (`+35 HP`), **Fungal-Lipid Lamp Oil** (`+55%` oil), **Forged Pitons & Flares** (`+2` each from ore) |
+| `1` / `2` / `3` / `4` | Field craft & engineering: **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
 | `[` / `]` and `Tab` | Shift subterranean radar Z-slice (`dY = -2..+2`) / Toggle `5×5` vs. `7×7` radar zoom (with non-color-solely geometric icons: `+` shaft up, `-` shaft down, square Settlement keep, `!` gas) |
 | `F2` / `F3` / `F4` | Cycle HUD UI scale (`1.00x` / `1.25x` / `1.50x` / `1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb |
 | `F5` / `F9` | Transactional Quick-Save (`quicksave.islwe` dual-superblock commit) / Quick-Load |

@@ -502,6 +502,114 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         sluice.half_h_m = 0.65f;
         entities_.push_back(sluice);
     }
+
+    // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§11.3)!
+    if (physics_props_.size() < 512u) {
+        auto safe_alcove = [&](float& px, float& pz) {
+            if (plan.portal_down) {
+                const float sdx = px - plan.down_shaft_x, sdz = pz - plan.down_shaft_z;
+                const float sd = std::hypot(sdx, sdz);
+                if (sd < plan.down_shaft_r + 2.2f) {
+                    const float ux = (sd > 1e-3f) ? (sdx / sd) : 1.0f;
+                    const float uz = (sd > 1e-3f) ? (sdz / sd) : 0.0f;
+                    px = plan.down_shaft_x + ux * (plan.down_shaft_r + 2.4f);
+                    pz = plan.down_shaft_z + uz * (plan.down_shaft_r + 2.4f);
+                }
+            }
+        };
+
+        if (plan.archetype == ChunkArchetype::AncientDungeon ||
+            plan.archetype == ChunkArchetype::DelverMine ||
+            plan.archetype == ChunkArchetype::SubterraneanSettlement)
+        {
+            // A. XPBD Chain-Suspended Swinging Brass Safety Lantern (casts real moving 6-face cubemap shadows!)
+            float lx_g = plan.hub_cx - 1.95f;
+            float lz_g = plan.hub_cz - 1.35f;
+            safe_alcove(lx_g, lz_g);
+            const float anchor_gy = plan.floor_y + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? 4.65f : 4.25f);
+            const std::int32_t chain_len_mm = 1350;
+
+            LivePhysicsProp lamp{};
+            lamp.home_chunk = c;
+            lamp.kind = PhysicsPropKind::HangingLantern;
+            lamp.lit = true;
+            lamp.body.id = next_phys_prop_id_++;
+            lamp.body.shape = physics::RigidShapeKind::Sphere;
+            lamp.body.half_extents_mm = {180, 180, 180};
+            lamp.body.mass_g = 4'800;
+            lamp.body.restitution_u16 = 19'660;
+            lamp.body.friction_u16 = 26'214;
+            lamp.body.cross_section_cm2 = 950;
+            lamp.body.pos_mm = Vec3Mm{
+                static_cast<std::int64_t>(std::llround(lx_g * 1000.0)),
+                static_cast<std::int64_t>(std::llround(anchor_gy * 1000.0)) - chain_len_mm,
+                static_cast<std::int64_t>(std::llround(lz_g * 1000.0))
+            };
+            lamp.body.prev_pos_mm = lamp.body.pos_mm;
+            lamp.has_tether = true;
+            lamp.tether.body_a = lamp.body.id;
+            lamp.tether.anchor_to_world = true;
+            lamp.tether.world_anchor_mm = Vec3Mm{
+                lamp.body.pos_mm.x,
+                static_cast<std::int64_t>(std::llround(anchor_gy * 1000.0)),
+                lamp.body.pos_mm.z
+            };
+            lamp.tether.rest_length_mm = chain_len_mm;
+            lamp.tether.compliance_mm_per_kN = 0; // Inextensible forged-iron chain
+            lamp.tether.unilateral_rope = true;
+            physics_props_.push_back(lamp);
+
+            // B. Stacked Wooden Expedition Supply Crates in side alcove (climbable / pushable / hammer-reactive!)
+            float cx_g = plan.hub_cx - 5.15f;
+            float cz_g = plan.hub_cz + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -5.8f : 2.15f);
+            safe_alcove(cx_g, cz_g);
+            const float fl_c = std::max(eval_chamber_floor_y(plan, cx_g, cz_g),
+                                        plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
+            for (int st_i = 0; st_i < 2; ++st_i) {
+                LivePhysicsProp crate{};
+                crate.home_chunk = c;
+                crate.kind = PhysicsPropKind::SupplyCrate;
+                crate.yaw = 0.18f * static_cast<float>(st_i);
+                crate.body.id = next_phys_prop_id_++;
+                crate.body.shape = physics::RigidShapeKind::Box;
+                crate.body.half_extents_mm = {310, 280, 310};
+                crate.body.mass_g = 14'500;
+                crate.body.restitution_u16 = 9'830;
+                crate.body.friction_u16 = 42'598;
+                crate.body.cross_section_cm2 = 3'400;
+                crate.body.pos_mm = Vec3Mm{
+                    static_cast<std::int64_t>(std::llround((cx_g + 0.04f * static_cast<float>(st_i)) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(fl_c * 1000.0)) + 282LL + static_cast<std::int64_t>(st_i) * 564LL,
+                    static_cast<std::int64_t>(std::llround(cz_g * 1000.0))
+                };
+                crate.body.prev_pos_mm = crate.body.pos_mm;
+                physics_props_.push_back(crate);
+            }
+        } else {
+            // Natural Karst Cavern / Flooded Grotto: loose spall boulder (+ buoyant driftwood crate in water!)
+            float bx_g = plan.hub_cx + 4.85f;
+            float bz_g = plan.hub_cz - 2.65f;
+            safe_alcove(bx_g, bz_g);
+            const float fl_b = eval_chamber_floor_y(plan, bx_g, bz_g);
+            LivePhysicsProp bld{};
+            bld.home_chunk = c;
+            bld.kind = PhysicsPropKind::SpallBoulder;
+            bld.body.id = next_phys_prop_id_++;
+            bld.body.shape = physics::RigidShapeKind::Sphere;
+            bld.body.half_extents_mm = {290, 290, 290};
+            bld.body.mass_g = 28'000;
+            bld.body.restitution_u16 = 13'107;
+            bld.body.friction_u16 = 39'321;
+            bld.body.cross_section_cm2 = 2'600;
+            bld.body.pos_mm = Vec3Mm{
+                static_cast<std::int64_t>(std::llround(bx_g * 1000.0)),
+                static_cast<std::int64_t>(std::llround(fl_b * 1000.0)) + 310LL,
+                static_cast<std::int64_t>(std::llround(bz_g * 1000.0))
+            };
+            bld.body.prev_pos_mm = bld.body.pos_mm;
+            physics_props_.push_back(bld);
+        }
+    }
 }
 
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
@@ -1307,6 +1415,44 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
             if (-dt_m > d) {
                 d = -dt_m;
                 best_mat = 0u;
+            }
+        }
+
+        // Collide against player-erected floor-to-ceiling Timber Shoring Posts (§8.3)
+        for (const auto& sp : shoring_posts_) {
+            const float dx = wx - sp.gx, dz = wz - sp.gz;
+            if (dx * dx + dz * dz > 4.0f) continue;
+            const float mid_y = 0.5f * (sp.floor_gy + sp.ceil_gy);
+            const float half_h = std::max(0.5f, 0.5f * (sp.ceil_gy - sp.floor_gy));
+            const float dsp = eval_box_f(wx, wy, wz, sp.gx, mid_y, sp.gz, 0.16f, half_h, 0.16f);
+            if (-dsp > d) {
+                d = -dsp;
+                best_mat = 2u;
+            }
+        }
+
+        // Collide against live 3D Rigid-Body Supply Crates & Spall Boulders so player can stand on or push them (§11.3)
+        for (const auto& pp : physics_props_) {
+            if (!pp.active || pp.kind == PhysicsPropKind::HangingLantern) continue;
+            const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f;
+            const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f;
+            const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f;
+            const float dx = wx - px, dz = wz - pz;
+            if (dx * dx + dz * dz > 6.25f) continue;
+            float dp = 10.0f;
+            if (pp.body.shape == physics::RigidShapeKind::Sphere) {
+                const float r_m = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
+                const float dy = wy - py;
+                dp = std::sqrt(dx * dx + dy * dy + dz * dz) - r_m;
+            } else {
+                const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
+                const float hy = static_cast<float>(pp.body.half_extents_mm.y) * 0.001f;
+                const float hz = static_cast<float>(pp.body.half_extents_mm.z) * 0.001f;
+                dp = eval_box_f(wx, wy, wz, px, py, pz, hx, hy, hz);
+            }
+            if (-dp > d) {
+                d = -dp;
+                best_mat = (pp.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u;
             }
         }
     }

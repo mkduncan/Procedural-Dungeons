@@ -39,14 +39,14 @@
 - **QEF-Regularized Dual-Feature Surface Nets (3 LODs):** Closed 2-manifold chunk extraction at `LOD0`/`LOD1`/`LOD2` (`1,024 mm` / `2,048 mm` / `4,096 mm` cells) with interior Lipschitz cell skipping and radial flooded-shaft waterfall collars.
 
 ### 2. Coupled Physics, Fluid/Gas Conservation, Survival & Epistemic Separation
-- **6-Mode Character Physics & Millimetre XPBD Rigid/Cable Solver:** `Stand`/`Walk`, `Crouch`, `Crawl` (`0.68 m` clearance), `Climb`, `Swim`, and `SubmergedDive` (with sealed air-bell $\text{O}_2$ replenishment and silt-out turbidity), plus integer-micrometre multi-body rigid-body stacking, SDF terrain contact, and unilateral/bilateral XPBD rope/cable distance constraints in `islwe_physics`.
+- **6-Mode Character Physics, Thermoregulation & Live XPBD Rigid/Cable Props:** `Stand`/`Walk`, `Crouch`, `Crawl` (`0.68 m` clearance), `Climb`, `Swim`, and `SubmergedDive` (with sealed air-bell $\text{O}_2$ replenishment, quadratic river/millrace drag, and subterranean thermoregulation tracking core `body_temp_c` & clothing `wetness` across cold karst streams vs. hydrothermal vents and radiant braziers), plus live 3D XPBD chain-suspended swinging lanterns, pushable/climbable stacked crates, Hoek-Brown spall boulders, and constructive mortised **Timber Shoring Posts** (`Key 4`, `+0.60 SF`).
 - **Checkpoint Breadcrumbs & Explored-Only Return Beacon:** Drop a **Breadcrumb Waystone** (`K`) anywhere underground as your respawn anchor on death, and toggle the **Return Path Beacon** (`X`) to route glowing 3D floor chevrons back strictly through explored and line-of-sight-observed space.
 - **Coupled Hydrology, 3-Zone Gases & Living Ecology:** Conserved `HydroGraph` + multi-chunk `FlashFloodGrid` boundary spillover (`1 mL` exact conservation) with hydrodynamic surge drag ($\mathbf{F}_{\text{drag}}$), 3-zone stratified gases (`O2`, `CO2`, `CH4`, `CO`, `H2S`, `SmokeSpores`) with multi-chamber wind advection across conduits (`1 µmol` conservation), Davy safety-lamp aureole & firedamp deflagration (`5.0%–15.0% CH4`), Hoek-Brown roof mechanics, 12-species sunlight-free ecology, and 18-good / 12-recipe gram-balanced crafting.
 - **Strict $\Theta$ vs. $\mathcal{K}$ Epistemic Split:** Objective world history ($\Theta$) is isolated from per-agent subjective beliefs ($\mathcal{K}$) and hand-drawn parchment maps.
 
 ### 3. Vulkan 1.3 Dynamic Rendering, 48 kHz Cavern Acoustics & Accessibility
-- **Vulkan 1.3 Renderer:** Uses **Vulkan 1.3 core dynamic rendering** (`vkCmdBeginRendering`) and **synchronization2** (`vkCmdPipelineBarrier2`) with automatic `VkRenderPass` fallback on Vulkan 1.2 drivers, live swapchain/offscreen resize, Turquin multi-scattering GGX PBR across 12 coupled procedural material classes, `512×512` 6-face omnidirectional lantern shadow cubemaps, volumetric scatter, and Right-to-Left Arabic contextual shaping + UAX #9 Bidi on a `512×512` R8 glyph atlas.
-- **48 kHz Physical Audio & Speech:** Portal-graph diffraction, Sabine 8-line Hadamard FDN cavern reverb, hammer-tap echolocation, dynamic-programming cultural music, physical modal/waveguide/granular SFX, queue-paced **WASAPI** (Windows) & **ALSA** (Linux) `48 kHz` playback, and cross-platform `Q16.16` Klatt speech (+ offline SAPI5 natural speech on Windows).
+- **Vulkan 1.3 Renderer:** Uses **Vulkan 1.3 core dynamic rendering** (`vkCmdBeginRendering`) and **synchronization2** (`vkCmdPipelineBarrier2`) with automatic `VkRenderPass` fallback on Vulkan 1.2 drivers, live swapchain/offscreen resize, Turquin multi-scattering GGX PBR + dielectric water-meniscus clearcoat (`F0 = 0.021`), `512×512` 6-face omnidirectional lantern shadow cubemaps with 12-tap spatially-rotated contact-hardening PCF, multi-light rippled water reflections, underwater Snell's window (`48.6°` TIR), and Right-to-Left Arabic contextual shaping + UAX #9 Bidi on a `512×512` R8 glyph atlas.
+- **48 kHz Physical Audio & Expressive Speech:** Portal-graph diffraction, 6-tap shoebox image-source early reflections + Sabine 8-line Hadamard FDN cavern reverb, head/pinna rear-hemisphere spectral cueing, hammer-tap echolocation, dynamic-programming cultural music, physical modal/waveguide/granular SFX, queue-paced **WASAPI** (Windows) & **ALSA** (Linux) `48 kHz` playback, and expressive per-clause ToBI `Q16.16` Klatt speech (420+ CMU-stressed lexicon, intervocalic alveolar tap `[ɾ]`, nasal pole-zero anti-resonator) + multi-persona offline OneCore/SAPI5 speech on Windows.
 - **Accessibility & Remapping:** JSON keyboard/mouse/gamepad remapping (`--bindings`), hold-vs-toggle stance/sprint/climb (`F4`), scalable UTF-8/Arabic HUD (`1.0x–1.75x` via `F2`/`F3`), non-color-solely safety-lamp & radar geometric icons, `<= 8%` photophobia flicker cap, and standardized `[VOICE]`/`[ECHO]`/`[GAS]`/`[ROCK-STRESS]`/`[SURGE]` captions — all strictly preserving `identity_hash` and `gameplay_hash`.
 
 ### 4. Transactional Persistence, Signed Session Replays & Cross-Compiler Determinism
@@ -118,7 +118,7 @@ ctest --preset determinism --output-on-failure
 | `R` / `H` (`LMB`) | Excavate rock & mine veins / Survey-hammer melee & `< 1.8 m` hollow-wall acoustic probe |
 | `L` / `G` / `B` / `T` / `Y` | Toggle safety lamp / Throw flare or echo stone / Chalk blaze / Anchor piton / Survey transit |
 | `K` / `X` | Place **Checkpoint Breadcrumb** (respawn anchor) / Toggle **Explored-Only Return Beacon** |
-| `1` / `2` / `3` | Field craft: **Heal Poultice** (`1`), **Lamp Oil** (`2`), **Iron Pitons & Flares** (`3`) |
+| `1` / `2` / `3` / `4` | Field craft & shoring: **Heal Poultice** (`1`), **Lamp Oil** (`2`), **Pitons & Flares** (`3`), **Timber Shoring Post** (`4`, `+0.60 SF`) |
 | `F2` / `F3` / `F4` | Cycle UI scale (`1.0x–1.75x`) / Cycle locale (`en`/`ar`/`en-XA`) / Toggle Hold-vs-Toggle stance |
 | `F5` / `F9` / `Esc` | Transactional Quick-Save (`quicksave.islwe`) / Quick-Load / Release mouse or exit |
 
@@ -143,19 +143,19 @@ All 8 executables expose `--version` (`2.0.0`) and `--help`:
 
 ### Automated Verification Suite (`ctest`)
 
-`islwe_tests` registers **8 independent CTest gates** executing **`162,214` runtime assertions** across known-answer oracles, per-vertex/per-edge topology checks, conservation laws, fault-injected persistence recovery, and live shadowed Vulkan 1.3 renders:
+`islwe_tests` registers **8 independent CTest gates** executing **`162,227` runtime assertions** across known-answer oracles, per-vertex/per-edge topology checks, conservation laws, fault-injected persistence recovery, and live shadowed Vulkan 1.3 renders:
 
 | CTest Target | Scope | Executed Assertions |
 | :--- | :--- | :---: |
 | `gate_1_crypto_math_config` | CRC32C, BLAKE3, Philox, `Q16.16` trig/exp/CORDIC, UTF-8/JSON, presets, `InputBindings` & accessibility hash invariance | `121` |
 | `gate_2_spatial_and_predicates` | 1 mm power-of-two 3D coords, origin rebasing, exact 256-bit geometric predicates | `25` |
-| `gate_3_sdf_surfacenets_portal_lattice` | SDF DAG, sparse bricks, Surface Nets closed 2-manifold & 1T/4T identity, 3D settlements & parabolic bridge walkability, 6-mode physics, beacon, traps, hoist, collapse | `7,927` |
+| `gate_3_sdf_surfacenets_portal_lattice` | SDF DAG, sparse bricks, Surface Nets closed 2-manifold & 1T/4T identity, 3D settlements & bridge, XPBD hanging lanterns & crates, thermoregulation, shoring, beacon, traps, hoist | `7,935` |
 | `gate_4_geology_hydro_gas_structure_dungeons` | 12 rocks, 8 caves, multi-chunk coupled surge spillover & drag, multi-chamber wind gas advection, Hoek-Brown, non-softlock dungeons, XPBD rigid stacking & rope tension, 3D A* | `105` |
 | `gate_5_ecology_economy_epistemic_realization` | 12-species ecology, 18-good/12-recipe gram balance, sensory AI, $\mathcal{K} \neq \Theta$, `R0`–`R4`, signed `ISLWE-REPLAY-V2` replay & tamper rejection | `92` |
 | `gate_6_persistence_crash_recovery_sandbox` | LZ bounds, dual superblock A/B fallback, CRC/BLAKE3 tamper rejection, phased commit fault injection (`1..6`), compaction, `.islwepak` sandbox | `77` |
-| `gate_7_media_audio_klatt_bidi` | 24+ 3D subjects, 12 PBR maps, Sabine FDN audio, DP music, `Q16.16` Klatt speech, Arabic/Bidi glyph atlas | `153,743` |
-| `gate_8_vulkan_shadowed_ggx_screenshots` | Live Vulkan 1.3 dynamic rendering + sync2, live resize, 6-face shadow cubemap, settlement & multi-biome renders *(runs on GPU hardware & Linux CI Mesa Lavapipe)* | `124` |
-| **Total** | **Gates 1–8 (`162,090` headless in Gates 1–7 + `124` live Vulkan 1.3 in Gate 8)** | **`162,214`** |
+| `gate_7_media_audio_klatt_bidi` | 24+ 3D subjects, 12 PBR maps, early reflections + Sabine FDN, pinna rear cueing, DP music, ToBI `Q16.16` Klatt prosody/allophony, Arabic/Bidi glyph atlas | `153,748` |
+| `gate_8_vulkan_shadowed_ggx_screenshots` | Live Vulkan 1.3 dynamic rendering + sync2, wet clearcoat PBR, 12-tap shadow cubemap, settlement & multi-biome renders *(runs on GPU hardware & Linux CI Mesa Lavapipe)* | `124` |
+| **Total** | **Gates 1–8 (`162,103` headless in Gates 1–7 + `124` live Vulkan 1.3 in Gate 8)** | **`162,227`** |
 
 ### Measured Benchmarks (`islwe_bench`)
 
@@ -164,8 +164,8 @@ Measured on a Windows x64 `Determinism` (`-O2 /fp:strict`) build (exact numbers 
 | Metric | Measured (`islwe_bench`) | Budget |
 | :--- | :---: | :---: |
 | Authoritative 20 Hz simulation tick (`sim_tick_avg_us`) | `4–9 µs` | `<= 4,000 µs` |
-| 48 kHz 8-line Hadamard FDN audio block (`audio_block_avg_us`) | `18–30 µs` | `<= 600 µs` |
-| Chunk `(0,0,0)` LOD0 QEF Surface Nets extraction (`6,014` vertices) | `40–54 ms` | `<= 85 ms` (`NDEBUG`) |
+| 48 kHz Early Reflections + 8-line Hadamard FDN block (`audio_block_avg_us`) | `30–175 µs` | `<= 600 µs` |
+| Chunk `(0,0,0)` cold 27-plan + LOD0 QEF Surface Nets (`6,014` vertices) | `40–55 ms` | `<= 85 ms` (`NDEBUG`) |
 | Process working set (`working_set_bytes`) | `~5.5 MB` | — |
 
 ---

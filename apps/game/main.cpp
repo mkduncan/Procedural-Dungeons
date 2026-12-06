@@ -609,6 +609,8 @@ int run_play(const tools::CliArgs& args) {
                 } else if (hr.hit_enemy) {
                     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_hard_impact, 0.90f, 0.0f, lp_cut);
                     if (hr.defeated_enemy) mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_stalker_roar, 0.72f, 0.0f, lp_cut);
+                } else if (hr.hit_prop) {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_iron_gate, 0.78f, 0.0f, lp_cut);
                 } else if (hr.hit_crystal) {
                     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_crystal_chime, 0.85f, 0.0f, lp_cut);
                 } else {
@@ -690,6 +692,19 @@ int run_play(const tools::CliArgs& args) {
                     caption = "[CRAFT 3] Field-forged +2 Climbing Pitons & +2 Magnesium Flares from Sulfide Ore!";
                 } else {
                     caption = "[CRAFT 3] Need mined Sulfide Ore (Press R on ore veins or E on cobbles) to forge Pitons/Flares!";
+                }
+            }
+            if (in.keys_pressed['4'] && !fps_ctrl.is_dead) {
+                if (fps_ctrl.piton_count > 0u || fps_ctrl.free_fly) {
+                    std::string sh_msg;
+                    if (streamer.erect_timber_shoring(lx, ly, lz, look_dx, look_dz, &sh_msg)) {
+                        if (!fps_ctrl.free_fly) --fps_ctrl.piton_count;
+                        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_wood, 0.88f, 0.0f, lp_cut);
+                        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_piton, 0.65f, 0.0f, lp_cut);
+                    }
+                    caption = sh_msg;
+                } else {
+                    caption = "[CRAFT 4] Need 1 Iron Piton/Pin (Press 3 to forge from Ore) to brace a Timber Shoring Post!";
                 }
             }
             // Transactional V2 .islwe Quick-Save (F5 = 0x74) & Quick-Load (F9 = 0x78) (§12)!
@@ -859,6 +874,12 @@ int run_play(const tools::CliArgs& args) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_step_mycelium, 0.55f, 0.0f, lp_cut);
                 caption = "[ROCK-STRESS] Stepped on conductive rhizomorph web — seismic pulse sent 20 m!";
             }
+            if (ev.prop_impact_mps > 2.2f) {
+                const float g_pr = std::clamp(ev.prop_impact_mps * 0.11f, 0.22f, 0.85f);
+                const auto& pclip = (ev.prop_impact_mat == 3u) ? sfx_iron_gate
+                                  : ((ev.prop_impact_mat == 2u) ? sfx_step_wood : sfx_step_stone[step_cycle++ & 3u]);
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, pclip, g_pr, 0.0f, lp_cut);
+            }
 
             if (proj_splash) {
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx_wade_slosh, 0.65f, 0.0f, lp_cut);
@@ -1027,12 +1048,13 @@ int run_play(const tools::CliArgs& args) {
 
         // Diegetic Lamp-Oil, Stamina, Roof-SF & Field-Crafting Kit Strip (+ Localized Banner when non-English!)
         const float row3_y = row2_y + row2_h + 4.0f;
-        char kit_bar[220];
+        char kit_bar[240];
         std::snprintf(kit_bar, sizeof(kit_bar),
-                      "OIL %.0f%% | STAM %.0f%% | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-3]Craft [F2]Scale [F3]%s",
-                      fps_ctrl.lamp_oil, fps_ctrl.stamina, env.safety_factor,
-                      fps_ctrl.collected_flora, fps_ctrl.collected_ore, fps_ctrl.piton_count, fps_ctrl.flare_count,
-                      pres.locale.c_str());
+                      "OIL %.0f%% | STAM %.0f%% | %.1fC%s | SF %.2f | FLORA %u ORE %u PITON %u FLARE %u | [1-4]Craft/Shore",
+                      fps_ctrl.lamp_oil, fps_ctrl.stamina,
+                      fps_ctrl.body_temp_c, (fps_ctrl.wetness > 25.0f ? "[WET]" : ""),
+                      env.safety_factor,
+                      fps_ctrl.collected_flora, fps_ctrl.collected_ore, fps_ctrl.piton_count, fps_ctrl.flare_count);
         const float kit_w = std::min(max_hud_w, 820.0f * ui_sc);
         hud.add_rect(12.0f, row3_y, kit_w, row2_h, 0.04f, 0.06f, 0.09f, 0.80f);
         hud.add_rect_outline(12.0f, row3_y, kit_w, row2_h, 1.0f, 0.56f, 0.52f, 0.34f, 0.78f);

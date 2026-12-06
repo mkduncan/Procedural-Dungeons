@@ -71,8 +71,38 @@ SurfaceNetMesh extract_chunk_surface(
     std::vector<std::uint8_t> sampled(static_cast<std::size_t>(C * C * C), 0u);
     const float safe_skip_d = 5.85f * delta_m + 1.05f;
     const float interior_skip_d = 2.68f * delta_m + 0.62f;
+    const float macro_skip_d = 4.95f * delta_m + 1.10f;
 
     if (lod == 0) {
+        // Tier-0 coarse 4x4x4 deep-rock skip strictly inside [7..C-8]^3 (skips 125 corners per probe with 0-ULP surface identity!)
+        for (int k = 7; k <= C - 8; k += 4) {
+            const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
+            for (int j = 7; j <= C - 8; j += 4) {
+                const std::int64_t gy = chunk_origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
+                for (int i = 7; i <= C - 8; i += 4) {
+                    const std::int64_t gx = chunk_origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
+                    const float dc = field_fn(Vec3Mm{gx, gy, gz});
+                    corners[cidx(i, j, k)] = dc;
+                    sampled[cidx(i, j, k)] = 1u;
+                    if (std::fabs(dc) > macro_skip_d) {
+                        for (int dk = -2; dk <= 2; ++dk) {
+                            for (int dj = -2; dj <= 2; ++dj) {
+                                for (int di = -2; di <= 2; ++di) {
+                                    const std::size_t si = cidx(i + di, j + dj, k + dk);
+                                    if (!sampled[si]) {
+                                        corners[si] = dc;
+                                        sampled[si] = 1u;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (lod <= 1) {
         // Probe 2x2x2 centers; strictly interior cells [5..C-6]^3 use tight Lipschitz bound while
         // boundary halo cells preserve exact 0-ULP cross-chunk seam identity!
         for (int k = 1; k < C - 1; k += 2) {
@@ -82,10 +112,14 @@ SurfaceNetMesh extract_chunk_surface(
                 const std::int64_t gy = chunk_origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
                 const bool int_yz = int_z && (j >= 5 && j <= C - 6);
                 for (int i = 1; i < C - 1; i += 2) {
-                    const std::int64_t gx = chunk_origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                    const float dc = field_fn(Vec3Mm{gx, gy, gz});
-                    corners[cidx(i, j, k)] = dc;
-                    sampled[cidx(i, j, k)] = 1u;
+                    const std::size_t center_ci = cidx(i, j, k);
+                    float dc = corners[center_ci];
+                    if (!sampled[center_ci]) {
+                        const std::int64_t gx = chunk_origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
+                        dc = field_fn(Vec3Mm{gx, gy, gz});
+                        corners[center_ci] = dc;
+                        sampled[center_ci] = 1u;
+                    }
                     const float thresh = (int_yz && i >= 5 && i <= C - 6) ? interior_skip_d : safe_skip_d;
                     if (std::fabs(dc) > thresh) {
                         for (int dk = -1; dk <= 1; ++dk) {
@@ -394,7 +428,7 @@ SurfaceNetMesh extract_chunk_surface(
     // 4. For LOD1 & LOD2, emit solid rock-inward boundary flange skirts along the 6 chunk faces
     //    so LOD0 <-> LOD1 and LOD1 <-> LOD2 transitions NEVER show crescent T-junction gaps!
     if (lod >= 1 && !mesh.vertices.empty()) {
-        const float skirt_d = 0.85f * delta_m;
+        const float skirt_d = 1.05f * delta_m;
         std::vector<std::uint32_t> skirt_v(mesh.vertices.size(), 0xFFFFFFFFu);
         auto get_skirt_vert = [&](std::uint32_t base_idx) -> std::uint32_t {
             if (base_idx == 0xFFFFFFFFu) return 0xFFFFFFFFu;

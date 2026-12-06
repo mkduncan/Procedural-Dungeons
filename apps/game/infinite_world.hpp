@@ -160,6 +160,41 @@ struct LocalEnvironmentSample {
     float wind_az_rad{0.0f};
     float compass_dev_deg{0.0f};
     float nearest_danger_q16{0.0f};
+    float ambient_temp_c{13.5f};      // Physical subterranean air/geothermal temperature (°C)
+    float water_temp_c{9.5f};         // Karst groundwater vs hydrothermal water temperature (°C)
+    float radiant_heat_kw{0.0f};      // Inverse-square radiant flux from braziers, forges, flares & vents
+};
+
+enum class PhysicsPropKind : std::uint8_t {
+    HangingLantern = 0,
+    SupplyCrate = 1,
+    SpallBoulder = 2,
+};
+
+struct LivePhysicsProp {
+    ChunkCoord3D home_chunk{};
+    PhysicsPropKind kind{PhysicsPropKind::SupplyCrate};
+    physics::RigidBodyMm body{};
+    bool has_tether{false};
+    physics::XpbdDistanceConstraintMm tether{};
+    float yaw{0.0f};
+    float pitch_tilt{0.0f};
+    float roll_tilt{0.0f};
+    bool lit{true};
+    bool active{true};
+};
+
+struct TimberShoringPost {
+    ChunkCoord3D chunk{};
+    float gx{}, floor_gy{}, ceil_gy{}, gz{};
+};
+
+struct SparkBurstParticle {
+    float gx{}, gy{}, gz{};
+    float vx{}, vy{}, vz{};
+    float life_s{0.45f};
+    float max_life_s{0.45f};
+    float r{1.8f}, g{1.2f}, b{0.45f};
 };
 
 struct LivingWorldAudioEvents {
@@ -176,6 +211,8 @@ struct LivingWorldAudioEvents {
     bool fauna_call{false};
     std::uint8_t fauna_species_idx{5};
     float fauna_az_rad{0.0f};
+    float prop_impact_mps{0.0f};
+    std::uint16_t prop_impact_mat{1};
 };
 
 struct ThrownProjectile {
@@ -344,6 +381,12 @@ struct FpsControllerState {
     float stamina{100.0f};
     float breath_o2_s{45.0f};
     float lamp_oil{100.0f};
+    float body_temp_c{37.0f};   // Core body temperature (°C; 37.0 nominal, <35.2 mild chill, <33.0 hypothermia)
+    float wetness{0.0f};        // [0..100%] clothing water saturation
+    float lantern_sway_x{0.0f}; // 2nd-order handheld lantern pendulum state
+    float lantern_sway_vx{0.0f};
+    float lantern_sway_y{0.0f};
+    float lantern_sway_vy{0.0f};
     float dynamic_silt_turbidity{0.0f};
     bool lantern_lit{true};
     float hammer_swing_phase{0.0f}; // 0 = idle, (0..1] = Windup -> Strike -> Recovery
@@ -528,6 +571,14 @@ public:
                            float dir_x, float dir_y, float dir_z,
                            std::uint8_t symbol = 0u);
 
+    // Erects a floor-to-ceiling mortised timber shoring post that increases Hoek-Brown roof arch Safety Factor (+0.60 SF)!
+    bool erect_timber_shoring(float cam_lx, float cam_ly, float cam_lz,
+                              float dir_x, float dir_z,
+                              std::string* out_status = nullptr);
+
+    [[nodiscard]] std::vector<LivePhysicsProp> snapshot_physics_props() const;
+    [[nodiscard]] std::size_t shoring_post_count(ChunkCoord3D c) const;
+
     // Extracts watertight 6-face LOD0/LOD1/LOD2 chunk mesh + closed 2-manifold props + shoreline-welded water
     [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz, std::uint8_t lod = 0);
 
@@ -654,8 +705,13 @@ private:
     std::map<ChunkCoord3D, float> sluice_target_deltas_;
     std::map<ChunkCoord3D, float> sluice_built_deltas_;
     std::map<ChunkCoord3D, std::uint32_t> chunk_excavations_;
+    std::map<ChunkCoord3D, std::uint32_t> chunk_shoring_count_;
     std::map<ChunkCoord3D, bool> chunk_collapsed_;
     std::vector<TalusMound> talus_mounds_;
+    std::vector<TimberShoringPost> shoring_posts_;
+    std::vector<LivePhysicsProp> physics_props_;
+    std::vector<SparkBurstParticle> spark_particles_;
+    std::uint32_t next_phys_prop_id_{1};
     std::vector<WorldInteractiveEntity> entities_;
     std::vector<ThrownProjectile> projectiles_;
     std::vector<ChalkBlazeMark> chalk_blazes_;

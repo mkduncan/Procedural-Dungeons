@@ -62,6 +62,12 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.damage_flash_s = 0.0f;
     ctrl.breath_o2_s = 45.0f;
     ctrl.stamina = 100.0f;
+    ctrl.body_temp_c = 37.0f;
+    ctrl.wetness = 0.0f;
+    ctrl.lantern_sway_x = 0.0f;
+    ctrl.lantern_sway_vx = 0.0f;
+    ctrl.lantern_sway_y = 0.0f;
+    ctrl.lantern_sway_vy = 0.0f;
     ctrl.vx = 0.0f;
     ctrl.vy = 0.0f;
     ctrl.vz = 0.0f;
@@ -255,17 +261,73 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // Engage vertical shaft ladder/rope climbing when touching ladder & pressing move/jump/fly_y
     ctrl.climbing = near_ladder && !ctrl.swimming && (wish_len > 0.1f || jump || std::fabs(fly_y) > 0.1f);
 
-    // Realistic Davy Safety Lamp fungal-lipid oil consumption & stamina recovery!
+    // Realistic Davy Safety Lamp fungal-lipid oil consumption, Subterranean Thermoregulation & Stamina!
     if (ctrl.lantern_lit && !ctrl.free_fly && !ctrl.is_dead) {
         ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - 0.22f * dt);
         if (ctrl.lamp_oil <= 0.0f) ctrl.lantern_lit = false;
     }
+
+    // Subterranean Thermoregulation: cold karst water vs radiant braziers/forges/vents (§11.1, §15.3)
+    const bool hydrothermal = (cp->archetype == ChunkArchetype::AbyssalVentChamber ||
+                               cp->archetype == ChunkArchetype::LavaTubeGallery);
+    const float air_temp_c   = hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
+    const float water_temp_c = hydrothermal ? 26.0f : 9.2f;
+    float radiant_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
+    for (const auto& lp : cp->lights) {
+        if (lp.r > lp.b * 1.25f) { // Warm combustion / forge / vent thermal radiator
+            const float d2 = (pgx_w - lp.gx) * (pgx_w - lp.gx) +
+                             ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) *
+                             ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) +
+                             (pgz_w - lp.gz) * (pgz_w - lp.gz);
+            if (d2 < 36.0f) {
+                radiant_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
+            }
+        }
+    }
+    if (ctrl.in_water) {
+        ctrl.wetness = std::max(ctrl.wetness, std::min(100.0f, ctrl.submergence * 115.0f));
+    } else {
+        const float dry_rate = 1.6f + radiant_kw * 6.5f;
+        ctrl.wetness = std::max(0.0f, ctrl.wetness - dry_rate * dt);
+    }
+    const float wind_spd = std::hypot(cp->wind_vx, cp->wind_vz);
+    const float metabolic_heat = (sprint && wish_len > 0.1f) ? 0.045f : (wish_len > 0.1f ? 0.022f : 0.012f);
+    const float water_chill = ctrl.in_water ? (std::max(0.0f, 24.0f - water_temp_c) * ctrl.submergence * 0.0048f) : 0.0f;
+    const float evap_chill  = (!ctrl.in_water) ? ((ctrl.wetness * 0.01f) * (0.008f + wind_spd * 0.006f) * std::max(0.0f, 20.0f - air_temp_c) * 0.08f) : 0.0f;
+    const float warm_recov  = (37.0f - ctrl.body_temp_c) * (0.045f + radiant_kw * 0.12f) + radiant_kw * 0.018f + metabolic_heat;
+    ctrl.body_temp_c = std::clamp(ctrl.body_temp_c + (warm_recov - water_chill - evap_chill) * dt, 31.5f, 37.4f);
+    if (ctrl.body_temp_c < 33.0f && !ctrl.free_fly) {
+        apply_player_damage(ctrl, (33.0f - ctrl.body_temp_c) * 2.2f * dt, "Subterranean cold-water hypothermia");
+    }
+
+    const float chill_stam_factor = (ctrl.body_temp_c < 35.2f) ? 0.62f : 1.0f;
     if (sprint && wish_len > 0.1f && !ctrl.free_fly) {
         ctrl.stamina = std::max(0.0f, ctrl.stamina - 14.0f * dt);
     } else {
-        ctrl.stamina = std::min(100.0f, ctrl.stamina + 18.0f * dt);
+        ctrl.stamina = std::min(100.0f, ctrl.stamina + 18.0f * chill_stam_factor * dt);
     }
     const bool eff_sprint = sprint && (ctrl.stamina > 4.0f);
+
+    // Couple physical quadratic hydrodynamic river/surge drag force (§8.1.4: F = 0.5 * rho_w * Cd * A * |v_rel| * v_rel)!
+    if (ctrl.in_water && !ctrl.free_fly) {
+        float flow_vx = 0.0f, flow_vz = 0.0f;
+        if (cp->archetype == ChunkArchetype::SubterraneanSettlement && std::fabs(pgz_w - cp->hub_cz) < 2.25f) {
+            flow_vx = 1.35f; // 1.35 m/s Eastward millrace driving the Undershot Cavern Waterwheel!
+        } else if (cp->has_water && (cp->portal_e || cp->portal_s)) {
+            flow_vx = cp->portal_e ? 0.38f : 0.0f;
+            flow_vz = cp->portal_s ? 0.32f : 0.0f;
+        }
+        if (flow_vx != 0.0f || flow_vz != 0.0f) {
+            const float rvx = flow_vx - ctrl.vx;
+            const float rvz = flow_vz - ctrl.vz;
+            const float rmag = std::hypot(rvx, rvz);
+            const float sub_area_m2 = std::clamp(ctrl.submergence * 0.42f, 0.035f, 0.42f);
+            // 0.5 * 1000 kg/m^3 * Cd(1.05) = 525.0 N / (m^2 * m^2/s^2); player mass = 78 kg
+            const float k_accel = (525.0f * sub_area_m2 * rmag) / 78.0f;
+            ctrl.vx += rvx * k_accel * dt;
+            ctrl.vz += rvz * k_accel * dt;
+        }
+    }
 
     // Stagger recovery slows horizontal speed briefly after hard impacts
     const float stagger_mult = (ctrl.stagger_timer_s > 0.0f) ? 0.38f : 1.0f;
@@ -470,6 +532,17 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     if (!ctrl.is_dead && ctrl.health_hp < ctrl.max_health_hp &&
         ctrl.regen_delay_s <= 0.0f && ctrl.stagger_timer_s <= 0.0f && !ctrl.diving) {
         ctrl.health_hp = std::min(ctrl.max_health_hp, ctrl.health_hp + dt * 1.25f);
+    }
+
+    // 2nd-order damped physical pendulum inertia for handheld Davy Safety Lamp bail!
+    {
+        const float target_sx = std::clamp(-ctrl.view_sway_x * 0.55f + std::sin(ctrl.walk_bob_phase) * (horiz_spd * 0.0035f), -0.055f, 0.055f);
+        const float target_sy = std::clamp(-ctrl.camera_dip_m * 0.28f + std::abs(std::cos(ctrl.walk_bob_phase)) * (horiz_spd * 0.0028f) +
+                                           (ctrl.in_water ? 0.018f * ctrl.submergence : 0.0f), -0.055f, 0.055f);
+        ctrl.lantern_sway_vx += ((target_sx - ctrl.lantern_sway_x) * 68.0f - ctrl.lantern_sway_vx * 11.5f) * dt;
+        ctrl.lantern_sway_vy += ((target_sy - ctrl.lantern_sway_y) * 68.0f - ctrl.lantern_sway_vy * 11.5f) * dt;
+        ctrl.lantern_sway_x = std::clamp(ctrl.lantern_sway_x + ctrl.lantern_sway_vx * dt, -0.065f, 0.065f);
+        ctrl.lantern_sway_y = std::clamp(ctrl.lantern_sway_y + ctrl.lantern_sway_vy * dt, -0.065f, 0.065f);
     }
 
     lx_m = fx;

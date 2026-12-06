@@ -64,6 +64,9 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
     std::vector<ChalkBlazeMark> local_blazes;
     std::vector<GuidelineAnchor> local_anchors;
     std::vector<TalusMound> local_talus;
+    std::vector<TimberShoringPost> local_shoring;
+    std::vector<LivePhysicsProp> local_phys_props;
+    std::vector<SparkBurstParticle> local_sparks;
     std::map<ChunkCoord3D, bool> gate_states_snap;
     float cur_wind_vx = 0.25f, cur_wind_vy = 0.0f, cur_wind_vz = -0.18f;
     bool snap_has_bc = false;
@@ -173,6 +176,22 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                 local_talus.push_back(tm);
             }
         }
+        for (const auto& sp : shoring_posts_) {
+            if (std::llabs(sp.chunk.x - origin_chunk_.x) <= 1 &&
+                std::llabs(sp.chunk.y - origin_chunk_.y) <= 1 &&
+                std::llabs(sp.chunk.z - origin_chunk_.z) <= 1) {
+                local_shoring.push_back(sp);
+            }
+        }
+        for (const auto& pp : physics_props_) {
+            if (!pp.active) continue;
+            if (std::llabs(pp.home_chunk.x - origin_chunk_.x) <= 1 &&
+                std::llabs(pp.home_chunk.y - origin_chunk_.y) <= 1 &&
+                std::llabs(pp.home_chunk.z - origin_chunk_.z) <= 1) {
+                local_phys_props.push_back(pp);
+            }
+        }
+        local_sparks = spark_particles_;
         snap_has_bc = has_breadcrumb_;
         snap_beacon_on = beacon_active_;
         snap_bc_mm = breadcrumb_mm_;
@@ -267,10 +286,64 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         }
     }
 
-    // Render Conserved Hoek-Brown Roof-Breakout Talus Rubble Mounds (§8.3.1)
+    // Render Conserved Hoek-Brown Roof-Breakout Talus Rubble Mounds & Erected Timber Shoring Posts (§8.3)
     for (const auto& tm : local_talus) {
         append_talus_rubble_mound(verts_out, indices_out,
                                   tm.gx - origin_gx, tm.gy - origin_gy, tm.gz - origin_gz);
+    }
+    for (const auto& sp : local_shoring) {
+        const float sx = sp.gx - origin_gx;
+        const float sfy = sp.floor_gy - origin_gy;
+        const float scy = sp.ceil_gy - origin_gy;
+        const float sz = sp.gz - origin_gz;
+        const float mid_y = 0.5f * (sfy + scy);
+        const float hh = std::max(0.5f, 0.5f * (scy - sfy));
+        // Heavy vertical oak post + mortised cap beam + iron base shoe
+        append_box_mesh(verts_out, indices_out, sx, mid_y, sz, 0.14f, hh, 0.14f, 2u, 0.44f, 0.31f, 0.19f, 0.28f);
+        append_box_mesh(verts_out, indices_out, sx, scy - 0.12f, sz, 0.58f, 0.11f, 0.22f, 2u, 0.48f, 0.34f, 0.21f, 0.22f);
+        append_box_mesh(verts_out, indices_out, sx, sfy + 0.08f, sz, 0.24f, 0.08f, 0.24f, 3u, 0.38f, 0.40f, 0.44f, 0.18f);
+    }
+
+    // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows!) (§11.3)
+    for (const auto& pp : local_phys_props) {
+        const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f - origin_gx;
+        const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f - origin_gy;
+        const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f - origin_gz;
+        if (pp.kind == PhysicsPropKind::HangingLantern) {
+            if (pp.has_tether) {
+                const float ax = static_cast<float>(pp.tether.world_anchor_mm.x) * 0.001f - origin_gx;
+                const float ay = static_cast<float>(pp.tether.world_anchor_mm.y) * 0.001f - origin_gy;
+                const float az = static_cast<float>(pp.tether.world_anchor_mm.z) * 0.001f - origin_gz;
+                constexpr int kLinks = 7;
+                for (int li = 0; li < kLinks; ++li) {
+                    const float t = (static_cast<float>(li) + 0.5f) / static_cast<float>(kLinks);
+                    append_box_mesh(verts_out, indices_out,
+                                    ax + (px - ax) * t, ay + (py + 0.16f - ay) * t, az + (pz - az) * t,
+                                    0.022f, 0.095f, 0.022f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
+                }
+            }
+            append_transformed_template(verts_out, indices_out, tpl_safety_lamp_.verts, tpl_safety_lamp_.indices,
+                                        px, py - 0.14f, pz, pp.yaw, pp.pitch_tilt, 0.92f,
+                                        1.32f, 1.12f, 0.78f);
+            if (pp.lit) {
+                const float ddx = px - cam_lx, ddy = py - cam_ly, ddz = pz - cam_lz;
+                all_lights.push_back({ddx * ddx + ddy * ddy + ddz * ddz,
+                                      px, py, pz, 11.5f, 1.00f, 0.75f, 0.40f, 1.65f});
+            }
+        } else if (pp.kind == PhysicsPropKind::SupplyCrate) {
+            const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
+            const float hy = static_cast<float>(pp.body.half_extents_mm.y) * 0.001f;
+            const float hz = static_cast<float>(pp.body.half_extents_mm.z) * 0.001f;
+            append_box_mesh(verts_out, indices_out, px, py, pz, hx, hy, hz, 2u, 0.48f, 0.35f, 0.22f, 0.22f);
+            // Forged-iron reinforcement corner straps
+            append_box_mesh(verts_out, indices_out, px, py + hy - 0.03f, pz, hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
+            append_box_mesh(verts_out, indices_out, px, py - hy + 0.03f, pz, hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
+        } else {
+            const float r_sc = (static_cast<float>(pp.body.half_extents_mm.x) * 0.001f) / 0.22f;
+            append_transformed_template(verts_out, indices_out, tpl_ore_lump_.verts, tpl_ore_lump_.indices,
+                                        px, py - 0.16f, pz, static_cast<float>(pp.body.id) * 0.7f, 0.15f, r_sc,
+                                        0.86f, 0.82f, 0.76f);
+        }
     }
 
     // Render Live 3D NPCs, Troglomorphic Fauna, Minecarts, Sluice Wheels & Collectible Artifacts (cast real shadows!)
@@ -376,6 +449,38 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                         0.16f, 0.04f, 0.16f, 6u, 0.35f, 1.75f, 1.35f, 0.85f);
     }
 
+    // Incandescent 3D Ballistic Hammer-Strike Sparks + Waterfall Plunge Spray Droplets!
+    if (!local_sparks.empty()) {
+        for (const auto& sp : local_sparks) {
+            const float sx = sp.gx - origin_gx, sy = sp.gy - origin_gy, sz = sp.gz - origin_gz;
+            const float fade = std::clamp(sp.life_s / std::max(0.05f, sp.max_life_s), 0.0f, 1.0f);
+            append_box_mesh(verts_out, indices_out, sx, sy, sz,
+                            0.018f * fade + 0.006f, 0.018f * fade + 0.006f, 0.032f * fade + 0.008f,
+                            6u, sp.r * fade, sp.g * fade, sp.b * fade, 0.95f);
+        }
+        const auto& s0 = local_sparks.front();
+        const float sx0 = s0.gx - origin_gx, sy0 = s0.gy - origin_gy, sz0 = s0.gz - origin_gz;
+        const float ddx = sx0 - cam_lx, ddy = sy0 - cam_ly, ddz = sz0 - cam_lz;
+        all_lights.push_back({ddx * ddx + ddy * ddy + ddz * ddz, sx0, sy0, sz0, 5.5f, 1.0f, 0.68f, 0.28f, 1.35f});
+    }
+    for (const auto& sc : near_chunks) {
+        if (sc.r > 0 || !sc.plan) continue;
+        if (sc.plan->has_water && sc.plan->portal_down) {
+            const float wx_c = sc.plan->down_shaft_x - origin_gx;
+            const float wz_c = sc.plan->down_shaft_z - origin_gz;
+            const float wy_c = effective_chunk_water_y(*sc.plan) - origin_gy;
+            for (int mi = 0; mi < 10; ++mi) {
+                const float ph = std::fmod(time_s * 0.85f + static_cast<float>(mi) * 0.37f, 1.0f);
+                const float ang = static_cast<float>(mi) * 0.6283f + time_s * 0.35f;
+                const float rad = sc.plan->down_shaft_r + 0.25f + 0.55f * ph;
+                const float my = wy_c + 0.08f + ph * 0.65f * (1.0f - ph * 0.5f);
+                append_box_mesh(verts_out, indices_out,
+                                wx_c + std::cos(ang) * rad, my, wz_c + std::sin(ang) * rad,
+                                0.045f, 0.045f, 0.045f, 5u, 0.46f, 0.68f, 0.74f, 0.65f);
+            }
+        }
+    }
+
     // Spooling Guideline Reel (§9.3.2): forged steel pitons + taut 3D braided guideline cord!
     for (std::size_t ai = 0; ai < local_anchors.size(); ++ai) {
         const float ax = local_anchors[ai].gx - origin_gx;
@@ -476,8 +581,8 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
         const float uy = rz * fx - rx * fz;
         const float uz = rx * fy - ry * fx;
 
-        const float bob_x = std::cos(viewmodel_ctrl->walk_bob_phase * 0.5f) * 0.014f + viewmodel_ctrl->view_sway_x;
-        const float bob_y = std::sin(viewmodel_ctrl->walk_bob_phase) * 0.016f - viewmodel_ctrl->camera_dip_m * 0.25f + viewmodel_ctrl->view_sway_y;
+        const float bob_x = std::cos(viewmodel_ctrl->walk_bob_phase * 0.5f) * 0.014f + viewmodel_ctrl->view_sway_x + viewmodel_ctrl->lantern_sway_x;
+        const float bob_y = std::sin(viewmodel_ctrl->walk_bob_phase) * 0.016f - viewmodel_ctrl->camera_dip_m * 0.25f + viewmodel_ctrl->view_sway_y + viewmodel_ctrl->lantern_sway_y;
 
         // Right-hand Davy Safety Lamp + live animated wick flame & diagnostic CH4 methane blue aureole cap!
         const float lx_vm = cam_lx + fx * 0.48f + rx * (0.28f + bob_x) + ux * (-0.26f + bob_y);

@@ -148,7 +148,7 @@ vec3 perturb_normal_cotangent(vec3 n, vec3 wp, vec2 uv, vec2 t_xy) {
     return normalize(mat3(t * invmax, b * invmax, n) * tn);
 }
 
-vec3 eval_ggx_direct(vec3 n, vec3 v, vec3 l, vec3 albedo, float rough, float metal, float sss) {
+vec3 eval_ggx_direct(vec3 n, vec3 v, vec3 l, vec3 albedo, float rough, float metal, float sss, float wet_coat) {
     vec3 h = normalize(v + l);
     float ndotl = max(dot(n, l), 0.0);
     float ndotv = max(dot(n, v), 1e-4);
@@ -168,28 +168,50 @@ vec3 eval_ggx_direct(vec3 n, vec3 v, vec3 l, vec3 albedo, float rough, float met
     vec3 spec = ((D * G * F) / max(4.0 * ndotv * ndotl, 1e-4)) * multi_scatter;
     vec3 kD = (vec3(1.0) - F) * (1.0 - metal);
     float wrap_diff = sss > 0.01 ? max((dot(n, l) + sss) / (1.0 + sss), 0.0) : ndotl;
-    return kD * albedo * (wrap_diff / PI) + spec * ndotl;
+    vec3 base_brdf = kD * albedo * (wrap_diff / PI) + spec * ndotl;
+
+    // Physical Dielectric Water-Meniscus Clearcoat (IOR=1.333 => F0=0.021, alpha_c=0.055) on wet subterranean surfaces!
+    if (wet_coat > 0.02) {
+        const float ac = 0.0032; // rough_c ~ 0.056
+        float dc_den = ndoth * ndoth * (ac - 1.0) + 1.0;
+        float Dc = ac / max(PI * dc_den * dc_den, 1e-6);
+        const float kc = 0.140;
+        float Gc = (ndotl / (ndotl * (1.0 - kc) + kc)) * (ndotv / (ndotv * (1.0 - kc) + kc));
+        float Fc = (0.021 + 0.979 * pow(1.0 - vdoth, 5.0)) * wet_coat;
+        float coat_spec = (Dc * Gc * Fc) / max(4.0 * ndotv * ndotl, 1e-4);
+        base_brdf = base_brdf * (1.0 - Fc * 0.85) + vec3(coat_spec * ndotl);
+    }
+    return base_brdf;
 }
 
-// 8-tap Poisson-offset omnidirectional cubemap shadow PCF with slope-scaled bias
-float sample_cube_shadow_pcf(vec3 light_to_frag, float max_r, float ndotl) {
+// 12-tap spatially-rotated isotropic sphere PCF omnidirectional cubemap shadow filter with normal-slope bias
+float sample_cube_shadow_pcf(vec3 light_to_frag, float max_r, float ndotl, vec3 wp) {
     float dist = length(light_to_frag);
     if (dist <= 0.18 || dist >= max_r) return 1.0;
     vec3 dir = light_to_frag / dist;
-    float bias = 0.045 + 0.035 * (1.0 - clamp(ndotl, 0.0, 1.0));
+    float bias = 0.038 + 0.038 * (1.0 - clamp(ndotl, 0.0, 1.0));
     float ref_d = (dist - bias) / max_r;
-    float r_tap = clamp(0.008 + dist * 0.0005, 0.008, 0.020);
-    const vec3 offs[8] = vec3[8](
-        vec3( 1.0,  1.0,  1.0), vec3(-1.0, -1.0,  1.0),
-        vec3(-1.0,  1.0, -1.0), vec3( 1.0, -1.0, -1.0),
-        vec3( 1.0,  0.0, -0.5), vec3(-1.0,  0.0,  0.5),
-        vec3( 0.0,  1.0, -0.5), vec3( 0.0, -1.0,  0.5));
+    // Distance-proportional contact-hardening penumbra radius
+    float r_tap = clamp(0.0055 + dist * 0.00065, 0.0055, 0.022);
+    vec3 up_ref = abs(dir.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 t1 = normalize(cross(up_ref, dir));
+    vec3 t2 = cross(dir, t1);
+    float rot_a = hash31(floor(wp * 128.0)) * 6.2831853;
+    float ca = cos(rot_a), sa = sin(rot_a);
+    vec3 b1 = t1 * ca + t2 * sa;
+    vec3 b2 = -t1 * sa + t2 * ca;
+
+    const vec2 disk[12] = vec2[12](
+        vec2( 0.00,  0.00), vec2( 0.52,  0.18), vec2(-0.44,  0.42), vec2(-0.18, -0.58),
+        vec2( 0.48, -0.46), vec2( 0.88,  0.22), vec2(-0.82,  0.34), vec2(-0.68, -0.58),
+        vec2( 0.14,  0.92), vec2( 0.24, -0.90), vec2( 0.76,  0.64), vec2(-0.92, -0.14));
     float vis = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        float occ = texture(uLanternShadow, dir + offs[i] * r_tap).r;
-        vis += (ref_d <= occ + 0.003) ? 1.0 : 0.12;
+    for (int i = 0; i < 12; ++i) {
+        vec3 sample_dir = normalize(dir + (b1 * disk[i].x + b2 * disk[i].y) * r_tap);
+        float occ = texture(uLanternShadow, sample_dir).r;
+        vis += (ref_d <= occ + 0.0028) ? 1.0 : 0.10;
     }
-    return vis * 0.125;
+    return vis * (1.0 / 12.0);
 }
 
 // Multi-scale realistic geological rock surface heightfield for analytical bump gradient
@@ -208,9 +230,9 @@ void main() {
     float cam_dist = length(to_cam);
     vec3 view_dir = cam_dist > 1e-4 ? (to_cam / cam_dist) : vec3(0.0, 0.0, 1.0);
 
-    vec3 n_geom = length(v_world_nrm) > 1e-4 ? normalize(v_world_nrm)
-                : normalize(cross(dFdx(wp), dFdy(wp)));
-    if (dot(n_geom, view_dir) < 0.0) n_geom = -n_geom;
+    vec3 raw_nrm = length(v_world_nrm) > 1e-4 ? normalize(v_world_nrm)
+                 : normalize(cross(dFdx(wp), dFdy(wp)));
+    vec3 n_geom = (dot(raw_nrm, view_dir) < 0.0) ? -raw_nrm : raw_nrm;
     vec3 n = n_geom;
 
     int flags = int(uLights.meta.w + 0.5);
@@ -229,7 +251,7 @@ void main() {
     float max_c = max(max(v_color.r, v_color.g), v_color.b);
     bool is_emissive = max_c > 1.05;
 
-    float roughness = 0.80, metallic = 0.0, sss = 0.0;
+    float roughness = 0.80, metallic = 0.0, sss = 0.0, wet_coat = 0.0;
     vec3 albedo = pow(clamp(v_color, 0.0, 1.0), vec3(2.2));
     float water_wet_band = exp(-max(wp.y - water_y, 0.0) * 1.15);
     float detail_fade = 1.0 - smoothstep(20.0, 44.0, cam_dist);
@@ -271,8 +293,16 @@ void main() {
             float foam = clamp(lip_crest * (0.42 + 0.50 * w1) + cascade * ang_streak * 0.78 + (1.0 - cascade) * (foam_hint * 0.35 + drip_ring * 0.55), 0.0, 0.88);
             vec3 pool_col = mix(vec3(0.010, 0.046, 0.064), vec3(0.068, 0.235, 0.275), caust_web) * depth_shade;
             albedo = mix(pool_col, vec3(0.32, 0.52, 0.56) * depth_shade, foam);
-            roughness = mix(0.042, 0.30, foam);
+            roughness = mix(0.036, 0.28, foam);
             sss = mix(0.18, 0.54, foam);
+            wet_coat = 1.0 - foam * 0.65;
+            // Underwater Snell's Window (48.6 deg critical angle, cos_crit = 0.661): Total Internal Reflection outside cone!
+            if (cam_underwater && raw_nrm.y < -0.5) {
+                float cos_inc = max(dot(n, view_dir), 0.0);
+                float tir = 1.0 - smoothstep(0.58, 0.72, cos_inc);
+                albedo = mix(albedo * 1.35 + vec3(0.06, 0.18, 0.22), vec3(0.015, 0.095, 0.125) + caust_web * 0.18, tir);
+                roughness = mix(0.05, 0.025, tir);
+            }
         } else if (mat_id == 1) { // True Triplanar Carved Ashlar Masonry (Zero Vault Stretching!)
             vec3 tw = pow(abs(n_geom), vec3(6.0));
             tw /= (tw.x + tw.y + tw.z + 1e-5);
@@ -305,6 +335,7 @@ void main() {
             stone_col = mix(stone_col, stone_col * vec3(0.52, 0.72, 0.52), lichen);
             albedo = mix(mortar_col, stone_col, mortar) * mix(1.0, 0.62, damp);
             roughness = mix(0.95, mix(0.82, 0.28, damp), mortar);
+            wet_coat = damp * mortar * 0.75;
             ao *= mix(0.60, 1.0, mortar);
         } else if (mat_id == 2) { // Aged Mine Timber (Crisp Longitudinal Wood Fiber Grain + Damp Base Rot)
             // Orient grain fibers longitudinally along post/beam axis
@@ -322,6 +353,7 @@ void main() {
             vec3 wood_tint = mix(vec3(0.68, 0.56, 0.44), vec3(1.16, 1.04, 0.88), mix(fiber, ring, 0.35));
             albedo *= wood_tint * mix(0.86, 1.12, fine_grain) * mix(1.0, 0.60, damp);
             roughness = mix(0.86, 0.44, damp);
+            wet_coat = damp * 0.55;
         } else if (mat_id == 3) { // Hammered Forged Iron + Crevice Rust Patina
             float ham = fbm4(wp * 14.0);
             float rust = smoothstep(0.62, 0.82, fbm4(wp * 4.2 + vec3(3.1, 7.4, 2.2)));
@@ -401,8 +433,9 @@ void main() {
                 mineral += vec3(0.18, 0.24, 0.28) * speck * wet;
             }
             albedo *= mineral * mix(1.0, 0.58, wet);
-            roughness = (mat_id == 7) ? mix(0.42, 0.11, wet) : mix(0.92, 0.20, wet);
-            sss = (mat_id == 7) ? 0.20 : 0.0;
+            roughness = (mat_id == 7) ? mix(0.42, 0.11, wet) : mix(0.92, 0.24, wet);
+            sss = (mat_id == 7) ? 0.22 : 0.0;
+            wet_coat = (mat_id == 7) ? clamp(0.45 + wet * 0.55, 0.0, 1.0) : (wet * 0.85);
 
             // Subtle shoreline meniscus & underwater refracted caustics on submerged basin rock!
             if (water_y > -90.0) {
@@ -461,7 +494,7 @@ void main() {
         out_color = vec4(is_srgb ? pow(c, vec3(2.2)) : c, 1.0); return;
     }
 
-    // Primary Player Lantern + 6-Face Omnidirectional Cubemap PCF Shadow
+    // Primary Player Lantern + 6-Face Omnidirectional Cubemap 12-Tap Vogel PCF Shadow
     vec3 to_light = pc.light_pos_radius.xyz - wp;
     float ldist = length(to_light);
     vec3 ldir = ldist > 1e-4 ? (to_light / ldist) : vec3(0.0, 1.0, 0.0);
@@ -469,11 +502,13 @@ void main() {
     float r_norm = ldist / max(pc.light_pos_radius.w, 4.0);
     float atten = 1.0 / (1.0 + 4.4 * r_norm * r_norm);
     float ndotl_key = max(dot(n, ldir), 0.0);
-    float sh = shadows_on ? sample_cube_shadow_pcf(-to_light, max_sh_r, ndotl_key) : 1.0;
+    float sh = shadows_on ? sample_cube_shadow_pcf(-to_light, max_sh_r, ndotl_key, wp) : 1.0;
     vec3 lamp_col = mix(pc.key_color_shade.rgb, vec3(0.25, 0.65, 1.85), clamp(uLights.env_params.z, 0.0, 0.65));
-    vec3 direct = eval_ggx_direct(n, view_dir, ldir, albedo, roughness, metallic, sss) * lamp_col * (atten * sh * PI);
+    vec3 direct = eval_ggx_direct(n, view_dir, ldir, albedo, roughness, metallic, sss, wet_coat) * lamp_col * (atten * sh * PI);
 
-    // 16 Dynamic World Lights (Braziers, Crystals, Bioluminescence, Ramp Sconces)
+    // 16 Dynamic World Lights (Braziers, XPBD Hanging Lanterns, Crystals, Bioluminescence, Forges) + Rippled Water Mirror Glints
+    vec3 water_refl_accum = vec3(0.0);
+    vec3 refl_view = reflect(-view_dir, n);
     int n_lights = clamp(int(uLights.meta.x + 0.5), 0, 16);
     for (int i = 0; i < n_lights; ++i) {
         vec3 dl = uLights.pos_rad[i].xyz - wp;
@@ -484,16 +519,24 @@ void main() {
             float sc = clamp(1.0 - wn * wn * 0.19, 0.0, 1.0);
             float la = (sc * sc) / (1.0 + 5.6 * wn * wn);
             vec3 lcol = uLights.col_int[i].rgb;
-            float flick = 1.0 + step(lcol.b * 1.35, lcol.r) * (0.06 * sin(time_s * 7.3 + float(i) * 2.1));
-            direct += eval_ggx_direct(n, view_dir, li_dir, albedo, roughness, metallic, sss)
+            float flick = 1.0 + step(lcol.b * 1.35, lcol.r) * (0.055 * sin(time_s * 7.3 + float(i) * 2.1));
+            direct += eval_ggx_direct(n, view_dir, li_dir, albedo, roughness, metallic, sss, wet_coat)
                     * lcol * (uLights.col_int[i].w * la * flick * PI);
+            if (mat_id == 5) {
+                float spec_mir = pow(max(dot(refl_view, li_dir), 0.0), 42.0);
+                water_refl_accum += lcol * (uLights.col_int[i].w * la * flick * spec_mir * 1.85);
+            }
         }
     }
 
-    float fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 4.0);
+    float fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 5.0);
     vec3 ambient = albedo * mix(vec3(0.010, 0.011, 0.016), vec3(0.022, 0.032, 0.048), n.y * 0.5 + 0.5) * ao;
-    if (mat_id == 5) ambient += vec3(0.018, 0.072, 0.098) * (0.25 + 0.95 * fresnel);
-    else if (mat_id == 4) ambient += albedo * (0.30 + 0.82 * fresnel);
+    if (mat_id == 5) {
+        float f_water = 0.021 + 0.979 * fresnel;
+        ambient += (vec3(0.022, 0.082, 0.112) + water_refl_accum) * (0.28 + 1.15 * f_water);
+    } else if (mat_id == 4) {
+        ambient += albedo * (0.30 + 0.82 * fresnel);
+    }
 
     vec3 piezo = vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm4(wp * 3.5), 4.0));
     // 4-step Volumetric Shadow-Masked Cave Mist & Dust Mie Scattering (real 3D lantern light shafts!)

@@ -262,6 +262,8 @@ struct ChunkEvalAccelerator {
     std::vector<TaggedCapsule> sloped_ramps;
     std::vector<TaggedCapsule> all_ramps;
     std::vector<TaggedCapsule> shafts;
+    bool uniform_mat{true};
+    std::uint16_t single_mat_id{0};
 
     void build(const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors, const Aabb3f& domain) {
         chambers.reserve(8);
@@ -269,8 +271,16 @@ struct ChunkEvalAccelerator {
         sloped_ramps.reserve(24);
         all_ramps.reserve(28);
         shafts.reserve(8);
+        bool first_m = true;
+        uniform_mat = true;
         for (const auto& nb : neighbors) {
             if (!nb || !nb->expanded_bounds_3d.intersects(domain)) continue;
+            if (first_m) {
+                single_mat_id = nb->primary_mat_id;
+                first_m = false;
+            } else if (nb->primary_mat_id != single_mat_id) {
+                uniform_mat = false;
+            }
             chambers.push_back(nb.get());
             for (const auto& c : nb->horiz_capsules) {
                 if (c.bounds.intersects(domain)) horiz.push_back({c, nb->primary_mat_id});
