@@ -273,8 +273,9 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
             append_transformed_template(verts_out, indices_out, tpl_xpbd_banner_.verts, tpl_xpbd_banner_.indices,
                                         bx_l, by_l, bz_l, 0.0f, sway, 1.25f, 0.88f, 0.32f, 0.24f);
         }
-        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Subterranean Settlements (§9.3.1)!
-        if (plan->archetype == ChunkArchetype::SubterraneanSettlement && sc.r <= 1) {
+        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary Settlement Hold (§9.3.1)!
+        if (plan->archetype == ChunkArchetype::SubterraneanSettlement &&
+            plan->settlement_district_role == 0u && sc.r <= 1) {
             const float hc_x = plan->hub_cx - origin_gx;
             const float hc_z = plan->hub_cz - origin_gz;
             const float fl_y = plan->floor_y - origin_gy;
@@ -322,8 +323,11 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
                                     0.022f, 0.095f, 0.022f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
                 }
             }
+            const auto lb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
+            const float live_yaw = pp.yaw + std::atan2(lb[6], std::max(0.05f, lb[8]));
+            const float live_pitch = std::clamp(pp.pitch_tilt - lb[7] * 0.55f, -0.75f, 0.75f);
             append_transformed_template(verts_out, indices_out, tpl_safety_lamp_.verts, tpl_safety_lamp_.indices,
-                                        px, py - 0.14f, pz, pp.yaw, pp.pitch_tilt, 0.92f,
+                                        px, py - 0.14f, pz, live_yaw, live_pitch, 0.92f,
                                         1.32f, 1.12f, 0.78f);
             if (pp.lit) {
                 const float ddx = px - cam_lx, ddy = py - cam_ly, ddz = pz - cam_lz;
@@ -334,14 +338,27 @@ void InfiniteWorldStreamer::build_render_scene(float time_s,
             const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
             const float hy = static_cast<float>(pp.body.half_extents_mm.y) * 0.001f;
             const float hz = static_cast<float>(pp.body.half_extents_mm.z) * 0.001f;
-            append_box_mesh(verts_out, indices_out, px, py, pz, hx, hy, hz, 2u, 0.48f, 0.35f, 0.22f, 0.22f);
-            // Forged-iron reinforcement corner straps
-            append_box_mesh(verts_out, indices_out, px, py + hy - 0.03f, pz, hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
-            append_box_mesh(verts_out, indices_out, px, py - hy + 0.03f, pz, hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
+            const auto cb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
+            append_oriented_box_mesh(verts_out, indices_out, px, py, pz,
+                                     cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
+                                     hx, hy, hz, 2u, 0.48f, 0.35f, 0.22f, 0.22f);
+            // Forged-iron reinforcement corner straps rotated cleanly with the live 3D quaternion basis!
+            const float up_off = hy - 0.03f;
+            append_oriented_box_mesh(verts_out, indices_out,
+                                     px + cb[3] * up_off, py + cb[4] * up_off, pz + cb[5] * up_off,
+                                     cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
+                                     hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
+            append_oriented_box_mesh(verts_out, indices_out,
+                                     px - cb[3] * up_off, py - cb[4] * up_off, pz - cb[5] * up_off,
+                                     cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
+                                     hx + 0.012f, 0.028f, hz + 0.012f, 3u, 0.36f, 0.38f, 0.42f, 0.15f);
         } else {
             const float r_sc = (static_cast<float>(pp.body.half_extents_mm.x) * 0.001f) / 0.22f;
+            const auto sb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
+            const float roll_yaw = static_cast<float>(pp.body.id) * 0.7f + std::atan2(sb[6], sb[8]);
+            const float roll_pitch = std::asin(std::clamp(-sb[7], -0.99f, 0.99f));
             append_transformed_template(verts_out, indices_out, tpl_ore_lump_.verts, tpl_ore_lump_.indices,
-                                        px, py - 0.16f, pz, static_cast<float>(pp.body.id) * 0.7f, 0.15f, r_sc,
+                                        px, py - 0.16f, pz, roll_yaw, roll_pitch, r_sc,
                                         0.86f, 0.82f, 0.76f);
         }
     }
@@ -667,6 +684,23 @@ std::vector<ChunkMapEntry> InfiniteWorldStreamer::map_snapshot(int radius, std::
 std::size_t InfiniteWorldStreamer::cached_mesh_count() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     return meshes_.size();
+}
+
+std::size_t InfiniteWorldStreamer::estimated_vram_bytes() const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    std::size_t total = 24u * 1024u * 1024u; // Swapchain + 512^2x6 shadow cubemap + PBR/glyph atlases estimate
+    for (const auto& [k, m] : meshes_) {
+        if (!m) continue;
+        total += m->vertices.size() * sizeof(render::GpuPresentationVertex);
+        total += m->indices.size() * sizeof(std::uint32_t);
+        total += m->water_vertices.size() * sizeof(render::GpuPresentationVertex);
+        total += m->water_indices.size() * sizeof(std::uint32_t);
+        for (const auto& cap : m->frontier_caps) {
+            total += cap.vertices.size() * sizeof(render::GpuPresentationVertex);
+            total += cap.indices.size() * sizeof(std::uint32_t);
+        }
+    }
+    return total;
 }
 
 std::size_t InfiniteWorldStreamer::cached_plan_count() const {

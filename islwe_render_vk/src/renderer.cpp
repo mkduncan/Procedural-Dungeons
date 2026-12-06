@@ -13,8 +13,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <vector>
 
 namespace islwe::render {
@@ -206,6 +208,9 @@ struct VulkanRenderer::Impl {
     PFN_vkCmdBeginRendering pfn_begin_rendering{nullptr};
     PFN_vkCmdEndRendering pfn_end_rendering{nullptr};
     PFN_vkCmdPipelineBarrier2 pfn_pipeline_barrier2{nullptr};
+    PFN_vkQueueSubmit2 pfn_queue_submit2{nullptr};
+    PFN_vkDestroyDebugUtilsMessengerEXT pfn_destroy_debug_messenger{nullptr};
+    VkDebugUtilsMessengerEXT debug_messenger{VK_NULL_HANDLE};
 
     VkInstance instance{VK_NULL_HANDLE};
     VkSurfaceKHR surface{VK_NULL_HANDLE};
@@ -360,10 +365,19 @@ struct VulkanRenderer::Impl {
 
     void end_one_shot(VkCommandBuffer cb) {
         vkEndCommandBuffer(cb);
-        auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
-        si.commandBufferCount = 1u;
-        si.pCommandBuffers = &cb;
-        vkQueueSubmit(queue, 1u, &si, VK_NULL_HANDLE);
+        if (use_vk13_dynamic && pfn_queue_submit2) {
+            auto cbi = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
+            cbi.commandBuffer = cb;
+            auto si2 = vk_init<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
+            si2.commandBufferInfoCount = 1u;
+            si2.pCommandBufferInfos = &cbi;
+            pfn_queue_submit2(queue, 1u, &si2, VK_NULL_HANDLE);
+        } else {
+            auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
+            si.commandBufferCount = 1u;
+            si.pCommandBuffers = &cb;
+            vkQueueSubmit(queue, 1u, &si, VK_NULL_HANDLE);
+        }
         vkQueueWaitIdle(queue);
         vkFreeCommandBuffers(device, cmd_pool, 1u, &cb);
     }
@@ -503,12 +517,49 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
     auto app = vk_init<VkApplicationInfo>(VK_STRUCTURE_TYPE_APPLICATION_INFO);
     app.pApplicationName = "ISLWE";
-    app.applicationVersion = VK_MAKE_VERSION(2, 0, 0);
+    app.applicationVersion = VK_MAKE_VERSION(2, 1, 0);
     app.pEngineName = "ISLWE";
-    app.engineVersion = VK_MAKE_VERSION(2, 0, 0);
+    app.engineVersion = VK_MAKE_VERSION(2, 1, 0);
     app.apiVersion = VK_API_VERSION_1_3;
 
+    const char* env_val = std::getenv("ISLWE_VK_VALIDATION");
+    const bool want_validation = opts.enable_validation || (env_val && env_val[0] == '1');
+
+    std::vector<const char*> inst_layers;
     std::vector<const char*> inst_exts;
+    bool enable_debug_utils = false;
+    if (want_validation) {
+        std::uint32_t layer_n = 0;
+        vkEnumerateInstanceLayerProperties(&layer_n, nullptr);
+        std::vector<VkLayerProperties> layers(layer_n);
+        if (layer_n > 0) vkEnumerateInstanceLayerProperties(&layer_n, layers.data());
+        bool has_val_layer = false;
+        for (const auto& lp : layers) {
+            if (std::strcmp(lp.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
+                has_val_layer = true;
+                break;
+            }
+        }
+        std::uint32_t ext_n = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &ext_n, nullptr);
+        std::vector<VkExtensionProperties> exts(ext_n);
+        if (ext_n > 0) vkEnumerateInstanceExtensionProperties(nullptr, &ext_n, exts.data());
+        bool has_dbg_ext = false;
+        for (const auto& ep : exts) {
+            if (std::strcmp(ep.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0) {
+                has_dbg_ext = true;
+                break;
+            }
+        }
+        if (has_val_layer) {
+            inst_layers.push_back("VK_LAYER_KHRONOS_validation");
+            if (has_dbg_ext) {
+                inst_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                enable_debug_utils = true;
+            }
+        }
+    }
+
     if (!opts.offscreen) {
         inst_exts.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
 #ifdef _WIN32
@@ -527,17 +578,53 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return Status{StatusCode::Unsupported, "Vulkan Wayland surface extension was not compiled in"};
 #endif
         } else {
-            return Status{StatusCode::InvalidArgument, "missing native Linux XCB/Wayland window handle for windowed Vulkan"};
+            return Status{StatusCode::InvalidArgument, "missing native Linux Wayland/XCB window handle for windowed Vulkan"};
         }
 #endif
     }
 
     auto ici = vk_init<VkInstanceCreateInfo>(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
     ici.pApplicationInfo = &app;
+    ici.enabledLayerCount = static_cast<std::uint32_t>(inst_layers.size());
+    ici.ppEnabledLayerNames = inst_layers.empty() ? nullptr : inst_layers.data();
     ici.enabledExtensionCount = static_cast<std::uint32_t>(inst_exts.size());
-    ici.ppEnabledExtensionNames = inst_exts.data();
+    ici.ppEnabledExtensionNames = inst_exts.empty() ? nullptr : inst_exts.data();
     if (vkCreateInstance(&ici, nullptr, &s.instance) != VK_SUCCESS) {
         return Status{StatusCode::Unavailable, "vkCreateInstance failed"};
+    }
+
+    if (!inst_layers.empty()) {
+        s.telem.validation_active = true;
+        if (enable_debug_utils) {
+            auto pfn_create_dbg = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+                vkGetInstanceProcAddr(s.instance, "vkCreateDebugUtilsMessengerEXT"));
+            s.pfn_destroy_debug_messenger = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+                vkGetInstanceProcAddr(s.instance, "vkDestroyDebugUtilsMessengerEXT"));
+            if (pfn_create_dbg) {
+                auto dbg_cb = [](VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                 VkDebugUtilsMessageTypeFlagsEXT,
+                                 const VkDebugUtilsMessengerCallbackDataEXT* cb_data,
+                                 void* user_data) -> VkBool32 {
+                    if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0u) {
+                        auto* impl_ptr = static_cast<VulkanRenderer::Impl*>(user_data);
+                        if (impl_ptr) ++impl_ptr->telem.validation_errors;
+                        if (cb_data && cb_data->pMessage) {
+                            std::cerr << "[VK_VALIDATION_ERROR] " << cb_data->pMessage << "\n";
+                        }
+                    }
+                    return VK_FALSE;
+                };
+                auto dmci = vk_init<VkDebugUtilsMessengerCreateInfoEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT);
+                dmci.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
+                                       VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+                dmci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                                   VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                                   VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+                dmci.pfnUserCallback = dbg_cb;
+                dmci.pUserData = &s;
+                (void)pfn_create_dbg(s.instance, &dmci, nullptr, &s.debug_messenger);
+            }
+        }
     }
 
     if (!opts.offscreen) {
@@ -567,7 +654,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         } else if (opts.window.backend == platform::WindowBackend::Wayland) {
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
             if (!opts.window.native_instance || !opts.window.native_window) {
-                return Status{StatusCode::InvalidArgument, "invalid Wayland surface handle"};
+                return Status{StatusCode::InvalidArgument, "invalid Wayland window handle"};
             }
             auto sci = vk_init<VkWaylandSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR);
             sci.display = static_cast<wl_display*>(opts.window.native_instance);
@@ -666,10 +753,12 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.pfn_begin_rendering = reinterpret_cast<PFN_vkCmdBeginRendering>(vkGetDeviceProcAddr(s.device, "vkCmdBeginRendering"));
         s.pfn_end_rendering = reinterpret_cast<PFN_vkCmdEndRendering>(vkGetDeviceProcAddr(s.device, "vkCmdEndRendering"));
         s.pfn_pipeline_barrier2 = reinterpret_cast<PFN_vkCmdPipelineBarrier2>(vkGetDeviceProcAddr(s.device, "vkCmdPipelineBarrier2"));
+        s.pfn_queue_submit2 = reinterpret_cast<PFN_vkQueueSubmit2>(vkGetDeviceProcAddr(s.device, "vkQueueSubmit2"));
         if (s.pfn_begin_rendering && s.pfn_end_rendering && s.pfn_pipeline_barrier2) {
             s.use_vk13_dynamic = true;
             s.telem.dynamic_rendering = true;
             s.telem.synchronization2 = true;
+            s.telem.queue_submit2 = (s.pfn_queue_submit2 != nullptr);
         }
     }
 
@@ -712,12 +801,26 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.telem.is_srgb = (s.color_format == VK_FORMAT_B8G8R8A8_SRGB || s.color_format == VK_FORMAT_R8G8B8A8_SRGB);
         if (caps.currentExtent.width != 0xFFFFFFFFu && caps.currentExtent.width > 0) {
             s.extent = caps.currentExtent;
+        } else {
+            s.extent.width = std::clamp(s.extent.width, caps.minImageExtent.width, std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
+            s.extent.height = std::clamp(s.extent.height, caps.minImageExtent.height, std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
         }
         s.telem.width = s.extent.width;
         s.telem.height = s.extent.height;
 
         std::uint32_t img_n = std::max(2u, caps.minImageCount);
         if (caps.maxImageCount > 0 && img_n > caps.maxImageCount) img_n = caps.maxImageCount;
+
+        VkCompositeAlphaFlagBitsKHR comp_alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0u) {
+            if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+            } else if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+            } else {
+                comp_alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+            }
+        }
 
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
         sw.surface = s.surface;
@@ -726,10 +829,13 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         sw.imageColorSpace = chosen.colorSpace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        sw.imageUsage = static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u
+                             ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
-        sw.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        sw.compositeAlpha = comp_alpha;
         sw.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         sw.clipped = VK_TRUE;
         if (vkCreateSwapchainKHR(s.device, &sw, nullptr, &s.swapchain) != VK_SUCCESS) {
@@ -1222,6 +1328,9 @@ void VulkanRenderer::shutdown() {
         vkDestroyDevice(s.device, nullptr);
     }
     if (s.surface) vkDestroySurfaceKHR(s.instance, s.surface, nullptr);
+    if (s.debug_messenger && s.pfn_destroy_debug_messenger) {
+        s.pfn_destroy_debug_messenger(s.instance, s.debug_messenger, nullptr);
+    }
     if (s.instance) vkDestroyInstance(s.instance, nullptr);
     *impl_ = Impl{};
 }
@@ -1314,6 +1423,17 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
             }
         }
 
+        VkCompositeAlphaFlagBitsKHR comp_alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0u) {
+            if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+            } else if ((caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR) != 0u) {
+                comp_alpha = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+            } else {
+                comp_alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+            }
+        }
+
         auto sw = vk_init<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
         sw.surface = s.surface;
         sw.minImageCount = img_n;
@@ -1321,10 +1441,13 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         sw.imageColorSpace = cspace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        sw.imageUsage = static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                        ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u
+                             ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                             : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
-        sw.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        sw.compositeAlpha = comp_alpha;
         sw.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         sw.clipped = VK_TRUE;
         sw.oldSwapchain = old_swapchain;
@@ -1489,7 +1612,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
         s.transition_image_sync2(
             s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     } else {
@@ -1606,19 +1730,42 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     }
     vkEndCommandBuffer(s.cmd_buf);
 
-    auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
-    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    if (!s.opts.offscreen) {
-        si.waitSemaphoreCount = 1u;
-        si.pWaitSemaphores = &s.sem_avail;
-        si.pWaitDstStageMask = &wait_stage;
-        si.signalSemaphoreCount = 1u;
-        si.pSignalSemaphores = &s.sem_done;
-    }
-    si.commandBufferCount = 1u;
-    si.pCommandBuffers = &s.cmd_buf;
-    if (vkQueueSubmit(s.queue, 1u, &si, s.render_fence) != VK_SUCCESS) {
-        return Status{StatusCode::BackendFailure, "vkQueueSubmit failed"};
+    if (s.use_vk13_dynamic && s.pfn_queue_submit2) {
+        auto cb_sub = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
+        cb_sub.commandBuffer = s.cmd_buf;
+        auto wait_si = vk_init<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO);
+        auto sig_si  = vk_init<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO);
+        auto si2 = vk_init<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
+        if (!s.opts.offscreen) {
+            wait_si.semaphore = s.sem_avail;
+            wait_si.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            sig_si.semaphore  = s.sem_done;
+            sig_si.stageMask  = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+            si2.waitSemaphoreInfoCount = 1u;
+            si2.pWaitSemaphoreInfos = &wait_si;
+            si2.signalSemaphoreInfoCount = 1u;
+            si2.pSignalSemaphoreInfos = &sig_si;
+        }
+        si2.commandBufferInfoCount = 1u;
+        si2.pCommandBufferInfos = &cb_sub;
+        if (s.pfn_queue_submit2(s.queue, 1u, &si2, s.render_fence) != VK_SUCCESS) {
+            return Status{StatusCode::BackendFailure, "vkQueueSubmit2 failed"};
+        }
+    } else {
+        auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
+        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        if (!s.opts.offscreen) {
+            si.waitSemaphoreCount = 1u;
+            si.pWaitSemaphores = &s.sem_avail;
+            si.pWaitDstStageMask = &wait_stage;
+            si.signalSemaphoreCount = 1u;
+            si.pSignalSemaphores = &s.sem_done;
+        }
+        si.commandBufferCount = 1u;
+        si.pCommandBuffers = &s.cmd_buf;
+        if (vkQueueSubmit(s.queue, 1u, &si, s.render_fence) != VK_SUCCESS) {
+            return Status{StatusCode::BackendFailure, "vkQueueSubmit failed"};
+        }
     }
 
     if (!s.opts.offscreen) {

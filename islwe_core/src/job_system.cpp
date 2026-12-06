@@ -67,14 +67,14 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
     }
 
     std::atomic<std::size_t> next_index{0};
-    std::atomic<std::size_t> remaining{worker_count_};
+    const std::size_t num_workers = std::min<std::size_t>(worker_count_, count);
+    const std::size_t helper_tasks = (num_workers > 1u) ? (num_workers - 1u) : 0u;
+
+    std::size_t remaining = helper_tasks;
     std::mutex done_mtx;
     std::condition_variable done_cv;
 
-    const std::size_t num_workers = std::min<std::size_t>(worker_count_, count);
-    remaining.store(num_workers, std::memory_order_relaxed);
-
-    for (std::size_t w = 0; w < num_workers; ++w) {
+    for (std::size_t w = 0; w < helper_tasks; ++w) {
         enqueue([&]() {
             ScopedDeterministicFp fp_guard;
             for (;;) {
@@ -82,15 +82,29 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
                 if (idx >= count) break;
                 fn(idx);
             }
-            if (remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            {
                 std::lock_guard<std::mutex> lk(done_mtx);
-                done_cv.notify_one();
+                if (--remaining == 0u) {
+                    done_cv.notify_one();
+                }
             }
         });
     }
 
-    std::unique_lock<std::mutex> lk(done_mtx);
-    done_cv.wait(lk, [&]() { return remaining.load(std::memory_order_acquire) == 0; });
+    // Calling thread participates directly in work-stealing loop to cut dispatch latency in half
+    {
+        ScopedDeterministicFp fp_guard;
+        for (;;) {
+            const std::size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+            if (idx >= count) break;
+            fn(idx);
+        }
+    }
+
+    if (helper_tasks > 0u) {
+        std::unique_lock<std::mutex> lk(done_mtx);
+        done_cv.wait(lk, [&]() { return remaining == 0u; });
+    }
 }
 
 void JobSystem::enqueue(std::function<void()> task) {

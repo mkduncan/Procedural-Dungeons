@@ -3,6 +3,7 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
 #include "islwe/persistence/lz_block.hpp"
+#include "islwe/release_support/release_support.hpp"
 #include "islwe/simulation/living_world.hpp"
 
 #include <algorithm>
@@ -283,16 +284,21 @@ JsonValue run_slo_check() {
     world::World w = world::World::create(seed, *rules);
     simulation::run_world_genesis(w, 150u);
 
+    JobSystem sim_jobs(2u);
     const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 20; ++i) simulation::step_world_tick(w, 50);
+    for (int i = 0; i < 20; ++i) simulation::step_world_tick(w, 50, &sim_jobs);
     const auto t1 = std::chrono::steady_clock::now();
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
     const std::int64_t avg_us = us / 20;
+    const std::uint64_t rss_bytes = release_support::process_working_set_bytes();
+    constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
 
     JsonValue j = JsonValue::object();
-    j["ok"] = (avg_us <= 4000); // <= 4.0 ms per 50 ms step (§19)
+    j["ok"] = (avg_us <= 4000 && rss_bytes <= kRamBudget); // <= 4.0 ms per 50 ms step & <= 640 MiB RAM (§19)
     j["avg_tick_us"] = avg_us;
     j["budget_us"] = 4000;
+    j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);
+    j["ram_budget_bytes"] = static_cast<std::int64_t>(kRamBudget);
     return j;
 }
 

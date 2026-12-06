@@ -303,10 +303,18 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     (void)st;
 }
 
-void step_ecology(world::World& w, std::int32_t dt_ms) {
-    if (dt_ms <= 0) return;
+void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
+    if (dt_ms <= 0 || w.Lambda.regions.empty()) return;
     // Zero solar photosynthesis; E_in = sulfide_iron + serpentinization_H2 + radiolysis + detritus (§10.2)
+    std::vector<world::RegionEcology*> regs;
+    regs.reserve(w.Lambda.regions.size());
     for (auto& [cc, reg] : w.Lambda.regions) {
+        (void)cc;
+        regs.push_back(&reg);
+    }
+
+    auto update_region = [dt_ms, &regs](std::size_t idx) {
+        auto& reg = *regs[idx];
         const std::int64_t e_in = reg.e_sulfide_iron + reg.e_serpentinization_h2 + reg.e_radiolysis + reg.e_detritus;
         const std::int64_t prod_gain = (e_in * dt_ms) / 100'000LL;
 
@@ -320,14 +328,12 @@ void step_ecology(world::World& w, std::int32_t dt_ms) {
         std::int64_t t0_sum = reg.biomass_mg[0] + reg.biomass_mg[1] + reg.biomass_mg[2] + reg.biomass_mg[3];
         const std::int64_t graze_total = std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL);
         if (graze_total > 0) {
-            // Deduct from T0
             std::int64_t rem = graze_total;
             for (int i = 0; i < 4 && rem > 0; ++i) {
                 const std::int64_t take = std::min(reg.biomass_mg[i], rem / (4 - i) + 1);
                 reg.biomass_mg[i] -= take;
                 rem -= take;
             }
-            // Convert with exact eta = 15% (15 / 100 <= 0.15) into T1
             const std::int64_t t1_gain = ((graze_total - rem) * 15LL) / 100LL;
             for (int i = 4; i < 8; ++i) {
                 reg.biomass_mg[i] = std::max<std::int64_t>(0LL, reg.biomass_mg[i] + t1_gain / 4);
@@ -349,6 +355,12 @@ void step_ecology(world::World& w, std::int32_t dt_ms) {
                 reg.biomass_mg[i] = std::max<std::int64_t>(0LL, reg.biomass_mg[i] + t2_gain / 4);
             }
         }
+    };
+
+    if (jobs && jobs->worker_count() > 1u && regs.size() >= 16u) {
+        jobs->parallel_for_deterministic(regs.size(), update_region);
+    } else {
+        for (std::size_t i = 0; i < regs.size(); ++i) update_region(i);
     }
 }
 
@@ -514,16 +526,17 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
     return true;
 }
 
-void step_world_tick(world::World& w, std::int32_t dt_ms) {
+void step_world_tick(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     ScopedDeterministicFp fp_guard;
     w.Omega.now.ticks += dt_ms;
     step_hydrology(w, dt_ms);
-    step_flash_flood_grids(w, dt_ms);
-    step_acid_mine_drainage(w, dt_ms);
-    step_three_zone_gases_and_wind(w, dt_ms);
+    step_flash_flood_grids(w, dt_ms, jobs);
+    step_acid_mine_drainage(w, dt_ms, jobs);
+    step_three_zone_gases_and_wind(w, dt_ms, jobs);
+    step_spatial_gas_grids(w, dt_ms, jobs);
     (void)step_fire_and_deflagration(w, dt_ms);
-    (void)structure::step_rock_mechanics(w);
-    step_ecology(w, dt_ms);
+    (void)structure::step_rock_mechanics(w, jobs);
+    step_ecology(w, dt_ms, jobs);
     step_economy(w, dt_ms);
     (void)step_expeditions_and_rescues(w);
 }
@@ -647,7 +660,7 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
     return steps;
 }
 
-std::string ReplaySession::to_canonical_json_signed(Blake3Hash* out_session_hash) const {
+std::string ReplaySession::to_canonical_json_checksummed(Blake3Hash* out_session_hash) const {
     JsonValue payload = JsonValue::object();
     payload["format"] = "ISLWE-REPLAY-V2";
     payload["master_seed_hex"] = hex_encode(master_seed);
@@ -678,13 +691,26 @@ std::string ReplaySession::to_canonical_json_signed(Blake3Hash* out_session_hash
     }
     payload["commands"] = std::move(cmds);
 
+    if (!checkpoints.empty()) {
+        JsonValue cps = JsonValue::array();
+        auto& carr = cps.mutable_array();
+        carr.reserve(checkpoints.size());
+        for (const auto& cp : checkpoints) {
+            JsonValue jcp = JsonValue::object();
+            jcp["at_tick"] = cp.at_tick.ticks;
+            jcp["state_hash"] = hex_encode(cp.state_hash);
+            carr.push_back(std::move(jcp));
+        }
+        payload["checkpoints"] = std::move(cps);
+    }
+
     const std::string canonical_payload = payload.to_canonical_json();
-    const Blake3Hash sig = blake3_hash(canonical_payload);
-    if (out_session_hash) *out_session_hash = sig;
+    const Blake3Hash checksum = blake3_hash(canonical_payload);
+    if (out_session_hash) *out_session_hash = checksum;
 
     JsonValue env = JsonValue::object();
     env["payload"] = std::move(payload);
-    env["session_blake3"] = hex_encode(sig);
+    env["session_blake3"] = hex_encode(checksum);
     return env.to_canonical_json();
 }
 
@@ -763,6 +789,24 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             s.commands.push_back(std::move(rc));
         }
     }
+    if (p.count("checkpoints") && p.at("checkpoints").is_array()) {
+        for (const auto& item : p.at("checkpoints").as_array()) {
+            if (!item.is_object()) continue;
+            const auto& cpo = item.as_object();
+            auto it_h = cpo.find("state_hash");
+            if (it_h == cpo.end() || !it_h->second.is_string()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash", "ReplaySession::from_json_verified"});
+            }
+            auto hb = hex_decode(it_h->second.as_string());
+            if (!hb || hb->size() != 32u) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash length", "ReplaySession::from_json_verified"});
+            }
+            ReplayCheckpoint cp{};
+            cp.at_tick = WorldTime{cpo.count("at_tick") ? cpo.at("at_tick").as_int(0) : 0};
+            std::copy(hb->begin(), hb->end(), cp.state_hash.begin());
+            s.checkpoints.push_back(cp);
+        }
+    }
     return Result<ReplaySession>(std::in_place, std::move(s));
 }
 
@@ -771,7 +815,7 @@ bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* 
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
     }
-    const std::string text = to_canonical_json_signed(out_session_hash) + "\n";
+    const std::string text = to_canonical_json_checksummed(out_session_hash) + "\n";
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs) return false;
     ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -812,6 +856,29 @@ ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
 
     ClockSession clock(ClockDriverKind::Replay, session.fixed_step_ms);
     clock.set_replay_log(session.commands);
+
+    std::vector<ReplayCheckpoint> sorted_cps = session.checkpoints;
+    std::stable_sort(sorted_cps.begin(), sorted_cps.end(), [](const ReplayCheckpoint& a, const ReplayCheckpoint& b) {
+        return a.at_tick.ticks < b.at_tick.ticks;
+    });
+    for (const auto& cp : sorted_cps) {
+        if (cp.at_tick.ticks < w.Omega.now.ticks || cp.at_tick.ticks > session.end_tick.ticks) {
+            out.error = "replay checkpoint tick out of range";
+            return out;
+        }
+        clock.advance_replay_to(w, cp.at_tick);
+        const Blake3Hash cur_h = w.compute_authoritative_hash();
+        if (cur_h != cp.state_hash) {
+            out.steps_executed = clock.total_steps();
+            out.commands_applied = clock.commands_applied();
+            out.actual_final_hash = cur_h;
+            out.error = "intermediate checkpoint hash mismatch at tick " + std::to_string(cp.at_tick.ticks);
+            out.final_world = std::move(w);
+            return out;
+        }
+        ++out.checkpoints_verified;
+    }
+
     clock.advance_replay_to(w, session.end_tick);
 
     out.steps_executed = clock.total_steps();

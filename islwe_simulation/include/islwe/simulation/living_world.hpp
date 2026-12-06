@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/world/channels.hpp"
 
@@ -65,7 +66,7 @@ struct RecipeDef {
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
-void step_ecology(world::World& w, std::int32_t dt_ms);
+void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // 10.3 Economy & Physical Caravan Transit Step
 void step_economy(world::World& w, std::int32_t dt_ms);
@@ -101,7 +102,9 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
 [[nodiscard]] bool verify_single_custodian_artifacts(const world::World& w) noexcept;
 
 // Master fixed-step authoritative simulation tick (20 Hz / 50 ms)
-void step_world_tick(world::World& w, std::int32_t dt_ms = 50);
+// When jobs != nullptr and jobs->worker_count() > 1, executes data-parallel simulation phases
+// deterministically (bit-identical to jobs == nullptr single-threaded execution).
+void step_world_tick(world::World& w, std::int32_t dt_ms = 50, JobSystem* jobs = nullptr);
 
 // Clock Drivers (§10.5)
 enum class ClockDriverKind : std::uint8_t {
@@ -149,7 +152,13 @@ private:
     std::size_t replay_cursor_{0};
 };
 
-// Cryptographically Signed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §10.5, §18)
+// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §10.5, §18)
+// Records authoritative commands and intermediate state checkpoints (not raw per-frame input).
+struct ReplayCheckpoint {
+    WorldTime at_tick{};
+    Blake3Hash state_hash{};
+};
+
 struct ReplaySession {
     Seed128 master_seed{};
     std::string preset_id{"default"};
@@ -160,8 +169,9 @@ struct ReplaySession {
     Blake3Hash gameplay_hash{};
     Blake3Hash expected_final_hash{};
     std::vector<RecordedCommand> commands;
+    std::vector<ReplayCheckpoint> checkpoints;
 
-    [[nodiscard]] std::string to_canonical_json_signed(Blake3Hash* out_session_hash = nullptr) const;
+    [[nodiscard]] std::string to_canonical_json_checksummed(Blake3Hash* out_session_hash = nullptr) const;
     [[nodiscard]] static Result<ReplaySession> from_json_verified(std::string_view json_text);
     [[nodiscard]] bool save_to_file(const std::filesystem::path& path, Blake3Hash* out_session_hash = nullptr) const;
     [[nodiscard]] static Result<ReplaySession> load_from_file(const std::filesystem::path& path);
@@ -172,6 +182,7 @@ struct ReplayVerificationResult {
     std::string error;
     std::uint64_t steps_executed{0};
     std::size_t commands_applied{0};
+    std::size_t checkpoints_verified{0};
     Blake3Hash actual_final_hash{};
     Blake3Hash expected_final_hash{};
     world::World final_world{};

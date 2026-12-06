@@ -94,7 +94,12 @@ int main(int argc, char** argv) {
         if (!plat.init(wcfg)) return 1;
     }
     render::VulkanRenderer vk;
-    render::RendererInitOptions ropts{offscreen ? 1440u : plat.width(), offscreen ? 900u : plat.height(), offscreen, 512u, plat.native_handle()};
+    render::RendererInitOptions ropts{};
+    ropts.width = offscreen ? 1440u : plat.width();
+    ropts.height = offscreen ? 900u : plat.height();
+    ropts.offscreen = offscreen;
+    ropts.shadow_cubemap_size = 512u;
+    ropts.window = plat.native_handle();
     if (!vk.init(ropts).ok()) return 1;
 
     text::GlyphAtlas512 atlas;
@@ -141,12 +146,26 @@ int main(int argc, char** argv) {
         panel_tab = deck.tab_bar({"WHY EXISTS", "PROVENANCE", "NPC KAPPA", "SIMULATED"}, panel_tab);
 
         const auto cp = streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
+        simulation::transition_region_tier(w, streamer.origin_chunk(), world::RealizationTier::R4);
         if (panel_tab == 0) {
             deck.text_line("1. WHY DOES THIS EXIST?", 0.96f, 0.85f, 0.45f);
             deck.text_line(std::string("Rock: ") + std::string(generation::geology::rock_unit_by_id(cp->geo.rock_id).logical_id));
             deck.text_line(std::string("Regime: ") + generation::geology::depth_regime_name(cp->geo.regime));
             deck.text_line(std::string("Speleogenesis: ") + cp->cave.component_id);
             deck.text_line(std::string("Ore: ") + std::string(cp->geo.ore.logical_id));
+            if (cp->has_dungeon_plan) {
+                deck.text_line("Dungeon Plan: " + std::to_string(cp->dungeon_plan.rooms.size()) + " rooms / " +
+                               std::to_string(cp->dungeon_plan.edges.size()) + " edges", 0.72f, 0.92f, 0.85f);
+            } else if (cp->has_mine_plan) {
+                deck.text_line("Mine Plan: " + std::to_string(cp->mine_plan.haulage_drifts.size()) + " drifts / " +
+                               std::to_string(cp->mine_plan.blocks.size()) + " blocks", 0.96f, 0.78f, 0.48f);
+            } else if (cp->has_settlement) {
+                deck.text_line(std::string("Settlement: ") + (cp->settlement_district_role == 0u ? "Primary Hold (0,0,1)" : "East Annex (1,0,1)"),
+                               0.92f, 0.88f, 0.56f);
+            }
+            if (cp->csg_graph && cp->csg_root != geometry::SdfGraph::kInvalidNode) {
+                deck.text_line("CSG Graph: Active (" + std::to_string(cp->csg_graph->node_count()) + " nodes)", 0.65f, 0.88f, 0.98f);
+            }
         } else if (panel_tab == 1) {
             deck.text_line("2. WHERE DID THIS COME FROM? (THETA)", 0.96f, 0.85f, 0.45f);
             for (std::size_t i = 0; i < std::min<std::size_t>(6u, w.Theta.events.size()); ++i) {
@@ -176,10 +195,12 @@ int main(int argc, char** argv) {
                 deck.text_line(gbuf);
             }
             if (!w.Rho.spans.empty()) {
-                char sbuf[96];
-                std::snprintf(sbuf, sizeof(sbuf), "Hoek-Brown SF=%.2f | Holds=%zu | Eco=%zu",
+                char sbuf[112];
+                const auto tit = w.Rcal.regions.find(streamer.origin_chunk());
+                const int tier_i = (tit != w.Rcal.regions.end()) ? static_cast<int>(tit->second.tier) : 0;
+                std::snprintf(sbuf, sizeof(sbuf), "Hoek-Brown SF=%.2f | Tier=R%d | Holds=%zu | Eco=%zu",
                               static_cast<double>(w.Rho.spans[0].safety_factor_q16) / 65536.0,
-                              w.Xi.holds.size(), w.Lambda.regions.size());
+                              tier_i, w.Xi.holds.size(), w.Lambda.regions.size());
                 deck.text_line(sbuf);
             }
         }

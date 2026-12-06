@@ -183,12 +183,32 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-            append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod);
-            if (lod == 0 && !tpl_survey_transit_.verts.empty()) {
-                append_transformed_template(out.vertices, out.indices,
-                                            tpl_survey_transit_.verts, tpl_survey_transit_.indices,
-                                            cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
-                                            0.45f, 0.0f, 1.25f);
+            if (self_plan->settlement_district_role == 0u) {
+                append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod);
+                if (lod == 0 && !tpl_survey_transit_.verts.empty()) {
+                    append_transformed_template(out.vertices, out.indices,
+                                                tpl_survey_transit_.verts, tpl_survey_transit_.indices,
+                                                cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
+                                                0.45f, 0.0f, 1.25f);
+                }
+            } else {
+                // Multi-chunk East Settlement Annex (1,0,1): Market Terrace, Canal Quay, Granary Silos & Bastion Pillars (§9.3)
+                append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l - 3.6f, 6.2f, 0.24f, 1.6f, 1u, 0.56f, 0.52f, 0.45f, 0.18f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l + 3.6f, 6.2f, 0.24f, 1.6f, 1u, 0.56f, 0.52f, 0.45f, 0.18f, lod);
+                for (float px : {-4.8f, 0.0f, 4.8f}) {
+                    for (float pz : {-4.4f, 4.4f}) {
+                        append_box_mesh(out.vertices, out.indices, cx_l + px, loc_fl + 2.2f, cz_l + pz,
+                                        0.42f, 2.3f, 0.42f, 1u, 0.58f, 0.54f, 0.48f, 0.16f, lod);
+                    }
+                }
+                // Terraced fungal-oil granary & market stalls along north/south quays
+                append_box_mesh(out.vertices, out.indices, cx_l - 2.6f, loc_fl + 0.65f, cz_l - 4.0f, 1.55f, 0.65f, 0.85f, 2u, 0.48f, 0.35f, 0.22f, 0.20f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l + 2.6f, loc_fl + 0.65f, cz_l - 4.0f, 1.55f, 0.65f, 0.85f, 2u, 0.46f, 0.33f, 0.20f, 0.20f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l + 1.8f, loc_fl + 1.05f, cz_l + 4.2f, 1.85f, 1.05f, 1.05f, 1u, 0.52f, 0.48f, 0.42f, 0.18f, lod);
+                if (lod == 0) {
+                    append_brazier(out.vertices, out.indices, cx_l - 3.6f, loc_fl, cz_l - 2.4f, true);
+                    append_brazier(out.vertices, out.indices, cx_l + 3.6f, loc_fl, cz_l + 2.4f, true);
+                }
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
             for (float dz : {-4.6f, 0.0f, 4.6f}) {
@@ -262,8 +282,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             for (std::uint32_t si = 0; si < s_max; ++si) {
                 const float ang = deterministic_unit(cx, cy, cz, 200u + si) * 2.0f * kPiF;
                 const float dist = 3.0f + deterministic_unit(cx, cy, cz, 210u + si) * 6.0f;
-                const float x = cx_l + std::cos(ang) * dist;
-                const float z = cz_l + std::sin(ang) * dist;
+                const float x = cx_l + det_cos_f(ang) * dist;
+                const float z = cz_l + det_sin_f(ang) * dist;
                 if (near_drop_shaft(x, z, 1.4f)) continue;
 
                 float cy_hit = 0.0f;

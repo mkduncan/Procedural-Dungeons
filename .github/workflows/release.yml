@@ -78,7 +78,11 @@ jobs:
         id: pkg
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v2.0.0-dev" }
+          $cmakeText = Get-Content -Raw "CMakeLists.txt"
+          $m = [regex]::Match($cmakeText, 'project\(ISLWE\s+VERSION\s+(\d+\.\d+\.\d+)')
+          if (-not $m.Success) { throw "Failed to parse project version from CMakeLists.txt" }
+          $projVer = $m.Groups[1].Value
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v$projVer-dev" }
           $stage = "$env:RUNNER_TEMP\Procedural-Dungeons-$tag-win64"
           New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\docs" | Out-Null
 
@@ -96,13 +100,16 @@ jobs:
             $vout = & $e --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Write-Host $vout
+            if ($vout -notmatch [regex]::Escape($projVer)) {
+              throw "Executable $e reported '$vout', expected version $projVer"
+            }
             Copy-Item $e -Destination "$stage\bin\"
           }
 
           foreach ($f in @("README.md", "LICENSE", "CHANGELOG.md")) {
             if (Test-Path $f) { Copy-Item $f -Destination "$stage\" }
           }
-          foreach ($d in @("docs\ARCHITECTURE.md", "docs\CONTROLS.md", "docs\STATUS.md")) {
+          foreach ($d in @("docs\ARCHITECTURE.md", "docs\CONTROLS.md", "docs\STATUS.md", "docs\REPLAY_FORMAT.md")) {
             if (Test-Path $d) { Copy-Item $d -Destination "$stage\docs\" }
           }
 
@@ -129,11 +136,12 @@ jobs:
 
       - name: Publish GitHub Release on version tag
         if: github.ref_type == 'tag'
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.pkg.outputs.tag }}" \
-            "${{ steps.pkg.outputs.zip }}" \
-            SHA256SUMS.txt \
-            --title "Procedural-Dungeons ${{ steps.pkg.outputs.tag }}" \
+          gh release create "${{ steps.pkg.outputs.tag }}" `
+            "${{ steps.pkg.outputs.zip }}" `
+            "SHA256SUMS.txt" `
+            --title "Procedural-Dungeons ${{ steps.pkg.outputs.tag }}" `
             --generate-notes

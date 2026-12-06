@@ -7,6 +7,7 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/media/geometry_assets.hpp"
@@ -263,7 +264,15 @@ struct ChunkPlan {
     bool has_secret_vault{false};
     float secret_vault_x{0.0f}, secret_vault_y{0.0f}, secret_vault_z{0.0f}, secret_vault_r{2.85f};
     bool has_settlement{false};
+    std::uint8_t settlement_district_role{0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::SettlementPlan settlement{};
+    bool has_dungeon_plan{false};
+    generation::constructed::DungeonPlan dungeon_plan{};
+    bool has_mine_plan{false};
+    generation::constructed::MinePlan mine_plan{};
+    std::shared_ptr<geometry::SdfGraph> csg_graph;
+    std::uint32_t csg_root{geometry::SdfGraph::kInvalidNode};
+    AabbMm csg_bounds_mm{};
     std::vector<std::array<float, 3>> mycelial_webs;
 
     // Sabine cavern acoustic metrics & 3D barometric/chimney cave wind (§8.2.4, §14.2)
@@ -489,14 +498,22 @@ public:
     // Effective water surface height in global meters for a chunk (includes dynamic sluice-wheel adjustments!)
     [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const;
 
-    // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma & water plunge!
+    // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma, water plunge & surge drag!
     void step_fps_controller(float& lx_m, float& ly_m, float& lz_m,
                              FpsControllerState& ctrl,
                              float wish_x, float wish_z, float fly_y,
                              bool sprint, bool jump, bool crouch, bool crawl,
                              float dt_s,
                              float look_pitch_rad = 0.0f,
-                             float look_yaw_rad = 0.0f);
+                             float look_yaw_rad = 0.0f,
+                             Vec3Mm surge_drag_mN = {});
+
+    [[nodiscard]] std::uint8_t last_breathing_gas_zone() const noexcept { return auth_char_body_.breathing_gas_zone; }
+    [[nodiscard]] float last_silt_turbidity() const noexcept {
+        return static_cast<float>(auth_char_body_.silt_turbidity_q16) / 65536.0f;
+    }
+    [[nodiscard]] std::size_t estimated_vram_bytes() const;
+    [[nodiscard]] std::uint32_t main_thread_mesh_stalls() const noexcept { return main_thread_mesh_stalls_; }
 
     // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0!
     void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
@@ -738,6 +755,8 @@ private:
     std::uint64_t total_chunks_generated_{0};
     std::uint64_t evicted_meshes_{0};
     float last_lod0_mesh_ms_{0.0f};
+    std::uint32_t main_thread_mesh_stalls_{0};
+    physics::CharacterBody auth_char_body_{};
     LodRenderStats last_lod_stats_{};
 };
 

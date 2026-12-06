@@ -1190,10 +1190,18 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             if (dist > 3.15f || dist < 1e-3f) continue;
             if ((dx * ux + dy * uy + dz * uz) / dist < 0.78f) continue;
 
-            pp.body.vel_mm_s.x += static_cast<std::int64_t>(ux * 3400.0f);
-            pp.body.vel_mm_s.y += static_cast<std::int64_t>(std::max(850.0f, uy * 2400.0f + 950.0f));
-            pp.body.vel_mm_s.z += static_cast<std::int64_t>(uz * 3400.0f);
-            pp.body.sleeping = false;
+            const Vec3Mm imp_mN_s{
+                static_cast<std::int64_t>(ux * 26'000.0f),
+                static_cast<std::int64_t>(std::max(7'500.0f, uy * 18'000.0f + 8'500.0f)),
+                static_cast<std::int64_t>(uz * 26'000.0f)
+            };
+            // Off-center impact lever arm induces realistic tumbling torque (r x J) via PhysicsWorld (§11.3)!
+            const Vec3Mm offset_mm{
+                static_cast<std::int64_t>(-ux * static_cast<float>(pp.body.half_extents_mm.x) * 0.65f),
+                static_cast<std::int64_t>(static_cast<float>(pp.body.half_extents_mm.y) * 0.55f),
+                static_cast<std::int64_t>(-uz * static_cast<float>(pp.body.half_extents_mm.z) * 0.65f)
+            };
+            physics::PhysicsWorld::apply_impulse_at_offset_mm(pp.body, imp_mN_s, offset_mm);
 
             for (int sk = 0; sk < 8 && spark_particles_.size() < 96u; ++sk) {
                 const float a = static_cast<float>(sk) * 0.785f;
@@ -1218,18 +1226,29 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // Ray-march up to 36 m for acoustic echolocation reflection, and check <= 3.2 m for physical rock strike!
-    float first_hit_t = -1.0f;
+    // Authoritative acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1)!
+    const Vec3Mm probe_origin_mm{
+        static_cast<std::int64_t>(std::llround(cam_lx * 1000.0)),
+        static_cast<std::int64_t>(std::llround(cam_ly * 1000.0)),
+        static_cast<std::int64_t>(std::llround(cam_lz * 1000.0))
+    };
+    const Vec3Mm probe_dir_q16{
+        static_cast<std::int64_t>(std::llround(ux * 65536.0)),
+        static_cast<std::int64_t>(std::llround(uy * 65536.0)),
+        static_cast<std::int64_t>(std::llround(uz * 65536.0))
+    };
     std::uint16_t hit_mat = 0u;
-    for (float t = 0.25f; t <= 36.0f; t += (t < 4.0f ? 0.12f : 0.45f)) {
+    auto probe_sdf_mm = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
-        const float d = eval_local_collision_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t, &m, nullptr);
-        if (d >= 0.0f) {
-            first_hit_t = t;
-            hit_mat = m;
-            break;
-        }
-    }
+        const float d = eval_local_collision_sdf(static_cast<float>(p_mm.x) * 0.001f,
+                                                 static_cast<float>(p_mm.y) * 0.001f,
+                                                 static_cast<float>(p_mm.z) * 0.001f, &m, nullptr);
+        if (d >= 0.0f) hit_mat = m;
+        return static_cast<std::int64_t>(std::llround(d * 1000.0f));
+    };
+    const auto echo_probe = physics::PhysicsWorld::survey_hammer_echolocation_probe(
+        probe_origin_mm, probe_dir_q16, probe_sdf_mm, 36'000LL);
+    const float first_hit_t = echo_probe.hit_surface ? (static_cast<float>(echo_probe.distance_mm) * 0.001f) : -1.0f;
 
     if (first_hit_t < 0.0f) {
         out.echo_distance_m = 34.0f;
@@ -1271,17 +1290,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // Probe through solid rock beyond strike point to test < 1.8 m hollow-wall drumminess (§11.2, §14.1)!
-    for (float pen = 0.20f; pen <= 2.20f; pen += 0.15f) {
-        const float d_behind = eval_local_sdf(cam_lx + ux * (first_hit_t + pen),
-                                              cam_ly + uy * (first_hit_t + pen),
-                                              cam_lz + uz * (first_hit_t + pen));
-        if (d_behind < -0.15f) {
-            out.hollow_behind = (pen < 1.85f);
-            out.wall_thickness_m = pen;
-            break;
-        }
-    }
+    out.hollow_behind = echo_probe.hollow_behind_wall;
+    out.wall_thickness_m = static_cast<float>(echo_probe.wall_thickness_mm) * 0.001f;
 
     if (excavate_rock) {
         const double hit_gx = static_cast<double>(origin_chunk_.x) * kChunkM + static_cast<double>(cam_lx + ux * first_hit_t);

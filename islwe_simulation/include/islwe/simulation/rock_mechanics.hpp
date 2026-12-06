@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/job_system.hpp"
 #include "islwe/world/channels.hpp"
 
 #include <cstdint>
@@ -19,8 +20,9 @@ struct RockMechanicsStepReport {
     std::uint32_t rockbursts{0};
 };
 
-// Steps all Rho spans: precursor pops (1.00 <= SF < 1.25), volume-conserved roof collapses (SF < 1.00),
+// Steps all Rho spans in parallel (deterministic proposal commit via resolve_proposals_deterministic):
+// precursor pops (1.00 <= SF < 1.25), volume-conserved roof collapses (SF < 1.00),
 // and deep-crustal rockbursts (depth > 2500 m in brittle rock).
-RockMechanicsStepReport step_rock_mechanics(world::World& w);
+RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs = nullptr);
 
 } // namespace islwe::simulation::structure

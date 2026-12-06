@@ -211,18 +211,38 @@ Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
     return Vec3Mm{scale_axis(dv_x), scale_axis(dv_y), scale_axis(dv_z)};
 }
 
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     if (dt_ms <= 0 || w.Hcal.surge_grids.empty()) return;
 
-    // Jacobi snapshot across all resident surge grids so cross-chunk boundary spillover is
-    // strictly order-independent and conserves water to the exact 1 mL (§8.1).
-    std::map<ChunkCoord3D, std::array<std::int64_t, 32 * 32>> next_waters;
-    for (const auto& [cc, grid] : w.Hcal.surge_grids) {
-        next_waters[cc] = grid.water_mL;
+    // Parallel Jacobi snapshot across all resident surge grids: workers read strictly from immutable
+    // grid snapshots and emit per-grid delta/spill buffers merged in canonical sorted ChunkCoord3D order
+    // (100% bit-identical across 1T..NT and exact 1 mL conservation, §8.1).
+    std::vector<ChunkCoord3D> keys;
+    std::vector<world::FlashFloodGrid*> grids;
+    keys.reserve(w.Hcal.surge_grids.size());
+    grids.reserve(w.Hcal.surge_grids.size());
+    for (auto& [cc, grid] : w.Hcal.surge_grids) {
+        keys.push_back(cc);
+        grids.push_back(&grid);
     }
 
-    for (auto& [cc, grid] : w.Hcal.surge_grids) {
-        if (!grid.active) continue;
+    struct SpillDelta {
+        ChunkCoord3D target_cc{};
+        std::size_t target_idx{0};
+        std::int64_t amount_mL{0};
+    };
+    struct GridScratch {
+        std::array<std::int64_t, 32 * 32> self_delta{};
+        std::vector<SpillDelta> external_spills;
+    };
+    std::vector<GridScratch> scratches(grids.size());
+
+    auto eval_grid = [&](std::size_t gi) {
+        const ChunkCoord3D cc = keys[gi];
+        auto& grid = *grids[gi];
+        auto& sc = scratches[gi];
+        if (!grid.active) return;
+
         grid.flux_n_mL.fill(0);
         grid.flux_s_mL.fill(0);
         grid.flux_e_mL.fill(0);
@@ -287,11 +307,19 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
                     const std::int64_t fe = scale(nb_e.raw_out_mL);
                     const std::int64_t fw = scale(nb_w.raw_out_mL);
                     const std::int64_t actual = fn + fs + fe + fw;
-                    next_waters[cc][idx] -= actual;
-                    if (fn > 0 && nb_n.valid) next_waters[nb_n.target_cc][nb_n.target_idx] += fn;
-                    if (fs > 0 && nb_s.valid) next_waters[nb_s.target_cc][nb_s.target_idx] += fs;
-                    if (fe > 0 && nb_e.valid) next_waters[nb_e.target_cc][nb_e.target_idx] += fe;
-                    if (fw > 0 && nb_w.valid) next_waters[nb_w.target_cc][nb_w.target_idx] += fw;
+                    sc.self_delta[idx] -= actual;
+                    auto add_to = [&](const NeighborTarget& nt, std::int64_t amt) {
+                        if (amt <= 0 || !nt.valid) return;
+                        if (nt.target_cc == cc) {
+                            sc.self_delta[nt.target_idx] += amt;
+                        } else {
+                            sc.external_spills.push_back(SpillDelta{nt.target_cc, nt.target_idx, amt});
+                        }
+                    };
+                    add_to(nb_n, fn);
+                    add_to(nb_s, fs);
+                    add_to(nb_e, fe);
+                    add_to(nb_w, fw);
                     grid.flux_n_mL[idx] = static_cast<std::int32_t>(fn);
                     grid.flux_s_mL[idx] = static_cast<std::int32_t>(fs);
                     grid.flux_e_mL[idx] = static_cast<std::int32_t>(fe);
@@ -299,10 +327,29 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
                 }
             }
         }
+    };
+
+    if (jobs && jobs->worker_count() > 1u && grids.size() > 1u) {
+        jobs->parallel_for_deterministic(grids.size(), eval_grid);
+    } else {
+        for (std::size_t gi = 0; gi < grids.size(); ++gi) eval_grid(gi);
+    }
+
+    // Canonical deterministic merge in sorted ChunkCoord3D order
+    for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+        auto& grid = *grids[gi];
+        const auto& sc = scratches[gi];
+        for (std::size_t idx = 0; idx < 32u * 32u; ++idx) {
+            grid.water_mL[idx] += sc.self_delta[idx];
+        }
+        for (const auto& sp : sc.external_spills) {
+            w.Hcal.surge_grids[sp.target_cc].water_mL[sp.target_idx] += sp.amount_mL;
+        }
     }
 
     for (auto& [cc, grid] : w.Hcal.surge_grids) {
-        auto& nw = next_waters[cc];
+        (void)cc;
+        auto& nw = grid.water_mL;
         // Drain conservatively from lowest sump corner (31, 31) into receiving HydroGraph sump node
         if (grid.target_sump_node < w.Hcal.chambers.size() && nw[31u * 32u + 31u] > 0) {
             auto& sump = w.Hcal.chambers[grid.target_sump_node];
@@ -325,17 +372,253 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms) {
         } else {
             grid.active = false;
         }
-        grid.water_mL = nw;
     }
 }
 
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms) {
-    if (dt_ms <= 0) return;
-    for (auto& ch : w.Hcal.chambers) {
-        if (!ch.exposes_sulfide && !ch.exposes_coal) continue;
-        if (ch.water_mL <= 0) continue;
+world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
+                                               ChunkCoord3D chunk,
+                                               std::uint32_t parent_chamber_idx,
+                                               std::int32_t draft_vx_mm_s,
+                                               std::int32_t draft_vz_mm_s)
+{
+    auto it = w.Hcal.gas_grids.find(chunk);
+    if (it != w.Hcal.gas_grids.end() && it->second.active) {
+        it->second.draft_vx_mm_s = draft_vx_mm_s;
+        it->second.draft_vz_mm_s = draft_vz_mm_s;
+        return it->second;
+    }
+    auto& grid = w.Hcal.gas_grids[chunk];
+    grid.chunk = chunk;
+    grid.parent_chamber_idx = parent_chamber_idx;
+    grid.draft_vx_mm_s = draft_vx_mm_s;
+    grid.draft_vz_mm_s = draft_vz_mm_s;
+    grid.active = true;
+
+    std::array<std::array<std::int64_t, 8>, 3> base_zones{};
+    if (parent_chamber_idx < w.Hcal.chambers.size()) {
+        base_zones = w.Hcal.chambers[parent_chamber_idx].gas_umol;
+    } else {
+        for (int y = 0; y < 3; ++y) {
+            base_zones[static_cast<std::size_t>(y)] = {780'000, 209'000, 10'000, 1'000, 0, 0, 0, 0};
+        }
+    }
+
+    constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
+    for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
+        for (int s = 0; s < 8; ++s) {
+            const std::int64_t total = std::max<std::int64_t>(0LL, base_zones[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)]);
+            const std::int64_t per_cell = total / kHorizCells;
+            const std::int64_t rem = total - per_cell * kHorizCells;
+            for (int z = 0; z < world::SpatialGasGrid::kDimZ; ++z) {
+                for (int x = 0; x < world::SpatialGasGrid::kDimX; ++x) {
+                    const std::size_t ci = world::SpatialGasGrid::cell_index(x, y, z);
+                    grid.gas_umol[ci][static_cast<std::size_t>(s)] = per_cell + ((x == 0 && z == 0) ? rem : 0LL);
+                }
+            }
+        }
+    }
+    return grid;
+}
+
+std::int64_t total_spatial_gas_umol(const world::World& w, world::GasSpecies sp) noexcept {
+    const std::size_t si = static_cast<std::size_t>(sp);
+    if (si >= 8u) return 0LL;
+    std::int64_t tot = 0;
+    for (const auto& [cc, grid] : w.Hcal.gas_grids) {
+        (void)cc;
+        for (const auto& cell : grid.gas_umol) tot += cell[si];
+    }
+    return tot;
+}
+
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
+    if (dt_ms <= 0 || w.Hcal.gas_grids.empty()) return;
+
+    std::vector<ChunkCoord3D> keys;
+    std::vector<world::SpatialGasGrid*> grids;
+    keys.reserve(w.Hcal.gas_grids.size());
+    grids.reserve(w.Hcal.gas_grids.size());
+    for (auto& [cc, grid] : w.Hcal.gas_grids) {
+        keys.push_back(cc);
+        grids.push_back(&grid);
+    }
+
+    struct GasBoundarySpill {
+        ChunkCoord3D target_cc{};
+        std::size_t target_idx{0};
+        std::uint8_t species{0};
+        std::int64_t amount_umol{0};
+    };
+    struct GasGridScratch {
+        std::array<std::array<std::int64_t, 8>, world::SpatialGasGrid::kCellCount> self_delta{};
+        std::vector<GasBoundarySpill> external_spills;
+    };
+    std::vector<GasGridScratch> scratches(grids.size());
+
+    constexpr int kDX = world::SpatialGasGrid::kDimX;
+    constexpr int kDY = world::SpatialGasGrid::kDimY;
+    constexpr int kDZ = world::SpatialGasGrid::kDimZ;
+
+    auto eval_gas_grid = [&](std::size_t gi) {
+        const ChunkCoord3D cc = keys[gi];
+        const auto& grid = *grids[gi];
+        auto& sc = scratches[gi];
+        if (!grid.active) return;
+
+        // Horizontal upwind draft fraction (in basis points / 10000) + isotropic diffusion
+        const std::int64_t diff_bp = std::min<std::int64_t>(250LL, std::max<std::int64_t>(20LL, (dt_ms * 2LL)));
+        const std::int64_t adv_x_bp = std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vx_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
+        const std::int64_t adv_z_bp = std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vz_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
+
+        for (int y = 0; y < kDY; ++y) {
+            for (int z = 0; z < kDZ; ++z) {
+                for (int x = 0; x < kDX; ++x) {
+                    const std::size_t ci = world::SpatialGasGrid::cell_index(x, y, z);
+
+                    // 4 horizontal neighbors (+X, -X, +Z, -Z) with cross-chunk spillover support
+                    struct HNb {
+                        ChunkCoord3D tcc{};
+                        std::size_t tidx{0};
+                        const world::SpatialGasGrid* gptr{nullptr};
+                        std::int64_t adv_bp{0};
+                    };
+                    auto resolve_h = [&](int nx, int nz, std::int64_t abp) -> HNb {
+                        HNb out{};
+                        out.tcc = cc;
+                        int tx = nx, tz = nz;
+                        if (tx < 0)        { --out.tcc.x; tx = kDX - 1; }
+                        else if (tx >= kDX){ ++out.tcc.x; tx = 0; }
+                        if (tz < 0)        { --out.tcc.z; tz = kDZ - 1; }
+                        else if (tz >= kDZ){ ++out.tcc.z; tz = 0; }
+                        if (out.tcc == cc) {
+                            out.gptr = &grid;
+                        } else {
+                            auto it = w.Hcal.gas_grids.find(out.tcc);
+                            if (it == w.Hcal.gas_grids.end() || !it->second.active) return out;
+                            out.gptr = &it->second;
+                        }
+                        out.tidx = world::SpatialGasGrid::cell_index(tx, y, tz);
+                        out.adv_bp = abp;
+                        return out;
+                    };
+                    const std::array<HNb, 4> nbs = {{
+                        resolve_h(x + 1, z, adv_x_bp > 0 ? adv_x_bp : 0LL),
+                        resolve_h(x - 1, z, adv_x_bp < 0 ? -adv_x_bp : 0LL),
+                        resolve_h(x, z + 1, adv_z_bp > 0 ? adv_z_bp : 0LL),
+                        resolve_h(x, z - 1, adv_z_bp < 0 ? -adv_z_bp : 0LL),
+                    }};
+
+                    for (int s = 0; s < 8; ++s) {
+                        const std::size_t si = static_cast<std::size_t>(s);
+                        const std::int64_t cur = grid.gas_umol[ci][si];
+                        if (cur <= 0) continue;
+
+                        std::array<std::int64_t, 4> raw_h{};
+                        std::int64_t sum_out = 0;
+                        for (std::size_t d = 0; d < 4u; ++d) {
+                            if (!nbs[d].gptr) continue;
+                            const std::int64_t nb_val = nbs[d].gptr->gas_umol[nbs[d].tidx][si];
+                            const std::int64_t diff_out = (cur > nb_val) ? (((cur - nb_val) * diff_bp) / 10000LL) : 0LL;
+                            const std::int64_t adv_out = (nbs[d].adv_bp > 0) ? ((cur * nbs[d].adv_bp) / 10000LL) : 0LL;
+                            raw_h[d] = diff_out + adv_out;
+                            sum_out += raw_h[d];
+                        }
+
+                        // Vertical buoyancy exchange (heavy CO2/H2S/Radon -> y-1; light CH4/CO -> y+1)
+                        const std::int32_t dm = kMolarMassCenti[si] - 2897;
+                        const std::int32_t abs_dm = (dm < 0) ? -dm : dm;
+                        std::int64_t raw_v = 0;
+                        int vy = y;
+                        if (abs_dm >= 50) {
+                            // Physical buoyant stratification (~8% per 50 ms tick for CH4 / ~9% for CO2)
+                            const std::int64_t buoy_bp = std::min<std::int64_t>(1600LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 80LL);
+                            if (dm > 0 && y > 0) {
+                                vy = y - 1;
+                                raw_v = (cur * buoy_bp) / 10000LL;
+                            } else if (dm < 0 && y + 1 < kDY) {
+                                vy = y + 1;
+                                raw_v = (cur * buoy_bp) / 10000LL;
+                            }
+                            sum_out += raw_v;
+                        }
+
+                        if (sum_out <= 0) continue;
+                        const std::int64_t cap = std::min<std::int64_t>(cur, sum_out);
+                        std::int64_t sent = 0;
+                        for (std::size_t d = 0; d < 4u; ++d) {
+                            if (raw_h[d] <= 0 || !nbs[d].gptr) continue;
+                            const std::int64_t amt = (raw_h[d] * cap) / sum_out;
+                            if (amt <= 0) continue;
+                            sent += amt;
+                            if (nbs[d].tcc == cc) {
+                                sc.self_delta[nbs[d].tidx][si] += amt;
+                            } else {
+                                sc.external_spills.push_back(GasBoundarySpill{nbs[d].tcc, nbs[d].tidx, static_cast<std::uint8_t>(s), amt});
+                            }
+                        }
+                        if (raw_v > 0 && vy != y) {
+                            const std::int64_t vamt = (raw_v * cap) / sum_out;
+                            if (vamt > 0) {
+                                sent += vamt;
+                                sc.self_delta[world::SpatialGasGrid::cell_index(x, vy, z)][si] += vamt;
+                            }
+                        }
+                        sc.self_delta[ci][si] -= sent;
+                    }
+                }
+            }
+        }
+    };
+
+    if (jobs && jobs->worker_count() > 1u && grids.size() > 1u) {
+        jobs->parallel_for_deterministic(grids.size(), eval_gas_grid);
+    } else {
+        for (std::size_t gi = 0; gi < grids.size(); ++gi) eval_gas_grid(gi);
+    }
+
+    for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+        auto& grid = *grids[gi];
+        const auto& sc = scratches[gi];
+        for (std::size_t ci = 0; ci < world::SpatialGasGrid::kCellCount; ++ci) {
+            for (std::size_t s = 0; s < 8u; ++s) {
+                grid.gas_umol[ci][s] += sc.self_delta[ci][s];
+            }
+        }
+        for (const auto& sp : sc.external_spills) {
+            w.Hcal.gas_grids[sp.target_cc].gas_umol[sp.target_idx][sp.species] += sp.amount_umol;
+        }
+    }
+}
+
+SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid,
+                                          float local_x_m,
+                                          std::uint8_t gas_zone,
+                                          float local_z_m) noexcept
+{
+    const int cx = std::clamp(static_cast<int>(local_x_m / 2.048f), 0, world::SpatialGasGrid::kDimX - 1);
+    const int cz = std::clamp(static_cast<int>(local_z_m / 2.048f), 0, world::SpatialGasGrid::kDimZ - 1);
+    const int cy = std::clamp(static_cast<int>(gas_zone), 0, world::SpatialGasGrid::kDimY - 1);
+    world::HydroChamberNode tmp{};
+    tmp.gas_umol[static_cast<std::size_t>(cy)] = grid.gas_umol[world::SpatialGasGrid::cell_index(cx, cy, cz)];
+    return evaluate_safety_lamp(tmp, static_cast<std::uint8_t>(cy));
+}
+
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
+    if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
+    const std::size_t n = w.Hcal.chambers.size();
+    struct AmdMark {
+        bool reacted{false};
+        bool acidic{false};
+        ChunkCoord3D chunk{};
+    };
+    std::vector<AmdMark> marks(n);
+
+    auto eval_ch = [&](std::size_t i) {
+        auto& ch = w.Hcal.chambers[i];
+        if (!ch.exposes_sulfide && !ch.exposes_coal) return;
+        if (ch.water_mL <= 0) return;
         const std::int64_t o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)];
-        if (o2 <= 0) continue;
+        if (o2 <= 0) return;
 
         // Pyrite oxidation lowers pH_q8 toward 563..1024 (2.20..4.00) and releases exothermic heat (§8.1)
         const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
@@ -344,17 +627,27 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms) {
             ch.pH_q8 = std::max(target_pH_q8, ch.pH_q8 - drop);
         }
         ch.temperature_mK = std::min<std::int32_t>(330'000, ch.temperature_mK + std::max<std::int32_t>(1, dt_ms / 100));
+        marks[i] = AmdMark{true, ch.pH_q8 < 1152, ch.chunk};
+    };
 
+    if (jobs && jobs->worker_count() > 1u && n >= 16u) {
+        jobs->parallel_for_deterministic(n, eval_ch);
+    } else {
+        for (std::size_t i = 0; i < n; ++i) eval_ch(i);
+    }
+
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!marks[i].reacted) continue;
         // Precipitate yellowboy ochre crust onto surface channel M
-        auto& surf = w.M.chunks[ch.chunk];
-        surf.chunk = ch.chunk;
+        auto& surf = w.M.chunks[marks[i].chunk];
+        surf.chunk = marks[i].chunk;
         surf.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
             std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + 256u));
 
         // Accelerate Rho iron corrosion 6x when acidic (pH < 4.5 -> pH_q8 < 1152)
-        if (ch.pH_q8 < 1152) {
+        if (marks[i].acidic) {
             for (auto& sp : w.Rho.spans) {
-                if (sp.chunk == ch.chunk) {
+                if (sp.chunk == marks[i].chunk) {
                     sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + 6 * std::max<std::int32_t>(1, dt_ms / 50));
                 }
             }
@@ -362,13 +655,14 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms) {
     }
 }
 
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms) {
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
     w.Hcal.barometric_phase_ticks += dt_ms;
 
     // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§8.2)
-    // Conserves exact total umol per species!
-    for (auto& ch : w.Hcal.chambers) {
+    // Conserves exact total umol per species! Each chamber is strictly independent -> data-parallel!
+    auto stratify_ch = [&](std::size_t ci) {
+        auto& ch = w.Hcal.chambers[ci];
         // Desorb CH4 firedamp in coal-measure chambers into Zone 2
         if (ch.exposes_coal) {
             ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += std::max<std::int64_t>(1LL, dt_ms * 8LL);
@@ -399,6 +693,13 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms) {
                 ch.gas_umol[2][s] += d12;
             }
         }
+    };
+
+    const std::size_t nc = w.Hcal.chambers.size();
+    if (jobs && jobs->worker_count() > 1u && nc >= 16u) {
+        jobs->parallel_for_deterministic(nc, stratify_ch);
+    } else {
+        for (std::size_t ci = 0; ci < nc; ++ci) stratify_ch(ci);
     }
 
     // 2. Barometric tide & thermal chimney-effect wind across conduits (§8.2)
