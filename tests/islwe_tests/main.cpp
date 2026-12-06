@@ -199,6 +199,23 @@ void gate_1_crypto_math_config() {
     config::apply_quality_tier(rs, config::QualityTier::Ultra);
     CHECK(rs.identity_hash == id_h0);
     CHECK(rs.gameplay_hash == gp_h0);
+
+    // 1.8 Accessibility, UI Scaling, Flicker Cap & InputBindings JSON Remapping Invariance (§3.8, §19.3)
+    const auto pr_ultra = rs.presentation_hash;
+    const auto parsed_bind = config::parse_input_bindings_json(
+        R"({"key_forward":"I","key_jump":"SPACE","key_sprint":"SHIFT","toggle_crouch":true,"toggle_sprint":true,"mouse_sensitivity_q8":320})");
+    CHECK(parsed_bind.has_value());
+    CHECK(parsed_bind->key_forward == 'I' && parsed_bind->key_jump == 0x20 && parsed_bind->toggle_crouch && parsed_bind->toggle_sprint);
+    CHECK(!config::parse_input_bindings_json(R"({"key_forward":999})").has_value());
+
+    rs.presentation.bindings = *parsed_bind;
+    rs.presentation.ui_scale_q8 = 448u;     // 1.75x UI scale
+    rs.presentation.locale = "ar";          // Arabic RTL locale
+    rs.presentation.flicker_cap_u16 = 2621u;// 4.0% <= 8.0% photophobia cap
+    config::recompute_hashes(rs);
+    CHECK(rs.identity_hash == id_h0);
+    CHECK(rs.gameplay_hash == gp_h0);
+    CHECK(rs.presentation_hash != pr_ultra);
 }
 
 // =============================================================================
@@ -1141,10 +1158,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
         }
 
-        // Cross-thread determinism for full chunk mesh extraction (1 thread vs 4 threads)
+        // Cross-thread determinism for full chunk mesh extraction (1 thread vs 4 threads), including SubterraneanSettlement (0,0,1)!
         runtime::InfiniteWorldStreamer st1(seed, 1u);
         runtime::InfiniteWorldStreamer st4(seed, 4u);
-        for (const ChunkCoord3D cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, -1}}) {
+        for (const ChunkCoord3D cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, -1}, ChunkCoord3D{0, 0, 1}}) {
             for (std::uint8_t lod : {std::uint8_t{0}, std::uint8_t{1}}) {
                 const auto m1 = st1.build_chunk_mesh(cc.x, cc.y, cc.z, lod);
                 const auto m4 = st4.build_chunk_mesh(cc.x, cc.y, cc.z, lod);
@@ -1160,6 +1177,55 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
         }
+
+        // 3.16 SubterraneanSettlement (0,0,1) Architectural Districts, Non-Degeneracy & Parabolic Bridge Walkability (§9.3)
+        const auto p_settle = st1.ensure_plan(0, 0, 1);
+        CHECK(p_settle->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
+        CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());
+        CHECK(p_settle->settlement.hydraulics.has_arched_bridge);
+        CHECK(p_settle->settlement.hydraulics.bridge_perpendicular_to_river);
+        CHECK(p_settle->settlement.hydraulics.bridge_approach_clearance_mm >= 3200);
+        CHECK(p_settle->settlement.hydraulics.has_inverted_u_siphon);
+        CHECK(p_settle->settlement.hydraulics.has_undershot_waterwheel);
+
+        const auto m_settle = st1.build_chunk_mesh(0, 0, 1, 0u);
+        CHECK(!m_settle.vertices.empty() && !m_settle.water_vertices.empty());
+        bool settle_tris_valid = true;
+        for (std::size_t t = 0; t + 2u < m_settle.indices.size(); t += 3u) {
+            const auto& va = m_settle.vertices[m_settle.indices[t + 0u]];
+            const auto& vb = m_settle.vertices[m_settle.indices[t + 1u]];
+            const auto& vc = m_settle.vertices[m_settle.indices[t + 2u]];
+            const float e1x = vb.x - va.x, e1y = vb.y - va.y, e1z = vb.z - va.z;
+            const float e2x = vc.x - va.x, e2y = vc.y - va.y, e2z = vc.z - va.z;
+            const float cx_n = e1y * e2z - e1z * e2y;
+            const float cy_n = e1z * e2x - e1x * e2z;
+            const float cz_n = e1x * e2y - e1y * e2x;
+            const float area2 = std::sqrt(cx_n * cx_n + cy_n * cy_n + cz_n * cz_n);
+            if (!std::isfinite(area2) || area2 <= 1e-6f) {
+                settle_tris_valid = false;
+                break;
+            }
+        }
+        CHECK_MSG(settle_tris_valid, "SubterraneanSettlement (0,0,1) mesh emitted a degenerate triangle");
+
+        // Walk North-to-South across the Parabolic Arched Stone Bridge over the flowing river in (0,0,1):
+        // player must climb the arch crown smoothly and stay completely dry above the river channel!
+        runtime::InfiniteWorldStreamer br_stream(seed, 0u);
+        float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
+        br_stream.teleport_to_chunk(0, 0, 1, br_x, br_y, br_z, true);
+        br_x = p_settle->hub_cx;
+        br_z = (p_settle->hub_cz - 32.768f) - 4.4f;
+        br_y = p_settle->floor_y + 1.68f;
+        runtime::FpsControllerState br_ctrl{};
+        float peak_eye_y = br_y;
+        bool stayed_dry = true;
+        for (int s = 0; s < 90; ++s) {
+            br_stream.step_fps_controller(br_x, br_y, br_z, br_ctrl, 0.0f, 1.0f, 0.0f, false, false, false, false, 0.025f);
+            peak_eye_y = std::max(peak_eye_y, br_y);
+            if (br_ctrl.swimming || br_ctrl.diving) stayed_dry = false;
+        }
+        CHECK_MSG(stayed_dry && br_z > (p_settle->hub_cz - 32.768f) + 3.6f && peak_eye_y > p_settle->floor_y + 1.68f + 0.35f,
+                  "Player failed to cross Parabolic Arched Stone Bridge dry! br_z=" + std::to_string(br_z) + " peak_y=" + std::to_string(peak_eye_y));
     }
 }
 
@@ -1251,6 +1317,32 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     for (int i = 0; i < 30; ++i) simulation::step_flash_flood_grids(w, 50);
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
 
+    // Multi-chunk coupled FlashFloodGrid boundary spillover (0,0,0) -> (0,0,1) + Hydrodynamic Surge Drag (§8.1.4)
+    {
+        const ChunkCoord3D c000{0, 0, 0};
+        const ChunkCoord3D c001{0, 0, 1};
+        auto& g0 = simulation::enable_coupled_surge_grid(w, c000, 1u);
+        auto& nb_grid = simulation::enable_coupled_surge_grid(w, c001, 1u);
+        // Gently southward-graded subterranean gallery floor sloping from (0,0,0) down into (0,0,1)
+        for (int z = 0; z < 32; ++z) {
+            for (int x = 0; x < 32; ++x) {
+                g0.floor_mm[static_cast<std::size_t>(z * 32 + x)]      = 2'000 - z * 40;
+                nb_grid.floor_mm[static_cast<std::size_t>(z * 32 + x)] = 680 - z * 20;
+            }
+        }
+        w.Hcal.chambers[0].water_mL += 600'000LL;
+        const std::int64_t mc_water_mL = simulation::total_hydro_water_mL(w);
+        CHECK(simulation::inject_flash_flood_surge(w, 0u, c000, 16, 31, 500'000LL, 1u));
+        CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL);
+        simulation::step_flash_flood_grids(w, 50);
+        CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL); // Exact 1 mL conservation across chunk seam!
+        CHECK_MSG(w.Hcal.surge_grids[c001].water_mL[0u * 32u + 16u] > 0,
+                  "Surge failed to spill across +Z chunk boundary into (0,0,1)");
+        const Vec3Mm drag_f = simulation::compute_surge_drag_force_mN(
+            w.Hcal.surge_grids[c000], 16, 31, Vec3Mm{0, 0, 0}, 5000);
+        CHECK_MSG(drag_f.z > 0, "Expected positive +Z hydrodynamic surge drag force, got " + std::to_string(drag_f.z));
+    }
+
     // Acid Mine Drainage lowers pH & corrodes iron
     const std::int32_t ph_before = w.Hcal.chambers[0].pH_q8;
     world::StructuralSpan iron_span{};
@@ -1304,6 +1396,36 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     w.Rho.fires[0].shielded_safety_lamp = false;
     auto rep_boom = simulation::step_fire_and_deflagration(w, 50);
     CHECK(rep_boom.firedamp_deflagrations == 1u);
+
+    // Multi-chamber wind gas & spore/smoke advection across conduits with exact umol conservation (§8.2.4)
+    {
+        world::World w_wind = world::World::create(seed, rs);
+        w_wind.Hcal.chambers.clear();
+        w_wind.Hcal.conduits.clear();
+        world::HydroChamberNode ca{}, cb{};
+        ca.capacity_mL = 2'000'000LL; cb.capacity_mL = 2'000'000LL;
+        ca.pressure_Pa = 104'500;     cb.pressure_Pa = 101'325;
+        ca.gas_umol[1] = {750'000, 200'000, 10'000, 0, 0, 0, 0, 90'000}; // SmokeSpores tracer in chamber A
+        cb.gas_umol[1] = {780'000, 209'000, 11'000, 0, 0, 0, 0, 0};
+        w_wind.Hcal.chambers.push_back(ca);
+        w_wind.Hcal.chambers.push_back(cb);
+        world::HydroConduitEdge c_edge{};
+        c_edge.node_a = 0; c_edge.node_b = 1; c_edge.air_conductance = 600;
+        w_wind.Hcal.conduits.push_back(c_edge);
+        auto sum_species = [&](std::size_t sp) -> std::int64_t {
+            std::int64_t s = 0;
+            for (const auto& ch : w_wind.Hcal.chambers)
+                for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][sp];
+            return s;
+        };
+        const std::int64_t smoke_tot_0 = sum_species(static_cast<std::size_t>(world::GasSpecies::SmokeSpores));
+        for (int i = 0; i < 10; ++i) simulation::step_three_zone_gases_and_wind(w_wind, 100);
+        const std::int64_t smoke_in_b = w_wind.Hcal.chambers[1].gas_umol[0][7] +
+                                        w_wind.Hcal.chambers[1].gas_umol[1][7] +
+                                        w_wind.Hcal.chambers[1].gas_umol[2][7];
+        CHECK_MSG(smoke_in_b > 0, "Multi-chamber wind failed to advect SmokeSpores into downstream chamber");
+        CHECK(sum_species(static_cast<std::size_t>(world::GasSpecies::SmokeSpores)) == smoke_tot_0);
+    }
 
     // 4.5 Hoek-Brown Safety Factor (SF < 1.0 thin wide shale; SF > 2.0 thick limestone; deep rockburst)
     world::StructuralSpan weak_shale{};
@@ -1490,6 +1612,77 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const auto lpath_fly_local = navigation::NavigationRuntime::find_local_path_3d(
         Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_fly, open_chimney_sdf, -1'000'000LL, 1024u);
     CHECK(lpath_fly_local.found && lpath_fly_local.waypoints_mm.size() >= 6u);
+
+    // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§11.2, §11.3)
+    {
+        // A. Two 500 mm stone crates dropped onto flat SDF floor y = 10,000 mm -> exact vertical stacking equilibrium!
+        std::array<physics::RigidBodyMm, 2> stack_boxes{};
+        stack_boxes[0].id = 0;
+        stack_boxes[0].shape = physics::RigidShapeKind::Box;
+        stack_boxes[0].pos_mm = Vec3Mm{0, 10'380, 0};
+        stack_boxes[0].half_extents_mm = Vec3Mm{250, 250, 250};
+        stack_boxes[0].mass_g = 12'000;
+        stack_boxes[0].restitution_u16 = 0;
+
+        stack_boxes[1].id = 1;
+        stack_boxes[1].shape = physics::RigidShapeKind::Box;
+        stack_boxes[1].pos_mm = Vec3Mm{0, 11'050, 0};
+        stack_boxes[1].half_extents_mm = Vec3Mm{250, 250, 250};
+        stack_boxes[1].mass_g = 8'000;
+        stack_boxes[1].restitution_u16 = 0;
+
+        std::span<physics::XpbdDistanceConstraintMm> no_constraints{};
+        for (int s = 0; s < 60; ++s) {
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(stack_boxes, no_constraints, flat_floor_sdf, 25);
+        }
+        CHECK_MSG(stack_boxes[0].grounded && std::llabs(stack_boxes[0].pos_mm.y - 10'250LL) <= 8LL,
+                  "Lower crate y=" + std::to_string(stack_boxes[0].pos_mm.y));
+        CHECK_MSG(stack_boxes[1].grounded && std::llabs(stack_boxes[1].pos_mm.y - 10'750LL) <= 12LL,
+                  "Stacked upper crate y=" + std::to_string(stack_boxes[1].pos_mm.y));
+
+        // B. Unilateral XPBD piton rope: slack when dist < rest_length_mm, taut & load-bearing at rest_length_mm!
+        std::array<physics::RigidBodyMm, 1> load{};
+        load[0].id = 0;
+        load[0].shape = physics::RigidShapeKind::Sphere;
+        load[0].pos_mm = Vec3Mm{0, 14'200, 0}; // 800 mm below anchor (slack!)
+        load[0].half_extents_mm = Vec3Mm{200, 200, 200};
+        load[0].mass_g = 10'000;
+
+        std::array<physics::XpbdDistanceConstraintMm, 1> rope{};
+        rope[0].body_a = 0;
+        rope[0].anchor_to_world = true;
+        rope[0].world_anchor_mm = Vec3Mm{0, 15'000, 0};
+        rope[0].rest_length_mm = 2'000;
+        rope[0].compliance_mm_per_kN = 0;
+        rope[0].unilateral_rope = true;
+
+        physics::PhysicsWorld::step_rigid_bodies_and_constraints(load, rope, nullptr, 20);
+        CHECK_MSG(rope[0].tension_mN == 0, "Slack unilateral rope reported non-zero tension!");
+
+        // Now hang load directly at 2,000 mm below piton anchor under gravity -> XPBD rope arrests fall & holds T ~= m*g (~98,100 mN)!
+        load[0].pos_mm = Vec3Mm{0, 13'000, 0};
+        load[0].vel_mm_s = Vec3Mm{0, -600, 0};
+        for (int s = 0; s < 20; ++s) {
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(load, rope, nullptr, 20);
+        }
+        const std::int64_t rdx = load[0].pos_mm.x - rope[0].world_anchor_mm.x;
+        const std::int64_t rdy = load[0].pos_mm.y - rope[0].world_anchor_mm.y;
+        const std::int64_t rdz = load[0].pos_mm.z - rope[0].world_anchor_mm.z;
+        const std::int64_t rope_dist = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(rdx * rdx + rdy * rdy + rdz * rdz)));
+        CHECK_MSG(rope_dist <= 2'005LL && rope[0].tension_mN > 80'000LL,
+                  "XPBD rope failed to arrest hanging load! dist=" + std::to_string(rope_dist) + " tension_mN=" + std::to_string(rope[0].tension_mN));
+
+        // C. Telegraphed CombatSwingState Windup -> ActiveArc -> Recovery -> Idle
+        physics::CombatSwingState swing{};
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{100}, true);
+        CHECK(swing.phase == physics::CombatPhase::Windup);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{290}, false);
+        CHECK(swing.phase == physics::CombatPhase::ActiveArc);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{420}, false);
+        CHECK(swing.phase == physics::CombatPhase::Recovery);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{670}, false);
+        CHECK(swing.phase == physics::CombatPhase::Idle);
+    }
 }
 
 // =============================================================================
@@ -1595,6 +1788,57 @@ void gate_5_ecology_economy_epistemic_realization() {
     const auto map_item = simulation::author_npc_parchment_map(w, npc_id);
     CHECK(map_item.contains_outdated_drift);
     CHECK(map_item.known_chunks.size() == 2u);
+
+    // 5.7 Cryptographically Signed Deterministic Session Replay V2 (ISLWE-REPLAY-V2) & Tamper Rejection (§10.5, §18)
+    {
+        const Seed128 rseed = seed128_from_u64(0x9988776655443322ull, 0x1122334455667788ull);
+        const auto rrules = *config::resolve_rule_stack("default", rseed);
+        world::World rw = world::World::create(rseed, rrules);
+        simulation::run_world_genesis(rw, rrules.identity.history_years);
+
+        simulation::ClockSession recorder(simulation::ClockDriverKind::RealTime, 50);
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
+        recorder.advance_real_time(rw, 150);
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
+        recorder.advance_real_time(rw, 150);
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "excavate", 16000, 12000, 16000, 800, ChunkCoord3D{0, 0, 0}, ""});
+        recorder.advance_real_time(rw, 100);
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "blaze", 16384, 11200, 15000, 0, ChunkCoord3D{0, 0, 0}, "GAS"});
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "player_state", 16384, 12320, 15200, (92LL << 16) | (1LL << 8), ChunkCoord3D{0, 0, 0}, ""});
+        recorder.advance_real_time(rw, 200);
+
+        simulation::ReplaySession sess{};
+        sess.master_seed = rseed;
+        sess.preset_id = "default";
+        sess.history_years = rrules.identity.history_years;
+        sess.fixed_step_ms = 50;
+        sess.end_tick = rw.Omega.now;
+        sess.identity_hash = rrules.identity_hash;
+        sess.gameplay_hash = rrules.gameplay_hash;
+        sess.expected_final_hash = rw.compute_authoritative_hash();
+        sess.commands = recorder.recorded_log();
+
+        Blake3Hash sig{};
+        const std::string signed_json = sess.to_canonical_json_signed(&sig);
+        const auto parsed_sess = simulation::ReplaySession::from_json_verified(signed_json);
+        CHECK(parsed_sess.has_value());
+        const auto vr = simulation::run_verified_replay(*parsed_sess);
+        CHECK(vr.ok && vr.commands_applied == 5u && vr.actual_final_hash == sess.expected_final_hash);
+
+        // Adversarial tamper test: alter payload without updating session_blake3 -> MUST reject with ChecksumFailure!
+        std::string tampered = signed_json;
+        const auto pos = tampered.find("\"GAS\"");
+        CHECK(pos != std::string::npos);
+        tampered[pos + 1] = 'X';
+        const auto bad_parse = simulation::ReplaySession::from_json_verified(tampered);
+        CHECK(!bad_parse.has_value() && bad_parse.error().kind == FailureKind::ChecksumFailure);
+
+        // Rule-hash mismatch rejection: corrupt identity_hash and re-sign -> run_verified_replay MUST fail closed!
+        simulation::ReplaySession mismatched = sess;
+        mismatched.identity_hash[0] ^= 0xFFu;
+        const auto vr_mismatch = simulation::run_verified_replay(mismatched);
+        CHECK(!vr_mismatch.ok);
+    }
 }
 
 // =============================================================================
@@ -2052,11 +2296,18 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     CHECK_MSG(init_st.ok(), init_st.message);
     if (!init_st.ok()) return;
 
-    std::cout << "  GPU: " << vk.telemetry().gpu_name << "\n";
+    std::cout << "  GPU: " << vk.telemetry().gpu_name
+              << " (dynamicRendering=" << (vk.telemetry().dynamic_rendering ? "true" : "false")
+              << ", sync2=" << (vk.telemetry().synchronization2 ? "true" : "false") << ")\n";
+    constexpr std::uint32_t kVulkan13Version = (1u << 22) | (3u << 12);
+    if (vk.telemetry().api_version >= kVulkan13Version) {
+        CHECK(vk.telemetry().dynamic_rendering);
+        CHECK(vk.telemetry().synchronization2);
+    }
 
     text::GlyphAtlas512 atlas;
     // Pre-warm Latin, en-XA, and Arabic glyphs before uploading atlas
-    (void)atlas.shape_and_layout_utf8("ISLWE CHUNK (0,0,0) DEPTH -12m LANTERN SHADOWS");
+    (void)atlas.shape_and_layout_utf8("ISLWE CHUNK (0,0,0) DEPTH -12m LANTERN SHADOWS + &");
     (void)atlas.shape_and_layout_utf8(text::localize_string("ar", "ui.new_world"));
     (void)atlas.shape_and_layout_utf8(text::localize_string("en-XA", "ui.new_world"));
     CHECK(vk.upload_glyph_atlas(atlas).ok());
@@ -2527,6 +2778,67 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p18).ok());
         const auto st18 = inspect_bmp_file(p18, kW, kH);
         CHECK(st18.valid_header && st18.mean_luma > 3.5 && st18.stddev_luma > 5.0);
+    }
+
+    // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot Waterwheel & Forge (§9.3) + Live Offscreen Resize!
+    {
+        runtime::InfiniteWorldStreamer set_vis(seed, 0u);
+        float sx = 16.384f, sy = 12.4f, sz = 16.384f;
+        set_vis.teleport_to_chunk(0, 0, 1, sx, sy, sz, true);
+        const auto ps = set_vis.ensure_plan(0, 0, 1);
+        const float cam_x = ps->hub_cx - 2.1f;
+        const float cam_y = ps->floor_y + 2.55f;
+        const float cam_z = (ps->hub_cz - 32.768f) - 5.2f;
+        const float tgt_x = ps->hub_cx + 3.0f;
+        const float tgt_y = ps->floor_y + 1.15f;
+        const float tgt_z = (ps->hub_cz - 32.768f) + 2.2f;
+
+        // Verify live VulkanRenderer::resize(960, 540) -> render -> resize(1280, 720) cleanly recreates attachments!
+        CHECK(vk.resize(960u, 540u).ok());
+        CHECK(vk.telemetry().width == 960u && vk.telemetry().height == 540u);
+        {
+            const auto proj_sm = render::make_vulkan_perspective(1.10f, 960.0f / 540.0f, 0.08f, 256.0f);
+            const auto view_sm = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
+            const auto vp_sm = render::mul_mat4(proj_sm, view_sm);
+            render::RenderFrameDesc fr_sm{};
+            set_vis.build_render_scene(3.1f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
+                                       fr_sm.world_vertices, fr_sm.world_indices, fr_sm.lights,
+                                       &fr_sm.shadow_index_count, &vp_sm);
+            fr_sm.push.mvp = vp_sm;
+            fr_sm.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
+            fr_sm.push.light_pos_radius = {cam_x + 0.5f, cam_y + 0.3f, cam_z + 0.5f, 20.0f};
+            fr_sm.push.fog_color_density = {0.010f, 0.014f, 0.020f, 0.018f};
+            fr_sm.push.key_color_shade = {1.00f, 0.82f, 0.54f, 0.0f};
+            fr_sm.render_shadows = true;
+            CHECK(vk.render_frame(fr_sm).ok());
+        }
+        CHECK(vk.resize(kW, kH).ok());
+        CHECK(vk.telemetry().width == kW && vk.telemetry().height == kH);
+
+        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
+        const auto vp = render::mul_mat4(proj, view);
+        render::RenderFrameDesc fr{};
+        set_vis.build_render_scene(3.4f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
+                                   fr.world_vertices, fr.world_indices, fr.lights,
+                                   &fr.shadow_index_count, &vp);
+        fr.push.mvp = vp;
+        fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
+        fr.push.light_pos_radius = {cam_x + 0.6f, cam_y + 0.3f, cam_z + 0.6f, 22.0f};
+        fr.push.fog_color_density = {0.010f, 0.014f, 0.020f, 0.016f};
+        fr.push.key_color_shade = {1.00f, 0.82f, 0.54f, 0.0f};
+        fr.render_shadows = true;
+        render::HudCanvas hud(kW, kH, &atlas);
+        hud.add_rect(18.0f, 16.0f, 880.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.84f);
+        hud.add_rect_outline(18.0f, 16.0f, 880.0f, 44.0f, 2.0f, 0.96f, 0.78f, 0.36f, 0.92f);
+        hud.add_text(30.0f, 28.0f, 1.25f, "SUBTERRANEAN SETTLEMENT (0,0,1) | PARABOLIC ARCHED BRIDGE & WATERWHEEL FORGE", 0.98f, 0.92f, 0.74f, 1.0f);
+        CHECK(vk.upload_glyph_atlas(atlas).ok());
+        fr.hud_vertices = hud.vertices();
+        CHECK(vk.render_frame(fr).ok());
+        const auto p19 = capture_dir / "19_subterranean_settlement_0_0_1.bmp";
+        CHECK(vk.capture_screenshot_bmp(p19).ok());
+        const auto st19 = inspect_bmp_file(p19, kW, kH);
+        CHECK(st19.valid_header && st19.mean_luma > 4.0 && st19.stddev_luma > 6.0);
     }
 
     // 9: Procedural 3D Asset PBR Studio Turntable (UV mode) + ImmediateDeck + Arabic & en-XA Bidi HUD

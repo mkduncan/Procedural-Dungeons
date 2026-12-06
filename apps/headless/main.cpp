@@ -146,15 +146,15 @@ int main(int argc, char** argv) {
         simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
         for (std::int64_t step = 0; step < ticks; ++step) {
             if (step == 1) {
-                clock.record_and_apply(w, {w.Omega.now, "craft", 0, 0});
-                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL});
+                clock.record_and_apply(w, {w.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
+                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL, {}, ""});
             } else if (step == ticks / 2) {
-                clock.record_and_apply(w, {w.Omega.now, "craft", 0, 2});
+                clock.record_and_apply(w, {w.Omega.now, "craft", 0, 2, 0, 0, {}, ""});
                 clock.record_and_apply(w, {w.Omega.now, "blaze", 14800, 12600, 16000, 0, {0, 0, 0}, "ARROW_N"});
                 clock.record_and_apply(w, {w.Omega.now, "excavate", 18000, 12400, 15000, 1100, {0, 0, 0}, ""});
             } else if (step + 1 == ticks) {
-                clock.record_and_apply(w, {w.Omega.now, "sluice", 0, 32768});
-                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 12100, (92LL << 16) | (1LL << 8) | 1LL});
+                clock.record_and_apply(w, {w.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
+                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 12100, (92LL << 16) | (1LL << 8) | 1LL, {}, ""});
             }
             simulation::step_world_tick(w, 50);
         }
@@ -221,8 +221,8 @@ int main(int argc, char** argv) {
         simulation::run_world_genesis(w, 200u);
         simulation::ClockSession clock(simulation::ClockDriverKind::Replay, 50);
         clock.set_replay_log({
-            {WorldTime{100}, "craft", 0, 0},
-            {WorldTime{250}, "craft", 0, 2},
+            {WorldTime{100}, "craft", 0, 0, 0, 0, {}, ""},
+            {WorldTime{250}, "craft", 0, 2, 0, 0, {}, ""},
         });
         clock.advance_replay_to(w, WorldTime{500});
 

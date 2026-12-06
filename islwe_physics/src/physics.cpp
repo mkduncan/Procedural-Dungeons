@@ -370,7 +370,8 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
 {
     if (dt_ms <= 0 || bodies.empty()) return;
 
-    // Substep in integer microseconds for stiff XPBD cables & drift-free vertical box stacking
+    // Integrate internally in exact integer micrometres (1 mm = 1,000 um) across 4 substeps
+    // so sub-millimetre gravitational increments from rest never truncate to zero!
     constexpr int kSubsteps = 4;
     const std::int64_t sub_us = std::max<std::int64_t>(250LL, (static_cast<std::int64_t>(dt_ms) * 1000LL) / kSubsteps);
 
@@ -378,54 +379,54 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
         return !b.kinematic && b.mass_g > 0;
     };
 
-    auto eval_sdf_grad_q16 = [&](Vec3Mm p) -> Vec3Mm {
+    auto eval_sdf_grad_q16 = [&](Vec3Mm p_mm) -> Vec3Mm {
         constexpr std::int64_t eps = 25;
-        const std::int64_t dx = sdf_mm_fn(Vec3Mm{p.x + eps, p.y, p.z}) - sdf_mm_fn(Vec3Mm{p.x - eps, p.y, p.z});
-        const std::int64_t dy = sdf_mm_fn(Vec3Mm{p.x, p.y + eps, p.z}) - sdf_mm_fn(Vec3Mm{p.x, p.y - eps, p.z});
-        const std::int64_t dz = sdf_mm_fn(Vec3Mm{p.x, p.y, p.z + eps}) - sdf_mm_fn(Vec3Mm{p.x, p.y, p.z - eps});
+        const std::int64_t dx = sdf_mm_fn(Vec3Mm{p_mm.x + eps, p_mm.y, p_mm.z}) - sdf_mm_fn(Vec3Mm{p_mm.x - eps, p_mm.y, p_mm.z});
+        const std::int64_t dy = sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y + eps, p_mm.z}) - sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y - eps, p_mm.z});
+        const std::int64_t dz = sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y, p_mm.z + eps}) - sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y, p_mm.z - eps});
         const std::uint64_t len2 = static_cast<std::uint64_t>(dx * dx + dy * dy + dz * dz);
         const std::int64_t len = static_cast<std::int64_t>(isqrt64(len2));
         if (len <= 0) return Vec3Mm{0, 65536, 0};
-        // Normal points into open void (-grad SDF, since SDF < 0 in open air and >= 0 in solid rock)
-        return Vec3Mm{
-            (-dx * 65536LL) / len,
-            (-dy * 65536LL) / len,
-            (-dz * 65536LL) / len
-        };
+        return Vec3Mm{(-dx * 65536LL) / len, (-dy * 65536LL) / len, (-dz * 65536LL) / len};
     };
+
+    std::vector<Vec3Mm> pos_um(bodies.size());
+    std::vector<Vec3Mm> prev_um(bodies.size());
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        bodies[i].prev_pos_mm = bodies[i].pos_mm;
+        pos_um[i] = Vec3Mm{bodies[i].pos_mm.x * 1000LL, bodies[i].pos_mm.y * 1000LL, bodies[i].pos_mm.z * 1000LL};
+        prev_um[i] = pos_um[i];
+    }
 
     for (auto& c : constraints) c.tension_mN = 0;
 
     for (int sub = 0; sub < kSubsteps; ++sub) {
-        // 1. Symplectic Euler velocity update (gravity + Archimedes buoyancy + quadratic flood drag) & XPBD prediction
-        for (auto& b : bodies) {
-            b.prev_pos_mm = b.pos_mm;
+        // 1. Symplectic Euler velocity update (gravity + Archimedes buoyancy + quadratic flood drag) & XPBD prediction in um
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            auto& b = bodies[i];
+            prev_um[i] = pos_um[i];
             if (!is_dynamic(b)) {
                 b.vel_mm_s = Vec3Mm{};
                 continue;
             }
             b.grounded = false;
 
-            // Gravity: -9,810 mm/s^2
             std::int64_t acc_x = 0;
             std::int64_t acc_y = -9'810LL;
             std::int64_t acc_z = 0;
 
-            const std::int64_t hy = (b.shape == RigidShapeKind::Sphere) ? b.half_extents_mm.x : b.half_extents_mm.y;
-            const std::int64_t bot_y = b.pos_mm.y - hy;
-            const bool in_water = (water_y_mm > kFloorNotFoundMm / 2) && (bot_y < water_y_mm);
+            const std::int64_t hy_mm = (b.shape == RigidShapeKind::Sphere) ? b.half_extents_mm.x : b.half_extents_mm.y;
+            const std::int64_t bot_y_mm = (pos_um[i].y / 1000LL) - hy_mm;
+            const bool in_water = (water_y_mm > kFloorNotFoundMm / 2) && (bot_y_mm < water_y_mm);
             if (in_water) {
-                const std::int64_t span_y = std::max<std::int64_t>(2LL, hy * 2LL);
-                const std::int64_t sub_mm = std::clamp<std::int64_t>(water_y_mm - bot_y, 0LL, span_y);
-                // Displaced water volume (mL == g of water) for box/sphere
+                const std::int64_t span_y = std::max<std::int64_t>(2LL, hy_mm * 2LL);
+                const std::int64_t sub_mm = std::clamp<std::int64_t>(water_y_mm - bot_y_mm, 0LL, span_y);
                 const std::int64_t hx = b.half_extents_mm.x;
                 const std::int64_t hz = (b.shape == RigidShapeKind::Sphere) ? hx : b.half_extents_mm.z;
-                // Full box volume in mL = (2*hx * 2*hy * 2*hz) / 1000 mm^3/mL
-                const std::int64_t full_vol_mL = std::max<std::int64_t>(1LL, (8LL * hx * hy * hz) / 1000LL);
+                const std::int64_t full_vol_mL = std::max<std::int64_t>(1LL, (8LL * hx * hy_mm * hz) / 1000LL);
                 const std::int64_t disp_g = (full_vol_mL * sub_mm) / span_y;
                 acc_y += (disp_g * 9'810LL) / std::max<std::int64_t>(1, b.mass_g);
 
-                // Quadratic hydrodynamic drag F_mN = (55 * A_eff_cm2 * |dv| * dv) / 1,000,000 -> a_mm_s2 = F_mN * 1000 / mass_g
                 const std::int64_t dvx = flood_vel_mm_s.x - b.vel_mm_s.x;
                 const std::int64_t dvy = flood_vel_mm_s.y - b.vel_mm_s.y;
                 const std::int64_t dvz = flood_vel_mm_s.z - b.vel_mm_s.z;
@@ -438,7 +439,6 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
                     acc_z += drag_k * dvz;
                 }
             } else if (flood_vel_mm_s.x != 0 || flood_vel_mm_s.y != 0 || flood_vel_mm_s.z != 0) {
-                // Direct surge impulse when caller supplies active local flood velocity
                 const std::int64_t dvx = flood_vel_mm_s.x - b.vel_mm_s.x;
                 const std::int64_t dvz = flood_vel_mm_s.z - b.vel_mm_s.z;
                 const std::int64_t spd = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dvx * dvx + dvz * dvz)));
@@ -454,42 +454,45 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
             b.vel_mm_s.y = std::clamp<std::int64_t>(b.vel_mm_s.y + (acc_y * sub_us) / 1'000'000LL, -30'000LL, 30'000LL);
             b.vel_mm_s.z = std::clamp<std::int64_t>(b.vel_mm_s.z + (acc_z * sub_us) / 1'000'000LL, -30'000LL, 30'000LL);
 
-            b.pos_mm.x += (b.vel_mm_s.x * sub_us) / 1'000'000LL;
-            b.pos_mm.y += (b.vel_mm_s.y * sub_us) / 1'000'000LL;
-            b.pos_mm.z += (b.vel_mm_s.z * sub_us) / 1'000'000LL;
+            // Exact displacement in um = (vel_mm_s * sub_us) / 1000
+            pos_um[i].x += (b.vel_mm_s.x * sub_us) / 1000LL;
+            pos_um[i].y += (b.vel_mm_s.y * sub_us) / 1000LL;
+            pos_um[i].z += (b.vel_mm_s.z * sub_us) / 1000LL;
         }
 
-        // 2. XPBD Distance Constraints + SDF Terrain Contact + Multi-Body Stacking Gauss-Seidel Solver
+        // 2. XPBD Distance Constraints + SDF Terrain Contact + Multi-Body Stacking Gauss-Seidel Solver (in um)
         for (int iter = 0; iter < 6; ++iter) {
             // 2a. XPBD rope/cable/strut distance constraints
             for (auto& c : constraints) {
                 if (c.body_a >= bodies.size()) continue;
                 auto& a = bodies[c.body_a];
-                Vec3Mm pb = c.world_anchor_mm;
+                Vec3Mm pb_um{c.world_anchor_mm.x * 1000LL, c.world_anchor_mm.y * 1000LL, c.world_anchor_mm.z * 1000LL};
                 RigidBodyMm* b_ptr = nullptr;
                 if (!c.anchor_to_world) {
                     if (c.body_b >= bodies.size() || c.body_b == c.body_a) continue;
                     b_ptr = &bodies[c.body_b];
-                    pb = b_ptr->pos_mm;
+                    pb_um = pos_um[c.body_b];
                 }
 
-                const std::int64_t dx = a.pos_mm.x - pb.x;
-                const std::int64_t dy = a.pos_mm.y - pb.y;
-                const std::int64_t dz = a.pos_mm.z - pb.z;
-                const std::int64_t dist = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dy * dy + dz * dz)));
-                if (dist <= 0) continue;
+                const std::int64_t dx = pos_um[c.body_a].x - pb_um.x;
+                const std::int64_t dy = pos_um[c.body_a].y - pb_um.y;
+                const std::int64_t dz = pos_um[c.body_a].z - pb_um.z;
+                const WideInt128 d2_128 = wide_add(
+                    wide_add(wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dx)), static_cast<std::uint64_t>(std::llabs(dx))),
+                             wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dy)), static_cast<std::uint64_t>(std::llabs(dy)))),
+                    wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dz)), static_cast<std::uint64_t>(std::llabs(dz))));
+                const std::int64_t dist_um = static_cast<std::int64_t>(isqrt128(d2_128));
+                if (dist_um <= 0) continue;
 
-                const std::int64_t C_mm = dist - static_cast<std::int64_t>(c.rest_length_mm);
-                if (c.unilateral_rope && C_mm <= 0) continue; // Rope is slack
-                if (C_mm == 0) continue;
+                const std::int64_t rest_um = static_cast<std::int64_t>(c.rest_length_mm) * 1000LL;
+                const std::int64_t C_um = dist_um - rest_um;
+                if (c.unilateral_rope && C_um <= 0) continue;
+                if (C_um == 0) continue;
 
-                // Scaled inverse masses in 1e9 / gram units for high-precision integer projection
                 const std::int64_t wa = is_dynamic(a) ? std::max<std::int64_t>(1LL, 1'000'000'000LL / a.mass_g) : 0LL;
                 const std::int64_t wb = (b_ptr && is_dynamic(*b_ptr)) ? std::max<std::int64_t>(1LL, 1'000'000'000LL / b_ptr->mass_g) : 0LL;
                 if (wa + wb <= 0) continue;
 
-                // XPBD compliance term alpha_tilde in matching units:
-                // compliance_mm_per_kN [mm / 1e6 mN] / dt^2 [s^2] -> scaled by 1e9
                 std::int64_t alpha_tilde = 0;
                 if (c.compliance_mm_per_kN > 0) {
                     const std::int64_t dt2_ms2 = std::max<std::int64_t>(1LL, (sub_us * sub_us) / 1'000'000LL);
@@ -497,70 +500,70 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
                 }
 
                 const std::int64_t denom = wa + wb + alpha_tilde;
-                const std::int64_t corr_a_mm = (C_mm * wa) / denom;
-                const std::int64_t corr_b_mm = (C_mm * wb) / denom;
+                const std::int64_t corr_a_um = (C_um * wa) / denom;
+                const std::int64_t corr_b_um = (C_um * wb) / denom;
 
                 if (wa > 0) {
-                    a.pos_mm.x -= (dx * corr_a_mm) / dist;
-                    a.pos_mm.y -= (dy * corr_a_mm) / dist;
-                    a.pos_mm.z -= (dz * corr_a_mm) / dist;
+                    pos_um[c.body_a].x -= (dx * corr_a_um) / dist_um;
+                    pos_um[c.body_a].y -= (dy * corr_a_um) / dist_um;
+                    pos_um[c.body_a].z -= (dz * corr_a_um) / dist_um;
                 }
                 if (wb > 0 && b_ptr) {
-                    b_ptr->pos_mm.x += (dx * corr_b_mm) / dist;
-                    b_ptr->pos_mm.y += (dy * corr_b_mm) / dist;
-                    b_ptr->pos_mm.z += (dz * corr_b_mm) / dist;
+                    pos_um[c.body_b].x += (dx * corr_b_um) / dist_um;
+                    pos_um[c.body_b].y += (dy * corr_b_um) / dist_um;
+                    pos_um[c.body_b].z += (dz * corr_b_um) / dist_um;
                 }
 
-                // Estimate tension in mN from projected impulse: F_mN ~= m_eff_g * |corr_mm| * 1e9 / sub_us^2
-                const std::int64_t abs_C = (C_mm < 0) ? -C_mm : C_mm;
+                // Tension F_mN = (m_eff_g * |C_um| * 1e6) / sub_us^2
+                const std::int64_t abs_C_um = (C_um < 0) ? -C_um : C_um;
                 const std::int64_t eff_mass_g = std::max<std::int64_t>(1LL, 1'000'000'000LL / denom);
-                const WideInt128 t_num = wide_mul_u64(static_cast<std::uint64_t>(eff_mass_g * abs_C), 1'000'000'000ull);
+                const WideInt128 t_num = wide_mul_u64(static_cast<std::uint64_t>(eff_mass_g * abs_C_um), 1'000'000ull);
                 const std::uint64_t t_den = std::max<std::uint64_t>(1ull, static_cast<std::uint64_t>(sub_us * sub_us));
                 const std::int64_t t_est = static_cast<std::int64_t>(wide_div_u(t_num, wide_from_u64(t_den)).lo);
                 c.tension_mN = std::max(c.tension_mN, t_est);
             }
 
-            // 2b. SDF rock collision resolution (floor + walls + ceiling)
+            // 2b. SDF rock collision resolution
             if (sdf_mm_fn) {
-                for (auto& b : bodies) {
+                for (std::size_t i = 0; i < bodies.size(); ++i) {
+                    auto& b = bodies[i];
                     if (!is_dynamic(b)) continue;
-                    const std::int64_t rx = b.half_extents_mm.x;
-                    const std::int64_t ry = (b.shape == RigidShapeKind::Sphere) ? rx : b.half_extents_mm.y;
-                    const std::int64_t rz = (b.shape == RigidShapeKind::Sphere) ? rx : b.half_extents_mm.z;
+                    const std::int64_t rx_mm = b.half_extents_mm.x;
+                    const std::int64_t ry_mm = (b.shape == RigidShapeKind::Sphere) ? rx_mm : b.half_extents_mm.y;
+                    const std::int64_t rz_mm = (b.shape == RigidShapeKind::Sphere) ? rx_mm : b.half_extents_mm.z;
+                    const Vec3Mm cur_mm{pos_um[i].x / 1000LL, pos_um[i].y / 1000LL, pos_um[i].z / 1000LL};
 
-                    // Bottom support check first for crisp millimetre floor resting
-                    const std::int64_t d_bot = sdf_mm_fn(Vec3Mm{b.pos_mm.x, b.pos_mm.y - ry, b.pos_mm.z});
-                    if (d_bot > 0) {
-                        const Vec3Mm n = eval_sdf_grad_q16(Vec3Mm{b.pos_mm.x, b.pos_mm.y - ry, b.pos_mm.z});
-                        if (n.y > 36'000) { // Walkable/supportive rock floor
-                            b.pos_mm.y += d_bot;
+                    const std::int64_t d_bot_mm = sdf_mm_fn(Vec3Mm{cur_mm.x, cur_mm.y - ry_mm, cur_mm.z});
+                    if (d_bot_mm > 0) {
+                        const Vec3Mm n = eval_sdf_grad_q16(Vec3Mm{cur_mm.x, cur_mm.y - ry_mm, cur_mm.z});
+                        if (n.y > 36'000) {
+                            pos_um[i].y += d_bot_mm * 1000LL;
                             b.grounded = true;
-                            // Coulomb friction damps horizontal slip proportional to normal penetration
-                            const std::int64_t dx_slip = b.pos_mm.x - b.prev_pos_mm.x;
-                            const std::int64_t dz_slip = b.pos_mm.z - b.prev_pos_mm.z;
-                            b.pos_mm.x -= math::mul_q16(dx_slip, b.friction_u16);
-                            b.pos_mm.z -= math::mul_q16(dz_slip, b.friction_u16);
+                            const std::int64_t dx_slip = pos_um[i].x - prev_um[i].x;
+                            const std::int64_t dz_slip = pos_um[i].z - prev_um[i].z;
+                            pos_um[i].x -= math::mul_q16(dx_slip, b.friction_u16);
+                            pos_um[i].z -= math::mul_q16(dz_slip, b.friction_u16);
                         } else {
-                            b.pos_mm.x += math::mul_q16(n.x, d_bot);
-                            b.pos_mm.y += math::mul_q16(n.y, d_bot);
-                            b.pos_mm.z += math::mul_q16(n.z, d_bot);
+                            pos_um[i].x += math::mul_q16(n.x, d_bot_mm * 1000LL);
+                            pos_um[i].y += math::mul_q16(n.y, d_bot_mm * 1000LL);
+                            pos_um[i].z += math::mul_q16(n.z, d_bot_mm * 1000LL);
                         }
                     }
 
-                    // Lateral & crown SDF clearance
-                    const std::int64_t rad_lat = std::min(rx, rz);
-                    const std::int64_t d_ctr = sdf_mm_fn(b.pos_mm) + rad_lat;
-                    if (d_ctr > 0) {
-                        const Vec3Mm n = eval_sdf_grad_q16(b.pos_mm);
-                        b.pos_mm.x += math::mul_q16(n.x, d_ctr);
-                        b.pos_mm.y += math::mul_q16(n.y, d_ctr);
-                        b.pos_mm.z += math::mul_q16(n.z, d_ctr);
+                    const Vec3Mm cur2_mm{pos_um[i].x / 1000LL, pos_um[i].y / 1000LL, pos_um[i].z / 1000LL};
+                    const std::int64_t rad_lat_mm = std::min(rx_mm, rz_mm);
+                    const std::int64_t d_ctr_mm = sdf_mm_fn(cur2_mm) + rad_lat_mm;
+                    if (d_ctr_mm > 0) {
+                        const Vec3Mm n = eval_sdf_grad_q16(cur2_mm);
+                        pos_um[i].x += math::mul_q16(n.x, d_ctr_mm * 1000LL);
+                        pos_um[i].y += math::mul_q16(n.y, d_ctr_mm * 1000LL);
+                        pos_um[i].z += math::mul_q16(n.z, d_ctr_mm * 1000LL);
                         if (n.y > 40'000) b.grounded = true;
                     }
                 }
             }
 
-            // 2c. Pairwise multi-body contact & vertical stacking resolution
+            // 2c. Pairwise multi-body contact & vertical stacking resolution (in um)
             for (std::size_t i = 0; i < bodies.size(); ++i) {
                 for (std::size_t j = i + 1; j < bodies.size(); ++j) {
                     auto& a = bodies[i];
@@ -569,96 +572,65 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
                     const bool dyn_b = is_dynamic(b);
                     if (!dyn_a && !dyn_b) continue;
 
-                    if (a.shape == RigidShapeKind::Sphere && b.shape == RigidShapeKind::Sphere) {
-                        const std::int64_t r_sum = static_cast<std::int64_t>(a.half_extents_mm.x) + b.half_extents_mm.x;
-                        const std::int64_t dx = b.pos_mm.x - a.pos_mm.x;
-                        const std::int64_t dy = b.pos_mm.y - a.pos_mm.y;
-                        const std::int64_t dz = b.pos_mm.z - a.pos_mm.z;
-                        const std::int64_t d2 = dx * dx + dy * dy + dz * dz;
-                        if (d2 >= r_sum * r_sum) continue;
-                        const std::int64_t dist = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(d2)));
-                        const std::int64_t pen = r_sum - dist;
-                        const Vec3Mm n_q16 = (dist > 0)
-                            ? Vec3Mm{(dx * 65536LL) / dist, (dy * 65536LL) / dist, (dz * 65536LL) / dist}
-                            : Vec3Mm{0, 65536, 0};
-                        const std::int64_t wa = dyn_a ? std::max<std::int64_t>(1LL, 1'000'000LL / a.mass_g) : 0LL;
-                        const std::int64_t wb = dyn_b ? std::max<std::int64_t>(1LL, 1'000'000LL / b.mass_g) : 0LL;
-                        const std::int64_t pa = (pen * wa) / (wa + wb);
-                        const std::int64_t pb_pen = pen - pa;
-                        if (dyn_a) {
-                            a.pos_mm.x -= math::mul_q16(n_q16.x, pa);
-                            a.pos_mm.y -= math::mul_q16(n_q16.y, pa);
-                            a.pos_mm.z -= math::mul_q16(n_q16.z, pa);
-                        }
-                        if (dyn_b) {
-                            b.pos_mm.x += math::mul_q16(n_q16.x, pb_pen);
-                            b.pos_mm.y += math::mul_q16(n_q16.y, pb_pen);
-                            b.pos_mm.z += math::mul_q16(n_q16.z, pb_pen);
-                        }
-                        if (n_q16.y > 40'000 && a.grounded) b.grounded = true;
-                        if (n_q16.y < -40'000 && b.grounded) a.grounded = true;
+                    const Vec3Mm ha_um = (a.shape == RigidShapeKind::Sphere)
+                        ? Vec3Mm{a.half_extents_mm.x * 1000LL, a.half_extents_mm.x * 1000LL, a.half_extents_mm.x * 1000LL}
+                        : Vec3Mm{a.half_extents_mm.x * 1000LL, a.half_extents_mm.y * 1000LL, a.half_extents_mm.z * 1000LL};
+                    const Vec3Mm hb_um = (b.shape == RigidShapeKind::Sphere)
+                        ? Vec3Mm{b.half_extents_mm.x * 1000LL, b.half_extents_mm.x * 1000LL, b.half_extents_mm.x * 1000LL}
+                        : Vec3Mm{b.half_extents_mm.x * 1000LL, b.half_extents_mm.y * 1000LL, b.half_extents_mm.z * 1000LL};
+
+                    const std::int64_t dx = pos_um[j].x - pos_um[i].x;
+                    const std::int64_t dy = pos_um[j].y - pos_um[i].y;
+                    const std::int64_t dz = pos_um[j].z - pos_um[i].z;
+                    const std::int64_t ox = (ha_um.x + hb_um.x) - std::llabs(dx);
+                    const std::int64_t oy = (ha_um.y + hb_um.y) - std::llabs(dy);
+                    const std::int64_t oz = (ha_um.z + hb_um.z) - std::llabs(dz);
+                    if (ox <= 0 || oy <= 0 || oz <= 0) continue;
+
+                    std::int64_t wa = dyn_a ? std::max<std::int64_t>(1LL, 1'000'000LL / a.mass_g) : 0LL;
+                    std::int64_t wb = dyn_b ? std::max<std::int64_t>(1LL, 1'000'000LL / b.mass_g) : 0LL;
+                    if (oy <= ox && oy <= oz) {
+                        if (dy >= 0 && a.grounded && dyn_b) wa = 0;
+                        else if (dy < 0 && b.grounded && dyn_a) wb = 0;
+                    }
+                    if (wa + wb <= 0) {
+                        wa = dyn_a ? 1 : 0;
+                        wb = dyn_b ? 1 : 0;
+                    }
+
+                    if (oy <= ox && oy <= oz) {
+                        const std::int64_t sgn = (dy >= 0) ? 1LL : -1LL;
+                        const std::int64_t pa = (oy * wa) / (wa + wb);
+                        const std::int64_t pb_pen = oy - pa;
+                        if (dyn_a) pos_um[i].y -= sgn * pa;
+                        if (dyn_b) pos_um[j].y += sgn * pb_pen;
+                        if (dy >= 0 && a.grounded) b.grounded = true;
+                        if (dy < 0 && b.grounded)  a.grounded = true;
+                    } else if (ox <= oz) {
+                        const std::int64_t sgn = (dx >= 0) ? 1LL : -1LL;
+                        const std::int64_t pa = (ox * wa) / (wa + wb);
+                        const std::int64_t pb_pen = ox - pa;
+                        if (dyn_a) pos_um[i].x -= sgn * pa;
+                        if (dyn_b) pos_um[j].x += sgn * pb_pen;
                     } else {
-                        // AABB minimum-translation-vector manifold (supports Box-Box & Box-Sphere stacking)
-                        const Vec3Mm ha = (a.shape == RigidShapeKind::Sphere)
-                            ? Vec3Mm{a.half_extents_mm.x, a.half_extents_mm.x, a.half_extents_mm.x}
-                            : a.half_extents_mm;
-                        const Vec3Mm hb = (b.shape == RigidShapeKind::Sphere)
-                            ? Vec3Mm{b.half_extents_mm.x, b.half_extents_mm.x, b.half_extents_mm.x}
-                            : b.half_extents_mm;
-
-                        const std::int64_t dx = b.pos_mm.x - a.pos_mm.x;
-                        const std::int64_t dy = b.pos_mm.y - a.pos_mm.y;
-                        const std::int64_t dz = b.pos_mm.z - a.pos_mm.z;
-                        const std::int64_t ox = (ha.x + hb.x) - std::llabs(dx);
-                        const std::int64_t oy = (ha.y + hb.y) - std::llabs(dy);
-                        const std::int64_t oz = (ha.z + hb.z) - std::llabs(dz);
-                        if (ox <= 0 || oy <= 0 || oz <= 0) continue;
-
-                        std::int64_t wa = dyn_a ? std::max<std::int64_t>(1LL, 1'000'000LL / a.mass_g) : 0LL;
-                        std::int64_t wb = dyn_b ? std::max<std::int64_t>(1LL, 1'000'000LL / b.mass_g) : 0LL;
-                        // Shock propagation for drift-free vertical stacking: grounded lower block acts as firm support!
-                        if (oy <= ox && oy <= oz) {
-                            if (dy >= 0 && a.grounded && dyn_b) wa = 0;
-                            else if (dy < 0 && b.grounded && dyn_a) wb = 0;
-                        }
-                        if (wa + wb <= 0) {
-                            wa = dyn_a ? 1 : 0;
-                            wb = dyn_b ? 1 : 0;
-                        }
-
-                        if (oy <= ox && oy <= oz) {
-                            const std::int64_t sgn = (dy >= 0) ? 1LL : -1LL;
-                            const std::int64_t pa = (oy * wa) / (wa + wb);
-                            const std::int64_t pb_pen = oy - pa;
-                            if (dyn_a) a.pos_mm.y -= sgn * pa;
-                            if (dyn_b) b.pos_mm.y += sgn * pb_pen;
-                            if (dy >= 0 && a.grounded) b.grounded = true;
-                            if (dy < 0 && b.grounded)  a.grounded = true;
-                        } else if (ox <= oz) {
-                            const std::int64_t sgn = (dx >= 0) ? 1LL : -1LL;
-                            const std::int64_t pa = (ox * wa) / (wa + wb);
-                            const std::int64_t pb_pen = ox - pa;
-                            if (dyn_a) a.pos_mm.x -= sgn * pa;
-                            if (dyn_b) b.pos_mm.x += sgn * pb_pen;
-                        } else {
-                            const std::int64_t sgn = (dz >= 0) ? 1LL : -1LL;
-                            const std::int64_t pa = (oz * wa) / (wa + wb);
-                            const std::int64_t pb_pen = oz - pa;
-                            if (dyn_a) a.pos_mm.z -= sgn * pa;
-                            if (dyn_b) b.pos_mm.z += sgn * pb_pen;
-                        }
+                        const std::int64_t sgn = (dz >= 0) ? 1LL : -1LL;
+                        const std::int64_t pa = (oz * wa) / (wa + wb);
+                        const std::int64_t pb_pen = oz - pa;
+                        if (dyn_a) pos_um[i].z -= sgn * pa;
+                        if (dyn_b) pos_um[j].z += sgn * pb_pen;
                     }
                 }
             }
         }
 
-        // 3. XPBD velocity update + restitution bounce & resting sleep clamp
-        for (auto& b : bodies) {
+        // 3. XPBD velocity update (vel_mm_s = delta_um * 1000 / sub_us) + restitution & sleep clamp
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            auto& b = bodies[i];
             if (!is_dynamic(b)) continue;
             const std::int64_t pre_vy = b.vel_mm_s.y;
-            b.vel_mm_s.x = ((b.pos_mm.x - b.prev_pos_mm.x) * 1'000'000LL) / sub_us;
-            b.vel_mm_s.y = ((b.pos_mm.y - b.prev_pos_mm.y) * 1'000'000LL) / sub_us;
-            b.vel_mm_s.z = ((b.pos_mm.z - b.prev_pos_mm.z) * 1'000'000LL) / sub_us;
+            b.vel_mm_s.x = ((pos_um[i].x - prev_um[i].x) * 1000LL) / sub_us;
+            b.vel_mm_s.y = ((pos_um[i].y - prev_um[i].y) * 1000LL) / sub_us;
+            b.vel_mm_s.z = ((pos_um[i].z - prev_um[i].z) * 1000LL) / sub_us;
 
             if (b.grounded) {
                 if (pre_vy < -1'200LL && b.restitution_u16 > 0) {
@@ -676,6 +648,14 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(
                 b.sleeping = false;
             }
         }
+    }
+
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        bodies[i].pos_mm = Vec3Mm{
+            (pos_um[i].x >= 0 ? (pos_um[i].x + 500LL) : (pos_um[i].x - 500LL)) / 1000LL,
+            (pos_um[i].y >= 0 ? (pos_um[i].y + 500LL) : (pos_um[i].y - 500LL)) / 1000LL,
+            (pos_um[i].z >= 0 ? (pos_um[i].z + 500LL) : (pos_um[i].z - 500LL)) / 1000LL
+        };
     }
 }
 

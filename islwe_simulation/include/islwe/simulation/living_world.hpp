@@ -112,13 +112,13 @@ enum class ClockDriverKind : std::uint8_t {
 
 struct RecordedCommand {
     WorldTime at_tick{};
-    std::string command_type;
+    std::string command_type{};
     std::int64_t arg0{0};
     std::int64_t arg1{0};
     std::int64_t arg2{0};
     std::int64_t arg3{0};
     ChunkCoord3D chunk{};
-    std::string tag;
+    std::string tag{};
 };
 
 // Deterministically applies a single authoritative command to World state (§10.5)
