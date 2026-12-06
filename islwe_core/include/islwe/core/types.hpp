@@ -71,15 +71,13 @@ struct Error {
     std::string origin_algorithm;
 };
 
-template <typename T>
-using Result = std::expected<T, Error>;
+template <typename T> using Result = std::expected<T, Error>;
 
 class CancellationToken {
 public:
     void request_stop() noexcept { stopped_.store(true, std::memory_order_relaxed); }
-    [[nodiscard]] bool stop_requested() const noexcept {
-        return stopped_.load(std::memory_order_relaxed);
-    }
+    [[nodiscard]] bool stop_requested() const noexcept { return stopped_.load(std::memory_order_relaxed); }
+
 private:
     std::atomic<bool> stopped_{false};
 };
@@ -95,12 +93,12 @@ struct StableId {
     friend constexpr auto operator<=>(StableId, StableId) noexcept = default;
 };
 
-using ObjectId   = StableId;
-using WorldId    = StableId;
+using ObjectId = StableId;
+using WorldId = StableId;
 using ProvinceId = StableId;
 using Blake3Hash = std::array<std::uint8_t, 32>;
-using Seed128    = std::array<std::uint8_t, 16>;
-using WorldKey   = std::array<std::uint8_t, 32>;
+using Seed128 = std::array<std::uint8_t, 16>;
+using WorldKey = std::array<std::uint8_t, 32>;
 
 struct WorldTime {
     std::int64_t ticks{}; // 1 tick = 1 ms of authoritative simulation time (1,000 ticks = 1.0 s)
@@ -125,7 +123,7 @@ public:
         prev_fpcr_ = fpcr;
         // Clear bit 24 (FZ) and bits 23:22 (RMode = 00 RN)
         fpcr &= ~((1ull << 24) | (3ull << 22));
-        __asm__ volatile("msr fpcr, %0" :: "r"(fpcr));
+        __asm__ volatile("msr fpcr, %0" ::"r"(fpcr));
 #endif
     }
 
@@ -133,7 +131,7 @@ public:
 #if defined(_M_X64) || defined(__x86_64__)
         _mm_setcsr(prev_mxcsr_);
 #elif defined(__aarch64__)
-        __asm__ volatile("msr fpcr, %0" :: "r"(prev_fpcr_));
+        __asm__ volatile("msr fpcr, %0" ::"r"(prev_fpcr_));
 #endif
         if (prev_round_ >= 0) {
             (void)std::fesetround(prev_round_);
@@ -180,16 +178,12 @@ constexpr void encode_i64_le(std::uint8_t* dst, std::int64_t v) noexcept {
 }
 
 constexpr std::uint16_t decode_u16_le(const std::uint8_t* src) noexcept {
-    return static_cast<std::uint16_t>(
-        static_cast<std::uint16_t>(src[0]) |
-        (static_cast<std::uint16_t>(src[1]) << 8));
+    return static_cast<std::uint16_t>(static_cast<std::uint16_t>(src[0]) | (static_cast<std::uint16_t>(src[1]) << 8));
 }
 
 constexpr std::uint32_t decode_u32_le(const std::uint8_t* src) noexcept {
-    return static_cast<std::uint32_t>(src[0]) |
-           (static_cast<std::uint32_t>(src[1]) << 8) |
-           (static_cast<std::uint32_t>(src[2]) << 16) |
-           (static_cast<std::uint32_t>(src[3]) << 24);
+    return static_cast<std::uint32_t>(src[0]) | (static_cast<std::uint32_t>(src[1]) << 8) |
+           (static_cast<std::uint32_t>(src[2]) << 16) | (static_cast<std::uint32_t>(src[3]) << 24);
 }
 
 constexpr std::uint64_t decode_u64_le(const std::uint8_t* src) noexcept {

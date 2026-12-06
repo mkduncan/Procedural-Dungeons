@@ -25,7 +25,6 @@ struct ModPackageManifest {
 void sort_mod_packages_deterministic(std::vector<ModPackageManifest>& packages);
 
 // Validates every entry path and manifest limits fail-closed
-[[nodiscard]] Status validate_mod_package(const ModPackageManifest& manifest,
-                                          const ParserLimits& limits = {});
+[[nodiscard]] Status validate_mod_package(const ModPackageManifest& manifest, const ParserLimits& limits = {});
 
 } // namespace islwe::world

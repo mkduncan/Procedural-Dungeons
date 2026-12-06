@@ -25,8 +25,7 @@ namespace islwe {
 }
 
 [[nodiscard]] inline std::uint32_t crc32c_str(std::string_view s) noexcept {
-    return crc32c(std::span<const std::uint8_t>(
-        reinterpret_cast<const std::uint8_t*>(s.data()), s.size()));
+    return crc32c(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()));
 }
 
 // Complete BLAKE3-256 (§3.4.2)
@@ -48,19 +47,14 @@ struct PhiloxStream {
     PhiloxCounter counter{};
 };
 
-[[nodiscard]] PhiloxStream derive_philox_stream(const WorldKey& world_key,
-                                                std::string_view domain_tag_ascii,
+[[nodiscard]] PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view domain_tag_ascii,
                                                 std::span<const std::uint8_t> scope_bytes,
                                                 std::uint32_t sample_ordinal = 0) noexcept;
 
-[[nodiscard]] StableId derive_stable_id(const WorldKey& world_key,
-                                        std::string_view domain_tag_ascii,
-                                        std::span<const std::uint8_t> scope_bytes,
-                                        std::uint32_t ordinal = 0) noexcept;
+[[nodiscard]] StableId derive_stable_id(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                        std::span<const std::uint8_t> scope_bytes, std::uint32_t ordinal = 0) noexcept;
 
-[[nodiscard]] constexpr std::array<std::uint32_t, 4> philox4x32_10(
-    PhiloxCounter c, PhiloxKey k) noexcept
-{
+[[nodiscard]] constexpr std::array<std::uint32_t, 4> philox4x32_10(PhiloxCounter c, PhiloxKey k) noexcept {
     for (int r = 0; r < 10; ++r) {
         if (r > 0) {
             k[0] += 0x9E3779B9u;
@@ -87,18 +81,14 @@ constexpr void increment_philox_counter(PhiloxCounter& c) noexcept {
     }
 }
 
-[[nodiscard]] constexpr std::uint32_t uniform_int(std::uint32_t bound,
-                                                  PhiloxCounter& c,
-                                                  PhiloxKey k) noexcept
-{
+[[nodiscard]] constexpr std::uint32_t uniform_int(std::uint32_t bound, PhiloxCounter& c, PhiloxKey k) noexcept {
     if (bound <= 1u) return 0u;
     const std::uint64_t b = static_cast<std::uint64_t>(bound);
     const std::uint64_t threshold = (0ull - b) % b;
     for (;;) {
         const auto w = philox4x32_10(c, k);
         increment_philox_counter(c);
-        const std::uint64_t x = static_cast<std::uint64_t>(w[0]) |
-                                (static_cast<std::uint64_t>(w[1]) << 32);
+        const std::uint64_t x = static_cast<std::uint64_t>(w[0]) | (static_cast<std::uint64_t>(w[1]) << 32);
         const WideInt128 prod = wide_mul_u64(x, b);
         if (prod.lo >= threshold) {
             return static_cast<std::uint32_t>(prod.hi);
@@ -106,9 +96,7 @@ constexpr void increment_philox_counter(PhiloxCounter& c) noexcept {
     }
 }
 
-[[nodiscard]] constexpr bool bernoulli_raw(std::uint16_t p_raw,
-                                           const std::array<std::uint32_t, 4>& block) noexcept
-{
+[[nodiscard]] constexpr bool bernoulli_raw(std::uint16_t p_raw, const std::array<std::uint32_t, 4>& block) noexcept {
     if (p_raw == 0u) return false;
     if (p_raw == 65535u) return true;
     return ((static_cast<std::uint64_t>(block[0]) * 65535ull) >> 32) < static_cast<std::uint64_t>(p_raw);

@@ -44,7 +44,8 @@ void gate_7_media_audio_klatt_bidi() {
             if (r.subject_id == "item.lantern" || r.subject_id == "item.miners_safety_lamp" ||
                 r.subject_id == "material.crystal" || r.subject_id == "species.snare_glowworm" ||
                 (r.family == media::geometry::AssetFamily::Plant && r.subject_id.empty())) {
-                CHECK_MSG(m->max_emissive >= 0.35f, std::string(r.subject_id) + " max_emissive=" + std::to_string(m->max_emissive));
+                CHECK_MSG(m->max_emissive >= 0.35f,
+                          std::string(r.subject_id) + " max_emissive=" + std::to_string(m->max_emissive));
             }
         }
     }
@@ -62,7 +63,7 @@ void gate_7_media_audio_klatt_bidi() {
 
     // 7.3 Hollow-Wall Drumminess Shift, Waveguide, Minnaert, 7 NHPP Ambiences, 3 DP Cultures
     const auto tap_hollow = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 0.85f);
-    const auto tap_solid  = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 4.00f);
+    const auto tap_solid = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 4.00f);
     CHECK(media::audio::verify_pcm_finite_clamped(tap_hollow.pcm_mono));
     CHECK(tap_hollow.fundamental_hz < tap_solid.fundamental_hz * 0.75f);
 
@@ -76,7 +77,8 @@ void gate_7_media_audio_klatt_bidi() {
     const auto euc = media::audio::bjorklund_euclidean_rhythm(5, 8);
     CHECK(euc.size() == 8u);
     CHECK(std::count(euc.begin(), euc.end(), true) == 5);
-    for (auto cult : {media::audio::MusicCulture::Delver, media::audio::MusicCulture::Deepfolk, media::audio::MusicCulture::PluckedChamber}) {
+    for (auto cult : {media::audio::MusicCulture::Delver, media::audio::MusicCulture::Deepfolk,
+                      media::audio::MusicCulture::PluckedChamber}) {
         const auto ph = media::audio::compose_cultural_music(wk, cult, WorldTime{1000}, 1u, 32768, 16384, 600u);
         CHECK(!ph.midi_notes.empty() && media::audio::verify_pcm_finite_clamped(ph.pcm_stereo));
     }
@@ -119,7 +121,8 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK_MSG(hf_ratio > 0.12 && hf_ratio < 1.35,
                   "Klatt speech lacks balanced F2/F3 formant intelligibility! hf_ratio=" + std::to_string(hf_ratio));
 
-        // Prove front vowel ("see", F2 ~ 2290 Hz) has substantially higher F2 centroid than back vowel ("saw", F2 ~ 840 Hz).
+        // Prove front vowel ("see", F2 ~ 2290 Hz) has substantially higher F2 centroid than back vowel ("saw", F2 ~ 840
+        // Hz).
         auto hf_metric = [&](std::string_view word) -> double {
             const auto w_sp = media::voice::synthesize_klatt_speech(wk, word, 120);
             double s2 = 0.0, d2 = 0.0;
@@ -133,10 +136,11 @@ void gate_7_media_audio_klatt_bidi() {
         };
         const double hf_see = hf_metric("see");
         const double hf_saw = hf_metric("saw");
-        CHECK_MSG(hf_see > hf_saw * 1.22,
-                  "Front vs back vowel F2 distinction too weak: hf_see=" + std::to_string(hf_see) + " hf_saw=" + std::to_string(hf_saw));
+        CHECK_MSG(hf_see > hf_saw * 1.22, "Front vs back vowel F2 distinction too weak: hf_see=" +
+                                              std::to_string(hf_see) + " hf_saw=" + std::to_string(hf_saw));
 
-        // Prove connected non-robotic speech: continuous voiced phrase ("Hold the warm glow") has ZERO >24ms dead-silent word chops.
+        // Prove connected non-robotic speech: continuous voiced phrase ("Hold the warm glow") has ZERO >24ms
+        // dead-silent word chops.
         const auto sp_conn = media::voice::synthesize_klatt_speech(wk, "Hold the warm glow", 118);
         std::size_t max_zero_run = 0, cur_zero_run = 0;
         const std::size_t trim = std::min<std::size_t>(2400u, sp_conn.pcm_mono_48k.size() / 5u);
@@ -148,11 +152,15 @@ void gate_7_media_audio_klatt_bidi() {
                 cur_zero_run = 0;
             }
         }
-        CHECK_MSG(max_zero_run < 1150u, "Connected speech still contains robotic inter-word dead silence! max_zero_run=" + std::to_string(max_zero_run));
+        CHECK_MSG(max_zero_run < 1150u,
+                  "Connected speech still contains robotic inter-word dead silence! max_zero_run=" +
+                      std::to_string(max_zero_run));
 
         // Prove generative music evolves non-repetitively across consecutive section_ids.
-        const auto m0 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber, WorldTime{1000}, 0u, 28000, 8192, 1800u);
-        const auto m1 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber, WorldTime{1000}, 1u, 28000, 8192, 1800u);
+        const auto m0 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber,
+                                                             WorldTime{1000}, 0u, 28000, 8192, 1800u);
+        const auto m1 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber,
+                                                             WorldTime{1000}, 1u, 28000, 8192, 1800u);
         CHECK(m0.midi_notes != m1.midi_notes && m0.pcm_stereo != m1.pcm_stereo);
 
         // Adversarial Prosody & Allophony Verification (§14.4):
@@ -168,9 +176,11 @@ void gate_7_media_audio_klatt_bidi() {
                 w_zero_cur = 0;
             }
         }
-        CHECK_MSG(w_zero_max < 650u, "Intervocalic tap in 'water' had robotic stop silence! w_zero_max=" + std::to_string(w_zero_max));
+        CHECK_MSG(w_zero_max < 650u,
+                  "Intervocalic tap in 'water' had robotic stop silence! w_zero_max=" + std::to_string(w_zero_max));
 
-        // 2. Iambic lexical stress ("below" = B IH0 L OW1): 2nd half (stressed OW1) has greater RMS energy than unstressed 1st half.
+        // 2. Iambic lexical stress ("below" = B IH0 L OW1): 2nd half (stressed OW1) has greater RMS energy than
+        // unstressed 1st half.
         const auto sp_below = media::voice::synthesize_klatt_speech(wk, "below", 120);
         CHECK(sp_below.pcm_mono_48k.size() > 4000u);
         const std::size_t mid_b = sp_below.pcm_mono_48k.size() * 38u / 100u;
@@ -183,9 +193,11 @@ void gate_7_media_audio_klatt_bidi() {
         }
         const double rms1 = std::sqrt(e_syl1 / std::max<std::size_t>(1u, mid_b - 480u));
         const double rms2 = std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
-        CHECK_MSG(rms2 > rms1 * 1.08, "Iambic word 'below' misplaced stress onto prefix syllable! rms1=" + std::to_string(rms1) + " rms2=" + std::to_string(rms2));
+        CHECK_MSG(rms2 > rms1 * 1.08, "Iambic word 'below' misplaced stress onto prefix syllable! rms1=" +
+                                          std::to_string(rms1) + " rms2=" + std::to_string(rms2));
 
-        // 3. ToBI Interrogative Rise ('?') vs Declarative Cadence Fall ('.'): measure autocorrelation F0 on final nuclear vowel.
+        // 3. ToBI Interrogative Rise ('?') vs Declarative Cadence Fall ('.'): measure autocorrelation F0 on final
+        // nuclear vowel.
         auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {
             if (pcm.size() < 4800u) return 0.0;
             const std::size_t win = 1920u; // 40 ms window inside final stressed syllable
@@ -215,13 +227,14 @@ void gate_7_media_audio_klatt_bidi() {
         const double f0_ques_tail = estimate_tail_f0_hz(sp_ques.pcm_mono_48k);
         CHECK_MSG(f0_ques_tail > f0_decl_tail * 1.15,
                   "Yes/No question failed to produce rising ToBI H-H% intonation! f0_ques=" +
-                  std::to_string(f0_ques_tail) + " f0_decl=" + std::to_string(f0_decl_tail));
+                      std::to_string(f0_ques_tail) + " f0_decl=" + std::to_string(f0_decl_tail));
 
         // 4. Pinna Rear-Hemisphere Spectral Cueing (cos(az) < 0 attenuates high frequencies relative to front az = 0)
         auto render_azimuth_hf = [&](float az_rad) -> double {
             audio::Mixer pmix;
             pmix.set_bus_gain(audio::BusId::Ambience, 0.0f);
-            pmix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_water.pcm_mono_48k, 0.9f, az_rad, 16000.0f);
+            pmix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_water.pcm_mono_48k, 0.9f, az_rad,
+                           16000.0f);
             double s2 = 0.0, d2 = 0.0;
             std::array<float, audio::kMixerBlockFrames * 2u> blk{};
             float prev = 0.0f;
@@ -238,9 +251,9 @@ void gate_7_media_audio_klatt_bidi() {
             return std::sqrt(d2 / std::max(s2, 1e-12));
         };
         const double hf_front = render_azimuth_hf(0.0f);
-        const double hf_rear  = render_azimuth_hf(3.14159f);
-        CHECK_MSG(hf_rear < hf_front * 0.92,
-                  "Pinna rear-hemisphere spectral cueing failed! hf_front=" + std::to_string(hf_front) + " hf_rear=" + std::to_string(hf_rear));
+        const double hf_rear = render_azimuth_hf(3.14159f);
+        CHECK_MSG(hf_rear < hf_front * 0.92, "Pinna rear-hemisphere spectral cueing failed! hf_front=" +
+                                                 std::to_string(hf_front) + " hf_rear=" + std::to_string(hf_rear));
     }
 
     // 7.6 Shaped Bidi + Contextual Arabic + LamAlef + 512x512 R8_UNORM Glyph Atlas (§14.5)
@@ -262,7 +275,8 @@ void gate_7_media_audio_klatt_bidi() {
     CHECK_MSG(digit_order == "123", "embedded digits visual order=" + digit_order);
 
     int nonzero_px = 0;
-    for (std::uint8_t px : atlas.r8_pixels()) if (px > 0) ++nonzero_px;
+    for (std::uint8_t px : atlas.r8_pixels())
+        if (px > 0) ++nonzero_px;
     CHECK(nonzero_px > 500);
 
     // Verify printable symbol glyphs (&, *, ^, #, $, @) rasterize with non-zero ink in the atlas
@@ -282,7 +296,8 @@ void gate_7_media_audio_klatt_bidi() {
                 }
             }
         }
-        CHECK_MSG(ink > 0, "Missing glyph bitmap ink for codepoint U+" + std::to_string(static_cast<unsigned>(gl.codepoint)));
+        CHECK_MSG(ink > 0,
+                  "Missing glyph bitmap ink for codepoint U+" + std::to_string(static_cast<unsigned>(gl.codepoint)));
     }
 
     // 7.7 Deterministic Offline Audio Render & Spectral Content Audit (§14.1, §14.2, §14.4)
@@ -322,11 +337,11 @@ void gate_7_media_audio_klatt_bidi() {
             const auto* raw = reinterpret_cast<const std::uint8_t*>(&p);
             js_reader.bytes.insert(js_reader.bytes.end(), raw, raw + sizeof(p));
         };
-        push_js(2000, platform::LinuxGamepadDecoder::kJsEventAxis, 0u);    // Inside deadzone -> 0
-        push_js(-24576, platform::LinuxGamepadDecoder::kJsEventAxis, 1u);  // Up on left stick -> +0.75
-        push_js(16384, platform::LinuxGamepadDecoder::kJsEventAxis, 3u);   // Right stick X -> +0.50
-        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 0u);     // South -> Space pressed
-        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 2u);     // West -> 'E' pressed
+        push_js(2000, platform::LinuxGamepadDecoder::kJsEventAxis, 0u);   // Inside deadzone -> 0
+        push_js(-24576, platform::LinuxGamepadDecoder::kJsEventAxis, 1u); // Up on left stick -> +0.75
+        push_js(16384, platform::LinuxGamepadDecoder::kJsEventAxis, 3u);  // Right stick X -> +0.50
+        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 0u);    // South -> Space pressed
+        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 2u);    // West -> 'E' pressed
 
         platform::LinuxGamepadDecoder js_dec;
         platform::InputState in{};
@@ -370,15 +385,9 @@ void gate_7_media_audio_klatt_bidi() {
     {
         using runtime::ChunkArchetype;
         constexpr std::array<ChunkArchetype, 9> kAllArchetypes = {
-            ChunkArchetype::NaturalCavern,
-            ChunkArchetype::AncientDungeon,
-            ChunkArchetype::DelverMine,
-            ChunkArchetype::CrystalRift,
-            ChunkArchetype::SeleniteGeode,
-            ChunkArchetype::FloodedGrotto,
-            ChunkArchetype::LavaTubeGallery,
-            ChunkArchetype::AbyssalVentChamber,
-            ChunkArchetype::SubterraneanSettlement,
+            ChunkArchetype::NaturalCavern,   ChunkArchetype::AncientDungeon,     ChunkArchetype::DelverMine,
+            ChunkArchetype::CrystalRift,     ChunkArchetype::SeleniteGeode,      ChunkArchetype::FloodedGrotto,
+            ChunkArchetype::LavaTubeGallery, ChunkArchetype::AbyssalVentChamber, ChunkArchetype::SubterraneanSettlement,
         };
         text::GlyphAtlas512 hud_atlas;
         for (const auto arch : kAllArchetypes) {
@@ -393,11 +402,11 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(!hud_atlas.shape_and_layout_utf8(ar).empty());
             CHECK(!hud_atlas.shape_and_layout_utf8(xa).empty());
         }
-        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::SubterraneanSettlement, "en") == "Subterranean Settlement");
+        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::SubterraneanSettlement, "en") ==
+              "Subterranean Settlement");
         CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::AncientDungeon, "en") == "Ancient Dungeon");
         CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::DelverMine, "en") == "Delver Mine");
     }
 }
-
 
 } // namespace islwe::tests

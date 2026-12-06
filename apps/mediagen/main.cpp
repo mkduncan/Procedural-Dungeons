@@ -4,9 +4,9 @@
 #include "islwe/tools/tools_common.hpp"
 
 #include <array>
-#include <filesystem>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
@@ -16,7 +16,8 @@ bool write_rgba8_bmp(const std::filesystem::path& path, std::uint32_t w, std::ui
     const std::uint32_t row_stride = ((w * 3u) + 3u) & ~3u;
     const std::uint32_t pbytes = row_stride * h;
     std::array<std::uint8_t, 54> hdr{};
-    hdr[0] = 'B'; hdr[1] = 'M';
+    hdr[0] = 'B';
+    hdr[1] = 'M';
     islwe::encode_u32_le(hdr.data() + 2, 54u + pbytes);
     islwe::encode_u32_le(hdr.data() + 10, 54u);
     islwe::encode_u32_le(hdr.data() + 14, 40u);
@@ -77,7 +78,10 @@ int main(int argc, char** argv) try {
 
     for (std::size_t i = 0; i < recipes.size(); ++i) {
         auto m = media::geometry::compile_subject_mesh(wk, recipes[i].family, recipes[i].subject_id);
-        if (!m) { all_bones_ok = false; continue; }
+        if (!m) {
+            all_bones_ok = false;
+            continue;
+        }
         ++compiled_meshes;
         total_verts += m->vertices.size();
         if (!m->verify_bone_weight_sums()) all_bones_ok = false;
@@ -92,15 +96,15 @@ int main(int argc, char** argv) try {
 
     std::size_t compiled_mats = 0;
     for (int mc = 0; mc < 12; ++mc) {
-        const auto pbr = media::materials::synthesize_pbr_material(
-            wk, static_cast<media::materials::MaterialClass>(mc), 64u);
+        const auto pbr =
+            media::materials::synthesize_pbr_material(wk, static_cast<media::materials::MaterialClass>(mc), 64u);
         ++compiled_mats;
         if (!out_dir.empty()) {
             const std::string base = media::materials::material_class_name(pbr.material_class);
-            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_albedo.bmp"),
-                                  pbr.width, pbr.height, pbr.albedo_ao_rgba8.data());
-            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_nrm.bmp"),
-                                  pbr.width, pbr.height, pbr.normal_rough_metal_rgba8.data());
+            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_albedo.bmp"), pbr.width, pbr.height,
+                                  pbr.albedo_ao_rgba8.data());
+            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / (base + "_nrm.bmp"), pbr.width, pbr.height,
+                                  pbr.normal_rough_metal_rgba8.data());
         }
     }
 

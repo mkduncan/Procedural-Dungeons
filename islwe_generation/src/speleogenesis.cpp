@@ -7,7 +7,8 @@ namespace islwe::generation::speleogenesis {
 
 namespace {
 
-inline std::array<std::uint8_t, 28> encode_portal_scope(std::int64_t ix, std::int64_t iy, std::int64_t iz, int axis) noexcept {
+inline std::array<std::uint8_t, 28> encode_portal_scope(std::int64_t ix, std::int64_t iy, std::int64_t iz,
+                                                        int axis) noexcept {
     std::array<std::uint8_t, 28> buf{};
     encode_i64_le(buf.data() + 0, ix);
     encode_i64_le(buf.data() + 8, iy);
@@ -23,18 +24,14 @@ inline std::int64_t global_y_mm(const WorldPosition& pos) noexcept {
 }
 
 inline Vec3Mm local_in_macro(const WorldPosition& pos) noexcept {
-    return Vec3Mm{
-        static_cast<std::int64_t>(pos.cell.x) * kCellExtentMm + pos.local_mm.x,
-        static_cast<std::int64_t>(pos.cell.y) * kCellExtentMm + pos.local_mm.y,
-        static_cast<std::int64_t>(pos.cell.z) * kCellExtentMm + pos.local_mm.z
-    };
+    return Vec3Mm{static_cast<std::int64_t>(pos.cell.x) * kCellExtentMm + pos.local_mm.x,
+                  static_cast<std::int64_t>(pos.cell.y) * kCellExtentMm + pos.local_mm.y,
+                  static_cast<std::int64_t>(pos.cell.z) * kCellExtentMm + pos.local_mm.z};
 }
 
 } // namespace
 
-std::int64_t sample_water_table_y_mm(const geology::GeologyContext& ctx,
-                                     const WorldPosition& pos) noexcept
-{
+std::int64_t sample_water_table_y_mm(const geology::GeologyContext& ctx, const WorldPosition& pos) noexcept {
     const Vec3Mm loc = local_in_macro(pos);
     // Smooth regional piezometric head surface W(x, z) centered near -185 m (boundary of Regime 0/1)
     const std::int64_t n1 = math::fbm_gradient_noise3(ctx.world_key, 0xA901u, Vec3Mm{loc.x, 0, loc.z}, 524'288LL, 3);
@@ -42,10 +39,8 @@ std::int64_t sample_water_table_y_mm(const geology::GeologyContext& ctx,
     return -185'000LL + math::mul_q16(n1, 120'000LL) + math::mul_q16(n2, 24'000LL);
 }
 
-CaveSample sample_cave(const geology::GeologyContext& ctx,
-                       const WorldPosition& pos,
-                       const geology::GeologySample& geo) noexcept
-{
+CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& pos,
+                       const geology::GeologySample& geo) noexcept {
     CaveSample out{};
     const std::int64_t y_mm = global_y_mm(pos);
     out.water_table_y_mm = sample_water_table_y_mm(ctx, pos);
@@ -108,12 +103,8 @@ CaveSample sample_cave(const geology::GeologyContext& ctx,
     return out;
 }
 
-SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key,
-                                        std::int64_t ix,
-                                        std::int64_t iy,
-                                        std::int64_t iz,
-                                        int axis) noexcept
-{
+SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key, std::int64_t ix, std::int64_t iy, std::int64_t iz,
+                                        int axis) noexcept {
     SharedPortal3D p{};
     p.axis = axis;
     p.forced_spanning = is_forced_spanning_portal_3d(ix, iy, iz, axis);
@@ -146,10 +137,7 @@ SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key,
     return p;
 }
 
-CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
-                                    ChunkCoord3D chunk,
-                                    const CaveSample& cave_sample)
-{
+CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chunk, const CaveSample& cave_sample) {
     CaveSkeleton sk{};
     sk.chunk = chunk;
 
@@ -170,11 +158,9 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
         increment_philox_counter(st.counter);
         CaveNode cn{};
         cn.index = i;
-        cn.pos_mm = Vec3Mm{
-            3'000LL + static_cast<std::int64_t>(w[0] % 26'768u),
-            4'000LL + static_cast<std::int64_t>(w[1] % 24'768u),
-            3'000LL + static_cast<std::int64_t>(w[2] % 26'768u)
-        };
+        cn.pos_mm = Vec3Mm{3'000LL + static_cast<std::int64_t>(w[0] % 26'768u),
+                           4'000LL + static_cast<std::int64_t>(w[1] % 24'768u),
+                           3'000LL + static_cast<std::int64_t>(w[2] % 26'768u)};
         cn.radius_mm = 1'200 + static_cast<std::int32_t>(w[3] % 3'400u);
         cn.is_junction = ((w[3] & 7u) == 0u);
         cn.is_vertical_shaft = ((w[3] & 15u) == 3u);
@@ -190,18 +176,15 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
         e.radius_mm = std::min(na.radius_mm, nb.radius_mm);
         e.profile = cave_sample.profile;
 
-        const Vec3Mm mid{
-            (na.pos_mm.x + nb.pos_mm.x) / 2,
-            (na.pos_mm.y + nb.pos_mm.y) / 2,
-            (na.pos_mm.z + nb.pos_mm.z) / 2
-        };
+        const Vec3Mm mid{(na.pos_mm.x + nb.pos_mm.x) / 2, (na.pos_mm.y + nb.pos_mm.y) / 2,
+                         (na.pos_mm.z + nb.pos_mm.z) / 2};
         e.control_points = {na.pos_mm, mid, nb.pos_mm};
 
         const std::int64_t dx = nb.pos_mm.x - na.pos_mm.x;
         const std::int64_t dy = nb.pos_mm.y - na.pos_mm.y;
         const std::int64_t dz = nb.pos_mm.z - na.pos_mm.z;
-        const std::int64_t horiz = static_cast<std::int64_t>(isqrt128(
-            wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dz, dz))));
+        const std::int64_t horiz =
+            static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dz, dz))));
         const std::int64_t ady = (dy < 0) ? -dy : dy;
 
         // Capability graphs: G_walk, G_traverse, G_fluid (§7.2)
@@ -219,8 +202,8 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
             ++sk.g_traverse_edges;
         } else if (width_mm >= 680) {
             if (cave_sample.dy_water_mm <= -600) {
-                e.capability_mask |= static_cast<std::uint8_t>(world::TraversalCapability::Swim)
-                                  |  static_cast<std::uint8_t>(world::TraversalCapability::Dive);
+                e.capability_mask |= static_cast<std::uint8_t>(world::TraversalCapability::Swim) |
+                                     static_cast<std::uint8_t>(world::TraversalCapability::Dive);
             } else if (!gentle_slope) {
                 e.capability_mask |= static_cast<std::uint8_t>(world::TraversalCapability::Climb);
             } else {
@@ -256,13 +239,9 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key,
     return sk;
 }
 
-std::vector<SpeleothemInstance> generate_speleothems(
-    const WorldKey& world_key,
-    ChunkCoord3D chunk,
-    Vec3Mm chunk_origin_mm,
-    const CaveSample& cave_sample,
-    const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn)
-{
+std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk,
+                                                     Vec3Mm chunk_origin_mm, const CaveSample& cave_sample,
+                                                     const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn) {
     std::vector<SpeleothemInstance> out;
     if (!sdf_mm_fn) return out;
 
@@ -310,7 +289,8 @@ std::vector<SpeleothemInstance> generate_speleothems(
             SpeleothemInstance sp{};
             sp.kind = SpeleothemClass::SeleniteMegacrystal;
             sp.anchor_mm = Vec3Mm{gx, y_floor - 650, gz};
-            const std::int64_t len = std::min<std::int64_t>(11'000LL, std::max<std::int64_t>(3'500LL, y_ceil - y_floor));
+            const std::int64_t len =
+                std::min<std::int64_t>(11'000LL, std::max<std::int64_t>(3'500LL, y_ceil - y_floor));
             sp.tip_mm = Vec3Mm{gx + static_cast<std::int64_t>((w[3] % 2000u)) - 1000LL, y_floor + len, gz};
             sp.base_radius_mm = 320 + static_cast<std::int32_t>(w[3] % 280u);
             sp.root_burial_mm = -650;

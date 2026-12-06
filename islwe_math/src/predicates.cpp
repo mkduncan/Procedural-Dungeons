@@ -83,10 +83,8 @@ int int256_sign(const Int256& a) noexcept {
     return int256_is_neg(a) ? -1 : 1;
 }
 
-int orient2d_mm(std::int64_t ax, std::int64_t ay,
-                std::int64_t bx, std::int64_t by,
-                std::int64_t cx, std::int64_t cy) noexcept
-{
+int orient2d_mm(std::int64_t ax, std::int64_t ay, std::int64_t bx, std::int64_t by, std::int64_t cx,
+                std::int64_t cy) noexcept {
     // Widen differences to 128-bit before multiplying to remain immune even to INT64_MIN/MAX
     const Int256 bax = int256_sub(int256_from_i64(bx), int256_from_i64(ax));
     const Int256 bay = int256_sub(int256_from_i64(by), int256_from_i64(ay));

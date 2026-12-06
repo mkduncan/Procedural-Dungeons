@@ -26,13 +26,9 @@ inline std::int64_t manhattan_grid(GridCell a, GridCell b) noexcept {
 
 } // namespace
 
-MacroPathResult NavigationRuntime::find_macro_path_3d(
-    ChunkCoord3D start,
-    ChunkCoord3D goal,
-    std::uint8_t agent_capability_mask,
-    const PortalMaskFn& portal_fn,
-    std::int64_t search_radius_chunks)
-{
+MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkCoord3D goal,
+                                                      std::uint8_t agent_capability_mask, const PortalMaskFn& portal_fn,
+                                                      std::int64_t search_radius_chunks) {
     MacroPathResult res{};
     if (!portal_fn) return res;
     if (start == goal) {
@@ -60,9 +56,7 @@ MacroPathResult NavigationRuntime::find_macro_path_3d(
     open.push(OpenItem{manhattan3(start, goal) * 10, 0, start});
 
     static constexpr int kDirs[6][4] = {
-        { 1,  0,  0, 0}, {-1,  0,  0, 0},
-        { 0,  1,  0, 1}, { 0, -1,  0, 1},
-        { 0,  0,  1, 2}, { 0,  0, -1, 2},
+        {1, 0, 0, 0}, {-1, 0, 0, 0}, {0, 1, 0, 1}, {0, -1, 0, 1}, {0, 0, 1, 2}, {0, 0, -1, 2},
     };
 
     while (!open.empty()) {
@@ -107,14 +101,9 @@ MacroPathResult NavigationRuntime::find_macro_path_3d(
     return res;
 }
 
-LocalPathResult NavigationRuntime::find_local_path_3d(
-    Vec3Mm start_mm,
-    Vec3Mm goal_mm,
-    std::uint8_t agent_capability_mask,
-    const LocalSdfMmFn& sdf_mm_fn,
-    std::int64_t water_y_mm,
-    std::size_t max_expansions)
-{
+LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm,
+                                                      std::uint8_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
+                                                      std::int64_t water_y_mm, std::size_t max_expansions) {
     LocalPathResult res{};
     if (!sdf_mm_fn) return res;
     constexpr std::int64_t kCellMm = 512LL; // 512 mm local 3D voxel cell (§11.2)
@@ -134,10 +123,10 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
         return res;
     }
 
-    const bool can_fly   = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Fly)) != 0u;
+    const bool can_fly = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Fly)) != 0u;
     const bool can_climb = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Climb)) != 0u;
-    const bool can_swim  = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Swim)) != 0u;
-    const bool can_dive  = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Dive)) != 0u;
+    const bool can_swim = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Swim)) != 0u;
+    const bool can_dive = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Dive)) != 0u;
 
     struct OpenItem {
         std::int64_t f{};
@@ -157,9 +146,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
     best_g[s] = 0;
     open.push(OpenItem{manhattan_grid(s, g) * 10, 0, s});
 
-    static constexpr int kDirs[6][3] = {
-        {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
-    };
+    static constexpr int kDirs[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 
     std::size_t expanded = 0;
     while (!open.empty() && expanded < max_expansions) {

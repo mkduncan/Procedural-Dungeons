@@ -47,11 +47,16 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(generation::geology::rock_unit_by_id(id).id == id);
     }
     CHECK(generation::geology::depth_regime_from_y_mm(50'000LL) == generation::geology::DepthRegime::EpikarstVadose);
-    CHECK(generation::geology::depth_regime_from_y_mm(-300'000LL) == generation::geology::DepthRegime::EpiphreaticKarstCoal);
-    CHECK(generation::geology::depth_regime_from_y_mm(-1'000'000LL) == generation::geology::DepthRegime::DeepPhreaticHypogene);
-    CHECK(generation::geology::depth_regime_from_y_mm(-2'500'000LL) == generation::geology::DepthRegime::MesothermalSkarn);
-    CHECK(generation::geology::depth_regime_from_y_mm(-5'500'000LL) == generation::geology::DepthRegime::CratonicRadiolytic);
-    CHECK(generation::geology::depth_regime_from_y_mm(-8'500'000LL) == generation::geology::DepthRegime::AbyssalUltramafic);
+    CHECK(generation::geology::depth_regime_from_y_mm(-300'000LL) ==
+          generation::geology::DepthRegime::EpiphreaticKarstCoal);
+    CHECK(generation::geology::depth_regime_from_y_mm(-1'000'000LL) ==
+          generation::geology::DepthRegime::DeepPhreaticHypogene);
+    CHECK(generation::geology::depth_regime_from_y_mm(-2'500'000LL) ==
+          generation::geology::DepthRegime::MesothermalSkarn);
+    CHECK(generation::geology::depth_regime_from_y_mm(-5'500'000LL) ==
+          generation::geology::DepthRegime::CratonicRadiolytic);
+    CHECK(generation::geology::depth_regime_from_y_mm(-8'500'000LL) ==
+          generation::geology::DepthRegime::AbyssalUltramafic);
 
     // Verify intrusion aureole, dipping fault, and magnetite compass deflection exist across crust scan
     bool found_intr = false, found_aureole = false, found_fault = false, found_mag = false;
@@ -78,11 +83,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     lim_geo.rock_id = 2; // Soluble limestone
     lim_geo.effective_gsi = 72;
     auto wp_above = *offset_world_position(wp_ref, Vec3Mm{0, wt_y + 20'000LL, 0});
-    auto wp_at    = *offset_world_position(wp_ref, Vec3Mm{0, wt_y, 0});
+    auto wp_at = *offset_world_position(wp_ref, Vec3Mm{0, wt_y, 0});
     auto wp_below = *offset_world_position(wp_ref, Vec3Mm{0, wt_y - 20'000LL, 0});
-    CHECK(generation::speleogenesis::sample_cave(gctx, wp_above, lim_geo).process == generation::speleogenesis::CaveProcess::VadoseKarst);
-    CHECK(generation::speleogenesis::sample_cave(gctx, wp_at,    lim_geo).process == generation::speleogenesis::CaveProcess::EpiphreaticKeyhole);
-    CHECK(generation::speleogenesis::sample_cave(gctx, wp_below, lim_geo).process == generation::speleogenesis::CaveProcess::PhreaticConduit);
+    CHECK(generation::speleogenesis::sample_cave(gctx, wp_above, lim_geo).process ==
+          generation::speleogenesis::CaveProcess::VadoseKarst);
+    CHECK(generation::speleogenesis::sample_cave(gctx, wp_at, lim_geo).process ==
+          generation::speleogenesis::CaveProcess::EpiphreaticKeyhole);
+    CHECK(generation::speleogenesis::sample_cave(gctx, wp_below, lim_geo).process ==
+          generation::speleogenesis::CaveProcess::PhreaticConduit);
 
     // 4.3 Exact Millilitre Conservation in HydroGraph + FlashFloodGrid Surge + AMD
     auto rs = *config::resolve_rule_stack("default", seed);
@@ -94,14 +102,17 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     sulf_geo.ore.amd_reactive = true;
     sulf_geo.ore.emits_ch4 = true;
 
-    auto ch0 = generation::hydrology::make_hydro_chamber(wk, ChunkCoord3D{0, 0, 0}, 10'000, 18'000, 5000, 49152, false, sulf_geo);
-    auto ch1 = generation::hydrology::make_hydro_chamber(wk, ChunkCoord3D{1, 0, 0}, 2'000,  10'000, 5000, 8192,  true,  sulf_geo);
+    auto ch0 = generation::hydrology::make_hydro_chamber(wk, ChunkCoord3D{0, 0, 0}, 10'000, 18'000, 5000, 49152, false,
+                                                         sulf_geo);
+    auto ch1 =
+        generation::hydrology::make_hydro_chamber(wk, ChunkCoord3D{1, 0, 0}, 2'000, 10'000, 5000, 8192, true, sulf_geo);
     ch0.exposes_sulfide = true;
     ch1.exposes_sulfide = true;
     w.Hcal.chambers.push_back(ch0);
     w.Hcal.chambers.push_back(ch1);
     world::HydroConduitEdge edge{};
-    edge.node_a = 0; edge.node_b = 1;
+    edge.node_a = 0;
+    edge.node_b = 1;
     edge.crest_y_mm = 11'000;
     edge.conductance = 500;
     edge.aperture_u16 = 65535;
@@ -109,12 +120,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
     const std::int64_t initial_water_mL = simulation::total_hydro_water_mL(w);
     CHECK(initial_water_mL > 0);
-    for (int i = 0; i < 20; ++i) simulation::step_hydrology(w, 50);
+    for (int i = 0; i < 20; ++i)
+        simulation::step_hydrology(w, 50);
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
 
     CHECK(simulation::inject_flash_flood_surge(w, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 250'000LL, 1u));
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
-    for (int i = 0; i < 30; ++i) simulation::step_flash_flood_grids(w, 50);
+    for (int i = 0; i < 30; ++i)
+        simulation::step_flash_flood_grids(w, 50);
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
 
     // Multi-chunk coupled FlashFloodGrid boundary spillover (0,0,0) -> (0,0,1) + Hydrodynamic Surge Drag (§8.1.4)
@@ -126,7 +139,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // Gently southward-graded subterranean gallery floor sloping from (0,0,0) down into (0,0,1)
         for (int z = 0; z < 32; ++z) {
             for (int x = 0; x < 32; ++x) {
-                g0.floor_mm[static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x)]      = 2'000 - z * 40;
+                g0.floor_mm[static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x)] = 2'000 - z * 40;
                 nb_grid.floor_mm[static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x)] = 680 - z * 20;
             }
         }
@@ -138,8 +151,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL); // Exact 1 mL conservation across chunk seam.
         CHECK_MSG(w.Hcal.surge_grids[c001].water_mL[0u * 32u + 16u] > 0,
                   "Surge failed to spill across +Z chunk boundary into (0,0,1)");
-        const Vec3Mm drag_f = simulation::compute_surge_drag_force_mN(
-            w.Hcal.surge_grids[c000], 16, 31, Vec3Mm{0, 0, 0}, 5000);
+        const Vec3Mm drag_f =
+            simulation::compute_surge_drag_force_mN(w.Hcal.surge_grids[c000], 16, 31, Vec3Mm{0, 0, 0}, 5000);
         CHECK_MSG(drag_f.z > 0, "Expected positive +Z hydrodynamic surge drag force, got " + std::to_string(drag_f.z));
     }
 
@@ -148,7 +161,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     world::StructuralSpan iron_span{};
     iron_span.chunk = ChunkCoord3D{0, 0, 0};
     w.Rho.spans.push_back(iron_span);
-    for (int i = 0; i < 60; ++i) simulation::step_acid_mine_drainage(w, 1000);
+    for (int i = 0; i < 60; ++i)
+        simulation::step_acid_mine_drainage(w, 1000);
     CHECK(w.Hcal.chambers[0].pH_q8 < ph_before);
     CHECK(w.Rho.spans[0].iron_corrosion_u16 > 0);
 
@@ -164,9 +178,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const std::int64_t co2_tot_before = gc.gas_umol[0][2] + gc.gas_umol[1][2] + gc.gas_umol[2][2];
     const std::int64_t co2_z0_before = gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)];
     const std::int64_t ch4_z2_before = gc.gas_umol[2][static_cast<int>(world::GasSpecies::CH4)];
-    for (int i = 0; i < 20; ++i) simulation::step_three_zone_gases_and_wind(w, 250);
-    CHECK(gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)] > co2_z0_before); // CO2 sinks to floor sump
-    CHECK(gc.gas_umol[2][static_cast<int>(world::GasSpecies::CH4)] > ch4_z2_before); // CH4 rises to dome crown
+    for (int i = 0; i < 20; ++i)
+        simulation::step_three_zone_gases_and_wind(w, 250);
+    CHECK(gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)] > co2_z0_before);      // CO2 sinks to floor sump
+    CHECK(gc.gas_umol[2][static_cast<int>(world::GasSpecies::CH4)] > ch4_z2_before);      // CH4 rises to dome crown
     CHECK((gc.gas_umol[0][2] + gc.gas_umol[1][2] + gc.gas_umol[2][2]) == co2_tot_before); // Exact umol conservation.
 
     // Safety lamp thresholds
@@ -187,8 +202,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     w.Hcal.chambers[1].gas_umol[2] = {720'000, 200'000, 0, 80'000, 0, 0, 0, 0}; // 8.0% CH4 in Zone 2
     w.Rho.fires.clear();
     world::ActiveFire shielded{};
-    shielded.chamber_index = 1; shielded.gas_zone = 2; shielded.fuel_g = 500;
-    shielded.shielded_safety_lamp = true; shielded.active = true;
+    shielded.chamber_index = 1;
+    shielded.gas_zone = 2;
+    shielded.fuel_g = 500;
+    shielded.shielded_safety_lamp = true;
+    shielded.active = true;
     w.Rho.fires.push_back(shielded);
     auto rep_shielded = simulation::step_fire_and_deflagration(w, 50);
     CHECK(rep_shielded.firedamp_deflagrations == 0u);
@@ -203,26 +221,31 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         w_wind.Hcal.chambers.clear();
         w_wind.Hcal.conduits.clear();
         world::HydroChamberNode ca{}, cb{};
-        ca.capacity_mL = 2'000'000LL; cb.capacity_mL = 2'000'000LL;
-        ca.pressure_Pa = 104'500;     cb.pressure_Pa = 101'325;
+        ca.capacity_mL = 2'000'000LL;
+        cb.capacity_mL = 2'000'000LL;
+        ca.pressure_Pa = 104'500;
+        cb.pressure_Pa = 101'325;
         ca.gas_umol[1] = {750'000, 200'000, 10'000, 0, 0, 0, 0, 90'000}; // SmokeSpores tracer in chamber A
         cb.gas_umol[1] = {780'000, 209'000, 11'000, 0, 0, 0, 0, 0};
         w_wind.Hcal.chambers.push_back(ca);
         w_wind.Hcal.chambers.push_back(cb);
         world::HydroConduitEdge c_edge{};
-        c_edge.node_a = 0; c_edge.node_b = 1; c_edge.air_conductance = 600;
+        c_edge.node_a = 0;
+        c_edge.node_b = 1;
+        c_edge.air_conductance = 600;
         w_wind.Hcal.conduits.push_back(c_edge);
         auto sum_species = [&](std::size_t sp) -> std::int64_t {
             std::int64_t s = 0;
             for (const auto& ch : w_wind.Hcal.chambers)
-                for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][sp];
+                for (int z = 0; z < 3; ++z)
+                    s += ch.gas_umol[z][sp];
             return s;
         };
         const std::int64_t smoke_tot_0 = sum_species(static_cast<std::size_t>(world::GasSpecies::SmokeSpores));
-        for (int i = 0; i < 10; ++i) simulation::step_three_zone_gases_and_wind(w_wind, 100);
+        for (int i = 0; i < 10; ++i)
+            simulation::step_three_zone_gases_and_wind(w_wind, 100);
         const std::int64_t smoke_in_b = w_wind.Hcal.chambers[1].gas_umol[0][7] +
-                                        w_wind.Hcal.chambers[1].gas_umol[1][7] +
-                                        w_wind.Hcal.chambers[1].gas_umol[2][7];
+                                        w_wind.Hcal.chambers[1].gas_umol[1][7] + w_wind.Hcal.chambers[1].gas_umol[2][7];
         CHECK_MSG(smoke_in_b > 0, "Multi-chamber wind failed to advect SmokeSpores into downstream chamber");
         CHECK(sum_species(static_cast<std::size_t>(world::GasSpecies::SmokeSpores)) == smoke_tot_0);
     }
@@ -230,21 +253,31 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     // 4.5 Hoek-Brown Safety Factor (SF < 1.0 thin wide shale; SF > 2.0 thick limestone; deep rockburst)
     world::StructuralSpan weak_shale{};
     weak_shale.rock_unit_id = 3; // Shale
-    weak_shale.gsi = 34; weak_shale.sigma_ci_mpa = 22; weak_shale.density_kg_m3 = 2450;
-    weak_shale.span_mm = 18'000; weak_shale.arch_thickness_mm = 600; weak_shale.depth_m = 450;
+    weak_shale.gsi = 34;
+    weak_shale.sigma_ci_mpa = 22;
+    weak_shale.density_kg_m3 = 2450;
+    weak_shale.span_mm = 18'000;
+    weak_shale.arch_thickness_mm = 600;
+    weak_shale.depth_m = 450;
     const std::int64_t sf_weak = simulation::structure::compute_hoek_brown_sf_q16(weak_shale);
     CHECK_MSG(sf_weak < math::kOneQ16, "weak shale SF_q16=" + std::to_string(sf_weak));
 
     world::StructuralSpan strong_lime{};
     strong_lime.rock_unit_id = 2; // Limestone
-    strong_lime.gsi = 78; strong_lime.sigma_ci_mpa = 95; strong_lime.density_kg_m3 = 2650;
-    strong_lime.span_mm = 5'000; strong_lime.arch_thickness_mm = 3'500; strong_lime.depth_m = 120;
+    strong_lime.gsi = 78;
+    strong_lime.sigma_ci_mpa = 95;
+    strong_lime.density_kg_m3 = 2650;
+    strong_lime.span_mm = 5'000;
+    strong_lime.arch_thickness_mm = 3'500;
+    strong_lime.depth_m = 120;
     const std::int64_t sf_strong = simulation::structure::compute_hoek_brown_sf_q16(strong_lime);
     CHECK_MSG(sf_strong > 2 * math::kOneQ16, "strong limestone SF_q16=" + std::to_string(sf_strong));
 
     world::StructuralSpan deep_granite{};
     deep_granite.rock_unit_id = 1; // Brittle granite
-    deep_granite.gsi = 80; deep_granite.sigma_ci_mpa = 150; deep_granite.density_kg_m3 = 2700;
+    deep_granite.gsi = 80;
+    deep_granite.sigma_ci_mpa = 150;
+    deep_granite.density_kg_m3 = 2700;
     deep_granite.depth_m = 3600; // sigma_theta = 2.4 * 2700 * 9.81 * 3600 = 228 MPa > 0.45 * 150 = 67.5 MPa.
     CHECK(simulation::structure::check_deep_rockburst_risk(deep_granite));
 
@@ -264,7 +297,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const auto mine = generation::constructed::plan_mine(gctx, ChunkCoord3D{1, 0, 0}, wp_ref);
     CHECK(!mine.blocks.empty());
     world::SpatialAnchorChannel anchors{};
-    const auto settle = generation::constructed::plan_settlement(wk, ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, world::CultureId::Delver, anchors);
+    const auto settle = generation::constructed::plan_settlement(wk, ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0},
+                                                                 world::CultureId::Delver, anchors);
     CHECK(!settle.plots.empty());
 
     // 4.7 6-Mode Millimetre Physics & 2-Tier 3D A* Navigation
@@ -303,8 +337,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         if (p.x > 3850) return 3850 - p.x;
         return std::min(p.x - 3000, 3850 - p.x);
     };
-    const auto echo_res = physics::PhysicsWorld::survey_hammer_echolocation_probe(
-        Vec3Mm{0, 0, 0}, Vec3Mm{65536, 0, 0}, thin_wall_sdf, 12'000);
+    const auto echo_res = physics::PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm{0, 0, 0}, Vec3Mm{65536, 0, 0},
+                                                                                  thin_wall_sdf, 12'000);
     CHECK(echo_res.hit_surface);
     CHECK(echo_res.hollow_behind_wall);
     CHECK(echo_res.drumminess_pitch_ratio < 0.99f);
@@ -318,14 +352,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
                            : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
     };
-    const std::uint8_t cap_walk  = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+    const std::uint8_t cap_walk = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
     const std::uint8_t cap_climb = static_cast<std::uint8_t>(world::TraversalCapability::Climb);
-    const std::uint8_t cap_swim  = static_cast<std::uint8_t>(world::TraversalCapability::Swim);
-    const std::uint8_t cap_dive  = static_cast<std::uint8_t>(world::TraversalCapability::Dive);
-    const std::uint8_t cap_fly   = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
+    const std::uint8_t cap_swim = static_cast<std::uint8_t>(world::TraversalCapability::Swim);
+    const std::uint8_t cap_dive = static_cast<std::uint8_t>(world::TraversalCapability::Dive);
+    const std::uint8_t cap_fly = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
 
-    const auto mpath = navigation::NavigationRuntime::find_macro_path_3d(
-        ChunkCoord3D{0, 0, 0}, ChunkCoord3D{2, -1, 2}, cap_walk | cap_climb, portal_pred, 8);
+    const auto mpath = navigation::NavigationRuntime::find_macro_path_3d(ChunkCoord3D{0, 0, 0}, ChunkCoord3D{2, -1, 2},
+                                                                         cap_walk | cap_climb, portal_pred, 8);
     CHECK(mpath.found && mpath.chunks.size() >= 5u);
     CHECK(mpath.chunks.front() == (ChunkCoord3D{0, 0, 0}) && mpath.chunks.back() == (ChunkCoord3D{2, -1, 2}));
 
@@ -395,7 +429,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         Vec3Mm{1500, 768, 5600}, Vec3Mm{6000, 768, 5600}, cap_walk | cap_swim, room_with_wall_sdf, 2500LL, 1024u);
     CHECK(!lpath_no_dive.found);
     const auto lpath_dive_ok = navigation::NavigationRuntime::find_local_path_3d(
-        Vec3Mm{1500, 768, 5600}, Vec3Mm{6000, 768, 5600}, cap_walk | cap_swim | cap_dive, room_with_wall_sdf, 2500LL, 1024u);
+        Vec3Mm{1500, 768, 5600}, Vec3Mm{6000, 768, 5600}, cap_walk | cap_swim | cap_dive, room_with_wall_sdf, 2500LL,
+        1024u);
     CHECK(lpath_dive_ok.found && lpath_dive_ok.waypoints_mm.size() >= 8u);
 
     // Open vertical chimney ascent: Walk-only cannot climb mid-air, Climb and Fly succeed
@@ -413,7 +448,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_fly, open_chimney_sdf, -1'000'000LL, 1024u);
     CHECK(lpath_fly_local.found && lpath_fly_local.waypoints_mm.size() >= 6u);
 
-    // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§11.2, §11.3)
+    // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§11.2,
+    // §11.3)
     {
         // A. Two 500 mm stone crates dropped onto flat SDF floor y = 10,000 mm -> exact vertical stacking equilibrium.
         std::array<physics::RigidBodyMm, 2> stack_boxes{};
@@ -459,7 +495,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         physics::PhysicsWorld::step_rigid_bodies_and_constraints(load, rope, nullptr, 20);
         CHECK_MSG(rope[0].tension_mN == 0, "Slack unilateral rope reported non-zero tension!");
 
-        // Now hang load directly at 2,000 mm below piton anchor under gravity -> XPBD rope arrests fall & holds T ~= m*g (~98,100 mN).
+        // Now hang load directly at 2,000 mm below piton anchor under gravity -> XPBD rope arrests fall & holds T ~=
+        // m*g (~98,100 mN).
         load[0].pos_mm = Vec3Mm{0, 13'000, 0};
         load[0].vel_mm_s = Vec3Mm{0, -600, 0};
         for (int s = 0; s < 20; ++s) {
@@ -468,9 +505,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         const std::int64_t rdx = load[0].pos_mm.x - rope[0].world_anchor_mm.x;
         const std::int64_t rdy = load[0].pos_mm.y - rope[0].world_anchor_mm.y;
         const std::int64_t rdz = load[0].pos_mm.z - rope[0].world_anchor_mm.z;
-        const std::int64_t rope_dist = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(rdx * rdx + rdy * rdy + rdz * rdz)));
+        const std::int64_t rope_dist =
+            static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(rdx * rdx + rdy * rdy + rdz * rdz)));
         CHECK_MSG(rope_dist <= 2'005LL && rope[0].tension_mN > 80'000LL,
-                  "XPBD rope failed to arrest hanging load! dist=" + std::to_string(rope_dist) + " tension_mN=" + std::to_string(rope[0].tension_mN));
+                  "XPBD rope failed to arrest hanging load! dist=" + std::to_string(rope_dist) +
+                      " tension_mN=" + std::to_string(rope[0].tension_mN));
 
         // C. Telegraphed CombatSwingState Windup -> ActiveArc -> Recovery -> Idle
         physics::CombatSwingState swing{};
@@ -483,7 +522,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         physics::PhysicsWorld::step_combat_swing(swing, WorldTime{670}, false);
         CHECK(swing.phase == physics::CombatPhase::Idle);
 
-        // D. Rotational 3D Rigid-Body Dynamics: Principal Inertia, Off-Center Torque, Q16.16 Quaternion & Rolling Coupling (§11.3)
+        // D. Rotational 3D Rigid-Body Dynamics: Principal Inertia, Off-Center Torque, Q16.16 Quaternion & Rolling
+        // Coupling (§11.3)
         std::array<physics::RigidBodyMm, 1> spin_box{};
         spin_box[0].id = 10;
         spin_box[0].shape = physics::RigidShapeKind::Box;
@@ -500,10 +540,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         }
         const auto& q = spin_box[0].orient_q16;
         CHECK(q.x != 0 || q.y != 0 || q.z != 0);
-        const std::uint64_t qn2 = static_cast<std::uint64_t>(static_cast<std::int64_t>(q.x) * q.x +
-                                                             static_cast<std::int64_t>(q.y) * q.y +
-                                                             static_cast<std::int64_t>(q.z) * q.z +
-                                                             static_cast<std::int64_t>(q.w) * q.w);
+        const std::uint64_t qn2 =
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(q.x) * q.x + static_cast<std::int64_t>(q.y) * q.y +
+                                       static_cast<std::int64_t>(q.z) * q.z + static_cast<std::int64_t>(q.w) * q.w);
         const std::int64_t q_len = static_cast<std::int64_t>(isqrt64(qn2));
         CHECK_MSG(std::llabs(q_len - 65536LL) <= 8LL, "Quaternion norm drifted: " + std::to_string(q_len));
         const auto basis = physics::PhysicsWorld::quat_to_basis3(q);
@@ -535,12 +574,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         auto& g1 = simulation::enable_spatial_gas_grid(wg, ChunkCoord3D{1, 0, 0}, 0u, 650, 0);
         (void)g1;
         // Inject concentrated CH4 in floor sump near East boundary + CO2 in ceiling dome
-        g0.gas_umol[world::SpatialGasGrid::cell_index(15, 0, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)] += 450'000LL;
-        g0.gas_umol[world::SpatialGasGrid::cell_index(8, 2, 8)][static_cast<std::size_t>(world::GasSpecies::CO2)] += 450'000LL;
+        g0.gas_umol[world::SpatialGasGrid::cell_index(15, 0, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)] +=
+            450'000LL;
+        g0.gas_umol[world::SpatialGasGrid::cell_index(8, 2, 8)][static_cast<std::size_t>(world::GasSpecies::CO2)] +=
+            450'000LL;
 
         const std::int64_t tot_ch4_0 = simulation::total_spatial_gas_umol(wg, world::GasSpecies::CH4);
         const std::int64_t tot_co2_0 = simulation::total_spatial_gas_umol(wg, world::GasSpecies::CO2);
-        const std::int64_t tot_o2_0  = simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2);
+        const std::int64_t tot_o2_0 = simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2);
 
         for (int s = 0; s < 30; ++s) {
             simulation::step_spatial_gas_grids(wg, 50);
@@ -548,23 +589,25 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::CH4) == tot_ch4_0);
         CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::CO2) == tot_co2_0);
-        CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2)  == tot_o2_0);
+        CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2) == tot_o2_0);
 
         const auto& g0_after = wg.Hcal.gas_grids.at(ChunkCoord3D{0, 0, 0});
         const auto& g1_after = wg.Hcal.gas_grids.at(ChunkCoord3D{1, 0, 0});
         // Buoyancy lifted CH4 to ceiling zone 2 and sank CO2 to floor zone 0
-        CHECK(g0_after.gas_umol[world::SpatialGasGrid::cell_index(15, 2, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)] > 50'000LL);
-        CHECK(g0_after.gas_umol[world::SpatialGasGrid::cell_index(8, 0, 8)][static_cast<std::size_t>(world::GasSpecies::CO2)] > 50'000LL);
+        CHECK(g0_after.gas_umol[world::SpatialGasGrid::cell_index(15, 2, 8)]
+                               [static_cast<std::size_t>(world::GasSpecies::CH4)] > 50'000LL);
+        CHECK(g0_after.gas_umol[world::SpatialGasGrid::cell_index(8, 0, 8)]
+                               [static_cast<std::size_t>(world::GasSpecies::CO2)] > 50'000LL);
         // Eastward draft advected CH4 across chunk boundary into (1,0,0)
         std::int64_t east_ch4 = 0;
         for (int y = 0; y < world::SpatialGasGrid::kDimY; ++y) {
-            east_ch4 += g1_after.gas_umol[world::SpatialGasGrid::cell_index(0, y, 8)][static_cast<std::size_t>(world::GasSpecies::CH4)];
+            east_ch4 += g1_after.gas_umol[world::SpatialGasGrid::cell_index(0, y, 8)]
+                                         [static_cast<std::size_t>(world::GasSpecies::CH4)];
         }
         CHECK_MSG(east_ch4 > 0, "SpatialGasGrid failed to advect CH4 eastward into neighbor chunk (1,0,0)");
         const auto lamp_ceil = simulation::sample_spatial_gas_lamp(g0_after, 31.0f, 2u, 16.5f);
         CHECK(lamp_ceil.ch4_permille > 0);
     }
 }
-
 
 } // namespace islwe::tests

@@ -12,24 +12,18 @@ using namespace detail;
 // =============================================================================
 // Live 3D NPC Sensory AI, Hostile Predators, Fauna Kinematics, Minecarts & Flares
 // =============================================================================
-void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, float cam_lz,
-                                                 FpsControllerState& ctrl,
-                                                 float dt_s,
-                                                 float* out_proj_impact_mps,
-                                                 bool* out_proj_water_splash,
-                                                 LivingWorldAudioEvents* out_events,
-                                                 float cam_yaw)
-{
+void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, float cam_lz, FpsControllerState& ctrl,
+                                                 float dt_s, float* out_proj_impact_mps, bool* out_proj_water_splash,
+                                                 LivingWorldAudioEvents* out_events, float cam_yaw) {
     const float dt = std::clamp(dt_s, 0.001f, 0.05f);
     const float player_gx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
     const float player_gy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
     const float player_gz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
     const float player_spd = std::sqrt(ctrl.vx * ctrl.vx + ctrl.vz * ctrl.vz);
-    std::int32_t player_sound_db = ctrl.footstep_this_frame
-        ? (ctrl.crouching ? 26 : (player_spd > 5.5f ? 64 : 48))
-        : (player_spd > 1.2f ? 35 : 10);
+    std::int32_t player_sound_db = ctrl.footstep_this_frame ? (ctrl.crouching ? 26 : (player_spd > 5.5f ? 64 : 48))
+                                                            : (player_spd > 1.2f ? 35 : 10);
     if (ctrl.stepped_mycelium_this_frame) player_sound_db = std::max(player_sound_db, 68);
-    if (ctrl.hammer_swing_phase > 0.85f)  player_sound_db = std::max(player_sound_db, 72);
+    if (ctrl.hammer_swing_phase > 0.85f) player_sound_db = std::max(player_sound_db, 72);
 
     if (out_proj_impact_mps) *out_proj_impact_mps = 0.0f;
     if (out_proj_water_splash) *out_proj_water_splash = false;
@@ -42,8 +36,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const float wx = gx - player_gx, wz = gz - player_gz;
         const float world_az = std::atan2(wx, -wz);
         float rel = world_az - cam_yaw;
-        while (rel >  kPiF) rel -= 2.0f * kPiF;
-        while (rel < -kPiF) rel += 2.0f * kPiF;
+        while (rel > kPiF)
+            rel -= 2.0f * kPiF;
+        while (rel < -kPiF)
+            rel += 2.0f * kPiF;
         return rel;
     };
 
@@ -76,16 +72,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         e.nav_waypoints.clear();
         e.nav_wp_idx = 0;
 
-        const Vec3Mm s_mm{
-            static_cast<std::int64_t>(std::llround(e.gx * 1000.0)),
-            static_cast<std::int64_t>(std::llround((e.gy + 0.72f) * 1000.0)),
-            static_cast<std::int64_t>(std::llround(e.gz * 1000.0))
-        };
-        const Vec3Mm g_mm{
-            static_cast<std::int64_t>(std::llround(goal_gx * 1000.0)),
-            static_cast<std::int64_t>(std::llround((goal_gy + 0.72f) * 1000.0)),
-            static_cast<std::int64_t>(std::llround(goal_gz * 1000.0))
-        };
+        const Vec3Mm s_mm{static_cast<std::int64_t>(std::llround(e.gx * 1000.0)),
+                          static_cast<std::int64_t>(std::llround((e.gy + 0.72f) * 1000.0)),
+                          static_cast<std::int64_t>(std::llround(e.gz * 1000.0))};
+        const Vec3Mm g_mm{static_cast<std::int64_t>(std::llround(goal_gx * 1000.0)),
+                          static_cast<std::int64_t>(std::llround((goal_gy + 0.72f) * 1000.0)),
+                          static_cast<std::int64_t>(std::llround(goal_gz * 1000.0))};
 
         auto sdf_fn = [&](Vec3Mm pos_mm) -> std::int64_t {
             const float gx_p = static_cast<float>(pos_mm.x) * 0.001f;
@@ -95,24 +87,23 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 std::hypot(gx_p - home_p.down_shaft_x, gz_p - home_p.down_shaft_z) < home_p.down_shaft_r + 1.25f) {
                 return 600LL; // Treat open 33m vertical drop shaft as solid keep-out hazard.
             }
-            const float d_m = eval_local_collision_sdf(gx_p - origin_gx, gy_p - origin_gy, gz_p - origin_gz,
-                                                       nullptr, nullptr, e.id);
+            const float d_m =
+                eval_local_collision_sdf(gx_p - origin_gx, gy_p - origin_gy, gz_p - origin_gz, nullptr, nullptr, e.id);
             return static_cast<std::int64_t>(std::llround(d_m * 1000.0f));
         };
 
         const std::uint8_t cap = static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
                                  static_cast<std::uint8_t>(world::TraversalCapability::Climb);
-        const std::int64_t wy_mm = home_p.has_water
-            ? static_cast<std::int64_t>(std::llround(effective_chunk_water_y(home_p) * 1000.0))
-            : -1'000'000'000LL;
+        const std::int64_t wy_mm =
+            home_p.has_water ? static_cast<std::int64_t>(std::llround(effective_chunk_water_y(home_p) * 1000.0))
+                             : -1'000'000'000LL;
         const auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u);
 
         if (astar.found && astar.waypoints_mm.size() >= 2u) {
             std::vector<std::array<float, 3>> raw;
             raw.reserve(astar.waypoints_mm.size() + 1u);
             for (const auto& w : astar.waypoints_mm) {
-                raw.push_back({static_cast<float>(w.x) * 0.001f,
-                               static_cast<float>(w.y) * 0.001f - 0.72f,
+                raw.push_back({static_cast<float>(w.x) * 0.001f, static_cast<float>(w.y) * 0.001f - 0.72f,
                                static_cast<float>(w.z) * 0.001f});
             }
             raw.back()[0] = goal_gx;
@@ -129,13 +120,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         const float sx = raw[cur_i][0] + (raw[test_i][0] - raw[cur_i][0]) * t;
                         const float sy = raw[cur_i][1] + (raw[test_i][1] - raw[cur_i][1]) * t + 0.72f;
                         const float sz = raw[cur_i][2] + (raw[test_i][2] - raw[cur_i][2]) * t;
-                        if (home_p.portal_down &&
-                            std::hypot(sx - home_p.down_shaft_x, sz - home_p.down_shaft_z) < home_p.down_shaft_r + 1.25f) {
+                        if (home_p.portal_down && std::hypot(sx - home_p.down_shaft_x, sz - home_p.down_shaft_z) <
+                                                      home_p.down_shaft_r + 1.25f) {
                             clear = false;
                             break;
                         }
-                        if (eval_local_collision_sdf(sx - origin_gx, sy - origin_gy, sz - origin_gz,
-                                                     nullptr, nullptr, e.id) > -0.40f) {
+                        if (eval_local_collision_sdf(sx - origin_gx, sy - origin_gy, sz - origin_gz, nullptr, nullptr,
+                                                     e.id) > -0.40f) {
                             clear = false;
                             break;
                         }
@@ -151,11 +142,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     };
 
     // Helper: Smooth inertial steering + collision-SDF obstacle sliding + drop-shaft keepout + floor grounding.
-    auto steer_and_ground_walker = [&](WorldInteractiveEntity& e,
-                                       float wish_vx, float wish_vz,
-                                       float accel, float max_turn_rate,
-                                       float desired_yaw, bool force_desired_yaw,
-                                       float gait_freq, const ChunkPlan& home_p) {
+    auto steer_and_ground_walker = [&](WorldInteractiveEntity& e, float wish_vx, float wish_vz, float accel,
+                                       float max_turn_rate, float desired_yaw, bool force_desired_yaw, float gait_freq,
+                                       const ChunkPlan& home_p) {
         if (home_p.portal_down) {
             const float sdx = e.gx - home_p.down_shaft_x;
             const float sdz = e.gz - home_p.down_shaft_z;
@@ -250,9 +239,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
             simulation::SensoryQuery sq{};
             sq.observer_is_blind_troglomorph = false;
-            sq.target_illuminance_millilux = ctrl.lantern_lit
-                ? static_cast<std::int32_t>(85000.0f / (1.0f + 0.18f * dist_m * dist_m))
-                : 0;
+            sq.target_illuminance_millilux =
+                ctrl.lantern_lit ? static_cast<std::int32_t>(85000.0f / (1.0f + 0.18f * dist_m * dist_m)) : 0;
             sq.distance_mm = static_cast<std::int32_t>(dist_m * 1000.0f);
             sq.emitted_sound_db = player_sound_db;
             const auto sres = simulation::evaluate_sensory_detection(sq);
@@ -275,21 +263,23 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 steer_and_ground_walker(e, 0.0f, 0.0f, 6.5f, 2.4f, e.yaw, false, 3.4f, *home_p);
             } else {
                 if (e.nav_waypoints.empty() || e.nav_wp_idx >= e.nav_waypoints.size() || e.nav_repath_timer_s <= 0.0f) {
-                    static constexpr std::array<std::pair<float, float>, 4> kOffsets = {{
-                        { 2.4f,  1.8f}, {-2.4f,  1.8f}, {-2.2f, -2.0f}, { 2.2f, -2.0f}
-                    }};
+                    static constexpr std::array<std::pair<float, float>, 4> kOffsets = {
+                        {{2.4f, 1.8f}, {-2.4f, 1.8f}, {-2.2f, -2.0f}, {2.2f, -2.0f}}};
                     float gx_goal = e.base_gx, gz_goal = e.base_gz;
                     for (int tries = 0; tries < 4; ++tries) {
                         const auto& off = kOffsets[(e.patrol_idx + static_cast<std::uint8_t>(tries)) & 3u];
                         const float cx_t = home_p->hub_cx + off.first;
                         const float cz_t = home_p->hub_cz + off.second;
                         const bool clear_shaft = !home_p->portal_down ||
-                            (std::hypot(cx_t - home_p->down_shaft_x, cz_t - home_p->down_shaft_z) > home_p->down_shaft_r + 1.9f);
+                                                 (std::hypot(cx_t - home_p->down_shaft_x, cz_t - home_p->down_shaft_z) >
+                                                  home_p->down_shaft_r + 1.9f);
                         if (clear_shaft &&
-                            eval_local_collision_sdf(cx_t - origin_gx, (home_p->floor_y - origin_gy) + 0.85f, cz_t - origin_gz) < -0.52f) {
+                            eval_local_collision_sdf(cx_t - origin_gx, (home_p->floor_y - origin_gy) + 0.85f,
+                                                     cz_t - origin_gz) < -0.52f) {
                             gx_goal = cx_t;
                             gz_goal = cz_t;
-                            e.patrol_idx = static_cast<std::uint8_t>((e.patrol_idx + static_cast<std::uint8_t>(tries)) & 3u);
+                            e.patrol_idx =
+                                static_cast<std::uint8_t>((e.patrol_idx + static_cast<std::uint8_t>(tries)) & 3u);
                             break;
                         }
                     }
@@ -326,15 +316,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const bool is_blind_stalker = (e.subtype == 0u);
             simulation::SensoryQuery sq{};
             sq.observer_is_blind_troglomorph = is_blind_stalker;
-            sq.target_illuminance_millilux = ctrl.lantern_lit
-                ? static_cast<std::int32_t>(75000.0f / (1.0f + 0.16f * dist_m * dist_m))
-                : 0;
+            sq.target_illuminance_millilux =
+                ctrl.lantern_lit ? static_cast<std::int32_t>(75000.0f / (1.0f + 0.16f * dist_m * dist_m)) : 0;
             sq.distance_mm = static_cast<std::int32_t>(dist_m * 1000.0f);
             sq.emitted_sound_db = player_sound_db;
             const auto sres = simulation::evaluate_sensory_detection(sq);
-            const bool fresh_detect = (!ctrl.free_fly && !ctrl.is_dead) &&
-                                      (sres.detected_by_sight || sres.detected_by_hearing ||
-                                       (ctrl.stepped_mycelium_this_frame && dist_m < 20.0f));
+            const bool fresh_detect =
+                (!ctrl.free_fly && !ctrl.is_dead) && (sres.detected_by_sight || sres.detected_by_hearing ||
+                                                      (ctrl.stepped_mycelium_this_frame && dist_m < 20.0f));
             if (fresh_detect && dist_m < 17.5f && std::fabs(dy) < 5.0f) {
                 if (e.alert_hold_s <= 0.0f && e.vocal_cooldown_s <= 0.0f && out_events) {
                     out_events->predator_shriek = true;
@@ -399,7 +388,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     }
                 } else {
                     e.windup_s = std::max(0.0f, e.windup_s - dt * 2.0f);
-                    if (e.nav_repath_timer_s <= 0.0f || e.nav_waypoints.empty() || e.nav_wp_idx >= e.nav_waypoints.size()) {
+                    if (e.nav_repath_timer_s <= 0.0f || e.nav_waypoints.empty() ||
+                        e.nav_wp_idx >= e.nav_waypoints.size()) {
                         plan_smooth_entity_path(e, e.last_target_gx, home_p->floor_y, e.last_target_gz, *home_p);
                         e.nav_repath_timer_s = 0.45f;
                     }
@@ -410,7 +400,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         const auto& wp = e.nav_waypoints[e.nav_wp_idx];
                         const float wdx = wp[0] - e.gx, wdz = wp[2] - e.gz;
                         const float wd = std::hypot(wdx, wdz);
-                        if (wd < 0.70f) ++e.nav_wp_idx;
+                        if (wd < 0.70f)
+                            ++e.nav_wp_idx;
                         else {
                             wvx = (wdx / wd) * chase_spd;
                             wvz = (wdz / wd) * chase_spd;
@@ -446,9 +437,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
                 if (is_blind_stalker && dist_m < 24.0f && e.vocal_cooldown_s <= 0.0f && out_events &&
                     out_events->predator_mimic_speech.empty()) {
-                    out_events->predator_mimic_speech = ((frame_counter_ & 1u) == 0u)
-                        ? "Over here, hold the light."
-                        : "Help, below the stone.";
+                    out_events->predator_mimic_speech =
+                        ((frame_counter_ & 1u) == 0u) ? "Over here, hold the light." : "Help, below the stone.";
                     out_events->predator_az_rad = az_from_cam(e.gx, e.gz);
                     e.vocal_cooldown_s = 9.5f;
                 }
@@ -492,8 +482,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             } else if (e.subtype == 2u || e.subtype == 3u) {
                 const float tx_f = e.base_gx + std::cos(ph * 0.8f) * 1.1f;
                 const float tz_f = e.base_gz + std::sin(ph) * 0.9f;
-                steer_and_ground_walker(e, (tx_f - e.gx) * 1.8f, (tz_f - e.gz) * 1.8f,
-                                        5.5f, 4.0f, e.yaw, false, 3.0f, *home_p);
+                steer_and_ground_walker(e, (tx_f - e.gx) * 1.8f, (tz_f - e.gz) * 1.8f, 5.5f, 4.0f, e.yaw, false, 3.0f,
+                                        *home_p);
                 if (e.subtype == 3u && !stalker_nearby && !e.alerted_sound && dist_m < 18.0f &&
                     e.vocal_cooldown_s <= 0.0f && out_events && !out_events->fauna_call) {
                     out_events->fauna_call = true;
@@ -526,8 +516,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             if (std::fabs(e.vz) > 0.02f) {
                 e.gz += e.vz * dt;
                 e.vz *= std::max(0.0f, 1.0f - dt * 0.85f);
-                if (e.gz < e.rail_min_z) { e.gz = e.rail_min_z; e.vz = -e.vz * 0.45f; }
-                if (e.gz > e.rail_max_z) { e.gz = e.rail_max_z; e.vz = -e.vz * 0.45f; }
+                if (e.gz < e.rail_min_z) {
+                    e.gz = e.rail_min_z;
+                    e.vz = -e.vz * 0.45f;
+                }
+                if (e.gz > e.rail_max_z) {
+                    e.gz = e.rail_max_z;
+                    e.vz = -e.vz * 0.45f;
+                }
             }
         } else if (e.kind == InteractiveKind::HoistLift) {
             const float target_y = e.toggled ? e.rail_min_z : e.rail_max_z;
@@ -595,11 +591,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         std::lock_guard<std::mutex> lk(cache_mtx_);
         std::size_t wi = 0;
         for (auto& dst : entities_) {
-            while (wi < ents_work.size() && ents_work[wi].id != dst.id) ++wi;
+            while (wi < ents_work.size() && ents_work[wi].id != dst.id)
+                ++wi;
             if (wi < ents_work.size() && ents_work[wi].id == dst.id && dst.active) {
                 const auto& src = ents_work[wi];
-                dst.gx = src.gx; dst.gy = src.gy; dst.gz = src.gz;
-                dst.vx = src.vx; dst.vy = src.vy; dst.vz = src.vz;
+                dst.gx = src.gx;
+                dst.gy = src.gy;
+                dst.gz = src.gz;
+                dst.vx = src.vx;
+                dst.vy = src.vy;
+                dst.vz = src.vz;
                 dst.yaw = src.yaw;
                 dst.windup_s = src.windup_s;
                 dst.attack_cooldown_s = src.attack_cooldown_s;
@@ -636,30 +637,30 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             if (out_events) out_events->firedamp_deflagration = true;
             const float bdx = player_gx - pr.gx, bdz = player_gz - pr.gz;
             const float bd = std::max(std::hypot(bdx, bdz), 0.5f);
-                if (bd < 10.0f) {
-                    apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration");
-                    ctrl.vx += (bdx / bd) * (12.0f / bd);
-                    ctrl.vz += (bdz / bd) * (12.0f / bd);
-                    ctrl.camera_roll_rad = 0.16f;
-                }
-                {
-                    std::lock_guard<std::mutex> lk(cache_mtx_);
-                    for (auto& pp : physics_props_) {
-                        if (!pp.active || pp.home_chunk != pplan->coord) continue;
-                        const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f - pr.gx;
-                        const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f - pr.gz;
-                        const float pd = std::max(std::hypot(px, pz), 0.4f);
-                        if (pd < 11.0f) {
-                            const float imp_mm_s = (8500.0f / pd);
-                            pp.body.vel_mm_s.x += static_cast<std::int64_t>((px / pd) * imp_mm_s);
-                            pp.body.vel_mm_s.y += 2600LL;
-                            pp.body.vel_mm_s.z += static_cast<std::int64_t>((pz / pd) * imp_mm_s);
-                            pp.body.sleeping = false;
-                        }
+            if (bd < 10.0f) {
+                apply_player_damage(ctrl, 42.0f * (1.0f - bd / 10.0f), "Firedamp CH4 deflagration");
+                ctrl.vx += (bdx / bd) * (12.0f / bd);
+                ctrl.vz += (bdz / bd) * (12.0f / bd);
+                ctrl.camera_roll_rad = 0.16f;
+            }
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                for (auto& pp : physics_props_) {
+                    if (!pp.active || pp.home_chunk != pplan->coord) continue;
+                    const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f - pr.gx;
+                    const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f - pr.gz;
+                    const float pd = std::max(std::hypot(px, pz), 0.4f);
+                    if (pd < 11.0f) {
+                        const float imp_mm_s = (8500.0f / pd);
+                        pp.body.vel_mm_s.x += static_cast<std::int64_t>((px / pd) * imp_mm_s);
+                        pp.body.vel_mm_s.y += 2600LL;
+                        pp.body.vel_mm_s.z += static_cast<std::int64_t>((pz / pd) * imp_mm_s);
+                        pp.body.sleeping = false;
                     }
                 }
-                continue;
             }
+            continue;
+        }
 
         const float wy = effective_chunk_water_y(*pplan);
         if (pplan->has_water && pr.gy < wy) {
@@ -724,7 +725,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (!pp.active || pp.home_chunk != origin_chunk_) continue;
                 // Couple barometric cave draft onto XPBD hanging lanterns + player body push onto crates/boulders
                 if (pp.kind == PhysicsPropKind::HangingLantern) {
-                    const float gust = std::sin(static_cast<float>(frame_counter_) * 0.045f + static_cast<float>(pp.body.id));
+                    const float gust =
+                        std::sin(static_cast<float>(frame_counter_) * 0.045f + static_cast<float>(pp.body.id));
                     pp.body.vel_mm_s.x += static_cast<std::int64_t>((cur_p->wind_vx * 180.0f + gust * 95.0f) * dt);
                     pp.body.vel_mm_s.z += static_cast<std::int64_t>((cur_p->wind_vz * 180.0f - gust * 75.0f) * dt);
                 } else if (!ctrl.free_fly && !ctrl.is_dead) {
@@ -763,20 +765,20 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             } else if (cur_p->has_water && cur_p->portal_e) {
                 flood_v.x = 380;
             }
-            const std::int64_t wy_mm = cur_p->has_water
-                ? static_cast<std::int64_t>(std::llround(effective_chunk_water_y(*cur_p) * 1000.0f))
-                : (std::numeric_limits<std::int64_t>::min() / 2);
+            const std::int64_t wy_mm =
+                cur_p->has_water ? static_cast<std::int64_t>(std::llround(effective_chunk_water_y(*cur_p) * 1000.0f))
+                                 : (std::numeric_limits<std::int64_t>::min() / 2);
 
             auto rock_sdf_mm = [&](Vec3Mm pos_mm) -> std::int64_t {
-                const float d_m = eval_world_sdf_3d(static_cast<double>(pos_mm.x) * 0.001,
-                                                    static_cast<double>(pos_mm.y) * 0.001,
-                                                    static_cast<double>(pos_mm.z) * 0.001, nb_phys);
+                const float d_m =
+                    eval_world_sdf_3d(static_cast<double>(pos_mm.x) * 0.001, static_cast<double>(pos_mm.y) * 0.001,
+                                      static_cast<double>(pos_mm.z) * 0.001, nb_phys);
                 // Matches eval_world_sdf_3d sign convention: <0 in open air, >0 inside solid rock.
                 return static_cast<std::int64_t>(std::llround(d_m * 1000.0f));
             };
 
-            physics::PhysicsWorld::step_rigid_bodies_and_constraints(
-                bodies_step, tethers_step, rock_sdf_mm, step_ms, flood_v, wy_mm);
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(bodies_step, tethers_step, rock_sdf_mm, step_ms,
+                                                                     flood_v, wy_mm);
 
             std::lock_guard<std::mutex> lk(cache_mtx_);
             std::size_t ti = 0;
@@ -784,16 +786,15 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const std::size_t idx = prop_indices[bi];
                 if (idx >= physics_props_.size()) continue;
                 auto& dst = physics_props_[idx];
-                const Vec3Mm dv{
-                    bodies_step[bi].vel_mm_s.x - prev_vels[bi].x,
-                    bodies_step[bi].vel_mm_s.y - prev_vels[bi].y,
-                    bodies_step[bi].vel_mm_s.z - prev_vels[bi].z
-                };
+                const Vec3Mm dv{bodies_step[bi].vel_mm_s.x - prev_vels[bi].x,
+                                bodies_step[bi].vel_mm_s.y - prev_vels[bi].y,
+                                bodies_step[bi].vel_mm_s.z - prev_vels[bi].z};
                 const float dv_mps = std::sqrt(static_cast<float>(dv.x * dv.x + dv.y * dv.y + dv.z * dv.z)) * 0.001f;
                 if (dv_mps > 2.2f && out_events && dv_mps > out_events->prop_impact_mps) {
                     out_events->prop_impact_mps = dv_mps;
-                    out_events->prop_impact_mat = (dst.kind == PhysicsPropKind::HangingLantern) ? 3u
-                                                : ((dst.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u);
+                    out_events->prop_impact_mat = (dst.kind == PhysicsPropKind::HangingLantern)
+                                                      ? 3u
+                                                      : ((dst.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u);
                 }
                 dst.body = bodies_step[bi];
                 if (dst.has_tether && ti < tethers_step.size()) {
@@ -803,14 +804,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     const float dz_t = static_cast<float>(dst.body.pos_mm.z - dst.tether.world_anchor_mm.z);
                     const float len_t = std::max(dy_t, 250.0f);
                     dst.pitch_tilt = std::clamp(dz_t / len_t, -0.55f, 0.55f);
-                    dst.roll_tilt  = std::clamp(-dx_t / len_t, -0.55f, 0.55f);
+                    dst.roll_tilt = std::clamp(-dx_t / len_t, -0.55f, 0.55f);
                 }
             }
         }
 
         // Step incandescent 3D hammer-strike ballistic sparks
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (std::size_t si = 0; si < spark_particles_.size(); ) {
+        for (std::size_t si = 0; si < spark_particles_.size();) {
             auto& sp = spark_particles_[si];
             sp.life_s -= dt;
             if (sp.life_s <= 0.0f) {

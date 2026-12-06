@@ -29,9 +29,8 @@ struct ManifestAuditReport {
 };
 
 // Writes structured canonical JSON support bundle + BLAKE3 file integrity manifest
-[[nodiscard]] Result<std::filesystem::path> write_support_bundle(
-    const std::filesystem::path& out_dir,
-    const SupportBundleSpec& spec);
+[[nodiscard]] Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& out_dir,
+                                                                 const SupportBundleSpec& spec);
 
 // Audits a written manifest JSON verifying BLAKE3 hashes of every referenced file
 [[nodiscard]] ManifestAuditReport audit_manifest_integrity(const std::filesystem::path& manifest_json_path);

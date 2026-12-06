@@ -14,9 +14,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     spawned_entity_chunks_[plan.coord] = true;
 
     const auto c = plan.coord;
-    const std::uint64_t id_base = (static_cast<std::uint64_t>(c.x & 0xFFFF) << 32)
-                                ^ (static_cast<std::uint64_t>(c.y & 0xFFFF) << 16)
-                                ^ static_cast<std::uint64_t>(c.z & 0xFFFF);
+    const std::uint64_t id_base = (static_cast<std::uint64_t>(c.x & 0xFFFF) << 32) ^
+                                  (static_cast<std::uint64_t>(c.y & 0xFFFF) << 16) ^
+                                  static_cast<std::uint64_t>(c.z & 0xFFFF);
 
     // 1. Culturally-authentic NPC Surveyor / Miner / Warden in key landmarks & ~35% of caverns
     const bool landmark = (std::llabs(c.x) <= 1 && std::llabs(c.y) <= 1 && std::llabs(c.z) <= 1);
@@ -28,24 +28,30 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         if (plan.archetype == ChunkArchetype::AncientDungeon) {
             npc.subtype = 2u; // Warden
             npc.name = (c.x == 0 && c.y == 0 && c.z == 0) ? "Warden-Surveyor Torvath" : "Ironwatch Sentinel";
-            npc.speech_or_lore = (c.x == 0 && c.y == 0 && c.z == 0)
-                ? "Hold the lamp high. Beyond the north arch lies a blind Echo Stalker, and a secret vault hides behind these stone walls."
-                : "Keep quiet when moving north. The blind stalkers hunt by sound and floor vibrations.";
+            npc.speech_or_lore =
+                (c.x == 0 && c.y == 0 && c.z == 0)
+                    ? "Hold the lamp high. Beyond the north arch lies a blind Echo Stalker, and a secret vault hides "
+                      "behind these stone walls."
+                    : "Keep quiet when moving north. The blind stalkers hunt by sound and floor vibrations.";
         } else if (plan.archetype == ChunkArchetype::DelverMine) {
             npc.subtype = 0u; // Delver
             npc.name = "Master Delver Khar-Bram";
-            npc.speech_or_lore = "Rich sulfide seam on these walls! Watch for rock lurkers in dark stopes, and tap stone with your hammer.";
+            npc.speech_or_lore = "Rich sulfide seam on these walls! Watch for rock lurkers in dark stopes, and tap "
+                                 "stone with your hammer.";
         } else if (plan.archetype == ChunkArchetype::SubterraneanSettlement) {
             npc.subtype = 0u; // Hold-Steward
             npc.name = "Hold-Steward Brenna of Khar-Vael";
-            npc.speech_or_lore = "Welcome to Khar-Vael Hold! Our arched bridge spans the mill river, the waterwheel drives our trip-hammer forge, and the siphon fills the cistern.";
+            npc.speech_or_lore = "Welcome to Khar-Vael Hold! Our arched bridge spans the mill river, the waterwheel "
+                                 "drives our trip-hammer forge, and the siphon fills the cistern.";
         } else {
             npc.subtype = 1u; // Deepfolk
             npc.name = "Deepfolk Cartographer Sael-Nai";
-            npc.speech_or_lore = "Listen to the water echo. Blind cavefish and giant isopods gather where clean springs well up.";
+            npc.speech_or_lore =
+                "Listen to the water echo. Blind cavefish and giant isopods gather where clean springs well up.";
         }
-        const float off_x = (plan.archetype == ChunkArchetype::AncientDungeon) ? 2.6f
-                          : ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -3.2f : -2.8f);
+        const float off_x = (plan.archetype == ChunkArchetype::AncientDungeon)
+                                ? 2.6f
+                                : ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -3.2f : -2.8f);
         const float off_z = (plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -4.2f : -2.4f;
         npc.gx = plan.hub_cx + off_x;
         npc.gz = plan.hub_cz + off_z;
@@ -92,7 +98,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             aq.kind = InteractiveKind::FaunaCreature;
             aq.subtype = (fi < 3u) ? 0u : 1u; // 3x Blind Cavefish + 1x Olm Salamander
             aq.name = (aq.subtype == 0u) ? "Eyeless Cavefish (Amblyopsidae)" : "Blind Olm Cave Salamander";
-            aq.speech_or_lore = "Lateral-line & electroreceptive organs sense water pressure ripples in pitch blackness.";
+            aq.speech_or_lore =
+                "Lateral-line & electroreceptive organs sense water pressure ripples in pitch blackness.";
             const float ang = static_cast<float>(fi) * 1.57f;
             float aq_x = plan.hub_cx + det_cos_f(ang) * 2.8f;
             float aq_z = plan.hub_cz + det_sin_f(ang) * 2.5f;
@@ -170,10 +177,12 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         flora.home_chunk = c;
         flora.kind = InteractiveKind::HarvestableFlora;
         flora.subtype = (plan.archetype == ChunkArchetype::AbyssalVentChamber) ? 2u : 0u;
-        flora.name = (flora.subtype == 2u) ? "Crimson Chemosynthetic Vent Tubeworms" : "Bioluminescent Glow-Fungus Grove";
-        flora.speech_or_lore = (flora.subtype == 2u)
-            ? "Oxidizes abyssal H2S & H2 with zero solar input (+15 HP medicinal extract)."
-            : "Saprotrophic cyan-emerald gill-mushrooms; yields lamp-oil lipids & antiseptic poultice (+15 HP).";
+        flora.name =
+            (flora.subtype == 2u) ? "Crimson Chemosynthetic Vent Tubeworms" : "Bioluminescent Glow-Fungus Grove";
+        flora.speech_or_lore =
+            (flora.subtype == 2u)
+                ? "Oxidizes abyssal H2S & H2 with zero solar input (+15 HP medicinal extract)."
+                : "Saprotrophic cyan-emerald gill-mushrooms; yields lamp-oil lipids & antiseptic poultice (+15 HP).";
         flora.gx = flora.base_gx = plan.hub_cx + ((plan.archetype == ChunkArchetype::AncientDungeon) ? -5.8f : 4.2f);
         flora.gz = flora.base_gz = plan.hub_cz + ((plan.archetype == ChunkArchetype::AncientDungeon) ? -4.6f : 3.6f);
         flora.gy = flora.base_gy = std::max(eval_chamber_floor_y(plan, flora.gx, flora.gz),
@@ -186,16 +195,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     // 3. Hostile Subterranean Predators (§10.2 #12, §10.4, §11.2):
     //    Keep initial spawn (0,0,0) sanctum safe; place an EchoStalker right in (0,0,-1) North Crypt & deep caves,
     //    and an Abyssal Rock-Lurker in (1,0,0) East Mine back-stope & dark rifts.
-    const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
-                               ((c.x == 0 && c.y == 0 && c.z == -1) ||
-                                (c.x == 0 && c.y == -2 && c.z == 0) ||
-                                (!(c.x == 0 && c.y == 0 && c.z == 0) &&
-                                 !plan.has_water &&
-                                 deterministic_unit(c.x, c.y, c.z, 811u) < 0.42f));
-    const bool spawn_lurker  = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
-                               ((c.x == 1 && c.y == 0 && c.z == 0) ||
-                                (!(c.x == 0 && c.y == 0 && c.z == 0) && !spawn_stalker &&
-                                 deterministic_unit(c.x, c.y, c.z, 812u) < 0.36f));
+    const bool spawn_stalker =
+        (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
+        ((c.x == 0 && c.y == 0 && c.z == -1) || (c.x == 0 && c.y == -2 && c.z == 0) ||
+         (!(c.x == 0 && c.y == 0 && c.z == 0) && !plan.has_water && deterministic_unit(c.x, c.y, c.z, 811u) < 0.42f));
+    const bool spawn_lurker =
+        (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
+        ((c.x == 1 && c.y == 0 && c.z == 0) ||
+         (!(c.x == 0 && c.y == 0 && c.z == 0) && !spawn_stalker && deterministic_unit(c.x, c.y, c.z, 812u) < 0.36f));
     if (spawn_stalker || spawn_lurker) {
         WorldInteractiveEntity pred{};
         pred.id = StableId{0xF000ull, id_base + 80u};
@@ -203,14 +210,15 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         pred.kind = InteractiveKind::HostilePredator;
         pred.subtype = spawn_stalker ? 0u : 1u;
         pred.name = spawn_stalker ? "Blind Chitinous Echo Stalker" : "Venomous Abyssal Rock-Lurker";
-        pred.speech_or_lore = spawn_stalker
-            ? "Blind apex predator (950 kg): hunts strictly by sound & mycelial vibrations! Crouch to sneak or strike with H/LMB!"
-            : "Photophobic ambush arachnid: dazzled by thrown Magnesium Flares (G); strike with Survey Hammer (H/LMB)!";
+        pred.speech_or_lore = spawn_stalker ? "Blind apex predator (950 kg): hunts strictly by sound & mycelial "
+                                              "vibrations! Crouch to sneak or strike with H/LMB!"
+                                            : "Photophobic ambush arachnid: dazzled by thrown Magnesium Flares (G); "
+                                              "strike with Survey Hammer (H/LMB)!";
         pred.hp = pred.max_hp = spawn_stalker ? 105.0f : 75.0f;
         pred.gx = plan.hub_cx + (spawn_stalker ? -1.6f : 4.5f);
         pred.gz = plan.hub_cz + (spawn_stalker ? -1.4f : 4.2f);
-        pred.gy = std::max(eval_chamber_floor_y(plan, pred.gx, pred.gz),
-                           plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
+        pred.gy =
+            std::max(eval_chamber_floor_y(plan, pred.gx, pred.gz), plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
         if (plan.portal_down) {
             const float sdx = pred.gx - plan.down_shaft_x, sdz = pred.gz - plan.down_shaft_z;
             const float sd = std::hypot(sdx, sdz);
@@ -233,8 +241,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
         pred.base_gx = pred.gx;
         pred.base_gz = pred.gz;
-        pred.gy = pred.base_gy = std::max(eval_chamber_floor_y(plan, pred.gx, pred.gz),
-                                          plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
+        pred.gy = pred.base_gy =
+            std::max(eval_chamber_floor_y(plan, pred.gx, pred.gz), plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
         pred.radius_m = 0.68f;
         pred.half_h_m = 0.72f;
         entities_.push_back(pred);
@@ -263,9 +271,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         item.home_chunk = c;
         item.kind = (c.z == 0) ? InteractiveKind::CollectibleMap : InteractiveKind::CollectibleArtifact;
         item.name = (c.z == 0) ? "Surveyor's Parchment Map (Kappa)" : "Votive Sunless Medallion (Theta)";
-        item.speech_or_lore = (c.z == 0)
-            ? "Hand-drawn Delver chart showing nearby shafts, secret hollow walls & rumored east mine veins."
-            : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
+        item.speech_or_lore =
+            (c.z == 0) ? "Hand-drawn Delver chart showing nearby shafts, secret hollow walls & rumored east mine veins."
+                       : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
         item.gx = item.base_gx = plan.hub_cx + 3.4f;
         item.gz = item.base_gz = plan.hub_cz - 3.2f;
         item.gy = item.base_gy = plan.floor_y + 0.52f;
@@ -296,7 +304,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             trap.home_chunk = c;
             trap.kind = InteractiveKind::PressureTrap;
             trap.name = "Bronze-Rimmed Stone Pressure Plate Trap";
-            trap.speech_or_lore = "Protrudes 35 mm above ashlar paving; crouch (C) to cross safely or press E to wedge with a piton!";
+            trap.speech_or_lore =
+                "Protrudes 35 mm above ashlar paving; crouch (C) to cross safely or press E to wedge with a piton!";
             trap.gx = trap.base_gx = plan.hub_cx - 2.8f;
             trap.gz = trap.base_gz = plan.hub_cz + 3.6f;
             trap.gy = trap.base_gy = plan.floor_y;
@@ -307,7 +316,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     } else if (plan.archetype == ChunkArchetype::DelverMine) {
         float rail_gx = plan.hub_cx;
         if (plan.portal_down && std::fabs(rail_gx - plan.down_shaft_x) < plan.down_shaft_r + 1.4f) {
-            rail_gx = plan.down_shaft_x + ((plan.hub_cx >= plan.down_shaft_x) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
+            rail_gx = plan.down_shaft_x +
+                      ((plan.hub_cx >= plan.down_shaft_x) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
         }
         WorldInteractiveEntity cart{};
         cart.id = StableId{0xC100ull, id_base + 50u};
@@ -360,7 +370,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         smith.kind = InteractiveKind::NpcExplorer;
         smith.subtype = 0u;
         smith.name = "Hydraulic Forge-Wright Torin";
-        smith.speech_or_lore = "The undershot cavern wheel turns day and night on subterranean river head, driving our iron trip-hammer without burning scarce timber!";
+        smith.speech_or_lore = "The undershot cavern wheel turns day and night on subterranean river head, driving our "
+                               "iron trip-hammer without burning scarce timber!";
         smith.gx = smith.base_gx = plan.hub_cx + 3.4f;
         smith.gz = smith.base_gz = plan.hub_cz + 4.0f;
         smith.gy = smith.base_gy = plan.floor_y;
@@ -372,7 +383,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         sluice.home_chunk = c;
         sluice.kind = InteractiveKind::SluiceWheel;
         sluice.name = "Settlement Mill-Race & Siphon Sluice Capstan";
-        sluice.speech_or_lore = "Regulates river weir head feeding the Undershot Waterwheel and Inverted-U Cistern Siphon.";
+        sluice.speech_or_lore =
+            "Regulates river weir head feeding the Undershot Waterwheel and Inverted-U Cistern Siphon.";
         sluice.gx = sluice.base_gx = plan.hub_cx + 3.6f;
         sluice.gz = sluice.base_gz = plan.hub_cz - 4.2f;
         sluice.gy = sluice.base_gy = plan.floor_y;
@@ -433,15 +445,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             }
         };
 
-        if (plan.archetype == ChunkArchetype::AncientDungeon ||
-            plan.archetype == ChunkArchetype::DelverMine ||
-            plan.archetype == ChunkArchetype::SubterraneanSettlement)
-        {
+        if (plan.archetype == ChunkArchetype::AncientDungeon || plan.archetype == ChunkArchetype::DelverMine ||
+            plan.archetype == ChunkArchetype::SubterraneanSettlement) {
             // A. XPBD Chain-Suspended Swinging Brass Safety Lantern (casts real moving 6-face cubemap shadows)
             float lx_g = plan.hub_cx - 1.95f;
             float lz_g = plan.hub_cz - 1.35f;
             safe_alcove(lx_g, lz_g);
-            const float anchor_gy = plan.floor_y + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? 4.65f : 4.25f);
+            const float anchor_gy =
+                plan.floor_y + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? 4.65f : 4.25f);
             const std::int32_t chain_len_mm = 1350;
 
             LivePhysicsProp lamp{};
@@ -455,20 +466,15 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             lamp.body.restitution_u16 = 19'660;
             lamp.body.friction_u16 = 26'214;
             lamp.body.cross_section_cm2 = 950;
-            lamp.body.pos_mm = Vec3Mm{
-                static_cast<std::int64_t>(std::llround(lx_g * 1000.0)),
-                static_cast<std::int64_t>(std::llround(anchor_gy * 1000.0)) - chain_len_mm,
-                static_cast<std::int64_t>(std::llround(lz_g * 1000.0))
-            };
+            lamp.body.pos_mm = Vec3Mm{static_cast<std::int64_t>(std::llround(lx_g * 1000.0)),
+                                      static_cast<std::int64_t>(std::llround(anchor_gy * 1000.0)) - chain_len_mm,
+                                      static_cast<std::int64_t>(std::llround(lz_g * 1000.0))};
             lamp.body.prev_pos_mm = lamp.body.pos_mm;
             lamp.has_tether = true;
             lamp.tether.body_a = lamp.body.id;
             lamp.tether.anchor_to_world = true;
             lamp.tether.world_anchor_mm = Vec3Mm{
-                lamp.body.pos_mm.x,
-                static_cast<std::int64_t>(std::llround(anchor_gy * 1000.0)),
-                lamp.body.pos_mm.z
-            };
+                lamp.body.pos_mm.x, static_cast<std::int64_t>(std::llround(anchor_gy * 1000.0)), lamp.body.pos_mm.z};
             lamp.tether.rest_length_mm = chain_len_mm;
             lamp.tether.compliance_mm_per_kN = 0; // Inextensible forged-iron chain
             lamp.tether.unilateral_rope = true;
@@ -478,8 +484,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             float cx_g = plan.hub_cx - 5.15f;
             float cz_g = plan.hub_cz + ((plan.archetype == ChunkArchetype::SubterraneanSettlement) ? -5.8f : 2.15f);
             safe_alcove(cx_g, cz_g);
-            const float fl_c = std::max(eval_chamber_floor_y(plan, cx_g, cz_g),
-                                        plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
+            const float fl_c =
+                std::max(eval_chamber_floor_y(plan, cx_g, cz_g), plan.has_water ? (plan.water_y + 0.05f) : -10000.0f);
             for (int st_i = 0; st_i < 2; ++st_i) {
                 LivePhysicsProp crate{};
                 crate.home_chunk = c;
@@ -492,11 +498,11 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 crate.body.restitution_u16 = 9'830;
                 crate.body.friction_u16 = 42'598;
                 crate.body.cross_section_cm2 = 3'400;
-                crate.body.pos_mm = Vec3Mm{
-                    static_cast<std::int64_t>(std::llround((cx_g + 0.04f * static_cast<float>(st_i)) * 1000.0)),
-                    static_cast<std::int64_t>(std::llround(fl_c * 1000.0)) + 282LL + static_cast<std::int64_t>(st_i) * 564LL,
-                    static_cast<std::int64_t>(std::llround(cz_g * 1000.0))
-                };
+                crate.body.pos_mm =
+                    Vec3Mm{static_cast<std::int64_t>(std::llround((cx_g + 0.04f * static_cast<float>(st_i)) * 1000.0)),
+                           static_cast<std::int64_t>(std::llround(fl_c * 1000.0)) + 282LL +
+                               static_cast<std::int64_t>(st_i) * 564LL,
+                           static_cast<std::int64_t>(std::llround(cz_g * 1000.0))};
                 crate.body.prev_pos_mm = crate.body.pos_mm;
                 physics_props_.push_back(crate);
             }
@@ -516,11 +522,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             bld.body.restitution_u16 = 13'107;
             bld.body.friction_u16 = 39'321;
             bld.body.cross_section_cm2 = 2'600;
-            bld.body.pos_mm = Vec3Mm{
-                static_cast<std::int64_t>(std::llround(bx_g * 1000.0)),
-                static_cast<std::int64_t>(std::llround(fl_b * 1000.0)) + 310LL,
-                static_cast<std::int64_t>(std::llround(bz_g * 1000.0))
-            };
+            bld.body.pos_mm = Vec3Mm{static_cast<std::int64_t>(std::llround(bx_g * 1000.0)),
+                                     static_cast<std::int64_t>(std::llround(fl_b * 1000.0)) + 310LL,
+                                     static_cast<std::int64_t>(std::llround(bz_g * 1000.0))};
             bld.body.prev_pos_mm = bld.body.pos_mm;
             physics_props_.push_back(bld);
         }

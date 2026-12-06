@@ -9,7 +9,8 @@ namespace islwe::runtime {
 
 using namespace detail;
 
-ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz, std::uint8_t lod) {
+ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                                                       std::uint8_t lod) {
     const std::uint64_t t_start_us = (lod == 0) ? platform::Platform::monotonic_time_us() : 0u;
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
     const auto& self_plan = nb[13];
@@ -22,7 +23,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     const float halo_m = 2.15f * delta_m;
 
     ChunkEvalAccelerator accel;
-    accel.build(nb, Aabb3f{ox - halo_m, oy - halo_m, oz - halo_m, ox + kChunkM + halo_m, oy + kChunkM + halo_m, oz + kChunkM + halo_m});
+    accel.build(nb, Aabb3f{ox - halo_m, oy - halo_m, oz - halo_m, ox + kChunkM + halo_m, oy + kChunkM + halo_m,
+                           oz + kChunkM + halo_m});
 
     std::shared_ptr<geometry::SparseChunkVolume> edits;
     float water_delta = 0.0f;
@@ -42,9 +44,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                              static_cast<float>(static_cast<double>(g_mm.z) * 0.001));
         if (edits) {
             const Vec3Mm loc{g_mm.x - origin_mm.x, g_mm.y - origin_mm.y, g_mm.z - origin_mm.z};
-            if (loc.x >= 0 && loc.x < kChunkExtentMm &&
-                loc.y >= 0 && loc.y < kChunkExtentMm &&
-                loc.z >= 0 && loc.z < kChunkExtentMm) {
+            if (loc.x >= 0 && loc.x < kChunkExtentMm && loc.y >= 0 && loc.y < kChunkExtentMm && loc.z >= 0 &&
+                loc.z < kChunkExtentMm) {
                 const auto d_mm = edits->sample_mm(loc, static_cast<std::int64_t>(std::llround(d * 1000.0f)));
                 d = static_cast<float>(d_mm) * 0.001f;
             }
@@ -81,21 +82,38 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
     const float lod_u_bias = static_cast<float>(std::min<std::uint8_t>(lod, 2u)) * 20.0f;
     for (const auto& v : sn.vertices) {
-        out.vertices.push_back(render::GpuPresentationVertex{
-            v.x, v.y, v.z,
-            v.nx, v.ny, v.nz,
-            100.0f + static_cast<float>(v.mat_id) + lod_u_bias, v.ao,
-            v.r, v.g, v.b, v.a
-        });
+        out.vertices.push_back(render::GpuPresentationVertex{v.x, v.y, v.z, v.nx, v.ny, v.nz,
+                                                             100.0f + static_cast<float>(v.mat_id) + lod_u_bias, v.ao,
+                                                             v.r, v.g, v.b, v.a});
     }
 
-    // Build 6 Frontier Bulkhead Caps (rendered ONLY when an outer chunk's neighbor is not yet resident -> ZERO open holes)
-    if (self_plan->portal_w) build_portal_bulkhead(out.frontier_caps[0], 0.45f, self_plan->portal_w_v, self_plan->portal_w_u, 0.55f, self_plan->portal_w_r + 1.4f, self_plan->portal_w_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
-    if (self_plan->portal_e) build_portal_bulkhead(out.frontier_caps[1], kChunkM - 0.45f, self_plan->portal_e_v, self_plan->portal_e_u, 0.55f, self_plan->portal_e_r + 1.4f, self_plan->portal_e_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
-    if (self_plan->portal_down) build_portal_bulkhead(out.frontier_caps[2], self_plan->down_shaft_x - ox, 0.45f, self_plan->down_shaft_z - oz, self_plan->down_shaft_r + 1.4f, 0.55f, self_plan->down_shaft_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
-    if (self_plan->portal_up) build_portal_bulkhead(out.frontier_caps[3], self_plan->up_shaft_x - ox, kChunkM - 0.45f, self_plan->up_shaft_z - oz, self_plan->up_shaft_r + 1.4f, 0.55f, self_plan->up_shaft_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
-    if (self_plan->portal_n) build_portal_bulkhead(out.frontier_caps[4], self_plan->portal_n_u, self_plan->portal_n_v, 0.45f, self_plan->portal_n_r + 1.4f, self_plan->portal_n_r + 1.4f, 0.55f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
-    if (self_plan->portal_s) build_portal_bulkhead(out.frontier_caps[5], self_plan->portal_s_u, self_plan->portal_s_v, kChunkM - 0.45f, self_plan->portal_s_r + 1.4f, self_plan->portal_s_r + 1.4f, 0.55f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
+    // Build 6 Frontier Bulkhead Caps (rendered ONLY when an outer chunk's neighbor is not yet resident -> ZERO open
+    // holes)
+    if (self_plan->portal_w)
+        build_portal_bulkhead(out.frontier_caps[0], 0.45f, self_plan->portal_w_v, self_plan->portal_w_u, 0.55f,
+                              self_plan->portal_w_r + 1.4f, self_plan->portal_w_r + 1.4f, self_plan->rock_r,
+                              self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
+    if (self_plan->portal_e)
+        build_portal_bulkhead(out.frontier_caps[1], kChunkM - 0.45f, self_plan->portal_e_v, self_plan->portal_e_u,
+                              0.55f, self_plan->portal_e_r + 1.4f, self_plan->portal_e_r + 1.4f, self_plan->rock_r,
+                              self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
+    if (self_plan->portal_down)
+        build_portal_bulkhead(out.frontier_caps[2], self_plan->down_shaft_x - ox, 0.45f, self_plan->down_shaft_z - oz,
+                              self_plan->down_shaft_r + 1.4f, 0.55f, self_plan->down_shaft_r + 1.4f, self_plan->rock_r,
+                              self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
+    if (self_plan->portal_up)
+        build_portal_bulkhead(out.frontier_caps[3], self_plan->up_shaft_x - ox, kChunkM - 0.45f,
+                              self_plan->up_shaft_z - oz, self_plan->up_shaft_r + 1.4f, 0.55f,
+                              self_plan->up_shaft_r + 1.4f, self_plan->rock_r, self_plan->rock_g, self_plan->rock_b,
+                              self_plan->primary_mat_id, lod);
+    if (self_plan->portal_n)
+        build_portal_bulkhead(out.frontier_caps[4], self_plan->portal_n_u, self_plan->portal_n_v, 0.45f,
+                              self_plan->portal_n_r + 1.4f, self_plan->portal_n_r + 1.4f, 0.55f, self_plan->rock_r,
+                              self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
+    if (self_plan->portal_s)
+        build_portal_bulkhead(out.frontier_caps[5], self_plan->portal_s_u, self_plan->portal_s_v, kChunkM - 0.45f,
+                              self_plan->portal_s_r + 1.4f, self_plan->portal_s_r + 1.4f, 0.55f, self_plan->rock_r,
+                              self_plan->rock_g, self_plan->rock_b, self_plan->primary_mat_id, lod);
 
     const float loc_fl = self_plan->floor_y - oy;
     const float cx_l = self_plan->hub_cx - ox;
@@ -127,12 +145,14 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             if (self_plan->portal_down) {
                 const float dx = (ox + lx) - self_plan->down_shaft_x;
                 const float dz = (oz + lz) - self_plan->down_shaft_z;
-                if (dx * dx + dz * dz < (self_plan->down_shaft_r + margin) * (self_plan->down_shaft_r + margin)) return true;
+                if (dx * dx + dz * dz < (self_plan->down_shaft_r + margin) * (self_plan->down_shaft_r + margin))
+                    return true;
             }
             if (self_plan->portal_up) {
                 const float dx = (ox + lx) - self_plan->up_shaft_x;
                 const float dz = (oz + lz) - self_plan->up_shaft_z;
-                if (dx * dx + dz * dz < (self_plan->up_shaft_r + margin) * (self_plan->up_shaft_r + margin)) return true;
+                if (dx * dx + dz * dz < (self_plan->up_shaft_r + margin) * (self_plan->up_shaft_r + margin))
+                    return true;
             }
             return false;
         };
@@ -140,14 +160,15 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         // Climbable shaft ladders anchored cleanly inside rock shaft walls (never freestanding in open chamber air)
         if (self_plan->portal_down) {
             append_shaft_ladder(out.vertices, out.indices,
-                                (self_plan->down_shaft_x - ox) + self_plan->down_shaft_r - 0.14f,
-                                0.0f, loc_fl + 0.65f, self_plan->down_shaft_z - oz, lod);
+                                (self_plan->down_shaft_x - ox) + self_plan->down_shaft_r - 0.14f, 0.0f, loc_fl + 0.65f,
+                                self_plan->down_shaft_z - oz, lod);
         }
         if (self_plan->portal_up) {
             const float ux_l = (self_plan->up_shaft_x - ox) + self_plan->up_shaft_r - 0.14f;
             const float uz_l = self_plan->up_shaft_z - oz;
             float cy_ceil = loc_fl + 7.2f;
-            (void)find_surface_y(self_plan->up_shaft_x - ox - self_plan->up_shaft_r - 0.6f, uz_l, loc_fl + 2.5f, +1.0f, 12.0f, cy_ceil);
+            (void)find_surface_y(self_plan->up_shaft_x - ox - self_plan->up_shaft_r - 0.6f, uz_l, loc_fl + 2.5f, +1.0f,
+                                 12.0f, cy_ceil);
             append_shaft_ladder(out.vertices, out.indices, ux_l, cy_ceil - 0.35f, kChunkM, uz_l, lod);
         }
 
@@ -173,8 +194,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     }
                 }
                 if (!near_drop_shaft(cx_l + 3.4f, cz_l - 3.2f, 1.0f)) {
-                    append_box_mesh(out.vertices, out.indices, cx_l + 3.4f, loc_fl + 0.25f, cz_l - 3.2f,
-                                    0.65f, 0.26f, 0.65f, 1u, 0.58f, 0.54f, 0.48f, 0.20f);
+                    append_box_mesh(out.vertices, out.indices, cx_l + 3.4f, loc_fl + 0.25f, cz_l - 3.2f, 0.65f, 0.26f,
+                                    0.65f, 1u, 0.58f, 0.54f, 0.48f, 0.20f);
                 }
                 // Damp corner bioluminescent fungi & ceiling glowworm threads in ancient dungeon alcoves.
                 for (auto [fx_o, fz_o] : std::array<std::pair<float, float>, 2>{{{-6.2f, 5.4f}, {6.2f, -5.4f}}}) {
@@ -189,25 +210,30 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             if (self_plan->settlement_district_role == 0u) {
                 append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod);
                 if (lod == 0 && !tpl_survey_transit_.verts.empty()) {
-                    append_transformed_template(out.vertices, out.indices,
-                                                tpl_survey_transit_.verts, tpl_survey_transit_.indices,
-                                                cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
+                    append_transformed_template(out.vertices, out.indices, tpl_survey_transit_.verts,
+                                                tpl_survey_transit_.indices, cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
                                                 0.45f, 0.0f, 1.25f);
                 }
             } else {
-                // Multi-chunk East Settlement Annex (1,0,1): Market Terrace, Canal Quay, Granary Silos & Bastion Pillars (§9.3)
-                append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l - 3.6f, 6.2f, 0.24f, 1.6f, 1u, 0.56f, 0.52f, 0.45f, 0.18f, lod);
-                append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l + 3.6f, 6.2f, 0.24f, 1.6f, 1u, 0.56f, 0.52f, 0.45f, 0.18f, lod);
+                // Multi-chunk East Settlement Annex (1,0,1): Market Terrace, Canal Quay, Granary Silos & Bastion
+                // Pillars (§9.3)
+                append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l - 3.6f, 6.2f, 0.24f, 1.6f, 1u,
+                                0.56f, 0.52f, 0.45f, 0.18f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l + 3.6f, 6.2f, 0.24f, 1.6f, 1u,
+                                0.56f, 0.52f, 0.45f, 0.18f, lod);
                 for (float px : {-4.8f, 0.0f, 4.8f}) {
                     for (float pz : {-4.4f, 4.4f}) {
-                        append_box_mesh(out.vertices, out.indices, cx_l + px, loc_fl + 2.2f, cz_l + pz,
-                                        0.42f, 2.3f, 0.42f, 1u, 0.58f, 0.54f, 0.48f, 0.16f, lod);
+                        append_box_mesh(out.vertices, out.indices, cx_l + px, loc_fl + 2.2f, cz_l + pz, 0.42f, 2.3f,
+                                        0.42f, 1u, 0.58f, 0.54f, 0.48f, 0.16f, lod);
                     }
                 }
                 // Terraced fungal-oil granary & market stalls along north/south quays
-                append_box_mesh(out.vertices, out.indices, cx_l - 2.6f, loc_fl + 0.65f, cz_l - 4.0f, 1.55f, 0.65f, 0.85f, 2u, 0.48f, 0.35f, 0.22f, 0.20f, lod);
-                append_box_mesh(out.vertices, out.indices, cx_l + 2.6f, loc_fl + 0.65f, cz_l - 4.0f, 1.55f, 0.65f, 0.85f, 2u, 0.46f, 0.33f, 0.20f, 0.20f, lod);
-                append_box_mesh(out.vertices, out.indices, cx_l + 1.8f, loc_fl + 1.05f, cz_l + 4.2f, 1.85f, 1.05f, 1.05f, 1u, 0.52f, 0.48f, 0.42f, 0.18f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l - 2.6f, loc_fl + 0.65f, cz_l - 4.0f, 1.55f, 0.65f,
+                                0.85f, 2u, 0.48f, 0.35f, 0.22f, 0.20f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l + 2.6f, loc_fl + 0.65f, cz_l - 4.0f, 1.55f, 0.65f,
+                                0.85f, 2u, 0.46f, 0.33f, 0.20f, 0.20f, lod);
+                append_box_mesh(out.vertices, out.indices, cx_l + 1.8f, loc_fl + 1.05f, cz_l + 4.2f, 1.85f, 1.05f,
+                                1.05f, 1u, 0.52f, 0.48f, 0.42f, 0.18f, lod);
                 if (lod == 0) {
                     append_brazier(out.vertices, out.indices, cx_l - 3.6f, loc_fl, cz_l - 2.4f, true);
                     append_brazier(out.vertices, out.indices, cx_l + 3.6f, loc_fl, cz_l + 2.4f, true);
@@ -226,43 +252,50 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
             if (lod <= 1) {
                 float rail_lx = cx_l;
-                if (self_plan->portal_down && std::fabs((ox + rail_lx) - self_plan->down_shaft_x) < self_plan->down_shaft_r + 1.4f) {
-                    rail_lx = (self_plan->down_shaft_x - ox) + ((ox + cx_l >= self_plan->down_shaft_x) ? (self_plan->down_shaft_r + 1.5f) : -(self_plan->down_shaft_r + 1.5f));
+                if (self_plan->portal_down &&
+                    std::fabs((ox + rail_lx) - self_plan->down_shaft_x) < self_plan->down_shaft_r + 1.4f) {
+                    rail_lx = (self_plan->down_shaft_x - ox) + ((ox + cx_l >= self_plan->down_shaft_x)
+                                                                    ? (self_plan->down_shaft_r + 1.5f)
+                                                                    : -(self_plan->down_shaft_r + 1.5f));
                 }
                 // Graded timber sleepers + two unbroken continuous 12.0m forged-steel haulage rails.
-                append_box_mesh(out.vertices, out.indices, rail_lx - 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f, 3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
-                append_box_mesh(out.vertices, out.indices, rail_lx + 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f, 3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
+                append_box_mesh(out.vertices, out.indices, rail_lx - 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f,
+                                3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
+                append_box_mesh(out.vertices, out.indices, rail_lx + 0.56f, loc_fl + 0.22f, cz_l, 0.045f, 0.065f, 6.0f,
+                                3u, 0.58f, 0.61f, 0.66f, 0.14f, lod);
                 if (lod == 0) {
                     for (int tie = 0; tie <= 12; ++tie) {
                         const float dz = -5.8f + static_cast<float>(tie) * 0.95f;
                         if (dz > 5.8f) break;
-                        append_box_mesh(out.vertices, out.indices, rail_lx, loc_fl + 0.02f, cz_l + dz, 0.92f, 0.15f, 0.11f, 2u, 0.38f, 0.27f, 0.18f, 0.30f);
+                        append_box_mesh(out.vertices, out.indices, rail_lx, loc_fl + 0.02f, cz_l + dz, 0.92f, 0.15f,
+                                        0.11f, 2u, 0.38f, 0.27f, 0.18f, 0.30f);
                     }
                 }
             }
-        } else if (self_plan->archetype == ChunkArchetype::CrystalRift || self_plan->archetype == ChunkArchetype::SeleniteGeode) {
+        } else if (self_plan->archetype == ChunkArchetype::CrystalRift ||
+                   self_plan->archetype == ChunkArchetype::SeleniteGeode) {
             const std::array<std::array<float, 6>, 4> cspecs = {{
-                { 3.0f, -2.5f, 1.25f, 0.42f, 0.88f, 1.42f},
-                {-3.8f,  2.8f, 1.10f, 0.82f, 0.52f, 1.45f},
-                { 1.2f,  4.2f, 0.85f, 0.34f, 0.96f, 1.32f},
+                {3.0f, -2.5f, 1.25f, 0.42f, 0.88f, 1.42f},
+                {-3.8f, 2.8f, 1.10f, 0.82f, 0.52f, 1.45f},
+                {1.2f, 4.2f, 0.85f, 0.34f, 0.96f, 1.32f},
                 {-4.5f, -3.6f, 0.95f, 0.55f, 0.78f, 1.40f},
             }};
             for (std::size_t i = 0; i < cspecs.size(); ++i) {
                 const float x = cx_l + cspecs[i][0], z = cz_l + cspecs[i][1];
                 float fy = loc_fl;
                 if (!near_drop_shaft(x, z, 1.2f) && find_surface_y(x, z, loc_fl + 2.5f, -1.0f, 4.5f, fy)) {
-                    append_crystal_cluster(out.vertices, out.indices, x, fy, z, cspecs[i][2],
-                                           cspecs[i][3], cspecs[i][4], cspecs[i][5], static_cast<float>(i) * 1.4f, lod);
+                    append_crystal_cluster(out.vertices, out.indices, x, fy, z, cspecs[i][2], cspecs[i][3],
+                                           cspecs[i][4], cspecs[i][5], static_cast<float>(i) * 1.4f, lod);
                 }
             }
         }
 
         if (self_plan->archetype == ChunkArchetype::SeleniteGeode) {
             // Giant hydrothermal spanning selenite megacrystal beams (§7.4 #8)
-            append_tilted_crystal(out.vertices, out.indices, cx_l - 3.5f, loc_fl - 0.3f, cz_l - 2.0f,
-                                  0.44f, 7.2f, 0.55f, 0.28f, 0.88f, 0.94f, 1.18f, lod);
-            append_tilted_crystal(out.vertices, out.indices, cx_l + 3.2f, loc_fl - 0.3f, cz_l + 2.4f,
-                                  0.38f, 6.4f, -0.48f, -0.32f, 0.84f, 0.92f, 1.15f, lod);
+            append_tilted_crystal(out.vertices, out.indices, cx_l - 3.5f, loc_fl - 0.3f, cz_l - 2.0f, 0.44f, 7.2f,
+                                  0.55f, 0.28f, 0.88f, 0.94f, 1.18f, lod);
+            append_tilted_crystal(out.vertices, out.indices, cx_l + 3.2f, loc_fl - 0.3f, cz_l + 2.4f, 0.38f, 6.4f,
+                                  -0.48f, -0.32f, 0.84f, 0.92f, 1.15f, lod);
         }
 
         // Conductive bioluminescent floor mycelial cord webs (§10.2 #4 — organic swept-tube rhizomorph tendrils)
@@ -272,11 +305,9 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 const float mx_l = mw[0] - ox, mz_l = mw[2] - oz;
                 float mfy = loc_fl;
                 if (find_surface_y(mx_l, mz_l, loc_fl + 2.0f, -1.0f, 3.2f, mfy)) {
-                    append_transformed_template(out.vertices, out.indices,
-                                                tpl_mycelial_cord_.verts, tpl_mycelial_cord_.indices,
-                                                mx_l, mfy + 0.01f, mz_l,
-                                                static_cast<float>(mwi) * 1.1f, 0.0f, 1.35f,
-                                                0.45f, 1.25f, 1.05f);
+                    append_transformed_template(out.vertices, out.indices, tpl_mycelial_cord_.verts,
+                                                tpl_mycelial_cord_.indices, mx_l, mfy + 0.01f, mz_l,
+                                                static_cast<float>(mwi) * 1.1f, 0.0f, 1.35f, 0.45f, 1.25f, 1.05f);
                 }
             }
         }
@@ -294,7 +325,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 float cy_hit = 0.0f;
                 const bool has_ceil = find_surface_y(x, z, loc_fl + 2.8f, +1.0f, 9.5f, cy_hit);
                 float fy_hit = 0.0f;
-                const bool has_flr  = find_surface_y(x, z, loc_fl + 2.8f, -1.0f, 5.2f, fy_hit);
+                const bool has_flr = find_surface_y(x, z, loc_fl + 2.8f, -1.0f, 5.2f, fy_hit);
 
                 if (si == 5u && has_ceil && has_flr && (cy_hit - fy_hit) < 7.8f) {
                     // Joined floor-to-ceiling calcite column (§7.4 #3).
@@ -307,22 +338,24 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     if (si == 6u && lod == 0) {
                         // Inclined translucent ceiling calcite "bacon-rind" drapery (§7.4 #4).
                         append_ceiling_drapery(out.vertices, out.indices, x, cy_hit, z, ang, 1.65f, 2.2f,
-                                               self_plan->rock_r * 1.15f, self_plan->rock_g * 1.12f, self_plan->rock_b * 1.05f);
+                                               self_plan->rock_r * 1.15f, self_plan->rock_g * 1.12f,
+                                               self_plan->rock_b * 1.05f);
                     } else if (si >= 7u && lod == 0) {
                         // Starry ceiling Arachnocampa snare_glowworm colony (§10.2 #9).
                         for (int gw = 0; gw < 4; ++gw) {
                             const float gx_o = (static_cast<float>(gw & 1) - 0.5f) * 0.65f;
                             const float gz_o = (static_cast<float>(gw >> 1) - 0.5f) * 0.65f;
                             const float sl = 0.75f + 0.35f * static_cast<float>(gw);
-                            append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - sl * 0.5f, z + gz_o,
-                                            0.012f, sl * 0.5f, 0.012f, 6u, 0.22f, 1.35f, 1.55f, 0.90f);
-                            append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - 0.06f, z + gz_o,
-                                            0.045f, 0.045f, 0.045f, 6u, 0.35f, 1.85f, 1.95f, 0.95f);
+                            append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - sl * 0.5f, z + gz_o, 0.012f,
+                                            sl * 0.5f, 0.012f, 6u, 0.22f, 1.35f, 1.55f, 0.90f);
+                            append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - 0.06f, z + gz_o, 0.045f,
+                                            0.045f, 0.045f, 6u, 0.35f, 1.85f, 1.95f, 0.95f);
                         }
                     } else {
                         const float slen = 1.1f + deterministic_unit(cx, cy, cz, 220u + si) * 2.0f;
                         append_stalactite(out.vertices, out.indices, x, cy_hit, z, slen, 0.24f + slen * 0.07f,
-                                          self_plan->rock_r * 1.06f, self_plan->rock_g * 1.04f, self_plan->rock_b * 0.98f, lod);
+                                          self_plan->rock_r * 1.06f, self_plan->rock_g * 1.04f,
+                                          self_plan->rock_b * 0.98f, lod);
                     }
                 }
                 if (has_flr && si < 6u) {
@@ -336,7 +369,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     } else if (si < 4u) {
                         const float sh = 0.9f + deterministic_unit(cx, cy, cz, 230u + si) * 1.9f;
                         append_stalagmite(out.vertices, out.indices, x, fy_hit, z, sh, 0.26f + sh * 0.08f,
-                                          self_plan->rock_r * 1.04f, self_plan->rock_g * 1.00f, self_plan->rock_b * 0.94f, lod);
+                                          self_plan->rock_r * 1.04f, self_plan->rock_g * 1.00f,
+                                          self_plan->rock_b * 0.94f, lod);
                     }
                 }
             }
@@ -391,21 +425,22 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     }
                 }
 
-                float p0x = x0_raw, p0z = z0_raw; snap_hole_vtx(p0x, p0z);
-                float p1x = x1_raw, p1z = z0_raw; snap_hole_vtx(p1x, p1z);
-                float p2x = x1_raw, p2z = z1_raw; snap_hole_vtx(p2x, p2z);
-                float p3x = x0_raw, p3z = z1_raw; snap_hole_vtx(p3x, p3z);
+                float p0x = x0_raw, p0z = z0_raw;
+                snap_hole_vtx(p0x, p0z);
+                float p1x = x1_raw, p1z = z0_raw;
+                snap_hole_vtx(p1x, p1z);
+                float p2x = x1_raw, p2z = z1_raw;
+                snap_hole_vtx(p2x, p2z);
+                float p3x = x0_raw, p3z = z1_raw;
+                snap_hole_vtx(p3x, p3z);
                 const float xm = 0.25f * (p0x + p1x + p2x + p3x);
                 const float zm = 0.25f * (p0z + p1z + p2z + p3z);
 
                 // Include quad whenever ANY corner/center is inside void or <= 2.65m into surrounding rock.
-                const float d_c = std::min({
-                    accel.eval(ox + xm,  oy + wy_l, oz + zm),
-                    accel.eval(ox + p0x, oy + wy_l, oz + p0z),
-                    accel.eval(ox + p1x, oy + wy_l, oz + p1z),
-                    accel.eval(ox + p2x, oy + wy_l, oz + p2z),
-                    accel.eval(ox + p3x, oy + wy_l, oz + p3z)
-                });
+                const float d_c =
+                    std::min({accel.eval(ox + xm, oy + wy_l, oz + zm), accel.eval(ox + p0x, oy + wy_l, oz + p0z),
+                              accel.eval(ox + p1x, oy + wy_l, oz + p1z), accel.eval(ox + p2x, oy + wy_l, oz + p2z),
+                              accel.eval(ox + p3x, oy + wy_l, oz + p3z)});
                 if (d_c > 2.65f) continue;
 
                 // Top water surface
@@ -414,37 +449,49 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 out.water_vertices.push_back({p1x, wy_l, p1z, 0, 1, 0, w_tag, 0.95f, 0.12f, 0.36f, 0.44f, 0.08f});
                 out.water_vertices.push_back({p2x, wy_l, p2z, 0, 1, 0, w_tag, 0.95f, 0.12f, 0.36f, 0.44f, 0.08f});
                 out.water_vertices.push_back({p3x, wy_l, p3z, 0, 1, 0, w_tag, 0.95f, 0.12f, 0.36f, 0.44f, 0.08f});
-                out.water_indices.push_back(wb + 0); out.water_indices.push_back(wb + 1); out.water_indices.push_back(wb + 2);
-                out.water_indices.push_back(wb + 0); out.water_indices.push_back(wb + 2); out.water_indices.push_back(wb + 3);
+                out.water_indices.push_back(wb + 0);
+                out.water_indices.push_back(wb + 1);
+                out.water_indices.push_back(wb + 2);
+                out.water_indices.push_back(wb + 0);
+                out.water_indices.push_back(wb + 2);
+                out.water_indices.push_back(wb + 3);
 
                 // Underside Snell's-window water surface (viewed when diving underwater)
                 if (lod <= 1) {
                     const auto ub = static_cast<std::uint32_t>(out.water_vertices.size());
-                    out.water_vertices.push_back({p0x, wy_l - 0.01f, p0z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
-                    out.water_vertices.push_back({p1x, wy_l - 0.01f, p1z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
-                    out.water_vertices.push_back({p2x, wy_l - 0.01f, p2z, 0, -1, 0, w_tag, 0.90f, 0.12f, 0.42f, 0.52f, 0.08f});
-                    out.water_vertices.push_back({p3x, wy_l - 0.01f, p3z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
-                    out.water_indices.push_back(ub + 0); out.water_indices.push_back(ub + 2); out.water_indices.push_back(ub + 1);
-                    out.water_indices.push_back(ub + 0); out.water_indices.push_back(ub + 3); out.water_indices.push_back(ub + 2);
+                    out.water_vertices.push_back(
+                        {p0x, wy_l - 0.01f, p0z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
+                    out.water_vertices.push_back(
+                        {p1x, wy_l - 0.01f, p1z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
+                    out.water_vertices.push_back(
+                        {p2x, wy_l - 0.01f, p2z, 0, -1, 0, w_tag, 0.90f, 0.12f, 0.42f, 0.52f, 0.08f});
+                    out.water_vertices.push_back(
+                        {p3x, wy_l - 0.01f, p3z, 0, -1, 0, w_tag, 0.90f, 0.14f, 0.42f, 0.52f, 0.08f});
+                    out.water_indices.push_back(ub + 0);
+                    out.water_indices.push_back(ub + 2);
+                    out.water_indices.push_back(ub + 1);
+                    out.water_indices.push_back(ub + 0);
+                    out.water_indices.push_back(ub + 3);
+                    out.water_indices.push_back(ub + 2);
                 }
             }
         }
 
         // Stitch continuous 3D polar waterfall collar & plunging shaft curtain for flooded holes.
         if (has_flooded_hole) {
-            append_polar_waterfall_collar(out.water_vertices, out.water_indices,
-                                          dsx_l, dsz_l, wy_l, self_plan->down_shaft_r, r_stitch, w_tag, lod);
+            append_polar_waterfall_collar(out.water_vertices, out.water_indices, dsx_l, dsz_l, wy_l,
+                                          self_plan->down_shaft_r, r_stitch, w_tag, lod);
         }
     }
 
-    // If chunk above (cx, cy + 1, cz) is flooded with an open downward shaft, cascade its 3D waterfall column into this room.
+    // If chunk above (cx, cy + 1, cz) is flooded with an open downward shaft, cascade its 3D waterfall column into this
+    // room.
     if (self_plan->portal_up && nb[16] && nb[16]->has_water && nb[16]->portal_down) {
         const float usx_l = self_plan->up_shaft_x - ox;
         const float usz_l = self_plan->up_shaft_z - oz;
         const float y_fall_bot = self_plan->has_water ? wy_l : (loc_fl - 0.10f);
-        append_incoming_waterfall_column(out.water_vertices, out.water_indices,
-                                         usx_l, usz_l, y_fall_bot, kChunkM + 0.30f,
-                                         std::max(1.15f, self_plan->up_shaft_r - 0.35f), w_tag, lod);
+        append_incoming_waterfall_column(out.water_vertices, out.water_indices, usx_l, usz_l, y_fall_bot,
+                                         kChunkM + 0.30f, std::max(1.15f, self_plan->up_shaft_r - 0.35f), w_tag, lod);
     }
 
     if (lod == 0) {
@@ -481,9 +528,9 @@ void InfiniteWorldStreamer::evict_lru_locked() {
     while (plans_.size() > max_cached_plans_) {
         auto victim = plans_.end();
         for (auto it = plans_.begin(); it != plans_.end(); ++it) {
-            const std::int64_t r = std::max({std::llabs(it->first.x - origin_chunk_.x),
-                                             std::llabs(it->first.y - origin_chunk_.y),
-                                             std::llabs(it->first.z - origin_chunk_.z)});
+            const std::int64_t r =
+                std::max({std::llabs(it->first.x - origin_chunk_.x), std::llabs(it->first.y - origin_chunk_.y),
+                          std::llabs(it->first.z - origin_chunk_.z)});
             if (r <= 1) continue;
             if (victim == plans_.end() || it->second->last_used_frame < victim->second->last_used_frame) {
                 victim = it;
@@ -494,10 +541,8 @@ void InfiniteWorldStreamer::evict_lru_locked() {
     }
 }
 
-bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
-                                          float vx_mps, float vy_mps, float vz_mps,
-                                          bool synchronous_fill)
-{
+bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps, float vy_mps,
+                                          float vz_mps, bool synchronous_fill) {
     ++frame_counter_;
     double dx = lx_m, dy = ly_m, dz = lz_m;
     const auto reb = rebase_origin(origin_chunk_, dx, dy, dz);
@@ -565,11 +610,11 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
     if (synchronous_fill) {
         for (const auto& req : missing) {
-            const bool fill_now = (req.mk.lod == 0u) ||
-                                  (req.mk.lod == 1u && req.dy_abs <= 1 && req.dist2 <= 8) ||
+            const bool fill_now = (req.mk.lod == 0u) || (req.mk.lod == 1u && req.dy_abs <= 1 && req.dist2 <= 8) ||
                                   (req.mk.lod == 2u && req.dy_abs == 0 && req.dist2 <= 10);
             if (fill_now) {
-                auto entry = std::make_shared<ChunkMeshEntry>(build_chunk_mesh(req.mk.c.x, req.mk.c.y, req.mk.c.z, req.mk.lod));
+                auto entry =
+                    std::make_shared<ChunkMeshEntry>(build_chunk_mesh(req.mk.c.x, req.mk.c.y, req.mk.c.z, req.mk.lod));
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 meshes_[req.mk] = std::move(entry);
                 evict_lru_locked();
@@ -608,10 +653,8 @@ void InfiniteWorldStreamer::flush_streaming() {
     evict_lru_locked();
 }
 
-void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz,
-                                              float& lx_m, float& ly_m, float& lz_m,
-                                              bool synchronous_fill)
-{
+void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz, float& lx_m,
+                                              float& ly_m, float& lz_m, bool synchronous_fill) {
     flush_streaming();
     origin_chunk_ = ChunkCoord3D{cx, cy, cz};
     const auto p = ensure_plan(cx, cy, cz);
@@ -634,8 +677,7 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     for (int step = 0; step <= 62; ++step) {
         const float y_try = (ground_y + 3.2f) - static_cast<float>(step) * 0.10f;
         if (y_try < ground_y - 3.0f) break;
-        if (eval_world_sdf_3d(static_cast<double>(ox + lx_m),
-                              static_cast<double>(oy + y_try),
+        if (eval_world_sdf_3d(static_cast<double>(ox + lx_m), static_cast<double>(oy + y_try),
                               static_cast<double>(oz + lz_m), nb) >= 0.0f) {
             ground_y = y_try;
             break;

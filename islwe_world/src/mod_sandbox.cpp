@@ -17,14 +17,11 @@ std::string to_lower_ascii(std::string_view sv) {
 }
 
 bool has_forbidden_extension(std::string_view path) {
-    static constexpr std::array<std::string_view, 12> kBadExts = {
-        ".dll", ".exe", ".so", ".dylib", ".bat", ".cmd",
-        ".ps1", ".sh", ".com", ".msi", ".vbs", ".scr"
-    };
+    static constexpr std::array<std::string_view, 12> kBadExts = {".dll", ".exe", ".so",  ".dylib", ".bat", ".cmd",
+                                                                  ".ps1", ".sh",  ".com", ".msi",   ".vbs", ".scr"};
     const std::string lower = to_lower_ascii(path);
     for (std::string_view ext : kBadExts) {
-        if (lower.size() >= ext.size() &&
-            lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0) {
+        if (lower.size() >= ext.size() && lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0) {
             return true;
         }
     }
@@ -52,7 +49,8 @@ Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path) {
         return std::unexpected(Error{FailureKind::InputValidationFailure, "drive letter rejected", "mod_sandbox"});
     }
     if (has_forbidden_extension(raw_path)) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "executable extension rejected", "mod_sandbox"});
+        return std::unexpected(
+            Error{FailureKind::InputValidationFailure, "executable extension rejected", "mod_sandbox"});
     }
 
     // Split on '/' or '\\' and reject '.' or '.' traversal segments
@@ -64,7 +62,8 @@ Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path) {
         if (sep == std::string_view::npos) sep = raw_path.size();
         const std::string_view seg = raw_path.substr(pos, sep - pos);
         if (seg.empty() || seg == "." || seg == "..") {
-            return std::unexpected(Error{FailureKind::InputValidationFailure, "path traversal segment rejected", "mod_sandbox"});
+            return std::unexpected(
+                Error{FailureKind::InputValidationFailure, "path traversal segment rejected", "mod_sandbox"});
         }
         if (seg.find(':') != std::string_view::npos) {
             return std::unexpected(Error{FailureKind::InputValidationFailure, "colon/stream rejected", "mod_sandbox"});

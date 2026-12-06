@@ -7,9 +7,8 @@ namespace islwe::runtime {
 
 using namespace detail;
 
-std::array<std::shared_ptr<const ChunkPlan>, 27> InfiniteWorldStreamer::gather_neighbors_3x3x3(
-    std::int64_t cx, std::int64_t cy, std::int64_t cz)
-{
+std::array<std::shared_ptr<const ChunkPlan>, 27>
+InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
     std::array<std::shared_ptr<const ChunkPlan>, 27> out{};
     int idx = 0;
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -22,11 +21,9 @@ std::array<std::shared_ptr<const ChunkPlan>, 27> InfiniteWorldStreamer::gather_n
     return out;
 }
 
-float InfiniteWorldStreamer::eval_world_sdf_3d(
-    double gx_m, double gy_m, double gz_m,
-    const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
-    std::uint16_t* mat_id_out) const noexcept
-{
+float InfiniteWorldStreamer::eval_world_sdf_3d(double gx_m, double gy_m, double gz_m,
+                                               const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                               std::uint16_t* mat_id_out) const noexcept {
     const float wx = static_cast<float>(gx_m);
     const float wy = static_cast<float>(gy_m);
     const float wz = static_cast<float>(gz_m);
@@ -136,11 +133,9 @@ float InfiniteWorldStreamer::eval_world_sdf_3d(
             d_void = smin_f(d_void, ds, 0.75f);
         }
         if (nb->csg_graph && nb->csg_root != geometry::SdfGraph::kInvalidNode) {
-            const Vec3Mm p_mm{
-                static_cast<std::int64_t>(std::llround(gx_m * 1000.0)),
-                static_cast<std::int64_t>(std::llround(gy_m * 1000.0)),
-                static_cast<std::int64_t>(std::llround(gz_m * 1000.0))
-            };
+            const Vec3Mm p_mm{static_cast<std::int64_t>(std::llround(gx_m * 1000.0)),
+                              static_cast<std::int64_t>(std::llround(gy_m * 1000.0)),
+                              static_cast<std::int64_t>(std::llround(gz_m * 1000.0))};
             if (nb->csg_bounds_mm.contains(p_mm)) {
                 const float d_csg = static_cast<float>(nb->csg_graph->evaluate_mm(nb->csg_root, p_mm)) * 0.001f;
                 if (d_csg < d_void) best_mat = nb->primary_mat_id;
@@ -159,16 +154,12 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm) {
     const std::int64_t cy = floor_div(global_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(global_mm.z, kChunkExtentMm);
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
-    float d = eval_world_sdf_3d(static_cast<double>(global_mm.x) * 0.001,
-                                static_cast<double>(global_mm.y) * 0.001,
+    float d = eval_world_sdf_3d(static_cast<double>(global_mm.x) * 0.001, static_cast<double>(global_mm.y) * 0.001,
                                 static_cast<double>(global_mm.z) * 0.001, nb);
     std::lock_guard<std::mutex> lk(cache_mtx_);
     if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
-        const Vec3Mm loc{
-            floor_mod(global_mm.x, kChunkExtentMm),
-            floor_mod(global_mm.y, kChunkExtentMm),
-            floor_mod(global_mm.z, kChunkExtentMm)
-        };
+        const Vec3Mm loc{floor_mod(global_mm.x, kChunkExtentMm), floor_mod(global_mm.y, kChunkExtentMm),
+                         floor_mod(global_mm.z, kChunkExtentMm)};
         const std::int64_t mod_mm = it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d * 1000.0f)));
         d = static_cast<float>(mod_mm) * 0.001f;
     }
@@ -179,8 +170,7 @@ float InfiniteWorldStreamer::eval_local_sdf(float lx_m, float ly_m, float lz_m) 
     const Vec3Mm g_mm{
         origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lx_m) * 1000.0)),
         origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(ly_m) * 1000.0)),
-        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lz_m) * 1000.0))
-    };
+        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lz_m) * 1000.0))};
     return eval_world_sdf_global_mm(g_mm);
 }
 
@@ -193,11 +183,8 @@ std::array<float, 3> InfiniteWorldStreamer::eval_local_sdf_grad(float lx_m, floa
     return {-gx / l, -gy / l, -gz / l};
 }
 
-float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
-                                                      std::uint16_t* hit_mat_out,
-                                                      bool* near_climbable_out,
-                                                      StableId ignore_entity)
-{
+float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, float lz_m, std::uint16_t* hit_mat_out,
+                                                      bool* near_climbable_out, StableId ignore_entity) {
     const double gx_d = static_cast<double>(origin_chunk_.x) * kChunkM + static_cast<double>(lx_m);
     const double gy_d = static_cast<double>(origin_chunk_.y) * kChunkM + static_cast<double>(ly_m);
     const double gz_d = static_cast<double>(origin_chunk_.z) * kChunkM + static_cast<double>(lz_m);
@@ -205,11 +192,9 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
     const float wy = static_cast<float>(gy_d);
     const float wz = static_cast<float>(gz_d);
 
-    const Vec3Mm g_mm{
-        static_cast<std::int64_t>(std::llround(gx_d * 1000.0)),
-        static_cast<std::int64_t>(std::llround(gy_d * 1000.0)),
-        static_cast<std::int64_t>(std::llround(gz_d * 1000.0))
-    };
+    const Vec3Mm g_mm{static_cast<std::int64_t>(std::llround(gx_d * 1000.0)),
+                      static_cast<std::int64_t>(std::llround(gy_d * 1000.0)),
+                      static_cast<std::int64_t>(std::llround(gz_d * 1000.0))};
     const std::int64_t cx = floor_div(g_mm.x, kChunkExtentMm);
     const std::int64_t cy = floor_div(g_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(g_mm.z, kChunkExtentMm);
@@ -222,14 +207,17 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
-            const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm), floor_mod(g_mm.z, kChunkExtentMm)};
-            d = static_cast<float>(it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d * 1000.0f)))) * 0.001f;
+            const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
+                             floor_mod(g_mm.z, kChunkExtentMm)};
+            d = static_cast<float>(it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d * 1000.0f)))) *
+                0.001f;
         }
 
         // Union solid 3D props, columns, timbers, closed gates & ladders from active chunk plans
         for (const auto& plan_ptr : nb) {
             if (!plan_ptr || !plan_ptr->expanded_bounds_3d.contains(wx, wy, wz)) continue;
-            const bool gate_open = gate_open_states_.count(plan_ptr->coord) ? gate_open_states_.at(plan_ptr->coord) : false;
+            const bool gate_open =
+                gate_open_states_.count(plan_ptr->coord) ? gate_open_states_.at(plan_ptr->coord) : false;
             for (const auto& col : plan_ptr->prop_colliders) {
                 if (col.is_gate && gate_open) continue;
                 const float dc = eval_collider_f(col, wx, wy, wz);
@@ -248,27 +236,28 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
         // Collide against solid dynamic entities (minecarts, sluice capstans, NPCs, hostile predators)
         for (const auto& e : entities_) {
             if (!e.active) continue;
-            if ((ignore_entity.hi != 0ull || ignore_entity.lo != 0ull) &&
-                e.id.hi == ignore_entity.hi && e.id.lo == ignore_entity.lo) {
+            if ((ignore_entity.hi != 0ull || ignore_entity.lo != 0ull) && e.id.hi == ignore_entity.hi &&
+                e.id.lo == ignore_entity.lo) {
                 continue;
             }
             if (e.kind == InteractiveKind::HoistLift) {
-                // Solid walkable cage deck slab (1.08m x 0.12m x 1.08m) so player can stand inside the hoist over open shafts.
+                // Solid walkable cage deck slab (1.08m x 0.12m x 1.08m) so player can stand inside the hoist over open
+                // shafts.
                 const float qx = std::fabs(wx - e.gx) - 1.08f;
                 const float qy = std::fabs(wy - (e.gy - 0.08f)) - 0.10f;
                 const float qz = std::fabs(wz - e.gz) - 1.08f;
                 const float ox_c = std::max(qx, 0.0f), oy_c = std::max(qy, 0.0f), oz_c = std::max(qz, 0.0f);
-                const float dh = std::sqrt(ox_c * ox_c + oy_c * oy_c + oz_c * oz_c) + std::min(std::max({qx, qy, qz}), 0.0f);
+                const float dh =
+                    std::sqrt(ox_c * ox_c + oy_c * oy_c + oz_c * oz_c) + std::min(std::max({qx, qy, qz}), 0.0f);
                 if (-dh > d) {
                     d = -dh;
                     best_mat = 3u;
                 }
                 continue;
             }
-            if (e.kind != InteractiveKind::Minecart &&
-                e.kind != InteractiveKind::SluiceWheel &&
-                e.kind != InteractiveKind::NpcExplorer &&
-                e.kind != InteractiveKind::HostilePredator) continue;
+            if (e.kind != InteractiveKind::Minecart && e.kind != InteractiveKind::SluiceWheel &&
+                e.kind != InteractiveKind::NpcExplorer && e.kind != InteractiveKind::HostilePredator)
+                continue;
             const float dx = wx - e.gx, dz = wz - e.gz;
             if (dx * dx + dz * dz > 9.0f) continue;
             const float qh = std::sqrt(dx * dx + dz * dz) - e.radius_m;
@@ -277,8 +266,9 @@ float InfiniteWorldStreamer::eval_local_collision_sdf(float lx_m, float ly_m, fl
             const float de = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0f);
             if (-de > d) {
                 d = -de;
-                best_mat = (e.kind == InteractiveKind::HostilePredator) ? 9u
-                         : ((e.kind == InteractiveKind::NpcExplorer) ? 2u : 3u);
+                best_mat = (e.kind == InteractiveKind::HostilePredator)
+                               ? 9u
+                               : ((e.kind == InteractiveKind::NpcExplorer) ? 2u : 3u);
             }
         }
 

@@ -101,7 +101,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 bool found_delta = false;
                 if (live_segs) {
                     for (const auto& ls : *live_segs) {
-                        if (ls.entry.segment_type == static_cast<std::uint32_t>(persistence::SegmentTypeV2::DeltaArchive) &&
+                        if (ls.entry.segment_type ==
+                                static_cast<std::uint32_t>(persistence::SegmentTypeV2::DeltaArchive) &&
                             ls.raw_payload == delta.raw_payload) {
                             found_delta = true;
                         }
@@ -246,12 +247,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
     std::vector<world::ModPackageManifest> mods = {
         {"mod.z", 10, {}, {}},
-        {"mod.b", 5,  {}, {}},
-        {"mod.a", 5,  {}, {}},
+        {"mod.b", 5, {}, {}},
+        {"mod.a", 5, {}, {}},
     };
     world::sort_mod_packages_deterministic(mods);
-    CHECK(mods[0].package_id_utf8 == "mod.a" && mods[1].package_id_utf8 == "mod.b" && mods[2].package_id_utf8 == "mod.z");
+    CHECK(mods[0].package_id_utf8 == "mod.a" && mods[1].package_id_utf8 == "mod.b" &&
+          mods[2].package_id_utf8 == "mod.z");
 }
-
 
 } // namespace islwe::tests

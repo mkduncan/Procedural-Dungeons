@@ -55,8 +55,7 @@ struct RecipeDef {
 [[nodiscard]] const std::array<RecipeDef, 12>& recipes_catalog() noexcept;
 
 // Verifies exact integer gram equality (inputs_g == outputs_g + hcal_h2o_sink_g + hcal_co2_sink_g)
-[[nodiscard]] bool verify_recipe_gram_balance(const RecipeDef& r,
-                                              std::int64_t* inputs_g_out = nullptr,
+[[nodiscard]] bool verify_recipe_gram_balance(const RecipeDef& r, std::int64_t* inputs_g_out = nullptr,
                                               std::int64_t* outputs_plus_sinks_g_out = nullptr) noexcept;
 
 // Executes a crafting recipe on a hold stockpile, conserving 100% mass across Xi goods + Hcal sinks

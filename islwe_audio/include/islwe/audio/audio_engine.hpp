@@ -19,7 +19,7 @@
 namespace islwe::audio {
 
 inline constexpr std::uint32_t kAudioSampleRate = 48'000u;
-inline constexpr std::size_t kMixerBlockFrames = 256u; // 5.33 ms stereo block (§14.2)
+inline constexpr std::size_t kMixerBlockFrames = 256u;     // 5.33 ms stereo block (§14.2)
 inline constexpr std::size_t kTargetQueuedBytes = 38'400u; // 100 ms stereo float32 (§17)
 
 enum class BusId : std::uint8_t {
@@ -44,15 +44,13 @@ struct PortalDiffractionResult {
     float lowpass_cutoff_hz{18'000.0f};
 };
 
-[[nodiscard]] PortalDiffractionResult compute_portal_diffraction(
-    float source_db, float path_distance_m, int portal_bends, int closed_doors) noexcept;
+[[nodiscard]] PortalDiffractionResult compute_portal_diffraction(float source_db, float path_distance_m,
+                                                                 int portal_bends, int closed_doors) noexcept;
 
 // Sabine-Calibrated 8-Line Walsh-Hadamard Feedback Delay Network (§14.2)
 class FdnReverb {
 public:
-    static constexpr std::array<std::size_t, 8> kPrimeDelays = {
-        1481u, 1877u, 2311u, 2803u, 3371u, 4007u, 4793u, 5653u
-    };
+    static constexpr std::array<std::size_t, 8> kPrimeDelays = {1481u, 1877u, 2311u, 2803u, 3371u, 4007u, 4793u, 5653u};
 
     FdnReverb();
 
@@ -142,12 +140,11 @@ public:
     void set_bus_gain(BusId bus, float gain) noexcept;
     [[nodiscard]] float bus_gain(BusId bus) const noexcept;
 
-    VoiceHandle play_mono(BusId bus, VoicePriority prio, std::vector<float> pcm_mono,
-                          float gain = 0.8f, float azimuth_rad = 0.0f,
-                          float lowpass_cutoff_hz = 18'000.0f, bool loop = false);
+    VoiceHandle play_mono(BusId bus, VoicePriority prio, std::vector<float> pcm_mono, float gain = 0.8f,
+                          float azimuth_rad = 0.0f, float lowpass_cutoff_hz = 18'000.0f, bool loop = false);
 
-    VoiceHandle play_stereo(BusId bus, VoicePriority prio, std::vector<float> pcm_stereo,
-                            float gain = 0.8f, bool loop = false);
+    VoiceHandle play_stereo(BusId bus, VoicePriority prio, std::vector<float> pcm_stereo, float gain = 0.8f,
+                            bool loop = false);
 
     void stop_all();
     void configure_cavern_acoustics(float volume_m3, float surface_area_m2, float mean_absorption);
@@ -194,15 +191,12 @@ struct SpeechAudioResult {
     bool used_natural_os_voice{false};
 };
 
-[[nodiscard]] SpeechAudioResult synthesize_speech_48k(const WorldKey& wk,
-                                                      std::string_view text_utf8,
-                                                      std::int32_t pitch_hz = 122,
-                                                      std::uint32_t voice_seed = 0u,
+[[nodiscard]] SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8,
+                                                      std::int32_t pitch_hz = 122, std::uint32_t voice_seed = 0u,
                                                       bool prefer_natural_os_voice = true);
 
 // Writes 48,000 Hz 16-bit PCM mono RIFF .wav file for QA auditing & showcase export
-[[nodiscard]] bool write_wav_mono_48k(const std::filesystem::path& path,
-                                      std::span<const float> pcm_mono_48k);
+[[nodiscard]] bool write_wav_mono_48k(const std::filesystem::path& path, std::span<const float> pcm_mono_48k);
 
 // Deterministic offline audio mix verification (§14.1, §14.2, §14.4)
 struct OfflineAudioAuditResult {

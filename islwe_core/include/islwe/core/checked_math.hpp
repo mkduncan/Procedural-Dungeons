@@ -189,7 +189,8 @@ struct WideDivResult {
     std::uint64_t rem = x;
     std::uint64_t res = 0;
     std::uint64_t bit = 1ull << 62;
-    while (bit > rem) bit >>= 2;
+    while (bit > rem)
+        bit >>= 2;
     while (bit != 0) {
         if (rem >= res + bit) {
             rem -= res + bit;

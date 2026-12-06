@@ -5,26 +5,23 @@
 
 namespace islwe::generation::hydrology {
 
-HydrologySample sample_hydrology(const geology::GeologyContext& ctx,
-                                 const WorldPosition& pos,
-                                 const geology::GeologySample& geo,
-                                 const speleogenesis::CaveSample& cave) noexcept
-{
+HydrologySample sample_hydrology(const geology::GeologyContext& ctx, const WorldPosition& pos,
+                                 const geology::GeologySample& geo, const speleogenesis::CaveSample& cave) noexcept {
     HydrologySample out{};
     out.water_surface_y_mm = cave.water_table_y_mm;
     out.is_phreatic_siphon = (cave.dy_water_mm < -4'000LL);
     out.has_standing_water = (cave.dy_water_mm <= 6'000LL);
 
-    const Vec3Mm loc{
-        static_cast<std::int64_t>(pos.cell.x) * kCellExtentMm + pos.local_mm.x,
-        static_cast<std::int64_t>(pos.cell.y) * kCellExtentMm + pos.local_mm.y,
-        static_cast<std::int64_t>(pos.cell.z) * kCellExtentMm + pos.local_mm.z
-    };
-    const std::int64_t r_noise = math::grad_noise3_q16(ctx.world_key, 0x21FEu, Vec3Mm{loc.x, 0, loc.z}, 131'072LL).value_q16;
+    const Vec3Mm loc{static_cast<std::int64_t>(pos.cell.x) * kCellExtentMm + pos.local_mm.x,
+                     static_cast<std::int64_t>(pos.cell.y) * kCellExtentMm + pos.local_mm.y,
+                     static_cast<std::int64_t>(pos.cell.z) * kCellExtentMm + pos.local_mm.z};
+    const std::int64_t r_noise =
+        math::grad_noise3_q16(ctx.world_key, 0x21FEu, Vec3Mm{loc.x, 0, loc.z}, 131'072LL).value_q16;
     const std::int64_t abs_r = (r_noise < 0) ? -r_noise : r_noise;
     out.has_river_channel = (abs_r < 12'000LL) || (cave.process == speleogenesis::CaveProcess::EpiphreaticKeyhole);
     if (out.has_river_channel) {
-        out.river_width_mm = 3'200 + static_cast<std::int32_t>((12'000LL - std::min<std::int64_t>(abs_r, 12'000LL)) / 4);
+        out.river_width_mm =
+            3'200 + static_cast<std::int32_t>((12'000LL - std::min<std::int64_t>(abs_r, 12'000LL)) / 4);
         out.river_depth_mm = 850 + (out.is_phreatic_siphon ? 2400 : 650);
     }
 
@@ -33,15 +30,10 @@ HydrologySample sample_hydrology(const geology::GeologyContext& ctx,
     return out;
 }
 
-world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key,
-                                           ChunkCoord3D chunk,
-                                           std::int64_t floor_y_mm,
-                                           std::int64_t ceil_y_mm,
-                                           std::int64_t radius_mm,
-                                           std::int64_t fill_fraction_q16,
-                                           bool sealed_air_bell,
-                                           const geology::GeologySample& geo) noexcept
-{
+world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key, ChunkCoord3D chunk, std::int64_t floor_y_mm,
+                                           std::int64_t ceil_y_mm, std::int64_t radius_mm,
+                                           std::int64_t fill_fraction_q16, bool sealed_air_bell,
+                                           const geology::GeologySample& geo) noexcept {
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
     encode_i64_le(scope.data() + 8, chunk.y);
@@ -55,7 +47,8 @@ world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key,
     n.capacity_mL = sphere_capacity_mL(radius_mm);
 
     const std::int64_t clamped_f = std::clamp<std::int64_t>(fill_fraction_q16, 0LL, math::kOneQ16);
-    const WideInt128 wm = wide_mul_u64(static_cast<std::uint64_t>(n.capacity_mL), static_cast<std::uint64_t>(clamped_f));
+    const WideInt128 wm =
+        wide_mul_u64(static_cast<std::uint64_t>(n.capacity_mL), static_cast<std::uint64_t>(clamped_f));
     n.water_mL = static_cast<std::int64_t>(wide_shr_u(wm, 16).lo);
 
     n.sealed = sealed_air_bell;
@@ -72,11 +65,11 @@ world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key,
     const std::array<std::int64_t, 3> zone_frac = {25, 53, 22}; // Floor 25%, Mid 53%, Dome 22%
     for (int z = 0; z < 3; ++z) {
         const std::int64_t zm = (total_umol * zone_frac[z]) / 100LL;
-        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::N2)]  = (zm * 780) / 1000;
-        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)]  = (zm * 209) / 1000;
-        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)] = (zm * 8)   / 1000;
+        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::N2)] = (zm * 780) / 1000;
+        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::O2)] = (zm * 209) / 1000;
+        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO2)] = (zm * 8) / 1000;
         n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CH4)] = n.exposes_coal ? ((zm * 18) / 1000) : 0;
-        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)]  = 0;
+        n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)] = 0;
         n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::H2S)] = geo.h2s_upwelling ? ((zm * 5) / 1000) : 0;
         n.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::RadonTrace)] =
             (geo.regime >= geology::DepthRegime::CratonicRadiolytic) ? ((zm * 1) / 1000) : 0;

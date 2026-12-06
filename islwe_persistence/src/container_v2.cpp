@@ -81,7 +81,8 @@ inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b) 
         return std::unexpected(Error{FailureKind::SchemaFailure, "invalid header fields", "container_v2"});
     }
     for (std::uint8_t z : h.reserved) {
-        if (z != 0u) return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved bytes", "container_v2"});
+        if (z != 0u)
+            return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved bytes", "container_v2"});
     }
     if (h.reserved_trailer != 0u) {
         return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved trailer", "container_v2"});
@@ -159,8 +160,7 @@ inline std::vector<std::uint8_t> serialize_directory(const std::vector<Directory
 }
 
 inline Result<std::vector<DirectoryEntryV2>> deserialize_directory(std::span<const std::uint8_t> raw,
-                                                                   const ParserLimits& limits)
-{
+                                                                   const ParserLimits& limits) {
     if (raw.size() < 4u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "directory short", "container_v2"});
     }
@@ -245,10 +245,8 @@ struct DecodedRecord {
     Blake3Hash stored_hash{};
 };
 
-inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t> file_bytes,
-                                                    std::uint64_t offset,
-                                                    const ParserLimits& limits)
-{
+inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t> file_bytes, std::uint64_t offset,
+                                                    const ParserLimits& limits) {
     if ((offset & 7ull) != 0ull || offset + 64u > file_bytes.size()) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "record offset invalid", "container_v2"});
     }
@@ -260,8 +258,8 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
     if (offset + 64u + rh->payload_bytes > file_bytes.size()) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload truncated", "container_v2"});
     }
-    const auto stored = file_bytes.subspan(static_cast<std::size_t>(offset + 64u),
-                                           static_cast<std::size_t>(rh->payload_bytes));
+    const auto stored =
+        file_bytes.subspan(static_cast<std::size_t>(offset + 64u), static_cast<std::size_t>(rh->payload_bytes));
     if (crc32c(stored) != rh->payload_crc32c) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload crc mismatch", "container_v2"});
     }
@@ -293,16 +291,10 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
     return out;
 }
 
-inline Result<std::pair<std::uint64_t, std::uint64_t>> append_record_to_file(
-    std::FILE* fp,
-    std::uint64_t& cur_offset,
-    RecordTypeV2 type,
-    std::uint64_t record_seq,
-    std::uint32_t flags,
-    CodecIdV2 codec,
-    std::span<const std::uint8_t> raw_payload,
-    Blake3Hash* stored_hash_out = nullptr)
-{
+inline Result<std::pair<std::uint64_t, std::uint64_t>>
+append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 type, std::uint64_t record_seq,
+                      std::uint32_t flags, CodecIdV2 codec, std::span<const std::uint8_t> raw_payload,
+                      Blake3Hash* stored_hash_out = nullptr) {
     std::vector<std::uint8_t> stored;
     if (codec == CodecIdV2::None) {
         stored.assign(raw_payload.begin(), raw_payload.end());
@@ -340,10 +332,12 @@ inline Result<std::pair<std::uint64_t, std::uint64_t>> append_record_to_file(
 
     const auto hdr_bytes = serialize_record_header(rh);
     if (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) != hdr_bytes.size()) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "record header write failed", "container_v2"});
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "record header write failed", "container_v2"});
     }
     if (!stored.empty() && std::fwrite(stored.data(), 1, stored.size(), fp) != stored.size()) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "record payload write failed", "container_v2"});
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "record payload write failed", "container_v2"});
     }
     const std::uint64_t unpadded_len = 64ull + static_cast<std::uint64_t>(stored.size());
     cur_offset += unpadded_len;
@@ -353,18 +347,16 @@ inline Result<std::pair<std::uint64_t, std::uint64_t>> append_record_to_file(
         std::uint8_t zeros[8]{};
         const std::size_t pad = static_cast<std::size_t>(aligned_end - cur_offset);
         if (std::fwrite(zeros, 1, pad, fp) != pad) {
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "tail pad write failed", "container_v2"});
+            return std::unexpected(
+                Error{FailureKind::InternalInvariantFailure, "tail pad write failed", "container_v2"});
         }
         cur_offset = aligned_end;
     }
     return std::make_pair(start_off, unpadded_len);
 }
 
-inline Result<std::pair<SuperblockPayloadV2, std::vector<DirectoryEntryV2>>> validate_superblock_at(
-    std::span<const std::uint8_t> file_bytes,
-    std::uint64_t sb_offset,
-    const ParserLimits& limits)
-{
+inline Result<std::pair<SuperblockPayloadV2, std::vector<DirectoryEntryV2>>>
+validate_superblock_at(std::span<const std::uint8_t> file_bytes, std::uint64_t sb_offset, const ParserLimits& limits) {
     auto sb_rec = read_and_verify_record(file_bytes, sb_offset, limits);
     if (!sb_rec) return std::unexpected(sb_rec.error());
     if (sb_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
@@ -431,12 +423,9 @@ Blake3Hash SaveContainer::world_checkpoint_hash() const noexcept {
     return out;
 }
 
-Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& path,
-                                                WorldId world_id,
-                                                const Seed128& master_seed,
-                                                const Blake3Hash& content_manifest_hash,
-                                                const Blake3Hash& generator_bundle_hash)
-{
+Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& path, WorldId world_id,
+                                                const Seed128& master_seed, const Blake3Hash& content_manifest_hash,
+                                                const Blake3Hash& generator_bundle_hash) {
     if (path.has_parent_path()) {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
@@ -476,10 +465,8 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
     return sc;
 }
 
-Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& path,
-                                                   const ParserLimits& limits,
-                                                   RecoveryReport* report_out)
-{
+Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& path, const ParserLimits& limits,
+                                                   RecoveryReport* report_out) {
     auto bytes_res = read_file_bytes(path);
     if (!bytes_res) return std::unexpected(bytes_res.error());
     const auto& bytes = *bytes_res;
@@ -498,7 +485,10 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
     if (hdr_res) {
         sc.header_ = *hdr_res;
         // Try both superblock slots, preferring higher valid generation
-        struct Candidate { std::uint64_t off; std::uint64_t gen; };
+        struct Candidate {
+            std::uint64_t off;
+            std::uint64_t gen;
+        };
         std::array<Candidate, 2> cands = {{
             {sc.header_.superblock_a_offset, sc.header_.superblock_a_generation},
             {sc.header_.superblock_b_offset, sc.header_.superblock_b_generation},
@@ -517,7 +507,8 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
             }
         }
         // Empty freshly created file (no commits yet)
-        if (!have_valid_sb && sc.header_.superblock_a_offset == 0 && sc.header_.superblock_b_offset == 0 && bytes.size() == 192u) {
+        if (!have_valid_sb && sc.header_.superblock_a_offset == 0 && sc.header_.superblock_b_offset == 0 &&
+            bytes.size() == 192u) {
             have_valid_sb = true;
         }
     }
@@ -525,9 +516,8 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
     // Reverse scan from EOF on 8-byte boundaries for valid "IWR2" Superblock records (§12.2).
     // Runs BOTH when the 192B header is corrupt (Phase 6 torn write) AND whenever trailing bytes
     // after the header's best superblock may hold a newer durable Phase 5 superblock.
-    const bool may_have_newer_tail_sb =
-        (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
-        (have_valid_sb && sc.active_sb_offset_ + 64u + 128u + 8u <= bytes.size());
+    const bool may_have_newer_tail_sb = (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
+                                        (have_valid_sb && sc.active_sb_offset_ + 64u + 128u + 8u <= bytes.size());
 
     if (may_have_newer_tail_sb && bytes.size() >= 192u + 64u + 128u) {
         std::uint64_t best_gen = have_valid_sb ? sc.active_sb_.generation : 0ull;
@@ -537,11 +527,11 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
         bool found_better = false;
 
         const std::uint64_t stop_off = have_valid_sb ? (sc.active_sb_offset_ + 8ull) : 192ull;
-        const std::uint64_t max_off = align8(bytes.size() - 64u) - ((align8(bytes.size() - 64u) > bytes.size() - 64u) ? 8ull : 0ull);
-        for (std::uint64_t off = max_off; off >= stop_off; ) {
+        const std::uint64_t max_off =
+            align8(bytes.size() - 64u) - ((align8(bytes.size() - 64u) > bytes.size() - 64u) ? 8ull : 0ull);
+        for (std::uint64_t off = max_off; off >= stop_off;) {
             if (decode_u32_le(bytes.data() + off) == kRecordMagicV2 &&
-                decode_u16_le(bytes.data() + off + 4) == static_cast<std::uint16_t>(RecordTypeV2::Superblock))
-            {
+                decode_u16_le(bytes.data() + off + 4) == static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
                 auto val = validate_superblock_at(bytes, off, limits);
                 if (val && ((!have_valid_sb && !found_better) || val->first.generation > best_gen)) {
                     best_gen = val->first.generation;
@@ -594,11 +584,11 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
 }
 
 Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<SegmentWriteSpec>& segments,
-                                                              int fault_after_phase)
-{
+                                                              int fault_after_phase) {
     std::FILE* fp = std::fopen(path_.string().c_str(), "r+b");
     if (!fp) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "cannot open container for write", "container_v2"});
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "cannot open container for write", "container_v2"});
     }
     std::fseek(fp, 0, SEEK_END);
     std::uint64_t cur_off = static_cast<std::uint64_t>(std::ftell(fp));
@@ -610,10 +600,17 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     encode_u64_le(tx_begin_raw.data() + 8, static_cast<std::uint64_t>(segments.size()));
 
     // Phase 1: TxBegin
-    auto r_begin = append_record_to_file(fp, cur_off, RecordTypeV2::TxBegin, next_record_seq_++, 0u,
-                                         CodecIdV2::None, tx_begin_raw);
-    if (!r_begin) { std::fclose(fp); return std::unexpected(r_begin.error()); }
-    if (fault_after_phase == 1) { std::fflush(fp); std::fclose(fp); return active_sb_; }
+    auto r_begin = append_record_to_file(fp, cur_off, RecordTypeV2::TxBegin, next_record_seq_++, 0u, CodecIdV2::None,
+                                         tx_begin_raw);
+    if (!r_begin) {
+        std::fclose(fp);
+        return std::unexpected(r_begin.error());
+    }
+    if (fault_after_phase == 1) {
+        std::fflush(fp);
+        std::fclose(fp);
+        return active_sb_;
+    }
 
     // Phase 2: Segments
     std::vector<DirectoryEntryV2> next_dir = directory_;
@@ -622,9 +619,12 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
 
     for (const auto& seg : segments) {
         Blake3Hash stored_hash{};
-        auto r_seg = append_record_to_file(fp, cur_off, RecordTypeV2::Segment, next_record_seq_++, seg.flags,
-                                           seg.codec, seg.raw_payload, &stored_hash);
-        if (!r_seg) { std::fclose(fp); return std::unexpected(r_seg.error()); }
+        auto r_seg = append_record_to_file(fp, cur_off, RecordTypeV2::Segment, next_record_seq_++, seg.flags, seg.codec,
+                                           seg.raw_payload, &stored_hash);
+        if (!r_seg) {
+            std::fclose(fp);
+            return std::unexpected(r_seg.error());
+        }
 
         DirectoryEntryV2 de{};
         de.segment_type = static_cast<std::uint32_t>(seg.segment_type);
@@ -644,8 +644,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
         // Replace existing entry with same (segment_type, scope_id) or append
         bool replaced = false;
         for (auto& existing : next_dir) {
-            if (existing.segment_type == de.segment_type &&
-                std::memcmp(existing.scope_id, de.scope_id, 16u) == 0) {
+            if (existing.segment_type == de.segment_type && std::memcmp(existing.scope_id, de.scope_id, 16u) == 0) {
                 existing = de;
                 replaced = true;
                 break;
@@ -653,25 +652,43 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
         }
         if (!replaced) next_dir.push_back(de);
     }
-    if (fault_after_phase == 2) { std::fflush(fp); std::fclose(fp); return active_sb_; }
+    if (fault_after_phase == 2) {
+        std::fflush(fp);
+        std::fclose(fp);
+        return active_sb_;
+    }
 
     // Phase 3: TxCommit
     const Blake3Hash tx_hash = blake3_hash(tx_hash_accum);
     std::vector<std::uint8_t> tx_commit_raw(40u, 0u);
     encode_u64_le(tx_commit_raw.data(), tx_seq);
     std::memcpy(tx_commit_raw.data() + 8, tx_hash.data(), 32u);
-    auto r_commit = append_record_to_file(fp, cur_off, RecordTypeV2::TxCommit, next_record_seq_++, 0u,
-                                          CodecIdV2::None, tx_commit_raw);
-    if (!r_commit) { std::fclose(fp); return std::unexpected(r_commit.error()); }
-    if (fault_after_phase == 3) { std::fflush(fp); std::fclose(fp); return active_sb_; }
+    auto r_commit = append_record_to_file(fp, cur_off, RecordTypeV2::TxCommit, next_record_seq_++, 0u, CodecIdV2::None,
+                                          tx_commit_raw);
+    if (!r_commit) {
+        std::fclose(fp);
+        return std::unexpected(r_commit.error());
+    }
+    if (fault_after_phase == 3) {
+        std::fflush(fp);
+        std::fclose(fp);
+        return active_sb_;
+    }
 
     // Phase 4: Directory
     const std::vector<std::uint8_t> dir_raw = serialize_directory(next_dir);
     const Blake3Hash dir_hash = blake3_hash(dir_raw);
     auto r_dir = append_record_to_file(fp, cur_off, RecordTypeV2::Directory, next_record_seq_++, 0u,
                                        CodecIdV2::FramedLzBlock, dir_raw);
-    if (!r_dir) { std::fclose(fp); return std::unexpected(r_dir.error()); }
-    if (fault_after_phase == 4) { std::fflush(fp); std::fclose(fp); return active_sb_; }
+    if (!r_dir) {
+        std::fclose(fp);
+        return std::unexpected(r_dir.error());
+    }
+    if (fault_after_phase == 4) {
+        std::fflush(fp);
+        std::fclose(fp);
+        return active_sb_;
+    }
 
     // Phase 5: Superblock (128B) + fsync
     SuperblockPayloadV2 sb{};
@@ -685,9 +702,12 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     std::memcpy(sb.world_checkpoint_hash, chk_hash.data(), 32u);
 
     const auto sb_raw = serialize_superblock(sb);
-    auto r_sb = append_record_to_file(fp, cur_off, RecordTypeV2::Superblock, next_record_seq_++, 0u,
-                                      CodecIdV2::None, sb_raw);
-    if (!r_sb) { std::fclose(fp); return std::unexpected(r_sb.error()); }
+    auto r_sb =
+        append_record_to_file(fp, cur_off, RecordTypeV2::Superblock, next_record_seq_++, 0u, CodecIdV2::None, sb_raw);
+    if (!r_sb) {
+        std::fclose(fp);
+        return std::unexpected(r_sb.error());
+    }
     flush_and_sync(fp);
 
     if (fault_after_phase == 5) {
@@ -723,7 +743,8 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     flush_and_sync(fp);
     std::fclose(fp);
     if (!hdr_ok) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "header update write failed", "container_v2"});
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "header update write failed", "container_v2"});
     }
 
     header_ = next_hdr;
@@ -797,7 +818,8 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
         ec.clear();
         std::filesystem::rename(tmp_path, path_, ec);
         if (ec) {
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "atomic compact rename failed", "container_v2"});
+            return std::unexpected(
+                Error{FailureKind::InternalInvariantFailure, "atomic compact rename failed", "container_v2"});
         }
     }
 
@@ -815,8 +837,7 @@ Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type
     encode_stable_id_le(sid_bytes, scope_id);
     const DirectoryEntryV2* target = nullptr;
     for (const auto& e : directory_) {
-        if (e.segment_type == static_cast<std::uint32_t>(type) &&
-            std::memcmp(e.scope_id, sid_bytes, 16u) == 0) {
+        if (e.segment_type == static_cast<std::uint32_t>(type) && std::memcmp(e.scope_id, sid_bytes, 16u) == 0) {
             target = &e;
             break;
         }
@@ -931,11 +952,17 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_u64_le(b, w.Hcal.chambers.size());
     for (const auto& ch : w.Hcal.chambers) {
         append_stable_id_le(b, ch.id);
-        append_i64_le(b, ch.chunk.x); append_i64_le(b, ch.chunk.y); append_i64_le(b, ch.chunk.z);
-        append_i64_le(b, ch.floor_y_mm); append_i64_le(b, ch.ceil_y_mm);
-        append_i64_le(b, ch.capacity_mL); append_i64_le(b, ch.water_mL);
-        append_i32_le(b, ch.pH_q8); append_i32_le(b, ch.temperature_mK);
-        append_i32_le(b, ch.pressure_Pa); append_i32_le(b, ch.silt_turbidity_q16);
+        append_i64_le(b, ch.chunk.x);
+        append_i64_le(b, ch.chunk.y);
+        append_i64_le(b, ch.chunk.z);
+        append_i64_le(b, ch.floor_y_mm);
+        append_i64_le(b, ch.ceil_y_mm);
+        append_i64_le(b, ch.capacity_mL);
+        append_i64_le(b, ch.water_mL);
+        append_i32_le(b, ch.pH_q8);
+        append_i32_le(b, ch.temperature_mK);
+        append_i32_le(b, ch.pressure_Pa);
+        append_i32_le(b, ch.silt_turbidity_q16);
         b.push_back(static_cast<std::uint8_t>((ch.sealed ? 1u : 0u) | (ch.vented ? 2u : 0u) |
                                               (ch.exposes_sulfide ? 4u : 0u) | (ch.exposes_coal ? 8u : 0u)));
         for (int z = 0; z < 3; ++z)
@@ -949,12 +976,18 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     // Dcal
     append_u64_le(b, w.Dcal.sdf_edits.size());
     for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
-        append_i64_le(b, cc.x); append_i64_le(b, cc.y); append_i64_le(b, cc.z);
+        append_i64_le(b, cc.x);
+        append_i64_le(b, cc.y);
+        append_i64_le(b, cc.z);
         append_u64_le(b, edits.size());
         for (const auto& e : edits) {
             b.push_back(static_cast<std::uint8_t>(e.kind));
-            append_i64_le(b, e.local_center_mm.x); append_i64_le(b, e.local_center_mm.y); append_i64_le(b, e.local_center_mm.z);
-            append_i64_le(b, e.half_extents_mm.x); append_i64_le(b, e.half_extents_mm.y); append_i64_le(b, e.half_extents_mm.z);
+            append_i64_le(b, e.local_center_mm.x);
+            append_i64_le(b, e.local_center_mm.y);
+            append_i64_le(b, e.local_center_mm.z);
+            append_i64_le(b, e.half_extents_mm.x);
+            append_i64_le(b, e.half_extents_mm.y);
+            append_i64_le(b, e.half_extents_mm.z);
             append_i32_le(b, e.radius_mm);
             append_u16_le(b, e.mat_id);
             append_u32_le(b, e.flags);
@@ -964,16 +997,24 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_u64_le(b, w.Dcal.chalk_blazes.size());
     for (const auto& cb : w.Dcal.chalk_blazes) {
         append_stable_id_le(b, cb.id);
-        append_i64_le(b, cb.chunk.x); append_i64_le(b, cb.chunk.y); append_i64_le(b, cb.chunk.z);
-        append_i64_le(b, cb.local_mm.x); append_i64_le(b, cb.local_mm.y); append_i64_le(b, cb.local_mm.z);
+        append_i64_le(b, cb.chunk.x);
+        append_i64_le(b, cb.chunk.y);
+        append_i64_le(b, cb.chunk.z);
+        append_i64_le(b, cb.local_mm.x);
+        append_i64_le(b, cb.local_mm.y);
+        append_i64_le(b, cb.local_mm.z);
         append_str_le(b, cb.symbol);
         append_i64_le(b, cb.tick);
     }
     append_u64_le(b, w.Dcal.guidelines.size());
     for (const auto& gl : w.Dcal.guidelines) {
         append_stable_id_le(b, gl.id);
-        append_i64_le(b, gl.start_mm.x); append_i64_le(b, gl.start_mm.y); append_i64_le(b, gl.start_mm.z);
-        append_i64_le(b, gl.end_mm.x); append_i64_le(b, gl.end_mm.y); append_i64_le(b, gl.end_mm.z);
+        append_i64_le(b, gl.start_mm.x);
+        append_i64_le(b, gl.start_mm.y);
+        append_i64_le(b, gl.start_mm.z);
+        append_i64_le(b, gl.end_mm.x);
+        append_i64_le(b, gl.end_mm.y);
+        append_i64_le(b, gl.end_mm.z);
         append_i32_le(b, gl.length_mm);
     }
 
@@ -982,8 +1023,12 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     for (const auto& a : w.A.anchors) {
         append_stable_id_le(b, a.id);
         append_str_le(b, a.kind);
-        append_i64_le(b, a.bounds.min.x); append_i64_le(b, a.bounds.min.y); append_i64_le(b, a.bounds.min.z);
-        append_i64_le(b, a.bounds.max.x); append_i64_le(b, a.bounds.max.y); append_i64_le(b, a.bounds.max.z);
+        append_i64_le(b, a.bounds.min.x);
+        append_i64_le(b, a.bounds.min.y);
+        append_i64_le(b, a.bounds.min.z);
+        append_i64_le(b, a.bounds.max.x);
+        append_i64_le(b, a.bounds.max.y);
+        append_i64_le(b, a.bounds.max.z);
         append_u32_le(b, a.priority);
     }
 
@@ -993,7 +1038,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_stable_id_le(b, e.id);
         b.push_back(static_cast<std::uint8_t>(e.kind));
         append_str_le(b, e.tag);
-        append_i64_le(b, e.pos.x_mm); append_i64_le(b, e.pos.y_mm); append_i64_le(b, e.pos.z_mm);
+        append_i64_le(b, e.pos.x_mm);
+        append_i64_le(b, e.pos.y_mm);
+        append_i64_le(b, e.pos.z_mm);
         b.push_back(e.posture);
         append_i32_le(b, e.health_hp);
         append_i32_le(b, e.pulmonary_o2_ms);
@@ -1009,8 +1056,12 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         b.push_back(static_cast<std::uint8_t>(ev.type));
         append_stable_id_le(b, ev.actor_id);
         append_stable_id_le(b, ev.target_id);
-        append_i64_le(b, ev.location_chunk.x); append_i64_le(b, ev.location_chunk.y); append_i64_le(b, ev.location_chunk.z);
-        append_i64_le(b, ev.location_mm.x); append_i64_le(b, ev.location_mm.y); append_i64_le(b, ev.location_mm.z);
+        append_i64_le(b, ev.location_chunk.x);
+        append_i64_le(b, ev.location_chunk.y);
+        append_i64_le(b, ev.location_chunk.z);
+        append_i64_le(b, ev.location_mm.x);
+        append_i64_le(b, ev.location_mm.y);
+        append_i64_le(b, ev.location_mm.z);
         append_str_le(b, ev.summary);
     }
     append_u64_le(b, w.Theta.artifacts.size());
@@ -1019,8 +1070,12 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_str_le(b, art.name);
         append_i64_le(b, art.forged_at.ticks);
         append_stable_id_le(b, art.current_custodian);
-        append_i64_le(b, art.current_chunk.x); append_i64_le(b, art.current_chunk.y); append_i64_le(b, art.current_chunk.z);
-        append_i64_le(b, art.current_pos_mm.x); append_i64_le(b, art.current_pos_mm.y); append_i64_le(b, art.current_pos_mm.z);
+        append_i64_le(b, art.current_chunk.x);
+        append_i64_le(b, art.current_chunk.y);
+        append_i64_le(b, art.current_chunk.z);
+        append_i64_le(b, art.current_pos_mm.x);
+        append_i64_le(b, art.current_pos_mm.y);
+        append_i64_le(b, art.current_pos_mm.z);
     }
 
     // Kappa
@@ -1030,7 +1085,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_u64_le(b, ak.beliefs.size());
         for (const auto& bl : ak.beliefs) {
             append_stable_id_le(b, bl.subject_id);
-            append_i64_le(b, bl.believed_chunk.x); append_i64_le(b, bl.believed_chunk.y); append_i64_le(b, bl.believed_chunk.z);
+            append_i64_le(b, bl.believed_chunk.x);
+            append_i64_le(b, bl.believed_chunk.y);
+            append_i64_le(b, bl.believed_chunk.z);
             append_str_le(b, bl.claim);
             append_i32_le(b, bl.confidence_q16);
             append_i64_le(b, bl.last_updated.ticks);
@@ -1048,22 +1105,28 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     // Lambda
     append_u64_le(b, w.Lambda.regions.size());
     for (const auto& [cc, reg] : w.Lambda.regions) {
-        append_i64_le(b, cc.x); append_i64_le(b, cc.y); append_i64_le(b, cc.z);
+        append_i64_le(b, cc.x);
+        append_i64_le(b, cc.y);
+        append_i64_le(b, cc.z);
         append_i64_le(b, reg.e_sulfide_iron);
         append_i64_le(b, reg.e_serpentinization_h2);
         append_i64_le(b, reg.e_radiolysis);
         append_i64_le(b, reg.e_detritus);
-        for (std::int64_t bm : reg.biomass_mg) append_i64_le(b, bm);
+        for (std::int64_t bm : reg.biomass_mg)
+            append_i64_le(b, bm);
     }
 
     // Xi
     append_u64_le(b, w.Xi.holds.size());
     for (const auto& h : w.Xi.holds) {
         append_stable_id_le(b, h.hold_id);
-        append_i64_le(b, h.chunk.x); append_i64_le(b, h.chunk.y); append_i64_le(b, h.chunk.z);
+        append_i64_le(b, h.chunk.x);
+        append_i64_le(b, h.chunk.y);
+        append_i64_le(b, h.chunk.z);
         append_str_le(b, h.name);
         append_i64_le(b, h.credits);
-        for (std::int64_t u : h.goods_units) append_i64_le(b, u);
+        for (std::int64_t u : h.goods_units)
+            append_i64_le(b, u);
     }
     append_u64_le(b, w.Xi.caravans.size());
     for (const auto& cv : w.Xi.caravans) {
@@ -1073,7 +1136,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         b.push_back(cv.good_id);
         append_i64_le(b, cv.units);
         append_i64_le(b, cv.remaining_ticks);
-        append_i64_le(b, cv.current_chunk.x); append_i64_le(b, cv.current_chunk.y); append_i64_le(b, cv.current_chunk.z);
+        append_i64_le(b, cv.current_chunk.x);
+        append_i64_le(b, cv.current_chunk.y);
+        append_i64_le(b, cv.current_chunk.z);
     }
     append_i64_le(b, w.Xi.total_crafted_recipes);
 
@@ -1093,7 +1158,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, ex.departed_at.ticks);
         append_i64_le(b, ex.expected_return.ticks);
         append_i64_le(b, ex.grace_ticks);
-        b.push_back(static_cast<std::uint8_t>((ex.trapped ? 1u : 0u) | (ex.returned ? 2u : 0u) | (ex.rescue_dispatched ? 4u : 0u)));
+        b.push_back(static_cast<std::uint8_t>((ex.trapped ? 1u : 0u) | (ex.returned ? 2u : 0u) |
+                                              (ex.rescue_dispatched ? 4u : 0u)));
         append_stable_id_le(b, ex.rescue_charter_id);
     }
 
@@ -1101,7 +1167,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_u64_le(b, w.Rho.spans.size());
     for (const auto& sp : w.Rho.spans) {
         append_stable_id_le(b, sp.id);
-        append_i64_le(b, sp.chunk.x); append_i64_le(b, sp.chunk.y); append_i64_le(b, sp.chunk.z);
+        append_i64_le(b, sp.chunk.x);
+        append_i64_le(b, sp.chunk.y);
+        append_i64_le(b, sp.chunk.z);
         append_i64_le(b, sp.safety_factor_q16);
         b.push_back(sp.collapsed ? 1u : 0u);
         append_i32_le(b, sp.iron_corrosion_u16);
@@ -1110,7 +1178,9 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     // Rcal
     append_u64_le(b, w.Rcal.regions.size());
     for (const auto& [cc, rr] : w.Rcal.regions) {
-        append_i64_le(b, cc.x); append_i64_le(b, cc.y); append_i64_le(b, cc.z);
+        append_i64_le(b, cc.x);
+        append_i64_le(b, cc.y);
+        append_i64_le(b, cc.z);
         b.push_back(static_cast<std::uint8_t>(rr.tier));
         append_i64_le(b, rr.stock_water_mL);
         append_i64_le(b, rr.stock_biomass_mg);
@@ -1136,15 +1206,11 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     if (!rules) return std::unexpected(rules.error());
 
     std::uint8_t b0 = 0, b1 = 0, b2 = 0;
-    if (!rd.read_u32(rules->identity.generator_epoch) ||
-        !rd.read_u32(rules->identity.history_years) ||
+    if (!rd.read_u32(rules->identity.generator_epoch) || !rd.read_u32(rules->identity.history_years) ||
         !rd.read_i32(rules->identity.geothermal_bias_mK_per_m) ||
-        !rd.read_u16(rules->identity.karst_solubility_scale_u16) ||
-        !rd.read_u16(rules->identity.ore_richness_u16) ||
-        !rd.read_u32(rules->gameplay.fixed_step_ms) ||
-        !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
-        !rd.read_u16(rules->gameplay.gas_emission_scale_u16) ||
-        !rd.read_u16(rules->gameplay.seismic_rate_u16) ||
+        !rd.read_u16(rules->identity.karst_solubility_scale_u16) || !rd.read_u16(rules->identity.ore_richness_u16) ||
+        !rd.read_u32(rules->gameplay.fixed_step_ms) || !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
+        !rd.read_u16(rules->gameplay.gas_emission_scale_u16) || !rd.read_u16(rules->gameplay.seismic_rate_u16) ||
         !rd.read_u8(b0) || !rd.read_u8(b1) || !rd.read_u8(b2)) {
         return std::unexpected(Error{FailureKind::SchemaFailure, "truncated rules", "container_v2"});
     }
@@ -1158,7 +1224,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
         return std::unexpected(Error{FailureKind::SchemaFailure, "truncated ticks", "container_v2"});
     }
 
-    auto fail = []() { return std::unexpected(Error{FailureKind::SchemaFailure, "truncated WLD2 payload", "container_v2"}); };
+    auto fail = []() {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated WLD2 payload", "container_v2"});
+    };
 
     // Hcal
     std::uint64_t n = 0;
@@ -1169,31 +1237,36 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
         if (!rd.read_id(ch.id) || !rd.read_i64(ch.chunk.x) || !rd.read_i64(ch.chunk.y) || !rd.read_i64(ch.chunk.z) ||
             !rd.read_i64(ch.floor_y_mm) || !rd.read_i64(ch.ceil_y_mm) || !rd.read_i64(ch.capacity_mL) ||
             !rd.read_i64(ch.water_mL) || !rd.read_i32(ch.pH_q8) || !rd.read_i32(ch.temperature_mK) ||
-            !rd.read_i32(ch.pressure_Pa) || !rd.read_i32(ch.silt_turbidity_q16) || !rd.read_u8(fl)) return fail();
-        ch.sealed = (fl & 1u) != 0; ch.vented = (fl & 2u) != 0;
-        ch.exposes_sulfide = (fl & 4u) != 0; ch.exposes_coal = (fl & 8u) != 0;
+            !rd.read_i32(ch.pressure_Pa) || !rd.read_i32(ch.silt_turbidity_q16) || !rd.read_u8(fl))
+            return fail();
+        ch.sealed = (fl & 1u) != 0;
+        ch.vented = (fl & 2u) != 0;
+        ch.exposes_sulfide = (fl & 4u) != 0;
+        ch.exposes_coal = (fl & 8u) != 0;
         for (int z = 0; z < 3; ++z)
             for (int s = 0; s < 8; ++s)
                 if (!rd.read_i64(ch.gas_umol[z][s])) return fail();
     }
-    if (!rd.read_i64(w.Hcal.barometric_phase_ticks) ||
-        !rd.read_i64(w.Hcal.conserved_vapor_sink_mL) ||
-        !rd.read_i64(w.Hcal.conserved_co2_sink_g)) return fail();
+    if (!rd.read_i64(w.Hcal.barometric_phase_ticks) || !rd.read_i64(w.Hcal.conserved_vapor_sink_mL) ||
+        !rd.read_i64(w.Hcal.conserved_co2_sink_g))
+        return fail();
 
     // Dcal
     if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
     for (std::uint64_t i = 0; i < n; ++i) {
         ChunkCoord3D cc{};
         std::uint64_t ne = 0;
-        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u64(ne) || ne > 1'000'000ull) return fail();
+        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u64(ne) || ne > 1'000'000ull)
+            return fail();
         auto& vec = w.Dcal.sdf_edits[cc];
         vec.resize(static_cast<std::size_t>(ne));
         for (auto& e : vec) {
             std::uint8_t k = 0;
             if (!rd.read_u8(k) || !rd.read_i64(e.local_center_mm.x) || !rd.read_i64(e.local_center_mm.y) ||
                 !rd.read_i64(e.local_center_mm.z) || !rd.read_i64(e.half_extents_mm.x) ||
-                !rd.read_i64(e.half_extents_mm.y) || !rd.read_i64(e.half_extents_mm.z) ||
-                !rd.read_i32(e.radius_mm) || !rd.read_u16(e.mat_id) || !rd.read_u32(e.flags) || !rd.read_i64(e.tick)) return fail();
+                !rd.read_i64(e.half_extents_mm.y) || !rd.read_i64(e.half_extents_mm.z) || !rd.read_i32(e.radius_mm) ||
+                !rd.read_u16(e.mat_id) || !rd.read_u32(e.flags) || !rd.read_i64(e.tick))
+                return fail();
             e.kind = static_cast<geometry::SdfEditKind>(k);
         }
     }
@@ -1202,23 +1275,26 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     for (auto& cb : w.Dcal.chalk_blazes) {
         if (!rd.read_id(cb.id) || !rd.read_i64(cb.chunk.x) || !rd.read_i64(cb.chunk.y) || !rd.read_i64(cb.chunk.z) ||
             !rd.read_i64(cb.local_mm.x) || !rd.read_i64(cb.local_mm.y) || !rd.read_i64(cb.local_mm.z) ||
-            !rd.read_str(cb.symbol) || !rd.read_i64(cb.tick)) return fail();
+            !rd.read_str(cb.symbol) || !rd.read_i64(cb.tick))
+            return fail();
     }
     if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
     w.Dcal.guidelines.resize(static_cast<std::size_t>(n));
     for (auto& gl : w.Dcal.guidelines) {
-        if (!rd.read_id(gl.id) || !rd.read_i64(gl.start_mm.x) || !rd.read_i64(gl.start_mm.y) || !rd.read_i64(gl.start_mm.z) ||
-            !rd.read_i64(gl.end_mm.x) || !rd.read_i64(gl.end_mm.y) || !rd.read_i64(gl.end_mm.z) || !rd.read_i32(gl.length_mm)) return fail();
+        if (!rd.read_id(gl.id) || !rd.read_i64(gl.start_mm.x) || !rd.read_i64(gl.start_mm.y) ||
+            !rd.read_i64(gl.start_mm.z) || !rd.read_i64(gl.end_mm.x) || !rd.read_i64(gl.end_mm.y) ||
+            !rd.read_i64(gl.end_mm.z) || !rd.read_i32(gl.length_mm))
+            return fail();
     }
 
     // A
     if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
     w.A.anchors.resize(static_cast<std::size_t>(n));
     for (auto& a : w.A.anchors) {
-        if (!rd.read_id(a.id) || !rd.read_str(a.kind) ||
-            !rd.read_i64(a.bounds.min.x) || !rd.read_i64(a.bounds.min.y) || !rd.read_i64(a.bounds.min.z) ||
-            !rd.read_i64(a.bounds.max.x) || !rd.read_i64(a.bounds.max.y) || !rd.read_i64(a.bounds.max.z) ||
-            !rd.read_u32(a.priority)) return fail();
+        if (!rd.read_id(a.id) || !rd.read_str(a.kind) || !rd.read_i64(a.bounds.min.x) || !rd.read_i64(a.bounds.min.y) ||
+            !rd.read_i64(a.bounds.min.z) || !rd.read_i64(a.bounds.max.x) || !rd.read_i64(a.bounds.max.y) ||
+            !rd.read_i64(a.bounds.max.z) || !rd.read_u32(a.priority))
+            return fail();
     }
 
     // E
@@ -1226,10 +1302,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     w.E.entities.resize(static_cast<std::size_t>(n));
     for (auto& e : w.E.entities) {
         std::uint8_t k = 0;
-        if (!rd.read_id(e.id) || !rd.read_u8(k) || !rd.read_str(e.tag) ||
-            !rd.read_i64(e.pos.x_mm) || !rd.read_i64(e.pos.y_mm) || !rd.read_i64(e.pos.z_mm) ||
-            !rd.read_u8(e.posture) || !rd.read_i32(e.health_hp) || !rd.read_i32(e.pulmonary_o2_ms) ||
-            !rd.read_i64(e.credits)) return fail();
+        if (!rd.read_id(e.id) || !rd.read_u8(k) || !rd.read_str(e.tag) || !rd.read_i64(e.pos.x_mm) ||
+            !rd.read_i64(e.pos.y_mm) || !rd.read_i64(e.pos.z_mm) || !rd.read_u8(e.posture) ||
+            !rd.read_i32(e.health_hp) || !rd.read_i32(e.pulmonary_o2_ms) || !rd.read_i64(e.credits))
+            return fail();
         e.kind = static_cast<world::EntityKind>(k);
     }
 
@@ -1239,19 +1315,21 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     for (auto& ev : w.Theta.events) {
         std::uint8_t tp = 0;
         if (!rd.read_u64(ev.sequence) || !rd.read_i64(ev.timestamp.ticks) || !rd.read_u8(tp) ||
-            !rd.read_id(ev.actor_id) || !rd.read_id(ev.target_id) ||
-            !rd.read_i64(ev.location_chunk.x) || !rd.read_i64(ev.location_chunk.y) || !rd.read_i64(ev.location_chunk.z) ||
-            !rd.read_i64(ev.location_mm.x) || !rd.read_i64(ev.location_mm.y) || !rd.read_i64(ev.location_mm.z) ||
-            !rd.read_str(ev.summary)) return fail();
+            !rd.read_id(ev.actor_id) || !rd.read_id(ev.target_id) || !rd.read_i64(ev.location_chunk.x) ||
+            !rd.read_i64(ev.location_chunk.y) || !rd.read_i64(ev.location_chunk.z) || !rd.read_i64(ev.location_mm.x) ||
+            !rd.read_i64(ev.location_mm.y) || !rd.read_i64(ev.location_mm.z) || !rd.read_str(ev.summary))
+            return fail();
         ev.type = static_cast<world::WorldEventType>(tp);
     }
     if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
     w.Theta.artifacts.resize(static_cast<std::size_t>(n));
     for (auto& art : w.Theta.artifacts) {
         if (!rd.read_id(art.artifact_id) || !rd.read_str(art.name) || !rd.read_i64(art.forged_at.ticks) ||
-            !rd.read_id(art.current_custodian) ||
-            !rd.read_i64(art.current_chunk.x) || !rd.read_i64(art.current_chunk.y) || !rd.read_i64(art.current_chunk.z) ||
-            !rd.read_i64(art.current_pos_mm.x) || !rd.read_i64(art.current_pos_mm.y) || !rd.read_i64(art.current_pos_mm.z)) return fail();
+            !rd.read_id(art.current_custodian) || !rd.read_i64(art.current_chunk.x) ||
+            !rd.read_i64(art.current_chunk.y) || !rd.read_i64(art.current_chunk.z) ||
+            !rd.read_i64(art.current_pos_mm.x) || !rd.read_i64(art.current_pos_mm.y) ||
+            !rd.read_i64(art.current_pos_mm.z))
+            return fail();
     }
 
     // Kappa
@@ -1267,14 +1345,17 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             std::uint8_t st = 0;
             if (!rd.read_id(bl.subject_id) || !rd.read_i64(bl.believed_chunk.x) || !rd.read_i64(bl.believed_chunk.y) ||
                 !rd.read_i64(bl.believed_chunk.z) || !rd.read_str(bl.claim) || !rd.read_i32(bl.confidence_q16) ||
-                !rd.read_i64(bl.last_updated.ticks) || !rd.read_u8(st)) return fail();
+                !rd.read_i64(bl.last_updated.ticks) || !rd.read_u8(st))
+                return fail();
             bl.stale_or_distorted = (st != 0);
         }
         if (!rd.read_u64(nm) || nm > 100'000ull) return fail();
         ak.maps.resize(static_cast<std::size_t>(nm));
         for (auto& mp : ak.maps) {
             std::uint8_t dr = 0;
-            if (!rd.read_id(mp.map_id) || !rd.read_id(mp.author_id) || !rd.read_i64(mp.authored_at.ticks) || !rd.read_u8(dr)) return fail();
+            if (!rd.read_id(mp.map_id) || !rd.read_id(mp.author_id) || !rd.read_i64(mp.authored_at.ticks) ||
+                !rd.read_u8(dr))
+                return fail();
             mp.contains_outdated_drift = (dr != 0);
         }
     }
@@ -1287,8 +1368,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
         auto& reg = w.Lambda.regions[cc];
         reg.region_chunk = cc;
         if (!rd.read_i64(reg.e_sulfide_iron) || !rd.read_i64(reg.e_serpentinization_h2) ||
-            !rd.read_i64(reg.e_radiolysis) || !rd.read_i64(reg.e_detritus)) return fail();
-        for (auto& bm : reg.biomass_mg) if (!rd.read_i64(bm)) return fail();
+            !rd.read_i64(reg.e_radiolysis) || !rd.read_i64(reg.e_detritus))
+            return fail();
+        for (auto& bm : reg.biomass_mg)
+            if (!rd.read_i64(bm)) return fail();
     }
 
     // Xi
@@ -1296,15 +1379,18 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     w.Xi.holds.resize(static_cast<std::size_t>(n));
     for (auto& h : w.Xi.holds) {
         if (!rd.read_id(h.hold_id) || !rd.read_i64(h.chunk.x) || !rd.read_i64(h.chunk.y) || !rd.read_i64(h.chunk.z) ||
-            !rd.read_str(h.name) || !rd.read_i64(h.credits)) return fail();
-        for (auto& u : h.goods_units) if (!rd.read_i64(u)) return fail();
+            !rd.read_str(h.name) || !rd.read_i64(h.credits))
+            return fail();
+        for (auto& u : h.goods_units)
+            if (!rd.read_i64(u)) return fail();
     }
     if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
     w.Xi.caravans.resize(static_cast<std::size_t>(n));
     for (auto& cv : w.Xi.caravans) {
         if (!rd.read_id(cv.caravan_id) || !rd.read_id(cv.from_hold) || !rd.read_id(cv.to_hold) ||
             !rd.read_u8(cv.good_id) || !rd.read_i64(cv.units) || !rd.read_i64(cv.remaining_ticks) ||
-            !rd.read_i64(cv.current_chunk.x) || !rd.read_i64(cv.current_chunk.y) || !rd.read_i64(cv.current_chunk.z)) return fail();
+            !rd.read_i64(cv.current_chunk.x) || !rd.read_i64(cv.current_chunk.y) || !rd.read_i64(cv.current_chunk.z))
+            return fail();
     }
     if (!rd.read_i64(w.Xi.total_crafted_recipes)) return fail();
 
@@ -1313,18 +1399,22 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     w.Sigma.factions.resize(static_cast<std::size_t>(n));
     for (auto& f : w.Sigma.factions) {
         std::uint8_t cu = 0;
-        if (!rd.read_id(f.id) || !rd.read_str(f.name) || !rd.read_u8(cu) ||
-            !rd.read_id(f.home_hold) || !rd.read_i32(f.relation_to_player)) return fail();
+        if (!rd.read_id(f.id) || !rd.read_str(f.name) || !rd.read_u8(cu) || !rd.read_id(f.home_hold) ||
+            !rd.read_i32(f.relation_to_player))
+            return fail();
         f.culture = static_cast<world::CultureId>(cu);
     }
     if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
     w.Sigma.expeditions.resize(static_cast<std::size_t>(n));
     for (auto& ex : w.Sigma.expeditions) {
         std::uint8_t fl = 0;
-        if (!rd.read_id(ex.charter_id) || !rd.read_id(ex.hold_id) ||
-            !rd.read_i64(ex.departed_at.ticks) || !rd.read_i64(ex.expected_return.ticks) ||
-            !rd.read_i64(ex.grace_ticks) || !rd.read_u8(fl) || !rd.read_id(ex.rescue_charter_id)) return fail();
-        ex.trapped = (fl & 1u) != 0; ex.returned = (fl & 2u) != 0; ex.rescue_dispatched = (fl & 4u) != 0;
+        if (!rd.read_id(ex.charter_id) || !rd.read_id(ex.hold_id) || !rd.read_i64(ex.departed_at.ticks) ||
+            !rd.read_i64(ex.expected_return.ticks) || !rd.read_i64(ex.grace_ticks) || !rd.read_u8(fl) ||
+            !rd.read_id(ex.rescue_charter_id))
+            return fail();
+        ex.trapped = (fl & 1u) != 0;
+        ex.returned = (fl & 2u) != 0;
+        ex.rescue_dispatched = (fl & 4u) != 0;
     }
 
     // Rho
@@ -1333,7 +1423,8 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     for (auto& sp : w.Rho.spans) {
         std::uint8_t col = 0;
         if (!rd.read_id(sp.id) || !rd.read_i64(sp.chunk.x) || !rd.read_i64(sp.chunk.y) || !rd.read_i64(sp.chunk.z) ||
-            !rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(col) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
+            !rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(col) || !rd.read_i32(sp.iron_corrosion_u16))
+            return fail();
         sp.collapsed = (col != 0);
     }
 
@@ -1346,8 +1437,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
         auto& rr = w.Rcal.regions[cc];
         rr.region_chunk = cc;
         rr.tier = static_cast<world::RealizationTier>(t);
-        if (!rd.read_i64(rr.stock_water_mL) || !rd.read_i64(rr.stock_biomass_mg) ||
-            !rd.read_i64(rr.stock_goods_g) || !rd.read_i64(rr.stock_credits) || !rd.read_u32(rr.artifact_count)) return fail();
+        if (!rd.read_i64(rr.stock_water_mL) || !rd.read_i64(rr.stock_biomass_mg) || !rd.read_i64(rr.stock_goods_g) ||
+            !rd.read_i64(rr.stock_credits) || !rd.read_u32(rr.artifact_count))
+            return fail();
     }
 
     return w;

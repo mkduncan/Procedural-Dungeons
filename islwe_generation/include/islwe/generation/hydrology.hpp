@@ -39,18 +39,14 @@ struct HydrologySample {
     bool amd_prone{false};
 };
 
-[[nodiscard]] HydrologySample sample_hydrology(const geology::GeologyContext& ctx,
-                                               const WorldPosition& pos,
+[[nodiscard]] HydrologySample sample_hydrology(const geology::GeologyContext& ctx, const WorldPosition& pos,
                                                const geology::GeologySample& geo,
                                                const speleogenesis::CaveSample& cave) noexcept;
 
 // Initializes a deterministic 3-zone gas + conserved water chamber in Hcal
-[[nodiscard]] world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key,
-                                                         ChunkCoord3D chunk,
-                                                         std::int64_t floor_y_mm,
-                                                         std::int64_t ceil_y_mm,
-                                                         std::int64_t radius_mm,
-                                                         std::int64_t fill_fraction_q16,
+[[nodiscard]] world::HydroChamberNode make_hydro_chamber(const WorldKey& world_key, ChunkCoord3D chunk,
+                                                         std::int64_t floor_y_mm, std::int64_t ceil_y_mm,
+                                                         std::int64_t radius_mm, std::int64_t fill_fraction_q16,
                                                          bool sealed_air_bell,
                                                          const geology::GeologySample& geo) noexcept;
 

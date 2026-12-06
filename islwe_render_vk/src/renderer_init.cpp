@@ -23,15 +23,16 @@ VulkanRenderer::~VulkanRenderer() {
     delete impl_;
 }
 
-bool VulkanRenderer::initialized() const noexcept { return impl_ && impl_->ok; }
+bool VulkanRenderer::initialized() const noexcept {
+    return impl_ && impl_->ok;
+}
 RendererTelemetry VulkanRenderer::telemetry() const {
     if (!impl_) return RendererTelemetry{};
     RendererTelemetry t = impl_->telem;
     if (impl_->ok && t.has_memory_budget_ext && impl_->pfn_get_mem_props2 && impl_->phys_device) {
         auto budget = vk_init<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
-        auto mem2 = vk_init<VkPhysicalDeviceMemoryProperties2>(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2);
+        auto mem2 = vk_init<VkPhysicalDeviceMemoryProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2);
         mem2.pNext = &budget;
         impl_->pfn_get_mem_props2(impl_->phys_device, &mem2);
         std::uint64_t used = 0, avail_budget = 0;
@@ -117,7 +118,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return Status{StatusCode::Unsupported, "Vulkan Wayland surface extension was not compiled in"};
 #endif
         } else {
-            return Status{StatusCode::InvalidArgument, "missing native Linux Wayland/XCB window handle for windowed Vulkan"};
+            return Status{StatusCode::InvalidArgument,
+                          "missing native Linux Wayland/XCB window handle for windowed Vulkan"};
         }
 #endif
     }
@@ -140,10 +142,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             s.pfn_destroy_debug_messenger = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
                 vkGetInstanceProcAddr(s.instance, "vkDestroyDebugUtilsMessengerEXT"));
             if (pfn_create_dbg) {
-                auto dbg_cb = [](VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-                                 VkDebugUtilsMessageTypeFlagsEXT,
-                                 const VkDebugUtilsMessengerCallbackDataEXT* cb_data,
-                                 void* user_data) -> VkBool32 {
+                auto dbg_cb = [](VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
+                                 const VkDebugUtilsMessengerCallbackDataEXT* cb_data, void* user_data) -> VkBool32 {
                     if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0u) {
                         auto* impl_ptr = static_cast<VulkanRenderer::Impl*>(user_data);
                         if (impl_ptr) ++impl_ptr->telem.validation_errors;
@@ -153,9 +153,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
                     }
                     return VK_FALSE;
                 };
-                auto dmci = vk_init<VkDebugUtilsMessengerCreateInfoEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT);
-                dmci.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
-                                       VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+                auto dmci = vk_init<VkDebugUtilsMessengerCreateInfoEXT>(
+                    VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT);
+                dmci.messageSeverity =
+                    VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
                 dmci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
                                    VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                    VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
@@ -255,10 +256,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         }
         s.telem.is_software_rasterizer =
-            (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) ||
-            (lower_gpu.find("llvmpipe") != std::string::npos) ||
-            (lower_gpu.find("lavapipe") != std::string::npos) ||
-            (lower_gpu.find("swiftshader") != std::string::npos);
+            (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) || (lower_gpu.find("llvmpipe") != std::string::npos) ||
+            (lower_gpu.find("lavapipe") != std::string::npos) || (lower_gpu.find("swiftshader") != std::string::npos);
     }
 
     const float qprio = 1.0f;
@@ -291,7 +290,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     }
 
     // Query & enable Vulkan 1.3 Core Dynamic Rendering + Synchronization2 (§16)
-    auto vk13_supported = vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
+    auto vk13_supported =
+        vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     auto vk13_enable = vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     bool can_query_vk13 = (props.apiVersion >= VK_API_VERSION_1_3);
     if (can_query_vk13) {
@@ -323,9 +323,12 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     vkGetDeviceQueue(s.device, s.queue_family, 0u, &s.queue);
 
     if (want_vk13) {
-        s.pfn_begin_rendering = reinterpret_cast<PFN_vkCmdBeginRendering>(vkGetDeviceProcAddr(s.device, "vkCmdBeginRendering"));
-        s.pfn_end_rendering = reinterpret_cast<PFN_vkCmdEndRendering>(vkGetDeviceProcAddr(s.device, "vkCmdEndRendering"));
-        s.pfn_pipeline_barrier2 = reinterpret_cast<PFN_vkCmdPipelineBarrier2>(vkGetDeviceProcAddr(s.device, "vkCmdPipelineBarrier2"));
+        s.pfn_begin_rendering =
+            reinterpret_cast<PFN_vkCmdBeginRendering>(vkGetDeviceProcAddr(s.device, "vkCmdBeginRendering"));
+        s.pfn_end_rendering =
+            reinterpret_cast<PFN_vkCmdEndRendering>(vkGetDeviceProcAddr(s.device, "vkCmdEndRendering"));
+        s.pfn_pipeline_barrier2 =
+            reinterpret_cast<PFN_vkCmdPipelineBarrier2>(vkGetDeviceProcAddr(s.device, "vkCmdPipelineBarrier2"));
         s.pfn_queue_submit2 = reinterpret_cast<PFN_vkQueueSubmit2>(vkGetDeviceProcAddr(s.device, "vkQueueSubmit2"));
         if (s.pfn_begin_rendering && s.pfn_end_rendering && s.pfn_pipeline_barrier2) {
             s.use_vk13_dynamic = true;
@@ -372,7 +375,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         vkGetPhysicalDeviceSurfaceFormatsKHR(s.phys_device, s.surface, &fmt_n, nullptr);
         std::vector<VkSurfaceFormatKHR> fmts(fmt_n);
         vkGetPhysicalDeviceSurfaceFormatsKHR(s.phys_device, s.surface, &fmt_n, fmts.data());
-        VkSurfaceFormatKHR chosen = fmts.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR} : fmts[0];
+        VkSurfaceFormatKHR chosen =
+            fmts.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR} : fmts[0];
         for (const auto& f : fmts) {
             if (f.format == VK_FORMAT_B8G8R8A8_SRGB || f.format == VK_FORMAT_R8G8B8A8_SRGB) {
                 chosen = f;
@@ -384,8 +388,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         if (caps.currentExtent.width != 0xFFFFFFFFu && caps.currentExtent.width > 0) {
             s.extent = caps.currentExtent;
         } else {
-            s.extent.width = std::clamp(s.extent.width, caps.minImageExtent.width, std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
-            s.extent.height = std::clamp(s.extent.height, caps.minImageExtent.height, std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
+            s.extent.width = std::clamp(s.extent.width, caps.minImageExtent.width,
+                                        std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
+            s.extent.height = std::clamp(s.extent.height, caps.minImageExtent.height,
+                                         std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
         }
         s.telem.width = s.extent.width;
         s.telem.height = s.extent.height;
@@ -450,8 +456,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
     // Main D32_SFLOAT depth buffer (§16.1)
     if (!s.create_image_2d(s.extent.width, s.extent.height, VK_FORMAT_D32_SFLOAT,
-                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                           VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
+                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
         return Status{StatusCode::BackendFailure, "main D32_SFLOAT depth buffer failed"};
     }
 
@@ -622,7 +627,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
         VkDescriptorSetLayoutBinding mb[4]{};
         mb[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        mb[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        mb[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         mb[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         mb[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         auto mdci = vk_init<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
@@ -630,7 +635,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         mdci.pBindings = mb;
         vkCreateDescriptorSetLayout(s.device, &mdci, nullptr, &s.main_dsl);
 
-        VkDescriptorSetLayoutBinding hb{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutBinding hb{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                        nullptr};
         auto hdci = vk_init<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
         hdci.bindingCount = 1u;
         hdci.pBindings = &hb;
@@ -661,8 +667,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
         // Initialize shadow cubemap to SHADER_READ_ONLY_OPTIMAL
         VkCommandBuffer cb = s.begin_one_shot();
-        s.transition_image(cb, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        s.transition_image(cb, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         s.end_one_shot(cb);
 
         s.update_main_descriptors();
@@ -677,7 +683,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     // Pipelines: 1) Shadow Cubemap, 2) Main GGX 3D Presentation, 3) 2D HUD Atlas Overlay
     {
         // 1. Shadow Cubemap Pipeline
-        VkPushConstantRange spcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ShadowPushConstants)};
+        VkPushConstantRange spcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                 sizeof(ShadowPushConstants)};
         auto spl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
         spl.pushConstantRangeCount = 1u;
         spl.pPushConstantRanges = &spcr;
@@ -686,39 +693,67 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         VkShaderModule sv = s.make_shader(spirv::kShadowCubeVertSpv, spirv::kShadowCubeVertSpv_size_bytes);
         VkShaderModule sf = s.make_shader(spirv::kShadowCubeFragSpv, spirv::kShadowCubeFragSpv_size_bytes);
         VkPipelineShaderStageCreateInfo stg[2]{};
-        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, sv, "main", nullptr};
-        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, sf, "main", nullptr};
+        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_VERTEX_BIT,
+                  sv,
+                  "main",
+                  nullptr};
+        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_FRAGMENT_BIT,
+                  sf,
+                  "main",
+                  nullptr};
 
         VkVertexInputBindingDescription vbd{0, sizeof(GpuPresentationVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription vad{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
-        auto vi = vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
-        vi.vertexBindingDescriptionCount = 1u; vi.pVertexBindingDescriptions = &vbd;
-        vi.vertexAttributeDescriptionCount = 1u; vi.pVertexAttributeDescriptions = &vad;
-        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+        auto vi =
+            vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+        vi.vertexBindingDescriptionCount = 1u;
+        vi.pVertexBindingDescriptions = &vbd;
+        vi.vertexAttributeDescriptionCount = 1u;
+        vi.pVertexAttributeDescriptions = &vad;
+        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(
+            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkViewport vp{0, 0, static_cast<float>(s.shadow_size), static_cast<float>(s.shadow_size), 0.0f, 1.0f};
         VkRect2D sc{{0, 0}, {s.shadow_size, s.shadow_size}};
         auto vps = vk_init<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
-        vps.viewportCount = 1u; vps.pViewports = &vp; vps.scissorCount = 1u; vps.pScissors = &sc;
-        auto rs = vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+        vps.viewportCount = 1u;
+        vps.pViewports = &vp;
+        vps.scissorCount = 1u;
+        vps.pScissors = &sc;
+        auto rs =
+            vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
         rs.polygonMode = VK_POLYGON_MODE_FILL;
         rs.cullMode = VK_CULL_MODE_NONE;
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.lineWidth = 1.0f;
-        auto ms = vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+        auto ms =
+            vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-        auto ds = vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
-        ds.depthTestEnable = VK_TRUE; ds.depthWriteEnable = VK_TRUE; ds.depthCompareOp = VK_COMPARE_OP_LESS;
+        auto ds =
+            vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+        ds.depthTestEnable = VK_TRUE;
+        ds.depthWriteEnable = VK_TRUE;
+        ds.depthCompareOp = VK_COMPARE_OP_LESS;
 
         auto sh_dyn_info = vk_init<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
         sh_dyn_info.depthAttachmentFormat = VK_FORMAT_D16_UNORM;
 
         auto pci = vk_init<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
         if (s.use_vk13_dynamic) pci.pNext = &sh_dyn_info;
-        pci.stageCount = 2u; pci.pStages = stg;
-        pci.pVertexInputState = &vi; pci.pInputAssemblyState = &ia;
-        pci.pViewportState = &vps; pci.pRasterizationState = &rs;
-        pci.pMultisampleState = &ms; pci.pDepthStencilState = &ds;
+        pci.stageCount = 2u;
+        pci.pStages = stg;
+        pci.pVertexInputState = &vi;
+        pci.pInputAssemblyState = &ia;
+        pci.pViewportState = &vps;
+        pci.pRasterizationState = &rs;
+        pci.pMultisampleState = &ms;
+        pci.pDepthStencilState = &ds;
         pci.pDynamicState = &dyn_ci;
         pci.layout = s.shadow_pipe_layout;
         pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.shadow_render_pass;
@@ -737,52 +772,84 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         // 2. Main GGX 3D Presentation Pipeline
         VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
         auto pl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
-        pl.setLayoutCount = 1u; pl.pSetLayouts = &s.main_dsl;
-        pl.pushConstantRangeCount = 1u; pl.pPushConstantRanges = &pcr;
+        pl.setLayoutCount = 1u;
+        pl.pSetLayouts = &s.main_dsl;
+        pl.pushConstantRangeCount = 1u;
+        pl.pPushConstantRanges = &pcr;
         vkCreatePipelineLayout(s.device, &pl, nullptr, &s.main_pipe_layout);
 
         VkShaderModule mv = s.make_shader(spirv::kPresentationVertSpv, spirv::kPresentationVertSpv_size_bytes);
         VkShaderModule mf = s.make_shader(spirv::kPresentationFragSpv, spirv::kPresentationFragSpv_size_bytes);
         VkPipelineShaderStageCreateInfo stg[2]{};
-        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, mv, "main", nullptr};
-        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, mf, "main", nullptr};
+        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_VERTEX_BIT,
+                  mv,
+                  "main",
+                  nullptr};
+        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_FRAGMENT_BIT,
+                  mf,
+                  "main",
+                  nullptr};
 
         VkVertexInputBindingDescription vbd{0, sizeof(GpuPresentationVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription vad[4] = {
-            {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0},
-            {1, 0, VK_FORMAT_R32G32B32_SFLOAT,   12},
-            {2, 0, VK_FORMAT_R32G32_SFLOAT,      24},
-            {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT,32},
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+            {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
+            {2, 0, VK_FORMAT_R32G32_SFLOAT, 24},
+            {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
         };
-        auto vi = vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
-        vi.vertexBindingDescriptionCount = 1u; vi.pVertexBindingDescriptions = &vbd;
-        vi.vertexAttributeDescriptionCount = 4u; vi.pVertexAttributeDescriptions = vad;
-        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+        auto vi =
+            vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+        vi.vertexBindingDescriptionCount = 1u;
+        vi.pVertexBindingDescriptions = &vbd;
+        vi.vertexAttributeDescriptionCount = 4u;
+        vi.pVertexAttributeDescriptions = vad;
+        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(
+            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkViewport vp{0, 0, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height), 0.0f, 1.0f};
         VkRect2D sc{{0, 0}, s.extent};
         auto vps = vk_init<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
-        vps.viewportCount = 1u; vps.pViewports = &vp; vps.scissorCount = 1u; vps.pScissors = &sc;
-        auto rs = vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+        vps.viewportCount = 1u;
+        vps.pViewports = &vp;
+        vps.scissorCount = 1u;
+        vps.pScissors = &sc;
+        auto rs =
+            vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
         rs.polygonMode = VK_POLYGON_MODE_FILL;
         rs.cullMode = VK_CULL_MODE_NONE; // Cavern walls & double-sided foliage render cleanly
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.lineWidth = 1.0f;
-        auto ms = vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+        auto ms =
+            vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-        auto ds = vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
-        ds.depthTestEnable = VK_TRUE; ds.depthWriteEnable = VK_TRUE; ds.depthCompareOp = VK_COMPARE_OP_LESS;
+        auto ds =
+            vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+        ds.depthTestEnable = VK_TRUE;
+        ds.depthWriteEnable = VK_TRUE;
+        ds.depthCompareOp = VK_COMPARE_OP_LESS;
         VkPipelineColorBlendAttachmentState cba{};
         cba.colorWriteMask = 0xFu;
-        auto cb = vk_init<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-        cb.attachmentCount = 1u; cb.pAttachments = &cba;
+        auto cb =
+            vk_init<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
+        cb.attachmentCount = 1u;
+        cb.pAttachments = &cba;
 
         auto pci = vk_init<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
         if (s.use_vk13_dynamic) pci.pNext = &main_dyn_info;
-        pci.stageCount = 2u; pci.pStages = stg;
-        pci.pVertexInputState = &vi; pci.pInputAssemblyState = &ia;
-        pci.pViewportState = &vps; pci.pRasterizationState = &rs;
-        pci.pMultisampleState = &ms; pci.pDepthStencilState = &ds;
+        pci.stageCount = 2u;
+        pci.pStages = stg;
+        pci.pVertexInputState = &vi;
+        pci.pInputAssemblyState = &ia;
+        pci.pViewportState = &vps;
+        pci.pRasterizationState = &rs;
+        pci.pMultisampleState = &ms;
+        pci.pDepthStencilState = &ds;
         pci.pColorBlendState = &cb;
         pci.pDynamicState = &dyn_ci;
         pci.layout = s.main_pipe_layout;
@@ -796,39 +863,63 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     {
         // 3. 2D HUD Atlas Pipeline (§16.4: depthTestEnable=FALSE, SRC_ALPHA / ONE_MINUS_SRC_ALPHA)
         auto pl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
-        pl.setLayoutCount = 1u; pl.pSetLayouts = &s.hud_dsl;
+        pl.setLayoutCount = 1u;
+        pl.pSetLayouts = &s.hud_dsl;
         vkCreatePipelineLayout(s.device, &pl, nullptr, &s.hud_pipe_layout);
 
         VkShaderModule hv = s.make_shader(spirv::kHudVertSpv, spirv::kHudVertSpv_size_bytes);
         VkShaderModule hf = s.make_shader(spirv::kHudFragSpv, spirv::kHudFragSpv_size_bytes);
         VkPipelineShaderStageCreateInfo stg[2]{};
-        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, hv, "main", nullptr};
-        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, hf, "main", nullptr};
+        stg[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_VERTEX_BIT,
+                  hv,
+                  "main",
+                  nullptr};
+        stg[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  nullptr,
+                  0,
+                  VK_SHADER_STAGE_FRAGMENT_BIT,
+                  hf,
+                  "main",
+                  nullptr};
 
         VkVertexInputBindingDescription vbd{0, sizeof(HudVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription vad[3] = {
-            {0, 0, VK_FORMAT_R32G32_SFLOAT,       0},
-            {1, 0, VK_FORMAT_R32G32_SFLOAT,       8},
-            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT,16},
+            {0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+            {1, 0, VK_FORMAT_R32G32_SFLOAT, 8},
+            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
         };
-        auto vi = vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
-        vi.vertexBindingDescriptionCount = 1u; vi.pVertexBindingDescriptions = &vbd;
-        vi.vertexAttributeDescriptionCount = 3u; vi.pVertexAttributeDescriptions = vad;
-        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+        auto vi =
+            vk_init<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+        vi.vertexBindingDescriptionCount = 1u;
+        vi.pVertexBindingDescriptions = &vbd;
+        vi.vertexAttributeDescriptionCount = 3u;
+        vi.pVertexAttributeDescriptions = vad;
+        auto ia = vk_init<VkPipelineInputAssemblyStateCreateInfo>(
+            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkViewport vp{0, 0, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height), 0.0f, 1.0f};
         VkRect2D sc{{0, 0}, s.extent};
         auto vps = vk_init<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
-        vps.viewportCount = 1u; vps.pViewports = &vp; vps.scissorCount = 1u; vps.pScissors = &sc;
-        auto rs = vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+        vps.viewportCount = 1u;
+        vps.pViewports = &vp;
+        vps.scissorCount = 1u;
+        vps.pScissors = &sc;
+        auto rs =
+            vk_init<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
         rs.polygonMode = VK_POLYGON_MODE_FILL;
         rs.cullMode = VK_CULL_MODE_NONE;
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.lineWidth = 1.0f;
-        auto ms = vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+        auto ms =
+            vk_init<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-        auto ds = vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
-        ds.depthTestEnable = VK_FALSE; ds.depthWriteEnable = VK_FALSE;
+        auto ds =
+            vk_init<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+        ds.depthTestEnable = VK_FALSE;
+        ds.depthWriteEnable = VK_FALSE;
         VkPipelineColorBlendAttachmentState cba{};
         cba.blendEnable = VK_TRUE;
         cba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -838,15 +929,21 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         cba.alphaBlendOp = VK_BLEND_OP_ADD;
         cba.colorWriteMask = 0xFu;
-        auto cb = vk_init<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-        cb.attachmentCount = 1u; cb.pAttachments = &cba;
+        auto cb =
+            vk_init<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
+        cb.attachmentCount = 1u;
+        cb.pAttachments = &cba;
 
         auto pci = vk_init<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
         if (s.use_vk13_dynamic) pci.pNext = &main_dyn_info;
-        pci.stageCount = 2u; pci.pStages = stg;
-        pci.pVertexInputState = &vi; pci.pInputAssemblyState = &ia;
-        pci.pViewportState = &vps; pci.pRasterizationState = &rs;
-        pci.pMultisampleState = &ms; pci.pDepthStencilState = &ds;
+        pci.stageCount = 2u;
+        pci.pStages = stg;
+        pci.pVertexInputState = &vi;
+        pci.pInputAssemblyState = &ia;
+        pci.pViewportState = &vps;
+        pci.pRasterizationState = &rs;
+        pci.pMultisampleState = &ms;
+        pci.pDepthStencilState = &ds;
         pci.pColorBlendState = &cb;
         pci.pDynamicState = &dyn_ci;
         pci.layout = s.hud_pipe_layout;
@@ -888,18 +985,22 @@ void VulkanRenderer::shutdown() {
         if (s.linear_sampler) vkDestroySampler(s.device, s.linear_sampler, nullptr);
         if (s.nearest_sampler) vkDestroySampler(s.device, s.nearest_sampler, nullptr);
 
-        for (auto fb : s.shadow_framebuffers) if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
-        for (auto v : s.shadow_face_views) if (v) vkDestroyImageView(s.device, v, nullptr);
+        for (auto fb : s.shadow_framebuffers)
+            if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
+        for (auto v : s.shadow_face_views)
+            if (v) vkDestroyImageView(s.device, v, nullptr);
         if (s.shadow_cube_view) vkDestroyImageView(s.device, s.shadow_cube_view, nullptr);
         if (s.shadow_cube_image) vkDestroyImage(s.device, s.shadow_cube_image, nullptr);
         if (s.shadow_cube_mem) vkFreeMemory(s.device, s.shadow_cube_mem, nullptr);
         if (s.shadow_render_pass) vkDestroyRenderPass(s.device, s.shadow_render_pass, nullptr);
 
-        for (auto fb : s.main_framebuffers) if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
+        for (auto fb : s.main_framebuffers)
+            if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
         if (s.opts.offscreen) {
             s.destroy_image(s.offscreen_color);
         } else {
-            for (auto v : s.target_views) if (v) vkDestroyImageView(s.device, v, nullptr);
+            for (auto v : s.target_views)
+                if (v) vkDestroyImageView(s.device, v, nullptr);
             if (s.swapchain) vkDestroySwapchainKHR(s.device, s.swapchain, nullptr);
         }
         if (s.main_render_pass) vkDestroyRenderPass(s.device, s.main_render_pass, nullptr);
@@ -926,7 +1027,8 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     if (w == s.extent.width && h == s.extent.height && s.opts.offscreen) return kStatusOk;
 
     vkDeviceWaitIdle(s.device);
-    for (auto fb : s.main_framebuffers) if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
+    for (auto fb : s.main_framebuffers)
+        if (fb) vkDestroyFramebuffer(s.device, fb, nullptr);
     s.main_framebuffers.clear();
     s.destroy_image(s.main_depth);
 
@@ -940,7 +1042,8 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         s.target_images = {s.offscreen_color.image};
         s.target_views = {s.offscreen_color.view};
     } else {
-        for (auto v : s.target_views) if (v) vkDestroyImageView(s.device, v, nullptr);
+        for (auto v : s.target_views)
+            if (v) vkDestroyImageView(s.device, v, nullptr);
         s.target_views.clear();
         VkSwapchainKHR old_swapchain = s.swapchain;
 
@@ -952,10 +1055,8 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         if (caps.currentExtent.width != 0xFFFFFFFFu) {
             s.extent = caps.currentExtent;
         } else {
-            s.extent = {
-                std::clamp(w, caps.minImageExtent.width, caps.maxImageExtent.width),
-                std::clamp(h, caps.minImageExtent.height, caps.maxImageExtent.height)
-            };
+            s.extent = {std::clamp(w, caps.minImageExtent.width, caps.maxImageExtent.width),
+                        std::clamp(h, caps.minImageExtent.height, caps.maxImageExtent.height)};
         }
         std::uint32_t img_n = std::max(2u, caps.minImageCount);
         if (caps.maxImageCount > 0 && img_n > caps.maxImageCount) img_n = caps.maxImageCount;
@@ -967,7 +1068,10 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
             std::vector<VkSurfaceFormatKHR> fmts(fmt_n);
             vkGetPhysicalDeviceSurfaceFormatsKHR(s.phys_device, s.surface, &fmt_n, fmts.data());
             for (const auto& f : fmts) {
-                if (f.format == s.color_format) { cspace = f.colorSpace; break; }
+                if (f.format == s.color_format) {
+                    cspace = f.colorSpace;
+                    break;
+                }
             }
         }
 
@@ -1019,8 +1123,7 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
     }
 
     if (!s.create_image_2d(s.extent.width, s.extent.height, VK_FORMAT_D32_SFLOAT,
-                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                           VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
+                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
         return Status{StatusCode::BackendFailure, "resize D32_SFLOAT depth buffer failed"};
     }
 

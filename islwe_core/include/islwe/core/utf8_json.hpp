@@ -13,7 +13,7 @@
 namespace islwe {
 
 struct ParserLimits {
-    std::size_t max_record_raw_bytes{67'108'864u};  // 64 MiB (§19)
+    std::size_t max_record_raw_bytes{67'108'864u}; // 64 MiB (§19)
     std::uint32_t max_decompression_ratio{64u};
     std::uint32_t max_directory_entries{262'144u};
     std::size_t max_json_depth{64u};
@@ -57,9 +57,7 @@ struct JsonValue {
     [[nodiscard]] bool is_array() const noexcept { return std::holds_alternative<Array>(value); }
     [[nodiscard]] bool is_object() const noexcept { return std::holds_alternative<Object>(value); }
 
-    [[nodiscard]] bool as_bool(bool def = false) const noexcept {
-        return is_bool() ? std::get<bool>(value) : def;
-    }
+    [[nodiscard]] bool as_bool(bool def = false) const noexcept { return is_bool() ? std::get<bool>(value) : def; }
     [[nodiscard]] std::int64_t as_int(std::int64_t def = 0) const noexcept {
         return is_int() ? std::get<std::int64_t>(value) : def;
     }
@@ -85,19 +83,15 @@ struct JsonValue {
         return std::get<Array>(value);
     }
 
-    JsonValue& operator[](const std::string& key) {
-        return mutable_object()[key];
-    }
+    JsonValue& operator[](const std::string& key) { return mutable_object()[key]; }
 
     [[nodiscard]] std::string to_canonical_json() const;
 };
 
-[[nodiscard]] Result<JsonValue> parse_json(std::string_view input,
-                                           const ParserLimits& limits = {});
+[[nodiscard]] Result<JsonValue> parse_json(std::string_view input, const ParserLimits& limits = {});
 
 // Minimal deterministic TOML subset parser (tables, strings, integers, booleans)
 using TomlTable = std::map<std::string, JsonValue, std::less<>>;
-[[nodiscard]] Result<TomlTable> parse_toml(std::string_view input,
-                                           const ParserLimits& limits = {});
+[[nodiscard]] Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits = {});
 
 } // namespace islwe

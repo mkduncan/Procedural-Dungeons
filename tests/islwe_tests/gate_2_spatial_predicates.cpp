@@ -71,5 +71,4 @@ void gate_2_spatial_and_predicates() {
     CHECK(math::orient3d_mm(a, b, c, Vec3Mm{B / 2, B / 2, 0}) == 0);
 }
 
-
 } // namespace islwe::tests

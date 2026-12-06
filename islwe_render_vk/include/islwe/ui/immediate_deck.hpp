@@ -13,9 +13,7 @@ namespace islwe::ui {
 // NEVER linked by shipping islwe_game) (§16.4 #3)
 class ImmediateDeck {
 public:
-    void begin_frame(render::HudCanvas* canvas,
-                     float mouse_x, float mouse_y,
-                     bool lmb_down, bool lmb_pressed);
+    void begin_frame(render::HudCanvas* canvas, float mouse_x, float mouse_y, bool lmb_down, bool lmb_pressed);
 
     void begin_panel(std::string_view title, float x, float y, float w, float h);
     void end_panel();
@@ -28,8 +26,8 @@ public:
     bool slider_int(std::string_view label, int& value, int min_v, int max_v, float width = 200.0f);
     bool combo_cycle(std::string_view label, int& index, const std::vector<std::string_view>& items);
     void text_line(std::string_view text, float r = 0.90f, float g = 0.92f, float b = 0.95f);
-    void plot_lines(std::string_view label, const std::vector<float>& samples, float w, float h,
-                    float r = 0.28f, float g = 0.88f, float b = 0.64f);
+    void plot_lines(std::string_view label, const std::vector<float>& samples, float w, float h, float r = 0.28f,
+                    float g = 0.88f, float b = 0.64f);
 
 private:
     bool point_in_rect(float x, float y, float w, float h) const noexcept;

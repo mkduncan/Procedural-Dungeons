@@ -36,8 +36,7 @@ struct PakBuildResult {
 };
 
 [[nodiscard]] PakBuildResult build_islwepak(const std::filesystem::path& source_dir,
-                                            const std::filesystem::path& out_pak_path,
-                                            std::string_view package_id,
+                                            const std::filesystem::path& out_pak_path, std::string_view package_id,
                                             std::uint32_t explicit_load_rank = 100u);
 
 [[nodiscard]] Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path);

@@ -15,8 +15,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -52,9 +52,11 @@ int main(int argc, char** argv) try {
         }
         if (a == "--help" || a == "-h" || a == "-?" || a == "/?" || a == "help") {
             std::cout << "islwe_bench " << kEngineVersion << "\n"
-                      << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed <u64>] [--version]\n"
+                      << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed "
+                         "<u64>] [--version]\n"
                       << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
-                      << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time benchmarks.\n";
+                      << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time "
+                         "benchmarks.\n";
             return 0;
         }
         if (a == "--runs" && i + 1 < argc) {
@@ -81,7 +83,8 @@ int main(int argc, char** argv) try {
         aj["stereo_frames"] = static_cast<std::int64_t>(aud.stereo_frames);
         aj["clipped"] = aud.clipped;
         aj["tone_target_band_ratio_x100"] = static_cast<std::int64_t>(std::llround(aud.tone_target_band_ratio * 100.0));
-        aj["klatt_speech_band_ratio_x1000"] = static_cast<std::int64_t>(std::llround(aud.klatt_speech_band_ratio * 1000.0));
+        aj["klatt_speech_band_ratio_x1000"] =
+            static_cast<std::int64_t>(std::llround(aud.klatt_speech_band_ratio * 1000.0));
         aj["audio_mix_hash"] = hex_encode(aud.mix_pcm16_hash);
         std::cout << aj.to_canonical_json() << "\n";
         return aud.ok ? 0 : 1;
@@ -102,14 +105,17 @@ int main(int argc, char** argv) try {
     // 1. Authoritative 20 Hz simulation tick budget (<= 4.0 ms per 50 ms step) — 1T and Parallel NT
     for (int r = 0; r < runs; ++r) {
         const auto t_sim0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50, nullptr);
+        for (int i = 0; i < 40; ++i)
+            simulation::step_world_tick(w, 50, nullptr);
         const auto t_sim1 = std::chrono::steady_clock::now();
         sim_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_sim1 - t_sim0).count() / 40);
 
         const auto t_psim0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < 40; ++i) simulation::step_world_tick(w, 50, &sim_jobs);
+        for (int i = 0; i < 40; ++i)
+            simulation::step_world_tick(w, 50, &sim_jobs);
         const auto t_psim1 = std::chrono::steady_clock::now();
-        sim_par_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_psim1 - t_psim0).count() / 40);
+        sim_par_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_psim1 - t_psim0).count() /
+                                  40);
     }
 
     // 2. Surface Nets 3D cold chunk extraction throughput (budget <= 85 ms in NDEBUG)
@@ -125,13 +131,14 @@ int main(int argc, char** argv) try {
 
     // 3. Real-time 48 kHz audio + 8-line Hadamard FDN block DSP budget (<= 600 us per 5.33 ms block)
     audio::Mixer mixer;
-    auto phrase = media::audio::compose_cultural_music(
-        w.Omega.world_key, media::audio::MusicCulture::Delver, WorldTime{0}, 0, 16384, 8192, 1000u);
+    auto phrase = media::audio::compose_cultural_music(w.Omega.world_key, media::audio::MusicCulture::Delver,
+                                                       WorldTime{0}, 0, 16384, 8192, 1000u);
     mixer.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, phrase.pcm_stereo, 0.5f, true);
     std::array<float, audio::kMixerBlockFrames * 2u> blk{};
     for (int r = 0; r < runs; ++r) {
         const auto t_aud0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < 64; ++i) mixer.render_block(blk);
+        for (int i = 0; i < 64; ++i)
+            mixer.render_block(blk);
         const auto t_aud1 = std::chrono::steady_clock::now();
         audio_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_aud1 - t_aud0).count() / 64);
     }
@@ -153,8 +160,8 @@ int main(int argc, char** argv) try {
     constexpr bool kEnforceMeshBudget = false;
 #endif
 
-    bool ok = (sim_us <= kSimBudgetUs) && (sim_par_us <= kSimBudgetUs) &&
-              (audio_us <= kAudioBudgetUs) && (rss_bytes <= kRamBudget) && (vram_est <= kVramBudget);
+    bool ok = (sim_us <= kSimBudgetUs) && (sim_par_us <= kSimBudgetUs) && (audio_us <= kAudioBudgetUs) &&
+              (rss_bytes <= kRamBudget) && (vram_est <= kVramBudget);
     if (kEnforceMeshBudget) {
         ok = ok && (mesh_us <= kMeshBudgetUs);
     }
@@ -201,11 +208,10 @@ int main(int argc, char** argv) try {
             (void)vk.upload_glyph_atlas(atlas);
 
             render::RenderFrameDesc frame{};
-            render_streamer.build_render_scene(
-                1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f,
-                frame.world_vertices, frame.world_indices, frame.lights);
-            const auto proj = render::make_vulkan_perspective(
-                1.15f, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
+            render_streamer.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, frame.world_vertices,
+                                               frame.world_indices, frame.lights);
+            const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) /
+                                                                         static_cast<float>(ropts.height));
             const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
             frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};

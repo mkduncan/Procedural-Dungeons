@@ -6,6 +6,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+
 #include <psapi.h>
 #elif defined(__linux__)
 #include <unistd.h>
@@ -47,8 +48,8 @@ void install_crash_handlers(const std::filesystem::path& crash_dir) {
     g_crash_dir = crash_dir;
     std::signal(SIGSEGV, signal_handler);
     std::signal(SIGABRT, signal_handler);
-    std::signal(SIGFPE,  signal_handler);
-    std::signal(SIGILL,  signal_handler);
+    std::signal(SIGFPE, signal_handler);
+    std::signal(SIGILL, signal_handler);
 }
 
 std::uint64_t process_working_set_bytes() noexcept {
@@ -71,8 +72,7 @@ std::uint64_t process_working_set_bytes() noexcept {
 }
 
 Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& out_dir,
-                                                   const SupportBundleSpec& spec)
-{
+                                                   const SupportBundleSpec& spec) {
     std::error_code ec;
     std::filesystem::create_directories(out_dir, ec);
 
@@ -98,7 +98,8 @@ Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& 
     auto manifest_path = out_dir / "support_manifest.json";
     std::ofstream ofs(manifest_path, std::ios::binary | std::ios::trunc);
     if (!ofs) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "cannot write support manifest", "write_support_bundle"});
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "cannot write support manifest", "write_support_bundle"});
     }
     const std::string body = root.to_canonical_json();
     ofs.write(body.data(), static_cast<std::streamsize>(body.size()));

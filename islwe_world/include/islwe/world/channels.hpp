@@ -71,13 +71,13 @@ struct ImplicitFieldsChannel {
 
 // 4. Gamma — Topology Graphs (Derivable)
 enum class TraversalCapability : std::uint8_t {
-    Walk  = 1u << 0,
+    Walk = 1u << 0,
     Crawl = 1u << 1,
     Climb = 1u << 2,
-    Swim  = 1u << 3,
-    Dive  = 1u << 4,
+    Swim = 1u << 3,
+    Dive = 1u << 4,
     Fluid = 1u << 5,
-    Fly   = 1u << 6,
+    Fly = 1u << 6,
 };
 
 struct TopologyNode {
@@ -132,7 +132,7 @@ struct HydroChamberNode {
     std::int64_t ceil_y_mm{6000};
     std::int64_t capacity_mL{1'000'000};
     std::int64_t water_mL{0};
-    std::int32_t pH_q8{1894};           // 7.40 * 256 = 1894
+    std::int32_t pH_q8{1894};            // 7.40 * 256 = 1894
     std::int32_t temperature_mK{286000}; // 286 K
     std::int32_t pressure_Pa{101325};
     bool sealed{false};
@@ -318,8 +318,8 @@ struct HistoryChannel {
     std::vector<ProvenanceRecord> artifacts;
     std::uint64_t next_seq{1};
 
-    std::uint64_t append_event(WorldTime t, WorldEventType type, StableId actor, StableId target,
-                               ChunkCoord3D chunk, Vec3Mm pos, std::string summary);
+    std::uint64_t append_event(WorldTime t, WorldEventType type, StableId actor, StableId target, ChunkCoord3D chunk,
+                               Vec3Mm pos, std::string summary);
 };
 
 // 11. Kappa — Subjective Epistemic Lore & Parchment Maps (Authoritative, strictly separate from Theta)

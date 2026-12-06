@@ -40,9 +40,7 @@ struct PbrMaps {
 
 [[nodiscard]] const char* material_class_name(MaterialClass mc) noexcept;
 
-[[nodiscard]] PbrMaps synthesize_pbr_material(const WorldKey& key,
-                                              MaterialClass mc,
-                                              std::uint32_t resolution = 64u,
+[[nodiscard]] PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint32_t resolution = 64u,
                                               std::uint32_t variant = 0u);
 
 } // namespace islwe::media::materials

@@ -9,13 +9,13 @@
 namespace islwe::simulation {
 
 struct SafetyLampReading {
-    std::int32_t o2_permille{209};      // e.g., 209 == 20.9%
-    std::int32_t ch4_permille{0};       // e.g., 25 == 2.5%
+    std::int32_t o2_permille{209}; // e.g., 209 == 20.9%
+    std::int32_t ch4_permille{0};  // e.g., 25 == 2.5%
     std::int32_t co2_permille{8};
-    std::int32_t methane_halo_q16{0};   // Pale-blue aureole cap when CH4 in [1.0%, 4.9%]
-    bool flame_dim_red{false};          // True when O2 < 16.5%
-    bool flame_extinguished{false};     // True when O2 < 12.5%
-    bool explosive_envelope{false};     // True when CH4 in [5.0%, 15.0%] and O2 >= 12.0%
+    std::int32_t methane_halo_q16{0}; // Pale-blue aureole cap when CH4 in [1.0%, 4.9%]
+    bool flame_dim_red{false};        // True when O2 < 16.5%
+    bool flame_extinguished{false};   // True when O2 < 12.5%
+    bool explosive_envelope{false};   // True when CH4 in [5.0%, 15.0%] and O2 >= 12.0%
 };
 
 struct FireStepReport {
@@ -31,24 +31,15 @@ struct FireStepReport {
 void step_hydrology(world::World& w, std::int32_t dt_ms);
 
 // Injects conserved water volume from chamber into chunk-local 32x32 FlashFloodGrid (§8.1)
-bool inject_flash_flood_surge(world::World& w,
-                              std::uint32_t donor_chamber_idx,
-                              ChunkCoord3D chunk,
-                              int cell_x,
-                              int cell_z,
-                              std::int64_t volume_mL,
-                              std::uint32_t target_sump_idx);
+bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
+                              int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx);
 
 // Registers an adjacent chunk's 32x32 FlashFloodGrid for seamless conserved cross-chunk spillover (§8.1)
-world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
-                                                 ChunkCoord3D chunk,
-                                                 std::uint32_t target_sump_idx);
+world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t target_sump_idx);
 
 // Computes deterministic hydrodynamic surge drag force in milliNewtons (§8.1.4):
 // F_drag = 0.5 * rho_w * C_d * A_perp * ||v_w - v_e|| * (v_w - v_e)
-[[nodiscard]] Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid,
-                                                 int cell_x,
-                                                 int cell_z,
+[[nodiscard]] Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid, int cell_x, int cell_z,
                                                  Vec3Mm entity_vel_mm_s,
                                                  std::int32_t cross_section_cm2 = 5000) noexcept;
 
@@ -56,10 +47,8 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w,
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§8.2)
-world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
-                                               ChunkCoord3D chunk,
-                                               std::uint32_t parent_chamber_idx = 0u,
-                                               std::int32_t draft_vx_mm_s = 0,
+world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk,
+                                               std::uint32_t parent_chamber_idx = 0u, std::int32_t draft_vx_mm_s = 0,
                                                std::int32_t draft_vz_mm_s = 0);
 
 // Exact conserved total micromoles of a gas species across all active SpatialGasGrids
@@ -69,10 +58,8 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w,
 void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
-[[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid,
-                                                        float local_x_m,
-                                                        std::uint8_t gas_zone,
-                                                        float local_z_m) noexcept;
+[[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m,
+                                                        std::uint8_t gas_zone, float local_z_m) noexcept;
 
 // Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
 void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);

@@ -69,11 +69,8 @@ double CliArgs::get_f64(std::string_view key, double def) const {
     return (end != it->second.c_str()) ? v : def;
 }
 
-PakBuildResult build_islwepak(const std::filesystem::path& source_dir,
-                              const std::filesystem::path& out_pak_path,
-                              std::string_view package_id,
-                              std::uint32_t explicit_load_rank)
-{
+PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std::filesystem::path& out_pak_path,
+                              std::string_view package_id, std::uint32_t explicit_load_rank) {
     PakBuildResult res{};
     if (!std::filesystem::exists(source_dir) || !std::filesystem::is_directory(source_dir)) {
         res.error = "source directory not found";
@@ -106,7 +103,10 @@ PakBuildResult build_islwepak(const std::filesystem::path& source_dir,
 
     for (const auto& [rel, full] : entries) {
         std::ifstream ifs(full, std::ios::binary | std::ios::ate);
-        if (!ifs) { res.error = "cannot read " + rel; return res; }
+        if (!ifs) {
+            res.error = "cannot read " + rel;
+            return res;
+        }
         const auto sz = static_cast<std::streamoff>(ifs.tellg());
         std::vector<std::uint8_t> raw(static_cast<std::size_t>(sz > 0 ? sz : 0));
         ifs.seekg(0, std::ios::beg);
@@ -128,7 +128,10 @@ PakBuildResult build_islwepak(const std::filesystem::path& source_dir,
         std::filesystem::create_directories(out_pak_path.parent_path(), ec);
     }
     std::ofstream ofs(out_pak_path, std::ios::binary | std::ios::trunc);
-    if (!ofs) { res.error = "cannot write pak"; return res; }
+    if (!ofs) {
+        res.error = "cannot write pak";
+        return res;
+    }
     ofs.write(reinterpret_cast<const char*>(pak.data()), static_cast<std::streamsize>(pak.size()));
     ofs.close();
 
@@ -157,25 +160,36 @@ Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& p
 
     std::size_t off = 12u; // skip magic + ver
     world::ModPackageManifest m{};
-    m.explicit_load_rank = decode_u32_le(data.data() + off); off += 4u;
-    const std::uint32_t id_len = decode_u32_le(data.data() + off); off += 4u;
+    m.explicit_load_rank = decode_u32_le(data.data() + off);
+    off += 4u;
+    const std::uint32_t id_len = decode_u32_le(data.data() + off);
+    off += 4u;
     if (off + id_len + 4u > data.size() - 32u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated pak id", "verify_islwepak"});
     }
-    m.package_id_utf8.assign(reinterpret_cast<const char*>(data.data() + off), id_len); off += id_len;
-    const std::uint32_t count = decode_u32_le(data.data() + off); off += 4u;
+    m.package_id_utf8.assign(reinterpret_cast<const char*>(data.data() + off), id_len);
+    off += id_len;
+    const std::uint32_t count = decode_u32_le(data.data() + off);
+    off += 4u;
     m.content_hash = expected_h;
 
     for (std::uint32_t i = 0; i < count; ++i) {
-        if (off + 4u > data.size() - 32u) return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated entry", "verify_islwepak"});
-        const std::uint32_t plen = decode_u32_le(data.data() + off); off += 4u;
-        if (off + plen + 16u > data.size() - 32u) return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated path", "verify_islwepak"});
-        const std::string p(reinterpret_cast<const char*>(data.data() + off), plen); off += plen;
+        if (off + 4u > data.size() - 32u)
+            return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated entry", "verify_islwepak"});
+        const std::uint32_t plen = decode_u32_le(data.data() + off);
+        off += 4u;
+        if (off + plen + 16u > data.size() - 32u)
+            return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated path", "verify_islwepak"});
+        const std::string p(reinterpret_cast<const char*>(data.data() + off), plen);
+        off += plen;
         auto val = world::validate_sandboxed_pak_path(p);
         if (!val) return std::unexpected(val.error());
-        const std::uint64_t raw_len = decode_u64_le(data.data() + off); off += 8u;
-        const std::uint64_t comp_len = decode_u64_le(data.data() + off); off += 8u;
-        if (off + comp_len > data.size() - 32u) return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated payload", "verify_islwepak"});
+        const std::uint64_t raw_len = decode_u64_le(data.data() + off);
+        off += 8u;
+        const std::uint64_t comp_len = decode_u64_le(data.data() + off);
+        off += 8u;
+        if (off + comp_len > data.size() - 32u)
+            return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated payload", "verify_islwepak"});
         auto dec = persistence::framed_lz_block_decompress(
             std::span<const std::uint8_t>(data.data() + off, static_cast<std::size_t>(comp_len)),
             static_cast<std::size_t>(raw_len));
@@ -295,7 +309,8 @@ JsonValue run_slo_check() {
 
     JobSystem sim_jobs(2u);
     const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 20; ++i) simulation::step_world_tick(w, 50, &sim_jobs);
+    for (int i = 0; i < 20; ++i)
+        simulation::step_world_tick(w, 50, &sim_jobs);
     const auto t1 = std::chrono::steady_clock::now();
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
     const std::int64_t avg_us = us / 20;

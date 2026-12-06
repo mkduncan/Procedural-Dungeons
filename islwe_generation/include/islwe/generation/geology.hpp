@@ -19,12 +19,12 @@ enum class LithologyClass : std::uint8_t {
 };
 
 enum class DepthRegime : std::uint8_t {
-    EpikarstVadose = 0,        // Y in [+200 m, -180 m]
-    EpiphreaticKarstCoal = 1,  // Y in (-180 m, -650 m]
-    DeepPhreaticHypogene = 2,  // Y in (-650 m, -1800 m]
-    MesothermalSkarn = 3,      // Y in (-1800 m, -4000 m]
-    CratonicRadiolytic = 4,    // Y in (-4000 m, -7500 m]
-    AbyssalUltramafic = 5,     // Y < -7500 m
+    EpikarstVadose = 0,       // Y in [+200 m, -180 m]
+    EpiphreaticKarstCoal = 1, // Y in (-180 m, -650 m]
+    DeepPhreaticHypogene = 2, // Y in (-650 m, -1800 m]
+    MesothermalSkarn = 3,     // Y in (-1800 m, -4000 m]
+    CratonicRadiolytic = 4,   // Y in (-4000 m, -7500 m]
+    AbyssalUltramafic = 5,    // Y < -7500 m
 };
 
 struct RockUnit {
@@ -83,8 +83,8 @@ struct FaultRecord {
     bool present{false};
     std::int64_t strike_nx_q16{65536};
     std::int64_t strike_nz_q16{0};
-    std::int64_t dip_q16{75000};         // ~48.78 deg in radians Q16.16
-    std::int64_t slip_mm{12000};         // [8000.32000]
+    std::int64_t dip_q16{75000};             // ~48.78 deg in radians Q16.16
+    std::int64_t slip_mm{12000};             // [8000.32000]
     std::int64_t damage_half_width_mm{1500}; // max(1500, floor(0.08 * slip_mm))
     std::int64_t dist_to_fault_mm{1'000'000};
     std::int32_t aperture_mm{0};
@@ -130,24 +130,15 @@ struct GeologySample {
 [[nodiscard]] ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
-[[nodiscard]] std::uint8_t sample_stratum(const GeologyContext& ctx,
-                                          const WorldPosition& pos,
-                                          const ProvinceSample& prov,
-                                          const IntrusionSample& intr,
+[[nodiscard]] std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
+                                          const ProvinceSample& prov, const IntrusionSample& intr,
                                           const FaultRecord& fault) noexcept;
-[[nodiscard]] OreSample dispatch_ore(const GeologyContext& ctx,
-                                     const WorldPosition& pos,
-                                     DepthRegime regime,
-                                     const RockUnit& rock,
-                                     const IntrusionSample& intr,
-                                     const FaultRecord& fault,
+[[nodiscard]] OreSample dispatch_ore(const GeologyContext& ctx, const WorldPosition& pos, DepthRegime regime,
+                                     const RockUnit& rock, const IntrusionSample& intr, const FaultRecord& fault,
                                      bool in_river_channel = false) noexcept;
-[[nodiscard]] std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx,
-                                                        const WorldPosition& pos,
-                                                        const RockUnit& rock,
-                                                        const IntrusionSample& intr) noexcept;
-[[nodiscard]] GeologySample sample_geology(const GeologyContext& ctx,
-                                           const WorldPosition& pos,
+[[nodiscard]] std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos,
+                                                        const RockUnit& rock, const IntrusionSample& intr) noexcept;
+[[nodiscard]] GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos,
                                            bool in_river_channel = false) noexcept;
 
 } // namespace islwe::generation::geology

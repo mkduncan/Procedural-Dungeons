@@ -24,9 +24,8 @@ struct Int256 {
 
 // Exact integer orientation predicates (§3.7) - zero floating-point roundoff
 // Returns sign of det([[bx-ax, by-ay], [cx-ax, cy-ay]]) in {-1, 0, +1}.
-[[nodiscard]] int orient2d_mm(std::int64_t ax, std::int64_t ay,
-                              std::int64_t bx, std::int64_t by,
-                              std::int64_t cx, std::int64_t cy) noexcept;
+[[nodiscard]] int orient2d_mm(std::int64_t ax, std::int64_t ay, std::int64_t bx, std::int64_t by, std::int64_t cx,
+                              std::int64_t cy) noexcept;
 
 // Returns sign of det([b-a; c-a; d-a]) in {-1, 0, +1} via exact 256-bit arithmetic.
 [[nodiscard]] int orient3d_mm(Vec3Mm a, Vec3Mm b, Vec3Mm c, Vec3Mm d) noexcept;

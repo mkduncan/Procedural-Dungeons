@@ -60,8 +60,8 @@ struct SdfNode {
     bool has_bounds{true};
 
     // Primitive parameters
-    Vec3Mm a{};      // center / p0 / normal_q16
-    Vec3Mm b{};      // half_extents / radii / p1
+    Vec3Mm a{};           // center / p0 / normal_q16
+    Vec3Mm b{};           // half_extents / radii / p1
     std::int64_t p0_mm{}; // radius / major_r / plane_offset / k_mm / amp_mm
     std::int64_t p1_mm{}; // r1 / minor_r / half_height / wavelength_mm
     std::int64_t floor_a_mm{};
@@ -89,17 +89,14 @@ public:
     NodeId add_sphere(Vec3Mm center_mm, std::int64_t radius_mm);
     NodeId add_box(Vec3Mm center_mm, Vec3Mm half_extents_mm);
     NodeId add_ellipsoid(Vec3Mm center_mm, Vec3Mm radii_mm);
-    NodeId add_capsule(Vec3Mm a_mm, Vec3Mm b_mm, std::int64_t ra_mm, std::int64_t rb_mm,
-                       bool has_local_floor = false, std::int64_t floor_a_mm = 0, std::int64_t floor_b_mm = 0);
+    NodeId add_capsule(Vec3Mm a_mm, Vec3Mm b_mm, std::int64_t ra_mm, std::int64_t rb_mm, bool has_local_floor = false,
+                       std::int64_t floor_a_mm = 0, std::int64_t floor_b_mm = 0);
     NodeId add_torus(Vec3Mm center_mm, std::int64_t major_r_mm, std::int64_t minor_r_mm);
     NodeId add_hex_prism(Vec3Mm center_mm, std::int64_t apothem_mm, std::int64_t half_height_mm);
 
     // Precomputes parallel-transport SweepSegFrames at construction time (§4.2)
-    NodeId add_sweep(std::span<const Vec3Mm> control_points,
-                     std::span<const std::int32_t> radii_mm,
-                     PassageProfile profile,
-                     bool has_local_floor = false,
-                     std::int64_t floor_offset_mm = 0);
+    NodeId add_sweep(std::span<const Vec3Mm> control_points, std::span<const std::int32_t> radii_mm,
+                     PassageProfile profile, bool has_local_floor = false, std::int64_t floor_offset_mm = 0);
 
     // Combinators
     NodeId add_union(NodeId a, NodeId b);
@@ -113,9 +110,7 @@ public:
     NodeId add_scoped_floor(NodeId shell, std::int64_t floor_y_mm);
 
     // Zero-allocation authoritative evaluation in millimetres (<0 void, 0 surface, >0 solid)
-    [[nodiscard]] std::int64_t evaluate_mm(NodeId root,
-                                           Vec3Mm p,
-                                           const WorldKey* warp_key = nullptr,
+    [[nodiscard]] std::int64_t evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key = nullptr,
                                            std::uint64_t* pruned_count = nullptr) const noexcept;
 
     [[nodiscard]] std::size_t node_count() const noexcept { return nodes_.size(); }
@@ -123,10 +118,7 @@ public:
     [[nodiscard]] const SdfNode& node(NodeId id) const noexcept { return nodes_[id]; }
 
 private:
-    [[nodiscard]] std::int64_t eval_node(NodeId id,
-                                         Vec3Mm p,
-                                         std::int64_t upper_bound_mm,
-                                         const WorldKey* warp_key,
+    [[nodiscard]] std::int64_t eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_mm, const WorldKey* warp_key,
                                          std::uint64_t* pruned_count) const noexcept;
     [[nodiscard]] std::int64_t eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper_bound_mm,
                                           std::uint64_t* pruned_count) const noexcept;
@@ -142,8 +134,8 @@ private:
     if (diff >= k_mm) return std::min(a, b);
     const std::int64_t h = k_mm - diff;
     const WideInt128 h2 = wide_mul_u64(static_cast<std::uint64_t>(h), static_cast<std::uint64_t>(h));
-    const std::int64_t blend = static_cast<std::int64_t>(
-        wide_div_u(h2, wide_from_u64(static_cast<std::uint64_t>(4 * k_mm))).lo);
+    const std::int64_t blend =
+        static_cast<std::int64_t>(wide_div_u(h2, wide_from_u64(static_cast<std::uint64_t>(4 * k_mm))).lo);
     return std::min(a, b) - blend;
 }
 

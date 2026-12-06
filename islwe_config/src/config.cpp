@@ -15,33 +15,17 @@ struct PresetDef {
 };
 
 const std::array<PresetDef, 5>& presets_table() {
-    static const std::array<PresetDef, 5> kTable = {{
-        {
-            "default",
-            IdentityConfig{"default", 2, 250, 0, 32768, 32768},
-            GameplayConfig{50, 32768, 32768, 32768, true, true, true}
-        },
-        {
-            "hardcore_karst",
-            IdentityConfig{"hardcore_karst", 2, 350, 4, 49152, 28672},
-            GameplayConfig{50, 49152, 45056, 45056, true, true, true}
-        },
-        {
-            "abyssal_expedition",
-            IdentityConfig{"abyssal_expedition", 2, 450, 12, 36864, 49152},
-            GameplayConfig{50, 40960, 40960, 49152, true, true, true}
-        },
-        {
-            "peaceful_survey",
-            IdentityConfig{"peaceful_survey", 2, 180, -4, 32768, 36864},
-            GameplayConfig{50, 12288, 16384, 16384, false, true, true}
-        },
-        {
-            "determinism_reference",
-            IdentityConfig{"determinism_reference", 2, 200, 0, 32768, 32768},
-            GameplayConfig{50, 32768, 32768, 32768, true, true, true}
-        }
-    }};
+    static const std::array<PresetDef, 5> kTable = {
+        {{"default", IdentityConfig{"default", 2, 250, 0, 32768, 32768},
+          GameplayConfig{50, 32768, 32768, 32768, true, true, true}},
+         {"hardcore_karst", IdentityConfig{"hardcore_karst", 2, 350, 4, 49152, 28672},
+          GameplayConfig{50, 49152, 45056, 45056, true, true, true}},
+         {"abyssal_expedition", IdentityConfig{"abyssal_expedition", 2, 450, 12, 36864, 49152},
+          GameplayConfig{50, 40960, 40960, 49152, true, true, true}},
+         {"peaceful_survey", IdentityConfig{"peaceful_survey", 2, 180, -4, 32768, 36864},
+          GameplayConfig{50, 12288, 16384, 16384, false, true, true}},
+         {"determinism_reference", IdentityConfig{"determinism_reference", 2, 200, 0, 32768, 32768},
+          GameplayConfig{50, 32768, 32768, 32768, true, true, true}}}};
     return kTable;
 }
 
@@ -51,14 +35,14 @@ std::vector<std::string_view> list_rule_presets() {
     const auto& presets = presets_table();
     std::vector<std::string_view> out;
     out.reserve(presets.size());
-    for (const auto& p : presets) out.push_back(p.id);
+    for (const auto& p : presets)
+        out.push_back(p.id);
     return out;
 }
 
 bool is_valid_rule_preset(std::string_view preset_id) noexcept {
-    constexpr std::array<std::string_view, 5> kPresetIds = {
-        "default", "hardcore_karst", "abyssal_expedition", "peaceful_survey", "determinism_reference"
-    };
+    constexpr std::array<std::string_view, 5> kPresetIds = {"default", "hardcore_karst", "abyssal_expedition",
+                                                            "peaceful_survey", "determinism_reference"};
     for (const auto id : kPresetIds) {
         if (id == preset_id) return true;
     }
@@ -77,11 +61,8 @@ Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& 
             return s;
         }
     }
-    return std::unexpected(Error{
-        FailureKind::InputValidationFailure,
-        "Unknown rule preset: " + std::string(preset_id),
-        "resolve_rule_stack"
-    });
+    return std::unexpected(Error{FailureKind::InputValidationFailure, "Unknown rule preset: " + std::string(preset_id),
+                                 "resolve_rule_stack"});
 }
 
 Blake3Hash compute_identity_hash(const RuleStack& stack) {
@@ -174,10 +155,14 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
 
 const char* quality_tier_name(QualityTier tier) noexcept {
     switch (tier) {
-    case QualityTier::Low:    return "Low";
-    case QualityTier::Medium: return "Medium";
-    case QualityTier::High:   return "High";
-    case QualityTier::Ultra:  return "Ultra";
+    case QualityTier::Low:
+        return "Low";
+    case QualityTier::Medium:
+        return "Medium";
+    case QualityTier::High:
+        return "High";
+    case QualityTier::Ultra:
+        return "Ultra";
     }
     return "High";
 }
@@ -219,11 +204,8 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
     auto parsed = parse_json(json_text);
     if (!parsed) return std::unexpected(parsed.error());
     if (!parsed->is_object()) {
-        return std::unexpected(Error{
-            FailureKind::SchemaFailure,
-            "InputBindings JSON root must be an object",
-            "parse_input_bindings_json"
-        });
+        return std::unexpected(Error{FailureKind::SchemaFailure, "InputBindings JSON root must be an object",
+                                     "parse_input_bindings_json"});
     }
     const auto& obj = parsed->as_object();
     InputBindings b{};
@@ -242,53 +224,51 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
                 dst = static_cast<std::uint8_t>(std::toupper(static_cast<unsigned char>(s[0])));
                 return true;
             }
-            if (s == "SPACE") { dst = 0x20; return true; }
-            if (s == "SHIFT") { dst = 0x10; return true; }
-            if (s == "CTRL")  { dst = 0x11; return true; }
-            if (s == "TAB")   { dst = 0x09; return true; }
+            if (s == "SPACE") {
+                dst = 0x20;
+                return true;
+            }
+            if (s == "SHIFT") {
+                dst = 0x10;
+                return true;
+            }
+            if (s == "CTRL") {
+                dst = 0x11;
+                return true;
+            }
+            if (s == "TAB") {
+                dst = 0x09;
+                return true;
+            }
         }
         return false;
     };
 
-    if (!read_key("key_forward", b.key_forward) ||
-        !read_key("key_back", b.key_back) ||
-        !read_key("key_left", b.key_left) ||
-        !read_key("key_right", b.key_right) ||
-        !read_key("key_jump", b.key_jump) ||
-        !read_key("key_crouch", b.key_crouch) ||
-        !read_key("key_crawl", b.key_crawl) ||
-        !read_key("key_sprint", b.key_sprint) ||
-        !read_key("key_interact", b.key_interact) ||
-        !read_key("key_hammer", b.key_hammer) ||
-        !read_key("key_excavate", b.key_excavate) ||
-        !read_key("key_lantern", b.key_lantern) ||
-        !read_key("key_flare", b.key_flare) ||
-        !read_key("key_blaze", b.key_blaze) ||
-        !read_key("key_piton", b.key_piton) ||
-        !read_key("key_breadcrumb", b.key_breadcrumb) ||
-        !read_key("key_beacon", b.key_beacon) ||
-        !read_key("key_voice", b.key_voice) ||
-        !read_key("key_transit", b.key_transit) ||
-        !read_key("key_free_fly", b.key_free_fly))
-    {
-        return std::unexpected(Error{
-            FailureKind::InputValidationFailure,
-            "Invalid virtual key binding in InputBindings JSON",
-            "parse_input_bindings_json"
-        });
+    if (!read_key("key_forward", b.key_forward) || !read_key("key_back", b.key_back) ||
+        !read_key("key_left", b.key_left) || !read_key("key_right", b.key_right) || !read_key("key_jump", b.key_jump) ||
+        !read_key("key_crouch", b.key_crouch) || !read_key("key_crawl", b.key_crawl) ||
+        !read_key("key_sprint", b.key_sprint) || !read_key("key_interact", b.key_interact) ||
+        !read_key("key_hammer", b.key_hammer) || !read_key("key_excavate", b.key_excavate) ||
+        !read_key("key_lantern", b.key_lantern) || !read_key("key_flare", b.key_flare) ||
+        !read_key("key_blaze", b.key_blaze) || !read_key("key_piton", b.key_piton) ||
+        !read_key("key_breadcrumb", b.key_breadcrumb) || !read_key("key_beacon", b.key_beacon) ||
+        !read_key("key_voice", b.key_voice) || !read_key("key_transit", b.key_transit) ||
+        !read_key("key_free_fly", b.key_free_fly)) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                     "Invalid virtual key binding in InputBindings JSON", "parse_input_bindings_json"});
     }
 
     if (obj.count("mouse_sensitivity_q8") && obj.at("mouse_sensitivity_q8").is_int()) {
-        b.mouse_sensitivity_q8 = static_cast<std::uint16_t>(
-            std::clamp<std::int64_t>(obj.at("mouse_sensitivity_q8").as_int(), 32, 1024));
+        b.mouse_sensitivity_q8 =
+            static_cast<std::uint16_t>(std::clamp<std::int64_t>(obj.at("mouse_sensitivity_q8").as_int(), 32, 1024));
     }
     if (obj.count("gamepad_look_sensitivity_q8") && obj.at("gamepad_look_sensitivity_q8").is_int()) {
         b.gamepad_look_sensitivity_q8 = static_cast<std::uint16_t>(
             std::clamp<std::int64_t>(obj.at("gamepad_look_sensitivity_q8").as_int(), 32, 1024));
     }
     if (obj.count("gamepad_deadzone_u16") && obj.at("gamepad_deadzone_u16").is_int()) {
-        b.gamepad_deadzone_u16 = static_cast<std::uint16_t>(
-            std::clamp<std::int64_t>(obj.at("gamepad_deadzone_u16").as_int(), 0, 32768));
+        b.gamepad_deadzone_u16 =
+            static_cast<std::uint16_t>(std::clamp<std::int64_t>(obj.at("gamepad_deadzone_u16").as_int(), 0, 32768));
     }
     if (obj.count("invert_look_y") && obj.at("invert_look_y").is_bool()) {
         b.invert_look_y = obj.at("invert_look_y").as_bool();

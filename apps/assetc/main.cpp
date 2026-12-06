@@ -24,7 +24,7 @@ int main(int argc, char** argv) try {
     if (cmd == "pack") {
         const std::string src = args.get("in", "");
         const std::string out = args.get("out", "");
-        const std::string id  = args.get("id", "islwe.content.pack");
+        const std::string id = args.get("id", "islwe.content.pack");
         const auto rank = static_cast<std::uint32_t>(args.get_i64("rank", 100));
         const auto r = tools::build_islwepak(src, out, id, rank);
         j["ok"] = r.ok;

@@ -28,7 +28,8 @@ int main(int argc, char** argv) try {
     JsonValue out = JsonValue::object();
     if (cmd == "diff") {
         if (args.positional.size() < 2u) {
-            out["ok"] = false; out["error"] = "usage: islwe_worldtool diff <a.islwe> <b.islwe>";
+            out["ok"] = false;
+            out["error"] = "usage: islwe_worldtool diff <a.islwe> <b.islwe>";
         } else {
             out = tools::diff_world_containers(args.positional[0], args.positional[1]);
         }

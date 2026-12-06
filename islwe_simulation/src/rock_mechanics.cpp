@@ -13,27 +13,32 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
     const std::int64_t exp_arg = floor_div((gsi - 100LL) * 65536LL, 28LL);
     const std::int64_t exp_val = math::exp_q16(exp_arg);
 
-    const std::int64_t sigma_ci_pa = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(span.sigma_ci_mpa) * 1'000'000LL);
+    const std::int64_t sigma_ci_pa =
+        std::max<std::int64_t>(1LL, static_cast<std::int64_t>(span.sigma_ci_mpa) * 1'000'000LL);
     const WideInt128 rm_num = wide_mul_u64(static_cast<std::uint64_t>(sigma_ci_pa / 10LL),
                                            static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, exp_val)));
     const std::int64_t sigma_rm_pa = static_cast<std::int64_t>(wide_shr_u(rm_num, 16).lo);
 
     // Effective unsupported span L_eff = max(0.5m, L_raw - shoring) in mm
-    const std::int64_t l_eff_mm = std::max<std::int64_t>(500LL, static_cast<std::int64_t>(span.span_mm) - span.shoring_support_mm);
+    const std::int64_t l_eff_mm =
+        std::max<std::int64_t>(500LL, static_cast<std::int64_t>(span.span_mm) - span.shoring_support_mm);
     const std::int64_t t_arch_mm = std::max<std::int64_t>(250LL, static_cast<std::int64_t>(span.arch_thickness_mm));
 
     // rho * g in (Pa / m) = density_kg_m3 * 981 / 100
     const std::int64_t rho_g = (static_cast<std::int64_t>(span.density_kg_m3) * 981LL) / 100LL;
     // q_arch = rho * g * t_arch_m; q_loose = 0.35 * rho * g * L_eff_m
-    const std::int64_t q_arch_pa  = (rho_g * t_arch_mm) / 1000LL;
+    const std::int64_t q_arch_pa = (rho_g * t_arch_mm) / 1000LL;
     const std::int64_t q_loose_pa = (rho_g * 35LL * l_eff_mm) / 100'000LL;
     const std::int64_t q_tot_pa = q_arch_pa + q_loose_pa;
 
     // sigma_demand = (q_tot * L_eff^2) / (2 * t_arch^2)
     const WideInt128 l2 = wide_mul_u64(static_cast<std::uint64_t>(l_eff_mm), static_cast<std::uint64_t>(l_eff_mm));
-    const WideInt128 num = wide_mul(wide_from_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(1LL, q_tot_pa))), l2);
-    const WideInt128 den = wide_mul_u64(2ull, static_cast<std::uint64_t>(t_arch_mm) * static_cast<std::uint64_t>(t_arch_mm));
-    const std::int64_t sigma_demand_pa = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(wide_div_u(num, den).lo));
+    const WideInt128 num =
+        wide_mul(wide_from_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(1LL, q_tot_pa))), l2);
+    const WideInt128 den =
+        wide_mul_u64(2ull, static_cast<std::uint64_t>(t_arch_mm) * static_cast<std::uint64_t>(t_arch_mm));
+    const std::int64_t sigma_demand_pa =
+        std::max<std::int64_t>(1LL, static_cast<std::int64_t>(wide_div_u(num, den).lo));
 
     // SF_q16 = floor(sigma_rm * 65536 / max(1, sigma_demand))
     const WideInt128 sf_num = wide_shl(wide_from_u64(static_cast<std::uint64_t>(sigma_rm_pa)), 16);
@@ -81,7 +86,8 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
     if (jobs && jobs->worker_count() > 1u && n >= 16u) {
         jobs->parallel_for_deterministic(n, eval_one);
     } else {
-        for (std::size_t i = 0; i < n; ++i) eval_one(i);
+        for (std::size_t i = 0; i < n; ++i)
+            eval_one(i);
     }
 
     // Collect collapse mutations as typed StateProposals and resolve via resolve_proposals_deterministic (§5.2)
@@ -117,18 +123,16 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
             sp.collapsed = true;
             ++rep.roof_collapses;
 
-            w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse,
-                                 sp.id, StableId{}, sp.chunk, sp.center_mm,
-                                 "Hoek-Brown roof collapse (SF < 1.00)");
+            w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
+                                 sp.center_mm, "Hoek-Brown roof collapse (SF < 1.00)");
 
             // Volume-conserved CollapseTalus SdfEditDelta appended to Dcal
             geometry::SdfEditDelta talus{};
             talus.kind = geometry::SdfEditKind::DepositTalus;
-            talus.local_center_mm = Vec3Mm{
-                floor_mod(sp.center_mm.x, kChunkExtentMm),
-                std::max<std::int64_t>(1000LL, floor_mod(sp.center_mm.y, kChunkExtentMm) - 2400LL),
-                floor_mod(sp.center_mm.z, kChunkExtentMm)
-            };
+            talus.local_center_mm =
+                Vec3Mm{floor_mod(sp.center_mm.x, kChunkExtentMm),
+                       std::max<std::int64_t>(1000LL, floor_mod(sp.center_mm.y, kChunkExtentMm) - 2400LL),
+                       floor_mod(sp.center_mm.z, kChunkExtentMm)};
             talus.radius_mm = std::clamp<std::int32_t>(sp.span_mm / 3, 900, 3200);
             talus.mat_id = 0;
             talus.tick = w.Omega.now.ticks;

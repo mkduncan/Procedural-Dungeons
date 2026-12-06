@@ -33,10 +33,8 @@ void InfiniteWorldStreamer::apply_player_damage(FpsControllerState& ctrl, float 
     }
 }
 
-void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m,
-                                           FpsControllerState& ctrl,
-                                           bool synchronous_fill)
-{
+void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl,
+                                           bool synchronous_fill) {
     bool use_bc = false;
     ChunkCoord3D bc_chunk{};
     Vec3Mm bc_mm{};
@@ -94,8 +92,7 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto& e : entities_) {
-            if (e.active && e.kind == InteractiveKind::HostilePredator &&
-                std::hypot(e.gx - pgx, e.gz - pgz) < 9.5f) {
+            if (e.active && e.kind == InteractiveKind::HostilePredator && std::hypot(e.gx - pgx, e.gz - pgz) < 9.5f) {
                 e.alert_hold_s = 0.0f;
                 e.alerted_sight = false;
                 e.alerted_sound = false;
@@ -107,24 +104,18 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
 
     record_player_exploration(lx_m, ly_m, lz_m, ctrl, 0.0f, true);
     if (is_breadcrumb_beacon_active()) {
-        const Vec3Mm p_mm{
-            origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
-            origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((ly_m - ctrl.eye_height_m + 0.30f) * 1000.0)),
-            origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))
-        };
+        const Vec3Mm p_mm{origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
+                          origin_chunk_.y * kChunkExtentMm +
+                              static_cast<std::int64_t>(std::llround((ly_m - ctrl.eye_height_m + 0.30f) * 1000.0)),
+                          origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
         (void)recompute_beacon_path(p_mm);
     }
 }
 
-void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float& lz_m,
-                                                FpsControllerState& ctrl,
-                                                float wish_x, float wish_z, float fly_y,
-                                                bool sprint, bool jump, bool crouch, bool crawl,
-                                                float dt_s,
-                                                float look_pitch_rad,
-                                                float look_yaw_rad,
-                                                Vec3Mm surge_drag_mN)
-{
+void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl,
+                                                float wish_x, float wish_z, float fly_y, bool sprint, bool jump,
+                                                bool crouch, bool crawl, float dt_s, float look_pitch_rad,
+                                                float look_yaw_rad, Vec3Mm surge_drag_mN) {
     const float dt = std::clamp(dt_s, 0.001f, 0.05f);
     ctrl.landed_this_frame = false;
     ctrl.impact_speed_mps = 0.0f;
@@ -183,7 +174,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
 
     // Evaluate water surface in the exact chunk containing the player's current global Y.
-    const double g_y_cur = static_cast<double>(origin_chunk_.y) * kChunkM + static_cast<double>(ly_m - ctrl.eye_height_m + 0.5f);
+    const double g_y_cur =
+        static_cast<double>(origin_chunk_.y) * kChunkM + static_cast<double>(ly_m - ctrl.eye_height_m + 0.5f);
     const std::int64_t cur_cy = floor_div(static_cast<std::int64_t>(std::llround(g_y_cur * 1000.0)), kChunkExtentMm);
     const auto cp = ensure_plan(origin_chunk_.x, cur_cy, origin_chunk_.z);
     const float eff_wy_global = effective_chunk_water_y(*cp);
@@ -241,7 +233,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const float wish_len = std::sqrt(wish_x * wish_x + wish_z * wish_z);
 
     ctrl.swimming = (ctrl.submergence >= 0.65f);
-    ctrl.diving = ctrl.swimming && ((fy + ctrl.eye_height_m) < local_wy - 0.05f || ((crouch || crawl) && water_depth_at_feet > 1.35f));
+    ctrl.diving = ctrl.swimming &&
+                  ((fy + ctrl.eye_height_m) < local_wy - 0.05f || ((crouch || crawl) && water_depth_at_feet > 1.35f));
 
     // Pulmonary breath O2, sealed air-bell pocket replenishment, drowning hypoxia & silt-out turbidity (§11.1)
     if (ctrl.diving) {
@@ -271,16 +264,17 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
 
     // Subterranean Thermoregulation: cold karst water vs radiant braziers/forges/vents (§11.1, §15.3)
-    const bool hydrothermal = (cp->archetype == ChunkArchetype::AbyssalVentChamber ||
-                               cp->archetype == ChunkArchetype::LavaTubeGallery);
-    const float air_temp_c   = hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
+    const bool hydrothermal =
+        (cp->archetype == ChunkArchetype::AbyssalVentChamber || cp->archetype == ChunkArchetype::LavaTubeGallery);
+    const float air_temp_c =
+        hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
     const float water_temp_c = hydrothermal ? 26.0f : 9.2f;
     float radiant_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
     for (const auto& lp : cp->lights) {
         if (lp.r > lp.b * 1.25f) { // Warm combustion / forge / vent thermal radiator
             const float d2 = (pgx_w - lp.gx) * (pgx_w - lp.gx) +
                              ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) *
-                             ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) +
+                                 ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) +
                              (pgz_w - lp.gz) * (pgz_w - lp.gz);
             if (d2 < 36.0f) {
                 radiant_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
@@ -295,9 +289,14 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
     const float wind_spd = std::hypot(cp->wind_vx, cp->wind_vz);
     const float metabolic_heat = (sprint && wish_len > 0.1f) ? 0.045f : (wish_len > 0.1f ? 0.022f : 0.012f);
-    const float water_chill = ctrl.in_water ? (std::max(0.0f, 24.0f - water_temp_c) * ctrl.submergence * 0.0048f) : 0.0f;
-    const float evap_chill  = (!ctrl.in_water) ? ((ctrl.wetness * 0.01f) * (0.008f + wind_spd * 0.006f) * std::max(0.0f, 20.0f - air_temp_c) * 0.08f) : 0.0f;
-    const float warm_recov  = (37.0f - ctrl.body_temp_c) * (0.045f + radiant_kw * 0.12f) + radiant_kw * 0.018f + metabolic_heat;
+    const float water_chill =
+        ctrl.in_water ? (std::max(0.0f, 24.0f - water_temp_c) * ctrl.submergence * 0.0048f) : 0.0f;
+    const float evap_chill =
+        (!ctrl.in_water)
+            ? ((ctrl.wetness * 0.01f) * (0.008f + wind_spd * 0.006f) * std::max(0.0f, 20.0f - air_temp_c) * 0.08f)
+            : 0.0f;
+    const float warm_recov =
+        (37.0f - ctrl.body_temp_c) * (0.045f + radiant_kw * 0.12f) + radiant_kw * 0.018f + metabolic_heat;
     ctrl.body_temp_c = std::clamp(ctrl.body_temp_c + (warm_recov - water_chill - evap_chill) * dt, 31.5f, 37.4f);
     if (ctrl.body_temp_c < 33.0f && !ctrl.free_fly) {
         apply_player_damage(ctrl, (33.0f - ctrl.body_temp_c) * 2.2f * dt, "Subterranean cold-water hypothermia");
@@ -311,7 +310,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
     const bool eff_sprint = sprint && (ctrl.stamina > 4.0f);
 
-    // Couple physical quadratic hydrodynamic river/surge drag force (§8.1.4: F = 0.5 * rho_w * Cd * A * |v_rel| * v_rel).
+    // Couple physical quadratic hydrodynamic river/surge drag force (§8.1.4: F = 0.5 * rho_w * Cd * A * |v_rel| *
+    // v_rel).
     if (ctrl.in_water && !ctrl.free_fly) {
         float flow_vx = 0.0f, flow_vz = 0.0f;
         if (cp->archetype == ChunkArchetype::SubterraneanSettlement && std::fabs(pgz_w - cp->hub_cz) < 2.25f) {
@@ -341,9 +341,10 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // Stagger recovery slows horizontal speed briefly after hard impacts
     const float stagger_mult = (ctrl.stagger_timer_s > 0.0f) ? 0.38f : 1.0f;
     const float wade_drag = (ctrl.in_water && !ctrl.swimming) ? (1.0f - 0.42f * ctrl.submergence) : 1.0f;
-    const float move_spd = (ctrl.swimming ? (eff_sprint ? 3.6f : 2.4f)
-                          : (ctrl.crawling ? 1.6f : (ctrl.crouching ? 2.6f : (eff_sprint ? 7.2f : 4.4f))))
-                          * stagger_mult * wade_drag;
+    const float move_spd =
+        (ctrl.swimming ? (eff_sprint ? 3.6f : 2.4f)
+                       : (ctrl.crawling ? 1.6f : (ctrl.crouching ? 2.6f : (eff_sprint ? 7.2f : 4.4f)))) *
+        stagger_mult * wade_drag;
 
     const float wx = (wish_len > 1e-4f) ? (wish_x / wish_len) * move_spd : 0.0f;
     const float wz = (wish_len > 1e-4f) ? (wish_z / wish_len) * move_spd : 0.0f;
@@ -354,9 +355,12 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.vz = wz * 0.45f;
         float climb_dir = fly_y;
         if (std::fabs(climb_dir) < 0.1f) {
-            if (jump) climb_dir = 1.0f;
-            else if (crouch || crawl) climb_dir = -1.0f;
-            else if (wish_len > 0.1f) climb_dir = (look_pitch_rad < -0.25f) ? -1.0f : 1.0f;
+            if (jump)
+                climb_dir = 1.0f;
+            else if (crouch || crawl)
+                climb_dir = -1.0f;
+            else if (wish_len > 0.1f)
+                climb_dir = (look_pitch_rad < -0.25f) ? -1.0f : 1.0f;
         }
         ctrl.vy = climb_dir * (sprint ? 3.8f : 2.6f);
         ctrl.grounded = false;
@@ -445,7 +449,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                             ctrl.stagger_timer_s = std::clamp((impact_v - 8.0f) * 0.08f, 0.20f, 0.85f);
                             ctrl.camera_roll_rad = (impact_v > 13.0f) ? 0.12f : 0.06f;
                         }
-                        // Realistic hard-surface fall trauma above 10.5 m/s (~5.6m free-fall onto stone; lethal at extreme heights)
+                        // Realistic hard-surface fall trauma above 10.5 m/s (~5.6m free-fall onto stone; lethal at
+                        // extreme heights)
                         if (impact_v > 10.5f && !ctrl.swimming) {
                             const float dmg = (impact_v - 10.5f) * (impact_v - 10.5f) * 0.48f;
                             apply_player_damage(ctrl, dmg, "Lethal fall onto subterranean rock");
@@ -538,16 +543,19 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
 
     // Slow natural health regeneration when safe, out of combat & breathing clean air
-    if (!ctrl.is_dead && ctrl.health_hp < ctrl.max_health_hp &&
-        ctrl.regen_delay_s <= 0.0f && ctrl.stagger_timer_s <= 0.0f && !ctrl.diving) {
+    if (!ctrl.is_dead && ctrl.health_hp < ctrl.max_health_hp && ctrl.regen_delay_s <= 0.0f &&
+        ctrl.stagger_timer_s <= 0.0f && !ctrl.diving) {
         ctrl.health_hp = std::min(ctrl.max_health_hp, ctrl.health_hp + dt * 1.25f);
     }
 
     // 2nd-order damped physical pendulum inertia for handheld Davy Safety Lamp bail.
     {
-        const float target_sx = std::clamp(-ctrl.view_sway_x * 0.55f + std::sin(ctrl.walk_bob_phase) * (horiz_spd * 0.0035f), -0.055f, 0.055f);
-        const float target_sy = std::clamp(-ctrl.camera_dip_m * 0.28f + std::abs(std::cos(ctrl.walk_bob_phase)) * (horiz_spd * 0.0028f) +
-                                           (ctrl.in_water ? 0.018f * ctrl.submergence : 0.0f), -0.055f, 0.055f);
+        const float target_sx = std::clamp(
+            -ctrl.view_sway_x * 0.55f + std::sin(ctrl.walk_bob_phase) * (horiz_spd * 0.0035f), -0.055f, 0.055f);
+        const float target_sy =
+            std::clamp(-ctrl.camera_dip_m * 0.28f + std::abs(std::cos(ctrl.walk_bob_phase)) * (horiz_spd * 0.0028f) +
+                           (ctrl.in_water ? 0.018f * ctrl.submergence : 0.0f),
+                       -0.055f, 0.055f);
         ctrl.lantern_sway_vx += ((target_sx - ctrl.lantern_sway_x) * 68.0f - ctrl.lantern_sway_vx * 11.5f) * dt;
         ctrl.lantern_sway_vy += ((target_sy - ctrl.lantern_sway_y) * 68.0f - ctrl.lantern_sway_vy * 11.5f) * dt;
         ctrl.lantern_sway_x = std::clamp(ctrl.lantern_sway_x + ctrl.lantern_sway_vx * dt, -0.065f, 0.065f);
@@ -564,13 +572,10 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         auth_char_body_.pos = QuantizedWorldPoint{
             origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
             origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(fy * 1000.0)),
-            origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))
-        };
-        auth_char_body_.vel_mm_s = Vec3Mm{
-            static_cast<std::int64_t>(std::llround(ctrl.vx * 1000.0)),
-            static_cast<std::int64_t>(std::llround(ctrl.vy * 1000.0)),
-            static_cast<std::int64_t>(std::llround(ctrl.vz * 1000.0))
-        };
+            origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
+        auth_char_body_.vel_mm_s = Vec3Mm{static_cast<std::int64_t>(std::llround(ctrl.vx * 1000.0)),
+                                          static_cast<std::int64_t>(std::llround(ctrl.vy * 1000.0)),
+                                          static_cast<std::int64_t>(std::llround(ctrl.vz * 1000.0))};
         auth_char_body_.grounded = ctrl.grounded;
 
         physics::MoveInput minp{};
@@ -622,8 +627,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             const Vec3Mm p_mm{
                 origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
                 origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
-                origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))
-            };
+                origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
             (void)recompute_beacon_path(p_mm);
         }
     }
@@ -667,11 +671,9 @@ std::uint32_t InfiniteWorldStreamer::insert_explored_node(Vec3Mm pos_mm, bool cl
         bool clear_los = true;
         for (int s = 1; s <= 4; ++s) {
             const double t = static_cast<double>(s) * 0.2;
-            const Vec3Mm sample_mm{
-                pos_mm.x + static_cast<std::int64_t>(std::llround(dx * t)),
-                pos_mm.y + static_cast<std::int64_t>(std::llround(dy * t)) + 220LL,
-                pos_mm.z + static_cast<std::int64_t>(std::llround(dz * t))
-            };
+            const Vec3Mm sample_mm{pos_mm.x + static_cast<std::int64_t>(std::llround(dx * t)),
+                                   pos_mm.y + static_cast<std::int64_t>(std::llround(dy * t)) + 220LL,
+                                   pos_mm.z + static_cast<std::int64_t>(std::llround(dz * t))};
             if (eval_world_sdf_global_mm(sample_mm) >= -140.0f * 0.001f) {
                 clear_los = false;
                 break;
@@ -698,17 +700,14 @@ std::uint32_t InfiniteWorldStreamer::insert_explored_node(Vec3Mm pos_mm, bool cl
 }
 
 void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, float lz_m,
-                                                      const FpsControllerState& ctrl,
-                                                      float cam_yaw,
-                                                      bool include_sight_fan)
-{
+                                                      const FpsControllerState& ctrl, float cam_yaw,
+                                                      bool include_sight_fan) {
     if (ctrl.free_fly || ctrl.is_dead) return;
     const float fy = ly_m - ctrl.eye_height_m;
-    const Vec3Mm cur_mm{
-        origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
-        origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
-        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))
-    };
+    const Vec3Mm cur_mm{origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
+                        origin_chunk_.y * kChunkExtentMm +
+                            static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
+                        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
     (void)insert_explored_node(cur_mm, ctrl.climbing || ctrl.swimming || ctrl.in_water);
 
     if (!include_sight_fan) return;
@@ -723,7 +722,7 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
             if (dist > max_sight_m + 0.01f) continue;
             // Verify clear visual line-of-sight from player's eyes.
             if (eval_local_sdf(lx_m + rx * (dist * 0.5f), ly_m - 0.25f, lz_m + rz * (dist * 0.5f)) >= -0.18f) break;
-            if (eval_local_sdf(lx_m + rx * dist,          ly_m - 0.25f, lz_m + rz * dist)          >= -0.22f) break;
+            if (eval_local_sdf(lx_m + rx * dist, ly_m - 0.25f, lz_m + rz * dist) >= -0.22f) break;
 
             // Find observed walkable floor directly beneath the visible point
             const float tx = lx_m + rx * dist;
@@ -731,13 +730,12 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
             for (int step = 0; step <= 11; ++step) {
                 const float y_probe = (fy + 1.1f) - static_cast<float>(step) * 0.25f;
                 if (y_probe < fy - 1.6f) break;
-                if (eval_local_sdf(tx, y_probe, tz) >= 0.0f &&
-                    eval_local_sdf(tx, y_probe + 0.55f, tz) < -0.28f) {
+                if (eval_local_sdf(tx, y_probe, tz) >= 0.0f && eval_local_sdf(tx, y_probe + 0.55f, tz) < -0.28f) {
                     const Vec3Mm obs_mm{
                         origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(tx * 1000.0)),
-                        origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((y_probe + 0.34f) * 1000.0)),
-                        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(tz * 1000.0))
-                    };
+                        origin_chunk_.y * kChunkExtentMm +
+                            static_cast<std::int64_t>(std::llround((y_probe + 0.34f) * 1000.0)),
+                        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(tz * 1000.0))};
                     (void)insert_explored_node(obs_mm, false);
                     break;
                 }
@@ -760,57 +758,53 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         beacon_path_mm_.clear();
         beacon_path_length_m_ = 0.0f;
-        st.message = !has_bc
-            ? "[BEACON] No Checkpoint Breadcrumb placed yet! Press K to leave a Breadcrumb first."
-            : "[BEACON] Return Path Beacon deactivated.";
+        st.message = !has_bc ? "[BEACON] No Checkpoint Breadcrumb placed yet! Press K to leave a Breadcrumb first."
+                             : "[BEACON] Return Path Beacon deactivated.";
         return st;
     }
 
     // Tier-1 Macro Explored-Chunk Connectivity Verification via NavigationRuntime::find_macro_path_3d (§11.2).
-    const ChunkCoord3D start_chunk{
-        floor_div(player_mm.x, kChunkExtentMm),
-        floor_div(player_mm.y, kChunkExtentMm),
-        floor_div(player_mm.z, kChunkExtentMm)
-    };
-    const ChunkCoord3D goal_chunk{
-        floor_div(goal_mm.x, kChunkExtentMm),
-        floor_div(goal_mm.y, kChunkExtentMm),
-        floor_div(goal_mm.z, kChunkExtentMm)
-    };
+    const ChunkCoord3D start_chunk{floor_div(player_mm.x, kChunkExtentMm), floor_div(player_mm.y, kChunkExtentMm),
+                                   floor_div(player_mm.z, kChunkExtentMm)};
+    const ChunkCoord3D goal_chunk{floor_div(goal_mm.x, kChunkExtentMm), floor_div(goal_mm.y, kChunkExtentMm),
+                                  floor_div(goal_mm.z, kChunkExtentMm)};
     if (start_chunk != goal_chunk) {
         std::set<ChunkCoord3D> explored_chunks;
         explored_chunks.insert(start_chunk);
         explored_chunks.insert(goal_chunk);
         for (const auto& nd : explored_nodes_) {
-            explored_chunks.insert(ChunkCoord3D{
-                floor_div(nd.pos_mm.x, kChunkExtentMm),
-                floor_div(nd.pos_mm.y, kChunkExtentMm),
-                floor_div(nd.pos_mm.z, kChunkExtentMm)
-            });
+            explored_chunks.insert(ChunkCoord3D{floor_div(nd.pos_mm.x, kChunkExtentMm),
+                                                floor_div(nd.pos_mm.y, kChunkExtentMm),
+                                                floor_div(nd.pos_mm.z, kChunkExtentMm)});
         }
         auto explored_portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
             ChunkCoord3D to = from;
-            if (axis == 0) to.x += dir;
-            else if (axis == 1) to.y += dir;
-            else to.z += dir;
+            if (axis == 0)
+                to.x += dir;
+            else if (axis == 1)
+                to.y += dir;
+            else
+                to.z += dir;
             if (!explored_chunks.count(from) || !explored_chunks.count(to)) return 0u;
             const auto p = ensure_plan(from.x, from.y, from.z);
             bool open = false;
-            if (axis == 0) open = (dir > 0) ? p->portal_e : p->portal_w;
-            else if (axis == 1) open = (dir > 0) ? p->portal_up : p->portal_down;
-            else open = (dir > 0) ? p->portal_s : p->portal_n;
+            if (axis == 0)
+                open = (dir > 0) ? p->portal_e : p->portal_w;
+            else if (axis == 1)
+                open = (dir > 0) ? p->portal_up : p->portal_down;
+            else
+                open = (dir > 0) ? p->portal_s : p->portal_n;
             if (!open) return 0u;
             std::uint8_t mask = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
             if (axis == 1) mask |= static_cast<std::uint8_t>(world::TraversalCapability::Climb);
             if (p->has_water) mask |= static_cast<std::uint8_t>(world::TraversalCapability::Swim);
             return mask;
         };
-        const std::uint8_t player_caps =
-            static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-            static_cast<std::uint8_t>(world::TraversalCapability::Climb) |
-            static_cast<std::uint8_t>(world::TraversalCapability::Swim);
-        const auto macro = navigation::NavigationRuntime::find_macro_path_3d(
-            start_chunk, goal_chunk, player_caps, explored_portal_fn, 16);
+        const std::uint8_t player_caps = static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
+                                         static_cast<std::uint8_t>(world::TraversalCapability::Climb) |
+                                         static_cast<std::uint8_t>(world::TraversalCapability::Swim);
+        const auto macro = navigation::NavigationRuntime::find_macro_path_3d(start_chunk, goal_chunk, player_caps,
+                                                                             explored_portal_fn, 16);
         if (!macro.found) {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             beacon_path_mm_.clear();
@@ -892,8 +886,8 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                                       (dy_m <= 1.35 && dy_m >= -4.20 && (dy_m <= 0.52 || dy_m <= dh_m * 1.15));
             if (!can_traverse) continue;
 
-            const double step_mm = std::sqrt(dx_m * dx_m + dy_m * dy_m + dz_m * dz_m) * 1000.0 *
-                                   ((dy_m > 0.35) ? 1.18 : 1.0);
+            const double step_mm =
+                std::sqrt(dx_m * dx_m + dy_m * dy_m + dz_m * dz_m) * 1000.0 * ((dy_m > 0.35) ? 1.18 : 1.0);
             const double ng = cur.g + step_mm;
             if (ng < best_g[v_u32]) {
                 best_g[v_u32] = ng;
@@ -937,11 +931,9 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
             bool ok = true;
             for (int k = 1; k <= 4; ++k) {
                 const double t = static_cast<double>(k) * 0.2;
-                const Vec3Mm m{
-                    a.x + static_cast<std::int64_t>(std::llround(static_cast<double>(b.x - a.x) * t)),
-                    a.y + static_cast<std::int64_t>(std::llround(static_cast<double>(b.y - a.y) * t)),
-                    a.z + static_cast<std::int64_t>(std::llround(static_cast<double>(b.z - a.z) * t))
-                };
+                const Vec3Mm m{a.x + static_cast<std::int64_t>(std::llround(static_cast<double>(b.x - a.x) * t)),
+                               a.y + static_cast<std::int64_t>(std::llround(static_cast<double>(b.y - a.y) * t)),
+                               a.z + static_cast<std::int64_t>(std::llround(static_cast<double>(b.z - a.z) * t))};
                 if (eval_world_sdf_global_mm(Vec3Mm{m.x, m.y + 200LL, m.z}) >= -0.18f ||
                     eval_world_sdf_global_mm(Vec3Mm{m.x, m.y - 950LL, m.z}) < -0.35f) {
                     ok = false;
@@ -967,11 +959,10 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         const int divs = std::clamp(static_cast<int>(std::ceil(seg_m / 0.95)), 1, 16);
         for (int k = 1; k <= divs; ++k) {
             const double t = static_cast<double>(k) / static_cast<double>(divs);
-            dense_pts.push_back(Vec3Mm{
-                a.x + static_cast<std::int64_t>(std::llround(static_cast<double>(b.x - a.x) * t)),
-                a.y + static_cast<std::int64_t>(std::llround(static_cast<double>(b.y - a.y) * t)),
-                a.z + static_cast<std::int64_t>(std::llround(static_cast<double>(b.z - a.z) * t))
-            });
+            dense_pts.push_back(
+                Vec3Mm{a.x + static_cast<std::int64_t>(std::llround(static_cast<double>(b.x - a.x) * t)),
+                       a.y + static_cast<std::int64_t>(std::llround(static_cast<double>(b.y - a.y) * t)),
+                       a.z + static_cast<std::int64_t>(std::llround(static_cast<double>(b.z - a.z) * t))});
         }
     }
 
@@ -993,21 +984,14 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
 }
 
 BreadcrumbStatus InfiniteWorldStreamer::place_checkpoint_breadcrumb(float lx_m, float ly_m, float lz_m,
-                                                                    const FpsControllerState& ctrl,
-                                                                    float cam_yaw)
-{
+                                                                    const FpsControllerState& ctrl, float cam_yaw) {
     BreadcrumbStatus out{};
     const float fy = ly_m - (ctrl.free_fly ? 1.68f : ctrl.eye_height_m);
-    const Vec3Mm g_mm{
-        origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
-        origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
-        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))
-    };
-    const ChunkCoord3D c{
-        floor_div(g_mm.x, kChunkExtentMm),
-        floor_div(g_mm.y, kChunkExtentMm),
-        floor_div(g_mm.z, kChunkExtentMm)
-    };
+    const Vec3Mm g_mm{origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
+                      origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
+                      origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
+    const ChunkCoord3D c{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
+                         floor_div(g_mm.z, kChunkExtentMm)};
 
     record_player_exploration(lx_m, ly_m, lz_m, ctrl, cam_yaw, true);
     (void)insert_explored_node(g_mm, ctrl.climbing || ctrl.swimming || ctrl.in_water);
@@ -1027,18 +1011,16 @@ BreadcrumbStatus InfiniteWorldStreamer::place_checkpoint_breadcrumb(float lx_m, 
     out.chunk = c;
     out.global_mm = g_mm;
     char buf[160];
-    std::snprintf(buf, sizeof(buf),
-                  "[CHECKPOINT] Placed glowing Breadcrumb Waystone in chunk (%lld,%lld,%lld)! Press X to activate Return Beacon.",
-                  static_cast<long long>(c.x), static_cast<long long>(c.y), static_cast<long long>(c.z));
+    std::snprintf(
+        buf, sizeof(buf),
+        "[CHECKPOINT] Placed glowing Breadcrumb Waystone in chunk (%lld,%lld,%lld)! Press X to activate Return Beacon.",
+        static_cast<long long>(c.x), static_cast<long long>(c.y), static_cast<long long>(c.z));
     out.message = buf;
     return out;
 }
 
-BeaconStatus InfiniteWorldStreamer::set_breadcrumb_beacon_active(bool active,
-                                                                 float lx_m, float ly_m, float lz_m,
-                                                                 const FpsControllerState& ctrl,
-                                                                 float cam_yaw)
-{
+BeaconStatus InfiniteWorldStreamer::set_breadcrumb_beacon_active(bool active, float lx_m, float ly_m, float lz_m,
+                                                                 const FpsControllerState& ctrl, float cam_yaw) {
     bool has_bc = false;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -1066,18 +1048,14 @@ BeaconStatus InfiniteWorldStreamer::set_breadcrumb_beacon_active(bool active,
 
     record_player_exploration(lx_m, ly_m, lz_m, ctrl, cam_yaw, true);
     const float fy = ly_m - (ctrl.free_fly ? 1.68f : ctrl.eye_height_m);
-    const Vec3Mm p_mm{
-        origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
-        origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
-        origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))
-    };
+    const Vec3Mm p_mm{origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
+                      origin_chunk_.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
+                      origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
     return recompute_beacon_path(p_mm);
 }
 
 BeaconStatus InfiniteWorldStreamer::toggle_breadcrumb_beacon(float lx_m, float ly_m, float lz_m,
-                                                             const FpsControllerState& ctrl,
-                                                             float cam_yaw)
-{
+                                                             const FpsControllerState& ctrl, float cam_yaw) {
     return set_breadcrumb_beacon_active(!is_breadcrumb_beacon_active(), lx_m, ly_m, lz_m, ctrl, cam_yaw);
 }
 

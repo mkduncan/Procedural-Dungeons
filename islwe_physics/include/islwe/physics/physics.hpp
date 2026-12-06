@@ -103,16 +103,16 @@ struct QuatQ16 {
 struct RigidBodyMm {
     std::uint32_t id{0};
     RigidShapeKind shape{RigidShapeKind::Box};
-    Vec3Mm pos_mm{};                         // Center of mass in integer mm
+    Vec3Mm pos_mm{}; // Center of mass in integer mm
     Vec3Mm prev_pos_mm{};
     Vec3Mm vel_mm_s{};
-    QuatQ16 orient_q16{};                    // Unit orientation quaternion in Q16.16
-    Vec3Mm ang_vel_mrad_s{};                 // Angular velocity (milliradians / s)
-    Vec3Mm inertia_g_mm2{};                  // Principal diagonal inertia (g*mm^2; 0 => auto-derived from shape/mass)
-    Vec3Mm half_extents_mm{250, 250, 250};   // Sphere uses half_extents_mm.x as radius_mm
-    std::int32_t mass_g{10'000};             // <= 0 or kinematic == true => infinite mass
-    std::uint16_t restitution_u16{13'107};   // 0.20 in Q0.16
-    std::uint16_t friction_u16{39'321};      // 0.60 in Q0.16
+    QuatQ16 orient_q16{};                  // Unit orientation quaternion in Q16.16
+    Vec3Mm ang_vel_mrad_s{};               // Angular velocity (milliradians / s)
+    Vec3Mm inertia_g_mm2{};                // Principal diagonal inertia (g*mm^2; 0 => auto-derived from shape/mass)
+    Vec3Mm half_extents_mm{250, 250, 250}; // Sphere uses half_extents_mm.x as radius_mm
+    std::int32_t mass_g{10'000};           // <= 0 or kinematic == true => infinite mass
+    std::uint16_t restitution_u16{13'107}; // 0.20 in Q0.16
+    std::uint16_t friction_u16{39'321};    // 0.60 in Q0.16
     std::int32_t cross_section_cm2{2'500};
     bool kinematic{false};
     bool grounded{false};
@@ -123,11 +123,11 @@ struct XpbdDistanceConstraintMm {
     std::uint32_t body_a{0};
     std::uint32_t body_b{0};
     Vec3Mm world_anchor_mm{};
-    bool anchor_to_world{false};             // True => constrains body_a to world_anchor_mm (piton/hoist drum)
+    bool anchor_to_world{false}; // True => constrains body_a to world_anchor_mm (piton/hoist drum)
     std::int32_t rest_length_mm{2'000};
-    std::int32_t compliance_mm_per_kN{0};    // 0 => inextensible steel cable; > 0 => elastic hemp rope
-    bool unilateral_rope{true};              // True => slack when dist <= rest_length_mm; False => rigid rod
-    std::int64_t tension_mN{0};              // Solved constraint tension diagnostic (mN)
+    std::int32_t compliance_mm_per_kN{0}; // 0 => inextensible steel cable; > 0 => elastic hemp rope
+    bool unilateral_rope{true};           // True => slack when dist <= rest_length_mm; False => rigid rod
+    std::int64_t tension_mN{0};           // Solved constraint tension diagnostic (mN)
 };
 
 class PhysicsWorld {
@@ -136,21 +136,16 @@ public:
 
     // Authoritative millimetre 6-mode character controller (§11.1)
     // Floor search initializes strictly to INT64_MIN / 2 (never 0).
-    static void move_character(CharacterBody& body,
-                               const MoveInput& input,
-                               const EnvironmentProbe& env,
-                               const SdfMmFn& sdf_mm_fn,
-                               std::int32_t dt_ms);
+    static void move_character(CharacterBody& body, const MoveInput& input, const EnvironmentProbe& env,
+                               const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms);
 
     // Advances explicit Windup -> ActiveArc -> Recovery combat/strike state machine
     static void step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept;
 
     // Survey-hammer acoustic raycast for echolocation distance & hollow-wall drumminess (< 1.8m) (§11.2, §14.1)
-    [[nodiscard]] static EcholocationProbeResult survey_hammer_echolocation_probe(
-        Vec3Mm origin_mm,
-        Vec3Mm dir_q16,
-        const SdfMmFn& sdf_mm_fn,
-        std::int64_t max_range_mm = 48'000LL);
+    [[nodiscard]] static EcholocationProbeResult survey_hammer_echolocation_probe(Vec3Mm origin_mm, Vec3Mm dir_q16,
+                                                                                  const SdfMmFn& sdf_mm_fn,
+                                                                                  std::int64_t max_range_mm = 48'000LL);
 
     // Principal diagonal inertia tensor (g*mm^2) for solid box or sphere
     [[nodiscard]] static Vec3Mm compute_principal_inertia_g_mm2(const RigidBodyMm& body) noexcept;
@@ -161,14 +156,12 @@ public:
     // Converts Q16.16 unit orientation quaternion to row-major 3x3 basis [rx,ry,rz, ux,uy,uz, fx,fy,fz]
     [[nodiscard]] static std::array<float, 9> quat_to_basis3(const QuatQ16& q) noexcept;
 
-    // Deterministic millimetre multi-body rigid-body stacking, rotational dynamics, SDF contact, flood drag & XPBD rope/cable solver (§11.3)
-    static void step_rigid_bodies_and_constraints(
-        std::span<RigidBodyMm> bodies,
-        std::span<XpbdDistanceConstraintMm> constraints,
-        const SdfMmFn& sdf_mm_fn,
-        std::int32_t dt_ms,
-        Vec3Mm flood_vel_mm_s = {},
-        std::int64_t water_y_mm = std::numeric_limits<std::int64_t>::min() / 2);
+    // Deterministic millimetre multi-body rigid-body stacking, rotational dynamics, SDF contact, flood drag & XPBD
+    // rope/cable solver (§11.3)
+    static void
+    step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodies, std::span<XpbdDistanceConstraintMm> constraints,
+                                      const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms, Vec3Mm flood_vel_mm_s = {},
+                                      std::int64_t water_y_mm = std::numeric_limits<std::int64_t>::min() / 2);
 };
 
 } // namespace islwe::physics

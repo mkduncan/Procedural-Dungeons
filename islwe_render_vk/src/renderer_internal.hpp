@@ -13,18 +13,15 @@
 
 namespace islwe::render {
 
-template <typename T>
-inline T vk_init(VkStructureType st) noexcept {
+template <typename T> inline T vk_init(VkStructureType st) noexcept {
     T v{};
     v.sType = st;
     return v;
 }
 
 // Zero-Dependency Vulkan Memory Selector (§16.4)
-inline std::uint32_t find_memory_type(const VkPhysicalDeviceMemoryProperties& mp,
-                                      std::uint32_t type_bits,
-                                      VkMemoryPropertyFlags req) noexcept
-{
+inline std::uint32_t find_memory_type(const VkPhysicalDeviceMemoryProperties& mp, std::uint32_t type_bits,
+                                      VkMemoryPropertyFlags req) noexcept {
     for (std::uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
         if (((type_bits >> i) & 1u) != 0 && (mp.memoryTypes[i].propertyFlags & req) == req) {
             return i;
@@ -49,7 +46,6 @@ struct VkImageRes {
     VkFormat format{VK_FORMAT_UNDEFINED};
     VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
 };
-
 
 struct VulkanRenderer::Impl {
     bool ok{false};
@@ -130,20 +126,39 @@ struct VulkanRenderer::Impl {
     std::uint64_t uploaded_atlas_gen{0};
 
     void destroy_buffer(VkBufferRes& b) {
-        if (b.mapped && b.memory) { vkUnmapMemory(device, b.memory); b.mapped = nullptr; }
-        if (b.buffer) { vkDestroyBuffer(device, b.buffer, nullptr); b.buffer = VK_NULL_HANDLE; }
-        if (b.memory) { vkFreeMemory(device, b.memory, nullptr); b.memory = VK_NULL_HANDLE; }
+        if (b.mapped && b.memory) {
+            vkUnmapMemory(device, b.memory);
+            b.mapped = nullptr;
+        }
+        if (b.buffer) {
+            vkDestroyBuffer(device, b.buffer, nullptr);
+            b.buffer = VK_NULL_HANDLE;
+        }
+        if (b.memory) {
+            vkFreeMemory(device, b.memory, nullptr);
+            b.memory = VK_NULL_HANDLE;
+        }
         b.capacity = 0;
     }
 
     void destroy_image(VkImageRes& img) {
-        if (img.view) { vkDestroyImageView(device, img.view, nullptr); img.view = VK_NULL_HANDLE; }
-        if (img.image) { vkDestroyImage(device, img.image, nullptr); img.image = VK_NULL_HANDLE; }
-        if (img.memory) { vkFreeMemory(device, img.memory, nullptr); img.memory = VK_NULL_HANDLE; }
+        if (img.view) {
+            vkDestroyImageView(device, img.view, nullptr);
+            img.view = VK_NULL_HANDLE;
+        }
+        if (img.image) {
+            vkDestroyImage(device, img.image, nullptr);
+            img.image = VK_NULL_HANDLE;
+        }
+        if (img.memory) {
+            vkFreeMemory(device, img.memory, nullptr);
+            img.memory = VK_NULL_HANDLE;
+        }
         img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     }
 
-    bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBufferRes& out, bool map_persist = false) {
+    bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBufferRes& out,
+                       bool map_persist = false) {
         destroy_buffer(out);
         auto bi = vk_init<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
         bi.size = std::max<VkDeviceSize>(size, 256u);
@@ -167,8 +182,7 @@ struct VulkanRenderer::Impl {
     }
 
     bool create_image_2d(std::uint32_t w, std::uint32_t h, VkFormat fmt, VkImageUsageFlags usage,
-                         VkImageAspectFlags aspect, VkImageRes& out)
-    {
+                         VkImageAspectFlags aspect, VkImageRes& out) {
         destroy_image(out);
         auto ii = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         ii.imageType = VK_IMAGE_TYPE_2D;
@@ -238,12 +252,10 @@ struct VulkanRenderer::Impl {
         vkFreeCommandBuffers(device, cmd_pool, 1u, &cb);
     }
 
-    void transition_image_sync2(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
-                                std::uint32_t layer_count,
+    void transition_image_sync2(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, std::uint32_t layer_count,
                                 VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-                                VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access,
-                                VkImageLayout old_l, VkImageLayout new_l)
-    {
+                                VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access, VkImageLayout old_l,
+                                VkImageLayout new_l) {
         if (use_vk13_dynamic && pfn_pipeline_barrier2) {
             auto b = vk_init<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
             b.srcStageMask = src_stage;
@@ -279,24 +291,20 @@ struct VulkanRenderer::Impl {
         b.subresourceRange.layerCount = layer_count;
         b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
         b.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
-        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                             0, 0, nullptr, 0, nullptr, 1u, &b);
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                             0, nullptr, 1u, &b);
     }
 
-    void transition_image(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
-                          std::uint32_t layer_count, VkImageLayout old_l, VkImageLayout new_l)
-    {
-        transition_image_sync2(cb, img, aspect, layer_count,
-                               VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+    void transition_image(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, std::uint32_t layer_count,
+                          VkImageLayout old_l, VkImageLayout new_l) {
+        transition_image_sync2(cb, img, aspect, layer_count, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
                                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                               VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
-                               old_l, new_l);
+                               VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT, old_l, new_l);
     }
 
-    bool upload_texture_2d(VkImageRes& dst, std::uint32_t w, std::uint32_t h, VkFormat fmt,
-                           const std::uint8_t* pixels, std::size_t byte_count)
-    {
+    bool upload_texture_2d(VkImageRes& dst, std::uint32_t w, std::uint32_t h, VkFormat fmt, const std::uint8_t* pixels,
+                           std::size_t byte_count) {
         if (dst.image == VK_NULL_HANDLE || dst.width != w || dst.height != h || dst.format != fmt) {
             if (!create_image_2d(w, h, fmt, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                                  VK_IMAGE_ASPECT_COLOR_BIT, dst)) {
@@ -310,14 +318,15 @@ struct VulkanRenderer::Impl {
         }
         std::memcpy(stg.mapped, pixels, byte_count);
         VkCommandBuffer cb = begin_one_shot();
-        transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, dst.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, dst.layout,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy reg{};
         reg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         reg.imageSubresource.layerCount = 1u;
         reg.imageExtent = {w, h, 1u};
         vkCmdCopyBufferToImage(cb, stg.buffer, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &reg);
-        transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         end_one_shot(cb);
         dst.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         destroy_buffer(stg);
@@ -340,17 +349,21 @@ struct VulkanRenderer::Impl {
         VkDescriptorImageInfo img3{linear_sampler, normal_rm_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 
         std::array<VkWriteDescriptorSet, 4> w{};
-        w[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0, nullptr, nullptr};
-        w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 1, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buf1, nullptr};
-        w[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img2, nullptr, nullptr};
-        w[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img3, nullptr, nullptr};
+        w[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 0,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
+        w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, main_ds, 1,      0, 1,
+                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,      nullptr, &buf1,   nullptr};
+        w[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 2,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img2,   nullptr, nullptr};
+        w[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, main_ds, 3,      0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img3,   nullptr, nullptr};
         vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(w.size()), w.data(), 0, nullptr);
     }
 
     void update_hud_descriptors() {
         VkDescriptorImageInfo img0{nearest_sampler, glyph_atlas_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, hud_ds, 0, 0, 1,
-                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0, nullptr, nullptr};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,    nullptr, hud_ds,  0,      0, 1,
+                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &img0,   nullptr, nullptr};
         vkUpdateDescriptorSets(device, 1u, &w, 0, nullptr);
     }
 };

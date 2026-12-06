@@ -67,7 +67,9 @@ BmpStats inspect_bmp_file(const std::filesystem::path& path, std::uint32_t expec
             const std::uint8_t g = row[x * 3u + 1u];
             const std::uint8_t r = row[x * 3u + 2u];
             const std::size_t idx = (static_cast<std::size_t>(y) * w + x) * 3u;
-            st.rgb[idx + 0] = r; st.rgb[idx + 1] = g; st.rgb[idx + 2] = b;
+            st.rgb[idx + 0] = r;
+            st.rgb[idx + 1] = g;
+            st.rgb[idx + 2] = b;
             const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             sum += lum;
             sum2 += lum * lum;
@@ -101,13 +103,10 @@ bool load_reference_ppm_256x144(const std::filesystem::path& path, std::vector<s
     return static_cast<bool>(ifs);
 }
 
-void check_reference_image_256x144(const BmpStats& st,
-                                   std::uint32_t w,
-                                   std::uint32_t h,
-                                   const char* ref_filename,
+void check_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h, const char* ref_filename,
                                    const char* label) {
-    if (!st.valid_header || st.rgb.size() != static_cast<std::size_t>(w) * h * 3u ||
-        w != kRefW * 5u || h != kRefH * 5u) {
+    if (!st.valid_header || st.rgb.size() != static_cast<std::size_t>(w) * h * 3u || w != kRefW * 5u ||
+        h != kRefH * 5u) {
         CHECK_MSG(false, std::string(label) + " missing 1280x720 RGB buffer for 256x144 reference check");
         return;
     }
@@ -183,8 +182,7 @@ void check_reference_image_256x144(const BmpStats& st,
     const double outlier_frac = static_cast<double>(outlier_pixels) / static_cast<double>(npix);
     CHECK_MSG(mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025,
               std::string(label) + " 256x144 reference drift: MAE=" + std::to_string(mae) +
-                  " NCC=" + std::to_string(ncc) +
-                  " outliers=" + std::to_string(outlier_frac * 100.0) + "%");
+                  " NCC=" + std::to_string(ncc) + " outliers=" + std::to_string(outlier_frac * 100.0) + "%");
 }
 
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures) {
@@ -232,11 +230,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     std::error_code ec;
     std::filesystem::create_directories(capture_dir, ec);
 
-    auto render_chunk_shot = [&](const char* filename,
-                                 ChunkCoord3D c,
-                                 float shade_mode,
-                                 bool shadows,
-                                 float ch4_halo,
+    auto render_chunk_shot = [&](const char* filename, ChunkCoord3D c, float shade_mode, bool shadows, float ch4_halo,
                                  const std::string& hud_title) -> BmpStats {
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, true);
@@ -255,12 +249,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float tgt_z = lz - 4.2f;
 
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, ch4_halo, 0.0f, 0.0f, shade_mode,
-                                    fr.world_vertices, fr.world_indices, fr.lights,
-                                    &fr.shadow_index_count);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, ch4_halo, 0.0f, 0.0f, shade_mode, fr.world_vertices,
+                                    fr.world_indices, fr.lights, &fr.shadow_index_count);
         CHECK(!fr.world_vertices.empty() && !fr.world_indices.empty());
 
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
@@ -288,9 +282,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     };
 
     // 1.8: Multi-chunk, multi-depth, multi-mode subterranean captures + Shadow ON vs OFF proof.
-    const auto shot_lit    = render_chunk_shot("01_chunk_0_0_0_ancient_dungeon_lit.bmp",  {0, 0, 0},  0.0f, true,  0.0f,  "CHUNK (0,0,0) | ANCIENT DUNGEON | GGX + 6-FACE SHADOWS");
-    check_reference_image_256x144(shot_lit, kW, kH, "01_ancient_dungeon_256x144.ppm", "01_chunk_0_0_0_ancient_dungeon_lit");
-    const auto shot_noshad = render_chunk_shot("01b_chunk_0_0_0_no_shadows.bmp",          {0, 0, 0},  0.0f, false, 0.0f,  "CHUNK (0,0,0) | SHADOWS OFF COMPARE");
+    const auto shot_lit = render_chunk_shot("01_chunk_0_0_0_ancient_dungeon_lit.bmp", {0, 0, 0}, 0.0f, true, 0.0f,
+                                            "CHUNK (0,0,0) | ANCIENT DUNGEON | GGX + 6-FACE SHADOWS");
+    check_reference_image_256x144(shot_lit, kW, kH, "01_ancient_dungeon_256x144.ppm",
+                                  "01_chunk_0_0_0_ancient_dungeon_lit");
+    const auto shot_noshad = render_chunk_shot("01b_chunk_0_0_0_no_shadows.bmp", {0, 0, 0}, 0.0f, false, 0.0f,
+                                               "CHUNK (0,0,0) | SHADOWS OFF COMPARE");
     // Prove 6-face cubemap shadows actively occlude light (pixel delta between shadows ON vs OFF)
     std::uint64_t diff_pixels = 0;
     for (std::size_t i = 0; i + 2 < shot_lit.rgb.size() && i + 2 < shot_noshad.rgb.size(); i += 3) {
@@ -302,15 +299,21 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     CHECK_MSG(diff_pixels > 5000u, "Shadow cubemap diff_pixels=" + std::to_string(diff_pixels));
     std::filesystem::remove(capture_dir / "01b_chunk_0_0_0_no_shadows.bmp", ec);
 
-    (void)render_chunk_shot("02_chunk_0_0_0_normals.bmp",           {0, 0, 0},  1.0f, true, 0.0f,  "CHUNK (0,0,0) | SMOOTH ANALYTICAL NORMALS");
-    (void)render_chunk_shot("03_chunk_0_0_0_albedo.bmp",            {0, 0, 0},  2.0f, true, 0.0f,  "CHUNK (0,0,0) | LINEAR ALBEDO");
-    (void)render_chunk_shot("04_chunk_0_0_0_depth.bmp",             {0, 0, 0},  3.0f, true, 0.0f,  "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
-    const auto shot_mine = render_chunk_shot("05_chunk_1_0_0_delver_mine.bmp",       {1, 0, 0},  0.0f, true, 0.35f, "CHUNK (1,0,0) | DELVER MINE | CH4 HALO 2.5%");
+    (void)render_chunk_shot("02_chunk_0_0_0_normals.bmp", {0, 0, 0}, 1.0f, true, 0.0f,
+                            "CHUNK (0,0,0) | SMOOTH ANALYTICAL NORMALS");
+    (void)render_chunk_shot("03_chunk_0_0_0_albedo.bmp", {0, 0, 0}, 2.0f, true, 0.0f, "CHUNK (0,0,0) | LINEAR ALBEDO");
+    (void)render_chunk_shot("04_chunk_0_0_0_depth.bmp", {0, 0, 0}, 3.0f, true, 0.0f,
+                            "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
+    const auto shot_mine = render_chunk_shot("05_chunk_1_0_0_delver_mine.bmp", {1, 0, 0}, 0.0f, true, 0.35f,
+                                             "CHUNK (1,0,0) | DELVER MINE | CH4 HALO 2.5%");
     check_reference_image_256x144(shot_mine, kW, kH, "05_delver_mine_256x144.ppm", "05_chunk_1_0_0_delver_mine");
-    const auto shot_rift = render_chunk_shot("06_chunk_neg1_0_0_crystal_rift.bmp",   {-1, 0, 0}, 0.0f, true, 0.0f,  "CHUNK (-1,0,0) | CRYSTAL RIFT");
+    const auto shot_rift = render_chunk_shot("06_chunk_neg1_0_0_crystal_rift.bmp", {-1, 0, 0}, 0.0f, true, 0.0f,
+                                             "CHUNK (-1,0,0) | CRYSTAL RIFT");
     check_reference_image_256x144(shot_rift, kW, kH, "06_crystal_rift_256x144.ppm", "06_chunk_neg1_0_0_crystal_rift");
-    (void)render_chunk_shot("07_chunk_0_neg1_0_flooded_grotto.bmp", {0, -1, 0}, 0.0f, true, 0.0f,  "CHUNK (0,-1,0) | DEPTH -33m | FLOODED GROTTO");
-    (void)render_chunk_shot("08_chunk_0_neg3_0_deep_cavern.bmp",    {0, -3, 0}, 0.0f, true, 0.0f,  "CHUNK (0,-3,0) | DEPTH -98m | DEEP CAVERN");
+    (void)render_chunk_shot("07_chunk_0_neg1_0_flooded_grotto.bmp", {0, -1, 0}, 0.0f, true, 0.0f,
+                            "CHUNK (0,-1,0) | DEPTH -33m | FLOODED GROTTO");
+    (void)render_chunk_shot("08_chunk_0_neg3_0_deep_cavern.bmp", {0, -3, 0}, 0.0f, true, 0.0f,
+                            "CHUNK (0,-3,0) | DEPTH -98m | DEEP CAVERN");
 
     // 10: Hierarchical 3-Tier LOD Visualization (LOD0 Emerald / LOD1 Amber / LOD2 Azure) down multi-chunk corridor
     {
@@ -321,10 +324,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float cam_y = 13.0f;
         const float cam_z = 22.0f;
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 4.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights);
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
-        const auto view = render::make_look_at(cam_x, cam_y, cam_z, cam_x, cam_y - 0.3f, cam_z - 28.0f, 0.0f, 1.0f, 0.0f);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 4.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
+        const auto view =
+            render::make_look_at(cam_x, cam_y, cam_z, cam_x, cam_y - 0.3f, cam_z - 28.0f, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x + 1.4f, cam_y + 0.4f, cam_z - 2.0f, 24.0f};
@@ -334,7 +339,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 780.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 780.0f, 44.0f, 2.0f, 0.30f, 0.88f, 0.55f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.35f, "HIERARCHICAL LOD TIERS | EMERALD=LOD0  AMBER=LOD1  AZURE=LOD2", 0.94f, 0.96f, 0.92f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.35f, "HIERARCHICAL LOD TIERS | EMERALD=LOD0  AMBER=LOD1  AZURE=LOD2", 0.94f, 0.96f,
+                     0.92f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -357,15 +363,17 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float cam_z = p0->down_shaft_z + (dz_to_hub / dl) * (p0->down_shaft_r + 2.6f);
         float cam_y = p0->floor_y + 2.65f;
         if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) >= -0.35f) {
-            cam_x = lx; cam_y = ly + 0.5f; cam_z = lz;
+            cam_x = lx;
+            cam_y = ly + 0.5f;
+            cam_z = lz;
         }
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights);
-        const auto proj = render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
-        const auto view = render::make_look_at(cam_x, cam_y, cam_z,
-                                               p0->down_shaft_x, p0->floor_y - 7.5f, p0->down_shaft_z,
-                                               0.0f, 1.0f, 0.0f);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights);
+        const auto proj =
+            render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
+        const auto view = render::make_look_at(cam_x, cam_y, cam_z, p0->down_shaft_x, p0->floor_y - 7.5f,
+                                               p0->down_shaft_z, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {p0->down_shaft_x, p0->floor_y + 1.8f, p0->down_shaft_z, 24.0f};
@@ -375,7 +383,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 760.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 760.0f, 44.0f, 2.0f, 0.85f, 0.65f, 0.28f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.35f, "OPEN DROP SHAFT + WALKABLE SPIRAL RAMP | (0,0,0) TO (0,-1,0)", 0.96f, 0.92f, 0.82f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.35f, "OPEN DROP SHAFT + WALKABLE SPIRAL RAMP | (0,0,0) TO (0,-1,0)", 0.96f, 0.92f,
+                     0.82f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -401,14 +410,15 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         runtime::FpsControllerState vm_ctrl{};
         vm_ctrl.lantern_lit = true;
 
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights,
-                                    &fr.shadow_index_count, &mvp, &vm_ctrl, yaw_12, pitch_12);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp, &vm_ctrl, yaw_12,
+                                    pitch_12);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x + 0.3f, cam_y - 0.15f, cam_z - 0.3f, 20.0f};
@@ -418,7 +428,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 830.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 830.0f, 44.0f, 2.0f, 0.90f, 0.70f, 0.32f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.32f, "LIVE 3D WARDEN NPC + MAP DAIS + 1ST-PERSON DAVY LAMP + HAMMER", 0.96f, 0.92f, 0.82f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.32f, "LIVE 3D WARDEN NPC + MAP DAIS + 1ST-PERSON DAVY LAMP + HAMMER", 0.96f, 0.92f,
+                     0.82f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -439,14 +450,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float tgt_x = (pm->hub_cx - 32.768f) - 1.2f;
         const float tgt_y = pm->floor_y + 0.85f;
         const float tgt_z = pm->hub_cz - 2.2f;
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.18f, 0.0f, 0.0f, 0.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights,
-                                    &fr.shadow_index_count, &mvp);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.18f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x, cam_y + 0.2f, cam_z, 20.0f};
@@ -456,7 +467,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 800.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 800.0f, 44.0f, 2.0f, 0.90f, 0.70f, 0.32f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.32f, "DELVER MINE (1,0,0) | OPERABLE MINECART + MASTER DELVER NPC", 0.96f, 0.92f, 0.82f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.32f, "DELVER MINE (1,0,0) | OPERABLE MINECART + MASTER DELVER NPC", 0.96f, 0.92f,
+                     0.82f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -478,14 +490,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float tgt_x = pf->hub_cx + 1.6f;
         const float tgt_y = local_wy - 0.30f;
         const float tgt_z = pf->hub_cz - 1.5f;
-        const auto proj = render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 128.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 128.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.12f, 0.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights,
-                                    &fr.shadow_index_count, &mvp);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.12f, 0.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x + 0.4f, cam_y + 0.3f, cam_z - 0.4f, 16.0f};
@@ -495,7 +507,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.03f, 0.10f, 0.12f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.25f, 0.88f, 0.85f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.30f, "SUBMERGED SIPHON DIVE | BEER-LAMBERT OPTICS + CAUSTICS + CAVEFISH", 0.82f, 0.98f, 0.96f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.30f, "SUBMERGED SIPHON DIVE | BEER-LAMBERT OPTICS + CAUSTICS + CAVEFISH", 0.82f,
+                     0.98f, 0.96f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -518,14 +531,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float tgt_x = st_x - 0.55f;
         const float tgt_y = pnc->floor_y + 0.55f;
         const float tgt_z = st_z - 0.50f;
-        const auto proj = render::make_vulkan_perspective(1.08f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.08f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights,
-                                    &fr.shadow_index_count, &mvp);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x - 0.3f, cam_y + 0.25f, cam_z - 0.3f, 20.0f};
@@ -535,7 +548,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.22f, 0.92f, 0.72f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.30f, "HOSTILE ECHO STALKER + BIOLUMINESCENT FLORA + VAULT BATS (0,0,-1)", 0.92f, 0.98f, 0.94f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.30f, "HOSTILE ECHO STALKER + BIOLUMINESCENT FLORA + VAULT BATS (0,0,-1)", 0.92f,
+                     0.98f, 0.94f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -554,7 +568,9 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                 for (std::int64_t wx_c = -3; wx_c <= 3 && !done; ++wx_c) {
                     const auto wp = streamer.ensure_plan(wx_c, wy_c, wz_c);
                     if (wp->has_water && wp->portal_down) {
-                        fcx = wx_c; fcy = wy_c; fcz = wz_c;
+                        fcx = wx_c;
+                        fcy = wy_c;
+                        fcz = wz_c;
                         done = true;
                     }
                 }
@@ -577,16 +593,18 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float cam_z = sz_l + (dz_h / dl) * (pfh->down_shaft_r + 2.55f);
         float cam_y = wy_l + 2.35f;
         if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) >= -0.35f) {
-            cam_x = lx; cam_y = ly + 0.6f; cam_z = lz;
+            cam_x = lx;
+            cam_y = ly + 0.6f;
+            cam_z = lz;
         }
-        const auto proj = render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, sx_l, wy_l - 3.6f, sz_l, 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                    fr.world_vertices, fr.world_indices, fr.lights,
-                                    &fr.shadow_index_count, &mvp);
+        streamer.build_render_scene(2.5f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                    fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {sx_l + (dx_h / dl) * 0.8f, wy_l + 1.8f, sz_l + (dz_h / dl) * 0.8f, 22.0f};
@@ -596,7 +614,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.04f, 0.08f, 0.12f, 0.82f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.30f, 0.88f, 0.92f, 0.90f);
-        hud.add_text(30.0f, 28.0f, 1.30f, "FLOODED DROP SHAFT | RADIAL WATER COLLAR + 3D PLUNGING WATERFALL", 0.92f, 0.98f, 1.0f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.30f, "FLOODED DROP SHAFT | RADIAL WATER COLLAR + 3D PLUNGING WATERFALL", 0.92f,
+                     0.98f, 1.0f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -632,14 +651,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float tgt_x = bc_x;
         const float tgt_y = p0v->floor_y + 0.52f;
         const float tgt_z = bc_z;
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         const auto mvp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        bc_vis.build_render_scene(2.4f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                  fr.world_vertices, fr.world_indices, fr.lights,
-                                  &fr.shadow_index_count, &mvp);
+        bc_vis.build_render_scene(2.4f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                  fr.world_indices, fr.lights, &fr.shadow_index_count, &mvp);
         fr.push.mvp = mvp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x, cam_y + 0.2f, cam_z, 18.5f};
@@ -649,7 +668,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 860.0f, 44.0f, 0.04f, 0.08f, 0.11f, 0.84f);
         hud.add_rect_outline(18.0f, 16.0f, 860.0f, 44.0f, 2.0f, 0.30f, 0.94f, 0.80f, 0.92f);
-        hud.add_text(30.0f, 28.0f, 1.28f, "CHECKPOINT BREADCRUMB WAYSTONE + EXPLORED-ONLY GLOWING BEACON PATH", 0.90f, 1.0f, 0.96f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.28f, "CHECKPOINT BREADCRUMB WAYSTONE + EXPLORED-ONLY GLOWING BEACON PATH", 0.90f,
+                     1.0f, 0.96f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -670,14 +690,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float cam_x = hsx - 3.8f;
         const float cam_y = p4->floor_y + 1.85f;
         const float cam_z = hsz - 3.6f;
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, hsx, p4->floor_y + 0.95f, hsz, 0.0f, 1.0f, 0.0f);
         const auto vp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
-        hoist_vis.build_render_scene(2.8f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                     fr.world_vertices, fr.world_indices, fr.lights,
-                                     &fr.shadow_index_count, &vp);
+        hoist_vis.build_render_scene(2.8f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                     fr.world_indices, fr.lights, &fr.shadow_index_count, &vp);
         fr.push.mvp = vp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x, cam_y + 0.25f, cam_z, 19.0f};
@@ -687,7 +707,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.84f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.92f, 0.68f, 0.32f, 0.92f);
-        hud.add_text(30.0f, 28.0f, 1.25f, "DELVER MINE (2,0,3) | COUNTERWEIGHT HOIST CAGE LIFT & TIMBER SHORING", 0.98f, 0.90f, 0.72f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.25f, "DELVER MINE (2,0,3) | COUNTERWEIGHT HOIST CAGE LIFT & TIMBER SHORING", 0.98f,
+                     0.90f, 0.72f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -697,7 +718,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(st18.valid_header && st18.mean_luma > 3.5 && st18.stddev_luma > 5.0);
     }
 
-    // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot Waterwheel & Forge (§9.3) + Live Offscreen Resize.
+    // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot
+    // Waterwheel & Forge (§9.3) + Live Offscreen Resize.
     {
         runtime::InfiniteWorldStreamer set_vis(seed, 0u);
         float sx = 16.384f, sy = 12.4f, sz = 16.384f;
@@ -718,9 +740,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const auto view_sm = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
             const auto vp_sm = render::mul_mat4(proj_sm, view_sm);
             render::RenderFrameDesc fr_sm{};
-            set_vis.build_render_scene(3.1f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                       fr_sm.world_vertices, fr_sm.world_indices, fr_sm.lights,
-                                       &fr_sm.shadow_index_count, &vp_sm);
+            set_vis.build_render_scene(3.1f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr_sm.world_vertices,
+                                       fr_sm.world_indices, fr_sm.lights, &fr_sm.shadow_index_count, &vp_sm);
             fr_sm.push.mvp = vp_sm;
             fr_sm.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
             fr_sm.push.light_pos_radius = {cam_x + 0.5f, cam_y + 0.3f, cam_z + 0.5f, 20.0f};
@@ -732,13 +753,13 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.resize(kW, kH).ok());
         CHECK(vk.telemetry().width == kW && vk.telemetry().height == kH);
 
-        const auto proj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
+        const auto proj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
         const auto vp = render::mul_mat4(proj, view);
         render::RenderFrameDesc fr{};
-        set_vis.build_render_scene(3.4f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f,
-                                   fr.world_vertices, fr.world_indices, fr.lights,
-                                   &fr.shadow_index_count, &vp);
+        set_vis.build_render_scene(3.4f, cam_x, cam_y, cam_z, 0.0f, 0.0f, 0.0f, 0.0f, fr.world_vertices,
+                                   fr.world_indices, fr.lights, &fr.shadow_index_count, &vp);
         fr.push.mvp = vp;
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
         fr.push.light_pos_radius = {cam_x + 0.6f, cam_y + 0.3f, cam_z + 0.6f, 22.0f};
@@ -748,7 +769,9 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::HudCanvas hud(kW, kH, &atlas);
         hud.add_rect(18.0f, 16.0f, 880.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.84f);
         hud.add_rect_outline(18.0f, 16.0f, 880.0f, 44.0f, 2.0f, 0.96f, 0.78f, 0.36f, 0.92f);
-        hud.add_text(30.0f, 28.0f, 1.25f, "SUBTERRANEAN SETTLEMENT (0,0,1) | PARABOLIC ARCHED BRIDGE & WATERWHEEL FORGE", 0.98f, 0.92f, 0.74f, 1.0f);
+        hud.add_text(30.0f, 28.0f, 1.25f,
+                     "SUBTERRANEAN SETTLEMENT (0,0,1) | PARABOLIC ARCHED BRIDGE & WATERWHEEL FORGE", 0.98f, 0.92f,
+                     0.74f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
         fr.hud_vertices = hud.vertices();
         CHECK(vk.render_frame(fr).ok());
@@ -763,8 +786,11 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     {
         const auto wk = derive_world_key(seed);
         const auto pbr = media::materials::synthesize_pbr_material(wk, media::materials::MaterialClass::Metal, 128u);
-        CHECK(vk.upload_pbr_textures(pbr.width, pbr.height, pbr.albedo_ao_rgba8.data(), pbr.normal_rough_metal_rgba8.data()).ok());
-        const auto subj_res = media::geometry::compile_subject_mesh(wk, media::geometry::AssetFamily::Manufactured, "item.miners_safety_lamp");
+        CHECK(vk.upload_pbr_textures(pbr.width, pbr.height, pbr.albedo_ao_rgba8.data(),
+                                     pbr.normal_rough_metal_rgba8.data())
+                  .ok());
+        const auto subj_res = media::geometry::compile_subject_mesh(wk, media::geometry::AssetFamily::Manufactured,
+                                                                    "item.miners_safety_lamp");
         CHECK(subj_res.has_value());
         const auto& subj = *subj_res;
 
@@ -783,7 +809,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         }
         fr.world_indices = subj.indices;
 
-        const auto proj = render::make_vulkan_perspective(0.85f, static_cast<float>(kW) / static_cast<float>(kH), 0.05f, 40.0f);
+        const auto proj =
+            render::make_vulkan_perspective(0.85f, static_cast<float>(kW) / static_cast<float>(kH), 0.05f, 40.0f);
         const auto view = render::make_look_at(0.75f, 0.52f, 1.15f, 0.0f, 0.22f, 0.0f, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {0.75f, 0.52f, 1.15f, 0.0f}; // w=0.0 => UV-mode coupled PBR textures.
@@ -818,9 +845,11 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 
         // Export & verify both Natural Offline OS Voice and Pure-Q16.16 Klatt Voice .wav clips.
         const auto sp_nat = audio::synthesize_speech_48k(
-            wk, "Master Delver here. Safety lamp is steady, and the cavern air is clear and breathable.", 118, 1u, true);
+            wk, "Master Delver here. Safety lamp is steady, and the cavern air is clear and breathable.", 118, 1u,
+            true);
         const auto sp_klt = audio::synthesize_speech_48k(
-            wk, "Master Delver here. Safety lamp is steady, and the cavern air is clear and breathable.", 118, 1u, false);
+            wk, "Master Delver here. Safety lamp is steady, and the cavern air is clear and breathable.", 118, 1u,
+            false);
         CHECK(!sp_nat.pcm_mono_48k.empty() && media::audio::verify_pcm_finite_clamped(sp_nat.pcm_mono_48k));
         CHECK(!sp_klt.pcm_mono_48k.empty() && !sp_klt.used_natural_os_voice);
         if (keep_captures) {
@@ -831,9 +860,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             audio::Mixer live_mix;
             live_mix.configure_cavern_acoustics(1950.0f, 860.0f, 0.065f);
             live_mix.trigger_echolocation_reflection(3.2f); // Previously caused permanent Dalek comb flanging.
-            auto air_bed = media::audio::synthesize_nhpp_ambience(wk, media::audio::AmbienceFamily::Airflow, 4500u, 90u);
-            live_mix.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.12f, 0.0f, 9000.0f, true);
-            live_mix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_nat.pcm_mono_48k, 0.94f, -0.35f, 16500.0f, false);
+            auto air_bed =
+                media::audio::synthesize_nhpp_ambience(wk, media::audio::AmbienceFamily::Airflow, 4500u, 90u);
+            live_mix.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.12f, 0.0f,
+                               9000.0f, true);
+            live_mix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_nat.pcm_mono_48k, 0.94f,
+                               -0.35f, 16500.0f, false);
 
             const std::size_t n_blocks = (sp_nat.pcm_mono_48k.size() / audio::kMixerBlockFrames) + 28u;
             std::vector<float> mixed_left;

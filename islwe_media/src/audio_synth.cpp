@@ -32,12 +32,8 @@ struct FastPrng {
         }
         return buf[static_cast<std::size_t>(idx++)];
     }
-    float next_unit() noexcept {
-        return static_cast<float>(next_u32() >> 8) / 16777216.0f;
-    }
-    float next_signed() noexcept {
-        return (static_cast<float>(next_u32() >> 8) / 8388608.0f) - 1.0f;
-    }
+    float next_unit() noexcept { return static_cast<float>(next_u32() >> 8) / 16777216.0f; }
+    float next_signed() noexcept { return (static_cast<float>(next_u32() >> 8) / 8388608.0f) - 1.0f; }
 };
 
 void normalize_and_clamp(std::vector<float>& pcm, float target_peak = 0.85f) noexcept {
@@ -48,9 +44,11 @@ void normalize_and_clamp(std::vector<float>& pcm, float target_peak = 0.85f) noe
     }
     if (peak > target_peak && peak > 1e-6f) {
         const float g = target_peak / peak;
-        for (float& s : pcm) s = std::clamp(s * g, -1.0f, 1.0f);
+        for (float& s : pcm)
+            s = std::clamp(s * g, -1.0f, 1.0f);
     } else {
-        for (float& s : pcm) s = std::clamp(s, -1.0f, 1.0f);
+        for (float& s : pcm)
+            s = std::clamp(s, -1.0f, 1.0f);
     }
 }
 
@@ -65,19 +63,13 @@ void apply_loop_crossfade(std::vector<float>& pcm, std::size_t fade_frames = 102
 }
 
 // Physical Karplus-Strong / waveguide plucked string synthesizer for lush subterranean chamber music
-void add_plucked_string(std::vector<float>& stereo,
-                        std::size_t start_frame,
-                        std::size_t max_dur_frames,
-                        float freq_hz,
-                        float gain,
-                        float pan,
-                        float brightness,
-                        FastPrng& rng)
-{
+void add_plucked_string(std::vector<float>& stereo, std::size_t start_frame, std::size_t max_dur_frames, float freq_hz,
+                        float gain, float pan, float brightness, FastPrng& rng) {
     const std::size_t total_frames = stereo.size() / 2u;
     if (start_frame >= total_frames || freq_hz < 28.0f) return;
     const std::size_t end_frame = std::min(total_frames, start_frame + max_dur_frames);
-    const std::size_t delay_len = static_cast<std::size_t>(std::clamp(static_cast<int>(std::llround(kFs / freq_hz)), 16, 2048));
+    const std::size_t delay_len =
+        static_cast<std::size_t>(std::clamp(static_cast<int>(std::llround(kFs / freq_hz)), 16, 2048));
 
     std::vector<float> line(delay_len, 0.0f);
     float lp_init = 0.0f;
@@ -111,12 +103,8 @@ void add_plucked_string(std::vector<float>& stereo,
 
 } // namespace
 
-ModalSynthResult synthesize_modal(const WorldKey& key,
-                                  ModalPreset preset,
-                                  float wall_thickness_m,
-                                  std::uint32_t duration_ms,
-                                  std::uint32_t seed_ordinal)
-{
+ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float wall_thickness_m,
+                                  std::uint32_t duration_ms, std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(128u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     ModalSynthResult res{};
     res.pcm_mono.assign(n, 0.0f);
@@ -129,24 +117,39 @@ ModalSynthResult synthesize_modal(const WorldKey& key,
 
     switch (preset) {
     case ModalPreset::StoneFootstep:
-        wave_speed_c = 3400.0f; length_L = 6.2f; eta = 0.062f;
-        transient_mix = 0.65f; transient_lp = 0.78f;
+        wave_speed_c = 3400.0f;
+        length_L = 6.2f;
+        eta = 0.062f;
+        transient_mix = 0.65f;
+        transient_lp = 0.78f;
         break;
     case ModalPreset::IronClank:
-        wave_speed_c = 5100.0f; length_L = 3.2f; eta = 0.008f;
-        transient_mix = 0.42f; transient_lp = 0.25f;
+        wave_speed_c = 5100.0f;
+        length_L = 3.2f;
+        eta = 0.008f;
+        transient_mix = 0.42f;
+        transient_lp = 0.25f;
         break;
     case ModalPreset::CrystalChime:
-        wave_speed_c = 5700.0f; length_L = 1.6f; eta = 0.003f;
-        transient_mix = 0.18f; transient_lp = 0.15f;
+        wave_speed_c = 5700.0f;
+        length_L = 1.6f;
+        eta = 0.003f;
+        transient_mix = 0.18f;
+        transient_lp = 0.15f;
         break;
     case ModalPreset::RockStressMicroPop:
-        wave_speed_c = 4200.0f; length_L = 1.9f; eta = 0.035f;
-        transient_mix = 0.72f; transient_lp = 0.40f;
+        wave_speed_c = 4200.0f;
+        length_L = 1.9f;
+        eta = 0.035f;
+        transient_mix = 0.72f;
+        transient_lp = 0.40f;
         break;
     case ModalPreset::HollowWallHammerTap:
-        wave_speed_c = 3700.0f; length_L = 3.8f; eta = 0.024f;
-        transient_mix = 0.48f; transient_lp = 0.45f;
+        wave_speed_c = 3700.0f;
+        length_L = 3.8f;
+        eta = 0.024f;
+        transient_mix = 0.48f;
+        transient_lp = 0.45f;
         break;
     }
 
@@ -193,14 +196,11 @@ ModalSynthResult synthesize_modal(const WorldKey& key,
     return res;
 }
 
-std::vector<float> synthesize_waveguide(const WorldKey& key,
-                                        float shaft_length_m,
-                                        std::uint32_t duration_ms,
-                                        std::uint32_t seed_ordinal)
-{
+std::vector<float> synthesize_waveguide(const WorldKey& key, float shaft_length_m, std::uint32_t duration_ms,
+                                        std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
-    const std::size_t N = static_cast<std::size_t>(std::clamp(
-        static_cast<int>(std::floor((2.0f * std::max(0.2f, shaft_length_m) * kFs) / 343.0f)), 16, 8192));
+    const std::size_t N = static_cast<std::size_t>(
+        std::clamp(static_cast<int>(std::floor((2.0f * std::max(0.2f, shaft_length_m) * kFs) / 343.0f)), 16, 8192));
 
     std::vector<float> fwd(N, 0.0f), bwd(N, 0.0f);
     std::vector<float> out(n, 0.0f);
@@ -231,11 +231,8 @@ std::vector<float> synthesize_waveguide(const WorldKey& key,
     return out;
 }
 
-std::vector<float> synthesize_water(const WorldKey& key,
-                                    float bubble_radius_mm,
-                                    std::uint32_t duration_ms,
-                                    std::uint32_t seed_ordinal)
-{
+std::vector<float> synthesize_water(const WorldKey& key, float bubble_radius_mm, std::uint32_t duration_ms,
+                                    std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/WATER", seed_ordinal);
@@ -259,7 +256,8 @@ std::vector<float> synthesize_water(const WorldKey& key,
     for (int b = 0; b < num_bubbles; ++b) {
         const float rb = std::clamp(r_mm * (0.55f + 0.95f * rng.next_unit()), 0.85f, 5.5f);
         const float f0 = 3260.0f / rb;
-        const std::size_t start = static_cast<std::size_t>(rng.next_unit() * static_cast<float>(n - std::min<std::size_t>(n / 2u, 2400u)));
+        const std::size_t start =
+            static_cast<std::size_t>(rng.next_unit() * static_cast<float>(n - std::min<std::size_t>(n / 2u, 2400u)));
         const std::size_t blen = std::min<std::size_t>(n - start, 3800u);
         const float amp = 0.32f + 0.48f * rng.next_unit();
         float phase = 0.0f;
@@ -275,7 +273,8 @@ std::vector<float> synthesize_water(const WorldKey& key,
     return out;
 }
 
-std::vector<float> synthesize_wind(const WorldKey& key, float draft_speed_mps, std::uint32_t duration_ms, std::uint32_t seed_ordinal) {
+std::vector<float> synthesize_wind(const WorldKey& key, float draft_speed_mps, std::uint32_t duration_ms,
+                                   std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/WIND", seed_ordinal);
@@ -291,7 +290,8 @@ std::vector<float> synthesize_wind(const WorldKey& key, float draft_speed_mps, s
         float sum = 0.0f;
         for (int c = 0; c < 3; ++c) {
             const float r = 0.9968f;
-            const float fm = base_freqs[c] * (1.0f + 0.06f * std::sin(kTwoPi * (0.17f + 0.09f * static_cast<float>(c)) * t));
+            const float fm =
+                base_freqs[c] * (1.0f + 0.06f * std::sin(kTwoPi * (0.17f + 0.09f * static_cast<float>(c)) * t));
             const float w = kTwoPi * fm / kFs;
             const float y = x + 2.0f * r * std::cos(w) * y1[c] - r * r * y2[c];
             y2[c] = y1[c];
@@ -304,7 +304,8 @@ std::vector<float> synthesize_wind(const WorldKey& key, float draft_speed_mps, s
     return out;
 }
 
-std::vector<float> synthesize_fire(const WorldKey& key, float intensity, std::uint32_t duration_ms, std::uint32_t seed_ordinal) {
+std::vector<float> synthesize_fire(const WorldKey& key, float intensity, std::uint32_t duration_ms,
+                                   std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/FIRE", seed_ordinal);
@@ -322,7 +323,8 @@ std::vector<float> synthesize_fire(const WorldKey& key, float intensity, std::ui
     return out;
 }
 
-std::vector<float> synthesize_scrape(const WorldKey& key, float velocity_mps, std::uint32_t duration_ms, std::uint32_t seed_ordinal) {
+std::vector<float> synthesize_scrape(const WorldKey& key, float velocity_mps, std::uint32_t duration_ms,
+                                     std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/SCRAPE", seed_ordinal);
@@ -337,14 +339,16 @@ std::vector<float> synthesize_scrape(const WorldKey& key, float velocity_mps, st
         const float joint = (std::fmod(t * spd * 1.6f, 1.0f) < 0.06f) ? 1.0f : 0.22f;
         const float w0 = kTwoPi * (f0 * (1.0f + 0.04f * std::sin(t * 19.0f))) / kFs;
         const float y = w * joint * 0.18f + 1.91f * std::cos(w0) * y1 - 0.935f * y2;
-        y2 = y1; y1 = y;
+        y2 = y1;
+        y1 = y;
         out[i] = y + rumble * 1.8f;
     }
     normalize_and_clamp(out, 0.82f);
     return out;
 }
 
-std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_idx, std::uint32_t duration_ms, std::uint32_t seed_ordinal) {
+std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_idx, std::uint32_t duration_ms,
+                                      std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/ORGANIC", seed_ordinal + static_cast<std::uint32_t>(species_idx) * 31u);
@@ -388,8 +392,8 @@ std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_
             const float click_pos = std::fmod(t * 23.0f, 1.0f);
             lp = 0.65f * lp + 0.35f * rng.next_signed();
             const float chitter = (click_pos < 0.12f) ? (lp * std::exp(-click_pos * 35.0f) * 1.4f) : 0.0f;
-            out[i] = env * (0.48f * std::sin(phase1 + 0.8f * std::sin(phase1 * 2.0f)) +
-                            0.26f * std::sin(phase2) + chitter);
+            out[i] =
+                env * (0.48f * std::sin(phase1 + 0.8f * std::sin(phase1 * 2.0f)) + 0.26f * std::sin(phase2) + chitter);
         }
     } else {
         // Bioluminescent shimmer / mycelial vibration hum / aquatic flutter
@@ -406,22 +410,35 @@ std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_
     return out;
 }
 
-std::vector<float> synthesize_nhpp_ambience(const WorldKey& key,
-                                            AmbienceFamily family,
-                                            std::uint32_t duration_ms,
-                                            std::uint32_t seed_ordinal)
-{
+std::vector<float> synthesize_nhpp_ambience(const WorldKey& key, AmbienceFamily family, std::uint32_t duration_ms,
+                                            std::uint32_t seed_ordinal) {
     const std::uint32_t pad_ms = duration_ms + 30u; // Room for 1024-frame click-free crossfade
     std::vector<float> buf;
     switch (family) {
-    case AmbienceFamily::Hydrology:  buf = synthesize_water(key, 2.4f, pad_ms, seed_ordinal); break;
-    case AmbienceFamily::Airflow:    buf = synthesize_wind(key, 4.2f, pad_ms, seed_ordinal); break;
-    case AmbienceFamily::Ecology:    buf = synthesize_organic(key, 5u, pad_ms, seed_ordinal); break;
-    case AmbienceFamily::Settlement: buf = synthesize_modal(key, ModalPreset::IronClank, 4.0f, pad_ms, seed_ordinal).pcm_mono; break;
-    case AmbienceFamily::Machinery:  buf = synthesize_scrape(key, 1.4f, pad_ms, seed_ordinal); break;
-    case AmbienceFamily::Fire:       buf = synthesize_fire(key, 0.9f, pad_ms, seed_ordinal); break;
-    case AmbienceFamily::Geology:    buf = synthesize_waveguide(key, 14.0f, pad_ms, seed_ordinal); break;
-    default:                         buf = synthesize_wind(key, 2.0f, pad_ms, seed_ordinal); break;
+    case AmbienceFamily::Hydrology:
+        buf = synthesize_water(key, 2.4f, pad_ms, seed_ordinal);
+        break;
+    case AmbienceFamily::Airflow:
+        buf = synthesize_wind(key, 4.2f, pad_ms, seed_ordinal);
+        break;
+    case AmbienceFamily::Ecology:
+        buf = synthesize_organic(key, 5u, pad_ms, seed_ordinal);
+        break;
+    case AmbienceFamily::Settlement:
+        buf = synthesize_modal(key, ModalPreset::IronClank, 4.0f, pad_ms, seed_ordinal).pcm_mono;
+        break;
+    case AmbienceFamily::Machinery:
+        buf = synthesize_scrape(key, 1.4f, pad_ms, seed_ordinal);
+        break;
+    case AmbienceFamily::Fire:
+        buf = synthesize_fire(key, 0.9f, pad_ms, seed_ordinal);
+        break;
+    case AmbienceFamily::Geology:
+        buf = synthesize_waveguide(key, 14.0f, pad_ms, seed_ordinal);
+        break;
+    default:
+        buf = synthesize_wind(key, 2.0f, pad_ms, seed_ordinal);
+        break;
     }
     apply_loop_crossfade(buf, 1024u);
     normalize_and_clamp(buf, 0.72f);
@@ -444,14 +461,8 @@ std::vector<bool> bjorklund_euclidean_rhythm(int pulses, int steps) {
     return pat;
 }
 
-MusicPhrase compose_cultural_music(const WorldKey& key,
-                                   MusicCulture culture,
-                                   WorldTime now,
-                                   std::uint32_t section_id,
-                                   std::int32_t tension_q16,
-                                   std::int32_t danger_q16,
-                                   std::uint32_t duration_ms)
-{
+MusicPhrase compose_cultural_music(const WorldKey& key, MusicCulture culture, WorldTime now, std::uint32_t section_id,
+                                   std::int32_t tension_q16, std::int32_t danger_q16, std::uint32_t duration_ms) {
     MusicPhrase phrase{};
     phrase.culture = culture;
 
@@ -498,7 +509,8 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
             bool on = base_euc[static_cast<std::size_t>((s + rot) % bar_steps)];
             // Leave gentle breathing rests at phrase cadences when danger is low
             if (danger_q16 < 24000 && b == num_bars - 1 && s >= bar_steps - 2) on = (s == bar_steps - 2);
-            phrase.rhythm_pulses[static_cast<std::size_t>(b) * static_cast<std::size_t>(bar_steps) + static_cast<std::size_t>(s)] = on;
+            phrase.rhythm_pulses[static_cast<std::size_t>(b) * static_cast<std::size_t>(bar_steps) +
+                                 static_cast<std::size_t>(s)] = on;
         }
     }
 
@@ -528,8 +540,8 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
                 const int leap = std::abs(d - p);
                 const int repeat_pen = (leap == 0) ? 6 : 0;
                 const int leap_pen = (leap <= 2) ? (leap * 3) : (leap * (tension_q16 > 32768 ? 5 : 9));
-                const int cost = dp[static_cast<std::size_t>(t - 1)][static_cast<std::size_t>(p)]
-                               + leap_pen + repeat_pen + std::abs(d - target_deg[static_cast<std::size_t>(t)]) * 4;
+                const int cost = dp[static_cast<std::size_t>(t - 1)][static_cast<std::size_t>(p)] + leap_pen +
+                                 repeat_pen + std::abs(d - target_deg[static_cast<std::size_t>(t)]) * 4;
                 if (cost < best_cost) {
                     best_cost = cost;
                     best_prev = p;
@@ -554,7 +566,8 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
         cur_d = back[static_cast<std::size_t>(t)][static_cast<std::size_t>(cur_d)];
     }
 
-    const std::size_t total_frames = std::max<std::size_t>(512u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
+    const std::size_t total_frames =
+        std::max<std::size_t>(512u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     phrase.pcm_stereo.assign(total_frames * 2u, 0.0f);
     const std::size_t step_frames = std::max<std::size_t>(1u, total_frames / static_cast<std::size_t>(steps));
     const float drone_hz = 440.0f * std::pow(2.0f, static_cast<float>(root_midi - 12 - 69) / 12.0f);
@@ -565,14 +578,16 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
     for (std::size_t f = 0; f < total_frames; ++f) {
         const float t = static_cast<float>(f) / kFs;
         float master_env = 1.0f;
-        if (fade_f > 0u && f < fade_f) master_env = static_cast<float>(f) / static_cast<float>(fade_f);
-        else if (fade_f > 0u && total_frames - f < fade_f) master_env = static_cast<float>(total_frames - f) / static_cast<float>(fade_f);
+        if (fade_f > 0u && f < fade_f)
+            master_env = static_cast<float>(f) / static_cast<float>(fade_f);
+        else if (fade_f > 0u && total_frames - f < fade_f)
+            master_env = static_cast<float>(total_frames - f) / static_cast<float>(fade_f);
 
         const float breath = 0.72f + 0.28f * std::sin(kTwoPi * 0.16f * t + static_cast<float>(section_id));
         const float det = 1.0f + 0.0022f * std::sin(kTwoPi * 0.41f * t);
-        const float l_drone = breath * (0.11f * std::sin(kTwoPi * drone_hz * t) +
-                                        0.055f * std::sin(kTwoPi * drone_hz * 2.0f * det * t) +
-                                        0.045f * std::sin(kTwoPi * fifth_hz * t));
+        const float l_drone =
+            breath * (0.11f * std::sin(kTwoPi * drone_hz * t) + 0.055f * std::sin(kTwoPi * drone_hz * 2.0f * det * t) +
+                      0.045f * std::sin(kTwoPi * fifth_hz * t));
         const float r_drone = breath * (0.11f * std::sin(kTwoPi * drone_hz * det * t + 0.5f) +
                                         0.055f * std::sin(kTwoPi * drone_hz * 2.0f * t - 0.3f) +
                                         0.045f * std::sin(kTwoPi * fifth_hz * det * t + 0.7f));
@@ -610,8 +625,8 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
         // Gentle consonant counterpoint pluck on strong beats + Deepfolk crystalline bell overtones.
         if ((st % (bar_steps / 2)) == 0) {
             const float harm_hz = note_hz * ((culture == MusicCulture::Deepfolk) ? 2.0f : 0.5f);
-            add_plucked_string(phrase.pcm_stereo, start_f + std::min<std::size_t>(360u, step_frames / 4u),
-                               ring_frames, harm_hz, 0.22f, 1.0f - pan, brightness * 0.85f, rng);
+            add_plucked_string(phrase.pcm_stereo, start_f + std::min<std::size_t>(360u, step_frames / 4u), ring_frames,
+                               harm_hz, 0.22f, 1.0f - pan, brightness * 0.85f, rng);
             if (culture == MusicCulture::Deepfolk && (st % bar_steps) == 0) {
                 const std::size_t bell_len = std::min<std::size_t>(total_frames - start_f, 24000u);
                 const float bell_f1 = std::min(0.42f * kFs, note_hz * 3.0f);
@@ -619,7 +634,8 @@ MusicPhrase compose_cultural_music(const WorldKey& key,
                 for (std::size_t k = 0; k < bell_len; ++k) {
                     const float kt = static_cast<float>(k) / kFs;
                     const float be = 0.085f * std::exp(-kt * 2.8f) * std::min(1.0f, kt * 180.0f);
-                    const float bs = be * (0.72f * std::sin(kTwoPi * bell_f1 * kt) + 0.28f * std::sin(kTwoPi * bell_f2 * kt));
+                    const float bs =
+                        be * (0.72f * std::sin(kTwoPi * bell_f1 * kt) + 0.28f * std::sin(kTwoPi * bell_f2 * kt));
                     phrase.pcm_stereo[(start_f + k) * 2u + 0u] += bs * (1.0f - pan * 0.5f);
                     phrase.pcm_stereo[(start_f + k) * 2u + 1u] += bs * (0.5f + pan * 0.5f);
                 }

@@ -14,37 +14,51 @@ std::array<float, 16> make_vulkan_perspective(float fov_y_rad, float aspect, flo
     const float f = 1.0f / std::tan(fov_y_rad * 0.5f);
     const float a = std::max(aspect, 0.01f);
     std::array<float, 16> m{};
-    m[0]  = f / a;
-    m[5]  = -f;
+    m[0] = f / a;
+    m[5] = -f;
     m[10] = zf / (zn - zf);
     m[11] = -1.0f;
     m[14] = (zn * zf) / (zn - zf);
     return m;
 }
 
-std::array<float, 16> make_look_at(float ex, float ey, float ez,
-                                   float cx, float cy, float cz,
-                                   float ux, float uy, float uz) noexcept
-{
+std::array<float, 16> make_look_at(float ex, float ey, float ez, float cx, float cy, float cz, float ux, float uy,
+                                   float uz) noexcept {
     float fx = cx - ex, fy = cy - ey, fz = cz - ez;
     const float fl = std::max(std::sqrt(fx * fx + fy * fy + fz * fz), 1e-6f);
-    fx /= fl; fy /= fl; fz /= fl;
+    fx /= fl;
+    fy /= fl;
+    fz /= fl;
 
     float sx = fy * uz - fz * uy;
     float sy = fz * ux - fx * uz;
     float sz = fx * uy - fy * ux;
     const float sl = std::max(std::sqrt(sx * sx + sy * sy + sz * sz), 1e-6f);
-    sx /= sl; sy /= sl; sz /= sl;
+    sx /= sl;
+    sy /= sl;
+    sz /= sl;
 
     const float vx = sy * fz - sz * fy;
     const float vy = sz * fx - sx * fz;
     const float vz = sx * fy - sy * fx;
 
     std::array<float, 16> m{};
-    m[0]  = sx;  m[4]  = sy;  m[8]  = sz;  m[12] = -(sx * ex + sy * ey + sz * ez);
-    m[1]  = vx;  m[5]  = vy;  m[9]  = vz;  m[13] = -(vx * ex + vy * ey + vz * ez);
-    m[2]  = -fx; m[6]  = -fy; m[10] = -fz; m[14] =  (fx * ex + fy * ey + fz * ez);
-    m[3]  = 0.0f; m[7] = 0.0f; m[11] = 0.0f; m[15] = 1.0f;
+    m[0] = sx;
+    m[4] = sy;
+    m[8] = sz;
+    m[12] = -(sx * ex + sy * ey + sz * ez);
+    m[1] = vx;
+    m[5] = vy;
+    m[9] = vz;
+    m[13] = -(vx * ex + vy * ey + vz * ez);
+    m[2] = -fx;
+    m[6] = -fy;
+    m[10] = -fz;
+    m[14] = (fx * ex + fy * ey + fz * ez);
+    m[3] = 0.0f;
+    m[7] = 0.0f;
+    m[11] = 0.0f;
+    m[15] = 1.0f;
     return m;
 }
 
@@ -52,11 +66,8 @@ std::array<float, 16> mul_mat4(const std::array<float, 16>& a, const std::array<
     std::array<float, 16> r{};
     for (std::size_t c = 0; c < 4u; ++c) {
         for (std::size_t row = 0; row < 4u; ++row) {
-            r[c * 4u + row] =
-                a[0u * 4u + row] * b[c * 4u + 0u] +
-                a[1u * 4u + row] * b[c * 4u + 1u] +
-                a[2u * 4u + row] * b[c * 4u + 2u] +
-                a[3u * 4u + row] * b[c * 4u + 3u];
+            r[c * 4u + row] = a[0u * 4u + row] * b[c * 4u + 0u] + a[1u * 4u + row] * b[c * 4u + 1u] +
+                              a[2u * 4u + row] * b[c * 4u + 2u] + a[3u * 4u + row] * b[c * 4u + 3u];
         }
     }
     return r;
@@ -72,12 +83,36 @@ std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, f
     float ux = 0, uy = 0, uz = 0; // row 1 (y_clip)
     float wx = 0, wy = 0, wz = 0; // row 3 (w_clip)
     switch (face_index) {
-    case 0: rz = -1; uy = -1; wx =  1; break; // +X
-    case 1: rz =  1; uy = -1; wx = -1; break; // -X
-    case 2: rx =  1; uz =  1; wy =  1; break; // +Y
-    case 3: rx =  1; uz = -1; wy = -1; break; // -Y
-    case 4: rx =  1; uy = -1; wz =  1; break; // +Z
-    default: rx = -1; uy = -1; wz = -1; break; // -Z
+    case 0:
+        rz = -1;
+        uy = -1;
+        wx = 1;
+        break; // +X
+    case 1:
+        rz = 1;
+        uy = -1;
+        wx = -1;
+        break; // -X
+    case 2:
+        rx = 1;
+        uz = 1;
+        wy = 1;
+        break; // +Y
+    case 3:
+        rx = 1;
+        uz = -1;
+        wy = -1;
+        break; // -Y
+    case 4:
+        rx = 1;
+        uy = -1;
+        wz = 1;
+        break; // +Z
+    default:
+        rx = -1;
+        uy = -1;
+        wz = -1;
+        break; // -Z
     }
     const float kA = zf / std::max(zf - zn, 1e-4f);
     const float kB = -(zn * zf) / std::max(zf - zn, 1e-4f);
@@ -88,10 +123,22 @@ std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, f
 
     // Column-major 4x4: clip = M * [x, y, z, 1]^T
     std::array<float, 16> m{};
-    m[0]  = rx;        m[4]  = ry;        m[8]  = rz;        m[12] = tx;
-    m[1]  = ux;        m[5]  = uy;        m[9]  = uz;        m[13] = ty;
-    m[2]  = kA * wx;   m[6]  = kA * wy;   m[10] = kA * wz;   m[14] = kA * tw + kB;
-    m[3]  = wx;        m[7]  = wy;        m[11] = wz;        m[15] = tw;
+    m[0] = rx;
+    m[4] = ry;
+    m[8] = rz;
+    m[12] = tx;
+    m[1] = ux;
+    m[5] = uy;
+    m[9] = uz;
+    m[13] = ty;
+    m[2] = kA * wx;
+    m[6] = kA * wy;
+    m[10] = kA * wz;
+    m[14] = kA * tw + kB;
+    m[3] = wx;
+    m[7] = wy;
+    m[11] = wz;
+    m[15] = tw;
     return m;
 }
 
@@ -102,8 +149,12 @@ void HudCanvas::add_rect(float x, float y, float w, float h, float r, float g, f
     const HudVertex v1{x1, y0, -1.0f, -1.0f, r, g, b, a};
     const HudVertex v2{x1, y1, -1.0f, -1.0f, r, g, b, a};
     const HudVertex v3{x0, y1, -1.0f, -1.0f, r, g, b, a};
-    vertices_.push_back(v0); vertices_.push_back(v1); vertices_.push_back(v2);
-    vertices_.push_back(v0); vertices_.push_back(v2); vertices_.push_back(v3);
+    vertices_.push_back(v0);
+    vertices_.push_back(v1);
+    vertices_.push_back(v2);
+    vertices_.push_back(v0);
+    vertices_.push_back(v2);
+    vertices_.push_back(v3);
 }
 
 void HudCanvas::add_rect_outline(float x, float y, float w, float h, float thick, float r, float g, float b, float a) {
@@ -118,16 +169,21 @@ void HudCanvas::add_line(float x0, float y0, float x1, float y1, float thick, fl
     const float len = std::sqrt(dx * dx + dy * dy);
     if (len < 0.25f) return;
     const float nx = (-dy / len) * (thick * 0.5f);
-    const float ny = ( dx / len) * (thick * 0.5f);
+    const float ny = (dx / len) * (thick * 0.5f);
     const HudVertex v0{to_ndc_x(x0 + nx), to_ndc_y(y0 + ny), -1.0f, -1.0f, r, g, b, a};
     const HudVertex v1{to_ndc_x(x1 + nx), to_ndc_y(y1 + ny), -1.0f, -1.0f, r, g, b, a};
     const HudVertex v2{to_ndc_x(x1 - nx), to_ndc_y(y1 - ny), -1.0f, -1.0f, r, g, b, a};
     const HudVertex v3{to_ndc_x(x0 - nx), to_ndc_y(y0 - ny), -1.0f, -1.0f, r, g, b, a};
-    vertices_.push_back(v0); vertices_.push_back(v1); vertices_.push_back(v2);
-    vertices_.push_back(v0); vertices_.push_back(v2); vertices_.push_back(v3);
+    vertices_.push_back(v0);
+    vertices_.push_back(v1);
+    vertices_.push_back(v2);
+    vertices_.push_back(v0);
+    vertices_.push_back(v2);
+    vertices_.push_back(v3);
 }
 
-void HudCanvas::add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b, float a) {
+void HudCanvas::add_text(float x, float y, float scale, std::string_view utf8_text, float r, float g, float b,
+                         float a) {
     if (!atlas_ || utf8_text.empty()) return;
     const auto glyphs = atlas_->shape_and_layout_utf8(utf8_text);
     const float cw = static_cast<float>(text::GlyphAtlas512::kCellW) * scale;
@@ -140,24 +196,29 @@ void HudCanvas::add_text(float x, float y, float scale, std::string_view utf8_te
         const HudVertex v1{x1, y0, gl.u1, gl.v0, r, g, b, a};
         const HudVertex v2{x1, y1, gl.u1, gl.v1, r, g, b, a};
         const HudVertex v3{x0, y1, gl.u0, gl.v1, r, g, b, a};
-        vertices_.push_back(v0); vertices_.push_back(v1); vertices_.push_back(v2);
-        vertices_.push_back(v0); vertices_.push_back(v2); vertices_.push_back(v3);
+        vertices_.push_back(v0);
+        vertices_.push_back(v1);
+        vertices_.push_back(v2);
+        vertices_.push_back(v0);
+        vertices_.push_back(v2);
+        vertices_.push_back(v3);
         pen_x += static_cast<float>(gl.advance_px) * scale;
     }
 }
 
 Status VulkanRenderer::upload_pbr_textures(std::uint32_t width, std::uint32_t height,
                                            const std::uint8_t* albedo_ao_rgba8,
-                                           const std::uint8_t* normal_rough_metal_rgba8)
-{
+                                           const std::uint8_t* normal_rough_metal_rgba8) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
     if (!albedo_ao_rgba8 || !normal_rough_metal_rgba8 || width == 0 || height == 0) {
         return Status{StatusCode::InvalidArgument, "invalid PBR texture arguments"};
     }
     const std::size_t bytes = static_cast<std::size_t>(width) * height * 4u;
     vkDeviceWaitIdle(impl_->device);
-    if (!impl_->upload_texture_2d(impl_->albedo_ao_tex, width, height, VK_FORMAT_R8G8B8A8_UNORM, albedo_ao_rgba8, bytes) ||
-        !impl_->upload_texture_2d(impl_->normal_rm_tex, width, height, VK_FORMAT_R8G8B8A8_UNORM, normal_rough_metal_rgba8, bytes)) {
+    if (!impl_->upload_texture_2d(impl_->albedo_ao_tex, width, height, VK_FORMAT_R8G8B8A8_UNORM, albedo_ao_rgba8,
+                                  bytes) ||
+        !impl_->upload_texture_2d(impl_->normal_rm_tex, width, height, VK_FORMAT_R8G8B8A8_UNORM,
+                                  normal_rough_metal_rgba8, bytes)) {
         return Status{StatusCode::BackendFailure, "PBR texture upload failed"};
     }
     impl_->update_main_descriptors();
@@ -168,11 +229,8 @@ Status VulkanRenderer::upload_glyph_atlas(const text::GlyphAtlas512& atlas) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
     if (atlas.dirty_generation() == impl_->uploaded_atlas_gen) return kStatusOk;
     vkDeviceWaitIdle(impl_->device);
-    if (!impl_->upload_texture_2d(impl_->glyph_atlas_tex,
-                                  text::GlyphAtlas512::kAtlasSize,
-                                  text::GlyphAtlas512::kAtlasSize,
-                                  VK_FORMAT_R8_UNORM,
-                                  atlas.r8_pixels().data(),
+    if (!impl_->upload_texture_2d(impl_->glyph_atlas_tex, text::GlyphAtlas512::kAtlasSize,
+                                  text::GlyphAtlas512::kAtlasSize, VK_FORMAT_R8_UNORM, atlas.r8_pixels().data(),
                                   atlas.r8_pixels().size())) {
         return Status{StatusCode::BackendFailure, "glyph atlas upload failed"};
     }
@@ -189,7 +247,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
         std::uint64_t ts[2]{0, 0};
         if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 2u, sizeof(ts), ts, sizeof(std::uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] >= ts[0]) {
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
+            ts[1] >= ts[0]) {
             s.telem.last_gpu_frame_us =
                 static_cast<double>(ts[1] - ts[0]) * static_cast<double>(s.timestamp_period_ns) * 1e-3;
         }
@@ -217,7 +276,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     std::memcpy(s.lights_ubo.mapped, &ubo, sizeof(SceneLightsUbo));
 
     // Grow & upload dynamic vertex/index buffers
-    const VkDeviceSize vbo_bytes = static_cast<VkDeviceSize>(frame.world_vertices.size()) * sizeof(GpuPresentationVertex);
+    const VkDeviceSize vbo_bytes =
+        static_cast<VkDeviceSize>(frame.world_vertices.size()) * sizeof(GpuPresentationVertex);
     const VkDeviceSize ibo_bytes = static_cast<VkDeviceSize>(frame.world_indices.size()) * sizeof(std::uint32_t);
     const VkDeviceSize hud_bytes = static_cast<VkDeviceSize>(frame.hud_vertices.size()) * sizeof(HudVertex);
 
@@ -234,7 +294,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.hud_vbo, true);
     }
 
-    if (vbo_bytes > 0) std::memcpy(s.world_vbo.mapped, frame.world_vertices.data(), static_cast<std::size_t>(vbo_bytes));
+    if (vbo_bytes > 0)
+        std::memcpy(s.world_vbo.mapped, frame.world_vertices.data(), static_cast<std::size_t>(vbo_bytes));
     if (ibo_bytes > 0) std::memcpy(s.world_ibo.mapped, frame.world_indices.data(), static_cast<std::size_t>(ibo_bytes));
     if (hud_bytes > 0) std::memcpy(s.hud_vbo.mapped, frame.hud_vertices.data(), static_cast<std::size_t>(hud_bytes));
 
@@ -248,10 +309,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
     // 1. 6-Face Omnidirectional Lantern Depth Cubemap Pass (§16.1, §16.3)
     const float max_sh_r = std::max(frame.push.light_pos_radius[3] * 2.0f, 10.0f);
-    const std::uint32_t sh_count = (frame.shadow_index_count > 0u && frame.shadow_index_count <= frame.world_indices.size())
-        ? frame.shadow_index_count
-        : static_cast<std::uint32_t>(frame.world_indices.size());
-    const VkViewport sh_vp{0.0f, 0.0f, static_cast<float>(s.shadow_size), static_cast<float>(s.shadow_size), 0.0f, 1.0f};
+    const std::uint32_t sh_count =
+        (frame.shadow_index_count > 0u && frame.shadow_index_count <= frame.world_indices.size())
+            ? frame.shadow_index_count
+            : static_cast<std::uint32_t>(frame.world_indices.size());
+    const VkViewport sh_vp{0.0f, 0.0f, static_cast<float>(s.shadow_size), static_cast<float>(s.shadow_size),
+                           0.0f, 1.0f};
     const VkRect2D sh_sc{{0, 0}, {s.shadow_size, s.shadow_size}};
 
     auto draw_shadow_face = [&](int f) {
@@ -260,20 +323,13 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             vkCmdSetViewport(s.cmd_buf, 0, 1, &sh_vp);
             vkCmdSetScissor(s.cmd_buf, 0, 1, &sh_sc);
             ShadowPushConstants spc{};
-            spc.face_vp = make_cubemap_face_vp(f,
-                                               frame.push.light_pos_radius[0],
-                                               frame.push.light_pos_radius[1],
-                                               frame.push.light_pos_radius[2],
-                                               0.10f, max_sh_r);
-            spc.light_pos_maxr = {
-                frame.push.light_pos_radius[0],
-                frame.push.light_pos_radius[1],
-                frame.push.light_pos_radius[2],
-                max_sh_r
-            };
+            spc.face_vp = make_cubemap_face_vp(f, frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
+                                               frame.push.light_pos_radius[2], 0.10f, max_sh_r);
+            spc.light_pos_maxr = {frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
+                                  frame.push.light_pos_radius[2], max_sh_r};
             vkCmdPushConstants(s.cmd_buf, s.shadow_pipe_layout,
-                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, sizeof(ShadowPushConstants), &spc);
+                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof(ShadowPushConstants), &spc);
             const VkDeviceSize off = 0;
             vkCmdBindVertexBuffers(s.cmd_buf, 0, 1, &s.world_vbo.buffer, &off);
             vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
@@ -282,12 +338,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     };
 
     if (s.use_vk13_dynamic) {
-        s.transition_image_sync2(
-            s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
         for (int f = 0; f < 6; ++f) {
             auto d_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -306,12 +362,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             s.pfn_end_rendering(s.cmd_buf);
         }
 
-        s.transition_image_sync2(
-            s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
+                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                 VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     } else {
         for (int f = 0; f < 6; ++f) {
             VkClearValue sh_clear{};
@@ -329,7 +385,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     }
 
     // 2. Main 3D Cook-Torrance GGX PBR + 2D HUD Pass (§16.1: cave-black linear clear {0.0015, 0.0022, 0.0045, 1.0})
-    const VkViewport main_vp{0.0f, 0.0f, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height), 0.0f, 1.0f};
+    const VkViewport main_vp{0.0f, 0.0f, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height),
+                             0.0f, 1.0f};
     const VkRect2D main_sc{{0, 0}, s.extent};
 
     auto draw_main_and_hud = [&]() {
@@ -337,9 +394,9 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
             vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
             vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
-            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0, nullptr);
-            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout,
-                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0,
+                                    nullptr);
+            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                0, sizeof(PushConstants), &frame.push);
             const VkDeviceSize off = 0;
             vkCmdBindVertexBuffers(s.cmd_buf, 0, 1, &s.world_vbo.buffer, &off);
@@ -351,7 +408,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipeline);
             vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
             vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
-            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipe_layout, 0, 1, &s.hud_ds, 0, nullptr);
+            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.hud_pipe_layout, 0, 1, &s.hud_ds, 0,
+                                    nullptr);
             const VkDeviceSize off = 0;
             vkCmdBindVertexBuffers(s.cmd_buf, 0, 1, &s.hud_vbo.buffer, &off);
             vkCmdDraw(s.cmd_buf, static_cast<std::uint32_t>(frame.hud_vertices.size()), 1, 0, 0);
@@ -359,14 +417,15 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     };
 
     if (s.use_vk13_dynamic) {
-        s.transition_image_sync2(
-            s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         s.transition_image_sync2(
             s.cmd_buf, s.main_depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, 1u,
-            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_NONE,
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_2_NONE,
             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
@@ -395,20 +454,15 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         draw_main_and_hud();
         s.pfn_end_rendering(s.cmd_buf);
 
-        const VkImageLayout final_l = s.opts.offscreen
-            ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-            : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        const VkPipelineStageFlags2 dst_st = s.opts.offscreen
-            ? VK_PIPELINE_STAGE_2_TRANSFER_BIT
-            : VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
-        const VkAccessFlags2 dst_ac = s.opts.offscreen
-            ? VK_ACCESS_2_TRANSFER_READ_BIT
-            : VK_ACCESS_2_NONE;
-        s.transition_image_sync2(
-            s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            dst_st, dst_ac,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_l);
+        const VkImageLayout final_l =
+            s.opts.offscreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        const VkPipelineStageFlags2 dst_st =
+            s.opts.offscreen ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+        const VkAccessFlags2 dst_ac = s.opts.offscreen ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_NONE;
+        s.transition_image_sync2(s.cmd_buf, s.target_images[img_idx], VK_IMAGE_ASPECT_COLOR_BIT, 1u,
+                                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, dst_st, dst_ac,
+                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_l);
     } else {
         VkClearValue clears[2]{};
         clears[0].color = {{0.0015f, 0.0022f, 0.0045f, 1.0f}};
@@ -433,13 +487,13 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         auto cb_sub = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
         cb_sub.commandBuffer = s.cmd_buf;
         auto wait_si = vk_init<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO);
-        auto sig_si  = vk_init<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO);
+        auto sig_si = vk_init<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO);
         auto si2 = vk_init<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
         if (!s.opts.offscreen) {
             wait_si.semaphore = s.sem_avail;
             wait_si.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            sig_si.semaphore  = s.sem_done;
-            sig_si.stageMask  = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+            sig_si.semaphore = s.sem_done;
+            sig_si.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
             si2.waitSemaphoreInfoCount = 1u;
             si2.pWaitSemaphoreInfos = &wait_si;
             si2.signalSemaphoreInfoCount = 1u;
@@ -515,16 +569,16 @@ Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_b
     VkImage src_img = s.target_images[s.last_image_index];
     VkCommandBuffer cb = s.begin_one_shot();
     if (!s.opts.offscreen) {
-        s.transition_image(cb, src_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        s.transition_image(cb, src_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     VkBufferImageCopy reg{};
     reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     reg.imageExtent = {w, h, 1u};
     vkCmdCopyImageToBuffer(cb, src_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stg.buffer, 1u, &reg);
     if (!s.opts.offscreen) {
-        s.transition_image(cb, src_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u,
-                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        s.transition_image(cb, src_img, VK_IMAGE_ASPECT_COLOR_BIT, 1u, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
     s.end_one_shot(cb);
 
@@ -538,7 +592,8 @@ Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_b
     const std::uint32_t file_size = 54u + pixel_bytes;
 
     std::array<std::uint8_t, 54> hdr{};
-    hdr[0] = 'B'; hdr[1] = 'M';
+    hdr[0] = 'B';
+    hdr[1] = 'M';
     encode_u32_le(hdr.data() + 2, file_size);
     encode_u32_le(hdr.data() + 10, 54u);
     encode_u32_le(hdr.data() + 14, 40u);

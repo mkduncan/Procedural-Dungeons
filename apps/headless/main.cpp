@@ -29,11 +29,14 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (args.has("help") || args.command == "help") {
-        std::cout << "islwe_headless " << kEngineVersion << "\n"
-                  << "Usage: islwe_headless <genesis|simulate|simulate-heavy|hash-geometry|stats|region|audit|record|replay> [--seed <u64>] [--preset <name>]\n"
-                  << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out <session.replay.json>]\n"
-                  << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
-                  << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
+        std::cout
+            << "islwe_headless " << kEngineVersion << "\n"
+            << "Usage: islwe_headless <genesis|simulate|simulate-heavy|hash-geometry|stats|region|audit|record|replay> "
+               "[--seed <u64>] [--preset <name>]\n"
+            << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out "
+               "<session.replay.json>]\n"
+            << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
+            << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
         return 0;
     }
     const std::string cmd = args.command.empty() ? "genesis" : args.command;
@@ -57,7 +60,9 @@ int main(int argc, char** argv) try {
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
             if (!sc || !sc->save_world_snapshot(w, true)) {
-                JsonValue err = JsonValue::object(); err["ok"] = false; err["error"] = "save failed";
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = "save failed";
                 std::cout << err.to_canonical_json() << "\n";
                 return 1;
             }
@@ -76,7 +81,8 @@ int main(int argc, char** argv) try {
         const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 1)));
         JobSystem sim_jobs(threads);
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
-        for (std::int64_t i = 0; i < ticks; ++i) simulation::step_world_tick(w, 50, sim_pool);
+        for (std::int64_t i = 0; i < ticks; ++i)
+            simulation::step_world_tick(w, 50, sim_pool);
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
             if (!sc || !sc->save_world_snapshot(w, true)) {
@@ -147,8 +153,8 @@ int main(int argc, char** argv) try {
         while (w.Lambda.regions.size() < 18u) {
             const std::uint32_t rid = static_cast<std::uint32_t>(w.Lambda.regions.size());
             world::RegionEcology reg = w.Lambda.regions.begin()->second;
-            reg.region_chunk = ChunkCoord3D{static_cast<std::int64_t>(rid % 6u), 0,
-                                            static_cast<std::int64_t>(rid / 6u) + 10LL};
+            reg.region_chunk =
+                ChunkCoord3D{static_cast<std::int64_t>(rid % 6u), 0, static_cast<std::int64_t>(rid / 6u) + 10LL};
             w.Lambda.regions[reg.region_chunk] = reg;
         }
 
@@ -203,8 +209,8 @@ int main(int argc, char** argv) try {
             chain.unilateral_rope = true;
             tethers.push_back(chain);
         }
-        physics::PhysicsWorld::apply_impulse_at_offset_mm(
-            bodies[0], Vec3Mm{42'000, 12'000, -18'000}, Vec3Mm{180, 220, -140});
+        physics::PhysicsWorld::apply_impulse_at_offset_mm(bodies[0], Vec3Mm{42'000, 12'000, -18'000},
+                                                          Vec3Mm{180, 220, -140});
 
         // Floor plane SDF at y == 0 mm (d < 0 open air above y=0, d > 0 solid rock below y=0)
         auto flat_floor_sdf = [](Vec3Mm p) -> std::int64_t { return -p.y; };
@@ -213,8 +219,8 @@ int main(int argc, char** argv) try {
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
         for (std::int64_t i = 0; i < ticks; ++i) {
             simulation::step_world_tick(w, 50, sim_pool);
-            physics::PhysicsWorld::step_rigid_bodies_and_constraints(
-                bodies, tethers, flat_floor_sdf, 50, Vec3Mm{120, 0, -40}, -500LL);
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(bodies, tethers, flat_floor_sdf, 50,
+                                                                     Vec3Mm{120, 0, -40}, -500LL);
         }
 
         std::vector<std::uint8_t> phys_bytes;
@@ -273,7 +279,8 @@ int main(int argc, char** argv) try {
             append_i64_le(sdf_buf, hydro.water_surface_y_mm);
 
             const Vec3Mm origin_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
-            const std::int64_t hub_x = origin_mm.x + 16'384LL + ((static_cast<std::int64_t>(geo.rock_id) - 6LL) * 256LL);
+            const std::int64_t hub_x =
+                origin_mm.x + 16'384LL + ((static_cast<std::int64_t>(geo.rock_id) - 6LL) * 256LL);
             const std::int64_t hub_y = origin_mm.y + 16'384LL;
             const std::int64_t hub_z = origin_mm.z + 16'384LL;
             const float rx = 7.4f + static_cast<float>(cave.process) * 0.25f;
@@ -294,9 +301,11 @@ int main(int argc, char** argv) try {
             for (int iz = 0; iz < 5; ++iz) {
                 for (int iy = 0; iy < 5; ++iy) {
                     for (int ix = 0; ix < 5; ++ix) {
-                        const Vec3Mm pt{origin_mm.x + ix * 8192LL, origin_mm.y + iy * 8192LL, origin_mm.z + iz * 8192LL};
+                        const Vec3Mm pt{origin_mm.x + ix * 8192LL, origin_mm.y + iy * 8192LL,
+                                        origin_mm.z + iz * 8192LL};
                         const float d = chunk_sdf(pt);
-                        append_i32_le(sdf_buf, static_cast<std::int32_t>(std::floor(static_cast<double>(d) * 1000.0 + 0.5)));
+                        append_i32_le(sdf_buf,
+                                      static_cast<std::int32_t>(std::floor(static_cast<double>(d) * 1000.0 + 0.5)));
                     }
                 }
             }
@@ -316,7 +325,8 @@ int main(int argc, char** argv) try {
                     append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.ny) * 1000.0 + 0.5)));
                     append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nz) * 1000.0 + 0.5)));
                 }
-                for (const auto idx : mesh.indices) append_u32_le(b, idx);
+                for (const auto idx : mesh.indices)
+                    append_u32_le(b, idx);
             }
         }
 
@@ -342,7 +352,9 @@ int main(int argc, char** argv) try {
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::open_existing(world_path);
             if (!sc) {
-                JsonValue err = JsonValue::object(); err["ok"] = false; err["error"] = sc.error().message;
+                JsonValue err = JsonValue::object();
+                err["ok"] = false;
+                err["error"] = sc.error().message;
                 std::cout << err.to_canonical_json() << "\n";
                 return 1;
             }
@@ -376,7 +388,9 @@ int main(int argc, char** argv) try {
         JsonValue out = JsonValue::object();
         out["ok"] = true;
         out["command"] = "region";
-        out["cx"] = cx; out["cy"] = cy; out["cz"] = cz;
+        out["cx"] = cx;
+        out["cy"] = cy;
+        out["cz"] = cz;
         out["rock"] = std::string(generation::geology::rock_unit_by_id(geo.rock_id).logical_id);
         out["regime"] = generation::geology::depth_regime_name(geo.regime);
         out["cave_process"] = cave.component_id;
@@ -406,14 +420,16 @@ int main(int argc, char** argv) try {
         for (std::int64_t step = 0; step < ticks; ++step) {
             if (step == 1) {
                 clock.record_and_apply(w, {w.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
-                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL, {}, ""});
+                clock.record_and_apply(
+                    w, {w.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL, {}, ""});
             } else if (step == ticks / 2) {
                 clock.record_and_apply(w, {w.Omega.now, "craft", 0, 2, 0, 0, {}, ""});
                 clock.record_and_apply(w, {w.Omega.now, "blaze", 14800, 12600, 16000, 0, {0, 0, 0}, "ARROW_N"});
                 clock.record_and_apply(w, {w.Omega.now, "excavate", 18000, 12400, 15000, 1100, {0, 0, 0}, ""});
             } else if (step + 1 == ticks) {
                 clock.record_and_apply(w, {w.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
-                clock.record_and_apply(w, {w.Omega.now, "player_state", 16384, 12320, 12100, (92LL << 16) | (1LL << 8) | 1LL, {}, ""});
+                clock.record_and_apply(
+                    w, {w.Omega.now, "player_state", 16384, 12320, 12100, (92LL << 16) | (1LL << 8) | 1LL, {}, ""});
             }
             if (step > 0 && (step % 5) == 0) {
                 cps.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});

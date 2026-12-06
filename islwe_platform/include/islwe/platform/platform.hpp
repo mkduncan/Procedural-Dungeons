@@ -13,7 +13,7 @@ struct WindowConfig {
     std::string title{"ISLWE"};
     std::uint32_t width{1440};
     std::uint32_t height{900};
-    bool video{true};       // False cleanly bypasses OS window creation (§17)
+    bool video{true}; // False cleanly bypasses OS window creation (§17)
     bool resizable{true};
 };
 
@@ -47,10 +47,14 @@ enum class WindowBackend : std::uint8_t {
 
 [[nodiscard]] constexpr const char* window_backend_name(WindowBackend b) noexcept {
     switch (b) {
-    case WindowBackend::Win32:   return "win32";
-    case WindowBackend::Xcb:     return "xcb";
-    case WindowBackend::Wayland: return "wayland";
-    case WindowBackend::None:    return "none";
+    case WindowBackend::Win32:
+        return "win32";
+    case WindowBackend::Xcb:
+        return "xcb";
+    case WindowBackend::Wayland:
+        return "wayland";
+    case WindowBackend::None:
+        return "none";
     }
     return "none";
 }
@@ -86,7 +90,8 @@ struct LinuxEvdevEventPacket {
     std::uint16_t code{0};
     std::int32_t value{0};
 };
-static_assert(sizeof(LinuxEvdevEventPacket) == 24, "LinuxEvdevEventPacket must match 24-byte 64-bit struct input_event");
+static_assert(sizeof(LinuxEvdevEventPacket) == 24,
+              "LinuxEvdevEventPacket must match 24-byte 64-bit struct input_event");
 
 struct EvdevAxisRange {
     std::int32_t min_val{-32768};
@@ -97,19 +102,19 @@ struct EvdevAxisRange {
 class LinuxGamepadDecoder {
 public:
     static constexpr std::uint8_t kJsEventButton = 0x01u;
-    static constexpr std::uint8_t kJsEventAxis   = 0x02u;
-    static constexpr std::uint8_t kJsEventInit   = 0x80u;
+    static constexpr std::uint8_t kJsEventAxis = 0x02u;
+    static constexpr std::uint8_t kJsEventInit = 0x80u;
 
-    static constexpr std::uint16_t kEvKey       = 0x01u;
-    static constexpr std::uint16_t kEvAbs       = 0x03u;
-    static constexpr std::uint16_t kAbsX        = 0x00u;
-    static constexpr std::uint16_t kAbsY        = 0x01u;
-    static constexpr std::uint16_t kAbsRx       = 0x03u;
-    static constexpr std::uint16_t kAbsRy       = 0x04u;
-    static constexpr std::uint16_t kBtnSouth    = 0x130u; // 304 (A / Cross)
-    static constexpr std::uint16_t kBtnEast     = 0x131u; // 305 (B / Circle)
-    static constexpr std::uint16_t kBtnNorth    = 0x133u; // 307 (X / Triangle)
-    static constexpr std::uint16_t kBtnWest     = 0x134u; // 308 (Y / Square)
+    static constexpr std::uint16_t kEvKey = 0x01u;
+    static constexpr std::uint16_t kEvAbs = 0x03u;
+    static constexpr std::uint16_t kAbsX = 0x00u;
+    static constexpr std::uint16_t kAbsY = 0x01u;
+    static constexpr std::uint16_t kAbsRx = 0x03u;
+    static constexpr std::uint16_t kAbsRy = 0x04u;
+    static constexpr std::uint16_t kBtnSouth = 0x130u; // 304 (A / Cross)
+    static constexpr std::uint16_t kBtnEast = 0x131u;  // 305 (B / Circle)
+    static constexpr std::uint16_t kBtnNorth = 0x133u; // 307 (X / Triangle)
+    static constexpr std::uint16_t kBtnWest = 0x134u;  // 308 (Y / Square)
 
     void set_evdev_axis_range(std::uint16_t abs_code, std::int32_t min_val, std::int32_t max_val) noexcept;
     void reset() noexcept;
@@ -124,10 +129,8 @@ private:
 
     std::array<std::int16_t, 8> js_axes_{};
     std::array<float, 4> ev_axes_{}; // lx, ly, rx, ry
-    std::array<EvdevAxisRange, 6> ev_ranges_{{
-        {-32768, 32767}, {-32768, 32767}, {-32768, 32767},
-        {-32768, 32767}, {-32768, 32767}, {-32768, 32767}
-    }};
+    std::array<EvdevAxisRange, 6> ev_ranges_{
+        {{-32768, 32767}, {-32768, 32767}, {-32768, 32767}, {-32768, 32767}, {-32768, 32767}, {-32768, 32767}}};
 };
 
 // Native OS Windowing, HID Raw Mouse, XInput Gamepad & High-Res Monotonic Timing (§17)
@@ -158,14 +161,14 @@ public:
 
     // Platform virtual-key helpers (portable ASCII uppercase / special codes)
     static constexpr int kKeyEscape = 0x1B;
-    static constexpr int kKeyTab    = 0x09;
-    static constexpr int kKeySpace  = 0x20;
-    static constexpr int kKeyShift  = 0x10;
-    static constexpr int kKeyCtrl   = 0x11;
-    static constexpr int kKeyF1     = 0x70;
-    static constexpr int kKeyF2     = 0x71;
-    static constexpr int kKeyF3     = 0x72;
-    static constexpr int kKeyF12    = 0x7B;
+    static constexpr int kKeyTab = 0x09;
+    static constexpr int kKeySpace = 0x20;
+    static constexpr int kKeyShift = 0x10;
+    static constexpr int kKeyCtrl = 0x11;
+    static constexpr int kKeyF1 = 0x70;
+    static constexpr int kKeyF2 = 0x71;
+    static constexpr int kKeyF3 = 0x72;
+    static constexpr int kKeyF12 = 0x7B;
 
 private:
     bool has_window_{false};

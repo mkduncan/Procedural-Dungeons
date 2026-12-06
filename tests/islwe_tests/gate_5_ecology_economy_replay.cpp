@@ -30,10 +30,12 @@ void gate_5_ecology_economy_epistemic_realization() {
 
     // 5.1 12-Species Sunlight-Free Ecology
     CHECK(simulation::species_catalog().size() == 12u);
-    for (int i = 0; i < 40; ++i) simulation::step_ecology(w, 1000);
+    for (int i = 0; i < 40; ++i)
+        simulation::step_ecology(w, 1000);
     for (const auto& [cc, reg] : w.Lambda.regions) {
         (void)cc;
-        for (std::int64_t b : reg.biomass_mg) CHECK(b >= 0);
+        for (std::int64_t b : reg.biomass_mg)
+            CHECK(b >= 0);
     }
 
     // 5.2 Exact Integer Gram Equality across ALL 12 Recipes + Live execute_recipe Conservation.
@@ -50,7 +52,8 @@ void gate_5_ecology_economy_epistemic_realization() {
     // Live execution conservation test across all 12 recipes
     CHECK(!w.Xi.holds.empty());
     auto& hold = w.Xi.holds[0];
-    for (std::size_t g = 0; g < 18u; ++g) hold.goods_units[g] = 100;
+    for (std::size_t g = 0; g < 18u; ++g)
+        hold.goods_units[g] = 100;
     auto total_system_mass_g = [&]() -> std::int64_t {
         std::int64_t m = w.Hcal.conserved_vapor_sink_mL + w.Hcal.conserved_co2_sink_g;
         const auto& goods = simulation::goods_catalog();
@@ -108,9 +111,8 @@ void gate_5_ecology_economy_epistemic_realization() {
     auto& ak = w.Kappa.agent_knowledge[npc_id];
     ak.agent_id = npc_id;
     ak.visited_chunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}};
-    ak.beliefs.push_back(world::BeliefRecord{
-        w.Theta.artifacts[0].artifact_id, ChunkCoord3D{1, 0, 0}, "Artifact still in old vault", 50000, WorldTime{100}, true
-    });
+    ak.beliefs.push_back(world::BeliefRecord{w.Theta.artifacts[0].artifact_id, ChunkCoord3D{1, 0, 0},
+                                             "Artifact still in old vault", 50000, WorldTime{100}, true});
     // Objective Theta moves artifact to (5, -2, 3), while NPC's Kappa stays stale.
     w.Theta.artifacts[0].current_chunk = ChunkCoord3D{5, -2, 3};
     const auto map_item = simulation::author_npc_parchment_map(w, npc_id);
@@ -131,11 +133,15 @@ void gate_5_ecology_economy_epistemic_realization() {
         recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
         recorder.advance_real_time(rw, 150);
-        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "excavate", 16000, 12000, 16000, 800, ChunkCoord3D{0, 0, 0}, ""});
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "excavate", 16000, 12000, 16000, 800,
+                                                                  ChunkCoord3D{0, 0, 0}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
         recorder.advance_real_time(rw, 100);
-        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "blaze", 16384, 11200, 15000, 0, ChunkCoord3D{0, 0, 0}, "GAS"});
-        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "player_state", 16384, 12320, 15200, (92LL << 16) | (1LL << 8), ChunkCoord3D{0, 0, 0}, ""});
+        recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "blaze", 16384, 11200, 15000, 0,
+                                                                  ChunkCoord3D{0, 0, 0}, "GAS"});
+        recorder.record_and_apply(rw,
+                                  simulation::RecordedCommand{rw.Omega.now, "player_state", 16384, 12320, 15200,
+                                                              (92LL << 16) | (1LL << 8), ChunkCoord3D{0, 0, 0}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
         recorder.advance_real_time(rw, 200);
 
@@ -156,7 +162,8 @@ void gate_5_ecology_economy_epistemic_realization() {
         const auto parsed_sess = simulation::ReplaySession::from_json_verified(checksummed_json);
         CHECK(parsed_sess.has_value());
         const auto vr = simulation::run_verified_replay(*parsed_sess);
-        CHECK(vr.ok && vr.commands_applied == 5u && vr.checkpoints_verified == 3u && vr.actual_final_hash == sess.expected_final_hash);
+        CHECK(vr.ok && vr.commands_applied == 5u && vr.checkpoints_verified == 3u &&
+              vr.actual_final_hash == sess.expected_final_hash);
 
         // Adversarial tamper test: alter payload without updating session_blake3 -> MUST reject with ChecksumFailure.
         std::string tampered = checksummed_json;
@@ -264,6 +271,5 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(res_a.accepted[0].proposer_id == res_b.accepted[0].proposer_id);
     }
 }
-
 
 } // namespace islwe::tests

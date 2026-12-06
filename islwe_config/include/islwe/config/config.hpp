@@ -43,10 +43,10 @@ struct InputBindings {
     std::uint8_t key_back{'S'};
     std::uint8_t key_left{'A'};
     std::uint8_t key_right{'D'};
-    std::uint8_t key_jump{0x20};       // Space
+    std::uint8_t key_jump{0x20}; // Space
     std::uint8_t key_crouch{'C'};
-    std::uint8_t key_crawl{0x11};      // Ctrl
-    std::uint8_t key_sprint{0x10};     // Shift
+    std::uint8_t key_crawl{0x11};  // Ctrl
+    std::uint8_t key_sprint{0x10}; // Shift
     std::uint8_t key_interact{'E'};
     std::uint8_t key_hammer{'H'};
     std::uint8_t key_excavate{'R'};

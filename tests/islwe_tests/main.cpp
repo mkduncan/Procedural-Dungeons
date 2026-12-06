@@ -54,9 +54,7 @@ int main(int argc, char** argv) try {
         }
     }
 
-    auto should_run = [&](int gate_num) -> bool {
-        return selected_gates.empty() || selected_gates.contains(gate_num);
-    };
+    auto should_run = [&](int gate_num) -> bool { return selected_gates.empty() || selected_gates.contains(gate_num); };
 
     auto run_gate = [&](int gate_num, const char* gate_name, auto&& fn) {
         if (!should_run(gate_num)) return;
@@ -65,9 +63,8 @@ int main(int argc, char** argv) try {
         fn();
         const int a_run = g_assertions - a0;
         const int f_run = g_failures - f0;
-        std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): "
-                  << (a_run - f_run) << "/" << a_run << " assertions passed ("
-                  << f_run << " failures)\n";
+        std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): " << (a_run - f_run) << "/" << a_run
+                  << " assertions passed (" << f_run << " failures)\n";
     };
 
     run_gate(1, "crypto_math_config", gate_1_crypto_math_config);
@@ -80,9 +77,8 @@ int main(int argc, char** argv) try {
 #ifndef ISLWE_HEADLESS_ONLY
     if (should_run(8)) {
         if (!skip_gpu) {
-            run_gate(8, "vulkan_shadowed_ggx_screenshots", [&]() {
-                gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures);
-            });
+            run_gate(8, "vulkan_shadowed_ggx_screenshots",
+                     [&]() { gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures); });
         } else {
             std::cout << "[Gate 8] Skipped (--skip-gpu)\n";
         }
