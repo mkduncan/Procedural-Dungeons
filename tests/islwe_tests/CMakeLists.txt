@@ -1,6 +1,18 @@
-add_executable(islwe_tests
+set(ISLWE_TEST_SOURCES
     main.cpp
+    gate_1_crypto_math_config.cpp
+    gate_2_spatial_predicates.cpp
+    gate_3_sdf_surfacenets.cpp
+    gate_4_geology_hydro_dungeons.cpp
+    gate_5_ecology_economy_replay.cpp
+    gate_6_persistence_sandbox.cpp
+    gate_7_media_audio_voice_bidi.cpp
 )
+if(NOT ISLWE_HEADLESS_ONLY)
+    list(APPEND ISLWE_TEST_SOURCES gate_8_vulkan_renders.cpp)
+endif()
+
+add_executable(islwe_tests ${ISLWE_TEST_SOURCES})
 
 islwe_configure_target(islwe_tests)
 

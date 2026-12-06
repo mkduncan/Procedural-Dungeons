@@ -1,0 +1,1070 @@
+#include "test_harness.hpp"
+
+#include "infinite_world.hpp"
+
+#include "islwe/core/checked_math.hpp"
+#include "islwe/core/spatial.hpp"
+#include "islwe/core/types.hpp"
+#include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/sdf_graph.hpp"
+#include "islwe/geometry/sparse_volume.hpp"
+#include "islwe/geometry/surface_nets.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <queue>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace islwe::tests {
+
+// =============================================================================
+// GATE 3: True 3D Volumetric SDF, 6-Face Surface Nets & Proven Z^3 Portal Lattice
+// =============================================================================
+void gate_3_sdf_surfacenets_portal_lattice() {
+    std::cout << "[Gate 3] True 3D Volumetric SDF, 6-Face Surface Nets & Z^3 Portal Lattice...\n";
+
+    // 3.1 SdfGraph AABB pruning & SweepSegFrame precomputation
+    geometry::SdfGraph g;
+    const auto s1 = g.add_sphere(Vec3Mm{0, 0, 0}, 3000);
+    const auto s2 = g.add_sphere(Vec3Mm{50'000, 0, 0}, 3000);
+    const auto s3 = g.add_sphere(Vec3Mm{100'000, 50'000, 0}, 3000);
+    const std::array<Vec3Mm, 3> pts = {Vec3Mm{0, 0, 0}, Vec3Mm{4000, 1000, 0}, Vec3Mm{8000, 1000, 3000}};
+    const std::array<std::int32_t, 3> rads = {2000, 2200, 2000};
+    const auto sw = g.add_sweep(pts, rads, geometry::PassageProfile::Keyhole, true, -1000);
+    CHECK(g.sweep_frame_count() == 8u); // 2 cubic B-spline segments * 4 precomputed Bishop sub-frames (§4.2)
+    auto u = g.add_union(g.add_union(s1, s2), g.add_union(s3, sw));
+    std::uint64_t pruned = 0;
+    const std::int64_t d_near_s1 = g.evaluate_mm(u, Vec3Mm{100, 0, 0}, nullptr, &pruned);
+    CHECK(d_near_s1 < 0);
+    CHECK(pruned > 0); // Far spheres pruned via AABB lower bound!
+
+    // 3.2 SparseChunkVolume zero-alloc unmodified bricks + CarveSphere edit delta
+    geometry::SparseChunkVolume vol;
+    CHECK(vol.materialized_brick_count() == 0u);
+    geometry::SdfEditDelta ed{};
+    ed.kind = geometry::SdfEditKind::CarveSphere;
+    ed.local_center_mm = Vec3Mm{5000, 5000, 5000};
+    ed.radius_mm = 600;
+    vol.apply_edit(ed, [](Vec3Mm) { return 4000LL; });
+    CHECK(vol.materialized_brick_count() >= 1u && vol.materialized_brick_count() <= 8u);
+    CHECK(vol.sample_mm(Vec3Mm{5000, 5000, 5000}, 4000LL) < 0);
+    CHECK(vol.sample_mm(Vec3Mm{28000, 28000, 28000}, 4000LL) == 4000LL);
+
+    // 3.3 True 3D Volumetric SDF at negative depths cy = -1, -3, -10 & vertical shaft (0,0,0)<->(0,-1,0)
+    const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+    runtime::InfiniteWorldStreamer streamer(seed, 0u);
+
+    for (std::int64_t cy : {std::int64_t{-1}, std::int64_t{-3}, std::int64_t{-10}}) {
+        const auto plan = streamer.ensure_plan(0, cy, 0);
+        // Walkable interior above floor_y must be open void (d < -2.0 m); below floor must be solid (d > 0)
+        const std::int64_t hub_x_mm = static_cast<std::int64_t>(std::llround(plan->hub_cx * 1000.0));
+        const std::int64_t hub_z_mm = static_cast<std::int64_t>(std::llround(plan->hub_cz * 1000.0));
+        const std::int64_t open_y_mm = static_cast<std::int64_t>(std::llround((plan->floor_y + 2.5f) * 1000.0));
+        const std::int64_t solid_y_mm = static_cast<std::int64_t>(std::llround((plan->floor_y - 2.0f) * 1000.0));
+        const float d_open = streamer.eval_world_sdf_global_mm(Vec3Mm{hub_x_mm, open_y_mm, hub_z_mm});
+        const float d_solid = streamer.eval_world_sdf_global_mm(Vec3Mm{hub_x_mm, solid_y_mm, hub_z_mm});
+        CHECK_MSG(d_open < -1.5f, "cy=" + std::to_string(cy) + " d_open=" + std::to_string(d_open));
+        CHECK_MSG(d_solid > 0.5f, "cy=" + std::to_string(cy) + " d_solid=" + std::to_string(d_solid));
+    }
+
+    // Verify vertical shaft punches cleanly through y = 0 between (0,0,0) and (0,-1,0)
+    const auto p000 = streamer.ensure_plan(0, 0, 0);
+    CHECK(p000->portal_down);
+    const auto pd = generation::speleogenesis::compute_shared_portal_3d(streamer.world_key(), 0, 0, 0, 1);
+    CHECK(pd.open);
+    // Walk down along shaft axis from y = +12m down through y = 0m to y = -18m: must stay strictly open void!
+    for (int ym = -16; ym <= 12; ym += 2) {
+        const float d_shaft = streamer.eval_world_sdf_global_mm(
+            Vec3Mm{pd.offset_u_mm, static_cast<std::int64_t>(ym) * 1000LL, pd.offset_v_mm});
+        CHECK_MSG(d_shaft < -0.5f, "shaft blocked at y=" + std::to_string(ym) + " d=" + std::to_string(d_shaft));
+    }
+
+    // 3.4 Extract 3D neighbor chunks (0,0,0), (1,0,0), (0,-1,0), (0,0,1) & assert ZERO boundary cracks (< 1e-6 m)!
+    auto extract_raw_sn = [&](ChunkCoord3D c) {
+        const Vec3Mm origin_mm{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
+        std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
+        int idx = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz)
+            for (std::int64_t dy = -1; dy <= 1; ++dy)
+                for (std::int64_t dx = -1; dx <= 1; ++dx)
+                    nb[static_cast<std::size_t>(idx++)] = streamer.ensure_plan(c.x + dx, c.y + dy, c.z + dz);
+
+        return geometry::extract_chunk_surface(c, origin_mm, 0u, [&](Vec3Mm g_mm) -> float {
+            return streamer.eval_world_sdf_3d(static_cast<double>(g_mm.x) * 0.001,
+                                              static_cast<double>(g_mm.y) * 0.001,
+                                              static_cast<double>(g_mm.z) * 0.001, nb);
+        });
+    };
+
+    const auto m000 = extract_raw_sn(ChunkCoord3D{0, 0, 0});
+    const auto m100 = extract_raw_sn(ChunkCoord3D{1, 0, 0});
+    const auto m0m10 = extract_raw_sn(ChunkCoord3D{0, -1, 0});
+    const auto m001 = extract_raw_sn(ChunkCoord3D{0, 0, 1});
+
+    CHECK(!m000.vertices.empty() && !m000.indices.empty());
+    CHECK(!m100.vertices.empty() && !m0m10.vertices.empty() && !m001.vertices.empty());
+
+    // Verify unit-length smooth normals on all extracted vertices
+    for (const auto& v : m000.vertices) {
+        const float nl = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+        CHECK(std::fabs(nl - 1.0f) < 1e-3f);
+        CHECK(v.ao >= 0.179f && v.ao <= 1.001f);
+    }
+
+    // Check boundary vertex seam match (< 1e-6 m) across +X, -Y, +Z!
+    // Shared halo cell on +X seam: in A=(0,0,0), x in [31.744, 32.768] (cell x=32);
+    // in B=(1,0,0), x in [-1.024, 0.0] (cell x=0), whose global x = 32.768 + b.x.
+    auto check_seam = [&](const geometry::SurfaceNetMesh& a, const geometry::SurfaceNetMesh& b,
+                          int axis, double b_shift_m, const char* label) {
+        constexpr double kChunkM = 32.768;
+        int matched = 0;
+        double worst_err = 0.0;
+        for (const auto& va : a.vertices) {
+            const double ga[3] = {
+                static_cast<double>(std::llround(static_cast<double>(va.x) * 1000.0)) * 0.001,
+                static_cast<double>(std::llround(static_cast<double>(va.y) * 1000.0)) * 0.001,
+                static_cast<double>(std::llround(static_cast<double>(va.z) * 1000.0)) * 0.001
+            };
+            const double coord = ga[axis];
+            // Select vertices inside the 1-cell halo slab adjacent to B
+            const bool on_seam = (b_shift_m > 0.0)
+                ? (coord >= kChunkM - 1.0241 && coord <= kChunkM + 0.0001)
+                : (coord >= -1.0241 && coord <= 0.0001);
+            // Keep strictly interior on the other two axes [0, 32.768]
+            bool inside_other = true;
+            for (int k = 0; k < 3; ++k) {
+                if (k != axis && (ga[k] < 0.0 || ga[k] > kChunkM)) inside_other = false;
+            }
+            if (!on_seam || !inside_other) continue;
+
+            double best_d = 1e9;
+            for (const auto& vb : b.vertices) {
+                double gb[3] = {
+                    static_cast<double>(std::llround(static_cast<double>(vb.x) * 1000.0)) * 0.001,
+                    static_cast<double>(std::llround(static_cast<double>(vb.y) * 1000.0)) * 0.001,
+                    static_cast<double>(std::llround(static_cast<double>(vb.z) * 1000.0)) * 0.001
+                };
+                gb[axis] += b_shift_m;
+                const double dx = ga[0] - gb[0];
+                const double dy = ga[1] - gb[1];
+                const double dz = ga[2] - gb[2];
+                const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (d < best_d) best_d = d;
+            }
+            worst_err = std::max(worst_err, best_d);
+            ++matched;
+        }
+        CHECK_MSG(matched > 0, std::string(label) + " seam had 0 shared vertices");
+        CHECK_MSG(worst_err < 1e-6, std::string(label) + " worst seam crack=" + std::to_string(worst_err));
+    };
+
+    const auto m00m1 = extract_raw_sn(ChunkCoord3D{0, 0, -1});
+    check_seam(m000, m100,  0, +32.768, "+X seam (0,0,0)<->(1,0,0)");
+    check_seam(m000, m0m10, 1, -32.768, "-Y seam (0,0,0)<->(0,-1,0)");
+    check_seam(m000, m001,  2, +32.768, "+Z seam (0,0,0)<->(0,0,1)");
+    check_seam(m000, m00m1, 2, -32.768, "-Z seam (0,0,0)<->(0,0,-1)");
+
+    // 3.5 Proven Z^3 Spanning Portal Lattice BFS Gate (§7.3, §20.1 Gate 3)
+    {
+        std::set<ChunkCoord3D> visited;
+        std::queue<ChunkCoord3D> q;
+        q.push(ChunkCoord3D{0, 0, 0});
+        visited.insert(ChunkCoord3D{0, 0, 0});
+        while (!q.empty()) {
+            const ChunkCoord3D c = q.front();
+            q.pop();
+            auto try_step = [&](ChunkCoord3D nxt, std::int64_t ix, std::int64_t iy, std::int64_t iz, int axis) {
+                if (nxt.x < -6 || nxt.x > 6 || nxt.y < -6 || nxt.y > 6 || nxt.z < -6 || nxt.z > 6) return;
+                if (visited.count(nxt)) return;
+                if (generation::speleogenesis::is_forced_spanning_portal_3d(ix, iy, iz, axis)) {
+                    visited.insert(nxt);
+                    q.push(nxt);
+                }
+            };
+            try_step({c.x - 1, c.y, c.z}, c.x, c.y, c.z, 0);
+            try_step({c.x + 1, c.y, c.z}, c.x + 1, c.y, c.z, 0);
+            try_step({c.x, c.y - 1, c.z}, c.x, c.y, c.z, 1);
+            try_step({c.x, c.y + 1, c.z}, c.x, c.y + 1, c.z, 1);
+            try_step({c.x, c.y, c.z - 1}, c.x, c.y, c.z, 2);
+            try_step({c.x, c.y, c.z + 1}, c.x, c.y, c.z + 1, 2);
+        }
+        int reached_5 = 0;
+        for (int z = -5; z <= 5; ++z)
+            for (int y = -5; y <= 5; ++y)
+                for (int x = -5; x <= 5; ++x)
+                    if (visited.count(ChunkCoord3D{x, y, z})) ++reached_5;
+        CHECK_MSG(reached_5 == 1331, "3D BFS reached " + std::to_string(reached_5) + "/1331");
+
+        // Every horizontal plane cy in [-5, 5] (both even & odd!) reaches 121/121 via horizontal portals ONLY!
+        for (int cy = -5; cy <= 5; ++cy) {
+            std::set<std::pair<int, int>> hv;
+            std::queue<std::pair<int, int>> hq;
+            hq.push({0, 0});
+            hv.insert({0, 0});
+            while (!hq.empty()) {
+                const auto [x, z] = hq.front();
+                hq.pop();
+                auto try_h = [&](int nx, int nz, int ix, int iz, int axis) {
+                    if (nx < -6 || nx > 6 || nz < -6 || nz > 6) return;
+                    if (hv.count({nx, nz})) return;
+                    if (generation::speleogenesis::is_forced_spanning_portal_3d(ix, cy, iz, axis)) {
+                        hv.insert({nx, nz});
+                        hq.push({nx, nz});
+                    }
+                };
+                try_h(x - 1, z, x, z, 0);
+                try_h(x + 1, z, x + 1, z, 0);
+                try_h(x, z - 1, x, z, 2);
+                try_h(x, z + 1, x, z + 1, 2);
+            }
+            int reached_plane = 0;
+            for (int z = -5; z <= 5; ++z)
+                for (int x = -5; x <= 5; ++x)
+                    if (hv.count({x, z})) ++reached_plane;
+            CHECK_MSG(reached_plane == 121, "plane cy=" + std::to_string(cy) + " reached " + std::to_string(reached_plane) + "/121");
+        }
+    }
+
+    // 3.6 Walkable Helical Spiral Ramp Z-Level Interconnection Verification
+    {
+        const auto p_up = streamer.ensure_plan(0, 0, 0);
+        const auto p_dn = streamer.ensure_plan(0, -1, 0);
+        CHECK(!p_up->spiral_ramps.empty());
+        CHECK(!p_dn->spiral_ramps.empty());
+        auto check_ramp_walkable = [&](const runtime::ChunkPlan& plan, const char* tag) {
+            int checked_segs = 0;
+            for (const auto& ramp : plan.spiral_ramps) {
+                const float mx = 0.5f * (ramp.ax + ramp.bx);
+                const float mz = 0.5f * (ramp.az + ramp.bz);
+                const float mfl = 0.5f * (ramp.floor_a + ramp.floor_b);
+                const float d_head = streamer.eval_world_sdf_global_mm(Vec3Mm{
+                    static_cast<std::int64_t>(std::llround(mx * 1000.0)),
+                    static_cast<std::int64_t>(std::llround((mfl + 1.50f) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(mz * 1000.0))});
+                const float d_floor = streamer.eval_world_sdf_global_mm(Vec3Mm{
+                    static_cast<std::int64_t>(std::llround(mx * 1000.0)),
+                    static_cast<std::int64_t>(std::llround((mfl - 0.85f) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(mz * 1000.0))});
+                CHECK_MSG(d_head < -0.45f, std::string(tag) + " ramp headroom blocked d=" + std::to_string(d_head));
+                CHECK_MSG(d_floor > 0.05f, std::string(tag) + " ramp floor missing d=" + std::to_string(d_floor));
+                ++checked_segs;
+            }
+            CHECK(checked_segs >= 4);
+        };
+        check_ramp_walkable(*p_up, "upper(0,0,0)");
+        check_ramp_walkable(*p_dn, "lower(0,-1,0)");
+    }
+
+    // 3.7 Grounded First-Person Fall-Through Open Vertical Drop Shaft (0,0,0) -> (0,-1,0)
+    {
+        runtime::InfiniteWorldStreamer phys_stream(seed, 1u);
+        float px = 16.384f, py = 12.4f, pz = 16.384f;
+        phys_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        runtime::FpsControllerState ctrl{};
+        ctrl.free_fly = false;
+
+        // Stand on solid chamber floor first -> must settle grounded in (0,0,0)
+        for (int i = 0; i < 16; ++i) {
+            phys_stream.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+            phys_stream.update_player(px, py, pz, ctrl.vx, ctrl.vy, ctrl.vz, false);
+        }
+        CHECK_MSG(ctrl.grounded, "Spawned player failed to ground on (0,0,0) chamber floor");
+        const ChunkCoord3D expected_start{0, 0, 0};
+        CHECK(phys_stream.origin_chunk() == expected_start);
+
+        // Step over open drop shaft -> gravity must drop player smoothly across y=0 into (0,-1,0) and land on floor!
+        const auto p_top = phys_stream.ensure_plan(0, 0, 0);
+        px = p_top->down_shaft_x;
+        pz = p_top->down_shaft_z;
+        float max_fall_speed = 0.0f;
+        float max_impact = 0.0f;
+        bool crossed_to_minus1 = false;
+        for (int i = 0; i < 240; ++i) {
+            phys_stream.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+            phys_stream.update_player(px, py, pz, ctrl.vx, ctrl.vy, ctrl.vz, false);
+            max_fall_speed = std::max(max_fall_speed, -ctrl.vy);
+            if (ctrl.landed_this_frame) max_impact = std::max(max_impact, ctrl.impact_speed_mps);
+            if (phys_stream.origin_chunk().y == -1) crossed_to_minus1 = true;
+        }
+        CHECK_MSG(max_fall_speed > 10.0f, "Player did not free-fall down drop shaft; max_fall_speed=" + std::to_string(max_fall_speed));
+        CHECK_MSG(crossed_to_minus1, "Player never crossed y=0 into chunk cy=-1");
+        const ChunkCoord3D expected_land{0, -1, 0};
+        CHECK_MSG(phys_stream.origin_chunk() == expected_land,
+                  "Expected landing in (0,-1,0), got cy=" + std::to_string(phys_stream.origin_chunk().y));
+        CHECK_MSG(ctrl.grounded, "Player did not land grounded on (0,-1,0) floor");
+        CHECK_MSG(max_impact > 8.0f, "Expected hard fall impact, got " + std::to_string(max_impact));
+    }
+
+    // 3.8 Multi-Tier Hierarchical LOD (LOD0 / LOD1 / LOD2) Complexity & Active Render Stats
+    {
+        const auto m_lod0 = streamer.build_chunk_mesh(0, 0, 0, 0u);
+        const auto m_lod1 = streamer.build_chunk_mesh(0, 0, 0, 1u);
+        const auto m_lod2 = streamer.build_chunk_mesh(0, 0, 0, 2u);
+        CHECK_MSG(m_lod0.vertices.size() > m_lod1.vertices.size(),
+                  "LOD0 verts=" + std::to_string(m_lod0.vertices.size()) + " vs LOD1=" + std::to_string(m_lod1.vertices.size()));
+        CHECK_MSG(m_lod1.vertices.size() > m_lod2.vertices.size(),
+                  "LOD1 verts=" + std::to_string(m_lod1.vertices.size()) + " vs LOD2=" + std::to_string(m_lod2.vertices.size()));
+        CHECK_MSG(!m_lod2.vertices.empty() && !m_lod2.indices.empty(), "LOD2 mesh empty");
+
+        runtime::InfiniteWorldStreamer lod_stream(seed, 1u);
+        float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+        lod_stream.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+        std::vector<render::GpuPresentationVertex> rv;
+        std::vector<std::uint32_t> ri;
+        render::SceneLightsUbo rl{};
+        lod_stream.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl);
+        const auto ls = lod_stream.last_lod_stats();
+        CHECK_MSG(ls.lod0_chunks >= 27u, "Expected >=27 LOD0 chunks, got " + std::to_string(ls.lod0_chunks));
+        CHECK_MSG(ls.lod1_chunks >= 12u, "Expected >=12 LOD1 chunks, got " + std::to_string(ls.lod1_chunks));
+        CHECK_MSG(ls.lod2_chunks >= 4u,  "Expected >=4 LOD2 chunks, got "  + std::to_string(ls.lod2_chunks));
+        CHECK_MSG(ls.total_triangles > 10000u, "Expected >10000 rendered triangles, got " + std::to_string(ls.total_triangles));
+#if defined(ISLWE_SANITIZED_BUILD)
+        constexpr float kLod0MeshBudgetMs = 1500.0f;
+#elif defined(NDEBUG)
+        constexpr float kLod0MeshBudgetMs = 85.0f;
+#else
+        constexpr float kLod0MeshBudgetMs = 220.0f;
+#endif
+        CHECK_MSG(ls.last_lod0_mesh_ms > 0.0f && ls.last_lod0_mesh_ms < kLod0MeshBudgetMs,
+                  "LOD0 chunk meshing exceeded budget: " + std::to_string(ls.last_lod0_mesh_ms) + " ms");
+
+        // 3.9 Frontier Bulkhead Sealing (0 Open Portals to Empty Void) & Multi-LOD Shoreline-Welded Water
+        const auto plan_000_cap = streamer.ensure_plan(0, 0, 0);
+        if (plan_000_cap->portal_w) CHECK(!m_lod0.frontier_caps[0].indices.empty());
+        if (plan_000_cap->portal_e) CHECK(!m_lod0.frontier_caps[1].indices.empty());
+        if (plan_000_cap->portal_down) CHECK(!m_lod0.frontier_caps[2].indices.empty());
+        if (plan_000_cap->portal_up) CHECK(!m_lod0.frontier_caps[3].indices.empty());
+        if (plan_000_cap->portal_n) CHECK(!m_lod0.frontier_caps[4].indices.empty());
+        if (plan_000_cap->portal_s) CHECK(!m_lod0.frontier_caps[5].indices.empty());
+
+        runtime::InfiniteWorldStreamer tight_stream(seed, 1u, 1u, 64u);
+        float tx = 16.384f, ty = 12.4f, tz = 16.384f;
+        tight_stream.teleport_to_chunk(0, 0, 0, tx, ty, tz, true);
+        std::vector<render::GpuPresentationVertex> tv;
+        std::vector<std::uint32_t> ti;
+        render::SceneLightsUbo tl{};
+        tight_stream.build_render_scene(1.0f, tx, ty, tz, 0.0f, 0.0f, 0.0f, 0.0f, tv, ti, tl);
+        CHECK_MSG(ti.size() > m_lod0.indices.size(),
+                  "Tight 1-chunk cache failed to emit frontier bulkhead caps for unloaded neighbor portals");
+
+        // Multi-LOD shoreline-welded water & drop-shaft rimstone weir impoundment in FloodedGrotto (0,-1,0)
+        const auto w_lod0 = streamer.build_chunk_mesh(0, -1, 0, 0u);
+        const auto w_lod1 = streamer.build_chunk_mesh(0, -1, 0, 1u);
+        const auto w_lod2 = streamer.build_chunk_mesh(0, -1, 0, 2u);
+        CHECK(!w_lod0.water_vertices.empty() && !w_lod0.water_indices.empty());
+        CHECK(!w_lod1.water_vertices.empty() && !w_lod1.water_indices.empty());
+        CHECK(!w_lod2.water_vertices.empty() && !w_lod2.water_indices.empty());
+    }
+
+    // 3.10 Solid 3D Prop Collisions, Shaft Ladder Climbing, Water Plunge Drag, Buoyant Swim & Submerged Dive
+    {
+        runtime::InfiniteWorldStreamer sim_stream(seed, 1u);
+        float px = 16.384f, py = 12.4f, pz = 16.384f;
+        sim_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        const auto p0 = sim_stream.ensure_plan(0, 0, 0);
+        CHECK(!p0->prop_colliders.empty());
+
+        // Find a tall carved stone pillar inside (0,0,0) and prove collision SDF is solid (> 0) & blocks player!
+        const runtime::SolidCollider3f* solid_col = nullptr;
+        for (const auto& col : p0->prop_colliders) {
+            if (!col.climbable && !col.is_gate && col.hy > 1.2f && col.hx > 0.35f) {
+                solid_col = &col;
+                break;
+            }
+        }
+        CHECK(solid_col != nullptr);
+        if (solid_col != nullptr) {
+            const float d_rock = sim_stream.eval_local_sdf(solid_col->cx, p0->floor_y + 1.0f, solid_col->cz);
+            const float d_coll = sim_stream.eval_local_collision_sdf(solid_col->cx, p0->floor_y + 1.0f, solid_col->cz);
+            CHECK_MSG(d_rock < -0.2f, "Expected pillar center to sit in open chamber air");
+            CHECK_MSG(d_coll > 0.15f, "Expected pillar center to be solid in collision SDF, got " + std::to_string(d_coll));
+
+            runtime::FpsControllerState c_prop{};
+            float cx = solid_col->cx - (solid_col->hx + 1.25f);
+            float cy = p0->floor_y + c_prop.eye_height_m;
+            float cz = solid_col->cz;
+            for (int i = 0; i < 45; ++i) {
+                sim_stream.step_fps_controller(cx, cy, cz, c_prop, 1.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+            }
+            const float dist_after = std::hypot(cx - solid_col->cx, cz - solid_col->cz);
+            CHECK_MSG(dist_after >= solid_col->hx + c_prop.radius_m - 0.10f,
+                      "Player walked inside solid prop! dist_after=" + std::to_string(dist_after));
+        }
+
+        // Verify iron shaft ladder climbing in (0,0,0)
+        if (p0->portal_down) {
+            runtime::FpsControllerState c_lad{};
+            float lx_c = p0->down_shaft_x + (p0->down_shaft_r - 0.22f);
+            float ly_c = p0->floor_y - 2.2f + c_lad.eye_height_m;
+            float lz_c = p0->down_shaft_z;
+            const float y_start = ly_c;
+            bool climbed = false;
+            for (int i = 0; i < 30; ++i) {
+                sim_stream.step_fps_controller(lx_c, ly_c, lz_c, c_lad, 1.0f, 0.0f, 0.0f, false, true, false, false, 0.025f, 0.45f);
+                if (c_lad.climbing) climbed = true;
+            }
+            CHECK_MSG(climbed && ly_c > y_start + 0.5f, "Shaft ladder failed to engage climbing ascent");
+        }
+
+        // Verify buoyant Swim & SubmergedDive O2 consumption in FloodedGrotto (0,-1,0) deep basin
+        sim_stream.teleport_to_chunk(0, -1, 0, px, py, pz, true);
+        const auto pf = sim_stream.ensure_plan(0, -1, 0);
+        CHECK(pf->has_water);
+        const float local_wy = pf->water_y - (-1.0f * 32.768f);
+        // Pick a deep basin point inside the grotto bowl away from any shaft shoal or weir
+        float bx = pf->hub_cx, bz = pf->hub_cz;
+        for (int a = 0; a < 8; ++a) {
+            const float ang = static_cast<float>(a) * 0.785398f;
+            const float tx_b = pf->hub_cx + std::cos(ang) * 3.8f;
+            const float tz_b = pf->hub_cz + std::sin(ang) * 3.8f;
+            const bool near_up = pf->portal_up && (std::hypot(tx_b - pf->up_shaft_x, tz_b - pf->up_shaft_z) < pf->up_shaft_r + 2.2f);
+            const bool near_dn = pf->portal_down && (std::hypot(tx_b - pf->down_shaft_x, tz_b - pf->down_shaft_z) < pf->down_shaft_r + 3.0f);
+            if (!near_up && !near_dn) { bx = tx_b; bz = tz_b; break; }
+        }
+        float by = local_wy + 2.8f;
+        runtime::FpsControllerState c_water{};
+        bool saw_plunge = false, saw_swim = false, saw_dive = false;
+        for (int i = 0; i < 60; ++i) {
+            sim_stream.step_fps_controller(bx, by, bz, c_water, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+            if (c_water.entered_water_this_frame) saw_plunge = true;
+            if (c_water.swimming) saw_swim = true;
+        }
+        CHECK_MSG(saw_plunge && saw_swim, "Expected water plunge + Archimedes swimming in deep FloodedGrotto basin");
+
+        // Now crouch + pitch downward to engage SubmergedDive and consume breath O2!
+        const float o2_before = c_water.breath_o2_s;
+        for (int i = 0; i < 40; ++i) {
+            sim_stream.step_fps_controller(bx, by, bz, c_water, 0.0f, -1.0f, 0.0f, false, false, true, false, 0.025f, -0.85f);
+            if (c_water.diving) saw_dive = true;
+        }
+        CHECK_MSG(saw_dive && c_water.breath_o2_s < o2_before - 0.3f, "SubmergedDive failed to engage or consume O2");
+    }
+
+    // 3.11 Live 3D NPCs, Sensory AI, Portcullis Lever, Minecart, Sluice Capstan & Live Hammer Excavation
+    {
+        runtime::InfiniteWorldStreamer live_stream(seed, 1u);
+        float px = 16.384f, py = 12.4f, pz = 16.384f;
+        live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        const auto p0 = live_stream.ensure_plan(0, 0, 0);
+        CHECK(live_stream.active_entity_count() >= 3u);
+
+        // 1. Speak with Warden-Surveyor Torvath at (hub_cx + 2.6, floor_y, hub_cz - 2.4)
+        {
+            const float npc_x = p0->hub_cx + 2.6f;
+            const float npc_y = p0->floor_y + 0.85f;
+            const float npc_z = p0->hub_cz - 2.4f;
+            const float cam_x = npc_x - 1.8f, cam_y = npc_y, cam_z = npc_z;
+            const std::string pr = live_stream.peek_interaction_prompt(cam_x, cam_y, cam_z, 1.0f, 0.0f, 0.0f);
+            CHECK_MSG(pr.find("[E]") != std::string::npos, "Missing NPC interaction prompt, got: " + pr);
+            runtime::FpsControllerState ictrl{};
+            const auto ir = live_stream.try_interact(cam_x, cam_y, cam_z, 1.0f, 0.0f, 0.0f, &ictrl);
+            CHECK(ir.triggered && !ir.klatt_speech_text.empty());
+        }
+
+        // 2. Collect Surveyor's Parchment Map at (hub_cx + 3.4, floor_y + 0.52, hub_cz - 3.2)
+        {
+            const float mx = p0->hub_cx + 3.4f, my = p0->floor_y + 0.82f, mz = p0->hub_cz - 3.2f;
+            runtime::FpsControllerState ictrl{};
+            const auto ir = live_stream.try_interact(mx - 1.5f, my, mz, 1.0f, 0.0f, 0.0f, &ictrl);
+            CHECK(ir.triggered && ir.item_collected && ictrl.collected_maps == 1u);
+        }
+
+        // 3. Push Riveted Ore Minecart in DelverMine (1,0,0)
+        live_stream.teleport_to_chunk(1, 0, 0, px, py, pz, true);
+        const auto p_mine = live_stream.ensure_plan(1, 0, 0);
+        {
+            float rail_gx = p_mine->hub_cx;
+            if (p_mine->portal_down && std::fabs(rail_gx - p_mine->down_shaft_x) < p_mine->down_shaft_r + 1.4f) {
+                rail_gx = p_mine->down_shaft_x + ((p_mine->hub_cx >= p_mine->down_shaft_x) ? (p_mine->down_shaft_r + 1.5f) : -(p_mine->down_shaft_r + 1.5f));
+            }
+            const float cx_l = (rail_gx - 32.768f);
+            const float cy_l = p_mine->floor_y + 0.90f;
+            const float cz_l = p_mine->hub_cz - 1.8f;
+            runtime::FpsControllerState ictrl{};
+            const auto ir = live_stream.try_interact(cx_l, cy_l, cz_l + 1.8f, 0.0f, 0.0f, -1.0f, &ictrl);
+            CHECK_MSG(ir.triggered && ir.minecart_pushed, "Failed to push riveted minecart in (1,0,0)");
+            live_stream.step_living_entities(cx_l, cy_l, cz_l + 1.8f, ictrl, 0.05f);
+        }
+
+        // 4. Turn Cast-Iron Hydraulic Sluice Capstan in FloodedGrotto (0,-1,0)
+        live_stream.teleport_to_chunk(0, -1, 0, px, py, pz, true);
+        const auto p_fl = live_stream.ensure_plan(0, -1, 0);
+        {
+            const float w_before = live_stream.effective_chunk_water_y(*p_fl);
+            const float sx_l = p_fl->hub_cx - 5.4f;
+            const float sz_l = p_fl->hub_cz - 4.8f;
+            const float sy_l = (p_fl->water_y - (-32.768f)) + 0.70f;
+            runtime::FpsControllerState ictrl{};
+            const auto ir = live_stream.try_interact(sx_l + 1.6f, sy_l, sz_l, -1.0f, 0.0f, 0.0f, &ictrl);
+            CHECK_MSG(ir.triggered && ir.water_changed, "Failed to operate hydraulic sluice capstan");
+            for (int sw_i = 0; sw_i < 32; ++sw_i) {
+                live_stream.step_living_entities(sx_l + 1.6f, sy_l, sz_l, ictrl, 0.05f);
+            }
+            const float w_after = live_stream.effective_chunk_water_y(*p_fl);
+            CHECK(std::fabs(w_after - w_before) > 0.35f);
+        }
+
+        // 5. Live 128 mm Survey Hammer Excavation & Thrown Magnesium Flare
+        live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        {
+            // March diagonally NE (between cardinal portals) until within 1.5 m of solid chamber wall, then excavate!
+            const float dx_w = 0.70710678f, dz_w = -0.70710678f;
+            float hx = p0->hub_cx, hy = p0->floor_y + 1.5f, hz = p0->hub_cz;
+            for (int s = 0; s < 45; ++s) {
+                if (live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f) > 0.05f) break;
+                hx += dx_w * 0.35f;
+                hz += dz_w * 0.35f;
+            }
+            const float d_pre = live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f);
+            runtime::FpsControllerState hctrl{};
+            const auto hr = live_stream.strike_survey_hammer(hx, hy, hz, dx_w, 0.0f, dz_w, true, hctrl);
+            CHECK_MSG(hr.hit_rock && hr.carved_voxel, "Survey hammer failed to excavate chamber rock wall");
+            const float d_post = live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f);
+            CHECK_MSG(d_post < d_pre - 0.15f, "SparseChunkVolume SDF did not decrease after live excavation");
+
+            live_stream.throw_flare_or_stone(px, py, pz, 0.0f, 0.15f, -1.0f, true);
+            float imp = 0.0f;
+            for (int i = 0; i < 25; ++i) {
+                live_stream.step_living_entities(px, py, pz, hctrl, 0.03f, &imp, nullptr);
+            }
+            CHECK(live_stream.place_chalk_blaze(hx, hy, hz, dx_w, 0.0f, dz_w, 0u));
+        }
+
+        // 3.12 Flooded-Hole 3D Waterfall Continuity, Hostile Predators & Combat, Flora, Secret Vault, Piton & Transit
+        {
+            // A. Scan for a flooded chunk with an open downward drop hole (has_water && portal_down) and prove
+            //    seamless 3D waterfall curtain plunging across the -Y seam into the receiving chamber below!
+            bool found_flooded_hole = false;
+            for (std::int64_t wy_c = -1; wy_c >= -3 && !found_flooded_hole; --wy_c) {
+                for (std::int64_t wz_c = -3; wz_c <= 3 && !found_flooded_hole; ++wz_c) {
+                    for (std::int64_t wx_c = -3; wx_c <= 3 && !found_flooded_hole; ++wx_c) {
+                        const auto wp = live_stream.ensure_plan(wx_c, wy_c, wz_c);
+                        if (wp->has_water && wp->portal_down) {
+                            found_flooded_hole = true;
+                            const auto m_top = live_stream.build_chunk_mesh(wx_c, wy_c, wz_c, 0u);
+                            const auto m_bot = live_stream.build_chunk_mesh(wx_c, wy_c - 1, wz_c, 0u);
+                            CHECK(!m_top.water_vertices.empty() && !m_top.water_indices.empty());
+                            CHECK(!m_bot.water_vertices.empty() && !m_bot.water_indices.empty());
+                            float min_wy_top = 100.0f;
+                            for (const auto& wv : m_top.water_vertices) min_wy_top = std::min(min_wy_top, wv.y);
+                            float max_wy_bot = -100.0f;
+                            for (const auto& wv : m_bot.water_vertices) max_wy_bot = std::max(max_wy_bot, wv.y);
+                            CHECK_MSG(min_wy_top <= -0.25f,
+                                      "Flooded hole missing plunging 3D waterfall curtain! min_wy_top=" + std::to_string(min_wy_top));
+                            CHECK_MSG(max_wy_bot >= 32.7f,
+                                      "Lower chunk below flooded hole missing incoming 3D waterfall column! max_wy_bot=" + std::to_string(max_wy_bot));
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(found_flooded_hole, "Expected at least one chunk with (has_water && portal_down) in [-3,3]x[-3,-1]x[-3,3]");
+
+            // B. Hostile Predator (Blind Echo Stalker) melee combat & Bioluminescent Flora harvest in (0, 0, -1)
+            {
+                runtime::InfiniteWorldStreamer pred_stream(seed, 0u);
+                float ppx = 16.384f, ppy = 12.4f, ppz = 16.384f;
+                pred_stream.teleport_to_chunk(0, 0, -1, ppx, ppy, ppz, true);
+                const auto p_nc = pred_stream.ensure_plan(0, 0, -1);
+
+                const float fl_lx = p_nc->hub_cx - 5.8f;
+                const float fl_lz = (p_nc->hub_cz - (-32.768f)) - 4.6f;
+                const float fl_ly = p_nc->floor_y + 0.55f;
+                runtime::FpsControllerState fctrl{};
+                const auto ir_fl = pred_stream.try_interact(fl_lx + 1.4f, fl_ly, fl_lz, -1.0f, 0.0f, 0.0f, &fctrl);
+                CHECK_MSG(ir_fl.triggered && ir_fl.item_collected && fctrl.collected_flora == 1u,
+                          "Failed to harvest Bioluminescent Glow-Fungus Grove in (0,0,-1)");
+
+                const float st_lx = p_nc->hub_cx - 1.6f;
+                const float st_lz = (p_nc->hub_cz - (-32.768f)) - 1.4f;
+                const float st_ly = p_nc->floor_y + 0.72f;
+                runtime::FpsControllerState cctrl{};
+                bool hit_any = false, defeated = false;
+                for (int h_idx = 0; h_idx < 3; ++h_idx) {
+                    const float step_in = static_cast<float>(h_idx) * 0.85f;
+                    const auto hr_e = pred_stream.strike_survey_hammer(st_lx + 1.7f - step_in, st_ly, st_lz, -1.0f, 0.0f, 0.0f, false, cctrl);
+                    if (hr_e.hit_enemy) hit_any = true;
+                    if (hr_e.defeated_enemy) defeated = true;
+                }
+                CHECK_MSG(hit_any && defeated && cctrl.defeated_predators >= 1u,
+                          "Survey hammer melee failed to hit/defeat Echo Stalker in (0,0,-1)");
+            }
+
+            // C. Concealed SecretHollowVault (< 1.8m acoustic hollow-wall probe + live excavation breach) in (0,0,0)
+            live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+            const auto p_sv = live_stream.ensure_plan(0, 0, 0);
+            CHECK_MSG(p_sv->has_secret_vault, "AncientDungeon (0,0,0) missing SecretHollowVault");
+            if (p_sv->has_secret_vault) {
+                const float ddx = p_sv->secret_vault_x - p_sv->hub_cx;
+                const float ddz = p_sv->secret_vault_z - p_sv->hub_cz;
+                float dir_x = 0.0f, dir_z = 0.0f;
+                float probe_x = p_sv->secret_vault_x, probe_z = p_sv->secret_vault_z;
+                if (std::fabs(ddx) > std::fabs(ddz)) {
+                    dir_x = (ddx > 0.0f) ? 1.0f : -1.0f;
+                    probe_x = p_sv->hub_cx + dir_x * (p_sv->hub_rx * 0.78f - 1.15f);
+                } else {
+                    dir_z = (ddz > 0.0f) ? 1.0f : -1.0f;
+                    probe_z = p_sv->hub_cz + dir_z * (p_sv->hub_rz * 0.78f - 1.15f);
+                }
+                const float probe_y = p_sv->floor_y + 1.55f;
+                runtime::FpsControllerState vctrl{};
+                const auto hr_probe = live_stream.strike_survey_hammer(probe_x, probe_y, probe_z, dir_x, 0.0f, dir_z, false, vctrl);
+                CHECK_MSG(hr_probe.hit_rock && hr_probe.hollow_behind && hr_probe.wall_thickness_m < 1.8f,
+                          "Acoustic hammer tap failed to detect thin hollow wall in front of SecretHollowVault! report=" + hr_probe.report);
+
+                // Breach the 0.88m ashlar wall into the concealed treasure room!
+                (void)live_stream.strike_survey_hammer(probe_x, probe_y, probe_z, dir_x, 0.0f, dir_z, true, vctrl);
+                (void)live_stream.strike_survey_hammer(probe_x + dir_x * 0.65f, probe_y, probe_z + dir_z * 0.65f, dir_x, 0.0f, dir_z, true, vctrl);
+                const float mid_wall_x = p_sv->hub_cx + dir_x * ((dir_x != 0.0f) ? (p_sv->hub_rx * 0.78f + 0.44f) : ddx);
+                const float mid_wall_z = p_sv->hub_cz + dir_z * ((dir_z != 0.0f) ? (p_sv->hub_rz * 0.78f + 0.44f) : ddz);
+                const float d_breach = live_stream.eval_local_sdf(mid_wall_x, probe_y, mid_wall_z);
+                CHECK_MSG(d_breach < -0.05f, "Excavating thin wall did not open breach into SecretHollowVault! d=" + std::to_string(d_breach));
+
+                // D. Anchor steel piton + taut guideline cord & inspect gyroscopic survey transit!
+                const float rev_x = (dir_x != 0.0f) ? -dir_x : 0.0f;
+                const float rev_z = (dir_z != 0.0f) ? -dir_z : 0.0f;
+                const float wall_opp_x = p_sv->hub_cx + rev_x * (p_sv->hub_rx * 0.78f - 1.2f);
+                const float wall_opp_z = p_sv->hub_cz + rev_z * (p_sv->hub_rz * 0.78f - 1.2f);
+                CHECK(live_stream.anchor_guideline_piton(wall_opp_x, probe_y, wall_opp_z, rev_x, 0.0f, rev_z));
+                const std::string transit_str = live_stream.inspect_survey_transit(p_sv->hub_cx, probe_y, p_sv->hub_cz, 0.5f, 0.0f);
+                CHECK(transit_str.find("[TRANSIT]") != std::string::npos && transit_str.find("SF") != std::string::npos);
+                const auto env_s = live_stream.sample_local_environment(p_sv->hub_cx, probe_y, p_sv->hub_cz, vctrl, 0.0f);
+                CHECK(env_s.o2_pct > 18.0f && env_s.safety_factor > 0.5f);
+            }
+        }
+
+        // 3.13 Smooth Non-Jumpy A* NPC Kinematics, Player Death/Respawn, & Epistemic Checkpoint Breadcrumb/Beacon
+        {
+            // A. Prove NPCs, Predators & Fauna NEVER teleport/snap position or yaw even under rapid footstep/alert transitions!
+            runtime::InfiniteWorldStreamer nav_stream(seed, 0u);
+            float npx = 16.384f, npy = 12.4f, npz = 16.384f;
+            nav_stream.teleport_to_chunk(0, 0, 0, npx, npy, npz, true);
+            (void)nav_stream.ensure_plan(0, 0, -1); // Include EchoStalker in (0,0,-1)
+
+            auto snap0 = nav_stream.snapshot_entities();
+            float max_npc_jump = 0.0f;
+            float max_npc_dyaw = 0.0f;
+            float total_npc_travel = 0.0f;
+            runtime::FpsControllerState nctrl{};
+
+            for (int step_k = 0; step_k < 160; ++step_k) {
+                // Deliberately alternate loud footsteps & player distance across the alert threshold!
+                nctrl.footstep_this_frame = ((step_k % 3) == 0);
+                nctrl.vx = nctrl.footstep_this_frame ? 4.2f : 0.0f;
+                const float test_cam_x = (step_k < 50) ? 24.5f : ((step_k < 95) ? 18.2f : 25.0f);
+                nav_stream.step_living_entities(test_cam_x, npy, 15.0f, nctrl, 0.025f);
+                auto snap1 = nav_stream.snapshot_entities();
+                for (std::size_t ei = 0; ei < snap0.size() && ei < snap1.size(); ++ei) {
+                    if (snap0[ei].id != snap1[ei].id || !snap1[ei].active) continue;
+                    if (snap1[ei].kind == runtime::InteractiveKind::NpcExplorer ||
+                        snap1[ei].kind == runtime::InteractiveKind::HostilePredator ||
+                        snap1[ei].kind == runtime::InteractiveKind::FaunaCreature) {
+                        const float d_step = std::sqrt(
+                            (snap1[ei].gx - snap0[ei].gx) * (snap1[ei].gx - snap0[ei].gx) +
+                            (snap1[ei].gy - snap0[ei].gy) * (snap1[ei].gy - snap0[ei].gy) +
+                            (snap1[ei].gz - snap0[ei].gz) * (snap1[ei].gz - snap0[ei].gz));
+                        const float dyaw = std::fabs(std::atan2(std::sin(snap1[ei].yaw - snap0[ei].yaw),
+                                                                std::cos(snap1[ei].yaw - snap0[ei].yaw)));
+                        if (snap1[ei].kind != runtime::InteractiveKind::FaunaCreature) {
+                            max_npc_jump = std::max(max_npc_jump, d_step);
+                            max_npc_dyaw = std::max(max_npc_dyaw, dyaw);
+                        }
+                        if (snap1[ei].kind == runtime::InteractiveKind::NpcExplorer &&
+                            snap1[ei].home_chunk == ChunkCoord3D{0, 0, 0}) {
+                            total_npc_travel += d_step;
+                        }
+                    }
+                }
+                snap0 = std::move(snap1);
+            }
+            CHECK_MSG(max_npc_jump < 0.20f, "NPC/Predator position jumped discontinuously! max_npc_jump=" + std::to_string(max_npc_jump));
+            CHECK_MSG(max_npc_dyaw < 0.25f, "NPC/Predator yaw snapped discontinuously! max_npc_dyaw=" + std::to_string(max_npc_dyaw));
+            CHECK_MSG(total_npc_travel > 0.85f, "NPC failed to walk smoothly along A* patrol! travel=" + std::to_string(total_npc_travel));
+
+            // B. Epistemic Checkpoint Breadcrumb & Explored-Only Return Beacon + C. Lethal Health & Checkpoint Respawn!
+            runtime::InfiniteWorldStreamer bc_stream(seed, 0u);
+            float bx = 16.384f, by = 12.4f, bz = 16.384f;
+            bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
+            const auto p0_bc = bc_stream.ensure_plan(0, 0, 0);
+            bx = p0_bc->portal_n_u - 0.5f;
+            bz = 11.8f;
+            by = p0_bc->floor_y + 1.68f;
+            runtime::FpsControllerState bctrl{};
+            const float bc_start_x = bx, bc_start_z = bz;
+
+            // Place Checkpoint Breadcrumb at (bc_start_x, by, bc_start_z)
+            const auto bc_res = bc_stream.place_checkpoint_breadcrumb(bx, by, bz, bctrl, 0.0f);
+            CHECK(bc_res.placed && bc_stream.has_checkpoint_breadcrumb());
+
+            // Epistemic Honesty Test: Teleport to distant UNEXPLORED chunk (3, 0, 3) without walking there!
+            // Activating the Beacon MUST NOT fabricate a path through unexplored solid rock!
+            float ux = 16.384f, uy = 12.4f, uz = 16.384f;
+            bc_stream.teleport_to_chunk(3, 0, 3, ux, uy, uz, true);
+            const auto bs_unexplored = bc_stream.set_breadcrumb_beacon_active(true, ux, uy, uz, bctrl, 0.0f);
+            CHECK_MSG(!bs_unexplored.path_found && bc_stream.active_beacon_waypoint_count() == 0u,
+                      "Beacon cheated across unexplored space from (3,0,3) to (0,0,0)!");
+            (void)bc_stream.set_breadcrumb_beacon_active(false, ux, uy, uz, bctrl, 0.0f);
+
+            // Return to Breadcrumb in (0,0,0) and physically walk North down the vaulted stone gallery!
+            bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
+            bx = bc_start_x; bz = bc_start_z; by = p0_bc->floor_y + 1.68f;
+            for (int step_w = 0; step_w < 80; ++step_w) {
+                const float wx = (step_w < 40) ? 0.25f : -0.20f;
+                const float wz = -1.0f;
+                bc_stream.step_fps_controller(bx, by, bz, bctrl, wx, wz, 0.0f, false, false, false, false, 0.025f, 0.0f, 0.0f);
+            }
+            const float walked_dist = std::hypot(bx - bc_start_x, bz - bc_start_z);
+            CHECK_MSG(walked_dist > 4.5f, "Player walk test did not move far enough: " + std::to_string(walked_dist));
+
+            const auto bs_explored = bc_stream.set_breadcrumb_beacon_active(true, bx, by, bz, bctrl, 2.4f);
+            CHECK_MSG(bs_explored.active && bs_explored.path_found && bs_explored.waypoint_count >= 5u && bs_explored.path_length_m >= 4.0f,
+                      "Beacon failed to compute glowing return path over explored space! msg=" + bs_explored.message);
+
+            // Verify 3D Waystone + Glowing Chevron Trail emit geometry & guide lights in build_render_scene!
+            std::vector<render::GpuPresentationVertex> r_verts;
+            std::vector<std::uint32_t> r_idx;
+            render::SceneLightsUbo r_lights{};
+            bc_stream.build_render_scene(1.5f, bx, by, bz, 0.0f, 0.0f, 0.0f, 0.0f, r_verts, r_idx, r_lights);
+            CHECK(!r_verts.empty() && r_lights.meta[0] >= 3.0f);
+
+            // C. Inflict lethal damage -> verify death state -> step collapse timer -> verify automatic Checkpoint Respawn!
+            bc_stream.apply_player_damage(bctrl, 140.0f, "Lethal fall test");
+            CHECK(bctrl.is_dead && bctrl.just_died_this_frame && bctrl.health_hp == 0.0f && bctrl.death_count == 1u);
+            bool saw_respawn_flag = false;
+            for (int d_step = 0; d_step < 75; ++d_step) {
+                bc_stream.step_fps_controller(bx, by, bz, bctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+                if (bctrl.just_respawned_this_frame) saw_respawn_flag = true;
+            }
+            const float respawn_err = std::hypot(bx - bc_start_x, bz - bc_start_z);
+            CHECK_MSG(!bctrl.is_dead && saw_respawn_flag && bctrl.health_hp == 100.0f && respawn_err < 0.25f,
+                      "Player failed to respawn at Checkpoint Breadcrumb! respawn_err=" + std::to_string(respawn_err));
+
+            // D. Operable Counterweight Hoist Cage Lift in (2, 0, 3) DelverMine vertical shaft (§9.2.2)
+            {
+                runtime::InfiniteWorldStreamer h_stream(seed, 0u);
+                float hx = 16.384f, hy = 12.4f, hz = 16.384f;
+                h_stream.teleport_to_chunk(2, 0, 3, hx, hy, hz, true);
+                const auto p4 = h_stream.ensure_plan(2, 0, 3);
+                CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down);
+                const float h_lx = (p4->down_shaft_x - 2.0f * 32.768f) + 2.1f;
+                const float h_lz = (p4->down_shaft_z - 3.0f * 32.768f);
+                const float h_ly = p4->floor_y + 1.68f;
+                runtime::FpsControllerState hctrl{};
+                const auto hir = h_stream.try_interact(h_lx, h_ly, h_lz, -1.0f, -0.1f, 0.0f, &hctrl);
+                CHECK(hir.triggered && hir.kind == runtime::InteractiveKind::HoistLift && hir.gate_toggled);
+                for (int s = 0; s < 35; ++s) {
+                    h_stream.step_living_entities(h_lx, h_ly, h_lz, hctrl, 0.025f);
+                }
+                float hoist_drop = 0.0f;
+                for (const auto& e : h_stream.snapshot_entities()) {
+                    if (e.kind == runtime::InteractiveKind::HoistLift && e.home_chunk == ChunkCoord3D{2, 0, 3}) {
+                        hoist_drop = p4->floor_y - e.gy;
+                    }
+                }
+                CHECK_MSG(hoist_drop > 2.2f, "HoistLift failed to descend smoothly down shaft! drop=" + std::to_string(hoist_drop));
+            }
+
+            // E. Telegraphed Stone Pressure Plate Trap in (0, 0, -1): Crouch-Safe, Standing-Triggered & Piton-Wedgeable (§9.1.3)
+            {
+                runtime::InfiniteWorldStreamer t_stream(seed, 0u);
+                float tx = 16.384f, ty = 12.4f, tz = 16.384f;
+                t_stream.teleport_to_chunk(0, 0, -1, tx, ty, tz, true);
+                const auto pm1 = t_stream.ensure_plan(0, 0, -1);
+                const float trap_lx = pm1->hub_cx - 2.8f;
+                const float trap_lz = (pm1->hub_cz - (-1.0f * 32.768f)) + 3.6f;
+                const float trap_ly = pm1->floor_y + 1.12f;
+                runtime::FpsControllerState tctrl{};
+                tctrl.crouching = true;
+                tctrl.eye_height_m = 1.12f;
+                runtime::LivingWorldAudioEvents tev{};
+                t_stream.step_living_entities(trap_lx, trap_ly, trap_lz, tctrl, 0.025f, nullptr, nullptr, &tev);
+                CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Crouching sneaks safely across!
+
+                tctrl.crouching = false;
+                tctrl.eye_height_m = 1.68f;
+                t_stream.step_living_entities(trap_lx, pm1->floor_y + 1.68f, trap_lz, tctrl, 0.025f, nullptr, nullptr, &tev);
+                CHECK(tev.trap_triggered && tctrl.health_hp < 85.0f); // Standing weight triggers dart trap!
+
+                const auto dis = t_stream.try_interact(trap_lx, pm1->floor_y + 1.68f, trap_lz - 1.2f, 0.0f, -0.65f, 0.76f, &tctrl);
+                CHECK(dis.triggered && dis.kind == runtime::InteractiveKind::PressureTrap);
+                tctrl.health_hp = 100.0f;
+                tev = {};
+                t_stream.step_living_entities(trap_lx, pm1->floor_y + 1.68f, trap_lz, tctrl, 0.05f, nullptr, nullptr, &tev);
+                CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Permanently wedged flush!
+            }
+
+            // F. Continuous Sluice Surge Wave & G. Hoek-Brown Over-Mining Roof Collapse (§8.1.4, §8.3.1)
+            {
+                runtime::InfiniteWorldStreamer m_stream(seed, 0u);
+                float mx = 16.384f, my = 12.4f, mz = 16.384f;
+                m_stream.teleport_to_chunk(0, -1, 0, mx, my, mz, true);
+                const auto pgrotto = m_stream.ensure_plan(0, -1, 0);
+                const float base_wy = m_stream.effective_chunk_water_y(*pgrotto);
+                const float sl_lx = pgrotto->hub_cx - 5.4f;
+                const float sl_lz = pgrotto->hub_cz - 4.8f;
+                const float sl_ly = (pgrotto->floor_y - (-32.768f)) + 1.68f;
+                runtime::FpsControllerState mctrl{};
+                const auto sir = m_stream.try_interact(sl_lx, sl_ly - 0.5f, sl_lz - 1.2f, 0.0f, -0.3f, 0.95f, &mctrl);
+                CHECK(sir.triggered && sir.kind == runtime::InteractiveKind::SluiceWheel);
+                m_stream.step_living_entities(sl_lx, sl_ly, sl_lz, mctrl, 0.05f);
+                const float mid_wy = m_stream.effective_chunk_water_y(*pgrotto);
+                CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave!
+
+                // Over-excavate rock wall in (1, 0, 0) until Hoek-Brown SF drops < 1.0 -> triggers roof breakout & talus!
+                m_stream.teleport_to_chunk(1, 0, 0, mx, my, mz, true);
+                const auto pmine = m_stream.ensure_plan(1, 0, 0);
+                bool saw_collapse = false;
+                for (int b = 0; b < 10 && !saw_collapse; ++b) {
+                    const float ang = static_cast<float>(b) * 0.42f;
+                    const float dx_b = std::cos(ang) * 0.55f, dz_b = std::sin(ang) * 0.55f;
+                    const auto hr = m_stream.strike_survey_hammer(
+                        pmine->hub_cx - 32.768f, pmine->floor_y + 1.55f, pmine->hub_cz,
+                        dx_b, -0.82f, dz_b, true, mctrl);
+                    if (hr.triggered_collapse) saw_collapse = true;
+                }
+                CHECK_MSG(saw_collapse, "Repeated over-excavation failed to trigger Hoek-Brown roof breakout & talus mound!");
+            }
+
+            // H. Adversarial Live XPBD Hanging Lantern Swing, Stacked Crates, River Current Drag, Thermoregulation & Timber Shoring (§8.1.4, §8.3, §11.3)
+            {
+                runtime::InfiniteWorldStreamer p_stream(seed, 0u);
+                float p_lx = 16.384f, p_ly = 12.4f, p_lz = 16.384f;
+                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
+                const auto props0 = p_stream.snapshot_physics_props();
+                const runtime::LivePhysicsProp* lamp_ptr = nullptr;
+                int crate_cnt = 0;
+                for (const auto& pp : props0) {
+                    if (pp.home_chunk == ChunkCoord3D{0, 0, 0}) {
+                        if (pp.kind == runtime::PhysicsPropKind::HangingLantern) lamp_ptr = &pp;
+                        else if (pp.kind == runtime::PhysicsPropKind::SupplyCrate) ++crate_cnt;
+                    }
+                }
+                CHECK_MSG(lamp_ptr != nullptr && lamp_ptr->has_tether && crate_cnt >= 2,
+                          "Chunk (0,0,0) failed to spawn XPBD HangingLantern + 2 stacked SupplyCrates!");
+
+                if (lamp_ptr) {
+                    const Vec3Mm orig_pos = lamp_ptr->body.pos_mm;
+                    const float l_lx = static_cast<float>(orig_pos.x) * 0.001f;
+                    const float l_ly = static_cast<float>(orig_pos.y) * 0.001f;
+                    const float l_lz = static_cast<float>(orig_pos.z) * 0.001f;
+                    runtime::FpsControllerState pctrl{};
+                    const auto h_res = p_stream.strike_survey_hammer(
+                        l_lx, l_ly - 0.1f, l_lz + 1.45f, 0.0f, 0.06f, -1.0f, false, pctrl);
+                    CHECK_MSG(h_res.hit_prop, "Survey hammer failed to strike XPBD HangingLantern: " + h_res.report);
+
+                    for (int s = 0; s < 16; ++s) {
+                        p_stream.step_living_entities(l_lx, l_ly - 1.2f, l_lz + 2.0f, pctrl, 0.025f);
+                    }
+                    Vec3Mm swung_pos = orig_pos;
+                    Vec3Mm anch_mm{};
+                    std::int32_t rest_mm = 1350;
+                    for (const auto& pp : p_stream.snapshot_physics_props()) {
+                        if (pp.body.id == lamp_ptr->body.id) {
+                            swung_pos = pp.body.pos_mm;
+                            anch_mm = pp.tether.world_anchor_mm;
+                            rest_mm = pp.tether.rest_length_mm;
+                            break;
+                        }
+                    }
+                    const double disp_mm = std::hypot(static_cast<double>(swung_pos.x - orig_pos.x),
+                                                      static_cast<double>(swung_pos.z - orig_pos.z));
+                    const double chain_d = std::sqrt(
+                        static_cast<double>((swung_pos.x - anch_mm.x) * (swung_pos.x - anch_mm.x)) +
+                        static_cast<double>((swung_pos.y - anch_mm.y) * (swung_pos.y - anch_mm.y)) +
+                        static_cast<double>((swung_pos.z - anch_mm.z) * (swung_pos.z - anch_mm.z)));
+                    CHECK_MSG(disp_mm > 65.0 && chain_d <= static_cast<double>(rest_mm) + 25.0,
+                              "XPBD HangingLantern failed pendulum constraint! disp_mm=" + std::to_string(disp_mm) +
+                              " chain_d=" + std::to_string(chain_d));
+                }
+
+                // Constructive Timber Shoring (+0.60 Hoek-Brown SF)
+                runtime::FpsControllerState sctrl{};
+                const float sf_before = p_stream.sample_local_environment(p_lx, p_ly, p_lz, sctrl, 0.0f).safety_factor;
+                std::string sh_status;
+                CHECK_MSG(p_stream.erect_timber_shoring(p_lx, p_ly, p_lz, 0.0f, -1.0f, &sh_status),
+                          "Failed to erect timber shoring: " + sh_status);
+                const float sf_after = p_stream.sample_local_environment(p_lx, p_ly, p_lz, sctrl, 0.0f).safety_factor;
+                CHECK(p_stream.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 1u);
+                CHECK_MSG(sf_after >= sf_before + 0.55f, "Timber shoring failed to increase Hoek-Brown SF!");
+
+                // Hydrodynamic Mill-River Current Drag in SubterraneanSettlement (0, 0, 1)
+                p_stream.teleport_to_chunk(0, 0, 1, p_lx, p_ly, p_lz, true);
+                const auto pset = p_stream.ensure_plan(0, 0, 1);
+                float rx_l = pset->hub_cx - 4.8f; // Upstream West of arched bridge
+                float rz_l = pset->hub_cz - 32.768f;
+                float ry_l = (pset->water_y - 0.65f) + 1.68f;
+                runtime::FpsControllerState rctrl{};
+                for (int s = 0; s < 20; ++s) {
+                    p_stream.step_fps_controller(rx_l, ry_l, rz_l, rctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.025f);
+                }
+                CHECK_MSG(rctrl.in_water && rctrl.vx > 0.06f && rctrl.wetness > 30.0f && rctrl.body_temp_c < 37.0f,
+                          "Settlement millrace failed to apply Eastward hydrodynamic drag & cold-water thermoregulation! vx=" +
+                          std::to_string(rctrl.vx) + " wet=" + std::to_string(rctrl.wetness));
+
+                // Radiant Brazier Drying & Re-Warming in (0, 0, 0)
+                const float chilled_temp = rctrl.body_temp_c;
+                const float soaked_wet = rctrl.wetness;
+                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
+                const auto p0_warm = p_stream.ensure_plan(0, 0, 0);
+                float wx_l = p0_warm->hub_cx - 2.6f; // Next to lit dungeon brazier at (-3.4, -3.2)
+                float wz_l = p0_warm->hub_cz - 2.6f;
+                float wy_l = p0_warm->floor_y + 1.68f;
+                for (int s = 0; s < 40; ++s) {
+                    p_stream.step_fps_controller(wx_l, wy_l, wz_l, rctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f);
+                }
+                CHECK_MSG(rctrl.wetness < soaked_wet - 5.0f && rctrl.body_temp_c > chilled_temp,
+                          "Radiant brazier failed to dry clothing & warm core body temperature!");
+            }
+        }
+    }
+
+    // 3.15 Surface Nets Closed 2-Manifold Topology, Non-Degenerate Triangles & Cross-Thread Mesh Identity
+    {
+        auto enclosed_sphere_sdf = [](Vec3Mm g_mm) -> float {
+            const float dx = static_cast<float>(g_mm.x - 16'384LL) * 0.001f;
+            const float dy = static_cast<float>(g_mm.y - 16'384LL) * 0.001f;
+            const float dz = static_cast<float>(g_mm.z - 16'384LL) * 0.001f;
+            return std::sqrt(dx * dx + dy * dy + dz * dz) - 7.5f;
+        };
+
+        for (std::uint8_t lod : {std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
+            const auto sm = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, lod, enclosed_sphere_sdf);
+            CHECK(!sm.vertices.empty() && !sm.indices.empty() && (sm.indices.size() % 3u) == 0u);
+
+            bool all_finite_unit = true;
+            for (const auto& v : sm.vertices) {
+                const float nl = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+                    !std::isfinite(nl) || std::fabs(nl - 1.0f) > 1e-3f) {
+                    all_finite_unit = false;
+                    break;
+                }
+            }
+            CHECK_MSG(all_finite_unit, "Non-finite vertex or non-unit normal at LOD" + std::to_string(lod));
+
+            bool no_degenerate_tris = true;
+            std::map<std::pair<std::uint32_t, std::uint32_t>, int> half_edges;
+            for (std::size_t t = 0; t + 2u < sm.indices.size(); t += 3u) {
+                const std::uint32_t i0 = sm.indices[t + 0u];
+                const std::uint32_t i1 = sm.indices[t + 1u];
+                const std::uint32_t i2 = sm.indices[t + 2u];
+                if (i0 == i1 || i1 == i2 || i2 == i0 ||
+                    i0 >= sm.vertices.size() || i1 >= sm.vertices.size() || i2 >= sm.vertices.size()) {
+                    no_degenerate_tris = false;
+                    break;
+                }
+                const auto& a = sm.vertices[i0];
+                const auto& b = sm.vertices[i1];
+                const auto& c = sm.vertices[i2];
+                const float e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+                const float e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+                const float cx = e1y * e2z - e1z * e2y;
+                const float cy = e1z * e2x - e1x * e2z;
+                const float cz = e1x * e2y - e1y * e2x;
+                const float area2 = std::sqrt(cx * cx + cy * cy + cz * cz);
+                if (!std::isfinite(area2) || area2 <= 1e-6f) {
+                    no_degenerate_tris = false;
+                    break;
+                }
+                if (lod == 0u) {
+                    ++half_edges[{i0, i1}];
+                    ++half_edges[{i1, i2}];
+                    ++half_edges[{i2, i0}];
+                }
+            }
+            CHECK_MSG(no_degenerate_tris, "Degenerate triangle detected at LOD" + std::to_string(lod));
+
+            if (lod == 0u) {
+                bool closed_manifold = !half_edges.empty();
+                for (const auto& [he, cnt] : half_edges) {
+                    auto twin = half_edges.find({he.second, he.first});
+                    if (cnt != 1 || twin == half_edges.end() || twin->second != 1) {
+                        closed_manifold = false;
+                        break;
+                    }
+                }
+                CHECK_MSG(closed_manifold, "Enclosed LOD0 Surface Nets sphere failed closed 2-manifold half-edge pairing");
+            }
+        }
+
+        // Cross-thread determinism for full chunk mesh extraction (1 thread vs 4 threads), including SubterraneanSettlement (0,0,1)!
+        runtime::InfiniteWorldStreamer st1(seed, 1u);
+        runtime::InfiniteWorldStreamer st4(seed, 4u);
+        for (const ChunkCoord3D cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{0, 0, -1}, ChunkCoord3D{0, 0, 1}}) {
+            for (std::uint8_t lod : {std::uint8_t{0}, std::uint8_t{1}}) {
+                const auto m1 = st1.build_chunk_mesh(cc.x, cc.y, cc.z, lod);
+                const auto m4 = st4.build_chunk_mesh(cc.x, cc.y, cc.z, lod);
+                CHECK(m1.vertices.size() == m4.vertices.size() && !m1.vertices.empty());
+                CHECK(m1.indices == m4.indices);
+                CHECK(std::memcmp(m1.vertices.data(), m4.vertices.data(),
+                                  m1.vertices.size() * sizeof(render::GpuPresentationVertex)) == 0);
+                CHECK(m1.water_vertices.size() == m4.water_vertices.size());
+                CHECK(m1.water_indices == m4.water_indices);
+                if (!m1.water_vertices.empty()) {
+                    CHECK(std::memcmp(m1.water_vertices.data(), m4.water_vertices.data(),
+                                      m1.water_vertices.size() * sizeof(render::GpuPresentationVertex)) == 0);
+                }
+            }
+        }
+
+        // 3.16 SubterraneanSettlement (0,0,1) Architectural Districts, Non-Degeneracy & Parabolic Bridge Walkability (§9.3)
+        const auto p_settle = st1.ensure_plan(0, 0, 1);
+        CHECK(p_settle->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
+        CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());
+        CHECK(p_settle->settlement.hydraulics.has_arched_bridge);
+        CHECK(p_settle->settlement.hydraulics.bridge_perpendicular_to_river);
+        CHECK(p_settle->settlement.hydraulics.bridge_approach_clearance_mm >= 3200);
+        CHECK(p_settle->settlement.hydraulics.has_inverted_u_siphon);
+        CHECK(p_settle->settlement.hydraulics.has_undershot_waterwheel);
+
+        const auto m_settle = st1.build_chunk_mesh(0, 0, 1, 0u);
+        CHECK(!m_settle.vertices.empty() && !m_settle.water_vertices.empty());
+        bool settle_tris_valid = true;
+        for (std::size_t t = 0; t + 2u < m_settle.indices.size(); t += 3u) {
+            const auto& va = m_settle.vertices[m_settle.indices[t + 0u]];
+            const auto& vb = m_settle.vertices[m_settle.indices[t + 1u]];
+            const auto& vc = m_settle.vertices[m_settle.indices[t + 2u]];
+            const float e1x = vb.x - va.x, e1y = vb.y - va.y, e1z = vb.z - va.z;
+            const float e2x = vc.x - va.x, e2y = vc.y - va.y, e2z = vc.z - va.z;
+            const float cx_n = e1y * e2z - e1z * e2y;
+            const float cy_n = e1z * e2x - e1x * e2z;
+            const float cz_n = e1x * e2y - e1y * e2x;
+            const float area2 = std::sqrt(cx_n * cx_n + cy_n * cy_n + cz_n * cz_n);
+            if (!std::isfinite(area2) || area2 <= 1e-6f) {
+                settle_tris_valid = false;
+                break;
+            }
+        }
+        CHECK_MSG(settle_tris_valid, "SubterraneanSettlement (0,0,1) mesh emitted a degenerate triangle");
+
+        // Walk North-to-South across the Parabolic Arched Stone Bridge over the flowing river in (0,0,1):
+        // player must climb the arch crown smoothly and stay completely dry above the river channel!
+        runtime::InfiniteWorldStreamer br_stream(seed, 0u);
+        float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
+        br_stream.teleport_to_chunk(0, 0, 1, br_x, br_y, br_z, true);
+        br_x = p_settle->hub_cx;
+        br_z = (p_settle->hub_cz - 32.768f) - 4.4f;
+        br_y = p_settle->floor_y + 1.68f;
+        runtime::FpsControllerState br_ctrl{};
+        float peak_eye_y = br_y;
+        bool stayed_dry = true;
+        for (int s = 0; s < 90; ++s) {
+            br_stream.step_fps_controller(br_x, br_y, br_z, br_ctrl, 0.0f, 1.0f, 0.0f, false, false, false, false, 0.025f);
+            peak_eye_y = std::max(peak_eye_y, br_y);
+            if (br_ctrl.swimming || br_ctrl.diving) stayed_dry = false;
+        }
+        CHECK_MSG(stayed_dry && br_z > (p_settle->hub_cz - 32.768f) + 3.6f && peak_eye_y > p_settle->floor_y + 1.68f + 0.35f,
+                  "Player failed to cross Parabolic Arched Stone Bridge dry! br_z=" + std::to_string(br_z) + " peak_y=" + std::to_string(peak_eye_y));
+    }
+}
+
+
+} // namespace islwe::tests
