@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
-![Version: 2.2.0](https://img.shields.io/badge/Version-2.2.0-2ea44f.svg)
+![Version: 2.3.0](https://img.shields.io/badge/Version-2.3.0-2ea44f.svg)
 
 ![First-Person Subterranean Settlement Gameplay HUD, Arched Bridge, Waterwheel Forge, and Multi-Slice Radar](docs/images/08_gameplay_hud_settlement.png)
 
@@ -143,7 +143,7 @@ See [`docs/CONTROLS.md`](docs/CONTROLS.md) for full gameplay, CLI, QA Workbench,
 
 ## Executable Suite & Verification
 
-All 8 executables report version `2.2.0` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex or 64-bit decimal `--seed` values:
+All 8 executables report version `2.3.0` via `--version`, accept `--help` (exit `0`), and accept 128-bit hex or 64-bit decimal `--seed` values:
 
 | Executable | Purpose | Verified Command Example |
 | :--- | :--- | :--- |
@@ -171,7 +171,7 @@ All 8 executables report version `2.2.0` via `--version`, accept `--help` (exit 
 | `gate_7_media_audio_klatt_bidi` | All Part 13 solvers (CSG, Catmull-Clark/Loop, LSCM+Skyline, L-system, heat skinning, XPBD cloth), 27 recipes, 12 PBR classes, NHPP ambiences, FDN/Sabine/ITD/pinna, DP music, `Q16.16` Klatt (`744`-word lexicon), `AudioDevice`, CPU renderer & platform key/gamepad tests, `UserSettings` JSON, full Latin Extended-A + UAX #9 Bidi | `257` | `865` |
 | `gate_8_vulkan_shadowed_ggx_screenshots` | Live Vulkan 1.3 dynamic rendering + Sync2 + `vkQueueSubmit2` + legacy `VkRenderPass` + non-sRGB/RGBA + Low-tier shadow skip, 54B BMP header validation, sRGB-calibrated HUD text legibility, all 19 committed `256×144` reference PPM checks (`--skip-gpu` exits `77`) | `90` | `176` |
 | **Gates 1–7 Headless Subtotal** | **Zero-GPU CPU Verification Suite (`0` failures)** | **`1,334`** | **`7,328`** |
-| **Full 8-Gate Total** | **Complete CPU + Live Vulkan 1.3 Suite (`0` failures on `feat/conformance-2.3.0`)** | **`1,424`** | **`7,504`** |
+| **Full 8-Gate Total** | **Complete CPU + Live Vulkan 1.3 Suite (`0` failures on `v2.3.0`)** | **`1,424`** | **`7,504`** |
 
 ### Measured Benchmarks (`islwe_bench` & `islwe_game --verify-budgets`)
 
@@ -181,7 +181,7 @@ All 8 executables report version `2.2.0` via `--version`, accept `--help` (exit 
 Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py) (verified in CI against drift).
 
 - **CI Source:** [GitHub Actions run `47702889530`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/47702889530) on commit `78aa36e` (2026-12-06); median of `3` runs per runner.
-- **Local Hardware Source:** 11th Gen Intel Core i5-1135G7 @ 2.40 GHz (Windows 10 x64, MSVC Determinism (/O2 /fp:strict), GPU `Intel(R) Iris(R) Xe Graphics`), commit `feat/conformance-2.3.0` (2026-12-07); median of `3` runs, `300` measured frames.
+- **Local Hardware Source:** 11th Gen Intel Core i5-1135G7 @ 2.40 GHz (Windows 10 x64, MSVC Determinism (/O2 /fp:strict), GPU `Intel(R) Iris(R) Xe Graphics`), commit `8a9ec7d` (2026-12-07); median of `3` runs, `300` measured frames.
 
 | Metric | Spec Budget (§19.2) | Enforced in CI | Windows MSVC (CI) | Linux GCC 14 (CI) | Linux Clang 18 (CI) | Local Hardware |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |

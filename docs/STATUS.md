@@ -5,7 +5,7 @@
 ## Summary Counts (Derived from [`docs/CONFORMANCE.md`](CONFORMANCE.md))
 
 - **Implementation Status (20 Parts):** **`20` Implemented** (all 20 specification parts are implemented and wired into shipped executables under `apps/`), **`0` Library and tests only**, **`0` Not implemented**.
-- **Automated Verification Snapshot (Current `feat/conformance-2.3.0` local CPU + Live Vulkan 1.3 GPU suite):**
+- **Automated Verification Snapshot (Current `main` / `v2.3.0` local CPU + Live Vulkan 1.3 GPU suite):**
   - **Full 8-Gate Suite (`islwe_tests`):** **`7,504` executed assertions across `1,424` distinct check sites** (`0` failures) — comprising **Gates 1–7 (`7,328` assertions across `1,334` sites)** and **Gate 8 (`176` assertions across `90` sites)** executed live on `Intel(R) Iris(R) Xe Graphics` (Vulkan 1.3 dynamic rendering, Sync2, `vkQueueSubmit2`, legacy `VkRenderPass` fallback, non-sRGB/RGBA fallbacks, Low-tier shadow skip, sRGB-calibrated HUD legibility, and all **19** committed `256×144` reference PPM checks).
   - **Multi-Preset Determinism & Lint:** Bit-identical golden hashes verified across **all 4 build presets (`determinism == release == dev == headless`)** on all 5 canonical seeds (`scripts/verify_golden_hashes.py`, `70/70` full-build hashes), UTF-8/no-BOM/LF & `<cmath>`/`StableId` lint (`scripts/check_hygiene_and_determinism.py`), clickable TOC & verbatim §16.3 shader sync (`scripts/sync_spec.py --check`), and 300-frame Iris Xe GPU profiling (`High` GPU `p50`: `64.13 ms -> 23.98 ms`; `Low` GPU `p50`: `47.95 ms -> 12.06 ms` / `p95`: `14.70 ms`, `audio_underflows == 0`, `main_thread_mesh_stalls == 0`).
   - **Remaining Remote CI & Physical-Hardware Boundaries:** GitHub Actions CI/CD (Linux GCC 14 / Clang 18 cross-compiler matrix, TSan, coverage, ASan/UBSan) remains disabled pending owner authorization; physical Linux desktop/speaker/USB-gamepad sessions and discrete desktop GPU `60 FPS High` checks remain manual (Section 2).
@@ -26,7 +26,7 @@
 
 | Level | Meaning |
 | :--- | :--- |
-| **Verified (Local CPU+GPU)** | Verified locally on `feat/conformance-2.3.0` across all 8 gates (`7,504` assertions / `1,424` sites, incl. live Vulkan 1.3 Gate 8), 4-preset `verify_golden_hashes.py`, lint/sync scripts, 300-frame Iris Xe GPU profiling, and CLI smoke tests. |
+| **Verified (Local CPU+GPU)** | Verified locally on `main` (`v2.3.0`) across all 8 gates (`7,504` assertions / `1,424` sites, incl. live Vulkan 1.3 Gate 8), 4-preset `verify_golden_hashes.py`, lint/sync scripts, 300-frame Iris Xe GPU profiling, and CLI smoke tests. |
 | **Manual HW / Remote CI** | Verified locally on Windows MSVC + Intel Iris Xe GPU; remaining checks are physical Linux desktop/speaker/gamepad sessions, discrete desktop GPU `60 FPS High`, or remote Linux GCC/Clang CI (currently disabled by owner). |
 
 ---
@@ -60,9 +60,9 @@
 
 ## 2. Manual Physical-Hardware & Remote CI Verification Checklist
 
-*(Last reviewed: `2026-12-07` on branch `feat/conformance-2.3.0`.)*
+*(Last reviewed: `2026-12-07` on `main` / `v2.3.0`.)*
 
-- [x] **Local heavy verification completed (`2026-12-07`, `feat/conformance-2.3.0`):** 4-preset cross-configuration determinism (`Dev == Release == Determinism == Headless`, 5/5 canonical seeds), full 8-gate suite (`7,504/7,504` across `1,424` sites, 0 failures) including live Vulkan 1.3 Gate 8 across all 19 committed `256×144` PPM refs, 300-frame Intel Iris Xe per-pass GPU profiling & optimization (`High`: `64.13 -> 23.98 ms`; `Low`: `47.95 -> 12.06 ms`), 10,000-tick exact water + 8-species gas conservation sweep, active-play save/load round-trip (`AP2-D24`), and lossless `1280×720` gallery PNG refresh (`14.55 -> 9.06 MiB`).
+- [x] **Local heavy verification completed (`2026-12-07`, `v2.3.0`):** 4-preset cross-configuration determinism (`Dev == Release == Determinism == Headless`, 5/5 canonical seeds), full 8-gate suite (`7,504/7,504` across `1,424` sites, 0 failures) including live Vulkan 1.3 Gate 8 across all 19 committed `256×144` PPM refs, 300-frame Intel Iris Xe per-pass GPU profiling & optimization (`High`: `64.13 -> 23.98 ms`; `Low`: `47.95 -> 12.06 ms`), 10,000-tick exact water + 8-species gas conservation sweep, active-play save/load round-trip (`AP2-D24`), and lossless `1280×720` gallery PNG refresh (`14.55 -> 9.06 MiB`).
 - [ ] **Remote CI/CD cross-compiler & sanitizer matrix (disabled pending owner authorization):** Re-enable GitHub Actions to run Linux GCC 14 + Clang 18 `cross-compiler-determinism`, `cross-config-determinism`, `linux-sanitizers` (ASan+UBSan+LSan+libFuzzer), `linux-tsan`, `linux-coverage`, and `format-and-tidy` (`clang-format-18` + `clang-tidy-18`).
 - [ ] **Physical Linux speaker audio auditioning:** Run `./play_game.sh` on a Linux desktop with PipeWire/ALSA speakers; verify clean `48 kHz` footsteps, cavern reverb, and Klatt speech (`V`) with zero dropouts or clipping.
 - [ ] **Physical Linux desktop interactive session (Wayland & X11):** Run `./play_game.sh`, `./open_showcase.sh`, and `./open_editor.sh` on both a live Wayland compositor (`[ISLWE] platform_backend=wayland`) and X11/XWayland (`ISLWE_PLATFORM_BACKEND=xcb`); verify pointer capture (`M`), keyboard look/move, and live window resizing.

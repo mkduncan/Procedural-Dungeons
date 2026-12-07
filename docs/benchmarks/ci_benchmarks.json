@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "engine_version": "2.2.0",
+  "engine_version": "2.3.0",
   "ci": {
     "run_id": "47702889530",
     "run_url": "https://github.com/mkduncan/Procedural-Dungeons/actions/runs/47702889530",
@@ -197,7 +197,7 @@
     "machine": "11th Gen Intel Core i5-1135G7 @ 2.40 GHz",
     "os": "Windows 10 x64, MSVC Determinism (/O2 /fp:strict)",
     "gpu": "Intel(R) Iris(R) Xe Graphics",
-    "commit": "feat/conformance-2.3.0",
+    "commit": "8a9ec7d",
     "date": "2026-12-07",
     "bench": {
       "audio_block_avg_us": 36,

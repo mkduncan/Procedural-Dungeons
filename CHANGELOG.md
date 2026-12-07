@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-07
+
 ### Security
 - Fixed `uint64_t` integer-wrap bounds checks in `islwe_persistence/src/container_v2.cpp` and `islwe_tools_common/src/tools_common.cpp` (`verify_islwepak`), bounded `ReplaySession` `end_tick`, rejected Windows trailing-dot/space executable extensions in `islwe_world/src/mod_sandbox.cpp`, rejected duplicate JSON keys in `islwe_core/src/utf8_json.cpp`, hardened `LoopbackQaServer` (64 KiB line cap, `MSG_NOSIGNAL`, `SO_EXCLUSIVEADDRUSE`, port-range checks, post-reset client recovery), and added 5 libFuzzer targets under `tests/fuzz/`.
 - Updated GitHub Actions dependencies via Dependabot (`actions/checkout` `7.0.1`, `actions/cache` `6.1.0`, `actions/upload-artifact` `7.0.2`, `actions/download-artifact` `8.0.2`), added grouped weekly Dependabot updates, pinned `ilammy/msvc-dev-cmd` comment (`v1.13.0`), added PR-only `cancel-in-progress`, explicit `timeout-minutes` on every workflow job, `linux-tsan`, `cross-config-determinism`, `linux-coverage`, CI libFuzzer smoke runs, `ldd` shared-library allowlist verification in `scripts/package_linux_release.sh`, and CI-gated idempotent release publishing in `.github/workflows/release.yml`.
@@ -85,7 +87,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Initial public baseline of Procedural-Dungeons (ISLWE): 17 engine libraries across 8 dependency layers, 2 application-support static libraries (`islwe_debug_deck`, `islwe_infinite_streamer`), 8 executables (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`), and an 8-gate C++23 verification suite.
 
-[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/mkduncan/Procedural-Dungeons/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mkduncan/Procedural-Dungeons/compare/176529ef764ced94ebaae3d64f433d26b937d922...v2.1.0
 [2.0.0]: https://github.com/mkduncan/Procedural-Dungeons/commit/176529ef764ced94ebaae3d64f433d26b937d922
