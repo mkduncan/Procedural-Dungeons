@@ -2,6 +2,7 @@
 #include "islwe/math/noise.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 
 namespace islwe::geometry {
@@ -12,9 +13,56 @@ inline std::int64_t iabs64(std::int64_t v) noexcept {
     return (v < 0) ? -v : v;
 }
 
+inline std::uint32_t fast_isqrt64(std::uint64_t x) noexcept {
+    if (x == 0ull) return 0u;
+    std::uint64_t rem = x;
+    std::uint64_t res = 0ull;
+    const unsigned shift = static_cast<unsigned>(std::bit_width(x) - 1) & ~1u;
+    std::uint64_t bit = 1ull << shift;
+    while (bit != 0ull) {
+        if (rem >= res + bit) {
+            rem -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return static_cast<std::uint32_t>(res);
+}
+
+inline std::int64_t hypot2_mm(std::int64_t a, std::int64_t b) noexcept {
+    const std::uint64_t ua = static_cast<std::uint64_t>(iabs64(a));
+    const std::uint64_t ub = static_cast<std::uint64_t>(iabs64(b));
+    if ((ua | ub) <= 2'000'000'000ull) {
+        return static_cast<std::int64_t>(fast_isqrt64(ua * ua + ub * ub));
+    }
+    return static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(a, a), wide_mul_i64(b, b))));
+}
+
 inline std::int64_t vec_len_mm(Vec3Mm v) noexcept {
+    const std::uint64_t ax = static_cast<std::uint64_t>(iabs64(v.x));
+    const std::uint64_t ay = static_cast<std::uint64_t>(iabs64(v.y));
+    const std::uint64_t az = static_cast<std::uint64_t>(iabs64(v.z));
+    if ((ax | ay | az) <= 2'000'000'000ull) {
+        return static_cast<std::int64_t>(fast_isqrt64(ax * ax + ay * ay + az * az));
+    }
     const WideInt128 sq = wide_add(wide_add(wide_mul_i64(v.x, v.x), wide_mul_i64(v.y, v.y)), wide_mul_i64(v.z, v.z));
     return static_cast<std::int64_t>(isqrt128(sq));
+}
+
+inline std::int64_t fast_aabb_dist_mm(const AabbMm& b, Vec3Mm p) noexcept {
+    const std::int64_t dx = (p.x < b.min.x) ? (b.min.x - p.x) : ((p.x > b.max.x) ? (p.x - b.max.x) : 0LL);
+    const std::int64_t dy = (p.y < b.min.y) ? (b.min.y - p.y) : ((p.y > b.max.y) ? (p.y - b.max.y) : 0LL);
+    const std::int64_t dz = (p.z < b.min.z) ? (b.min.z - p.z) : ((p.z > b.max.z) ? (p.z - b.max.z) : 0LL);
+    if ((dx | dy | dz) == 0LL) return 0LL;
+    const std::uint64_t ux = static_cast<std::uint64_t>(dx);
+    const std::uint64_t uy = static_cast<std::uint64_t>(dy);
+    const std::uint64_t uz = static_cast<std::uint64_t>(dz);
+    if ((ux | uy | uz) <= 2'000'000'000ull) {
+        return static_cast<std::int64_t>(fast_isqrt64(ux * ux + uy * uy + uz * uz));
+    }
+    return b.distance_lower_bound_mm(p);
 }
 
 inline Vec3Mm normalize_q16(Vec3Mm v) noexcept {
@@ -31,6 +79,11 @@ inline Vec3Mm cross_q16(Vec3Mm a, Vec3Mm b) noexcept {
 }
 
 inline std::int64_t dot_mm_q16(Vec3Mm mm, Vec3Mm q16) noexcept {
+    const std::uint64_t m_max = static_cast<std::uint64_t>(iabs64(mm.x)) | static_cast<std::uint64_t>(iabs64(mm.y)) |
+                                static_cast<std::uint64_t>(iabs64(mm.z));
+    if (m_max <= 10'000'000'000ull) {
+        return (mm.x * q16.x + mm.y * q16.y + mm.z * q16.z) >> 16;
+    }
     const WideInt128 s =
         wide_add(wide_add(wide_mul_i64(mm.x, q16.x), wide_mul_i64(mm.y, q16.y)), wide_mul_i64(mm.z, q16.z));
     return static_cast<std::int64_t>((s.lo >> 16) | (s.hi << 48));
@@ -101,6 +154,12 @@ SdfGraph::NodeId SdfGraph::add_box(Vec3Mm center_mm, Vec3Mm half_extents_mm) {
     n.bounds = AabbMm{Vec3Mm{center_mm.x - n.b.x, center_mm.y - n.b.y, center_mm.z - n.b.z},
                       Vec3Mm{center_mm.x + n.b.x, center_mm.y + n.b.y, center_mm.z + n.b.z}};
     n.has_bounds = true;
+    const std::int64_t r_min = std::min({n.b.x, n.b.y, n.b.z});
+    const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
+    n.lb_scale_q16 = static_cast<std::int32_t>(
+        wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(r_min)), 16),
+                   wide_from_u64(static_cast<std::uint64_t>(r_max)))
+            .lo);
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -115,6 +174,12 @@ SdfGraph::NodeId SdfGraph::add_ellipsoid(Vec3Mm center_mm, Vec3Mm radii_mm) {
     n.bounds = AabbMm{Vec3Mm{center_mm.x - n.b.x, center_mm.y - n.b.y, center_mm.z - n.b.z},
                       Vec3Mm{center_mm.x + n.b.x, center_mm.y + n.b.y, center_mm.z + n.b.z}};
     n.has_bounds = true;
+    const std::int64_t r_min = std::min({n.b.x, n.b.y, n.b.z});
+    const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
+    n.lb_scale_q16 = static_cast<std::int32_t>(
+        wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(r_min)), 16),
+                   wide_from_u64(static_cast<std::uint64_t>(r_max)))
+            .lo);
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -267,6 +332,7 @@ SdfGraph::NodeId SdfGraph::add_sweep(std::span<const Vec3Mm> control_points, std
     n.sweep_count = static_cast<std::uint32_t>(sweep_frames_.size()) - n.sweep_offset;
     n.has_bounds = has_any;
     n.bounds = total_bounds;
+    n.lb_scale_q16 = (profile == PassageProfile::PhreaticTube) ? 65536 : 26214; // 0.39999 <= 0.4 conservative
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -280,6 +346,8 @@ SdfGraph::NodeId SdfGraph::add_union(NodeId a, NodeId b) {
     n.has_bounds = nodes_[a].has_bounds && nodes_[b].has_bounds;
     if (n.has_bounds) {
         n.bounds = AabbMm::unite(nodes_[a].bounds, nodes_[b].bounds);
+        n.lb_scale_q16 = std::min(nodes_[a].lb_scale_q16, nodes_[b].lb_scale_q16);
+        n.lb_bias_mm = std::min(nodes_[a].lb_bias_mm, nodes_[b].lb_bias_mm);
     }
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -299,12 +367,19 @@ SdfGraph::NodeId SdfGraph::add_intersect(NodeId a, NodeId b) {
                           Vec3Mm{std::min(nodes_[a].bounds.max.x, nodes_[b].bounds.max.x),
                                  std::min(nodes_[a].bounds.max.y, nodes_[b].bounds.max.y),
                                  std::min(nodes_[a].bounds.max.z, nodes_[b].bounds.max.z)}};
+        n.lb_scale_q16 =
+            static_cast<std::int32_t>(math::mul_q16(std::min(nodes_[a].lb_scale_q16, nodes_[b].lb_scale_q16), 37837LL));
+        n.lb_bias_mm = std::min(nodes_[a].lb_bias_mm, nodes_[b].lb_bias_mm);
     } else if (nodes_[a].has_bounds) {
         n.has_bounds = true;
         n.bounds = nodes_[a].bounds;
+        n.lb_scale_q16 = nodes_[a].lb_scale_q16;
+        n.lb_bias_mm = nodes_[a].lb_bias_mm;
     } else if (nodes_[b].has_bounds) {
         n.has_bounds = true;
         n.bounds = nodes_[b].bounds;
+        n.lb_scale_q16 = nodes_[b].lb_scale_q16;
+        n.lb_bias_mm = nodes_[b].lb_bias_mm;
     } else {
         n.has_bounds = false;
     }
@@ -320,6 +395,8 @@ SdfGraph::NodeId SdfGraph::add_subtract(NodeId a, NodeId b) {
     n.child_b = b;
     n.has_bounds = nodes_[a].has_bounds;
     n.bounds = nodes_[a].bounds;
+    n.lb_scale_q16 = nodes_[a].lb_scale_q16;
+    n.lb_bias_mm = nodes_[a].lb_bias_mm;
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -334,6 +411,8 @@ SdfGraph::NodeId SdfGraph::add_smooth_min(NodeId a, NodeId b, std::int64_t k_mm)
     n.has_bounds = nodes_[a].has_bounds && nodes_[b].has_bounds;
     if (n.has_bounds) {
         n.bounds = AabbMm::unite(nodes_[a].bounds, nodes_[b].bounds).expand(n.p0_mm);
+        n.lb_scale_q16 = std::min(nodes_[a].lb_scale_q16, nodes_[b].lb_scale_q16);
+        n.lb_bias_mm = std::min(nodes_[a].lb_bias_mm, nodes_[b].lb_bias_mm) - (n.p0_mm / 4LL) - 1LL;
     }
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -349,6 +428,8 @@ SdfGraph::NodeId SdfGraph::add_chamfer_min(NodeId a, NodeId b, std::int64_t k_mm
     n.has_bounds = nodes_[a].has_bounds && nodes_[b].has_bounds;
     if (n.has_bounds) {
         n.bounds = AabbMm::unite(nodes_[a].bounds, nodes_[b].bounds).expand(n.p0_mm);
+        n.lb_scale_q16 = std::min(nodes_[a].lb_scale_q16, nodes_[b].lb_scale_q16);
+        n.lb_bias_mm = std::min(nodes_[a].lb_bias_mm, nodes_[b].lb_bias_mm) - n.p0_mm - 2LL;
     }
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -367,6 +448,8 @@ SdfGraph::NodeId SdfGraph::add_warp(NodeId child, std::int64_t amp_mm, std::int6
         // 3D noise warp can displace up to sqrt(3) * amp_mm in Euclidean norm (113512 / 65536 = 1.732056)
         const std::int64_t max_disp = ((n.p0_mm * 113512LL) >> 16) + 2LL;
         n.bounds = nodes_[child].bounds.expand(max_disp);
+        n.lb_scale_q16 = nodes_[child].lb_scale_q16;
+        n.lb_bias_mm = nodes_[child].lb_bias_mm - max_disp;
     }
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -389,44 +472,36 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
     case SdfNodeKind::Capsule:
     case SdfNodeKind::Torus:
     case SdfNodeKind::HexPrism:
-        return n.has_bounds ? n.bounds.distance_lower_bound_mm(p) : -kSdfBackgroundSolidMm;
-    case SdfNodeKind::Ellipsoid: {
-        if (!n.has_bounds) return -kSdfBackgroundSolidMm;
-        const std::int64_t d_box = n.bounds.distance_lower_bound_mm(p);
-        if (d_box <= 0) return 0LL;
-        // Proven conservative lower bound: k0*(k0 - 1)/k1 >= (d_box * r_min) / r_max
-        const std::int64_t r_min = std::min({n.b.x, n.b.y, n.b.z});
-        const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
-        return static_cast<std::int64_t>(
-            wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(d_box), static_cast<std::uint64_t>(r_min)),
-                       wide_from_u64(static_cast<std::uint64_t>(r_max)))
-                .lo);
-    }
-    case SdfNodeKind::Sweep: {
-        if (!n.has_bounds) return -kSdfBackgroundSolidMm;
-        const std::int64_t d_box = n.bounds.distance_lower_bound_mm(p);
-        if (d_box <= 0) return 0LL;
-        // PhreaticTube is exact Euclidean; non-Euclidean profiles & L_inf axial caps have slope >= 0.447
-        return (n.profile == PassageProfile::PhreaticTube) ? d_box : ((d_box * 4LL) / 10LL);
-    }
+        return n.has_bounds ? fast_aabb_dist_mm(n.bounds, p) : -kSdfBackgroundSolidMm;
+    case SdfNodeKind::Ellipsoid:
+    case SdfNodeKind::Sweep:
     case SdfNodeKind::Union:
-        return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
-    case SdfNodeKind::Intersect:
-        // Exact lower bound for max(d_a, d_b): avoids L2-vs-L_inf overestimation of intersected AABBs
-        return std::max(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
     case SdfNodeKind::Subtract:
-        return node_lower_bound_mm(n.child_a, p);
     case SdfNodeKind::SmoothMin:
-        return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p)) - (n.p0_mm / 4LL) - 1LL;
+    case SdfNodeKind::Warp: {
+        if (!n.has_bounds) {
+            if (n.kind == SdfNodeKind::Union) {
+                return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
+            }
+            return -kSdfBackgroundSolidMm;
+        }
+        const std::int64_t d_box = fast_aabb_dist_mm(n.bounds, p);
+        const std::int64_t scaled = (n.lb_scale_q16 == 65536) ? d_box : math::mul_q16(d_box, n.lb_scale_q16);
+        return scaled + n.lb_bias_mm;
+    }
+    case SdfNodeKind::Intersect: {
+        // Exact O(1) lower bound for scoped-floor Intersect(shell, Plane)
+        if (nodes_[n.child_b].kind == SdfNodeKind::Plane) {
+            const std::int64_t lb_p = dot_mm_q16(p, nodes_[n.child_b].a) - nodes_[n.child_b].p0_mm;
+            return std::max(node_lower_bound_mm(n.child_a, p), lb_p);
+        }
+        return std::max(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
+    }
     case SdfNodeKind::ChamferMin: {
         const std::int64_t lba = node_lower_bound_mm(n.child_a, p);
         const std::int64_t lbb = node_lower_bound_mm(n.child_b, p);
         const std::int64_t ch = math::mul_q16(lba + lbb - n.p0_mm, 46341LL);
         return std::min({lba, lbb, ch}) - 1LL;
-    }
-    case SdfNodeKind::Warp: {
-        const std::int64_t max_disp = ((n.p0_mm * 113512LL) >> 16) + 2LL;
-        return node_lower_bound_mm(n.child_a, p) - max_disp;
     }
     }
     return -kSdfBackgroundSolidMm;
@@ -437,7 +512,20 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
     std::int64_t best = upper_bound_mm;
     for (std::uint32_t i = 0; i < n.sweep_count; ++i) {
         const SweepSegFrame& f = sweep_frames_[n.sweep_offset + i];
-        const std::int64_t raw_lb = f.seg_bounds.distance_lower_bound_mm(p);
+        // Fast conservative Chebyshev AABB check before 128-bit Euclidean distance
+        const std::int64_t cdx =
+            (p.x < f.seg_bounds.min.x) ? (f.seg_bounds.min.x - p.x) : ((p.x > f.seg_bounds.max.x) ? (p.x - f.seg_bounds.max.x) : 0LL);
+        const std::int64_t cdy =
+            (p.y < f.seg_bounds.min.y) ? (f.seg_bounds.min.y - p.y) : ((p.y > f.seg_bounds.max.y) ? (p.y - f.seg_bounds.max.y) : 0LL);
+        const std::int64_t cdz =
+            (p.z < f.seg_bounds.min.z) ? (f.seg_bounds.min.z - p.z) : ((p.z > f.seg_bounds.max.z) ? (p.z - f.seg_bounds.max.z) : 0LL);
+        const std::int64_t cheb = std::max({cdx, cdy, cdz});
+        const std::int64_t cheb_lb = (n.profile == PassageProfile::PhreaticTube) ? cheb : ((cheb * 4LL) / 10LL);
+        if (cheb_lb >= best) {
+            if (pruned_count) ++(*pruned_count);
+            continue;
+        }
+        const std::int64_t raw_lb = fast_aabb_dist_mm(f.seg_bounds, p);
         const std::int64_t seg_lb = (n.profile == PassageProfile::PhreaticTube) ? raw_lb : ((raw_lb * 4LL) / 10LL);
         if (seg_lb >= best) {
             if (pruned_count) ++(*pruned_count);
@@ -447,11 +535,14 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
         const std::int64_t axial = dot_mm_q16(rel, f.tan_q16);
         const std::int64_t clamped_axial = std::clamp<std::int64_t>(axial, 0LL, f.seg_len_mm);
         const std::int64_t h_q16 =
-            (f.seg_len_mm > 0) ? static_cast<std::int64_t>(
-                                     wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(clamped_axial)), 16),
-                                                wide_from_u64(static_cast<std::uint64_t>(f.seg_len_mm)))
-                                         .lo)
-                               : 0LL;
+            (f.seg_len_mm > 0)
+                ? ((clamped_axial <= 100'000'000'000LL)
+                       ? ((clamped_axial << 16) / f.seg_len_mm)
+                       : static_cast<std::int64_t>(
+                             wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(clamped_axial)), 16),
+                                        wide_from_u64(static_cast<std::uint64_t>(f.seg_len_mm)))
+                                 .lo))
+                : 0LL;
 
         const Vec3Mm closest{f.p0.x + math::mul_q16(f.tan_q16.x, clamped_axial),
                              f.p0.y + math::mul_q16(f.tan_q16.y, clamped_axial),
@@ -465,17 +556,14 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
         std::int64_t d_prof = 0;
         switch (n.profile) {
         case PassageProfile::PhreaticTube: {
-            const std::int64_t rad = static_cast<std::int64_t>(isqrt128(wide_add(
-                wide_add(wide_mul_i64(u_loc, u_loc), wide_mul_i64(v_loc, v_loc)), wide_mul_i64(ax_out, ax_out))));
+            const std::int64_t rad = vec_len_mm(Vec3Mm{u_loc, v_loc, ax_out});
             d_prof = rad - r;
             break;
         }
         case PassageProfile::Keyhole: {
             // Upper phreatic tube + lower narrower vadose canyon slot
             const std::int64_t dv_up = v_loc - (r / 3);
-            const std::int64_t d_tube =
-                static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(u_loc, u_loc), wide_mul_i64(dv_up, dv_up)))) -
-                ((r * 3) / 4);
+            const std::int64_t d_tube = hypot2_mm(u_loc, dv_up) - ((r * 3) / 4);
             const std::int64_t qx = iabs64(u_loc) - (r / 3);
             const std::int64_t qy = iabs64(v_loc + (r / 3)) - ((r * 2) / 3);
             const std::int64_t d_slot = std::max(qx, qy);
@@ -489,16 +577,13 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
             const std::int64_t qy = iabs64(v_loc) - ((r * 155) / 100);
             const std::int64_t ox = std::max<std::int64_t>(qx, 0LL);
             const std::int64_t oy = std::max<std::int64_t>(qy, 0LL);
-            const std::int64_t d2 =
-                static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(ox, ox), wide_mul_i64(oy, oy)))) +
-                std::min<std::int64_t>(std::max(qx, qy), 0LL);
+            const std::int64_t d2 = hypot2_mm(ox, oy) + std::min<std::int64_t>(std::max(qx, qy), 0LL);
             d_prof = std::max(d2, ax_out - r / 2);
             break;
         }
         case PassageProfile::LavaTube: {
             // Flat-floored semicircular arch
-            const std::int64_t rad =
-                static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(u_loc, u_loc), wide_mul_i64(v_loc, v_loc))));
+            const std::int64_t rad = hypot2_mm(u_loc, v_loc);
             d_prof = std::max(rad - r, (-r / 2) - v_loc);
             if (ax_out > 0) d_prof = std::max(d_prof, ax_out - r / 2);
             break;
@@ -514,12 +599,26 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
             // Rectangular walls + vaulted top arch
             const std::int64_t qx = iabs64(u_loc) - r;
             const std::int64_t qy_floor = (-r) - v_loc;
-            const std::int64_t d_arch =
-                static_cast<std::int64_t>(
-                    isqrt128(wide_add(wide_mul_i64(u_loc, u_loc), wide_mul_i64(std::max<std::int64_t>(0LL, v_loc),
-                                                                               std::max<std::int64_t>(0LL, v_loc))))) -
-                r;
+            const std::int64_t d_arch = hypot2_mm(u_loc, std::max<std::int64_t>(0LL, v_loc)) - r;
             d_prof = std::max({qx, qy_floor, d_arch, ax_out - r / 2});
+            break;
+        }
+        case PassageProfile::MegaChamber: {
+            // Colossal hypogene cupola dome (wide 1.35r span, domed roof 1.15r, flat-dished floor at -0.55r) (§7.1)
+            const std::int64_t su = (u_loc * 100LL) / 135LL;
+            const std::int64_t sv = (v_loc > 0) ? ((v_loc * 100LL) / 115LL) : v_loc;
+            const std::int64_t rad = hypot2_mm(su, sv);
+            const std::int64_t d_dome = rad - r;
+            const std::int64_t d_floor = (-(r * 55LL) / 100LL) - v_loc;
+            d_prof = std::max(d_dome, d_floor);
+            if (ax_out > 0) d_prof = std::max(d_prof, ax_out - r / 2);
+            break;
+        }
+        case PassageProfile::PitchShaft: {
+            // Vertical/sub-vertical vadose dissolution shaft with fluted cylindrical cross-section (§7.1)
+            const std::int64_t rad = vec_len_mm(Vec3Mm{u_loc, v_loc, ax_out});
+            const std::int64_t shaft_r = (r * 85LL) / 100LL;
+            d_prof = rad - shaft_r;
             break;
         }
         }
@@ -585,14 +684,32 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     case SdfNodeKind::Capsule: {
         const Vec3Mm pa{p.x - n.a.x, p.y - n.a.y, p.z - n.a.z};
         const Vec3Mm ba{n.b.x - n.a.x, n.b.y - n.a.y, n.b.z - n.a.z};
-        const WideInt128 baba =
-            wide_add(wide_add(wide_mul_i64(ba.x, ba.x), wide_mul_i64(ba.y, ba.y)), wide_mul_i64(ba.z, ba.z));
+        const std::uint64_t m_cap = static_cast<std::uint64_t>(iabs64(pa.x)) | static_cast<std::uint64_t>(iabs64(pa.y)) |
+                                    static_cast<std::uint64_t>(iabs64(pa.z)) | static_cast<std::uint64_t>(iabs64(ba.x)) |
+                                    static_cast<std::uint64_t>(iabs64(ba.y)) | static_cast<std::uint64_t>(iabs64(ba.z));
         std::int64_t h_q16 = 0;
-        if (!wide_is_zero(baba)) {
-            const WideInt128 paba =
-                wide_add(wide_add(wide_mul_i64(pa.x, ba.x), wide_mul_i64(pa.y, ba.y)), wide_mul_i64(pa.z, ba.z));
-            const WideInt128 num = wide_shl(paba, 16);
-            h_q16 = std::clamp<std::int64_t>(static_cast<std::int64_t>(wide_div_s(num, baba).lo), 0LL, math::kOneQ16);
+        if (m_cap <= 1'000'000ull) {
+            const std::int64_t baba64 = ba.x * ba.x + ba.y * ba.y + ba.z * ba.z;
+            if (baba64 > 0) {
+                const std::int64_t paba64 = pa.x * ba.x + pa.y * ba.y + pa.z * ba.z;
+                if (paba64 <= 0) {
+                    h_q16 = 0LL;
+                } else if (paba64 >= baba64) {
+                    h_q16 = math::kOneQ16;
+                } else {
+                    h_q16 = (paba64 << 16) / baba64;
+                }
+            }
+        } else {
+            const WideInt128 baba =
+                wide_add(wide_add(wide_mul_i64(ba.x, ba.x), wide_mul_i64(ba.y, ba.y)), wide_mul_i64(ba.z, ba.z));
+            if (!wide_is_zero(baba)) {
+                const WideInt128 paba =
+                    wide_add(wide_add(wide_mul_i64(pa.x, ba.x), wide_mul_i64(pa.y, ba.y)), wide_mul_i64(pa.z, ba.z));
+                const WideInt128 num = wide_shl(paba, 16);
+                h_q16 =
+                    std::clamp<std::int64_t>(static_cast<std::int64_t>(wide_div_s(num, baba).lo), 0LL, math::kOneQ16);
+            }
         }
         const Vec3Mm closest{n.a.x + math::mul_q16(ba.x, h_q16), n.a.y + math::mul_q16(ba.y, h_q16),
                              n.a.z + math::mul_q16(ba.z, h_q16)};
@@ -675,8 +792,22 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     }
 
     case SdfNodeKind::Intersect: {
-        const std::int64_t da = eval_node(n.child_a, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
-        const std::int64_t db = eval_node(n.child_b, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
+        // Short-circuit cheap Plane (scoped floor) child first; if db >= upper_bound_mm, max(da, db) >= upper_bound_mm!
+        if (nodes_[n.child_b].kind == SdfNodeKind::Plane) {
+            const std::int64_t db = eval_node(n.child_b, p, upper_bound_mm, warp_key, pruned_count);
+            if (db >= upper_bound_mm) {
+                if (pruned_count) ++(*pruned_count);
+                return db;
+            }
+            const std::int64_t da = eval_node(n.child_a, p, upper_bound_mm, warp_key, pruned_count);
+            return std::max(da, db);
+        }
+        const std::int64_t da = eval_node(n.child_a, p, upper_bound_mm, warp_key, pruned_count);
+        if (da >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return da;
+        }
+        const std::int64_t db = eval_node(n.child_b, p, upper_bound_mm, warp_key, pruned_count);
         return std::max(da, db);
     }
 
@@ -722,10 +853,10 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     return kSdfBackgroundSolidMm;
 }
 
-std::int64_t SdfGraph::evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key,
-                                   std::uint64_t* pruned_count) const noexcept {
+std::int64_t SdfGraph::evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key, std::uint64_t* pruned_count,
+                                   std::int64_t initial_upper_bound_mm) const noexcept {
     if (root == kInvalidNode || root >= nodes_.size()) return kSdfBackgroundSolidMm;
-    return eval_node(root, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
+    return eval_node(root, p, initial_upper_bound_mm, warp_key, pruned_count);
 }
 
 } // namespace islwe::geometry

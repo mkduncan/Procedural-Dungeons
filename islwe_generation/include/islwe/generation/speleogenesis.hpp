@@ -32,6 +32,7 @@ struct CaveSample {
     std::int64_t dy_water_mm{18'000};
     std::int32_t suggested_radius_mm{3200};
     bool is_megachamber{false};
+    bool causal_cave_present{true}; // False in intact non-soluble un-faulted rock (AP3-B7)
 };
 
 // Continuous Q16.16 piezometric water-table elevation W(x, z) in mm (§7.1)

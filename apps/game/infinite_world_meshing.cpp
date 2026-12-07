@@ -266,8 +266,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     }
                 }
                 if (!near_drop_shaft(cx_l + 3.4f, cz_l - 3.2f, 1.0f)) {
-                    append_box_mesh(out.vertices, out.indices, cx_l + 3.4f, loc_fl + 0.25f, cz_l - 3.2f, 0.65f, 0.26f,
-                                    0.65f, 1u, 0.58f, 0.54f, 0.48f, 0.20f);
+                    // Stepped octagonal sanctum dais (§9.1.3, AP3-B11)
+                    append_octagonal_stepped_dais(out.vertices, out.indices, cx_l + 3.4f, loc_fl, cz_l - 3.2f, lod);
                 }
                 for (auto [fx_o, fz_o] : std::array<std::pair<float, float>, 2>{{{-6.2f, 5.4f}, {6.2f, -5.4f}}}) {
                     float fy_d = loc_fl;
@@ -279,11 +279,34 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
             if (self_plan->settlement_district_role == 0u) {
-                append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod);
+                append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod,
+                                            self_plan->settlement.hydraulics.has_inverted_u_siphon);
                 if (lod == 0 && !tpl_survey_transit_.verts.empty()) {
                     append_transformed_template(out.vertices, out.indices, tpl_survey_transit_.verts,
                                                 tpl_survey_transit_.indices, cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
                                                 0.45f, 0.0f, 1.25f);
+                }
+            } else if (self_plan->settlement_district_role == 2u && !self_plan->settlement.plots.empty()) {
+                // Procedurally planned settlement built directly from SettlementPlan::plots (AP3-D3)
+                if (self_plan->settlement.hydraulics.has_arched_bridge) {
+                    append_parabolic_arched_bridge(out.vertices, out.indices, cx_l, loc_fl, cz_l, 3.55f, 1.70f, 0.56f,
+                                                   lod);
+                }
+                const std::int64_t ox_g =
+                    (cx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
+                const std::int64_t oz_g =
+                    (cz + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
+                for (const auto& pl : self_plan->settlement.plots) {
+                    const float px = std::clamp(
+                        static_cast<float>((pl.bounds.min.x + pl.bounds.max.x) / 2 - ox_g) * 0.001f, 4.5f, 28.2f);
+                    const float pz = std::clamp(
+                        static_cast<float>((pl.bounds.min.z + pl.bounds.max.z) / 2 - oz_g) * 0.001f, 4.5f, 28.2f);
+                    const float hx = static_cast<float>(pl.bounds.max.x - pl.bounds.min.x) * 0.0005f;
+                    const float hz = static_cast<float>(pl.bounds.max.z - pl.bounds.min.z) * 0.0005f;
+                    if (!near_drop_shaft(px, pz, 1.8f)) {
+                        append_settlement_plot_structure(out.vertices, out.indices, pl.kind, px, loc_fl, pz, hx, hz,
+                                                         self_plan->settlement.hydraulics.has_inverted_u_siphon, lod);
+                    }
                 }
             } else {
                 append_box_mesh(out.vertices, out.indices, cx_l, loc_fl - 0.18f, cz_l - 3.6f, 6.2f, 0.24f, 1.6f, 1u,
@@ -308,17 +331,22 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
-            for (float dz : {-4.6f, 0.0f, 4.6f}) {
-                const float z = cz_l + dz;
-                if (near_drop_shaft(cx_l, z, 1.5f)) continue;
-                float fy = loc_fl, cy_hit = loc_fl + 5.2f;
-                if (find_surface_y(cx_l, z, loc_fl + 2.2f, -1.0f, 3.5f, fy)) {
-                    (void)find_surface_y(cx_l, z, loc_fl + 2.2f, +1.0f, 8.0f, cy_hit);
-                    const float bh = std::clamp(cy_hit - fy - 0.15f, 3.6f, 5.4f);
-                    append_mine_shoring_bent(out.vertices, out.indices, cx_l, fy, z, 3.5f, bh, lod);
+            const bool is_landmark_mine = ((cx == 1 && cy == 0 && cz == 0) || (cx == 2 && cy == 0 && cz == 3));
+            const bool draw_shoring = is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_oak_shoring;
+            const bool draw_rails = is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_minecart_rails;
+            if (draw_shoring) {
+                for (float dz : {-4.6f, 0.0f, 4.6f}) {
+                    const float z = cz_l + dz;
+                    if (near_drop_shaft(cx_l, z, 1.5f)) continue;
+                    float fy = loc_fl, cy_hit = loc_fl + 5.2f;
+                    if (find_surface_y(cx_l, z, loc_fl + 2.2f, -1.0f, 3.5f, fy)) {
+                        (void)find_surface_y(cx_l, z, loc_fl + 2.2f, +1.0f, 8.0f, cy_hit);
+                        const float bh = std::clamp(cy_hit - fy - 0.15f, 3.6f, 5.4f);
+                        append_mine_shoring_bent(out.vertices, out.indices, cx_l, fy, z, 3.5f, bh, lod);
+                    }
                 }
             }
-            if (lod <= 1) {
+            if (lod <= 1 && draw_rails) {
                 float rail_lx = cx_l;
                 if (self_plan->portal_down &&
                     std::fabs(rail_lx - self_plan->down_shaft_lx) < self_plan->down_shaft_r + 1.4f) {
@@ -380,31 +408,98 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
         if (self_plan->archetype != ChunkArchetype::AncientDungeon &&
             self_plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-            const std::uint32_t s_max = (lod == 0) ? 9u : 4u;
-            for (std::uint32_t si = 0; si < s_max; ++si) {
-                const float ang = keyed_unit(world_key_, macro_shift_, cx, cy, cz, 200u + si) * 2.0f * kPiF;
-                const float dist = 3.0f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 210u + si) * 6.0f;
-                const float x = cx_l + det_cos_f(ang) * dist;
-                const float z = cz_l + det_sin_f(ang) * dist;
-                if (near_drop_shaft(x, z, 1.4f)) continue;
+            // Eight-Class Grounded Speleothems via generate_speleothems with verified solid overburden (§7.4, AP3-D5)
+            auto sdf_mm_fn = [&](Vec3Mm g_mm) -> std::int64_t {
+                return static_cast<std::int64_t>(std::llround(static_cast<double>(field_fn(g_mm)) * 1000.0));
+            };
+            const auto speleos = generation::speleogenesis::generate_speleothems(world_key_, self_c, origin_mm,
+                                                                                 self_plan->cave, sdf_mm_fn);
+            for (const auto& sp : speleos) {
+                const float lx = static_cast<float>(sp.anchor_mm.x - origin_mm.x) * 0.001f;
+                const float lz = static_cast<float>(sp.anchor_mm.z - origin_mm.z) * 0.001f;
+                if (near_drop_shaft(lx, lz, 1.4f)) continue;
+                const float anchor_ly = static_cast<float>(sp.anchor_mm.y - origin_mm.y) * 0.001f;
+                const float tip_ly = static_cast<float>(sp.tip_mm.y - origin_mm.y) * 0.001f;
+                const float rad_m = static_cast<float>(sp.base_radius_mm) * 0.001f;
 
-                float cy_hit = 0.0f;
-                const bool has_ceil = find_surface_y(x, z, loc_fl + 2.8f, +1.0f, 9.5f, cy_hit);
-                float fy_hit = 0.0f;
-                const bool has_flr = find_surface_y(x, z, loc_fl + 2.8f, -1.0f, 5.2f, fy_hit);
-
-                if (si == 5u && has_ceil && has_flr && (cy_hit - fy_hit) < 7.8f) {
-                    append_fluted_column(out.vertices, out.indices, x, fy_hit - 0.25f, cy_hit + 0.25f, z,
-                                         self_plan->rock_r * 1.08f, self_plan->rock_g * 1.06f, self_plan->rock_b, lod);
-                    continue;
+                switch (sp.kind) {
+                case generation::speleogenesis::SpeleothemClass::Stalactite: {
+                    const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                    const float slen = std::clamp(ceil_ly - tip_ly, 0.75f, 2.8f);
+                    append_stalactite(out.vertices, out.indices, lx, ceil_ly, lz, slen, rad_m,
+                                      self_plan->rock_r * 1.06f, self_plan->rock_g * 1.04f, self_plan->rock_b * 0.98f,
+                                      lod);
+                    if (sp.emits_drips) ++out.stalactite_drip_tips;
+                    break;
                 }
-
-                if (has_ceil) {
-                    if (si == 6u && lod == 0) {
-                        append_ceiling_drapery(out.vertices, out.indices, x, cy_hit, z, ang, 1.65f, 2.2f,
+                case generation::speleogenesis::SpeleothemClass::Stalagmite: {
+                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                    const float sh = std::clamp(tip_ly - fl_ly, 0.70f, 2.8f);
+                    append_stalagmite(out.vertices, out.indices, lx, fl_ly, lz, sh, rad_m, self_plan->rock_r * 1.04f,
+                                      self_plan->rock_g * 1.00f, self_plan->rock_b * 0.94f, lod);
+                    break;
+                }
+                case generation::speleogenesis::SpeleothemClass::CalciteColumn: {
+                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                    const float cl_ly = tip_ly - 1.45f;
+                    append_fluted_column(out.vertices, out.indices, lx, fl_ly - 0.65f, cl_ly + 1.45f, lz,
+                                         self_plan->rock_r * 1.08f, self_plan->rock_g * 1.06f, self_plan->rock_b, lod);
+                    out.calcite_column_support_mm = std::max(out.calcite_column_support_mm, sp.structural_support_mm);
+                    break;
+                }
+                case generation::speleogenesis::SpeleothemClass::CeilingDrapery: {
+                    if (lod == 0) {
+                        const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                        append_ceiling_drapery(out.vertices, out.indices, lx, ceil_ly, lz, 0.45f, 1.65f, 2.2f,
                                                self_plan->rock_r * 1.15f, self_plan->rock_g * 1.12f,
                                                self_plan->rock_b * 1.05f);
-                    } else if (si >= 7u && lod == 0) {
+                    }
+                    break;
+                }
+                case generation::speleogenesis::SpeleothemClass::FlowstoneCascade: {
+                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                    append_flowstone_cascade(out.vertices, out.indices, lx, fl_ly, lz, rad_m, 2.2f,
+                                             self_plan->rock_r * 1.05f, self_plan->rock_g * 1.02f,
+                                             self_plan->rock_b * 0.98f, lod);
+                    break;
+                }
+                case generation::speleogenesis::SpeleothemClass::RimstoneDam: {
+                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                    append_rimstone_dam(out.vertices, out.indices, lx, fl_ly, lz, rad_m, self_plan->rock_r * 1.06f,
+                                        self_plan->rock_g * 1.03f, self_plan->rock_b * 0.96f, lod);
+                    break;
+                }
+                case generation::speleogenesis::SpeleothemClass::Helictite: {
+                    if (lod == 0) {
+                        const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                        append_helictite(out.vertices, out.indices, lx, ceil_ly, lz, self_plan->rock_r * 1.12f,
+                                         self_plan->rock_g * 1.10f, self_plan->rock_b * 1.04f, lod);
+                    }
+                    break;
+                }
+                case generation::speleogenesis::SpeleothemClass::SeleniteMegacrystal: {
+                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                    const float dx_t = static_cast<float>(sp.tip_mm.x - sp.anchor_mm.x) * 0.001f;
+                    const float dy_t = std::max(2.0f, static_cast<float>(sp.tip_mm.y - sp.anchor_mm.y) * 0.001f);
+                    const float dz_t = static_cast<float>(sp.tip_mm.z - sp.anchor_mm.z) * 0.001f;
+                    const float len_m = std::clamp(std::sqrt(dx_t * dx_t + dy_t * dy_t + dz_t * dz_t), 3.0f, 11.0f);
+                    append_tilted_crystal(out.vertices, out.indices, lx, fl_ly - 0.65f, lz, dx_t, dy_t, dz_t, rad_m,
+                                          len_m, 0.88f, 0.94f, 1.18f, lod);
+                    break;
+                }
+                }
+            }
+
+            // Grounded bioluminescent flora, tubeworms & ceiling glowworm snares
+            if (lod == 0) {
+                for (std::uint32_t si = 0; si < 4u; ++si) {
+                    const float ang = keyed_unit(world_key_, macro_shift_, cx, cy, cz, 200u + si) * 2.0f * kPiF;
+                    const float dist = 3.2f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 210u + si) * 5.6f;
+                    const float x = cx_l + det_cos_f(ang) * dist;
+                    const float z = cz_l + det_sin_f(ang) * dist;
+                    if (near_drop_shaft(x, z, 1.4f)) continue;
+                    float cy_hit = 0.0f;
+                    if (si == 3u && find_surface_y(x, z, loc_fl + 2.8f, +1.0f, 9.5f, cy_hit)) {
                         for (int gw = 0; gw < 4; ++gw) {
                             const float gx_o = (static_cast<float>(gw & 1) - 0.5f) * 0.65f;
                             const float gz_o = (static_cast<float>(gw >> 1) - 0.5f) * 0.65f;
@@ -414,26 +509,17 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                             append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - 0.06f, z + gz_o, 0.045f,
                                             0.045f, 0.045f, 6u, 0.35f, 1.85f, 1.95f, 0.95f);
                         }
-                    } else {
-                        const float slen = 1.1f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 220u + si) * 2.0f;
-                        append_stalactite(out.vertices, out.indices, x, cy_hit, z, slen, 0.24f + slen * 0.07f,
-                                          self_plan->rock_r * 1.06f, self_plan->rock_g * 1.04f,
-                                          self_plan->rock_b * 0.98f, lod);
                     }
-                }
-                if (has_flr && si < 6u) {
-                    const bool dry_spot = !self_plan->has_water || (fy_hit > self_plan->water_ly - 0.12f);
-                    if ((si == 0u || si == 2u || si == 4u) && lod == 0 && dry_spot) {
-                        if (self_plan->archetype == ChunkArchetype::AbyssalVentChamber && si == 0u) {
-                            append_vent_tubeworm_colony(out.vertices, out.indices, x, fy_hit, z, lod);
-                        } else {
-                            append_biolum_mushroom_cluster(out.vertices, out.indices, x, fy_hit, z);
+                    float fy_hit = 0.0f;
+                    if (si < 3u && find_surface_y(x, z, loc_fl + 2.8f, -1.0f, 5.2f, fy_hit)) {
+                        const bool dry_spot = !self_plan->has_water || (fy_hit > self_plan->water_ly - 0.12f);
+                        if (dry_spot) {
+                            if (self_plan->archetype == ChunkArchetype::AbyssalVentChamber && si == 0u) {
+                                append_vent_tubeworm_colony(out.vertices, out.indices, x, fy_hit, z, lod);
+                            } else {
+                                append_biolum_mushroom_cluster(out.vertices, out.indices, x, fy_hit, z);
+                            }
                         }
-                    } else if (si < 4u) {
-                        const float sh = 0.9f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 230u + si) * 1.9f;
-                        append_stalagmite(out.vertices, out.indices, x, fy_hit, z, sh, 0.26f + sh * 0.08f,
-                                          self_plan->rock_r * 1.04f, self_plan->rock_g * 1.00f,
-                                          self_plan->rock_b * 0.94f, lod);
                     }
                 }
             }
@@ -1239,7 +1325,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 m.nx = 0.0f;
                 m.ny = 0.0f;
                 m.nz = 1.0f;
-                m.symbol = (cb.symbol == "UNSTABLE" || cb.symbol == "GAS") ? 2u : 0u;
+                m.symbol = chalk_blaze_symbol_from_name(cb.symbol);
+                m.symbol_tag = cb.symbol;
                 chalk_blazes_.push_back(m);
             }
             for (const auto& gl : w.Dcal.guidelines) {

@@ -132,6 +132,13 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         npc.pos_mm = npc.base_mm = chunk_local_f_to_mm(c, nx_l, ny_l, nz_l);
         npc.yaw = keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 702u) * 2.0f * kPiF;
         entities_.push_back(npc);
+
+        // NPC Surveyors leave deterministic mineral chalk blazes in Dcal (§9.3.2, AP3-A8)
+        if (chalk_blazes_.size() < 64u) {
+            const std::uint8_t npc_sym = plan.gas_hazard ? 1u : (plan.has_water ? 2u : (npc.subtype == 0u ? 4u : 0u));
+            chalk_blazes_.push_back(ChalkBlazeMark{c, nx_l + 0.65f, ny_l + 1.25f, nz_l, 0.0f, 0.0f, 1.0f, npc_sym,
+                                                   chalk_blaze_symbol_name(npc_sym)});
+        }
     }
 
     // 2. Diverse 12-Species Troglomorphic Fauna & Bioluminescent Harvestable Flora (§10.2)
@@ -326,7 +333,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             relic.home_chunk = c;
             relic.kind = InteractiveKind::CollectibleArtifact;
             relic.name = "Sealed Crown of the Deep Wardens (Secret Vault Theta)";
-            relic.speech_or_lore = "Concealed behind a 0.90 m hollow ashlar wall since the Third Siege!";
+            relic.speech_or_lore = "Concealed behind a 0.85 m hollow ashlar wall since the Third Siege!";
             relic.pos_mm = relic.base_mm =
                 chunk_local_f_to_mm(c, plan.secret_vault_lx, plan.floor_ly + 0.35f, plan.secret_vault_lz);
             relic.radius_m = 0.42f;
@@ -334,11 +341,33 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(relic);
         }
 
+        // Spawn LockKeyPlan mechanisms (CounterweightLever, KeyRingEmblem, HydraulicSluiceWheel) from DungeonPlan (AP3-D1)
+        if (plan.has_dungeon_plan) {
+            for (std::size_t li = 0; li < plan.dungeon_plan.lock_plan.placements.size(); ++li) {
+                const auto& lkp = plan.dungeon_plan.lock_plan.placements[li];
+                if (lkp.mechanism == generation::constructed::GateMechanismKind::KeyRingEmblem) {
+                    WorldInteractiveEntity emb{};
+                    emb.id = StableId{0xD0C0ull, id_base + 46u + li};
+                    emb.home_chunk = c;
+                    emb.kind = InteractiveKind::CollectibleArtifact;
+                    emb.name = "Warden Gate Key-Ring Emblem (Bit " + std::to_string(lkp.gate_bit) + ")";
+                    emb.speech_or_lore = "Non-consumable lock-and-key emblem placed inside the dominator pre-cut zone.";
+                    emb.pos_mm = emb.base_mm = chunk_local_f_to_mm(
+                        c, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f, plan.floor_ly + 0.42f, plan.hub_lz + 2.2f);
+                    emb.radius_m = 0.35f;
+                    emb.half_h_m = 0.30f;
+                    entities_.push_back(emb);
+                }
+            }
+        }
+
         if (!(gcx == 0 && gcy == 0 && gcz == 0)) {
+            // Spawn fair telegraphed traps matching DungeonPlan::rooms[].trap_telegraph (plate, dart embrasure, tripwire; AP3-A7)
             WorldInteractiveEntity trap{};
             trap.id = StableId{0xC300ull, id_base + 48u};
             trap.home_chunk = c;
             trap.kind = InteractiveKind::PressureTrap;
+            trap.subtype = 0u; // Protruding 35 mm plate
             trap.name = "Bronze-Rimmed Stone Pressure Plate Trap";
             trap.speech_or_lore =
                 "Protrudes 35 mm above ashlar paving; crouch (C) to cross safely or press E to wedge with a piton!";
@@ -347,40 +376,106 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             trap.radius_m = 0.68f;
             trap.half_h_m = 0.25f;
             entities_.push_back(trap);
+
+            std::uint8_t extra_traps = 0u;
+            for (const auto& rm : plan.dungeon_plan.rooms) {
+                if (!rm.has_fair_trap || extra_traps >= 2u) continue;
+                std::uint8_t st_trap = 0u;
+                if (rm.trap_telegraph == "visible_dart_embrasure")
+                    st_trap = 1u;
+                else if (rm.trap_telegraph == "audible_tripwire")
+                    st_trap = 2u;
+                if (st_trap == 0u) continue;
+                WorldInteractiveEntity tr2{};
+                tr2.id = StableId{0xC300ull, id_base + 148u + extra_traps};
+                tr2.home_chunk = c;
+                tr2.kind = InteractiveKind::PressureTrap;
+                tr2.subtype = st_trap;
+                tr2.name = (st_trap == 1u) ? "Visible Bronze Wall Dart Embrasure Trap"
+                                           : "Audible Taut Tripwire Snare Trap";
+                tr2.speech_or_lore =
+                    (st_trap == 1u)
+                        ? "Recessed bronze firing slits with scorch/acid wear decals; crouch or disarm (E)!"
+                        : "Glinting taut bronze tripwire humming in draft; crouch beneath or cut/wedge (E)!";
+                tr2.pos_mm = tr2.base_mm = chunk_local_f_to_mm(
+                    c, plan.hub_lx + (st_trap == 1u ? 3.2f : -3.4f), plan.floor_ly,
+                    plan.hub_lz + (st_trap == 1u ? 3.8f : -3.8f));
+                tr2.radius_m = 0.62f;
+                tr2.half_h_m = 0.28f;
+                entities_.push_back(tr2);
+                ++extra_traps;
+            }
         }
     } else if (plan.archetype == ChunkArchetype::DelverMine) {
+        const bool is_landmark_mine = ((gcx == 1 && gcy == 0 && gcz == 0) || (gcx == 2 && gcy == 0 && gcz == 3));
         float rail_lx = plan.hub_lx;
         if (plan.portal_down && std::fabs(rail_lx - plan.down_shaft_lx) < plan.down_shaft_r + 1.4f) {
             rail_lx = plan.down_shaft_lx +
                       ((plan.hub_lx >= plan.down_shaft_lx) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
         }
-        WorldInteractiveEntity cart{};
-        cart.id = StableId{0xC100ull, id_base + 50u};
-        cart.home_chunk = c;
-        cart.kind = InteractiveKind::Minecart;
-        cart.name = "Riveted Ore Minecart";
-        cart.speech_or_lore = "Rolls along the graded iron haulage rails on conserved momentum.";
-        cart.pos_mm = cart.base_mm = chunk_local_f_to_mm(c, rail_lx, plan.floor_ly + 0.42f, plan.hub_lz - 1.8f);
-        cart.rail_min_mm = c.z * kChunkExtentMm +
-                           static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz - 5.2f) * 1000.0));
-        cart.rail_max_mm = c.z * kChunkExtentMm +
-                           static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
-        cart.radius_m = 0.72f;
-        cart.half_h_m = 0.55f;
-        entities_.push_back(cart);
+        if (is_landmark_mine || !plan.has_mine_plan || plan.mine_plan.has_minecart_rails) {
+            WorldInteractiveEntity cart{};
+            cart.id = StableId{0xC100ull, id_base + 50u};
+            cart.home_chunk = c;
+            cart.kind = InteractiveKind::Minecart;
+            cart.name = "Riveted Ore Minecart";
+            cart.speech_or_lore = "Rolls along the graded iron haulage rails on conserved momentum.";
+            cart.pos_mm = cart.base_mm = chunk_local_f_to_mm(c, rail_lx, plan.floor_ly + 0.42f, plan.hub_lz - 1.8f);
+            cart.rail_min_mm = c.z * kChunkExtentMm +
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz - 5.2f) * 1000.0));
+            cart.rail_max_mm = c.z * kChunkExtentMm +
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
+            cart.radius_m = 0.72f;
+            cart.half_h_m = 0.55f;
+            entities_.push_back(cart);
+        }
 
+        // Per-ore mineral assemblage drives collectible cobble name (§6.4, AP3-A9)
+        const std::string assemblage_name =
+            (plan.geo.ore.present && plan.geo.ore.assemblage != "none")
+                ? (std::string(plan.geo.ore.assemblage) + " Ore Cobble (3.0 kg)")
+                : std::string("Au-Ag-Quartz-Chalcopyrite Ore Cobble (3.0 kg)");
         WorldInteractiveEntity ore{};
         ore.id = StableId{0xD100ull, id_base + 51u};
         ore.home_chunk = c;
         ore.kind = InteractiveKind::CollectibleOre;
-        ore.name = "Chalcopyrite Sulfide Ore Cobble (3.0 kg)";
-        ore.speech_or_lore = "High-grade hydrothermal vein specimen.";
+        ore.name = assemblage_name;
+        ore.speech_or_lore = plan.geo.ore.present
+                                 ? ("Causal ore deposit: " + std::string(plan.geo.ore.logical_id) + " (" +
+                                    std::to_string(plan.geo.ore.grade_ppm) + " ppm).")
+                                 : std::string("High-grade hydrothermal vein specimen.");
         ore.pos_mm = ore.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx - 2.4f, plan.floor_ly + 0.16f, plan.hub_lz + 1.6f);
         ore.radius_m = 0.32f;
         entities_.push_back(ore);
 
-        if (plan.portal_down) {
+        // Abandoned mine archaeology: discarded tools & secondary ore pile (§9.2.3, AP3-A6, AP3-D2)
+        if (plan.has_mine_plan && plan.mine_plan.abandoned && plan.mine_plan.has_abandoned_remains) {
+            WorldInteractiveEntity tool_rem{};
+            tool_rem.id = StableId{0xD180ull, id_base + 52u};
+            tool_rem.home_chunk = c;
+            tool_rem.kind = InteractiveKind::CollectibleOil;
+            tool_rem.name = "Abandoned Delver Lamp & Survey Kit";
+            tool_rem.speech_or_lore = "Left behind when this mine was abandoned (" + plan.mine_plan.abandonment_reason + ").";
+            tool_rem.pos_mm = tool_rem.base_mm =
+                chunk_local_f_to_mm(c, plan.hub_lx + 2.6f, plan.floor_ly + 0.18f, plan.hub_lz + 2.2f);
+            tool_rem.radius_m = 0.34f;
+            entities_.push_back(tool_rem);
+
+            WorldInteractiveEntity ore_pile{};
+            ore_pile.id = StableId{0xD190ull, id_base + 53u};
+            ore_pile.home_chunk = c;
+            ore_pile.kind = InteractiveKind::CollectibleOre;
+            ore_pile.name = "Abandoned Ore Pile (" + assemblage_name + ")";
+            ore_pile.speech_or_lore = "Stacked near the drift collar before abandonment (" +
+                                      plan.mine_plan.abandonment_reason + ").";
+            ore_pile.pos_mm = ore_pile.base_mm =
+                chunk_local_f_to_mm(c, plan.hub_lx - 2.9f, plan.floor_ly + 0.18f, plan.hub_lz - 2.4f);
+            ore_pile.radius_m = 0.38f;
+            entities_.push_back(ore_pile);
+        }
+
+        if (plan.portal_down && (is_landmark_mine || !plan.has_mine_plan || plan.mine_plan.has_counterweight_hoist)) {
             WorldInteractiveEntity hoist{};
             hoist.id = StableId{0xC400ull, id_base + 55u};
             hoist.home_chunk = c;

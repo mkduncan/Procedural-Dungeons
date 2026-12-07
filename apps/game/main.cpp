@@ -1066,18 +1066,29 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     }
 
     if (in.keys_pressed[bind.key_blaze]) {
-        if (streamer.place_chalk_blaze(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, 0u)) {
+        if (in.keys[bind.key_sprint]) {
+            st.fps_ctrl.selected_blaze_symbol = static_cast<std::uint8_t>((st.fps_ctrl.selected_blaze_symbol + 1u) % 7u);
+            st.caption = std::string("[SURVEY] Selected chalk blaze symbol: ") +
+                         runtime::InfiniteWorldStreamer::chalk_blaze_symbol_name(st.fps_ctrl.selected_blaze_symbol);
+        } else if (streamer.place_chalk_blaze(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz,
+                                              st.fps_ctrl.selected_blaze_symbol)) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_stone[0], 0.45f, 0.0f, lp_cut);
-            st.caption = "[SURVEY] Marked rock wall with luminous mineral chalk blaze.";
+            st.caption = std::string("[SURVEY] Marked rock wall with chalk blaze [") +
+                         runtime::InfiniteWorldStreamer::chalk_blaze_symbol_name(st.fps_ctrl.selected_blaze_symbol) +
+                         "] (Shift+B cycles symbol).";
         }
     }
 
     if (in.keys_pressed[bind.key_piton]) {
         if (st.fps_ctrl.piton_count > 0u || st.fps_ctrl.free_fly) {
-            if (streamer.anchor_guideline_piton(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz)) {
+            std::string g_msg;
+            std::int32_t* rope_ptr = st.fps_ctrl.free_fly ? nullptr : &st.fps_ctrl.rope_remaining_mm;
+            if (streamer.anchor_guideline_piton(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, rope_ptr, &g_msg)) {
                 if (!st.fps_ctrl.free_fly) --st.fps_ctrl.piton_count;
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.piton, 0.78f, 0.0f, lp_cut);
-                st.caption = "[GUIDELINE] Anchored steel piton & paid out taut 3D guideline cord!";
+                st.caption = g_msg.empty() ? "[GUIDELINE] Anchored steel piton & paid out taut 3D guideline cord!" : g_msg;
+            } else if (!g_msg.empty()) {
+                st.caption = g_msg;
             }
         } else {
             st.caption = "[PITON] No steel pitons remaining — press [3] to field-forge from mined Sulfide Ore!";
@@ -1338,8 +1349,17 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     }
     if (ev.firedamp_deflagration) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.blast, 1.0f, 0.0f, 6500.0f);
-        st.piezo_flash = flicker_cap;
         st.caption = "[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!";
+    }
+    // Piezoelectric quartz luminescence flashes driven strictly by piezo_active + MicroTremor/rockburst (§6.3, AP3-A2)
+    const ChunkCoord3D cur_c = streamer.origin_chunk();
+    if (streamer.should_trigger_piezo_flash(w, cur_c)) {
+        st.piezo_flash = flicker_cap;
+        if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end() && pit->second.last_tremor_active) {
+            pit->second.last_tremor_active = false;
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.hard_impact, 0.78f, 0.0f, 360.0f);
+            st.caption = "[TREMOR] Micro-tremor shear slip triggered piezoelectric luminescence on quartz walls!";
+        }
     } else {
         st.piezo_flash = std::min(flicker_cap, std::max(0.0f, st.piezo_flash - fixed_dt_s * 1.8f));
     }
@@ -1466,11 +1486,11 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         }
         st.music_timer_s -= fixed_dt_s;
         if (st.music_timer_s <= 0.0f) {
-            const ChunkCoord3D cur_c = streamer.origin_chunk();
-            if (!w.S.chunks.count(cur_c)) {
-                streamer.sync_chunk_to_world(w, cur_c);
+            const ChunkCoord3D music_c = streamer.origin_chunk();
+            if (!w.S.chunks.count(music_c)) {
+                streamer.sync_chunk_to_world(w, music_c);
             }
-            const auto s_cult = w.S.chunks.count(cur_c) ? w.S.chunks.at(cur_c).culture : world::CultureId::Deepfolk;
+            const auto s_cult = w.S.chunks.count(music_c) ? w.S.chunks.at(music_c).culture : world::CultureId::Deepfolk;
             const auto cult = (s_cult == world::CultureId::Wardens)
                                   ? media::audio::MusicCulture::PluckedChamber
                                   : ((s_cult == world::CultureId::Delver) ? media::audio::MusicCulture::Delver

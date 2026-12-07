@@ -499,8 +499,11 @@ struct ChunkEvalAccelerator {
                 const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
                                     p_mm.z - nb->coord.z * kChunkExtentMm};
                 if (nb->csg_bounds_mm.contains(rel_mm)) {
+                    const std::int64_t ub_mm =
+                        static_cast<std::int64_t>(std::ceil(static_cast<double>(d_void) * 1000.0)) + 2LL;
                     const float d_csg =
-                        static_cast<float>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk)) * 0.001f;
+                        static_cast<float>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk, nullptr, ub_mm)) *
+                        0.001f;
                     if (d_csg < d_void) best_mat = nb->primary_mat_id;
                     d_void = std::min(d_void, d_csg);
                 }
@@ -624,7 +627,10 @@ struct ChunkEvalAccelerator {
             const Vec3Mm rel_mm{p_mm.x - tc.owner.x * kChunkExtentMm, p_mm.y - tc.owner.y * kChunkExtentMm,
                                 p_mm.z - tc.owner.z * kChunkExtentMm};
             if (!tc.bounds_mm.contains(rel_mm)) continue;
-            const float d_csg = static_cast<float>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_)) * 0.001f;
+            const std::int64_t ub_mm =
+                static_cast<std::int64_t>(std::ceil(static_cast<double>(d_void) * 1000.0)) + 2LL;
+            const float d_csg =
+                static_cast<float>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, ub_mm)) * 0.001f;
             if (d_csg < d_void) best_mat = tc.mat_id;
             d_void = std::min(d_void, d_csg);
         }

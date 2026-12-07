@@ -186,8 +186,26 @@ inline void append_fluted_column(std::vector<render::GpuPresentationVertex>& ver
                     lod);
     std::vector<std::pair<float, float>> prof = {{0.62f, 0.52f},     {0.54f, h * 0.35f}, {0.50f, h * 0.72f},
                                                  {0.47f, h - 0.52f}, {0.66f, h - 0.22f}, {0.76f, h + 0.12f}};
-    append_lathe_prop(verts, idx, x, floor_y, z, prof, lod == 0 ? 12 : 6, lod == 0 ? 0.08f : 0.0f, 8, 1u, r, g, b,
+    // Exact 8-sided fluted ashlar pillar on stepped plinth (§9.1.3, AP3-B11)
+    append_lathe_prop(verts, idx, x, floor_y, z, prof, lod == 0 ? 8 : 6, lod == 0 ? 0.08f : 0.0f, 8, 1u, r, g, b,
                       0.22f, lod);
+}
+
+// Stepped Octagonal Sanctum Dais (3 concentric 8-sided tiers, §9.1.3, AP3-B11)
+inline void append_octagonal_stepped_dais(std::vector<render::GpuPresentationVertex>& verts,
+                                          std::vector<std::uint32_t>& idx, float cx, float floor_y, float cz,
+                                          std::uint8_t lod = 0u) {
+    const std::array<std::pair<float, float>, 3> tiers = {{{1.15f, 0.16f}, {0.92f, 0.34f}, {0.70f, 0.52f}}};
+    float prev_y = -0.04f;
+    for (std::size_t t = 0; t < tiers.size(); ++t) {
+        const float rad = tiers[t].first;
+        const float top_y = tiers[t].second;
+        const float tint = 0.54f + 0.04f * static_cast<float>(t);
+        std::vector<std::pair<float, float>> prof = {{rad, prev_y}, {rad, top_y}, {rad * 0.96f, top_y + 0.01f}};
+        append_lathe_prop(verts, idx, cx, floor_y, cz, prof, 8, 0.0f, 0, 1u, tint, tint * 0.94f, tint * 0.84f, 0.20f,
+                          lod);
+        prev_y = top_y;
+    }
 }
 
 inline void append_brazier(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx, float x,
@@ -282,8 +300,9 @@ inline void append_crystal_cluster(std::vector<render::GpuPresentationVertex>& v
 inline void append_stalagmite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                               float bx, float floor_y, float bz, float height, float base_r, float r, float g, float b,
                               std::uint8_t lod = 0u) {
-    std::vector<std::pair<float, float>> prof = {{base_r * 1.35f, -0.35f},
-                                                 {base_r * 1.10f, height * 0.08f},
+    // Flared base buried -0.65 m into verified solid floor rock (§7.4 #2, AP3-D5)
+    std::vector<std::pair<float, float>> prof = {{base_r * 1.42f, -0.65f},
+                                                 {base_r * 1.15f, height * 0.08f},
                                                  {base_r * 0.78f, height * 0.28f},
                                                  {base_r * 0.56f, height * 0.55f},
                                                  {base_r * 0.36f, height * 0.80f},
@@ -295,13 +314,53 @@ inline void append_stalagmite(std::vector<render::GpuPresentationVertex>& verts,
 inline void append_stalactite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                               float bx, float ceil_y, float bz, float length, float base_r, float r, float g, float b,
                               std::uint8_t lod = 0u) {
+    // Root buried +1.45 m into verified solid ceiling rock (§7.4 #1, AP3-D5)
     std::vector<std::pair<float, float>> prof = {{0.02f, -length},
                                                  {base_r * 0.16f, -length * 0.84f},
                                                  {base_r * 0.34f, -length * 0.58f},
                                                  {base_r * 0.62f, -length * 0.26f},
                                                  {base_r * 1.05f, -length * 0.06f},
-                                                 {base_r * 1.38f, +0.40f}};
+                                                 {base_r * 1.45f, +1.45f}};
     append_lathe_prop(verts, idx, bx, ceil_y, bz, prof, lod == 0 ? 9 : 5, 0.11f, 4, 7u, r, g, b, 0.62f, lod);
+}
+
+// 5. Wet Flowstone Cascade (mat_id=7, roughness=0.16, §7.4 #5, AP3-D5)
+inline void append_flowstone_cascade(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                                     float bx, float floor_y, float bz, float rad, float height, float r, float g,
+                                     float b, std::uint8_t lod = 0u) {
+    const int tiers = (lod == 0) ? 4 : 2;
+    for (int t = 0; t < tiers; ++t) {
+        const float f = static_cast<float>(t) / static_cast<float>(tiers);
+        const float tr = rad * (1.0f - f * 0.55f);
+        const float ty = floor_y - 0.40f + f * height * 0.72f;
+        const float th = height * 0.32f;
+        append_box_mesh(verts, idx, bx + f * 0.28f, ty + th * 0.5f, bz, tr, th * 0.5f, tr * 0.62f, 7u, r * 1.08f,
+                        g * 1.04f, b * 0.98f, 0.90f, lod);
+    }
+}
+
+// 6. Terraced Rimstone Dam / Gour (mat_id=7, §7.4 #6, AP3-D5)
+inline void append_rimstone_dam(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                                float bx, float floor_y, float bz, float rad, float r, float g, float b,
+                                std::uint8_t lod = 0u) {
+    const int segs = (lod == 0) ? 6 : 3;
+    for (int s = 0; s < segs; ++s) {
+        const float a = -0.85f + static_cast<float>(s) * (1.70f / static_cast<float>(std::max(1, segs - 1)));
+        const float ox = det_sin_f(a) * rad;
+        const float oz = (det_cos_f(a) - 0.5f) * rad * 0.65f;
+        append_box_mesh(verts, idx, bx + ox, floor_y + 0.04f, bz + oz, 0.28f, 0.34f, 0.14f, 7u, r * 1.06f, g * 1.03f,
+                        b * 0.96f, 0.85f, lod);
+    }
+}
+
+// 7. Capillary Helictite (§7.4 #7, AP3-D5)
+inline void append_helictite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                             float bx, float ceil_y, float bz, float r, float g, float b, std::uint8_t lod = 0u) {
+    append_box_mesh(verts, idx, bx, ceil_y + 0.05f, bz, 0.045f, 0.28f, 0.045f, 7u, r * 1.15f, g * 1.12f, b * 1.05f,
+                    0.50f, lod);
+    append_oriented_box_mesh(verts, idx, bx + 0.14f, ceil_y - 0.18f, bz - 0.08f, 0.80f, -0.52f, 0.30f, 0.55f, 0.82f,
+                             0.15f, -0.24f, 0.22f, 0.94f, 0.16f, 0.032f, 0.032f, 7u, r * 1.18f, g * 1.15f, b * 1.08f,
+                             0.48f, lod);
 }
 
 inline void append_biolum_mushroom_cluster(std::vector<render::GpuPresentationVertex>& verts,
@@ -662,9 +721,9 @@ inline void append_ceiling_drapery(std::vector<render::GpuPresentationVertex>& v
         const float wx = cx + along * ca - wave * sa;
         const float wz = cz + along * sa + wave * ca;
         const float nx = -sa, nz = ca;
-        verts.push_back({wx, ceil_y + 0.45f, wz, nx, 0.0f, nz, 104.0f, 0.85f, r, g, b, 0.65f});
+        verts.push_back({wx, ceil_y + 0.80f, wz, nx, 0.0f, nz, 110.0f, 0.85f, r, g, b, 0.65f});
         verts.push_back(
-            {wx, ceil_y - h_drop, wz, nx, -0.15f, nz, 104.0f, 0.95f, r * 1.08f, g * 1.05f, b * 1.02f, 0.75f});
+            {wx, ceil_y - h_drop, wz, nx, -0.15f, nz, 110.0f, 0.95f, r * 1.08f, g * 1.05f, b * 1.02f, 0.75f});
     }
     for (int col = 0; col < kCols; ++col) {
         const auto a = base + static_cast<std::uint32_t>(col * 2);
@@ -711,19 +770,44 @@ inline void append_hoist_cage_lift(std::vector<render::GpuPresentationVertex>& v
                     0.85f);
 }
 
-// Physically Telegraphed 35mm Protruding Stone Pressure Plate + Wall Dart Embrasure (§9.1.3, AP2-B15)
+// Physically Telegraphed 35mm Protruding Stone Pressure Plate + Wear Decal (§9.1.3, AP2-B15, AP3-A7)
 inline void append_pressure_trap_plate(std::vector<render::GpuPresentationVertex>& verts,
                                        std::vector<std::uint32_t>& idx, float x, float floor_y, float z,
                                        bool disarmed) {
     const float proud_h = disarmed ? 0.005f : 0.035f; // Top surface sits at EXACTLY +35 mm proud when armed
     const float half_h = proud_h * 0.5f;
-    // Recessed 5mm bronze bezel collar + chiseled stone trigger slab + flush caution rune inlay
+    // Scorch/wear paving apron + recessed 5mm bronze bezel collar + chiseled stone trigger slab + caution rune inlay
+    append_box_mesh(verts, idx, x, floor_y + 0.001f, z, 0.92f, 0.001f, 0.92f, 0u, 0.24f, 0.21f, 0.18f, 0.35f);
     append_box_mesh(verts, idx, x, floor_y + 0.0025f, z, 0.68f, 0.0025f, 0.68f, 3u, 0.64f, 0.48f, 0.24f, 0.18f);
     append_box_mesh(verts, idx, x, floor_y + half_h, z, 0.58f, half_h, 0.58f, 1u, 0.68f, 0.62f, 0.52f, 0.20f);
     const float r_em = disarmed ? 0.28f : 1.38f;
     const float g_em = disarmed ? 1.25f : 0.52f;
     append_box_mesh(verts, idx, x, floor_y + proud_h - 0.0005f, z, 0.28f, 0.0005f, 0.06f, 6u, r_em, g_em, 0.22f, 0.80f);
     append_box_mesh(verts, idx, x, floor_y + proud_h - 0.0005f, z, 0.06f, 0.0005f, 0.28f, 6u, r_em, g_em, 0.22f, 0.80f);
+}
+
+// Visible Dart Embrasure Plinth + Scorch & Acid Wear Decal (§9.1.3, AP3-A7)
+inline void append_dart_embrasure(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                                  float x, float floor_y, float z, bool disarmed) {
+    // Floor wear/scorch decal + low ashlar firing block with recessed bronze dart slits
+    append_box_mesh(verts, idx, x, floor_y + 0.002f, z, 0.85f, 0.002f, 0.85f, 0u, 0.22f, 0.24f, 0.16f, 0.40f);
+    append_box_mesh(verts, idx, x - 0.95f, floor_y + 0.62f, z, 0.26f, 0.64f, 0.44f, 1u, 0.54f, 0.50f, 0.44f, 0.22f);
+    for (float dy : {0.46f, 0.76f}) {
+        append_box_mesh(verts, idx, x - 0.68f, floor_y + dy, z, 0.04f, 0.055f, 0.26f, 3u,
+                        disarmed ? 0.28f : 0.72f, disarmed ? 0.58f : 0.34f, 0.22f, 0.18f);
+    }
+}
+
+// Audible Taut Tripwire between Bronze Anchor Stakes + Floor Wear Decal (§9.1.3, AP3-A7)
+inline void append_audible_tripwire(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                                    float x, float floor_y, float z, bool disarmed) {
+    append_box_mesh(verts, idx, x, floor_y + 0.002f, z, 0.95f, 0.002f, 0.36f, 0u, 0.26f, 0.23f, 0.19f, 0.35f);
+    for (float sx : {-0.88f, 0.88f}) {
+        append_box_mesh(verts, idx, x + sx, floor_y + 0.16f, z, 0.045f, 0.18f, 0.045f, 3u, 0.66f, 0.52f, 0.26f, 0.18f);
+    }
+    if (!disarmed) {
+        append_box_mesh(verts, idx, x, floor_y + 0.24f, z, 0.86f, 0.012f, 0.012f, 6u, 1.32f, 0.96f, 0.38f, 0.82f);
+    }
 }
 
 // Conserved Hoek-Brown Roof-Breakout Talus Rubble Mound (§8.3.1)
@@ -853,7 +937,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
 // WatchBastion & DeepObservatory (§9.3.3)
 inline void append_settlement_districts(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx, float cx_l, float floor_y, float cz_l,
-                                        std::uint8_t lod) {
+                                        std::uint8_t lod, bool build_siphon = true) {
     // 1. Central Parabolic Arched Stone Bridge perpendicular across E-W river canal
     append_parabolic_arched_bridge(verts, idx, cx_l, floor_y, cz_l, 3.55f, 1.70f, 0.56f, lod);
 
@@ -935,15 +1019,17 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
                         0.48f, lod);
         append_box_mesh(verts, idx, kx, floor_y + 0.34f, kz, 1.26f, 0.36f, 1.26f, 7u, 0.14f, 0.40f, 0.48f, 0.92f, lod);
 
-        // Inverted-U Pressurized Siphon Pipe arching high (3.35 m clearance) from river intake to cistern.
-        const float z_intake = cz_l - 1.55f;
-        const float z_out = kz + 0.95f;
-        append_box_mesh(verts, idx, kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f,
-                        lod);
-        append_box_mesh(verts, idx, kx, floor_y + 1.90f, z_out, 0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f,
-                        lod);
-        append_box_mesh(verts, idx, kx, floor_y + 3.32f, 0.5f * (z_intake + z_out), 0.18f, 0.18f,
-                        0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
+        // Inverted-U Pressurized Siphon Pipe arching high (3.35 m clearance) — built strictly matching plan (AP3-C3)
+        if (build_siphon) {
+            const float z_intake = cz_l - 1.55f;
+            const float z_out = kz + 0.95f;
+            append_box_mesh(verts, idx, kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f,
+                            0.45f, lod);
+            append_box_mesh(verts, idx, kx, floor_y + 1.90f, z_out, 0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f,
+                            0.45f, lod);
+            append_box_mesh(verts, idx, kx, floor_y + 3.32f, 0.5f * (z_intake + z_out), 0.18f, 0.18f,
+                            0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
+        }
     }
 
     // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§9.3.3)
@@ -961,6 +1047,83 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
                         0.16f, lod);
         append_box_mesh(verts, idx, bx - 2.15f, floor_y + 1.16f, bz, 0.24f, 0.10f, 0.24f, 3u, 0.78f, 0.64f, 0.30f,
                         0.12f, lod);
+    }
+}
+
+// Per-Plot Settlement Structure Builder driven directly by SettlementPlan::plots (AP3-D3)
+inline void append_settlement_plot_structure(std::vector<render::GpuPresentationVertex>& verts,
+                                             std::vector<std::uint32_t>& idx,
+                                             generation::constructed::SettlementPlotKind kind, float cx, float floor_y,
+                                             float cz, float hx, float hz, bool build_siphon, std::uint8_t lod) {
+    const float ux = std::clamp(hx * 0.72f, 1.1f, 2.4f);
+    const float uz = std::clamp(hz * 0.72f, 1.1f, 2.4f);
+    switch (kind) {
+    case generation::constructed::SettlementPlotKind::CommonsHall:
+        append_box_mesh(verts, idx, cx, floor_y + 0.14f, cz, ux, 0.18f, uz, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
+        for (float sx : {-ux * 0.78f, ux * 0.78f}) {
+            for (float sz : {-uz * 0.78f, uz * 0.78f}) {
+                append_box_mesh(verts, idx, cx + sx, floor_y + 1.45f, cz + sz, 0.24f, 1.30f, 0.24f, 1u, 0.66f, 0.62f,
+                                0.54f, 0.18f, lod);
+            }
+        }
+        append_box_mesh(verts, idx, cx, floor_y + 2.85f, cz, ux * 1.05f, 0.16f, uz * 1.05f, 1u, 0.54f, 0.50f, 0.45f,
+                        0.24f, lod);
+        if (lod == 0) append_brazier(verts, idx, cx, floor_y + 0.32f, cz, true);
+        break;
+    case generation::constructed::SettlementPlotKind::HydraulicForge:
+        append_box_mesh(verts, idx, cx, floor_y + 0.12f, cz, ux, 0.16f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
+        append_box_mesh(verts, idx, cx + ux * 0.42f, floor_y + 1.15f, cz, 0.60f, 1.05f, 0.55f, 1u, 0.46f, 0.42f, 0.38f,
+                        0.18f, lod);
+        append_box_mesh(verts, idx, cx + ux * 0.22f, floor_y + 0.92f, cz, 0.32f, 0.14f, 0.32f, 6u, 2.10f, 0.80f, 0.22f,
+                        0.75f, lod);
+        append_box_mesh(verts, idx, cx - ux * 0.25f, floor_y + 0.65f, cz, 0.24f, 0.26f, 0.38f, 3u, 0.52f, 0.54f, 0.58f,
+                        0.12f, lod);
+        break;
+    case generation::constructed::SettlementPlotKind::MushroomTerrace:
+        for (int tier = 0; tier < 3; ++tier) {
+            const float ft = static_cast<float>(tier);
+            append_box_mesh(verts, idx, cx, floor_y + 0.14f + ft * 0.24f, cz - uz * 0.5f + ft * (uz * 0.5f),
+                            ux * (1.0f - ft * 0.1f), 0.16f + ft * 0.10f, uz * 0.28f, 1u, 0.56f, 0.53f, 0.46f, 0.42f,
+                            lod);
+            if (lod == 0)
+                append_biolum_mushroom_cluster(verts, idx, cx, floor_y + 0.30f + ft * 0.34f,
+                                               cz - uz * 0.5f + ft * (uz * 0.5f));
+        }
+        break;
+    case generation::constructed::SettlementPlotKind::Cistern:
+        append_box_mesh(verts, idx, cx, floor_y + 0.42f, cz - uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f,
+                        0.48f, lod);
+        append_box_mesh(verts, idx, cx, floor_y + 0.42f, cz + uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f,
+                        0.48f, lod);
+        append_box_mesh(verts, idx, cx, floor_y + 0.30f, cz, ux * 0.80f, 0.32f, uz * 0.68f, 7u, 0.14f, 0.40f, 0.48f,
+                        0.92f, lod);
+        if (build_siphon) {
+            append_box_mesh(verts, idx, cx, floor_y + 2.65f, cz, 0.16f, 0.16f, uz * 0.90f, 3u, 0.48f, 0.50f, 0.54f,
+                            0.32f, lod);
+        }
+        break;
+    case generation::constructed::SettlementPlotKind::WatchBastion:
+        append_box_mesh(verts, idx, cx, floor_y + 0.72f, cz, ux * 0.82f, 0.76f, uz * 0.82f, 1u, 0.62f, 0.58f, 0.50f,
+                        0.20f, lod);
+        for (float sx : {-ux * 0.66f, ux * 0.66f}) {
+            for (float sz : {-uz * 0.66f, uz * 0.66f}) {
+                append_box_mesh(verts, idx, cx + sx, floor_y + 1.70f, cz + sz, 0.22f, 0.26f, 0.22f, 1u, 0.66f, 0.61f,
+                                0.53f, 0.18f, lod);
+            }
+        }
+        break;
+    case generation::constructed::SettlementPlotKind::LiftHeadframe:
+        for (float sx : {-ux * 0.55f, ux * 0.55f}) {
+            append_box_mesh(verts, idx, cx + sx, floor_y + 1.85f, cz, 0.18f, 1.90f, 0.18f, 2u, 0.46f, 0.32f, 0.21f,
+                            0.25f, lod);
+        }
+        append_box_mesh(verts, idx, cx, floor_y + 3.65f, cz, ux * 0.75f, 0.18f, 0.22f, 3u, 0.48f, 0.50f, 0.54f, 0.18f,
+                        lod);
+        break;
+    case generation::constructed::SettlementPlotKind::DeepObservatory:
+        append_octagonal_stepped_dais(verts, idx, cx, floor_y, cz, lod);
+        append_box_mesh(verts, idx, cx, floor_y + 0.92f, cz, 0.24f, 0.36f, 0.24f, 3u, 0.78f, 0.64f, 0.30f, 0.14f, lod);
+        break;
     }
 }
 

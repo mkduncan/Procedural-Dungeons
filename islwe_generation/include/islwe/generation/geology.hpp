@@ -67,20 +67,23 @@ struct ProvinceSample {
     std::uint8_t fabric_axis{0};
     std::int32_t geothermal_grad_mK_per_m{30};
     std::uint64_t province_age_yr{320'000'000ull};
+    std::int64_t datum_y_mm{0}; // Per-province stratigraphic datum y_prov (§6.3, AP3-B2)
 };
 
 struct IntrusionSample {
     bool present{false};
     bool is_intrusion{false};
     bool in_contact_aureole{false};
+    bool in_batholith_aureole{false}; // True inside 25 km macro batholith contact aureole (§6.3, AP3-A3)
     bool is_dike{false};
     std::uint8_t intrusive_rock_id{1}; // 1=Granite or 7=Basalt
-    std::int64_t dist_to_contact_mm{1'000'000};
+    std::int64_t dist_to_contact_mm{1'000'000'000};
     std::int32_t thermal_plume_mK{0};
 };
 
 struct FaultRecord {
     bool present{false};
+    StableId fault_id{};
     std::int64_t strike_nx_q16{65536};
     std::int64_t strike_nz_q16{0};
     std::int64_t dip_q16{75000};             // ~48.78 deg in radians Q16.16
@@ -107,6 +110,7 @@ struct OreSample {
     bool present{false};
     OreModel model{OreModel::None};
     std::string_view logical_id{"mineral.none"};
+    std::string_view assemblage{"none"}; // §6.4 per-model mineral assemblage (AP3-A9)
     std::int32_t grade_ppm{0};
     bool amd_reactive{false};
     bool emits_ch4{false};
@@ -128,6 +132,8 @@ struct GeologySample {
 };
 
 [[nodiscard]] ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
+[[nodiscard]] bool sample_macro_batholith(const GeologyContext& ctx, MacroCoord macro, Vec3Mm* center_in_macro_mm,
+                                          std::int64_t* radius_mm) noexcept;
 [[nodiscard]] IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
@@ -136,6 +142,8 @@ struct GeologySample {
 [[nodiscard]] OreSample dispatch_ore(const GeologyContext& ctx, const WorldPosition& pos, DepthRegime regime,
                                      const RockUnit& rock, const IntrusionSample& intr, const FaultRecord& fault,
                                      bool in_river_channel = false) noexcept;
+[[nodiscard]] std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm,
+                                                     std::int64_t moment_mdeg_m3) noexcept;
 [[nodiscard]] std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos,
                                                         const RockUnit& rock, const IntrusionSample& intr) noexcept;
 [[nodiscard]] GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos,

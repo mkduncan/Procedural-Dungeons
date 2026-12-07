@@ -290,6 +290,7 @@ enum class WorldEventType : std::uint8_t {
     SiegeOrSkirmish = 7,
     AquiferFlood = 8,
     RoofCollapse = 9,
+    MicroTremor = 10,
 };
 
 struct WorldEvent {
@@ -468,9 +469,18 @@ struct ActiveFire {
     bool active{false};
 };
 
+struct FaultStrainState {
+    StableId fault_id{};
+    ChunkCoord3D chunk{};
+    std::int64_t accumulated_strain_q16{0};
+    std::int64_t threshold_q16{65536};
+    std::int64_t last_tremor_tick{-1};
+};
+
 struct StructureChannel {
     std::vector<StructuralSpan> spans;
     std::vector<ActiveFire> fires;
+    std::vector<FaultStrainState> fault_strains;
 };
 
 // 16. N — 3D Navigation Cache (Derivable)
@@ -501,6 +511,8 @@ struct ChamberAcoustics {
     float rt60_s{1.85f};
     float last_echo_delay_s{0.0f};
     float last_drumminess_ratio{1.0f};
+    float last_drip_rate_hz{0.0f};
+    bool last_tremor_active{false};
 };
 struct AcousticsChannel {
     std::map<ChunkCoord3D, ChamberAcoustics> chunks;

@@ -737,6 +737,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
         generation::geology::GeologyContext gctx{};
         gctx.world_key = w.Omega.world_key;
+        gctx.geothermal_bias_mK_per_m = w.Omega.rules.identity.geothermal_bias_mK_per_m;
+        gctx.karst_solubility_scale_u16 = w.Omega.rules.identity.karst_solubility_scale_u16;
+        gctx.ore_richness_u16 = w.Omega.rules.identity.ore_richness_u16;
         auto wp = chunk_to_world_center(MacroCoord{}, c);
         const auto geo = generation::geology::sample_geology(gctx, wp ? *wp : WorldPosition{});
         const std::uint64_t a2 = static_cast<std::uint64_t>(cmd.arg2);
@@ -844,6 +847,26 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             sp.depth_m = static_cast<std::int32_t>(std::max<std::int64_t>(80LL, depth_mm / 1000LL));
             sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
             w.Rho.spans.push_back(sp);
+        }
+
+        // Register active fault strain tracker when chunk intersects a dipping fault damage zone (§6.3, AP3-A1)
+        if (geo.fault.present && geo.fault.in_damage_zone) {
+            bool has_fs = false;
+            for (const auto& fs : w.Rho.fault_strains) {
+                if (fs.fault_id == geo.fault.fault_id) {
+                    has_fs = true;
+                    break;
+                }
+            }
+            if (!has_fs) {
+                world::FaultStrainState fs{};
+                fs.fault_id = geo.fault.fault_id;
+                fs.chunk = c;
+                fs.accumulated_strain_q16 = 0;
+                fs.threshold_q16 = 65536LL;
+                fs.last_tremor_tick = -1;
+                w.Rho.fault_strains.push_back(fs);
+            }
         }
 
         if (has_brazier_fire && ch_idx < w.Hcal.chambers.size()) {
@@ -988,6 +1011,65 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
     } else if (cmd.command_type == "pickup_good") {
         if (!w.Xi.holds.empty() && cmd.arg0 >= 0 && cmd.arg0 < 18 && cmd.arg1 > 0) {
             w.Xi.holds[0].goods_units[static_cast<std::size_t>(cmd.arg0)] += cmd.arg1;
+        }
+    } else if (cmd.command_type == "transit_survey") {
+        // Record accurate gyroscopic transit survey measurement into subjective epistemic channel Kappa (§9.3.2, AP3-A8)
+        ObjectId player_id{1ull, 1ull};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+        auto& ak = w.Kappa.agent_knowledge[player_id];
+        ak.agent_id = player_id;
+        if (std::find(ak.visited_chunks.begin(), ak.visited_chunks.end(), cmd.chunk) == ak.visited_chunks.end()) {
+            ak.visited_chunks.push_back(cmd.chunk);
+        }
+        std::array<std::uint8_t, 24> cscope{};
+        encode_i64_le(cscope.data() + 0, cmd.chunk.x);
+        encode_i64_le(cscope.data() + 8, cmd.chunk.y);
+        encode_i64_le(cscope.data() + 16, cmd.chunk.z);
+        const StableId subj = derive_stable_id(w.Omega.world_key, "ISLWE/KAPPA/TRANSIT", cscope,
+                                               static_cast<std::uint32_t>(ak.beliefs.size() + 1u));
+        ak.beliefs.push_back(world::BeliefRecord{
+            subj, cmd.chunk, cmd.tag.empty() ? std::string("Gyroscopic transit chunk survey") : cmd.tag, 65536,
+            w.Omega.now, false});
+    } else if (cmd.command_type == "speleothem_sync") {
+        // Apply joined CalciteColumn roof support into Rho and active stalactite tip drips into Psi & Hcal (§7.4, AP3-A10)
+        const std::int32_t col_support_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 4000LL));
+        const std::int32_t drip_tips = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 32LL));
+        if (col_support_mm > 0) {
+            for (auto& sp : w.Rho.spans) {
+                if (sp.chunk == cmd.chunk) {
+                    sp.shoring_support_mm =
+                        std::min<std::int32_t>(std::max(0, sp.span_mm - 500), std::max(sp.shoring_support_mm, col_support_mm));
+                    sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
+                    break;
+                }
+            }
+        }
+        if (drip_tips > 0) {
+            auto& psi = w.Psi.chunks[cmd.chunk];
+            psi.chunk = cmd.chunk;
+            psi.last_drip_rate_hz = static_cast<float>(drip_tips) * 0.25f;
+            // Conserved drip transfer: condense from conserved_vapor_sink_mL or overlying chamber (c.y + 1) -> c
+            const std::int64_t drip_mL = static_cast<std::int64_t>(drip_tips) * 5LL;
+            world::HydroChamberNode* dst = nullptr;
+            world::HydroChamberNode* above = nullptr;
+            for (auto& ch : w.Hcal.chambers) {
+                if (ch.chunk == cmd.chunk) dst = &ch;
+                if (ch.chunk == ChunkCoord3D{cmd.chunk.x, cmd.chunk.y + 1, cmd.chunk.z}) above = &ch;
+            }
+            if (dst && dst->water_mL + drip_mL <= dst->capacity_mL) {
+                if (above && above->water_mL >= drip_mL) {
+                    above->water_mL -= drip_mL;
+                    dst->water_mL += drip_mL;
+                } else if (w.Hcal.conserved_vapor_sink_mL >= drip_mL) {
+                    w.Hcal.conserved_vapor_sink_mL -= drip_mL;
+                    dst->water_mL += drip_mL;
+                }
+            }
         }
     }
 }

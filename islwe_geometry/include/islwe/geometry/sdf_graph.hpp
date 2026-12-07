@@ -19,6 +19,8 @@ enum class PassageProfile : std::uint8_t {
     LavaTube = 3,
     AngularFracture = 4,
     AshlarVault = 5,
+    MegaChamber = 6,
+    PitchShaft = 7,
 };
 
 enum class SdfNodeKind : std::uint8_t {
@@ -75,6 +77,10 @@ struct SdfNode {
     std::uint32_t child_b{0xFFFFFFFFu};
     std::uint32_t sweep_offset{0};
     std::uint32_t sweep_count{0};
+
+    // Precomputed O(1) conservative lower-bound parameters for AABB pruning
+    std::int32_t lb_scale_q16{65536};
+    std::int64_t lb_bias_mm{0};
 };
 
 // Authoritative SdfGraph DAG with conservative AABB lower-bound pruning (§4.2)
@@ -111,7 +117,8 @@ public:
 
     // Zero-allocation authoritative evaluation in millimetres (<0 void, 0 surface, >0 solid)
     [[nodiscard]] std::int64_t evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key = nullptr,
-                                           std::uint64_t* pruned_count = nullptr) const noexcept;
+                                           std::uint64_t* pruned_count = nullptr,
+                                           std::int64_t initial_upper_bound_mm = kSdfBackgroundSolidMm) const noexcept;
 
     [[nodiscard]] std::size_t node_count() const noexcept { return nodes_.size(); }
     [[nodiscard]] std::size_t sweep_frame_count() const noexcept { return sweep_frames_.size(); }

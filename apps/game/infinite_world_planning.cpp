@@ -143,9 +143,15 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->last_used_frame = cur_frame;
 
     const WorldPosition wp = chunk_world_position(cx, cy, cz);
-    plan->geo = generation::geology::sample_geology(geo_ctx_, wp);
+    plan->geo = generation::geology::sample_geology(geo_ctx_, wp, false);
     plan->cave = generation::speleogenesis::sample_cave(geo_ctx_, wp, plan->geo);
     plan->hydro = generation::hydrology::sample_hydrology(geo_ctx_, wp, plan->geo, plan->cave);
+    // Re-evaluate ore dispatcher with real hydro.has_river_channel so riverbed PlacerHeavy can fire (AP3-D6)
+    if (plan->hydro.has_river_channel && !plan->geo.ore.present) {
+        plan->geo.ore = generation::geology::dispatch_ore(
+            geo_ctx_, wp, plan->geo.regime, generation::geology::rock_unit_by_id(plan->geo.rock_id),
+            plan->geo.intrusion, plan->geo.fault, true);
+    }
 
     const std::int64_t gcx = cx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t gcy = cy + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
@@ -191,6 +197,13 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->portal_s_v = static_cast<float>(ps.offset_v_mm) * 0.001f;
     plan->portal_s_r = static_cast<float>(ps.radius_mm) * 0.001f;
 
+    const int open_horiz_portals =
+        (plan->portal_w ? 1 : 0) + (plan->portal_e ? 1 : 0) + (plan->portal_n ? 1 : 0) + (plan->portal_s ? 1 : 0);
+    const bool settlement_causal =
+        (std::llabs(gcx) >= 2 || std::llabs(gcz) >= 2) && gcy <= 0 && open_horiz_portals >= 3 &&
+        (plan->hydro.has_river_channel || plan->geo.ore.present) &&
+        keyed_unit(world_key_, macro_shift_, cx, cy, cz, 909u) < 0.22f;
+
     if (gcx == 0 && gcy == 0 && (gcz == 0 || gcz == -1)) {
         plan->archetype = ChunkArchetype::AncientDungeon;
     } else if ((gcx == 0 || gcx == 1) && gcy == 0 && gcz == 1) {
@@ -202,9 +215,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->archetype = ChunkArchetype::CrystalRift;
     } else if (gcx == 0 && gcy == -1 && gcz == 0) {
         plan->archetype = ChunkArchetype::FloodedGrotto;
-    } else if ((std::llabs(gcx) >= 2 || std::llabs(gcz) >= 2) && gcy <= 0 &&
-               keyed_unit(world_key_, macro_shift_, cx, cy, cz, 909u) < 0.12f) {
+    } else if (settlement_causal) {
         plan->archetype = ChunkArchetype::SubterraneanSettlement;
+        plan->settlement_district_role = 2u; // Procedurally planned plot layout driven by SettlementPlan::plots (AP3-D3)
     } else if (plan->geo.ore.present) {
         plan->archetype = ChunkArchetype::DelverMine;
     } else if (plan->geo.regime == generation::geology::DepthRegime::AbyssalUltramafic) {
@@ -238,22 +251,23 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     }
     plan->floor_ly = 10.600f;
     if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        plan->has_water = true;
-        plan->water_ly = plan->floor_ly - 0.28f;
+        const bool is_landmark_hold = ((gcx == 0 || gcx == 1) && gcy == 0 && gcz == 1);
+        const bool settle_has_river = is_landmark_hold ? true : plan->hydro.has_river_channel;
+        const std::int32_t settle_river_w =
+            is_landmark_hold ? 4'500 : (settle_has_river ? std::max<std::int32_t>(3'200, plan->hydro.river_width_mm) : 0);
+        // Derive true river channel tangent from open canal axis (E-W on landmark hold or dominant open portal axis, AP3-C3)
+        const Vec3Mm river_dir_q16 =
+            (is_landmark_hold || (plan->portal_w && plan->portal_e)) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+        plan->has_water = settle_has_river;
+        plan->water_ly = settle_has_river ? (plan->floor_ly - 0.28f) : -40.0f;
         plan->has_settlement = true;
         world::SpatialAnchorChannel local_anchors;
         const auto cult = (keyed_unit(world_key_, macro_shift_, cx, cy, cz, 911u) < 0.55f) ? world::CultureId::Delver
                                                                                            : world::CultureId::Deepfolk;
         plan->settlement = generation::constructed::plan_settlement(
             world_key_, ChunkCoord3D{gcx, gcy, gcz},
-            Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm}, cult, local_anchors);
-        plan->settlement.hydraulics =
-            generation::constructed::plan_hydraulic_works(world_key_, ChunkCoord3D{gcx, gcy, gcz}, true, 4'500);
-        // Verify exact 2D millimeter bridge-vs-river half-space orientation via orient2d_mm (§3.7, §9.3)
-        const std::int64_t hx_mm = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx) * 1000.0));
-        const std::int64_t hz_mm = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz) * 1000.0));
-        plan->settlement.hydraulics.bridge_perpendicular_to_river =
-            (math::orient2d_mm(hx_mm - 4000LL, hz_mm, hx_mm + 4000LL, hz_mm, hx_mm, hz_mm + 3500LL) > 0);
+            Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm}, cult, local_anchors,
+            settle_has_river, settle_river_w, river_dir_q16);
     } else {
         plan->has_water =
             (gcy < 0) && ((plan->archetype == ChunkArchetype::FloodedGrotto) ||
@@ -270,31 +284,14 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     } else if (plan->archetype == ChunkArchetype::DelverMine) {
         plan->mine_plan = generation::constructed::plan_mine(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp);
         plan->has_mine_plan = !plan->mine_plan.blocks.empty();
+    } else if (plan->archetype != ChunkArchetype::SubterraneanSettlement) {
+        // Synthesize 3D B-spline CaveSkeleton for natural cavern chunks (§7.2, AP3-D4)
+        plan->cave_skeleton = generation::speleogenesis::generate_cave_skeleton(world_key_, ChunkCoord3D{gcx, gcy, gcz},
+                                                                                plan->cave);
+        plan->has_cave_skeleton = !plan->cave_skeleton.edges.empty();
     }
 
-    // Construct an evaluable AABB-pruned chunk-local SdfGraph CSG alcove on constructed/settlement chunks (§4.2, AP2-B5)
-    if (plan->archetype == ChunkArchetype::AncientDungeon ||
-        plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        auto sg = std::make_shared<geometry::SdfGraph>();
-        const std::int64_t ax =
-            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx - 7.8f) * 1000.0));
-        const std::int64_t ay =
-            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly + 1.85f) * 1000.0));
-        const std::int64_t az =
-            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz + 7.6f) * 1000.0));
-        const std::int64_t floor_mm =
-            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
-        const std::array<Vec3Mm, 3> pts = {Vec3Mm{ax, ay, az - 1400LL}, Vec3Mm{ax - 600LL, ay + 150LL, az},
-                                           Vec3Mm{ax, ay, az + 1400LL}};
-        const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
-        const auto sw = sg->add_sweep(pts, rads, geometry::PassageProfile::AshlarVault, false, 0LL);
-        const auto dome = sg->add_sphere(Vec3Mm{ax - 300LL, ay + 400LL, az}, 1550);
-        const auto alcove_void = sg->add_union(sw, dome);
-        plan->csg_root = sg->add_scoped_floor(alcove_void, floor_mm);
-        plan->csg_graph = std::move(sg);
-        plan->csg_bounds_mm =
-            AabbMm{Vec3Mm{ax - 3200LL, floor_mm - 2600LL, az - 3600LL}, Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}};
-    }
+    // (csg_graph is constructed below after secret vault & shaft placement so room carvings preserve the 0.85 m secret wall.)
     plan->gas_hazard = (plan->archetype != ChunkArchetype::SubterraneanSettlement) &&
                        (plan->geo.ore.emits_ch4 || plan->geo.h2s_upwelling);
     // Operable portcullis gate on AncientDungeon chunks (other than (0,0,0) smoke-walk doorway, or openable at
@@ -342,63 +339,78 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
+    // Derive rock appearance (albedo, wetness, material) causally from ALL 12 RockUnits & CaveProcess (§6.2, AP2-B14)
+    static constexpr std::array<std::array<float, 4>, 12> kRockPalettes = {{
+        {0.56f, 0.54f, 0.56f, 0.16f}, // 1: rock.granite (speckled pale grey)
+        {0.62f, 0.58f, 0.50f, 0.34f}, // 2: rock.limestone (warm buff karst)
+        {0.34f, 0.36f, 0.40f, 0.30f}, // 3: rock.shale (dark blue-slate)
+        {0.68f, 0.54f, 0.38f, 0.24f}, // 4: rock.sandstone (warm iron ochre)
+        {0.32f, 0.30f, 0.26f, 0.36f}, // 5: rock.organic_mudstone (charcoal umber)
+        {0.44f, 0.52f, 0.40f, 0.28f}, // 6: rock.hydrothermal_skarn (olive-bronze magnetite)
+        {0.26f, 0.25f, 0.29f, 0.16f}, // 7: rock.basalt (dark vesicular basalt)
+        {0.64f, 0.60f, 0.55f, 0.30f}, // 8: rock.dolostone (creamy tan)
+        {0.74f, 0.72f, 0.78f, 0.54f}, // 9: rock.evaporite_gypsum (pearly alabaster)
+        {0.18f, 0.18f, 0.20f, 0.14f}, // 10: rock.anthracite_coal (glossy black coal)
+        {0.66f, 0.64f, 0.68f, 0.26f}, // 11: rock.marble_schist (banded pale metamorphic)
+        {0.28f, 0.38f, 0.30f, 0.38f}, // 12: rock.peridotite_serpentinite (serpentine green)
+    }};
+    const std::size_t r_idx = (plan->geo.rock_id >= 1u && plan->geo.rock_id <= 12u)
+                                  ? static_cast<std::size_t>(plan->geo.rock_id - 1u)
+                                  : 1u;
+    plan->rock_r = kRockPalettes[r_idx][0];
+    plan->rock_g = kRockPalettes[r_idx][1];
+    plan->rock_b = kRockPalettes[r_idx][2];
+    plan->rock_wet = kRockPalettes[r_idx][3];
+    plan->primary_mat_id = 0u;
+
+    if (plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit ||
+        plan->cave.process == generation::speleogenesis::CaveProcess::EpiphreaticKeyhole ||
+        plan->cave.process == generation::speleogenesis::CaveProcess::HypogeneSulfuric) {
+        plan->primary_mat_id = 7u; // Wet lustrous calcite / travertine flowstone
+        plan->rock_wet = std::max(plan->rock_wet, 0.62f);
+    } else if (plan->cave.process == generation::speleogenesis::CaveProcess::EvaporiteGeode) {
+        plan->primary_mat_id = 7u;
+        plan->rock_wet = std::max(plan->rock_wet, 0.58f);
+    }
+
     switch (plan->archetype) {
     case ChunkArchetype::AncientDungeon:
-        plan->primary_mat_id = 1;
-        plan->rock_r = 0.62f;
-        plan->rock_g = 0.58f;
-        plan->rock_b = 0.51f;
-        plan->rock_wet = 0.25f;
+        plan->primary_mat_id = 1u;
+        plan->rock_r = plan->rock_r * 0.45f + 0.34f;
+        plan->rock_g = plan->rock_g * 0.45f + 0.32f;
+        plan->rock_b = plan->rock_b * 0.45f + 0.28f;
+        plan->rock_wet = std::clamp(plan->rock_wet * 0.7f, 0.15f, 0.45f);
         break;
     case ChunkArchetype::SubterraneanSettlement:
-        plan->primary_mat_id = 1;
-        plan->rock_r = 0.64f;
-        plan->rock_g = 0.59f;
-        plan->rock_b = 0.52f;
-        plan->rock_wet = 0.28f;
+        plan->primary_mat_id = 1u;
+        plan->rock_r = plan->rock_r * 0.40f + 0.38f;
+        plan->rock_g = plan->rock_g * 0.40f + 0.35f;
+        plan->rock_b = plan->rock_b * 0.40f + 0.31f;
+        plan->rock_wet = std::clamp(plan->rock_wet * 0.8f, 0.20f, 0.50f);
         break;
     case ChunkArchetype::DelverMine:
-        plan->primary_mat_id = 8;
-        plan->rock_r = 0.50f;
-        plan->rock_g = 0.45f;
-        plan->rock_b = 0.40f;
-        plan->rock_wet = 0.22f;
+        plan->primary_mat_id = 8u;
         break;
     case ChunkArchetype::CrystalRift:
     case ChunkArchetype::SeleniteGeode:
-        plan->primary_mat_id = 7;
-        plan->rock_r = 0.44f;
-        plan->rock_g = 0.55f;
-        plan->rock_b = 0.68f;
-        plan->rock_wet = 0.58f;
+        plan->primary_mat_id = 7u;
+        plan->rock_b = std::min(0.86f, plan->rock_b + 0.14f);
+        plan->rock_wet = std::max(plan->rock_wet, 0.58f);
         break;
     case ChunkArchetype::FloodedGrotto:
-        plan->primary_mat_id = 7;
-        plan->rock_r = 0.42f;
-        plan->rock_g = 0.51f;
-        plan->rock_b = 0.53f;
+        plan->primary_mat_id = 7u;
         plan->rock_wet = 0.85f;
         break;
     case ChunkArchetype::LavaTubeGallery:
-        plan->primary_mat_id = 0;
-        plan->rock_r = 0.30f;
-        plan->rock_g = 0.28f;
-        plan->rock_b = 0.32f;
+        plan->primary_mat_id = 0u;
         plan->rock_wet = 0.16f;
         break;
     case ChunkArchetype::AbyssalVentChamber:
-        plan->primary_mat_id = 0;
-        plan->rock_r = 0.34f;
-        plan->rock_g = 0.26f;
-        plan->rock_b = 0.24f;
-        plan->rock_wet = 0.38f;
+        plan->primary_mat_id = 0u;
+        plan->rock_r = std::min(0.75f, plan->rock_r + 0.10f);
+        plan->rock_wet = std::max(plan->rock_wet, 0.38f);
         break;
     default:
-        plan->primary_mat_id = 0;
-        plan->rock_r = 0.55f;
-        plan->rock_g = 0.51f;
-        plan->rock_b = 0.45f;
-        plan->rock_wet = 0.34f;
         break;
     }
 
@@ -546,11 +558,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     if (pd.open) add_shared_vertical_connection(pd, 0.0f, true);
     if (pu.open) add_shared_vertical_connection(pu, kChunkM, false);
 
-    // Concealed SecretHollowVault behind ~0.88m ashlar wall in AncientDungeon chunks (§9.1, §14.1).
+    // Concealed SecretHollowVault behind exact 0.85 m ashlar wall from DungeonPlan (§9.1, AP3-B6)
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
         const float wall_hx = plan->hub_rx * 0.78f;
         const float sv_r = 1.75f;
-        const float wall_thick = 0.88f;
+        const std::int32_t plan_thick_mm =
+            (plan->has_dungeon_plan && plan->dungeon_plan.secret_vault_room < plan->dungeon_plan.rooms.size() &&
+             plan->dungeon_plan.rooms[plan->dungeon_plan.secret_vault_room].secret_wall_thickness_mm > 0)
+                ? plan->dungeon_plan.rooms[plan->dungeon_plan.secret_vault_room].secret_wall_thickness_mm
+                : 850;
+        const float wall_thick = static_cast<float>(plan_thick_mm) * 0.001f; // Exact 0.85 m ashlar wall
         const float out_d = wall_hx + wall_thick + sv_r;
         const std::array<std::pair<float, float>, 8> cands = {{{-out_d, 5.8f},
                                                                {out_d, 5.8f},
@@ -591,6 +608,224 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 plan->lights.push_back({vx, plan->floor_ly + 1.8f, vz, 8.5f, 1.00f, 0.78f, 0.28f, 1.9f});
                 break;
             }
+        }
+    }
+
+    // Build chunk-local AABB-pruned SdfGraph CSG geometry driven directly by the active planner (§4.2, AP2-D22, AP3-D1..D4)
+    {
+        auto sg = std::make_shared<geometry::SdfGraph>();
+        std::vector<geometry::SdfGraph::NodeId> csg_items;
+        AabbMm csg_box{Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}, Vec3Mm{0, 0, 0}};
+        auto unite_node = [&](geometry::SdfGraph::NodeId nid, const AabbMm& nb) {
+            if (nid == geometry::SdfGraph::kInvalidNode) return;
+            csg_box = csg_items.empty() ? nb : AabbMm::unite(csg_box, nb);
+            csg_items.push_back(nid);
+        };
+        const std::int64_t floor_mm =
+            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
+        auto conflicts_with_vertical_access = [&](Vec3Mm ctr_mm, std::int64_t rad_xz_mm) -> bool {
+            const float cx_m = static_cast<float>(ctr_mm.x) * 0.001f;
+            const float cz_m = static_cast<float>(ctr_mm.z) * 0.001f;
+            const float pad_m = static_cast<float>(rad_xz_mm) * 0.001f;
+            if (plan->portal_down &&
+                det_hypot_f(cx_m - plan->down_shaft_lx, cz_m - plan->down_shaft_lz) < plan->down_shaft_r + pad_m + 1.8f) {
+                return true;
+            }
+            if (plan->portal_up &&
+                det_hypot_f(cx_m - plan->up_shaft_lx, cz_m - plan->up_shaft_lz) < plan->up_shaft_r + pad_m + 1.8f) {
+                return true;
+            }
+            for (const auto& r : plan->spiral_ramps) {
+                const float mx = 0.5f * (r.ax + r.bx);
+                const float mz = 0.5f * (r.az + r.bz);
+                if (det_hypot_f(cx_m - mx, cz_m - mz) < pad_m + 2.8f) return true;
+            }
+            return false;
+        };
+
+        if (plan->archetype == ChunkArchetype::AncientDungeon ||
+            plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+            const std::int64_t ax =
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx - 7.8f) * 1000.0));
+            const std::int64_t ay =
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly + 1.85f) * 1000.0));
+            const std::int64_t az =
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz + 7.6f) * 1000.0));
+            const std::array<Vec3Mm, 3> pts = {Vec3Mm{ax, ay, az - 1400LL}, Vec3Mm{ax - 600LL, ay + 150LL, az},
+                                               Vec3Mm{ax, ay, az + 1400LL}};
+            const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
+            const auto sw = sg->add_sweep(pts, rads, geometry::PassageProfile::AshlarVault, false, 0LL);
+            const auto dome = sg->add_sphere(Vec3Mm{ax - 300LL, ay + 400LL, az}, 1550);
+            const auto alcove = sg->add_scoped_floor(sg->add_union(sw, dome), floor_mm);
+            unite_node(alcove, AabbMm{Vec3Mm{ax - 3200LL, floor_mm - 2600LL, az - 3600LL},
+                                      Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}});
+
+            // Carve planned DungeonPlan side rooms & connecting doorways directly into SdfGraph (AP3-D1, AP2-D22),
+            // strictly preserving the 0.85 m sealed ashlar wall around SecretHollowVault & spiral ramp floors.
+            if (plan->archetype == ChunkArchetype::AncientDungeon && plan->has_dungeon_plan) {
+                const std::int64_t ox_g = gcx * kChunkExtentMm;
+                const std::int64_t oy_g = gcy * kChunkExtentMm;
+                const std::int64_t oz_g = gcz * kChunkExtentMm;
+                const std::int64_t svx_mm =
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lx) * 1000.0));
+                const std::int64_t svz_mm =
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lz) * 1000.0));
+                std::vector<std::pair<std::uint32_t, Vec3Mm>> carved_centers;
+                const std::size_t max_carved = std::min<std::size_t>(6u, plan->dungeon_plan.rooms.size());
+                for (std::size_t ri = 0; ri < max_carved; ++ri) {
+                    const auto& rm = plan->dungeon_plan.rooms[ri];
+                    if (rm.id == plan->dungeon_plan.secret_vault_room) continue;
+                    const Vec3Mm rmin{std::clamp<std::int64_t>(rm.bounds.min.x - ox_g, 4'200LL, kChunkExtentMm - 7'200LL),
+                                      std::clamp<std::int64_t>(rm.bounds.min.y - oy_g, floor_mm, floor_mm + 6'000LL),
+                                      std::clamp<std::int64_t>(rm.bounds.min.z - oz_g, 4'200LL, kChunkExtentMm - 7'200LL)};
+                    const Vec3Mm rmax{std::clamp<std::int64_t>(rm.bounds.max.x - ox_g, rmin.x + 2'600LL, kChunkExtentMm - 4'200LL),
+                                      std::clamp<std::int64_t>(rm.bounds.max.y - oy_g, rmin.y + 3'200LL, kChunkExtentMm - 4'200LL),
+                                      std::clamp<std::int64_t>(rm.bounds.max.z - oz_g, rmin.z + 2'600LL, kChunkExtentMm - 4'200LL)};
+                    const Vec3Mm ctr{(rmin.x + rmax.x) / 2, (rmin.y + rmax.y) / 2, (rmin.z + rmax.z) / 2};
+                    const Vec3Mm he{std::min<std::int64_t>(3'000LL, (rmax.x - rmin.x) / 2),
+                                    std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2),
+                                    std::min<std::int64_t>(3'000LL, (rmax.z - rmin.z) / 2)};
+                    if (plan->has_secret_vault) {
+                        const std::int64_t dx_sv = std::llabs(ctr.x - svx_mm);
+                        const std::int64_t dz_sv = std::llabs(ctr.z - svz_mm);
+                        if (dx_sv < he.x + 4'200LL && dz_sv < he.z + 4'200LL) continue;
+                    }
+                    if (conflicts_with_vertical_access(ctr, std::max(he.x, he.z))) continue;
+                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), std::max(floor_mm, rmin.y));
+                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, floor_mm - 1200, ctr.z - he.z - 800},
+                                            Vec3Mm{ctr.x + he.x + 800, ctr.y + he.y + 800, ctr.z + he.z + 800}});
+                    carved_centers.emplace_back(rm.id, ctr);
+                }
+                for (const auto& ed : plan->dungeon_plan.edges) {
+                    const Vec3Mm *ca = nullptr, *cb = nullptr;
+                    for (const auto& [rid, rctr] : carved_centers) {
+                        if (rid == ed.from) ca = &rctr;
+                        if (rid == ed.to) cb = &rctr;
+                    }
+                    if (!ca || !cb) continue;
+                    const Vec3Mm mid{(ca->x + cb->x) / 2, (ca->y + cb->y) / 2, (ca->z + cb->z) / 2};
+                    if (plan->has_secret_vault &&
+                        std::llabs(mid.x - svx_mm) < 4'500LL && std::llabs(mid.z - svz_mm) < 4'500LL) {
+                        continue;
+                    }
+                    if (conflicts_with_vertical_access(mid, 1'800LL)) continue;
+                    const auto door = sg->add_capsule(*ca, *cb, 1'450LL, 1'450LL, true,
+                                                      std::max(floor_mm, ca->y - 1'450LL),
+                                                      std::max(floor_mm, cb->y - 1'450LL));
+                    unite_node(door, AabbMm{Vec3Mm{std::min(ca->x, cb->x) - 2'000, floor_mm - 1'200,
+                                                   std::min(ca->z, cb->z) - 2'000},
+                                            Vec3Mm{std::max(ca->x, cb->x) + 2'000, std::max(ca->y, cb->y) + 2'000,
+                                                   std::max(ca->z, cb->z) + 2'000}});
+                }
+            }
+        } else if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan) {
+            // Carve mined MineExtractionBlocks, haulage drifts & exploratory crosscuts into SdfGraph (AP3-D2, AP2-D22)
+            for (const auto& blk : plan->mine_plan.blocks) {
+                if (!blk.mined) continue;
+                const Vec3Mm c_mm{std::clamp<std::int64_t>(blk.center_mm.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                  std::clamp<std::int64_t>(blk.center_mm.y, floor_mm + 2'000LL, kChunkExtentMm - 4'500LL),
+                                  std::clamp<std::int64_t>(blk.center_mm.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                if (conflicts_with_vertical_access(c_mm, 3'000LL)) continue;
+                const auto stope = sg->add_scoped_floor(sg->add_box(c_mm, Vec3Mm{2'800, 2'000, 2'800}),
+                                                        std::max(floor_mm, c_mm.y - 1'800LL));
+                unite_node(stope, AabbMm{Vec3Mm{c_mm.x - 3'400, floor_mm - 1'200, c_mm.z - 3'400},
+                                         Vec3Mm{c_mm.x + 3'400, c_mm.y + 2'600, c_mm.z + 3'400}});
+            }
+            for (const auto& [a, b] : plan->mine_plan.haulage_drifts) {
+                const Vec3Mm pa{std::clamp<std::int64_t>(a.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(a.y, floor_mm + 1'800LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(a.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                const Vec3Mm pb{std::clamp<std::int64_t>(b.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(b.y, floor_mm + 1'800LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(b.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                if (conflicts_with_vertical_access(Vec3Mm{(pa.x + pb.x) / 2, (pa.y + pb.y) / 2, (pa.z + pb.z) / 2}, 1'800LL))
+                    continue;
+                const auto drift = sg->add_capsule(pa, pb, 1'650LL, 1'650LL, true,
+                                                   std::max(floor_mm, pa.y - 1'500LL), std::max(floor_mm, pb.y - 1'500LL));
+                unite_node(drift, AabbMm{Vec3Mm{std::min(pa.x, pb.x) - 2'200, floor_mm - 1'200,
+                                                std::min(pa.z, pb.z) - 2'200},
+                                         Vec3Mm{std::max(pa.x, pb.x) + 2'200, std::max(pa.y, pb.y) + 2'200,
+                                                std::max(pa.z, pb.z) + 2'200}});
+            }
+            for (const auto& [a, b] : plan->mine_plan.exploratory_crosscuts) {
+                const Vec3Mm pa{std::clamp<std::int64_t>(a.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(a.y, floor_mm + 1'600LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(a.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                const Vec3Mm pb{std::clamp<std::int64_t>(b.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(b.y, floor_mm + 1'600LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(b.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                if (conflicts_with_vertical_access(Vec3Mm{(pa.x + pb.x) / 2, (pa.y + pb.y) / 2, (pa.z + pb.z) / 2}, 1'400LL))
+                    continue;
+                const auto xcut = sg->add_capsule(pa, pb, 1'250LL, 1'150LL, true,
+                                                  std::max(floor_mm, pa.y - 1'150LL), std::max(floor_mm, pb.y - 1'150LL));
+                unite_node(xcut, AabbMm{Vec3Mm{std::min(pa.x, pb.x) - 1'800, floor_mm - 1'200,
+                                               std::min(pa.z, pb.z) - 1'800},
+                                        Vec3Mm{std::max(pa.x, pb.x) + 1'800, std::max(pa.y, pb.y) + 1'800,
+                                               std::max(pa.z, pb.z) + 1'800}});
+            }
+        } else if (plan->has_cave_skeleton) {
+            // Sweep CaveSkeleton B-spline passages using dispatched PassageProfile into chunk SdfGraph (AP3-D4),
+            // strictly floored at floor_mm and clear of vertical shafts / helical ramps.
+            const std::size_t max_edges = std::min<std::size_t>(2u, plan->cave_skeleton.edges.size());
+            for (std::size_t ei = 0; ei < max_edges; ++ei) {
+                const auto& e = plan->cave_skeleton.edges[ei];
+                if (e.control_points.size() < 2u) continue;
+                std::vector<Vec3Mm> clamped_pts;
+                clamped_pts.reserve(e.control_points.size());
+                std::vector<std::int32_t> rads;
+                rads.reserve(e.control_points.size());
+                AabbMm eb{Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}, Vec3Mm{0, 0, 0}};
+                const std::int32_t r_clamped = std::clamp<std::int32_t>(e.radius_mm, 1'200, 2'800);
+                bool hit_vertical = false;
+                for (const auto& pt : e.control_points) {
+                    const Vec3Mm cp{std::clamp<std::int64_t>(pt.x, 4'800LL, kChunkExtentMm - 4'800LL),
+                                    std::clamp<std::int64_t>(pt.y, floor_mm + r_clamped, kChunkExtentMm - 4'800LL),
+                                    std::clamp<std::int64_t>(pt.z, 4'800LL, kChunkExtentMm - 4'800LL)};
+                    if (conflicts_with_vertical_access(cp, r_clamped)) {
+                        hit_vertical = true;
+                        break;
+                    }
+                    clamped_pts.push_back(cp);
+                    rads.push_back(r_clamped);
+                    eb.min.x = std::min(eb.min.x, cp.x - r_clamped * 2);
+                    eb.min.y = std::min(eb.min.y, floor_mm - 1'200LL);
+                    eb.min.z = std::min(eb.min.z, cp.z - r_clamped * 2);
+                    eb.max.x = std::max(eb.max.x, cp.x + r_clamped * 2);
+                    eb.max.y = std::max(eb.max.y, cp.y + r_clamped * 2);
+                    eb.max.z = std::max(eb.max.z, cp.z + r_clamped * 2);
+                }
+                if (hit_vertical) continue;
+                const auto sw = sg->add_scoped_floor(sg->add_sweep(clamped_pts, rads, e.profile, false, 0LL), floor_mm);
+                unite_node(sw, eb);
+            }
+        }
+
+        // Combine items into a spatially sorted balanced binary Union BVH for O(log N) AABB pruning!
+        if (!csg_items.empty()) {
+            std::sort(csg_items.begin(), csg_items.end(),
+                      [&](geometry::SdfGraph::NodeId a, geometry::SdfGraph::NodeId b) {
+                          const auto& ba = sg->node(a).bounds;
+                          const auto& bb = sg->node(b).bounds;
+                          const std::int64_t ax = ba.min.x + ba.max.x;
+                          const std::int64_t bx = bb.min.x + bb.max.x;
+                          if (ax != bx) return ax < bx;
+                          return (ba.min.z + ba.max.z) < (bb.min.z + bb.max.z);
+                      });
+            while (csg_items.size() > 1u) {
+                std::vector<geometry::SdfGraph::NodeId> next;
+                next.reserve((csg_items.size() + 1u) / 2u);
+                for (std::size_t i = 0; i < csg_items.size(); i += 2u) {
+                    if (i + 1u < csg_items.size()) {
+                        next.push_back(sg->add_union(csg_items[i], csg_items[i + 1u]));
+                    } else {
+                        next.push_back(csg_items[i]);
+                    }
+                }
+                csg_items = std::move(next);
+            }
+            plan->csg_root = csg_items.front();
+            plan->csg_graph = std::move(sg);
+            plan->csg_bounds_mm = csg_box;
         }
     }
 
@@ -1023,6 +1258,49 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         scmd.arg3 = static_cast<std::int64_t>(flags);
         dispatch_world_command(w, std::move(scmd));
     }
+
+    // Emit speleothem roof support & active stalactite drip events into Rho/Psi/Hcal (§7.4, AP3-A10)
+    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
+        std::int32_t col_sup = 0;
+        std::int32_t drips = 0;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            if (auto mit = meshes_.find(MeshKey{c, 0u}); mit != meshes_.end() && mit->second) {
+                col_sup = mit->second->calcite_column_support_mm;
+                drips = mit->second->stalactite_drip_tips;
+            }
+        }
+        if (col_sup > 0 || drips > 0) {
+            auto& psi_c = w.Psi.chunks[c];
+            if (psi_c.last_drip_rate_hz <= 0.0f) {
+                simulation::RecordedCommand spcmd{};
+                spcmd.command_type = "speleothem_sync";
+                spcmd.chunk = c;
+                spcmd.arg0 = col_sup;
+                spcmd.arg1 = drips;
+                dispatch_world_command(w, std::move(spcmd));
+            }
+        }
+    }
+}
+
+bool InfiniteWorldStreamer::should_trigger_piezo_flash(const world::World& w, ChunkCoord3D c) {
+    bool piezo_ok = false;
+    if (auto git = w.Gcal.chunk_cache.find(c); git != w.Gcal.chunk_cache.end() && git->second.primary_rock_id != 0u) {
+        piezo_ok = generation::geology::rock_unit_by_id(git->second.primary_rock_id).piezo_quartz;
+    } else {
+        const auto cp = ensure_plan(c.x, c.y, c.z);
+        piezo_ok = cp && (cp->geo.piezo_active || generation::geology::rock_unit_by_id(cp->geo.rock_id).piezo_quartz);
+    }
+    if (!piezo_ok) return false;
+    if (auto pit = w.Psi.chunks.find(c); pit != w.Psi.chunks.end() && pit->second.last_tremor_active) {
+        return true;
+    }
+    for (const auto& sp : w.Rho.spans) {
+        if (sp.chunk == c && (sp.rockburst_triggered || sp.collapsed)) return true;
+    }
+    return false;
 }
 
 } // namespace islwe::runtime

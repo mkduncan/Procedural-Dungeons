@@ -444,7 +444,13 @@ void InfiniteWorldStreamer::build_render_scene(
             append_hoist_cage_lift(verts_out, indices_out, lx, ly, top_ly, lz);
             push_ranked_light(lx, ly + 2.0f, lz, 11.5f, 1.0f, 0.72f, 0.36f, 1.55f);
         } else if (e.kind == InteractiveKind::PressureTrap) {
-            append_pressure_trap_plate(verts_out, indices_out, lx, ly, lz, e.toggled);
+            if (e.subtype == 1u) {
+                append_dart_embrasure(verts_out, indices_out, lx, ly, lz, e.toggled);
+            } else if (e.subtype == 2u) {
+                append_audible_tripwire(verts_out, indices_out, lx, ly, lz, e.toggled);
+            } else {
+                append_pressure_trap_plate(verts_out, indices_out, lx, ly, lz, e.toggled);
+            }
         }
     }
 
@@ -474,8 +480,23 @@ void InfiniteWorldStreamer::build_render_scene(
         const float ox = static_cast<float>(b.chunk.x - cur_origin.x) * kChunkM;
         const float oy = static_cast<float>(b.chunk.y - cur_origin.y) * kChunkM;
         const float oz = static_cast<float>(b.chunk.z - cur_origin.z) * kChunkM;
-        append_box_mesh(verts_out, indices_out, ox + b.lx, oy + b.ly, oz + b.lz, 0.16f, 0.04f, 0.16f, 6u, 0.35f, 1.75f,
-                        1.35f, 0.85f);
+        // Distinct chalk blaze colors for ARROW_N, GAS, SUMP, UNSTABLE & Clan runes (§9.3.2, AP3-A8)
+        float br = 0.35f, bg = 1.75f, bb = 1.35f;
+        if (b.symbol == 1u) { // GAS hazard cross (amber-yellow)
+            br = 1.85f; bg = 1.45f; bb = 0.25f;
+        } else if (b.symbol == 2u) { // SUMP water hazard (azure)
+            br = 0.28f; bg = 1.15f; bb = 1.95f;
+        } else if (b.symbol == 3u) { // UNSTABLE roof hazard (crimson-orange)
+            br = 1.95f; bg = 0.45f; bb = 0.22f;
+        } else if (b.symbol >= 4u) { // Clan rune (gold)
+            br = 1.75f; bg = 1.32f; bb = 0.42f;
+        }
+        append_box_mesh(verts_out, indices_out, ox + b.lx, oy + b.ly, oz + b.lz, 0.16f, 0.04f, 0.16f, 6u, br, bg, bb,
+                        0.85f);
+        if (b.symbol >= 1u && b.symbol <= 3u) {
+            append_box_mesh(verts_out, indices_out, ox + b.lx, oy + b.ly, oz + b.lz, 0.04f, 0.16f, 0.16f, 6u, br, bg,
+                            bb, 0.85f);
+        }
     }
 
     // Incandescent 3D Ballistic Hammer-Strike Sparks + Waterfall Plunge Spray Droplets.

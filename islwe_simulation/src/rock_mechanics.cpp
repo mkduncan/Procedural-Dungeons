@@ -71,6 +71,57 @@ void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int3
 
 RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
     RockMechanicsStepReport rep{};
+
+    // 1. Tectonic Fault Strain Accumulation & MicroTremor Events (§6.3, AP3-A1)
+    // Scale strain rate by gameplay.seismic_rate_u16 (32768 == 1.0x nominal)
+    const std::int64_t seismic_scale_q16 = std::max<std::int64_t>(
+        0LL, static_cast<std::int64_t>(w.Omega.rules.gameplay.seismic_rate_u16) * 2LL);
+    for (auto& fs : w.Rho.fault_strains) {
+        if (fs.threshold_q16 <= 0) fs.threshold_q16 = 65536LL;
+        // Deterministic per-fault strain increment per tick derived from world_key + fault_id
+        std::array<std::uint8_t, 16> fscope{};
+        encode_stable_id_le(fscope.data(), fs.fault_id);
+        const auto fst = derive_philox_stream(w.Omega.world_key, "ISLWE/GEO/STRAIN", fscope, 0u);
+        const auto fw = philox4x32_10(fst.counter, fst.key);
+        const std::int64_t base_rate_q16 = 48LL + static_cast<std::int64_t>(fw[0] % 97u); // ~48..144 / 65536 per tick
+        const std::int64_t inc_q16 = math::mul_q16(base_rate_q16, seismic_scale_q16);
+        fs.accumulated_strain_q16 += inc_q16;
+        if (fs.accumulated_strain_q16 >= fs.threshold_q16) {
+            fs.accumulated_strain_q16 -= fs.threshold_q16;
+            fs.last_tremor_tick = w.Omega.now.ticks;
+            ++rep.micro_tremors;
+
+            const Vec3Mm tremor_pos{fs.chunk.x * kChunkExtentMm + 16'384LL, fs.chunk.y * kChunkExtentMm + 16'384LL,
+                                    fs.chunk.z * kChunkExtentMm + 16'384LL};
+            w.Theta.append_event(w.Omega.now, world::WorldEventType::MicroTremor, fs.fault_id, StableId{}, fs.chunk,
+                                 tremor_pos, "Tectonic shear slip micro-tremor (Psi rumble + SF<1.08 span retest)");
+
+            auto& psi = w.Psi.chunks[fs.chunk];
+            psi.chunk = fs.chunk;
+            psi.last_tremor_active = true;
+            psi.last_echo_delay_s = 0.08f;
+            psi.last_drumminess_ratio = 0.35f;
+
+            // Re-evaluate all spans in or adjacent to the fault chunk with marginal SF < 1.08 (70779 Q16.16)
+            constexpr std::int64_t kMarginalSfQ16 = 70'779LL; // 1.08 * 65536
+            for (auto& sp : w.Rho.spans) {
+                if (sp.collapsed) continue;
+                const std::int64_t cdx = std::llabs(sp.chunk.x - fs.chunk.x);
+                const std::int64_t cdy = std::llabs(sp.chunk.y - fs.chunk.y);
+                const std::int64_t cdz = std::llabs(sp.chunk.z - fs.chunk.z);
+                if (std::max({cdx, cdy, cdz}) > 1LL) continue;
+                const std::int64_t cur_sf = compute_hoek_brown_sf_q16(sp);
+                if (cur_sf < kMarginalSfQ16) {
+                    ++rep.marginal_spans_retested;
+                    // Seismic shaking loosens marginal keyblocks (-180 mm arch thickness, -3 GSI)
+                    sp.arch_thickness_mm = std::max<std::int32_t>(300, sp.arch_thickness_mm - 180);
+                    sp.gsi = std::max<std::int32_t>(15, sp.gsi - 3);
+                    sp.safety_factor_q16 = compute_hoek_brown_sf_q16(sp);
+                }
+            }
+        }
+    }
+
     const std::size_t n = w.Rho.spans.size();
     if (n == 0) return rep;
 

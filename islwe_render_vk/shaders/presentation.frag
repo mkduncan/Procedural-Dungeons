@@ -370,7 +370,14 @@ void main() {
             albedo *= mix(0.82, 1.24, mix(striations, internal, 0.55));
             albedo += vec3(0.45, 0.62, 0.78) * glint;
             roughness = 0.065;
-            sss = 0.76;
+            sss = 0.65; // §7.4 #8 Selenite crystal subsurface scattering (AP3-B10)
+        } else if (mat_id == 10) { // Translucent Calcite Ceiling Drapery ("Bacon-Rind", §7.4 #4, AP3-B10)
+            float band = sin(wp.y * 14.0 + fbm4(wp * 3.2) * 4.0) * 0.5 + 0.5;
+            float rib = fbm4(wp * 8.5);
+            albedo *= mix(vec3(0.74, 0.58, 0.44), vec3(1.16, 1.08, 0.96), mix(band, rib, 0.35));
+            roughness = 0.24;
+            sss = 0.45; // §7.4 #4 Drapery subsurface scattering
+            wet_coat = 0.48;
         } else if (mat_id == 6) { // Bioluminescent Cave Flora, Mycelial Cords & Glowworm Snares
             float gill = fbm4(wp * 11.0);
             float pulse = 0.90 + 0.10 * sin(time_s * 2.3 + wp.x * 1.7 + wp.z * 1.3);
@@ -433,7 +440,7 @@ void main() {
                 mineral += vec3(0.18, 0.24, 0.28) * speck * wet;
             }
             albedo *= mineral * mix(1.0, 0.58, wet);
-            roughness = (mat_id == 7) ? mix(0.42, 0.11, wet) : mix(0.92, 0.24, wet);
+            roughness = (mat_id == 7) ? 0.16 : mix(0.92, 0.24, wet); // §7.4 #5 Flowstone roughness = 0.16 (AP3-B10)
             sss = (mat_id == 7) ? 0.22 : 0.0;
             wet_coat = (mat_id == 7) ? clamp(0.45 + wet * 0.55, 0.0, 1.0) : (wet * 0.85);
 

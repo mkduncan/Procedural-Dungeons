@@ -9,6 +9,7 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/math/fixed_point.hpp"
 #include "islwe/navigation/navigation.hpp"
 #include "islwe/physics/physics.hpp"
@@ -287,9 +288,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         auto dp = generation::constructed::generate_dungeon(wk, ChunkCoord3D{i, -i, 0}, bounds);
         CHECK(dp.verified_no_softlock);
         CHECK(generation::constructed::verify_no_softlock_states(dp));
-        // Adversarial injection: gate the first edge behind an unplaced key bit 3 -> MUST FAIL verification.
-        dp.edges[0].gated = true;
-        dp.edges[0].gate_bit = 3;
+        // Adversarial injection: gate every edge incident to sanctum_room behind an unplaced key bit 3 -> MUST FAIL verification.
+        for (auto& ed : dp.edges) {
+            if (ed.from == dp.sanctum_room || ed.to == dp.sanctum_room) {
+                ed.gated = true;
+                ed.gate_bit = 3;
+            }
+        }
         CHECK(!generation::constructed::verify_no_softlock_states(dp));
     }
 
@@ -862,6 +867,517 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(spread_cells >= 25,
                       "Virtual-pipe surge wave must propagate outward across cells; spread_cells=" +
                           std::to_string(spread_cells));
+        }
+    }
+
+    // 4.11 Commit F Appendix 3 Conformance Suite (AP3-E1..E9, AP3-A1/A3..A6/A9, AP3-B1..B5/B7..B9, AP3-C1..C4)
+    {
+        // A. AP3-E1 & AP3-B4: Assert EVERY field of ALL 12 RockUnits against SPECIFICATION.md §6.2
+        {
+            struct ExpectedRock {
+                std::uint8_t id;
+                const char* logical_id;
+                std::int32_t density, sigma_ci, gsi;
+                std::int64_t mohs_q16;
+                std::uint16_t porosity, solubility;
+                bool is_intr, piezo, karst, strat, fossil, sed, mag, lava, comb, h2;
+            };
+            static constexpr std::array<ExpectedRock, 12> kExpected = {{
+                {1, "rock.granite", 2700, 140, 78, 425984, 655, 150, true, true, false, false, false, false, false, false, false, false},
+                {2, "rock.limestone", 2600, 55, 68, 196608, 5243, 42000, false, false, true, true, true, false, false, false, false, false},
+                {3, "rock.shale", 2400, 28, 42, 196608, 8500, 800, false, false, false, false, false, false, false, false, false, false},
+                {4, "rock.sandstone", 2320, 48, 64, 262144, 16500, 1400, false, false, false, false, false, true, false, false, false, false},
+                {5, "rock.organic_mudstone", 2150, 20, 38, 131072, 12000, 400, false, false, false, true, false, false, false, false, false, false},
+                {6, "rock.hydrothermal_skarn", 2950, 110, 72, 360448, 7500, 2200, false, false, false, false, false, false, true, false, false, false},
+                {7, "rock.basalt", 2900, 130, 74, 393216, 3200, 300, false, false, false, false, false, false, false, true, false, false},
+                {8, "rock.dolostone", 2840, 75, 70, 245760, 6200, 26000, false, false, true, true, false, false, false, false, false, false},
+                {9, "rock.evaporite_gypsum", 2300, 18, 50, 131072, 4000, 62000, false, false, true, false, false, false, false, false, false, false},
+                {10, "rock.anthracite_coal", 1550, 16, 36, 147456, 9500, 200, false, false, false, false, false, false, false, false, true, false},
+                {11, "rock.marble_schist", 2750, 95, 75, 262144, 1400, 18000, false, false, true, false, false, false, false, false, false, false},
+                {12, "rock.peridotite_serpentinite", 3100, 115, 62, 327680, 2800, 500, false, false, false, false, false, false, true, false, false, true},
+            }};
+            for (const auto& e : kExpected) {
+                const auto& r = generation::geology::rock_unit_by_id(e.id);
+                CHECK(r.id == e.id && r.logical_id == e.logical_id);
+                CHECK(r.density_kg_m3 == e.density && r.mohs_q16 == e.mohs_q16 && r.sigma_ci_mpa == e.sigma_ci &&
+                      r.base_gsi == e.gsi);
+                CHECK(r.porosity_u16 == e.porosity && r.solubility_u16 == e.solubility);
+                CHECK(r.is_intrusion == e.is_intr && r.piezo_quartz == e.piezo && r.soluble_for_karst == e.karst &&
+                      r.stratiform_host == e.strat && r.fossil_bearing == e.fossil && r.sediment_host == e.sed &&
+                      r.magnetic_suscept == e.mag && r.lava_tube_host == e.lava && r.combustible_seam == e.comb &&
+                      r.h2_serpentinizing == e.h2);
+            }
+        }
+
+        // B. AP3-E2: Exact DepthRegime boundary tests
+        {
+            using DR = generation::geology::DepthRegime;
+            CHECK(generation::geology::depth_regime_from_y_mm(+200'000LL) == DR::EpikarstVadose);
+            CHECK(generation::geology::depth_regime_from_y_mm(-180'000LL) == DR::EpikarstVadose);
+            CHECK(generation::geology::depth_regime_from_y_mm(-180'001LL) == DR::EpiphreaticKarstCoal);
+            CHECK(generation::geology::depth_regime_from_y_mm(-650'000LL) == DR::EpiphreaticKarstCoal);
+            CHECK(generation::geology::depth_regime_from_y_mm(-650'001LL) == DR::DeepPhreaticHypogene);
+            CHECK(generation::geology::depth_regime_from_y_mm(-1'800'000LL) == DR::DeepPhreaticHypogene);
+            CHECK(generation::geology::depth_regime_from_y_mm(-1'800'001LL) == DR::MesothermalSkarn);
+            CHECK(generation::geology::depth_regime_from_y_mm(-4'000'000LL) == DR::MesothermalSkarn);
+            CHECK(generation::geology::depth_regime_from_y_mm(-4'000'001LL) == DR::CratonicRadiolytic);
+            CHECK(generation::geology::depth_regime_from_y_mm(-7'500'000LL) == DR::CratonicRadiolytic);
+            CHECK(generation::geology::depth_regime_from_y_mm(-7'500'001LL) == DR::AbyssalUltramafic);
+        }
+
+        // C. AP3-B1: Dipping faults exist across ALL 6 depth regimes & are continuous across fault-tile boundaries
+        {
+            static constexpr std::array<std::int64_t, 6> kRegimeY = {
+                -50'000LL, -400'000LL, -1'200'000LL, -2'800'000LL, -5'500'000LL, -8'500'000LL};
+            for (std::size_t ri = 0; ri < kRegimeY.size(); ++ri) {
+                bool hit_dmg = false;
+                for (std::int64_t x = -3'000'000LL; x <= 3'000'000LL && !hit_dmg; x += 25'000LL) {
+                    for (std::int64_t z = -1'500'000LL; z <= 1'500'000LL && !hit_dmg; z += 50'000LL) {
+                        const auto wp = *offset_world_position(WorldPosition{}, Vec3Mm{x, kRegimeY[ri], z});
+                        const auto f = generation::geology::sample_fault(gctx, wp);
+                        if (f.present && f.in_damage_zone) hit_dmg = true;
+                    }
+                }
+                CHECK_MSG(hit_dmg, "Dipping fault damage zone missing in depth regime " + std::to_string(ri));
+            }
+            // Continuity across fault tile boundary x = 2,097,152 mm (AP3-B1)
+            bool checked_tile_seam = false;
+            for (std::int64_t z = -3'000'000LL; z <= 3'000'000LL; z += 50'000LL) {
+                const auto wp_l = *offset_world_position(WorldPosition{}, Vec3Mm{2'097'151LL, -1'200'000LL, z});
+                const auto wp_r = *offset_world_position(WorldPosition{}, Vec3Mm{2'097'153LL, -1'200'000LL, z});
+                const auto fl = generation::geology::sample_fault(gctx, wp_l);
+                const auto fr = generation::geology::sample_fault(gctx, wp_r);
+                if (fl.present && fr.present && fl.dist_to_fault_mm < 500'000LL) {
+                    CHECK_MSG(std::llabs(fl.dist_to_fault_mm - fr.dist_to_fault_mm) <= 4LL,
+                              "Fault distance jumped across tile boundary! dl=" + std::to_string(fl.dist_to_fault_mm) +
+                                  " dr=" + std::to_string(fr.dist_to_fault_mm));
+                    checked_tile_seam = true;
+                    break;
+                }
+            }
+            CHECK_MSG(checked_tile_seam, "No fault crossing found along x=2,097,152 mm tile boundary");
+        }
+
+        // D. AP3-A3 (25 km Macro Batholith Aureole), AP3-B2 (y_prov + dip unfaulting), AP3-B3 (exact r^-3 dipole)
+        {
+            bool verified_batholith = false;
+            for (std::int64_t mx = 0; mx < 8 && !verified_batholith; ++mx) {
+                for (std::int64_t mz = 0; mz < 8 && !verified_batholith; ++mz) {
+                    Vec3Mm b_center{};
+                    std::int64_t b_rad = 0;
+                    if (!generation::geology::sample_macro_batholith(gctx, MacroCoord{mx, 0, mz}, &b_center, &b_rad))
+                        continue;
+                    const std::int64_t core_global_y =
+                        (b_center.y > kMacroExtentMm / 2) ? (b_center.y - kMacroExtentMm) : b_center.y;
+                    WorldPosition base{};
+                    base.macro = MacroCoord{mx, 0, mz};
+                    const auto wp_in = *offset_world_position(
+                        base, Vec3Mm{b_center.x + b_rad + 20'000'000LL, core_global_y, b_center.z});
+                    const auto wp_out = *offset_world_position(
+                        base, Vec3Mm{b_center.x + b_rad + 26'000'000LL, core_global_y, b_center.z});
+                    const auto intr_in = generation::geology::sample_intrusion(gctx, wp_in);
+                    const auto intr_out = generation::geology::sample_intrusion(gctx, wp_out);
+                    CHECK_MSG(intr_in.in_contact_aureole && intr_in.in_batholith_aureole,
+                              "Expected batholith aureole at +20 km from core");
+                    CHECK_MSG(!intr_out.in_batholith_aureole,
+                              "Expected outside batholith aureole at +26 km from core");
+                    verified_batholith = true;
+                }
+            }
+            CHECK_MSG(verified_batholith, "Failed to locate macro batholith core in 8x8 macro scan");
+
+            // Province datum y_prov varies across provinces (AP3-B2)
+            std::int64_t prov_min_y = 1'000'000'000LL, prov_max_y = -1'000'000'000LL;
+            for (std::int64_t px = 0; px < 6; ++px) {
+                WorldPosition base_p{};
+                base_p.macro = MacroCoord{px, 0, 0};
+                base_p.cell = CellCoord{8192, 0, 8192};
+                const auto wp_p = *offset_world_position(base_p, Vec3Mm{0, -200'000LL, 0});
+                const auto ps = generation::geology::sample_province(gctx, wp_p);
+                prov_min_y = std::min(prov_min_y, ps.datum_y_mm);
+                prov_max_y = std::max(prov_max_y, ps.datum_y_mm);
+            }
+            CHECK_MSG(prov_max_y > prov_min_y, "Province stratigraphic datum y_prov did not vary across provinces");
+
+            // Exact r^-3 dipole falloff: deflection at 2r is exactly 1/8 of deflection at r (AP3-B3)
+            const std::int64_t b_r = generation::geology::eval_magnetic_dipole_mdeg(
+                Vec3Mm{50'000, 0, 0}, Vec3Mm{0, 0, 0}, 8'000'000'000LL);
+            const std::int64_t b_2r = generation::geology::eval_magnetic_dipole_mdeg(
+                Vec3Mm{100'000, 0, 0}, Vec3Mm{0, 0, 0}, 8'000'000'000LL);
+            CHECK_MSG(b_r > 0 && b_2r > 0 && std::llabs(b_r - 8LL * b_2r) <= 8LL,
+                      "Magnetic dipole failed exact r^-3 (1/8) falloff! b(r)=" + std::to_string(b_r) +
+                          " b(2r)=" + std::to_string(b_2r));
+        }
+
+        // E. AP3-E3, AP3-A9, AP3-B8, AP3-B9: All 6 OreModels, preconditions, exact assemblages, macro-coord scope & coal stratigraphy
+        {
+            using OM = generation::geology::OreModel;
+            using DR = generation::geology::DepthRegime;
+            std::array<bool, 7> seen_model{};
+            // Construct exact geological contexts verifying all 6 models & preconditions
+            generation::geology::IntrusionSample intr_aureole{};
+            intr_aureole.in_contact_aureole = true;
+            generation::geology::FaultRecord fault_dmg{};
+            fault_dmg.present = true;
+            fault_dmg.in_damage_zone = true;
+            fault_dmg.dist_to_fault_mm = 200;
+            fault_dmg.damage_half_width_mm = 1500;
+            fault_dmg.aperture_mm = 250;
+            fault_dmg.fracture_accepted = true;
+            generation::geology::FaultRecord no_fault{};
+            generation::geology::IntrusionSample no_intr{};
+
+            for (int k = 0; k < 200; ++k) {
+                const auto wp_k = *offset_world_position(WorldPosition{}, Vec3Mm{k * 20'000LL, -384'000LL, k * 17'000LL});
+                const auto wp_non_syn = *offset_world_position(WorldPosition{}, Vec3Mm{k * 20'000LL, -408'000LL, k * 17'000LL});
+                auto check_ore = [&](const generation::geology::OreSample& o, OM expect_m, const char* expect_assem,
+                                     std::int32_t min_ppm, std::int32_t max_ppm) {
+                    if (!o.present) return;
+                    CHECK(o.model == expect_m);
+                    CHECK(o.assemblage == expect_assem);
+                    CHECK(o.grade_ppm >= min_ppm && o.grade_ppm <= max_ppm);
+                    seen_model[static_cast<std::size_t>(o.model)] = true;
+                };
+                check_ore(generation::geology::dispatch_ore(gctx, wp_k, DR::EpiphreaticKarstCoal,
+                                                            generation::geology::rock_unit_by_id(10), no_intr, no_fault),
+                          OM::CoalSeamMeasure, "Anthracite + Adsorbed CH4", 100'000, 650'000);
+                check_ore(generation::geology::dispatch_ore(gctx, wp_k, DR::MesothermalSkarn,
+                                                            generation::geology::rock_unit_by_id(6), intr_aureole, no_fault),
+                          OM::ContactSkarn, "Cu-W-Magnetite", 2'500, 24'000);
+                check_ore(generation::geology::dispatch_ore(gctx, wp_k, DR::MesothermalSkarn,
+                                                            generation::geology::rock_unit_by_id(1), no_intr, fault_dmg),
+                          OM::HydrothermalVein, "Au-Ag-Quartz-Chalcopyrite", 1'200, 18'000);
+                check_ore(generation::geology::dispatch_ore(gctx, wp_k, DR::DeepPhreaticHypogene,
+                                                            generation::geology::rock_unit_by_id(5), no_intr, no_fault),
+                          OM::BeddedSulfide, "Pyrite-Sphalerite-Galena", 3'000, 16'000);
+                check_ore(generation::geology::dispatch_ore(gctx, wp_non_syn, DR::DeepPhreaticHypogene,
+                                                            generation::geology::rock_unit_by_id(2), no_intr, no_fault),
+                          OM::KarstPrecipitate, "Fluorite-Barite-Amethyst", 1'500, 12'000);
+                check_ore(generation::geology::dispatch_ore(gctx, wp_k, DR::EpikarstVadose,
+                                                            generation::geology::rock_unit_by_id(4), no_intr, no_fault, true),
+                          OM::PlacerHeavy, "Cassiterite-NativeGold", 800, 6'500);
+            }
+            for (std::size_t m = 1; m <= 6; ++m) {
+                CHECK_MSG(seen_model[m], "OreModel " + std::to_string(m) + " never fired in precondition scan");
+            }
+
+            // AP3-B9: Macro coordinate changes ore hash (does not repeat identically across macros)
+            bool macro_ore_differs = false;
+            WorldPosition wp_m0{};
+            wp_m0.macro = MacroCoord{0, 0, 0};
+            const auto o_m0 = generation::geology::dispatch_ore(
+                gctx, wp_m0, DR::EpiphreaticKarstCoal, generation::geology::rock_unit_by_id(10), no_intr, no_fault);
+            for (std::int64_t mx = 1; mx <= 8; ++mx) {
+                WorldPosition wp_mx = wp_m0;
+                wp_mx.macro.x = mx;
+                const auto o_mx = generation::geology::dispatch_ore(
+                    gctx, wp_mx, DR::EpiphreaticKarstCoal, generation::geology::rock_unit_by_id(10), no_intr, no_fault);
+                if (o_mx.grade_ppm != o_m0.grade_ppm) {
+                    macro_ore_differs = true;
+                    break;
+                }
+            }
+            CHECK_MSG(macro_ore_differs, "Ore dispatch repeated identically across MacroCoord boundaries (AP3-B9)");
+
+            // AP3-B8: Coal seams in EvaporiteCoalRift always sit strictly between Shale (3) and Sandstone (4)
+            generation::geology::ProvinceSample coal_prov{};
+            coal_prov.lithology = generation::geology::LithologyClass::EvaporiteCoalRift;
+            int coal_beds_checked = 0;
+            for (std::int64_t bed_y = 0; bed_y < 12; ++bed_y) {
+                const auto wp_c = *offset_world_position(WorldPosition{}, Vec3Mm{0, -300'000LL + bed_y * 24'000LL, 0});
+                const std::uint8_t cur = generation::geology::sample_stratum(gctx, wp_c, coal_prov, no_intr, no_fault);
+                if (cur == 10u) {
+                    const auto wp_up = *offset_world_position(wp_c, Vec3Mm{0, +24'000LL, 0});
+                    const auto wp_dn = *offset_world_position(wp_c, Vec3Mm{0, -24'000LL, 0});
+                    const std::uint8_t up = generation::geology::sample_stratum(gctx, wp_up, coal_prov, no_intr, no_fault);
+                    const std::uint8_t dn = generation::geology::sample_stratum(gctx, wp_dn, coal_prov, no_intr, no_fault);
+                    CHECK_MSG((up == 3u && dn == 4u) || (up == 4u && dn == 3u),
+                              "Coal seam not bounded by shale (3) and sandstone (4): up=" + std::to_string(up) +
+                                  " dn=" + std::to_string(dn));
+                    ++coal_beds_checked;
+                }
+            }
+            CHECK(coal_beds_checked >= 1);
+        }
+
+        // F. AP3-E4 & AP3-B7: All 8 CaveProcesses, exact +-4m / -12m thresholds & non-soluble intact guard
+        {
+            using CP = generation::speleogenesis::CaveProcess;
+            const std::int64_t wt = generation::speleogenesis::sample_water_table_y_mm(gctx, WorldPosition{});
+            auto mk_geo = [](std::uint8_t rid, std::int32_t gsi, bool h2s, bool fault_dmg) {
+                generation::geology::GeologySample g{};
+                g.rock_id = rid;
+                g.effective_gsi = gsi;
+                g.h2s_upwelling = h2s;
+                g.fault.present = fault_dmg;
+                g.fault.in_damage_zone = fault_dmg;
+                return g;
+            };
+            const auto wp_wt_p4001 = *offset_world_position(WorldPosition{}, Vec3Mm{0, wt + 4'001LL, 0});
+            const auto wp_wt_p4000 = *offset_world_position(WorldPosition{}, Vec3Mm{0, wt + 4'000LL, 0});
+            const auto wp_wt_m4000 = *offset_world_position(WorldPosition{}, Vec3Mm{0, wt - 4'000LL, 0});
+            const auto wp_wt_m4001 = *offset_world_position(WorldPosition{}, Vec3Mm{0, wt - 4'001LL, 0});
+            const auto wp_wt_m12000 = *offset_world_position(WorldPosition{}, Vec3Mm{0, wt - 12'000LL, 0});
+            const auto wp_wt_m12001 = *offset_world_position(WorldPosition{}, Vec3Mm{0, wt - 12'001LL, 0});
+
+            const auto lime = mk_geo(2, 68, false, false);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, lime).process == CP::VadoseKarst);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4000, lime).process == CP::EpiphreaticKeyhole);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_m4000, lime).process == CP::EpiphreaticKeyhole);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_m4001, lime).process == CP::PhreaticConduit);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_m12000, lime).process == CP::PhreaticConduit);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_m12001, lime).process == CP::PhreaticConduit);
+
+            const auto hypo = generation::speleogenesis::sample_cave(gctx, wp_wt_m12001, mk_geo(2, 68, true, false));
+            CHECK(hypo.process == CP::HypogeneSulfuric && hypo.profile == geometry::PassageProfile::MegaChamber &&
+                  hypo.is_megachamber);
+            auto g_geode = mk_geo(9, 50, false, false);
+            g_geode.intrusion.thermal_plume_mK = 5'000;
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, g_geode).process == CP::EvaporiteGeode);
+            CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(7, 74, false, false)).process ==
+                  CP::LavaTube);
+            const auto talus = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(2, 38, false, false));
+            CHECK(talus.process == CP::TalusCollapse && talus.profile == geometry::PassageProfile::AngularFracture);
+            const auto fiss = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(1, 78, false, true));
+            CHECK(fiss.process == CP::TectonicFissure && fiss.causal_cave_present);
+            // Intact un-faulted non-soluble granite must NOT falsely assert a causal cave (AP3-B7)
+            const auto intact = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(1, 78, false, false));
+            CHECK(!intact.causal_cave_present);
+        }
+
+        // G. AP3-C4, AP3-D4, AP3-E5: CaveSkeleton B-splines + PitchShaft/MegaChamber SdfGraph + Zero-Floating Speleothems
+        {
+            generation::speleogenesis::CaveSample cs_v{};
+            cs_v.process = generation::speleogenesis::CaveProcess::VadoseKarst;
+            cs_v.profile = geometry::PassageProfile::Canyon;
+            const auto skel = generation::speleogenesis::generate_cave_skeleton(wk, ChunkCoord3D{2, -1, 3}, cs_v);
+            CHECK(skel.nodes.size() >= 12u && skel.nodes.size() <= 36u && !skel.edges.empty());
+            bool has_4pt_bspline = false, has_pitch_shaft = false;
+            for (const auto& e : skel.edges) {
+                if (e.control_points.size() == 4u) has_4pt_bspline = true;
+                if (e.profile == geometry::PassageProfile::PitchShaft) has_pitch_shaft = true;
+            }
+            CHECK(has_4pt_bspline && has_pitch_shaft);
+
+            // Verify MegaChamber and PitchShaft SdfGraph profiles carve open void
+            geometry::SdfGraph g8;
+            const std::array<Vec3Mm, 2> mc_pts = {Vec3Mm{10'000, 14'000, 16'000}, Vec3Mm{22'000, 14'000, 16'000}};
+            const std::array<std::int32_t, 2> mc_r = {4'000, 4'000};
+            const auto mc_n = g8.add_sweep(mc_pts, mc_r, geometry::PassageProfile::MegaChamber, false, 0LL);
+            CHECK(g8.evaluate_mm(mc_n, Vec3Mm{16'000, 14'000, 16'000}) < -1'000LL);
+            const std::array<Vec3Mm, 2> ps_pts = {Vec3Mm{16'000, 22'000, 16'000}, Vec3Mm{16'000, 6'000, 16'000}};
+            const std::array<std::int32_t, 2> ps_r = {2'400, 2'400};
+            const auto ps_n = g8.add_sweep(ps_pts, ps_r, geometry::PassageProfile::PitchShaft, false, 0LL);
+            CHECK(g8.evaluate_mm(ps_n, Vec3Mm{16'000, 14'000, 16'000}) < -1'000LL);
+
+            // AP3-E5: Zero floating geometry for generate_speleothems across 6 seeds on a real cavern box SDF
+            auto cavern_sdf = [](Vec3Mm p) -> std::int64_t {
+                // Hollow cavern interior: x,z in [4000, 28000], y in [8000, 22000]
+                const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                return std::max({dx, dy, dz});
+            };
+            int total_speleo = 0;
+            std::array<bool, 8> seen_speleo_cls{};
+            for (int si = 0; si < 6; ++si) {
+                const auto swk = derive_world_key(seed128_from_u64(9000ull + static_cast<std::uint64_t>(si), 42ull));
+                generation::speleogenesis::CaveSample csi = cs_v;
+                if (si == 5) csi.process = generation::speleogenesis::CaveProcess::EvaporiteGeode;
+                const auto specs = generation::speleogenesis::generate_speleothems(
+                    swk, ChunkCoord3D{si, -1, 0}, Vec3Mm{0, 0, 0}, csi, cavern_sdf);
+                for (const auto& sp : specs) {
+                    ++total_speleo;
+                    seen_speleo_cls[static_cast<std::size_t>(sp.kind)] = true;
+                    // Anchor must be grounded in/at solid rock (not floating in void)
+                    const std::int64_t d_anc = cavern_sdf(sp.anchor_mm);
+                    CHECK_MSG(d_anc >= -250LL, "Floating speleothem anchor! d=" + std::to_string(d_anc));
+                    if (sp.root_burial_mm > 0) {
+                        // Ceiling overburden must be solid at +900 mm and at root burial depth
+                        CHECK(cavern_sdf(Vec3Mm{sp.anchor_mm.x, sp.anchor_mm.y + 900LL, sp.anchor_mm.z}) > 0);
+                        CHECK(cavern_sdf(Vec3Mm{sp.anchor_mm.x, sp.anchor_mm.y + sp.root_burial_mm, sp.anchor_mm.z}) > 0);
+                    } else if (sp.root_burial_mm < 0) {
+                        CHECK(cavern_sdf(Vec3Mm{sp.anchor_mm.x, sp.anchor_mm.y + sp.root_burial_mm, sp.anchor_mm.z}) > 0);
+                    }
+                }
+            }
+            CHECK(total_speleo >= 30);
+            CHECK(seen_speleo_cls[static_cast<std::size_t>(generation::speleogenesis::SpeleothemClass::SeleniteMegacrystal)]);
+        }
+
+        // H. AP3-A4, AP3-A5, AP3-B5, AP3-E6: Dungeon extents, BSP face adjacency, dominator tree, no key in secret vault
+        {
+            // Direct dominator tree test on branching diamond graph: 0->1, 0->2, 1->3, 2->3, 3->4
+            std::vector<generation::constructed::DungeonEdge> diamond = {
+                {0, 1, false, 0, false, false},
+                {0, 2, false, 0, false, false},
+                {1, 3, false, 0, false, false},
+                {2, 3, false, 0, false, false},
+                {3, 4, false, 0, false, false},
+            };
+            const auto idom = generation::constructed::compute_dominator_tree(5u, 0u, diamond);
+            CHECK(idom.size() == 5u && idom[0] == 0 && idom[1] == 0 && idom[2] == 0 && idom[3] == 0 && idom[4] == 3);
+
+            // Multi-seed dungeon invariants
+            for (int ds = 0; ds < 8; ++ds) {
+                const auto dwk = derive_world_key(seed128_from_u64(5000ull + static_cast<std::uint64_t>(ds), 777ull));
+                const auto dp = generation::constructed::generate_dungeon(
+                    dwk, ChunkCoord3D{ds, -1, ds}, AabbMm{{0, 0, 0}, {32'768, 32'768, 32'768}});
+                CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 32u);
+                int n_entry = 0, n_sanctum = 0, n_vault = 0;
+                for (const auto& rm : dp.rooms) {
+                    const std::int64_t dx = rm.bounds.max.x - rm.bounds.min.x;
+                    const std::int64_t dy = rm.bounds.max.y - rm.bounds.min.y;
+                    const std::int64_t dz = rm.bounds.max.z - rm.bounds.min.z;
+                    CHECK_MSG(dx >= 6'000LL && dy >= 4'200LL && dz >= 6'000LL,
+                              "Dungeon room smaller than 6.0x4.2x6.0 m minimum!");
+                    if (rm.role == generation::constructed::DungeonRoomRole::EntryVestibule) ++n_entry;
+                    if (rm.role == generation::constructed::DungeonRoomRole::SanctumAltar) ++n_sanctum;
+                    if (rm.role == generation::constructed::DungeonRoomRole::SecretHollowVault) {
+                        ++n_vault;
+                        CHECK(rm.secret_wall_thickness_mm == 850);
+                    }
+                }
+                CHECK(n_entry == 1 && n_sanctum == 1 && n_vault == 1);
+                // Every mandatory key must NOT be placed inside SecretHollowVault
+                for (const auto& lp : dp.lock_plan.placements) {
+                    CHECK(lp.placed_in_room != dp.secret_vault_room);
+                }
+                CHECK(dp.verified_no_softlock && generation::constructed::verify_no_softlock_states(dp));
+            }
+        }
+
+        // I. AP3-A6, AP3-C1, AP3-E7: Mine independent J verification & exploratory crosscuts / causal flags
+        {
+            const auto mp = generation::constructed::plan_mine(gctx, ChunkCoord3D{1, -4, 2},
+                                                               *offset_world_position(WorldPosition{}, Vec3Mm{32'768, -140'000, 65'536}));
+            CHECK(mp.blocks.size() == 18u);
+            for (const auto& b : mp.blocks) {
+                const std::int64_t j_check =
+                    b.mineral_value - b.excavate_cost - b.hoist_cost - b.shoring_cost - b.drainage_cost;
+                CHECK(b.net_profit_j == j_check);
+                CHECK(b.mined == (j_check > 0));
+            }
+            if (mp.abandoned) {
+                CHECK(!mp.abandonment_reason.empty() && mp.has_abandoned_remains);
+            }
+        }
+
+        // J. AP3-C2, AP3-C3, AP3-E8, AP3-E9: Settlement disjoint 7 plots, perpendicular bridge check, siphon seed invariance, portal symmetry & open rates
+        {
+            world::SpatialAnchorChannel sa1{}, sa2{};
+            const auto wk_a = derive_world_key(seed128_from_u64(1111ull, 2222ull));
+            const auto wk_b = derive_world_key(seed128_from_u64(3333ull, 4444ull));
+            const auto sp1 = generation::constructed::plan_settlement(wk_a, ChunkCoord3D{2, 0, 1}, Vec3Mm{0, 0, 0},
+                                                                      world::CultureId::Delver, sa1, true, 4'200,
+                                                                      Vec3Mm{65536, 0, 0});
+            const auto sp2 = generation::constructed::plan_settlement(wk_b, ChunkCoord3D{2, 0, 1}, Vec3Mm{0, 0, 0},
+                                                                      world::CultureId::Deepfolk, sa2, false, 0,
+                                                                      Vec3Mm{65536, 0, 0});
+            CHECK(sp1.plots.size() == 7u && sp2.plots.size() == 7u);
+            CHECK(sp1.hydraulics.has_arched_bridge && sp1.hydraulics.bridge_perpendicular_to_river &&
+                  sp1.hydraulics.has_inverted_u_siphon);
+            CHECK(!sp2.hydraulics.has_arched_bridge && !sp2.hydraulics.has_inverted_u_siphon);
+            // All 7 SettlementPlotKinds present & pairwise disjoint
+            std::array<bool, 7> seen_pk{};
+            bool pos_differs = false;
+            for (std::size_t i = 0; i < sp1.plots.size(); ++i) {
+                seen_pk[static_cast<std::size_t>(sp1.plots[i].kind)] = true;
+                if (sp1.plots[i].bounds.min.x != sp2.plots[i].bounds.min.x ||
+                    sp1.plots[i].bounds.min.z != sp2.plots[i].bounds.min.z) {
+                    pos_differs = true;
+                }
+                for (std::size_t j = i + 1; j < sp1.plots.size(); ++j) {
+                    const auto& a = sp1.plots[i].bounds;
+                    const auto& b = sp1.plots[j].bounds;
+                    const bool overlap_x = (a.min.x < b.max.x) && (b.min.x < a.max.x);
+                    const bool overlap_z = (a.min.z < b.max.z) && (b.min.z < a.max.z);
+                    CHECK_MSG(!(overlap_x && overlap_z), "Settlement plots overlapped in XZ!");
+                }
+            }
+            for (bool p : seen_pk) CHECK(p);
+            CHECK_MSG(pos_differs, "Settlement organic plots did not vary across seeds!");
+
+            // Bridge perpendicularity orient2d_mm test: perpendicular true, parallel false (AP3-C3)
+            const auto hw_perp = generation::constructed::plan_hydraulic_works(
+                wk_a, ChunkCoord3D{0, 0, 1}, true, 4'000, Vec3Mm{65536, 0, 0}, Vec3Mm{0, 0, 65536});
+            const auto hw_par = generation::constructed::plan_hydraulic_works(
+                wk_a, ChunkCoord3D{0, 0, 1}, true, 4'000, Vec3Mm{65536, 0, 0}, Vec3Mm{65536, 0, 0});
+            CHECK(hw_perp.bridge_perpendicular_to_river && !hw_par.bridge_perpendicular_to_river);
+            // Seed-independent siphon check across 5 seeds
+            for (std::uint64_t sv = 1; sv <= 5; ++sv) {
+                const auto sw = derive_world_key(seed128_from_u64(sv * 997ull, sv * 313ull));
+                CHECK(generation::constructed::plan_hydraulic_works(sw, ChunkCoord3D{0, 0, 1}, true, 3'000)
+                          .has_inverted_u_siphon);
+                CHECK(!generation::constructed::plan_hydraulic_works(sw, ChunkCoord3D{0, 0, 1}, true, 2'000)
+                           .has_inverted_u_siphon);
+            }
+
+            // AP3-E9: Portal symmetry & non-forced open rates (~0.40 horiz, ~0.16 vert)
+            int nf_h_tot = 0, nf_h_open = 0, nf_v_tot = 0, nf_v_open = 0;
+            for (std::int64_t x = 10; x < 30; ++x) {
+                for (std::int64_t y = -5; y < 5; ++y) {
+                    for (std::int64_t z = 10; z < 20; ++z) {
+                        const auto px = generation::speleogenesis::compute_shared_portal_3d(wk, x, y, z, 0);
+                        const auto px2 = generation::speleogenesis::compute_shared_portal_3d(wk, x, y, z, 0);
+                        CHECK(px.open == px2.open && px.offset_u_mm == px2.offset_u_mm &&
+                              px.offset_v_mm == px2.offset_v_mm && px.radius_mm == px2.radius_mm);
+                        if (!px.forced_spanning) {
+                            ++nf_h_tot;
+                            if (px.open) ++nf_h_open;
+                        }
+                        const auto py = generation::speleogenesis::compute_shared_portal_3d(wk, x, y, z, 1);
+                        if (!py.forced_spanning) {
+                            ++nf_v_tot;
+                            if (py.open) ++nf_v_open;
+                        }
+                    }
+                }
+            }
+            const double rate_h = static_cast<double>(nf_h_open) / static_cast<double>(std::max(1, nf_h_tot));
+            const double rate_v = static_cast<double>(nf_v_open) / static_cast<double>(std::max(1, nf_v_tot));
+            CHECK_MSG(rate_h >= 0.34 && rate_h <= 0.46, "Non-forced horiz portal rate=" + std::to_string(rate_h));
+            CHECK_MSG(rate_v >= 0.11 && rate_v <= 0.21, "Non-forced vert portal rate=" + std::to_string(rate_v));
+        }
+
+        // K. AP3-A1: Fault strain accumulation -> MicroTremor event, Psi rumble & marginal SF < 1.08 re-evaluation
+        {
+            const auto rules_t = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World wt = world::World::create(seed, rules_t);
+            simulation::run_world_genesis(wt, 50u);
+            wt.Omega.rules.gameplay.seismic_rate_u16 = 32'768;
+            const ChunkCoord3D c_tremor{0, 0, 0};
+            world::FaultStrainState fs{};
+            fs.fault_id = StableId{0xFA01ull, 1u};
+            fs.chunk = c_tremor;
+            fs.accumulated_strain_q16 = 63'500;
+            fs.threshold_q16 = 65'536;
+            wt.Rho.fault_strains.push_back(fs);
+            // Set span 0 to marginal SF ~ 1.04 (< 1.08)
+            wt.Rho.spans[0].chunk = c_tremor;
+            wt.Rho.spans[0].gsi = 46;
+            wt.Rho.spans[0].sigma_ci_mpa = 45;
+            wt.Rho.spans[0].span_mm = 10'000;
+            wt.Rho.spans[0].arch_thickness_mm = 1'100;
+            wt.Rho.spans[0].shoring_support_mm = 0;
+            wt.Rho.spans[0].depth_m = 200;
+            wt.Rho.spans[0].safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(wt.Rho.spans[0]);
+            const std::int32_t gsi_before = wt.Rho.spans[0].gsi;
+
+            std::size_t tremors = 0;
+            for (int t = 0; t < 60; ++t) {
+                wt.Omega.now.ticks += 50;
+                const auto rep = simulation::structure::step_rock_mechanics(wt);
+                tremors += rep.micro_tremors;
+            }
+            CHECK_MSG(tremors >= 1u, "Fault strain accumulation failed to emit MicroTremor!");
+            bool theta_has_tremor = false;
+            for (const auto& ev : wt.Theta.events) {
+                if (ev.type == world::WorldEventType::MicroTremor) theta_has_tremor = true;
+            }
+            CHECK(theta_has_tremor);
+            CHECK(wt.Psi.chunks[c_tremor].last_tremor_active);
+            CHECK_MSG(wt.Rho.spans[0].gsi <= gsi_before, "MicroTremor did not re-evaluate marginal span");
         }
     }
 }

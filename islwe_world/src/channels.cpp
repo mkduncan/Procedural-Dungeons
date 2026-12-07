@@ -468,6 +468,16 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, fi.temperature_mK);
         buf.push_back(static_cast<std::uint8_t>((fi.shielded_safety_lamp ? 1u : 0u) | (fi.active ? 2u : 0u)));
     }
+    append_u64_le(buf, Rho.fault_strains.size());
+    for (const auto& fs : Rho.fault_strains) {
+        append_stable_id_le(buf, fs.fault_id);
+        append_i64_le(buf, fs.chunk.x);
+        append_i64_le(buf, fs.chunk.y);
+        append_i64_le(buf, fs.chunk.z);
+        append_i64_le(buf, fs.accumulated_strain_q16);
+        append_i64_le(buf, fs.threshold_q16);
+        append_i64_le(buf, fs.last_tremor_tick);
+    }
 
     // Rcal
     append_u64_le(buf, Rcal.regions.size());

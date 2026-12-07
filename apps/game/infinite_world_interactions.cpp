@@ -101,11 +101,15 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
         }
     }
 
+    // Ambient cavern temperature derived directly from GeologySample::temperature_mK (§6.1, AP3-D7)
+    const float geo_temp_c =
+        std::clamp(static_cast<float>(cp->geo.temperature_mK - 273'150) * 0.001f, -5.0f, 120.0f);
+    out.ambient_temp_c = geo_temp_c;
     const bool hydrothermal =
-        (cp->archetype == ChunkArchetype::AbyssalVentChamber || cp->archetype == ChunkArchetype::LavaTubeGallery);
-    out.ambient_temp_c =
-        hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
-    out.water_temp_c = hydrothermal ? 26.0f : 9.2f;
+        (cp->geo.intrusion.thermal_plume_mK > 2000 || cp->archetype == ChunkArchetype::AbyssalVentChamber ||
+         cp->archetype == ChunkArchetype::LavaTubeGallery);
+    out.water_temp_c = hydrothermal ? std::clamp(geo_temp_c + 4.0f, 18.0f, 95.0f)
+                                    : std::clamp(geo_temp_c - 3.2f, 4.0f, 45.0f);
     out.radiant_heat_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
     for (const auto& lp : cp->lights) {
         if (lp.r > lp.b * 1.25f) {
@@ -154,8 +158,52 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     return out;
 }
 
+const char* InfiniteWorldStreamer::chalk_blaze_symbol_name(std::uint8_t sym) noexcept {
+    switch (sym % 7u) {
+    case 0u:
+        return "ARROW_N";
+    case 1u:
+        return "GAS";
+    case 2u:
+        return "SUMP";
+    case 3u:
+        return "UNSTABLE";
+    case 4u:
+        return "CLAN_DELVER";
+    case 5u:
+        return "CLAN_DEEPFOLK";
+    case 6u:
+        return "CLAN_WARDEN";
+    }
+    return "ARROW_N";
+}
+
+std::uint8_t InfiniteWorldStreamer::chalk_blaze_symbol_from_name(std::string_view tag) noexcept {
+    if (tag == "GAS") return 1u;
+    if (tag == "SUMP") return 2u;
+    if (tag == "UNSTABLE" || tag == "HAZARD") return 3u;
+    if (tag == "CLAN_DELVER") return 4u;
+    if (tag == "CLAN_DEEPFOLK") return 5u;
+    if (tag == "CLAN_WARDEN") return 6u;
+    return 0u;
+}
+
+std::int32_t InfiniteWorldStreamer::total_guideline_paid_mm() const noexcept {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    std::int64_t total = 0;
+    for (std::size_t i = 1u; i < guideline_anchors_.size(); ++i) {
+        const auto& a = guideline_anchors_[i - 1u].pos_mm;
+        const auto& b = guideline_anchors_[i].pos_mm;
+        const std::int64_t dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        total += static_cast<std::int64_t>(
+            isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+    }
+    return static_cast<std::int32_t>(std::min<std::int64_t>(total, 1'000'000LL));
+}
+
 bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y,
-                                                   float dir_z) {
+                                                   float dir_z, std::int32_t* rope_remaining_mm,
+                                                   std::string* out_status) {
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
     float ax = cam_lx, ay = cam_ly - 1.25f, az = cam_lz;
@@ -172,27 +220,65 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
     const ChunkCoord3D cur_origin = origin_chunk();
     const Vec3Mm end_mm = chunk_local_f_to_mm(cur_origin, ax, ay, az);
     Vec3Mm start_mm = end_mm;
+    std::int32_t seg_len_mm = 0;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (!guideline_anchors_.empty()) start_mm = guideline_anchors_.back().pos_mm;
+        std::int64_t paid_before = 0;
+        for (std::size_t i = 1u; i < guideline_anchors_.size(); ++i) {
+            const auto& a = guideline_anchors_[i - 1u].pos_mm;
+            const auto& b = guideline_anchors_[i].pos_mm;
+            const std::int64_t dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+            paid_before += static_cast<std::int64_t>(
+                isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+        }
+        if (!guideline_anchors_.empty()) {
+            start_mm = guideline_anchors_.back().pos_mm;
+            const std::int64_t dxg = end_mm.x - start_mm.x;
+            const std::int64_t dyg = end_mm.y - start_mm.y;
+            const std::int64_t dzg = end_mm.z - start_mm.z;
+            seg_len_mm = static_cast<std::int32_t>(std::min<std::int64_t>(
+                200'000LL, static_cast<std::int64_t>(
+                               isqrt128(wide_add(wide_add(wide_mul_i64(dxg, dxg), wide_mul_i64(dyg, dyg)),
+                                                 wide_mul_i64(dzg, dzg))))));
+        } else {
+            seg_len_mm = 1'000; // 1.0 m initial anchor tie-off
+        }
+        // Enforce strict 100 m (100,000 mm) rope coil limit (§9.3.2 good.rope_coil, AP3-A8)
+        const std::int64_t avail_mm =
+            rope_remaining_mm ? static_cast<std::int64_t>(*rope_remaining_mm) : (100'000LL - paid_before);
+        if (seg_len_mm > avail_mm || paid_before + seg_len_mm > 100'000LL) {
+            if (out_status) {
+                char rbuf[160];
+                std::snprintf(rbuf, sizeof(rbuf),
+                              "[GUIDELINE] Refused: segment %.1f m exceeds 100.0 m rope coil limit (%.1f m left)!",
+                              static_cast<float>(seg_len_mm) * 0.001f,
+                              static_cast<float>(std::max<std::int64_t>(0LL, avail_mm)) * 0.001f);
+                *out_status = rbuf;
+            }
+            return false;
+        }
+        if (rope_remaining_mm) *rope_remaining_mm = static_cast<std::int32_t>(avail_mm - seg_len_mm);
         if (guideline_anchors_.size() >= 48u) guideline_anchors_.erase(guideline_anchors_.begin());
         guideline_anchors_.push_back(GuidelineAnchor{end_mm});
     }
     if (attached_world_ != nullptr) {
-        const std::int64_t dxg = end_mm.x - start_mm.x;
-        const std::int64_t dyg = end_mm.y - start_mm.y;
-        const std::int64_t dzg = end_mm.z - start_mm.z;
-        const std::int32_t len_mm = static_cast<std::int32_t>(
-            std::min<std::uint64_t>(100'000ull, isqrt64(static_cast<std::uint64_t>(dxg * dxg + dyg * dyg + dzg * dzg))));
         simulation::RecordedCommand gcmd{};
         gcmd.command_type = "guideline";
         gcmd.chunk = cur_origin;
         gcmd.arg0 = end_mm.x;
         gcmd.arg1 = end_mm.y;
         gcmd.arg2 = end_mm.z;
-        gcmd.arg3 = len_mm;
+        gcmd.arg3 = seg_len_mm;
         gcmd.tag = std::to_string(start_mm.x) + "," + std::to_string(start_mm.y) + "," + std::to_string(start_mm.z);
         dispatch_world_command(*attached_world_, std::move(gcmd));
+    }
+    if (out_status) {
+        const float rem_m = rope_remaining_mm ? (static_cast<float>(*rope_remaining_mm) * 0.001f)
+                                              : (static_cast<float>(std::max(0, 100'000 - total_guideline_paid_mm())) * 0.001f);
+        char gbuf[160];
+        std::snprintf(gbuf, sizeof(gbuf), "[GUIDELINE] Anchored steel piton (+%.1f m line, %.1f m remaining on coil)!",
+                      static_cast<float>(seg_len_mm) * 0.001f, rem_m);
+        *out_status = gbuf;
     }
     return true;
 }
@@ -226,6 +312,17 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
                   "O2=%.1f%% CH4=%.1f%%",
                   az_deg, inc_deg, range_m, static_cast<int>(rock.logical_id.size()), rock.logical_id.data(),
                   env.safety_factor, env.gas_zone, env.o2_pct, env.ch4_pct);
+    // Record accurate gyroscopic transit chunk entry into subjective epistemic channel Kappa (§9.3.2, AP3-A8)
+    if (attached_world_ != nullptr) {
+        simulation::RecordedCommand tcmd{};
+        tcmd.command_type = "transit_survey";
+        tcmd.chunk = cur_origin;
+        tcmd.arg0 = static_cast<std::int64_t>(std::llround(az_deg * 1000.0f));
+        tcmd.arg1 = static_cast<std::int64_t>(std::llround(inc_deg * 1000.0f));
+        tcmd.arg2 = static_cast<std::int64_t>(std::llround(range_m * 1000.0f));
+        tcmd.tag = buf;
+        dispatch_world_command(*attached_world_, std::move(tcmd));
+    }
     return buf;
 }
 
@@ -827,7 +924,11 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                           out.post_strike_sf);
             out.report = sbuf;
         } else {
-            out.report = out.yielded_ore ? "[EXCAVATE] Excavated 1.15m bore & extracted Chalcopyrite Sulfide Ore!"
+            const std::string ore_label =
+                (hplan->geo.ore.present && hplan->geo.ore.assemblage != "none")
+                    ? std::string(hplan->geo.ore.assemblage)
+                    : std::string("Au-Ag-Quartz-Chalcopyrite");
+            out.report = out.yielded_ore ? ("[EXCAVATE] Excavated 1.15m bore & extracted " + ore_label + " Ore!")
                                          : "[EXCAVATE] Excavated 1.15m rock bore into persistent SparseChunkVolume!";
         }
     } else if (out.hollow_behind) {
@@ -886,10 +987,12 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
             const float bx = px + n[0] * 0.05f;
             const float by = py + n[1] * 0.05f;
             const float bz = pz + n[2] * 0.05f;
+            const char* sym_tag = chalk_blaze_symbol_name(symbol);
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 if (chalk_blazes_.size() >= 64u) chalk_blazes_.erase(chalk_blazes_.begin());
-                chalk_blazes_.push_back(ChalkBlazeMark{cur_origin, bx, by, bz, n[0], n[1], n[2], symbol});
+                chalk_blazes_.push_back(ChalkBlazeMark{cur_origin, bx, by, bz, n[0], n[1], n[2],
+                                                       static_cast<std::uint8_t>(symbol % 7u), sym_tag});
             }
             if (attached_world_ != nullptr) {
                 simulation::RecordedCommand bcmd{};
@@ -898,7 +1001,7 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
                 bcmd.arg0 = static_cast<std::int64_t>(std::llround(static_cast<double>(bx) * 1000.0));
                 bcmd.arg1 = static_cast<std::int64_t>(std::llround(static_cast<double>(by) * 1000.0));
                 bcmd.arg2 = static_cast<std::int64_t>(std::llround(static_cast<double>(bz) * 1000.0));
-                bcmd.tag = (symbol == 1u) ? "SAFE" : ((symbol == 2u) ? "HAZARD" : "ARROW_N");
+                bcmd.tag = sym_tag;
                 dispatch_world_command(*attached_world_, std::move(bcmd));
             }
             return true;

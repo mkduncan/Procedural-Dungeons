@@ -239,7 +239,8 @@ struct ChalkBlazeMark {
     ChunkCoord3D chunk{};
     float lx{}, ly{}, lz{};
     float nx{}, ny{}, nz{};
-    std::uint8_t symbol{0}; // 0=Arrow, 1=Safe, 2=Hazard
+    std::uint8_t symbol{0}; // 0=ARROW_N, 1=GAS, 2=SUMP, 3=UNSTABLE, 4=CLAN_DELVER, 5=CLAN_DEEPFOLK, 6=CLAN_WARDEN
+    std::string symbol_tag{"ARROW_N"};
 };
 
 struct ChunkPlan {
@@ -281,6 +282,8 @@ struct ChunkPlan {
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};
     generation::constructed::MinePlan mine_plan{};
+    bool has_cave_skeleton{false};
+    generation::speleogenesis::CaveSkeleton cave_skeleton{};
     std::shared_ptr<geometry::SdfGraph> csg_graph;
     std::uint32_t csg_root{geometry::SdfGraph::kInvalidNode};
     AabbMm csg_bounds_mm{};
@@ -323,6 +326,8 @@ struct ChunkMeshEntry {
     std::vector<std::uint32_t> water_indices;
     // [0]=-X(W), [1]=+X(E), [2]=-Y(Down), [3]=+Y(Up), [4]=-Z(N), [5]=+Z(S)
     std::array<PortalBulkheadCap, 6> frontier_caps{};
+    std::int32_t stalactite_drip_tips{0};
+    std::int32_t calcite_column_support_mm{0};
     std::uint64_t last_used_frame{0};
 };
 
@@ -426,6 +431,8 @@ struct FpsControllerState {
     std::uint32_t defeated_predators{0};
     std::uint32_t piton_count{6};
     std::uint32_t flare_count{5};
+    std::int32_t rope_remaining_mm{100'000}; // 100 m per good.rope_coil (§9.3.2, AP3-A8)
+    std::uint8_t selected_blaze_symbol{0};
     float view_sway_x{0.0f};
     float view_sway_y{0.0f};
     bool stepped_mycelium_this_frame{false};
@@ -510,7 +517,18 @@ public:
     void sync_chunk_to_world(world::World& w, ChunkCoord3D c);
     // Applies persistent Dcal SDF edits, blazes, guidelines, sluices & doors to streamer (force_reset clears stale edits on load)
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false);
-    void set_attached_world(world::World* w) noexcept { attached_world_ = w; }
+    void set_attached_world(world::World* w) noexcept {
+        attached_world_ = w;
+        if (w) {
+            geo_ctx_.geothermal_bias_mK_per_m = w->Omega.rules.identity.geothermal_bias_mK_per_m;
+            geo_ctx_.karst_solubility_scale_u16 = w->Omega.rules.identity.karst_solubility_scale_u16;
+            geo_ctx_.ore_richness_u16 = w->Omega.rules.identity.ore_richness_u16;
+        }
+    }
+    [[nodiscard]] bool should_trigger_piezo_flash(const world::World& w, ChunkCoord3D c);
+    [[nodiscard]] static const char* chalk_blaze_symbol_name(std::uint8_t sym) noexcept;
+    [[nodiscard]] static std::uint8_t chalk_blaze_symbol_from_name(std::string_view tag) noexcept;
+    [[nodiscard]] std::int32_t total_guideline_paid_mm() const noexcept;
     void set_world_command_sink(std::function<void(const simulation::RecordedCommand&)> sink) {
         world_command_sink_ = std::move(sink);
     }
@@ -590,8 +608,9 @@ public:
     [[nodiscard]] LocalEnvironmentSample sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
                                                                   const FpsControllerState& ctrl, float cam_yaw = 0.0f);
 
-    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord (§9.3.2).
-    bool anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z);
+    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord up to 100 m per coil (§9.3.2).
+    bool anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
+                                std::int32_t* rope_remaining_mm = nullptr, std::string* out_status = nullptr);
 
     // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§9.3.2).
     [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz, float yaw, float pitch);

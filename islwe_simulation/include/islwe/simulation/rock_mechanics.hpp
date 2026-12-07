@@ -18,6 +18,8 @@ struct RockMechanicsStepReport {
     std::uint32_t precursor_pops{0};
     std::uint32_t roof_collapses{0};
     std::uint32_t rockbursts{0};
+    std::uint32_t micro_tremors{0};
+    std::uint32_t marginal_spans_retested{0};
 };
 
 // Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§8.3.1, AP4-A4)

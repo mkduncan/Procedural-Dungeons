@@ -1,5 +1,8 @@
 #include "islwe/generation/constructed_spaces.hpp"
 #include "islwe/core/crypto.hpp"
+#include "islwe/generation/hydrology.hpp"
+#include "islwe/generation/speleogenesis.hpp"
+#include "islwe/math/predicates.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,15 +13,21 @@ namespace islwe::generation::constructed {
 
 namespace {
 
+inline constexpr std::int64_t kMinRoomXMm = 6'000LL;
+inline constexpr std::int64_t kMinRoomYMm = 4'200LL;
+inline constexpr std::int64_t kMinRoomZMm = 6'000LL;
+inline constexpr std::int64_t kWallHalfXZMm = 400LL;
+inline constexpr std::int64_t kSlabHalfYMm = 300LL;
+
 void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey key, std::vector<AabbMm>& leaves) {
     const std::int64_t sx = box.max.x - box.min.x;
     const std::int64_t sy = box.max.y - box.min.y;
     const std::int64_t sz = box.max.z - box.min.z;
 
-    // Min room 6.0m x 4.2m x 6.0m (§9.1) -> need at least 2x to split cleanly
-    const bool can_x = (sx >= 13'000LL);
-    const bool can_y = (sy >= 9'200LL);
-    const bool can_z = (sz >= 13'000LL);
+    // Enforce strict 6.0 m x 4.2 m x 6.0 m minimum room extents AFTER wall/slab half-gaps (§9.1.1, AP3-B5)
+    const bool can_x = (sx >= 2LL * (kMinRoomXMm + kWallHalfXZMm)); // >= 12,800 mm
+    const bool can_y = (sy >= 2LL * (kMinRoomYMm + kSlabHalfYMm));  // >= 9,000 mm
+    const bool can_z = (sz >= 2LL * (kMinRoomZMm + kWallHalfXZMm)); // >= 12,800 mm
 
     if (depth >= 5 || leaves.size() >= 28u || (!can_x && !can_y && !can_z)) {
         leaves.push_back(box);
@@ -37,25 +46,45 @@ void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey ke
     else
         axis = 2;
 
-    const std::int64_t frac_q16 = 26'214LL + static_cast<std::int64_t>(uniform_int(13'108u, ctr, key)); // 0.40.0.60
+    const std::int64_t frac_q16 = 26'214LL + static_cast<std::int64_t>(uniform_int(13'108u, ctr, key)); // 0.40..0.60
     AabbMm left = box;
     AabbMm right = box;
     if (axis == 0) {
-        const std::int64_t split = box.min.x + std::clamp<std::int64_t>((sx * frac_q16) >> 16, 6'200LL, sx - 6'200LL);
-        left.max.x = split - 400LL;
-        right.min.x = split + 400LL;
+        const std::int64_t min_cut = kMinRoomXMm + kWallHalfXZMm; // 6,400 mm -> left & right >= 6,000 mm
+        const std::int64_t split = box.min.x + std::clamp<std::int64_t>((sx * frac_q16) >> 16, min_cut, sx - min_cut);
+        left.max.x = split - kWallHalfXZMm;
+        right.min.x = split + kWallHalfXZMm;
     } else if (axis == 1) {
-        const std::int64_t split = box.min.y + std::clamp<std::int64_t>((sy * frac_q16) >> 16, 4'400LL, sy - 4'400LL);
-        left.max.y = split - 300LL;
-        right.min.y = split + 300LL;
+        const std::int64_t min_cut = kMinRoomYMm + kSlabHalfYMm; // 4,500 mm -> bottom & top >= 4,200 mm
+        const std::int64_t split = box.min.y + std::clamp<std::int64_t>((sy * frac_q16) >> 16, min_cut, sy - min_cut);
+        left.max.y = split - kSlabHalfYMm;
+        right.min.y = split + kSlabHalfYMm;
     } else {
-        const std::int64_t split = box.min.z + std::clamp<std::int64_t>((sz * frac_q16) >> 16, 6'200LL, sz - 6'200LL);
-        left.max.z = split - 400LL;
-        right.min.z = split + 400LL;
+        const std::int64_t min_cut = kMinRoomZMm + kWallHalfXZMm;
+        const std::int64_t split = box.min.z + std::clamp<std::int64_t>((sz * frac_q16) >> 16, min_cut, sz - min_cut);
+        left.max.z = split - kWallHalfXZMm;
+        right.min.z = split + kWallHalfXZMm;
     }
 
     bsp_split_3d(left, depth + 1, ctr, key, leaves);
     bsp_split_3d(right, depth + 1, ctr, key, leaves);
+}
+
+// True BSP leaf face-contact predicate (§9.1.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0 none
+int bsp_leaves_face_adjacent(const AabbMm& a, const AabbMm& b) noexcept {
+    const std::int64_t ox = std::min(a.max.x, b.max.x) - std::max(a.min.x, b.min.x);
+    const std::int64_t oy = std::min(a.max.y, b.max.y) - std::max(a.min.y, b.min.y);
+    const std::int64_t oz = std::min(a.max.z, b.max.z) - std::max(a.min.z, b.min.z);
+
+    auto iabs = [](std::int64_t v) noexcept { return (v < 0) ? -v : v; };
+    const std::int64_t gap_x = std::min(iabs(a.max.x - b.min.x), iabs(b.max.x - a.min.x));
+    const std::int64_t gap_y = std::min(iabs(a.max.y - b.min.y), iabs(b.max.y - a.min.y));
+    const std::int64_t gap_z = std::min(iabs(a.max.z - b.min.z), iabs(b.max.z - a.min.z));
+
+    if (gap_x <= 2LL * kWallHalfXZMm + 100LL && oy >= 2'200LL && oz >= 1'600LL) return 1;
+    if (gap_z <= 2LL * kWallHalfXZMm + 100LL && oy >= 2'200LL && ox >= 1'600LL) return 1;
+    if (gap_y <= 2LL * kSlabHalfYMm + 100LL && ox >= 2'000LL && oz >= 2'000LL) return 2;
+    return 0;
 }
 
 std::vector<bool> reachable_without_edge(const DungeonPlan& plan, std::uint32_t start, std::size_t forbidden_edge_idx) {
@@ -84,11 +113,123 @@ std::vector<bool> reachable_without_edge(const DungeonPlan& plan, std::uint32_t 
 
 } // namespace
 
+std::vector<std::int32_t> compute_dominator_tree(std::size_t node_count, std::uint32_t entry,
+                                                 const std::vector<DungeonEdge>& edges) {
+    std::vector<std::int32_t> idom(node_count, -1);
+    if (node_count == 0 || entry >= node_count) return idom;
+
+    // Build adjacency & predecessor lists for directed traversal (bidirectional unless one_way_shortcut)
+    std::vector<std::vector<std::uint32_t>> succ(node_count);
+    std::vector<std::vector<std::uint32_t>> pred(node_count);
+    for (const auto& e : edges) {
+        if (e.from >= node_count || e.to >= node_count) continue;
+        succ[e.from].push_back(e.to);
+        pred[e.to].push_back(e.from);
+        if (!e.one_way_shortcut) {
+            succ[e.to].push_back(e.from);
+            pred[e.from].push_back(e.to);
+        }
+    }
+
+    // Iterative DFS postorder from entry (Cooper-Harvey-Kennedy, §9.1.2, AP3-A4)
+    std::vector<bool> vis(node_count, false);
+    std::vector<std::uint32_t> postorder;
+    postorder.reserve(node_count);
+    std::vector<std::pair<std::uint32_t, std::size_t>> stack;
+    vis[entry] = true;
+    stack.emplace_back(entry, 0u);
+    while (!stack.empty()) {
+        auto& [u, idx] = stack.back();
+        if (idx < succ[u].size()) {
+            const std::uint32_t v = succ[u][idx++];
+            if (!vis[v]) {
+                vis[v] = true;
+                stack.emplace_back(v, 0u);
+            }
+        } else {
+            postorder.push_back(u);
+            stack.pop_back();
+        }
+    }
+
+    // Map each reachable node to reverse-postorder index (entry == 0)
+    std::vector<std::int32_t> rpo_idx(node_count, -1);
+    std::vector<std::uint32_t> rpo_nodes;
+    rpo_nodes.reserve(postorder.size());
+    for (auto it = postorder.rbegin(); it != postorder.rend(); ++it) {
+        rpo_idx[*it] = static_cast<std::int32_t>(rpo_nodes.size());
+        rpo_nodes.push_back(*it);
+    }
+
+    idom[entry] = static_cast<std::int32_t>(entry);
+    auto intersect = [&](std::int32_t b1, std::int32_t b2) -> std::int32_t {
+        std::int32_t f1 = b1;
+        std::int32_t f2 = b2;
+        std::size_t guard = 0u;
+        const std::size_t max_steps = node_count * 2u + 4u;
+        while (f1 != f2 && guard < max_steps) {
+            ++guard;
+            while (f1 >= 0 && f2 >= 0 && rpo_idx[static_cast<std::size_t>(f1)] > rpo_idx[static_cast<std::size_t>(f2)] &&
+                   guard < max_steps) {
+                ++guard;
+                const std::int32_t nxt = idom[static_cast<std::size_t>(f1)];
+                if (nxt < 0 || nxt == f1 || rpo_idx[static_cast<std::size_t>(nxt)] >= rpo_idx[static_cast<std::size_t>(f1)]) {
+                    f1 = static_cast<std::int32_t>(entry);
+                    break;
+                }
+                f1 = nxt;
+            }
+            while (f1 >= 0 && f2 >= 0 && rpo_idx[static_cast<std::size_t>(f2)] > rpo_idx[static_cast<std::size_t>(f1)] &&
+                   guard < max_steps) {
+                ++guard;
+                const std::int32_t nxt = idom[static_cast<std::size_t>(f2)];
+                if (nxt < 0 || nxt == f2 || rpo_idx[static_cast<std::size_t>(nxt)] >= rpo_idx[static_cast<std::size_t>(f2)]) {
+                    f2 = static_cast<std::int32_t>(entry);
+                    break;
+                }
+                f2 = nxt;
+            }
+        }
+        return (f1 == f2 && f1 >= 0) ? f1 : static_cast<std::int32_t>(entry);
+    };
+
+    bool changed = true;
+    std::size_t iter = 0u;
+    const std::size_t max_iters = node_count + 4u;
+    while (changed && iter < max_iters) {
+        ++iter;
+        changed = false;
+        for (std::size_t i = 1; i < rpo_nodes.size(); ++i) {
+            const std::uint32_t b = rpo_nodes[i];
+            std::int32_t new_idom = -1;
+            // Seed from a strictly earlier RPO predecessor first so rpo_idx[idom[b]] < rpo_idx[b] always holds!
+            for (std::uint32_t p : pred[b]) {
+                if (idom[p] != -1 && rpo_idx[p] >= 0 && rpo_idx[p] < rpo_idx[b]) {
+                    new_idom = static_cast<std::int32_t>(p);
+                    break;
+                }
+            }
+            if (new_idom == -1) continue;
+            for (std::uint32_t p : pred[b]) {
+                if (static_cast<std::int32_t>(p) == new_idom) continue;
+                if (idom[p] != -1) {
+                    new_idom = intersect(static_cast<std::int32_t>(p), new_idom);
+                }
+            }
+            if (new_idom != -1 && idom[b] != new_idom) {
+                idom[b] = new_idom;
+                changed = true;
+            }
+        }
+    }
+    return idom;
+}
+
 bool verify_no_softlock_states(const DungeonPlan& plan) {
     const std::size_t n = plan.rooms.size();
     if (n == 0 || plan.entry_room >= n || plan.sanctum_room >= n) return false;
 
-    // State tuple: (room, gate_bitmask [0.15], water_drained [0.1])
+    // State tuple: (room, gate_bitmask [0..15], water_drained [0..1])
     constexpr int kMaxMask = 16;
     const std::size_t total_states = n * kMaxMask * 2u;
     auto encode = [n](std::uint32_t room, int mask, int drained) -> std::size_t {
@@ -187,6 +328,10 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
 
 DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds) {
     DungeonPlan plan{};
+    // Guarantee volume accommodates >= 8 rooms meeting exact 6.0 x 4.2 x 6.0 m minimum after wall gaps (AP3-B5)
+    if (volume_bounds.max.x - volume_bounds.min.x < 30'000LL) volume_bounds.max.x = volume_bounds.min.x + 32'768LL;
+    if (volume_bounds.max.y - volume_bounds.min.y < 18'400LL) volume_bounds.max.y = volume_bounds.min.y + 20'000LL;
+    if (volume_bounds.max.z - volume_bounds.min.z < 30'000LL) volume_bounds.max.z = volume_bounds.min.z + 32'768LL;
     plan.bounds = volume_bounds;
 
     std::array<std::uint8_t, 24> scope{};
@@ -196,104 +341,290 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
     plan.dungeon_id = derive_stable_id(world_key, "ISLWE/DUNGEON/ID", scope, 0u);
     auto st = derive_philox_stream(world_key, "ISLWE/DUNGEON/BSP", scope, 0u);
 
-    // Guarantee volume is at least large enough for 8 multi-story rooms
-    if (volume_bounds.max.x - volume_bounds.min.x < 28'000LL) volume_bounds.max.x = volume_bounds.min.x + 30'000LL;
-    if (volume_bounds.max.y - volume_bounds.min.y < 14'000LL) volume_bounds.max.y = volume_bounds.min.y + 18'000LL;
-    if (volume_bounds.max.z - volume_bounds.min.z < 28'000LL) volume_bounds.max.z = volume_bounds.min.z + 30'000LL;
-
     std::vector<AabbMm> leaves;
     bsp_split_3d(volume_bounds, 0, st.counter, st.key, leaves);
+    // Only split leaves that preserve the strict 6.0 x 4.2 x 6.0 m minimum after wall gaps (AP3-B5)
     while (leaves.size() < 8u) {
-        AabbMm b = leaves.back();
-        leaves.pop_back();
-        const std::int64_t mid = (b.min.x + b.max.x) / 2;
+        std::size_t best_idx = leaves.size();
+        int best_axis = -1;
+        std::int64_t best_span = 0;
+        for (std::size_t li = 0; li < leaves.size(); ++li) {
+            const std::int64_t sx = leaves[li].max.x - leaves[li].min.x;
+            const std::int64_t sy = leaves[li].max.y - leaves[li].min.y;
+            const std::int64_t sz = leaves[li].max.z - leaves[li].min.z;
+            if (sx >= 2LL * (kMinRoomXMm + kWallHalfXZMm) && sx > best_span) {
+                best_span = sx;
+                best_idx = li;
+                best_axis = 0;
+            }
+            if (sz >= 2LL * (kMinRoomZMm + kWallHalfXZMm) && sz > best_span) {
+                best_span = sz;
+                best_idx = li;
+                best_axis = 2;
+            }
+            if (sy >= 2LL * (kMinRoomYMm + kSlabHalfYMm) && sy > best_span) {
+                best_span = sy;
+                best_idx = li;
+                best_axis = 1;
+            }
+        }
+        if (best_axis < 0) break;
+        AabbMm b = leaves[best_idx];
+        leaves.erase(leaves.begin() + static_cast<std::ptrdiff_t>(best_idx));
         AabbMm a = b;
-        a.max.x = mid - 200;
         AabbMm c = b;
-        c.min.x = mid + 200;
+        if (best_axis == 0) {
+            const std::int64_t mid = (b.min.x + b.max.x) / 2;
+            a.max.x = mid - kWallHalfXZMm;
+            c.min.x = mid + kWallHalfXZMm;
+        } else if (best_axis == 1) {
+            const std::int64_t mid = (b.min.y + b.max.y) / 2;
+            a.max.y = mid - kSlabHalfYMm;
+            c.min.y = mid + kSlabHalfYMm;
+        } else {
+            const std::int64_t mid = (b.min.z + b.max.z) / 2;
+            a.max.z = mid - kWallHalfXZMm;
+            c.min.z = mid + kWallHalfXZMm;
+        }
         leaves.push_back(a);
         leaves.push_back(c);
     }
     if (leaves.size() > 32u) leaves.resize(32u);
 
-    plan.rooms.reserve(leaves.size());
-    for (std::uint32_t i = 0; i < leaves.size(); ++i) {
+    const std::uint32_t n = static_cast<std::uint32_t>(leaves.size());
+    plan.rooms.reserve(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
         DungeonRoom r{};
         r.id = i;
         r.bounds = leaves[i];
-        r.story_level = static_cast<std::int32_t>(floor_div(leaves[i].min.y - volume_bounds.min.y, 5'000LL));
+        r.story_level = static_cast<std::int32_t>(floor_div(leaves[i].min.y - volume_bounds.min.y, 4'800LL));
         plan.rooms.push_back(r);
     }
 
-    // Assign causal architectural roles (§9.1)
-    const std::uint32_t n = static_cast<std::uint32_t>(plan.rooms.size());
-    plan.entry_room = 0u;
-    plan.sanctum_room = n - 2u;
-    plan.secret_vault_room = n - 1u;
+    // Build true BSP leaf face-contact adjacency graph (§9.1.1, AP3-A5)
+    struct FacePair {
+        std::uint32_t a{};
+        std::uint32_t b{};
+        int contact_kind{1}; // 1=horizontal doorway, 2=vertical stairwell
+    };
+    std::vector<FacePair> all_contacts;
+    std::vector<std::vector<std::pair<std::uint32_t, int>>> face_adj(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        for (std::uint32_t j = i + 1u; j < n; ++j) {
+            const int ck = bsp_leaves_face_adjacent(plan.rooms[i].bounds, plan.rooms[j].bounds);
+            if (ck != 0) {
+                all_contacts.push_back(FacePair{i, j, ck});
+                face_adj[i].emplace_back(j, ck);
+                face_adj[j].emplace_back(i, ck);
+            }
+        }
+    }
 
+    // Choose entry_room as the lowest-Z (and lowest-Y) leaf with at least one face contact
+    plan.entry_room = 0u;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (face_adj[i].empty()) continue;
+        if (face_adj[plan.entry_room].empty() || plan.rooms[i].bounds.min.z < plan.rooms[plan.entry_room].bounds.min.z ||
+            (plan.rooms[i].bounds.min.z == plan.rooms[plan.entry_room].bounds.min.z &&
+             plan.rooms[i].bounds.min.y < plan.rooms[plan.entry_room].bounds.min.y)) {
+            plan.entry_room = i;
+        }
+    }
+
+    // BFS spanning tree over true face contacts from entry_room
+    std::vector<std::int32_t> dist(n, -1);
+    std::vector<std::int32_t> parent(n, -1);
+    std::vector<bool> has_vert_edge(n, false);
+    std::queue<std::uint32_t> bfs;
+    dist[plan.entry_room] = 0;
+    bfs.push(plan.entry_room);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> tree_pairs;
+    while (!bfs.empty()) {
+        const std::uint32_t u = bfs.front();
+        bfs.pop();
+        for (const auto& [v, ck] : face_adj[u]) {
+            if (dist[v] == -1) {
+                dist[v] = dist[u] + 1;
+                parent[v] = static_cast<std::int32_t>(u);
+                if (ck == 2) {
+                    has_vert_edge[u] = true;
+                    has_vert_edge[v] = true;
+                }
+                plan.edges.push_back(DungeonEdge{u, v, false, 0u, false, false});
+                tree_pairs.emplace_back(std::min(u, v), std::max(u, v));
+                bfs.push(v);
+            }
+        }
+    }
+
+    // Pick sanctum_room as the farthest reachable leaf in the face-contact graph
+    plan.sanctum_room = plan.entry_room;
+    std::int32_t max_dist = 0;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (dist[i] > max_dist) {
+            max_dist = dist[i];
+            plan.sanctum_room = i;
+        }
+    }
+
+    // Mark nodes on the entry -> sanctum spine so secret_vault_room does not break connectivity
+    std::vector<bool> on_spine(n, false);
+    for (std::int32_t cur = static_cast<std::int32_t>(plan.sanctum_room); cur != -1;
+         cur = parent[static_cast<std::size_t>(cur)]) {
+        on_spine[static_cast<std::size_t>(cur)] = true;
+        if (cur == static_cast<std::int32_t>(plan.entry_room)) break;
+    }
+
+    // Pick secret_vault_room as a reachable leaf off the spine (or closest non-entry/non-sanctum leaf)
+    plan.secret_vault_room = (plan.entry_room == 0u && plan.sanctum_room != n - 1u) ? (n - 1u) : 0u;
+    bool found_vault = false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (dist[i] > 0 && !on_spine[i] && i != plan.entry_room && i != plan.sanctum_room) {
+            plan.secret_vault_room = i;
+            found_vault = true;
+            break;
+        }
+    }
+    if (!found_vault) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (dist[i] > 0 && i != plan.entry_room && i != plan.sanctum_room) {
+                plan.secret_vault_room = i;
+                break;
+            }
+        }
+    }
+
+    // Add 1..2 face-adjacent cycle edges strictly on the same side of the spine (creating a real branching graph
+    // while preserving non-trivial dominator bottlenecks to sanctum_room!)
+    auto has_edge_pair = [&](std::uint32_t a, std::uint32_t b) {
+        for (const auto& e : plan.edges) {
+            if ((e.from == a && e.to == b) || (e.from == b && e.to == a)) return true;
+        }
+        return false;
+    };
+    const std::int32_t mid_depth = std::max<std::int32_t>(1, max_dist / 2);
+    int added_cycles = 0;
+    for (const auto& fc : all_contacts) {
+        if (added_cycles >= 2) break;
+        if (dist[fc.a] < 0 || dist[fc.b] < 0) continue;
+        if (fc.a == plan.secret_vault_room || fc.b == plan.secret_vault_room) continue;
+        if (fc.a == plan.sanctum_room || fc.b == plan.sanctum_room) continue;
+        if (has_edge_pair(fc.a, fc.b)) continue;
+        // Keep early subgraph and late subgraph separated across mid_depth so dominator tree has genuine cut gates
+        const bool same_tier = ((dist[fc.a] <= mid_depth) == (dist[fc.b] <= mid_depth));
+        if (!same_tier) continue;
+        plan.edges.push_back(DungeonEdge{fc.a, fc.b, false, 0u, false, false});
+        if (fc.contact_kind == 2) {
+            has_vert_edge[fc.a] = true;
+            has_vert_edge[fc.b] = true;
+        }
+        ++added_cycles;
+    }
+
+    // Optional one-way loop-back barred shortcut from sanctum toward an adjacent lower-depth room (§9.1)
+    for (const auto& [nb, ck] : face_adj[plan.sanctum_room]) {
+        if (nb != plan.secret_vault_room && dist[nb] >= 0 && dist[nb] < dist[plan.sanctum_room] - 1 &&
+            !has_edge_pair(plan.sanctum_room, nb)) {
+            plan.edges.push_back(DungeonEdge{plan.sanctum_room, nb, false, 0u, true, false});
+            break;
+        }
+    }
+
+    // Assign causal architectural roles by BFS depth tier & verticality (§9.1.1)
     plan.rooms[plan.entry_room].role = DungeonRoomRole::EntryVestibule;
     plan.rooms[plan.sanctum_room].role = DungeonRoomRole::SanctumAltar;
     plan.rooms[plan.secret_vault_room].role = DungeonRoomRole::SecretHollowVault;
-    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall.
+    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall (§9.1.1, AP3-B6)
 
-    static constexpr std::array<DungeonRoomRole, 6> kMidRoles = {
-        DungeonRoomRole::PillaredNave, DungeonRoomRole::SpiralStepwellShaft, DungeonRoomRole::BridgeCrossing,
-        DungeonRoomRole::Guardroom,    DungeonRoomRole::CatacombCrypt,       DungeonRoomRole::HydraulicSluiceChamber,
-    };
     static constexpr std::array<const char*, 3> kTrapTelegraphs = {"protruding_35mm_plate", "visible_dart_embrasure",
                                                                    "audible_tripwire"};
-
-    for (std::uint32_t i = 1; i + 2 < n; ++i) {
-        plan.rooms[i].role = kMidRoles[(i - 1u) % kMidRoles.size()];
-        if ((i % 3u) == 1u) {
+    std::uint32_t trap_seq = 0u;
+    std::uint32_t sluice_room_candidate = plan.entry_room;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (i == plan.entry_room || i == plan.sanctum_room || i == plan.secret_vault_room) continue;
+        if (has_vert_edge[i]) {
+            plan.rooms[i].role = DungeonRoomRole::SpiralStepwellShaft;
+        } else if (dist[i] <= mid_depth) {
+            plan.rooms[i].role = ((i & 1u) == 0u) ? DungeonRoomRole::PillaredNave : DungeonRoomRole::BridgeCrossing;
+        } else {
+            static constexpr std::array<DungeonRoomRole, 3> kLateRoles = {
+                DungeonRoomRole::Guardroom, DungeonRoomRole::CatacombCrypt, DungeonRoomRole::HydraulicSluiceChamber};
+            plan.rooms[i].role = kLateRoles[i % 3u];
+        }
+        if (plan.rooms[i].role == DungeonRoomRole::HydraulicSluiceChamber && dist[i] > 0 && dist[i] < max_dist) {
+            sluice_room_candidate = i;
+        }
+        if (dist[i] > 0 && (i % 3u) == 1u) {
             plan.rooms[i].has_fair_trap = true;
-            plan.rooms[i].trap_telegraph = kTrapTelegraphs[i % kTrapTelegraphs.size()];
+            plan.rooms[i].trap_telegraph = kTrapTelegraphs[trap_seq % kTrapTelegraphs.size()];
+            ++trap_seq;
         }
     }
 
-    // Build connected spanning backbone (0 -> 1 -> ... -> sanctum) + branch to secret vault + loop-back shortcut
-    for (std::uint32_t i = 0; i + 2 < n; ++i) {
-        plan.edges.push_back(DungeonEdge{i, i + 1u, false, 0u, false, false});
+    // Compute true dominator tree from entry to sanctum (§9.1.2, AP3-A4)
+    const auto idom = compute_dominator_tree(n, plan.entry_room, plan.edges);
+    std::vector<std::size_t> dom_cut_edges;
+    for (std::int32_t v = static_cast<std::int32_t>(plan.sanctum_room);
+         v != -1 && v != static_cast<std::int32_t>(plan.entry_room); v = idom[static_cast<std::size_t>(v)]) {
+        const std::int32_t u = idom[static_cast<std::size_t>(v)];
+        if (u < 0 || u == v) break;
+        // Find a unique bidirectional edge directly connecting dominator u to v that cuts v off from entry
+        for (std::size_t ei = 0; ei < plan.edges.size(); ++ei) {
+            const auto& e = plan.edges[ei];
+            if (e.one_way_shortcut) continue;
+            if ((e.from == static_cast<std::uint32_t>(u) && e.to == static_cast<std::uint32_t>(v)) ||
+                (e.from == static_cast<std::uint32_t>(v) && e.to == static_cast<std::uint32_t>(u))) {
+                const auto vis_wo = reachable_without_edge(plan, plan.entry_room, ei);
+                if (!vis_wo[static_cast<std::size_t>(v)]) {
+                    dom_cut_edges.push_back(ei);
+                }
+                break;
+            }
+        }
     }
-    // Attach secret hollow vault to room right before sanctum (bidirectional once breached)
-    plan.edges.push_back(DungeonEdge{std::max<std::uint32_t>(1u, plan.sanctum_room - 1u), plan.secret_vault_room, false,
-                                     0u, false, false});
-    // Add one-way loop-back barred shortcut from sanctum toward entry vestibule (§9.1)
-    if (n >= 5u) {
-        plan.edges.push_back(DungeonEdge{plan.sanctum_room, 1u, false, 0u, true, false});
-    }
+    std::reverse(dom_cut_edges.begin(), dom_cut_edges.end()); // Order from entry toward sanctum
 
-    // Place up to 2 non-consumable lock/lever gates strictly on cut edges using visited_without_edge
+    // Place up to 2 non-consumable lock/lever gates strictly on computed dominator cut edges,
+    // NEVER placing mandatory keys inside SecretHollowVault or SanctumAltar!
     std::uint8_t next_gate_bit = 0u;
-    const std::size_t cut_candidates[2] = {
-        static_cast<std::size_t>(std::max<std::uint32_t>(1u, plan.sanctum_room / 2u)),
-        static_cast<std::size_t>(std::max<std::uint32_t>(2u, plan.sanctum_room - 1u))};
-    for (std::size_t ei : cut_candidates) {
-        if (ei >= plan.edges.size() || plan.edges[ei].gated || plan.edges[ei].one_way_shortcut) continue;
+    std::size_t water_edge_idx = plan.edges.size();
+    for (std::size_t ci = 0; ci < dom_cut_edges.size(); ++ci) {
+        const std::size_t ei = dom_cut_edges[ci];
+        if (plan.edges[ei].gated || plan.edges[ei].one_way_shortcut) continue;
         const auto vis = reachable_without_edge(plan, plan.entry_room, ei);
-        // Find a room strictly inside visited_without_edge(entry, ei)
+        // Find a non-secret, non-sanctum room strictly inside visited_without_edge(entry, ei)
         std::uint32_t place_room = plan.entry_room;
+        std::int32_t best_d = -1;
         for (std::uint32_t r = 0; r < n; ++r) {
-            if (vis[r] && r != plan.sanctum_room) place_room = r;
+            if (vis[r] && r != plan.sanctum_room && r != plan.secret_vault_room && dist[r] > best_d) {
+                best_d = dist[r];
+                place_room = r;
+            }
         }
-        plan.edges[ei].gated = true;
-        plan.edges[ei].gate_bit = next_gate_bit;
-        LockKeyPlacement lkp{};
-        lkp.gate_bit = next_gate_bit;
-        lkp.mechanism =
-            (next_gate_bit == 0u) ? GateMechanismKind::CounterweightLever : GateMechanismKind::KeyRingEmblem;
-        lkp.placed_in_room = place_room;
-        lkp.unlocks_edge_index = static_cast<std::uint32_t>(ei);
-        plan.lock_plan.placements.push_back(lkp);
-        ++next_gate_bit;
+        if (next_gate_bit < 2u) {
+            plan.edges[ei].gated = true;
+            plan.edges[ei].gate_bit = next_gate_bit;
+            LockKeyPlacement lkp{};
+            lkp.gate_bit = next_gate_bit;
+            lkp.mechanism =
+                (next_gate_bit == 0u) ? GateMechanismKind::CounterweightLever : GateMechanismKind::KeyRingEmblem;
+            lkp.placed_in_room = place_room;
+            lkp.unlocks_edge_index = static_cast<std::uint32_t>(ei);
+            plan.lock_plan.placements.push_back(lkp);
+            ++next_gate_bit;
+        } else if (water_edge_idx == plan.edges.size()) {
+            water_edge_idx = ei;
+        }
     }
 
-    // Optional hydraulic sluice puzzle on edge 1 if room 0/1 holds wheel
-    if (plan.edges.size() >= 3u) {
+    // Hydraulic sluice puzzle strictly on a dominator edge with wheel placed in visited_without_edge
+    if (water_edge_idx < plan.edges.size()) {
+        const auto vis_w = reachable_without_edge(plan, plan.entry_room, water_edge_idx);
         plan.lock_plan.has_water_puzzle = true;
-        plan.lock_plan.sluice_wheel_room = plan.entry_room;
-        plan.edges[0].requires_drained_water = false;
-        plan.edges[1].requires_drained_water = true;
+        plan.lock_plan.sluice_wheel_room =
+            (vis_w[sluice_room_candidate] && sluice_room_candidate != plan.secret_vault_room) ? sluice_room_candidate
+                                                                                              : plan.entry_room;
+        plan.edges[water_edge_idx].requires_drained_water = true;
     }
 
     plan.verified_no_softlock = verify_no_softlock_states(plan);
@@ -310,9 +641,23 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, c
     mp.mine_id = derive_stable_id(geo_ctx.world_key, "ISLWE/MINE/ID", scope, 0u);
     mp.collar_mm = Vec3Mm{16'384, 24'000, 16'384};
 
-    // Sample a 3x2x3 grid of candidate extraction blocks across real 3D Gcal ore/coal grades (§9.2)
+    // Sample a 3x2x3 grid of candidate extraction blocks across real 3D Gcal ore/coal grades (§9.2, AP3-A6, AP3-C1)
     int profitable_count = 0;
+    int ch4_mined_blocks = 0;
     bool hit_aquifer_breach = false;
+    bool hit_haulage_collapse = false;
+    bool any_wet_mined = false;
+    bool any_weak_gsi_mined = false;
+    bool any_gassy_mined = false;
+    std::set<std::int64_t> active_station_ys;
+    active_station_ys.insert(mp.collar_mm.y);
+
+    // Precompute macro-scale tectonic context once per 32 m chunk, then sample per-block stratum, ore & hydrology
+    const auto base_prov = geology::sample_province(geo_ctx, center_pos);
+    const auto base_intr = geology::sample_intrusion(geo_ctx, center_pos);
+    const auto base_fault = geology::sample_fault(geo_ctx, center_pos);
+
+    std::vector<Vec3Mm> crosscut_candidates;
     for (int by = 0; by < 2; ++by) {
         for (int bz = 0; bz < 3; ++bz) {
             for (int bx = 0; bx < 3; ++bx) {
@@ -321,56 +666,110 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, c
                                  static_cast<std::int64_t>((bz - 1) * 9'000)};
                 auto p_res = offset_world_position(center_pos, off);
                 const WorldPosition sample_pos = p_res ? *p_res : center_pos;
-                const auto geo = geology::sample_geology(geo_ctx, sample_pos);
+                geology::GeologySample geo{};
+                geo.province = base_prov;
+                const std::int64_t y_mm = sample_pos.macro.y * kMacroExtentMm +
+                                          static_cast<std::int64_t>(sample_pos.cell.y) * kCellExtentMm +
+                                          static_cast<std::int64_t>(sample_pos.local_mm.y);
+                geo.regime = geology::depth_regime_from_y_mm(y_mm);
+                geo.intrusion = base_intr;
+                geo.fault = base_fault;
+                geo.rock_id = geology::sample_stratum(geo_ctx, sample_pos, geo.province, geo.intrusion, geo.fault);
                 const auto& rock = geology::rock_unit_by_id(geo.rock_id);
+                geo.effective_gsi = std::clamp<std::int32_t>(rock.base_gsi - (geo.fault.in_damage_zone ? 25 : 0), 15, 90);
+                const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
+                geo.temperature_mK = static_cast<std::int32_t>(284'000LL + depth_m * geo.province.geothermal_grad_mK_per_m +
+                                                               geo.intrusion.thermal_plume_mK);
+                geo.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
+                    65535LL, static_cast<std::int64_t>(rock.porosity_u16) * (geo.fault.in_damage_zone ? 10LL : 1LL)));
+                geo.h2s_upwelling = (geo.regime == geology::DepthRegime::DeepPhreaticHypogene ||
+                                     geo.regime == geology::DepthRegime::AbyssalUltramafic ||
+                                     geo.intrusion.thermal_plume_mK > 6000);
+                geo.ore = geology::dispatch_ore(geo_ctx, sample_pos, geo.regime, rock, geo.intrusion, geo.fault, false);
+                const auto cave = speleogenesis::sample_cave(geo_ctx, sample_pos, geo);
+                const auto hydro = hydrology::sample_hydrology(geo_ctx, sample_pos, geo, cave);
 
                 MineExtractionBlock blk{};
                 blk.center_mm = Vec3Mm{16'384 + off.x, 18'000 + off.y, 16'384 + off.z};
-                // J(b_k) = V_mineral - C_excavate(Mohs) - C_hoist(dist, lift) - C_shoring(GSI) - C_drainage(water, AMD)
-                blk.mineral_value = geo.ore.present ? static_cast<std::int64_t>(geo.ore.grade_ppm) * 4LL : 600LL;
+                // J(b_k) = V_mineral - C_excavate(Mohs) - C_hoist(dist, lift) - C_shoring(GSI, span) - C_drainage(Q, AMD)
+                blk.mineral_value = geo.ore.present ? static_cast<std::int64_t>(geo.ore.grade_ppm) * 4LL : 0LL;
                 blk.excavate_cost = (rock.mohs_q16 * 1200LL) >> 16;
                 const std::int64_t lift_m = std::max<std::int64_t>(4LL, (mp.collar_mm.y - blk.center_mm.y) / 1000LL);
                 const std::int64_t hdist_m = std::max<std::int64_t>(2LL, (std::abs(off.x) + std::abs(off.z)) / 1000LL);
                 blk.hoist_cost = lift_m * 110LL + hdist_m * 45LL;
-                blk.shoring_cost = std::max<std::int64_t>(200LL, (90 - geo.effective_gsi) * 75LL);
-                blk.drainage_cost = (geo.ore.amd_reactive ? 1800LL : 400LL) + (geo.permeability_u16 / 16);
+                const std::int64_t span_m = 4LL + (hdist_m / 6LL);
+                blk.shoring_cost = std::max<std::int64_t>(200LL, span_m * std::max<std::int64_t>(50LL, (90 - geo.effective_gsi) * 18LL));
+                const std::int64_t q_water_cost =
+                    (hydro.has_standing_water ? 500LL : 0LL) + (hydro.has_river_channel ? 650LL : 0LL) +
+                    (hydro.is_phreatic_siphon ? 1600LL : 0LL);
+                blk.drainage_cost = q_water_cost + (geo.ore.amd_reactive ? 1400LL : 200LL) + (geo.permeability_u16 / 16);
                 blk.net_profit_j =
                     blk.mineral_value - blk.excavate_cost - blk.hoist_cost - blk.shoring_cost - blk.drainage_cost;
                 blk.mined = (blk.net_profit_j > 0);
                 if (blk.mined) {
                     ++profitable_count;
                     mp.haulage_drifts.emplace_back(Vec3Mm{16'384, blk.center_mm.y, 16'384}, blk.center_mm);
-                    if (geo.ore.emits_ch4) mp.has_ventilation_brattices = true;
+                    active_station_ys.insert(blk.center_mm.y);
+                    if (hydro.has_standing_water || geo.permeability_u16 > 12'000) any_wet_mined = true;
+                    if (geo.effective_gsi < 72) any_weak_gsi_mined = true;
+                    if (geo.ore.emits_ch4 || geo.h2s_upwelling) {
+                        any_gassy_mined = true;
+                        if (geo.ore.emits_ch4) ++ch4_mined_blocks;
+                    }
+                    if (geo.effective_gsi < 42) hit_haulage_collapse = true;
+                } else if (geo.fault.in_damage_zone || geo.intrusion.in_contact_aureole ||
+                           (bx == 1 && bz != 1 && by == 0)) {
+                    crosscut_candidates.push_back(blk.center_mm);
                 }
-                if (geo.permeability_u16 > 40'000 && by == 1) hit_aquifer_breach = true;
+                if ((geo.permeability_u16 > 40'000 || hydro.is_phreatic_siphon) && by == 1 && blk.mined) {
+                    hit_aquifer_breach = true;
+                }
                 mp.blocks.push_back(blk);
             }
         }
     }
 
-    mp.hoist_shaft_stations = {
-        Vec3Mm{16'384, 24'000, 16'384},
-        Vec3Mm{16'384, 14'000, 16'384},
-        Vec3Mm{16'384, 6'000, 16'384},
-    };
-    mp.has_counterweight_hoist = (profitable_count > 0);
-    mp.has_minecart_rails = (profitable_count >= 2);
-    mp.has_gravity_sough = true;
-    mp.has_oak_shoring = true;
+    // Bounded exploratory crosscuts (1..3 short drifts probing barren/faulted faces, §9.2.2, AP3-A6)
+    const std::size_t max_cc = std::min<std::size_t>(3u, crosscut_candidates.size());
+    for (std::size_t i = 0; i < max_cc; ++i) {
+        const Vec3Mm target = crosscut_candidates[i];
+        const Vec3Mm mid{(16'384 + target.x) / 2, target.y, (16'384 + target.z) / 2};
+        mp.exploratory_crosscuts.emplace_back(Vec3Mm{16'384, target.y, 16'384}, mid);
+        active_station_ys.insert(target.y);
+    }
 
+    // Causal hoist stations from actually mined/probed vertical levels (descending from collar, AP3-C1)
+    for (auto it = active_station_ys.rbegin(); it != active_station_ys.rend(); ++it) {
+        mp.hoist_shaft_stations.push_back(Vec3Mm{16'384, *it, 16'384});
+    }
+    mp.has_counterweight_hoist = (profitable_count > 0 && mp.hoist_shaft_stations.size() >= 2u);
+    mp.has_minecart_rails = (profitable_count >= 2);
+    mp.has_gravity_sough = any_wet_mined;
+    mp.has_oak_shoring = any_weak_gsi_mined;
+    mp.has_ventilation_brattices = any_gassy_mined;
+
+    // All 4 causal historical abandonment transitions (§9.2.3, AP3-A6)
     if (profitable_count == 0) {
         mp.abandoned = true;
         mp.abandonment_reason = "ore_depletion";
     } else if (hit_aquifer_breach) {
         mp.abandoned = true;
         mp.abandonment_reason = "unpumpable_aquifer_breach";
+    } else if (ch4_mined_blocks >= 2) {
+        mp.abandoned = true;
+        mp.abandonment_reason = "firedamp_blast";
+    } else if (hit_haulage_collapse) {
+        mp.abandoned = true;
+        mp.abandonment_reason = "haulage_collapse";
     }
+    mp.has_abandoned_remains = mp.abandoned;
     return mp;
 }
 
 HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D chunk, bool has_river,
-                                        std::int32_t river_width_mm) {
+                                        std::int32_t river_width_mm, Vec3Mm river_dir_q16, Vec3Mm bridge_dir_q16) {
     HydraulicWorksPlan h{};
+    h.bridge_perpendicular_to_river = false;
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
     encode_i64_le(scope.data() + 8, chunk.y);
@@ -380,11 +779,24 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D 
 
     if (has_river) {
         h.has_arched_bridge = true;
-        h.bridge_perpendicular_to_river = true;
+        // Exact 2D millimeter orientation test comparing actual river channel tangent vs bridge span endpoints
+        // (§3.7, §9.3.1, AP1-C2, AP3-C3, AP8-C6)
+        const std::int64_t rdx = math::mul_q16(river_dir_q16.x, 4'000LL);
+        const std::int64_t rdz = math::mul_q16(river_dir_q16.z, 4'000LL);
+        const std::int64_t bdx = math::mul_q16(bridge_dir_q16.x, 3'500LL);
+        const std::int64_t bdz = math::mul_q16(bridge_dir_q16.z, 3'500LL);
+        const int side_pos = math::orient2d_mm(-rdx, -rdz, rdx, rdz, bdx, bdz);
+        const int side_neg = math::orient2d_mm(-rdx, -rdz, rdx, rdz, -bdx, -bdz);
+        const std::int64_t dot_rb = math::mul_q16(river_dir_q16.x, bridge_dir_q16.x) +
+                                    math::mul_q16(river_dir_q16.z, bridge_dir_q16.z);
+        const std::int64_t abs_dot = (dot_rb < 0) ? -dot_rb : dot_rb;
+        // Bridge genuinely crosses opposite banks (strict opposite half-spaces) and is within ~15 deg of perpendicular
+        h.bridge_perpendicular_to_river = (side_pos != 0 && side_pos == -side_neg && abs_dot <= 17'000LL);
         h.bridge_approach_clearance_mm = std::max<std::int32_t>(3'200, river_width_mm / 2 + 2'000);
         h.has_sluice_gate = true;
         h.has_undershot_waterwheel = true;
-        h.has_inverted_u_siphon = ((w[0] & 1u) == 0u);
+        // Causal siphon: built whenever a river feeds a hold cistern above channel head (seed-independent, AP3-C3/E10)
+        h.has_inverted_u_siphon = (river_width_mm >= 2'500);
         static constexpr std::array<const char*, 3> kMachines = {"forge_trip_hammer", "ore_stamp_mill",
                                                                  "ventilation_bellows"};
         h.driven_machine = kMachines[w[1] % kMachines.size()];
@@ -393,7 +805,8 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D 
 }
 
 SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm origin_mm,
-                               world::CultureId culture, world::SpatialAnchorChannel& anchors) {
+                               world::CultureId culture, world::SpatialAnchorChannel& anchors, bool has_river,
+                               std::int32_t river_width_mm, Vec3Mm river_dir_q16) {
     SettlementPlan sp{};
     sp.culture = culture;
     std::array<std::uint8_t, 24> scope{};
@@ -401,8 +814,9 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
     encode_i64_le(scope.data() + 8, chunk.y);
     encode_i64_le(scope.data() + 16, chunk.z);
     sp.hold_id = derive_stable_id(world_key, "ISLWE/HOLD/ID", scope, 0u);
-    const auto st = derive_philox_stream(world_key, "ISLWE/HOLD/NAME", scope, 0u);
+    auto st = derive_philox_stream(world_key, "ISLWE/HOLD/NAME", scope, 0u);
     const auto w = philox4x32_10(st.counter, st.key);
+    increment_philox_counter(st.counter);
 
     static constexpr std::array<const char*, 3> kDelverNames = {"Khar-Dum", "Varn-Hold", "Durn-Delve"};
     static constexpr std::array<const char*, 3> kDeepfolkNames = {"Sael-Vora", "Thul-Nai", "Orel-Vein"};
@@ -414,22 +828,67 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
     else
         sp.name = kWardenNames[w[0] % 3u];
 
-    sp.hydraulics = plan_hydraulic_works(world_key, chunk, true, 4'000);
+    // Bridge crosses perpendicular to actual river channel tangent
+    const Vec3Mm bridge_dir_q16{-river_dir_q16.z, 0, river_dir_q16.x};
+    sp.hydraulics = plan_hydraulic_works(world_key, chunk, has_river, river_width_mm, river_dir_q16, bridge_dir_q16);
 
     static constexpr std::array<SettlementPlotKind, 7> kAllPlots = {
         SettlementPlotKind::CommonsHall,     SettlementPlotKind::HydraulicForge, SettlementPlotKind::MushroomTerrace,
         SettlementPlotKind::Cistern,         SettlementPlotKind::WatchBastion,   SettlementPlotKind::LiftHeadframe,
         SettlementPlotKind::DeepObservatory,
     };
+    // Characteristic footprints (width_x, height_y, depth_z in mm) for each district kind
+    static constexpr std::array<std::array<std::int64_t, 3>, 7> kPlotSizes = {{
+        {5'200LL, 4'800LL, 4'800LL}, // CommonsHall
+        {4'600LL, 4'600LL, 4'200LL}, // HydraulicForge
+        {4'800LL, 3'600LL, 4'400LL}, // MushroomTerrace
+        {4'000LL, 4'200LL, 4'000LL}, // Cistern
+        {3'800LL, 5'200LL, 3'800LL}, // WatchBastion
+        {4'200LL, 6'400LL, 4'200LL}, // LiftHeadframe
+        {3'600LL, 4'800LL, 3'600LL}, // DeepObservatory
+    }};
+
+    // Organic walk-graph plot growth anchored from central water/ore hub (NOT a fixed 4x2 grid, §9.3.3, AP3-C2)
+    std::vector<Vec3Mm> frontier;
+    frontier.push_back(Vec3Mm{origin_mm.x + 16'384LL, origin_mm.y + 10'600LL, origin_mm.z + 16'384LL});
+
+    static constexpr std::array<std::pair<std::int64_t, std::int64_t>, 8> kWalkDirs = {
+        {{-1, -1}, {1, 1}, {-1, 1}, {1, -1}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
 
     for (std::size_t i = 0; i < kAllPlots.size(); ++i) {
-        const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>((i % 4u) * 8'500LL);
-        const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>((i / 4u) * 9'500LL);
-        const AabbMm box{Vec3Mm{gx, origin_mm.y, gz}, Vec3Mm{gx + 7'200LL, origin_mm.y + 5'200LL, gz + 7'800LL}};
+        const auto pw = philox4x32_10(st.counter, st.key);
+        increment_philox_counter(st.counter);
+        const auto& sz = kPlotSizes[i];
         const StableId pid = derive_stable_id(world_key, "ISLWE/HOLD/PLOT", scope, static_cast<std::uint32_t>(i));
-        world::SpatialAnchor anc{pid, "settlement", box, 100u};
-        if (anchors.try_reserve(anc)) {
-            sp.plots.push_back(SettlementPlot{pid, kAllPlots[i], box});
+
+        // Walk outward along G_walk candidate spokes from existing settlement nodes until non-overlapping AabbMm fits
+        bool placed = false;
+        const std::size_t start_dir = pw[0] % kWalkDirs.size();
+        for (int ring = 0; ring < 6 && !placed; ++ring) {
+            const std::int64_t step_mm = 5'600LL + static_cast<std::int64_t>(ring) * 2'600LL +
+                                         static_cast<std::int64_t>(pw[1] % 1'400u);
+            for (std::size_t d = 0; d < kWalkDirs.size() && !placed; ++d) {
+                const auto [dx, dz] = kWalkDirs[(start_dir + d) % kWalkDirs.size()];
+                const Vec3Mm anchor_pt = frontier[(pw[2] + static_cast<std::uint32_t>(d)) % frontier.size()];
+                std::int64_t cx = anchor_pt.x + dx * step_mm;
+                std::int64_t cz = anchor_pt.z + dz * step_mm;
+                // Keep HydraulicForge & Cistern near the river canal corridor when a river is present
+                if (has_river && (kAllPlots[i] == SettlementPlotKind::HydraulicForge ||
+                                  kAllPlots[i] == SettlementPlotKind::Cistern)) {
+                    const std::int64_t river_z = origin_mm.z + 16'384LL;
+                    cz = river_z + ((kAllPlots[i] == SettlementPlotKind::HydraulicForge) ? 4'200LL : -4'600LL) +
+                         static_cast<std::int64_t>((pw[3] % 1'200u)) - 600LL;
+                }
+                const std::int64_t cy = origin_mm.y + 10'600LL;
+                const AabbMm box{Vec3Mm{cx - sz[0] / 2, cy, cz - sz[2] / 2},
+                                 Vec3Mm{cx + sz[0] / 2, cy + sz[1], cz + sz[2] / 2}};
+                world::SpatialAnchor anc{pid, "settlement", box, 100u};
+                if (anchors.try_reserve(anc)) {
+                    sp.plots.push_back(SettlementPlot{pid, kAllPlots[i], box});
+                    frontier.push_back(Vec3Mm{cx, cy, cz});
+                    placed = true;
+                }
+            }
         }
     }
     return sp;

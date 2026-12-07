@@ -1909,6 +1909,16 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i32_le(b, fi.temperature_mK);
         b.push_back(static_cast<std::uint8_t>((fi.shielded_safety_lamp ? 1u : 0u) | (fi.active ? 2u : 0u)));
     }
+    append_u64_le(b, w.Rho.fault_strains.size());
+    for (const auto& fs : w.Rho.fault_strains) {
+        append_stable_id_le(b, fs.fault_id);
+        append_i64_le(b, fs.chunk.x);
+        append_i64_le(b, fs.chunk.y);
+        append_i64_le(b, fs.chunk.z);
+        append_i64_le(b, fs.accumulated_strain_q16);
+        append_i64_le(b, fs.threshold_q16);
+        append_i64_le(b, fs.last_tremor_tick);
+    }
 
     // Rcal
     append_u64_le(b, w.Rcal.regions.size());
@@ -2155,7 +2165,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     for (auto& ev : w.Theta.events) {
         std::uint8_t tp = 0;
         if (!rd.read_u64(ev.sequence) || !rd.read_i64(ev.timestamp.ticks) || !rd.read_u8(tp) ||
-            tp > static_cast<std::uint8_t>(world::WorldEventType::RoofCollapse) || !rd.read_id(ev.actor_id) ||
+            tp > static_cast<std::uint8_t>(world::WorldEventType::MicroTremor) || !rd.read_id(ev.actor_id) ||
             !rd.read_id(ev.target_id) || !rd.read_i64(ev.location_chunk.x) || !rd.read_i64(ev.location_chunk.y) ||
             !rd.read_i64(ev.location_chunk.z) || !rd.read_i64(ev.location_mm.x) || !rd.read_i64(ev.location_mm.y) ||
             !rd.read_i64(ev.location_mm.z) || !rd.read_str(ev.summary))
@@ -2323,7 +2333,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             return fail();
         if (is_wld3) {
             if (!rd.read_i64(sp.center_mm.x) || !rd.read_i64(sp.center_mm.y) || !rd.read_i64(sp.center_mm.z) ||
-                !rd.read_u8(sp.rock_unit_id) || sp.rock_unit_id >= 12u || !rd.read_i32(sp.gsi) ||
+                !rd.read_u8(sp.rock_unit_id) || sp.rock_unit_id == 0u || sp.rock_unit_id > 12u || !rd.read_i32(sp.gsi) ||
                 !rd.read_i32(sp.sigma_ci_mpa) || !rd.read_i32(sp.density_kg_m3) || !rd.read_i32(sp.span_mm) ||
                 !rd.read_i32(sp.arch_thickness_mm) || !rd.read_i32(sp.shoring_support_mm) || !rd.read_i32(sp.depth_m))
                 return fail();
@@ -2343,6 +2353,14 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 return fail();
             fi.shielded_safety_lamp = (ffl & 1u) != 0;
             fi.active = (ffl & 2u) != 0;
+        }
+        if (!rd.read_u64(n) || !rd.check_count(n, 64u)) return fail();
+        w.Rho.fault_strains.resize(static_cast<std::size_t>(n));
+        for (auto& fs : w.Rho.fault_strains) {
+            if (!rd.read_id(fs.fault_id) || !rd.read_i64(fs.chunk.x) || !rd.read_i64(fs.chunk.y) ||
+                !rd.read_i64(fs.chunk.z) || !rd.read_i64(fs.accumulated_strain_q16) || !rd.read_i64(fs.threshold_q16) ||
+                !rd.read_i64(fs.last_tremor_tick))
+                return fail();
         }
     }
 

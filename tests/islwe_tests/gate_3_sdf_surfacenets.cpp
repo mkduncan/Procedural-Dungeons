@@ -11,6 +11,8 @@
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
+#include "islwe/simulation/living_world.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1591,6 +1593,76 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const std::int32_t crouch_db = db_ctrl.footstep_db;
             CHECK_MSG(stand_db == 44 && crouch_db == 32 && (stand_db - crouch_db) == 12,
                       "Authoritative PhysicsWorld::move_character must drive stand=44 dB / crouch=32 dB (-12 dB)");
+        }
+
+        // 3.25 Commit F Verification (AP3-A2/A7/A8/A10, AP3-B6/B11, AP3-D1..D7, AP3-E10)
+        {
+            // AP3-E10: Siphon on (0,0,1) holds independently of seed
+            for (std::uint64_t sv : {42ull, 108ull, 99999ull}) {
+                runtime::InfiniteWorldStreamer ss(seed128_from_u64(sv, sv ^ 0xA5A5ull), 0u);
+                const auto ps = ss.ensure_plan(0, 0, 1);
+                CHECK_MSG(ps->settlement.hydraulics.has_inverted_u_siphon &&
+                              ps->settlement.hydraulics.bridge_perpendicular_to_river,
+                          "Seed-independent settlement hydraulics failed on seed " + std::to_string(sv));
+            }
+
+            // AP3-A2: Piezoelectric flash triggers strictly on Granite+MicroTremor, NOT Limestone+MicroTremor
+            auto rules_p = config::resolve_rule_stack("default", seed);
+            world::World wp_test = world::World::create(seed, *rules_p);
+            runtime::InfiniteWorldStreamer p_st(seed, 0u);
+            p_st.set_attached_world(&wp_test);
+            const ChunkCoord3D c_gran{0, 0, 0};
+            const ChunkCoord3D c_lime{1, 0, 0};
+            wp_test.Gcal.chunk_cache[c_gran].primary_rock_id = 1u; // Granite (piezo_quartz = true)
+            wp_test.Gcal.chunk_cache[c_lime].primary_rock_id = 2u; // Limestone (piezo_quartz = false)
+            CHECK(!p_st.should_trigger_piezo_flash(wp_test, c_gran));
+            wp_test.Psi.chunks[c_gran].last_tremor_active = true;
+            wp_test.Psi.chunks[c_lime].last_tremor_active = true;
+            CHECK(p_st.should_trigger_piezo_flash(wp_test, c_gran));
+            CHECK(!p_st.should_trigger_piezo_flash(wp_test, c_lime));
+
+            // AP3-A8: 100 m rope-coil payout refusal, hazard/clan chalk blazes, transit Kappa write
+            float alx = 16.384f, aly = 12.32f, alz = 16.384f;
+            p_st.teleport_to_chunk(0, 0, 0, alx, aly, alz, true);
+            std::int32_t rope_mm = 100'000;
+            CHECK(p_st.anchor_guideline_piton(alx, aly, alz, 0.0f, -1.0f, 0.0f, &rope_mm));
+            CHECK(rope_mm == 99'000); // Initial 1.0 m anchor tie-off deducted
+            CHECK(p_st.anchor_guideline_piton(alx + 4.0f, aly, alz, 0.0f, -1.0f, 0.0f, &rope_mm));
+            CHECK(rope_mm < 99'000);
+            rope_mm = 1'500; // Only 1.5 m left -> 4 m span must be REFUSED!
+            CHECK_MSG(!p_st.anchor_guideline_piton(alx + 8.0f, aly, alz, 0.0f, -1.0f, 0.0f, &rope_mm),
+                      "Guideline payout beyond remaining rope coil must be refused (AP3-A8)");
+            CHECK(!wp_test.Dcal.guidelines.empty());
+
+            const std::uint8_t gas_sym = runtime::InfiniteWorldStreamer::chalk_blaze_symbol_from_name("GAS");
+            CHECK(p_st.place_chalk_blaze(alx, aly, alz, 0.0f, -1.0f, 0.0f, gas_sym));
+            CHECK(!wp_test.Dcal.chalk_blazes.empty() && wp_test.Dcal.chalk_blazes.back().symbol == "GAS");
+
+            const ObjectId player_agent_id{1ull, 1ull};
+            const std::size_t kappa_before = wp_test.Kappa.agent_knowledge[player_agent_id].beliefs.size();
+            const std::string tr = p_st.inspect_survey_transit(alx, aly, alz, 0.0f, 0.0f);
+            CHECK(!tr.empty() && wp_test.Kappa.agent_knowledge[player_agent_id].beliefs.size() > kappa_before);
+
+            // AP3-B11 & AP3-A7: Octagonal stepped dais, 8-sided pillars & all 3 trap telegraph helpers emit valid meshes
+            std::vector<render::GpuPresentationVertex> gv;
+            std::vector<std::uint32_t> gi;
+            runtime::detail::append_octagonal_stepped_dais(gv, gi, 0.0f, 10.6f, 0.0f);
+            CHECK(!gv.empty() && !gi.empty());
+            gv.clear();
+            gi.clear();
+            runtime::detail::append_dart_embrasure(gv, gi, 0.0f, 10.6f, 0.0f, false);
+            CHECK(!gv.empty() && !gi.empty());
+            gv.clear();
+            gi.clear();
+            runtime::detail::append_audible_tripwire(gv, gi, 0.0f, 10.6f, 0.0f, false);
+            CHECK(!gv.empty() && !gi.empty());
+
+            // AP3-A10: Speleothem sync preserves exact 1 mL water conservation
+            p_st.sync_chunk_to_world(wp_test, c_gran);
+            const std::int64_t hydro_before = simulation::total_hydro_water_mL(wp_test);
+            (void)p_st.build_chunk_mesh(0, 0, 0, 0u);
+            p_st.sync_chunk_to_world(wp_test, c_gran);
+            CHECK(simulation::total_hydro_water_mL(wp_test) == hydro_before);
         }
     }
 }
