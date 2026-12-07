@@ -1,6 +1,7 @@
 #include "islwe/core/job_system.hpp"
 
 #include <algorithm>
+#include <memory>
 
 namespace islwe {
 
@@ -11,11 +12,12 @@ std::uint32_t JobSystem::default_worker_count() noexcept {
 }
 
 JobSystem::JobSystem(std::uint32_t thread_count) {
-    worker_count_ = (thread_count == 0u) ? default_worker_count() : std::min<std::uint32_t>(thread_count, 32u);
+    worker_count_ =
+        (thread_count == 0u) ? default_worker_count() : std::min<std::uint32_t>(thread_count, kMaxWorkers);
     if (worker_count_ > 1u) {
         workers_.reserve(worker_count_);
         for (std::uint32_t i = 0; i < worker_count_; ++i) {
-            workers_.emplace_back([this]() { worker_loop(); });
+            workers_.emplace_back([this](std::stop_token st) { worker_loop(st); });
         }
     }
 }
@@ -25,97 +27,129 @@ JobSystem::~JobSystem() {
         std::lock_guard<std::mutex> lk(mutex_);
         stopping_ = true;
     }
-    cv_.notify_all();
     for (auto& w : workers_) {
-        if (w.joinable()) w.join();
+        w.request_stop();
     }
-    workers_.clear();
+    cv_.notify_all();
+    workers_.clear(); // std::jthread joins automatically
 }
 
-void JobSystem::worker_loop() {
+void JobSystem::worker_loop(std::stop_token st) {
     ScopedDeterministicFp fp_guard;
     for (;;) {
         std::function<void()> task;
         {
             std::unique_lock<std::mutex> lk(mutex_);
-            cv_.wait(lk, [this]() { return stopping_ || !queue_.empty(); });
+            cv_.wait(lk, [this, &st]() { return stopping_ || st.stop_requested() || !queue_.empty(); });
             if (queue_.empty()) {
-                if (stopping_) return;
+                if (stopping_ || st.stop_requested()) return;
                 continue;
             }
             task = std::move(queue_.front());
             queue_.pop_front();
             ++active_tasks_;
         }
-        task();
+        try {
+            if (task) task();
+        } catch (...) {
+            // Unhandled background task exception must never terminate the worker thread or wedge wait_idle()
+        }
         {
             std::lock_guard<std::mutex> lk(mutex_);
             --active_tasks_;
-            if (queue_.empty() && active_tasks_ == 0) {
+            if (queue_.empty() && active_tasks_ == 0u) {
                 idle_cv_.notify_all();
             }
         }
     }
 }
 
-void JobSystem::parallel_for_deterministic(std::size_t count, const std::function<void(std::size_t)>& fn) {
-    if (count == 0) return;
-    if (worker_count_ <= 1u || count == 1) {
+void JobSystem::parallel_for_deterministic(std::size_t count, const std::function<void(std::size_t)>& fn,
+                                           const CancellationToken* cancel) {
+    if (count == 0u) return;
+    if (worker_count_ <= 1u || count == 1u) {
         ScopedDeterministicFp fp_guard;
-        for (std::size_t i = 0; i < count; ++i)
+        for (std::size_t i = 0; i < count; ++i) {
+            if (cancel && cancel->stop_requested()) break;
             fn(i);
+        }
         return;
     }
 
-    std::atomic<std::size_t> next_index{0};
     const std::size_t num_workers = std::min<std::size_t>(worker_count_, count);
     const std::size_t helper_tasks = (num_workers > 1u) ? (num_workers - 1u) : 0u;
 
-    std::size_t remaining = helper_tasks;
-    std::mutex done_mtx;
-    std::condition_variable done_cv;
+    // Heap-owned batch state prevents dangling stack references on exception unwinding (Part A §2)
+    struct BatchState {
+        std::atomic<std::size_t> next_index{0};
+        std::atomic<bool> failed{false};
+        std::mutex exc_mtx;
+        std::exception_ptr first_exc{};
+        std::mutex done_mtx;
+        std::condition_variable done_cv;
+        std::size_t remaining{0};
+        std::size_t count{0};
+        const std::function<void(std::size_t)>* fn{nullptr};
+        const CancellationToken* cancel{nullptr};
 
-    for (std::size_t w = 0; w < helper_tasks; ++w) {
-        enqueue([&]() {
+        void run_slice() noexcept {
             ScopedDeterministicFp fp_guard;
             for (;;) {
-                const std::size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+                if (failed.load(std::memory_order_acquire)) break;
+                if (cancel && cancel->stop_requested()) break;
+                const std::size_t idx = next_index.fetch_add(1u, std::memory_order_relaxed);
                 if (idx >= count) break;
-                fn(idx);
-            }
-            {
-                std::lock_guard<std::mutex> lk(done_mtx);
-                if (--remaining == 0u) {
-                    done_cv.notify_one();
+                try {
+                    (*fn)(idx);
+                } catch (...) {
+                    failed.store(true, std::memory_order_release);
+                    std::lock_guard<std::mutex> elk(exc_mtx);
+                    if (!first_exc) first_exc = std::current_exception();
+                    break;
                 }
+            }
+        }
+    };
+
+    auto state = std::make_shared<BatchState>();
+    state->remaining = helper_tasks;
+    state->count = count;
+    state->fn = &fn;
+    state->cancel = cancel;
+
+    for (std::size_t w = 0; w < helper_tasks; ++w) {
+        enqueue([state]() {
+            state->run_slice();
+            std::lock_guard<std::mutex> lk(state->done_mtx);
+            if (--state->remaining == 0u) {
+                state->done_cv.notify_one();
             }
         });
     }
 
-    // Calling thread participates directly in work-stealing loop to cut dispatch latency in half
-    {
-        ScopedDeterministicFp fp_guard;
-        for (;;) {
-            const std::size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
-            if (idx >= count) break;
-            fn(idx);
-        }
+    // Calling thread participates directly in work-stealing loop
+    state->run_slice();
+
+    // Always wait for all helper tasks to exit before unwinding or rethrowing
+    if (helper_tasks > 0u) {
+        std::unique_lock<std::mutex> lk(state->done_mtx);
+        state->done_cv.wait(lk, [&]() { return state->remaining == 0u; });
     }
 
-    if (helper_tasks > 0u) {
-        std::unique_lock<std::mutex> lk(done_mtx);
-        done_cv.wait(lk, [&]() { return remaining == 0u; });
+    if (state->first_exc) {
+        std::rethrow_exception(state->first_exc);
     }
 }
 
 void JobSystem::enqueue(std::function<void()> task) {
     if (worker_count_ <= 1u) {
         ScopedDeterministicFp fp_guard;
-        task();
+        if (task) task();
         return;
     }
     {
         std::lock_guard<std::mutex> lk(mutex_);
+        if (stopping_) return;
         queue_.push_back(std::move(task));
     }
     cv_.notify_one();
@@ -124,7 +158,7 @@ void JobSystem::enqueue(std::function<void()> task) {
 void JobSystem::wait_idle() {
     if (worker_count_ <= 1u) return;
     std::unique_lock<std::mutex> lk(mutex_);
-    idle_cv_.wait(lk, [this]() { return queue_.empty() && active_tasks_ == 0; });
+    idle_cv_.wait(lk, [this]() { return queue_.empty() && active_tasks_ == 0u; });
 }
 
 } // namespace islwe

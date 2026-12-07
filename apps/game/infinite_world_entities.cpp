@@ -47,6 +47,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     std::vector<ThrownProjectile> projs_copy;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        flush_pending_spawns_locked();
         ents_work = entities_;
         projs_copy = projectiles_;
     }
@@ -438,7 +439,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (is_blind_stalker && dist_m < 24.0f && e.vocal_cooldown_s <= 0.0f && out_events &&
                     out_events->predator_mimic_speech.empty()) {
                     out_events->predator_mimic_speech =
-                        ((frame_counter_ & 1u) == 0u) ? "Over here, hold the light." : "Help, below the stone.";
+                        ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u) ? "Over here, hold the light."
+                                                                                      : "Help, below the stone.";
                     out_events->predator_az_rad = az_from_cam(e.gx, e.gz);
                     e.vocal_cooldown_s = 9.5f;
                 }
@@ -726,7 +728,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 // Couple barometric cave draft onto XPBD hanging lanterns + player body push onto crates/boulders
                 if (pp.kind == PhysicsPropKind::HangingLantern) {
                     const float gust =
-                        std::sin(static_cast<float>(frame_counter_) * 0.045f + static_cast<float>(pp.body.id));
+                        std::sin(static_cast<float>(frame_counter_.load(std::memory_order_relaxed)) * 0.045f +
+                                 static_cast<float>(pp.body.id));
                     pp.body.vel_mm_s.x += static_cast<std::int64_t>((cur_p->wind_vx * 180.0f + gust * 95.0f) * dt);
                     pp.body.vel_mm_s.z += static_cast<std::int64_t>((cur_p->wind_vz * 180.0f - gust * 75.0f) * dt);
                 } else if (!ctrl.free_fly && !ctrl.is_dead) {

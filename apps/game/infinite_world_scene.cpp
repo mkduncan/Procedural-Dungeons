@@ -27,7 +27,7 @@ void InfiniteWorldStreamer::build_render_scene(
     indices_out.clear();
     lights_out = render::SceneLightsUbo{};
     LodRenderStats stats{};
-    stats.last_lod0_mesh_ms = last_lod0_mesh_ms_;
+    stats.last_lod0_mesh_ms = last_lod0_mesh_ms_.load(std::memory_order_relaxed);
 
     struct RankedLight {
         float dist2{};
@@ -69,6 +69,7 @@ void InfiniteWorldStreamer::build_render_scene(
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        flush_pending_spawns_locked();
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
         gate_states_snap = gate_open_states_;
 

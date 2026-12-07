@@ -1136,6 +1136,41 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(br_stream.estimated_vram_bytes() > 0u);
         CHECK(br_stream.last_breathing_gas_zone() <= 2u);
     }
+
+    // 3.18 Concurrent CoW SparseChunkVolume Edits vs Async Mesh Streaming & Deterministic Entity Spawn Order (Part A §2)
+    {
+        runtime::InfiniteWorldStreamer st_a(seed, 1u);
+        runtime::InfiniteWorldStreamer st_b(seed, 2u);
+        float ax = 16.384f, ay = 12.4f, az = 16.384f;
+        float bx = 16.384f, by = 12.4f, bz = 16.384f;
+        st_a.teleport_to_chunk(0, 0, 0, ax, ay, az, false);
+        st_b.teleport_to_chunk(0, 0, 0, bx, by, bz, false);
+
+        // Interleave live CoW excavations while 2 worker threads build chunk meshes concurrently
+        for (int iter = 0; iter < 6; ++iter) {
+            geometry::SdfEditDelta cow_ed{};
+            cow_ed.kind = geometry::SdfEditKind::CarveSphere;
+            cow_ed.local_center_mm = Vec3Mm{16384 + iter * 256, 12000, 16384};
+            cow_ed.radius_mm = 700;
+            cow_ed.tick = static_cast<std::int64_t>(iter + 1);
+            st_a.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
+            st_b.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
+            st_a.update_player(ax, ay, az, 1.0f, 0.0f, 0.0f, false);
+            st_b.update_player(bx, by, bz, 1.0f, 0.0f, 0.0f, false);
+        }
+        st_a.flush_streaming();
+        st_b.flush_streaming();
+
+        // Entity spawn order & IDs must be identical between 1-thread and 2-thread streamers
+        const auto ents_a = st_a.snapshot_entities();
+        const auto ents_b = st_b.snapshot_entities();
+        CHECK(!ents_a.empty() && ents_a.size() == ents_b.size());
+        bool ids_match = (ents_a.size() == ents_b.size());
+        for (std::size_t i = 0; ids_match && i < ents_a.size(); ++i) {
+            if (ents_a[i].id != ents_b[i].id) ids_match = false;
+        }
+        CHECK_MSG(ids_match, "Entity spawn order diverged between 1T and 2T async streamers");
+    }
 }
 
 } // namespace islwe::tests

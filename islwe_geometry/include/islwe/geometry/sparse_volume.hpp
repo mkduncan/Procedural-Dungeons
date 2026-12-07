@@ -65,6 +65,7 @@ public:
                                          std::uint16_t* mat_id_out = nullptr) const noexcept;
 
     [[nodiscard]] const std::vector<SdfEditDelta>& edit_log() const noexcept { return edit_log_; }
+    [[nodiscard]] std::shared_ptr<SparseChunkVolume> clone() const;
     void clear();
 
 private:

@@ -72,6 +72,7 @@ InfiniteWorldStreamer::InfiniteWorldStreamer(const Seed128& seed, std::uint32_t 
 }
 
 InfiniteWorldStreamer::~InfiniteWorldStreamer() {
+    if (cancel_token_) cancel_token_->request_stop();
     jobs_.wait_idle();
 }
 
@@ -126,10 +127,11 @@ WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::
 
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
     const ChunkCoord3D key{cx, cy, cz};
+    const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto it = plans_.find(key); it != plans_.end()) {
-            it->second->last_used_frame = frame_counter_;
+            it->second->last_used_frame = cur_frame;
             return it->second;
         }
     }
@@ -137,7 +139,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     auto plan = std::make_shared<ChunkPlan>();
     plan->coord = key;
     plan->macro_shift = macro_shift_;
-    plan->last_used_frame = frame_counter_;
+    plan->last_used_frame = cur_frame;
 
     const WorldPosition wp = chunk_world_position(cx, cy, cz);
     plan->geo = generation::geology::sample_geology(geo_ctx_, wp);
@@ -763,8 +765,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         plans_[key] = plan;
-        spawn_chunk_entities_locked(*plan);
-        ++total_chunks_generated_;
+        if (!spawned_entity_chunks_.count(key)) {
+            pending_spawn_chunks_.insert(key);
+        }
+        total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
         evict_lru_locked();
     }
     return plan;

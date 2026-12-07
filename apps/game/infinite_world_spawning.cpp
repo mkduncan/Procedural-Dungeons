@@ -8,6 +8,18 @@ namespace islwe::runtime {
 
 using namespace detail;
 
+void InfiniteWorldStreamer::flush_pending_spawns_locked() {
+    if (pending_spawn_chunks_.empty()) return;
+    // Drain in strictly ascending ChunkCoord3D order on the main/tick thread (thread-count invariant & race-free)
+    for (const auto& cc : pending_spawn_chunks_) {
+        if (spawned_entity_chunks_.count(cc)) continue;
+        if (auto it = plans_.find(cc); it != plans_.end() && it->second) {
+            spawn_chunk_entities_locked(*it->second);
+        }
+    }
+    pending_spawn_chunks_.clear();
+}
+
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (spawned_entity_chunks_.count(plan.coord)) return;
     if (entities_.size() > 768u) return;

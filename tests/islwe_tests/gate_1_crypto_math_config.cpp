@@ -3,13 +3,16 @@
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/core/utf8_json.hpp"
 #include "islwe/math/fixed_point.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -162,6 +165,75 @@ void gate_1_crypto_math_config() {
     CHECK(rs.identity_hash == id_h0);
     CHECK(rs.gameplay_hash == gp_h0);
     CHECK(rs.presentation_hash != pr_ultra);
+
+    // 1.9 JobSystem Isolation: Exact-Once, Ordered Commit (1/2/4T), Exception Rethrow, CancellationToken, Cap (Part A §2)
+    {
+        JobSystem capped(999u);
+        CHECK(capped.worker_count() == JobSystem::kMaxWorkers);
+
+        std::vector<std::uint64_t> ref_commit_order;
+        std::uint64_t ref_accum = 0;
+        for (std::uint32_t tc : {1u, 2u, 4u}) {
+            JobSystem js(tc);
+            CHECK(js.worker_count() == tc);
+
+            // Exact-once execution across 512 items
+            constexpr std::size_t kN = 512u;
+            std::vector<std::atomic<int>> hits(kN);
+            for (auto& h : hits)
+                h.store(0, std::memory_order_relaxed);
+            js.parallel_for_deterministic(kN, [&](std::size_t idx) { hits[idx].fetch_add(1, std::memory_order_relaxed); });
+            bool exact_once = true;
+            for (std::size_t i = 0; i < kN; ++i) {
+                if (hits[i].load(std::memory_order_relaxed) != 1) {
+                    exact_once = false;
+                    break;
+                }
+            }
+            CHECK_MSG(exact_once, "JobSystem exact-once failed for workers=" + std::to_string(tc));
+
+            // Ordered commit callback invariance across 1/2/4 workers
+            std::vector<std::uint64_t> order;
+            order.reserve(128u);
+            std::uint64_t accum = 0x9E3779B97F4A7C15ull;
+            js.parallel_for_deterministic_commit(
+                128u,
+                [](std::size_t idx) -> std::uint64_t {
+                    return static_cast<std::uint64_t>(idx) * 2654435761ull + 17ull;
+                },
+                [&](std::size_t idx, std::uint64_t val) {
+                    order.push_back(static_cast<std::uint64_t>(idx));
+                    accum = (accum * 1315423911ull) ^ val;
+                });
+            CHECK(order.size() == 128u && order.front() == 0u && order.back() == 127u);
+            if (tc == 1u) {
+                ref_commit_order = order;
+                ref_accum = accum;
+            } else {
+                CHECK(order == ref_commit_order);
+                CHECK(accum == ref_accum);
+            }
+
+            // Exception propagation without hanging or std::terminate
+            bool caught = false;
+            try {
+                js.parallel_for_deterministic(64u, [](std::size_t idx) {
+                    if (idx == 19u) throw std::runtime_error("intentional_worker_fault");
+                });
+            } catch (const std::runtime_error& ex) {
+                caught = (std::string(ex.what()) == "intentional_worker_fault");
+            }
+            CHECK_MSG(caught, "JobSystem failed to propagate exception cleanly for workers=" + std::to_string(tc));
+
+            // CancellationToken stops unclaimed indices
+            CancellationToken tok;
+            tok.request_stop();
+            std::atomic<int> ran{0};
+            js.parallel_for_deterministic(
+                64u, [&](std::size_t) { ran.fetch_add(1, std::memory_order_relaxed); }, &tok);
+            CHECK(ran.load() == 0);
+        }
+    }
 }
 
 } // namespace islwe::tests

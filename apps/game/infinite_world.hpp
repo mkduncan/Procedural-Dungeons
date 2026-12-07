@@ -17,6 +17,7 @@
 #include "islwe/world/stream_director.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -310,6 +311,7 @@ struct PortalBulkheadCap {
 struct ChunkMeshEntry {
     ChunkCoord3D coord{};
     std::uint8_t lod{0};
+    std::uint64_t edit_epoch{0};
     std::vector<render::GpuPresentationVertex> vertices; // Solid terrain + closed props (0.32.768 m)
     std::vector<std::uint32_t> indices;
     std::vector<render::GpuPresentationVertex> water_vertices; // Double-sided shoreline-welded water
@@ -512,7 +514,9 @@ public:
         return static_cast<float>(auth_char_body_.silt_turbidity_q16) / 65536.0f;
     }
     [[nodiscard]] std::size_t estimated_vram_bytes() const;
-    [[nodiscard]] std::uint32_t main_thread_mesh_stalls() const noexcept { return main_thread_mesh_stalls_; }
+    [[nodiscard]] std::uint32_t main_thread_mesh_stalls() const noexcept {
+        return main_thread_mesh_stalls_.load(std::memory_order_relaxed);
+    }
 
     // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0.
     void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
@@ -612,11 +616,20 @@ public:
     // Multi-slice 2D/3D underground radar (§15.3)
     [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);
 
-    [[nodiscard]] ChunkCoord3D origin_chunk() const noexcept { return origin_chunk_; }
+    [[nodiscard]] ChunkCoord3D origin_chunk() const noexcept {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        return origin_chunk_;
+    }
     [[nodiscard]] MacroCoord macro_shift() const noexcept { return macro_shift_; }
-    [[nodiscard]] std::uint64_t rebase_events() const noexcept { return rebase_events_; }
-    [[nodiscard]] std::uint64_t total_chunks_generated() const noexcept { return total_chunks_generated_; }
-    [[nodiscard]] std::uint64_t evicted_meshes() const noexcept { return evicted_meshes_; }
+    [[nodiscard]] std::uint64_t rebase_events() const noexcept {
+        return rebase_events_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t total_chunks_generated() const noexcept {
+        return total_chunks_generated_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t evicted_meshes() const noexcept {
+        return evicted_meshes_.load(std::memory_order_relaxed);
+    }
     [[nodiscard]] LodRenderStats last_lod_stats() const noexcept { return last_lod_stats_; }
     [[nodiscard]] std::size_t cached_mesh_count() const;
     [[nodiscard]] std::size_t cached_plan_count() const;
@@ -650,6 +663,7 @@ private:
 
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    void flush_pending_spawns_locked();
     void evict_lru_locked();
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
@@ -723,15 +737,18 @@ private:
 
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
     std::set<MeshKey> in_flight_;
-    std::map<ChunkCoord3D, std::shared_ptr<geometry::SparseChunkVolume>> sparse_edits_;
+    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
+    std::set<ChunkCoord3D> pending_spawn_chunks_;
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
+    std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
 
-    std::uint64_t frame_counter_{1};
-    std::uint64_t rebase_events_{0};
-    std::uint64_t total_chunks_generated_{0};
-    std::uint64_t evicted_meshes_{0};
-    float last_lod0_mesh_ms_{0.0f};
-    std::uint32_t main_thread_mesh_stalls_{0};
+    std::atomic<std::uint64_t> frame_counter_{1};
+    std::atomic<std::uint64_t> rebase_events_{0};
+    std::atomic<std::uint64_t> total_chunks_generated_{0};
+    std::atomic<std::uint64_t> evicted_meshes_{0};
+    std::atomic<float> last_lod0_mesh_ms_{0.0f};
+    std::atomic<std::uint32_t> main_thread_mesh_stalls_{0};
     physics::CharacterBody auth_char_body_{};
     LodRenderStats last_lod_stats_{};
 };

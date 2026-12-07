@@ -43,6 +43,19 @@ void SparseChunkVolume::clear() {
     edit_log_.clear();
 }
 
+std::shared_ptr<SparseChunkVolume> SparseChunkVolume::clone() const {
+    auto copy = std::make_shared<SparseChunkVolume>();
+    copy->tags_ = tags_;
+    copy->materialized_count_ = materialized_count_;
+    copy->edit_log_ = edit_log_;
+    for (std::size_t i = 0; i < kBricksPerChunk; ++i) {
+        if (bricks_[i]) {
+            copy->bricks_[i] = std::make_unique<VoxelBrick>(*bricks_[i]);
+        }
+    }
+    return copy;
+}
+
 BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
     if (bx < 0 || bx >= kBricksPerChunkAxis || by < 0 || by >= kBricksPerChunkAxis || bz < 0 ||
         bz >= kBricksPerChunkAxis) {
@@ -149,9 +162,9 @@ std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedur
         local_mm.z < 0 || local_mm.z >= kChunkExtentMm) {
         return procedural_d_mm;
     }
-    const int bx = static_cast<int>(local_mm.x / kBrickExtentMm);
-    const int by = static_cast<int>(local_mm.y / kBrickExtentMm);
-    const int bz = static_cast<int>(local_mm.z / kBrickExtentMm);
+    const int bx = static_cast<int>(floor_div(local_mm.x, kBrickExtentMm));
+    const int by = static_cast<int>(floor_div(local_mm.y, kBrickExtentMm));
+    const int bz = static_cast<int>(floor_div(local_mm.z, kBrickExtentMm));
     const std::size_t bi = brick_index(bx, by, bz);
 
     switch (tags_[bi]) {
@@ -162,9 +175,9 @@ std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedur
     case BrickTag::HomogeneousVoid:
         return -16'384LL;
     case BrickTag::Materialized: {
-        const int vx = static_cast<int>((local_mm.x % kBrickExtentMm) / kBrickVoxelMm);
-        const int vy = static_cast<int>((local_mm.y % kBrickExtentMm) / kBrickVoxelMm);
-        const int vz = static_cast<int>((local_mm.z % kBrickExtentMm) / kBrickVoxelMm);
+        const int vx = static_cast<int>(floor_div(floor_mod(local_mm.x, kBrickExtentMm), kBrickVoxelMm));
+        const int vy = static_cast<int>(floor_div(floor_mod(local_mm.y, kBrickExtentMm), kBrickVoxelMm));
+        const int vz = static_cast<int>(floor_div(floor_mod(local_mm.z, kBrickExtentMm), kBrickVoxelMm));
         const std::size_t vi = voxel_index(vx, vy, vz);
         if (mat_id_out && bricks_[bi]->mat_id[vi] != 0) {
             *mat_id_out = bricks_[bi]->mat_id[vi];

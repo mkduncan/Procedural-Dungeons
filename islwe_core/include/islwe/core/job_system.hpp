@@ -7,19 +7,25 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <functional>
-#include <future>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace islwe {
 
-// Deterministic Worker Pool (§3.1)
+// Deterministic Worker Pool (§3.1) using std::jthread, exception propagation & ordered commit
 class JobSystem {
 public:
-    // thread_count == 0 -> auto max(1u, min(8u, hardware_concurrency - 1))
+    static constexpr std::uint32_t kMaxWorkers = 32u;
+
+    // thread_count == 0 -> auto max(1u, min(8u, hardware_concurrency - 1)) (1 if hw <= 1)
     // thread_count == 1 -> synchronous deterministic single-threaded execution
+    // thread_count > 1  -> clamped to kMaxWorkers
     explicit JobSystem(std::uint32_t thread_count = 0);
     ~JobSystem();
 
@@ -28,8 +34,31 @@ public:
 
     [[nodiscard]] std::uint32_t worker_count() const noexcept { return worker_count_; }
 
-    // Runs fn(index) for index in [0, count), committing deterministic work indices before returning.
-    void parallel_for_deterministic(std::size_t count, const std::function<void(std::size_t)>& fn);
+    // Runs fn(index) for index in [0, count) with exact-once execution, propagating any thrown exception
+    // after all worker threads exit cleanly. Optional CancellationToken skips unclaimed indices.
+    void parallel_for_deterministic(std::size_t count, const std::function<void(std::size_t)>& fn,
+                                    const CancellationToken* cancel = nullptr);
+
+    // Parallel compute across workers followed by strict ascending-index commit on the calling thread (§3.1).
+    template <typename ComputeFn, typename CommitFn>
+    void parallel_for_deterministic_commit(std::size_t count, ComputeFn&& compute_fn, CommitFn&& commit_fn,
+                                           const CancellationToken* cancel = nullptr) {
+        if (count == 0u) return;
+        using Output = std::invoke_result_t<ComputeFn, std::size_t>;
+        std::vector<std::optional<Output>> outputs(count);
+        parallel_for_deterministic(
+            count,
+            [&](std::size_t idx) {
+                if (cancel && cancel->stop_requested()) return;
+                outputs[idx].emplace(compute_fn(idx));
+            },
+            cancel);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (outputs[i].has_value()) {
+                commit_fn(i, std::move(*outputs[i]));
+            }
+        }
+    }
 
     // Enqueue a background task (runs immediately inline if worker_count_ == 1).
     void enqueue(std::function<void()> task);
@@ -40,7 +69,7 @@ public:
     [[nodiscard]] static std::uint32_t default_worker_count() noexcept;
 
 private:
-    void worker_loop();
+    void worker_loop(std::stop_token st);
 
     std::uint32_t worker_count_{1};
     std::mutex mutex_;
@@ -49,7 +78,7 @@ private:
     std::deque<std::function<void()>> queue_;
     std::size_t active_tasks_{0};
     bool stopping_{false};
-    std::vector<std::thread> workers_;
+    std::vector<std::jthread> workers_;
 };
 
 } // namespace islwe
