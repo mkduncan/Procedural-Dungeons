@@ -1,6 +1,9 @@
 #include "test_harness.hpp"
 
 #include "infinite_world.hpp"
+#ifndef ISLWE_HEADLESS_ONLY
+#include "game_settings.hpp"
+#endif
 
 #include "islwe/audio/audio_engine.hpp"
 #include "islwe/config/config.hpp"
@@ -20,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <set>
@@ -1533,6 +1537,100 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(render::validate_screenshot_readback(true, 37u).ok());  // R8G8B8A8_UNORM
             CHECK(render::validate_screenshot_readback(false, 50u).code == StatusCode::Unsupported);
             CHECK(render::validate_screenshot_readback(true, 97u).code == StatusCode::Unsupported); // R16G16B16A16_SFLOAT
+
+            // AP8-E9: Explicit MaterialClass::Count == 12 check
+            CHECK(static_cast<std::size_t>(media::materials::MaterialClass::Count) == 12u);
+
+            // AP7-E20: Verify every one of the 52 canonical spec ASCII glyphs (+ 15 extras) has a non-zero bitmap
+            constexpr std::string_view kCanonical52 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+()[]/|=!?_%";
+            bool all_52_nonempty = (kCanonical52.size() == 52u);
+            for (char ch : kCanonical52) {
+                const auto cols = text::hud_glyph_cols(ch);
+                std::uint8_t bits = 0u;
+                for (std::uint8_t c : cols) bits |= c;
+                if (bits == 0u) all_52_nonempty = false;
+            }
+            CHECK_MSG(all_52_nonempty, "One or more of the 52 canonical HUD glyph bitmaps is empty (AP7-E20)");
+            CHECK(text::hud_glyph_cols('a') == text::hud_glyph_cols('A'));
+            CHECK(text::hud_glyph_cols(' ') == (std::array<std::uint8_t, 5>{0, 0, 0, 0, 0}));
+
+#ifndef ISLWE_HEADLESS_ONLY
+            // AP7-E20: make_vulkan_perspective & make_cubemap_face_vp exact matrix oracles
+            {
+                auto mul_vec4 = [](const std::array<float, 16>& m, float x, float y, float z,
+                                   float w) -> std::array<float, 4> {
+                    return {m[0] * x + m[4] * y + m[8] * z + m[12] * w,
+                            m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+                            m[2] * x + m[6] * y + m[10] * z + m[14] * w,
+                            m[3] * x + m[7] * y + m[11] * z + m[15] * w};
+                };
+                const auto proj = render::make_vulkan_perspective(1.04719755f, 16.0f / 9.0f, 0.25f, 100.0f);
+                CHECK(proj[5] < 0.0f); // Vulkan flipped Y
+                const auto p_near = mul_vec4(proj, 0.0f, 0.0f, -0.25f, 1.0f);
+                const auto p_far = mul_vec4(proj, 0.0f, 0.0f, -100.0f, 1.0f);
+                CHECK(std::fabs(p_near[2] / p_near[3] - 0.0f) < 1e-4f);
+                CHECK(std::fabs(p_far[2] / p_far[3] - 1.0f) < 1e-4f);
+
+                const std::array<std::array<float, 3>, 6> face_pts = {
+                    {{2.0f, 0.0f, 0.0f}, {-2.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f},
+                     {0.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 2.0f}, {0.0f, 0.0f, -2.0f}}};
+                for (int f = 0; f < 6; ++f) {
+                    const auto vp = render::make_cubemap_face_vp(f, 0.0f, 0.0f, 0.0f, 0.1f, 20.0f);
+                    const auto clip = mul_vec4(vp, face_pts[static_cast<std::size_t>(f)][0],
+                                               face_pts[static_cast<std::size_t>(f)][1],
+                                               face_pts[static_cast<std::size_t>(f)][2], 1.0f);
+                    CHECK_MSG(clip[3] > 0.1f && std::fabs(clip[0] / clip[3]) < 1e-3f &&
+                                  std::fabs(clip[1] / clip[3]) < 1e-3f && (clip[2] / clip[3]) > 0.0f &&
+                                  (clip[2] / clip[3]) < 1.0f,
+                              "Cubemap face " + std::to_string(f) + " failed axial center projection");
+                }
+            }
+
+            // Part A §10: UserSettings JSON round-trip & RuleStack hash invariance
+            {
+                const auto s_path = std::filesystem::temp_directory_path() / "islwe_gate7_user_settings.json";
+                std::error_code sec;
+                std::filesystem::remove(s_path, sec);
+                game::UserSettings us{};
+                us.master_vol = 0.72f;
+                us.music_vol = 0.40f;
+                us.ambience_vol = 0.55f;
+                us.sfx_vol = 0.85f;
+                us.voice_vol = 0.90f;
+                us.fov_deg = 78.0f;
+                us.fullscreen = true;
+                us.vsync = false;
+                us.quality_tier = config::QualityTier::Medium;
+                us.ui_scale_q8 = 384u;
+                us.locale = "ar";
+                us.flicker_cap_u16 = 3277u;
+                us.bindings.key_forward = 'I';
+                us.bindings.mouse_btn_hammer = 3;
+                us.bindings.pad_btn_south = 'K';
+                CHECK(game::save_user_settings(s_path, us));
+
+                game::UserSettings loaded{};
+                CHECK(game::load_user_settings(s_path, loaded));
+                CHECK(std::fabs(loaded.master_vol - 0.72f) < 0.02f);
+                CHECK(std::fabs(loaded.fov_deg - 78.0f) < 0.5f);
+                CHECK(loaded.fullscreen && !loaded.vsync);
+                CHECK(loaded.quality_tier == config::QualityTier::Medium);
+                CHECK(loaded.ui_scale_q8 == 384u && loaded.locale == "ar" && loaded.flicker_cap_u16 == 3277u);
+                CHECK(loaded.bindings.key_forward == 'I' && loaded.bindings.mouse_btn_hammer == 3 &&
+                      loaded.bindings.pad_btn_south == 'K');
+
+                auto rs_u = *config::resolve_rule_stack("default", seed128_from_u64(42ull, 77ull));
+                const auto id_u0 = rs_u.identity_hash;
+                const auto gp_u0 = rs_u.gameplay_hash;
+                game::apply_user_settings_to_rules(loaded, rs_u);
+                CHECK(rs_u.identity_hash == id_u0 && rs_u.gameplay_hash == gp_u0);
+                CHECK(rs_u.presentation.quality_tier == config::QualityTier::Medium &&
+                      rs_u.presentation.locale == "ar");
+                const auto gmap = game::make_gamepad_button_map(loaded.bindings);
+                CHECK(gmap.south_vk == 'K');
+                std::filesystem::remove(s_path, sec);
+            }
+#endif
         }
 
         using runtime::ChunkArchetype;

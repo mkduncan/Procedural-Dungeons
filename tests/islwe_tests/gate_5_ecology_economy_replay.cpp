@@ -1,5 +1,7 @@
 #include "test_harness.hpp"
 
+#include "infinite_world.hpp"
+
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
@@ -587,6 +589,60 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::int64_t t0 = wx.Omega.now.ticks;
             tclk.advance_turn(wx, 500);
             CHECK(wx.Omega.now.ticks == t0 + 500 && tclk.total_steps() == 10u);
+        }
+
+        // H. Commit K: Explicit Zero-Solar-Input assertion in Lambda (AP8-E7) & QA stance/sluice distinction (AP7-C14..C15)
+        {
+            // Verify every single species in species_catalog() is strictly sunlight-free (no solar/photic species or flux)
+            bool all_non_photic = true;
+            for (const auto& sp : simulation::species_catalog()) {
+                if (sp.logical_id.find("solar") != std::string_view::npos ||
+                    sp.logical_id.find("photo") != std::string_view::npos ||
+                    sp.logical_id.find("sun") != std::string_view::npos) {
+                    all_non_photic = false;
+                }
+            }
+            CHECK_MSG(all_non_photic, "Solar/photic species found in sunlight-free biosphere Lambda (AP8-E7)");
+            // With all 4 geochemical/detrital fluxes zeroed, NO species in any regime may grow (zero solar energy!)
+            world::World w_nosun = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+            world::RegionEcology reg_ns{};
+            reg_ns.region_chunk = ChunkCoord3D{0, 0, 0};
+            reg_ns.e_sulfide_iron = 0;
+            reg_ns.e_serpentinization_h2 = 0;
+            reg_ns.e_radiolysis = 0;
+            reg_ns.e_detritus = 0;
+            reg_ns.biomass_mg = {50'000, 10'000, 50'000, 20'000, 10'000, 10'000, 5'000, 5'000, 3'000, 3'000, 2'000, 1'000};
+            const std::int64_t t0_init =
+                reg_ns.biomass_mg[0] + reg_ns.biomass_mg[1] + reg_ns.biomass_mg[2] + reg_ns.biomass_mg[3];
+            w_nosun.Lambda.regions[reg_ns.region_chunk] = reg_ns;
+            for (int i = 0; i < 40; ++i) simulation::step_ecology(w_nosun, 1000);
+            const auto& ns_after = w_nosun.Lambda.regions[reg_ns.region_chunk];
+            const std::int64_t t0_after =
+                ns_after.biomass_mg[0] + ns_after.biomass_mg[1] + ns_after.biomass_mg[2] + ns_after.biomass_mg[3];
+            CHECK_MSG(ns_after.cumulative_geochem_input_mg == 0 && t0_after <= t0_init,
+                      "Zero-geochemical-flux region gained primary producer biomass (implicit solar input, AP8-E7)");
+
+            // AP7-C14..C15: QA stance persistence & distinct toggle_nearest_sluice behavior
+            world::World w_qa = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+            simulation::run_world_genesis(w_qa, 80u);
+            runtime::InfiniteWorldStreamer qa_st(s1, 0u);
+            qa_st.set_attached_world(&w_qa);
+            float qlx = 16.384f, qly = 12.4f, qlz = 16.384f;
+            qa_st.teleport_to_chunk(0, -1, 0, qlx, qly, qlz, true);
+            const auto pg = qa_st.ensure_plan(0, -1, 0);
+            const float wy0 = qa_st.effective_chunk_water_ly(*pg);
+            std::string sl_msg;
+            CHECK(qa_st.toggle_nearest_sluice(qlx, qly, qlz, &sl_msg));
+            CHECK(!sl_msg.empty());
+            runtime::FpsControllerState qctrl{};
+            qa_st.step_living_entities(qlx, qly, qlz, qctrl, 0.25f);
+            CHECK(qa_st.effective_chunk_water_ly(*pg) > wy0 + 0.01f);
+            // Verify stance inputs (crouch & crawl) genuinely update posture & eye height
+            qa_st.teleport_to_chunk(0, 0, 0, qlx, qly, qlz, true);
+            qa_st.step_fps_controller(qlx, qly, qlz, qctrl, 0.0f, 0.0f, 0.0f, false, false, true, false, 0.05f);
+            CHECK(qctrl.crouching && !qctrl.crawling && qctrl.eye_height_m < 1.30f);
+            qa_st.step_fps_controller(qlx, qly, qlz, qctrl, 0.0f, 0.0f, 0.0f, false, false, false, true, 0.05f);
+            CHECK(qctrl.crawling && !qctrl.crouching && qctrl.eye_height_m < 0.75f);
         }
     }
 }

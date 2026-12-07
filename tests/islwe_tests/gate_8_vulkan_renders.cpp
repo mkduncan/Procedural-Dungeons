@@ -46,12 +46,24 @@ BmpStats inspect_bmp_file(const std::filesystem::path& path, std::uint32_t expec
     std::array<std::uint8_t, 54> hdr{};
     ifs.read(reinterpret_cast<char*>(hdr.data()), 54);
     if (!ifs) return st;
+    const std::uint32_t bf_size = decode_u32_le(hdr.data() + 2);
+    const std::uint32_t bf_off = decode_u32_le(hdr.data() + 10);
+    const std::uint32_t bi_size = decode_u32_le(hdr.data() + 14);
     const std::uint32_t w = decode_u32_le(hdr.data() + 18);
     const std::uint32_t h = decode_u32_le(hdr.data() + 22);
+    const std::uint16_t bi_planes = decode_u16_le(hdr.data() + 26);
     const std::uint16_t bpp = decode_u16_le(hdr.data() + 28);
-    if (hdr[0] != 'B' || hdr[1] != 'M' || w != expected_w || h != expected_h || bpp != 24u) return st;
-
+    const std::uint32_t bi_comp = decode_u32_le(hdr.data() + 30);
+    const std::uint32_t bi_img_size = decode_u32_le(hdr.data() + 34);
     const std::uint32_t stride = ((w * 3u) + 3u) & ~3u;
+    const std::uint32_t expected_img_bytes = stride * h;
+    if (hdr[0] != 'B' || hdr[1] != 'M' || bf_off != 54u || bi_size != 40u || w != expected_w || h != expected_h ||
+        bi_planes != 1u || bpp != 24u || bi_comp != 0u ||
+        (bi_img_size != 0u && bi_img_size != expected_img_bytes) ||
+        bf_size != 54u + expected_img_bytes) {
+        return st;
+    }
+
     std::vector<std::uint8_t> raw(static_cast<std::size_t>(stride) * h);
     ifs.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
     if (!ifs) return st;
@@ -111,11 +123,6 @@ void check_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uin
         return;
     }
     const std::filesystem::path ref_path = std::filesystem::path(ISLWE_TEST_REF_DIR) / ref_filename;
-    std::vector<std::uint8_t> ref;
-    if (!load_reference_ppm_256x144(ref_path, ref)) {
-        CHECK_MSG(false, std::string(label) + " failed to load 256x144 reference PPM: " + ref_path.string());
-        return;
-    }
 
     // Exact 5x5 integer box filter from 1280x720 (bottom-up BMP rows) -> 256x144 top-down RGB.
     std::vector<std::uint8_t> cur(static_cast<std::size_t>(kRefW) * kRefH * 3u, 0u);
@@ -138,6 +145,23 @@ void check_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uin
             cur[oidx + 1u] = static_cast<std::uint8_t>(sg / 25u);
             cur[oidx + 2u] = static_cast<std::uint8_t>(sb / 25u);
         }
+    }
+
+    // Support deliberate reference regeneration via scripts/regenerate_gate8_references.py (ISLWE_UPDATE_REFS=1)
+    if (const char* upd = std::getenv("ISLWE_UPDATE_REFS"); upd != nullptr && upd[0] == '1') {
+        std::error_code ec;
+        std::filesystem::create_directories(ref_path.parent_path(), ec);
+        std::ofstream ofs(ref_path, std::ios::binary | std::ios::trunc);
+        if (ofs) {
+            ofs << "P6\n" << kRefW << " " << kRefH << "\n255\n";
+            ofs.write(reinterpret_cast<const char*>(cur.data()), static_cast<std::streamsize>(cur.size()));
+        }
+    }
+
+    std::vector<std::uint8_t> ref;
+    if (!load_reference_ppm_256x144(ref_path, ref)) {
+        CHECK_MSG(false, std::string(label) + " failed to load 256x144 reference PPM: " + ref_path.string());
+        return;
     }
 
     // Cross-GPU tolerance rationale (hardware Vulkan GPU vs. Mesa Lavapipe software Vulkan 1.3):
@@ -183,6 +207,42 @@ void check_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uin
     CHECK_MSG(mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025,
               std::string(label) + " 256x144 reference drift: MAE=" + std::to_string(mae) +
                   " NCC=" + std::to_string(ncc) + " outliers=" + std::to_string(outlier_frac * 100.0) + "%");
+}
+
+// Verifies HUD banner text rendered legible high-contrast glyph pixels inside [x0..x1, y0..y1] (AP8-E13)
+void check_hud_banner_text_legible(const BmpStats& st, std::uint32_t w, std::uint32_t h, std::uint32_t x0,
+                                   std::uint32_t y0, std::uint32_t x1, std::uint32_t y1, const char* label) {
+    if (!st.valid_header || x1 > w || y1 > h) {
+        CHECK_MSG(false, std::string(label) + " invalid BMP for HUD text legibility check");
+        return;
+    }
+    std::uint64_t bright_ink = 0;
+    std::uint64_t dark_bg = 0;
+    std::uint64_t total = 0;
+    for (std::uint32_t top_y = y0; top_y < y1; ++top_y) {
+        const std::uint32_t bmp_y = h - 1u - top_y;
+        for (std::uint32_t x = x0; x < x1; ++x) {
+            const std::size_t idx = (static_cast<std::size_t>(bmp_y) * w + x) * 3u;
+            const double lum = 0.2126 * st.rgb[idx] + 0.7152 * st.rgb[idx + 1u] + 0.0722 * st.rgb[idx + 2u];
+            if (lum > 150.0) ++bright_ink;
+            if (lum < 55.0) ++dark_bg;
+            ++total;
+        }
+    }
+    const double ink_frac = (total > 0u) ? (static_cast<double>(bright_ink) / static_cast<double>(total)) : 0.0;
+    const double bg_frac = (total > 0u) ? (static_cast<double>(dark_bg) / static_cast<double>(total)) : 0.0;
+    CHECK_MSG(ink_frac >= 0.025 && ink_frac <= 0.55 && bg_frac >= 0.35,
+              std::string(label) + " HUD text banner legibility failed: ink=" + std::to_string(ink_frac * 100.0) +
+                  "% bg=" + std::to_string(bg_frac * 100.0) + "%");
+}
+
+void check_optional_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h,
+                                            const char* ref_filename, const char* label) {
+    const std::filesystem::path ref_path = std::filesystem::path(ISLWE_TEST_REF_DIR) / ref_filename;
+    const char* upd = std::getenv("ISLWE_UPDATE_REFS");
+    if ((upd != nullptr && upd[0] == '1') || std::filesystem::exists(ref_path)) {
+        check_reference_image_256x144(st, w, h, ref_filename, label);
+    }
 }
 
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures) {
@@ -284,6 +344,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     // 1.8: Multi-chunk, multi-depth, multi-mode subterranean captures + Shadow ON vs OFF proof.
     const auto shot_lit = render_chunk_shot("01_chunk_0_0_0_ancient_dungeon_lit.bmp", {0, 0, 0}, 0.0f, true, 0.0f,
                                             "CHUNK (0,0,0) | ANCIENT DUNGEON | GGX + 6-FACE SHADOWS");
+    check_hud_banner_text_legible(shot_lit, kW, kH, 28u, 22u, 620u, 52u, "01_chunk_0_0_0_ancient_dungeon_lit");
     check_reference_image_256x144(shot_lit, kW, kH, "01_ancient_dungeon_256x144.ppm",
                                   "01_chunk_0_0_0_ancient_dungeon_lit");
     const auto shot_noshad = render_chunk_shot("01b_chunk_0_0_0_no_shadows.bmp", {0, 0, 0}, 0.0f, false, 0.0f,
@@ -299,21 +360,27 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     CHECK_MSG(diff_pixels > 5000u, "Shadow cubemap diff_pixels=" + std::to_string(diff_pixels));
     std::filesystem::remove(capture_dir / "01b_chunk_0_0_0_no_shadows.bmp", ec);
 
-    (void)render_chunk_shot("02_chunk_0_0_0_normals.bmp", {0, 0, 0}, 1.0f, true, 0.0f,
-                            "CHUNK (0,0,0) | SMOOTH ANALYTICAL NORMALS");
-    (void)render_chunk_shot("03_chunk_0_0_0_albedo.bmp", {0, 0, 0}, 2.0f, true, 0.0f, "CHUNK (0,0,0) | LINEAR ALBEDO");
-    (void)render_chunk_shot("04_chunk_0_0_0_depth.bmp", {0, 0, 0}, 3.0f, true, 0.0f,
-                            "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
+    const auto st02 = render_chunk_shot("02_chunk_0_0_0_normals.bmp", {0, 0, 0}, 1.0f, true, 0.0f,
+                                        "CHUNK (0,0,0) | SMOOTH ANALYTICAL NORMALS");
+    check_optional_reference_image_256x144(st02, kW, kH, "02_normals_256x144.ppm", "02_chunk_0_0_0_normals");
+    const auto st03 = render_chunk_shot("03_chunk_0_0_0_albedo.bmp", {0, 0, 0}, 2.0f, true, 0.0f,
+                                        "CHUNK (0,0,0) | LINEAR ALBEDO");
+    check_optional_reference_image_256x144(st03, kW, kH, "03_albedo_256x144.ppm", "03_chunk_0_0_0_albedo");
+    const auto st04 = render_chunk_shot("04_chunk_0_0_0_depth.bmp", {0, 0, 0}, 3.0f, true, 0.0f,
+                                        "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
+    check_optional_reference_image_256x144(st04, kW, kH, "04_depth_256x144.ppm", "04_chunk_0_0_0_depth");
     const auto shot_mine = render_chunk_shot("05_chunk_1_0_0_delver_mine.bmp", {1, 0, 0}, 0.0f, true, 0.35f,
                                              "CHUNK (1,0,0) | DELVER MINE | CH4 HALO 2.5%");
     check_reference_image_256x144(shot_mine, kW, kH, "05_delver_mine_256x144.ppm", "05_chunk_1_0_0_delver_mine");
     const auto shot_rift = render_chunk_shot("06_chunk_neg1_0_0_crystal_rift.bmp", {-1, 0, 0}, 0.0f, true, 0.0f,
                                              "CHUNK (-1,0,0) | CRYSTAL RIFT");
     check_reference_image_256x144(shot_rift, kW, kH, "06_crystal_rift_256x144.ppm", "06_chunk_neg1_0_0_crystal_rift");
-    (void)render_chunk_shot("07_chunk_0_neg1_0_flooded_grotto.bmp", {0, -1, 0}, 0.0f, true, 0.0f,
-                            "CHUNK (0,-1,0) | DEPTH -33m | FLOODED GROTTO");
-    (void)render_chunk_shot("08_chunk_0_neg3_0_deep_cavern.bmp", {0, -3, 0}, 0.0f, true, 0.0f,
-                            "CHUNK (0,-3,0) | DEPTH -98m | DEEP CAVERN");
+    const auto st07 = render_chunk_shot("07_chunk_0_neg1_0_flooded_grotto.bmp", {0, -1, 0}, 0.0f, true, 0.0f,
+                                        "CHUNK (0,-1,0) | DEPTH -33m | FLOODED GROTTO");
+    check_optional_reference_image_256x144(st07, kW, kH, "07_flooded_grotto_256x144.ppm", "07_chunk_0_neg1_0_flooded_grotto");
+    const auto st08 = render_chunk_shot("08_chunk_0_neg3_0_deep_cavern.bmp", {0, -3, 0}, 0.0f, true, 0.0f,
+                                        "CHUNK (0,-3,0) | DEPTH -98m | DEEP CAVERN");
+    check_optional_reference_image_256x144(st08, kW, kH, "08_deep_cavern_256x144.ppm", "08_chunk_0_neg3_0_deep_cavern");
 
     // 10: Hierarchical 3-Tier LOD Visualization (LOD0 Emerald / LOD1 Amber / LOD2 Azure) down multi-chunk corridor
     {
@@ -348,6 +415,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p10).ok());
         const auto st10 = inspect_bmp_file(p10, kW, kH);
         CHECK(st10.valid_header && st10.mean_luma > 4.0 && st10.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st10, kW, kH, "10_lod_tiers_256x144.ppm", "10_lod_tiers_visualization");
     }
 
     // 11: Open Vertical Drop Shaft & Walkable Helical Spiral Ramp Descent into (0,-1,0)
@@ -392,6 +460,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p11).ok());
         const auto st11 = inspect_bmp_file(p11, kW, kH);
         CHECK(st11.valid_header && st11.mean_luma > 4.0 && st11.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st11, kW, kH, "11_vertical_shaft_256x144.ppm",
+                                               "11_vertical_shaft_and_spiral_ramp");
     }
 
     // 12: Live 3D NPC Warden-Surveyor + Sanctum Map Dais + 1st-Person Davy Safety Lamp & Survey Hammer
@@ -437,6 +507,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p12).ok());
         const auto st12 = inspect_bmp_file(p12, kW, kH);
         CHECK(st12.valid_header && st12.mean_luma > 4.0 && st12.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st12, kW, kH, "12_npc_tools_256x144.ppm",
+                                               "12_npc_and_first_person_tools");
     }
 
     // 13: Delver Mine (1,0,0) — Riveted Iron Minecart on Steel Haulage Rails + Master Delver NPC
@@ -476,6 +548,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p13).ok());
         const auto st13 = inspect_bmp_file(p13, kW, kH);
         CHECK(st13.valid_header && st13.mean_luma > 4.0 && st13.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st13, kW, kH, "13_mine_cart_npc_256x144.ppm",
+                                               "13_delver_mine_cart_and_npc");
     }
 
     // 14: Underwater Beer-Lambert Siphon Dive Optics + Caustics + Blind Cavefish in FloodedGrotto (0,-1,0)
@@ -516,6 +590,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p14).ok());
         const auto st14 = inspect_bmp_file(p14, kW, kH);
         CHECK(st14.valid_header && st14.mean_luma > 3.0 && st14.stddev_luma > 4.0);
+        check_optional_reference_image_256x144(st14, kW, kH, "14_underwater_siphon_256x144.ppm",
+                                               "14_underwater_siphon_dive_optics");
     }
 
     // 15: Hostile Blind Chitinous Echo Stalker + Bioluminescent Glow-Fungus Grove + Mycelial Webs in (0, 0, -1)
@@ -557,6 +633,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p15).ok());
         const auto st15 = inspect_bmp_file(p15, kW, kH);
         CHECK(st15.valid_header && st15.mean_luma > 4.0 && st15.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st15, kW, kH, "15_echo_stalker_256x144.ppm",
+                                               "15_echo_stalker_and_biolum_flora");
     }
 
     // 16: Flooded Hole Seamless Rimstone Collar + Plunging 3D Waterfall Curtain (Zero Water Gaps)
@@ -620,6 +698,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p16).ok());
         const auto st16 = inspect_bmp_file(p16, kW, kH);
         CHECK(st16.valid_header && st16.mean_luma > 4.0 && st16.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st16, kW, kH, "16_waterfall_256x144.ppm",
+                                               "16_flooded_hole_3d_waterfall");
     }
 
     // 17: Epistemic Checkpoint Breadcrumb Waystone + Glowing Directional Chevron Return Path Trail.
@@ -674,6 +754,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p17).ok());
         const auto st17 = inspect_bmp_file(p17, kW, kH);
         CHECK(st17.valid_header && st17.mean_luma > 4.0 && st17.stddev_luma > 6.0);
+        check_optional_reference_image_256x144(st17, kW, kH, "17_breadcrumb_beacon_256x144.ppm",
+                                               "17_breadcrumb_beacon_glowing_path");
     }
 
     // 18: DelverMine Vertical Hoist Cage Lift + Graded Forged-Steel Haulage Rails & Timber Shoring in (2, 0, 3).
@@ -713,6 +795,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p18).ok());
         const auto st18 = inspect_bmp_file(p18, kW, kH);
         CHECK(st18.valid_header && st18.mean_luma > 3.5 && st18.stddev_luma > 5.0);
+        check_optional_reference_image_256x144(st18, kW, kH, "18_mine_hoist_256x144.ppm",
+                                               "18_mine_hoist_cage_and_rails");
     }
 
     // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot
@@ -839,6 +923,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p9).ok());
         const auto st9 = inspect_bmp_file(p9, kW, kH);
         CHECK(st9.valid_header && st9.mean_luma > 3.0 && st9.stddev_luma > 5.0);
+        check_optional_reference_image_256x144(st9, kW, kH, "09_asset_pbr_turntable_256x144.ppm",
+                                               "09_asset_pbr_turntable_arabic_hud");
 
         // Export & verify both Natural Offline OS Voice and Pure-Q16.16 Klatt Voice .wav clips.
         const auto sp_nat = audio::synthesize_speech_48k(
@@ -880,6 +966,82 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 
     CHECK_MSG(vk.telemetry().validation_errors == 0u,
               "Vulkan validation errors during Gate 8 rendering: " + std::to_string(vk.telemetry().validation_errors));
+
+    // Commit K (AP7-E22): Per-chunk static GPU buffers, Low-tier 1x1x6 shadow skip, legacy render-pass, non-sRGB & RGBA targets
+    {
+        // 1. Static per-chunk GPU upload / instanced draw / eviction & VRAM accounting
+        const auto m0_gpu = streamer.build_chunk_mesh(0, 0, 0, 0u);
+        const render::RenderChunkMeshKey ck{0, 0, 0, 0u};
+        CHECK(vk.upload_chunk_mesh(ck, 1u, m0_gpu.vertices, m0_gpu.indices).ok());
+        CHECK(vk.has_chunk_mesh(ck, 1u) && vk.uploaded_chunk_count() >= 1u);
+        const std::uint64_t vram_after_upload = vk.telemetry().allocated_vram_bytes;
+        CHECK(vram_after_upload > 0u);
+
+        render::RenderFrameDesc sfd{};
+        sfd.static_chunk_draws.push_back({ck, {0.0f, 0.0f, 0.0f}});
+        sfd.static_shadow_chunk_draws.push_back({ck, {0.0f, 0.0f, 0.0f}});
+        const auto pproj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 128.0f);
+        const auto pview = render::make_look_at(16.0f, 12.6f, 20.0f, 16.0f, 12.2f, 12.0f, 0.0f, 1.0f, 0.0f);
+        sfd.push.mvp = render::mul_mat4(pproj, pview);
+        sfd.push.camera_pos_mode = {16.0f, 12.6f, 20.0f, 1.0f};
+        sfd.push.light_pos_radius = {16.0f, 13.0f, 18.0f, 18.0f};
+        sfd.push.fog_color_density = {0.008f, 0.010f, 0.015f, 0.028f};
+        sfd.push.key_color_shade = {1.0f, 0.80f, 0.50f, 0.0f};
+        sfd.render_shadows = true;
+        CHECK(vk.render_frame(sfd).ok());
+
+        // Low-tier 1x1x6 pre-cleared shadow cubemap skips shadow pass cleanly and matches render_shadows=false
+        CHECK(vk.reconfigure_shadow_cubemap(1u).ok());
+        CHECK(vk.telemetry().shadow_cubemap_size == 1u);
+        sfd.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f}; // Low-tier zero volumetric dust scatter
+        sfd.render_shadows = true;
+        CHECK(vk.render_frame(sfd).ok());
+        const auto p_low1 = capture_dir / "20a_low_tier_cube1.bmp";
+        CHECK(vk.capture_screenshot_bmp(p_low1).ok());
+        sfd.render_shadows = false;
+        CHECK(vk.render_frame(sfd).ok());
+        const auto p_low2 = capture_dir / "20b_low_tier_noshad.bmp";
+        CHECK(vk.capture_screenshot_bmp(p_low2).ok());
+        const auto st_l1 = inspect_bmp_file(p_low1, kW, kH);
+        const auto st_l2 = inspect_bmp_file(p_low2, kW, kH);
+        CHECK(st_l1.valid_header && st_l2.valid_header && st_l1.rgb == st_l2.rgb);
+        std::filesystem::remove(p_low1, ec);
+        std::filesystem::remove(p_low2, ec);
+
+        vk.evict_chunk_mesh(ck);
+        CHECK(!vk.has_chunk_mesh(ck, 1u) && vk.telemetry().allocated_vram_bytes < vram_after_upload);
+
+        // 2. Legacy VkRenderPass fallback + non-sRGB UNORM + RGBA offscreen target smoke verification
+        auto run_variant_vk = [&](bool legacy, bool non_srgb, bool rgba, const char* tag) {
+            render::VulkanRenderer v2;
+            render::RendererInitOptions o2{};
+            o2.width = 320u;
+            o2.height = 180u;
+            o2.offscreen = true;
+            o2.shadow_cubemap_size = 1u;
+            o2.force_legacy_render_pass = legacy;
+            o2.offscreen_non_srgb = non_srgb;
+            o2.offscreen_rgba = rgba;
+            CHECK_MSG(v2.init(o2).ok(), std::string("VulkanRenderer variant init failed: ") + tag);
+            if (!v2.initialized()) return;
+            if (legacy) CHECK(!v2.telemetry().dynamic_rendering);
+            CHECK(v2.upload_chunk_mesh(ck, 1u, m0_gpu.vertices, m0_gpu.indices).ok());
+            render::RenderFrameDesc f2 = sfd;
+            f2.render_shadows = false;
+            CHECK_MSG(v2.render_frame(f2).ok(), std::string("VulkanRenderer variant render failed: ") + tag);
+            const auto pv = capture_dir / (std::string("variant_") + tag + ".bmp");
+            CHECK(v2.capture_screenshot_bmp(pv).ok());
+            const auto stv = inspect_bmp_file(pv, 320u, 180u);
+            CHECK_MSG(stv.valid_header && stv.mean_luma > 2.0, std::string("Variant BMP check failed: ") + tag);
+            CHECK(v2.telemetry().validation_errors == 0u);
+            v2.shutdown();
+            std::filesystem::remove(pv, ec);
+        };
+        run_variant_vk(true, false, false, "legacy_rp");
+        run_variant_vk(false, true, false, "non_srgb");
+        run_variant_vk(false, false, true, "rgba_swizzle");
+    }
+
     vk.shutdown();
     if (!keep_captures) {
         std::filesystem::remove_all(capture_dir, ec);

@@ -1,0 +1,80 @@
+{
+  "format": "ISLWE-GOLDEN-HASHES-V1",
+  "seeds": {
+    "108": {
+      "audio_mix_hash": "21dfb17b0317c86d497fd98552b45f127641229bdda375b895452edabd0adccf",
+      "game_lod0_hash": "0d6e2cffb462f884f6fad34870394dd21db49d0cfa233b49fe1a96db4a8b7e88",
+      "game_lod1_hash": "138fc2c7eff5b8d46820caaf510a5c759f610f75ad4f4652fabc1bb40474920d",
+      "game_lod2_hash": "57b65e47e34af7d89880f4be5728072d6f28cc1cd617aa801963ded7d0b385a8",
+      "game_sdf_hash": "6e8e1cc3333f53b516a46da5eb374399a7ab86aa607fe53756b5b6eca4db2f74",
+      "gameplay_hash": "e69d063a456b9cbc25dfb16354dcad3a3c15641522299749015bfbfa743e6e45",
+      "genesis_hash": "8d3b6c0632ff92fc6a5de33c7cd831a35dfb7256745537ae01cc7b9711348c14",
+      "headless_lod0_hash": "5791c03105b498cfb4f671a4030ac8f43e81fa571047f32c26fd0e65343e7a6d",
+      "headless_lod1_hash": "7aac8b05b1fcab6a2497f01b5fd73debbfcfe32ce89ada7385a11fd056d53abd",
+      "headless_lod2_hash": "1c5fbe980cba0bb9e3a5e45c029b9eb6777ed6be0012921c41baf4348c095747",
+      "headless_sdf_hash": null,
+      "identity_hash": "f6d7d126fb8efcc4aec26896729fde387a3eaad7e29d181dc019e11cdc4e99dc",
+      "simulate_200_hash": "b82028a70e5a8446b3cfaf233810158097fc0a88e2bd01afcec1725abb0ba308"
+    },
+    "2026": {
+      "audio_mix_hash": "4e777feb592422c5fa2712a13053e3e9f4b77c6b746eb561d2a36fd3fa04b3b0",
+      "game_lod0_hash": "779cb0755441f98d0bd1a136f24a50ab5d7e74aab2ed1c0dfe6f0c2bc49ffdd2",
+      "game_lod1_hash": "924b70f4c281fbe57d8e8960841dbe3178ee6a69834c822773279721fb2ab5fc",
+      "game_lod2_hash": "059b8a683a166aa2e3675ba5d8220849c11568c4b0726c471fef1d4ca21fcd6f",
+      "game_sdf_hash": "1b98e661e9d439b4281aa25967cae3561821d6f28f98b00c85b4fe65665c29f1",
+      "gameplay_hash": "facdf5ec2988f5774c5f92a81169493c07aef582f5e3a4328e75bd96d69d53b6",
+      "genesis_hash": "07a2a6cced665406e7468e2a15488fac768a594672f228b4af9f733e60d413a2",
+      "headless_lod0_hash": "db3954a6192a1bbf1fe7b49d9d25118c368112e148fa36491d991500005c31c7",
+      "headless_lod1_hash": "ed16730e916fc3827b410d172dba23bd18f038fad30a1ec6b196eb8b0fe12d0e",
+      "headless_lod2_hash": "d8ec00c4805e5a0d14bc681ac02985fd777deb46f17292459c64ba8aadcfb238",
+      "headless_sdf_hash": null,
+      "identity_hash": "fc96bb40196b048802e8645bbb5680a17bddbfa67f2de75b294d5446ad76e9e5",
+      "simulate_200_hash": "3d0e9d076dfc83adbe6d0cbfedff0224127a0c05945aef8dfca0f4a825743f17"
+    },
+    "42": {
+      "audio_mix_hash": "7b28f2c671031bbc1af31f10cc591bfbdbf35e8fe568f8b53405dae63a7719dc",
+      "game_lod0_hash": "004495e7e6678c6dedc5f50a7e9c679180e022c92610788a1fc45de65cd047a4",
+      "game_lod1_hash": "e8a1add3624465a5a13add282dfd3c90e86e0c1b009751907fab6788cbdb3a2f",
+      "game_lod2_hash": "255184bb340f39ba4b8c853d02749d409df8f0a24dd99b7caa0ca64c4153d813",
+      "game_sdf_hash": "43fee3388b853d407d7daab17fad2bc0452448af9805475fcf6574b251796762",
+      "gameplay_hash": "2a98a41ebf183a5688560caf523f25a709989354956fc2e5156cb4ecc8ecefc0",
+      "genesis_hash": "6c729f67841a979a392b58129009a9e2fce983cb6da6e5b3287a223ed882d94d",
+      "headless_lod0_hash": "668fa9fbf76261de96ebd03572a9e85dd1e84b2bd7fb6aff10895392a0a14454",
+      "headless_lod1_hash": "7df8a8dc8203f64a3db89efe53a0c40b855336262c46be6233b2f5d4186a4288",
+      "headless_lod2_hash": "5c09200c4dbf67217427fb678ce25ec28f945a6fb53091985abe9e090b3887bc",
+      "headless_sdf_hash": null,
+      "identity_hash": "2107f99751a673a227d37a6da7e2eb26ba22d312047099bbfd7a07c2f9eed182",
+      "simulate_200_hash": "9b1fb9744460a329844307a55e55a70d4b699e5e3f0b3de83993c7a437e513b8"
+    },
+    "777": {
+      "audio_mix_hash": "96f75f8a74eb396cc9091fb3a36acbaa3cdb05c9a9802f682cf8c4bbc7c8993f",
+      "game_lod0_hash": "6502665e5ee1ce771d187c6609536eaaa8488ad71b5bd5a5160094401c50850c",
+      "game_lod1_hash": "b809e89534498504d0fcbbf21ad2fc8e7ea9466f5b530709c982eacc13fc18ee",
+      "game_lod2_hash": "9262fa71601e2d6649df8f329ce9f52aceeb18b87ad37622e0644ccb8bf3a7e2",
+      "game_sdf_hash": "704cea4073ec11ae8fc26bbbc8830970119a24ecae15cacbfe22710424b66f78",
+      "gameplay_hash": "cfbce908f53471ccb029b23c3628e92f64aaf2545d0095037a850dbe1a15f0c0",
+      "genesis_hash": "bd2bbd600bc6969b092d339fe61c17e3d816e2910df807556e7c7803246900e7",
+      "headless_lod0_hash": "fabafe9111374a06f61c4174a29ec93d63d24290dd482f7f46265c0e36e3318b",
+      "headless_lod1_hash": "397643a994e2cf77ca12170e7708df3414ad2bd09d3378d02d7d2ba3236312e2",
+      "headless_lod2_hash": "e5c9e98072fac0a39c00e83e8ee867ff5423703a9cc5bd8b426ae4a6fd062d3a",
+      "headless_sdf_hash": null,
+      "identity_hash": "ea436f8711e6786e5aac1a9011851e30582f12001534a8ae725936bf67781065",
+      "simulate_200_hash": "7909b196efe058ad7df4810a2d1c945afc3acdc64de10593d64340965d005483"
+    },
+    "99999": {
+      "audio_mix_hash": "8433e9b356ae2c4e2c5139f5d9412443aab3c9b7e37fb08f903a7e80f83c0c76",
+      "game_lod0_hash": "684756428c6600ebcdc0565a26d6551f1b1323862683cd8d0af9ab28c10a84dd",
+      "game_lod1_hash": "b9fd8a6d673ed90ac8ff6f4158af9717c67ac7fecc1c7dc6d2e68bf3260677c1",
+      "game_lod2_hash": "9e80ddc5525397ebf959c9151ef5eca84eececfe2f0dc44c3cb970135779174f",
+      "game_sdf_hash": "0a81df0ffbe44be7049e19525ef442e4475202dae7689acafa6b167fdfad22b5",
+      "gameplay_hash": "374c4b84caedd6a138f33e546a5186fd6cb15956dd23f19483698c766acc1579",
+      "genesis_hash": "26f56e107b206b7d8bc10bdd6f3f888bb95acf2ee4a75f6ce634bdebe61780c1",
+      "headless_lod0_hash": "2f42f22f3873eb7b4030397f3b971f564c7e6693a2013bf072057610e34f46e1",
+      "headless_lod1_hash": "c9ff5d4f05b8b521976fc834de224bf55f72d3838927500d7903d11f1c1d1f17",
+      "headless_lod2_hash": "a2f2e27410ef774266a6cde4db61f894e337740d163fdbbcfd79531fd0ab1681",
+      "headless_sdf_hash": null,
+      "identity_hash": "65a971dee25b5cca118db5770836637c6dab668076e6dd4b0543ae1d16e90bde",
+      "simulate_200_hash": "c9397d7a711bb4a365aa33c57c78b4a77498a2f4677cf562f55ab00397177d2c"
+    }
+  }
+}

@@ -1,5 +1,7 @@
 #include "test_harness.hpp"
 
+#include "infinite_world.hpp"
+
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
@@ -7,10 +9,16 @@
 #include "islwe/core/types.hpp"
 #include "islwe/core/utf8_json.hpp"
 #include "islwe/math/fixed_point.hpp"
+#include "islwe/math/noise.hpp"
+#include "islwe/simulation/living_world.hpp"
 #include "islwe/tools/tools_common.hpp"
+#include "islwe/world/channels.hpp"
 
 #include <atomic>
+#include <cfenv>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -51,10 +59,35 @@ void gate_1_crypto_math_config() {
     const auto h1025 = blake3_hash(make_b3_seq(1025));
     CHECK(hex_encode(h1025) == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444");
 
+    // Official BLAKE3 multi-chunk, keyed & derive_key known-answer vectors (AP1-E1, AP8-E6)
+    CHECK(hex_encode(blake3_hash(make_b3_seq(2048))) ==
+          "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a");
     auto v2049 = make_b3_seq(2049);
     const auto h2049_a = blake3_hash(v2049);
-    const auto h2049_b = blake3_hash(v2049);
-    CHECK(h2049_a == h2049_b);
+    CHECK(hex_encode(h2049_a) == "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030");
+    CHECK(hex_encode(blake3_hash(make_b3_seq(3072))) ==
+          "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2");
+    CHECK(hex_encode(blake3_hash(make_b3_seq(4097))) ==
+          "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995");
+    CHECK(hex_encode(blake3_hash(make_b3_seq(10240))) ==
+          "dccc225642830d32489c56d1e65478fb790324dc9ebbcc0de9aaa64944e6fe7e");
+    CHECK(hex_encode(blake3_hash(make_b3_seq(31745))) ==
+          "5c80ce0c3bbe9a6f432a1c6c2ccbde45923d23249386988a30f512d23919eb98");
+
+    {
+        std::array<std::uint8_t, 32> test_key{};
+        std::memcpy(test_key.data(), "whats the Elvish word for friend", 32u);
+        CHECK(hex_encode(blake3_keyed_hash(test_key, {})) ==
+              "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26");
+        CHECK(hex_encode(blake3_keyed_hash(test_key, v2049)) ==
+              "9f29700902f7c86e514ddc4df1e3049f258b2472b6dd5267f61bf13983b78dd5");
+        constexpr std::string_view kB3Ctx = "BLAKE3 2019-12-27 16:29:52 test vectors context";
+        CHECK(hex_encode(blake3_derive_key(kB3Ctx, {})) ==
+              "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
+        CHECK(hex_encode(blake3_derive_key(kB3Ctx, v2049)) ==
+              "2ea477c5515cc3dd606512ee72bb3e0e758cfae7232826f35fb98ca1bcbdf273");
+    }
+
     v2049.back() ^= 1u;
     CHECK(blake3_hash(v2049) != h2049_a);
 
@@ -62,8 +95,18 @@ void gate_1_crypto_math_config() {
     const auto h5121 = blake3_hash(v5121);
     CHECK(h5121 != h2049_a);
 
-    // Keyed hash & derive_key domain separation
+    // Pinned derive_world_key, derive_philox_stream & derive_stable_id known-answer vectors (AP1-E2)
     const auto wk = derive_world_key(seed128_from_u64(0x1122334455667788ull, 0x99AABBCCDDEEFF00ull));
+    CHECK(hex_encode(wk) == "b8c37da24e4734e72616db50f509064bc97644149169c69afec528f1d79cb195");
+    {
+        const std::array<std::uint8_t, 5> scope = {'s', 'c', 'o', 'p', 'e'};
+        const auto ps = derive_philox_stream(wk, "ISLWE/TEST/STREAM", scope, 7u);
+        CHECK(ps.key[0] == 0x2f3c7b24u && ps.key[1] == 0x3e3d540fu);
+        CHECK(ps.counter[0] == 0xbfc55019u && ps.counter[1] == 0xf853d700u && ps.counter[2] == 0xde5d1671u &&
+              ps.counter[3] == 0x87b64b8eu);
+        const auto sid = derive_stable_id(wk, "ISLWE/TEST/STREAM", scope, 7u);
+        CHECK(sid.hi == 0xa4b18cda4e7330e2ull && sid.lo == 0xf3359e589fa797adull);
+    }
     const auto kh = blake3_keyed_hash(wk, v5121);
     CHECK(kh != h5121);
     const auto dk1 = blake3_derive_key("ISLWE/TEST/A", v5121);
@@ -351,6 +394,284 @@ void gate_1_crypto_math_config() {
         CHECK(rr.rebased && rr.delta_chunk.x == 1 && rr.delta_chunk.y == -1 && rr.delta_chunk.z == 2);
         CHECK(orig_c.x == 2 && orig_c.y == -1 && orig_c.z == 0);
         CHECK(rlx == 1'234 && rly == kChunkExtentMm - 500 && rlz == 77);
+    }
+
+    // 1.12 Commit K: Exhaustive Foundation Oracles (AP1-E3..E10, AP1-E12, AP1-E15)
+    {
+        // AP1-E3: 128-bit increment_philox_counter carries & bernoulli_raw exact thresholds
+        PhiloxCounter c1{0xFFFFFFFFu, 0u, 0u, 0u};
+        increment_philox_counter(c1);
+        CHECK(c1 == (PhiloxCounter{0u, 1u, 0u, 0u}));
+        PhiloxCounter c2{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
+        increment_philox_counter(c2);
+        CHECK(c2 == (PhiloxCounter{0u, 0u, 1u, 0u}));
+        PhiloxCounter c3{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};
+        increment_philox_counter(c3);
+        CHECK(c3 == (PhiloxCounter{0u, 0u, 0u, 1u}));
+        PhiloxCounter c4{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+        increment_philox_counter(c4);
+        CHECK(c4 == (PhiloxCounter{0u, 0u, 0u, 0u}));
+
+        // bernoulli_raw exact threshold boundaries: ((uint64(block[0]) * 65535) >> 32) < p_raw (§3.5, AP1-E3)
+        CHECK(!bernoulli_raw(0u, {0u, 0u, 0u, 0u}));
+        CHECK(bernoulli_raw(1u, {0x00010001u, 0u, 0u, 0u}));
+        CHECK(!bernoulli_raw(1u, {0x00010002u, 0u, 0u, 0u}));
+        CHECK(bernoulli_raw(32768u, {0x80008000u, 0u, 0u, 0u}));
+        CHECK(!bernoulli_raw(32768u, {0x80008001u, 0u, 0u, 0u}));
+        CHECK(bernoulli_raw(65534u, {0xFFFEFFFEu, 0u, 0u, 0u}));
+        CHECK(!bernoulli_raw(65534u, {0xFFFEFFFFu, 0u, 0u, 0u}));
+        CHECK(bernoulli_raw(65535u, {0xFFFFFFFFu, 0u, 0u, 0u}));
+
+        // AP1-E4: uniform_int pinned known-answer sequence, exact counter post-state & non-zero Lemire threshold
+        {
+            const PhiloxKey uk{0x12345678u, 0x9ABCDEF0u};
+            PhiloxCounter uc17{0u, 0u, 0u, 0u};
+            const std::array<std::uint32_t, 4> exp17 = {15u, 5u, 6u, 10u};
+            for (std::uint32_t e : exp17) {
+                CHECK(uniform_int(17u, uc17, uk) == e);
+            }
+            CHECK(uc17 == (PhiloxCounter{4u, 0u, 0u, 0u}));
+
+            // Non-power-of-two bound 0x90000000 has non-zero 64-bit Lemire rejection threshold (0ull - b) % b != 0
+            constexpr std::uint32_t kBigBound = 0x90000000u;
+            CHECK(((0ull - static_cast<std::uint64_t>(kBigBound)) % static_cast<std::uint64_t>(kBigBound)) != 0ull);
+            PhiloxCounter ucb{0u, 0u, 0u, 0u};
+            const std::array<std::uint32_t, 4> exp_big = {0x85263a9fu, 0x2ce3dac6u, 0x347e8881u, 0x5ab213a0u};
+            for (std::uint32_t e : exp_big) {
+                const std::uint32_t v = uniform_int(kBigBound, ucb, uk);
+                CHECK(v == e && v < kBigBound);
+            }
+            CHECK(ucb == (PhiloxCounter{4u, 0u, 0u, 0u}));
+        }
+
+        // AP1-E5: Checked arithmetic success values, INT64_MIN boundaries, output untouched on failure
+        {
+            constexpr std::int64_t kSentinel = 0x13579BDF2468ACE0LL;
+            std::int64_t out = kSentinel;
+            CHECK(checked_add(1000LL, -250LL, &out) && out == 750LL);
+            CHECK(checked_sub(-1000LL, 250LL, &out) && out == -1250LL);
+            CHECK(checked_mul(-12345LL, 6789LL, &out) && out == -83810205LL);
+            CHECK(checked_neg(-42LL, &out) && out == 42LL);
+
+            out = kSentinel;
+            CHECK(!checked_add(std::numeric_limits<std::int64_t>::max(), 1LL, &out) && out == kSentinel);
+            CHECK(!checked_add(std::numeric_limits<std::int64_t>::min(), -1LL, &out) && out == kSentinel);
+            CHECK(!checked_sub(std::numeric_limits<std::int64_t>::min(), 1LL, &out) && out == kSentinel);
+            CHECK(!checked_sub(std::numeric_limits<std::int64_t>::max(), -1LL, &out) && out == kSentinel);
+            CHECK(!checked_mul(std::numeric_limits<std::int64_t>::min(), -1LL, &out) && out == kSentinel);
+            CHECK(!checked_neg(std::numeric_limits<std::int64_t>::min(), &out) && out == kSentinel);
+        }
+
+        // AP1-E6: wide_div_u / wide_div_s / wide_divmod_u, signed wide_mul_i64, isqrt128 edge cases
+        {
+            // (2^70 + 12345) / (2^35) = 2^35, rem 12345
+            const WideInt128 num = wide_add(wide_shl(wide_from_u64(1ull), 70u), wide_from_u64(12345ull));
+            const WideInt128 den = wide_shl(wide_from_u64(1ull), 35u);
+            const auto dm = wide_divmod_u(num, den);
+            CHECK(dm.quotient == den && dm.remainder == wide_from_u64(12345ull));
+            CHECK(wide_div_u(num, den) == den);
+            CHECK(wide_div_u(num, WideInt128{0, 0}) == (WideInt128{0, 0}));
+            CHECK(wide_div_s(wide_neg(num), den) == wide_neg(den));
+            CHECK(wide_div_s(wide_neg(num), wide_neg(den)) == den);
+            CHECK(wide_div_s(num, WideInt128{0, 0}) == (WideInt128{0, 0}));
+
+            // Signed wide_mul_i64(INT64_MIN, INT64_MIN) == +2^126 (lo=0, hi=0x4000000000000000)
+            const auto min_sq =
+                wide_mul_i64(std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::min());
+            CHECK(min_sq.lo == 0ull && min_sq.hi == (1ull << 62));
+            const auto neg_prod = wide_mul_i64(std::numeric_limits<std::int64_t>::min(), 2LL);
+            CHECK(neg_prod.lo == 0ull && neg_prod.hi == ~0ull);
+
+            // isqrt128 edge cases: 0, 1, 2^64-1, 2^64, 2^126, 2^128-1
+            CHECK(isqrt128(WideInt128{0, 0}) == 0ull);
+            CHECK(isqrt128(WideInt128{1, 0}) == 1ull);
+            CHECK(isqrt128(WideInt128{~0ull, 0ull}) == 4'294'967'295ull);
+            CHECK(isqrt128(WideInt128{0ull, 1ull}) == 4'294'967'296ull);
+            CHECK(isqrt128(min_sq) == (1ull << 63));
+            CHECK(isqrt128(WideInt128{~0ull, ~0ull}) == ~0ull);
+        }
+
+        // AP1-E7: mul_q16 negative rounding, exp_q16 exact values, sin_q16 full-domain error sweep (<= 8 LSB)
+        {
+            CHECK(math::mul_q16(-1LL, 65536LL) == -1LL);
+            CHECK(math::mul_q16(-32769LL, 65536LL) == -32769LL);
+            CHECK(math::mul_q16(-1LL, 32768LL) == 0LL);   // floor((-32768 + 32768) / 65536) == 0
+            CHECK(math::mul_q16(-1LL, 32769LL) == -1LL);  // floor((-32769 + 32768) / 65536) == -1
+            CHECK(math::exp_q16(0LL) == 65536LL);
+            CHECK(std::llabs(math::exp_q16(65536LL) - 178145LL) <= 4LL);
+            CHECK(std::llabs(math::exp_q16(-65536LL) - 24109LL) <= 4LL);
+            CHECK(math::exp2_q16(-2000000LL) == 0LL);
+            CHECK(math::exp2_q16(2000000LL) == 0x7FFFFFFFLL);
+
+            double max_sin_lsb_err = 0.0;
+            for (std::int64_t a = -math::kTwoPiQ16; a <= math::kTwoPiQ16; a += 64LL) {
+                const double rad = static_cast<double>(a) / 65536.0;
+                const double ref_q16 = std::sin(rad) * 65536.0;
+                const double err = std::fabs(static_cast<double>(math::sin_q16(a)) - ref_q16);
+                if (err > max_sin_lsb_err) max_sin_lsb_err = err;
+            }
+            CHECK_MSG(max_sin_lsb_err <= 8.0, "sin_q16 max full-domain error exceeded 8.0 LSB: " +
+                                                  std::to_string(max_sin_lsb_err));
+        }
+
+        // AP1-E8: All UTF-8 rejection classes & boundary valid code points
+        {
+            // Valid boundaries: U+0000, U+007F, U+0080, U+07FF, U+0800, U+D7FF, U+E000, U+FFFF, U+10000, U+10FFFF
+            CHECK(utf8_is_well_formed(std::string_view("\x00\x7F", 2)));
+            CHECK(utf8_is_well_formed("\xC2\x80\xDF\xBF"));
+            CHECK(utf8_is_well_formed("\xE0\xA0\x80\xED\x9F\xBF\xEE\x80\x80\xEF\xBF\xBF"));
+            CHECK(utf8_is_well_formed("\xF0\x90\x80\x80\xF4\x8F\xBF\xBF"));
+            // Rejection classes: overlong 2/3/4-byte, surrogates D800/DFFF, >10FFFF, truncated, stray cont, FE/FF
+            CHECK(!utf8_is_well_formed(std::string_view("\xC0\x80", 2)));
+            CHECK(!utf8_is_well_formed(std::string_view("\xC1\xBF", 2)));
+            CHECK(!utf8_is_well_formed(std::string_view("\xE0\x9F\xBF", 3)));
+            CHECK(!utf8_is_well_formed(std::string_view("\xF0\x8F\xBF\xBF", 4)));
+            CHECK(!utf8_is_well_formed(std::string_view("\xED\xA0\x80", 3))); // U+D800
+            CHECK(!utf8_is_well_formed(std::string_view("\xED\xBF\xBF", 3))); // U+DFFF
+            CHECK(!utf8_is_well_formed(std::string_view("\xF4\x90\x80\x80", 4))); // U+110000
+            CHECK(!utf8_is_well_formed(std::string_view("\xC2", 1)));             // truncated 2-byte
+            CHECK(!utf8_is_well_formed(std::string_view("\xE2\x82", 2)));         // truncated 3-byte
+            CHECK(!utf8_is_well_formed(std::string_view("\xF0\x90\x80", 3)));     // truncated 4-byte
+            CHECK(!utf8_is_well_formed(std::string_view("\x80", 1)));             // stray continuation
+            CHECK(!utf8_is_well_formed(std::string_view("\xFE", 1)));             // invalid lead
+            CHECK(!utf8_is_well_formed(std::string_view("\xFF", 1)));             // invalid lead
+        }
+
+        // AP1-E9: Canonical JSON non-ASCII byte sort, minimal escapes, extreme ints, float & trailing rejection
+        {
+            JsonValue jo = JsonValue::object();
+            jo["\xD8\xA7"] = 1; // Arabic Alef (0xD8 0xA7)
+            jo["\xC3\xA9"] = 2; // Latin e-acute (0xC3 0xA9)
+            jo["z"] = 3;        // ASCII 'z' (0x7A)
+            jo["esc"] = std::string("a\"b\\c\bd\fe\nf\rg\th\x01", 16);
+            jo["imin"] = std::numeric_limits<std::int64_t>::min();
+            jo["imax"] = std::numeric_limits<std::int64_t>::max();
+            const std::string cjson = jo.to_canonical_json();
+            const std::size_t pos_z = cjson.find("\"z\":3");
+            const std::size_t pos_e = cjson.find("\"\xC3\xA9\":2");
+            const std::size_t pos_a = cjson.find("\"\xD8\xA7\":1");
+            CHECK(pos_z < pos_e && pos_e < pos_a);
+            CHECK(cjson.find(R"("esc":"a\"b\\c\bd\fe\nf\rg\th\u0001")") != std::string::npos);
+            const auto reparsed = parse_json(cjson);
+            CHECK(reparsed.has_value() && reparsed->to_canonical_json() == cjson);
+            if (reparsed) {
+                CHECK(reparsed->as_object().at("imin").as_int() == std::numeric_limits<std::int64_t>::min());
+                CHECK(reparsed->as_object().at("imax").as_int() == std::numeric_limits<std::int64_t>::max());
+            }
+
+            CHECK(!parse_json("1.5").has_value());
+            CHECK(!parse_json("1e5").has_value());
+            CHECK(!parse_json("{} trailing").has_value());
+            CHECK(!parse_json("{\"a\":\"\x01\"}").has_value());
+            CHECK(!parse_json("{\"a\":1,\"a\":2}").has_value());
+        }
+
+        // AP1-E10: grad_noise3_q16, value_noise3_q16, fbm_gradient_noise3, worley3_q16 values, continuity & derivatives
+        {
+            const Vec3Mm p0{12'345LL, -6'789LL, 45'678LL};
+            const auto gn = math::grad_noise3_q16(wk, 42u, p0, 8'192LL);
+            const auto vn = math::value_noise3_q16(wk, 42u, p0, 8'192LL);
+            const auto fb = math::fbm_gradient_noise3(wk, 42u, p0, 16'384LL, 4);
+            const auto wo = math::worley3_q16(wk, 42u, p0, 8'192LL);
+            CHECK(gn.value_q16 >= -92682LL && gn.value_q16 <= 92682LL);
+            CHECK(vn >= -65536LL && vn <= 65536LL);
+            CHECK(fb >= -92682LL && fb <= 92682LL);
+            CHECK(wo.f1_q16 >= 0LL && wo.f2_minus_f1_q16 >= 0LL);
+
+            // C0 continuity across integer lattice boundary (x = 8191 vs 8192 vs 8193)
+            const auto g_l = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'191LL, 2'000LL, 3'000LL}, 8'192LL);
+            const auto g_m = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'192LL, 2'000LL, 3'000LL}, 8'192LL);
+            const auto g_r = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'193LL, 2'000LL, 3'000LL}, 8'192LL);
+            CHECK(std::llabs(g_m.value_q16 - g_l.value_q16) < 64LL &&
+                  std::llabs(g_r.value_q16 - g_m.value_q16) < 64LL);
+            const auto v_l = math::value_noise3_q16(wk, 42u, Vec3Mm{8'191LL, 2'000LL, 3'000LL}, 8'192LL);
+            const auto v_m = math::value_noise3_q16(wk, 42u, Vec3Mm{8'192LL, 2'000LL, 3'000LL}, 8'192LL);
+            CHECK(std::llabs(v_m - v_l) < 64LL);
+
+            // Finite-difference check of analytical dx_q16 / dy_q16 / dz_q16 derivatives (in cell-normalized units)
+            constexpr std::int64_t kWave = 8'192LL;
+            constexpr std::int64_t kEps = 64LL; // 64 / 8192 = 1/128 cell
+            const auto gxp = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x + kEps, p0.y, p0.z}, kWave);
+            const auto gxm = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x - kEps, p0.y, p0.z}, kWave);
+            const auto gyp = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y + kEps, p0.z}, kWave);
+            const auto gym = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y - kEps, p0.z}, kWave);
+            const auto gzp = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y, p0.z + kEps}, kWave);
+            const auto gzm = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y, p0.z - kEps}, kWave);
+            const double fd_x = static_cast<double>(gxp.value_q16 - gxm.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
+            const double fd_y = static_cast<double>(gyp.value_q16 - gym.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
+            const double fd_z = static_cast<double>(gzp.value_q16 - gzm.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
+            CHECK_MSG(std::fabs(fd_x - static_cast<double>(gn.dx_q16)) < 600.0 &&
+                          std::fabs(fd_y - static_cast<double>(gn.dy_q16)) < 600.0 &&
+                          std::fabs(fd_z - static_cast<double>(gn.dz_q16)) < 600.0,
+                      "grad_noise3_q16 analytical derivatives diverged from finite difference");
+        }
+
+        // AP1-E12: ScopedDeterministicFp control-word override & restoration
+        {
+            const int orig_round = std::fegetround();
+            (void)std::fesetround(FE_UPWARD);
+#if defined(_M_X64) || defined(__x86_64__)
+            const unsigned int orig_mxcsr = _mm_getcsr();
+            _mm_setcsr(orig_mxcsr | (1u << 15)); // Enable FTZ
+#endif
+            {
+                ScopedDeterministicFp guard;
+                CHECK(std::fegetround() == FE_TONEAREST);
+#if defined(_M_X64) || defined(__x86_64__)
+                CHECK((_mm_getcsr() & ((1u << 15) | (1u << 6))) == 0u);
+#endif
+            }
+            CHECK(std::fegetround() == FE_UPWARD);
+#if defined(_M_X64) || defined(__x86_64__)
+            CHECK((_mm_getcsr() & (1u << 15)) != 0u);
+            _mm_setcsr(orig_mxcsr);
+#endif
+            (void)std::fesetround(orig_round);
+        }
+
+        // AP1-E15: Full world-hash invariance across all 4 quality tiers & all 3 locales + streamer seed sensitivity
+        {
+            const Seed128 s_inv = seed128_from_u64(0x1517E2026ull, 42ull);
+            Blake3Hash ref_hash{};
+            bool have_ref = false;
+            for (const auto tier :
+                 {config::QualityTier::Low, config::QualityTier::Medium, config::QualityTier::High,
+                  config::QualityTier::Ultra}) {
+                for (const std::string_view loc : {"en", "ar", "en-XA"}) {
+                    auto r = *config::resolve_rule_stack("default", s_inv);
+                    config::apply_quality_tier(r, tier);
+                    r.presentation.locale = std::string(loc);
+                    config::recompute_hashes(r);
+                    world::World wt = world::World::create(s_inv, r);
+                    simulation::run_world_genesis(wt, 50u);
+                    simulation::step_world_tick(wt, 50, nullptr);
+                    const auto h = wt.compute_authoritative_hash();
+                    if (!have_ref) {
+                        ref_hash = h;
+                        have_ref = true;
+                    } else {
+                        CHECK(h == ref_hash);
+                    }
+                }
+            }
+            // Seed sensitivity of streamer plan
+            runtime::InfiniteWorldStreamer st_s1(seed128_from_u64(0x1517E2026ull, 42ull), 0u);
+            runtime::InfiniteWorldStreamer st_s2(seed128_from_u64(0x1517E2026ull, 99999ull), 0u);
+            const auto p1 = st_s1.ensure_plan(3, -1, 4);
+            const auto p2 = st_s2.ensure_plan(3, -1, 4);
+            CHECK(p1->geo.rock_id != p2->geo.rock_id || p1->archetype != p2->archetype ||
+                  p1->hub_lx != p2->hub_lx || p1->portal_n != p2->portal_n);
+        }
+
+        // Extended keyboard + mouse + gamepad InputBindings JSON parsing (AP8-A9, A-10)
+        {
+            const auto jb = config::parse_input_bindings_json(
+                R"({"key_forward":"W","mouse_btn_hammer":1,"mouse_btn_look":2,"pad_btn_south":"SPACE","pad_btn_west":"E","pad_btn_rb":"H"})");
+            CHECK(jb.has_value() && jb->mouse_btn_hammer == 1u && jb->mouse_btn_look == 2u &&
+                  jb->pad_btn_south == 0x20u && jb->pad_btn_west == 'E' && jb->pad_btn_rb == 'H');
+            CHECK(!config::parse_input_bindings_json(R"({"mouse_btn_hammer":9})").has_value());
+            CHECK(!config::parse_input_bindings_json(R"({"pad_btn_south":999})").has_value());
+        }
     }
 }
 

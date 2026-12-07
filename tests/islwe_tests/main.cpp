@@ -13,6 +13,8 @@
 namespace islwe::tests {
 int g_assertions = 0;
 int g_failures = 0;
+std::set<std::pair<std::string_view, int>> g_check_sites;
+std::set<std::pair<std::string_view, int>> g_gate_check_sites;
 } // namespace islwe::tests
 
 int main(int argc, char** argv) try {
@@ -56,15 +58,23 @@ int main(int argc, char** argv) try {
 
     auto should_run = [&](int gate_num) -> bool { return selected_gates.empty() || selected_gates.contains(gate_num); };
 
+    bool zero_assertion_gate = false;
     auto run_gate = [&](int gate_num, const char* gate_name, auto&& fn) {
         if (!should_run(gate_num)) return;
         const int a0 = g_assertions;
         const int f0 = g_failures;
+        g_gate_check_sites.clear();
         fn();
         const int a_run = g_assertions - a0;
         const int f_run = g_failures - f0;
+        const std::size_t sites_run = g_gate_check_sites.size();
+        if (a_run == 0) {
+            zero_assertion_gate = true;
+            std::cerr << "[FAIL] Gate " << gate_num << " (" << gate_name << ") executed 0 assertions!\n";
+        }
         std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): " << (a_run - f_run) << "/" << a_run
-                  << " assertions passed (" << f_run << " failures)\n";
+                  << " assertions passed across " << sites_run << " distinct check sites (" << f_run
+                  << " failures)\n";
     };
 
     run_gate(1, "crypto_math_config", gate_1_crypto_math_config);
@@ -74,13 +84,17 @@ int main(int argc, char** argv) try {
     run_gate(5, "ecology_economy_epistemic_realization", gate_5_ecology_economy_epistemic_realization);
     run_gate(6, "persistence_crash_recovery_sandbox", gate_6_persistence_crash_recovery_sandbox);
     run_gate(7, "media_audio_klatt_bidi", gate_7_media_audio_klatt_bidi);
+    bool skipped_explicit_gate8 = false;
 #ifndef ISLWE_HEADLESS_ONLY
     if (should_run(8)) {
         if (!skip_gpu) {
             run_gate(8, "vulkan_shadowed_ggx_screenshots",
                      [&]() { gate_8_vulkan_shadowed_ggx_screenshots(capture_dir, keep_captures); });
         } else {
-            std::cout << "[Gate 8] Skipped (--skip-gpu)\n";
+            std::cout << "[Gate 8] SKIPPED (--skip-gpu)\n";
+            if (selected_gates.contains(8)) {
+                skipped_explicit_gate8 = true;
+            }
         }
     }
 #else
@@ -92,15 +106,18 @@ int main(int argc, char** argv) try {
             std::cerr << "[Gate 8] Unavailable in ISLWE_HEADLESS_ONLY build.\n";
             return 2;
         }
-        std::cout << "[Gate 8] Skipped (ISLWE_HEADLESS_ONLY build)\n";
+        std::cout << "[Gate 8] SKIPPED (ISLWE_HEADLESS_ONLY build)\n";
     }
 #endif
 
     std::cout << "\n========================================\n"
               << "ISLWE Verification Suite: " << (g_assertions - g_failures) << "/" << g_assertions
-              << " assertions passed (" << g_failures << " failures)\n"
+              << " assertions passed across " << g_check_sites.size() << " distinct check sites (" << g_failures
+              << " failures)\n"
               << "========================================\n";
-    return (g_failures == 0) ? 0 : 1;
+    if (g_failures != 0 || zero_assertion_gate) return 1;
+    if (skipped_explicit_gate8) return 77;
+    return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "fatal: %s\n", e.what());
     return 1;

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 
 namespace islwe::tests {
 
@@ -69,6 +70,34 @@ void gate_2_spatial_and_predicates() {
     CHECK(math::orient3d_mm(a, b, c, Vec3Mm{B / 2, B / 2, 1}) == 1);
     CHECK(math::orient3d_mm(a, b, c, Vec3Mm{B / 2, B / 2, -1}) == -1);
     CHECK(math::orient3d_mm(a, b, c, Vec3Mm{B / 2, B / 2, 0}) == 0);
+
+    // AP1-E11: Direct normalize_world_position tests (carries, borrows & int64 macro overflow) + full-range orient2d_mm
+    {
+        WorldPosition p_carry{};
+        p_carry.cell = CellCoord{kCellsPerMacroAxis - 1, 0, 0};
+        p_carry.local_mm = LocalMillimeters{kCellExtentMm + 123, -1, 2 * kCellExtentMm + 7};
+        const auto n_ok = normalize_world_position(p_carry);
+        CHECK(n_ok.has_value());
+        CHECK(n_ok->macro == (MacroCoord{1, -1, 0}));
+        CHECK(n_ok->cell == (CellCoord{0, kCellsPerMacroAxis - 1, 2}));
+        CHECK(n_ok->local_mm == (LocalMillimeters{123, kCellExtentMm - 1, 7}));
+
+        WorldPosition p_ovf{};
+        p_ovf.macro = MacroCoord{std::numeric_limits<std::int64_t>::max(), 0, 0};
+        p_ovf.cell = CellCoord{kCellsPerMacroAxis, 0, 0}; // Triggers +1 carry onto INT64_MAX macro.x!
+        CHECK(!normalize_world_position(p_ovf).has_value());
+
+        WorldPosition p_und{};
+        p_und.macro = MacroCoord{std::numeric_limits<std::int64_t>::min(), 0, 0};
+        p_und.cell = CellCoord{-1, 0, 0}; // Triggers -1 borrow onto INT64_MIN macro.x!
+        CHECK(!normalize_world_position(p_und).has_value());
+
+        // Full-range orient2d_mm (> 2^40 mm breaking IEEE-754 double precision)
+        constexpr std::int64_t kBig2 = 1'000'000'000'000'000LL; // 10^15 mm
+        CHECK(math::orient2d_mm(0, 0, kBig2, kBig2, kBig2 - 1, kBig2) == 1);
+        CHECK(math::orient2d_mm(0, 0, kBig2, kBig2, kBig2, kBig2 - 1) == -1);
+        CHECK(math::orient2d_mm(0, 0, kBig2, kBig2, kBig2 / 2, kBig2 / 2) == 0);
+    }
 }
 
 } // namespace islwe::tests

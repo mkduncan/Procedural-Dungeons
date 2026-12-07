@@ -2,15 +2,23 @@
 
 #include <filesystem>
 #include <iostream>
+#include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace islwe::tests {
 
 extern int g_assertions;
 extern int g_failures;
+extern std::set<std::pair<std::string_view, int>> g_check_sites;
+extern std::set<std::pair<std::string_view, int>> g_gate_check_sites;
 
 inline void check_impl(bool cond, const char* expr, const char* file, int line, const std::string& detail = {}) {
     ++g_assertions;
+    const std::pair<std::string_view, int> site{std::string_view(file), line};
+    g_check_sites.insert(site);
+    g_gate_check_sites.insert(site);
     if (!cond) {
         ++g_failures;
         std::cerr << "[FAIL] " << file << ":" << line << ": " << expr;

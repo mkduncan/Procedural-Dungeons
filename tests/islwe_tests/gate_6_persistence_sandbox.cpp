@@ -107,6 +107,13 @@ void gate_6_persistence_crash_recovery_sandbox() {
         auto fcomp = persistence::framed_lz_block_compress(payload);
         const auto fdec = persistence::framed_lz_block_decompress(fcomp, payload.size());
         CHECK(fdec.has_value() && *fdec == payload);
+        // Flip 1 bit in compressed PAYLOAD byte (not only CRC trailer, AP8-E10) -> MUST fail checksum.
+        {
+            auto fcomp_pay = fcomp;
+            fcomp_pay[fcomp_pay.size() / 2u] ^= 0x04u;
+            const auto r_pay = persistence::framed_lz_block_decompress(fcomp_pay, payload.size());
+            CHECK_MSG(!r_pay.has_value(), "FramedLzBlock failed to reject flipped payload byte (AP8-E10)");
+        }
         // Flip 1 bit in CRC trailer -> MUST fail checksum.
         fcomp.back() ^= 0x01u;
         CHECK(!persistence::framed_lz_block_decompress(fcomp, payload.size()).has_value());
@@ -596,12 +603,43 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK(loaded_w->compute_authoritative_hash() == expected_world_hash);
     }
 
-    // 6.4 Mod Sandbox Path Traversal, Hostile .islwepak & Deterministic Mounting (§19)
+    // 6.4 Mod Sandbox Path Traversal, Hostile .islwepak & Deterministic Mounting (§19, AP8-A2, AP8-E1, AP8-E11)
     CHECK(!world::validate_sandboxed_pak_path("../secret.json").has_value());
+    CHECK(!world::validate_sandboxed_pak_path("a/../b.json").has_value());
     CHECK(!world::validate_sandboxed_pak_path("/etc/passwd").has_value());
+    CHECK(!world::validate_sandboxed_pak_path("\\etc\\passwd").has_value());
     CHECK(!world::validate_sandboxed_pak_path("C:\\Windows\\cmd.exe").has_value());
     CHECK(!world::validate_sandboxed_pak_path("mods/native.dll").has_value());
+    CHECK(!world::validate_sandboxed_pak_path("mods/native.dll.").has_value());
+    CHECK(!world::validate_sandboxed_pak_path("mods/native.exe ").has_value());
+    CHECK(!world::validate_sandboxed_pak_path(std::string_view("packs/a\0b.json", 14u)).has_value());
     CHECK(world::validate_sandboxed_pak_path("packs/delver_expansion/biomes.json").has_value());
+
+    // Enforce max_directory_entries = 262,144 limit in validate_mod_package (AP8-A2, AP8-E11)
+    {
+        world::ModPackageManifest huge_mod{};
+        huge_mod.package_id_utf8 = "mod.too_many_entries";
+        huge_mod.explicit_load_rank = 1u;
+        huge_mod.entry_paths.assign(ParserLimits{}.max_directory_entries + 1u, "data/x.json");
+        CHECK(!world::validate_mod_package(huge_mod, ParserLimits{}).ok());
+    }
+
+    // Reject symlinked source entry in build_islwepak when OS permits symlink creation (AP8-A2)
+    {
+        const auto sym_dir = tmp_dir / "pak_symlink_src";
+        const auto ext_file = tmp_dir / "outside_secret.txt";
+        std::filesystem::create_directories(sym_dir, ec);
+        {
+            std::ofstream ofs(ext_file, std::ios::binary);
+            ofs << "secret";
+        }
+        std::error_code sym_ec;
+        std::filesystem::create_symlink(ext_file, sym_dir / "escape.txt", sym_ec);
+        if (!sym_ec) {
+            const auto sym_pak = tools::build_islwepak(sym_dir, tmp_dir / "sym_out.islwepak", "mod.sym", 1u);
+            CHECK_MSG(!sym_pak.ok, "build_islwepak must reject symlinked source entries (AP8-A2)");
+        }
+    }
 
     std::vector<world::ModPackageManifest> mods = {
         {"mod.z", 10, {}, {}},
@@ -807,6 +845,54 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
                 CHECK_MSG(!srv.has_client(), "LoopbackQaServer must recover from abrupt RST");
+            }
+        }
+
+        // 4. Post-RST second client: verify peer is strictly 127.0.0.1, invalid NDJSON returns error, and all 9 ops succeed (AP7-E18)
+        {
+            const auto cli = connect_loopback(port);
+            CHECK(cli != static_cast<std::uintptr_t>(-1));
+            if (cli != static_cast<std::uintptr_t>(-1)) {
+                sockaddr_in peer{};
+#ifdef _WIN32
+                int plen = static_cast<int>(sizeof(peer));
+                CHECK(getpeername(static_cast<SOCKET>(cli), reinterpret_cast<sockaddr*>(&peer), &plen) == 0);
+#else
+                socklen_t plen = sizeof(peer);
+                CHECK(getpeername(static_cast<int>(cli), reinterpret_cast<sockaddr*>(&peer), &plen) == 0);
+#endif
+                CHECK(peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+
+                auto roundtrip = [&](const std::string& line) -> std::string {
+#ifdef _WIN32
+                    (void)send(static_cast<SOCKET>(cli), line.data(), static_cast<int>(line.size()), 0);
+#else
+                    (void)send(static_cast<int>(cli), line.data(), line.size(), 0);
+#endif
+                    for (int i = 0; i < 20; ++i) {
+                        srv.poll(handler);
+                        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                    }
+                    char rbuf[512]{};
+#ifdef _WIN32
+                    const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
+#else
+                    const ssize_t rn = recv(static_cast<int>(cli), rbuf, sizeof(rbuf) - 1, 0);
+#endif
+                    return (rn > 0) ? std::string(rbuf, static_cast<std::size_t>(rn)) : std::string{};
+                };
+
+                const std::string bad_reply = roundtrip("{not valid json\n");
+                CHECK_MSG(bad_reply.find("invalid_ndjson") != std::string::npos,
+                          "Malformed NDJSON must return invalid_ndjson: got " + bad_reply);
+
+                for (const std::string_view op :
+                     {"look", "move", "stance", "interact", "hammer", "sluice", "flare", "blaze", "status"}) {
+                    const std::string rep = roundtrip("{\"cmd\":\"" + std::string(op) + "\"}\n");
+                    CHECK_MSG(rep.find("\"echo\":\"" + std::string(op) + "\"") != std::string::npos,
+                              "LoopbackQaServer failed op=" + std::string(op));
+                }
+                close_client_sock(cli);
             }
         }
 

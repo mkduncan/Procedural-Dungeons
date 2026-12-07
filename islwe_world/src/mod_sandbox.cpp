@@ -19,7 +19,11 @@ std::string to_lower_ascii(std::string_view sv) {
 bool has_forbidden_extension(std::string_view path) {
     static constexpr std::array<std::string_view, 12> kBadExts = {".dll", ".exe", ".so",  ".dylib", ".bat", ".cmd",
                                                                   ".ps1", ".sh",  ".com", ".msi",   ".vbs", ".scr"};
-    const std::string lower = to_lower_ascii(path);
+    std::string lower = to_lower_ascii(path);
+    // Strip trailing dots and ASCII spaces/tabs (Windows strips these when resolving executable extensions)
+    while (!lower.empty() && (lower.back() == '.' || lower.back() == ' ' || lower.back() == '\t')) {
+        lower.pop_back();
+    }
     for (std::string_view ext : kBadExts) {
         if (lower.size() >= ext.size() && lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0) {
             return true;
