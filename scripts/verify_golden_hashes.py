@@ -41,6 +41,10 @@ def collect_hashes(build_dir: Path) -> dict:
         sim4 = run_json([str(headless), "simulate", "--seed", s, "--threads", "4", "--ticks", "200"])
         if sim1.get("authoritative_hash") != sim4.get("authoritative_hash"):
             raise RuntimeError(f"Seed {s} 1T vs 4T mismatch: {sim1} vs {sim4}")
+        hvy1 = run_json([str(headless), "simulate-heavy", "--seed", s, "--threads", "1", "--ticks", "80"])
+        hvy4 = run_json([str(headless), "simulate-heavy", "--seed", s, "--threads", "4", "--ticks", "80"])
+        if hvy1.get("authoritative_hash") != hvy4.get("authoritative_hash"):
+            raise RuntimeError(f"Seed {s} heavy 1T vs 4T mismatch: {hvy1} vs {hvy4}")
         hgeom = run_json([str(headless), "hash-geometry", "--seed", s])
         aud = run_json([str(bench), "--hash-audio", "--seed", s])
 
@@ -49,7 +53,8 @@ def collect_hashes(build_dir: Path) -> dict:
             "identity_hash": gen.get("identity_hash"),
             "gameplay_hash": gen.get("gameplay_hash"),
             "simulate_200_hash": sim1.get("authoritative_hash"),
-            "headless_sdf_hash": hgeom.get("sdf_hash"),
+            "simulate_heavy_80_hash": hvy1.get("authoritative_hash"),
+            "headless_sdf_hash": hgeom.get("sdf_geology_hash", hgeom.get("sdf_hash")),
             "headless_lod0_hash": hgeom.get("lod0_mesh_hash"),
             "headless_lod1_hash": hgeom.get("lod1_mesh_hash"),
             "headless_lod2_hash": hgeom.get("lod2_mesh_hash"),
@@ -61,6 +66,9 @@ def collect_hashes(build_dir: Path) -> dict:
             entry["game_lod0_hash"] = ggeom.get("lod0_mesh_hash")
             entry["game_lod1_hash"] = ggeom.get("lod1_mesh_hash")
             entry["game_lod2_hash"] = ggeom.get("lod2_mesh_hash")
+        missing = [k for k, v in entry.items() if not isinstance(v, str) or len(v) < 16]
+        if missing:
+            raise RuntimeError(f"Seed {s} missing/empty hash fields: {missing}")
         result["seeds"][s] = entry
     return result
 
@@ -77,7 +85,7 @@ def main() -> int:
     actual = collect_hashes(repo_root / args.build_dir)
 
     if args.update:
-        golden_path.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        golden_path.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         print(f"Wrote golden hashes for {len(SEEDS)} seeds to {golden_path}")
         return 0
 
@@ -93,7 +101,9 @@ def main() -> int:
         act_s = actual.get("seeds", {}).get(s, {})
         for k, v_act in act_s.items():
             v_exp = exp_s.get(k)
-            if v_exp is not None and v_act != v_exp:
+            if v_exp is None:
+                mismatches.append(f"seed={s} {k}: missing in golden file")
+            elif v_act != v_exp:
                 mismatches.append(f"seed={s} {k}: expected {v_exp}, got {v_act}")
     if mismatches:
         print("GOLDEN HASH MISMATCHES:", file=sys.stderr)

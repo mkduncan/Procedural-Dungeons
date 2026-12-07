@@ -1298,7 +1298,7 @@ int run_play(const tools::CliArgs& args) {
     }
     if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) return 2;
 
-    // Discover, verify & mount sandboxed .islwepak mod packages (§12.5, §18.1, AP8-A2, AP8-D1)
+    // Discover, verify & mount sandboxed .islwepak mod packages (§19.1, §18.1, AP8-A2, AP8-D1)
     {
         const bool explicit_mods = args.has("mods-dir");
         const std::filesystem::path mods_dir =

@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- Fixed `uint64_t` integer-wrap bounds checks in `islwe_persistence/src/container_v2.cpp` and `islwe_tools_common/src/tools_common.cpp` (`verify_islwepak`), bounded `ReplaySession` `end_tick`, rejected Windows trailing-dot/space executable extensions in `islwe_world/src/mod_sandbox.cpp`, rejected duplicate JSON keys in `islwe_core/src/utf8_json.cpp`, hardened `LoopbackQaServer` (64 KiB line cap, `MSG_NOSIGNAL`, `SO_EXCLUSIVEADDRUSE`, port-range checks, post-reset client recovery), and added 5 libFuzzer targets under `tests/fuzz/`.
+- Updated GitHub Actions dependencies via Dependabot (`actions/checkout` `7.0.1`, `actions/cache` `6.1.0`, `actions/upload-artifact` `7.0.2`, `actions/download-artifact` `8.0.2`), added grouped weekly Dependabot updates, pinned `ilammy/msvc-dev-cmd` comment (`v1.13.0`), added PR-only `cancel-in-progress`, explicit `timeout-minutes` on every workflow job, `linux-tsan`, `cross-config-determinism`, `linux-coverage`, CI libFuzzer smoke runs, `ldd` shared-library allowlist verification in `scripts/package_linux_release.sh`, and CI-gated idempotent release publishing in `.github/workflows/release.yml`.
+
+### Added
+- **Conformance Ledger & Automated Spec/Hygiene/Golden-Hash Gates:** Added [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) tracking all 381 conformance items, `tests/islwe_tests/golden_hashes.json` + `scripts/verify_golden_hashes.py` across all 5 canonical seeds, `scripts/check_hygiene_and_determinism.py` (UTF-8/no-BOM/LF, zero `<cmath>` transcendentals, zero raw `StableId` casts), `scripts/sync_spec.py` (clickable TOC + verbatim §16.3 shader sync), `scripts/regenerate_gate8_references.py`, and `--compare-current` regression checks in `scripts/generate_bench_table.py`.
+- **Player Experience & Quality Tiers:** Added Pause/Settings/Key-Rebinding menu (`Esc`, per-user JSON settings), `--quality <low|medium|high|ultra>` wired to `reconfigure_shadow_cubemap` / PBR atlas / dust scatter / light caps, static `DEVICE_LOCAL` per-chunk GPU vertex/index buffers (`VulkanRenderer::upload_chunk_mesh`), 4-timestamp per-pass GPU profiling, `F6` diagnostic shade cycle, `P` epistemic parchment map viewer, `--slice` SDF cross-section mode, `islwe_editor --world` / `--save-out`, full 128-bit hex `--seed` parsing across all 8 tools, and Per-Monitor V2 DPI awareness on Windows.
+- **Full Subsystem Conformance:** Implemented exact bilinear Asymptotic Decider dual-component splitting + saddle-through-saddle quad-center fans in `surface_nets.cpp` (0 non-manifold edges across merged 27-chunk neighborhoods), CoW `SparseChunkVolume` + `StreamDirector`-driven async streaming, full `WLD3`/`PLS2` persistence with 64-bit I/O & atomic compaction swap, causal `run_world_genesis`, finite-speed `RumorPacket`s, `ActiveRecipeJob`s, physical trade caravans, `R0 <-> R4` mass-conserving tier transitions, complete Part 13 solvers (Dual-Contouring CSG, Catmull-Clark/Loop, LSCM + Skyline UVs, L-systems, screened-Poisson skinning, 24-iter XPBD cloth) + all 27 recipes + 12 PBR atlas in `islwe_game`, complete UAX #9 Bidi resolver, and Wayland pointer-constraints + relative-pointer protocols.
+
+### Changed
+- Split `apps/game/main.cpp` into `main.cpp`, `game_settings.{hpp,cpp}`, `game_hud.{hpp,cpp}`, and `game_cli_modes.{hpp,cpp}` and documented `.clang-tidy` suppressions.
+- Updated `islwe_tests` to report both executed assertions and distinct check sites (`__FILE__:__LINE__`), collapsed inflated per-sample/per-vertex assertion loops into honest aggregate checks, enforced non-zero assertion counts per gate, and fixed `--gate 8 --skip-gpu` to exit with CTest skip code `77`.
+- Accelerated cold LOD0 chunk meshing from `~204.8 ms` to `57.3 ms` (`<= 85 ms` budget) via bit-identical 64-bit noise/geology fast paths and conservative deep-bulk outer-skin culling.
+
+### Fixed
+- Fixed Windows `VK_LWIN`/`[` key mapping, dry-air fog floor override, underwater silt fog double-counting, bulk `N2`/`O2` buoyant demixing, `Swim` buoyancy chatter, `0.85 m` secret wall thickness, dipping fault macro continuity, `orient2d_mm` bridge-vs-river geometry, and `Windows 10 x64` OS metadata in `docs/benchmarks/ci_benchmarks.json`.
+
 ## [2.2.0] - 2026-12-06
 
 ### Added

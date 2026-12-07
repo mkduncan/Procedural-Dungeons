@@ -187,7 +187,7 @@ public:
     Status set_vsync(bool enabled);
     void shutdown();
 
-    // Uploads or updates a static per-chunk GPU mesh keyed by (cx, cy, cz, lod) (§5.3, §16.1)
+    // Uploads or updates a static per-chunk GPU mesh keyed by (cx, cy, cz, lod) (§15.1, §16.1)
     Status upload_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation,
                              const std::vector<GpuPresentationVertex>& vertices,
                              const std::vector<std::uint32_t>& indices);

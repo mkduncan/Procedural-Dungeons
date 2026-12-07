@@ -1,66 +1,75 @@
 # Controls & Workbench Reference
 
-> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — native **`xdg-shell` Wayland** + **XCB** fallback selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb` + modern `evdev` `/dev/input/event*` and legacy `/dev/input/js0` gamepad + ALSA `48 kHz` with `ISLWE_ALSA_DEVICE` override; all three `.sh` launchers are verified live under headless **Weston** and **`Xvfb`** + Mesa Lavapipe + ALSA `null` in CI, while physical Linux speaker/desktop/gamepad hardware auditioning remains outside CI).
+> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 Per-Monitor V2 DPI + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — native **`xdg-shell` Wayland** with `pointer-constraints-unstable-v1`/`relative-pointer-unstable-v1` + **XCB** fallback selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb` + modern `evdev` `/dev/input/event*` and legacy `/dev/input/js0` gamepad + ALSA `48 kHz` with `ISLWE_ALSA_DEVICE` override).
 
 ## 1. Shipping First-Person Game (`islwe_game --play`)
+
+### Pause, Settings & In-Game Key Rebinding
+- Press **`Esc`** at any time to open/close the **Pause & Settings Menu**:
+  - **Resume / Quick-Save / Quick-Load / Quit**
+  - **Graphics Quality Tier** (`Low` / `Medium` / `High` / `Ultra` — reconfigures shadow cubemap, PBR atlas, light cap, and dust scatter live with zero effect on `identity_hash` or `gameplay_hash`)
+  - **Audio Master Volume, FOV (`55°–105°`), Mouse Sensitivity, Invert Y, Fullscreen, VSync**
+  - **In-Game Key & Mouse/Gamepad Rebinding** — saved automatically to per-user JSON (`%APPDATA%\ProceduralDungeons\settings.json` on Windows, `${XDG_CONFIG_HOME:-~/.config}/procedural-dungeons/settings.json` on Linux).
 
 ### Movement, Gamepad & 6-Mode Traversal
 | Default Input | Action |
 | :--- | :--- |
 | `W` / `A` / `S` / `D` or `Left Stick` | Move horizontally (`Walk`, `Wade`, `Swim`, `Crawl`) or climb along ladder/rope holds |
-| `Mouse` (`M` toggles capture) or `Right Stick` / `Arrow Keys` | First-person look (`Yaw` / `Pitch`, sensitivity & Y-inversion configurable via `--bindings`) |
-| `Space` (Gamepad `A`) | Jump (when grounded), ascend ladder/rope (`Climb`), swim upward, or respawn when fallen |
-| `Left Shift` | Sprint (increases exertion and O2 consumption; supports `--toggle-sprint` / `F4`) |
-| `C` (Gamepad `B`) / `Left Ctrl` | Crouch (`1.20 m`) / Crawl (`0.68 m` clearance; safely crosses `35 mm` pressure plates) or dive underwater |
+| `Mouse` (`M` toggles capture) or `Right Stick` / `Arrow Keys` | First-person look (`Yaw` / `Pitch`, sensitivity & Y-inversion configurable in Pause Menu or `--bindings`) |
+| `Space` (Gamepad `A` / South) | Jump (when grounded), ascend ladder/rope (`Climb`), swim upward, or respawn when fallen |
+| `Left Shift` (Gamepad `L3`) | Sprint (increases exertion and O2 consumption; supports `--toggle-sprint` / `F4`) |
+| `C` (Gamepad `B` / East) / `Left Ctrl` | Crouch (`1.20 m`) / Crawl (`0.68 m` clearance; safely crosses `35 mm` pressure plates) or dive underwater |
 | `F` | Toggle developer Free-Fly inspection camera (`E` / `Q` ascend / descend) |
 
 ### Subterranean Equipment, Interaction & Navigation
 | Default Input | Action |
 | :--- | :--- |
-| `E` (Gamepad `X`) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
-| `L` (Gamepad `Y`) | Toggle Davy safety-lamp flame on/off (prevents `CH4` firedamp ignition; non-color-solely HUD badge shows `LAMP:OK[*]`, `LAMP:HALO[^]`, `LAMP:LOW-O2[v]`, `LAMP:LEL[!!]`, `LAMP:OUT[X]`) |
-| `H` or `Left Click` (Gamepad `RB`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap |
-| `R` (Gamepad `LB`) | Excavate persistent `Dcal` rock spheres, breach concealed `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability |
+| `E` (Gamepad `X` / West) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
+| `L` (Gamepad `Y` / North) | Toggle Davy safety-lamp flame on/off (prevents `CH4` firedamp ignition; non-color-solely HUD badge shows `LAMP:OK[*]`, `LAMP:HALO[^]`, `LAMP:LOW-O2[v]`, `LAMP:LEL[!!]`, `LAMP:OUT[X]`) |
+| `H` or `Left Click` (Gamepad `RT`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap |
+| `R` or `Right Click` (Gamepad `LT`) | Excavate persistent `Dcal` rock spheres, breach concealed `0.85 m` `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability |
 | `G` | Throw ignited magnesium flare (illuminates shafts & dazzles photophobic lurkers; ignites `5%–15% CH4` pockets!) or acoustic echo stone |
-| `B` / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Anchor forged steel piton & guideline cord / Inspect gyroscopic survey transit |
+| `B` (`Shift+B` cycles 7 symbols) / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Anchor forged steel piton & `100 m` guideline cord / Inspect gyroscopic survey transit |
+| `P` | Open/close **Epistemic Parchment Map** viewer (authored from NPC $\mathcal{K}_a$ subjective beliefs & blazes) |
 | `K` / `X` | Place **Checkpoint Breadcrumb Waystone** (respawn anchor) / Toggle **Explored-Only Return Path Beacon** |
 | `V` (`Shift+V`) | Synthesize spoken safety status using built-in deterministic `Q16.16` Klatt speech (`Shift+V` or `--natural-voice` toggles optional offline Windows SAPI5 voice) |
 
-### Field Crafting, Accessibility, Session Replays & Persistence
+### Field Crafting, Accessibility, Diagnostics & CLI Flags
 | Input / CLI Flag | Action |
 | :--- | :--- |
-| `1` / `2` / `3` / `4` | Field craft & engineering: **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
+| `1` / `2` / `3` / `4` | Gram-balanced field craft & engineering (`execute_recipe` in `w`): **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
 | `[` / `]` and `Tab` | Shift subterranean radar Z-slice (`dY = -2..+2`) / Toggle `5×5` vs. `7×7` radar zoom (with non-color-solely geometric icons: `+` shaft up, `-` shaft down, square Settlement keep, `!` gas) |
-| `F2` / `F3` / `F4` | Cycle HUD UI scale (`1.00x` / `1.25x` / `1.50x` / `1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb |
-| `F5` / `F9` | Transactional Quick-Save (`quicksave.islwe` dual-superblock commit) / Quick-Load |
-| `--bindings <file.json>` | Load custom JSON keymap, mouse/gamepad sensitivity, deadzone, and hold/toggle preferences |
+| `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x–1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
+| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD3` + `PLS2` dual-superblock commit in per-user save dir) / Quick-Load / Pause & Settings Menu |
+| `--seed <hex128\|u64>` | Full 32-hex 128-bit master seed (e.g. `0000000000000000000000000000002a`) or compatible 64-bit decimal seed (`42`) across all 8 tools |
+| `--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`) |
+| `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |
+| `--bindings <file.json>` | Load custom JSON keyboard, mouse-button, and gamepad remapping, sensitivity, deadzone, and hold/toggle preferences |
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |
-| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V2` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu` on GPU-less hosts) |
-| `--determinism-check [--seed <u64>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity for the requested seed, or enforce median CPU tick (`<= 4 ms`), working-set RAM (`<= 640 MiB`), estimated VRAM (`<= 512 MiB`), `0` main-thread mesh stalls, and optional offscreen GPU/CPU frame percentiles |
-| `--natural-voice` / `--threads <n>` | Enable opt-in Windows offline SAPI5 voice on launch (default is deterministic `Q16.16` Klatt on all platforms) / set parallel simulation worker thread count |
-| `--cx <x> --cy <y> --cz <z> [--dx <m> --dy <m> --dz <m>] [--yaw-deg <d>] [--pitch-deg <d>] [--width <w> --height <h>] [--capture-time <sec>]` | Start `--play` at chunk `(x, y, z)` with deterministic camera pose, resolution, and animation timestamp (used by `scripts/capture_screenshots.py`) |
-| `--hash-geometry [--seed <u64>]` | Deterministically hash generated chunk SDFs and Surface Nets meshes (LOD 0, 1, 2) across `(0,0,0)`, `(1,0,0)`, `(0,-1,0)`, `(0,0,1)` |
+| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V2` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
+| `--slice [--seed <s128>] [--chunk X Z \| --chunk3 X Y Z]` / `--inspect-presentation` | Emit canonical JSON `16×16` volumetric SDF cross-section or presentation/quality-tier diagnostic report |
+| `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce CPU tick, RAM, VRAM, `audio_underflows == 0`, and `0` main-thread mesh stalls |
 
 ---
 
 ## 2. Visual & Audio QA Workbench (`islwe_showcase`)
 
-Provides a resizable `1440×900` interactive Vulkan 1.3 viewport with five diagnostic tabs:
+Opens a resizable `1440×900` interactive Vulkan 1.3 + 48 kHz Audio workbench (`Tab` / `F1` toggles UI; `--smoke` verifies stepped vertical shaft traversal and eviction) with five diagnostic tabs:
 
-1. **`WORLD 3D`:** Live infinite $\mathbb{Z}^3$ cavern streaming, 7×7 click-to-teleport multi-slice radar, shade-mode selector (`Lit GGX PBR`, `Normals`, `Albedo`, `Depth`, `LOD Tiers`), `CH4` halo / silt turbidity / piezoelectric flash sliders, Breadcrumb (`K`) & Return Beacon (`X`) controls, and `+1,073 km` macro-province jump.
-2. **`ASSETS & PBR`:** Interactive turntable for all **27 procedural 3D skeletal/rigid subjects** and **12 coupled PBR material classes** with live English, `en-XA` pseudo-locale, and shaped Right-to-Left Arabic (`ar`) HUD verification.
-3. **`AUDIO & VOICE`:** Live 48 kHz 5-bus mixer telemetry, physical modal/waveguide SFX triggers, cultural DP music generator (`Delver`, `Deepfolk`, `PluckedChamber`), and deterministic `Q16.16` Klatt formant speech (default; optional offline Windows SAPI5 mode) through Sabine 8-line Hadamard FDN cavern reverb.
-4. **`GEOLOGY & HYDRO`:** Real-time lithology, depth regime, speleogenetic process, hydrothermal ore grade, chamber gas (`O2`/`CH4`/pH), and Hoek-Brown safety factor readout.
-5. **`PERSISTENCE`:** Live `.islwe` V2 container checkpoint save, corruption injection, reverse-scan recovery, and compaction verification.
+1. **`Universe`:** Live infinite $\mathbb{Z}^3$ cavern streaming, 7×7 click-to-teleport multi-slice radar (`dCY = -2..+2`), `--chunk` / `--chunk3` jumps, `Macro ±1024 km`, Depth Regime & Piezometric Water-Table readouts, live `make_hydro_chamber` + `evaluate_safety_lamp` gas/silt simulator, lighting rigs, and shading modes (`Lit GGX PBR`, `Normals`, `Albedo`, `Depth`, `LOD Tiers`).
+2. **`Assets`:** Orbiting 3-point GGX studio turntable for all **27 canonical procedural 3D recipes** and **12 coupled PBR material classes** (`uAlbedoAo` + `uNormalRoughMetal`), plus one-click `.OBJ` export.
+3. **`Audio`:** Live L/R stereo oscilloscope (`512` samples), 9 physical SFX + Hollow-Wall Drumminess & Shaft Echolocation tester (`Wall Thick` / `Echo Dist`), 7 NHPP ambience families, 3-culture DP music composer, and live Sabine 8-line Hadamard FDN controls.
+4. **`TTS/UX`:** Pure-`Q16.16` Klatt unity-DC speech studio (cyclable lines; optional Windows SAPI5 toggle), live `en`/`ar`/`en-XA` shaped Bidi proof, and live `Low`/`Medium`/`High`/`Ultra` quality-tier invariance proof.
+5. **`QA`:** Vulkan/WASAPI/ALSA telemetry + live V2 `.islwe` (`128B` superblock) create/save/compact/reload PASS/FAIL verifier.
 
 ---
 
-## 3. 3D Causal World Editor (`islwe_editor --ui`)
+## 3. 3D Causal World Editor (`islwe_editor --ui [--world <in.islwe>] [--save-out <out.islwe>]`)
 
 - **Viewport Navigation:** Hold `Right Mouse Button` + move mouse to look; `W`/`A`/`S`/`D` to fly horizontally; `E`/`Q` to ascend/descend (supports live window resize).
-- **Four Epistemic & Provenance Panels:**
-  1. **Why Exists:** Causal lithology, crustal regime, speleogenesis process, and ore genesis model for the active chunk.
-  2. **Provenance ($\Theta$):** Objective multi-century historical event ledger and artifact custody chain.
-  3. **NPC $\mathcal{K}$ vs. $\Theta$:** Side-by-side comparison of subjective NPC beliefs (highlighting stale/distorted rumors) against objective world truth.
+- **Four Epistemic & Provenance Panels (bound to the camera's active chunk):**
+  1. **Why Exists:** Causal lithology, crustal regime, speleogenesis process, `dungeon_plan`/`mine_plan`/`settlement_district_role`, and `SdfGraph` nodes for the active chunk.
+  2. **Provenance ($\Theta$):** Objective multi-century historical event ledger and single-custodian artifact chain.
+  3. **NPC $\mathcal{K}$ vs. $\Theta$:** Side-by-side comparison of real $\Theta$ truth against subjective `author_npc_parchment_map` beliefs.
   4. **Simulated:** Live chamber gas concentrations, acid mine drainage pH, Hoek-Brown roof safety factor, faction holds, and ecological regions.
-- **Reversible SDF Sculpting:** Click **`Carve Dcal`**, **`Undo`**, and **`Redo`** to sculpt persistent 3D rock geometry in real time.
+- **Persistent `.islwe` Sculpting:** Click **`Carve Dcal`**, **`Undo`**, **`Redo`**, and **`Save World`** (or pass `--world <in.islwe>` / `--save-out <out.islwe>`) to persist sculpted 3D rock edits across sessions.

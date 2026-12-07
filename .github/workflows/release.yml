@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   VULKAN_SDK_VERSION: "1.4.363.1"
@@ -17,6 +18,7 @@ jobs:
   package-windows:
     name: Build & Package Windows x64 Release
     runs-on: windows-2025
+    timeout-minutes: 45
     outputs:
       tag: ${{ steps.pkg.outputs.tag }}
       zip: ${{ steps.pkg.outputs.zip }}
@@ -58,7 +60,7 @@ jobs:
           Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
 
       - name: Setup MSVC x64 Developer Command Prompt
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
 
@@ -78,6 +80,27 @@ jobs:
           cmake --preset release -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build --preset release
           ctest --preset release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_golden_hashes.py --build-dir build/release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cross-build Release determinism & DLL import verification (Windows x64)
+        shell: pwsh
+        run: |
+          cmake -B build/release-verify -G Ninja -DCMAKE_BUILD_TYPE=Release -DISLWE_ENABLE_GPU_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/release-verify --target islwe_headless islwe_game islwe_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_golden_hashes.py --build-dir build/release-verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($e in @(
+            "build\release\apps\game\islwe_game.exe",
+            "build\release\apps\headless\islwe_headless.exe"
+          )) {
+            Write-Host "=== DLL imports for $e ==="
+            dumpbin /dependents $e
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Verify executable versions and package Windows x64 archive
         id: pkg
@@ -141,6 +164,7 @@ jobs:
   package-linux:
     name: Build, Smoke-Test & Package Linux x64 Release
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     outputs:
       tag: ${{ steps.pkg.outputs.tag }}
       tarball: ${{ steps.pkg.outputs.tarball }}
@@ -169,6 +193,22 @@ jobs:
             -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build --preset release
           ctest --preset release --output-on-failure
+          python3 scripts/verify_golden_hashes.py --build-dir build/release
+
+      - name: Cross-build Release determinism & binary hash verification (Linux x64)
+        run: |
+          cmake -B build/release-verify -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/release-verify --target islwe_headless islwe_game islwe_bench
+          python3 scripts/verify_golden_hashes.py --build-dir build/release-verify
+          for rel in apps/headless/islwe_headless apps/game/islwe_game apps/bench/islwe_bench; do
+            h1="$(sha256sum "build/release/$rel" | awk '{print $1}')"
+            h2="$(sha256sum "build/release-verify/$rel" | awk '{print $1}')"
+            echo "$rel: build1=$h1 build2=$h2"
+          done
 
       - name: Package and smoke-test Linux x64 release tarball (Weston & Xvfb)
         id: pkg
@@ -196,7 +236,26 @@ jobs:
     needs: [package-windows, package-linux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
+      - name: Verify CI workflow is green for tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUNS_JSON="$(gh run list --repo "${{ github.repository }}" --workflow ci.yml --commit "${{ github.sha }}" --limit 20 --json status,conclusion,databaseId,url)"
+          echo "$RUNS_JSON"
+          python3 - "$RUNS_JSON" <<'PY'
+          import json, sys
+          runs = json.loads(sys.argv[1])
+          if not runs:
+              print("ERROR: No completed CI workflow run found for tagged commit; run CI before publishing a release.", file=sys.stderr)
+              sys.exit(1)
+          if not any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+              print("ERROR: CI workflow has not succeeded for tagged commit.", file=sys.stderr)
+              sys.exit(1)
+          print("OK: Verified green CI workflow run for tagged commit.")
+          PY
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -220,14 +279,25 @@ jobs:
           python3 scripts/extract_release_notes.py "${{ needs.package-windows.outputs.tag }}" --out release-assets/release_notes.md
           cat release-assets/release_notes.md
 
-      - name: Create GitHub Release with Windows & Linux archives
+      - name: Create or update GitHub Release with Windows & Linux archives (idempotent)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.package-windows.outputs.tag }}"
-          gh release create "$TAG" \
-            "release-assets/${{ needs.package-windows.outputs.zip }}" \
-            "release-assets/${{ needs.package-linux.outputs.tarball }}" \
-            "release-assets/SHA256SUMS.txt" \
-            --title "Procedural-Dungeons ${TAG}" \
-            --notes-file release-assets/release_notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "release-assets/${{ needs.package-windows.outputs.zip }}" \
+              "release-assets/${{ needs.package-linux.outputs.tarball }}" \
+              "release-assets/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "$TAG" \
+              --title "Procedural-Dungeons ${TAG}" \
+              --notes-file release-assets/release_notes.md
+          else
+            gh release create "$TAG" \
+              "release-assets/${{ needs.package-windows.outputs.zip }}" \
+              "release-assets/${{ needs.package-linux.outputs.tarball }}" \
+              "release-assets/SHA256SUMS.txt" \
+              --title "Procedural-Dungeons ${TAG}" \
+              --notes-file release-assets/release_notes.md
+          fi

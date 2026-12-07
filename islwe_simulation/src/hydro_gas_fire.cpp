@@ -45,7 +45,7 @@ inline void update_sealed_air_bell_pressure(world::HydroChamberNode& c) noexcept
     const std::int64_t v_min = std::max<std::int64_t>(1'000LL, c.capacity_mL / 20LL);
     const std::int64_t v_gas = std::max(v_min, c.capacity_mL - c.water_mL);
 
-    // True Boyle's / Ideal Gas Law (§8.1.3, AP4-B3):
+    // True Boyle's / Ideal Gas Law (§8.1, AP4-B3):
     // P [Pa] = (n_tot [umol] * R [8.31446 J/(mol*K)] * T [mK]) / (V_gas [mL] * 1,000)
     //        = (n_tot_umol * 8314 * T_mK) / (V_gas_mL * 1,000,000)
     std::int64_t n_tot_umol = 0;

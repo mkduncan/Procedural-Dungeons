@@ -458,7 +458,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         w.Hcal.chambers.push_back(ch_s);
     }
 
-    // Instantiate all 4 canonical hydraulic conduit models (§8.1.2, AP4-D2):
+    // Instantiate all 4 canonical hydraulic conduit models (§8.1, AP4-D2):
     // 0: FreeSurfaceWeir (0 <-> 1), 1: SluiceGate (1 <-> 2), 2: SubmergedOrifice (0 <-> 3), 3: PressurizedPipe (2 <-> 3)
     w.Hcal.conduits.push_back(
         world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 11'000, 160, 65535, 120, 0, 0});

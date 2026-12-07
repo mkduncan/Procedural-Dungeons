@@ -12,9 +12,10 @@
       "headless_lod0_hash": "5791c03105b498cfb4f671a4030ac8f43e81fa571047f32c26fd0e65343e7a6d",
       "headless_lod1_hash": "7aac8b05b1fcab6a2497f01b5fd73debbfcfe32ce89ada7385a11fd056d53abd",
       "headless_lod2_hash": "1c5fbe980cba0bb9e3a5e45c029b9eb6777ed6be0012921c41baf4348c095747",
-      "headless_sdf_hash": null,
+      "headless_sdf_hash": "124535c3ce65d5f28a9f24e974fa7ce397d888d2f51a3803bb11993d20ffc55d",
       "identity_hash": "f6d7d126fb8efcc4aec26896729fde387a3eaad7e29d181dc019e11cdc4e99dc",
-      "simulate_200_hash": "b82028a70e5a8446b3cfaf233810158097fc0a88e2bd01afcec1725abb0ba308"
+      "simulate_200_hash": "b82028a70e5a8446b3cfaf233810158097fc0a88e2bd01afcec1725abb0ba308",
+      "simulate_heavy_80_hash": "22622207bf738dda1e7cd7b871d9441853cf7dff1f39d969fa8fa09930631dc0"
     },
     "2026": {
       "audio_mix_hash": "4e777feb592422c5fa2712a13053e3e9f4b77c6b746eb561d2a36fd3fa04b3b0",
@@ -27,9 +28,10 @@
       "headless_lod0_hash": "db3954a6192a1bbf1fe7b49d9d25118c368112e148fa36491d991500005c31c7",
       "headless_lod1_hash": "ed16730e916fc3827b410d172dba23bd18f038fad30a1ec6b196eb8b0fe12d0e",
       "headless_lod2_hash": "d8ec00c4805e5a0d14bc681ac02985fd777deb46f17292459c64ba8aadcfb238",
-      "headless_sdf_hash": null,
+      "headless_sdf_hash": "77ec3dc9111d2f8a18acef3b7edb83f6d9a9211234edad3185b7a154e2b3b125",
       "identity_hash": "fc96bb40196b048802e8645bbb5680a17bddbfa67f2de75b294d5446ad76e9e5",
-      "simulate_200_hash": "3d0e9d076dfc83adbe6d0cbfedff0224127a0c05945aef8dfca0f4a825743f17"
+      "simulate_200_hash": "3d0e9d076dfc83adbe6d0cbfedff0224127a0c05945aef8dfca0f4a825743f17",
+      "simulate_heavy_80_hash": "9e81a042666325bd5b60abd059c4230309e9b2105feeeb11b61f8a6128fa3d7f"
     },
     "42": {
       "audio_mix_hash": "7b28f2c671031bbc1af31f10cc591bfbdbf35e8fe568f8b53405dae63a7719dc",
@@ -42,9 +44,10 @@
       "headless_lod0_hash": "668fa9fbf76261de96ebd03572a9e85dd1e84b2bd7fb6aff10895392a0a14454",
       "headless_lod1_hash": "7df8a8dc8203f64a3db89efe53a0c40b855336262c46be6233b2f5d4186a4288",
       "headless_lod2_hash": "5c09200c4dbf67217427fb678ce25ec28f945a6fb53091985abe9e090b3887bc",
-      "headless_sdf_hash": null,
+      "headless_sdf_hash": "8e9e2d04bdac8aefb8b08344364ac392ae67098316f30e8f4117987c2ef62fec",
       "identity_hash": "2107f99751a673a227d37a6da7e2eb26ba22d312047099bbfd7a07c2f9eed182",
-      "simulate_200_hash": "9b1fb9744460a329844307a55e55a70d4b699e5e3f0b3de83993c7a437e513b8"
+      "simulate_200_hash": "9b1fb9744460a329844307a55e55a70d4b699e5e3f0b3de83993c7a437e513b8",
+      "simulate_heavy_80_hash": "15ff23d530a1e8531d1075fc9c6eac1521a25a17a52955938632d5111f2692d3"
     },
     "777": {
       "audio_mix_hash": "96f75f8a74eb396cc9091fb3a36acbaa3cdb05c9a9802f682cf8c4bbc7c8993f",
@@ -57,9 +60,10 @@
       "headless_lod0_hash": "fabafe9111374a06f61c4174a29ec93d63d24290dd482f7f46265c0e36e3318b",
       "headless_lod1_hash": "397643a994e2cf77ca12170e7708df3414ad2bd09d3378d02d7d2ba3236312e2",
       "headless_lod2_hash": "e5c9e98072fac0a39c00e83e8ee867ff5423703a9cc5bd8b426ae4a6fd062d3a",
-      "headless_sdf_hash": null,
+      "headless_sdf_hash": "207687979d38d13a1a353c4fd5ee58eb94b219cb6118e4d1ceb35b70c3c78b31",
       "identity_hash": "ea436f8711e6786e5aac1a9011851e30582f12001534a8ae725936bf67781065",
-      "simulate_200_hash": "7909b196efe058ad7df4810a2d1c945afc3acdc64de10593d64340965d005483"
+      "simulate_200_hash": "7909b196efe058ad7df4810a2d1c945afc3acdc64de10593d64340965d005483",
+      "simulate_heavy_80_hash": "7e7e3b503c923efa489d460765d18c6af21ac487b8a3e633595e69a3c5bdc2fd"
     },
     "99999": {
       "audio_mix_hash": "8433e9b356ae2c4e2c5139f5d9412443aab3c9b7e37fb08f903a7e80f83c0c76",
@@ -72,9 +76,10 @@
       "headless_lod0_hash": "2f42f22f3873eb7b4030397f3b971f564c7e6693a2013bf072057610e34f46e1",
       "headless_lod1_hash": "c9ff5d4f05b8b521976fc834de224bf55f72d3838927500d7903d11f1c1d1f17",
       "headless_lod2_hash": "a2f2e27410ef774266a6cde4db61f894e337740d163fdbbcfd79531fd0ab1681",
-      "headless_sdf_hash": null,
+      "headless_sdf_hash": "845e5c210aef25eb549ad96d9bcb58ce34bdf35e87b1818d9e50a2920db8a827",
       "identity_hash": "65a971dee25b5cca118db5770836637c6dab668076e6dd4b0543ae1d16e90bde",
-      "simulate_200_hash": "c9397d7a711bb4a365aa33c57c78b4a77498a2f4677cf562f55ab00397177d2c"
+      "simulate_200_hash": "c9397d7a711bb4a365aa33c57c78b4a77498a2f4677cf562f55ab00397177d2c",
+      "simulate_heavy_80_hash": "561379ebdf716e77bf39b58aa06aeb37974bd3fa92c4f341f12865a24cb72567"
     }
   }
 }

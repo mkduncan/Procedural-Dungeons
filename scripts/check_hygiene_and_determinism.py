@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Enforce source encoding hygiene (UTF-8, no BOM, LF) and determinism invariants across tracked C++ sources."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".sh", ".vert", ".frag"}
+
+AUTHORITATIVE_PREFIXES = (
+    "islwe_core/",
+    "islwe_math/",
+    "islwe_config/",
+    "islwe_geometry/",
+    "islwe_world/",
+    "islwe_generation/",
+    "islwe_persistence/",
+    "islwe_physics/",
+    "islwe_navigation/",
+    "islwe_simulation/",
+)
+
+AUTHORITATIVE_EXACT_FILES = {
+    "islwe_media/src/voice_klatt.cpp",
+    "apps/game/infinite_world_planning.cpp",
+    "apps/game/infinite_world_sdf.cpp",
+    "apps/game/infinite_world_meshing.cpp",
+    "apps/game/infinite_world_physics.cpp",
+    "apps/game/infinite_world_entities.cpp",
+    "apps/game/infinite_world_interactions.cpp",
+    "apps/game/infinite_world_spawning.cpp",
+}
+
+CMATH_TRANSCENDENTAL_RE = re.compile(
+    r"\bstd::(sin|cos|tan|asin|acos|atan|atan2|pow|exp|log|log2|log10|hypot)\s*\("
+)
+STABLE_ID_REINTERPRET_RE = re.compile(
+    r"reinterpret_cast\s*<[^>]*>\s*\([^)]*(StableId|stable_id|world_id|\.id\b)"
+)
+
+
+def list_tracked_files(repo_root: Path) -> list[str]:
+    out = subprocess.check_output(
+        ["git", "-C", str(repo_root), "ls-files"],
+        text=True,
+        encoding="utf-8",
+    )
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def is_authoritative_cpp(rel: str) -> bool:
+    if not rel.endswith((".cpp", ".hpp")):
+        return False
+    return rel.startswith(AUTHORITATIVE_PREFIXES) or rel in AUTHORITATIVE_EXACT_FILES
+
+
+def strip_line_comment(line: str) -> str:
+    idx = line.find("//")
+    return line if idx < 0 else line[:idx]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
+    args = ap.parse_args()
+    repo_root = args.repo_root.resolve()
+
+    tracked = list_tracked_files(repo_root)
+    errors: list[str] = []
+    checked_sources = 0
+    checked_auth = 0
+
+    for rel in tracked:
+        p = repo_root / rel
+        if not p.is_file():
+            continue
+        if p.suffix in SOURCE_SUFFIXES:
+            checked_sources += 1
+            raw = p.read_bytes()
+            if raw.startswith(b"\xef\xbb\xbf"):
+                errors.append(f"{rel}: contains UTF-8 BOM (forbidden by §2.1)")
+            if b"\r\n" in raw:
+                errors.append(f"{rel}: contains CRLF line endings (LF required by §2.1)")
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                errors.append(f"{rel}: invalid UTF-8 ({exc})")
+                continue
+
+            if is_authoritative_cpp(rel):
+                checked_auth += 1
+                in_block_comment = False
+                for lineno, line in enumerate(text.splitlines(), start=1):
+                    work = line
+                    if in_block_comment:
+                        end = work.find("*/")
+                        if end < 0:
+                            continue
+                        work = work[end + 2 :]
+                        in_block_comment = False
+                    while "/*" in work:
+                        s = work.find("/*")
+                        e = work.find("*/", s + 2)
+                        if e < 0:
+                            work = work[:s]
+                            in_block_comment = True
+                            break
+                        work = work[:s] + " " + work[e + 2 :]
+                    code = strip_line_comment(work)
+                    m_math = CMATH_TRANSCENDENTAL_RE.search(code)
+                    if m_math:
+                        errors.append(
+                            f"{rel}:{lineno}: authoritative code calls std::{m_math.group(1)} "
+                            "(use §3.3 Q16.16 deterministic evaluator)"
+                        )
+                    if rel.startswith(AUTHORITATIVE_PREFIXES) and STABLE_ID_REINTERPRET_RE.search(code):
+                        errors.append(
+                            f"{rel}:{lineno}: raw-memory reinterpret_cast on StableId "
+                            "(use encode_stable_id_le per §3.1)"
+                        )
+
+    if errors:
+        print("Hygiene & determinism lint FAILED:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print(
+        f"OK: verified UTF-8/no-BOM/LF across {checked_sources} source files and "
+        f"zero <cmath> transcendentals / raw StableId casts across {checked_auth} authoritative C++ files."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

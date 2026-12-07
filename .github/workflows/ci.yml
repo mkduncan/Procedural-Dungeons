@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DETERMINISM_SEEDS: "42 108 777 2026 99999"
@@ -25,6 +25,7 @@ jobs:
   format-and-tidy:
     name: Format & Static Analysis (clang-format-18 / clang-tidy-18)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +40,12 @@ jobs:
           clang-format-18 --version
           clang-tidy-18 --version
           clang++-18 --version
+
+      - name: Check hygiene, determinism lint, specification sync & documentation drift
+        run: |
+          python3 scripts/check_hygiene_and_determinism.py
+          python3 scripts/sync_spec.py --check
+          python3 scripts/verify_doc_counts.py
 
       - name: Check C++ formatting (clang-format-18)
         run: |
@@ -64,6 +71,7 @@ jobs:
   windows-msvc:
     name: Windows x64 (MSVC Determinism)
     runs-on: windows-2025
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,7 +112,7 @@ jobs:
           & "$sdk\Bin\glslc.exe" --version
 
       - name: Setup MSVC x64 Developer Command Prompt
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
 
@@ -124,15 +132,19 @@ jobs:
           cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build --preset determinism
 
-      - name: Run per-gate CTest suite and README --skip-gpu command (Gates 1-7; hosted runner has no GPU)
+      - name: Run per-gate CTest suite and verify --skip-gpu semantics (Gates 1-7; hosted runner has no GPU)
         shell: pwsh
         run: |
           ctest --preset determinism --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "build\determinism\tests\islwe_tests\islwe_tests.exe" --skip-gpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "build\determinism\tests\islwe_tests\islwe_tests.exe" --gate 8 --skip-gpu
+          if ($LASTEXITCODE -ne 77) {
+            throw "Expected exit code 77 (SKIP_RETURN_CODE) for --gate 8 --skip-gpu, got $LASTEXITCODE"
+          }
 
-      - name: Run CLI, version, smoke, median budget/bench, replay, and determinism checks
+      - name: Run CLI, version/help, golden hashes, smoke, bench regression, replay, and negative-arg checks
         shell: pwsh
         run: |
           $bin = "build\determinism\apps"
@@ -148,7 +160,12 @@ jobs:
           )) {
             & "$bin\$exe" --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$bin\$exe" --help | Out-Null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          python scripts/verify_golden_hashes.py --build-dir build/determinism
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $det42 = & "$bin\game\islwe_game.exe" --determinism-check --seed 42 --threads 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $det42
@@ -167,8 +184,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $benchJson
           [System.IO.File]::WriteAllText("$PWD\bench-windows-msvc.json", $benchJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
+          python scripts/generate_bench_table.py --compare-current bench-windows-msvc.json --runner-key windows_msvc --tolerance 3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           & "$bin\game\islwe_game.exe" --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\game\islwe_game.exe" --slice --seed 42
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\showcase\islwe_showcase.exe" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -178,10 +199,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\worldtool\islwe_worldtool.exe" slo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" seedscan --start 1 --count 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\mediagen\islwe_mediagen.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\assetc\islwe_assetc.exe" --help | Out-Null
+
+          $wfile = "$env:RUNNER_TEMP\ci_msvc_world.islwe"
+          & "$bin\headless\islwe_headless.exe" genesis --seed 42 --years 200 --world $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\headless\islwe_headless.exe" stats --world $wfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\headless\islwe_headless.exe" region --seed 42 --chunk 0 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\headless\islwe_headless.exe" audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" diff $wfile $wfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" compact $wfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" drop-caches $wfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\worldtool\islwe_worldtool.exe" repair $wfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $pakDir = "$env:RUNNER_TEMP\ci_pak_src"
+          New-Item -ItemType Directory -Force -Path $pakDir | Out-Null
+          Set-Content -Encoding Ascii -NoNewline -Path "$pakDir\manifest.json" -Value '{"pack":"ci_smoke"}'
+          $pakOut = "$env:RUNNER_TEMP\ci_smoke.islwepak"
+          & "$bin\assetc\islwe_assetc.exe" pack --in $pakDir --out $pakOut --id ci.smoke.pack --rank 10
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\assetc\islwe_assetc.exe" verify $pakOut
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           & "$bin\headless\islwe_headless.exe" record --seed 42 --ticks 20 --out "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\ci_msvc.replay.json"
@@ -190,6 +239,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Negative CLI validation checks (must exit 2 on bad args / missing replay)
+          & "$bin\headless\islwe_headless.exe" genesis --seed abc | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for --seed abc, got $LASTEXITCODE" }
+          & "$bin\headless\islwe_headless.exe" genesis --preset invalid_preset | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for invalid preset, got $LASTEXITCODE" }
+          & "$bin\game\islwe_game.exe" --verify-budgets --quality invalid_tier | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for invalid quality, got $LASTEXITCODE" }
+          & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing replay, got $LASTEXITCODE" }
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
         shell: pwsh
@@ -245,6 +304,7 @@ jobs:
   linux-gcc:
     name: Linux x64 (GCC 14 Determinism)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,6 +340,14 @@ jobs:
           ctest --preset determinism --output-on-failure
           ./build/determinism/tests/islwe_tests/islwe_tests | tee test_counts_gcc.log
           python3 scripts/verify_doc_counts.py --test-log test_counts_gcc.log
+          set +e
+          ./build/determinism/tests/islwe_tests/islwe_tests --gate 8 --skip-gpu
+          rc=$?
+          set -e
+          if [ "$rc" -ne 77 ]; then
+            echo "Expected exit code 77 (SKIP_RETURN_CODE) for --gate 8 --skip-gpu, got $rc" >&2
+            exit 1
+          fi
 
       - name: Run Gate 8 under Khronos Vulkan Validation Layers (Mesa Lavapipe)
         env:
@@ -289,7 +357,7 @@ jobs:
         run: |
           ./build/determinism/tests/islwe_tests/islwe_tests --gate 8
 
-      - name: Run CLI, smoke, median budget/bench, replay, Xvfb XCB, Weston Wayland, and Linux tarball smoke checks
+      - name: Run CLI, smoke, golden hashes, bench regression, replay, Xvfb XCB, Weston Wayland, and Linux tarball smoke checks
         env:
           LP_NUM_THREADS: "2"
         run: |
@@ -304,7 +372,9 @@ jobs:
             assetc/islwe_assetc \
             bench/islwe_bench; do
             "$BIN/$exe" --version
+            "$BIN/$exe" --help >/dev/null
           done
+          python3 scripts/verify_golden_hashes.py --build-dir build/determinism
           D42="$("$BIN/game/islwe_game" --determinism-check --seed 42 --threads 4)"
           D2026="$("$BIN/game/islwe_game" --determinism-check --seed 2026 --threads 4)"
           echo "$D42"
@@ -313,17 +383,49 @@ jobs:
 
           "$BIN/game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
           "$BIN/bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
+          python3 scripts/generate_bench_table.py --compare-current bench-linux-gcc.json --runner-key linux_gcc --tolerance 3.0
           "$BIN/game/islwe_game" --smoke
+          "$BIN/game/islwe_game" --slice --seed 42
+          "$BIN/game/islwe_game" --inspect-presentation
           "$BIN/showcase/islwe_showcase" --smoke
           "$BIN/editor/islwe_editor"
           "$BIN/worldtool/islwe_worldtool" conformance
           "$BIN/worldtool/islwe_worldtool" slo
+          "$BIN/worldtool/islwe_worldtool" seedscan --start 1 --count 4
           "$BIN/mediagen/islwe_mediagen"
-          "$BIN/assetc/islwe_assetc" --help >/dev/null
+          "$BIN/headless/islwe_headless" genesis --seed 42 --years 200 --world /tmp/ci_gcc_world.islwe
+          "$BIN/headless/islwe_headless" stats --world /tmp/ci_gcc_world.islwe
+          "$BIN/headless/islwe_headless" region --seed 42 --chunk 0 0
+          "$BIN/headless/islwe_headless" audit
+          "$BIN/worldtool/islwe_worldtool" diff /tmp/ci_gcc_world.islwe /tmp/ci_gcc_world.islwe
+          "$BIN/worldtool/islwe_worldtool" compact /tmp/ci_gcc_world.islwe
+          "$BIN/worldtool/islwe_worldtool" drop-caches /tmp/ci_gcc_world.islwe
+          "$BIN/worldtool/islwe_worldtool" repair /tmp/ci_gcc_world.islwe
+          mkdir -p /tmp/ci_gcc_pak_src
+          printf '{"pack":"ci_smoke"}' > /tmp/ci_gcc_pak_src/manifest.json
+          "$BIN/assetc/islwe_assetc" pack --in /tmp/ci_gcc_pak_src --out /tmp/ci_gcc_smoke.islwepak --id ci.smoke.pack --rank 10
+          "$BIN/assetc/islwe_assetc" verify /tmp/ci_gcc_smoke.islwepak
           "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_gcc.replay.json
           "$BIN/headless/islwe_headless" replay --file /tmp/ci_gcc.replay.json
           "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
           "$BIN/game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
+
+          # Negative CLI validation checks (must exit 2)
+          for bad in \
+            "$BIN/headless/islwe_headless genesis --seed abc" \
+            "$BIN/headless/islwe_headless genesis --preset invalid_preset" \
+            "$BIN/game/islwe_game --verify-budgets --quality invalid_tier" \
+            "$BIN/game/islwe_game --replay-file /tmp/does_not_exist_replay.json"; do
+            set +e
+            # shellcheck disable=SC2086
+            $bad >/dev/null 2>&1
+            rc=$?
+            set -e
+            if [ "$rc" -ne 2 ]; then
+              echo "Expected exit 2 for '$bad', got $rc" >&2
+              exit 1
+            fi
+          done
 
           echo "=== Xvfb XCB + ALSA null launcher verification (asserting platform_backend=xcb) ==="
           for entry in "launch_game.sh:--frames 2 --seed 42" "launch_qa_showcase.sh:--frames 2" "launch_editor.sh:--frames 2"; do
@@ -411,6 +513,7 @@ jobs:
   linux-clang:
     name: Linux x64 (Clang 18 Determinism)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -473,10 +576,13 @@ jobs:
             assetc/islwe_assetc \
             bench/islwe_bench; do
             "$BIN/$exe" --version
+            "$BIN/$exe" --help >/dev/null
           done
+          python3 scripts/verify_golden_hashes.py --build-dir build/determinism
           "$BIN/game/islwe_game" --determinism-check --seed 42 --threads 4
           "$BIN/game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-clang.json
           "$BIN/bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-clang.json
+          python3 scripts/generate_bench_table.py --compare-current bench-linux-clang.json --runner-key linux_clang --tolerance 3.0
           "$BIN/game/islwe_game" --smoke
           "$BIN/showcase/islwe_showcase" --smoke
           "$BIN/editor/islwe_editor"
@@ -568,8 +674,9 @@ jobs:
             budgets-linux-clang.json
 
   linux-sanitizers:
-    name: Linux x64 (Clang 18 ASan + LSan + UBSan)
+    name: Linux x64 (Clang 18 ASan + LSan + UBSan + Fuzzers)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -619,10 +726,139 @@ jobs:
           test -n "$LVP_LIB" && test -f "$LVP_LIB"
           LD_PRELOAD="$LVP_LIB" ctest --preset sanitizer -R gate_8 --output-on-failure
 
+      - name: Build and smoke-run libFuzzer targets (5 parser/container fuzzers, 15 s each)
+        env:
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+        run: |
+          cmake -B build/fuzz -G Ninja \
+            -DCMAKE_BUILD_TYPE=Dev \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_SANITIZE=ON \
+            -DISLWE_BUILD_FUZZERS=ON
+          cmake --build build/fuzz --target \
+            fuzz_container_v2 fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak
+          for tgt in fuzz_container_v2 fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak; do
+            CORPUS="tests/fuzz/corpus/$tgt"
+            mkdir -p "$CORPUS"
+            echo "=== Running libFuzzer smoke: $tgt ==="
+            "./build/fuzz/tests/fuzz/$tgt" "$CORPUS" -max_total_time=15 -max_len=65536 -print_final_stats=1
+          done
+
+  linux-tsan:
+    name: Linux x64 (Clang 18 ThreadSanitizer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang 18, Ninja, and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 llvm-18 libclang-rt-18-dev ninja-build cmake python3
+          clang++-18 --version
+
+      - name: Configure and build headless suite with ThreadSanitizer
+        run: |
+          cmake -B build/tsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Dev \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/tsan
+
+      - name: Run Gates 1-7 and multi-threaded determinism workloads under TSan
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          ctest --test-dir build/tsan --output-on-failure
+          ./build/tsan/apps/game/islwe_game --determinism-check --seed 42 --threads 4
+          ./build/tsan/apps/headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
+
+  cross-config-determinism:
+    name: Cross-Config Determinism (Dev == Release == Determinism == Headless)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake libvulkan-dev \
+            libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev glslang-tools python3
+
+      - name: Build Dev, Release, Determinism, and Headless presets and verify golden hashes match
+        run: |
+          for preset in dev release determinism headless; do
+            echo "=== Configuring & building preset: $preset ==="
+            cmake --preset "$preset" \
+              -DCMAKE_C_COMPILER=gcc-14 \
+              -DCMAKE_CXX_COMPILER=g++-14 \
+              -DISLWE_ENABLE_GPU_TESTS=OFF
+            cmake --build --preset "$preset" --target islwe_headless islwe_game islwe_bench
+            python3 scripts/verify_golden_hashes.py --build-dir "build/$preset"
+          done
+
+  linux-coverage:
+    name: Linux x64 (Clang 18 LLVM Source Coverage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Clang 18, LLVM 18 coverage tools, Ninja, and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 llvm-18 libclang-rt-18-dev ninja-build cmake python3
+
+      - name: Configure and build headless suite with source-based coverage
+        run: |
+          cmake -B build/coverage -G Ninja \
+            -DCMAKE_BUILD_TYPE=Dev \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-O1 -g -fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/coverage --target islwe_tests
+
+      - name: Run Gates 1-7 and publish per-library line & branch coverage report
+        env:
+          LLVM_PROFILE_FILE: build/coverage/islwe-%p.profraw
+        run: |
+          ./build/coverage/tests/islwe_tests/islwe_tests
+          llvm-profdata-18 merge -sparse build/coverage/islwe-*.profraw -o build/coverage/islwe.profdata
+          llvm-cov-18 report ./build/coverage/tests/islwe_tests/islwe_tests \
+            -instr-profile=build/coverage/islwe.profdata \
+            -ignore-filename-regex='(tests/|/usr/)' | tee coverage-summary.txt
+          {
+            echo "### LLVM Source-Based Coverage Summary (Gates 1-7, Headless Suite)"
+            echo ""
+            echo '```text'
+            tail -n 60 coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   cross-compiler-determinism:
     name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
     needs: [windows-msvc, linux-gcc, linux-clang]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Download MSVC hashes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

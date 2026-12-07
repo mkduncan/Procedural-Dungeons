@@ -19,7 +19,7 @@ namespace {
 //   - Per-clause ToBI / Fujisaki intonation phrases (L-H% comma continuation rise + F0 reset,
 //     !H* downstepped nuclear accents, L-L% declarative cadence, L* H-H% yes/no questions,
 //     WH-question focus peak, and H*! emphatic exclamations)
-//   - 744-word CMU-stressed ARPAbet lexicon (0=unstressed/reduced, 1=primary, 2=secondary)
+//   - 744-word author-curated lexicon in standard ARPAbet stress notation (0=unstressed/reduced, 1=primary, 2=secondary)
 //   - Connected-speech allophony: intervocalic alveolar tap [ɾ] ("water", "steady"),
 //     post-/s/ stop de-aspiration ("stone", "stalker"), unreleased/soft coda stops ("rock", "deep")
 //   - Nasal pole-zero anti-resonator notch (FNZ/FNP) with anticipatory vowel nasalization

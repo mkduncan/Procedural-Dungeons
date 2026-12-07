@@ -179,9 +179,39 @@ def render_table(data: dict) -> str:
     ))
     lines.append("")
     lines.append(
-        "> **Caveat on frame-time measurements:** Linux CI renders offscreen on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. The Part 19 `60 FPS` (`16.6 ms`) interactive target on desktop GPU hardware is **not verified in CI**; local integrated/discrete GPU measurements are reported separately in the rightmost column."
+        "> **Caveat on CI measurements:** Linux CI runs offscreen rendering on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so Linux CI working-set RAM includes the Lavapipe driver footprint (whereas GPU-less Windows CI does not) and Linux CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. The Part 19 `60 FPS` (`16.6 ms`) interactive target applies to mid-range discrete desktop GPUs and is **not verified in CI**; the baseline `v2.2.0` local Intel Iris Xe integrated-GPU capture above measured `~56.5–59.2 ms` (`~17 FPS`) at `1280×720` High before per-chunk static GPU buffer optimization."
     )
     return "\n".join(lines)
+
+
+def compare_current_bench(baseline_data: dict, current_path: Path, runner_key: str, tolerance: float) -> list[str]:
+    errors: list[str] = []
+    cur = json.loads(current_path.read_text(encoding="utf-8"))
+    ref_runner = baseline_data.get("ci", {}).get(runner_key)
+    if not ref_runner:
+        return [f"Runner key '{runner_key}' not found in baseline ci_benchmarks.json"]
+    ref = ref_runner.get("bench", {})
+    checks = [
+        ("sim_tick_avg_us", 4000),
+        ("audio_block_avg_us", 600),
+        ("chunk_lod0_mesh_us", 85000),
+        ("working_set_bytes", 671088640),
+    ]
+    for key, hard_budget in checks:
+        if key not in cur or key not in ref:
+            continue
+        c_val = float(cur[key])
+        r_val = float(ref[key])
+        limit = min(float(hard_budget), max(r_val * tolerance, r_val + 150.0))
+        if c_val > float(hard_budget):
+            errors.append(f"{runner_key}.{key}={c_val:.0f} exceeds hard budget {hard_budget}")
+        elif c_val > limit:
+            errors.append(
+                f"{runner_key}.{key}={c_val:.0f} regressed beyond {tolerance:.1f}x baseline ({r_val:.0f}; limit {limit:.0f})"
+            )
+    if cur.get("audio_underflows", 0) != 0:
+        errors.append(f"{runner_key}.audio_underflows={cur.get('audio_underflows')} (must be 0)")
+    return errors
 
 
 def main() -> int:
@@ -189,9 +219,21 @@ def main() -> int:
     ap.add_argument("--data", type=Path, default=Path("docs/benchmarks/ci_benchmarks.json"))
     ap.add_argument("--readme", type=Path, default=Path("README.md"))
     ap.add_argument("--check", action="store_true", help="Verify README.md matches generated table without modifying it")
+    ap.add_argument("--compare-current", type=Path, default=None, help="Compare a fresh islwe_bench JSON against baseline")
+    ap.add_argument("--runner-key", default="windows_msvc", help="CI baseline runner key for --compare-current")
+    ap.add_argument("--tolerance", type=float, default=3.0, help="Allowed regression multiplier vs baseline")
     args = ap.parse_args()
 
     data = json.loads(args.data.read_text(encoding="utf-8"))
+    if args.compare_current is not None:
+        errs = compare_current_bench(data, args.compare_current, args.runner_key, args.tolerance)
+        if errs:
+            print("Benchmark regression check FAILED:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(f"OK: {args.compare_current} within {args.tolerance:.1f}x of baseline '{args.runner_key}' and hard budgets.")
+        return 0
     rendered = render_table(data)
     readme = args.readme.read_text(encoding="utf-8")
 

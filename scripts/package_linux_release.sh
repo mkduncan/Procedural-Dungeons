@@ -87,6 +87,27 @@ EOF
 
 chmod +x "$PKG_DIR/play_game.sh" "$PKG_DIR/open_showcase.sh" "$PKG_DIR/open_editor.sh" "$PKG_DIR/bin/"*
 
+echo "=== Auditing Linux release shared-library dependencies (ldd allowlist) ==="
+ALLOW_RE='^(linux-vdso|ld-linux|libc|libm|libstdc\+\+|libgcc_s|libpthread|libdl|librt|libvulkan|libwayland-client|libffi|libxcb|libXau|libXdmcp|libbsd|libmd|libasound)(\.so|$)'
+for bin in "$PKG_DIR/bin/"*; do
+    ldd_out="$(ldd "$bin")"
+    if printf '%s\n' "$ldd_out" | grep -q 'not found'; then
+        echo "ERROR: unresolved shared library in $bin:" >&2
+        printf '%s\n' "$ldd_out" >&2
+        exit 1
+    fi
+    while IFS= read -r line; do
+        lib="$(printf '%s\n' "$line" | awk '{print $1}' | sed -E 's#^.*/##')"
+        [ -z "$lib" ] && continue
+        if ! printf '%s' "$lib" | grep -Eq "$ALLOW_RE"; then
+            echo "ERROR: disallowed shared library '$lib' linked by $bin" >&2
+            printf '%s\n' "$ldd_out" >&2
+            exit 1
+        fi
+    done <<< "$ldd_out"
+done
+echo "OK: all packaged Linux binaries link strictly against documented system libraries."
+
 TARBALL_NAME="Procedural-Dungeons-${TAG}-linux-x64.tar.gz"
 TARBALL_PATH="$OUT_DIR/$TARBALL_NAME"
 tar -C "$STAGE_ROOT" -czf "$TARBALL_PATH" "Procedural-Dungeons-${TAG}-linux-x64"
@@ -103,6 +124,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
 
     for bin in "$DIST/bin/"*; do
         "$bin" --version
+        "$bin" --help >/dev/null
     done
     "$DIST/bin/islwe_game" --smoke
     "$DIST/bin/islwe_headless" genesis --seed 42 --years 200 >/dev/null

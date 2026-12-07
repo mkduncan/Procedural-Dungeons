@@ -11,8 +11,14 @@ import sys
 from pathlib import Path
 
 
-GATE_LINE_RE = re.compile(r"->\s+Gate\s+(\d+)\s+\([^)]+\):\s+(\d+)/(\d+)\s+assertions passed\s+\((\d+)\s+failures\)")
-TOTAL_LINE_RE = re.compile(r"ISLWE Verification Suite:\s+(\d+)/(\d+)\s+assertions passed\s+\((\d+)\s+failures\)")
+GATE_LINE_RE = re.compile(
+    r"->\s+Gate\s+(\d+)\s+\([^)]+\):\s+(\d+)/(\d+)\s+assertions passed"
+    r"(?:\s+across\s+(\d+)\s+distinct check sites)?\s+\((\d+)\s+failures\)"
+)
+TOTAL_LINE_RE = re.compile(
+    r"ISLWE Verification Suite:\s+(\d+)/(\d+)\s+assertions passed"
+    r"(?:\s+across\s+(\d+)\s+distinct check sites)?\s+\((\d+)\s+failures\)"
+)
 SPEC_CITE_RE = re.compile(r"§(\d+(?:\.\d+)*)")
 
 BANNED_PHRASES = [
@@ -31,12 +37,14 @@ BANNED_PHRASES = [
 
 def count_klatt_lexicon_entries(repo_root: Path) -> int:
     src = (repo_root / "islwe_media" / "src" / "voice_klatt.cpp").read_text(encoding="utf-8")
-    m = re.search(r"static constexpr std::array<LexEntry,\s*(\d+)>\s*kLex\s*=", src)
+    m = re.search(r"static constexpr std::array<LexEntry,\s*(\d+)>\s*k(?:Klatt)?Lex(?:icon)?\s*=", src)
     if m:
         return int(m.group(1))
-    start = src.find("kLex")
+    start = src.find("kKlattLexicon")
     if start < 0:
-        raise RuntimeError("Could not locate kLex table in islwe_media/src/voice_klatt.cpp")
+        start = src.find("kLex")
+    if start < 0:
+        raise RuntimeError("Could not locate kKlattLexicon/kLex table in islwe_media/src/voice_klatt.cpp")
     brace = src.find("{", start)
     end = src.find("};", brace)
     if brace < 0 or end < 0:
@@ -98,26 +106,58 @@ def verify_spec_citations(repo_root: Path) -> tuple[int, list[str]]:
     return total_cites, errors
 
 
-def parse_test_log(log_path: Path) -> tuple[dict[int, int], int]:
+def parse_test_log(log_path: Path) -> tuple[dict[int, int], dict[int, int], int, int]:
     text = log_path.read_text(encoding="utf-8")
     gates: dict[int, int] = {}
+    sites: dict[int, int] = {}
     for m in GATE_LINE_RE.finditer(text):
         gate_num = int(m.group(1))
         passed = int(m.group(2))
         total = int(m.group(3))
-        failures = int(m.group(4))
-        if failures != 0 or passed != total:
-            raise RuntimeError(f"Gate {gate_num} had failures in {log_path}: {passed}/{total} ({failures} failures)")
+        gate_sites = int(m.group(4)) if m.group(4) is not None else 0
+        failures = int(m.group(5))
+        if failures != 0 or passed != total or total == 0:
+            raise RuntimeError(
+                f"Gate {gate_num} invalid or failed in {log_path}: {passed}/{total} ({failures} failures)"
+            )
         gates[gate_num] = total
+        sites[gate_num] = gate_sites
     mt = TOTAL_LINE_RE.search(text)
     if not mt:
         raise RuntimeError(f"Could not locate total assertion summary in {log_path}")
-    tot_pass, tot_all, tot_fail = int(mt.group(1)), int(mt.group(2)), int(mt.group(3))
-    if tot_fail != 0 or tot_pass != tot_all:
+    tot_pass, tot_all = int(mt.group(1)), int(mt.group(2))
+    tot_sites = int(mt.group(3)) if mt.group(3) is not None else sum(sites.values())
+    tot_fail = int(mt.group(4))
+    if tot_fail != 0 or tot_pass != tot_all or tot_all == 0:
         raise RuntimeError(f"Test suite had failures in {log_path}: {tot_pass}/{tot_all}")
     if sum(gates.values()) != tot_all:
         raise RuntimeError(f"Sum of gate counts ({sum(gates.values())}) != reported total ({tot_all})")
-    return gates, tot_all
+    return gates, sites, tot_all, tot_sites
+
+
+def verify_conformance_rollup(repo_root: Path) -> list[str]:
+    path = repo_root / "docs" / "CONFORMANCE.md"
+    if not path.is_file():
+        return ["docs/CONFORMANCE.md is missing"]
+    rows: list[tuple[str, list[int]]] = []
+    pat = re.compile(
+        r"^\| (Part A.*|Appendix \d|\*\*Total\*\*) \| [^|]+ \| "
+        r"\**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \|$"
+    )
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = pat.match(line)
+        if m:
+            rows.append((m.group(1), [int(m.group(i)) for i in range(2, 8)]))
+    if len(rows) != 10:
+        return [f"docs/CONFORMANCE.md expected 10 rollup rows, found {len(rows)}"]
+    errors: list[str] = []
+    for name, nums in rows:
+        if nums[0] != sum(nums[1:]):
+            errors.append(f"docs/CONFORMANCE.md row '{name}' total {nums[0]} != sum({nums[1:]})")
+    tot = [sum(r[1][i] for r in rows[:-1]) for i in range(6)]
+    if tot != rows[-1][1]:
+        errors.append(f"docs/CONFORMANCE.md Total row {rows[-1][1]} != column sum {tot}")
+    return errors
 
 
 def fmt_int(n: int) -> str:
@@ -140,7 +180,7 @@ def verify_readme_counts(readme: str, gates: dict[int, int], total: int, lex_cou
         if g not in gates:
             continue
         expected = fmt_int(gates[g])
-        pat = re.compile(rf"\|\s*`{target}`\s*\|[^|]+\|\s*`({re.escape(expected)})`\s*\|")
+        pat = re.compile(rf"\|\s*`{target}`\s*\|[^|]+\|(?:[^|]+\|)?\s*`({re.escape(expected)})`\s*\|")
         if not pat.search(readme):
             errors.append(f"README.md gate table mismatch for {target}: expected `{expected}`")
 
@@ -255,8 +295,19 @@ def main() -> int:
     errors.extend(cite_errors)
     errors.extend(verify_spec_recipe_count(repo_root, recipe_count))
     errors.extend(verify_banned_phrases(repo_root))
+    errors.extend(verify_conformance_rollup(repo_root))
     if not args.skip_version_check:
         errors.extend(verify_version_sync(repo_root))
+
+    for helper in ("check_hygiene_and_determinism.py", "sync_spec.py"):
+        helper_path = repo_root / "scripts" / helper
+        if helper_path.is_file():
+            cmd = [sys.executable, str(helper_path), "--repo-root", str(repo_root)]
+            if helper == "sync_spec.py":
+                cmd.append("--check")
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                errors.append(res.stderr.strip() or f"{helper} failed with exit code {res.returncode}")
 
     bench_data = repo_root / "docs" / "benchmarks" / "ci_benchmarks.json"
     if bench_data.exists():
@@ -280,9 +331,11 @@ def main() -> int:
         errors.append("docs/benchmarks/ci_benchmarks.json is missing")
 
     gates: dict[int, int] = {}
+    sites: dict[int, int] = {}
     total = 0
+    total_sites = 0
     if args.test_log is not None:
-        gates, total = parse_test_log(args.test_log)
+        gates, sites, total, total_sites = parse_test_log(args.test_log)
         readme = (repo_root / "README.md").read_text(encoding="utf-8")
         status = (repo_root / "docs" / "STATUS.md").read_text(encoding="utf-8")
         errors.extend(verify_readme_counts(readme, gates, total, lex_count, recipe_count))
@@ -294,10 +347,13 @@ def main() -> int:
             print(f"  - {e}", file=sys.stderr)
         return 1
 
-    gate_summary = f"{len(gates)} gates ({fmt_int(total)} assertions), " if gates else ""
+    gate_summary = (
+        f"{len(gates)} gates ({fmt_int(total)} assertions / {fmt_int(total_sites)} check sites), " if gates else ""
+    )
     print(
         f"OK: verified {gate_summary}{cite_count} § citations, Part 13 ({recipe_count} recipes), "
-        f"Klatt lexicon ({lex_count} entries), version sync, and banned-phrase audit."
+        f"Klatt lexicon ({lex_count} entries), CONFORMANCE rollup, spec sync, hygiene lint, version sync, "
+        f"and banned-phrase audit."
     )
     return 0
 
