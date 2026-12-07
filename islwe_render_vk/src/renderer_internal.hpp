@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <vector>
 
 namespace islwe::render {
@@ -34,6 +35,7 @@ struct VkBufferRes {
     VkBuffer buffer{VK_NULL_HANDLE};
     VkDeviceMemory memory{VK_NULL_HANDLE};
     VkDeviceSize capacity{0};
+    VkDeviceSize alloc_bytes{0};
     void* mapped{nullptr};
 };
 
@@ -43,8 +45,16 @@ struct VkImageRes {
     VkImageView view{VK_NULL_HANDLE};
     std::uint32_t width{0};
     std::uint32_t height{0};
+    VkDeviceSize alloc_bytes{0};
     VkFormat format{VK_FORMAT_UNDEFINED};
     VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
+};
+
+struct ChunkMeshGpu {
+    VkBufferRes vbo{};
+    VkBufferRes ibo{};
+    std::uint32_t index_count{0};
+    std::uint64_t generation{0};
 };
 
 struct VulkanRenderer::Impl {
@@ -80,7 +90,10 @@ struct VulkanRenderer::Impl {
     // Swapchain or Offscreen render targets
     VkSwapchainKHR swapchain{VK_NULL_HANDLE};
     VkFormat color_format{VK_FORMAT_B8G8R8A8_SRGB};
+    VkFormat depth_format{VK_FORMAT_D32_SFLOAT};
+    VkFormat shadow_format{VK_FORMAT_D16_UNORM};
     VkExtent2D extent{1440, 900};
+    bool target_supports_transfer_src{true};
     std::vector<VkImage> target_images;
     std::vector<VkImageView> target_views;
     std::vector<VkFramebuffer> main_framebuffers;
@@ -92,6 +105,7 @@ struct VulkanRenderer::Impl {
     std::uint32_t shadow_size{512};
     VkImage shadow_cube_image{VK_NULL_HANDLE};
     VkDeviceMemory shadow_cube_mem{VK_NULL_HANDLE};
+    VkDeviceSize shadow_cube_alloc_bytes{0};
     VkImageView shadow_cube_view{VK_NULL_HANDLE};
     std::array<VkImageView, 6> shadow_face_views{};
     std::array<VkFramebuffer, 6> shadow_framebuffers{};
@@ -119,11 +133,20 @@ struct VulkanRenderer::Impl {
     VkBufferRes lights_ubo{};
     VkBufferRes world_vbo{};
     VkBufferRes world_ibo{};
+    VkBufferRes instance_offset_vbo{};
     VkBufferRes hud_vbo{};
+    std::map<RenderChunkMeshKey, ChunkMeshGpu> chunk_meshes;
     VkImageRes albedo_ao_tex{};
     VkImageRes normal_rm_tex{};
     VkImageRes glyph_atlas_tex{};
     std::uint64_t uploaded_atlas_gen{0};
+    VkDeviceSize tracked_vram_bytes{0};
+    VkDeviceSize swapchain_est_bytes{0};
+
+    void sync_vram_telemetry() noexcept {
+        telem.allocated_vram_bytes = static_cast<std::uint64_t>(tracked_vram_bytes + swapchain_est_bytes);
+        telem.uploaded_chunk_meshes = static_cast<std::uint32_t>(chunk_meshes.size());
+    }
 
     void destroy_buffer(VkBufferRes& b) {
         if (b.mapped && b.memory) {
@@ -138,7 +161,14 @@ struct VulkanRenderer::Impl {
             vkFreeMemory(device, b.memory, nullptr);
             b.memory = VK_NULL_HANDLE;
         }
+        if (tracked_vram_bytes >= b.alloc_bytes) {
+            tracked_vram_bytes -= b.alloc_bytes;
+        } else {
+            tracked_vram_bytes = 0;
+        }
+        b.alloc_bytes = 0;
         b.capacity = 0;
+        sync_vram_telemetry();
     }
 
     void destroy_image(VkImageRes& img) {
@@ -154,7 +184,14 @@ struct VulkanRenderer::Impl {
             vkFreeMemory(device, img.memory, nullptr);
             img.memory = VK_NULL_HANDLE;
         }
+        if (tracked_vram_bytes >= img.alloc_bytes) {
+            tracked_vram_bytes -= img.alloc_bytes;
+        } else {
+            tracked_vram_bytes = 0;
+        }
+        img.alloc_bytes = 0;
         img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        sync_vram_telemetry();
     }
 
     bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBufferRes& out,
@@ -168,17 +205,73 @@ struct VulkanRenderer::Impl {
         VkMemoryRequirements mr{};
         vkGetBufferMemoryRequirements(device, out.buffer, &mr);
         const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, props);
-        if (mt == 0xFFFFFFFFu) return false;
+        if (mt == 0xFFFFFFFFu) {
+            destroy_buffer(out);
+            return false;
+        }
         auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
         ai.allocationSize = mr.size;
         ai.memoryTypeIndex = mt;
-        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) return false;
-        if (vkBindBufferMemory(device, out.buffer, out.memory, 0) != VK_SUCCESS) return false;
+        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) {
+            destroy_buffer(out);
+            return false;
+        }
+        out.alloc_bytes = mr.size;
+        tracked_vram_bytes += mr.size;
+        if (vkBindBufferMemory(device, out.buffer, out.memory, 0) != VK_SUCCESS) {
+            destroy_buffer(out);
+            return false;
+        }
         out.capacity = bi.size;
         if (map_persist) {
-            if (vkMapMemory(device, out.memory, 0, bi.size, 0, &out.mapped) != VK_SUCCESS) return false;
+            if (vkMapMemory(device, out.memory, 0, bi.size, 0, &out.mapped) != VK_SUCCESS) {
+                destroy_buffer(out);
+                return false;
+            }
         }
+        sync_vram_telemetry();
         return true;
+    }
+
+    bool create_static_buffer(const void* data, VkDeviceSize byte_count, VkBufferUsageFlags usage, VkBufferRes& out) {
+        if (!data || byte_count == 0u) return false;
+        // Prefer direct DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT on iGPU/ReBAR, else stage into DEVICE_LOCAL.
+        constexpr VkMemoryPropertyFlags kDirectFlags =
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        if (create_buffer(byte_count, usage, kDirectFlags, out, true)) {
+            std::memcpy(out.mapped, data, static_cast<std::size_t>(byte_count));
+            vkUnmapMemory(device, out.memory);
+            out.mapped = nullptr;
+            return true;
+        }
+        VkBufferRes stg{};
+        if (create_buffer(byte_count, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                          out, false) &&
+            create_buffer(byte_count, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stg, true)) {
+            std::memcpy(stg.mapped, data, static_cast<std::size_t>(byte_count));
+            VkCommandBuffer cb = begin_one_shot();
+            if (!cb) {
+                destroy_buffer(stg);
+                destroy_buffer(out);
+                return false;
+            }
+            VkBufferCopy cp{0u, 0u, byte_count};
+            vkCmdCopyBuffer(cb, stg.buffer, out.buffer, 1u, &cp);
+            end_one_shot(cb);
+            destroy_buffer(stg);
+            return true;
+        }
+        destroy_buffer(stg);
+        if (create_buffer(byte_count, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          out, true)) {
+            std::memcpy(out.mapped, data, static_cast<std::size_t>(byte_count));
+            vkUnmapMemory(device, out.memory);
+            out.mapped = nullptr;
+            return true;
+        }
+        return false;
     }
 
     bool create_image_2d(std::uint32_t w, std::uint32_t h, VkFormat fmt, VkImageUsageFlags usage,
@@ -198,12 +291,23 @@ struct VulkanRenderer::Impl {
         VkMemoryRequirements mr{};
         vkGetImageMemoryRequirements(device, out.image, &mr);
         const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (mt == 0xFFFFFFFFu) return false;
+        if (mt == 0xFFFFFFFFu) {
+            destroy_image(out);
+            return false;
+        }
         auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
         ai.allocationSize = mr.size;
         ai.memoryTypeIndex = mt;
-        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) return false;
-        if (vkBindImageMemory(device, out.image, out.memory, 0) != VK_SUCCESS) return false;
+        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) {
+            destroy_image(out);
+            return false;
+        }
+        out.alloc_bytes = mr.size;
+        tracked_vram_bytes += mr.size;
+        if (vkBindImageMemory(device, out.image, out.memory, 0) != VK_SUCCESS) {
+            destroy_image(out);
+            return false;
+        }
 
         auto vi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
         vi.image = out.image;
@@ -212,11 +316,139 @@ struct VulkanRenderer::Impl {
         vi.subresourceRange.aspectMask = aspect;
         vi.subresourceRange.levelCount = 1u;
         vi.subresourceRange.layerCount = 1u;
-        if (vkCreateImageView(device, &vi, nullptr, &out.view) != VK_SUCCESS) return false;
+        if (vkCreateImageView(device, &vi, nullptr, &out.view) != VK_SUCCESS) {
+            destroy_image(out);
+            return false;
+        }
         out.width = w;
         out.height = h;
         out.format = fmt;
         out.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        sync_vram_telemetry();
+        return true;
+    }
+
+    void destroy_shadow_cubemap_resources() {
+        for (auto& fb : shadow_framebuffers) {
+            if (fb) {
+                vkDestroyFramebuffer(device, fb, nullptr);
+                fb = VK_NULL_HANDLE;
+            }
+        }
+        for (auto& v : shadow_face_views) {
+            if (v) {
+                vkDestroyImageView(device, v, nullptr);
+                v = VK_NULL_HANDLE;
+            }
+        }
+        if (shadow_cube_view) {
+            vkDestroyImageView(device, shadow_cube_view, nullptr);
+            shadow_cube_view = VK_NULL_HANDLE;
+        }
+        if (shadow_cube_image) {
+            vkDestroyImage(device, shadow_cube_image, nullptr);
+            shadow_cube_image = VK_NULL_HANDLE;
+        }
+        if (shadow_cube_mem) {
+            vkFreeMemory(device, shadow_cube_mem, nullptr);
+            shadow_cube_mem = VK_NULL_HANDLE;
+        }
+        if (tracked_vram_bytes >= shadow_cube_alloc_bytes) {
+            tracked_vram_bytes -= shadow_cube_alloc_bytes;
+        } else {
+            tracked_vram_bytes = 0;
+        }
+        shadow_cube_alloc_bytes = 0;
+        sync_vram_telemetry();
+    }
+
+    bool build_shadow_cubemap_resources(std::uint32_t req_size) {
+        destroy_shadow_cubemap_resources();
+        shadow_size = std::clamp(req_size, 1u, 1024u);
+        auto ci = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+        ci.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+        ci.imageType = VK_IMAGE_TYPE_2D;
+        ci.format = shadow_format;
+        ci.extent = {shadow_size, shadow_size, 1u};
+        ci.mipLevels = 1u;
+        ci.arrayLayers = 6u;
+        ci.samples = VK_SAMPLE_COUNT_1_BIT;
+        ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (vkCreateImage(device, &ci, nullptr, &shadow_cube_image) != VK_SUCCESS) return false;
+        VkMemoryRequirements mr{};
+        vkGetImageMemoryRequirements(device, shadow_cube_image, &mr);
+        const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (mt == 0xFFFFFFFFu) {
+            destroy_shadow_cubemap_resources();
+            return false;
+        }
+        auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = mt;
+        if (vkAllocateMemory(device, &ai, nullptr, &shadow_cube_mem) != VK_SUCCESS) {
+            destroy_shadow_cubemap_resources();
+            return false;
+        }
+        shadow_cube_alloc_bytes = mr.size;
+        tracked_vram_bytes += mr.size;
+        if (vkBindImageMemory(device, shadow_cube_image, shadow_cube_mem, 0) != VK_SUCCESS) {
+            destroy_shadow_cubemap_resources();
+            return false;
+        }
+        auto cvi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+        cvi.image = shadow_cube_image;
+        cvi.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+        cvi.format = shadow_format;
+        cvi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 6};
+        if (vkCreateImageView(device, &cvi, nullptr, &shadow_cube_view) != VK_SUCCESS) {
+            destroy_shadow_cubemap_resources();
+            return false;
+        }
+        for (std::uint32_t f = 0; f < 6u; ++f) {
+            auto fvi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+            fvi.image = shadow_cube_image;
+            fvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            fvi.format = shadow_format;
+            fvi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, f, 1};
+            if (vkCreateImageView(device, &fvi, nullptr, &shadow_face_views[f]) != VK_SUCCESS) {
+                destroy_shadow_cubemap_resources();
+                return false;
+            }
+        }
+        if (!use_vk13_dynamic && shadow_render_pass) {
+            for (std::uint32_t f = 0; f < 6u; ++f) {
+                auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
+                fbi.renderPass = shadow_render_pass;
+                fbi.attachmentCount = 1u;
+                fbi.pAttachments = &shadow_face_views[f];
+                fbi.width = shadow_size;
+                fbi.height = shadow_size;
+                fbi.layers = 1u;
+                if (vkCreateFramebuffer(device, &fbi, nullptr, &shadow_framebuffers[f]) != VK_SUCCESS) {
+                    destroy_shadow_cubemap_resources();
+                    return false;
+                }
+            }
+        }
+        // Clear all 6 depth faces to 1.0f and leave in SHADER_READ_ONLY_OPTIMAL so shadow-off frames skip shadow passes.
+        VkCommandBuffer cb = begin_one_shot();
+        if (!cb) {
+            destroy_shadow_cubemap_resources();
+            return false;
+        }
+        transition_image(cb, shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkClearDepthStencilValue clr{1.0f, 0u};
+        VkImageSubresourceRange rng{VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 6u};
+        vkCmdClearDepthStencilImage(cb, shadow_cube_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clr, 1u, &rng);
+        transition_image(cb, shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        end_one_shot(cb);
+
+        telem.shadow_cubemap_size = shadow_size;
+        sync_vram_telemetry();
         return true;
     }
 
@@ -226,10 +458,13 @@ struct VulkanRenderer::Impl {
         ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         ai.commandBufferCount = 1u;
         VkCommandBuffer cb = VK_NULL_HANDLE;
-        vkAllocateCommandBuffers(device, &ai, &cb);
+        if (vkAllocateCommandBuffers(device, &ai, &cb) != VK_SUCCESS) return VK_NULL_HANDLE;
         auto bi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(cb, &bi);
+        if (vkBeginCommandBuffer(cb, &bi) != VK_SUCCESS) {
+            vkFreeCommandBuffers(device, cmd_pool, 1u, &cb);
+            return VK_NULL_HANDLE;
+        }
         return cb;
     }
 
@@ -318,6 +553,10 @@ struct VulkanRenderer::Impl {
         }
         std::memcpy(stg.mapped, pixels, byte_count);
         VkCommandBuffer cb = begin_one_shot();
+        if (!cb) {
+            destroy_buffer(stg);
+            return false;
+        }
         transition_image(cb, dst.image, VK_IMAGE_ASPECT_COLOR_BIT, 1u, dst.layout,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy reg{};
@@ -338,7 +577,7 @@ struct VulkanRenderer::Impl {
         ci.codeSize = size_bytes;
         ci.pCode = words;
         VkShaderModule mod = VK_NULL_HANDLE;
-        vkCreateShaderModule(device, &ci, nullptr, &mod);
+        if (vkCreateShaderModule(device, &ci, nullptr, &mod) != VK_SUCCESS) return VK_NULL_HANDLE;
         return mod;
     }
 

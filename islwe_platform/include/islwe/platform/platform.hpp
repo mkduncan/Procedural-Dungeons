@@ -10,7 +10,7 @@
 namespace islwe::platform {
 
 struct WindowConfig {
-    std::string title{"ISLWE"};
+    std::string title{"Procedural Dungeons"};
     std::uint32_t width{1440};
     std::uint32_t height{900};
     bool video{true}; // False cleanly bypasses OS window creation (§17)
@@ -22,21 +22,55 @@ struct InputState {
     std::array<bool, 256> keys_pressed{};
     float mouse_x{0.0f};
     float mouse_y{0.0f};
-    float raw_mouse_dx{0.0f}; // From WM_INPUT HID 0x01/0x02 raw mouse deltas (§17)
+    float raw_mouse_dx{0.0f}; // From WM_INPUT HID 0x01/0x02 or Wayland relative-pointer (§17)
     float raw_mouse_dy{0.0f};
     bool lmb_down{false};
     bool lmb_pressed{false};
     bool rmb_down{false};
     bool rmb_pressed{false};
+    bool mmb_down{false};
+    bool mmb_pressed{false};
     bool mouse_captured{false};
-    // XInput / Gamepad axes [-1.1]
+    // XInput / Gamepad axes [-1, 1] and analog triggers [0, 1]
     float pad_lx{0.0f};
     float pad_ly{0.0f};
     float pad_rx{0.0f};
     float pad_ry{0.0f};
+    float pad_lt{0.0f};
+    float pad_rt{0.0f};
     bool pad_connected{false};
     bool quit_requested{false};
 };
+
+// Shared Gamepad Button -> Portable VK mapping table (Win32 XInput & Linux evdev/js0) (§17.1, AP7-A3, AP7-B11)
+struct GamepadButtonMap {
+    int south_vk{0x20}; // A / Cross -> Space (Jump)
+    int east_vk{'C'};   // B / Circle -> Crouch
+    int west_vk{'E'};   // X / Square -> Interact
+    int north_vk{'L'};  // Y / Triangle -> Lantern
+    int rb_vk{'H'};     // RB / R1 -> Survey Hammer
+    int lb_vk{'R'};     // LB / L1 -> Excavate
+    int rt_vk{'H'};     // RT / R2 -> Survey Hammer
+    int lt_vk{'L'};     // LT / L2 -> Lantern
+};
+
+// Portable XInput wButtons bitmask constants (matches Windows <xinput.h>)
+inline constexpr std::uint16_t kXInputBtnLB = 0x0100u;
+inline constexpr std::uint16_t kXInputBtnRB = 0x0200u;
+inline constexpr std::uint16_t kXInputBtnA = 0x1000u;
+inline constexpr std::uint16_t kXInputBtnB = 0x2000u;
+inline constexpr std::uint16_t kXInputBtnX = 0x4000u;
+inline constexpr std::uint16_t kXInputBtnY = 0x8000u;
+
+// Portable cross-platform key mappers (testable on every OS) (§17.1, AP7-B10, AP7-E23)
+[[nodiscard]] int map_evdev_key_to_vk(std::uint32_t ev_key) noexcept;
+[[nodiscard]] int map_x11_keysym_to_vk(std::uint32_t sym) noexcept;
+[[nodiscard]] int map_win32_vk(std::uint32_t vk) noexcept;
+
+// Portable XInput state decoder (sticks + buttons + triggers through shared GamepadButtonMap) (AP7-A3)
+void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_trigger, std::uint8_t b_right_trigger,
+                                 std::int16_t thumb_lx, std::int16_t thumb_ly, std::int16_t thumb_rx,
+                                 std::int16_t thumb_ry, const GamepadButtonMap& map, InputState& input) noexcept;
 
 enum class WindowBackend : std::uint8_t {
     None = 0,
@@ -109,14 +143,19 @@ public:
     static constexpr std::uint16_t kEvAbs = 0x03u;
     static constexpr std::uint16_t kAbsX = 0x00u;
     static constexpr std::uint16_t kAbsY = 0x01u;
+    static constexpr std::uint16_t kAbsZ = 0x02u;  // Left Trigger
     static constexpr std::uint16_t kAbsRx = 0x03u;
     static constexpr std::uint16_t kAbsRy = 0x04u;
+    static constexpr std::uint16_t kAbsRz = 0x05u; // Right Trigger
     static constexpr std::uint16_t kBtnSouth = 0x130u; // 304 (A / Cross)
     static constexpr std::uint16_t kBtnEast = 0x131u;  // 305 (B / Circle)
-    static constexpr std::uint16_t kBtnNorth = 0x133u; // 307 (X / Triangle)
-    static constexpr std::uint16_t kBtnWest = 0x134u;  // 308 (Y / Square)
+    static constexpr std::uint16_t kBtnNorth = 0x133u; // 307 (X / Square on Linux evdev)
+    static constexpr std::uint16_t kBtnWest = 0x134u;  // 308 (Y / Triangle on Linux evdev)
+    static constexpr std::uint16_t kBtnTL = 0x136u;    // 310 (LB / L1)
+    static constexpr std::uint16_t kBtnTR = 0x137u;    // 311 (RB / R1)
 
     void set_evdev_axis_range(std::uint16_t abs_code, std::int32_t min_val, std::int32_t max_val) noexcept;
+    void set_button_map(const GamepadButtonMap& map) noexcept { button_map_ = map; }
     void reset() noexcept;
 
     // Reads all pending events from reader; returns false if reader signaled EOF/disconnect (0 bytes).
@@ -125,12 +164,16 @@ public:
 
 private:
     static float normalize_axis(std::int32_t v, EvdevAxisRange range) noexcept;
+    static float normalize_trigger(std::int32_t v, EvdevAxisRange range) noexcept;
     static void apply_button(InputState& input, int vk, bool down) noexcept;
 
+    GamepadButtonMap button_map_{};
+    bool prev_lt_down_{false};
+    bool prev_rt_down_{false};
     std::array<std::int16_t, 8> js_axes_{};
-    std::array<float, 4> ev_axes_{}; // lx, ly, rx, ry
+    std::array<float, 6> ev_axes_{}; // lx, ly, rx, ry, lt, rt
     std::array<EvdevAxisRange, 6> ev_ranges_{
-        {{-32768, 32767}, {-32768, 32767}, {-32768, 32767}, {-32768, 32767}, {-32768, 32767}, {-32768, 32767}}};
+        {{-32768, 32767}, {-32768, 32767}, {0, 255}, {-32768, 32767}, {-32768, 32767}, {0, 255}}};
 };
 
 // Native OS Windowing, HID Raw Mouse, XInput Gamepad & High-Res Monotonic Timing (§17)
@@ -148,8 +191,12 @@ public:
     void poll_events();
     void set_mouse_capture(bool capture);
     void set_title(std::string_view title);
+    void set_fullscreen(bool fullscreen);
+    void set_gamepad_button_map(const GamepadButtonMap& map) noexcept;
 
     [[nodiscard]] bool has_window() const noexcept { return has_window_; }
+    [[nodiscard]] bool is_fullscreen() const noexcept { return fullscreen_; }
+    [[nodiscard]] float dpi_scale() const noexcept { return dpi_scale_; }
     [[nodiscard]] std::uint32_t width() const noexcept { return width_; }
     [[nodiscard]] std::uint32_t height() const noexcept { return height_; }
     [[nodiscard]] NativeWindowHandle native_handle() const noexcept { return handle_; }
@@ -159,23 +206,46 @@ public:
     // Monotonic high-resolution timestamp in microseconds
     [[nodiscard]] static std::uint64_t monotonic_time_us() noexcept;
 
-    // Platform virtual-key helpers (portable ASCII uppercase / special codes)
-    static constexpr int kKeyEscape = 0x1B;
+    // Platform virtual-key helpers (portable ASCII uppercase / Win32-safe OEM codes, never colliding with VK_LWIN)
+    static constexpr int kKeyBackspace = 0x08;
     static constexpr int kKeyTab = 0x09;
-    static constexpr int kKeySpace = 0x20;
+    static constexpr int kKeyEnter = 0x0D;
     static constexpr int kKeyShift = 0x10;
     static constexpr int kKeyCtrl = 0x11;
+    static constexpr int kKeyAlt = 0x12;
+    static constexpr int kKeyEscape = 0x1B;
+    static constexpr int kKeySpace = 0x20;
     static constexpr int kKeyF1 = 0x70;
     static constexpr int kKeyF2 = 0x71;
     static constexpr int kKeyF3 = 0x72;
+    static constexpr int kKeyF4 = 0x73;
+    static constexpr int kKeyF5 = 0x74;
+    static constexpr int kKeyF6 = 0x75;
+    static constexpr int kKeyF9 = 0x78;
     static constexpr int kKeyF12 = 0x7B;
+    static constexpr int kKeyEquals = 0xBB;
+    static constexpr int kKeyComma = 0xBC;
+    static constexpr int kKeyMinus = 0xBD;
+    static constexpr int kKeyPeriod = 0xBE;
+    static constexpr int kKeySlash = 0xBF;
+    static constexpr int kKeyBracketLeft = 0xDB;  // Portable '[' (never collides with Win32 VK_LWIN 0x5B!)
+    static constexpr int kKeyBracketRight = 0xDD; // Portable ']' (never collides with Win32 VK_APPS 0x5D!)
 
 private:
     bool has_window_{false};
+    bool fullscreen_{false};
+    float dpi_scale_{1.0f};
     std::uint32_t width_{1440};
     std::uint32_t height_{900};
     NativeWindowHandle handle_{};
-#ifndef _WIN32
+    GamepadButtonMap pad_button_map_{};
+#ifdef _WIN32
+    std::int32_t windowed_x_{0};
+    std::int32_t windowed_y_{0};
+    std::int32_t windowed_w_{1440};
+    std::int32_t windowed_h_{900};
+    std::uint32_t windowed_style_{0};
+#else
     void* linux_state_{nullptr};
 #endif
     InputState input_{};

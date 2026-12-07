@@ -60,6 +60,36 @@ struct InputBindings {
     std::uint8_t key_transit{'Y'};
     std::uint8_t key_free_fly{'F'};
 
+    // Extended keyboard bindings (AP7-B10, AP8-A9, §19.3)
+    std::uint8_t key_descend{'Q'};
+    std::uint8_t key_radar_zoom{0x09};    // Tab
+    std::uint8_t key_slice_down{0xDB};    // '[' (portable VK_OEM_4, never VK_LWIN 0x5B)
+    std::uint8_t key_slice_up{0xDD};      // ']' (portable VK_OEM_6, never VK_APPS 0x5D)
+    std::uint8_t key_craft_1{'1'};
+    std::uint8_t key_craft_2{'2'};
+    std::uint8_t key_craft_3{'3'};
+    std::uint8_t key_craft_4{'4'};
+    std::uint8_t key_quicksave{0x74};     // F5
+    std::uint8_t key_quickload{0x78};     // F9
+    std::uint8_t key_mouse_capture{'M'};
+    std::uint8_t key_parchment_map{'P'};
+    std::uint8_t key_pause{0x1B};         // Esc
+
+    // Mouse button bindings (0=None, 1=LMB, 2=RMB, 3=MMB) (§19.3, AP8-A9)
+    std::uint8_t mouse_btn_hammer{1};
+    std::uint8_t mouse_btn_look{2};
+    std::uint8_t mouse_btn_interact{3};
+
+    // Gamepad button-to-action VK bindings shared across Win32 XInput & Linux evdev/js0 (§17.1, §19.3, AP7-B11, AP8-A9)
+    std::uint8_t pad_btn_south{0x20}; // A / Cross -> Space (Jump)
+    std::uint8_t pad_btn_east{'C'};   // B / Circle -> Crouch
+    std::uint8_t pad_btn_west{'E'};   // X / Square -> Interact
+    std::uint8_t pad_btn_north{'L'};  // Y / Triangle -> Lantern
+    std::uint8_t pad_btn_rb{'H'};     // RB / R1 -> Survey Hammer
+    std::uint8_t pad_btn_lb{'R'};     // LB / L1 -> Excavate
+    std::uint8_t pad_trigger_rt{'H'}; // RT / R2 -> Survey Hammer
+    std::uint8_t pad_trigger_lt{'L'}; // LT / L2 -> Lantern
+
     std::uint16_t mouse_sensitivity_q8{256};        // 1.0x (Q8.8)
     std::uint16_t gamepad_look_sensitivity_q8{256}; // 1.0x (Q8.8)
     std::uint16_t gamepad_deadzone_u16{7'864};      // ~12% radial deadzone
@@ -109,6 +139,8 @@ void recompute_hashes(RuleStack& stack);
 // Mutates ONLY PresentationConfig & presentation_hash; identity_hash and gameplay_hash stay bit-identical (§3.8)
 void apply_quality_tier(RuleStack& stack, QualityTier tier);
 [[nodiscard]] const char* quality_tier_name(QualityTier tier) noexcept;
+[[nodiscard]] Result<QualityTier> parse_quality_tier(std::string_view name);
+[[nodiscard]] bool is_supported_locale(std::string_view locale) noexcept;
 [[nodiscard]] JsonValue input_bindings_to_json(const InputBindings& b);
 [[nodiscard]] Result<InputBindings> parse_input_bindings_json(std::string_view json_text);
 [[nodiscard]] Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_text);

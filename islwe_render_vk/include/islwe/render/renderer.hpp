@@ -5,6 +5,7 @@
 #include "islwe/text/text_shaper.hpp"
 
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -65,6 +66,29 @@ static_assert(sizeof(SceneLightsUbo) == 544, "SceneLightsUbo must be exactly 544
 [[nodiscard]] std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, float lz, float zn,
                                                          float zf) noexcept;
 
+// Pure-CPU testable Vulkan helper functions (memory type selection, resize & screenshot guards)
+struct MemoryTypeProbe {
+    std::uint32_t property_flags{0};
+};
+[[nodiscard]] std::uint32_t find_memory_type_host(const MemoryTypeProbe* types, std::uint32_t type_count,
+                                                  std::uint32_t type_bits, std::uint32_t required_flags) noexcept;
+[[nodiscard]] Status validate_resize_extent(std::uint32_t width, std::uint32_t height) noexcept;
+[[nodiscard]] Status validate_screenshot_readback(bool supports_transfer_src, std::uint32_t vk_format) noexcept;
+
+struct RenderChunkMeshKey {
+    std::int32_t cx{};
+    std::int32_t cy{};
+    std::int32_t cz{};
+    std::uint8_t lod{0};
+    friend constexpr bool operator==(RenderChunkMeshKey, RenderChunkMeshKey) noexcept = default;
+    friend constexpr auto operator<=>(RenderChunkMeshKey, RenderChunkMeshKey) noexcept = default;
+};
+
+struct StaticChunkDraw {
+    RenderChunkMeshKey key{};
+    std::array<float, 3> offset_m{}; // Origin-chunk-relative translation applied in vertex shader
+};
+
 // Shipping 2D HUD Canvas builder (used by both islwe_game and showcase/editor)
 class HudCanvas {
 public:
@@ -96,11 +120,14 @@ private:
 struct RenderFrameDesc {
     std::vector<GpuPresentationVertex> world_vertices;
     std::vector<std::uint32_t> world_indices;
+    std::vector<StaticChunkDraw> static_chunk_draws;
+    std::vector<StaticChunkDraw> static_shadow_chunk_draws;
     std::vector<HudVertex> hud_vertices;
     PushConstants push{};
     SceneLightsUbo lights{};
     bool render_shadows{true};
-    std::uint32_t shadow_index_count{0}; // 0 = draw all world_indices; >0 = draw only [0.shadow_index_count)
+    std::uint32_t shadow_index_count{0}; // 0 = draw all world_indices; >0 = draw only [0..shadow_index_count)
+    float max_flicker_frac{-1.0f};       // <0 = shader default (5.5%); >=0 = explicit GPU flicker amplitude cap
 };
 
 struct RendererInitOptions {
@@ -108,6 +135,10 @@ struct RendererInitOptions {
     std::uint32_t height{900};
     bool offscreen{false};         // True = headless Vulkan offscreen image (zero window needed)
     bool enable_validation{false}; // Also enabled via ISLWE_VK_VALIDATION=1 environment variable
+    bool vsync{true};              // Windowed swapchain present mode: true=FIFO, false=Mailbox/Immediate
+    bool force_legacy_render_pass{false}; // Forces VkRenderPass path even when Vulkan 1.3 dynamic rendering exists
+    bool offscreen_non_srgb{false};       // Uses UNORM offscreen format (tests software sRGB gamma encoding)
+    bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)
     std::uint32_t shadow_cubemap_size{512};
     platform::NativeWindowHandle window{};
 };
@@ -125,9 +156,16 @@ struct RendererTelemetry {
     std::uint32_t validation_errors{0};
     bool has_timestamp_queries{false};
     double last_gpu_frame_us{0.0};
+    double last_gpu_shadow_us{0.0};
+    double last_gpu_main_us{0.0};
+    double last_gpu_hud_us{0.0};
     bool has_memory_budget_ext{false};
     std::uint64_t device_vram_used_bytes{0};
     std::uint64_t device_vram_budget_bytes{0};
+    std::uint64_t allocated_vram_bytes{0};
+    std::uint32_t uploaded_chunk_meshes{0};
+    bool target_supports_transfer_src{true};
+    bool vsync_active{true};
     std::uint32_t width{0};
     std::uint32_t height{0};
     std::uint32_t shadow_cubemap_size{512};
@@ -145,7 +183,18 @@ public:
 
     Status init(const RendererInitOptions& opts);
     Status resize(std::uint32_t width, std::uint32_t height);
+    Status reconfigure_shadow_cubemap(std::uint32_t shadow_cubemap_size);
+    Status set_vsync(bool enabled);
     void shutdown();
+
+    // Uploads or updates a static per-chunk GPU mesh keyed by (cx, cy, cz, lod) (§5.3, §16.1)
+    Status upload_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation,
+                             const std::vector<GpuPresentationVertex>& vertices,
+                             const std::vector<std::uint32_t>& indices);
+    void evict_chunk_mesh(RenderChunkMeshKey key);
+    void clear_chunk_meshes();
+    [[nodiscard]] bool has_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation = 0u) const noexcept;
+    [[nodiscard]] std::size_t uploaded_chunk_count() const noexcept;
 
     // Uploads coupled PBR textures (uAlbedoAo + uNormalRoughMetal) for UV-mode asset shading (§13.3, §16.2)
     Status upload_pbr_textures(std::uint32_t width, std::uint32_t height, const std::uint8_t* albedo_ao_rgba8,

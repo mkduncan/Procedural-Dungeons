@@ -3,6 +3,7 @@
 #include "infinite_world.hpp"
 
 #include "islwe/audio/audio_engine.hpp"
+#include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/media/audio_synth.hpp"
@@ -10,11 +11,13 @@
 #include "islwe/media/materials.hpp"
 #include "islwe/media/voice_klatt.hpp"
 #include "islwe/platform/platform.hpp"
+#include "islwe/render/renderer.hpp"
 #include "islwe/text/text_shaper.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -1380,6 +1383,8 @@ void gate_7_media_audio_klatt_bidi() {
         push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsY, 128);
         push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnEast, 1);
         push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnWest, 1);
+        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnTR, 1);
+        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnTL, 1);
 
         platform::LinuxGamepadDecoder ev_dec;
         ev_dec.set_evdev_axis_range(platform::LinuxGamepadDecoder::kAbsX, 0, 255);
@@ -1387,9 +1392,148 @@ void gate_7_media_audio_klatt_bidi() {
         platform::InputState ev_in{};
         CHECK(ev_dec.poll_evdev(ev_reader, ev_in));
         CHECK(ev_in.pad_connected && ev_in.pad_lx > 0.98f && std::fabs(ev_in.pad_ly) < 1e-4f);
-        CHECK(ev_in.keys['C'] && ev_in.keys['H']);
+        CHECK(ev_in.keys['C'] && ev_in.keys['L'] && ev_in.keys['H'] && ev_in.keys['R']);
         ev_reader.eof_at_end = true;
         CHECK(!ev_dec.poll_evdev(ev_reader, ev_in));
+
+        // Cross-platform XInput decoder parity with Linux evdev + triggers/LB/RB + custom button map (AP7-A3, AP7-B11)
+        {
+            platform::InputState xi_in{};
+            platform::GamepadButtonMap xi_map{};
+            // A (0x1000), B (0x2000), X (0x4000), Y (0x8000), LB (0x0100), RB (0x0200), RT=200, LT=128
+            platform::decode_xinput_gamepad_state(0x1000u | 0x2000u | 0x4000u | 0x8000u | 0x0100u | 0x0200u, 128u, 200u,
+                                                  24576, 16384, -16384, 12288, xi_map, xi_in);
+            CHECK(xi_in.pad_connected);
+            CHECK(xi_in.keys[platform::Platform::kKeySpace] && xi_in.keys['C'] && xi_in.keys['E'] && xi_in.keys['L'] &&
+                  xi_in.keys['R'] && xi_in.keys['H']);
+            CHECK(xi_in.pad_lx > 0.70f && xi_in.pad_ly > 0.45f && xi_in.pad_rx < -0.45f && xi_in.pad_ry > 0.35f);
+            CHECK(xi_in.pad_lt > 0.40f && xi_in.pad_lt < 0.46f && xi_in.pad_rt > 0.74f);
+            // Verify right-stick deadzone (< 8689) zeroes output cleanly
+            platform::InputState xi_dz{};
+            platform::decode_xinput_gamepad_state(0u, 20u, 25u, 7000, -7000, 8000, -8000, xi_map, xi_dz);
+            CHECK(xi_dz.pad_lx == 0.0f && xi_dz.pad_ly == 0.0f && xi_dz.pad_rx == 0.0f && xi_dz.pad_ry == 0.0f &&
+                  xi_dz.pad_lt == 0.0f && xi_dz.pad_rt == 0.0f);
+
+            // Custom remapped trigger & face button
+            platform::InputState xi_custom{};
+            xi_map.rb_vk = 'G';
+            xi_map.rt_vk = 'B';
+            platform::decode_xinput_gamepad_state(0x0200u, 0u, 220u, 0, 0, 0, 0, xi_map, xi_custom);
+            CHECK(xi_custom.keys['G'] && xi_custom.keys['B'] && !xi_custom.keys['H']);
+        }
+
+        // Cross-platform key-table normalization: '[' / ']' -> 0xDB / 0xDD, Win32 VK_LWIN/RWIN/APPS rejected (AP7-B10)
+        {
+            CHECK(platform::map_win32_vk(0xDBu) == platform::Platform::kKeyBracketLeft);
+            CHECK(platform::map_win32_vk(0xDDu) == platform::Platform::kKeyBracketRight);
+            CHECK(platform::map_win32_vk(0x5Bu) == 0u); // VK_LWIN must NOT collide with '['
+            CHECK(platform::map_win32_vk(0x5Cu) == 0u); // VK_RWIN
+            CHECK(platform::map_win32_vk(0x5Du) == 0u); // VK_APPS
+            CHECK(platform::map_evdev_key_to_vk(26u) == platform::Platform::kKeyBracketLeft);
+            CHECK(platform::map_evdev_key_to_vk(27u) == platform::Platform::kKeyBracketRight);
+            CHECK(platform::map_x11_keysym_to_vk(0x005Bu) == platform::Platform::kKeyBracketLeft);
+            CHECK(platform::map_x11_keysym_to_vk(0x005Du) == platform::Platform::kKeyBracketRight);
+
+            // Headless Platform::init(video=false) succeeds without opening a window (AP7-D16)
+            platform::Platform headless_plat;
+            platform::WindowConfig hcfg{};
+            hcfg.video = false;
+            CHECK(headless_plat.init(hcfg));
+            CHECK(!headless_plat.has_window());
+            headless_plat.shutdown();
+        }
+
+        // AudioDevice hardware-free 48 kHz silent clock advance (AP7-A5)
+        {
+            audio::Mixer silent_mix;
+            silent_mix.configure_cavern_acoustics(360.0f, 220.0f, 0.16f);
+            std::vector<float> pulse(4800u, 0.0f); // 100 ms sine burst
+            for (std::size_t i = 0; i < pulse.size(); ++i) {
+                pulse[i] = 0.35f * std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+            }
+            (void)silent_mix.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, std::move(pulse), 0.85f, 0.0f);
+            CHECK(silent_mix.active_voice_count() == 1u);
+
+            audio::AudioDevice dev;
+            CHECK(dev.start(&silent_mix, false));
+            CHECK(!dev.hardware_active());
+            CHECK(dev.backend_name() == "SilentSoftware");
+            // Initial ring prefill is full; pump(0) returns 0 frames.
+            CHECK(dev.pump(0u) == 0u);
+            // Advance simulated silent clock by 200 ms -> ~37 blocks (~9,472 frames) mixed without hardware; 100 ms clip finishes.
+            const std::size_t mixed_blocks = dev.pump(200000u);
+            const std::size_t mixed_frames = mixed_blocks * audio::kMixerBlockFrames;
+            CHECK(mixed_blocks >= 34u && mixed_blocks <= 42u);
+            CHECK(mixed_frames >= 8700u && mixed_frames <= 10752u);
+            CHECK(silent_mix.active_voice_count() == 0u);
+            std::vector<float> sc_l, sc_r;
+            silent_mix.copy_oscilloscope(sc_l, sc_r);
+            float scope_peak = 0.0f;
+            for (float s : sc_l) scope_peak = std::max(scope_peak, std::fabs(s));
+            CHECK(scope_peak > 1e-4f);
+            dev.stop();
+        }
+
+        // Extended InputBindings (keyboard + mouse + gamepad) JSON round-trip & quality/locale parsers (AP8-A9)
+        {
+            config::InputBindings ib{};
+            ib.key_forward = 'I';
+            ib.key_slice_down = platform::Platform::kKeyBracketLeft;
+            ib.key_slice_up = platform::Platform::kKeyBracketRight;
+            ib.mouse_btn_hammer = 3;
+            ib.pad_btn_rb = 'G';
+            ib.pad_trigger_rt = 'T';
+            const std::string j = config::input_bindings_to_json(ib).to_canonical_json();
+            const auto parsed_res = config::parse_input_bindings_json(j);
+            CHECK(parsed_res.has_value());
+            if (parsed_res.has_value()) {
+                const auto& parsed = *parsed_res;
+                CHECK(parsed.key_forward == 'I');
+                CHECK(parsed.key_slice_down == platform::Platform::kKeyBracketLeft);
+                CHECK(parsed.key_slice_up == platform::Platform::kKeyBracketRight);
+                CHECK(parsed.mouse_btn_hammer == 3);
+                CHECK(parsed.pad_btn_rb == 'G');
+                CHECK(parsed.pad_trigger_rt == 'T');
+            }
+            CHECK(config::parse_quality_tier("low").has_value() &&
+                  *config::parse_quality_tier("low") == config::QualityTier::Low);
+            CHECK(config::parse_quality_tier("ULTRA").has_value() &&
+                  *config::parse_quality_tier("ULTRA") == config::QualityTier::Ultra);
+            CHECK(!config::parse_quality_tier("bogus").has_value());
+            CHECK(config::is_supported_locale("en") && config::is_supported_locale("ar") &&
+                  config::is_supported_locale("en-XA") && !config::is_supported_locale("xx-YY"));
+        }
+
+        // CPU Vulkan renderer helpers: layout offsets, memory selector, resize & screenshot guards (AP7-B7/B12/E21)
+        {
+            CHECK(sizeof(render::GpuPresentationVertex) == 48u);
+            CHECK(offsetof(render::GpuPresentationVertex, x) == 0u);
+            CHECK(offsetof(render::GpuPresentationVertex, nx) == 12u);
+            CHECK(offsetof(render::GpuPresentationVertex, u) == 24u);
+            CHECK(offsetof(render::GpuPresentationVertex, r) == 32u);
+            CHECK(sizeof(render::HudVertex) == 32u);
+            CHECK(offsetof(render::HudVertex, u) == 8u);
+            CHECK(offsetof(render::HudVertex, r) == 16u);
+            CHECK(sizeof(render::PushConstants) == 128u);
+            CHECK(sizeof(render::ShadowPushConstants) == 80u);
+            CHECK(sizeof(render::SceneLightsUbo) == 544u);
+
+            const std::array<render::MemoryTypeProbe, 3> probes{{{0x01u}, {0x06u}, {0x07u}}};
+            CHECK(render::find_memory_type_host(probes.data(), 3u, 0b111u, 0x06u) == 1u);
+            CHECK(render::find_memory_type_host(probes.data(), 3u, 0b101u, 0x06u) == 2u);
+            CHECK(render::find_memory_type_host(probes.data(), 3u, 0b001u, 0x06u) == 0xFFFFFFFFu);
+
+            CHECK(render::validate_resize_extent(1280u, 720u).ok());
+            CHECK(render::validate_resize_extent(0u, 720u).code == StatusCode::Unavailable);
+            CHECK(render::validate_resize_extent(1280u, 0u).code == StatusCode::Unavailable);
+
+            CHECK(render::validate_screenshot_readback(true, 50u).ok());  // B8G8R8A8_SRGB
+            CHECK(render::validate_screenshot_readback(true, 44u).ok());  // B8G8R8A8_UNORM
+            CHECK(render::validate_screenshot_readback(true, 43u).ok());  // R8G8B8A8_SRGB
+            CHECK(render::validate_screenshot_readback(true, 37u).ok());  // R8G8B8A8_UNORM
+            CHECK(render::validate_screenshot_readback(false, 50u).code == StatusCode::Unsupported);
+            CHECK(render::validate_screenshot_readback(true, 97u).code == StatusCode::Unsupported); // R16G16B16A16_SFLOAT
+        }
 
         using runtime::ChunkArchetype;
         constexpr std::array<ChunkArchetype, 9> kAllArchetypes = {

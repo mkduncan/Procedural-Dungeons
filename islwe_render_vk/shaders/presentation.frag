@@ -238,6 +238,8 @@ void main() {
     int flags = int(uLights.meta.w + 0.5);
     bool is_srgb = (flags & 1) != 0;
     bool shadows_on = (flags & 2) != 0;
+    bool has_flicker_cap = (flags & 4) != 0;
+    float flick_amp = has_flicker_cap ? min(0.055, float((flags >> 3) & 127) * 0.001) : 0.055;
     float time_s = uLights.meta.y, water_y = uLights.meta.z;
 
     // Decode non-interpolated flat material tag + encoded LOD tier (zero rainbow stripes across transitions)
@@ -533,7 +535,7 @@ void main() {
             float sc = clamp(1.0 - wn * wn * 0.19, 0.0, 1.0);
             float la = (sc * sc) / (1.0 + 5.6 * wn * wn);
             vec3 lcol = uLights.col_int[i].rgb;
-            float flick = 1.0 + step(lcol.b * 1.35, lcol.r) * (0.055 * sin(time_s * 7.3 + float(i) * 2.1));
+            float flick = 1.0 + step(lcol.b * 1.35, lcol.r) * (flick_amp * sin(time_s * 7.3 + float(i) * 2.1));
             direct += eval_ggx_direct(n, view_dir, li_dir, albedo, roughness, metallic, sss, wet_coat)
                     * lcol * (uLights.col_int[i].w * la * flick * PI);
             if (mat_id == 5) {
@@ -552,31 +554,36 @@ void main() {
         ambient += albedo * (0.30 + 0.82 * fresnel);
     }
 
-    vec3 piezo = vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm4(wp * 3.5), 4.0));
-    // 4-step Volumetric Shadow-Masked Cave Mist & Dust Mie Scattering (real 3D lantern light shafts)
-    float ray_max = min(cam_dist, 15.0);
-    float vol_acc = 0.0;
-    const float t_fracs[4] = float[4](0.18, 0.42, 0.66, 0.88);
-    vec3 cam_p = pc.camera_pos_mode.xyz;
-    vec3 ray_d = -view_dir;
-    for (int s = 0; s < 4; ++s) {
-        vec3 sp = cam_p + ray_d * (ray_max * t_fracs[s]);
-        vec3 l_vec = sp - pc.light_pos_radius.xyz;
-        float ld_s = length(l_vec);
-        float att_s = 1.0 / (1.0 + 0.16 * ld_s * ld_s);
-        float sh_s = 1.0;
-        if (shadows_on && ld_s > 0.25 && ld_s < max_sh_r) {
-            float occ_s = texture(uLanternShadow, l_vec / ld_s).r;
-            sh_s = ((ld_s / max_sh_r) <= occ_s + 0.008) ? 1.0 : 0.08;
+    vec3 piezo = (uLights.env_params.y > 0.0001)
+               ? (vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm4(wp * 3.5), 4.0)))
+               : vec3(0.0);
+    // 4-step Volumetric Shadow-Masked Cave Mist & Dust Mie Scattering (skipped when dust_scatter <= 0)
+    float vol_scatter = 0.0;
+    if (uLights.env_params.x > 0.0001) {
+        float ray_max = min(cam_dist, 15.0);
+        float vol_acc = 0.0;
+        const float t_fracs[4] = float[4](0.18, 0.42, 0.66, 0.88);
+        vec3 cam_p = pc.camera_pos_mode.xyz;
+        vec3 ray_d = -view_dir;
+        for (int s = 0; s < 4; ++s) {
+            vec3 sp = cam_p + ray_d * (ray_max * t_fracs[s]);
+            vec3 l_vec = sp - pc.light_pos_radius.xyz;
+            float ld_s = length(l_vec);
+            float att_s = 1.0 / (1.0 + 0.16 * ld_s * ld_s);
+            float sh_s = 1.0;
+            if (shadows_on && ld_s > 0.25 && ld_s < max_sh_r) {
+                float occ_s = texture(uLanternShadow, l_vec / ld_s).r;
+                sh_s = ((ld_s / max_sh_r) <= occ_s + 0.008) ? 1.0 : 0.08;
+            }
+            vol_acc += att_s * sh_s;
         }
-        vol_acc += att_s * sh_s;
+        vol_scatter = uLights.env_params.x * 0.048 * (vol_acc * 0.25) * (ray_max / 15.0);
     }
-    float vol_scatter = (0.012 + uLights.env_params.x * 0.036) * (vol_acc * 0.25) * (ray_max / 15.0);
     vec3 emissive = is_emissive ? pow(v_color / max(max_c, 1.0), vec3(1.6)) * clamp((max_c - 1.0) * 1.35, 0.25, 2.4) : vec3(0.0);
     vec3 lit = direct * mix(0.24, 1.0, ao) + ambient + emissive + piezo + lamp_col * vol_scatter;
 
     // Distance-matched subterranean depth fog + underwater Beer-Lambert absorption & silt-out turbidity.
-    float eff_fog_d = max(pc.fog_color_density.w, 0.028) + uLights.env_params.w;
+    float eff_fog_d = max(pc.fog_color_density.w, 0.0) + uLights.env_params.w;
     vec3 eff_fog_c = mix(pc.fog_color_density.rgb, vec3(0.08, 0.065, 0.045), clamp(uLights.env_params.w, 0.0, 0.85));
     if (cam_underwater) {
         vec3 beer = exp(-cam_dist * vec3(0.26, 0.085, 0.068));

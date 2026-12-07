@@ -2,6 +2,7 @@
 #include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -23,7 +24,6 @@
 #elif defined(ISLWE_HAS_ALSA)
 #include <alsa/asoundlib.h>
 #include <cerrno>
-#include <chrono>
 #endif
 
 namespace islwe::audio {
@@ -503,26 +503,39 @@ bool AudioDevice::start(Mixer* mixer, bool allow_hardware) {
     underflows_.store(0, std::memory_order_relaxed);
     running_.store(true, std::memory_order_release);
     hardware_active_.store(false, std::memory_order_relaxed);
+    hw_thread_alive_.store(false, std::memory_order_relaxed);
+    silent_frame_rem_us_ = 0u;
+    last_silent_pump_us_ = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
     {
         std::lock_guard<std::mutex> lk(state_mtx_);
         backend_name_ = "SilentSoftware";
     }
 
-    // Pre-fill initial 100 ms queue
-    pump();
+    // Pre-fill initial 100 ms queue without advancing silent clock
+    if (mixer_ && !ring_.empty()) {
+        std::array<float, kMixerBlockFrames * 2u> blk{};
+        while (queued_bytes() < kTargetQueuedBytes) {
+            const std::size_t w = write_idx_.load(std::memory_order_relaxed);
+            const std::size_t r = read_idx_.load(std::memory_order_acquire);
+            if (kRingFloats - (w - r) < blk.size()) break;
+            mixer_->render_block(blk);
+            for (std::size_t i = 0; i < blk.size(); ++i) ring_[(w + i) & kRingMask] = blk[i];
+            write_idx_.store(w + blk.size(), std::memory_order_release);
+        }
+    }
 
     if (allow_hardware) {
 #ifdef _WIN32
-        {
-            std::lock_guard<std::mutex> lk(state_mtx_);
-            backend_name_ = "WASAPI-Float32-48kHz";
-        }
+        hw_thread_alive_.store(true, std::memory_order_release);
         hw_thread_ = std::thread([this]() { hardware_thread_main(); });
 #elif defined(ISLWE_HAS_ALSA)
         {
             std::lock_guard<std::mutex> lk(state_mtx_);
             backend_name_ = "POSIX-SilentSoftware";
         }
+        hw_thread_alive_.store(true, std::memory_order_release);
         hw_thread_ = std::thread([this]() { hardware_thread_main(); });
 #else
         {
@@ -539,6 +552,7 @@ void AudioDevice::stop() {
     if (hw_thread_.joinable()) {
         hw_thread_.join();
     }
+    hw_thread_alive_.store(false, std::memory_order_relaxed);
     hardware_active_.store(false, std::memory_order_relaxed);
 }
 
@@ -549,8 +563,57 @@ std::size_t AudioDevice::queued_bytes() const noexcept {
     return floats_avail * sizeof(float);
 }
 
-std::size_t AudioDevice::pump() {
+std::size_t AudioDevice::pump(std::uint64_t simulated_elapsed_us) {
     if (!mixer_ || ring_.empty()) return 0u;
+
+    // Hardware-free silent clock consumer: advance read_idx_ at exact 48 kHz so voices, reverb, and scope
+    // progress continuously on cardless / offscreen hosts (§17.2, AP7-A5)
+    if (running_.load(std::memory_order_acquire) && !hw_thread_alive_.load(std::memory_order_acquire)) {
+        std::uint64_t elapsed_us = simulated_elapsed_us;
+        if (elapsed_us == 0u) {
+            const std::uint64_t now_us = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
+            elapsed_us = (now_us > last_silent_pump_us_) ? std::min<std::uint64_t>(now_us - last_silent_pump_us_, 250'000u)
+                                                         : 0u;
+            last_silent_pump_us_ = now_us;
+        } else {
+            last_silent_pump_us_ += elapsed_us;
+        }
+        const std::uint64_t total_scaled = silent_frame_rem_us_ + elapsed_us * static_cast<std::uint64_t>(kAudioSampleRate);
+        const std::uint64_t consume_frames = total_scaled / 1'000'000u;
+        silent_frame_rem_us_ = total_scaled % 1'000'000u;
+        if (consume_frames > 0u) {
+            std::size_t remaining_floats = static_cast<std::size_t>(consume_frames) * 2u;
+            std::array<float, kMixerBlockFrames * 2u> blk{};
+            std::size_t total_blocks = 0u;
+            while (remaining_floats > 0u) {
+                const std::size_t w = write_idx_.load(std::memory_order_acquire);
+                const std::size_t r = read_idx_.load(std::memory_order_relaxed);
+                const std::size_t avail = w - r;
+                const std::size_t step = std::min(avail, remaining_floats);
+                if (step > 0u) {
+                    read_idx_.store(r + step, std::memory_order_release);
+                    remaining_floats -= step;
+                }
+                while (queued_bytes() < kTargetQueuedBytes) {
+                    const std::size_t w2 = write_idx_.load(std::memory_order_relaxed);
+                    const std::size_t r2 = read_idx_.load(std::memory_order_acquire);
+                    if (kRingFloats - (w2 - r2) < blk.size()) break;
+                    mixer_->render_block(blk);
+                    for (std::size_t i = 0; i < blk.size(); ++i) ring_[(w2 + i) & kRingMask] = blk[i];
+                    write_idx_.store(w2 + blk.size(), std::memory_order_release);
+                    ++total_blocks;
+                }
+                if (step == 0u && write_idx_.load(std::memory_order_acquire) == read_idx_.load(std::memory_order_acquire)) {
+                    break;
+                }
+            }
+            return total_blocks;
+        }
+    }
+
     std::size_t blocks = 0u;
     std::array<float, kMixerBlockFrames * 2u> blk{};
 
@@ -589,6 +652,8 @@ void AudioDevice::hardware_thread_main() {
         if (device) device->Release();
         if (enumerator) enumerator->Release();
         if (com_init) CoUninitialize();
+        hardware_active_.store(false, std::memory_order_release);
+        hw_thread_alive_.store(false, std::memory_order_release);
     };
 
     hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
@@ -649,6 +714,10 @@ void AudioDevice::hardware_thread_main() {
         return;
     }
 
+    {
+        std::lock_guard<std::mutex> lk(state_mtx_);
+        backend_name_ = "WASAPI-Float32-48kHz";
+    }
     hardware_active_.store(true, std::memory_order_release);
 
     while (running_.load(std::memory_order_acquire)) {
@@ -687,11 +756,13 @@ void AudioDevice::hardware_thread_main() {
     const char* alsa_dev = (env_dev && env_dev[0] != '\0') ? env_dev : "default";
     snd_pcm_t* pcm = nullptr;
     if (snd_pcm_open(&pcm, alsa_dev, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0 || !pcm) {
+        hw_thread_alive_.store(false, std::memory_order_release);
         return;
     }
     if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2u, kAudioSampleRate, 1,
                            100'000u) < 0) {
         snd_pcm_close(pcm);
+        hw_thread_alive_.store(false, std::memory_order_release);
         return;
     }
 
@@ -736,6 +807,7 @@ void AudioDevice::hardware_thread_main() {
     }
 
     hardware_active_.store(false, std::memory_order_release);
+    hw_thread_alive_.store(false, std::memory_order_release);
     snd_pcm_close(pcm);
 #endif
 }

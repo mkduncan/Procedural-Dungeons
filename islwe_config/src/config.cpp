@@ -167,6 +167,24 @@ const char* quality_tier_name(QualityTier tier) noexcept {
     return "High";
 }
 
+Result<QualityTier> parse_quality_tier(std::string_view name) {
+    std::string lower(name);
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (lower == "low" || lower == "0") return QualityTier::Low;
+    if (lower == "medium" || lower == "med" || lower == "1") return QualityTier::Medium;
+    if (lower == "high" || lower == "2") return QualityTier::High;
+    if (lower == "ultra" || lower == "3") return QualityTier::Ultra;
+    return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                 "Invalid quality tier (expected low|medium|high|ultra): '" + std::string(name) + "'",
+                                 "parse_quality_tier"});
+}
+
+bool is_supported_locale(std::string_view locale) noexcept {
+    return locale == "en" || locale == "ar" || locale == "en-XA";
+}
+
 JsonValue input_bindings_to_json(const InputBindings& b) {
     JsonValue j = JsonValue::object();
     j["key_forward"] = static_cast<std::int64_t>(b.key_forward);
@@ -189,6 +207,30 @@ JsonValue input_bindings_to_json(const InputBindings& b) {
     j["key_voice"] = static_cast<std::int64_t>(b.key_voice);
     j["key_transit"] = static_cast<std::int64_t>(b.key_transit);
     j["key_free_fly"] = static_cast<std::int64_t>(b.key_free_fly);
+    j["key_descend"] = static_cast<std::int64_t>(b.key_descend);
+    j["key_radar_zoom"] = static_cast<std::int64_t>(b.key_radar_zoom);
+    j["key_slice_down"] = static_cast<std::int64_t>(b.key_slice_down);
+    j["key_slice_up"] = static_cast<std::int64_t>(b.key_slice_up);
+    j["key_craft_1"] = static_cast<std::int64_t>(b.key_craft_1);
+    j["key_craft_2"] = static_cast<std::int64_t>(b.key_craft_2);
+    j["key_craft_3"] = static_cast<std::int64_t>(b.key_craft_3);
+    j["key_craft_4"] = static_cast<std::int64_t>(b.key_craft_4);
+    j["key_quicksave"] = static_cast<std::int64_t>(b.key_quicksave);
+    j["key_quickload"] = static_cast<std::int64_t>(b.key_quickload);
+    j["key_mouse_capture"] = static_cast<std::int64_t>(b.key_mouse_capture);
+    j["key_parchment_map"] = static_cast<std::int64_t>(b.key_parchment_map);
+    j["key_pause"] = static_cast<std::int64_t>(b.key_pause);
+    j["mouse_btn_hammer"] = static_cast<std::int64_t>(b.mouse_btn_hammer);
+    j["mouse_btn_look"] = static_cast<std::int64_t>(b.mouse_btn_look);
+    j["mouse_btn_interact"] = static_cast<std::int64_t>(b.mouse_btn_interact);
+    j["pad_btn_south"] = static_cast<std::int64_t>(b.pad_btn_south);
+    j["pad_btn_east"] = static_cast<std::int64_t>(b.pad_btn_east);
+    j["pad_btn_west"] = static_cast<std::int64_t>(b.pad_btn_west);
+    j["pad_btn_north"] = static_cast<std::int64_t>(b.pad_btn_north);
+    j["pad_btn_rb"] = static_cast<std::int64_t>(b.pad_btn_rb);
+    j["pad_btn_lb"] = static_cast<std::int64_t>(b.pad_btn_lb);
+    j["pad_trigger_rt"] = static_cast<std::int64_t>(b.pad_trigger_rt);
+    j["pad_trigger_lt"] = static_cast<std::int64_t>(b.pad_trigger_lt);
     j["mouse_sensitivity_q8"] = static_cast<std::int64_t>(b.mouse_sensitivity_q8);
     j["gamepad_look_sensitivity_q8"] = static_cast<std::int64_t>(b.gamepad_look_sensitivity_q8);
     j["gamepad_deadzone_u16"] = static_cast<std::int64_t>(b.gamepad_deadzone_u16);
@@ -221,6 +263,14 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
         if (it->second.is_string()) {
             const std::string& s = it->second.as_string();
             if (s.size() == 1u) {
+                if (s[0] == '[') {
+                    dst = 0xDB;
+                    return true;
+                }
+                if (s[0] == ']') {
+                    dst = 0xDD;
+                    return true;
+                }
                 dst = static_cast<std::uint8_t>(std::toupper(static_cast<unsigned char>(s[0])));
                 return true;
             }
@@ -236,8 +286,70 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
                 dst = 0x11;
                 return true;
             }
+            if (s == "ALT") {
+                dst = 0x12;
+                return true;
+            }
             if (s == "TAB") {
                 dst = 0x09;
+                return true;
+            }
+            if (s == "ESC" || s == "ESCAPE") {
+                dst = 0x1B;
+                return true;
+            }
+            if (s == "ENTER") {
+                dst = 0x0D;
+                return true;
+            }
+            if (s == "BACKSPACE") {
+                dst = 0x08;
+                return true;
+            }
+            if (s.size() >= 2u && (s[0] == 'F' || s[0] == 'f')) {
+                int fn = 0;
+                bool digits = true;
+                for (std::size_t k = 1; k < s.size(); ++k) {
+                    if (s[k] < '0' || s[k] > '9') {
+                        digits = false;
+                        break;
+                    }
+                    fn = fn * 10 + (s[k] - '0');
+                }
+                if (digits && fn >= 1 && fn <= 12) {
+                    dst = static_cast<std::uint8_t>(0x6F + fn);
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    auto read_mouse_btn = [&](const char* field, std::uint8_t& dst) -> bool {
+        auto it = obj.find(field);
+        if (it == obj.end()) return true;
+        if (it->second.is_int()) {
+            const std::int64_t v = it->second.as_int();
+            if (v < 0 || v > 3) return false;
+            dst = static_cast<std::uint8_t>(v);
+            return true;
+        }
+        if (it->second.is_string()) {
+            const std::string& s = it->second.as_string();
+            if (s == "NONE") {
+                dst = 0;
+                return true;
+            }
+            if (s == "LMB" || s == "LEFT") {
+                dst = 1;
+                return true;
+            }
+            if (s == "RMB" || s == "RIGHT") {
+                dst = 2;
+                return true;
+            }
+            if (s == "MMB" || s == "MIDDLE") {
+                dst = 3;
                 return true;
             }
         }
@@ -253,9 +365,23 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
         !read_key("key_blaze", b.key_blaze) || !read_key("key_piton", b.key_piton) ||
         !read_key("key_breadcrumb", b.key_breadcrumb) || !read_key("key_beacon", b.key_beacon) ||
         !read_key("key_voice", b.key_voice) || !read_key("key_transit", b.key_transit) ||
-        !read_key("key_free_fly", b.key_free_fly)) {
+        !read_key("key_free_fly", b.key_free_fly) || !read_key("key_descend", b.key_descend) ||
+        !read_key("key_radar_zoom", b.key_radar_zoom) || !read_key("key_slice_down", b.key_slice_down) ||
+        !read_key("key_slice_up", b.key_slice_up) || !read_key("key_craft_1", b.key_craft_1) ||
+        !read_key("key_craft_2", b.key_craft_2) || !read_key("key_craft_3", b.key_craft_3) ||
+        !read_key("key_craft_4", b.key_craft_4) || !read_key("key_quicksave", b.key_quicksave) ||
+        !read_key("key_quickload", b.key_quickload) || !read_key("key_mouse_capture", b.key_mouse_capture) ||
+        !read_key("key_parchment_map", b.key_parchment_map) || !read_key("key_pause", b.key_pause) ||
+        !read_mouse_btn("mouse_btn_hammer", b.mouse_btn_hammer) ||
+        !read_mouse_btn("mouse_btn_look", b.mouse_btn_look) ||
+        !read_mouse_btn("mouse_btn_interact", b.mouse_btn_interact) || !read_key("pad_btn_south", b.pad_btn_south) ||
+        !read_key("pad_btn_east", b.pad_btn_east) || !read_key("pad_btn_west", b.pad_btn_west) ||
+        !read_key("pad_btn_north", b.pad_btn_north) || !read_key("pad_btn_rb", b.pad_btn_rb) ||
+        !read_key("pad_btn_lb", b.pad_btn_lb) || !read_key("pad_trigger_rt", b.pad_trigger_rt) ||
+        !read_key("pad_trigger_lt", b.pad_trigger_lt)) {
         return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "Invalid virtual key binding in InputBindings JSON", "parse_input_bindings_json"});
+                                     "Invalid virtual key or button binding in InputBindings JSON",
+                                     "parse_input_bindings_json"});
     }
 
     if (obj.count("mouse_sensitivity_q8") && obj.at("mouse_sensitivity_q8").is_int()) {

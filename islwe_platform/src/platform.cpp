@@ -30,92 +30,41 @@
 #include <wayland-client.h>
 
 #include "xdg-shell-client-protocol.h"
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
+#endif
 #endif
 #endif
 
 namespace islwe::platform {
 
-#ifdef _WIN32
 namespace {
 
-std::wstring utf8_to_wide(std::string_view s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-    return out;
-}
-
-LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* self =
-        reinterpret_cast<Platform*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)); // NOLINT(performance-no-int-to-ptr)
-    if (!self) {
-        return DefWindowProcW(hwnd, msg, wp, lp);
+inline void apply_pad_vk_button(InputState& input, int vk, bool down) noexcept {
+    if (vk <= 0 || vk >= 256) return;
+    const auto idx = static_cast<std::size_t>(vk);
+    if (down && !input.keys[idx]) {
+        input.keys_pressed[idx] = true;
     }
-    auto& in = self->mutable_input();
-    switch (msg) {
-    case WM_CLOSE:
-    case WM_DESTROY:
-        in.quit_requested = true;
-        PostQuitMessage(0);
-        return 0;
-    case WM_KEYDOWN:
-        if (wp < 256u) {
-            if (!in.keys[wp]) in.keys_pressed[wp] = true;
-            in.keys[wp] = true;
-        }
-        return 0;
-    case WM_KEYUP:
-        if (wp < 256u) in.keys[wp] = false;
-        return 0;
-    case WM_LBUTTONDOWN:
-        if (!in.lmb_down) in.lmb_pressed = true;
-        in.lmb_down = true;
-        return 0;
-    case WM_LBUTTONUP:
-        in.lmb_down = false;
-        return 0;
-    case WM_RBUTTONDOWN:
-        if (!in.rmb_down) in.rmb_pressed = true;
-        in.rmb_down = true;
-        return 0;
-    case WM_RBUTTONUP:
-        in.rmb_down = false;
-        return 0;
-    case WM_MOUSEMOVE:
-        in.mouse_x = static_cast<float>(static_cast<short>(LOWORD(lp)));
-        in.mouse_y = static_cast<float>(static_cast<short>(HIWORD(lp)));
-        return 0;
-    case WM_INPUT: {
-        // HID 0x01/0x02 raw mouse deltas (§17)
-        UINT sz = 0;
-        GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz,
-                        sizeof(RAWINPUTHEADER)); // NOLINT(performance-no-int-to-ptr)
-        if (sz > 0 && sz <= 256u) {
-            std::uint8_t buf[256];
-            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) ==
-                sz) { // NOLINT(performance-no-int-to-ptr)
-                const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
-                if (raw->header.dwType == RIM_TYPEMOUSE) {
-                    in.raw_mouse_dx += static_cast<float>(raw->data.mouse.lLastX);
-                    in.raw_mouse_dy += static_cast<float>(raw->data.mouse.lLastY);
-                }
-            }
-        }
-        return 0;
-    }
-    default:
-        return DefWindowProcW(hwnd, msg, wp, lp);
-    }
+    input.keys[idx] = down;
 }
 
 } // namespace
-#else
-namespace {
 
-// Portable Linux evdev keycode -> ISLWE virtual keycode mapper (shared by Wayland & XCB fallback)
-[[maybe_unused]] int map_evdev_key_to_vk(std::uint32_t ev_key) noexcept {
+// Portable cross-platform virtual-key mappers (§17.1, AP7-B10, AP7-E23)
+int map_win32_vk(std::uint32_t vk) noexcept {
+    // Reject Windows/Menu keys (0x5B=VK_LWIN, 0x5C=VK_RWIN, 0x5D=VK_APPS) so they NEVER collide with '['/']'!
+    if (vk == 0x5Bu || vk == 0x5Cu || vk == 0x5Du) return 0;
+    if (vk == 0xA0u || vk == 0xA1u) return Platform::kKeyShift; // VK_LSHIFT/VK_RSHIFT
+    if (vk == 0xA2u || vk == 0xA3u) return Platform::kKeyCtrl;  // VK_LCONTROL/VK_RCONTROL
+    if (vk == 0xA4u || vk == 0xA5u) return Platform::kKeyAlt;   // VK_LMENU/VK_RMENU
+    if (vk >= 0x60u && vk <= 0x69u) return static_cast<int>('0' + (vk - 0x60u)); // VK_NUMPAD0..9
+    if (vk < 256u) return static_cast<int>(vk);
+    return 0;
+}
+
+int map_evdev_key_to_vk(std::uint32_t ev_key) noexcept {
     switch (ev_key) {
     case 1:
         return Platform::kKeyEscape;
@@ -139,6 +88,12 @@ namespace {
         return '9';
     case 11:
         return '0';
+    case 12:
+        return Platform::kKeyMinus;
+    case 13:
+        return Platform::kKeyEquals;
+    case 14:
+        return Platform::kKeyBackspace;
     case 15:
         return Platform::kKeyTab;
     case 16:
@@ -162,9 +117,12 @@ namespace {
     case 25:
         return 'P';
     case 26:
-        return '[';
+        return Platform::kKeyBracketLeft;
     case 27:
-        return ']';
+        return Platform::kKeyBracketRight;
+    case 28:
+    case 96:
+        return Platform::kKeyEnter;
     case 29:
     case 97:
         return Platform::kKeyCtrl;
@@ -203,6 +161,15 @@ namespace {
         return 'N';
     case 50:
         return 'M';
+    case 51:
+        return Platform::kKeyComma;
+    case 52:
+        return Platform::kKeyPeriod;
+    case 53:
+        return Platform::kKeySlash;
+    case 56:
+    case 100:
+        return Platform::kKeyAlt;
     case 57:
         return Platform::kKeySpace;
     case 59:
@@ -216,6 +183,32 @@ namespace {
     case 67:
     case 68:
         return Platform::kKeyF1 + static_cast<int>(ev_key - 59u);
+    case 71:
+        return '7';
+    case 72:
+        return '8';
+    case 73:
+        return '9';
+    case 74:
+        return Platform::kKeyMinus;
+    case 75:
+        return '4';
+    case 76:
+        return '5';
+    case 77:
+        return '6';
+    case 78:
+        return Platform::kKeyEquals;
+    case 79:
+        return '1';
+    case 80:
+        return '2';
+    case 81:
+        return '3';
+    case 82:
+        return '0';
+    case 83:
+        return Platform::kKeyPeriod;
     case 87:
         return 0x7A; // F11
     case 88:
@@ -233,12 +226,36 @@ namespace {
     }
 }
 
-[[maybe_unused]] int map_x11_keysym_to_vk(std::uint32_t sym) noexcept {
+int map_x11_keysym_to_vk(std::uint32_t sym) noexcept {
     if (sym >= 'a' && sym <= 'z') return static_cast<int>(sym - 'a' + 'A');
-    if ((sym >= 'A' && sym <= 'Z') || (sym >= '0' && sym <= '9') || sym == '[' || sym == ']' || sym == ' ') {
+    if ((sym >= 'A' && sym <= 'Z') || (sym >= '0' && sym <= '9') || sym == ' ') {
         return static_cast<int>(sym);
     }
     switch (sym) {
+    case '[':
+        return Platform::kKeyBracketLeft;
+    case ']':
+        return Platform::kKeyBracketRight;
+    case '-':
+    case 0xFFADu:
+        return Platform::kKeyMinus;
+    case '=':
+    case '+':
+    case 0xFFABu:
+        return Platform::kKeyEquals;
+    case ',':
+        return Platform::kKeyComma;
+    case '.':
+    case 0xFFAEu:
+        return Platform::kKeyPeriod;
+    case '/':
+    case 0xFFAFu:
+        return Platform::kKeySlash;
+    case 0xFF08u:
+        return Platform::kKeyBackspace;
+    case 0xFF0Du:
+    case 0xFF8Du:
+        return Platform::kKeyEnter;
     case 0xFF1Bu:
         return Platform::kKeyEscape;
     case 0xFF09u:
@@ -249,6 +266,9 @@ namespace {
     case 0xFFE3u:
     case 0xFFE4u:
         return Platform::kKeyCtrl;
+    case 0xFFE9u:
+    case 0xFFEAu:
+        return Platform::kKeyAlt;
     case 0xFF51u:
         return 0x25; // Left
     case 0xFF52u:
@@ -261,9 +281,182 @@ namespace {
         if (sym >= 0xFFBEu && sym <= 0xFFC9u) {
             return Platform::kKeyF1 + static_cast<int>(sym - 0xFFBEu);
         }
+        if (sym >= 0xFFB0u && sym <= 0xFFB9u) {
+            return static_cast<int>('0' + (sym - 0xFFB0u));
+        }
         return 0;
     }
 }
+
+void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_trigger, std::uint8_t b_right_trigger,
+                                 std::int16_t thumb_lx, std::int16_t thumb_ly, std::int16_t thumb_rx,
+                                 std::int16_t thumb_ry, const GamepadButtonMap& map, InputState& input) noexcept {
+    constexpr int kLeftDz = 7849;
+    constexpr int kRightDz = 8689;
+    constexpr std::uint8_t kTrigThresh = 30u;
+
+    auto norm_axis = [](std::int16_t v, int dz) noexcept -> float {
+        const int iv = static_cast<int>(v);
+        if (std::abs(iv) < dz) return 0.0f;
+        return std::clamp(static_cast<float>(iv) / 32767.0f, -1.0f, 1.0f);
+    };
+
+    input.pad_connected = true;
+    input.pad_lx = norm_axis(thumb_lx, kLeftDz);
+    input.pad_ly = norm_axis(thumb_ly, kLeftDz);
+    input.pad_rx = norm_axis(thumb_rx, kRightDz);
+    input.pad_ry = norm_axis(thumb_ry, kRightDz);
+    input.pad_lt = (b_left_trigger > kTrigThresh)
+                       ? std::clamp(static_cast<float>(b_left_trigger - kTrigThresh) / (255.0f - kTrigThresh), 0.0f, 1.0f)
+                       : 0.0f;
+    input.pad_rt = (b_right_trigger > kTrigThresh)
+                       ? std::clamp(static_cast<float>(b_right_trigger - kTrigThresh) / (255.0f - kTrigThresh), 0.0f, 1.0f)
+                       : 0.0f;
+
+    std::array<bool, 256> pad_vk_down{};
+    std::array<bool, 256> pad_vk_mapped{};
+    auto mark = [&](int vk, bool down) noexcept {
+        if (vk <= 0 || vk >= 256) return;
+        pad_vk_mapped[static_cast<std::size_t>(vk)] = true;
+        if (down) pad_vk_down[static_cast<std::size_t>(vk)] = true;
+    };
+    mark(map.south_vk, (w_buttons & kXInputBtnA) != 0u);
+    mark(map.east_vk, (w_buttons & kXInputBtnB) != 0u);
+    mark(map.west_vk, (w_buttons & kXInputBtnX) != 0u);
+    mark(map.north_vk, (w_buttons & kXInputBtnY) != 0u);
+    mark(map.rb_vk, (w_buttons & kXInputBtnRB) != 0u);
+    mark(map.lb_vk, (w_buttons & kXInputBtnLB) != 0u);
+    mark(map.rt_vk, b_right_trigger >= 120u);
+    mark(map.lt_vk, b_left_trigger >= 120u);
+
+    for (std::size_t vk = 1; vk < 256u; ++vk) {
+        if (pad_vk_mapped[vk] && pad_vk_down[vk]) {
+            apply_pad_vk_button(input, static_cast<int>(vk), true);
+        }
+    }
+}
+
+#ifdef _WIN32
+namespace {
+
+std::wstring utf8_to_wide(std::string_view s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+}
+
+void enable_windows_dpi_awareness() noexcept {
+    if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        using SetDpiCtxFn = BOOL(WINAPI*)(void*);
+        auto fn = reinterpret_cast<SetDpiCtxFn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
+        if (fn) {
+            if (fn(reinterpret_cast<void*>(static_cast<std::intptr_t>(-4)))) return;
+        }
+    }
+    SetProcessDPIAware();
+}
+
+float query_window_dpi_scale(HWND hwnd) noexcept {
+    if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        using GetDpiFn = UINT(WINAPI*)(HWND);
+        auto fn = reinterpret_cast<GetDpiFn>(GetProcAddress(user32, "GetDpiForWindow"));
+        if (fn && hwnd) {
+            const UINT dpi = fn(hwnd);
+            if (dpi >= 48u && dpi <= 960u) {
+                return static_cast<float>(dpi) / 96.0f;
+            }
+        }
+    }
+    return 1.0f;
+}
+
+LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* self =
+        reinterpret_cast<Platform*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)); // NOLINT(performance-no-int-to-ptr)
+    if (!self) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    auto& in = self->mutable_input();
+    switch (msg) {
+    case WM_CLOSE:
+    case WM_DESTROY:
+        in.quit_requested = true;
+        PostQuitMessage(0);
+        return 0;
+    case WM_KILLFOCUS:
+        in.keys.fill(false);
+        in.lmb_down = in.rmb_down = in.mmb_down = false;
+        return 0;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+        const int vk = map_win32_vk(static_cast<std::uint32_t>(wp));
+        if (vk > 0 && vk < 256) {
+            const auto idx = static_cast<std::size_t>(vk);
+            if (!in.keys[idx]) in.keys_pressed[idx] = true;
+            in.keys[idx] = true;
+        }
+        return (msg == WM_SYSKEYDOWN && wp == VK_F4) ? DefWindowProcW(hwnd, msg, wp, lp) : 0;
+    }
+    case WM_KEYUP:
+    case WM_SYSKEYUP: {
+        const int vk = map_win32_vk(static_cast<std::uint32_t>(wp));
+        if (vk > 0 && vk < 256) in.keys[static_cast<std::size_t>(vk)] = false;
+        return 0;
+    }
+    case WM_LBUTTONDOWN:
+        if (!in.lmb_down) in.lmb_pressed = true;
+        in.lmb_down = true;
+        return 0;
+    case WM_LBUTTONUP:
+        in.lmb_down = false;
+        return 0;
+    case WM_RBUTTONDOWN:
+        if (!in.rmb_down) in.rmb_pressed = true;
+        in.rmb_down = true;
+        return 0;
+    case WM_RBUTTONUP:
+        in.rmb_down = false;
+        return 0;
+    case WM_MBUTTONDOWN:
+        if (!in.mmb_down) in.mmb_pressed = true;
+        in.mmb_down = true;
+        return 0;
+    case WM_MBUTTONUP:
+        in.mmb_down = false;
+        return 0;
+    case WM_MOUSEMOVE:
+        in.mouse_x = static_cast<float>(static_cast<short>(LOWORD(lp)));
+        in.mouse_y = static_cast<float>(static_cast<short>(HIWORD(lp)));
+        return 0;
+    case WM_INPUT: {
+        // HID 0x01/0x02 raw mouse deltas (§17)
+        UINT sz = 0;
+        GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz,
+                        sizeof(RAWINPUTHEADER)); // NOLINT(performance-no-int-to-ptr)
+        if (sz > 0 && sz <= 256u) {
+            std::uint8_t buf[256];
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) ==
+                sz) { // NOLINT(performance-no-int-to-ptr)
+                const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
+                if (raw->header.dwType == RIM_TYPEMOUSE) {
+                    in.raw_mouse_dx += static_cast<float>(raw->data.mouse.lLastX);
+                    in.raw_mouse_dy += static_cast<float>(raw->data.mouse.lLastY);
+                }
+            }
+        }
+        return 0;
+    }
+    default:
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+} // namespace
+#else
+namespace {
 
 struct LinuxPlatformState {
     Platform* owner{nullptr};
@@ -279,10 +472,13 @@ struct LinuxPlatformState {
 #ifdef ISLWE_HAS_XCB
     xcb_connection_t* xcb_conn{nullptr};
     xcb_window_t xcb_win{0};
+    xcb_window_t xcb_root{0};
     xcb_atom_t wm_protocols_atom{0};
     xcb_atom_t wm_delete_atom{0};
     xcb_atom_t net_wm_name_atom{0};
     xcb_atom_t utf8_string_atom{0};
+    xcb_atom_t net_wm_state_atom{0};
+    xcb_atom_t net_wm_state_fullscreen_atom{0};
     std::array<std::uint32_t, 256> xcb_keysyms{};
 #endif
 
@@ -297,6 +493,13 @@ struct LinuxPlatformState {
     wl_seat* wl_seat_obj{nullptr};
     wl_keyboard* wl_kb{nullptr};
     wl_pointer* wl_ptr{nullptr};
+    std::uint32_t wl_ptr_enter_serial{0};
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+    zwp_pointer_constraints_v1* wl_ptr_constraints{nullptr};
+    zwp_relative_pointer_manager_v1* wl_rel_ptr_mgr{nullptr};
+    zwp_locked_pointer_v1* wl_locked_ptr{nullptr};
+    zwp_relative_pointer_v1* wl_rel_ptr{nullptr};
+#endif
     bool wl_configured{false};
     std::uint32_t wl_configured_w{0};
     std::uint32_t wl_configured_h{0};
@@ -341,9 +544,10 @@ const wl_keyboard_listener& get_wl_keyboard_listener() noexcept {
     return l;
 }
 
-void wl_ptr_enter(void* data, wl_pointer*, std::uint32_t, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
+void wl_ptr_enter(void* data, wl_pointer* ptr, std::uint32_t serial, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
     auto* st = static_cast<LinuxPlatformState*>(data);
     if (!st || !st->owner) return;
+    st->wl_ptr_enter_serial = serial;
     const float mx = static_cast<float>(wl_fixed_to_double(sx));
     const float my = static_cast<float>(wl_fixed_to_double(sy));
     st->last_mouse_x = mx;
@@ -351,6 +555,9 @@ void wl_ptr_enter(void* data, wl_pointer*, std::uint32_t, wl_surface*, wl_fixed_
     st->has_last_mouse = true;
     st->owner->mutable_input().mouse_x = mx;
     st->owner->mutable_input().mouse_y = my;
+    if (st->owner->input().mouse_captured && ptr) {
+        wl_pointer_set_cursor(ptr, serial, nullptr, 0, 0);
+    }
 }
 void wl_ptr_leave(void* data, wl_pointer*, std::uint32_t, wl_surface*) {
     auto* st = static_cast<LinuxPlatformState*>(data);
@@ -362,10 +569,17 @@ void wl_ptr_motion(void* data, wl_pointer*, std::uint32_t, wl_fixed_t sx, wl_fix
     const float mx = static_cast<float>(wl_fixed_to_double(sx));
     const float my = static_cast<float>(wl_fixed_to_double(sy));
     auto& in = st->owner->mutable_input();
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+    if (!st->wl_rel_ptr && st->has_last_mouse) {
+        in.raw_mouse_dx += (mx - st->last_mouse_x);
+        in.raw_mouse_dy += (my - st->last_mouse_y);
+    }
+#else
     if (st->has_last_mouse) {
         in.raw_mouse_dx += (mx - st->last_mouse_x);
         in.raw_mouse_dy += (my - st->last_mouse_y);
     }
+#endif
     st->last_mouse_x = mx;
     st->last_mouse_y = my;
     st->has_last_mouse = true;
@@ -383,8 +597,33 @@ void wl_ptr_button(void* data, wl_pointer*, std::uint32_t, std::uint32_t, std::u
     } else if (button == 0x111u) { // BTN_RIGHT
         if (down && !in.rmb_down) in.rmb_pressed = true;
         in.rmb_down = down;
+    } else if (button == 0x112u) { // BTN_MIDDLE
+        if (down && !in.mmb_down) in.mmb_pressed = true;
+        in.mmb_down = down;
     }
 }
+
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+void wl_rel_ptr_motion(void* data, zwp_relative_pointer_v1*, std::uint32_t, std::uint32_t, wl_fixed_t dx,
+                       wl_fixed_t dy, wl_fixed_t dx_unaccel, wl_fixed_t dy_unaccel) {
+    auto* st = static_cast<LinuxPlatformState*>(data);
+    if (!st || !st->owner) return;
+    auto& in = st->owner->mutable_input();
+    const double rx = wl_fixed_to_double(dx_unaccel != 0 ? dx_unaccel : dx);
+    const double ry = wl_fixed_to_double(dy_unaccel != 0 ? dy_unaccel : dy);
+    in.raw_mouse_dx += static_cast<float>(rx);
+    in.raw_mouse_dy += static_cast<float>(ry);
+}
+
+const zwp_relative_pointer_v1_listener& get_wl_rel_ptr_listener() noexcept {
+    static const zwp_relative_pointer_v1_listener l = [] {
+        zwp_relative_pointer_v1_listener v{};
+        v.relative_motion = wl_rel_ptr_motion;
+        return v;
+    }();
+    return l;
+}
+#endif
 void wl_ptr_axis(void*, wl_pointer*, std::uint32_t, std::uint32_t, wl_fixed_t) {}
 void wl_ptr_frame(void*, wl_pointer*) {}
 void wl_ptr_axis_source(void*, wl_pointer*, std::uint32_t) {}
@@ -503,6 +742,15 @@ void wl_reg_global(void* data, wl_registry* reg, std::uint32_t name, const char*
             wl_registry_bind(reg, name, &wl_seat_interface, std::min<std::uint32_t>(version, 5u)));
         if (st->wl_seat_obj) wl_seat_add_listener(st->wl_seat_obj, &get_wl_seat_listener(), st);
     }
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+    else if (std::strcmp(iface, zwp_pointer_constraints_v1_interface.name) == 0 && !st->wl_ptr_constraints) {
+        st->wl_ptr_constraints = static_cast<zwp_pointer_constraints_v1*>(
+            wl_registry_bind(reg, name, &zwp_pointer_constraints_v1_interface, 1u));
+    } else if (std::strcmp(iface, zwp_relative_pointer_manager_v1_interface.name) == 0 && !st->wl_rel_ptr_mgr) {
+        st->wl_rel_ptr_mgr = static_cast<zwp_relative_pointer_manager_v1*>(
+            wl_registry_bind(reg, name, &zwp_relative_pointer_manager_v1_interface, 1u));
+    }
+#endif
 }
 void wl_reg_global_remove(void*, wl_registry*, std::uint32_t) {}
 
@@ -518,6 +766,24 @@ const wl_registry_listener& get_wl_registry_listener() noexcept {
 
 void cleanup_wayland_state(LinuxPlatformState* st) {
     if (!st) return;
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+    if (st->wl_rel_ptr) {
+        zwp_relative_pointer_v1_destroy(st->wl_rel_ptr);
+        st->wl_rel_ptr = nullptr;
+    }
+    if (st->wl_locked_ptr) {
+        zwp_locked_pointer_v1_destroy(st->wl_locked_ptr);
+        st->wl_locked_ptr = nullptr;
+    }
+    if (st->wl_rel_ptr_mgr) {
+        zwp_relative_pointer_manager_v1_destroy(st->wl_rel_ptr_mgr);
+        st->wl_rel_ptr_mgr = nullptr;
+    }
+    if (st->wl_ptr_constraints) {
+        zwp_pointer_constraints_v1_destroy(st->wl_ptr_constraints);
+        st->wl_ptr_constraints = nullptr;
+    }
+#endif
     if (st->wl_ptr) {
         wl_pointer_destroy(st->wl_ptr);
         st->wl_ptr = nullptr;
@@ -593,6 +859,7 @@ bool Platform::init(const WindowConfig& cfg) {
     }
 
 #ifdef _WIN32
+    enable_windows_dpi_awareness();
     HINSTANCE hinst = GetModuleHandleW(nullptr);
     static constexpr wchar_t kClassName[] = L"ISLWE_NATIVE_WINDOW_V2";
     WNDCLASSEXW wc{};
@@ -617,6 +884,15 @@ bool Platform::init(const WindowConfig& cfg) {
     if (!hwnd) return false;
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    dpi_scale_ = query_window_dpi_scale(hwnd);
+    windowed_style_ = static_cast<std::uint32_t>(style);
+    RECT wr{};
+    if (GetWindowRect(hwnd, &wr)) {
+        windowed_x_ = wr.left;
+        windowed_y_ = wr.top;
+        windowed_w_ = wr.right - wr.left;
+        windowed_h_ = wr.bottom - wr.top;
+    }
 
     // Register HID raw mouse input (UsagePage 0x01, Usage 0x02) (§17)
     RAWINPUTDEVICE rid{};
@@ -715,10 +991,13 @@ bool Platform::init(const WindowConfig& cfg) {
                                   static_cast<std::uint16_t>(width_), static_cast<std::uint16_t>(height_), 0,
                                   XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, mask, values);
 
+                st->xcb_root = screen->root;
                 st->wm_protocols_atom = intern_xcb_atom(st->xcb_conn, "WM_PROTOCOLS");
                 st->wm_delete_atom = intern_xcb_atom(st->xcb_conn, "WM_DELETE_WINDOW");
                 st->net_wm_name_atom = intern_xcb_atom(st->xcb_conn, "_NET_WM_NAME");
                 st->utf8_string_atom = intern_xcb_atom(st->xcb_conn, "UTF8_STRING");
+                st->net_wm_state_atom = intern_xcb_atom(st->xcb_conn, "_NET_WM_STATE");
+                st->net_wm_state_fullscreen_atom = intern_xcb_atom(st->xcb_conn, "_NET_WM_STATE_FULLSCREEN");
 
                 if (st->wm_protocols_atom != 0 && st->wm_delete_atom != 0) {
                     xcb_change_property(st->xcb_conn, XCB_PROP_MODE_REPLACE, st->xcb_win, st->wm_protocols_atom,
@@ -804,6 +1083,7 @@ void Platform::poll_events() {
     input_.keys_pressed.fill(false);
     input_.lmb_pressed = false;
     input_.rmb_pressed = false;
+    input_.mmb_pressed = false;
     input_.raw_mouse_dx = 0.0f;
     input_.raw_mouse_dy = 0.0f;
 
@@ -824,23 +1104,18 @@ void Platform::poll_events() {
                 height_ = static_cast<std::uint32_t>(rc.bottom - rc.top);
             }
         }
+        dpi_scale_ = query_window_dpi_scale(static_cast<HWND>(handle_.native_window));
     }
 
-    // Poll XInput controller 0 (§17)
+    // Poll XInput controller 0: thumbsticks, face/shoulder buttons & analog triggers through shared GamepadButtonMap (§17.1, AP7-A3)
     XINPUT_STATE xst{};
     if (XInputGetState(0, &xst) == ERROR_SUCCESS) {
-        input_.pad_connected = true;
-        auto norm_axis = [](SHORT v, SHORT dz) -> float {
-            if (std::abs(v) < dz) return 0.0f;
-            return std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
-        };
-        input_.pad_lx = norm_axis(xst.Gamepad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-        input_.pad_ly = norm_axis(xst.Gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-        input_.pad_rx = norm_axis(xst.Gamepad.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-        input_.pad_ry = norm_axis(xst.Gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        decode_xinput_gamepad_state(xst.Gamepad.wButtons, xst.Gamepad.bLeftTrigger, xst.Gamepad.bRightTrigger,
+                                    xst.Gamepad.sThumbLX, xst.Gamepad.sThumbLY, xst.Gamepad.sThumbRX,
+                                    xst.Gamepad.sThumbRY, pad_button_map_, input_);
     } else {
         input_.pad_connected = false;
-        input_.pad_lx = input_.pad_ly = input_.pad_rx = input_.pad_ry = 0.0f;
+        input_.pad_lx = input_.pad_ly = input_.pad_rx = input_.pad_ry = input_.pad_lt = input_.pad_rt = 0.0f;
     }
 #else
     if (!linux_state_) return;
@@ -904,6 +1179,9 @@ void Platform::poll_events() {
                 if (bev->detail == 1u) {
                     if (down && !input_.lmb_down) input_.lmb_pressed = true;
                     input_.lmb_down = down;
+                } else if (bev->detail == 2u) {
+                    if (down && !input_.mmb_down) input_.mmb_pressed = true;
+                    input_.mmb_down = down;
                 } else if (bev->detail == 3u) {
                     if (down && !input_.rmb_down) input_.rmb_pressed = true;
                     input_.rmb_down = down;
@@ -995,8 +1273,10 @@ void Platform::poll_events() {
             }
             if (is_pad) {
                 st->pad_decoder.reset();
-                for (std::uint16_t abs_code : {LinuxGamepadDecoder::kAbsX, LinuxGamepadDecoder::kAbsY,
-                                               LinuxGamepadDecoder::kAbsRx, LinuxGamepadDecoder::kAbsRy}) {
+                st->pad_decoder.set_button_map(pad_button_map_);
+                for (std::uint16_t abs_code :
+                     {LinuxGamepadDecoder::kAbsX, LinuxGamepadDecoder::kAbsY, LinuxGamepadDecoder::kAbsZ,
+                      LinuxGamepadDecoder::kAbsRx, LinuxGamepadDecoder::kAbsRy, LinuxGamepadDecoder::kAbsRz}) {
                     input_absinfo ai{};
                     if (ioctl(fd, EVIOCGABS(abs_code), &ai) >= 0 && ai.maximum > ai.minimum) {
                         st->pad_decoder.set_evdev_axis_range(abs_code, ai.minimum, ai.maximum);
@@ -1057,6 +1337,43 @@ void Platform::set_mouse_capture(bool capture) {
         ShowCursor(TRUE);
     }
 #else
+#ifdef ISLWE_HAS_WAYLAND
+    if (has_window_ && handle_.backend == WindowBackend::Wayland && linux_state_) {
+        auto* st = static_cast<LinuxPlatformState*>(linux_state_);
+        if (st->wl_disp && st->wl_ptr) {
+            if (capture) {
+                if (st->wl_ptr_enter_serial != 0u) {
+                    wl_pointer_set_cursor(st->wl_ptr, st->wl_ptr_enter_serial, nullptr, 0, 0);
+                }
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+                if (st->wl_ptr_constraints && st->wl_surf && !st->wl_locked_ptr) {
+                    st->wl_locked_ptr = zwp_pointer_constraints_v1_lock_pointer(
+                        st->wl_ptr_constraints, st->wl_surf, st->wl_ptr, nullptr,
+                        ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+                }
+                if (st->wl_rel_ptr_mgr && !st->wl_rel_ptr) {
+                    st->wl_rel_ptr = zwp_relative_pointer_manager_v1_get_relative_pointer(st->wl_rel_ptr_mgr, st->wl_ptr);
+                    if (st->wl_rel_ptr) {
+                        zwp_relative_pointer_v1_add_listener(st->wl_rel_ptr, &get_wl_rel_ptr_listener(), st);
+                    }
+                }
+#endif
+            } else {
+#ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
+                if (st->wl_rel_ptr) {
+                    zwp_relative_pointer_v1_destroy(st->wl_rel_ptr);
+                    st->wl_rel_ptr = nullptr;
+                }
+                if (st->wl_locked_ptr) {
+                    zwp_locked_pointer_v1_destroy(st->wl_locked_ptr);
+                    st->wl_locked_ptr = nullptr;
+                }
+#endif
+            }
+            wl_display_flush(st->wl_disp);
+        }
+    }
+#endif
 #ifdef ISLWE_HAS_XCB
     if (has_window_ && handle_.backend == WindowBackend::Xcb && linux_state_) {
         auto* st = static_cast<LinuxPlatformState*>(linux_state_);
@@ -1109,6 +1426,77 @@ void Platform::set_title(std::string_view title) {
 #endif
 }
 
+void Platform::set_gamepad_button_map(const GamepadButtonMap& map) noexcept {
+    pad_button_map_ = map;
+#ifndef _WIN32
+    if (linux_state_) {
+        static_cast<LinuxPlatformState*>(linux_state_)->pad_decoder.set_button_map(map);
+    }
+#endif
+}
+
+void Platform::set_fullscreen(bool fullscreen) {
+    if (!has_window_ || fullscreen == fullscreen_) return;
+    fullscreen_ = fullscreen;
+#ifdef _WIN32
+    HWND hwnd = static_cast<HWND>(handle_.native_window);
+    if (!hwnd) return;
+    if (fullscreen_) {
+        RECT wr{};
+        if (GetWindowRect(hwnd, &wr)) {
+            windowed_x_ = wr.left;
+            windowed_y_ = wr.top;
+            windowed_w_ = wr.right - wr.left;
+            windowed_h_ = wr.bottom - wr.top;
+        }
+        windowed_style_ = static_cast<std::uint32_t>(GetWindowLongW(hwnd, GWL_STYLE));
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            SetWindowLongW(hwnd, GWL_STYLE, static_cast<LONG>(windowed_style_ & ~WS_OVERLAPPEDWINDOW));
+            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                         mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                         SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+    } else {
+        SetWindowLongW(hwnd, GWL_STYLE, static_cast<LONG>(windowed_style_ ? windowed_style_ : WS_OVERLAPPEDWINDOW));
+        SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_, windowed_w_, windowed_h_,
+                     SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+#else
+    if (!linux_state_) return;
+    auto* st = static_cast<LinuxPlatformState*>(linux_state_);
+#ifdef ISLWE_HAS_WAYLAND
+    if (handle_.backend == WindowBackend::Wayland && st->wl_toplevel && st->wl_disp) {
+        if (fullscreen_)
+            xdg_toplevel_set_fullscreen(st->wl_toplevel, nullptr);
+        else
+            xdg_toplevel_unset_fullscreen(st->wl_toplevel);
+        wl_display_flush(st->wl_disp);
+    }
+#endif
+#ifdef ISLWE_HAS_XCB
+    if (handle_.backend == WindowBackend::Xcb && st->xcb_conn && st->xcb_win != 0 && st->net_wm_state_atom != 0 &&
+        st->net_wm_state_fullscreen_atom != 0) {
+        xcb_client_message_event_t ev{};
+        ev.response_type = XCB_CLIENT_MESSAGE;
+        ev.format = 32;
+        ev.window = st->xcb_win;
+        ev.type = st->net_wm_state_atom;
+        ev.data.data32[0] = fullscreen_ ? 1u : 0u;
+        ev.data.data32[1] = st->net_wm_state_fullscreen_atom;
+        ev.data.data32[2] = 0u;
+        ev.data.data32[3] = 1u;
+        xcb_send_event(st->xcb_conn, 0, st->xcb_root,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       reinterpret_cast<const char*>(&ev));
+        xcb_flush(st->xcb_conn);
+    }
+#endif
+    (void)st;
+#endif
+}
+
 std::uint64_t Platform::monotonic_time_us() noexcept {
 #ifdef _WIN32
     LARGE_INTEGER freq{}, now{};
@@ -1133,6 +1521,8 @@ void LinuxGamepadDecoder::set_evdev_axis_range(std::uint16_t abs_code, std::int3
 void LinuxGamepadDecoder::reset() noexcept {
     js_axes_.fill(0);
     ev_axes_.fill(0.0f);
+    prev_lt_down_ = false;
+    prev_rt_down_ = false;
 }
 
 float LinuxGamepadDecoder::normalize_axis(std::int32_t v, EvdevAxisRange range) noexcept {
@@ -1144,12 +1534,16 @@ float LinuxGamepadDecoder::normalize_axis(std::int32_t v, EvdevAxisRange range) 
     return static_cast<float>(std::clamp(norm, -1.0, 1.0));
 }
 
+float LinuxGamepadDecoder::normalize_trigger(std::int32_t v, EvdevAxisRange range) noexcept {
+    const double span = static_cast<double>(range.max_val) - static_cast<double>(range.min_val);
+    if (span <= 0.0) return 0.0f;
+    const double norm = (static_cast<double>(v) - static_cast<double>(range.min_val)) / span;
+    if (norm < 0.12) return 0.0f;
+    return static_cast<float>(std::clamp(norm, 0.0, 1.0));
+}
+
 void LinuxGamepadDecoder::apply_button(InputState& input, int vk, bool down) noexcept {
-    if (vk <= 0 || vk >= 256) return;
-    if (down && !input.keys[static_cast<std::size_t>(vk)]) {
-        input.keys_pressed[static_cast<std::size_t>(vk)] = true;
-    }
-    input.keys[static_cast<std::size_t>(vk)] = down;
+    apply_pad_vk_button(input, vk, down);
 }
 
 bool LinuxGamepadDecoder::poll_js(GamepadEventReader& reader, InputState& input) {
@@ -1165,13 +1559,17 @@ bool LinuxGamepadDecoder::poll_js(GamepadEventReader& reader, InputState& input)
             const bool down = (pkt.value != 0);
             int vk = 0;
             if (pkt.number == 0u)
-                vk = Platform::kKeySpace;
+                vk = button_map_.south_vk;
             else if (pkt.number == 1u)
-                vk = 'C';
+                vk = button_map_.east_vk;
             else if (pkt.number == 2u)
-                vk = 'E';
+                vk = button_map_.west_vk;
             else if (pkt.number == 3u)
-                vk = 'H';
+                vk = button_map_.north_vk;
+            else if (pkt.number == 4u)
+                vk = button_map_.lb_vk;
+            else if (pkt.number == 5u)
+                vk = button_map_.rb_vk;
             apply_button(input, vk, down);
         }
     }
@@ -1180,10 +1578,26 @@ bool LinuxGamepadDecoder::poll_js(GamepadEventReader& reader, InputState& input)
         if (std::abs(static_cast<int>(v)) < 4200) return 0.0f;
         return std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
     };
+    auto norm_js_trig = [](std::int16_t v) -> float {
+        const float n = (static_cast<float>(v) + 32767.0f) / 65534.0f;
+        return (n < 0.12f) ? 0.0f : std::clamp(n, 0.0f, 1.0f);
+    };
     input.pad_lx = norm_js(js_axes_[0]);
     input.pad_ly = -norm_js(js_axes_[1]);
     input.pad_rx = norm_js(js_axes_[3]);
     input.pad_ry = -norm_js(js_axes_[4]);
+    input.pad_lt = norm_js_trig(js_axes_[2]);
+    input.pad_rt = norm_js_trig(js_axes_[5]);
+    const bool lt_down = (input.pad_lt >= 0.45f);
+    const bool rt_down = (input.pad_rt >= 0.45f);
+    if (lt_down != prev_lt_down_) {
+        apply_button(input, button_map_.lt_vk, lt_down);
+        prev_lt_down_ = lt_down;
+    }
+    if (rt_down != prev_rt_down_) {
+        apply_button(input, button_map_.rt_vk, rt_down);
+        prev_rt_down_ = rt_down;
+    }
     return true;
 }
 
@@ -1202,17 +1616,25 @@ bool LinuxGamepadDecoder::poll_evdev(GamepadEventReader& reader, InputState& inp
                 ev_axes_[2] = normalize_axis(pkt.value, ev_ranges_[kAbsRx]);
             else if (pkt.code == kAbsRy)
                 ev_axes_[3] = -normalize_axis(pkt.value, ev_ranges_[kAbsRy]);
+            else if (pkt.code == kAbsZ)
+                ev_axes_[4] = normalize_trigger(pkt.value, ev_ranges_[kAbsZ]);
+            else if (pkt.code == kAbsRz)
+                ev_axes_[5] = normalize_trigger(pkt.value, ev_ranges_[kAbsRz]);
         } else if (pkt.type == kEvKey) {
             const bool down = (pkt.value != 0);
             int vk = 0;
             if (pkt.code == kBtnSouth)
-                vk = Platform::kKeySpace;
+                vk = button_map_.south_vk;
             else if (pkt.code == kBtnEast)
-                vk = 'C';
+                vk = button_map_.east_vk;
             else if (pkt.code == kBtnNorth)
-                vk = 'E';
+                vk = button_map_.west_vk;
             else if (pkt.code == kBtnWest)
-                vk = 'H';
+                vk = button_map_.north_vk;
+            else if (pkt.code == kBtnTL)
+                vk = button_map_.lb_vk;
+            else if (pkt.code == kBtnTR)
+                vk = button_map_.rb_vk;
             apply_button(input, vk, down);
         }
     }
@@ -1221,6 +1643,18 @@ bool LinuxGamepadDecoder::poll_evdev(GamepadEventReader& reader, InputState& inp
     input.pad_ly = ev_axes_[1];
     input.pad_rx = ev_axes_[2];
     input.pad_ry = ev_axes_[3];
+    input.pad_lt = ev_axes_[4];
+    input.pad_rt = ev_axes_[5];
+    const bool lt_down = (input.pad_lt >= 0.45f);
+    const bool rt_down = (input.pad_rt >= 0.45f);
+    if (lt_down != prev_lt_down_) {
+        apply_button(input, button_map_.lt_vk, lt_down);
+        prev_lt_down_ = lt_down;
+    }
+    if (rt_down != prev_rt_down_) {
+        apply_button(input, button_map_.rt_vk, rt_down);
+        prev_rt_down_ = rt_down;
+    }
     return true;
 }
 

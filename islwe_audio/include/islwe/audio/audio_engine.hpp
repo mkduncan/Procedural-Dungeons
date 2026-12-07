@@ -244,8 +244,10 @@ public:
     bool start(Mixer* mixer, bool allow_hardware = true);
     void stop();
 
-    // Pumps Mixer::render_block until queued_bytes() >= kTargetQueuedBytes (38,400 B = 100 ms)
-    std::size_t pump();
+    // Pumps Mixer::render_block until queued_bytes() >= kTargetQueuedBytes (38,400 B = 100 ms).
+    // When no hardware consumer is active, advances the silent software clock at 48 kHz using
+    // simulated_elapsed_us (if > 0) or monotonic wall-clock time so voices, reverb, and scope progress (§17.2, AP7-A5).
+    std::size_t pump(std::uint64_t simulated_elapsed_us = 0u);
 
     [[nodiscard]] std::size_t queued_bytes() const noexcept;
     [[nodiscard]] bool hardware_active() const noexcept { return hardware_active_.load(std::memory_order_relaxed); }
@@ -265,7 +267,10 @@ private:
     std::atomic<std::size_t> read_idx_{0};
     std::atomic<bool> running_{false};
     std::atomic<bool> hardware_active_{false};
+    std::atomic<bool> hw_thread_alive_{false};
     std::atomic<std::uint64_t> underflows_{0};
+    std::uint64_t last_silent_pump_us_{0};
+    std::uint64_t silent_frame_rem_us_{0};
     mutable std::mutex state_mtx_;
     std::string backend_name_{"SilentSoftware"};
     std::thread hw_thread_;

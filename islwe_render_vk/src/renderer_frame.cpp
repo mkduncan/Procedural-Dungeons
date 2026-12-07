@@ -142,6 +142,40 @@ std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, f
     return m;
 }
 
+std::uint32_t find_memory_type_host(const MemoryTypeProbe* types, std::uint32_t type_count, std::uint32_t type_bits,
+                                    std::uint32_t required_flags) noexcept {
+    if (!types) return 0xFFFFFFFFu;
+    const std::uint32_t lim = std::min(type_count, 32u);
+    for (std::uint32_t i = 0; i < lim; ++i) {
+        if (((type_bits >> i) & 1u) != 0u && (types[i].property_flags & required_flags) == required_flags) {
+            return i;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+Status validate_resize_extent(std::uint32_t width, std::uint32_t height) noexcept {
+    if (width == 0u || height == 0u) {
+        return Status{StatusCode::Unavailable, "window minimized (zero extent)"};
+    }
+    return kStatusOk;
+}
+
+Status validate_screenshot_readback(bool supports_transfer_src, std::uint32_t vk_format) noexcept {
+    if (!supports_transfer_src) {
+        return Status{StatusCode::Unsupported, "render target does not support VK_IMAGE_USAGE_TRANSFER_SRC_BIT"};
+    }
+    switch (vk_format) {
+    case static_cast<std::uint32_t>(VK_FORMAT_R8G8B8A8_UNORM):
+    case static_cast<std::uint32_t>(VK_FORMAT_R8G8B8A8_SRGB):
+    case static_cast<std::uint32_t>(VK_FORMAT_B8G8R8A8_UNORM):
+    case static_cast<std::uint32_t>(VK_FORMAT_B8G8R8A8_SRGB):
+        return kStatusOk;
+    default:
+        return Status{StatusCode::Unsupported, "unsupported render target format for 24-bit BMP readback"};
+    }
+}
+
 void HudCanvas::add_rect(float x, float y, float w, float h, float r, float g, float b, float a) {
     const float x0 = to_ndc_x(x), y0 = to_ndc_y(y);
     const float x1 = to_ndc_x(x + w), y1 = to_ndc_y(y + h);
@@ -242,15 +276,24 @@ Status VulkanRenderer::upload_glyph_atlas(const text::GlyphAtlas512& atlas) {
 Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
     auto& s = *impl_;
+    if (s.target_views.empty() || s.target_images.empty()) {
+        return Status{StatusCode::Unavailable, "no active render targets"};
+    }
+
+    auto apply_timestamps = [&](const std::uint64_t ts[4]) {
+        const double scale_us = static_cast<double>(s.timestamp_period_ns) * 1e-3;
+        if (ts[1] >= ts[0]) s.telem.last_gpu_shadow_us = static_cast<double>(ts[1] - ts[0]) * scale_us;
+        if (ts[2] >= ts[1]) s.telem.last_gpu_main_us = static_cast<double>(ts[2] - ts[1]) * scale_us;
+        if (ts[3] >= ts[2]) s.telem.last_gpu_hud_us = static_cast<double>(ts[3] - ts[2]) * scale_us;
+        if (ts[3] >= ts[0]) s.telem.last_gpu_frame_us = static_cast<double>(ts[3] - ts[0]) * scale_us;
+    };
 
     vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
     if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
-        std::uint64_t ts[2]{0, 0};
-        if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 2u, sizeof(ts), ts, sizeof(std::uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
-            ts[1] >= ts[0]) {
-            s.telem.last_gpu_frame_us =
-                static_cast<double>(ts[1] - ts[0]) * static_cast<double>(s.timestamp_period_ns) * 1e-3;
+        std::uint64_t ts[4]{0, 0, 0, 0};
+        if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            apply_timestamps(ts);
         }
     }
 
@@ -259,6 +302,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         VkResult ar = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.sem_avail, VK_NULL_HANDLE, &img_idx);
         if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
             const Status rs = resize(s.extent.width, s.extent.height);
+            if (rs.code == StatusCode::Unavailable) return kStatusOk; // Minimized window: skip frame safely
             if (!rs.ok()) return rs;
             ar = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, s.sem_avail, VK_NULL_HANDLE, &img_idx);
         }
@@ -269,11 +313,62 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     vkResetFences(s.device, 1u, &s.render_fence);
     s.last_image_index = img_idx;
 
-    // Upload SceneLights UBO (enforce bit0=is_srgb, bit1=shadows_on)
+    // Upload SceneLights UBO (enforce bit0=is_srgb, bit1=shadows_on, optional bit2+bits3..9=flicker cap permille)
+    const bool do_shadow_pass = frame.render_shadows && (s.shadow_size > 1u);
     SceneLightsUbo ubo = frame.lights;
-    int flags = (s.telem.is_srgb ? 1 : 0) | ((frame.render_shadows && s.shadow_size > 1u) ? 2 : 0);
+    int flags = (s.telem.is_srgb ? 1 : 0) | (do_shadow_pass ? 2 : 0);
+    if (frame.max_flicker_frac >= 0.0f) {
+        const int permille = std::clamp(static_cast<int>(std::lround(frame.max_flicker_frac * 1000.0f)), 0, 127);
+        flags |= 4 | (permille << 3);
+    }
     ubo.meta[3] = static_cast<float>(flags);
     std::memcpy(s.lights_ubo.mapped, &ubo, sizeof(SceneLightsUbo));
+
+    // Resolve per-chunk static GPU draws and pack their tiny 12-byte origin-chunk offsets into instance_offset_vbo.
+    struct ResolvedChunkDraw {
+        VkBuffer vbo{VK_NULL_HANDLE};
+        VkBuffer ibo{VK_NULL_HANDLE};
+        std::uint32_t index_count{0};
+        std::uint32_t instance_slot{0};
+    };
+    std::vector<std::array<float, 3>> instance_offsets;
+    instance_offsets.reserve(1u + frame.static_chunk_draws.size() + frame.static_shadow_chunk_draws.size());
+    instance_offsets.push_back({0.0f, 0.0f, 0.0f}); // Slot 0: dynamic world_vertices (already in origin-chunk space)
+
+    std::vector<ResolvedChunkDraw> resolved_shadow_chunks;
+    if (do_shadow_pass && !frame.static_shadow_chunk_draws.empty()) {
+        resolved_shadow_chunks.reserve(frame.static_shadow_chunk_draws.size());
+        for (const auto& d : frame.static_shadow_chunk_draws) {
+            const auto it = s.chunk_meshes.find(d.key);
+            if (it == s.chunk_meshes.end() || it->second.index_count == 0u) continue;
+            const auto slot = static_cast<std::uint32_t>(instance_offsets.size());
+            instance_offsets.push_back(d.offset_m);
+            resolved_shadow_chunks.push_back(
+                {it->second.vbo.buffer, it->second.ibo.buffer, it->second.index_count, slot});
+        }
+    }
+    std::vector<ResolvedChunkDraw> resolved_main_chunks;
+    if (!frame.static_chunk_draws.empty()) {
+        resolved_main_chunks.reserve(frame.static_chunk_draws.size());
+        for (const auto& d : frame.static_chunk_draws) {
+            const auto it = s.chunk_meshes.find(d.key);
+            if (it == s.chunk_meshes.end() || it->second.index_count == 0u) continue;
+            const auto slot = static_cast<std::uint32_t>(instance_offsets.size());
+            instance_offsets.push_back(d.offset_m);
+            resolved_main_chunks.push_back(
+                {it->second.vbo.buffer, it->second.ibo.buffer, it->second.index_count, slot});
+        }
+    }
+
+    const VkDeviceSize inst_bytes = static_cast<VkDeviceSize>(instance_offsets.size()) * sizeof(std::array<float, 3>);
+    if (inst_bytes > s.instance_offset_vbo.capacity) {
+        if (!s.create_buffer(std::max<VkDeviceSize>(inst_bytes * 2u, 4096u), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                             s.instance_offset_vbo, true)) {
+            return Status{StatusCode::BackendFailure, "instance offset VBO grow failed"};
+        }
+    }
+    std::memcpy(s.instance_offset_vbo.mapped, instance_offsets.data(), static_cast<std::size_t>(inst_bytes));
 
     // Grow & upload dynamic vertex/index buffers
     const VkDeviceSize vbo_bytes =
@@ -282,16 +377,25 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     const VkDeviceSize hud_bytes = static_cast<VkDeviceSize>(frame.hud_vertices.size()) * sizeof(HudVertex);
 
     if (vbo_bytes > s.world_vbo.capacity) {
-        s.create_buffer(std::max<VkDeviceSize>(vbo_bytes * 2u, 65536u), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.world_vbo, true);
+        if (!s.create_buffer(std::max<VkDeviceSize>(vbo_bytes * 2u, 65536u), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.world_vbo,
+                             true)) {
+            return Status{StatusCode::BackendFailure, "world VBO grow failed"};
+        }
     }
     if (ibo_bytes > s.world_ibo.capacity) {
-        s.create_buffer(std::max<VkDeviceSize>(ibo_bytes * 2u, 65536u), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.world_ibo, true);
+        if (!s.create_buffer(std::max<VkDeviceSize>(ibo_bytes * 2u, 65536u), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.world_ibo,
+                             true)) {
+            return Status{StatusCode::BackendFailure, "world IBO grow failed"};
+        }
     }
     if (hud_bytes > s.hud_vbo.capacity) {
-        s.create_buffer(std::max<VkDeviceSize>(hud_bytes * 2u, 32768u), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.hud_vbo, true);
+        if (!s.create_buffer(std::max<VkDeviceSize>(hud_bytes * 2u, 32768u), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.hud_vbo,
+                             true)) {
+            return Status{StatusCode::BackendFailure, "hud VBO grow failed"};
+        }
     }
 
     if (vbo_bytes > 0)
@@ -303,11 +407,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     auto cbi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     vkBeginCommandBuffer(s.cmd_buf, &cbi);
     if (s.ts_query_pool) {
-        vkCmdResetQueryPool(s.cmd_buf, s.ts_query_pool, 0u, 2u);
+        vkCmdResetQueryPool(s.cmd_buf, s.ts_query_pool, 0u, 4u);
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.ts_query_pool, 0u);
     }
 
     // 1. 6-Face Omnidirectional Lantern Depth Cubemap Pass (§16.1, §16.3)
+    // Completely skipped when !render_shadows or shadow_size <= 1 (cubemap stays pre-cleared to 1.0f, AP7-A1).
     const float max_sh_r = std::max(frame.push.light_pos_radius[3] * 2.0f, 10.0f);
     const std::uint32_t sh_count =
         (frame.shadow_index_count > 0u && frame.shadow_index_count <= frame.world_indices.size())
@@ -318,70 +423,85 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     const VkRect2D sh_sc{{0, 0}, {s.shadow_size, s.shadow_size}};
 
     auto draw_shadow_face = [&](int f) {
-        if (frame.render_shadows && s.shadow_size > 1u && sh_count > 0u && s.world_vbo.buffer && s.world_ibo.buffer) {
-            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.shadow_pipeline);
-            vkCmdSetViewport(s.cmd_buf, 0, 1, &sh_vp);
-            vkCmdSetScissor(s.cmd_buf, 0, 1, &sh_sc);
-            ShadowPushConstants spc{};
-            spc.face_vp = make_cubemap_face_vp(f, frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
-                                               frame.push.light_pos_radius[2], 0.10f, max_sh_r);
-            spc.light_pos_maxr = {frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
-                                  frame.push.light_pos_radius[2], max_sh_r};
-            vkCmdPushConstants(s.cmd_buf, s.shadow_pipe_layout,
-                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                               sizeof(ShadowPushConstants), &spc);
-            const VkDeviceSize off = 0;
-            vkCmdBindVertexBuffers(s.cmd_buf, 0, 1, &s.world_vbo.buffer, &off);
+        const bool have_dyn = (sh_count > 0u && s.world_vbo.buffer && s.world_ibo.buffer);
+        if (!have_dyn && resolved_shadow_chunks.empty()) return;
+        vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.shadow_pipeline);
+        vkCmdSetViewport(s.cmd_buf, 0, 1, &sh_vp);
+        vkCmdSetScissor(s.cmd_buf, 0, 1, &sh_sc);
+        ShadowPushConstants spc{};
+        spc.face_vp = make_cubemap_face_vp(f, frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
+                                           frame.push.light_pos_radius[2], 0.10f, max_sh_r);
+        spc.light_pos_maxr = {frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
+                              frame.push.light_pos_radius[2], max_sh_r};
+        vkCmdPushConstants(s.cmd_buf, s.shadow_pipe_layout,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(ShadowPushConstants), &spc);
+        const VkDeviceSize off = 0;
+        vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
+        if (have_dyn) {
+            vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
             vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(s.cmd_buf, sh_count, 1, 0, 0, 0);
+            vkCmdDrawIndexed(s.cmd_buf, sh_count, 1u, 0u, 0, 0u);
+        }
+        for (const auto& rc : resolved_shadow_chunks) {
+            vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
+            vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
         }
     };
 
-    if (s.use_vk13_dynamic) {
-        s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    if (do_shadow_pass) {
+        if (s.use_vk13_dynamic) {
+            s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
-        for (int f = 0; f < 6; ++f) {
-            auto d_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-            d_att.imageView = s.shadow_face_views[static_cast<std::size_t>(f)];
-            d_att.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            d_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            d_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            d_att.clearValue.depthStencil = {1.0f, 0u};
+            for (int f = 0; f < 6; ++f) {
+                auto d_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+                d_att.imageView = s.shadow_face_views[static_cast<std::size_t>(f)];
+                d_att.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                d_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                d_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                d_att.clearValue.depthStencil = {1.0f, 0u};
 
-            auto ri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-            ri.renderArea = sh_sc;
-            ri.layerCount = 1u;
-            ri.pDepthAttachment = &d_att;
-            s.pfn_begin_rendering(s.cmd_buf, &ri);
-            draw_shadow_face(f);
-            s.pfn_end_rendering(s.cmd_buf);
+                auto ri = vk_init<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+                ri.renderArea = sh_sc;
+                ri.layerCount = 1u;
+                ri.pDepthAttachment = &d_att;
+                s.pfn_begin_rendering(s.cmd_buf, &ri);
+                draw_shadow_face(f);
+                s.pfn_end_rendering(s.cmd_buf);
+            }
+
+            s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
+                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        } else {
+            for (int f = 0; f < 6; ++f) {
+                VkClearValue sh_clear{};
+                sh_clear.depthStencil = {1.0f, 0u};
+                auto srp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
+                srp.renderPass = s.shadow_render_pass;
+                srp.framebuffer = s.shadow_framebuffers[static_cast<std::size_t>(f)];
+                srp.renderArea = sh_sc;
+                srp.clearValueCount = 1u;
+                srp.pClearValues = &sh_clear;
+                vkCmdBeginRenderPass(s.cmd_buf, &srp, VK_SUBPASS_CONTENTS_INLINE);
+                draw_shadow_face(f);
+                vkCmdEndRenderPass(s.cmd_buf);
+            }
         }
-
-        s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-                                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                 VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    } else {
-        for (int f = 0; f < 6; ++f) {
-            VkClearValue sh_clear{};
-            sh_clear.depthStencil = {1.0f, 0u};
-            auto srp = vk_init<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
-            srp.renderPass = s.shadow_render_pass;
-            srp.framebuffer = s.shadow_framebuffers[static_cast<std::size_t>(f)];
-            srp.renderArea = sh_sc;
-            srp.clearValueCount = 1u;
-            srp.pClearValues = &sh_clear;
-            vkCmdBeginRenderPass(s.cmd_buf, &srp, VK_SUBPASS_CONTENTS_INLINE);
-            draw_shadow_face(f);
-            vkCmdEndRenderPass(s.cmd_buf);
-        }
+    }
+    if (s.ts_query_pool) {
+        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 1u);
     }
 
     // 2. Main 3D Cook-Torrance GGX PBR + 2D HUD Pass (§16.1: cave-black linear clear {0.0015, 0.0022, 0.0045, 1.0})
@@ -390,7 +510,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     const VkRect2D main_sc{{0, 0}, s.extent};
 
     auto draw_main_and_hud = [&]() {
-        if (!frame.world_indices.empty() && s.world_vbo.buffer && s.world_ibo.buffer) {
+        const bool have_dyn = (!frame.world_indices.empty() && s.world_vbo.buffer && s.world_ibo.buffer);
+        if (have_dyn || !resolved_main_chunks.empty()) {
             vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
             vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
             vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
@@ -399,9 +520,20 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                0, sizeof(PushConstants), &frame.push);
             const VkDeviceSize off = 0;
-            vkCmdBindVertexBuffers(s.cmd_buf, 0, 1, &s.world_vbo.buffer, &off);
-            vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(s.cmd_buf, static_cast<std::uint32_t>(frame.world_indices.size()), 1, 0, 0, 0);
+            vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
+            if (have_dyn) {
+                vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
+                vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(s.cmd_buf, static_cast<std::uint32_t>(frame.world_indices.size()), 1u, 0u, 0, 0u);
+            }
+            for (const auto& rc : resolved_main_chunks) {
+                vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
+                vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
+            }
+        }
+        if (s.ts_query_pool) {
+            vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);
         }
 
         if (!frame.hud_vertices.empty() && s.hud_vbo.buffer) {
@@ -479,7 +611,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdEndRenderPass(s.cmd_buf);
     }
     if (s.ts_query_pool) {
-        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 1u);
+        vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 3u);
     }
     vkEndCommandBuffer(s.cmd_buf);
 
@@ -535,12 +667,10 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     } else {
         vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
         if (s.ts_query_pool) {
-            std::uint64_t ts[2]{0, 0};
-            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 2u, sizeof(ts), ts, sizeof(std::uint64_t),
-                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS &&
-                ts[1] >= ts[0]) {
-                s.telem.last_gpu_frame_us =
-                    static_cast<double>(ts[1] - ts[0]) * static_cast<double>(s.timestamp_period_ns) * 1e-3;
+            std::uint64_t ts[4]{0, 0, 0, 0};
+            if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
+                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+                apply_timestamps(ts);
             }
         }
     }
@@ -554,6 +684,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_bmp_path) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
     auto& s = *impl_;
+    const Status vs =
+        validate_screenshot_readback(s.target_supports_transfer_src, static_cast<std::uint32_t>(s.color_format));
+    if (!vs.ok()) return vs;
+    if (s.last_image_index >= s.target_images.size()) {
+        return Status{StatusCode::Unavailable, "no rendered target image available"};
+    }
     vkDeviceWaitIdle(s.device);
 
     const std::uint32_t w = s.extent.width;
