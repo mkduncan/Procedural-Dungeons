@@ -1772,6 +1772,77 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         auto& pak = w.Kappa.agent_knowledge[player_id];
         pak.agent_id = player_id;
         pak.maps.push_back(std::move(pm));
+    } else if (cmd.command_type == "entity_state") {
+        // Persist streamer entity collection/defeat state into authoritative World::E (AP2-D24)
+        const ObjectId eid{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
+        world::EntityRecord* found = nullptr;
+        for (auto& ent : w.E.entities) {
+            if (ent.id == eid) {
+                found = &ent;
+                break;
+            }
+        }
+        if (!found) {
+            world::EntityRecord rec{};
+            rec.id = eid;
+            rec.kind = (cmd.arg2 == 0) ? world::EntityKind::Item : world::EntityKind::Fauna;
+            rec.tag = cmd.tag.empty() ? std::string("collected") : cmd.tag;
+            rec.pos = QuantizedWorldPoint{cmd.chunk.x * kChunkExtentMm + 16'384LL,
+                                          cmd.chunk.y * kChunkExtentMm + 12'000LL,
+                                          cmd.chunk.z * kChunkExtentMm + 16'384LL};
+            rec.health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
+            w.E.entities.push_back(std::move(rec));
+        } else {
+            if (!cmd.tag.empty()) found->tag = cmd.tag;
+            found->health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
+        }
+    } else if (cmd.command_type == "breadcrumb") {
+        // Persist checkpoint breadcrumb position in player's subjective Kappa channel (AP2-D24)
+        ObjectId player_id{1ull, 1ull};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+        auto& pak = w.Kappa.agent_knowledge[player_id];
+        pak.agent_id = player_id;
+        constexpr StableId kBreadcrumbSubj{0xB4EAD001ull, 1ull};
+        const std::string coord_claim =
+            std::to_string(cmd.arg0) + "," + std::to_string(cmd.arg1) + "," + std::to_string(cmd.arg2);
+        bool updated = false;
+        for (auto& bl : pak.beliefs) {
+            if (bl.subject_id == kBreadcrumbSubj) {
+                bl.believed_chunk = cmd.chunk;
+                bl.claim = coord_claim;
+                bl.confidence_q16 = 65536;
+                bl.last_updated = w.Omega.now;
+                bl.stale_or_distorted = false;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            pak.beliefs.push_back(
+                world::BeliefRecord{kBreadcrumbSubj, cmd.chunk, coord_claim, 65536, w.Omega.now, false});
+        }
+        if (std::find(pak.visited_chunks.begin(), pak.visited_chunks.end(), cmd.chunk) == pak.visited_chunks.end()) {
+            pak.visited_chunks.push_back(cmd.chunk);
+        }
+    } else if (cmd.command_type == "explore_chunk") {
+        // Persist explored chunk graph into authoritative player Kappa (AP2-D24)
+        ObjectId player_id{1ull, 1ull};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+        auto& pak = w.Kappa.agent_knowledge[player_id];
+        pak.agent_id = player_id;
+        if (std::find(pak.visited_chunks.begin(), pak.visited_chunks.end(), cmd.chunk) == pak.visited_chunks.end()) {
+            pak.visited_chunks.push_back(cmd.chunk);
+        }
     }
 }
 

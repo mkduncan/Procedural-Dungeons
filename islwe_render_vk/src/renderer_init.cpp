@@ -937,7 +937,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         ds.depthWriteEnable = VK_TRUE;
         ds.depthCompareOp = VK_COMPARE_OP_LESS;
         VkPipelineColorBlendAttachmentState cba{};
-        cba.colorWriteMask = 0xFu;
+        cba.colorWriteMask = 0u; // Depth-only pre-pass: zero color writes, fills Hi-Z before GGX shading
         auto cb =
             vk_init<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
         cb.attachmentCount = 1u;
@@ -945,7 +945,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
 
         auto pci = vk_init<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
         if (s.use_vk13_dynamic) pci.pNext = &main_dyn_info;
-        pci.stageCount = 2u;
+        pci.stageCount = 1u; // Vertex-only pre-pass (presentation.vert)
         pci.pStages = stg;
         pci.pVertexInputState = &vi;
         pci.pInputAssemblyState = &ia;
@@ -957,10 +957,20 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         pci.pDynamicState = &dyn_ci;
         pci.layout = s.main_pipe_layout;
         pci.renderPass = s.use_vk13_dynamic ? VK_NULL_HANDLE : s.main_render_pass;
+        const VkResult dpr =
+            vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &pci, nullptr, &s.depth_prepass_pipeline);
+
+        // Main Cook-Torrance GGX shading pass: Early-Z rejects all occluded cave fragments (1.0x overdraw)
+        pci.stageCount = 2u;
+        ds.depthWriteEnable = VK_FALSE;
+        ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        cba.colorWriteMask = 0xFu;
         const VkResult mr = vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &pci, nullptr, &s.main_pipeline);
         vkDestroyShaderModule(s.device, mv, nullptr);
         vkDestroyShaderModule(s.device, mf, nullptr);
-        if (mr != VK_SUCCESS) return fail(StatusCode::BackendFailure, "main GGX pipeline failed");
+        if (dpr != VK_SUCCESS || mr != VK_SUCCESS) {
+            return fail(StatusCode::BackendFailure, "main GGX / depth prepass pipeline failed");
+        }
     }
 
     {
@@ -1093,6 +1103,7 @@ void VulkanRenderer::shutdown() {
         if (s.hud_pipeline) vkDestroyPipeline(s.device, s.hud_pipeline, nullptr);
         if (s.hud_pipe_layout) vkDestroyPipelineLayout(s.device, s.hud_pipe_layout, nullptr);
         if (s.main_pipeline) vkDestroyPipeline(s.device, s.main_pipeline, nullptr);
+        if (s.depth_prepass_pipeline) vkDestroyPipeline(s.device, s.depth_prepass_pipeline, nullptr);
         if (s.main_pipe_layout) vkDestroyPipelineLayout(s.device, s.main_pipe_layout, nullptr);
         if (s.shadow_pipeline) vkDestroyPipeline(s.device, s.shadow_pipeline, nullptr);
         if (s.shadow_pipe_layout) vkDestroyPipelineLayout(s.device, s.shadow_pipe_layout, nullptr);

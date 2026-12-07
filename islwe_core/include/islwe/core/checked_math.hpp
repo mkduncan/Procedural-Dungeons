@@ -224,15 +224,26 @@ struct WideDivResult {
 }
 
 // Canonical floor division & modulus (m > 0) (§3.2)
+// Uses unsigned magnitude arithmetic for negative dividends so there is zero signed-division
+// UB (including INT64_MIN) and zero dependence on signed-remainder power-of-2 peephole folding
+// (which MSVC 19.51 /O2 miscompiles on exact negative multiples of powers of two).
 [[nodiscard]] constexpr std::int64_t floor_div(std::int64_t a, std::int64_t m) noexcept {
-    const std::int64_t q = a / m;
-    const std::int64_t r = a % m;
-    return (r < 0) ? (q - 1) : q;
+    const std::uint64_t um = static_cast<std::uint64_t>(m);
+    if (a >= 0) {
+        return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) / um);
+    }
+    const std::uint64_t ua = 0ull - static_cast<std::uint64_t>(a);
+    const std::uint64_t q_mag = (ua - 1ull) / um + 1ull;
+    return static_cast<std::int64_t>(0ull - q_mag);
 }
 
 [[nodiscard]] constexpr std::int64_t floor_mod(std::int64_t a, std::int64_t m) noexcept {
-    const std::int64_t r = a % m;
-    return (r < 0) ? (r + m) : r;
+    const std::uint64_t um = static_cast<std::uint64_t>(m);
+    if (a >= 0) {
+        return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) % um);
+    }
+    const std::uint64_t rem = (0ull - static_cast<std::uint64_t>(a)) % um;
+    return (rem == 0ull) ? 0LL : static_cast<std::int64_t>(um - rem);
 }
 
 } // namespace islwe

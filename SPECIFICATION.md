@@ -1536,34 +1536,104 @@ float vnoise(vec3 p) {
                    mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 
-// 4-octave domain-rotated FBM for realistic multi-scale mineral detail
-float fbm4(vec3 p) {
-    float a = 0.50;
-    float s = 0.0;
-    const mat3 rot = mat3(
-         0.00,  0.80,  0.60,
-        -0.80,  0.36, -0.48,
-        -0.60, -0.48,  0.64
+const mat3 FBM_ROT = mat3(
+     0.00,  0.80,  0.60,
+    -0.80,  0.36, -0.48,
+    -0.60, -0.48,  0.64
+);
+const mat3 FBM_ROT_T = mat3(
+     0.00, -0.80, -0.60,
+     0.80,  0.36, -0.48,
+     0.60, -0.48,  0.64
+);
+
+// 3D value noise with exact analytical gradient (val, d/dx, d/dy, d/dz) in one 8-tap pass
+vec4 vnoise_d(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    vec3 du = 6.0 * f * (1.0 - f);
+    float a = hash31(i);
+    float b = hash31(i + vec3(1.0, 0.0, 0.0));
+    float c = hash31(i + vec3(0.0, 1.0, 0.0));
+    float d = hash31(i + vec3(1.0, 1.0, 0.0));
+    float e = hash31(i + vec3(0.0, 0.0, 1.0));
+    float g = hash31(i + vec3(1.0, 0.0, 1.0));
+    float h = hash31(i + vec3(0.0, 1.0, 1.0));
+    float k = hash31(i + vec3(1.0, 1.0, 1.0));
+    float k1 = b - a;
+    float k2 = c - a;
+    float k3 = e - a;
+    float k4 = a - b - c + d;
+    float k5 = a - c - e + h;
+    float k6 = a - b - e + g;
+    float k7 = -a + b + c - d + e - g - h + k;
+    float val = a + k1 * u.x + k2 * u.y + k3 * u.z
+              + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z;
+    vec3 grad = du * vec3(
+        k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z,
+        k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
+        k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y
     );
-    for (int i = 0; i < 4; ++i) {
-        s += a * vnoise(p);
-        p = rot * p * 2.06 + vec3(13.7, 29.3, 19.1);
-        a *= 0.50;
-    }
-    return s;
+    return vec4(val, grad);
 }
 
-// 3D Cellular Voronoi returning (F1, F2 - F1) for sharp natural rock fractures & ore veins
+// 2-octave domain-rotated FBM (scalar & analytical gradient variants)
+float fbm2(vec3 p) {
+    float s = 0.50 * vnoise(p);
+    p = FBM_ROT * p * 2.06 + vec3(13.7, 29.3, 19.1);
+    s += 0.25 * vnoise(p);
+    return s * (1.0 / 0.75);
+}
+
+vec4 fbm2_d(vec3 p) {
+    vec4 n0 = vnoise_d(p);
+    p = FBM_ROT * p * 2.06 + vec3(13.7, 29.3, 19.1);
+    vec4 n1 = vnoise_d(p);
+    float s = 0.50 * n0.x + 0.25 * n1.x;
+    vec3 g = 0.50 * n0.yzw + (0.25 * 2.06) * (FBM_ROT_T * n1.yzw);
+    return vec4(s, g) * (1.0 / 0.75);
+}
+
+// 3-octave domain-rotated FBM with exact analytical gradient (replaces 6x central finite differences)
+vec4 fbm3_d(vec3 p) {
+    float a = 0.50;
+    float s = 0.0;
+    vec3 g = vec3(0.0);
+    mat3 m = mat3(1.0);
+    for (int i = 0; i < 3; ++i) {
+        vec4 n = vnoise_d(p);
+        s += a * n.x;
+        g += a * (m * n.yzw);
+        p = FBM_ROT * p * 2.06 + vec3(13.7, 29.3, 19.1);
+        m = m * FBM_ROT_T * 2.06;
+        a *= 0.50;
+    }
+    return vec4(s, g) * (1.0 / 0.875);
+}
+
+float fbm3(vec3 p) {
+    float a = 0.50;
+    float s = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        s += a * vnoise(p);
+        p = FBM_ROT * p * 2.06 + vec3(13.7, 29.3, 19.1);
+        a *= 0.50;
+    }
+    return s * (1.0 / 0.875);
+}
+
+// Fast 2x2x2 jittered 3D Voronoi returning (F1, F2 - F1) for rock fractures & ore veins (8 cells vs 27)
 vec2 voronoi3(vec3 x) {
-    vec3 n = floor(x);
-    vec3 f = fract(x);
+    vec3 n = floor(x - 0.5);
+    vec3 f = x - n;
     float f1 = 8.0;
     float f2 = 8.0;
-    for (int k = -1; k <= 1; ++k) {
-        for (int j = -1; j <= 1; ++j) {
-            for (int i = -1; i <= 1; ++i) {
+    for (int k = 0; k <= 1; ++k) {
+        for (int j = 0; j <= 1; ++j) {
+            for (int i = 0; i <= 1; ++i) {
                 vec3 g = vec3(float(i), float(j), float(k));
-                vec3 o = hash33(n + g);
+                vec3 o = 0.14 + 0.72 * hash33(n + g);
                 vec3 r = g + o - f;
                 float d = dot(r, r);
                 if (d < f1) {
@@ -1696,15 +1766,7 @@ float sample_cube_shadow_pcf(vec3 light_to_frag, float max_r, float ndotl, vec3 
     return vis * (1.0 / 12.0);
 }
 
-// Multi-scale realistic geological rock surface heightfield for analytical bump gradient
-float rock_micro_height(vec3 wp) {
-    float warp = fbm4(wp * 0.36);
-    float strata = sin(wp.y * 3.1 + warp * 3.4 + sin(wp.x * 0.16 + wp.z * 0.14) * 1.6);
-    float crag = 1.0 - abs(fbm4(wp * 1.35 + vec3(warp * 0.7)) * 2.0 - 1.0);
-    float grain = fbm4(wp * 5.6);
-    float fine = vnoise(wp * 19.0);
-    return strata * 0.28 + crag * 0.32 + grain * 0.28 + fine * 0.12;
-}
+// End of helper functions (rock micro-relief uses analytical fbm3_d / fbm2_d gradients in main)
 
 void main() {
     vec3 wp = v_world_pos;
@@ -1751,14 +1813,16 @@ void main() {
             vec2 flow_uv = (cascade > 0.22)
                 ? vec2(atan(n_geom.z, n_geom.x) * 2.4, wp.y * 1.45 + time_s * 4.8)
                 : (wp.xz * 0.85);
-            float w1 = fbm4(vec3(flow_uv.x * 1.9 + time_s * 0.45, flow_uv.y * 1.9 - time_s * (0.35 + cascade * 3.2), time_s * 0.25));
-            float w2 = fbm4(vec3(flow_uv.x * 3.8 - time_s * 0.62, flow_uv.y * 3.8 + time_s * (0.50 - cascade * 4.4), time_s * 0.33 + 7.0));
+            float w1 = fbm3(vec3(flow_uv.x * 1.9 + time_s * 0.45, flow_uv.y * 1.9 - time_s * (0.35 + cascade * 3.2), time_s * 0.25));
+            float w2 = fbm2(vec3(flow_uv.x * 3.8 - time_s * 0.62, flow_uv.y * 3.8 + time_s * (0.50 - cascade * 4.4), time_s * 0.33 + 7.0));
             vec3 rip = vec3((w1 - 0.5) * 0.16 + (w2 - 0.5) * 0.09,
                             (w1 - w2) * 0.08 * cascade,
                             (w2 - 0.5) * 0.16 - (w1 - 0.5) * 0.09);
             n = normalize(n_geom + (rip - n_geom * dot(rip, n_geom)));
             float c1 = voronoi2_caustic(flow_uv * 1.85 + vec2(time_s * 0.28, -time_s * 0.21), time_s * 1.15);
-            float c2 = voronoi2_caustic(flow_uv * 2.40 + vec2(-time_s * 0.22, time_s * 0.31) + 4.3, time_s * 0.95);
+            float c2 = (cam_dist < 26.0)
+                ? voronoi2_caustic(flow_uv * 2.40 + vec2(-time_s * 0.22, time_s * 0.31) + 4.3, time_s * 0.95)
+                : c1;
             float caust_web = pow(clamp(min(c1, c2) * 1.35, 0.0, 1.0), 3.4);
             // Expanding concentric ceiling-drip capillary rings on calm pools.
             float drip_ring = 0.0;
@@ -1796,24 +1860,22 @@ void main() {
             float mortar = ax.x * tw.x + ay.x * tw.y + az.x * tw.z;
             float b_var  = ax.y * tw.x + ay.y * tw.y + az.y * tw.z;
             vec3 stone_tint = mix(vec3(0.76, 0.74, 0.71), vec3(1.12, 1.04, 0.92), b_var);
-            float chisel = fbm4(wp * 5.8);
-            float macro_stain = fbm4(wp * 0.55);
-            float grit = vnoise(wp * 26.0);
-            // Bump-map recessed mortar bevels + distance-filtered chiseled stone surface relief
+            vec4 chisel_d = (detail_fade > 0.02 && lod_tier == 0) ? fbm3_d(wp * 6.2) : vec4(fbm2(wp * 6.2), 0.0, 0.0, 0.0);
+            float chisel = chisel_d.x;
+            float macro_stain = fbm2(wp * 0.55);
+            float grit = (detail_fade > 0.08) ? vnoise(wp * 26.0) : 0.5;
+            // Bump-map recessed mortar bevels + analytical chiseled stone surface relief
             vec3 bevel_n = vec3(az.z * tw.z + ay.z * tw.y,
                                 ax.w * tw.x + az.w * tw.z,
                                 ax.z * tw.x + ay.w * tw.y);
             if (detail_fade > 0.02 && lod_tier == 0) {
-                float eps = 0.032;
-                vec3 cg = vec3(fbm4((wp + vec3(eps,0,0))*6.8) - fbm4((wp - vec3(eps,0,0))*6.8),
-                               fbm4((wp + vec3(0,eps,0))*6.8) - fbm4((wp - vec3(0,eps,0))*6.8),
-                               fbm4((wp + vec3(0,0,eps))*6.8) - fbm4((wp - vec3(0,0,eps))*6.8));
+                vec3 cg = chisel_d.yzw * 0.14;
                 n = normalize(n - bevel_n * 0.48 - (cg - n * dot(cg, n)) * (1.15 * detail_fade));
             } else {
                 n = normalize(n - bevel_n * 0.35);
             }
             float damp = clamp(v_rgba.a * 0.45 + water_wet_band * 0.72, 0.0, 1.0);
-            float lichen = smoothstep(0.62, 0.82, fbm4(wp * 1.45)) * damp * 0.52;
+            float lichen = smoothstep(0.62, 0.82, fbm2(wp * 1.45)) * damp * 0.52;
             vec3 mortar_col = vec3(0.11, 0.10, 0.095);
             vec3 stone_col = albedo * stone_tint * mix(0.74, 1.14, chisel) * mix(0.84, 1.12, macro_stain) * mix(0.90, 1.10, grit);
             stone_col = mix(stone_col, stone_col * vec3(0.52, 0.72, 0.52), lichen);
@@ -1825,13 +1887,11 @@ void main() {
             // Orient grain fibers longitudinally along post/beam axis
             vec3 gpos = (abs(n_geom.y) > 0.65) ? vec3(wp.x * 2.2, wp.y * 14.0, wp.z * 18.0)
                                                : vec3(wp.x * 16.0, wp.y * 2.4, wp.z * 16.0);
-            float fiber = fbm4(gpos);
+            vec4 fib_d = fbm3_d(gpos);
+            float fiber = fib_d.x;
             float ring = sin(length(gpos.xz * 1.15) + fiber * 4.5) * 0.5 + 0.5;
-            float fine_grain = vnoise(gpos * 2.6);
-            float eps = 0.020;
-            vec3 wg = vec3(fbm4(gpos + vec3(eps * 14.0, 0, 0)) - fbm4(gpos - vec3(eps * 14.0, 0, 0)),
-                           fbm4(gpos + vec3(0, eps * 4.0, 0))  - fbm4(gpos - vec3(0, eps * 4.0, 0)),
-                           fbm4(gpos + vec3(0, 0, eps * 14.0)) - fbm4(gpos - vec3(0, 0, eps * 14.0)));
+            float fine_grain = (detail_fade > 0.08) ? vnoise(gpos * 2.6) : 0.5;
+            vec3 wg = fib_d.yzw * vec3(0.45, 0.14, 0.45);
             n = normalize(n - (wg - n * dot(wg, n)) * 0.90);
             float damp = clamp(v_rgba.a * 0.5 + water_wet_band * 0.65, 0.0, 1.0);
             vec3 wood_tint = mix(vec3(0.68, 0.56, 0.44), vec3(1.16, 1.04, 0.88), mix(fiber, ring, 0.35));
@@ -1839,15 +1899,15 @@ void main() {
             roughness = mix(0.86, 0.44, damp);
             wet_coat = damp * 0.55;
         } else if (mat_id == 3) { // Hammered Forged Iron + Crevice Rust Patina
-            float ham = fbm4(wp * 14.0);
-            float rust = smoothstep(0.62, 0.82, fbm4(wp * 4.2 + vec3(3.1, 7.4, 2.2)));
+            float ham = fbm2(wp * 14.0);
+            float rust = smoothstep(0.62, 0.82, fbm2(wp * 4.2 + vec3(3.1, 7.4, 2.2)));
             vec3 iron_col = albedo * mix(0.72, 1.22, ham);
             albedo = mix(iron_col, vec3(0.24, 0.09, 0.03), rust * 0.55);
             metallic = mix(0.90, 0.18, rust * 0.65);
             roughness = mix(0.26, 0.82, rust * 0.70);
         } else if (mat_id == 4) { // Faceted Translucent Quartz / Selenite Crystal + View-Dependent Micro-Glints
-            float striations = sin(wp.y * 18.0 + fbm4(wp * 4.5) * 3.0) * 0.5 + 0.5;
-            float internal = fbm4(wp * 3.8);
+            float striations = sin(wp.y * 18.0 + fbm2(wp * 4.5) * 3.0) * 0.5 + 0.5;
+            float internal = fbm2(wp * 3.8);
             vec3 facet_cell = floor(wp * 28.0);
             vec3 facet_n = normalize(n_geom + (hash33(facet_cell) - 0.5) * 0.45);
             float glint = pow(max(dot(reflect(-view_dir, facet_n), view_dir), 0.0), 24.0) * detail_fade;
@@ -1856,20 +1916,20 @@ void main() {
             roughness = 0.065;
             sss = 0.65; // §7.4 #8 Selenite crystal subsurface scattering (AP3-B10)
         } else if (mat_id == 10) { // Translucent Calcite Ceiling Drapery ("Bacon-Rind", §7.4 #4, AP3-B10)
-            float band = sin(wp.y * 14.0 + fbm4(wp * 3.2) * 4.0) * 0.5 + 0.5;
-            float rib = fbm4(wp * 8.5);
+            float band = sin(wp.y * 14.0 + fbm2(wp * 3.2) * 4.0) * 0.5 + 0.5;
+            float rib = fbm2(wp * 8.5);
             albedo *= mix(vec3(0.74, 0.58, 0.44), vec3(1.16, 1.08, 0.96), mix(band, rib, 0.35));
             roughness = 0.24;
             sss = 0.45; // §7.4 #4 Drapery subsurface scattering
             wet_coat = 0.48;
         } else if (mat_id == 6) { // Bioluminescent Cave Flora, Mycelial Cords & Glowworm Snares
-            float gill = fbm4(wp * 11.0);
+            float gill = fbm2(wp * 11.0);
             float pulse = 0.90 + 0.10 * sin(time_s * 2.3 + wp.x * 1.7 + wp.z * 1.3);
             albedo *= mix(0.74, 1.28, gill) * pulse;
             roughness = 0.38;
             sss = 0.68;
         } else if (mat_id == 9) { // Wet Chitinous Predator Carapace & Troglomorphic Bio-Skin
-            float pore = fbm4(wp * 16.0);
+            float pore = fbm2(wp * 16.0);
             float plate = sin((wp.x + wp.z) * 12.0 + wp.y * 8.0 + pore * 2.5) * 0.5 + 0.5;
             float iri = pow(1.0 - max(dot(n_geom, view_dir), 0.0), 3.0);
             albedo *= mix(0.76, 1.20, mix(pore, plate, 0.45));
@@ -1878,30 +1938,45 @@ void main() {
             metallic = 0.08;
             sss = 0.32;
         } else { // Natural Stratified Geological Cave Rock (0), Lustrous Calcite Flowstone (7), & Metallic Ore Rock (8)
-            float h_c = (detail_fade > 0.02) ? rock_micro_height(wp) : 0.0;
+            // Single-pass analytical FBM derivatives (replaces 6x central-difference heightfield evaluations)
+            vec4 lo_d = (detail_fade > 0.02 && lod_tier == 0) ? fbm3_d(wp * 0.36) : vec4(fbm2(wp * 0.36), 0.0, 0.0, 0.0);
+            float warp_lo = lo_d.x;
+            float xz_wave = wp.x * 0.15 + wp.z * 0.15;
+            float strata_phase = wp.y * 3.1 + warp_lo * 3.6 + sin(xz_wave) * 1.55;
+            float strata_wave = sin(strata_phase);
+
+            vec4 hi_d = (detail_fade > 0.02)
+                ? ((lod_tier == 0) ? fbm3_d(wp * 1.38 + vec3(warp_lo * 0.85)) : vec4(fbm2(wp * 1.38 + vec3(warp_lo * 0.85)), 0.0, 0.0, 0.0))
+                : vec4(0.5, 0.0, 0.0, 0.0);
+            float warp_hi = hi_d.x;
+            float crag_s = warp_hi * 2.0 - 1.0;
+            float crag = 1.0 - abs(crag_s);
+
+            vec4 gr_d = (detail_fade > 0.02 && lod_tier == 0) ? fbm2_d(wp * 5.6) : vec4(0.5, 0.0, 0.0, 0.0);
+            float h_c = strata_wave * 0.28 + crag * 0.34 + gr_d.x * 0.38;
+
             if (detail_fade > 0.02 && lod_tier == 0) {
-                float eps = 0.042;
-                vec3 rg = vec3(rock_micro_height(wp + vec3(eps,0,0)) - rock_micro_height(wp - vec3(eps,0,0)),
-                               rock_micro_height(wp + vec3(0,eps,0)) - rock_micro_height(wp - vec3(0,eps,0)),
-                               rock_micro_height(wp + vec3(0,0,eps)) - rock_micro_height(wp - vec3(0,0,eps)));
+                float cs_xz = cos(xz_wave) * (1.55 * 0.15);
+                vec3 strata_g = cos(strata_phase) * (vec3(cs_xz, 3.1, cs_xz) + lo_d.yzw * (0.36 * 3.6));
+                vec3 crag_g = -sign(crag_s) * 2.0 * (hi_d.yzw * 1.38);
+                vec3 grain_g = gr_d.yzw * 5.6;
+                // Scale analytical gradient to match eps=0.042 central-difference amplitude (~2*eps = 0.084)
+                vec3 rg = (strata_g * 0.28 + crag_g * 0.32 + grain_g * 0.24) * 0.068;
                 float bump_amp = ((mat_id == 7) ? 1.35 : 2.15) * detail_fade;
                 n = normalize(n - (rg - n * dot(rg, n)) * bump_amp);
             }
 
-            // Multi-scale sedimentary bedding strata + mineral mottling + organic seepage streaks
-            float warp_lo = fbm4(wp * 0.34);
-            float warp_hi = (detail_fade > 0.05) ? fbm4(wp * 1.45 + vec3(warp_lo * 1.2)) : 0.5;
-            float strata_wave = sin(wp.y * 3.1 + warp_lo * 3.8 + sin(wp.x * 0.14 + wp.z * 0.16) * 1.5);
             float strata = smoothstep(-0.75, 0.75, strata_wave);
             float thin_bed = smoothstep(0.65, 0.95, abs(sin(wp.y * 9.5 + warp_lo * 5.2)));
-            float grit = (detail_fade > 0.05) ? vnoise(wp * 26.0) : 0.5;
-            float speck = (detail_fade > 0.05) ? smoothstep(0.74, 0.92, vnoise(wp * 42.0)) : 0.0;
+            float grit = (detail_fade > 0.08) ? vnoise(wp * 24.0) : 0.5;
+            float speck = (mat_id == 7 && detail_fade > 0.12) ? smoothstep(0.74, 0.92, vnoise(wp * 42.0)) : 0.0;
 
             float hairline = 1.0;
-            if (lod_tier == 0 && detail_fade > 0.15) {
-                vec3 f_warp = vec3(warp_lo, warp_hi, fbm4(wp * 0.85 + 9.2)) * 1.15;
+            if (lod_tier == 0 && cam_dist < 18.0) {
+                float h_fade = 1.0 - smoothstep(10.0, 18.0, cam_dist);
+                vec3 f_warp = vec3(warp_lo, warp_hi, gr_d.x) * 1.05;
                 vec2 vor = voronoi3(wp * 0.48 + f_warp);
-                hairline = mix(1.0, mix(0.76, 1.0, smoothstep(0.008, 0.042, vor.y)), detail_fade);
+                hairline = mix(1.0, mix(0.76, 1.0, smoothstep(0.008, 0.042, vor.y)), h_fade);
             }
 
             // Realistic mineral color palettes (sedimentary ochre/slate vs wet calcite travertine flowstone)
@@ -1915,7 +1990,7 @@ void main() {
             ao *= mix(0.82, 1.0, hairline);
 
             // Vertical mineral drip / flowstone curtain streaks & capillary moisture near water
-            float drip = smoothstep(0.48, 0.84, fbm4(vec3(wp.x * 1.9, wp.y * 0.28, wp.z * 1.9)));
+            float drip = smoothstep(0.48, 0.84, fbm2(vec3(wp.x * 1.9, wp.y * 0.28, wp.z * 1.9)));
             float wet = clamp(max(v_rgba.a * 0.65 + drip * 0.32, water_wet_band * 0.95), 0.0, 1.0);
             if (mat_id == 7) {
                 // Ribbed lustrous wet travertine / calcite sheen with subtle crystal micro-sparkle
@@ -1941,11 +2016,11 @@ void main() {
             // Fine branching metallic sulfide & quartz ore veins naturally emerging on mine walls (mat_id == 8)
             if (mat_id == 8 && lod_tier <= 1 && detail_fade > 0.08) {
                 float wall_mask = smoothstep(0.68, 0.28, abs(n_geom.y));
-                vec3 ov_warp = vec3(warp_lo, warp_hi, fbm4(wp * 0.92 + 5.7)) * 0.85;
+                vec3 ov_warp = vec3(warp_lo, warp_hi, gr_d.x) * 0.85;
                 vec2 ov = voronoi3(wp * 0.44 + ov_warp);
                 float vein_core = (1.0 - smoothstep(0.010, 0.044, ov.y)) * wall_mask;
                 float quartz_rim = (1.0 - smoothstep(0.036, 0.088, ov.y)) * (1.0 - vein_core) * wall_mask;
-                float iri = dot(n, view_dir) * 4.6 + fbm4(wp * 6.5) * 3.5;
+                float iri = dot(n, view_dir) * 4.6 + gr_d.x * 3.5;
                 vec3 ore_col = vec3(0.78 + 0.20 * sin(iri), 0.60 + 0.18 * sin(iri + 1.4), 0.24 + 0.16 * sin(iri + 3.6));
                 albedo = mix(albedo, vec3(0.72, 0.70, 0.66), quartz_rim * 0.52);
                 albedo = mix(albedo, ore_col, vein_core);
@@ -2000,9 +2075,12 @@ void main() {
     float r_norm = ldist / max(pc.light_pos_radius.w, 4.0);
     float atten = 1.0 / (1.0 + 4.4 * r_norm * r_norm);
     float ndotl_key = max(dot(n, ldir), 0.0);
-    float sh = shadows_on ? sample_cube_shadow_pcf(-to_light, max_sh_r, ndotl_key, wp) : 1.0;
     vec3 lamp_col = mix(pc.key_color_shade.rgb, vec3(0.25, 0.65, 1.85), clamp(uLights.env_params.z, 0.0, 0.65));
-    vec3 direct = eval_ggx_direct(n, view_dir, ldir, albedo, roughness, metallic, sss, wet_coat) * lamp_col * (atten * sh * PI);
+    vec3 direct = vec3(0.0);
+    if (ndotl_key > 0.001 || sss > 0.01) {
+        float sh = shadows_on ? sample_cube_shadow_pcf(-to_light, max_sh_r, ndotl_key, wp) : 1.0;
+        direct = eval_ggx_direct(n, view_dir, ldir, albedo, roughness, metallic, sss, wet_coat) * lamp_col * (atten * sh * PI);
+    }
 
     // 16 Dynamic World Lights (Braziers, XPBD Hanging Lanterns, Crystals, Bioluminescence, Forges) + Rippled Water Mirror Glints
     vec3 water_refl_accum = vec3(0.0);
@@ -2010,16 +2088,23 @@ void main() {
     int n_lights = clamp(int(uLights.meta.x + 0.5), 0, 16);
     for (int i = 0; i < n_lights; ++i) {
         vec3 dl = uLights.pos_rad[i].xyz - wp;
-        float ld = length(dl), lr = max(uLights.pos_rad[i].w, 1.5);
-        if (ld < lr * 2.3) {
+        float lr = max(uLights.pos_rad[i].w, 1.5);
+        float max_d = lr * 2.3;
+        float d2 = dot(dl, dl);
+        if (d2 < max_d * max_d) {
+            float ld = sqrt(d2);
             vec3 li_dir = ld > 1e-4 ? (dl / ld) : vec3(0.0, 1.0, 0.0);
+            float ndl_i = dot(n, li_dir);
+            if (ndl_i <= 0.0 && sss <= 0.01 && mat_id != 5) continue;
             float wn = ld / lr;
             float sc = clamp(1.0 - wn * wn * 0.19, 0.0, 1.0);
             float la = (sc * sc) / (1.0 + 5.6 * wn * wn);
             vec3 lcol = uLights.col_int[i].rgb;
             float flick = 1.0 + step(lcol.b * 1.35, lcol.r) * (flick_amp * sin(time_s * 7.3 + float(i) * 2.1));
-            direct += eval_ggx_direct(n, view_dir, li_dir, albedo, roughness, metallic, sss, wet_coat)
-                    * lcol * (uLights.col_int[i].w * la * flick * PI);
+            if (ndl_i > 0.0 || sss > 0.01) {
+                direct += eval_ggx_direct(n, view_dir, li_dir, albedo, roughness, metallic, sss, wet_coat)
+                        * lcol * (uLights.col_int[i].w * la * flick * PI);
+            }
             if (mat_id == 5) {
                 float spec_mir = pow(max(dot(refl_view, li_dir), 0.0), 42.0);
                 water_refl_accum += lcol * (uLights.col_int[i].w * la * flick * spec_mir * 1.85);
@@ -2037,7 +2122,7 @@ void main() {
     }
 
     vec3 piezo = (uLights.env_params.y > 0.0001)
-               ? (vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm4(wp * 3.5), 4.0)))
+               ? (vec3(0.32, 0.48, 1.95) * (uLights.env_params.y * pow(fbm2(wp * 3.5), 4.0)))
                : vec3(0.0);
     // 4-step Volumetric Shadow-Masked Cave Mist & Dust Mie Scattering (skipped when dust_scatter <= 0)
     float vol_scatter = 0.0;

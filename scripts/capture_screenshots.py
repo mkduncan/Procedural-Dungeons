@@ -42,27 +42,65 @@ def bmp24_to_png(bmp_path: pathlib.Path, png_path: pathlib.Path) -> tuple[int, i
     height = abs(height_signed)
     row_stride = ((width * 3) + 3) & ~3
 
-    scanlines = bytearray()
+    rgb_rows = bytearray()
     for y in range(height):
         src_y = y if top_down else (height - 1 - y)
         row_start = pixel_offset + src_y * row_stride
         row = raw[row_start : row_start + width * 3]
-        scanlines.append(0)  # PNG filter type 0 (None)
-        # Convert BGR -> RGB
         rgb = bytearray(width * 3)
         rgb[0::3] = row[2::3]
         rgb[1::3] = row[1::3]
         rgb[2::3] = row[0::3]
-        scanlines.extend(rgb)
+        rgb_rows.extend(rgb)
 
+    # Encode lossless 24-bit RGB PNG using PNG filter type 2 (Up) / 1 (Sub) / Pillow adaptive optimize,
+    # picking whichever produces the smallest lossless byte stream (verified bit-identical RGB pixels).
+    row_bytes = width * 3
+    candidates: list[bytes] = []
+
+    # Candidate A: Pure-stdlib PNG Filter Type 1 (Sub) + zlib level 9 (fast, zero external deps)
+    sub_scan = bytearray()
+    for y in range(height):
+        r = rgb_rows[y * row_bytes : (y + 1) * row_bytes]
+        sub_scan.append(1)  # Filter type 1: Sub
+        sub_scan.extend(r[:3])
+        sub_scan.extend((r[i] - r[i - 3]) & 0xFF for i in range(3, row_bytes))
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    idat = zlib.compress(bytes(scanlines), level=9)
-    png_bytes = (
+    candidates.append(
         b"\x89PNG\r\n\x1a\n"
         + png_chunk(b"IHDR", ihdr)
-        + png_chunk(b"IDAT", idat)
+        + png_chunk(b"IDAT", zlib.compress(bytes(sub_scan), level=9))
         + png_chunk(b"IEND", b"")
     )
+
+    # Candidate B: Pure-stdlib PNG Filter Type 2 (Up) + zlib level 9
+    up_scan = bytearray()
+    prev = bytes(row_bytes)
+    for y in range(height):
+        r = rgb_rows[y * row_bytes : (y + 1) * row_bytes]
+        up_scan.append(2)  # Filter type 2: Up
+        up_scan.extend((a - b) & 0xFF for a, b in zip(r, prev))
+        prev = r
+    candidates.append(
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"IDAT", zlib.compress(bytes(up_scan), level=9))
+        + png_chunk(b"IEND", b"")
+    )
+
+    # Candidate C: Optional Pillow adaptive Paeth + optimize=True (when Pillow is installed)
+    try:
+        import io
+        from PIL import Image  # type: ignore
+
+        img = Image.frombytes("RGB", (width, height), bytes(rgb_rows))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True, compress_level=9)
+        candidates.append(buf.getvalue())
+    except Exception:
+        pass
+
+    png_bytes = min(candidates, key=len)
     png_path.parent.mkdir(parents=True, exist_ok=True)
     png_path.write_bytes(png_bytes)
     return width, height
@@ -165,7 +203,8 @@ def main() -> int:
                     str(game_exe), "--play", "--offscreen",
                     "--width", str(TARGET_WIDTH), "--height", str(TARGET_HEIGHT),
                     "--seed", "42", "--cx", "0", "--cy", "0", "--cz", "1",
-                    "--yaw-deg", "148", "--pitch-deg", "-8",
+                    "--dx", "-2.1", "--dy", "0.2", "--dz", "-5.2",
+                    "--yaw-deg", "145", "--pitch-deg", "-10",
                     "--frames", "6", "--capture-time", "3.4",
                 ],
                 "08_gameplay_hud_settlement.png",

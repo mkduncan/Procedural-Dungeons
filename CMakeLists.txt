@@ -76,6 +76,9 @@ function(islwe_configure_target target_name)
         ISLWE_VERSION_MINOR=${PROJECT_VERSION_MINOR}
         ISLWE_VERSION_PATCH=${PROJECT_VERSION_PATCH}
     )
+    if(ISLWE_HEADLESS_ONLY)
+        target_compile_definitions(${target_name} PUBLIC ISLWE_HEADLESS_ONLY=1)
+    endif()
     if(MSVC)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             target_compile_options(${target_name} PRIVATE

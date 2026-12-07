@@ -40,8 +40,6 @@ if(NOT ISLWE_HEADLESS_ONLY)
     target_compile_definitions(islwe_tests PRIVATE
         ISLWE_TEST_REF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/references"
     )
-else()
-    target_compile_definitions(islwe_tests PRIVATE ISLWE_HEADLESS_ONLY=1)
 endif()
 
 add_test(NAME gate_1_crypto_math_config                    COMMAND islwe_tests --gate 1)

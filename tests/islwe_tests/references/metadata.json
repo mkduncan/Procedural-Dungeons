@@ -1,0 +1,28 @@
+{
+  "driver_note": "Intel(R) Iris(R) Xe Graphics Vulkan 1.3 (Windows 10 x64, analytical noise gradients + depth pre-pass)",
+  "generated_utc": "2026-12-07T22:00:47Z",
+  "gpu_telemetry": "GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "reference_count": 19,
+  "references": [
+    "01_ancient_dungeon_256x144.ppm",
+    "02_normals_256x144.ppm",
+    "03_albedo_256x144.ppm",
+    "04_depth_256x144.ppm",
+    "05_delver_mine_256x144.ppm",
+    "06_crystal_rift_256x144.ppm",
+    "07_flooded_grotto_256x144.ppm",
+    "08_deep_cavern_256x144.ppm",
+    "09_asset_pbr_turntable_256x144.ppm",
+    "10_lod_tiers_256x144.ppm",
+    "11_vertical_shaft_256x144.ppm",
+    "12_npc_tools_256x144.ppm",
+    "13_mine_cart_npc_256x144.ppm",
+    "14_underwater_siphon_256x144.ppm",
+    "15_echo_stalker_256x144.ppm",
+    "16_waterfall_256x144.ppm",
+    "17_breadcrumb_beacon_256x144.ppm",
+    "18_mine_hoist_256x144.ppm",
+    "19_settlement_256x144.ppm"
+  ]
+}

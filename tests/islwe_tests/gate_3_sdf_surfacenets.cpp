@@ -2133,6 +2133,137 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
                 std::filesystem::remove(rt_path, rt_ec);
             }
+
+            // H. AP2-D24: Full active-play save -> restart -> load round-trip across authoritative channels & streamer
+            {
+                auto rules_d24 = *config::resolve_rule_stack("default", seed);
+                world::World w1 = world::World::create(seed, rules_d24);
+                simulation::run_world_genesis(w1, 80u);
+                runtime::InfiniteWorldStreamer st_d1(seed, 1u);
+                st_d1.set_attached_world(&w1);
+                float sx = 16.384f, sy = 12.4f, sz = 16.384f;
+                st_d1.teleport_to_chunk(0, 0, 0, sx, sy, sz, true);
+                st_d1.sync_chunk_to_world(w1, ChunkCoord3D{0, 0, 0});
+
+                runtime::FpsControllerState c1{};
+                // 1. Place checkpoint breadcrumb & explored graph node (Kappa)
+                const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
+                CHECK(bc1.placed);
+                // 2. Place chalk blaze (Dcal.chalk_blazes)
+                bool blazed = false;
+                for (float dx : {1.0f, -1.0f, 0.0f}) {
+                    for (float dz : {0.0f, 1.0f, -1.0f}) {
+                        if (dx == 0.0f && dz == 0.0f) continue;
+                        if (st_d1.place_chalk_blaze(sx, sy, sz, dx, 0.0f, dz, 2u)) {
+                            blazed = true;
+                            break;
+                        }
+                    }
+                    if (blazed) break;
+                }
+                if (!blazed) {
+                    simulation::apply_recorded_command(
+                        w1, simulation::RecordedCommand{{}, "blaze", 16'000, 12'400, 16'000, 0, {0, 0, 0}, "SUMP"});
+                }
+                // 3. Anchor steel piton guideline (Dcal.guidelines)
+                std::int32_t rope_mm = 100'000;
+                CHECK(st_d1.anchor_guideline_piton(sx, sy, sz, 0.0f, 0.0f, -1.0f, &rope_mm));
+                // 4. Erect timber shoring post (Rho.spans)
+                bool shored = st_d1.erect_timber_shoring(sx, sy, sz, 0.0f, -1.0f);
+                if (!shored) {
+                    simulation::apply_recorded_command(w1, simulation::RecordedCommand{{}, "shore", 1'200, 0, 0, 0, {0, 0, 0}, {}});
+                }
+                // 5. Toggle sluice gate (Dcal.sluice_apertures + Hcal)
+                CHECK(st_d1.toggle_nearest_sluice(sx, sy, sz));
+                // 6. Toggle a portcullis/mechanism & collect an active entity across loaded 3x3x3 neighborhood (Dcal.door_states + E)
+                const auto snap1 = st_d1.snapshot_entities();
+                StableId test_gate_id{};
+                bool test_gate_target = false;
+                StableId test_item_id{};
+                for (const auto& e : snap1) {
+                    if (!e.active) continue;
+                    if ((e.kind == runtime::InteractiveKind::PortcullisLever ||
+                         e.kind == runtime::InteractiveKind::PressureTrap ||
+                         e.kind == runtime::InteractiveKind::HoistLift) &&
+                        test_gate_id.is_null()) {
+                        test_gate_id = e.id;
+                        test_gate_target = !e.toggled;
+                        simulation::apply_recorded_command(
+                            w1, simulation::RecordedCommand{{},
+                                                            "door",
+                                                            static_cast<std::int64_t>(e.id.hi),
+                                                            static_cast<std::int64_t>(e.id.lo),
+                                                            test_gate_target ? 1LL : 0LL,
+                                                            0,
+                                                            e.home_chunk,
+                                                            "gate"});
+                    } else if ((e.kind == runtime::InteractiveKind::CollectibleArtifact ||
+                                e.kind == runtime::InteractiveKind::CollectibleOre ||
+                                e.kind == runtime::InteractiveKind::CollectibleMap ||
+                                e.kind == runtime::InteractiveKind::HarvestableFlora) &&
+                               test_item_id.is_null()) {
+                        test_item_id = e.id;
+                        simulation::apply_recorded_command(
+                            w1, simulation::RecordedCommand{{},
+                                                            "entity_state",
+                                                            static_cast<std::int64_t>(e.id.hi),
+                                                            static_cast<std::int64_t>(e.id.lo),
+                                                            0LL,
+                                                            0LL,
+                                                            e.home_chunk,
+                                                            "collected"});
+                    }
+                }
+                CHECK(!test_gate_id.is_null() && !test_item_id.is_null());
+                // 7. Record an SDF excavation (Dcal.sdf_edits)
+                simulation::apply_recorded_command(
+                    w1, simulation::RecordedCommand{{}, "excavate", 16'384, 12'400, 14'500, 1'150, {0, 0, 0}, {}});
+                st_d1.sync_world_edits_from_dcal(w1, false);
+                st_d1.flush_streaming();
+
+                const Blake3Hash h_d24_before = w1.compute_authoritative_hash();
+                const auto d24_path = std::filesystem::temp_directory_path() / "islwe_gate3_d24_active_play.islwe";
+                std::error_code d24_ec;
+                std::filesystem::remove(d24_path, d24_ec);
+                auto sc24 = persistence::SaveContainer::create_new(d24_path, w1.Omega.world_id, seed);
+                CHECK(sc24.has_value() && sc24->save_world_snapshot(w1, true).has_value());
+
+                // Restart: brand-new World + brand-new InfiniteWorldStreamer loaded solely from saved WLD3
+                auto ro24 = persistence::SaveContainer::open_existing(d24_path);
+                CHECK(ro24.has_value());
+                if (ro24) {
+                    auto lw24 = ro24->load_world_snapshot();
+                    CHECK(lw24.has_value());
+                    if (lw24) {
+                        CHECK_MSG(lw24->compute_authoritative_hash() == h_d24_before,
+                                  "AP2-D24 active-play authoritative hash must match identically across save/load");
+                        runtime::InfiniteWorldStreamer st_d2(seed, 1u);
+                        st_d2.set_attached_world(&*lw24);
+                        float sx2 = 16.384f, sy2 = 12.4f, sz2 = 16.384f;
+                        st_d2.teleport_to_chunk(0, 0, 0, sx2, sy2, sz2, true);
+                        st_d2.sync_world_edits_from_dcal(*lw24, true);
+
+                        ChunkCoord3D r_bc_c{};
+                        Vec3Mm r_bc_mm{};
+                        CHECK(st_d2.get_breadcrumb(r_bc_c, r_bc_mm) && r_bc_c == bc1.chunk && r_bc_mm == bc1.global_mm);
+                        CHECK(!st_d2.snapshot_visited_chunks().empty());
+                        CHECK(st_d2.shoring_post_count(ChunkCoord3D{0, 0, 0}) >= 1u);
+                        CHECK(!lw24->Dcal.chalk_blazes.empty() && !lw24->Dcal.guidelines.empty());
+                        CHECK(!lw24->Dcal.sluice_apertures.empty() && !lw24->Dcal.sdf_edits.empty());
+
+                        const auto snap2 = st_d2.snapshot_entities();
+                        bool gate_restored_state = false;
+                        bool item_restored_inactive = false;
+                        for (const auto& e : snap2) {
+                            if (e.id == test_gate_id && e.toggled == test_gate_target) gate_restored_state = true;
+                            if (e.id == test_item_id && !e.active) item_restored_inactive = true;
+                        }
+                        CHECK_MSG(gate_restored_state, "AP2-D24 portcullis/mechanism toggled state must restore on load");
+                        CHECK_MSG(item_restored_inactive, "AP2-D24 collected entity inactive state must restore on load");
+                    }
+                }
+                std::filesystem::remove(d24_path, d24_ec);
+            }
         }
     }
 }

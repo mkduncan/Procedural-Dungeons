@@ -2,6 +2,7 @@
 #include "islwe/platform/platform.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 
@@ -1461,6 +1462,73 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                         sluice_target_deltas_[sc] = delta;
                         sluice_built_deltas_[sc] = delta;
                     }
+                }
+            }
+            // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E (AP2-D24)
+            gate_open_states_.clear();
+            for (auto& e : entities_) {
+                if (auto dit = w.Dcal.door_states.find(e.id); dit != w.Dcal.door_states.end()) {
+                    e.toggled = dit->second;
+                    if (e.kind == InteractiveKind::PortcullisLever) {
+                        gate_open_states_[e.home_chunk] = e.toggled;
+                    }
+                }
+                for (const auto& we : w.E.entities) {
+                    if (we.id == e.id && we.health_hp <= 0) {
+                        e.active = false;
+                        break;
+                    }
+                }
+            }
+            // Restore placed timber shoring posts & counts from authoritative Rho.spans (AP2-D24)
+            for (const auto& sp : w.Rho.spans) {
+                if (sp.shoring_support_mm > 600) {
+                    const std::uint32_t posts =
+                        static_cast<std::uint32_t>(std::max<std::int32_t>(1, (sp.shoring_support_mm - 600 + 600) / 1200));
+                    chunk_shoring_count_[sp.chunk] = std::max(chunk_shoring_count_[sp.chunk], posts);
+                    if (shoring_posts_.size() < 64u) {
+                        const Vec3Mm base_mm{sp.center_mm.x, sp.center_mm.y - 3800LL, sp.center_mm.z};
+                        shoring_posts_.push_back(TimberShoringPost{sp.chunk, base_mm, sp.center_mm.y + 800LL});
+                    }
+                }
+            }
+            // Restore breadcrumb and explored chunk graph from authoritative Kappa (AP2-D24)
+            constexpr StableId kBreadcrumbSubj{0xB4EAD001ull, 1ull};
+            std::set<ChunkCoord3D> auth_explored;
+            for (const auto& [aid, ak] : w.Kappa.agent_knowledge) {
+                (void)aid;
+                for (const auto& vc : ak.visited_chunks) auth_explored.insert(vc);
+                for (const auto& bl : ak.beliefs) {
+                    if (bl.subject_id == kBreadcrumbSubj && !bl.claim.empty()) {
+                        const std::size_t c1 = bl.claim.find(',');
+                        const std::size_t c2 = (c1 != std::string::npos) ? bl.claim.find(',', c1 + 1u) : std::string::npos;
+                        if (c1 != std::string::npos && c2 != std::string::npos) {
+                            std::int64_t bx = 0, by = 0, bz = 0;
+                            (void)std::from_chars(bl.claim.data(), bl.claim.data() + c1, bx);
+                            (void)std::from_chars(bl.claim.data() + c1 + 1u, bl.claim.data() + c2, by);
+                            (void)std::from_chars(bl.claim.data() + c2 + 1u, bl.claim.data() + bl.claim.size(), bz);
+                            has_breadcrumb_ = true;
+                            breadcrumb_chunk_ = bl.believed_chunk;
+                            breadcrumb_mm_ = Vec3Mm{bx, by, bz};
+                        }
+                    }
+                }
+            }
+            for (const auto& ec : auth_explored) {
+                bool present = false;
+                for (const auto& nd : explored_nodes_) {
+                    const ChunkCoord3D nc{floor_div(nd.pos_mm.x, kChunkExtentMm), floor_div(nd.pos_mm.y, kChunkExtentMm),
+                                          floor_div(nd.pos_mm.z, kChunkExtentMm)};
+                    if (nc == ec) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present && explored_nodes_.size() < 4096u) {
+                    ExploredNavNode gn{};
+                    gn.pos_mm = Vec3Mm{ec.x * kChunkExtentMm + 16'384LL, ec.y * kChunkExtentMm + 12'000LL,
+                                       ec.z * kChunkExtentMm + 16'384LL};
+                    explored_nodes_.push_back(std::move(gn));
                 }
             }
         }

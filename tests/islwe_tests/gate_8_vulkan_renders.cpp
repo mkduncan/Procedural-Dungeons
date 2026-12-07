@@ -218,22 +218,32 @@ void check_hud_banner_text_legible(const BmpStats& st, std::uint32_t w, std::uin
     }
     std::uint64_t bright_ink = 0;
     std::uint64_t dark_bg = 0;
+    double ink_sum = 0.0;
+    double bg_sum = 0.0;
     std::uint64_t total = 0;
     for (std::uint32_t top_y = y0; top_y < y1; ++top_y) {
         const std::uint32_t bmp_y = h - 1u - top_y;
         for (std::uint32_t x = x0; x < x1; ++x) {
             const std::size_t idx = (static_cast<std::size_t>(bmp_y) * w + x) * 3u;
             const double lum = 0.2126 * st.rgb[idx] + 0.7152 * st.rgb[idx + 1u] + 0.0722 * st.rgb[idx + 2u];
-            if (lum > 150.0) ++bright_ink;
-            if (lum < 55.0) ++dark_bg;
+            if (lum > 165.0) {
+                ++bright_ink;
+                ink_sum += lum;
+            } else if (lum < 105.0) {
+                ++dark_bg;
+                bg_sum += lum;
+            }
             ++total;
         }
     }
     const double ink_frac = (total > 0u) ? (static_cast<double>(bright_ink) / static_cast<double>(total)) : 0.0;
     const double bg_frac = (total > 0u) ? (static_cast<double>(dark_bg) / static_cast<double>(total)) : 0.0;
-    CHECK_MSG(ink_frac >= 0.025 && ink_frac <= 0.55 && bg_frac >= 0.35,
+    const double mean_ink = (bright_ink > 0u) ? (ink_sum / static_cast<double>(bright_ink)) : 0.0;
+    const double mean_bg = (dark_bg > 0u) ? (bg_sum / static_cast<double>(dark_bg)) : 255.0;
+    const double contrast = mean_ink - mean_bg;
+    CHECK_MSG(ink_frac >= 0.025 && ink_frac <= 0.55 && bg_frac >= 0.35 && contrast >= 80.0,
               std::string(label) + " HUD text banner legibility failed: ink=" + std::to_string(ink_frac * 100.0) +
-                  "% bg=" + std::to_string(bg_frac * 100.0) + "%");
+                  "% bg=" + std::to_string(bg_frac * 100.0) + "% contrast=" + std::to_string(contrast));
 }
 
 void check_optional_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h,

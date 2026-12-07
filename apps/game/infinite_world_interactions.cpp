@@ -445,6 +445,14 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                                                    "m) across connected channels!";
         } else if (best->kind == InteractiveKind::HoistLift) {
             best->toggled = !best->toggled;
+            deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                "door",
+                                                                static_cast<std::int64_t>(best->id.hi),
+                                                                static_cast<std::int64_t>(best->id.lo),
+                                                                best->toggled ? 1LL : 0LL,
+                                                                0,
+                                                                best->home_chunk,
+                                                                "hoist"});
             res.gate_toggled = true;
             res.prompt_or_status =
                 best->toggled ? "[HOIST] Counterweight released — iron hoist cage descending 32.8 m down shaft!"
@@ -452,6 +460,14 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         } else if (best->kind == InteractiveKind::PressureTrap) {
             if (!best->toggled) {
                 best->toggled = true;
+                deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                    "door",
+                                                                    static_cast<std::int64_t>(best->id.hi),
+                                                                    static_cast<std::int64_t>(best->id.lo),
+                                                                    1LL,
+                                                                    0,
+                                                                    best->home_chunk,
+                                                                    "trap_wedged"});
                 res.item_collected = true;
                 if (ctrl && ctrl->piton_count > 0u) --ctrl->piton_count;
                 res.prompt_or_status =
@@ -468,6 +484,14 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                    best->kind == InteractiveKind::CollectibleMap || best->kind == InteractiveKind::CollectibleOre ||
                    best->kind == InteractiveKind::CollectibleOil) {
             best->active = false;
+            deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                "entity_state",
+                                                                static_cast<std::int64_t>(best->id.hi),
+                                                                static_cast<std::int64_t>(best->id.lo),
+                                                                0LL,
+                                                                0LL,
+                                                                best->home_chunk,
+                                                                "collected"});
             res.item_collected = true;
             res.prompt_or_status = "[ACQUIRED] " + best->name + " — " + best->speech_or_lore;
             if (ctrl) {
@@ -487,6 +511,14 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             }
         } else if (best->kind == InteractiveKind::HarvestableFlora) {
             best->active = false;
+            deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                "entity_state",
+                                                                static_cast<std::int64_t>(best->id.hi),
+                                                                static_cast<std::int64_t>(best->id.lo),
+                                                                0LL,
+                                                                0LL,
+                                                                best->home_chunk,
+                                                                "harvested"});
             res.item_collected = true;
             res.prompt_or_status = "[HARVESTED] " + best->name + " — " + best->speech_or_lore;
             if (ctrl) {
@@ -653,55 +685,77 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
 
     // 1. Close-quarters melee combat strike against HostilePredator — strictly gated on CombatPhase::ActiveArc (AP5-B7)
     if (!excavate_rock) {
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        for (auto& e : entities_) {
-            if (!e.active || e.kind != InteractiveKind::HostilePredator) continue;
-            const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
-            const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
-            const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
-            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (dist > 3.25f || dist < 1e-3f) continue;
-            if ((dx * ux + dy * uy + dz * uz) / dist < 0.45f) continue;
+        bool melee_done = false;
+        bool record_defeated = false;
+        StableId defeated_id{};
+        ChunkCoord3D defeated_chunk{};
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (auto& e : entities_) {
+                if (!e.active || e.kind != InteractiveKind::HostilePredator) continue;
+                const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+                const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+                const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
+                const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (dist > 3.25f || dist < 1e-3f) continue;
+                if ((dx * ux + dy * uy + dz * uz) / dist < 0.45f) continue;
 
-            if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
-                ctrl.pending_melee_strike = true;
-                ctrl.pending_strike_hit_delivered = false;
-                ctrl.pending_strike_dx = ux;
-                ctrl.pending_strike_dy = uy;
-                ctrl.pending_strike_dz = uz;
-                out.pending_windup = true;
+                if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
+                    ctrl.pending_melee_strike = true;
+                    ctrl.pending_strike_hit_delivered = false;
+                    ctrl.pending_strike_dx = ux;
+                    ctrl.pending_strike_dy = uy;
+                    ctrl.pending_strike_dz = uz;
+                    out.pending_windup = true;
+                    out.distance_m = dist;
+                    out.echo_distance_m = dist;
+                    out.report = "[COMBAT] Winding up Survey Hammer strike against " + e.name + "...";
+                    return out;
+                }
+
+                e.hp -= 42.0f;
+                e.windup_s = 0.0f;
+                e.combat_swing = physics::CombatSwingState{physics::CombatPhase::Idle, WorldTime{ctrl.combat_clock_ms},
+                                                           550, 140, 860};
+                e.hit_delivered_this_arc = false;
+                e.attack_cooldown_s = 0.75f;
+                const float hdist = std::max(det_hypot_f(dx, dz), 1e-3f);
+                e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>((dx / hdist) * 950.0f)));
+                e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>((dz / hdist) * 950.0f)));
+                out.hit_enemy = true;
                 out.distance_m = dist;
                 out.echo_distance_m = dist;
-                out.report = "[COMBAT] Winding up Survey Hammer strike against " + e.name + "...";
-                return out;
+                if (e.hp <= 0.0f) {
+                    e.active = false;
+                    out.defeated_enemy = true;
+                    record_defeated = true;
+                    defeated_id = e.id;
+                    defeated_chunk = e.home_chunk;
+                    ++ctrl.defeated_predators;
+                    ctrl.health_hp = std::min(100.0f, ctrl.health_hp + 15.0f);
+                    out.report = "[COMBAT] Defeated " + e.name + "! Salvaged chitin & restorative gland (+15 HP)!";
+                } else {
+                    char cbuf[140];
+                    std::snprintf(cbuf, sizeof(cbuf), "[COMBAT] Struck %s with Survey Hammer! (Predator HP: %.0f/%.0f)",
+                                  e.name.c_str(), e.hp, e.max_hp);
+                    out.report = cbuf;
+                }
+                melee_done = true;
+                break;
             }
-
-            e.hp -= 42.0f;
-            e.windup_s = 0.0f;
-            e.combat_swing = physics::CombatSwingState{physics::CombatPhase::Idle, WorldTime{ctrl.combat_clock_ms}, 550,
-                                                       140, 860};
-            e.hit_delivered_this_arc = false;
-            e.attack_cooldown_s = 0.75f;
-            const float hdist = std::max(det_hypot_f(dx, dz), 1e-3f);
-            e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>((dx / hdist) * 950.0f)));
-            e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>((dz / hdist) * 950.0f)));
-            out.hit_enemy = true;
-            out.distance_m = dist;
-            out.echo_distance_m = dist;
-            if (e.hp <= 0.0f) {
-                e.active = false;
-                out.defeated_enemy = true;
-                ++ctrl.defeated_predators;
-                ctrl.health_hp = std::min(100.0f, ctrl.health_hp + 15.0f);
-                out.report = "[COMBAT] Defeated " + e.name + "! Salvaged chitin & restorative gland (+15 HP)!";
-            } else {
-                char cbuf[140];
-                std::snprintf(cbuf, sizeof(cbuf), "[COMBAT] Struck %s with Survey Hammer! (Predator HP: %.0f/%.0f)",
-                              e.name.c_str(), e.hp, e.max_hp);
-                out.report = cbuf;
-            }
-            return out;
         }
+        if (record_defeated && attached_world_ != nullptr) {
+            dispatch_world_command(*attached_world_,
+                                   simulation::RecordedCommand{{},
+                                                               "entity_state",
+                                                               static_cast<std::int64_t>(defeated_id.hi),
+                                                               static_cast<std::int64_t>(defeated_id.lo),
+                                                               1LL,
+                                                               0LL,
+                                                               defeated_chunk,
+                                                               "defeated"});
+        }
+        if (melee_done) return out;
     }
 
     // 1b. Check direct kinetic hammer strike against LivePhysicsProp (§11.3)

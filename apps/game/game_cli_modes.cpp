@@ -315,7 +315,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
     }
     const Seed128 seed = *seed_res;
     const std::uint32_t threads = static_cast<std::uint32_t>(*threads_res);
-    const std::int64_t frames = std::clamp<std::int64_t>(*frames_res, 4, 240);
+    const std::int64_t frames = std::clamp<std::int64_t>(*frames_res, 4, 1000);
     const std::int64_t runs = std::clamp<std::int64_t>(*runs_res, 1, 11);
     const bool offscreen_render = args.has("offscreen-render");
 

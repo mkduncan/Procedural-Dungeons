@@ -1612,7 +1612,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(rep3.roof_collapses == 0u);
         }
 
-        // F. AP4-E4 (light 1,000-tick multi-chamber + surge + gas conservation sweep)
+        // F. AP4-E4: Long-horizon 10,000-tick exact water (1 mL) & 8-species gas (1 umol) conservation sweep
         {
             const auto r_c = *config::resolve_rule_stack("determinism_reference", seed);
             world::World wc = world::World::create(seed, r_c);
@@ -1622,30 +1622,34 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             (void)simulation::enable_spatial_gas_grid(wc, ChunkCoord3D{0, 0, 0}, 0u, 220, -110);
             (void)simulation::inject_flash_flood_surge(wc, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 400'000LL, 0u);
             const std::int64_t water0 = simulation::total_hydro_water_mL(wc);
-            const std::int64_t o2_ch0 = [&]() {
+            auto sum_ch_gas = [&](std::size_t sp) -> std::int64_t {
                 std::int64_t s = 0;
                 for (const auto& ch : wc.Hcal.chambers)
-                    for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][1];
+                    for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][sp];
                 return s;
-            }();
-            const std::int64_t o2_grid0 = simulation::total_spatial_gas_umol(wc, world::GasSpecies::O2);
-            for (int t = 0; t < 1'000; ++t) {
+            };
+            std::array<std::int64_t, 8> ch_gas0{};
+            std::array<std::int64_t, 8> grid_gas0{};
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                ch_gas0[sp] = sum_ch_gas(sp);
+                grid_gas0[sp] = simulation::total_spatial_gas_umol(wc, static_cast<world::GasSpecies>(sp));
+            }
+            for (int t = 0; t < 10'000; ++t) {
                 simulation::step_hydrology(wc, 50);
                 simulation::step_flash_flood_grids(wc, 50);
                 simulation::step_three_zone_gases_and_wind(wc, 50);
                 simulation::step_spatial_gas_grids(wc, 50);
             }
             const std::int64_t water1 = simulation::total_hydro_water_mL(wc);
-            const std::int64_t o2_ch1 = [&]() {
-                std::int64_t s = 0;
-                for (const auto& ch : wc.Hcal.chambers)
-                    for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][1];
-                return s;
-            }();
-            const std::int64_t o2_grid1 = simulation::total_spatial_gas_umol(wc, world::GasSpecies::O2);
-            CHECK_MSG(water1 == water0, "1,000-tick water conservation drift! before=" + std::to_string(water0) +
+            CHECK_MSG(water1 == water0, "10,000-tick water conservation drift! before=" + std::to_string(water0) +
                                             " after=" + std::to_string(water1));
-            CHECK_MSG(o2_ch1 == o2_ch0 && o2_grid1 == o2_grid0, "1,000-tick O2 conservation drift!");
+            bool all_gas_exact = true;
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                const std::int64_t ch_g1 = sum_ch_gas(sp);
+                const std::int64_t gr_g1 = simulation::total_spatial_gas_umol(wc, static_cast<world::GasSpecies>(sp));
+                if (ch_g1 != ch_gas0[sp] || gr_g1 != grid_gas0[sp]) all_gas_exact = false;
+            }
+            CHECK_MSG(all_gas_exact, "10,000-tick 8-species gas conservation drift!");
         }
     }
 

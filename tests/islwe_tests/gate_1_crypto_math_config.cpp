@@ -160,6 +160,26 @@ void gate_1_crypto_math_config() {
     const WideInt128 big_sq = wide_mul_u64(1'000'000'000'000ull, 1'000'000'000'000ull);
     CHECK(isqrt128(big_sq) == 1'000'000'000'000ull);
 
+    // Runtime floor_div / floor_mod invariants on exact negative multiples of powers of 2 and non-powers of 2 (§3.2)
+    {
+        volatile std::int64_t neg256 = -256LL;
+        volatile std::int64_t neg257 = -257LL;
+        volatile std::int64_t neg255 = -255LL;
+        volatile std::int64_t neg_q28 = -(1LL << 28);
+        volatile std::int64_t neg_q16 = -65536LL;
+        volatile std::int64_t neg6 = -6LL;
+        volatile std::int64_t neg5 = -5LL;
+        volatile std::int64_t i64_min = std::numeric_limits<std::int64_t>::min();
+        CHECK(floor_div(neg256, 256LL) == -1LL && floor_mod(neg256, 256LL) == 0LL);
+        CHECK(floor_div(neg257, 256LL) == -2LL && floor_mod(neg257, 256LL) == 255LL);
+        CHECK(floor_div(neg255, 256LL) == -1LL && floor_mod(neg255, 256LL) == 1LL);
+        CHECK(floor_div(neg_q28, 1LL << 28) == -1LL && floor_mod(neg_q28, 1LL << 28) == 0LL);
+        CHECK(floor_div(neg_q16, 65536LL) == -1LL && floor_mod(neg_q16, 65536LL) == 0LL);
+        CHECK(floor_div(neg6, 3LL) == -2LL && floor_mod(neg6, 3LL) == 0LL);
+        CHECK(floor_div(neg5, 3LL) == -2LL && floor_mod(neg5, 3LL) == 1LL);
+        CHECK(floor_div(i64_min, 256LL) == -(1LL << 55) && floor_mod(i64_min, 256LL) == 0LL);
+    }
+
     // 1.6 Strict UTF-8 Validation & Canonical JSON Sorting (§3.8)
     CHECK(utf8_is_well_formed("ISLWE Subterranean 123"));
     CHECK(utf8_is_well_formed("\xD8\xA7\xD9\x84\xD9\x83\xD9\x87\xD9\x81")); // Arabic

@@ -745,6 +745,22 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
                             static_cast<std::int64_t>(std::llround((fy + 0.30f) * 1000.0)),
                         origin_chunk_.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(lz_m * 1000.0))};
     (void)insert_explored_node(cur_mm, ctrl.climbing || ctrl.swimming || ctrl.in_water);
+    if (attached_world_ != nullptr) {
+        const ChunkCoord3D cur_c{floor_div(cur_mm.x, kChunkExtentMm), floor_div(cur_mm.y, kChunkExtentMm),
+                                 floor_div(cur_mm.z, kChunkExtentMm)};
+        bool already_visited = false;
+        for (const auto& [aid, ak] : attached_world_->Kappa.agent_knowledge) {
+            (void)aid;
+            if (std::find(ak.visited_chunks.begin(), ak.visited_chunks.end(), cur_c) != ak.visited_chunks.end()) {
+                already_visited = true;
+                break;
+            }
+        }
+        if (!already_visited) {
+            dispatch_world_command(*attached_world_,
+                                   simulation::RecordedCommand{{}, "explore_chunk", cur_mm.x, cur_mm.y, cur_mm.z, 0, cur_c, {}});
+        }
+    }
 
     if (!include_sight_fan) return;
 
@@ -1046,6 +1062,10 @@ BreadcrumbStatus InfiniteWorldStreamer::place_checkpoint_breadcrumb(float lx_m, 
         has_breadcrumb_ = true;
         breadcrumb_chunk_ = c;
         breadcrumb_mm_ = g_mm;
+    }
+    if (attached_world_ != nullptr) {
+        dispatch_world_command(*attached_world_,
+                               simulation::RecordedCommand{{}, "breadcrumb", g_mm.x, g_mm.y, g_mm.z, 0, c, {}});
     }
 
     if (is_breadcrumb_beacon_active()) {

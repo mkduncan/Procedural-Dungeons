@@ -122,6 +122,7 @@ struct VulkanRenderer::Impl {
     VkDescriptorSetLayout main_dsl{VK_NULL_HANDLE};
     VkDescriptorSet main_ds{VK_NULL_HANDLE};
     VkPipelineLayout main_pipe_layout{VK_NULL_HANDLE};
+    VkPipeline depth_prepass_pipeline{VK_NULL_HANDLE};
     VkPipeline main_pipeline{VK_NULL_HANDLE};
 
     VkDescriptorSetLayout hud_dsl{VK_NULL_HANDLE};

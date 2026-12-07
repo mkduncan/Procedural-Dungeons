@@ -52,8 +52,9 @@ def render_table(data: dict) -> str:
         f"- **CI Source:** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
     ]
     if local:
+        rf = local.get("bench", {}).get("render_frames", 12)
         lines.append(
-            f"- **Local Hardware Source:** {local['machine']} ({local['os']}, GPU `{local['gpu']}`), commit `{local['commit']}` ({local['date']}); median of `3` runs."
+            f"- **Local Hardware Source:** {local['machine']} ({local['os']}, GPU `{local['gpu']}`), commit `{local['commit']}` ({local['date']}); median of `3` runs, `{rf}` measured frames."
         )
     lines.append("")
 
@@ -177,9 +178,33 @@ def render_table(data: dict) -> str:
         fmt_frame_pct(cb, "gpu"),
         fmt_frame_pct(lb, "gpu"),
     ))
+    if local and local.get("bench", {}).get("gpu_main_p50_us") is not None:
+        lm = fmt_us(lb.get("gpu_main_p50_us"))
+        ls = fmt_us(lb.get("gpu_shadow_p50_us"))
+        lh = fmt_us(lb.get("gpu_hud_p50_us"))
+        lines.append(row(
+            "Local Iris Xe GPU pass breakdown (`main` / `shadow` / `HUD` `p50`)",
+            "*(profiling)*",
+            "No",
+            "—",
+            "—",
+            "—",
+            f"{lm} / {ls} / {lh}",
+        ))
+    if local and local.get("bench_low"):
+        ll = local["bench_low"]
+        lines.append(row(
+            "Local Iris Xe `Low` tier (`1280×720`, shadows off, `300` frames GPU `p50`/`p95`)",
+            "`<= 16.6 ms` *(60 FPS HW target)*",
+            "No",
+            "—",
+            "—",
+            "—",
+            f"{fmt_us(ll.get('gpu_frame_p50_us'))} / {fmt_us(ll.get('gpu_frame_p95_us'))}",
+        ))
     lines.append("")
     lines.append(
-        "> **Caveat on CI measurements:** Linux CI runs offscreen rendering on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so Linux CI working-set RAM includes the Lavapipe driver footprint (whereas GPU-less Windows CI does not) and Linux CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. The Part 19 `60 FPS` (`16.6 ms`) interactive target applies to mid-range discrete desktop GPUs and is **not verified in CI**; the baseline `v2.2.0` local Intel Iris Xe integrated-GPU capture above measured `~56.5–59.2 ms` (`~17 FPS`) at `1280×720` High before per-chunk static GPU buffer optimization."
+        "> **Caveat on CI & Local measurements:** Linux CI runs offscreen rendering on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so Linux CI working-set RAM includes the Lavapipe driver footprint (whereas GPU-less Windows CI does not) and Linux CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. Local Intel Iris Xe hardware numbers are 300-frame captures taken on an integrated mobile iGPU (`i5-1135G7`) after replacing 6× finite-difference shader noise with analytical 3D noise gradients (`vnoise_d`/`fbm3_d`), adding a vertex-only depth pre-pass (`1.0×` overdraw), and sorting chunks front-to-back: `1280×720 High` GPU `p50` improved from `64.13 ms` (`56.47 ms` main) to `23.98 ms` (`16.41 ms` main, `7.56 ms` 6-face shadow cubemap), and `1280×720 Low` (shadows off) reaches `12.06 ms` GPU `p50` / `14.70 ms` `p95` (`15.72 ms` CPU `p50`, clearing `60 FPS` on integrated graphics). Note that the local cold-chunk mesh time (`123.6 ms` for `12,200` 2-manifold vertices) was measured under background laptop CPU contention; clean CI runners remain the authoritative `<= 85 ms` gate, and the Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified in CI**."
     )
     return "\n".join(lines)
 

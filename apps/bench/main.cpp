@@ -47,8 +47,8 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_bench " << kEngineVersion << "\n"
-                  << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed "
-                     "<u64|hex128>] [--version]\n"
+                  << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--quality <low|medium|high|ultra>]\n"
+                  << "                   [--hash-audio --seed <u64|hex128>] [--version]\n"
                   << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
                   << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time "
                      "benchmarks.\n";
@@ -68,7 +68,19 @@ int main(int argc, char** argv) try {
     const int runs = std::clamp(static_cast<int>(*runs_r), 1, 15);
     const bool offscreen_render = args.has("offscreen-render");
     const bool hash_audio = args.has("hash-audio");
-    const int render_frames = std::clamp(static_cast<int>(*frames_r), 4, 120);
+    const int render_frames = std::clamp(static_cast<int>(*frames_r), 4, 1000);
+    config::QualityTier bench_quality = config::QualityTier::High;
+    if (args.has("quality")) {
+        const auto qr = config::parse_quality_tier(args.get("quality"));
+        if (!qr) {
+            JsonValue err = JsonValue::object();
+            err["ok"] = false;
+            err["error"] = qr.error().message;
+            std::cout << err.to_canonical_json() << "\n";
+            return 2;
+        }
+        bench_quality = *qr;
+    }
 
     if (hash_audio) {
         const Seed128 audio_seed = *seed_r;
@@ -88,6 +100,7 @@ int main(int argc, char** argv) try {
     }
     const Seed128 seed = seed128_from_u64(0xBE4C0001ull, 2026ull);
     auto rules = config::resolve_rule_stack("determinism_reference", seed);
+    config::apply_quality_tier(*rules, bench_quality);
     world::World w = world::World::create(seed, *rules);
     simulation::run_world_genesis(w, 200u);
 
@@ -201,8 +214,9 @@ int main(int argc, char** argv) try {
         ropts.width = 1280u;
         ropts.height = 720u;
         ropts.offscreen = true;
-        ropts.shadow_cubemap_size = 512u;
+        ropts.shadow_cubemap_size = rules->presentation.shadow_cubemap_size;
         const Status vst = vk.init(ropts);
+        j["quality_tier"] = std::string(config::quality_tier_name(rules->presentation.quality_tier));
         j["offscreen_render_ok"] = vst.ok();
         if (vst.ok()) {
             text::GlyphAtlas512 atlas;
@@ -217,6 +231,8 @@ int main(int argc, char** argv) try {
             const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
             runtime::ScenePresentationOptions sopts{};
+            sopts.max_point_lights = rules->presentation.max_point_lights;
+            sopts.volumetric_dust_enabled = rules->presentation.volumetric_dust_enabled;
             sopts.static_gpu_renderer = &vk;
             sopts.static_chunk_draws_out = &frame.static_chunk_draws;
             sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
@@ -228,7 +244,7 @@ int main(int argc, char** argv) try {
             frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
             frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
             frame.hud_vertices = hud.vertices();
-            frame.render_shadows = true;
+            frame.render_shadows = rules->presentation.shadows_enabled;
 
             // 2 warmup frames followed by render_frames measured frames
             std::vector<std::int64_t> cpu_us;

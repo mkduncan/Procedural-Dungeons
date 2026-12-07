@@ -512,25 +512,35 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     auto draw_main_and_hud = [&]() {
         const bool have_dyn = (!frame.world_indices.empty() && s.world_vbo.buffer && s.world_ibo.buffer);
         if (have_dyn || !resolved_main_chunks.empty()) {
-            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
+            const VkDeviceSize off = 0;
+            auto emit_scene_draws = [&]() {
+                if (have_dyn) {
+                    vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
+                    vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdDrawIndexed(s.cmd_buf, static_cast<std::uint32_t>(frame.world_indices.size()), 1u, 0u, 0, 0u);
+                }
+                for (const auto& rc : resolved_main_chunks) {
+                    vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
+                    vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
+                }
+            };
+
             vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
             vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
             vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0,
                                     nullptr);
             vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                0, sizeof(PushConstants), &frame.push);
-            const VkDeviceSize off = 0;
             vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
-            if (have_dyn) {
-                vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &s.world_vbo.buffer, &off);
-                vkCmdBindIndexBuffer(s.cmd_buf, s.world_ibo.buffer, 0, VK_INDEX_TYPE_UINT32);
-                vkCmdDrawIndexed(s.cmd_buf, static_cast<std::uint32_t>(frame.world_indices.size()), 1u, 0u, 0, 0u);
-            }
-            for (const auto& rc : resolved_main_chunks) {
-                vkCmdBindVertexBuffers(s.cmd_buf, 0u, 1u, &rc.vbo, &off);
-                vkCmdBindIndexBuffer(s.cmd_buf, rc.ibo, 0, VK_INDEX_TYPE_UINT32);
-                vkCmdDrawIndexed(s.cmd_buf, rc.index_count, 1u, 0u, 0, rc.instance_slot);
-            }
+
+            // 2a. Vertex-only Depth Pre-Pass: primes Hi-Z so occluded cavern chunks & backfaces execute zero fragment ops.
+            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.depth_prepass_pipeline);
+            emit_scene_draws();
+
+            // 2b. Full Cook-Torrance GGX Shading Pass at 1.0x fragment overdraw (depthCompareOp = LESS_OR_EQUAL).
+            vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
+            emit_scene_draws();
         }
         if (s.ts_query_pool) {
             vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 2u);

@@ -227,6 +227,24 @@ void InfiniteWorldStreamer::build_render_scene(
         snap_beacon_path_mm = beacon_path_mm_;
     }
 
+    // Front-to-back sorting maximizes hardware Early-Z rejection of occluded cavern chunks (A-06).
+    auto chunk_dist2_to_cam = [&](const SelectedChunk& sc) noexcept -> float {
+        const float cx_m = (static_cast<float>(sc.dx) + 0.5f) * kChunkM - cam_lx;
+        const float cy_m = (static_cast<float>(sc.dy) + 0.5f) * kChunkM - cam_ly;
+        const float cz_m = (static_cast<float>(sc.dz) + 0.5f) * kChunkM - cam_lz;
+        return cx_m * cx_m + cy_m * cy_m + cz_m * cz_m;
+    };
+    auto front_to_back_cmp = [&](const SelectedChunk& a, const SelectedChunk& b) noexcept {
+        const float da = chunk_dist2_to_cam(a);
+        const float db = chunk_dist2_to_cam(b);
+        if (da != db) return da < db;
+        if (a.dz != b.dz) return a.dz < b.dz;
+        if (a.dy != b.dy) return a.dy < b.dy;
+        return a.dx < b.dx;
+    };
+    std::sort(near_chunks.begin(), near_chunks.end(), front_to_back_cmp);
+    std::sort(far_chunks.begin(), far_chunks.end(), front_to_back_cmp);
+
     // Exact pre-count reserve -> ZERO mid-frame std::vector reallocations.
     std::size_t est_v = 4096u, est_i = 12288u;
     for (const auto& sc : near_chunks) {

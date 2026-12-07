@@ -54,7 +54,7 @@ def main() -> int:
         "references": ppms,
     }
     meta_path = ref_dir / "metadata.json"
-    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"Updated {len(ppms)} reference PPMs and wrote {meta_path}")
     return 0
 

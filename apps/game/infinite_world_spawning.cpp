@@ -643,6 +643,26 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             physics_props_.push_back(bld);
         }
     }
+
+    // Reconcile newly spawned chunk entities with persisted World::Dcal & World::E state (AP2-D24)
+    if (attached_world_ != nullptr) {
+        for (auto& e : entities_) {
+            if (e.home_chunk != c) continue;
+            if (auto dit = attached_world_->Dcal.door_states.find(e.id);
+                dit != attached_world_->Dcal.door_states.end()) {
+                e.toggled = dit->second;
+                if (e.kind == InteractiveKind::PortcullisLever) {
+                    gate_open_states_[e.home_chunk] = e.toggled;
+                }
+            }
+            for (const auto& we : attached_world_->E.entities) {
+                if (we.id == e.id && we.health_hp <= 0) {
+                    e.active = false;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 } // namespace islwe::runtime
