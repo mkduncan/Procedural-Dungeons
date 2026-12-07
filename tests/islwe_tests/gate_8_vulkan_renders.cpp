@@ -356,12 +356,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
         const auto p0 = streamer.ensure_plan(0, 0, 0);
         // Position camera on the chamber side of the drop shaft rim, looking down into the open drop pit.
-        const float dx_to_hub = p0->hub_cx - p0->down_shaft_x;
-        const float dz_to_hub = p0->hub_cz - p0->down_shaft_z;
+        const float dx_to_hub = p0->hub_lx - p0->down_shaft_lx;
+        const float dz_to_hub = p0->hub_lz - p0->down_shaft_lz;
         const float dl = std::max(std::sqrt(dx_to_hub * dx_to_hub + dz_to_hub * dz_to_hub), 0.1f);
-        float cam_x = p0->down_shaft_x + (dx_to_hub / dl) * (p0->down_shaft_r + 2.6f);
-        float cam_z = p0->down_shaft_z + (dz_to_hub / dl) * (p0->down_shaft_r + 2.6f);
-        float cam_y = p0->floor_y + 2.65f;
+        float cam_x = p0->down_shaft_lx + (dx_to_hub / dl) * (p0->down_shaft_r + 2.6f);
+        float cam_z = p0->down_shaft_lz + (dz_to_hub / dl) * (p0->down_shaft_r + 2.6f);
+        float cam_y = p0->floor_ly + 2.65f;
         if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) >= -0.35f) {
             cam_x = lx;
             cam_y = ly + 0.5f;
@@ -372,11 +372,11 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
                                     fr.world_indices, fr.lights);
         const auto proj =
             render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
-        const auto view = render::make_look_at(cam_x, cam_y, cam_z, p0->down_shaft_x, p0->floor_y - 7.5f,
-                                               p0->down_shaft_z, 0.0f, 1.0f, 0.0f);
+        const auto view = render::make_look_at(cam_x, cam_y, cam_z, p0->down_shaft_lx, p0->floor_ly - 7.5f,
+                                               p0->down_shaft_lz, 0.0f, 1.0f, 0.0f);
         fr.push.mvp = render::mul_mat4(proj, view);
         fr.push.camera_pos_mode = {cam_x, cam_y, cam_z, 1.0f};
-        fr.push.light_pos_radius = {p0->down_shaft_x, p0->floor_y + 1.8f, p0->down_shaft_z, 24.0f};
+        fr.push.light_pos_radius = {p0->down_shaft_lx, p0->floor_ly + 1.8f, p0->down_shaft_lz, 24.0f};
         fr.push.fog_color_density = {0.006f, 0.009f, 0.014f, 0.018f};
         fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
         fr.render_shadows = true;
@@ -399,12 +399,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
         const auto p0 = streamer.ensure_plan(0, 0, 0);
-        const float cam_x = p0->hub_cx + 1.2f;
-        const float cam_y = p0->floor_y + 1.68f;
-        const float cam_z = p0->hub_cz + 0.6f;
-        const float tgt_x = p0->hub_cx + 2.9f;
-        const float tgt_y = p0->floor_y + 1.05f;
-        const float tgt_z = p0->hub_cz - 2.6f;
+        const float cam_x = p0->hub_lx + 1.2f;
+        const float cam_y = p0->floor_ly + 1.68f;
+        const float cam_z = p0->hub_lz + 0.6f;
+        const float tgt_x = p0->hub_lx + 2.9f;
+        const float tgt_y = p0->floor_ly + 1.05f;
+        const float tgt_z = p0->hub_lz - 2.6f;
         const float yaw_12 = std::atan2(tgt_x - cam_x, -(tgt_z - cam_z));
         const float pitch_12 = -0.14f;
         runtime::FpsControllerState vm_ctrl{};
@@ -444,12 +444,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(1, 0, 0, lx, ly, lz, true);
         const auto pm = streamer.ensure_plan(1, 0, 0);
-        const float cam_x = (pm->hub_cx - 32.768f) + 1.6f;
-        const float cam_y = pm->floor_y + 1.68f;
-        const float cam_z = pm->hub_cz + 2.4f;
-        const float tgt_x = (pm->hub_cx - 32.768f) - 1.2f;
-        const float tgt_y = pm->floor_y + 0.85f;
-        const float tgt_z = pm->hub_cz - 2.2f;
+        const float cam_x = pm->hub_lx + 1.6f;
+        const float cam_y = pm->floor_ly + 1.68f;
+        const float cam_z = pm->hub_lz + 2.4f;
+        const float tgt_x = pm->hub_lx - 1.2f;
+        const float tgt_y = pm->floor_ly + 0.85f;
+        const float tgt_z = pm->hub_lz - 2.2f;
         const auto proj =
             render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.10f, 256.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
@@ -483,13 +483,13 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(0, -1, 0, lx, ly, lz, true);
         const auto pf = streamer.ensure_plan(0, -1, 0);
-        const float local_wy = pf->water_y - (-32.768f);
-        const float cam_x = pf->hub_cx - 2.2f;
-        const float cam_y = local_wy - 0.62f; // Submerged below water_y.
-        const float cam_z = pf->hub_cz + 3.2f;
-        const float tgt_x = pf->hub_cx + 1.6f;
+        const float local_wy = pf->water_ly;
+        const float cam_x = pf->hub_lx - 2.2f;
+        const float cam_y = local_wy - 0.62f; // Submerged below water_ly.
+        const float cam_z = pf->hub_lz + 3.2f;
+        const float tgt_x = pf->hub_lx + 1.6f;
         const float tgt_y = local_wy - 0.30f;
-        const float tgt_z = pf->hub_cz - 1.5f;
+        const float tgt_z = pf->hub_lz - 1.5f;
         const auto proj =
             render::make_vulkan_perspective(1.12f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 128.0f);
         const auto view = render::make_look_at(cam_x, cam_y, cam_z, tgt_x, tgt_y, tgt_z, 0.0f, 1.0f, 0.0f);
@@ -523,13 +523,13 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, -1, lx, ly, lz, true);
         const auto pnc = streamer.ensure_plan(0, 0, -1);
-        const float st_x = pnc->hub_cx - 1.6f;
-        const float st_z = (pnc->hub_cz - (-32.768f)) - 1.4f;
+        const float st_x = pnc->hub_lx - 1.6f;
+        const float st_z = pnc->hub_lz - 1.4f;
         const float cam_x = st_x + 2.15f;
-        const float cam_y = pnc->floor_y + 1.48f;
+        const float cam_y = pnc->floor_ly + 1.48f;
         const float cam_z = st_z + 2.05f;
         const float tgt_x = st_x - 0.55f;
-        const float tgt_y = pnc->floor_y + 0.55f;
+        const float tgt_y = pnc->floor_ly + 0.55f;
         const float tgt_z = st_z - 0.50f;
         const auto proj =
             render::make_vulkan_perspective(1.08f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
@@ -580,14 +580,11 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(fcx, fcy, fcz, lx, ly, lz, true);
         const auto pfh = streamer.ensure_plan(fcx, fcy, fcz);
-        const float ox = static_cast<float>(fcx) * 32.768f;
-        const float oy = static_cast<float>(fcy) * 32.768f;
-        const float oz = static_cast<float>(fcz) * 32.768f;
-        const float sx_l = pfh->down_shaft_x - ox;
-        const float sz_l = pfh->down_shaft_z - oz;
-        const float wy_l = pfh->water_y - oy;
-        const float dx_h = (pfh->hub_cx - ox) - sx_l;
-        const float dz_h = (pfh->hub_cz - oz) - sz_l;
+        const float sx_l = pfh->down_shaft_lx;
+        const float sz_l = pfh->down_shaft_lz;
+        const float wy_l = pfh->water_ly;
+        const float dx_h = pfh->hub_lx - sx_l;
+        const float dz_h = pfh->hub_lz - sz_l;
         const float dl = std::max(std::hypot(dx_h, dz_h), 0.1f);
         float cam_x = sx_l + (dx_h / dl) * (pfh->down_shaft_r + 2.55f);
         float cam_z = sz_l + (dz_h / dl) * (pfh->down_shaft_r + 2.55f);
@@ -635,7 +632,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const float bc_z = 11.8f;
         lx = bc_x;
         lz = bc_z;
-        ly = p0v->floor_y + 1.68f;
+        ly = p0v->floor_ly + 1.68f;
         runtime::FpsControllerState vctrl{};
         (void)bc_vis.place_checkpoint_breadcrumb(lx, ly, lz, vctrl, 0.0f);
         for (int s = 0; s < 75; ++s) {
@@ -646,10 +643,10 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         (void)bc_vis.set_breadcrumb_beacon_active(true, lx, ly, lz, vctrl, 3.14f);
 
         const float cam_x = lx + 0.30f;
-        const float cam_y = p0v->floor_y + 1.62f;
+        const float cam_y = p0v->floor_ly + 1.62f;
         const float cam_z = lz - 0.65f;
         const float tgt_x = bc_x;
-        const float tgt_y = p0v->floor_y + 0.52f;
+        const float tgt_y = p0v->floor_ly + 0.52f;
         const float tgt_z = bc_z;
         const auto proj =
             render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
@@ -685,14 +682,14 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         hoist_vis.teleport_to_chunk(2, 0, 3, lx, ly, lz, true);
         const auto p4 = hoist_vis.ensure_plan(2, 0, 3);
-        const float hsx = p4->down_shaft_x - 2.0f * 32.768f;
-        const float hsz = p4->down_shaft_z - 3.0f * 32.768f;
+        const float hsx = p4->down_shaft_lx;
+        const float hsz = p4->down_shaft_lz;
         const float cam_x = hsx - 3.8f;
-        const float cam_y = p4->floor_y + 1.85f;
+        const float cam_y = p4->floor_ly + 1.85f;
         const float cam_z = hsz - 3.6f;
         const auto proj =
             render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.08f, 256.0f);
-        const auto view = render::make_look_at(cam_x, cam_y, cam_z, hsx, p4->floor_y + 0.95f, hsz, 0.0f, 1.0f, 0.0f);
+        const auto view = render::make_look_at(cam_x, cam_y, cam_z, hsx, p4->floor_ly + 0.95f, hsz, 0.0f, 1.0f, 0.0f);
         const auto vp = render::mul_mat4(proj, view);
 
         render::RenderFrameDesc fr{};
@@ -725,12 +722,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float sx = 16.384f, sy = 12.4f, sz = 16.384f;
         set_vis.teleport_to_chunk(0, 0, 1, sx, sy, sz, true);
         const auto ps = set_vis.ensure_plan(0, 0, 1);
-        const float cam_x = ps->hub_cx - 2.1f;
-        const float cam_y = ps->floor_y + 2.55f;
-        const float cam_z = (ps->hub_cz - 32.768f) - 5.2f;
-        const float tgt_x = ps->hub_cx + 3.0f;
-        const float tgt_y = ps->floor_y + 1.15f;
-        const float tgt_z = (ps->hub_cz - 32.768f) + 2.2f;
+        const float cam_x = ps->hub_lx - 2.1f;
+        const float cam_y = ps->floor_ly + 2.55f;
+        const float cam_z = ps->hub_lz - 5.2f;
+        const float tgt_x = ps->hub_lx + 3.0f;
+        const float tgt_y = ps->floor_ly + 1.15f;
+        const float tgt_z = ps->hub_lz + 2.2f;
 
         // Verify live VulkanRenderer::resize(960, 540) -> render -> resize(1280, 720) cleanly recreates attachments.
         CHECK(vk.resize(960u, 540u).ok());

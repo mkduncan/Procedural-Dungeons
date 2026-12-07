@@ -30,16 +30,25 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.last_lod0_mesh_ms = last_lod0_mesh_ms_.load(std::memory_order_relaxed);
 
     struct RankedLight {
-        float dist2{};
+        float sort_key{};
         float lx{}, ly{}, lz{}, rad{};
         float r{}, g{}, b{}, inten{};
     };
     std::vector<RankedLight> all_lights;
+    auto push_ranked_light = [&](float lx, float ly, float lz, float rad, float r, float g, float b, float inten) {
+        const float ddx = lx - cam_lx, ddy = ly - cam_ly, ddz = lz - cam_lz;
+        float score = ddx * ddx + ddy * ddy + ddz * ddz;
+        if (view_proj_cull) {
+            const Aabb3f lbox{lx - rad, ly - rad, lz - rad, lx + rad, ly + rad, lz + rad};
+            if (!frustum_intersects_aabb(*view_proj_cull, lbox)) {
+                score += 10000.0f; // Prioritize visible frustum lights over behind-camera lights (AP2-B12)
+            }
+        }
+        all_lights.push_back({score, lx, ly, lz, rad, r, g, b, inten});
+    };
     float water_y_local = -100.0f;
 
-    const float origin_gx = static_cast<float>(origin_chunk_.x) * kChunkM;
-    const float origin_gy = static_cast<float>(origin_chunk_.y) * kChunkM;
-    const float origin_gz = static_cast<float>(origin_chunk_.z) * kChunkM;
+    const ChunkCoord3D cur_origin = origin_chunk();
     const int max_shell = (max_cached_meshes_ >= 360u) ? 3 : ((max_cached_meshes_ >= 120u) ? 2 : 1);
 
     struct SelectedChunk {
@@ -141,6 +150,9 @@ void InfiniteWorldStreamer::build_render_scene(
                     if (r <= 2) {
                         if (auto pit = plans_.find(c); pit != plans_.end()) {
                             const auto& p = *pit->second;
+                            const float ch_ox = static_cast<float>(dx) * kChunkM;
+                            const float ch_oy = static_cast<float>(dy) * kChunkM;
+                            const float ch_oz = static_cast<float>(dz) * kChunkM;
                             if (dx == 0 && dy == 0 && dz == 0) {
                                 cur_wind_vx = p.wind_vx;
                                 cur_wind_vy = p.wind_vy;
@@ -148,14 +160,12 @@ void InfiniteWorldStreamer::build_render_scene(
                                 if (p.has_water) {
                                     const float w_delta =
                                         sluice_water_deltas_.count(c) ? sluice_water_deltas_.at(c) : 0.0f;
-                                    water_y_local = (p.water_y + w_delta) - origin_gy;
+                                    water_y_local = p.water_ly + w_delta;
                                 }
                             }
                             for (const auto& l : p.lights) {
-                                const float lx = l.gx - origin_gx, ly = l.gy - origin_gy, lz = l.gz - origin_gz;
-                                const float ddx = lx - cam_lx, ddy = ly - cam_ly, ddz = lz - cam_lz;
-                                all_lights.push_back({ddx * ddx + ddy * ddy + ddz * ddz, lx, ly, lz, l.radius, l.r, l.g,
-                                                      l.b, l.intensity});
+                                push_ranked_light(ch_ox + l.lx, ch_oy + l.ly, ch_oz + l.lz, l.radius, l.r, l.g, l.b,
+                                                  l.intensity);
                             }
                         }
                     }
@@ -259,11 +269,14 @@ void InfiniteWorldStreamer::build_render_scene(
     for (const auto& sc : near_chunks) {
         append_chunk_solid(sc);
         const auto plan = sc.plan ? sc.plan : ensure_plan(sc.c.x, sc.c.y, sc.c.z);
+        const float ch_ox = static_cast<float>(sc.dx) * kChunkM;
+        const float ch_oy = static_cast<float>(sc.dy) * kChunkM;
+        const float ch_oz = static_cast<float>(sc.dz) * kChunkM;
         if (plan->has_portcullis_gate) {
             const bool is_open = gate_states_snap.count(sc.c) ? gate_states_snap.at(sc.c) : false;
-            const float gx_l = static_cast<float>(sc.dx) * kChunkM + plan->portal_n_u;
-            const float gz_l = static_cast<float>(sc.dz) * kChunkM + 3.2f;
-            const float gy_base = (plan->floor_y - origin_gy) + (is_open ? 3.85f : 0.0f);
+            const float gx_l = ch_ox + plan->portal_n_u;
+            const float gz_l = ch_oz + 3.2f;
+            const float gy_base = ch_oy + plan->floor_ly + (is_open ? 3.85f : 0.0f);
             append_box_mesh(verts_out, indices_out, gx_l, gy_base + 4.1f, gz_l, 3.1f, 0.14f, 0.14f, 3u, 0.36f, 0.38f,
                             0.42f, 0.15f);
             append_box_mesh(verts_out, indices_out, gx_l, gy_base + 1.4f, gz_l, 3.1f, 0.10f, 0.12f, 3u, 0.36f, 0.38f,
@@ -277,11 +290,11 @@ void InfiniteWorldStreamer::build_render_scene(
         if ((plan->archetype == ChunkArchetype::AncientDungeon ||
              plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
             sc.r <= 1 && !tpl_xpbd_banner_.verts.empty()) {
-            const float sway = std::sin(time_s * 2.1f) * (0.06f + std::hypot(plan->wind_vx, plan->wind_vz) * 0.10f);
-            const float bx_l = (plan->hub_cx - origin_gx) -
+            const float sway = std::sin(time_s * 2.1f) * (0.06f + det_hypot_f(plan->wind_vx, plan->wind_vz) * 0.10f);
+            const float bx_l = ch_ox + plan->hub_lx -
                                ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
-            const float bz_l = (plan->hub_cz - origin_gz) - 3.65f;
-            const float by_l = (plan->floor_y - origin_gy) + 2.85f;
+            const float bz_l = ch_oz + plan->hub_lz - 3.65f;
+            const float by_l = ch_oy + plan->floor_ly + 2.85f;
             append_transformed_template(verts_out, indices_out, tpl_xpbd_banner_.verts, tpl_xpbd_banner_.indices, bx_l,
                                         by_l, bz_l, 0.0f, sway, 1.25f, 0.88f, 0.32f, 0.24f);
         }
@@ -289,9 +302,9 @@ void InfiniteWorldStreamer::build_render_scene(
         // (§9.3.1).
         if (plan->archetype == ChunkArchetype::SubterraneanSettlement && plan->settlement_district_role == 0u &&
             sc.r <= 1) {
-            const float hc_x = plan->hub_cx - origin_gx;
-            const float hc_z = plan->hub_cz - origin_gz;
-            const float fl_y = plan->floor_y - origin_gy;
+            const float hc_x = ch_ox + plan->hub_lx;
+            const float hc_z = ch_oz + plan->hub_lz;
+            const float fl_y = ch_oy + plan->floor_ly;
             append_undershot_waterwheel_dynamic(verts_out, indices_out, hc_x + 5.8f, fl_y + 0.58f, hc_z + 0.90f,
                                                 hc_x + 5.8f, fl_y, hc_z + 3.80f, time_s);
         }
@@ -299,16 +312,17 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // Render Conserved Hoek-Brown Roof-Breakout Talus Rubble Mounds & Erected Timber Shoring Posts (§8.3)
     for (const auto& tm : local_talus) {
-        append_talus_rubble_mound(verts_out, indices_out, tm.gx - origin_gx, tm.gy - origin_gy, tm.gz - origin_gz);
+        const auto tl = mm_to_chunk_local_f(tm.pos_mm, cur_origin);
+        append_talus_rubble_mound(verts_out, indices_out, tl[0], tl[1], tl[2]);
     }
     for (const auto& sp : local_shoring) {
-        const float sx = sp.gx - origin_gx;
-        const float sfy = sp.floor_gy - origin_gy;
-        const float scy = sp.ceil_gy - origin_gy;
-        const float sz = sp.gz - origin_gz;
+        const auto sl = mm_to_chunk_local_f(sp.base_mm, cur_origin);
+        const float sx = sl[0];
+        const float sfy = sl[1];
+        const float scy = static_cast<float>(sp.ceil_y_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
+        const float sz = sl[2];
         const float mid_y = 0.5f * (sfy + scy);
         const float hh = std::max(0.5f, 0.5f * (scy - sfy));
-        // Heavy vertical oak post + mortised cap beam + iron base shoe
         append_box_mesh(verts_out, indices_out, sx, mid_y, sz, 0.14f, hh, 0.14f, 2u, 0.44f, 0.31f, 0.19f, 0.28f);
         append_box_mesh(verts_out, indices_out, sx, scy - 0.12f, sz, 0.58f, 0.11f, 0.22f, 2u, 0.48f, 0.34f, 0.21f,
                         0.22f);
@@ -318,14 +332,12 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows) (§11.3)
     for (const auto& pp : local_phys_props) {
-        const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f - origin_gx;
-        const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f - origin_gy;
-        const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f - origin_gz;
+        const auto pl = mm_to_chunk_local_f(pp.body.pos_mm, cur_origin);
+        const float px = pl[0], py = pl[1], pz = pl[2];
         if (pp.kind == PhysicsPropKind::HangingLantern) {
             if (pp.has_tether) {
-                const float ax = static_cast<float>(pp.tether.world_anchor_mm.x) * 0.001f - origin_gx;
-                const float ay = static_cast<float>(pp.tether.world_anchor_mm.y) * 0.001f - origin_gy;
-                const float az = static_cast<float>(pp.tether.world_anchor_mm.z) * 0.001f - origin_gz;
+                const auto al = mm_to_chunk_local_f(pp.tether.world_anchor_mm, cur_origin);
+                const float ax = al[0], ay = al[1], az = al[2];
                 constexpr int kLinks = 7;
                 for (int li = 0; li < kLinks; ++li) {
                     const float t = (static_cast<float>(li) + 0.5f) / static_cast<float>(kLinks);
@@ -339,9 +351,7 @@ void InfiniteWorldStreamer::build_render_scene(
             append_transformed_template(verts_out, indices_out, tpl_safety_lamp_.verts, tpl_safety_lamp_.indices, px,
                                         py - 0.14f, pz, live_yaw, live_pitch, 0.92f, 1.32f, 1.12f, 0.78f);
             if (pp.lit) {
-                const float ddx = px - cam_lx, ddy = py - cam_ly, ddz = pz - cam_lz;
-                all_lights.push_back(
-                    {ddx * ddx + ddy * ddy + ddz * ddz, px, py, pz, 11.5f, 1.00f, 0.75f, 0.40f, 1.65f});
+                push_ranked_light(px, py, pz, 11.5f, 1.00f, 0.75f, 0.40f, 1.65f);
             }
         } else if (pp.kind == PhysicsPropKind::SupplyCrate) {
             const float hx = static_cast<float>(pp.body.half_extents_mm.x) * 0.001f;
@@ -350,7 +360,6 @@ void InfiniteWorldStreamer::build_render_scene(
             const auto cb = physics::PhysicsWorld::quat_to_basis3(pp.body.orient_q16);
             append_oriented_box_mesh(verts_out, indices_out, px, py, pz, cb[0], cb[1], cb[2], cb[3], cb[4], cb[5],
                                      cb[6], cb[7], cb[8], hx, hy, hz, 2u, 0.48f, 0.35f, 0.22f, 0.22f);
-            // Forged-iron reinforcement corner straps rotated cleanly with the live 3D quaternion basis.
             const float up_off = hy - 0.03f;
             append_oriented_box_mesh(verts_out, indices_out, px + cb[3] * up_off, py + cb[4] * up_off,
                                      pz + cb[5] * up_off, cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
@@ -371,49 +380,39 @@ void InfiniteWorldStreamer::build_render_scene(
     // Render Live 3D NPCs, Troglomorphic Fauna, Minecarts, Sluice Wheels & Collectible Artifacts (cast real shadows)
     stats.active_entities = static_cast<std::uint32_t>(visible_entities.size() + active_projs.size());
     for (const auto& e : visible_entities) {
-        const float lx = e.gx - origin_gx;
-        const float ly = e.gy - origin_gy;
-        const float lz = e.gz - origin_gz;
+        const auto el = mm_to_chunk_local_f(e.pos_mm, cur_origin);
+        const float lx = el[0], ly = el[1], lz = el[2];
 
         if (e.kind == InteractiveKind::NpcExplorer) {
             append_npc_explorer(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.subtype,
                                 tpl_safety_lamp_.verts, tpl_safety_lamp_.indices, tpl_survey_hammer_.verts,
                                 tpl_survey_hammer_.indices);
-            const float ddx = lx - cam_lx, ddy = (ly + 1.1f) - cam_ly, ddz = lz - cam_lz;
-            all_lights.push_back(
-                {ddx * ddx + ddy * ddy + ddz * ddz, lx, ly + 1.15f, lz, 11.0f, 1.0f, 0.76f, 0.42f, 1.55f});
+            push_ranked_light(lx, ly + 1.15f, lz, 11.0f, 1.0f, 0.76f, 0.42f, 1.55f);
         } else if (e.kind == InteractiveKind::HostilePredator) {
             if (e.subtype == 0u) {
                 append_echo_stalker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
-                const float ddx = lx - cam_lx, ddy = (ly + 0.9f) - cam_ly, ddz = lz - cam_lz;
-                all_lights.push_back(
-                    {ddx * ddx + ddy * ddy + ddz * ddz, lx, ly + 1.05f, lz, 7.5f, 0.22f, 0.95f, 0.88f, 1.25f});
+                push_ranked_light(lx, ly + 1.05f, lz, 7.5f, 0.22f, 0.95f, 0.88f, 1.25f);
             } else {
                 append_abyssal_lurker(verts_out, indices_out, lx, ly, lz, e.yaw, e.walk_cycle_phase, e.windup_s);
             }
         } else if (e.kind == InteractiveKind::HarvestableFlora) {
             if (e.subtype == 2u) {
                 append_vent_tubeworm_colony(verts_out, indices_out, lx, ly, lz, 0u);
-                const float ddx = lx - cam_lx, ddy = (ly + 0.7f) - cam_ly, ddz = lz - cam_lz;
-                all_lights.push_back(
-                    {ddx * ddx + ddy * ddy + ddz * ddz, lx, ly + 0.85f, lz, 8.5f, 1.00f, 0.28f, 0.24f, 1.35f});
+                push_ranked_light(lx, ly + 0.85f, lz, 8.5f, 1.00f, 0.28f, 0.24f, 1.35f);
             } else {
                 append_biolum_mushroom_cluster(verts_out, indices_out, lx, ly, lz);
                 append_transformed_template(verts_out, indices_out, tpl_glow_flora_.verts, tpl_glow_flora_.indices,
                                             lx + 0.35f, ly, lz - 0.25f, 0.8f, 0.0f, 1.65f);
-                const float ddx = lx - cam_lx, ddy = (ly + 0.5f) - cam_ly, ddz = lz - cam_lz;
-                all_lights.push_back(
-                    {ddx * ddx + ddy * ddy + ddz * ddz, lx, ly + 0.65f, lz, 9.5f, 0.20f, 0.98f, 0.82f, 1.55f});
+                push_ranked_light(lx, ly + 0.65f, lz, 9.5f, 0.20f, 0.98f, 0.82f, 1.55f);
             }
         } else if (e.kind == InteractiveKind::FaunaCreature) {
             const auto& ftpl = tpl_fauna_[std::min<std::size_t>(e.subtype, 5u)];
             const float f_scale =
                 (e.subtype == 0u)
-                    ? 1.55f                                           // Clearly visible 45cm blind cavefish
-                    : ((e.subtype == 1u) ? 1.95f                      // 1.1m olm cave salamander
-                                         : ((e.subtype == 2u) ? 3.20f // 50cm giant bathynomid cave isopod.
-                                                              : ((e.subtype == 3u) ? 2.40f     // Large cave cricket
-                                                                                   : 1.35f))); // Vault bat
+                    ? 1.55f
+                    : ((e.subtype == 1u) ? 1.95f
+                                         : ((e.subtype == 2u) ? 3.20f
+                                                              : ((e.subtype == 3u) ? 2.40f : 1.35f)));
             const float pitch_anim =
                 (e.subtype == 4u) ? (std::sin(time_s * 13.5f + static_cast<float>(e.id.lo & 15u)) * 0.28f) : 0.0f;
             append_transformed_template(verts_out, indices_out, ftpl.verts, ftpl.indices, lx, ly, lz, e.yaw, pitch_anim,
@@ -441,10 +440,9 @@ void InfiniteWorldStreamer::build_render_scene(
             append_transformed_template(verts_out, indices_out, tpl_ore_lump_.verts, tpl_ore_lump_.indices, lx, ly, lz,
                                         0.4f, 0.0f, 1.15f);
         } else if (e.kind == InteractiveKind::HoistLift) {
-            append_hoist_cage_lift(verts_out, indices_out, lx, ly, e.rail_max_z - origin_gy, lz);
-            const float ddx = lx - cam_lx, ddy = (ly + 1.8f) - cam_ly, ddz = lz - cam_lz;
-            all_lights.push_back(
-                {ddx * ddx + ddy * ddy + ddz * ddz, lx, ly + 2.0f, lz, 11.5f, 1.0f, 0.72f, 0.36f, 1.55f});
+            const float top_ly = static_cast<float>(e.rail_max_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
+            append_hoist_cage_lift(verts_out, indices_out, lx, ly, top_ly, lz);
+            push_ranked_light(lx, ly + 2.0f, lz, 11.5f, 1.0f, 0.72f, 0.36f, 1.55f);
         } else if (e.kind == InteractiveKind::PressureTrap) {
             append_pressure_trap_plate(verts_out, indices_out, lx, ly, lz, e.toggled);
         }
@@ -462,21 +460,20 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // PASS C: Thrown Flares / Stones & Glowing Chalk Wall Blazes
     for (const auto& pr : active_projs) {
-        const float lx = pr.gx - origin_gx, ly = pr.gy - origin_gy, lz = pr.gz - origin_gz;
+        const auto pl = mm_to_chunk_local_f(pr.pos_mm, cur_origin);
+        const float lx = pl[0], ly = pl[1], lz = pl[2];
         if (pr.is_flare) {
             append_box_mesh(verts_out, indices_out, lx, ly, lz, 0.09f, 0.05f, 0.16f, 6u, 2.20f, 0.68f, 0.28f, 0.8f);
-            const float ddx = lx - cam_lx, ddy = ly - cam_ly, ddz = lz - cam_lz;
-            all_lights.push_back(
-                {ddx * ddx + ddy * ddy + ddz * ddz, lx, ly + 0.18f, lz, 15.0f, 1.0f, 0.42f, 0.18f, 2.35f});
+            push_ranked_light(lx, ly + 0.18f, lz, 15.0f, 1.0f, 0.42f, 0.18f, 2.35f);
         } else {
             append_transformed_template(verts_out, indices_out, tpl_ore_lump_.verts, tpl_ore_lump_.indices, lx, ly, lz,
                                         time_s * 3.0f, 0.0f, 0.45f);
         }
     }
     for (const auto& b : local_blazes) {
-        const float ox = static_cast<float>(b.chunk.x - origin_chunk_.x) * kChunkM;
-        const float oy = static_cast<float>(b.chunk.y - origin_chunk_.y) * kChunkM;
-        const float oz = static_cast<float>(b.chunk.z - origin_chunk_.z) * kChunkM;
+        const float ox = static_cast<float>(b.chunk.x - cur_origin.x) * kChunkM;
+        const float oy = static_cast<float>(b.chunk.y - cur_origin.y) * kChunkM;
+        const float oz = static_cast<float>(b.chunk.z - cur_origin.z) * kChunkM;
         append_box_mesh(verts_out, indices_out, ox + b.lx, oy + b.ly, oz + b.lz, 0.16f, 0.04f, 0.16f, 6u, 0.35f, 1.75f,
                         1.35f, 0.85f);
     }
@@ -484,22 +481,20 @@ void InfiniteWorldStreamer::build_render_scene(
     // Incandescent 3D Ballistic Hammer-Strike Sparks + Waterfall Plunge Spray Droplets.
     if (!local_sparks.empty()) {
         for (const auto& sp : local_sparks) {
-            const float sx = sp.gx - origin_gx, sy = sp.gy - origin_gy, sz = sp.gz - origin_gz;
+            const auto sl = mm_to_chunk_local_f(sp.pos_mm, cur_origin);
             const float fade = std::clamp(sp.life_s / std::max(0.05f, sp.max_life_s), 0.0f, 1.0f);
-            append_box_mesh(verts_out, indices_out, sx, sy, sz, 0.018f * fade + 0.006f, 0.018f * fade + 0.006f,
+            append_box_mesh(verts_out, indices_out, sl[0], sl[1], sl[2], 0.018f * fade + 0.006f, 0.018f * fade + 0.006f,
                             0.032f * fade + 0.008f, 6u, sp.r * fade, sp.g * fade, sp.b * fade, 0.95f);
         }
-        const auto& s0 = local_sparks.front();
-        const float sx0 = s0.gx - origin_gx, sy0 = s0.gy - origin_gy, sz0 = s0.gz - origin_gz;
-        const float ddx = sx0 - cam_lx, ddy = sy0 - cam_ly, ddz = sz0 - cam_lz;
-        all_lights.push_back({ddx * ddx + ddy * ddy + ddz * ddz, sx0, sy0, sz0, 5.5f, 1.0f, 0.68f, 0.28f, 1.35f});
+        const auto s0l = mm_to_chunk_local_f(local_sparks.front().pos_mm, cur_origin);
+        push_ranked_light(s0l[0], s0l[1], s0l[2], 5.5f, 1.0f, 0.68f, 0.28f, 1.35f);
     }
     for (const auto& sc : near_chunks) {
         if (sc.r > 0 || !sc.plan) continue;
         if (sc.plan->has_water && sc.plan->portal_down) {
-            const float wx_c = sc.plan->down_shaft_x - origin_gx;
-            const float wz_c = sc.plan->down_shaft_z - origin_gz;
-            const float wy_c = effective_chunk_water_y(*sc.plan) - origin_gy;
+            const float wx_c = sc.plan->down_shaft_lx;
+            const float wz_c = sc.plan->down_shaft_lz;
+            const float wy_c = effective_chunk_water_ly(*sc.plan);
             for (int mi = 0; mi < 10; ++mi) {
                 const float ph = std::fmod(time_s * 0.85f + static_cast<float>(mi) * 0.37f, 1.0f);
                 const float ang = static_cast<float>(mi) * 0.6283f + time_s * 0.35f;
@@ -513,16 +508,14 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // Spooling Guideline Reel (§9.3.2): forged steel pitons + taut 3D braided guideline cord.
     for (std::size_t ai = 0; ai < local_anchors.size(); ++ai) {
-        const float ax = local_anchors[ai].gx - origin_gx;
-        const float ay = local_anchors[ai].gy - origin_gy;
-        const float az = local_anchors[ai].gz - origin_gz;
+        const auto al = mm_to_chunk_local_f(local_anchors[ai].pos_mm, cur_origin);
+        const float ax = al[0], ay = al[1], az = al[2];
         if (std::fabs(ax - cam_lx) < 64.0f && std::fabs(az - cam_lz) < 64.0f) {
             append_transformed_template(verts_out, indices_out, tpl_climb_piton_.verts, tpl_climb_piton_.indices, ax,
                                         ay, az, 0.0f, 0.0f, 1.35f);
             if (ai > 0) {
-                const float px = local_anchors[ai - 1].gx - origin_gx;
-                const float py = local_anchors[ai - 1].gy - origin_gy;
-                const float pz = local_anchors[ai - 1].gz - origin_gz;
+                const auto pl = mm_to_chunk_local_f(local_anchors[ai - 1].pos_mm, cur_origin);
+                const float px = pl[0], py = pl[1], pz = pl[2];
                 const float seg_d = std::sqrt((ax - px) * (ax - px) + (ay - py) * (ay - py) + (az - pz) * (az - pz));
                 if (seg_d > 0.1f && seg_d < 42.0f) {
                     const int n_beads = std::clamp(static_cast<int>(seg_d * 2.5f), 2, 48);
@@ -539,27 +532,22 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // Checkpoint Breadcrumb Waystone & Epistemic Explored-Space Return Beacon Trail.
     if (snap_has_bc) {
-        const float bc_lx = static_cast<float>(snap_bc_mm.x - origin_chunk_.x * kChunkExtentMm) * 0.001f;
-        const float bc_ly = static_cast<float>(snap_bc_mm.y - origin_chunk_.y * kChunkExtentMm) * 0.001f - 0.30f;
-        const float bc_lz = static_cast<float>(snap_bc_mm.z - origin_chunk_.z * kChunkExtentMm) * 0.001f;
+        const auto bcl = mm_to_chunk_local_f(snap_bc_mm, cur_origin);
+        const float bc_lx = bcl[0], bc_ly = bcl[1] - 0.30f, bc_lz = bcl[2];
         if (std::fabs(bc_lx - cam_lx) < 96.0f && std::fabs(bc_lz - cam_lz) < 96.0f) {
             append_breadcrumb_waystone(verts_out, indices_out, bc_lx, bc_ly, bc_lz, time_s, snap_beacon_on);
-            const float ddx = bc_lx - cam_lx, ddy = (bc_ly + 0.7f) - cam_ly, ddz = bc_lz - cam_lz;
-            all_lights.push_back({ddx * ddx + ddy * ddy + ddz * ddz, bc_lx, bc_ly + 0.75f, bc_lz,
-                                  snap_beacon_on ? 14.0f : 9.5f, snap_beacon_on ? 0.30f : 1.00f,
-                                  snap_beacon_on ? 1.00f : 0.82f, snap_beacon_on ? 0.86f : 0.28f,
-                                  snap_beacon_on ? 2.15f : 1.45f});
+            push_ranked_light(bc_lx, bc_ly + 0.75f, bc_lz, snap_beacon_on ? 14.0f : 9.5f,
+                              snap_beacon_on ? 0.30f : 1.00f, snap_beacon_on ? 1.00f : 0.82f,
+                              snap_beacon_on ? 0.86f : 0.28f, snap_beacon_on ? 2.15f : 1.45f);
         }
 
         if (snap_beacon_on && snap_beacon_path_mm.size() >= 2u) {
             std::vector<std::array<float, 3>> trail_local;
             trail_local.reserve(snap_beacon_path_mm.size());
             for (const auto& pm : snap_beacon_path_mm) {
-                const float plx = static_cast<float>(pm.x - origin_chunk_.x * kChunkExtentMm) * 0.001f;
-                const float ply = static_cast<float>(pm.y - origin_chunk_.y * kChunkExtentMm) * 0.001f - 0.04f;
-                const float plz = static_cast<float>(pm.z - origin_chunk_.z * kChunkExtentMm) * 0.001f;
-                if (std::fabs(plx - cam_lx) < 88.0f && std::fabs(plz - cam_lz) < 88.0f) {
-                    trail_local.push_back({plx, ply, plz});
+                const auto pl = mm_to_chunk_local_f(pm, cur_origin);
+                if (std::fabs(pl[0] - cam_lx) < 88.0f && std::fabs(pl[2] - cam_lz) < 88.0f) {
+                    trail_local.push_back({pl[0], pl[1] - 0.04f, pl[2]});
                 }
             }
             append_beacon_chevron_trail(verts_out, indices_out, trail_local, time_s);
@@ -567,9 +555,7 @@ void InfiniteWorldStreamer::build_render_scene(
             std::size_t added_guide_lights = 0;
             for (std::size_t gi = 1; gi < trail_local.size() && added_guide_lights < 3u; gi += stride) {
                 const auto& gp = trail_local[gi];
-                const float ddx = gp[0] - cam_lx, ddy = gp[1] - cam_ly, ddz = gp[2] - cam_lz;
-                all_lights.push_back(
-                    {ddx * ddx + ddy * ddy + ddz * ddz, gp[0], gp[1] + 0.35f, gp[2], 7.5f, 0.28f, 0.96f, 0.84f, 1.25f});
+                push_ranked_light(gp[0], gp[1] + 0.35f, gp[2], 7.5f, 0.28f, 0.96f, 0.84f, 1.25f);
                 ++added_guide_lights;
             }
         }
@@ -649,7 +635,7 @@ void InfiniteWorldStreamer::build_render_scene(
     last_lod_stats_ = stats;
 
     std::sort(all_lights.begin(), all_lights.end(),
-              [](const RankedLight& a, const RankedLight& b) { return a.dist2 < b.dist2; });
+              [](const RankedLight& a, const RankedLight& b) { return a.sort_key < b.sort_key; });
     const std::size_t n_lights = std::min<std::size_t>(16u, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const float dust = (viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f;

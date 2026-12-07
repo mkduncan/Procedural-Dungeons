@@ -274,8 +274,10 @@ int run_verify_budgets(const tools::CliArgs& args) {
         JobSystem sim_jobs(threads);
         worker_cnt = static_cast<std::int64_t>(sim_jobs.worker_count());
         runtime::InfiniteWorldStreamer streamer(seed, threads);
+        streamer.set_attached_world(&w);
         float lx = 16.384f, ly = 12.32f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+        streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
 
         const ChunkCoord3D oc = streamer.origin_chunk();
         simulation::transition_region_tier(w, oc, world::RealizationTier::R4);
@@ -1091,6 +1093,13 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
             }
         }
     }
+    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                streamer.sync_chunk_to_world(w, ChunkCoord3D{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz});
+            }
+        }
+    }
     const auto plan = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
     if (plan) {
         (void)simulation::enable_spatial_gas_grid(w, cur_c, 0u,
@@ -1264,14 +1273,15 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         }
         st.music_timer_s -= fixed_dt_s;
         if (st.music_timer_s <= 0.0f) {
-            const auto cur_p =
-                streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
-            const auto cult = (cur_p->archetype == runtime::ChunkArchetype::AncientDungeon)
+            const ChunkCoord3D cur_c = streamer.origin_chunk();
+            if (!w.S.chunks.count(cur_c)) {
+                streamer.sync_chunk_to_world(w, cur_c);
+            }
+            const auto s_cult = w.S.chunks.count(cur_c) ? w.S.chunks.at(cur_c).culture : world::CultureId::Deepfolk;
+            const auto cult = (s_cult == world::CultureId::Wardens)
                                   ? media::audio::MusicCulture::PluckedChamber
-                                  : ((cur_p->archetype == runtime::ChunkArchetype::DelverMine ||
-                                      cur_p->archetype == runtime::ChunkArchetype::SubterraneanSettlement)
-                                         ? media::audio::MusicCulture::Delver
-                                         : media::audio::MusicCulture::Deepfolk);
+                                  : ((s_cult == world::CultureId::Delver) ? media::audio::MusicCulture::Delver
+                                                                          : media::audio::MusicCulture::Deepfolk);
             const auto danger_i = static_cast<std::int32_t>(env.nearest_danger_q16);
             auto phr = media::audio::compose_cultural_music(wk, cult, w.Omega.now, st.music_section++,
                                                             24000 + danger_i / 2, danger_i, 7600u);
@@ -1311,9 +1321,11 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     if (post_oc != st.prev_acoustics_chunk) {
         const ChunkCoord3D prev_c = st.prev_acoustics_chunk;
         st.prev_acoustics_chunk = post_oc;
-        const auto acp =
-            streamer.ensure_plan(st.prev_acoustics_chunk.x, st.prev_acoustics_chunk.y, st.prev_acoustics_chunk.z);
-        mixer.configure_cavern_acoustics(acp->chamber_volume_m3, acp->chamber_surface_m2, acp->rock_absorption);
+        streamer.sync_chunk_to_world(w, post_oc);
+        if (auto pit = w.Psi.chunks.find(post_oc); pit != w.Psi.chunks.end()) {
+            mixer.configure_cavern_acoustics(pit->second.volume_m3, pit->second.surface_area_m2,
+                                             pit->second.mean_absorption);
+        }
         if (!recording_replay) {
             sync_play_tiers_and_grids(w, streamer, prev_c, st.prev_acoustics_chunk);
         }
@@ -1703,6 +1715,7 @@ int run_play(const tools::CliArgs& args) {
 
     JobSystem sim_jobs(sim_threads);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads);
+    streamer.set_attached_world(&w);
     PlayState st{};
     st.prefer_natural_voice = args.has("natural-voice");
     const std::string world_path = args.get("world", "");
@@ -1710,6 +1723,7 @@ int run_play(const tools::CliArgs& args) {
         world_path.empty() ? (std::filesystem::current_path() / "quicksave.islwe") : std::filesystem::path(world_path);
 
     streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+    streamer.sync_chunk_to_world(w, streamer.origin_chunk());
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
     if (args.has("dz")) st.lz += static_cast<float>(*dz_res);

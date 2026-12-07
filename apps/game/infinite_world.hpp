@@ -25,6 +25,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace islwe::runtime {
@@ -74,7 +75,7 @@ struct SdfLobe3f {
 };
 
 struct WorldLightPoint {
-    float gx{}, gy{}, gz{}; // Global chunk-lattice meters (relative to macro origin)
+    float lx{}, ly{}, lz{}; // Chunk-local meters relative to owning ChunkPlan::coord
     float radius{12.0f};
     float r{1.0f}, g{0.7f}, b{0.35f};
     float intensity{1.6f};
@@ -89,7 +90,7 @@ enum class ColliderShape : std::uint8_t {
 
 struct SolidCollider3f {
     ColliderShape shape{ColliderShape::CylinderY};
-    float cx{}, cy{}, cz{};             // Global meters relative to macro origin
+    float lx{}, ly{}, lz{};             // Chunk-local meters relative to owning ChunkPlan::coord
     float hx{0.5f}, hy{1.0f}, hz{0.5f}; // Cylinder: hx=radius, hy=half_height; Box: half-extents; Sphere: hx=radius
     std::uint16_t mat_id{1};
     bool climbable{false}; // True for shaft ladders & anchored climbing ropes.
@@ -122,13 +123,13 @@ struct WorldInteractiveEntity {
             // Predator: 0=EchoStalker,1=AbyssalLurker
     std::string name;
     std::string speech_or_lore;
-    float gx{}, gy{}, gz{}; // Global meters relative to macro origin
-    float base_gx{}, base_gy{}, base_gz{};
+    Vec3Mm pos_mm{}; // Exact integer mm relative to current MacroCoord origin
+    Vec3Mm base_mm{};
     float vx{0.0f}, vy{0.0f}, vz{0.0f};
     float yaw{0.0f};
     float radius_m{0.42f};
     float half_h_m{0.85f};
-    float rail_min_z{0.0f}, rail_max_z{0.0f};
+    std::int64_t rail_min_mm{0}, rail_max_mm{0};
     float hp{80.0f};
     float max_hp{80.0f};
     float windup_s{0.0f};
@@ -138,10 +139,10 @@ struct WorldInteractiveEntity {
     float alert_hold_s{0.0f};
     float idle_pause_s{0.0f};
     float nav_repath_timer_s{0.0f};
-    float last_target_gx{0.0f}, last_target_gz{0.0f};
+    Vec3Mm last_target_mm{};
     std::uint8_t patrol_idx{0};
     std::size_t nav_wp_idx{0};
-    std::vector<std::array<float, 3>> nav_waypoints;
+    std::vector<Vec3Mm> nav_waypoints_mm;
     bool active{true};
     bool toggled{false}; // Lever/gate open, sluice open, brazier lit
     bool alerted_sight{false};
@@ -149,7 +150,7 @@ struct WorldInteractiveEntity {
 };
 
 struct GuidelineAnchor {
-    float gx{}, gy{}, gz{};
+    Vec3Mm pos_mm{};
 };
 
 struct LocalEnvironmentSample {
@@ -192,11 +193,12 @@ struct LivePhysicsProp {
 
 struct TimberShoringPost {
     ChunkCoord3D chunk{};
-    float gx{}, floor_gy{}, ceil_gy{}, gz{};
+    Vec3Mm base_mm{};
+    std::int64_t ceil_y_mm{};
 };
 
 struct SparkBurstParticle {
-    float gx{}, gy{}, gz{};
+    Vec3Mm pos_mm{};
     float vx{}, vy{}, vz{};
     float life_s{0.45f};
     float max_life_s{0.45f};
@@ -222,7 +224,7 @@ struct LivingWorldAudioEvents {
 };
 
 struct ThrownProjectile {
-    float gx{}, gy{}, gz{};
+    Vec3Mm pos_mm{};
     float vx{}, vy{}, vz{};
     float life_s{22.0f};
     bool is_flare{true};
@@ -254,20 +256,20 @@ struct ChunkPlan {
     float portal_n_u{}, portal_n_v{}, portal_n_r{};
     float portal_s_u{}, portal_s_v{}, portal_s_r{};
 
-    // Vertical shaft horizontal center (if portal_down or portal_up is open)
-    float down_shaft_x{0.0f}, down_shaft_z{0.0f}, down_shaft_r{0.0f};
-    float up_shaft_x{0.0f}, up_shaft_z{0.0f}, up_shaft_r{0.0f};
+    // Vertical shaft horizontal center in chunk-local meters [0, 32.768]
+    float down_shaft_lx{0.0f}, down_shaft_lz{0.0f}, down_shaft_r{0.0f};
+    float up_shaft_lx{0.0f}, up_shaft_lz{0.0f}, up_shaft_r{0.0f};
 
-    // Central chamber hub in global meters relative to macro origin
-    float hub_cx{}, hub_cy{}, hub_cz{};
+    // Central chamber hub in chunk-local meters [0, 32.768] relative to coord (0-ULP invariant at any cx)
+    float hub_lx{}, hub_ly{}, hub_lz{};
     float hub_rx{11.0f}, hub_ry{6.8f}, hub_rz{11.0f};
-    float floor_y{0.0f};
-    float water_y{-100.0f};
+    float floor_ly{0.0f};
+    float water_ly{-100.0f};
     bool has_water{false};
     bool gas_hazard{false};
     bool has_portcullis_gate{false};
     bool has_secret_vault{false};
-    float secret_vault_x{0.0f}, secret_vault_y{0.0f}, secret_vault_z{0.0f}, secret_vault_r{2.85f};
+    float secret_vault_lx{0.0f}, secret_vault_ly{0.0f}, secret_vault_lz{0.0f}, secret_vault_r{2.85f};
     bool has_settlement{false};
     std::uint8_t settlement_district_role{
         0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
@@ -482,10 +484,19 @@ public:
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
 
-    // True 3D Volumetric SDF evaluated across 3x3x3 neighbor ChunkPlans (§15.2)
+    // True 3D Volumetric SDF evaluated across 3x3x3 neighbor ChunkPlans at exact integer mm (§15.2, AP2-B5/B8)
+    [[nodiscard]] float eval_world_sdf_mm(Vec3Mm global_mm,
+                                          const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                          std::uint16_t* mat_id_out = nullptr) const noexcept;
+
+    // Convenience meter wrapper delegating directly to eval_world_sdf_mm
     [[nodiscard]] float eval_world_sdf_3d(double gx_m, double gy_m, double gz_m,
                                           const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                           std::uint16_t* mat_id_out = nullptr) const noexcept;
+
+    // Populates and consumes World channels Gcal, Phi, Gamma, V, N, M, Psi, S, and SpatialAnchorChannel A (AP2-A4, AP2-D23)
+    void sync_chunk_to_world(world::World& w, ChunkCoord3D c);
+    void set_attached_world(world::World* w) noexcept { attached_world_ = w; }
 
     // Evaluates global rock SDF at arbitrary global integer millimetre coordinate
     [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm);
@@ -501,8 +512,12 @@ public:
     [[nodiscard]] std::array<float, 3> eval_local_collision_grad(float lx_m, float ly_m, float lz_m,
                                                                  StableId ignore_entity = {});
 
-    // Effective water surface height in global meters for a chunk (includes dynamic sluice-wheel adjustments)
-    [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const;
+    // Effective water surface height in chunk-local meters (relative to plan.coord.y) & exact global mm
+    [[nodiscard]] float effective_chunk_water_ly(const ChunkPlan& plan) const;
+    [[nodiscard]] std::int64_t effective_chunk_water_mm(const ChunkPlan& plan) const;
+    [[nodiscard]] float effective_chunk_water_y(const ChunkPlan& plan) const {
+        return static_cast<float>(effective_chunk_water_mm(plan)) * 0.001f;
+    }
 
     // Steps 6-mode grounded/climbing/swimming/diving physics, prop collisions, fall trauma, water plunge & surge drag.
     void step_fps_controller(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl, float wish_x,
@@ -595,8 +610,11 @@ public:
     void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz, float& lx_m, float& ly_m, float& lz_m,
                            bool synchronous_fill = true);
 
-    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1)
-    void shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz);
+    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1); preserves active state when preserve_state=true
+    void shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state = false);
+
+    // Enqueues a non-blocking background mesh rebuild for a modified chunk (AP2-C19)
+    void enqueue_chunk_mesh_rebuild(ChunkCoord3D c, std::uint8_t lod = 0u);
 
     // Appends persistent SDF edit delta into Dcal sparse bricks for a chunk and invalidates its meshes
     void apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta);
@@ -700,9 +718,11 @@ private:
 
     struct TalusMound {
         ChunkCoord3D chunk{};
-        float gx{}, gy{}, gz{};
+        Vec3Mm pos_mm{};
         float radius_m{1.35f};
     };
+
+    world::World* attached_world_{nullptr};
 
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
@@ -749,6 +769,8 @@ private:
     std::atomic<std::uint64_t> evicted_meshes_{0};
     std::atomic<float> last_lod0_mesh_ms_{0.0f};
     std::atomic<std::uint32_t> main_thread_mesh_stalls_{0};
+    std::thread::id owner_thread_id_{std::this_thread::get_id()};
+    std::atomic<bool> in_async_frame_loop_{false};
     physics::CharacterBody auth_char_body_{};
     LodRenderStats last_lod_stats_{};
 };

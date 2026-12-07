@@ -48,16 +48,18 @@ int main(int argc, char** argv) try {
     simulation::run_world_genesis(w, 250u);
 
     runtime::InfiniteWorldStreamer streamer(seed, 1u);
+    streamer.set_attached_world(&w);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
     const std::int64_t init_cx = chunk_r->x;
     const std::int64_t init_cy = chunk_r->y;
     const std::int64_t init_cz = chunk_r->z;
     streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
+    streamer.sync_chunk_to_world(w, ChunkCoord3D{init_cx, init_cy, init_cz});
     if (init_cx == 0 && init_cy == 0 && init_cz == 0) {
         if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
-            lx = cp0->hub_cx - 3.2f;
-            ly = cp0->floor_y + 2.6f;
-            lz = cp0->hub_cz + 5.4f;
+            lx = cp0->hub_lx - 3.2f;
+            ly = cp0->floor_ly + 2.6f;
+            lz = cp0->hub_lz + 5.4f;
         }
     }
 

@@ -1,7 +1,9 @@
 #include "test_harness.hpp"
 
 #include "infinite_world.hpp"
+#include "infinite_world_geom_helpers.hpp"
 
+#include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
@@ -65,11 +67,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     for (std::int64_t cy : {std::int64_t{-1}, std::int64_t{-3}, std::int64_t{-10}}) {
         const auto plan = streamer.ensure_plan(0, cy, 0);
-        // Walkable interior above floor_y must be open void (d < -2.0 m); below floor must be solid (d > 0)
-        const std::int64_t hub_x_mm = static_cast<std::int64_t>(std::llround(plan->hub_cx * 1000.0));
-        const std::int64_t hub_z_mm = static_cast<std::int64_t>(std::llround(plan->hub_cz * 1000.0));
-        const std::int64_t open_y_mm = static_cast<std::int64_t>(std::llround((plan->floor_y + 2.5f) * 1000.0));
-        const std::int64_t solid_y_mm = static_cast<std::int64_t>(std::llround((plan->floor_y - 2.0f) * 1000.0));
+        // Walkable interior above floor_ly must be open void (d < -2.0 m); below floor must be solid (d > 0)
+        const std::int64_t hub_x_mm = static_cast<std::int64_t>(std::llround(plan->hub_lx * 1000.0));
+        const std::int64_t hub_z_mm = static_cast<std::int64_t>(std::llround(plan->hub_lz * 1000.0));
+        const std::int64_t open_y_mm =
+            cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround((plan->floor_ly + 2.5f) * 1000.0));
+        const std::int64_t solid_y_mm =
+            cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround((plan->floor_ly - 2.0f) * 1000.0));
         const float d_open = streamer.eval_world_sdf_global_mm(Vec3Mm{hub_x_mm, open_y_mm, hub_z_mm});
         const float d_solid = streamer.eval_world_sdf_global_mm(Vec3Mm{hub_x_mm, solid_y_mm, hub_z_mm});
         CHECK_MSG(d_open < -1.5f, "cy=" + std::to_string(cy) + " d_open=" + std::to_string(d_open));
@@ -242,13 +246,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float mz = 0.5f * (ramp.az + ramp.bz);
                 const float mfl = 0.5f * (ramp.floor_a + ramp.floor_b);
                 const float d_head = streamer.eval_world_sdf_global_mm(
-                    Vec3Mm{static_cast<std::int64_t>(std::llround(mx * 1000.0)),
-                           static_cast<std::int64_t>(std::llround((mfl + 1.50f) * 1000.0)),
-                           static_cast<std::int64_t>(std::llround(mz * 1000.0))});
+                    Vec3Mm{plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
+                           plan.coord.y * kChunkExtentMm +
+                               static_cast<std::int64_t>(std::llround((mfl + 1.50f) * 1000.0)),
+                           plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
                 const float d_floor = streamer.eval_world_sdf_global_mm(
-                    Vec3Mm{static_cast<std::int64_t>(std::llround(mx * 1000.0)),
-                           static_cast<std::int64_t>(std::llround((mfl - 0.85f) * 1000.0)),
-                           static_cast<std::int64_t>(std::llround(mz * 1000.0))});
+                    Vec3Mm{plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
+                           plan.coord.y * kChunkExtentMm +
+                               static_cast<std::int64_t>(std::llround((mfl - 0.85f) * 1000.0)),
+                           plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
                 CHECK_MSG(d_head < -0.45f, std::string(tag) + " ramp headroom blocked d=" + std::to_string(d_head));
                 CHECK_MSG(d_floor > 0.05f, std::string(tag) + " ramp floor missing d=" + std::to_string(d_floor));
                 ++checked_segs;
@@ -278,8 +284,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // Step over open drop shaft -> gravity must drop player smoothly across y=0 into (0,-1,0) and land on floor.
         const auto p_top = phys_stream.ensure_plan(0, 0, 0);
-        px = p_top->down_shaft_x;
-        pz = p_top->down_shaft_z;
+        px = p_top->down_shaft_lx;
+        pz = p_top->down_shaft_lz;
         float max_fall_speed = 0.0f;
         float max_impact = 0.0f;
         bool crossed_to_minus1 = false;
@@ -382,21 +388,21 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK(solid_col != nullptr);
         if (solid_col != nullptr) {
-            const float d_rock = sim_stream.eval_local_sdf(solid_col->cx, p0->floor_y + 1.0f, solid_col->cz);
-            const float d_coll = sim_stream.eval_local_collision_sdf(solid_col->cx, p0->floor_y + 1.0f, solid_col->cz);
+            const float d_rock = sim_stream.eval_local_sdf(solid_col->lx, p0->floor_ly + 1.0f, solid_col->lz);
+            const float d_coll = sim_stream.eval_local_collision_sdf(solid_col->lx, p0->floor_ly + 1.0f, solid_col->lz);
             CHECK_MSG(d_rock < -0.2f, "Expected pillar center to sit in open chamber air");
             CHECK_MSG(d_coll > 0.15f,
                       "Expected pillar center to be solid in collision SDF, got " + std::to_string(d_coll));
 
             runtime::FpsControllerState c_prop{};
-            float cx = solid_col->cx - (solid_col->hx + 1.25f);
-            float cy = p0->floor_y + c_prop.eye_height_m;
-            float cz = solid_col->cz;
+            float cx = solid_col->lx - (solid_col->hx + 1.25f);
+            float cy = p0->floor_ly + c_prop.eye_height_m;
+            float cz = solid_col->lz;
             for (int i = 0; i < 45; ++i) {
                 sim_stream.step_fps_controller(cx, cy, cz, c_prop, 1.0f, 0.0f, 0.0f, false, false, false, false,
                                                0.025f);
             }
-            const float dist_after = std::hypot(cx - solid_col->cx, cz - solid_col->cz);
+            const float dist_after = std::hypot(cx - solid_col->lx, cz - solid_col->lz);
             CHECK_MSG(dist_after >= solid_col->hx + c_prop.radius_m - 0.10f,
                       "Player walked inside solid prop! dist_after=" + std::to_string(dist_after));
         }
@@ -404,9 +410,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // Verify iron shaft ladder climbing in (0,0,0)
         if (p0->portal_down) {
             runtime::FpsControllerState c_lad{};
-            float lx_c = p0->down_shaft_x + (p0->down_shaft_r - 0.22f);
-            float ly_c = p0->floor_y - 2.2f + c_lad.eye_height_m;
-            float lz_c = p0->down_shaft_z;
+            float lx_c = p0->down_shaft_lx + (p0->down_shaft_r - 0.22f);
+            float ly_c = p0->floor_ly - 2.2f + c_lad.eye_height_m;
+            float lz_c = p0->down_shaft_lz;
             const float y_start = ly_c;
             bool climbed = false;
             for (int i = 0; i < 30; ++i) {
@@ -421,16 +427,16 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         sim_stream.teleport_to_chunk(0, -1, 0, px, py, pz, true);
         const auto pf = sim_stream.ensure_plan(0, -1, 0);
         CHECK(pf->has_water);
-        const float local_wy = pf->water_y - (-1.0f * 32.768f);
+        const float local_wy = pf->water_ly;
         // Pick a deep basin point inside the grotto bowl away from any shaft shoal or weir
-        float bx = pf->hub_cx, bz = pf->hub_cz;
+        float bx = pf->hub_lx, bz = pf->hub_lz;
         for (int a = 0; a < 8; ++a) {
             const float ang = static_cast<float>(a) * 0.785398f;
-            const float tx_b = pf->hub_cx + std::cos(ang) * 3.8f;
-            const float tz_b = pf->hub_cz + std::sin(ang) * 3.8f;
+            const float tx_b = pf->hub_lx + std::cos(ang) * 3.8f;
+            const float tz_b = pf->hub_lz + std::sin(ang) * 3.8f;
             const bool near_up =
-                pf->portal_up && (std::hypot(tx_b - pf->up_shaft_x, tz_b - pf->up_shaft_z) < pf->up_shaft_r + 2.2f);
-            const bool near_dn = pf->portal_down && (std::hypot(tx_b - pf->down_shaft_x, tz_b - pf->down_shaft_z) <
+                pf->portal_up && (std::hypot(tx_b - pf->up_shaft_lx, tz_b - pf->up_shaft_lz) < pf->up_shaft_r + 2.2f);
+            const bool near_dn = pf->portal_down && (std::hypot(tx_b - pf->down_shaft_lx, tz_b - pf->down_shaft_lz) <
                                                      pf->down_shaft_r + 3.0f);
             if (!near_up && !near_dn) {
                 bx = tx_b;
@@ -466,11 +472,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto p0 = live_stream.ensure_plan(0, 0, 0);
         CHECK(live_stream.active_entity_count() >= 3u);
 
-        // 1. Speak with Warden-Surveyor Torvath at (hub_cx + 2.6, floor_y, hub_cz - 2.4)
+        // 1. Speak with Warden-Surveyor Torvath at (hub_lx + 2.6, floor_ly, hub_lz - 2.4)
         {
-            const float npc_x = p0->hub_cx + 2.6f;
-            const float npc_y = p0->floor_y + 0.85f;
-            const float npc_z = p0->hub_cz - 2.4f;
+            const float npc_x = p0->hub_lx + 2.6f;
+            const float npc_y = p0->floor_ly + 0.85f;
+            const float npc_z = p0->hub_lz - 2.4f;
             const float cam_x = npc_x - 1.8f, cam_y = npc_y, cam_z = npc_z;
             const std::string pr = live_stream.peek_interaction_prompt(cam_x, cam_y, cam_z, 1.0f, 0.0f, 0.0f);
             CHECK_MSG(pr.find("[E]") != std::string::npos, "Missing NPC interaction prompt, got: " + pr);
@@ -479,9 +485,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK(ir.triggered && !ir.klatt_speech_text.empty());
         }
 
-        // 2. Collect Surveyor's Parchment Map at (hub_cx + 3.4, floor_y + 0.52, hub_cz - 3.2)
+        // 2. Collect Surveyor's Parchment Map at (hub_lx + 3.4, floor_ly + 0.52, hub_lz - 3.2)
         {
-            const float mx = p0->hub_cx + 3.4f, my = p0->floor_y + 0.82f, mz = p0->hub_cz - 3.2f;
+            const float mx = p0->hub_lx + 3.4f, my = p0->floor_ly + 0.82f, mz = p0->hub_lz - 3.2f;
             runtime::FpsControllerState ictrl{};
             const auto ir = live_stream.try_interact(mx - 1.5f, my, mz, 1.0f, 0.0f, 0.0f, &ictrl);
             CHECK(ir.triggered && ir.item_collected && ictrl.collected_maps == 1u);
@@ -491,15 +497,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         live_stream.teleport_to_chunk(1, 0, 0, px, py, pz, true);
         const auto p_mine = live_stream.ensure_plan(1, 0, 0);
         {
-            float rail_gx = p_mine->hub_cx;
-            if (p_mine->portal_down && std::fabs(rail_gx - p_mine->down_shaft_x) < p_mine->down_shaft_r + 1.4f) {
-                rail_gx =
-                    p_mine->down_shaft_x + ((p_mine->hub_cx >= p_mine->down_shaft_x) ? (p_mine->down_shaft_r + 1.5f)
-                                                                                     : -(p_mine->down_shaft_r + 1.5f));
+            float rail_lx = p_mine->hub_lx;
+            if (p_mine->portal_down && std::fabs(rail_lx - p_mine->down_shaft_lx) < p_mine->down_shaft_r + 1.4f) {
+                rail_lx = p_mine->down_shaft_lx + ((p_mine->hub_lx >= p_mine->down_shaft_lx)
+                                                       ? (p_mine->down_shaft_r + 1.5f)
+                                                       : -(p_mine->down_shaft_r + 1.5f));
             }
-            const float cx_l = (rail_gx - 32.768f);
-            const float cy_l = p_mine->floor_y + 0.90f;
-            const float cz_l = p_mine->hub_cz - 1.8f;
+            const float cx_l = rail_lx;
+            const float cy_l = p_mine->floor_ly + 0.90f;
+            const float cz_l = p_mine->hub_lz - 1.8f;
             runtime::FpsControllerState ictrl{};
             const auto ir = live_stream.try_interact(cx_l, cy_l, cz_l + 1.8f, 0.0f, 0.0f, -1.0f, &ictrl);
             CHECK_MSG(ir.triggered && ir.minecart_pushed, "Failed to push riveted minecart in (1,0,0)");
@@ -510,26 +516,25 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         live_stream.teleport_to_chunk(0, -1, 0, px, py, pz, true);
         const auto p_fl = live_stream.ensure_plan(0, -1, 0);
         {
-            const float w_before = live_stream.effective_chunk_water_y(*p_fl);
-            const float sx_l = p_fl->hub_cx - 5.4f;
-            const float sz_l = p_fl->hub_cz - 4.8f;
-            const float sy_l = (p_fl->water_y - (-32.768f)) + 0.70f;
+            const float w_before = live_stream.effective_chunk_water_ly(*p_fl);
+            const float sx_l = p_fl->hub_lx - 5.4f;
+            const float sz_l = p_fl->hub_lz - 4.8f;
+            const float sy_l = p_fl->water_ly + 0.70f;
             runtime::FpsControllerState ictrl{};
             const auto ir = live_stream.try_interact(sx_l + 1.6f, sy_l, sz_l, -1.0f, 0.0f, 0.0f, &ictrl);
             CHECK_MSG(ir.triggered && ir.water_changed, "Failed to operate hydraulic sluice capstan");
             for (int sw_i = 0; sw_i < 32; ++sw_i) {
                 live_stream.step_living_entities(sx_l + 1.6f, sy_l, sz_l, ictrl, 0.05f);
             }
-            const float w_after = live_stream.effective_chunk_water_y(*p_fl);
+            const float w_after = live_stream.effective_chunk_water_ly(*p_fl);
             CHECK(std::fabs(w_after - w_before) > 0.35f);
         }
 
         // 5. Live 128 mm Survey Hammer Excavation & Thrown Magnesium Flare
         live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
         {
-            // March diagonally NE (between cardinal portals) until within 1.5 m of solid chamber wall, then excavate.
             const float dx_w = 0.70710678f, dz_w = -0.70710678f;
-            float hx = p0->hub_cx, hy = p0->floor_y + 1.5f, hz = p0->hub_cz;
+            float hx = p0->hub_lx, hy = p0->floor_ly + 1.5f, hz = p0->hub_lz;
             for (int s = 0; s < 45; ++s) {
                 if (live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f) > 0.05f) break;
                 hx += dx_w * 0.35f;
@@ -592,17 +597,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 pred_stream.teleport_to_chunk(0, 0, -1, ppx, ppy, ppz, true);
                 const auto p_nc = pred_stream.ensure_plan(0, 0, -1);
 
-                const float fl_lx = p_nc->hub_cx - 5.8f;
-                const float fl_lz = (p_nc->hub_cz - (-32.768f)) - 4.6f;
-                const float fl_ly = p_nc->floor_y + 0.55f;
+                const float fl_lx = p_nc->hub_lx - 5.8f;
+                const float fl_lz = p_nc->hub_lz - 4.6f;
+                const float fl_ly = p_nc->floor_ly + 0.55f;
                 runtime::FpsControllerState fctrl{};
                 const auto ir_fl = pred_stream.try_interact(fl_lx + 1.4f, fl_ly, fl_lz, -1.0f, 0.0f, 0.0f, &fctrl);
                 CHECK_MSG(ir_fl.triggered && ir_fl.item_collected && fctrl.collected_flora == 1u,
                           "Failed to harvest Bioluminescent Glow-Fungus Grove in (0,0,-1)");
 
-                const float st_lx = p_nc->hub_cx - 1.6f;
-                const float st_lz = (p_nc->hub_cz - (-32.768f)) - 1.4f;
-                const float st_ly = p_nc->floor_y + 0.72f;
+                const float st_lx = p_nc->hub_lx - 1.6f;
+                const float st_lz = p_nc->hub_lz - 1.4f;
+                const float st_ly = p_nc->floor_ly + 0.72f;
                 runtime::FpsControllerState cctrl{};
                 bool hit_any = false, defeated = false;
                 for (int h_idx = 0; h_idx < 3; ++h_idx) {
@@ -621,18 +626,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const auto p_sv = live_stream.ensure_plan(0, 0, 0);
             CHECK_MSG(p_sv->has_secret_vault, "AncientDungeon (0,0,0) missing SecretHollowVault");
             if (p_sv->has_secret_vault) {
-                const float ddx = p_sv->secret_vault_x - p_sv->hub_cx;
-                const float ddz = p_sv->secret_vault_z - p_sv->hub_cz;
+                const float ddx = p_sv->secret_vault_lx - p_sv->hub_lx;
+                const float ddz = p_sv->secret_vault_lz - p_sv->hub_lz;
                 float dir_x = 0.0f, dir_z = 0.0f;
-                float probe_x = p_sv->secret_vault_x, probe_z = p_sv->secret_vault_z;
+                float probe_x = p_sv->secret_vault_lx, probe_z = p_sv->secret_vault_lz;
                 if (std::fabs(ddx) > std::fabs(ddz)) {
                     dir_x = (ddx > 0.0f) ? 1.0f : -1.0f;
-                    probe_x = p_sv->hub_cx + dir_x * (p_sv->hub_rx * 0.78f - 1.15f);
+                    probe_x = p_sv->hub_lx + dir_x * (p_sv->hub_rx * 0.78f - 1.15f);
                 } else {
                     dir_z = (ddz > 0.0f) ? 1.0f : -1.0f;
-                    probe_z = p_sv->hub_cz + dir_z * (p_sv->hub_rz * 0.78f - 1.15f);
+                    probe_z = p_sv->hub_lz + dir_z * (p_sv->hub_rz * 0.78f - 1.15f);
                 }
-                const float probe_y = p_sv->floor_y + 1.55f;
+                const float probe_y = p_sv->floor_ly + 1.55f;
                 runtime::FpsControllerState vctrl{};
                 const auto hr_probe =
                     live_stream.strike_survey_hammer(probe_x, probe_y, probe_z, dir_x, 0.0f, dir_z, false, vctrl);
@@ -641,14 +646,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     "Acoustic hammer tap failed to detect thin hollow wall in front of SecretHollowVault! report=" +
                         hr_probe.report);
 
-                // Breach the 0.88m ashlar wall into the concealed treasure room.
                 (void)live_stream.strike_survey_hammer(probe_x, probe_y, probe_z, dir_x, 0.0f, dir_z, true, vctrl);
                 (void)live_stream.strike_survey_hammer(probe_x + dir_x * 0.65f, probe_y, probe_z + dir_z * 0.65f, dir_x,
                                                        0.0f, dir_z, true, vctrl);
                 const float mid_wall_x =
-                    p_sv->hub_cx + dir_x * ((dir_x != 0.0f) ? (p_sv->hub_rx * 0.78f + 0.44f) : ddx);
+                    p_sv->hub_lx + dir_x * ((dir_x != 0.0f) ? (p_sv->hub_rx * 0.78f + 0.44f) : ddx);
                 const float mid_wall_z =
-                    p_sv->hub_cz + dir_z * ((dir_z != 0.0f) ? (p_sv->hub_rz * 0.78f + 0.44f) : ddz);
+                    p_sv->hub_lz + dir_z * ((dir_z != 0.0f) ? (p_sv->hub_rz * 0.78f + 0.44f) : ddz);
                 const float d_breach = live_stream.eval_local_sdf(mid_wall_x, probe_y, mid_wall_z);
                 CHECK_MSG(d_breach < -0.05f, "Excavating thin wall did not open breach into SecretHollowVault! d=" +
                                                  std::to_string(d_breach));
@@ -656,15 +660,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 // D. Anchor steel piton + taut guideline cord & inspect gyroscopic survey transit.
                 const float rev_x = (dir_x != 0.0f) ? -dir_x : 0.0f;
                 const float rev_z = (dir_z != 0.0f) ? -dir_z : 0.0f;
-                const float wall_opp_x = p_sv->hub_cx + rev_x * (p_sv->hub_rx * 0.78f - 1.2f);
-                const float wall_opp_z = p_sv->hub_cz + rev_z * (p_sv->hub_rz * 0.78f - 1.2f);
+                const float wall_opp_x = p_sv->hub_lx + rev_x * (p_sv->hub_rx * 0.78f - 1.2f);
+                const float wall_opp_z = p_sv->hub_lz + rev_z * (p_sv->hub_rz * 0.78f - 1.2f);
                 CHECK(live_stream.anchor_guideline_piton(wall_opp_x, probe_y, wall_opp_z, rev_x, 0.0f, rev_z));
                 const std::string transit_str =
-                    live_stream.inspect_survey_transit(p_sv->hub_cx, probe_y, p_sv->hub_cz, 0.5f, 0.0f);
+                    live_stream.inspect_survey_transit(p_sv->hub_lx, probe_y, p_sv->hub_lz, 0.5f, 0.0f);
                 CHECK(transit_str.find("[TRANSIT]") != std::string::npos &&
                       transit_str.find("SF") != std::string::npos);
                 const auto env_s =
-                    live_stream.sample_local_environment(p_sv->hub_cx, probe_y, p_sv->hub_cz, vctrl, 0.0f);
+                    live_stream.sample_local_environment(p_sv->hub_lx, probe_y, p_sv->hub_lz, vctrl, 0.0f);
                 CHECK(env_s.o2_pct > 18.0f && env_s.safety_factor > 0.5f);
             }
         }
@@ -696,9 +700,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (snap1[ei].kind == runtime::InteractiveKind::NpcExplorer ||
                         snap1[ei].kind == runtime::InteractiveKind::HostilePredator ||
                         snap1[ei].kind == runtime::InteractiveKind::FaunaCreature) {
-                        const float d_step = std::sqrt((snap1[ei].gx - snap0[ei].gx) * (snap1[ei].gx - snap0[ei].gx) +
-                                                       (snap1[ei].gy - snap0[ei].gy) * (snap1[ei].gy - snap0[ei].gy) +
-                                                       (snap1[ei].gz - snap0[ei].gz) * (snap1[ei].gz - snap0[ei].gz));
+                        const float sdx = static_cast<float>(snap1[ei].pos_mm.x - snap0[ei].pos_mm.x) * 0.001f;
+                        const float sdy = static_cast<float>(snap1[ei].pos_mm.y - snap0[ei].pos_mm.y) * 0.001f;
+                        const float sdz = static_cast<float>(snap1[ei].pos_mm.z - snap0[ei].pos_mm.z) * 0.001f;
+                        const float d_step = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
                         const float dyaw = std::fabs(std::atan2(std::sin(snap1[ei].yaw - snap0[ei].yaw),
                                                                 std::cos(snap1[ei].yaw - snap0[ei].yaw)));
                         if (snap1[ei].kind != runtime::InteractiveKind::FaunaCreature) {
@@ -727,7 +732,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const auto p0_bc = bc_stream.ensure_plan(0, 0, 0);
             bx = p0_bc->portal_n_u - 0.5f;
             bz = 11.8f;
-            by = p0_bc->floor_y + 1.68f;
+            by = p0_bc->floor_ly + 1.68f;
             runtime::FpsControllerState bctrl{};
             const float bc_start_x = bx, bc_start_z = bz;
 
@@ -748,7 +753,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
             bx = bc_start_x;
             bz = bc_start_z;
-            by = p0_bc->floor_y + 1.68f;
+            by = p0_bc->floor_ly + 1.68f;
             for (int step_w = 0; step_w < 80; ++step_w) {
                 const float wx = (step_w < 40) ? 0.25f : -0.20f;
                 const float wz = -1.0f;
@@ -790,9 +795,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 h_stream.teleport_to_chunk(2, 0, 3, hx, hy, hz, true);
                 const auto p4 = h_stream.ensure_plan(2, 0, 3);
                 CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down);
-                const float h_lx = (p4->down_shaft_x - 2.0f * 32.768f) + 2.1f;
-                const float h_lz = (p4->down_shaft_z - 3.0f * 32.768f);
-                const float h_ly = p4->floor_y + 1.68f;
+                const float h_lx = p4->down_shaft_lx + 2.1f;
+                const float h_lz = p4->down_shaft_lz;
+                const float h_ly = p4->floor_ly + 1.68f;
                 runtime::FpsControllerState hctrl{};
                 const auto hir = h_stream.try_interact(h_lx, h_ly, h_lz, -1.0f, -0.1f, 0.0f, &hctrl);
                 CHECK(hir.triggered && hir.kind == runtime::InteractiveKind::HoistLift && hir.gate_toggled);
@@ -800,9 +805,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     h_stream.step_living_entities(h_lx, h_ly, h_lz, hctrl, 0.025f);
                 }
                 float hoist_drop = 0.0f;
+                const std::int64_t floor_mm =
+                    p4->coord.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(p4->floor_ly * 1000.0));
                 for (const auto& e : h_stream.snapshot_entities()) {
                     if (e.kind == runtime::InteractiveKind::HoistLift && e.home_chunk == ChunkCoord3D{2, 0, 3}) {
-                        hoist_drop = p4->floor_y - e.gy;
+                        hoist_drop = static_cast<float>(floor_mm - e.pos_mm.y) * 0.001f;
                     }
                 }
                 CHECK_MSG(hoist_drop > 2.2f,
@@ -816,9 +823,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 float tx = 16.384f, ty = 12.4f, tz = 16.384f;
                 t_stream.teleport_to_chunk(0, 0, -1, tx, ty, tz, true);
                 const auto pm1 = t_stream.ensure_plan(0, 0, -1);
-                const float trap_lx = pm1->hub_cx - 2.8f;
-                const float trap_lz = (pm1->hub_cz - (-1.0f * 32.768f)) + 3.6f;
-                const float trap_ly = pm1->floor_y + 1.12f;
+                const float trap_lx = pm1->hub_lx - 2.8f;
+                const float trap_lz = pm1->hub_lz + 3.6f;
+                const float trap_ly = pm1->floor_ly + 1.12f;
                 runtime::FpsControllerState tctrl{};
                 tctrl.crouching = true;
                 tctrl.eye_height_m = 1.12f;
@@ -828,16 +835,16 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                 tctrl.crouching = false;
                 tctrl.eye_height_m = 1.68f;
-                t_stream.step_living_entities(trap_lx, pm1->floor_y + 1.68f, trap_lz, tctrl, 0.025f, nullptr, nullptr,
+                t_stream.step_living_entities(trap_lx, pm1->floor_ly + 1.68f, trap_lz, tctrl, 0.025f, nullptr, nullptr,
                                               &tev);
                 CHECK(tev.trap_triggered && tctrl.health_hp < 85.0f); // Standing weight triggers dart trap.
 
                 const auto dis =
-                    t_stream.try_interact(trap_lx, pm1->floor_y + 1.68f, trap_lz - 1.2f, 0.0f, -0.65f, 0.76f, &tctrl);
+                    t_stream.try_interact(trap_lx, pm1->floor_ly + 1.68f, trap_lz - 1.2f, 0.0f, -0.65f, 0.76f, &tctrl);
                 CHECK(dis.triggered && dis.kind == runtime::InteractiveKind::PressureTrap);
                 tctrl.health_hp = 100.0f;
                 tev = {};
-                t_stream.step_living_entities(trap_lx, pm1->floor_y + 1.68f, trap_lz, tctrl, 0.05f, nullptr, nullptr,
+                t_stream.step_living_entities(trap_lx, pm1->floor_ly + 1.68f, trap_lz, tctrl, 0.05f, nullptr, nullptr,
                                               &tev);
                 CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Permanently wedged flush.
             }
@@ -848,15 +855,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 float mx = 16.384f, my = 12.4f, mz = 16.384f;
                 m_stream.teleport_to_chunk(0, -1, 0, mx, my, mz, true);
                 const auto pgrotto = m_stream.ensure_plan(0, -1, 0);
-                const float base_wy = m_stream.effective_chunk_water_y(*pgrotto);
-                const float sl_lx = pgrotto->hub_cx - 5.4f;
-                const float sl_lz = pgrotto->hub_cz - 4.8f;
-                const float sl_ly = (pgrotto->floor_y - (-32.768f)) + 1.68f;
+                const float base_wy = m_stream.effective_chunk_water_ly(*pgrotto);
+                const float sl_lx = pgrotto->hub_lx - 5.4f;
+                const float sl_lz = pgrotto->hub_lz - 4.8f;
+                const float sl_ly = pgrotto->floor_ly + 1.68f;
                 runtime::FpsControllerState mctrl{};
                 const auto sir = m_stream.try_interact(sl_lx, sl_ly - 0.5f, sl_lz - 1.2f, 0.0f, -0.3f, 0.95f, &mctrl);
                 CHECK(sir.triggered && sir.kind == runtime::InteractiveKind::SluiceWheel);
                 m_stream.step_living_entities(sl_lx, sl_ly, sl_lz, mctrl, 0.05f);
-                const float mid_wy = m_stream.effective_chunk_water_y(*pgrotto);
+                const float mid_wy = m_stream.effective_chunk_water_ly(*pgrotto);
                 CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave.
 
                 // Over-excavate rock wall in (1, 0, 0) until Hoek-Brown SF drops < 1.0 -> triggers roof breakout &
@@ -867,8 +874,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 for (int b = 0; b < 10 && !saw_collapse; ++b) {
                     const float ang = static_cast<float>(b) * 0.42f;
                     const float dx_b = std::cos(ang) * 0.55f, dz_b = std::sin(ang) * 0.55f;
-                    const auto hr = m_stream.strike_survey_hammer(pmine->hub_cx - 32.768f, pmine->floor_y + 1.55f,
-                                                                  pmine->hub_cz, dx_b, -0.82f, dz_b, true, mctrl);
+                    const auto hr = m_stream.strike_survey_hammer(pmine->hub_lx, pmine->floor_ly + 1.55f, pmine->hub_lz,
+                                                                  dx_b, -0.82f, dz_b, true, mctrl);
                     if (hr.triggered_collapse) saw_collapse = true;
                 }
                 CHECK_MSG(saw_collapse,
@@ -943,9 +950,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 // Hydrodynamic Mill-River Current Drag in SubterraneanSettlement (0, 0, 1)
                 p_stream.teleport_to_chunk(0, 0, 1, p_lx, p_ly, p_lz, true);
                 const auto pset = p_stream.ensure_plan(0, 0, 1);
-                float rx_l = pset->hub_cx - 4.8f; // Upstream West of arched bridge
-                float rz_l = pset->hub_cz - 32.768f;
-                float ry_l = (pset->water_y - 0.65f) + 1.68f;
+                float rx_l = pset->hub_lx - 4.8f; // Upstream West of arched bridge
+                float rz_l = pset->hub_lz;
+                float ry_l = (pset->water_ly - 0.65f) + 1.68f;
                 runtime::FpsControllerState rctrl{};
                 for (int s = 0; s < 20; ++s) {
                     p_stream.step_fps_controller(rx_l, ry_l, rz_l, rctrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
@@ -961,9 +968,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float soaked_wet = rctrl.wetness;
                 p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
                 const auto p0_warm = p_stream.ensure_plan(0, 0, 0);
-                float wx_l = p0_warm->hub_cx - 2.6f; // Next to lit dungeon brazier at (-3.4, -3.2)
-                float wz_l = p0_warm->hub_cz - 2.6f;
-                float wy_l = p0_warm->floor_y + 1.68f;
+                float wx_l = p0_warm->hub_lx - 2.6f; // Next to lit dungeon brazier at (-3.4, -3.2)
+                float wz_l = p0_warm->hub_lz - 2.6f;
+                float wy_l = p0_warm->floor_ly + 1.68f;
                 for (int s = 0; s < 40; ++s) {
                     p_stream.step_fps_controller(wx_l, wy_l, wz_l, rctrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
                                                  0.05f);
@@ -1102,9 +1109,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         runtime::InfiniteWorldStreamer br_stream(seed, 0u);
         float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
         br_stream.teleport_to_chunk(0, 0, 1, br_x, br_y, br_z, true);
-        br_x = p_settle->hub_cx;
-        br_z = (p_settle->hub_cz - 32.768f) - 4.4f;
-        br_y = p_settle->floor_y + 1.68f;
+        br_x = p_settle->hub_lx;
+        br_z = p_settle->hub_lz - 4.4f;
+        br_y = p_settle->floor_ly + 1.68f;
         runtime::FpsControllerState br_ctrl{};
         float peak_eye_y = br_y;
         bool stayed_dry = true;
@@ -1114,8 +1121,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             peak_eye_y = std::max(peak_eye_y, br_y);
             if (br_ctrl.swimming || br_ctrl.diving) stayed_dry = false;
         }
-        CHECK_MSG(stayed_dry && br_z > (p_settle->hub_cz - 32.768f) + 3.6f &&
-                      peak_eye_y > p_settle->floor_y + 1.68f + 0.35f,
+        CHECK_MSG(stayed_dry && br_z > p_settle->hub_lz + 3.6f && peak_eye_y > p_settle->floor_ly + 1.68f + 0.35f,
                   "Player failed to cross Parabolic Arched Stone Bridge dry! br_z=" + std::to_string(br_z) +
                       " peak_y=" + std::to_string(peak_eye_y));
 
@@ -1364,6 +1370,149 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(sd.commit_barrier() == batch.size());
         sd.invalidate(batch.front());
         CHECK(sd.state_of(batch.front()) == world::streaming::StreamState::Unloaded);
+    }
+
+    // 3.22 Far-Coordinate Precision (cx=30,000), Seed Sensitivity & Unified SDF+CSG Alcove (AP1-B1/B4, AP2-B5/B8)
+    {
+        // A. Far-coordinate 0-ULP seam match at cx = 30,000 (~983 km from origin)
+        const auto m_far_a = extract_raw_sn(ChunkCoord3D{30000, 0, 0});
+        const auto m_far_b = extract_raw_sn(ChunkCoord3D{30001, 0, 0});
+        CHECK(!m_far_a.vertices.empty() && !m_far_b.vertices.empty());
+        check_seam(m_far_a, m_far_b, 0, +32.768, "+X far seam (30000,0,0)<->(30001,0,0)");
+
+        // B. Seed sensitivity: two distinct seeds must produce distinct chunk plans, SDFs & meshes
+        const Seed128 seed_alt = seed128_from_u64(0x1122334455667788ull, 0x99AABBCCDDEEFF00ull);
+        runtime::InfiniteWorldStreamer st_s1(seed, 0u);
+        runtime::InfiniteWorldStreamer st_s2(seed_alt, 0u);
+        const auto p_s1 = st_s1.ensure_plan(3, -1, 4);
+        const auto p_s2 = st_s2.ensure_plan(3, -1, 4);
+        const bool plans_differ =
+            (std::fabs(p_s1->hub_lx - p_s2->hub_lx) > 1e-3f) || (std::fabs(p_s1->hub_lz - p_s2->hub_lz) > 1e-3f) ||
+            (std::fabs(p_s1->wind_vx - p_s2->wind_vx) > 1e-3f) || (p_s1->archetype != p_s2->archetype);
+        CHECK_MSG(plans_differ, "ChunkPlans did not vary across different seeds!");
+        const auto ms1 = st_s1.build_chunk_mesh(3, -1, 4, 0u);
+        const auto ms2 = st_s2.build_chunk_mesh(3, -1, 4, 0u);
+        const bool meshes_differ =
+            (ms1.vertices.size() != ms2.vertices.size()) || (ms1.indices != ms2.indices) ||
+            (std::memcmp(ms1.vertices.data(), ms2.vertices.data(),
+                         ms1.vertices.size() * sizeof(render::GpuPresentationVertex)) != 0);
+        CHECK_MSG(meshes_differ, "Chunk meshes did not vary across different seeds!");
+
+        // C. Unified SDF + SdfGraph AshlarVault alcove in (0,0,0): alcove interior MUST be open void (not buried!)
+        const auto p0_csg = st_s1.ensure_plan(0, 0, 0);
+        const Vec3Mm alcove_pt{static_cast<std::int64_t>(std::llround((p0_csg->hub_lx - 7.8f) * 1000.0)),
+                               static_cast<std::int64_t>(std::llround((p0_csg->floor_ly + 1.85f) * 1000.0)),
+                               static_cast<std::int64_t>(std::llround((p0_csg->hub_lz + 7.6f) * 1000.0))};
+        const float d_alcove_world = st_s1.eval_world_sdf_global_mm(alcove_pt);
+        CHECK_MSG(d_alcove_world < -0.5f,
+                  "SdfGraph AshlarVault alcove was buried/solid! d=" + std::to_string(d_alcove_world));
+
+        std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb0{};
+        int ni = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz)
+            for (std::int64_t dy = -1; dy <= 1; ++dy)
+                for (std::int64_t dx = -1; dx <= 1; ++dx)
+                    nb0[static_cast<std::size_t>(ni++)] = st_s1.ensure_plan(dx, dy, dz);
+        runtime::detail::ChunkEvalAccelerator accel_chk;
+        accel_chk.build(st_s1.world_key(), st_s1.macro_shift(), nb0,
+                        AabbMm{Vec3Mm{-4000, -4000, -4000}, Vec3Mm{36768, 36768, 36768}});
+        const float d_alcove_accel = accel_chk.eval_mm(alcove_pt);
+        CHECK_MSG(d_alcove_world == d_alcove_accel,
+                  "Meshing accelerator and eval_world_sdf_mm diverged inside SdfGraph alcove!");
+    }
+
+    // 3.23 Cross-Border & Halo Dcal Carve + Real Main-Thread Stall Counter + 35mm Trap Plate (AP2-B6/B15, AP2-C19/C20)
+    {
+        runtime::InfiniteWorldStreamer cb_stream(seed, 2u);
+        geometry::SdfEditDelta border_carve{};
+        border_carve.kind = geometry::SdfEditKind::CarveSphere;
+        border_carve.local_center_mm = Vec3Mm{250, 12000, 16384}; // Straddles x=0 border into (-1,0,0)
+        border_carve.radius_mm = 1200;
+        cb_stream.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, border_carve);
+        // Both sides of the chunk boundary must be carved open void!
+        const float d_pos_side = cb_stream.eval_world_sdf_global_mm(Vec3Mm{250, 12000, 16384});
+        const float d_neg_side = cb_stream.eval_world_sdf_global_mm(Vec3Mm{-250, 12000, 16384});
+        CHECK_MSG(d_pos_side < -0.5f && d_neg_side < -0.5f,
+                  "Cross-border carve failed on neighbor side! d+ = " + std::to_string(d_pos_side) +
+                      " d- = " + std::to_string(d_neg_side));
+
+        // Verify main_thread_mesh_stalls_ is 0 during async play + excavation, and increments on main-thread build
+        float slx = 16.384f, sly = 12.4f, slz = 16.384f;
+        cb_stream.teleport_to_chunk(0, 0, 0, slx, sly, slz, true);
+        cb_stream.update_player(slx, sly, slz, 0.0f, 0.0f, 0.0f, false); // Enters async frame loop
+        CHECK(cb_stream.main_thread_mesh_stalls() == 0u);
+        runtime::FpsControllerState hctrl{};
+        (void)cb_stream.strike_survey_hammer(slx, sly, slz, 0.0f, -1.0f, 0.0f, true, hctrl);
+        CHECK_MSG(cb_stream.main_thread_mesh_stalls() == 0u,
+                  "Excavation triggered synchronous main-thread mesh stall!");
+        cb_stream.flush_streaming();
+        (void)cb_stream.build_chunk_mesh(0, 0, 0, 0u); // Deliberate main-thread mesh build during async loop
+        CHECK_MSG(cb_stream.main_thread_mesh_stalls() >= 1u, "main_thread_mesh_stalls() failed to detect stall!");
+
+        // Verify pressure plate protrudes EXACTLY 35 mm above floor when armed (AP2-B15)
+        std::vector<render::GpuPresentationVertex> pv;
+        std::vector<std::uint32_t> pi;
+        runtime::detail::append_pressure_trap_plate(pv, pi, 0.0f, 10.600f, 0.0f, false);
+        float max_y_armed = -1e9f;
+        for (const auto& v : pv) max_y_armed = std::max(max_y_armed, v.y);
+        CHECK_MSG(std::fabs((max_y_armed - 10.600f) - 0.035f) < 0.002f,
+                  "Armed pressure plate height must be 35 mm, got " + std::to_string((max_y_armed - 10.600f) * 1000.0f) +
+                      " mm");
+        pv.clear();
+        pi.clear();
+        runtime::detail::append_pressure_trap_plate(pv, pi, 0.0f, 10.600f, 0.0f, true);
+        float max_y_disarmed = -1e9f;
+        for (const auto& v : pv) max_y_disarmed = std::max(max_y_disarmed, v.y);
+        CHECK_MSG(max_y_disarmed <= 10.606f, "Disarmed pressure plate must sit flush!");
+    }
+
+    // 3.24 Automatic Province shift_macro Preserving State & World Channel Sync (AP1-A2, AP2-A4/D23/D25)
+    {
+        runtime::InfiniteWorldStreamer prov_stream(seed, 0u);
+        float plx = 16.384f, ply = 12.4f, plz = 16.384f;
+        prov_stream.teleport_to_chunk(16383, 0, 0, plx, ply, plz, true);
+        runtime::FpsControllerState pctrl{};
+        const auto bc = prov_stream.place_checkpoint_breadcrumb(plx, ply, plz, pctrl, 0.0f);
+        CHECK(bc.placed && prov_stream.has_checkpoint_breadcrumb());
+
+        // Step across x = 32.768 m from cx = 16383 -> cx = 16384 -> automatic MacroCoord shift (+1, 0, 0)!
+        plx = 34.0f;
+        (void)prov_stream.update_player(plx, ply, plz, 2.0f, 0.0f, 0.0f, true);
+        CHECK_MSG(prov_stream.macro_shift().x == 1,
+                  "Expected automatic macro_shift.x==1, got " + std::to_string(prov_stream.macro_shift().x));
+        CHECK_MSG(prov_stream.origin_chunk().x == -16384,
+                  "Expected shifted origin_chunk.x==-16384, got " + std::to_string(prov_stream.origin_chunk().x));
+        CHECK_MSG(prov_stream.has_checkpoint_breadcrumb(),
+                  "Automatic province shift discarded player Checkpoint Breadcrumb!");
+        CHECK_MSG(prov_stream.active_entity_count() > 0u,
+                  "Automatic province shift wiped live entities!");
+
+        // Verify sync_chunk_to_world populates Gcal, Phi, Gamma, V, N, M, Psi, S, and A
+        auto rules = config::resolve_rule_stack("default", seed);
+        CHECK(rules.has_value());
+        world::World w = world::World::create(seed, *rules);
+        runtime::InfiniteWorldStreamer sync_stream(seed, 0u);
+        sync_stream.set_attached_world(&w);
+        geometry::SdfEditDelta ed_v{};
+        ed_v.kind = geometry::SdfEditKind::CarveSphere;
+        ed_v.local_center_mm = Vec3Mm{16384, 12000, 16384};
+        ed_v.radius_mm = 600;
+        sync_stream.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, ed_v);
+        sync_stream.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
+        sync_stream.sync_chunk_to_world(w, ChunkCoord3D{1, 0, 0});
+        sync_stream.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 1});
+        CHECK(w.Gcal.chunk_cache.count(ChunkCoord3D{0, 0, 0}) == 1u);
+        CHECK(w.Phi.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u);
+        CHECK(w.Gamma.nodes.size() >= 3u);
+        CHECK(w.Gamma.edges.size() >= 1u && w.N.cached_portal_edges == w.Gamma.edges.size());
+        CHECK(w.V.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u);
+        CHECK(w.M.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u);
+        CHECK(w.Psi.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u && w.Psi.chunks.at(ChunkCoord3D{0, 0, 0}).rt60_s > 0.3f);
+        CHECK(w.S.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u &&
+              w.S.chunks.at(ChunkCoord3D{0, 0, 0}).culture == world::CultureId::Wardens);
+        CHECK(w.S.chunks.count(ChunkCoord3D{1, 0, 0}) == 1u &&
+              w.S.chunks.at(ChunkCoord3D{1, 0, 0}).culture == world::CultureId::Delver);
+        CHECK(!w.A.anchors.empty());
     }
 }
 

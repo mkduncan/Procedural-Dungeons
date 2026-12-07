@@ -12,13 +12,11 @@ using namespace detail;
 LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
                                                                        const FpsControllerState& ctrl, float cam_yaw) {
     LocalEnvironmentSample out{};
-    const auto cp = ensure_plan(origin_chunk_.x, origin_chunk_.y, origin_chunk_.z);
-    const float oy = static_cast<float>(origin_chunk_.y) * kChunkM;
-    const float h_above_floor = (oy + cam_ly) - cp->floor_y;
+    const ChunkCoord3D cur_origin = origin_chunk();
+    const auto cp = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
+    const float h_above_floor = cam_ly - cp->floor_ly;
 
     // 3-Zone Buoyancy Gas Stratification (§8.2):
-    // Zone 0 = Floor Sump (CO2 chokedamp when crawling < 0.85m), Zone 1 = Mid Breathable, Zone 2 = Ceiling Dome (CH4
-    // firedamp > 3.8m)
     out.gas_zone = (h_above_floor < 0.85f || ctrl.crawling) ? 0 : ((h_above_floor > 3.8f) ? 2 : 1);
     out.o2_pct = 20.8f;
     out.ch4_pct = 0.0f;
@@ -39,24 +37,20 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     out.ch4_halo = std::clamp(out.ch4_pct / 5.0f, 0.0f, 0.95f);
     out.lamp_choked = (out.o2_pct < 12.5f);
 
-    // Hoek-Brown roof arch Safety Factor + 3D Barometric Cave Wind + Magnetite Compass Deviation (§6.4, §8.2.4, §8.3)
     const float gsi = static_cast<float>(cp->geo.effective_gsi);
-    float base_sf = std::clamp(1.12f + (gsi - 35.0f) * 0.038f, 1.08f, 3.80f);
+    const float base_sf = std::clamp(1.12f + (gsi - 35.0f) * 0.038f, 1.08f, 3.80f);
     out.wind_speed_mps = std::sqrt(cp->wind_vx * cp->wind_vx + cp->wind_vy * cp->wind_vy + cp->wind_vz * cp->wind_vz);
-    out.wind_az_rad = std::atan2(cp->wind_vx, -cp->wind_vz) - cam_yaw;
+    out.wind_az_rad = det_atan2_f(cp->wind_vx, -cp->wind_vz) - cam_yaw;
     out.compass_dev_deg = cp->compass_deviation_deg;
 
-    // Check nearby waterfall spatial emitter & predator danger tension for adaptive music.
-    const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
-    const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
     if (cp->has_water && cp->portal_down) {
         out.near_waterfall = true;
-        out.waterfall_az_rad = std::atan2(cp->down_shaft_x - pgx, -(cp->down_shaft_z - pgz)) - cam_yaw;
+        out.waterfall_az_rad = det_atan2_f(cp->down_shaft_lx - cam_lx, -(cp->down_shaft_lz - cam_lz)) - cam_yaw;
     } else if (cp->portal_up) {
-        const auto above = ensure_plan(origin_chunk_.x, origin_chunk_.y + 1, origin_chunk_.z);
+        const auto above = ensure_plan(cur_origin.x, cur_origin.y + 1, cur_origin.z);
         if (above->has_water && above->portal_down) {
             out.near_waterfall = true;
-            out.waterfall_az_rad = std::atan2(cp->up_shaft_x - pgx, -(cp->up_shaft_z - pgz)) - cam_yaw;
+            out.waterfall_az_rad = det_atan2_f(cp->up_shaft_lx - cam_lx, -(cp->up_shaft_lz - cam_lz)) - cam_yaw;
         }
     }
 
@@ -66,29 +60,30 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
         hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
     out.water_temp_c = hydrothermal ? 26.0f : 9.2f;
     out.radiant_heat_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
-    const float pgy = oy + cam_ly;
     for (const auto& lp : cp->lights) {
         if (lp.r > lp.b * 1.25f) {
-            const float d2 =
-                (pgx - lp.gx) * (pgx - lp.gx) + (pgy - lp.gy) * (pgy - lp.gy) + (pgz - lp.gz) * (pgz - lp.gz);
+            const float d2 = (cam_lx - lp.lx) * (cam_lx - lp.lx) + (cam_ly - lp.ly) * (cam_ly - lp.ly) +
+                             (cam_lz - lp.lz) * (cam_lz - lp.lz);
             if (d2 < 36.0f) out.radiant_heat_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
         }
     }
 
+    const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
     std::lock_guard<std::mutex> lk(cache_mtx_);
     const std::uint32_t shored =
-        chunk_shoring_count_.count(origin_chunk_) ? chunk_shoring_count_.at(origin_chunk_) : 0u;
-    if (chunk_collapsed_.count(origin_chunk_) && chunk_collapsed_.at(origin_chunk_)) {
-        out.safety_factor =
-            1.85f + static_cast<float>(shored) * 0.60f; // Stabilized natural breakout arch post-collapse.
+        chunk_shoring_count_.count(cur_origin) ? chunk_shoring_count_.at(cur_origin) : 0u;
+    if (chunk_collapsed_.count(cur_origin) && chunk_collapsed_.at(cur_origin)) {
+        out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f;
     } else {
-        const std::uint32_t bores = chunk_excavations_.count(origin_chunk_) ? chunk_excavations_.at(origin_chunk_) : 0u;
+        const std::uint32_t bores = chunk_excavations_.count(cur_origin) ? chunk_excavations_.at(cur_origin) : 0u;
         out.safety_factor =
             std::clamp(base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
     }
     for (const auto& e : entities_) {
         if (e.active && e.kind == InteractiveKind::HostilePredator) {
-            const float d = std::hypot(pgx - e.gx, pgz - e.gz);
+            const float dx = static_cast<float>(player_mm.x - e.pos_mm.x) * 0.001f;
+            const float dz = static_cast<float>(player_mm.z - e.pos_mm.z) * 0.001f;
+            const float d = det_hypot_f(dx, dz);
             if (d < 18.0f) {
                 const float threat = std::clamp((18.0f - d) / 14.0f, 0.0f, 1.0f) *
                                      ((e.alerted_sound || e.alerted_sight) ? 65536.0f : 36000.0f);
@@ -114,19 +109,18 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
             break;
         }
     }
+    const ChunkCoord3D cur_origin = origin_chunk();
     std::lock_guard<std::mutex> lk(cache_mtx_);
     if (guideline_anchors_.size() >= 48u) guideline_anchors_.erase(guideline_anchors_.begin());
-    guideline_anchors_.push_back(GuidelineAnchor{static_cast<float>(origin_chunk_.x) * kChunkM + ax,
-                                                 static_cast<float>(origin_chunk_.y) * kChunkM + ay,
-                                                 static_cast<float>(origin_chunk_.z) * kChunkM + az});
+    guideline_anchors_.push_back(GuidelineAnchor{chunk_local_f_to_mm(cur_origin, ax, ay, az)});
     return true;
 }
 
 std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz, float yaw,
                                                           float pitch) {
-    const float ux = std::sin(yaw) * std::cos(pitch);
-    const float uy = std::sin(pitch);
-    const float uz = -std::cos(yaw) * std::cos(pitch);
+    const float ux = det_sin_f(yaw) * det_cos_f(pitch);
+    const float uy = det_sin_f(pitch);
+    const float uz = -det_cos_f(yaw) * det_cos_f(pitch);
     float range_m = 48.0f;
     for (int step = 0; step <= 192; ++step) {
         const float t = 0.3f + static_cast<float>(step) * 0.25f;
@@ -136,10 +130,12 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
             break;
         }
     }
-    float az_deg = std::fmod(yaw * (180.0f / kPiF), 360.0f);
-    if (az_deg < 0.0f) az_deg += 360.0f;
+    float az_deg = yaw * (180.0f / kPiF);
+    while (az_deg >= 360.0f) az_deg -= 360.0f;
+    while (az_deg < 0.0f) az_deg += 360.0f;
     const float inc_deg = pitch * (180.0f / kPiF);
-    const auto cp = ensure_plan(origin_chunk_.x, origin_chunk_.y, origin_chunk_.z);
+    const ChunkCoord3D cur_origin = origin_chunk();
+    const auto cp = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
     const auto& rock = generation::geology::rock_unit_by_id(cp->geo.rock_id);
     const FpsControllerState dummy{};
     const auto env = sample_local_environment(cam_lx, cam_ly, cam_lz, dummy, yaw);
@@ -154,16 +150,16 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
 
 std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                            float dir_y, float dir_z) {
-    const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
-    const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
-    const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
+    const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx, cam_ly, cam_lz);
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
     float best_score = 4.2f;
     const WorldInteractiveEntity* best = nullptr;
     for (const auto& e : entities_) {
         if (!e.active) continue;
-        const float dx = e.gx - pgx, dy = (e.gy + e.half_h_m) - pgy, dz = e.gz - pgz;
+        const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+        const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+        const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
         const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (dist > 3.8f || dist < 1e-3f) continue;
         const float cos_a = (dx * dir_x + dy * dir_y + dz * dir_z) / dist;
@@ -208,9 +204,7 @@ std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float c
 InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                       float dir_y, float dir_z, FpsControllerState* ctrl) {
     InteractionResult res{};
-    const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
-    const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
-    const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
+    const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx, cam_ly, cam_lz);
 
     ChunkCoord3D rebuild_water_chunk{};
     bool need_water_rebuild = false;
@@ -221,7 +215,9 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         WorldInteractiveEntity* best = nullptr;
         for (auto& e : entities_) {
             if (!e.active) continue;
-            const float dx = e.gx - pgx, dy = (e.gy + e.half_h_m) - pgy, dz = e.gz - pgz;
+            const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+            const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+            const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > 3.8f || dist < 1e-3f) continue;
             const float cos_a = (dx * dir_x + dy * dir_y + dz * dir_z) / dist;
@@ -322,10 +318,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
     }
 
     if (need_water_rebuild) {
-        auto m0 = std::make_shared<ChunkMeshEntry>(
-            build_chunk_mesh(rebuild_water_chunk.x, rebuild_water_chunk.y, rebuild_water_chunk.z, 0u));
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        meshes_[MeshKey{rebuild_water_chunk, 0u}] = std::move(m0);
+        enqueue_chunk_mesh_rebuild(rebuild_water_chunk, 0u);
     }
     return res;
 }
@@ -339,16 +332,17 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
 
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
+    const ChunkCoord3D cur_origin = origin_chunk();
+    const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
 
-    // 1. Check close-quarters melee combat strike against HostilePredator entities (§11.2).
+    // 1. Check close-quarters melee combat strike against HostilePredator entities (§11.2)
     {
-        const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
-        const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
-        const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto& e : entities_) {
             if (!e.active || e.kind != InteractiveKind::HostilePredator) continue;
-            const float dx = e.gx - pgx, dy = (e.gy + e.half_h_m) - pgy, dz = e.gz - pgz;
+            const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+            const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+            const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > 3.25f || dist < 1e-3f) continue;
             if ((dx * ux + dy * uy + dz * uz) / dist < 0.45f) continue;
@@ -356,9 +350,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             e.hp -= 42.0f;
             e.windup_s = 0.0f;
             e.attack_cooldown_s = 0.75f;
-            const float hdist = std::max(std::hypot(dx, dz), 1e-3f);
-            e.gx += (dx / hdist) * 0.95f;
-            e.gz += (dz / hdist) * 0.95f;
+            const float hdist = std::max(det_hypot_f(dx, dz), 1e-3f);
+            e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>((dx / hdist) * 950.0f)));
+            e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>((dz / hdist) * 950.0f)));
             out.hit_enemy = true;
             out.distance_m = dist;
             out.echo_distance_m = dist;
@@ -378,19 +372,14 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (XPBD Hanging Lanterns, Supply Crates, Spall
-    // Boulders) (§11.3).
+    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (§11.3)
     if (!excavate_rock) {
-        const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx;
-        const float pgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly;
-        const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto& pp : physics_props_) {
-            if (!pp.active || pp.home_chunk != origin_chunk_) continue;
-            const float px = static_cast<float>(pp.body.pos_mm.x) * 0.001f;
-            const float py = static_cast<float>(pp.body.pos_mm.y) * 0.001f;
-            const float pz = static_cast<float>(pp.body.pos_mm.z) * 0.001f;
-            const float dx = px - pgx, dy = py - pgy, dz = pz - pgz;
+            if (!pp.active || pp.home_chunk != cur_origin) continue;
+            const float dx = static_cast<float>(pp.body.pos_mm.x - player_mm.x) * 0.001f;
+            const float dy = static_cast<float>(pp.body.pos_mm.y - player_mm.y) * 0.001f;
+            const float dz = static_cast<float>(pp.body.pos_mm.z - player_mm.z) * 0.001f;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > 3.15f || dist < 1e-3f) continue;
             if ((dx * ux + dy * uy + dz * uz) / dist < 0.78f) continue;
@@ -398,7 +387,6 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             const Vec3Mm imp_mN_s{static_cast<std::int64_t>(ux * 26'000.0f),
                                   static_cast<std::int64_t>(std::max(7'500.0f, uy * 18'000.0f + 8'500.0f)),
                                   static_cast<std::int64_t>(uz * 26'000.0f)};
-            // Off-center impact lever arm induces realistic tumbling torque (r x J) via PhysicsWorld (§11.3).
             const Vec3Mm offset_mm{
                 static_cast<std::int64_t>(-ux * static_cast<float>(pp.body.half_extents_mm.x) * 0.65f),
                 static_cast<std::int64_t>(static_cast<float>(pp.body.half_extents_mm.y) * 0.55f),
@@ -408,12 +396,12 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             for (int sk = 0; sk < 8 && spark_particles_.size() < 96u; ++sk) {
                 const float a = static_cast<float>(sk) * 0.785f;
                 SparkBurstParticle sp{};
-                sp.gx = px - ux * 0.15f;
-                sp.gy = py;
-                sp.gz = pz - uz * 0.15f;
-                sp.vx = -ux * 2.2f + std::cos(a) * 2.4f;
+                sp.pos_mm = Vec3Mm{pp.body.pos_mm.x - static_cast<std::int64_t>(std::llround(ux * 150.0)),
+                                   pp.body.pos_mm.y,
+                                   pp.body.pos_mm.z - static_cast<std::int64_t>(std::llround(uz * 150.0))};
+                sp.vx = -ux * 2.2f + det_cos_f(a) * 2.4f;
                 sp.vy = 1.8f + (sk & 1) * 1.4f;
-                sp.vz = -uz * 2.2f + std::sin(a) * 2.4f;
+                sp.vz = -uz * 2.2f + det_sin_f(a) * 2.4f;
                 sp.life_s = sp.max_life_s = 0.42f;
                 spark_particles_.push_back(sp);
             }
@@ -431,7 +419,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // Authoritative acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1).
+    // Authoritative acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1)
     const Vec3Mm probe_origin_mm{static_cast<std::int64_t>(std::llround(cam_lx * 1000.0)),
                                  static_cast<std::int64_t>(std::llround(cam_ly * 1000.0)),
                                  static_cast<std::int64_t>(std::llround(cam_lz * 1000.0))};
@@ -470,21 +458,19 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.hit_crystal = (hit_mat == 4u);
     out.distance_m = first_hit_t;
 
-    // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point.
+    // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point
     {
-        const float hgx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx + ux * (first_hit_t - 0.08f);
-        const float hgy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly + uy * (first_hit_t - 0.08f);
-        const float hgz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz + uz * (first_hit_t - 0.08f);
+        const Vec3Mm hit_spark_mm = chunk_local_f_to_mm(cur_origin, cam_lx + ux * (first_hit_t - 0.08f),
+                                                        cam_ly + uy * (first_hit_t - 0.08f),
+                                                        cam_lz + uz * (first_hit_t - 0.08f));
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (int sk = 0; sk < 10 && spark_particles_.size() < 96u; ++sk) {
             const float a = static_cast<float>(sk) * 0.6283f + first_hit_t;
             SparkBurstParticle sp{};
-            sp.gx = hgx;
-            sp.gy = hgy;
-            sp.gz = hgz;
-            sp.vx = -ux * 2.4f + std::cos(a) * (1.5f + 0.35f * static_cast<float>(sk & 3));
+            sp.pos_mm = hit_spark_mm;
+            sp.vx = -ux * 2.4f + det_cos_f(a) * (1.5f + 0.35f * static_cast<float>(sk & 3));
             sp.vy = -uy * 1.6f + 1.6f + 0.45f * static_cast<float>(sk % 3);
-            sp.vz = -uz * 2.4f + std::sin(a) * (1.5f + 0.35f * static_cast<float>(sk & 3));
+            sp.vz = -uz * 2.4f + det_sin_f(a) * (1.5f + 0.35f * static_cast<float>(sk & 3));
             sp.life_s = sp.max_life_s = 0.46f;
             if (out.hit_crystal) {
                 sp.r = 0.55f;
@@ -507,15 +493,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.wall_thickness_m = static_cast<float>(echo_probe.wall_thickness_mm) * 0.001f;
 
     if (excavate_rock) {
-        const double hit_gx =
-            static_cast<double>(origin_chunk_.x) * kChunkM + static_cast<double>(cam_lx + ux * first_hit_t);
-        const double hit_gy =
-            static_cast<double>(origin_chunk_.y) * kChunkM + static_cast<double>(cam_ly + uy * first_hit_t);
-        const double hit_gz =
-            static_cast<double>(origin_chunk_.z) * kChunkM + static_cast<double>(cam_lz + uz * first_hit_t);
-        const Vec3Mm g_mm{static_cast<std::int64_t>(std::llround(hit_gx * 1000.0)),
-                          static_cast<std::int64_t>(std::llround(hit_gy * 1000.0)),
-                          static_cast<std::int64_t>(std::llround(hit_gz * 1000.0))};
+        const Vec3Mm g_mm =
+            chunk_local_f_to_mm(cur_origin, cam_lx + ux * first_hit_t, cam_ly + uy * first_hit_t,
+                                cam_lz + uz * first_hit_t);
         const ChunkCoord3D hc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
         const Vec3Mm loc_mm{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
@@ -527,7 +507,6 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         carve.radius_mm = 1150;
         apply_chunk_edit(hc, carve);
 
-        // Evaluate Hoek-Brown arch stability degradation from over-excavation (§8.3.1).
         const auto hplan = ensure_plan(hc.x, hc.y, hc.z);
         const float base_sf =
             std::clamp(1.12f + (static_cast<float>(hplan->geo.effective_gsi) - 35.0f) * 0.038f, 1.08f, 3.80f);
@@ -550,8 +529,6 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
 
         if (do_collapse) {
-            // Carve stable upward breakout arch dome, deposit conserved 3D talus mound & spawn live falling spall
-            // boulders.
             geometry::SdfEditDelta breakout{};
             breakout.kind = geometry::SdfEditKind::CarveSphere;
             breakout.local_center_mm =
@@ -559,11 +536,11 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             breakout.radius_mm = 1650;
             apply_chunk_edit(hc, breakout);
 
-            const float fl_y = eval_chamber_floor_y(*hplan, static_cast<float>(hit_gx), static_cast<float>(hit_gz));
+            const auto hit_hlp = mm_to_chunk_local_f(g_mm, hc);
+            const float fl_ly = eval_chamber_floor_ly(*hplan, hit_hlp[0], hit_hlp[2]);
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                talus_mounds_.push_back(
-                    TalusMound{hc, static_cast<float>(hit_gx), fl_y, static_cast<float>(hit_gz), 1.35f});
+                talus_mounds_.push_back(TalusMound{hc, chunk_local_f_to_mm(hc, hit_hlp[0], fl_ly, hit_hlp[2]), 1.35f});
                 for (int bi = 0; bi < 2 && physics_props_.size() < 512u; ++bi) {
                     LivePhysicsProp spall{};
                     spall.home_chunk = hc;
@@ -590,15 +567,21 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             }
         }
 
-        // Rebuild excavated chunk LOD0 immediately
-        auto fresh = std::make_shared<ChunkMeshEntry>(build_chunk_mesh(hc.x, hc.y, hc.z, 0u));
-        {
-            std::lock_guard<std::mutex> lk(cache_mtx_);
-            meshes_[MeshKey{hc, 0u}] = std::move(fresh);
-            if (hit_mat == 8u) {
-                ++ctrl.collected_ore;
-                out.yielded_ore = true;
+        // Dispatch non-blocking async rebuild for excavated chunk & any touched halo border chunks (AP2-B6, AP2-C19)
+        const std::int64_t r_reb = do_collapse ? 6200LL : 5700LL;
+        for (std::int64_t rz = floor_div(g_mm.z - r_reb, kChunkExtentMm);
+             rz <= floor_div(g_mm.z + r_reb, kChunkExtentMm); ++rz) {
+            for (std::int64_t ry = floor_div(g_mm.y - r_reb, kChunkExtentMm);
+                 ry <= floor_div(g_mm.y + r_reb, kChunkExtentMm); ++ry) {
+                for (std::int64_t rx = floor_div(g_mm.x - r_reb, kChunkExtentMm);
+                     rx <= floor_div(g_mm.x + r_reb, kChunkExtentMm); ++rx) {
+                    enqueue_chunk_mesh_rebuild(ChunkCoord3D{rx, ry, rz}, 0u);
+                }
             }
+        }
+        if (hit_mat == 8u) {
+            ++ctrl.collected_ore;
+            out.yielded_ore = true;
         }
         out.carved_voxel = true;
         if (out.triggered_collapse) {
@@ -630,9 +613,8 @@ void InfiniteWorldStreamer::throw_flare_or_stone(float cam_lx, float cam_ly, flo
                                                  float dir_z, bool is_flare) {
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     ThrownProjectile p{};
-    p.gx = static_cast<float>(origin_chunk_.x) * kChunkM + cam_lx + (dir_x / dl) * 0.55f;
-    p.gy = static_cast<float>(origin_chunk_.y) * kChunkM + cam_ly - 0.12f + (dir_y / dl) * 0.55f;
-    p.gz = static_cast<float>(origin_chunk_.z) * kChunkM + cam_lz + (dir_z / dl) * 0.55f;
+    p.pos_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx + (dir_x / dl) * 0.55f,
+                                   cam_ly - 0.12f + (dir_y / dl) * 0.55f, cam_lz + (dir_z / dl) * 0.55f);
     p.vx = (dir_x / dl) * 13.5f;
     p.vy = (dir_y / dl) * 13.5f + 1.8f;
     p.vz = (dir_z / dl) * 13.5f;
@@ -648,6 +630,7 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
                                               float dir_z, std::uint8_t symbol) {
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
+    const ChunkCoord3D cur_origin = origin_chunk();
     for (int step = 0; step <= 30; ++step) {
         const float t = 0.3f + static_cast<float>(step) * 0.12f;
         if (t > 3.8f) break;
@@ -656,7 +639,7 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
             const auto n = eval_local_sdf_grad(px, py, pz);
             std::lock_guard<std::mutex> lk(cache_mtx_);
             if (chalk_blazes_.size() >= 64u) chalk_blazes_.erase(chalk_blazes_.begin());
-            chalk_blazes_.push_back(ChalkBlazeMark{origin_chunk_, px + n[0] * 0.05f, py + n[1] * 0.05f,
+            chalk_blazes_.push_back(ChalkBlazeMark{cur_origin, px + n[0] * 0.05f, py + n[1] * 0.05f,
                                                    pz + n[2] * 0.05f, n[0], n[1], n[2], symbol});
             return true;
         }
@@ -666,7 +649,7 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
 
 bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_z,
                                                  std::string* out_status) {
-    const float hlen = std::hypot(dir_x, dir_z);
+    const float hlen = det_hypot_f(dir_x, dir_z);
     const float ux = (hlen > 1e-4f) ? (dir_x / hlen) : 0.0f;
     const float uz = (hlen > 1e-4f) ? (dir_z / hlen) : -1.0f;
     const float px = cam_lx + ux * 1.55f;
@@ -699,15 +682,16 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
         return false;
     }
 
-    const float ox = static_cast<float>(origin_chunk_.x) * kChunkM;
-    const float oy = static_cast<float>(origin_chunk_.y) * kChunkM;
-    const float oz = static_cast<float>(origin_chunk_.z) * kChunkM;
+    const ChunkCoord3D cur_origin = origin_chunk();
     float new_sf = 2.4f;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (shoring_posts_.size() >= 64u) shoring_posts_.erase(shoring_posts_.begin());
-        shoring_posts_.push_back(TimberShoringPost{origin_chunk_, ox + px, oy + fl_ly, oy + cl_ly, oz + pz});
-        ++chunk_shoring_count_[origin_chunk_];
+        const Vec3Mm base_mm = chunk_local_f_to_mm(cur_origin, px, fl_ly, pz);
+        const std::int64_t ceil_y_mm =
+            cur_origin.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(cl_ly) * 1000.0));
+        shoring_posts_.push_back(TimberShoringPost{cur_origin, base_mm, ceil_y_mm});
+        ++chunk_shoring_count_[cur_origin];
     }
     const FpsControllerState dummy{};
     new_sf = sample_local_environment(cam_lx, cam_ly, cam_lz, dummy, 0.0f).safety_factor;

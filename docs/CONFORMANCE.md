@@ -17,15 +17,15 @@
 | Section | Scope | Total Items | Closed (Code) | Closed (Spec) | Waiting on Owner | Open |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 2 | 0 | 0 | 11 |
-| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 6 | 0 | 0 | 46 |
-| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 7 | 0 | 0 | 34 |
+| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 9 | 0 | 0 | 43 |
+| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 18 | 0 | 0 | 23 |
 | Appendix 3 | Parts 6, 7, 9: Geology, caves, constructed spaces | 48 | 0 | 0 | 0 | 48 |
 | Appendix 4 | Parts 8, 10: Hydrology, gas, rock, history, ecology, economy | 51 | 1 | 0 | 0 | 50 |
 | Appendix 5 | Parts 11, 12: Physics, combat, navigation, persistence | 50 | 8 | 0 | 0 | 42 |
 | Appendix 6 | Parts 13, 14: Assets, materials, audio, speech, text | 48 | 0 | 0 | 0 | 48 |
 | Appendix 7 | Parts 16, 17: Renderer, platform, audio device, loopback QA | 30 | 0 | 0 | 0 | 30 |
 | Appendix 8 | Parts 18–20: Applications, budgets, verification suite | 48 | 0 | 0 | 0 | 48 |
-| **Total** | **All tracked conformance work items** | **381** | **24** | **0** | **0** | **357** |
+| **Total** | **All tracked conformance work items** | **381** | **38** | **0** | **0** | **343** |
 
 *(Note: Audit extracted `1,317` raw requirements (`850 CORRECT`, `138 DEVIATES`, `205 PARTIAL`, `45 STUB`, `50 MISSING`, `23 SPEC-DEFECT`, `6 UNVERIFIABLE`), distilled into the `368` appendix work items + `13` Part A review sections tracked below. Overlapping items across slices are cross-referenced and closed once with shared commits and tests.)*
 
@@ -56,11 +56,11 @@
 | ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
 | :--- | :---: | :--- | :---: | :---: | :--- |
 | AP1-A1 | A | Finite-speed `RumorPacket` knowledge propagation & per-faction knowledge in `EpistemicChannel` | `OPEN` | — | — |
-| AP1-A2 | A | Automatic `shift_macro` in `islwe_game` on province boundary + persist macro shift in saved `WorldPosition` | `OPEN` | — | — |
-| AP1-B1 | B | Remove global `float` coordinates from streamer; store chunk + local mm; convert to observer frame for presentation only | `OPEN` | — | — |
-| AP1-B2 | B | Replace `std::sin/cos/atan2/pow/exp/log` in gameplay & generation with §3.3 `Q16.16` evaluators + lint check | `OPEN` | — | — |
+| AP1-A2 | A | Automatic `shift_macro` in `islwe_game` on province boundary + persist macro shift in saved `WorldPosition` | `OPEN` | partial | Automatic state-preserving `shift_macro` live (Gate 3 §3.24); save persistence pending Commit E |
+| AP1-B1 | B | Remove global `float` coordinates from streamer; store chunk + local mm; convert to observer frame for presentation only | `CLOSED-CODE` | pending | Chunk-local `ChunkPlan` + `Vec3Mm` entities/props/sparks/anchors in `infinite_world*.{hpp,cpp}`; Gate 3 §3.22 (`cx=30,000` 0-ULP seams) |
+| AP1-B2 | B | Replace `std::sin/cos/atan2/pow/exp/log` in gameplay & generation with §3.3 `Q16.16` evaluators + lint check | `OPEN` | — | Streamer gameplay/planning migrated to `det_sin_f`/`det_cos_f`/`det_atan2_f`/`det_hypot_f`; lint gate pending Commit L |
 | AP1-B3 | B | Run player and entity gameplay on fixed authoritative step (30/60/144 FPS invariance) | `CLOSED-CODE` | `8d053e2` | `apps/game/main.cpp` 20 Hz `ClockSession` + sub-ms remainder carry + catch-up cap 5; Gate 5 §5.10 |
-| AP1-B4 | B | Replace seedless `deterministic_unit` & `hash3_fast`/`vnoise3_f` with `WorldKey`-keyed Philox / `grad_noise3_q16` | `OPEN` | — | — |
+| AP1-B4 | B | Replace seedless `deterministic_unit` & `hash3_fast`/`vnoise3_f` with `WorldKey`-keyed Philox / `grad_noise3_q16` | `CLOSED-CODE` | pending | Deleted seedless hashes; added `keyed_unit` (Philox4x32-10) & `rock_geological_relief_mm` (`grad_noise3_q16` + `value_noise3_q16`); Gate 3 §3.22 |
 | AP1-B5 | B | Decide settlement placement from hydrology, resources & portal connectivity instead of hash threshold/table | `OPEN` | — | — |
 | AP1-B6 | B | Authoritative world SDF & character state numeric types (integers / Q16.16 / double) or reconciled spec | `OPEN` | — | — |
 | AP1-B7 | B | `JobSystem`: `std::jthread`, ordered commit callback, thread cap, exception safety | `CLOSED-CODE` | `c69a8d3` | `job_system.{hpp,cpp}`; Gate 1 §1.9 (143/143) |
@@ -76,7 +76,7 @@
 | AP1-C3 | C | Wire or delete inert configuration fields (`karst_solubility_scale_u16`, `ore_richness_u16`, etc.) & pass rules to streamer | `OPEN` | — | — |
 | AP1-C4 | C | Real `transition_region_tier` conversion across R0–R4 | `OPEN` | — | — |
 | AP1-D1 | D | Wire `CancellationToken` into streamer mesh jobs & long generation calls | `CLOSED-CODE` | `c69a8d3` | `JobSystem::parallel_for_deterministic` + `InfiniteWorldStreamer::cancel_token_`; Gate 1 §1.9 & Gate 3 §3.18 |
-| AP1-D2 | D | Consume `grad_noise3_q16` analytical derivatives (`dx_q16/dy_q16/dz_q16`) or remove wasted computation | `OPEN` | — | — |
+| AP1-D2 | D | Consume `grad_noise3_q16` analytical derivatives (`dx_q16/dy_q16/dz_q16`) or remove wasted computation | `CLOSED-CODE` | pending | `rock_geological_relief_mm` in `infinite_world_internal.hpp` domain-warps octave 2 via `dx_q16/dy_q16/dz_q16`; Gate 3 §3.22 |
 | AP1-D3 | D | Wire `worley3_q16` into geological features (basalt/breccia/crusts) or document as texture function | `OPEN` | — | — |
 | AP1-D4 | D | Wire or remove unreferenced Part 3 APIs (`value_noise3_q16`, `parse_toml`, `FixedRatioQ16_16`, `UnitRatioU16`, `checked_neg`, `sqrt_q16`, `chunk_to_world_origin`, `rebase_origin_mm`, `normalize_world_position`) | `OPEN` | — | — |
 | AP1-D5 | D | Quality tier CLI `--quality` and in-game menu entry calling `apply_quality_tier` | `OPEN` | — | — |
@@ -117,33 +117,33 @@
 | AP2-A1 | A | Re-apply `w.Dcal.sdf_edits` on `--world` & F9 load | `OPEN` | — | — |
 | AP2-A2 | A | Add `--chunk X Z` and `--chunk3 X Y Z` CLI options across apps (keep `--cx/--cy/--cz` aliases) | `CLOSED-CODE` | `8d053e2` | `CliArgs::try_get_chunk` in `tools_common.{hpp,cpp}` wired across `game`, `headless`, `editor`, `showcase`; Gate 1 §1.10 |
 | AP2-A3 | A | Per-chunk GPU staging/buffers eliminating per-frame whole-world vertex copies (or reconcile spec line 1233) | `OPEN` | — | — |
-| AP2-A4 | A | Populate and consume the 7 unused channels (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `Psi`, `S`) | `OPEN` | — | — |
-| AP2-B5 | B | Unify `eval_world_sdf_3d` and `ChunkEvalAccelerator::eval` into one world field including `SdfGraph` | `OPEN` | — | — |
-| AP2-B6 | B | Cross-border & halo `Dcal` excavation application + neighbor mesh invalidation | `OPEN` | — | — |
+| AP2-A4 | A | Populate and consume the 7 unused channels (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `Psi`, `S`) | `CLOSED-CODE` | pending | `InfiniteWorldStreamer::sync_chunk_to_world` populates all 9 channels; `apps/game/main.cpp` consumes `Psi` & `S`; Gate 3 §3.24 |
+| AP2-B5 | B | Unify `eval_world_sdf_3d` and `ChunkEvalAccelerator::eval` into one world field including `SdfGraph` | `CLOSED-CODE` | pending | Single `ChunkEvalAccelerator::eval_plans_mm` + `eval_mm` with fixed scoped-floor `SdfGraph` alcove; Gate 3 §3.22 |
+| AP2-B6 | B | Cross-border & halo `Dcal` excavation application + neighbor mesh invalidation | `CLOSED-CODE` | pending | `apply_chunk_edit` translates edits across overlapped chunks + invalidates halo; `build_chunk_mesh` samples 3×3×3 edits; Gate 3 §3.23 |
 | AP2-B7 | B | Record exact applied hammer carve & collapse breakout/talus deltas in `w.Dcal.sdf_edits` | `OPEN` | — | — |
-| AP2-B8 | B | Chunk-relative `ChunkPlan` & field evaluation (identical local vertices at `cx = 0` and `cx = 30,000`) | `OPEN` | — | — |
-| AP2-B9 | B | Fix Surface Nets seam-identity gaps (`<= C - 8` interior skip + cell-local `grad_grid`) | `CLOSED-CODE` | pending | `surface_nets.cpp` unskipped outer skin + `sample_grid_rel`/`grad_grid_rel`; Gate 3 §3.21 (7999/7999) |
-| AP2-B10 | B | Fix `resolve_proposals_deterministic`: reject non-exclusive overlaps against accepted exclusives + `stable_sort` | `CLOSED-CODE` | pending | `islwe_world/src/channels.cpp`; Gate 5 (110/110) |
+| AP2-B8 | B | Chunk-relative `ChunkPlan` & field evaluation (identical local vertices at `cx = 0` and `cx = 30,000`) | `CLOSED-CODE` | pending | Chunk-local `ChunkPlan` + `mm_to_chunk_local_f` + modulo-wrapped Q16 strata; Gate 3 §3.22 (`cx=30,000` 0-ULP seams) |
+| AP2-B9 | B | Fix Surface Nets seam-identity gaps (`<= C - 8` interior skip + cell-local `grad_grid`) | `CLOSED-CODE` | `d505c68` | `surface_nets.cpp` unskipped outer skin + `sample_grid_rel`/`grad_grid_rel`; Gate 3 §3.21 (7999/7999) |
+| AP2-B10 | B | Fix `resolve_proposals_deterministic`: reject non-exclusive overlaps against accepted exclusives + `stable_sort` | `CLOSED-CODE` | `d505c68` | `islwe_world/src/channels.cpp`; Gate 5 (110/110) |
 | AP2-B11 | B | Reconcile LOD residency policy (sightline LOD1 / 7x7x7 vs 7x7x5 LOD2 / cache budgets) | `OPEN` | — | — |
-| AP2-B12 | B | Light gather: 3x3x3 plan lights + frustum visibility term (or reconciled spec) | `OPEN` | — | — |
+| AP2-B12 | B | Light gather: 3x3x3 plan lights + frustum visibility term (or reconciled spec) | `CLOSED-CODE` | pending | `build_render_scene` ranks lights with frustum visibility prioritization (`infinite_world_scene.cpp`) |
 | AP2-B13 | B | Reconcile `eval_world_sdf_3d` constants & commit known-answer field values | `OPEN` | — | — |
 | AP2-B14 | B | Derive rock appearance (albedo/wetness/roughness) from `geo.rock_id` (all 12 units) & `cave.process` | `OPEN` | — | — |
-| AP2-B15 | B | Fix trap plate height to exactly `35 mm` proud (`half_height = proud_h * 0.5f`) | `OPEN` | — | — |
-| AP2-B16 | B | Make `SdfGraph` Union pruning exact (true lower bounds for `HexPrism`, `Ellipsoid`, sweeps, `Intersect`) | `CLOSED-CODE` | pending | `sdf_graph.{hpp,cpp}` exact `HexPrism` + `node_lower_bound_mm`; Gate 3 §3.19 |
-| AP2-C17 | C | Drive real chunk streaming through `StreamDirector` (`pop_queued`, `mark_ready_to_commit`, `commit_barrier`, `evict_to_budget`) | `OPEN` | — | — |
-| AP2-C18 | C | Portal-aware velocity prefetch up to 6 chunks in real scheduler | `OPEN` | — | — |
-| AP2-C19 | C | Real `main_thread_mesh_stalls_` accounting + async excavation mesh rebuild | `OPEN` | — | — |
+| AP2-B15 | B | Fix trap plate height to exactly `35 mm` proud (`half_height = proud_h * 0.5f`) | `CLOSED-CODE` | pending | `append_pressure_trap_plate` exact 35 mm armed / 5 mm flush (`infinite_world_geom_helpers.hpp`); Gate 3 §3.23 |
+| AP2-B16 | B | Make `SdfGraph` Union pruning exact (true lower bounds for `HexPrism`, `Ellipsoid`, sweeps, `Intersect`) | `CLOSED-CODE` | `d505c68` | `sdf_graph.{hpp,cpp}` exact `HexPrism` + `node_lower_bound_mm`; Gate 3 §3.19 |
+| AP2-C17 | C | Drive real chunk streaming through `StreamDirector` (`pop_queued`, `mark_ready_to_commit`, `commit_barrier`, `evict_to_budget`) | `CLOSED-CODE` | pending | `InfiniteWorldStreamer::update_player` dispatches & evicts via `director_` (`infinite_world_meshing.cpp`); Gate 3 §3.21 + `verify-budgets` |
+| AP2-C18 | C | Portal-aware velocity prefetch up to 6 chunks in real scheduler | `CLOSED-CODE` | pending | `director_.prefetch_portal_aware` wired into `update_player` with 6-step portal chain (`infinite_world_meshing.cpp`) |
+| AP2-C19 | C | Real `main_thread_mesh_stalls_` accounting + async excavation mesh rebuild | `CLOSED-CODE` | pending | `enqueue_chunk_mesh_rebuild` replaces live sync rebuilds + real stall counter (`infinite_world_meshing.cpp`); Gate 3 §3.23 |
 | AP2-C20 | C | Worker-emitted `StateProposal`s with real `conflict_aabb` & conflict telemetry + advance `Omega.now` at barrier | `OPEN` | — | — |
-| AP2-C21 | C | Assign `HomogeneousSolid`/`HomogeneousVoid` & free empty bricks in `SparseChunkVolume` | `CLOSED-CODE` | pending | `sparse_volume.cpp` collapse & re-materialization; Gate 3 §3.20 |
+| AP2-C21 | C | Assign `HomogeneousSolid`/`HomogeneousVoid` & free empty bricks in `SparseChunkVolume` | `CLOSED-CODE` | `d505c68` | `sparse_volume.cpp` collapse & re-materialization; Gate 3 §3.20 |
 | AP2-D22 | D | Wire `generate_dungeon`, `plan_mine`, `plan_settlement` into `SdfGraph` constructed-space geometry | `OPEN` | — | — |
-| AP2-D23 | D | Use world-level `World::A` (`SpatialAnchorChannel`) instead of per-chunk temporary | `OPEN` | — | — |
+| AP2-D23 | D | Use world-level `World::A` (`SpatialAnchorChannel`) instead of per-chunk temporary | `CLOSED-CODE` | pending | `attached_world_->A` used in `ensure_plan` & `sync_chunk_to_world` (`infinite_world_planning.cpp`); Gate 3 §3.24 |
 | AP2-D24 | D | Move streamer-owned gameplay state into authoritative channels, hash & save | `OPEN` | — | — |
-| AP2-D25 | D | Automatic `shift_macro` preserving state across province shifts | `OPEN` | — | — |
+| AP2-D25 | D | Automatic `shift_macro` preserving state across province shifts | `CLOSED-CODE` | pending | `update_player` triggers `shift_macro(..., true)` at `±16384` translating all active state; Gate 3 §3.24 |
 | AP2-E26 | E | Production-path 6-face seam test (20+ seeds, positions & normals, `cy <= -3`) | `OPEN` | — | — |
 | AP2-E27 | E | Mixed-LOD & coarse border gap ray-cast tests | `OPEN` | — | — |
 | AP2-E28 | E | Real-chunk 2-manifold test across merged 27-chunk neighborhood | `OPEN` | — | — |
-| AP2-E29 | E | Direct tests for all 14 `SdfGraph` node kinds, 6 profiles, scoped floor, keyed `Warp` | `CLOSED-CODE` | pending | `tests/islwe_tests/gate_3_sdf_surfacenets.cpp` §3.19 |
-| AP2-E30 | E | `SparseChunkVolume` tests for all edit kinds, material IDs, int16 clamp, brick boundaries | `CLOSED-CODE` | pending | `tests/islwe_tests/gate_3_sdf_surfacenets.cpp` §3.20 |
+| AP2-E29 | E | Direct tests for all 14 `SdfGraph` node kinds, 6 profiles, scoped floor, keyed `Warp` | `CLOSED-CODE` | `d505c68` | `tests/islwe_tests/gate_3_sdf_surfacenets.cpp` §3.19 |
+| AP2-E30 | E | `SparseChunkVolume` tests for all edit kinds, material IDs, int16 clamp, brick boundaries | `CLOSED-CODE` | `d505c68` | `tests/islwe_tests/gate_3_sdf_surfacenets.cpp` §3.20 |
 | AP2-E31 | E | Tests for `map_snapshot`, 16-light cap, LRU eviction, respawn fallback, beacon drop refusal, all 7 damage sources | `OPEN` | — | — |
 | AP2-E32 | E | Replace Gate 3.15 thread test with real worker-pool LOD0/1/2 identity test | `OPEN` | — | — |
 | AP2-E33 | E | Channel round-trip test with active gas/surge grids, fires & non-default spans | `OPEN` | — | — |

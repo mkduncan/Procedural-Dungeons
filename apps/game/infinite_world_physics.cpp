@@ -87,12 +87,13 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.just_respawned_this_frame = true;
 
     // Give brief spawn-safety grace window against nearby predators
-    const float pgx = static_cast<float>(origin_chunk_.x) * kChunkM + lx_m;
-    const float pgz = static_cast<float>(origin_chunk_.z) * kChunkM + lz_m;
+    const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk_, lx_m, ly_m, lz_m);
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto& e : entities_) {
-            if (e.active && e.kind == InteractiveKind::HostilePredator && std::hypot(e.gx - pgx, e.gz - pgz) < 9.5f) {
+            const float edx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+            const float edz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
+            if (e.active && e.kind == InteractiveKind::HostilePredator && det_hypot_f(edx, edz) < 9.5f) {
                 e.alert_hold_s = 0.0f;
                 e.alerted_sight = false;
                 e.alerted_sound = false;
@@ -174,12 +175,15 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
 
     // Evaluate water surface in the exact chunk containing the player's current global Y.
-    const double g_y_cur =
-        static_cast<double>(origin_chunk_.y) * kChunkM + static_cast<double>(ly_m - ctrl.eye_height_m + 0.5f);
-    const std::int64_t cur_cy = floor_div(static_cast<std::int64_t>(std::llround(g_y_cur * 1000.0)), kChunkExtentMm);
-    const auto cp = ensure_plan(origin_chunk_.x, cur_cy, origin_chunk_.z);
-    const float eff_wy_global = effective_chunk_water_y(*cp);
-    const float local_wy = cp->has_water ? (eff_wy_global - static_cast<float>(origin_chunk_.y) * kChunkM) : -10000.0f;
+    const ChunkCoord3D cur_origin = origin_chunk();
+    const std::int64_t g_y_cur_mm =
+        cur_origin.y * kChunkExtentMm +
+        static_cast<std::int64_t>(std::llround(static_cast<double>(ly_m - ctrl.eye_height_m + 0.5f) * 1000.0));
+    const std::int64_t cur_cy = floor_div(g_y_cur_mm, kChunkExtentMm);
+    const auto cp = ensure_plan(cur_origin.x, cur_cy, cur_origin.z);
+    const std::int64_t eff_wy_mm = effective_chunk_water_mm(*cp);
+    const float local_wy =
+        cp->has_water ? (static_cast<float>(eff_wy_mm - cur_origin.y * kChunkExtentMm) * 0.001f) : -10000.0f;
 
     // Target posture eye height with ceiling clearance check
     ctrl.crawling = crawl;
@@ -197,18 +201,16 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const float water_depth_at_feet = cp->has_water ? (local_wy - fy) : -10.0f;
     ctrl.submergence = std::clamp(water_depth_at_feet / 1.65f, 0.0f, 1.0f);
 
-    // Check if player is inside a plunging 3D waterfall shaft column (from a flooded chunk above or at a flooded hole)
+    // Check if player is inside a plunging 3D waterfall shaft column (chunk-local precision invariant)
     bool in_waterfall_col = false;
-    const float pgx_w = static_cast<float>(origin_chunk_.x) * kChunkM + lx_m;
-    const float pgz_w = static_cast<float>(origin_chunk_.z) * kChunkM + lz_m;
     if (cp->has_water && cp->portal_down && fy < local_wy) {
-        if (std::hypot(pgx_w - cp->down_shaft_x, pgz_w - cp->down_shaft_z) < cp->down_shaft_r + 0.45f) {
+        if (det_hypot_f(lx_m - cp->down_shaft_lx, lz_m - cp->down_shaft_lz) < cp->down_shaft_r + 0.45f) {
             in_waterfall_col = true;
         }
     } else if (cp->portal_up) {
-        const auto cp_above = ensure_plan(origin_chunk_.x, cur_cy + 1, origin_chunk_.z);
+        const auto cp_above = ensure_plan(cur_origin.x, cur_cy + 1, cur_origin.z);
         if (cp_above->has_water && cp_above->portal_down &&
-            std::hypot(pgx_w - cp->up_shaft_x, pgz_w - cp->up_shaft_z) < cp->up_shaft_r + 0.45f) {
+            det_hypot_f(lx_m - cp->up_shaft_lx, lz_m - cp->up_shaft_lz) < cp->up_shaft_r + 0.45f) {
             in_waterfall_col = true;
         }
     }
@@ -270,12 +272,11 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
     const float water_temp_c = hydrothermal ? 26.0f : 9.2f;
     float radiant_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
+    const float ly_in_cp = ly_m + static_cast<float>((cur_origin.y - cur_cy) * kChunkExtentMm) * 0.001f;
     for (const auto& lp : cp->lights) {
         if (lp.r > lp.b * 1.25f) { // Warm combustion / forge / vent thermal radiator
-            const float d2 = (pgx_w - lp.gx) * (pgx_w - lp.gx) +
-                             ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) *
-                                 ((static_cast<float>(origin_chunk_.y) * kChunkM + ly_m) - lp.gy) +
-                             (pgz_w - lp.gz) * (pgz_w - lp.gz);
+            const float d2 = (lx_m - lp.lx) * (lx_m - lp.lx) + (ly_in_cp - lp.ly) * (ly_in_cp - lp.ly) +
+                             (lz_m - lp.lz) * (lz_m - lp.lz);
             if (d2 < 36.0f) {
                 radiant_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
             }
@@ -287,7 +288,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         const float dry_rate = 1.6f + radiant_kw * 6.5f;
         ctrl.wetness = std::max(0.0f, ctrl.wetness - dry_rate * dt);
     }
-    const float wind_spd = std::hypot(cp->wind_vx, cp->wind_vz);
+    const float wind_spd = det_hypot_f(cp->wind_vx, cp->wind_vz);
     const float metabolic_heat = (sprint && wish_len > 0.1f) ? 0.045f : (wish_len > 0.1f ? 0.022f : 0.012f);
     const float water_chill =
         ctrl.in_water ? (std::max(0.0f, 24.0f - water_temp_c) * ctrl.submergence * 0.0048f) : 0.0f;
@@ -314,7 +315,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // v_rel).
     if (ctrl.in_water && !ctrl.free_fly) {
         float flow_vx = 0.0f, flow_vz = 0.0f;
-        if (cp->archetype == ChunkArchetype::SubterraneanSettlement && std::fabs(pgz_w - cp->hub_cz) < 2.25f) {
+        if (cp->archetype == ChunkArchetype::SubterraneanSettlement && std::fabs(lz_m - cp->hub_lz) < 2.25f) {
             flow_vx = 1.35f; // 1.35 m/s Eastward millrace driving the Undershot Cavern Waterwheel.
         } else if (cp->has_water && (cp->portal_e || cp->portal_s)) {
             flow_vx = cp->portal_e ? 0.38f : 0.0f;
@@ -323,7 +324,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         if (flow_vx != 0.0f || flow_vz != 0.0f) {
             const float rvx = flow_vx - ctrl.vx;
             const float rvz = flow_vz - ctrl.vz;
-            const float rmag = std::hypot(rvx, rvz);
+            const float rmag = det_hypot_f(rvx, rvz);
             const float sub_area_m2 = std::clamp(ctrl.submergence * 0.42f, 0.035f, 0.42f);
             // 0.5 * 1000 kg/m^3 * Cd(1.05) = 525.0 N / (m^2 * m^2/s^2); player mass = 78 kg
             const float k_accel = (525.0f * sub_area_m2 * rmag) / 78.0f;
@@ -533,7 +534,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             if (ctrl.climbing) ctrl.footstep_mat_id = 2u;
             // Check conductive floor mycelial cord webs (§10.2 #4: stepping transmits 20m alert wave)
             for (const auto& mw : cp->mycelial_webs) {
-                if (std::hypot(pgx_w - mw[0], pgz_w - mw[2]) < 1.35f) {
+                if (det_hypot_f(fx - mw[0], fz - mw[2]) < 1.35f) {
                     ctrl.stepped_mycelium_this_frame = true;
                     ctrl.footstep_mat_id = 6u;
                     break;
@@ -551,9 +552,9 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // 2nd-order damped physical pendulum inertia for handheld Davy Safety Lamp bail.
     {
         const float target_sx = std::clamp(
-            -ctrl.view_sway_x * 0.55f + std::sin(ctrl.walk_bob_phase) * (horiz_spd * 0.0035f), -0.055f, 0.055f);
+            -ctrl.view_sway_x * 0.55f + det_sin_f(ctrl.walk_bob_phase) * (horiz_spd * 0.0035f), -0.055f, 0.055f);
         const float target_sy =
-            std::clamp(-ctrl.camera_dip_m * 0.28f + std::abs(std::cos(ctrl.walk_bob_phase)) * (horiz_spd * 0.0028f) +
+            std::clamp(-ctrl.camera_dip_m * 0.28f + std::fabs(det_cos_f(ctrl.walk_bob_phase)) * (horiz_spd * 0.0028f) +
                            (ctrl.in_water ? 0.018f * ctrl.submergence : 0.0f),
                        -0.055f, 0.055f);
         ctrl.lantern_sway_vx += ((target_sx - ctrl.lantern_sway_x) * 68.0f - ctrl.lantern_sway_vx * 11.5f) * dt;
@@ -592,7 +593,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
 
         physics::EnvironmentProbe eprobe{};
         if (cp->has_water) {
-            eprobe.water_y_mm = static_cast<std::int64_t>(std::llround(eff_wy_global * 1000.0));
+            eprobe.water_y_mm = eff_wy_mm;
         }
         eprobe.near_ladder_or_rope = near_ladder;
         eprobe.over_sediment_floor = cp->has_water;
@@ -717,7 +718,7 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
     static constexpr std::array<float, 5> kFanAngles = {-0.75f, -0.36f, 0.0f, 0.36f, 0.75f};
     for (float da : kFanAngles) {
         const float a = cam_yaw + da;
-        const float rx = std::sin(a), rz = -std::cos(a);
+        const float rx = det_sin_f(a), rz = -det_cos_f(a);
         for (float dist : {2.5f, max_sight_m}) {
             if (dist > max_sight_m + 0.01f) continue;
             // Verify clear visual line-of-sight from player's eyes.
@@ -879,7 +880,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
             const double dx_m = static_cast<double>(v_node.pos_mm.x - u_node.pos_mm.x) * 0.001;
             const double dy_m = static_cast<double>(v_node.pos_mm.y - u_node.pos_mm.y) * 0.001;
             const double dz_m = static_cast<double>(v_node.pos_mm.z - u_node.pos_mm.z) * 0.001;
-            const double dh_m = std::hypot(dx_m, dz_m);
+            const double dh_m = det_hypot_d(dx_m, dz_m);
 
             // Realistic retracing constraint: cannot walk straight up >1.35m of empty air without ladder/water.
             const bool can_traverse = (u_node.climb_or_swim || v_node.climb_or_swim) ||

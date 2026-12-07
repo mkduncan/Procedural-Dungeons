@@ -711,20 +711,19 @@ inline void append_hoist_cage_lift(std::vector<render::GpuPresentationVertex>& v
                     0.85f);
 }
 
-// Physically Telegraphed 35mm Protruding Stone Pressure Plate + Wall Dart Embrasure (§9.1.3)
+// Physically Telegraphed 35mm Protruding Stone Pressure Plate + Wall Dart Embrasure (§9.1.3, AP2-B15)
 inline void append_pressure_trap_plate(std::vector<render::GpuPresentationVertex>& verts,
                                        std::vector<std::uint32_t>& idx, float x, float floor_y, float z,
                                        bool disarmed) {
-    const float proud_h = disarmed ? 0.008f : 0.035f; // Visibly protruding 35 mm when armed.
-    // Recessed bronze bezel collar + chiseled stone trigger slab + caution rune inlay
-    append_box_mesh(verts, idx, x, floor_y + 0.012f, z, 0.68f, 0.015f, 0.68f, 3u, 0.64f, 0.48f, 0.24f, 0.18f);
-    append_box_mesh(verts, idx, x, floor_y + proud_h, z, 0.58f, proud_h, 0.58f, 1u, 0.68f, 0.62f, 0.52f, 0.20f);
+    const float proud_h = disarmed ? 0.005f : 0.035f; // Top surface sits at EXACTLY +35 mm proud when armed
+    const float half_h = proud_h * 0.5f;
+    // Recessed 5mm bronze bezel collar + chiseled stone trigger slab + flush caution rune inlay
+    append_box_mesh(verts, idx, x, floor_y + 0.0025f, z, 0.68f, 0.0025f, 0.68f, 3u, 0.64f, 0.48f, 0.24f, 0.18f);
+    append_box_mesh(verts, idx, x, floor_y + half_h, z, 0.58f, half_h, 0.58f, 1u, 0.68f, 0.62f, 0.52f, 0.20f);
     const float r_em = disarmed ? 0.28f : 1.38f;
     const float g_em = disarmed ? 1.25f : 0.52f;
-    append_box_mesh(verts, idx, x, floor_y + proud_h * 2.0f + 0.004f, z, 0.28f, 0.004f, 0.06f, 6u, r_em, g_em, 0.22f,
-                    0.80f);
-    append_box_mesh(verts, idx, x, floor_y + proud_h * 2.0f + 0.004f, z, 0.06f, 0.004f, 0.28f, 6u, r_em, g_em, 0.22f,
-                    0.80f);
+    append_box_mesh(verts, idx, x, floor_y + proud_h - 0.0005f, z, 0.28f, 0.0005f, 0.06f, 6u, r_em, g_em, 0.22f, 0.80f);
+    append_box_mesh(verts, idx, x, floor_y + proud_h - 0.0005f, z, 0.06f, 0.0005f, 0.28f, 6u, r_em, g_em, 0.22f, 0.80f);
 }
 
 // Conserved Hoek-Brown Roof-Breakout Talus Rubble Mound (§8.3.1)
@@ -771,7 +770,7 @@ inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVe
         const float y0 = arch_y(z0);
         const float y1 = arch_y(z1);
         const float ym = 0.5f * (y0 + y1);
-        const float seg_len = std::hypot(dz, y1 - y0);
+        const float seg_len = det_hypot_f(dz, y1 - y0);
         const float wz = dz / seg_len;
         const float wy = (y1 - y0) / seg_len;
         const float vz = -wy;
