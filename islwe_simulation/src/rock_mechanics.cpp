@@ -151,7 +151,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
             eval_one(i);
     }
 
-    // Collect collapse mutations as typed StateProposals and resolve via resolve_proposals_deterministic (§5.2)
+    // Collect collapse mutations as typed exclusive spatial StateProposals with real conflict_aabb (§5.2, AP2-C20)
     std::vector<world::StateProposal> proposals;
     for (std::size_t i = 0; i < n; ++i) {
         auto& sp = w.Rho.spans[i];
@@ -160,24 +160,57 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
         if (evals[i].precursor) {
             sp.precursor_pop_emitted = true;
             ++rep.precursor_pops;
+            // Emit one-shot precursor pop acoustic cue into Psi for audio/dust particles (§8.3.1, AP4-C5)
+            auto& psi = w.Psi.chunks[sp.chunk];
+            psi.chunk = sp.chunk;
+            psi.precursor_pop_this_tick = true;
         }
         if (evals[i].collapse) {
+            const std::int64_t r_mm = std::clamp<std::int64_t>(sp.span_mm / 3, 900LL, 3200LL);
             world::StateProposal prop{};
-            prop.proposer_id = StableId{0ull, static_cast<std::uint64_t>(i)};
+            prop.proposer_id = sp.id.is_null() ? StableId{0ull, static_cast<std::uint64_t>(i)} : sp.id;
+            prop.scope_id = StableId{static_cast<std::uint64_t>(sp.chunk.x),
+                                     static_cast<std::uint64_t>(sp.chunk.z) ^ (static_cast<std::uint64_t>(sp.chunk.y) << 32)};
             prop.priority = 1000u;
             prop.sequence = static_cast<std::uint64_t>(i);
+            prop.conflict_aabb = AabbMm{
+                Vec3Mm{sp.center_mm.x - r_mm, sp.center_mm.y - r_mm, sp.center_mm.z - r_mm},
+                Vec3Mm{sp.center_mm.x + r_mm, sp.center_mm.y + r_mm, sp.center_mm.z + r_mm}};
+            prop.exclusive_spatial = true;
             prop.payload_tag = "Dcal.RoofCollapse";
-            prop.exclusive_spatial = false;
             proposals.push_back(std::move(prop));
         }
         if (evals[i].rockburst) {
             sp.rockburst_triggered = true;
             ++rep.rockbursts;
+            // Deep-crustal brittle wall rockburst spall edits + Theta event + Psi impulse (§8.3.2, AP4-C5)
+            const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
+            const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);
+            const std::int64_t lz_mm = floor_mod(sp.center_mm.z, kChunkExtentMm);
+            w.Dcal.sdf_edits[sp.chunk].push_back(geometry::SdfEditDelta{
+                geometry::SdfEditKind::CarveSphere, Vec3Mm{lx_mm, ly_mm, lz_mm}, Vec3Mm{}, 650, 0, 0,
+                w.Omega.now.ticks});
+            w.Dcal.sdf_edits[sp.chunk].push_back(geometry::SdfEditDelta{
+                geometry::SdfEditKind::DepositTalus,
+                Vec3Mm{lx_mm, std::max<std::int64_t>(1000LL, ly_mm - 1800LL), lz_mm}, Vec3Mm{}, 650, 0, 0,
+                w.Omega.now.ticks});
+            w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
+                                 sp.center_mm, "Deep-crustal hoop-stress rockburst spall");
+            auto& psi = w.Psi.chunks[sp.chunk];
+            psi.chunk = sp.chunk;
+            psi.rockburst_this_tick = true;
+            psi.last_echo_delay_s = 0.04f;
+            psi.last_drumminess_ratio = 0.28f;
         }
     }
 
+    w.Rho.last_tick_accepted_proposals = 0u;
+    w.Rho.last_tick_rejected_proposals = 0u;
     if (!proposals.empty()) {
         const auto resolved = world::resolve_proposals_deterministic(std::move(proposals));
+        w.Rho.last_tick_accepted_proposals = static_cast<std::uint64_t>(resolved.accepted.size());
+        w.Rho.last_tick_rejected_proposals = static_cast<std::uint64_t>(resolved.rejected.size());
+        rep.rejected_proposals = static_cast<std::uint32_t>(resolved.rejected.size());
         for (const auto& acc : resolved.accepted) {
             const std::size_t idx = static_cast<std::size_t>(acc.sequence);
             auto& sp = w.Rho.spans[idx];

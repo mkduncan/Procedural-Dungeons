@@ -388,6 +388,207 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK_MSG(vr_e.ok && vr_e.actual_final_hash == s_e.expected_final_hash,
                   "Replay with set_tier/enable_grids/shore/craft failed bit-identity: " + vr_e.error);
     }
+
+    // 5.9 Commit G: Causal Genesis, Rumors, Exact Biomass Ledger, Regime Filtering, Queued Recipes, Caravans, R4 Demotion & Rescues
+    // Covers AP1-A1/B14/C1/C4, AP4-A6..A9/B9/C1..C3/C7/C8/D2/D4/E6/E8
+    {
+        // A. AP4-E6: Field-by-field catalog verification (12 species, 18 goods, 12 recipes, 3 reference cultures)
+        const auto& sp_cat = simulation::species_catalog();
+        const auto& gd_cat = simulation::goods_catalog();
+        const auto& rc_cat = simulation::recipes_catalog();
+        const auto& cult_cat = world::reference_cultures();
+        CHECK(sp_cat.size() == 12u && gd_cat.size() == 18u && rc_cat.size() == 12u && cult_cat.size() == 3u);
+        for (std::size_t i = 0; i < 12u; ++i) {
+            CHECK(sp_cat[i].id == i && !sp_cat[i].logical_id.empty() && sp_cat[i].trophic_level <= 2u &&
+                  sp_cat[i].adult_mass_mg > 0 && sp_cat[i].min_regime <= sp_cat[i].max_regime &&
+                  sp_cat[i].max_regime <= 5u);
+        }
+        for (std::size_t i = 0; i < 18u; ++i) {
+            CHECK(gd_cat[i].id == i && !gd_cat[i].logical_id.empty() && gd_cat[i].base_credits > 0 &&
+                  gd_cat[i].unit_mass_g > 0);
+        }
+        for (std::size_t i = 0; i < 12u; ++i) {
+            CHECK(rc_cat[i].id == i && !rc_cat[i].recipe_id.empty() && rc_cat[i].duration_ticks > 0 &&
+                  simulation::verify_recipe_gram_balance(rc_cat[i]));
+        }
+
+        // B. AP1-C1, AP4-C1, AP4-A6, AP4-A9, AP4-D2: Causal genesis varies with seed & years, instantiates all 4 conduits & stelae
+        const Seed128 s1 = seed128_from_u64(1111ull, 2222ull);
+        const Seed128 s2 = seed128_from_u64(3333ull, 4444ull);
+        world::World w_short = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+        world::World w_long = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+        world::World w_other = world::World::create(s2, *config::resolve_rule_stack("default", s2));
+        simulation::run_world_genesis(w_short, 100u);
+        simulation::run_world_genesis(w_long, 450u);
+        simulation::run_world_genesis(w_other, 250u);
+        CHECK_MSG(w_long.Theta.events.size() > w_short.Theta.events.size(),
+                  "history_years must causally scale genesis event count (AP4-C1)");
+        CHECK_MSG(w_long.Xi.holds[1].name != w_other.Xi.holds[1].name ||
+                      w_long.Xi.holds[1].chunk != w_other.Xi.holds[1].chunk ||
+                      w_long.Xi.holds[2].chunk != w_other.Xi.holds[2].chunk,
+                  "Distinct seeds must vary genesis hold placement/names (AP1-C1)");
+        CHECK(!w_long.Dcal.stelae.empty());
+        CHECK(!w_long.Dcal.sdf_edits.empty());
+        std::array<bool, 4> seen_conduit{};
+        for (const auto& cd : w_long.Hcal.conduits) {
+            if (static_cast<std::size_t>(cd.model) < 4u) seen_conduit[static_cast<std::size_t>(cd.model)] = true;
+        }
+        CHECK_MSG(seen_conduit[0] && seen_conduit[1] && seen_conduit[2] && seen_conduit[3],
+                  "run_world_genesis must instantiate all 4 HydraulicEdgeModelId conduit models (AP4-D2)");
+        // Strict verify_single_custodian_artifacts rejects broken event_chain
+        CHECK(simulation::verify_single_custodian_artifacts(w_long));
+        world::World w_bad_art = w_long;
+        w_bad_art.Theta.artifacts[0].event_chain.push_back(999999ull);
+        CHECK(!simulation::verify_single_custodian_artifacts(w_bad_art));
+
+        // C. AP1-A1: Finite-speed RumorPacket propagation into faction_knowledge (NOT instantaneous!)
+        const StableId f0_id = w_long.Sigma.factions[0].id;
+        const StableId f2_id = w_long.Sigma.factions[2].id;
+        const std::size_t f2_beliefs_0 = w_long.Kappa.faction_knowledge[f2_id].beliefs.size();
+        simulation::emit_rumor(w_long, w_long.E.entities[1].id, f0_id, f2_id, ChunkCoord3D{0, 0, 0},
+                               ChunkCoord3D{2, 0, 1}, "Chokedamp pocket spreading in south gallery");
+        simulation::step_epistemic_rumors(w_long, 100); // Dist=3 -> 1500 ms transit; NOT arrived yet!
+        CHECK_MSG(w_long.Kappa.faction_knowledge[f2_id].beliefs.size() == f2_beliefs_0,
+                  "RumorPacket arrived instantaneously instead of respecting finite transit delay (AP1-A1)");
+        simulation::step_epistemic_rumors(w_long, 2000);
+        CHECK_MSG(w_long.Kappa.faction_knowledge[f2_id].beliefs.size() > f2_beliefs_0,
+                  "RumorPacket failed to deliver to target faction_knowledge after transit delay (AP1-A1)");
+
+        // D. AP1-B14, AP4-A7, AP4-E8: Exact 0-mg biomass ledger, regime filtering, zero-flux stillness & bounded predators
+        {
+            world::World we = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+            // Shallow epikarst region (regime 0): abyssal_lithotroph (idx 1, min_regime=4) must NOT grow!
+            world::RegionEcology r0{};
+            r0.region_chunk = ChunkCoord3D{0, 0, 0};
+            r0.e_sulfide_iron = 120'000;
+            r0.e_detritus = 60'000;
+            r0.biomass_mg = {200'000, 10'000, 150'000, 0, 40'000, 30'000, 0, 0, 15'000, 12'000, 10'000, 0};
+            // Deep cratonic region (regime 4, y = -150*32.768m = -4915m): abyssal_lithotroph (idx 1) MUST grow!
+            world::RegionEcology r4{};
+            r4.region_chunk = ChunkCoord3D{0, -150, 0};
+            r4.e_radiolysis = 80'000;
+            r4.e_serpentinization_h2 = 80'000;
+            r4.biomass_mg = {50'000, 20'000, 0, 0, 0, 0, 0, 10'000, 0, 0, 0, 5'000};
+            // Zero-flux barren region -> exact stillness at 0
+            world::RegionEcology rz{};
+            rz.region_chunk = ChunkCoord3D{5, 0, 5};
+            we.Lambda.regions[r0.region_chunk] = r0;
+            we.Lambda.regions[r4.region_chunk] = r4;
+            we.Lambda.regions[rz.region_chunk] = rz;
+
+            auto sum_bio = [](const world::RegionEcology& r) -> std::int64_t {
+                std::int64_t s = 0;
+                for (std::int64_t m : r.biomass_mg) s += m;
+                return s;
+            };
+            const std::int64_t init0 = sum_bio(r0);
+            const std::int64_t init4 = sum_bio(r4);
+            for (int k = 0; k < 200; ++k) simulation::step_ecology(we, 1000);
+            const auto& out0 = we.Lambda.regions[r0.region_chunk];
+            const auto& out4 = we.Lambda.regions[r4.region_chunk];
+            const auto& outz = we.Lambda.regions[rz.region_chunk];
+
+            CHECK_MSG(sum_bio(out0) + out0.detritus_respiration_sink_mg - out0.cumulative_geochem_input_mg == init0,
+                      "Shallow region violated exact 0-mg biomass conservation ledger (AP1-B14)");
+            CHECK_MSG(sum_bio(out4) + out4.detritus_respiration_sink_mg - out4.cumulative_geochem_input_mg == init4,
+                      "Deep region violated exact 0-mg biomass conservation ledger (AP1-B14)");
+            CHECK_MSG(out0.biomass_mg[1] < r0.biomass_mg[1],
+                      "Out-of-regime abyssal_lithotroph grew in Epikarst regime 0 (AP4-A7)");
+            CHECK_MSG(out4.biomass_mg[1] > r4.biomass_mg[1],
+                      "In-regime abyssal_lithotroph failed to grow in Cratonic regime 4 (AP4-A7)");
+            CHECK_MSG(sum_bio(outz) == 0 && outz.cumulative_geochem_input_mg == 0,
+                      "Zero geochemical flux failed exact stillness (AP4-E8)");
+
+            // Bounded predator biomass check over 500 further steps
+            const std::int64_t pred_200 = out0.biomass_mg[8] + out0.biomass_mg[9] + out0.biomass_mg[10] + out0.biomass_mg[11];
+            for (int k = 0; k < 500; ++k) simulation::step_ecology(we, 1000);
+            const auto& out0_700 = we.Lambda.regions[r0.region_chunk];
+            const std::int64_t pred_700 =
+                out0_700.biomass_mg[8] + out0_700.biomass_mg[9] + out0_700.biomass_mg[10] + out0_700.biomass_mg[11];
+            const std::int64_t t0_700 =
+                out0_700.biomass_mg[0] + out0_700.biomass_mg[1] + out0_700.biomass_mg[2] + out0_700.biomass_mg[3];
+            CHECK_MSG(pred_700 < t0_700 && pred_700 < pred_200 * 4LL + 200'000LL,
+                      "Predator biomass grew unboundedly relative to producers (AP4-E8)");
+        }
+
+        // E. AP4-A8, AP4-C3: Queued duration_ticks recipe + moving & returning physical trade caravan (exact 0-g drift)
+        {
+            world::World wec = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+            simulation::run_world_genesis(wec, 100u);
+            const std::int64_t mass0 = simulation::total_economy_mass_g(wec);
+            const std::int64_t crafted0 = wec.Xi.total_crafted_recipes;
+            CHECK(simulation::queue_recipe_job(wec, 0u, 2u)); // smelt_iron, duration=30,000
+            CHECK(wec.Xi.active_jobs.size() == 1u && simulation::total_economy_mass_g(wec) == mass0);
+            simulation::step_economy(wec, 10'000);
+            CHECK(wec.Xi.active_jobs.size() == 1u && wec.Xi.total_crafted_recipes == crafted0 &&
+                  simulation::total_economy_mass_g(wec) == mass0);
+            simulation::step_economy(wec, 25'000);
+            CHECK(wec.Xi.active_jobs.empty() && wec.Xi.total_crafted_recipes == crafted0 + 1 &&
+                  simulation::total_economy_mass_g(wec) == mass0);
+
+            // Physical caravan moves across chunks & returns cargo if destination hold vanishes!
+            const std::int64_t src_iron_before = wec.Xi.holds[0].goods_units[8];
+            CHECK(simulation::dispatch_trade_caravan(wec, 0u, 1u, 8u, 3));
+            CHECK(wec.Xi.caravans.size() == 1u && simulation::total_economy_mass_g(wec) == mass0);
+            // Delete destination hold while caravan is in transit -> must reverse & return cargo to hold 0!
+            const std::int64_t removed_hold_mass = [&]() {
+                std::int64_t g = 0;
+                for (std::size_t k = 0; k < 18u; ++k) g += wec.Xi.holds[1].goods_units[k] * gd_cat[k].unit_mass_g;
+                return g;
+            }();
+            wec.Xi.holds.erase(wec.Xi.holds.begin() + 1);
+            for (int k = 0; k < 20 && !wec.Xi.caravans.empty(); ++k) simulation::step_economy(wec, 1000);
+            CHECK_MSG(wec.Xi.caravans.empty() && wec.Xi.holds[0].goods_units[8] == src_iron_before &&
+                          simulation::total_economy_mass_g(wec) == mass0 - removed_hold_mass,
+                      "Caravan with missing destination failed to return cargo conserving exact mass (AP4-C3)");
+        }
+
+        // F. AP1-C4, AP4-C2: Real R4 -> R2 demotion collapses FlashFloodGrid & SpatialGasGrid conserving 100% water & gas
+        {
+            world::World wt = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+            simulation::run_world_genesis(wt, 100u);
+            const ChunkCoord3D rc = wt.Hcal.chambers[0].chunk;
+            simulation::transition_region_tier(wt, rc, world::RealizationTier::R4);
+            CHECK(wt.Hcal.gas_grids.count(rc) == 1u);
+            (void)simulation::inject_flash_flood_surge(wt, 0u, rc, 12, 12, 250'000LL, 0u);
+            const std::int64_t w_before = simulation::total_hydro_water_mL(wt);
+            const std::int64_t o2_grid_before = simulation::total_spatial_gas_umol(wt, world::GasSpecies::O2);
+            simulation::transition_region_tier(wt, rc, world::RealizationTier::R2);
+            CHECK(wt.Hcal.surge_grids.count(rc) == 0u && wt.Hcal.gas_grids.count(rc) == 0u);
+            CHECK_MSG(simulation::total_hydro_water_mL(wt) == w_before,
+                      "R4->R2 surge grid demotion lost water_mL (AP4-C2)");
+            const std::int64_t o2_ch_after =
+                wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] + wt.Hcal.chambers[0].gas_umol[2][1];
+            CHECK_MSG(o2_ch_after == o2_grid_before, "R4->R2 gas grid demotion lost O2 moles (AP4-C2)");
+        }
+
+        // G. AP4-C7, AP4-C8, AP4-D4: Stock-deducted moving rescue expedition, Kappa_a parchment map & TurnBased ClockSession
+        {
+            world::World wx = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+            simulation::run_world_genesis(wx, 100u);
+            const std::int64_t exp_mass_before = simulation::total_economy_mass_g(wx);
+            const ChunkCoord3D c0 = wx.Xi.holds[0].chunk;
+            const ChunkCoord3D c1 = wx.Xi.holds[1].chunk;
+            CHECK(simulation::schedule_hold_expedition(wx, 0u, {c0, c1}, 10'000));
+            // Collapse span in c1 -> expedition becomes trapped causally!
+            wx.Rho.spans[1].collapsed = true;
+            wx.Omega.now.ticks = 30'000;
+            const std::int64_t pitons_before = wx.Xi.holds[0].goods_units[13];
+            const std::uint32_t disp = simulation::step_expeditions_and_rescues(wx);
+            CHECK_MSG(disp >= 1u && wx.Xi.holds[0].goods_units[13] < pitons_before &&
+                          simulation::total_economy_mass_g(wx) == exp_mass_before,
+                      "Rescue expedition must physically deduct supplies from hold conserving mass (AP4-C7)");
+
+            // acquire_map command persists subjective Kappa_a parchment map & TurnBased advance_turn advances exact ms
+            simulation::apply_recorded_command(wx, simulation::RecordedCommand{wx.Omega.now, "acquire_map", 0, 0, 0, 0, c0, "North tunnel"});
+            const ObjectId pid = wx.E.entities[0].id;
+            CHECK(!wx.Kappa.agent_knowledge[pid].maps.empty());
+            simulation::ClockSession tclk(simulation::ClockDriverKind::TurnBased, 50);
+            const std::int64_t t0 = wx.Omega.now.ticks;
+            tclk.advance_turn(wx, 500);
+            CHECK(wx.Omega.now.ticks == t0 + 500 && tclk.total_steps() == 10u);
+        }
+    }
 }
 
 } // namespace islwe::tests

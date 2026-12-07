@@ -818,15 +818,9 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
     const auto w = philox4x32_10(st.counter, st.key);
     increment_philox_counter(st.counter);
 
-    static constexpr std::array<const char*, 3> kDelverNames = {"Khar-Dum", "Varn-Hold", "Durn-Delve"};
-    static constexpr std::array<const char*, 3> kDeepfolkNames = {"Sael-Vora", "Thul-Nai", "Orel-Vein"};
-    static constexpr std::array<const char*, 3> kWardenNames = {"Ironwatch", "Deepgate", "Stoneward"};
-    if (culture == world::CultureId::Delver)
-        sp.name = kDelverNames[w[0] % 3u];
-    else if (culture == world::CultureId::Deepfolk)
-        sp.name = kDeepfolkNames[w[0] % 3u];
-    else
-        sp.name = kWardenNames[w[0] % 3u];
+    // Derive settlement hold name directly from canonical kReferenceCultures profile (§10.4, AP4-A9)
+    const auto& cprof = world::culture_profile(culture);
+    sp.name = std::string(cprof.hold_names[w[0] % cprof.hold_names.size()]);
 
     // Bridge crosses perpendicular to actual river channel tangent
     const Vec3Mm bridge_dir_q16{-river_dir_q16.z, 0, river_dir_q16.x};

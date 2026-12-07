@@ -1575,6 +1575,10 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i32_le(b, ch.temperature_mK);
         append_i32_le(b, ch.pressure_Pa);
         append_i32_le(b, ch.silt_turbidity_q16);
+        append_i32_le(b, ch.scent_intensity_q16);
+        append_i64_le(b, ch.scent_source_chunk.x);
+        append_i64_le(b, ch.scent_source_chunk.y);
+        append_i64_le(b, ch.scent_source_chunk.z);
         b.push_back(static_cast<std::uint8_t>((ch.sealed ? 1u : 0u) | (ch.vented ? 2u : 0u) |
                                               (ch.exposes_sulfide ? 4u : 0u) | (ch.exposes_coal ? 8u : 0u)));
         for (int z = 0; z < 3; ++z)
@@ -1679,6 +1683,18 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, gl.end_mm.y);
         append_i64_le(b, gl.end_mm.z);
         append_i32_le(b, gl.length_mm);
+    }
+    append_u64_le(b, w.Dcal.stelae.size());
+    for (const auto& st : w.Dcal.stelae) {
+        append_stable_id_le(b, st.id);
+        append_i64_le(b, st.chunk.x);
+        append_i64_le(b, st.chunk.y);
+        append_i64_le(b, st.chunk.z);
+        append_i64_le(b, st.local_mm.x);
+        append_i64_le(b, st.local_mm.y);
+        append_i64_le(b, st.local_mm.z);
+        append_u64_le(b, st.event_seq);
+        append_str_le(b, st.inscription);
     }
 
     // A (Anchors)
@@ -1792,14 +1808,42 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             append_i64_le(b, vc.z);
         }
     }
+    append_u64_le(b, w.Kappa.faction_knowledge.size());
+    for (const auto& [fid, fk] : w.Kappa.faction_knowledge) {
+        append_stable_id_le(b, fid);
+        append_u64_le(b, fk.beliefs.size());
+        for (const auto& bl : fk.beliefs) {
+            append_stable_id_le(b, bl.subject_id);
+            append_i64_le(b, bl.believed_chunk.x);
+            append_i64_le(b, bl.believed_chunk.y);
+            append_i64_le(b, bl.believed_chunk.z);
+            append_str_le(b, bl.claim);
+            append_i32_le(b, bl.confidence_q16);
+            append_i64_le(b, bl.last_updated.ticks);
+            b.push_back(bl.stale_or_distorted ? 1u : 0u);
+        }
+        append_u64_le(b, fk.visited_chunks.size());
+        for (const auto& vc : fk.visited_chunks) {
+            append_i64_le(b, vc.x);
+            append_i64_le(b, vc.y);
+            append_i64_le(b, vc.z);
+        }
+    }
     append_u64_le(b, w.Kappa.in_flight_rumors.size());
     for (const auto& rm : w.Kappa.in_flight_rumors) {
         append_stable_id_le(b, rm.origin_agent);
+        append_stable_id_le(b, rm.origin_faction);
+        append_stable_id_le(b, rm.target_faction);
         append_str_le(b, rm.claim);
         append_i64_le(b, rm.chunk.x);
         append_i64_le(b, rm.chunk.y);
         append_i64_le(b, rm.chunk.z);
+        append_i64_le(b, rm.target_chunk.x);
+        append_i64_le(b, rm.target_chunk.y);
+        append_i64_le(b, rm.target_chunk.z);
         append_i32_le(b, rm.hops);
+        append_i64_le(b, rm.transit_ticks_remaining);
+        append_i32_le(b, rm.confidence_q16);
         append_i64_le(b, rm.emitted_at.ticks);
     }
 
@@ -1815,6 +1859,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, reg.e_detritus);
         for (std::int64_t bm : reg.biomass_mg)
             append_i64_le(b, bm);
+        append_i64_le(b, reg.cumulative_geochem_input_mg);
+        append_i64_le(b, reg.detritus_respiration_sink_mg);
         append_i64_le(b, reg.mycelial_vibration_tick);
         append_i64_le(b, reg.mycelial_vibration_src.x);
         append_i64_le(b, reg.mycelial_vibration_src.y);
@@ -1844,6 +1890,22 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, cv.current_chunk.x);
         append_i64_le(b, cv.current_chunk.y);
         append_i64_le(b, cv.current_chunk.z);
+        append_u64_le(b, cv.route.size());
+        for (const auto& rc : cv.route) {
+            append_i64_le(b, rc.x);
+            append_i64_le(b, rc.y);
+            append_i64_le(b, rc.z);
+        }
+        append_u64_le(b, cv.route_index);
+        b.push_back(cv.returning ? 1u : 0u);
+    }
+    append_u64_le(b, w.Xi.active_jobs.size());
+    for (const auto& jb : w.Xi.active_jobs) {
+        append_stable_id_le(b, jb.job_id);
+        append_u64_le(b, jb.hold_index);
+        b.push_back(jb.recipe_id);
+        append_i64_le(b, jb.remaining_ticks);
+        append_i64_le(b, jb.committed_input_mass_g);
     }
     append_i64_le(b, w.Xi.total_crafted_recipes);
 
@@ -1919,6 +1981,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, fs.threshold_q16);
         append_i64_le(b, fs.last_tremor_tick);
     }
+    append_u64_le(b, w.Rho.last_tick_accepted_proposals);
+    append_u64_le(b, w.Rho.last_tick_rejected_proposals);
 
     // Rcal
     append_u64_le(b, w.Rcal.regions.size());
@@ -1993,15 +2057,21 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
 
     // Hcal
     std::uint64_t n = 0;
-    if (!rd.read_u64(n) || !rd.check_count(n, 281u)) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 309u : 281u)) return fail();
     w.Hcal.chambers.resize(static_cast<std::size_t>(n));
     for (auto& ch : w.Hcal.chambers) {
         std::uint8_t fl = 0;
         if (!rd.read_id(ch.id) || !rd.read_i64(ch.chunk.x) || !rd.read_i64(ch.chunk.y) || !rd.read_i64(ch.chunk.z) ||
             !rd.read_i64(ch.floor_y_mm) || !rd.read_i64(ch.ceil_y_mm) || !rd.read_i64(ch.capacity_mL) ||
             !rd.read_i64(ch.water_mL) || !rd.read_i32(ch.pH_q8) || !rd.read_i32(ch.temperature_mK) ||
-            !rd.read_i32(ch.pressure_Pa) || !rd.read_i32(ch.silt_turbidity_q16) || !rd.read_u8(fl))
+            !rd.read_i32(ch.pressure_Pa) || !rd.read_i32(ch.silt_turbidity_q16))
             return fail();
+        if (is_wld3) {
+            if (!rd.read_i32(ch.scent_intensity_q16) || !rd.read_i64(ch.scent_source_chunk.x) ||
+                !rd.read_i64(ch.scent_source_chunk.y) || !rd.read_i64(ch.scent_source_chunk.z))
+                return fail();
+        }
+        if (!rd.read_u8(fl)) return fail();
         ch.sealed = (fl & 1u) != 0;
         ch.vented = (fl & 2u) != 0;
         ch.exposes_sulfide = (fl & 4u) != 0;
@@ -2116,6 +2186,16 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             !rd.read_i64(gl.start_mm.z) || !rd.read_i64(gl.end_mm.x) || !rd.read_i64(gl.end_mm.y) ||
             !rd.read_i64(gl.end_mm.z) || !rd.read_i32(gl.length_mm))
             return fail();
+    }
+    if (is_wld3) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 76u)) return fail();
+        w.Dcal.stelae.resize(static_cast<std::size_t>(n));
+        for (auto& st : w.Dcal.stelae) {
+            if (!rd.read_id(st.id) || !rd.read_i64(st.chunk.x) || !rd.read_i64(st.chunk.y) || !rd.read_i64(st.chunk.z) ||
+                !rd.read_i64(st.local_mm.x) || !rd.read_i64(st.local_mm.y) || !rd.read_i64(st.local_mm.z) ||
+                !rd.read_u64(st.event_seq) || !rd.read_str(st.inscription))
+                return fail();
+        }
     }
 
     // A
@@ -2239,18 +2319,42 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         }
     }
     if (is_wld3) {
-        if (!rd.read_u64(n) || !rd.check_count(n, 56u, 100'000ull)) return fail();
+        if (!rd.read_u64(n) || !rd.check_count(n, 32u, 100'000ull)) return fail();
+        for (std::uint64_t i = 0; i < n; ++i) {
+            StableId fid{};
+            std::uint64_t nb = 0, nvc = 0;
+            if (!rd.read_id(fid) || !rd.read_u64(nb) || !rd.check_count(nb, 57u, 100'000ull)) return fail();
+            auto& fk = w.Kappa.faction_knowledge[fid];
+            fk.agent_id = fid;
+            fk.beliefs.resize(static_cast<std::size_t>(nb));
+            for (auto& bl : fk.beliefs) {
+                std::uint8_t st = 0;
+                if (!rd.read_id(bl.subject_id) || !rd.read_i64(bl.believed_chunk.x) || !rd.read_i64(bl.believed_chunk.y) ||
+                    !rd.read_i64(bl.believed_chunk.z) || !rd.read_str(bl.claim) || !rd.read_i32(bl.confidence_q16) ||
+                    !rd.read_i64(bl.last_updated.ticks) || !rd.read_u8(st))
+                    return fail();
+                bl.stale_or_distorted = (st != 0);
+            }
+            if (!rd.read_u64(nvc) || !rd.check_count(nvc, 24u, 262'144ull)) return fail();
+            fk.visited_chunks.resize(static_cast<std::size_t>(nvc));
+            for (auto& vc : fk.visited_chunks) {
+                if (!rd.read_i64(vc.x) || !rd.read_i64(vc.y) || !rd.read_i64(vc.z)) return fail();
+            }
+        }
+        if (!rd.read_u64(n) || !rd.check_count(n, 124u, 100'000ull)) return fail();
         w.Kappa.in_flight_rumors.resize(static_cast<std::size_t>(n));
         for (auto& rm : w.Kappa.in_flight_rumors) {
-            if (!rd.read_id(rm.origin_agent) || !rd.read_str(rm.claim) || !rd.read_i64(rm.chunk.x) ||
-                !rd.read_i64(rm.chunk.y) || !rd.read_i64(rm.chunk.z) || !rd.read_i32(rm.hops) ||
-                !rd.read_i64(rm.emitted_at.ticks))
+            if (!rd.read_id(rm.origin_agent) || !rd.read_id(rm.origin_faction) || !rd.read_id(rm.target_faction) ||
+                !rd.read_str(rm.claim) || !rd.read_i64(rm.chunk.x) || !rd.read_i64(rm.chunk.y) ||
+                !rd.read_i64(rm.chunk.z) || !rd.read_i64(rm.target_chunk.x) || !rd.read_i64(rm.target_chunk.y) ||
+                !rd.read_i64(rm.target_chunk.z) || !rd.read_i32(rm.hops) || !rd.read_i64(rm.transit_ticks_remaining) ||
+                !rd.read_i32(rm.confidence_q16) || !rd.read_i64(rm.emitted_at.ticks))
                 return fail();
         }
     }
 
     // Lambda
-    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 184u : 152u)) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 200u : 152u)) return fail();
     for (std::uint64_t i = 0; i < n; ++i) {
         ChunkCoord3D cc{};
         if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) return fail();
@@ -2262,7 +2366,8 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         for (auto& bm : reg.biomass_mg)
             if (!rd.read_i64(bm)) return fail();
         if (is_wld3) {
-            if (!rd.read_i64(reg.mycelial_vibration_tick) || !rd.read_i64(reg.mycelial_vibration_src.x) ||
+            if (!rd.read_i64(reg.cumulative_geochem_input_mg) || !rd.read_i64(reg.detritus_respiration_sink_mg) ||
+                !rd.read_i64(reg.mycelial_vibration_tick) || !rd.read_i64(reg.mycelial_vibration_src.x) ||
                 !rd.read_i64(reg.mycelial_vibration_src.y) || !rd.read_i64(reg.mycelial_vibration_src.z))
                 return fail();
         }
@@ -2278,7 +2383,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         for (auto& u : h.goods_units)
             if (!rd.read_i64(u)) return fail();
     }
-    if (!rd.read_u64(n) || !rd.check_count(n, 89u)) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 106u : 89u)) return fail();
     w.Xi.caravans.resize(static_cast<std::size_t>(n));
     for (auto& cv : w.Xi.caravans) {
         if (!rd.read_id(cv.caravan_id) || !rd.read_id(cv.from_hold) || !rd.read_id(cv.to_hold) ||
@@ -2286,6 +2391,29 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             !rd.read_i64(cv.remaining_ticks) || !rd.read_i64(cv.current_chunk.x) || !rd.read_i64(cv.current_chunk.y) ||
             !rd.read_i64(cv.current_chunk.z))
             return fail();
+        if (is_wld3) {
+            std::uint64_t nr = 0, ridx = 0;
+            std::uint8_t ret = 0;
+            if (!rd.read_u64(nr) || !rd.check_count(nr, 24u, 10'000ull)) return fail();
+            cv.route.resize(static_cast<std::size_t>(nr));
+            for (auto& rc : cv.route) {
+                if (!rd.read_i64(rc.x) || !rd.read_i64(rc.y) || !rd.read_i64(rc.z)) return fail();
+            }
+            if (!rd.read_u64(ridx) || !rd.read_u8(ret)) return fail();
+            cv.route_index = static_cast<std::size_t>(ridx);
+            cv.returning = (ret != 0u);
+        }
+    }
+    if (is_wld3) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 41u)) return fail();
+        w.Xi.active_jobs.resize(static_cast<std::size_t>(n));
+        for (auto& jb : w.Xi.active_jobs) {
+            std::uint64_t hi = 0;
+            if (!rd.read_id(jb.job_id) || !rd.read_u64(hi) || !rd.read_u8(jb.recipe_id) || jb.recipe_id >= 12u ||
+                !rd.read_i64(jb.remaining_ticks) || !rd.read_i64(jb.committed_input_mass_g))
+                return fail();
+            jb.hold_index = static_cast<std::size_t>(hi);
+        }
     }
     if (!rd.read_i64(w.Xi.total_crafted_recipes)) return fail();
 
@@ -2361,6 +2489,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 !rd.read_i64(fs.chunk.z) || !rd.read_i64(fs.accumulated_strain_q16) || !rd.read_i64(fs.threshold_q16) ||
                 !rd.read_i64(fs.last_tremor_tick))
                 return fail();
+        }
+        if (!rd.read_u64(w.Rho.last_tick_accepted_proposals) || !rd.read_u64(w.Rho.last_tick_rejected_proposals)) {
+            return fail();
         }
     }
 

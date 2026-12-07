@@ -747,6 +747,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
     const std::size_t n = w.Hcal.chambers.size();
     struct AmdMark {
         bool reacted{false};
+        bool damp{false};
         bool acidic{false};
         ChunkCoord3D chunk{};
     };
@@ -754,19 +755,30 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
 
     auto eval_ch = [&](std::size_t i) {
         auto& ch = w.Hcal.chambers[i];
-        if (!ch.exposes_sulfide && !ch.exposes_coal) return;
-        if (ch.water_mL <= 0) return;
+        const bool is_damp = (ch.water_mL > 0);
+        if (!ch.exposes_sulfide && !ch.exposes_coal) {
+            marks[i] = AmdMark{false, is_damp, is_damp && ch.pH_q8 < 1152, ch.chunk};
+            return;
+        }
+        if (ch.water_mL <= 0) {
+            marks[i] = AmdMark{false, false, false, ch.chunk};
+            return;
+        }
         const std::int64_t o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)];
-        if (o2 <= 0) return;
+        if (o2 <= 0) {
+            marks[i] = AmdMark{false, is_damp, ch.pH_q8 < 1152, ch.chunk};
+            return;
+        }
 
-        // Pyrite oxidation lowers pH_q8 toward 563.1024 (2.20.4.00) and releases exothermic heat (§8.1)
+        // Pyrite oxidation lowers pH_q8 linearly with dt_ms (exact step-size invariance: 20x50ms == 1x1000ms, AP4-E9)
         const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
         if (ch.pH_q8 > target_pH_q8) {
-            const std::int32_t drop = std::max<std::int32_t>(1, (dt_ms * 4) / 1000);
+            const std::int32_t drop = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 40LL) / 1000LL);
             ch.pH_q8 = std::max(target_pH_q8, ch.pH_q8 - drop);
         }
-        ch.temperature_mK = std::min<std::int32_t>(330'000, ch.temperature_mK + std::max<std::int32_t>(1, dt_ms / 100));
-        marks[i] = AmdMark{true, ch.pH_q8 < 1152, ch.chunk};
+        const std::int32_t heat_inc = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 20LL) / 1000LL);
+        ch.temperature_mK = std::min<std::int32_t>(330'000, ch.temperature_mK + heat_inc);
+        marks[i] = AmdMark{true, true, ch.pH_q8 < 1152, ch.chunk};
     };
 
     if (jobs && jobs->worker_count() > 1u && n >= 2u) {
@@ -776,24 +788,61 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
             eval_ch(i);
     }
 
+    const std::int32_t base_corr = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 20LL) / 1000LL);
     for (std::size_t i = 0; i < n; ++i) {
-        if (!marks[i].reacted) continue;
-        // Precipitate yellowboy ochre crust onto surface channel M
-        auto& surf = w.M.chunks[marks[i].chunk];
-        surf.chunk = marks[i].chunk;
-        surf.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
-            std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + 256u));
+        if (marks[i].reacted) {
+            // Precipitate yellowboy ochre crust onto surface channel M
+            auto& surf = w.M.chunks[marks[i].chunk];
+            surf.chunk = marks[i].chunk;
+            surf.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
+                std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + 256u));
+        }
 
-        // Accelerate Rho iron corrosion 6x when acidic (pH < 4.5 -> pH_q8 < 1152)
-        if (marks[i].acidic) {
+        // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§8.3.2, AP4-C4)
+        if (marks[i].damp && base_corr > 0) {
+            const std::int32_t corr_step = marks[i].acidic ? (base_corr * 6) : base_corr;
             for (auto& sp : w.Rho.spans) {
-                if (sp.chunk == marks[i].chunk) {
-                    sp.iron_corrosion_u16 = std::min<std::int32_t>(
-                        65535, sp.iron_corrosion_u16 + 6 * std::max<std::int32_t>(1, dt_ms / 50));
+                if (sp.chunk != marks[i].chunk) continue;
+                sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + corr_step);
+                if (sp.iron_corrosion_u16 >= 49'152) {
+                    // Severe iron corrosion (>= 75%) seizes iron portcullis gates & weakens corroded bolts (AP4-C4)
+                    w.Dcal.door_states[sp.id] = false;
+                    for (auto& edge : w.Gamma.edges) {
+                        if (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk &&
+                            edge.has_door) {
+                            edge.door_open = false;
+                            edge.blocked = true;
+                        }
+                    }
+                    if (!sp.collapsed && sp.shoring_support_mm > 0) {
+                        sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - 2);
+                    }
                 }
             }
         }
     }
+}
+
+void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16) {
+    const std::int32_t clamped = std::clamp<std::int32_t>(intensity_q16, 0, 65536);
+    for (auto& ch : w.Hcal.chambers) {
+        if (ch.chunk == chunk) {
+            ch.scent_intensity_q16 = std::max(ch.scent_intensity_q16, clamped);
+            ch.scent_source_chunk = chunk;
+            return;
+        }
+    }
+}
+
+std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D observer_chunk,
+                                       ChunkCoord3D* source_chunk_out) noexcept {
+    for (const auto& ch : w.Hcal.chambers) {
+        if (ch.chunk == observer_chunk) {
+            if (source_chunk_out) *source_chunk_out = ch.scent_source_chunk;
+            return ch.scent_intensity_q16;
+        }
+    }
+    return 0;
 }
 
 void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
@@ -802,12 +851,21 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
 
     // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§8.2)
     // Conserves exact total umol per species. Each chamber is strictly independent -> data-parallel.
-    auto stratify_ch = [&](std::size_t ci) {
+    const std::int64_t gas_scale = static_cast<std::int64_t>(w.Omega.rules.gameplay.gas_emission_scale_u16);
+    auto stratify_ch = [&, gas_scale](std::size_t ci) {
         auto& ch = w.Hcal.chambers[ci];
-        // Desorb CH4 firedamp in coal-measure chambers into Zone 2
-        if (ch.exposes_coal) {
-            ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] +=
-                std::max<std::int64_t>(1LL, dt_ms * 8LL);
+        // Desorb CH4 firedamp in coal-measure chambers into Zone 2, scaled by gameplay.gas_emission_scale_u16 (AP1-C3)
+        if (ch.exposes_coal && gas_scale > 0) {
+            const std::int64_t emit = (static_cast<std::int64_t>(dt_ms) * 8LL * gas_scale) / 32768LL;
+            if (emit > 0) {
+                ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += emit;
+            }
+        }
+        // Gentle scent decay over time
+        if (ch.scent_intensity_q16 > 0) {
+            const std::int32_t decay = static_cast<std::int32_t>(
+                std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(ch.scent_intensity_q16) * dt_ms) / 120'000LL));
+            ch.scent_intensity_q16 = std::max<std::int32_t>(0, ch.scent_intensity_q16 - decay);
         }
 
         for (int s = 0; s < 8; ++s) {
@@ -895,12 +953,57 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                     recv.gas_umol[1][s] += adv_umol;
                 }
             }
+            // Advect olfaction scent plume strictly downwind along conduit air flux (§10.4, AP4-C6)
+            if (donor.scent_intensity_q16 > 64) {
+                const std::int64_t scent_frac_bp =
+                    std::clamp<std::int64_t>((abs_q * dt_ms) / 4'000LL, 250LL, 5'000LL);
+                const std::int32_t sent =
+                    static_cast<std::int32_t>((static_cast<std::int64_t>(donor.scent_intensity_q16) * scent_frac_bp) /
+                                              10'000LL);
+                if (sent > 0) {
+                    const std::int32_t new_recv = std::min<std::int32_t>(65536, recv.scent_intensity_q16 + sent);
+                    if (new_recv > recv.scent_intensity_q16) {
+                        recv.scent_intensity_q16 = new_recv;
+                        recv.scent_source_chunk = donor.scent_source_chunk;
+                    }
+                }
+            }
         }
 
-        // Turbulent airflow mixes zones when strong draft exists
-        if (abs_dp > 25) {
-            const std::int64_t mix_bp = std::min<std::int64_t>(500LL, (abs_dp * dt_ms) / 2000LL);
-            auto mix_chamber = [mix_bp](world::HydroChamberNode& ch) {
+        // Reynolds / Richardson turbulent vertical mixing (§8.2.4, AP4-B8):
+        // Re = v_air * D_h / nu_air (D_h = 2,000 mm, nu_air = 15 mm^2/s); mixing triggers when Re > 2,300
+        // and scales inversely with buoyancy Richardson stability number Ri = g*H*(delta_rho/rho) / v^2.
+        const std::int64_t abs_q_air = (q_air >= 0) ? q_air : -q_air;
+        const std::int64_t v_air_mm_s = std::min<std::int64_t>(20'000LL, abs_q_air * 2LL);
+        const std::int64_t reynolds = (v_air_mm_s * 2'000LL) / 15LL;
+        if (reynolds > 2'300LL) {
+            const std::int64_t re_ratio_q16 = std::min<std::int64_t>(
+                (reynolds * 65536LL) / 2'300LL, 65536LL * 256LL);
+            const std::int64_t shear_q16 = math::sqrt_q16(re_ratio_q16);
+            auto mix_chamber = [&](world::HydroChamberNode& ch) {
+                auto zone_molar_centi = [&](int z) noexcept -> std::int64_t {
+                    std::int64_t tot = 0, weighted = 0;
+                    for (int s = 0; s < 8; ++s) {
+                        const std::int64_t m = std::max<std::int64_t>(0LL, ch.gas_umol[z][s]);
+                        tot += m;
+                        weighted += m * kMolarMassCenti[static_cast<std::size_t>(s)];
+                    }
+                    return (tot > 0) ? (weighted / tot) : 2897LL;
+                };
+                const std::int64_t m0 = zone_molar_centi(0);
+                const std::int64_t m2 = zone_molar_centi(2);
+                const std::int64_t delta_m = std::max<std::int64_t>(0LL, m0 - m2); // Positive when stably stratified
+                const std::int64_t h_m = std::clamp<std::int64_t>((ch.ceil_y_mm - ch.floor_y_mm) / 1000LL, 2LL, 40LL);
+                const std::int64_t v2_scaled = std::max<std::int64_t>(100LL, (v_air_mm_s * v_air_mm_s) / 1000LL);
+                // Ri_q16 = g(9.81) * H_m * (delta_m / 2897) / v_m_s^2 * 65536
+                const std::int64_t ri_q16 = std::min<std::int64_t>(
+                    655'360LL, (9'810LL * h_m * delta_m * 65536LL) / (2'897LL * v2_scaled));
+                // Miles-Howard damping: full shear mixing for Ri < 0.25 (16384), attenuated by 1/(1 + 4*Ri) above
+                const std::int64_t damp_den = 65536LL + ((ri_q16 > 16384LL) ? (4LL * (ri_q16 - 16384LL)) : 0LL);
+                const std::int64_t eff_shear_q16 = (shear_q16 * 65536LL) / damp_den;
+                const std::int64_t mix_bp = std::clamp<std::int64_t>(
+                    (eff_shear_q16 * static_cast<std::int64_t>(dt_ms)) / 120'000LL, 0LL, 500LL);
+                if (mix_bp <= 0) return;
                 for (int s = 0; s < 8; ++s) {
                     const std::int64_t avg = (ch.gas_umol[0][s] + ch.gas_umol[1][s] + ch.gas_umol[2][s]) / 3LL;
                     const std::int64_t d0 = ((avg - ch.gas_umol[0][s]) * mix_bp) / 10000LL;

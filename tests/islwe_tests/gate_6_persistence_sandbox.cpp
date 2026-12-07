@@ -7,6 +7,7 @@
 #include "islwe/core/types.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/persistence/lz_block.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/tools/tools_common.hpp"
 #include "islwe/world/channels.hpp"
@@ -211,8 +212,18 @@ void gate_6_persistence_crash_recovery_sandbox() {
         pm.contains_outdated_drift = true;
         ak.maps.push_back(std::move(pm));
     }
-    w.Kappa.in_flight_rumors.push_back(
-        world::RumorPacket{StableId{11, 22}, "Vein in drift 4", ChunkCoord3D{3, -2, 1}, 2, WorldTime{100}});
+    {
+        world::RumorPacket rp{};
+        rp.origin_agent = StableId{11, 22};
+        rp.claim = "Vein in drift 4";
+        rp.chunk = ChunkCoord3D{3, -2, 1};
+        rp.target_chunk = ChunkCoord3D{0, 0, 0};
+        rp.hops = 2;
+        rp.transit_ticks_remaining = 400;
+        rp.confidence_q16 = 45'000;
+        rp.emitted_at = WorldTime{100};
+        w.Kappa.in_flight_rumors.push_back(std::move(rp));
+    }
     if (!w.Lambda.regions.empty()) {
         auto& reg = w.Lambda.regions.begin()->second;
         reg.mycelial_vibration_tick = 777;
@@ -858,6 +869,31 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK(reopened->world_checkpoint_hash() == cp_before);
         auto after_drop_ps = reopened->load_player_state();
         CHECK(after_drop_ps.has_value() && after_drop_ps->macro_shift == ps.macro_shift);
+
+        // Commit G WLD3 round-trip: stelae, scent, faction_knowledge, rumors, ecology ledger, active_jobs & caravan routes
+        world::World wg = world::World::create(seed, rs);
+        simulation::run_world_genesis(wg, 200u);
+        simulation::inject_chamber_scent(wg, wg.Hcal.chambers[0].chunk, 44'000);
+        CHECK(simulation::queue_recipe_job(wg, 0u, 2u));
+        CHECK(simulation::dispatch_trade_caravan(wg, 0u, 1u, 8u, 2));
+        simulation::step_ecology(wg, 1000);
+        const auto wg_hash = wg.compute_authoritative_hash();
+        const auto wg_path = tmp_dir / "wld3_commit_g_roundtrip.islwe";
+        auto scg = persistence::SaveContainer::create_new(wg_path, wg.Omega.world_id, seed);
+        CHECK(scg.has_value() && scg->save_world_snapshot(wg, true).has_value());
+        auto rcg = persistence::SaveContainer::open_existing(wg_path);
+        CHECK(rcg.has_value());
+        auto wg_loaded = rcg->load_world_snapshot();
+        CHECK(wg_loaded.has_value());
+        if (wg_loaded) {
+            CHECK_MSG(wg_loaded->compute_authoritative_hash() == wg_hash,
+                      "WLD3 Commit G round-trip authoritative hash mismatch!");
+            CHECK(wg_loaded->Dcal.stelae.size() == wg.Dcal.stelae.size() && !wg_loaded->Dcal.stelae.empty());
+            CHECK(wg_loaded->Xi.active_jobs.size() == 1u && wg_loaded->Xi.caravans.size() == 1u &&
+                  !wg_loaded->Xi.caravans[0].route.empty());
+            CHECK(wg_loaded->Hcal.chambers[0].scent_intensity_q16 == 44'000);
+            CHECK(!wg_loaded->Kappa.faction_knowledge.empty());
+        }
     }
 
     std::filesystem::remove_all(tmp_dir, ec);

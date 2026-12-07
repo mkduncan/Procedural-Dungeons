@@ -18,6 +18,14 @@ using namespace detail;
 // =============================================================================
 void InfiniteWorldStreamer::apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause) {
     if (ctrl.free_fly || ctrl.is_dead || dmg_hp <= 0.0f) return;
+    if (attached_world_) {
+        // Scale hazard damage by GameplayConfig::hazard_lethality_u16 (32768 == 1.0x, 0 == off, AP1-C3, AP1-D4)
+        const math::FixedRatioQ16_16 lethality_scale{
+            static_cast<std::int64_t>(attached_world_->Omega.rules.gameplay.hazard_lethality_u16) * 2LL};
+        const float scale_f = static_cast<float>(lethality_scale.raw) / static_cast<float>(math::kOneQ16);
+        dmg_hp *= scale_f;
+        if (dmg_hp <= 0.0f) return;
+    }
     ctrl.health_hp = std::max(0.0f, ctrl.health_hp - dmg_hp);
     ctrl.regen_delay_s = 4.5f;
     ctrl.damage_flash_s = std::min(1.0f, ctrl.damage_flash_s + std::clamp(dmg_hp / 26.0f, 0.22f, 0.95f));

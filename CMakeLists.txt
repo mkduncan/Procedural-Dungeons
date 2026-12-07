@@ -79,7 +79,7 @@ function(islwe_configure_target target_name)
     if(MSVC)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             target_compile_options(${target_name} PRIVATE
-                $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/fp:strict;/EHsc;-clang:-ffp-contract=off>
+                $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/fp:strict;/EHsc;-clang:-ffp-contract=off>
             )
         else()
             target_compile_options(${target_name} PRIVATE

@@ -666,7 +666,17 @@ GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos
     g.rock_id = sample_stratum(ctx, pos, g.province, g.intrusion, g.fault);
 
     const RockUnit& ru = rock_unit_by_id(g.rock_id);
-    g.effective_gsi = std::clamp<std::int32_t>(ru.base_gsi - (g.fault.in_damage_zone ? 25 : 0), 15, 90);
+    // Cellular Worley joint/breccia fracture density modulation for columnar basalt, fault breccia & crusts (AP1-D3)
+    std::int32_t worley_gsi_delta = 0;
+    if (g.rock_id == 7u || g.fault.in_damage_zone) {
+        const Vec3Mm loc_w = local_pos_in_macro_mm(pos);
+        const auto wor = math::worley3_q16(ctx.world_key, 0x574F524Cu, loc_w, 4'096LL);
+        const std::int64_t edge_q16 = std::max<std::int64_t>(0LL, wor.f2_minus_f1_q16);
+        if (edge_q16 < 8'192LL) {
+            worley_gsi_delta = -4; // Along cellular basalt column joint or breccia clast boundary
+        }
+    }
+    g.effective_gsi = std::clamp<std::int32_t>(ru.base_gsi - (g.fault.in_damage_zone ? 25 : 0) + worley_gsi_delta, 15, 90);
 
     const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
     g.temperature_mK = static_cast<std::int32_t>(284'000LL + depth_m * g.province.geothermal_grad_mK_per_m +

@@ -303,6 +303,55 @@ void gate_1_crypto_math_config() {
             CHECK(!a_bad_chunk.try_get_chunk().has_value());
         }
     }
+
+    // 1.11 Commit G: uniform_int bound==1 counter advance (AP1-B8), TOML overrides (AP1-D4) & Part 3 math helpers
+    {
+        PhiloxCounter c{7u, 0u, 0u, 0u};
+        const PhiloxKey k{0x12345678u, 0x9ABCDEF0u};
+        const std::uint32_t v1 = uniform_int(1u, c, k);
+        CHECK_MSG(v1 == 0u && c[0] == 8u, "uniform_int(bound=1) must consume 1 Philox block (AP1-B8)");
+        const std::uint32_t v0 = uniform_int(0u, c, k);
+        CHECK(v0 == 0u && c[0] == 8u);
+
+        // apply_rule_overrides_toml consumes parse_toml & maintains hash separation (AP1-D4)
+        const Seed128 ts = seed128_from_u64(42ull, 99ull);
+        auto st_r = *config::resolve_rule_stack("default", ts);
+        const auto id_before = st_r.identity_hash;
+        const auto gp_before = st_r.gameplay_hash;
+        const auto pr_before = st_r.presentation_hash;
+        CHECK(config::apply_rule_overrides_toml(
+                  st_r, "[presentation]\nquality_tier = \"low\"\nlocale = \"de\"\n")
+                  .has_value());
+        CHECK(st_r.identity_hash == id_before && st_r.gameplay_hash == gp_before && st_r.presentation_hash != pr_before);
+        CHECK(st_r.presentation.quality_tier == config::QualityTier::Low && st_r.presentation.locale == "de");
+        CHECK(config::apply_rule_overrides_toml(
+                  st_r, "[identity]\ngeothermal_bias_mK_per_m = 12\n[gameplay]\ngas_emission_scale_u16 = 49152\n")
+                  .has_value());
+        CHECK(st_r.identity.geothermal_bias_mK_per_m == 12 && st_r.gameplay.gas_emission_scale_u16 == 49152);
+        CHECK(st_r.identity_hash != id_before && st_r.gameplay_hash != gp_before);
+
+        // Part 3 helper sanity checks: checked_neg, sqrt_q16, FixedRatioQ16_16, UnitRatioU16, normalize_world_position
+        std::int64_t neg_out = 0;
+        CHECK(checked_neg(12345LL, &neg_out) && neg_out == -12345LL);
+        CHECK(!checked_neg(std::numeric_limits<std::int64_t>::min(), &neg_out));
+        const std::int64_t sq4 = math::sqrt_q16(4LL * math::kOneQ16);
+        CHECK(std::llabs(sq4 - 2LL * math::kOneQ16) <= 2LL);
+        CHECK(math::FixedRatioQ16_16::from_int(3).raw == 3LL * math::kOneQ16);
+        CHECK(!math::bernoulli(math::UnitRatioU16{0}, {0u, 0u, 0u, 0u}));
+        CHECK(math::bernoulli(math::UnitRatioU16{65535}, {0xFFFFFFFFu, 0u, 0u, 0u}));
+        WorldPosition wp_raw{};
+        wp_raw.local_mm.x = kCellExtentMm + 500;
+        const auto wp_norm = normalize_world_position(wp_raw);
+        CHECK(wp_norm.has_value() && wp_norm->cell.x == 1 && wp_norm->local_mm.x == 500);
+        ChunkCoord3D orig_c{1, 0, -2};
+        std::int64_t rlx = kChunkExtentMm + 1'234;
+        std::int64_t rly = -500;
+        std::int64_t rlz = 2 * kChunkExtentMm + 77;
+        const auto rr = rebase_origin_mm(orig_c, rlx, rly, rlz);
+        CHECK(rr.rebased && rr.delta_chunk.x == 1 && rr.delta_chunk.y == -1 && rr.delta_chunk.z == 2);
+        CHECK(orig_c.x == 2 && orig_c.y == -1 && orig_c.z == 0);
+        CHECK(rlx == 1'234 && rly == kChunkExtentMm - 500 && rlz == 77);
+    }
 }
 
 } // namespace islwe::tests

@@ -19,7 +19,9 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <vector>
 
 // Zero-GPU / Zero-Window Headless Simulation & World Tool:
@@ -39,7 +41,8 @@ int main(int argc, char** argv) try {
                "[--seed <u64|hex128>] [--preset <name>]\n"
             << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out "
                "<session.replay.json>]\n"
-            << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
+            << "                      [--config <overrides.toml>] [--years <n>] [--ticks <n>] [--threads <n>]\n"
+            << "                      [--turn-based] [--turn-ms <n>]\n"
             << "                      [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>] "
                "[--version]\n";
         return 0;
@@ -61,6 +64,17 @@ int main(int argc, char** argv) try {
     const std::string preset = args.get("preset", "determinism_reference");
     auto rules = config::resolve_rule_stack(preset, seed);
     if (!rules) return emit_cli_error(rules.error().message);
+
+    // Optional deterministic TOML rule overrides (--config <file.toml>, AP1-D4)
+    const std::string cfg_path = args.get("config", "");
+    if (!cfg_path.empty()) {
+        std::ifstream cf(cfg_path, std::ios::binary);
+        if (!cf) return emit_cli_error("failed to open config file: " + cfg_path);
+        std::ostringstream ss;
+        ss << cf.rdbuf();
+        auto ov = config::apply_rule_overrides_toml(*rules, ss.str());
+        if (!ov) return emit_cli_error(ov.error().message);
+    }
 
     const std::string world_path = args.get("world", "");
 
@@ -101,10 +115,24 @@ int main(int argc, char** argv) try {
         simulation::run_world_genesis(w, 200u);
         const std::int64_t ticks = *ticks_res;
         const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, *threads_res));
+        const bool turn_based = args.has("turn-based");
+        const auto turn_ms_res = args.try_get_i64("turn-ms", 1000);
+        if (!turn_ms_res || *turn_ms_res < 50 || *turn_ms_res > 600'000) {
+            return emit_cli_error(!turn_ms_res ? turn_ms_res.error().message : "turn-ms must be in 50..600000");
+        }
         JobSystem sim_jobs(threads);
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
-        for (std::int64_t i = 0; i < ticks; ++i)
-            simulation::step_world_tick(w, 50, sim_pool);
+        if (turn_based) {
+            // Turn-based clock driver via ClockSession::advance_turn (§10.5, AP4-D4)
+            simulation::ClockSession turn_clock(simulation::ClockDriverKind::TurnBased,
+                                                static_cast<std::int32_t>(rules->gameplay.fixed_step_ms));
+            for (std::int64_t i = 0; i < ticks; ++i) {
+                turn_clock.advance_turn(w, static_cast<std::int32_t>(*turn_ms_res), sim_pool);
+            }
+        } else {
+            for (std::int64_t i = 0; i < ticks; ++i)
+                simulation::step_world_tick(w, static_cast<std::int64_t>(rules->gameplay.fixed_step_ms), sim_pool);
+        }
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
             if (!sc || !sc->save_world_snapshot(w, true)) {
@@ -118,6 +146,7 @@ int main(int argc, char** argv) try {
         JsonValue out = w.summarize_canonical();
         out["ok"] = true;
         out["command"] = "simulate";
+        out["clock_driver"] = turn_based ? "turn_based" : "real_time";
         out["steps_run"] = ticks;
         out["threads_used"] = static_cast<std::int64_t>(threads);
         std::cout << out.to_canonical_json() << "\n";

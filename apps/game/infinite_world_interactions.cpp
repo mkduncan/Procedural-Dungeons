@@ -471,9 +471,11 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             if (ctrl) {
                 if (best->kind == InteractiveKind::CollectibleArtifact)
                     ++ctrl->collected_artifacts;
-                else if (best->kind == InteractiveKind::CollectibleMap)
+                else if (best->kind == InteractiveKind::CollectibleMap) {
                     ++ctrl->collected_maps;
-                else if (best->kind == InteractiveKind::CollectibleOre) {
+                    deferred_cmds.push_back(
+                        simulation::RecordedCommand{{}, "acquire_map", 0, 0, 0, 0, best->home_chunk, best->speech_or_lore});
+                } else if (best->kind == InteractiveKind::CollectibleOre) {
                     ++ctrl->collected_ore;
                     deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 6, 1, 0, 0, best->home_chunk, {}});
                 } else {

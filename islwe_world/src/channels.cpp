@@ -4,6 +4,52 @@
 
 namespace islwe::world {
 
+namespace {
+
+inline constexpr std::array<CultureProfile, 3> kReferenceCultures = {{
+    {CultureId::Delver,
+     "Delver",
+     "Mining Guild",
+     {"Khar-Dum", "Varn-Hold", "Durn-Delve"},
+     0u,
+     0u,
+     92u,
+     110u,
+     8u,
+     5u},
+    {CultureId::Deepfolk,
+     "Deepfolk",
+     "Cistern Conclave",
+     {"Sael-Vora", "Thul-Nai", "Orel-Vein"},
+     1u,
+     1u,
+     78u,
+     123u,
+     2u,
+     10u},
+    {CultureId::Wardens,
+     "Wardens",
+     "Vault Watch",
+     {"Ironwatch", "Deepgate", "Stoneward"},
+     2u,
+     2u,
+     84u,
+     98u,
+     9u,
+     16u},
+}};
+
+} // namespace
+
+const std::array<CultureProfile, 3>& reference_cultures() noexcept {
+    return kReferenceCultures;
+}
+
+const CultureProfile& culture_profile(CultureId id) noexcept {
+    const auto idx = static_cast<std::size_t>(id);
+    return (idx < kReferenceCultures.size()) ? kReferenceCultures[idx] : kReferenceCultures[0];
+}
+
 bool SpatialAnchorChannel::intersects_any(const AabbMm& box) const noexcept {
     for (const auto& a : anchors) {
         if (a.bounds.intersects(box)) return true;
@@ -120,6 +166,10 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, ch.temperature_mK);
         append_i32_le(buf, ch.pressure_Pa);
         append_i32_le(buf, ch.silt_turbidity_q16);
+        append_i32_le(buf, ch.scent_intensity_q16);
+        append_i64_le(buf, ch.scent_source_chunk.x);
+        append_i64_le(buf, ch.scent_source_chunk.y);
+        append_i64_le(buf, ch.scent_source_chunk.z);
         buf.push_back(static_cast<std::uint8_t>((ch.sealed ? 1u : 0u) | (ch.vented ? 2u : 0u) |
                                                 (ch.exposes_sulfide ? 4u : 0u) | (ch.exposes_coal ? 8u : 0u)));
         for (int z = 0; z < 3; ++z) {
@@ -228,6 +278,19 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, gl.end_mm.y);
         append_i64_le(buf, gl.end_mm.z);
         append_i32_le(buf, gl.length_mm);
+    }
+    append_u64_le(buf, Dcal.stelae.size());
+    for (const auto& st : Dcal.stelae) {
+        append_stable_id_le(buf, st.id);
+        append_i64_le(buf, st.chunk.x);
+        append_i64_le(buf, st.chunk.y);
+        append_i64_le(buf, st.chunk.z);
+        append_i64_le(buf, st.local_mm.x);
+        append_i64_le(buf, st.local_mm.y);
+        append_i64_le(buf, st.local_mm.z);
+        append_u64_le(buf, st.event_seq);
+        append_u32_le(buf, static_cast<std::uint32_t>(st.inscription.size()));
+        buf.insert(buf.end(), st.inscription.begin(), st.inscription.end());
     }
 
     // A (Anchors)
@@ -348,15 +411,44 @@ Blake3Hash World::compute_authoritative_hash() const {
             append_i64_le(buf, vc.z);
         }
     }
+    append_u64_le(buf, Kappa.faction_knowledge.size());
+    for (const auto& [fid, fk] : Kappa.faction_knowledge) {
+        append_stable_id_le(buf, fid);
+        append_u64_le(buf, fk.beliefs.size());
+        for (const auto& bl : fk.beliefs) {
+            append_stable_id_le(buf, bl.subject_id);
+            append_i64_le(buf, bl.believed_chunk.x);
+            append_i64_le(buf, bl.believed_chunk.y);
+            append_i64_le(buf, bl.believed_chunk.z);
+            append_u32_le(buf, static_cast<std::uint32_t>(bl.claim.size()));
+            buf.insert(buf.end(), bl.claim.begin(), bl.claim.end());
+            append_i32_le(buf, bl.confidence_q16);
+            append_i64_le(buf, bl.last_updated.ticks);
+            buf.push_back(bl.stale_or_distorted ? 1u : 0u);
+        }
+        append_u64_le(buf, fk.visited_chunks.size());
+        for (const auto& vc : fk.visited_chunks) {
+            append_i64_le(buf, vc.x);
+            append_i64_le(buf, vc.y);
+            append_i64_le(buf, vc.z);
+        }
+    }
     append_u64_le(buf, Kappa.in_flight_rumors.size());
     for (const auto& rm : Kappa.in_flight_rumors) {
         append_stable_id_le(buf, rm.origin_agent);
+        append_stable_id_le(buf, rm.origin_faction);
+        append_stable_id_le(buf, rm.target_faction);
         append_u32_le(buf, static_cast<std::uint32_t>(rm.claim.size()));
         buf.insert(buf.end(), rm.claim.begin(), rm.claim.end());
         append_i64_le(buf, rm.chunk.x);
         append_i64_le(buf, rm.chunk.y);
         append_i64_le(buf, rm.chunk.z);
+        append_i64_le(buf, rm.target_chunk.x);
+        append_i64_le(buf, rm.target_chunk.y);
+        append_i64_le(buf, rm.target_chunk.z);
         append_i32_le(buf, rm.hops);
+        append_i64_le(buf, rm.transit_ticks_remaining);
+        append_i32_le(buf, rm.confidence_q16);
         append_i64_le(buf, rm.emitted_at.ticks);
     }
 
@@ -372,6 +464,8 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, reg.e_detritus);
         for (std::int64_t b : reg.biomass_mg)
             append_i64_le(buf, b);
+        append_i64_le(buf, reg.cumulative_geochem_input_mg);
+        append_i64_le(buf, reg.detritus_respiration_sink_mg);
         append_i64_le(buf, reg.mycelial_vibration_tick);
         append_i64_le(buf, reg.mycelial_vibration_src.x);
         append_i64_le(buf, reg.mycelial_vibration_src.y);
@@ -402,6 +496,22 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, cv.current_chunk.x);
         append_i64_le(buf, cv.current_chunk.y);
         append_i64_le(buf, cv.current_chunk.z);
+        append_u64_le(buf, cv.route.size());
+        for (const auto& rc : cv.route) {
+            append_i64_le(buf, rc.x);
+            append_i64_le(buf, rc.y);
+            append_i64_le(buf, rc.z);
+        }
+        append_u64_le(buf, cv.route_index);
+        buf.push_back(cv.returning ? 1u : 0u);
+    }
+    append_u64_le(buf, Xi.active_jobs.size());
+    for (const auto& jb : Xi.active_jobs) {
+        append_stable_id_le(buf, jb.job_id);
+        append_u64_le(buf, jb.hold_index);
+        buf.push_back(jb.recipe_id);
+        append_i64_le(buf, jb.remaining_ticks);
+        append_i64_le(buf, jb.committed_input_mass_g);
     }
     append_i64_le(buf, Xi.total_crafted_recipes);
 
@@ -478,6 +588,8 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, fs.threshold_q16);
         append_i64_le(buf, fs.last_tremor_tick);
     }
+    append_u64_le(buf, Rho.last_tick_accepted_proposals);
+    append_u64_le(buf, Rho.last_tick_rejected_proposals);
 
     // Rcal
     append_u64_le(buf, Rcal.regions.size());

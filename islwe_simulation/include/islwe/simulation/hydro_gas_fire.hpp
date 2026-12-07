@@ -68,8 +68,15 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 // Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
 void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
-// 3-Zone vertical buoyancy stratification + barometric/chimney wind mixing (§8.2)
+// 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection (§8.2)
 void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+
+// Injects an olfaction scent plume into a chamber for downwind conduit advection (§10.4, AP4-C6)
+void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16);
+
+// Queries whether an observer chamber detects advected scent originating from target_chunk via Hcal air flux (AP4-C6)
+[[nodiscard]] std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D observer_chunk,
+                                                     ChunkCoord3D* source_chunk_out = nullptr) noexcept;
 
 // Shielded Davy/Geordie Miner's Safety Lamp diegetic gas diagnostics (§8.2)
 [[nodiscard]] SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,

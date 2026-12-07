@@ -60,8 +60,27 @@ struct RecipeDef {
 [[nodiscard]] bool verify_recipe_gram_balance(const RecipeDef& r, std::int64_t* inputs_g_out = nullptr,
                                               std::int64_t* outputs_plus_sinks_g_out = nullptr) noexcept;
 
-// Executes a crafting recipe on a hold stockpile, conserving 100% mass across Xi goods + Hcal sinks
+// Executes a crafting recipe synchronously on a hold stockpile, conserving 100% mass across Xi goods + Hcal sinks
 [[nodiscard]] bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe_id);
+
+// Queues a crafting recipe honoring duration_ticks while conserving 100% mass in ActiveRecipeJob throughout (AP4-A8)
+[[nodiscard]] bool queue_recipe_job(world::World& w, std::size_t hold_index, std::uint8_t recipe_id);
+
+// Dispatches a physical trade caravan along a chunk route conserving cargo mass (AP4-C3)
+[[nodiscard]] bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::size_t to_hold_idx,
+                                          std::uint8_t good_id, std::int64_t units);
+
+// Total conserved mass (grams) across holds, caravans, active jobs, entity inventories & Hcal vapor/CO2 sinks
+[[nodiscard]] std::int64_t total_economy_mass_g(const world::World& w) noexcept;
+
+// Emits a finite-speed RumorPacket in Kappa propagating between factions/agents without touching Theta (AP1-A1)
+void emit_rumor(world::World& w, StableId origin_agent, StableId origin_faction, StableId target_faction,
+                ChunkCoord3D origin_chunk, ChunkCoord3D target_chunk, std::string claim);
+void step_epistemic_rumors(world::World& w, std::int64_t dt_ms);
+
+// Schedules a hold survey expedition charter along a chunk route (AP4-C7)
+[[nodiscard]] bool schedule_hold_expedition(world::World& w, std::size_t hold_index,
+                                            std::vector<ChunkCoord3D> route, std::int64_t duration_ticks = 60'000);
 
 // 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
@@ -105,7 +124,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
 // Master fixed-step authoritative simulation tick (20 Hz / 50 ms)
 // When jobs != nullptr and jobs->worker_count() > 1, executes data-parallel simulation phases
 // deterministically (bit-identical to jobs == nullptr single-threaded execution).
-void step_world_tick(world::World& w, std::int32_t dt_ms = 50, JobSystem* jobs = nullptr);
+void step_world_tick(world::World& w, std::int64_t dt_ms = 50, JobSystem* jobs = nullptr);
 
 // Clock Drivers (§10.5)
 enum class ClockDriverKind : std::uint8_t {

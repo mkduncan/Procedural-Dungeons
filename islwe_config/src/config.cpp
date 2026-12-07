@@ -288,6 +288,69 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
     return Result<InputBindings>(std::in_place, b);
 }
 
+Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_text) {
+    if (toml_text.size() >= 3u && static_cast<unsigned char>(toml_text[0]) == 0xEFu &&
+        static_cast<unsigned char>(toml_text[1]) == 0xBBu && static_cast<unsigned char>(toml_text[2]) == 0xBFu) {
+        toml_text.remove_prefix(3u);
+    }
+    auto parsed = parse_toml(toml_text);
+    if (!parsed) return std::unexpected(parsed.error());
+    const auto& tbl = *parsed;
+    auto get_i = [&](std::string_view key, std::int64_t& dst, std::int64_t lo, std::int64_t hi) {
+        if (auto it = tbl.find(std::string(key)); it != tbl.end() && it->second.is_int()) {
+            dst = std::clamp<std::int64_t>(it->second.as_int(), lo, hi);
+        }
+    };
+    auto get_b = [&](std::string_view key, bool& dst) {
+        if (auto it = tbl.find(std::string(key)); it != tbl.end() && it->second.is_bool()) {
+            dst = it->second.as_bool();
+        }
+    };
+
+    std::int64_t v = 0;
+    v = stack.identity.history_years;
+    get_i("identity.history_years", v, 100, 500);
+    stack.identity.history_years = static_cast<std::uint32_t>(v);
+    v = stack.identity.geothermal_bias_mK_per_m;
+    get_i("identity.geothermal_bias_mK_per_m", v, -20, 40);
+    stack.identity.geothermal_bias_mK_per_m = static_cast<std::int32_t>(v);
+    v = stack.identity.karst_solubility_scale_u16;
+    get_i("identity.karst_solubility_scale_u16", v, 0, 65535);
+    stack.identity.karst_solubility_scale_u16 = static_cast<std::uint16_t>(v);
+    v = stack.identity.ore_richness_u16;
+    get_i("identity.ore_richness_u16", v, 0, 65535);
+    stack.identity.ore_richness_u16 = static_cast<std::uint16_t>(v);
+
+    v = stack.gameplay.fixed_step_ms;
+    get_i("gameplay.fixed_step_ms", v, 10, 1000);
+    stack.gameplay.fixed_step_ms = static_cast<std::uint32_t>(v);
+    v = stack.gameplay.hazard_lethality_u16;
+    get_i("gameplay.hazard_lethality_u16", v, 0, 65535);
+    stack.gameplay.hazard_lethality_u16 = static_cast<std::uint16_t>(v);
+    v = stack.gameplay.gas_emission_scale_u16;
+    get_i("gameplay.gas_emission_scale_u16", v, 0, 65535);
+    stack.gameplay.gas_emission_scale_u16 = static_cast<std::uint16_t>(v);
+    v = stack.gameplay.seismic_rate_u16;
+    get_i("gameplay.seismic_rate_u16", v, 0, 65535);
+    stack.gameplay.seismic_rate_u16 = static_cast<std::uint16_t>(v);
+    get_b("gameplay.enable_firedamp_deflagration", stack.gameplay.enable_firedamp_deflagration);
+    get_b("gameplay.enable_silt_out", stack.gameplay.enable_silt_out);
+    get_b("gameplay.enable_rescue_expeditions", stack.gameplay.enable_rescue_expeditions);
+
+    if (auto it = tbl.find("presentation.quality_tier"); it != tbl.end() && it->second.is_string()) {
+        const std::string& q = it->second.as_string();
+        if (q == "low") apply_quality_tier(stack, QualityTier::Low);
+        else if (q == "medium") apply_quality_tier(stack, QualityTier::Medium);
+        else if (q == "high") apply_quality_tier(stack, QualityTier::High);
+        else if (q == "ultra") apply_quality_tier(stack, QualityTier::Ultra);
+    }
+    if (auto it = tbl.find("presentation.locale"); it != tbl.end() && it->second.is_string() && !it->second.as_string().empty()) {
+        stack.presentation.locale = it->second.as_string();
+    }
+    recompute_hashes(stack);
+    return {};
+}
+
 JsonValue rule_stack_to_json(const RuleStack& stack) {
     JsonValue j = JsonValue::object();
     j["preset_id"] = stack.identity.preset_id;

@@ -82,7 +82,7 @@ constexpr void increment_philox_counter(PhiloxCounter& c) noexcept {
 }
 
 [[nodiscard]] constexpr std::uint32_t uniform_int(std::uint32_t bound, PhiloxCounter& c, PhiloxKey k) noexcept {
-    if (bound <= 1u) return 0u;
+    if (bound == 0u) return 0u;
     const std::uint64_t b = static_cast<std::uint64_t>(bound);
     const std::uint64_t threshold = (0ull - b) % b;
     for (;;) {

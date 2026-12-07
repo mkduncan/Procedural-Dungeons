@@ -1380,6 +1380,274 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(wt.Rho.spans[0].gsi <= gsi_before, "MicroTremor did not re-evaluate marginal span");
         }
     }
+
+    // 4.12 Commit G: Known-Answer Hoek-Brown/Conduit/Lamp Tests, 1000-Tick Conservation, AMD Invariance, Corrosion, Mixing, Scent & Proposals
+    // Covers AP1-C3, AP2-C20, AP4-B8, AP4-C4/C5/C6, AP4-E1/E2/E3/E4/E7/E9
+    {
+        // A. AP4-E1: Independent hand-computed known-answer compute_hoek_brown_sf_q16
+        {
+            world::StructuralSpan sp{};
+            sp.gsi = 72; // (72 - 100) * 65536 / 28 = -65536 -> exp(-1.0) in Q16.16
+            sp.sigma_ci_mpa = 100;
+            sp.density_kg_m3 = 2500;
+            sp.span_mm = 8000;
+            sp.arch_thickness_mm = 2000;
+            sp.shoring_support_mm = 1000; // L_eff = 7000 mm
+            const std::int64_t exp_m1 = math::exp_q16(-65536LL);
+            const std::int64_t expected_sigma_rm = static_cast<std::int64_t>(
+                wide_shr_u(wide_mul_u64(10'000'000ull, static_cast<std::uint64_t>(exp_m1)), 16).lo);
+            const std::int64_t rho_g = (2500LL * 981LL) / 100LL; // 24525
+            const std::int64_t q_tot = (rho_g * 2000LL) / 1000LL + (rho_g * 35LL * 7000LL) / 100'000LL;
+            const std::int64_t expected_demand = (q_tot * 49'000'000LL) / (2LL * 4'000'000LL);
+            const std::int64_t expected_sf = (expected_sigma_rm * 65536LL) / expected_demand;
+            const std::int64_t actual_sf = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            CHECK_MSG(actual_sf == expected_sf, "Hoek-Brown SF mismatch: actual=" + std::to_string(actual_sf) +
+                                                    " expected=" + std::to_string(expected_sf));
+        }
+
+        // B. AP4-E2: Exact hand-computed flow rates across ALL 4 HydraulicEdgeModelId models + Boyle's-law pressure
+        {
+            const auto r_h = *config::resolve_rule_stack("determinism_reference", seed);
+            auto make_two_chambers = [&](world::HydraulicEdgeModelId model, std::uint16_t ap) -> std::int64_t {
+                world::World wh = world::World::create(seed, r_h);
+                world::HydroChamberNode a{}, b{};
+                a.id = StableId{1, 1};
+                a.chunk = ChunkCoord3D{0, 0, 0};
+                a.floor_y_mm = 0;
+                a.ceil_y_mm = 10'000;
+                a.capacity_mL = 10'000'000;
+                a.water_mL = 8'000'000; // level = 8000 mm
+                b.id = StableId{1, 2};
+                b.chunk = ChunkCoord3D{1, 0, 0};
+                b.floor_y_mm = 0;
+                b.ceil_y_mm = 10'000;
+                b.capacity_mL = 10'000'000;
+                b.water_mL = 4'000'000; // level = 4000 mm -> dh = 4000 mm
+                wh.Hcal.chambers = {a, b};
+                wh.Hcal.conduits.push_back(world::HydroConduitEdge{0, 1, model, 4'000, 100, ap, 100, 0, 0});
+                simulation::step_hydrology(wh, 1000);
+                CHECK(simulation::total_hydro_water_mL(wh) == 12'000'000LL);
+                return wh.Hcal.conduits[0].last_water_flux_mL;
+            };
+            // FreeSurfaceWeir: h_up = 8000 - 4000 = 4000, isqrt(4000) = 63 -> q = (100 * 4000 * 63) / 1000 = 25200 mL
+            CHECK(make_two_chambers(world::HydraulicEdgeModelId::FreeSurfaceWeir, 65535u) == 25'200LL);
+            // SubmergedOrifice & PressurizedPipe: abs_dh = 4000, isqrt(4000) = 63 -> q = 100 * 63 = 6300 mL
+            CHECK(make_two_chambers(world::HydraulicEdgeModelId::SubmergedOrifice, 65535u) == 6'300LL);
+            CHECK(make_two_chambers(world::HydraulicEdgeModelId::PressurizedPipe, 65535u) == 6'300LL);
+            // SluiceGate at half aperture (32768): eff_c = (100 * 32768) / 65535 = 50 -> q = 50 * 63 = 3150 mL
+            CHECK(make_two_chambers(world::HydraulicEdgeModelId::SluiceGate, 32768u) == 3'150LL);
+            CHECK(make_two_chambers(world::HydraulicEdgeModelId::SluiceGate, 0u) == 0LL);
+
+            // Sealed chamber Boyle's law: halving gas volume doubles pressure
+            world::World wb = world::World::create(seed, r_h);
+            world::HydroChamberNode sb{};
+            sb.capacity_mL = 2'000'000;
+            sb.water_mL = 1'000'000; // V_gas = 1,000,000 mL
+            sb.temperature_mK = 300'000;
+            sb.sealed = true;
+            sb.vented = false;
+            sb.gas_umol[1][0] = 40'000'000; // 40 mol -> P = 40e6 * 8314 * 300000 / 1e12 = 99768 Pa
+            wb.Hcal.chambers = {sb};
+            simulation::step_hydrology(wb, 50);
+            const std::int32_t p1 = wb.Hcal.chambers[0].pressure_Pa;
+            wb.Hcal.chambers[0].water_mL = 1'500'000; // V_gas = 500,000 mL (halved!)
+            simulation::step_hydrology(wb, 50);
+            const std::int32_t p2 = wb.Hcal.chambers[0].pressure_Pa;
+            CHECK_MSG(p1 == 99'768 && p2 == 199'536, "Boyle's law exact pressure check failed! p1=" +
+                                                         std::to_string(p1) + " p2=" + std::to_string(p2));
+        }
+
+        // C. AP4-E3: Exact safety lamp & LEL/UEL boundary thresholds
+        {
+            auto eval_mix = [](std::int64_t o2_pm, std::int64_t ch4_pm) {
+                world::HydroChamberNode ch{};
+                ch.gas_umol[1][0] = (1000LL - o2_pm - ch4_pm) * 1000LL;
+                ch.gas_umol[1][1] = o2_pm * 1000LL;
+                ch.gas_umol[1][3] = ch4_pm * 1000LL;
+                return simulation::evaluate_safety_lamp(ch, 1u);
+            };
+            CHECK(eval_mix(164, 0).flame_dim_red && !eval_mix(165, 0).flame_dim_red);
+            CHECK(eval_mix(124, 0).flame_extinguished && !eval_mix(125, 0).flame_extinguished);
+            CHECK(eval_mix(200, 9).methane_halo_q16 == 0 && eval_mix(200, 10).methane_halo_q16 > 0);
+            CHECK(!eval_mix(200, 49).explosive_envelope && eval_mix(200, 50).explosive_envelope);
+            CHECK(eval_mix(200, 150).explosive_envelope && !eval_mix(200, 151).explosive_envelope);
+            CHECK(!eval_mix(119, 80).explosive_envelope && eval_mix(120, 80).explosive_envelope);
+        }
+
+        // D. AP4-E9, AP4-C4, AP1-C3, AP4-B8, AP4-C6: AMD step-size invariance, 6x corrosion, gas scale, Re/Ri mixing & scent
+        {
+            const auto r_a = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World w50 = world::World::create(seed, r_a);
+            world::World w1000 = world::World::create(seed, r_a);
+            simulation::run_world_genesis(w50, 100u);
+            simulation::run_world_genesis(w1000, 100u);
+            w50.Hcal.chambers[0].exposes_sulfide = true;
+            w50.Hcal.chambers[0].water_mL = 500'000;
+            w50.Hcal.chambers[0].pH_q8 = 1894;
+            w1000.Hcal.chambers[0].exposes_sulfide = true;
+            w1000.Hcal.chambers[0].water_mL = 500'000;
+            w1000.Hcal.chambers[0].pH_q8 = 1894;
+            for (int k = 0; k < 20; ++k) simulation::step_acid_mine_drainage(w50, 50);
+            simulation::step_acid_mine_drainage(w1000, 1000);
+            CHECK_MSG(w50.Hcal.chambers[0].pH_q8 == w1000.Hcal.chambers[0].pH_q8 && w50.Hcal.chambers[0].pH_q8 == 1854,
+                      "AMD pH rate failed exact 50ms vs 1000ms step-size invariance (AP4-E9)");
+
+            // Baseline moist corrosion (1x) vs acidic corrosion (6x) + seized portcullis at >= 49152 (AP4-C4)
+            w50.Hcal.chambers[0].pH_q8 = 1800; // Neutral moist -> baseline 1x
+            w50.Hcal.chambers[0].exposes_sulfide = false;
+            w50.Rho.spans[0].iron_corrosion_u16 = 0;
+            simulation::step_acid_mine_drainage(w50, 1000);
+            const std::int32_t c_base = w50.Rho.spans[0].iron_corrosion_u16;
+
+            w50.Hcal.chambers[0].pH_q8 = 900; // Acidic < 4.5 -> 6x
+            w50.Rho.spans[0].iron_corrosion_u16 = 0;
+            simulation::step_acid_mine_drainage(w50, 1000);
+            const std::int32_t c_acid = w50.Rho.spans[0].iron_corrosion_u16;
+            CHECK_MSG(c_base == 20 && c_acid == 120 && c_acid == 6 * c_base,
+                      "Baseline (1x) vs Acidic (6x) iron corrosion ratio failed (AP4-C4)");
+
+            w50.Rho.spans[0].iron_corrosion_u16 = 49'140;
+            simulation::step_acid_mine_drainage(w50, 1000);
+            CHECK(w50.Rho.spans[0].iron_corrosion_u16 >= 49'152 && w50.Dcal.door_states.count(w50.Rho.spans[0].id) == 1u &&
+                  !w50.Dcal.door_states.at(w50.Rho.spans[0].id));
+
+            // gas_emission_scale_u16 controls coal CH4 desorption (AP1-C3)
+            w50.Hcal.chambers[0].exposes_coal = true;
+            w50.Hcal.conduits.clear();
+            const std::int64_t ch4_0 = w50.Hcal.chambers[0].gas_umol[2][3];
+            w50.Omega.rules.gameplay.gas_emission_scale_u16 = 0u;
+            simulation::step_three_zone_gases_and_wind(w50, 100);
+            CHECK(w50.Hcal.chambers[0].gas_umol[2][3] == ch4_0);
+            w50.Omega.rules.gameplay.gas_emission_scale_u16 = 65535u;
+            simulation::step_three_zone_gases_and_wind(w50, 100);
+            CHECK(w50.Hcal.chambers[0].gas_umol[2][3] > ch4_0);
+
+            // Reynolds/Richardson turbulent mixing & downwind conduit scent advection (AP4-B8, AP4-C6)
+            world::World wm = world::World::create(seed, r_a);
+            simulation::run_world_genesis(wm, 100u);
+            wm.Hcal.chambers[0].exposes_coal = false;
+            wm.Hcal.chambers[1].exposes_coal = false;
+            wm.Hcal.chambers[0].pressure_Pa = 102'400; // Strong downwind pressure from 0 -> 1
+            wm.Hcal.chambers[1].pressure_Pa = 101'325;
+            wm.Hcal.chambers[0].gas_umol[0][2] += 400'000; // Stratified CO2 in floor sump
+            wm.Hcal.chambers[0].gas_umol[2][3] += 400'000; // Stratified CH4 in crown
+            wm.Hcal.conduits.clear();
+            wm.Hcal.conduits.push_back(
+                world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 11'000, 100, 65535, 120, 0, 0});
+            const std::int64_t co2_sum_before =
+                wm.Hcal.chambers[0].gas_umol[0][2] + wm.Hcal.chambers[0].gas_umol[1][2] + wm.Hcal.chambers[0].gas_umol[2][2] +
+                wm.Hcal.chambers[1].gas_umol[0][2] + wm.Hcal.chambers[1].gas_umol[1][2] + wm.Hcal.chambers[1].gas_umol[2][2];
+            const std::int64_t z2_co2_before = wm.Hcal.chambers[0].gas_umol[2][2];
+            simulation::inject_chamber_scent(wm, wm.Hcal.chambers[0].chunk, 50'000);
+            for (int t = 0; t < 10; ++t) simulation::step_three_zone_gases_and_wind(wm, 50);
+            const std::int64_t co2_sum_after =
+                wm.Hcal.chambers[0].gas_umol[0][2] + wm.Hcal.chambers[0].gas_umol[1][2] + wm.Hcal.chambers[0].gas_umol[2][2] +
+                wm.Hcal.chambers[1].gas_umol[0][2] + wm.Hcal.chambers[1].gas_umol[1][2] + wm.Hcal.chambers[1].gas_umol[2][2];
+            CHECK_MSG(co2_sum_after == co2_sum_before, "Reynolds/Richardson turbulent mixing failed exact umol conservation!");
+            CHECK_MSG(wm.Hcal.chambers[0].gas_umol[2][2] > z2_co2_before,
+                      "High-Re turbulent draft failed to mix CO2 upward across zones (AP4-B8)");
+            ChunkCoord3D src_c{};
+            const std::int32_t downwind_scent =
+                simulation::sample_advected_scent_q16(wm, wm.Hcal.chambers[1].chunk, &src_c);
+            CHECK_MSG(downwind_scent > 0 && src_c == wm.Hcal.chambers[0].chunk,
+                      "Olfaction scent failed to advect downwind along conduit air flux (AP4-C6)");
+        }
+
+        // E. AP4-E7, AP4-C5, AP2-C20: step_rock_mechanics precursor, exclusive proposal conflict, skip collapsed & rockburst spall
+        {
+            const auto r_r = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World wr = world::World::create(seed, r_r);
+            // Span 0 & Span 1 overlap spatially and both collapse -> 1 accepted, 1 rejected via exclusive conflict_aabb!
+            world::StructuralSpan c0{}, c1{}, pre{}, burst{};
+            c0.id = StableId{1, 10};
+            c0.chunk = ChunkCoord3D{0, 0, 0};
+            c0.center_mm = Vec3Mm{16'384, 15'000, 16'384};
+            c0.gsi = 20;
+            c0.sigma_ci_mpa = 20;
+            c0.density_kg_m3 = 2600;
+            c0.span_mm = 14'000;
+            c0.arch_thickness_mm = 600;
+            c1 = c0;
+            c1.id = StableId{1, 11};
+            c1.center_mm = Vec3Mm{16'800, 15'000, 16'384}; // Overlaps c0!
+
+            pre.id = StableId{1, 12};
+            pre.chunk = ChunkCoord3D{1, 0, 0};
+            pre.center_mm = Vec3Mm{49'152, 15'000, 16'384};
+            pre.gsi = 55;
+            pre.sigma_ci_mpa = 55;
+            pre.density_kg_m3 = 2600;
+            pre.span_mm = 12'000;
+            pre.arch_thickness_mm = 1'350;
+            const std::int64_t pre_sf = simulation::structure::compute_hoek_brown_sf_q16(pre);
+            // Tune span so SF lies strictly in [1.00, 1.25) -> precursor pop
+            while (simulation::structure::compute_hoek_brown_sf_q16(pre) >= 81'920LL) pre.span_mm += 200;
+            while (simulation::structure::compute_hoek_brown_sf_q16(pre) < 65'536LL) pre.span_mm -= 50;
+            (void)pre_sf;
+
+            burst.id = StableId{1, 13};
+            burst.chunk = ChunkCoord3D{0, -90, 0};
+            burst.center_mm = Vec3Mm{16'384, -2'949'120, 16'384};
+            burst.rock_unit_id = 1u; // Brittle granite
+            burst.gsi = 85;
+            burst.sigma_ci_mpa = 140;
+            burst.density_kg_m3 = 2700;
+            burst.span_mm = 5'000;
+            burst.arch_thickness_mm = 3'000;
+            burst.shoring_support_mm = 0;
+            burst.depth_m = 3'200; // > 2500 m & hoop stress > 0.45 * 140 MPa
+
+            wr.Rho.spans = {c0, c1, pre, burst};
+            const auto rep1 = simulation::structure::step_rock_mechanics(wr);
+            CHECK_MSG(rep1.roof_collapses == 1u && rep1.rejected_proposals == 1u &&
+                          wr.Rho.last_tick_accepted_proposals == 1u && wr.Rho.last_tick_rejected_proposals == 1u,
+                      "Overlapping exclusive StateProposals must accept 1 and reject 1 (AP2-C20)");
+            CHECK(rep1.precursor_pops == 1u && wr.Psi.chunks[pre.chunk].precursor_pop_this_tick);
+            CHECK(rep1.rockbursts == 1u && wr.Psi.chunks[burst.chunk].rockburst_this_tick);
+            CHECK(wr.Dcal.sdf_edits[burst.chunk].size() == 2u); // Paired spall carve + talus (AP4-C5)
+            // Collapsed span c0 must be skipped on subsequent ticks; c1 collapses cleanly on tick 2
+            const auto rep2 = simulation::structure::step_rock_mechanics(wr);
+            CHECK(rep2.roof_collapses == 1u && wr.Rho.spans[0].collapsed && wr.Rho.spans[1].collapsed);
+            const auto rep3 = simulation::structure::step_rock_mechanics(wr);
+            CHECK(rep3.roof_collapses == 0u);
+        }
+
+        // F. AP4-E4 (light 1,000-tick multi-chamber + surge + gas conservation sweep)
+        {
+            const auto r_c = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World wc = world::World::create(seed, r_c);
+            simulation::run_world_genesis(wc, 100u);
+            for (auto& ch : wc.Hcal.chambers) ch.exposes_coal = false;
+            (void)simulation::enable_coupled_surge_grid(wc, ChunkCoord3D{0, 0, 0}, 0u);
+            (void)simulation::enable_spatial_gas_grid(wc, ChunkCoord3D{0, 0, 0}, 0u, 220, -110);
+            (void)simulation::inject_flash_flood_surge(wc, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 400'000LL, 0u);
+            const std::int64_t water0 = simulation::total_hydro_water_mL(wc);
+            const std::int64_t o2_ch0 = [&]() {
+                std::int64_t s = 0;
+                for (const auto& ch : wc.Hcal.chambers)
+                    for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][1];
+                return s;
+            }();
+            const std::int64_t o2_grid0 = simulation::total_spatial_gas_umol(wc, world::GasSpecies::O2);
+            for (int t = 0; t < 1'000; ++t) {
+                simulation::step_hydrology(wc, 50);
+                simulation::step_flash_flood_grids(wc, 50);
+                simulation::step_three_zone_gases_and_wind(wc, 50);
+                simulation::step_spatial_gas_grids(wc, 50);
+            }
+            const std::int64_t water1 = simulation::total_hydro_water_mL(wc);
+            const std::int64_t o2_ch1 = [&]() {
+                std::int64_t s = 0;
+                for (const auto& ch : wc.Hcal.chambers)
+                    for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][1];
+                return s;
+            }();
+            const std::int64_t o2_grid1 = simulation::total_spatial_gas_umol(wc, world::GasSpecies::O2);
+            CHECK_MSG(water1 == water0, "1,000-tick water conservation drift! before=" + std::to_string(water0) +
+                                            " after=" + std::to_string(water1));
+            CHECK_MSG(o2_ch1 == o2_ch0 && o2_grid1 == o2_grid0, "1,000-tick O2 conservation drift!");
+        }
+    }
 }
 
 } // namespace islwe::tests

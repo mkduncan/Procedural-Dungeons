@@ -1186,6 +1186,35 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         st.caption = streamer.inspect_survey_transit(st.lx, st.ly, st.lz, st.yaw, st.pitch);
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.piton, 0.35f, 0.0f, lp_cut);
     }
+    // Display persisted subjective Kappa_a parchment maps (chunks, blazes & outdated rumors, AP4-C8)
+    if (in.keys_pressed['M']) {
+        ObjectId pid{1ull, 1ull};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                pid = ent.id;
+                break;
+            }
+        }
+        const world::ParchmentMapItem* shown = nullptr;
+        if (auto it = w.Kappa.agent_knowledge.find(pid);
+            it != w.Kappa.agent_knowledge.end() && !it->second.maps.empty()) {
+            shown = &it->second.maps.back();
+        } else {
+            for (const auto& [aid, ak] : w.Kappa.agent_knowledge) {
+                if (!ak.maps.empty()) {
+                    shown = &ak.maps.back();
+                    break;
+                }
+            }
+        }
+        if (shown != nullptr) {
+            std::string note = shown->annotations.empty() ? std::string("Surveyed passages") : shown->annotations.front();
+            st.caption = "[PARCHMENT MAP] " + std::to_string(shown->known_chunks.size()) + " surveyed sectors" +
+                         (shown->contains_outdated_drift ? " (OUTDATED DRIFT)" : "") + " | " + note;
+        } else {
+            st.caption = "[PARCHMENT MAP] No parchment survey maps acquired yet (collect maps with [E]).";
+        }
+    }
     if (in.keys_pressed[bind.key_breadcrumb] && !st.fps_ctrl.is_dead) {
         const auto bc = streamer.place_checkpoint_breadcrumb(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
         st.caption = bc.message;
@@ -1352,7 +1381,19 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.caption = "[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!";
     }
     // Piezoelectric quartz luminescence flashes driven strictly by piezo_active + MicroTremor/rockburst (§6.3, AP3-A2)
+    // and authoritative Psi precursor-pop / rockburst spall acoustic events (§8.3, AP4-C5)
     const ChunkCoord3D cur_c = streamer.origin_chunk();
+    if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end()) {
+        if (pit->second.rockburst_this_tick) {
+            pit->second.rockburst_this_tick = false;
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.blast, 0.88f, 0.0f, lp_cut);
+            st.caption = "[ROCKBURST!] High-stress brittle rock spalled violently from the crown!";
+        } else if (pit->second.precursor_pop_this_tick) {
+            pit->second.precursor_pop_this_tick = false;
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.rock_pop, 0.72f, 0.0f, lp_cut);
+            st.caption = "[STRESS] Sharp rock precursor pop overhead (Hoek-Brown SF 1.00..1.25) — shore with [U]!";
+        }
+    }
     if (streamer.should_trigger_piezo_flash(w, cur_c)) {
         st.piezo_flash = flicker_cap;
         if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end() && pit->second.last_tremor_active) {
@@ -1491,16 +1532,18 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                 streamer.sync_chunk_to_world(w, music_c);
             }
             const auto s_cult = w.S.chunks.count(music_c) ? w.S.chunks.at(music_c).culture : world::CultureId::Deepfolk;
-            const auto cult = (s_cult == world::CultureId::Wardens)
+            const auto& cprof = world::culture_profile(s_cult);
+            const auto cult = (cprof.musical_mode == 2u)
                                   ? media::audio::MusicCulture::PluckedChamber
-                                  : ((s_cult == world::CultureId::Delver) ? media::audio::MusicCulture::Delver
-                                                                          : media::audio::MusicCulture::Deepfolk);
+                                  : ((cprof.musical_mode == 0u) ? media::audio::MusicCulture::Delver
+                                                                : media::audio::MusicCulture::Deepfolk);
             const auto danger_i = static_cast<std::int32_t>(env.nearest_danger_q16);
             auto phr = media::audio::compose_cultural_music(wk, cult, w.Omega.now, st.music_section++,
                                                             24000 + danger_i / 2, danger_i, 7600u);
             mixer.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, std::move(phr.pcm_stereo), 0.34f,
                               false);
-            st.music_timer_s = 7.4f;
+            st.music_timer_s = std::clamp(640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)),
+                                          6.2f, 8.6f);
         }
     }
 

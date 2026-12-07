@@ -140,6 +140,8 @@ struct HydroChamberNode {
     bool exposes_sulfide{false};
     bool exposes_coal{false};
     std::int32_t silt_turbidity_q16{0}; // 0.65536+ (underwater silt-out)
+    std::int32_t scent_intensity_q16{0}; // Advected olfaction plume intensity along Hcal wind (AP4-C6)
+    ChunkCoord3D scent_source_chunk{};
     // 3 buoyancy zones: [0]=Floor Sump, [1]=Breathable Mid-Column, [2]=Ceiling Dome Crown
     std::array<std::array<std::int64_t, 8>, 3> gas_umol{};
 };
@@ -220,12 +222,21 @@ struct GuidelineAnchor {
     std::int32_t length_mm{0};
 };
 
+struct CarvedStele {
+    StableId id{};
+    ChunkCoord3D chunk{};
+    Vec3Mm local_mm{};
+    std::uint64_t event_seq{0};
+    std::string inscription;
+};
+
 struct PersistentDeltaChannel {
     std::map<ChunkCoord3D, std::vector<geometry::SdfEditDelta>> sdf_edits;
     std::map<StableId, std::uint16_t> sluice_apertures;
     std::map<StableId, bool> door_states;
     std::vector<ChalkBlaze> chalk_blazes;
     std::vector<GuidelineAnchor> guidelines;
+    std::vector<CarvedStele> stelae;
     std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> undo_stack;
     std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> redo_stack;
 };
@@ -335,9 +346,14 @@ struct BeliefRecord {
 
 struct RumorPacket {
     StableId origin_agent{};
+    StableId origin_faction{};
+    StableId target_faction{};
     std::string claim;
     ChunkCoord3D chunk{};
+    ChunkCoord3D target_chunk{};
     std::int32_t hops{0};
+    std::int64_t transit_ticks_remaining{0};
+    std::int32_t confidence_q16{65536};
     WorldTime emitted_at{};
 };
 
@@ -359,6 +375,7 @@ struct AgentKnowledge {
 
 struct EpistemicChannel {
     std::map<ObjectId, AgentKnowledge> agent_knowledge;
+    std::map<StableId, AgentKnowledge> faction_knowledge;
     std::vector<RumorPacket> in_flight_rumors;
 };
 
@@ -372,6 +389,9 @@ struct RegionEcology {
     std::int64_t e_detritus{0};
     // 12 canonical species biomass stocks in exact milligrams (>= 0)
     std::array<std::int64_t, 12> biomass_mg{};
+    // Exact integer biomass conservation ledger (sum(biomass_mg) + detritus_respiration_sink_mg - cumulative_geochem_input_mg == const, AP1-B14)
+    std::int64_t cumulative_geochem_input_mg{0};
+    std::int64_t detritus_respiration_sink_mg{0};
     std::int64_t mycelial_vibration_tick{-1};
     Vec3Mm mycelial_vibration_src{};
 };
@@ -397,11 +417,23 @@ struct ActiveCaravan {
     std::int64_t units{0};
     std::int64_t remaining_ticks{0};
     ChunkCoord3D current_chunk{};
+    std::vector<ChunkCoord3D> route;
+    std::size_t route_index{0};
+    bool returning{false};
+};
+
+struct ActiveRecipeJob {
+    StableId job_id{};
+    std::size_t hold_index{0};
+    std::uint8_t recipe_id{0};
+    std::int64_t remaining_ticks{0};
+    std::int64_t committed_input_mass_g{0};
 };
 
 struct EconomyChannel {
     std::vector<HoldStockpile> holds;
     std::vector<ActiveCaravan> caravans;
+    std::vector<ActiveRecipeJob> active_jobs;
     std::int64_t total_crafted_recipes{0};
 };
 
@@ -411,6 +443,23 @@ enum class CultureId : std::uint8_t {
     Deepfolk = 1,
     Wardens = 2,
 };
+
+// Canonical Reference Subterranean Culture Profiles (§10.4, AP4-A9)
+struct CultureProfile {
+    CultureId id{CultureId::Delver};
+    std::string_view name;
+    std::string_view guild_suffix;
+    std::array<std::string_view, 3> hold_names{};
+    std::uint8_t masonry_motif{0};
+    std::uint8_t musical_mode{0}; // 0=Dorian, 1=Phrygian, 2=Aeolian
+    std::uint16_t base_tempo_bpm{88};
+    std::uint16_t root_freq_hz{110};
+    std::uint8_t primary_trade_good{8};
+    std::uint8_t secondary_trade_good{5};
+};
+
+[[nodiscard]] const std::array<CultureProfile, 3>& reference_cultures() noexcept;
+[[nodiscard]] const CultureProfile& culture_profile(CultureId id) noexcept;
 
 struct FactionRecord {
     StableId id{};
@@ -481,6 +530,8 @@ struct StructureChannel {
     std::vector<StructuralSpan> spans;
     std::vector<ActiveFire> fires;
     std::vector<FaultStrainState> fault_strains;
+    std::uint64_t last_tick_accepted_proposals{0};
+    std::uint64_t last_tick_rejected_proposals{0};
 };
 
 // 16. N — 3D Navigation Cache (Derivable)
@@ -513,6 +564,8 @@ struct ChamberAcoustics {
     float last_drumminess_ratio{1.0f};
     float last_drip_rate_hz{0.0f};
     bool last_tremor_active{false};
+    bool precursor_pop_this_tick{false};
+    bool rockburst_this_tick{false};
 };
 struct AcousticsChannel {
     std::map<ChunkCoord3D, ChamberAcoustics> chunks;

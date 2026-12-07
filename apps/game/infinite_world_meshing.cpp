@@ -718,17 +718,29 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
     in_async_frame_loop_.store(!synchronous_fill, std::memory_order_relaxed);
 
     const std::uint64_t fnum = frame_counter_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-    double dx = lx_m, dy = ly_m, dz = lz_m;
+    std::int64_t lx_mm = static_cast<std::int64_t>(std::floor(static_cast<double>(lx_m) * 1000.0));
+    std::int64_t ly_mm = static_cast<std::int64_t>(std::floor(static_cast<double>(ly_m) * 1000.0));
+    std::int64_t lz_mm = static_cast<std::int64_t>(std::floor(static_cast<double>(lz_m) * 1000.0));
+    const double fx_sub_m = static_cast<double>(lx_m) - static_cast<double>(lx_mm) * 0.001;
+    const double fy_sub_m = static_cast<double>(ly_m) - static_cast<double>(ly_mm) * 0.001;
+    const double fz_sub_m = static_cast<double>(lz_m) - static_cast<double>(lz_mm) * 0.001;
     ChunkCoord3D cur_origin{};
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         cur_origin = origin_chunk_;
     }
-    const auto reb = rebase_origin(cur_origin, dx, dy, dz);
+    const auto reb = rebase_origin_mm(cur_origin, lx_mm, ly_mm, lz_mm);
     if (reb.rebased) {
-        lx_m = static_cast<float>(dx);
-        ly_m = static_cast<float>(dy);
-        lz_m = static_cast<float>(dz);
+        lx_m = static_cast<float>(static_cast<double>(lx_mm) * 0.001 + fx_sub_m);
+        ly_m = static_cast<float>(static_cast<double>(ly_mm) * 0.001 + fy_sub_m);
+        lz_m = static_cast<float>(static_cast<double>(lz_mm) * 0.001 + fz_sub_m);
+        if (auto wp_orig = chunk_to_world_origin(macro_shift_, cur_origin)) {
+            WorldPosition wp_player = *wp_orig;
+            wp_player.local_mm.x += static_cast<std::int32_t>(lx_mm);
+            wp_player.local_mm.y += static_cast<std::int32_t>(ly_mm);
+            wp_player.local_mm.z += static_cast<std::int32_t>(lz_mm);
+            (void)normalize_world_position(wp_player);
+        }
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             origin_chunk_ = cur_origin;
@@ -1093,9 +1105,15 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     const std::int64_t dx_mm = dmx * kMacroExtentMm;
     const std::int64_t dy_mm = dmy * kMacroExtentMm;
     const std::int64_t dz_mm = dmz * kMacroExtentMm;
+    std::int64_t neg_dx_mm = 0, neg_dy_mm = 0, neg_dz_mm = 0;
+    if (!checked_neg(dx_mm, &neg_dx_mm) || !checked_neg(dy_mm, &neg_dy_mm) || !checked_neg(dz_mm, &neg_dz_mm)) {
+        return;
+    }
 
     auto shift_c = [&](ChunkCoord3D c) noexcept -> ChunkCoord3D { return ChunkCoord3D{c.x - dcx, c.y - dcy, c.z - dcz}; };
-    auto shift_mm = [&](Vec3Mm p) noexcept -> Vec3Mm { return Vec3Mm{p.x - dx_mm, p.y - dy_mm, p.z - dz_mm}; };
+    auto shift_mm = [&](Vec3Mm p) noexcept -> Vec3Mm {
+        return Vec3Mm{p.x + neg_dx_mm, p.y + neg_dy_mm, p.z + neg_dz_mm};
+    };
 
     origin_chunk_ = shift_c(origin_chunk_);
 

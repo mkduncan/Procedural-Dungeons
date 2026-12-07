@@ -111,6 +111,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier);
 [[nodiscard]] const char* quality_tier_name(QualityTier tier) noexcept;
 [[nodiscard]] JsonValue input_bindings_to_json(const InputBindings& b);
 [[nodiscard]] Result<InputBindings> parse_input_bindings_json(std::string_view json_text);
+[[nodiscard]] Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_text);
 [[nodiscard]] JsonValue rule_stack_to_json(const RuleStack& stack);
 
 } // namespace islwe::config
