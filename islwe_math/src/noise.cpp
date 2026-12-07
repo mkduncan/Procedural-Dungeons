@@ -40,28 +40,43 @@ inline std::array<std::uint32_t, 4> lattice_hash(PhiloxKey pk, std::int64_t ix, 
     return philox4x32_10(ctr, pk);
 }
 
+// Bit-identical fast Q16.16 multiply/lerp for bounded noise intermediates (|a|,|b| <= 2^24 -> zero overflow)
+constexpr std::int64_t mul_q16_fast(std::int64_t a, std::int64_t b) noexcept {
+    return (a * b + 32768LL) >> 16;
+}
+
+constexpr std::int64_t lerp_q16_fast(std::int64_t a, std::int64_t b, std::int64_t t_q16) noexcept {
+    return a + mul_q16_fast(b - a, t_q16);
+}
+
 // Quintic C2 fade s(u) = u^3 (6u^2 - 15u + 10) in Q16.16
 constexpr std::int64_t fade_q16(std::int64_t u) noexcept {
-    const std::int64_t u2 = mul_q16(u, u);
-    const std::int64_t u3 = mul_q16(u2, u);
-    const std::int64_t inner = mul_q16(u, mul_q16(u, 6LL * kOneQ16) - 15LL * kOneQ16) + 10LL * kOneQ16;
-    return mul_q16(u3, inner);
+    const std::int64_t u2 = mul_q16_fast(u, u);
+    const std::int64_t u3 = mul_q16_fast(u2, u);
+    const std::int64_t inner = mul_q16_fast(u, mul_q16_fast(u, 6LL * kOneQ16) - 15LL * kOneQ16) + 10LL * kOneQ16;
+    return mul_q16_fast(u3, inner);
 }
 
 // Analytical derivative s'(u) = 30 u^2 (u - 1)^2 in Q16.16
 constexpr std::int64_t fade_deriv_q16(std::int64_t u) noexcept {
     const std::int64_t um1 = u - kOneQ16;
-    const std::int64_t u2 = mul_q16(u, u);
-    const std::int64_t um1_2 = mul_q16(um1, um1);
-    return 30LL * mul_q16(u2, um1_2);
+    const std::int64_t u2 = mul_q16_fast(u, u);
+    const std::int64_t um1_2 = mul_q16_fast(um1, um1);
+    return 30LL * mul_q16_fast(u2, um1_2);
 }
 
 constexpr std::int64_t frac_q16(std::int64_t coord_mm, std::int64_t wave_mm, std::int64_t& cell_out) noexcept {
     cell_out = floor_div(coord_mm, wave_mm);
     const std::int64_t rem = floor_mod(coord_mm, wave_mm);
-    // floor(rem * 65536 / wave_mm) overflow-free via WideInt128
-    const WideInt128 num = wide_shl(wide_from_u64(static_cast<std::uint64_t>(rem)), 16);
-    return static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(wave_mm))).lo);
+    // Bit-identical 64-bit fast path whenever rem * 65536 fits in uint64_t (rem < 2^48)
+    const auto urem = static_cast<std::uint64_t>(rem);
+    const auto uwave = static_cast<std::uint64_t>(wave_mm);
+    if (urem < (1ull << 48)) {
+        return static_cast<std::int64_t>((urem << 16) / uwave);
+    }
+    // Overflow-free fallback via WideInt128 for astronomical wavelengths
+    const WideInt128 num = wide_shl(wide_from_u64(urem), 16);
+    return static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(uwave)).lo);
 }
 
 } // namespace
@@ -106,28 +121,29 @@ GradNoise3Sample grad_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm
     const std::int64_t k6 = n[0] - n[1] - n[4] + n[5];
     const std::int64_t k7 = -n[0] + n[1] + n[2] - n[3] + n[4] - n[5] - n[6] + n[7];
 
-    const std::int64_t sxsy = mul_q16(sx, sy);
-    const std::int64_t sysz = mul_q16(sy, sz);
-    const std::int64_t sxsz = mul_q16(sx, sz);
-    const std::int64_t sxsysz = mul_q16(sxsy, sz);
+    const std::int64_t sxsy = mul_q16_fast(sx, sy);
+    const std::int64_t sysz = mul_q16_fast(sy, sz);
+    const std::int64_t sxsz = mul_q16_fast(sx, sz);
+    const std::int64_t sxsysz = mul_q16_fast(sxsy, sz);
 
-    const std::int64_t val = k0 + mul_q16(k1, sx) + mul_q16(k2, sy) + mul_q16(k3, sz) + mul_q16(k4, sxsy) +
-                             mul_q16(k5, sysz) + mul_q16(k6, sxsz) + mul_q16(k7, sxsysz);
+    const std::int64_t val = k0 + mul_q16_fast(k1, sx) + mul_q16_fast(k2, sy) + mul_q16_fast(k3, sz) +
+                             mul_q16_fast(k4, sxsy) + mul_q16_fast(k5, sysz) + mul_q16_fast(k6, sxsz) +
+                             mul_q16_fast(k7, sxsysz);
 
     auto trilerp_grad = [&](int axis) -> std::int64_t {
-        const std::int64_t c00 = lerp_q16(g[0][axis] * kOneQ16, g[1][axis] * kOneQ16, sx);
-        const std::int64_t c10 = lerp_q16(g[2][axis] * kOneQ16, g[3][axis] * kOneQ16, sx);
-        const std::int64_t c01 = lerp_q16(g[4][axis] * kOneQ16, g[5][axis] * kOneQ16, sx);
-        const std::int64_t c11 = lerp_q16(g[6][axis] * kOneQ16, g[7][axis] * kOneQ16, sx);
-        return lerp_q16(lerp_q16(c00, c10, sy), lerp_q16(c01, c11, sy), sz);
+        const std::int64_t c00 = lerp_q16_fast(g[0][axis] * kOneQ16, g[1][axis] * kOneQ16, sx);
+        const std::int64_t c10 = lerp_q16_fast(g[2][axis] * kOneQ16, g[3][axis] * kOneQ16, sx);
+        const std::int64_t c01 = lerp_q16_fast(g[4][axis] * kOneQ16, g[5][axis] * kOneQ16, sx);
+        const std::int64_t c11 = lerp_q16_fast(g[6][axis] * kOneQ16, g[7][axis] * kOneQ16, sx);
+        return lerp_q16_fast(lerp_q16_fast(c00, c10, sy), lerp_q16_fast(c01, c11, sy), sz);
     };
 
     const std::int64_t dval_dx =
-        trilerp_grad(0) + mul_q16(dsx, k1 + mul_q16(k4, sy) + mul_q16(k6, sz) + mul_q16(k7, sysz));
+        trilerp_grad(0) + mul_q16_fast(dsx, k1 + mul_q16_fast(k4, sy) + mul_q16_fast(k6, sz) + mul_q16_fast(k7, sysz));
     const std::int64_t dval_dy =
-        trilerp_grad(1) + mul_q16(dsy, k2 + mul_q16(k5, sz) + mul_q16(k4, sx) + mul_q16(k7, sxsz));
+        trilerp_grad(1) + mul_q16_fast(dsy, k2 + mul_q16_fast(k5, sz) + mul_q16_fast(k4, sx) + mul_q16_fast(k7, sxsz));
     const std::int64_t dval_dz =
-        trilerp_grad(2) + mul_q16(dsz, k3 + mul_q16(k6, sx) + mul_q16(k5, sy) + mul_q16(k7, sxsy));
+        trilerp_grad(2) + mul_q16_fast(dsz, k3 + mul_q16_fast(k6, sx) + mul_q16_fast(k5, sy) + mul_q16_fast(k7, sxsy));
 
     return GradNoise3Sample{val, dval_dx, dval_dy, dval_dz};
 }
@@ -157,11 +173,11 @@ std::int64_t value_noise3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm po
     const std::int64_t c011 = corner_val(ix, iy + 1, iz + 1);
     const std::int64_t c111 = corner_val(ix + 1, iy + 1, iz + 1);
 
-    const std::int64_t x00 = lerp_q16(c000, c100, sx);
-    const std::int64_t x10 = lerp_q16(c010, c110, sx);
-    const std::int64_t x01 = lerp_q16(c001, c101, sx);
-    const std::int64_t x11 = lerp_q16(c011, c111, sx);
-    return lerp_q16(lerp_q16(x00, x10, sy), lerp_q16(x01, x11, sy), sz);
+    const std::int64_t x00 = lerp_q16_fast(c000, c100, sx);
+    const std::int64_t x10 = lerp_q16_fast(c010, c110, sx);
+    const std::int64_t x01 = lerp_q16_fast(c001, c101, sx);
+    const std::int64_t x11 = lerp_q16_fast(c011, c111, sx);
+    return lerp_q16_fast(lerp_q16_fast(x00, x10, sy), lerp_q16_fast(x01, x11, sy), sz);
 }
 
 std::int64_t fbm_gradient_noise3(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm,

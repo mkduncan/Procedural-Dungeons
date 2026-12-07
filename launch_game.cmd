@@ -13,5 +13,5 @@ if exist "%ROOT%build\dev\apps\game\islwe_game.exe" (
     "%ROOT%build\dev\apps\game\islwe_game.exe" --play %*
     exit /b %errorlevel%
 )
-echo [ISLWE] islwe_game.exe not built yet. Build with: cmake --preset determinism ^&^& cmake --build --preset determinism
+echo [Procedural Dungeons] islwe_game.exe not built yet. Build with: cmake --preset determinism ^&^& cmake --build --preset determinism
 exit /b 1

@@ -1,0 +1,445 @@
+#include "game_settings.hpp"
+
+#include "islwe/core/utf8_json.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string_view>
+
+namespace islwe::game {
+
+namespace {
+
+struct RebindSlotInfo {
+    const char* label;
+    std::uint8_t config::InputBindings::* member;
+};
+
+constexpr std::array<RebindSlotInfo, 14> kRebindSlots{{
+    {"Move Forward", &config::InputBindings::key_forward},
+    {"Move Back", &config::InputBindings::key_back},
+    {"Strafe Left", &config::InputBindings::key_left},
+    {"Strafe Right", &config::InputBindings::key_right},
+    {"Jump / Climb", &config::InputBindings::key_jump},
+    {"Crouch", &config::InputBindings::key_crouch},
+    {"Interact", &config::InputBindings::key_interact},
+    {"Survey Hammer", &config::InputBindings::key_hammer},
+    {"Excavate Rock", &config::InputBindings::key_excavate},
+    {"Lantern Toggle", &config::InputBindings::key_lantern},
+    {"Throw Flare", &config::InputBindings::key_flare},
+    {"Chalk Blaze", &config::InputBindings::key_blaze},
+    {"Breadcrumb", &config::InputBindings::key_breadcrumb},
+    {"Return Beacon", &config::InputBindings::key_beacon},
+}};
+
+bool point_in_rect(float px, float py, float x, float y, float w, float h) noexcept {
+    return px >= x && px <= (x + w) && py >= y && py <= (y + h);
+}
+
+} // namespace
+
+std::string format_vk_label(std::uint8_t vk) {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
+        return std::string(1u, static_cast<char>(vk));
+    }
+    switch (vk) {
+    case 0x20: return "SPACE";
+    case 0x10: return "SHIFT";
+    case 0x11: return "CTRL";
+    case 0x12: return "ALT";
+    case 0x09: return "TAB";
+    case 0x0D: return "ENTER";
+    case 0x1B: return "ESC";
+    case 0x08: return "BKSP";
+    case 0xDB: return "[";
+    case 0xDD: return "]";
+    case 0x70: return "F1";
+    case 0x71: return "F2";
+    case 0x72: return "F3";
+    case 0x73: return "F4";
+    case 0x74: return "F5";
+    case 0x75: return "F6";
+    case 0x76: return "F7";
+    case 0x77: return "F8";
+    case 0x78: return "F9";
+    case 0x79: return "F10";
+    case 0x7A: return "F11";
+    case 0x7B: return "F12";
+    default: {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(vk));
+        return buf;
+    }
+    }
+}
+
+std::string format_mouse_btn_label(std::uint8_t btn) {
+    switch (btn) {
+    case 1: return "LMB";
+    case 2: return "RMB";
+    case 3: return "MMB";
+    default: return "NONE";
+    }
+}
+
+bool is_mouse_button_down(const platform::InputState& in, std::uint8_t btn) noexcept {
+    if (btn == 1u) return in.lmb_down;
+    if (btn == 2u) return in.rmb_down;
+    if (btn == 3u) return in.mmb_down;
+    return false;
+}
+
+bool is_mouse_button_pressed(const platform::InputState& in, std::uint8_t btn) noexcept {
+    if (btn == 1u) return in.lmb_pressed;
+    if (btn == 2u) return in.rmb_pressed;
+    if (btn == 3u) return in.mmb_pressed;
+    return false;
+}
+
+platform::GamepadButtonMap make_gamepad_button_map(const config::InputBindings& b) noexcept {
+    platform::GamepadButtonMap m{};
+    m.south_vk = b.pad_btn_south;
+    m.east_vk = b.pad_btn_east;
+    m.west_vk = b.pad_btn_west;
+    m.north_vk = b.pad_btn_north;
+    m.rb_vk = b.pad_btn_rb;
+    m.lb_vk = b.pad_btn_lb;
+    m.rt_vk = b.pad_trigger_rt;
+    m.lt_vk = b.pad_trigger_lt;
+    return m;
+}
+
+void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStack& rules) {
+    config::apply_quality_tier(rules, settings.quality_tier);
+    rules.presentation.ui_scale_q8 = std::clamp<std::uint16_t>(settings.ui_scale_q8, 256u, 448u);
+    if (config::is_supported_locale(settings.locale)) {
+        rules.presentation.locale = settings.locale;
+    }
+    rules.presentation.flicker_cap_u16 = std::min<std::uint16_t>(settings.flicker_cap_u16, 5243u);
+    rules.presentation.bindings = settings.bindings;
+    rules.presentation_hash = config::compute_presentation_hash(rules);
+}
+
+void apply_user_settings_to_mixer(const UserSettings& settings, audio::Mixer& mixer) noexcept {
+    mixer.set_bus_gain(audio::BusId::Master, std::clamp(settings.master_vol, 0.0f, 1.0f));
+    mixer.set_bus_gain(audio::BusId::Music, std::clamp(settings.music_vol, 0.0f, 1.0f));
+    mixer.set_bus_gain(audio::BusId::Ambience, std::clamp(settings.ambience_vol, 0.0f, 1.0f));
+    mixer.set_bus_gain(audio::BusId::Sfx, std::clamp(settings.sfx_vol, 0.0f, 1.0f));
+    mixer.set_bus_gain(audio::BusId::Dialogue, std::clamp(settings.voice_vol, 0.0f, 1.0f));
+}
+
+bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return false;
+    std::string txt((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    auto parsed = parse_json(txt);
+    if (!parsed || !parsed->is_object()) return false;
+    const auto& obj = parsed->as_object();
+
+    auto read_pct = [&](const char* key, float& dst) {
+        if (auto it = obj.find(key); it != obj.end() && it->second.is_int()) {
+            dst = std::clamp(static_cast<float>(it->second.as_int()) * 0.01f, 0.0f, 1.0f);
+        }
+    };
+    read_pct("master_vol_pct", out.master_vol);
+    read_pct("music_vol_pct", out.music_vol);
+    read_pct("ambience_vol_pct", out.ambience_vol);
+    read_pct("sfx_vol_pct", out.sfx_vol);
+    read_pct("voice_vol_pct", out.voice_vol);
+
+    if (auto it = obj.find("fov_deg"); it != obj.end() && it->second.is_int()) {
+        out.fov_deg = std::clamp(static_cast<float>(it->second.as_int()), 55.0f, 105.0f);
+    }
+    if (auto it = obj.find("fullscreen"); it != obj.end() && it->second.is_bool()) {
+        out.fullscreen = it->second.as_bool();
+    }
+    if (auto it = obj.find("vsync"); it != obj.end() && it->second.is_bool()) {
+        out.vsync = it->second.as_bool();
+    }
+    if (auto it = obj.find("quality_tier"); it != obj.end() && it->second.is_string()) {
+        if (auto qt = config::parse_quality_tier(it->second.as_string())) {
+            out.quality_tier = *qt;
+        }
+    }
+    if (auto it = obj.find("ui_scale_q8"); it != obj.end() && it->second.is_int()) {
+        out.ui_scale_q8 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 256, 448));
+    }
+    if (auto it = obj.find("locale"); it != obj.end() && it->second.is_string() &&
+        config::is_supported_locale(it->second.as_string())) {
+        out.locale = it->second.as_string();
+    }
+    if (auto it = obj.find("flicker_cap_u16"); it != obj.end() && it->second.is_int()) {
+        out.flicker_cap_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 0, 5243));
+    }
+    if (auto it = obj.find("bindings"); it != obj.end() && it->second.is_object()) {
+        if (auto br = config::parse_input_bindings_json(it->second.to_canonical_json())) {
+            out.bindings = *br;
+        }
+    }
+    return true;
+}
+
+bool save_user_settings(const std::filesystem::path& path, const UserSettings& settings) {
+    if (const auto parent = path.parent_path(); !parent.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(parent, ec);
+    }
+    JsonValue j = JsonValue::object();
+    j["schema_version"] = 1;
+    j["master_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.master_vol * 100.0f));
+    j["music_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.music_vol * 100.0f));
+    j["ambience_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.ambience_vol * 100.0f));
+    j["sfx_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.sfx_vol * 100.0f));
+    j["voice_vol_pct"] = static_cast<std::int64_t>(std::llround(settings.voice_vol * 100.0f));
+    j["fov_deg"] = static_cast<std::int64_t>(std::llround(settings.fov_deg));
+    j["fullscreen"] = settings.fullscreen;
+    j["vsync"] = settings.vsync;
+    j["quality_tier"] = std::string(config::quality_tier_name(settings.quality_tier));
+    j["ui_scale_q8"] = static_cast<std::int64_t>(settings.ui_scale_q8);
+    j["locale"] = settings.locale;
+    j["flicker_cap_u16"] = static_cast<std::int64_t>(settings.flicker_cap_u16);
+    j["bindings"] = config::input_bindings_to_json(settings.bindings);
+
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    const std::string text = j.to_canonical_json() + "\n";
+    ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
+    ofs.flush();
+    return static_cast<bool>(ofs);
+}
+
+void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,
+                              const platform::InputState& in, UserSettings& settings, PauseMenuState& menu,
+                              const std::filesystem::path& settings_path) {
+    const float fw = static_cast<float>(width);
+    const float fh = static_cast<float>(height);
+    const float sc = std::clamp(ui_sc, 1.0f, 1.45f);
+
+    // Dimmed modal backdrop
+    hud.add_rect(0.0f, 0.0f, fw, fh, 0.02f, 0.03f, 0.05f, 0.70f);
+
+    const float pw = std::min(fw - 36.0f, 620.0f * sc);
+    const float ph = std::min(fh - 36.0f, 540.0f * sc);
+    const float px = (fw - pw) * 0.5f;
+    const float py = (fh - ph) * 0.5f;
+    hud.add_rect(px, py, pw, ph, 0.04f, 0.06f, 0.10f, 0.95f);
+    hud.add_rect_outline(px, py, pw, ph, 2.0f, 0.42f, 0.72f, 0.88f, 0.96f);
+
+    const char* title = (menu.page == 0) ? "PROCEDURAL DUNGEONS — PAUSED"
+                                         : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)"
+                                                             : "CONTROLS & KEY REBINDING");
+    hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
+    hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
+
+    // Capture next key when actively rebinding a control slot
+    if (menu.page == 2 && menu.rebind_slot >= 0 && menu.rebind_slot < static_cast<int>(kRebindSlots.size())) {
+        if (in.keys_pressed[platform::Platform::kKeyEscape]) {
+            menu.rebind_slot = -1;
+            menu.status_banner = "Rebind cancelled.";
+        } else {
+            for (int vk = 8; vk < 255; ++vk) {
+                if (vk == platform::Platform::kKeyEscape) continue;
+                if (in.keys_pressed[static_cast<std::size_t>(vk)]) {
+                    settings.bindings.*(kRebindSlots[static_cast<std::size_t>(menu.rebind_slot)].member) =
+                        static_cast<std::uint8_t>(vk);
+                    menu.bindings_dirty = true;
+                    menu.status_banner = std::string("Bound ") +
+                                         kRebindSlots[static_cast<std::size_t>(menu.rebind_slot)].label + " -> [" +
+                                         format_vk_label(static_cast<std::uint8_t>(vk)) + "]";
+                    menu.rebind_slot = -1;
+                    break;
+                }
+            }
+        }
+    }
+
+    const int item_count = (menu.page == 0) ? 6 : ((menu.page == 1) ? 13 : static_cast<int>(kRebindSlots.size()) + 3);
+    if (menu.rebind_slot < 0) {
+        if (in.keys_pressed[0x26]) menu.cursor = (menu.cursor + item_count - 1) % item_count;
+        if (in.keys_pressed[0x28]) menu.cursor = (menu.cursor + 1) % item_count;
+    }
+    menu.cursor = std::clamp(menu.cursor, 0, item_count - 1);
+
+    const float row_h = (menu.page == 2 ? 23.0f : 31.0f) * sc;
+    const float list_x = px + 24.0f;
+    const float list_w = pw - 48.0f;
+    float cur_y = py + 56.0f * sc;
+
+    auto draw_row = [&](int idx, std::string_view label, std::string_view value, bool& activate_out,
+                        int& delta_out) {
+        activate_out = false;
+        delta_out = 0;
+        const bool hover = point_in_rect(in.mouse_x, in.mouse_y, list_x, cur_y, list_w, row_h - 3.0f);
+        if (hover && menu.rebind_slot < 0) menu.cursor = idx;
+        const bool sel = (menu.cursor == idx);
+        hud.add_rect(list_x, cur_y, list_w, row_h - 3.0f, sel ? 0.14f : 0.07f, sel ? 0.24f : 0.10f,
+                     sel ? 0.34f : 0.16f, 0.90f);
+        if (sel) {
+            hud.add_rect_outline(list_x, cur_y, list_w, row_h - 3.0f, 1.2f, 0.72f, 0.88f, 0.98f, 0.95f);
+        }
+        const float text_sc = (menu.page == 2 ? 0.88f : 1.00f) * sc;
+        hud.add_text(list_x + 10.0f, cur_y + 5.0f * sc, text_sc, label, 0.92f, 0.95f, 0.98f, 1.0f);
+        if (!value.empty()) {
+            hud.add_text(list_x + list_w * 0.58f, cur_y + 5.0f * sc, text_sc, value, 0.98f, 0.86f, 0.48f, 1.0f);
+        }
+        if (menu.rebind_slot < 0) {
+            if (hover && in.lmb_pressed) activate_out = true;
+            if (sel && (in.keys_pressed[platform::Platform::kKeyEnter] || in.keys_pressed[0x20])) activate_out = true;
+            if (sel && in.keys_pressed[0x25]) delta_out = -1;
+            if (sel && in.keys_pressed[0x27]) delta_out = +1;
+        }
+        cur_y += row_h;
+    };
+
+    if (menu.page == 0) {
+        bool act = false;
+        int d = 0;
+        draw_row(0, "Resume Expedition", "[ESC]", act, d);
+        if (act) menu.open = false;
+        draw_row(1, "Quick-Save World (V2 Snapshot)", "[F5]", act, d);
+        if (act) {
+            menu.trigger_quicksave = true;
+            menu.open = false;
+        }
+        draw_row(2, "Quick-Load Last Save", "[F9]", act, d);
+        if (act) {
+            menu.trigger_quickload = true;
+            menu.open = false;
+        }
+        draw_row(3, "Settings (Video, Audio, Accessibility)", ">>", act, d);
+        if (act) {
+            menu.page = 1;
+            menu.cursor = 0;
+        }
+        draw_row(4, "Controls & Key Rebinding", ">>", act, d);
+        if (act) {
+            menu.page = 2;
+            menu.cursor = 0;
+            menu.rebind_slot = -1;
+        }
+        draw_row(5, "Save Settings & Quit to Desktop", "[QUIT]", act, d);
+        if (act) {
+            (void)save_user_settings(settings_path, settings);
+            menu.quit_requested = true;
+        }
+    } else if (menu.page == 1) {
+        bool act = false;
+        int d = 0;
+        char vbuf[64];
+
+        draw_row(0, "Quality Tier", config::quality_tier_name(settings.quality_tier), act, d);
+        if (act || d != 0) {
+            const int cur = static_cast<int>(settings.quality_tier);
+            const int nxt = (cur + (d < 0 ? 3 : 1)) % 4;
+            settings.quality_tier = static_cast<config::QualityTier>(nxt);
+            menu.renderer_dirty = true;
+        }
+        draw_row(1, "VSync (FIFO Present)", settings.vsync ? "ON" : "OFF", act, d);
+        if (act || d != 0) {
+            settings.vsync = !settings.vsync;
+            menu.renderer_dirty = true;
+        }
+        draw_row(2, "Display Mode", settings.fullscreen ? "FULLSCREEN" : "WINDOWED", act, d);
+        if (act || d != 0) {
+            settings.fullscreen = !settings.fullscreen;
+            menu.renderer_dirty = true;
+        }
+        std::snprintf(vbuf, sizeof(vbuf), "%.0f deg", settings.fov_deg);
+        draw_row(3, "Field of View (FOV)", vbuf, act, d);
+        if (act || d != 0) {
+            const float step = (d < 0) ? -5.0f : 5.0f;
+            settings.fov_deg = settings.fov_deg + step;
+            if (settings.fov_deg > 100.0f) settings.fov_deg = 60.0f;
+            if (settings.fov_deg < 60.0f) settings.fov_deg = 100.0f;
+        }
+        auto vol_row = [&](int idx, const char* lbl, float& v) {
+            std::snprintf(vbuf, sizeof(vbuf), "%d%%", static_cast<int>(std::llround(v * 100.0f)));
+            draw_row(idx, lbl, vbuf, act, d);
+            if (act || d != 0) {
+                v += (d < 0) ? -0.10f : 0.10f;
+                if (v > 1.01f) v = 0.0f;
+                if (v < -0.01f) v = 1.0f;
+                v = std::clamp(v, 0.0f, 1.0f);
+            }
+        };
+        vol_row(4, "Master Volume", settings.master_vol);
+        vol_row(5, "Music Volume", settings.music_vol);
+        vol_row(6, "SFX Volume", settings.sfx_vol);
+        vol_row(7, "Voice Volume", settings.voice_vol);
+
+        std::snprintf(vbuf, sizeof(vbuf), "%.2fx", static_cast<float>(settings.bindings.mouse_sensitivity_q8) / 256.0f);
+        draw_row(8, "Mouse Sensitivity", vbuf, act, d);
+        if (act || d != 0) {
+            int q = static_cast<int>(settings.bindings.mouse_sensitivity_q8) + ((d < 0) ? -32 : 32);
+            if (q > 512) q = 128;
+            if (q < 128) q = 512;
+            settings.bindings.mouse_sensitivity_q8 = static_cast<std::uint16_t>(q);
+            menu.bindings_dirty = true;
+        }
+        draw_row(9, "Invert Look Y", settings.bindings.invert_look_y ? "ON" : "OFF", act, d);
+        if (act || d != 0) {
+            settings.bindings.invert_look_y = !settings.bindings.invert_look_y;
+            menu.bindings_dirty = true;
+        }
+        std::snprintf(vbuf, sizeof(vbuf), "%.2fx | %s | <=%.0f%%", static_cast<float>(settings.ui_scale_q8) / 256.0f,
+                      settings.locale.c_str(), (static_cast<float>(settings.flicker_cap_u16) / 65535.0f) * 100.0f);
+        draw_row(10, "UI Scale / Locale", vbuf, act, d);
+        if (act || d != 0) {
+            settings.ui_scale_q8 = (settings.ui_scale_q8 < 320u) ? 320u : ((settings.ui_scale_q8 < 384u) ? 384u : 256u);
+            menu.renderer_dirty = true;
+        }
+        draw_row(11, "Save Settings to Disk", "[SAVE]", act, d);
+        if (act) {
+            menu.status_banner = save_user_settings(settings_path, settings)
+                                     ? ("Saved " + settings_path.filename().string())
+                                     : "Failed to save settings.json";
+        }
+        draw_row(12, "Back to Pause Menu", "<<", act, d);
+        if (act) {
+            menu.page = 0;
+            menu.cursor = 3;
+        }
+    } else {
+        bool act = false;
+        int d = 0;
+        for (std::size_t i = 0; i < kRebindSlots.size(); ++i) {
+            const std::uint8_t cur_vk = settings.bindings.*(kRebindSlots[i].member);
+            const std::string val =
+                (menu.rebind_slot == static_cast<int>(i)) ? "<PRESS KEY...>" : ("[" + format_vk_label(cur_vk) + "]");
+            draw_row(static_cast<int>(i), kRebindSlots[i].label, val, act, d);
+            if (act) {
+                menu.rebind_slot = static_cast<int>(i);
+                menu.status_banner = std::string("Press any key for ") + kRebindSlots[i].label + " (ESC cancels)";
+            }
+        }
+        const int base = static_cast<int>(kRebindSlots.size());
+        draw_row(base + 0, "Reset Default Bindings", "[RESET]", act, d);
+        if (act) {
+            settings.bindings = config::InputBindings{};
+            menu.bindings_dirty = true;
+            menu.status_banner = "Restored default keyboard, mouse & gamepad bindings.";
+        }
+        draw_row(base + 1, "Save Bindings to Disk", "[SAVE]", act, d);
+        if (act) {
+            menu.status_banner = save_user_settings(settings_path, settings)
+                                     ? ("Saved bindings to " + settings_path.filename().string())
+                                     : "Failed to save settings.json";
+        }
+        draw_row(base + 2, "Back to Pause Menu", "<<", act, d);
+        if (act) {
+            menu.page = 0;
+            menu.cursor = 4;
+            menu.rebind_slot = -1;
+        }
+    }
+
+    if (!menu.status_banner.empty()) {
+        hud.add_text(px + 24.0f, py + ph - 26.0f * sc, 0.90f * sc, menu.status_banner, 0.56f, 0.96f, 0.78f, 1.0f);
+    }
+}
+
+} // namespace islwe::game

@@ -563,6 +563,75 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
     return res;
 }
 
+bool InfiniteWorldStreamer::toggle_nearest_sluice(float cam_lx, float cam_ly, float cam_lz, std::string* out_status) {
+    const ChunkCoord3D oc = origin_chunk();
+    const Vec3Mm player_mm = chunk_local_f_to_mm(oc, cam_lx, cam_ly, cam_lz);
+    ChunkCoord3D target_chunk = oc;
+    bool opened = false;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        WorldInteractiveEntity* best_sluice = nullptr;
+        float best_d2 = 1.0e9f;
+        for (auto& e : entities_) {
+            if (!e.active || e.kind != InteractiveKind::SluiceWheel) continue;
+            const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+            const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f;
+            const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best_sluice = &e;
+            }
+        }
+        if (best_sluice != nullptr) {
+            best_sluice->toggled = !best_sluice->toggled;
+            opened = best_sluice->toggled;
+            target_chunk = best_sluice->home_chunk;
+        } else {
+            const float cur = sluice_target_deltas_.count(oc) ? sluice_target_deltas_[oc] : 0.0f;
+            opened = (cur <= 0.0f);
+            target_chunk = oc;
+        }
+        sluice_target_deltas_[target_chunk] = opened ? +0.46f : -0.34f;
+    }
+
+    const auto sp = ensure_plan(target_chunk.x, target_chunk.y, target_chunk.z);
+    if (sp) {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        const float coupled_d = (opened ? +0.46f : -0.34f) * 0.65f;
+        if (sp->portal_n) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z - 1}] = coupled_d;
+        if (sp->portal_s) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z + 1}] = coupled_d;
+        if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
+        if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
+    }
+    if (attached_world_ != nullptr && !attached_world_->Hcal.chambers.empty()) {
+        const std::uint16_t target_ap = opened ? 65535u : 8192u;
+        std::uint32_t ch_idx = 0u;
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
+            if (attached_world_->Hcal.chambers[i].chunk == target_chunk) {
+                ch_idx = i;
+                break;
+            }
+        }
+        for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
+            const auto& cd = attached_world_->Hcal.conduits[ei];
+            if (cd.node_a == ch_idx || cd.node_b == ch_idx || cd.model == world::HydraulicEdgeModelId::SluiceGate) {
+                simulation::RecordedCommand scmd{};
+                scmd.command_type = "sluice";
+                scmd.chunk = target_chunk;
+                scmd.arg0 = static_cast<std::int64_t>(ei);
+                scmd.arg1 = static_cast<std::int64_t>(target_ap);
+                dispatch_world_command(*attached_world_, std::move(scmd));
+            }
+        }
+    }
+    if (out_status) {
+        *out_status = opened ? "[SURGE] Sluice gate opened: hydraulic aperture 100% (+0.46 m surge)"
+                             : "[SURGE] Sluice gate closed to drainage weir (-0.34 m)";
+    }
+    return true;
+}
+
 HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                                float dir_y, float dir_z, bool excavate_rock,
                                                                FpsControllerState& ctrl) {

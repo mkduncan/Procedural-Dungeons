@@ -1,4 +1,14 @@
 ---
+# Clang-Tidy configuration for Procedural Dungeons (ISLWE).
+# Disabled checks are intentionally justified below (Part A §12):
+# - bugprone-branch-clone: intentional identical fallback clauses across rock/archetype tables
+# - bugprone-easily-swappable-parameters: coordinate triples (x, y, z) and color channels (r, g, b, a)
+# - bugprone-implicit-widening-of-multiplication-result: explicit 32-bit fixed-point / pixel stride idioms
+# - bugprone-invalid-enum-default-initialization: value-initialized POD descriptors with valid 0 enumerators
+# - bugprone-narrowing-conversions: intentional float32 GPU presentation projections from integer mm coords
+# - bugprone-signed-char-misuse: ASCII/UTF-8 byte table indexing guarded by unsigned casts where needed
+# - performance-avoid-endl: CLI tools flush single-line JSON/status deliberately
+# - performance-enum-size: ABI/wire enums keep explicit uint8_t/uint16_t/uint32_t widths
 Checks: >
   -*,
   bugprone-*,
@@ -8,7 +18,6 @@ Checks: >
   -bugprone-invalid-enum-default-initialization,
   -bugprone-narrowing-conversions,
   -bugprone-signed-char-misuse,
-  -bugprone-suspicious-include,
   performance-*,
   -performance-avoid-endl,
   -performance-enum-size,

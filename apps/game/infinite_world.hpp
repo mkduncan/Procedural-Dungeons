@@ -222,6 +222,17 @@ struct LocalEnvironmentSample;
 [[nodiscard]] std::uint8_t select_active_ambience_mask(const ChunkPlan& plan,
                                                        const LocalEnvironmentSample& env) noexcept;
 
+struct ScenePresentationOptions {
+    std::uint32_t max_point_lights{16};
+    bool volumetric_dust_enabled{true};
+    float flicker_cap_frac{0.08f};
+#ifndef ISLWE_HEADLESS_ONLY
+    render::VulkanRenderer* static_gpu_renderer{nullptr};
+    std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
+    std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
+#endif
+};
+
 struct LivingWorldAudioEvents {
     bool player_attacked{false};
     float attack_damage{0.0f};
@@ -642,6 +653,8 @@ public:
                                                       float dir_y, float dir_z);
     InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
                                    FpsControllerState* ctrl = nullptr);
+    // Distinct sluice-gate water-control toggle for QA automation and direct sluice actuation (§17.3, AP7-C15)
+    bool toggle_nearest_sluice(float cam_lx, float cam_ly, float cam_lz, std::string* out_status = nullptr);
 
     // Survey hammer acoustic hollow-wall probe (< 1.8m) & live 128mm SparseChunkVolume rock/ore excavation.
     HammerStrikeResult strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y,
@@ -697,7 +710,9 @@ public:
                             std::uint32_t* shadow_index_count_out = nullptr,
                             const std::array<float, 16>* view_proj_cull = nullptr,
                             const FpsControllerState* viewmodel_ctrl = nullptr, float cam_yaw = 0.0f,
-                            float cam_pitch = 0.0f);
+                            float cam_pitch = 0.0f, const ScenePresentationOptions* pres_opts = nullptr);
+
+    void set_max_cached_meshes(std::size_t max_meshes);
 
     // Multi-slice 2D/3D underground radar (§15.3)
     [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);

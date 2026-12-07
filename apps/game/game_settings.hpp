@@ -1,0 +1,58 @@
+#pragma once
+
+#include "islwe/audio/audio_engine.hpp"
+#include "islwe/config/config.hpp"
+#include "islwe/platform/platform.hpp"
+#include "islwe/render/renderer.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace islwe::game {
+
+struct UserSettings {
+    float master_vol{0.90f};
+    float music_vol{0.55f};
+    float ambience_vol{0.65f};
+    float sfx_vol{0.90f};
+    float voice_vol{0.95f};
+    float fov_deg{66.0f};
+    bool fullscreen{false};
+    bool vsync{true};
+    config::QualityTier quality_tier{config::QualityTier::High};
+    std::uint16_t ui_scale_q8{256u};
+    std::string locale{"en"};
+    std::uint16_t flicker_cap_u16{5243u}; // <= 8%
+    config::InputBindings bindings{};
+};
+
+struct PauseMenuState {
+    bool open{false};
+    int page{0};        // 0=Main, 1=Settings, 2=Controls
+    int cursor{0};      // Keyboard highlight index on active page
+    int rebind_slot{-1}; // >= 0 while awaiting a new key press for that action
+    bool quit_requested{false};
+    bool trigger_quicksave{false};
+    bool trigger_quickload{false};
+    bool renderer_dirty{false};
+    bool bindings_dirty{false};
+    std::string status_banner;
+};
+
+[[nodiscard]] bool load_user_settings(const std::filesystem::path& path, UserSettings& out);
+[[nodiscard]] bool save_user_settings(const std::filesystem::path& path, const UserSettings& settings);
+void apply_user_settings_to_rules(const UserSettings& settings, config::RuleStack& rules);
+void apply_user_settings_to_mixer(const UserSettings& settings, audio::Mixer& mixer) noexcept;
+[[nodiscard]] platform::GamepadButtonMap make_gamepad_button_map(const config::InputBindings& b) noexcept;
+[[nodiscard]] std::string format_vk_label(std::uint8_t vk);
+[[nodiscard]] std::string format_mouse_btn_label(std::uint8_t btn);
+[[nodiscard]] bool is_mouse_button_down(const platform::InputState& in, std::uint8_t btn) noexcept;
+[[nodiscard]] bool is_mouse_button_pressed(const platform::InputState& in, std::uint8_t btn) noexcept;
+
+// Pure HudCanvas Pause & Settings & Key-Rebinding overlay (NEVER links ImmediateDeck, §1.3 #7, Part A §10)
+void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,
+                              const platform::InputState& in, UserSettings& settings, PauseMenuState& menu,
+                              const std::filesystem::path& settings_path);
+
+} // namespace islwe::game

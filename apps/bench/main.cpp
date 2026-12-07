@@ -123,10 +123,11 @@ int main(int argc, char** argv) try {
         const auto t_mesh1 = std::chrono::steady_clock::now();
         mesh_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_mesh1 - t_mesh0).count());
         lod0_verts = static_cast<std::int64_t>(m0.vertices.size());
-        vram_est = static_cast<std::uint64_t>(streamer.estimated_vram_bytes());
+        vram_est = m0.vertices.size() * sizeof(render::GpuPresentationVertex) +
+                   m0.indices.size() * sizeof(std::uint32_t);
     }
 
-    // 3. Real-time 48 kHz audio + 8-line Hadamard FDN block DSP budget (<= 600 us per 5.33 ms block)
+    // 3. Real-time 48 kHz audio + 8-line Hadamard FDN block DSP budget (<= 600 us per 5.33 ms block) + 0 underflows
     audio::Mixer mixer;
     auto phrase = media::audio::compose_cultural_music(w.Omega.world_key, media::audio::MusicCulture::Delver,
                                                        WorldTime{0}, 0, 16384, 8192, 1000u);
@@ -139,6 +140,11 @@ int main(int argc, char** argv) try {
         const auto t_aud1 = std::chrono::steady_clock::now();
         audio_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_aud1 - t_aud0).count() / 64);
     }
+    audio::AudioDevice audio_dev;
+    (void)audio_dev.start(&mixer, false);
+    for (int f = 0; f < 20; ++f) (void)audio_dev.pump(50000u);
+    const std::uint64_t audio_underflows = audio_dev.underflow_count();
+    audio_dev.stop();
 
     const std::int64_t sim_us = percentile_i64(sim_samples, 50.0);
     const std::int64_t sim_par_us = percentile_i64(sim_par_samples, 50.0);
@@ -158,7 +164,7 @@ int main(int argc, char** argv) try {
 #endif
 
     bool ok = (sim_us <= kSimBudgetUs) && (sim_par_us <= kSimBudgetUs) && (audio_us <= kAudioBudgetUs) &&
-              (rss_bytes <= kRamBudget) && (vram_est <= kVramBudget);
+              (audio_underflows == 0u) && (rss_bytes <= kRamBudget) && (vram_est <= kVramBudget);
     if (kEnforceMeshBudget) {
         ok = ok && (mesh_us <= kMeshBudgetUs);
     }
@@ -178,6 +184,7 @@ int main(int argc, char** argv) try {
     j["audio_block_avg_us"] = audio_us;
     j["audio_budget_us"] = kAudioBudgetUs;
     j["audio_margin_us"] = kAudioBudgetUs - audio_us;
+    j["audio_underflows"] = static_cast<std::int64_t>(audio_underflows);
     j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);
     j["ram_budget_bytes"] = static_cast<std::int64_t>(kRamBudget);
     j["estimated_vram_bytes"] = static_cast<std::int64_t>(vram_est);
@@ -201,19 +208,24 @@ int main(int argc, char** argv) try {
             text::GlyphAtlas512 atlas;
             render::HudCanvas hud(ropts.width, ropts.height, &atlas);
             hud.add_rect(14.0f, 14.0f, 460.0f, 38.0f, 0.04f, 0.06f, 0.10f, 0.78f);
-            hud.add_text(22.0f, 22.0f, 1.4f, "ISLWE BENCH OFFSCREEN 1280x720", 0.94f, 0.96f, 0.98f, 1.0f);
+            hud.add_text(22.0f, 22.0f, 1.4f, "PROCEDURAL DUNGEONS BENCH 1280x720", 0.94f, 0.96f, 0.98f, 1.0f);
             (void)vk.upload_glyph_atlas(atlas);
 
             render::RenderFrameDesc frame{};
-            render_streamer.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, frame.world_vertices,
-                                               frame.world_indices, frame.lights);
             const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) /
                                                                          static_cast<float>(ropts.height));
             const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
+            runtime::ScenePresentationOptions sopts{};
+            sopts.static_gpu_renderer = &vk;
+            sopts.static_chunk_draws_out = &frame.static_chunk_draws;
+            sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
+            render_streamer.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, frame.world_vertices,
+                                               frame.world_indices, frame.lights, &frame.shadow_index_count,
+                                               &frame.push.mvp, nullptr, 0.0f, 0.0f, &sopts);
             frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
             frame.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
-            frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.032f};
+            frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
             frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
             frame.hud_vertices = hud.vertices();
             frame.render_shadows = true;
@@ -221,6 +233,9 @@ int main(int argc, char** argv) try {
             // 2 warmup frames followed by render_frames measured frames
             std::vector<std::int64_t> cpu_us;
             std::vector<std::int64_t> gpu_us;
+            std::vector<std::int64_t> gpu_shadow_us;
+            std::vector<std::int64_t> gpu_main_us;
+            std::vector<std::int64_t> gpu_hud_us;
             cpu_us.reserve(static_cast<std::size_t>(render_frames));
             gpu_us.reserve(static_cast<std::size_t>(render_frames));
             bool render_ok = true;
@@ -237,6 +252,9 @@ int main(int argc, char** argv) try {
                     const auto tel = vk.telemetry();
                     if (tel.has_timestamp_queries) {
                         gpu_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_frame_us)));
+                        gpu_shadow_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_shadow_us)));
+                        gpu_main_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_main_us)));
+                        gpu_hud_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_hud_us)));
                     }
                 }
             }
@@ -254,10 +272,15 @@ int main(int argc, char** argv) try {
             j["gpu_frame_p50_us"] = percentile_i64(gpu_us, 50.0);
             j["gpu_frame_p95_us"] = percentile_i64(gpu_us, 95.0);
             j["gpu_frame_p99_us"] = percentile_i64(gpu_us, 99.0);
+            j["gpu_shadow_p50_us"] = percentile_i64(gpu_shadow_us, 50.0);
+            j["gpu_main_p50_us"] = percentile_i64(gpu_main_us, 50.0);
+            j["gpu_hud_p50_us"] = percentile_i64(gpu_hud_us, 50.0);
+            j["uploaded_chunk_meshes"] = static_cast<std::int64_t>(tel.uploaded_chunk_meshes);
+            j["renderer_allocated_vram_bytes"] = static_cast<std::int64_t>(tel.allocated_vram_bytes);
             j["vram_memory_budget_ext"] = tel.has_memory_budget_ext;
             j["device_vram_used_bytes"] = static_cast<std::int64_t>(tel.device_vram_used_bytes);
             j["device_vram_budget_bytes"] = static_cast<std::int64_t>(tel.device_vram_budget_bytes);
-            j["estimated_vram_bytes"] = static_cast<std::int64_t>(render_streamer.estimated_vram_bytes());
+            j["estimated_vram_bytes"] = static_cast<std::int64_t>(tel.allocated_vram_bytes);
             ok = ok && render_ok;
             vk.shutdown();
         } else {

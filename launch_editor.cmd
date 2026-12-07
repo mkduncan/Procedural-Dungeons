@@ -13,5 +13,5 @@ if exist "%ROOT%build\dev\apps\editor\islwe_editor.exe" (
     "%ROOT%build\dev\apps\editor\islwe_editor.exe" --ui %*
     exit /b %errorlevel%
 )
-echo [ISLWE] islwe_editor.exe not built yet. Build with: cmake --preset determinism ^&^& cmake --build --preset determinism
+echo [Procedural Dungeons] islwe_editor.exe not built yet. Build with: cmake --preset determinism ^&^& cmake --build --preset determinism
 exit /b 1

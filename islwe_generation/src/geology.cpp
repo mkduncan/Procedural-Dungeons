@@ -291,15 +291,20 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
                 const std::int64_t py = loc.y - cy;
                 const std::int64_t pz = loc.z - cz;
 
-                // Normalized ellipsoidal distance in Q16.16
-                const std::int64_t qx =
-                    static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(px), 16), wide_from_i64(rx)).lo);
-                const std::int64_t qy =
-                    static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(py), 16), wide_from_i64(ry)).lo);
-                const std::int64_t qz =
-                    static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(pz), 16), wide_from_i64(rz)).lo);
+                // Normalized ellipsoidal distance in Q16.16 (bit-identical 64-bit fast path when |p| < 2^46)
+                auto div_q16_fast = [](std::int64_t p, std::int64_t r) noexcept -> std::int64_t {
+                    if (iabs64(p) < (1LL << 46)) {
+                        return (p * 65536LL) / r;
+                    }
+                    return static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(p), 16), wide_from_i64(r)).lo);
+                };
+                const std::int64_t qx = div_q16_fast(px, rx);
+                const std::int64_t qy = div_q16_fast(py, ry);
+                const std::int64_t qz = div_q16_fast(pz, rz);
+                const WideInt128 q_sum =
+                    wide_add(wide_add(wide_mul_i64(qx, qx), wide_mul_i64(qy, qy)), wide_mul_i64(qz, qz));
                 const std::int64_t norm_q16 = static_cast<std::int64_t>(
-                    isqrt128(wide_add(wide_add(wide_mul_i64(qx, qx), wide_mul_i64(qy, qy)), wide_mul_i64(qz, qz))));
+                    (q_sum.hi == 0) ? static_cast<std::uint64_t>(isqrt64(q_sum.lo)) : isqrt128(q_sum));
                 const std::int64_t r_min = std::min({rx, ry, rz});
                 const std::int64_t dist_mm = math::mul_q16(norm_q16 - math::kOneQ16, r_min);
 
@@ -602,7 +607,8 @@ std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm, std::int
     const std::int64_t dy = query_mm.y - body_mm.y;
     const std::int64_t dz = query_mm.z - body_mm.z;
     const WideInt128 d2 = wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz));
-    const std::int64_t dist_mm = static_cast<std::int64_t>(isqrt128(d2));
+    const std::int64_t dist_mm =
+        static_cast<std::int64_t>((d2.hi == 0) ? static_cast<std::uint64_t>(isqrt64(d2.lo)) : isqrt128(d2));
     // Clamp minimum distance to 4.0 m (40 dm) to avoid singularity inside dipole core
     const std::uint64_t r_dm = static_cast<std::uint64_t>(std::max<std::int64_t>(40LL, dist_mm / 100LL));
     const WideInt128 r2_dm = wide_mul_u64(r_dm, r_dm);
@@ -611,7 +617,8 @@ std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm, std::int
     const std::uint64_t abs_m = static_cast<std::uint64_t>(neg ? -moment_mdeg_m3 : moment_mdeg_m3);
     // moment_mdeg_m3 * 1000 dm^3/m^3 / r_dm^3
     const WideInt128 num = wide_mul_u64(abs_m, 1000ull);
-    const WideInt128 q = wide_div_u(num, r3_dm);
+    const WideInt128 q =
+        (num.hi == 0 && r3_dm.hi == 0) ? WideInt128{num.lo / r3_dm.lo, 0ull} : wide_div_u(num, r3_dm);
     const std::int64_t mag = (q.hi != 0 || q.lo > 200'000ull) ? 200'000LL : static_cast<std::int64_t>(q.lo);
     return neg ? -mag : mag;
 }

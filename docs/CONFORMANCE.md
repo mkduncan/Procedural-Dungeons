@@ -17,15 +17,15 @@
 | Section | Scope | Total Items | Closed (Code) | Closed (Spec) | Waiting on Owner | Open |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 3 | 0 | 0 | 10 |
-| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 22 | 0 | 0 | 30 |
-| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 23 | 0 | 0 | 18 |
+| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 23 | 0 | 0 | 29 |
+| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 24 | 0 | 0 | 17 |
 | Appendix 3 | Parts 6, 7, 9: Geology, caves, constructed spaces | 48 | 42 | 0 | 0 | 6 |
 | Appendix 4 | Parts 8, 10: Hydrology, gas, rock, history, ecology, economy | 51 | 39 | 0 | 0 | 12 |
 | Appendix 5 | Parts 11, 12: Physics, combat, navigation, persistence | 50 | 41 | 0 | 0 | 9 |
 | Appendix 6 | Parts 13, 14: Assets, materials, audio, speech, text | 48 | 41 | 0 | 0 | 7 |
-| Appendix 7 | Parts 16, 17: Renderer, platform, audio device, loopback QA | 30 | 9 | 0 | 0 | 21 |
-| Appendix 8 | Parts 18–20: Applications, budgets, verification suite | 48 | 11 | 0 | 0 | 37 |
-| **Total** | **All tracked conformance work items** | **381** | **231** | **0** | **0** | **150** |
+| Appendix 7 | Parts 16, 17: Renderer, platform, audio device, loopback QA | 30 | 13 | 0 | 0 | 17 |
+| Appendix 8 | Parts 18–20: Applications, budgets, verification suite | 48 | 23 | 0 | 0 | 25 |
+| **Total** | **All tracked conformance work items** | **381** | **249** | **0** | **0** | **132** |
 
 *(Note: Audit extracted `1,317` raw requirements (`850 CORRECT`, `138 DEVIATES`, `205 PARTIAL`, `45 STUB`, `50 MISSING`, `23 SPEC-DEFECT`, `6 UNVERIFIABLE`), distilled into the `368` appendix work items + `13` Part A review sections tracked below. Overlapping items across slices are cross-referenced and closed once with shared commits and tests.)*
 
@@ -44,9 +44,9 @@
 | A-07 | Strong tests | Fix `--gate 8 --skip-gpu` exit, Gate 8 refs for all 19 captures + regen script, JobSystem/noise/StreamDirector tests, timeouts, coverage CI job, honest assertion reporting (remove 153,600-loop inflation) | `OPEN` | — | — |
 | A-08 | Documents | Rewrite README opening, generated clickable Spec TOC + drift check, fix `CONTRIBUTING.md`, rewrite `STATUS.md` from ledger, `ci_benchmarks.json` comparison, `docs/releases/v2.2.0.md`, lexicon provenance | `OPEN` | — | — |
 | A-09 | Seeds & CLI | Full 128-bit hex `--seed` + 64-bit decimal compatibility, strict numeric CLI error rejection (non-zero exit), CI `--help` check on all 8 tools | `OPEN` | `8d053e2` | Code complete across all 8 executables (Gate 1 §1.10 159/159 + live CLI checks); CI `--help` check pending Commit L |
-| A-10 | Player basics | Pause & Settings menu (Save/Load/Quit/Volume/FOV/Sens/Invert/Fullscreen/VSync/Quality), in-game key rebinding saved to per-user JSON, Windows DPI scaling, rename user-visible `"ISLWE"` -> `"Procedural Dungeons"`, editor save/load | `OPEN` | — | — |
+| A-10 | Player basics | Pause & Settings menu (Save/Load/Quit/Volume/FOV/Sens/Invert/Fullscreen/VSync/Quality), in-game key rebinding saved to per-user JSON, Windows DPI scaling, rename user-visible `"ISLWE"` -> `"Procedural Dungeons"`, editor save/load | `OPEN` | partial | All code live in J1+J2 (`game_settings.{hpp,cpp}`, `game_hud.{hpp,cpp}`, `apps/game/main.cpp`, `apps/editor/main.cpp`, `launch_*.{cmd,sh}`, Win32 DPI V2); `UserSettings` JSON round-trip test pending Commit K |
 | A-11 | CI & releases | PR-only `cancel-in-progress`, grouped weekly Dependabot, exact `msvc-dev-cmd` version, CI-gated idempotent `release.yml`, static Windows CRT or documented dep, `ldd` check in `package_linux_release.sh`, branch protection commands | `OPEN` | — | — |
-| A-12 | Hygiene | Split `apps/game/main.cpp`, justify/enable `.clang-tidy` suppressions, use or remove `parse_toml`, lossless PNG recompression, versioning policy in `CONTRIBUTING.md` | `OPEN` | — | — |
+| A-12 | Hygiene | Split `apps/game/main.cpp`, justify/enable `.clang-tidy` suppressions, use or remove `parse_toml`, lossless PNG recompression, versioning policy in `CONTRIBUTING.md` | `OPEN` | partial | `apps/game/main.cpp` split (into `game_settings`/`game_hud`/`game_cli_modes`), `.clang-tidy` documented, `parse_toml` wired; `CONTRIBUTING.md` pending Commit L & PNG recompression deferred |
 | A-13 | Release 2.3.0 | Finalize `CHANGELOG.md`, bump CMake to `2.3.0`, curated release notes, green PR & tag (only after explicit owner authorization) | `OPEN` | — | — |
 
 ---
@@ -79,7 +79,7 @@
 | AP1-D2 | D | Consume `grad_noise3_q16` analytical derivatives (`dx_q16/dy_q16/dz_q16`) or remove wasted computation | `CLOSED-CODE` | `0a8f383` | `rock_geological_relief_mm` in `infinite_world_internal.hpp` domain-warps octave 2 via `dx_q16/dy_q16/dz_q16`; Gate 3 §3.22 |
 | AP1-D3 | D | Wire `worley3_q16` into geological features (basalt/breccia/crusts) or document as texture function | `CLOSED-CODE` | `00cf096` | `worley3_q16` wired into cellular basalt column joint & fault-breccia GSI fracture modulation (`geology.cpp`); Gate 4 |
 | AP1-D4 | D | Wire or remove unreferenced Part 3 APIs (`value_noise3_q16`, `parse_toml`, `FixedRatioQ16_16`, `UnitRatioU16`, `checked_neg`, `sqrt_q16`, `chunk_to_world_origin`, `rebase_origin_mm`, `normalize_world_position`) | `CLOSED-CODE` | `00cf096` | All 9 Part 3 APIs wired in production (`config.cpp` `--config`, `hydro_gas_fire.cpp`, `living_world.cpp`, `infinite_world_physics.cpp`, `infinite_world_meshing.cpp`); Gate 1 §1.11 + CLI verified |
-| AP1-D5 | D | Quality tier CLI `--quality` and in-game menu entry calling `apply_quality_tier` | `OPEN` | — | — |
+| AP1-D5 | D | Quality tier CLI `--quality` and in-game menu entry calling `apply_quality_tier` | `CLOSED-CODE` | pending | `--quality <low|medium|high|ultra>` + Pause->Settings tier selector calling `apply_quality_tier`, `reconfigure_shadow_cubemap` & PBR re-upload (`apps/game/*`); invalid tier exit 2 & Low==Ultra byte-identical replay verified |
 | AP1-E1 | E | Official BLAKE3 multi-chunk (`2049..31745`), keyed & derive-key known-answer test vectors | `OPEN` | — | — |
 | AP1-E2 | E | Pin `derive_world_key`, `derive_philox_stream`, `derive_stable_id` known-answer vectors | `OPEN` | — | — |
 | AP1-E3 | E | Test `increment_philox_counter` 128-bit carries & `bernoulli_raw` threshold boundaries | `OPEN` | — | — |
@@ -116,7 +116,7 @@
 | :--- | :---: | :--- | :---: | :---: | :--- |
 | AP2-A1 | A | Re-apply `w.Dcal.sdf_edits` on `--world` & F9 load | `CLOSED-CODE` | `8cb4286` | `sync_world_edits_from_dcal(w, true)` on F9 & `--world` + live sync in `infinite_world_meshing.cpp` & `apps/game/main.cpp`; Gate 3 §3.25 |
 | AP2-A2 | A | Add `--chunk X Z` and `--chunk3 X Y Z` CLI options across apps (keep `--cx/--cy/--cz` aliases) | `CLOSED-CODE` | `8d053e2` | `CliArgs::try_get_chunk` in `tools_common.{hpp,cpp}` wired across `game`, `headless`, `editor`, `showcase`; Gate 1 §1.10 |
-| AP2-A3 | A | Per-chunk GPU staging/buffers eliminating per-frame whole-world vertex copies (or reconcile spec line 1233) | `OPEN` | — | — |
+| AP2-A3 | A | Per-chunk GPU staging/buffers eliminating per-frame whole-world vertex copies (or reconcile spec line 1233) | `CLOSED-CODE` | pending | Static `DEVICE_LOCAL` per-chunk GPU VBO/IBOs (`VulkanRenderer::upload_chunk_mesh`/`evict_chunk_mesh`, binding 1 instanced offset) wired across `infinite_world_scene.cpp`, `game`, `editor`, `showcase` & `bench` |
 | AP2-A4 | A | Populate and consume the 7 unused channels (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `Psi`, `S`) | `CLOSED-CODE` | `0a8f383` | `InfiniteWorldStreamer::sync_chunk_to_world` populates all 9 channels; `apps/game/main.cpp` consumes `Psi` & `S`; Gate 3 §3.24 |
 | AP2-B5 | B | Unify `eval_world_sdf_3d` and `ChunkEvalAccelerator::eval` into one world field including `SdfGraph` | `CLOSED-CODE` | `0a8f383` | Single `ChunkEvalAccelerator::eval_plans_mm` + `eval_mm` with fixed scoped-floor `SdfGraph` alcove; Gate 3 §3.22 |
 | AP2-B6 | B | Cross-border & halo `Dcal` excavation application + neighbor mesh invalidation | `CLOSED-CODE` | `0a8f383` | `apply_chunk_edit` translates edits across overlapped chunks + invalidates halo; `build_chunk_mesh` samples 3×3×3 edits; Gate 3 §3.23 |
@@ -324,12 +324,12 @@
 
 | ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
 | :--- | :---: | :--- | :---: | :---: | :--- |
-| AP7-A1..A2 | A | `--quality` in game + showcase renderer re-init, consume `max_point_lights`/`volumetric_dust_enabled`/`pbr_texture_size` in app scene gathers (renderer `reconfigure_shadow_cubemap` & dust shader guard ready in J1) | `OPEN` | — | — |
-| AP7-A3..A5 | A | XInput buttons & triggers shared table, Wayland pointer constraints/relative pointer protocols, hardware-free `AudioDevice::pump` clock advance | `CLOSED-CODE` | pending | `decode_xinput_gamepad_state` + `GamepadButtonMap` + Wayland `pointer-constraints-unstable-v1`/`relative-pointer-unstable-v1` (`islwe_platform`), hardware-free 48 kHz silent `AudioDevice::pump` clock + verified WASAPI startup (`islwe_audio`); Gate 7 (`841/841`) |
-| AP7-B6, AP7-B8 | B | Reconcile shaders with spec (§16.3) & wire silt double-count guard in game | `OPEN` | — | — |
-| AP7-B7, AP7-B9..B13 | B | Guard `capture_screenshot_bmp` for `TRANSFER_SRC` + format, remove fog floor override, fix Win32 `VK_LWIN`/`[` bug, gamepad buttons follow `InputBindings`, fix `resize` zero-extent destruction, check all discarded `VkResult`s + legacy subpass deps in `init` | `CLOSED-CODE` | pending | `validate_screenshot_readback`, `validate_resize_extent`, `find_memory_type_host`, per-chunk static GPU buffers + 4-timestamp GPU telemetry + pre-cleared Low-tier shadow skip + checked `VkResult`s & legacy deps (`islwe_render_vk`), `map_win32_vk`/`map_evdev_key_to_vk`/`map_x11_keysym_to_vk` + `InputBindings` gamepad/mouse JSON (`islwe_platform`, `islwe_config`); Gate 7 (`841/841`) |
-| AP7-C14..C15 | C | Make QA `stance` effective via `PlayState`; give `sluice` distinct behavior or document alias | `OPEN` | — | — |
-| AP7-D16..D17 | D | Wire `WindowConfig::video = false` on offscreen paths; decide & expose/document UV & shade modes 1–4 | `OPEN` | — | — |
+| AP7-A1..A2 | A | `--quality` in game + showcase renderer re-init, consume `max_point_lights`/`volumetric_dust_enabled`/`pbr_texture_size` in app scene gathers (renderer `reconfigure_shadow_cubemap` & dust shader guard ready in J1) | `CLOSED-CODE` | pending | `ScenePresentationOptions` (`max_point_lights`, `volumetric_dust_enabled`, `flicker_cap_frac`, static GPU renderer) + live quality-tier `reconfigure_shadow_cubemap`/PBR re-upload wired in `islwe_game` & `islwe_showcase`; Low==Ultra replay verified |
+| AP7-A3..A5 | A | XInput buttons & triggers shared table, Wayland pointer constraints/relative pointer protocols, hardware-free `AudioDevice::pump` clock advance | `CLOSED-CODE` | `fab3162` | `decode_xinput_gamepad_state` + `GamepadButtonMap` + Wayland `pointer-constraints-unstable-v1`/`relative-pointer-unstable-v1` (`islwe_platform`), hardware-free 48 kHz silent `AudioDevice::pump` clock + verified WASAPI startup (`islwe_audio`); Gate 7 (`841/841`) |
+| AP7-B6, AP7-B8 | B | Reconcile shaders with spec (§16.3) & wire silt double-count guard in game | `OPEN` | partial | `AP7-B8` dry-air fog `0.028f` & underwater silt-only fog wired in `apps/game/main.cpp`; `AP7-B6` spec §16.3 shader sync pending Commit L |
+| AP7-B7, AP7-B9..B13 | B | Guard `capture_screenshot_bmp` for `TRANSFER_SRC` + format, remove fog floor override, fix Win32 `VK_LWIN`/`[` bug, gamepad buttons follow `InputBindings`, fix `resize` zero-extent destruction, check all discarded `VkResult`s + legacy subpass deps in `init` | `CLOSED-CODE` | `fab3162` | `validate_screenshot_readback`, `validate_resize_extent`, `find_memory_type_host`, per-chunk static GPU buffers + 4-timestamp GPU telemetry + pre-cleared Low-tier shadow skip + checked `VkResult`s & legacy deps (`islwe_render_vk`), `map_win32_vk`/`map_evdev_key_to_vk`/`map_x11_keysym_to_vk` + `InputBindings` gamepad/mouse JSON (`islwe_platform`, `islwe_config`); Gate 7 (`841/841`) |
+| AP7-C14..C15 | C | Make QA `stance` effective via `PlayState`; give `sluice` distinct behavior or document alias | `OPEN` | partial | QA `stance` override in `PlayState` and distinct `toggle_nearest_sluice` + `"sluice"` command wired in `apps/game/main.cpp` & `infinite_world_interactions.cpp`; automated loopback/replay test pending Commit K |
+| AP7-D16..D17 | D | Wire `WindowConfig::video = false` on offscreen paths; decide & expose/document UV & shade modes 1–4 | `CLOSED-CODE` | pending | `Platform::init(video = !offscreen)` wired across `game`, `editor`, `showcase` + `F6` diagnostic shade mode cycle `0..4` in `islwe_game`; Gate 7 & Gate 8 verified |
 | AP7-E18..E23 | E | Harden & test `LoopbackQaServer` (64 KiB cap, `MSG_NOSIGNAL`, reset handling, partial sends, `SO_EXCLUSIVEADDRUSE`, port range, QA `blaze` via `RecordedCommand`, `move` clamp), `AudioDevice` tests, CPU renderer unit tests (`perspective`, `cubemap`, `find_memory_type`, `offsetof`, 52 glyphs), Gate 8 full references + BMP header + legacy path + non-sRGB/RGBA tests, platform key-map tests | `OPEN` | — | — |
 | AP7-F24..F30 | F | Spec fixes: sync verbatim shader listings (§16.3), document tag encoding/mat 9/`max_shadow_r`, glyph superset & non-sRGB HUD/owned readback, legacy fallback, §17.1 input table, §17.3 NDJSON protocol, §17.2 silent mixing | `OPEN` | — | — |
 
@@ -340,28 +340,28 @@
 | ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
 | :--- | :---: | :--- | :---: | :---: | :--- |
 | AP8-A1 | A | Connect play to `world::World` via deterministic command sink & channel sync | `CLOSED-CODE` | `8cb4286` | `set_world_command_sink` + `dispatch_world_command` (`infinite_world*.{hpp,cpp}`, `apps/game/main.cpp`); live `--record-replay`/`--replay-file` exact match |
-| AP8-A2 | A | Mount `.islwepak` mod packages at startup + symlink/entry-limit rejection | `OPEN` | — | — |
-| AP8-A3 | A | Complete showcase tabs, controls, audio/culture/FDN/sim readouts & CLI | `OPEN` | — | — |
-| AP8-A4 | A | Game quality tier selector (`--quality` + in-game menu) | `OPEN` | — | — |
-| AP8-A5 | A | Editor `--world` load/save & camera-chunk inspection | `OPEN` | — | — |
-| AP8-A6 | A | Gate `audio_underflows` in budget verification | `OPEN` | — | — |
+| AP8-A2 | A | Mount `.islwepak` mod packages at startup + symlink/entry-limit rejection | `OPEN` | partial | `islwe_game --mods-dir` calls `tools::mount_mod_packages` (`apps/game/main.cpp`); symlink & 262,145-entry rejection tests pending Commit K |
+| AP8-A3 | A | Complete showcase tabs, controls, audio/culture/FDN/sim readouts & CLI | `CLOSED-CODE` | pending | All 5 showcase tabs completed (Depth Regime/WaterTbl/`Macro -1024km`, Lighting Rigs, live `make_hydro_chamber`+`evaluate_safety_lamp`, 3-point GGX turntable, 9 SFX + Wall Thick/Echo Dist + 7 NHPP + 3 cultures + live Sabine FDN, cyclable TTS + Quality Tier selector, V2 Save+Compact+Reload PASS/FAIL); `islwe_showcase --smoke` passed |
+| AP8-A4 | A | Game quality tier selector (`--quality` + in-game menu) | `CLOSED-CODE` | pending | `--quality <low|medium|high|ultra>` + Pause->Settings selector (`apps/game/*`); Low==Ultra byte-identical replay & exit 2 on invalid tier verified |
+| AP8-A5 | A | Editor `--world` load/save & camera-chunk inspection | `CLOSED-CODE` | pending | `islwe_editor --world` / `--save-out` + UI `"Save World"` + all 4 panels bound to active chunk `oc` (`apps/editor/main.cpp`); `--save-out` + `--world` reload verified (`pre_existing_chunk_edits: 1`, `ok: true`) |
+| AP8-A6 | A | Gate `audio_underflows` in budget verification | `CLOSED-CODE` | pending | `AudioDevice` silent clock `audio_underflows == 0` gated in `islwe_game --verify-budgets` & `islwe_bench --runs 1` (both `audio_underflows: 0`, `ok: true`, LOD0 cold mesh `72.4 ms <= 85 ms`) |
 | AP8-A7 | A | Full play-session save/restore (`PLS2` + F5/F9/`--world` + `world_id` guard + fail-closed `--world --new`) | `CLOSED-CODE` | `8cb4286` | `container_v2.cpp` + `apps/game/main.cpp`; Gate 6 + CLI `--world --new` verified |
-| AP8-A8 | A | Queued captions & resolution-scaled HUD radar/prompt/death banner | `OPEN` | — | — |
-| AP8-A9 | A | Windows XInput buttons/triggers + mouse button remapping | `OPEN` | — | — |
+| AP8-A8 | A | Queued captions & resolution-scaled HUD radar/prompt/death banner | `CLOSED-CODE` | pending | 4-line FIFO caption queue for all audible events + `ui_sc`-scaled HUD, `GYRO|MAG` compass & non-colour-solely radar symbols (`apps/game/game_hud.{hpp,cpp}`) |
+| AP8-A9 | A | Windows XInput buttons/triggers + mouse button remapping | `CLOSED-CODE` | pending | `decode_xinput_gamepad_state` + `InputBindings` mouse/gamepad remapping wired in `apps/game/main.cpp`; Gate 7 (`841/841`) |
 | AP8-B1 | B | Fixed-step decoupled tick (`ClockSession` 20 Hz) | `CLOSED-CODE` | `8d053e2` | `apps/game/main.cpp` `ClockSession` 20 Hz + Gate 5 §5.10 |
 | AP8-B2 | B | Keys `1–4` gram-balanced recipes in `w` (`execute_recipe`) | `CLOSED-CODE` | `8cb4286` | `apps/game/main.cpp` routes crafting keys `1–4` through `simulation::execute_recipe`; Gate 5 (115/115) |
 | AP8-B3 | B | Remove `if (!recording_replay)` divergence in play loop | `CLOSED-CODE` | `8cb4286` | Removed branch completely; live 12-frame `--record-replay` vs `--replay-file` matched `5/5` checkpoints & final hash |
-| AP8-B4 | B | Real shaft traversal in showcase `--smoke` | `OPEN` | — | — |
-| AP8-B5 | B | Reconcile budget cache sizes with LOD residency | `OPEN` | — | — |
-| AP8-B6 | B | Enforce flicker cap on ALL lights | `OPEN` | — | — |
+| AP8-B4 | B | Real shaft traversal in showcase `--smoke` | `CLOSED-CODE` | pending | `islwe_showcase --smoke` steps downward through vertical shaft via `update_player` (`vertical_shaft_stepped_rebase: true`, `vertical_shaft_y: -1`) |
+| AP8-B5 | B | Reconcile budget cache sizes with LOD residency | `OPEN` | partial | `set_max_cached_meshes` wired to quality tier in `InfiniteWorldStreamer` & `apps/game/main.cpp`; spec §15.3/§19.2 reconciliation pending Commit L |
+| AP8-B6 | B | Enforce flicker cap on ALL lights | `OPEN` | partial | GPU flicker cap bits in `presentation.frag` + CPU cap in `infinite_world_scene.cpp` & `apps/showcase/main.cpp`; automated test pending Commit K (`AP2-E31`) |
 | AP8-B7 | B | LZ ratio slack alignment (`kLzBlockMaxMatchLen = 180` + writer `None` fallback) | `CLOSED-CODE` | `9efa91a` | `islwe_persistence/src/container_v2.cpp`; Gate 6 |
 | AP8-C1 | C | Real `main_thread_mesh_stalls_` counter | `CLOSED-CODE` | `0a8f383` | `infinite_world_meshing.cpp`; Gate 3 §3.23 |
-| AP8-C2 | C | Real renderer VRAM accounting | `OPEN` | — | — |
-| AP8-C3 | C | Real editor Panel 3 (`Theta` vs `Kappa`) | `OPEN` | — | — |
-| AP8-C4 | C | Real showcase gas/lamp/silt simulation | `OPEN` | — | — |
-| AP8-C5 | C | Define or remove `--slice` CLI option | `OPEN` | — | — |
+| AP8-C2 | C | Real renderer VRAM accounting | `CLOSED-CODE` | pending | `VulkanRenderer::allocated_vram_bytes` + removed fake 24 MiB constant from `estimated_vram_bytes()`; verified in `verify-budgets`, `islwe_bench` & Gate 3 (`8001/8001`) |
+| AP8-C3 | C | Real editor Panel 3 (`Theta` vs `Kappa`) | `CLOSED-CODE` | pending | Panel 3 queries real `w.Theta.events` / `artifacts` custody chain & `author_npc_parchment_map` for active chunk `oc` (`apps/editor/main.cpp`) |
+| AP8-C4 | C | Real showcase gas/lamp/silt simulation | `CLOSED-CODE` | pending | Live `make_hydro_chamber` + `evaluate_safety_lamp` simulator in `apps/showcase/main.cpp` |
+| AP8-C5 | C | Define or remove `--slice` CLI option | `CLOSED-CODE` | pending | `islwe_game --slice --seed 42 --chunk 0 0` emits real 16×16 volumetric SDF cross-section JSON (`apps/game/game_cli_modes.cpp`) |
 | AP8-C6 | C | Real `bridge_perpendicular_to_river` geometry check | `CLOSED-CODE` | `776431b` | `orient2d_mm` opposite-bank + perpendicular dot check in `plan_hydraulic_works` (`constructed_spaces.cpp`); Gate 4 §4.11 |
-| AP8-D1 | D | Wire `sort_mod_packages_deterministic` / `validate_mod_package` | `OPEN` | — | — |
+| AP8-D1 | D | Wire `sort_mod_packages_deterministic` / `validate_mod_package` | `CLOSED-CODE` | pending | `islwe_game --mods-dir` calls `tools::mount_mod_packages` (`validate_mod_package` + `sort_mod_packages_deterministic`); Gate 6 §6.4 |
 | AP8-D2 | D | Surface simulation channels (`Hcal`/`Rho`/`Psi`/`Dcal`/`A`) in play | `CLOSED-CODE` | `8cb4286` | `infinite_world_interactions.cpp`, `infinite_world_meshing.cpp`, `apps/game/main.cpp`; Gate 3 §3.25 |
 | AP8-D3 | D | Authoritative `PhysicsWorld::move_character` in play | `CLOSED-CODE` | `8cb4286` | `infinite_world_physics.cpp`; Gate 3 §3.12A/B/C/§3.25 |
 | AP8-D4 | D | Real terrain in `islwe_headless hash-geometry` | `CLOSED-CODE` | `8cb4286` | `apps/headless/main.cpp` uses real `generation` + `SdfGraph` + `grad_noise3_q16` + exact IEEE-754 bit hashing (`17250/3316/680` tris) |

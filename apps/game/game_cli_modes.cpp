@@ -1,0 +1,613 @@
+#include "game_cli_modes.hpp"
+
+#include "islwe/audio/audio_engine.hpp"
+#include "islwe/config/config.hpp"
+#include "islwe/media/audio_synth.hpp"
+#include "islwe/platform/platform.hpp"
+#include "islwe/release_support/release_support.hpp"
+#include "islwe/render/renderer.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
+#include "islwe/simulation/living_world.hpp"
+#include "islwe/text/text_shaper.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+namespace islwe::game {
+
+namespace {
+
+inline std::uint32_t canonical_f32_bits(float v) noexcept {
+    return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
+}
+
+std::int64_t percentile_i64(std::vector<std::int64_t> v, double pct) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    const double idx_f = (pct / 100.0) * static_cast<double>(v.size() - 1u);
+    const std::size_t idx = std::min(v.size() - 1u, static_cast<std::size_t>(std::llround(idx_f)));
+    return v[idx];
+}
+
+} // namespace
+
+int emit_game_cli_error(const std::string& msg) {
+    JsonValue err = JsonValue::object();
+    err["ok"] = false;
+    err["error"] = msg;
+    std::cout << err.to_canonical_json() << "\n";
+    return 2;
+}
+
+Blake3Hash hash_chunk_mesh_entry(const runtime::ChunkMeshEntry& mesh) {
+    std::vector<std::uint8_t> buf;
+    buf.reserve(16u + mesh.vertices.size() * 24u + mesh.indices.size() * 4u);
+    append_u32_le(buf, static_cast<std::uint32_t>(mesh.vertices.size()));
+    append_u32_le(buf, static_cast<std::uint32_t>(mesh.indices.size()));
+    append_u32_le(buf, static_cast<std::uint32_t>(mesh.lod));
+    for (const auto& v : mesh.vertices) {
+        append_u32_le(buf, canonical_f32_bits(v.x));
+        append_u32_le(buf, canonical_f32_bits(v.y));
+        append_u32_le(buf, canonical_f32_bits(v.z));
+        append_u32_le(buf, canonical_f32_bits(v.nx));
+        append_u32_le(buf, canonical_f32_bits(v.ny));
+        append_u32_le(buf, canonical_f32_bits(v.nz));
+    }
+    for (const auto idx : mesh.indices)
+        append_u32_le(buf, idx);
+    return blake3_hash(buf);
+}
+
+int run_smoke(std::uint32_t threads) {
+    ScopedDeterministicFp fp;
+    const Seed128 seed = seed128_from_u64(0x1517E2026ull, 777ull);
+    auto rules = config::resolve_rule_stack("determinism_reference", seed);
+    if (!rules) return 1;
+
+    world::World w = world::World::create(seed, *rules);
+    simulation::run_world_genesis(w, 200u);
+
+    JobSystem jobs(threads);
+    std::vector<std::uint64_t> job_vals(16u, 0u);
+    jobs.parallel_for_deterministic(
+        job_vals.size(), [&](std::size_t idx) { job_vals[idx] = static_cast<std::uint64_t>(idx * idx + 17u); });
+    std::uint64_t job_sum = 0;
+    for (auto v : job_vals)
+        job_sum += v;
+
+    simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
+    clock.advance_real_time(w, 1000); // 20 authoritative ticks
+
+    runtime::InfiniteWorldStreamer streamer(seed, threads);
+    float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+    streamer.update_player(lx, ly, lz, 0.0f, 0.0f, -4.0f, true);
+    lz -= 34.0f; // Walk North into (0, 0, -1)
+    streamer.update_player(lx, ly, lz, 0.0f, 0.0f, -4.0f, true);
+
+    JsonValue j = JsonValue::object();
+    j["ok"] = (streamer.origin_chunk().z == -1 && streamer.rebase_events() >= 1u);
+    j["mode"] = "smoke";
+    j["authoritative_hash"] = hex_encode(w.compute_authoritative_hash());
+    j["identity_hash"] = hex_encode(w.Omega.rules.identity_hash);
+    j["gameplay_hash"] = hex_encode(w.Omega.rules.gameplay_hash);
+    j["chunk_z"] = streamer.origin_chunk().z;
+    j["rebase_events"] = static_cast<std::int64_t>(streamer.rebase_events());
+    j["job_sum"] = static_cast<std::int64_t>(job_sum);
+    std::cout << j.to_canonical_json() << "\n";
+    return j["ok"].as_bool() ? 0 : 1;
+}
+
+// Horizontal 16x16 volumetric SDF cross-section report for the requested chunk (§18.1, AP8-A8)
+int run_slice(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+    const auto chunk_res = args.try_get_chunk({0, 0, 0});
+    if (!chunk_res) return emit_game_cli_error(chunk_res.error().message);
+
+    const Seed128 seed = *seed_res;
+    const ChunkCoord3D c = *chunk_res;
+    runtime::InfiniteWorldStreamer streamer(seed, 0u);
+    const auto plan = streamer.ensure_plan(c.x, c.y, c.z);
+
+    std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
+    int nidx = 0;
+    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                nb[static_cast<std::size_t>(nidx++)] = streamer.ensure_plan(c.x + dx, c.y + dy, c.z + dz);
+            }
+        }
+    }
+
+    const std::int64_t slice_y_mm =
+        c.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((plan->floor_ly + 1.2f) * 1000.0));
+    JsonValue rows = JsonValue::array();
+    std::int64_t air_cells = 0;
+    std::int64_t solid_cells = 0;
+    std::int64_t water_cells = 0;
+    const std::int64_t water_y_mm = streamer.effective_chunk_water_mm(*plan);
+    for (int gz = 0; gz < 16; ++gz) {
+        std::string row(16u, '#');
+        for (int gx = 0; gx < 16; ++gx) {
+            const Vec3Mm pt{c.x * kChunkExtentMm + static_cast<std::int64_t>(gx * 2048 + 1024), slice_y_mm,
+                            c.z * kChunkExtentMm + static_cast<std::int64_t>(gz * 2048 + 1024)};
+            const float d = streamer.eval_world_sdf_mm(pt, nb, nullptr);
+            if (d < 0.0f) {
+                if (plan->has_water && slice_y_mm <= water_y_mm) {
+                    row[static_cast<std::size_t>(gx)] = '~';
+                    ++water_cells;
+                } else {
+                    row[static_cast<std::size_t>(gx)] = '.';
+                    ++air_cells;
+                }
+            } else {
+                ++solid_cells;
+            }
+        }
+        rows.mutable_array().emplace_back(row);
+    }
+
+    JsonValue out = JsonValue::object();
+    out["ok"] = true;
+    out["mode"] = "slice";
+    out["seed_hex"] = hex_encode(seed);
+    out["cx"] = c.x;
+    out["cy"] = c.y;
+    out["cz"] = c.z;
+    out["archetype"] = std::string(runtime::chunk_archetype_display_name(plan->archetype, "en"));
+    out["rock_unit"] = std::string(generation::geology::rock_unit_by_id(plan->geo.rock_id).logical_id);
+    out["depth_regime"] = std::string(generation::geology::depth_regime_name(plan->geo.regime));
+    out["slice_y_mm"] = slice_y_mm;
+    out["has_water"] = plan->has_water;
+    out["gas_hazard"] = plan->gas_hazard;
+    out["portals"] = std::string() + (plan->portal_n ? "N" : "") + (plan->portal_s ? "S" : "") +
+                     (plan->portal_e ? "E" : "") + (plan->portal_w ? "W" : "") + (plan->portal_up ? "U" : "") +
+                     (plan->portal_down ? "D" : "");
+    out["air_cells"] = air_cells;
+    out["solid_cells"] = solid_cells;
+    out["water_cells"] = water_cells;
+    out["grid_16x16"] = std::move(rows);
+    std::cout << out.to_canonical_json() << "\n";
+    return 0;
+}
+
+int run_hash_geometry(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+    const Seed128 seed = *seed_res;
+    runtime::InfiniteWorldStreamer streamer(seed, 0u);
+
+    const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
+    std::vector<std::uint8_t> sdf_bytes;
+    std::array<std::vector<std::uint8_t>, 3> lod_hashes{};
+    std::array<std::int64_t, 3> lod_verts{0, 0, 0};
+    std::array<std::int64_t, 3> lod_tris{0, 0, 0};
+
+    for (const auto& c : chunks) {
+        std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
+        int nidx = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    nb[static_cast<std::size_t>(nidx++)] = streamer.ensure_plan(c.x + dx, c.y + dy, c.z + dz);
+                }
+            }
+        }
+        const double ox = static_cast<double>(c.x) * 32.768;
+        const double oy = static_cast<double>(c.y) * 32.768;
+        const double oz = static_cast<double>(c.z) * 32.768;
+        for (int iz = 0; iz < 5; ++iz) {
+            for (int iy = 0; iy < 5; ++iy) {
+                for (int ix = 0; ix < 5; ++ix) {
+                    std::uint16_t mat_id = 0;
+                    const float d = streamer.eval_world_sdf_3d(ox + static_cast<double>(ix) * 8.192,
+                                                               oy + static_cast<double>(iy) * 8.192,
+                                                               oz + static_cast<double>(iz) * 8.192, nb, &mat_id);
+                    append_u32_le(sdf_bytes, canonical_f32_bits(d));
+                    append_u16_le(sdf_bytes, mat_id);
+                }
+            }
+        }
+        for (std::uint8_t lod = 0; lod < 3u; ++lod) {
+            const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, lod);
+            const Blake3Hash mh = hash_chunk_mesh_entry(mesh);
+            lod_hashes[lod].insert(lod_hashes[lod].end(), mh.begin(), mh.end());
+            lod_verts[lod] += static_cast<std::int64_t>(mesh.vertices.size());
+            lod_tris[lod] += static_cast<std::int64_t>(mesh.indices.size() / 3u);
+        }
+    }
+
+    JsonValue out = JsonValue::object();
+    out["ok"] = true;
+    out["mode"] = "hash-geometry";
+    out["chunks"] = static_cast<std::int64_t>(chunks.size());
+    out["sdf_hash"] = hex_encode(blake3_hash(sdf_bytes));
+    out["lod0_mesh_hash"] = hex_encode(blake3_hash(lod_hashes[0]));
+    out["lod1_mesh_hash"] = hex_encode(blake3_hash(lod_hashes[1]));
+    out["lod2_mesh_hash"] = hex_encode(blake3_hash(lod_hashes[2]));
+    out["lod0_verts"] = lod_verts[0];
+    out["lod1_verts"] = lod_verts[1];
+    out["lod2_verts"] = lod_verts[2];
+    out["lod0_tris"] = lod_tris[0];
+    out["lod1_tris"] = lod_tris[1];
+    out["lod2_tris"] = lod_tris[2];
+    std::cout << out.to_canonical_json() << "\n";
+    return 0;
+}
+
+int run_determinism_check(const tools::CliArgs& args, std::uint32_t threads) {
+    ScopedDeterministicFp fp;
+    Seed128 seed = seed128_from_u64(0x5EED1234ull, 0xCAFEBABEull);
+    if (args.has("seed")) {
+        const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+        if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+        seed = *seed_res;
+    }
+    const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
+
+    auto run_once = [&](std::uint32_t worker_threads) -> std::string {
+        auto rules = config::resolve_rule_stack("determinism_reference", seed);
+        world::World w = world::World::create(seed, *rules);
+        simulation::run_world_genesis(w, 220u);
+        for (const auto& c : chunks) {
+            (void)simulation::enable_spatial_gas_grid(w, c, 0u, 350, -180);
+            (void)simulation::enable_coupled_surge_grid(w, c, 0u);
+        }
+        (void)simulation::inject_flash_flood_surge(w, 0u, {0, 0, 0}, 16, 16, 4'500'000LL, 0u);
+
+        JobSystem js(std::max(1u, worker_threads));
+        JobSystem* sim_pool = (worker_threads > 1u) ? &js : nullptr;
+        for (int i = 0; i < 40; ++i)
+            simulation::step_world_tick(w, 50, sim_pool);
+
+        runtime::InfiniteWorldStreamer streamer(seed, 0u);
+        std::array<Blake3Hash, 4> mesh_hashes{};
+        js.parallel_for_deterministic(chunks.size(), [&](std::size_t idx) {
+            const auto& c = chunks[idx];
+            const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, 0u);
+            mesh_hashes[idx] = hash_chunk_mesh_entry(mesh);
+        });
+        std::vector<std::uint8_t> agg;
+        for (const auto& h : mesh_hashes)
+            agg.insert(agg.end(), h.begin(), h.end());
+
+        JsonValue r = w.summarize_canonical();
+        r["chunk_mesh_hash"] = hex_encode(blake3_hash(agg));
+        return r.to_canonical_json();
+    };
+
+    const std::uint32_t eff_threads = std::max(2u, threads);
+    const std::string h1 = run_once(1u);
+    const std::string hn = run_once(eff_threads);
+    const bool eq = (h1 == hn);
+    JsonValue out = JsonValue::object();
+    out["ok"] = eq;
+    out["mode"] = "determinism-check";
+    out["seed_hex"] = hex_encode(seed);
+    out["threads_tested"] = static_cast<std::int64_t>(eff_threads);
+    out["single_vs_multi_sim_and_mesh_identical"] = eq;
+    out["digest"] = hex_encode(blake3_hash(h1));
+    std::cout << out.to_canonical_json() << "\n";
+    return eq ? 0 : 1;
+}
+
+int run_verify_budgets(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+    const auto threads_res = args.try_get_i64("threads", 2);
+    if (!threads_res || *threads_res < 1 || *threads_res > 64) {
+        return emit_game_cli_error(!threads_res ? threads_res.error().message : "threads must be in 1..64");
+    }
+    const auto frames_res = args.try_get_i64("frames", 20);
+    if (!frames_res || *frames_res < 1) {
+        return emit_game_cli_error(!frames_res ? frames_res.error().message : "frames must be >= 1");
+    }
+    const auto runs_res = args.try_get_i64("runs", 3);
+    if (!runs_res || *runs_res < 1) {
+        return emit_game_cli_error(!runs_res ? runs_res.error().message : "runs must be >= 1");
+    }
+    const Seed128 seed = *seed_res;
+    const std::uint32_t threads = static_cast<std::uint32_t>(*threads_res);
+    const std::int64_t frames = std::clamp<std::int64_t>(*frames_res, 4, 240);
+    const std::int64_t runs = std::clamp<std::int64_t>(*runs_res, 1, 11);
+    const bool offscreen_render = args.has("offscreen-render");
+
+    auto rules = config::resolve_rule_stack("default", seed);
+    if (!rules) return 2;
+    if (args.has("quality")) {
+        const auto qr = config::parse_quality_tier(args.get("quality"));
+        if (!qr) return emit_game_cli_error(qr.error().message);
+        config::apply_quality_tier(*rules, *qr);
+    }
+
+    std::vector<std::int64_t> sim_avg_samples;
+    std::vector<std::int64_t> cpu_frame_us;
+    std::vector<std::int64_t> gpu_frame_us;
+    std::vector<std::int64_t> gpu_shadow_us;
+    std::vector<std::int64_t> gpu_main_us;
+    std::vector<std::int64_t> gpu_hud_us;
+    std::uint64_t rss_bytes = 0;
+    std::uint64_t vram_est = 0;
+    std::uint64_t renderer_vram = 0;
+    std::uint32_t stalls = 0;
+    std::uint64_t audio_underflows = 0;
+    std::int64_t worker_cnt = 0;
+    bool render_ok = true;
+    render::RendererTelemetry last_tel{};
+
+    for (std::int64_t r = 0; r < runs; ++r) {
+        world::World w = world::World::create(seed, *rules);
+        simulation::run_world_genesis(w, rules->identity.history_years);
+
+        JobSystem sim_jobs(threads);
+        worker_cnt = static_cast<std::int64_t>(sim_jobs.worker_count());
+        runtime::InfiniteWorldStreamer streamer(seed, threads, rules->presentation.max_cached_chunk_meshes,
+                                                std::max<std::size_t>(320u, rules->presentation.max_cached_chunk_meshes * 3u));
+        streamer.set_attached_world(&w);
+        float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+        streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+        streamer.sync_chunk_to_world(w, ChunkCoord3D{0, 0, 0});
+
+        const ChunkCoord3D oc = streamer.origin_chunk();
+        simulation::transition_region_tier(w, oc, world::RealizationTier::R4);
+        (void)simulation::enable_spatial_gas_grid(w, oc, 0u, 280, -140);
+        (void)simulation::enable_coupled_surge_grid(w, oc, 0u);
+
+        audio::Mixer mixer;
+        audio::AudioDevice audio_dev;
+        (void)audio_dev.start(&mixer, false);
+        auto air = media::audio::synthesize_nhpp_ambience(w.Omega.world_key, media::audio::AmbienceFamily::Airflow,
+                                                          2000u, 11u);
+        mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air), 0.25f, 0.0f, 9000.0f,
+                        true);
+
+        render::VulkanRenderer vk;
+        text::GlyphAtlas512 atlas;
+        render::RendererInitOptions ropts{};
+        ropts.width = 1280u;
+        ropts.height = 720u;
+        ropts.offscreen = true;
+        ropts.shadow_cubemap_size = rules->presentation.shadow_cubemap_size;
+        const bool do_render_this_run = offscreen_render && (r == runs - 1);
+        if (do_render_this_run) {
+            if (!vk.init(ropts).ok()) {
+                render_ok = false;
+            } else {
+                (void)vk.upload_glyph_atlas(atlas);
+            }
+        }
+
+        runtime::FpsControllerState ctrl{};
+        std::vector<render::GpuPresentationVertex> verts;
+        std::vector<std::uint32_t> indices;
+        render::SceneLightsUbo lights{};
+
+        std::uint64_t total_sim_us = 0;
+        for (std::int64_t f = 0; f < frames; ++f) {
+            Vec3Mm drag{};
+            if (auto it = w.Hcal.surge_grids.find(streamer.origin_chunk()); it != w.Hcal.surge_grids.end()) {
+                const int gx = std::clamp(static_cast<int>(lx / 1.024f), 0, 31);
+                const int gz = std::clamp(static_cast<int>(lz / 1.024f), 0, 31);
+                drag = simulation::compute_surge_drag_force_mN(it->second, gx, gz,
+                                                               Vec3Mm{static_cast<std::int64_t>(ctrl.vx * 1000.0f), 0,
+                                                                      static_cast<std::int64_t>(ctrl.vz * 1000.0f)});
+            }
+            streamer.step_fps_controller(lx, ly, lz, ctrl, 0.0f, -0.5f, 0.0f, false, false, false, false, 0.05f, 0.0f,
+                                         0.0f, drag);
+            streamer.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, nullptr, 0.0f);
+
+            const std::uint64_t t0 = platform::Platform::monotonic_time_us();
+            simulation::step_world_tick(w, 50, &sim_jobs);
+            const std::uint64_t t1 = platform::Platform::monotonic_time_us();
+            total_sim_us += (t1 >= t0) ? (t1 - t0) : 0u;
+            (void)audio_dev.pump(50000u); // Advance 50 ms on real 48 kHz silent audio clock (AP8-A6)
+
+            streamer.update_player(lx, ly, lz, ctrl.vx, ctrl.vy, ctrl.vz, false);
+
+            render::RenderFrameDesc rf{};
+            runtime::ScenePresentationOptions sopts{};
+            sopts.max_point_lights = rules->presentation.max_point_lights;
+            sopts.volumetric_dust_enabled = rules->presentation.volumetric_dust_enabled;
+            sopts.flicker_cap_frac =
+                std::clamp(static_cast<float>(rules->presentation.flicker_cap_u16) / 65535.0f, 0.0f, 0.08f);
+            if (do_render_this_run && vk.initialized()) {
+                sopts.static_gpu_renderer = &vk;
+                sopts.static_chunk_draws_out = &rf.static_chunk_draws;
+                sopts.static_shadow_chunk_draws_out = &rf.static_shadow_chunk_draws;
+            }
+            const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) /
+                                                                         static_cast<float>(ropts.height));
+            const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
+            const auto mvp = render::mul_mat4(proj, view);
+            streamer.build_render_scene(static_cast<float>(f) * 0.05f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, verts,
+                                        indices, lights, &rf.shadow_index_count, &mvp, &ctrl, 0.0f, 0.0f, &sopts);
+
+            if (do_render_this_run && vk.initialized()) {
+                rf.world_vertices = verts;
+                rf.world_indices = indices;
+                rf.lights = lights;
+                rf.push.mvp = mvp;
+                rf.push.camera_pos_mode = {lx, ly, lz, 1.0f};
+                rf.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
+                rf.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
+                rf.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+                rf.render_shadows = rules->presentation.shadows_enabled;
+                rf.max_flicker_frac = sopts.flicker_cap_frac;
+                const std::uint64_t tf0 = platform::Platform::monotonic_time_us();
+                const Status rst = vk.render_frame(rf);
+                const std::uint64_t tf1 = platform::Platform::monotonic_time_us();
+                if (!rst.ok()) {
+                    render_ok = false;
+                } else if (f >= 2) {
+                    cpu_frame_us.push_back(static_cast<std::int64_t>((tf1 >= tf0) ? (tf1 - tf0) : 0u));
+                    const auto tel = vk.telemetry();
+                    if (tel.has_timestamp_queries) {
+                        gpu_frame_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_frame_us)));
+                        gpu_shadow_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_shadow_us)));
+                        gpu_main_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_main_us)));
+                        gpu_hud_us.push_back(static_cast<std::int64_t>(std::llround(tel.last_gpu_hud_us)));
+                    }
+                }
+            }
+        }
+        streamer.flush_streaming();
+        audio_underflows += audio_dev.underflow_count();
+        audio_dev.stop();
+        sim_avg_samples.push_back(static_cast<std::int64_t>(total_sim_us / static_cast<std::uint64_t>(frames)));
+        rss_bytes = std::max(rss_bytes, release_support::process_working_set_bytes());
+        vram_est = static_cast<std::uint64_t>(streamer.estimated_vram_bytes());
+        stalls += streamer.main_thread_mesh_stalls();
+        if (do_render_this_run && vk.initialized()) {
+            last_tel = vk.telemetry();
+            renderer_vram = last_tel.allocated_vram_bytes;
+            vk.shutdown();
+        }
+    }
+
+    const std::int64_t sim_avg_us = percentile_i64(sim_avg_samples, 50.0);
+    const std::uint64_t total_vram = offscreen_render ? renderer_vram : vram_est;
+    constexpr std::int64_t kSimBudgetUs = 4000;
+    constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
+    constexpr std::uint64_t kVramBudget = 512ull * 1024ull * 1024ull;
+    const bool ok = (sim_avg_us <= kSimBudgetUs) && (rss_bytes <= kRamBudget) && (total_vram <= kVramBudget) &&
+                    (stalls == 0u) && (audio_underflows == 0u) && (!offscreen_render || render_ok);
+
+    JsonValue j = JsonValue::object();
+    j["ok"] = ok;
+    j["mode"] = "verify-budgets";
+    j["quality_tier"] = std::string(config::quality_tier_name(rules->presentation.quality_tier));
+    j["runs"] = runs;
+    j["frames"] = frames;
+    j["sim_threads"] = worker_cnt;
+    j["sim_tick_avg_us"] = sim_avg_us;
+    j["sim_budget_us"] = kSimBudgetUs;
+    j["sim_margin_us"] = kSimBudgetUs - sim_avg_us;
+    j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);
+    j["ram_budget_bytes"] = static_cast<std::int64_t>(kRamBudget);
+    j["ram_margin_bytes"] = static_cast<std::int64_t>(kRamBudget) - static_cast<std::int64_t>(rss_bytes);
+    j["estimated_vram_bytes"] = static_cast<std::int64_t>(total_vram);
+    j["chunk_cache_mesh_bytes"] = static_cast<std::int64_t>(vram_est);
+    j["vram_budget_bytes"] = static_cast<std::int64_t>(kVramBudget);
+    j["vram_margin_bytes"] = static_cast<std::int64_t>(kVramBudget) - static_cast<std::int64_t>(total_vram);
+    j["main_thread_mesh_stalls"] = static_cast<std::int64_t>(stalls);
+    j["audio_underflows"] = static_cast<std::int64_t>(audio_underflows);
+    if (offscreen_render) {
+        j["offscreen_render_ok"] = render_ok;
+        j["gpu_name"] = last_tel.gpu_name;
+        j["gpu_is_software_rasterizer"] = last_tel.is_software_rasterizer;
+        j["gpu_timestamps_valid"] = last_tel.has_timestamp_queries && !gpu_frame_us.empty();
+        j["cpu_frame_p50_us"] = percentile_i64(cpu_frame_us, 50.0);
+        j["cpu_frame_p95_us"] = percentile_i64(cpu_frame_us, 95.0);
+        j["cpu_frame_p99_us"] = percentile_i64(cpu_frame_us, 99.0);
+        j["gpu_frame_p50_us"] = percentile_i64(gpu_frame_us, 50.0);
+        j["gpu_frame_p95_us"] = percentile_i64(gpu_frame_us, 95.0);
+        j["gpu_frame_p99_us"] = percentile_i64(gpu_frame_us, 99.0);
+        j["gpu_shadow_p50_us"] = percentile_i64(gpu_shadow_us, 50.0);
+        j["gpu_main_p50_us"] = percentile_i64(gpu_main_us, 50.0);
+        j["gpu_hud_p50_us"] = percentile_i64(gpu_hud_us, 50.0);
+        j["uploaded_chunk_meshes"] = static_cast<std::int64_t>(last_tel.uploaded_chunk_meshes);
+        j["renderer_allocated_vram_bytes"] = static_cast<std::int64_t>(renderer_vram);
+        j["vram_memory_budget_ext"] = last_tel.has_memory_budget_ext;
+        j["device_vram_used_bytes"] = static_cast<std::int64_t>(last_tel.device_vram_used_bytes);
+        j["device_vram_budget_bytes"] = static_cast<std::int64_t>(last_tel.device_vram_budget_bytes);
+    }
+    std::cout << j.to_canonical_json() << "\n";
+    return ok ? 0 : 1;
+}
+
+int run_inspect_presentation(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const Seed128 seed = seed128_from_u64(0x1517E2026ull, 42ull);
+    runtime::InfiniteWorldStreamer streamer(seed, 1u);
+    float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+    streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+
+    render::VulkanRenderer vk;
+    render::RendererInitOptions opts{};
+    opts.width = 1280;
+    opts.height = 720;
+    opts.offscreen = true;
+    opts.shadow_cubemap_size = 512;
+    const Status st = vk.init(opts);
+
+    bool rendered = false;
+    bool captured = false;
+    if (st.ok()) {
+        text::GlyphAtlas512 atlas;
+        render::HudCanvas hud(opts.width, opts.height, &atlas);
+        hud.add_rect(14.0f, 14.0f, 520.0f, 44.0f, 0.04f, 0.06f, 0.10f, 0.78f);
+        hud.add_text(22.0f, 22.0f, 1.5f, "CHUNK (0,0,0) | DEPTH -12M | O2 20.9% | CH4 0.0%", 0.94f, 0.96f, 0.98f, 1.0f);
+        vk.upload_glyph_atlas(atlas);
+
+        render::RenderFrameDesc frame{};
+        const auto proj =
+            render::make_vulkan_perspective(1.15f, static_cast<float>(opts.width) / static_cast<float>(opts.height));
+        const auto view = render::make_look_at(lx, ly, lz, lx, ly - 0.15f, lz - 8.0f, 0.0f, 1.0f, 0.0f);
+        frame.push.mvp = render::mul_mat4(proj, view);
+        runtime::ScenePresentationOptions sopts{};
+        sopts.static_gpu_renderer = &vk;
+        sopts.static_chunk_draws_out = &frame.static_chunk_draws;
+        sopts.static_shadow_chunk_draws_out = &frame.static_shadow_chunk_draws;
+        streamer.build_render_scene(1.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, frame.world_vertices, frame.world_indices,
+                                    frame.lights, &frame.shadow_index_count, &frame.push.mvp, nullptr, 0.0f, 0.0f,
+                                    &sopts);
+        frame.push.camera_pos_mode = {lx, ly, lz, 1.0f};
+        frame.push.light_pos_radius = {lx + 0.35f, ly - 0.25f, lz - 0.45f, 14.0f};
+        frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.028f};
+        frame.push.key_color_shade = {1.0f, 0.78f, 0.48f, 0.0f};
+        frame.hud_vertices = hud.vertices();
+        frame.render_shadows = true;
+        rendered = vk.render_frame(frame).ok();
+        if (rendered && args.has("screenshot")) {
+            captured = vk.capture_screenshot_bmp(args.get("screenshot")).ok();
+        }
+        vk.shutdown();
+    }
+
+    JsonValue j = JsonValue::object();
+    j["ok"] = rendered;
+    j["mode"] = "inspect-presentation";
+    j["vulkan_ok"] = st.ok();
+    j["rendered"] = rendered;
+    j["captured"] = captured;
+    std::cout << j.to_canonical_json() << "\n";
+    return rendered ? 0 : 1;
+}
+
+int run_replay_file(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
+    const std::string path = args.get("replay-file");
+    auto loaded = simulation::ReplaySession::load_from_file(path);
+    if (!loaded) {
+        JsonValue err = JsonValue::object();
+        err["ok"] = false;
+        err["error"] = loaded.error().message;
+        std::cout << err.to_canonical_json() << "\n";
+        return 2;
+    }
+    const auto vr = simulation::run_verified_replay(*loaded);
+    JsonValue j = JsonValue::object();
+    j["ok"] = vr.ok;
+    j["mode"] = "replay-file";
+    j["file"] = path;
+    j["preset"] = loaded->preset_id;
+    j["end_ticks"] = loaded->end_tick.ticks;
+    j["steps_executed"] = static_cast<std::int64_t>(vr.steps_executed);
+    j["commands"] = static_cast<std::int64_t>(vr.commands_applied);
+    j["checkpoints_verified"] = static_cast<std::int64_t>(vr.checkpoints_verified);
+    j["final_hash"] = hex_encode(vr.actual_final_hash);
+    j["expected_final_hash"] = hex_encode(vr.expected_final_hash);
+    j["verified_hash_match"] = vr.ok;
+    if (!vr.error.empty()) j["error"] = vr.error;
+    std::cout << j.to_canonical_json() << "\n";
+    return vr.ok ? 0 : 2;
+}
+
+} // namespace islwe::game

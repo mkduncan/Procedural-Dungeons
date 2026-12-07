@@ -20,7 +20,7 @@ void InfiniteWorldStreamer::build_render_scene(
     float /*shade_mode*/, std::vector<render::GpuPresentationVertex>& verts_out,
     std::vector<std::uint32_t>& indices_out, render::SceneLightsUbo& lights_out, std::uint32_t* shadow_index_count_out,
     const std::array<float, 16>* view_proj_cull, const FpsControllerState* viewmodel_ctrl, float cam_yaw,
-    float cam_pitch) {
+    float cam_pitch, const ScenePresentationOptions* pres_opts) {
     init_subject_templates();
 
     verts_out.clear();
@@ -29,6 +29,17 @@ void InfiniteWorldStreamer::build_render_scene(
     std::uint32_t scene_tpl_mask = 0u;
     LodRenderStats stats{};
     stats.last_lod0_mesh_ms = last_lod0_mesh_ms_.load(std::memory_order_relaxed);
+    std::uint32_t static_total_tris = 0u;
+    std::uint32_t static_shadow_tris = 0u;
+#ifndef ISLWE_HEADLESS_ONLY
+    const bool use_static_gpu = (pres_opts != nullptr && pres_opts->static_gpu_renderer != nullptr &&
+                                 pres_opts->static_chunk_draws_out != nullptr &&
+                                 pres_opts->static_gpu_renderer->initialized());
+    if (pres_opts && pres_opts->static_chunk_draws_out) pres_opts->static_chunk_draws_out->clear();
+    if (pres_opts && pres_opts->static_shadow_chunk_draws_out) pres_opts->static_shadow_chunk_draws_out->clear();
+#else
+    constexpr bool use_static_gpu = false;
+#endif
 
     struct RankedLight {
         float sort_key{};
@@ -216,35 +227,66 @@ void InfiniteWorldStreamer::build_render_scene(
         snap_beacon_path_mm = beacon_path_mm_;
     }
 
-    // Exact pre-count reserve -> ZERO mid-frame std::vector reallocations across 150k+ vertices.
+    // Exact pre-count reserve -> ZERO mid-frame std::vector reallocations.
     std::size_t est_v = 4096u, est_i = 12288u;
     for (const auto& sc : near_chunks) {
-        est_v += sc.mesh->vertices.size() + sc.mesh->water_vertices.size() + 128u;
-        est_i += sc.mesh->indices.size() + sc.mesh->water_indices.size() + 384u;
+        if (!use_static_gpu) {
+            est_v += sc.mesh->vertices.size();
+            est_i += sc.mesh->indices.size();
+        }
+        est_v += sc.mesh->water_vertices.size() + 128u;
+        est_i += sc.mesh->water_indices.size() + 384u;
     }
     for (const auto& sc : far_chunks) {
-        est_v += sc.mesh->vertices.size() + sc.mesh->water_vertices.size() + 64u;
-        est_i += sc.mesh->indices.size() + sc.mesh->water_indices.size() + 192u;
+        if (!use_static_gpu) {
+            est_v += sc.mesh->vertices.size();
+            est_i += sc.mesh->indices.size();
+        }
+        est_v += sc.mesh->water_vertices.size() + 64u;
+        est_i += sc.mesh->water_indices.size() + 192u;
     }
     verts_out.reserve(est_v);
     indices_out.reserve(est_i);
 
-    auto append_chunk_solid = [&](const SelectedChunk& sc) {
+    auto append_chunk_solid = [&](const SelectedChunk& sc, bool is_near_shadow_caster) {
         scene_tpl_mask |= sc.mesh->template_mask;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
         const float oy = static_cast<float>(sc.dy) * kChunkM;
         const float oz = static_cast<float>(sc.dz) * kChunkM;
 
-        const auto vbase = static_cast<std::uint32_t>(verts_out.size());
-        for (const auto& v : sc.mesh->vertices) {
-            auto rv = v;
-            rv.x += ox;
-            rv.y += oy;
-            rv.z += oz;
-            verts_out.push_back(rv);
+        bool emitted_gpu_static = false;
+#ifndef ISLWE_HEADLESS_ONLY
+        if (use_static_gpu && !sc.mesh->indices.empty()) {
+            const render::RenderChunkMeshKey rkey{static_cast<std::int32_t>(sc.c.x), static_cast<std::int32_t>(sc.c.y),
+                                                  static_cast<std::int32_t>(sc.c.z), sc.mesh->lod};
+            const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
+            if (pres_opts->static_gpu_renderer->upload_chunk_mesh(rkey, gen, sc.mesh->vertices, sc.mesh->indices)
+                    .ok()) {
+                const render::StaticChunkDraw draw{rkey, {ox, oy, oz}};
+                pres_opts->static_chunk_draws_out->push_back(draw);
+                if (is_near_shadow_caster && pres_opts->static_shadow_chunk_draws_out) {
+                    pres_opts->static_shadow_chunk_draws_out->push_back(draw);
+                    static_shadow_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+                }
+                static_total_tris += static_cast<std::uint32_t>(sc.mesh->indices.size() / 3u);
+                emitted_gpu_static = true;
+            }
         }
-        for (std::uint32_t i : sc.mesh->indices)
-            indices_out.push_back(vbase + i);
+#else
+        (void)is_near_shadow_caster;
+#endif
+        if (!emitted_gpu_static) {
+            const auto vbase = static_cast<std::uint32_t>(verts_out.size());
+            for (const auto& v : sc.mesh->vertices) {
+                auto rv = v;
+                rv.x += ox;
+                rv.y += oy;
+                rv.z += oz;
+                verts_out.push_back(rv);
+            }
+            for (std::uint32_t i : sc.mesh->indices)
+                indices_out.push_back(vbase + i);
+        }
 
         // Seal any open portal whose neighbor chunk has NO resident mesh yet -> ZERO exposure to empty void.
         const ChunkCoord3D ncoords[6] = {
@@ -269,7 +311,7 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // PASS A: Near LOD0 Solid Terrain + Shadow-Casting 3D Entities/Gates/Hoists/Minecarts.
     for (const auto& sc : near_chunks) {
-        append_chunk_solid(sc);
+        append_chunk_solid(sc, true);
         const auto plan = sc.plan ? sc.plan : ensure_plan(sc.c.x, sc.c.y, sc.c.z);
         const float ch_ox = static_cast<float>(sc.dx) * kChunkM;
         const float ch_oy = static_cast<float>(sc.dy) * kChunkM;
@@ -515,7 +557,7 @@ void InfiniteWorldStreamer::build_render_scene(
 
     // PASS B: Distant Frustum-Culled LOD1 & LOD2 Chunks
     for (const auto& sc : far_chunks) {
-        append_chunk_solid(sc);
+        append_chunk_solid(sc, false);
     }
 
     // PASS C: Thrown Flares / Stones & Glowing Chalk Wall Blazes
@@ -682,10 +724,14 @@ void InfiniteWorldStreamer::build_render_scene(
                             viewmodel_ctrl->view_sway_y + viewmodel_ctrl->lantern_sway_y;
 
         // Right-hand Davy Safety Lamp aligned via semantic hang_ring/gauze_top anchors (AP6-D30)
+        // Enforce <= flicker_cap_frac (default 8%) on ALL time-varying light/flame flicker (§19.3, AP8-B6)
+        const float flicker_cap = pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
         const float lx_vm = cam_lx + fx * 0.48f + rx * (0.28f + bob_x) + ux * (-0.16f + bob_y);
         const float ly_vm = cam_ly + fy * 0.48f + ry * (0.28f + bob_x) + uy * (-0.16f + bob_y);
         const float lz_vm = cam_lz + fz * 0.48f + rz * (0.28f + bob_x) + uz * (-0.16f + bob_y);
-        const float sputter = (viewmodel_ctrl->lamp_oil < 14.0f) ? (0.72f + 0.28f * std::sin(time_s * 19.0f)) : 1.0f;
+        const float sputter = (viewmodel_ctrl->lamp_oil < 14.0f)
+                                  ? (1.0f - flicker_cap + flicker_cap * std::sin(time_s * 19.0f))
+                                  : 1.0f;
         const float lamp_em = viewmodel_ctrl->lantern_lit ? (1.28f * sputter) : 0.32f;
         const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
         const auto sl_hang = tpl_sl.anchor_or("hang_ring", {0.0f, 0.24f, 0.0f});
@@ -695,7 +741,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                     lamp_em * (1.0f - ch4_halo * 0.25f), lamp_em + ch4_halo * 0.85f, sl_hang);
         record_template_instance(kTplSafetyLamp, &scene_tpl_mask);
         if (viewmodel_ctrl->lantern_lit) {
-            const float flk = 1.0f + 0.05f * std::sin(time_s * 11.3f);
+            const float flk = 1.0f + std::min(0.05f, flicker_cap) * std::sin(time_s * 11.3f);
             const float flame_dy = (sl_gauze[1] - sl_hang[1]) * 0.52f;
             append_box_mesh(verts_out, indices_out, lx_vm + ux * flame_dy, ly_vm + uy * flame_dy, lz_vm + uz * flame_dy,
                             0.014f, (0.024f + ch4_halo * 0.026f) * flk, 0.014f, 6u,
@@ -719,14 +765,18 @@ void InfiniteWorldStreamer::build_render_scene(
     }
 
     last_scene_template_mask_ = scene_tpl_mask;
-    stats.total_triangles = static_cast<std::uint32_t>(indices_out.size() / 3u);
+    stats.total_triangles = static_cast<std::uint32_t>(indices_out.size() / 3u) + static_total_tris;
+    stats.shadow_triangles += static_shadow_tris;
     last_lod_stats_ = stats;
 
     std::sort(all_lights.begin(), all_lights.end(),
               [](const RankedLight& a, const RankedLight& b) { return a.sort_key < b.sort_key; });
-    const std::size_t n_lights = std::min<std::size_t>(16u, all_lights.size());
+    const std::size_t max_lights =
+        pres_opts ? std::clamp<std::size_t>(pres_opts->max_point_lights, 0u, 16u) : 16u;
+    const std::size_t n_lights = std::min(max_lights, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
-    const float dust = (viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f;
+    const bool dust_enabled = !pres_opts || pres_opts->volumetric_dust_enabled;
+    const float dust = dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
     // Do not double-count dynamic_silt_turbidity when caller already passes silt_turbidity (AP5-B8, AP7-B8)
     const float eff_silt =
         (silt_turbidity > 0.0f) ? silt_turbidity : (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);
@@ -735,6 +785,12 @@ void InfiniteWorldStreamer::build_render_scene(
         lights_out.pos_rad[i] = {all_lights[i].lx, all_lights[i].ly, all_lights[i].lz, all_lights[i].rad};
         lights_out.col_int[i] = {all_lights[i].r, all_lights[i].g, all_lights[i].b, all_lights[i].inten};
     }
+}
+
+void InfiniteWorldStreamer::set_max_cached_meshes(std::size_t max_meshes) {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    max_cached_meshes_ = std::max<std::size_t>(16u, max_meshes);
+    evict_lru_locked();
 }
 
 std::vector<ChunkMapEntry> InfiniteWorldStreamer::map_snapshot(int radius, std::int64_t slice_dy) {
@@ -791,7 +847,7 @@ std::size_t InfiniteWorldStreamer::cached_mesh_count() const {
 
 std::size_t InfiniteWorldStreamer::estimated_vram_bytes() const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    std::size_t total = 24u * 1024u * 1024u; // Swapchain + 512^2x6 shadow cubemap + PBR/glyph atlases estimate
+    std::size_t total = 0u;
     for (const auto& [k, m] : meshes_) {
         if (!m) continue;
         total += m->vertices.size() * sizeof(render::GpuPresentationVertex);

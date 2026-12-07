@@ -13,5 +13,5 @@ if exist "%ROOT%build\dev\apps\showcase\islwe_showcase.exe" (
     "%ROOT%build\dev\apps\showcase\islwe_showcase.exe" %*
     exit /b %errorlevel%
 )
-echo [ISLWE] islwe_showcase.exe not built yet. Build with: cmake --preset determinism ^&^& cmake --build --preset determinism
+echo [Procedural Dungeons] islwe_showcase.exe not built yet. Build with: cmake --preset determinism ^&^& cmake --build --preset determinism
 exit /b 1

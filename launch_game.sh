@@ -6,5 +6,5 @@ for preset in determinism release dev; do
         exec "$ROOT/build/$preset/apps/game/islwe_game" --play "$@"
     fi
 done
-echo "[ISLWE] islwe_game not built yet. Build with: cmake --preset determinism && cmake --build --preset determinism" >&2
+echo "[Procedural Dungeons] islwe_game not built yet. Build with: cmake --preset determinism && cmake --build --preset determinism" >&2
 exit 1
