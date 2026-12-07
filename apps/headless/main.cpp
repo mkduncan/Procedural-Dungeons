@@ -32,31 +32,41 @@ int main(int argc, char** argv) try {
         std::cout
             << "islwe_headless " << kEngineVersion << "\n"
             << "Usage: islwe_headless <genesis|simulate|simulate-heavy|hash-geometry|stats|region|audit|record|replay> "
-               "[--seed <u64>] [--preset <name>]\n"
+               "[--seed <u64|hex128>] [--preset <name>]\n"
             << "                      [--world <file.islwe>] [--file <session.replay.json>] [--out "
                "<session.replay.json>]\n"
             << "                      [--years <n>] [--ticks <n>] [--threads <n>]\n"
-            << "                      [--cx <i64> --cy <i64> --cz <i64>] [--version]\n";
+            << "                      [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>] "
+               "[--version]\n";
         return 0;
     }
     const std::string cmd = args.command.empty() ? "genesis" : args.command;
 
-    const Seed128 seed = seed128_from_u64(0x1517E2026ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
-    const std::string preset = args.get("preset", "determinism_reference");
-    auto rules = config::resolve_rule_stack(preset, seed);
-    if (!rules) {
+    auto emit_cli_error = [](const std::string& msg) -> int {
         JsonValue err = JsonValue::object();
         err["ok"] = false;
-        err["error"] = rules.error().message;
+        err["error"] = msg;
         std::cout << err.to_canonical_json() << "\n";
         return 2;
-    }
+    };
+
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_cli_error(seed_res.error().message);
+    const Seed128 seed = *seed_res;
+
+    const std::string preset = args.get("preset", "determinism_reference");
+    auto rules = config::resolve_rule_stack(preset, seed);
+    if (!rules) return emit_cli_error(rules.error().message);
 
     const std::string world_path = args.get("world", "");
 
     if (cmd == "genesis") {
+        const auto years_res = args.try_get_i64("years", 200);
+        if (!years_res || *years_res < 1 || *years_res > 100'000) {
+            return emit_cli_error(!years_res ? years_res.error().message : "years must be in 1..100000");
+        }
         world::World w = world::World::create(seed, *rules);
-        simulation::run_world_genesis(w, static_cast<std::uint32_t>(args.get_i64("years", 200)));
+        simulation::run_world_genesis(w, static_cast<std::uint32_t>(*years_res));
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
             if (!sc || !sc->save_world_snapshot(w, true)) {
@@ -75,10 +85,18 @@ int main(int argc, char** argv) try {
     }
 
     if (cmd == "simulate") {
+        const auto ticks_res = args.try_get_i64("ticks", 20);
+        if (!ticks_res || *ticks_res < 1 || *ticks_res > 1'000'000) {
+            return emit_cli_error(!ticks_res ? ticks_res.error().message : "ticks must be in 1..1000000");
+        }
+        const auto threads_res = args.try_get_i64("threads", 1);
+        if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+            return emit_cli_error(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+        }
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 200u);
-        const std::int64_t ticks = std::max<std::int64_t>(1, args.get_i64("ticks", 20));
-        const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 1)));
+        const std::int64_t ticks = *ticks_res;
+        const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, *threads_res));
         JobSystem sim_jobs(threads);
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
         for (std::int64_t i = 0; i < ticks; ++i)
@@ -103,13 +121,21 @@ int main(int argc, char** argv) try {
     }
 
     if (cmd == "simulate-heavy") {
+        const auto ticks_res = args.try_get_i64("ticks", 80);
+        if (!ticks_res || *ticks_res < 1 || *ticks_res > 1'000'000) {
+            return emit_cli_error(!ticks_res ? ticks_res.error().message : "ticks must be in 1..1000000");
+        }
+        const auto threads_res = args.try_get_i64("threads", 1);
+        if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+            return emit_cli_error(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+        }
         // Heavier deterministic multi-subsystem scenario: 18 chambers/spans/ecology regions,
         // active fire, 4 coupled FlashFloodGrids with spillover surge, 4 coupled SpatialGasGrids
         // with CH4/CO2 buoyancy + wind, Hoek-Brown collapses, and 6-DOF rotational rigid bodies.
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 200u);
-        const std::int64_t ticks = std::max<std::int64_t>(1, args.get_i64("ticks", 80));
-        const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 1)));
+        const std::int64_t ticks = *ticks_res;
+        const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, *threads_res));
 
         while (w.Hcal.chambers.size() < 18u) {
             const std::uint32_t cid = static_cast<std::uint32_t>(w.Hcal.chambers.size());
@@ -377,9 +403,11 @@ int main(int argc, char** argv) try {
     }
 
     if (cmd == "region") {
-        const std::int64_t cx = args.get_i64("cx", 0);
-        const std::int64_t cy = args.get_i64("cy", 0);
-        const std::int64_t cz = args.get_i64("cz", 0);
+        const auto chunk_res = args.try_get_chunk({0, 0, 0});
+        if (!chunk_res) return emit_cli_error(chunk_res.error().message);
+        const std::int64_t cx = chunk_res->x;
+        const std::int64_t cy = chunk_res->y;
+        const std::int64_t cz = chunk_res->z;
         generation::geology::GeologyContext gctx{};
         gctx.world_key = derive_world_key(seed);
         auto wp = chunk_to_world_center(MacroCoord{}, ChunkCoord3D{cx, cy, cz});
@@ -408,8 +436,16 @@ int main(int argc, char** argv) try {
     }
 
     if (cmd == "record") {
-        const std::uint32_t years = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("years", 200)));
-        const std::int64_t ticks = std::max<std::int64_t>(4, args.get_i64("ticks", 20));
+        const auto years_res = args.try_get_i64("years", 200);
+        if (!years_res || *years_res < 1 || *years_res > 100'000) {
+            return emit_cli_error(!years_res ? years_res.error().message : "years must be in 1..100000");
+        }
+        const auto ticks_res = args.try_get_i64("ticks", 20);
+        if (!ticks_res || *ticks_res < 4 || *ticks_res > 1'000'000) {
+            return emit_cli_error(!ticks_res ? ticks_res.error().message : "ticks must be in 4..1000000");
+        }
+        const std::uint32_t years = static_cast<std::uint32_t>(*years_res);
+        const std::int64_t ticks = *ticks_res;
         const std::string out_path = args.get("out", args.get("file", ""));
 
         world::World w = world::World::create(seed, *rules);

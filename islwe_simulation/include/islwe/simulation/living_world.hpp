@@ -4,9 +4,11 @@
 #include "islwe/core/types.hpp"
 #include "islwe/world/channels.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -129,15 +131,24 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd);
 class ClockSession {
 public:
     explicit ClockSession(ClockDriverKind kind = ClockDriverKind::RealTime, std::int32_t fixed_step_ms = 50)
-        : kind_(kind), fixed_step_ms_(fixed_step_ms) {}
+        : kind_(kind), fixed_step_ms_(std::clamp(fixed_step_ms, 1, 1000)) {}
 
     void set_replay_log(std::vector<RecordedCommand> log);
     void record_and_apply(world::World& w, RecordedCommand cmd);
-    std::uint32_t advance_real_time(world::World& w, std::int32_t elapsed_ms);
-    void advance_turn(world::World& w, std::int32_t turn_ms = 1000);
-    std::uint32_t advance_replay_to(world::World& w, WorldTime target_tick);
+    std::uint32_t advance_real_time(world::World& w, std::int32_t elapsed_ms, JobSystem* jobs = nullptr,
+                                    std::uint32_t max_steps_per_call = 5u);
+    std::uint32_t advance_real_time_with_callback(world::World& w, std::int32_t elapsed_ms,
+                                                  const std::function<void(std::int32_t)>& pre_step_cb,
+                                                  JobSystem* jobs = nullptr, std::uint32_t max_steps_per_call = 5u);
+    void advance_turn(world::World& w, std::int32_t turn_ms = 1000, JobSystem* jobs = nullptr);
+    std::uint32_t advance_replay_to(world::World& w, WorldTime target_tick, JobSystem* jobs = nullptr);
 
     [[nodiscard]] ClockDriverKind kind() const noexcept { return kind_; }
+    [[nodiscard]] std::int32_t fixed_step_ms() const noexcept { return fixed_step_ms_; }
+    [[nodiscard]] std::int32_t accumulator_ms() const noexcept { return accumulator_ms_; }
+    [[nodiscard]] float interpolation_alpha() const noexcept {
+        return (fixed_step_ms_ > 0) ? (static_cast<float>(accumulator_ms_) / static_cast<float>(fixed_step_ms_)) : 0.0f;
+    }
     [[nodiscard]] std::uint64_t total_steps() const noexcept { return total_steps_; }
     [[nodiscard]] std::size_t commands_applied() const noexcept { return replay_cursor_; }
     [[nodiscard]] const std::vector<RecordedCommand>& recorded_log() const noexcept { return replay_log_; }

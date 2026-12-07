@@ -7,6 +7,7 @@
 // .islwepak Deterministic Content Packager & Sandbox Verifier (§2.2, §18.3, §19)
 int main(int argc, char** argv) try {
     using namespace islwe;
+    ScopedDeterministicFp fp;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_assetc " << kEngineVersion << "\n";
@@ -25,7 +26,14 @@ int main(int argc, char** argv) try {
         const std::string src = args.get("in", "");
         const std::string out = args.get("out", "");
         const std::string id = args.get("id", "islwe.content.pack");
-        const auto rank = static_cast<std::uint32_t>(args.get_i64("rank", 100));
+        const auto rank_r = args.try_get_i64("rank", 100);
+        if (!rank_r || *rank_r < 0 || *rank_r > 0xFFFFFFFFLL) {
+            j["ok"] = false;
+            j["error"] = rank_r ? "rank out of uint32 range" : rank_r.error().message;
+            std::cout << j.to_canonical_json() << "\n";
+            return 2;
+        }
+        const auto rank = static_cast<std::uint32_t>(*rank_r);
         const auto r = tools::build_islwepak(src, out, id, rank);
         j["ok"] = r.ok;
         j["entries"] = static_cast<std::int64_t>(r.entry_count);

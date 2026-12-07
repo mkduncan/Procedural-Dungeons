@@ -17,6 +17,7 @@
 // 3D Causal World Editor with 4 provenance & epistemic inspection panels + reversible Dcal undo/redo (§18.3)
 int main(int argc, char** argv) try {
     using namespace islwe;
+    ScopedDeterministicFp fp_entry;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_editor " << kEngineVersion << "\n";
@@ -24,23 +25,33 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_editor " << kEngineVersion << "\n"
-                  << "Usage: islwe_editor [--ui] [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--tab <0..3>]\n"
+                  << "Usage: islwe_editor [--ui] [--seed <u64|hex128>] [--chunk <X> <Z> | --chunk3 <X> <Y> <Z> | "
+                     "--cx <i64> --cy <i64> --cz <i64>] [--tab <0..3>]\n"
                   << "                    [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] "
                      "[--capture-time <sec>]\n"
                   << "                    [--version] [--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
 
-    const Seed128 seed = seed128_from_u64(0xED170001ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
+    const auto seed_r = args.try_get_seed128("seed", 0xED170001ull, 42ull);
+    const auto chunk_r = args.try_get_chunk({0, 0, 0});
+    if (!seed_r || !chunk_r) {
+        JsonValue err = JsonValue::object();
+        err["ok"] = false;
+        err["error"] = !seed_r ? seed_r.error().message : chunk_r.error().message;
+        std::cout << err.to_canonical_json() << "\n";
+        return 2;
+    }
+    const Seed128 seed = *seed_r;
     auto rules = config::resolve_rule_stack("default", seed);
     world::World w = world::World::create(seed, *rules);
     simulation::run_world_genesis(w, 250u);
 
     runtime::InfiniteWorldStreamer streamer(seed, 1u);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
-    const std::int64_t init_cx = args.get_i64("cx", 0);
-    const std::int64_t init_cy = args.get_i64("cy", 0);
-    const std::int64_t init_cz = args.get_i64("cz", 0);
+    const std::int64_t init_cx = chunk_r->x;
+    const std::int64_t init_cy = chunk_r->y;
+    const std::int64_t init_cz = chunk_r->z;
     streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
     if (init_cx == 0 && init_cy == 0 && init_cz == 0) {
         if (const auto cp0 = streamer.ensure_plan(0, 0, 0)) {
@@ -95,13 +106,21 @@ int main(int argc, char** argv) try {
     }
 
     const bool offscreen = args.has("offscreen");
-    const std::int64_t max_frames = args.get_i64("frames", offscreen ? 2 : 0);
-    const std::uint32_t req_w =
-        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
-    const std::uint32_t req_h =
-        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
-    const float capture_time_s =
-        args.has("capture-time") ? static_cast<float>(args.get_f64("capture-time", 0.5)) : 0.5f;
+    const auto frames_r = args.try_get_i64("frames", offscreen ? 2 : 0);
+    const auto width_r = args.try_get_i64("width", offscreen ? 1280 : 1440);
+    const auto height_r = args.try_get_i64("height", offscreen ? 720 : 900);
+    const auto tab_r = args.try_get_i64("tab", 0);
+    const auto ct_r = args.try_get_f64("capture-time", 0.5);
+    const auto yaw_r = args.try_get_f64("yaw-deg", 25.8);
+    const auto pitch_r = args.try_get_f64("pitch-deg", -10.3);
+    if (!frames_r || !width_r || !height_r || !tab_r || !ct_r || !yaw_r || !pitch_r) {
+        std::cerr << "[islwe_editor] Invalid numeric CLI option\n";
+        return 2;
+    }
+    const std::int64_t max_frames = *frames_r;
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*width_r, 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*height_r, 240, 2160));
+    const float capture_time_s = args.has("capture-time") ? static_cast<float>(*ct_r) : 0.5f;
 
     platform::Platform plat;
     if (!offscreen) {
@@ -117,16 +136,14 @@ int main(int argc, char** argv) try {
     ropts.shadow_cubemap_size = 512u;
     ropts.window = plat.native_handle();
     if (!vk.init(ropts).ok()) return 1;
+    ScopedDeterministicFp fp_post_vk;
 
     text::GlyphAtlas512 atlas;
     ui::ImmediateDeck deck;
-    int panel_tab = std::clamp(static_cast<int>(args.get_i64("tab", 0)), 0, 3);
-    float yaw =
-        args.has("yaw-deg") ? static_cast<float>(args.get_f64("yaw-deg", 25.8)) * (3.14159265f / 180.0f) : 0.45f;
+    int panel_tab = std::clamp(static_cast<int>(*tab_r), 0, 3);
+    float yaw = args.has("yaw-deg") ? static_cast<float>(*yaw_r) * (3.14159265f / 180.0f) : 0.45f;
     float pitch =
-        args.has("pitch-deg")
-            ? std::clamp(static_cast<float>(args.get_f64("pitch-deg", -10.3)) * (3.14159265f / 180.0f), -1.42f, 1.42f)
-            : -0.18f;
+        args.has("pitch-deg") ? std::clamp(static_cast<float>(*pitch_r) * (3.14159265f / 180.0f), -1.42f, 1.42f) : -0.18f;
     std::uint64_t frame_num = 0;
     std::uint64_t prev_us = platform::Platform::monotonic_time_us();
 

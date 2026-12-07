@@ -120,6 +120,7 @@ void build_asset_turntable_mesh(const media::geometry::ProceduralMesh& pm, float
 } // namespace
 
 int main(int argc, char** argv) try {
+    ScopedDeterministicFp fp;
     const auto args = islwe::tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_showcase " << islwe::kEngineVersion << "\n";
@@ -128,24 +129,65 @@ int main(int argc, char** argv) try {
     if (args.has("help") || args.command == "help") {
         std::cout
             << "islwe_showcase " << islwe::kEngineVersion << "\n"
-            << "Usage: islwe_showcase [--seed <u64>] [--cx <i64> --cy <i64> --cz <i64>] [--dx <f> --dy <f> --dz <f>]\n"
+            << "Usage: islwe_showcase [--seed <u64|hex128>] [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> "
+               "--cy <i64> --cz <i64>] [--dx <f> --dy <f> --dz <f>]\n"
             << "                      [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] [--capture-time "
                "<sec>]\n"
-            << "                      [--threads <n>] [--tab <0..4>] [--smoke] [--version] [--offscreen --frames <n> "
-               "--screenshot <out.bmp>]\n";
+            << "                      [--threads <n>] [--tab <0..4>] [--shade <0..6>] [--smoke] [--version] "
+               "[--offscreen --frames <n> --screenshot <out.bmp>]\n";
         return 0;
     }
-    const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
+    auto fail_cli = [](const std::string& msg) -> int {
+        std::cerr << "[islwe_showcase] invalid CLI argument: " << msg << "\n";
+        return 2;
+    };
+    const auto threads_res = args.try_get_i64("threads", 0);
+    if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+        return fail_cli(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+    }
+    const auto threads = static_cast<std::uint32_t>(*threads_res);
     if (args.has("smoke")) return run_showcase_smoke(threads);
 
     const bool offscreen = args.has("offscreen");
-    const std::int64_t max_frames = args.get_i64("frames", offscreen ? 2 : 0);
-    const std::uint32_t req_w =
-        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
-    const std::uint32_t req_h =
-        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
+    const auto max_frames_res = args.try_get_i64("frames", offscreen ? 2 : 0);
+    if (!max_frames_res || *max_frames_res < 0) {
+        return fail_cli(!max_frames_res ? max_frames_res.error().message : "frames must be >= 0");
+    }
+    const std::int64_t max_frames = *max_frames_res;
+    const auto w_res = args.try_get_i64("width", offscreen ? 1280 : 1440);
+    const auto h_res = args.try_get_i64("height", offscreen ? 720 : 900);
+    if (!w_res || !h_res) return fail_cli(!w_res ? w_res.error().message : h_res.error().message);
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*w_res, 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*h_res, 240, 2160));
     const bool has_capture_time = args.has("capture-time");
-    const float capture_time_s = has_capture_time ? static_cast<float>(args.get_f64("capture-time", 2.5)) : 0.0f;
+    const auto ct_res = args.try_get_f64("capture-time", 2.5);
+    if (!ct_res) return fail_cli(ct_res.error().message);
+    const float capture_time_s = has_capture_time ? static_cast<float>(*ct_res) : 0.0f;
+
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E5C0ull, 42ull);
+    if (!seed_res) return fail_cli(seed_res.error().message);
+    const Seed128 seed = *seed_res;
+
+    const auto chunk_res = args.try_get_chunk({0, 0, 0});
+    if (!chunk_res) return fail_cli(chunk_res.error().message);
+    const auto dx_res = args.try_get_f64("dx", 0.0);
+    const auto dy_res = args.try_get_f64("dy", 0.0);
+    const auto dz_res = args.try_get_f64("dz", 0.0);
+    const auto yaw_res = args.try_get_f64("yaw-deg", 0.0);
+    const auto pitch_res = args.try_get_f64("pitch-deg", -4.5);
+    const auto tab_res = args.try_get_i64("tab", 0);
+    const auto shade_res = args.try_get_i64("shade", 0);
+    if (!dx_res) return fail_cli(dx_res.error().message);
+    if (!dy_res) return fail_cli(dy_res.error().message);
+    if (!dz_res) return fail_cli(dz_res.error().message);
+    if (!yaw_res) return fail_cli(yaw_res.error().message);
+    if (!pitch_res) return fail_cli(pitch_res.error().message);
+    if (!tab_res || *tab_res < 0 || *tab_res > 4) {
+        return fail_cli(!tab_res ? tab_res.error().message : "tab must be in 0..4");
+    }
+    if (!shade_res || *shade_res < 0 || *shade_res > 6) {
+        return fail_cli(!shade_res ? shade_res.error().message : "shade must be in 0..6");
+    }
 
     platform::Platform plat;
     if (!offscreen) {
@@ -167,28 +209,26 @@ int main(int argc, char** argv) try {
     ropts.window = plat.native_handle();
     if (!vk.init(ropts).ok()) return 1;
 
-    const Seed128 seed = seed128_from_u64(0x1517E5C0ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
     const WorldKey wk = derive_world_key(seed);
     runtime::InfiniteWorldStreamer streamer(seed, threads);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
-    std::int64_t init_cx = args.get_i64("cx", 0);
-    std::int64_t init_cy = args.get_i64("cy", 0);
-    std::int64_t init_cz = args.get_i64("cz", 0);
-    streamer.teleport_to_chunk(init_cx, init_cy, init_cz, lx, ly, lz, true);
-    if (args.has("dx")) lx += static_cast<float>(args.get_f64("dx", 0.0));
-    if (args.has("dy")) ly += static_cast<float>(args.get_f64("dy", 0.0));
-    if (args.has("dz")) lz += static_cast<float>(args.get_f64("dz", 0.0));
+    streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, lx, ly, lz, true);
+    if (args.has("dx")) lx += static_cast<float>(*dx_res);
+    if (args.has("dy")) ly += static_cast<float>(*dy_res);
+    if (args.has("dz")) lz += static_cast<float>(*dz_res);
 
     audio::Mixer mixer;
     audio::AudioDevice audio_dev;
     audio_dev.start(&mixer, !offscreen);
+    // Re-assert deterministic FP state after driver / audio thread initialization (§3.3)
+    ScopedDeterministicFp fp_post_init;
 
     text::GlyphAtlas512 atlas;
     ui::ImmediateDeck deck;
 
-    int active_tab = static_cast<int>(args.get_i64("tab", 0));
+    int active_tab = static_cast<int>(*tab_res);
     int slice_dy = 0;
-    int shade_mode = static_cast<int>(args.get_i64("shade", 0));
+    int shade_mode = static_cast<int>(*shade_res);
     int asset_idx = 0;
     int mat_idx = 0;
     int locale_idx = 0;
@@ -254,11 +294,10 @@ int main(int argc, char** argv) try {
                         true);
     }
 
-    float yaw = args.has("yaw-deg") ? static_cast<float>(args.get_f64("yaw-deg", 0.0)) * (3.14159265f / 180.0f) : 0.0f;
+    float yaw = args.has("yaw-deg") ? static_cast<float>(*yaw_res) * (3.14159265f / 180.0f) : 0.0f;
     float pitch =
-        args.has("pitch-deg")
-            ? std::clamp(static_cast<float>(args.get_f64("pitch-deg", -4.5)) * (3.14159265f / 180.0f), -1.42f, 1.42f)
-            : -0.08f;
+        args.has("pitch-deg") ? std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+                              : -0.08f;
     runtime::FpsControllerState fps_ctrl{};
     fps_ctrl.free_fly = false;
     bool show_viewmodels = true;

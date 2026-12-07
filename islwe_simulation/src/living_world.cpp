@@ -641,11 +641,18 @@ void ClockSession::record_and_apply(world::World& w, RecordedCommand cmd) {
     ++replay_cursor_;
 }
 
-std::uint32_t ClockSession::advance_real_time(world::World& w, std::int32_t elapsed_ms) {
-    accumulator_ms_ += std::max<std::int32_t>(0, elapsed_ms);
+std::uint32_t ClockSession::advance_real_time_with_callback(world::World& w, std::int32_t elapsed_ms,
+                                                            const std::function<void(std::int32_t)>& pre_step_cb,
+                                                            JobSystem* jobs, std::uint32_t max_steps_per_call) {
+    const std::int32_t clamped_elapsed = std::max<std::int32_t>(0, elapsed_ms);
+    const std::int64_t cap_ms = static_cast<std::int64_t>(std::max(1u, max_steps_per_call)) *
+                                static_cast<std::int64_t>(fixed_step_ms_);
+    accumulator_ms_ = static_cast<std::int32_t>(
+        std::min<std::int64_t>(static_cast<std::int64_t>(accumulator_ms_) + clamped_elapsed, cap_ms));
     std::uint32_t steps = 0;
-    while (accumulator_ms_ >= fixed_step_ms_) {
-        step_world_tick(w, fixed_step_ms_);
+    while (accumulator_ms_ >= fixed_step_ms_ && steps < max_steps_per_call) {
+        if (pre_step_cb) pre_step_cb(fixed_step_ms_);
+        step_world_tick(w, fixed_step_ms_, jobs);
         accumulator_ms_ -= fixed_step_ms_;
         ++steps;
         ++total_steps_;
@@ -653,18 +660,23 @@ std::uint32_t ClockSession::advance_real_time(world::World& w, std::int32_t elap
     return steps;
 }
 
-void ClockSession::advance_turn(world::World& w, std::int32_t turn_ms) {
+std::uint32_t ClockSession::advance_real_time(world::World& w, std::int32_t elapsed_ms, JobSystem* jobs,
+                                              std::uint32_t max_steps_per_call) {
+    return advance_real_time_with_callback(w, elapsed_ms, {}, jobs, max_steps_per_call);
+}
+
+void ClockSession::advance_turn(world::World& w, std::int32_t turn_ms, JobSystem* jobs) {
     const std::int32_t total = std::max<std::int32_t>(fixed_step_ms_, turn_ms);
     std::int32_t rem = total;
     while (rem > 0) {
         const std::int32_t dt = std::min(rem, fixed_step_ms_);
-        step_world_tick(w, dt);
+        step_world_tick(w, dt, jobs);
         rem -= dt;
         ++total_steps_;
     }
 }
 
-std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_tick) {
+std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_tick, JobSystem* jobs) {
     std::uint32_t steps = 0;
     while (w.Omega.now.ticks < target_tick.ticks) {
         while (replay_cursor_ < replay_log_.size() && replay_log_[replay_cursor_].at_tick.ticks <= w.Omega.now.ticks) {
@@ -672,7 +684,7 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
         }
         const std::int32_t dt =
             static_cast<std::int32_t>(std::min<std::int64_t>(fixed_step_ms_, target_tick.ticks - w.Omega.now.ticks));
-        step_world_tick(w, dt);
+        step_world_tick(w, dt, jobs);
         ++steps;
         ++total_steps_;
     }

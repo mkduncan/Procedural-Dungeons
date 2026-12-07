@@ -7,8 +7,10 @@
 #include "islwe/simulation/living_world.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -29,7 +31,17 @@ CliArgs CliArgs::parse(int argc, char** argv) {
                 out.options[std::string(arg.substr(2, eq - 2))] = std::string(arg.substr(eq + 1));
             } else {
                 const std::string key(arg.substr(2));
-                if (i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) {
+                if (key == "chunk" && i + 2 < argc && !std::string_view(argv[i + 1]).starts_with("--") &&
+                    !std::string_view(argv[i + 2]).starts_with("--")) {
+                    out.options[key] = std::string(argv[i + 1]) + "," + std::string(argv[i + 2]);
+                    i += 2;
+                } else if (key == "chunk3" && i + 3 < argc && !std::string_view(argv[i + 1]).starts_with("--") &&
+                           !std::string_view(argv[i + 2]).starts_with("--") &&
+                           !std::string_view(argv[i + 3]).starts_with("--")) {
+                    out.options[key] =
+                        std::string(argv[i + 1]) + "," + std::string(argv[i + 2]) + "," + std::string(argv[i + 3]);
+                    i += 3;
+                } else if (i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) {
                     out.options[key] = argv[++i];
                 } else {
                     out.options[key] = "true";
@@ -53,20 +65,151 @@ std::string CliArgs::get(std::string_view key, std::string_view def) const {
     return (it == options.end()) ? std::string(def) : it->second;
 }
 
-std::int64_t CliArgs::get_i64(std::string_view key, std::int64_t def) const {
+Result<std::int64_t> CliArgs::try_get_i64(std::string_view key, std::int64_t def) const {
     auto it = options.find(key);
     if (it == options.end()) return def;
-    std::int64_t v = def;
-    std::from_chars(it->second.data(), it->second.data() + it->second.size(), v);
+    const std::string& raw = it->second;
+    if (raw.empty()) {
+        return std::unexpected(
+            Error{FailureKind::InputValidationFailure, "empty integer value for --" + std::string(key), "CliArgs"});
+    }
+    std::int64_t v = 0;
+    const auto res = std::from_chars(raw.data(), raw.data() + raw.size(), v);
+    if (res.ec != std::errc{} || res.ptr != raw.data() + raw.size()) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                     "invalid integer for --" + std::string(key) + ": '" + raw + "'", "CliArgs"});
+    }
     return v;
 }
 
-double CliArgs::get_f64(std::string_view key, double def) const {
+Result<double> CliArgs::try_get_f64(std::string_view key, double def) const {
     auto it = options.find(key);
-    if (it == options.end() || it->second.empty()) return def;
+    if (it == options.end()) return def;
+    const std::string& raw = it->second;
+    if (raw.empty()) {
+        return std::unexpected(
+            Error{FailureKind::InputValidationFailure, "empty numeric value for --" + std::string(key), "CliArgs"});
+    }
+    errno = 0;
     char* end = nullptr;
-    const double v = std::strtod(it->second.c_str(), &end);
-    return (end != it->second.c_str()) ? v : def;
+    const double v = std::strtod(raw.c_str(), &end);
+    if (end != raw.c_str() + raw.size() || errno == ERANGE || !std::isfinite(v)) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                     "invalid float for --" + std::string(key) + ": '" + raw + "'", "CliArgs"});
+    }
+    return v;
+}
+
+Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t default_hi,
+                                         std::uint64_t default_lo) const {
+    auto it = options.find(key);
+    if (it == options.end()) return seed128_from_u64(default_hi, default_lo);
+    std::string_view raw = it->second;
+    if (raw.empty()) {
+        return std::unexpected(
+            Error{FailureKind::InputValidationFailure, "empty seed value for --" + std::string(key), "CliArgs"});
+    }
+    const bool has_hex_prefix = (raw.size() >= 2u && raw[0] == '0' && (raw[1] == 'x' || raw[1] == 'X'));
+    if (has_hex_prefix || raw.size() == 32u) {
+        std::string_view hex = has_hex_prefix ? raw.substr(2u) : raw;
+        if (hex.empty() || hex.size() > 32u) {
+            return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                         "invalid hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'",
+                                         "CliArgs"});
+        }
+        if (hex.size() == 32u || (has_hex_prefix && hex.size() > 16u)) {
+            std::string padded(32u - hex.size(), '0');
+            padded.append(hex);
+            auto bytes = hex_decode(padded);
+            if (!bytes || bytes->size() != 16u) {
+                return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                             "invalid 128-bit hex seed for --" + std::string(key) + ": '" +
+                                                 std::string(raw) + "'",
+                                             "CliArgs"});
+            }
+            Seed128 out{};
+            std::copy(bytes->begin(), bytes->end(), out.begin());
+            return out;
+        }
+        // Compact 0x... (1..16 hex digits) -> 64-bit lo word preserving default_hi domain prefix
+        std::uint64_t lo = 0;
+        const auto res = std::from_chars(hex.data(), hex.data() + hex.size(), lo, 16);
+        if (res.ec != std::errc{} || res.ptr != hex.data() + hex.size()) {
+            return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                         "invalid hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'",
+                                         "CliArgs"});
+        }
+        return seed128_from_u64(default_hi, lo);
+    }
+
+    // 64-bit unsigned decimal seed (backward-compatible with existing seeds 42, 108, 777, 2026, 99999)
+    if (raw.front() == '-') {
+        return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                     "seed must be non-negative decimal or 128-bit hex: '" + std::string(raw) + "'",
+                                     "CliArgs"});
+    }
+    std::uint64_t lo = 0;
+    const auto res = std::from_chars(raw.data(), raw.data() + raw.size(), lo, 10);
+    if (res.ec != std::errc{} || res.ptr != raw.data() + raw.size()) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                     "invalid seed for --" + std::string(key) + ": '" + std::string(raw) + "'",
+                                     "CliArgs"});
+    }
+    return seed128_from_u64(default_hi, lo);
+}
+
+Result<ChunkCoord3D> CliArgs::try_get_chunk(ChunkCoord3D def) const {
+    ChunkCoord3D out = def;
+    auto parse_part = [](std::string_view sv, std::int64_t& dst) -> bool {
+        if (sv.empty()) return false;
+        const auto r = std::from_chars(sv.data(), sv.data() + sv.size(), dst);
+        return r.ec == std::errc{} && r.ptr == sv.data() + sv.size();
+    };
+    if (auto it = options.find("chunk"); it != options.end()) {
+        const std::string_view v = it->second;
+        const std::size_t comma = v.find(',');
+        if (comma == std::string_view::npos || !parse_part(v.substr(0, comma), out.x) ||
+            !parse_part(v.substr(comma + 1), out.z)) {
+            return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                         "invalid --chunk X Z specification: '" + it->second + "'", "CliArgs"});
+        }
+    }
+    if (auto it = options.find("chunk3"); it != options.end()) {
+        const std::string_view v = it->second;
+        const std::size_t c1 = v.find(',');
+        const std::size_t c2 = (c1 == std::string_view::npos) ? std::string_view::npos : v.find(',', c1 + 1u);
+        if (c1 == std::string_view::npos || c2 == std::string_view::npos || !parse_part(v.substr(0, c1), out.x) ||
+            !parse_part(v.substr(c1 + 1u, c2 - c1 - 1u), out.y) || !parse_part(v.substr(c2 + 1u), out.z)) {
+            return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                         "invalid --chunk3 X Y Z specification: '" + it->second + "'", "CliArgs"});
+        }
+    }
+    if (has("cx")) {
+        auto r = try_get_i64("cx", out.x);
+        if (!r) return std::unexpected(r.error());
+        out.x = *r;
+    }
+    if (has("cy")) {
+        auto r = try_get_i64("cy", out.y);
+        if (!r) return std::unexpected(r.error());
+        out.y = *r;
+    }
+    if (has("cz")) {
+        auto r = try_get_i64("cz", out.z);
+        if (!r) return std::unexpected(r.error());
+        out.z = *r;
+    }
+    return out;
+}
+
+std::int64_t CliArgs::get_i64(std::string_view key, std::int64_t def) const {
+    auto r = try_get_i64(key, def);
+    return r ? *r : def;
+}
+
+double CliArgs::get_f64(std::string_view key, double def) const {
+    auto r = try_get_f64(key, def);
+    return r ? *r : def;
 }
 
 PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std::filesystem::path& out_pak_path,

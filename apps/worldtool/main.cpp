@@ -7,6 +7,7 @@
 // World inspection & maintenance CLI: diff, repair, compact, seedscan, conformance, slo (§18.3)
 int main(int argc, char** argv) try {
     using namespace islwe;
+    ScopedDeterministicFp fp;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_worldtool " << kEngineVersion << "\n";
@@ -40,8 +41,16 @@ int main(int argc, char** argv) try {
         const std::string p = args.positional.empty() ? args.get("world") : args.positional[0];
         out = tools::compact_world_container(p);
     } else if (cmd == "seedscan") {
-        out = tools::scan_seeds(static_cast<std::uint64_t>(args.get_i64("start", 1)),
-                                static_cast<std::uint32_t>(args.get_i64("count", 8)));
+        const auto start_r = args.try_get_i64("start", 1);
+        const auto count_r = args.try_get_i64("count", 8);
+        if (!start_r || !count_r || *start_r < 0 || *count_r < 1 || *count_r > 10000) {
+            out["ok"] = false;
+            out["error"] = !start_r ? start_r.error().message
+                                    : (!count_r ? count_r.error().message : "seedscan start/count out of range");
+            std::cout << out.to_canonical_json() << "\n";
+            return 2;
+        }
+        out = tools::scan_seeds(static_cast<std::uint64_t>(*start_r), static_cast<std::uint32_t>(*count_r));
     } else if (cmd == "conformance") {
         out = tools::run_conformance_audit();
     } else if (cmd == "slo") {
@@ -49,6 +58,8 @@ int main(int argc, char** argv) try {
     } else {
         out["ok"] = false;
         out["error"] = "unknown worldtool command: " + cmd;
+        std::cout << out.to_canonical_json() << "\n";
+        return 2;
     }
 
     std::cout << out.to_canonical_json() << "\n";

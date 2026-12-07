@@ -16,16 +16,16 @@
 
 | Section | Scope | Total Items | Closed (Code) | Closed (Spec) | Waiting on Owner | Open |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 1 | 0 | 0 | 12 |
-| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 4 | 0 | 0 | 48 |
-| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 0 | 0 | 0 | 41 |
+| Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 2 | 0 | 0 | 11 |
+| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 6 | 0 | 0 | 46 |
+| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 1 | 0 | 0 | 40 |
 | Appendix 3 | Parts 6, 7, 9: Geology, caves, constructed spaces | 48 | 0 | 0 | 0 | 48 |
 | Appendix 4 | Parts 8, 10: Hydrology, gas, rock, history, ecology, economy | 51 | 1 | 0 | 0 | 50 |
 | Appendix 5 | Parts 11, 12: Physics, combat, navigation, persistence | 50 | 8 | 0 | 0 | 42 |
 | Appendix 6 | Parts 13, 14: Assets, materials, audio, speech, text | 48 | 0 | 0 | 0 | 48 |
 | Appendix 7 | Parts 16, 17: Renderer, platform, audio device, loopback QA | 30 | 0 | 0 | 0 | 30 |
 | Appendix 8 | Parts 18–20: Applications, budgets, verification suite | 48 | 0 | 0 | 0 | 48 |
-| **Total** | **All tracked conformance work items** | **381** | **14** | **0** | **0** | **367** |
+| **Total** | **All tracked conformance work items** | **381** | **18** | **0** | **0** | **363** |
 
 *(Note: Audit extracted `1,317` raw requirements (`850 CORRECT`, `138 DEVIATES`, `205 PARTIAL`, `45 STUB`, `50 MISSING`, `23 SPEC-DEFECT`, `6 UNVERIFIABLE`), distilled into the `368` appendix work items + `13` Part A review sections tracked below. Overlapping items across slices are cross-referenced and closed once with shared commits and tests.)*
 
@@ -36,14 +36,14 @@
 | ID | Area | Requirement Summary | Status | Commit | Guarding Test / Evidence |
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | A-01 | Untrusted input | Fix uint64 wrap in `container_v2.cpp` & `tools_common.cpp`, replay `end_tick` cap, hostile-input tests, libFuzzer targets, `SECURITY.md`/`README.md` | `CLOSED-CODE` | `9efa91a` | Gate 6 (193/193): wrapping offsets/payload_bytes/comp_len, replay `10^15` ticks & non-string format, `tests/fuzz/` 5 targets, `SECURITY.md`, `README.md` |
-| A-02 | Concurrency | CoW `SparseChunkVolume`, edit epoch, atomic counters, `JobSystem` `std::jthread` + exception safety + ordered commit, TSan CI job | `OPEN` | — | Code complete (Gate 1 143/143 + Gate 3 7952/7952); TSan CI job pending Commit L |
-| A-03 | Game loop | Fixed 20 Hz accumulator in `run_play` independent of FPS, `ScopedDeterministicFp`, 30/60/144 FPS invariance test | `OPEN` | — | — |
+| A-02 | Concurrency | CoW `SparseChunkVolume`, edit epoch, atomic counters, `JobSystem` `std::jthread` + exception safety + ordered commit, TSan CI job | `OPEN` | `c69a8d3` | Code complete (Gate 1 143/143 + Gate 3 7952/7952); TSan CI job pending Commit L |
+| A-03 | Game loop | Fixed 20 Hz accumulator in `run_play` independent of FPS, `ScopedDeterministicFp`, 30/60/144 FPS invariance test | `CLOSED-CODE` | pending | `ClockSession::advance_real_time_with_callback` + camera interpolation in `apps/game/main.cpp`; Gate 5 §5.10 (108/108) |
 | A-04 | Bit-identical hashes | Committed golden hashes, exact-bit mesh/audio hashing, real terrain in `headless hash-geometry`, full `authoritative_hash`, light parallel thresholds, no `<cmath>`/`std::hypot`, Dev/Release/Det CI check | `OPEN` | — | — |
 | A-05 | Save robustness | Torn-header identity recovery, 64-bit file I/O, atomic compaction swap, version error distinction, `WLD3` full-state persistence + `WLD2` compat, per-user save dir, world_id check, truncation tests | `OPEN` | — | — |
 | A-06 | Performance & tiers | Honest Iris Xe ~17 FPS disclosure & Win10 OS fix, matched bench path, per-pass GPU timestamps, GPU opts (pre-pass/cull, bump, shadow cache, fbm4 guard, per-chunk VBOs), working quality tiers, move wall-clock limit out of Gate 3 | `OPEN` | — | — |
 | A-07 | Strong tests | Fix `--gate 8 --skip-gpu` exit, Gate 8 refs for all 19 captures + regen script, JobSystem/noise/StreamDirector tests, timeouts, coverage CI job, honest assertion reporting (remove 153,600-loop inflation) | `OPEN` | — | — |
 | A-08 | Documents | Rewrite README opening, generated clickable Spec TOC + drift check, fix `CONTRIBUTING.md`, rewrite `STATUS.md` from ledger, `ci_benchmarks.json` comparison, `docs/releases/v2.2.0.md`, lexicon provenance | `OPEN` | — | — |
-| A-09 | Seeds & CLI | Full 128-bit hex `--seed` + 64-bit decimal compatibility, strict numeric CLI error rejection (non-zero exit), CI `--help` check on all 8 tools | `OPEN` | — | — |
+| A-09 | Seeds & CLI | Full 128-bit hex `--seed` + 64-bit decimal compatibility, strict numeric CLI error rejection (non-zero exit), CI `--help` check on all 8 tools | `OPEN` | pending | Code complete across all 8 executables (Gate 1 §1.10 159/159 + live CLI checks); CI `--help` check pending Commit L |
 | A-10 | Player basics | Pause & Settings menu (Save/Load/Quit/Volume/FOV/Sens/Invert/Fullscreen/VSync/Quality), in-game key rebinding saved to per-user JSON, Windows DPI scaling, rename user-visible `"ISLWE"` -> `"Procedural Dungeons"`, editor save/load | `OPEN` | — | — |
 | A-11 | CI & releases | PR-only `cancel-in-progress`, grouped weekly Dependabot, exact `msvc-dev-cmd` version, CI-gated idempotent `release.yml`, static Windows CRT or documented dep, `ldd` check in `package_linux_release.sh`, branch protection commands | `OPEN` | — | — |
 | A-12 | Hygiene | Split `apps/game/main.cpp`, justify/enable `.clang-tidy` suppressions, use or remove `parse_toml`, lossless PNG recompression, versioning policy in `CONTRIBUTING.md` | `OPEN` | — | — |
@@ -59,15 +59,15 @@
 | AP1-A2 | A | Automatic `shift_macro` in `islwe_game` on province boundary + persist macro shift in saved `WorldPosition` | `OPEN` | — | — |
 | AP1-B1 | B | Remove global `float` coordinates from streamer; store chunk + local mm; convert to observer frame for presentation only | `OPEN` | — | — |
 | AP1-B2 | B | Replace `std::sin/cos/atan2/pow/exp/log` in gameplay & generation with §3.3 `Q16.16` evaluators + lint check | `OPEN` | — | — |
-| AP1-B3 | B | Run player and entity gameplay on fixed authoritative step (30/60/144 FPS invariance) | `OPEN` | — | — |
+| AP1-B3 | B | Run player and entity gameplay on fixed authoritative step (30/60/144 FPS invariance) | `CLOSED-CODE` | pending | `apps/game/main.cpp` 20 Hz `ClockSession` + sub-ms remainder carry + catch-up cap 5; Gate 5 §5.10 |
 | AP1-B4 | B | Replace seedless `deterministic_unit` & `hash3_fast`/`vnoise3_f` with `WorldKey`-keyed Philox / `grad_noise3_q16` | `OPEN` | — | — |
 | AP1-B5 | B | Decide settlement placement from hydrology, resources & portal connectivity instead of hash threshold/table | `OPEN` | — | — |
 | AP1-B6 | B | Authoritative world SDF & character state numeric types (integers / Q16.16 / double) or reconciled spec | `OPEN` | — | — |
-| AP1-B7 | B | `JobSystem`: `std::jthread`, ordered commit callback, thread cap, exception safety | `CLOSED-CODE` | pending | `job_system.{hpp,cpp}`; Gate 1 §1.9 (1/2/4T exact-once, ordered commit, exception rethrow, cap=32) |
+| AP1-B7 | B | `JobSystem`: `std::jthread`, ordered commit callback, thread cap, exception safety | `CLOSED-CODE` | `c69a8d3` | `job_system.{hpp,cpp}`; Gate 1 §1.9 (143/143) |
 | AP1-B8 | B | `uniform_int`: `bound == 1` consumes one block + align spec/code counter post-state | `OPEN` | — | — |
 | AP1-B9 | B | Replace 3 raw-memory `StableId` spans in `living_world.cpp` with `encode_stable_id_le` + grep gate | `OPEN` | — | — |
-| AP1-B10 | B | Use `floor_div`/`floor_mod` in `sparse_volume.cpp:152-154,165-167` | `CLOSED-CODE` | pending | `islwe_geometry/src/sparse_volume.cpp`; Gate 3 |
-| AP1-B11 | B | Add `ScopedDeterministicFp` to `run_play`, `run_replay_file`, `apps/editor/main.cpp`, re-assert after Vulkan/audio init | `OPEN` | — | — |
+| AP1-B10 | B | Use `floor_div`/`floor_mod` in `sparse_volume.cpp:152-154,165-167` | `CLOSED-CODE` | `c69a8d3` | `islwe_geometry/src/sparse_volume.cpp`; Gate 3 |
+| AP1-B11 | B | Add `ScopedDeterministicFp` to `run_play`, `run_replay_file`, `apps/editor/main.cpp`, re-assert after Vulkan/audio init | `CLOSED-CODE` | pending | All 8 executables + post-Vulkan/audio re-assertion in `game`, `editor`, `showcase` |
 | AP1-B12 | B | Speech default `prefer_natural_os_voice = false` in library; exclude neural OS voices or document opt-in clearly | `OPEN` | — | — |
 | AP1-B13 | B | Add `/permissive-` to `clang-cl` branch in `CMakeLists.txt` | `OPEN` | — | — |
 | AP1-B14 | B | Exact integer biomass conservation ledger (explicit detritus/respiration sinks in `step_ecology`) | `OPEN` | — | — |
@@ -75,7 +75,7 @@
 | AP1-C2 | C | Replace constant `orient2d_mm` call with real bridge-vs-river geometry test | `OPEN` | — | — |
 | AP1-C3 | C | Wire or delete inert configuration fields (`karst_solubility_scale_u16`, `ore_richness_u16`, etc.) & pass rules to streamer | `OPEN` | — | — |
 | AP1-C4 | C | Real `transition_region_tier` conversion across R0–R4 | `OPEN` | — | — |
-| AP1-D1 | D | Wire `CancellationToken` into streamer mesh jobs & long generation calls | `CLOSED-CODE` | pending | `JobSystem::parallel_for_deterministic` + `InfiniteWorldStreamer::cancel_token_`; Gate 1 §1.9 & Gate 3 §3.18 |
+| AP1-D1 | D | Wire `CancellationToken` into streamer mesh jobs & long generation calls | `CLOSED-CODE` | `c69a8d3` | `JobSystem::parallel_for_deterministic` + `InfiniteWorldStreamer::cancel_token_`; Gate 1 §1.9 & Gate 3 §3.18 |
 | AP1-D2 | D | Consume `grad_noise3_q16` analytical derivatives (`dx_q16/dy_q16/dz_q16`) or remove wasted computation | `OPEN` | — | — |
 | AP1-D3 | D | Wire `worley3_q16` into geological features (basalt/breccia/crusts) or document as texture function | `OPEN` | — | — |
 | AP1-D4 | D | Wire or remove unreferenced Part 3 APIs (`value_noise3_q16`, `parse_toml`, `FixedRatioQ16_16`, `UnitRatioU16`, `checked_neg`, `sqrt_q16`, `chunk_to_world_origin`, `rebase_origin_mm`, `normalize_world_position`) | `OPEN` | — | — |
@@ -92,7 +92,7 @@
 | AP1-E10 | E | Test `grad_noise3_q16`, `value_noise3_q16`, `fbm_gradient_noise3`, `worley3_q16` pinned values, continuity & derivatives | `OPEN` | — | — |
 | AP1-E11 | E | Test `normalize_world_position` directly (incl. overflow) & full-range `orient2d_mm` | `OPEN` | — | — |
 | AP1-E12 | E | Test `ScopedDeterministicFp` control-word override & restoration | `OPEN` | — | — |
-| AP1-E13 | E | Test `JobSystem` in isolation (exact once-per-index, ordered commit, exception rethrow) | `CLOSED-CODE` | pending | `tests/islwe_tests/gate_1_crypto_math_config.cpp` §1.9 (143/143) |
+| AP1-E13 | E | Test `JobSystem` in isolation (exact once-per-index, ordered commit, exception rethrow) | `CLOSED-CODE` | `c69a8d3` | `tests/islwe_tests/gate_1_crypto_math_config.cpp` §1.9 (143/143) |
 | AP1-E14 | E | Determinism matrix in CI (`Dev`, `Release`, `Determinism`, `headless` preset; document ARM64) | `OPEN` | — | — |
 | AP1-E15 | E | World-hash invariance across quality tiers & locales; seed sensitivity of streamer plan | `OPEN` | — | — |
 | AP1-E16 | E | CI / script check for BOM, CRLF & invalid UTF-8 in tracked C++ sources | `OPEN` | — | — |
@@ -115,7 +115,7 @@
 | ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
 | :--- | :---: | :--- | :---: | :---: | :--- |
 | AP2-A1 | A | Re-apply `w.Dcal.sdf_edits` on `--world` & F9 load | `OPEN` | — | — |
-| AP2-A2 | A | Add `--chunk X Z` and `--chunk3 X Y Z` CLI options across apps (keep `--cx/--cy/--cz` aliases) | `OPEN` | — | — |
+| AP2-A2 | A | Add `--chunk X Z` and `--chunk3 X Y Z` CLI options across apps (keep `--cx/--cy/--cz` aliases) | `CLOSED-CODE` | pending | `CliArgs::try_get_chunk` in `tools_common.{hpp,cpp}` wired across `game`, `headless`, `editor`, `showcase`; Gate 1 §1.10 |
 | AP2-A3 | A | Per-chunk GPU staging/buffers eliminating per-frame whole-world vertex copies (or reconcile spec line 1233) | `OPEN` | — | — |
 | AP2-A4 | A | Populate and consume the 7 unused channels (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `Psi`, `S`) | `OPEN` | — | — |
 | AP2-B5 | B | Unify `eval_world_sdf_3d` and `ChunkEvalAccelerator::eval` into one world field including `SdfGraph` | `OPEN` | — | — |

@@ -5,6 +5,7 @@
 #include "islwe/media/audio_synth.hpp"
 #include "islwe/release_support/release_support.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/tools/tools_common.hpp"
 #ifndef ISLWE_HEADLESS_ONLY
 #include "islwe/render/renderer.hpp"
 #include "islwe/text/text_shaper.hpp"
@@ -38,48 +39,44 @@ std::int64_t percentile_i64(std::vector<std::int64_t> samples, double pct) {
 // Deterministic Throughput, Frame-Time & Memory Benchmark Runner (§18.3, §19.2 Budgets)
 int main(int argc, char** argv) try {
     using namespace islwe;
-    int runs = 3;
-    bool offscreen_render = false;
-    bool hash_audio = false;
-    std::uint64_t seed_u64 = 42ull;
-    int render_frames = 12;
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a(argv[i]);
-        if (a == "--version" || a == "-V" || a == "-v") {
-            std::cout << "islwe_bench " << kEngineVersion << "\n";
-            return 0;
-        }
-        if (a == "--help" || a == "-h" || a == "-?" || a == "/?" || a == "help") {
-            std::cout << "islwe_bench " << kEngineVersion << "\n"
-                      << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed "
-                         "<u64>] [--version]\n"
-                      << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
-                      << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time "
-                         "benchmarks.\n";
-            return 0;
-        }
-        if (a == "--runs" && i + 1 < argc) {
-            runs = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 1, 15);
-        } else if (a == "--offscreen-render") {
-            offscreen_render = true;
-        } else if (a == "--hash-audio") {
-            hash_audio = true;
-        } else if (a == "--seed" && i + 1 < argc) {
-            seed_u64 = static_cast<std::uint64_t>(std::strtoull(argv[++i], nullptr, 10));
-        } else if (a == "--frames" && i + 1 < argc) {
-            render_frames = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 4, 120);
-        }
-    }
-
     ScopedDeterministicFp fp;
+    const auto args = tools::CliArgs::parse(argc, argv);
+    if (args.has("version")) {
+        std::cout << "islwe_bench " << kEngineVersion << "\n";
+        return 0;
+    }
+    if (args.has("help") || args.command == "help") {
+        std::cout << "islwe_bench " << kEngineVersion << "\n"
+                  << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--hash-audio --seed "
+                     "<u64|hex128>] [--version]\n"
+                  << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
+                  << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time "
+                     "benchmarks.\n";
+        return 0;
+    }
+    const auto runs_r = args.try_get_i64("runs", 3);
+    const auto frames_r = args.try_get_i64("frames", 12);
+    const auto seed_r = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!runs_r || !frames_r || !seed_r) {
+        JsonValue err = JsonValue::object();
+        err["ok"] = false;
+        err["error"] = !runs_r ? runs_r.error().message
+                               : (!frames_r ? frames_r.error().message : seed_r.error().message);
+        std::cout << err.to_canonical_json() << "\n";
+        return 2;
+    }
+    const int runs = std::clamp(static_cast<int>(*runs_r), 1, 15);
+    const bool offscreen_render = args.has("offscreen-render");
+    const bool hash_audio = args.has("hash-audio");
+    const int render_frames = std::clamp(static_cast<int>(*frames_r), 4, 120);
+
     if (hash_audio) {
-        const Seed128 audio_seed = seed128_from_u64(0x1517E2026ull, seed_u64);
+        const Seed128 audio_seed = *seed_r;
         const auto aud = audio::run_offline_audio_audit(derive_world_key(audio_seed));
         JsonValue aj = JsonValue::object();
         aj["ok"] = aud.ok;
         aj["mode"] = "hash-audio";
-        aj["seed"] = static_cast<std::int64_t>(seed_u64);
+        aj["seed_hex"] = hex_encode(audio_seed);
         aj["stereo_frames"] = static_cast<std::int64_t>(aud.stereo_frames);
         aj["clipped"] = aud.clipped;
         aj["tone_target_band_ratio_x100"] = static_cast<std::int64_t>(std::llround(aud.tone_target_band_ratio * 100.0));

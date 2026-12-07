@@ -7,6 +7,7 @@
 #include "islwe/core/types.hpp"
 #include "islwe/core/utf8_json.hpp"
 #include "islwe/math/fixed_point.hpp"
+#include "islwe/tools/tools_common.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -232,6 +233,74 @@ void gate_1_crypto_math_config() {
             js.parallel_for_deterministic(
                 64u, [&](std::size_t) { ran.fetch_add(1, std::memory_order_relaxed); }, &tok);
             CHECK(ran.load() == 0);
+        }
+    }
+
+    // 1.10 Strict CLI parsing: 128-bit hex & 64-bit decimal seeds, --chunk/--chunk3, invalid numeric rejection (Part A §9, AP2-A2)
+    {
+        auto parse_vec = [](std::vector<std::string> toks) {
+            std::vector<char*> argv;
+            argv.reserve(toks.size());
+            for (auto& s : toks)
+                argv.push_back(s.data());
+            return tools::CliArgs::parse(static_cast<int>(argv.size()), argv.data());
+        };
+
+        // Full 128-bit hex seed (with and without 0x prefix)
+        {
+            const auto a = parse_vec({"prog", "--seed", "0x0123456789ABCDEFfedcba9876543210", "--chunk3", "3", "-2", "7"});
+            const auto s = a.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+            CHECK(s.has_value());
+            CHECK(hex_encode(*s) == "0123456789abcdeffedcba9876543210");
+            const auto c = a.try_get_chunk();
+            CHECK(c.has_value() && c->x == 3 && c->y == -2 && c->z == 7);
+        }
+        {
+            const auto a = parse_vec({"prog", "--seed", "0000000000000001000000000000002a", "--chunk", "-5", "11"});
+            const auto s = a.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+            CHECK(s.has_value() && hex_encode(*s) == "0000000000000001000000000000002a");
+            const auto c = a.try_get_chunk();
+            CHECK(c.has_value() && c->x == -5 && c->y == 0 && c->z == 11);
+        }
+        // Compact 0x hex seed (<= 16 hex digits) preserves default_hi domain prefix
+        {
+            const auto a = parse_vec({"prog", "--seed", "0x2a"});
+            const auto s = a.try_get_seed128("seed", 0x1517E2026ull, 99ull);
+            CHECK(s.has_value() && *s == seed128_from_u64(0x1517E2026ull, 42ull));
+        }
+        // 64-bit decimal seed compatibility
+        {
+            const auto a = parse_vec({"prog", "--seed", "777", "--cx", "1", "--cy", "-1", "--cz", "2"});
+            const auto s = a.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+            CHECK(s.has_value() && *s == seed128_from_u64(0x1517E2026ull, 777ull));
+            const auto c = a.try_get_chunk();
+            CHECK(c.has_value() && c->x == 1 && c->y == -1 && c->z == 2);
+        }
+        // Hostile / malformed numeric CLI options must fail closed (never silently fall back)
+        {
+            const auto a_bad_seed = parse_vec({"prog", "--seed", "abc"});
+            CHECK(!a_bad_seed.try_get_seed128("seed", 0x1517E2026ull, 42ull).has_value());
+
+            const auto a_neg_seed = parse_vec({"prog", "--seed", "-1"});
+            CHECK(!a_neg_seed.try_get_seed128("seed", 0x1517E2026ull, 42ull).has_value());
+
+            const auto a_bad_hex = parse_vec({"prog", "--seed", "0x1234ZZZZ"});
+            CHECK(!a_bad_hex.try_get_seed128("seed", 0x1517E2026ull, 42ull).has_value());
+
+            const auto a_long_hex = parse_vec({"prog", "--seed", "0x0123456789abcdef0123456789abcdef0"});
+            CHECK(!a_long_hex.try_get_seed128("seed", 0x1517E2026ull, 42ull).has_value());
+
+            const auto a_bad_i64 = parse_vec({"prog", "--ticks", "12xyz"});
+            CHECK(!a_bad_i64.try_get_i64("ticks", 20).has_value());
+
+            const auto a_bad_f64 = parse_vec({"prog", "--ui-scale", "NaN"});
+            CHECK(!a_bad_f64.try_get_f64("ui-scale", 1.0).has_value());
+
+            const auto a_bad_inf = parse_vec({"prog", "--ui-scale", "inf"});
+            CHECK(!a_bad_inf.try_get_f64("ui-scale", 1.0).has_value());
+
+            const auto a_bad_chunk = parse_vec({"prog", "--chunk", "1"});
+            CHECK(!a_bad_chunk.try_get_chunk().has_value());
         }
     }
 }

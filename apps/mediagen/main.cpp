@@ -50,6 +50,7 @@ bool write_rgba8_bmp(const std::filesystem::path& path, std::uint32_t w, std::ui
 // Procedural 3D Subject & Coupled PBR Material Compiler + .OBJ/.BMP Exporter (§2.2, §18.3)
 int main(int argc, char** argv) try {
     using namespace islwe;
+    ScopedDeterministicFp fp;
     const auto args = tools::CliArgs::parse(argc, argv);
     if (args.has("version")) {
         std::cout << "islwe_mediagen " << kEngineVersion << "\n";
@@ -57,12 +58,20 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_mediagen " << kEngineVersion << "\n"
-                  << "Usage: islwe_mediagen [--seed <u64>] [--out <directory>] [--version]\n"
+                  << "Usage: islwe_mediagen [--seed <u64|hex128>] [--out <directory>] [--version]\n"
                   << "  Compiles all 27 procedural 3D subject meshes and 12 coupled PBR materials,\n"
                   << "  optionally exporting .obj meshes and albedo/normal .bmp maps to --out.\n";
         return 0;
     }
-    const Seed128 seed = seed128_from_u64(0xAED1A001ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
+    const auto seed_r = args.try_get_seed128("seed", 0xAED1A001ull, 42ull);
+    if (!seed_r) {
+        JsonValue err = JsonValue::object();
+        err["ok"] = false;
+        err["error"] = seed_r.error().message;
+        std::cout << err.to_canonical_json() << "\n";
+        return 2;
+    }
+    const Seed128 seed = *seed_r;
     const WorldKey wk = derive_world_key(seed);
     const auto& recipes = media::geometry::canonical_subject_recipes();
 

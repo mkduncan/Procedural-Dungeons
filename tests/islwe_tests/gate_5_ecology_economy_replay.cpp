@@ -3,6 +3,7 @@
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/world/channels.hpp"
@@ -269,6 +270,73 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(res_a.rejected[0].proposer_id == p_lo.proposer_id);
         CHECK(res_a.accepted.size() == res_b.accepted.size() && res_a.rejected.size() == res_b.rejected.size());
         CHECK(res_a.accepted[0].proposer_id == res_b.accepted[0].proposer_id);
+    }
+
+    // 5.10 Fixed 20 Hz Timestep Invariance across 30 / 60 / 144 FPS Schedules + Catch-up Cap (Part A §3, AP1-B3)
+    {
+        auto flat_floor_sdf = [](Vec3Mm p) noexcept -> std::int64_t { return -p.y; };
+        struct FpsRunResult {
+            std::int64_t end_ticks{0};
+            std::uint64_t total_steps{0};
+            Blake3Hash world_hash{};
+            QuantizedWorldPoint char_pos{};
+            Vec3Mm char_vel{};
+        };
+        auto run_at_fps = [&](int fps) -> FpsRunResult {
+            world::World wf = world::World::create(seed, rs);
+            simulation::run_world_genesis(wf, 50u);
+            simulation::ClockSession clk(simulation::ClockDriverKind::RealTime, 50);
+
+            physics::CharacterBody ch{};
+            ch.pos = QuantizedWorldPoint{2000, 0, 2000};
+            ch.grounded = true;
+            physics::MoveInput in{};
+            in.wish_dir_x_q16 = 65536;
+            in.sprint = true;
+            physics::EnvironmentProbe env{};
+
+            // Simulate exact 1,000,000 us (1.0 second) at the given render FPS with sub-ms remainder carry
+            const std::uint64_t total_target_us = 1'000'000u;
+            const std::uint64_t frame_us = total_target_us / static_cast<std::uint64_t>(fps);
+            std::uint64_t elapsed_total_us = 0u;
+            std::uint64_t rem_us = 0u;
+            while (elapsed_total_us < total_target_us) {
+                const std::uint64_t step_us = std::min(frame_us, total_target_us - elapsed_total_us);
+                elapsed_total_us += step_us;
+                const std::uint64_t tot_us = step_us + rem_us;
+                const std::int32_t el_ms = static_cast<std::int32_t>(tot_us / 1000u);
+                rem_us = tot_us % 1000u;
+
+                (void)clk.advance_real_time_with_callback(
+                    wf, el_ms,
+                    [&](std::int32_t dt_ms) {
+                        physics::PhysicsWorld::move_character(ch, in, env, flat_floor_sdf, dt_ms);
+                    },
+                    nullptr, 5u);
+            }
+            return FpsRunResult{wf.Omega.now.ticks, clk.total_steps(), wf.compute_authoritative_hash(), ch.pos,
+                                ch.vel_mm_s};
+        };
+
+        const auto r30 = run_at_fps(30);
+        const auto r60 = run_at_fps(60);
+        const auto r144 = run_at_fps(144);
+        CHECK(r30.end_ticks == 1000 && r30.total_steps == 20u);
+        CHECK(r60.end_ticks == 1000 && r60.total_steps == 20u);
+        CHECK(r144.end_ticks == 1000 && r144.total_steps == 20u);
+        CHECK_MSG(r30.world_hash == r60.world_hash && r60.world_hash == r144.world_hash,
+                  "Authoritative world hash differed between 30/60/144 FPS schedules!");
+        CHECK_MSG(r30.char_pos == r60.char_pos && r60.char_pos == r144.char_pos,
+                  "Character position differed between 30/60/144 FPS schedules!");
+        CHECK(r30.char_pos.x_mm > 5000); // Actually moved forward
+        CHECK(r30.char_vel == r60.char_vel && r60.char_vel == r144.char_vel);
+
+        // Spiral-of-death catch-up cap: 5,000 ms stall executes at most 5 fixed steps and clears backlog
+        world::World wcap = world::World::create(seed, rs);
+        simulation::ClockSession cap_clk(simulation::ClockDriverKind::RealTime, 50);
+        const std::uint32_t ran_steps = cap_clk.advance_real_time(wcap, 5000, nullptr, 5u);
+        CHECK(ran_steps == 5u && cap_clk.total_steps() == 5u && cap_clk.accumulator_ms() == 0);
+        CHECK(cap_clk.interpolation_alpha() == 0.0f);
     }
 }
 

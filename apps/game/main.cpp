@@ -92,9 +92,19 @@ Blake3Hash hash_chunk_mesh_entry(const runtime::ChunkMeshEntry& mesh) {
     return blake3_hash(buf);
 }
 
+int emit_game_cli_error(const std::string& msg) {
+    JsonValue err = JsonValue::object();
+    err["ok"] = false;
+    err["error"] = msg;
+    std::cout << err.to_canonical_json() << "\n";
+    return 2;
+}
+
 int run_hash_geometry(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
-    const Seed128 seed = seed128_from_u64(0x1517E2026ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+    const Seed128 seed = *seed_res;
     runtime::InfiniteWorldStreamer streamer(seed, 0u);
 
     const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
@@ -158,10 +168,12 @@ int run_hash_geometry(const tools::CliArgs& args) {
 
 int run_determinism_check(const tools::CliArgs& args, std::uint32_t threads) {
     ScopedDeterministicFp fp;
-    const std::uint64_t seed_u64 =
-        args.has("seed") ? static_cast<std::uint64_t>(args.get_i64("seed", 42)) : 0xCAFEBABEull;
-    const Seed128 seed =
-        args.has("seed") ? seed128_from_u64(0x1517E2026ull, seed_u64) : seed128_from_u64(0x5EED1234ull, 0xCAFEBABEull);
+    Seed128 seed = seed128_from_u64(0x5EED1234ull, 0xCAFEBABEull);
+    if (args.has("seed")) {
+        const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+        if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+        seed = *seed_res;
+    }
     const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
 
     // Compare (1) 1-thread vs N-thread parallel step_world_tick() (with spatial gas + surge grids)
@@ -204,7 +216,7 @@ int run_determinism_check(const tools::CliArgs& args, std::uint32_t threads) {
     JsonValue out = JsonValue::object();
     out["ok"] = eq;
     out["mode"] = "determinism-check";
-    out["seed"] = static_cast<std::int64_t>(seed_u64);
+    out["seed_hex"] = hex_encode(seed);
     out["threads_tested"] = static_cast<std::int64_t>(eff_threads);
     out["single_vs_multi_sim_and_mesh_identical"] = eq;
     out["digest"] = hex_encode(blake3_hash(h1));
@@ -214,10 +226,24 @@ int run_determinism_check(const tools::CliArgs& args, std::uint32_t threads) {
 
 int run_verify_budgets(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
-    const Seed128 seed = seed128_from_u64(0x1517E2026ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
-    const std::uint32_t threads = static_cast<std::uint32_t>(std::max<std::int64_t>(1, args.get_i64("threads", 2)));
-    const std::int64_t frames = std::clamp<std::int64_t>(args.get_i64("frames", 20), 4, 240);
-    const std::int64_t runs = std::clamp<std::int64_t>(args.get_i64("runs", 3), 1, 11);
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+    const auto threads_res = args.try_get_i64("threads", 2);
+    if (!threads_res || *threads_res < 1 || *threads_res > 64) {
+        return emit_game_cli_error(!threads_res ? threads_res.error().message : "threads must be in 1..64");
+    }
+    const auto frames_res = args.try_get_i64("frames", 20);
+    if (!frames_res || *frames_res < 1) {
+        return emit_game_cli_error(!frames_res ? frames_res.error().message : "frames must be >= 1");
+    }
+    const auto runs_res = args.try_get_i64("runs", 3);
+    if (!runs_res || *runs_res < 1) {
+        return emit_game_cli_error(!runs_res ? runs_res.error().message : "runs must be >= 1");
+    }
+    const Seed128 seed = *seed_res;
+    const std::uint32_t threads = static_cast<std::uint32_t>(*threads_res);
+    const std::int64_t frames = std::clamp<std::int64_t>(*frames_res, 4, 240);
+    const std::int64_t runs = std::clamp<std::int64_t>(*runs_res, 1, 11);
     const bool offscreen_render = args.has("offscreen-render");
 
     auto percentile = [](std::vector<std::int64_t> v, double pct) -> std::int64_t {
@@ -382,6 +408,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
 }
 
 int run_inspect_presentation(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
     const Seed128 seed = seed128_from_u64(0x1517E2026ull, 42ull);
     runtime::InfiniteWorldStreamer streamer(seed, 1u);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
@@ -435,6 +462,7 @@ int run_inspect_presentation(const tools::CliArgs& args) {
 }
 
 int run_replay_file(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
     const std::string path = args.get("replay-file");
     auto loaded = simulation::ReplaySession::load_from_file(path);
     if (!loaded) {
@@ -527,8 +555,10 @@ PlaySfxBank build_play_sfx_bank(const WorldKey& wk) {
 
 struct PlayState {
     float lx{16.384f}, ly{12.32f}, lz{16.384f};
+    float prev_lx{16.384f}, prev_ly{12.32f}, prev_lz{16.384f};
     float yaw{0.0f}, pitch{-0.05f};
     runtime::FpsControllerState fps_ctrl{};
+    runtime::LocalEnvironmentSample last_env{};
     bool paused{false};
     bool prefer_natural_voice{false}; // Default to built-in Q16.16 Klatt speech on all platforms; Shift+V /
                                       // --natural-voice opts into OS SAPI5
@@ -591,11 +621,21 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
         rules.presentation.locale = args.get("locale", "en");
     }
     if (args.has("ui-scale")) {
-        const double sc_d = std::clamp(args.get_f64("ui-scale", 1.0), 1.0, 1.75);
+        const auto sc_res = args.try_get_f64("ui-scale", 1.0);
+        if (!sc_res) {
+            (void)emit_game_cli_error(sc_res.error().message);
+            return false;
+        }
+        const double sc_d = std::clamp(*sc_res, 1.0, 1.75);
         rules.presentation.ui_scale_q8 = static_cast<std::uint16_t>(std::llround(sc_d * 256.0));
     }
     if (args.has("flicker-cap")) {
-        const double fc_pct = std::clamp(args.get_f64("flicker-cap", 8.0), 0.0, 8.0);
+        const auto fc_res = args.try_get_f64("flicker-cap", 8.0);
+        if (!fc_res) {
+            (void)emit_game_cli_error(fc_res.error().message);
+            return false;
+        }
+        const double fc_pct = std::clamp(*fc_res, 0.0, 8.0);
         rules.presentation.flicker_cap_u16 = static_cast<std::uint16_t>(std::llround((fc_pct / 100.0) * 65535.0));
     }
     rules.presentation_hash = config::compute_presentation_hash(rules);
@@ -697,6 +737,9 @@ void handle_play_quicksave_and_load(const platform::InputState& in, world::World
                         st.lx = static_cast<float>(floor_mod(ent.pos.x_mm, kChunkExtentMm)) * 0.001f;
                         st.ly = static_cast<float>(floor_mod(ent.pos.y_mm, kChunkExtentMm)) * 0.001f;
                         st.lz = static_cast<float>(floor_mod(ent.pos.z_mm, kChunkExtentMm)) * 0.001f;
+                        st.prev_lx = st.lx;
+                        st.prev_ly = st.ly;
+                        st.prev_lz = st.lz;
                         st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ent.health_hp), 10.0f, 100.0f);
                         st.fps_ctrl.lantern_lit = ent.lantern_lit;
                         break;
@@ -713,57 +756,34 @@ void handle_play_quicksave_and_load(const platform::InputState& in, world::World
     }
 }
 
-void process_play_actions_and_movement(const platform::InputState& in, world::World& w,
-                                       runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
-                                       const PlaySfxBank& sfx, PlayState& st, bool recording_replay,
-                                       simulation::ReplaySession& replay_rec, float dt_s, float look_dx, float look_dy,
-                                       float look_dz, float lp_cut) {
+struct MovementWish {
+    float wish_x{0.0f};
+    float wish_z{0.0f};
+    float fly_y{0.0f};
+    bool sprint{false};
+    bool jump{false};
+    bool crouch{false};
+    bool crawl{false};
+};
+
+// Render-rate camera look + edge-triggered one-shot actions (executed once per rendered frame)
+MovementWish process_play_frame_input_and_actions(const platform::InputState& in, world::World& w,
+                                                  runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
+                                                  const PlaySfxBank& sfx, PlayState& st, bool recording_replay,
+                                                  simulation::ReplaySession& replay_rec, float frame_dt_s,
+                                                  float& look_dx, float& look_dy, float& look_dz, float lp_cut) {
     const auto& wk = w.Omega.world_key;
     const auto& bind = w.Omega.rules.presentation.bindings;
 
-    const float fx = std::sin(st.yaw), fz = -std::cos(st.yaw);
-    const float rx = std::cos(st.yaw), rz = std::sin(st.yaw);
-    float wish_x = 0.0f, wish_z = 0.0f, fly_y = 0.0f;
-    if (in.keys[bind.key_forward]) {
-        wish_x += fx;
-        wish_z += fz;
-    }
-    if (in.keys[bind.key_back]) {
-        wish_x -= fx;
-        wish_z -= fz;
-    }
-    if (in.keys[bind.key_right]) {
-        wish_x += rx;
-        wish_z += rz;
-    }
-    if (in.keys[bind.key_left]) {
-        wish_x -= rx;
-        wish_z -= rz;
-    }
-    if (in.keys['Q']) {
-        fly_y -= 1.0f;
-    }
-
     const float dz_norm = std::clamp(static_cast<float>(bind.gamepad_deadzone_u16) / 65535.0f, 0.0f, 0.55f);
-    if (in.pad_connected) {
-        const float ls_mag = std::hypot(in.pad_lx, in.pad_ly);
-        if (ls_mag > dz_norm) {
-            const float ls_scale = (ls_mag - dz_norm) / std::max(1.0f - dz_norm, 0.1f);
-            const float nx = (in.pad_lx / ls_mag) * ls_scale;
-            const float ny = (in.pad_ly / ls_mag) * ls_scale;
-            wish_x += fx * ny + rx * nx;
-            wish_z += fz * ny + rz * nx;
-        }
-    }
-
     float dyaw_frame = 0.0f, dpitch_frame = 0.0f;
     const float look_y_sign = bind.invert_look_y ? -1.0f : 1.0f;
     const float mouse_sens = 0.0032f * (static_cast<float>(bind.mouse_sensitivity_q8) / 256.0f);
     const float pad_sens = 2.25f * (static_cast<float>(bind.gamepad_look_sensitivity_q8) / 256.0f);
-    if (in.keys[0x25]) dyaw_frame -= 1.8f * dt_s;
-    if (in.keys[0x27]) dyaw_frame += 1.8f * dt_s;
-    if (in.keys[0x26]) dpitch_frame += 1.4f * dt_s * look_y_sign;
-    if (in.keys[0x28]) dpitch_frame -= 1.4f * dt_s * look_y_sign;
+    if (in.keys[0x25]) dyaw_frame -= 1.8f * frame_dt_s;
+    if (in.keys[0x27]) dyaw_frame += 1.8f * frame_dt_s;
+    if (in.keys[0x26]) dpitch_frame += 1.4f * frame_dt_s * look_y_sign;
+    if (in.keys[0x28]) dpitch_frame -= 1.4f * frame_dt_s * look_y_sign;
     if (in.rmb_down || in.mouse_captured) {
         dyaw_frame += in.raw_mouse_dx * mouse_sens;
         dpitch_frame -= in.raw_mouse_dy * mouse_sens * look_y_sign;
@@ -772,16 +792,57 @@ void process_play_actions_and_movement(const platform::InputState& in, world::Wo
         const float rs_mag = std::hypot(in.pad_rx, in.pad_ry);
         if (rs_mag > dz_norm) {
             const float rs_scale = (rs_mag - dz_norm) / std::max(1.0f - dz_norm, 0.1f);
-            dyaw_frame += (in.pad_rx / rs_mag) * rs_scale * pad_sens * dt_s;
-            dpitch_frame += (in.pad_ry / rs_mag) * rs_scale * pad_sens * dt_s * look_y_sign;
+            dyaw_frame += (in.pad_rx / rs_mag) * rs_scale * pad_sens * frame_dt_s;
+            dpitch_frame += (in.pad_ry / rs_mag) * rs_scale * pad_sens * frame_dt_s * look_y_sign;
         }
     }
     st.yaw += dyaw_frame;
     st.pitch = std::clamp(st.pitch + dpitch_frame, -1.42f, 1.42f);
-    st.fps_ctrl.view_sway_x +=
-        (-std::clamp(dyaw_frame * 0.35f, -0.045f, 0.045f) - st.fps_ctrl.view_sway_x) * std::min(1.0f, dt_s * 12.0f);
-    st.fps_ctrl.view_sway_y +=
-        (-std::clamp(dpitch_frame * 0.35f, -0.040f, 0.040f) - st.fps_ctrl.view_sway_y) * std::min(1.0f, dt_s * 12.0f);
+    st.fps_ctrl.view_sway_x += (-std::clamp(dyaw_frame * 0.35f, -0.045f, 0.045f) - st.fps_ctrl.view_sway_x) *
+                               std::min(1.0f, frame_dt_s * 12.0f);
+    st.fps_ctrl.view_sway_y += (-std::clamp(dpitch_frame * 0.35f, -0.040f, 0.040f) - st.fps_ctrl.view_sway_y) *
+                               std::min(1.0f, frame_dt_s * 12.0f);
+
+    look_dx = std::sin(st.yaw) * std::cos(st.pitch);
+    look_dy = std::sin(st.pitch);
+    look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
+
+    const float fx = std::sin(st.yaw), fz = -std::cos(st.yaw);
+    const float rx = std::cos(st.yaw), rz = std::sin(st.yaw);
+    MovementWish mv{};
+    if (in.keys[bind.key_forward]) {
+        mv.wish_x += fx;
+        mv.wish_z += fz;
+    }
+    if (in.keys[bind.key_back]) {
+        mv.wish_x -= fx;
+        mv.wish_z -= fz;
+    }
+    if (in.keys[bind.key_right]) {
+        mv.wish_x += rx;
+        mv.wish_z += rz;
+    }
+    if (in.keys[bind.key_left]) {
+        mv.wish_x -= rx;
+        mv.wish_z -= rz;
+    }
+    if (in.keys['Q']) {
+        mv.fly_y -= 1.0f;
+    }
+    if (st.fps_ctrl.free_fly && in.keys[bind.key_interact]) {
+        mv.fly_y += 1.0f;
+    }
+
+    if (in.pad_connected) {
+        const float ls_mag = std::hypot(in.pad_lx, in.pad_ly);
+        if (ls_mag > dz_norm) {
+            const float ls_scale = (ls_mag - dz_norm) / std::max(1.0f - dz_norm, 0.1f);
+            const float nx = (in.pad_lx / ls_mag) * ls_scale;
+            const float ny = (in.pad_ly / ls_mag) * ls_scale;
+            mv.wish_x += fx * ny + rx * nx;
+            mv.wish_z += fz * ny + rz * nx;
+        }
+    }
 
     if (in.keys_pressed[platform::Platform::kKeyTab]) st.expanded_radar = !st.expanded_radar;
     if (in.keys_pressed[0xDB] || in.keys_pressed['['])
@@ -789,26 +850,22 @@ void process_play_actions_and_movement(const platform::InputState& in, world::Wo
     if (in.keys_pressed[0xDD] || in.keys_pressed[']'])
         st.radar_slice_dy = std::min<std::int64_t>(2, st.radar_slice_dy + 1);
 
-    if (in.keys_pressed[bind.key_interact]) {
-        if (st.fps_ctrl.free_fly) {
-            fly_y += 1.0f;
-        } else {
-            const auto ir = streamer.try_interact(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, &st.fps_ctrl);
-            if (ir.triggered) {
-                st.caption = ir.prompt_or_status;
-                if (!ir.klatt_speech_text.empty()) {
-                    auto tts =
-                        audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
-                                                     static_cast<std::uint32_t>(st.frame_num), st.prefer_natural_voice);
-                    mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k),
-                                    0.94f, 0.0f, lp_cut);
-                } else if (ir.gate_toggled || ir.item_collected) {
-                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.iron_gate, 0.85f, 0.0f, lp_cut);
-                } else if (ir.water_changed) {
-                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.85f, 0.0f, lp_cut);
-                } else if (ir.minecart_pushed) {
-                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.cart_roll, 0.85f, 0.0f, lp_cut);
-                }
+    if (in.keys_pressed[bind.key_interact] && !st.fps_ctrl.free_fly) {
+        const auto ir = streamer.try_interact(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, &st.fps_ctrl);
+        if (ir.triggered) {
+            st.caption = ir.prompt_or_status;
+            if (!ir.klatt_speech_text.empty()) {
+                auto tts =
+                    audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
+                                                 static_cast<std::uint32_t>(st.frame_num), st.prefer_natural_voice);
+                mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k),
+                                0.94f, 0.0f, lp_cut);
+            } else if (ir.gate_toggled || ir.item_collected) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.iron_gate, 0.85f, 0.0f, lp_cut);
+            } else if (ir.water_changed) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.85f, 0.0f, lp_cut);
+            } else if (ir.minecart_pushed) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.cart_roll, 0.85f, 0.0f, lp_cut);
             }
         }
     }
@@ -975,6 +1032,9 @@ void process_play_actions_and_movement(const platform::InputState& in, world::Wo
     }
     if (st.fps_ctrl.is_dead && in.keys_pressed[bind.key_jump]) {
         streamer.respawn_player(st.lx, st.ly, st.lz, st.fps_ctrl, true);
+        st.prev_lx = st.lx;
+        st.prev_ly = st.ly;
+        st.prev_lz = st.lz;
     }
 
     if (bind.toggle_crouch && in.keys_pressed[bind.key_crouch]) st.crouch_latched = !st.crouch_latched;
@@ -982,11 +1042,15 @@ void process_play_actions_and_movement(const platform::InputState& in, world::Wo
     if (bind.toggle_sprint && in.keys_pressed[bind.key_sprint]) st.sprint_latched = !st.sprint_latched;
     if (bind.toggle_climb && in.keys_pressed[bind.key_jump]) st.climb_latched = !st.climb_latched;
 
-    const bool eff_sprint_in = bind.toggle_sprint ? st.sprint_latched : in.keys[bind.key_sprint];
-    const bool eff_crouch_in = bind.toggle_crouch ? st.crouch_latched : in.keys[bind.key_crouch];
-    const bool eff_crawl_in = bind.toggle_crawl ? st.crawl_latched : in.keys[bind.key_crawl];
-    const bool eff_jump_in = in.keys[bind.key_jump] || (bind.toggle_climb && st.climb_latched);
+    mv.sprint = bind.toggle_sprint ? st.sprint_latched : in.keys[bind.key_sprint];
+    mv.crouch = bind.toggle_crouch ? st.crouch_latched : in.keys[bind.key_crouch];
+    mv.crawl = bind.toggle_crawl ? st.crawl_latched : in.keys[bind.key_crawl];
+    mv.jump = in.keys[bind.key_jump] || (bind.toggle_climb && st.climb_latched);
+    return mv;
+}
 
+void step_play_fixed_movement(const MovementWish& mv, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
+                              PlayState& st, float fixed_dt_s) {
     Vec3Mm surge_drag_mN{};
     if (auto it = w.Hcal.surge_grids.find(streamer.origin_chunk()); it != w.Hcal.surge_grids.end()) {
         const int gx = std::clamp(static_cast<int>(st.lx / 1.024f), 0, 31);
@@ -997,8 +1061,8 @@ void process_play_actions_and_movement(const platform::InputState& in, world::Wo
         surge_drag_mN = simulation::compute_surge_drag_force_mN(it->second, gx, gz, pvel, 4500);
     }
 
-    streamer.step_fps_controller(st.lx, st.ly, st.lz, st.fps_ctrl, wish_x, wish_z, fly_y, eff_sprint_in, eff_jump_in,
-                                 eff_crouch_in, eff_crawl_in, dt_s, st.pitch, st.yaw, surge_drag_mN);
+    streamer.step_fps_controller(st.lx, st.ly, st.lz, st.fps_ctrl, mv.wish_x, mv.wish_z, mv.fly_y, mv.sprint, mv.jump,
+                                 mv.crouch, mv.crawl, fixed_dt_s, st.pitch, st.yaw, surge_drag_mN);
 }
 
 void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D prev_c,
@@ -1038,22 +1102,24 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
     }
 }
 
+// Executed strictly inside ClockSession's 20 Hz fixed-step pre-step callback (ClockSession steps w after this returns).
 runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runtime::InfiniteWorldStreamer& streamer,
-                                                          JobSystem& sim_jobs, audio::Mixer& mixer,
-                                                          const PlaySfxBank& sfx, PlayState& st, bool offscreen,
-                                                          bool recording_replay, simulation::ReplaySession& replay_rec,
-                                                          float dt_s, float lp_cut) {
+                                                          audio::Mixer& mixer, const PlaySfxBank& sfx, PlayState& st,
+                                                          bool offscreen, bool recording_replay,
+                                                          simulation::ReplaySession& replay_rec,
+                                                          std::uint64_t sim_step_index, float fixed_dt_s,
+                                                          float lp_cut) {
     const auto& wk = w.Omega.world_key;
     const auto& pres = w.Omega.rules.presentation;
 
     float proj_imp = 0.0f;
     bool proj_splash = false;
     runtime::LivingWorldAudioEvents ev{};
-    streamer.step_living_entities(st.lx, st.ly, st.lz, st.fps_ctrl, dt_s, &proj_imp, &proj_splash, &ev, st.yaw);
+    streamer.step_living_entities(st.lx, st.ly, st.lz, st.fps_ctrl, fixed_dt_s, &proj_imp, &proj_splash, &ev, st.yaw);
     const auto env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
 
     if (env.o2_pct < 11.8f) {
-        streamer.apply_player_damage(st.fps_ctrl, 8.5f * dt_s, "Chokedamp CO2 asphyxiation");
+        streamer.apply_player_damage(st.fps_ctrl, 8.5f * fixed_dt_s, "Chokedamp CO2 asphyxiation");
     }
     if (st.fps_ctrl.just_died_this_frame) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.hard_impact, 0.95f, 0.0f, 950.0f);
@@ -1075,7 +1141,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.piezo_flash = flicker_cap;
         st.caption = "[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!";
     } else {
-        st.piezo_flash = std::min(flicker_cap, std::max(0.0f, st.piezo_flash - dt_s * 1.8f));
+        st.piezo_flash = std::min(flicker_cap, std::max(0.0f, st.piezo_flash - fixed_dt_s * 1.8f));
     }
 
     if (ev.player_attacked) {
@@ -1103,12 +1169,12 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.78f, 0.0f, lp_cut);
         st.caption = "[TRAP!] Stepped on protruding 35 mm pressure plate (-20 HP)! Crouch (C) or press [E] to wedge!";
     }
-    st.hoist_sfx_cd = std::max(0.0f, st.hoist_sfx_cd - dt_s);
+    st.hoist_sfx_cd = std::max(0.0f, st.hoist_sfx_cd - fixed_dt_s);
     if (ev.hoist_moving && st.hoist_sfx_cd <= 0.0f) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, sfx.cart_roll, 0.38f, 0.0f, lp_cut);
         st.hoist_sfx_cd = 0.55f;
     }
-    st.surge_sfx_cd = std::max(0.0f, st.surge_sfx_cd - dt_s);
+    st.surge_sfx_cd = std::max(0.0f, st.surge_sfx_cd - fixed_dt_s);
     if (ev.water_surge_active && st.surge_sfx_cd <= 0.0f) {
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.wade_slosh, 0.40f, 0.0f, lp_cut);
         st.surge_sfx_cd = 0.45f;
@@ -1172,7 +1238,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     }
 
     if (!offscreen) {
-        st.drip_timer_s -= dt_s;
+        st.drip_timer_s -= fixed_dt_s;
         if (st.drip_timer_s <= 0.0f) {
             const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
             const std::size_t di = static_cast<std::size_t>(st.nhpp_rng & 3u);
@@ -1180,7 +1246,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                             0.18f + 0.16f * st.next_nhpp_u01(), az, lp_cut);
             st.drip_timer_s = 1.4f + st.next_nhpp_u01() * 4.2f;
         }
-        st.geology_timer_s -= dt_s;
+        st.geology_timer_s -= fixed_dt_s;
         if (st.geology_timer_s <= 0.0f) {
             const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.9f;
             const bool shaft_event = (st.next_nhpp_u01() > 0.55f);
@@ -1189,14 +1255,14 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
             st.geology_timer_s = (env.safety_factor < 1.35f ? 3.5f : 8.5f) + st.next_nhpp_u01() * 9.0f;
         }
         if (env.near_waterfall) {
-            st.waterfall_timer_s -= dt_s;
+            st.waterfall_timer_s -= fixed_dt_s;
             if (st.waterfall_timer_s <= 0.0f) {
                 mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.plunge, 0.24f,
                                 env.waterfall_az_rad, 5500.0f);
                 st.waterfall_timer_s = 0.48f;
             }
         }
-        st.music_timer_s -= dt_s;
+        st.music_timer_s -= fixed_dt_s;
         if (st.music_timer_s <= 0.0f) {
             const auto cur_p =
                 streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
@@ -1230,15 +1296,21 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         simulation::apply_recorded_command(w, ps_cmd);
         replay_rec.commands.push_back(std::move(ps_cmd));
     }
-    if (recording_replay && st.frame_num > 0u && (st.frame_num % 2u) == 0u) {
+    if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
         replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
     }
-    simulation::step_world_tick(w, 50, &sim_jobs);
 
+    const ChunkCoord3D pre_oc = streamer.origin_chunk();
     streamer.update_player(st.lx, st.ly, st.lz, st.fps_ctrl.vx, st.fps_ctrl.vy, st.fps_ctrl.vz, offscreen);
-    if (streamer.origin_chunk() != st.prev_acoustics_chunk) {
+    const ChunkCoord3D post_oc = streamer.origin_chunk();
+    if (post_oc != pre_oc) {
+        st.prev_lx -= static_cast<float>(post_oc.x - pre_oc.x) * 32.768f;
+        st.prev_ly -= static_cast<float>(post_oc.y - pre_oc.y) * 32.768f;
+        st.prev_lz -= static_cast<float>(post_oc.z - pre_oc.z) * 32.768f;
+    }
+    if (post_oc != st.prev_acoustics_chunk) {
         const ChunkCoord3D prev_c = st.prev_acoustics_chunk;
-        st.prev_acoustics_chunk = streamer.origin_chunk();
+        st.prev_acoustics_chunk = post_oc;
         const auto acp =
             streamer.ensure_plan(st.prev_acoustics_chunk.x, st.prev_acoustics_chunk.y, st.prev_acoustics_chunk.z);
         mixer.configure_cavern_acoustics(acp->chamber_volume_m3, acp->chamber_surface_m2, acp->rock_absorption);
@@ -1456,11 +1528,16 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
 void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOptions& ropts, const world::World& w,
                        runtime::InfiniteWorldStreamer& streamer, const runtime::ChunkPlan& cur_plan,
                        const runtime::LocalEnvironmentSample& env, const PlayState& st, text::GlyphAtlas512& atlas,
-                       float time_s, float look_dx, float look_dy, float look_dz) {
+                       float time_s, float interp_alpha, float look_dx, float look_dy, float look_dz) {
+    const float a = std::clamp(interp_alpha, 0.0f, 1.0f);
+    const float r_lx = st.prev_lx + (st.lx - st.prev_lx) * a;
+    const float r_ly = st.prev_ly + (st.ly - st.prev_ly) * a;
+    const float r_lz = st.prev_lz + (st.lz - st.prev_lz) * a;
+
     render::HudCanvas hud(ropts.width, ropts.height, &atlas);
     simulation::SafetyLampReading lamp{};
     if (auto git = w.Hcal.gas_grids.find(streamer.origin_chunk()); git != w.Hcal.gas_grids.end()) {
-        lamp = simulation::sample_spatial_gas_lamp(git->second, st.lx, streamer.last_breathing_gas_zone(), st.lz);
+        lamp = simulation::sample_spatial_gas_lamp(git->second, r_lx, streamer.last_breathing_gas_zone(), r_lz);
     } else if (!w.Hcal.chambers.empty()) {
         lamp = simulation::evaluate_safety_lamp(w.Hcal.chambers[0], streamer.last_breathing_gas_zone());
     }
@@ -1471,25 +1548,25 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     const float bob_y = (st.fps_ctrl.grounded && !st.fps_ctrl.free_fly)
                             ? std::sin(st.fps_ctrl.walk_bob_phase) * std::min(0.038f, horiz_spd * 0.008f)
                             : 0.0f;
-    const float cam_y = st.ly - st.fps_ctrl.camera_dip_m + bob_y;
+    const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
     const auto proj =
         render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
     const auto view =
-        render::make_look_at(st.lx, cam_y, st.lz, st.lx + look_dx, cam_y + look_dy, st.lz + look_dz,
+        render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
                              std::sin(st.fps_ctrl.camera_roll_rad), std::cos(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
 
     render::RenderFrameDesc frame{};
     const float ch4_halo = std::max(static_cast<float>(lamp.methane_halo_q16) / 65536.0f, env.ch4_halo);
     const float total_silt = std::clamp(st.fps_ctrl.dynamic_silt_turbidity, 0.0f, 1.0f);
-    streamer.build_render_scene(time_s, st.lx, cam_y, st.lz, ch4_halo, st.piezo_flash, total_silt, 0.0f,
+    streamer.build_render_scene(time_s, r_lx, cam_y, r_lz, ch4_halo, st.piezo_flash, total_silt, 0.0f,
                                 frame.world_vertices, frame.world_indices, frame.lights, &frame.shadow_index_count,
                                 &mvp, st.fps_ctrl.free_fly ? nullptr : &st.fps_ctrl, st.yaw, st.pitch);
 
     frame.push.mvp = mvp;
-    frame.push.camera_pos_mode = {st.lx, cam_y, st.lz, 1.0f};
+    frame.push.camera_pos_mode = {r_lx, cam_y, r_lz, 1.0f};
     const float lamp_r = st.fps_ctrl.lantern_lit ? (st.fps_ctrl.diving ? 13.5f : 18.5f) : 2.8f;
-    frame.push.light_pos_radius = {st.lx + 0.28f * std::cos(st.yaw), cam_y - 0.18f, st.lz + 0.28f * std::sin(st.yaw),
+    frame.push.light_pos_radius = {r_lx + 0.28f * std::cos(st.yaw), cam_y - 0.18f, r_lz + 0.28f * std::sin(st.yaw),
                                    lamp_r};
     if (st.fps_ctrl.diving) {
         frame.push.fog_color_density = {0.015f, 0.085f, 0.095f, 0.085f + total_silt * 0.14f};
@@ -1505,17 +1582,51 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
 }
 
 int run_play(const tools::CliArgs& args) {
+    ScopedDeterministicFp fp;
     release_support::install_crash_handlers("crash_reports");
     const std::string preset = args.get("preset", "default");
-    if (!config::is_valid_rule_preset(preset)) {
-        JsonValue err = JsonValue::object();
-        err["ok"] = false;
-        err["error"] = "invalid preset: " + preset;
-        std::cout << err.to_canonical_json() << "\n";
-        return 2;
-    }
+    if (!config::is_valid_rule_preset(preset)) return emit_game_cli_error("invalid preset: " + preset);
 
-    const Seed128 seed = seed128_from_u64(0x1517E2026ull, static_cast<std::uint64_t>(args.get_i64("seed", 42)));
+    const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+    if (!seed_res) return emit_game_cli_error(seed_res.error().message);
+    const Seed128 seed = *seed_res;
+
+    const bool no_gpu = args.has("no-gpu");
+    const bool offscreen = args.has("offscreen") || no_gpu;
+    const auto max_frames_res = args.try_get_i64("frames", offscreen ? 4 : 0);
+    if (!max_frames_res || *max_frames_res < 0) {
+        return emit_game_cli_error(!max_frames_res ? max_frames_res.error().message : "frames must be >= 0");
+    }
+    const std::int64_t max_frames = *max_frames_res;
+    const auto w_res = args.try_get_i64("width", offscreen ? 1280 : 1440);
+    const auto h_res = args.try_get_i64("height", offscreen ? 720 : 900);
+    if (!w_res || !h_res) return emit_game_cli_error(!w_res ? w_res.error().message : h_res.error().message);
+    const std::uint32_t req_w = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*w_res, 320, 3840));
+    const std::uint32_t req_h = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*h_res, 240, 2160));
+    const bool has_capture_time = args.has("capture-time");
+    const auto ct_res = args.try_get_f64("capture-time", 2.5);
+    if (!ct_res) return emit_game_cli_error(ct_res.error().message);
+    const float capture_time_s = has_capture_time ? static_cast<float>(*ct_res) : 0.0f;
+
+    const auto threads_res = args.try_get_i64("threads", 0);
+    if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+        return emit_game_cli_error(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+    }
+    const std::uint32_t sim_threads = static_cast<std::uint32_t>(*threads_res);
+
+    const auto chunk_res = args.try_get_chunk({0, 0, 0});
+    if (!chunk_res) return emit_game_cli_error(chunk_res.error().message);
+    const auto dx_res = args.try_get_f64("dx", 0.0);
+    const auto dy_res = args.try_get_f64("dy", 0.0);
+    const auto dz_res = args.try_get_f64("dz", 0.0);
+    const auto yaw_res = args.try_get_f64("yaw-deg", 0.0);
+    const auto pitch_res = args.try_get_f64("pitch-deg", -3.0);
+    if (!dx_res) return emit_game_cli_error(dx_res.error().message);
+    if (!dy_res) return emit_game_cli_error(dy_res.error().message);
+    if (!dz_res) return emit_game_cli_error(dz_res.error().message);
+    if (!yaw_res) return emit_game_cli_error(yaw_res.error().message);
+    if (!pitch_res) return emit_game_cli_error(pitch_res.error().message);
+
     auto rules_res = config::resolve_rule_stack(preset, seed);
     if (!rules_res) return 2;
     if (!apply_cli_presentation_overrides(args, *rules_res)) return 2;
@@ -1523,9 +1634,6 @@ int run_play(const tools::CliArgs& args) {
     world::World w{};
     if (!load_or_create_play_world(args, *rules_res, seed, w)) return 2;
 
-    const bool no_gpu = args.has("no-gpu");
-    const bool offscreen = args.has("offscreen") || no_gpu;
-    const std::int64_t max_frames = args.get_i64("frames", offscreen ? 4 : 0);
     const std::string record_replay_path = args.get("record-replay", "");
     const bool recording_replay = !record_replay_path.empty();
 
@@ -1538,13 +1646,6 @@ int run_play(const tools::CliArgs& args) {
         replay_rec.identity_hash = w.Omega.rules.identity_hash;
         replay_rec.gameplay_hash = w.Omega.rules.gameplay_hash;
     }
-
-    const std::uint32_t req_w =
-        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("width", offscreen ? 1280 : 1440), 320, 3840));
-    const std::uint32_t req_h =
-        static_cast<std::uint32_t>(std::clamp<std::int64_t>(args.get_i64("height", offscreen ? 720 : 900), 240, 2160));
-    const bool has_capture_time = args.has("capture-time");
-    const float capture_time_s = has_capture_time ? static_cast<float>(args.get_f64("capture-time", 2.5)) : 0.0f;
 
     platform::Platform plat;
     if (!offscreen) {
@@ -1569,6 +1670,8 @@ int run_play(const tools::CliArgs& args) {
     audio::Mixer mixer;
     audio::AudioDevice audio_dev;
     audio_dev.start(&mixer, !offscreen);
+    // Re-assert deterministic FP state after Vulkan / audio driver init (§3.3)
+    ScopedDeterministicFp fp_post_init;
 
     const PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
     if (!offscreen) {
@@ -1598,7 +1701,6 @@ int run_play(const tools::CliArgs& args) {
         }
     }
 
-    const std::uint32_t sim_threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
     JobSystem sim_jobs(sim_threads);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads);
     PlayState st{};
@@ -1607,20 +1709,24 @@ int run_play(const tools::CliArgs& args) {
     st.save_file_path =
         world_path.empty() ? (std::filesystem::current_path() / "quicksave.islwe") : std::filesystem::path(world_path);
 
-    const std::int64_t start_cx = args.get_i64("cx", 0);
-    const std::int64_t start_cy = args.get_i64("cy", 0);
-    const std::int64_t start_cz = args.get_i64("cz", 0);
-    streamer.teleport_to_chunk(start_cx, start_cy, start_cz, st.lx, st.ly, st.lz, true);
-    if (args.has("dx")) st.lx += static_cast<float>(args.get_f64("dx", 0.0));
-    if (args.has("dy")) st.ly += static_cast<float>(args.get_f64("dy", 0.0));
-    if (args.has("dz")) st.lz += static_cast<float>(args.get_f64("dz", 0.0));
+    streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+    if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
+    if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
+    if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
+    st.prev_lx = st.lx;
+    st.prev_ly = st.ly;
+    st.prev_lz = st.lz;
     if (args.has("yaw-deg")) {
-        st.yaw = static_cast<float>(args.get_f64("yaw-deg", 0.0)) * (3.14159265f / 180.0f);
+        st.yaw = static_cast<float>(*yaw_res) * (3.14159265f / 180.0f);
     }
     if (args.has("pitch-deg")) {
-        st.pitch =
-            std::clamp(static_cast<float>(args.get_f64("pitch-deg", -3.0)) * (3.14159265f / 180.0f), -1.42f, 1.42f);
+        st.pitch = std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f);
     }
+    st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
+
+    // Fixed 20 Hz (50 ms) authoritative simulation clock (§10.5, Part A §3)
+    simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, 50);
+    std::uint64_t time_us_rem = 0u;
 
     text::GlyphAtlas512 atlas;
     const std::uint64_t t0_us = platform::Platform::monotonic_time_us();
@@ -1688,14 +1794,24 @@ int run_play(const tools::CliArgs& args) {
         }
 
         const std::uint64_t now_us = platform::Platform::monotonic_time_us();
-        const float dt_s = (offscreen || has_capture_time)
-                               ? 0.025f
-                               : std::clamp(static_cast<float>(now_us - prev_us) * 1e-6f, 0.001f, 0.05f);
+        const std::uint64_t dt_us = (now_us >= prev_us) ? (now_us - prev_us) : 0u;
         prev_us = now_us;
 
-        const float look_dx = std::sin(st.yaw) * std::cos(st.pitch);
-        const float look_dy = std::sin(st.pitch);
-        const float look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
+        const float frame_dt_s =
+            (offscreen || has_capture_time) ? 0.05f : std::clamp(static_cast<float>(dt_us) * 1e-6f, 0.0005f, 0.25f);
+        std::int32_t elapsed_ms = 0;
+        if (offscreen || has_capture_time) {
+            elapsed_ms = sim_clock.fixed_step_ms(); // Deterministic 50 ms step per capture/offscreen frame
+        } else {
+            const std::uint64_t total_us = dt_us + time_us_rem;
+            // Hard cap at 250 ms (5 fixed 50 ms steps) to prevent spiral-of-death on window drags/stalls
+            elapsed_ms = static_cast<std::int32_t>(std::min<std::uint64_t>(total_us / 1000u, 250u));
+            time_us_rem = (total_us >= 250'000u) ? 0u : (total_us % 1000u);
+        }
+
+        float look_dx = std::sin(st.yaw) * std::cos(st.pitch);
+        float look_dy = std::sin(st.pitch);
+        float look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
         const float lp_cut = st.fps_ctrl.diving ? 650.0f : 16500.0f;
 
         qa_srv.poll([&](const JsonValue& cmd) -> JsonValue {
@@ -1707,11 +1823,17 @@ int run_play(const tools::CliArgs& args) {
                 if (obj.count("dx")) st.lx += static_cast<float>(obj.at("dx").as_int()) * 0.001f;
                 if (obj.count("dy")) st.ly += static_cast<float>(obj.at("dy").as_int()) * 0.001f;
                 if (obj.count("dz")) st.lz += static_cast<float>(obj.at("dz").as_int()) * 0.001f;
+                st.prev_lx = st.lx;
+                st.prev_ly = st.ly;
+                st.prev_lz = st.lz;
             } else if (op == "look") {
                 if (obj.count("dyaw_mrad")) st.yaw += static_cast<float>(obj.at("dyaw_mrad").as_int()) * 0.001f;
                 if (obj.count("dpitch_mrad"))
                     st.pitch = std::clamp(st.pitch + static_cast<float>(obj.at("dpitch_mrad").as_int()) * 0.001f,
                                           -1.42f, 1.42f);
+                look_dx = std::sin(st.yaw) * std::cos(st.pitch);
+                look_dy = std::sin(st.pitch);
+                look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
             } else if (op == "stance") {
                 const std::string mode_s =
                     (obj.count("mode") && obj.at("mode").is_string()) ? obj.at("mode").as_string() : "walk";
@@ -1750,23 +1872,36 @@ int run_play(const tools::CliArgs& args) {
             return rep;
         });
 
-        runtime::LocalEnvironmentSample env{};
         if (!st.paused) {
-            process_play_actions_and_movement(in, w, streamer, mixer, sfx, st, recording_replay, replay_rec, dt_s,
-                                              look_dx, look_dy, look_dz, lp_cut);
-            env = step_play_world_and_audio(w, streamer, sim_jobs, mixer, sfx, st, offscreen, recording_replay,
-                                            replay_rec, dt_s, lp_cut);
+            const MovementWish mv = process_play_frame_input_and_actions(
+                in, w, streamer, mixer, sfx, st, recording_replay, replay_rec, frame_dt_s, look_dx, look_dy, look_dz,
+                lp_cut);
+            (void)sim_clock.advance_real_time_with_callback(
+                w, elapsed_ms,
+                [&](std::int32_t step_ms) {
+                    const float fixed_dt_s = static_cast<float>(step_ms) * 0.001f;
+                    st.prev_lx = st.lx;
+                    st.prev_ly = st.ly;
+                    st.prev_lz = st.lz;
+                    step_play_fixed_movement(mv, w, streamer, st, fixed_dt_s);
+                    st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay,
+                                                            replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut);
+                },
+                &sim_jobs, 5u);
         }
 
         audio_dev.pump();
 
         if (!no_gpu) {
+            const float interp_alpha =
+                (offscreen || has_capture_time || st.paused) ? 1.0f : sim_clock.interpolation_alpha();
             const float time_s = has_capture_time ? capture_time_s
                                                   : (offscreen ? static_cast<float>(st.frame_num) * 0.05f
                                                                : static_cast<float>(now_us - t0_us) * 1e-6f);
             const auto cur_plan =
                 streamer.ensure_plan(streamer.origin_chunk().x, streamer.origin_chunk().y, streamer.origin_chunk().z);
-            render_play_frame(vk, ropts, w, streamer, *cur_plan, env, st, atlas, time_s, look_dx, look_dy, look_dz);
+            render_play_frame(vk, ropts, w, streamer, *cur_plan, st.last_env, st, atlas, time_s, interp_alpha, look_dx,
+                              look_dy, look_dz);
         }
         ++st.frame_num;
 
@@ -1807,9 +1942,9 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_game " << islwe::kEngineVersion << "\n"
-                  << "Usage: islwe_game [--play] [--seed <u64>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-                  << "                  [--cx <i64> --cy <i64> --cz <i64>] [--dx <f> --dy <f> --dz <f>] [--yaw-deg "
-                     "<f>] [--pitch-deg <f>]\n"
+                  << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+                  << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
+                  << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
                   << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
                   << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
                   << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
@@ -1820,7 +1955,11 @@ int main(int argc, char** argv) try {
                   << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n";
         return 0;
     }
-    const auto threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));
+    const auto threads_res = args.try_get_i64("threads", 0);
+    if (!threads_res || *threads_res < 0 || *threads_res > 64) {
+        return emit_game_cli_error(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+    }
+    const auto threads = static_cast<std::uint32_t>(*threads_res);
     if (args.has("replay-file")) return run_replay_file(args);
     if (args.has("hash-geometry")) return run_hash_geometry(args);
     if (args.has("verify-budgets")) return run_verify_budgets(args);
