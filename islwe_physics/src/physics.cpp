@@ -26,8 +26,8 @@ inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64
                                     std::int64_t z, std::int64_t max_up_mm, std::int64_t max_down_mm) {
     if (!sdf) return kFloorNotFoundMm;
     std::int64_t best_floor = kFloorNotFoundMm;
-    // Start inside open void above ref_y and march down in 50 mm steps to locate solid rock (d >= 0)
-    const std::int64_t start_y = ref_y + max_up_mm;
+    // Start 50 mm above max_up_mm in open void so floors right at ref_y + max_up_mm (e.g. exact 450/1350 mm) are detected
+    const std::int64_t start_y = ref_y + max_up_mm + 50LL;
     const std::int64_t end_y = ref_y - max_down_mm;
     std::int64_t prev_d = sdf(Vec3Mm{x, start_y, z});
     for (std::int64_t y = start_y - 50; y >= end_y; y -= 50) {
@@ -36,8 +36,11 @@ inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64
             // Linear integer interpolation of zero-crossing
             const std::int64_t span = cur_d - prev_d;
             const std::int64_t frac = (span > 0) ? ((cur_d * 50LL) / span) : 25LL;
-            best_floor = y + frac;
-            break;
+            const std::int64_t candidate = y + frac;
+            if (candidate <= ref_y + max_up_mm) {
+                best_floor = candidate;
+                break;
+            }
         }
         prev_d = cur_d;
     }
@@ -619,8 +622,8 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
 
     auto is_dynamic = [](const RigidBodyMm& b) noexcept -> bool { return !b.kinematic && b.mass_g > 0; };
 
-    auto eval_sdf_grad_q16 = [&](Vec3Mm p_mm) -> Vec3Mm {
-        constexpr std::int64_t eps = 25;
+    auto eval_sdf_grad_and_len = [&](Vec3Mm p_mm, std::int64_t& out_len) -> Vec3Mm {
+        constexpr std::int64_t eps = 100;
         const std::int64_t dx =
             sdf_mm_fn(Vec3Mm{p_mm.x + eps, p_mm.y, p_mm.z}) - sdf_mm_fn(Vec3Mm{p_mm.x - eps, p_mm.y, p_mm.z});
         const std::int64_t dy =
@@ -629,8 +632,26 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y, p_mm.z + eps}) - sdf_mm_fn(Vec3Mm{p_mm.x, p_mm.y, p_mm.z - eps});
         const std::uint64_t len2 = static_cast<std::uint64_t>(dx * dx + dy * dy + dz * dz);
         const std::int64_t len = static_cast<std::int64_t>(isqrt64(len2));
+        out_len = len;
         if (len <= 0) return Vec3Mm{0, 65536, 0};
         return Vec3Mm{(-dx * 65536LL) / len, (-dy * 65536LL) / len, (-dz * 65536LL) / len};
+    };
+
+    auto eval_sdf_submm_um = [&](Vec3Mm p_um, Vec3Mm& out_n_q16) -> std::int64_t {
+        const Vec3Mm p_mm{floor_div(p_um.x, 1000LL), floor_div(p_um.y, 1000LL), floor_div(p_um.z, 1000LL)};
+        const std::int64_t d_mm = sdf_mm_fn(p_mm);
+        std::int64_t grad_len = 0;
+        out_n_q16 = eval_sdf_grad_and_len(p_mm, grad_len);
+        std::int64_t d_um = d_mm * 1000LL;
+        // Apply exact 1st-order sub-mm refinement when field behaves as a Lipschitz-1 SDF (grad_len ~= 2*eps = 200)
+        if (grad_len >= 100LL && grad_len <= 340LL) {
+            const std::int64_t fx = p_um.x - p_mm.x * 1000LL;
+            const std::int64_t fy = p_um.y - p_mm.y * 1000LL;
+            const std::int64_t fz = p_um.z - p_mm.z * 1000LL;
+            const std::int64_t dot_n_f = (out_n_q16.x * fx + out_n_q16.y * fy + out_n_q16.z * fz) / 65536LL;
+            d_um -= dot_n_f;
+        }
+        return d_um;
     };
 
     std::vector<Vec3Mm> pos_um(bodies.size());
@@ -651,9 +672,18 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
     for (auto& c : constraints)
         c.tension_mN = 0;
 
+    std::vector<std::int64_t> lambda_scaled(constraints.size(), 0LL);
+    std::vector<std::int64_t> normal_corr_um(bodies.size(), 0LL);
+    std::vector<Vec3Mm> contact_normal_q16(bodies.size(), Vec3Mm{0, 65536, 0});
+    std::vector<bool> had_terrain_contact(bodies.size(), false);
+
     for (int sub = 0; sub < kSubsteps; ++sub) {
-        // 1. Symplectic Euler velocity update (gravity + Archimedes buoyancy + quadratic flood drag) & XPBD prediction
-        // in um
+        std::fill(lambda_scaled.begin(), lambda_scaled.end(), 0LL);
+        std::fill(normal_corr_um.begin(), normal_corr_um.end(), 0LL);
+        std::fill(contact_normal_q16.begin(), contact_normal_q16.end(), Vec3Mm{0, 65536, 0});
+        std::fill(had_terrain_contact.begin(), had_terrain_contact.end(), false);
+
+        // 1. Symplectic Euler velocity update (gravity + exact Archimedes buoyancy + water-only quadratic drag)
         for (std::size_t i = 0; i < bodies.size(); ++i) {
             auto& b = bodies[i];
             prev_um[i] = pos_um[i];
@@ -668,17 +698,32 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             std::int64_t acc_z = 0;
 
             const std::int64_t hy_mm = (b.shape == RigidShapeKind::Sphere) ? b.half_extents_mm.x : b.half_extents_mm.y;
-            const std::int64_t bot_y_mm = (pos_um[i].y / 1000LL) - hy_mm;
-            const bool in_water = (water_y_mm > kFloorNotFoundMm / 2) && (bot_y_mm < water_y_mm);
+            const std::int64_t bot_y_um = pos_um[i].y - hy_mm * 1000LL;
+            const std::int64_t wy_um = water_y_mm * 1000LL;
+            const bool in_water = (water_y_mm > kFloorNotFoundMm / 2) && (bot_y_um < wy_um);
             if (in_water) {
                 const std::int64_t span_y = std::max<std::int64_t>(2LL, hy_mm * 2LL);
-                const std::int64_t sub_mm = std::clamp<std::int64_t>(water_y_mm - bot_y_mm, 0LL, span_y);
+                const std::int64_t sub_mm =
+                    std::clamp<std::int64_t>((wy_um - bot_y_um + 500LL) / 1000LL, 0LL, span_y);
                 const std::int64_t hx = b.half_extents_mm.x;
                 const std::int64_t hz = (b.shape == RigidShapeKind::Sphere) ? hx : b.half_extents_mm.z;
-                const std::int64_t full_vol_mL = std::max<std::int64_t>(1LL, (8LL * hx * hy_mm * hz) / 1000LL);
-                const std::int64_t disp_g = (full_vol_mL * sub_mm) / span_y;
+                std::int64_t disp_g = 0;
+                if (b.shape == RigidShapeKind::Sphere) {
+                    // Exact spherical cap displaced water volume: V_mL = floor((pi/3) * h^2 * (3R - h) / 1000) (AP5-B12)
+                    const std::uint64_t h = static_cast<std::uint64_t>(sub_mm);
+                    const std::uint64_t three_r_minus_h = static_cast<std::uint64_t>(
+                        std::max<std::int64_t>(0LL, 3LL * hx - sub_mm));
+                    const WideInt128 h2 = wide_mul_u64(h, h);
+                    const WideInt128 h2_term = wide_mul(h2, wide_from_u64(three_r_minus_h));
+                    const WideInt128 num = wide_mul(h2_term, wide_from_u64(1'047'198ull));
+                    disp_g = static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(1'000'000'000ull)).lo);
+                } else {
+                    const std::int64_t full_vol_mL = std::max<std::int64_t>(1LL, (8LL * hx * hy_mm * hz) / 1000LL);
+                    disp_g = (full_vol_mL * sub_mm) / span_y;
+                }
                 acc_y += (disp_g * 9'810LL) / std::max<std::int64_t>(1, b.mass_g);
 
+                // Quadratic hydrodynamic drag strictly when submerged in water (fixes dry-air flood drag bug)
                 const std::int64_t dvx = flood_vel_mm_s.x - b.vel_mm_s.x;
                 const std::int64_t dvy = flood_vel_mm_s.y - b.vel_mm_s.y;
                 const std::int64_t dvz = flood_vel_mm_s.z - b.vel_mm_s.z;
@@ -687,24 +732,15 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                 if (spd > 0 && b.cross_section_cm2 > 0) {
                     const std::int64_t a_eff =
                         std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(b.cross_section_cm2) * sub_mm) / span_y);
-                    const std::int64_t drag_k =
-                        (55LL * a_eff * spd) /
+                    const std::int64_t drag_num = 55LL * a_eff * spd;
+                    const std::int64_t drag_den =
                         std::max<std::int64_t>(1LL, static_cast<std::int64_t>(b.mass_g) * 1000LL);
-                    acc_x += drag_k * dvx;
-                    acc_y += drag_k * dvy;
-                    acc_z += drag_k * dvz;
-                }
-            } else if (flood_vel_mm_s.x != 0 || flood_vel_mm_s.y != 0 || flood_vel_mm_s.z != 0) {
-                const std::int64_t dvx = flood_vel_mm_s.x - b.vel_mm_s.x;
-                const std::int64_t dvz = flood_vel_mm_s.z - b.vel_mm_s.z;
-                const std::int64_t spd =
-                    static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dvx * dvx + dvz * dvz)));
-                if (spd > 0 && b.cross_section_cm2 > 0) {
-                    const std::int64_t drag_k =
-                        (55LL * static_cast<std::int64_t>(b.cross_section_cm2) * spd) /
-                        std::max<std::int64_t>(1LL, static_cast<std::int64_t>(b.mass_g) * 1000LL);
-                    acc_x += drag_k * dvx;
-                    acc_z += drag_k * dvz;
+                    auto drag_axis = [drag_num, drag_den](std::int64_t dv) noexcept -> std::int64_t {
+                        return static_cast<std::int64_t>(wide_div_s(wide_mul_i64(drag_num, dv), wide_from_i64(drag_den)).lo);
+                    };
+                    acc_x += drag_axis(dvx);
+                    acc_y += drag_axis(dvy);
+                    acc_z += drag_axis(dvz);
                 }
             }
 
@@ -718,10 +754,12 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             pos_um[i].z += (b.vel_mm_s.z * sub_us) / 1000LL;
         }
 
-        // 2. XPBD Distance Constraints + SDF Terrain Contact + Multi-Body Stacking Gauss-Seidel Solver (in um)
+        // 2. True XPBD Distance Constraints (with accumulated Lagrange multiplier lambda) + SDF Contact + Multi-Body Stacking
+        constexpr std::int64_t kLamScale = 1'000'000LL;
         for (int iter = 0; iter < 6; ++iter) {
             // 2a. XPBD rope/cable/strut distance constraints
-            for (auto& c : constraints) {
+            for (std::size_t ci = 0; ci < constraints.size(); ++ci) {
+                auto& c = constraints[ci];
                 if (c.body_a >= bodies.size()) continue;
                 auto& a = bodies[c.body_a];
                 Vec3Mm pb_um{c.world_anchor_mm.x * 1000LL, c.world_anchor_mm.y * 1000LL, c.world_anchor_mm.z * 1000LL};
@@ -746,45 +784,64 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
 
                 const std::int64_t rest_um = static_cast<std::int64_t>(c.rest_length_mm) * 1000LL;
                 const std::int64_t C_um = dist_um - rest_um;
-                if (c.unilateral_rope && C_um <= 0) continue;
-                if (C_um == 0) continue;
+                if (c.unilateral_rope && C_um <= 0 && lambda_scaled[ci] == 0) continue;
 
+                // w in units of 10^6 kg^-1 (= 10^9 / mass_g)
                 const std::int64_t wa = is_dynamic(a) ? std::max<std::int64_t>(1LL, 1'000'000'000LL / a.mass_g) : 0LL;
                 const std::int64_t wb =
                     (b_ptr && is_dynamic(*b_ptr)) ? std::max<std::int64_t>(1LL, 1'000'000'000LL / b_ptr->mass_g) : 0LL;
                 if (wa + wb <= 0) continue;
 
+                // alpha_tilde in exact 10^6 kg^-1 units: (compliance_mm_per_kN * 10^12) / sub_us^2
                 std::int64_t alpha_tilde = 0;
                 if (c.compliance_mm_per_kN > 0) {
-                    const std::int64_t dt2_ms2 = std::max<std::int64_t>(1LL, (sub_us * sub_us) / 1'000'000LL);
-                    alpha_tilde = (static_cast<std::int64_t>(c.compliance_mm_per_kN) * 1'000'000LL) / dt2_ms2;
+                    const WideInt128 a_num =
+                        wide_mul_u64(static_cast<std::uint64_t>(c.compliance_mm_per_kN), 1'000'000'000'000ull);
+                    const std::uint64_t a_den =
+                        std::max<std::uint64_t>(1ull, static_cast<std::uint64_t>(sub_us * sub_us));
+                    alpha_tilde = static_cast<std::int64_t>(wide_div_u(a_num, wide_from_u64(a_den)).lo);
                 }
 
+                // True XPBD delta_lambda = (-C * S - alpha_tilde * lambda) / (wa + wb + alpha_tilde)
+                auto wdiv_i64 = [](WideInt128 n, std::int64_t d) noexcept -> std::int64_t {
+                    return static_cast<std::int64_t>(wide_div_s(n, wide_from_i64(d)).lo);
+                };
                 const std::int64_t denom = wa + wb + alpha_tilde;
-                const std::int64_t corr_a_um = (C_um * wa) / denom;
-                const std::int64_t corr_b_um = (C_um * wb) / denom;
+                const WideInt128 term_c = wide_mul_i64(-C_um, kLamScale);
+                const WideInt128 term_a = wide_mul_i64(-alpha_tilde, lambda_scaled[ci]);
+                const WideInt128 num_dl = wide_add(term_c, term_a);
+                std::int64_t d_lambda = wdiv_i64(num_dl, denom);
+                std::int64_t next_lambda = lambda_scaled[ci] + d_lambda;
+                if (c.unilateral_rope && next_lambda > 0) {
+                    next_lambda = 0;
+                    d_lambda = next_lambda - lambda_scaled[ci];
+                }
+                lambda_scaled[ci] = next_lambda;
+                if (d_lambda == 0) continue;
 
+                // Position correction dx_a = +(d_lambda * wa / S) * n_hat, dx_b = -(d_lambda * wb / S) * n_hat
                 if (wa > 0) {
-                    pos_um[c.body_a].x -= (dx * corr_a_um) / dist_um;
-                    pos_um[c.body_a].y -= (dy * corr_a_um) / dist_um;
-                    pos_um[c.body_a].z -= (dz * corr_a_um) / dist_um;
+                    const std::int64_t step_a_um = wdiv_i64(wide_mul_i64(d_lambda, wa), kLamScale);
+                    pos_um[c.body_a].x += wdiv_i64(wide_mul_i64(dx, step_a_um), dist_um);
+                    pos_um[c.body_a].y += wdiv_i64(wide_mul_i64(dy, step_a_um), dist_um);
+                    pos_um[c.body_a].z += wdiv_i64(wide_mul_i64(dz, step_a_um), dist_um);
                 }
                 if (wb > 0 && b_ptr) {
-                    pos_um[c.body_b].x += (dx * corr_b_um) / dist_um;
-                    pos_um[c.body_b].y += (dy * corr_b_um) / dist_um;
-                    pos_um[c.body_b].z += (dz * corr_b_um) / dist_um;
+                    const std::int64_t step_b_um = wdiv_i64(wide_mul_i64(d_lambda, wb), kLamScale);
+                    pos_um[c.body_b].x -= wdiv_i64(wide_mul_i64(dx, step_b_um), dist_um);
+                    pos_um[c.body_b].y -= wdiv_i64(wide_mul_i64(dy, step_b_um), dist_um);
+                    pos_um[c.body_b].z -= wdiv_i64(wide_mul_i64(dz, step_b_um), dist_um);
                 }
 
-                // Tension F_mN = (m_eff_g * |C_um| * 1e6) / sub_us^2
-                const std::int64_t abs_C_um = (C_um < 0) ? -C_um : C_um;
-                const std::int64_t eff_mass_g = std::max<std::int64_t>(1LL, 1'000'000'000LL / denom);
-                const WideInt128 t_num = wide_mul_u64(static_cast<std::uint64_t>(eff_mass_g * abs_C_um), 1'000'000ull);
+                // Exact XPBD tension F_mN = |lambda_scaled| * 10^9 / sub_us^2 (since S = 10^6, 10^15 / S = 10^9)
+                const std::uint64_t abs_lam = static_cast<std::uint64_t>(std::llabs(lambda_scaled[ci]));
+                const WideInt128 t_num = wide_mul_u64(abs_lam, 1'000'000'000ull);
                 const std::uint64_t t_den = std::max<std::uint64_t>(1ull, static_cast<std::uint64_t>(sub_us * sub_us));
                 const std::int64_t t_est = static_cast<std::int64_t>(wide_div_u(t_num, wide_from_u64(t_den)).lo);
                 c.tension_mN = std::max(c.tension_mN, t_est);
             }
 
-            // 2b. SDF rock collision resolution
+            // 2b. SDF rock collision resolution along exact outward normal with sub-mm accuracy
             if (sdf_mm_fn) {
                 for (std::size_t i = 0; i < bodies.size(); ++i) {
                     auto& b = bodies[i];
@@ -792,41 +849,52 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                     const std::int64_t rx_mm = b.half_extents_mm.x;
                     const std::int64_t ry_mm = (b.shape == RigidShapeKind::Sphere) ? rx_mm : b.half_extents_mm.y;
                     const std::int64_t rz_mm = (b.shape == RigidShapeKind::Sphere) ? rx_mm : b.half_extents_mm.z;
-                    const Vec3Mm cur_mm{pos_um[i].x / 1000LL, pos_um[i].y / 1000LL, pos_um[i].z / 1000LL};
+                    const std::int64_t max_support_mm =
+                        (b.shape == RigidShapeKind::Sphere) ? rx_mm : (rx_mm + ry_mm + rz_mm);
 
-                    const std::int64_t d_bot_mm = sdf_mm_fn(Vec3Mm{cur_mm.x, cur_mm.y - ry_mm, cur_mm.z});
-                    if (d_bot_mm > 0) {
-                        const Vec3Mm n = eval_sdf_grad_q16(Vec3Mm{cur_mm.x, cur_mm.y - ry_mm, cur_mm.z});
-                        if (n.y > 36'000) {
-                            pos_um[i].y += d_bot_mm * 1000LL;
-                            b.grounded = true;
-                            if (iter == 0) {
-                                const std::int64_t dx_slip = pos_um[i].x - prev_um[i].x;
-                                const std::int64_t dz_slip = pos_um[i].z - prev_um[i].z;
-                                // Spheres roll with low rolling resistance; boxes slide with Coulomb friction once per
-                                // substep
-                                const std::int64_t fric_q16 = (b.shape == RigidShapeKind::Sphere)
-                                                                  ? static_cast<std::int64_t>(b.friction_u16 / 24u)
-                                                                  : static_cast<std::int64_t>(b.friction_u16 / 4u);
-                                pos_um[i].x -= math::mul_q16(dx_slip, fric_q16);
-                                pos_um[i].z -= math::mul_q16(dz_slip, fric_q16);
-                            }
+                    // Fast coarse reject: skip 6-tap finite-difference gradient when body is clearly in open void
+                    const Vec3Mm ctr_mm{floor_div(pos_um[i].x, 1000LL), floor_div(pos_um[i].y, 1000LL),
+                                        floor_div(pos_um[i].z, 1000LL)};
+                    const std::int64_t d_coarse_mm = sdf_mm_fn(ctr_mm);
+                    if (d_coarse_mm + max_support_mm + 2LL > 0) {
+                        Vec3Mm n_ctr{};
+                        const std::int64_t d_ctr_raw_um = eval_sdf_submm_um(pos_um[i], n_ctr);
+                        std::int64_t support_um = 0;
+                        if (b.shape == RigidShapeKind::Sphere) {
+                            support_um = rx_mm * 1000LL;
                         } else {
-                            pos_um[i].x += math::mul_q16(n.x, d_bot_mm * 1000LL);
-                            pos_um[i].y += math::mul_q16(n.y, d_bot_mm * 1000LL);
-                            pos_um[i].z += math::mul_q16(n.z, d_bot_mm * 1000LL);
+                            support_um = (std::llabs(n_ctr.x) * rx_mm + std::llabs(n_ctr.y) * ry_mm +
+                                          std::llabs(n_ctr.z) * rz_mm) *
+                                         1000LL / 65536LL;
+                        }
+                        const std::int64_t pen_ctr_um = d_ctr_raw_um + support_um;
+                        if (pen_ctr_um > 0) {
+                            pos_um[i].x += math::mul_q16(n_ctr.x, pen_ctr_um);
+                            pos_um[i].y += math::mul_q16(n_ctr.y, pen_ctr_um);
+                            pos_um[i].z += math::mul_q16(n_ctr.z, pen_ctr_um);
+                            normal_corr_um[i] += pen_ctr_um;
+                            contact_normal_q16[i] = n_ctr;
+                            had_terrain_contact[i] = true;
+                            if (n_ctr.y > 36'000) b.grounded = true;
+                            continue;
                         }
                     }
-
-                    const Vec3Mm cur2_mm{pos_um[i].x / 1000LL, pos_um[i].y / 1000LL, pos_um[i].z / 1000LL};
-                    const std::int64_t rad_lat_mm = std::min(rx_mm, rz_mm);
-                    const std::int64_t d_ctr_mm = sdf_mm_fn(cur2_mm) + rad_lat_mm;
-                    if (d_ctr_mm > 0) {
-                        const Vec3Mm n = eval_sdf_grad_q16(cur2_mm);
-                        pos_um[i].x += math::mul_q16(n.x, d_ctr_mm * 1000LL);
-                        pos_um[i].y += math::mul_q16(n.y, d_ctr_mm * 1000LL);
-                        pos_um[i].z += math::mul_q16(n.z, d_ctr_mm * 1000LL);
-                        if (n.y > 40'000) b.grounded = true;
+                    // Also probe bottom point for sharp ledges/steps (fast coarse reject first)
+                    const Vec3Mm bot_um{pos_um[i].x, pos_um[i].y - ry_mm * 1000LL, pos_um[i].z};
+                    const Vec3Mm bot_mm{floor_div(bot_um.x, 1000LL), floor_div(bot_um.y, 1000LL),
+                                        floor_div(bot_um.z, 1000LL)};
+                    if (sdf_mm_fn(bot_mm) + 2LL > 0) {
+                        Vec3Mm n_bot{};
+                        const std::int64_t pen_bot_um = eval_sdf_submm_um(bot_um, n_bot);
+                        if (pen_bot_um > 0) {
+                            pos_um[i].x += math::mul_q16(n_bot.x, pen_bot_um);
+                            pos_um[i].y += math::mul_q16(n_bot.y, pen_bot_um);
+                            pos_um[i].z += math::mul_q16(n_bot.z, pen_bot_um);
+                            normal_corr_um[i] += pen_bot_um;
+                            contact_normal_q16[i] = n_bot;
+                            had_terrain_contact[i] = true;
+                            if (n_bot.y > 36'000) b.grounded = true;
+                        }
                     }
                 }
             }
@@ -897,21 +965,72 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             }
         }
 
-        // 3. XPBD velocity update (vel_mm_s = delta_um * 1000 / sub_us) + restitution & sleep clamp
+        // 2d. True Coulomb static & dynamic friction proportional to normal correction (AP5-B13)
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            auto& b = bodies[i];
+            if (!is_dynamic(b) || !had_terrain_contact[i] || normal_corr_um[i] <= 0) continue;
+            const Vec3Mm n = contact_normal_q16[i];
+            const Vec3Mm dp{pos_um[i].x - prev_um[i].x, pos_um[i].y - prev_um[i].y, pos_um[i].z - prev_um[i].z};
+            const std::int64_t dp_n = (dp.x * n.x + dp.y * n.y + dp.z * n.z) / 65536LL;
+            const Vec3Mm dp_t{dp.x - math::mul_q16(dp_n, n.x), dp.y - math::mul_q16(dp_n, n.y),
+                              dp.z - math::mul_q16(dp_n, n.z)};
+            const WideInt128 st2 = wide_add(
+                wide_add(wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.x)),
+                                      static_cast<std::uint64_t>(std::llabs(dp_t.x))),
+                         wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.y)),
+                                      static_cast<std::uint64_t>(std::llabs(dp_t.y)))),
+                wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.z)),
+                             static_cast<std::uint64_t>(std::llabs(dp_t.z))));
+            const std::int64_t slip_um = static_cast<std::int64_t>(isqrt128(st2));
+            if (slip_um <= 0) continue;
+
+            // Boxes obey Coulomb mu = friction_u16; spheres use low rolling resistance mu / 24
+            const std::int64_t mu_q16 = (b.shape == RigidShapeKind::Sphere)
+                                            ? static_cast<std::int64_t>(b.friction_u16 / 24u)
+                                            : static_cast<std::int64_t>(b.friction_u16);
+            const std::int64_t max_fric_um = math::mul_q16(normal_corr_um[i], mu_q16);
+            if (slip_um <= max_fric_um) {
+                // Static friction threshold holds: eliminate tangential slip completely
+                pos_um[i].x -= dp_t.x;
+                pos_um[i].y -= dp_t.y;
+                pos_um[i].z -= dp_t.z;
+            } else if (max_fric_um > 0) {
+                // Dynamic Coulomb friction opposes slip by mu * delta_x_n
+                pos_um[i].x -= static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.x, max_fric_um), wide_from_i64(slip_um)).lo);
+                pos_um[i].y -= static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.y, max_fric_um), wide_from_i64(slip_um)).lo);
+                pos_um[i].z -= static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.z, max_fric_um), wide_from_i64(slip_um)).lo);
+            }
+        }
+
+        // 3. XPBD velocity update (vel_mm_s = delta_um * 1000 / sub_us) + normal restitution & sleep clamp
         for (std::size_t i = 0; i < bodies.size(); ++i) {
             auto& b = bodies[i];
             if (!is_dynamic(b)) continue;
-            const std::int64_t pre_vy = b.vel_mm_s.y;
+            const Vec3Mm pre_vel = b.vel_mm_s;
             b.vel_mm_s.x = ((pos_um[i].x - prev_um[i].x) * 1000LL) / sub_us;
             b.vel_mm_s.y = ((pos_um[i].y - prev_um[i].y) * 1000LL) / sub_us;
             b.vel_mm_s.z = ((pos_um[i].z - prev_um[i].z) * 1000LL) / sub_us;
 
-            if (b.grounded) {
-                if (pre_vy < -1'200LL && b.restitution_u16 > 0) {
-                    b.vel_mm_s.y = std::max<std::int64_t>(b.vel_mm_s.y, math::mul_q16(-pre_vy, b.restitution_u16));
-                } else if (b.vel_mm_s.y < 0) {
-                    b.vel_mm_s.y = 0;
+            if (had_terrain_contact[i]) {
+                const Vec3Mm n = contact_normal_q16[i];
+                const std::int64_t v_n_pre = (pre_vel.x * n.x + pre_vel.y * n.y + pre_vel.z * n.z) / 65536LL;
+                const std::int64_t v_n_cur = (b.vel_mm_s.x * n.x + b.vel_mm_s.y * n.y + b.vel_mm_s.z * n.z) / 65536LL;
+                if (v_n_pre < -1'200LL && b.restitution_u16 > 0) {
+                    const std::int64_t target_vn = math::mul_q16(-v_n_pre, b.restitution_u16);
+                    if (target_vn > v_n_cur) {
+                        const std::int64_t dv_n = target_vn - v_n_cur;
+                        b.vel_mm_s.x += math::mul_q16(dv_n, n.x);
+                        b.vel_mm_s.y += math::mul_q16(dv_n, n.y);
+                        b.vel_mm_s.z += math::mul_q16(dv_n, n.z);
+                    }
+                } else {
+                    // Cancel both residual inward penetration and spurious Baumgarte outward pop-out velocity along n
+                    b.vel_mm_s.x -= math::mul_q16(v_n_cur, n.x);
+                    b.vel_mm_s.y -= math::mul_q16(v_n_cur, n.y);
+                    b.vel_mm_s.z -= math::mul_q16(v_n_cur, n.z);
                 }
+            }
+            if (b.grounded) {
                 if (b.shape == RigidShapeKind::Sphere) {
                     const std::int64_t r_mm = std::max<std::int64_t>(20LL, b.half_extents_mm.x);
                     // No-slip rolling coupling: omega = (n x v) / r => wx = +vz/r, wz = -vx/r (mrad/s = mm/s * 1000 /

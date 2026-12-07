@@ -1648,6 +1648,391 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(o2_ch1 == o2_ch0 && o2_grid1 == o2_grid0, "1,000-tick O2 conservation drift!");
         }
     }
+
+    // 4.13 Commit H Appendix 5 Conformance Suite (AP5-B10, AP5-B12, AP5-B13, AP5-D4, AP5-E4, AP5-E5)
+    {
+        // A. AP5-E4: Exhaustive 6-mode PhysicsWorld::move_character verification
+        {
+            auto flat0_sdf = [](Vec3Mm p) -> std::int64_t { return -p.y; }; // Solid y <= 0, void y > 0
+            // 1. Stand walk (3,200 mm/s), sprint (5,400 mm/s), clearance 1,800 mm, eye 1,720 mm, Zone 1
+            physics::CharacterBody b{};
+            b.pos = QuantizedWorldPoint{0, 0, 0};
+            physics::MoveInput in{};
+            in.wish_dir_x_q16 = 65536;
+            physics::EnvironmentProbe ep{};
+            for (int t = 0; t < 20; ++t) physics::PhysicsWorld::move_character(b, in, ep, flat0_sdf, 50);
+            CHECK_MSG(b.mode == physics::LocomotionMode::Stand && b.height_mm == 1800 && b.eye_offset_mm == 1720 &&
+                          b.breathing_gas_zone == 1u && b.footstep_db == 44,
+                      "Stand constants mismatch");
+            CHECK_MSG(std::llabs(b.pos.x_mm - 3'200LL) <= 80LL,
+                      "Stand 1s walk displacement=" + std::to_string(b.pos.x_mm));
+
+            b.pos = QuantizedWorldPoint{0, 0, 0};
+            in.sprint = true;
+            for (int t = 0; t < 20; ++t) physics::PhysicsWorld::move_character(b, in, ep, flat0_sdf, 50);
+            CHECK_MSG(std::llabs(b.pos.x_mm - 5'400LL) <= 120LL,
+                      "Stand 1s sprint displacement=" + std::to_string(b.pos.x_mm));
+
+            // 2. Step-up succeeds at 450 mm and blocked at 451 mm
+            auto make_step_sdf = [](std::int64_t step_h) {
+                return [step_h](Vec3Mm p) -> std::int64_t {
+                    const std::int64_t floor_y = (p.x >= 500LL) ? step_h : 0LL;
+                    return floor_y - p.y;
+                };
+            };
+            physics::CharacterBody bs1{};
+            bs1.pos = QuantizedWorldPoint{100, 0, 0};
+            physics::MoveInput ins{};
+            ins.wish_dir_x_q16 = 65536;
+            for (int t = 0; t < 12; ++t) physics::PhysicsWorld::move_character(bs1, ins, ep, make_step_sdf(450LL), 50);
+            CHECK_MSG(bs1.pos.x_mm > 600LL && bs1.pos.y_mm >= 440LL,
+                      "450 mm step-up failed: x=" + std::to_string(bs1.pos.x_mm) + " y=" + std::to_string(bs1.pos.y_mm));
+
+            physics::CharacterBody bs2{};
+            bs2.pos = QuantizedWorldPoint{100, 0, 0};
+            for (int t = 0; t < 12; ++t) physics::PhysicsWorld::move_character(bs2, ins, ep, make_step_sdf(451LL), 50);
+            CHECK_MSG(bs2.pos.y_mm < 100LL, "451 mm step unexpectedly stepped up without Mantle!");
+
+            // 3. Crouch (1,200 mm, 1,100 mm eye, 1,850 mm/s, -12 dB -> 32 dB) & uncrouch blocked under 1.5 m ceiling
+            auto low_ceil_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.y <= 0LL) return -p.y;
+                if (p.y >= 1'500LL) return p.y - 1'500LL;
+                return -std::min(p.y, 1'500LL - p.y);
+            };
+            physics::CharacterBody bc{};
+            bc.pos = QuantizedWorldPoint{0, 0, 0};
+            physics::MoveInput inc{};
+            inc.want_crouch = true;
+            inc.wish_dir_x_q16 = 65536;
+            for (int t = 0; t < 20; ++t) physics::PhysicsWorld::move_character(bc, inc, ep, low_ceil_sdf, 50);
+            CHECK_MSG(bc.mode == physics::LocomotionMode::Crouch && bc.height_mm == 1200 && bc.eye_offset_mm == 1100 &&
+                          bc.footstep_db == 32 && std::llabs(bc.pos.x_mm - 1'850LL) <= 80LL,
+                      "Crouch constants/speed mismatch: x=" + std::to_string(bc.pos.x_mm));
+            // Release crouch under 1.5 m ceiling -> must remain crouched (cannot stand into 1.5 m ceiling!)
+            inc.want_crouch = false;
+            inc.wish_dir_x_q16 = 0;
+            physics::PhysicsWorld::move_character(bc, inc, ep, low_ceil_sdf, 50);
+            CHECK_MSG(bc.mode == physics::LocomotionMode::Crouch, "Uncrouch succeeded under 1.5 m ceiling!");
+
+            // 4. Crawl (680 mm, 520 mm eye, 950 mm/s, Zone 0)
+            physics::CharacterBody bcr{};
+            bcr.pos = QuantizedWorldPoint{0, 0, 0};
+            physics::MoveInput incr{};
+            incr.want_crawl = true;
+            incr.wish_dir_x_q16 = 65536;
+            for (int t = 0; t < 20; ++t) physics::PhysicsWorld::move_character(bcr, incr, ep, flat0_sdf, 50);
+            CHECK_MSG(bcr.mode == physics::LocomotionMode::Crawl && bcr.height_mm == 680 && bcr.eye_offset_mm == 520 &&
+                          bcr.breathing_gas_zone == 0u && std::llabs(bcr.pos.x_mm - 950LL) <= 60LL,
+                      "Crawl constants/speed mismatch: x=" + std::to_string(bcr.pos.x_mm));
+
+            // 5. Climb (1,400 mm/s), rough-rock slope boundaries (64/65/92/93 deg) & Mohs (2.9/3.0), stamina regen
+            auto void_sdf = [](Vec3Mm) -> std::int64_t { return -10'000LL; };
+            physics::CharacterBody bcl{};
+            bcl.pos = QuantizedWorldPoint{0, 5'000, 0};
+            physics::MoveInput incl{};
+            incl.want_climb = true;
+            incl.wish_dir_y_q16 = 65536;
+            physics::EnvironmentProbe ep_lad{};
+            ep_lad.near_ladder = true;
+            for (int t = 0; t < 20; ++t) physics::PhysicsWorld::move_character(bcl, incl, ep_lad, void_sdf, 50);
+            CHECK_MSG(bcl.mode == physics::LocomotionMode::Climb && std::llabs(bcl.pos.y_mm - 6'400LL) <= 80LL,
+                      "Climb 1s ascent=" + std::to_string(bcl.pos.y_mm - 5'000LL));
+
+            auto test_rough = [&](std::int32_t slope, std::int64_t mohs_q16) -> bool {
+                physics::CharacterBody br{};
+                br.pos = QuantizedWorldPoint{0, 5'000, 0};
+                br.stamina_ms = 5'000;
+                physics::EnvironmentProbe er{};
+                er.wall_slope_deg = slope;
+                er.rock_mohs_q16 = mohs_q16;
+                physics::PhysicsWorld::move_character(br, incl, er, void_sdf, 50);
+                return br.mode == physics::LocomotionMode::Climb;
+            };
+            CHECK(!test_rough(64, 196'608LL));
+            CHECK(test_rough(65, 196'608LL));
+            CHECK(test_rough(92, 196'608LL));
+            CHECK(!test_rough(93, 196'608LL));
+            CHECK(!test_rough(80, 190'054LL)); // 2.9 Mohs < 3.0
+            CHECK(test_rough(80, 196'608LL));  // exact 3.0 Mohs
+
+            // Smooth multi-tick Mantle at 1,350 mm vs rejected at 1,351 mm
+            auto make_ledge_sdf = [](std::int64_t lh) {
+                return [lh](Vec3Mm p) -> std::int64_t {
+                    const std::int64_t fy = (p.x >= 400LL) ? lh : 0LL;
+                    return fy - p.y;
+                };
+            };
+            physics::CharacterBody bm1{};
+            bm1.pos = QuantizedWorldPoint{100, 0, 0};
+            physics::MoveInput inm{};
+            inm.wish_dir_x_q16 = 65536;
+            inm.want_climb = true;
+            physics::EnvironmentProbe ep_mantle{};
+            ep_mantle.near_ladder = true;
+            bool saw_mantle = false;
+            std::int64_t max_step_dy = 0;
+            for (int t = 0; t < 16; ++t) {
+                const std::int64_t py0 = bm1.pos.y_mm;
+                physics::PhysicsWorld::move_character(bm1, inm, ep_mantle, make_ledge_sdf(1'350LL), 50);
+                if (bm1.mantled_this_step) saw_mantle = true;
+                max_step_dy = std::max(max_step_dy, std::llabs(bm1.pos.y_mm - py0));
+            }
+            CHECK_MSG(saw_mantle && bm1.pos.y_mm >= 1'300LL && max_step_dy > 0LL && max_step_dy <= 600LL,
+                      "Smooth 1,350 mm mantle failed: saw=" + std::to_string(saw_mantle) +
+                          " y=" + std::to_string(bm1.pos.y_mm) + " max_dy=" + std::to_string(max_step_dy));
+            physics::CharacterBody bm2{};
+            bm2.pos = QuantizedWorldPoint{100, 0, 0};
+            for (int t = 0; t < 16; ++t)
+                physics::PhysicsWorld::move_character(bm2, inm, ep_mantle, make_ledge_sdf(1'351LL), 50);
+            CHECK_MSG(bm2.pos.y_mm < 200LL, "1,351 mm wall unexpectedly mantled!");
+
+            // 6. Swim 100-tick buoyancy stability (eye at water_y + 280 mm, zero chatter) + 2,200 mm/s + current drift
+            physics::CharacterBody bsw{};
+            bsw.pos = QuantizedWorldPoint{0, 6'000, 0};
+            physics::EnvironmentProbe esw{};
+            esw.water_y_mm = 8'000LL;
+            physics::MoveInput insw{};
+            bool all_swim = true;
+            for (int t = 0; t < 100; ++t) {
+                physics::PhysicsWorld::move_character(bsw, insw, esw, flat0_sdf, 50);
+                if (bsw.mode != physics::LocomotionMode::Swim) all_swim = false;
+            }
+            const std::int64_t rest_eye = bsw.pos.y_mm + bsw.eye_offset_mm;
+            CHECK_MSG(all_swim && std::llabs(rest_eye - (esw.water_y_mm + 280LL)) <= 15LL,
+                      "Swim buoyancy stability failed: all_swim=" + std::to_string(all_swim) +
+                          " rest_eye=" + std::to_string(rest_eye));
+            esw.water_current_mm_s = Vec3Mm{1'200, 0, 0};
+            const std::int64_t x_before_curr = bsw.pos.x_mm;
+            for (int t = 0; t < 20; ++t) physics::PhysicsWorld::move_character(bsw, insw, esw, flat0_sdf, 50);
+            CHECK_MSG(bsw.pos.x_mm > x_before_curr + 800LL, "Swim water_current_mm_s drift not applied!");
+
+            // 7. SubmergedDive air-bell refill threshold (139 vs 140 permille) & missing-floor sentinel (does not snap to 0)
+            physics::CharacterBody bdv{};
+            bdv.pos = QuantizedWorldPoint{0, 2'000, 0};
+            bdv.pulmonary_o2_ms = 20'000;
+            physics::EnvironmentProbe edv{};
+            edv.water_y_mm = 8'000LL;
+            edv.in_sealed_air_bell = true;
+            edv.air_bell_o2_permille = 139;
+            physics::MoveInput indv{};
+            indv.want_dive = true;
+            physics::PhysicsWorld::move_character(bdv, indv, edv, flat0_sdf, 50);
+            CHECK(bdv.pulmonary_o2_ms < 20'000);
+            edv.air_bell_o2_permille = 140;
+            physics::PhysicsWorld::move_character(bdv, indv, edv, flat0_sdf, 50);
+            CHECK(bdv.pulmonary_o2_ms == 45'000);
+
+            physics::CharacterBody bfall{};
+            bfall.pos = QuantizedWorldPoint{0, -5'000, 0};
+            physics::MoveInput infall{};
+            physics::PhysicsWorld::move_character(bfall, infall, ep, void_sdf, 50);
+            CHECK_MSG(bfall.pos.y_mm < -5'000LL && !bfall.grounded,
+                      "Missing floor sentinel snapped body to y=0! y=" + std::to_string(bfall.pos.y_mm));
+        }
+
+        // B. AP5-B12, AP5-B13, AP5-E5: Sphere buoyancy, dry-air drag fix, Coulomb 20-deg slope, XPBD compliance & strut
+        {
+            // 1. Sphere density 0.5 floats half-submerged within 5% (AP5-B12)
+            std::array<physics::RigidBodyMm, 1> buoy_sph{};
+            buoy_sph[0].id = 100;
+            buoy_sph[0].shape = physics::RigidShapeKind::Sphere;
+            buoy_sph[0].pos_mm = Vec3Mm{0, 9'600, 0};
+            buoy_sph[0].half_extents_mm = Vec3Mm{500, 500, 500}; // R = 0.5 m -> V = 523.6 L
+            buoy_sph[0].mass_g = 261'800;                         // rho = 0.5 g/mL -> half-submerged at y = water_y
+            buoy_sph[0].cross_section_cm2 = 7'854;
+            std::span<physics::XpbdDistanceConstraintMm> no_c{};
+            for (int t = 0; t < 240; ++t) {
+                physics::PhysicsWorld::step_rigid_bodies_and_constraints(buoy_sph, no_c, nullptr, 50, Vec3Mm{},
+                                                                         10'000LL);
+            }
+            CHECK_MSG(std::llabs(buoy_sph[0].pos_mm.y - 10'000LL) <= 25LL,
+                      "Density-0.5 sphere failed to float half-submerged (AP5-B12): y=" +
+                          std::to_string(buoy_sph[0].pos_mm.y));
+
+            // 2. Dry-air crate above water is NOT dragged horizontally by flood_vel_mm_s
+            std::array<physics::RigidBodyMm, 1> dry_box{};
+            dry_box[0].id = 101;
+            dry_box[0].shape = physics::RigidShapeKind::Box;
+            dry_box[0].pos_mm = Vec3Mm{0, 10'250, 0};
+            dry_box[0].half_extents_mm = Vec3Mm{250, 250, 250};
+            dry_box[0].mass_g = 10'000;
+            dry_box[0].cross_section_cm2 = 2'500;
+            for (int t = 0; t < 40; ++t) {
+                physics::PhysicsWorld::step_rigid_bodies_and_constraints(dry_box, no_c, flat_floor_sdf, 25,
+                                                                         Vec3Mm{2'000, 0, 0}, 5'000LL);
+            }
+            CHECK_MSG(dry_box[0].pos_mm.x == 0LL,
+                      "Dry box in air was dragged by flood_vel_mm_s! x=" + std::to_string(dry_box[0].pos_mm.x));
+
+            // 3. True Coulomb friction on 20-deg slope: mu=0.6 stays at rest, mu=0.2 slides (AP5-B13)
+            // Normal of 20-deg slope facing (+X, +Y): n = (sin 20, cos 20) = (0.34202, 0.93969)
+            // Exact Lipschitz-1 signed distance (solid below plane): sdf(x,y) = -(x*0.34202 + y*0.93969)
+            auto slope20_sdf = [](Vec3Mm p) -> std::int64_t {
+                return -((p.x * 342'020LL + p.y * 939'693LL) / 1'000'000LL);
+            };
+            // Support radius of 250 mm cube along n=(0.34202, 0.93969) is 250*(0.34202+0.93969) = 320.4 mm
+            // Place center at (0, 341 mm) -> resting right on slope surface
+            std::array<physics::RigidBodyMm, 2> slope_boxes{};
+            slope_boxes[0].id = 102;
+            slope_boxes[0].shape = physics::RigidShapeKind::Box;
+            slope_boxes[0].pos_mm = Vec3Mm{0, 342, 0};
+            slope_boxes[0].half_extents_mm = Vec3Mm{250, 250, 250};
+            slope_boxes[0].mass_g = 10'000;
+            slope_boxes[0].friction_u16 = 39'322u; // mu = 0.60 > tan(20 deg) = 0.364 -> static hold!
+
+            slope_boxes[1].id = 103;
+            slope_boxes[1].shape = physics::RigidShapeKind::Box;
+            slope_boxes[1].pos_mm = Vec3Mm{0, 342, 5'000};
+            slope_boxes[1].half_extents_mm = Vec3Mm{250, 250, 250};
+            slope_boxes[1].mass_g = 10'000;
+            slope_boxes[1].friction_u16 = 13'107u; // mu = 0.20 < tan(20 deg) = 0.364 -> slides!
+
+            for (int t = 0; t < 40; ++t) {
+                physics::PhysicsWorld::step_rigid_bodies_and_constraints(slope_boxes, no_c, slope20_sdf, 25);
+            }
+            CHECK_MSG(std::llabs(slope_boxes[0].pos_mm.x) <= 3LL,
+                      "High-friction box (mu=0.6) slid on 20-deg slope (AP5-B13): x=" +
+                          std::to_string(slope_boxes[0].pos_mm.x));
+            CHECK_MSG(slope_boxes[1].pos_mm.x >= 120LL,
+                      "Low-friction box (mu=0.2) failed to slide on 20-deg slope (AP5-B13): x=" +
+                          std::to_string(slope_boxes[1].pos_mm.x));
+
+            // 4. True XPBD compliant rope stretch (~9.8 mm for 10 kg at 100 mm/kN), tension band ~98,100 mN & bilateral strut
+            std::array<physics::RigidBodyMm, 1> cr_body{};
+            cr_body[0].id = 104;
+            cr_body[0].shape = physics::RigidShapeKind::Sphere;
+            cr_body[0].pos_mm = Vec3Mm{0, 12'990, 0};
+            cr_body[0].half_extents_mm = Vec3Mm{150, 150, 150};
+            cr_body[0].mass_g = 10'000; // 98.1 N = 0.0981 kN
+            std::array<physics::XpbdDistanceConstraintMm, 1> cr_rope{};
+            cr_rope[0].body_a = 0;
+            cr_rope[0].anchor_to_world = true;
+            cr_rope[0].world_anchor_mm = Vec3Mm{0, 15'000, 0};
+            cr_rope[0].rest_length_mm = 2'000;
+            cr_rope[0].compliance_mm_per_kN = 100; // Static equilibrium stretch = 9.81 mm -> y ~= 12,990 mm
+            cr_rope[0].unilateral_rope = true;
+            for (int t = 0; t < 60; ++t) {
+                physics::PhysicsWorld::step_rigid_bodies_and_constraints(cr_body, cr_rope, nullptr, 25);
+            }
+            const std::int64_t stretch_mm = (15'000LL - cr_body[0].pos_mm.y) - 2'000LL;
+            CHECK_MSG(stretch_mm >= 6LL && stretch_mm <= 14LL && cr_rope[0].tension_mN >= 90'000LL &&
+                          cr_rope[0].tension_mN <= 106'000LL,
+                      "XPBD compliant rope stretch/tension mismatch: stretch=" + std::to_string(stretch_mm) +
+                          " T=" + std::to_string(cr_rope[0].tension_mN));
+
+            // Bilateral strut resists compression
+            std::array<physics::RigidBodyMm, 2> strut_bodies{};
+            strut_bodies[0].id = 105;
+            strut_bodies[0].kinematic = true;
+            strut_bodies[0].pos_mm = Vec3Mm{0, 10'000, 0};
+            strut_bodies[1].id = 106;
+            strut_bodies[1].pos_mm = Vec3Mm{0, 10'800, 0}; // Compressed 200 mm inside 1,000 mm strut
+            strut_bodies[1].mass_g = 5'000;
+            std::array<physics::XpbdDistanceConstraintMm, 1> strut{};
+            strut[0].body_a = 0;
+            strut[0].body_b = 1;
+            strut[0].anchor_to_world = false;
+            strut[0].rest_length_mm = 1'000;
+            strut[0].compliance_mm_per_kN = 0;
+            strut[0].unilateral_rope = false;
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(strut_bodies, strut, nullptr, 25);
+            CHECK_MSG(std::llabs((strut_bodies[1].pos_mm.y - strut_bodies[0].pos_mm.y) - 1'000LL) <= 15LL,
+                      "Bilateral strut failed to resist compression: dy=" +
+                          std::to_string(strut_bodies[1].pos_mm.y - strut_bodies[0].pos_mm.y));
+
+            // 5. Restitution bounce, exact principal inertia & exact impulse angular velocity
+            std::array<physics::RigidBodyMm, 1> bouncer{};
+            bouncer[0].id = 107;
+            bouncer[0].shape = physics::RigidShapeKind::Sphere;
+            bouncer[0].pos_mm = Vec3Mm{0, 10'300, 0};
+            bouncer[0].vel_mm_s = Vec3Mm{0, -4'000, 0};
+            bouncer[0].half_extents_mm = Vec3Mm{200, 200, 200};
+            bouncer[0].mass_g = 5'000;
+            bouncer[0].restitution_u16 = 39'322u; // e = 0.6
+            physics::PhysicsWorld::step_rigid_bodies_and_constraints(bouncer, no_c, flat_floor_sdf, 50);
+            CHECK_MSG(bouncer[0].vel_mm_s.y > 1'500LL,
+                      "Elastic bounce failed: vy=" + std::to_string(bouncer[0].vel_mm_s.y));
+
+            // Exact sphere inertia: I = (2/5) * m * r^2 = (2/5) * 5000 * 200^2 = 80,000,000 g*mm^2
+            const Vec3Mm i_sph = physics::PhysicsWorld::compute_principal_inertia_g_mm2(bouncer[0]);
+            CHECK(i_sph.x == 80'000'000LL && i_sph.y == 80'000'000LL && i_sph.z == 80'000'000LL);
+            bouncer[0].ang_vel_mrad_s = Vec3Mm{};
+            // Apply J = (0, 8000, 0) mN*s at r = (100, 0, 0) mm -> L_z = 800,000 mm*mN*s -> d_wz = 8e11 / 8e7 = 10,000 mrad/s
+            physics::PhysicsWorld::apply_impulse_at_offset_mm(bouncer[0], Vec3Mm{0, 8'000, 0}, Vec3Mm{100, 0, 0});
+            CHECK_MSG(bouncer[0].ang_vel_mrad_s.z == 10'000LL,
+                      "Exact angular impulse mismatch: wz=" + std::to_string(bouncer[0].ang_vel_mrad_s.z));
+        }
+
+        // C. AP5-B10 & AP5-D4: Tier 2 navigation staircase, 2m chasm, 600mm crawl tube, resident predicate & Tier 1 corridor
+        {
+            const std::uint8_t c_walk = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+            const std::uint8_t c_crawl = static_cast<std::uint8_t>(world::TraversalCapability::Crawl);
+            const std::uint8_t c_fly = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
+
+            // 1. Staircase rising 4 steps (+512 mm per +512 mm in X): Walk-only MUST succeed!
+            auto stair_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return 1000LL;
+                const std::int64_t step_idx = std::clamp<std::int64_t>((p.x - 1024LL) / 512LL, 0LL, 4LL);
+                const std::int64_t floor_y = (p.x >= 1024LL) ? (step_idx * 512LL) : 0LL;
+                return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
+            };
+            const auto stair_path = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 2304, 1024}, c_walk, stair_sdf, -1'000'000LL, 2048u);
+            CHECK_MSG(stair_path.found && stair_path.waypoints_mm.size() >= 6u,
+                      "Walk-only agent failed to climb 512 mm staircase (AP5-B10)!");
+
+            // 2. 2 m wide chasm (pit floor at y = -3500 mm): Walk-only MUST FAIL, Fly MUST SUCCEED!
+            auto chasm_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 4096) return 1000LL;
+                const bool in_gap = (p.x >= 1536 && p.x <= 3584);
+                const std::int64_t floor_y = in_gap ? -3500LL : 0LL;
+                return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
+            };
+            const auto chasm_walk = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{4608, 256, 1024}, c_walk, chasm_sdf, -1'000'000LL, 2048u);
+            const auto chasm_fly = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{4608, 256, 1024}, c_fly, chasm_sdf, -1'000'000LL, 2048u);
+            CHECK_MSG(!chasm_walk.found && chasm_fly.found,
+                      "2 m chasm check failed: walk=" + std::to_string(chasm_walk.found) +
+                          " fly=" + std::to_string(chasm_fly.found));
+
+            // 3. 600 mm tall crawl tube (floor y=0, ceiling y=600): Walk-only FAILS, Crawl SUCCEEDS!
+            auto tube_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 4096) return 1000LL;
+                if (p.y <= 0LL) return -p.y + 400LL;
+                if (p.x >= 1024 && p.x <= 3072 && p.y >= 600LL) return p.y - 600LL + 400LL;
+                if (p.y >= 3000LL) return p.y - 3000LL + 400LL;
+                return -500LL;
+            };
+            const auto tube_walk = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{3584, 256, 1024}, c_walk, tube_sdf, -1'000'000LL, 2048u);
+            const auto tube_crawl = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{3584, 256, 1024}, c_crawl, tube_sdf, -1'000'000LL, 2048u);
+            CHECK_MSG(!tube_walk.found && tube_crawl.found,
+                      "600 mm crawl tube check failed: walk=" + std::to_string(tube_walk.found) +
+                          " crawl=" + std::to_string(tube_crawl.found));
+
+            // 4. Resident-chunk predicate & Tier 1 macro corridor restriction (AP5-B10, AP5-D4)
+            auto corridor_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.y <= 0LL) return -p.y + 400LL;
+                if (p.y >= 3000LL) return p.y - 3000LL + 400LL;
+                return -500LL;
+            };
+            const Vec3Mm s_c0{31'744, 256, 16'384}; // chunk (0,0,0)
+            const Vec3Mm g_c1{33'792, 256, 16'384}; // chunk (1,0,0)
+            auto only_c0 = [](ChunkCoord3D cc) { return cc == ChunkCoord3D{0, 0, 0}; };
+            auto c0_and_c1 = [](ChunkCoord3D cc) {
+                return cc == ChunkCoord3D{0, 0, 0} || cc == ChunkCoord3D{1, 0, 0};
+            };
+            CHECK(!navigation::NavigationRuntime::find_local_path_3d(s_c0, g_c1, c_walk, corridor_sdf, -1'000'000LL,
+                                                                     1024u, only_c0)
+                       .found);
+            const std::vector<ChunkCoord3D> macro_corr = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}};
+            const auto corr_ok = navigation::NavigationRuntime::find_local_path_3d(
+                s_c0, g_c1, c_walk, corridor_sdf, -1'000'000LL, 1024u, c0_and_c1, &macro_corr);
+            CHECK_MSG(corr_ok.found, "Tier 1 macro-corridor guided Tier 2 path failed!");
+        }
+    }
 }
 
 } // namespace islwe::tests

@@ -342,6 +342,34 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.in_sealed_air_bell = head_in_air_bell;
     eprobe.air_bell_o2_permille = ch_o2_permille;
 
+    // Populate EnvironmentProbe::water_current_mm_s from active FlashFloodGrid cell or river channel (AP5-D1)
+    eprobe.water_current_mm_s = Vec3Mm{};
+    if (attached_world_ != nullptr) {
+        if (auto sit = attached_world_->Hcal.surge_grids.find(phys_chunk);
+            sit != attached_world_->Hcal.surge_grids.end() && sit->second.active) {
+            const auto& sg = sit->second;
+            const std::int64_t lx_c_mm = auth_char_body_.pos.x_mm - phys_chunk.x * kChunkExtentMm;
+            const std::int64_t lz_c_mm = auth_char_body_.pos.z_mm - phys_chunk.z * kChunkExtentMm;
+            const int gx = std::clamp(static_cast<int>(floor_div(lx_c_mm, 1024LL)), 0, 31);
+            const int gz = std::clamp(static_cast<int>(floor_div(lz_c_mm, 1024LL)), 0, 31);
+            const std::size_t idx = static_cast<std::size_t>(gz) * 32u + static_cast<std::size_t>(gx);
+            const std::int64_t cell_mL = sg.water_mL[idx];
+            if (cell_mL > 1049LL) {
+                const std::int64_t depth_mm = std::max<std::int64_t>(50LL, cell_mL / 1049LL);
+                const std::int64_t net_fx =
+                    static_cast<std::int64_t>(sg.flux_e_mL[idx]) - static_cast<std::int64_t>(sg.flux_w_mL[idx]);
+                const std::int64_t net_fz =
+                    static_cast<std::int64_t>(sg.flux_s_mL[idx]) - static_cast<std::int64_t>(sg.flux_n_mL[idx]);
+                eprobe.water_current_mm_s.x = std::clamp<std::int64_t>((net_fx * 20LL) / depth_mm, -12'000LL, 12'000LL);
+                eprobe.water_current_mm_s.z = std::clamp<std::int64_t>((net_fz * 20LL) / depth_mm, -12'000LL, 12'000LL);
+            }
+        }
+    }
+    if (eprobe.water_current_mm_s.x == 0 && eprobe.water_current_mm_s.z == 0 && cp->has_water &&
+        cp->archetype == ChunkArchetype::SubterraneanSettlement) {
+        eprobe.water_current_mm_s.x = 1350LL;
+    }
+
     // Build authoritative MoveInput (with stagger & wade scaling)
     const float stagger_mult = (ctrl.stagger_timer_s > 0.0f) ? 0.38f : 1.0f;
     const std::int64_t water_depth_pre_mm = cp->has_water ? (eff_wy_mm - auth_char_body_.pos.y_mm) : 0LL;
@@ -776,6 +804,9 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                                    floor_div(player_mm.z, kChunkExtentMm)};
     const ChunkCoord3D goal_chunk{floor_div(goal_mm.x, kChunkExtentMm), floor_div(goal_mm.y, kChunkExtentMm),
                                   floor_div(goal_mm.z, kChunkExtentMm)};
+    std::set<ChunkCoord3D> macro_corridor_set;
+    macro_corridor_set.insert(start_chunk);
+    macro_corridor_set.insert(goal_chunk);
     if (start_chunk != goal_chunk) {
         std::set<ChunkCoord3D> explored_chunks;
         explored_chunks.insert(start_chunk);
@@ -820,6 +851,8 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
             st.message = "[BEACON] No explored chunk corridor connects your position to the Checkpoint Breadcrumb!";
             return st;
         }
+        // Tier 1 macro portal-graph path guides fine explored-graph search (AP5-D4)
+        for (const auto& mc : macro.chunks) macro_corridor_set.insert(mc);
     }
 
     // Find nearest explored nodes to player & breadcrumb
@@ -884,6 +917,10 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         const auto& u_node = explored_nodes_[static_cast<std::size_t>(cur.u)];
         for (std::uint32_t v_u32 : u_node.neighbors) {
             const auto& v_node = explored_nodes_[v_u32];
+            const ChunkCoord3D v_chunk{floor_div(v_node.pos_mm.x, kChunkExtentMm),
+                                       floor_div(v_node.pos_mm.y, kChunkExtentMm),
+                                       floor_div(v_node.pos_mm.z, kChunkExtentMm)};
+            const double corridor_mult = (macro_corridor_set.count(v_chunk) == 0u) ? 2.5 : 1.0;
             const double dx_m = static_cast<double>(v_node.pos_mm.x - u_node.pos_mm.x) * 0.001;
             const double dy_m = static_cast<double>(v_node.pos_mm.y - u_node.pos_mm.y) * 0.001;
             const double dz_m = static_cast<double>(v_node.pos_mm.z - u_node.pos_mm.z) * 0.001;
@@ -894,8 +931,8 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                                       (dy_m <= 1.35 && dy_m >= -4.20 && (dy_m <= 0.52 || dy_m <= dh_m * 1.15));
             if (!can_traverse) continue;
 
-            const double step_mm =
-                std::sqrt(dx_m * dx_m + dy_m * dy_m + dz_m * dz_m) * 1000.0 * ((dy_m > 0.35) ? 1.18 : 1.0);
+            const double step_mm = std::sqrt(dx_m * dx_m + dy_m * dy_m + dz_m * dz_m) * 1000.0 *
+                                   ((dy_m > 0.35) ? 1.18 : 1.0) * corridor_mult;
             const double ng = cur.g + step_mm;
             if (ng < best_g[v_u32]) {
                 best_g[v_u32] = ng;

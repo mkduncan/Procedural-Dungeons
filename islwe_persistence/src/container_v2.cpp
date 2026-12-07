@@ -2569,11 +2569,54 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         segs.push_back(std::move(s));
     }
 
-    // 4. Optional DerivedCache (Derivable — excluded from world_checkpoint_hash)
+    // 4. Optional DerivedCache (Real Derivable Gcal/M/S cache — excluded from world_checkpoint_hash, AP5-C2)
     if (include_derivable_cache) {
         JsonValue dc = JsonValue::object();
-        dc["cached_geology_chunks"] = static_cast<std::int64_t>(w.Gcal.chunk_cache.size());
-        dc["cached_topology_nodes"] = static_cast<std::int64_t>(w.Gamma.nodes.size());
+        dc["schema"] = "DCV1";
+        JsonValue g_arr = JsonValue::array();
+        for (const auto& [cc, gs] : w.Gcal.chunk_cache) {
+            JsonValue e = JsonValue::object();
+            e["cx"] = cc.x;
+            e["cy"] = cc.y;
+            e["cz"] = cc.z;
+            e["rock"] = static_cast<std::int64_t>(gs.primary_rock_id);
+            e["regime"] = static_cast<std::int64_t>(gs.depth_regime);
+            e["intrusion"] = gs.has_intrusion;
+            e["fault"] = gs.has_fault;
+            e["ore"] = gs.has_ore;
+            e["mag_mdeg"] = static_cast<std::int64_t>(gs.mag_deflection_mdeg);
+            g_arr.mutable_array().push_back(std::move(e));
+        }
+        dc["geology_chunks"] = std::move(g_arr);
+
+        JsonValue m_arr = JsonValue::array();
+        for (const auto& [cc, mp] : w.M.chunks) {
+            JsonValue e = JsonValue::object();
+            e["cx"] = cc.x;
+            e["cy"] = cc.y;
+            e["cz"] = cc.z;
+            e["wet"] = static_cast<std::int64_t>(mp.wetness_u16);
+            e["ochre"] = static_cast<std::int64_t>(mp.yellowboy_ochre_u16);
+            e["soot"] = static_cast<std::int64_t>(mp.soot_u16);
+            e["ox"] = static_cast<std::int64_t>(mp.oxidation_u16);
+            e["sheen"] = static_cast<std::int64_t>(mp.flowstone_sheen_u16);
+            m_arr.mutable_array().push_back(std::move(e));
+        }
+        dc["surface_materials"] = std::move(m_arr);
+
+        JsonValue s_arr = JsonValue::array();
+        for (const auto& [cc, se] : w.S.chunks) {
+            JsonValue e = JsonValue::object();
+            e["cx"] = cc.x;
+            e["cy"] = cc.y;
+            e["cz"] = cc.z;
+            e["culture"] = static_cast<std::int64_t>(se.culture);
+            e["motif"] = static_cast<std::int64_t>(se.masonry_motif);
+            e["mode"] = static_cast<std::int64_t>(se.musical_mode);
+            s_arr.mutable_array().push_back(std::move(e));
+        }
+        dc["cultural_styles"] = std::move(s_arr);
+
         const std::string dc_json = dc.to_canonical_json();
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::DerivedCache;
@@ -2602,13 +2645,111 @@ Result<world::World> SaveContainer::load_world_snapshot() const {
     auto w_res = deserialize_authoritative_channels(seed, wid, *ck_res);
     if (!w_res) return std::unexpected(w_res.error());
 
-    // Cross-check RuleConfig segment if present
-    auto rc_res = read_segment(SegmentTypeV2::RuleConfig, wid);
-    if (rc_res) {
+    // Strictly verify RuleConfig segment against checkpoint rules if present in directory (AP5-C3)
+    std::uint8_t wid_bytes[16];
+    encode_stable_id_le(wid_bytes, wid);
+    bool has_rule_seg = false;
+    bool has_derived_seg = false;
+    for (const auto& e : directory_) {
+        if (std::memcmp(e.scope_id, wid_bytes, 16u) != 0) continue;
+        if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::RuleConfig)) has_rule_seg = true;
+        if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::DerivedCache)) has_derived_seg = true;
+    }
+    if (has_rule_seg) {
+        auto rc_res = read_segment(SegmentTypeV2::RuleConfig, wid);
+        if (!rc_res) return std::unexpected(rc_res.error());
         const std::string_view sv(reinterpret_cast<const char*>(rc_res->data()), rc_res->size());
         auto parsed = parse_json(sv, limits_);
         if (!parsed || !parsed->is_object()) {
             return std::unexpected(Error{FailureKind::SchemaFailure, "corrupt RuleConfig segment", "container_v2"});
+        }
+        const auto& obj = parsed->as_object();
+        const std::string exp_id_hex = hex_encode(w_res->Omega.rules.identity_hash);
+        const std::string exp_gp_hex = hex_encode(w_res->Omega.rules.gameplay_hash);
+        if (auto it = obj.find("preset_id");
+            it == obj.end() || !it->second.is_string() ||
+            it->second.as_string() != w_res->Omega.rules.identity.preset_id) {
+            return std::unexpected(Error{FailureKind::ChecksumFailure,
+                                         "RuleConfig preset_id mismatches checkpoint", "container_v2"});
+        }
+        if (auto it = obj.find("identity_hash");
+            it == obj.end() || !it->second.is_string() || it->second.as_string() != exp_id_hex) {
+            return std::unexpected(Error{FailureKind::ChecksumFailure,
+                                         "RuleConfig identity_hash mismatches checkpoint", "container_v2"});
+        }
+        if (auto it = obj.find("gameplay_hash");
+            it == obj.end() || !it->second.is_string() || it->second.as_string() != exp_gp_hex) {
+            return std::unexpected(Error{FailureKind::ChecksumFailure,
+                                         "RuleConfig gameplay_hash mismatches checkpoint", "container_v2"});
+        }
+    }
+
+    // Hydrate optional Derivable Gcal/M/S caches when present (cleanly omitted after drop_derivable_caches, AP5-C2)
+    if (has_derived_seg) {
+        auto dc_res = read_segment(SegmentTypeV2::DerivedCache, wid);
+        if (dc_res) {
+            const std::string_view sv(reinterpret_cast<const char*>(dc_res->data()), dc_res->size());
+            if (auto parsed = parse_json(sv, limits_); parsed && parsed->is_object()) {
+                const auto& obj = parsed->as_object();
+                if (auto git = obj.find("geology_chunks"); git != obj.end() && git->second.is_array()) {
+                    for (const auto& item : git->second.as_array()) {
+                        if (!item.is_object()) continue;
+                        const auto& o = item.as_object();
+                        if (!o.count("cx") || !o.count("cy") || !o.count("cz")) continue;
+                        ChunkCoord3D cc{o.at("cx").as_int(), o.at("cy").as_int(), o.at("cz").as_int()};
+                        world::GeologySummaryEntry gs{};
+                        gs.chunk = cc;
+                        if (o.count("rock") && o.at("rock").is_int())
+                            gs.primary_rock_id = static_cast<std::uint8_t>(std::clamp<std::int64_t>(o.at("rock").as_int(), 1, 12));
+                        if (o.count("regime") && o.at("regime").is_int())
+                            gs.depth_regime = static_cast<std::uint8_t>(std::clamp<std::int64_t>(o.at("regime").as_int(), 0, 5));
+                        if (o.count("intrusion") && o.at("intrusion").is_bool()) gs.has_intrusion = o.at("intrusion").as_bool();
+                        if (o.count("fault") && o.at("fault").is_bool()) gs.has_fault = o.at("fault").as_bool();
+                        if (o.count("ore") && o.at("ore").is_bool()) gs.has_ore = o.at("ore").as_bool();
+                        if (o.count("mag_mdeg") && o.at("mag_mdeg").is_int())
+                            gs.mag_deflection_mdeg = static_cast<std::int32_t>(o.at("mag_mdeg").as_int());
+                        w_res->Gcal.chunk_cache[cc] = gs;
+                    }
+                }
+                if (auto mit = obj.find("surface_materials"); mit != obj.end() && mit->second.is_array()) {
+                    for (const auto& item : mit->second.as_array()) {
+                        if (!item.is_object()) continue;
+                        const auto& o = item.as_object();
+                        if (!o.count("cx") || !o.count("cy") || !o.count("cz")) continue;
+                        ChunkCoord3D cc{o.at("cx").as_int(), o.at("cy").as_int(), o.at("cz").as_int()};
+                        world::SurfacePatchState mp{};
+                        mp.chunk = cc;
+                        if (o.count("wet") && o.at("wet").is_int())
+                            mp.wetness_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(o.at("wet").as_int(), 0, 65535));
+                        if (o.count("ochre") && o.at("ochre").is_int())
+                            mp.yellowboy_ochre_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(o.at("ochre").as_int(), 0, 65535));
+                        if (o.count("soot") && o.at("soot").is_int())
+                            mp.soot_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(o.at("soot").as_int(), 0, 65535));
+                        if (o.count("ox") && o.at("ox").is_int())
+                            mp.oxidation_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(o.at("ox").as_int(), 0, 65535));
+                        if (o.count("sheen") && o.at("sheen").is_int())
+                            mp.flowstone_sheen_u16 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(o.at("sheen").as_int(), 0, 65535));
+                        w_res->M.chunks[cc] = mp;
+                    }
+                }
+                if (auto sit = obj.find("cultural_styles"); sit != obj.end() && sit->second.is_array()) {
+                    for (const auto& item : sit->second.as_array()) {
+                        if (!item.is_object()) continue;
+                        const auto& o = item.as_object();
+                        if (!o.count("cx") || !o.count("cy") || !o.count("cz")) continue;
+                        ChunkCoord3D cc{o.at("cx").as_int(), o.at("cy").as_int(), o.at("cz").as_int()};
+                        world::CulturalStyleEntry se{};
+                        se.chunk = cc;
+                        if (o.count("culture") && o.at("culture").is_int())
+                            se.culture = static_cast<world::CultureId>(std::clamp<std::int64_t>(o.at("culture").as_int(), 0, 2));
+                        if (o.count("motif") && o.at("motif").is_int())
+                            se.masonry_motif = static_cast<std::uint8_t>(std::clamp<std::int64_t>(o.at("motif").as_int(), 0, 255));
+                        if (o.count("mode") && o.at("mode").is_int())
+                            se.musical_mode = static_cast<std::uint8_t>(std::clamp<std::int64_t>(o.at("mode").as_int(), 0, 255));
+                        w_res->S.chunks[cc] = se;
+                    }
+                }
+            }
         }
     }
     return w_res;

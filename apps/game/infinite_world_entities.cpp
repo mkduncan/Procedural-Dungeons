@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 
 namespace islwe::runtime {
 
@@ -43,11 +44,16 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
     std::vector<WorldInteractiveEntity> ents_work;
     std::vector<ThrownProjectile> projs_copy;
+    std::set<ChunkCoord3D> resident_chunks_snap;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         flush_pending_spawns_locked();
         ents_work = entities_;
         projs_copy = projectiles_;
+        for (const auto& [rc, rp] : plans_) {
+            (void)rp;
+            resident_chunks_snap.insert(rc);
+        }
     }
 
     // Check if any hostile EchoStalker is active nearby (suppresses cave-cricket chirps per §10.2 #6)
@@ -85,9 +91,36 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         };
 
         const std::uint8_t cap = static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-                                 static_cast<std::uint8_t>(world::TraversalCapability::Climb);
+                                 static_cast<std::uint8_t>(world::TraversalCapability::Crawl) |
+                                 ((e.kind == InteractiveKind::HostilePredator)
+                                      ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
+                                      : std::uint8_t{0u});
         const std::int64_t wy_mm = home_p.has_water ? effective_chunk_water_mm(home_p) : -1'000'000'000LL;
-        const auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u);
+        const ChunkCoord3D s_chunk{floor_div(s_mm.x, kChunkExtentMm), floor_div(s_mm.y, kChunkExtentMm),
+                                   floor_div(s_mm.z, kChunkExtentMm)};
+        const ChunkCoord3D g_chunk{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
+                                   floor_div(g_mm.z, kChunkExtentMm)};
+        auto resident_fn = [&](ChunkCoord3D cc) -> bool { return resident_chunks_snap.count(cc) > 0u; };
+        std::vector<ChunkCoord3D> corridor{s_chunk};
+        if (!(s_chunk == g_chunk)) {
+            auto portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
+                if (!resident_fn(from)) return 0u;
+                const auto fp = ensure_plan(from.x, from.y, from.z);
+                bool open = false;
+                if (axis == 0) open = (dir > 0) ? fp->portal_e : fp->portal_w;
+                else if (axis == 1) open = (dir > 0) ? fp->portal_up : fp->portal_down;
+                else open = (dir > 0) ? fp->portal_s : fp->portal_n;
+                if (!open) return 0u;
+                return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
+                                   : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+            };
+            const auto macro =
+                navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
+            if (macro.found) corridor = macro.chunks;
+            else corridor.push_back(g_chunk);
+        }
+        const auto astar = navigation::NavigationRuntime::find_local_path_3d(
+            s_mm, g_mm, cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
 
         if (astar.found && astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;

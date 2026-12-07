@@ -896,6 +896,310 @@ void gate_6_persistence_crash_recovery_sandbox() {
         }
     }
 
+    // 6.10 Commit H Appendix 5 Persistence Conformance Suite (AP5-C1..C3, AP5-E1..E3, AP5-E6, AP5-E7, A-05)
+    {
+        // A. AP5-E1: Exact Golden Byte Vectors for LzBlock (3 fixed inputs) & V2 Container Binary Layouts
+        {
+            const std::vector<std::uint8_t> lz_empty = persistence::lz_block_compress({});
+            CHECK(lz_empty.empty());
+
+            const std::array<std::uint8_t, 5> in_lit = {'I', 'S', 'L', 'W', 'E'};
+            const std::vector<std::uint8_t> exp_lit = {0x50, 0x49, 0x53, 0x4C, 0x57, 0x45};
+            CHECK_MSG(persistence::lz_block_compress(in_lit) == exp_lit, "LzBlock golden literal vector mismatch!");
+
+            const std::array<std::uint8_t, 16> in_run = {'A', 'A', 'A', 'A', 'A', 'A', 'A', 'A',
+                                                         'A', 'A', 'A', 'A', 'A', 'A', 'A', 'A'};
+            const std::vector<std::uint8_t> exp_run = {0x1B, 0x41, 0x01, 0x00, 0x00};
+            CHECK_MSG(persistence::lz_block_compress(in_run) == exp_run, "LzBlock golden run vector mismatch!");
+
+            const std::array<std::uint8_t, 12> in_rep = {'A', 'B', 'C', 'D', 'A', 'B', 'C', 'D', 'A', 'B', 'C', 'D'};
+            const std::vector<std::uint8_t> exp_rep = {0x44, 0x41, 0x42, 0x43, 0x44, 0x04, 0x00, 0x00};
+            CHECK_MSG(persistence::lz_block_compress(in_rep) == exp_rep, "LzBlock golden repeat vector mismatch!");
+
+            // Fixed 192B header + 64B record header + 116B directory entry + 128B superblock byte-for-byte check
+            const auto gpath = tmp_dir / "golden_v2_layout.islwe";
+            const WorldId gwid{0x0123456789ABCDEFull, 0xFEDCBA9876543210ull};
+            const Seed128 gseed{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+            Blake3Hash gcmh{}, ggbh{};
+            gcmh.fill(0x11u);
+            ggbh.fill(0x22u);
+            auto gsc = persistence::SaveContainer::create_new(gpath, gwid, gseed, gcmh, ggbh);
+            CHECK(gsc.has_value());
+            if (gsc) {
+                persistence::SegmentWriteSpec sp{};
+                sp.segment_type = persistence::SegmentTypeV2::DeltaArchive;
+                sp.scope_id = gwid;
+                sp.logical_sequence = 7ull;
+                sp.state_class = world::StateClass::Authoritative;
+                sp.flags = 0u;
+                sp.codec = persistence::CodecIdV2::None;
+                sp.raw_payload = {'H', 'E', 'L', 'L', 'O'};
+                const auto gsb = gsc->commit_transaction({sp});
+                CHECK(gsb.has_value());
+
+                std::ifstream rf(gpath, std::ios::binary);
+                const std::vector<std::uint8_t> fbytes((std::istreambuf_iterator<char>(rf)),
+                                                       std::istreambuf_iterator<char>());
+                CHECK(fbytes.size() >= 192u + 64u);
+                // Verify exact header byte positions & little-endian world_id (hi_le then lo_le)
+                const std::array<std::uint8_t, 8> exp_magic = {'I', 'S', 'L', 'W', 'E', 'W', 'L', 'D'};
+                const std::array<std::uint8_t, 16> exp_wid = {0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01,
+                                                              0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE};
+                CHECK(std::memcmp(fbytes.data() + 0x000, exp_magic.data(), 8u) == 0);
+                CHECK(decode_u32_le(fbytes.data() + 0x008) == 2u);
+                CHECK(decode_u32_le(fbytes.data() + 0x00C) == 192u);
+                CHECK(decode_u32_le(fbytes.data() + 0x010) == 0u);
+                CHECK(decode_u32_le(fbytes.data() + 0x014) == 0x01020304u);
+                CHECK(std::memcmp(fbytes.data() + 0x018, exp_wid.data(), 16u) == 0);
+                CHECK(std::memcmp(fbytes.data() + 0x028, gseed.data(), 16u) == 0);
+                CHECK(std::memcmp(fbytes.data() + 0x038, gcmh.data(), 32u) == 0);
+                CHECK(std::memcmp(fbytes.data() + 0x058, ggbh.data(), 32u) == 0);
+                CHECK(decode_u32_le(fbytes.data() + 0x0B8) ==
+                      crc32c(std::span<const std::uint8_t>(fbytes.data(), 0x0B8)));
+                CHECK(decode_u32_le(fbytes.data() + 0x0BC) == 0u);
+                // Verify exact 64B RecordHeader at offset 192 (TxBegin)
+                CHECK(decode_u32_le(fbytes.data() + 192u + 0x00) == persistence::kRecordMagicV2);
+                CHECK(decode_u16_le(fbytes.data() + 192u + 0x04) == static_cast<std::uint16_t>(persistence::RecordTypeV2::TxBegin));
+                CHECK(decode_u16_le(fbytes.data() + 192u + 0x06) == 64u);
+                CHECK(decode_u32_le(fbytes.data() + 192u + 0x08) == 1u);
+                CHECK(decode_u64_le(fbytes.data() + 192u + 0x10) == 1ull);
+                // Verify exact 128B Superblock payload at superblock_a_offset
+                const std::uint64_t sb_off = decode_u64_le(fbytes.data() + 0x078);
+                CHECK(sb_off >= 192ull && sb_off + 64u + 128u <= fbytes.size());
+                CHECK(decode_u32_le(fbytes.data() + sb_off) == persistence::kRecordMagicV2);
+                CHECK(decode_u64_le(fbytes.data() + sb_off + 0x18) == 128ull);
+                CHECK(decode_u64_le(fbytes.data() + sb_off + 0x20) == 128ull);
+                // Independent verification of world_checkpoint_hash preimage for our single fixed entry
+                std::vector<std::uint8_t> pre;
+                auto push_u32 = [&](std::uint32_t v) {
+                    std::uint8_t t[4];
+                    encode_u32_le(t, v);
+                    pre.insert(pre.end(), t, t + 4);
+                };
+                auto push_u64 = [&](std::uint64_t v) {
+                    std::uint8_t t[8];
+                    encode_u64_le(t, v);
+                    pre.insert(pre.end(), t, t + 8);
+                };
+                push_u64(1ull);
+                push_u32(static_cast<std::uint32_t>(persistence::SegmentTypeV2::DeltaArchive));
+                pre.insert(pre.end(), exp_wid.begin(), exp_wid.end());
+                push_u64(7ull);
+                pre.push_back(static_cast<std::uint8_t>(world::StateClass::Authoritative));
+                push_u32(0u);
+                const Blake3Hash sem_h = blake3_hash(std::span<const std::uint8_t>(sp.raw_payload));
+                pre.insert(pre.end(), sem_h.begin(), sem_h.end());
+                const Blake3Hash exp_chk = blake3_hash(pre);
+                CHECK_MSG(gsc->world_checkpoint_hash() == exp_chk, "Golden world_checkpoint_hash preimage mismatch!");
+
+                // AP5-C1: Opening container with non-default header hashes flags manifest/generator mismatch cleanly
+                persistence::RecoveryReport hrep{};
+                auto gopen = persistence::SaveContainer::open_existing(gpath, ParserLimits{}, &hrep);
+                CHECK(gopen.has_value() && hrep.manifest_hash_mismatch && hrep.generator_hash_mismatch &&
+                      !hrep.legacy_zero_hashes);
+            }
+        }
+
+        // B. AP5-E2: Exhaustive Negative Parsing Tests (every validated header, record, directory & superblock field)
+        {
+            const auto npath = tmp_dir / "neg_base.islwe";
+            auto nsc = persistence::SaveContainer::create_new(npath, WorldId{77, 88}, seed);
+            CHECK(nsc.has_value());
+            persistence::SegmentWriteSpec nsp{};
+            nsp.segment_type = persistence::SegmentTypeV2::DeltaArchive;
+            nsp.scope_id = WorldId{77, 88};
+            nsp.logical_sequence = 1ull;
+            nsp.state_class = world::StateClass::Authoritative;
+            nsp.codec = persistence::CodecIdV2::None;
+            nsp.raw_payload = {'T', 'E', 'S', 'T', '1', '2', '3', '4'};
+            CHECK(nsc->commit_transaction({nsp}).has_value());
+
+            std::ifstream rf(npath, std::ios::binary);
+            const std::vector<std::uint8_t> good((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
+            auto fix_hdr_crc = [](std::vector<std::uint8_t>& buf) {
+                const std::uint32_t c = crc32c(std::span<const std::uint8_t>(buf.data(), 0x0B8));
+                encode_u32_le(buf.data() + 0x0B8, c);
+            };
+            // Helper: invalidate tail superblock so header error is tested directly without reverse-scan rescue
+            auto strip_tail_sb = [](std::vector<std::uint8_t>& buf) {
+                const std::uint64_t sb_off = decode_u64_le(buf.data() + 0x078);
+                if (sb_off + 4u <= buf.size()) buf[static_cast<std::size_t>(sb_off)] ^= 0xFFu;
+            };
+
+            // 1. Bad magic
+            {
+                auto b = good;
+                strip_tail_sb(b);
+                b[0] = 'X';
+                fix_hdr_crc(b);
+                CHECK(!persistence::SaveContainer::open_from_bytes(b).has_value());
+            }
+            // 2. Unsupported container version (v99 -> SchemaFailure distinct from CRC corruption!)
+            {
+                auto b = good;
+                encode_u32_le(b.data() + 0x008, 99u);
+                fix_hdr_crc(b);
+                auto r = persistence::SaveContainer::open_from_bytes(b);
+                CHECK_MSG(!r.has_value() && r.error().kind == FailureKind::SchemaFailure,
+                          "Unsupported container version must fail with SchemaFailure!");
+            }
+            // 3. Bad header size (191), bad endian marker, non-zero trailer (0x0BC)
+            {
+                auto b1 = good;
+                strip_tail_sb(b1);
+                encode_u32_le(b1.data() + 0x00C, 191u);
+                fix_hdr_crc(b1);
+                CHECK(!persistence::SaveContainer::open_from_bytes(b1).has_value());
+
+                auto b2 = good;
+                strip_tail_sb(b2);
+                encode_u32_le(b2.data() + 0x014, 0x04030201u);
+                fix_hdr_crc(b2);
+                CHECK(!persistence::SaveContainer::open_from_bytes(b2).has_value());
+
+                auto b3 = good;
+                strip_tail_sb(b3);
+                encode_u32_le(b3.data() + 0x0BC, 1u);
+                CHECK(!persistence::SaveContainer::open_from_bytes(b3).has_value());
+            }
+            // 4. Superblock record-header corruptions: bad magic, type 0/7, codec 3, header_bytes 63, schema 2, 127B sb
+            {
+                const std::uint64_t sb_off = decode_u64_le(good.data() + 0x078);
+                auto mutate_sb = [&](std::size_t rel, std::uint32_t val, bool is16) {
+                    auto b = good;
+                    if (is16) encode_u16_le(b.data() + sb_off + rel, static_cast<std::uint16_t>(val));
+                    else encode_u32_le(b.data() + sb_off + rel, val);
+                    return persistence::SaveContainer::open_from_bytes(b).has_value();
+                };
+                CHECK(!mutate_sb(0x00, 0xDEADBEEFu, false)); // bad record magic
+                CHECK(!mutate_sb(0x04, 0u, true));           // record type 0
+                CHECK(!mutate_sb(0x04, 7u, true));           // record type 7
+                CHECK(!mutate_sb(0x06, 63u, true));          // header_bytes 63
+                CHECK(!mutate_sb(0x08, 2u, false));          // schema_version 2
+                CHECK(!mutate_sb(0x28, 3u, false));          // codec 3
+                // 127-byte superblock with recomputed valid CRC & BLAKE3 prefix
+                auto b127 = good;
+                encode_u64_le(b127.data() + sb_off + 0x18, 127ull);
+                encode_u64_le(b127.data() + sb_off + 0x20, 127ull);
+                const auto p127 = std::span<const std::uint8_t>(b127.data() + sb_off + 64u, 127u);
+                encode_u32_le(b127.data() + sb_off + 0x2C, crc32c(p127));
+                const auto h127 = blake3_hash(p127);
+                std::memcpy(b127.data() + sb_off + 0x30, h127.data(), 16u);
+                CHECK(!persistence::SaveContainer::open_from_bytes(b127).has_value());
+
+                // BLAKE3 prefix mismatch WITH VALID CRC32C!
+                auto b_b3 = good;
+                b_b3[static_cast<std::size_t>(sb_off + 0x30)] ^= 0xFFu;
+                CHECK(!persistence::SaveContainer::open_from_bytes(b_b3).has_value());
+
+                // Directory hash mismatch WITH VALID CRC32C & VALID BLAKE3 prefix on superblock!
+                auto b_dh = good;
+                b_dh[static_cast<std::size_t>(sb_off + 64u + 0x38)] ^= 0xFFu; // flip directory_hash inside SB payload
+                const auto sp_sb = std::span<const std::uint8_t>(b_dh.data() + sb_off + 64u, 128u);
+                encode_u32_le(b_dh.data() + sb_off + 0x2C, crc32c(sp_sb));
+                const auto h_sb = blake3_hash(sp_sb);
+                std::memcpy(b_dh.data() + sb_off + 0x30, h_sb.data(), 16u);
+                CHECK(!persistence::SaveContainer::open_from_bytes(b_dh).has_value());
+            }
+        }
+
+        // C. AP5-E3: Malformed LZ Streams & 100,000-byte zero-run round-trip
+        {
+            const std::array<std::uint8_t, 5> bad_zero_off = {0x10, 'A', 0x00, 0x00, 0x00};
+            CHECK(!persistence::lz_block_decompress(bad_zero_off, 5u).has_value());
+            const std::array<std::uint8_t, 5> bad_oob_off = {0x10, 'A', 0x05, 0x00, 0x00};
+            CHECK(!persistence::lz_block_decompress(bad_oob_off, 5u).has_value());
+            const std::array<std::uint8_t, 2> bad_trunc_lit = {0x50, 'A'};
+            CHECK(!persistence::lz_block_decompress(bad_trunc_lit, 5u).has_value());
+            const std::array<std::uint8_t, 2> bad_trunc_ext = {0xF0, 0xFF};
+            CHECK(!persistence::lz_block_decompress(bad_trunc_ext, 300u).has_value());
+            const std::array<std::uint8_t, 6> short_raw = {0x50, 'I', 'S', 'L', 'W', 'E'};
+            CHECK(!persistence::lz_block_decompress(short_raw, 4u).has_value());
+            CHECK(!persistence::lz_block_decompress(short_raw, 6u).has_value());
+
+            std::vector<std::uint8_t> zeros_100k(100'000u, 0u);
+            const auto zcomp = persistence::framed_lz_block_compress(zeros_100k);
+            const auto zdecomp = persistence::framed_lz_block_decompress(zcomp, zeros_100k.size());
+            CHECK_MSG(zdecomp.has_value() && *zdecomp == zeros_100k, "100,000 zero-byte FramedLzBlock round-trip failed!");
+        }
+
+        // D. AP5-C2, AP5-C3, AP5-E6, AP5-E7: Real DerivedCache round-trip, RuleConfig tamper check, 25-save compact & 100-tick identity
+        {
+            world::World wfull = world::World::create(seed, rs);
+            simulation::run_world_genesis(wfull, 150u);
+            wfull.Gcal.chunk_cache[ChunkCoord3D{0, 0, 0}] =
+                world::GeologySummaryEntry{ChunkCoord3D{0, 0, 0}, 4, 2, false, true, true, 140};
+            wfull.M.chunks[ChunkCoord3D{0, 0, 0}] =
+                world::SurfacePatchState{ChunkCoord3D{0, 0, 0}, 40'000, 3'000, 12'000, 5'000, 9'000};
+            wfull.S.chunks[ChunkCoord3D{0, 0, 0}] =
+                world::CulturalStyleEntry{ChunkCoord3D{0, 0, 0}, world::CultureId::Deepfolk, 2, 1};
+
+            const auto dc_path = tmp_dir / "derived_and_rules_verify.islwe";
+            auto dsc = persistence::SaveContainer::create_new(dc_path, wfull.Omega.world_id, seed);
+            CHECK(dsc.has_value() && dsc->save_world_snapshot(wfull, true).has_value());
+            const auto hash_with_dc = dsc->world_checkpoint_hash();
+
+            // Hydrate DerivedCache on load (AP5-C2)
+            auto dopen = persistence::SaveContainer::open_existing(dc_path);
+            CHECK(dopen.has_value());
+            auto wloaded = dopen->load_world_snapshot();
+            CHECK(wloaded.has_value());
+            if (wloaded) {
+                CHECK(wloaded->Gcal.chunk_cache.count(ChunkCoord3D{0, 0, 0}) == 1u &&
+                      wloaded->Gcal.chunk_cache.at(ChunkCoord3D{0, 0, 0}).primary_rock_id == 4u &&
+                      wloaded->Gcal.chunk_cache.at(ChunkCoord3D{0, 0, 0}).mag_deflection_mdeg == 140);
+                CHECK(wloaded->M.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u &&
+                      wloaded->M.chunks.at(ChunkCoord3D{0, 0, 0}).soot_u16 == 12'000u);
+                CHECK(wloaded->S.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u &&
+                      wloaded->S.chunks.at(ChunkCoord3D{0, 0, 0}).culture == world::CultureId::Deepfolk);
+                // AP5-E7: Stepping original & loaded world 100 ticks yields bit-identical authoritative hashes
+                world::World w_orig_step = wfull;
+                world::World w_load_step = *wloaded;
+                for (int t = 0; t < 100; ++t) {
+                    simulation::step_world_tick(w_orig_step, 50);
+                    simulation::step_world_tick(w_load_step, 50);
+                }
+                CHECK_MSG(w_orig_step.compute_authoritative_hash() == w_load_step.compute_authoritative_hash(),
+                          "Post-load 100-tick simulation diverged from original world (AP5-E7)!");
+            }
+
+            // Dropping DerivedCache preserves world_checkpoint_hash & omits Gcal cache cleanly
+            CHECK(dopen->drop_derivable_caches().has_value());
+            CHECK(dopen->world_checkpoint_hash() == hash_with_dc);
+            auto wdropped = dopen->load_world_snapshot();
+            CHECK(wdropped.has_value() && wdropped->Gcal.chunk_cache.empty());
+
+            // AP5-C3: Tampered RuleConfig segment (wrong preset_id) MUST be rejected by load_world_snapshot
+            persistence::SegmentWriteSpec bad_rc{};
+            bad_rc.segment_type = persistence::SegmentTypeV2::RuleConfig;
+            bad_rc.scope_id = wfull.Omega.world_id;
+            bad_rc.logical_sequence = 999ull;
+            bad_rc.state_class = world::StateClass::Authoritative;
+            bad_rc.codec = persistence::CodecIdV2::None;
+            const std::string bad_json = "{\"gameplay_hash\":\"00\",\"identity_hash\":\"00\",\"preset_id\":\"tampered\"}";
+            bad_rc.raw_payload.assign(bad_json.begin(), bad_json.end());
+            CHECK(dopen->commit_transaction({bad_rc}).has_value());
+            auto wtampered = dopen->load_world_snapshot();
+            CHECK_MSG(!wtampered.has_value() && wtampered.error().kind == FailureKind::ChecksumFailure,
+                      "Tampered RuleConfig segment was not rejected on load (AP5-C3)!");
+
+            // AP5-D2 / AP5-E6: 25 repeated saves with periodic atomic compact() keep file size bounded
+            const auto cpath = tmp_dir / "bounded_compact_saves.islwe";
+            auto csc = persistence::SaveContainer::create_new(cpath, wfull.Omega.world_id, seed);
+            CHECK(csc.has_value() && csc->save_world_snapshot(wfull, false).has_value());
+            const auto one_save_bytes = std::filesystem::file_size(cpath);
+            for (int s = 0; s < 25; ++s) {
+                simulation::step_world_tick(wfull, 50);
+                CHECK(csc->save_world_snapshot(wfull, false).has_value());
+                if ((s + 1) % 8 == 0) CHECK(csc->compact().has_value());
+            }
+            const auto final_bytes = std::filesystem::file_size(cpath);
+            CHECK_MSG(final_bytes < one_save_bytes * 6u,
+                      "Periodic compact() failed to bound file growth: one=" + std::to_string(one_save_bytes) +
+                          " final=" + std::to_string(final_bytes));
+        }
+    }
+
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
