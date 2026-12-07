@@ -270,6 +270,18 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(res_a.rejected[0].proposer_id == p_lo.proposer_id);
         CHECK(res_a.accepted.size() == res_b.accepted.size() && res_a.rejected.size() == res_b.rejected.size());
         CHECK(res_a.accepted[0].proposer_id == res_b.accepted[0].proposer_id);
+
+        // Non-exclusive proposal overlapping accepted exclusive spatial AABB must be rejected (AP2-B10)
+        world::StateProposal p_non_excl{};
+        p_non_excl.proposer_id = StableId{4, 1};
+        p_non_excl.priority = 120u;
+        p_non_excl.sequence = 1u;
+        p_non_excl.conflict_aabb = AabbMm{{200, 200, 200}, {800, 800, 800}};
+        p_non_excl.exclusive_spatial = false;
+        p_non_excl.payload_tag = "overlap_non_excl";
+        const auto res_ne = world::resolve_proposals_deterministic({p_non_excl, p_hi});
+        CHECK(res_ne.accepted.size() == 1u && res_ne.accepted[0].proposer_id == p_hi.proposer_id);
+        CHECK(res_ne.rejected.size() == 1u && res_ne.rejected[0].proposer_id == p_non_excl.proposer_id);
     }
 
     // 5.10 Fixed 20 Hz Timestep Invariance across 30 / 60 / 144 FPS Schedules + Catch-up Cap (Part A §3, AP1-B3)

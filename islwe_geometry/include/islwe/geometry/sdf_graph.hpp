@@ -118,6 +118,7 @@ public:
     [[nodiscard]] const SdfNode& node(NodeId id) const noexcept { return nodes_[id]; }
 
 private:
+    [[nodiscard]] std::int64_t node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept;
     [[nodiscard]] std::int64_t eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_mm, const WorldKey* warp_key,
                                          std::uint64_t* pruned_count) const noexcept;
     [[nodiscard]] std::int64_t eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper_bound_mm,

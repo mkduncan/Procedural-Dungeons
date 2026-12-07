@@ -25,29 +25,46 @@ std::uint64_t HistoryChannel::append_event(WorldTime t, WorldEventType type, Sta
 }
 
 ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> proposals) {
-    // Strictly sort by (priority DESC, proposer_id ASC, sequence ASC) (§5.2)
-    std::sort(proposals.begin(), proposals.end(), [](const StateProposal& a, const StateProposal& b) {
+    // Strictly stable-sort by (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC) (§5.2, AP2-B10)
+    std::stable_sort(proposals.begin(), proposals.end(), [](const StateProposal& a, const StateProposal& b) {
         if (a.priority != b.priority) return a.priority > b.priority;
         if (a.proposer_id != b.proposer_id) return a.proposer_id < b.proposer_id;
-        return a.sequence < b.sequence;
+        if (a.sequence != b.sequence) return a.sequence < b.sequence;
+        if (a.scope_id != b.scope_id) return a.scope_id < b.scope_id;
+        return a.payload_tag < b.payload_tag;
     });
 
     ProposalResolution res{};
-    std::vector<AabbMm> reserved;
+    std::vector<AabbMm> reserved_exclusive;
+    std::vector<AabbMm> claimed_any;
     for (auto& p : proposals) {
         bool conflict = false;
-        if (p.exclusive_spatial) {
-            for (const auto& box : reserved) {
+        const bool has_box = !p.conflict_aabb.empty();
+        if (has_box) {
+            // Reject ANY proposal (exclusive OR non-exclusive) overlapping an already-accepted exclusive AABB
+            for (const auto& box : reserved_exclusive) {
                 if (box.intersects(p.conflict_aabb)) {
                     conflict = true;
                     break;
+                }
+            }
+            // Reject an exclusive proposal overlapping a higher-priority accepted non-empty spatial claim
+            if (!conflict && p.exclusive_spatial) {
+                for (const auto& box : claimed_any) {
+                    if (box.intersects(p.conflict_aabb)) {
+                        conflict = true;
+                        break;
+                    }
                 }
             }
         }
         if (conflict) {
             res.rejected.push_back(std::move(p));
         } else {
-            if (p.exclusive_spatial) reserved.push_back(p.conflict_aabb);
+            if (has_box) {
+                claimed_any.push_back(p.conflict_aabb);
+                if (p.exclusive_spatial) reserved_exclusive.push_back(p.conflict_aabb);
+            }
             res.accepted.push_back(std::move(p));
         }
     }

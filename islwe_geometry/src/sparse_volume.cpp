@@ -90,20 +90,27 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
             for (int bx = bx0; bx <= bx1; ++bx) {
                 const std::size_t bi = brick_index(bx, by, bz);
                 if (tags_[bi] != BrickTag::Materialized) {
+                    const BrickTag prev_tag = tags_[bi];
                     bricks_[bi] = std::make_unique<VoxelBrick>();
                     VoxelBrick& br = *bricks_[bi];
-                    for (int vz = 0; vz < kVoxelsPerBrickAxis; ++vz) {
-                        for (int vy = 0; vy < kVoxelsPerBrickAxis; ++vy) {
-                            for (int vx = 0; vx < kVoxelsPerBrickAxis; ++vx) {
-                                const Vec3Mm vp{static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm +
-                                                                          kBrickVoxelMm / 2),
-                                                static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm +
-                                                                          kBrickVoxelMm / 2),
-                                                static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
-                                                                          kBrickVoxelMm / 2)};
-                                const std::size_t vi = voxel_index(vx, vy, vz);
-                                br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : 16384LL);
-                                br.mat_id[vi] = 0;
+                    if (prev_tag == BrickTag::HomogeneousSolid || prev_tag == BrickTag::HomogeneousVoid) {
+                        const std::int16_t fill_d = (prev_tag == BrickTag::HomogeneousSolid) ? 16384 : -16384;
+                        br.dist_mm.fill(fill_d);
+                        br.mat_id.fill(0);
+                    } else {
+                        for (int vz = 0; vz < kVoxelsPerBrickAxis; ++vz) {
+                            for (int vy = 0; vy < kVoxelsPerBrickAxis; ++vy) {
+                                for (int vx = 0; vx < kVoxelsPerBrickAxis; ++vx) {
+                                    const Vec3Mm vp{static_cast<std::int64_t>(bx * kBrickExtentMm + vx * kBrickVoxelMm +
+                                                                              kBrickVoxelMm / 2),
+                                                    static_cast<std::int64_t>(by * kBrickExtentMm + vy * kBrickVoxelMm +
+                                                                              kBrickVoxelMm / 2),
+                                                    static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
+                                                                              kBrickVoxelMm / 2)};
+                                    const std::size_t vi = voxel_index(vx, vy, vz);
+                                    br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : 16384LL);
+                                    br.mat_id[vi] = 0;
+                                }
                             }
                         }
                     }
@@ -150,6 +157,25 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                             }
                         }
                     }
+                }
+
+                // Collapse uniform far-solid / far-void bricks to HomogeneousSolid / HomogeneousVoid and free RAM (§4.3, AP2-C21)
+                bool all_solid = true;
+                bool all_void = true;
+                for (std::size_t vi = 0; vi < br.dist_mm.size(); ++vi) {
+                    if (br.mat_id[vi] != 0) {
+                        all_solid = false;
+                        all_void = false;
+                        break;
+                    }
+                    if (br.dist_mm[vi] < 16384) all_solid = false;
+                    if (br.dist_mm[vi] > -16384) all_void = false;
+                    if (!all_solid && !all_void) break;
+                }
+                if (all_solid || all_void) {
+                    bricks_[bi].reset();
+                    tags_[bi] = all_solid ? BrickTag::HomogeneousSolid : BrickTag::HomogeneousVoid;
+                    if (materialized_count_ > 0) --materialized_count_;
                 }
             }
         }

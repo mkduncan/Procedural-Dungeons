@@ -6,6 +6,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -20,6 +21,16 @@ enum class StreamableKind : std::uint8_t {
     ChunkMeshLod1 = 2,
     SparseBricks = 3,
     NavTile = 4,
+    ChunkMeshLod2 = 5,
+};
+
+struct PortalConnectivityMask {
+    bool west{false};
+    bool east{false};
+    bool down{false};
+    bool up{false};
+    bool north{false};
+    bool south{false};
 };
 
 enum class StreamState : std::uint8_t {
@@ -66,6 +77,8 @@ public:
     void begin_frame(std::uint64_t frame_index) noexcept { frame_ = frame_index; }
     void request(const StreamItemKey& key, bool pin = false);
     void set_pinned(const StreamItemKey& key, bool pin);
+    void invalidate(const StreamItemKey& key);
+    void clear();
 
     // Transitions Queued -> Loading (returns keys ready for worker thread execution)
     [[nodiscard]] std::vector<StreamItemKey> pop_queued(std::size_t max_batch);
@@ -73,11 +86,20 @@ public:
     // Worker marks item Loading -> ReadyToCommit
     void mark_ready_to_commit(const StreamItemKey& key, std::size_t bytes_used);
 
+    // Marks an already-built item directly Resident (e.g. synchronous teleport fill)
+    void mark_resident(const StreamItemKey& key, std::size_t bytes_used, bool pin = false);
+
     // Main-thread barrier atomically promotes ReadyToCommit -> Resident
     std::size_t commit_barrier();
 
     // Projects 3D velocity up to 6 chunks ahead and queues LOD0/LOD1 items
     std::vector<StreamItemKey> prefetch(const PrefetchQuery& query);
+
+    // Portal-aware velocity prefetch up to 6 chunks ahead following open chunk portals (§15.1, AP2-C18)
+    std::vector<StreamItemKey>
+    prefetch_portal_aware(const PrefetchQuery& query,
+                          const std::function<PortalConnectivityMask(ChunkCoord3D)>& portal_fn,
+                          bool include_lod2_shell = false);
 
     // Evicts non-pinned LRU items beyond budget, returning evicted keys
     std::vector<StreamItemKey> evict_to_budget();

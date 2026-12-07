@@ -75,16 +75,16 @@ SurfaceNetMesh extract_chunk_surface(
         return (static_cast<std::size_t>(z) * gs + static_cast<std::size_t>(y)) * gs + static_cast<std::size_t>(x);
     };
 
-    // 1. Sample SDF on corner lattice [0, C)^3 with conservative Lipschitz 2x2x2 interior-rock skip
+    // 1. Sample SDF on corner lattice [0, C)^3 with conservative interior-only skip
+    //    Boundary/seam skin [0..4] and [C-5..C-1] is ALWAYS directly evaluated so shared seam
+    //    cells & their gradient/AO stencils are bit-identical across all 6 chunk faces (AP2-B9).
     std::vector<float> corners(static_cast<std::size_t>(C * C * C), 16.384f);
     std::vector<std::uint8_t> sampled(static_cast<std::size_t>(C * C * C), 0u);
-    const float safe_skip_d = 5.85f * delta_m + 1.05f;
     const float interior_skip_d = 2.68f * delta_m + 0.62f;
     const float macro_skip_d = 4.95f * delta_m + 1.10f;
 
     if (lod == 0) {
-        // Tier-0 coarse 4x4x4 deep-rock skip strictly inside [7.C-8]^3 (skips 125 corners per probe with 0-ULP surface
-        // identity)
+        // Tier-0 coarse 4x4x4 deep-rock skip strictly filling [5, C-6]^3 (probes in [7, C-8]^3)
         for (int k = 7; k <= C - 8; k += 4) {
             const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
             for (int j = 7; j <= C - 8; j += 4) {
@@ -113,15 +113,13 @@ SurfaceNetMesh extract_chunk_surface(
     }
 
     if (lod <= 1) {
-        // Probe 2x2x2 centers; strictly interior cells [5.C-6]^3 use tight Lipschitz bound while
-        // boundary halo cells preserve exact 0-ULP cross-chunk seam identity.
-        for (int k = 1; k < C - 1; k += 2) {
+        // Tier-1 2x2x2 interior skip strictly filling [5, C-6]^3 (probes in [6, C-7]^3);
+        // never overwrites outer seam/halo corners [0..4] or [C-5..C-1].
+        for (int k = 6; k <= C - 7; k += 2) {
             const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
-            const bool int_z = (k >= 5 && k <= C - 6);
-            for (int j = 1; j < C - 1; j += 2) {
+            for (int j = 6; j <= C - 7; j += 2) {
                 const std::int64_t gy = chunk_origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
-                const bool int_yz = int_z && (j >= 5 && j <= C - 6);
-                for (int i = 1; i < C - 1; i += 2) {
+                for (int i = 6; i <= C - 7; i += 2) {
                     const std::size_t center_ci = cidx(i, j, k);
                     float dc = corners[center_ci];
                     if (!sampled[center_ci]) {
@@ -130,8 +128,7 @@ SurfaceNetMesh extract_chunk_surface(
                         corners[center_ci] = dc;
                         sampled[center_ci] = 1u;
                     }
-                    const float thresh = (int_yz && i >= 5 && i <= C - 6) ? interior_skip_d : safe_skip_d;
-                    if (std::fabs(dc) > thresh) {
+                    if (std::fabs(dc) > interior_skip_d) {
                         for (int dk = -1; dk <= 1; ++dk) {
                             for (int dj = -1; dj <= 1; ++dj) {
                                 for (int di = -1; di <= 1; ++di) {
@@ -163,19 +160,38 @@ SurfaceNetMesh extract_chunk_surface(
         }
     }
 
-    // Fast O(1) trilinear SDF & central-difference gradient evaluator over corners[0.C-1]^3
+    // Fast O(1) cell-local trilinear SDF & central-difference gradient evaluator over corners[0..C-1]^3.
+    // Performs integer cell-index shifting BEFORE float32 interpolation so shared seam cells at
+    // bx = 1 (next chunk) and bx = N + 1 (prev chunk) execute bit-identical IEEE-754 arithmetic (AP2-B9).
     const float* const c_ptr = corners.data();
     const std::size_t stride_y = static_cast<std::size_t>(C);
     const std::size_t stride_z = stride_y * stride_y;
-    const float max_gc = static_cast<float>(C - 1) - 1e-4f;
-    auto sample_grid = [&](float gx, float gy, float gz) noexcept -> float {
-        const float cx = std::clamp(gx, 0.0f, max_gc);
-        const float cy = std::clamp(gy, 0.0f, max_gc);
-        const float cz = std::clamp(gz, 0.0f, max_gc);
-        const int ix = static_cast<int>(cx), iy = static_cast<int>(cy), iz = static_cast<int>(cz);
-        const float fx = cx - static_cast<float>(ix);
-        const float fy = cy - static_cast<float>(iy);
-        const float fz = cz - static_cast<float>(iz);
+    auto sample_grid_rel = [&](int bx, int by, int bz, float rx, float ry, float rz) noexcept -> float {
+        auto norm_axis = [C](int b, float r, int& out_i, float& out_f) noexcept {
+            while (r < 0.0f) {
+                --b;
+                r += 1.0f;
+            }
+            while (r >= 1.0f) {
+                ++b;
+                r -= 1.0f;
+            }
+            if (b < 0) {
+                out_i = 0;
+                out_f = 0.0f;
+            } else if (b >= C - 1) {
+                out_i = C - 2;
+                out_f = 1.0f;
+            } else {
+                out_i = b;
+                out_f = r;
+            }
+        };
+        int ix = 0, iy = 0, iz = 0;
+        float fx = 0.0f, fy = 0.0f, fz = 0.0f;
+        norm_axis(bx, rx, ix, fx);
+        norm_axis(by, ry, iy, fy);
+        norm_axis(bz, rz, iz, fz);
         const float* const p = c_ptr + static_cast<std::size_t>(ix) + static_cast<std::size_t>(iy) * stride_y +
                                static_cast<std::size_t>(iz) * stride_z;
         const float c000 = p[0];
@@ -195,11 +211,11 @@ SurfaceNetMesh extract_chunk_surface(
         return c0 + (c1 - c0) * fz;
     };
 
-    auto grad_grid = [&](float gx, float gy, float gz) noexcept -> Vec3f {
+    auto grad_grid_rel = [&](int bx, int by, int bz, float rx, float ry, float rz) noexcept -> Vec3f {
         constexpr float h = 0.45f;
-        return Vec3f{sample_grid(gx + h, gy, gz) - sample_grid(gx - h, gy, gz),
-                     sample_grid(gx, gy + h, gz) - sample_grid(gx, gy - h, gz),
-                     sample_grid(gx, gy, gz + h) - sample_grid(gx, gy, gz - h)};
+        return Vec3f{sample_grid_rel(bx, by, bz, rx + h, ry, rz) - sample_grid_rel(bx, by, bz, rx - h, ry, rz),
+                     sample_grid_rel(bx, by, bz, rx, ry + h, rz) - sample_grid_rel(bx, by, bz, rx, ry - h, rz),
+                     sample_grid_rel(bx, by, bz, rx, ry, rz + h) - sample_grid_rel(bx, by, bz, rx, ry, rz - h)};
     };
 
     // 2. Hermite QEF-Regularized Dual Vertex Placement for active cells [0, N + 1]^3
@@ -231,9 +247,9 @@ SurfaceNetMesh extract_chunk_surface(
                 int n_edges = 0;
                 Vec3f mass_pt_rel{0.0f, 0.0f, 0.0f};
                 Vec3f mean_g{0.0f, 0.0f, 0.0f};
-                const float base_gx = static_cast<float>(x + 1);
-                const float base_gy = static_cast<float>(y + 1);
-                const float base_gz = static_cast<float>(z + 1);
+                const int base_bx = x + 1;
+                const int base_by = y + 1;
+                const int base_bz = z + 1;
 
                 for (int e = 0; e < 12; ++e) {
                     const int c0 = kCubeEdges[e][0];
@@ -250,7 +266,7 @@ SurfaceNetMesh extract_chunk_surface(
                     const float uz = static_cast<float>(kCornerOff[c0][2]) +
                                      static_cast<float>(kCornerOff[c1][2] - kCornerOff[c0][2]) * t;
                     const Vec3f pe_rel{ux * delta_m, uy * delta_m, uz * delta_m};
-                    const Vec3f ge = norm3(grad_grid(base_gx + ux, base_gy + uy, base_gz + uz));
+                    const Vec3f ge = norm3(grad_grid_rel(base_bx, base_by, base_bz, ux, uy, uz));
                     edge_pts_rel[n_edges] = pe_rel;
                     edge_nrm[n_edges] = ge;
                     mass_pt_rel = mass_pt_rel + pe_rel;
@@ -308,12 +324,12 @@ SurfaceNetMesh extract_chunk_surface(
                                   static_cast<float>(static_cast<double>(v_global_mm.y - chunk_origin_mm.y) * 0.001),
                                   static_cast<float>(static_cast<double>(v_global_mm.z - chunk_origin_mm.z) * 0.001)};
 
-                const float vgx = base_gx + v_rel.x * inv_delta;
-                const float vgy = base_gy + v_rel.y * inv_delta;
-                const float vgz = base_gz + v_rel.z * inv_delta;
+                const float vrx = v_rel.x * inv_delta;
+                const float vry = v_rel.y * inv_delta;
+                const float vrz = v_rel.z * inv_delta;
 
                 // Smooth inward-pointing normal n(v) = -grad f(v) / ||grad f(v)|| (pointing into f < 0 void)
-                const Vec3f grad = grad_grid(vgx, vgy, vgz);
+                const Vec3f grad = grad_grid_rel(base_bx, base_by, base_bz, vrx, vry, vrz);
                 const float g_len = std::max(len3(grad), 1e-5f);
                 const Vec3f nrm{-grad.x / g_len, -grad.y / g_len, -grad.z / g_len};
 
@@ -332,8 +348,8 @@ SurfaceNetMesh extract_chunk_surface(
                 const float step_m = step_g * delta_m;
                 float ao_accum = 0.0f;
                 for (int r = 0; r < n_rays; ++r) {
-                    const float d_samp =
-                        sample_grid(vgx + rays[r].x * step_g, vgy + rays[r].y * step_g, vgz + rays[r].z * step_g);
+                    const float d_samp = sample_grid_rel(base_bx, base_by, base_bz, vrx + rays[r].x * step_g,
+                                                         vry + rays[r].y * step_g, vrz + rays[r].z * step_g);
                     ao_accum += std::clamp(-d_samp / step_m, 0.0f, 1.0f);
                 }
                 const float ao = std::clamp(0.18f + 0.82f * (ao_accum / static_cast<float>(n_rays)), 0.18f, 1.0f);

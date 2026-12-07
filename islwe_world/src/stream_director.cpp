@@ -24,6 +24,27 @@ void StreamDirector::set_pinned(const StreamItemKey& key, bool pin) {
     }
 }
 
+void StreamDirector::invalidate(const StreamItemKey& key) {
+    auto it = slots_.find(key);
+    if (it != slots_.end()) {
+        it->second.state = StreamState::Unloaded;
+        it->second.bytes_used = 0;
+        it->second.pinned = false;
+    }
+}
+
+void StreamDirector::clear() {
+    slots_.clear();
+}
+
+void StreamDirector::mark_resident(const StreamItemKey& key, std::size_t bytes_used, bool pin) {
+    auto& slot = slots_[key];
+    slot.state = StreamState::Resident;
+    slot.last_touch_frame = frame_;
+    slot.bytes_used = bytes_used;
+    if (pin) slot.pinned = true;
+}
+
 std::vector<StreamItemKey> StreamDirector::pop_queued(std::size_t max_batch) {
     std::vector<StreamItemKey> out;
     out.reserve(max_batch);
@@ -58,23 +79,32 @@ std::size_t StreamDirector::commit_barrier() {
 }
 
 std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) {
+    return prefetch_portal_aware(query, {}, false);
+}
+
+std::vector<StreamItemKey>
+StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
+                                      const std::function<PortalConnectivityMask(ChunkCoord3D)>& portal_fn,
+                                      bool include_lod2_shell) {
     std::vector<StreamItemKey> newly_queued;
     // Unpin previous entries, then pin inner 3x3x3 LOD0 cube
     for (auto& [k, slot] : slots_) {
         slot.pinned = false;
     }
 
+    auto queue_if_new = [&](const StreamItemKey& k, bool pin) {
+        const auto st = state_of(k);
+        const bool was_new = (st == StreamState::Unrequested || st == StreamState::Unloaded);
+        request(k, pin);
+        if (was_new) newly_queued.push_back(k);
+    };
+
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
         for (std::int64_t dy = -1; dy <= 1; ++dy) {
             for (std::int64_t dx = -1; dx <= 1; ++dx) {
                 const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy, query.origin_chunk.z + dz};
-                StreamItemKey pk{StreamableKind::ChunkPlan, StableId{}, c, 0};
-                StreamItemKey mk{StreamableKind::ChunkMeshLod0, StableId{}, c, 0};
-                const bool was_new =
-                    (state_of(mk) == StreamState::Unrequested || state_of(mk) == StreamState::Unloaded);
-                request(pk, true);
-                request(mk, true);
-                if (was_new) newly_queued.push_back(mk);
+                request(StreamItemKey{StreamableKind::ChunkPlan, StableId{}, c, 0}, true);
+                queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod0, StableId{}, c, 0}, true);
             }
         }
     }
@@ -87,17 +117,27 @@ std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) 
                     if (std::abs(dx) <= 1 && std::abs(dy) <= 1 && std::abs(dz) <= 1) continue;
                     const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy,
                                          query.origin_chunk.z + dz};
-                    StreamItemKey lk{StreamableKind::ChunkMeshLod1, StableId{}, c, 1};
-                    const bool was_new =
-                        (state_of(lk) == StreamState::Unrequested || state_of(lk) == StreamState::Unloaded);
-                    request(lk, false);
-                    if (was_new) newly_queued.push_back(lk);
+                    queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod1, StableId{}, c, 1}, false);
                 }
             }
         }
     }
 
-    // Project 3D velocity up to max_ahead_chunks (default 6)
+    // Outer 7x7x5 horizon shell at LOD2 when mesh cache budget permits
+    if (include_lod2_shell) {
+        for (std::int64_t dz = -3; dz <= 3; ++dz) {
+            for (std::int64_t dy = -2; dy <= 2; ++dy) {
+                for (std::int64_t dx = -3; dx <= 3; ++dx) {
+                    if (std::abs(dx) <= 2 && std::abs(dy) <= 2 && std::abs(dz) <= 2) continue;
+                    const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy,
+                                         query.origin_chunk.z + dz};
+                    queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod2, StableId{}, c, 2}, false);
+                }
+            }
+        }
+    }
+
+    // Portal-aware velocity prefetch up to max_ahead_chunks (default 6) (§15.1, AP2-C18)
     const float spd = std::sqrt(query.vel_x_mps * query.vel_x_mps + query.vel_y_mps * query.vel_y_mps +
                                 query.vel_z_mps * query.vel_z_mps);
     if (spd > 0.25f) {
@@ -105,13 +145,47 @@ std::vector<StreamItemKey> StreamDirector::prefetch(const PrefetchQuery& query) 
         const float ny = query.vel_y_mps / spd;
         const float nz = query.vel_z_mps / spd;
         const int steps = std::clamp(query.max_ahead_chunks, 1, 6);
-        for (int s = 1; s <= steps; ++s) {
-            const ChunkCoord3D c{
-                query.origin_chunk.x + static_cast<std::int64_t>(std::llround(nx * static_cast<float>(s))),
-                query.origin_chunk.y + static_cast<std::int64_t>(std::llround(ny * static_cast<float>(s))),
-                query.origin_chunk.z + static_cast<std::int64_t>(std::llround(nz * static_cast<float>(s)))};
-            StreamItemKey pk{StreamableKind::ChunkPlan, StableId{}, c, 0};
-            request(pk, false);
+        if (portal_fn) {
+            // Walk connected open portals greedily aligned with velocity direction
+            ChunkCoord3D cur = query.origin_chunk;
+            for (int s = 1; s <= steps; ++s) {
+                const PortalConnectivityMask pm = portal_fn(cur);
+                struct Cand {
+                    ChunkCoord3D next;
+                    float dot;
+                    bool open;
+                };
+                const Cand cands[6] = {
+                    {{cur.x - 1, cur.y, cur.z}, -nx, pm.west}, {{cur.x + 1, cur.y, cur.z}, nx, pm.east},
+                    {{cur.x, cur.y - 1, cur.z}, -ny, pm.down}, {{cur.x, cur.y + 1, cur.z}, ny, pm.up},
+                    {{cur.x, cur.y, cur.z - 1}, -nz, pm.north}, {{cur.x, cur.y, cur.z + 1}, nz, pm.south},
+                };
+                int best_i = -1;
+                float best_dot = 0.20f;
+                for (int ci = 0; ci < 6; ++ci) {
+                    if (cands[ci].open && cands[ci].dot > best_dot) {
+                        best_dot = cands[ci].dot;
+                        best_i = ci;
+                    }
+                }
+                if (best_i < 0) break;
+                cur = cands[best_i].next;
+                request(StreamItemKey{StreamableKind::ChunkPlan, StableId{}, cur, 0}, false);
+                const StreamableKind mk = (s <= 2) ? StreamableKind::ChunkMeshLod0 : StreamableKind::ChunkMeshLod1;
+                const std::uint8_t ml = (s <= 2) ? 0u : 1u;
+                queue_if_new(StreamItemKey{mk, StableId{}, cur, ml}, false);
+            }
+        } else {
+            for (int s = 1; s <= steps; ++s) {
+                const ChunkCoord3D c{
+                    query.origin_chunk.x + static_cast<std::int64_t>(std::llround(nx * static_cast<float>(s))),
+                    query.origin_chunk.y + static_cast<std::int64_t>(std::llround(ny * static_cast<float>(s))),
+                    query.origin_chunk.z + static_cast<std::int64_t>(std::llround(nz * static_cast<float>(s)))};
+                request(StreamItemKey{StreamableKind::ChunkPlan, StableId{}, c, 0}, false);
+                if (s >= 2) {
+                    queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod1, StableId{}, c, 1}, false);
+                }
+            }
         }
     }
     return newly_queued;
@@ -152,7 +226,10 @@ std::vector<StreamItemKey> StreamDirector::evict_to_budget() {
     };
 
     evict_kind(
-        [](StreamableKind k) { return k == StreamableKind::ChunkMeshLod0 || k == StreamableKind::ChunkMeshLod1; },
+        [](StreamableKind k) {
+            return k == StreamableKind::ChunkMeshLod0 || k == StreamableKind::ChunkMeshLod1 ||
+                   k == StreamableKind::ChunkMeshLod2;
+        },
         max_meshes_);
 
     evict_kind([](StreamableKind k) { return k == StreamableKind::ChunkPlan; }, max_plans_);

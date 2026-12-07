@@ -162,9 +162,10 @@ SdfGraph::NodeId SdfGraph::add_hex_prism(Vec3Mm center_mm, std::int64_t apothem_
     n.a = center_mm;
     n.p0_mm = std::max<std::int64_t>(1LL, apothem_mm);
     n.p1_mm = std::max<std::int64_t>(1LL, half_height_mm);
-    const std::int64_t r_outer = (n.p0_mm * 75675LL) >> 16; // apothem * 2 / sqrt(3)
-    n.bounds = AabbMm{Vec3Mm{center_mm.x - r_outer, center_mm.y - n.p1_mm, center_mm.z - r_outer},
-                      Vec3Mm{center_mm.x + r_outer, center_mm.y + n.p1_mm, center_mm.z + r_outer}};
+    // Flat faces at |x| = apothem and |0.5x + (sqrt(3)/2)z| = apothem; outer Z vertex at 2/sqrt(3) * apothem
+    const std::int64_t r_outer = ((n.p0_mm * 75675LL) >> 16) + 1LL;
+    n.bounds = AabbMm{Vec3Mm{center_mm.x - n.p0_mm, center_mm.y - n.p1_mm, center_mm.z - r_outer},
+                      Vec3Mm{center_mm.x + n.p0_mm, center_mm.y + n.p1_mm, center_mm.z + r_outer}};
     n.has_bounds = true;
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -363,7 +364,9 @@ SdfGraph::NodeId SdfGraph::add_warp(NodeId child, std::int64_t amp_mm, std::int6
     n.salt = salt;
     n.has_bounds = nodes_[child].has_bounds;
     if (n.has_bounds) {
-        n.bounds = nodes_[child].bounds.expand(n.p0_mm);
+        // 3D noise warp can displace up to sqrt(3) * amp_mm in Euclidean norm (113512 / 65536 = 1.732056)
+        const std::int64_t max_disp = ((n.p0_mm * 113512LL) >> 16) + 2LL;
+        n.bounds = nodes_[child].bounds.expand(max_disp);
     }
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -376,12 +379,67 @@ SdfGraph::NodeId SdfGraph::add_scoped_floor(NodeId shell, std::int64_t floor_y_m
     return add_intersect(shell, fl);
 }
 
+std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
+    const SdfNode& n = nodes_[id];
+    switch (n.kind) {
+    case SdfNodeKind::Plane:
+        return dot_mm_q16(p, n.a) - n.p0_mm;
+    case SdfNodeKind::Sphere:
+    case SdfNodeKind::Box:
+    case SdfNodeKind::Capsule:
+    case SdfNodeKind::Torus:
+    case SdfNodeKind::HexPrism:
+        return n.has_bounds ? n.bounds.distance_lower_bound_mm(p) : -kSdfBackgroundSolidMm;
+    case SdfNodeKind::Ellipsoid: {
+        if (!n.has_bounds) return -kSdfBackgroundSolidMm;
+        const std::int64_t d_box = n.bounds.distance_lower_bound_mm(p);
+        if (d_box <= 0) return 0LL;
+        // Proven conservative lower bound: k0*(k0 - 1)/k1 >= (d_box * r_min) / r_max
+        const std::int64_t r_min = std::min({n.b.x, n.b.y, n.b.z});
+        const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
+        return static_cast<std::int64_t>(
+            wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(d_box), static_cast<std::uint64_t>(r_min)),
+                       wide_from_u64(static_cast<std::uint64_t>(r_max)))
+                .lo);
+    }
+    case SdfNodeKind::Sweep: {
+        if (!n.has_bounds) return -kSdfBackgroundSolidMm;
+        const std::int64_t d_box = n.bounds.distance_lower_bound_mm(p);
+        if (d_box <= 0) return 0LL;
+        // PhreaticTube is exact Euclidean; non-Euclidean profiles & L_inf axial caps have slope >= 0.447
+        return (n.profile == PassageProfile::PhreaticTube) ? d_box : ((d_box * 4LL) / 10LL);
+    }
+    case SdfNodeKind::Union:
+        return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
+    case SdfNodeKind::Intersect:
+        // Exact lower bound for max(d_a, d_b): avoids L2-vs-L_inf overestimation of intersected AABBs
+        return std::max(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
+    case SdfNodeKind::Subtract:
+        return node_lower_bound_mm(n.child_a, p);
+    case SdfNodeKind::SmoothMin:
+        return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p)) - (n.p0_mm / 4LL) - 1LL;
+    case SdfNodeKind::ChamferMin: {
+        const std::int64_t lba = node_lower_bound_mm(n.child_a, p);
+        const std::int64_t lbb = node_lower_bound_mm(n.child_b, p);
+        const std::int64_t ch = math::mul_q16(lba + lbb - n.p0_mm, 46341LL);
+        return std::min({lba, lbb, ch}) - 1LL;
+    }
+    case SdfNodeKind::Warp: {
+        const std::int64_t max_disp = ((n.p0_mm * 113512LL) >> 16) + 2LL;
+        return node_lower_bound_mm(n.child_a, p) - max_disp;
+    }
+    }
+    return -kSdfBackgroundSolidMm;
+}
+
 std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper_bound_mm,
                                   std::uint64_t* pruned_count) const noexcept {
     std::int64_t best = upper_bound_mm;
     for (std::uint32_t i = 0; i < n.sweep_count; ++i) {
         const SweepSegFrame& f = sweep_frames_[n.sweep_offset + i];
-        if (f.seg_bounds.distance_lower_bound_mm(p) >= best) {
+        const std::int64_t raw_lb = f.seg_bounds.distance_lower_bound_mm(p);
+        const std::int64_t seg_lb = (n.profile == PassageProfile::PhreaticTube) ? raw_lb : ((raw_lb * 4LL) / 10LL);
+        if (seg_lb >= best) {
             if (pruned_count) ++(*pruned_count);
             continue;
         }
@@ -560,13 +618,28 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     }
 
     case SdfNodeKind::HexPrism: {
-        // Regular vertical hexagonal prism with apothem p0_mm and half-height p1_mm
+        // Exact Euclidean 2D regular hexagon SDF (flat faces at |x|=a and |0.5x + sqrt(3)/2 z|=a) extruded in Y.
+        // Fold first-quadrant (ax, az) across the 30-degree ray using unit normal u = (-1/2, sqrt(3)/2) in Q16.16.
         const std::int64_t ax = iabs64(p.x - n.a.x);
         const std::int64_t ay = iabs64(p.y - n.a.y);
         const std::int64_t az = iabs64(p.z - n.a.z);
-        // k = (sqrt(3)/2, 0.5) in Q16.16 = (56756, 32768)
-        const std::int64_t hex_r = std::max(ax, math::mul_q16(ax, 32768LL) + math::mul_q16(az, 56756LL));
-        const std::int64_t d_rad = hex_r - n.p0_mm;
+        constexpr std::int64_t kHalfQ16 = 32768LL;
+        constexpr std::int64_t kSqrt3HalfQ16 = 56756LL; // round(sqrt(3)/2 * 65536)
+        constexpr std::int64_t kInvSqrt3Q16 = 37837LL;  // round(1/sqrt(3) * 65536)
+        std::int64_t px = ax;
+        std::int64_t pz = az;
+        const std::int64_t m = math::mul_q16(az, kSqrt3HalfQ16) - math::mul_q16(ax, kHalfQ16);
+        if (m > 0) {
+            px = math::mul_q16(ax, kHalfQ16) + math::mul_q16(az, kSqrt3HalfQ16);
+            pz = iabs64(math::mul_q16(ax, kSqrt3HalfQ16) - math::mul_q16(az, kHalfQ16));
+        }
+        const std::int64_t half_edge = math::mul_q16(n.p0_mm, kInvSqrt3Q16);
+        const std::int64_t dx_h = px - n.p0_mm;
+        std::int64_t d_rad = dx_h;
+        if (dx_h > 0) {
+            const std::int64_t dz_h = std::max<std::int64_t>(0LL, pz - half_edge);
+            d_rad = static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(dx_h, dx_h), wide_mul_i64(dz_h, dz_h))));
+        }
         const std::int64_t d_y = ay - n.p1_mm;
         const std::int64_t ox = std::max<std::int64_t>(d_rad, 0LL);
         const std::int64_t oy = std::max<std::int64_t>(d_y, 0LL);
@@ -578,26 +651,21 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         return eval_sweep(n, p, upper_bound_mm, pruned_count);
 
     case SdfNodeKind::Union: {
-        // Conservative AABB lower-bound pruning (§4.2): evaluate closer child first, skip farther if LB >= best
+        // Exact conservative lower-bound pruning (§4.2, AP2-B16): evaluate closer child first, skip farther if LB >= best
         NodeId first = n.child_a;
         NodeId second = n.child_b;
-        const std::int64_t lb_a =
-            nodes_[first].has_bounds ? nodes_[first].bounds.distance_lower_bound_mm(p) : -kSdfBackgroundSolidMm;
-        const std::int64_t lb_b =
-            nodes_[second].has_bounds ? nodes_[second].bounds.distance_lower_bound_mm(p) : -kSdfBackgroundSolidMm;
-        if (lb_b < lb_a) {
+        std::int64_t lb_first = node_lower_bound_mm(first, p);
+        std::int64_t lb_second = node_lower_bound_mm(second, p);
+        if (lb_second < lb_first) {
             std::swap(first, second);
+            std::swap(lb_first, lb_second);
         }
         std::int64_t best = upper_bound_mm;
-        const std::int64_t lb_first =
-            nodes_[first].has_bounds ? nodes_[first].bounds.distance_lower_bound_mm(p) : -kSdfBackgroundSolidMm;
         if (lb_first < best) {
             best = std::min(best, eval_node(first, p, best, warp_key, pruned_count));
         } else if (pruned_count) {
             ++(*pruned_count);
         }
-        const std::int64_t lb_second =
-            nodes_[second].has_bounds ? nodes_[second].bounds.distance_lower_bound_mm(p) : -kSdfBackgroundSolidMm;
         if (lb_second < best) {
             best = std::min(best, eval_node(second, p, best, warp_key, pruned_count));
         } else if (pruned_count) {
@@ -620,13 +688,11 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
 
     case SdfNodeKind::SmoothMin: {
         const std::int64_t da = eval_node(n.child_a, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
-        // Conservative pruning for SmoothMin: if lb_b - k >= da, smooth_min(da, db, k) == da identically
-        if (nodes_[n.child_b].has_bounds) {
-            const std::int64_t lb_b = nodes_[n.child_b].bounds.distance_lower_bound_mm(p);
-            if (lb_b >= da + n.p0_mm) {
-                if (pruned_count) ++(*pruned_count);
-                return da;
-            }
+        // Conservative pruning for SmoothMin: if lb_b >= da + k, smooth_min(da, db, k) == da identically
+        const std::int64_t lb_b = node_lower_bound_mm(n.child_b, p);
+        if (lb_b >= da + n.p0_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return da;
         }
         const std::int64_t db = eval_node(n.child_b, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
         return smooth_min_mm(da, db, n.p0_mm);

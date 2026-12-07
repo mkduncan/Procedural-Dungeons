@@ -1171,6 +1171,200 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         CHECK_MSG(ids_match, "Entity spawn order diverged between 1T and 2T async streamers");
     }
+
+    // 3.19 SdfGraph All 14 Node Kinds + Exact Union Pruning Lower Bounds (AP2-B16, AP2-E29)
+    {
+        const WorldKey wk_test = derive_world_key(seed);
+        geometry::SdfGraph g_prune;
+        const auto n_plane = g_prune.add_plane(Vec3Mm{0, 65536, 0}, 0);
+        const auto n_sphere = g_prune.add_sphere(Vec3Mm{0, 0, 0}, 1000);
+        const auto n_box = g_prune.add_box(Vec3Mm{4000, 0, 0}, Vec3Mm{1000, 1000, 1000});
+        const auto n_ellip = g_prune.add_ellipsoid(Vec3Mm{0, 0, 0}, Vec3Mm{4000, 1000, 4000});
+        const auto n_cap = g_prune.add_capsule(Vec3Mm{0, 0, 0}, Vec3Mm{0, 4000, 0}, 800, 600, true, 500, 3500);
+        const auto n_torus = g_prune.add_torus(Vec3Mm{0, 0, 0}, 2000, 500);
+        const auto n_hex = g_prune.add_hex_prism(Vec3Mm{0, 0, 0}, 1000, 2000);
+        const auto n_sub = g_prune.add_subtract(n_box, g_prune.add_sphere(Vec3Mm{4000, 0, 0}, 500));
+        const auto n_smin = g_prune.add_smooth_min(n_sphere, n_box, 500);
+        const auto n_cmin = g_prune.add_chamfer_min(n_sphere, n_box, 400);
+        const auto n_warp = g_prune.add_warp(n_sphere, 400, 2000, 77u);
+        const auto n_floor = g_prune.add_scoped_floor(n_sphere, -200);
+
+        CHECK(g_prune.evaluate_mm(n_plane, Vec3Mm{0, 1000, 0}) == 1000);
+        CHECK(g_prune.evaluate_mm(n_torus, Vec3Mm{2500, 0, 0}) == 0);
+        CHECK(g_prune.evaluate_mm(n_cap, Vec3Mm{0, 0, 0}) == 500); // Scoped local floor at y=500 -> 500 - 0 = +500
+        CHECK(g_prune.evaluate_mm(n_sub, Vec3Mm{4000, 0, 0}) == 500);
+        CHECK(g_prune.evaluate_mm(n_smin, Vec3Mm{2000, 0, 0}) <= 1000);
+        CHECK(g_prune.evaluate_mm(n_cmin, Vec3Mm{2000, 0, 0}) <= 1000);
+        CHECK(g_prune.evaluate_mm(n_floor, Vec3Mm{0, -500, 0}) == 300); // max(-500, -200 - (-500)) = +300
+        // Keyed Warp actually perturbs distance vs unkeyed
+        const std::int64_t dw_keyed = g_prune.evaluate_mm(n_warp, Vec3Mm{700, 300, 400}, &wk_test);
+        const std::int64_t dw_unkeyed = g_prune.evaluate_mm(n_warp, Vec3Mm{700, 300, 400}, nullptr);
+        CHECK(dw_keyed != dw_unkeyed);
+
+        // Exact HexPrism Euclidean distance at Z vertex (0, 0, 2/sqrt(3)*1000 + 1000 = 2155 mm)
+        const std::int64_t d_hex_v = g_prune.evaluate_mm(n_hex, Vec3Mm{0, 0, 2155});
+        CHECK_MSG(d_hex_v >= 995 && d_hex_v <= 1005, "HexPrism vertex distance was " + std::to_string(d_hex_v));
+
+        // Adversarial Union pruning checks: Union(A, B) MUST ALWAYS equal exact min(eval(A), eval(B))
+        // Case A: Oblate Ellipsoid(4000,1000,4000) vs decoy sphere at (6000,1500,0) (where d_ellip ~1538 < d_box ~2061)
+        const auto decoy_e = g_prune.add_sphere(Vec3Mm{6000, 1500, 1800}, 100); // d_decoy = 1700 (> 1538, < 2061)
+        const auto u_ellip = g_prune.add_union(n_ellip, decoy_e);
+        const Vec3Mm pe{6000, 1500, 0};
+        CHECK(g_prune.evaluate_mm(u_ellip, pe) ==
+              std::min(g_prune.evaluate_mm(n_ellip, pe), g_prune.evaluate_mm(decoy_e, pe)));
+
+        // Case B: Intersect(BoxA, BoxB) whose L2 intersected AABB dist (1414) > max(dA, dB) (1000)
+        const auto b_a = g_prune.add_box(Vec3Mm{-6000, 0, 0}, Vec3Mm{5000, 10000, 5000}); // x in [-11000, -1000]
+        const auto b_b = g_prune.add_box(Vec3Mm{0, 6000, 0}, Vec3Mm{10000, 5000, 5000}); // y in [1000, 11000]
+        const auto n_inter = g_prune.add_intersect(b_a, b_b);
+        const auto decoy_i = g_prune.add_sphere(Vec3Mm{0, 0, 1200}, 100); // d = 1100 (> 1000, < 1414)
+        const auto u_inter = g_prune.add_union(n_inter, decoy_i);
+        const Vec3Mm pi{0, 0, 0};
+        CHECK(g_prune.evaluate_mm(u_inter, pi) ==
+              std::min(g_prune.evaluate_mm(n_inter, pi), g_prune.evaluate_mm(decoy_i, pi)));
+        CHECK(g_prune.evaluate_mm(u_inter, pi) == 1000);
+
+        // Case C: All 6 PassageProfiles in Sweep + Union pruning exactness
+        const std::array<Vec3Mm, 3> spts = {{{0, 0, 0}, {0, 0, 4000}, {0, 0, 8000}}};
+        const std::array<std::int32_t, 3> srads = {1000, 1000, 1000};
+        const std::array<geometry::PassageProfile, 6> profs = {
+            geometry::PassageProfile::PhreaticTube,    geometry::PassageProfile::Keyhole,
+            geometry::PassageProfile::Canyon,          geometry::PassageProfile::LavaTube,
+            geometry::PassageProfile::AngularFracture, geometry::PassageProfile::AshlarVault};
+        for (const auto prof : profs) {
+            const auto sw_p = g_prune.add_sweep(spts, srads, prof, false, 0);
+            const auto dec = g_prune.add_sphere(Vec3Mm{12000, 0, 4000}, 500);
+            const auto usw = g_prune.add_union(sw_p, dec);
+            for (const Vec3Mm pt : {Vec3Mm{0, 0, 4000}, Vec3Mm{-1500, 4500, 4000}, Vec3Mm{6000, 0, 4000}}) {
+                const std::int64_t exact = std::min(g_prune.evaluate_mm(sw_p, pt), g_prune.evaluate_mm(dec, pt));
+                CHECK(g_prune.evaluate_mm(usw, pt) == exact);
+            }
+        }
+
+        // Case D: Warp in Union
+        const auto decoy_w = g_prune.add_sphere(Vec3Mm{2200, 0, 0}, 100);
+        const auto u_warp = g_prune.add_union(n_warp, decoy_w);
+        for (const Vec3Mm pt : {Vec3Mm{1400, 200, -100}, Vec3Mm{1700, 0, 0}}) {
+            CHECK(g_prune.evaluate_mm(u_warp, pt, &wk_test) ==
+                  std::min(g_prune.evaluate_mm(n_warp, pt, &wk_test), g_prune.evaluate_mm(decoy_w, pt, &wk_test)));
+        }
+    }
+
+    // 3.20 SparseChunkVolume All Edit Kinds, Clamp, Boundaries & Homogeneous Brick Collapse (AP2-C21, AP2-E30)
+    {
+        geometry::SparseChunkVolume vol_col;
+        auto solid_base = [](Vec3Mm) noexcept -> std::int64_t { return 20'000LL; };
+        // Carve a huge void sphere enclosing brick (1,1,1) [2048..4096]^3 so all voxels <= -16384 -> HomogeneousVoid!
+        geometry::SdfEditDelta huge_carve{};
+        huge_carve.kind = geometry::SdfEditKind::CarveSphere;
+        huge_carve.local_center_mm = Vec3Mm{3072, 3072, 3072};
+        huge_carve.radius_mm = 22'000;
+        huge_carve.mat_id = 0;
+        vol_col.apply_edit(huge_carve, solid_base);
+        CHECK(vol_col.brick_tag(1, 1, 1) == geometry::BrickTag::HomogeneousVoid);
+        CHECK(vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 5000LL) == -16'384LL);
+
+        // Subsequent masonry deposit into collapsed HomogeneousVoid brick must re-materialize from -16384 (not +20000!)
+        geometry::SdfEditDelta masonry{};
+        masonry.kind = geometry::SdfEditKind::PlaceMasonry;
+        masonry.local_center_mm = Vec3Mm{3072, 3072, 3072};
+        masonry.half_extents_mm = Vec3Mm{256, 256, 256};
+        masonry.mat_id = 1u;
+        vol_col.apply_edit(masonry, solid_base);
+        CHECK(vol_col.brick_tag(1, 1, 1) == geometry::BrickTag::Materialized);
+        std::uint16_t mid = 0u;
+        CHECK(vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 0LL, &mid) > 0 && mid == 1u);
+        // Must remain open void (< -1000 mm from masonry box) rather than reverting to +20000 solid_base
+        CHECK(vol_col.sample_mm(Vec3Mm{2100, 2100, 2100}, 0LL) < -1000LL);
+
+        // ChalkBlaze + CarveBox + DepositTalus + int16 clamp check
+        geometry::SdfEditDelta blaze{};
+        blaze.kind = geometry::SdfEditKind::ChalkBlaze;
+        blaze.local_center_mm = Vec3Mm{3072, 3072, 3072};
+        blaze.radius_mm = 300;
+        blaze.mat_id = 12u;
+        vol_col.apply_edit(blaze, solid_base);
+        mid = 0u;
+        (void)vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 0LL, &mid);
+        CHECK(mid == 12u);
+
+        geometry::SparseChunkVolume vol_solid;
+        geometry::SdfEditDelta huge_fill{};
+        huge_fill.kind = geometry::SdfEditKind::DepositTalus;
+        huge_fill.local_center_mm = Vec3Mm{3072, 3072, 3072};
+        huge_fill.radius_mm = 22'000;
+        huge_fill.mat_id = 0;
+        vol_solid.apply_edit(huge_fill, [](Vec3Mm) noexcept -> std::int64_t { return -500LL; });
+        CHECK(vol_solid.brick_tag(1, 1, 1) == geometry::BrickTag::HomogeneousSolid);
+        CHECK(vol_solid.sample_mm(Vec3Mm{3072, 3072, 3072}, -500LL) == 16'384LL);
+    }
+
+    // 3.21 Surface Nets Cell-Local Seam Identity (0-ULP Positions, Normals & AO) + StreamDirector Portal Prefetch (AP2-B9, AP2-C17/18)
+    {
+        // Asymmetric steep field crossing the skip threshold near the x = 32.768 m seam
+        auto seam_sdf = [](Vec3Mm p) noexcept -> float {
+            const double y = static_cast<double>(p.y) * 0.001;
+            const double z = static_cast<double>(p.z) * 0.001;
+            const double tube = std::sqrt((y - 14.0) * (y - 14.0) + (z - 16.0) * (z - 16.0)) -
+                                (5.2 + 0.45 * static_cast<double>(math::sin_q16(p.x / 5)) / 65536.0);
+            return static_cast<float>(tube);
+        };
+        const auto m_left = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, seam_sdf);
+        const auto m_right =
+            geometry::extract_chunk_surface(ChunkCoord3D{1, 0, 0}, Vec3Mm{kChunkExtentMm, 0, 0}, 0u, seam_sdf);
+        // Every vertex in m_left at x in [31.744, 32.768] (cell x=N) must have a 0-ULP match in m_right at x' = x - 32.768
+        std::size_t seam_matches = 0;
+        std::size_t seam_mismatches = 0;
+        for (const auto& vl : m_left.vertices) {
+            if (vl.x < 31.744f || vl.x > 32.768f) continue;
+            bool found = false;
+            for (const auto& vr : m_right.vertices) {
+                if (std::fabs((vl.x - 32.768f) - vr.x) < 1e-4f && std::fabs(vl.y - vr.y) < 1e-4f &&
+                    std::fabs(vl.z - vr.z) < 1e-4f) {
+                    if (vl.nx == vr.nx && vl.ny == vr.ny && vl.nz == vr.nz && vl.ao == vr.ao) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (found)
+                ++seam_matches;
+            else
+                ++seam_mismatches;
+        }
+        CHECK_MSG(seam_matches >= 20u && seam_mismatches == 0u,
+                  "Seam 0-ULP identity failed: matches=" + std::to_string(seam_matches) +
+                      " mismatches=" + std::to_string(seam_mismatches));
+
+        // StreamDirector portal-aware velocity prefetch (6 chunks along open East portals, stops at closed portal)
+        world::streaming::StreamDirector sd(64u, 128u);
+        sd.begin_frame(1u);
+        world::streaming::PrefetchQuery pq{};
+        pq.origin_chunk = ChunkCoord3D{0, 0, 0};
+        pq.vel_x_mps = 6.0f;
+        pq.max_ahead_chunks = 6;
+        pq.include_megachamber_lod1 = false;
+        const auto queued = sd.prefetch_portal_aware(
+            pq,
+            [](ChunkCoord3D c) -> world::streaming::PortalConnectivityMask {
+                world::streaming::PortalConnectivityMask m{};
+                m.east = (c.x < 4); // Open portals (0->1->2->3->4), closed after x=4
+                return m;
+            },
+            false);
+        CHECK(!queued.empty());
+        CHECK(sd.state_of({world::streaming::StreamableKind::ChunkPlan, StableId{}, {4, 0, 0}, 0}) ==
+              world::streaming::StreamState::Queued);
+        CHECK(sd.state_of({world::streaming::StreamableKind::ChunkPlan, StableId{}, {5, 0, 0}, 0}) ==
+              world::streaming::StreamState::Unrequested);
+        const auto batch = sd.pop_queued(16u);
+        CHECK(!batch.empty());
+        for (const auto& k : batch)
+            sd.mark_ready_to_commit(k, 4096u);
+        CHECK(sd.commit_barrier() == batch.size());
+        sd.invalidate(batch.front());
+        CHECK(sd.state_of(batch.front()) == world::streaming::StreamState::Unloaded);
+    }
 }
 
 } // namespace islwe::tests
