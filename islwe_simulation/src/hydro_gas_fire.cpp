@@ -44,11 +44,29 @@ inline void update_sealed_air_bell_pressure(world::HydroChamberNode& c) noexcept
     }
     const std::int64_t v_min = std::max<std::int64_t>(1'000LL, c.capacity_mL / 20LL);
     const std::int64_t v_gas = std::max(v_min, c.capacity_mL - c.water_mL);
-    // Boyle's law: P = P_atm * (0.5 * V_cap) / v_gas * (T / 286K)
-    const std::int64_t v_ref = std::max<std::int64_t>(v_min, c.capacity_mL / 2LL);
-    const WideInt128 num = wide_mul_u64(101'325ull, static_cast<std::uint64_t>(v_ref));
-    const std::int64_t p_raw =
-        static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(v_gas))).lo);
+
+    // True Boyle's / Ideal Gas Law (§8.1.3, AP4-B3):
+    // P [Pa] = (n_tot [umol] * R [8.31446 J/(mol*K)] * T [mK]) / (V_gas [mL] * 1,000)
+    //        = (n_tot_umol * 8314 * T_mK) / (V_gas_mL * 1,000,000)
+    std::int64_t n_tot_umol = 0;
+    for (int z = 0; z < 3; ++z) {
+        for (int s = 0; s < 8; ++s) {
+            n_tot_umol += std::max<std::int64_t>(0LL, c.gas_umol[z][s]);
+        }
+    }
+    std::int64_t p_raw = 101'325LL;
+    if (n_tot_umol > 0) {
+        const std::uint64_t t_mK =
+            static_cast<std::uint64_t>(std::clamp<std::int32_t>(c.temperature_mK, 200'000, 2'000'000));
+        const WideInt128 num = wide_mul_u64(static_cast<std::uint64_t>(n_tot_umol), 8314ull * t_mK);
+        const WideInt128 den = wide_mul_u64(static_cast<std::uint64_t>(v_gas), 1'000'000ull);
+        const WideInt128 q = wide_div_u(num, den);
+        p_raw = (q.hi != 0 || q.lo > 500'000ull) ? 500'000LL : static_cast<std::int64_t>(q.lo);
+    } else {
+        const std::int64_t v_ref = std::max<std::int64_t>(v_min, c.capacity_mL / 2LL);
+        const WideInt128 num = wide_mul_u64(101'325ull, static_cast<std::uint64_t>(v_ref));
+        p_raw = static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(v_gas))).lo);
+    }
     c.pressure_Pa = static_cast<std::int32_t>(std::clamp<std::int64_t>(p_raw, 40'000LL, 500'000LL));
 }
 
@@ -75,12 +93,25 @@ std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
 void step_hydrology(world::World& w, std::int32_t dt_ms) {
     if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
 
-    // 1. Update Boyle's-law sealed air-bell pressures first
+    // 1. Update Boyle's-law sealed air-bell pressures & settle suspended underwater silt over 25,000 ticks (AP4-B3, AP5-A1)
+    const std::int32_t silt_settle = static_cast<std::int32_t>(
+        std::max<std::int64_t>(1LL, (121'242LL * static_cast<std::int64_t>(dt_ms) + 12'500LL) / 25'000LL));
     for (auto& ch : w.Hcal.chambers) {
         update_sealed_air_bell_pressure(ch);
+        if (ch.silt_turbidity_q16 > 0) {
+            ch.silt_turbidity_q16 = std::max<std::int32_t>(0, ch.silt_turbidity_q16 - silt_settle);
+        }
     }
 
     // 2. Evaluate hydraulic conductance edges with exact integer mL conservation
+    struct PendingSurge {
+        std::uint32_t donor_idx{0};
+        std::uint32_t recv_idx{0};
+        ChunkCoord3D chunk{};
+        std::int64_t vol_mL{0};
+    };
+    std::vector<PendingSurge> pending_surges;
+
     for (auto& edge : w.Hcal.conduits) {
         if (edge.node_a >= w.Hcal.chambers.size() || edge.node_b >= w.Hcal.chambers.size()) continue;
         auto& a = w.Hcal.chambers[edge.node_a];
@@ -129,12 +160,48 @@ void step_hydrology(world::World& w, std::int32_t dt_ms) {
         transfer_mL =
             std::clamp<std::int64_t>(transfer_mL, 0LL, std::min({donor.water_mL, max_room, donor.water_mL / 2 + 1}));
 
-        donor.water_mL -= transfer_mL;
-        recv.water_mL += transfer_mL;
-        edge.last_water_flux_mL = a_to_b ? transfer_mL : -transfer_mL;
+        // Advect suspended silt proportionally to water transfer (AP5-A1)
+        if (transfer_mL > 0 && donor.silt_turbidity_q16 > 0 && donor.water_mL > 0) {
+            const std::int64_t adv_silt =
+                std::min<std::int64_t>(donor.silt_turbidity_q16,
+                                       (static_cast<std::int64_t>(donor.silt_turbidity_q16) * transfer_mL) /
+                                           std::max<std::int64_t>(1LL, donor.water_mL));
+            donor.silt_turbidity_q16 = std::max<std::int32_t>(0, donor.silt_turbidity_q16 - static_cast<std::int32_t>(adv_silt));
+            recv.silt_turbidity_q16 =
+                std::min<std::int32_t>(121'242, recv.silt_turbidity_q16 + static_cast<std::int32_t>(adv_silt));
+        }
+
+        const bool sluice_surge = (edge.model == world::HydraulicEdgeModelId::SluiceGate && edge.aperture_u16 > 0u &&
+                                   abs_dh > 350LL && transfer_mL > 0);
+        bool recv_is_r4 = false;
+        if (sluice_surge) {
+            if (auto rit = w.Rcal.regions.find(recv.chunk);
+                rit != w.Rcal.regions.end() && rit->second.tier == world::RealizationTier::R4) {
+                recv_is_r4 = true;
+            } else if (w.Hcal.surge_grids.count(recv.chunk)) {
+                recv_is_r4 = true;
+            }
+        }
+
+        if (sluice_surge && recv_is_r4) {
+            // Route conserved volume through local R4 FlashFloodGrid surge wave into receiving sump (AP4-A1)
+            pending_surges.push_back(PendingSurge{a_to_b ? edge.node_a : edge.node_b,
+                                                  a_to_b ? edge.node_b : edge.node_a, recv.chunk, transfer_mL});
+            edge.last_water_flux_mL = a_to_b ? transfer_mL : -transfer_mL;
+        } else {
+            donor.water_mL -= transfer_mL;
+            recv.water_mL += transfer_mL;
+            edge.last_water_flux_mL = a_to_b ? transfer_mL : -transfer_mL;
+        }
 
         update_sealed_air_bell_pressure(donor);
         update_sealed_air_bell_pressure(recv);
+    }
+
+    for (const auto& ps : pending_surges) {
+        if (inject_flash_flood_surge(w, ps.donor_idx, ps.chunk, 16, 16, ps.vol_mL, ps.recv_idx)) {
+            update_sealed_air_bell_pressure(w.Hcal.chambers[ps.donor_idx]);
+        }
     }
 }
 
@@ -154,6 +221,35 @@ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, 
     donor.water_mL -= take;
     grid.water_mL[static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx)] += take;
     return true;
+}
+
+bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D target_chunk,
+                           std::int64_t volume_mL, std::uint32_t target_sump_idx) {
+    if (donor_chamber_idx >= w.Hcal.chambers.size() || target_sump_idx >= w.Hcal.chambers.size()) return false;
+    const Vec3Mm loc_mm{target_chunk.x * kChunkExtentMm + 16'384LL, target_chunk.y * kChunkExtentMm + 12'000LL,
+                        target_chunk.z * kChunkExtentMm + 16'384LL};
+    w.Theta.append_event(w.Omega.now, world::WorldEventType::AquiferFlood, StableId{},
+                         w.Hcal.chambers[donor_chamber_idx].id, target_chunk, loc_mm,
+                         "Aquifer flood breach surged into subterranean chamber");
+    w.M.chunks[target_chunk].chunk = target_chunk;
+    w.M.chunks[target_chunk].wetness_u16 = 65535u;
+    bool is_r4 = w.Hcal.surge_grids.count(target_chunk) > 0u;
+    if (!is_r4) {
+        if (auto rit = w.Rcal.regions.find(target_chunk);
+            rit != w.Rcal.regions.end() && rit->second.tier == world::RealizationTier::R4) {
+            is_r4 = true;
+        }
+    }
+    if (is_r4) {
+        return inject_flash_flood_surge(w, donor_chamber_idx, target_chunk, 16, 16, volume_mL, target_sump_idx);
+    }
+    auto& donor = w.Hcal.chambers[donor_chamber_idx];
+    auto& recv = w.Hcal.chambers[target_sump_idx];
+    const std::int64_t room = std::max<std::int64_t>(0LL, recv.capacity_mL - recv.water_mL);
+    const std::int64_t take = std::clamp<std::int64_t>(volume_mL, 0LL, std::min(donor.water_mL, room));
+    donor.water_mL -= take;
+    recv.water_mL += take;
+    return take > 0;
 }
 
 world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t target_sump_idx) {
@@ -239,19 +335,31 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
         auto& sc = scratches[gi];
         if (!grid.active) return;
 
-        grid.flux_n_mL.fill(0);
-        grid.flux_s_mL.fill(0);
-        grid.flux_e_mL.fill(0);
-        grid.flux_w_mL.fill(0);
+        // Hydrostatic virtual-pipe shallow-water dynamics with persistent pipe flux momentum,
+        // bed friction damping, and gravity wave speed c = sqrt(g * h) (§8.1.4, AP4-B4).
+        const std::int64_t damp_permille = std::clamp<std::int64_t>(1000LL - (dt_ms * 8LL) / 5LL, 720LL, 980LL);
 
         for (int z = 0; z < 32; ++z) {
             for (int x = 0; x < 32; ++x) {
                 const std::size_t idx = static_cast<std::size_t>(z) * 32u + static_cast<std::size_t>(x);
                 const std::int64_t cur_mL = grid.water_mL[idx];
-                if (cur_mL <= 0) continue;
+                if (cur_mL <= 0) {
+                    grid.flux_n_mL[idx] = 0;
+                    grid.flux_s_mL[idx] = 0;
+                    grid.flux_e_mL[idx] = 0;
+                    grid.flux_w_mL[idx] = 0;
+                    continue;
+                }
 
                 // 1 cell = 1.024 m x 1.024 m ~= 1.048576 m^2 -> 1 mm depth ~= 1049 mL
-                const std::int64_t h_self = static_cast<std::int64_t>(grid.floor_mm[idx]) + (cur_mL / 1049LL);
+                const std::int64_t depth_mm = std::max<std::int64_t>(1LL, cur_mL / 1049LL);
+                const std::int64_t h_self = static_cast<std::int64_t>(grid.floor_mm[idx]) + depth_mm;
+                // Gravity wave speed c = sqrt(g * h) in mm/s (g = 9810 mm/s^2)
+                const std::int64_t wave_c_mm_s =
+                    static_cast<std::int64_t>(isqrt64(9810ull * static_cast<std::uint64_t>(depth_mm)));
+                // Max pipe outflow per step bounded by shallow-water wave transport (c * h * dx * dt)
+                const std::int64_t cfl_pipe_mL = std::max<std::int64_t>(
+                    1LL, (wave_c_mm_s * depth_mm * static_cast<std::int64_t>(dt_ms)) / 1000LL);
 
                 struct NeighborTarget {
                     ChunkCoord3D target_cc{};
@@ -260,7 +368,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                     bool valid{false};
                 };
 
-                auto eval_neighbor = [&](int nx, int nz) -> NeighborTarget {
+                auto eval_neighbor = [&](int nx, int nz, std::int32_t prev_flux_mL) -> NeighborTarget {
                     NeighborTarget nt{};
                     ChunkCoord3D ncc = cc;
                     int tx = nx;
@@ -292,16 +400,20 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                     nt.target_cc = ncc;
                     nt.target_idx = ni;
                     nt.valid = true;
-                    if (h_self > h_nb) {
-                        nt.raw_out_mL = ((h_self - h_nb) * 200LL * dt_ms) / 1000LL;
-                    }
+
+                    // Persistent virtual-pipe update: f_next = max(0, damp * f_prev + accel(dh, c = sqrt(g*h), dt))
+                    const std::int64_t dh_mm = h_self - h_nb;
+                    const std::int64_t decayed =
+                        (static_cast<std::int64_t>(std::max<std::int32_t>(0, prev_flux_mL)) * damp_permille) / 1000LL;
+                    const std::int64_t accel = (dh_mm * wave_c_mm_s * static_cast<std::int64_t>(dt_ms)) / 4096LL;
+                    nt.raw_out_mL = std::clamp<std::int64_t>(decayed + accel, 0LL, cfl_pipe_mL);
                     return nt;
                 };
 
-                const NeighborTarget nb_n = eval_neighbor(x, z - 1);
-                const NeighborTarget nb_s = eval_neighbor(x, z + 1);
-                const NeighborTarget nb_e = eval_neighbor(x + 1, z);
-                const NeighborTarget nb_w = eval_neighbor(x - 1, z);
+                const NeighborTarget nb_n = eval_neighbor(x, z - 1, grid.flux_n_mL[idx]);
+                const NeighborTarget nb_s = eval_neighbor(x, z + 1, grid.flux_s_mL[idx]);
+                const NeighborTarget nb_e = eval_neighbor(x + 1, z, grid.flux_e_mL[idx]);
+                const NeighborTarget nb_w = eval_neighbor(x - 1, z, grid.flux_w_mL[idx]);
 
                 const std::int64_t sum_out = nb_n.raw_out_mL + nb_s.raw_out_mL + nb_e.raw_out_mL + nb_w.raw_out_mL;
                 if (sum_out > 0) {
@@ -325,10 +437,15 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                     add_to(nb_s, fs);
                     add_to(nb_e, fe);
                     add_to(nb_w, fw);
-                    grid.flux_n_mL[idx] = static_cast<std::int32_t>(fn);
-                    grid.flux_s_mL[idx] = static_cast<std::int32_t>(fs);
-                    grid.flux_e_mL[idx] = static_cast<std::int32_t>(fe);
-                    grid.flux_w_mL[idx] = static_cast<std::int32_t>(fw);
+                    grid.flux_n_mL[idx] = static_cast<std::int32_t>(std::min<std::int64_t>(fn, 0x7FFFFFFFLL));
+                    grid.flux_s_mL[idx] = static_cast<std::int32_t>(std::min<std::int64_t>(fs, 0x7FFFFFFFLL));
+                    grid.flux_e_mL[idx] = static_cast<std::int32_t>(std::min<std::int64_t>(fe, 0x7FFFFFFFLL));
+                    grid.flux_w_mL[idx] = static_cast<std::int32_t>(std::min<std::int64_t>(fw, 0x7FFFFFFFLL));
+                } else {
+                    grid.flux_n_mL[idx] = 0;
+                    grid.flux_s_mL[idx] = 0;
+                    grid.flux_e_mL[idx] = 0;
+                    grid.flux_w_mL[idx] = 0;
                 }
             }
         }
@@ -543,12 +660,15 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                             sum_out += raw_h[d];
                         }
 
-                        // Vertical buoyancy exchange (heavy CO2/H2S/Radon -> y-1; light CH4/CO -> y+1)
+                        // Vertical buoyancy exchange (exempt bulk air N2/O2 to prevent unphysical air separation, AP4-B2;
+                        // heavy CO2/H2S/Radon -> y-1; light CH4/CO -> y+1)
+                        const bool is_bulk_air = (si == static_cast<std::size_t>(world::GasSpecies::N2) ||
+                                                  si == static_cast<std::size_t>(world::GasSpecies::O2));
                         const std::int32_t dm = kMolarMassCenti[si] - 2897;
                         const std::int32_t abs_dm = (dm < 0) ? -dm : dm;
                         std::int64_t raw_v = 0;
                         int vy = y;
-                        if (abs_dm >= 50) {
+                        if (!is_bulk_air && abs_dm >= 50) {
                             // Physical buoyant stratification (~8% per 50 ms tick for CH4 / ~9% for CO2)
                             const std::int64_t buoy_bp =
                                 std::min<std::int64_t>(1600LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 80LL);
@@ -649,7 +769,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
         marks[i] = AmdMark{true, ch.pH_q8 < 1152, ch.chunk};
     };
 
-    if (jobs && jobs->worker_count() > 1u && n >= 16u) {
+    if (jobs && jobs->worker_count() > 1u && n >= 2u) {
         jobs->parallel_for_deterministic(n, eval_ch);
     } else {
         for (std::size_t i = 0; i < n; ++i)
@@ -691,6 +811,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         }
 
         for (int s = 0; s < 8; ++s) {
+            // Exempt bulk atmospheric N2 and O2 from buoyant sorting (AP4-B2: air does not self-separate)
+            if (s == static_cast<int>(world::GasSpecies::N2) || s == static_cast<int>(world::GasSpecies::O2)) continue;
             const std::int32_t dm = kMolarMassCenti[static_cast<std::size_t>(s)] - 2897;
             const std::int32_t abs_dm = (dm < 0) ? -dm : dm;
             if (abs_dm < 50) continue;
@@ -719,14 +841,14 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
     };
 
     const std::size_t nc = w.Hcal.chambers.size();
-    if (jobs && jobs->worker_count() > 1u && nc >= 16u) {
+    if (jobs && jobs->worker_count() > 1u && nc >= 2u) {
         jobs->parallel_for_deterministic(nc, stratify_ch);
     } else {
         for (std::size_t ci = 0; ci < nc; ++ci)
             stratify_ch(ci);
     }
 
-    // 2. Barometric tide & thermal chimney-effect wind across conduits (§8.2)
+    // 2. Barometric tide (surface-linked chambers only) & antisymmetric thermal chimney-effect wind (§8.2.4, AP4-B6)
     const std::int64_t baro_sin = math::sin_q16((w.Hcal.barometric_phase_ticks / 100LL) % math::kTwoPiQ16);
     const std::int64_t baro_Pa = math::mul_q16(baro_sin, 180LL);
 
@@ -735,11 +857,16 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         auto& a = w.Hcal.chambers[edge.node_a];
         auto& b = w.Hcal.chambers[edge.node_b];
 
-        // Chimney buoyancy head dP = (rho_i - rho_j) * g * dz, approximated via temperature & elevation difference
+        // Surface-linked epikarst chambers feel planetary barometric oscillation; strictly node-order invariant
+        const bool surf_a = (a.vented && !a.sealed && a.ceil_y_mm >= -180'000LL);
+        const bool surf_b = (b.vented && !b.sealed && b.ceil_y_mm >= -180'000LL);
+        const std::int64_t dp_baro = (surf_a ? baro_Pa : 0LL) - (surf_b ? baro_Pa : 0LL);
+
+        // Antisymmetric thermal stack effect: warm air above ambient (286 K) rises toward higher elevation
         const std::int64_t dz_m = (b.floor_y_mm - a.floor_y_mm) / 1000LL;
-        const std::int64_t dT_K = (a.temperature_mK - b.temperature_mK) / 1000LL;
-        const std::int64_t dp_chimney = (dT_K * dz_m) / 25LL;
-        const std::int64_t dp_total = (static_cast<std::int64_t>(a.pressure_Pa) - b.pressure_Pa) + dp_chimney + baro_Pa;
+        const std::int64_t avg_T_K = ((static_cast<std::int64_t>(a.temperature_mK) + b.temperature_mK) / 2000LL);
+        const std::int64_t dp_chimney = ((avg_T_K - 286LL) * dz_m) / 25LL;
+        const std::int64_t dp_total = (static_cast<std::int64_t>(a.pressure_Pa) - b.pressure_Pa) + dp_chimney + dp_baro;
 
         const std::int64_t abs_dp = (dp_total < 0) ? -dp_total : dp_total;
         const std::int64_t eff_air_c =
@@ -874,8 +1001,14 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
                     sp.gsi = std::max<std::int32_t>(15, sp.gsi - 10);
                 }
             }
-            // Deposit soot onto M
+            // Deposit soot onto M & emit acoustic shockwave impulse into Psi (AP4-A3)
             w.M.chunks[ch.chunk].soot_u16 = 65535u;
+            {
+                auto& psi = w.Psi.chunks[ch.chunk];
+                psi.chunk = ch.chunk;
+                psi.last_echo_delay_s = 0.045f;
+                psi.last_drumminess_ratio = 0.35f;
+            }
 
             // Propagate attenuated blast overpressure & afterdamp smoke across open conduits (§8.2.5)
             for (const auto& edge : w.Hcal.conduits) {
@@ -907,6 +1040,15 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::CO)] += (o2_burn_umol * 8) / 100;
         ch.gas_umol[z][static_cast<std::size_t>(world::GasSpecies::SmokeSpores)] += (o2_burn_umol * 2) / 100;
         ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + static_cast<std::int32_t>(burn_g * 80));
+        // Ordinary unshielded mine fires gradually burn oak timber shoring in the same chunk (§8.3.1, AP4-A4)
+        if (!fire.shielded_safety_lamp && fire.temperature_mK >= 650'000) {
+            const std::int32_t burn_shoring_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ms / 25));
+            for (auto& sp : w.Rho.spans) {
+                if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > 0) {
+                    sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - burn_shoring_mm);
+                }
+            }
+        }
         ++rep.fires_burned;
     }
     return rep;

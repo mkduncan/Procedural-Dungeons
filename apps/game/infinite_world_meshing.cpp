@@ -1054,6 +1054,11 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     shift_chunk_map(chunk_collapsed_);
     shift_chunk_map(sparse_edits_);
     shift_chunk_map(chunk_edit_epoch_);
+    shift_chunk_map(applied_dcal_counts_);
+    auth_char_body_.pos.x_mm -= dx_mm;
+    auth_char_body_.pos.y_mm -= dy_mm;
+    auth_char_body_.pos.z_mm -= dz_mm;
+    last_synced_auth_feet_mm_ = shift_mm(last_synced_auth_feet_mm_);
 
     {
         std::set<ChunkCoord3D> nxt;
@@ -1189,6 +1194,152 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
     for (const auto& delta : edits) {
         apply_chunk_edit(c, delta);
     }
+}
+
+void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bool force_reset) {
+    if (force_reset) {
+        flush_streaming();
+        std::vector<ChunkCoord3D> cleared;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (const auto& [cc, vol] : sparse_edits_) {
+                (void)vol;
+                cleared.push_back(cc);
+            }
+            sparse_edits_.clear();
+            applied_dcal_counts_.clear();
+            talus_mounds_.clear();
+            chalk_blazes_.clear();
+            guideline_anchors_.clear();
+            shoring_posts_.clear();
+            chunk_excavations_.clear();
+            chunk_shoring_count_.clear();
+            chunk_collapsed_.clear();
+            sluice_water_deltas_.clear();
+            sluice_target_deltas_.clear();
+            sluice_built_deltas_.clear();
+            for (const auto& cc : cleared) {
+                ++chunk_edit_epoch_[cc];
+                for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
+                    meshes_.erase(MeshKey{cc, lod});
+                    director_.invalidate(mesh_stream_key(cc, lod));
+                }
+            }
+        }
+        // Re-apply chalk blazes and guidelines from persistent Dcal (AP2-A1, AP5-A4)
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (const auto& cb : w.Dcal.chalk_blazes) {
+                if (chalk_blazes_.size() >= 64u) break;
+                ChalkBlazeMark m{};
+                m.chunk = cb.chunk;
+                m.lx = static_cast<float>(cb.local_mm.x) * 0.001f;
+                m.ly = static_cast<float>(cb.local_mm.y) * 0.001f;
+                m.lz = static_cast<float>(cb.local_mm.z) * 0.001f;
+                m.nx = 0.0f;
+                m.ny = 0.0f;
+                m.nz = 1.0f;
+                m.symbol = (cb.symbol == "UNSTABLE" || cb.symbol == "GAS") ? 2u : 0u;
+                chalk_blazes_.push_back(m);
+            }
+            for (const auto& gl : w.Dcal.guidelines) {
+                if (guideline_anchors_.size() >= 48u) break;
+                guideline_anchors_.push_back(GuidelineAnchor{gl.end_mm});
+            }
+            // Restore sluice gate water offsets from Dcal.sluice_apertures
+            for (const auto& [sid, ap] : w.Dcal.sluice_apertures) {
+                if (sid.hi == 0x5101CEull && sid.lo < w.Hcal.conduits.size()) {
+                    const auto& cd = w.Hcal.conduits[static_cast<std::size_t>(sid.lo)];
+                    if (cd.node_b < w.Hcal.chambers.size()) {
+                        const ChunkCoord3D sc = w.Hcal.chambers[cd.node_b].chunk;
+                        const float delta = (ap > 32768u) ? +0.46f : -0.34f;
+                        sluice_water_deltas_[sc] = delta;
+                        sluice_target_deltas_[sc] = delta;
+                        sluice_built_deltas_[sc] = delta;
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply any newly appended Dcal.sdf_edits (including simulation RoofCollapse breakouts/talus, AP4-D3)
+    std::set<ChunkCoord3D> dirty_chunks;
+    for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
+        std::size_t already = 0;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            if (auto it = applied_dcal_counts_.find(cc); it != applied_dcal_counts_.end()) {
+                already = it->second;
+            }
+        }
+        if (edits.size() <= already) continue;
+        for (std::size_t i = already; i < edits.size(); ++i) {
+            apply_chunk_edit(cc, edits[i]);
+            if (edits[i].kind == geometry::SdfEditKind::DepositTalus) {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
+                                   cc.y * kChunkExtentMm + edits[i].local_center_mm.y,
+                                   cc.z * kChunkExtentMm + edits[i].local_center_mm.z};
+                talus_mounds_.push_back(
+                    TalusMound{cc, g_pos, std::max(0.8f, static_cast<float>(edits[i].radius_mm) * 0.001f)});
+                chunk_collapsed_[cc] = true;
+            }
+            dirty_chunks.insert(cc);
+        }
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            applied_dcal_counts_[cc] = edits.size();
+        }
+    }
+
+    // Re-queue mesh rebuilds for modified chunks (sync if force_reset during load, async during live play)
+    for (const auto& dc : dirty_chunks) {
+        if (force_reset) {
+            const auto rebuilt = std::make_shared<ChunkMeshEntry>(build_chunk_mesh(dc.x, dc.y, dc.z, 0u));
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            meshes_[MeshKey{dc, 0u}] = rebuilt;
+            director_.mark_resident(mesh_stream_key(dc, 0u), mesh_entry_bytes(*rebuilt), true);
+        } else {
+            enqueue_chunk_mesh_rebuild(dc, 0u);
+        }
+    }
+}
+
+void InfiniteWorldStreamer::set_macro_shift_for_load(MacroCoord ms) {
+    if (ms == macro_shift_) return;
+    shift_macro(ms.x - macro_shift_.x, ms.y - macro_shift_.y, ms.z - macro_shift_.z, false);
+    auth_body_synced_ = false;
+}
+
+void InfiniteWorldStreamer::restore_breadcrumb(bool has_bc, ChunkCoord3D bc_chunk, Vec3Mm bc_mm) {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    has_breadcrumb_ = has_bc;
+    breadcrumb_chunk_ = bc_chunk;
+    breadcrumb_mm_ = bc_mm;
+    beacon_active_ = false;
+    beacon_path_mm_.clear();
+    beacon_path_length_m_ = 0.0f;
+}
+
+bool InfiniteWorldStreamer::get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    if (!has_breadcrumb_) return false;
+    chunk_out = breadcrumb_chunk_;
+    mm_out = breadcrumb_mm_;
+    return true;
+}
+
+std::vector<ChunkCoord3D> InfiniteWorldStreamer::snapshot_visited_chunks() const {
+    std::set<ChunkCoord3D> uniq;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        uniq.insert(origin_chunk_);
+        for (const auto& nd : explored_nodes_) {
+            uniq.insert(ChunkCoord3D{floor_div(nd.pos_mm.x, kChunkExtentMm), floor_div(nd.pos_mm.y, kChunkExtentMm),
+                                     floor_div(nd.pos_mm.z, kChunkExtentMm)});
+        }
+    }
+    return std::vector<ChunkCoord3D>(uniq.begin(), uniq.end());
 }
 
 } // namespace islwe::runtime

@@ -34,7 +34,8 @@ namespace {
 inline constexpr std::uint32_t kIdentityBlockMagic = 0x44495749u; // ASCII "IWID"
 inline constexpr std::uint32_t kWld2Magic = 0x574C4432u;          // ASCII "WLD2" (v2.2.0 legacy read)
 inline constexpr std::uint32_t kWld3Magic = 0x574C4433u;          // ASCII "WLD3" (v2.3.0 complete)
-inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u;   // ASCII "PLS1"
+inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u;   // ASCII "PLS1" (legacy read)
+inline constexpr std::uint32_t kPlayerStateV2Magic = 0x32534C50u; // ASCII "PLS2" (includes macro_shift + breadcrumb)
 
 inline bool is_all_zero_hash(const std::uint8_t* p) noexcept {
     for (std::size_t i = 0; i < 32u; ++i) {
@@ -1435,8 +1436,8 @@ struct BinReader {
 
 std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) {
     std::vector<std::uint8_t> b;
-    b.reserve(256u + ps.visited_chunks.size() * 24u);
-    append_u32_le(b, kPlayerStateMagic);
+    b.reserve(340u + ps.visited_chunks.size() * 24u);
+    append_u32_le(b, kPlayerStateV2Magic);
     append_i64_le(b, ps.pos.x_mm);
     append_i64_le(b, ps.pos.y_mm);
     append_i64_le(b, ps.pos.z_mm);
@@ -1449,7 +1450,8 @@ std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) 
     append_i32_le(b, ps.body_temp_mC);
     append_i32_le(b, ps.wetness_u16);
     append_i32_le(b, ps.lamp_oil_mL);
-    b.push_back(static_cast<std::uint8_t>((ps.lantern_lit ? 1u : 0u) | (ps.safety_lamp_intact ? 2u : 0u)));
+    b.push_back(static_cast<std::uint8_t>((ps.lantern_lit ? 1u : 0u) | (ps.safety_lamp_intact ? 2u : 0u) |
+                                          (ps.free_fly ? 4u : 0u) | (ps.has_breadcrumb ? 8u : 0u)));
     append_i32_le(b, ps.flares);
     append_i32_le(b, ps.pitons);
     append_i32_le(b, ps.chalk_charges);
@@ -1466,15 +1468,28 @@ std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) 
         append_i64_le(b, cc.y);
         append_i64_le(b, cc.z);
     }
+    // PLS2 extension: MacroCoord province shift, combat/death counters, and checkpoint breadcrumb
+    append_i64_le(b, ps.macro_shift.x);
+    append_i64_le(b, ps.macro_shift.y);
+    append_i64_le(b, ps.macro_shift.z);
+    append_u32_le(b, ps.defeated_predators);
+    append_u32_le(b, ps.death_count);
+    append_i64_le(b, ps.breadcrumb_chunk.x);
+    append_i64_le(b, ps.breadcrumb_chunk.y);
+    append_i64_le(b, ps.breadcrumb_chunk.z);
+    append_i64_le(b, ps.breadcrumb_mm.x);
+    append_i64_le(b, ps.breadcrumb_mm.y);
+    append_i64_le(b, ps.breadcrumb_mm.z);
     return b;
 }
 
 Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_t> raw) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
-    if (!rd.read_u32(magic) || magic != kPlayerStateMagic) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS1 player state magic", "container_v2"});
+    if (!rd.read_u32(magic) || (magic != kPlayerStateMagic && magic != kPlayerStateV2Magic)) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS1/PLS2 player state magic", "container_v2"});
     }
+    const bool is_v2 = (magic == kPlayerStateV2Magic);
     PlayerStateSnapshot ps{};
     std::uint8_t fl = 0;
     if (!rd.read_i64(ps.pos.x_mm) || !rd.read_i64(ps.pos.y_mm) || !rd.read_i64(ps.pos.z_mm) ||
@@ -1484,27 +1499,38 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
         !rd.read_u8(fl) || !rd.read_i32(ps.flares) || !rd.read_i32(ps.pitons) || !rd.read_i32(ps.chalk_charges) ||
         !rd.read_i32(ps.shoring_timbers) || !rd.read_i32(ps.ore_collected) || !rd.read_i32(ps.flora_collected) ||
         !rd.read_i32(ps.artifacts_collected) || !rd.read_i32(ps.maps_collected)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS1 payload", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS payload", "container_v2"});
     }
     ps.lantern_lit = (fl & 1u) != 0u;
     ps.safety_lamp_intact = (fl & 2u) != 0u;
+    ps.free_fly = (fl & 4u) != 0u;
+    ps.has_breadcrumb = (fl & 8u) != 0u;
     for (auto& u : ps.inventory_units) {
         if (!rd.read_i64(u)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS1 inventory", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS inventory", "container_v2"});
         }
     }
     std::uint64_t nv = 0;
     if (!rd.read_u64(nv) || !rd.check_count(nv, 24u, 262'144ull)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS1 visited count", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS visited count", "container_v2"});
     }
     ps.visited_chunks.resize(static_cast<std::size_t>(nv));
     for (auto& cc : ps.visited_chunks) {
         if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS1 visited chunk", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS visited chunk", "container_v2"});
+        }
+    }
+    if (is_v2) {
+        if (!rd.read_i64(ps.macro_shift.x) || !rd.read_i64(ps.macro_shift.y) || !rd.read_i64(ps.macro_shift.z) ||
+            !rd.read_u32(ps.defeated_predators) || !rd.read_u32(ps.death_count) ||
+            !rd.read_i64(ps.breadcrumb_chunk.x) || !rd.read_i64(ps.breadcrumb_chunk.y) ||
+            !rd.read_i64(ps.breadcrumb_chunk.z) || !rd.read_i64(ps.breadcrumb_mm.x) ||
+            !rd.read_i64(ps.breadcrumb_mm.y) || !rd.read_i64(ps.breadcrumb_mm.z)) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS2 extension", "container_v2"});
         }
     }
     if (rd.pos != rd.buf.size()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "trailing bytes in PLS1 payload", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaFailure, "trailing bytes in PLS payload", "container_v2"});
     }
     return ps;
 }

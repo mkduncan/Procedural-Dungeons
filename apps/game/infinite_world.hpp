@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -147,6 +148,8 @@ struct WorldInteractiveEntity {
     bool toggled{false}; // Lever/gate open, sluice open, brazier lit
     bool alerted_sight{false};
     bool alerted_sound{false};
+    physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 550, 140, 860};
+    bool hit_delivered_this_arc{false};
 };
 
 struct GuidelineAnchor {
@@ -376,6 +379,7 @@ struct FpsControllerState {
     bool footstep_this_frame{false};
     std::uint16_t footstep_mat_id{0};
     bool footstep_wading{false};
+    std::int32_t footstep_db{44}; // Directly driven by PhysicsWorld::move_character (Stand 44 dB, Crouch 32 dB = -12 dB)
     float stride_accum_m{0.0f};
 
     // Damped spring-mass camera compression, head-bob & landing stagger
@@ -407,9 +411,13 @@ struct FpsControllerState {
     float lantern_sway_vy{0.0f};
     float dynamic_silt_turbidity{0.0f};
     bool lantern_lit{true};
+    bool safety_lamp_intact{true}; // Intact Davy gauze never ignites CH4; shattered lantern triggers deflagration (AP4-A2)
     float hammer_swing_phase{0.0f}; // 0 = idle, (0.1] = Windup -> Strike -> Recovery
     physics::CombatSwingState hammer_combat_state{};
     std::int64_t combat_clock_ms{0};
+    bool pending_melee_strike{false};
+    bool pending_strike_hit_delivered{false};
+    float pending_strike_dx{0.0f}, pending_strike_dy{0.0f}, pending_strike_dz{-1.0f};
 
     std::uint32_t collected_artifacts{0};
     std::uint32_t collected_maps{0};
@@ -456,6 +464,7 @@ struct HammerStrikeResult {
     bool hit_enemy{false};
     bool defeated_enemy{false};
     bool hit_crystal{false};
+    bool pending_windup{false};
     float distance_m{0.0f};
     bool hollow_behind{false};
     float wall_thickness_m{4.0f};
@@ -464,6 +473,9 @@ struct HammerStrikeResult {
     bool triggered_collapse{false};
     float post_strike_sf{2.4f};
     float echo_distance_m{12.0f};
+    ChunkCoord3D applied_chunk{};
+    Vec3Mm applied_center_mm{};
+    std::int32_t applied_radius_mm{0};
     std::string report;
 };
 
@@ -494,9 +506,24 @@ public:
                                           const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                           std::uint16_t* mat_id_out = nullptr) const noexcept;
 
-    // Populates and consumes World channels Gcal, Phi, Gamma, V, N, M, Psi, S, and SpatialAnchorChannel A (AP2-A4, AP2-D23)
+    // Populates and consumes World channels Gcal, Phi, Gamma, Hcal, V, N, M, Psi, S, Rho, and SpatialAnchorChannel A
     void sync_chunk_to_world(world::World& w, ChunkCoord3D c);
+    // Applies persistent Dcal SDF edits, blazes, guidelines, sluices & doors to streamer (force_reset clears stale edits on load)
+    void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false);
     void set_attached_world(world::World* w) noexcept { attached_world_ = w; }
+    void set_world_command_sink(std::function<void(const simulation::RecordedCommand&)> sink) {
+        world_command_sink_ = std::move(sink);
+    }
+    void dispatch_world_command(world::World& w, simulation::RecordedCommand cmd) const {
+        cmd.at_tick = w.Omega.now;
+        simulation::apply_recorded_command(w, cmd);
+        if (world_command_sink_) world_command_sink_(cmd);
+    }
+    void set_macro_shift_for_load(MacroCoord ms);
+    void restore_breadcrumb(bool has_bc, ChunkCoord3D bc_chunk, Vec3Mm bc_mm);
+    [[nodiscard]] bool get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept;
+    [[nodiscard]] std::vector<ChunkCoord3D> snapshot_visited_chunks() const;
+    [[nodiscard]] const physics::CharacterBody& authoritative_character_body() const noexcept { return auth_char_body_; }
 
     // Evaluates global rock SDF at arbitrary global integer millimetre coordinate
     [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm);
@@ -681,6 +708,7 @@ private:
 
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
+    void evict_distant_entities_locked();
     void flush_pending_spawns_locked();
     void evict_lru_locked();
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
@@ -723,6 +751,7 @@ private:
     };
 
     world::World* attached_world_{nullptr};
+    std::function<void(const simulation::RecordedCommand&)> world_command_sink_{};
 
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
@@ -759,6 +788,7 @@ private:
     std::set<MeshKey> in_flight_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
+    std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
     std::set<ChunkCoord3D> pending_spawn_chunks_;
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
@@ -772,6 +802,8 @@ private:
     std::thread::id owner_thread_id_{std::this_thread::get_id()};
     std::atomic<bool> in_async_frame_loop_{false};
     physics::CharacterBody auth_char_body_{};
+    bool auth_body_synced_{false};
+    Vec3Mm last_synced_auth_feet_mm_{};
     LodRenderStats last_lod_stats_{};
 };
 

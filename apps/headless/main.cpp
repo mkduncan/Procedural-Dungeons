@@ -1,9 +1,12 @@
 #include "islwe/config/config.hpp"
+#include "islwe/generation/constructed_spaces.hpp"
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/math/fixed_point.hpp"
+#include "islwe/math/noise.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
@@ -12,6 +15,7 @@
 #include "islwe/tools/tools_common.hpp"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -281,8 +285,13 @@ int main(int argc, char** argv) try {
     }
 
     if (cmd == "hash-geometry") {
-        // Deterministically hashes causal geology/speleogenesis/hydrology + SDF field samples +
-        // QEF-regularized Surface Nets meshes across 3 chunks at LOD 0, 1, and 2 (zero platform libm trig).
+        // Deterministically hashes causal geology/speleogenesis/hydrology + real SdfGraph world geometry
+        // (CaveSkeleton sweeps + DungeonPlan rooms + MinePlan drifts + Q16.16 grad_noise3 wall relief)
+        // + QEF-regularized Surface Nets meshes across 3 chunks at LOD 0, 1, and 2 using exact IEEE-754 float bits
+        // (zero platform libm trig; A-04, AP8-D4).
+        auto canonical_f32_bits = [](float v) noexcept -> std::uint32_t {
+            return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
+        };
         generation::geology::GeologyContext gctx{};
         gctx.world_key = derive_world_key(seed);
         const std::array<ChunkCoord3D, 3> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}}};
@@ -291,47 +300,90 @@ int main(int argc, char** argv) try {
         std::array<std::int64_t, 3> lod_verts{0, 0, 0};
         std::array<std::int64_t, 3> lod_tris{0, 0, 0};
 
-        for (const auto& cc : chunks) {
+        for (std::size_t ci = 0; ci < chunks.size(); ++ci) {
+            const auto& cc = chunks[ci];
             auto wp = chunk_to_world_center(MacroCoord{}, cc);
             const WorldPosition center_wp = wp ? *wp : WorldPosition{};
             const auto geo = generation::geology::sample_geology(gctx, center_wp);
             const auto cave = generation::speleogenesis::sample_cave(gctx, center_wp, geo);
             const auto hydro = generation::hydrology::sample_hydrology(gctx, center_wp, geo, cave);
+            const auto skel = generation::speleogenesis::generate_cave_skeleton(gctx.world_key, cc, cave);
 
             append_u32_le(sdf_buf, static_cast<std::uint32_t>(geo.rock_id));
             append_u32_le(sdf_buf, static_cast<std::uint32_t>(geo.regime));
             append_i64_le(sdf_buf, geo.magnetic_deflection_mdeg);
             append_u32_le(sdf_buf, static_cast<std::uint32_t>(cave.process));
             append_i64_le(sdf_buf, hydro.water_surface_y_mm);
+            append_u32_le(sdf_buf, static_cast<std::uint32_t>(skel.nodes.size()));
+            append_u32_le(sdf_buf, static_cast<std::uint32_t>(skel.edges.size()));
 
             const Vec3Mm origin_mm{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
-            const std::int64_t hub_x =
-                origin_mm.x + 16'384LL + ((static_cast<std::int64_t>(geo.rock_id) - 6LL) * 256LL);
-            const std::int64_t hub_y = origin_mm.y + 16'384LL;
-            const std::int64_t hub_z = origin_mm.z + 16'384LL;
-            const float rx = 7.4f + static_cast<float>(cave.process) * 0.25f;
-            const float ry = 5.2f;
-            const float rz = 7.8f;
-
-            auto chunk_sdf = [&](Vec3Mm p) noexcept -> float {
-                const float dx = static_cast<float>(p.x - hub_x) * 0.001f;
-                const float dy = static_cast<float>(p.y - hub_y) * 0.001f;
-                const float dz = static_cast<float>(p.z - hub_z) * 0.001f;
-                const float qx = dx / rx, qy = dy / ry, qz = dz / rz;
-                const float d_cav = (std::sqrt(qx * qx + qy * qy + qz * qz) - 1.0f) * ry;
-                const float strata = static_cast<float>(math::sin_q16((p.y * 65536LL) / 1000LL)) * (0.22f / 65536.0f);
-                return std::max(d_cav + strata, (static_cast<float>(origin_mm.y + 11'264LL - p.y) * 0.001f));
+            geometry::SdfGraph graph;
+            geometry::SdfGraph::NodeId root = geometry::SdfGraph::kInvalidNode;
+            auto merge_void = [&](geometry::SdfGraph::NodeId nid, std::int64_t blend_mm) {
+                if (nid == geometry::SdfGraph::kInvalidNode) return;
+                root = (root == geometry::SdfGraph::kInvalidNode)
+                           ? nid
+                           : (blend_mm > 0 ? graph.add_smooth_min(root, nid, blend_mm) : graph.add_union(root, nid));
             };
 
-            // Sample fixed 5x5x5 SDF probe lattice per chunk at exact 1 mm integer coordinates
+            // Add real speleogenesis CaveSkeleton nodes and swept passages
+            for (const auto& cn : skel.nodes) {
+                merge_void(graph.add_sphere(cn.pos_mm, std::max<std::int64_t>(2600LL, cn.radius_mm)), 900LL);
+            }
+            for (const auto& ce : skel.edges) {
+                if (ce.control_points.size() >= 2u) {
+                    std::vector<std::int32_t> radii(ce.control_points.size(), std::max<std::int32_t>(2000, ce.radius_mm));
+                    merge_void(graph.add_sweep(ce.control_points, radii, ce.profile, true, -1400LL), 750LL);
+                }
+            }
+
+            // Add real constructed space geometry: DungeonPlan in chunk 0, MinePlan in chunk 1
+            if (ci == 0u) {
+                const AabbMm dvol{Vec3Mm{origin_mm.x + 2500LL, origin_mm.y + 6000LL, origin_mm.z + 2500LL},
+                                  Vec3Mm{origin_mm.x + 30268LL, origin_mm.y + 24000LL, origin_mm.z + 30268LL}};
+                const auto dplan = generation::constructed::generate_dungeon(gctx.world_key, cc, dvol);
+                append_u32_le(sdf_buf, static_cast<std::uint32_t>(dplan.rooms.size()));
+                for (const auto& rm : dplan.rooms) {
+                    const Vec3Mm rc{(rm.bounds.min.x + rm.bounds.max.x) / 2LL,
+                                    (rm.bounds.min.y + rm.bounds.max.y) / 2LL,
+                                    (rm.bounds.min.z + rm.bounds.max.z) / 2LL};
+                    const Vec3Mm rh{std::max<std::int64_t>(1200LL, (rm.bounds.max.x - rm.bounds.min.x) / 2LL),
+                                    std::max<std::int64_t>(1200LL, (rm.bounds.max.y - rm.bounds.min.y) / 2LL),
+                                    std::max<std::int64_t>(1200LL, (rm.bounds.max.z - rm.bounds.min.z) / 2LL)};
+                    merge_void(graph.add_box(rc, rh), 0LL);
+                }
+            } else if (ci == 1u) {
+                const auto mplan = generation::constructed::plan_mine(gctx, cc, center_wp);
+                append_u32_le(sdf_buf, static_cast<std::uint32_t>(mplan.haulage_drifts.size()));
+                for (const auto& dr : mplan.haulage_drifts) {
+                    merge_void(graph.add_capsule(dr.first, dr.second, 2400LL, 2400LL, true, dr.first.y - 1600LL,
+                                                 dr.second.y - 1600LL),
+                               300LL);
+                }
+            }
+
+            if (root == geometry::SdfGraph::kInvalidNode) {
+                root = graph.add_sphere(Vec3Mm{origin_mm.x + 16'384LL, origin_mm.y + 16'384LL, origin_mm.z + 16'384LL},
+                                        5200LL);
+            }
+
+            auto chunk_sdf = [&](Vec3Mm p) noexcept -> float {
+                const std::int64_t d_void_mm = graph.evaluate_mm(root, p, &gctx.world_key);
+                const auto gnoise = math::grad_noise3_q16(gctx.world_key, 0xA170u, p, 4096LL);
+                const std::int64_t relief_mm = (gnoise.value_q16 * 320LL) >> 16;
+                const std::int64_t strata_mm = (math::sin_q16((p.y * 65536LL) / 1000LL) * 180LL) >> 16;
+                // Surface Nets convention: negative = open air/void, positive = solid rock; d_void_mm < 0 inside void
+                return static_cast<float>(d_void_mm + relief_mm + strata_mm) * 0.001f;
+            };
+
+            // Sample fixed 5x5x5 SDF probe lattice per chunk at exact 1 mm integer coordinates (exact IEEE-754 bits)
             for (int iz = 0; iz < 5; ++iz) {
                 for (int iy = 0; iy < 5; ++iy) {
                     for (int ix = 0; ix < 5; ++ix) {
                         const Vec3Mm pt{origin_mm.x + ix * 8192LL, origin_mm.y + iy * 8192LL,
                                         origin_mm.z + iz * 8192LL};
-                        const float d = chunk_sdf(pt);
-                        append_i32_le(sdf_buf,
-                                      static_cast<std::int32_t>(std::floor(static_cast<double>(d) * 1000.0 + 0.5)));
+                        append_u32_le(sdf_buf, canonical_f32_bits(chunk_sdf(pt)));
                     }
                 }
             }
@@ -344,12 +396,12 @@ int main(int argc, char** argv) try {
                 lod_verts[lod] += static_cast<std::int64_t>(mesh.vertices.size());
                 lod_tris[lod] += static_cast<std::int64_t>(mesh.indices.size() / 3u);
                 for (const auto& v : mesh.vertices) {
-                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.x) * 1000.0 + 0.5)));
-                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.y) * 1000.0 + 0.5)));
-                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.z) * 1000.0 + 0.5)));
-                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nx) * 1000.0 + 0.5)));
-                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.ny) * 1000.0 + 0.5)));
-                    append_i32_le(b, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nz) * 1000.0 + 0.5)));
+                    append_u32_le(b, canonical_f32_bits(v.x));
+                    append_u32_le(b, canonical_f32_bits(v.y));
+                    append_u32_le(b, canonical_f32_bits(v.z));
+                    append_u32_le(b, canonical_f32_bits(v.nx));
+                    append_u32_le(b, canonical_f32_bits(v.ny));
+                    append_u32_le(b, canonical_f32_bits(v.nz));
                 }
                 for (const auto idx : mesh.indices)
                     append_u32_le(b, idx);

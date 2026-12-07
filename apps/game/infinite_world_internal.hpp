@@ -4,6 +4,8 @@
 #include "islwe/core/crypto.hpp"
 #include "islwe/math/fixed_point.hpp"
 #include "islwe/math/noise.hpp"
+#include "islwe/simulation/hydro_gas_fire.hpp"
+#include "islwe/simulation/rock_mechanics.hpp"
 
 #include <algorithm>
 #include <cmath>

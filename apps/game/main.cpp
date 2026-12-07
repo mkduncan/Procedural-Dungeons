@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -73,6 +74,10 @@ int run_smoke(std::uint32_t threads) {
     return j["ok"].as_bool() ? 0 : 1;
 }
 
+inline std::uint32_t canonical_f32_bits(float v) noexcept {
+    return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
+}
+
 Blake3Hash hash_chunk_mesh_entry(const runtime::ChunkMeshEntry& mesh) {
     std::vector<std::uint8_t> buf;
     buf.reserve(16u + mesh.vertices.size() * 24u + mesh.indices.size() * 4u);
@@ -80,12 +85,12 @@ Blake3Hash hash_chunk_mesh_entry(const runtime::ChunkMeshEntry& mesh) {
     append_u32_le(buf, static_cast<std::uint32_t>(mesh.indices.size()));
     append_u32_le(buf, static_cast<std::uint32_t>(mesh.lod));
     for (const auto& v : mesh.vertices) {
-        append_i32_le(buf, static_cast<std::int32_t>(std::floor(static_cast<double>(v.x) * 1000.0 + 0.5)));
-        append_i32_le(buf, static_cast<std::int32_t>(std::floor(static_cast<double>(v.y) * 1000.0 + 0.5)));
-        append_i32_le(buf, static_cast<std::int32_t>(std::floor(static_cast<double>(v.z) * 1000.0 + 0.5)));
-        append_i32_le(buf, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nx) * 1000.0 + 0.5)));
-        append_i32_le(buf, static_cast<std::int32_t>(std::floor(static_cast<double>(v.ny) * 1000.0 + 0.5)));
-        append_i32_le(buf, static_cast<std::int32_t>(std::floor(static_cast<double>(v.nz) * 1000.0 + 0.5)));
+        append_u32_le(buf, canonical_f32_bits(v.x));
+        append_u32_le(buf, canonical_f32_bits(v.y));
+        append_u32_le(buf, canonical_f32_bits(v.z));
+        append_u32_le(buf, canonical_f32_bits(v.nx));
+        append_u32_le(buf, canonical_f32_bits(v.ny));
+        append_u32_le(buf, canonical_f32_bits(v.nz));
     }
     for (const auto idx : mesh.indices)
         append_u32_le(buf, idx);
@@ -133,8 +138,7 @@ int run_hash_geometry(const tools::CliArgs& args) {
                     const float d = streamer.eval_world_sdf_3d(ox + static_cast<double>(ix) * 8.192,
                                                                oy + static_cast<double>(iy) * 8.192,
                                                                oz + static_cast<double>(iz) * 8.192, nb, &mat_id);
-                    append_i32_le(sdf_bytes,
-                                  static_cast<std::int32_t>(std::floor(static_cast<double>(d) * 1000.0 + 0.5)));
+                    append_u32_le(sdf_bytes, canonical_f32_bits(d));
                     append_u16_le(sdf_bytes, mat_id);
                 }
             }
@@ -644,13 +648,108 @@ bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleSt
     return true;
 }
 
+persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World& w,
+                                                             const runtime::InfiniteWorldStreamer& streamer,
+                                                             const PlayState& st) {
+    persistence::PlayerStateSnapshot ps{};
+    const ChunkCoord3D oc = streamer.origin_chunk();
+    ps.pos = QuantizedWorldPoint{oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lx * 1000.0)),
+                                 oc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.ly * 1000.0)),
+                                 oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lz * 1000.0))};
+    ps.macro_shift = streamer.macro_shift();
+    ps.yaw_mdeg = static_cast<std::int32_t>(std::llround(static_cast<double>(st.yaw) * (180000.0 / 3.141592653589793)));
+    ps.pitch_mdeg =
+        static_cast<std::int32_t>(std::llround(static_cast<double>(st.pitch) * (180000.0 / 3.141592653589793)));
+    ps.posture = static_cast<std::uint8_t>(streamer.authoritative_character_body().mode);
+    ps.health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
+    ps.stamina_ms = static_cast<std::int32_t>(std::llround(st.fps_ctrl.stamina * 100.0f));
+    ps.pulmonary_o2_ms = static_cast<std::int32_t>(std::llround(st.fps_ctrl.breath_o2_s * 1000.0f));
+    ps.body_temp_mC = static_cast<std::int32_t>(std::llround(st.fps_ctrl.body_temp_c * 1000.0f));
+    ps.wetness_u16 = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.wetness * 655.35f), 0LL, 65535LL));
+    ps.lamp_oil_mL = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.lamp_oil * 10.0f), 0LL, 1000LL));
+    ps.lantern_lit = st.fps_ctrl.lantern_lit;
+    ps.safety_lamp_intact = st.fps_ctrl.safety_lamp_intact;
+    ps.free_fly = st.fps_ctrl.free_fly;
+    ps.flares = static_cast<std::int32_t>(st.fps_ctrl.flare_count);
+    ps.pitons = static_cast<std::int32_t>(st.fps_ctrl.piton_count);
+    ps.ore_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_ore);
+    ps.flora_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_flora);
+    ps.artifacts_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_artifacts);
+    ps.maps_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_maps);
+    ps.defeated_predators = st.fps_ctrl.defeated_predators;
+    ps.death_count = st.fps_ctrl.death_count;
+    ps.has_breadcrumb = streamer.get_breadcrumb(ps.breadcrumb_chunk, ps.breadcrumb_mm);
+    for (const auto& ent : w.E.entities) {
+        if (ent.kind == world::EntityKind::Player) {
+            ps.inventory_units = ent.inventory_units;
+            break;
+        }
+    }
+    ps.visited_chunks = streamer.snapshot_visited_chunks();
+    return ps;
+}
+
+void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
+                                   runtime::InfiniteWorldStreamer& streamer, PlayState& st) {
+    streamer.set_macro_shift_for_load(ps.macro_shift);
+    const std::int64_t tcx = floor_div(ps.pos.x_mm, kChunkExtentMm);
+    const std::int64_t tcy = floor_div(ps.pos.y_mm, kChunkExtentMm);
+    const std::int64_t tcz = floor_div(ps.pos.z_mm, kChunkExtentMm);
+    streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
+    st.lx = static_cast<float>(floor_mod(ps.pos.x_mm, kChunkExtentMm)) * 0.001f;
+    st.ly = static_cast<float>(floor_mod(ps.pos.y_mm, kChunkExtentMm)) * 0.001f;
+    st.lz = static_cast<float>(floor_mod(ps.pos.z_mm, kChunkExtentMm)) * 0.001f;
+    st.prev_lx = st.lx;
+    st.prev_ly = st.ly;
+    st.prev_lz = st.lz;
+    st.yaw = static_cast<float>(static_cast<double>(ps.yaw_mdeg) * (3.141592653589793 / 180000.0));
+    st.pitch = std::clamp(static_cast<float>(static_cast<double>(ps.pitch_mdeg) * (3.141592653589793 / 180000.0)),
+                          -1.42f, 1.42f);
+    st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ps.health_hp), 1.0f, st.fps_ctrl.max_health_hp);
+    st.fps_ctrl.stamina = std::clamp<float>(static_cast<float>(ps.stamina_ms) * 0.01f, 0.0f, 100.0f);
+    st.fps_ctrl.breath_o2_s = std::clamp<float>(static_cast<float>(ps.pulmonary_o2_ms) * 0.001f, 0.0f, 45.0f);
+    st.fps_ctrl.body_temp_c = std::clamp<float>(static_cast<float>(ps.body_temp_mC) * 0.001f, 31.5f, 37.4f);
+    st.fps_ctrl.wetness = std::clamp<float>(static_cast<float>(ps.wetness_u16) / 655.35f, 0.0f, 100.0f);
+    st.fps_ctrl.lamp_oil = std::clamp<float>(static_cast<float>(ps.lamp_oil_mL) * 0.1f, 0.0f, 100.0f);
+    st.fps_ctrl.lantern_lit = ps.lantern_lit;
+    st.fps_ctrl.safety_lamp_intact = ps.safety_lamp_intact;
+    st.fps_ctrl.free_fly = ps.free_fly;
+    st.fps_ctrl.flare_count = static_cast<std::uint32_t>(std::max(0, ps.flares));
+    st.fps_ctrl.piton_count = static_cast<std::uint32_t>(std::max(0, ps.pitons));
+    st.fps_ctrl.collected_ore = static_cast<std::uint32_t>(std::max(0, ps.ore_collected));
+    st.fps_ctrl.collected_flora = static_cast<std::uint32_t>(std::max(0, ps.flora_collected));
+    st.fps_ctrl.collected_artifacts = static_cast<std::uint32_t>(std::max(0, ps.artifacts_collected));
+    st.fps_ctrl.collected_maps = static_cast<std::uint32_t>(std::max(0, ps.maps_collected));
+    st.fps_ctrl.defeated_predators = ps.defeated_predators;
+    st.fps_ctrl.death_count = ps.death_count;
+    st.fps_ctrl.crouching = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::Crouch));
+    st.fps_ctrl.crawling = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::Crawl));
+    st.fps_ctrl.climbing = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::Climb));
+    st.fps_ctrl.swimming = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::Swim));
+    st.fps_ctrl.diving = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::SubmergedDive));
+    st.fps_ctrl.is_dead = false;
+    st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
+    streamer.restore_breadcrumb(ps.has_breadcrumb, ps.breadcrumb_chunk, ps.breadcrumb_mm);
+    streamer.sync_world_edits_from_dcal(w, true);
+}
+
 bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleStack& rules, const Seed128& seed,
-                               world::World& w) {
+                               world::World& w, bool& loaded_existing_out, bool& has_player_state_out,
+                               persistence::PlayerStateSnapshot& player_state_out) {
     const std::string world_path = args.get("world", "");
     const bool create_new = args.has("new");
+    loaded_existing_out = false;
+    has_player_state_out = false;
     w = world::World::create(seed, rules);
 
     if (!world_path.empty()) {
+        if (create_new && std::filesystem::exists(world_path)) {
+            JsonValue err = JsonValue::object();
+            err["ok"] = false;
+            err["error"] = "world file already exists (omit --new to open existing): " + world_path;
+            std::cout << err.to_canonical_json() << "\n";
+            return false;
+        }
         if (std::filesystem::exists(world_path)) {
             auto sc = persistence::SaveContainer::open_existing(world_path);
             if (!sc) {
@@ -664,12 +763,22 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
             if (!loaded) {
                 JsonValue err = JsonValue::object();
                 err["ok"] = false;
-                err["error"] = "failed to load world snapshot";
+                err["error"] = "failed to load world snapshot: " + loaded.error().message;
                 std::cout << err.to_canonical_json() << "\n";
                 return false;
             }
             w = std::move(*loaded);
+            loaded_existing_out = true;
+            auto ps = sc->load_player_state();
+            if (ps) {
+                player_state_out = std::move(*ps);
+                has_player_state_out = true;
+            }
         } else if (create_new) {
+            if (const auto parent = std::filesystem::path(world_path).parent_path(); !parent.empty()) {
+                std::error_code ec;
+                std::filesystem::create_directories(parent, ec);
+            }
             simulation::run_world_genesis(w, rules.identity.history_years);
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, w.Omega.master_seed);
             if (!sc || !sc->save_world_snapshot(w, true)) {
@@ -714,47 +823,90 @@ void handle_play_quicksave_and_load(const platform::InputState& in, world::World
                                 oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lz * 1000.0))};
         p_ent->health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
         p_ent->lantern_lit = st.fps_ctrl.lantern_lit;
-        auto sc =
-            std::filesystem::exists(st.save_file_path)
-                ? persistence::SaveContainer::open_existing(st.save_file_path)
-                : persistence::SaveContainer::create_new(st.save_file_path, w.Omega.world_id, w.Omega.master_seed);
-        if (sc && sc->save_world_snapshot(w, true)) {
-            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
-            st.caption = "[QUICKSAVE F5] Transactional V2 128B-Superblock snapshot saved to " +
-                         st.save_file_path.filename().string() + "!";
+
+        if (const auto parent = st.save_file_path.parent_path(); !parent.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(parent, ec);
         }
-    }
-    if (in.keys_pressed[0x78] && std::filesystem::exists(st.save_file_path)) { // F9 Quick-Load
-        auto sc = persistence::SaveContainer::open_existing(st.save_file_path);
-        if (sc) {
-            auto loaded = sc->load_world_snapshot();
-            if (loaded) {
-                w = std::move(*loaded);
-                for (const auto& ent : w.E.entities) {
-                    if (ent.kind == world::EntityKind::Player) {
-                        const std::int64_t tcx = floor_div(ent.pos.x_mm, kChunkExtentMm);
-                        const std::int64_t tcy = floor_div(ent.pos.y_mm, kChunkExtentMm);
-                        const std::int64_t tcz = floor_div(ent.pos.z_mm, kChunkExtentMm);
-                        streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
-                        st.lx = static_cast<float>(floor_mod(ent.pos.x_mm, kChunkExtentMm)) * 0.001f;
-                        st.ly = static_cast<float>(floor_mod(ent.pos.y_mm, kChunkExtentMm)) * 0.001f;
-                        st.lz = static_cast<float>(floor_mod(ent.pos.z_mm, kChunkExtentMm)) * 0.001f;
-                        st.prev_lx = st.lx;
-                        st.prev_ly = st.ly;
-                        st.prev_lz = st.lz;
-                        st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ent.health_hp), 10.0f, 100.0f);
-                        st.fps_ctrl.lantern_lit = ent.lantern_lit;
-                        break;
-                    }
-                }
-                st.fps_ctrl.is_dead = false;
-                st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
-                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.88f, 0.0f,
-                                lp_cut);
-                st.caption =
-                    "[QUICKLOAD F9] Restored verified V2 snapshot from " + st.save_file_path.filename().string() + "!";
+
+        const bool file_exists = std::filesystem::exists(st.save_file_path);
+        auto sc = file_exists
+                      ? persistence::SaveContainer::open_existing(st.save_file_path)
+                      : persistence::SaveContainer::create_new(st.save_file_path, w.Omega.world_id, w.Omega.master_seed);
+        if (!sc) {
+            st.caption = "[QUICKSAVE FAILED] " + sc.error().message;
+            return;
+        }
+        if (file_exists) {
+            StableId file_world_id{};
+            file_world_id.hi = decode_u64_le(sc->header().world_id);
+            file_world_id.lo = decode_u64_le(sc->header().world_id + 8);
+            if (file_world_id != w.Omega.world_id) {
+                st.caption = "[QUICKSAVE FAILED] Refused to overwrite " + st.save_file_path.filename().string() +
+                             " (belongs to a different world_id)!";
+                return;
             }
         }
+        const auto ps = build_player_state_snapshot(w, streamer, st);
+        auto sb = sc->save_world_snapshot(w, true, &ps);
+        if (!sb) {
+            st.caption = "[QUICKSAVE FAILED] " + sb.error().message;
+            return;
+        }
+        std::error_code sz_ec;
+        const auto file_sz = std::filesystem::file_size(st.save_file_path, sz_ec);
+        if ((!sz_ec && file_sz > 4u * 1024u * 1024u) || (sb->generation > 0u && (sb->generation % 8u) == 0u)) {
+            (void)sc->compact();
+        }
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
+        st.caption = "[QUICKSAVE F5] Transactional V2 snapshot + PlayerState saved to " +
+                     st.save_file_path.filename().string() + " (gen " + std::to_string(sb->generation) + ")!";
+    }
+    if (in.keys_pressed[0x78]) { // F9 Quick-Load
+        if (!std::filesystem::exists(st.save_file_path)) {
+            st.caption = "[QUICKLOAD FAILED] No save file exists at " + st.save_file_path.string();
+            return;
+        }
+        auto sc = persistence::SaveContainer::open_existing(st.save_file_path);
+        if (!sc) {
+            st.caption = "[QUICKLOAD FAILED] " + sc.error().message;
+            return;
+        }
+        auto loaded = sc->load_world_snapshot();
+        if (!loaded) {
+            st.caption = "[QUICKLOAD FAILED] " + loaded.error().message;
+            return;
+        }
+        w = std::move(*loaded);
+        auto ps = sc->load_player_state();
+        if (ps) {
+            restore_player_state_snapshot(*ps, w, streamer, st);
+        } else {
+            for (const auto& ent : w.E.entities) {
+                if (ent.kind == world::EntityKind::Player) {
+                    const std::int64_t tcx = floor_div(ent.pos.x_mm, kChunkExtentMm);
+                    const std::int64_t tcy = floor_div(ent.pos.y_mm, kChunkExtentMm);
+                    const std::int64_t tcz = floor_div(ent.pos.z_mm, kChunkExtentMm);
+                    streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
+                    st.lx = static_cast<float>(floor_mod(ent.pos.x_mm, kChunkExtentMm)) * 0.001f;
+                    st.ly = static_cast<float>(floor_mod(ent.pos.y_mm, kChunkExtentMm)) * 0.001f;
+                    st.lz = static_cast<float>(floor_mod(ent.pos.z_mm, kChunkExtentMm)) * 0.001f;
+                    st.prev_lx = st.lx;
+                    st.prev_ly = st.ly;
+                    st.prev_lz = st.lz;
+                    st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ent.health_hp), 1.0f, 100.0f);
+                    st.fps_ctrl.lantern_lit = ent.lantern_lit;
+                    break;
+                }
+            }
+            st.fps_ctrl.is_dead = false;
+            st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
+            streamer.sync_world_edits_from_dcal(w, true);
+        }
+        st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
+        st.caption = "[QUICKLOAD F9] Restored verified V2 snapshot + PlayerState from " +
+                     st.save_file_path.filename().string() + "!";
     }
 }
 
@@ -877,22 +1029,12 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         const bool excavate = in.keys_pressed[bind.key_excavate];
         const auto hr =
             streamer.strike_survey_hammer(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, excavate, st.fps_ctrl);
-        if (excavate) {
-            simulation::RecordedCommand cmd{};
-            cmd.at_tick = w.Omega.now;
-            cmd.command_type = "excavate";
-            cmd.chunk = streamer.origin_chunk();
-            cmd.arg0 = static_cast<std::int64_t>(std::llround((st.lx + look_dx * 1.6f) * 1000.0f));
-            cmd.arg1 = static_cast<std::int64_t>(std::llround((st.ly + look_dy * 1.6f) * 1000.0f));
-            cmd.arg2 = static_cast<std::int64_t>(std::llround((st.lz + look_dz * 1.6f) * 1000.0f));
-            cmd.arg3 = 650;
-            simulation::apply_recorded_command(w, cmd);
-            if (recording_replay) replay_rec.commands.push_back(std::move(cmd));
-        }
         st.caption = hr.report;
         if (hr.triggered_collapse) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.blast, 0.95f, 0.0f, 3800.0f);
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.92f, 0.0f, lp_cut);
+        } else if (hr.pending_windup) {
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_wood, 0.36f, 0.0f, lp_cut);
         } else if (hr.hit_enemy) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.90f, 0.0f, lp_cut);
             if (hr.defeated_enemy)
@@ -925,16 +1067,6 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
 
     if (in.keys_pressed[bind.key_blaze]) {
         if (streamer.place_chalk_blaze(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, 0u)) {
-            simulation::RecordedCommand cmd{};
-            cmd.at_tick = w.Omega.now;
-            cmd.command_type = "blaze";
-            cmd.chunk = streamer.origin_chunk();
-            cmd.arg0 = static_cast<std::int64_t>(st.lx * 1000.0f);
-            cmd.arg1 = static_cast<std::int64_t>(st.ly * 1000.0f);
-            cmd.arg2 = static_cast<std::int64_t>(st.lz * 1000.0f);
-            cmd.tag = "ARROW_N";
-            simulation::apply_recorded_command(w, cmd);
-            if (recording_replay) replay_rec.commands.push_back(std::move(cmd));
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_stone[0], 0.45f, 0.0f, lp_cut);
             st.caption = "[SURVEY] Marked rock wall with luminous mineral chalk blaze.";
         }
@@ -952,55 +1084,90 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         }
     }
 
-    // Field Crafting & Timber Shoring (Keys 1.4)
+    // Gram-conserving Field Crafting & Timber Shoring (Keys 1..4 -> World::Xi recipes & World::Rho, AP8-B2)
+    auto can_run_recipe = [&](std::uint8_t recipe_id) -> bool {
+        if (w.Xi.holds.empty()) return false;
+        const auto& r = simulation::recipes_catalog()[recipe_id];
+        const auto& h = w.Xi.holds[0];
+        for (std::uint8_t i = 0; i < r.input_count; ++i) {
+            if (h.goods_units[r.inputs[i].good_id] < r.inputs[i].count) return false;
+        }
+        return true;
+    };
     if (in.keys_pressed['1'] && !st.fps_ctrl.is_dead) {
-        if (st.fps_ctrl.collected_flora > 0u && st.fps_ctrl.health_hp < st.fps_ctrl.max_health_hp) {
-            --st.fps_ctrl.collected_flora;
+        if (st.fps_ctrl.health_hp >= st.fps_ctrl.max_health_hp) {
+            st.caption = "[CRAFT 1] Health is already at 100%.";
+        } else if (can_run_recipe(10u)) { // recipe.brew_medicine (gram-balanced)
+            simulation::RecordedCommand ccmd{};
+            ccmd.command_type = "craft";
+            ccmd.chunk = streamer.origin_chunk();
+            ccmd.arg0 = 0;
+            ccmd.arg1 = 10;
+            streamer.dispatch_world_command(w, std::move(ccmd));
+            if (st.fps_ctrl.collected_flora > 0u) --st.fps_ctrl.collected_flora;
             st.fps_ctrl.health_hp = std::min(st.fps_ctrl.max_health_hp, st.fps_ctrl.health_hp + 35.0f);
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_mycelium, 0.70f, 0.0f, lp_cut);
-            st.caption = "[CRAFT 1] Applied Fungal-Sulfur Antiseptic Poultice (+35 HP restored)!";
+            st.caption = "[CRAFT 1] Brewed gram-conserved Antiseptic Medicine (recipe #10: +35 HP)!";
         } else {
-            st.caption = (st.fps_ctrl.collected_flora == 0u)
-                             ? "[CRAFT 1] Need harvested Bioluminescent Flora (Press E on mushrooms) for Poultice!"
-                             : "[CRAFT 1] Health is already at 100%.";
+            st.caption =
+                "[CRAFT 1] Need rations + sulfur salt + crystal shard in hold stock (harvest Bioluminescent Flora)!";
         }
     }
     if (in.keys_pressed['2'] && !st.fps_ctrl.is_dead) {
-        if (st.fps_ctrl.collected_flora > 0u) {
-            --st.fps_ctrl.collected_flora;
+        if (can_run_recipe(8u)) { // recipe.press_lamp_oil (gram-balanced: 2 rations -> 1 oil + 1 organic_substrate)
+            simulation::RecordedCommand ccmd{};
+            ccmd.command_type = "craft";
+            ccmd.chunk = streamer.origin_chunk();
+            ccmd.arg0 = 0;
+            ccmd.arg1 = 8;
+            streamer.dispatch_world_command(w, std::move(ccmd));
+            if (st.fps_ctrl.collected_flora > 0u) --st.fps_ctrl.collected_flora;
             st.fps_ctrl.lamp_oil = std::min(100.0f, st.fps_ctrl.lamp_oil + 55.0f);
             st.fps_ctrl.lantern_lit = true;
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.flare_hiss, 0.55f, 0.0f, lp_cut);
-            st.caption = "[CRAFT 2] Pressed Fungal-Lipid Lamp Oil (+55% Oil, Davy Safety Lamp relit)!";
+            st.caption = "[CRAFT 2] Pressed gram-conserved Lamp Oil (recipe #8: +55% Oil, Davy Lamp relit)!";
         } else {
-            st.caption = "[CRAFT 2] Need harvested Bioluminescent Flora (Press E on mushrooms) to press Lamp Oil!";
+            st.caption = "[CRAFT 2] Need 2 fungal rations in hold stock (Press E on Bioluminescent Flora)!";
         }
     }
     if (in.keys_pressed['3'] && !st.fps_ctrl.is_dead) {
-        if (st.fps_ctrl.collected_ore > 0u) {
-            --st.fps_ctrl.collected_ore;
-            st.fps_ctrl.piton_count += 2u;
-            st.fps_ctrl.flare_count += 2u;
+        const bool forged_pitons = can_run_recipe(6u);  // recipe.forge_pitons (1 steel_ingot -> 4 climb_piton)
+        const bool extracted_sulf = can_run_recipe(9u); // recipe.extract_sulfur (1 ore_lump -> 2 sulfur_salt + 4 slag)
+        if (forged_pitons || extracted_sulf) {
+            if (forged_pitons) {
+                streamer.dispatch_world_command(
+                    w, simulation::RecordedCommand{{}, "craft", 0, 6, 0, 0, streamer.origin_chunk(), {}});
+                st.fps_ctrl.piton_count += 4u;
+            }
+            if (extracted_sulf) {
+                streamer.dispatch_world_command(
+                    w, simulation::RecordedCommand{{}, "craft", 0, 9, 0, 0, streamer.origin_chunk(), {}});
+                st.fps_ctrl.flare_count += 2u;
+                if (st.fps_ctrl.collected_ore > 0u) --st.fps_ctrl.collected_ore;
+            }
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.piton, 0.82f, 0.0f, lp_cut);
-            st.caption = "[CRAFT 3] Field-forged +2 Climbing Pitons & +2 Magnesium Flares from Sulfide Ore!";
+            st.caption = "[CRAFT 3] Executed gram-conserved forge/sulfur recipes (#6/#9) for Pitons & Flares!";
         } else {
             st.caption =
-                "[CRAFT 3] Need mined Sulfide Ore (Press R on ore veins or E on cobbles) to forge Pitons/Flares!";
+                "[CRAFT 3] Need steel ingot or mined Sulfide Ore in hold stock (Press R on ore veins / E on cobbles)!";
         }
     }
     if (in.keys_pressed['4'] && !st.fps_ctrl.is_dead) {
-        if (st.fps_ctrl.piton_count > 0u || st.fps_ctrl.free_fly) {
+        const bool has_timber = !w.Xi.holds.empty() && w.Xi.holds[0].goods_units[3] > 0;
+        if (st.fps_ctrl.piton_count > 0u || has_timber || st.fps_ctrl.free_fly) {
             std::string sh_msg;
             if (streamer.erect_timber_shoring(st.lx, st.ly, st.lz, look_dx, look_dz, &sh_msg)) {
-                if (!st.fps_ctrl.free_fly) --st.fps_ctrl.piton_count;
+                if (!st.fps_ctrl.free_fly && st.fps_ctrl.piton_count > 0u) --st.fps_ctrl.piton_count;
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_wood, 0.88f, 0.0f, lp_cut);
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.piton, 0.65f, 0.0f, lp_cut);
             }
             st.caption = sh_msg;
         } else {
-            st.caption = "[CRAFT 4] Need 1 Iron Piton/Pin (Press 3 to forge from Ore) to brace a Timber Shoring Post!";
+            st.caption = "[CRAFT 4] Need 1 Iron Piton/Pin (Press 3 to forge) to brace a Timber Shoring Post!";
         }
     }
+    (void)recording_replay;
+    (void)replay_rec;
 
     handle_play_quicksave_and_load(in, w, streamer, mixer, sfx, st, lp_cut);
 
@@ -1069,6 +1236,15 @@ void step_play_fixed_movement(const MovementWish& mv, const world::World& w, run
 
 void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& streamer, ChunkCoord3D prev_c,
                                ChunkCoord3D cur_c) {
+    auto emit_tier = [&](ChunkCoord3D c, world::RealizationTier tier) {
+        const auto it = w.Rcal.regions.find(c);
+        if (it != w.Rcal.regions.end() && it->second.tier == tier) return;
+        simulation::RecordedCommand tcmd{};
+        tcmd.command_type = "set_tier";
+        tcmd.chunk = c;
+        tcmd.arg0 = static_cast<std::int64_t>(tier);
+        streamer.dispatch_world_command(w, std::move(tcmd));
+    };
     if (prev_c.x != 999999 && prev_c != cur_c) {
         for (std::int64_t dz = -2; dz <= 2; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
@@ -1077,7 +1253,7 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
                     const std::int64_t dist = std::max(
                         {std::llabs(old_c.x - cur_c.x), std::llabs(old_c.y - cur_c.y), std::llabs(old_c.z - cur_c.z)});
                     if (dist > 2) {
-                        simulation::transition_region_tier(w, old_c, world::RealizationTier::R0);
+                        emit_tier(old_c, world::RealizationTier::R0);
                     }
                 }
             }
@@ -1089,7 +1265,7 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
                 const ChunkCoord3D c{cur_c.x + dx, cur_c.y + dy, cur_c.z + dz};
                 const std::int64_t dist = std::max({std::llabs(dx), std::llabs(dy), std::llabs(dz)});
                 const auto tier = (dist <= 1) ? world::RealizationTier::R4 : world::RealizationTier::R3;
-                simulation::transition_region_tier(w, c, tier);
+                emit_tier(c, tier);
             }
         }
     }
@@ -1102,11 +1278,24 @@ void sync_play_tiers_and_grids(world::World& w, runtime::InfiniteWorldStreamer& 
     }
     const auto plan = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
     if (plan) {
-        (void)simulation::enable_spatial_gas_grid(w, cur_c, 0u,
-                                                  static_cast<std::int32_t>(std::llround(plan->wind_vx * 1000.0)),
-                                                  static_cast<std::int32_t>(std::llround(plan->wind_vz * 1000.0)));
-        if (plan->has_water) {
-            (void)simulation::enable_coupled_surge_grid(w, cur_c, 0u);
+        const bool need_gas = (w.Hcal.gas_grids.find(cur_c) == w.Hcal.gas_grids.end());
+        const bool need_surge = (plan->has_water && w.Hcal.surge_grids.find(cur_c) == w.Hcal.surge_grids.end());
+        if (need_gas || need_surge) {
+            std::uint32_t parent_ch = 0u;
+            for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
+                if (w.Hcal.chambers[ci].chunk == cur_c) {
+                    parent_ch = ci;
+                    break;
+                }
+            }
+            simulation::RecordedCommand gcmd{};
+            gcmd.command_type = "enable_grids";
+            gcmd.chunk = cur_c;
+            gcmd.arg0 = static_cast<std::int64_t>(parent_ch);
+            gcmd.arg1 = static_cast<std::int64_t>(std::llround(plan->wind_vx * 1000.0));
+            gcmd.arg2 = static_cast<std::int64_t>(std::llround(plan->wind_vz * 1000.0));
+            gcmd.arg3 = plan->has_water ? 1LL : 0LL;
+            streamer.dispatch_world_command(w, std::move(gcmd));
         }
     }
 }
@@ -1121,14 +1310,16 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     const auto& wk = w.Omega.world_key;
     const auto& pres = w.Omega.rules.presentation;
 
+    streamer.sync_world_edits_from_dcal(w, false);
+
     float proj_imp = 0.0f;
     bool proj_splash = false;
     runtime::LivingWorldAudioEvents ev{};
     streamer.step_living_entities(st.lx, st.ly, st.lz, st.fps_ctrl, fixed_dt_s, &proj_imp, &proj_splash, &ev, st.yaw);
     const auto env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
 
-    if (env.o2_pct < 11.8f) {
-        streamer.apply_player_damage(st.fps_ctrl, 8.5f * fixed_dt_s, "Chokedamp CO2 asphyxiation");
+    if (env.o2_pct < 10.0f) {
+        streamer.apply_player_damage(st.fps_ctrl, 8.5f * fixed_dt_s, "Chokedamp CO2 asphyxiation (<10% O2)");
     }
     if (st.fps_ctrl.just_died_this_frame) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.hard_impact, 0.95f, 0.0f, 950.0f);
@@ -1241,8 +1432,10 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                            ? sfx.step_iron
                            : ((st.fps_ctrl.footstep_mat_id == 6u) ? sfx.step_mycelium
                                                                   : sfx.step_stone[st.step_cycle++ & 3u]));
+            const float step_db_gain =
+                0.34f * std::pow(10.0f, static_cast<float>(st.fps_ctrl.footstep_db - 44) / 20.0f);
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, clip,
-                            st.fps_ctrl.crouching ? 0.14f : 0.34f, 0.0f, lp_cut);
+                            std::clamp(step_db_gain, 0.04f, 0.72f), 0.0f, lp_cut);
         }
     }
 
@@ -1291,10 +1484,9 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         }
     }
 
-    if (recording_replay) {
+    {
         const ChunkCoord3D oc = streamer.origin_chunk();
         simulation::RecordedCommand ps_cmd{};
-        ps_cmd.at_tick = w.Omega.now;
         ps_cmd.command_type = "player_state";
         ps_cmd.chunk = oc;
         ps_cmd.arg0 = oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lx * 1000.0));
@@ -1302,12 +1494,9 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         ps_cmd.arg2 = oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lz * 1000.0));
         const std::int64_t hp_i =
             std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(st.fps_ctrl.health_hp)), 0LL, 100LL);
-        ps_cmd.arg3 = (st.fps_ctrl.lantern_lit ? (1LL << 8) : 0LL) | (hp_i << 16);
-        simulation::apply_recorded_command(w, ps_cmd);
-        replay_rec.commands.push_back(std::move(ps_cmd));
-    }
-    if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
-        replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
+        const std::int64_t posture_i = static_cast<std::int64_t>(streamer.authoritative_character_body().mode) & 0xFFLL;
+        ps_cmd.arg3 = posture_i | (st.fps_ctrl.lantern_lit ? (1LL << 8) : 0LL) | (hp_i << 16);
+        streamer.dispatch_world_command(w, std::move(ps_cmd));
     }
 
     const ChunkCoord3D pre_oc = streamer.origin_chunk();
@@ -1326,9 +1515,10 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
             mixer.configure_cavern_acoustics(pit->second.volume_m3, pit->second.surface_area_m2,
                                              pit->second.mean_absorption);
         }
-        if (!recording_replay) {
-            sync_play_tiers_and_grids(w, streamer, prev_c, st.prev_acoustics_chunk);
-        }
+        sync_play_tiers_and_grids(w, streamer, prev_c, st.prev_acoustics_chunk);
+    }
+    if (recording_replay && sim_step_index > 0u && (sim_step_index % 2u) == 0u) {
+        replay_rec.checkpoints.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
     }
     return env;
 }
@@ -1581,7 +1771,9 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     frame.push.light_pos_radius = {r_lx + 0.28f * std::cos(st.yaw), cam_y - 0.18f, r_lz + 0.28f * std::sin(st.yaw),
                                    lamp_r};
     if (st.fps_ctrl.diving) {
-        frame.push.fog_color_density = {0.015f, 0.085f, 0.095f, 0.085f + total_silt * 0.14f};
+        const std::int32_t silt_q16 = static_cast<std::int32_t>(std::lround(total_silt * 121242.0f));
+        const float fog_d = physics::silt_turbidity_to_underwater_fog_density(silt_q16);
+        frame.push.fog_color_density = {0.015f, 0.085f, 0.095f, fog_d};
         frame.push.key_color_shade = {0.58f, 0.92f, 0.88f, 0.0f};
     } else {
         frame.push.fog_color_density = {0.010f, 0.014f, 0.022f, 0.024f};
@@ -1644,7 +1836,12 @@ int run_play(const tools::CliArgs& args) {
     if (!apply_cli_presentation_overrides(args, *rules_res)) return 2;
 
     world::World w{};
-    if (!load_or_create_play_world(args, *rules_res, seed, w)) return 2;
+    bool loaded_existing_world = false;
+    bool loaded_player_state = false;
+    persistence::PlayerStateSnapshot init_player_state{};
+    if (!load_or_create_play_world(args, *rules_res, seed, w, loaded_existing_world, loaded_player_state,
+                                   init_player_state))
+        return 2;
 
     const std::string record_replay_path = args.get("record-replay", "");
     const bool recording_replay = !record_replay_path.empty();
@@ -1716,13 +1913,27 @@ int run_play(const tools::CliArgs& args) {
     JobSystem sim_jobs(sim_threads);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads);
     streamer.set_attached_world(&w);
+    if (recording_replay) {
+        streamer.set_world_command_sink(
+            [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
+    }
     PlayState st{};
     st.prefer_natural_voice = args.has("natural-voice");
     const std::string world_path = args.get("world", "");
-    st.save_file_path =
-        world_path.empty() ? (std::filesystem::current_path() / "quicksave.islwe") : std::filesystem::path(world_path);
+    st.save_file_path = world_path.empty() ? (tools::default_user_data_dir() / "saves" / "quicksave.islwe")
+                                           : std::filesystem::path(world_path);
 
-    streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+    if (loaded_existing_world && loaded_player_state) {
+        restore_player_state_snapshot(init_player_state, w, streamer, st);
+    } else {
+        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+        if (loaded_existing_world) {
+            streamer.sync_world_edits_from_dcal(w, true);
+        }
+    }
+    if (args.has("chunk") || args.has("chunk3") || args.has("cx") || args.has("cy") || args.has("cz")) {
+        streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, st.lx, st.ly, st.lz, true);
+    }
     streamer.sync_chunk_to_world(w, streamer.origin_chunk());
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
@@ -1870,11 +2081,6 @@ int run_play(const tools::CliArgs& args) {
                 if (ir.triggered) st.caption = ir.prompt_or_status;
             } else if (op == "blaze") {
                 (void)streamer.place_chalk_blaze(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, 0u);
-                w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{StableId{st.frame_num + 1, 1}, streamer.origin_chunk(),
-                                                                Vec3Mm{static_cast<std::int64_t>(st.lx * 1000.0f),
-                                                                       static_cast<std::int64_t>(st.ly * 1000.0f),
-                                                                       static_cast<std::int64_t>(st.lz * 1000.0f)},
-                                                                "ARROW_N", w.Omega.now.ticks});
             }
             rep["cx"] = streamer.origin_chunk().x;
             rep["cy"] = streamer.origin_chunk().y;

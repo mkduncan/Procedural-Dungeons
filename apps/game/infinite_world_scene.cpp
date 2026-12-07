@@ -639,8 +639,10 @@ void InfiniteWorldStreamer::build_render_scene(
     const std::size_t n_lights = std::min<std::size_t>(16u, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const float dust = (viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f;
-    const float eff_silt = silt_turbidity + (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);
-    lights_out.env_params = {dust, piezo_flash, ch4_halo, eff_silt};
+    // Do not double-count dynamic_silt_turbidity when caller already passes silt_turbidity (AP5-B8, AP7-B8)
+    const float eff_silt =
+        (silt_turbidity > 0.0f) ? silt_turbidity : (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);
+    lights_out.env_params = {dust, piezo_flash, ch4_halo, std::clamp(eff_silt, 0.0f, 1.85f)};
     for (std::size_t i = 0; i < n_lights; ++i) {
         lights_out.pos_rad[i] = {all_lights[i].lx, all_lights[i].ly, all_lights[i].lz, all_lights[i].rad};
         lights_out.col_int[i] = {all_lights[i].r, all_lights[i].g, all_lights[i].b, all_lights[i].inten};

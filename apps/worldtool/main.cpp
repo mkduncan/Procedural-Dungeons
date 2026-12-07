@@ -15,10 +15,11 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_worldtool " << kEngineVersion << "\n"
-                  << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact> [options]\n"
+                  << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact|drop-caches> [options]\n"
                   << "  diff <a.islwe> <b.islwe>             Compare world container hashes and generations\n"
                   << "  repair <world.islwe>                 Recover latest valid superblock and compact\n"
                   << "  compact <world.islwe>                Compact append-only segments preserving checkpoint hash\n"
+                  << "  drop-caches <world.islwe>            Drop derivable cache segments preserving checkpoint hash\n"
                   << "  seedscan [--start <u64> --count <n>] Survey procedural geology and speleogenesis across seeds\n"
                   << "  conformance                          Audit mass balance and single-custodian invariants\n"
                   << "  slo                                  Measure 20 Hz simulation tick budget compliance\n";
@@ -40,6 +41,9 @@ int main(int argc, char** argv) try {
     } else if (cmd == "compact") {
         const std::string p = args.positional.empty() ? args.get("world") : args.positional[0];
         out = tools::compact_world_container(p);
+    } else if (cmd == "drop-caches") {
+        const std::string p = args.positional.empty() ? args.get("world") : args.positional[0];
+        out = tools::drop_world_derivable_caches(p);
     } else if (cmd == "seedscan") {
         const auto start_r = args.try_get_i64("start", 1);
         const auto count_r = args.try_get_i64("count", 8);

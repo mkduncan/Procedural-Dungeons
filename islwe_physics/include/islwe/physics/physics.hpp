@@ -31,13 +31,33 @@ struct CharacterBody {
     std::int32_t eye_offset_mm{1720};
     std::int32_t stamina_ms{10'000};
     std::int32_t pulmonary_o2_ms{45'000};
-    std::int32_t silt_turbidity_q16{0}; // 0.121242 (0.08 baseline -> 1.85 silt-out)
+    std::int32_t silt_turbidity_q16{0}; // 0..121242 (maps underwater fog 0.08 -> 1.85 over 25,000 ticks)
     std::uint8_t breathing_gas_zone{1}; // 0=FloorSump, 1=MidColumn, 2=DomeCrown
-    std::int32_t footstep_db{42};
+    std::int32_t footstep_db{44};
+    std::int64_t impact_speed_mm_s{0};
     bool grounded{false};
     bool mantled_this_step{false};
     bool silt_plume_triggered{false};
+    // Multi-tick smooth Mantle interpolation state (§11.1, AP5-B16)
+    bool mantling{false};
+    Vec3Mm mantle_start_mm{};
+    Vec3Mm mantle_target_mm{};
+    std::int32_t mantle_elapsed_ms{0};
+    std::int32_t mantle_duration_ms{250};
 };
+
+// Maps authoritative silt_turbidity_q16 [0..121242] cleanly onto underwater exponential fog density [0.08..1.85]
+[[nodiscard]] constexpr float silt_turbidity_to_underwater_fog_density(std::int32_t silt_turbidity_q16) noexcept {
+    constexpr float kBaselineFog = 0.08f;
+    constexpr float kPeakFog = 1.85f;
+    constexpr float kMaxQ16 = 121242.0f;
+    const float t = (silt_turbidity_q16 <= 0)
+                        ? 0.0f
+                        : ((static_cast<float>(silt_turbidity_q16) >= kMaxQ16)
+                               ? 1.0f
+                               : (static_cast<float>(silt_turbidity_q16) / kMaxQ16));
+    return kBaselineFog + (kPeakFog - kBaselineFog) * t;
+}
 
 struct MoveInput {
     std::int32_t wish_dir_x_q16{0};
@@ -55,11 +75,17 @@ struct MoveInput {
 struct EnvironmentProbe {
     std::int64_t water_y_mm{std::numeric_limits<std::int64_t>::min() / 2};
     Vec3Mm water_current_mm_s{};
-    bool near_ladder_or_rope{false};
+    bool near_ladder_or_rope{false}; // Legacy aggregate flag (honored alongside distinct flags below)
+    bool near_ladder{false};
+    bool near_rope{false};
+    bool near_hoist{false};
     std::int64_t rock_mohs_q16{262'144}; // 4.0 Mohs default
+    std::int32_t wall_slope_deg{90};     // Rough-rock climbable range [65..92] deg (§11.1, AP5-A5)
     bool over_sediment_floor{false};
     bool in_sealed_air_bell{false};
     std::int32_t air_bell_o2_permille{209}; // >= 140 replenishes O2
+    std::int32_t body_temp_mC{37'000};      // < 35,000 mC (35.0 C) applies hypothermia stamina regen penalty (AP5-B14)
+    bool enable_silt_out{true};             // Mirrors RuleStack::gameplay.enable_silt_out (AP5-A1)
 };
 
 // Telegraphed Combat & Survey-Hammer Strikes (§11.2)

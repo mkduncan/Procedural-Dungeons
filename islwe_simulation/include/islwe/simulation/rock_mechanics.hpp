@@ -20,6 +20,9 @@ struct RockMechanicsStepReport {
     std::uint32_t rockbursts{0};
 };
 
+// Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§8.3.1, AP4-A4)
+void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int32_t radius_mm);
+
 // Steps all Rho spans in parallel (deterministic proposal commit via resolve_proposals_deterministic):
 // precursor pops (1.00 <= SF < 1.25), volume-conserved roof collapses (SF < 1.00),
 // and deep-crustal rockbursts (depth > 2500 m in brittle rock).

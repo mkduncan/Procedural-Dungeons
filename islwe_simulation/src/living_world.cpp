@@ -7,6 +7,7 @@
 #include "islwe/simulation/rock_mechanics.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -120,11 +121,18 @@ bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe
     for (std::uint8_t i = 0; i < r.output_count; ++i) {
         h.goods_units[r.outputs[i].good_id] += r.outputs[i].count;
     }
-    // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into Hcal.
+    // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into the crafting hold's chamber (AP4-B7).
     w.Hcal.conserved_vapor_sink_mL += r.hcal_h2o_sink_g;
     w.Hcal.conserved_co2_sink_g += r.hcal_co2_sink_g;
     if (!w.Hcal.chambers.empty() && r.hcal_co2_sink_g > 0) {
-        w.Hcal.chambers[0].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] +=
+        std::size_t target_ch = (hold_index < w.Hcal.chambers.size()) ? hold_index : 0u;
+        for (std::size_t ci = 0; ci < w.Hcal.chambers.size(); ++ci) {
+            if (w.Hcal.chambers[ci].chunk == h.chunk) {
+                target_ch = ci;
+                break;
+            }
+        }
+        w.Hcal.chambers[target_ch].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] +=
             r.hcal_co2_sink_g * 22'727LL;
     }
     ++w.Xi.total_crafted_recipes;
@@ -379,7 +387,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         }
     };
 
-    if (jobs && jobs->worker_count() > 1u && regs.size() >= 16u) {
+    if (jobs && jobs->worker_count() > 1u && regs.size() >= 2u) {
         jobs->parallel_for_deterministic(regs.size(), update_region);
     } else {
         for (std::size_t i = 0; i < regs.size(); ++i)
@@ -582,9 +590,34 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
     } else if (cmd.command_type == "sluice") {
         if (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Hcal.conduits.size()) {
+            auto& edge = w.Hcal.conduits[static_cast<std::size_t>(cmd.arg0)];
+            const std::uint16_t prev_ap = edge.aperture_u16;
             const auto ap = static_cast<std::uint16_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 65535LL));
-            w.Hcal.conduits[static_cast<std::size_t>(cmd.arg0)].aperture_u16 = ap;
+            edge.aperture_u16 = ap;
             w.Dcal.sluice_apertures[StableId{0x5101CEull, static_cast<std::uint64_t>(cmd.arg0)}] = ap;
+            // Opening a sluice gate with water head difference triggers a conserved FlashFloodGrid surge (AP4-A1)
+            if (ap > prev_ap && edge.node_a < w.Hcal.chambers.size() && edge.node_b < w.Hcal.chambers.size()) {
+                const auto& ca = w.Hcal.chambers[edge.node_a];
+                const auto& cb = w.Hcal.chambers[edge.node_b];
+                auto level_mm = [](const world::HydroChamberNode& c) noexcept -> std::int64_t {
+                    if (c.capacity_mL <= 0) return c.floor_y_mm;
+                    const std::int64_t h = std::max<std::int64_t>(1000LL, c.ceil_y_mm - c.floor_y_mm);
+                    const WideInt128 num = wide_mul_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, c.water_mL)),
+                                                        static_cast<std::uint64_t>(h));
+                    return c.floor_y_mm +
+                           std::min(h, static_cast<std::int64_t>(
+                                           wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(c.capacity_mL))).lo));
+                };
+                const std::int64_t dh = level_mm(ca) - level_mm(cb);
+                if (dh > 350LL || dh < -350LL) {
+                    const std::uint32_t donor_i = (dh > 0) ? edge.node_a : edge.node_b;
+                    const std::uint32_t recv_i = (dh > 0) ? edge.node_b : edge.node_a;
+                    const std::int64_t surge_mL = std::min<std::int64_t>(w.Hcal.chambers[donor_i].water_mL / 10LL, 250'000LL);
+                    if (surge_mL > 0) {
+                        (void)inject_flash_flood_surge(w, donor_i, w.Hcal.chambers[recv_i].chunk, 16, 16, surge_mL, recv_i);
+                    }
+                }
+            }
         }
     } else if (cmd.command_type == "excavate") {
         const std::int32_t rad_mm =
@@ -592,6 +625,44 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
                                                                      Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2}, Vec3Mm{},
                                                                      rad_mm, 0, 0, w.Omega.now.ticks});
+        structure::degrade_span_from_excavation(w, cmd.chunk, rad_mm);
+        // If excavation breaches adjacent water-filled chamber with dh > 0.35 m, inject conserved surge (AP4-A1)
+        const std::int64_t breach_y_mm = cmd.chunk.y * kChunkExtentMm + cmd.arg1;
+        for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
+            const auto& ch = w.Hcal.chambers[ci];
+            if (ch.water_mL <= 0 || ch.capacity_mL <= 0) continue;
+            const std::int64_t dist_c = std::max(
+                {std::llabs(ch.chunk.x - cmd.chunk.x), std::llabs(ch.chunk.y - cmd.chunk.y), std::llabs(ch.chunk.z - cmd.chunk.z)});
+            if (dist_c > 1) continue;
+            const std::int64_t h_span = std::max<std::int64_t>(1000LL, ch.ceil_y_mm - ch.floor_y_mm);
+            const WideInt128 num = wide_mul_u64(static_cast<std::uint64_t>(ch.water_mL), static_cast<std::uint64_t>(h_span));
+            const std::int64_t wy_mm =
+                ch.floor_y_mm +
+                std::min(h_span, static_cast<std::int64_t>(
+                                     wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(ch.capacity_mL))).lo));
+            if (wy_mm - breach_y_mm > 350LL) {
+                const std::int64_t surge_mL = std::min<std::int64_t>(ch.water_mL / 16LL, 180'000LL);
+                if (surge_mL > 0) {
+                    const int gx = std::clamp(static_cast<int>(cmd.arg0 / 1024LL), 0, 31);
+                    const int gz = std::clamp(static_cast<int>(cmd.arg2 / 1024LL), 0, 31);
+                    (void)inject_flash_flood_surge(w, ci, cmd.chunk, gx, gz, surge_mL, ci);
+                    break;
+                }
+            }
+        }
+    } else if (cmd.command_type == "set_tier") {
+        const auto tier = static_cast<world::RealizationTier>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 4LL));
+        transition_region_tier(w, cmd.chunk, tier);
+    } else if (cmd.command_type == "enable_grids") {
+        const std::uint32_t parent_ch =
+            (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Hcal.chambers.size())
+                ? static_cast<std::uint32_t>(cmd.arg0)
+                : 0u;
+        (void)enable_spatial_gas_grid(w, cmd.chunk, parent_ch, static_cast<std::int32_t>(cmd.arg1),
+                                      static_cast<std::int32_t>(cmd.arg2));
+        if (cmd.arg3 != 0) {
+            (void)enable_coupled_surge_grid(w, cmd.chunk, parent_ch);
+        }
     } else if (cmd.command_type == "blaze") {
         const StableId bid = derive_stable_id(w.Omega.world_key, "ISLWE/REPLAY/BLAZE", w.Omega.master_seed,
                                               static_cast<std::uint32_t>(w.Dcal.chalk_blazes.size() + 1u));
@@ -622,9 +693,301 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             (void)inject_flash_flood_surge(w, static_cast<std::uint32_t>(cmd.arg0), cmd.chunk,
                                            static_cast<int>(cmd.arg1), static_cast<int>(cmd.arg2), cmd.arg3, 0u);
         }
+    } else if (cmd.command_type == "aquifer_flood") {
+        if (cmd.arg0 >= 0 && cmd.arg1 >= 0) {
+            (void)trigger_aquifer_flood(w, static_cast<std::uint32_t>(cmd.arg0), cmd.chunk, cmd.arg2,
+                                        static_cast<std::uint32_t>(cmd.arg1));
+        }
     } else if (cmd.command_type == "trap_expedition") {
         if (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Sigma.expeditions.size()) {
             w.Sigma.expeditions[static_cast<std::size_t>(cmd.arg0)].trapped = true;
+        }
+    } else if (cmd.command_type == "sync_chunk") {
+        const ChunkCoord3D c = cmd.chunk;
+        auto chunk_scope_bytes = [](ChunkCoord3D nc) noexcept -> std::array<std::uint8_t, 24> {
+            std::array<std::uint8_t, 24> buf{};
+            encode_u64_le(buf.data() + 0, static_cast<std::uint64_t>(nc.x));
+            encode_u64_le(buf.data() + 8, static_cast<std::uint64_t>(nc.y));
+            encode_u64_le(buf.data() + 16, static_cast<std::uint64_t>(nc.z));
+            return buf;
+        };
+        const auto scope = chunk_scope_bytes(c);
+        const std::uint64_t flags = static_cast<std::uint64_t>(cmd.arg3);
+        const std::uint32_t anchor_kind = static_cast<std::uint32_t>((flags >> 11u) & 3u);
+        if (anchor_kind != 0u) {
+            const StableId aid = derive_stable_id(w.Omega.world_key, "ANCHOR_CHUNK", scope, 0u);
+            bool present = false;
+            for (const auto& a : w.A.anchors) {
+                if (a.id == aid) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                world::SpatialAnchor anc{};
+                anc.id = aid;
+                anc.kind = (anchor_kind == 1u) ? "settlement" : ((anchor_kind == 2u) ? "dungeon" : "mine");
+                anc.bounds = AabbMm{Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL,
+                                           c.z * kChunkExtentMm + 2000LL},
+                                    Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
+                                           (c.z + 1) * kChunkExtentMm - 2000LL}};
+                anc.priority = (anchor_kind == 1u) ? 200u : 120u;
+                (void)w.A.try_reserve(anc);
+            }
+        }
+        generation::geology::GeologyContext gctx{};
+        gctx.world_key = w.Omega.world_key;
+        auto wp = chunk_to_world_center(MacroCoord{}, c);
+        const auto geo = generation::geology::sample_geology(gctx, wp ? *wp : WorldPosition{});
+        const std::uint64_t a2 = static_cast<std::uint64_t>(cmd.arg2);
+        const std::int64_t rad_mm = std::clamp<std::int64_t>(static_cast<std::int64_t>(a2 & 0xFFFFFFFFull), 4000LL, 14000LL);
+        const std::int32_t span_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(static_cast<std::int64_t>((a2 >> 32u) & 0xFFFFFFFFull), 5200LL, 9200LL));
+        const bool has_water = ((flags >> 6u) & 1u) != 0u;
+        const bool is_sealed_siphon = ((flags >> 7u) & 1u) != 0u;
+        const bool gas_hazard = ((flags >> 8u) & 1u) != 0u;
+        const bool is_delver_mine = ((flags >> 9u) & 1u) != 0u;
+        const bool has_brazier_fire = ((flags >> 10u) & 1u) != 0u;
+
+        std::uint32_t ch_idx = 0xFFFFFFFFu;
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++i) {
+            if (w.Hcal.chambers[i].chunk == c) {
+                ch_idx = i;
+                break;
+            }
+        }
+        if (ch_idx == 0xFFFFFFFFu) {
+            const std::int64_t floor_mm = cmd.arg0;
+            const std::int64_t ceil_mm = std::max(floor_mm + 4500LL, cmd.arg1);
+            const std::int64_t fill_q16 = has_water ? 24576LL : 0LL;
+            auto ch = generation::hydrology::make_hydro_chamber(w.Omega.world_key, c, floor_mm, ceil_mm, rad_mm,
+                                                                fill_q16, is_sealed_siphon, geo);
+            if (gas_hazard || is_delver_mine) {
+                const std::int64_t z0_tot = ch.gas_umol[0][0] + ch.gas_umol[0][1] + ch.gas_umol[0][2];
+                const std::int64_t z2_tot = ch.gas_umol[2][0] + ch.gas_umol[2][1] + ch.gas_umol[2][2];
+                if (gas_hazard) {
+                    const std::int64_t o2_drop = (z0_tot * 88LL) / 1000LL;
+                    ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] = std::max<std::int64_t>(
+                        0LL, ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] - o2_drop);
+                    ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] += (z0_tot * 58LL) / 1000LL;
+                    ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += (z2_tot * 64LL) / 1000LL;
+                    ch.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::CH4)] += (z2_tot * 24LL) / 1000LL;
+                } else {
+                    ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] += (z0_tot * 18LL) / 1000LL;
+                    ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += (z2_tot * 26LL) / 1000LL;
+                    ch.gas_umol[1][static_cast<std::size_t>(world::GasSpecies::CH4)] += (z2_tot * 11LL) / 1000LL;
+                }
+            }
+            ch_idx = static_cast<std::uint32_t>(w.Hcal.chambers.size());
+            w.Hcal.chambers.push_back(ch);
+
+            const std::array<ChunkCoord3D, 6> nb_coords = {{{c.x - 1, c.y, c.z},
+                                                            {c.x + 1, c.y, c.z},
+                                                            {c.x, c.y - 1, c.z},
+                                                            {c.x, c.y + 1, c.z},
+                                                            {c.x, c.y, c.z - 1},
+                                                            {c.x, c.y, c.z + 1}}};
+            for (std::size_t pi = 0; pi < 6u; ++pi) {
+                if (((flags >> pi) & 1u) == 0u) continue;
+                const ChunkCoord3D nb_c = nb_coords[pi];
+                for (std::uint32_t j = 0; j < ch_idx; ++j) {
+                    if (w.Hcal.chambers[j].chunk != nb_c) continue;
+                    bool dup = false;
+                    for (const auto& cd : w.Hcal.conduits) {
+                        if ((cd.node_a == ch_idx && cd.node_b == j) || (cd.node_a == j && cd.node_b == ch_idx)) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        world::HydroConduitEdge edge{};
+                        edge.node_a = j;
+                        edge.node_b = ch_idx;
+                        edge.model = (has_water && w.Hcal.chambers[j].water_mL > 0)
+                                         ? world::HydraulicEdgeModelId::SluiceGate
+                                         : world::HydraulicEdgeModelId::FreeSurfaceWeir;
+                        edge.crest_y_mm = std::max(w.Hcal.chambers[j].floor_y_mm, ch.floor_y_mm) + 400LL;
+                        edge.conductance = 160;
+                        edge.aperture_u16 = (edge.model == world::HydraulicEdgeModelId::SluiceGate) ? 32768u : 65535u;
+                        edge.air_conductance = 110;
+                        w.Hcal.conduits.push_back(edge);
+                    }
+                    break;
+                }
+            }
+        }
+
+        bool has_span = false;
+        for (const auto& sp : w.Rho.spans) {
+            if (sp.chunk == c) {
+                has_span = true;
+                break;
+            }
+        }
+        if (!has_span) {
+            const auto& ru = generation::geology::rock_unit_by_id(geo.rock_id);
+            world::StructuralSpan sp{};
+            sp.id = derive_stable_id(w.Omega.world_key, "RHO_SPAN", scope, 0u);
+            sp.chunk = c;
+            const std::int64_t hub_lx_mm = static_cast<std::int64_t>((flags >> 29u) & 0xFFFFu) * 10LL;
+            const std::int64_t hub_lz_mm = static_cast<std::int64_t>((flags >> 45u) & 0xFFFFu) * 10LL;
+            sp.center_mm = Vec3Mm{c.x * kChunkExtentMm + (hub_lx_mm > 0 ? hub_lx_mm : 16384LL), cmd.arg0 + 4000LL,
+                                  c.z * kChunkExtentMm + (hub_lz_mm > 0 ? hub_lz_mm : 16384LL)};
+            sp.rock_unit_id = geo.rock_id;
+            sp.gsi = geo.effective_gsi;
+            sp.sigma_ci_mpa = ru.sigma_ci_mpa;
+            sp.density_kg_m3 = ru.density_kg_m3;
+            sp.span_mm = span_mm;
+            sp.arch_thickness_mm = 2'400;
+            sp.shoring_support_mm = is_delver_mine ? 1'200 : 600;
+            const std::int64_t depth_mm = std::max<std::int64_t>(0LL, -sp.center_mm.y);
+            sp.depth_m = static_cast<std::int32_t>(std::max<std::int64_t>(80LL, depth_mm / 1000LL));
+            sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
+            w.Rho.spans.push_back(sp);
+        }
+
+        if (has_brazier_fire && ch_idx < w.Hcal.chambers.size()) {
+            const StableId fid = derive_stable_id(w.Omega.world_key, "RHO_BRAZIER", scope, 0u);
+            bool has_fire = false;
+            for (const auto& f : w.Rho.fires) {
+                if (f.id == fid) {
+                    has_fire = true;
+                    break;
+                }
+            }
+            if (!has_fire) {
+                world::ActiveFire bf{};
+                bf.id = fid;
+                bf.chamber_index = ch_idx;
+                bf.gas_zone = 1u;
+                bf.fuel_g = 240'000;
+                bf.temperature_mK = 880'000;
+                bf.shielded_safety_lamp = false;
+                bf.active = true;
+                w.Rho.fires.push_back(bf);
+            }
+        }
+    } else if (cmd.command_type == "player_lamp") {
+        if (!w.Hcal.chambers.empty()) {
+            std::uint32_t ch_idx = 0u;
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++i) {
+                if (w.Hcal.chambers[i].chunk == cmd.chunk) {
+                    ch_idx = i;
+                    break;
+                }
+            }
+            constexpr StableId kPlayerLampFireId{0xDA710001ull, 1ull};
+            world::ActiveFire* lf = nullptr;
+            for (auto& f : w.Rho.fires) {
+                if (f.id == kPlayerLampFireId) {
+                    lf = &f;
+                    break;
+                }
+            }
+            if (!lf) {
+                w.Rho.fires.push_back(world::ActiveFire{});
+                lf = &w.Rho.fires.back();
+                lf->id = kPlayerLampFireId;
+            }
+            lf->chamber_index = ch_idx;
+            lf->gas_zone = static_cast<std::uint8_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 2LL));
+            lf->fuel_g = std::max<std::int64_t>(0LL, cmd.arg1);
+            lf->temperature_mK = 860'000;
+            lf->shielded_safety_lamp = (cmd.arg2 != 0);
+            lf->active = (cmd.arg3 != 0);
+        }
+    } else if (cmd.command_type == "silt_disturb") {
+        const std::int32_t target_q16 = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 121'242LL));
+        for (auto& ch : w.Hcal.chambers) {
+            if (ch.chunk == cmd.chunk) {
+                ch.silt_turbidity_q16 = std::max(ch.silt_turbidity_q16, target_q16);
+                break;
+            }
+        }
+    } else if (cmd.command_type == "ignite_fire") {
+        if (!w.Hcal.chambers.empty()) {
+            std::uint32_t ch_idx = 0u;
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++i) {
+                if (w.Hcal.chambers[i].chunk == cmd.chunk) {
+                    ch_idx = i;
+                    break;
+                }
+            }
+            world::ActiveFire fl{};
+            fl.id = StableId{0xF1A4E000ull, static_cast<std::uint64_t>(w.Rho.fires.size() + 1u)};
+            fl.chamber_index = ch_idx;
+            fl.gas_zone = static_cast<std::uint8_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 2LL));
+            fl.fuel_g = std::max<std::int64_t>(1LL, cmd.arg1);
+            fl.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg2, 650'000LL, 2'400'000LL));
+            fl.shielded_safety_lamp = false;
+            fl.active = true;
+            w.Rho.fires.push_back(fl);
+            if (cmd.arg3 != 0) {
+                (void)step_fire_and_deflagration(w, 50);
+            }
+        }
+    } else if (cmd.command_type == "shore") {
+        const std::int32_t add_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0 > 0 ? cmd.arg0 : 1200LL, 100LL, 3200LL));
+        for (auto& sp : w.Rho.spans) {
+            if (sp.chunk == cmd.chunk) {
+                const std::int64_t sf_before = structure::compute_hoek_brown_sf_q16(sp);
+                sp.shoring_support_mm = std::min<std::int32_t>(std::max(0, sp.span_mm - 500), sp.shoring_support_mm + add_mm);
+                std::int64_t sf_after = structure::compute_hoek_brown_sf_q16(sp);
+                while (sf_after < sf_before + 39'322LL && sp.shoring_support_mm + 300 < sp.span_mm - 500) {
+                    sp.shoring_support_mm += 300;
+                    sf_after = structure::compute_hoek_brown_sf_q16(sp);
+                }
+                sp.safety_factor_q16 = sf_after;
+                break;
+            }
+        }
+    } else if (cmd.command_type == "door") {
+        const StableId did{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
+        w.Dcal.door_states[did] = (cmd.arg2 != 0);
+    } else if (cmd.command_type == "guideline") {
+        Vec3Mm start_mm{cmd.arg0, cmd.arg1, cmd.arg2};
+        const Vec3Mm end_mm{cmd.arg0, cmd.arg1, cmd.arg2};
+        if (!cmd.tag.empty()) {
+            const std::size_t c1 = cmd.tag.find(',');
+            const std::size_t c2 = (c1 != std::string::npos) ? cmd.tag.find(',', c1 + 1u) : std::string::npos;
+            if (c1 != std::string::npos && c2 != std::string::npos) {
+                std::int64_t sx = start_mm.x, sy = start_mm.y, sz = start_mm.z;
+                (void)std::from_chars(cmd.tag.data(), cmd.tag.data() + c1, sx);
+                (void)std::from_chars(cmd.tag.data() + c1 + 1u, cmd.tag.data() + c2, sy);
+                (void)std::from_chars(cmd.tag.data() + c2 + 1u, cmd.tag.data() + cmd.tag.size(), sz);
+                start_mm = Vec3Mm{sx, sy, sz};
+            }
+        }
+        const StableId gid = derive_stable_id(w.Omega.world_key, "ISLWE/GUIDELINE", w.Omega.master_seed,
+                                              static_cast<std::uint32_t>(w.Dcal.guidelines.size() + 1u));
+        w.Dcal.guidelines.push_back(
+            world::GuidelineAnchor{gid, start_mm, end_mm, static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 100'000LL))});
+    } else if (cmd.command_type == "collapse_pair") {
+        const std::int32_t rad_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));
+        std::int64_t floor_y = 0LL;
+        if (!cmd.tag.empty()) {
+            (void)std::from_chars(cmd.tag.data(), cmd.tag.data() + cmd.tag.size(), floor_y);
+        }
+        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
+                                                                     Vec3Mm{cmd.arg0, cmd.arg1, cmd.arg2}, Vec3Mm{},
+                                                                     rad_mm, 0, 0, w.Omega.now.ticks});
+        w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus,
+                                                                     Vec3Mm{cmd.arg0, floor_y, cmd.arg2}, Vec3Mm{},
+                                                                     rad_mm, 0, 0, w.Omega.now.ticks});
+        for (auto& sp : w.Rho.spans) {
+            if (sp.chunk == cmd.chunk && !sp.collapsed) {
+                sp.collapsed = true;
+                w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, cmd.chunk,
+                                     Vec3Mm{cmd.chunk.x * kChunkExtentMm + cmd.arg0,
+                                            cmd.chunk.y * kChunkExtentMm + cmd.arg1,
+                                            cmd.chunk.z * kChunkExtentMm + cmd.arg2},
+                                     "Over-excavation Hoek-Brown roof collapse");
+                break;
+            }
+        }
+    } else if (cmd.command_type == "pickup_good") {
+        if (!w.Xi.holds.empty() && cmd.arg0 >= 0 && cmd.arg0 < 18 && cmd.arg1 > 0) {
+            w.Xi.holds[0].goods_units[static_cast<std::size_t>(cmd.arg0)] += cmd.arg1;
         }
     }
 }

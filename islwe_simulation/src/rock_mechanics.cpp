@@ -59,6 +59,16 @@ bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept {
     return sigma_theta_pa > limit_pa;
 }
 
+void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int32_t radius_mm) {
+    const std::int32_t r = std::clamp<std::int32_t>(radius_mm, 200, 4000);
+    for (auto& sp : w.Rho.spans) {
+        if (sp.chunk != chunk || sp.collapsed) continue;
+        sp.span_mm = std::min<std::int32_t>(32'000, sp.span_mm + r);
+        sp.arch_thickness_mm = std::max<std::int32_t>(350, sp.arch_thickness_mm - (r / 5));
+        sp.safety_factor_q16 = compute_hoek_brown_sf_q16(sp);
+    }
+}
+
 RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
     RockMechanicsStepReport rep{};
     const std::size_t n = w.Rho.spans.size();
@@ -83,7 +93,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
         evals[idx] = ev;
     };
 
-    if (jobs && jobs->worker_count() > 1u && n >= 16u) {
+    if (jobs && jobs->worker_count() > 1u && n >= 2u) {
         jobs->parallel_for_deterministic(n, eval_one);
     } else {
         for (std::size_t i = 0; i < n; ++i)
@@ -126,17 +136,34 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs) {
             w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
                                  sp.center_mm, "Hoek-Brown roof collapse (SF < 1.00)");
 
-            // Volume-conserved CollapseTalus SdfEditDelta appended to Dcal
+            // Volume-conserved paired breakout CarveSphere (ceiling arch) + DepositTalus (floor rubble) in Dcal (§8.3.1, AP4-B5)
+            const std::int32_t r_mm = std::clamp<std::int32_t>(sp.span_mm / 3, 900, 3200);
+            const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
+            const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);
+            const std::int64_t lz_mm = floor_mod(sp.center_mm.z, kChunkExtentMm);
+
+            geometry::SdfEditDelta breakout{};
+            breakout.kind = geometry::SdfEditKind::CarveSphere;
+            breakout.local_center_mm =
+                Vec3Mm{lx_mm, std::min<std::int64_t>(kChunkExtentMm - 1000LL, ly_mm + 1600LL), lz_mm};
+            breakout.radius_mm = r_mm;
+            breakout.mat_id = 0;
+            breakout.tick = w.Omega.now.ticks;
+            w.Dcal.sdf_edits[sp.chunk].push_back(breakout);
+
             geometry::SdfEditDelta talus{};
             talus.kind = geometry::SdfEditKind::DepositTalus;
-            talus.local_center_mm =
-                Vec3Mm{floor_mod(sp.center_mm.x, kChunkExtentMm),
-                       std::max<std::int64_t>(1000LL, floor_mod(sp.center_mm.y, kChunkExtentMm) - 2400LL),
-                       floor_mod(sp.center_mm.z, kChunkExtentMm)};
-            talus.radius_mm = std::clamp<std::int32_t>(sp.span_mm / 3, 900, 3200);
+            talus.local_center_mm = Vec3Mm{lx_mm, std::max<std::int64_t>(1000LL, ly_mm - 2400LL), lz_mm};
+            talus.radius_mm = r_mm;
             talus.mat_id = 0;
             talus.tick = w.Omega.now.ticks;
             w.Dcal.sdf_edits[sp.chunk].push_back(talus);
+
+            // Emit acoustic shockwave event into Psi (AP4-A3)
+            auto& psi = w.Psi.chunks[sp.chunk];
+            psi.chunk = sp.chunk;
+            psi.last_echo_delay_s = 0.06f;
+            psi.last_drumminess_ratio = 0.42f;
         }
     }
     return rep;

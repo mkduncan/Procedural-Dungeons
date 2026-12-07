@@ -480,6 +480,37 @@ Result<std::vector<world::ModPackageManifest>> mount_mod_packages(const std::fil
     return mounted;
 }
 
+std::filesystem::path default_user_data_dir() {
+    std::filesystem::path base;
+#ifdef _WIN32
+    char* local_app = nullptr;
+    std::size_t len = 0;
+    if (_dupenv_s(&local_app, &len, "LOCALAPPDATA") == 0 && local_app != nullptr && local_app[0] != '\0') {
+        base = std::filesystem::path(local_app) / "ProceduralDungeons";
+    }
+    std::free(local_app);
+    if (base.empty()) {
+        char* user_prof = nullptr;
+        if (_dupenv_s(&user_prof, &len, "USERPROFILE") == 0 && user_prof != nullptr && user_prof[0] != '\0') {
+            base = std::filesystem::path(user_prof) / "AppData" / "Local" / "ProceduralDungeons";
+        }
+        std::free(user_prof);
+    }
+#else
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && xdg[0] != '\0') {
+        base = std::filesystem::path(xdg) / "procedural-dungeons";
+    } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+        base = std::filesystem::path(home) / ".local" / "share" / "procedural-dungeons";
+    }
+#endif
+    if (base.empty()) {
+        base = std::filesystem::current_path() / "saves";
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(base, ec);
+    return base;
+}
+
 JsonValue diff_world_containers(const std::filesystem::path& a, const std::filesystem::path& b) {
     JsonValue j = JsonValue::object();
     auto ca = persistence::SaveContainer::open_existing(a);
@@ -532,6 +563,27 @@ JsonValue compact_world_container(const std::filesystem::path& path) {
     const std::string after = hex_encode(sc->world_checkpoint_hash());
     j["ok"] = comp.has_value() && (before == after);
     j["hash_preserved"] = (before == after);
+    j["world_checkpoint_hash"] = after;
+    return j;
+}
+
+JsonValue drop_world_derivable_caches(const std::filesystem::path& path) {
+    JsonValue j = JsonValue::object();
+    auto sc = persistence::SaveContainer::open_existing(path);
+    if (!sc) {
+        j["ok"] = false;
+        j["error"] = sc.error().message;
+        return j;
+    }
+    const std::string before = hex_encode(sc->world_checkpoint_hash());
+    const std::size_t segs_before = sc->directory().size();
+    auto dr = sc->drop_derivable_caches();
+    const std::string after = hex_encode(sc->world_checkpoint_hash());
+    j["ok"] = dr.has_value() && (before == after);
+    if (!dr) j["error"] = dr.error().message;
+    j["hash_preserved"] = (before == after);
+    j["segments_before"] = static_cast<std::int64_t>(segs_before);
+    j["segments_after"] = static_cast<std::int64_t>(sc->directory().size());
     j["world_checkpoint_hash"] = after;
     return j;
 }

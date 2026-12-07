@@ -608,6 +608,262 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         const auto lamp_ceil = simulation::sample_spatial_gas_lamp(g0_after, 31.0f, 2u, 16.5f);
         CHECK(lamp_ceil.ch4_permille > 0);
     }
+
+    // 4.10 Commit E Physics & Simulation Conformance Verification (AP4-A1/A4/B2/B3/B4/B5/B6, AP5-A1/A5/B6/B8/B11/B14/B16)
+    {
+        // A. Swim eye offset +280 mm above water & dt-proportional buoyancy (AP5-B6)
+        {
+            auto deep_floor = [](Vec3Mm p) -> std::int64_t { return 5'000LL - p.y; };
+            physics::CharacterBody sw{};
+            sw.pos = QuantizedWorldPoint{0, 8'200, 0};
+            physics::EnvironmentProbe ep{};
+            ep.water_y_mm = 10'000LL;
+            physics::MoveInput in{};
+            for (int i = 0; i < 60; ++i) {
+                physics::PhysicsWorld::move_character(sw, in, ep, deep_floor, 50);
+            }
+            const std::int64_t eye_y = sw.pos.y_mm + sw.eye_offset_mm;
+            CHECK_MSG(sw.mode == physics::LocomotionMode::Swim && std::llabs(eye_y - (ep.water_y_mm + 280LL)) <= 10LL,
+                      "Swim mode must stabilize eyes at water_y + 280 mm; eye_y=" + std::to_string(eye_y));
+        }
+
+        // B. Rough-rock climb (Mohs >= 3.0 & slope in [65..92] deg), stamina drain/regen & exact 35.0 C hypothermia penalty (AP5-A5, AP5-B14)
+        {
+            physics::CharacterBody cl{};
+            cl.pos = QuantizedWorldPoint{0, 10'000, 0};
+            cl.stamina_ms = 5'000;
+            physics::EnvironmentProbe ep{};
+            ep.rock_mohs_q16 = 327'680; // Mohs 5.0
+            ep.wall_slope_deg = 80;
+            ep.body_temp_mC = 37'000;
+            physics::MoveInput in{};
+            in.want_climb = true;
+            in.wish_dir_y_q16 = 65536;
+            physics::PhysicsWorld::move_character(cl, in, ep, flat_floor_sdf, 100);
+            CHECK_MSG(cl.mode == physics::LocomotionMode::Climb && cl.stamina_ms < 5'000,
+                      "Rough-rock climb should activate at Mohs>=3.0, slope 80 deg & drain stamina");
+            // Smooth slope (45 deg) with no ladder/rope/hoist cannot climb
+            ep.wall_slope_deg = 45;
+            physics::PhysicsWorld::move_character(cl, in, ep, flat_floor_sdf, 100);
+            CHECK_MSG(cl.mode != physics::LocomotionMode::Climb,
+                      "Should not rough-rock climb on 45-degree slope without aid");
+            // Hypothermia (< 35.0 C) reduces stamina recovery vs normothermia (35.0 C)
+            physics::CharacterBody normo{}, hypo{};
+            normo.pos = hypo.pos = QuantizedWorldPoint{0, 10'000, 0};
+            normo.stamina_ms = hypo.stamina_ms = 4'000;
+            physics::EnvironmentProbe ep_n{}, ep_h{};
+            ep_n.body_temp_mC = 35'000;
+            ep_h.body_temp_mC = 34'800;
+            physics::MoveInput idle{};
+            physics::PhysicsWorld::move_character(normo, idle, ep_n, flat_floor_sdf, 500);
+            physics::PhysicsWorld::move_character(hypo, idle, ep_h, flat_floor_sdf, 500);
+            CHECK_MSG(normo.stamina_ms > hypo.stamina_ms,
+                      "Hypothermia (< 35.0 C) must reduce stamina recovery vs 35.0 C");
+        }
+
+        // C. Multi-tick smooth Mantle requiring 1800 mm standing clearance (AP5-B16)
+        {
+            // Step/ledge at x >= 100 mm rising from y = 10,000 mm to y = 11,100 mm (1,100 mm <= 1,350 mm), open above
+            auto ledge_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t fl = (p.x >= 100LL) ? 11'100LL : 10'000LL;
+                return fl - p.y;
+            };
+            physics::CharacterBody mb{};
+            mb.pos = QuantizedWorldPoint{50, 10'000, 0};
+            physics::EnvironmentProbe ep{};
+            ep.near_ladder = true;
+            physics::MoveInput in{};
+            in.want_climb = true;
+            in.wish_dir_x_q16 = 65536; // Push toward +X ledge
+            physics::PhysicsWorld::move_character(mb, in, ep, ledge_sdf, 50);
+            CHECK_MSG(mb.mantling && mb.pos.y_mm < 11'100LL && mb.pos.y_mm > 10'000LL,
+                      "Mantle must smoothly interpolate over multiple ticks rather than teleporting");
+            in.want_climb = false;
+            in.wish_dir_x_q16 = 0;
+            for (int i = 0; i < 6; ++i)
+                physics::PhysicsWorld::move_character(mb, in, ep, ledge_sdf, 50);
+            CHECK_MSG(!mb.mantling && mb.pos.y_mm >= 11'090LL && mb.pos.y_mm <= 11'110LL,
+                      "Mantle must complete smoothly at exact ledge top; y=" + std::to_string(mb.pos.y_mm));
+
+            // Low ceiling (only 1200 mm above ledge < 1800 mm required) must block mantle
+            auto low_ceil_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t fl = (p.x >= 100LL) ? 11'100LL : 10'000LL;
+                const std::int64_t ceil_d = (p.x >= 100LL) ? (p.y - 12'300LL) : -10'000LL;
+                return std::max(fl - p.y, ceil_d);
+            };
+            physics::CharacterBody blocked{};
+            blocked.pos = QuantizedWorldPoint{50, 10'000, 0};
+            in.want_climb = true;
+            in.wish_dir_x_q16 = 65536;
+            physics::PhysicsWorld::move_character(blocked, in, ep, low_ceil_sdf, 50);
+            CHECK_MSG(!blocked.mantling && blocked.pos.y_mm == 10'000LL,
+                      "Mantle must be rejected when standing clearance above ledge is < 1800 mm");
+        }
+
+        // D. Bisected survey hammer echolocation probe <= 1 mm accuracy (AP5-B11)
+        {
+            // Slab from x = 1234 mm to x = 2345 mm (thickness = 1111 mm < 1800 mm)
+            auto slab_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t d_front = 1234LL - p.x;
+                const std::int64_t d_back = p.x - 2345LL;
+                return -std::max(d_front, d_back);
+            };
+            const auto ep = physics::PhysicsWorld::survey_hammer_echolocation_probe(
+                Vec3Mm{0, 0, 0}, Vec3Mm{65536, 0, 0}, slab_sdf, 10'000LL);
+            CHECK_MSG(ep.hit_surface && std::llabs(ep.distance_mm - 1234LL) <= 1LL,
+                      "Hammer probe front face distance must be bisected to <= 1 mm; got " +
+                          std::to_string(ep.distance_mm));
+            CHECK_MSG(ep.hollow_behind_wall && std::llabs(ep.wall_thickness_mm - 1111LL) <= 2LL,
+                      "Hammer probe hollow wall thickness must be bisected to <= 2 mm; got " +
+                          std::to_string(ep.wall_thickness_mm));
+        }
+
+        // E. Silt-out toggle & 25,000-tick settling + underwater fog density mapping (AP5-A1, AP5-B8)
+        {
+            auto silt_floor = [](Vec3Mm p) -> std::int64_t { return 9'000LL - p.y; };
+            physics::CharacterBody sb{};
+            sb.pos = QuantizedWorldPoint{0, 9'100, 0};
+            physics::EnvironmentProbe ep{};
+            ep.water_y_mm = 13'000LL;
+            ep.over_sediment_floor = true;
+            ep.enable_silt_out = false;
+            physics::MoveInput in{};
+            in.want_dive = true;
+            in.sprint = true;
+            in.wish_dir_x_q16 = 65536;
+            physics::PhysicsWorld::move_character(sb, in, ep, silt_floor, 50);
+            CHECK_MSG(sb.silt_turbidity_q16 == 0 && !sb.silt_plume_triggered,
+                      "enable_silt_out=false must suppress silt turbidity");
+            ep.enable_silt_out = true;
+            physics::PhysicsWorld::move_character(sb, in, ep, silt_floor, 50);
+            CHECK_MSG(sb.silt_turbidity_q16 == 121'242 && sb.silt_plume_triggered,
+                      "enable_silt_out=true must trigger 1.85 Q16 silt plume near bottom");
+            CHECK(physics::silt_turbidity_to_underwater_fog_density(0) >= 0.079f &&
+                  physics::silt_turbidity_to_underwater_fog_density(0) <= 0.081f);
+            CHECK(physics::silt_turbidity_to_underwater_fog_density(121'242) >= 1.84f &&
+                  physics::silt_turbidity_to_underwater_fog_density(121'242) <= 1.86f);
+        }
+
+        // F. N2/O2 do NOT stratify under buoyancy; true Ideal Gas Boyle's Law; antisymmetric surface-only wind (AP4-B2/B3/B6)
+        {
+            const auto rules_e = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World we = world::World::create(seed, rules_e);
+            simulation::run_world_genesis(we, 100u);
+            auto& ch_e0 = we.Hcal.chambers[0];
+            const std::int64_t o2_z0_init = ch_e0.gas_umol[0][1];
+            const std::int64_t o2_z2_init = ch_e0.gas_umol[2][1];
+            const std::int64_t n2_z0_init = ch_e0.gas_umol[0][0];
+            we.Hcal.conduits.clear(); // Isolate single chamber buoyancy
+            for (int t = 0; t < 40; ++t)
+                simulation::step_three_zone_gases_and_wind(we, 50);
+            CHECK_MSG(ch_e0.gas_umol[0][1] == o2_z0_init && ch_e0.gas_umol[2][1] == o2_z2_init &&
+                          ch_e0.gas_umol[0][0] == n2_z0_init,
+                      "Bulk atmospheric N2 and O2 must NOT stratify vertically under buoyancy (AP4-B2)");
+
+            // Boyle's Law / Ideal Gas Law responds to temperature AND total moles via step_hydrology
+            ch_e0.sealed = true;
+            ch_e0.vented = false;
+            ch_e0.temperature_mK = 286'000;
+            simulation::step_hydrology(we, 50);
+            const std::int32_t p_cool = ch_e0.pressure_Pa;
+            ch_e0.temperature_mK = 429'000; // 1.5x absolute T -> ~1.5x P
+            simulation::step_hydrology(we, 50);
+            const std::int32_t p_hot = ch_e0.pressure_Pa;
+            CHECK_MSG(p_hot > (p_cool * 14) / 10 && p_hot < (p_cool * 16) / 10,
+                      "Sealed air bell pressure must obey ideal gas law P ~ n*R*T/V (AP4-B3)");
+
+            // Antisymmetric chimney & surface-only barometric forcing (AP4-B6)
+            world::World wa = world::World::create(seed, rules_e);
+            world::World wb = world::World::create(seed, rules_e);
+            simulation::run_world_genesis(wa, 50u);
+            simulation::run_world_genesis(wb, 50u);
+            wa.Hcal.chambers.resize(2);
+            wb.Hcal.chambers.resize(2);
+            wa.Hcal.chambers[0].floor_y_mm = -400'000;
+            wa.Hcal.chambers[0].ceil_y_mm = -390'000;
+            wa.Hcal.chambers[0].vented = true;
+            wa.Hcal.chambers[0].temperature_mK = 310'000;
+            wa.Hcal.chambers[1].floor_y_mm = -360'000;
+            wa.Hcal.chambers[1].ceil_y_mm = -350'000;
+            wa.Hcal.chambers[1].vented = true;
+            wa.Hcal.chambers[1].temperature_mK = 310'000;
+            wb.Hcal.chambers[0] = wa.Hcal.chambers[1];
+            wb.Hcal.chambers[1] = wa.Hcal.chambers[0];
+            wa.Hcal.conduits = {world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 0, 0, 65535, 200, 0, 0}};
+            wb.Hcal.conduits = {world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 0, 0, 65535, 200, 0, 0}};
+            simulation::step_three_zone_gases_and_wind(wa, 50);
+            simulation::step_three_zone_gases_and_wind(wb, 50);
+            CHECK_MSG(wa.Hcal.conduits[0].last_air_flux_mL == -wb.Hcal.conduits[0].last_air_flux_mL,
+                      "Wind forcing must be strictly antisymmetric under node swap (AP4-B6)");
+        }
+
+        // G. Unshielded fire degrades shoring -> Hoek-Brown collapse with paired CarveSphere + DepositTalus (AP4-A4, AP4-B5)
+        {
+            const auto rules_f = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World wf = world::World::create(seed, rules_f);
+            simulation::run_world_genesis(wf, 100u);
+            auto& sp = wf.Rho.spans[0];
+            sp.gsi = 28;
+            sp.sigma_ci_mpa = 22;
+            sp.span_mm = 11'000;
+            sp.arch_thickness_mm = 800;
+            sp.shoring_support_mm = 600;
+            sp.depth_m = 240;
+            sp.safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+
+            world::ActiveFire f{};
+            f.id = StableId{0xBAAD0001ull, 1u};
+            f.chamber_index = 0u;
+            f.gas_zone = 1u;
+            f.fuel_g = 20'000;
+            f.temperature_mK = 950'000;
+            f.shielded_safety_lamp = false;
+            f.active = true;
+            wf.Rho.fires.push_back(f);
+
+            const std::int32_t sh_before = sp.shoring_support_mm;
+            for (int t = 0; t < 40; ++t) {
+                (void)simulation::step_fire_and_deflagration(wf, 50);
+                (void)simulation::structure::step_rock_mechanics(wf);
+            }
+            CHECK_MSG(wf.Rho.spans[0].shoring_support_mm < sh_before,
+                      "Ordinary unshielded fire must burn away timber shoring (AP4-A4)");
+            CHECK_MSG(wf.Rho.spans[0].collapsed,
+                      "Burning timber shoring must drive marginal span to Hoek-Brown collapse");
+            const auto it_ed = wf.Dcal.sdf_edits.find(wf.Rho.spans[0].chunk);
+            bool has_carve = false, has_talus = false;
+            if (it_ed != wf.Dcal.sdf_edits.end()) {
+                for (const auto& ed : it_ed->second) {
+                    if (ed.kind == geometry::SdfEditKind::CarveSphere) has_carve = true;
+                    if (ed.kind == geometry::SdfEditKind::DepositTalus) has_talus = true;
+                }
+            }
+            CHECK_MSG(has_carve && has_talus,
+                      "Hoek-Brown collapse must emit paired CarveSphere + DepositTalus into Dcal (AP4-B5)");
+        }
+
+        // H. Aquifer flood trigger & virtual-pipe momentum surge conservation (AP4-A1, AP4-B4)
+        {
+            const auto rules_s = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World ws = world::World::create(seed, rules_s);
+            simulation::run_world_genesis(ws, 100u);
+            const std::int64_t total_w0 = simulation::total_hydro_water_mL(ws);
+            const bool trig = simulation::trigger_aquifer_flood(ws, 0u, ChunkCoord3D{0, 0, 0}, 3'000'000LL, 0u);
+            CHECK(trig && ws.Hcal.surge_grids.count(ChunkCoord3D{0, 0, 0}) == 1u);
+            for (int t = 0; t < 20; ++t)
+                simulation::step_flash_flood_grids(ws, 50);
+            CHECK_MSG(simulation::total_hydro_water_mL(ws) == total_w0,
+                      "Aquifer flash-flood surge must conserve world water to exact 1 mL");
+            const auto& sg = ws.Hcal.surge_grids.at(ChunkCoord3D{0, 0, 0});
+            std::int64_t spread_cells = 0;
+            for (std::int64_t m : sg.water_mL) {
+                if (m > 0) ++spread_cells;
+            }
+            CHECK_MSG(spread_cells >= 25,
+                      "Virtual-pipe surge wave must propagate outward across cells; spread_cells=" +
+                          std::to_string(spread_cells));
+        }
+    }
 }
 
 } // namespace islwe::tests

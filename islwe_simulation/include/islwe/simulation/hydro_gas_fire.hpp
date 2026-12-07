@@ -34,6 +34,10 @@ void step_hydrology(world::World& w, std::int32_t dt_ms);
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
                               int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx);
 
+// Appends an AquiferFlood event to Theta and injects a conserved FlashFloodGrid surge when chunk is R4 (§8.1.4, AP4-A1)
+bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D target_chunk,
+                           std::int64_t volume_mL, std::uint32_t target_sump_idx);
+
 // Registers an adjacent chunk's 32x32 FlashFloodGrid for seamless conserved cross-chunk spillover (§8.1)
 world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t target_sump_idx);
 

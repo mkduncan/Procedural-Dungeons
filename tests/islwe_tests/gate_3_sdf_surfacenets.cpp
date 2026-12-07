@@ -609,16 +609,31 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float st_lz = p_nc->hub_lz - 1.4f;
                 const float st_ly = p_nc->floor_ly + 0.72f;
                 runtime::FpsControllerState cctrl{};
+                // First strike enters Windup (zero instant damage!), then advancing combat_clock_ms into ActiveArc delivers melee hits (AP5-B7)
+                const auto hr_windup = pred_stream.strike_survey_hammer(st_lx + 1.7f, st_ly, st_lz, -1.0f, 0.0f, 0.0f,
+                                                                        false, cctrl);
+                CHECK_MSG(hr_windup.pending_windup && !hr_windup.hit_enemy && cctrl.defeated_predators == 0u,
+                          "Survey hammer melee must enter Windup before delivering ActiveArc hit (AP5-B7)");
                 bool hit_any = false, defeated = false;
                 for (int h_idx = 0; h_idx < 3; ++h_idx) {
                     const float step_in = static_cast<float>(h_idx) * 0.85f;
+                    // Advance past Windup (180 ms) into ActiveArc (180..320 ms)
+                    if (h_idx > 0) {
+                        cctrl.combat_clock_ms += 600; // Finish prior recovery -> Idle
+                        (void)pred_stream.strike_survey_hammer(st_lx + 1.7f - step_in, st_ly, st_lz, -1.0f, 0.0f, 0.0f,
+                                                               false, cctrl);
+                    }
+                    cctrl.combat_clock_ms += 200;
+                    physics::PhysicsWorld::step_combat_swing(cctrl.hammer_combat_state, WorldTime{cctrl.combat_clock_ms},
+                                                             false);
+                    CHECK(cctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc);
                     const auto hr_e = pred_stream.strike_survey_hammer(st_lx + 1.7f - step_in, st_ly, st_lz, -1.0f,
                                                                        0.0f, 0.0f, false, cctrl);
                     if (hr_e.hit_enemy) hit_any = true;
                     if (hr_e.defeated_enemy) defeated = true;
                 }
                 CHECK_MSG(hit_any && defeated && cctrl.defeated_predators >= 1u,
-                          "Survey hammer melee failed to hit/defeat Echo Stalker in (0,0,-1)");
+                          "Survey hammer ActiveArc melee failed to hit/defeat Echo Stalker in (0,0,-1)");
             }
 
             // C. Concealed SecretHollowVault (< 1.8m acoustic hollow-wall probe + live excavation breach) in (0,0,0)
@@ -871,15 +886,22 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 m_stream.teleport_to_chunk(1, 0, 0, mx, my, mz, true);
                 const auto pmine = m_stream.ensure_plan(1, 0, 0);
                 bool saw_collapse = false;
+                int carved_cnt = 0;
+                std::string last_rep;
+                float last_sf = 9.0f;
                 for (int b = 0; b < 10 && !saw_collapse; ++b) {
                     const float ang = static_cast<float>(b) * 0.42f;
                     const float dx_b = std::cos(ang) * 0.55f, dz_b = std::sin(ang) * 0.55f;
                     const auto hr = m_stream.strike_survey_hammer(pmine->hub_lx, pmine->floor_ly + 1.55f, pmine->hub_lz,
                                                                   dx_b, -0.82f, dz_b, true, mctrl);
+                    if (hr.carved_voxel) ++carved_cnt;
+                    last_rep = hr.report;
+                    last_sf = hr.post_strike_sf;
                     if (hr.triggered_collapse) saw_collapse = true;
                 }
                 CHECK_MSG(saw_collapse,
-                          "Repeated over-excavation failed to trigger Hoek-Brown roof breakout & talus mound!");
+                          "Repeated over-excavation failed to trigger Hoek-Brown roof breakout & talus mound! carved=" +
+                              std::to_string(carved_cnt) + " sf=" + std::to_string(last_sf) + " last=" + last_rep);
             }
 
             // H. Adversarial Live XPBD Hanging Lantern Swing, Stacked Crates, River Current Drag, Thermoregulation &
@@ -1115,7 +1137,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         runtime::FpsControllerState br_ctrl{};
         float peak_eye_y = br_y;
         bool stayed_dry = true;
-        for (int s = 0; s < 90; ++s) {
+        for (int s = 0; s < 115; ++s) {
             br_stream.step_fps_controller(br_x, br_y, br_z, br_ctrl, 0.0f, 1.0f, 0.0f, false, false, false, false,
                                           0.025f);
             peak_eye_y = std::max(peak_eye_y, br_y);
@@ -1513,6 +1535,63 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(w.S.chunks.count(ChunkCoord3D{1, 0, 0}) == 1u &&
               w.S.chunks.at(ChunkCoord3D{1, 0, 0}).culture == world::CultureId::Delver);
         CHECK(!w.A.anchors.empty());
+        CHECK(w.Hcal.chambers.size() >= 3u);
+        CHECK(w.Rho.spans.size() >= 3u);
+
+        // Commit E verification: sync_world_edits_from_dcal materializes simulation-written collapse edits + force_reset clears stale edits (AP2-A1, AP4-D3, AP5-A4)
+        {
+            const ChunkCoord3D c0{0, 0, 0};
+            const auto p0 = sync_stream.ensure_plan(0, 0, 0);
+            const Vec3Mm probe_mm{static_cast<std::int64_t>(std::llround((p0->hub_lx + 10.5f) * 1000.0)),
+                                  static_cast<std::int64_t>(std::llround((p0->floor_ly + 1.6f) * 1000.0)),
+                                  static_cast<std::int64_t>(std::llround(p0->hub_lz * 1000.0))};
+            const float d_before = sync_stream.eval_world_sdf_global_mm(probe_mm);
+            geometry::SdfEditDelta sim_carve{};
+            sim_carve.kind = geometry::SdfEditKind::CarveSphere;
+            sim_carve.local_center_mm = probe_mm;
+            sim_carve.radius_mm = 1800;
+            sim_carve.tick = 500;
+            w.Dcal.sdf_edits[c0].push_back(sim_carve);
+            sync_stream.sync_world_edits_from_dcal(w, false);
+            const float d_carved = sync_stream.eval_world_sdf_global_mm(probe_mm);
+            CHECK_MSG(d_carved < d_before - 0.5f,
+                      "sync_world_edits_from_dcal failed to materialize Dcal CarveSphere into live SDF");
+
+            // Now clear Dcal edits (simulating F9 quickload to pre-carve state) and force_reset -> must restore rock!
+            w.Dcal.sdf_edits.clear();
+            sync_stream.sync_world_edits_from_dcal(w, true);
+            const float d_restored = sync_stream.eval_world_sdf_global_mm(probe_mm);
+            CHECK_MSG(std::fabs(d_restored - d_before) < 0.05f,
+                      "sync_world_edits_from_dcal(force_reset=true) failed to clear stale unsaved chunk edits!");
+        }
+
+        // Commit E verification: timber shoring updates World::Rho StructuralSpan & footstep_db reflects crouch (-12 dB) (AP5-D7, AP5-B17)
+        {
+            float tlx = 16.384f, tly = 12.32f, tlz = 16.384f;
+            sync_stream.teleport_to_chunk(0, 0, 0, tlx, tly, tlz, true);
+            std::int64_t sf_before = 0;
+            for (const auto& sp : w.Rho.spans) {
+                if (sp.chunk == ChunkCoord3D{0, 0, 0}) sf_before = sp.safety_factor_q16;
+            }
+            std::string sh_msg;
+            const bool sh_ok = sync_stream.erect_timber_shoring(tlx, tly, tlz, 0.0f, -1.0f, &sh_msg);
+            std::int64_t sf_after = 0;
+            for (const auto& sp : w.Rho.spans) {
+                if (sp.chunk == ChunkCoord3D{0, 0, 0}) sf_after = sp.safety_factor_q16;
+            }
+            CHECK_MSG(sh_ok && sf_after > sf_before,
+                      "erect_timber_shoring failed to raise authoritative World::Rho span safety_factor_q16");
+
+            runtime::FpsControllerState db_ctrl{};
+            sync_stream.step_fps_controller(tlx, tly, tlz, db_ctrl, 0.0f, -1.0f, 0.0f, false, false, false, false,
+                                            0.05f);
+            const std::int32_t stand_db = db_ctrl.footstep_db;
+            sync_stream.step_fps_controller(tlx, tly, tlz, db_ctrl, 0.0f, -1.0f, 0.0f, false, false, true, false,
+                                            0.05f);
+            const std::int32_t crouch_db = db_ctrl.footstep_db;
+            CHECK_MSG(stand_db == 44 && crouch_db == 32 && (stand_db - crouch_db) == 12,
+                      "Authoritative PhysicsWorld::move_character must drive stand=44 dB / crouch=32 dB (-12 dB)");
+        }
     }
 }
 

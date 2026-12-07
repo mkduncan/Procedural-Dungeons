@@ -51,9 +51,47 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     if (dt_ms <= 0) return;
     body.mantled_this_step = false;
     body.silt_plume_triggered = false;
+    body.impact_speed_mm_s = 0;
+
+    // 0. Continue multi-tick smooth Mantle vaulting toward verified full-standing ledge (§11.1, AP5-B16)
+    if (body.mantling) {
+        body.mantle_elapsed_ms += dt_ms;
+        const std::int32_t dur = std::max<std::int32_t>(1, body.mantle_duration_ms);
+        if (body.mantle_elapsed_ms >= dur) {
+            body.pos.x_mm = body.mantle_target_mm.x;
+            body.pos.y_mm = body.mantle_target_mm.y;
+            body.pos.z_mm = body.mantle_target_mm.z;
+            body.vel_mm_s = Vec3Mm{};
+            body.mantling = false;
+            body.mantled_this_step = true;
+            body.mode = LocomotionMode::Stand;
+            body.height_mm = 1800;
+            body.eye_offset_mm = 1720;
+            body.breathing_gas_zone = 1;
+            body.grounded = true;
+        } else {
+            // Smooth two-phase vault: rise vertically in first half, pull forward onto ledge in second half
+            const std::int64_t half = std::max<std::int64_t>(1LL, dur / 2);
+            const std::int64_t y_num = std::min<std::int64_t>(body.mantle_elapsed_ms, half);
+            const std::int64_t xz_num = std::max<std::int64_t>(0LL, body.mantle_elapsed_ms - half);
+            const std::int64_t xz_den = std::max<std::int64_t>(1LL, dur - half);
+            body.pos.y_mm =
+                body.mantle_start_mm.y + ((body.mantle_target_mm.y - body.mantle_start_mm.y) * y_num) / half;
+            body.pos.x_mm =
+                body.mantle_start_mm.x + ((body.mantle_target_mm.x - body.mantle_start_mm.x) * xz_num) / xz_den;
+            body.pos.z_mm =
+                body.mantle_start_mm.z + ((body.mantle_target_mm.z - body.mantle_start_mm.z) * xz_num) / xz_den;
+            body.mode = LocomotionMode::Climb;
+            body.grounded = false;
+        }
+        return;
+    }
 
     const std::int64_t water_depth_mm =
         (env.water_y_mm > kFloorNotFoundMm / 2) ? (env.water_y_mm - body.pos.y_mm) : 0LL;
+    const bool assisted_climb = env.near_ladder_or_rope || env.near_ladder || env.near_rope || env.near_hoist;
+    const bool rough_rock_climb = (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 &&
+                                   env.wall_slope_deg <= 92 && body.stamina_ms > 0);
 
     // 1. Mode Selection & Clearance Validation (§11.1)
     if (input.want_fly) {
@@ -67,12 +105,12 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         body.eye_offset_mm = 500;
         body.breathing_gas_zone = 0;
     } else if (water_depth_mm > 1150LL) {
+        // Swim buoyancy holds eyes +280 mm above water_y_mm with feet at water_y - 1200 mm (> 1150 mm, no oscillation)
         body.mode = LocomotionMode::Swim;
-        body.height_mm = 1200;
-        body.eye_offset_mm = 1100;
+        body.height_mm = 1560;
+        body.eye_offset_mm = 1480;
         body.breathing_gas_zone = 1;
-    } else if (input.want_climb &&
-               (env.near_ladder_or_rope || (env.rock_mohs_q16 >= 196'608LL && body.stamina_ms > 0))) {
+    } else if (input.want_climb && (assisted_climb || rough_rock_climb)) {
         body.mode = LocomotionMode::Climb;
         body.height_mm = 1700;
         body.eye_offset_mm = 1550;
@@ -116,17 +154,24 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         }
     }
 
-    // 2. Determine target speed & acoustic footstep level
+    // 2. Determine target speed, stamina drain/regen (with 35.0 C hypothermia onset) & acoustic footstep level
+    const bool moving_horiz = (input.wish_dir_x_q16 != 0 || input.wish_dir_z_q16 != 0);
+    const bool can_sprint = input.sprint && (body.stamina_ms > 200 || body.mode == LocomotionMode::Fly);
     std::int64_t speed_mm_s = 3200;
     body.footstep_db = 44;
+    bool drained_stamina = false;
     switch (body.mode) {
     case LocomotionMode::Stand:
-        speed_mm_s = input.sprint ? 5400 : 3200;
-        body.footstep_db = input.sprint ? 54 : 44;
+        speed_mm_s = can_sprint ? 5400 : 3200;
+        body.footstep_db = can_sprint ? 54 : 44;
+        if (can_sprint && moving_horiz) {
+            body.stamina_ms = std::max<std::int32_t>(0, body.stamina_ms - (dt_ms * 14) / 10);
+            drained_stamina = true;
+        }
         break;
     case LocomotionMode::Crouch:
         speed_mm_s = 1850;
-        body.footstep_db = 32; // -12 dB stealth (§11.1)
+        body.footstep_db = 32; // Exact -12 dB stealth relative to Stand 44 dB (§11.1, AP5-B17)
         break;
     case LocomotionMode::Crawl:
         speed_mm_s = 950;
@@ -135,8 +180,9 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     case LocomotionMode::Climb:
         speed_mm_s = 1400;
         body.footstep_db = 38;
-        if (!env.near_ladder_or_rope) {
+        if (!assisted_climb) {
             body.stamina_ms = std::max<std::int32_t>(0, body.stamina_ms - dt_ms);
+            drained_stamina = true;
         }
         break;
     case LocomotionMode::Swim:
@@ -144,40 +190,54 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         body.footstep_db = 48;
         break;
     case LocomotionMode::SubmergedDive:
-        speed_mm_s = input.sprint ? 2400 : 1550;
+        speed_mm_s = can_sprint ? 2400 : 1550;
         body.footstep_db = 22;
+        if (can_sprint && moving_horiz) {
+            body.stamina_ms = std::max<std::int32_t>(0, body.stamina_ms - dt_ms);
+            drained_stamina = true;
+        }
         break;
     case LocomotionMode::Fly:
         speed_mm_s = input.sprint ? 14000 : 7500;
         body.footstep_db = 0;
         break;
     }
+    if (!drained_stamina && body.mode != LocomotionMode::Fly) {
+        // Hypothermia stamina regen penalty onset strictly at < 35.0 C (35,000 mC) (§11.3, AP5-B14)
+        const std::int64_t chill_pct = (env.body_temp_mC < 35'000) ? 62LL : 100LL;
+        const std::int32_t regen_ms =
+            static_cast<std::int32_t>(std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 18LL * chill_pct) / 1000LL));
+        body.stamina_ms = std::min<std::int32_t>(10'000, body.stamina_ms + regen_ms);
+    }
 
-    // 3. Pulmonary O2 & Silt-Out Turbidity Plume (§11.1)
+    // 3. Pulmonary O2 & Silt-Out Turbidity Plume (§11.1, AP5-A1, AP5-B8)
     if (body.mode == LocomotionMode::SubmergedDive) {
         if (env.in_sealed_air_bell && env.air_bell_o2_permille >= 140) {
             body.pulmonary_o2_ms = 45'000;
         } else {
             body.pulmonary_o2_ms = std::max<std::int32_t>(0, body.pulmonary_o2_ms - dt_ms);
         }
-        const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 200, 1000);
-        const bool near_floor = (fl > kFloorNotFoundMm / 2) && ((body.pos.y_mm - fl) <= 650LL);
-        if (near_floor && env.over_sediment_floor && (input.sprint || input.jump_or_kick)) {
-            // Raises underwater exponential fog density from 0.08 (5243) to 1.85 (121242)
-            body.silt_turbidity_q16 = 121'242;
-            body.silt_plume_triggered = true;
+        if (env.enable_silt_out) {
+            const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 200, 1000);
+            const bool near_floor = (fl > kFloorNotFoundMm / 2) && ((body.pos.y_mm - fl) <= 650LL);
+            if (near_floor && env.over_sediment_floor && (input.sprint || input.jump_or_kick)) {
+                // Raises underwater exponential fog density from 0.08 to 1.85 (121242 Q16)
+                body.silt_turbidity_q16 = 121'242;
+                body.silt_plume_triggered = true;
+            }
         }
     } else {
         body.pulmonary_o2_ms = std::min<std::int32_t>(45'000, body.pulmonary_o2_ms + dt_ms * 4);
     }
 
-    // Silt settles gradually over 25,000 ticks (~4.64 Q16/ms)
+    // Silt settles gradually over 25,000 ticks (ms): 121,242 Q16 / 25,000 ms (~4.85 Q16/ms)
     if (body.silt_turbidity_q16 > 0 && !body.silt_plume_triggered) {
-        const std::int32_t settle = std::max<std::int32_t>(1, (116'000 * dt_ms) / 25'000);
+        const std::int32_t settle = static_cast<std::int32_t>(
+            std::max<std::int64_t>(1LL, (121'242LL * static_cast<std::int64_t>(dt_ms) + 12'500LL) / 25'000LL));
         body.silt_turbidity_q16 = std::max<std::int32_t>(0, body.silt_turbidity_q16 - settle);
     }
 
-    // 4. Displacement with independent X/Z sliding + 450 mm step-up + Mantle vaulting
+    // 4. Displacement with independent X/Z sliding + 450 mm step-up + smooth multi-tick Mantle vaulting
     std::int64_t vx = math::mul_q16(speed_mm_s, input.wish_dir_x_q16);
     std::int64_t vy = math::mul_q16(speed_mm_s, input.wish_dir_y_q16);
     std::int64_t vz = math::mul_q16(speed_mm_s, input.wish_dir_z_q16);
@@ -185,6 +245,11 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     if (body.mode == LocomotionMode::Swim || body.mode == LocomotionMode::SubmergedDive) {
         vx += env.water_current_mm_s.x;
         vz += env.water_current_mm_s.z;
+    } else if (water_depth_mm > 150LL && (env.water_current_mm_s.x != 0 || env.water_current_mm_s.z != 0)) {
+        // Shallow wading quadratic-scaled current push proportional to submergence depth
+        const std::int64_t sub_permille = std::clamp<std::int64_t>((water_depth_mm * 1000LL) / 1150LL, 100LL, 1000LL);
+        vx += (env.water_current_mm_s.x * sub_permille) / 1000LL;
+        vz += (env.water_current_mm_s.z * sub_permille) / 1000LL;
     }
 
     const std::int64_t dx = (vx * dt_ms) / 1000LL;
@@ -200,39 +265,75 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         return;
     }
 
+    bool stepped_up_this_step = false;
     auto try_horizontal_axis = [&](std::int64_t& coord, std::int64_t delta, bool is_x) {
-        if (delta == 0) return;
+        if (delta == 0 || body.mantling) return;
         const std::int64_t nx = is_x ? (body.pos.x_mm + delta) : body.pos.x_mm;
         const std::int64_t nz = is_x ? body.pos.z_mm : (body.pos.z_mm + delta);
         if (has_clearance(sdf_mm_fn, Vec3Mm{nx, body.pos.y_mm, nz}, body.height_mm, body.radius_mm)) {
             coord += delta;
             return;
         }
-        // Step-up check up to 450 mm (§11.1)
-        const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, nx, body.pos.y_mm, nz, 450, 100);
+        // Step-up check up to 450 mm (§11.1): probe both center and capsule leading edge so stairs/arches up to 450 mm
+        // are climbed smoothly instead of stalling against the riser face.
+        const std::int64_t step_dir = (delta > 0) ? 1LL : -1LL;
+        const std::int64_t lead_off = step_dir * (static_cast<std::int64_t>(body.radius_mm / 2) + 40LL);
+        const std::int64_t lead_x = is_x ? (nx + lead_off) : nx;
+        const std::int64_t lead_z = is_x ? nz : (nz + lead_off);
+        const std::int64_t fl_c = find_floor_y_mm(sdf_mm_fn, nx, body.pos.y_mm, nz, 450, 100);
+        const std::int64_t fl_l = find_floor_y_mm(sdf_mm_fn, lead_x, body.pos.y_mm, lead_z, 450, 100);
+        const std::int64_t fl = std::max(fl_c, fl_l);
         if (fl > kFloorNotFoundMm / 2 && fl >= body.pos.y_mm && (fl - body.pos.y_mm) <= 450LL &&
             has_clearance(sdf_mm_fn, Vec3Mm{nx, fl, nz}, body.height_mm, body.radius_mm)) {
             coord += delta;
             body.pos.y_mm = fl;
+            body.vel_mm_s.y = 0;
             body.grounded = true;
+            stepped_up_this_step = true;
             return;
         }
-        // Mantle check while climbing if ledge <= 1350 mm above feet (§11.1)
-        if (body.mode == LocomotionMode::Climb) {
-            const std::int64_t ledge = find_floor_y_mm(sdf_mm_fn, nx, body.pos.y_mm, nz, 1350, 50);
+        // Multi-tick smooth Mantle check while climbing/swimming if ledge <= 1350 mm AND full 1800 mm standing
+        // clearance exists (§11.1, AP5-B16). Probe across capsule radius onto the ledge lip!
+        if (body.mode == LocomotionMode::Climb || body.mode == LocomotionMode::Swim) {
+            const std::int64_t probe_off = step_dir * (static_cast<std::int64_t>(body.radius_mm) + 60LL);
+            const std::int64_t lx = is_x ? (nx + probe_off) : nx;
+            const std::int64_t lz = is_x ? nz : (nz + probe_off);
+            const std::int64_t ledge = find_floor_y_mm(sdf_mm_fn, lx, body.pos.y_mm, lz, 1350, 50);
             if (ledge > kFloorNotFoundMm / 2 && ledge > body.pos.y_mm && (ledge - body.pos.y_mm) <= 1350LL &&
-                has_clearance(sdf_mm_fn, Vec3Mm{nx, ledge, nz}, 1200, body.radius_mm)) {
-                coord += delta;
-                body.pos.y_mm = ledge;
-                body.mode = LocomotionMode::Stand;
-                body.mantled_this_step = true;
-                body.grounded = true;
+                has_clearance(sdf_mm_fn, Vec3Mm{lx, ledge, lz}, 1800, body.radius_mm)) {
+                body.mantle_start_mm = Vec3Mm{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
+                body.mantle_target_mm = Vec3Mm{lx, ledge, lz};
+                body.mantle_duration_ms = 250;
+                body.mantle_elapsed_ms = dt_ms;
+                if (body.mantle_elapsed_ms >= body.mantle_duration_ms) {
+                    body.pos.x_mm = lx;
+                    body.pos.y_mm = ledge;
+                    body.pos.z_mm = lz;
+                    body.mode = LocomotionMode::Stand;
+                    body.height_mm = 1800;
+                    body.eye_offset_mm = 1720;
+                    body.breathing_gas_zone = 1;
+                    body.mantling = false;
+                    body.mantled_this_step = true;
+                    body.grounded = true;
+                } else {
+                    body.mantling = true;
+                    const std::int64_t half = std::max<std::int64_t>(1LL, body.mantle_duration_ms / 2);
+                    const std::int64_t y_num = std::min<std::int64_t>(body.mantle_elapsed_ms, half);
+                    body.pos.y_mm =
+                        body.mantle_start_mm.y + ((body.mantle_target_mm.y - body.mantle_start_mm.y) * y_num) / half;
+                    body.grounded = false;
+                }
             }
         }
     };
 
     try_horizontal_axis(body.pos.x_mm, dx, true);
     try_horizontal_axis(body.pos.z_mm, dz, false);
+    if (body.mantling) {
+        body.vel_mm_s = Vec3Mm{};
+        return;
+    }
 
     // 5. Vertical kinematics
     if (body.mode == LocomotionMode::Climb) {
@@ -240,34 +341,49 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, next_y, body.pos.z_mm}, body.height_mm, body.radius_mm)) {
             body.pos.y_mm = next_y;
         }
+        body.vel_mm_s.y = vy;
         body.grounded = false;
     } else if (body.mode == LocomotionMode::Swim) {
-        // Archimedes buoyancy holds eye +280 mm above water_y_mm (§11.1)
+        // Archimedes buoyancy holds eye +280 mm above water_y_mm with dt_ms-proportional step (§11.1, AP5-B6)
         const std::int64_t target_feet = env.water_y_mm + 280LL - body.eye_offset_mm;
         const std::int64_t diff = target_feet - body.pos.y_mm;
-        const std::int64_t step_y = std::clamp<std::int64_t>(diff, -120LL, 120LL);
+        const std::int64_t max_buoy_step = std::max<std::int64_t>(1LL, (2400LL * static_cast<std::int64_t>(dt_ms)) / 1000LL);
+        const std::int64_t step_y = std::clamp<std::int64_t>(diff, -max_buoy_step, max_buoy_step);
         if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm + step_y, body.pos.z_mm}, body.height_mm,
                           body.radius_mm)) {
             body.pos.y_mm += step_y;
         }
+        body.vel_mm_s.y = (step_y * 1000LL) / dt_ms;
         body.grounded = false;
     } else if (body.mode == LocomotionMode::SubmergedDive) {
         const std::int64_t next_y = body.pos.y_mm + dy;
         if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, next_y, body.pos.z_mm}, body.height_mm, body.radius_mm)) {
             body.pos.y_mm = next_y;
         }
+        body.vel_mm_s.y = vy;
         body.grounded = false;
-    } else {
+    } else if (!stepped_up_this_step) {
         // Gravity + authoritative floor snap (initialized strictly to INT64_MIN/2)
         if (body.grounded && input.jump_or_kick && body.mode == LocomotionMode::Stand) {
             body.vel_mm_s.y = 4800;
             body.grounded = false;
         } else {
+            // Hydrodynamic plunge drag when falling rapidly into shallow wading water
+            if (water_depth_mm > 150LL && body.vel_mm_s.y < -2000LL) {
+                const std::int64_t abs_vy = -body.vel_mm_s.y;
+                const std::int64_t sub_permille = std::clamp<std::int64_t>((water_depth_mm * 1000LL) / 1150LL, 100LL, 1000LL);
+                const std::int64_t drag_dv = (650LL * sub_permille * abs_vy * abs_vy * dt_ms) / 1'000'000'000'000LL;
+                body.vel_mm_s.y = std::min<std::int64_t>(0LL, body.vel_mm_s.y + drag_dv);
+            }
             body.vel_mm_s.y = std::max<std::int64_t>(-22'000LL, body.vel_mm_s.y - (9'810LL * dt_ms) / 1000LL);
         }
         const std::int64_t cand_y = body.pos.y_mm + (body.vel_mm_s.y * dt_ms) / 1000LL;
-        const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 450, 2400);
+        const std::int64_t search_down = std::max<std::int64_t>(2400LL, body.pos.y_mm - cand_y + 400LL);
+        const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 450, search_down);
         if (fl > kFloorNotFoundMm / 2 && cand_y <= fl && body.vel_mm_s.y <= 0) {
+            if (!body.grounded && body.vel_mm_s.y < -3200LL) {
+                body.impact_speed_mm_s = -body.vel_mm_s.y;
+            }
             body.pos.y_mm = fl;
             body.vel_mm_s.y = 0;
             body.grounded = true;
@@ -287,22 +403,27 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
 }
 
 void PhysicsWorld::step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept {
-    if (state.phase == CombatPhase::Idle) {
-        if (trigger_swing) {
-            state.phase = CombatPhase::Windup;
-            state.phase_start = now;
+    for (int iter = 0; iter < 4; ++iter) {
+        if (state.phase == CombatPhase::Idle) {
+            if (trigger_swing) {
+                state.phase = CombatPhase::Windup;
+                state.phase_start = now;
+            }
+            return;
         }
-        return;
-    }
-    const std::int64_t elapsed = now.ticks - state.phase_start.ticks;
-    if (state.phase == CombatPhase::Windup && elapsed >= state.windup_ms) {
-        state.phase = CombatPhase::ActiveArc;
-        state.phase_start = now;
-    } else if (state.phase == CombatPhase::ActiveArc && elapsed >= state.active_ms) {
-        state.phase = CombatPhase::Recovery;
-        state.phase_start = now;
-    } else if (state.phase == CombatPhase::Recovery && elapsed >= state.recovery_ms) {
-        state.phase = CombatPhase::Idle;
+        const std::int64_t elapsed = now.ticks - state.phase_start.ticks;
+        if (state.phase == CombatPhase::Windup && elapsed >= state.windup_ms) {
+            state.phase = CombatPhase::ActiveArc;
+            state.phase_start.ticks += state.windup_ms;
+        } else if (state.phase == CombatPhase::ActiveArc && elapsed >= state.active_ms) {
+            state.phase = CombatPhase::Recovery;
+            state.phase_start.ticks += state.active_ms;
+        } else if (state.phase == CombatPhase::Recovery && elapsed >= state.recovery_ms) {
+            state.phase = CombatPhase::Idle;
+            state.phase_start.ticks += state.recovery_ms;
+        } else {
+            return;
+        }
     }
 }
 
@@ -312,37 +433,70 @@ EcholocationProbeResult PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm or
     EcholocationProbeResult res{};
     if (!sdf_mm_fn) return res;
 
-    // 1. March through open void (d < 0) to locate first solid rock face (d >= 0)
+    auto sample_along = [&](std::int64_t t_mm) -> std::int64_t {
+        const Vec3Mm p{origin_mm.x + math::mul_q16(dir_q16.x, t_mm), origin_mm.y + math::mul_q16(dir_q16.y, t_mm),
+                       origin_mm.z + math::mul_q16(dir_q16.z, t_mm)};
+        return sdf_mm_fn(p);
+    };
+
+    // 1. March through open void (d < 0) to bracket first solid rock face (d >= 0), then bisect to <= 1 mm (AP5-B11)
+    std::int64_t prev_dist = 0;
     std::int64_t dist = 0;
     bool hit = false;
     while (dist < max_range_mm) {
-        const Vec3Mm p{origin_mm.x + math::mul_q16(dir_q16.x, dist), origin_mm.y + math::mul_q16(dir_q16.y, dist),
-                       origin_mm.z + math::mul_q16(dir_q16.z, dist)};
-        const std::int64_t d = sdf_mm_fn(p);
+        const std::int64_t d = sample_along(dist);
         if (d >= 0) {
             hit = true;
             break;
         }
-        dist += std::max<std::int64_t>(80LL, -d);
+        prev_dist = dist;
+        const std::int64_t step = std::max<std::int64_t>(40LL, std::min<std::int64_t>(-d, 250LL));
+        dist += step;
     }
 
-    res.hit_surface = hit;
-    res.distance_mm = dist;
     if (!hit) return res;
 
-    // 2. Probe behind the rock face up to 2,200 mm to detect SecretHollowVault / adjacent cave (< 1.8 m) (§11.2, §14.1)
-    for (std::int64_t thick = 100; thick <= 2200; thick += 100) {
-        const std::int64_t total = dist + thick;
-        const Vec3Mm pb{origin_mm.x + math::mul_q16(dir_q16.x, total), origin_mm.y + math::mul_q16(dir_q16.y, total),
-                        origin_mm.z + math::mul_q16(dir_q16.z, total)};
-        if (sdf_mm_fn(pb) < 0) {
-            res.hollow_behind_wall = (thick < 1800);
-            res.wall_thickness_mm = thick;
+    if (dist > prev_dist) {
+        std::int64_t lo = prev_dist;
+        std::int64_t hi = dist;
+        while (hi - lo > 1LL) {
+            const std::int64_t mid = lo + (hi - lo) / 2LL;
+            if (sample_along(mid) >= 0) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        dist = hi;
+    }
+
+    res.hit_surface = true;
+    res.distance_mm = dist;
+
+    // 2. Probe behind rock face up to 2,200 mm to detect SecretHollowVault / adjacent cave (< 1.8 m),
+    //    bisecting exit surface to <= 1 mm accuracy (§11.2, §14.1, AP5-B11)
+    std::int64_t prev_thick = 0;
+    for (std::int64_t thick = 50; thick <= 2200; thick += 50) {
+        if (sample_along(dist + thick) < 0) {
+            std::int64_t lo = prev_thick;
+            std::int64_t hi = thick;
+            while (hi - lo > 1LL) {
+                const std::int64_t mid = lo + (hi - lo) / 2LL;
+                if (sample_along(dist + mid) < 0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            const std::int64_t exact_thick = hi;
+            res.hollow_behind_wall = (exact_thick < 1800);
+            res.wall_thickness_mm = exact_thick;
             if (res.hollow_behind_wall) {
-                res.drumminess_pitch_ratio = std::max(0.42f, static_cast<float>(thick) / 1800.0f);
+                res.drumminess_pitch_ratio = std::max(0.42f, static_cast<float>(exact_thick) / 1800.0f);
             }
             break;
         }
+        prev_thick = thick;
     }
     return res;
 }

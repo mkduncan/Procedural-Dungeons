@@ -8,8 +8,37 @@ namespace islwe::runtime {
 
 using namespace detail;
 
+void InfiniteWorldStreamer::evict_distant_entities_locked() {
+    // Evict entities and physics props beyond streaming radius (>4 chunks Chebyshev from origin_chunk_)
+    // so exploring arbitrarily many chunks never hits a permanent entity cap stall (AP2-E34).
+    const ChunkCoord3D oc = origin_chunk_;
+    auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
+        return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > 4LL;
+    };
+
+    std::set<ChunkCoord3D> evicted_chunks;
+    entities_.erase(std::remove_if(entities_.begin(), entities_.end(),
+                                   [&](const WorldInteractiveEntity& e) {
+                                       if (is_far(e.home_chunk)) {
+                                           evicted_chunks.insert(e.home_chunk);
+                                           return true;
+                                       }
+                                       return false;
+                                   }),
+                    entities_.end());
+    physics_props_.erase(std::remove_if(physics_props_.begin(), physics_props_.end(),
+                                        [&](const LivePhysicsProp& pp) { return is_far(pp.home_chunk); }),
+                         physics_props_.end());
+    for (const auto& ec : evicted_chunks) {
+        spawned_entity_chunks_.erase(ec);
+    }
+}
+
 void InfiniteWorldStreamer::flush_pending_spawns_locked() {
     if (pending_spawn_chunks_.empty()) return;
+    if (entities_.size() > 512u || physics_props_.size() > 384u) {
+        evict_distant_entities_locked();
+    }
     // Drain in strictly ascending ChunkCoord3D order on the main/tick thread (thread-count invariant & race-free)
     for (const auto& cc : pending_spawn_chunks_) {
         if (spawned_entity_chunks_.count(cc)) continue;
@@ -22,6 +51,9 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked() {
 
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (spawned_entity_chunks_.count(plan.coord)) return;
+    if (entities_.size() > 700u) {
+        evict_distant_entities_locked();
+    }
     if (entities_.size() > 768u) return;
     spawned_entity_chunks_[plan.coord] = true;
 

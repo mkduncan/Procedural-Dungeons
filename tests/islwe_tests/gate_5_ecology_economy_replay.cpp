@@ -350,6 +350,44 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(ran_steps == 5u && cap_clk.total_steps() == 5u && cap_clk.accumulator_ms() == 0);
         CHECK(cap_clk.interpolation_alpha() == 0.0f);
     }
+
+    // 5.8 Commit E: Recipe CO2 routed to crafting hold's chamber (AP4-B7) & Replay set_tier/enable_grids/sync_chunk parity (AP8-B3)
+    {
+        world::World wc = world::World::create(seed, rs);
+        simulation::run_world_genesis(wc, 100u);
+        CHECK(wc.Xi.holds.size() >= 2u && wc.Hcal.chambers.size() >= 2u);
+        const std::int64_t ch0_co2_before = wc.Hcal.chambers[0].gas_umol[0][2];
+        const std::int64_t ch1_co2_before = wc.Hcal.chambers[1].gas_umol[0][2];
+        // Recipe #2 (smelt_iron) emits 1000 g CO2; execute in hold 1 -> must vent to chamber 1, NOT chamber 0!
+        CHECK(simulation::execute_recipe(wc, 1u, 2u));
+        CHECK_MSG(wc.Hcal.chambers[0].gas_umol[0][2] == ch0_co2_before,
+                  "Recipe CO2 from hold 1 leaked into chamber 0 (AP4-B7)");
+        CHECK_MSG(wc.Hcal.chambers[1].gas_umol[0][2] > ch1_co2_before,
+                  "Recipe CO2 from hold 1 was not routed to hold 1's chamber (AP4-B7)");
+
+        // Replay session with set_tier + enable_grids + sync_chunk + craft + shore reproduces bit-identical hash (AP8-B3)
+        world::World w_rec = world::World::create(seed, rs);
+        simulation::run_world_genesis(w_rec, 100u);
+        simulation::ClockSession rclk(simulation::ClockDriverKind::RealTime, 50);
+        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "set_tier", 4, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "enable_grids", 0, 320, -140, 1, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "shore", 1200, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "craft", 0, 8, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.advance_real_time(w_rec, 250);
+        simulation::ReplaySession s_e{};
+        s_e.master_seed = seed;
+        s_e.preset_id = "default";
+        s_e.history_years = 100u;
+        s_e.fixed_step_ms = 50;
+        s_e.end_tick = w_rec.Omega.now;
+        s_e.identity_hash = rs.identity_hash;
+        s_e.gameplay_hash = rs.gameplay_hash;
+        s_e.expected_final_hash = w_rec.compute_authoritative_hash();
+        s_e.commands = rclk.recorded_log();
+        const auto vr_e = simulation::run_verified_replay(s_e);
+        CHECK_MSG(vr_e.ok && vr_e.actual_final_hash == s_e.expected_final_hash,
+                  "Replay with set_tier/enable_grids/shore/craft failed bit-identity: " + vr_e.error);
+    }
 }
 
 } // namespace islwe::tests

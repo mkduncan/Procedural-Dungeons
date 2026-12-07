@@ -20,10 +20,13 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     const ChunkCoord3D cur_origin = origin_chunk();
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
     const float player_spd = std::sqrt(ctrl.vx * ctrl.vx + ctrl.vz * ctrl.vz);
-    std::int32_t player_sound_db = ctrl.footstep_this_frame ? (ctrl.crouching ? 26 : (player_spd > 5.5f ? 64 : 48))
-                                                            : (player_spd > 1.2f ? 35 : 10);
+    // Drive acoustic stealth detection directly from authoritative PhysicsWorld::move_character footstep_db (AP5-B17)
+    std::int32_t player_sound_db =
+        ctrl.footstep_this_frame ? ctrl.footstep_db : (player_spd > 1.2f ? std::max(10, ctrl.footstep_db - 9) : 10);
     if (ctrl.stepped_mycelium_this_frame) player_sound_db = std::max(player_sound_db, 68);
     if (ctrl.hammer_swing_phase > 0.85f) player_sound_db = std::max(player_sound_db, 72);
+
+    const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks : ctrl.combat_clock_ms};
 
     if (out_proj_impact_mps) *out_proj_impact_mps = 0.0f;
     if (out_proj_water_splash) *out_proj_water_splash = false;
@@ -369,26 +372,37 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
                 if (hdist <= 2.45f && std::fabs(dy) < 2.2f) {
                     steer_and_ground_walker(e, 0.0f, 0.0f, 9.5f, 6.2f, face_player_yaw, true, 4.5f, *home_p);
-                    if (e.attack_cooldown_s <= 0.0f) {
-                        e.windup_s += dt;
-                        if (e.windup_s >= 0.55f) {
-                            e.windup_s = 0.0f;
-                            e.attack_cooldown_s = 1.55f;
-                            const float dmg = is_blind_stalker ? 25.0f : 18.0f;
-                            apply_player_damage(ctrl, dmg, e.name);
-                            ctrl.vx += (dx / hdist) * 4.8f;
-                            ctrl.vz += (dz / hdist) * 4.8f;
-                            ctrl.camera_dip_vel += 3.2f;
-                            ctrl.camera_roll_rad = 0.14f;
-                            ctrl.stagger_timer_s = 0.35f;
-                            if (out_events) {
-                                out_events->player_attacked = true;
-                                out_events->attack_damage = dmg;
-                                out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
-                            }
+                    // Gate predator melee attack strictly on CombatSwingState::ActiveArc driven by Omega.now (AP5-B7)
+                    const bool want_trigger = (e.attack_cooldown_s <= 0.0f &&
+                                               e.combat_swing.phase == physics::CombatPhase::Idle);
+                    physics::PhysicsWorld::step_combat_swing(e.combat_swing, combat_now, want_trigger);
+                    if (e.combat_swing.phase == physics::CombatPhase::Windup) {
+                        const std::int64_t el = std::max<std::int64_t>(0LL, combat_now.ticks - e.combat_swing.phase_start.ticks);
+                        e.windup_s = std::clamp(static_cast<float>(el) * 0.001f, 0.0f, 0.55f);
+                        e.hit_delivered_this_arc = false;
+                    } else if (e.combat_swing.phase == physics::CombatPhase::ActiveArc && !e.hit_delivered_this_arc) {
+                        e.hit_delivered_this_arc = true;
+                        e.windup_s = 0.0f;
+                        e.attack_cooldown_s = 1.55f;
+                        const float dmg = is_blind_stalker ? 25.0f : 18.0f;
+                        apply_player_damage(ctrl, dmg, e.name);
+                        ctrl.vx += (dx / hdist) * 4.8f;
+                        ctrl.vz += (dz / hdist) * 4.8f;
+                        ctrl.camera_dip_vel += 3.2f;
+                        ctrl.camera_roll_rad = 0.14f;
+                        ctrl.stagger_timer_s = 0.35f;
+                        if (out_events) {
+                            out_events->player_attacked = true;
+                            out_events->attack_damage = dmg;
+                            out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
                         }
+                    } else if (e.combat_swing.phase == physics::CombatPhase::Idle ||
+                               e.combat_swing.phase == physics::CombatPhase::Recovery) {
+                        e.windup_s = 0.0f;
+                        if (e.combat_swing.phase == physics::CombatPhase::Idle) e.hit_delivered_this_arc = false;
                     }
                 } else {
+                    physics::PhysicsWorld::step_combat_swing(e.combat_swing, combat_now, false);
                     e.windup_s = std::max(0.0f, e.windup_s - dt * 2.0f);
                     if (e.nav_repath_timer_s <= 0.0f || e.nav_waypoints_mm.empty() ||
                         e.nav_wp_idx >= e.nav_waypoints_mm.size()) {
@@ -625,8 +639,22 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 dst.nav_waypoints_mm = src.nav_waypoints_mm;
                 dst.alerted_sight = src.alerted_sight;
                 dst.alerted_sound = src.alerted_sound;
+                dst.combat_swing = src.combat_swing;
+                dst.hit_delivered_this_arc = src.hit_delivered_this_arc;
             }
         }
+    }
+
+    // Sync player handheld Davy Safety Lamp into World::Rho.fires tied to safety_lamp_intact (AP4-A2, AP4-D1, AP8-B3)
+    if (attached_world_ != nullptr && !attached_world_->Hcal.chambers.empty()) {
+        simulation::RecordedCommand lcmd{};
+        lcmd.command_type = "player_lamp";
+        lcmd.chunk = cur_origin;
+        lcmd.arg0 = static_cast<std::int64_t>(auth_char_body_.breathing_gas_zone);
+        lcmd.arg1 = static_cast<std::int64_t>(std::max(0.0f, ctrl.lamp_oil) * 10.0f);
+        lcmd.arg2 = ctrl.safety_lamp_intact ? 1LL : 0LL;
+        lcmd.arg3 = (ctrl.lantern_lit && !ctrl.diving && ctrl.lamp_oil > 0.0f) ? 1LL : 0LL;
+        dispatch_world_command(*attached_world_, std::move(lcmd));
     }
 
     // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§8.2.2)
@@ -640,10 +668,43 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const auto pplan = ensure_plan(pcx, pcy, pcz);
         const auto pr_hp = mm_to_chunk_local_f(pr.pos_mm, pplan->coord);
 
-        if (pr.is_flare && !pr.in_water && pplan->gas_hazard && pr_hp[1] > pplan->floor_ly + 3.5f) {
+        bool explosive_pocket = false;
+        if (pr.is_flare && !pr.in_water) {
+            const std::uint8_t flare_zone = (pr_hp[1] > pplan->floor_ly + 3.5f) ? 2u : 1u;
+            if (attached_world_ != nullptr) {
+                bool checked_world = false;
+                for (const auto& ch : attached_world_->Hcal.chambers) {
+                    if (ch.chunk == pplan->coord) {
+                        const auto lr = simulation::evaluate_safety_lamp(ch, flare_zone);
+                        explosive_pocket =
+                            lr.explosive_envelope && attached_world_->Omega.rules.gameplay.enable_firedamp_deflagration;
+                        checked_world = true;
+                        break;
+                    }
+                }
+                if (!checked_world) {
+                    explosive_pocket = pplan->gas_hazard && flare_zone == 2u &&
+                                       attached_world_->Omega.rules.gameplay.enable_firedamp_deflagration;
+                }
+            } else {
+                explosive_pocket = (pplan->gas_hazard && flare_zone == 2u);
+            }
+        }
+        if (explosive_pocket) {
             pr.life_s = 0.25f;
             pr.settled = true;
             if (out_events) out_events->firedamp_deflagration = true;
+            // Drive authoritative stoichiometric CH4 + 2 O2 -> CO2 + 2 H2O deflagration in World::Hcal/Rho (AP4-A2, AP4-D1)
+            if (attached_world_ != nullptr) {
+                simulation::RecordedCommand icmd{};
+                icmd.command_type = "ignite_fire";
+                icmd.chunk = pplan->coord;
+                icmd.arg0 = 2LL;
+                icmd.arg1 = 250LL;
+                icmd.arg2 = 1'650'000LL;
+                icmd.arg3 = 1LL;
+                dispatch_world_command(*attached_world_, std::move(icmd));
+            }
             const float bdx = static_cast<float>(player_mm.x - pr.pos_mm.x) * 0.001f;
             const float bdz = static_cast<float>(player_mm.z - pr.pos_mm.z) * 0.001f;
             const float bd = std::max(det_hypot_f(bdx, bdz), 0.5f);

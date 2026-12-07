@@ -1,5 +1,6 @@
 #include "infinite_world_internal.hpp"
 #include "islwe/math/predicates.hpp"
+#include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/text/text_shaper.hpp"
 
 #include <algorithm>
@@ -241,12 +242,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->water_ly = plan->floor_ly - 0.28f;
         plan->has_settlement = true;
         world::SpatialAnchorChannel local_anchors;
-        world::SpatialAnchorChannel& anchors_ref = attached_world_ ? attached_world_->A : local_anchors;
         const auto cult = (keyed_unit(world_key_, macro_shift_, cx, cy, cz, 911u) < 0.55f) ? world::CultureId::Delver
                                                                                            : world::CultureId::Deepfolk;
         plan->settlement = generation::constructed::plan_settlement(
             world_key_, ChunkCoord3D{gcx, gcy, gcz},
-            Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm}, cult, anchors_ref);
+            Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm}, cult, local_anchors);
         plan->settlement.hydraulics =
             generation::constructed::plan_hydraulic_works(world_key_, ChunkCoord3D{gcx, gcy, gcz}, true, 4'500);
         // Verify exact 2D millimeter bridge-vs-river half-space orientation via orient2d_mm (§3.7, §9.3)
@@ -667,8 +667,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             }
         }
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        const std::array<std::pair<float, float>, 5> bridge_steps = {
-            {{-2.70f, 0.18f}, {-1.35f, 0.40f}, {0.0f, 0.56f}, {1.35f, 0.40f}, {2.70f, 0.18f}}};
+        // Walkable masonry risers (<= 340 mm each, well within §11.1 450 mm step-up) from plaza apron across arch crown
+        const std::array<std::pair<float, float>, 7> bridge_steps = {
+            {{-3.65f, -0.16f}, {-2.70f, 0.18f}, {-1.35f, 0.40f}, {0.0f, 0.56f}, {1.35f, 0.40f}, {2.70f, 0.18f}, {3.65f, -0.16f}}};
         for (const auto& [bz_off, top_rise] : bridge_steps) {
             const float cy_box = plan->floor_ly + 0.5f * (top_rise - 1.20f);
             const float hy_box = 0.5f * (top_rise + 1.20f);
@@ -930,28 +931,97 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     }
     w.S.chunks[c] = cs;
 
-    // 8. A — Spatial Anchors for constructed spaces (idempotent)
-    if (plan->has_settlement || plan->has_dungeon_plan || plan->has_mine_plan) {
-        const auto scope = chunk_scope_bytes(c);
-        const StableId aid = derive_stable_id(world_key_, "ANCHOR_CHUNK", scope, 0u);
-        bool present = false;
+    // 8..10. Authoritative A (Anchors), Hcal (Chambers & Conduits), and Rho (Spans & Braziers)
+    // Routed through deterministic RecordedCommand ("sync_chunk") so live play and replay stay bit-identical (AP4-D1, AP8-B3)
+    const auto scope_chk = chunk_scope_bytes(c);
+    bool need_auth_sync = false;
+    const std::uint32_t anchor_kind =
+        plan->has_settlement ? 1u : (plan->has_dungeon_plan ? 2u : (plan->has_mine_plan ? 3u : 0u));
+    if (anchor_kind != 0u) {
+        const StableId aid = derive_stable_id(world_key_, "ANCHOR_CHUNK", scope_chk, 0u);
+        const AabbMm anc_box{
+            Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL, c.z * kChunkExtentMm + 2000LL},
+            Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
+                   (c.z + 1) * kChunkExtentMm - 2000LL}};
+        bool present = w.A.intersects_any(anc_box);
         for (const auto& a : w.A.anchors) {
             if (a.id == aid) {
                 present = true;
                 break;
             }
         }
-        if (!present) {
-            world::SpatialAnchor anc{};
-            anc.id = aid;
-            anc.kind = plan->has_settlement ? "settlement" : (plan->has_dungeon_plan ? "dungeon" : "mine");
-            anc.bounds = AabbMm{Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL,
-                                       c.z * kChunkExtentMm + 2000LL},
-                                Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
-                                       (c.z + 1) * kChunkExtentMm - 2000LL}};
-            anc.priority = plan->has_settlement ? 200u : 120u;
-            (void)w.A.try_reserve(anc);
+        if (!present) need_auth_sync = true;
+    }
+    bool has_ch = false;
+    for (const auto& ch : w.Hcal.chambers) {
+        if (ch.chunk == c) {
+            has_ch = true;
+            break;
         }
+    }
+    if (!has_ch) need_auth_sync = true;
+    bool has_sp = false;
+    for (const auto& sp : w.Rho.spans) {
+        if (sp.chunk == c) {
+            has_sp = true;
+            break;
+        }
+    }
+    if (!has_sp) need_auth_sync = true;
+    const bool has_brazier =
+        (plan->archetype == ChunkArchetype::AncientDungeon ||
+         plan->archetype == ChunkArchetype::SubterraneanSettlement);
+    if (has_brazier) {
+        const StableId fid = derive_stable_id(world_key_, "RHO_BRAZIER", scope_chk, 0u);
+        bool has_fire = false;
+        for (const auto& f : w.Rho.fires) {
+            if (f.id == fid) {
+                has_fire = true;
+                break;
+            }
+        }
+        if (!has_fire) need_auth_sync = true;
+    }
+
+    if (need_auth_sync) {
+        const std::int64_t floor_mm =
+            c.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
+        const std::int64_t ceil_mm =
+            floor_mm + static_cast<std::int64_t>(
+                           std::llround(std::max(4.5, static_cast<double>(plan->hub_ry) * 2.0) * 1000.0));
+        const std::uint64_t rad_mm = static_cast<std::uint64_t>(
+            std::clamp(std::llround(static_cast<double>(plan->hub_rx) * 1000.0), 4000LL, 14000LL));
+        const std::uint64_t span_mm = static_cast<std::uint64_t>(
+            std::clamp(std::llround(static_cast<double>(plan->hub_rx) * 650.0), 5200LL, 9200LL));
+        const std::uint64_t hub_lx_cm = static_cast<std::uint64_t>(
+            std::clamp(std::llround(static_cast<double>(plan->hub_lx) * 100.0), 0LL, 3276LL));
+        const std::uint64_t hub_lz_cm = static_cast<std::uint64_t>(
+            std::clamp(std::llround(static_cast<double>(plan->hub_lz) * 100.0), 0LL, 3276LL));
+
+        std::uint64_t flags = 0u;
+        if (plan->portal_w) flags |= (1ull << 0u);
+        if (plan->portal_e) flags |= (1ull << 1u);
+        if (plan->portal_down) flags |= (1ull << 2u);
+        if (plan->portal_up) flags |= (1ull << 3u);
+        if (plan->portal_n) flags |= (1ull << 4u);
+        if (plan->portal_s) flags |= (1ull << 5u);
+        if (plan->has_water) flags |= (1ull << 6u);
+        if (plan->hydro.is_phreatic_siphon && !plan->portal_up) flags |= (1ull << 7u);
+        if (plan->gas_hazard) flags |= (1ull << 8u);
+        if (plan->archetype == ChunkArchetype::DelverMine) flags |= (1ull << 9u);
+        if (has_brazier) flags |= (1ull << 10u);
+        flags |= (static_cast<std::uint64_t>(anchor_kind) << 11u);
+        flags |= (static_cast<std::uint64_t>(hub_lx_cm & 0xFFFFu) << 29u);
+        flags |= (static_cast<std::uint64_t>(hub_lz_cm & 0xFFFFu) << 45u);
+
+        simulation::RecordedCommand scmd{};
+        scmd.command_type = "sync_chunk";
+        scmd.chunk = c;
+        scmd.arg0 = floor_mm;
+        scmd.arg1 = ceil_mm;
+        scmd.arg2 = static_cast<std::int64_t>(rad_mm | (span_mm << 32u));
+        scmd.arg3 = static_cast<std::int64_t>(flags);
+        dispatch_world_command(w, std::move(scmd));
     }
 }
 

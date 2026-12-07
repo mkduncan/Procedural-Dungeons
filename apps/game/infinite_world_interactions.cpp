@@ -16,30 +16,77 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     const auto cp = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
     const float h_above_floor = cam_ly - cp->floor_ly;
 
-    // 3-Zone Buoyancy Gas Stratification (§8.2):
+    // 3-Zone Buoyancy Gas Stratification (§8.2, AP4-A5, AP4-D1):
+    // Prefer authoritative World::Hcal (SpatialGasGrid -> HydroChamberNode) when attached.
     out.gas_zone = (h_above_floor < 0.85f || ctrl.crawling) ? 0 : ((h_above_floor > 3.8f) ? 2 : 1);
     out.o2_pct = 20.8f;
     out.ch4_pct = 0.0f;
     out.co2_pct = 0.05f;
-
-    if (cp->gas_hazard || cp->archetype == ChunkArchetype::DelverMine) {
-        if (out.gas_zone == 0) {
-            out.co2_pct = cp->gas_hazard ? 5.8f : 1.8f;
-            out.o2_pct = cp->gas_hazard ? 12.2f : 18.4f;
-        } else if (out.gas_zone == 2) {
-            out.ch4_pct = cp->gas_hazard ? 6.4f : 2.6f;
-            out.o2_pct = 19.2f;
+    bool sampled_auth_gas = false;
+    if (attached_world_ != nullptr) {
+        simulation::SafetyLampReading lr{};
+        if (auto git = attached_world_->Hcal.gas_grids.find(cur_origin);
+            git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
+            lr = simulation::sample_spatial_gas_lamp(git->second, cam_lx, static_cast<std::uint8_t>(out.gas_zone),
+                                                     cam_lz);
+            sampled_auth_gas = true;
         } else {
-            out.ch4_pct = cp->gas_hazard ? 2.4f : 1.1f;
-            out.o2_pct = 20.1f;
+            for (const auto& ch : attached_world_->Hcal.chambers) {
+                if (ch.chunk == cur_origin) {
+                    lr = simulation::evaluate_safety_lamp(ch, static_cast<std::uint8_t>(out.gas_zone));
+                    sampled_auth_gas = true;
+                    break;
+                }
+            }
+        }
+        if (sampled_auth_gas) {
+            out.o2_pct = static_cast<float>(lr.o2_permille) * 0.1f;
+            out.ch4_pct = static_cast<float>(lr.ch4_permille) * 0.1f;
+            out.co2_pct = static_cast<float>(lr.co2_permille) * 0.1f;
+            out.ch4_halo = std::clamp(static_cast<float>(lr.methane_halo_q16) / 65536.0f, 0.0f, 0.95f);
+            out.lamp_choked = lr.flame_extinguished;
         }
     }
-    out.ch4_halo = std::clamp(out.ch4_pct / 5.0f, 0.0f, 0.95f);
-    out.lamp_choked = (out.o2_pct < 12.5f);
+    if (!sampled_auth_gas) {
+        if (cp->gas_hazard || cp->archetype == ChunkArchetype::DelverMine) {
+            if (out.gas_zone == 0) {
+                out.co2_pct = cp->gas_hazard ? 5.8f : 1.8f;
+                out.o2_pct = cp->gas_hazard ? 12.2f : 18.4f;
+            } else if (out.gas_zone == 2) {
+                out.ch4_pct = cp->gas_hazard ? 6.4f : 2.6f;
+                out.o2_pct = 19.2f;
+            } else {
+                out.ch4_pct = cp->gas_hazard ? 2.4f : 1.1f;
+                out.o2_pct = 20.1f;
+            }
+        }
+        out.ch4_halo = std::clamp(out.ch4_pct / 5.0f, 0.0f, 0.95f);
+        out.lamp_choked = (out.o2_pct < 12.5f);
+    }
 
     const float gsi = static_cast<float>(cp->geo.effective_gsi);
     const float base_sf = std::clamp(1.12f + (gsi - 35.0f) * 0.038f, 1.08f, 3.80f);
     out.wind_speed_mps = std::sqrt(cp->wind_vx * cp->wind_vx + cp->wind_vy * cp->wind_vy + cp->wind_vz * cp->wind_vz);
+    if (attached_world_ != nullptr) {
+        std::size_t ch_i = SIZE_MAX;
+        for (std::size_t i = 0; i < attached_world_->Hcal.chambers.size(); ++i) {
+            if (attached_world_->Hcal.chambers[i].chunk == cur_origin) {
+                ch_i = i;
+                break;
+            }
+        }
+        if (ch_i != SIZE_MAX) {
+            std::int64_t peak_air = 0;
+            for (const auto& ed : attached_world_->Hcal.conduits) {
+                if (ed.node_a == ch_i || ed.node_b == ch_i) {
+                    peak_air = std::max(peak_air, std::llabs(ed.last_air_flux_mL));
+                }
+            }
+            if (peak_air > 0) {
+                out.wind_speed_mps = std::max(out.wind_speed_mps, std::min(8.5f, static_cast<float>(peak_air) * 0.0005f));
+            }
+        }
+    }
     out.wind_az_rad = det_atan2_f(cp->wind_vx, -cp->wind_vz) - cam_yaw;
     out.compass_dev_deg = cp->compass_deviation_deg;
 
@@ -69,15 +116,28 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     }
 
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
+    bool sampled_auth_sf = false;
+    if (attached_world_ != nullptr) {
+        for (const auto& sp : attached_world_->Rho.spans) {
+            if (sp.chunk == cur_origin) {
+                const std::int64_t sf_q16 = simulation::structure::compute_hoek_brown_sf_q16(sp);
+                out.safety_factor = std::clamp(static_cast<float>(sf_q16) / 65536.0f, 0.50f, 8.00f);
+                sampled_auth_sf = true;
+                break;
+            }
+        }
+    }
     std::lock_guard<std::mutex> lk(cache_mtx_);
-    const std::uint32_t shored =
-        chunk_shoring_count_.count(cur_origin) ? chunk_shoring_count_.at(cur_origin) : 0u;
-    if (chunk_collapsed_.count(cur_origin) && chunk_collapsed_.at(cur_origin)) {
-        out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f;
-    } else {
-        const std::uint32_t bores = chunk_excavations_.count(cur_origin) ? chunk_excavations_.at(cur_origin) : 0u;
-        out.safety_factor =
-            std::clamp(base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
+    if (!sampled_auth_sf) {
+        const std::uint32_t shored =
+            chunk_shoring_count_.count(cur_origin) ? chunk_shoring_count_.at(cur_origin) : 0u;
+        if (chunk_collapsed_.count(cur_origin) && chunk_collapsed_.at(cur_origin)) {
+            out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f;
+        } else {
+            const std::uint32_t bores = chunk_excavations_.count(cur_origin) ? chunk_excavations_.at(cur_origin) : 0u;
+            out.safety_factor =
+                std::clamp(base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
+        }
     }
     for (const auto& e : entities_) {
         if (e.active && e.kind == InteractiveKind::HostilePredator) {
@@ -110,9 +170,30 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
         }
     }
     const ChunkCoord3D cur_origin = origin_chunk();
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    if (guideline_anchors_.size() >= 48u) guideline_anchors_.erase(guideline_anchors_.begin());
-    guideline_anchors_.push_back(GuidelineAnchor{chunk_local_f_to_mm(cur_origin, ax, ay, az)});
+    const Vec3Mm end_mm = chunk_local_f_to_mm(cur_origin, ax, ay, az);
+    Vec3Mm start_mm = end_mm;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (!guideline_anchors_.empty()) start_mm = guideline_anchors_.back().pos_mm;
+        if (guideline_anchors_.size() >= 48u) guideline_anchors_.erase(guideline_anchors_.begin());
+        guideline_anchors_.push_back(GuidelineAnchor{end_mm});
+    }
+    if (attached_world_ != nullptr) {
+        const std::int64_t dxg = end_mm.x - start_mm.x;
+        const std::int64_t dyg = end_mm.y - start_mm.y;
+        const std::int64_t dzg = end_mm.z - start_mm.z;
+        const std::int32_t len_mm = static_cast<std::int32_t>(
+            std::min<std::uint64_t>(100'000ull, isqrt64(static_cast<std::uint64_t>(dxg * dxg + dyg * dyg + dzg * dzg))));
+        simulation::RecordedCommand gcmd{};
+        gcmd.command_type = "guideline";
+        gcmd.chunk = cur_origin;
+        gcmd.arg0 = end_mm.x;
+        gcmd.arg1 = end_mm.y;
+        gcmd.arg2 = end_mm.z;
+        gcmd.arg3 = len_mm;
+        gcmd.tag = std::to_string(start_mm.x) + "," + std::to_string(start_mm.y) + "," + std::to_string(start_mm.z);
+        dispatch_world_command(*attached_world_, std::move(gcmd));
+    }
     return true;
 }
 
@@ -208,6 +289,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
 
     ChunkCoord3D rebuild_water_chunk{};
     bool need_water_rebuild = false;
+    std::vector<simulation::RecordedCommand> deferred_cmds;
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -243,6 +325,13 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         } else if (best->kind == InteractiveKind::PortcullisLever) {
             best->toggled = !best->toggled;
             gate_open_states_[best->home_chunk] = best->toggled;
+            simulation::RecordedCommand dcmd{};
+            dcmd.command_type = "door";
+            dcmd.chunk = best->home_chunk;
+            dcmd.arg0 = static_cast<std::int64_t>(best->id.hi);
+            dcmd.arg1 = static_cast<std::int64_t>(best->id.lo);
+            dcmd.arg2 = best->toggled ? 1LL : 0LL;
+            deferred_cmds.push_back(std::move(dcmd));
             res.gate_toggled = true;
             res.prompt_or_status = best->toggled ? "[MECHANISM] Portcullis raised! North sanctum archway open."
                                                  : "[MECHANISM] Portcullis lowered! Iron bars sealed.";
@@ -287,10 +376,13 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                     ++ctrl->collected_artifacts;
                 else if (best->kind == InteractiveKind::CollectibleMap)
                     ++ctrl->collected_maps;
-                else if (best->kind == InteractiveKind::CollectibleOre)
+                else if (best->kind == InteractiveKind::CollectibleOre) {
                     ++ctrl->collected_ore;
-                else
+                    deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 6, 1, 0, 0, best->home_chunk, {}});
+                } else {
                     ctrl->lamp_oil = 100.0f;
+                    deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 10, 1, 0, 0, best->home_chunk, {}});
+                }
             }
         } else if (best->kind == InteractiveKind::HarvestableFlora) {
             best->active = false;
@@ -300,21 +392,68 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                 ++ctrl->collected_flora;
                 ctrl->health_hp = std::min(100.0f, ctrl->health_hp + 15.0f);
                 ctrl->lamp_oil = std::min(100.0f, ctrl->lamp_oil + 20.0f);
+                deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 2, 2, 0, 0, best->home_chunk, {}});
+                deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 15, 1, 0, 0, best->home_chunk, {}});
+                deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 17, 1, 0, 0, best->home_chunk, {}});
             }
         } else {
             res.prompt_or_status = "[ECOLOGY] " + best->name + ": " + best->speech_or_lore;
         }
     }
 
+    if (attached_world_ != nullptr) {
+        for (auto& dc : deferred_cmds) {
+            dispatch_world_command(*attached_world_, std::move(dc));
+        }
+    }
+
     if (res.water_changed) {
         const auto sp = ensure_plan(rebuild_water_chunk.x, rebuild_water_chunk.y, rebuild_water_chunk.z);
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        const float primary_d = sluice_target_deltas_[rebuild_water_chunk];
-        const float coupled_d = primary_d * 0.65f;
-        if (sp->portal_n) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z - 1}] = coupled_d;
-        if (sp->portal_s) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z + 1}] = coupled_d;
-        if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
-        if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
+        float primary_d = 0.0f;
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            primary_d = sluice_target_deltas_[rebuild_water_chunk];
+            const float coupled_d = primary_d * 0.65f;
+            if (sp->portal_n) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z - 1}] = coupled_d;
+            if (sp->portal_s) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z + 1}] = coupled_d;
+            if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
+            if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
+        }
+        // Couple SluiceWheel directly into authoritative Hcal SluiceGate conduit & FlashFloodGrid surge (AP4-A1, AP4-D1)
+        if (attached_world_ != nullptr && !attached_world_->Hcal.chambers.empty()) {
+            const std::uint16_t target_ap = (primary_d > 0.0f) ? 65535u : 8192u;
+            std::uint32_t ch_idx = 0u;
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
+                if (attached_world_->Hcal.chambers[i].chunk == rebuild_water_chunk) {
+                    ch_idx = i;
+                    break;
+                }
+            }
+            for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
+                const auto& cd = attached_world_->Hcal.conduits[ei];
+                if (cd.node_a == ch_idx || cd.node_b == ch_idx ||
+                    cd.model == world::HydraulicEdgeModelId::SluiceGate) {
+                    simulation::RecordedCommand scmd{};
+                    scmd.command_type = "sluice";
+                    scmd.chunk = rebuild_water_chunk;
+                    scmd.arg0 = static_cast<std::int64_t>(ei);
+                    scmd.arg1 = static_cast<std::int64_t>(target_ap);
+                    dispatch_world_command(*attached_world_, std::move(scmd));
+                }
+            }
+            const std::int64_t surge_mL =
+                std::min<std::int64_t>(attached_world_->Hcal.chambers[ch_idx].water_mL / 8LL, 450'000LL);
+            if (surge_mL > 0) {
+                simulation::RecordedCommand sgcmd{};
+                sgcmd.command_type = "surge";
+                sgcmd.chunk = rebuild_water_chunk;
+                sgcmd.arg0 = static_cast<std::int64_t>(ch_idx);
+                sgcmd.arg1 = 16;
+                sgcmd.arg2 = 16;
+                sgcmd.arg3 = surge_mL;
+                dispatch_world_command(*attached_world_, std::move(sgcmd));
+            }
+        }
     }
 
     if (need_water_rebuild) {
@@ -327,16 +466,23 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                                                                float dir_y, float dir_z, bool excavate_rock,
                                                                FpsControllerState& ctrl) {
     HammerStrikeResult out{};
-    ctrl.hammer_swing_phase = 1.0f;
-    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, true);
+    if (attached_world_ != nullptr) {
+        ctrl.combat_clock_ms = attached_world_->Omega.now.ticks;
+    }
+    // Always advance combat phase to current clock first before checking ActiveArc or triggering a new Windup (AP5-B7)
+    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, false);
+    if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
+        ctrl.hammer_swing_phase = 1.0f;
+        physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, true);
+    }
 
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     const float ux = dir_x / dl, uy = dir_y / dl, uz = dir_z / dl;
     const ChunkCoord3D cur_origin = origin_chunk();
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
 
-    // 1. Check close-quarters melee combat strike against HostilePredator entities (§11.2)
-    {
+    // 1. Close-quarters melee combat strike against HostilePredator — strictly gated on CombatPhase::ActiveArc (AP5-B7)
+    if (!excavate_rock) {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto& e : entities_) {
             if (!e.active || e.kind != InteractiveKind::HostilePredator) continue;
@@ -347,8 +493,24 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             if (dist > 3.25f || dist < 1e-3f) continue;
             if ((dx * ux + dy * uy + dz * uz) / dist < 0.45f) continue;
 
+            if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
+                ctrl.pending_melee_strike = true;
+                ctrl.pending_strike_hit_delivered = false;
+                ctrl.pending_strike_dx = ux;
+                ctrl.pending_strike_dy = uy;
+                ctrl.pending_strike_dz = uz;
+                out.pending_windup = true;
+                out.distance_m = dist;
+                out.echo_distance_m = dist;
+                out.report = "[COMBAT] Winding up Survey Hammer strike against " + e.name + "...";
+                return out;
+            }
+
             e.hp -= 42.0f;
             e.windup_s = 0.0f;
+            e.combat_swing = physics::CombatSwingState{physics::CombatPhase::Idle, WorldTime{ctrl.combat_clock_ms}, 550,
+                                                       140, 860};
+            e.hit_delivered_this_arc = false;
             e.attack_cooldown_s = 0.75f;
             const float hdist = std::max(det_hypot_f(dx, dz), 1e-3f);
             e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>((dx / hdist) * 950.0f)));
@@ -492,6 +654,14 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.hollow_behind = echo_probe.hollow_behind_wall;
     out.wall_thickness_m = static_cast<float>(echo_probe.wall_thickness_mm) * 0.001f;
 
+    // Record hammer echolocation impulse into World::Psi acoustics channel (§11.2, AP5-D6)
+    if (attached_world_ != nullptr) {
+        auto& psi = attached_world_->Psi.chunks[cur_origin];
+        psi.chunk = cur_origin;
+        psi.last_echo_delay_s = (2.0f * out.echo_distance_m) / 343.0f;
+        psi.last_drumminess_ratio = echo_probe.drumminess_pitch_ratio;
+    }
+
     if (excavate_rock) {
         const Vec3Mm g_mm =
             chunk_local_f_to_mm(cur_origin, cam_lx + ux * first_hit_t, cam_ly + uy * first_hit_t,
@@ -505,7 +675,28 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         carve.kind = geometry::SdfEditKind::CarveSphere;
         carve.local_center_mm = loc_mm;
         carve.radius_mm = 1150;
+        carve.tick = attached_world_ ? attached_world_->Omega.now.ticks : ctrl.combat_clock_ms;
         apply_chunk_edit(hc, carve);
+
+        out.applied_chunk = hc;
+        out.applied_center_mm = loc_mm;
+        out.applied_radius_mm = carve.radius_mm;
+
+        // Record exact applied hammer carve delta in authoritative Dcal, degrade Rho span & check water breach (AP2-B7, AP4-A1/A4, AP5-B9)
+        if (attached_world_ != nullptr) {
+            simulation::RecordedCommand ecmd{};
+            ecmd.command_type = "excavate";
+            ecmd.chunk = hc;
+            ecmd.arg0 = loc_mm.x;
+            ecmd.arg1 = loc_mm.y;
+            ecmd.arg2 = loc_mm.z;
+            ecmd.arg3 = carve.radius_mm;
+            dispatch_world_command(*attached_world_, std::move(ecmd));
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
+            }
+        }
 
         const auto hplan = ensure_plan(hc.x, hc.y, hc.z);
         const float base_sf =
@@ -520,6 +711,15 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 already_col
                     ? (1.85f + static_cast<float>(shored) * 0.60f)
                     : std::max(0.70f, base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f);
+            if (attached_world_ != nullptr) {
+                for (const auto& sp : attached_world_->Rho.spans) {
+                    if (sp.chunk == hc) {
+                        out.post_strike_sf = std::min(out.post_strike_sf,
+                                                      static_cast<float>(sp.safety_factor_q16) / 65536.0f);
+                        break;
+                    }
+                }
+            }
             if (!already_col && out.post_strike_sf < 1.00f) {
                 chunk_collapsed_[hc] = true;
                 do_collapse = true;
@@ -534,13 +734,42 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             breakout.local_center_mm =
                 Vec3Mm{loc_mm.x, std::min<std::int64_t>(kChunkExtentMm - 1800, loc_mm.y + 1650), loc_mm.z};
             breakout.radius_mm = 1650;
+            breakout.tick = carve.tick;
             apply_chunk_edit(hc, breakout);
 
             const auto hit_hlp = mm_to_chunk_local_f(g_mm, hc);
             const float fl_ly = eval_chamber_floor_ly(*hplan, hit_hlp[0], hit_hlp[2]);
+            const Vec3Mm talus_g_mm = chunk_local_f_to_mm(hc, hit_hlp[0], fl_ly, hit_hlp[2]);
+
+            // Paired volume-conserved DepositTalus floor scree recorded into Dcal alongside CarveSphere (AP2-B7, AP4-B5)
+            geometry::SdfEditDelta talus_ed{};
+            talus_ed.kind = geometry::SdfEditKind::DepositTalus;
+            talus_ed.local_center_mm = Vec3Mm{floor_mod(talus_g_mm.x, kChunkExtentMm),
+                                              floor_mod(talus_g_mm.y, kChunkExtentMm),
+                                              floor_mod(talus_g_mm.z, kChunkExtentMm)};
+            talus_ed.radius_mm = 1650;
+            talus_ed.mat_id = 0;
+            talus_ed.tick = carve.tick;
+            apply_chunk_edit(hc, talus_ed);
+
+            if (attached_world_ != nullptr) {
+                simulation::RecordedCommand ccmd{};
+                ccmd.command_type = "collapse_pair";
+                ccmd.chunk = hc;
+                ccmd.arg0 = breakout.local_center_mm.x;
+                ccmd.arg1 = breakout.local_center_mm.y;
+                ccmd.arg2 = breakout.local_center_mm.z;
+                ccmd.arg3 = breakout.radius_mm;
+                ccmd.tag = std::to_string(talus_ed.local_center_mm.y);
+                dispatch_world_command(*attached_world_, std::move(ccmd));
+                {
+                    std::lock_guard<std::mutex> lk(cache_mtx_);
+                    applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
+                }
+            }
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                talus_mounds_.push_back(TalusMound{hc, chunk_local_f_to_mm(hc, hit_hlp[0], fl_ly, hit_hlp[2]), 1.35f});
+                talus_mounds_.push_back(TalusMound{hc, talus_g_mm, 1.35f});
                 for (int bi = 0; bi < 2 && physics_props_.size() < 512u; ++bi) {
                     LivePhysicsProp spall{};
                     spall.home_chunk = hc;
@@ -582,6 +811,10 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         if (hit_mat == 8u) {
             ++ctrl.collected_ore;
             out.yielded_ore = true;
+            if (attached_world_ != nullptr) {
+                dispatch_world_command(*attached_world_,
+                                       simulation::RecordedCommand{{}, "pickup_good", 6, 1, 0, 0, hc, {}});
+            }
         }
         out.carved_voxel = true;
         if (out.triggered_collapse) {
@@ -621,9 +854,22 @@ void InfiniteWorldStreamer::throw_flare_or_stone(float cam_lx, float cam_ly, flo
     p.is_flare = is_flare;
     p.life_s = 28.0f;
 
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    if (projectiles_.size() >= 16u) projectiles_.erase(projectiles_.begin());
-    projectiles_.push_back(p);
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (projectiles_.size() >= 16u) projectiles_.erase(projectiles_.begin());
+        projectiles_.push_back(p);
+    }
+    // Register thrown magnesium flare as an unshielded ActiveFire in World::Rho (AP4-A2)
+    if (is_flare && attached_world_ != nullptr && !attached_world_->Hcal.chambers.empty()) {
+        simulation::RecordedCommand fcmd{};
+        fcmd.command_type = "ignite_fire";
+        fcmd.chunk = origin_chunk();
+        fcmd.arg0 = (cam_ly > 14.0f) ? 2LL : 1LL;
+        fcmd.arg1 = 560LL;
+        fcmd.arg2 = 1'650'000LL;
+        fcmd.arg3 = 0LL;
+        dispatch_world_command(*attached_world_, std::move(fcmd));
+    }
 }
 
 bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y,
@@ -637,10 +883,24 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
         const float px = cam_lx + ux * t, py = cam_ly + uy * t, pz = cam_lz + uz * t;
         if (eval_local_sdf(px, py, pz) >= 0.0f) {
             const auto n = eval_local_sdf_grad(px, py, pz);
-            std::lock_guard<std::mutex> lk(cache_mtx_);
-            if (chalk_blazes_.size() >= 64u) chalk_blazes_.erase(chalk_blazes_.begin());
-            chalk_blazes_.push_back(ChalkBlazeMark{cur_origin, px + n[0] * 0.05f, py + n[1] * 0.05f,
-                                                   pz + n[2] * 0.05f, n[0], n[1], n[2], symbol});
+            const float bx = px + n[0] * 0.05f;
+            const float by = py + n[1] * 0.05f;
+            const float bz = pz + n[2] * 0.05f;
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                if (chalk_blazes_.size() >= 64u) chalk_blazes_.erase(chalk_blazes_.begin());
+                chalk_blazes_.push_back(ChalkBlazeMark{cur_origin, bx, by, bz, n[0], n[1], n[2], symbol});
+            }
+            if (attached_world_ != nullptr) {
+                simulation::RecordedCommand bcmd{};
+                bcmd.command_type = "blaze";
+                bcmd.chunk = cur_origin;
+                bcmd.arg0 = static_cast<std::int64_t>(std::llround(static_cast<double>(bx) * 1000.0));
+                bcmd.arg1 = static_cast<std::int64_t>(std::llround(static_cast<double>(by) * 1000.0));
+                bcmd.arg2 = static_cast<std::int64_t>(std::llround(static_cast<double>(bz) * 1000.0));
+                bcmd.tag = (symbol == 1u) ? "SAFE" : ((symbol == 2u) ? "HAZARD" : "ARROW_N");
+                dispatch_world_command(*attached_world_, std::move(bcmd));
+            }
             return true;
         }
     }
@@ -692,6 +952,24 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
             cur_origin.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(cl_ly) * 1000.0));
         shoring_posts_.push_back(TimberShoringPost{cur_origin, base_mm, ceil_y_mm});
         ++chunk_shoring_count_[cur_origin];
+    }
+    // Couple timber shoring directly into authoritative World::Rho StructuralSpan (AP5-D7)
+    if (attached_world_ != nullptr) {
+        bool found_sp = false;
+        for (const auto& sp : attached_world_->Rho.spans) {
+            if (sp.chunk == cur_origin) {
+                found_sp = true;
+                break;
+            }
+        }
+        if (!found_sp) {
+            sync_chunk_to_world(*attached_world_, cur_origin);
+        }
+        simulation::RecordedCommand shcmd{};
+        shcmd.command_type = "shore";
+        shcmd.chunk = cur_origin;
+        shcmd.arg0 = 1'200LL;
+        dispatch_world_command(*attached_world_, std::move(shcmd));
     }
     const FpsControllerState dummy{};
     new_sf = sample_local_environment(cam_lx, cam_ly, cam_lz, dummy, 0.0f).safety_factor;

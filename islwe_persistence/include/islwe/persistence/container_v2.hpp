@@ -149,9 +149,10 @@ struct RecoveryReport {
     std::size_t live_segment_count{0};
 };
 
-// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3)
+// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3, PLS2 with PLS1 backward read)
 struct PlayerStateSnapshot {
     QuantizedWorldPoint pos{};
+    MacroCoord macro_shift{}; // Province origin shift preserved across save/load (AP1-A2)
     std::int32_t yaw_mdeg{0};
     std::int32_t pitch_mdeg{0};
     std::uint8_t posture{0};
@@ -163,6 +164,7 @@ struct PlayerStateSnapshot {
     std::int32_t lamp_oil_mL{1000};
     bool lantern_lit{true};
     bool safety_lamp_intact{true};
+    bool free_fly{false};
     std::int32_t flares{6};
     std::int32_t pitons{8};
     std::int32_t chalk_charges{24};
@@ -171,6 +173,11 @@ struct PlayerStateSnapshot {
     std::int32_t flora_collected{0};
     std::int32_t artifacts_collected{0};
     std::int32_t maps_collected{0};
+    std::uint32_t defeated_predators{0};
+    std::uint32_t death_count{0};
+    bool has_breadcrumb{false};
+    ChunkCoord3D breadcrumb_chunk{};
+    Vec3Mm breadcrumb_mm{};
     std::array<std::int64_t, 18> inventory_units{};
     std::vector<ChunkCoord3D> visited_chunks;
 };

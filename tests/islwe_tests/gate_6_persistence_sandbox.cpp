@@ -802,6 +802,64 @@ void gate_6_persistence_crash_recovery_sandbox() {
         srv.stop();
     }
 
+    // Commit E verification: PLS2 PlayerStateSnapshot macro_shift + breadcrumb round-trip & drop_derivable_caches (AP1-A2, AP5-A3, AP5-D3)
+    {
+        const auto pls2_path = tmp_dir / "pls2_roundtrip.islwe";
+        auto sc = persistence::SaveContainer::create_new(pls2_path, w.Omega.world_id, seed);
+        CHECK(sc.has_value());
+        persistence::PlayerStateSnapshot ps{};
+        ps.pos = QuantizedWorldPoint{16'384, 12'450, 16'384};
+        ps.macro_shift = MacroCoord{3, -1, 2};
+        ps.yaw_mdeg = 45'000;
+        ps.pitch_mdeg = -12'500;
+        ps.posture = 1;
+        ps.health_hp = 78;
+        ps.stamina_ms = 6'400;
+        ps.pulmonary_o2_ms = 31'200;
+        ps.body_temp_mC = 34'700;
+        ps.wetness_u16 = 42'000;
+        ps.lamp_oil_mL = 620;
+        ps.lantern_lit = true;
+        ps.safety_lamp_intact = false;
+        ps.free_fly = true;
+        ps.flares = 3;
+        ps.pitons = 5;
+        ps.ore_collected = 4;
+        ps.flora_collected = 2;
+        ps.artifacts_collected = 1;
+        ps.maps_collected = 2;
+        ps.defeated_predators = 3;
+        ps.death_count = 1;
+        ps.has_breadcrumb = true;
+        ps.breadcrumb_chunk = ChunkCoord3D{1, 0, -2};
+        ps.breadcrumb_mm = Vec3Mm{49'152, 12'000, -49'152};
+        ps.visited_chunks = {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, -2}};
+
+        const auto sb = sc->save_world_snapshot(w, true, &ps);
+        CHECK(sb.has_value());
+        const Blake3Hash cp_before = sc->world_checkpoint_hash();
+
+        auto reopened = persistence::SaveContainer::open_existing(pls2_path);
+        CHECK(reopened.has_value());
+        auto loaded_ps = reopened->load_player_state();
+        CHECK(loaded_ps.has_value());
+        if (loaded_ps) {
+            CHECK(loaded_ps->macro_shift == ps.macro_shift);
+            CHECK(loaded_ps->safety_lamp_intact == false && loaded_ps->free_fly == true);
+            CHECK(loaded_ps->defeated_predators == 3u && loaded_ps->death_count == 1u);
+            CHECK(loaded_ps->has_breadcrumb && loaded_ps->breadcrumb_chunk == ps.breadcrumb_chunk &&
+                  loaded_ps->breadcrumb_mm == ps.breadcrumb_mm);
+            CHECK(loaded_ps->visited_chunks.size() == 2u);
+        }
+
+        // drop_derivable_caches preserves world_checkpoint_hash & PlayerState bit-identically (AP5-D3)
+        const auto drop_sb = reopened->drop_derivable_caches();
+        CHECK(drop_sb.has_value());
+        CHECK(reopened->world_checkpoint_hash() == cp_before);
+        auto after_drop_ps = reopened->load_player_state();
+        CHECK(after_drop_ps.has_value() && after_drop_ps->macro_shift == ps.macro_shift);
+    }
+
     std::filesystem::remove_all(tmp_dir, ec);
 }
 

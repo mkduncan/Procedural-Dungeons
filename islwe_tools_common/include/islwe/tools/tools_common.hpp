@@ -57,10 +57,14 @@ struct PakBuildResult {
 [[nodiscard]] Result<std::vector<world::ModPackageManifest>>
 mount_mod_packages(const std::filesystem::path& mods_dir, const ParserLimits& limits = {});
 
-// World tool helpers: diff, repair, compact, seedscan, conformance, slo (§2.2, §18.3)
+// Per-user writable data/save directory (never pollutes working directory; Part A §5)
+[[nodiscard]] std::filesystem::path default_user_data_dir();
+
+// World tool helpers: diff, repair, compact, drop-caches, seedscan, conformance, slo (§2.2, §18.3, AP5-D3)
 [[nodiscard]] JsonValue diff_world_containers(const std::filesystem::path& a, const std::filesystem::path& b);
 [[nodiscard]] JsonValue repair_world_container(const std::filesystem::path& path);
 [[nodiscard]] JsonValue compact_world_container(const std::filesystem::path& path);
+[[nodiscard]] JsonValue drop_world_derivable_caches(const std::filesystem::path& path);
 [[nodiscard]] JsonValue scan_seeds(std::uint64_t seed_start, std::uint32_t count);
 [[nodiscard]] JsonValue run_conformance_audit();
 [[nodiscard]] JsonValue run_slo_check();
