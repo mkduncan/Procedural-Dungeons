@@ -1,0 +1,351 @@
+# Procedural Dungeons (ISLWE) Conformance Ledger
+
+**Baseline audited commit:** `07e07c6` (`v2.2.0` + 4 Dependabot action bumps, audited 2026-12-07).  
+**Active branch:** `feat/conformance-2.3.0`  
+**Audit source:** 8-slice requirement-by-requirement conformance audit (`1,317` extracted requirements across Parts 1–20 of `SPECIFICATION.md`) + Part A code review (§§1–14).
+
+## Status Legend
+
+- `OPEN` — Identified by audit; not yet closed.
+- `CLOSED-CODE` — Code changed to conform to `SPECIFICATION.md`, reachable from the shipped product, and guarded by a test that fails if broken.
+- `CLOSED-SPEC` — Specification corrected where the audit found a specification defect or stale listing and the code is the intended design.
+- `DEFERRED-HW` — Implementation complete in code; final runtime verification requires high-resource local execution or physical GPU/hardware pending owner approval.
+- `WAITING-OWNER` — Explicit owner decision required before dropping or altering a normative requirement.
+
+## Rollup Totals (Work Items by Section)
+
+| Section | Scope | Total Items | Closed (Code) | Closed (Spec) | Waiting on Owner | Open |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 0 | 0 | 0 | 13 |
+| Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 0 | 0 | 0 | 52 |
+| Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 0 | 0 | 0 | 41 |
+| Appendix 3 | Parts 6, 7, 9: Geology, caves, constructed spaces | 48 | 0 | 0 | 0 | 48 |
+| Appendix 4 | Parts 8, 10: Hydrology, gas, rock, history, ecology, economy | 51 | 0 | 0 | 0 | 51 |
+| Appendix 5 | Parts 11, 12: Physics, combat, navigation, persistence | 50 | 0 | 0 | 0 | 50 |
+| Appendix 6 | Parts 13, 14: Assets, materials, audio, speech, text | 48 | 0 | 0 | 0 | 48 |
+| Appendix 7 | Parts 16, 17: Renderer, platform, audio device, loopback QA | 30 | 0 | 0 | 0 | 30 |
+| Appendix 8 | Parts 18–20: Applications, budgets, verification suite | 48 | 0 | 0 | 0 | 48 |
+| **Total** | **All tracked conformance work items** | **381** | **0** | **0** | **0** | **381** |
+
+*(Note: Audit extracted `1,317` raw requirements (`850 CORRECT`, `138 DEVIATES`, `205 PARTIAL`, `45 STUB`, `50 MISSING`, `23 SPEC-DEFECT`, `6 UNVERIFIABLE`), distilled into the `368` appendix work items + `13` Part A review sections tracked below. Overlapping items across slices are cross-referenced and closed once with shared commits and tests.)*
+
+---
+
+## Part A — Code Review & Product Basics Tracker
+
+| ID | Area | Requirement Summary | Status | Commit | Guarding Test / Evidence |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| A-01 | Untrusted input | Fix uint64 wrap in `container_v2.cpp` & `tools_common.cpp`, replay `end_tick` cap, hostile-input tests, libFuzzer targets, `SECURITY.md`/`README.md` | `OPEN` | — | — |
+| A-02 | Concurrency | CoW `SparseChunkVolume`, edit epoch, atomic counters, `JobSystem` `std::jthread` + exception safety + ordered commit, TSan CI job | `OPEN` | — | — |
+| A-03 | Game loop | Fixed 20 Hz accumulator in `run_play` independent of FPS, `ScopedDeterministicFp`, 30/60/144 FPS invariance test | `OPEN` | — | — |
+| A-04 | Bit-identical hashes | Committed golden hashes, exact-bit mesh/audio hashing, real terrain in `headless hash-geometry`, full `authoritative_hash`, light parallel thresholds, no `<cmath>`/`std::hypot`, Dev/Release/Det CI check | `OPEN` | — | — |
+| A-05 | Save robustness | Torn-header identity recovery, 64-bit file I/O, atomic compaction swap, version error distinction, `WLD3` full-state persistence + `WLD2` compat, per-user save dir, world_id check, truncation tests | `OPEN` | — | — |
+| A-06 | Performance & tiers | Honest Iris Xe ~17 FPS disclosure & Win10 OS fix, matched bench path, per-pass GPU timestamps, GPU opts (pre-pass/cull, bump, shadow cache, fbm4 guard, per-chunk VBOs), working quality tiers, move wall-clock limit out of Gate 3 | `OPEN` | — | — |
+| A-07 | Strong tests | Fix `--gate 8 --skip-gpu` exit, Gate 8 refs for all 19 captures + regen script, JobSystem/noise/StreamDirector tests, timeouts, coverage CI job, honest assertion reporting (remove 153,600-loop inflation) | `OPEN` | — | — |
+| A-08 | Documents | Rewrite README opening, generated clickable Spec TOC + drift check, fix `CONTRIBUTING.md`, rewrite `STATUS.md` from ledger, `ci_benchmarks.json` comparison, `docs/releases/v2.2.0.md`, lexicon provenance | `OPEN` | — | — |
+| A-09 | Seeds & CLI | Full 128-bit hex `--seed` + 64-bit decimal compatibility, strict numeric CLI error rejection (non-zero exit), CI `--help` check on all 8 tools | `OPEN` | — | — |
+| A-10 | Player basics | Pause & Settings menu (Save/Load/Quit/Volume/FOV/Sens/Invert/Fullscreen/VSync/Quality), in-game key rebinding saved to per-user JSON, Windows DPI scaling, rename user-visible `"ISLWE"` -> `"Procedural Dungeons"`, editor save/load | `OPEN` | — | — |
+| A-11 | CI & releases | PR-only `cancel-in-progress`, grouped weekly Dependabot, exact `msvc-dev-cmd` version, CI-gated idempotent `release.yml`, static Windows CRT or documented dep, `ldd` check in `package_linux_release.sh`, branch protection commands | `OPEN` | — | — |
+| A-12 | Hygiene | Split `apps/game/main.cpp`, justify/enable `.clang-tidy` suppressions, use or remove `parse_toml`, lossless PNG recompression, versioning policy in `CONTRIBUTING.md` | `OPEN` | — | — |
+| A-13 | Release 2.3.0 | Finalize `CHANGELOG.md`, bump CMake to `2.3.0`, curated release notes, green PR & tag (only after explicit owner authorization) | `OPEN` | — | — |
+
+---
+
+## Appendix 1 — Parts 1–3: Axioms, Build System, Foundations
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP1-A1 | A | Finite-speed `RumorPacket` knowledge propagation & per-faction knowledge in `EpistemicChannel` | `OPEN` | — | — |
+| AP1-A2 | A | Automatic `shift_macro` in `islwe_game` on province boundary + persist macro shift in saved `WorldPosition` | `OPEN` | — | — |
+| AP1-B1 | B | Remove global `float` coordinates from streamer; store chunk + local mm; convert to observer frame for presentation only | `OPEN` | — | — |
+| AP1-B2 | B | Replace `std::sin/cos/atan2/pow/exp/log` in gameplay & generation with §3.3 `Q16.16` evaluators + lint check | `OPEN` | — | — |
+| AP1-B3 | B | Run player and entity gameplay on fixed authoritative step (30/60/144 FPS invariance) | `OPEN` | — | — |
+| AP1-B4 | B | Replace seedless `deterministic_unit` & `hash3_fast`/`vnoise3_f` with `WorldKey`-keyed Philox / `grad_noise3_q16` | `OPEN` | — | — |
+| AP1-B5 | B | Decide settlement placement from hydrology, resources & portal connectivity instead of hash threshold/table | `OPEN` | — | — |
+| AP1-B6 | B | Authoritative world SDF & character state numeric types (integers / Q16.16 / double) or reconciled spec | `OPEN` | — | — |
+| AP1-B7 | B | `JobSystem`: `std::jthread`, ordered commit callback, thread cap, exception safety | `OPEN` | — | — |
+| AP1-B8 | B | `uniform_int`: `bound == 1` consumes one block + align spec/code counter post-state | `OPEN` | — | — |
+| AP1-B9 | B | Replace 3 raw-memory `StableId` spans in `living_world.cpp` with `encode_stable_id_le` + grep gate | `OPEN` | — | — |
+| AP1-B10 | B | Use `floor_div`/`floor_mod` in `sparse_volume.cpp:152-154,165-167` | `OPEN` | — | — |
+| AP1-B11 | B | Add `ScopedDeterministicFp` to `run_play`, `run_replay_file`, `apps/editor/main.cpp`, re-assert after Vulkan/audio init | `OPEN` | — | — |
+| AP1-B12 | B | Speech default `prefer_natural_os_voice = false` in library; exclude neural OS voices or document opt-in clearly | `OPEN` | — | — |
+| AP1-B13 | B | Add `/permissive-` to `clang-cl` branch in `CMakeLists.txt` | `OPEN` | — | — |
+| AP1-B14 | B | Exact integer biomass conservation ledger (explicit detritus/respiration sinks in `step_ecology`) | `OPEN` | — | — |
+| AP1-C1 | C | Replace scripted `run_world_genesis` with causal epoch simulation using derived Philox stream & geology | `OPEN` | — | — |
+| AP1-C2 | C | Replace constant `orient2d_mm` call with real bridge-vs-river geometry test | `OPEN` | — | — |
+| AP1-C3 | C | Wire or delete inert configuration fields (`karst_solubility_scale_u16`, `ore_richness_u16`, etc.) & pass rules to streamer | `OPEN` | — | — |
+| AP1-C4 | C | Real `transition_region_tier` conversion across R0–R4 | `OPEN` | — | — |
+| AP1-D1 | D | Wire `CancellationToken` into streamer mesh jobs & long generation calls | `OPEN` | — | — |
+| AP1-D2 | D | Consume `grad_noise3_q16` analytical derivatives (`dx_q16/dy_q16/dz_q16`) or remove wasted computation | `OPEN` | — | — |
+| AP1-D3 | D | Wire `worley3_q16` into geological features (basalt/breccia/crusts) or document as texture function | `OPEN` | — | — |
+| AP1-D4 | D | Wire or remove unreferenced Part 3 APIs (`value_noise3_q16`, `parse_toml`, `FixedRatioQ16_16`, `UnitRatioU16`, `checked_neg`, `sqrt_q16`, `chunk_to_world_origin`, `rebase_origin_mm`, `normalize_world_position`) | `OPEN` | — | — |
+| AP1-D5 | D | Quality tier CLI `--quality` and in-game menu entry calling `apply_quality_tier` | `OPEN` | — | — |
+| AP1-E1 | E | Official BLAKE3 multi-chunk (`2049..31745`), keyed & derive-key known-answer test vectors | `OPEN` | — | — |
+| AP1-E2 | E | Pin `derive_world_key`, `derive_philox_stream`, `derive_stable_id` known-answer vectors | `OPEN` | — | — |
+| AP1-E3 | E | Test `increment_philox_counter` 128-bit carries & `bernoulli_raw` threshold boundaries | `OPEN` | — | — |
+| AP1-E4 | E | Test `uniform_int` pinned sequence, final counter & non-zero rejection threshold | `OPEN` | — | — |
+| AP1-E5 | E | Test checked arithmetic success values, `INT64_MIN` boundaries, output untouched on fail, `checked_neg` | `OPEN` | — | — |
+| AP1-E6 | E | Test `wide_div_u`/`wide_div_s`/`wide_divmod_u`, signed `wide_mul_i64`, `isqrt128` edge cases | `OPEN` | — | — |
+| AP1-E7 | E | Test `mul_q16` negative rounding, `exp_q16` exact values, `sin_q16` full-domain error sweep | `OPEN` | — | — |
+| AP1-E8 | E | Test all UTF-8 rejection classes & boundary code points | `OPEN` | — | — |
+| AP1-E9 | E | Test canonical JSON non-ASCII byte sort, escapes, extreme ints, float/trailing rejection | `OPEN` | — | — |
+| AP1-E10 | E | Test `grad_noise3_q16`, `value_noise3_q16`, `fbm_gradient_noise3`, `worley3_q16` pinned values, continuity & derivatives | `OPEN` | — | — |
+| AP1-E11 | E | Test `normalize_world_position` directly (incl. overflow) & full-range `orient2d_mm` | `OPEN` | — | — |
+| AP1-E12 | E | Test `ScopedDeterministicFp` control-word override & restoration | `OPEN` | — | — |
+| AP1-E13 | E | Test `JobSystem` in isolation (exact once-per-index, ordered commit, exception rethrow) | `OPEN` | — | — |
+| AP1-E14 | E | Determinism matrix in CI (`Dev`, `Release`, `Determinism`, `headless` preset; document ARM64) | `OPEN` | — | — |
+| AP1-E15 | E | World-hash invariance across quality tiers & locales; seed sensitivity of streamer plan | `OPEN` | — | — |
+| AP1-E16 | E | CI / script check for BOM, CRLF & invalid UTF-8 in tracked C++ sources | `OPEN` | — | — |
+| AP1-F1 | F | Spec lines 62 & 921: reconcile hierarchical `WorldPosition` vs flat `QuantizedWorldPoint` | `OPEN` | — | — |
+| AP1-F2 | F | Spec line 71: fix impossible `identity_hash == gameplay_hash` -> both unchanged | `OPEN` | — | — |
+| AP1-F3 | F | Spec line 304: correct `sin_q16` error bound (`7.95 LSB`) with domain & reference | `OPEN` | — | — |
+| AP1-F4 | F | Spec line 443: specify `uniform_int`/`bernoulli` counter post-state & `bound == 1` | `OPEN` | — | — |
+| AP1-F5 | F | Spec lines 474–478: fully specify noise lattice hash, fBm params, Worley jitter & known-answer vectors | `OPEN` | — | — |
+| AP1-F6 | F | Spec line 486: define JSON minimal escapes exactly | `OPEN` | — | — |
+| AP1-F7 | F | Spec line 446: define origin rebasing in §3.6 or link to §15.3 | `OPEN` | — | — |
+| AP1-F8 | F | Spec line 256: specify `hardware_concurrency() == 0` & `--threads > 8` behavior | `OPEN` | — | — |
+| AP1-F9 | F | Spec line 264: specify `wide_div_*` names & division-by-zero result | `OPEN` | — | — |
+| AP1-F10 | F | Spec lines 91–157: list Layer 8 app-support static libs in 19-target table | `OPEN` | — | — |
+| AP1-F11 | F | Spec line 86: clarify binary32 scope (presentation vs authoritative) | `OPEN` | — | — |
+
+---
+
+## Appendix 2 — Parts 4, 5, 15: SDF, Channels, Chunk Streaming
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP2-A1 | A | Re-apply `w.Dcal.sdf_edits` on `--world` & F9 load | `OPEN` | — | — |
+| AP2-A2 | A | Add `--chunk X Z` and `--chunk3 X Y Z` CLI options across apps (keep `--cx/--cy/--cz` aliases) | `OPEN` | — | — |
+| AP2-A3 | A | Per-chunk GPU staging/buffers eliminating per-frame whole-world vertex copies (or reconcile spec line 1233) | `OPEN` | — | — |
+| AP2-A4 | A | Populate and consume the 7 unused channels (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `Psi`, `S`) | `OPEN` | — | — |
+| AP2-B5 | B | Unify `eval_world_sdf_3d` and `ChunkEvalAccelerator::eval` into one world field including `SdfGraph` | `OPEN` | — | — |
+| AP2-B6 | B | Cross-border & halo `Dcal` excavation application + neighbor mesh invalidation | `OPEN` | — | — |
+| AP2-B7 | B | Record exact applied hammer carve & collapse breakout/talus deltas in `w.Dcal.sdf_edits` | `OPEN` | — | — |
+| AP2-B8 | B | Chunk-relative `ChunkPlan` & field evaluation (identical local vertices at `cx = 0` and `cx = 30,000`) | `OPEN` | — | — |
+| AP2-B9 | B | Fix Surface Nets seam-identity gaps (`<= C - 8` interior skip + cell-local `grad_grid`) | `OPEN` | — | — |
+| AP2-B10 | B | Fix `resolve_proposals_deterministic`: reject non-exclusive overlaps against accepted exclusives + `stable_sort` | `OPEN` | — | — |
+| AP2-B11 | B | Reconcile LOD residency policy (sightline LOD1 / 7x7x7 vs 7x7x5 LOD2 / cache budgets) | `OPEN` | — | — |
+| AP2-B12 | B | Light gather: 3x3x3 plan lights + frustum visibility term (or reconciled spec) | `OPEN` | — | — |
+| AP2-B13 | B | Reconcile `eval_world_sdf_3d` constants & commit known-answer field values | `OPEN` | — | — |
+| AP2-B14 | B | Derive rock appearance (albedo/wetness/roughness) from `geo.rock_id` (all 12 units) & `cave.process` | `OPEN` | — | — |
+| AP2-B15 | B | Fix trap plate height to exactly `35 mm` proud (`half_height = proud_h * 0.5f`) | `OPEN` | — | — |
+| AP2-B16 | B | Make `SdfGraph` Union pruning exact (true lower bounds for `HexPrism`, `Ellipsoid`, sweeps, `Intersect`) | `OPEN` | — | — |
+| AP2-C17 | C | Drive real chunk streaming through `StreamDirector` (`pop_queued`, `mark_ready_to_commit`, `commit_barrier`, `evict_to_budget`) | `OPEN` | — | — |
+| AP2-C18 | C | Portal-aware velocity prefetch up to 6 chunks in real scheduler | `OPEN` | — | — |
+| AP2-C19 | C | Real `main_thread_mesh_stalls_` accounting + async excavation mesh rebuild | `OPEN` | — | — |
+| AP2-C20 | C | Worker-emitted `StateProposal`s with real `conflict_aabb` & conflict telemetry + advance `Omega.now` at barrier | `OPEN` | — | — |
+| AP2-C21 | C | Assign `HomogeneousSolid`/`HomogeneousVoid` & free empty bricks in `SparseChunkVolume` | `OPEN` | — | — |
+| AP2-D22 | D | Wire `generate_dungeon`, `plan_mine`, `plan_settlement` into `SdfGraph` constructed-space geometry | `OPEN` | — | — |
+| AP2-D23 | D | Use world-level `World::A` (`SpatialAnchorChannel`) instead of per-chunk temporary | `OPEN` | — | — |
+| AP2-D24 | D | Move streamer-owned gameplay state into authoritative channels, hash & save | `OPEN` | — | — |
+| AP2-D25 | D | Automatic `shift_macro` preserving state across province shifts | `OPEN` | — | — |
+| AP2-E26 | E | Production-path 6-face seam test (20+ seeds, positions & normals, `cy <= -3`) | `OPEN` | — | — |
+| AP2-E27 | E | Mixed-LOD & coarse border gap ray-cast tests | `OPEN` | — | — |
+| AP2-E28 | E | Real-chunk 2-manifold test across merged 27-chunk neighborhood | `OPEN` | — | — |
+| AP2-E29 | E | Direct tests for all 14 `SdfGraph` node kinds, 6 profiles, scoped floor, keyed `Warp` | `OPEN` | — | — |
+| AP2-E30 | E | `SparseChunkVolume` tests for all edit kinds, material IDs, int16 clamp, brick boundaries | `OPEN` | — | — |
+| AP2-E31 | E | Tests for `map_snapshot`, 16-light cap, LRU eviction, respawn fallback, beacon drop refusal, all 7 damage sources | `OPEN` | — | — |
+| AP2-E32 | E | Replace Gate 3.15 thread test with real worker-pool LOD0/1/2 identity test | `OPEN` | — | — |
+| AP2-E33 | E | Channel round-trip test with active gas/surge grids, fires & non-default spans | `OPEN` | — | — |
+| AP2-E34 | E | Dynamic entity population/streaming test (remove permanent 768-entity cap stall, 1T == 4T) | `OPEN` | — | — |
+| AP2-F35 | F | Spec line 532: remove/define "Asymptotic-Decider" | `OPEN` | — | — |
+| AP2-F36 | F | Spec lines 523–526: document 2-cell halo (`37^3` at LOD0) & lattice gradients | `OPEN` | — | — |
+| AP2-F37 | F | Spec line 539: document skip thresholds, Lipschitz precondition, skirts & coarse border cell | `OPEN` | — | — |
+| AP2-F38 | F | Spec lines 574–577: align tick-barrier proposal specification with implementation | `OPEN` | — | — |
+| AP2-F39 | F | Spec lines 1228–1235: reconcile cache budgets vs LOD residency & staging pages | `OPEN` | — | — |
+| AP2-F40 | F | Spec lines 1242–1283: add `SubterraneanSettlement`, sync `eval_world_sdf_3d` listing & helpers | `OPEN` | — | — |
+| AP2-F41 | F | Spec lines 547–570: define required vs derivable channels & hash/save field lists | `OPEN` | — | — |
+
+---
+
+## Appendix 3 — Parts 6, 7, 9: Geology, Caves, Constructed Spaces
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP3-A1 | A | Fault strain accumulation, `MicroTremor` Theta event, `Psi` rumble, re-evaluate `SF < 1.08` spans | `OPEN` | — | — |
+| AP3-A2 | A | Drive piezoelectric flashes from `GeologySample::piezo_active` + tremor/rockburst instead of firedamp | `OPEN` | — | — |
+| AP3-A3 | A | Macro batholith cores with `25 km` contact aureole | `OPEN` | — | — |
+| AP3-A4 | A | Dominator tree computation in `generate_dungeon` for lock-and-key gate edges | `OPEN` | — | — |
+| AP3-A5 | A | Build dungeon room adjacency from true BSP leaf face contact | `OPEN` | — | — |
+| AP3-A6 | A | Exploratory crosscuts, firedamp/collapse mine abandonment, abandoned-mine remains | `OPEN` | — | — |
+| AP3-A7 | A | Dart embrasures, audible tripwires & wear decals as trap telegraphs | `OPEN` | — | — |
+| AP3-A8 | A | Hazard/clan blaze symbols, NPC blazes, 100 m rope-coil limit + `Dcal.guidelines`, transit `Kappa` entries | `OPEN` | — | — |
+| AP3-A9 | A | Per-ore mineral assemblages driving collectible names | `OPEN` | — | — |
+| AP3-A10 | A | Stalactite tip drip events emitted into `Psi` & `Hcal` | `OPEN` | — | — |
+| AP3-B1 | B | Fix dipping fault global-`y` anchor & tile search (works across all 6 regimes!) | `OPEN` | — | — |
+| AP3-B2 | B | Unfault along dip direction (horizontal + vertical) & include `y_prov` | `OPEN` | — | — |
+| AP3-B3 | B | Dipole sum magnetic anomaly falling as `r^-3` over nearby magnetic bodies | `OPEN` | — | — |
+| AP3-B4 | B | Set basalt `is_intrusion = false` | `OPEN` | — | — |
+| AP3-B5 | B | Enforce `6.0 × 4.2 × 6.0 m` minimum room size after wall gap | `OPEN` | — | — |
+| AP3-B6 | B | Set secret wall thickness to `0.85 m` in game & text | `OPEN` | — | — |
+| AP3-B7 | B | Fix unconditional fissure fallback & extra talus condition in `speleogenesis.cpp` | `OPEN` | — | — |
+| AP3-B8 | B | Coal stratigraphic column places seams between shale and sandstone | `OPEN` | — | — |
+| AP3-B9 | B | Include macro coordinate in ore hash scope (`geology.cpp:389`) | `OPEN` | — | — |
+| AP3-B10 | B | Set drapery `sss = 0.45`, selenite `sss = 0.65`, flowstone `roughness = 0.16` in shader | `OPEN` | — | — |
+| AP3-B11 | B | 8-sided pillars & stepped octagonal sanctum dais | `OPEN` | — | — |
+| AP3-C1 | C | Derive `has_gravity_sough`, `has_oak_shoring`, hoist stations & brattices causally | `OPEN` | — | — |
+| AP3-C2 | C | Organic settlement plot growth along walk graph from water/ore anchors (not literal `has_river = true`) | `OPEN` | — | — |
+| AP3-C3 | C | Real channel-based bridge orientation & `has_inverted_u_siphon` matching built geometry | `OPEN` | — | — |
+| AP3-C4 | C | Real overpasses, junctions, shafts & B-spline edges in `generate_cave_skeleton` | `OPEN` | — | — |
+| AP3-D1 | D | Wire `DungeonPlan` & `LockKeyPlan` into playable dungeon SDF & entities | `OPEN` | — | — |
+| AP3-D2 | D | Wire `MinePlan` stopes, drifts, rails, hoist stations & `abandoned` into playable mines | `OPEN` | — | — |
+| AP3-D3 | D | Wire `SettlementPlan::plots` into playable settlement structures | `OPEN` | — | — |
+| AP3-D4 | D | Wire `generate_cave_skeleton` & `PassageProfile` (+ `MegaChamber`, `PitchShaft`) into natural chunks | `OPEN` | — | — |
+| AP3-D5 | D | Replace streamer speleothem placer with `generate_speleothems` (+ overburden checks) | `OPEN` | — | — |
+| AP3-D6 | D | Pass `hydro.has_river_channel` & rule preset geothermal bias into streamer `GeologyContext` | `OPEN` | — | — |
+| AP3-D7 | D | Use `geo.temperature_mK` for ambient temperature in play | `OPEN` | — | — |
+| AP3-E1 | E | Assert every field of all 12 rock units against spec table | `OPEN` | — | — |
+| AP3-E2 | E | Assert exact depth-regime boundaries (`-180,000` / `-180,001`, etc.) | `OPEN` | — | — |
+| AP3-E3 | E | Assert ore model preconditions & grade ranges across scan | `OPEN` | — | — |
+| AP3-E4 | E | Assert all 8 cave processes & exact `±4.0 m`, `-12.0 m` thresholds | `OPEN` | — | — |
+| AP3-E5 | E | Zero floating geometry test for generated speleothems (anchor + overburden `f > 0`) | `OPEN` | — | — |
+| AP3-E6 | E | Dungeon test: 8–32 rooms, min extents, roles, face-adjacent edges | `OPEN` | — | — |
+| AP3-E7 | E | Mine test: independent `J` recomputation & abandonment reasons | `OPEN` | — | — |
+| AP3-E8 | E | Settlement test: disjoint plots, all 7 plot kinds | `OPEN` | — | — |
+| AP3-E9 | E | Portal symmetry & non-forced open rate (`0.40` / `0.16`) checks | `OPEN` | — | — |
+| AP3-E10 | E | Make Gate 3 siphon test (`T3:1077`) seed-independent | `OPEN` | — | — |
+| AP3-F1 | F | Spec lines 642–651: define cave process precedence | `OPEN` | — | — |
+| AP3-F2 | F | Spec line 588: define regime above `+200 m` | `OPEN` | — | — |
+| AP3-F3 | F | Spec lines 586–593: reconcile regime temp bands with geothermal gradient | `OPEN` | — | — |
+| AP3-F4 | F | Define `y_prov`, fold wavelength, fault spacing & water-table basin | `OPEN` | — | — |
+| AP3-F5 | F | Reconcile line 86 vs Part 15 `float` SDF | `OPEN` | — | — |
+| AP3-F6 | F | Reconcile §9.3.3 hold coordinates vs genesis hold seats | `OPEN` | — | — |
+
+---
+
+## Appendix 4 — Parts 8, 10: Hydrology, Gas, Rock, History, Ecology, Economy
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP4-A1 | A | Surge triggers on sluice open, excavation breach (`dh > 0.35 m`), `AquiferFlood` | `OPEN` | — | — |
+| AP4-A2 | A | Real `ActiveFire` flame sources (braziers, torches, flares, broken lanterns) tied to `safety_lamp_intact` | `OPEN` | — | — |
+| AP4-A3 | A | Emit `Psi` shockwave events on deflagration and roof collapse | `OPEN` | — | — |
+| AP4-A4 | A | Span degradation causes (excavation, ordinary fire burning shoring, seismic rate) | `OPEN` | — | — |
+| AP4-A5 | A | Grid/chamber breathing gas & hypoxia at `X_O2 < 0.100` in play | `OPEN` | — | — |
+| AP4-A6 | A | Carved stelae from real `TreatyOrTrade`/`SiegeOrSkirmish` + projected flood/soot/barricade `Dcal` edits | `OPEN` | — | — |
+| AP4-A7 | A | Enforce `min_regime`/`max_regime` species filtering in `step_ecology` | `OPEN` | — | — |
+| AP4-A8 | A | Queued recipe `duration_ticks` with mass conservation throughout | `OPEN` | — | — |
+| AP4-A9 | A | `kReferenceCultures` table driving settlement planning, naming & music | `OPEN` | — | — |
+| AP4-B1 | B | Fixed-step `ClockSession` driver with `&sim_jobs` & `fixed_step_ms` in `run_play` | `OPEN` | — | — |
+| AP4-B2 | B | Exempt bulk `N2`/`O2` from buoyant sorting in 3-zone & 16×3×16 grid (fix air separation!) | `OPEN` | — | — |
+| AP4-B3 | B | True Boyle's law `P = n_tot R T_mK / max(V_gross - V_water, V_gas_min)` | `OPEN` | — | — |
+| AP4-B4 | B | True hydrostatic pipe surge dynamics with persistent flux & `sqrt(g h)` wave speed | `OPEN` | — | — |
+| AP4-B5 | B | Volume-conserved paired carve + deposit collapse edit | `OPEN` | — | — |
+| AP4-B6 | B | Barometric forcing on surface-linked chambers only (node-order invariant) | `OPEN` | — | — |
+| AP4-B7 | B | Route recipe CO2 exhaust to the crafting hold's chamber | `OPEN` | — | — |
+| AP4-B8 | B | Reynolds/Richardson mixing rate (or spec alignment) | `OPEN` | — | — |
+| AP4-B9 | B | Align `step_world_tick` `dt_ms` parameter type between code & spec | `OPEN` | — | — |
+| AP4-C1 | C | Causal epoch `run_world_genesis` replacing literal script | `OPEN` | — | — |
+| AP4-C2 | C | Real `R0..R4` realization tier conversions & grid demotion returning mass/moles | `OPEN` | — | — |
+| AP4-C3 | C | Physical trade caravans created, moved along paths & conserving cargo | `OPEN` | — | — |
+| AP4-C4 | C | Baseline + 6× acid iron corrosion affecting portcullis/rail state | `OPEN` | — | — |
+| AP4-C5 | C | Rock precursor pops & rockburst spall edits/events consumed by audio/particles | `OPEN` | — | — |
+| AP4-C6 | C | Olfaction scent advection along conduit air flux | `OPEN` | — | — |
+| AP4-C7 | C | Hold charter scheduling, real `trapped`/`returned` states, stock-deducted moving rescue parties | `OPEN` | — | — |
+| AP4-C8 | C | Subjective `Kappa_a` parchment maps (passages, blazes, rumors) persisted & shown in-game | `OPEN` | — | — |
+| AP4-D1 | D | Wire play gas, lamp, explosion, roof SF, wind & surge to authoritative `Hcal`/`Rho` | `OPEN` | — | — |
+| AP4-D2 | D | Instantiate `SubmergedOrifice` and `PressurizedPipe` conduits in generated worlds | `OPEN` | — | — |
+| AP4-D3 | D | Apply simulation-written `Dcal.sdf_edits` (collapses, replayed carves) to game geometry | `OPEN` | — | — |
+| AP4-D4 | D | Wire `ClockSession::advance_turn` into headless/tool mode or remove | `OPEN` | — | — |
+| AP4-D5 | D | Persist all omitted simulation channels/fields in saves (`WLD3`) | `OPEN` | — | — |
+| AP4-E1 | E | Hand-computed known-answer `compute_hoek_brown_sf_q16` tests | `OPEN` | — | — |
+| AP4-E2 | E | Hand-computed flow-rate tests for all 4 conduit models + sealed chamber pressure | `OPEN` | — | — |
+| AP4-E3 | E | Exact boundary tests for safety lamp & LEL thresholds (`16.4/16.5`, `12.4/12.5`, `0.9/1.0`, `4.9/5.0`, `15.0/15.1`, `11.9/12.0`) | `OPEN` | — | — |
+| AP4-E4 | E | Long-horizon multi-tick exact water & gas conservation test (10,000 ticks — deferred to heavy run; 1,000-tick light test locally) | `OPEN` | — | — |
+| AP4-E5 | E | Full authoritative hash covering conduits, surge grids, fires, span inputs, corrosion, inventories, caravans | `OPEN` | — | — |
+| AP4-E6 | E | Exact field-by-field catalog assertions for 12 species, 18 goods, 12 recipes | `OPEN` | — | — |
+| AP4-E7 | E | `step_rock_mechanics` outcome tests (precursor, collapse, edit, collapsed span skipped) | `OPEN` | — | — |
+| AP4-E8 | E | Ecology tests: `<= 0.15` efficiency, zero-flux stillness, bounded predator biomass | `OPEN` | — | — |
+| AP4-E9 | E | Step-size invariance test for AMD pH rate (`50 ms` vs `1,000 ms`) | `OPEN` | — | — |
+| AP4-F1..F11 | F | Spec fixes F-1 to F-11 (bulk gas buoyancy, mixing law, conduit units, `V_max`, `water_mL`, `T_ign`, halo/LEL gap, `P_baro`, yielding support, clock drivers, `dt_ms`) | `OPEN` | — | — |
+
+---
+
+## Appendix 5 — Parts 11, 12: Physics, Combat, Navigation, Persistence
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP5-A1 | A | Inject silt into `Hcal.chambers[].silt_turbidity_q16` & `M`, advect/settle over `25,000` ticks, fog `0.08..1.85`, honor `enable_silt_out` | `OPEN` | — | — |
+| AP5-A2 | A | Persist all missing authoritative world fields in `WLD3` checkpoint (keep `WLD2` loadable) | `OPEN` | — | — |
+| AP5-A3 | A | Save & restore full play session state (`PlayerState` segment) on F5/F9/`--world` | `OPEN` | — | — |
+| AP5-A4 | A | Re-apply `w.Dcal.sdf_edits` to streamer & clear stale edits on F9/`--world` | `OPEN` | — | — |
+| AP5-A5 | A | `EnvironmentProbe` wall slope + distinct ladder/rope/hoist flags, rough-rock climb (`Mohs >= 3.0`, `65..92 deg`), stamina regen | `OPEN` | — | — |
+| AP5-A6 | A | Compute & verify `content_manifest_hash` & `generator_bundle_hash` in file header | `OPEN` | — | — |
+| AP5-A7 | A | Define & implement `SafeToSkip` and `Tombstone` record handling | `OPEN` | — | — |
+| AP5-B1 | B | Fix uint64 wrapping bounds checks in `container_v2.cpp:250,258` + `max_record_payload_bytes` + offset/WLD validation | `OPEN` | — | — |
+| AP5-B2 | B | Preserve `world_id`/`master_seed`/hashes across torn-header recovery; refuse commit/compact if unknown | `OPEN` | — | — |
+| AP5-B3 | B | Open containers whose first commit was interrupted (empty generation 0) | `OPEN` | — | — |
+| AP5-B4 | B | Reconcile `lz_block_compress` vs `lz_block_decompress` ratio limit & `raw_bytes == 0` | `OPEN` | — | — |
+| AP5-B5 | B | Make `PhysicsWorld::move_character` the real player controller with specified constants | `OPEN` | — | — |
+| AP5-B6 | B | Fix Swim buoyancy eye offset (`+280 mm` inside Swim region) & `dt_ms`-proportional buoyancy step | `OPEN` | — | — |
+| AP5-B7 | B | Gate melee & predator hits on `CombatSwingState::ActiveArc` driven by `Omega.now` | `OPEN` | — | — |
+| AP5-B8 | B | Map silt fog density cleanly across `0.08..1.85` over `25,000` ticks | `OPEN` | — | — |
+| AP5-B9 | B | Excavate softened/ore bricks (or spec-reconciled rule) & record exact hit-chunk `Dcal` deltas | `OPEN` | — | — |
+| AP5-B10 | B | Fix Tier 2 navigation: floor support, 1-cell step-up, drop limits, Walk/Crawl clearance, resident predicate | `OPEN` | — | — |
+| AP5-B11 | B | Bisect echolocation march & wall thickness to `<= 1 mm` accuracy | `OPEN` | — | — |
+| AP5-B12 | B | Sphere buoyancy volume `4/3 pi r^3` | `OPEN` | — | — |
+| AP5-B13 | B | True Coulomb static/dynamic friction proportional to normal impulse | `OPEN` | — | — |
+| AP5-B14 | B | Hypothermia stamina/shivering onset at exact `35.0 C` | `OPEN` | — | — |
+| AP5-B15 | B | Strictly increasing `record_sequence` persisted across reopen | `OPEN` | — | — |
+| AP5-B16 | B | Multi-tick smooth Mantle requiring full standing clearance | `OPEN` | — | — |
+| AP5-B17 | B | Crouch footstep attenuation `-12 dB` (`0.251`) driven by `footstep_db` | `OPEN` | — | — |
+| AP5-C1..C3 | C | Real header hashes, real `DerivedCache` or omit placeholder, verify `RuleConfig` on load | `OPEN` | — | — |
+| AP5-D1..D7 | D | Wire `water_current_mm_s`, auto `compact()`, expose `drop_derivable_caches`, Tier 1->Tier 2 guidance, F5/F9 error captions, `Psi` echo writes, shoring -> `w.Rho` | `OPEN` | — | — |
+| AP5-E1..E7 | E | Golden save/LZ byte vectors, negative parsing tests, malformed LZ tests, all 6 `move_character` modes, rigid-body physics assertions, automated F5/restart/load, full-state round-trip check | `OPEN` | — | — |
+| AP5-F1..F9 | F | Spec fixes: Swim eye offset, 7 numbered commit phases, record header checksum/`SafeToSkip`/`Tombstone`, checkpoint preimage/`WLD3` layout, silt formula, softened bricks, LZ limits | `OPEN` | — | — |
+
+---
+
+## Appendix 6 — Parts 13, 14: Assets, Materials, Audio, Speech, Text
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP6-A1 | A | Hermite Dual-Contouring CSG module in `islwe_media` (mug interior, damaged variants) | `OPEN` | — | — |
+| AP6-A2 | A | Catmull-Clark (quads) & Loop (triangles) subdivision | `OPEN` | — | — |
+| AP6-A3 | A | 64-iteration CG LSCM UV unwrapping + deterministic Skyline rectangle packing | `OPEN` | — | — |
+| AP6-A4 | A | 3D bracketed L-system flora (Plant fronds) | `OPEN` | — | — |
+| AP6-A5 | A | Non-homogeneous Poisson process (NHPP) event scheduler for 7 ambience families | `OPEN` | — | — |
+| AP6-A6 | A | Complete missing recipe components across all 16 simplified recipes | `OPEN` | — | — |
+| AP6-B7..B21 | B | Reconcile Klatt formants/lip rad/closure/frication/conjunctions/default flag/SAPI tag, modal `0.15f`, waveguide, bubble `0.8f`, diffraction formula, MFP `[1.8,28.0] m` ring, stereo priority stealing, parallel-transport tubes, true XPBD cloth + bending, `PbrMaps` Q16/periodic noise | `OPEN` | — | — |
+| AP6-C22..C25 | C | Tessellated dented/torn metal plate, Voronoi corner-chipped limestone, 32-iter screened-Poisson heat skinning, complete Latin Extended-A + UAX #9 Bidi resolver (fix Arabic HUD digit scrambling!) | `OPEN` | — | — |
+| AP6-D26..D31 | D | Wire `compute_portal_diffraction` & real azimuths in `islwe_game`, wire 12 PBR classes & all 27 recipes, consume bone weights/anchors, play all 7 environment ambiences | `OPEN` | — | — |
+| AP6-E32..E41 | E | Collapse 153,600-loop check to 1 aggregate + pre-clamp hook; exact FDN/Sabine/ITD/pinna/echo/synth/music/Klatt/Bidi/recipe/material tests | `OPEN` | — | — |
+| AP6-F42..F48 | F | Spec fixes: define `ALG-MUSIC-DP-v1`, nasal zero `465 Hz` & 5 stages, `Ring` bitmap & extra Latin codepoints, Arabic joining rule & shapes, UAX #9 rule list, lexicon provenance, 12 PBR game usage | `OPEN` | — | — |
+
+---
+
+## Appendix 7 — Parts 16, 17: Renderer, Platform, Audio Device, Loopback QA
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP7-A1..A5 | A | `--quality` in game + showcase renderer re-init, consume `max_point_lights`/`volumetric_dust_enabled`/`pbr_texture_size`, XInput buttons & triggers shared table, Wayland pointer constraints/relative pointer protocols, hardware-free `AudioDevice::pump` clock advance | `OPEN` | — | — |
+| AP7-B6..B13 | B | Reconcile shaders, guard `capture_screenshot_bmp` for `TRANSFER_SRC` + format, fix silt double-count, unify fog floor, fix Win32 `VK_LWIN`/`[` bug, gamepad buttons follow `InputBindings`, fix `resize` zero-extent destruction, check all discarded `VkResult`s in `init` | `OPEN` | — | — |
+| AP7-C14..C15 | C | Make QA `stance` effective via `PlayState`; give `sluice` distinct behavior or document alias | `OPEN` | — | — |
+| AP7-D16..D17 | D | Wire `WindowConfig::video = false` on offscreen paths; decide & expose/document UV & shade modes 1–4 | `OPEN` | — | — |
+| AP7-E18..E23 | E | Harden & test `LoopbackQaServer` (64 KiB cap, `MSG_NOSIGNAL`, reset handling, partial sends, `SO_EXCLUSIVEADDRUSE`, port range, QA `blaze` via `RecordedCommand`, `move` clamp), `AudioDevice` tests, CPU renderer unit tests (`perspective`, `cubemap`, `find_memory_type`, `offsetof`, 52 glyphs), Gate 8 full references + BMP header + legacy path + non-sRGB/RGBA tests, platform key-map tests | `OPEN` | — | — |
+| AP7-F24..F30 | F | Spec fixes: sync verbatim shader listings (§16.3), document tag encoding/mat 9/`max_shadow_r`, glyph superset & non-sRGB HUD/owned readback, legacy fallback, §17.1 input table, §17.3 NDJSON protocol, §17.2 silent mixing | `OPEN` | — | — |
+
+---
+
+## Appendix 8 — Parts 18–20: Applications, Budgets, Verification Suite
+
+| ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| AP8-A1..A9 | A | Connect play to `world::World`, `.islwepak` mounting + symlink/entry-limit rejection, complete showcase tabs & CLI, game quality tier selector, editor `--world` load/save & camera-chunk inspection, gate `audio_underflows`, full play-session save/restore, queued captions & scaled radar/prompt/death banner, Windows XInput + mouse button remapping | `OPEN` | — | — |
+| AP8-B1..B7 | B | Fixed-step decoupled tick, keys `1–4` gram-balanced recipes in `w`, remove `if (!recording_replay)` divergence, real shaft traversal in showcase `--smoke`, reconcile budget cache sizes, flicker cap on ALL lights, LZ ratio slack alignment | `OPEN` | — | — |
+| AP8-C1..C6 | C | Real `main_thread_mesh_stalls_` counter, real renderer VRAM accounting, real editor Panel 3 (`Theta` vs `Kappa`), real showcase gas/lamp/silt sim, define/remove `--slice`, real `bridge_perpendicular_to_river` | `OPEN` | — | — |
+| AP8-D1..D4 | D | Wire `sort_mod_packages_deterministic`/`validate_mod_package`, surface simulation channels in play, authoritative `move_character`, real terrain in `islwe_headless hash-geometry` | `OPEN` | — | — |
+| AP8-E1..E15 | E | Fix `verify_islwepak` overflow + fuzz tests, bound `ReplaySession` `end_tick`, Dev-vs-Determinism CI job, exact seam test, 7th torn-write phase, BLAKE3 vectors, zero-solar assertion, LEL/lamp boundary tests, exact catalog/inertia/material-count tests, payload bit-flip test, sandbox edge-case tests, full CLI CI coverage, Gate 8 HUD text check, report distinct check sites, delete vacuous checks | `OPEN` | — | — |
+| AP8-F1..F7 | F | Spec fixes: line 1749 hash wording, editor persistence, `--slice`/`--inspect-presentation`, seam domain, GPU reference class/res, CLI schemas/exit codes, 7 named commit phases | `OPEN` | — | — |
+
+---
+
+## Deferred High-Resource Local Verification Queue
+
+*(Per owner instruction and Rule 11, heavy local tasks are deferred until implementation is complete and the owner explicitly approves running high-resource local workloads; GitHub Actions remains disabled until authorized.)*
+
+1. Full multi-target `Determinism` + `Dev` + `Release` rebuilds & cross-configuration hash diff (`islwe_headless` + `islwe_game --hash-geometry` across all 5 seeds).
+2. Full 8-gate CTest suite execution & Gate 8 19-capture Vulkan rendering + reference image regeneration/verification.
+3. Hardware GPU frame-time profiling (`>= 300` frames at target resolutions, per-pass shadow/forward/HUD timestamps, before/after optimization comparison).
+4. Long-horizon 10,000-tick conservation stress sweep & crash-truncation exhaustive fuzzing / `clang-tidy` full-tree audit.
+5. Lossless PNG recompression & fresh `1280×720` gallery screenshot captures (`docs/images/*.png`).
