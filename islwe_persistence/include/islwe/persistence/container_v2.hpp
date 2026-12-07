@@ -18,6 +18,11 @@ inline constexpr std::array<std::uint8_t, 8> kFileMagicV2 = {'I', 'S', 'L', 'W',
 inline constexpr std::uint32_t kContainerVersionV2 = 2u;
 inline constexpr std::uint32_t kEndianMarkerV2 = 0x01020304u;
 inline constexpr std::uint32_t kRecordMagicV2 = 0x32525749u; // ASCII "IWR2"
+inline constexpr std::uint32_t kRecordFlagSafeToSkip = 1u << 0; // §12.1.2 bit 0 = SafeToSkip
+
+// Deterministic non-zero default manifest & generator bundle hashes (§12.1.1)
+[[nodiscard]] Blake3Hash default_content_manifest_hash() noexcept;
+[[nodiscard]] Blake3Hash default_generator_bundle_hash() noexcept;
 
 enum class RecordTypeV2 : std::uint16_t {
     TxBegin = 1,
@@ -133,10 +138,41 @@ struct LoadedSegment {
 
 struct RecoveryReport {
     bool recovered_via_reverse_scan{false};
+    bool identity_recovered{true};
+    bool truncated_uncommitted_tail{false};
+    bool legacy_zero_hashes{false};
+    bool manifest_hash_mismatch{false};
+    bool generator_hash_mismatch{false};
     std::uint64_t active_generation{0};
     std::uint64_t active_superblock_offset{0};
     Blake3Hash world_checkpoint_hash{};
     std::size_t live_segment_count{0};
+};
+
+// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3)
+struct PlayerStateSnapshot {
+    QuantizedWorldPoint pos{};
+    std::int32_t yaw_mdeg{0};
+    std::int32_t pitch_mdeg{0};
+    std::uint8_t posture{0};
+    std::int32_t health_hp{100};
+    std::int32_t stamina_ms{10000};
+    std::int32_t pulmonary_o2_ms{45000};
+    std::int32_t body_temp_mC{37000}; // 37.000 C
+    std::int32_t wetness_u16{0};      // 0..65535
+    std::int32_t lamp_oil_mL{1000};
+    bool lantern_lit{true};
+    bool safety_lamp_intact{true};
+    std::int32_t flares{6};
+    std::int32_t pitons{8};
+    std::int32_t chalk_charges{24};
+    std::int32_t shoring_timbers{4};
+    std::int32_t ore_collected{0};
+    std::int32_t flora_collected{0};
+    std::int32_t artifacts_collected{0};
+    std::int32_t maps_collected{0};
+    std::array<std::int64_t, 18> inventory_units{};
+    std::vector<ChunkCoord3D> visited_chunks;
 };
 
 // Transactional V2 .islwe Binary Container (§12)
@@ -151,17 +187,25 @@ public:
     static Result<SaveContainer> open_existing(const std::filesystem::path& path, const ParserLimits& limits = {},
                                                RecoveryReport* report_out = nullptr);
 
+    // Pure in-memory container verification & parsing (for fuzzing and zero-I/O inspection)
+    static Result<SaveContainer> open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits = {},
+                                                 RecoveryReport* report_out = nullptr);
+
     // 7-phase transactional commit (§12.2):
-    // fault_after_phase in [1.6] simulates a power-loss / torn write after that phase for crash-recovery testing.
+    // fault_after_phase in [1..7] simulates a power-loss / torn write after that phase for crash-recovery testing.
     //   Phase 1: TxBegin written
     //   Phase 2: Segments written
     //   Phase 3: TxCommit written
     //   Phase 4: Directory written
     //   Phase 5: Superblock written + fsync
-    //   Phase 6: Header slot updated (half-torn header if == 6)
+    //   Phase 6: Torn header CRC write (half-written header)
+    //   Phase 7: Full header wipe (all 192 bytes overwritten with 0xFF)
     //   Phase 0 (default): Full clean 7-phase commit
     Result<SuperblockPayloadV2> commit_transaction(const std::vector<SegmentWriteSpec>& segments,
                                                    int fault_after_phase = 0);
+
+    // Writes a RecordTypeV2::Tombstone and removes the target (segment_type, scope_id) from the next Directory
+    Result<SuperblockPayloadV2> tombstone_segment(SegmentTypeV2 type, StableId scope_id);
 
     // Drops all Derivable directory entries while preserving world_checkpoint_hash bit-identically
     Result<SuperblockPayloadV2> drop_derivable_caches();
@@ -177,16 +221,28 @@ public:
     [[nodiscard]] const FileHeaderV2& header() const noexcept { return header_; }
     [[nodiscard]] const SuperblockPayloadV2& active_superblock() const noexcept { return active_sb_; }
     [[nodiscard]] const std::vector<DirectoryEntryV2>& directory() const noexcept { return directory_; }
+    [[nodiscard]] bool has_valid_identity() const noexcept { return identity_valid_; }
     [[nodiscard]] Blake3Hash world_checkpoint_hash() const noexcept;
 
-    // Convenience: serialize/deserialize core World snapshot into V2 segments
-    Result<SuperblockPayloadV2> save_world_snapshot(const world::World& w, bool include_derivable_cache = true);
+    // Convenience: serialize/deserialize core World snapshot (WLD3; backward-compatible read of WLD2)
+    Result<SuperblockPayloadV2> save_world_snapshot(const world::World& w, bool include_derivable_cache = true,
+                                                    const PlayerStateSnapshot* player_state = nullptr);
     Result<world::World> load_world_snapshot() const;
+    [[nodiscard]] Result<PlayerStateSnapshot> load_player_state() const;
 
     [[nodiscard]] static Blake3Hash compute_world_checkpoint_hash(const std::vector<DirectoryEntryV2>& dir);
 
 private:
+    Result<SuperblockPayloadV2> commit_transaction_impl(const std::vector<SegmentWriteSpec>& segments,
+                                                        const std::vector<DirectoryEntryV2>& base_dir,
+                                                        const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones,
+                                                        int fault_after_phase);
+    Result<std::vector<std::uint8_t>> load_backing_bytes() const;
+
     std::filesystem::path path_;
+    std::vector<std::uint8_t> memory_backing_;
+    bool in_memory_{false};
+    bool identity_valid_{true};
     ParserLimits limits_{};
     FileHeaderV2 header_{};
     SuperblockPayloadV2 active_sb_{};

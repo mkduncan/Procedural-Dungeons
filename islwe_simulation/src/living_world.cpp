@@ -761,7 +761,8 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     }
 
     const auto& p = it_pay->second.as_object();
-    if (!p.count("format") || p.at("format").as_string() != "ISLWE-REPLAY-V2") {
+    auto it_fmt = p.find("format");
+    if (it_fmt == p.end() || !it_fmt->second.is_string() || it_fmt->second.as_string() != "ISLWE-REPLAY-V2") {
         return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported replay format version",
                                      "ReplaySession::from_json_verified"});
     }
@@ -776,23 +777,66 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     };
 
     ReplaySession s{};
-    if (!p.count("master_seed_hex") || !p.at("master_seed_hex").is_string()) {
+    auto it_seed = p.find("master_seed_hex");
+    if (it_seed == p.end() || !it_seed->second.is_string()) {
         return std::unexpected(
             Error{FailureKind::SchemaFailure, "missing master_seed_hex", "ReplaySession::from_json_verified"});
     }
-    auto seed_bytes = hex_decode(p.at("master_seed_hex").as_string());
+    auto seed_bytes = hex_decode(it_seed->second.as_string());
     if (!seed_bytes || seed_bytes->size() != 16u) {
         return std::unexpected(
             Error{FailureKind::SchemaFailure, "invalid master_seed_hex", "ReplaySession::from_json_verified"});
     }
     std::copy(seed_bytes->begin(), seed_bytes->end(), s.master_seed.begin());
 
-    s.preset_id = p.count("preset_id") ? p.at("preset_id").as_string() : "default";
-    s.history_years = static_cast<std::uint32_t>(
-        std::clamp<std::int64_t>(p.count("history_years") ? p.at("history_years").as_int(200) : 200, 1, 5000));
-    s.fixed_step_ms = static_cast<std::int32_t>(
-        std::clamp<std::int64_t>(p.count("fixed_step_ms") ? p.at("fixed_step_ms").as_int(50) : 50, 1, 10000));
-    s.end_tick = WorldTime{p.count("end_tick") ? p.at("end_tick").as_int(0) : 0};
+    auto it_preset = p.find("preset_id");
+    if (it_preset != p.end()) {
+        if (!it_preset->second.is_string()) {
+            return std::unexpected(
+                Error{FailureKind::SchemaFailure, "preset_id must be a string", "ReplaySession::from_json_verified"});
+        }
+        s.preset_id = it_preset->second.as_string();
+    } else {
+        s.preset_id = "default";
+    }
+
+    auto read_bounded_int = [&](const char* key, std::int64_t def, std::int64_t lo, std::int64_t hi,
+                                std::int64_t& out_val) -> Result<bool> {
+        auto it = p.find(key);
+        if (it == p.end()) {
+            out_val = def;
+            return true;
+        }
+        if (!it->second.is_int()) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, std::string(key) + " must be an integer",
+                                         "ReplaySession::from_json_verified"});
+        }
+        const std::int64_t v = it->second.as_int();
+        if (v < lo || v > hi) {
+            return std::unexpected(Error{FailureKind::ParserBoundFailure, std::string(key) + " out of allowed bounds",
+                                         "ReplaySession::from_json_verified"});
+        }
+        out_val = v;
+        return true;
+    };
+
+    static constexpr std::int64_t kMaxReplayEndTick = 86'400'000LL; // 24 h of simulated ticks (1 tick = 1 ms)
+    static constexpr std::int64_t kMaxReplaySteps = 1'000'000LL;
+    static constexpr std::size_t kMaxReplayCommands = 100'000u;
+    static constexpr std::size_t kMaxReplayCheckpoints = 10'000u;
+
+    std::int64_t hist_v = 200, step_v = 50, end_v = 0;
+    if (auto r = read_bounded_int("history_years", 200, 1, 5000, hist_v); !r) return std::unexpected(r.error());
+    if (auto r = read_bounded_int("fixed_step_ms", 50, 1, 10000, step_v); !r) return std::unexpected(r.error());
+    if (auto r = read_bounded_int("end_tick", 0, 0, kMaxReplayEndTick, end_v); !r) return std::unexpected(r.error());
+    if (end_v / step_v > kMaxReplaySteps) {
+        return std::unexpected(Error{FailureKind::ParserBoundFailure,
+                                     "replay step count (end_tick / fixed_step_ms) exceeds limit",
+                                     "ReplaySession::from_json_verified"});
+    }
+    s.history_years = static_cast<std::uint32_t>(hist_v);
+    s.fixed_step_ms = static_cast<std::int32_t>(step_v);
+    s.end_tick = WorldTime{end_v};
 
     if (!decode_hash32("identity_hash", s.identity_hash) || !decode_hash32("gameplay_hash", s.gameplay_hash) ||
         !decode_hash32("expected_final_hash", s.expected_final_hash)) {
@@ -800,13 +844,41 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                                      "ReplaySession::from_json_verified"});
     }
 
-    if (p.count("commands") && p.at("commands").is_array()) {
-        for (const auto& item : p.at("commands").as_array()) {
-            if (!item.is_object()) continue;
+    if (auto it_cmds = p.find("commands"); it_cmds != p.end()) {
+        if (!it_cmds->second.is_array()) {
+            return std::unexpected(
+                Error{FailureKind::SchemaFailure, "commands must be an array", "ReplaySession::from_json_verified"});
+        }
+        const auto& arr = it_cmds->second.as_array();
+        if (arr.size() > kMaxReplayCommands) {
+            return std::unexpected(Error{FailureKind::ParserBoundFailure, "replay commands exceed limit",
+                                         "ReplaySession::from_json_verified"});
+        }
+        s.commands.reserve(arr.size());
+        for (const auto& item : arr) {
+            if (!item.is_object()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "replay command entry must be object",
+                                             "ReplaySession::from_json_verified"});
+            }
             const auto& co = item.as_object();
             RecordedCommand rc{};
-            rc.at_tick = WorldTime{co.count("at_tick") ? co.at("at_tick").as_int(0) : 0};
-            rc.command_type = co.count("type") ? co.at("type").as_string() : "";
+            auto it_t = co.find("at_tick");
+            if (it_t != co.end() && !it_t->second.is_int()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "command at_tick must be int",
+                                             "ReplaySession::from_json_verified"});
+            }
+            const std::int64_t cmd_tick = (it_t != co.end()) ? it_t->second.as_int(0) : 0;
+            if (cmd_tick < 0 || cmd_tick > s.end_tick.ticks) {
+                return std::unexpected(Error{FailureKind::ParserBoundFailure, "command at_tick out of range",
+                                             "ReplaySession::from_json_verified"});
+            }
+            rc.at_tick = WorldTime{cmd_tick};
+            auto it_ty = co.find("type");
+            if (it_ty == co.end() || !it_ty->second.is_string() || it_ty->second.as_string().empty()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "command type must be non-empty string",
+                                             "ReplaySession::from_json_verified"});
+            }
+            rc.command_type = it_ty->second.as_string();
             rc.arg0 = co.count("arg0") ? co.at("arg0").as_int(0) : 0;
             rc.arg1 = co.count("arg1") ? co.at("arg1").as_int(0) : 0;
             rc.arg2 = co.count("arg2") ? co.at("arg2").as_int(0) : 0;
@@ -814,13 +886,32 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             rc.chunk.x = co.count("cx") ? co.at("cx").as_int(0) : 0;
             rc.chunk.y = co.count("cy") ? co.at("cy").as_int(0) : 0;
             rc.chunk.z = co.count("cz") ? co.at("cz").as_int(0) : 0;
-            if (co.count("tag") && co.at("tag").is_string()) rc.tag = co.at("tag").as_string();
+            if (auto it_tag = co.find("tag"); it_tag != co.end()) {
+                if (!it_tag->second.is_string()) {
+                    return std::unexpected(Error{FailureKind::SchemaFailure, "command tag must be string",
+                                                 "ReplaySession::from_json_verified"});
+                }
+                rc.tag = it_tag->second.as_string();
+            }
             s.commands.push_back(std::move(rc));
         }
     }
-    if (p.count("checkpoints") && p.at("checkpoints").is_array()) {
-        for (const auto& item : p.at("checkpoints").as_array()) {
-            if (!item.is_object()) continue;
+    if (auto it_cps = p.find("checkpoints"); it_cps != p.end()) {
+        if (!it_cps->second.is_array()) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "checkpoints must be an array",
+                                         "ReplaySession::from_json_verified"});
+        }
+        const auto& carr = it_cps->second.as_array();
+        if (carr.size() > kMaxReplayCheckpoints) {
+            return std::unexpected(Error{FailureKind::ParserBoundFailure, "replay checkpoints exceed limit",
+                                         "ReplaySession::from_json_verified"});
+        }
+        s.checkpoints.reserve(carr.size());
+        for (const auto& item : carr) {
+            if (!item.is_object()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "replay checkpoint entry must be object",
+                                             "ReplaySession::from_json_verified"});
+            }
             const auto& cpo = item.as_object();
             auto it_h = cpo.find("state_hash");
             if (it_h == cpo.end() || !it_h->second.is_string()) {
@@ -832,8 +923,18 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                 return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash length",
                                              "ReplaySession::from_json_verified"});
             }
+            auto it_ct = cpo.find("at_tick");
+            if (it_ct != cpo.end() && !it_ct->second.is_int()) {
+                return std::unexpected(Error{FailureKind::SchemaFailure, "checkpoint at_tick must be int",
+                                             "ReplaySession::from_json_verified"});
+            }
+            const std::int64_t cp_tick = (it_ct != cpo.end()) ? it_ct->second.as_int(0) : 0;
+            if (cp_tick < 0 || cp_tick > s.end_tick.ticks) {
+                return std::unexpected(Error{FailureKind::ParserBoundFailure, "checkpoint at_tick out of range",
+                                             "ReplaySession::from_json_verified"});
+            }
             ReplayCheckpoint cp{};
-            cp.at_tick = WorldTime{cpo.count("at_tick") ? cpo.at("at_tick").as_int(0) : 0};
+            cp.at_tick = WorldTime{cp_tick};
             std::copy(hb->begin(), hb->end(), cp.state_hash.begin());
             s.checkpoints.push_back(cp);
         }
@@ -854,14 +955,24 @@ bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* 
 }
 
 Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path& path) {
-    std::ifstream ifs(path, std::ios::binary);
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
         return std::unexpected(Error{FailureKind::InputValidationFailure,
                                      "failed to open replay file: " + path.string(), "ReplaySession::load_from_file"});
     }
-    std::ostringstream oss;
-    oss << ifs.rdbuf();
-    return from_json_verified(oss.str());
+    const auto sz = ifs.tellg();
+    const ParserLimits limits{};
+    if (sz < 0 || static_cast<std::uint64_t>(sz) > limits.max_json_bytes) {
+        return std::unexpected(Error{FailureKind::ParserBoundFailure,
+                                     "replay file exceeds max_json_bytes limit", "ReplaySession::load_from_file"});
+    }
+    std::string text(static_cast<std::size_t>(sz), '\0');
+    ifs.seekg(0, std::ios::beg);
+    if (!text.empty() && !ifs.read(text.data(), static_cast<std::streamsize>(text.size()))) {
+        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "failed to read replay file",
+                                     "ReplaySession::load_from_file"});
+    }
+    return from_json_verified(text);
 }
 
 ReplayVerificationResult run_verified_replay(const ReplaySession& session) {

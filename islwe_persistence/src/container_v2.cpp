@@ -4,29 +4,119 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 
 #ifdef _WIN32
 #include <io.h>
+#include <windows.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
 namespace islwe::persistence {
 
+Blake3Hash default_content_manifest_hash() noexcept {
+    static const Blake3Hash kHash =
+        blake3_hash("ISLWE/CONTENT-MANIFEST/v2.3.0|rocks=12|goods=18|species=12|recipes=27|materials=12");
+    return kHash;
+}
+
+Blake3Hash default_generator_bundle_hash() noexcept {
+    static const Blake3Hash kHash =
+        blake3_hash("ISLWE/GENERATOR-BUNDLE/v2.3.0|geology=6|sdf=v2|surfacenets=qef|checkpoint=WLD3");
+    return kHash;
+}
+
 namespace {
+
+inline constexpr std::uint32_t kIdentityBlockMagic = 0x44495749u; // ASCII "IWID"
+inline constexpr std::uint32_t kWld2Magic = 0x574C4432u;          // ASCII "WLD2" (v2.2.0 legacy read)
+inline constexpr std::uint32_t kWld3Magic = 0x574C4433u;          // ASCII "WLD3" (v2.3.0 complete)
+inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u;   // ASCII "PLS1"
+
+inline bool is_all_zero_hash(const std::uint8_t* p) noexcept {
+    for (std::size_t i = 0; i < 32u; ++i) {
+        if (p[i] != 0u) return false;
+    }
+    return true;
+}
+
+inline bool is_all_zero_hash(const Blake3Hash& h) noexcept {
+    return is_all_zero_hash(h.data());
+}
 
 inline std::uint64_t align8(std::uint64_t v) noexcept {
     return (v + 7ull) & ~7ull;
 }
 
-inline void flush_and_sync(std::FILE* fp) noexcept {
-    if (!fp) return;
-    std::fflush(fp);
+inline std::FILE* open_file_binary(const std::filesystem::path& path, const char* mode) noexcept {
 #ifdef _WIN32
-    (void)_commit(_fileno(fp));
+    wchar_t wmode[8]{};
+    std::size_t i = 0;
+    while (mode[i] != '\0' && i + 1u < 8u) {
+        wmode[i] = static_cast<wchar_t>(mode[i]);
+        ++i;
+    }
+    return _wfopen(path.c_str(), wmode);
 #else
-    (void)fsync(fileno(fp));
+    return std::fopen(path.c_str(), mode);
+#endif
+}
+
+inline bool file_seek64(std::FILE* fp, std::int64_t offset, int origin) noexcept {
+    if (!fp) return false;
+#ifdef _WIN32
+    return _fseeki64(fp, offset, origin) == 0;
+#else
+    return fseeko(fp, static_cast<off_t>(offset), origin) == 0;
+#endif
+}
+
+inline bool file_tell64(std::FILE* fp, std::uint64_t& out) noexcept {
+    if (!fp) return false;
+#ifdef _WIN32
+    const std::int64_t pos = _ftelli64(fp);
+#else
+    const off_t pos = ftello(fp);
+#endif
+    if (pos < 0) return false;
+    out = static_cast<std::uint64_t>(pos);
+    return true;
+}
+
+inline bool flush_and_sync(std::FILE* fp) noexcept {
+    if (!fp) return false;
+    if (std::fflush(fp) != 0) return false;
+#ifdef _WIN32
+    return _commit(_fileno(fp)) == 0;
+#else
+    return fsync(fileno(fp)) == 0;
+#endif
+}
+
+inline bool sync_parent_directory(const std::filesystem::path& path) noexcept {
+#ifdef _WIN32
+    (void)path;
+    return true;
+#else
+    const std::filesystem::path dir = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+    const int fd = open(dir.c_str(), O_RDONLY);
+    if (fd < 0) return false;
+    const bool ok = (fsync(fd) == 0);
+    close(fd);
+    return ok;
+#endif
+}
+
+inline bool atomic_replace_file(const std::filesystem::path& tmp_path, const std::filesystem::path& dst_path) noexcept {
+#ifdef _WIN32
+    return MoveFileExW(tmp_path.c_str(), dst_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    if (std::rename(tmp_path.c_str(), dst_path.c_str()) != 0) return false;
+    (void)sync_parent_directory(dst_path);
+    return true;
 #endif
 }
 
@@ -52,7 +142,11 @@ inline std::array<std::uint8_t, 192> serialize_header(const FileHeaderV2& h) noe
     return b;
 }
 
-inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b) {
+inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b,
+                                               bool* out_unsupported_version = nullptr,
+                                               std::uint32_t* out_version = nullptr) {
+    if (out_unsupported_version) *out_unsupported_version = false;
+    if (out_version) *out_version = 0u;
     if (b.size() < 192u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "header too short", "container_v2"});
     }
@@ -77,17 +171,28 @@ inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b) 
     h.header_crc32c = decode_u32_le(b.data() + 0x0B8);
     h.reserved_trailer = decode_u32_le(b.data() + 0x0BC);
 
-    if (h.container_version != kContainerVersionV2 || h.header_size != 192u || h.endian_marker != kEndianMarkerV2) {
+    const std::uint32_t expected_crc = crc32c(b.subspan(0, 0x0B8));
+    if (h.container_version != kContainerVersionV2) {
+        if (out_version) *out_version = h.container_version;
+        if (h.header_crc32c == expected_crc && out_unsupported_version) {
+            *out_unsupported_version = true;
+        }
+        return std::unexpected(Error{FailureKind::SchemaFailure,
+                                     "unsupported container version " + std::to_string(h.container_version) +
+                                         " (expected 2)",
+                                     "container_v2"});
+    }
+    if (h.header_size != 192u || h.endian_marker != kEndianMarkerV2) {
         return std::unexpected(Error{FailureKind::SchemaFailure, "invalid header fields", "container_v2"});
     }
     for (std::uint8_t z : h.reserved) {
-        if (z != 0u)
+        if (z != 0u) {
             return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved bytes", "container_v2"});
+        }
     }
     if (h.reserved_trailer != 0u) {
         return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved trailer", "container_v2"});
     }
-    const std::uint32_t expected_crc = crc32c(b.subspan(0, 0x0B8));
     if (h.header_crc32c != expected_crc) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "header crc mismatch", "container_v2"});
     }
@@ -127,11 +232,18 @@ inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uin
     r.payload_crc32c = decode_u32_le(b.data() + 0x2C);
     std::memcpy(r.payload_hash_prefix, b.data() + 0x30, 16);
 
-    if (r.record_magic != kRecordMagicV2 || r.header_bytes != 64u || r.schema_version != 1u) {
+    if (r.record_magic != kRecordMagicV2 || r.header_bytes != 64u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "bad record header magic", "container_v2"});
     }
-    if (r.record_type < 1u || r.record_type > 6u || r.codec_id > 2u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record type or codec", "container_v2"});
+    const bool safe_to_skip = (r.flags & kRecordFlagSafeToSkip) != 0u;
+    if (r.schema_version != 1u && !safe_to_skip) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported record schema_version", "container_v2"});
+    }
+    if ((r.record_type < 1u || r.record_type > 6u) && !safe_to_skip) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record type", "container_v2"});
+    }
+    if (r.codec_id > 2u) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record codec", "container_v2"});
     }
     return r;
 }
@@ -160,15 +272,18 @@ inline std::vector<std::uint8_t> serialize_directory(const std::vector<Directory
 }
 
 inline Result<std::vector<DirectoryEntryV2>> deserialize_directory(std::span<const std::uint8_t> raw,
+                                                                   std::uint64_t file_size,
                                                                    const ParserLimits& limits) {
     if (raw.size() < 4u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "directory short", "container_v2"});
     }
     const std::uint32_t count = decode_u32_le(raw.data());
     if (count > limits.max_directory_entries) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "directory count exceeds limit", "container_v2"});
+        return std::unexpected(
+            Error{FailureKind::ParserBoundFailure, "directory count exceeds limit", "container_v2"});
     }
-    if (raw.size() != 4u + static_cast<std::size_t>(count) * 116u) {
+    const std::size_t body_bytes = raw.size() - 4u;
+    if (body_bytes / 116u != static_cast<std::size_t>(count) || (body_bytes % 116u) != 0u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "directory size mismatch", "container_v2"});
     }
     std::vector<DirectoryEntryV2> dir(count);
@@ -191,6 +306,18 @@ inline Result<std::vector<DirectoryEntryV2>> deserialize_directory(std::span<con
         e.flags = decode_u32_le(raw.data() + off + 0x50);
         std::memcpy(e.semantic_hash, raw.data() + off + 0x54, 32);
         off += 116u;
+
+        const bool safe_to_skip = (e.flags & kRecordFlagSafeToSkip) != 0u;
+        if ((e.segment_type < 1u || e.segment_type > 10u) && !safe_to_skip) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "invalid dir segment_type", "container_v2"});
+        }
+        if (e.state_class > static_cast<std::uint8_t>(world::StateClass::Presentation)) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "invalid dir state_class", "container_v2"});
+        }
+        if (e.record_offset < 192ull || (e.record_offset & 7ull) != 0ull || e.record_length < 64ull ||
+            e.record_offset > file_size || e.record_length > file_size - e.record_offset) {
+            return std::unexpected(Error{FailureKind::ChecksumFailure, "dir entry record out of bounds", "container_v2"});
+        }
     }
     return dir;
 }
@@ -222,20 +349,28 @@ inline Result<SuperblockPayloadV2> deserialize_superblock(std::span<const std::u
     return sb;
 }
 
-inline Result<std::vector<std::uint8_t>> read_file_bytes(const std::filesystem::path& path) {
-    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
-    if (!ifs) {
+inline Result<std::vector<std::uint8_t>> read_file_bytes(const std::filesystem::path& path,
+                                                         std::size_t max_bytes = 536'870'912u) {
+    std::FILE* fp = open_file_binary(path, "rb");
+    if (!fp) {
         return std::unexpected(Error{FailureKind::InputValidationFailure, "failed to open file", "container_v2"});
     }
-    const auto sz = ifs.tellg();
-    if (sz < 0) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "tellg failed", "container_v2"});
+    std::uint64_t sz = 0;
+    if (!file_seek64(fp, 0, SEEK_END) || !file_tell64(fp, sz) || !file_seek64(fp, 0, SEEK_SET)) {
+        std::fclose(fp);
+        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek/tell failed", "container_v2"});
+    }
+    if (sz > static_cast<std::uint64_t>(max_bytes)) {
+        std::fclose(fp);
+        return std::unexpected(
+            Error{FailureKind::ParserBoundFailure, "container file exceeds in-memory read limit", "container_v2"});
     }
     std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
-    ifs.seekg(0, std::ios::beg);
-    if (!data.empty() && !ifs.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) {
+    if (!data.empty() && std::fread(data.data(), 1, data.size(), fp) != data.size()) {
+        std::fclose(fp);
         return std::unexpected(Error{FailureKind::InternalInvariantFailure, "read failed", "container_v2"});
     }
+    std::fclose(fp);
     return data;
 }
 
@@ -247,7 +382,8 @@ struct DecodedRecord {
 
 inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t> file_bytes, std::uint64_t offset,
                                                     const ParserLimits& limits) {
-    if ((offset & 7ull) != 0ull || offset + 64u > file_bytes.size()) {
+    const std::uint64_t fsz = static_cast<std::uint64_t>(file_bytes.size());
+    if (offset < 192ull || (offset & 7ull) != 0ull || offset > fsz || fsz - offset < 64ull) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "record offset invalid", "container_v2"});
     }
     auto rh = deserialize_record_header(file_bytes.subspan(static_cast<std::size_t>(offset), 64u));
@@ -255,11 +391,14 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
     if (rh->raw_bytes > limits.max_record_raw_bytes) {
         return std::unexpected(Error{FailureKind::ParserBoundFailure, "record raw_bytes limit", "container_v2"});
     }
-    if (offset + 64u + rh->payload_bytes > file_bytes.size()) {
+    if (rh->payload_bytes > limits.max_record_payload_bytes) {
+        return std::unexpected(Error{FailureKind::ParserBoundFailure, "record payload_bytes limit", "container_v2"});
+    }
+    if (rh->payload_bytes > fsz - offset - 64ull) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload truncated", "container_v2"});
     }
     const auto stored =
-        file_bytes.subspan(static_cast<std::size_t>(offset + 64u), static_cast<std::size_t>(rh->payload_bytes));
+        file_bytes.subspan(static_cast<std::size_t>(offset + 64ull), static_cast<std::size_t>(rh->payload_bytes));
     if (crc32c(stored) != rh->payload_crc32c) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload crc mismatch", "container_v2"});
     }
@@ -291,17 +430,43 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
     return out;
 }
 
+inline bool ratio_exceeds_limit(std::size_t raw_bytes, std::size_t compressed_core_bytes,
+                                std::uint32_t max_ratio) noexcept {
+    if (raw_bytes == 0u || max_ratio == 0u) return false;
+    if (compressed_core_bytes == 0u) return true;
+    const std::size_t ratio = static_cast<std::size_t>(max_ratio);
+    const std::size_t max_allowed = (compressed_core_bytes > std::numeric_limits<std::size_t>::max() / ratio)
+                                        ? std::numeric_limits<std::size_t>::max()
+                                        : (compressed_core_bytes * ratio);
+    return raw_bytes > max_allowed;
+}
+
 inline Result<std::pair<std::uint64_t, std::uint64_t>>
 append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 type, std::uint64_t record_seq,
                       std::uint32_t flags, CodecIdV2 codec, std::span<const std::uint8_t> raw_payload,
-                      Blake3Hash* stored_hash_out = nullptr) {
+                      const ParserLimits& limits, Blake3Hash* stored_hash_out = nullptr) {
+    if (raw_payload.size() > limits.max_record_raw_bytes) {
+        return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw payload exceeds limit", "container_v2"});
+    }
+    CodecIdV2 chosen_codec = codec;
     std::vector<std::uint8_t> stored;
-    if (codec == CodecIdV2::None) {
+    if (chosen_codec == CodecIdV2::None) {
         stored.assign(raw_payload.begin(), raw_payload.end());
-    } else if (codec == CodecIdV2::LzBlock) {
+    } else if (chosen_codec == CodecIdV2::LzBlock) {
         stored = lz_block_compress(raw_payload);
+        if (ratio_exceeds_limit(raw_payload.size(), stored.size(), limits.max_decompression_ratio) ||
+            stored.size() > limits.max_record_payload_bytes) {
+            chosen_codec = CodecIdV2::None;
+            stored.assign(raw_payload.begin(), raw_payload.end());
+        }
     } else {
         stored = framed_lz_block_compress(raw_payload);
+        const std::size_t core_sz = (stored.size() >= 4u) ? (stored.size() - 4u) : 0u;
+        if (ratio_exceeds_limit(raw_payload.size(), core_sz, limits.max_decompression_ratio) ||
+            stored.size() > limits.max_record_payload_bytes) {
+            chosen_codec = CodecIdV2::None;
+            stored.assign(raw_payload.begin(), raw_payload.end());
+        }
     }
 
     const Blake3Hash h = blake3_hash(stored);
@@ -316,7 +481,7 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
     rh.record_sequence = record_seq;
     rh.payload_bytes = static_cast<std::uint64_t>(stored.size());
     rh.raw_bytes = static_cast<std::uint64_t>(raw_payload.size());
-    rh.codec_id = static_cast<std::uint32_t>(codec);
+    rh.codec_id = static_cast<std::uint32_t>(chosen_codec);
     rh.payload_crc32c = crc32c(stored);
     std::memcpy(rh.payload_hash_prefix, h.data(), 16u);
 
@@ -355,8 +520,14 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
     return std::make_pair(start_off, unpadded_len);
 }
 
-inline Result<std::pair<SuperblockPayloadV2, std::vector<DirectoryEntryV2>>>
-validate_superblock_at(std::span<const std::uint8_t> file_bytes, std::uint64_t sb_offset, const ParserLimits& limits) {
+struct ValidatedSuperblock {
+    SuperblockPayloadV2 sb{};
+    std::vector<DirectoryEntryV2> dir;
+    std::uint64_t max_record_seq{0};
+};
+
+inline Result<ValidatedSuperblock> validate_superblock_at(std::span<const std::uint8_t> file_bytes,
+                                                          std::uint64_t sb_offset, const ParserLimits& limits) {
     auto sb_rec = read_and_verify_record(file_bytes, sb_offset, limits);
     if (!sb_rec) return std::unexpected(sb_rec.error());
     if (sb_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
@@ -364,6 +535,15 @@ validate_superblock_at(std::span<const std::uint8_t> file_bytes, std::uint64_t s
     }
     auto sb = deserialize_superblock(sb_rec->raw_payload);
     if (!sb) return std::unexpected(sb.error());
+
+    if (sb->directory_record_offset < 192ull || sb->directory_record_offset >= sb_offset) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory offset out of range", "container_v2"});
+    }
+    if (sb->prev_superblock_offset != 0ull &&
+        (sb->prev_superblock_offset < 192ull || (sb->prev_superblock_offset & 7ull) != 0ull ||
+         sb->prev_superblock_offset >= sb_offset)) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "prev superblock offset invalid", "container_v2"});
+    }
 
     auto dir_rec = read_and_verify_record(file_bytes, sb->directory_record_offset, limits);
     if (!dir_rec) return std::unexpected(dir_rec.error());
@@ -374,14 +554,154 @@ validate_superblock_at(std::span<const std::uint8_t> file_bytes, std::uint64_t s
     if (std::memcmp(dir_hash.data(), sb->directory_hash, 32u) != 0) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "directory hash mismatch", "container_v2"});
     }
-    auto dir = deserialize_directory(dir_rec->raw_payload, limits);
+    auto dir = deserialize_directory(dir_rec->raw_payload, static_cast<std::uint64_t>(file_bytes.size()), limits);
     if (!dir) return std::unexpected(dir.error());
 
     const Blake3Hash chk_hash = SaveContainer::compute_world_checkpoint_hash(*dir);
     if (std::memcmp(chk_hash.data(), sb->world_checkpoint_hash, 32u) != 0) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "checkpoint hash mismatch", "container_v2"});
     }
-    return std::make_pair(*sb, std::move(*dir));
+    ValidatedSuperblock out{};
+    out.sb = *sb;
+    out.dir = std::move(*dir);
+    out.max_record_seq = std::max(sb_rec->header.record_sequence, dir_rec->header.record_sequence);
+    return out;
+}
+
+struct RecoveredIdentity {
+    std::uint8_t world_id[16]{};
+    std::uint8_t master_seed[16]{};
+    std::uint8_t content_manifest_hash[32]{};
+    std::uint8_t generator_bundle_hash[32]{};
+};
+
+inline bool decode_hex_fixed(const std::string& hex, std::uint8_t* dst, std::size_t len) {
+    auto b = hex_decode(hex);
+    if (!b || b->size() != len) return false;
+    std::memcpy(dst, b->data(), len);
+    return true;
+}
+
+inline Result<DecodedRecord> verify_directory_segment(std::span<const std::uint8_t> file_bytes,
+                                                      const DirectoryEntryV2& e, const ParserLimits& limits) {
+    auto rec = read_and_verify_record(file_bytes, e.record_offset, limits);
+    if (!rec) return std::unexpected(rec.error());
+    if (rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Segment)) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "directory entry does not point to segment",
+                                     "container_v2"});
+    }
+    if (64ull + rec->header.payload_bytes != e.record_length) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment record_length mismatch", "container_v2"});
+    }
+    if (std::memcmp(rec->stored_hash.data(), e.payload_hash, 32u) != 0) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment stored hash mismatch", "container_v2"});
+    }
+    const Blake3Hash sem = blake3_hash(rec->raw_payload);
+    if (std::memcmp(sem.data(), e.semantic_hash, 32u) != 0) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment semantic hash mismatch", "container_v2"});
+    }
+    return rec;
+}
+
+inline bool try_recover_identity_from_records(std::span<const std::uint8_t> bytes,
+                                              const std::vector<DirectoryEntryV2>& dir,
+                                              const SuperblockPayloadV2& best_sb, std::uint64_t best_sb_off,
+                                              const ParserLimits& limits, RecoveredIdentity& out) {
+    // 1. Authenticated RuleConfig segment carrying embedded container identity fields
+    for (const auto& e : dir) {
+        if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::RuleConfig)) continue;
+        auto rec = verify_directory_segment(bytes, e, limits);
+        if (!rec) continue;
+        const std::string_view sv(reinterpret_cast<const char*>(rec->raw_payload.data()), rec->raw_payload.size());
+        auto parsed = parse_json(sv, limits);
+        if (!parsed || !parsed->is_object()) continue;
+        const auto& obj = parsed->as_object();
+        auto it_wid = obj.find("container_world_id_hex");
+        auto it_seed = obj.find("container_master_seed_hex");
+        auto it_cmh = obj.find("container_content_manifest_hash_hex");
+        auto it_gbh = obj.find("container_generator_bundle_hash_hex");
+        if (it_wid != obj.end() && it_seed != obj.end() && it_cmh != obj.end() && it_gbh != obj.end() &&
+            it_wid->second.is_string() && it_seed->second.is_string() && it_cmh->second.is_string() &&
+            it_gbh->second.is_string()) {
+            if (decode_hex_fixed(it_wid->second.as_string(), out.world_id, 16u) &&
+                decode_hex_fixed(it_seed->second.as_string(), out.master_seed, 16u) &&
+                decode_hex_fixed(it_cmh->second.as_string(), out.content_manifest_hash, 32u) &&
+                decode_hex_fixed(it_gbh->second.as_string(), out.generator_bundle_hash, 32u)) {
+                return true;
+            }
+        }
+    }
+
+    // 2. Authenticated WLD3 Checkpoint segment carrying embedded identity header
+    for (const auto& e : dir) {
+        if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) continue;
+        auto rec = verify_directory_segment(bytes, e, limits);
+        if (!rec || rec->raw_payload.size() < 4u + 16u + 16u + 32u + 32u) continue;
+        if (decode_u32_le(rec->raw_payload.data()) == kWld3Magic) {
+            std::memcpy(out.world_id, rec->raw_payload.data() + 4u, 16u);
+            std::memcpy(out.master_seed, rec->raw_payload.data() + 20u, 16u);
+            std::memcpy(out.content_manifest_hash, rec->raw_payload.data() + 36u, 32u);
+            std::memcpy(out.generator_bundle_hash, rec->raw_payload.data() + 68u, 32u);
+            return true;
+        }
+    }
+
+    // 3. Authenticated TxBegin record carrying embedded 100-byte "IWID" identity footer
+    if (best_sb_off >= 192ull + 64ull) {
+        const std::uint64_t start_scan = align8(best_sb_off - 64ull) -
+                                         ((align8(best_sb_off - 64ull) > best_sb_off - 64ull) ? 8ull : 0ull);
+        for (std::uint64_t off = start_scan; off >= 192ull;) {
+            if (off + 64ull <= bytes.size() && decode_u32_le(bytes.data() + off) == kRecordMagicV2 &&
+                decode_u16_le(bytes.data() + off + 4u) == static_cast<std::uint16_t>(RecordTypeV2::TxBegin)) {
+                auto rec = read_and_verify_record(bytes, off, limits);
+                if (rec && rec->raw_payload.size() >= 116u) {
+                    const std::uint64_t tx_seq = decode_u64_le(rec->raw_payload.data());
+                    const std::uint32_t id_magic = decode_u32_le(rec->raw_payload.data() + 16u);
+                    if (tx_seq <= best_sb.committed_tx_seq && id_magic == kIdentityBlockMagic) {
+                        std::memcpy(out.world_id, rec->raw_payload.data() + 20u, 16u);
+                        std::memcpy(out.master_seed, rec->raw_payload.data() + 36u, 16u);
+                        std::memcpy(out.content_manifest_hash, rec->raw_payload.data() + 52u, 32u);
+                        std::memcpy(out.generator_bundle_hash, rec->raw_payload.data() + 84u, 32u);
+                        return true;
+                    }
+                }
+            }
+            if (off < 192ull + 8ull) break;
+            off -= 8ull;
+        }
+    }
+
+    // 4. Legacy v2.2.0 torn-header salvage (cryptographically cross-checked: derive(master_seed) == world_id)
+    if (bytes.size() >= 192u && std::memcmp(bytes.data(), kFileMagicV2.data(), 8u) == 0 &&
+        decode_u32_le(bytes.data() + 0x008) == kContainerVersionV2 &&
+        decode_u32_le(bytes.data() + 0x00C) == 192u &&
+        decode_u32_le(bytes.data() + 0x014) == kEndianMarkerV2) {
+        const WorldId cand_wid = decode_stable_id_le(bytes.data() + 0x018);
+        Seed128 cand_seed{};
+        std::memcpy(cand_seed.data(), bytes.data() + 0x028, 16u);
+        const WorldKey wk = derive_world_key(cand_seed);
+        const WorldId expected_wid = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
+        if (!cand_wid.is_null() && cand_wid == expected_wid) {
+            bool matches_dir = true;
+            for (const auto& e : dir) {
+                if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) {
+                    if (decode_stable_id_le(e.scope_id) != cand_wid) {
+                        matches_dir = false;
+                        break;
+                    }
+                }
+            }
+            if (matches_dir) {
+                std::memcpy(out.world_id, bytes.data() + 0x018, 16u);
+                std::memcpy(out.master_seed, bytes.data() + 0x028, 16u);
+                std::memcpy(out.content_manifest_hash, bytes.data() + 0x038, 32u);
+                std::memcpy(out.generator_bundle_hash, bytes.data() + 0x058, 32u);
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -423,6 +743,13 @@ Blake3Hash SaveContainer::world_checkpoint_hash() const noexcept {
     return out;
 }
 
+Result<std::vector<std::uint8_t>> SaveContainer::load_backing_bytes() const {
+    if (in_memory_) {
+        return memory_backing_;
+    }
+    return read_file_bytes(path_);
+}
+
 Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& path, WorldId world_id,
                                                 const Seed128& master_seed, const Blake3Hash& content_manifest_hash,
                                                 const Blake3Hash& generator_bundle_hash) {
@@ -431,8 +758,15 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
         std::filesystem::create_directories(path.parent_path(), ec);
     }
 
+    const Blake3Hash cmh =
+        is_all_zero_hash(content_manifest_hash) ? default_content_manifest_hash() : content_manifest_hash;
+    const Blake3Hash gbh =
+        is_all_zero_hash(generator_bundle_hash) ? default_generator_bundle_hash() : generator_bundle_hash;
+
     SaveContainer sc{};
     sc.path_ = path;
+    sc.in_memory_ = false;
+    sc.identity_valid_ = true;
     std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
     sc.header_.container_version = kContainerVersionV2;
     sc.header_.header_size = 192u;
@@ -440,8 +774,8 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
     sc.header_.endian_marker = kEndianMarkerV2;
     encode_stable_id_le(sc.header_.world_id, world_id);
     std::memcpy(sc.header_.master_seed, master_seed.data(), 16u);
-    std::memcpy(sc.header_.content_manifest_hash, content_manifest_hash.data(), 32u);
-    std::memcpy(sc.header_.generator_bundle_hash, generator_bundle_hash.data(), 32u);
+    std::memcpy(sc.header_.content_manifest_hash, cmh.data(), 32u);
+    std::memcpy(sc.header_.generator_bundle_hash, gbh.data(), 32u);
     sc.header_.superblock_a_offset = 0ull;
     sc.header_.superblock_a_generation = 0ull;
     sc.header_.superblock_b_offset = 0ull;
@@ -452,39 +786,44 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
     const auto hdr_bytes = serialize_header(sc.header_);
     sc.header_.header_crc32c = decode_u32_le(hdr_bytes.data() + 0x0B8);
 
-    std::FILE* fp = std::fopen(path.string().c_str(), "wb");
+    std::FILE* fp = open_file_binary(path, "wb");
     if (!fp) {
         return std::unexpected(Error{FailureKind::InternalInvariantFailure, "cannot create save file", "container_v2"});
     }
-    const bool ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
-    flush_and_sync(fp);
-    std::fclose(fp);
-    if (!ok) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "header write failed", "container_v2"});
+    const bool write_ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
+    const bool sync_ok = write_ok && flush_and_sync(fp);
+    const bool close_ok = (std::fclose(fp) == 0);
+    if (!write_ok || !sync_ok || !close_ok) {
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "header write or fsync failed", "container_v2"});
     }
     return sc;
 }
 
-Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& path, const ParserLimits& limits,
-                                                   RecoveryReport* report_out) {
-    auto bytes_res = read_file_bytes(path);
-    if (!bytes_res) return std::unexpected(bytes_res.error());
-    const auto& bytes = *bytes_res;
+Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits,
+                                                     RecoveryReport* report_out) {
     if (bytes.size() < 192u) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "file smaller than 192B header", "container_v2"});
     }
 
     SaveContainer sc{};
-    sc.path_ = path;
+    sc.in_memory_ = true;
+    sc.memory_backing_.assign(bytes.begin(), bytes.end());
     sc.limits_ = limits;
 
     RecoveryReport rep{};
-    auto hdr_res = deserialize_header(bytes);
+    bool unsupported_ver_exact = false;
+    std::uint32_t seen_ver = 0u;
+    auto hdr_res = deserialize_header(bytes, &unsupported_ver_exact, &seen_ver);
+    if (unsupported_ver_exact) {
+        return std::unexpected(hdr_res.error());
+    }
+
     bool have_valid_sb = false;
+    std::uint64_t max_seen_seq = 0ull;
 
     if (hdr_res) {
         sc.header_ = *hdr_res;
-        // Try both superblock slots, preferring higher valid generation
         struct Candidate {
             std::uint64_t off;
             std::uint64_t gen;
@@ -498,47 +837,53 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
         for (const auto& c : cands) {
             if (c.off < 192ull || c.off >= bytes.size()) continue;
             auto val = validate_superblock_at(bytes, c.off, limits);
-            if (val) {
-                sc.active_sb_ = val->first;
-                sc.directory_ = std::move(val->second);
+            if (val && (c.gen == 0ull || val->sb.generation == c.gen)) {
+                sc.active_sb_ = val->sb;
+                sc.directory_ = std::move(val->dir);
                 sc.active_sb_offset_ = c.off;
+                max_seen_seq = std::max(max_seen_seq, val->max_record_seq);
                 have_valid_sb = true;
                 break;
             }
         }
-        // Empty freshly created file (no commits yet)
-        if (!have_valid_sb && sc.header_.superblock_a_offset == 0 && sc.header_.superblock_b_offset == 0 &&
-            bytes.size() == 192u) {
-            have_valid_sb = true;
-        }
     }
 
     // Reverse scan from EOF on 8-byte boundaries for valid "IWR2" Superblock records (§12.2).
-    // Runs BOTH when the 192B header is corrupt (Phase 6 torn write) AND whenever trailing bytes
-    // after the header's best superblock may hold a newer durable Phase 5 superblock.
-    const bool may_have_newer_tail_sb = (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
-                                        (have_valid_sb && sc.active_sb_offset_ + 64u + 128u + 8u <= bytes.size());
+    const bool may_have_newer_tail_sb =
+        (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
+        (have_valid_sb && sc.active_sb_offset_ <= bytes.size() &&
+         bytes.size() - sc.active_sb_offset_ >= 64u + 128u + 8u);
 
     if (may_have_newer_tail_sb && bytes.size() >= 192u + 64u + 128u) {
         std::uint64_t best_gen = have_valid_sb ? sc.active_sb_.generation : 0ull;
         std::uint64_t best_off = have_valid_sb ? sc.active_sb_offset_ : 0ull;
         SuperblockPayloadV2 best_sb{};
         std::vector<DirectoryEntryV2> best_dir;
+        std::uint64_t best_max_seq = max_seen_seq;
         bool found_better = false;
 
         const std::uint64_t stop_off = have_valid_sb ? (sc.active_sb_offset_ + 8ull) : 192ull;
         const std::uint64_t max_off =
             align8(bytes.size() - 64u) - ((align8(bytes.size() - 64u) > bytes.size() - 64u) ? 8ull : 0ull);
         for (std::uint64_t off = max_off; off >= stop_off;) {
-            if (decode_u32_le(bytes.data() + off) == kRecordMagicV2 &&
-                decode_u16_le(bytes.data() + off + 4) == static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
-                auto val = validate_superblock_at(bytes, off, limits);
-                if (val && ((!have_valid_sb && !found_better) || val->first.generation > best_gen)) {
-                    best_gen = val->first.generation;
-                    best_off = off;
-                    best_sb = val->first;
-                    best_dir = std::move(val->second);
-                    found_better = true;
+            if (decode_u32_le(bytes.data() + off) == kRecordMagicV2) {
+                const std::uint16_t rt = decode_u16_le(bytes.data() + off + 4u);
+                const std::uint64_t rseq = decode_u64_le(bytes.data() + off + 0x10);
+                if (rt == static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
+                    auto val = validate_superblock_at(bytes, off, limits);
+                    if (val) {
+                        max_seen_seq = std::max(max_seen_seq, val->max_record_seq);
+                        if ((!have_valid_sb && !found_better) || val->sb.generation > best_gen) {
+                            best_gen = val->sb.generation;
+                            best_off = off;
+                            best_sb = val->sb;
+                            best_dir = std::move(val->dir);
+                            best_max_seq = std::max(best_max_seq, val->max_record_seq);
+                            found_better = true;
+                        }
+                    }
+                } else if (rt >= 1u && rt <= 6u) {
+                    max_seen_seq = std::max(max_seen_seq, rseq);
                 }
             }
             if (off < stop_off + 8ull) break;
@@ -549,31 +894,76 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
             sc.active_sb_ = best_sb;
             sc.directory_ = std::move(best_dir);
             sc.active_sb_offset_ = best_off;
+            max_seen_seq = std::max(max_seen_seq, best_max_seq);
             rep.recovered_via_reverse_scan = true;
             have_valid_sb = true;
             if (!hdr_res) {
-                // Reconstruct valid header metadata if header was torn
-                std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
-                sc.header_.container_version = kContainerVersionV2;
-                sc.header_.header_size = 192u;
-                sc.header_.endian_marker = kEndianMarkerV2;
-                sc.header_.superblock_a_offset = best_off;
-                sc.header_.superblock_a_generation = best_gen;
-                std::memset(sc.header_.reserved, 0, 32u);
-                sc.header_.reserved_trailer = 0u;
-                const auto hb = serialize_header(sc.header_);
-                sc.header_.header_crc32c = decode_u32_le(hb.data() + 0x0B8);
+                RecoveredIdentity id{};
+                if (try_recover_identity_from_records(bytes, sc.directory_, best_sb, best_off, limits, id)) {
+                    std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
+                    sc.header_.container_version = kContainerVersionV2;
+                    sc.header_.header_size = 192u;
+                    sc.header_.flags = 0u;
+                    sc.header_.endian_marker = kEndianMarkerV2;
+                    std::memcpy(sc.header_.world_id, id.world_id, 16u);
+                    std::memcpy(sc.header_.master_seed, id.master_seed, 16u);
+                    std::memcpy(sc.header_.content_manifest_hash, id.content_manifest_hash, 32u);
+                    std::memcpy(sc.header_.generator_bundle_hash, id.generator_bundle_hash, 32u);
+                    sc.header_.superblock_a_offset = best_off;
+                    sc.header_.superblock_a_generation = best_gen;
+                    sc.header_.superblock_b_offset = 0ull;
+                    sc.header_.superblock_b_generation = 0ull;
+                    std::memset(sc.header_.reserved, 0, 32u);
+                    sc.header_.reserved_trailer = 0u;
+                    const auto hb = serialize_header(sc.header_);
+                    sc.header_.header_crc32c = decode_u32_le(hb.data() + 0x0B8);
+                    sc.identity_valid_ = true;
+                    rep.identity_recovered = true;
+                } else {
+                    std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
+                    sc.header_.container_version = kContainerVersionV2;
+                    sc.header_.header_size = 192u;
+                    sc.header_.endian_marker = kEndianMarkerV2;
+                    sc.header_.superblock_a_offset = best_off;
+                    sc.header_.superblock_a_generation = best_gen;
+                    sc.identity_valid_ = false;
+                    rep.identity_recovered = false;
+                }
             }
         }
     }
 
+    // Empty container (including interrupted first commit with uncommitted trailing records, M1)
+    if (!have_valid_sb && hdr_res && sc.header_.superblock_a_offset == 0ull && sc.header_.superblock_b_offset == 0ull) {
+        have_valid_sb = true;
+        rep.truncated_uncommitted_tail = (bytes.size() > 192u);
+    }
+
     if (!have_valid_sb) {
+        if (seen_ver != 0u && seen_ver != kContainerVersionV2) {
+            return std::unexpected(Error{FailureKind::SchemaFailure,
+                                         "unsupported container version " + std::to_string(seen_ver) + " (expected 2)",
+                                         "container_v2"});
+        }
         return std::unexpected(Error{FailureKind::ChecksumFailure, "no valid superblock found", "container_v2"});
     }
 
-    // Track next record & tx sequence
+    // Validate header manifest / generator hashes (§12.1.1, M7)
+    if (sc.identity_valid_) {
+        const bool cmh_zero = is_all_zero_hash(sc.header_.content_manifest_hash);
+        const bool gbh_zero = is_all_zero_hash(sc.header_.generator_bundle_hash);
+        rep.legacy_zero_hashes = (cmh_zero && gbh_zero);
+        if (!rep.legacy_zero_hashes) {
+            const Blake3Hash def_cmh = default_content_manifest_hash();
+            const Blake3Hash def_gbh = default_generator_bundle_hash();
+            rep.manifest_hash_mismatch = (std::memcmp(sc.header_.content_manifest_hash, def_cmh.data(), 32u) != 0);
+            rep.generator_hash_mismatch = (std::memcmp(sc.header_.generator_bundle_hash, def_gbh.data(), 32u) != 0);
+        }
+    }
+
+    // Track strictly monotonic next tx & record sequence numbers
     sc.next_tx_seq_ = sc.active_sb_.committed_tx_seq + 1ull;
-    sc.next_record_seq_ = (sc.active_sb_.generation + 1ull) * 1024ull;
+    sc.next_record_seq_ = std::max<std::uint64_t>(1ull, max_seen_seq + 1ull);
 
     rep.active_generation = sc.active_sb_.generation;
     rep.active_superblock_offset = sc.active_sb_offset_;
@@ -583,44 +973,115 @@ Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& 
     return sc;
 }
 
+Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& path, const ParserLimits& limits,
+                                                   RecoveryReport* report_out) {
+    auto bytes_res = read_file_bytes(path);
+    if (!bytes_res) return std::unexpected(bytes_res.error());
+    auto sc_res = open_from_bytes(*bytes_res, limits, report_out);
+    if (!sc_res) return std::unexpected(sc_res.error());
+    sc_res->path_ = path;
+    sc_res->in_memory_ = false;
+    sc_res->memory_backing_.clear();
+    sc_res->memory_backing_.shrink_to_fit();
+    return sc_res;
+}
+
 Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<SegmentWriteSpec>& segments,
                                                               int fault_after_phase) {
-    std::FILE* fp = std::fopen(path_.string().c_str(), "r+b");
+    return commit_transaction_impl(segments, directory_, {}, fault_after_phase);
+}
+
+Result<SuperblockPayloadV2> SaveContainer::tombstone_segment(SegmentTypeV2 type, StableId scope_id) {
+    return commit_transaction_impl({}, directory_, {{type, scope_id}}, 0);
+}
+
+Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
+    const std::vector<SegmentWriteSpec>& segments, const std::vector<DirectoryEntryV2>& base_dir,
+    const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones, int fault_after_phase) {
+    if (in_memory_) {
+        return std::unexpected(
+            Error{FailureKind::InputValidationFailure, "cannot commit to in-memory container", "container_v2"});
+    }
+    if (!identity_valid_) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure,
+                                     "world identity unrecoverable from torn header; refusing commit", "container_v2"});
+    }
+
+    std::FILE* fp = open_file_binary(path_, "r+b");
     if (!fp) {
         return std::unexpected(
             Error{FailureKind::InternalInvariantFailure, "cannot open container for write", "container_v2"});
     }
-    std::fseek(fp, 0, SEEK_END);
-    std::uint64_t cur_off = static_cast<std::uint64_t>(std::ftell(fp));
+    std::uint64_t cur_off = 0;
+    if (!file_seek64(fp, 0, SEEK_END) || !file_tell64(fp, cur_off)) {
+        std::fclose(fp);
+        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek/tell end failed", "container_v2"});
+    }
     if (cur_off < 192ull) cur_off = 192ull;
 
-    const std::uint64_t tx_seq = next_tx_seq_++;
-    std::vector<std::uint8_t> tx_begin_raw(16u, 0u);
-    encode_u64_le(tx_begin_raw.data(), tx_seq);
-    encode_u64_le(tx_begin_raw.data() + 8, static_cast<std::uint64_t>(segments.size()));
+    // Work on local copies so failed commits never corrupt in-memory state (M9)
+    const std::uint64_t tx_seq = next_tx_seq_;
+    std::uint64_t local_rec_seq = next_record_seq_;
 
-    // Phase 1: TxBegin
-    auto r_begin = append_record_to_file(fp, cur_off, RecordTypeV2::TxBegin, next_record_seq_++, 0u, CodecIdV2::None,
-                                         tx_begin_raw);
+    // Phase 1: TxBegin (16B tx header + 100B "IWID" authenticated identity block for torn-header survival)
+    std::vector<std::uint8_t> tx_begin_raw;
+    tx_begin_raw.reserve(116u);
+    append_u64_le(tx_begin_raw, tx_seq);
+    append_u64_le(tx_begin_raw, static_cast<std::uint64_t>(segments.size() + tombstones.size()));
+    append_u32_le(tx_begin_raw, kIdentityBlockMagic);
+    tx_begin_raw.insert(tx_begin_raw.end(), header_.world_id, header_.world_id + 16u);
+    tx_begin_raw.insert(tx_begin_raw.end(), header_.master_seed, header_.master_seed + 16u);
+    tx_begin_raw.insert(tx_begin_raw.end(), header_.content_manifest_hash, header_.content_manifest_hash + 32u);
+    tx_begin_raw.insert(tx_begin_raw.end(), header_.generator_bundle_hash, header_.generator_bundle_hash + 32u);
+
+    auto r_begin = append_record_to_file(fp, cur_off, RecordTypeV2::TxBegin, local_rec_seq++, 0u, CodecIdV2::None,
+                                         tx_begin_raw, limits_);
     if (!r_begin) {
         std::fclose(fp);
         return std::unexpected(r_begin.error());
     }
     if (fault_after_phase == 1) {
-        std::fflush(fp);
+        (void)std::fflush(fp);
         std::fclose(fp);
         return active_sb_;
     }
 
-    // Phase 2: Segments
-    std::vector<DirectoryEntryV2> next_dir = directory_;
+    // Phase 2: Segments & Tombstones
+    std::vector<DirectoryEntryV2> next_dir = base_dir;
     std::vector<std::uint8_t> tx_hash_accum;
     append_u64_le(tx_hash_accum, tx_seq);
 
+    for (const auto& [ttype, tscope] : tombstones) {
+        std::vector<std::uint8_t> tomb_raw;
+        tomb_raw.reserve(28u);
+        append_u32_le(tomb_raw, static_cast<std::uint32_t>(ttype));
+        append_stable_id_le(tomb_raw, tscope);
+        append_u64_le(tomb_raw, tx_seq);
+        auto r_tomb = append_record_to_file(fp, cur_off, RecordTypeV2::Tombstone, local_rec_seq++, 0u, CodecIdV2::None,
+                                            tomb_raw, limits_);
+        if (!r_tomb) {
+            std::fclose(fp);
+            return std::unexpected(r_tomb.error());
+        }
+        const Blake3Hash th = blake3_hash(tomb_raw);
+        tx_hash_accum.insert(tx_hash_accum.end(), th.begin(), th.end());
+
+        std::uint8_t sid_bytes[16];
+        encode_stable_id_le(sid_bytes, tscope);
+        next_dir.erase(std::remove_if(next_dir.begin(), next_dir.end(),
+                                      [&](const DirectoryEntryV2& existing) {
+                                          return existing.segment_type == static_cast<std::uint32_t>(ttype) &&
+                                                 std::memcmp(existing.scope_id, sid_bytes, 16u) == 0;
+                                      }),
+                       next_dir.end());
+    }
+
     for (const auto& seg : segments) {
         Blake3Hash stored_hash{};
-        auto r_seg = append_record_to_file(fp, cur_off, RecordTypeV2::Segment, next_record_seq_++, seg.flags, seg.codec,
-                                           seg.raw_payload, &stored_hash);
+        // Only propagate SafeToSkip flag bit to record header if explicitly requested by seg.flags
+        const std::uint32_t rec_flags = seg.flags & kRecordFlagSafeToSkip;
+        auto r_seg = append_record_to_file(fp, cur_off, RecordTypeV2::Segment, local_rec_seq++, rec_flags, seg.codec,
+                                           seg.raw_payload, limits_, &stored_hash);
         if (!r_seg) {
             std::fclose(fp);
             return std::unexpected(r_seg.error());
@@ -641,7 +1102,6 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
 
         tx_hash_accum.insert(tx_hash_accum.end(), sem_hash.begin(), sem_hash.end());
 
-        // Replace existing entry with same (segment_type, scope_id) or append
         bool replaced = false;
         for (auto& existing : next_dir) {
             if (existing.segment_type == de.segment_type && std::memcmp(existing.scope_id, de.scope_id, 16u) == 0) {
@@ -653,7 +1113,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
         if (!replaced) next_dir.push_back(de);
     }
     if (fault_after_phase == 2) {
-        std::fflush(fp);
+        (void)std::fflush(fp);
         std::fclose(fp);
         return active_sb_;
     }
@@ -663,14 +1123,14 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     std::vector<std::uint8_t> tx_commit_raw(40u, 0u);
     encode_u64_le(tx_commit_raw.data(), tx_seq);
     std::memcpy(tx_commit_raw.data() + 8, tx_hash.data(), 32u);
-    auto r_commit = append_record_to_file(fp, cur_off, RecordTypeV2::TxCommit, next_record_seq_++, 0u, CodecIdV2::None,
-                                          tx_commit_raw);
+    auto r_commit = append_record_to_file(fp, cur_off, RecordTypeV2::TxCommit, local_rec_seq++, 0u, CodecIdV2::None,
+                                          tx_commit_raw, limits_);
     if (!r_commit) {
         std::fclose(fp);
         return std::unexpected(r_commit.error());
     }
     if (fault_after_phase == 3) {
-        std::fflush(fp);
+        (void)std::fflush(fp);
         std::fclose(fp);
         return active_sb_;
     }
@@ -678,14 +1138,14 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     // Phase 4: Directory
     const std::vector<std::uint8_t> dir_raw = serialize_directory(next_dir);
     const Blake3Hash dir_hash = blake3_hash(dir_raw);
-    auto r_dir = append_record_to_file(fp, cur_off, RecordTypeV2::Directory, next_record_seq_++, 0u,
-                                       CodecIdV2::FramedLzBlock, dir_raw);
+    auto r_dir = append_record_to_file(fp, cur_off, RecordTypeV2::Directory, local_rec_seq++, 0u,
+                                       CodecIdV2::FramedLzBlock, dir_raw, limits_);
     if (!r_dir) {
         std::fclose(fp);
         return std::unexpected(r_dir.error());
     }
     if (fault_after_phase == 4) {
-        std::fflush(fp);
+        (void)std::fflush(fp);
         std::fclose(fp);
         return active_sb_;
     }
@@ -702,13 +1162,17 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     std::memcpy(sb.world_checkpoint_hash, chk_hash.data(), 32u);
 
     const auto sb_raw = serialize_superblock(sb);
-    auto r_sb =
-        append_record_to_file(fp, cur_off, RecordTypeV2::Superblock, next_record_seq_++, 0u, CodecIdV2::None, sb_raw);
+    auto r_sb = append_record_to_file(fp, cur_off, RecordTypeV2::Superblock, local_rec_seq++, 0u, CodecIdV2::None,
+                                      sb_raw, limits_);
     if (!r_sb) {
         std::fclose(fp);
         return std::unexpected(r_sb.error());
     }
-    flush_and_sync(fp);
+    if (!flush_and_sync(fp)) {
+        std::fclose(fp);
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "superblock fsync failed", "container_v2"});
+    }
 
     if (fault_after_phase == 5) {
         // Superblock durable on disk, header NOT yet updated -> reverse scan recovers new generation.
@@ -731,26 +1195,47 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction(const std::vector<
     if (fault_after_phase == 6) {
         // Simulate torn header overwrite (corrupts CRC while Superblock on disk is intact)
         hdr_bytes[0x0B8] ^= 0xFFu;
-        std::fseek(fp, 0, SEEK_SET);
+        if (!file_seek64(fp, 0, SEEK_SET)) {
+            std::fclose(fp);
+            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+        }
         (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
-        flush_and_sync(fp);
+        (void)flush_and_sync(fp);
         std::fclose(fp);
         return sb;
     }
 
-    std::fseek(fp, 0, SEEK_SET);
+    if (fault_after_phase == 7) {
+        // Simulate total header sector wipe (all 192 bytes overwritten with 0xFF)
+        hdr_bytes.fill(0xFFu);
+        if (!file_seek64(fp, 0, SEEK_SET)) {
+            std::fclose(fp);
+            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+        }
+        (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
+        (void)flush_and_sync(fp);
+        std::fclose(fp);
+        return sb;
+    }
+
+    if (!file_seek64(fp, 0, SEEK_SET)) {
+        std::fclose(fp);
+        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+    }
     const bool hdr_ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
-    flush_and_sync(fp);
-    std::fclose(fp);
-    if (!hdr_ok) {
+    const bool sync_ok = hdr_ok && flush_and_sync(fp);
+    const bool close_ok = (std::fclose(fp) == 0);
+    if (!hdr_ok || !sync_ok || !close_ok) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "header update write failed", "container_v2"});
+            Error{FailureKind::InternalInvariantFailure, "header update write or fsync failed", "container_v2"});
     }
 
     header_ = next_hdr;
     active_sb_ = sb;
     active_sb_offset_ = r_sb->first;
     directory_ = std::move(next_dir);
+    next_tx_seq_ = tx_seq + 1ull;
+    next_record_seq_ = local_rec_seq;
     return sb;
 }
 
@@ -764,19 +1249,27 @@ Result<SuperblockPayloadV2> SaveContainer::drop_derivable_caches() {
         }
         filtered.push_back(e);
     }
-    directory_ = std::move(filtered);
-    // Commit empty segment list so updated Directory + Superblock are persisted with identical world_checkpoint_hash
-    return commit_transaction({});
+    // Pass filtered directory without mutating directory_ until commit succeeds (M9)
+    return commit_transaction_impl({}, filtered, {}, 0);
 }
 
 Result<SuperblockPayloadV2> SaveContainer::compact() {
+    if (in_memory_) {
+        return std::unexpected(
+            Error{FailureKind::InputValidationFailure, "cannot compact in-memory container", "container_v2"});
+    }
+    if (!identity_valid_) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure,
+                                     "world identity unrecoverable from torn header; refusing compact",
+                                     "container_v2"});
+    }
     auto all_live = read_all_live_segments();
     if (!all_live) return std::unexpected(all_live.error());
 
     std::filesystem::path tmp_path = path_;
     tmp_path += ".tmp";
 
-    WorldId wid = decode_stable_id_le(header_.world_id);
+    const WorldId wid = decode_stable_id_le(header_.world_id);
     Seed128 seed{};
     std::memcpy(seed.data(), header_.master_seed, 16u);
     Blake3Hash cmh{}, gbh{};
@@ -785,6 +1278,7 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
 
     auto fresh = SaveContainer::create_new(tmp_path, wid, seed, cmh, gbh);
     if (!fresh) return std::unexpected(fresh.error());
+    fresh->limits_ = limits_;
     fresh->active_sb_.generation = active_sb_.generation;
     fresh->next_tx_seq_ = next_tx_seq_;
     fresh->next_record_seq_ = next_record_seq_;
@@ -810,17 +1304,12 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
         return std::unexpected(sb_res.error());
     }
 
-    // Atomic file replacement
-    std::error_code ec;
-    std::filesystem::rename(tmp_path, path_, ec);
-    if (ec) {
-        std::filesystem::remove(path_, ec);
-        ec.clear();
-        std::filesystem::rename(tmp_path, path_, ec);
-        if (ec) {
-            return std::unexpected(
-                Error{FailureKind::InternalInvariantFailure, "atomic compact rename failed", "container_v2"});
-        }
+    // Single atomic file replacement (MoveFileExW on Win32, rename + dir fsync on POSIX — never remove original first)
+    if (!atomic_replace_file(tmp_path, path_)) {
+        std::error_code ec;
+        std::filesystem::remove(tmp_path, ec);
+        return std::unexpected(
+            Error{FailureKind::InternalInvariantFailure, "atomic compact replace failed", "container_v2"});
     }
 
     header_ = fresh->header_;
@@ -845,23 +1334,23 @@ Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type
     if (!target) {
         return std::unexpected(Error{FailureKind::InputValidationFailure, "segment not found", "container_v2"});
     }
-    auto bytes_res = read_file_bytes(path_);
+    auto bytes_res = load_backing_bytes();
     if (!bytes_res) return std::unexpected(bytes_res.error());
-    auto rec = read_and_verify_record(*bytes_res, target->record_offset, limits_);
+    auto rec = verify_directory_segment(*bytes_res, *target, limits_);
     if (!rec) return std::unexpected(rec.error());
-    if (std::memcmp(rec->stored_hash.data(), target->payload_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment stored hash mismatch", "container_v2"});
-    }
     return rec->raw_payload;
 }
 
 Result<std::vector<LoadedSegment>> SaveContainer::read_all_live_segments() const {
-    auto bytes_res = read_file_bytes(path_);
+    auto bytes_res = load_backing_bytes();
     if (!bytes_res) return std::unexpected(bytes_res.error());
     std::vector<LoadedSegment> out;
     out.reserve(directory_.size());
     for (const auto& e : directory_) {
-        auto rec = read_and_verify_record(*bytes_res, e.record_offset, limits_);
+        if ((e.segment_type < 1u || e.segment_type > 10u) && (e.flags & kRecordFlagSafeToSkip) != 0u) {
+            continue;
+        }
+        auto rec = verify_directory_segment(*bytes_res, e, limits_);
         if (!rec) return std::unexpected(rec.error());
         out.push_back(LoadedSegment{e, std::move(rec->raw_payload)});
     }
@@ -879,60 +1368,157 @@ struct BinReader {
     std::span<const std::uint8_t> buf;
     std::size_t pos{0};
 
+    [[nodiscard]] std::size_t remaining() const noexcept { return (pos <= buf.size()) ? (buf.size() - pos) : 0u; }
+
+    [[nodiscard]] bool check_count(std::uint64_t n, std::size_t min_elem_bytes,
+                                   std::uint64_t hard_cap = 1'000'000ull) const noexcept {
+        if (n > hard_cap) return false;
+        if (min_elem_bytes > 0u && n > static_cast<std::uint64_t>(remaining() / min_elem_bytes)) return false;
+        return true;
+    }
+
+    bool read_bytes(std::uint8_t* dst, std::size_t len) noexcept {
+        if (len > remaining()) return false;
+        std::memcpy(dst, buf.data() + pos, len);
+        pos += len;
+        return true;
+    }
     bool read_u8(std::uint8_t& v) noexcept {
-        if (pos + 1 > buf.size()) return false;
+        if (remaining() < 1u) return false;
         v = buf[pos++];
         return true;
     }
     bool read_u16(std::uint16_t& v) noexcept {
-        if (pos + 2 > buf.size()) return false;
+        if (remaining() < 2u) return false;
         v = decode_u16_le(buf.data() + pos);
-        pos += 2;
+        pos += 2u;
         return true;
     }
     bool read_u32(std::uint32_t& v) noexcept {
-        if (pos + 4 > buf.size()) return false;
+        if (remaining() < 4u) return false;
         v = decode_u32_le(buf.data() + pos);
-        pos += 4;
+        pos += 4u;
         return true;
     }
     bool read_i32(std::int32_t& v) noexcept {
-        if (pos + 4 > buf.size()) return false;
+        if (remaining() < 4u) return false;
         v = decode_i32_le(buf.data() + pos);
-        pos += 4;
+        pos += 4u;
         return true;
     }
     bool read_u64(std::uint64_t& v) noexcept {
-        if (pos + 8 > buf.size()) return false;
+        if (remaining() < 8u) return false;
         v = decode_u64_le(buf.data() + pos);
-        pos += 8;
+        pos += 8u;
         return true;
     }
     bool read_i64(std::int64_t& v) noexcept {
-        if (pos + 8 > buf.size()) return false;
+        if (remaining() < 8u) return false;
         v = decode_i64_le(buf.data() + pos);
-        pos += 8;
+        pos += 8u;
         return true;
     }
     bool read_id(StableId& id) noexcept {
-        if (pos + 16 > buf.size()) return false;
+        if (remaining() < 16u) return false;
         id = decode_stable_id_le(buf.data() + pos);
-        pos += 16;
+        pos += 16u;
         return true;
     }
     bool read_str(std::string& s, std::size_t max_len = 65536u) {
         std::uint32_t len = 0;
-        if (!read_u32(len) || len > max_len || pos + len > buf.size()) return false;
+        if (!read_u32(len) || len > max_len || len > remaining()) return false;
         s.assign(reinterpret_cast<const char*>(buf.data() + pos), len);
         pos += len;
         return true;
     }
 };
 
-std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w) {
+std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) {
     std::vector<std::uint8_t> b;
-    b.reserve(8192);
-    append_u32_le(b, 0x574C4432u); // "WLD2" binary world state magic
+    b.reserve(256u + ps.visited_chunks.size() * 24u);
+    append_u32_le(b, kPlayerStateMagic);
+    append_i64_le(b, ps.pos.x_mm);
+    append_i64_le(b, ps.pos.y_mm);
+    append_i64_le(b, ps.pos.z_mm);
+    append_i32_le(b, ps.yaw_mdeg);
+    append_i32_le(b, ps.pitch_mdeg);
+    b.push_back(ps.posture);
+    append_i32_le(b, ps.health_hp);
+    append_i32_le(b, ps.stamina_ms);
+    append_i32_le(b, ps.pulmonary_o2_ms);
+    append_i32_le(b, ps.body_temp_mC);
+    append_i32_le(b, ps.wetness_u16);
+    append_i32_le(b, ps.lamp_oil_mL);
+    b.push_back(static_cast<std::uint8_t>((ps.lantern_lit ? 1u : 0u) | (ps.safety_lamp_intact ? 2u : 0u)));
+    append_i32_le(b, ps.flares);
+    append_i32_le(b, ps.pitons);
+    append_i32_le(b, ps.chalk_charges);
+    append_i32_le(b, ps.shoring_timbers);
+    append_i32_le(b, ps.ore_collected);
+    append_i32_le(b, ps.flora_collected);
+    append_i32_le(b, ps.artifacts_collected);
+    append_i32_le(b, ps.maps_collected);
+    for (std::int64_t u : ps.inventory_units)
+        append_i64_le(b, u);
+    append_u64_le(b, ps.visited_chunks.size());
+    for (const auto& cc : ps.visited_chunks) {
+        append_i64_le(b, cc.x);
+        append_i64_le(b, cc.y);
+        append_i64_le(b, cc.z);
+    }
+    return b;
+}
+
+Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_t> raw) {
+    BinReader rd{raw, 0};
+    std::uint32_t magic = 0;
+    if (!rd.read_u32(magic) || magic != kPlayerStateMagic) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS1 player state magic", "container_v2"});
+    }
+    PlayerStateSnapshot ps{};
+    std::uint8_t fl = 0;
+    if (!rd.read_i64(ps.pos.x_mm) || !rd.read_i64(ps.pos.y_mm) || !rd.read_i64(ps.pos.z_mm) ||
+        !rd.read_i32(ps.yaw_mdeg) || !rd.read_i32(ps.pitch_mdeg) || !rd.read_u8(ps.posture) || ps.posture > 6u ||
+        !rd.read_i32(ps.health_hp) || !rd.read_i32(ps.stamina_ms) || !rd.read_i32(ps.pulmonary_o2_ms) ||
+        !rd.read_i32(ps.body_temp_mC) || !rd.read_i32(ps.wetness_u16) || !rd.read_i32(ps.lamp_oil_mL) ||
+        !rd.read_u8(fl) || !rd.read_i32(ps.flares) || !rd.read_i32(ps.pitons) || !rd.read_i32(ps.chalk_charges) ||
+        !rd.read_i32(ps.shoring_timbers) || !rd.read_i32(ps.ore_collected) || !rd.read_i32(ps.flora_collected) ||
+        !rd.read_i32(ps.artifacts_collected) || !rd.read_i32(ps.maps_collected)) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS1 payload", "container_v2"});
+    }
+    ps.lantern_lit = (fl & 1u) != 0u;
+    ps.safety_lamp_intact = (fl & 2u) != 0u;
+    for (auto& u : ps.inventory_units) {
+        if (!rd.read_i64(u)) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS1 inventory", "container_v2"});
+        }
+    }
+    std::uint64_t nv = 0;
+    if (!rd.read_u64(nv) || !rd.check_count(nv, 24u, 262'144ull)) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS1 visited count", "container_v2"});
+    }
+    ps.visited_chunks.resize(static_cast<std::size_t>(nv));
+    for (auto& cc : ps.visited_chunks) {
+        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS1 visited chunk", "container_v2"});
+        }
+    }
+    if (rd.pos != rd.buf.size()) {
+        return std::unexpected(Error{FailureKind::SchemaFailure, "trailing bytes in PLS1 payload", "container_v2"});
+    }
+    return ps;
+}
+
+std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w, const FileHeaderV2& hdr) {
+    std::vector<std::uint8_t> b;
+    b.reserve(16384u);
+    append_u32_le(b, kWld3Magic); // "WLD3" complete authoritative binary world state
+    // Embedded identity header (16 + 16 + 32 + 32 = 96 bytes) for torn-header self-identification
+    b.insert(b.end(), hdr.world_id, hdr.world_id + 16u);
+    b.insert(b.end(), hdr.master_seed, hdr.master_seed + 16u);
+    b.insert(b.end(), hdr.content_manifest_hash, hdr.content_manifest_hash + 32u);
+    b.insert(b.end(), hdr.generator_bundle_hash, hdr.generator_bundle_hash + 32u);
+
     append_str_le(b, w.Omega.rules.identity.preset_id);
     append_u32_le(b, w.Omega.rules.identity.generator_epoch);
     append_u32_le(b, w.Omega.rules.identity.history_years);
@@ -948,7 +1534,7 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     b.push_back(w.Omega.rules.gameplay.enable_rescue_expeditions ? 1u : 0u);
     append_i64_le(b, w.Omega.now.ticks);
 
-    // Hcal
+    // Hcal (chambers, conduits, surge_grids, gas_grids, scalars)
     append_u64_le(b, w.Hcal.chambers.size());
     for (const auto& ch : w.Hcal.chambers) {
         append_stable_id_le(b, ch.id);
@@ -968,6 +1554,47 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         for (int z = 0; z < 3; ++z)
             for (int s = 0; s < 8; ++s)
                 append_i64_le(b, ch.gas_umol[z][s]);
+    }
+    append_u64_le(b, w.Hcal.conduits.size());
+    for (const auto& cd : w.Hcal.conduits) {
+        append_u32_le(b, cd.node_a);
+        append_u32_le(b, cd.node_b);
+        b.push_back(static_cast<std::uint8_t>(cd.model));
+        append_i64_le(b, cd.crest_y_mm);
+        append_i64_le(b, cd.conductance);
+        append_u16_le(b, cd.aperture_u16);
+        append_i64_le(b, cd.air_conductance);
+        append_i64_le(b, cd.last_water_flux_mL);
+        append_i64_le(b, cd.last_air_flux_mL);
+    }
+    append_u64_le(b, w.Hcal.surge_grids.size());
+    for (const auto& [cc, sg] : w.Hcal.surge_grids) {
+        append_i64_le(b, cc.x);
+        append_i64_le(b, cc.y);
+        append_i64_le(b, cc.z);
+        append_u32_le(b, sg.target_sump_node);
+        b.push_back(sg.active ? 1u : 0u);
+        for (std::size_t i = 0; i < sg.floor_mm.size(); ++i) {
+            append_i32_le(b, sg.floor_mm[i]);
+            append_i64_le(b, sg.water_mL[i]);
+            append_i32_le(b, sg.flux_n_mL[i]);
+            append_i32_le(b, sg.flux_s_mL[i]);
+            append_i32_le(b, sg.flux_e_mL[i]);
+            append_i32_le(b, sg.flux_w_mL[i]);
+        }
+    }
+    append_u64_le(b, w.Hcal.gas_grids.size());
+    for (const auto& [cc, gg] : w.Hcal.gas_grids) {
+        append_i64_le(b, cc.x);
+        append_i64_le(b, cc.y);
+        append_i64_le(b, cc.z);
+        append_u32_le(b, gg.parent_chamber_idx);
+        append_i32_le(b, gg.draft_vx_mm_s);
+        append_i32_le(b, gg.draft_vz_mm_s);
+        b.push_back(gg.active ? 1u : 0u);
+        for (const auto& cell : gg.gas_umol)
+            for (std::int64_t m : cell)
+                append_i64_le(b, m);
     }
     append_i64_le(b, w.Hcal.barometric_phase_ticks);
     append_i64_le(b, w.Hcal.conserved_vapor_sink_mL);
@@ -993,6 +1620,16 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             append_u32_le(b, e.flags);
             append_i64_le(b, e.tick);
         }
+    }
+    append_u64_le(b, w.Dcal.sluice_apertures.size());
+    for (const auto& [sid, ap] : w.Dcal.sluice_apertures) {
+        append_stable_id_le(b, sid);
+        append_u16_le(b, ap);
+    }
+    append_u64_le(b, w.Dcal.door_states.size());
+    for (const auto& [sid, open] : w.Dcal.door_states) {
+        append_stable_id_le(b, sid);
+        b.push_back(open ? 1u : 0u);
     }
     append_u64_le(b, w.Dcal.chalk_blazes.size());
     for (const auto& cb : w.Dcal.chalk_blazes) {
@@ -1032,7 +1669,7 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_u32_le(b, a.priority);
     }
 
-    // E (Entities)
+    // E (Entities — complete fields including velocity, orientation, lamp, inventory)
     append_u64_le(b, w.E.entities.size());
     for (const auto& e : w.E.entities) {
         append_stable_id_le(b, e.id);
@@ -1041,13 +1678,23 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, e.pos.x_mm);
         append_i64_le(b, e.pos.y_mm);
         append_i64_le(b, e.pos.z_mm);
+        append_i64_le(b, e.vel_mm_s.x);
+        append_i64_le(b, e.vel_mm_s.y);
+        append_i64_le(b, e.vel_mm_s.z);
+        append_i32_le(b, e.yaw_mdeg);
+        append_i32_le(b, e.pitch_mdeg);
         b.push_back(e.posture);
         append_i32_le(b, e.health_hp);
+        append_i32_le(b, e.stamina_ms);
         append_i32_le(b, e.pulmonary_o2_ms);
+        b.push_back(static_cast<std::uint8_t>((e.lantern_lit ? 1u : 0u) | (e.safety_lamp_intact ? 2u : 0u)));
+        append_stable_id_le(b, e.faction_id);
+        for (std::int64_t u : e.inventory_units)
+            append_i64_le(b, u);
         append_i64_le(b, e.credits);
     }
 
-    // Theta (History + Artifacts)
+    // Theta (History + Artifacts including event_chain)
     append_u64_le(b, w.Theta.next_seq);
     append_u64_le(b, w.Theta.events.size());
     for (const auto& ev : w.Theta.events) {
@@ -1076,9 +1723,12 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, art.current_pos_mm.x);
         append_i64_le(b, art.current_pos_mm.y);
         append_i64_le(b, art.current_pos_mm.z);
+        append_u64_le(b, art.event_chain.size());
+        for (std::uint64_t seq : art.event_chain)
+            append_u64_le(b, seq);
     }
 
-    // Kappa
+    // Kappa (beliefs, complete parchment maps, visited_chunks, in_flight_rumors)
     append_u64_le(b, w.Kappa.agent_knowledge.size());
     for (const auto& [aid, ak] : w.Kappa.agent_knowledge) {
         append_stable_id_le(b, aid);
@@ -1098,8 +1748,33 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
             append_stable_id_le(b, mp.map_id);
             append_stable_id_le(b, mp.author_id);
             append_i64_le(b, mp.authored_at.ticks);
+            append_u64_le(b, mp.known_chunks.size());
+            for (const auto& kc : mp.known_chunks) {
+                append_i64_le(b, kc.x);
+                append_i64_le(b, kc.y);
+                append_i64_le(b, kc.z);
+            }
+            append_u64_le(b, mp.annotations.size());
+            for (const auto& ann : mp.annotations)
+                append_str_le(b, ann);
             b.push_back(mp.contains_outdated_drift ? 1u : 0u);
         }
+        append_u64_le(b, ak.visited_chunks.size());
+        for (const auto& vc : ak.visited_chunks) {
+            append_i64_le(b, vc.x);
+            append_i64_le(b, vc.y);
+            append_i64_le(b, vc.z);
+        }
+    }
+    append_u64_le(b, w.Kappa.in_flight_rumors.size());
+    for (const auto& rm : w.Kappa.in_flight_rumors) {
+        append_stable_id_le(b, rm.origin_agent);
+        append_str_le(b, rm.claim);
+        append_i64_le(b, rm.chunk.x);
+        append_i64_le(b, rm.chunk.y);
+        append_i64_le(b, rm.chunk.z);
+        append_i32_le(b, rm.hops);
+        append_i64_le(b, rm.emitted_at.ticks);
     }
 
     // Lambda
@@ -1114,6 +1789,10 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, reg.e_detritus);
         for (std::int64_t bm : reg.biomass_mg)
             append_i64_le(b, bm);
+        append_i64_le(b, reg.mycelial_vibration_tick);
+        append_i64_le(b, reg.mycelial_vibration_src.x);
+        append_i64_le(b, reg.mycelial_vibration_src.y);
+        append_i64_le(b, reg.mycelial_vibration_src.z);
     }
 
     // Xi
@@ -1142,7 +1821,7 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     }
     append_i64_le(b, w.Xi.total_crafted_recipes);
 
-    // Sigma
+    // Sigma (factions + complete expeditions with members & filed_route)
     append_u64_le(b, w.Sigma.factions.size());
     for (const auto& f : w.Sigma.factions) {
         append_stable_id_le(b, f.id);
@@ -1155,6 +1834,15 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     for (const auto& ex : w.Sigma.expeditions) {
         append_stable_id_le(b, ex.charter_id);
         append_stable_id_le(b, ex.hold_id);
+        append_u64_le(b, ex.members.size());
+        for (const auto& mem : ex.members)
+            append_stable_id_le(b, mem);
+        append_u64_le(b, ex.filed_route.size());
+        for (const auto& rc : ex.filed_route) {
+            append_i64_le(b, rc.x);
+            append_i64_le(b, rc.y);
+            append_i64_le(b, rc.z);
+        }
         append_i64_le(b, ex.departed_at.ticks);
         append_i64_le(b, ex.expected_return.ticks);
         append_i64_le(b, ex.grace_ticks);
@@ -1163,16 +1851,37 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_stable_id_le(b, ex.rescue_charter_id);
     }
 
-    // Rho
+    // Rho (all StructuralSpan rock-mechanics inputs + all ActiveFires)
     append_u64_le(b, w.Rho.spans.size());
     for (const auto& sp : w.Rho.spans) {
         append_stable_id_le(b, sp.id);
         append_i64_le(b, sp.chunk.x);
         append_i64_le(b, sp.chunk.y);
         append_i64_le(b, sp.chunk.z);
+        append_i64_le(b, sp.center_mm.x);
+        append_i64_le(b, sp.center_mm.y);
+        append_i64_le(b, sp.center_mm.z);
+        b.push_back(sp.rock_unit_id);
+        append_i32_le(b, sp.gsi);
+        append_i32_le(b, sp.sigma_ci_mpa);
+        append_i32_le(b, sp.density_kg_m3);
+        append_i32_le(b, sp.span_mm);
+        append_i32_le(b, sp.arch_thickness_mm);
+        append_i32_le(b, sp.shoring_support_mm);
+        append_i32_le(b, sp.depth_m);
         append_i64_le(b, sp.safety_factor_q16);
-        b.push_back(sp.collapsed ? 1u : 0u);
+        b.push_back(static_cast<std::uint8_t>((sp.collapsed ? 1u : 0u) | (sp.precursor_pop_emitted ? 2u : 0u) |
+                                              (sp.rockburst_triggered ? 4u : 0u)));
         append_i32_le(b, sp.iron_corrosion_u16);
+    }
+    append_u64_le(b, w.Rho.fires.size());
+    for (const auto& fi : w.Rho.fires) {
+        append_stable_id_le(b, fi.id);
+        append_u32_le(b, fi.chamber_index);
+        b.push_back(fi.gas_zone);
+        append_i64_le(b, fi.fuel_g);
+        append_i32_le(b, fi.temperature_mK);
+        b.push_back(static_cast<std::uint8_t>((fi.shielded_safety_lamp ? 1u : 0u) | (fi.active ? 2u : 0u)));
     }
 
     // Rcal
@@ -1192,16 +1901,37 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     return b;
 }
 
-Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std::span<const std::uint8_t> raw) {
+Result<world::World> deserialize_authoritative_channels(const Seed128& seed, WorldId expected_wid,
+                                                        std::span<const std::uint8_t> raw) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
-    if (!rd.read_u32(magic) || magic != 0x574C4432u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid WLD2 checkpoint magic", "container_v2"});
+    if (!rd.read_u32(magic) || (magic != kWld2Magic && magic != kWld3Magic)) {
+        return std::unexpected(
+            Error{FailureKind::SchemaFailure, "invalid WLD2/WLD3 checkpoint magic", "container_v2"});
     }
+    const bool is_wld3 = (magic == kWld3Magic);
+
+    auto fail = [](const char* msg = "invalid or truncated checkpoint payload") {
+        return std::unexpected(Error{FailureKind::SchemaFailure, msg, "container_v2"});
+    };
+
+    if (is_wld3) {
+        std::uint8_t emb_wid[16]{};
+        std::uint8_t emb_seed[16]{};
+        std::uint8_t emb_cmh[32]{};
+        std::uint8_t emb_gbh[32]{};
+        if (!rd.read_bytes(emb_wid, 16u) || !rd.read_bytes(emb_seed, 16u) || !rd.read_bytes(emb_cmh, 32u) ||
+            !rd.read_bytes(emb_gbh, 32u)) {
+            return fail("truncated WLD3 identity header");
+        }
+        if (decode_stable_id_le(emb_wid) != expected_wid || std::memcmp(emb_seed, seed.data(), 16u) != 0) {
+            return std::unexpected(
+                Error{FailureKind::ChecksumFailure, "WLD3 embedded identity mismatches header", "container_v2"});
+        }
+    }
+
     std::string preset;
-    if (!rd.read_str(preset, 128u)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "corrupt preset_id", "container_v2"});
-    }
+    if (!rd.read_str(preset, 128u)) return fail("corrupt preset_id");
     auto rules = config::resolve_rule_stack(config::is_valid_rule_preset(preset) ? preset : "default", seed);
     if (!rules) return std::unexpected(rules.error());
 
@@ -1212,7 +1942,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
         !rd.read_u32(rules->gameplay.fixed_step_ms) || !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
         !rd.read_u16(rules->gameplay.gas_emission_scale_u16) || !rd.read_u16(rules->gameplay.seismic_rate_u16) ||
         !rd.read_u8(b0) || !rd.read_u8(b1) || !rd.read_u8(b2)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated rules", "container_v2"});
+        return fail("truncated rules");
+    }
+    if (rules->gameplay.fixed_step_ms < 1u || rules->gameplay.fixed_step_ms > 10000u) {
+        return fail("invalid fixed_step_ms");
     }
     rules->gameplay.enable_firedamp_deflagration = (b0 != 0);
     rules->gameplay.enable_silt_out = (b1 != 0);
@@ -1220,17 +1953,11 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     config::recompute_hashes(*rules);
 
     world::World w = world::World::create(seed, *rules);
-    if (!rd.read_i64(w.Omega.now.ticks)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated ticks", "container_v2"});
-    }
-
-    auto fail = []() {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated WLD2 payload", "container_v2"});
-    };
+    if (!rd.read_i64(w.Omega.now.ticks)) return fail("truncated ticks");
 
     // Hcal
     std::uint64_t n = 0;
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 281u)) return fail();
     w.Hcal.chambers.resize(static_cast<std::size_t>(n));
     for (auto& ch : w.Hcal.chambers) {
         std::uint8_t fl = 0;
@@ -1247,22 +1974,74 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             for (int s = 0; s < 8; ++s)
                 if (!rd.read_i64(ch.gas_umol[z][s])) return fail();
     }
+    if (is_wld3) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 51u)) return fail();
+        w.Hcal.conduits.resize(static_cast<std::size_t>(n));
+        for (auto& cd : w.Hcal.conduits) {
+            std::uint8_t mid = 0;
+            if (!rd.read_u32(cd.node_a) || !rd.read_u32(cd.node_b) || !rd.read_u8(mid) || mid > 3u ||
+                !rd.read_i64(cd.crest_y_mm) || !rd.read_i64(cd.conductance) || !rd.read_u16(cd.aperture_u16) ||
+                !rd.read_i64(cd.air_conductance) || !rd.read_i64(cd.last_water_flux_mL) ||
+                !rd.read_i64(cd.last_air_flux_mL))
+                return fail();
+            cd.model = static_cast<world::HydraulicEdgeModelId>(mid);
+        }
+        if (!rd.read_u64(n) || !rd.check_count(n, 29u + 1024u * 28u, 4096ull)) return fail();
+        for (std::uint64_t i = 0; i < n; ++i) {
+            ChunkCoord3D cc{};
+            std::uint32_t sump = 0;
+            std::uint8_t act = 0;
+            if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u32(sump) ||
+                !rd.read_u8(act))
+                return fail();
+            auto& sg = w.Hcal.surge_grids[cc];
+            sg.chunk = cc;
+            sg.target_sump_node = sump;
+            sg.active = (act != 0u);
+            for (std::size_t c = 0; c < sg.floor_mm.size(); ++c) {
+                if (!rd.read_i32(sg.floor_mm[c]) || !rd.read_i64(sg.water_mL[c]) || !rd.read_i32(sg.flux_n_mL[c]) ||
+                    !rd.read_i32(sg.flux_s_mL[c]) || !rd.read_i32(sg.flux_e_mL[c]) || !rd.read_i32(sg.flux_w_mL[c]))
+                    return fail();
+            }
+        }
+        if (!rd.read_u64(n) || !rd.check_count(n, 37u + world::SpatialGasGrid::kCellCount * 64u, 4096ull)) return fail();
+        for (std::uint64_t i = 0; i < n; ++i) {
+            ChunkCoord3D cc{};
+            std::uint32_t parent = 0;
+            std::int32_t dvx = 0, dvz = 0;
+            std::uint8_t act = 0;
+            if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u32(parent) ||
+                !rd.read_i32(dvx) || !rd.read_i32(dvz) || !rd.read_u8(act))
+                return fail();
+            auto& gg = w.Hcal.gas_grids[cc];
+            gg.chunk = cc;
+            gg.parent_chamber_idx = parent;
+            gg.draft_vx_mm_s = dvx;
+            gg.draft_vz_mm_s = dvz;
+            gg.active = (act != 0u);
+            for (auto& cell : gg.gas_umol)
+                for (auto& m : cell)
+                    if (!rd.read_i64(m)) return fail();
+        }
+    }
     if (!rd.read_i64(w.Hcal.barometric_phase_ticks) || !rd.read_i64(w.Hcal.conserved_vapor_sink_mL) ||
         !rd.read_i64(w.Hcal.conserved_co2_sink_g))
         return fail();
 
     // Dcal
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 32u)) return fail();
     for (std::uint64_t i = 0; i < n; ++i) {
         ChunkCoord3D cc{};
         std::uint64_t ne = 0;
-        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u64(ne) || ne > 1'000'000ull)
+        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u64(ne) ||
+            !rd.check_count(ne, 67u))
             return fail();
         auto& vec = w.Dcal.sdf_edits[cc];
         vec.resize(static_cast<std::size_t>(ne));
         for (auto& e : vec) {
             std::uint8_t k = 0;
-            if (!rd.read_u8(k) || !rd.read_i64(e.local_center_mm.x) || !rd.read_i64(e.local_center_mm.y) ||
+            if (!rd.read_u8(k) || k > static_cast<std::uint8_t>(geometry::SdfEditKind::ChalkBlaze) ||
+                !rd.read_i64(e.local_center_mm.x) || !rd.read_i64(e.local_center_mm.y) ||
                 !rd.read_i64(e.local_center_mm.z) || !rd.read_i64(e.half_extents_mm.x) ||
                 !rd.read_i64(e.half_extents_mm.y) || !rd.read_i64(e.half_extents_mm.z) || !rd.read_i32(e.radius_mm) ||
                 !rd.read_u16(e.mat_id) || !rd.read_u32(e.flags) || !rd.read_i64(e.tick))
@@ -1270,7 +2049,23 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             e.kind = static_cast<geometry::SdfEditKind>(k);
         }
     }
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (is_wld3) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 18u)) return fail();
+        for (std::uint64_t i = 0; i < n; ++i) {
+            StableId sid{};
+            std::uint16_t ap = 0;
+            if (!rd.read_id(sid) || !rd.read_u16(ap)) return fail();
+            w.Dcal.sluice_apertures[sid] = ap;
+        }
+        if (!rd.read_u64(n) || !rd.check_count(n, 17u)) return fail();
+        for (std::uint64_t i = 0; i < n; ++i) {
+            StableId sid{};
+            std::uint8_t op = 0;
+            if (!rd.read_id(sid) || !rd.read_u8(op)) return fail();
+            w.Dcal.door_states[sid] = (op != 0u);
+        }
+    }
+    if (!rd.read_u64(n) || !rd.check_count(n, 76u)) return fail();
     w.Dcal.chalk_blazes.resize(static_cast<std::size_t>(n));
     for (auto& cb : w.Dcal.chalk_blazes) {
         if (!rd.read_id(cb.id) || !rd.read_i64(cb.chunk.x) || !rd.read_i64(cb.chunk.y) || !rd.read_i64(cb.chunk.z) ||
@@ -1278,7 +2073,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             !rd.read_str(cb.symbol) || !rd.read_i64(cb.tick))
             return fail();
     }
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 68u)) return fail();
     w.Dcal.guidelines.resize(static_cast<std::size_t>(n));
     for (auto& gl : w.Dcal.guidelines) {
         if (!rd.read_id(gl.id) || !rd.read_i64(gl.start_mm.x) || !rd.read_i64(gl.start_mm.y) ||
@@ -1288,7 +2083,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     }
 
     // A
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 72u)) return fail();
     w.A.anchors.resize(static_cast<std::size_t>(n));
     for (auto& a : w.A.anchors) {
         if (!rd.read_id(a.id) || !rd.read_str(a.kind) || !rd.read_i64(a.bounds.min.x) || !rd.read_i64(a.bounds.min.y) ||
@@ -1298,30 +2093,50 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     }
 
     // E
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    const std::size_t min_entity_bytes = is_wld3 ? 259u : 62u;
+    if (!rd.read_u64(n) || !rd.check_count(n, min_entity_bytes)) return fail();
     w.E.entities.resize(static_cast<std::size_t>(n));
     for (auto& e : w.E.entities) {
         std::uint8_t k = 0;
-        if (!rd.read_id(e.id) || !rd.read_u8(k) || !rd.read_str(e.tag) || !rd.read_i64(e.pos.x_mm) ||
-            !rd.read_i64(e.pos.y_mm) || !rd.read_i64(e.pos.z_mm) || !rd.read_u8(e.posture) ||
-            !rd.read_i32(e.health_hp) || !rd.read_i32(e.pulmonary_o2_ms) || !rd.read_i64(e.credits))
+        if (!rd.read_id(e.id) || !rd.read_u8(k) || k > static_cast<std::uint8_t>(world::EntityKind::GuidelineReel) ||
+            !rd.read_str(e.tag) || !rd.read_i64(e.pos.x_mm) || !rd.read_i64(e.pos.y_mm) || !rd.read_i64(e.pos.z_mm))
             return fail();
+        if (is_wld3) {
+            if (!rd.read_i64(e.vel_mm_s.x) || !rd.read_i64(e.vel_mm_s.y) || !rd.read_i64(e.vel_mm_s.z) ||
+                !rd.read_i32(e.yaw_mdeg) || !rd.read_i32(e.pitch_mdeg))
+                return fail();
+        }
+        if (!rd.read_u8(e.posture) || e.posture > 6u || !rd.read_i32(e.health_hp)) return fail();
+        if (is_wld3) {
+            if (!rd.read_i32(e.stamina_ms)) return fail();
+        }
+        if (!rd.read_i32(e.pulmonary_o2_ms)) return fail();
+        if (is_wld3) {
+            std::uint8_t lfl = 0;
+            if (!rd.read_u8(lfl) || !rd.read_id(e.faction_id)) return fail();
+            e.lantern_lit = (lfl & 1u) != 0u;
+            e.safety_lamp_intact = (lfl & 2u) != 0u;
+            for (auto& u : e.inventory_units)
+                if (!rd.read_i64(u)) return fail();
+        }
+        if (!rd.read_i64(e.credits)) return fail();
         e.kind = static_cast<world::EntityKind>(k);
     }
 
     // Theta
-    if (!rd.read_u64(w.Theta.next_seq) || !rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(w.Theta.next_seq) || !rd.read_u64(n) || !rd.check_count(n, 101u)) return fail();
     w.Theta.events.resize(static_cast<std::size_t>(n));
     for (auto& ev : w.Theta.events) {
         std::uint8_t tp = 0;
         if (!rd.read_u64(ev.sequence) || !rd.read_i64(ev.timestamp.ticks) || !rd.read_u8(tp) ||
-            !rd.read_id(ev.actor_id) || !rd.read_id(ev.target_id) || !rd.read_i64(ev.location_chunk.x) ||
-            !rd.read_i64(ev.location_chunk.y) || !rd.read_i64(ev.location_chunk.z) || !rd.read_i64(ev.location_mm.x) ||
-            !rd.read_i64(ev.location_mm.y) || !rd.read_i64(ev.location_mm.z) || !rd.read_str(ev.summary))
+            tp > static_cast<std::uint8_t>(world::WorldEventType::RoofCollapse) || !rd.read_id(ev.actor_id) ||
+            !rd.read_id(ev.target_id) || !rd.read_i64(ev.location_chunk.x) || !rd.read_i64(ev.location_chunk.y) ||
+            !rd.read_i64(ev.location_chunk.z) || !rd.read_i64(ev.location_mm.x) || !rd.read_i64(ev.location_mm.y) ||
+            !rd.read_i64(ev.location_mm.z) || !rd.read_str(ev.summary))
             return fail();
         ev.type = static_cast<world::WorldEventType>(tp);
     }
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 100u : 92u)) return fail();
     w.Theta.artifacts.resize(static_cast<std::size_t>(n));
     for (auto& art : w.Theta.artifacts) {
         if (!rd.read_id(art.artifact_id) || !rd.read_str(art.name) || !rd.read_i64(art.forged_at.ticks) ||
@@ -1330,14 +2145,21 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             !rd.read_i64(art.current_pos_mm.x) || !rd.read_i64(art.current_pos_mm.y) ||
             !rd.read_i64(art.current_pos_mm.z))
             return fail();
+        if (is_wld3) {
+            std::uint64_t ec_n = 0;
+            if (!rd.read_u64(ec_n) || !rd.check_count(ec_n, 8u, 100'000ull)) return fail();
+            art.event_chain.resize(static_cast<std::size_t>(ec_n));
+            for (auto& seq : art.event_chain)
+                if (!rd.read_u64(seq)) return fail();
+        }
     }
 
     // Kappa
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 32u)) return fail();
     for (std::uint64_t i = 0; i < n; ++i) {
         ObjectId aid{};
         std::uint64_t nb = 0, nm = 0;
-        if (!rd.read_id(aid) || !rd.read_u64(nb) || nb > 100'000ull) return fail();
+        if (!rd.read_id(aid) || !rd.read_u64(nb) || !rd.check_count(nb, 57u, 100'000ull)) return fail();
         auto& ak = w.Kappa.agent_knowledge[aid];
         ak.agent_id = aid;
         ak.beliefs.resize(static_cast<std::size_t>(nb));
@@ -1349,19 +2171,50 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
                 return fail();
             bl.stale_or_distorted = (st != 0);
         }
-        if (!rd.read_u64(nm) || nm > 100'000ull) return fail();
+        if (!rd.read_u64(nm) || !rd.check_count(nm, is_wld3 ? 57u : 41u, 100'000ull)) return fail();
         ak.maps.resize(static_cast<std::size_t>(nm));
         for (auto& mp : ak.maps) {
             std::uint8_t dr = 0;
-            if (!rd.read_id(mp.map_id) || !rd.read_id(mp.author_id) || !rd.read_i64(mp.authored_at.ticks) ||
-                !rd.read_u8(dr))
+            if (!rd.read_id(mp.map_id) || !rd.read_id(mp.author_id) || !rd.read_i64(mp.authored_at.ticks))
                 return fail();
+            if (is_wld3) {
+                std::uint64_t nkc = 0, nann = 0;
+                if (!rd.read_u64(nkc) || !rd.check_count(nkc, 24u, 100'000ull)) return fail();
+                mp.known_chunks.resize(static_cast<std::size_t>(nkc));
+                for (auto& kc : mp.known_chunks) {
+                    if (!rd.read_i64(kc.x) || !rd.read_i64(kc.y) || !rd.read_i64(kc.z)) return fail();
+                }
+                if (!rd.read_u64(nann) || !rd.check_count(nann, 4u, 100'000ull)) return fail();
+                mp.annotations.resize(static_cast<std::size_t>(nann));
+                for (auto& ann : mp.annotations) {
+                    if (!rd.read_str(ann)) return fail();
+                }
+            }
+            if (!rd.read_u8(dr)) return fail();
             mp.contains_outdated_drift = (dr != 0);
+        }
+        if (is_wld3) {
+            std::uint64_t nvc = 0;
+            if (!rd.read_u64(nvc) || !rd.check_count(nvc, 24u, 262'144ull)) return fail();
+            ak.visited_chunks.resize(static_cast<std::size_t>(nvc));
+            for (auto& vc : ak.visited_chunks) {
+                if (!rd.read_i64(vc.x) || !rd.read_i64(vc.y) || !rd.read_i64(vc.z)) return fail();
+            }
+        }
+    }
+    if (is_wld3) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 56u, 100'000ull)) return fail();
+        w.Kappa.in_flight_rumors.resize(static_cast<std::size_t>(n));
+        for (auto& rm : w.Kappa.in_flight_rumors) {
+            if (!rd.read_id(rm.origin_agent) || !rd.read_str(rm.claim) || !rd.read_i64(rm.chunk.x) ||
+                !rd.read_i64(rm.chunk.y) || !rd.read_i64(rm.chunk.z) || !rd.read_i32(rm.hops) ||
+                !rd.read_i64(rm.emitted_at.ticks))
+                return fail();
         }
     }
 
     // Lambda
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 184u : 152u)) return fail();
     for (std::uint64_t i = 0; i < n; ++i) {
         ChunkCoord3D cc{};
         if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) return fail();
@@ -1372,10 +2225,15 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             return fail();
         for (auto& bm : reg.biomass_mg)
             if (!rd.read_i64(bm)) return fail();
+        if (is_wld3) {
+            if (!rd.read_i64(reg.mycelial_vibration_tick) || !rd.read_i64(reg.mycelial_vibration_src.x) ||
+                !rd.read_i64(reg.mycelial_vibration_src.y) || !rd.read_i64(reg.mycelial_vibration_src.z))
+                return fail();
+        }
     }
 
     // Xi
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 196u)) return fail();
     w.Xi.holds.resize(static_cast<std::size_t>(n));
     for (auto& h : w.Xi.holds) {
         if (!rd.read_id(h.hold_id) || !rd.read_i64(h.chunk.x) || !rd.read_i64(h.chunk.y) || !rd.read_i64(h.chunk.z) ||
@@ -1384,33 +2242,46 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
         for (auto& u : h.goods_units)
             if (!rd.read_i64(u)) return fail();
     }
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 89u)) return fail();
     w.Xi.caravans.resize(static_cast<std::size_t>(n));
     for (auto& cv : w.Xi.caravans) {
         if (!rd.read_id(cv.caravan_id) || !rd.read_id(cv.from_hold) || !rd.read_id(cv.to_hold) ||
-            !rd.read_u8(cv.good_id) || !rd.read_i64(cv.units) || !rd.read_i64(cv.remaining_ticks) ||
-            !rd.read_i64(cv.current_chunk.x) || !rd.read_i64(cv.current_chunk.y) || !rd.read_i64(cv.current_chunk.z))
+            !rd.read_u8(cv.good_id) || cv.good_id >= 18u || !rd.read_i64(cv.units) ||
+            !rd.read_i64(cv.remaining_ticks) || !rd.read_i64(cv.current_chunk.x) || !rd.read_i64(cv.current_chunk.y) ||
+            !rd.read_i64(cv.current_chunk.z))
             return fail();
     }
     if (!rd.read_i64(w.Xi.total_crafted_recipes)) return fail();
 
     // Sigma
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 41u)) return fail();
     w.Sigma.factions.resize(static_cast<std::size_t>(n));
     for (auto& f : w.Sigma.factions) {
         std::uint8_t cu = 0;
-        if (!rd.read_id(f.id) || !rd.read_str(f.name) || !rd.read_u8(cu) || !rd.read_id(f.home_hold) ||
+        if (!rd.read_id(f.id) || !rd.read_str(f.name) || !rd.read_u8(cu) ||
+            cu > static_cast<std::uint8_t>(world::CultureId::Wardens) || !rd.read_id(f.home_hold) ||
             !rd.read_i32(f.relation_to_player))
             return fail();
         f.culture = static_cast<world::CultureId>(cu);
     }
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 89u : 73u)) return fail();
     w.Sigma.expeditions.resize(static_cast<std::size_t>(n));
     for (auto& ex : w.Sigma.expeditions) {
         std::uint8_t fl = 0;
-        if (!rd.read_id(ex.charter_id) || !rd.read_id(ex.hold_id) || !rd.read_i64(ex.departed_at.ticks) ||
-            !rd.read_i64(ex.expected_return.ticks) || !rd.read_i64(ex.grace_ticks) || !rd.read_u8(fl) ||
-            !rd.read_id(ex.rescue_charter_id))
+        if (!rd.read_id(ex.charter_id) || !rd.read_id(ex.hold_id)) return fail();
+        if (is_wld3) {
+            std::uint64_t nm = 0, nr = 0;
+            if (!rd.read_u64(nm) || !rd.check_count(nm, 16u, 10'000ull)) return fail();
+            ex.members.resize(static_cast<std::size_t>(nm));
+            for (auto& mem : ex.members)
+                if (!rd.read_id(mem)) return fail();
+            if (!rd.read_u64(nr) || !rd.check_count(nr, 24u, 10'000ull)) return fail();
+            ex.filed_route.resize(static_cast<std::size_t>(nr));
+            for (auto& rc : ex.filed_route)
+                if (!rd.read_i64(rc.x) || !rd.read_i64(rc.y) || !rd.read_i64(rc.z)) return fail();
+        }
+        if (!rd.read_i64(ex.departed_at.ticks) || !rd.read_i64(ex.expected_return.ticks) ||
+            !rd.read_i64(ex.grace_ticks) || !rd.read_u8(fl) || !rd.read_id(ex.rescue_charter_id))
             return fail();
         ex.trapped = (fl & 1u) != 0;
         ex.returned = (fl & 2u) != 0;
@@ -1418,22 +2289,45 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
     }
 
     // Rho
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 106u : 53u)) return fail();
     w.Rho.spans.resize(static_cast<std::size_t>(n));
     for (auto& sp : w.Rho.spans) {
-        std::uint8_t col = 0;
-        if (!rd.read_id(sp.id) || !rd.read_i64(sp.chunk.x) || !rd.read_i64(sp.chunk.y) || !rd.read_i64(sp.chunk.z) ||
-            !rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(col) || !rd.read_i32(sp.iron_corrosion_u16))
+        std::uint8_t fl = 0;
+        if (!rd.read_id(sp.id) || !rd.read_i64(sp.chunk.x) || !rd.read_i64(sp.chunk.y) || !rd.read_i64(sp.chunk.z))
             return fail();
-        sp.collapsed = (col != 0);
+        if (is_wld3) {
+            if (!rd.read_i64(sp.center_mm.x) || !rd.read_i64(sp.center_mm.y) || !rd.read_i64(sp.center_mm.z) ||
+                !rd.read_u8(sp.rock_unit_id) || sp.rock_unit_id >= 12u || !rd.read_i32(sp.gsi) ||
+                !rd.read_i32(sp.sigma_ci_mpa) || !rd.read_i32(sp.density_kg_m3) || !rd.read_i32(sp.span_mm) ||
+                !rd.read_i32(sp.arch_thickness_mm) || !rd.read_i32(sp.shoring_support_mm) || !rd.read_i32(sp.depth_m))
+                return fail();
+        }
+        if (!rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(fl) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
+        sp.collapsed = (fl & 1u) != 0;
+        sp.precursor_pop_emitted = (fl & 2u) != 0;
+        sp.rockburst_triggered = (fl & 4u) != 0;
+    }
+    if (is_wld3) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 34u)) return fail();
+        w.Rho.fires.resize(static_cast<std::size_t>(n));
+        for (auto& fi : w.Rho.fires) {
+            std::uint8_t ffl = 0;
+            if (!rd.read_id(fi.id) || !rd.read_u32(fi.chamber_index) || !rd.read_u8(fi.gas_zone) ||
+                fi.gas_zone >= 3u || !rd.read_i64(fi.fuel_g) || !rd.read_i32(fi.temperature_mK) || !rd.read_u8(ffl))
+                return fail();
+            fi.shielded_safety_lamp = (ffl & 1u) != 0;
+            fi.active = (ffl & 2u) != 0;
+        }
     }
 
     // Rcal
-    if (!rd.read_u64(n) || n > 1'000'000ull) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, 61u)) return fail();
     for (std::uint64_t i = 0; i < n; ++i) {
         ChunkCoord3D cc{};
         std::uint8_t t = 0;
-        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u8(t)) return fail();
+        if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z) || !rd.read_u8(t) ||
+            t > static_cast<std::uint8_t>(world::RealizationTier::R4))
+            return fail();
         auto& rr = w.Rcal.regions[cc];
         rr.region_chunk = cc;
         rr.tier = static_cast<world::RealizationTier>(t);
@@ -1442,40 +2336,65 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, std
             return fail();
     }
 
+    if (rd.pos != rd.buf.size()) {
+        return fail("trailing bytes in checkpoint payload");
+    }
+
     return w;
 }
 
 } // namespace
 
-Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::World& w, bool include_derivable_cache) {
+Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::World& w, bool include_derivable_cache,
+                                                               const PlayerStateSnapshot* player_state) {
     std::vector<SegmentWriteSpec> segs;
+    const std::uint64_t lseq = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
 
-    // 1. RuleConfig (Authoritative)
+    // 1. RuleConfig (Authoritative — embeds container identity for torn-header self-recovery)
     {
-        const std::string cfg_json = config::rule_stack_to_json(w.Omega.rules).to_canonical_json();
+        JsonValue cfg = config::rule_stack_to_json(w.Omega.rules);
+        cfg["container_world_id_hex"] = hex_encode(std::span<const std::uint8_t>(header_.world_id, 16u));
+        cfg["container_master_seed_hex"] = hex_encode(std::span<const std::uint8_t>(header_.master_seed, 16u));
+        cfg["container_content_manifest_hash_hex"] =
+            hex_encode(std::span<const std::uint8_t>(header_.content_manifest_hash, 32u));
+        cfg["container_generator_bundle_hash_hex"] =
+            hex_encode(std::span<const std::uint8_t>(header_.generator_bundle_hash, 32u));
+        const std::string cfg_json = cfg.to_canonical_json();
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::RuleConfig;
         s.scope_id = w.Omega.world_id;
-        s.logical_sequence = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
+        s.logical_sequence = lseq;
         s.state_class = world::StateClass::Authoritative;
         s.codec = CodecIdV2::FramedLzBlock;
         s.raw_payload.assign(cfg_json.begin(), cfg_json.end());
         segs.push_back(std::move(s));
     }
 
-    // 2. Checkpoint (Full Authoritative & Irreversible binary LE channels, FramedLzBlock compressed)
+    // 2. Checkpoint (Complete Authoritative & Irreversible binary LE channels, WLD3)
     {
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::Checkpoint;
         s.scope_id = w.Omega.world_id;
-        s.logical_sequence = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
+        s.logical_sequence = lseq;
         s.state_class = world::StateClass::Authoritative;
         s.codec = CodecIdV2::FramedLzBlock;
-        s.raw_payload = serialize_authoritative_channels(w);
+        s.raw_payload = serialize_authoritative_channels(w, header_);
         segs.push_back(std::move(s));
     }
 
-    // 3. Optional DerivedCache (Derivable — excluded from world_checkpoint_hash)
+    // 3. Optional PlayerState (Authoritative live play-session state, PLS1)
+    if (player_state != nullptr) {
+        SegmentWriteSpec s{};
+        s.segment_type = SegmentTypeV2::PlayerState;
+        s.scope_id = w.Omega.world_id;
+        s.logical_sequence = lseq;
+        s.state_class = world::StateClass::Authoritative;
+        s.codec = CodecIdV2::FramedLzBlock;
+        s.raw_payload = serialize_player_state(*player_state);
+        segs.push_back(std::move(s));
+    }
+
+    // 4. Optional DerivedCache (Derivable — excluded from world_checkpoint_hash)
     if (include_derivable_cache) {
         JsonValue dc = JsonValue::object();
         dc["cached_geology_chunks"] = static_cast<std::int64_t>(w.Gcal.chunk_cache.size());
@@ -1484,7 +2403,7 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::DerivedCache;
         s.scope_id = w.Omega.world_id;
-        s.logical_sequence = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
+        s.logical_sequence = lseq;
         s.state_class = world::StateClass::Derivable;
         s.codec = CodecIdV2::FramedLzBlock;
         s.raw_payload.assign(dc_json.begin(), dc_json.end());
@@ -1495,12 +2414,39 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
 }
 
 Result<world::World> SaveContainer::load_world_snapshot() const {
+    if (!identity_valid_) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure,
+                                     "world identity unrecoverable from torn header; cannot load snapshot",
+                                     "container_v2"});
+    }
     const WorldId wid = decode_stable_id_le(header_.world_id);
     auto ck_res = read_segment(SegmentTypeV2::Checkpoint, wid);
     if (!ck_res) return std::unexpected(ck_res.error());
     Seed128 seed{};
     std::memcpy(seed.data(), header_.master_seed, 16u);
-    return deserialize_authoritative_channels(seed, *ck_res);
+    auto w_res = deserialize_authoritative_channels(seed, wid, *ck_res);
+    if (!w_res) return std::unexpected(w_res.error());
+
+    // Cross-check RuleConfig segment if present
+    auto rc_res = read_segment(SegmentTypeV2::RuleConfig, wid);
+    if (rc_res) {
+        const std::string_view sv(reinterpret_cast<const char*>(rc_res->data()), rc_res->size());
+        auto parsed = parse_json(sv, limits_);
+        if (!parsed || !parsed->is_object()) {
+            return std::unexpected(Error{FailureKind::SchemaFailure, "corrupt RuleConfig segment", "container_v2"});
+        }
+    }
+    return w_res;
+}
+
+Result<PlayerStateSnapshot> SaveContainer::load_player_state() const {
+    if (!identity_valid_) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "world identity invalid", "container_v2"});
+    }
+    const WorldId wid = decode_stable_id_le(header_.world_id);
+    auto ps_res = read_segment(SegmentTypeV2::PlayerState, wid);
+    if (!ps_res) return std::unexpected(ps_res.error());
+    return deserialize_player_state(*ps_res);
 }
 
 } // namespace islwe::persistence

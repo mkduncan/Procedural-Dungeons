@@ -39,7 +39,14 @@ struct PakBuildResult {
                                             const std::filesystem::path& out_pak_path, std::string_view package_id,
                                             std::uint32_t explicit_load_rank = 100u);
 
-[[nodiscard]] Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path);
+[[nodiscard]] Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uint8_t> data,
+                                                                      const ParserLimits& limits = {});
+[[nodiscard]] Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path,
+                                                                const ParserLimits& limits = {});
+
+// Deterministic .islwepak discovery, verification, validation & load-rank sorting (§19)
+[[nodiscard]] Result<std::vector<world::ModPackageManifest>>
+mount_mod_packages(const std::filesystem::path& mods_dir, const ParserLimits& limits = {});
 
 // World tool helpers: diff, repair, compact, seedscan, conformance, slo (§2.2, §18.3)
 [[nodiscard]] JsonValue diff_world_containers(const std::filesystem::path& a, const std::filesystem::path& b);

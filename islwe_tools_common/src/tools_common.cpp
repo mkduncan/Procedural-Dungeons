@@ -72,21 +72,66 @@ double CliArgs::get_f64(std::string_view key, double def) const {
 PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std::filesystem::path& out_pak_path,
                               std::string_view package_id, std::uint32_t explicit_load_rank) {
     PakBuildResult res{};
-    if (!std::filesystem::exists(source_dir) || !std::filesystem::is_directory(source_dir)) {
-        res.error = "source directory not found";
+    if (package_id.empty() || !utf8_is_well_formed(package_id) || package_id.size() > 1024u) {
+        res.error = "invalid package_id";
+        return res;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(source_dir, ec) || !std::filesystem::is_directory(source_dir, ec) ||
+        std::filesystem::is_symlink(source_dir, ec)) {
+        res.error = "source directory not found or is a symlink";
+        return res;
+    }
+    const std::filesystem::path canon_root = std::filesystem::weakly_canonical(source_dir, ec);
+    if (ec) {
+        res.error = "cannot canonicalize source directory";
         return res;
     }
 
+    const ParserLimits limits{};
     std::vector<std::pair<std::string, std::filesystem::path>> entries;
-    for (const auto& de : std::filesystem::recursive_directory_iterator(source_dir)) {
-        if (!de.is_regular_file()) continue;
-        const std::string rel = std::filesystem::relative(de.path(), source_dir).generic_string();
+    std::filesystem::recursive_directory_iterator it(source_dir, std::filesystem::directory_options::none, ec);
+    if (ec) {
+        res.error = "cannot enumerate source directory";
+        return res;
+    }
+    for (; it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (ec) {
+            res.error = "error walking source directory";
+            return res;
+        }
+        const auto& de = *it;
+        const auto sym_st = de.symlink_status(ec);
+        if (ec || std::filesystem::is_symlink(sym_st)) {
+            res.error = "rejected symlink in pak source: " + de.path().filename().string();
+            return res;
+        }
+        if (std::filesystem::is_directory(sym_st)) continue;
+        if (!std::filesystem::is_regular_file(sym_st)) {
+            res.error = "rejected non-regular file in pak source: " + de.path().filename().string();
+            return res;
+        }
+        const std::filesystem::path canon_entry = std::filesystem::weakly_canonical(de.path(), ec);
+        if (ec) {
+            res.error = "cannot canonicalize entry";
+            return res;
+        }
+        const auto rel_canon = canon_entry.lexically_relative(canon_root);
+        if (rel_canon.empty() || rel_canon.generic_string().starts_with("..")) {
+            res.error = "rejected path escaping source root";
+            return res;
+        }
+        const std::string rel = rel_canon.generic_string();
         auto val = world::validate_sandboxed_pak_path(rel);
         if (!val) {
             res.error = "rejected unsafe path: " + rel;
             return res;
         }
         entries.emplace_back(*val, de.path());
+        if (entries.size() > limits.max_directory_entries) {
+            res.error = "entry count exceeds parser limits";
+            return res;
+        }
     }
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 
@@ -107,10 +152,17 @@ PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std
             res.error = "cannot read " + rel;
             return res;
         }
-        const auto sz = static_cast<std::streamoff>(ifs.tellg());
-        std::vector<std::uint8_t> raw(static_cast<std::size_t>(sz > 0 ? sz : 0));
+        const auto sz = ifs.tellg();
+        if (sz < 0 || static_cast<std::uint64_t>(sz) > limits.max_record_raw_bytes) {
+            res.error = "entry exceeds max_record_raw_bytes: " + rel;
+            return res;
+        }
+        std::vector<std::uint8_t> raw(static_cast<std::size_t>(sz));
         ifs.seekg(0, std::ios::beg);
-        if (!raw.empty()) ifs.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+        if (!raw.empty() && !ifs.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()))) {
+            res.error = "read failed: " + rel;
+            return res;
+        }
         const auto comp = persistence::framed_lz_block_compress(raw);
 
         append_u32_le(pak, static_cast<std::uint32_t>(rel.size()));
@@ -124,7 +176,6 @@ PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std
     pak.insert(pak.end(), h.begin(), h.end());
 
     if (out_pak_path.has_parent_path()) {
-        std::error_code ec;
         std::filesystem::create_directories(out_pak_path.parent_path(), ec);
     }
     std::ofstream ofs(out_pak_path, std::ios::binary | std::ios::trunc);
@@ -134,6 +185,10 @@ PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std
     }
     ofs.write(reinterpret_cast<const char*>(pak.data()), static_cast<std::streamsize>(pak.size()));
     ofs.close();
+    if (!ofs) {
+        res.error = "write failed for pak";
+        return res;
+    }
 
     res.ok = true;
     res.entry_count = entries.size();
@@ -141,45 +196,65 @@ PakBuildResult build_islwepak(const std::filesystem::path& source_dir, const std
     return res;
 }
 
-Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path) {
-    std::ifstream ifs(pak_path, std::ios::binary | std::ios::ate);
-    if (!ifs) return std::unexpected(Error{FailureKind::InputValidationFailure, "cannot open pak", "verify_islwepak"});
-    const auto sz = ifs.tellg();
-    if (sz < 56) return std::unexpected(Error{FailureKind::ChecksumFailure, "pak too short", "verify_islwepak"});
-    std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
-    ifs.seekg(0, std::ios::beg);
-    ifs.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
-
+Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uint8_t> data,
+                                                        const ParserLimits& limits) {
+    if (data.size() > limits.max_pak_file_bytes) {
+        return std::unexpected(
+            Error{FailureKind::ParserBoundFailure, "pak exceeds max_pak_file_bytes", "verify_islwepak"});
+    }
+    if (data.size() < 56u) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "pak too short", "verify_islwepak"});
+    }
     if (std::memcmp(data.data(), "ISLWEPAK", 8) != 0) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "bad pak magic", "verify_islwepak"});
     }
-    const Blake3Hash expected_h = blake3_hash(std::span<const std::uint8_t>(data.data(), data.size() - 32u));
-    if (std::memcmp(expected_h.data(), data.data() + data.size() - 32u, 32u) != 0) {
+    const std::size_t body_end = data.size() - 32u;
+    const Blake3Hash expected_h = blake3_hash(data.subspan(0, body_end));
+    if (std::memcmp(expected_h.data(), data.data() + body_end, 32u) != 0) {
         return std::unexpected(Error{FailureKind::ChecksumFailure, "pak hash mismatch", "verify_islwepak"});
     }
 
-    std::size_t off = 12u; // skip magic + ver
+    const std::uint32_t ver = decode_u32_le(data.data() + 8u);
+    if (ver != 1u) {
+        return std::unexpected(Error{FailureKind::SchemaFailure,
+                                     "unsupported pak version " + std::to_string(ver) + " (expected 1)",
+                                     "verify_islwepak"});
+    }
+
+    std::size_t off = 12u;
+    if (body_end - off < 8u) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated pak header", "verify_islwepak"});
+    }
     world::ModPackageManifest m{};
     m.explicit_load_rank = decode_u32_le(data.data() + off);
     off += 4u;
     const std::uint32_t id_len = decode_u32_le(data.data() + off);
     off += 4u;
-    if (off + id_len + 4u > data.size() - 32u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated pak id", "verify_islwepak"});
+    if (id_len == 0u || id_len > 1024u || id_len > body_end - off || body_end - off - id_len < 4u) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated or invalid pak id", "verify_islwepak"});
     }
     m.package_id_utf8.assign(reinterpret_cast<const char*>(data.data() + off), id_len);
     off += id_len;
+    if (!utf8_is_well_formed(m.package_id_utf8)) {
+        return std::unexpected(Error{FailureKind::Utf8Failure, "malformed utf-8 package id", "verify_islwepak"});
+    }
     const std::uint32_t count = decode_u32_le(data.data() + off);
     off += 4u;
+    if (count > limits.max_directory_entries) {
+        return std::unexpected(
+            Error{FailureKind::ParserBoundFailure, "pak entry count exceeds limit", "verify_islwepak"});
+    }
     m.content_hash = expected_h;
 
     for (std::uint32_t i = 0; i < count; ++i) {
-        if (off + 4u > data.size() - 32u)
+        if (body_end - off < 4u) {
             return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated entry", "verify_islwepak"});
+        }
         const std::uint32_t plen = decode_u32_le(data.data() + off);
         off += 4u;
-        if (off + plen + 16u > data.size() - 32u)
+        if (plen == 0u || plen > 4096u || plen > body_end - off || body_end - off - plen < 16u) {
             return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated path", "verify_islwepak"});
+        }
         const std::string p(reinterpret_cast<const char*>(data.data() + off), plen);
         off += plen;
         auto val = world::validate_sandboxed_pak_path(p);
@@ -188,16 +263,78 @@ Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& p
         off += 8u;
         const std::uint64_t comp_len = decode_u64_le(data.data() + off);
         off += 8u;
-        if (off + comp_len > data.size() - 32u)
+        if (raw_len > limits.max_record_raw_bytes) {
+            return std::unexpected(
+                Error{FailureKind::ParserBoundFailure, "pak entry raw_len exceeds limit", "verify_islwepak"});
+        }
+        if (comp_len > limits.max_record_payload_bytes) {
+            return std::unexpected(
+                Error{FailureKind::ParserBoundFailure, "pak entry comp_len exceeds limit", "verify_islwepak"});
+        }
+        if (comp_len > static_cast<std::uint64_t>(body_end - off)) {
             return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated payload", "verify_islwepak"});
+        }
         auto dec = persistence::framed_lz_block_decompress(
-            std::span<const std::uint8_t>(data.data() + off, static_cast<std::size_t>(comp_len)),
-            static_cast<std::size_t>(raw_len));
+            data.subspan(off, static_cast<std::size_t>(comp_len)), static_cast<std::size_t>(raw_len), limits);
         if (!dec) return std::unexpected(dec.error());
         off += static_cast<std::size_t>(comp_len);
         m.entry_paths.push_back(*val);
     }
+
+    if (off != body_end) {
+        return std::unexpected(Error{FailureKind::ChecksumFailure, "trailing bytes in pak", "verify_islwepak"});
+    }
+    const Status st = world::validate_mod_package(m, limits);
+    if (!st.ok()) {
+        return std::unexpected(Error{FailureKind::InputValidationFailure, st.message, "verify_islwepak"});
+    }
     return m;
+}
+
+Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path, const ParserLimits& limits) {
+    std::ifstream ifs(pak_path, std::ios::binary | std::ios::ate);
+    if (!ifs) return std::unexpected(Error{FailureKind::InputValidationFailure, "cannot open pak", "verify_islwepak"});
+    const auto sz = ifs.tellg();
+    if (sz < 0) {
+        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "tellg failed", "verify_islwepak"});
+    }
+    if (static_cast<std::uint64_t>(sz) > limits.max_pak_file_bytes) {
+        return std::unexpected(
+            Error{FailureKind::ParserBoundFailure, "pak exceeds max_pak_file_bytes", "verify_islwepak"});
+    }
+    if (sz < 56) return std::unexpected(Error{FailureKind::ChecksumFailure, "pak too short", "verify_islwepak"});
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
+    ifs.seekg(0, std::ios::beg);
+    if (!ifs.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) {
+        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "pak read failed", "verify_islwepak"});
+    }
+    return verify_islwepak_bytes(data, limits);
+}
+
+Result<std::vector<world::ModPackageManifest>> mount_mod_packages(const std::filesystem::path& mods_dir,
+                                                                  const ParserLimits& limits) {
+    std::vector<world::ModPackageManifest> mounted;
+    std::error_code ec;
+    if (!std::filesystem::exists(mods_dir, ec) || !std::filesystem::is_directory(mods_dir, ec)) {
+        return mounted;
+    }
+    std::vector<std::filesystem::path> pak_files;
+    for (const auto& de : std::filesystem::directory_iterator(mods_dir, ec)) {
+        if (ec) break;
+        const auto sst = de.symlink_status(ec);
+        if (ec || std::filesystem::is_symlink(sst) || !std::filesystem::is_regular_file(sst)) continue;
+        if (de.path().extension() == ".islwepak") {
+            pak_files.push_back(de.path());
+        }
+    }
+    std::sort(pak_files.begin(), pak_files.end());
+    for (const auto& pf : pak_files) {
+        auto man = verify_islwepak(pf, limits);
+        if (!man) return std::unexpected(man.error());
+        mounted.push_back(std::move(*man));
+    }
+    world::sort_mod_packages_deterministic(mounted);
+    return mounted;
 }
 
 JsonValue diff_world_containers(const std::filesystem::path& a, const std::filesystem::path& b) {

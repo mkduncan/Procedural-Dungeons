@@ -1,5 +1,6 @@
 #include "loopback_server.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 #ifdef _WIN32
@@ -7,6 +8,7 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -18,6 +20,13 @@ namespace islwe::runtime {
 namespace {
 
 #ifdef _WIN32
+using NativeSocket = SOCKET;
+inline NativeSocket to_native(std::uintptr_t s) noexcept {
+    return static_cast<NativeSocket>(s);
+}
+inline bool is_invalid_native(NativeSocket s) noexcept {
+    return s == INVALID_SOCKET;
+}
 inline bool ensure_wsa() {
     static bool initialized = []() {
         WSADATA wsa{};
@@ -25,29 +34,51 @@ inline bool ensure_wsa() {
     }();
     return initialized;
 }
-inline void close_sock(std::uintptr_t& s) {
+inline void close_sock(std::uintptr_t& s) noexcept {
     if (s != static_cast<std::uintptr_t>(INVALID_SOCKET)) {
         closesocket(static_cast<SOCKET>(s));
         s = static_cast<std::uintptr_t>(INVALID_SOCKET);
     }
 }
-inline void set_nonblocking(std::uintptr_t s) {
+inline void set_nonblocking(std::uintptr_t s) noexcept {
     u_long mode = 1;
     ioctlsocket(static_cast<SOCKET>(s), FIONBIO, &mode);
 }
+inline bool last_err_would_block() noexcept {
+    const int e = WSAGetLastError();
+    return e == WSAEWOULDBLOCK;
+}
+inline std::string format_socket_error(const char* op) {
+    return std::string(op) + " failed (WSA error " + std::to_string(WSAGetLastError()) + ")";
+}
 #else
-inline bool ensure_wsa() {
+using NativeSocket = int;
+inline NativeSocket to_native(std::uintptr_t s) noexcept {
+    return static_cast<NativeSocket>(s);
+}
+inline bool is_invalid_native(NativeSocket s) noexcept {
+    return s < 0;
+}
+inline bool ensure_wsa() noexcept {
     return true;
 }
-inline void close_sock(std::uintptr_t& s) {
+inline void close_sock(std::uintptr_t& s) noexcept {
     if (s != static_cast<std::uintptr_t>(-1)) {
         close(static_cast<int>(s));
         s = static_cast<std::uintptr_t>(-1);
     }
 }
-inline void set_nonblocking(std::uintptr_t s) {
-    int fl = fcntl(static_cast<int>(s), F_GETFL, 0);
-    fcntl(static_cast<int>(s), F_SETFL, fl | O_NONBLOCK);
+inline void set_nonblocking(std::uintptr_t s) noexcept {
+    const int fl = fcntl(static_cast<int>(s), F_GETFL, 0);
+    if (fl >= 0) {
+        (void)fcntl(static_cast<int>(s), F_SETFL, fl | O_NONBLOCK);
+    }
+}
+inline bool last_err_would_block() noexcept {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+}
+inline std::string format_socket_error(const char* op) {
+    return std::string(op) + " failed (errno " + std::to_string(errno) + ")";
 }
 #endif
 
@@ -57,19 +88,59 @@ LoopbackQaServer::~LoopbackQaServer() {
     stop();
 }
 
+void LoopbackQaServer::disconnect_client() {
+    close_sock(client_sock_);
+    recv_buf_.clear();
+    send_buf_.clear();
+}
+
+void LoopbackQaServer::drain_send_buffer() {
+    while (client_sock_ != kInvalidSock && !send_buf_.empty()) {
+#ifdef _WIN32
+        const int chunk = static_cast<int>(std::min<std::size_t>(send_buf_.size(), 65536u));
+        const int sent = send(to_native(client_sock_), send_buf_.data(), chunk, 0);
+#else
+        int flags = 0;
+#ifdef MSG_NOSIGNAL
+        flags = MSG_NOSIGNAL;
+#endif
+        const ssize_t sent = send(to_native(client_sock_), send_buf_.data(), send_buf_.size(), flags);
+#endif
+        if (sent > 0) {
+            send_buf_.erase(0, static_cast<std::size_t>(sent));
+        } else if (sent < 0 && last_err_would_block()) {
+            break;
+        } else {
+            disconnect_client();
+            break;
+        }
+    }
+}
+
 bool LoopbackQaServer::start(std::uint16_t port) {
     stop();
-    if (!ensure_wsa()) return false;
+    last_error_.clear();
+    if (!ensure_wsa()) {
+        last_error_ = "WSAStartup failed";
+        return false;
+    }
 
-    const auto s = static_cast<std::uintptr_t>(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    const NativeSocket raw_s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (is_invalid_native(raw_s)) {
+        last_error_ = format_socket_error("socket");
+        return false;
+    }
+    std::uintptr_t s = static_cast<std::uintptr_t>(raw_s);
+
 #ifdef _WIN32
-    if (s == static_cast<std::uintptr_t>(INVALID_SOCKET)) return false;
+    // Prevent another local process from hijacking the loopback port on Windows
+    const int exclusive = 1;
+    (void)setsockopt(raw_s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
+                     sizeof(exclusive));
 #else
-    if (static_cast<int>(s) < 0) return false;
+    const int reuse = 1;
+    (void)setsockopt(raw_s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 #endif
-
-    int reuse = 1;
-    setsockopt(static_cast<int>(s), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
 
     // Strictly bind ONLY to 127.0.0.1 (§17)
     sockaddr_in addr{};
@@ -77,10 +148,14 @@ bool LoopbackQaServer::start(std::uint16_t port) {
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
-    if (bind(static_cast<int>(s), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        listen(static_cast<int>(s), 4) != 0) {
-        auto tmp = s;
-        close_sock(tmp);
+    if (bind(raw_s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
+        last_error_ = format_socket_error("bind 127.0.0.1");
+        close_sock(s);
+        return false;
+    }
+    if (listen(raw_s, 4) != 0) {
+        last_error_ = format_socket_error("listen");
+        close_sock(s);
         return false;
     }
 
@@ -90,7 +165,7 @@ bool LoopbackQaServer::start(std::uint16_t port) {
 #else
     socklen_t alen = sizeof(actual);
 #endif
-    if (getsockname(static_cast<int>(s), reinterpret_cast<sockaddr*>(&actual), &alen) == 0) {
+    if (getsockname(raw_s, reinterpret_cast<sockaddr*>(&actual), &alen) == 0) {
         bound_port_ = ntohs(actual.sin_port);
     } else {
         bound_port_ = port;
@@ -103,9 +178,8 @@ bool LoopbackQaServer::start(std::uint16_t port) {
 }
 
 void LoopbackQaServer::stop() {
-    close_sock(client_sock_);
+    disconnect_client();
     close_sock(listen_sock_);
-    recv_buf_.clear();
     active_ = false;
     bound_port_ = 0;
 }
@@ -113,53 +187,73 @@ void LoopbackQaServer::stop() {
 void LoopbackQaServer::poll(const CommandHandler& handler) {
     if (!active_) return;
 
-#ifdef _WIN32
-    const auto invalid = static_cast<std::uintptr_t>(INVALID_SOCKET);
-#else
-    const auto invalid = static_cast<std::uintptr_t>(-1);
+    if (client_sock_ == kInvalidSock) {
+        const NativeSocket c = accept(to_native(listen_sock_), nullptr, nullptr);
+        if (!is_invalid_native(c)) {
+#if !defined(_WIN32) && defined(SO_NOSIGPIPE)
+            const int nosig = 1;
+            (void)setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
 #endif
-
-    if (client_sock_ == invalid) {
-        const auto c = static_cast<std::uintptr_t>(accept(static_cast<int>(listen_sock_), nullptr, nullptr));
-        if (c != invalid) {
-            set_nonblocking(c);
-            client_sock_ = c;
+            client_sock_ = static_cast<std::uintptr_t>(c);
+            set_nonblocking(client_sock_);
             recv_buf_.clear();
+            send_buf_.clear();
         }
     }
 
-    if (client_sock_ == invalid) return;
+    if (client_sock_ == kInvalidSock) return;
+
+    // Drain any previously queued replies first
+    drain_send_buffer();
+    if (client_sock_ == kInvalidSock) return;
 
     char buf[1024];
-    const auto n = recv(static_cast<int>(client_sock_), buf, sizeof(buf), 0);
-    if (n > 0) {
-        recv_buf_.append(buf, static_cast<std::size_t>(n));
-        std::size_t nl = 0;
-        while ((nl = recv_buf_.find('\n')) != std::string::npos) {
-            std::string line = recv_buf_.substr(0, nl);
-            recv_buf_.erase(0, nl + 1u);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line.empty()) continue;
-
-            auto parsed = parse_json(line);
-            JsonValue resp = JsonValue::object();
-            if (!parsed || !parsed->is_object()) {
-                resp["ok"] = false;
-                resp["error"] = "invalid_ndjson";
-            } else if (handler) {
-                resp = handler(*parsed);
-            } else {
-                resp["ok"] = true;
+    for (int reads = 0; reads < 16 && client_sock_ != kInvalidSock; ++reads) {
+        const auto n = recv(to_native(client_sock_), buf, sizeof(buf), 0);
+        if (n > 0) {
+            const auto got = static_cast<std::size_t>(n);
+            if (got > kMaxRecvBufBytes - recv_buf_.size()) {
+                // Reject oversized unterminated line / buffer flood immediately
+                disconnect_client();
+                return;
             }
-            const std::string reply = resp.to_canonical_json() + "\n";
-#ifdef _WIN32
-            (void)send(static_cast<int>(client_sock_), reply.data(), static_cast<int>(reply.size()), 0);
-#else
-            (void)send(static_cast<int>(client_sock_), reply.data(), reply.size(), 0);
-#endif
+            recv_buf_.append(buf, got);
+            std::size_t nl = 0;
+            while ((nl = recv_buf_.find('\n')) != std::string::npos) {
+                std::string line = recv_buf_.substr(0, nl);
+                recv_buf_.erase(0, nl + 1u);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+
+                auto parsed = parse_json(line);
+                JsonValue resp = JsonValue::object();
+                if (!parsed || !parsed->is_object()) {
+                    resp["ok"] = false;
+                    resp["error"] = "invalid_ndjson";
+                } else if (handler) {
+                    resp = handler(*parsed);
+                } else {
+                    resp["ok"] = true;
+                }
+                const std::string reply = resp.to_canonical_json() + "\n";
+                if (reply.size() > kMaxSendBufBytes - send_buf_.size()) {
+                    disconnect_client();
+                    return;
+                }
+                send_buf_.append(reply);
+                drain_send_buffer();
+                if (client_sock_ == kInvalidSock) return;
+            }
+        } else if (n == 0) {
+            disconnect_client();
+            return;
+        } else {
+            if (!last_err_would_block()) {
+                // Hard socket error (e.g. ECONNRESET): close so server never wedges
+                disconnect_client();
+            }
+            return;
         }
-    } else if (n == 0) {
-        close_sock(client_sock_);
     }
 }
 

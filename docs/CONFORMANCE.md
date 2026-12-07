@@ -16,16 +16,16 @@
 
 | Section | Scope | Total Items | Closed (Code) | Closed (Spec) | Waiting on Owner | Open |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 0 | 0 | 0 | 13 |
+| Part A (§§1–13) | Security, concurrency, game loop, determinism, saves, perf, tests, docs, CLI, UX, CI, hygiene | 13 | 1 | 0 | 0 | 12 |
 | Appendix 1 | Parts 1–3: Axioms, build system, foundations | 52 | 0 | 0 | 0 | 52 |
 | Appendix 2 | Parts 4, 5, 15: SDF, channels, chunk streaming | 41 | 0 | 0 | 0 | 41 |
 | Appendix 3 | Parts 6, 7, 9: Geology, caves, constructed spaces | 48 | 0 | 0 | 0 | 48 |
-| Appendix 4 | Parts 8, 10: Hydrology, gas, rock, history, ecology, economy | 51 | 0 | 0 | 0 | 51 |
-| Appendix 5 | Parts 11, 12: Physics, combat, navigation, persistence | 50 | 0 | 0 | 0 | 50 |
+| Appendix 4 | Parts 8, 10: Hydrology, gas, rock, history, ecology, economy | 51 | 1 | 0 | 0 | 50 |
+| Appendix 5 | Parts 11, 12: Physics, combat, navigation, persistence | 50 | 8 | 0 | 0 | 42 |
 | Appendix 6 | Parts 13, 14: Assets, materials, audio, speech, text | 48 | 0 | 0 | 0 | 48 |
 | Appendix 7 | Parts 16, 17: Renderer, platform, audio device, loopback QA | 30 | 0 | 0 | 0 | 30 |
 | Appendix 8 | Parts 18–20: Applications, budgets, verification suite | 48 | 0 | 0 | 0 | 48 |
-| **Total** | **All tracked conformance work items** | **381** | **0** | **0** | **0** | **381** |
+| **Total** | **All tracked conformance work items** | **381** | **10** | **0** | **0** | **371** |
 
 *(Note: Audit extracted `1,317` raw requirements (`850 CORRECT`, `138 DEVIATES`, `205 PARTIAL`, `45 STUB`, `50 MISSING`, `23 SPEC-DEFECT`, `6 UNVERIFIABLE`), distilled into the `368` appendix work items + `13` Part A review sections tracked below. Overlapping items across slices are cross-referenced and closed once with shared commits and tests.)*
 
@@ -35,7 +35,7 @@
 
 | ID | Area | Requirement Summary | Status | Commit | Guarding Test / Evidence |
 | :--- | :--- | :--- | :---: | :---: | :--- |
-| A-01 | Untrusted input | Fix uint64 wrap in `container_v2.cpp` & `tools_common.cpp`, replay `end_tick` cap, hostile-input tests, libFuzzer targets, `SECURITY.md`/`README.md` | `OPEN` | — | — |
+| A-01 | Untrusted input | Fix uint64 wrap in `container_v2.cpp` & `tools_common.cpp`, replay `end_tick` cap, hostile-input tests, libFuzzer targets, `SECURITY.md`/`README.md` | `CLOSED-CODE` | pending | Gate 6 (193/193): wrapping offsets/payload_bytes/comp_len, replay `10^15` ticks & non-string format, `tests/fuzz/` 5 targets, `SECURITY.md`, `README.md` |
 | A-02 | Concurrency | CoW `SparseChunkVolume`, edit epoch, atomic counters, `JobSystem` `std::jthread` + exception safety + ordered commit, TSan CI job | `OPEN` | — | — |
 | A-03 | Game loop | Fixed 20 Hz accumulator in `run_play` independent of FPS, `ScopedDeterministicFp`, 30/60/144 FPS invariance test | `OPEN` | — | — |
 | A-04 | Bit-identical hashes | Committed golden hashes, exact-bit mesh/audio hashing, real terrain in `headless hash-geometry`, full `authoritative_hash`, light parallel thresholds, no `<cmath>`/`std::hypot`, Dev/Release/Det CI check | `OPEN` | — | — |
@@ -252,7 +252,7 @@
 | AP4-E2 | E | Hand-computed flow-rate tests for all 4 conduit models + sealed chamber pressure | `OPEN` | — | — |
 | AP4-E3 | E | Exact boundary tests for safety lamp & LEL thresholds (`16.4/16.5`, `12.4/12.5`, `0.9/1.0`, `4.9/5.0`, `15.0/15.1`, `11.9/12.0`) | `OPEN` | — | — |
 | AP4-E4 | E | Long-horizon multi-tick exact water & gas conservation test (10,000 ticks — deferred to heavy run; 1,000-tick light test locally) | `OPEN` | — | — |
-| AP4-E5 | E | Full authoritative hash covering conduits, surge grids, fires, span inputs, corrosion, inventories, caravans | `OPEN` | — | — |
+| AP4-E5 | E | Full authoritative hash covering conduits, surge grids, fires, span inputs, corrosion, inventories, caravans | `CLOSED-CODE` | pending | `islwe_world/src/channels.cpp` `compute_authoritative_hash`; Gate 5 (99/99) & Gate 6 (193/193) full WLD3 round-trip |
 | AP4-E6 | E | Exact field-by-field catalog assertions for 12 species, 18 goods, 12 recipes | `OPEN` | — | — |
 | AP4-E7 | E | `step_rock_mechanics` outcome tests (precursor, collapse, edit, collapsed span skipped) | `OPEN` | — | — |
 | AP4-E8 | E | Ecology tests: `<= 0.15` efficiency, zero-flux stillness, bounded predator biomass | `OPEN` | — | — |
@@ -266,16 +266,16 @@
 | ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
 | :--- | :---: | :--- | :---: | :---: | :--- |
 | AP5-A1 | A | Inject silt into `Hcal.chambers[].silt_turbidity_q16` & `M`, advect/settle over `25,000` ticks, fog `0.08..1.85`, honor `enable_silt_out` | `OPEN` | — | — |
-| AP5-A2 | A | Persist all missing authoritative world fields in `WLD3` checkpoint (keep `WLD2` loadable) | `OPEN` | — | — |
-| AP5-A3 | A | Save & restore full play session state (`PlayerState` segment) on F5/F9/`--world` | `OPEN` | — | — |
+| AP5-A2 | A | Persist all missing authoritative world fields in `WLD3` checkpoint (keep `WLD2` loadable) | `CLOSED-CODE` | pending | `container_v2.cpp` `WLD3` + `WLD2` reader; Gate 6 full-channel round-trip & single-custodian artifact check |
+| AP5-A3 | A | Save & restore full play session state (`PlayerState` segment) on F5/F9/`--world` | `OPEN` | — | `PlayerStateSnapshot` (`PLS1`) added & tested in Gate 6; live game F5/F9/`--world` wiring pending Commit E |
 | AP5-A4 | A | Re-apply `w.Dcal.sdf_edits` to streamer & clear stale edits on F9/`--world` | `OPEN` | — | — |
 | AP5-A5 | A | `EnvironmentProbe` wall slope + distinct ladder/rope/hoist flags, rough-rock climb (`Mohs >= 3.0`, `65..92 deg`), stamina regen | `OPEN` | — | — |
-| AP5-A6 | A | Compute & verify `content_manifest_hash` & `generator_bundle_hash` in file header | `OPEN` | — | — |
-| AP5-A7 | A | Define & implement `SafeToSkip` and `Tombstone` record handling | `OPEN` | — | — |
-| AP5-B1 | B | Fix uint64 wrapping bounds checks in `container_v2.cpp:250,258` + `max_record_payload_bytes` + offset/WLD validation | `OPEN` | — | — |
-| AP5-B2 | B | Preserve `world_id`/`master_seed`/hashes across torn-header recovery; refuse commit/compact if unknown | `OPEN` | — | — |
-| AP5-B3 | B | Open containers whose first commit was interrupted (empty generation 0) | `OPEN` | — | — |
-| AP5-B4 | B | Reconcile `lz_block_compress` vs `lz_block_decompress` ratio limit & `raw_bytes == 0` | `OPEN` | — | — |
+| AP5-A6 | A | Compute & verify `content_manifest_hash` & `generator_bundle_hash` in file header | `CLOSED-CODE` | pending | `container_v2.cpp` `default_*_hash()` + `RecoveryReport` check; Gate 6 header hash assertions |
+| AP5-A7 | A | Define & implement `SafeToSkip` and `Tombstone` record handling | `CLOSED-CODE` | pending | `kRecordFlagSafeToSkip` + `tombstone_segment()` in `container_v2.cpp`; Gate 6 Tombstone & SafeToSkip tests |
+| AP5-B1 | B | Fix uint64 wrapping bounds checks in `container_v2.cpp:250,258` + `max_record_payload_bytes` + offset/WLD validation | `CLOSED-CODE` | pending | Subtraction-safe checks + `BinReader::check_count` + enum/trailing checks in `container_v2.cpp`; Gate 6 hostile inputs |
+| AP5-B2 | B | Preserve `world_id`/`master_seed`/hashes across torn-header recovery; refuse commit/compact if unknown | `CLOSED-CODE` | pending | Authenticated identity recovery (`RuleConfig`/`WLD3`/`TxBegin` `"IWID"`/legacy cross-check) + fail-closed guard; Gate 6 phases 5/6/7 + `repair_world_container` |
+| AP5-B3 | B | Open containers whose first commit was interrupted (empty generation 0) | `CLOSED-CODE` | pending | `open_from_bytes` empty container tail handling; Gate 6 first-commit fault injection phases 1..4 |
+| AP5-B4 | B | Reconcile `lz_block_compress` vs `lz_block_decompress` ratio limit & `raw_bytes == 0` | `CLOSED-CODE` | pending | `kLzBlockMaxMatchLen = 180` + overflow-safe ratio check + writer `None` fallback; Gate 6 6k/64k zero-run & malformed stream tests |
 | AP5-B5 | B | Make `PhysicsWorld::move_character` the real player controller with specified constants | `OPEN` | — | — |
 | AP5-B6 | B | Fix Swim buoyancy eye offset (`+280 mm` inside Swim region) & `dt_ms`-proportional buoyancy step | `OPEN` | — | — |
 | AP5-B7 | B | Gate melee & predator hits on `CombatSwingState::ActiveArc` driven by `Omega.now` | `OPEN` | — | — |
@@ -286,7 +286,7 @@
 | AP5-B12 | B | Sphere buoyancy volume `4/3 pi r^3` | `OPEN` | — | — |
 | AP5-B13 | B | True Coulomb static/dynamic friction proportional to normal impulse | `OPEN` | — | — |
 | AP5-B14 | B | Hypothermia stamina/shivering onset at exact `35.0 C` | `OPEN` | — | — |
-| AP5-B15 | B | Strictly increasing `record_sequence` persisted across reopen | `OPEN` | — | — |
+| AP5-B15 | B | Strictly increasing `record_sequence` persisted across reopen | `CLOSED-CODE` | pending | `open_from_bytes` tracks `max_seen_seq` -> `next_record_seq_ = max_seen_seq + 1`; Gate 6 |
 | AP5-B16 | B | Multi-tick smooth Mantle requiring full standing clearance | `OPEN` | — | — |
 | AP5-B17 | B | Crouch footstep attenuation `-12 dB` (`0.251`) driven by `footstep_db` | `OPEN` | — | — |
 | AP5-C1..C3 | C | Real header hashes, real `DerivedCache` or omit placeholder, verify `RuleConfig` on load | `OPEN` | — | — |

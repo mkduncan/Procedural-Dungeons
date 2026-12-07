@@ -303,7 +303,8 @@ private:
                         }
                         std::uint32_t lo = 0;
                         auto res2 = std::from_chars(s_.data() + pos_ + 2, s_.data() + pos_ + 6, lo, 16);
-                        if (res2.ec != std::errc{} || lo < 0xDC00u || lo > 0xDFFFu) {
+                        if (res2.ec != std::errc{} || res2.ptr != s_.data() + pos_ + 6 || lo < 0xDC00u ||
+                            lo > 0xDFFFu) {
                             return std::unexpected(
                                 Error{FailureKind::Utf8Failure, "invalid low surrogate", "parse_json"});
                         }

@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1579,7 +1580,22 @@ int run_play(const tools::CliArgs& args) {
 
     runtime::LoopbackQaServer qa_srv;
     if (args.has("input-listen")) {
-        (void)qa_srv.start(static_cast<std::uint16_t>(args.get_i64("input-listen", 19777)));
+        const std::string raw_port = args.get("input-listen", "19777");
+        std::int64_t port_i64 = 19777;
+        if (raw_port != "true") {
+            std::from_chars_result pr =
+                std::from_chars(raw_port.data(), raw_port.data() + raw_port.size(), port_i64);
+            if (pr.ec != std::errc{} || pr.ptr != raw_port.data() + raw_port.size() || port_i64 < 1 ||
+                port_i64 > 65535) {
+                std::cerr << "[islwe_game] Invalid --input-listen port (must be 1..65535): " << raw_port << "\n";
+                return 2;
+            }
+        }
+        if (!qa_srv.start(static_cast<std::uint16_t>(port_i64))) {
+            std::cerr << "[islwe_game] Failed to start loopback QA server on 127.0.0.1:" << port_i64 << " ("
+                      << qa_srv.last_error() << ")\n";
+            return 2;
+        }
     }
 
     const std::uint32_t sim_threads = static_cast<std::uint32_t>(args.get_i64("threads", 0));

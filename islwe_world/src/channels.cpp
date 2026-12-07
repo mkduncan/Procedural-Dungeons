@@ -92,32 +92,68 @@ Blake3Hash World::compute_authoritative_hash() const {
     append_u64_le(buf, Hcal.chambers.size());
     for (const auto& ch : Hcal.chambers) {
         append_stable_id_le(buf, ch.id);
+        append_i64_le(buf, ch.chunk.x);
+        append_i64_le(buf, ch.chunk.y);
+        append_i64_le(buf, ch.chunk.z);
+        append_i64_le(buf, ch.floor_y_mm);
+        append_i64_le(buf, ch.ceil_y_mm);
         append_i64_le(buf, ch.water_mL);
         append_i64_le(buf, ch.capacity_mL);
         append_i32_le(buf, ch.pH_q8);
         append_i32_le(buf, ch.temperature_mK);
         append_i32_le(buf, ch.pressure_Pa);
         append_i32_le(buf, ch.silt_turbidity_q16);
+        buf.push_back(static_cast<std::uint8_t>((ch.sealed ? 1u : 0u) | (ch.vented ? 2u : 0u) |
+                                                (ch.exposes_sulfide ? 4u : 0u) | (ch.exposes_coal ? 8u : 0u)));
         for (int z = 0; z < 3; ++z) {
             for (int s = 0; s < 8; ++s) {
                 append_i64_le(buf, ch.gas_umol[z][s]);
             }
         }
     }
+    append_u64_le(buf, Hcal.conduits.size());
+    for (const auto& cd : Hcal.conduits) {
+        append_u32_le(buf, cd.node_a);
+        append_u32_le(buf, cd.node_b);
+        buf.push_back(static_cast<std::uint8_t>(cd.model));
+        append_i64_le(buf, cd.crest_y_mm);
+        append_i64_le(buf, cd.conductance);
+        append_u16_le(buf, cd.aperture_u16);
+        append_i64_le(buf, cd.air_conductance);
+        append_i64_le(buf, cd.last_water_flux_mL);
+        append_i64_le(buf, cd.last_air_flux_mL);
+    }
+    append_i64_le(buf, Hcal.barometric_phase_ticks);
     append_i64_le(buf, Hcal.conserved_vapor_sink_mL);
     append_i64_le(buf, Hcal.conserved_co2_sink_g);
-    if (!Hcal.gas_grids.empty()) {
-        append_u64_le(buf, Hcal.gas_grids.size());
-        for (const auto& [cc, gg] : Hcal.gas_grids) {
-            append_i64_le(buf, cc.x);
-            append_i64_le(buf, cc.y);
-            append_i64_le(buf, cc.z);
-            append_i32_le(buf, gg.draft_vx_mm_s);
-            append_i32_le(buf, gg.draft_vz_mm_s);
-            for (const auto& cell : gg.gas_umol) {
-                for (std::int64_t m : cell)
-                    append_i64_le(buf, m);
-            }
+    append_u64_le(buf, Hcal.surge_grids.size());
+    for (const auto& [cc, sg] : Hcal.surge_grids) {
+        append_i64_le(buf, cc.x);
+        append_i64_le(buf, cc.y);
+        append_i64_le(buf, cc.z);
+        append_u32_le(buf, sg.target_sump_node);
+        buf.push_back(sg.active ? 1u : 0u);
+        for (std::size_t i = 0; i < sg.floor_mm.size(); ++i) {
+            append_i32_le(buf, sg.floor_mm[i]);
+            append_i64_le(buf, sg.water_mL[i]);
+            append_i32_le(buf, sg.flux_n_mL[i]);
+            append_i32_le(buf, sg.flux_s_mL[i]);
+            append_i32_le(buf, sg.flux_e_mL[i]);
+            append_i32_le(buf, sg.flux_w_mL[i]);
+        }
+    }
+    append_u64_le(buf, Hcal.gas_grids.size());
+    for (const auto& [cc, gg] : Hcal.gas_grids) {
+        append_i64_le(buf, cc.x);
+        append_i64_le(buf, cc.y);
+        append_i64_le(buf, cc.z);
+        append_u32_le(buf, gg.parent_chamber_idx);
+        append_i32_le(buf, gg.draft_vx_mm_s);
+        append_i32_le(buf, gg.draft_vz_mm_s);
+        buf.push_back(gg.active ? 1u : 0u);
+        for (const auto& cell : gg.gas_umol) {
+            for (std::int64_t m : cell)
+                append_i64_le(buf, m);
         }
     }
 
@@ -133,24 +169,63 @@ Blake3Hash World::compute_authoritative_hash() const {
             append_i64_le(buf, e.local_center_mm.x);
             append_i64_le(buf, e.local_center_mm.y);
             append_i64_le(buf, e.local_center_mm.z);
+            append_i64_le(buf, e.half_extents_mm.x);
+            append_i64_le(buf, e.half_extents_mm.y);
+            append_i64_le(buf, e.half_extents_mm.z);
             append_i32_le(buf, e.radius_mm);
             append_u16_le(buf, e.mat_id);
+            append_u32_le(buf, e.flags);
             append_i64_le(buf, e.tick);
         }
     }
+    append_u64_le(buf, Dcal.sluice_apertures.size());
+    for (const auto& [sid, ap] : Dcal.sluice_apertures) {
+        append_stable_id_le(buf, sid);
+        append_u16_le(buf, ap);
+    }
+    append_u64_le(buf, Dcal.door_states.size());
+    for (const auto& [sid, open] : Dcal.door_states) {
+        append_stable_id_le(buf, sid);
+        buf.push_back(open ? 1u : 0u);
+    }
     append_u64_le(buf, Dcal.chalk_blazes.size());
+    for (const auto& cb : Dcal.chalk_blazes) {
+        append_stable_id_le(buf, cb.id);
+        append_i64_le(buf, cb.chunk.x);
+        append_i64_le(buf, cb.chunk.y);
+        append_i64_le(buf, cb.chunk.z);
+        append_i64_le(buf, cb.local_mm.x);
+        append_i64_le(buf, cb.local_mm.y);
+        append_i64_le(buf, cb.local_mm.z);
+        append_u32_le(buf, static_cast<std::uint32_t>(cb.symbol.size()));
+        buf.insert(buf.end(), cb.symbol.begin(), cb.symbol.end());
+        append_i64_le(buf, cb.tick);
+    }
     append_u64_le(buf, Dcal.guidelines.size());
+    for (const auto& gl : Dcal.guidelines) {
+        append_stable_id_le(buf, gl.id);
+        append_i64_le(buf, gl.start_mm.x);
+        append_i64_le(buf, gl.start_mm.y);
+        append_i64_le(buf, gl.start_mm.z);
+        append_i64_le(buf, gl.end_mm.x);
+        append_i64_le(buf, gl.end_mm.y);
+        append_i64_le(buf, gl.end_mm.z);
+        append_i32_le(buf, gl.length_mm);
+    }
 
     // A (Anchors)
     append_u64_le(buf, A.anchors.size());
     for (const auto& a : A.anchors) {
         append_stable_id_le(buf, a.id);
+        append_u32_le(buf, static_cast<std::uint32_t>(a.kind.size()));
+        buf.insert(buf.end(), a.kind.begin(), a.kind.end());
         append_i64_le(buf, a.bounds.min.x);
         append_i64_le(buf, a.bounds.min.y);
         append_i64_le(buf, a.bounds.min.z);
         append_i64_le(buf, a.bounds.max.x);
         append_i64_le(buf, a.bounds.max.y);
         append_i64_le(buf, a.bounds.max.z);
+        append_u32_le(buf, a.priority);
     }
 
     // E (Entities)
@@ -158,16 +233,29 @@ Blake3Hash World::compute_authoritative_hash() const {
     for (const auto& e : E.entities) {
         append_stable_id_le(buf, e.id);
         buf.push_back(static_cast<std::uint8_t>(e.kind));
+        append_u32_le(buf, static_cast<std::uint32_t>(e.tag.size()));
+        buf.insert(buf.end(), e.tag.begin(), e.tag.end());
         append_i64_le(buf, e.pos.x_mm);
         append_i64_le(buf, e.pos.y_mm);
         append_i64_le(buf, e.pos.z_mm);
+        append_i64_le(buf, e.vel_mm_s.x);
+        append_i64_le(buf, e.vel_mm_s.y);
+        append_i64_le(buf, e.vel_mm_s.z);
+        append_i32_le(buf, e.yaw_mdeg);
+        append_i32_le(buf, e.pitch_mdeg);
         buf.push_back(e.posture);
         append_i32_le(buf, e.health_hp);
+        append_i32_le(buf, e.stamina_ms);
         append_i32_le(buf, e.pulmonary_o2_ms);
+        buf.push_back(static_cast<std::uint8_t>((e.lantern_lit ? 1u : 0u) | (e.safety_lamp_intact ? 2u : 0u)));
+        append_stable_id_le(buf, e.faction_id);
+        for (std::int64_t u : e.inventory_units)
+            append_i64_le(buf, u);
         append_i64_le(buf, e.credits);
     }
 
     // Theta (History + Artifact Custody)
+    append_u64_le(buf, Theta.next_seq);
     append_u64_le(buf, Theta.events.size());
     for (const auto& ev : Theta.events) {
         append_u64_le(buf, ev.sequence);
@@ -175,14 +263,31 @@ Blake3Hash World::compute_authoritative_hash() const {
         buf.push_back(static_cast<std::uint8_t>(ev.type));
         append_stable_id_le(buf, ev.actor_id);
         append_stable_id_le(buf, ev.target_id);
+        append_i64_le(buf, ev.location_chunk.x);
+        append_i64_le(buf, ev.location_chunk.y);
+        append_i64_le(buf, ev.location_chunk.z);
+        append_i64_le(buf, ev.location_mm.x);
+        append_i64_le(buf, ev.location_mm.y);
+        append_i64_le(buf, ev.location_mm.z);
+        append_u32_le(buf, static_cast<std::uint32_t>(ev.summary.size()));
+        buf.insert(buf.end(), ev.summary.begin(), ev.summary.end());
     }
     append_u64_le(buf, Theta.artifacts.size());
     for (const auto& art : Theta.artifacts) {
         append_stable_id_le(buf, art.artifact_id);
+        append_u32_le(buf, static_cast<std::uint32_t>(art.name.size()));
+        buf.insert(buf.end(), art.name.begin(), art.name.end());
+        append_i64_le(buf, art.forged_at.ticks);
         append_stable_id_le(buf, art.current_custodian);
+        append_i64_le(buf, art.current_chunk.x);
+        append_i64_le(buf, art.current_chunk.y);
+        append_i64_le(buf, art.current_chunk.z);
         append_i64_le(buf, art.current_pos_mm.x);
         append_i64_le(buf, art.current_pos_mm.y);
         append_i64_le(buf, art.current_pos_mm.z);
+        append_u64_le(buf, art.event_chain.size());
+        for (std::uint64_t seq : art.event_chain)
+            append_u64_le(buf, seq);
     }
 
     // Kappa
@@ -190,7 +295,52 @@ Blake3Hash World::compute_authoritative_hash() const {
     for (const auto& [aid, ak] : Kappa.agent_knowledge) {
         append_stable_id_le(buf, aid);
         append_u64_le(buf, ak.beliefs.size());
+        for (const auto& bl : ak.beliefs) {
+            append_stable_id_le(buf, bl.subject_id);
+            append_i64_le(buf, bl.believed_chunk.x);
+            append_i64_le(buf, bl.believed_chunk.y);
+            append_i64_le(buf, bl.believed_chunk.z);
+            append_u32_le(buf, static_cast<std::uint32_t>(bl.claim.size()));
+            buf.insert(buf.end(), bl.claim.begin(), bl.claim.end());
+            append_i32_le(buf, bl.confidence_q16);
+            append_i64_le(buf, bl.last_updated.ticks);
+            buf.push_back(bl.stale_or_distorted ? 1u : 0u);
+        }
         append_u64_le(buf, ak.maps.size());
+        for (const auto& mp : ak.maps) {
+            append_stable_id_le(buf, mp.map_id);
+            append_stable_id_le(buf, mp.author_id);
+            append_i64_le(buf, mp.authored_at.ticks);
+            append_u64_le(buf, mp.known_chunks.size());
+            for (const auto& kc : mp.known_chunks) {
+                append_i64_le(buf, kc.x);
+                append_i64_le(buf, kc.y);
+                append_i64_le(buf, kc.z);
+            }
+            append_u64_le(buf, mp.annotations.size());
+            for (const auto& ann : mp.annotations) {
+                append_u32_le(buf, static_cast<std::uint32_t>(ann.size()));
+                buf.insert(buf.end(), ann.begin(), ann.end());
+            }
+            buf.push_back(mp.contains_outdated_drift ? 1u : 0u);
+        }
+        append_u64_le(buf, ak.visited_chunks.size());
+        for (const auto& vc : ak.visited_chunks) {
+            append_i64_le(buf, vc.x);
+            append_i64_le(buf, vc.y);
+            append_i64_le(buf, vc.z);
+        }
+    }
+    append_u64_le(buf, Kappa.in_flight_rumors.size());
+    for (const auto& rm : Kappa.in_flight_rumors) {
+        append_stable_id_le(buf, rm.origin_agent);
+        append_u32_le(buf, static_cast<std::uint32_t>(rm.claim.size()));
+        buf.insert(buf.end(), rm.claim.begin(), rm.claim.end());
+        append_i64_le(buf, rm.chunk.x);
+        append_i64_le(buf, rm.chunk.y);
+        append_i64_le(buf, rm.chunk.z);
+        append_i32_le(buf, rm.hops);
+        append_i64_le(buf, rm.emitted_at.ticks);
     }
 
     // Lambda
@@ -199,36 +349,107 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, cc.x);
         append_i64_le(buf, cc.y);
         append_i64_le(buf, cc.z);
+        append_i64_le(buf, reg.e_sulfide_iron);
+        append_i64_le(buf, reg.e_serpentinization_h2);
+        append_i64_le(buf, reg.e_radiolysis);
+        append_i64_le(buf, reg.e_detritus);
         for (std::int64_t b : reg.biomass_mg)
             append_i64_le(buf, b);
+        append_i64_le(buf, reg.mycelial_vibration_tick);
+        append_i64_le(buf, reg.mycelial_vibration_src.x);
+        append_i64_le(buf, reg.mycelial_vibration_src.y);
+        append_i64_le(buf, reg.mycelial_vibration_src.z);
     }
 
     // Xi
     append_u64_le(buf, Xi.holds.size());
     for (const auto& h : Xi.holds) {
         append_stable_id_le(buf, h.hold_id);
+        append_i64_le(buf, h.chunk.x);
+        append_i64_le(buf, h.chunk.y);
+        append_i64_le(buf, h.chunk.z);
+        append_u32_le(buf, static_cast<std::uint32_t>(h.name.size()));
+        buf.insert(buf.end(), h.name.begin(), h.name.end());
         append_i64_le(buf, h.credits);
         for (std::int64_t u : h.goods_units)
             append_i64_le(buf, u);
     }
     append_u64_le(buf, Xi.caravans.size());
+    for (const auto& cv : Xi.caravans) {
+        append_stable_id_le(buf, cv.caravan_id);
+        append_stable_id_le(buf, cv.from_hold);
+        append_stable_id_le(buf, cv.to_hold);
+        buf.push_back(cv.good_id);
+        append_i64_le(buf, cv.units);
+        append_i64_le(buf, cv.remaining_ticks);
+        append_i64_le(buf, cv.current_chunk.x);
+        append_i64_le(buf, cv.current_chunk.y);
+        append_i64_le(buf, cv.current_chunk.z);
+    }
     append_i64_le(buf, Xi.total_crafted_recipes);
 
     // Sigma
     append_u64_le(buf, Sigma.factions.size());
+    for (const auto& f : Sigma.factions) {
+        append_stable_id_le(buf, f.id);
+        append_u32_le(buf, static_cast<std::uint32_t>(f.name.size()));
+        buf.insert(buf.end(), f.name.begin(), f.name.end());
+        buf.push_back(static_cast<std::uint8_t>(f.culture));
+        append_stable_id_le(buf, f.home_hold);
+        append_i32_le(buf, f.relation_to_player);
+    }
     append_u64_le(buf, Sigma.expeditions.size());
     for (const auto& ex : Sigma.expeditions) {
         append_stable_id_le(buf, ex.charter_id);
-        buf.push_back(ex.trapped ? 1u : 0u);
-        buf.push_back(ex.rescue_dispatched ? 1u : 0u);
+        append_stable_id_le(buf, ex.hold_id);
+        append_u64_le(buf, ex.members.size());
+        for (const auto& mem : ex.members)
+            append_stable_id_le(buf, mem);
+        append_u64_le(buf, ex.filed_route.size());
+        for (const auto& rc : ex.filed_route) {
+            append_i64_le(buf, rc.x);
+            append_i64_le(buf, rc.y);
+            append_i64_le(buf, rc.z);
+        }
+        append_i64_le(buf, ex.departed_at.ticks);
+        append_i64_le(buf, ex.expected_return.ticks);
+        append_i64_le(buf, ex.grace_ticks);
+        buf.push_back(static_cast<std::uint8_t>((ex.trapped ? 1u : 0u) | (ex.returned ? 2u : 0u) |
+                                                (ex.rescue_dispatched ? 4u : 0u)));
+        append_stable_id_le(buf, ex.rescue_charter_id);
     }
 
     // Rho
     append_u64_le(buf, Rho.spans.size());
     for (const auto& sp : Rho.spans) {
         append_stable_id_le(buf, sp.id);
+        append_i64_le(buf, sp.chunk.x);
+        append_i64_le(buf, sp.chunk.y);
+        append_i64_le(buf, sp.chunk.z);
+        append_i64_le(buf, sp.center_mm.x);
+        append_i64_le(buf, sp.center_mm.y);
+        append_i64_le(buf, sp.center_mm.z);
+        buf.push_back(sp.rock_unit_id);
+        append_i32_le(buf, sp.gsi);
+        append_i32_le(buf, sp.sigma_ci_mpa);
+        append_i32_le(buf, sp.density_kg_m3);
+        append_i32_le(buf, sp.span_mm);
+        append_i32_le(buf, sp.arch_thickness_mm);
+        append_i32_le(buf, sp.shoring_support_mm);
+        append_i32_le(buf, sp.depth_m);
         append_i64_le(buf, sp.safety_factor_q16);
-        buf.push_back(sp.collapsed ? 1u : 0u);
+        buf.push_back(static_cast<std::uint8_t>((sp.collapsed ? 1u : 0u) | (sp.precursor_pop_emitted ? 2u : 0u) |
+                                                (sp.rockburst_triggered ? 4u : 0u)));
+        append_i32_le(buf, sp.iron_corrosion_u16);
+    }
+    append_u64_le(buf, Rho.fires.size());
+    for (const auto& fi : Rho.fires) {
+        append_stable_id_le(buf, fi.id);
+        append_u32_le(buf, fi.chamber_index);
+        buf.push_back(fi.gas_zone);
+        append_i64_le(buf, fi.fuel_g);
+        append_i32_le(buf, fi.temperature_mK);
+        buf.push_back(static_cast<std::uint8_t>((fi.shielded_safety_lamp ? 1u : 0u) | (fi.active ? 2u : 0u)));
     }
 
     // Rcal
@@ -242,6 +463,7 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i64_le(buf, rr.stock_biomass_mg);
         append_i64_le(buf, rr.stock_goods_g);
         append_i64_le(buf, rr.stock_credits);
+        append_u32_le(buf, rr.artifact_count);
     }
 
     return blake3_hash(buf);

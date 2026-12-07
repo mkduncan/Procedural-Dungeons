@@ -1,57 +1,159 @@
 #include "test_harness.hpp"
 
+#include "loopback_server.hpp"
+
 #include "islwe/config/config.hpp"
+#include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/persistence/lz_block.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/tools/tools_common.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/mod_sandbox.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace islwe::tests {
 
+namespace {
+
+std::vector<std::uint8_t> read_raw_file(const std::filesystem::path& p) {
+    std::ifstream ifs(p, std::ios::binary | std::ios::ate);
+    if (!ifs) return {};
+    const auto sz = ifs.tellg();
+    if (sz <= 0) return {};
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(sz));
+    ifs.seekg(0, std::ios::beg);
+    ifs.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return out;
+}
+
+std::vector<std::uint8_t> make_hostile_pak(std::uint32_t ver, std::uint32_t count, std::uint64_t comp_len,
+                                           std::string_view entry_path = "a.json") {
+    std::vector<std::uint8_t> pak;
+    const char magic[8] = {'I', 'S', 'L', 'W', 'E', 'P', 'A', 'K'};
+    pak.insert(pak.end(), magic, magic + 8);
+    append_u32_le(pak, ver);
+    append_u32_le(pak, 10u); // rank
+    const std::string id = "hostile.pak";
+    append_u32_le(pak, static_cast<std::uint32_t>(id.size()));
+    pak.insert(pak.end(), id.begin(), id.end());
+    append_u32_le(pak, count);
+    if (count == 1u) {
+        append_u32_le(pak, static_cast<std::uint32_t>(entry_path.size()));
+        pak.insert(pak.end(), entry_path.begin(), entry_path.end());
+        append_u64_le(pak, 16ull);
+        append_u64_le(pak, comp_len);
+    }
+    const Blake3Hash h = blake3_hash(pak);
+    pak.insert(pak.end(), h.begin(), h.end());
+    return pak;
+}
+
+std::string make_checksummed_replay_json(const JsonValue& payload) {
+    const std::string canon = payload.to_canonical_json();
+    const Blake3Hash h = blake3_hash(canon);
+    JsonValue env = JsonValue::object();
+    env["payload"] = payload;
+    env["session_blake3"] = hex_encode(h);
+    return env.to_canonical_json();
+}
+
+} // namespace
+
 // =============================================================================
-// GATE 6: V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery & Compaction
+// GATE 6: V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback QA
 // =============================================================================
 void gate_6_persistence_crash_recovery_sandbox() {
-    std::cout << "[Gate 6] V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery & Compaction...\n";
+    std::cout << "[Gate 6] V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback...\n";
 
     static_assert(sizeof(persistence::FileHeaderV2) == 192);
     static_assert(sizeof(persistence::RecordHeaderV2) == 64);
     static_assert(sizeof(persistence::DirectoryEntryV2) == 116);
     static_assert(sizeof(persistence::SuperblockPayloadV2) == 128);
 
-    // 6.1 LzBlock & FramedLzBlock round-trip, bit-flip rejection, ratio bomb rejection
-    std::vector<std::uint8_t> payload;
-    payload.reserve(4096u);
-    for (int i = 0; i < 4096; ++i) {
-        payload.push_back(static_cast<std::uint8_t>((i < 2048) ? (i % 13) : ((i * 73) & 0xFF)));
+    // 6.1 LzBlock & FramedLzBlock round-trip, golden stream, 6,000-zero run, malformed streams, ratio bomb
+    {
+        std::vector<std::uint8_t> payload;
+        payload.reserve(4096u);
+        for (int i = 0; i < 4096; ++i) {
+            payload.push_back(static_cast<std::uint8_t>((i < 2048) ? (i % 13) : ((i * 73) & 0xFF)));
+        }
+        const auto comp = persistence::lz_block_compress(payload);
+        CHECK(comp.size() < payload.size());
+        const auto dec = persistence::lz_block_decompress(comp, payload.size());
+        CHECK(dec.has_value() && *dec == payload);
+
+        auto fcomp = persistence::framed_lz_block_compress(payload);
+        const auto fdec = persistence::framed_lz_block_decompress(fcomp, payload.size());
+        CHECK(fdec.has_value() && *fdec == payload);
+        // Flip 1 bit in CRC trailer -> MUST fail checksum.
+        fcomp.back() ^= 0x01u;
+        CHECK(!persistence::framed_lz_block_decompress(fcomp, payload.size()).has_value());
+
+        // Ratio bomb test: claim 10 MiB raw from compressed buffer -> MUST fail ParserBoundFailure.
+        ParserLimits strict_lim{};
+        strict_lim.max_decompression_ratio = 8u;
+        const auto bomb = persistence::lz_block_decompress(comp, 10'000'000u, strict_lim);
+        CHECK(!bomb.has_value() && bomb.error().kind == FailureKind::ParserBoundFailure);
+
+        // High-repetition buffers (6,000 zeros & 65,536 zeros) MUST round-trip under default ParserLimits (ratio=64)
+        std::vector<std::uint8_t> zeros6k(6000u, 0u);
+        const auto c6k = persistence::lz_block_compress(zeros6k);
+        const auto d6k = persistence::lz_block_decompress(c6k, zeros6k.size());
+        CHECK_MSG(d6k.has_value() && *d6k == zeros6k, "6,000-zero LzBlock round-trip must succeed under default ratio");
+        const auto fc6k = persistence::framed_lz_block_compress(zeros6k);
+        const auto fd6k = persistence::framed_lz_block_decompress(fc6k, zeros6k.size());
+        CHECK(fd6k.has_value() && *fd6k == zeros6k);
+
+        std::vector<std::uint8_t> zeros64k(65536u, 0u);
+        const auto c64k = persistence::lz_block_compress(zeros64k);
+        const auto d64k = persistence::lz_block_decompress(c64k, zeros64k.size());
+        CHECK(d64k.has_value() && *d64k == zeros64k);
+
+        // Golden exact LzBlock byte vector for "ABCDABCD" (4 literal bytes + 4-byte match at offset 4 + empty tail)
+        const std::vector<std::uint8_t> abcd2 = {'A', 'B', 'C', 'D', 'A', 'B', 'C', 'D'};
+        const std::vector<std::uint8_t> expected_lz = {0x40u, 'A', 'B', 'C', 'D', 0x04u, 0x00u, 0x00u};
+        CHECK(persistence::lz_block_compress(abcd2) == expected_lz);
+        const auto dec_abcd2 = persistence::lz_block_decompress(expected_lz, abcd2.size());
+        CHECK(dec_abcd2.has_value() && *dec_abcd2 == abcd2);
+
+        // Malformed LZ streams MUST fail cleanly
+        const std::vector<std::uint8_t> bad_zero_nonempty = {0x00u};
+        CHECK(!persistence::lz_block_decompress(bad_zero_nonempty, 0u).has_value());
+        CHECK(!persistence::lz_block_decompress({}, 8u).has_value());
+        const std::vector<std::uint8_t> bad_eof_lit = {0xF0u}; // lit_len=15 extension missing
+        CHECK(!persistence::lz_block_decompress(bad_eof_lit, 20u).has_value());
+        const std::vector<std::uint8_t> bad_off_zero = {0x40u, 'A', 'B', 'C', 'D', 0x00u, 0x00u};
+        CHECK(!persistence::lz_block_decompress(bad_off_zero, 8u).has_value());
+        const std::vector<std::uint8_t> bad_off_oob = {0x40u, 'A', 'B', 'C', 'D', 0x10u, 0x00u};
+        CHECK(!persistence::lz_block_decompress(bad_off_oob, 8u).has_value());
+        const std::vector<std::uint8_t> bad_mat_eof = {0x4Fu, 'A', 'B', 'C', 'D', 0x04u, 0x00u};
+        CHECK(!persistence::lz_block_decompress(bad_mat_eof, 40u).has_value());
+        const std::vector<std::uint8_t> bad_short_framed = {0x01u, 0x02u};
+        CHECK(!persistence::framed_lz_block_decompress(bad_short_framed, 2u).has_value());
     }
-    const auto comp = persistence::lz_block_compress(payload);
-    CHECK(comp.size() < payload.size());
-    const auto dec = persistence::lz_block_decompress(comp, payload.size());
-    CHECK(dec.has_value() && *dec == payload);
 
-    auto fcomp = persistence::framed_lz_block_compress(payload);
-    const auto fdec = persistence::framed_lz_block_decompress(fcomp, payload.size());
-    CHECK(fdec.has_value() && *fdec == payload);
-    // Flip 1 bit in CRC trailer -> MUST fail checksum.
-    fcomp.back() ^= 0x01u;
-    CHECK(!persistence::framed_lz_block_decompress(fcomp, payload.size()).has_value());
-    // Ratio bomb test: claim 10 MiB raw from 10-byte compressed buffer -> MUST fail ParserBoundFailure.
-    ParserLimits strict_lim{};
-    strict_lim.max_decompression_ratio = 8u;
-    const auto bomb = persistence::lz_block_decompress(comp, 10'000'000u, strict_lim);
-    CHECK(!bomb.has_value() && bomb.error().kind == FailureKind::ParserBoundFailure);
-
-    // 6.2 7-Phase Crash Recovery across fault_after_phase = 1.6 + drop_derivable_caches + compact()
+    // 6.2 7-Phase Crash Recovery (1..7), Torn-Header World Identity Recovery & Repair, Complete WLD3 Round-Trip
     const auto tmp_dir = std::filesystem::temp_directory_path() / "islwe_gate6_tests";
     std::error_code ec;
     std::filesystem::remove_all(tmp_dir, ec);
@@ -62,12 +164,111 @@ void gate_6_persistence_crash_recovery_sandbox() {
     world::World w = world::World::create(seed, rs);
     simulation::run_world_genesis(w, 120u);
 
-    for (int fault_phase = 1; fault_phase <= 6; ++fault_phase) {
+    // Populate previously-unsaved authoritative channels to prove WLD3 round-trips 100% of state (C4)
+    w.Hcal.barometric_phase_ticks = 43210;
+    {
+        world::FlashFloodGrid sg{};
+        sg.chunk = ChunkCoord3D{1, 0, -1};
+        sg.target_sump_node = 0;
+        sg.active = true;
+        sg.floor_mm[0] = -4000;
+        sg.water_mL[0] = 250000;
+        sg.flux_e_mL[0] = 1200;
+        w.Hcal.surge_grids[sg.chunk] = sg;
+    }
+    {
+        world::SpatialGasGrid gg{};
+        gg.chunk = ChunkCoord3D{0, 0, 0};
+        gg.parent_chamber_idx = 0;
+        gg.draft_vx_mm_s = 420;
+        gg.draft_vz_mm_s = -180;
+        gg.active = true;
+        gg.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CH4)] = 55000;
+        w.Hcal.gas_grids[gg.chunk] = gg;
+    }
+    w.Dcal.sluice_apertures[StableId{701, 1}] = 32768u;
+    w.Dcal.door_states[StableId{702, 2}] = false;
+    if (!w.E.entities.empty()) {
+        w.E.entities[0].vel_mm_s = Vec3Mm{120, -30, 450};
+        w.E.entities[0].yaw_mdeg = 90000;
+        w.E.entities[0].pitch_mdeg = -15000;
+        w.E.entities[0].stamina_ms = 6400;
+        w.E.entities[0].lantern_lit = false;
+        w.E.entities[0].safety_lamp_intact = false;
+        w.E.entities[0].faction_id = StableId{42, 99};
+        w.E.entities[0].inventory_units[0] = 17;
+        w.E.entities[0].inventory_units[5] = 3;
+    }
+    if (!w.Kappa.agent_knowledge.empty()) {
+        auto& ak = w.Kappa.agent_knowledge.begin()->second;
+        ak.visited_chunks.push_back(ChunkCoord3D{2, -1, 3});
+        world::ParchmentMapItem pm{};
+        pm.map_id = StableId{888, 1};
+        pm.author_id = ak.agent_id;
+        pm.authored_at = WorldTime{500};
+        pm.known_chunks.push_back(ChunkCoord3D{0, 0, 0});
+        pm.annotations.push_back("Flooded drift north");
+        pm.contains_outdated_drift = true;
+        ak.maps.push_back(std::move(pm));
+    }
+    w.Kappa.in_flight_rumors.push_back(
+        world::RumorPacket{StableId{11, 22}, "Vein in drift 4", ChunkCoord3D{3, -2, 1}, 2, WorldTime{100}});
+    if (!w.Lambda.regions.empty()) {
+        auto& reg = w.Lambda.regions.begin()->second;
+        reg.mycelial_vibration_tick = 777;
+        reg.mycelial_vibration_src = Vec3Mm{1000, -2000, 3000};
+    }
+    if (!w.Sigma.expeditions.empty()) {
+        w.Sigma.expeditions[0].members.push_back(StableId{33, 44});
+        w.Sigma.expeditions[0].filed_route.push_back(ChunkCoord3D{1, -1, 0});
+    }
+    if (!w.Rho.spans.empty()) {
+        w.Rho.spans[0].center_mm = Vec3Mm{1234, -5678, 9012};
+        w.Rho.spans[0].rock_unit_id = 4;
+        w.Rho.spans[0].gsi = 54;
+        w.Rho.spans[0].sigma_ci_mpa = 72;
+        w.Rho.spans[0].span_mm = 8400;
+        w.Rho.spans[0].shoring_support_mm = 1200;
+        w.Rho.spans[0].precursor_pop_emitted = true;
+    }
+    w.Rho.fires.push_back(world::ActiveFire{StableId{910, 1}, 0u, 1u, 12000, 980000, true, true});
+
+    persistence::PlayerStateSnapshot pstate{};
+    pstate.pos = QuantizedWorldPoint{16384, -4200, 12000};
+    pstate.yaw_mdeg = 45000;
+    pstate.pitch_mdeg = -12000;
+    pstate.posture = 1;
+    pstate.health_hp = 87;
+    pstate.stamina_ms = 7350;
+    pstate.pulmonary_o2_ms = 39000;
+    pstate.body_temp_mC = 36200;
+    pstate.wetness_u16 = 21000;
+    pstate.lamp_oil_mL = 640;
+    pstate.lantern_lit = false;
+    pstate.flares = 4;
+    pstate.pitons = 6;
+    pstate.chalk_charges = 19;
+    pstate.shoring_timbers = 3;
+    pstate.ore_collected = 5;
+    pstate.inventory_units[2] = 9;
+    pstate.visited_chunks.push_back(ChunkCoord3D{0, 0, 0});
+    pstate.visited_chunks.push_back(ChunkCoord3D{1, 0, 0});
+
+    const Blake3Hash expected_world_hash = w.compute_authoritative_hash();
+
+    // 7-phase fault injection (1..7, including Phase 6 torn CRC AND Phase 7 full 192B header wipe)
+    for (int fault_phase = 1; fault_phase <= 7; ++fault_phase) {
         const auto fpath = tmp_dir / ("crash_phase_" + std::to_string(fault_phase) + ".islwe");
         auto c_res = persistence::SaveContainer::create_new(fpath, w.Omega.world_id, seed);
         CHECK(c_res.has_value());
         auto& c = *c_res;
-        const auto sb1 = c.save_world_snapshot(w, true);
+        // Default hashes MUST be real non-zero BLAKE3 hashes (M7)
+        CHECK(std::memcmp(c.header().content_manifest_hash, persistence::default_content_manifest_hash().data(), 32u) ==
+              0);
+        CHECK(std::memcmp(c.header().generator_bundle_hash, persistence::default_generator_bundle_hash().data(), 32u) ==
+              0);
+
+        const auto sb1 = c.save_world_snapshot(w, true, &pstate);
         CHECK(sb1.has_value());
         const auto gen1 = sb1->generation;
         const auto hash1 = c.world_checkpoint_hash();
@@ -87,15 +288,23 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK_MSG(reopened.has_value(), "open_existing failed after fault_phase=" + std::to_string(fault_phase));
         if (reopened.has_value()) {
             if (fault_phase <= 4) {
-                // Uncommitted transaction must roll back cleanly to gen1 with full world intact
                 CHECK(rep.active_generation == gen1);
                 CHECK(reopened->world_checkpoint_hash() == hash1);
                 const auto lw = reopened->load_world_snapshot();
-                CHECK(lw.has_value() && lw->compute_authoritative_hash() == w.compute_authoritative_hash());
+                CHECK(lw.has_value() && lw->compute_authoritative_hash() == expected_world_hash);
+                CHECK(lw.has_value() && simulation::verify_single_custodian_artifacts(*lw));
+                const auto lps = reopened->load_player_state();
+                CHECK(lps.has_value() && lps->health_hp == 87 && lps->lamp_oil_mL == 640 && !lps->lantern_lit &&
+                      lps->visited_chunks.size() == 2u);
             } else {
-                // Phase 5/6 wrote valid superblock -> reverse-scan must recover gen1 + 1 and new delta.
+                // Phase 5/6/7 wrote durable superblock -> reverse-scan MUST recover gen1 + 1, world identity, AND full world!
                 CHECK(rep.recovered_via_reverse_scan);
+                CHECK(rep.identity_recovered);
                 CHECK(rep.active_generation == gen1 + 1);
+                CHECK(decode_stable_id_le(reopened->header().world_id) == w.Omega.world_id);
+                const auto lw = reopened->load_world_snapshot();
+                CHECK_MSG(lw.has_value() && lw->compute_authoritative_hash() == expected_world_hash,
+                          "load_world_snapshot must succeed after torn header phase " + std::to_string(fault_phase));
                 const auto live_segs = reopened->read_all_live_segments();
                 CHECK(live_segs.has_value());
                 bool found_delta = false;
@@ -109,11 +318,151 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     }
                 }
                 CHECK(found_delta);
+
+                // repair_world_container on torn-header file MUST preserve identity and produce loadable save (C2)
+                if (fault_phase >= 6) {
+                    const JsonValue rj = tools::repair_world_container(fpath);
+                    CHECK(rj.as_object().at("ok").as_bool(false));
+                    const auto post_repair = persistence::SaveContainer::open_existing(fpath);
+                    CHECK(post_repair.has_value());
+                    if (post_repair) {
+                        const auto rw = post_repair->load_world_snapshot();
+                        CHECK(rw.has_value() && rw->compute_authoritative_hash() == expected_world_hash);
+                    }
+                }
             }
         }
     }
 
-    // Dual Superblock A/B alternation, corrupted newer superblock fallback, and checksum/header tampering
+    // First-commit crash recovery (M1): fault during the very first transaction (no prior SB) -> opens cleanly as empty
+    for (int fault_phase = 1; fault_phase <= 4; ++fault_phase) {
+        const auto fpath = tmp_dir / ("first_commit_fault_" + std::to_string(fault_phase) + ".islwe");
+        auto c = *persistence::SaveContainer::create_new(fpath, w.Omega.world_id, seed);
+        persistence::SegmentWriteSpec seg{};
+        seg.segment_type = persistence::SegmentTypeV2::DeltaArchive;
+        seg.scope_id = StableId{123, 1};
+        seg.state_class = world::StateClass::Irreversible;
+        seg.raw_payload = {9, 8, 7, 6};
+        CHECK(c.commit_transaction({seg}, fault_phase).has_value());
+
+        persistence::RecoveryReport rep{};
+        auto reopened = persistence::SaveContainer::open_existing(fpath, ParserLimits{}, &rep);
+        CHECK_MSG(reopened.has_value(), "first-commit interrupted container must open cleanly");
+        if (reopened) {
+            CHECK(rep.active_generation == 0u);
+            CHECK(rep.truncated_uncommitted_tail);
+            // Subsequent clean commit on reopened empty container must succeed
+            CHECK(reopened->save_world_snapshot(w, false).has_value());
+        }
+    }
+
+    // 6.3 Hostile / crafted .islwe inputs (C3, M10, unsupported version, golden bytes)
+    {
+        const auto vpath = tmp_dir / "valid_base.islwe";
+        auto c = *persistence::SaveContainer::create_new(vpath, w.Omega.world_id, seed);
+        const auto sb = c.save_world_snapshot(w, true);
+        CHECK(sb.has_value());
+        const auto raw = read_raw_file(vpath);
+        CHECK(raw.size() >= 192u);
+
+        // Golden header byte layout verification (magic, version=2, header_size=192, endian, world_id hi_le||lo_le)
+        CHECK(std::memcmp(raw.data(), "ISLWEWLD", 8u) == 0);
+        CHECK(decode_u32_le(raw.data() + 0x008) == 2u);
+        CHECK(decode_u32_le(raw.data() + 0x00C) == 192u);
+        CHECK(decode_u32_le(raw.data() + 0x014) == 0x01020304u);
+        CHECK(decode_u64_le(raw.data() + 0x018) == w.Omega.world_id.hi);
+        CHECK(decode_u64_le(raw.data() + 0x020) == w.Omega.world_id.lo);
+
+        // Unsupported container_version = 99 with valid CRC -> distinct "unsupported container version" error!
+        {
+            auto v99 = raw;
+            encode_u32_le(v99.data() + 0x008, 99u);
+            const std::uint32_t crc = crc32c(std::span<const std::uint8_t>(v99.data(), 0x0B8));
+            encode_u32_le(v99.data() + 0x0B8, crc);
+            const auto res = persistence::SaveContainer::open_from_bytes(v99);
+            CHECK(!res.has_value());
+            CHECK(res.error().kind == FailureKind::SchemaFailure);
+            CHECK(res.error().message.find("unsupported container version 99") != std::string::npos);
+        }
+
+        // Wrapping record payload_bytes = UINT64_MAX in header -> fails safely with ParserBoundFailure / ChecksumFailure
+        {
+            auto wrap_pay = raw;
+            const std::uint64_t sb_off = c.header().superblock_a_offset;
+            encode_u64_le(wrap_pay.data() + sb_off + 0x18, 0xFFFFFFFFFFFFFFFFull);
+            const auto res = persistence::SaveContainer::open_from_bytes(wrap_pay);
+            CHECK(!res.has_value());
+        }
+
+        // Wrapping superblock offset = 0xFFFFFFFFFFFFFFC0 in header slot A -> fails safely (no OOB read)
+        {
+            auto wrap_off = raw;
+            encode_u64_le(wrap_off.data() + 0x078, 0xFFFFFFFFFFFFFFC0ull);
+            const std::uint32_t crc = crc32c(std::span<const std::uint8_t>(wrap_off.data(), 0x0B8));
+            encode_u32_le(wrap_off.data() + 0x0B8, crc);
+            // Reverse scan still finds real SB in tail; clear SB magic in tail so only hostile offset is tried
+            const std::uint64_t sb_off = c.header().superblock_a_offset;
+            wrap_off[sb_off] ^= 0xFFu;
+            const auto res = persistence::SaveContainer::open_from_bytes(wrap_off);
+            CHECK(!res.has_value());
+        }
+
+        // Crafted superblock with wrapping directory_record_offset = 0xFFFFFFFFFFFFFFC0 (valid record CRC+BLAKE3!)
+        {
+            std::vector<std::uint8_t> forged(raw.begin(), raw.begin() + 192);
+            // Build a 128-byte superblock payload pointing directory_record_offset to 0xFFFFFFFFFFFFFFC0
+            std::array<std::uint8_t, 128> sb_bytes{};
+            encode_u64_le(sb_bytes.data() + 0x00, 1ull);
+            encode_u64_le(sb_bytes.data() + 0x30, 0xFFFFFFFFFFFFFFC0ull);
+            const Blake3Hash sbh = blake3_hash(sb_bytes);
+            std::array<std::uint8_t, 64> rh{};
+            encode_u32_le(rh.data() + 0x00, persistence::kRecordMagicV2);
+            encode_u16_le(rh.data() + 0x04, static_cast<std::uint16_t>(persistence::RecordTypeV2::Superblock));
+            encode_u16_le(rh.data() + 0x06, 64u);
+            encode_u32_le(rh.data() + 0x08, 1u);
+            encode_u64_le(rh.data() + 0x10, 1ull);
+            encode_u64_le(rh.data() + 0x18, 128ull);
+            encode_u64_le(rh.data() + 0x20, 128ull);
+            encode_u32_le(rh.data() + 0x28, 0u); // None
+            encode_u32_le(rh.data() + 0x2C, crc32c(sb_bytes));
+            std::memcpy(rh.data() + 0x30, sbh.data(), 16u);
+            forged.insert(forged.end(), rh.begin(), rh.end());
+            forged.insert(forged.end(), sb_bytes.begin(), sb_bytes.end());
+            encode_u64_le(forged.data() + 0x078, 192ull);
+            encode_u64_le(forged.data() + 0x080, 1ull);
+            encode_u32_le(forged.data() + 0x0B8, crc32c(std::span<const std::uint8_t>(forged.data(), 0x0B8)));
+            const auto res = persistence::SaveContainer::open_from_bytes(forged);
+            CHECK(!res.has_value());
+        }
+
+        // Tombstone record test: tombstone DerivedCache and verify it is removed while world_checkpoint_hash is intact
+        {
+            const auto h_before = c.world_checkpoint_hash();
+            const auto ts = c.tombstone_segment(persistence::SegmentTypeV2::DerivedCache, w.Omega.world_id);
+            CHECK(ts.has_value());
+            CHECK(c.world_checkpoint_hash() == h_before);
+            CHECK(!c.read_segment(persistence::SegmentTypeV2::DerivedCache, w.Omega.world_id).has_value());
+        }
+
+        // SafeToSkip unknown future segment type test
+        {
+            persistence::SegmentWriteSpec future_seg{};
+            future_seg.segment_type = static_cast<persistence::SegmentTypeV2>(99u);
+            future_seg.scope_id = StableId{555, 1};
+            future_seg.state_class = world::StateClass::Derivable;
+            future_seg.flags = persistence::kRecordFlagSafeToSkip;
+            future_seg.raw_payload = {1, 2, 3, 4};
+            CHECK(c.commit_transaction({future_seg}).has_value());
+            auto re = persistence::SaveContainer::open_existing(vpath);
+            CHECK(re.has_value());
+            if (re) {
+                auto all = re->read_all_live_segments();
+                CHECK(all.has_value()); // unknown SafeToSkip segment skipped cleanly
+            }
+        }
+    }
+
+    // Dual Superblock A/B alternation, corrupted newer superblock fallback, and checksum/header corruption
     {
         const auto ab_path = tmp_dir / "dual_superblock_ab.islwe";
         auto c = *persistence::SaveContainer::create_new(ab_path, w.Omega.world_id, seed);
@@ -140,7 +489,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         const std::uint64_t sb3_off = c.header().superblock_a_offset;
         const std::uint64_t dir3_off = sb3->directory_record_offset;
 
-        // Corrupt Slot A's (gen 3) superblock record on disk -> open_existing must fall back cleanly to Slot B (gen 2).
+        // Corrupt Slot A's (gen 3) superblock record on disk -> open_existing falls back cleanly to Slot B (gen 2).
         {
             const auto fb_path = tmp_dir / "dual_superblock_fallback.islwe";
             std::filesystem::copy_file(ab_path, fb_path, std::filesystem::copy_options::overwrite_existing);
@@ -213,7 +562,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         }
     }
 
-    // Drop derivable caches + compact() preserve world_checkpoint_hash bit-identically.
+    // Drop derivable caches + atomic compact() preserve world_checkpoint_hash bit-identically.
     {
         const auto cpath = tmp_dir / "compact_test.islwe";
         auto c = *persistence::SaveContainer::create_new(cpath, w.Omega.world_id, seed);
@@ -233,12 +582,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK(reloaded.has_value() && reloaded->world_checkpoint_hash() == h_orig);
         const auto loaded_w = reloaded->load_world_snapshot();
         CHECK(loaded_w.has_value());
-        CHECK(loaded_w->compute_authoritative_hash() == w.compute_authoritative_hash());
+        CHECK(loaded_w->compute_authoritative_hash() == expected_world_hash);
     }
 
-    std::filesystem::remove_all(tmp_dir, ec);
-
-    // 6.3 Mod Sandbox Path Traversal & Deterministic Load Ranking (§19)
+    // 6.4 Mod Sandbox Path Traversal, Hostile .islwepak & Deterministic Mounting (§19)
     CHECK(!world::validate_sandboxed_pak_path("../secret.json").has_value());
     CHECK(!world::validate_sandboxed_pak_path("/etc/passwd").has_value());
     CHECK(!world::validate_sandboxed_pak_path("C:\\Windows\\cmd.exe").has_value());
@@ -253,6 +600,209 @@ void gate_6_persistence_crash_recovery_sandbox() {
     world::sort_mod_packages_deterministic(mods);
     CHECK(mods[0].package_id_utf8 == "mod.a" && mods[1].package_id_utf8 == "mod.b" &&
           mods[2].package_id_utf8 == "mod.z");
+
+    // Hostile .islwepak: wrapping comp_len, huge count, unsupported version
+    {
+        const auto bad_wrap = make_hostile_pak(1u, 1u, 0xFFFFFFFFFFFFFFF0ull);
+        const auto r_wrap = tools::verify_islwepak_bytes(bad_wrap);
+        CHECK(!r_wrap.has_value());
+
+        const auto bad_cnt = make_hostile_pak(1u, 0xFFFFFFFFu, 0ull);
+        const auto r_cnt = tools::verify_islwepak_bytes(bad_cnt);
+        CHECK(!r_cnt.has_value() && r_cnt.error().kind == FailureKind::ParserBoundFailure);
+
+        const auto bad_ver = make_hostile_pak(99u, 0u, 0ull);
+        const auto r_ver = tools::verify_islwepak_bytes(bad_ver);
+        CHECK(!r_ver.has_value() && r_ver.error().kind == FailureKind::SchemaFailure);
+    }
+
+    // Build & mount real .islwepak including a 6,000-zero-byte file + deterministic mounting order
+    {
+        const auto mods_dir = tmp_dir / "mods";
+        const auto src_a = tmp_dir / "pak_src_a";
+        const auto src_b = tmp_dir / "pak_src_b";
+        std::filesystem::create_directories(mods_dir, ec);
+        std::filesystem::create_directories(src_a / "data", ec);
+        std::filesystem::create_directories(src_b / "data", ec);
+        {
+            std::ofstream ofs(src_a / "data" / "zeros.bin", std::ios::binary);
+            std::vector<char> z(6000u, '\0');
+            ofs.write(z.data(), static_cast<std::streamsize>(z.size()));
+        }
+        {
+            std::ofstream ofs(src_b / "data" / "info.json", std::ios::binary);
+            ofs << "{\"ok\":true}\n";
+        }
+        const auto pb1 = tools::build_islwepak(src_a, mods_dir / "z_mod.islwepak", "mod.zeta", 20u);
+        const auto pb2 = tools::build_islwepak(src_b, mods_dir / "a_mod.islwepak", "mod.alpha", 10u);
+        CHECK(pb1.ok && pb2.ok);
+        const auto mounted = tools::mount_mod_packages(mods_dir);
+        CHECK(mounted.has_value() && mounted->size() == 2u);
+        if (mounted && mounted->size() == 2u) {
+            CHECK((*mounted)[0].package_id_utf8 == "mod.alpha" && (*mounted)[1].package_id_utf8 == "mod.zeta");
+        }
+    }
+
+    // 6.5 Hostile Replay JSON bounds & type safety (Part A §1)
+    {
+        JsonValue p = JsonValue::object();
+        p["format"] = "ISLWE-REPLAY-V2";
+        p["master_seed_hex"] = hex_encode(seed);
+        p["preset_id"] = "default";
+        p["history_years"] = 200;
+        p["fixed_step_ms"] = 50;
+        p["end_tick"] = static_cast<std::int64_t>(1'000'000'000'000'000LL); // 10^15 DoS tick count
+        p["identity_hash"] = hex_encode(rs.identity_hash);
+        p["gameplay_hash"] = hex_encode(rs.gameplay_hash);
+        p["expected_final_hash"] = hex_encode(expected_world_hash);
+        const auto huge_res = simulation::ReplaySession::from_json_verified(make_checksummed_replay_json(p));
+        CHECK(!huge_res.has_value() && huge_res.error().kind == FailureKind::ParserBoundFailure);
+
+        // Non-string "format" MUST return SchemaFailure cleanly (never throw)
+        p["end_tick"] = 100;
+        p["format"] = 12345;
+        const auto bad_fmt = simulation::ReplaySession::from_json_verified(make_checksummed_replay_json(p));
+        CHECK(!bad_fmt.has_value() && bad_fmt.error().kind == FailureKind::SchemaFailure);
+    }
+
+    // 6.6 LoopbackQaServer hardening unit tests (127.0.0.1 round-trip, 64 KiB cap, RST recovery, Part A §5)
+    {
+        runtime::LoopbackQaServer srv;
+        CHECK(srv.start(0u)); // OS-assigned ephemeral loopback port
+        const std::uint16_t port = srv.bound_port();
+        CHECK(port > 0u);
+
+        auto connect_loopback = [&](std::uint16_t p) -> std::uintptr_t {
+            const auto sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifdef _WIN32
+            if (sock == INVALID_SOCKET) return static_cast<std::uintptr_t>(-1);
+#else
+            if (sock < 0) return static_cast<std::uintptr_t>(-1);
+#endif
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(p);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (connect(sock, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
+#ifdef _WIN32
+                closesocket(sock);
+#else
+                close(sock);
+#endif
+                return static_cast<std::uintptr_t>(-1);
+            }
+            return static_cast<std::uintptr_t>(sock);
+        };
+        auto close_client_sock = [](std::uintptr_t s) {
+            if (s == static_cast<std::uintptr_t>(-1)) return;
+#ifdef _WIN32
+            closesocket(static_cast<SOCKET>(s));
+#else
+            close(static_cast<int>(s));
+#endif
+        };
+
+        auto handler = [](const JsonValue& cmd) {
+            JsonValue r = JsonValue::object();
+            r["ok"] = true;
+            r["echo"] = cmd.as_object().count("cmd") ? cmd.as_object().at("cmd").as_string() : "none";
+            return r;
+        };
+
+        // 1. Valid NDJSON request -> canonical JSON reply
+        {
+            const auto cli = connect_loopback(port);
+            CHECK(cli != static_cast<std::uintptr_t>(-1));
+            if (cli != static_cast<std::uintptr_t>(-1)) {
+                const std::string msg = "{\"cmd\":\"status\"}\n";
+#ifdef _WIN32
+                (void)send(static_cast<SOCKET>(cli), msg.data(), static_cast<int>(msg.size()), 0);
+#else
+                (void)send(static_cast<int>(cli), msg.data(), msg.size(), 0);
+#endif
+                for (int i = 0; i < 20; ++i) {
+                    srv.poll(handler);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                char rbuf[256]{};
+#ifdef _WIN32
+                const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
+#else
+                const ssize_t rn = recv(static_cast<int>(cli), rbuf, sizeof(rbuf) - 1, 0);
+#endif
+                CHECK(rn > 0);
+                if (rn > 0) {
+                    const std::string reply(rbuf, static_cast<std::size_t>(rn));
+                    CHECK(reply.find("\"echo\":\"status\"") != std::string::npos);
+                }
+                close_client_sock(cli);
+                for (int i = 0; i < 10; ++i) {
+                    srv.poll(handler);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+                CHECK(!srv.has_client());
+            }
+        }
+
+        // 2. Oversized unterminated line (> 64 KiB) -> server disconnects client and accepts next client
+        {
+            const auto cli = connect_loopback(port);
+            CHECK(cli != static_cast<std::uintptr_t>(-1));
+            if (cli != static_cast<std::uintptr_t>(-1)) {
+                const std::string flood(70000u, 'A');
+                std::size_t off = 0;
+                while (off < flood.size()) {
+                    const std::size_t chunk = std::min<std::size_t>(4096u, flood.size() - off);
+#ifdef _WIN32
+                    const int s = send(static_cast<SOCKET>(cli), flood.data() + off, static_cast<int>(chunk), 0);
+#else
+                    const ssize_t s = send(static_cast<int>(cli), flood.data() + off, chunk, 0);
+#endif
+                    if (s <= 0) break;
+                    off += static_cast<std::size_t>(s);
+                    srv.poll(handler);
+                }
+                for (int i = 0; i < 25 && srv.has_client(); ++i) {
+                    srv.poll(handler);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                CHECK_MSG(!srv.has_client(), "LoopbackQaServer must disconnect client exceeding 64 KiB buffer");
+                close_client_sock(cli);
+            }
+        }
+
+        // 3. Abrupt RST disconnect -> server must clear client_sock_ and remain usable
+        {
+            const auto cli = connect_loopback(port);
+            CHECK(cli != static_cast<std::uintptr_t>(-1));
+            if (cli != static_cast<std::uintptr_t>(-1)) {
+                for (int i = 0; i < 10 && !srv.has_client(); ++i) {
+                    srv.poll(handler);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                CHECK(srv.has_client());
+                linger lg{};
+                lg.l_onoff = 1;
+                lg.l_linger = 0;
+#ifdef _WIN32
+                (void)setsockopt(static_cast<SOCKET>(cli), SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&lg),
+                                 sizeof(lg));
+#else
+                (void)setsockopt(static_cast<int>(cli), SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+#endif
+                close_client_sock(cli);
+                for (int i = 0; i < 20 && srv.has_client(); ++i) {
+                    srv.poll(handler);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                CHECK_MSG(!srv.has_client(), "LoopbackQaServer must recover from abrupt RST");
+            }
+        }
+
+        srv.stop();
+    }
+
+    std::filesystem::remove_all(tmp_dir, ec);
 }
 
 } // namespace islwe::tests

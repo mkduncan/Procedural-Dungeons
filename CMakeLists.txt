@@ -9,6 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(ISLWE_HEADLESS_ONLY "Build only headless libraries, CLI tools, and Gates 1-7 (no Vulkan or GUI)" OFF)
 option(ISLWE_SANITIZE "Enable AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) or ASan (MSVC)" OFF)
 option(ISLWE_ENABLE_GPU_TESTS "Register Gate 8 (live Vulkan GPU rendering test) in CTest" ON)
+option(ISLWE_BUILD_FUZZERS "Build libFuzzer targets under tests/fuzz/ (requires Clang with libFuzzer)" OFF)
 
 if(ISLWE_HEADLESS_ONLY)
     set(ISLWE_ENABLE_GPU_TESTS OFF CACHE BOOL "" FORCE)
@@ -161,6 +162,10 @@ endif()
 
 # Unified Automated Verification Suite (per-gate CTest entries)
 add_subdirectory(tests/islwe_tests)
+
+if(ISLWE_BUILD_FUZZERS)
+    add_subdirectory(tests/fuzz)
+endif()
 
 # Configure-time strict layering & isolation check
 islwe_verify_target_layering()
