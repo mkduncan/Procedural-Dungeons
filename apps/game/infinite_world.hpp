@@ -208,22 +208,41 @@ struct SparkBurstParticle {
     float r{1.8f}, g{1.2f}, b{0.45f};
 };
 
+struct PortalAcousticPath {
+    float path_distance_m{1.0f};
+    int portal_bends{0};
+    int closed_doors{0};
+    float azimuth_rad{0.0f};
+};
+
+struct ChunkPlan;
+struct LocalEnvironmentSample;
+
+// Returns a 7-bit mask of active media::audio::AmbienceFamily values (0..6) for this chunk & environment (§14.1, AP6-D31)
+[[nodiscard]] std::uint8_t select_active_ambience_mask(const ChunkPlan& plan,
+                                                       const LocalEnvironmentSample& env) noexcept;
+
 struct LivingWorldAudioEvents {
     bool player_attacked{false};
     float attack_damage{0.0f};
     bool predator_shriek{false};
     float predator_az_rad{0.0f};
+    Vec3Mm predator_pos_mm{};
     std::string predator_mimic_speech;
     bool stepped_mycelium{false};
     bool firedamp_deflagration{false};
     bool trap_triggered{false};
+    Vec3Mm trap_pos_mm{};
     bool hoist_moving{false};
+    Vec3Mm hoist_pos_mm{};
     bool water_surge_active{false};
     bool fauna_call{false};
     std::uint8_t fauna_species_idx{5};
     float fauna_az_rad{0.0f};
+    Vec3Mm fauna_pos_mm{};
     float prop_impact_mps{0.0f};
     std::uint16_t prop_impact_mat{1};
+    Vec3Mm prop_pos_mm{};
 };
 
 struct ThrownProjectile {
@@ -328,6 +347,7 @@ struct ChunkMeshEntry {
     std::array<PortalBulkheadCap, 6> frontier_caps{};
     std::int32_t stalactite_drip_tips{0};
     std::int32_t calcite_column_support_mm{0};
+    std::uint32_t template_mask{0}; // Bitmask of canonical recipe indices 0..26 baked into this chunk mesh (AP6-D29)
     std::uint64_t last_used_frame{0};
 };
 
@@ -463,6 +483,8 @@ struct InteractionResult {
     bool water_changed{false};
     bool item_collected{false};
     bool minecart_pushed{false};
+    bool has_source_pos{false};
+    Vec3Mm source_pos_mm{};
 };
 
 struct HammerStrikeResult {
@@ -704,6 +726,17 @@ public:
     [[nodiscard]] std::size_t active_beacon_waypoint_count() const;
     [[nodiscard]] float active_beacon_distance_m() const;
     [[nodiscard]] std::size_t explored_node_count() const;
+    // Computes portal-graph acoustic propagation (path distance, bends, closed doors & listener-relative azimuth) (§14.2, AP6-D26/D27)
+    [[nodiscard]] PortalAcousticPath estimate_portal_acoustic_path(float listener_lx, float listener_ly,
+                                                                   float listener_lz, float listener_yaw,
+                                                                   Vec3Mm source_global_mm);
+    void set_portcullis_open_state(ChunkCoord3D c, bool open);
+
+    // Bitmask and counts of all 27 canonical 3D recipes instanced across built meshes & scenes (§13.2, AP6-D29)
+    [[nodiscard]] std::array<std::uint32_t, 27> snapshot_template_instance_counts() const noexcept;
+    [[nodiscard]] std::uint32_t last_scene_template_mask() const noexcept { return last_scene_template_mask_; }
+    void reset_template_instance_counts() noexcept;
+
     [[nodiscard]] const Seed128& master_seed() const noexcept { return master_seed_; }
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
 
@@ -720,10 +753,57 @@ private:
         friend constexpr auto operator<=>(MeshKey, MeshKey) noexcept = default;
     };
 
+    // Canonical recipe indices matching media::geometry::canonical_subject_recipes() rows 0..26 (§13.2)
+    static constexpr std::size_t kTplLantern = 0u;
+    static constexpr std::size_t kTplSafetyLamp = 1u;
+    static constexpr std::size_t kTplCeramicMug = 2u;
+    static constexpr std::size_t kTplSurveyHammer = 3u;
+    static constexpr std::size_t kTplSurveyTransit = 4u;
+    static constexpr std::size_t kTplVotiveAmulet = 5u;
+    static constexpr std::size_t kTplLampOil = 6u;
+    static constexpr std::size_t kTplClimbPiton = 7u;
+    static constexpr std::size_t kTplParchmentMap = 8u;
+    static constexpr std::size_t kTplSluiceWheel = 9u;
+    static constexpr std::size_t kTplMinecart = 10u;
+    static constexpr std::size_t kTplCrystal = 11u;
+    static constexpr std::size_t kTplSeleniteBeam = 12u;
+    static constexpr std::size_t kTplBasalt = 13u;
+    static constexpr std::size_t kTplSandstone = 14u;
+    static constexpr std::size_t kTplOreLump = 15u;
+    static constexpr std::size_t kTplGlowFlora = 16u;
+    static constexpr std::size_t kTplMycelialCord = 17u;
+    static constexpr std::size_t kTplCaveBat = 18u;
+    static constexpr std::size_t kTplCaveSalamander = 19u;
+    static constexpr std::size_t kTplCaveCricket = 20u;
+    static constexpr std::size_t kTplCaveIsopod = 21u;
+    static constexpr std::size_t kTplBlindCavefish = 22u;
+    static constexpr std::size_t kTplSnareGlowworm = 23u;
+    static constexpr std::size_t kTplXpbdBanner = 24u;
+    static constexpr std::size_t kTplDamagedLimestone = 25u;
+    static constexpr std::size_t kTplDamagedMetal = 26u;
+
     struct SubjectGpuTemplate {
         std::vector<render::GpuPresentationVertex> verts;
         std::vector<std::uint32_t> indices;
+        std::vector<std::array<std::uint8_t, 4>> bone_idx;
+        std::vector<std::array<float, 4>> bone_w;
+        std::array<std::array<float, 3>, 4> bone_pivots_m{};
+        std::map<std::string, std::array<float, 3>> anchors_m;
+        std::uint8_t material_class{0};
+
+        [[nodiscard]] std::array<float, 3> anchor_or(std::string_view name,
+                                                     std::array<float, 3> fallback = {0.0f, 0.0f, 0.0f}) const noexcept {
+            if (auto it = anchors_m.find(std::string(name)); it != anchors_m.end()) return it->second;
+            return fallback;
+        }
     };
+
+    void record_template_instance(std::size_t tpl_idx, std::uint32_t* mask_out = nullptr) const noexcept {
+        if (tpl_idx < 27u) {
+            template_inst_counts_[tpl_idx].fetch_add(1u, std::memory_order_relaxed);
+            if (mask_out) *mask_out |= (1u << tpl_idx);
+        }
+    }
 
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
@@ -746,22 +826,10 @@ private:
     std::size_t max_cached_meshes_{kDefaultInteractiveMeshCache};
     std::size_t max_cached_plans_{kDefaultInteractivePlanCache};
 
-    // Pre-compiled canonical procedural 3D meshes (§13.2) for zero-stall 3D entity & tool rendering
-    SubjectGpuTemplate tpl_safety_lamp_{};
-    SubjectGpuTemplate tpl_survey_hammer_{};
-    SubjectGpuTemplate tpl_minecart_{};
-    SubjectGpuTemplate tpl_sluice_wheel_{};
-    SubjectGpuTemplate tpl_votive_amulet_{};
-    SubjectGpuTemplate tpl_parchment_map_{};
-    SubjectGpuTemplate tpl_ore_lump_{};
-    SubjectGpuTemplate tpl_lamp_oil_{};
-    SubjectGpuTemplate tpl_glow_flora_{};
-    SubjectGpuTemplate tpl_mycelial_cord_{};
-    SubjectGpuTemplate tpl_selenite_beam_{};
-    SubjectGpuTemplate tpl_climb_piton_{};
-    SubjectGpuTemplate tpl_survey_transit_{};
-    SubjectGpuTemplate tpl_xpbd_banner_{};
-    std::array<SubjectGpuTemplate, 6> tpl_fauna_{};
+    // All 27 pre-compiled canonical procedural 3D meshes (§13.2) with 12-class PBR atlas UVs, skinning & anchors
+    std::array<SubjectGpuTemplate, 27> subject_templates_{};
+    mutable std::array<std::atomic<std::uint32_t>, 27> template_inst_counts_{};
+    std::uint32_t last_scene_template_mask_{0};
 
     struct TalusMound {
         ChunkCoord3D chunk{};

@@ -59,8 +59,13 @@ public:
     float calibrate_sabine(float volume_m3, float surface_area_m2, float mean_absorption) noexcept;
 
     void set_wet_mix(float wet) noexcept;
+    void set_damping(float damp) noexcept;
+    void set_uniform_line_gains(float gain) noexcept;
     void process_stereo_inplace(float* interleaved_lr, std::size_t frames) noexcept;
     void clear() noexcept;
+
+    // Orthogonal normalized 8-point Walsh-Hadamard transform (1/sqrt(8) * H_8) (§14.2)
+    static void apply_walsh_hadamard_8(std::array<float, 8>& x) noexcept;
 
     [[nodiscard]] float rt60_seconds() const noexcept { return rt60_s_; }
     [[nodiscard]] const std::array<float, 8>& line_gains() const noexcept { return gains_; }
@@ -77,7 +82,8 @@ private:
 
 // 6-Tap Shoebox Image-Source Early Lateral Cavern Reflections (§14.2)
 struct EarlyReflections {
-    static constexpr std::size_t kRingSize = 4096u; // ~85.3 ms @ 48 kHz
+    // 8192 frames (~170.7 ms @ 48 kHz) accommodates max tap 1.67 * 28.0 m = 6544 frames cleanly (§14.2)
+    static constexpr std::size_t kRingSize = 8192u;
     static constexpr std::size_t kRingMask = kRingSize - 1u;
     std::array<float, kRingSize> ring_l{};
     std::array<float, kRingSize> ring_r{};
@@ -159,8 +165,16 @@ public:
     [[nodiscard]] float current_rt60() const noexcept { return reverb_.rt60_seconds(); }
     [[nodiscard]] float last_echo_delay_s() const noexcept { return last_echo_delay_s_; }
     [[nodiscard]] std::size_t active_voice_count() const;
+    [[nodiscard]] std::array<std::size_t, 6> early_reflection_delays() const;
+    [[nodiscard]] std::array<float, 8> reverb_line_gains() const;
+
+    // Test/verification hooks for unclamped peak headroom inspection (§14.2, AP6-E32)
+    void set_output_clamp_enabled(bool enabled) noexcept;
+    [[nodiscard]] float last_preclamp_peak() const noexcept;
 
 private:
+    [[nodiscard]] std::size_t acquire_voice_slot_locked(VoicePriority prio) const noexcept;
+
     mutable std::mutex mutex_;
     std::array<float, 5> bus_gains_{0.90f, 0.55f, 0.65f, 0.90f, 0.95f};
     std::array<ActiveVoice, kMaxVoices> voices_{};
@@ -169,6 +183,8 @@ private:
     FdnReverb reverb_{};
     EchoTapState echo_tap_{};
     float last_echo_delay_s_{0.0f};
+    bool output_clamp_enabled_{true};
+    float last_preclamp_peak_{0.0f};
     // Oscilloscope ring (512 samples per channel)
     std::array<float, 512> scope_l_{};
     std::array<float, 512> scope_r_{};
@@ -191,9 +207,14 @@ struct SpeechAudioResult {
     bool used_natural_os_voice{false};
 };
 
+// Defaults to deterministic built-in Q16.16 Klatt speech on all platforms (§14.4.4, AP6-B17).
 [[nodiscard]] SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8,
                                                       std::int32_t pitch_hz = 122, std::uint32_t voice_seed = 0u,
-                                                      bool prefer_natural_os_voice = true);
+                                                      bool prefer_natural_os_voice = false);
+
+[[nodiscard]] SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8,
+                                                      std::int32_t pitch_hz, std::uint32_t voice_seed,
+                                                      VoiceEngineMode mode);
 
 // Writes 48,000 Hz 16-bit PCM mono RIFF .wav file for QA auditing & showcase export
 [[nodiscard]] bool write_wav_mono_48k(const std::filesystem::path& path, std::span<const float> pcm_mono_48k);

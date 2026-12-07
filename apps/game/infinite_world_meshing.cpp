@@ -276,15 +276,71 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                         append_biolum_mushroom_cluster(out.vertices, out.indices, cx_l + fx_o, fy_d, cz_l + fz_o);
                     }
                 }
+                // Place canonical 3D recipes in AncientDungeon: ceramic mug, lamp oil flask, sandstone slab,
+                // Voronoi-chipped limestone block, dented iron plate, climb piton & ceiling glowworm snare (AP6-D29)
+                const auto& tpl_mug = subject_templates_[kTplCeramicMug];
+                append_transformed_template(out.vertices, out.indices, tpl_mug.verts, tpl_mug.indices, cx_l + 3.4f,
+                                            loc_fl + 0.62f, cz_l - 3.2f, 0.4f, 0.0f, 1.4f);
+                record_template_instance(kTplCeramicMug, &out.template_mask);
+
+                const auto& tpl_oil = subject_templates_[kTplLampOil];
+                append_transformed_template(out.vertices, out.indices, tpl_oil.verts, tpl_oil.indices, cx_l + 3.75f,
+                                            loc_fl + 0.62f, cz_l - 3.05f, 1.1f, 0.0f, 1.3f);
+                record_template_instance(kTplLampOil, &out.template_mask);
+
+                const auto& tpl_sand = subject_templates_[kTplSandstone];
+                append_transformed_template(out.vertices, out.indices, tpl_sand.verts, tpl_sand.indices, cx_l - 4.8f,
+                                            loc_fl, cz_l + 2.6f, 0.25f, 0.0f, 1.1f);
+                record_template_instance(kTplSandstone, &out.template_mask);
+
+                const auto& tpl_dlim = subject_templates_[kTplDamagedLimestone];
+                append_transformed_template(out.vertices, out.indices, tpl_dlim.verts, tpl_dlim.indices, cx_l + 5.2f,
+                                            loc_fl, cz_l + 4.4f, 0.7f, 0.0f, 1.0f);
+                record_template_instance(kTplDamagedLimestone, &out.template_mask);
+
+                const auto& tpl_dmet = subject_templates_[kTplDamagedMetal];
+                append_transformed_template(out.vertices, out.indices, tpl_dmet.verts, tpl_dmet.indices, cx_l - 5.2f,
+                                            loc_fl, cz_l - 4.4f, -0.5f, 0.0f, 1.0f);
+                record_template_instance(kTplDamagedMetal, &out.template_mask);
+
+                const auto& tpl_piton = subject_templates_[kTplClimbPiton];
+                append_transformed_template(out.vertices, out.indices, tpl_piton.verts, tpl_piton.indices, cx_l + 2.6f,
+                                            loc_fl + 0.05f, cz_l + 2.4f, 0.8f, 0.0f, 1.35f);
+                record_template_instance(kTplClimbPiton, &out.template_mask);
+
+                float gw_cy = loc_fl + 5.2f;
+                if (find_surface_y(cx_l - 2.2f, cz_l + 3.2f, loc_fl + 2.5f, +1.0f, 9.5f, gw_cy)) {
+                    const auto& tpl_gw = subject_templates_[kTplSnareGlowworm];
+                    const auto anc_gw = tpl_gw.anchor_or("ceiling_mount", {0.0f, 0.0f, 0.0f});
+                    append_transformed_template(out.vertices, out.indices, tpl_gw.verts, tpl_gw.indices, cx_l - 2.2f,
+                                                gw_cy, cz_l + 3.2f, 0.3f, 0.0f, 1.2f, 1.0f, 1.0f, 1.0f, anc_gw);
+                    record_template_instance(kTplSnareGlowworm, &out.template_mask);
+                }
             }
         } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
             if (self_plan->settlement_district_role == 0u) {
                 append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod,
                                             self_plan->settlement.hydraulics.has_inverted_u_siphon);
-                if (lod == 0 && !tpl_survey_transit_.verts.empty()) {
-                    append_transformed_template(out.vertices, out.indices, tpl_survey_transit_.verts,
-                                                tpl_survey_transit_.indices, cx_l + 4.15f, loc_fl + 1.26f, cz_l + 7.2f,
-                                                0.45f, 0.0f, 1.25f);
+                if (lod == 0 && !subject_templates_[kTplSurveyTransit].verts.empty()) {
+                    const auto& tpl_tr = subject_templates_[kTplSurveyTransit];
+                    append_transformed_template(out.vertices, out.indices, tpl_tr.verts, tpl_tr.indices, cx_l + 4.15f,
+                                                loc_fl + 1.26f, cz_l + 7.2f, 0.45f, 0.0f, 1.25f);
+                    record_template_instance(kTplSurveyTransit, &out.template_mask);
+
+                    const auto& tpl_mug = subject_templates_[kTplCeramicMug];
+                    append_transformed_template(out.vertices, out.indices, tpl_mug.verts, tpl_mug.indices, cx_l - 5.4f,
+                                                loc_fl + 0.34f, cz_l - 5.2f, 0.9f, 0.0f, 1.4f);
+                    record_template_instance(kTplCeramicMug, &out.template_mask);
+
+                    const auto& tpl_oil = subject_templates_[kTplLampOil];
+                    append_transformed_template(out.vertices, out.indices, tpl_oil.verts, tpl_oil.indices, cx_l - 5.0f,
+                                                loc_fl + 0.34f, cz_l - 5.2f, 0.2f, 0.0f, 1.3f);
+                    record_template_instance(kTplLampOil, &out.template_mask);
+
+                    const auto& tpl_dlim = subject_templates_[kTplDamagedLimestone];
+                    append_transformed_template(out.vertices, out.indices, tpl_dlim.verts, tpl_dlim.indices, cx_l + 2.4f,
+                                                loc_fl, cz_l - 6.2f, 0.6f, 0.0f, 1.0f);
+                    record_template_instance(kTplDamagedLimestone, &out.template_mask);
                 }
             } else if (self_plan->settlement_district_role == 2u && !self_plan->settlement.plots.empty()) {
                 // Procedurally planned settlement built directly from SettlementPlan::plots (AP3-D3)
@@ -365,43 +421,84 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                         append_box_mesh(out.vertices, out.indices, rail_lx, loc_fl + 0.02f, cz_l + dz, 0.92f, 0.15f,
                                         0.11f, 2u, 0.38f, 0.27f, 0.18f, 0.30f);
                     }
+                    // Delver mine dented forged-iron plate & stoneware lamp-oil supply flask (AP6-D29)
+                    const auto& tpl_dmet = subject_templates_[kTplDamagedMetal];
+                    append_transformed_template(out.vertices, out.indices, tpl_dmet.verts, tpl_dmet.indices,
+                                                rail_lx + 2.3f, loc_fl, cz_l - 2.2f, 0.5f, 0.0f, 1.0f);
+                    record_template_instance(kTplDamagedMetal, &out.template_mask);
+
+                    const auto& tpl_oil = subject_templates_[kTplLampOil];
+                    append_transformed_template(out.vertices, out.indices, tpl_oil.verts, tpl_oil.indices,
+                                                rail_lx - 2.1f, loc_fl, cz_l + 1.8f, 0.3f, 0.0f, 1.35f);
+                    record_template_instance(kTplLampOil, &out.template_mask);
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::CrystalRift ||
                    self_plan->archetype == ChunkArchetype::SeleniteGeode) {
+            // Use canonical compiled material.crystal & material.selenite_beam + material.basalt recipes (AP6-D29)
             const std::array<std::array<float, 6>, 4> cspecs = {{
-                {3.0f, -2.5f, 1.25f, 0.42f, 0.88f, 1.42f},
-                {-3.8f, 2.8f, 1.10f, 0.82f, 0.52f, 1.45f},
-                {1.2f, 4.2f, 0.85f, 0.34f, 0.96f, 1.32f},
-                {-4.5f, -3.6f, 0.95f, 0.55f, 0.78f, 1.40f},
+                {3.0f, -2.5f, 1.55f, 0.55f, 0.95f, 1.42f},
+                {-3.8f, 2.8f, 1.35f, 0.85f, 0.60f, 1.45f},
+                {1.2f, 4.2f, 1.15f, 0.45f, 1.00f, 1.35f},
+                {-4.5f, -3.6f, 1.25f, 0.62f, 0.84f, 1.40f},
             }};
+            const auto& tpl_crys = subject_templates_[kTplCrystal];
             for (std::size_t i = 0; i < cspecs.size(); ++i) {
                 const float x = cx_l + cspecs[i][0], z = cz_l + cspecs[i][1];
                 float fy = loc_fl;
                 if (!near_drop_shaft(x, z, 1.2f) && find_surface_y(x, z, loc_fl + 2.5f, -1.0f, 4.5f, fy)) {
-                    append_crystal_cluster(out.vertices, out.indices, x, fy, z, cspecs[i][2], cspecs[i][3],
-                                           cspecs[i][4], cspecs[i][5], static_cast<float>(i) * 1.4f, lod);
+                    append_transformed_template(out.vertices, out.indices, tpl_crys.verts, tpl_crys.indices, x, fy, z,
+                                                static_cast<float>(i) * 1.4f, 0.0f, cspecs[i][2], cspecs[i][3],
+                                                cspecs[i][4], cspecs[i][5]);
+                    record_template_instance(kTplCrystal, &out.template_mask);
                 }
+            }
+            const auto& tpl_sel = subject_templates_[kTplSeleniteBeam];
+            append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, cx_l - 3.2f,
+                                        loc_fl - 0.1f, cz_l - 1.8f, 0.55f, 0.18f, 1.25f, 0.92f, 0.96f, 1.18f);
+            append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, cx_l + 3.0f,
+                                        loc_fl - 0.1f, cz_l + 2.2f, -0.48f, -0.16f, 1.15f, 0.88f, 0.94f, 1.15f);
+            record_template_instance(kTplSeleniteBeam, &out.template_mask);
+
+            const auto& tpl_bas = subject_templates_[kTplBasalt];
+            append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l + 4.4f,
+                                        loc_fl, cz_l - 3.4f, 0.2f, 0.0f, 1.1f);
+            record_template_instance(kTplBasalt, &out.template_mask);
+        }
+
+        // Columnar basalt & cross-bedded sandstone slabs in natural/flooded/volcanic caverns (AP6-D29)
+        if (lod == 0 && (self_plan->archetype == ChunkArchetype::FloodedGrotto ||
+                         self_plan->archetype == ChunkArchetype::LavaTubeGallery ||
+                         self_plan->archetype == ChunkArchetype::AbyssalVentChamber ||
+                         self_plan->archetype == ChunkArchetype::NaturalCavern)) {
+            const auto& tpl_bas = subject_templates_[kTplBasalt];
+            float fy_b = loc_fl;
+            if (find_surface_y(cx_l - 3.8f, cz_l + 2.4f, loc_fl + 2.5f, -1.0f, 4.5f, fy_b)) {
+                append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l - 3.8f,
+                                            fy_b, cz_l + 2.4f, 0.35f, 0.0f, 1.15f);
+                record_template_instance(kTplBasalt, &out.template_mask);
+            }
+            const auto& tpl_sand = subject_templates_[kTplSandstone];
+            float fy_s = loc_fl;
+            if (find_surface_y(cx_l + 3.6f, cz_l - 2.6f, loc_fl + 2.5f, -1.0f, 4.5f, fy_s)) {
+                append_transformed_template(out.vertices, out.indices, tpl_sand.verts, tpl_sand.indices, cx_l + 3.6f,
+                                            fy_s, cz_l - 2.6f, -0.4f, 0.0f, 1.1f);
+                record_template_instance(kTplSandstone, &out.template_mask);
             }
         }
 
-        if (self_plan->archetype == ChunkArchetype::SeleniteGeode) {
-            append_tilted_crystal(out.vertices, out.indices, cx_l - 3.5f, loc_fl - 0.3f, cz_l - 2.0f, 0.44f, 7.2f,
-                                  0.55f, 0.28f, 0.88f, 0.94f, 1.18f, lod);
-            append_tilted_crystal(out.vertices, out.indices, cx_l + 3.2f, loc_fl - 0.3f, cz_l + 2.4f, 0.38f, 6.4f,
-                                  -0.48f, -0.32f, 0.84f, 0.92f, 1.15f, lod);
-        }
-
         // Conductive bioluminescent floor mycelial cord webs (§10.2 #4)
-        if (lod == 0 && !tpl_mycelial_cord_.verts.empty()) {
+        if (lod == 0 && !subject_templates_[kTplMycelialCord].verts.empty()) {
+            const auto& tpl_myc = subject_templates_[kTplMycelialCord];
             for (std::size_t mwi = 0; mwi < self_plan->mycelial_webs.size(); ++mwi) {
                 const auto& mw = self_plan->mycelial_webs[mwi];
                 const float mx_l = mw[0], mz_l = mw[2];
                 float mfy = loc_fl;
                 if (find_surface_y(mx_l, mz_l, loc_fl + 2.0f, -1.0f, 3.2f, mfy)) {
-                    append_transformed_template(out.vertices, out.indices, tpl_mycelial_cord_.verts,
-                                                tpl_mycelial_cord_.indices, mx_l, mfy + 0.01f, mz_l,
-                                                static_cast<float>(mwi) * 1.1f, 0.0f, 1.35f, 0.45f, 1.25f, 1.05f);
+                    append_transformed_template(out.vertices, out.indices, tpl_myc.verts, tpl_myc.indices, mx_l,
+                                                mfy + 0.01f, mz_l, static_cast<float>(mwi) * 1.1f, 0.0f, 1.35f, 0.45f,
+                                                1.25f, 1.05f);
+                    record_template_instance(kTplMycelialCord, &out.template_mask);
                 }
             }
         }
@@ -483,14 +580,17 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     const float dy_t = std::max(2.0f, static_cast<float>(sp.tip_mm.y - sp.anchor_mm.y) * 0.001f);
                     const float dz_t = static_cast<float>(sp.tip_mm.z - sp.anchor_mm.z) * 0.001f;
                     const float len_m = std::clamp(std::sqrt(dx_t * dx_t + dy_t * dy_t + dz_t * dz_t), 3.0f, 11.0f);
-                    append_tilted_crystal(out.vertices, out.indices, lx, fl_ly - 0.65f, lz, dx_t, dy_t, dz_t, rad_m,
-                                          len_m, 0.88f, 0.94f, 1.18f, lod);
+                    const auto& tpl_sel = subject_templates_[kTplSeleniteBeam];
+                    append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, lx,
+                                                fl_ly - 0.35f, lz, det_atan2_f(dx_t, dz_t), 0.16f, len_m * 0.28f, 0.88f,
+                                                0.94f, 1.18f);
+                    record_template_instance(kTplSeleniteBeam, &out.template_mask);
                     break;
                 }
                 }
             }
 
-            // Grounded bioluminescent flora, tubeworms & ceiling glowworm snares
+            // Grounded bioluminescent flora, tubeworms & ceiling glowworm snares (using compiled recipes, AP6-D29/D30)
             if (lod == 0) {
                 for (std::uint32_t si = 0; si < 4u; ++si) {
                     const float ang = keyed_unit(world_key_, macro_shift_, cx, cy, cz, 200u + si) * 2.0f * kPiF;
@@ -500,15 +600,11 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     if (near_drop_shaft(x, z, 1.4f)) continue;
                     float cy_hit = 0.0f;
                     if (si == 3u && find_surface_y(x, z, loc_fl + 2.8f, +1.0f, 9.5f, cy_hit)) {
-                        for (int gw = 0; gw < 4; ++gw) {
-                            const float gx_o = (static_cast<float>(gw & 1) - 0.5f) * 0.65f;
-                            const float gz_o = (static_cast<float>(gw >> 1) - 0.5f) * 0.65f;
-                            const float sl = 0.75f + 0.35f * static_cast<float>(gw);
-                            append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - sl * 0.5f, z + gz_o, 0.012f,
-                                            sl * 0.5f, 0.012f, 6u, 0.22f, 1.35f, 1.55f, 0.90f);
-                            append_box_mesh(out.vertices, out.indices, x + gx_o, cy_hit - 0.06f, z + gz_o, 0.045f,
-                                            0.045f, 0.045f, 6u, 0.35f, 1.85f, 1.95f, 0.95f);
-                        }
+                        const auto& tpl_gw = subject_templates_[kTplSnareGlowworm];
+                        const auto anc_gw = tpl_gw.anchor_or("ceiling_mount", {0.0f, 0.0f, 0.0f});
+                        append_transformed_template(out.vertices, out.indices, tpl_gw.verts, tpl_gw.indices, x, cy_hit,
+                                                    z, ang, 0.0f, 1.25f, 1.0f, 1.0f, 1.0f, anc_gw);
+                        record_template_instance(kTplSnareGlowworm, &out.template_mask);
                     }
                     float fy_hit = 0.0f;
                     if (si < 3u && find_surface_y(x, z, loc_fl + 2.8f, -1.0f, 5.2f, fy_hit)) {
@@ -517,7 +613,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                             if (self_plan->archetype == ChunkArchetype::AbyssalVentChamber && si == 0u) {
                                 append_vent_tubeworm_colony(out.vertices, out.indices, x, fy_hit, z, lod);
                             } else {
-                                append_biolum_mushroom_cluster(out.vertices, out.indices, x, fy_hit, z);
+                                const auto& tpl_fl = subject_templates_[kTplGlowFlora];
+                                append_transformed_template(out.vertices, out.indices, tpl_fl.verts, tpl_fl.indices, x,
+                                                            fy_hit, z, ang, 0.0f, 1.45f);
+                                record_template_instance(kTplGlowFlora, &out.template_mask);
                             }
                         }
                     }

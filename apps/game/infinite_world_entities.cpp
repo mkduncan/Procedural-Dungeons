@@ -362,6 +362,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (e.alert_hold_s <= 0.0f && e.vocal_cooldown_s <= 0.0f && out_events) {
                     out_events->predator_shriek = true;
                     out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
+                    out_events->predator_pos_mm = e.pos_mm;
                     e.vocal_cooldown_s = 4.2f;
                 }
                 e.alert_hold_s = 3.2f;
@@ -428,6 +429,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                             out_events->player_attacked = true;
                             out_events->attack_damage = dmg;
                             out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
+                            out_events->predator_pos_mm = e.pos_mm;
                         }
                     } else if (e.combat_swing.phase == physics::CombatPhase::Idle ||
                                e.combat_swing.phase == physics::CombatPhase::Recovery) {
@@ -497,6 +499,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u) ? "Over here, hold the light."
                                                                                       : "Help, below the stone.";
                     out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
+                    out_events->predator_pos_mm = e.pos_mm;
                     e.vocal_cooldown_s = 9.5f;
                 }
             }
@@ -548,6 +551,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     out_events->fauna_call = true;
                     out_events->fauna_species_idx = 5u;
                     out_events->fauna_az_rad = az_from_cam_mm(e.pos_mm);
+                    out_events->fauna_pos_mm = e.pos_mm;
                     e.vocal_cooldown_s = 5.4f + static_cast<float>(e.id.lo & 3u);
                 }
             } else if (e.subtype == 4u) {
@@ -568,6 +572,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     out_events->fauna_call = true;
                     out_events->fauna_species_idx = 10u;
                     out_events->fauna_az_rad = az_from_cam_mm(e.pos_mm);
+                    out_events->fauna_pos_mm = e.pos_mm;
                     e.vocal_cooldown_s = 6.2f + static_cast<float>(e.id.lo & 3u);
                 }
             }
@@ -593,7 +598,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const std::int64_t step_mm = std::clamp(diff_mm, -max_step_mm, max_step_mm);
                 e.vy = (static_cast<float>(step_mm) * 0.001f) / dt;
                 e.pos_mm.y += step_mm;
-                if (out_events && dist_m < 14.0f) out_events->hoist_moving = true;
+                if (out_events && dist_m < 14.0f) {
+                    out_events->hoist_moving = true;
+                    out_events->hoist_pos_mm = e.pos_mm;
+                }
             } else {
                 e.pos_mm.y = target_y_mm;
                 e.vy = 0.0f;
@@ -610,7 +618,10 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     apply_player_damage(ctrl, 20.0f, "Dungeon wall-dart pressure trap");
                     ctrl.camera_dip_vel += 2.2f;
                     ctrl.camera_roll_rad = -0.10f;
-                    if (out_events) out_events->trap_triggered = true;
+                    if (out_events) {
+                        out_events->trap_triggered = true;
+                        out_events->trap_pos_mm = e.pos_mm;
+                    }
                 }
             }
         }
@@ -891,6 +902,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     out_events->prop_impact_mat = (dst.kind == PhysicsPropKind::HangingLantern)
                                                       ? 3u
                                                       : ((dst.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u);
+                    out_events->prop_pos_mm = dst.body.pos_mm;
                 }
                 dst.body = bodies_step[bi];
                 if (dst.has_tether && ti < tethers_step.size()) {

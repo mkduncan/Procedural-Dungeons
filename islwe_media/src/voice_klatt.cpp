@@ -19,7 +19,7 @@ namespace {
 //   - Per-clause ToBI / Fujisaki intonation phrases (L-H% comma continuation rise + F0 reset,
 //     !H* downstepped nuclear accents, L-L% declarative cadence, L* H-H% yes/no questions,
 //     WH-question focus peak, and H*! emphatic exclamations)
-//   - 420+ word CMU-stressed ARPAbet lexicon (0=unstressed/reduced, 1=primary, 2=secondary)
+//   - 744-word CMU-stressed ARPAbet lexicon (0=unstressed/reduced, 1=primary, 2=secondary)
 //   - Connected-speech allophony: intervocalic alveolar tap [ɾ] ("water", "steady"),
 //     post-/s/ stop de-aspiration ("stone", "stalker"), unreleased/soft coda stops ("rock", "deep")
 //   - Nasal pole-zero anti-resonator notch (FNZ/FNP) with anticipatory vowel nasalization
@@ -93,10 +93,10 @@ inline constexpr PhTarget P_M{PhClass::Nasal, 260, 110, 980, 150, 2250, 175, 0, 
 inline constexpr PhTarget P_N{PhClass::Nasal, 270, 110, 1680, 155, 2530, 180, 0, 0, 60, 50000, 0, 1300};
 inline constexpr PhTarget P_NG{PhClass::Nasal, 275, 115, 2120, 165, 2740, 190, 0, 0, 66, 50000, 0, 1300};
 
-// Fricatives & Soft Glottal Aspiration
-inline constexpr PhTarget P_HH{PhClass::Aspiration, 490, 155, 1540, 205, 2500, 255, 1750, 950, 48, 16000, 6500, 32000};
-inline constexpr PhTarget P_F{PhClass::VoicelessFric, 380, 145, 1150, 205, 2400, 265, 2750, 1150, 68, 0, 27000, 5500};
-inline constexpr PhTarget P_TH{PhClass::VoicelessFric, 400, 145, 1550, 205, 2600, 265, 3300, 1250, 64, 0, 22000, 5500};
+// Fricatives & Soft Glottal Aspiration (all fricatives within 2200-5800 Hz band, §14.4)
+inline constexpr PhTarget P_HH{PhClass::Aspiration, 490, 155, 1540, 205, 2500, 255, 2350, 720, 48, 16000, 18000, 22000};
+inline constexpr PhTarget P_F{PhClass::VoicelessFric, 380, 145, 1150, 205, 2400, 265, 2750, 1150, 68, 0, 30000, 1200};
+inline constexpr PhTarget P_TH{PhClass::VoicelessFric, 400, 145, 1550, 205, 2600, 265, 3300, 1250, 64, 0, 30000, 1000};
 inline constexpr PhTarget P_S{PhClass::VoicelessFric, 380, 145, 1780, 195, 2750, 255, 5150, 1050, 78, 0, 39000, 3000};
 inline constexpr PhTarget P_SH{PhClass::VoicelessFric, 380, 145, 1980, 195, 2550, 245, 3050, 820, 82, 0, 38000, 3000};
 inline constexpr PhTarget P_V{PhClass::VoicedFric, 320, 115, 1100, 165, 2350, 225, 2650, 1050, 58, 44000, 15500, 2800};
@@ -117,33 +117,6 @@ inline constexpr PhTarget P_JH{PhClass::Affricate, 275, 110, 1980, 165, 2580, 21
 // Breath-group punctuation pauses ONLY (words within a clause flow continuously with zero robotic gaps)
 inline constexpr PhTarget P_COMMA_GAP{PhClass::Pause, 500, 130, 1500, 150, 2500, 170, 0, 0, 150, 0, 0, 0};
 inline constexpr PhTarget P_STOP_GAP{PhClass::Pause, 500, 130, 1500, 150, 2500, 170, 0, 0, 240, 0, 0, 0};
-
-struct CascadeResonatorQ16 {
-    std::int64_t a_q16{65536};
-    std::int64_t b1_q16{0};
-    std::int64_t r2_q16{0};
-    std::int64_t y1{0};
-    std::int64_t y2{0};
-
-    // Exact verbatim fixed-point unity-DC cascade equations (§14.4):
-    // A_q16 + b1_q16 - r2_q16 == 65536 identically.
-    void configure(std::int64_t f_hz, std::int64_t bw_hz) noexcept {
-        const std::int64_t f_clamped = std::clamp<std::int64_t>(f_hz, 120LL, 10000LL);
-        const std::int64_t bw_clamped = std::clamp<std::int64_t>(bw_hz, 50LL, 4000LL);
-        const std::int64_t r_q16 = math::exp_q16(floor_div(-205887LL * bw_clamped, 48000LL));
-        const std::int64_t w_q16 = floor_div(411775LL * f_clamped, 48000LL);
-        r2_q16 = math::mul_q16(r_q16, r_q16);
-        b1_q16 = 2LL * math::mul_q16(r_q16, math::cos_q16(w_q16));
-        a_q16 = 65536LL - b1_q16 + r2_q16;
-    }
-
-    std::int64_t step(std::int64_t x_q16) noexcept {
-        const std::int64_t y = math::mul_q16(a_q16, x_q16) + math::mul_q16(b1_q16, y1) - math::mul_q16(r2_q16, y2);
-        y2 = y1;
-        y1 = std::clamp<std::int64_t>(y, -(1LL << 40), (1LL << 40));
-        return y1;
-    }
-};
 
 // Klatt (1980) Unity-DC Nasal Anti-Resonator (Zero Pair at FNZ/BNZ)
 struct AntiResonatorQ16 {
@@ -365,14 +338,14 @@ void append_arpabet_string(std::vector<PhTarget>& out, std::string_view arpa, bo
     }
 }
 
-bool lookup_lexicon_word(std::string_view w, std::vector<PhTarget>& out, bool allow_stress) {
-    struct LexEntry {
-        std::string_view word;
-        std::string_view arpa;
-    };
-    // Sorted / comprehensive CMU-stressed lexicon with accurate primary (1), secondary (2),
-    // unstressed schwa (AH0), and alveolar tap (DX) transcriptions.
-    static constexpr LexEntry kLex[] = {{"a", "AH0"},
+struct LexEntry {
+    std::string_view word;
+    std::string_view arpa;
+};
+
+// Comprehensive 744-word CMU-stressed ARPAbet lexicon with primary (1), secondary (2),
+// unstressed schwa (AH0), and alveolar tap (DX) transcriptions.
+inline constexpr LexEntry kKlattLexicon[] = {{"a", "AH0"},
                                         {"above", "AH0 B AH1 V"},
                                         {"abyss", "AH0 B IH1 S"},
                                         {"abyssal", "AH0 B IH1 S AH0 L"},
@@ -1116,7 +1089,11 @@ bool lookup_lexicon_word(std::string_view w, std::vector<PhTarget>& out, bool al
                                         {"you", "Y UW0"},
                                         {"your", "Y ER0"},
                                         {"zone", "Z OW1 N"}};
-    for (const auto& e : kLex) {
+
+static_assert(std::size(kKlattLexicon) == 744u, "Klatt lexicon must contain exactly 744 entries (§14.4)");
+
+bool lookup_lexicon_word(std::string_view w, std::vector<PhTarget>& out, bool allow_stress) {
+    for (const auto& e : kKlattLexicon) {
         if (e.word == w) {
             append_arpabet_string(out, e.arpa, allow_stress);
             return true;
@@ -1201,7 +1178,7 @@ void g2p_word_rules(std::string_view w, std::vector<PhTarget>& out) {
                 continue;
             }
             if (c == 't' && nx == 'h') {
-                push_ph(out, (i == 0 && n <= 4) ? P_DH : P_TH);
+                push_ph(out, (i == 0 && n >= 3 && n <= 4 && is_vowel_ch(nx2)) ? P_DH : P_TH);
                 ++i;
                 continue;
             }
@@ -1500,6 +1477,10 @@ void mark_clause_boundary(std::vector<PhTarget>& seq, std::size_t clause_start, 
     }
 }
 
+inline bool is_coordinating_conjunction(std::string_view w) noexcept {
+    return w == "and" || w == "but" || w == "or" || w == "yet" || w == "so";
+}
+
 std::vector<PhTarget> g2p_sentence(std::string_view text, std::vector<ClauseSpan>& out_clauses) {
     out_clauses.clear();
     std::vector<PhTarget> seq;
@@ -1509,15 +1490,42 @@ std::vector<PhTarget> g2p_sentence(std::string_view text, std::vector<ClauseSpan
     word_buf.reserve(32);
     std::size_t clause_start = 0;
     std::uint16_t clause_idx = 0;
+    std::size_t clause_word_count = 0;
     bool clause_has_wh_lead = false;
     bool clause_first_word = true;
 
+    auto close_clause_now = [&](BoundaryKind bk, const PhTarget* pause_ph) {
+        if (seq.size() > clause_start) {
+            mark_clause_boundary(seq, clause_start, bk, clause_idx);
+            ClauseSpan cs{};
+            cs.start_ph = clause_start;
+            cs.end_ph = seq.size();
+            cs.boundary = bk;
+            out_clauses.push_back(cs);
+            ++clause_idx;
+            if (pause_ph != nullptr) {
+                PhTarget gp = *pause_ph;
+                gp.clause_idx = clause_idx;
+                seq.push_back(gp);
+            }
+            clause_start = seq.size();
+            clause_word_count = 0;
+            clause_first_word = true;
+            clause_has_wh_lead = false;
+        }
+    };
+
     auto flush_word = [&]() {
         if (word_buf.empty()) return;
+        // Split intonation phrase before coordinating conjunctions when preceding clause has >= 2 words (§14.4)
+        if (clause_word_count >= 2u && is_coordinating_conjunction(word_buf)) {
+            close_clause_now(BoundaryKind::CommaContinuation, nullptr);
+        }
         if (clause_first_word) {
             clause_has_wh_lead = is_wh_word(word_buf);
             clause_first_word = false;
         }
+        ++clause_word_count;
         const std::size_t pre_sz = seq.size();
         g2p_word_rules(word_buf, seq);
         // Connected cross-word sandhi:
@@ -1539,23 +1547,7 @@ std::vector<PhTarget> g2p_sentence(std::string_view text, std::vector<ClauseSpan
 
     auto close_clause = [&](BoundaryKind bk, const PhTarget* pause_ph) {
         flush_word();
-        if (seq.size() > clause_start) {
-            mark_clause_boundary(seq, clause_start, bk, clause_idx);
-            ClauseSpan cs{};
-            cs.start_ph = clause_start;
-            cs.end_ph = seq.size();
-            cs.boundary = bk;
-            out_clauses.push_back(cs);
-            ++clause_idx;
-            if (pause_ph != nullptr) {
-                PhTarget gp = *pause_ph;
-                gp.clause_idx = clause_idx;
-                seq.push_back(gp);
-            }
-            clause_start = seq.size();
-            clause_first_word = true;
-            clause_has_wh_lead = false;
-        }
+        close_clause_now(bk, pause_ph);
     };
 
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -1610,6 +1602,37 @@ std::vector<PhTarget> g2p_sentence(std::string_view text, std::vector<ClauseSpan
 
 } // namespace
 
+const std::array<FormantTableRow, 15>& canonical_klatt_formant_table() noexcept {
+    static constexpr std::array<FormantTableRow, 15> kTable = {{
+        {"AA", P_AA.f1, P_AA.b1, P_AA.f2, P_AA.b2, P_AA.f3, P_AA.b3, false, ""},
+        {"AE", P_AE.f1, P_AE.b1, P_AE.f2, P_AE.b2, P_AE.f3, P_AE.b3, false, ""},
+        {"AH", P_AH.f1, P_AH.b1, P_AH.f2, P_AH.b2, P_AH.f3, P_AH.b3, false, ""},
+        {"AO", P_AO.f1, P_AO.b1, P_AO.f2, P_AO.b2, P_AO.f3, P_AO.b3, false, ""},
+        {"EH", P_EH.f1, P_EH.b1, P_EH.f2, P_EH.b2, P_EH.f3, P_EH.b3, false, ""},
+        {"ER", P_ER.f1, P_ER.b1, P_ER.f2, P_ER.b2, P_ER.f3, P_ER.b3, false, ""},
+        {"EY", P_EH.f1, P_EH.b1, P_EH.f2, P_EH.b2, P_EH.f3, P_EH.b3, true, "EH->IY"},
+        {"IH", P_IH.f1, P_IH.b1, P_IH.f2, P_IH.b2, P_IH.f3, P_IH.b3, false, ""},
+        {"IY", P_IY.f1, P_IY.b1, P_IY.f2, P_IY.b2, P_IY.f3, P_IY.b3, false, ""},
+        {"OW", P_AO.f1, P_AO.b1, P_AO.f2, P_AO.b2, P_AO.f3, P_AO.b3, true, "AO->UW"},
+        {"UW", P_UW.f1, P_UW.b1, P_UW.f2, P_UW.b2, P_UW.f3, P_UW.b3, false, ""},
+        {"L", P_L.f1, P_L.b1, P_L.f2, P_L.b2, P_L.f3, P_L.b3, false, ""},
+        {"R", P_R.f1, P_R.b1, P_R.f2, P_R.b2, P_R.f3, P_R.b3, false, ""},
+        {"M", P_M.f1, P_M.b1, P_M.f2, P_M.b2, P_M.f3, P_M.b3, false, ""},
+        {"N", P_N.f1, P_N.b1, P_N.f2, P_N.b2, P_N.f3, P_N.b3, false, ""},
+    }};
+    return kTable;
+}
+
+std::size_t klatt_lexicon_size() noexcept {
+    return std::size(kKlattLexicon);
+}
+
+std::size_t count_klatt_clauses(std::string_view text_utf8) {
+    std::vector<ClauseSpan> clauses;
+    (void)g2p_sentence(text_utf8, clauses);
+    return clauses.size();
+}
+
 SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view text_utf8, std::int32_t pitch_hz,
                                           std::uint32_t voice_seed) {
     SpeechSynthResult res{};
@@ -1621,6 +1644,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
 
     std::vector<ClauseSpan> clauses;
     const auto phonemes = g2p_sentence(text_utf8, clauses);
+    res.plan.clause_count = clauses.size();
 
     std::uint8_t sc[4];
     encode_u32_le(sc, voice_seed);
@@ -1656,9 +1680,9 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
     r_np.configure(scale_vt(270), 105); // Nasal murmur pole (FNP)
     z_nz.configure(scale_vt(465), 175); // Nasal anti-resonator zero (FNZ)
     r_chest.configure(165, 130);        // Warm tracheal / chest wall resonance
-    fric_lab.configure(1350, 950);      // Labial / labiodental burst & frication (/p, b, f, v/)
-    fric_pal.configure(2950, 820);      // Postalveolar / velar sibilance & burst (/sh, zh, ch, jh, k, g/)
-    fric_alv.configure(5500, 1150);     // Crisp alveolar / dental sibilance & burst (/s, z, t, d, th/)
+    fric_lab.configure(2400, 720);      // Labiodental / glottal frication & labial burst (/f, v, hh, p, b/)
+    fric_pal.configure(3250, 780);      // Postalveolar / dental / velar frication & burst (/sh, zh, th, dh, ch, jh, k, g/)
+    fric_alv.configure(5150, 950);      // Crisp alveolar sibilance & burst (/s, z, t, d/)
 
     std::size_t total_samples = 0;
     for (const auto& ph : phonemes)
@@ -1726,22 +1750,23 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
             }
         }
 
-        // Compute target 3-band consonant place weights
+        // Compute target 3-band consonant place weights (all fricatives within [2200, 5800] Hz, §14.4)
         std::int64_t tgt_w_lab = 0, tgt_w_pal = 0, tgt_w_alv = 0, tgt_w_ab = 0;
+        const bool is_stop_burst = (ph.cls == PhClass::VoicelessStop || ph.cls == PhClass::VoicedStop);
         if (ph.fric_hz > 0) {
-            if (ph.fric_hz < 1900) {
-                tgt_w_lab = 46000LL;
-                tgt_w_ab = 36000LL;
+            if (ph.fric_hz < 2500) {
+                tgt_w_lab = 58000LL;
+                tgt_w_ab = is_stop_burst ? 22000LL : 0LL;
             } else if (ph.fric_hz < 2850) {
-                tgt_w_lab = 26000LL;
-                tgt_w_pal = 28000LL;
-                tgt_w_ab = 28000LL;
+                tgt_w_lab = 46000LL;
+                tgt_w_pal = 22000LL;
+                tgt_w_ab = is_stop_burst ? 16000LL : 0LL;
             } else if (ph.fric_hz < 3650) {
-                tgt_w_pal = 58000LL;
-                tgt_w_alv = 16000LL;
+                tgt_w_pal = 60000LL;
+                tgt_w_alv = 12000LL;
             } else {
                 tgt_w_alv = 64000LL;
-                tgt_w_pal = 12000LL;
+                tgt_w_pal = 10000LL;
             }
         }
 
@@ -1806,11 +1831,14 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                 tgt_f1 = tgt_f1 - math::mul_q16(dip, 95LL);
                 tgt_af = (u_ph_q16 > 34000LL && u_ph_q16 < 52000LL) ? ph.af_q16 : 0LL;
             } else if (ph.cls == PhClass::VoicelessStop) {
-                if (u_ph_q16 < 33000LL) {
+                // Exact 25 ms (1200-sample @ 48 kHz) stop closure followed by burst + VOT (§14.4)
+                constexpr std::size_t kStopClosureSamples = 1200u;
+                constexpr std::size_t kStopBurstEnd = 1680u; // 10 ms release burst
+                if (i < kStopClosureSamples) {
                     tgt_av = 0;
                     tgt_af = 0;
                     tgt_ah = 0;
-                } else if (u_ph_q16 < 44500LL) {
+                } else if (i < kStopBurstEnd) {
                     tgt_av = 0;
                     tgt_af = coda_reduced_stop ? (ph.af_q16 / 2) : ((ph.af_q16 * 6) / 5);
                     tgt_ah = coda_reduced_stop ? (ph.ah_q16 / 4) : (ph.ah_q16 / 2);
@@ -1825,9 +1853,11 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                     }
                 }
             } else if (ph.cls == PhClass::VoicedStop) {
-                if (u_ph_q16 < 37000LL) {
+                // Exact 25 ms (1200-sample @ 48 kHz) voiced stop closure voice-bar + release burst (§14.4)
+                constexpr std::size_t kStopClosureSamples = 1200u;
+                if (i < kStopClosureSamples) {
                     tgt_f1 = 195;
-                    tgt_av = 24000;
+                    tgt_av = 18000;
                     tgt_af = 0;
                     tgt_ah = 0;
                 } else {
@@ -1869,8 +1899,9 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                 cur_f3_q16 += (mid_f3_q16 - cur_f3_q16) >> 7;
             }
 
-            mid_av_q8 += ((tgt_av << 8) - mid_av_q8) >> 6;
-            cur_av_q8 += (mid_av_q8 - cur_av_q8) >> 6;
+            const int av_shift = (ph.cls == PhClass::VoicelessStop && i < 1200u) ? 4 : 6;
+            mid_av_q8 += ((tgt_av << 8) - mid_av_q8) >> av_shift;
+            cur_av_q8 += (mid_av_q8 - cur_av_q8) >> av_shift;
             cur_af_q8 += ((tgt_af << 8) - cur_af_q8) >> 5;
             cur_ah_q8 += ((tgt_ah << 8) - cur_ah_q8) >> 5;
             cur_nasal_q16 += (tgt_nasal - cur_nasal_q16) >> 7;
@@ -2031,15 +2062,13 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                     math::mul_q16(tract_in, 65536LL - cur_nasal_q16) + math::mul_q16(nasal_branch, cur_nasal_q16);
             }
 
-            // 1. 5-Formant Unity-DC Klatt Cascade Vocal Tract + Lip Radiation (1 - 0.94 z^-1, §14.4)
+            // 1. 5-Formant Unity-DC Klatt Cascade Vocal Tract + Exact Lip Radiation (1 - 0.96 z^-1, 62915/65536, §14.4)
             const std::int64_t y1 = r1.step(tract_in);
             const std::int64_t y2 = r2.step(y1);
             const std::int64_t y3 = r3.step(y2);
             const std::int64_t y4 = r4.step(y3);
             const std::int64_t cascade_out = r5.step(y4);
-            const std::int64_t cascade_mix =
-                (cascade_out / 4LL) + (cascade_out - math::mul_q16(61600LL, prev_cascade_out)) * 3LL;
-            prev_cascade_out = cascade_out;
+            const std::int64_t cascade_mix = klatt_lip_radiation_step(cascade_out, prev_cascade_out) * 5LL;
 
             // 2. Parallel High-Formant Articulation Branch with Continuous Spread-vs-Rounded Lip Radiation
             const std::int64_t diff_src = (bright_in - prev_glot_src) * 4LL;
@@ -2050,8 +2079,8 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
             const std::int64_t f2_unscaled = floor_div(cur_f2 * 65536LL, vt_scale_q16);
             const std::int64_t lip_spread_q16 =
                 std::clamp<std::int64_t>(((f2_unscaled - 950LL) * 65536LL) / 1150LL, 0LL, 65536LL);
-            const std::int64_t f2_gain_q16 = 14000LL + math::mul_q16(lip_spread_q16, 175000LL);
-            const std::int64_t f3_gain_q16 = 5000LL + math::mul_q16(lip_spread_q16, 95000LL);
+            const std::int64_t f2_gain_q16 = 34000LL + math::mul_q16(lip_spread_q16, 130000LL);
+            const std::int64_t f3_gain_q16 = 16000LL + math::mul_q16(lip_spread_q16, 72000LL);
 
             // 3. Dedicated 3-Band Parallel Consonant Frication + Diffuse Labial Bypass (AB)
             const std::int64_t fric_in = math::mul_q16(hp_noise, cur_af);

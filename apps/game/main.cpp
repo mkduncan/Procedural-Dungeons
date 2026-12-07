@@ -4,6 +4,7 @@
 #include "islwe/audio/audio_engine.hpp"
 #include "islwe/config/config.hpp"
 #include "islwe/media/audio_synth.hpp"
+#include "islwe/media/materials.hpp"
 #include "islwe/media/voice_klatt.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/physics/physics.hpp"
@@ -519,7 +520,33 @@ struct PlaySfxBank {
     std::vector<float> stalker_roar;
     std::vector<float> cricket;
     std::vector<float> bat_sonar;
+    std::array<std::vector<float>, 7> nhpp_ambiences; // All 7 AmbienceFamily NHPP clips (§14.1, AP6-D31)
 };
+
+// Synthesizes all 12 Coupled Procedural PBR Material Classes into a 4x3 GPU texture atlas (§13.3, AP6-D28)
+void upload_game_pbr_atlas_12(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
+    const std::uint32_t tile = (req_tile_size >= 128u) ? 128u : 64u;
+    const std::uint32_t atlas_w = tile * 4u;
+    const std::uint32_t atlas_h = tile * 3u;
+    std::vector<std::uint8_t> albedo_ao(static_cast<std::size_t>(atlas_w) * atlas_h * 4u, 255u);
+    std::vector<std::uint8_t> nrm_rm(static_cast<std::size_t>(atlas_w) * atlas_h * 4u, 128u);
+
+    for (std::uint8_t c = 0; c < 12u; ++c) {
+        const auto mc = static_cast<media::materials::MaterialClass>(c);
+        const auto pbr = media::materials::synthesize_pbr_material(wk, mc, tile, 0u);
+        const std::uint32_t ox = (static_cast<std::uint32_t>(c) % 4u) * tile;
+        const std::uint32_t oy = (static_cast<std::uint32_t>(c) / 4u) * tile;
+        for (std::uint32_t y = 0; y < tile; ++y) {
+            const std::size_t src_row = static_cast<std::size_t>(y) * tile * 4u;
+            const std::size_t dst_row = (static_cast<std::size_t>(oy + y) * atlas_w + ox) * 4u;
+            std::copy_n(pbr.albedo_ao_rgba8.data() + src_row, static_cast<std::size_t>(tile) * 4u,
+                        albedo_ao.data() + dst_row);
+            std::copy_n(pbr.normal_rough_metal_rgba8.data() + src_row, static_cast<std::size_t>(tile) * 4u,
+                        nrm_rm.data() + dst_row);
+        }
+    }
+    (void)vk.upload_pbr_textures(atlas_w, atlas_h, albedo_ao.data(), nrm_rm.data());
+}
 
 PlaySfxBank build_play_sfx_bank(const WorldKey& wk) {
     PlaySfxBank b{};
@@ -559,6 +586,13 @@ PlaySfxBank build_play_sfx_bank(const WorldKey& wk) {
     return b;
 }
 
+void populate_play_ambience_bank(PlaySfxBank& b, const WorldKey& wk) {
+    for (std::size_t i = 0; i < 7u; ++i) {
+        b.nhpp_ambiences[i] =
+            media::audio::synthesize_nhpp_ambience(wk, static_cast<media::audio::AmbienceFamily>(i), 2800u, 90u + static_cast<std::uint32_t>(i) * 11u);
+    }
+}
+
 struct PlayState {
     float lx{16.384f}, ly{12.32f}, lz{16.384f};
     float prev_lx{16.384f}, prev_ly{12.32f}, prev_lz{16.384f};
@@ -586,6 +620,8 @@ struct PlayState {
     float drip_timer_s{1.8f};
     float geology_timer_s{7.5f};
     float waterfall_timer_s{0.2f};
+    float env_ambience_timer_s{1.2f};
+    std::uint8_t env_ambience_cursor{0u};
     float piezo_flash{0.0f};
     std::uint32_t nhpp_rng{0x9E3779B9u};
     std::uint64_t frame_num{0};
@@ -597,6 +633,17 @@ struct PlayState {
         return static_cast<float>(nhpp_rng & 0xFFFFu) / 65535.0f;
     }
 };
+
+void play_diffracted_positional(runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer, const PlayState& st,
+                                audio::BusId bus, audio::VoicePriority prio, std::vector<float> pcm, float base_gain,
+                                float source_db, Vec3Mm source_pos_mm, float diving_cap_hz) {
+    const auto path = streamer.estimate_portal_acoustic_path(st.lx, st.ly, st.lz, st.yaw, source_pos_mm);
+    const auto diff =
+        audio::compute_portal_diffraction(source_db, path.path_distance_m, path.portal_bends, path.closed_doors);
+    const float gain = std::clamp(base_gain * diff.linear_gain, 0.04f, 1.0f);
+    const float cutoff = std::min(diff.lowpass_cutoff_hz, diving_cap_hz);
+    mixer.play_mono(bus, prio, std::move(pcm), gain, path.azimuth_rad, cutoff);
+}
 
 bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleStack& rules) {
     if (args.has("bindings")) {
@@ -904,7 +951,7 @@ void handle_play_quicksave_and_load(const platform::InputState& in, world::World
             streamer.sync_world_edits_from_dcal(w, true);
         }
         st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
         st.caption = "[QUICKLOAD F9] Restored verified V2 snapshot + PlayerState from " +
                      st.save_file_path.filename().string() + "!";
     }
@@ -1012,14 +1059,35 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
                 auto tts =
                     audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
                                                  static_cast<std::uint32_t>(st.frame_num), st.prefer_natural_voice);
-                mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k),
-                                0.94f, 0.0f, lp_cut);
+                if (ir.has_source_pos) {
+                    play_diffracted_positional(streamer, mixer, st, audio::BusId::Dialogue,
+                                               audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k), 0.96f,
+                                               74.0f, ir.source_pos_mm, lp_cut);
+                } else {
+                    mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, std::move(tts.pcm_mono_48k),
+                                    0.94f, 0.0f, lp_cut);
+                }
             } else if (ir.gate_toggled || ir.item_collected) {
-                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.iron_gate, 0.85f, 0.0f, lp_cut);
+                if (ir.has_source_pos) {
+                    play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx,
+                                               sfx.iron_gate, 0.88f, 76.0f, ir.source_pos_mm, lp_cut);
+                } else {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.iron_gate, 0.85f, 0.0f, lp_cut);
+                }
             } else if (ir.water_changed) {
-                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.85f, 0.0f, lp_cut);
+                if (ir.has_source_pos) {
+                    play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx,
+                                               sfx.plunge, 0.88f, 76.0f, ir.source_pos_mm, lp_cut);
+                } else {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.85f, 0.0f, lp_cut);
+                }
             } else if (ir.minecart_pushed) {
-                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.cart_roll, 0.85f, 0.0f, lp_cut);
+                if (ir.has_source_pos) {
+                    play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx,
+                                               sfx.cart_roll, 0.88f, 74.0f, ir.source_pos_mm, lp_cut);
+                } else {
+                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.cart_roll, 0.85f, 0.0f, lp_cut);
+                }
             }
         }
     }
@@ -1031,7 +1099,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
             streamer.strike_survey_hammer(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, excavate, st.fps_ctrl);
         st.caption = hr.report;
         if (hr.triggered_collapse) {
-            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.blast, 0.95f, 0.0f, 3800.0f);
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.95f, 0.0f, 3800.0f);
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.92f, 0.0f, lp_cut);
         } else if (hr.pending_windup) {
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_wood, 0.36f, 0.0f, lp_cut);
@@ -1362,10 +1430,10 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         streamer.apply_player_damage(st.fps_ctrl, 8.5f * fixed_dt_s, "Chokedamp CO2 asphyxiation (<10% O2)");
     }
     if (st.fps_ctrl.just_died_this_frame) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.hard_impact, 0.95f, 0.0f, 950.0f);
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.95f, 0.0f, 950.0f);
         st.caption = "[FALLEN!] " + st.fps_ctrl.last_death_cause + " — Respawning at Checkpoint!";
     } else if (st.fps_ctrl.just_respawned_this_frame) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
         st.caption = streamer.has_checkpoint_breadcrumb()
                          ? "[RESPAWNED] Restored to 100% Health at your Checkpoint Breadcrumb!"
                          : "[RESPAWNED] Restored to 100% Health at Sanctum Checkpoint (0,0,0)!";
@@ -1377,7 +1445,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.caption = "[GAS] CHOKEDAMP! O2 below 12.5% in floor sump — Davy Safety Lamp extinguished!";
     }
     if (ev.firedamp_deflagration) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.blast, 1.0f, 0.0f, 6500.0f);
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 1.0f, 0.0f, 6500.0f);
         st.caption = "[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!";
     }
     // Piezoelectric quartz luminescence flashes driven strictly by piezo_active + MicroTremor/rockburst (§6.3, AP3-A2)
@@ -1386,7 +1454,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end()) {
         if (pit->second.rockburst_this_tick) {
             pit->second.rockburst_this_tick = false;
-            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.blast, 0.88f, 0.0f, lp_cut);
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.blast, 0.88f, 0.0f, lp_cut);
             st.caption = "[ROCKBURST!] High-stress brittle rock spalled violently from the crown!";
         } else if (pit->second.precursor_pop_this_tick) {
             pit->second.precursor_pop_this_tick = false;
@@ -1398,7 +1466,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.piezo_flash = flicker_cap;
         if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end() && pit->second.last_tremor_active) {
             pit->second.last_tremor_active = false;
-            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.hard_impact, 0.78f, 0.0f, 360.0f);
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.78f, 0.0f, 360.0f);
             st.caption = "[TREMOR] Micro-tremor shear slip triggered piezoelectric luminescence on quartz walls!";
         }
     } else {
@@ -1406,33 +1474,37 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     }
 
     if (ev.player_attacked) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.stalker_roar, 0.95f, ev.predator_az_rad,
-                        lp_cut);
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.85f, ev.predator_az_rad,
-                        lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.stalker_roar,
+                                   0.95f, 84.0f, ev.predator_pos_mm, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.85f, 82.0f, ev.predator_pos_mm, lp_cut);
         char abuf[128];
         std::snprintf(abuf, sizeof(abuf),
                       "[AMBUSH!] Subterranean predator struck you (-%.0f HP)! Swing Hammer (H/LMB)!", ev.attack_damage);
         st.caption = abuf;
     } else if (ev.predator_shriek) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.stalker_roar, 0.78f, ev.predator_az_rad,
-                        lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.stalker_roar,
+                                   0.82f, 82.0f, ev.predator_pos_mm, lp_cut);
         st.caption = "[PREDATOR!] Blind Echo Stalker heard your noise — crouch (C) or ready hammer!";
     } else if (!ev.predator_mimic_speech.empty() && !offscreen) {
         auto mimic = audio::synthesize_speech_48k(wk, ev.predator_mimic_speech, 94,
                                                   static_cast<std::uint32_t>(st.frame_num), st.prefer_natural_voice);
-        mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Sfx, std::move(mimic.pcm_mono_48k), 0.46f,
-                        ev.predator_az_rad, 2200.0f);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Ambience, audio::VoicePriority::Sfx,
+                                   std::move(mimic.pcm_mono_48k), 0.56f, 74.0f, ev.predator_pos_mm,
+                                   std::min(lp_cut, 2600.0f));
     }
 
     if (ev.trap_triggered) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.piton, 0.92f, 0.0f, lp_cut);
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.78f, 0.0f, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.piton, 0.92f,
+                                   80.0f, ev.trap_pos_mm, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact,
+                                   0.78f, 78.0f, ev.trap_pos_mm, lp_cut);
         st.caption = "[TRAP!] Stepped on protruding 35 mm pressure plate (-20 HP)! Crouch (C) or press [E] to wedge!";
     }
     st.hoist_sfx_cd = std::max(0.0f, st.hoist_sfx_cd - fixed_dt_s);
     if (ev.hoist_moving && st.hoist_sfx_cd <= 0.0f) {
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, sfx.cart_roll, 0.38f, 0.0f, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Ambient, sfx.cart_roll,
+                                   0.42f, 74.0f, ev.hoist_pos_mm, lp_cut);
         st.hoist_sfx_cd = 0.55f;
     }
     st.surge_sfx_cd = std::max(0.0f, st.surge_sfx_cd - fixed_dt_s);
@@ -1442,7 +1514,8 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     }
     if (ev.fauna_call && !offscreen) {
         const auto& fclip = (ev.fauna_species_idx == 10u) ? sfx.bat_sonar : sfx.cricket;
-        mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, fclip, 0.26f, ev.fauna_az_rad, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Ambience, audio::VoicePriority::Ambient, fclip,
+                                   0.34f, 68.0f, ev.fauna_pos_mm, lp_cut);
     }
     if (ev.stepped_mycelium) {
         mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.step_mycelium, 0.55f, 0.0f, lp_cut);
@@ -1453,7 +1526,8 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         const auto& pclip = (ev.prop_impact_mat == 3u)
                                 ? sfx.iron_gate
                                 : ((ev.prop_impact_mat == 2u) ? sfx.step_wood : sfx.step_stone[st.step_cycle++ & 3u]);
-        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, pclip, g_pr, 0.0f, lp_cut);
+        play_diffracted_positional(streamer, mixer, st, audio::BusId::Sfx, audio::VoicePriority::Sfx, pclip, g_pr,
+                                   74.0f, ev.prop_pos_mm, lp_cut);
     }
 
     if (proj_splash) {
@@ -1501,6 +1575,27 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     }
 
     if (!offscreen) {
+        // Schedule all 7 environment-appropriate NHPP ambience families (Hydrology, Airflow, Ecology, Settlement,
+        // Machinery, Fire, Geology) based on live local chunk archetype & environment (§14.1, AP6-D31)
+        st.env_ambience_timer_s -= fixed_dt_s;
+        if (st.env_ambience_timer_s <= 0.0f) {
+            const auto cur_p = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
+            if (cur_p) {
+                const std::uint8_t fam_mask = runtime::select_active_ambience_mask(*cur_p, env);
+                for (std::uint8_t k = 0; k < 7u; ++k) {
+                    const std::uint8_t fam = static_cast<std::uint8_t>((st.env_ambience_cursor + k) % 7u);
+                    if (fam != 1u && (fam_mask & (1u << fam)) != 0u && !sfx.nhpp_ambiences[fam].empty()) {
+                        const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.6f;
+                        const float g = (fam == 0u || fam == 5u) ? 0.19f : 0.15f;
+                        mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.nhpp_ambiences[fam],
+                                        g, az, std::min(lp_cut, 8500.0f));
+                        st.env_ambience_cursor = static_cast<std::uint8_t>((fam + 1u) % 7u);
+                        break;
+                    }
+                }
+            }
+            st.env_ambience_timer_s = 2.6f + st.next_nhpp_u01() * 1.4f;
+        }
         st.drip_timer_s -= fixed_dt_s;
         if (st.drip_timer_s <= 0.0f) {
             const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
@@ -1937,7 +2032,10 @@ int run_play(const tools::CliArgs& args) {
     ropts.offscreen = offscreen;
     ropts.shadow_cubemap_size = w.Omega.rules.presentation.shadow_cubemap_size;
     ropts.window = plat.native_handle();
-    if (!no_gpu && !vk.init(ropts).ok()) return 1;
+    if (!no_gpu) {
+        if (!vk.init(ropts).ok()) return 1;
+        upload_game_pbr_atlas_12(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
+    }
 
     audio::Mixer mixer;
     audio::AudioDevice audio_dev;
@@ -1945,8 +2043,9 @@ int run_play(const tools::CliArgs& args) {
     // Re-assert deterministic FP state after Vulkan / audio driver init (§3.3)
     ScopedDeterministicFp fp_post_init;
 
-    const PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
+    PlaySfxBank sfx = build_play_sfx_bank(w.Omega.world_key);
     if (!offscreen) {
+        populate_play_ambience_bank(sfx, w.Omega.world_key);
         auto air_bed = media::audio::synthesize_nhpp_ambience(w.Omega.world_key, media::audio::AmbienceFamily::Airflow,
                                                               9500u, 90u);
         mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, std::move(air_bed), 0.14f, 0.0f, 9000.0f,

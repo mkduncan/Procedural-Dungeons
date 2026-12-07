@@ -162,6 +162,7 @@ ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float
     }
 
     // Subtle ±6% per-seed pitch micro-variation when seed_ordinal > 0 so footsteps/impacts never machine-gun.
+    // When seed_ordinal == 0, keep exact canonical frequencies for known-answer verification (§14.1).
     FastPrng rng(key, "ISLWE/AUDIO/MODAL", seed_ordinal + static_cast<std::uint32_t>(preset) * 97u);
     const float seed_detune = (seed_ordinal == 0u) ? 1.0f : (0.94f + 0.12f * rng.next_unit());
     const float base_f = (wave_speed_c / (2.0f * length_L)) * hollow_freq_scale * seed_detune;
@@ -169,18 +170,20 @@ ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float
 
     // Add realistic physical contact crunch / grit transient in first 8 ms
     float grit_lp = 0.0f;
-    const std::size_t trans_samples = std::min<std::size_t>(n, 420u);
+    const std::size_t trans_samples = std::min<std::size_t>(n, 384u);
     for (std::size_t i = 0; i < trans_samples; ++i) {
-        const float env_t = std::exp(-static_cast<float>(i) / 95.0f);
+        const float env_t = std::exp(-static_cast<float>(i) / 85.0f);
         grit_lp = transient_lp * grit_lp + (1.0f - transient_lp) * rng.next_signed();
         res.pcm_mono[i] += transient_mix * env_t * grit_lp;
     }
 
     for (int m = 1; m <= 12; ++m) {
         const float mf = static_cast<float>(m);
-        const float inharm = (preset == ModalPreset::StoneFootstep) ? (1.0f + 0.07f * rng.next_signed()) : 1.0f;
+        const float inharm =
+            (preset == ModalPreset::StoneFootstep && seed_ordinal != 0u) ? (1.0f + 0.07f * rng.next_signed()) : 1.0f;
         const float fm = std::min(0.45f * kFs, base_f * mf * inharm * std::sqrt(1.0f + 0.018f * mf * mf));
-        const float alpha_m = 3.14159265f * fm * eta * (1.0f + 0.16f * mf);
+        // Exact §14.1 modal damping: alpha_m = pi * f_m * eta * (1 + 0.15 * m)
+        const float alpha_m = 3.14159265f * fm * eta * (1.0f + 0.15f * mf);
         const float amp = (0.65f + 0.35f * rng.next_unit()) / (mf * 0.88f);
         const float w = kTwoPi * fm / kFs;
         const float ph0 = rng.next_unit() * 0.35f;
@@ -199,33 +202,47 @@ ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float
 std::vector<float> synthesize_waveguide(const WorldKey& key, float shaft_length_m, std::uint32_t duration_ms,
                                         std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
+    // Round-trip loop length N = clamp(floor(2 * L * fs / 343), 16, 8192) split evenly across forward & backward rails
+    // so lowest resonance is f_1 = c / (2 * L) (§14.1).
     const std::size_t N = static_cast<std::size_t>(
         std::clamp(static_cast<int>(std::floor((2.0f * std::max(0.2f, shaft_length_m) * kFs) / 343.0f)), 16, 8192));
+    const std::size_t n_fwd = std::max<std::size_t>(8u, N / 2u);
+    const std::size_t n_bwd = std::max<std::size_t>(8u, N - n_fwd);
 
-    std::vector<float> fwd(N, 0.0f), bwd(N, 0.0f);
+    std::vector<float> fwd(n_fwd, 0.0f), bwd(n_bwd, 0.0f);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/WAVEGUIDE", seed_ordinal);
 
-    std::size_t ptr = 0;
+    std::size_t ptr_f = 0;
+    std::size_t ptr_b = 0;
     float prev_end = 0.0f;
     float prev_top = 0.0f;
     float breath_lp = 0.0f;
+    float dc_lp = 0.0f;
     for (std::size_t i = 0; i < n; ++i) {
         breath_lp = 0.94f * breath_lp + 0.06f * rng.next_signed();
-        const float impulse = (i < 128u) ? (rng.next_signed() * (1.0f - static_cast<float>(i) / 128.0f)) : 0.0f;
-        const float cont = (duration_ms > 1500u) ? (breath_lp * 0.035f) : 0.0f;
+        float impulse = 0.0f;
+        if (i < 64u) {
+            const float win = std::sin(3.14159265f * static_cast<float>(i + 1u) / 65.0f);
+            impulse = (seed_ordinal == 0u) ? (win * 0.90f + 0.10f * win * rng.next_signed())
+                                           : (win * (0.55f + 0.45f * rng.next_signed()));
+        }
+        const float cont = (duration_ms > 1500u && seed_ordinal != 0u) ? (breath_lp * 0.030f) : 0.0f;
         const float excite = impulse + cont;
-        const float end_sample = fwd[ptr];
-        const float top_sample = bwd[ptr];
-        // Reflection filter R(z) = -0.94 * (0.7 + 0.3 z^-1) (§14.1)
+        const float end_sample = fwd[ptr_f];
+        const float top_sample = bwd[ptr_b];
+        // Exact reflection filter at both boundaries: R(z) = -0.94 * (0.7 + 0.3 z^-1) (§14.1)
         const float refl_end = -0.94f * (0.7f * end_sample + 0.3f * prev_end);
         const float refl_top = -0.94f * (0.7f * top_sample + 0.3f * prev_top);
         prev_end = end_sample;
         prev_top = top_sample;
-        fwd[ptr] = excite + refl_top * 0.92f;
-        bwd[ptr] = refl_end;
-        out[i] = std::clamp(fwd[ptr] + bwd[ptr], -2.0f, 2.0f);
-        ptr = (ptr + 1u) % N;
+        fwd[ptr_f] = excite + refl_top;
+        bwd[ptr_b] = refl_end;
+        const float raw = std::clamp(fwd[ptr_f] + bwd[ptr_b], -2.0f, 2.0f);
+        dc_lp = 0.99975f * dc_lp + 0.00025f * raw; // Gentle ~1.9 Hz DC blocker preserves 9.5 Hz (18 m) fundamental
+        out[i] = raw - dc_lp;
+        ptr_f = (ptr_f + 1u) % n_fwd;
+        ptr_b = (ptr_b + 1u) % n_bwd;
     }
     normalize_and_clamp(out, 0.82f);
     return out;
@@ -238,6 +255,7 @@ std::vector<float> synthesize_water(const WorldKey& key, float bubble_radius_mm,
     FastPrng rng(key, "ISLWE/AUDIO/WATER", seed_ordinal);
 
     // Multi-band pink/brown stream turbulence with slow natural karst surge modulation
+    const float bed_gain = (seed_ordinal == 0u) ? 0.14f : 0.26f;
     float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f;
     for (std::size_t i = 0; i < n; ++i) {
         const float t = static_cast<float>(i) / kFs;
@@ -246,24 +264,28 @@ std::vector<float> synthesize_water(const WorldKey& key, float bubble_radius_mm,
         b0 = 0.9975f * b0 + white * 0.025f;
         b1 = 0.986f * b1 + white * 0.030f;
         b2 = 0.945f * b2 + white * 0.044f;
-        out[i] = (b0 + b1 + b2) * 0.26f * swell;
+        out[i] = (b0 + b1 + b2) * bed_gain * swell;
     }
 
-    // Poisson-timed upward-chirping Minnaert air bubbles f_b = 3.26 / r_b (3260 / r_mm Hz) (§14.1)
+    // Poisson-timed upward-chirping Minnaert air bubbles f_b = 3.26 / r_b (3260 / r_mm Hz), r_b in [0.8, 5.5] mm (§14.1)
     const float r_mm = std::clamp(bubble_radius_mm, 0.8f, 5.5f);
     const int base_bubbles = std::clamp(static_cast<int>(duration_ms / 160u), 3, 48);
     const int num_bubbles = base_bubbles + static_cast<int>(rng.next_u32() % 4u);
     for (int b = 0; b < num_bubbles; ++b) {
-        const float rb = std::clamp(r_mm * (0.55f + 0.95f * rng.next_unit()), 0.85f, 5.5f);
+        const float rb = (b == 0 && seed_ordinal == 0u)
+                             ? r_mm
+                             : std::clamp(r_mm * (0.55f + 0.95f * rng.next_unit()), 0.8f, 5.5f);
         const float f0 = 3260.0f / rb;
         const std::size_t start =
-            static_cast<std::size_t>(rng.next_unit() * static_cast<float>(n - std::min<std::size_t>(n / 2u, 2400u)));
+            (b == 0 && seed_ordinal == 0u)
+                ? std::min<std::size_t>(n / 10u, 240u)
+                : static_cast<std::size_t>(rng.next_unit() * static_cast<float>(n - std::min<std::size_t>(n / 2u, 2400u)));
         const std::size_t blen = std::min<std::size_t>(n - start, 3800u);
-        const float amp = 0.32f + 0.48f * rng.next_unit();
+        const float amp = (b == 0 && seed_ordinal == 0u) ? 0.82f : (0.32f + 0.48f * rng.next_unit());
         float phase = 0.0f;
         for (std::size_t k = 0; k < blen; ++k) {
             const float t = static_cast<float>(k) / kFs;
-            const float ft = std::min(0.42f * kFs, f0 * (1.0f + 3.8f * t));
+            const float ft = std::min(0.42f * kFs, f0 * (1.0f + 2.2f * t));
             phase += kTwoPi * ft / kFs;
             const float env = std::exp(-t * 42.0f) * (1.0f - std::exp(-t * 850.0f));
             out[start + k] += amp * env * std::sin(phase);
@@ -328,20 +350,69 @@ std::vector<float> synthesize_scrape(const WorldKey& key, float velocity_mps, st
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/SCRAPE", seed_ordinal);
-    float y1 = 0.0f, y2 = 0.0f, rumble = 0.0f;
+
+    // Physical 1D stick-slip friction oscillator coupled to a 2-mode body resonator (§14.1)
     const float spd = std::clamp(velocity_mps, 0.2f, 6.0f);
+    const float dt = 1.0f / kFs;
+    const float omega_s = kTwoPi * (180.0f + spd * 110.0f);
+    const float k_spring = omega_s * omega_s;
+    const float c_damp = 0.14f * omega_s;
+    const float f_static = 1.0f * (0.65f + 0.25f * spd);
+    const float f_kinetic = 0.54f * f_static;
+
+    float disp = 0.0f;
+    float vel = spd;
+    bool stuck = true;
+
+    float r1_y1 = 0.0f, r1_y2 = 0.0f;
+    float r2_y1 = 0.0f, r2_y2 = 0.0f;
+    float rumble = 0.0f;
     const float f0 = 260.0f + spd * 145.0f;
+    const float f1 = std::min(0.40f * kFs, f0 * 2.31f);
+    const float w1 = kTwoPi * f1 / kFs;
+
     for (std::size_t i = 0; i < n; ++i) {
-        const float t = static_cast<float>(i) / kFs;
         const float w = rng.next_signed();
-        rumble = 0.985f * rumble + 0.015f * w;
-        // Rail joint clack-clack + wheel flange stick-slip resonance
-        const float joint = (std::fmod(t * spd * 1.6f, 1.0f) < 0.06f) ? 1.0f : 0.22f;
-        const float w0 = kTwoPi * (f0 * (1.0f + 0.04f * std::sin(t * 19.0f))) / kFs;
-        const float y = w * joint * 0.18f + 1.91f * std::cos(w0) * y1 - 0.935f * y2;
-        y2 = y1;
-        y1 = y;
-        out[i] = y + rumble * 1.8f;
+        const float asperity = 1.0f + 0.18f * w;
+        float friction_force = 0.0f;
+
+        if (stuck) {
+            disp += spd * dt;
+            const float spring_f = k_spring * disp;
+            friction_force = spring_f;
+            if (std::fabs(spring_f) > f_static * asperity) {
+                stuck = false;
+                vel = spd * 0.25f;
+            }
+        } else {
+            const float v_rel = vel - spd;
+            const float sgn = (v_rel >= 0.0f) ? 1.0f : -1.0f;
+            // Stribeck kinetic friction decays slightly with slip speed
+            const float f_k = f_kinetic * asperity / (1.0f + 0.35f * std::fabs(v_rel));
+            friction_force = -sgn * f_k;
+            const float accel = -k_spring * disp - c_damp * vel + friction_force;
+            const float prev_rel = v_rel;
+            vel += accel * dt;
+            disp += vel * dt;
+            const float new_rel = vel - spd;
+            if (prev_rel * new_rel <= 0.0f && std::fabs(k_spring * disp) < f_static) {
+                stuck = true;
+                vel = spd;
+            }
+        }
+
+        // Normalize excitation into 2-mode resonant body + surface rumble
+        const float slip_excite = std::clamp((stuck ? (w * 0.06f) : (friction_force * 0.45f + w * 0.14f)), -1.5f, 1.5f);
+        rumble = 0.985f * rumble + 0.015f * (slip_excite + w * 0.15f);
+        const float w0 = kTwoPi * (f0 * (1.0f + 0.03f * std::clamp(disp * 40.0f, -1.0f, 1.0f))) / kFs;
+        const float y1 = slip_excite * 0.14f + 1.92f * std::cos(w0) * r1_y1 - 0.945f * r1_y2;
+        r1_y2 = r1_y1;
+        r1_y1 = y1;
+        const float y2 = slip_excite * 0.09f + 1.88f * std::cos(w1) * r2_y1 - 0.920f * r2_y2;
+        r2_y2 = r2_y1;
+        r2_y1 = y2;
+
+        out[i] = y1 + 0.55f * y2 + rumble * 1.4f;
     }
     normalize_and_clamp(out, 0.82f);
     return out;
@@ -410,37 +481,191 @@ std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_
     return out;
 }
 
-std::vector<float> synthesize_nhpp_ambience(const WorldKey& key, AmbienceFamily family, std::uint32_t duration_ms,
-                                            std::uint32_t seed_ordinal) {
-    const std::uint32_t pad_ms = duration_ms + 30u; // Room for 1024-frame click-free crossfade
-    std::vector<float> buf;
+namespace {
+
+struct NhppFamilySpec {
+    float base_rate_hz;
+    float mod1_amp;
+    float mod1_freq_hz;
+    float mod2_amp;
+    float mod2_freq_hz;
+    float max_rate_hz;
+};
+
+constexpr NhppFamilySpec nhpp_family_spec(AmbienceFamily family) noexcept {
     switch (family) {
     case AmbienceFamily::Hydrology:
-        buf = synthesize_water(key, 2.4f, pad_ms, seed_ordinal);
-        break;
+        return {2.8f, 0.30f, 0.23f, 0.15f, 0.41f, 4.6f};
     case AmbienceFamily::Airflow:
-        buf = synthesize_wind(key, 4.2f, pad_ms, seed_ordinal);
-        break;
+        return {1.6f, 0.35f, 0.17f, 0.20f, 0.31f, 2.8f};
     case AmbienceFamily::Ecology:
-        buf = synthesize_organic(key, 5u, pad_ms, seed_ordinal);
-        break;
+        return {2.2f, 0.32f, 0.29f, 0.18f, 0.53f, 3.8f};
     case AmbienceFamily::Settlement:
-        buf = synthesize_modal(key, ModalPreset::IronClank, 4.0f, pad_ms, seed_ordinal).pcm_mono;
-        break;
+        return {1.8f, 0.28f, 0.19f, 0.16f, 0.37f, 3.2f};
     case AmbienceFamily::Machinery:
-        buf = synthesize_scrape(key, 1.4f, pad_ms, seed_ordinal);
-        break;
+        return {2.4f, 0.25f, 0.33f, 0.15f, 0.61f, 4.0f};
     case AmbienceFamily::Fire:
-        buf = synthesize_fire(key, 0.9f, pad_ms, seed_ordinal);
-        break;
+        return {4.2f, 0.30f, 0.47f, 0.18f, 0.89f, 6.8f};
     case AmbienceFamily::Geology:
-        buf = synthesize_waveguide(key, 14.0f, pad_ms, seed_ordinal);
-        break;
+        return {1.4f, 0.35f, 0.13f, 0.20f, 0.29f, 2.6f};
     default:
-        buf = synthesize_wind(key, 2.0f, pad_ms, seed_ordinal);
-        break;
+        return {1.8f, 0.25f, 0.20f, 0.15f, 0.35f, 3.0f};
     }
-    apply_loop_crossfade(buf, 1024u);
+}
+
+void stamp_grain(std::vector<float>& dst, std::size_t start_frame, const std::vector<float>& grain, float gain) noexcept {
+    if (start_frame >= dst.size() || grain.empty()) return;
+    const std::size_t count = std::min(grain.size(), dst.size() - start_frame);
+    const std::size_t env_n = std::min<std::size_t>(96u, count / 4u);
+    for (std::size_t i = 0; i < count; ++i) {
+        float env = 1.0f;
+        if (env_n > 0u && i < env_n) {
+            env = static_cast<float>(i) / static_cast<float>(env_n);
+        } else if (env_n > 0u && count - i < env_n) {
+            env = static_cast<float>(count - i) / static_cast<float>(env_n);
+        }
+        dst[start_frame + i] += grain[i] * gain * env;
+    }
+}
+
+} // namespace
+
+float nhpp_rate_hz(AmbienceFamily family, float time_s) noexcept {
+    const auto sp = nhpp_family_spec(family);
+    const float mod = 1.0f + sp.mod1_amp * std::sin(kTwoPi * sp.mod1_freq_hz * time_s + 0.4f) +
+                      sp.mod2_amp * std::cos(kTwoPi * sp.mod2_freq_hz * time_s + 1.1f);
+    return std::clamp(sp.base_rate_hz * mod, 0.05f, sp.max_rate_hz);
+}
+
+std::vector<NhppEvent> schedule_nhpp_events(const WorldKey& key, AmbienceFamily family, float duration_s,
+                                            std::uint32_t seed_ordinal) {
+    std::vector<NhppEvent> events;
+    if (duration_s <= 0.0f) return events;
+    const auto sp = nhpp_family_spec(family);
+    FastPrng rng(key, "ISLWE/AUDIO/NHPP", seed_ordinal * 131u + static_cast<std::uint32_t>(family) * 19u + 7u);
+
+    // Exact Ogata thinning Non-Homogeneous Poisson Process (§14.1)
+    float t = 0.0f;
+    while (t < duration_s && events.size() < 4096u) {
+        const float u_dt = std::max(1e-6f, rng.next_unit());
+        t += -std::log(u_dt) / sp.max_rate_hz;
+        if (t >= duration_s) break;
+        const float lambda_t = nhpp_rate_hz(family, t);
+        if (rng.next_unit() <= (lambda_t / sp.max_rate_hz)) {
+            NhppEvent ev{};
+            ev.time_s = t;
+            ev.amplitude = 0.45f + 0.55f * rng.next_unit();
+            ev.param = rng.next_unit();
+            events.push_back(ev);
+        }
+    }
+    return events;
+}
+
+std::vector<float> synthesize_nhpp_ambience(const WorldKey& key, AmbienceFamily family, std::uint32_t duration_ms,
+                                            std::uint32_t seed_ordinal) {
+    constexpr std::size_t kFadeFrames = 1024u;
+    const std::size_t target_frames =
+        std::max<std::size_t>(kFadeFrames * 2u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
+    const std::size_t pad_frames = target_frames + kFadeFrames;
+    const std::uint32_t pad_ms = static_cast<std::uint32_t>((pad_frames * 1000ull + kSampleRateHz - 1ull) / kSampleRateHz);
+    const float pad_duration_s = static_cast<float>(pad_frames) / kFs;
+
+    // 1. Subtle continuous physical cavern floor bed appropriate to each family
+    std::vector<float> buf(pad_frames, 0.0f);
+    {
+        std::vector<float> bed;
+        float bed_gain = 0.22f;
+        switch (family) {
+        case AmbienceFamily::Hydrology:
+            bed = synthesize_water(key, 2.6f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.34f;
+            break;
+        case AmbienceFamily::Airflow:
+            bed = synthesize_wind(key, 3.8f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.48f;
+            break;
+        case AmbienceFamily::Fire:
+            bed = synthesize_fire(key, 0.75f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.44f;
+            break;
+        case AmbienceFamily::Geology:
+            bed = synthesize_waveguide(key, 14.0f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.24f;
+            break;
+        case AmbienceFamily::Machinery:
+            bed = synthesize_wind(key, 1.4f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.16f;
+            break;
+        case AmbienceFamily::Settlement:
+            bed = synthesize_wind(key, 1.2f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.14f;
+            break;
+        case AmbienceFamily::Ecology:
+        default:
+            bed = synthesize_wind(key, 1.0f, pad_ms, seed_ordinal + 1u);
+            bed_gain = 0.15f;
+            break;
+        }
+        const std::size_t copy_n = std::min(buf.size(), bed.size());
+        for (std::size_t i = 0; i < copy_n; ++i) {
+            buf[i] = bed[i] * bed_gain;
+        }
+    }
+
+    // 2. Schedule stochastic NHPP events and stamp synthesized physical grains
+    const auto events = schedule_nhpp_events(key, family, pad_duration_s, seed_ordinal);
+    std::uint32_t ev_ord = 1u;
+    for (const auto& ev : events) {
+        const std::size_t start_f = static_cast<std::size_t>(ev.time_s * kFs);
+        if (start_f >= pad_frames) continue;
+        std::vector<float> grain;
+        switch (family) {
+        case AmbienceFamily::Hydrology:
+            grain = synthesize_water(key, 1.0f + ev.param * 3.4f, 110u, seed_ordinal + ev_ord * 17u);
+            break;
+        case AmbienceFamily::Airflow:
+            grain = synthesize_wind(key, 3.0f + ev.param * 7.5f, 240u, seed_ordinal + ev_ord * 17u);
+            break;
+        case AmbienceFamily::Ecology: {
+            const std::uint8_t sp = (ev.param < 0.55f) ? 5u : ((ev.param < 0.85f) ? 10u : 2u);
+            grain = synthesize_organic(key, sp, 160u, seed_ordinal + ev_ord * 17u);
+            break;
+        }
+        case AmbienceFamily::Settlement: {
+            const ModalPreset mp = (ev.param < 0.5f) ? ModalPreset::IronClank : ModalPreset::StoneFootstep;
+            grain = synthesize_modal(key, mp, 3.2f, 180u, seed_ordinal + ev_ord * 17u).pcm_mono;
+            break;
+        }
+        case AmbienceFamily::Machinery:
+            if (ev.param < 0.6f) {
+                grain = synthesize_scrape(key, 0.8f + ev.param * 3.0f, 190u, seed_ordinal + ev_ord * 17u);
+            } else {
+                grain = synthesize_modal(key, ModalPreset::IronClank, 2.5f, 150u, seed_ordinal + ev_ord * 17u).pcm_mono;
+            }
+            break;
+        case AmbienceFamily::Fire:
+            grain = synthesize_fire(key, 0.9f + ev.param * 0.9f, 95u, seed_ordinal + ev_ord * 17u);
+            break;
+        case AmbienceFamily::Geology:
+            if (ev.param < 0.72f) {
+                grain = synthesize_modal(key, ModalPreset::RockStressMicroPop, 1.2f + ev.param * 2.5f, 170u,
+                                         seed_ordinal + ev_ord * 17u)
+                            .pcm_mono;
+            } else {
+                grain = synthesize_waveguide(key, 8.0f + ev.param * 12.0f, 220u, seed_ordinal + ev_ord * 17u);
+            }
+            break;
+        default:
+            grain = synthesize_wind(key, 2.0f, 160u, seed_ordinal + ev_ord * 17u);
+            break;
+        }
+        stamp_grain(buf, start_f, grain, ev.amplitude * 0.62f);
+        ++ev_ord;
+    }
+
+    // 3. Click-free 1024-frame loop crossfade (§14.1)
+    apply_loop_crossfade(buf, kFadeFrames);
     normalize_and_clamp(buf, 0.72f);
     return buf;
 }

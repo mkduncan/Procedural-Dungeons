@@ -70,6 +70,45 @@ void FdnReverb::set_wet_mix(float wet) noexcept {
     wet_mix_ = std::clamp(wet, 0.0f, 1.0f);
 }
 
+void FdnReverb::set_damping(float damp) noexcept {
+    damp_coeff_ = std::clamp(damp, 0.0f, 0.95f);
+}
+
+void FdnReverb::set_uniform_line_gains(float gain) noexcept {
+    const float g = std::clamp(gain, 0.0f, 1.0f);
+    gains_.fill(g);
+}
+
+void FdnReverb::apply_walsh_hadamard_8(std::array<float, 8>& x) noexcept {
+    constexpr float kInvSqrt8 = 0.35355339059327376f;
+    float t0, t1;
+    for (int i = 0; i < 8; i += 2) {
+        t0 = x[static_cast<std::size_t>(i)] + x[static_cast<std::size_t>(i + 1)];
+        t1 = x[static_cast<std::size_t>(i)] - x[static_cast<std::size_t>(i + 1)];
+        x[static_cast<std::size_t>(i)] = t0;
+        x[static_cast<std::size_t>(i + 1)] = t1;
+    }
+    for (int i = 0; i < 8; i += 4) {
+        t0 = x[static_cast<std::size_t>(i)] + x[static_cast<std::size_t>(i + 2)];
+        t1 = x[static_cast<std::size_t>(i)] - x[static_cast<std::size_t>(i + 2)];
+        x[static_cast<std::size_t>(i)] = t0;
+        x[static_cast<std::size_t>(i + 2)] = t1;
+        t0 = x[static_cast<std::size_t>(i + 1)] + x[static_cast<std::size_t>(i + 3)];
+        t1 = x[static_cast<std::size_t>(i + 1)] - x[static_cast<std::size_t>(i + 3)];
+        x[static_cast<std::size_t>(i + 1)] = t0;
+        x[static_cast<std::size_t>(i + 3)] = t1;
+    }
+    for (int i = 0; i < 4; ++i) {
+        t0 = x[static_cast<std::size_t>(i)] + x[static_cast<std::size_t>(i + 4)];
+        t1 = x[static_cast<std::size_t>(i)] - x[static_cast<std::size_t>(i + 4)];
+        x[static_cast<std::size_t>(i)] = t0;
+        x[static_cast<std::size_t>(i + 4)] = t1;
+    }
+    for (float& v : x) {
+        v *= kInvSqrt8;
+    }
+}
+
 void FdnReverb::clear() noexcept {
     for (std::size_t k = 0; k < 8; ++k) {
         std::fill(lines_[k].begin(), lines_[k].end(), 0.0f);
@@ -80,12 +119,11 @@ void FdnReverb::clear() noexcept {
 
 void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames) noexcept {
     // Orthogonal normalized 8-point Walsh-Hadamard transform (1/sqrt(8) * H_8) (§14.2)
-    constexpr float kInvSqrt8 = 0.35355339059327376f;
     for (std::size_t n = 0; n < frames; ++n) {
         const float in_l = interleaved_lr[n * 2u + 0u];
         const float in_r = interleaved_lr[n * 2u + 1u];
 
-        float x[8];
+        std::array<float, 8> x{};
         for (std::size_t k = 0; k < 8; ++k) {
             const float raw = lines_[k][idx_[k]];
             // One-pole high-frequency rock-wall absorption filter
@@ -93,34 +131,11 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
             x[k] = lp_state_[k] * gains_[k];
         }
 
-        // Fast 3-stage Walsh-Hadamard butterfly (exact orthogonal energy preservation)
-        float t0, t1;
-        for (int i = 0; i < 8; i += 2) {
-            t0 = x[i] + x[i + 1];
-            t1 = x[i] - x[i + 1];
-            x[i] = t0;
-            x[i + 1] = t1;
-        }
-        for (int i = 0; i < 8; i += 4) {
-            t0 = x[i] + x[i + 2];
-            t1 = x[i] - x[i + 2];
-            x[i] = t0;
-            x[i + 2] = t1;
-            t0 = x[i + 1] + x[i + 3];
-            t1 = x[i + 1] - x[i + 3];
-            x[i + 1] = t0;
-            x[i + 3] = t1;
-        }
-        for (int i = 0; i < 4; ++i) {
-            t0 = x[i] + x[i + 4];
-            t1 = x[i] - x[i + 4];
-            x[i] = t0;
-            x[i + 4] = t1;
-        }
+        apply_walsh_hadamard_8(x);
 
         float wet_l = 0.0f, wet_r = 0.0f;
         for (std::size_t k = 0; k < 8; ++k) {
-            const float fb = x[k] * kInvSqrt8;
+            const float fb = x[k];
             const float inject = ((k & 1u) == 0u) ? in_l : in_r;
             lines_[k][idx_[k]] = std::clamp(inject * 0.25f + fb, -2.0f, 2.0f);
             idx_[k] = (idx_[k] + 1u) % kPrimeDelays[k];
@@ -136,8 +151,8 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
 }
 
 void EarlyReflections::calibrate(float volume_m3, float surface_area_m2, float mean_absorption) noexcept {
-    // Derive chamber mean free path l_mfp = 4*V / S (m) -> physical early reflection arrival samples.
-    const float mfp_m = std::clamp((4.0f * std::max(4.0f, volume_m3)) / std::max(12.0f, surface_area_m2), 2.2f, 24.0f);
+    // Derive chamber mean free path l_mfp = clamp(4*V / S, 1.8, 28.0) m -> physical early reflection delays (§14.2).
+    const float mfp_m = std::clamp((4.0f * std::max(4.0f, volume_m3)) / std::max(12.0f, surface_area_m2), 1.8f, 28.0f);
     const float base_samp = (mfp_m / 343.0f) * static_cast<float>(kAudioSampleRate);
     static constexpr std::array<float, 6> kTapMults = {0.42f, 0.59f, 0.78f, 1.03f, 1.31f, 1.67f};
     const float refl = std::sqrt(std::clamp(1.0f - mean_absorption, 0.15f, 0.96f));
@@ -226,28 +241,28 @@ float Mixer::bus_gain(BusId bus) const noexcept {
     return bus_gains_[static_cast<std::size_t>(bus)];
 }
 
+std::size_t Mixer::acquire_voice_slot_locked(VoicePriority prio) const noexcept {
+    // Priority stealing: Dialogue > Sfx > Ambient (§14.2)
+    for (std::size_t i = 0; i < kMaxVoices; ++i) {
+        if (!voices_[i].active) return i;
+    }
+    std::size_t slot = kMaxVoices;
+    VoicePriority lowest = prio;
+    for (std::size_t i = 0; i < kMaxVoices; ++i) {
+        if (static_cast<int>(voices_[i].priority) <= static_cast<int>(lowest)) {
+            lowest = voices_[i].priority;
+            slot = i;
+        }
+    }
+    return slot;
+}
+
 VoiceHandle Mixer::play_mono(BusId bus, VoicePriority prio, std::vector<float> pcm_mono, float gain, float azimuth_rad,
                              float lowpass_cutoff_hz, bool loop) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (pcm_mono.empty()) return {};
 
-    // Priority stealing: Dialogue > Sfx > Ambient (§14.2)
-    std::size_t slot = kMaxVoices;
-    for (std::size_t i = 0; i < kMaxVoices; ++i) {
-        if (!voices_[i].active) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot == kMaxVoices) {
-        VoicePriority lowest = prio;
-        for (std::size_t i = 0; i < kMaxVoices; ++i) {
-            if (static_cast<int>(voices_[i].priority) <= static_cast<int>(lowest)) {
-                lowest = voices_[i].priority;
-                slot = i;
-            }
-        }
-    }
+    const std::size_t slot = acquire_voice_slot_locked(prio);
     if (slot == kMaxVoices) return {};
 
     auto& v = voices_[slot];
@@ -268,14 +283,8 @@ VoiceHandle Mixer::play_mono(BusId bus, VoicePriority prio, std::vector<float> p
 VoiceHandle Mixer::play_stereo(BusId bus, VoicePriority prio, std::vector<float> pcm_stereo, float gain, bool loop) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (pcm_stereo.size() < 2u) return {};
-    std::size_t slot = kMaxVoices;
-    for (std::size_t i = 0; i < kMaxVoices; ++i) {
-        if (!voices_[i].active) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot == kMaxVoices) slot = 0;
+    const std::size_t slot = acquire_voice_slot_locked(prio);
+    if (slot == kMaxVoices) return {};
     auto& v = voices_[slot];
     v = ActiveVoice{};
     v.id = next_voice_id_++;
@@ -419,11 +428,14 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
     reverb_.process_stereo_inplace(wet_bus.data(), kMixerBlockFrames);
 
     const float master = bus_gains_[static_cast<std::size_t>(BusId::Master)];
+    float preclamp_peak = 0.0f;
     for (std::size_t i = 0; i < kMixerBlockFrames; ++i) {
-        const float l = std::clamp(
-            (out_stereo[i * 2u + 0u] + early_bus[i * 2u + 0u] * 0.52f + wet_bus[i * 2u + 0u]) * master, -1.0f, 1.0f);
-        const float r = std::clamp(
-            (out_stereo[i * 2u + 1u] + early_bus[i * 2u + 1u] * 0.52f + wet_bus[i * 2u + 1u]) * master, -1.0f, 1.0f);
+        const float raw_l = (out_stereo[i * 2u + 0u] + early_bus[i * 2u + 0u] * 0.52f + wet_bus[i * 2u + 0u]) * master;
+        const float raw_r = (out_stereo[i * 2u + 1u] + early_bus[i * 2u + 1u] * 0.52f + wet_bus[i * 2u + 1u]) * master;
+        if (std::isfinite(raw_l)) preclamp_peak = std::max(preclamp_peak, std::fabs(raw_l));
+        if (std::isfinite(raw_r)) preclamp_peak = std::max(preclamp_peak, std::fabs(raw_r));
+        const float l = output_clamp_enabled_ ? std::clamp(raw_l, -1.0f, 1.0f) : raw_l;
+        const float r = output_clamp_enabled_ ? std::clamp(raw_r, -1.0f, 1.0f) : raw_r;
         out_stereo[i * 2u + 0u] = std::isfinite(l) ? l : 0.0f;
         out_stereo[i * 2u + 1u] = std::isfinite(r) ? r : 0.0f;
 
@@ -431,6 +443,27 @@ void Mixer::render_block(std::array<float, kMixerBlockFrames * 2u>& out_stereo) 
         scope_r_[scope_pos_] = out_stereo[i * 2u + 1u];
         scope_pos_ = (scope_pos_ + 1u) & 511u;
     }
+    last_preclamp_peak_ = preclamp_peak;
+}
+
+std::array<std::size_t, 6> Mixer::early_reflection_delays() const {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return early_reflections_.tap_delays;
+}
+
+std::array<float, 8> Mixer::reverb_line_gains() const {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return reverb_.line_gains();
+}
+
+void Mixer::set_output_clamp_enabled(bool enabled) noexcept {
+    std::lock_guard<std::mutex> lk(mutex_);
+    output_clamp_enabled_ = enabled;
+}
+
+float Mixer::last_preclamp_peak() const noexcept {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return last_preclamp_peak_;
 }
 
 void Mixer::copy_oscilloscope(std::vector<float>& left_out, std::vector<float>& right_out) const {
@@ -1096,22 +1129,29 @@ bool try_synthesize_sapi5_48k(std::string_view text_utf8, std::int32_t pitch_hz,
 
 SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8, std::int32_t pitch_hz,
                                         std::uint32_t voice_seed, bool prefer_natural_os_voice) {
+    return synthesize_speech_48k(wk, text_utf8, pitch_hz, voice_seed,
+                                 prefer_natural_os_voice ? VoiceEngineMode::NaturalOfflineOs
+                                                         : VoiceEngineMode::DeterministicKlatt);
+}
+
+SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8, std::int32_t pitch_hz,
+                                        std::uint32_t voice_seed, VoiceEngineMode mode) {
     SpeechAudioResult out{};
     out.subtitle_text = std::string(text_utf8);
 
 #ifdef _WIN32
-    if (prefer_natural_os_voice && try_synthesize_sapi5_48k(text_utf8, pitch_hz, voice_seed, out.pcm_mono_48k)) {
+    if (mode == VoiceEngineMode::NaturalOfflineOs &&
+        try_synthesize_sapi5_48k(text_utf8, pitch_hz, voice_seed, out.pcm_mono_48k)) {
         out.used_natural_os_voice = true;
-        out.backend_tag = "VOICE-SAPI5-ONECORE-PROSODY-48KHZ";
+        out.backend_tag = "VOICE-SAPI5-OFFLINE-48KHZ";
         return out;
     }
 #else
-    (void)prefer_natural_os_voice;
+    (void)mode;
 #endif
 
     auto klatt = media::voice::synthesize_klatt_speech(wk, text_utf8, pitch_hz, voice_seed);
     out.pcm_mono_48k = std::move(klatt.pcm_mono_48k);
-    polish_vocal_presence_48k(out.pcm_mono_48k);
     out.subtitle_text = std::move(klatt.subtitle_text);
     out.backend_tag = std::move(klatt.plan.claim_tag);
     out.used_natural_os_voice = false;

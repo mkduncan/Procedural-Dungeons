@@ -65,6 +65,17 @@ struct ModalSynthResult {
                                                     std::uint32_t duration_ms = 420u, std::uint32_t seed_ordinal = 0u);
 
 // 5. 7 Click-Free 1024-Frame Crossfaded NHPP Ambience Families (§14.1)
+struct NhppEvent {
+    float time_s{0.0f};
+    float amplitude{1.0f};
+    float param{0.5f};
+};
+
+[[nodiscard]] float nhpp_rate_hz(AmbienceFamily family, float time_s) noexcept;
+
+[[nodiscard]] std::vector<NhppEvent> schedule_nhpp_events(const WorldKey& key, AmbienceFamily family, float duration_s,
+                                                          std::uint32_t seed_ordinal = 0u);
+
 [[nodiscard]] std::vector<float> synthesize_nhpp_ambience(const WorldKey& key, AmbienceFamily family,
                                                           std::uint32_t duration_ms = 1200u,
                                                           std::uint32_t seed_ordinal = 0u);

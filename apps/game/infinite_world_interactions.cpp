@@ -411,6 +411,8 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
 
         res.triggered = true;
         res.kind = best->kind;
+        res.has_source_pos = true;
+        res.source_pos_mm = best->pos_mm;
         if (best->kind == InteractiveKind::NpcExplorer) {
             best->alert_hold_s = 5.0f;
             best->vx = 0.0f;
@@ -1097,6 +1099,186 @@ std::size_t InfiniteWorldStreamer::shoring_post_count(ChunkCoord3D c) const {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     const auto it = chunk_shoring_count_.find(c);
     return (it != chunk_shoring_count_.end()) ? static_cast<std::size_t>(it->second) : 0u;
+}
+
+void InfiniteWorldStreamer::set_portcullis_open_state(ChunkCoord3D c, bool open) {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    gate_open_states_[c] = open;
+}
+
+PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float listener_lx, float listener_ly,
+                                                                        float listener_lz, float listener_yaw,
+                                                                        Vec3Mm source_global_mm) {
+    PortalAcousticPath out{};
+    const ChunkCoord3D start_c = origin_chunk();
+    const Vec3Mm listener_mm = chunk_local_f_to_mm(start_c, listener_lx, listener_ly, listener_lz);
+
+    const float dx = static_cast<float>(source_global_mm.x - listener_mm.x) * 0.001f;
+    const float dy = static_cast<float>(source_global_mm.y - listener_mm.y) * 0.001f;
+    const float dz = static_cast<float>(source_global_mm.z - listener_mm.z) * 0.001f;
+    const float direct_dist = std::max(1.0f, std::sqrt(dx * dx + dy * dy + dz * dz));
+
+    // Listener-relative horizontal azimuth (+pi/2 = right ear, -pi/2 = left ear, 0 = straight ahead) (§14.2, AP6-D27)
+    const float fwd_x = det_sin_f(listener_yaw);
+    const float fwd_z = -det_cos_f(listener_yaw);
+    const float right_x = det_cos_f(listener_yaw);
+    const float right_z = det_sin_f(listener_yaw);
+    const float f_proj = dx * fwd_x + dz * fwd_z;
+    const float r_proj = dx * right_x + dz * right_z;
+    out.azimuth_rad = (std::fabs(f_proj) + std::fabs(r_proj) > 1e-4f) ? det_atan2_f(r_proj, f_proj) : 0.0f;
+
+    std::map<ChunkCoord3D, bool> gates_snap;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        gates_snap = gate_open_states_;
+    }
+
+    auto gate_closed = [&](const ChunkPlan& p) -> bool {
+        if (!p.has_portcullis_gate) return false;
+        auto it = gates_snap.find(p.coord);
+        return (it == gates_snap.end()) ? true : !it->second;
+    };
+
+    const ChunkCoord3D goal_c{floor_div(source_global_mm.x, kChunkExtentMm),
+                              floor_div(source_global_mm.y, kChunkExtentMm),
+                              floor_div(source_global_mm.z, kChunkExtentMm)};
+
+    if (start_c == goal_c) {
+        out.path_distance_m = direct_dist;
+        const auto p = ensure_plan(start_c.x, start_c.y, start_c.z);
+        if (direct_dist > 2.0f) {
+            const Vec3Mm mid_mm{(listener_mm.x + source_global_mm.x) / 2LL,
+                                (listener_mm.y + source_global_mm.y) / 2LL,
+                                (listener_mm.z + source_global_mm.z) / 2LL};
+            if (eval_world_sdf_global_mm(mid_mm) > 0.25f) {
+                out.portal_bends = 1;
+            }
+        }
+        if (p && gate_closed(*p)) {
+            const float src_lz = static_cast<float>(source_global_mm.z - start_c.z * kChunkExtentMm) * 0.001f;
+            if ((listener_lz > 3.2f && src_lz < 3.2f) || (listener_lz < 3.2f && src_lz > 3.2f)) {
+                out.closed_doors = 1;
+            }
+        }
+        return out;
+    }
+
+    // BFS over chunk portal graph (up to 5 hops) tracking portal bends, closed portcullis gates & polyline path length
+    struct Node {
+        ChunkCoord3D c{};
+        int last_dir{-1};
+        int bends{0};
+        int doors{0};
+        float dist_m{0.0f};
+        Vec3Mm entry_mm{};
+        int hops{0};
+    };
+    auto portal_pos_mm = [&](const ChunkPlan& p, int dir) -> Vec3Mm {
+        float lx = p.hub_lx, ly = p.hub_ly, lz = p.hub_lz;
+        if (dir == 0) {
+            lx = 0.0f;
+            lz = p.portal_w_u;
+            ly = p.portal_w_v;
+        } else if (dir == 1) {
+            lx = kChunkM;
+            lz = p.portal_e_u;
+            ly = p.portal_e_v;
+        } else if (dir == 2) {
+            ly = 0.0f;
+            lx = p.down_shaft_lx;
+            lz = p.down_shaft_lz;
+        } else if (dir == 3) {
+            ly = kChunkM;
+            lx = p.up_shaft_lx;
+            lz = p.up_shaft_lz;
+        } else if (dir == 4) {
+            lz = 0.0f;
+            lx = p.portal_n_u;
+            ly = p.portal_n_v;
+        } else if (dir == 5) {
+            lz = kChunkM;
+            lx = p.portal_s_u;
+            ly = p.portal_s_v;
+        }
+        return chunk_local_f_to_mm(p.coord, lx, ly, lz);
+    };
+    auto dist_mm_m = [](Vec3Mm a, Vec3Mm b) -> float {
+        const float vx = static_cast<float>(b.x - a.x) * 0.001f;
+        const float vy = static_cast<float>(b.y - a.y) * 0.001f;
+        const float vz = static_cast<float>(b.z - a.z) * 0.001f;
+        return std::sqrt(vx * vx + vy * vy + vz * vz);
+    };
+
+    static constexpr std::array<ChunkCoord3D, 6> kDirs = {
+        {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}}};
+    std::vector<Node> queue;
+    queue.push_back(Node{start_c, -1, 0, 0, 0.0f, listener_mm, 0});
+    std::map<ChunkCoord3D, int> best_cost;
+    best_cost[start_c] = 0;
+
+    bool found = false;
+    int best_bends = 0;
+    int best_doors = 0;
+    float best_dist = direct_dist;
+    int best_score = 1'000'000;
+
+    for (std::size_t qh = 0; qh < queue.size(); ++qh) {
+        const Node cur = queue[qh];
+        if (cur.hops >= 5) continue;
+        const auto p = ensure_plan(cur.c.x, cur.c.y, cur.c.z);
+        if (!p) continue;
+        const std::array<bool, 6> open = {p->portal_w, p->portal_e, p->portal_down, p->portal_up, p->portal_n,
+                                          p->portal_s};
+        for (int dir = 0; dir < 6; ++dir) {
+            if (!open[static_cast<std::size_t>(dir)]) continue;
+            const ChunkCoord3D nxt{cur.c.x + kDirs[static_cast<std::size_t>(dir)].x,
+                                   cur.c.y + kDirs[static_cast<std::size_t>(dir)].y,
+                                   cur.c.z + kDirs[static_cast<std::size_t>(dir)].z};
+            if (std::max({std::llabs(nxt.x - start_c.x), std::llabs(nxt.y - start_c.y),
+                          std::llabs(nxt.z - start_c.z)}) > 4LL) {
+                continue;
+            }
+            const Vec3Mm p_mm = portal_pos_mm(*p, dir);
+            const int nb = cur.bends + ((cur.last_dir >= 0 && cur.last_dir != dir) ? 1 : 0);
+            int nd = cur.doors;
+            if (dir == 4 && gate_closed(*p)) ++nd;
+            if (dir == 5) {
+                const auto np = ensure_plan(nxt.x, nxt.y, nxt.z);
+                if (np && gate_closed(*np)) ++nd;
+            }
+            const float seg_d = cur.dist_m + dist_mm_m(cur.entry_mm, p_mm);
+            const int sc = nb * 4 + nd * 18 + (cur.hops + 1) * 2;
+            if (nxt == goal_c) {
+                const float total_d = std::max(1.0f, seg_d + dist_mm_m(p_mm, source_global_mm));
+                if (!found || sc < best_score || (sc == best_score && total_d < best_dist)) {
+                    found = true;
+                    best_score = sc;
+                    best_bends = nb;
+                    best_doors = nd;
+                    best_dist = total_d;
+                }
+                continue;
+            }
+            auto it = best_cost.find(nxt);
+            if (it == best_cost.end() || sc < it->second) {
+                best_cost[nxt] = sc;
+                queue.push_back(Node{nxt, dir, nb, nd, seg_d, p_mm, cur.hops + 1});
+            }
+        }
+    }
+
+    if (found) {
+        out.path_distance_m = std::max(direct_dist, best_dist);
+        out.portal_bends = best_bends;
+        out.closed_doors = best_doors;
+    } else {
+        const int manh = static_cast<int>(std::llabs(goal_c.x - start_c.x) + std::llabs(goal_c.y - start_c.y) +
+                                          std::llabs(goal_c.z - start_c.z));
+        out.path_distance_m = direct_dist * 1.35f;
+        out.portal_bends = std::max(2, manh);
+        out.closed_doors = 1;
+    }
+    return out;
 }
 
 } // namespace islwe::runtime

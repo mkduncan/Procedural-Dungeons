@@ -1,15 +1,119 @@
 #include "islwe/media/materials.hpp"
-#include "islwe/math/noise.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace islwe::media::materials {
 
 namespace {
 
+constexpr float kTwoPi = 6.28318530717958647692f;
+
 inline std::uint8_t to_u8(float v) noexcept {
     return static_cast<std::uint8_t>(std::clamp(std::llround(v * 255.0f), 0LL, 255LL));
+}
+
+inline std::int32_t to_q16(float v) noexcept {
+    return static_cast<std::int32_t>(std::clamp(std::llround(v * 65536.0f), -65536LL, 65536LL));
+}
+
+inline std::uint32_t lattice_hash(const PhiloxKey& pk, std::uint32_t salt, int gx, int gy, std::uint32_t channel) noexcept {
+    PhiloxCounter ctr{static_cast<std::uint32_t>(gx), static_cast<std::uint32_t>(gy), salt, channel};
+    return philox4x32_10(ctr, pk)[0];
+}
+
+// Strictly periodic 2D gradient noise on an integer torus [0, period) x [0, period) (§13.3)
+float periodic_grad_noise2(const PhiloxKey& pk, std::uint32_t salt, float u, float v, int period) noexcept {
+    const float px = u * static_cast<float>(period);
+    const float py = v * static_cast<float>(period);
+    const int x0 = static_cast<int>(std::floor(px));
+    const int y0 = static_cast<int>(std::floor(py));
+    const float fx = px - static_cast<float>(x0);
+    const float fy = py - static_cast<float>(y0);
+
+    auto wrap = [&](int a) noexcept -> int {
+        const int r = a % period;
+        return (r < 0) ? (r + period) : r;
+    };
+    const int ix0 = wrap(x0);
+    const int iy0 = wrap(y0);
+    const int ix1 = wrap(x0 + 1);
+    const int iy1 = wrap(y0 + 1);
+
+    auto grad_dot = [&](int gx, int gy, float dx, float dy) noexcept -> float {
+        const std::uint32_t h = lattice_hash(pk, salt, gx, gy, 0u);
+        static constexpr std::array<float, 16> kGx = {
+            1.0f,  0.9238795f,  0.7071068f,  0.3826834f,  0.0f, -0.3826834f, -0.7071068f, -0.9238795f,
+           -1.0f, -0.9238795f, -0.7071068f, -0.3826834f,  0.0f,  0.3826834f,  0.7071068f,  0.9238795f};
+        static constexpr std::array<float, 16> kGy = {
+            0.0f,  0.3826834f,  0.7071068f,  0.9238795f,  1.0f,  0.9238795f,  0.7071068f,  0.3826834f,
+            0.0f, -0.3826834f, -0.7071068f, -0.9238795f, -1.0f, -0.9238795f, -0.7071068f, -0.3826834f};
+        const std::size_t idx = h & 15u;
+        return kGx[idx] * dx + kGy[idx] * dy;
+    };
+
+    const float n00 = grad_dot(ix0, iy0, fx, fy);
+    const float n10 = grad_dot(ix1, iy0, fx - 1.0f, fy);
+    const float n01 = grad_dot(ix0, iy1, fx, fy - 1.0f);
+    const float n11 = grad_dot(ix1, iy1, fx - 1.0f, fy - 1.0f);
+
+    const float sx = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+    const float sy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
+    const float nx0 = n00 + sx * (n10 - n00);
+    const float nx1 = n01 + sx * (n11 - n01);
+    return nx0 + sy * (nx1 - nx0);
+}
+
+// 4-octave strictly periodic FBM in [-1, 1]
+float periodic_fbm2(const PhiloxKey& pk, std::uint32_t salt, float u, float v) noexcept {
+    float sum = 0.0f;
+    float amp = 0.5f;
+    float norm = 0.0f;
+    int period = 4;
+    for (int oct = 0; oct < 4; ++oct) {
+        sum += amp * periodic_grad_noise2(pk, salt + static_cast<std::uint32_t>(oct) * 53u, u, v, period);
+        norm += amp;
+        amp *= 0.5f;
+        period *= 2;
+    }
+    return (norm > 0.0f) ? std::clamp((sum / norm) * 1.4f, -1.0f, 1.0f) : 0.0f;
+}
+
+// Strictly periodic 2D Worley F2 - F1 cellular distance on an integer torus [0, period)^2
+float periodic_worley_f2_minus_f1(const PhiloxKey& pk, std::uint32_t salt, float u, float v, int period) noexcept {
+    const float px = u * static_cast<float>(period);
+    const float py = v * static_cast<float>(period);
+    const int cx = static_cast<int>(std::floor(px));
+    const int cy = static_cast<int>(std::floor(py));
+
+    auto wrap = [&](int a) noexcept -> int {
+        const int r = a % period;
+        return (r < 0) ? (r + period) : r;
+    };
+
+    float d1 = 1e9f;
+    float d2 = 1e9f;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            const int gx = wrap(cx + ox);
+            const int gy = wrap(cy + oy);
+            PhiloxCounter ctr{static_cast<std::uint32_t>(gx), static_cast<std::uint32_t>(gy), salt, 7u};
+            const auto r = philox4x32_10(ctr, pk);
+            const float jx = static_cast<float>(r[0] >> 8) / 16777216.0f;
+            const float jy = static_cast<float>(r[1] >> 8) / 16777216.0f;
+            const float dx = (static_cast<float>(cx + ox) + jx) - px;
+            const float dy = (static_cast<float>(cy + oy) + jy) - py;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            if (dist < d1) {
+                d2 = d1;
+                d1 = dist;
+            } else if (dist < d2) {
+                d2 = dist;
+            }
+        }
+    }
+    return std::clamp(d2 - d1, 0.0f, 1.0f);
 }
 
 } // namespace
@@ -48,18 +152,32 @@ const char* material_class_name(MaterialClass mc) noexcept {
 PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint32_t resolution,
                                 std::uint32_t variant) {
     const std::uint32_t res = (resolution >= 128u) ? 128u : 64u;
+    const std::size_t texel_count = static_cast<std::size_t>(res) * static_cast<std::size_t>(res);
     PbrMaps out{};
     out.material_class = mc;
     out.width = res;
     out.height = res;
-    out.albedo_ao_rgba8.resize(static_cast<std::size_t>(res) * res * 4u);
-    out.normal_rough_metal_rgba8.resize(static_cast<std::size_t>(res) * res * 4u);
+    out.albedo_r_q16.resize(texel_count, 0);
+    out.albedo_g_q16.resize(texel_count, 0);
+    out.albedo_b_q16.resize(texel_count, 0);
+    out.normal_x_q16.resize(texel_count, 0);
+    out.normal_y_q16.resize(texel_count, 0);
+    out.roughness_q16.resize(texel_count, 0);
+    out.metallic_q16.resize(texel_count, 0);
+    out.ao_q16.resize(texel_count, 0);
+    out.height_q16.resize(texel_count, 0);
+    out.albedo_ao_rgba8.resize(texel_count * 4u, 0u);
+    out.normal_rough_metal_rgba8.resize(texel_count * 4u, 0u);
 
-    std::vector<float> height_map(static_cast<std::size_t>(res) * res, 0.5f);
-    std::vector<float> base_r(height_map.size()), base_g(height_map.size()), base_b(height_map.size());
-    std::vector<float> rough(height_map.size(), 0.7f), metal(height_map.size(), 0.0f), ao(height_map.size(), 1.0f);
+    std::vector<float> height_map(texel_count, 0.5f);
+    std::vector<float> base_r(texel_count), base_g(texel_count), base_b(texel_count);
+    std::vector<float> rough(texel_count, 0.7f), metal(texel_count, 0.0f), ao(texel_count, 1.0f);
 
     const std::uint32_t salt = 0x7700u + static_cast<std::uint32_t>(mc) * 131u + variant * 17u;
+    std::uint8_t ctx[8];
+    encode_u32_le(ctx, static_cast<std::uint32_t>(mc));
+    encode_u32_le(ctx + 4, variant);
+    const PhiloxKey pk = derive_philox_stream(key, "ISLWE/MEDIA/PBR", ctx, salt).key;
 
     for (std::uint32_t y = 0; y < res; ++y) {
         const float v = static_cast<float>(y) / static_cast<float>(res);
@@ -67,10 +185,8 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
             const float u = static_cast<float>(x) / static_cast<float>(res);
             const std::size_t i =
                 static_cast<std::size_t>(y) * static_cast<std::size_t>(res) + static_cast<std::size_t>(x);
-            const Vec3Mm p{static_cast<std::int64_t>(x * 256u), static_cast<std::int64_t>(y * 256u), 0};
-            const float fbm = static_cast<float>(math::fbm_gradient_noise3(key, salt, p, 4096LL, 4)) / 65536.0f;
-            const auto wor = math::worley3_q16(key, salt + 3u, p, 4096LL);
-            const float cell = static_cast<float>(wor.f2_minus_f1_q16) / 65536.0f;
+            const float fbm = periodic_fbm2(pk, salt, u, v);
+            const float cell = periodic_worley_f2_minus_f1(pk, salt + 3u, u, v, 6);
             const float n01 = std::clamp(fbm * 0.5f + 0.5f, 0.0f, 1.0f);
 
             float cr = 0.5f, cg = 0.5f, cb = 0.5f, rh = 0.75f, mt = 0.0f, h = n01, aov = 0.85f + 0.15f * n01;
@@ -82,10 +198,11 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 cb = 0.39f + 0.14f * n01;
                 rh = 0.72f + 0.18f * (1.0f - n01);
                 mt = 0.0f;
-                h = 0.6f * n01 + 0.4f * std::clamp(cell, 0.0f, 1.0f);
+                h = 0.6f * n01 + 0.4f * cell;
                 break;
             case MaterialClass::Wood: {
-                const float grain = 0.5f + 0.5f * std::sin((u * 18.0f + fbm * 2.5f) * 3.14159f);
+                // Integer harmonic frequency in u so wood grain tiles seamlessly
+                const float grain = 0.5f + 0.5f * std::sin(kTwoPi * (9.0f * u + fbm * 1.25f));
                 cr = 0.38f + 0.18f * grain;
                 cg = 0.25f + 0.12f * grain;
                 cb = 0.14f + 0.07f * grain;
@@ -103,9 +220,9 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 h = 0.45f + 0.15f * n01;
                 break;
             case MaterialClass::OxidizedMetal: {
-                // Crevice-coupled rust/verdigris: metallic drops to 0.08, roughness rises to 0.85 (§13.3)
-                const float crevice = std::clamp(1.0f - cell * 2.4f, 0.0f, 1.0f);
-                const float rust = std::clamp(crevice * 0.75f + (1.0f - n01) * 0.45f, 0.0f, 1.0f);
+                // Crevice-coupled rust/verdigris: metallic drops to 0.08, roughness rises to 0.85 in crevices (§13.3)
+                const float crevice = std::clamp(1.0f - cell * 3.0f, 0.0f, 1.0f);
+                const float rust = std::clamp(crevice * 0.90f + (1.0f - n01) * 0.55f, 0.0f, 1.0f);
                 cr = 0.54f * (1.0f - rust) + 0.48f * rust;
                 cg = 0.55f * (1.0f - rust) + 0.22f * rust;
                 cb = 0.58f * (1.0f - rust) + 0.11f * rust;
@@ -134,7 +251,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 h = 0.5f + 0.3f * cell;
                 break;
             case MaterialClass::Masonry: {
-                const int row = static_cast<int>(v * 6.0f);
+                const int row = static_cast<int>(std::floor(v * 6.0f));
                 const float su = std::fmod(u * 3.0f + ((row & 1) ? 0.5f : 0.0f), 1.0f);
                 const float sv = std::fmod(v * 6.0f, 1.0f);
                 const float mortar = (su < 0.06f || su > 0.94f || sv < 0.08f || sv > 0.92f) ? 0.0f : 1.0f;
@@ -156,37 +273,38 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 h = 0.4f + 0.5f * cell;
                 break;
             case MaterialClass::WetFlowstone: {
-                const float rib = 0.5f + 0.5f * std::sin(u * 24.0f + fbm * 3.2f);
+                // Integer harmonic frequency in u for seamless flowstone draperies
+                const float rib = 0.5f + 0.5f * std::sin(kTwoPi * (4.0f * u + fbm * 0.55f));
                 cr = 0.66f + 0.16f * rib;
                 cg = 0.58f + 0.14f * rib;
                 cb = 0.46f + 0.12f * rib;
-                rh = 0.16f;
+                rh = 0.16f; // Exact roughness = 0.16 -> byte 41 (§13.3)
                 mt = 0.0f;
-                h = rib; // Exact roughness = 0.16 (§13.3)
+                h = rib;
                 break;
             }
             case MaterialClass::EvaporiteSelenite:
                 cr = 0.86f + 0.10f * n01;
                 cg = 0.90f + 0.08f * n01;
                 cb = 0.94f + 0.05f * n01;
-                rh = 0.09f;
+                rh = 0.09f; // Exact roughness = 0.09 -> byte 23 (§13.3)
                 mt = 0.0f;
-                h = 0.5f + 0.35f * cell; // Exact roughness = 0.09 (§13.3)
+                h = 0.5f + 0.35f * cell;
                 break;
             case MaterialClass::AnthraciteCoal:
                 cr = 0.08f + 0.05f * n01;
                 cg = 0.08f + 0.05f * n01;
                 cb = 0.10f + 0.06f * n01;
-                rh = 0.24f;
+                rh = 0.24f; // Exact roughness = 0.24 -> byte 61 (§13.3)
                 mt = 0.05f;
-                h = 0.4f + 0.5f * cell; // Exact roughness = 0.24 (§13.3)
+                h = 0.4f + 0.5f * cell;
                 break;
             case MaterialClass::SulfurOchreCrust:
                 // Acid-drainage yellowboy ochre + yellow sulfur crystal specks
                 cr = 0.72f + 0.20f * n01;
                 cg = 0.48f + 0.26f * cell;
                 cb = 0.10f + 0.08f * n01;
-                rh = 0.78f - 0.22f * std::clamp(cell, 0.0f, 1.0f);
+                rh = 0.78f - 0.22f * cell;
                 mt = 0.0f;
                 h = 0.35f + 0.6f * cell;
                 break;
@@ -194,25 +312,25 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 break;
             }
 
-            height_map[i] = h;
-            base_r[i] = cr;
-            base_g[i] = cg;
-            base_b[i] = cb;
-            rough[i] = rh;
-            metal[i] = mt;
-            ao[i] = aov;
+            height_map[i] = std::clamp(h, 0.0f, 1.0f);
+            base_r[i] = std::clamp(cr, 0.0f, 1.0f);
+            base_g[i] = std::clamp(cg, 0.0f, 1.0f);
+            base_b[i] = std::clamp(cb, 0.0f, 1.0f);
+            rough[i] = std::clamp(rh, 0.0f, 1.0f);
+            metal[i] = std::clamp(mt, 0.0f, 1.0f);
+            ao[i] = std::clamp(aov, 0.0f, 1.0f);
         }
     }
 
-    // Derive tangent-space normals from height field via periodic Sobel/central difference
+    // Derive tangent-space normals from strictly periodic height field via wrapped central difference
     double sum_r = 0.0, sum_m = 0.0;
+    const std::size_t res_sz = static_cast<std::size_t>(res);
     for (std::uint32_t y = 0; y < res; ++y) {
         const std::uint32_t ym = (y + res - 1u) % res;
         const std::uint32_t yp = (y + 1u) % res;
         for (std::uint32_t x = 0; x < res; ++x) {
             const std::uint32_t xm = (x + res - 1u) % res;
             const std::uint32_t xp = (x + 1u) % res;
-            const std::size_t res_sz = static_cast<std::size_t>(res);
             const std::size_t i = static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(x);
             const float dhdx = (height_map[static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(xp)] -
                                 height_map[static_cast<std::size_t>(y) * res_sz + static_cast<std::size_t>(xm)]) *
@@ -225,15 +343,25 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
             nx /= nl;
             ny /= nl;
 
-            out.albedo_ao_rgba8[i * 4 + 0] = to_u8(base_r[i]);
-            out.albedo_ao_rgba8[i * 4 + 1] = to_u8(base_g[i]);
-            out.albedo_ao_rgba8[i * 4 + 2] = to_u8(base_b[i]);
-            out.albedo_ao_rgba8[i * 4 + 3] = to_u8(ao[i]);
+            out.albedo_r_q16[i] = to_q16(base_r[i]);
+            out.albedo_g_q16[i] = to_q16(base_g[i]);
+            out.albedo_b_q16[i] = to_q16(base_b[i]);
+            out.normal_x_q16[i] = to_q16(nx);
+            out.normal_y_q16[i] = to_q16(ny);
+            out.roughness_q16[i] = to_q16(rough[i]);
+            out.metallic_q16[i] = to_q16(metal[i]);
+            out.ao_q16[i] = to_q16(ao[i]);
+            out.height_q16[i] = to_q16(height_map[i]);
 
-            out.normal_rough_metal_rgba8[i * 4 + 0] = to_u8(nx * 0.5f + 0.5f);
-            out.normal_rough_metal_rgba8[i * 4 + 1] = to_u8(ny * 0.5f + 0.5f);
-            out.normal_rough_metal_rgba8[i * 4 + 2] = to_u8(rough[i]);
-            out.normal_rough_metal_rgba8[i * 4 + 3] = to_u8(metal[i]);
+            out.albedo_ao_rgba8[i * 4u + 0u] = to_u8(base_r[i]);
+            out.albedo_ao_rgba8[i * 4u + 1u] = to_u8(base_g[i]);
+            out.albedo_ao_rgba8[i * 4u + 2u] = to_u8(base_b[i]);
+            out.albedo_ao_rgba8[i * 4u + 3u] = to_u8(ao[i]);
+
+            out.normal_rough_metal_rgba8[i * 4u + 0u] = to_u8(nx * 0.5f + 0.5f);
+            out.normal_rough_metal_rgba8[i * 4u + 1u] = to_u8(ny * 0.5f + 0.5f);
+            out.normal_rough_metal_rgba8[i * 4u + 2u] = to_u8(rough[i]);
+            out.normal_rough_metal_rgba8[i * 4u + 3u] = to_u8(metal[i]);
 
             sum_r += rough[i];
             sum_m += metal[i];

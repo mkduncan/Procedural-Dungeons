@@ -434,22 +434,25 @@ inline void build_portal_bulkhead(PortalBulkheadCap& cap, float cx, float cy, fl
                     lod);
 }
 
-// Instantiates a pre-compiled ProceduralMesh template with position, yaw/pitch, scale & material tag
+// Instantiates a pre-compiled ProceduralMesh template with position, yaw/pitch, scale, optional anchor alignment & tint
 inline void append_transformed_template(std::vector<render::GpuPresentationVertex>& dst_v,
                                         std::vector<std::uint32_t>& dst_i,
                                         const std::vector<render::GpuPresentationVertex>& src_v,
                                         const std::vector<std::uint32_t>& src_i, float tx, float ty, float tz,
                                         float yaw, float pitch, float scale, float tint_r = 1.0f, float tint_g = 1.0f,
-                                        float tint_b = 1.0f) {
+                                        float tint_b = 1.0f, std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
     if (src_v.empty() || src_i.empty()) return;
     const auto base = static_cast<std::uint32_t>(dst_v.size());
     const float cy = std::cos(yaw), sy = std::sin(yaw);
     const float cp = std::cos(pitch), sp = std::sin(pitch);
     for (const auto& v : src_v) {
+        const float lx = v.x - anchor_offset_m[0];
+        const float ly = v.y - anchor_offset_m[1];
+        const float lz = v.z - anchor_offset_m[2];
         // Pitch around X, then Yaw around Y
-        const float px1 = v.x * scale;
-        const float py1 = (v.y * cp - v.z * sp) * scale;
-        const float pz1 = (v.y * sp + v.z * cp) * scale;
+        const float px1 = lx * scale;
+        const float py1 = (ly * cp - lz * sp) * scale;
+        const float pz1 = (ly * sp + lz * cp) * scale;
         const float wx = px1 * cy + pz1 * sy + tx;
         const float wy = py1 + ty;
         const float wz = -px1 * sy + pz1 * cy + tz;
@@ -459,6 +462,93 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
         const float wnx = v.nx * cy + nz1 * sy;
         const float wny = ny1;
         const float wnz = -v.nx * sy + nz1 * cy;
+
+        dst_v.push_back(render::GpuPresentationVertex{wx, wy, wz, wnx, wny, wnz, v.u, v.v, v.r * tint_r, v.g * tint_g,
+                                                      v.b * tint_b, v.a});
+    }
+    for (std::uint32_t idx : src_i)
+        dst_i.push_back(base + idx);
+}
+
+// 4-Bone Linear-Blend Skinned Instantiation consuming screened-Poisson bone_idx/bone_w & semantic anchors (§13.1, AP6-D30)
+inline void append_skinned_template(std::vector<render::GpuPresentationVertex>& dst_v,
+                                    std::vector<std::uint32_t>& dst_i,
+                                    const std::vector<render::GpuPresentationVertex>& src_v,
+                                    const std::vector<std::uint32_t>& src_i,
+                                    const std::vector<std::array<std::uint8_t, 4>>& bone_idx,
+                                    const std::vector<std::array<float, 4>>& bone_w,
+                                    const std::array<std::array<float, 3>, 4>& bone_pivots,
+                                    const std::array<float, 4>& bone_rot_x, const std::array<float, 4>& bone_rot_y,
+                                    const std::array<float, 4>& bone_rot_z, float tx, float ty, float tz, float yaw,
+                                    float pitch, float scale, float tint_r = 1.0f, float tint_g = 1.0f,
+                                    float tint_b = 1.0f, std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
+    if (src_v.empty() || src_i.empty() || bone_idx.size() != src_v.size() || bone_w.size() != src_v.size()) {
+        append_transformed_template(dst_v, dst_i, src_v, src_i, tx, ty, tz, yaw, pitch, scale, tint_r, tint_g, tint_b,
+                                    anchor_offset_m);
+        return;
+    }
+    std::array<float, 4> cx{}, sx{}, cy_b{}, sy_b{}, cz{}, sz{};
+    for (std::size_t b = 0; b < 4u; ++b) {
+        cx[b] = std::cos(bone_rot_x[b]);
+        sx[b] = std::sin(bone_rot_x[b]);
+        cy_b[b] = std::cos(bone_rot_y[b]);
+        sy_b[b] = std::sin(bone_rot_y[b]);
+        cz[b] = std::cos(bone_rot_z[b]);
+        sz[b] = std::sin(bone_rot_z[b]);
+    }
+    const auto base = static_cast<std::uint32_t>(dst_v.size());
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+
+    for (std::size_t vi = 0; vi < src_v.size(); ++vi) {
+        const auto& v = src_v[vi];
+        const auto& bi = bone_idx[vi];
+        const auto& bw = bone_w[vi];
+        float spx = 0.0f, spy = 0.0f, spz = 0.0f;
+        float snx = 0.0f, sny = 0.0f, snz = 0.0f;
+        for (std::size_t k = 0; k < 4u; ++k) {
+            const float w = bw[k];
+            if (w <= 1e-5f) continue;
+            const std::size_t b = std::min<std::size_t>(bi[k], 3u);
+            const auto& pv = bone_pivots[b];
+            const float rx0 = v.x - pv[0], ry0 = v.y - pv[1], rz0 = v.z - pv[2];
+            // Z-roll -> X-pitch -> Y-yaw around bone pivot
+            const float rx1 = rx0 * cz[b] - ry0 * sz[b];
+            const float ry1 = rx0 * sz[b] + ry0 * cz[b];
+            const float ry2 = ry1 * cx[b] - rz0 * sx[b];
+            const float rz2 = ry1 * sx[b] + rz0 * cx[b];
+            const float rx3 = rx1 * cy_b[b] + rz2 * sy_b[b];
+            const float rz3 = -rx1 * sy_b[b] + rz2 * cy_b[b];
+            spx += w * (rx3 + pv[0]);
+            spy += w * (ry2 + pv[1]);
+            spz += w * (rz3 + pv[2]);
+
+            const float nx1 = v.nx * cz[b] - v.ny * sz[b];
+            const float ny1 = v.nx * sz[b] + v.ny * cz[b];
+            const float ny2 = ny1 * cx[b] - v.nz * sx[b];
+            const float nz2 = ny1 * sx[b] + v.nz * cx[b];
+            snx += w * (nx1 * cy_b[b] + nz2 * sy_b[b]);
+            sny += w * ny2;
+            snz += w * (-nx1 * sy_b[b] + nz2 * cy_b[b]);
+        }
+
+        const float lx = spx - anchor_offset_m[0];
+        const float ly = spy - anchor_offset_m[1];
+        const float lz = spz - anchor_offset_m[2];
+        const float px1 = lx * scale;
+        const float py1 = (ly * cp - lz * sp) * scale;
+        const float pz1 = (ly * sp + lz * cp) * scale;
+        const float wx = px1 * cy + pz1 * sy + tx;
+        const float wy = py1 + ty;
+        const float wz = -px1 * sy + pz1 * cy + tz;
+
+        const float nl = std::max(std::sqrt(snx * snx + sny * sny + snz * snz), 1e-5f);
+        const float unx = snx / nl, uny = sny / nl, unz = snz / nl;
+        const float n_y1 = uny * cp - unz * sp;
+        const float n_z1 = uny * sp + unz * cp;
+        const float wnx = unx * cy + n_z1 * sy;
+        const float wny = n_y1;
+        const float wnz = -unx * sy + n_z1 * cy;
 
         dst_v.push_back(render::GpuPresentationVertex{wx, wy, wz, wnx, wny, wnz, v.u, v.v, v.r * tint_r, v.g * tint_g,
                                                       v.b * tint_b, v.a});

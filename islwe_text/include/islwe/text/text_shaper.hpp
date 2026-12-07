@@ -154,6 +154,64 @@ namespace islwe::text {
     }
 }
 
+enum class LatinAccentKind : std::uint8_t {
+    None = 0,
+    Acute = 1,
+    Grave = 2,
+    Circumflex = 3,
+    Diaeresis = 4,
+    Tilde = 5,
+    Ring = 6,
+    Cedilla = 7,
+    Slash = 8,
+    Macron = 9,
+    Breve = 10,
+    DotAbove = 11,
+    Caron = 12,
+    Ogonek = 13,
+    DoubleAcute = 14,
+    Stroke = 15,
+};
+
+struct LatinDecomposition {
+    char base{'?'};
+    LatinAccentKind accent{LatinAccentKind::None};
+    friend constexpr bool operator==(LatinDecomposition, LatinDecomposition) noexcept = default;
+};
+
+[[nodiscard]] LatinDecomposition decompose_latin_codepoint(char32_t cp) noexcept;
+
+enum class BidiClass : std::uint8_t {
+    L = 0,   // Left-to-Right (Latin, etc.)
+    R = 1,   // Right-to-Left (Hebrew, etc.)
+    AL = 2,  // Arabic Letter
+    EN = 3,  // European Number ('0'..'9')
+    ES = 4,  // European Separator ('+', '-')
+    ET = 5,  // European Terminator ('%', '$', '#')
+    AN = 6,  // Arabic Number (U+0660..U+0669)
+    CS = 7,  // Common Separator (',', '.', ':')
+    NSM = 8, // Nonspacing Mark (Arabic tashkeel, combining marks)
+    BN = 9,  // Boundary Neutral
+    B = 10,  // Paragraph Separator
+    S = 11,  // Segment Separator (Tab)
+    WS = 12, // Whitespace
+    ON = 13, // Other Neutral (punctuation, symbols, brackets)
+};
+
+struct BidiResolvedUnit {
+    std::size_t logical_index{0};
+    std::uint8_t level{0};
+    bool mirrored{false};
+};
+
+[[nodiscard]] BidiClass classify_bidi(char32_t cp) noexcept;
+[[nodiscard]] char32_t bidi_mirror_bracket(char32_t cp) noexcept;
+
+// Full UAX #9 Bidirectional Algorithm (P2/P3, W1-W7, N0-N2, I1-I2, L1, L2, L4) (§14.5)
+// paragraph_level: 0 = explicit LTR, 1 = explicit RTL, -1 = auto via P2/P3 first strong character.
+[[nodiscard]] std::vector<BidiResolvedUnit> resolve_bidi(const std::vector<char32_t>& codepoints,
+                                                         int paragraph_level = -1);
+
 enum class ArabicJoinForm : std::uint8_t {
     Isolated = 0,
     Final = 1,
@@ -173,7 +231,7 @@ struct ShapedGlyph {
 // Embedded Localization Catalog (en, ar, en-XA) (§14.5)
 [[nodiscard]] std::string_view localize_string(std::string_view locale, std::string_view key) noexcept;
 
-// Self-Contained Bidi Resolver & Contextual Arabic Shaper + 512x512 R8_UNORM Glyph Atlas (§14.5)
+// Self-Contained UAX #9 Bidi Resolver & Contextual Arabic Shaper + 512x512 R8_UNORM Glyph Atlas (§14.5)
 class GlyphAtlas512 {
 public:
     static constexpr std::uint32_t kAtlasSize = 512u;
@@ -182,9 +240,10 @@ public:
 
     GlyphAtlas512();
 
-    // Shapes UTF-8 text (Latin, accented en-XA U+00C0.U+017F, contextual Arabic U+0621.U+064A + LamAlef)
-    // and resolves visual Bidi order (keeping embedded digits LTR inside RTL runs).
-    [[nodiscard]] std::vector<ShapedGlyph> shape_and_layout_utf8(std::string_view utf8_text);
+    // Shapes UTF-8 text (Latin, accented en-XA U+00C0..U+017F, U+1E7D, U+2014, contextual Arabic U+0621..U+064A +
+    // Lam-Alef variants) and resolves visual order via UAX #9 resolve_bidi.
+    [[nodiscard]] std::vector<ShapedGlyph> shape_and_layout_utf8(std::string_view utf8_text,
+                                                                 int paragraph_level = -1);
 
     [[nodiscard]] const std::vector<std::uint8_t>& r8_pixels() const noexcept { return pixels_; }
     [[nodiscard]] std::uint64_t dirty_generation() const noexcept { return dirty_gen_; }

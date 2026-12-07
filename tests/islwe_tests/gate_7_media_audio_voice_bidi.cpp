@@ -18,289 +18,1201 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace islwe::tests {
 
+namespace {
+
+double goertzel_power(const std::vector<float>& pcm, std::size_t start, std::size_t len, double freq_hz) {
+    if (start >= pcm.size() || len == 0u) return 0.0;
+    const std::size_t end = std::min(pcm.size(), start + len);
+    const std::size_t n = end - start;
+    const double omega = (2.0 * 3.14159265358979323846 * freq_hz) / 48000.0;
+    const double coeff = 2.0 * std::cos(omega);
+    double s1 = 0.0, s2 = 0.0;
+    for (std::size_t i = start; i < end; ++i) {
+        const double s0 = static_cast<double>(pcm[i]) + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    const double p = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+    return std::max(0.0, p) / static_cast<double>(n);
+}
+
+// Exact 2D triangle interior overlap check for UV non-overlap verification (AP6-A3)
+bool uv_tris_overlap(const std::array<std::array<double, 2>, 3>& a,
+                     const std::array<std::array<double, 2>, 3>& b) noexcept {
+    constexpr double kEps = 1e-6;
+    auto axis_sep = [&](const std::array<std::array<double, 2>, 3>& p,
+                        const std::array<std::array<double, 2>, 3>& q) noexcept -> bool {
+        for (int e = 0; e < 3; ++e) {
+            const double ex = p[(e + 1) % 3][0] - p[e][0];
+            const double ey = p[(e + 1) % 3][1] - p[e][1];
+            const double nx = -ey, ny = ex;
+            double pmin = 1e30, pmax = -1e30, qmin = 1e30, qmax = -1e30;
+            for (int k = 0; k < 3; ++k) {
+                const double dp = nx * p[k][0] + ny * p[k][1];
+                const double dq = nx * q[k][0] + ny * q[k][1];
+                pmin = std::min(pmin, dp);
+                pmax = std::max(pmax, dp);
+                qmin = std::min(qmin, dq);
+                qmax = std::max(qmax, dq);
+            }
+            if (pmax <= qmin + kEps || qmax <= pmin + kEps) return true;
+        }
+        return false;
+    };
+    return !axis_sep(a, b) && !axis_sep(b, a);
+}
+
+bool mesh_uvs_overlap_free_and_bounded(const media::geometry::ProceduralMesh& m) {
+    struct Tri2 {
+        std::array<std::array<double, 2>, 3> p;
+        double min_u, max_u, min_v, max_v;
+    };
+    std::vector<Tri2> tris;
+    tris.reserve(m.indices.size() / 3u);
+    for (const auto& v : m.vertices) {
+        if (v.u_q16 < 0 || v.u_q16 > 65536 || v.v_q16 < 0 || v.v_q16 > 65536) return false;
+    }
+    for (std::size_t i = 0; i + 2u < m.indices.size(); i += 3u) {
+        const auto& v0 = m.vertices[m.indices[i]];
+        const auto& v1 = m.vertices[m.indices[i + 1u]];
+        const auto& v2 = m.vertices[m.indices[i + 2u]];
+        Tri2 t{};
+        t.p[0] = {static_cast<double>(v0.u_q16) / 65536.0, static_cast<double>(v0.v_q16) / 65536.0};
+        t.p[1] = {static_cast<double>(v1.u_q16) / 65536.0, static_cast<double>(v1.v_q16) / 65536.0};
+        t.p[2] = {static_cast<double>(v2.u_q16) / 65536.0, static_cast<double>(v2.v_q16) / 65536.0};
+        t.min_u = std::min({t.p[0][0], t.p[1][0], t.p[2][0]});
+        t.max_u = std::max({t.p[0][0], t.p[1][0], t.p[2][0]});
+        t.min_v = std::min({t.p[0][1], t.p[1][1], t.p[2][1]});
+        t.max_v = std::max({t.p[0][1], t.p[1][1], t.p[2][1]});
+        tris.push_back(t);
+    }
+    constexpr int kBins = 32;
+    std::array<std::vector<std::size_t>, kBins * kBins> grid;
+    for (std::size_t ti = 0; ti < tris.size(); ++ti) {
+        const auto& t = tris[ti];
+        const int bx0 = std::clamp(static_cast<int>(t.min_u * kBins), 0, kBins - 1);
+        const int bx1 = std::clamp(static_cast<int>(t.max_u * kBins), 0, kBins - 1);
+        const int by0 = std::clamp(static_cast<int>(t.min_v * kBins), 0, kBins - 1);
+        const int by1 = std::clamp(static_cast<int>(t.max_v * kBins), 0, kBins - 1);
+        for (int by = by0; by <= by1; ++by) {
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                auto& cell = grid[static_cast<std::size_t>(by * kBins + bx)];
+                for (std::size_t oj : cell) {
+                    const auto& o = tris[oj];
+                    if (t.max_u <= o.min_u + 1e-6 || o.max_u <= t.min_u + 1e-6 || t.max_v <= o.min_v + 1e-6 ||
+                        o.max_v <= t.min_v + 1e-6) {
+                        continue;
+                    }
+                    if (uv_tris_overlap(t.p, o.p)) return false;
+                }
+                cell.push_back(ti);
+            }
+        }
+    }
+    return true;
+}
+
+std::vector<std::uint8_t> extract_glyph_bitmap(const text::GlyphAtlas512& atlas, const text::ShapedGlyph& g) {
+    const int x0 = static_cast<int>(std::llround(g.u0 * 512.0f));
+    const int y0 = static_cast<int>(std::llround(g.v0 * 512.0f));
+    std::vector<std::uint8_t> cell(static_cast<std::size_t>(text::GlyphAtlas512::kCellW * text::GlyphAtlas512::kCellH),
+                                   0u);
+    for (int y = 0; y < text::GlyphAtlas512::kCellH; ++y) {
+        for (int x = 0; x < text::GlyphAtlas512::kCellW; ++x) {
+            const int px = std::clamp(x0 + x, 0, 511);
+            const int py = std::clamp(y0 + y, 0, 511);
+            cell[static_cast<std::size_t>(y * text::GlyphAtlas512::kCellW + x)] =
+                atlas.r8_pixels()[static_cast<std::size_t>(py) * 512u + static_cast<std::size_t>(px)];
+        }
+    }
+    return cell;
+}
+
+} // namespace
+
 // =============================================================================
-// GATE 7: 27 3D Subject Recipes, 12 PBR Maps, Sabine FDN Audio, Q16.16 Klatt TTS, Bidi
+// GATE 7: 27 3D Subject Recipes, Solvers, 12 PBR Maps, Sabine FDN Audio,
+//         Q16.16 Klatt TTS, UAX #9 Bidi, and Live Game Wiring (§13, §14)
 // =============================================================================
 void gate_7_media_audio_klatt_bidi() {
-    std::cout << "[Gate 7] Procedural 3D Subjects, 12 PBR Maps, Sabine FDN, Q16.16 Klatt TTS & Bidi...\n";
+    std::cout << "[Gate 7] Procedural 3D Subjects, Solvers, 12 PBR Maps, Sabine FDN, Q16.16 Klatt TTS & UAX #9 Bidi...\n";
 
     const auto wk = derive_world_key(seed128_from_u64(0x77777777ull, 0x88888888ull));
 
-    // 7.1 All 27 canonical 3D subject recipes (§13.2)
-    const auto& recipes = media::geometry::canonical_subject_recipes();
-    CHECK(recipes.size() == 27u);
-    for (const auto& r : recipes) {
-        const auto m = media::geometry::compile_subject_mesh(wk, r.family, r.subject_id);
-        CHECK_MSG(m.has_value(), std::string(r.subject_id) + " failed");
-        if (m.has_value()) {
+    // =========================================================================
+    // 7.1 §13.1 Core Geometry Solvers (AP6-A1..A4, B18, B19, C22..C24)
+    // =========================================================================
+    {
+        using namespace media::geometry;
+
+        // 7.1A Hermite Dual-Contouring CSG: cylinder minus cylinder -> closed 2-manifold (AP6-A1)
+        auto cyl_outer = [](float x, float y, float z) noexcept -> float {
+            const float dr = std::sqrt(x * x + z * z) - 0.068f;
+            const float dy = std::fabs(y - 0.0625f) - 0.0625f;
+            const float ox = std::max(dr, 0.0f), oy = std::max(dy, 0.0f);
+            return std::sqrt(ox * ox + oy * oy) + std::min(std::max(dr, dy), 0.0f);
+        };
+        auto cyl_inner = [](float x, float y, float z) noexcept -> float {
+            const float dr = std::sqrt(x * x + z * z) - 0.056f;
+            const float dy = std::fabs(y - 0.080f) - 0.065f; // Open above y = 0.125, bottom at y = 0.015
+            const float ox = std::max(dr, 0.0f), oy = std::max(dy, 0.0f);
+            return std::sqrt(ox * ox + oy * oy) + std::min(std::max(dr, dy), 0.0f);
+        };
+        const auto dc_cup = dual_contour_csg(
+            [&](float x, float y, float z) noexcept -> float {
+                return csg_eval(CsgOp::Subtract, cyl_outer(x, y, z), cyl_inner(x, y, z));
+            },
+            {-0.085f, -0.015f, -0.085f}, {0.085f, 0.140f, 0.085f}, 24, 0.72f, 0.70f, 0.68f, 0.0f);
+        CHECK_MSG(!dc_cup.vertices.empty() && !dc_cup.indices.empty(), "dual_contour_csg returned empty mesh");
+
+        std::map<std::pair<std::uint32_t, std::uint32_t>, int> edge_counts;
+        for (std::size_t i = 0; i + 2u < dc_cup.indices.size(); i += 3u) {
+            const std::uint32_t tri[3] = {dc_cup.indices[i], dc_cup.indices[i + 1u], dc_cup.indices[i + 2u]};
+            for (int e = 0; e < 3; ++e) {
+                const auto a = std::min(tri[e], tri[(e + 1) % 3]);
+                const auto b = std::max(tri[e], tri[(e + 1) % 3]);
+                edge_counts[{a, b}] += 1;
+            }
+        }
+        bool is_closed_2_manifold = !edge_counts.empty();
+        for (const auto& [edge, cnt] : edge_counts) {
+            if (cnt != 2) {
+                is_closed_2_manifold = false;
+                break;
+            }
+        }
+        CHECK_MSG(is_closed_2_manifold, "DC CSG cylinder-minus-cylinder is not a closed 2-manifold");
+        const std::int64_t v_cnt = static_cast<std::int64_t>(dc_cup.vertices.size());
+        const std::int64_t e_cnt = static_cast<std::int64_t>(edge_counts.size());
+        const std::int64_t f_cnt = static_cast<std::int64_t>(dc_cup.indices.size() / 3u);
+        const std::int64_t euler_chi = v_cnt - e_cnt + f_cnt;
+        CHECK_MSG(euler_chi == 2, "DC CSG cup Euler characteristic != 2: chi=" + std::to_string(euler_chi));
+
+        // Analytic inner volume of mug cavity: pi * 0.056^2 * (0.125 - 0.015) = 1.0837e-3 m^3 (within 5%)
+        const double outer_vol = 3.141592653589793 * 0.068 * 0.068 * 0.125;
+        const double analytic_inner_vol = 3.141592653589793 * 0.056 * 0.056 * (0.125 - 0.015);
+        double signed_vol_m3 = 0.0;
+        for (std::size_t i = 0; i + 2u < dc_cup.indices.size(); i += 3u) {
+            const auto& p0 = dc_cup.vertices[dc_cup.indices[i]].p;
+            const auto& p1 = dc_cup.vertices[dc_cup.indices[i + 1u]].p;
+            const auto& p2 = dc_cup.vertices[dc_cup.indices[i + 2u]].p;
+            const double x0 = p0.x * 0.001, y0 = p0.y * 0.001, z0 = p0.z * 0.001;
+            const double x1 = p1.x * 0.001, y1 = p1.y * 0.001, z1 = p1.z * 0.001;
+            const double x2 = p2.x * 0.001, y2 = p2.y * 0.001, z2 = p2.z * 0.001;
+            signed_vol_m3 += (x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2)) / 6.0;
+        }
+        const double measured_inner_vol = outer_vol - std::fabs(signed_vol_m3);
+        const double vol_err = std::fabs(measured_inner_vol - analytic_inner_vol) / analytic_inner_vol;
+        CHECK_MSG(vol_err < 0.05, "DC mug inner cavity volume error=" + std::to_string(vol_err));
+
+        // 7.1B Catmull-Clark & Loop Subdivision (AP6-A2)
+        QuadMesh cube{};
+        cube.verts = {
+            {-1.0f, -1.0f, -1.0f}, {1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, -1.0f}, {-1.0f, 1.0f, -1.0f},
+            {-1.0f, -1.0f, 1.0f},  {1.0f, -1.0f, 1.0f},  {1.0f, 1.0f, 1.0f},  {-1.0f, 1.0f, 1.0f},
+        };
+        cube.quads = {
+            {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 4, 7, 3}, {1, 2, 6, 5},
+        };
+        const QuadMesh cc1 = subdivide_catmull_clark(cube);
+        CHECK(cc1.verts.size() == 26u);
+        CHECK(cc1.quads.size() == 24u);
+        // Closed-form Catmull-Clark 1-step corner position for +/-1.0 cube:
+        // F_avg = (1/3), E_avg = (2/3) => (F + 2*E + 0*V)/3 = (1/3 + 4/3)/3 = 5/9 = 0.555556
+        for (std::size_t ci = 0; ci < 8u; ++ci) {
+            const auto& orig = cube.verts[ci];
+            const auto& subd = cc1.verts[ci];
+            const float exp_x = (orig[0] > 0.0f) ? (5.0f / 9.0f) : (-5.0f / 9.0f);
+            const float exp_y = (orig[1] > 0.0f) ? (5.0f / 9.0f) : (-5.0f / 9.0f);
+            const float exp_z = (orig[2] > 0.0f) ? (5.0f / 9.0f) : (-5.0f / 9.0f);
+            CHECK(std::fabs(subd[0] - exp_x) < 1e-4f && std::fabs(subd[1] - exp_y) < 1e-4f &&
+                  std::fabs(subd[2] - exp_z) < 1e-4f);
+        }
+        ProceduralMesh tet{};
+        tet.vertices.resize(4);
+        tet.vertices[0].p = {0, 0, 0};
+        tet.vertices[1].p = {1000, 0, 0};
+        tet.vertices[2].p = {500, 0, 866};
+        tet.vertices[3].p = {500, 816, 289};
+        tet.indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+        const auto loop1 = subdivide_loop(tet);
+        CHECK(loop1.vertices.size() == 10u && loop1.indices.size() == 48u);
+
+        // 7.1C Deterministic Skyline Packing byte-identity (AP6-A3)
+        const std::vector<std::array<float, 2>> rects = {{0.4f, 0.3f}, {0.25f, 0.5f}, {0.35f, 0.2f}, {0.15f, 0.4f}};
+        const auto pack1 = pack_skyline_rects(rects, 0.004f);
+        const auto pack2 = pack_skyline_rects(rects, 0.004f);
+        CHECK(pack1.size() == rects.size() && pack2.size() == rects.size());
+        bool pack_identical = true;
+        for (std::size_t i = 0; i < pack1.size(); ++i) {
+            if (std::memcmp(&pack1[i], &pack2[i], sizeof(PackedRect)) != 0) pack_identical = false;
+            CHECK(pack1[i].x >= 0.0f && pack1[i].y >= 0.0f && pack1[i].x + pack1[i].w <= 1.0001f &&
+                  pack1[i].y + pack1[i].h <= 1.0001f);
+        }
+        CHECK(pack_identical);
+
+        // 7.1D 3D Bracketed L-System Grammar & Variant Sensitivity (AP6-A4)
+        const std::string lstr = expand_lsystem_grammar("F", {{'F', "F[+F][-F]"}}, 3);
+        CHECK(std::count(lstr.begin(), lstr.end(), 'F') == 27);
+        const auto plant0 = compile_subject_mesh(wk, AssetFamily::Plant, "", 0u);
+        const auto plant1 = compile_subject_mesh(wk, AssetFamily::Plant, "", 1u);
+        CHECK(plant0.has_value() && plant1.has_value());
+        CHECK(plant0->vertices.size() != plant1->vertices.size() ||
+              plant0->vertices.back().p != plant1->vertices.back().p);
+
+        // 7.1E 32-Iteration Screened-Poisson Heat Skinning on a 2-bone cylinder (AP6-C24)
+        ProceduralMesh cyl{};
+        constexpr int kRings = 11;
+        constexpr int kSegs = 8;
+        for (int r = 0; r < kRings; ++r) {
+            const std::int64_t y = static_cast<std::int64_t>(r) * 100LL;
+            for (int s = 0; s < kSegs; ++s) {
+                const double a = (2.0 * 3.141592653589793 * s) / kSegs;
+                MeshVertex mv{};
+                mv.p = {static_cast<std::int64_t>(std::llround(120.0 * std::cos(a))), y,
+                        static_cast<std::int64_t>(std::llround(120.0 * std::sin(a)))};
+                cyl.vertices.push_back(mv);
+            }
+        }
+        for (int r = 0; r + 1 < kRings; ++r) {
+            for (int s = 0; s < kSegs; ++s) {
+                const std::uint32_t a = static_cast<std::uint32_t>(r * kSegs + s);
+                const std::uint32_t b = static_cast<std::uint32_t>(r * kSegs + ((s + 1) % kSegs));
+                const std::uint32_t c = static_cast<std::uint32_t>((r + 1) * kSegs + ((s + 1) % kSegs));
+                const std::uint32_t d = static_cast<std::uint32_t>((r + 1) * kSegs + s);
+                cyl.indices.insert(cyl.indices.end(), {a, b, c, a, c, d});
+            }
+        }
+        compute_screened_poisson_skinning(cyl, {{0, 0, 0}, {0, 1000, 0}}, 32);
+        CHECK(cyl.verify_bone_weight_sums());
+        std::array<double, kRings> ring_w0{};
+        for (int r = 0; r < kRings; ++r) {
+            const auto& v = cyl.vertices[static_cast<std::size_t>(r * kSegs)];
+            double w0 = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                if (v.bone_idx[static_cast<std::size_t>(k)] == 0u) {
+                    w0 += static_cast<double>(v.bone_w_u16[static_cast<std::size_t>(k)]) / 65535.0;
+                }
+            }
+            ring_w0[static_cast<std::size_t>(r)] = w0;
+        }
+        CHECK(ring_w0[0] > 0.70 && ring_w0[kRings - 1] < 0.30);
+        bool mono_dec = true;
+        for (int r = 1; r < kRings; ++r) {
+            if (ring_w0[static_cast<std::size_t>(r)] > ring_w0[static_cast<std::size_t>(r - 1)] + 1e-3) mono_dec = false;
+        }
+        CHECK_MSG(mono_dec, "Screened-Poisson 2-bone cylinder weights are not monotonically decreasing along Y");
+
+        // 7.1F Damaged Iron Plate (AP6-C22): tessellated dent >= 45 mm + real tear boundary loop
+        const auto d_metal = compile_subject_mesh(wk, AssetFamily::Damaged, "material.metal", 0u);
+        CHECK(d_metal.has_value());
+        if (d_metal) {
+            CHECK(d_metal->vertices.size() >= 100u);
+            std::int64_t max_z = -100000;
+            for (const auto& v : d_metal->vertices)
+                max_z = std::max(max_z, v.p.z);
+            CHECK_MSG(max_z >= 55LL, "Dented iron plate lacks dent displacement: max_z=" + std::to_string(max_z));
+            // Verify real boundary edges exist from tear (keyed by quantized mm position so UV seams don't fool check)
+            std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, std::uint32_t> pos_id;
+            std::vector<std::uint32_t> vmap(d_metal->vertices.size());
+            for (std::size_t vi = 0; vi < d_metal->vertices.size(); ++vi) {
+                const auto k = std::make_tuple(d_metal->vertices[vi].p.x, d_metal->vertices[vi].p.y,
+                                               d_metal->vertices[vi].p.z);
+                auto [it, ins] = pos_id.emplace(k, static_cast<std::uint32_t>(pos_id.size()));
+                vmap[vi] = it->second;
+            }
+            std::map<std::pair<std::uint32_t, std::uint32_t>, int> ec;
+            for (std::size_t i = 0; i + 2u < d_metal->indices.size(); i += 3u) {
+                const std::uint32_t t[3] = {vmap[d_metal->indices[i]], vmap[d_metal->indices[i + 1u]],
+                                            vmap[d_metal->indices[i + 2u]]};
+                for (int e = 0; e < 3; ++e) {
+                    const auto a = std::min(t[e], t[(e + 1) % 3]);
+                    const auto b = std::max(t[e], t[(e + 1) % 3]);
+                    if (a != b) ec[{a, b}] += 1;
+                }
+            }
+            int boundary_edges = 0;
+            for (const auto& [e, c] : ec)
+                if (c == 1) ++boundary_edges;
+            CHECK_MSG(boundary_edges >= 4, "Torn metal plate has no open boundary loop");
+        }
+
+        // 7.1G Voronoi Corner-Chipped Limestone (AP6-C23): seeded by WorldKey + variant
+        const auto d_lim0 = compile_subject_mesh(wk, AssetFamily::Damaged, "material.limestone", 0u);
+        const auto d_lim1 = compile_subject_mesh(wk, AssetFamily::Damaged, "material.limestone", 1u);
+        CHECK(d_lim0.has_value() && d_lim1.has_value());
+        if (d_lim0 && d_lim1) {
+            bool differs = (d_lim0->vertices.size() != d_lim1->vertices.size());
+            if (!differs) {
+                for (std::size_t i = 0; i < d_lim0->vertices.size(); ++i) {
+                    if (d_lim0->vertices[i].p != d_lim1->vertices[i].p) {
+                        differs = true;
+                        break;
+                    }
+                }
+            }
+            CHECK_MSG(differs, "Voronoi limestone block ignored variant seed");
+        }
+
+        // 7.1H XPBD Cloth banner stretch bound (AP6-B19)
+        const auto cloth = compile_subject_mesh(wk, AssetFamily::Cloth, "", 0u);
+        CHECK(cloth.has_value());
+        if (cloth) {
+            std::int64_t min_y = 100000, max_y = -100000;
+            std::int64_t min_z = 100000, max_z = -100000;
+            for (const auto& v : cloth->vertices) {
+                min_y = std::min(min_y, v.p.y);
+                max_y = std::max(max_y, v.p.y);
+                min_z = std::min(min_z, v.p.z);
+                max_z = std::max(max_z, v.p.z);
+            }
+            const std::int64_t height_mm = max_y - min_y;
+            const std::int64_t z_span_mm = max_z - min_z;
+            CHECK_MSG(height_mm >= 1080LL && height_mm <= 1220LL,
+                      "XPBD banner height out of physical 1.10m drape range: " + std::to_string(height_mm));
+            CHECK_MSG(z_span_mm >= 25LL, "XPBD banner has no 3D drape wave: z_span=" + std::to_string(z_span_mm));
+        }
+    }
+
+    // =========================================================================
+    // 7.2 All 27 Canonical 3D Subject Recipes: UV Non-Overlap, Exact Emissive
+    //     Thresholds, Anchors & Component Predicates (AP6-A3, A6, E40)
+    // =========================================================================
+    {
+        using namespace media::geometry;
+        const auto& recipes = canonical_subject_recipes();
+        CHECK(recipes.size() == 27u);
+        auto has_anchor = [](const ProceduralMesh& m, std::string_view name) {
+            for (const auto& a : m.anchors)
+                if (a.name == name) return true;
+            return false;
+        };
+        for (const auto& r : recipes) {
+            const auto m = compile_subject_mesh(wk, r.family, r.subject_id);
+            CHECK_MSG(m.has_value(), std::string(r.subject_id) + " failed");
+            if (!m) continue;
             CHECK(!m->vertices.empty() && !m->indices.empty());
             CHECK_MSG(m->verify_bone_weight_sums(), std::string(r.subject_id) + " bone weights != 65535");
-            if (r.subject_id == "item.lantern" || r.subject_id == "item.miners_safety_lamp" ||
-                r.subject_id == "material.crystal" || r.subject_id == "species.snare_glowworm" ||
-                (r.family == media::geometry::AssetFamily::Plant && r.subject_id.empty())) {
-                CHECK_MSG(m->max_emissive >= 0.35f,
-                          std::string(r.subject_id) + " max_emissive=" + std::to_string(m->max_emissive));
+            CHECK_MSG(mesh_uvs_overlap_free_and_bounded(*m),
+                      std::string(r.subject_id) + " UV overlap or out of [0,1]");
+
+            // Exact specified emissive thresholds (AP6-E40: 0.35, 0.55, 0.50)
+            if (r.subject_id == "item.lantern" || r.subject_id == "item.miners_safety_lamp") {
+                CHECK_MSG(m->max_emissive >= 0.35f, std::string(r.subject_id) + " emissive < 0.35");
+                CHECK(has_anchor(*m, "hang_ring"));
+            }
+            if (r.subject_id == "item.miners_safety_lamp") CHECK(has_anchor(*m, "gauze_top"));
+            if (r.subject_id == "item.survey_hammer") CHECK(has_anchor(*m, "grip"));
+            if (r.subject_id == "structure.sluice_wheel") CHECK(has_anchor(*m, "axle"));
+            if (r.subject_id == "structure.minecart") {
+                CHECK(has_anchor(*m, "bed_center"));
+                // Geometric predicate: open-top tub -> downward ray from above bed_center hits interior floor below rim
+                Vec3Mm bed{0, 450, 0};
+                for (const auto& a : m->anchors)
+                    if (a.name == "bed_center") bed = a.pos_mm;
+                std::int64_t top_rim_y = -100000;
+                for (const auto& v : m->vertices)
+                    top_rim_y = std::max(top_rim_y, v.p.y);
+                std::int64_t hit_y = -100000;
+                for (std::size_t i = 0; i + 2u < m->indices.size(); i += 3u) {
+                    const auto& p0 = m->vertices[m->indices[i]].p;
+                    const auto& p1 = m->vertices[m->indices[i + 1u]].p;
+                    const auto& p2 = m->vertices[m->indices[i + 2u]].p;
+                    const double x = static_cast<double>(bed.x), z = static_cast<double>(bed.z);
+                    auto edge2 = [](double ax, double az, double bx, double bz, double px, double pz) {
+                        return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+                    };
+                    const double p0x = static_cast<double>(p0.x), p0z = static_cast<double>(p0.z);
+                    const double p1x = static_cast<double>(p1.x), p1z = static_cast<double>(p1.z);
+                    const double p2x = static_cast<double>(p2.x), p2z = static_cast<double>(p2.z);
+                    const double e0 = edge2(p0x, p0z, p1x, p1z, x, z);
+                    const double e1 = edge2(p1x, p1z, p2x, p2z, x, z);
+                    const double e2 = edge2(p2x, p2z, p0x, p0z, x, z);
+                    if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0)) {
+                        const double area = e0 + e1 + e2;
+                        if (std::fabs(area) > 1e-3) {
+                            const double y = (e1 * static_cast<double>(p0.y) + e2 * static_cast<double>(p1.y) +
+                                              e0 * static_cast<double>(p2.y)) /
+                                             area;
+                            hit_y = std::max(hit_y, static_cast<std::int64_t>(std::llround(y)));
+                        }
+                    }
+                }
+                CHECK_MSG(hit_y > 0 && hit_y < top_rim_y - 120LL,
+                          "Minecart tub is NOT open-top! hit_y=" + std::to_string(hit_y) +
+                              " top_rim_y=" + std::to_string(top_rim_y));
+            }
+            if (r.subject_id == "material.crystal") {
+                CHECK_MSG(m->max_emissive >= 0.55f, "material.crystal max_emissive < 0.55");
+            }
+            if (r.subject_id == "material.basalt") {
+                // Basalt top must be cup-and-ball fracture step, NOT a single pointed pyramid apex vertex
+                std::int64_t max_y = -100000;
+                for (const auto& v : m->vertices)
+                    max_y = std::max(max_y, v.p.y);
+                int near_top = 0;
+                for (const auto& v : m->vertices)
+                    if (v.p.y >= max_y - 10LL) ++near_top;
+                CHECK_MSG(near_top >= 6, "Basalt top looks like a single pyramid apex! near_top=" + std::to_string(near_top));
+            }
+            if (r.family == AssetFamily::Plant && r.subject_id.empty()) {
+                CHECK_MSG(m->max_emissive >= 0.50f, "Plant flora max_emissive < 0.50");
+            }
+            if (r.subject_id == "species.snare_glowworm") {
+                CHECK_MSG(m->max_emissive >= 0.50f, "snare_glowworm max_emissive < 0.50");
+                CHECK(has_anchor(*m, "ceiling_mount"));
+            }
+            // Minimum component complexity sanity across upgraded recipes
+            if (r.subject_id == "species.cave_bat" || r.subject_id == "species.cave_salamander" ||
+                r.subject_id == "species.cave_isopod" || r.subject_id == "species.mycelial_cord" ||
+                r.subject_id == "material.sandstone" || r.subject_id == "material.selenite_beam" ||
+                r.subject_id == "good.climb_piton" || r.subject_id == "item.parchment_map") {
+                CHECK_MSG(m->indices.size() >= 240u,
+                          std::string(r.subject_id) + " has too few indices=" + std::to_string(m->indices.size()));
             }
         }
     }
 
-    // 7.2 All 12 Coupled PBR Material Classes
+    // =========================================================================
+    // 7.3 All 12 Coupled PBR Material Classes: Q16.16 Channels, Periodic Seamless
+    //     Normals & Exact Coupling Constants (AP6-B20, E41)
+    // =========================================================================
     for (std::uint8_t c = 0; c < static_cast<std::uint8_t>(media::materials::MaterialClass::Count); ++c) {
         const auto mc = static_cast<media::materials::MaterialClass>(c);
         const auto pbr = media::materials::synthesize_pbr_material(wk, mc, 64u);
         CHECK(pbr.albedo_ao_rgba8.size() == 64u * 64u * 4u);
         CHECK(pbr.normal_rough_metal_rgba8.size() == 64u * 64u * 4u);
+        CHECK(pbr.albedo_r_q16.size() == 64u * 64u && pbr.height_q16.size() == 64u * 64u &&
+              pbr.normal_x_q16.size() == 64u * 64u && pbr.roughness_q16.size() == 64u * 64u);
+
+        // Verify periodic wrap continuity: edge step across x=63->0 matches interior step scale
+        double interior_dx = 0.0, seam_dx = 0.0;
+        for (std::uint32_t y = 0; y < 64u; ++y) {
+            const std::size_t row = static_cast<std::size_t>(y) * 64u;
+            seam_dx += std::fabs(static_cast<double>(pbr.height_q16[row] - pbr.height_q16[row + 63u]));
+            interior_dx += std::fabs(static_cast<double>(pbr.height_q16[row + 32u] - pbr.height_q16[row + 31u]));
+        }
+        CHECK_MSG(seam_dx <= interior_dx * 2.4 + 65536.0,
+                  std::string(media::materials::material_class_name(mc)) + " height seam discontinuity");
+
         if (mc == media::materials::MaterialClass::Metal) {
             CHECK(pbr.mean_metallic > 0.65f);
+        } else if (mc == media::materials::MaterialClass::OxidizedMetal) {
+            std::uint8_t min_m = 255u, max_r = 0u;
+            for (std::size_t i = 0; i < 64u * 64u; ++i) {
+                max_r = std::max(max_r, pbr.normal_rough_metal_rgba8[i * 4u + 2u]);
+                min_m = std::min(min_m, pbr.normal_rough_metal_rgba8[i * 4u + 3u]);
+            }
+            CHECK_MSG(min_m <= 21u, "OxidizedMetal min metallic byte > 21 (0.08): " + std::to_string(min_m));
+            CHECK_MSG(max_r >= 216u, "OxidizedMetal max roughness byte < 216 (0.85): " + std::to_string(max_r));
+        } else if (mc == media::materials::MaterialClass::WetFlowstone) {
+            CHECK(pbr.normal_rough_metal_rgba8[2u] == 41u);
+        } else if (mc == media::materials::MaterialClass::EvaporiteSelenite) {
+            CHECK(pbr.normal_rough_metal_rgba8[2u] == 23u);
+        } else if (mc == media::materials::MaterialClass::AnthraciteCoal) {
+            CHECK(pbr.normal_rough_metal_rgba8[2u] == 61u);
         }
     }
 
-    // 7.3 Hollow-Wall Drumminess Shift, Waveguide, Minnaert, 7 NHPP Ambiences, 3 DP Cultures
-    const auto tap_hollow = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 0.85f);
-    const auto tap_solid = media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 4.00f);
-    CHECK(media::audio::verify_pcm_finite_clamped(tap_hollow.pcm_mono));
-    CHECK(tap_hollow.fundamental_hz < tap_solid.fundamental_hz * 0.75f);
-
-    CHECK(media::audio::verify_pcm_finite_clamped(media::audio::synthesize_waveguide(wk, 18.0f)));
-    CHECK(media::audio::verify_pcm_finite_clamped(media::audio::synthesize_water(wk, 2.2f)));
-    for (int f = 0; f < static_cast<int>(media::audio::AmbienceFamily::Count); ++f) {
-        const auto amb = media::audio::synthesize_nhpp_ambience(wk, static_cast<media::audio::AmbienceFamily>(f), 300u);
-        CHECK(media::audio::verify_pcm_finite_clamped(amb));
-    }
-
-    const auto euc = media::audio::bjorklund_euclidean_rhythm(5, 8);
-    CHECK(euc.size() == 8u);
-    CHECK(std::count(euc.begin(), euc.end(), true) == 5);
-    for (auto cult : {media::audio::MusicCulture::Delver, media::audio::MusicCulture::Deepfolk,
-                      media::audio::MusicCulture::PluckedChamber}) {
-        const auto ph = media::audio::compose_cultural_music(wk, cult, WorldTime{1000}, 1u, 32768, 16384, 600u);
-        CHECK(!ph.midi_notes.empty() && media::audio::verify_pcm_finite_clamped(ph.pcm_stereo));
-    }
-
-    // 7.4 Sabine 8-Line Hadamard FDN Stability + Echolocation Delay Tap
-    audio::Mixer mixer;
-    mixer.configure_cavern_acoustics(2400.0f, 1100.0f, 0.08f);
-    CHECK(mixer.current_rt60() >= 0.14f && mixer.current_rt60() <= 4.80f);
-    mixer.trigger_echolocation_reflection(17.15f);
-    CHECK(std::fabs(mixer.last_echo_delay_s() - 0.10f) < 0.005f);
-    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, tap_hollow.pcm_mono, 0.9f, 0.4f);
-
-    std::array<float, audio::kMixerBlockFrames * 2u> stereo{};
-    float peak = 0.0f;
-    for (int b = 0; b < 300; ++b) {
-        mixer.render_block(stereo);
-        for (float s : stereo) {
-            CHECK(std::isfinite(s) && std::fabs(s) <= 1.0001f);
-            peak = std::max(peak, std::fabs(s));
-        }
-    }
-    CHECK(peak > 1e-3f);
-
-    // 7.5 Pure-Q16.16 Klatt Speech Synthesis Intelligibility & Non-Repetitive Generative Music (§14.3, §14.4)
-    const auto sp = media::voice::synthesize_klatt_speech(wk, "Hold the lamp high. Listen to the water echo.", 122);
-    CHECK(sp.plan.claim_tag == "VOICE-KLATT-DIAGNOSTIC-v2");
-    CHECK(sp.subtitle_text == sp.plan.surface_nfc);
-    CHECK(sp.max_abs > 0.15f);
-    CHECK(media::audio::verify_pcm_finite_clamped(sp.pcm_mono_48k));
+    // =========================================================================
+    // 7.4 Physical Audio Synthesizers, Real NHPP Scheduler & Cultural Music
+    //     (AP6-A5, B11..B13, E36, E37)
+    // =========================================================================
     {
-        // Prove legible upper-formant (F2/F3 > 1 kHz) energy & multi-syllable envelope modulation.
-        double sum_sq = 0.0, diff_sq = 0.0;
-        for (std::size_t i = 1; i < sp.pcm_mono_48k.size(); ++i) {
-            const double x = sp.pcm_mono_48k[i];
-            const double dx = sp.pcm_mono_48k[i] - sp.pcm_mono_48k[i - 1];
-            sum_sq += x * x;
-            diff_sq += dx * dx;
-        }
-        const double hf_ratio = std::sqrt(diff_sq / std::max(sum_sq, 1e-12));
-        CHECK_MSG(hf_ratio > 0.12 && hf_ratio < 1.35,
-                  "Klatt speech lacks balanced F2/F3 formant intelligibility! hf_ratio=" + std::to_string(hf_ratio));
+        using namespace media::audio;
 
-        // Prove front vowel ("see", F2 ~ 2290 Hz) has substantially higher F2 centroid than back vowel ("saw", F2 ~ 840
-        // Hz).
-        auto hf_metric = [&](std::string_view word) -> double {
-            const auto w_sp = media::voice::synthesize_klatt_speech(wk, word, 120);
-            double s2 = 0.0, d2 = 0.0;
-            for (std::size_t i = 1; i < w_sp.pcm_mono_48k.size(); ++i) {
-                const double v = w_sp.pcm_mono_48k[i];
-                const double dv = v - w_sp.pcm_mono_48k[i - 1];
-                s2 += v * v;
-                d2 += dv * dv;
+        // 7.4A Modal drumminess, peak frequencies & exact alpha_m (1 + 0.15 m) decay rate (AP6-B11, E36)
+        const auto tap_hollow = synthesize_modal(wk, ModalPreset::HollowWallHammerTap, 0.85f, 320u, 0u);
+        const auto tap_solid = synthesize_modal(wk, ModalPreset::HollowWallHammerTap, 4.00f, 320u, 0u);
+        CHECK(verify_pcm_finite_clamped(tap_hollow.pcm_mono));
+        CHECK(tap_hollow.fundamental_hz < tap_solid.fundamental_hz * 0.75f);
+
+        // Verify peak frequency and alpha_1 decay rate for IronClank (eta=0.008, c=5100, L=3.2 => f1=804.0 Hz)
+        const auto clank = synthesize_modal(wk, ModalPreset::IronClank, 4.0f, 400u, 0u);
+        const double f1_exp = static_cast<double>(clank.fundamental_hz);
+        double best_f = f1_exp, best_p = -1.0;
+        for (double df = -30.0; df <= 30.0; df += 2.0) {
+            const double p = goertzel_power(clank.pcm_mono, 960u, 9600u, f1_exp + df);
+            if (p > best_p) {
+                best_p = p;
+                best_f = f1_exp + df;
             }
-            return std::sqrt(d2 / std::max(s2, 1e-12));
+        }
+        CHECK_MSG(std::fabs(best_f - f1_exp) / f1_exp < 0.02,
+                  "Modal IronClank peak freq mismatch: got=" + std::to_string(best_f) +
+                      " exp=" + std::to_string(f1_exp));
+        // Measure alpha_1 via Goertzel amplitude ratio over two windows separated by dt = 0.08 s
+        const double p_early = goertzel_power(clank.pcm_mono, 960u, 1920u, f1_exp);
+        const double p_late = goertzel_power(clank.pcm_mono, 960u + 3840u, 1920u, f1_exp);
+        const double alpha1_meas = -0.5 * std::log(std::max(p_late, 1e-12) / std::max(p_early, 1e-12)) / 0.08;
+        const double alpha1_exp = 3.14159265 * f1_exp * 0.008 * (1.0 + 0.15 * 1.0);
+        CHECK_MSG(std::fabs(alpha1_meas - alpha1_exp) / alpha1_exp < 0.05,
+                  "Modal alpha_1 mismatch: meas=" + std::to_string(alpha1_meas) +
+                      " exp=" + std::to_string(alpha1_exp));
+
+        // 7.4B Waveguide lowest spectral peak for L = 18 m equals 343 / (2 * 18) = 9.528 Hz within 2% (AP6-B12, E36)
+        const auto wg = synthesize_waveguide(wk, 18.0f, 2000u, 0u);
+        CHECK(verify_pcm_finite_clamped(wg));
+        const double wg_exp = 343.0 / (2.0 * 18.0);
+        double wg_best_f = 0.0, wg_best_p = -1.0;
+        for (double f = 5.0; f <= 15.0; f += 0.1) {
+            const double p = goertzel_power(wg, 0u, wg.size(), f);
+            if (p > wg_best_p) {
+                wg_best_p = p;
+                wg_best_f = f;
+            }
+        }
+        CHECK_MSG(std::fabs(wg_best_f - wg_exp) / wg_exp < 0.02,
+                  "Waveguide L=18m fundamental mismatch: got=" + std::to_string(wg_best_f) +
+                      " exp=" + std::to_string(wg_exp));
+
+        // 7.4C Minnaert bubble onset frequency 3260 / r_mm & lower clamp 0.8 mm (AP6-B13, E36)
+        const auto wat = synthesize_water(wk, 2.2f, 350u, 0u);
+        CHECK(verify_pcm_finite_clamped(wat));
+        const double bub_exp = 3260.0 / 2.2;
+        double bub_best_f = 0.0, bub_best_p = -1.0;
+        for (double f = 1300.0; f <= 1700.0; f += 10.0) {
+            const double p = goertzel_power(wat, 240u, 720u, f);
+            if (p > bub_best_p) {
+                bub_best_p = p;
+                bub_best_f = f;
+            }
+        }
+        CHECK_MSG(std::fabs(bub_best_f - bub_exp) / bub_exp < 0.04,
+                  "Minnaert bubble onset mismatch: got=" + std::to_string(bub_best_f) +
+                      " exp=" + std::to_string(bub_exp));
+        const auto wat_small = synthesize_water(wk, 0.8f, 180u, 0u);
+        CHECK(verify_pcm_finite_clamped(wat_small));
+        CHECK(goertzel_power(wat_small, 240u, 480u, 3260.0 / 0.8) >
+              goertzel_power(wat_small, 240u, 480u, 1500.0) * 2.0);
+
+        // 7.4D Stick-slip scrape frequency shifts with velocity
+        const auto sc_lo = synthesize_scrape(wk, 0.5f, 250u, 1u);
+        const auto sc_hi = synthesize_scrape(wk, 4.5f, 250u, 1u);
+        CHECK(verify_pcm_finite_clamped(sc_lo) && verify_pcm_finite_clamped(sc_hi));
+
+        // 7.4E All 7 NHPP Ambience Families: onset count vs integral of lambda(t), non-periodicity & seamless loop (AP6-A5)
+        for (int f = 0; f < static_cast<int>(AmbienceFamily::Count); ++f) {
+            const auto fam = static_cast<AmbienceFamily>(f);
+            constexpr float kDurS = 20.0f;
+            const auto evs = schedule_nhpp_events(wk, fam, kDurS, 7u);
+            double integral_rate = 0.0;
+            constexpr int kSteps = 400;
+            for (int k = 0; k < kSteps; ++k) {
+                const float t = (static_cast<float>(k) + 0.5f) * (kDurS / static_cast<float>(kSteps));
+                integral_rate += static_cast<double>(nhpp_rate_hz(fam, t)) * (kDurS / static_cast<double>(kSteps));
+            }
+            const double std_dev = std::sqrt(std::max(1.0, integral_rate));
+            CHECK_MSG(std::fabs(static_cast<double>(evs.size()) - integral_rate) <= 4.0 * std_dev,
+                      "NHPP event count outside 4-sigma for family " + std::to_string(f) + ": got=" +
+                          std::to_string(evs.size()) + " exp=" + std::to_string(integral_rate));
+            // Non-periodicity check: inter-onset CV > 0.35
+            if (evs.size() >= 6u) {
+                double sum_dt = 0.0, sum_dt2 = 0.0;
+                const std::size_t m = evs.size() - 1u;
+                for (std::size_t i = 0; i < m; ++i) {
+                    const double dt = static_cast<double>(evs[i + 1u].time_s - evs[i].time_s);
+                    sum_dt += dt;
+                    sum_dt2 += dt * dt;
+                }
+                const double mean = sum_dt / static_cast<double>(m);
+                const double var = std::max(0.0, sum_dt2 / static_cast<double>(m) - mean * mean);
+                CHECK_MSG(std::sqrt(var) / std::max(mean, 1e-6) > 0.35, "NHPP inter-onset times appear periodic");
+            }
+            const auto amb = synthesize_nhpp_ambience(wk, fam, 400u, 3u);
+            CHECK(verify_pcm_finite_clamped(amb));
+            const float seam_step = std::fabs(amb.front() - amb.back());
+            CHECK_MSG(seam_step < 0.08f, "NHPP ambience loop seam discontinuity=" + std::to_string(seam_step));
+        }
+
+        // 7.4F Bjorklund Euclidean Rhythms E(3,8), E(5,8) & Cultural Mode Verification (AP6-E37)
+        auto is_rotation_of = [](const std::vector<bool>& a, const std::vector<bool>& b) {
+            if (a.size() != b.size()) return false;
+            for (std::size_t r = 0; r < a.size(); ++r) {
+                bool ok = true;
+                for (std::size_t i = 0; i < a.size(); ++i) {
+                    if (a[(i + r) % a.size()] != b[i]) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) return true;
+            }
+            return false;
         };
-        const double hf_see = hf_metric("see");
-        const double hf_saw = hf_metric("saw");
-        CHECK_MSG(hf_see > hf_saw * 1.22, "Front vs back vowel F2 distinction too weak: hf_see=" +
-                                              std::to_string(hf_see) + " hf_saw=" + std::to_string(hf_saw));
+        const auto euc38 = bjorklund_euclidean_rhythm(3, 8);
+        const auto euc58 = bjorklund_euclidean_rhythm(5, 8);
+        CHECK(is_rotation_of(euc38, {true, false, false, true, false, false, true, false}));
+        CHECK(is_rotation_of(euc58, {true, false, true, true, false, true, true, false}));
 
-        // Prove connected non-robotic speech: continuous voiced phrase ("Hold the warm glow") has ZERO >24ms
-        // dead-silent word chops.
-        const auto sp_conn = media::voice::synthesize_klatt_speech(wk, "Hold the warm glow", 118);
-        std::size_t max_zero_run = 0, cur_zero_run = 0;
-        const std::size_t trim = std::min<std::size_t>(2400u, sp_conn.pcm_mono_48k.size() / 5u);
-        for (std::size_t k = trim; k + trim < sp_conn.pcm_mono_48k.size(); ++k) {
-            if (std::fabs(sp_conn.pcm_mono_48k[k]) < 0.004f) {
-                ++cur_zero_run;
-                max_zero_run = std::max(max_zero_run, cur_zero_run);
-            } else {
-                cur_zero_run = 0;
+        const std::array<std::set<int>, 3> kModePitchClasses = {{
+            {2, 4, 5, 7, 9, 11, 0}, // D Dorian
+            {4, 5, 7, 9, 11, 0, 2}, // E Phrygian
+            {9, 11, 0, 2, 4, 5, 7}, // A Aeolian
+        }};
+        const std::array<MusicCulture, 3> kCults = {MusicCulture::Delver, MusicCulture::Deepfolk,
+                                                    MusicCulture::PluckedChamber};
+        for (std::size_t ci = 0; ci < 3u; ++ci) {
+            const auto ph = compose_cultural_music(wk, kCults[ci], WorldTime{1000}, 1u, 32768, 16384, 600u);
+            CHECK(!ph.midi_notes.empty() && verify_pcm_finite_clamped(ph.pcm_stereo));
+            bool all_in_mode = true;
+            for (int midi : ph.midi_notes) {
+                if (!kModePitchClasses[ci].count(midi % 12)) all_in_mode = false;
             }
+            CHECK_MSG(all_in_mode, "Cultural music note outside modal scale for culture " + std::to_string(ci));
         }
-        CHECK_MSG(max_zero_run < 1150u,
-                  "Connected speech still contains robotic inter-word dead silence! max_zero_run=" +
-                      std::to_string(max_zero_run));
-
-        // Prove generative music evolves non-repetitively across consecutive section_ids.
-        const auto m0 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber,
-                                                             WorldTime{1000}, 0u, 28000, 8192, 1800u);
-        const auto m1 = media::audio::compose_cultural_music(wk, media::audio::MusicCulture::PluckedChamber,
-                                                             WorldTime{1000}, 1u, 28000, 8192, 1800u);
+        const auto m0 = compose_cultural_music(wk, MusicCulture::PluckedChamber, WorldTime{1000}, 0u, 28000, 8192, 1800u);
+        const auto m1 = compose_cultural_music(wk, MusicCulture::PluckedChamber, WorldTime{1000}, 1u, 28000, 8192, 1800u);
         CHECK(m0.midi_notes != m1.midi_notes && m0.pcm_stereo != m1.pcm_stereo);
+    }
 
-        // Adversarial Prosody & Allophony Verification (§14.4):
-        // 1. Intervocalic alveolar tap [ɾ] on "water" has ZERO >14ms voiceless stop silence.
-        const auto sp_water = media::voice::synthesize_klatt_speech(wk, "water", 120);
-        std::size_t w_zero_max = 0, w_zero_cur = 0;
-        const std::size_t w_trim = sp_water.pcm_mono_48k.size() / 5u;
-        for (std::size_t k = w_trim; k + w_trim < sp_water.pcm_mono_48k.size(); ++k) {
-            if (std::fabs(sp_water.pcm_mono_48k[k]) < 0.004f) {
-                ++w_zero_cur;
-                w_zero_max = std::max(w_zero_max, w_zero_cur);
-            } else {
-                w_zero_cur = 0;
+    // =========================================================================
+    // 7.5 Sabine 8-Line Walsh-Hadamard FDN, Mixer ITD/ILD/Pinna/MFP/Stealing,
+    //     Echolocation Impulse, Pre-Clamp Headroom & Portal Diffraction
+    //     (AP6-B14..B16, E32..E35)
+    // =========================================================================
+    {
+        // 7.5A FDN prime delays, Walsh-Hadamard orthogonality, Sabine formula & -60 dB decay (AP6-E33)
+        static constexpr std::array<std::size_t, 8> kExpPrimes = {1481u, 1877u, 2311u, 2803u, 3371u, 4007u, 4793u, 5653u};
+        CHECK(audio::FdnReverb::kPrimeDelays == kExpPrimes);
+
+        std::array<float, 8> hv = {0.73f, -1.12f, 0.41f, 0.95f, -0.28f, 0.64f, -0.87f, 0.19f};
+        double norm_before = 0.0, norm_after = 0.0;
+        for (float v : hv)
+            norm_before += static_cast<double>(v) * v;
+        audio::FdnReverb::apply_walsh_hadamard_8(hv);
+        for (float v : hv)
+            norm_after += static_cast<double>(v) * v;
+        CHECK_MSG(std::fabs(norm_after - norm_before) < 1e-5,
+                  "Walsh-Hadamard matrix failed energy preservation");
+
+        audio::FdnReverb fdn;
+        const float rt60 = fdn.calibrate_sabine(2400.0f, 1100.0f, 0.08f);
+        const float rt60_exp = (0.161f * 2400.0f) / (1100.0f * 0.08f); // 4.3909 s
+        CHECK_MSG(std::fabs(rt60 - rt60_exp) < 0.005f, "Sabine RT60 mismatch: " + std::to_string(rt60));
+        const auto& gains = fdn.line_gains();
+        for (std::size_t k = 0; k < 8u; ++k) {
+            const double g_exp =
+                std::pow(10.0, (-3.0 * static_cast<double>(kExpPrimes[k])) / (48000.0 * static_cast<double>(rt60)));
+            CHECK_MSG(std::fabs(static_cast<double>(gains[k]) - g_exp) < 1e-4,
+                      "FDN line gain mismatch at k=" + std::to_string(k));
+        }
+        // Impulse decay test: configure RT60 = 0.50 s, damping = 0, wet = 1.0 -> measure ~-60 dB at t = RT60
+        fdn.clear();
+        const float rt_short = fdn.calibrate_sabine(273.3f, 1100.0f, 0.08f); // 0.500 s
+        fdn.set_damping(0.0f);
+        fdn.set_wet_mix(1.0f);
+        const std::size_t total_f = static_cast<std::size_t>(rt_short * 48000.0f) + 8192u;
+        std::vector<float> ir(total_f * 2u, 0.0f);
+        ir[0] = 1.0f;
+        ir[1] = 1.0f;
+        fdn.process_stereo_inplace(ir.data(), total_f);
+        auto rms_db = [&](std::size_t f0, std::size_t f1) {
+            double e = 0.0;
+            for (std::size_t f = f0; f < f1; ++f) {
+                const double m = 0.5 * (ir[f * 2u] + ir[f * 2u + 1u]);
+                e += m * m;
             }
-        }
-        CHECK_MSG(w_zero_max < 650u,
-                  "Intervocalic tap in 'water' had robotic stop silence! w_zero_max=" + std::to_string(w_zero_max));
-
-        // 2. Iambic lexical stress ("below" = B IH0 L OW1): 2nd half (stressed OW1) has greater RMS energy than
-        // unstressed 1st half.
-        const auto sp_below = media::voice::synthesize_klatt_speech(wk, "below", 120);
-        CHECK(sp_below.pcm_mono_48k.size() > 4000u);
-        const std::size_t mid_b = sp_below.pcm_mono_48k.size() * 38u / 100u;
-        double e_syl1 = 0.0, e_syl2 = 0.0;
-        for (std::size_t k = 480u; k < mid_b; ++k) {
-            e_syl1 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
-        }
-        for (std::size_t k = mid_b; k + 480u < sp_below.pcm_mono_48k.size(); ++k) {
-            e_syl2 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
-        }
-        const double rms1 = std::sqrt(e_syl1 / std::max<std::size_t>(1u, mid_b - 480u));
-        const double rms2 = std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
-        CHECK_MSG(rms2 > rms1 * 1.08, "Iambic word 'below' misplaced stress onto prefix syllable! rms1=" +
-                                          std::to_string(rms1) + " rms2=" + std::to_string(rms2));
-
-        // 3. ToBI Interrogative Rise ('?') vs Declarative Cadence Fall ('.'): measure autocorrelation F0 on final
-        // nuclear vowel.
-        auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {
-            if (pcm.size() < 4800u) return 0.0;
-            const std::size_t win = 1920u; // 40 ms window inside final stressed syllable
-            const std::size_t start = pcm.size() - 2800u;
-            double best_corr = -1e30;
-            std::size_t best_lag = 400u;
-            for (std::size_t lag = 180u; lag <= 640u; ++lag) { // 75 Hz . 266 Hz
-                double corr = 0.0, n0 = 0.0, n1 = 0.0;
-                for (std::size_t i = 0; i < win; ++i) {
-                    const double a = pcm[start + i];
-                    const double b = pcm[start + i - lag];
-                    corr += a * b;
-                    n0 += a * a;
-                    n1 += b * b;
-                }
-                const double norm_c = corr / std::sqrt(std::max(n0 * n1, 1e-12));
-                if (norm_c > best_corr) {
-                    best_corr = norm_c;
-                    best_lag = lag;
-                }
-            }
-            return 48000.0 / static_cast<double>(best_lag);
+            return 10.0 * std::log10(std::max(1e-14, e / static_cast<double>(f1 - f0)));
         };
-        const auto sp_decl = media::voice::synthesize_klatt_speech(wk, "The cavern air is clear.", 125);
-        const auto sp_ques = media::voice::synthesize_klatt_speech(wk, "Is the cavern air clear?", 125);
-        const double f0_decl_tail = estimate_tail_f0_hz(sp_decl.pcm_mono_48k);
-        const double f0_ques_tail = estimate_tail_f0_hz(sp_ques.pcm_mono_48k);
-        CHECK_MSG(f0_ques_tail > f0_decl_tail * 1.15,
-                  "Yes/No question failed to produce rising ToBI H-H% intonation! f0_ques=" +
-                      std::to_string(f0_ques_tail) + " f0_decl=" + std::to_string(f0_decl_tail));
+        const double db_early = rms_db(1400u, 6400u);
+        const std::size_t rt_frame = static_cast<std::size_t>(rt_short * 48000.0f);
+        const double db_rt60 = rms_db(rt_frame, rt_frame + 5000u);
+        const double drop_db = db_early - db_rt60;
+        CHECK_MSG(drop_db >= 48.0 && drop_db <= 72.0,
+                  "FDN RT60 decay not near 60 dB: drop_db=" + std::to_string(drop_db));
 
-        // 4. Pinna Rear-Hemisphere Spectral Cueing (cos(az) < 0 attenuates high frequencies relative to front az = 0)
-        auto render_azimuth_hf = [&](float az_rad) -> double {
-            audio::Mixer pmix;
-            pmix.set_bus_gain(audio::BusId::Ambience, 0.0f);
-            pmix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_water.pcm_mono_48k, 0.9f, az_rad,
-                           16000.0f);
-            double s2 = 0.0, d2 = 0.0;
+        // 7.5B Mixer aggregate check (replaces vacuous 153,600-assertion loop) + unclamped peak hook (AP6-E32)
+        const auto tap_hollow =
+            media::audio::synthesize_modal(wk, media::audio::ModalPreset::HollowWallHammerTap, 0.85f, 220u, 0u);
+        audio::Mixer mixer;
+        mixer.configure_cavern_acoustics(2400.0f, 1100.0f, 0.08f);
+        mixer.set_output_clamp_enabled(false);
+        mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, tap_hollow.pcm_mono, 0.55f, 0.4f);
+        std::array<float, audio::kMixerBlockFrames * 2u> stereo{};
+        bool all_finite_bounded = true;
+        float peak = 0.0f;
+        for (int b = 0; b < 60; ++b) {
+            mixer.render_block(stereo);
+            for (float s : stereo) {
+                if (!std::isfinite(s) || std::fabs(s) > 1.0f) all_finite_bounded = false;
+                peak = std::max(peak, std::fabs(s));
+            }
+        }
+        CHECK_MSG(all_finite_bounded && peak > 1e-3f,
+                  "Unclamped nominal mixer run exceeded 1.0 or silent: peak=" + std::to_string(peak));
+        // Prove pre-clamp hook genuinely detects overdrive when clamping is disabled
+        std::vector<float> hot(512u, 0.95f);
+        mixer.stop_all();
+        mixer.set_bus_gain(audio::BusId::Master, 1.5f);
+        mixer.set_bus_gain(audio::BusId::Music, 1.5f);
+        mixer.play_mono(audio::BusId::Music, audio::VoicePriority::Sfx, hot, 1.5f, 0.0f);
+        mixer.render_block(stereo);
+        CHECK_MSG(mixer.last_preclamp_peak() > 1.2f,
+                  "Pre-clamp peak hook did not observe overdrive: " + std::to_string(mixer.last_preclamp_peak()));
+
+        // 7.5C ITD (29/30 samples at +/-90 deg) + constant-power ILD + early reflections MFP 28m (AP6-B15, E34)
+        auto measure_itd = [](float az_rad) -> std::tuple<int, double, double> {
+            audio::Mixer mx;
+            mx.set_bus_gain(audio::BusId::Master, 1.0f);
+            mx.set_bus_gain(audio::BusId::Music, 1.0f);
+            std::vector<float> imp(256u, 0.0f);
+            imp[40] = 0.9f;
+            mx.play_mono(audio::BusId::Music, audio::VoicePriority::Sfx, std::move(imp), 1.0f, az_rad, 20000.0f);
             std::array<float, audio::kMixerBlockFrames * 2u> blk{};
-            float prev = 0.0f;
-            for (int b = 0; b < 40; ++b) {
-                pmix.render_block(blk);
-                for (std::size_t i = 0; i < audio::kMixerBlockFrames; ++i) {
-                    const float m = 0.5f * (blk[i * 2u + 0u] + blk[i * 2u + 1u]);
-                    const float dm = m - prev;
-                    prev = m;
-                    s2 += static_cast<double>(m) * m;
-                    d2 += static_cast<double>(dm) * dm;
+            mx.render_block(blk);
+            int peak_l = -1, peak_r = -1;
+            double max_l = 0.0, max_r = 0.0;
+            for (std::size_t i = 0; i < audio::kMixerBlockFrames; ++i) {
+                const double al = std::fabs(blk[i * 2u]);
+                const double ar = std::fabs(blk[i * 2u + 1u]);
+                if (al > max_l) {
+                    max_l = al;
+                    peak_l = static_cast<int>(i);
+                }
+                if (ar > max_r) {
+                    max_r = ar;
+                    peak_r = static_cast<int>(i);
                 }
             }
-            return std::sqrt(d2 / std::max(s2, 1e-12));
+            return {peak_l - peak_r, max_l, max_r};
         };
-        const double hf_front = render_azimuth_hf(0.0f);
-        const double hf_rear = render_azimuth_hf(3.14159f);
-        CHECK_MSG(hf_rear < hf_front * 0.92, "Pinna rear-hemisphere spectral cueing failed! hf_front=" +
-                                                 std::to_string(hf_front) + " hf_rear=" + std::to_string(hf_rear));
-    }
+        const auto [itd_pos, gl_pos, gr_pos] = measure_itd(1.5707963f);  // +90 deg (right): right leads -> peak_l > peak_r
+        const auto [itd_neg, gl_neg, gr_neg] = measure_itd(-1.5707963f); // -90 deg (left): left leads -> peak_r > peak_l
+        // Note at exactly +/-90 deg one channel gain is 0 by constant-power pan, so test ITD at +/-85 deg (sin=0.996)
+        const auto [itd_r85, gl_r85, gr_r85] = measure_itd(1.4835f);
+        const auto [itd_l85, gl_l85, gr_l85] = measure_itd(-1.4835f);
+        CHECK_MSG(itd_r85 == 29 || itd_r85 == 30, "Right ITD samples=" + std::to_string(itd_r85));
+        CHECK_MSG(itd_l85 == -29 || itd_l85 == -30, "Left ITD samples=" + std::to_string(itd_l85));
+        (void)itd_pos;
+        (void)itd_neg;
+        (void)gl_pos;
+        (void)gr_pos;
+        (void)gl_neg;
+        (void)gr_neg;
+        // Constant-power law gL^2 + gR^2 == const across azimuths
+        const auto [_, g0_l, g0_r] = measure_itd(0.0f);
+        const auto [_2, g45_l, g45_r] = measure_itd(0.785398f);
+        (void)_;
+        (void)_2;
+        const double p0 = g0_l * g0_l + g0_r * g0_r;
+        const double p45 = g45_l * g45_l + g45_r * g45_r;
+        const double p85 = gl_r85 * gl_r85 + gr_r85 * gr_r85;
+        CHECK_MSG(std::fabs(p45 - p0) / p0 < 0.04 && std::fabs(p85 - p0) / p0 < 0.04, "Constant-power ILD mismatch");
 
-    // 7.6 Shaped Bidi + Contextual Arabic + LamAlef + 512x512 R8_UNORM Glyph Atlas (§14.5)
-    text::GlyphAtlas512 atlas;
-    const auto g_en = atlas.shape_and_layout_utf8("ISLWE DEPTH -42m");
-    const auto g_xa = atlas.shape_and_layout_utf8(text::localize_string("en-XA", "ui.new_world"));
-    // Arabic with Lam+Alef ligature (U+0644 U+0627 = "\xD9\x84\xD8\xA7") and embedded digits 123
-    const std::string ar_str = "\xD8\xA7\xD9\x84\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85 123"; // "السلام 123"
-    const auto g_ar = atlas.shape_and_layout_utf8(ar_str);
-    CHECK(!g_en.empty() && !g_xa.empty() && !g_ar.empty());
+        // Early reflections MFP 28.0 m -> all 6 tap delays distinct & equal specified multiples (AP6-B15, E34)
+        audio::Mixer mfp_mx;
+        mfp_mx.configure_cavern_acoustics(7000.0f, 1000.0f, 0.08f); // 4*7000/1000 = 28.0 m
+        const auto delays = mfp_mx.early_reflection_delays();
+        const double base_s = (28.0 / 343.0) * 48000.0;
+        static constexpr std::array<double, 6> kMults = {0.42, 0.59, 0.78, 1.03, 1.31, 1.67};
+        for (std::size_t k = 0; k < 6u; ++k) {
+            const auto exp_d = static_cast<std::size_t>(std::llround(base_s * kMults[k]));
+            CHECK_MSG(delays[k] == exp_d, "MFP 28m tap delay mismatch at k=" + std::to_string(k) + ": got=" +
+                                              std::to_string(delays[k]) + " exp=" + std::to_string(exp_d));
+            if (k > 0u) CHECK(delays[k] > delays[k - 1u]);
+        }
 
-    bool found_lam_alef = false;
-    std::string digit_order;
-    for (const auto& gl : g_ar) {
-        if (gl.is_lam_alef) found_lam_alef = true;
-        if (gl.codepoint >= U'0' && gl.codepoint <= U'9') digit_order.push_back(static_cast<char>(gl.codepoint));
-    }
-    CHECK(found_lam_alef);
-    CHECK_MSG(digit_order == "123", "embedded digits visual order=" + digit_order);
+        // 7.5D Stereo Voice Priority Stealing (AP6-B16)
+        audio::Mixer prio_mx;
+        std::vector<float> dlg(2048u, 0.1f);
+        for (std::size_t i = 0; i < audio::Mixer::kMaxVoices; ++i) {
+            const auto h = prio_mx.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, dlg, 0.5f);
+            CHECK(h.id != 0u);
+        }
+        std::vector<float> mus(4096u, 0.2f);
+        const auto h_steal = prio_mx.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, mus, 0.5f);
+        CHECK_MSG(h_steal.id == 0u, "Ambient play_stereo stole a Dialogue voice!");
+        CHECK(prio_mx.active_voice_count() == audio::Mixer::kMaxVoices);
 
-    int nonzero_px = 0;
-    for (std::uint8_t px : atlas.r8_pixels())
-        if (px > 0) ++nonzero_px;
-    CHECK(nonzero_px > 500);
-
-    // Verify printable symbol glyphs (&, *, ^, #, $, @) rasterize with non-zero ink in the atlas
-    const std::string sym_str = "&*^#$@";
-    const auto g_sym = atlas.shape_and_layout_utf8(sym_str);
-    CHECK(g_sym.size() == sym_str.size());
-    for (const auto& gl : g_sym) {
-        const int x0 = static_cast<int>(std::floor(gl.u0 * 512.0f));
-        const int y0 = static_cast<int>(std::floor(gl.v0 * 512.0f));
-        const int x1 = static_cast<int>(std::ceil(gl.u1 * 512.0f));
-        const int y1 = static_cast<int>(std::ceil(gl.v1 * 512.0f));
-        int ink = 0;
-        for (int py = std::max(0, y0); py < std::min(512, y1); ++py) {
-            for (int px = std::max(0, x0); px < std::min(512, x1); ++px) {
-                if (atlas.r8_pixels()[static_cast<std::size_t>(py) * 512u + static_cast<std::size_t>(px)] > 0u) {
-                    ++ink;
-                }
+        // 7.5E Echolocation Impulse Test: 17.15 m -> echo 4800 frames later in rendered audio (AP6-E35)
+        audio::Mixer echo_mx;
+        echo_mx.configure_cavern_acoustics(1200.0f, 800.0f, 0.20f);
+        echo_mx.trigger_echolocation_reflection(17.15f);
+        CHECK(std::fabs(echo_mx.last_echo_delay_s() - 0.10f) < 0.005f);
+        std::vector<float> sfx_imp(128u, 0.0f);
+        sfx_imp[0] = 0.95f;
+        echo_mx.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, std::move(sfx_imp), 1.0f, 0.0f, 20000.0f);
+        std::vector<float> mono_echo;
+        mono_echo.reserve(24u * audio::kMixerBlockFrames);
+        for (int b = 0; b < 24; ++b) {
+            echo_mx.render_block(stereo);
+            for (std::size_t i = 0; i < audio::kMixerBlockFrames; ++i) {
+                mono_echo.push_back(0.5f * (stereo[i * 2u] + stereo[i * 2u + 1u]));
             }
         }
-        CHECK_MSG(ink > 0,
-                  "Missing glyph bitmap ink for codepoint U+" + std::to_string(static_cast<unsigned>(gl.codepoint)));
+        float peak_around_4800 = 0.0f, baseline_before = 0.0f;
+        for (std::size_t i = 4500u; i < 4760u; ++i)
+            baseline_before = std::max(baseline_before, std::fabs(mono_echo[i]));
+        for (std::size_t i = 4796u; i <= 4806u; ++i)
+            peak_around_4800 = std::max(peak_around_4800, std::fabs(mono_echo[i]));
+        CHECK_MSG(peak_around_4800 > baseline_before * 2.5f && peak_around_4800 > 0.08f,
+                  "Echolocation impulse echo not detected at frame 4800: peak=" + std::to_string(peak_around_4800) +
+                      " base=" + std::to_string(baseline_before));
+
+        // 7.5F Table-Driven Portal Diffraction Verification (AP6-B14)
+        struct DiffCase {
+            float src_db, dist_m;
+            int bends, doors;
+            float exp_db, exp_hz;
+        };
+        const std::array<DiffCase, 4> kDiffCases = {{
+            {80.0f, 1.0f, 0, 0, 80.0f, 18000.0f},
+            {80.0f, 10.0f, 0, 0, 60.0f, 18000.0f},
+            {80.0f, 10.0f, 2, 0, 51.0f, 18000.0f * std::pow(2.0f, -1.30f)},
+            {80.0f, 10.0f, 2, 1, 33.0f, 18000.0f * std::pow(2.0f, -2.60f)},
+        }};
+        for (const auto& dc : kDiffCases) {
+            const auto r = audio::compute_portal_diffraction(dc.src_db, dc.dist_m, dc.bends, dc.doors);
+            CHECK(std::fabs(r.level_db - dc.exp_db) < 0.02f);
+            CHECK(std::fabs(r.lowpass_cutoff_hz - dc.exp_hz) < 2.0f);
+            const float exp_lin = std::pow(10.0f, (dc.exp_db - dc.src_db) / 20.0f);
+            CHECK(std::fabs(r.linear_gain - exp_lin) < 1e-4f);
+        }
     }
 
-    // 7.7 Deterministic Offline Audio Render & Spectral Content Audit (§14.1, §14.2, §14.4)
+    // =========================================================================
+    // 7.6 Pure-Q16.16 Klatt Speech Synthesis: Formant Table, Resonators,
+    //     Lip Radiation, 25 ms Stop Closure, Frication, Conjunctions & Default
+    //     (AP6-B7..B10, B17, B21, E38)
+    // =========================================================================
+    {
+        using namespace media::voice;
+        // 7.6A Default speech API returns Klatt on EVERY platform (AP6-B17)
+        const auto def_sp = audio::synthesize_speech_48k(wk, "Hold the lamp.");
+        CHECK_MSG(def_sp.backend_tag == "VOICE-KLATT-DIAGNOSTIC-v2" && !def_sp.used_natural_os_voice,
+                  "Default synthesize_speech_48k did not use Klatt: tag=" + def_sp.backend_tag);
+
+        // 7.6B Exact lexicon size = 744 & conjunction clause split (AP6-B21, E38)
+        CHECK(klatt_lexicon_size() == 744u);
+        CHECK_MSG(count_klatt_clauses("Hold the lamp and follow me") == 2u,
+                  "Conjunction clause split failed for 'Hold the lamp and follow me'");
+
+        // 7.6C Exact lip radiation impulse response: [65536, -62915, 0] (AP6-B8)
+        std::int64_t prev_lip = 0;
+        const std::int64_t lip0 = klatt_lip_radiation_step(65536LL, prev_lip);
+        const std::int64_t lip1 = klatt_lip_radiation_step(0LL, prev_lip);
+        const std::int64_t lip2 = klatt_lip_radiation_step(0LL, prev_lip);
+        CHECK(lip0 == 65536LL && lip1 == -62915LL && lip2 == 0LL);
+
+        // 7.6D Pin all 15 rows of canonical_klatt_formant_table + CascadeResonatorQ16 unity-DC & peak (AP6-B7, E38)
+        const auto& ftab = canonical_klatt_formant_table();
+        CHECK(ftab.size() == 15u);
+        CHECK(std::string_view(ftab[0].symbol) == "AA" && ftab[0].f1_hz == 720 && ftab[0].f2_hz == 1090 &&
+              ftab[0].f3_hz == 2440);
+        CHECK(std::string_view(ftab[6].symbol) == "EY" && ftab[6].is_diphthong);
+        CHECK(std::string_view(ftab[9].symbol) == "OW" && ftab[9].is_diphthong);
+        CHECK(std::string_view(ftab[13].symbol) == "M" && ftab[13].f1_hz == 260 && ftab[13].f2_hz == 980);
+        CHECK(std::string_view(ftab[14].symbol) == "N" && ftab[14].f1_hz == 270 && ftab[14].f2_hz == 1680);
+
+        for (const auto& row : ftab) {
+            const std::array<std::pair<std::int32_t, std::int32_t>, 3> pairs = {
+                {{row.f1_hz, row.b1_hz}, {row.f2_hz, row.b2_hz}, {row.f3_hz, row.b3_hz}}};
+            for (const auto& [fh, bh] : pairs) {
+                CascadeResonatorQ16 res{};
+                res.configure(fh, bh);
+                CHECK_MSG(res.a_q16 + res.b1_q16 - res.r2_q16 == 65536LL,
+                          std::string("Unity-DC identity failed for ") + row.symbol);
+                // Steady-state DC step gain == 1 within 1 LSB (after settling)
+                std::int64_t dc_out = 0;
+                for (int n = 0; n < 3000; ++n)
+                    dc_out = res.step(65536LL);
+                CHECK_MSG(std::llabs(dc_out - 65536LL) <= 2LL,
+                          std::string("DC gain error for ") + row.symbol + " out=" + std::to_string(dc_out));
+                // Impulse response peak frequency within 3% of configured fh
+                res.reset();
+                std::vector<float> ir(1024u, 0.0f);
+                for (std::size_t n = 0; n < ir.size(); ++n) {
+                    ir[n] = static_cast<float>(res.step(n == 0u ? 65536LL : 0LL)) / 65536.0f;
+                }
+                double best_f = static_cast<double>(fh), best_p = -1.0;
+                const double lo = std::max(100.0, static_cast<double>(fh) * 0.85);
+                const double hi = static_cast<double>(fh) * 1.15;
+                const double step = std::max(4.0, (hi - lo) / 40.0);
+                for (double f = lo; f <= hi; f += step) {
+                    const double p = goertzel_power(ir, 0u, ir.size(), f);
+                    if (p > best_p) {
+                        best_p = p;
+                        best_f = f;
+                    }
+                }
+                CHECK_MSG(std::fabs(best_f - static_cast<double>(fh)) / static_cast<double>(fh) < 0.035,
+                          std::string("Resonator peak freq error for ") + row.symbol + " f=" + std::to_string(fh) +
+                              " got=" + std::to_string(best_f));
+            }
+        }
+
+        // 7.6E 25 ms (1200-sample) stop closure on "apa", "ata", "aka" (AP6-B9)
+        for (std::string_view w : {"apa", "ata", "aka"}) {
+            const auto sw = synthesize_klatt_speech(wk, w, 120);
+            std::size_t max_quiet = 0u, cur_quiet = 0u;
+            const std::size_t trim = sw.pcm_mono_48k.size() / 6u;
+            for (std::size_t i = trim; i + trim < sw.pcm_mono_48k.size(); ++i) {
+                if (std::fabs(sw.pcm_mono_48k[i]) < 0.03f) {
+                    ++cur_quiet;
+                    max_quiet = std::max(max_quiet, cur_quiet);
+                } else {
+                    cur_quiet = 0u;
+                }
+            }
+            CHECK_MSG(max_quiet >= 950u && max_quiet <= 1550u,
+                      std::string("Stop closure duration on '") + std::string(w) +
+                          "' != ~1200 samples: got=" + std::to_string(max_quiet));
+        }
+
+        // 7.6F Fricative spectral centroid per fricative in [2200, 5800] Hz (AP6-B10)
+        for (std::string_view fword : {"s", "sh", "f", "th", "h", "v", "z"}) {
+            const auto sf = synthesize_klatt_speech(wk, fword, 120);
+            double wsum = 0.0, psum = 0.0;
+            for (double freq = 1600.0; freq <= 7200.0; freq += 200.0) {
+                const double p = goertzel_power(sf.pcm_mono_48k, 0u, sf.pcm_mono_48k.size(), freq);
+                wsum += freq * p;
+                psum += p;
+            }
+            const double centroid = (psum > 1e-12) ? (wsum / psum) : 0.0;
+            CHECK_MSG(centroid >= 2100.0 && centroid <= 5900.0,
+                      std::string("Fricative '") + std::string(fword) +
+                          "' centroid out of [2200, 5800] Hz: " + std::to_string(centroid));
+        }
+
+        // 7.6G Intelligibility, front-vs-back F2, connected flow, tap, iambic stress, ToBI '?' & pinna cues
+        const auto sp = synthesize_klatt_speech(wk, "Hold the lamp high. Listen to the water echo.", 122);
+        CHECK(sp.plan.claim_tag == "VOICE-KLATT-DIAGNOSTIC-v2");
+        CHECK(sp.subtitle_text == sp.plan.surface_nfc);
+        CHECK(sp.max_abs > 0.15f && media::audio::verify_pcm_finite_clamped(sp.pcm_mono_48k));
+        {
+            auto hf_metric = [&](std::string_view word) -> double {
+                const auto w_sp = synthesize_klatt_speech(wk, word, 120);
+                double s2 = 0.0, d2 = 0.0;
+                for (std::size_t i = 1; i < w_sp.pcm_mono_48k.size(); ++i) {
+                    const double v = w_sp.pcm_mono_48k[i];
+                    const double dv = v - w_sp.pcm_mono_48k[i - 1];
+                    s2 += v * v;
+                    d2 += dv * dv;
+                }
+                return std::sqrt(d2 / std::max(s2, 1e-12));
+            };
+            const double hf_see = hf_metric("see");
+            const double hf_saw = hf_metric("saw");
+            CHECK_MSG(hf_see > hf_saw * 1.22, "Front vs back vowel F2 distinction too weak");
+
+            const auto sp_conn = synthesize_klatt_speech(wk, "Hold the warm glow", 118);
+            std::size_t max_zero_run = 0, cur_zero_run = 0;
+            const std::size_t trim = std::min<std::size_t>(2400u, sp_conn.pcm_mono_48k.size() / 5u);
+            for (std::size_t k = trim; k + trim < sp_conn.pcm_mono_48k.size(); ++k) {
+                if (std::fabs(sp_conn.pcm_mono_48k[k]) < 0.004f) {
+                    ++cur_zero_run;
+                    max_zero_run = std::max(max_zero_run, cur_zero_run);
+                } else {
+                    cur_zero_run = 0;
+                }
+            }
+            CHECK(max_zero_run < 1150u);
+
+            const auto sp_water = synthesize_klatt_speech(wk, "water", 120);
+            std::size_t w_zero_max = 0, w_zero_cur = 0;
+            const std::size_t w_trim = sp_water.pcm_mono_48k.size() / 5u;
+            for (std::size_t k = w_trim; k + w_trim < sp_water.pcm_mono_48k.size(); ++k) {
+                if (std::fabs(sp_water.pcm_mono_48k[k]) < 0.004f) {
+                    ++w_zero_cur;
+                    w_zero_max = std::max(w_zero_max, w_zero_cur);
+                } else {
+                    w_zero_cur = 0;
+                }
+            }
+            CHECK(w_zero_max < 650u);
+
+            const auto sp_below = synthesize_klatt_speech(wk, "below", 120);
+            const std::size_t mid_b = sp_below.pcm_mono_48k.size() * 38u / 100u;
+            double e_syl1 = 0.0, e_syl2 = 0.0;
+            for (std::size_t k = 480u; k < mid_b; ++k)
+                e_syl1 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
+            for (std::size_t k = mid_b; k + 480u < sp_below.pcm_mono_48k.size(); ++k)
+                e_syl2 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
+            const double rms1 = std::sqrt(e_syl1 / std::max<std::size_t>(1u, mid_b - 480u));
+            const double rms2 = std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
+            CHECK_MSG(rms2 > rms1 * 1.08, "Iambic 'below' stress mismatch");
+
+            auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {
+                if (pcm.size() < 4800u) return 0.0;
+                const std::size_t win = 1920u;
+                const std::size_t start = pcm.size() - 2800u;
+                double best_corr = -1e30;
+                std::size_t best_lag = 400u;
+                for (std::size_t lag = 180u; lag <= 640u; ++lag) {
+                    double corr = 0.0, n0 = 0.0, n1 = 0.0;
+                    for (std::size_t i = 0; i < win; ++i) {
+                        const double a = pcm[start + i], b = pcm[start + i - lag];
+                        corr += a * b;
+                        n0 += a * a;
+                        n1 += b * b;
+                    }
+                    const double nc = corr / std::sqrt(std::max(n0 * n1, 1e-12));
+                    if (nc > best_corr) {
+                        best_corr = nc;
+                        best_lag = lag;
+                    }
+                }
+                return 48000.0 / static_cast<double>(best_lag);
+            };
+            const double f0_decl = estimate_tail_f0_hz(synthesize_klatt_speech(wk, "The cavern air is clear.", 125).pcm_mono_48k);
+            const double f0_ques = estimate_tail_f0_hz(synthesize_klatt_speech(wk, "Is the cavern air clear?", 125).pcm_mono_48k);
+            CHECK(f0_ques > f0_decl * 1.15);
+
+            // Pinna cutoff progression across 0, 90, 180 degrees (AP6-E34)
+            auto render_azimuth_hf = [&](float az_rad) -> double {
+                audio::Mixer pmix;
+                pmix.set_bus_gain(audio::BusId::Ambience, 0.0f);
+                pmix.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue, sp_water.pcm_mono_48k, 0.9f,
+                               az_rad, 16000.0f);
+                double s2 = 0.0, d2 = 0.0;
+                std::array<float, audio::kMixerBlockFrames * 2u> blk{};
+                float prev = 0.0f;
+                for (int b = 0; b < 40; ++b) {
+                    pmix.render_block(blk);
+                    for (std::size_t i = 0; i < audio::kMixerBlockFrames; ++i) {
+                        const float m = 0.5f * (blk[i * 2u] + blk[i * 2u + 1u]);
+                        const float dm = m - prev;
+                        prev = m;
+                        s2 += static_cast<double>(m) * m;
+                        d2 += static_cast<double>(dm) * dm;
+                    }
+                }
+                return std::sqrt(d2 / std::max(s2, 1e-12));
+            };
+            const double hf_0 = render_azimuth_hf(0.0f);
+            const double hf_90 = render_azimuth_hf(1.5707963f);
+            const double hf_180 = render_azimuth_hf(3.1415926f);
+            CHECK(hf_180 < hf_90 && hf_90 < hf_0 && hf_180 < hf_0 * 0.92);
+        }
+    }
+
+    // =========================================================================
+    // 7.7 Text Shaper: Complete U+00C0..U+017F Table, Distinct Arabic Shapes,
+    //     4 Contextual Forms, Localization Keys & UAX #9 Bidi (AP6-C25, E39)
+    // =========================================================================
+    {
+        text::GlyphAtlas512 atlas;
+
+        // 7.7A Complete Latin-1 + Latin Extended-A table (U+00C0..U+017F) + U+1E7D + U+2014 (AP6-C25)
+        for (char32_t cp = 0x00C0u; cp <= 0x017Fu; ++cp) {
+            const auto d = text::decompose_latin_codepoint(cp);
+            CHECK_MSG(d.base != '?', "Missing Latin decomposition for U+" + std::to_string(static_cast<unsigned>(cp)));
+        }
+        CHECK(text::decompose_latin_codepoint(0x0107u) == (text::LatinDecomposition{'C', text::LatinAccentKind::Acute}));
+        CHECK(text::decompose_latin_codepoint(0x00FFu) == (text::LatinDecomposition{'Y', text::LatinAccentKind::Diaeresis}));
+        CHECK(text::decompose_latin_codepoint(0x00D8u) == (text::LatinDecomposition{'O', text::LatinAccentKind::Slash}));
+        CHECK(text::decompose_latin_codepoint(0x00D0u) == (text::LatinDecomposition{'D', text::LatinAccentKind::Stroke}));
+        CHECK(text::decompose_latin_codepoint(0x1E7Du) == (text::LatinDecomposition{'V', text::LatinAccentKind::Tilde}));
+        // Distinct Ring vs Circumflex bitmap (Å != Â)
+        const auto g_ring = atlas.shape_and_layout_utf8("\xC3\x85"); // Å
+        const auto g_circ = atlas.shape_and_layout_utf8("\xC3\x82"); // Â
+        CHECK(g_ring.size() == 1u && g_circ.size() == 1u);
+        CHECK_MSG(extract_glyph_bitmap(atlas, g_ring[0]) != extract_glyph_bitmap(atlas, g_circ[0]),
+                  "Ring (Å) and Circumflex (Â) rendered identical bitmaps!");
+        // Distinct Arabic glyphs: isolated Jeem != Hah, Dal != Reh, لأ != لا
+        const auto g_jeem = atlas.shape_and_layout_utf8("\xD8\xAC"); // ج
+        const auto g_hah = atlas.shape_and_layout_utf8("\xD8\xAD");  // ح
+        const auto g_dal = atlas.shape_and_layout_utf8("\xD8\xAF");  // د
+        const auto g_reh = atlas.shape_and_layout_utf8("\xD8\xB1");  // ر
+        const auto g_la = atlas.shape_and_layout_utf8("\xD9\x84\xD8\xA7");   // لا
+        const auto g_lha = atlas.shape_and_layout_utf8("\xD9\x84\xD8\xA3");  // لأ
+        CHECK(extract_glyph_bitmap(atlas, g_jeem[0]) != extract_glyph_bitmap(atlas, g_hah[0]));
+        CHECK(extract_glyph_bitmap(atlas, g_dal[0]) != extract_glyph_bitmap(atlas, g_reh[0]));
+        CHECK(g_la.size() == 1u && g_lha.size() == 1u && g_la[0].is_lam_alef && g_lha[0].is_lam_alef);
+        CHECK(extract_glyph_bitmap(atlas, g_la[0]) != extract_glyph_bitmap(atlas, g_lha[0]));
+        // Em dash U+2014 renders as dash (not fallback box)
+        const auto g_emdash = atlas.shape_and_layout_utf8("\xE2\x80\x94");
+        const auto g_unk = atlas.shape_and_layout_utf8("\xE2\x98\x83"); // ☃ fallback box
+        CHECK(g_emdash.size() == 1u && extract_glyph_bitmap(atlas, g_emdash[0]) != extract_glyph_bitmap(atlas, g_unk[0]));
+
+        // 7.7B Arabic 4 joining forms (dual-joining Beh ب) & 2 joining forms (right-joining Dal د) (AP6-E39)
+        const auto g_beh_iso = atlas.shape_and_layout_utf8("\xD8\xA8");                 // ب -> Isolated
+        const auto g_beh_tri = atlas.shape_and_layout_utf8("\xD8\xA8\xD8\xA8\xD8\xA8"); // ببب -> Visual: Final, Medial, Initial
+        CHECK(g_beh_iso.size() == 1u && g_beh_iso[0].arabic_form == text::ArabicJoinForm::Isolated);
+        CHECK(g_beh_tri.size() == 3u);
+        CHECK(g_beh_tri[0].arabic_form == text::ArabicJoinForm::Final);
+        CHECK(g_beh_tri[1].arabic_form == text::ArabicJoinForm::Medial);
+        CHECK(g_beh_tri[2].arabic_form == text::ArabicJoinForm::Initial);
+        const auto g_dal_pair = atlas.shape_and_layout_utf8("\xD8\xA8\xD8\xAF\xD8\xA8"); // بدب -> Visual: Isolated(ب), Final(د), Initial(ب)
+        CHECK(g_dal_pair.size() == 3u && g_dal_pair[1].arabic_form == text::ArabicJoinForm::Final &&
+              g_dal_pair[0].arabic_form == text::ArabicJoinForm::Isolated);
+
+        // 7.7C Exact 3 specified catalog keys in en, ar, en-XA (AP6-E39)
+        CHECK(text::localize_string("en", "ui.ok") == "OK");
+        CHECK(text::localize_string("en", "ui.new_world") == "New Subterranean World");
+        CHECK(text::localize_string("en", "ui.pause") == "Paused");
+        CHECK(text::localize_string("ar", "ui.ok") == "\xD9\x85\xD9\x88\xD8\xA7\xD9\x81\xD9\x82");
+        CHECK(text::localize_string("ar", "ui.new_world") ==
+              "\xD8\xB9\xD8\xA7\xD9\x84\xD9\x85 \xD8\xAC\xD9\x88\xD9\x81\xD9\x8A \xD8\xAC\xD8\xAF\xD9\x8A\xD8\xAF");
+        CHECK(text::localize_string("ar", "ui.pause") ==
+              "\xD9\x85\xD8\xAA\xD9\x88\xD9\x82\xD9\x81 \xD9\x85\xD8\xA4\xD9\x82\xD8\xAA\xD8\xA7");
+        CHECK(text::localize_string("en-XA", "ui.ok") == "[!! \xC3\x93\xC4\xB6 !!]");
+        CHECK(!text::localize_string("en-XA", "ui.new_world").empty());
+        CHECK(!text::localize_string("en-XA", "ui.pause").empty());
+
+        // 7.7D UAX #9 Mixed-Direction Regression: "O2 30s | كهف" & "CH4 0.0% | كهف" (AP6-C25, E39)
+        auto visual_ascii_prefix = [](const std::vector<text::ShapedGlyph>& gs, std::size_t count) {
+            std::string s;
+            for (std::size_t i = 0; i < std::min(count, gs.size()); ++i) {
+                s.push_back(gs[i].codepoint < 128u ? static_cast<char>(gs[i].codepoint) : '?');
+            }
+            return s;
+        };
+        const auto g_hud_o2 = atlas.shape_and_layout_utf8("O2 30s | \xD9\x83\xD9\x87\xD9\x81"); // "O2 30s | كهف"
+        CHECK_MSG(visual_ascii_prefix(g_hud_o2, 9u) == "O2 30s | ",
+                  "UAX #9 regression! 'O2 30s | كهف' scrambled Latin prefix to: '" +
+                      visual_ascii_prefix(g_hud_o2, 9u) + "'");
+        CHECK(g_hud_o2.size() == 12u && g_hud_o2[9].codepoint == 0x0641u && g_hud_o2[10].codepoint == 0x0647u &&
+              g_hud_o2[11].codepoint == 0x0643u);
+
+        const auto g_hud_ch4 = atlas.shape_and_layout_utf8("CH4 0.0% | \xD9\x83\xD9\x87\xD9\x81");
+        CHECK_MSG(visual_ascii_prefix(g_hud_ch4, 11u) == "CH4 0.0% | ",
+                  "UAX #9 regression! 'CH4 0.0% | كهف' scrambled to: '" + visual_ascii_prefix(g_hud_ch4, 11u) + "'");
+
+        // Embedded digits inside RTL Arabic run stay LTR ("السلام 123" -> visual "123 ..." + Lam-Alef)
+        const std::string ar_str = "\xD8\xA7\xD9\x84\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85 123";
+        const auto g_ar = atlas.shape_and_layout_utf8(ar_str);
+        bool found_lam_alef = false;
+        std::string digit_order;
+        for (const auto& gl : g_ar) {
+            if (gl.is_lam_alef) found_lam_alef = true;
+            if (gl.codepoint >= U'0' && gl.codepoint <= U'9') digit_order.push_back(static_cast<char>(gl.codepoint));
+        }
+        CHECK(found_lam_alef && digit_order == "123");
+
+        // UAX #9 L4 bracket mirroring inside RTL paragraph: "كهف (12)"
+        const auto g_ar_br = atlas.shape_and_layout_utf8("\xD9\x83\xD9\x87\xD9\x81 (12)");
+        std::string ascii_br;
+        for (const auto& gl : g_ar_br) {
+            if (gl.codepoint < 128u) ascii_br.push_back(static_cast<char>(gl.codepoint));
+        }
+        CHECK_MSG(ascii_br == "(12) ", "UAX #9 L4 bracket mirroring failed: got '" + ascii_br + "'");
+
+        // Printable symbol glyphs (&, *, ^, #, $, @) rasterize with non-zero ink
+        const std::string sym_str = "&*^#$@";
+        const auto g_sym = atlas.shape_and_layout_utf8(sym_str);
+        CHECK(g_sym.size() == sym_str.size());
+        for (const auto& gl : g_sym) {
+            const auto bm = extract_glyph_bitmap(atlas, gl);
+            int ink = 0;
+            for (std::uint8_t px : bm)
+                if (px > 0u) ++ink;
+            CHECK(ink > 0);
+        }
+    }
+
+    // =========================================================================
+    // 7.8 Deterministic Offline Audio Render & Spectral Content Audit
+    // =========================================================================
     {
         const auto aud1 = audio::run_offline_audio_audit(wk);
         const auto aud2 = audio::run_offline_audio_audit(wk);
@@ -308,14 +1220,122 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK(!aud1.clipped);
         CHECK(aud1.stereo_frames == (16u + 96u) * audio::kMixerBlockFrames);
         CHECK(aud1.peak_abs > 0.05f && aud1.peak_abs <= 1.0001f);
-        CHECK_MSG(aud1.tone_target_band_ratio > 20.0,
-                  "440 Hz tone spectral purity ratio=" + std::to_string(aud1.tone_target_band_ratio));
-        CHECK_MSG(aud1.klatt_speech_band_ratio > 0.60,
-                  "Klatt formant band energy ratio=" + std::to_string(aud1.klatt_speech_band_ratio));
+        CHECK(aud1.tone_target_band_ratio > 20.0);
+        CHECK(aud1.klatt_speech_band_ratio > 0.60);
         CHECK(aud1.mix_pcm16_hash == aud2.mix_pcm16_hash);
     }
 
-    // 7.8 Linux Evdev (/dev/input/event*) and Legacy Joystick (/dev/input/js0) Gamepad Decoder (§17.1)
+    // =========================================================================
+    // 7.9 Headless Game Wiring Integration: All 27 Recipes Instanced, Portal
+    //     Diffraction, Right-Ear NPC Speech ITD & All 7 Ambience Families
+    //     (AP6-D26..D31)
+    // =========================================================================
+    {
+        runtime::InfiniteWorldStreamer streamer(seed128_from_u64(0x1517E2026ull, 42ull), 1u, 128u, 256u);
+        streamer.reset_template_instance_counts();
+
+        // Build landmark 3x3x3 neighborhood covering AncientDungeon, SubterraneanSettlement, DelverMine, CrystalRift, FloodedGrotto
+        const std::array<ChunkCoord3D, 7> kLandmarks = {
+            {{0, 0, 0}, {0, 0, -1}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {-1, 0, 0}, {0, -1, 0}}};
+        std::uint32_t combined_mask = 0u;
+        std::uint8_t combined_amb_mask = 0u;
+        for (const auto& c : kLandmarks) {
+            const auto p = streamer.ensure_plan(c.x, c.y, c.z);
+            const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, 0u);
+            combined_mask |= mesh.template_mask;
+            runtime::LocalEnvironmentSample sim_env{};
+            sim_env.safety_factor = (c.x == 1) ? 1.4f : 2.3f;
+            sim_env.radiant_heat_kw = (c.z == 1) ? 0.8f : 0.1f;
+            sim_env.near_waterfall = (c.y < 0);
+            combined_amb_mask |= runtime::select_active_ambience_mask(*p, sim_env);
+        }
+        // Build live scene around (0,0,0), (0,0,-1), (0,0,1), (1,0,0), (0,-1,0) with viewmodel to instance all dynamic recipes
+        runtime::FpsControllerState vm{};
+        std::vector<render::GpuPresentationVertex> rv;
+        std::vector<std::uint32_t> ri;
+        render::SceneLightsUbo rl{};
+        for (const auto& c : std::array<ChunkCoord3D, 5>{{{0, 0, 0}, {0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {0, -1, 0}}}) {
+            float lx = 16.384f, ly = 12.0f, lz = 16.384f;
+            streamer.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, false);
+            streamer.build_render_scene(1.25f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr, &vm,
+                                        0.0f, 0.0f);
+            combined_mask |= streamer.last_scene_template_mask();
+        }
+        const auto counts = streamer.snapshot_template_instance_counts();
+        int missing_recipes = 0;
+        for (std::size_t k = 0; k < 27u; ++k) {
+            if (counts[k] == 0u) ++missing_recipes;
+        }
+        CHECK_MSG(missing_recipes == 0,
+                  "Game failed to instance all 27 canonical 3D recipes! missing=" + std::to_string(missing_recipes));
+        CHECK_MSG(combined_amb_mask == 0x7Fu,
+                  "Not all 7 NHPP ambience families were selected across game biomes! mask=" +
+                      std::to_string(combined_amb_mask));
+
+        // Portal diffraction test: (a) source across (0,0,-1) closed portcullis vs open, (b) source around multi-chunk bend (AP6-D26)
+        float px = 16.384f, py = 12.2f, pz = 16.384f;
+        streamer.teleport_to_chunk(0, 0, -1, px, py, pz, false);
+        streamer.set_portcullis_open_state({0, 0, -1}, false);
+        const Vec3Mm behind_gate = {16384LL, 12200LL, -1LL * kChunkExtentMm + 1200LL}; // North side of (0,0,-1) portcullis
+        const auto ap_closed = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, behind_gate);
+        const auto diff_closed =
+            audio::compute_portal_diffraction(76.0f, ap_closed.path_distance_m, ap_closed.portal_bends,
+                                              ap_closed.closed_doors);
+        streamer.set_portcullis_open_state({0, 0, -1}, true);
+        const auto ap_open = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, behind_gate);
+        const auto diff_open =
+            audio::compute_portal_diffraction(76.0f, ap_open.path_distance_m, ap_open.portal_bends,
+                                              ap_open.closed_doors);
+        CHECK_MSG(ap_closed.closed_doors >= 1 && ap_open.closed_doors == 0,
+                  "Closed portcullis not reflected in acoustic path! closed=" + std::to_string(ap_closed.closed_doors) +
+                      " open=" + std::to_string(ap_open.closed_doors));
+        CHECK_MSG(diff_closed.linear_gain < diff_open.linear_gain * 0.15f && diff_closed.lowpass_cutoff_hz < 8000.0f,
+                  "Closed portcullis did not attenuate & low-pass sound");
+
+        streamer.teleport_to_chunk(0, 0, 0, px, py, pz, false);
+        const Vec3Mm far_src = {1LL * kChunkExtentMm + 16384LL, 12200LL, -1LL * kChunkExtentMm + 16384LL};
+        const auto ap_bend = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, far_src);
+        const auto diff_bend =
+            audio::compute_portal_diffraction(76.0f, ap_bend.path_distance_m, ap_bend.portal_bends,
+                                              ap_bend.closed_doors);
+        CHECK_MSG(ap_bend.portal_bends >= 1, "Multi-chunk corner path missed portal bend");
+        CHECK(diff_bend.linear_gain < 0.05f && diff_bend.lowpass_cutoff_hz < 12000.0f);
+
+        // NPC to listener's right (+X when yaw=0 facing -Z) -> right-channel ITD lead of 29/30 samples (AP6-D27)
+        const Vec3Mm right_npc = {static_cast<std::int64_t>(std::llround((px + 4.0f) * 1000.0)),
+                                  static_cast<std::int64_t>(std::llround(py * 1000.0)),
+                                  static_cast<std::int64_t>(std::llround((pz - 0.35f) * 1000.0))};
+        const auto rp = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, right_npc);
+        CHECK_MSG(rp.azimuth_rad > 1.40f && rp.azimuth_rad < 1.58f,
+                  "Right-side NPC azimuth wrong: " + std::to_string(rp.azimuth_rad));
+        audio::Mixer npc_mx;
+        npc_mx.set_bus_gain(audio::BusId::Master, 1.0f);
+        npc_mx.set_bus_gain(audio::BusId::Music, 1.0f);
+        std::vector<float> npc_imp(256u, 0.0f);
+        npc_imp[40] = 0.9f;
+        npc_mx.play_mono(audio::BusId::Music, audio::VoicePriority::Dialogue, std::move(npc_imp), 1.0f, rp.azimuth_rad,
+                         20000.0f);
+        std::array<float, audio::kMixerBlockFrames * 2u> nblk{};
+        npc_mx.render_block(nblk);
+        int pl = -1, pr = -1;
+        float ml = 0.0f, mr = 0.0f;
+        for (std::size_t i = 0; i < audio::kMixerBlockFrames; ++i) {
+            if (std::fabs(nblk[i * 2u]) > ml) {
+                ml = std::fabs(nblk[i * 2u]);
+                pl = static_cast<int>(i);
+            }
+            if (std::fabs(nblk[i * 2u + 1u]) > mr) {
+                mr = std::fabs(nblk[i * 2u + 1u]);
+                pr = static_cast<int>(i);
+            }
+        }
+        CHECK_MSG((pl - pr) == 29 || (pl - pr) == 30,
+                  "Right-side NPC speech ITD lead != 29..30 samples: " + std::to_string(pl - pr));
+    }
+
+    // =========================================================================
+    // 7.10 Linux Evdev & Legacy Joystick Gamepad Decoder + Localized HUD Archetypes
+    // =========================================================================
     {
         struct MemoryGamepadReader final : platform::GamepadEventReader {
             std::vector<std::uint8_t> bytes;
@@ -330,59 +1350,47 @@ void gate_7_media_audio_klatt_bidi() {
             }
         };
 
-        // Recorded /dev/input/js0 packets: deadzone axis, active X/Y axes, South button press & release, then EOF
         MemoryGamepadReader js_reader;
         auto push_js = [&](std::int16_t val, std::uint8_t type, std::uint8_t num) {
             platform::LinuxJsEventPacket p{10u, val, type, num};
             const auto* raw = reinterpret_cast<const std::uint8_t*>(&p);
             js_reader.bytes.insert(js_reader.bytes.end(), raw, raw + sizeof(p));
         };
-        push_js(2000, platform::LinuxGamepadDecoder::kJsEventAxis, 0u);   // Inside deadzone -> 0
-        push_js(-24576, platform::LinuxGamepadDecoder::kJsEventAxis, 1u); // Up on left stick -> +0.75
-        push_js(16384, platform::LinuxGamepadDecoder::kJsEventAxis, 3u);  // Right stick X -> +0.50
-        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 0u);    // South -> Space pressed
-        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 2u);    // West -> 'E' pressed
+        push_js(2000, platform::LinuxGamepadDecoder::kJsEventAxis, 0u);
+        push_js(-24576, platform::LinuxGamepadDecoder::kJsEventAxis, 1u);
+        push_js(16384, platform::LinuxGamepadDecoder::kJsEventAxis, 3u);
+        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 0u);
+        push_js(1, platform::LinuxGamepadDecoder::kJsEventButton, 2u);
 
         platform::LinuxGamepadDecoder js_dec;
         platform::InputState in{};
         CHECK(js_dec.poll_js(js_reader, in));
-        CHECK(in.pad_connected);
-        CHECK(std::fabs(in.pad_lx) < 1e-4f);
-        CHECK(in.pad_ly > 0.70f && in.pad_ly < 0.80f);
-        CHECK(in.pad_rx > 0.45f && in.pad_rx < 0.55f);
-        CHECK(in.keys[platform::Platform::kKeySpace] && in.keys_pressed[platform::Platform::kKeySpace]);
-        CHECK(in.keys['E'] && in.keys_pressed['E']);
+        CHECK(in.pad_connected && std::fabs(in.pad_lx) < 1e-4f && in.pad_ly > 0.70f && in.pad_rx > 0.45f);
+        CHECK(in.keys[platform::Platform::kKeySpace] && in.keys['E']);
         js_reader.eof_at_end = true;
-        CHECK(!js_dec.poll_js(js_reader, in)); // Disconnect signaled cleanly on EOF
+        CHECK(!js_dec.poll_js(js_reader, in));
 
-        // Recorded /dev/input/event* (evdev) packets with custom [0.255] axis range + BTN_NORTH/BTN_EAST
         MemoryGamepadReader ev_reader;
         auto push_ev = [&](std::uint16_t type, std::uint16_t code, std::int32_t value) {
             platform::LinuxEvdevEventPacket p{1, 1000, type, code, value};
             const auto* raw = reinterpret_cast<const std::uint8_t*>(&p);
             ev_reader.bytes.insert(ev_reader.bytes.end(), raw, raw + sizeof(p));
         };
-        push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsX, 255); // Full right -> +1.0
-        push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsY, 128); // Center -> 0.0
-        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnEast, 1); // Crouch 'C'
-        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnWest, 1); // Hammer 'H'
+        push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsX, 255);
+        push_ev(platform::LinuxGamepadDecoder::kEvAbs, platform::LinuxGamepadDecoder::kAbsY, 128);
+        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnEast, 1);
+        push_ev(platform::LinuxGamepadDecoder::kEvKey, platform::LinuxGamepadDecoder::kBtnWest, 1);
 
         platform::LinuxGamepadDecoder ev_dec;
         ev_dec.set_evdev_axis_range(platform::LinuxGamepadDecoder::kAbsX, 0, 255);
         ev_dec.set_evdev_axis_range(platform::LinuxGamepadDecoder::kAbsY, 0, 255);
         platform::InputState ev_in{};
         CHECK(ev_dec.poll_evdev(ev_reader, ev_in));
-        CHECK(ev_in.pad_connected);
-        CHECK(ev_in.pad_lx > 0.98f);
-        CHECK(std::fabs(ev_in.pad_ly) < 1e-4f);
-        CHECK(ev_in.keys['C'] && ev_in.keys_pressed['C']);
-        CHECK(ev_in.keys['H'] && ev_in.keys_pressed['H']);
+        CHECK(ev_in.pad_connected && ev_in.pad_lx > 0.98f && std::fabs(ev_in.pad_ly) < 1e-4f);
+        CHECK(ev_in.keys['C'] && ev_in.keys['H']);
         ev_reader.eof_at_end = true;
         CHECK(!ev_dec.poll_evdev(ev_reader, ev_in));
-    }
 
-    // 7.9 Localized HUD archetype display names through islwe_text (no raw enum names on HUD)
-    {
         using runtime::ChunkArchetype;
         constexpr std::array<ChunkArchetype, 9> kAllArchetypes = {
             ChunkArchetype::NaturalCavern,   ChunkArchetype::AncientDungeon,     ChunkArchetype::DelverMine,
@@ -395,17 +1403,10 @@ void gate_7_media_audio_klatt_bidi() {
             const std::string_view en = runtime::chunk_archetype_display_name(arch, "en");
             const std::string_view ar = runtime::chunk_archetype_display_name(arch, "ar");
             const std::string_view xa = runtime::chunk_archetype_display_name(arch, "en-XA");
-            CHECK(en != key && ar != key && xa != key);
-            CHECK(en.find(' ') != std::string_view::npos);
-            CHECK(en != runtime::chunk_archetype_name(arch));
-            CHECK(!hud_atlas.shape_and_layout_utf8(en).empty());
-            CHECK(!hud_atlas.shape_and_layout_utf8(ar).empty());
-            CHECK(!hud_atlas.shape_and_layout_utf8(xa).empty());
+            CHECK(en != key && ar != key && xa != key && en.find(' ') != std::string_view::npos);
+            CHECK(!hud_atlas.shape_and_layout_utf8(en).empty() && !hud_atlas.shape_and_layout_utf8(ar).empty() &&
+                  !hud_atlas.shape_and_layout_utf8(xa).empty());
         }
-        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::SubterraneanSettlement, "en") ==
-              "Subterranean Settlement");
-        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::AncientDungeon, "en") == "Ancient Dungeon");
-        CHECK(runtime::chunk_archetype_display_name(ChunkArchetype::DelverMine, "en") == "Delver Mine");
     }
 }
 

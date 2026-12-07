@@ -257,7 +257,7 @@ void main() {
     float detail_fade = 1.0 - smoothstep(20.0, 44.0, cam_dist);
     bool cam_underwater = (water_y > -90.0) && (pc.camera_pos_mode.y < water_y);
 
-    if (pc.camera_pos_mode.w > 0.5) {
+    if (tagged) {
         if (is_emissive) {
             albedo = pow(clamp(v_color * 0.52, 0.0, 1.0), vec3(2.0));
             roughness = 0.24; sss = 0.55;
@@ -472,11 +472,18 @@ void main() {
     } else { // Full Multi-Channel Synthesized PBR Material Sampling (uAlbedoAo + uNormalRoughMetal)
         vec4 aa = texture(uAlbedoAo, v_uv);
         vec4 nrm_rm = texture(uNormalRoughMetal, v_uv);
-        albedo = pow(clamp(aa.rgb, 0.0, 1.0), vec3(2.2));
+        vec3 tex_alb = pow(clamp(aa.rgb, 0.0, 1.0), vec3(2.2));
+        if (pc.camera_pos_mode.w > 0.5) {
+            albedo = is_emissive ? pow(clamp(v_color * 0.52, 0.0, 1.0), vec3(2.0))
+                                 : mix(tex_alb, tex_alb * clamp(albedo * 1.45, 0.25, 1.65), 0.65);
+        } else {
+            albedo = tex_alb;
+        }
         ao = clamp(aa.a, 0.12, 1.0);
         n = perturb_normal_cotangent(n, wp, v_uv, nrm_rm.rg);
-        roughness = clamp(nrm_rm.b, 0.05, 1.0);
-        metallic = clamp(nrm_rm.a, 0.0, 1.0);
+        roughness = is_emissive ? 0.24 : clamp(nrm_rm.b, 0.05, 1.0);
+        metallic = is_emissive ? 0.0 : clamp(nrm_rm.a, 0.0, 1.0);
+        if (is_emissive) sss = 0.55;
     }
 
     float shade_mode = pc.key_color_shade.w;

@@ -78,47 +78,112 @@ InfiniteWorldStreamer::~InfiniteWorldStreamer() {
 }
 
 void InfiniteWorldStreamer::init_subject_templates() {
-    if (!tpl_safety_lamp_.verts.empty()) return;
-    auto convert = [&](media::geometry::AssetFamily fam, std::string_view sid,
-                       std::uint16_t mat_tag) -> SubjectGpuTemplate {
+    if (!subject_templates_[0].verts.empty()) return;
+    const auto& catalog = media::geometry::canonical_subject_recipes();
+    const std::size_t n = std::min<std::size_t>(catalog.size(), subject_templates_.size());
+    for (std::size_t ri = 0; ri < n; ++ri) {
+        const auto& r = catalog[ri];
         SubjectGpuTemplate out{};
-        const auto res = media::geometry::compile_subject_mesh(world_key_, fam, sid);
-        if (!res) return out;
+        const auto res = media::geometry::compile_subject_mesh(world_key_, r.family, r.subject_id, 0u);
+        if (!res) continue;
+
         out.indices = res->indices;
+        out.material_class = static_cast<std::uint8_t>(res->default_material_class);
+        // Map real LSCM+Skyline UVs [0, 1]^2 into the 4x3 12-class synthesized PBR texture atlas (AP6-D28)
+        const std::uint8_t mc = static_cast<std::uint8_t>(out.material_class % 12u);
+        const float tile_col = static_cast<float>(mc % 4u);
+        const float tile_row = static_cast<float>(mc / 4u);
+
         out.verts.reserve(res->vertices.size());
-        const float u_tag = 100.0f + static_cast<float>(mat_tag);
+        out.bone_idx.reserve(res->vertices.size());
+        out.bone_w.reserve(res->vertices.size());
         for (const auto& v : res->vertices) {
             const float em = 1.0f + v.emissive * 1.4f;
+            const float u01 = std::clamp(static_cast<float>(v.u_q16) / 65536.0f, 0.0f, 1.0f);
+            const float v01 = std::clamp(static_cast<float>(v.v_q16) / 65536.0f, 0.0f, 1.0f);
+            const float atlas_u = (tile_col + 0.02f + 0.96f * u01) * 0.25f;
+            const float atlas_v = (tile_row + 0.02f + 0.96f * v01) * (1.0f / 3.0f);
             out.verts.push_back(render::GpuPresentationVertex{
                 static_cast<float>(v.p.x) * 0.001f, static_cast<float>(v.p.y) * 0.001f,
                 static_cast<float>(v.p.z) * 0.001f, static_cast<float>(v.nx_q16) / 65536.0f,
-                static_cast<float>(v.ny_q16) / 65536.0f, static_cast<float>(v.nz_q16) / 65536.0f, u_tag, 0.88f,
+                static_cast<float>(v.ny_q16) / 65536.0f, static_cast<float>(v.nz_q16) / 65536.0f, atlas_u, atlas_v,
                 v.r * em, v.g * em, v.b * em, 0.35f});
+            out.bone_idx.push_back(v.bone_idx);
+            out.bone_w.push_back({static_cast<float>(v.bone_w_u16[0]) / 65535.0f,
+                                  static_cast<float>(v.bone_w_u16[1]) / 65535.0f,
+                                  static_cast<float>(v.bone_w_u16[2]) / 65535.0f,
+                                  static_cast<float>(v.bone_w_u16[3]) / 65535.0f});
         }
-        return out;
-    };
+        for (const auto& anc : res->anchors) {
+            out.anchors_m[anc.name] = {static_cast<float>(anc.pos_mm.x) * 0.001f,
+                                       static_cast<float>(anc.pos_mm.y) * 0.001f,
+                                       static_cast<float>(anc.pos_mm.z) * 0.001f};
+        }
+        // Compute semantic bone pivots for live 4-bone linear-blend skinning (AP6-D30)
+        if (ri == kTplCaveBat) {
+            out.bone_pivots_m = {{{0.0f, 0.03f, 0.0f}, {-0.07f, 0.03f, 0.0f}, {0.07f, 0.03f, 0.0f}, {0.0f, 0.02f, -0.08f}}};
+        } else if (ri == kTplXpbdBanner) {
+            out.bone_pivots_m = {{{0.0f, 1.85f, 0.0f}, {0.0f, 1.30f, 0.0f}, {0.0f, 0.72f, 0.0f}, {0.0f, 0.16f, 0.0f}}};
+        } else if (ri == kTplBlindCavefish || ri == kTplCaveSalamander) {
+            out.bone_pivots_m = {{{0.0f, 0.06f, 0.08f}, {0.0f, 0.06f, 0.0f}, {0.0f, 0.06f, -0.10f}, {0.0f, 0.06f, -0.22f}}};
+        } else {
+            out.bone_pivots_m = {{{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.50f, 0.0f}, {0.0f, 0.75f, 0.0f}}};
+        }
+        subject_templates_[ri] = std::move(out);
+    }
+}
 
-    tpl_safety_lamp_ = convert(media::geometry::AssetFamily::Manufactured, "item.miners_safety_lamp", 3u);
-    tpl_survey_hammer_ = convert(media::geometry::AssetFamily::Manufactured, "item.survey_hammer", 3u);
-    tpl_minecart_ = convert(media::geometry::AssetFamily::Manufactured, "structure.minecart", 3u);
-    tpl_sluice_wheel_ = convert(media::geometry::AssetFamily::Manufactured, "structure.sluice_wheel", 3u);
-    tpl_votive_amulet_ = convert(media::geometry::AssetFamily::Manufactured, "item.votive_amulet", 4u);
-    tpl_parchment_map_ = convert(media::geometry::AssetFamily::Manufactured, "item.parchment_map", 2u);
-    tpl_ore_lump_ = convert(media::geometry::AssetFamily::Geological, "good.ore_lump", 8u);
-    tpl_lamp_oil_ = convert(media::geometry::AssetFamily::Manufactured, "good.lamp_oil", 4u);
-    tpl_glow_flora_ = convert(media::geometry::AssetFamily::Plant, "", 6u);
-    tpl_mycelial_cord_ = convert(media::geometry::AssetFamily::Plant, "species.mycelial_cord", 6u);
-    tpl_selenite_beam_ = convert(media::geometry::AssetFamily::Geological, "material.selenite_beam", 4u);
-    tpl_climb_piton_ = convert(media::geometry::AssetFamily::Manufactured, "good.climb_piton", 3u);
-    tpl_survey_transit_ = convert(media::geometry::AssetFamily::Manufactured, "item.survey_transit", 3u);
-    tpl_xpbd_banner_ = convert(media::geometry::AssetFamily::Cloth, "", 1u);
+std::array<std::uint32_t, 27> InfiniteWorldStreamer::snapshot_template_instance_counts() const noexcept {
+    std::array<std::uint32_t, 27> counts{};
+    for (std::size_t i = 0; i < 27u; ++i) {
+        counts[i] = template_inst_counts_[i].load(std::memory_order_relaxed);
+    }
+    return counts;
+}
 
-    tpl_fauna_[0] = convert(media::geometry::AssetFamily::Creature, "species.blind_cavefish", 9u);
-    tpl_fauna_[1] = convert(media::geometry::AssetFamily::Creature, "species.cave_salamander", 9u);
-    tpl_fauna_[2] = convert(media::geometry::AssetFamily::Creature, "species.cave_isopod", 9u);
-    tpl_fauna_[3] = convert(media::geometry::AssetFamily::Creature, "species.cave_cricket", 9u);
-    tpl_fauna_[4] = convert(media::geometry::AssetFamily::Creature, "species.cave_bat", 9u);
-    tpl_fauna_[5] = convert(media::geometry::AssetFamily::Creature, "species.snare_glowworm", 6u);
+void InfiniteWorldStreamer::reset_template_instance_counts() noexcept {
+    for (auto& c : template_inst_counts_)
+        c.store(0u, std::memory_order_relaxed);
+    last_scene_template_mask_ = 0u;
+}
+
+std::uint8_t select_active_ambience_mask(const ChunkPlan& plan, const LocalEnvironmentSample& env) noexcept {
+    std::uint8_t mask = 0u;
+    // Bit 1: Airflow — always active across subterranean drafts
+    mask |= static_cast<std::uint8_t>(1u << 1u);
+    // Bit 0: Hydrology — standing water, rivers, drips, or waterfalls
+    if (plan.has_water || plan.hydro.has_river_channel || env.near_waterfall ||
+        plan.archetype == ChunkArchetype::FloodedGrotto) {
+        mask |= static_cast<std::uint8_t>(1u << 0u);
+    }
+    // Bit 2: Ecology — caverns with living troglomorphic fauna / glow-flora
+    if (plan.archetype == ChunkArchetype::NaturalCavern || plan.archetype == ChunkArchetype::FloodedGrotto ||
+        plan.archetype == ChunkArchetype::CrystalRift || plan.archetype == ChunkArchetype::SeleniteGeode ||
+        !plan.mycelial_webs.empty()) {
+        mask |= static_cast<std::uint8_t>(1u << 2u);
+    }
+    // Bit 3: Settlement — inhabited holds & ancient sanctuaries
+    if (plan.archetype == ChunkArchetype::SubterraneanSettlement ||
+        plan.archetype == ChunkArchetype::AncientDungeon) {
+        mask |= static_cast<std::uint8_t>(1u << 3u);
+    }
+    // Bit 4: Machinery — delver mines (hoists/minecarts) & settlement waterwheel/trip-hammer forge
+    if (plan.archetype == ChunkArchetype::DelverMine ||
+        (plan.archetype == ChunkArchetype::SubterraneanSettlement && plan.settlement_district_role == 0u)) {
+        mask |= static_cast<std::uint8_t>(1u << 4u);
+    }
+    // Bit 5: Fire — braziers, coal forges, lava tubes & thermal vents
+    if (env.radiant_heat_kw > 0.35f || plan.archetype == ChunkArchetype::LavaTubeGallery ||
+        plan.archetype == ChunkArchetype::AbyssalVentChamber ||
+        plan.archetype == ChunkArchetype::SubterraneanSettlement) {
+        mask |= static_cast<std::uint8_t>(1u << 5u);
+    }
+    // Bit 6: Geology — deep overburden, faulted stress zones, or low roof SF
+    if (env.safety_factor < 1.95f || plan.coord.y < 0 || plan.geo.fault.in_damage_zone ||
+        plan.archetype == ChunkArchetype::CrystalRift || plan.archetype == ChunkArchetype::DelverMine) {
+        mask |= static_cast<std::uint8_t>(1u << 6u);
+    }
+    return mask;
 }
 
 WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const {
