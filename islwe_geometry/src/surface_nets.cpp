@@ -164,28 +164,20 @@ SurfaceNetMesh extract_chunk_surface(
     std::vector<std::uint8_t> sampled(static_cast<std::size_t>(C * C * C), 0u);
     const float interior_skip_d = 2.68f * delta_m + 0.62f;
     const float macro_skip_d = 4.95f * delta_m + 1.10f;
-    // Ultra-conservative deep-bulk thresholds for the outer seam/halo skin [0..4] / [C-5..C-1]:
-    // every active cell's vertex + gradient + AO stencil reaches <= 3.55 * delta_m from d = 0,
-    // so |dc| > 11.5 * delta_m + 1.5 (13.3 m at LOD0) / 7.5 * delta_m + 1.5 (9.2 m) guarantees
-    // zero active cells or stencils ever read these deep-solid corners (0-ULP identical seams).
-    const float deep_macro_skip_d = 11.5f * delta_m + 1.50f;
-    const float deep_skin_skip_d = 7.5f * delta_m + 1.50f;
 
     if (lod == 0) {
-        // Tier-0 coarse 4x4x4 deep-rock skip across full lattice using strict threshold on outer skin
-        for (int k = 2; k <= C - 3; k += 4) {
+        // Tier-0 coarse 4x4x4 interior-only skip strictly filling [5, C-6]^3 (probes in [7, C-8]^3);
+        // never touches outer seam/halo skin [0..4] or [C-5..C-1] (D10 revert of 39cabf4 outer-skin skip).
+        for (int k = 7; k <= C - 8; k += 4) {
             const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
-            for (int j = 2; j <= C - 3; j += 4) {
+            for (int j = 7; j <= C - 8; j += 4) {
                 const std::int64_t gy = chunk_origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
-                for (int i = 2; i <= C - 3; i += 4) {
+                for (int i = 7; i <= C - 8; i += 4) {
                     const std::int64_t gx = chunk_origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
                     const float dc = field_fn(Vec3Mm{gx, gy, gz});
                     corners[cidx(i, j, k)] = dc;
                     sampled[cidx(i, j, k)] = 1u;
-                    const bool strictly_interior =
-                        (i >= 7 && i <= C - 8 && j >= 7 && j <= C - 8 && k >= 7 && k <= C - 8);
-                    const float thresh = strictly_interior ? macro_skip_d : deep_macro_skip_d;
-                    if (std::fabs(dc) > thresh) {
+                    if (std::fabs(dc) > macro_skip_d) {
                         for (int dk = -2; dk <= 2; ++dk) {
                             for (int dj = -2; dj <= 2; ++dj) {
                                 for (int di = -2; di <= 2; ++di) {
@@ -204,12 +196,13 @@ SurfaceNetMesh extract_chunk_surface(
     }
 
     if (lod <= 1) {
-        // Tier-1 2x2x2 skip: interior uses interior_skip_d, outer skin uses ultra-conservative deep_skin_skip_d.
-        for (int k = 1; k <= C - 2; k += 2) {
+        // Tier-1 2x2x2 interior-only skip strictly filling [5, C-6]^3 (probes in [6, C-7]^3);
+        // never overwrites outer seam/halo corners [0..4] or [C-5..C-1].
+        for (int k = 6; k <= C - 7; k += 2) {
             const std::int64_t gz = chunk_origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
-            for (int j = 1; j <= C - 2; j += 2) {
+            for (int j = 6; j <= C - 7; j += 2) {
                 const std::int64_t gy = chunk_origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
-                for (int i = 1; i <= C - 2; i += 2) {
+                for (int i = 6; i <= C - 7; i += 2) {
                     const std::size_t center_ci = cidx(i, j, k);
                     float dc = corners[center_ci];
                     if (!sampled[center_ci]) {
@@ -218,10 +211,7 @@ SurfaceNetMesh extract_chunk_surface(
                         corners[center_ci] = dc;
                         sampled[center_ci] = 1u;
                     }
-                    const bool strictly_interior =
-                        (i >= 6 && i <= C - 7 && j >= 6 && j <= C - 7 && k >= 6 && k <= C - 7);
-                    const float thresh = strictly_interior ? interior_skip_d : deep_skin_skip_d;
-                    if (std::fabs(dc) > thresh) {
+                    if (std::fabs(dc) > interior_skip_d) {
                         for (int dk = -1; dk <= 1; ++dk) {
                             for (int dj = -1; dj <= 1; ++dj) {
                                 for (int di = -1; di <= 1; ++di) {

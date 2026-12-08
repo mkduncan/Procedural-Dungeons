@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-*(Work in progress on `fix/2.3.1`; see [`docs/VERIFICATION.md`](docs/VERIFICATION.md) and [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).)*
+### Determinism & Golden-Hash Changes
+- **Surface Nets outer-skin skip revert (`D10`):** Detached scratch-worktree comparison of `fab3162` -> `39cabf4` -> `a352f76` (`build/logs/mesh_compare_fab3162_39cabf4_a352f76_summary.log`) proved that `39cabf4`'s outer-skin skip altered `game_lod0_hash`, `game_lod1_hash`, and `headless_lod0_hash` (and vertex counts on seeds `42, 108, 2026, 99999`) contrary to its `"bit-identical"` claim. Reverted `islwe_geometry/src/surface_nets.cpp` to strictly interior-only skip probes (`[7, C-8]^3` / `[6, C-7]^3`), leaving outer seam/halo skin `[0..4]`/`[C-5..C-1]` directly evaluated, and updated the 15 affected `headless_lod0_hash`/`game_lod0_hash`/`game_lod1_hash` entries in `tests/islwe_tests/golden_hashes.json` (all 55 other keys unchanged).
+
+### Fixed
+- Fixed CI and packaging script defects `D1` (`[Procedural Dungeons( Showcase| Editor)?] platform_backend=` grep), `D2` (`headless` preset target list), `D3` (non-headless `linux-tsan` build), `D14` (real two-build determinism compare, Windows `dumpbin` DLL allowlist, and refusing `--clobber` in `release.yml`), and strict missing-key enforcement in `scripts/verify_golden_hashes.py`.
+- Fixed `headless` (`ISLWE_HEADLESS_ONLY=ON`) `islwe_tests` link failure (`B-13`) by inlining pure-CPU renderer helpers in `islwe_render_vk/include/islwe/render/renderer.hpp`, fixed `clang-cl 23.1.6` + VS 18 STL vectorization compatibility (`B-17`), and fixed flaky `AudioDevice::pump(0u) == 0u` (`D15`) by anchoring `last_silent_pump_us_` after initial ring pre-fill.
+- Committed standalone MSVC `19.51.36263` `/O2` signed-remainder `floor_div` reproducer (`tests/repro/msvc_1951_floor_div_o2.cpp`, `N7`).
 
 ## [2.3.0] - 2026-12-07
 
