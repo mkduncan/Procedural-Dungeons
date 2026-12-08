@@ -1462,8 +1462,10 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(dev.start(&silent_mix, false));
             CHECK(!dev.hardware_active());
             CHECK(dev.backend_name() == "SilentSoftware");
-            // Initial ring prefill is full; pump(0) returns 0 frames.
-            CHECK(dev.pump(0u) == 0u);
+            // Initial ring prefill is full; deterministic 1 us advance consumes 0 frames at 48 kHz (no wall-clock flake, D15).
+            CHECK(dev.pump(1u) == 0u);
+            // A 6 ms explicit advance exceeds one 5.33 ms (256-frame) mixer block and refills at least 1 block.
+            CHECK(dev.pump(6000u) >= 1u);
             // Advance simulated silent clock by 200 ms -> ~37 blocks (~9,472 frames) mixed without hardware; 100 ms clip finishes.
             const std::size_t mixed_blocks = dev.pump(200000u);
             const std::size_t mixed_frames = mixed_blocks * audio::kMixerBlockFrames;

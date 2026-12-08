@@ -84,6 +84,8 @@ function(islwe_configure_target target_name)
             target_compile_options(${target_name} PRIVATE
                 $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/fp:strict;/EHsc;-clang:-ffp-contract=off>
             )
+            # VS 18 STL 14.51 std::_Find_vectorized hits static_assert on 24-byte structs under clang-cl 23
+            target_compile_definitions(${target_name} PRIVATE _USE_STD_VECTOR_ALGORITHMS=0)
         else()
             target_compile_options(${target_name} PRIVATE
                 $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest;/utf-8;/W4;/permissive-;/fp:strict;/EHsc;/Zc:__cplusplus>

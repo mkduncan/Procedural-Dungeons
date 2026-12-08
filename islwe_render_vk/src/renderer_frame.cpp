@@ -142,39 +142,8 @@ std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, f
     return m;
 }
 
-std::uint32_t find_memory_type_host(const MemoryTypeProbe* types, std::uint32_t type_count, std::uint32_t type_bits,
-                                    std::uint32_t required_flags) noexcept {
-    if (!types) return 0xFFFFFFFFu;
-    const std::uint32_t lim = std::min(type_count, 32u);
-    for (std::uint32_t i = 0; i < lim; ++i) {
-        if (((type_bits >> i) & 1u) != 0u && (types[i].property_flags & required_flags) == required_flags) {
-            return i;
-        }
-    }
-    return 0xFFFFFFFFu;
-}
-
-Status validate_resize_extent(std::uint32_t width, std::uint32_t height) noexcept {
-    if (width == 0u || height == 0u) {
-        return Status{StatusCode::Unavailable, "window minimized (zero extent)"};
-    }
-    return kStatusOk;
-}
-
-Status validate_screenshot_readback(bool supports_transfer_src, std::uint32_t vk_format) noexcept {
-    if (!supports_transfer_src) {
-        return Status{StatusCode::Unsupported, "render target does not support VK_IMAGE_USAGE_TRANSFER_SRC_BIT"};
-    }
-    switch (vk_format) {
-    case static_cast<std::uint32_t>(VK_FORMAT_R8G8B8A8_UNORM):
-    case static_cast<std::uint32_t>(VK_FORMAT_R8G8B8A8_SRGB):
-    case static_cast<std::uint32_t>(VK_FORMAT_B8G8R8A8_UNORM):
-    case static_cast<std::uint32_t>(VK_FORMAT_B8G8R8A8_SRGB):
-        return kStatusOk;
-    default:
-        return Status{StatusCode::Unsupported, "unsupported render target format for 24-bit BMP readback"};
-    }
-}
+// find_memory_type_host, validate_resize_extent, and validate_screenshot_readback are inline in renderer.hpp
+// so zero-Vulkan headless test targets can exercise them directly without linking islwe_render_vk.
 
 void HudCanvas::add_rect(float x, float y, float w, float h, float r, float g, float b, float a) {
     const float x0 = to_ndc_x(x), y0 = to_ndc_y(y);

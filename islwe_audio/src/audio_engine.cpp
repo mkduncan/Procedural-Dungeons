@@ -525,6 +525,10 @@ bool AudioDevice::start(Mixer* mixer, bool allow_hardware) {
             write_idx_.store(w + blk.size(), std::memory_order_release);
         }
     }
+    // Anchor silent wall clock AFTER initial pre-fill so debug/contended pre-fill time does not look elapsed (D15)
+    last_silent_pump_us_ = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
 
     if (allow_hardware) {
 #ifdef _WIN32
