@@ -32,6 +32,12 @@ BANNED_PHRASES = [
     ("420+", "Use exact Klatt lexicon entry count verified from voice_klatt.cpp"),
     ("zero third-party c/c++", "Align dependency claim with README: no third-party engine/middleware libraries"),
     ("zero external third-party c/c++", "Align dependency claim with README: no third-party engine/middleware libraries"),
+    ("author-curated", "Klatt lexicon provenance is unconfirmed; use 'provenance unconfirmed'"),
+    ("clearing 60 fps on integrated graphics", "Static-scene GPU timestamp is not 60 FPS gameplay"),
+    ("clearing `60 fps` on igpu", "Static-scene GPU timestamp is not 60 FPS gameplay"),
+    ("60+ fps` on integrated gpus", "Static-scene GPU timestamp is not 60 FPS gameplay"),
+    ("57.3 ms", "Contradicted by local ci_benchmarks.json (117-149 ms, ok=false)"),
+    ("complete uax #9", "Do not claim complete UAX #9 until full X1-X10 + isolates + conformance vectors are verified"),
 ]
 
 
@@ -139,21 +145,49 @@ def verify_conformance_rollup(repo_root: Path) -> list[str]:
     path = repo_root / "docs" / "CONFORMANCE.md"
     if not path.is_file():
         return ["docs/CONFORMANCE.md is missing"]
+    text = path.read_text(encoding="utf-8")
     rows: list[tuple[str, list[int]]] = []
     pat = re.compile(
         r"^\| (Part A.*|Appendix \d|\*\*Total\*\*) \| [^|]+ \| "
         r"\**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \|$"
     )
-    for line in path.read_text(encoding="utf-8").splitlines():
+    allowed_statuses = {"verified", "implemented", "closed-spec", "owner-decision", "open"}
+    status_order = ["verified", "implemented", "closed-spec", "owner-decision", "open"]
+    sec_counts: dict[str, dict[str, int]] = {}
+    cur_sec: str | None = None
+    errors: list[str] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        if line.startswith("## Part A"):
+            cur_sec = "Part A"
+        elif sm := re.match(r"^## (Appendix \d+)", line):
+            cur_sec = sm.group(1)
         m = pat.match(line)
         if m:
             rows.append((m.group(1), [int(m.group(i)) for i in range(2, 8)]))
+            continue
+        rm = re.match(r"^\|\s*(A-\d+|AP\d+-[^|]+)\s*\|[^|]+\|([^|]+)\|\s*`([^`]+)`\s*\|", line)
+        if rm:
+            st = rm.group(3)
+            if st not in allowed_statuses:
+                errors.append(
+                    f"docs/CONFORMANCE.md:{idx}: invalid Rule 17 status `{st}` "
+                    f"(allowed: {sorted(allowed_statuses)})"
+                )
+            elif cur_sec is not None:
+                wm = re.search(r"\(`(\d+)` items\)", rm.group(2))
+                w = int(wm.group(1)) if wm else 1
+                sec_counts.setdefault(cur_sec, {k: 0 for k in status_order})[st] += w
     if len(rows) != 10:
-        return [f"docs/CONFORMANCE.md expected 10 rollup rows, found {len(rows)}"]
-    errors: list[str] = []
+        errors.append(f"docs/CONFORMANCE.md expected 10 rollup rows, found {len(rows)}")
+        return errors
     for name, nums in rows:
         if nums[0] != sum(nums[1:]):
             errors.append(f"docs/CONFORMANCE.md row '{name}' total {nums[0]} != sum({nums[1:]})")
+        sec_key = "Part A" if name.startswith("Part A") else (name if name.startswith("Appendix ") else None)
+        if sec_key and sec_key in sec_counts:
+            actual_vec = [sum(sec_counts[sec_key].values())] + [sec_counts[sec_key][k] for k in status_order]
+            if nums != actual_vec:
+                errors.append(f"docs/CONFORMANCE.md rollup '{name}' {nums} != row-summed {actual_vec}")
     tot = [sum(r[1][i] for r in rows[:-1]) for i in range(6)]
     if tot != rows[-1][1]:
         errors.append(f"docs/CONFORMANCE.md Total row {rows[-1][1]} != column sum {tot}")

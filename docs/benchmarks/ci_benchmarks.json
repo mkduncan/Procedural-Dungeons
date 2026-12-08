@@ -2,6 +2,8 @@
   "schema_version": 1,
   "engine_version": "2.3.0",
   "ci": {
+    "engine_version": "2.2.0",
+    "note": "Historical v2.2.0 CI baseline from 2026-12-06; GitHub Actions CI is currently disabled and has not run on v2.3.x.",
     "run_id": "47702889530",
     "run_url": "https://github.com/mkduncan/Procedural-Dungeons/actions/runs/47702889530",
     "commit": "78aa36e",

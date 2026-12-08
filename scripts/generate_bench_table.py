@@ -46,22 +46,23 @@ def render_table(data: dict) -> str:
     clang = ci_meta["linux_clang"]
     local = data.get("local_hardware")
 
+    ci_ver = ci_meta.get("engine_version", "2.2.0")
     lines = [
-        f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py) (verified in CI against drift).",
+        f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).",
         "",
-        f"- **CI Source:** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
+        f"- **Historical CI Source (`v{ci_ver}` only — CI disabled for `v2.3.x`):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
     ]
     if local:
         rf = local.get("bench", {}).get("render_frames", 12)
         lines.append(
-            f"- **Local Hardware Source:** {local['machine']} ({local['os']}, GPU `{local['gpu']}`), commit `{local['commit']}` ({local['date']}); median of `3` runs, `{rf}` measured frames."
+            f"- **Provisional Local Laptop Source (`v2.3.0`, static-scene offscreen bench + game-loop verify-budgets):** {local['machine']} ({local['os']}, GPU `{local['gpu']}`), commit `{local['commit']}` ({local['date']}); median of `3` runs, `{rf}` static frames (`islwe_bench --offscreen-render` re-submits one static frame `{rf}` times). All local laptop timings are provisional."
         )
     lines.append("")
 
-    header = "| Metric | Spec Budget (§19.2) | Enforced in CI | Windows MSVC (CI) | Linux GCC 14 (CI) | Linux Clang 18 (CI) |"
+    header = f"| Metric | Spec Budget (§19.2) | CI Gate (when enabled) | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
     sep = "| :--- | :---: | :---: | :---: | :---: | :---: |"
     if local:
-        header += " Local Hardware |"
+        header += " Local Laptop (Provisional) |"
         sep += " :---: |"
     lines.extend([header, sep])
 
@@ -98,14 +99,27 @@ def render_table(data: dict) -> str:
         fmt_us(cv["sim_tick_avg_us"]),
         fmt_us(lv.get("sim_tick_avg_us")),
     ))
+    def fmt_lod0(obj: dict | None) -> str:
+        if not obj or obj.get("chunk_lod0_mesh_us") is None:
+            return "—"
+        t = fmt_us(obj.get("chunk_lod0_mesh_us"))
+        verts = obj.get("chunk_lod0_verts")
+        ok = obj.get("ok")
+        extra = []
+        if verts is not None:
+            extra.append(f"`{verts:,}` verts")
+        if ok is False:
+            extra.append("`ok=false`")
+        return f"{t} ({', '.join(extra)})" if extra else t
+
     lines.append(row(
-        "Cold chunk `(0,0,0)` LOD0 Surface Nets (`6,014` verts)",
+        "Cold chunk `(0,0,0)` LOD0 Surface Nets",
         "`<= 85.00 ms` (`NDEBUG`)",
         "Yes (`NDEBUG`)",
-        fmt_us(mb["chunk_lod0_mesh_us"]),
-        fmt_us(gb["chunk_lod0_mesh_us"]),
-        fmt_us(cb["chunk_lod0_mesh_us"]),
-        fmt_us(lb.get("chunk_lod0_mesh_us")),
+        fmt_lod0(mb),
+        fmt_lod0(gb),
+        fmt_lod0(cb),
+        fmt_lod0(lb),
     ))
     lines.append(row(
         "48 kHz Early Reflections + 8-line FDN block (`islwe_bench`)",
@@ -161,7 +175,7 @@ def render_table(data: dict) -> str:
         f"`{lv.get('main_thread_mesh_stalls', 0)}`",
     ))
     lines.append(row(
-        "Offscreen `1280×720` CPU frame time (`p50` / `p95` / `p99`)",
+        "Offscreen `1280×720` static-scene CPU frame time (`p50` / `p95` / `p99`)",
         "`<= 16.6 ms` *(60 FPS HW target)*",
         "No *(SW in CI)*",
         "— *(no GPU)*",
@@ -170,7 +184,7 @@ def render_table(data: dict) -> str:
         fmt_frame_pct(lb, "cpu"),
     ))
     lines.append(row(
-        "Offscreen `1280×720` GPU timestamp time (`p50` / `p95` / `p99`)",
+        "Offscreen `1280×720` static-scene GPU timestamp time (`p50` / `p95` / `p99`)",
         "`<= 16.6 ms` *(60 FPS HW target)*",
         "No *(SW in CI)*",
         "— *(no GPU)*",
@@ -178,12 +192,22 @@ def render_table(data: dict) -> str:
         fmt_frame_pct(cb, "gpu"),
         fmt_frame_pct(lb, "gpu"),
     ))
+    if local and lv.get("cpu_frame_p50_us") is not None:
+        lines.append(row(
+            "Game-loop `--verify-budgets` `High` `1280×720` CPU / GPU `p50` (`p95` CPU)",
+            "`<= 16.6 ms` *(60 FPS HW target)*",
+            "No",
+            "—",
+            "—",
+            "—",
+            f"{fmt_us(lv.get('cpu_frame_p50_us'))} / {fmt_us(lv.get('gpu_frame_p50_us'))} (`p95` {fmt_us(lv.get('cpu_frame_p95_us'))})",
+        ))
     if local and local.get("bench", {}).get("gpu_main_p50_us") is not None:
         lm = fmt_us(lb.get("gpu_main_p50_us"))
         ls = fmt_us(lb.get("gpu_shadow_p50_us"))
         lh = fmt_us(lb.get("gpu_hud_p50_us"))
         lines.append(row(
-            "Local Iris Xe GPU pass breakdown (`main` / `shadow` / `HUD` `p50`)",
+            "Local Iris Xe static-scene GPU pass breakdown (`main` / `shadow` / `HUD` `p50`)",
             "*(profiling)*",
             "No",
             "—",
@@ -194,17 +218,17 @@ def render_table(data: dict) -> str:
     if local and local.get("bench_low"):
         ll = local["bench_low"]
         lines.append(row(
-            "Local Iris Xe `Low` tier (`1280×720`, shadows off, `300` frames GPU `p50`/`p95`)",
+            "Local Iris Xe `Low` static-scene (`1280×720`, shadows off, GPU `p50`/`p95`; CPU `p95`)",
             "`<= 16.6 ms` *(60 FPS HW target)*",
             "No",
             "—",
             "—",
             "—",
-            f"{fmt_us(ll.get('gpu_frame_p50_us'))} / {fmt_us(ll.get('gpu_frame_p95_us'))}",
+            f"{fmt_us(ll.get('gpu_frame_p50_us'))} / {fmt_us(ll.get('gpu_frame_p95_us'))}; CPU `p95` {fmt_us(ll.get('cpu_frame_p95_us'))}",
         ))
     lines.append("")
     lines.append(
-        "> **Caveat on CI & Local measurements:** Linux CI runs offscreen rendering on **Mesa Lavapipe** (CPU software Vulkan rasterizer), so Linux CI working-set RAM includes the Lavapipe driver footprint (whereas GPU-less Windows CI does not) and Linux CI frame times establish functional timestamp/pipeline telemetry rather than hardware GPU performance. Local Intel Iris Xe hardware numbers are 300-frame captures taken on an integrated mobile iGPU (`i5-1135G7`) after replacing 6× finite-difference shader noise with analytical 3D noise gradients (`vnoise_d`/`fbm3_d`), adding a vertex-only depth pre-pass (`1.0×` overdraw), and sorting chunks front-to-back: `1280×720 High` GPU `p50` improved from `64.13 ms` (`56.47 ms` main) to `23.98 ms` (`16.41 ms` main, `7.56 ms` 6-face shadow cubemap), and `1280×720 Low` (shadows off) reaches `12.06 ms` GPU `p50` / `14.70 ms` `p95` (`15.72 ms` CPU `p50`, clearing `60 FPS` on integrated graphics). Note that the local cold-chunk mesh time (`123.6 ms` for `12,200` 2-manifold vertices) was measured under background laptop CPU contention; clean CI runners remain the authoritative `<= 85 ms` gate, and the Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified in CI**."
+        "> **Caveat on Historical CI & Provisional Local Measurements:** The three CI columns are historical **v2.2.0** (`78aa36e`, 2026-12-06) runs because GitHub Actions CI is currently disabled and has not run on `v2.3.x`. Linux CI ran offscreen rendering on **Mesa Lavapipe** (CPU software Vulkan). Local Intel Iris Xe figures are **provisional** single-laptop captures (`i5-1135G7`, Windows 10 Pro x64, 2026-12-07): `islwe_bench --offscreen-render` re-submits a single pre-built chunk `(0,0,0)` static frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), whereas the live game-loop `--verify-budgets` `High` run measured CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`). All three `8a9ec7d` local `islwe_bench` runs reported `ok=false` because cold LOD0 meshing for `12,200` vertices took `117.06–148.68 ms` against the `85.00 ms` budget (and `178.60 ms` in baseline `release` run `B-09`; `84.14 ms` in baseline `determinism` run `B-04`; see `docs/VERIFICATION.md`). The Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
     )
     return "\n".join(lines)
 

@@ -78,7 +78,7 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
   - **Patch (`2.2.x`):** Bug fixes, security hardening, and documentation updates preserving `.islwe` save compatibility and CLI contracts.
   - **Minor (`2.x.0`):** Backward-compatible feature additions, performance improvements, and schema extensions (`WLD3`/`PLS2`) that still load prior minor-version saves.
   - **Major (`x.0.0`):** Breaking save-container, replay-schema, or CLI incompatibilities.
-- **Save Compatibility:** Container Version 2 (`"ISLWEWLD"`) retains read support for `WLD2` checkpoints alongside `WLD3`, and `PLS1` player-state segments alongside `PLS2`. Unsupported future container or schema versions fail closed with `FailureKind::SchemaFailure` rather than `ChecksumFailure`.
+- **Save Compatibility:** Container Version 2 (`"ISLWEWLD"`) writes `WLD3` checkpoints and `PLS2` player-state segments. Because terrain generation changed after `v2.2.0`, legacy `v2.2.0` (`WLD2`/`PLS1`) saves with mismatched or all-zero `generator_bundle_hash` are incompatible (explicit refusal with an incompatibility error is enforced starting in `v2.3.1`). Unsupported future container or schema versions fail closed with `FailureKind::SchemaFailure` rather than `ChecksumFailure`.
 
 ## Pull Request Checklist
 
