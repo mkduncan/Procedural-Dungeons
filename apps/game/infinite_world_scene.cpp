@@ -57,7 +57,10 @@ void InfiniteWorldStreamer::build_render_scene(
     float water_y_local = -100.0f;
 
     const ChunkCoord3D cur_origin = origin_chunk();
-    const int max_shell = (max_cached_meshes_ >= 360u) ? 3 : ((max_cached_meshes_ >= 120u) ? 2 : 1);
+    const int max_shell = (max_cached_meshes_ >= 96u) ? 3 : ((max_cached_meshes_ >= 48u) ? 2 : 1);
+    MacroCoord macro_snap{};
+    bool drain_gpu_clear = false;
+    std::vector<render::RenderChunkMeshKey> drain_gpu_evictions;
 
     struct SelectedChunk {
         int dx{}, dy{}, dz{}, r{};
@@ -87,6 +90,12 @@ void InfiniteWorldStreamer::build_render_scene(
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         flush_pending_spawns_locked();
+        macro_snap = macro_shift_;
+        if (use_static_gpu) {
+            drain_gpu_clear = pending_gpu_clear_all_;
+            pending_gpu_clear_all_ = false;
+            drain_gpu_evictions.swap(pending_gpu_evictions_);
+        }
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
         gate_states_snap = gate_open_states_;
 
@@ -262,6 +271,15 @@ void InfiniteWorldStreamer::build_render_scene(
     verts_out.reserve(est_v);
     indices_out.reserve(est_i);
 
+    if (use_static_gpu) {
+        if (drain_gpu_clear) {
+            pres_opts->static_gpu_renderer->clear_chunk_meshes();
+        }
+        for (const auto& ek : drain_gpu_evictions) {
+            pres_opts->static_gpu_renderer->evict_chunk_mesh(ek);
+        }
+    }
+
     auto append_chunk_solid = [&](const SelectedChunk& sc, bool is_near_shadow_caster) {
         scene_tpl_mask |= sc.mesh->template_mask;
         const float ox = static_cast<float>(sc.dx) * kChunkM;
@@ -270,8 +288,8 @@ void InfiniteWorldStreamer::build_render_scene(
 
         bool emitted_gpu_static = false;
         if (use_static_gpu && !sc.mesh->indices.empty()) {
-            const render::RenderChunkMeshKey rkey{static_cast<std::int32_t>(sc.c.x), static_cast<std::int32_t>(sc.c.y),
-                                                  static_cast<std::int32_t>(sc.c.z), sc.mesh->lod};
+            const render::RenderChunkMeshKey rkey{macro_snap.x, macro_snap.y, macro_snap.z,
+                                                  sc.c.x, sc.c.y, sc.c.z, sc.mesh->lod};
             const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
             if (pres_opts->static_gpu_renderer->upload_chunk_mesh(rkey, gen, sc.mesh->vertices, sc.mesh->indices)
                     .ok()) {

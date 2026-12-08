@@ -981,7 +981,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     {
         // 1. Static per-chunk GPU upload / instanced draw / eviction & VRAM accounting
         const auto m0_gpu = streamer.build_chunk_mesh(0, 0, 0, 0u);
-        const render::RenderChunkMeshKey ck{0, 0, 0, 0u};
+        const render::RenderChunkMeshKey ck{0, 0, 0, 0, 0, 0, 0u};
         CHECK(vk.upload_chunk_mesh(ck, 1u, m0_gpu.vertices, m0_gpu.indices).ok());
         CHECK(vk.has_chunk_mesh(ck, 1u) && vk.uploaded_chunk_count() >= 1u);
         const std::uint64_t vram_after_upload = vk.telemetry().allocated_vram_bytes;

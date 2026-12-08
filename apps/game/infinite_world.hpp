@@ -888,6 +888,8 @@ private:
     float beacon_path_length_m_{0.0f};
 
     std::map<MeshKey, std::shared_ptr<ChunkMeshEntry>> meshes_;
+    std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
+    bool pending_gpu_clear_all_{false};
     std::set<MeshKey> in_flight_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;

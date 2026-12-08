@@ -758,7 +758,10 @@ void InfiniteWorldStreamer::evict_lru_locked() {
         const std::int64_t adz = std::llabs(mk.c.z - origin_chunk_.z);
         const std::int64_t r = std::max({adx, ady, adz});
         if (mk.lod == 0) return r <= 1;
-        if (mk.lod == 1) return r == 2 && max_cached_meshes_ >= 140u;
+        if (mk.lod == 1 && r == 2) {
+            if (max_cached_meshes_ >= 96u) return ady <= 1;
+            if (max_cached_meshes_ >= 48u) return ady == 0;
+        }
         return false;
     };
 
@@ -771,7 +774,12 @@ void InfiniteWorldStreamer::evict_lru_locked() {
             }
         }
         if (victim == meshes_.end()) break;
-        director_.invalidate(mesh_stream_key(victim->first.c, victim->first.lod));
+        const MeshKey vk = victim->first;
+        director_.invalidate(mesh_stream_key(vk.c, vk.lod));
+        if (!pending_gpu_clear_all_) {
+            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
+                macro_shift_.x, macro_shift_.y, macro_shift_.z, vk.c.x, vk.c.y, vk.c.z, vk.lod});
+        }
         meshes_.erase(victim);
         evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -873,7 +881,8 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         }
     }
 
-    const int max_shell = (max_cached_meshes_ >= 360u) ? 3 : ((max_cached_meshes_ >= 120u) ? 2 : 1);
+    // Schedule LOD1 horizon on Low/Medium (>= 48) and LOD1 + LOD2 horizon on High/Ultra (>= 96) (D8)
+    const int max_shell = (max_cached_meshes_ >= 96u) ? 3 : ((max_cached_meshes_ >= 48u) ? 2 : 1);
 
     // 1. Commit any worker-finished meshes through StreamDirector barrier
     {
@@ -962,7 +971,10 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 if (!mptr) continue;
                 const std::int64_t r = std::max({std::llabs(mk.c.x - cur_origin.x), std::llabs(mk.c.y - cur_origin.y),
                                                  std::llabs(mk.c.z - cur_origin.z)});
-                const bool pin = (mk.lod == 0u && r <= 1) || (mk.lod == 1u && r == 2 && max_cached_meshes_ >= 140u);
+                const bool pin = (mk.lod == 0u && r <= 1) ||
+                                 (mk.lod == 1u && r == 2 &&
+                                  ((max_cached_meshes_ >= 96u && std::llabs(mk.c.y - cur_origin.y) <= 1) ||
+                                   (max_cached_meshes_ >= 48u && mk.c.y == cur_origin.y)));
                 if (r <= max_shell) {
                     mptr->last_used_frame = fnum;
                     director_.mark_resident(mesh_stream_key(mk.c, mk.lod), mesh_entry_bytes(*mptr), pin);
@@ -999,8 +1011,14 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         });
 
         for (const auto& req : missing) {
-            const bool fill_now = (req.mk.lod == 0u) || (req.mk.lod == 1u && req.dy_abs <= 1 && req.dist2 <= 8) ||
-                                  (req.mk.lod == 2u && req.dy_abs == 0 && req.dist2 <= 10);
+            const bool fill_lod1 =
+                (req.mk.lod == 1u) &&
+                ((max_cached_meshes_ >= 96u && req.dy_abs <= 1 && req.dist2 <= 8) ||
+                 (max_cached_meshes_ >= 64u &&
+                  ((req.dy_abs == 0 && req.dist2 <= 8) || (req.dy_abs == 1 && req.dist2 <= 5))) ||
+                 (max_cached_meshes_ >= 48u && req.dy_abs == 0 && req.dist2 <= 8));
+            const bool fill_lod2 = (req.mk.lod == 2u && max_cached_meshes_ >= 96u && req.dy_abs == 0 && req.dist2 <= 10);
+            const bool fill_now = (req.mk.lod == 0u) || fill_lod1 || fill_lod2;
             if (!fill_now) continue;
             auto entry =
                 std::make_shared<ChunkMeshEntry>(build_chunk_mesh(req.mk.c.x, req.mk.c.y, req.mk.c.z, req.mk.lod));
@@ -1032,7 +1050,10 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                                                  std::llabs(mk.c.z - cur_origin.z)});
                 if (r <= max_shell) {
                     mptr->last_used_frame = fnum;
-                    const bool pin = (mk.lod == 0u && r <= 1) || (mk.lod == 1u && r == 2 && max_cached_meshes_ >= 140u);
+                    const bool pin = (mk.lod == 0u && r <= 1) ||
+                                 (mk.lod == 1u && r == 2 &&
+                                  ((max_cached_meshes_ >= 96u && std::llabs(mk.c.y - cur_origin.y) <= 1) ||
+                                   (max_cached_meshes_ >= 48u && mk.c.y == cur_origin.y)));
                     director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
                 }
             }
@@ -1093,6 +1114,11 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 ek.kind == world::streaming::StreamableKind::ChunkMeshLod1 ||
                 ek.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
                 if (meshes_.erase(MeshKey{ek.chunk, ek.lod}) > 0u) {
+                    if (!pending_gpu_clear_all_) {
+                        pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
+                            macro_shift_.x, macro_shift_.y, macro_shift_.z, ek.chunk.x, ek.chunk.y, ek.chunk.z,
+                            ek.lod});
+                    }
                     evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
                 }
             } else if (ek.kind == world::streaming::StreamableKind::ChunkPlan) {
@@ -1178,6 +1204,8 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     in_flight_.clear();
     ready_queue_.clear();
     director_.clear();
+    pending_gpu_clear_all_ = true;
+    pending_gpu_evictions_.clear();
 
     if (!preserve_state) {
         plans_.clear();
@@ -1393,7 +1421,10 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                 const ChunkCoord3D ic{icx, icy, icz};
                 ++chunk_edit_epoch_[ic];
                 for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-                    meshes_.erase(MeshKey{ic, lod});
+                    if (meshes_.erase(MeshKey{ic, lod}) > 0u && !pending_gpu_clear_all_) {
+                        pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
+                            macro_shift_.x, macro_shift_.y, macro_shift_.z, ic.x, ic.y, ic.z, lod});
+                    }
                     director_.invalidate(mesh_stream_key(ic, lod));
                 }
             }
@@ -1407,7 +1438,10 @@ void InfiniteWorldStreamer::reset_chunk_edits(ChunkCoord3D c, const std::vector<
         sparse_edits_.erase(c);
         ++chunk_edit_epoch_[c];
         for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
-            meshes_.erase(MeshKey{c, lod});
+            if (meshes_.erase(MeshKey{c, lod}) > 0u && !pending_gpu_clear_all_) {
+                pending_gpu_evictions_.push_back(
+                    render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z, c.x, c.y, c.z, lod});
+            }
             director_.invalidate(mesh_stream_key(c, lod));
         }
     }
@@ -1429,6 +1463,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             sparse_edits_.clear();
             applied_dcal_counts_.clear();
             synced_speleothem_chunks_.clear();
+            pending_gpu_clear_all_ = true;
+            pending_gpu_evictions_.clear();
             talus_mounds_.clear();
             chalk_blazes_.clear();
             guideline_anchors_.clear();

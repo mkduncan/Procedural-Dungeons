@@ -53,9 +53,12 @@ struct SceneLightsUbo {
 static_assert(sizeof(SceneLightsUbo) == 544, "SceneLightsUbo must be exactly 544 bytes");
 
 struct RenderChunkMeshKey {
-    std::int32_t cx{};
-    std::int32_t cy{};
-    std::int32_t cz{};
+    std::int64_t macro_x{};
+    std::int64_t macro_y{};
+    std::int64_t macro_z{};
+    std::int64_t cx{};
+    std::int64_t cy{};
+    std::int64_t cz{};
     std::uint8_t lod{0};
     friend constexpr bool operator==(RenderChunkMeshKey, RenderChunkMeshKey) noexcept = default;
     friend constexpr auto operator<=>(RenderChunkMeshKey, RenderChunkMeshKey) noexcept = default;

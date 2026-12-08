@@ -145,7 +145,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
         stack.presentation.max_point_lights = 16;
-        stack.presentation.max_cached_chunk_meshes = 96;
+        stack.presentation.max_cached_chunk_meshes = 160;
         stack.presentation.pbr_texture_size = 128;
         break;
     }

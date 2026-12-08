@@ -2380,6 +2380,109 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                               "2.18 Psi drip rate must match identically without mesh cache");
                 }
             }
+
+            // J. D6 (per-chunk GPU eviction), D7 (64-bit macro-keyed RenderChunkMeshKey), and D8 (LOD1/LOD2 horizon)
+            {
+                struct TrackingGpuMeshSink final : render::StaticGpuMeshSink {
+                    std::map<render::RenderChunkMeshKey, std::uint64_t> resident;
+                    std::size_t evictions{0};
+                    std::size_t clears{0};
+                    bool initialized() const noexcept override { return true; }
+                    Status upload_chunk_mesh(render::RenderChunkMeshKey key, std::uint64_t gen,
+                                             const std::vector<render::GpuPresentationVertex>&,
+                                             const std::vector<std::uint32_t>&) override {
+                        resident[key] = gen;
+                        return kStatusOk;
+                    }
+                    void evict_chunk_mesh(render::RenderChunkMeshKey key) override {
+                        if (resident.erase(key) > 0u) ++evictions;
+                    }
+                    void clear_chunk_meshes() override {
+                        resident.clear();
+                        ++clears;
+                    }
+                };
+
+                // D7: verify 64-bit RenderChunkMeshKey distinguishes macro regions and >32-bit chunk coords
+                const render::RenderChunkMeshKey k_m0{0, 0, 0, 0, 0, 0, 0u};
+                const render::RenderChunkMeshKey k_m1{1, 0, 0, 0, 0, 0, 0u};
+                const render::RenderChunkMeshKey k_big{0, 0, 0, 5'000'000'000LL, 0, 0, 0u};
+                const render::RenderChunkMeshKey k_trunc{
+                    0, 0, 0, static_cast<std::int64_t>(static_cast<std::int32_t>(5'000'000'000LL)), 0, 0, 0u};
+                CHECK_MSG(k_m0 != k_m1 && k_big != k_trunc, "D7: RenderChunkMeshKey must preserve 64-bit macro & chunk coords");
+
+                // D8: verify Low (48) gets LOD1, High (96) gets LOD0 + LOD1 + LOD2, and Ultra has 160 cache budget
+                auto r_low = *config::resolve_rule_stack("default", seed);
+                config::apply_quality_tier(r_low, config::QualityTier::Low);
+                auto r_high = *config::resolve_rule_stack("default", seed);
+                config::apply_quality_tier(r_high, config::QualityTier::High);
+                auto r_ultra = *config::resolve_rule_stack("default", seed);
+                config::apply_quality_tier(r_ultra, config::QualityTier::Ultra);
+                CHECK_MSG(r_low.presentation.max_cached_chunk_meshes == 48u &&
+                              r_high.presentation.max_cached_chunk_meshes == 96u &&
+                              r_ultra.presentation.max_cached_chunk_meshes == 160u,
+                          "D8: quality tier mesh budgets must be Low=48, High=96, Ultra=160");
+
+                TrackingGpuMeshSink sink;
+                std::vector<render::GpuPresentationVertex> rv;
+                std::vector<std::uint32_t> ri;
+                render::SceneLightsUbo rl{};
+                std::vector<render::StaticChunkDraw> sdraws;
+                runtime::ScenePresentationOptions popt{};
+                popt.static_gpu_renderer = &sink;
+                popt.static_chunk_draws_out = &sdraws;
+
+                // Test Low tier (48): LOD0 + LOD1 horizon AND bounded GPU eviction across teleports (D6 + D8)
+                {
+                    runtime::InfiniteWorldStreamer st_low(seed, 0u, r_low.presentation.max_cached_chunk_meshes, 160u);
+                    float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+                    st_low.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+                    st_low.build_render_scene(0.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr,
+                                              nullptr, 0.0f, 0.0f, &popt);
+                    const auto lod_low = st_low.last_lod_stats();
+                    CHECK_MSG(lod_low.lod0_chunks >= 27u && lod_low.lod1_chunks >= 8u,
+                              "D8: Low tier (48) must stream LOD0 + LOD1 horizon (got lod0=" +
+                                  std::to_string(lod_low.lod0_chunks) + " lod1=" +
+                                  std::to_string(lod_low.lod1_chunks) + ")");
+
+                    // Teleport to far-apart chunks so LRU eviction fires and GPU resident map stays bounded!
+                    for (std::int64_t tx : {8LL, 16LL}) {
+                        st_low.teleport_to_chunk(tx, 0, 0, lx, ly, lz, true);
+                        st_low.build_render_scene(0.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr,
+                                                  nullptr, nullptr, 0.0f, 0.0f, &popt);
+                    }
+                    CHECK_MSG(sink.evictions > 0u && sink.resident.size() <= r_low.presentation.max_cached_chunk_meshes,
+                              "D6: static GPU chunk meshes must be evicted on LRU trim (evictions=" +
+                                  std::to_string(sink.evictions) + " resident=" +
+                                  std::to_string(sink.resident.size()) + ")");
+
+                    // D6 + D7: shift_macro MUST clear old province GPU meshes and tag new ones with macro_x == 1
+                    st_low.shift_macro(1, 0, 0, false);
+                    st_low.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+                    st_low.build_render_scene(0.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr,
+                                              nullptr, 0.0f, 0.0f, &popt);
+                    bool all_macro1 = !sink.resident.empty();
+                    for (const auto& [rk, gen] : sink.resident) {
+                        (void)gen;
+                        if (rk.macro_x != 1) all_macro1 = false;
+                    }
+                    CHECK_MSG(sink.clears >= 1u && all_macro1,
+                              "D6/D7: shift_macro must clear old province GPU meshes and key new meshes with macro_x==1");
+                }
+
+                // Test High tier (96): must stream LOD0 + LOD1 + LOD2 horizon (D8)
+                {
+                    runtime::InfiniteWorldStreamer st_hi(seed, 0u, r_high.presentation.max_cached_chunk_meshes, 320u);
+                    float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+                    st_hi.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
+                    st_hi.build_render_scene(0.0f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl);
+                    const auto lod_hi = st_hi.last_lod_stats();
+                    CHECK_MSG(lod_hi.lod0_chunks >= 27u && lod_hi.lod1_chunks >= 16u && lod_hi.lod2_chunks >= 4u,
+                              "D8: High tier (96) must stream LOD0 + LOD1 + LOD2 horizon (got lod0=" +
+                                  std::to_string(lod_hi.lod0_chunks) + " lod1=" + std::to_string(lod_hi.lod1_chunks) +
+                                  " lod2=" + std::to_string(lod_hi.lod2_chunks) + ")");
+                }
+            }
         }
     }
 }
