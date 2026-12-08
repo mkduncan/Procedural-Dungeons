@@ -294,6 +294,7 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
         if (ctx.prev_lx) *ctx.prev_lx = *ctx.lx;
         if (ctx.prev_ly) *ctx.prev_ly = *ctx.ly;
         if (ctx.prev_lz) *ctx.prev_lz = *ctx.lz;
+        ctx.streamer->sync_authoritative_body_from_local(*ctx.lx, *ctx.ly, *ctx.lz, *ctx.fps_ctrl);
     } else if (op == "look") {
         if (obj.count("dyaw_mrad")) *ctx.yaw += static_cast<float>(obj.at("dyaw_mrad").as_int()) * 0.001f;
         if (obj.count("dpitch_mrad")) {

@@ -1415,7 +1415,30 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         const auto scope = chunk_scope_bytes(c);
         const std::uint64_t flags = static_cast<std::uint64_t>(cmd.arg3);
         const std::uint32_t anchor_kind = static_cast<std::uint32_t>((flags >> 11u) & 3u);
-        if (anchor_kind != 0u) {
+        if (anchor_kind == 1u) {
+            // Reserve all 7 real non-overlapping settlement plot anchors directly into authoritative World::A (1.11, AP2-D23)
+            const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/HOLD/PLOT", scope, 0u);
+            bool settlement_present = false;
+            for (const auto& a : w.A.anchors) {
+                if (a.id == plot0_id) {
+                    settlement_present = true;
+                    break;
+                }
+            }
+            if (!settlement_present) {
+                const std::int64_t ox = c.x * kChunkExtentMm;
+                const std::int64_t oy = c.y * kChunkExtentMm;
+                const std::int64_t oz = c.z * kChunkExtentMm;
+                const bool has_w = ((flags >> 6u) & 1u) != 0u;
+                const bool e_open = ((flags >> 1u) & 1u) != 0u;
+                const bool w_open = ((flags >> 0u) & 1u) != 0u;
+                const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+                const auto sp_plan = generation::constructed::plan_settlement(
+                    w.Omega.world_key, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, has_w,
+                    has_w ? 4'500 : 0, rdir);
+                (void)sp_plan;
+            }
+        } else if (anchor_kind != 0u) {
             const StableId aid = derive_stable_id(w.Omega.world_key, "ANCHOR_CHUNK", scope, 0u);
             bool present = false;
             for (const auto& a : w.A.anchors) {
@@ -1427,12 +1450,12 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             if (!present) {
                 world::SpatialAnchor anc{};
                 anc.id = aid;
-                anc.kind = (anchor_kind == 1u) ? "settlement" : ((anchor_kind == 2u) ? "dungeon" : "mine");
+                anc.kind = (anchor_kind == 2u) ? "dungeon" : "mine";
                 anc.bounds = AabbMm{Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL,
                                            c.z * kChunkExtentMm + 2000LL},
                                     Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
                                            (c.z + 1) * kChunkExtentMm - 2000LL}};
-                anc.priority = (anchor_kind == 1u) ? 200u : 120u;
+                anc.priority = 120u;
                 (void)w.A.try_reserve(anc);
             }
         }

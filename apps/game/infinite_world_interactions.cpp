@@ -24,20 +24,27 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     out.co2_pct = 0.05f;
     bool sampled_auth_gas = false;
     if (attached_world_ != nullptr) {
-        simulation::SafetyLampReading lr{};
-        if (auto git = attached_world_->Hcal.gas_grids.find(cur_origin);
-            git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
-            lr = simulation::sample_spatial_gas_lamp(git->second, cam_lx, static_cast<std::uint8_t>(out.gas_zone),
-                                                     cam_lz);
-            sampled_auth_gas = true;
-        } else {
+        auto try_sample_world_gas = [&](simulation::SafetyLampReading& lr_out) -> bool {
+            if (auto git = attached_world_->Hcal.gas_grids.find(cur_origin);
+                git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
+                lr_out = simulation::sample_spatial_gas_lamp(git->second, cam_lx,
+                                                             static_cast<std::uint8_t>(out.gas_zone), cam_lz);
+                return true;
+            }
             for (const auto& ch : attached_world_->Hcal.chambers) {
                 if (ch.chunk == cur_origin) {
-                    lr = simulation::evaluate_safety_lamp(ch, static_cast<std::uint8_t>(out.gas_zone));
-                    sampled_auth_gas = true;
-                    break;
+                    lr_out = simulation::evaluate_safety_lamp(ch, static_cast<std::uint8_t>(out.gas_zone));
+                    return true;
                 }
             }
+            return false;
+        };
+        simulation::SafetyLampReading lr{};
+        sampled_auth_gas = try_sample_world_gas(lr);
+        if (!sampled_auth_gas) {
+            // Auto-sync unvisited chunk into attached authoritative World::Hcal so live play never uses hardcoded fallbacks (1.12)
+            sync_chunk_to_world(*attached_world_, cur_origin);
+            sampled_auth_gas = try_sample_world_gas(lr);
         }
         if (sampled_auth_gas) {
             out.o2_pct = static_cast<float>(lr.o2_permille) * 0.1f;
@@ -47,7 +54,8 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
             out.lamp_choked = lr.flame_extinguished;
         }
     }
-    if (!sampled_auth_gas) {
+    if (attached_world_ == nullptr && !sampled_auth_gas) {
+        // Standalone unattached preview only (never executed when attached to an authoritative World, 1.12)
         if (cp->gas_hazard || cp->archetype == ChunkArchetype::DelverMine) {
             if (out.gas_zone == 0) {
                 out.co2_pct = cp->gas_hazard ? 5.8f : 1.8f;

@@ -1481,6 +1481,9 @@ int run_play(const tools::CliArgs& args) {
     if (args.has("dx")) st.lx += static_cast<float>(*dx_res);
     if (args.has("dy")) st.ly += static_cast<float>(*dy_res);
     if (args.has("dz")) st.lz += static_cast<float>(*dz_res);
+    if (args.has("dx") || args.has("dy") || args.has("dz")) {
+        streamer.sync_authoritative_body_from_local(st.lx, st.ly, st.lz, st.fps_ctrl);
+    }
     st.prev_lx = st.lx;
     st.prev_ly = st.ly;
     st.prev_lz = st.lz;

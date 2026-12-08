@@ -296,6 +296,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto p_top = phys_stream.ensure_plan(0, 0, 0);
         px = p_top->down_shaft_lx;
         pz = p_top->down_shaft_lz;
+        phys_stream.sync_authoritative_body_from_local(px, py, pz, ctrl);
         float max_fall_speed = 0.0f;
         float max_impact = 0.0f;
         bool crossed_to_minus1 = false;
@@ -403,6 +404,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             float cx = solid_col->lx - (solid_col->hx + 1.25f);
             float cy = p0->floor_ly + c_prop.eye_height_m;
             float cz = solid_col->lz;
+            sim_stream.sync_authoritative_body_from_local(cx, cy, cz, c_prop);
             for (int i = 0; i < 45; ++i) {
                 sim_stream.step_fps_controller(cx, cy, cz, c_prop, 1.0f, 0.0f, 0.0f, false, false, false, false,
                                                0.025f);
@@ -418,6 +420,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             float lx_c = p0->down_shaft_lx + (p0->down_shaft_r - 0.22f);
             float ly_c = p0->floor_ly - 2.2f + c_lad.eye_height_m;
             float lz_c = p0->down_shaft_lz;
+            sim_stream.sync_authoritative_body_from_local(lx_c, ly_c, lz_c, c_lad);
             const float y_start = ly_c;
             bool climbed = false;
             for (int i = 0; i < 30; ++i) {
@@ -2787,6 +2790,117 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     CHECK_MSG(r_vis == exp_visited,
                               "2.15: PLS3 failed to restore visited_chunks into streamer explored graph");
                     std::filesystem::remove(pls3_path, pec);
+                }
+
+                // 1.5, 1.6, 1.11, 1.12: Authoritative CharacterBody exclusivity, exact Vec3Mm collision SDF,
+                // settlement plot anchor reservation in World::A, and attached World::Hcal gas sampling!
+                {
+                    // 1.5: Mutating float eye coords between step_fps_controller calls MUST NOT hijack auth_char_body_!
+                    runtime::InfiniteWorldStreamer st_auth(seed, 0u);
+                    float ax = 16.384f, ay = 12.4f, az = 16.384f;
+                    st_auth.teleport_to_chunk(0, 0, 0, ax, ay, az, true);
+                    runtime::FpsControllerState actrl{};
+                    for (int i = 0; i < 4; ++i) {
+                        st_auth.step_fps_controller(ax, ay, az, actrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
+                                                    0.025f);
+                    }
+                    const QuantizedWorldPoint auth_before = st_auth.authoritative_character_body().pos;
+                    ax += 2.5f; // Bogus float-camera drift (> 250 mm!) MUST be overwritten by auth_char_body_
+                    az -= 1.8f;
+                    st_auth.step_fps_controller(ax, ay, az, actrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
+                                                0.025f);
+                    const QuantizedWorldPoint auth_after = st_auth.authoritative_character_body().pos;
+                    CHECK_MSG(std::llabs(auth_after.x_mm - auth_before.x_mm) < 15LL &&
+                                  std::llabs(auth_after.z_mm - auth_before.z_mm) < 15LL,
+                              "1.5: float eye drift hijacked authoritative CharacterBody! dx_mm=" +
+                                  std::to_string(auth_after.x_mm - auth_before.x_mm));
+                    const float expected_ax = static_cast<float>(auth_after.x_mm) * 0.001f;
+                    CHECK_MSG(std::fabs(ax - expected_ax) < 0.01f,
+                              "1.5: float eye position was not re-projected from authoritative CharacterBody");
+
+                    // 1.6: Exact integer Vec3Mm collision SDF (binary64 collider math, no float coordinate round-trip)
+                    const auto p0_col = st_auth.ensure_plan(0, 0, 0);
+                    CHECK(p0_col != nullptr && !p0_col->prop_colliders.empty());
+                    const runtime::SolidCollider3f* pillar_col = nullptr;
+                    for (const auto& col : p0_col->prop_colliders) {
+                        if (!col.climbable && !col.is_gate && col.hy > 1.2f && col.hx > 0.35f) {
+                            pillar_col = &col;
+                            break;
+                        }
+                    }
+                    CHECK(pillar_col != nullptr);
+                    if (pillar_col != nullptr) {
+                        const Vec3Mm pillar_mm{
+                            static_cast<std::int64_t>(std::llround(static_cast<double>(pillar_col->lx) * 1000.0)),
+                            static_cast<std::int64_t>(std::llround(static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
+                            static_cast<std::int64_t>(std::llround(static_cast<double>(pillar_col->lz) * 1000.0))};
+                        const std::int64_t d_mm = st_auth.eval_collision_sdf_mm(pillar_mm);
+                        const std::int64_t d_mm_off = st_auth.eval_collision_sdf_mm(
+                            Vec3Mm{pillar_mm.x + 1LL, pillar_mm.y, pillar_mm.z});
+                        CHECK_MSG(d_mm > 150LL && std::llabs(d_mm - d_mm_off) <= 2LL,
+                                  "1.6: eval_collision_sdf_mm failed exact millimeter prop evaluation");
+                    }
+
+                    // 1.11: Settlement chunk (0,0,1) sync populates all 7 non-overlapping plot anchors in World::A (idempotently)
+                    auto rules_set = config::resolve_rule_stack("determinism_reference", seed);
+                    CHECK(rules_set.has_value());
+                    world::World w_set = world::World::create(seed, *rules_set);
+                    st_auth.set_attached_world(&w_set);
+                    st_auth.sync_chunk_to_world(w_set, ChunkCoord3D{0, 0, 1});
+                    st_auth.sync_chunk_to_world(w_set, ChunkCoord3D{0, 0, 1}); // Idempotent second call
+                    std::vector<world::SpatialAnchor> set_anchors;
+                    for (const auto& a : w_set.A.anchors) {
+                        if (a.kind == "settlement") set_anchors.push_back(a);
+                    }
+                    CHECK_MSG(set_anchors.size() == 7u,
+                              "1.11: expected 7 settlement plot anchors reserved in World::A, got " +
+                                  std::to_string(set_anchors.size()));
+                    bool anchors_overlap = false;
+                    for (std::size_t i = 0; i < set_anchors.size(); ++i) {
+                        for (std::size_t j = i + 1u; j < set_anchors.size(); ++j) {
+                            const auto& a = set_anchors[i].bounds;
+                            const auto& b = set_anchors[j].bounds;
+                            if (a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y &&
+                                a.min.z < b.max.z && a.max.z > b.min.z) {
+                                anchors_overlap = true;
+                            }
+                        }
+                    }
+                    CHECK_MSG(!anchors_overlap, "1.11: reserved settlement plot anchors in World::A overlap!");
+
+                    // 1.12: Attached World sample_local_environment reads Hcal gas directly (never hardcoded table!)
+                    float sx = 16.384f, sy = 12.4f, sz = 16.384f;
+                    st_auth.teleport_to_chunk(0, 0, 1, sx, sy, sz, true);
+                    const auto env_initial = st_auth.sample_local_environment(sx, sy, sz, actrl, 0.0f);
+                    world::HydroChamberNode* ch_set = nullptr;
+                    for (auto& ch : w_set.Hcal.chambers) {
+                        if (ch.chunk == ChunkCoord3D{0, 0, 1}) {
+                            ch_set = &ch;
+                            break;
+                        }
+                    }
+                    CHECK(ch_set != nullptr);
+                    if (ch_set != nullptr) {
+                        for (int z = 0; z < 3; ++z) {
+                            ch_set->gas_umol[static_cast<std::size_t>(z)].fill(0LL);
+                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::N2)] =
+                                803'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::O2)] =
+                                154'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::CO2)] =
+                                31'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::CH4)] =
+                                12'000'000LL;
+                        }
+                        const auto env_mutated = st_auth.sample_local_environment(sx, sy, sz, actrl, 0.0f);
+                        CHECK_MSG(std::fabs(env_mutated.o2_pct - 15.4f) < 0.15f &&
+                                      std::fabs(env_mutated.co2_pct - 3.1f) < 0.15f &&
+                                      std::fabs(env_mutated.ch4_pct - 1.2f) < 0.15f &&
+                                      std::fabs(env_mutated.o2_pct - env_initial.o2_pct) > 1.0f,
+                                  "1.12: sample_local_environment did not read live World::Hcal gas! o2=" +
+                                      std::to_string(env_mutated.o2_pct));
+                    }
+                    st_auth.set_attached_world(nullptr);
                 }
             }
         }

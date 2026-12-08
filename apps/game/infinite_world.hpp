@@ -588,12 +588,18 @@ public:
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
     [[nodiscard]] std::array<float, 3> eval_local_sdf_grad(float lx_m, float ly_m, float lz_m);
 
+    // Evaluates authoritative unified collision SDF in exact integer millimetres + binary64 math (§1.2, 1.6)
+    [[nodiscard]] std::int64_t eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out = nullptr,
+                                                     bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     // Evaluates unified collision SDF (3D rock + solid 3D props, columns, timbers, closed gates, minecarts & ladders)
     [[nodiscard]] float eval_local_collision_sdf(float lx_m, float ly_m, float lz_m,
                                                  std::uint16_t* hit_mat_out = nullptr,
                                                  bool* near_climbable_out = nullptr, StableId ignore_entity = {});
     [[nodiscard]] std::array<float, 3> eval_local_collision_grad(float lx_m, float ly_m, float lz_m,
                                                                  StableId ignore_entity = {});
+
+    // Explicitly repositions authoritative integer-mm CharacterBody from local eye coords (e.g. CLI offset / QA move, 1.5)
+    void sync_authoritative_body_from_local(float lx_m, float ly_m, float lz_m, const FpsControllerState& ctrl);
 
     // Effective water surface height in chunk-local meters (relative to plan.coord.y) & exact global mm
     [[nodiscard]] float effective_chunk_water_ly(const ChunkPlan& plan) const;

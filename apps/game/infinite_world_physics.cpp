@@ -131,6 +131,27 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     }
 }
 
+void InfiniteWorldStreamer::sync_authoritative_body_from_local(float lx_m, float ly_m, float lz_m,
+                                                               const FpsControllerState& ctrl) {
+    const ChunkCoord3D cur_origin = origin_chunk();
+    const float cur_fy_in = ly_m - ctrl.eye_height_m;
+    const Vec3Mm in_feet_mm = chunk_local_f_to_mm(cur_origin, lx_m, cur_fy_in, lz_m);
+    auth_char_body_.pos = QuantizedWorldPoint{in_feet_mm.x, in_feet_mm.y, in_feet_mm.z};
+    auth_char_body_.vel_mm_s = Vec3Mm{static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vx) * 1000.0)),
+                                      static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vy) * 1000.0)),
+                                      static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vz) * 1000.0))};
+    auth_char_body_.grounded = ctrl.grounded;
+    auth_char_body_.stamina_ms =
+        std::clamp<std::int32_t>(static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.stamina) * 100.0)), 0,
+                                 10'000);
+    auth_char_body_.pulmonary_o2_ms = std::clamp<std::int32_t>(
+        static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.breath_o2_s) * 1000.0)), 0, 45'000);
+    auth_char_body_.mantling = false;
+    auth_char_body_.mode = ctrl.free_fly ? physics::LocomotionMode::Fly : physics::LocomotionMode::Stand;
+    last_synced_auth_feet_mm_ = in_feet_mm;
+    auth_body_synced_ = true;
+}
+
 void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float& lz_m, FpsControllerState& ctrl,
                                                 float wish_x, float wish_z, float fly_y, bool sprint, bool jump,
                                                 bool crouch, bool crawl, float dt_s, float look_pitch_rad,
@@ -196,25 +217,11 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     ctrl.camera_dip_m = std::clamp(ctrl.camera_dip_m + ctrl.camera_dip_vel * dt, -0.35f, 0.55f);
     ctrl.camera_roll_rad *= std::max(0.0f, 1.0f - dt * 6.5f);
 
-    // Sync authoritative millimetre CharacterBody when externally teleported or first initialized (AP5-B5, AP8-D3)
+    // Initialize authoritative millimetre CharacterBody ONCE after spawn/teleport/respawn;
+    // never let floating-point eye drift re-seed or hijack authoritative integer physics (1.5, AP2-D24).
     const ChunkCoord3D cur_origin = origin_chunk();
-    const float cur_fy_in = ly_m - ctrl.eye_height_m;
-    const Vec3Mm in_feet_mm = chunk_local_f_to_mm(cur_origin, lx_m, cur_fy_in, lz_m);
-    const std::int64_t sync_err_mm = std::max({std::llabs(in_feet_mm.x - last_synced_auth_feet_mm_.x),
-                                               std::llabs(in_feet_mm.y - last_synced_auth_feet_mm_.y),
-                                               std::llabs(in_feet_mm.z - last_synced_auth_feet_mm_.z)});
-    if (!auth_body_synced_ || sync_err_mm > 250LL) {
-        auth_char_body_.pos = QuantizedWorldPoint{in_feet_mm.x, in_feet_mm.y, in_feet_mm.z};
-        auth_char_body_.vel_mm_s = Vec3Mm{static_cast<std::int64_t>(std::llround(ctrl.vx * 1000.0)),
-                                          static_cast<std::int64_t>(std::llround(ctrl.vy * 1000.0)),
-                                          static_cast<std::int64_t>(std::llround(ctrl.vz * 1000.0))};
-        auth_char_body_.grounded = ctrl.grounded;
-        auth_char_body_.stamina_ms = std::clamp<std::int32_t>(static_cast<std::int32_t>(std::llround(ctrl.stamina * 100.0)), 0, 10'000);
-        auth_char_body_.pulmonary_o2_ms =
-            std::clamp<std::int32_t>(static_cast<std::int32_t>(std::llround(ctrl.breath_o2_s * 1000.0)), 0, 45'000);
-        auth_char_body_.mantling = false;
-        auth_char_body_.mode = ctrl.free_fly ? physics::LocomotionMode::Fly : physics::LocomotionMode::Stand;
-        auth_body_synced_ = true;
+    if (!auth_body_synced_) {
+        sync_authoritative_body_from_local(lx_m, ly_m, lz_m, ctrl);
     }
 
     if (ctrl.free_fly) {
@@ -422,16 +429,13 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const bool was_in_water = ctrl.in_water;
     const std::int64_t pre_vy_mm_s = auth_char_body_.vel_mm_s.y;
 
-    // Step authoritative millimetre 6-mode character controller (§11.1, AP5-B5, AP8-D3)
+    // Step authoritative millimetre 6-mode character controller with exact integer-mm + binary64 collision SDF (§1.2, §11.1, 1.6)
     std::uint16_t last_floor_mat = ctrl.footstep_mat_id;
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
-        const float dlx = static_cast<float>(p_mm.x - cur_origin.x * kChunkExtentMm) * 0.001f;
-        const float dly = static_cast<float>(p_mm.y - cur_origin.y * kChunkExtentMm) * 0.001f;
-        const float dlz = static_cast<float>(p_mm.z - cur_origin.z * kChunkExtentMm) * 0.001f;
         std::uint16_t m = 0u;
-        const float d = eval_local_collision_sdf(dlx, dly, dlz, &m, nullptr);
-        if (d >= 0.0f) last_floor_mat = m;
-        return static_cast<std::int64_t>(std::llround(d * 1000.0f));
+        const std::int64_t d_mm = eval_collision_sdf_mm(p_mm, &m, nullptr);
+        if (d_mm >= 0LL) last_floor_mat = m;
+        return d_mm;
     };
     physics::PhysicsWorld::move_character(auth_char_body_, minp, eprobe, auth_sdf, dt_ms);
 

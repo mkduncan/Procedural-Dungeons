@@ -1192,6 +1192,12 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         ground_y = std::max(ground_y, effective_chunk_water_ly(*p) - 0.35f);
     }
     ly_m = ground_y + 1.68f;
+    const Vec3Mm teleport_feet_mm = chunk_local_f_to_mm(dest_c, lx_m, ground_y, lz_m);
+    auth_char_body_.pos = QuantizedWorldPoint{teleport_feet_mm.x, teleport_feet_mm.y, teleport_feet_mm.z};
+    auth_char_body_.vel_mm_s = Vec3Mm{};
+    auth_char_body_.eye_offset_mm = 1'680;
+    auth_char_body_.grounded = true;
+    auth_body_synced_ = false;
     update_player(lx_m, ly_m, lz_m, 0.0f, 0.0f, 0.0f, synchronous_fill);
 }
 
