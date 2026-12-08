@@ -25,6 +25,7 @@ AUTHORITATIVE_PREFIXES = (
 )
 
 AUTHORITATIVE_EXACT_FILES = {
+    "islwe_media/src/geometry_assets.cpp",
     "islwe_media/src/voice_klatt.cpp",
     "apps/game/infinite_world_geom_helpers.hpp",
     "apps/game/infinite_world_internal.hpp",

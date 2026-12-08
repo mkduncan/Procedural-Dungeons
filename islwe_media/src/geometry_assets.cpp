@@ -9,13 +9,55 @@
 #include <queue>
 #include <set>
 #include <tuple>
-#include <unordered_map>
 
 namespace islwe::media::geometry {
 
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
+
+// Cross-compiler bit-identical Q16.16 trig & power evaluators (zero OS libm drift in hashed LOD0 meshes)
+inline float det_sin_f(float rad) noexcept {
+    const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
+    return static_cast<float>(math::sin_q16(q)) * (1.0f / 65536.0f);
+}
+inline float det_cos_f(float rad) noexcept {
+    const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
+    return static_cast<float>(math::cos_q16(q)) * (1.0f / 65536.0f);
+}
+inline float det_atan2_f(float y, float x) noexcept {
+    const auto yq = static_cast<std::int64_t>(std::floor(static_cast<double>(y) * 65536.0 + 0.5));
+    const auto xq = static_cast<std::int64_t>(std::floor(static_cast<double>(x) * 65536.0 + 0.5));
+    return static_cast<float>(math::atan2_q16(yq, xq)) * (1.0f / 65536.0f);
+}
+inline float det_pow_pos_f(float base, float exp) noexcept {
+    if (base <= 0.0f) return 0.0f;
+    if (exp == 0.0f) return 1.0f;
+    if (exp == 1.0f) return base;
+    double x = static_cast<double>(base);
+    std::int64_t int_part = 0;
+    while (x >= 2.0) {
+        x *= 0.5;
+        ++int_part;
+    }
+    while (x < 1.0 && int_part > -24) {
+        x *= 2.0;
+        --int_part;
+    }
+    std::int64_t log2_q16 = int_part * 65536LL;
+    std::int64_t bit = 32768LL;
+    for (int b = 0; b < 16; ++b) {
+        x *= x;
+        if (x >= 2.0) {
+            x *= 0.5;
+            log2_q16 += bit;
+        }
+        bit >>= 1;
+    }
+    const auto exp_q16 = static_cast<std::int64_t>(std::floor(static_cast<double>(exp) * 65536.0 + 0.5));
+    const std::int64_t prod_q16 = math::mul_q16(log2_q16, exp_q16);
+    return static_cast<float>(math::exp2_q16(prod_q16)) * (1.0f / 65536.0f);
+}
 
 struct Vec3f {
     float x{0.0f}, y{0.0f}, z{0.0f};
@@ -45,8 +87,8 @@ inline Vec3f v3_norm(Vec3f a, Vec3f fallback = {0.0f, 1.0f, 0.0f}) noexcept {
 }
 
 inline Vec3f rotate_around_axis(Vec3f v, Vec3f axis, float angle) noexcept {
-    const float c = std::cos(angle);
-    const float s = std::sin(angle);
+    const float c = det_cos_f(angle);
+    const float s = det_sin_f(angle);
     const Vec3f k = v3_norm(axis);
     const Vec3f kxv = v3_cross(k, v);
     const float kdv = v3_dot(k, v);
@@ -202,8 +244,8 @@ struct MeshBuilder {
             for (int si = 0; si <= segs; ++si) {
                 const float uu = static_cast<float>(si) / static_cast<float>(segs);
                 const float ang = uu * 2.0f * kPi;
-                const float fr = rad * (1.0f + flute_amp * std::cos(ang * static_cast<float>(flute_freq)));
-                add_v(ox + fr * std::cos(ang), oy + y, oz + fr * std::sin(ang), uu, vv, r, g, b, em);
+                const float fr = rad * (1.0f + flute_amp * det_cos_f(ang * static_cast<float>(flute_freq)));
+                add_v(ox + fr * det_cos_f(ang), oy + y, oz + fr * det_sin_f(ang), uu, vv, r, g, b, em);
             }
         }
         const int stride = segs + 1;
@@ -223,20 +265,20 @@ struct MeshBuilder {
                           int slices, float r, float g, float b, float em = 0.0f) {
         auto spow = [](float v, float p) -> float {
             const float s = (v < 0.0f) ? -1.0f : 1.0f;
-            return s * std::pow(std::fabs(v), p);
+            return s * det_pow_pos_f(std::fabs(v), p);
         };
         const std::uint32_t base = static_cast<std::uint32_t>(mesh.vertices.size());
         for (int i = 0; i <= stacks; ++i) {
             const float v = static_cast<float>(i) / static_cast<float>(stacks);
             const float phi = (v - 0.5f) * kPi;
-            const float cphi = spow(std::cos(phi), e1);
-            const float sphi = spow(std::sin(phi), e1);
+            const float cphi = spow(det_cos_f(phi), e1);
+            const float sphi = spow(det_sin_f(phi), e1);
             for (int j = 0; j <= slices; ++j) {
                 const float u = static_cast<float>(j) / static_cast<float>(slices);
                 const float th = u * 2.0f * kPi;
-                const float x = cx + sx * cphi * spow(std::cos(th), e2);
+                const float x = cx + sx * cphi * spow(det_cos_f(th), e2);
                 const float y = cy + sy * sphi;
-                const float z = cz + sz * cphi * spow(std::sin(th), e2);
+                const float z = cz + sz * cphi * spow(det_sin_f(th), e2);
                 add_v(x, y, z, u, v, r, g, b, em);
             }
         }
@@ -261,7 +303,7 @@ struct MeshBuilder {
             const float ly = (ring == 0) ? 0.0f : shaft_h;
             for (int k = 0; k < 6; ++k) {
                 const float a = static_cast<float>(k) * (kPi / 3.0f);
-                const auto p = pt(radius * std::cos(a), ly, radius * std::sin(a));
+                const auto p = pt(radius * det_cos_f(a), ly, radius * det_sin_f(a));
                 add_v(p[0], p[1], p[2], static_cast<float>(k) / 6.0f, ring ? 0.78f : 0.0f, r, g, b, em);
             }
         }
@@ -343,7 +385,7 @@ struct MeshBuilder {
                 const float sin_a = v3_len(rot_ax);
                 const float cos_a = std::clamp(v3_dot(t_prev, t_cur), -1.0f, 1.0f);
                 if (sin_a > 1e-5f) {
-                    const float ang = std::atan2(sin_a, cos_a);
+                    const float ang = det_atan2_f(sin_a, cos_a);
                     cur_n = rotate_around_axis(cur_n, rot_ax, ang);
                 }
                 // Re-orthogonalize cleanly onto plane perpendicular to t_cur
@@ -355,7 +397,7 @@ struct MeshBuilder {
             for (int k = 0; k <= segs; ++k) {
                 const float uu = static_cast<float>(k) / static_cast<float>(segs);
                 const float a = uu * 2.0f * kPi;
-                const float ca = std::cos(a) * cur_rad, sa = std::sin(a) * cur_rad;
+                const float ca = det_cos_f(a) * cur_rad, sa = det_sin_f(a) * cur_rad;
                 add_v(pts[i][0] + cur_n.x * ca + cur_b.x * sa, pts[i][1] + cur_n.y * ca + cur_b.y * sa,
                       pts[i][2] + cur_n.z * ca + cur_b.z * sa, uu, vv, r, g, b, em);
             }
@@ -388,7 +430,9 @@ struct MeshBuilder {
 
         for (char ch : lstr) {
             if (ch == 'F') {
-                const float seg_l = step_len * std::pow(0.84f, static_cast<float>(st.depth));
+                float seg_l = step_len;
+                for (int d = 0; d < st.depth; ++d)
+                    seg_l *= 0.84f;
                 const Vec3f next_p = v3_add(st.pos, v3_scale(st.fwd, seg_l));
                 add_swept_tube({{st.pos.x, st.pos.y, st.pos.z}, {next_p.x, next_p.y, next_p.z}}, st.rad, 5, r, g, b, em,
                                0.78f);
@@ -443,7 +487,7 @@ struct MeshBuilder {
                 const float v = static_cast<float>(iy) / static_cast<float>(ny);
                 const float x = (u - 0.5f) * width;
                 const float y = height * (1.0f - v);
-                const float z = 0.025f * std::sin(u * kPi * 2.0f) * v;
+                const float z = 0.025f * det_sin_f(u * kPi * 2.0f) * v;
                 pos[idx(ix, iy)] = {x, y, z};
                 if (iy == 0) inv_mass[idx(ix, iy)] = 0.0f; // Pinned along iron crossbar
             }
@@ -495,7 +539,7 @@ struct MeshBuilder {
                 auto& p = pos[idx(ix, iy)];
                 const float v = static_cast<float>(iy) / static_cast<float>(ny);
                 p[1] -= 0.015f * v;
-                p[2] += 0.032f * v * std::sin(static_cast<float>(ix) * 0.7f + static_cast<float>(iy) * 0.35f);
+                p[2] += 0.032f * v * det_sin_f(static_cast<float>(ix) * 0.7f + static_cast<float>(iy) * 0.35f);
             }
         }
         for (int iter = 0; iter < 24; ++iter) {
@@ -1168,7 +1212,7 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
     rect_sizes.reserve(charts.size());
 
     for (const auto& ch : charts) {
-        std::unordered_map<std::uint32_t, std::size_t> local_map;
+        std::map<std::uint32_t, std::size_t> local_map;
         std::vector<std::uint32_t> local_to_orig;
         std::vector<std::array<std::size_t, 3>> ltris;
         ltris.reserve(ch.tris.size());
@@ -1672,7 +1716,7 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
                     8, 0.0f, 0, 0, 0, 0, 0.24f, 0.24f, 0.27f);
         for (int k = 0; k < 4; ++k) {
             const float a = static_cast<float>(k) * (kPi * 0.5f);
-            b.add_box(std::cos(a) * 0.11f, 0.18f, std::sin(a) * 0.11f, 0.012f, 0.11f, 0.012f, 0.20f, 0.20f, 0.22f);
+            b.add_box(det_cos_f(a) * 0.11f, 0.18f, det_sin_f(a) * 0.11f, 0.012f, 0.11f, 0.012f, 0.20f, 0.20f, 0.22f);
         }
         b.add_superquadric(0.0f, 0.17f, 0.0f, 0.06f, 0.08f, 0.06f, 0.8f, 0.8f, 8, 12, 1.0f, 0.72f, 0.28f, 0.85f);
         b.add_anchor("hang_ring", 0.0f, 0.40f, 0.0f);
@@ -1744,8 +1788,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         b.mesh.default_material_class = 2;
         for (int leg = 0; leg < 3; ++leg) {
             const float a = static_cast<float>(leg) * (2.0f * kPi / 3.0f);
-            b.add_swept_tube({{std::cos(a) * 0.32f, 0.0f, std::sin(a) * 0.32f}, {0.0f, 0.92f, 0.0f}}, 0.016f, 6, 0.48f,
-                             0.36f, 0.22f);
+            b.add_swept_tube({{det_cos_f(a) * 0.32f, 0.0f, det_sin_f(a) * 0.32f}, {0.0f, 0.92f, 0.0f}}, 0.016f, 6,
+                             0.48f, 0.36f, 0.22f);
         }
         b.add_lathe({{0.01f, 0.92f}, {0.09f, 0.94f}, {0.09f, 0.98f}, {0.02f, 1.02f}}, 12, 0.0f, 0, 0, 0, 0, 0.78f,
                     0.62f, 0.26f);
@@ -1788,7 +1832,7 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         std::vector<std::array<float, 3>> eye_pts;
         for (int k = 0; k <= 12; ++k) {
             const float a = static_cast<float>(k) * (2.0f * kPi / 12.0f);
-            eye_pts.push_back({0.015f + 0.018f * std::cos(a), 0.205f + 0.024f * std::sin(a), 0.0f});
+            eye_pts.push_back({0.015f + 0.018f * det_cos_f(a), 0.205f + 0.024f * det_sin_f(a), 0.0f});
         }
         b.add_swept_tube(eye_pts, 0.006f, 6, 0.52f, 0.54f, 0.58f);
         b.add_anchor("eye_ring", 0.02f, 0.21f, 0.0f);
@@ -1800,8 +1844,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         std::vector<std::array<float, 3>> cord;
         for (int k = 0; k <= 16; ++k) {
             const float a = static_cast<float>(k) * (2.0f * kPi / 16.0f);
-            cord.push_back({-0.012f + 0.024f * (static_cast<float>(k) / 16.0f), 0.03f + 0.031f * std::sin(a),
-                            0.031f * std::cos(a)});
+            cord.push_back({-0.012f + 0.024f * (static_cast<float>(k) / 16.0f), 0.03f + 0.031f * det_sin_f(a),
+                            0.031f * det_cos_f(a)});
         }
         b.add_swept_tube(cord, 0.0035f, 5, 0.42f, 0.28f, 0.16f);
         b.add_superquadric(0.0f, 0.060f, 0.01f, 0.018f, 0.008f, 0.018f, 0.7f, 0.7f, 5, 8, 0.72f, 0.14f, 0.12f);
@@ -1819,12 +1863,12 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         std::vector<std::array<float, 3>> ring;
         for (int k = 0; k <= 18; ++k) {
             const float a = static_cast<float>(k) * (2.0f * kPi / 18.0f);
-            ring.push_back({std::cos(a) * 0.42f, 0.94f, std::sin(a) * 0.42f});
+            ring.push_back({det_cos_f(a) * 0.42f, 0.94f, det_sin_f(a) * 0.42f});
         }
         b.add_swept_tube(ring, 0.028f, 8, 0.32f, 0.34f, 0.36f);
         for (int s = 0; s < 6; ++s) {
             const float a = static_cast<float>(s) * (kPi / 3.0f);
-            b.add_swept_tube({{0, 0.94f, 0}, {std::cos(a) * 0.42f, 0.94f, std::sin(a) * 0.42f}}, 0.018f, 6, 0.32f,
+            b.add_swept_tube({{0, 0.94f, 0}, {det_cos_f(a) * 0.42f, 0.94f, det_sin_f(a) * 0.42f}}, 0.018f, 6, 0.32f,
                              0.34f, 0.36f);
         }
         b.add_anchor("axle", 0.0f, 0.94f, 0.0f);
@@ -1867,8 +1911,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             const float a = static_cast<float>(k) * (2.0f * kPi / static_cast<float>(count)) + v_jit;
             const float rad = 0.06f + 0.03f * static_cast<float>((k + 1) % 3);
             const float h = 0.34f + 0.14f * static_cast<float>((k * 2) % 3);
-            b.add_hex_crystal(std::cos(a) * 0.09f, 0.0f, std::sin(a) * 0.09f, rad, h, std::cos(a) * 0.26f,
-                              std::sin(a) * 0.26f, 0.45f, 0.78f, 0.98f, 0.72f);
+            b.add_hex_crystal(det_cos_f(a) * 0.09f, 0.0f, det_sin_f(a) * 0.09f, rad, h, det_cos_f(a) * 0.26f,
+                              det_sin_f(a) * 0.26f, 0.45f, 0.78f, 0.98f, 0.72f);
         }
     } else if (family == AssetFamily::Geological && subject_id == "material.selenite_beam") {
         // R13 Selenite megacrystal: intersecting twin blades + internal tilted cleavage planes (AP6-A6)
@@ -1896,18 +1940,18 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         const std::uint32_t base = static_cast<std::uint32_t>(b.mesh.vertices.size());
         for (int k = 0; k < 6; ++k) {
             const float a = static_cast<float>(k) * (kPi / 3.0f);
-            b.add_v(r_out * std::cos(a), 0.0f, r_out * std::sin(a), static_cast<float>(k) / 6.0f, 0.0f, 0.24f, 0.25f,
+            b.add_v(r_out * det_cos_f(a), 0.0f, r_out * det_sin_f(a), static_cast<float>(k) / 6.0f, 0.0f, 0.24f, 0.25f,
                     0.28f);
         }
         for (int k = 0; k < 6; ++k) {
             const float a = static_cast<float>(k) * (kPi / 3.0f);
             const float step_y = h_rim + ((k < 3) ? 0.045f : -0.025f); // Stepped fracture lip
-            b.add_v(r_out * std::cos(a), step_y, r_out * std::sin(a), static_cast<float>(k) / 6.0f, 0.85f, 0.26f, 0.27f,
-                    0.30f);
+            b.add_v(r_out * det_cos_f(a), step_y, r_out * det_sin_f(a), static_cast<float>(k) / 6.0f, 0.85f, 0.26f,
+                    0.27f, 0.30f);
         }
         for (int k = 0; k < 6; ++k) {
             const float a = static_cast<float>(k) * (kPi / 3.0f);
-            b.add_v(r_out * 0.55f * std::cos(a), h_cup + 0.02f, r_out * 0.55f * std::sin(a),
+            b.add_v(r_out * 0.55f * det_cos_f(a), h_cup + 0.02f, r_out * 0.55f * det_sin_f(a),
                     static_cast<float>(k) / 6.0f, 0.94f, 0.20f, 0.21f, 0.24f);
         }
         const std::uint32_t cup_ctr = b.add_v(0.0f, h_cup, 0.0f, 0.5f, 1.0f, 0.18f, 0.19f, 0.22f);
@@ -1940,7 +1984,7 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             for (int ix = 0; ix <= gx; ++ix) {
                 const float u = static_cast<float>(ix) / static_cast<float>(gx);
                 const float x = (u - 0.5f) * 0.74f + 0.05f;
-                const float ripple = 0.018f * std::sin(x * 26.0f + z * 4.0f);
+                const float ripple = 0.018f * det_sin_f(x * 26.0f + z * 4.0f);
                 b.add_v(x, 0.325f + ripple, z, u, v, 0.76f, 0.62f, 0.45f);
             }
         }
@@ -1969,8 +2013,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             const float a = static_cast<float>(nd) * (2.0f * kPi / 6.0f) + v_jit * 3.0f;
             const float el = 0.09f + 0.08f * static_cast<float>(nd % 2);
             const bool gold = (nd % 2 == 0);
-            b.add_superquadric(std::cos(a) * 0.11f, el, std::sin(a) * 0.10f, 0.040f, 0.036f, 0.040f, 0.65f, 0.65f, 4, 6,
-                               gold ? 0.84f : 0.42f, gold ? 0.68f : 0.76f, gold ? 0.24f : 0.68f);
+            b.add_superquadric(det_cos_f(a) * 0.11f, el, det_sin_f(a) * 0.10f, 0.040f, 0.036f, 0.040f, 0.65f, 0.65f, 4,
+                               6, gold ? 0.84f : 0.42f, gold ? 0.68f : 0.76f, gold ? 0.24f : 0.68f);
         }
     } else if (family == AssetFamily::Plant && subject_id.empty()) {
         // R17 Bioluminescent cave flora: gill-cap mushrooms + 3D bracketed L-system spore fronds (emissive >= 0.50,
@@ -1994,8 +2038,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         std::array<std::array<float, 3>, 5> tip_nodes{};
         for (int k = 0; k < 5; ++k) {
             const float a = static_cast<float>(k) * (2.0f * kPi / 5.0f) + v_jit;
-            mid_nodes[static_cast<std::size_t>(k)] = {std::cos(a) * 0.32f, 0.022f, std::sin(a) * 0.32f};
-            tip_nodes[static_cast<std::size_t>(k)] = {std::cos(a + 0.3f) * 0.68f, 0.015f, std::sin(a + 0.3f) * 0.68f};
+            mid_nodes[static_cast<std::size_t>(k)] = {det_cos_f(a) * 0.32f, 0.022f, det_sin_f(a) * 0.32f};
+            tip_nodes[static_cast<std::size_t>(k)] = {det_cos_f(a + 0.3f) * 0.68f, 0.015f, det_sin_f(a + 0.3f) * 0.68f};
             b.add_swept_tube(
                 {{0, 0.015f, 0}, mid_nodes[static_cast<std::size_t>(k)], tip_nodes[static_cast<std::size_t>(k)]},
                 0.014f, 6, 0.68f, 0.84f, 0.72f, 0.35f);
@@ -2182,7 +2226,7 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
                 const float dist = std::sqrt((x - dent_cx) * (x - dent_cx) + (y - dent_cy) * (y - dent_cy));
                 float dz = 0.0f;
                 if (dist < dent_r) {
-                    const float c = std::cos((dist / dent_r) * (kPi * 0.5f));
+                    const float c = det_cos_f((dist / dent_r) * (kPi * 0.5f));
                     dz = dent_depth * c * c;
                 }
                 // Curl tear edges outward around the central puncture slit

@@ -4,6 +4,11 @@ All notable changes to **Procedural-Dungeons (ISLWE)** are documented in this fi
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Determinism & Golden-Hash Changes
+- **Eliminated OS `libm` transcendentals in `islwe_media/src/geometry_assets.cpp` (cross-OS LOD0 determinism fix):** First Linux GCC 14 CI run (`48178943514`) on `v2.3.1` exposed a real Windows-MSVC vs. Linux-GCC divergence solely in `headless_lod0_hash` / `game_lod0_hash` (while all 60 other keys—`genesis`, `simulate_200`, `simulate_heavy_80`, `sdf`, `sdf_geology`, `lod1`, `lod2`, `audio_mix`—matched bit-for-bit) because LOD0 chunk meshes embed procedural subject templates built with `std::sin`/`std::cos`/`std::atan2`/`std::pow` from OS `libm`. Replaced all 32 `<cmath>` transcendental calls in `islwe_media/src/geometry_assets.cpp` with pure-`Q16.16` deterministic evaluators (`math::sin_q16`, `math::cos_q16`, `math::atan2_q16`, integer exponentiation, and binary `log2` + `math::exp2_q16`), replaced `std::unordered_map` with `std::map`, added `islwe_media/src/geometry_assets.cpp` to `scripts/check_hygiene_and_determinism.py` (`62` authoritative files), and updated the 10 affected `headless_lod0_hash`/`game_lod0_hash` entries in `tests/islwe_tests/golden_hashes.json` (`42`: `c7e2a7d7…` → `2c015614…`, `108`: `3a78c6b9…` → `e9f80f8e…`, `777`: `95ed084e…` → `250fade1…`, `2026`: `2b732747…` → `7f5cf29a…`, `99999`: `ab2ea0ee…` → `43c77c53…`; all 60 other keys unchanged).
+
 ## [2.3.1] - 2026-12-08
 
 *(Built and verified locally on Windows 10 x64 across MSVC `19.51.36263` [`determinism`, `release`, `dev`, `headless`] and LLVM `clang-cl 23.1.6` [`clang_det`] without GitHub Actions CI; ships Windows x64 archive + `SHA256SUMS.txt` only, no Linux tarball. Full clean-tree verification logs and delegated owner decisions are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
