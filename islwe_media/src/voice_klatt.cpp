@@ -343,7 +343,7 @@ struct LexEntry {
     std::string_view arpa;
 };
 
-// Comprehensive 744-word CMU-stressed ARPAbet lexicon with primary (1), secondary (2),
+// 744-word ARPAbet lexicon (provenance unconfirmed; AP6-F47) with primary (1), secondary (2),
 // unstressed schwa (AH0), and alveolar tap (DX) transcriptions.
 inline constexpr LexEntry kKlattLexicon[] = {{"a", "AH0"},
                                              {"above", "AH0 B AH1 V"},

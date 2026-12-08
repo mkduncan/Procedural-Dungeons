@@ -216,7 +216,9 @@ struct BidiResolvedUnit {
 [[nodiscard]] BidiClass classify_bidi(char32_t cp) noexcept;
 [[nodiscard]] char32_t bidi_mirror_bracket(char32_t cp) noexcept;
 
-// Full UAX #9 Bidirectional Algorithm (P1-P3, X1-X10, W1-W7, N0 [BD16], N1-N2, I1-I2, L1-L4) (§14.5)
+// UAX #9 Bidirectional Algorithm (P1-P3, X1-X10, W1-W7, N0 [BD16, 15 paired brackets], N1-N2, I1-I2, L1-L4)
+// over the engine's supported script repertoire (Latin/Greek/Cyrillic/Hebrew/Arabic/common punctuation & controls;
+// non-repertoire codepoints default to ON) (§14.5)
 // paragraph_level: 0 = explicit LTR, 1 = explicit RTL, -1 = auto via P2/P3 first strong character.
 // resolved_levels_out (optional): logical-order resolved embedding level per input codepoint (-1 for X9-removed).
 [[nodiscard]] std::vector<BidiResolvedUnit> resolve_bidi(const std::vector<char32_t>& codepoints,

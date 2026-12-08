@@ -1,0 +1,31 @@
+# Official Unicode 16.0.0 UAX #9 Bidi Conformance Verification Summary
+# Date: 2026-12-08
+# Engine implementation under test: islwe_text/src/text_shaper.cpp (islwe::text::resolve_bidi)
+# Harness location (external scratch, zero third-party UCD assets committed to repo):
+#   verify_uax9.cpp compiled against islwe_text/src/text_shaper.cpp + islwe_core/src/utf8_json.cpp
+#
+# Official Unicode 16.0.0 UCD test files downloaded from https://www.unicode.org/Public/16.0.0/ucd/:
+#   BidiTest.txt          (Date: 2024-04-30, 21:48:09 GMT)
+#     SHA-256: 93E5EB9D88CA89DCF895F5576486A3363762AD2AA8F2DB2FA56FE60CB82B9520
+#   BidiCharacterTest.txt (Date: 2024-02-02)
+#     SHA-256: D04A51A90052DCD71C4E91EE5B3A9D973EE35C12406B5A99875AC8163C8F2804
+#
+# Supported script repertoire evaluated by classify_bidi() & BD16 bracket table (15 paired brackets):
+#   - ASCII, C0/C1 controls, Latin-1, Latin Ext-A/B (U+0000..U+024F), Latin Ext Additional (U+1E00..U+1EFF)
+#   - Combining Diacritical Marks (U+0300..U+036F), Greek & Cyrillic (U+0370..U+058F)
+#   - Hebrew (U+0590..U+05FF, U+FB1D..U+FB4F)
+#   - Arabic (U+0600..U+06FF, U+0750..U+077F, U+08A0..U+08FF, U+FB50..U+FDFF, U+FE70..U+FEFC)
+#   - General Punctuation / Bidi Controls / Currency / Declared Math & CJK Brackets
+#     (U+2000..U+206F, U+20A0..U+20CF, U+212E, U+2212..U+2213, U+2329..U+232A, U+27E8..U+27E9,
+#      U+3000, U+3008..U+301B, U+FE50..U+FE6F, U+FEFF, U+FF0B..U+FF0F, U+FF1A)
+#   - Code points outside this repertoire default to BidiClass::ON.
+#
+# Results (both resolved embedding levels and L2 visual reorder indices verified):
+BidiTest.txt SUMMARY: passed=770241 / total=770241 (failed=0)
+BidiCharacterTest.txt (SUPPORTED REPERTOIRE): passed=15041 / total=15041 (failed=0)
+BidiCharacterTest.txt (ALL UNICODE 16.0.0): passed=91704 / total=91707 (failed=3)
+#
+# Exact 3 unfiltered failures (all out-of-repertoire U+20D6 COMBINING LEFT ARROW ABOVE, Unicode NSM):
+#   line 103 dir=0 cps=(0041 200F 005B 05D0 005D 200D 20D6)
+#   line 109 dir=0 cps=(0041 200F 005B 200D 20D6 05D0 005D 200D 20D6)
+#   line 114 dir=0 cps=(0041 200F 005B 200D 200B 20D6 05D0 005D 200B 200D 20D6)

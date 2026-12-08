@@ -1243,7 +1243,7 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(ink > 0);
         }
 
-        // 7.7E Full UAX #9 Conformance Suite (D9 character classes + P1-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1-L4)
+        // 7.7E UAX #9 Conformance Suite (supported script repertoire + P1-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1-L4)
         {
             using BC = text::BidiClass;
             // 1. D9 DerivedBidiClass fixes
@@ -1354,6 +1354,48 @@ void gate_7_media_audio_klatt_bidi() {
                 std::vector<std::int16_t> dlvls;
                 const auto dvis = text::resolve_bidi(deep, 0, &dlvls);
                 CHECK(dvis.size() == 2u && dlvls[130] <= 126 && dlvls.back() == 0);
+            }
+
+            // 12b. Unicode 16.0.0 BidiCharacterTest edge cases: explicit override applied to nested isolates,
+            // canonical bracket pair equivalence (U+2329 == U+3009), and BD16 63- vs 64-opener stack overflow.
+            {
+                // Explicit RLO applied to LRI/PDI tightly flanked by LRE embeddings (Unicode 8.0+ clarification)
+                check_bidi_vec("override_isolates",
+                               {0x202Eu, U'a', 0x202Au, U'b', 0x202Cu, 0x2066u, U'c', 0x2069u, 0x202Au, U'd', 0x202Cu,
+                                U'e', 0x202Cu},
+                               -1, {-1, 1, -1, 2, -1, 1, 2, 1, -1, 2, -1, 1, -1}, {11, 9, 7, 6, 5, 3, 1});
+
+                // Canonical bracket equivalence: U+2329 (LEFT-POINTING ANGLE BRACKET) pairs with U+3009
+                check_bidi_vec("canonical_angle_bracket", {0x05D0u, 0x2329u, U'a', 0x3009u}, 1, {1, 1, 2, 1},
+                               {3, 2, 1, 0});
+
+                // BD16 63-opener limit: 63 nested parens resolve to level 2 in RTL ('a (..63.. b ..63..)');
+                // 64 nested parens overflow stack -> closing parens remain at paragraph level 1.
+                std::vector<char32_t> br63;
+                br63.reserve(128u);
+                br63.push_back(U'a');
+                for (int k = 0; k < 63; ++k)
+                    br63.push_back(U'(');
+                br63.push_back(U'b');
+                for (int k = 0; k < 63; ++k)
+                    br63.push_back(U')');
+                std::vector<std::int16_t> l63;
+                (void)text::resolve_bidi(br63, 1, &l63);
+                CHECK_MSG(l63.size() == 128u && l63.front() == 2 && l63.back() == 2,
+                          "UAX #9 BD16 63-opener nested brackets failed");
+
+                std::vector<char32_t> br64;
+                br64.reserve(130u);
+                br64.push_back(U'a');
+                for (int k = 0; k < 64; ++k)
+                    br64.push_back(U'(');
+                br64.push_back(U'b');
+                for (int k = 0; k < 64; ++k)
+                    br64.push_back(U')');
+                std::vector<std::int16_t> l64;
+                (void)text::resolve_bidi(br64, 1, &l64);
+                CHECK_MSG(l64.size() == 130u && l64[65] == 2 && l64[66] == 1 && l64.back() == 1,
+                          "UAX #9 BD16 64-opener stack overflow stop rule failed");
             }
 
             // 13. Invisible Bidi controls stripped from HUD GlyphAtlas512 output & Arabic HUD line bitmap determinism
