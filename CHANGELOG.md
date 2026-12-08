@@ -4,7 +4,9 @@ All notable changes to **Procedural-Dungeons (ISLWE)** are documented in this fi
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.1] - 2026-12-08
+
+*(Built and verified locally on Windows 10 x64 across MSVC `19.51.36263` [`determinism`, `release`, `dev`, `headless`] and LLVM `clang-cl 23.1.6` [`clang_det`] without GitHub Actions CI; ships Windows x64 archive + `SHA256SUMS.txt` only, no Linux tarball. Full clean-tree verification logs and delegated owner decisions are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
 
 ### Determinism & Golden-Hash Changes
 - **Surface Nets outer-skin skip revert (`D10`):** Detached scratch-worktree comparison of `fab3162` -> `39cabf4` -> `a352f76` (`build/logs/mesh_compare_fab3162_39cabf4_a352f76_summary.log`) proved that `39cabf4`'s outer-skin skip altered `game_lod0_hash`, `game_lod1_hash`, and `headless_lod0_hash` (and vertex counts on seeds `42, 108, 2026, 99999`) contrary to its `"bit-identical"` claim. Reverted `islwe_geometry/src/surface_nets.cpp` to strictly interior-only skip probes (`[7, C-8]^3` / `[6, C-7]^3`), leaving outer seam/halo skin `[0..4]`/`[C-5..C-1]` directly evaluated, and updated the 15 affected `headless_lod0_hash`/`game_lod0_hash`/`game_lod1_hash` entries in `tests/islwe_tests/golden_hashes.json` (all 55 other keys unchanged).
