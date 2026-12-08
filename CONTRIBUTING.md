@@ -76,9 +76,9 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 
 - **Semantic Versioning (`MAJOR.MINOR.PATCH`):** Follows [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html). `CMakeLists.txt` (`project(ISLWE VERSION ...)`) is the single source of truth for engine and Vulkan application versions (`--version` across all 8 tools).
   - **Patch (`2.2.x`):** Bug fixes, security hardening, and documentation updates preserving `.islwe` save compatibility and CLI contracts.
-  - **Minor (`2.x.0`):** Backward-compatible feature additions, performance improvements, and schema extensions (`WLD3`/`PLS2`) that still load prior minor-version saves.
+  - **Minor (`2.x.0`):** Backward-compatible feature additions, performance improvements, and schema extensions (`WLD4`/`PLS3`) that still load prior compatible minor-version saves.
   - **Major (`x.0.0`):** Breaking save-container, replay-schema, or CLI incompatibilities.
-- **Save Compatibility:** Container Version 2 (`"ISLWEWLD"`) writes `WLD3` checkpoints and `PLS2` player-state segments. Because terrain generation changed after `v2.2.0`, legacy `v2.2.0` (`WLD2`/`PLS1`) saves with mismatched or all-zero `generator_bundle_hash` are incompatible (explicit refusal with an incompatibility error is enforced starting in `v2.3.1`). Unsupported future container or schema versions fail closed with `FailureKind::SchemaFailure` rather than `ChecksumFailure`.
+- **Save Compatibility:** Container Version 2 (`"ISLWEWLD"`) writes `WLD4` checkpoints and `PLS3` player-state segments (retaining backward-compatible reads of `WLD3`/`PLS1`/`PLS2`). Because terrain generation changed after `v2.2.0`, `SaveContainer::load_world_snapshot()` explicitly refuses legacy `v2.2.0` (`WLD2`) saves and containers with mismatched or all-zero `generator_bundle_hash` (`FailureKind::SchemaFailure`) to prevent silent terrain/edit corruption. Unsupported future container or schema versions fail closed with `FailureKind::SchemaFailure` rather than `ChecksumFailure`.
 
 ## Pull Request Checklist
 

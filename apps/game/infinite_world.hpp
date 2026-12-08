@@ -461,6 +461,8 @@ struct FpsControllerState {
     std::uint32_t defeated_predators{0};
     std::uint32_t piton_count{6};
     std::uint32_t flare_count{5};
+    std::uint32_t chalk_charges{24};
+    std::uint32_t shoring_timbers{4};
     std::int32_t rope_remaining_mm{100'000}; // 100 m per good.rope_coil (§9.3.2, AP3-A8)
     std::uint8_t selected_blaze_symbol{0};
     float view_sway_x{0.0f};
@@ -571,6 +573,10 @@ public:
     }
     void set_macro_shift_for_load(MacroCoord ms);
     void restore_breadcrumb(bool has_bc, ChunkCoord3D bc_chunk, Vec3Mm bc_mm);
+    void restore_visited_chunks(const std::vector<ChunkCoord3D>& visited_chunks);
+    void restore_authoritative_character_body(const QuantizedWorldPoint& pos, const Vec3Mm& vel_mm_s,
+                                              std::uint8_t posture, std::int32_t stamina_ms,
+                                              std::int32_t pulmonary_o2_ms, std::int32_t eye_offset_mm, bool grounded);
     [[nodiscard]] bool get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept;
     [[nodiscard]] std::vector<ChunkCoord3D> snapshot_visited_chunks() const;
     [[nodiscard]] const physics::CharacterBody& authoritative_character_body() const noexcept { return auth_char_body_; }

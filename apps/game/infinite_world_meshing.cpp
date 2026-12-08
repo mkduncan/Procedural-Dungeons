@@ -1697,6 +1697,50 @@ void InfiniteWorldStreamer::restore_breadcrumb(bool has_bc, ChunkCoord3D bc_chun
     beacon_path_length_m_ = 0.0f;
 }
 
+void InfiniteWorldStreamer::restore_visited_chunks(const std::vector<ChunkCoord3D>& visited_chunks) {
+    // 2.15: Restore PLS2/PLS3 visited_chunks into explored_nodes_ without duplicating existing chunk entries
+    std::set<ChunkCoord3D> present;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& nd : explored_nodes_) {
+            present.insert(ChunkCoord3D{floor_div(nd.pos_mm.x, kChunkExtentMm), floor_div(nd.pos_mm.y, kChunkExtentMm),
+                                        floor_div(nd.pos_mm.z, kChunkExtentMm)});
+        }
+    }
+    for (const auto& ec : visited_chunks) {
+        if (present.count(ec) > 0u) continue;
+        const auto ep = ensure_plan(ec.x, ec.y, ec.z);
+        const std::int64_t hx_mm = ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->hub_lx) * 1000.0)) : 16'384LL;
+        const std::int64_t hy_mm = ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->floor_ly + 1.5f) * 1000.0)) : 12'000LL;
+        const std::int64_t hz_mm = ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->hub_lz) * 1000.0)) : 16'384LL;
+        ExploredNavNode nd{};
+        nd.pos_mm = Vec3Mm{ec.x * kChunkExtentMm + hx_mm, ec.y * kChunkExtentMm + hy_mm, ec.z * kChunkExtentMm + hz_mm};
+        nd.climb_or_swim = ep ? ep->has_water : false;
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (explored_nodes_.size() < 2048u) {
+            explored_nodes_.push_back(nd);
+            present.insert(ec);
+        }
+    }
+}
+
+void InfiniteWorldStreamer::restore_authoritative_character_body(const QuantizedWorldPoint& pos,
+                                                                 const Vec3Mm& vel_mm_s, std::uint8_t posture,
+                                                                 std::int32_t stamina_ms, std::int32_t pulmonary_o2_ms,
+                                                                 std::int32_t eye_offset_mm, bool grounded) {
+    // 1.4: Restore exact authoritative integer-mm CharacterBody pos/vel/vitals without float eye drift
+    auth_char_body_.pos = pos;
+    auth_char_body_.vel_mm_s = vel_mm_s;
+    auth_char_body_.mode = static_cast<physics::LocomotionMode>(std::min<std::uint8_t>(posture, 6u));
+    auth_char_body_.stamina_ms = std::clamp<std::int32_t>(stamina_ms, 0, 10'000);
+    auth_char_body_.pulmonary_o2_ms = std::clamp<std::int32_t>(pulmonary_o2_ms, 0, 45'000);
+    auth_char_body_.eye_offset_mm = std::clamp<std::int32_t>(eye_offset_mm, 400, 2'000);
+    auth_char_body_.grounded = grounded;
+    auth_char_body_.mantling = false;
+    last_synced_auth_feet_mm_ = Vec3Mm{pos.x_mm, pos.y_mm, pos.z_mm};
+    auth_body_synced_ = true;
+}
+
 bool InfiniteWorldStreamer::get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     if (!has_breadcrumb_) return false;

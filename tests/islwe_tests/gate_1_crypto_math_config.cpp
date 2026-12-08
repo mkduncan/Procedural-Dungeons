@@ -353,6 +353,13 @@ void gate_1_crypto_math_config() {
             const auto a_long_hex = parse_vec({"prog", "--seed", "0x0123456789abcdef0123456789abcdef0"});
             CHECK(!a_long_hex.try_get_seed128("seed", 0x1517E2026ull, 42ull).has_value());
 
+            // 1.20: Ambiguous unprefixed 32-digit all-decimal string must fail closed; 0x-prefixed succeeds as hex
+            const auto a_ambig_dec32 = parse_vec({"prog", "--seed", "12345678901234567890123456789012"});
+            CHECK(!a_ambig_dec32.try_get_seed128("seed", 0x1517E2026ull, 42ull).has_value());
+            const auto a_prefixed_dec32 = parse_vec({"prog", "--seed", "0x12345678901234567890123456789012"});
+            const auto s_prefixed = a_prefixed_dec32.try_get_seed128("seed", 0x1517E2026ull, 42ull);
+            CHECK(s_prefixed.has_value() && hex_encode(*s_prefixed) == "12345678901234567890123456789012");
+
             const auto a_bad_i64 = parse_vec({"prog", "--ticks", "12xyz"});
             CHECK(!a_bad_i64.try_get_i64("ticks", 20).has_value());
 

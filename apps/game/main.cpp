@@ -230,18 +230,28 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
                                                              const runtime::InfiniteWorldStreamer& streamer,
                                                              const PlayState& st) {
     persistence::PlayerStateSnapshot ps{};
+    const auto& ab = streamer.authoritative_character_body();
     const ChunkCoord3D oc = streamer.origin_chunk();
-    ps.pos = QuantizedWorldPoint{oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lx * 1000.0)),
-                                 oc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.ly * 1000.0)),
-                                 oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lz * 1000.0))};
+    ps.auth_body_pos = ab.pos;
+    ps.auth_body_vel_mm_s = ab.vel_mm_s;
+    ps.auth_eye_offset_mm = ab.eye_offset_mm;
+    ps.auth_grounded = ab.grounded;
+    // Keep legacy eye position field aligned with authoritative integer body pos + eye_offset_mm (1.4)
+    ps.pos = QuantizedWorldPoint{ab.pos.x_mm, ab.pos.y_mm + ab.eye_offset_mm, ab.pos.z_mm};
+    if (ab.pos.x_mm == 0 && ab.pos.y_mm == 0 && ab.pos.z_mm == 0 && (st.lx != 0.0f || st.ly != 0.0f || st.lz != 0.0f)) {
+        ps.pos = QuantizedWorldPoint{oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lx * 1000.0)),
+                                     oc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.ly * 1000.0)),
+                                     oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lz * 1000.0))};
+        ps.auth_body_pos = QuantizedWorldPoint{ps.pos.x_mm, ps.pos.y_mm - ab.eye_offset_mm, ps.pos.z_mm};
+    }
     ps.macro_shift = streamer.macro_shift();
     ps.yaw_mdeg = static_cast<std::int32_t>(std::llround(static_cast<double>(st.yaw) * (180000.0 / 3.141592653589793)));
     ps.pitch_mdeg =
         static_cast<std::int32_t>(std::llround(static_cast<double>(st.pitch) * (180000.0 / 3.141592653589793)));
-    ps.posture = static_cast<std::uint8_t>(streamer.authoritative_character_body().mode);
+    ps.posture = static_cast<std::uint8_t>(ab.mode);
     ps.health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
-    ps.stamina_ms = static_cast<std::int32_t>(std::llround(st.fps_ctrl.stamina * 100.0f));
-    ps.pulmonary_o2_ms = static_cast<std::int32_t>(std::llround(st.fps_ctrl.breath_o2_s * 1000.0f));
+    ps.stamina_ms = ab.stamina_ms;
+    ps.pulmonary_o2_ms = ab.pulmonary_o2_ms;
     ps.body_temp_mC = st.fps_ctrl.body_temp_uC / 1000;
     ps.wetness_u16 = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.wetness * 655.35f), 0LL, 65535LL));
     ps.lamp_oil_mL = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.lamp_oil * 10.0f), 0LL, 1000LL));
@@ -250,6 +260,8 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
     ps.free_fly = st.fps_ctrl.free_fly;
     ps.flares = static_cast<std::int32_t>(st.fps_ctrl.flare_count);
     ps.pitons = static_cast<std::int32_t>(st.fps_ctrl.piton_count);
+    ps.chalk_charges = static_cast<std::int32_t>(st.fps_ctrl.chalk_charges);
+    ps.shoring_timbers = static_cast<std::int32_t>(st.fps_ctrl.shoring_timbers);
     ps.ore_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_ore);
     ps.flora_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_flora);
     ps.artifacts_collected = static_cast<std::int32_t>(st.fps_ctrl.collected_artifacts);
@@ -270,13 +282,15 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
 void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, const world::World& w,
                                    runtime::InfiniteWorldStreamer& streamer, PlayState& st) {
     streamer.set_macro_shift_for_load(ps.macro_shift);
-    const std::int64_t tcx = floor_div(ps.pos.x_mm, kChunkExtentMm);
-    const std::int64_t tcy = floor_div(ps.pos.y_mm, kChunkExtentMm);
-    const std::int64_t tcz = floor_div(ps.pos.z_mm, kChunkExtentMm);
+    const std::int64_t tcx = floor_div(ps.auth_body_pos.x_mm, kChunkExtentMm);
+    const std::int64_t tcy = floor_div(ps.auth_body_pos.y_mm, kChunkExtentMm);
+    const std::int64_t tcz = floor_div(ps.auth_body_pos.z_mm, kChunkExtentMm);
     streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
-    st.lx = static_cast<float>(floor_mod(ps.pos.x_mm, kChunkExtentMm)) * 0.001f;
-    st.ly = static_cast<float>(floor_mod(ps.pos.y_mm, kChunkExtentMm)) * 0.001f;
-    st.lz = static_cast<float>(floor_mod(ps.pos.z_mm, kChunkExtentMm)) * 0.001f;
+    streamer.restore_authoritative_character_body(ps.auth_body_pos, ps.auth_body_vel_mm_s, ps.posture, ps.stamina_ms,
+                                                  ps.pulmonary_o2_ms, ps.auth_eye_offset_mm, ps.auth_grounded);
+    st.lx = static_cast<float>(ps.auth_body_pos.x_mm - tcx * kChunkExtentMm) * 0.001f;
+    st.ly = static_cast<float>((ps.auth_body_pos.y_mm + ps.auth_eye_offset_mm) - tcy * kChunkExtentMm) * 0.001f;
+    st.lz = static_cast<float>(ps.auth_body_pos.z_mm - tcz * kChunkExtentMm) * 0.001f;
     st.prev_lx = st.lx;
     st.prev_ly = st.ly;
     st.prev_lz = st.lz;
@@ -295,6 +309,8 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.fps_ctrl.free_fly = ps.free_fly;
     st.fps_ctrl.flare_count = static_cast<std::uint32_t>(std::max(0, ps.flares));
     st.fps_ctrl.piton_count = static_cast<std::uint32_t>(std::max(0, ps.pitons));
+    st.fps_ctrl.chalk_charges = static_cast<std::uint32_t>(std::max(0, ps.chalk_charges));
+    st.fps_ctrl.shoring_timbers = static_cast<std::uint32_t>(std::max(0, ps.shoring_timbers));
     st.fps_ctrl.collected_ore = static_cast<std::uint32_t>(std::max(0, ps.ore_collected));
     st.fps_ctrl.collected_flora = static_cast<std::uint32_t>(std::max(0, ps.flora_collected));
     st.fps_ctrl.collected_artifacts = static_cast<std::uint32_t>(std::max(0, ps.artifacts_collected));
@@ -306,10 +322,14 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.fps_ctrl.climbing = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::Climb));
     st.fps_ctrl.swimming = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::Swim));
     st.fps_ctrl.diving = (ps.posture == static_cast<std::uint8_t>(physics::LocomotionMode::SubmergedDive));
+    st.fps_ctrl.grounded = ps.auth_grounded;
     st.fps_ctrl.is_dead = false;
-    st.fps_ctrl.vx = st.fps_ctrl.vy = st.fps_ctrl.vz = 0.0f;
+    st.fps_ctrl.vx = static_cast<float>(ps.auth_body_vel_mm_s.x) * 0.001f;
+    st.fps_ctrl.vy = static_cast<float>(ps.auth_body_vel_mm_s.y) * 0.001f;
+    st.fps_ctrl.vz = static_cast<float>(ps.auth_body_vel_mm_s.z) * 0.001f;
     streamer.restore_breadcrumb(ps.has_breadcrumb, ps.breadcrumb_chunk, ps.breadcrumb_mm);
     streamer.sync_world_edits_from_dcal(w, true);
+    streamer.restore_visited_chunks(ps.visited_chunks);
 }
 
 bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleStack& rules, const Seed128& seed,
@@ -417,7 +437,12 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
     std::error_code sz_ec;
     const auto file_sz = std::filesystem::file_size(st.save_file_path, sz_ec);
     if ((!sz_ec && file_sz > 4u * 1024u * 1024u) || (sb->generation > 0u && (sb->generation % 8u) == 0u)) {
-        (void)sc->compact();
+        if (auto comp = sc->compact(); !comp) {
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
+            st.push_caption("[QUICKSAVE WARNING] Saved (gen " + std::to_string(sb->generation) +
+                            "), but compaction failed: " + comp.error().message);
+            return;
+        }
     }
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
     st.push_caption("[QUICKSAVE F5] Transactional V2 snapshot + PlayerState saved to " +

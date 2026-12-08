@@ -2646,6 +2646,69 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(rbs[0].pos_mm.y < 1'000LL && rbs[1].pos_mm.y > 4'000LL,
                           "2.14: spall boulder must sink in water while wooden crate floats (boulder_y=" +
                               std::to_string(rbs[0].pos_mm.y) + " crate_y=" + std::to_string(rbs[1].pos_mm.y) + ")");
+
+                // 1.4 & 2.15: PLS3 authoritative CharacterBody + visited_chunks + shift_macro save/reload round-trip!
+                {
+                    runtime::InfiniteWorldStreamer st_save(seed, 0u);
+                    float slx = 16.384f, sly = 12.4f, slz = 16.384f;
+                    st_save.shift_macro(2, 0, -1, false);
+                    st_save.teleport_to_chunk(1, 0, 2, slx, sly, slz, true);
+                    const QuantizedWorldPoint exact_body_pos{48'765LL, 11'234LL, 79'123LL};
+                    const Vec3Mm exact_body_vel{1'250LL, -340LL, 890LL};
+                    st_save.restore_authoritative_character_body(exact_body_pos, exact_body_vel, 1u, 8'200, 41'500,
+                                                                 1'180, false);
+                    const std::vector<ChunkCoord3D> exp_visited = {{0, 0, 0}, {1, 0, 0}, {1, 0, 2}};
+                    st_save.restore_visited_chunks(exp_visited);
+
+                    persistence::PlayerStateSnapshot ps_out{};
+                    ps_out.pos = QuantizedWorldPoint{exact_body_pos.x_mm, exact_body_pos.y_mm + 1'180LL,
+                                                     exact_body_pos.z_mm};
+                    ps_out.auth_body_pos = exact_body_pos;
+                    ps_out.auth_body_vel_mm_s = exact_body_vel;
+                    ps_out.auth_eye_offset_mm = 1'180;
+                    ps_out.auth_grounded = false;
+                    ps_out.macro_shift = st_save.macro_shift();
+                    ps_out.posture = 1u;
+                    ps_out.stamina_ms = 8'200;
+                    ps_out.pulmonary_o2_ms = 41'500;
+                    ps_out.chalk_charges = 17;
+                    ps_out.shoring_timbers = 2;
+                    ps_out.visited_chunks = st_save.snapshot_visited_chunks();
+
+                    const auto pls3_path =
+                        std::filesystem::temp_directory_path() / "islwe_gate3_pls3_macro_roundtrip.islwe";
+                    std::error_code pec;
+                    std::filesystem::remove(pls3_path, pec);
+                    auto sc_p3 = persistence::SaveContainer::create_new(pls3_path, wreg.Omega.world_id, seed);
+                    CHECK(sc_p3.has_value() && sc_p3->save_world_snapshot(wreg, false, &ps_out).has_value());
+
+                    auto ro_p3 = persistence::SaveContainer::open_existing(pls3_path);
+                    CHECK(ro_p3.has_value());
+                    auto ps_in = ro_p3->load_player_state();
+                    CHECK(ps_in.has_value());
+                    runtime::InfiniteWorldStreamer st_load(seed, 0u);
+                    st_load.set_macro_shift_for_load(ps_in->macro_shift);
+                    float llx = 0.0f, lly = 0.0f, llz = 0.0f;
+                    st_load.teleport_to_chunk(floor_div(ps_in->auth_body_pos.x_mm, kChunkExtentMm),
+                                              floor_div(ps_in->auth_body_pos.y_mm, kChunkExtentMm),
+                                              floor_div(ps_in->auth_body_pos.z_mm, kChunkExtentMm), llx, lly, llz,
+                                              true);
+                    st_load.restore_authoritative_character_body(
+                        ps_in->auth_body_pos, ps_in->auth_body_vel_mm_s, ps_in->posture, ps_in->stamina_ms,
+                        ps_in->pulmonary_o2_ms, ps_in->auth_eye_offset_mm, ps_in->auth_grounded);
+                    st_load.restore_visited_chunks(ps_in->visited_chunks);
+
+                    const auto& lb = st_load.authoritative_character_body();
+                    const MacroCoord exp_macro{2, 0, -1};
+                    CHECK_MSG(st_load.macro_shift() == exp_macro && lb.pos == exact_body_pos &&
+                                  lb.vel_mm_s == exact_body_vel && lb.eye_offset_mm == 1'180 && !lb.grounded &&
+                                  ps_in->chalk_charges == 17 && ps_in->shoring_timbers == 2,
+                              "1.4: PLS3 failed exact authoritative CharacterBody/macro_shift/charges round-trip");
+                    const auto r_vis = st_load.snapshot_visited_chunks();
+                    CHECK_MSG(r_vis == exp_visited,
+                              "2.15: PLS3 failed to restore visited_chunks into streamer explored graph");
+                    std::filesystem::remove(pls3_path, pec);
+                }
             }
         }
     }

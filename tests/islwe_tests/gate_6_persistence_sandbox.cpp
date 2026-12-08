@@ -1284,6 +1284,192 @@ void gate_6_persistence_crash_recovery_sandbox() {
                       "Periodic compact() failed to bound file growth: one=" + std::to_string(one_save_bytes) +
                           " final=" + std::to_string(final_bytes));
         }
+
+        // D. Save Safety Suite: 1.3 (generator_bundle_hash / WLD2 refusal), 2.22 (seq wrap), 2.23 (SafeToSkip compact),
+        //    2.24 (no silent preset fallback), 2.27 (deterministic LzBlock & WLD4/PLS3 golden vectors)
+        {
+            const auto rules_ss = *config::resolve_rule_stack("determinism_reference", seed);
+            world::World wss = world::World::create(seed, rules_ss);
+            simulation::run_world_genesis(wss, 60u);
+
+            // 1.3a: Mismatched non-zero generator_bundle_hash MUST be refused by load_world_snapshot() (default false)
+            {
+                const auto mis_path = tmp_dir / "mismatch_gen_hash.islwe";
+                Blake3Hash fake_gen = blake3_hash("ISLWE/GENERATOR-BUNDLE/v2.2.0-OLD");
+                auto sc = persistence::SaveContainer::create_new(mis_path, wss.Omega.world_id, seed,
+                                                                 persistence::default_content_manifest_hash(),
+                                                                 fake_gen);
+                CHECK(sc.has_value() && sc->save_world_snapshot(wss, false).has_value());
+                persistence::RecoveryReport rep{};
+                auto re = persistence::SaveContainer::open_existing(mis_path, ParserLimits{}, &rep);
+                CHECK(re.has_value() && rep.generator_hash_mismatch && !rep.legacy_zero_hashes);
+                auto refuse = re->load_world_snapshot();
+                CHECK_MSG(!refuse.has_value() && refuse.error().kind == FailureKind::SchemaFailure,
+                          "1.3: mismatched generator_bundle_hash must fail closed on load_world_snapshot()");
+                auto forced = re->load_world_snapshot(true);
+                CHECK_MSG(forced.has_value(), "1.3: allow_incompatible_generator=true must still permit inspection");
+            }
+
+            // 1.3b: Legacy all-zero generator_bundle_hash (v2.2.0 style) MUST be refused by load_world_snapshot()
+            {
+                const auto zero_path = tmp_dir / "legacy_zero_gen_hash.islwe";
+                auto sc = persistence::SaveContainer::create_new(zero_path, wss.Omega.world_id, seed);
+                CHECK(sc.has_value() && sc->save_world_snapshot(wss, false).has_value());
+                std::ifstream rf(zero_path, std::ios::binary);
+                std::vector<std::uint8_t> raw((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
+                rf.close();
+                // Zero out content_manifest_hash (0x038..0x057) and generator_bundle_hash (0x058..0x077) and re-CRC header
+                std::memset(raw.data() + 0x038, 0, 64u);
+                const std::uint32_t hcrc = crc32c(std::span<const std::uint8_t>(raw.data(), 0x0B8));
+                encode_u32_le(raw.data() + 0x0B8, hcrc);
+                persistence::RecoveryReport zrep{};
+                auto zsc = persistence::SaveContainer::open_from_bytes(raw, ParserLimits{}, &zrep);
+                CHECK(zsc.has_value() && zrep.legacy_zero_hashes);
+                auto zload = zsc->load_world_snapshot();
+                CHECK_MSG(!zload.has_value() && zload.error().kind == FailureKind::SchemaFailure,
+                          "1.3: legacy all-zero generator_bundle_hash must fail closed on load_world_snapshot()");
+            }
+
+            // 1.3c: Legacy WLD2 magic checkpoint MUST be refused by load_world_snapshot()
+            {
+                const auto w2_path = tmp_dir / "legacy_wld2.islwe";
+                auto sc = persistence::SaveContainer::create_new(w2_path, wss.Omega.world_id, seed);
+                CHECK(sc.has_value());
+                persistence::SegmentWriteSpec ck{};
+                ck.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                ck.scope_id = wss.Omega.world_id;
+                ck.logical_sequence = 1ull;
+                ck.state_class = world::StateClass::Authoritative;
+                ck.codec = persistence::CodecIdV2::None;
+                ck.raw_payload = {'W', 'L', 'D', '2', 0, 0, 0, 0};
+                CHECK(sc->commit_transaction({ck}).has_value());
+                auto re = persistence::SaveContainer::open_existing(w2_path);
+                CHECK(re.has_value());
+                auto w2load = re->load_world_snapshot();
+                CHECK_MSG(!w2load.has_value() && w2load.error().kind == FailureKind::SchemaFailure &&
+                              w2load.error().message.find("WLD2") != std::string::npos,
+                          "1.3: legacy WLD2 checkpoint magic must be explicitly refused by default");
+            }
+
+            // 2.22: Unvalidated trailing record with record_sequence == UINT64_MAX must NOT wrap next_record_seq_!
+            {
+                const auto wrap_path = tmp_dir / "seq_wrap_guard.islwe";
+                auto sc = persistence::SaveContainer::create_new(wrap_path, wss.Omega.world_id, seed);
+                CHECK(sc.has_value() && sc->save_world_snapshot(wss, false).has_value());
+                {
+                    // Append an uncommitted/corrupt 64-byte record header with magic "IWR2", type=Segment, rseq=UINT64_MAX
+                    std::ofstream af(wrap_path, std::ios::binary | std::ios::app);
+                    std::array<std::uint8_t, 64> junk{};
+                    encode_u32_le(junk.data() + 0x00, persistence::kRecordMagicV2);
+                    encode_u16_le(junk.data() + 0x04, static_cast<std::uint16_t>(persistence::RecordTypeV2::Segment));
+                    encode_u16_le(junk.data() + 0x06, 64u);
+                    encode_u32_le(junk.data() + 0x08, 1u);
+                    encode_u64_le(junk.data() + 0x10, std::numeric_limits<std::uint64_t>::max());
+                    af.write(reinterpret_cast<const char*>(junk.data()), static_cast<std::streamsize>(junk.size()));
+                }
+                auto re = persistence::SaveContainer::open_existing(wrap_path);
+                CHECK_MSG(re.has_value(),
+                          "2.22: unvalidated trailing UINT64_MAX record must not fail open or wrap next_record_seq_");
+                // Subsequent commit must succeed cleanly with valid strictly monotonic sequence (no wrap to 1)
+                if (re.has_value()) {
+                    CHECK_MSG(re->save_world_snapshot(wss, false).has_value(),
+                              "2.22: commit after ignoring unvalidated UINT64_MAX tail failed");
+                }
+            }
+
+            // 2.23: compact() MUST preserve unknown SafeToSkip extension segments AND world_checkpoint_hash!
+            {
+                const auto sts_path = tmp_dir / "safetostip_compact.islwe";
+                auto sc = persistence::SaveContainer::create_new(sts_path, wss.Omega.world_id, seed);
+                CHECK(sc.has_value());
+                persistence::SegmentWriteSpec known{};
+                known.segment_type = persistence::SegmentTypeV2::DeltaArchive;
+                known.scope_id = StableId{1, 1};
+                known.logical_sequence = 1ull;
+                known.state_class = world::StateClass::Authoritative;
+                known.codec = persistence::CodecIdV2::None;
+                known.raw_payload = {'K', 'N', 'O', 'W', 'N'};
+
+                persistence::SegmentWriteSpec ext{};
+                ext.segment_type = static_cast<persistence::SegmentTypeV2>(999u);
+                ext.scope_id = StableId{2, 2};
+                ext.logical_sequence = 1ull;
+                ext.state_class = world::StateClass::Authoritative;
+                ext.flags = persistence::kRecordFlagSafeToSkip;
+                ext.codec = persistence::CodecIdV2::None;
+                ext.raw_payload = {'F', 'U', 'T', 'U', 'R', 'E', '_', 'E', 'X', 'T'};
+
+                CHECK(sc->commit_transaction({known, ext}).has_value());
+                const Blake3Hash chk_before = sc->world_checkpoint_hash();
+                CHECK(sc->directory().size() == 2u);
+                CHECK(sc->compact().has_value());
+                CHECK_MSG(sc->directory().size() == 2u && sc->world_checkpoint_hash() == chk_before,
+                          "2.23: compact() dropped unknown SafeToSkip extension segment or altered world_checkpoint_hash");
+                auto ext_re = sc->read_segment(static_cast<persistence::SegmentTypeV2>(999u), StableId{2, 2});
+                CHECK_MSG(ext_re.has_value() && *ext_re == ext.raw_payload,
+                          "2.23: unknown SafeToSkip segment payload was not preserved verbatim across compact()");
+            }
+
+            // 2.24: Invalid preset_id in checkpoint MUST return SchemaFailure (no silent fallback to "default")!
+            {
+                const auto bp_path = tmp_dir / "bad_preset_wld4.islwe";
+                auto sc = persistence::SaveContainer::create_new(bp_path, wss.Omega.world_id, seed);
+                CHECK(sc.has_value() && sc->save_world_snapshot(wss, false).has_value());
+                auto ck_bytes = sc->read_segment(persistence::SegmentTypeV2::Checkpoint, wss.Omega.world_id);
+                CHECK(ck_bytes.has_value() && ck_bytes->size() > 104u);
+                // Offset 4 (magic) + 96 (embedded identity) = 100: u32 preset_len followed by preset chars
+                const std::uint32_t plen = decode_u32_le(ck_bytes->data() + 100u);
+                CHECK(plen >= 5u && 104u + plen <= ck_bytes->size());
+                // Overwrite preset name bytes in-place with an invalid preset of the same length
+                std::memset(ck_bytes->data() + 104u, 'Z', plen);
+                persistence::SegmentWriteSpec bad_ck{};
+                bad_ck.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                bad_ck.scope_id = wss.Omega.world_id;
+                bad_ck.logical_sequence = 777ull;
+                bad_ck.state_class = world::StateClass::Authoritative;
+                bad_ck.codec = persistence::CodecIdV2::None;
+                bad_ck.raw_payload = *ck_bytes;
+                CHECK(sc->commit_transaction({bad_ck}).has_value());
+                auto bload = sc->load_world_snapshot();
+                CHECK_MSG(!bload.has_value() && bload.error().kind == FailureKind::SchemaFailure,
+                          "2.24: invalid preset_id in checkpoint silently fell back instead of returning SchemaFailure");
+            }
+
+            // 2.27: Committed deterministic LzBlock + WLD4/PLS3 persistence golden vectors!
+            {
+                const std::string lz_in =
+                    "ISLWE-V2-LZ-VECTOR|0123456789ABCDEF|ISLWE-V2-LZ-VECTOR|0123456789ABCDEF|TAIL";
+                const std::span<const std::uint8_t> lz_span(reinterpret_cast<const std::uint8_t*>(lz_in.data()),
+                                                            lz_in.size());
+                const auto lz_comp = persistence::lz_block_compress(lz_span);
+                const auto lz_decomp = persistence::lz_block_decompress(lz_comp, lz_in.size());
+                CHECK(lz_decomp.has_value() && lz_decomp->size() == lz_in.size() &&
+                      std::memcmp(lz_decomp->data(), lz_in.data(), lz_in.size()) == 0);
+                // Exact golden compressed byte hash for the verbatim §12.2 LzBlock algorithm
+                CHECK_MSG(hex_encode(blake3_hash(lz_comp)) ==
+                              "76c9da86901e29c919b9c529d445fbf7d92db54d26634a5846bfdb10f5de4e52",
+                          "2.27: LzBlock golden vector hash mismatch (got " + hex_encode(blake3_hash(lz_comp)) + ")");
+
+                // Canonical WLD4 + PLS3 container world_checkpoint_hash golden vector (seed 42, 0 ticks)
+                const Seed128 g42 = seed128_from_u64(0x1517E2026ull, 42ull);
+                const auto r42 = *config::resolve_rule_stack("determinism_reference", g42);
+                world::World w42 = world::World::create(g42, r42);
+                persistence::PlayerStateSnapshot ps42{};
+                ps42.pos = QuantizedWorldPoint{16'384, 14'120, 16'384};
+                ps42.auth_body_pos = QuantizedWorldPoint{16'384, 12'400, 16'384};
+                ps42.auth_body_vel_mm_s = Vec3Mm{120, 0, -45};
+                ps42.auth_eye_offset_mm = 1'720;
+                ps42.auth_grounded = true;
+                ps42.macro_shift = MacroCoord{1, 0, -1};
+                ps42.visited_chunks = {{0, 0, 0}, {1, 0, 0}};
+                const auto g42_path = tmp_dir / "golden_wld4_pls3_seed42.islwe";
+                auto sc42 = persistence::SaveContainer::create_new(g42_path, w42.Omega.world_id, g42);
+                CHECK(sc42.has_value() && sc42->save_world_snapshot(w42, false, &ps42).has_value());
+                const std::string got_wld4 = hex_encode(sc42->world_checkpoint_hash());
+                CHECK_MSG(got_wld4 == "5e9525605ce5c3426856a8b395cae4a5607c49fe228d95906baf84f4f64aa41b",
+                          "2.27: WLD4+PLS3 seed42 world_checkpoint_hash mismatch (got " + got_wld4 + ")");
+            }
+        }
     }
 
     std::filesystem::remove_all(tmp_dir, ec);

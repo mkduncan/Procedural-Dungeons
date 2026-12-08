@@ -110,6 +110,22 @@ Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t def
             Error{FailureKind::InputValidationFailure, "empty seed value for --" + std::string(key), "CliArgs"});
     }
     const bool has_hex_prefix = (raw.size() >= 2u && raw[0] == '0' && (raw[1] == 'x' || raw[1] == 'X'));
+    if (!has_hex_prefix && raw.size() == 32u) {
+        // 1.20: Avoid silently interpreting an unprefixed 32-digit all-decimal string as 128-bit hex!
+        bool has_hex_alpha = false;
+        bool all_digits = true;
+        for (char c : raw) {
+            if ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) has_hex_alpha = true;
+            if (c < '0' || c > '9') all_digits = false;
+        }
+        if (all_digits && !has_hex_alpha) {
+            return std::unexpected(
+                Error{FailureKind::InputValidationFailure,
+                      "ambiguous 32-digit all-decimal seed for --" + std::string(key) +
+                          ": prefix with 0x for 128-bit hex or pass a <=20-digit decimal uint64",
+                      "CliArgs"});
+        }
+    }
     if (has_hex_prefix || raw.size() == 32u) {
         std::string_view hex = has_hex_prefix ? raw.substr(2u) : raw;
         if (hex.empty() || hex.size() > 32u) {

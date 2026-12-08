@@ -149,9 +149,13 @@ struct RecoveryReport {
     std::size_t live_segment_count{0};
 };
 
-// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3, PLS2 with PLS1 backward read)
+// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3, PLS3 with PLS1/PLS2 backward read)
 struct PlayerStateSnapshot {
     QuantizedWorldPoint pos{};
+    QuantizedWorldPoint auth_body_pos{}; // Authoritative CharacterBody integer-mm feet position (PLS3, 1.4)
+    Vec3Mm auth_body_vel_mm_s{};         // Authoritative CharacterBody integer-mm/s velocity (PLS3, 1.4)
+    std::int32_t auth_eye_offset_mm{1720};
+    bool auth_grounded{true};
     MacroCoord macro_shift{}; // Province origin shift preserved across save/load (AP1-A2)
     std::int32_t yaw_mdeg{0};
     std::int32_t pitch_mdeg{0};
@@ -231,10 +235,11 @@ public:
     [[nodiscard]] bool has_valid_identity() const noexcept { return identity_valid_; }
     [[nodiscard]] Blake3Hash world_checkpoint_hash() const noexcept;
 
-    // Convenience: serialize/deserialize core World snapshot (WLD3; backward-compatible read of WLD2)
+    // Convenience: serialize/deserialize core World snapshot (WLD4; backward-compatible read of WLD3;
+    // refuses incompatible generator_bundle_hash / legacy WLD2 unless allow_incompatible_generator=true, 1.3)
     Result<SuperblockPayloadV2> save_world_snapshot(const world::World& w, bool include_derivable_cache = true,
                                                     const PlayerStateSnapshot* player_state = nullptr);
-    Result<world::World> load_world_snapshot() const;
+    Result<world::World> load_world_snapshot(bool allow_incompatible_generator = false) const;
     [[nodiscard]] Result<PlayerStateSnapshot> load_player_state() const;
 
     [[nodiscard]] static Blake3Hash compute_world_checkpoint_hash(const std::vector<DirectoryEntryV2>& dir);
@@ -244,6 +249,7 @@ private:
                                                         const std::vector<DirectoryEntryV2>& base_dir,
                                                         const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones,
                                                         int fault_after_phase);
+    Result<std::vector<LoadedSegment>> read_all_live_segments_internal(bool preserve_unknown_safe_to_skip) const;
     Result<std::vector<std::uint8_t>> load_backing_bytes() const;
 
     std::filesystem::path path_;

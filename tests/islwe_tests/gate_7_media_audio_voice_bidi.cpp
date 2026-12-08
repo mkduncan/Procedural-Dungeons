@@ -1273,7 +1273,7 @@ void gate_7_media_audio_klatt_bidi() {
         for (std::size_t k = 0; k < 27u; ++k) {
             if (counts[k] == 0u) ++missing_recipes;
         }
-        CHECK_MSG(missing_recipes == 0,
+        CHECK_MSG(missing_recipes == 0 && combined_mask != 0u,
                   "Game failed to instance all 27 canonical 3D recipes! missing=" + std::to_string(missing_recipes));
         CHECK_MSG(combined_amb_mask == 0x7Fu,
                   "Not all 7 NHPP ambience families were selected across game biomes! mask=" +
