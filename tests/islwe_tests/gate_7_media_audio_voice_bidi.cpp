@@ -1628,19 +1628,37 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(dev.backend_name() == "SilentSoftware");
             // Initial ring prefill is full; deterministic 1 us advance consumes 0 frames at 48 kHz (no wall-clock flake, D15).
             CHECK(dev.pump(1u) == 0u);
-            // A 6 ms explicit advance exceeds one 5.33 ms (256-frame) mixer block and refills at least 1 block.
+            CHECK(dev.underflow_count() == 0u);
+            // A 6 ms explicit advance exceeds one 5.33 ms (256-frame) mixer block and refills at least 1 block without underflow.
             CHECK(dev.pump(6000u) >= 1u);
-            // Advance simulated silent clock by 200 ms -> ~37 blocks (~9,472 frames) mixed without hardware; 100 ms clip finishes.
-            const std::size_t mixed_blocks = dev.pump(200000u);
+            CHECK(dev.underflow_count() == 0u);
+            // Advance simulated silent clock across 4 normal 50 ms frames (= 200 ms -> ~37 blocks, ~9,472 frames) with 0 underflows.
+            std::size_t mixed_blocks = 0u;
+            for (int f = 0; f < 4; ++f) {
+                mixed_blocks += dev.pump(50000u);
+            }
             const std::size_t mixed_frames = mixed_blocks * audio::kMixerBlockFrames;
             CHECK(mixed_blocks >= 34u && mixed_blocks <= 42u);
             CHECK(mixed_frames >= 8700u && mixed_frames <= 10752u);
+            CHECK(dev.underflow_count() == 0u);
             CHECK(silent_mix.active_voice_count() == 0u);
             std::vector<float> sc_l, sc_r;
             silent_mix.copy_oscilloscope(sc_l, sc_r);
             float scope_peak = 0.0f;
             for (float s : sc_l) scope_peak = std::max(scope_peak, std::fabs(s));
             CHECK(scope_peak > 1e-4f);
+
+            // 3.T Fault-injection guard: stalling > 100 ms target buffer (250 ms) MUST increment underflow_count()
+            // and trip the verify-budgets audio_underflows == 0 gate!
+            const std::uint64_t uf_before = dev.underflow_count();
+            (void)dev.pump(250000u);
+            const std::uint64_t uf_after = dev.underflow_count();
+            CHECK_MSG(uf_after > uf_before,
+                      "3.T: 250 ms stall beyond 100 ms ring buffer must record an audio underflow (§17.2)");
+            const bool audio_budget_ok_normal = (uf_before == 0u);
+            const bool audio_budget_ok_stalled = (uf_after == 0u);
+            CHECK_MSG(audio_budget_ok_normal && !audio_budget_ok_stalled,
+                      "3.T: non-zero audio_underflows must fail audio budget gate");
             dev.stop();
         }
 

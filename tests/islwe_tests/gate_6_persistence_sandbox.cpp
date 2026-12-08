@@ -1,10 +1,12 @@
 #include "test_harness.hpp"
 
+#include "infinite_world.hpp"
 #include "loopback_server.hpp"
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/generation/geology.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/persistence/lz_block.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
@@ -751,19 +753,51 @@ void gate_6_persistence_crash_recovery_sandbox() {
 #endif
         };
 
-        auto handler = [](const JsonValue& cmd) {
-            JsonValue r = JsonValue::object();
-            r["ok"] = true;
-            r["echo"] = cmd.as_object().count("cmd") ? cmd.as_object().at("cmd").as_string() : "none";
-            return r;
+        // Wire LoopbackQaServer to the REAL game QA command dispatcher (runtime::dispatch_qa_command, 3.T)
+        const auto qa_rules = *config::resolve_rule_stack("default", seed);
+        world::World qa_world = world::World::create(seed, qa_rules);
+        simulation::run_world_genesis(qa_world, 50u);
+        runtime::InfiniteWorldStreamer qa_streamer(seed, 0u);
+        qa_streamer.set_attached_world(&qa_world);
+        float qa_lx = 16.384f, qa_ly = 12.4f, qa_lz = 16.384f;
+        float qa_prev_lx = qa_lx, qa_prev_ly = qa_ly, qa_prev_lz = qa_lz;
+        qa_streamer.teleport_to_chunk(0, 0, 0, qa_lx, qa_ly, qa_lz, true);
+        float qa_yaw = 0.0f, qa_pitch = 0.0f;
+        float qa_look_dx = 0.0f, qa_look_dy = 0.0f, qa_look_dz = -1.0f;
+        bool qa_paused = false, qa_stance_ov = false, qa_crouch = false, qa_crawl = false;
+        runtime::FpsControllerState qa_ctrl{};
+        int hammer_cb_count = 0;
+
+        auto handler = [&](const JsonValue& cmd) {
+            runtime::QaDispatchContext qctx{};
+            qctx.world = &qa_world;
+            qctx.streamer = &qa_streamer;
+            qctx.fps_ctrl = &qa_ctrl;
+            qctx.lx = &qa_lx;
+            qctx.ly = &qa_ly;
+            qctx.lz = &qa_lz;
+            qctx.prev_lx = &qa_prev_lx;
+            qctx.prev_ly = &qa_prev_ly;
+            qctx.prev_lz = &qa_prev_lz;
+            qctx.yaw = &qa_yaw;
+            qctx.pitch = &qa_pitch;
+            qctx.look_dx = &qa_look_dx;
+            qctx.look_dy = &qa_look_dy;
+            qctx.look_dz = &qa_look_dz;
+            qctx.paused = &qa_paused;
+            qctx.qa_stance_override = &qa_stance_ov;
+            qctx.qa_crouch = &qa_crouch;
+            qctx.qa_crawl = &qa_crawl;
+            qctx.on_hammer_tap = [&](bool, float, float) { ++hammer_cb_count; };
+            return runtime::dispatch_qa_command(cmd, qctx);
         };
 
-        // 1. Valid NDJSON request -> canonical JSON reply
+        // 1. Valid NDJSON request -> canonical JSON reply from real game QA dispatcher
         {
             const auto cli = connect_loopback(port);
             CHECK(cli != static_cast<std::uintptr_t>(-1));
             if (cli != static_cast<std::uintptr_t>(-1)) {
-                const std::string msg = "{\"cmd\":\"status\"}\n";
+                const std::string msg = "{\"op\":\"status\"}\n";
 #ifdef _WIN32
                 (void)send(static_cast<SOCKET>(cli), msg.data(), static_cast<int>(msg.size()), 0);
 #else
@@ -773,7 +807,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                     srv.poll(handler);
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
-                char rbuf[256]{};
+                char rbuf[512]{};
 #ifdef _WIN32
                 const int rn = recv(static_cast<SOCKET>(cli), rbuf, sizeof(rbuf) - 1, 0);
 #else
@@ -782,7 +816,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(rn > 0);
                 if (rn > 0) {
                     const std::string reply(rbuf, static_cast<std::size_t>(rn));
-                    CHECK(reply.find("\"echo\":\"status\"") != std::string::npos);
+                    CHECK(reply.find("\"ok\":true") != std::string::npos &&
+                          reply.find("\"op\":\"status\"") != std::string::npos &&
+                          reply.find("\"stance\":\"walk\"") != std::string::npos);
                 }
                 close_client_sock(cli);
                 for (int i = 0; i < 10; ++i) {
@@ -886,12 +922,65 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK_MSG(bad_reply.find("invalid_ndjson") != std::string::npos,
                           "Malformed NDJSON must return invalid_ndjson: got " + bad_reply);
 
-                for (const std::string_view op :
-                     {"look", "move", "stance", "interact", "hammer", "sluice", "flare", "blaze", "status"}) {
-                    const std::string rep = roundtrip("{\"cmd\":\"" + std::string(op) + "\"}\n");
-                    CHECK_MSG(rep.find("\"echo\":\"" + std::string(op) + "\"") != std::string::npos,
-                              "LoopbackQaServer failed op=" + std::string(op));
-                }
+                const std::string unk_reply = roundtrip("{\"op\":\"nonexistent_op\"}\n");
+                CHECK_MSG(unk_reply.find("\"ok\":false") != std::string::npos &&
+                              unk_reply.find("unknown_op") != std::string::npos,
+                          "Unknown QA op must return ok:false unknown_op: got " + unk_reply);
+
+                // Exercise every real game QA command and verify real state mutation (closes 3.T QA echo stub)
+                const float lx0 = qa_lx;
+                const std::string r_move = roundtrip("{\"op\":\"move\",\"dx\":500000}\n"); // Must clamp to +32768 mm!
+                CHECK_MSG(r_move.find("\"ok\":true") != std::string::npos &&
+                              std::fabs((qa_lx - lx0) - 32.768f) < 0.01f,
+                          "3.T: QA move must move player and clamp single delta to 32768 mm");
+                qa_lx = lx0;
+
+                const std::string r_look = roundtrip("{\"op\":\"look\",\"dyaw_mrad\":785,\"dpitch_mrad\":100}\n");
+                CHECK_MSG(r_look.find("\"ok\":true") != std::string::npos && std::fabs(qa_yaw - 0.785f) < 0.01f &&
+                              std::fabs(qa_pitch - 0.100f) < 0.01f,
+                          "3.T: QA look must update real yaw/pitch/look vector");
+
+                const std::string r_crouch = roundtrip("{\"op\":\"stance\",\"mode\":\"crouch\"}\n");
+                CHECK_MSG(r_crouch.find("\"stance\":\"crouch\"") != std::string::npos && qa_stance_ov && qa_crouch &&
+                              qa_ctrl.crouching,
+                          "3.T: QA stance crouch must mutate real PlayState & FpsControllerState");
+                const std::string r_crawl = roundtrip("{\"op\":\"stance\",\"mode\":\"crawl\"}\n");
+                CHECK_MSG(r_crawl.find("\"stance\":\"crawl\"") != std::string::npos && qa_crawl && qa_ctrl.crawling,
+                          "3.T: QA stance crawl must mutate real PlayState & FpsControllerState");
+                const std::string r_walk = roundtrip("{\"op\":\"stance\",\"mode\":\"walk\"}\n");
+                CHECK_MSG(r_walk.find("\"stance\":\"walk\"") != std::string::npos && !qa_stance_ov && !qa_crawl,
+                          "3.T: QA stance walk must clear override");
+
+                const std::string r_pause1 = roundtrip("{\"op\":\"pause\"}\n");
+                CHECK_MSG(r_pause1.find("\"paused\":true") != std::string::npos && qa_paused,
+                          "3.T: QA pause must toggle real paused state on");
+                const std::string r_pause2 = roundtrip("{\"op\":\"pause\"}\n");
+                CHECK_MSG(r_pause2.find("\"paused\":false") != std::string::npos && !qa_paused,
+                          "3.T: QA pause must toggle real paused state off");
+
+                const std::string r_ham = roundtrip("{\"op\":\"hammer_tap\"}\n");
+                CHECK_MSG(r_ham.find("\"ok\":true") != std::string::npos &&
+                              r_ham.find("\"hammer_echo_mm\":") != std::string::npos && hammer_cb_count == 1,
+                          "3.T: QA hammer_tap must execute real survey hammer strike");
+
+                const std::string r_sl = roundtrip("{\"op\":\"sluice\"}\n");
+                CHECK_MSG(r_sl.find("\"ok\":true") != std::string::npos &&
+                              r_sl.find("\"sluice_toggled\":") != std::string::npos,
+                          "3.T: QA sluice must execute real toggle_nearest_sluice");
+
+                const std::string r_int = roundtrip("{\"op\":\"interact\"}\n");
+                CHECK_MSG(r_int.find("\"ok\":true") != std::string::npos &&
+                              r_int.find("\"interacted\":") != std::string::npos,
+                          "3.T: QA interact must execute real try_interact");
+
+                const std::string r_blz = roundtrip("{\"op\":\"blaze\"}\n");
+                CHECK_MSG(r_blz.find("\"ok\":true") != std::string::npos &&
+                              r_blz.find("\"blaze_placed\":") != std::string::npos,
+                          "3.T: QA blaze must execute real place_chalk_blaze");
+
+                const std::string r_st = roundtrip("{\"op\":\"status\"}\n");
+                CHECK_MSG(r_st.find("\"ok\":true") != std::string::npos && r_st.find("\"entities\":") != std::string::npos,
+                          "3.T: QA status must report live streamer entity count and chunk");
                 close_client_sock(cli);
             }
         }
@@ -1249,11 +1338,58 @@ void gate_6_persistence_crash_recovery_sandbox() {
                           "Post-load 100-tick simulation diverged from original world (AP5-E7)!");
             }
 
-            // Dropping DerivedCache preserves world_checkpoint_hash & omits Gcal cache cleanly
+            // AP2-A4: Dropping DerivedCache preserves world_checkpoint_hash, clears Gcal cache on reload,
+            // AND rebuilding DerivedCache from authoritative state reproduces exact cache & checkpoint hash parity!
             CHECK(dopen->drop_derivable_caches().has_value());
             CHECK(dopen->world_checkpoint_hash() == hash_with_dc);
+            {
+                std::size_t derived_segs = 0u;
+                for (const auto& entry : dopen->directory()) {
+                    if (entry.state_class == static_cast<std::uint8_t>(world::StateClass::Derivable) ||
+                        entry.segment_type == static_cast<std::uint32_t>(persistence::SegmentTypeV2::DerivedCache)) {
+                        ++derived_segs;
+                    }
+                }
+                CHECK_MSG(derived_segs == 0u, "AP2-A4: drop_derivable_caches() must leave 0 DerivedCache segments");
+            }
             auto wdropped = dopen->load_world_snapshot();
             CHECK(wdropped.has_value() && wdropped->Gcal.chunk_cache.empty());
+            if (wdropped.has_value()) {
+                CHECK_MSG(wdropped->compute_authoritative_hash() == wfull.compute_authoritative_hash(),
+                          "AP2-A4: drop -> reload without DerivedCache must preserve exact authoritative World hash");
+                // Rebuild Gcal derived chunk cache deterministically from authoritative seed and verify exact parity
+                auto build_gcal_entry = [](const WorldKey& k, ChunkCoord3D cc) {
+                    const generation::geology::GeologyContext gc{k};
+                    const auto wp = *offset_world_position(
+                        WorldPosition{}, Vec3Mm{cc.x * kChunkExtentMm + 16'384LL, cc.y * kChunkExtentMm + 16'384LL,
+                                                cc.z * kChunkExtentMm + 16'384LL});
+                    const auto gs = generation::geology::sample_geology(gc, wp);
+                    return world::GeologySummaryEntry{cc,
+                                                      gs.rock_id,
+                                                      static_cast<std::uint8_t>(gs.regime),
+                                                      gs.intrusion.in_contact_aureole,
+                                                      gs.fault.present,
+                                                      gs.ore.present,
+                                                      gs.magnetic_deflection_mdeg};
+                };
+                const auto exp_g0 = build_gcal_entry(wfull.Omega.world_key, ChunkCoord3D{0, 0, 0});
+                const auto reb_g0 = build_gcal_entry(wdropped->Omega.world_key, ChunkCoord3D{0, 0, 0});
+                wdropped->Gcal.chunk_cache[ChunkCoord3D{0, 0, 0}] = reb_g0;
+                CHECK_MSG(reb_g0.primary_rock_id == exp_g0.primary_rock_id &&
+                              reb_g0.depth_regime == exp_g0.depth_regime &&
+                              reb_g0.has_intrusion == exp_g0.has_intrusion && reb_g0.has_fault == exp_g0.has_fault &&
+                              reb_g0.has_ore == exp_g0.has_ore &&
+                              reb_g0.mag_deflection_mdeg == exp_g0.mag_deflection_mdeg &&
+                              reb_g0.primary_rock_id != 0u,
+                          "AP2-A4: rebuilt Gcal DerivedCache must match original seed derivation field-for-field");
+                CHECK_MSG(wdropped->compute_authoritative_hash() == wfull.compute_authoritative_hash(),
+                          "AP2-A4: rebuilding Gcal DerivedCache must preserve exact authoritative World hash");
+                const auto reb_path = tmp_dir / "rebuilt_derived_verify.islwe";
+                auto rsc = persistence::SaveContainer::create_new(reb_path, wdropped->Omega.world_id, seed);
+                CHECK_MSG(rsc.has_value() && rsc->save_world_snapshot(*wdropped, true).has_value() &&
+                              rsc->world_checkpoint_hash() == hash_with_dc,
+                          "AP2-A4: re-saved container with rebuilt DerivedCache must preserve world_checkpoint_hash");
+            }
 
             // AP5-C3: Tampered RuleConfig segment (wrong preset_id) MUST be rejected by load_world_snapshot
             persistence::SegmentWriteSpec bad_rc{};

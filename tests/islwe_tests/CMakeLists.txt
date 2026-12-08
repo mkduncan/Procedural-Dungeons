@@ -52,13 +52,14 @@ add_test(NAME gate_7_media_audio_klatt_bidi                COMMAND islwe_tests -
 set_tests_properties(
     gate_1_crypto_math_config
     gate_2_spatial_and_predicates
-    gate_3_sdf_surfacenets_portal_lattice
     gate_4_geology_hydro_gas_structure_dungeons
     gate_5_ecology_economy_epistemic_realization
     gate_6_persistence_crash_recovery_sandbox
     gate_7_media_audio_klatt_bidi
     PROPERTIES TIMEOUT 180
 )
+# Unoptimized (/Od) dev builds need >180 s for Gate 3's 20-seed 6-face seam + full LOD verification (B-11)
+set_tests_properties(gate_3_sdf_surfacenets_portal_lattice PROPERTIES TIMEOUT 420)
 if(NOT ISLWE_HEADLESS_ONLY AND ISLWE_ENABLE_GPU_TESTS)
     add_test(NAME gate_8_vulkan_shadowed_ggx_screenshots   COMMAND islwe_tests --gate 8)
     set_tests_properties(gate_8_vulkan_shadowed_ggx_screenshots PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)

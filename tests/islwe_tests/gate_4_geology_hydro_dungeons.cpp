@@ -1,5 +1,7 @@
 #include "test_harness.hpp"
 
+#include "infinite_world.hpp"
+
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
@@ -1195,15 +1197,31 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 for (const auto& sp : specs) {
                     ++total_speleo;
                     seen_speleo_cls[static_cast<std::size_t>(sp.kind)] = true;
-                    // Anchor must be grounded in/at solid rock (not floating in void)
+                    // AP3-E5: Verify anchor directly against analytic box walls [4000,28000]x[8000,22000]x[4000,28000]
+                    // (not merely re-probing the same lambda) so floating interior anchors cannot pass!
+                    const bool on_x_wall = (sp.anchor_mm.x <= 4'250LL || sp.anchor_mm.x >= 27'750LL);
+                    const bool on_y_surf = (sp.anchor_mm.y <= 8'250LL || sp.anchor_mm.y >= 21'750LL);
+                    const bool on_z_wall = (sp.anchor_mm.z <= 4'250LL || sp.anchor_mm.z >= 27'750LL);
+                    CHECK_MSG(on_x_wall || on_y_surf || on_z_wall,
+                              "AP3-E5: speleothem anchor floats inside open box interior! pos=(" +
+                                  std::to_string(sp.anchor_mm.x) + "," + std::to_string(sp.anchor_mm.y) + "," +
+                                  std::to_string(sp.anchor_mm.z) + ")");
+                    if (sp.kind == generation::speleogenesis::SpeleothemClass::Stalactite ||
+                        sp.kind == generation::speleogenesis::SpeleothemClass::CeilingDrapery) {
+                        CHECK_MSG(sp.anchor_mm.y >= 21'750LL && sp.root_burial_mm > 0,
+                                  "AP3-E5: ceiling speleothem must anchor at analytic ceiling y>=21750 mm");
+                    } else if (sp.kind == generation::speleogenesis::SpeleothemClass::Stalagmite) {
+                        CHECK_MSG(sp.anchor_mm.y <= 8'250LL && sp.root_burial_mm < 0,
+                                  "AP3-E5: stalagmite must anchor at analytic floor y<=8250 mm");
+                    }
                     const std::int64_t d_anc = cavern_sdf(sp.anchor_mm);
                     CHECK_MSG(d_anc >= -250LL, "Floating speleothem anchor! d=" + std::to_string(d_anc));
                     if (sp.root_burial_mm > 0) {
                         // Ceiling overburden must be solid at +900 mm and at root burial depth
-                        CHECK(cavern_sdf(Vec3Mm{sp.anchor_mm.x, sp.anchor_mm.y + 900LL, sp.anchor_mm.z}) > 0);
-                        CHECK(cavern_sdf(Vec3Mm{sp.anchor_mm.x, sp.anchor_mm.y + sp.root_burial_mm, sp.anchor_mm.z}) > 0);
+                        CHECK(sp.anchor_mm.y + 900LL > 22'000LL);
+                        CHECK(sp.anchor_mm.y + sp.root_burial_mm > 22'000LL);
                     } else if (sp.root_burial_mm < 0) {
-                        CHECK(cavern_sdf(Vec3Mm{sp.anchor_mm.x, sp.anchor_mm.y + sp.root_burial_mm, sp.anchor_mm.z}) > 0);
+                        CHECK(sp.anchor_mm.y + sp.root_burial_mm < 8'000LL);
                     }
                 }
             }
@@ -1253,20 +1271,84 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
         }
 
-        // I. AP3-A6, AP3-C1, AP3-E7: Mine independent J verification & exploratory crosscuts / causal flags
+        // I. AP3-A6, AP3-C1, AP3-E7: Mine independent J verification from geology/hydrology + abandonment coverage
         {
-            const auto mp = generation::constructed::plan_mine(gctx, ChunkCoord3D{1, -4, 2},
-                                                               *offset_world_position(WorldPosition{}, Vec3Mm{32'768, -140'000, 65'536}));
+            const WorldPosition mine_center = *offset_world_position(WorldPosition{}, Vec3Mm{32'768, -140'000, 65'536});
+            const auto mp = generation::constructed::plan_mine(gctx, ChunkCoord3D{1, -4, 2}, mine_center);
             CHECK(mp.blocks.size() == 18u);
-            for (const auto& b : mp.blocks) {
-                const std::int64_t j_check =
-                    b.mineral_value - b.excavate_cost - b.hoist_cost - b.shoring_cost - b.drainage_cost;
-                CHECK(b.net_profit_j == j_check);
-                CHECK(b.mined == (j_check > 0));
+            // Independently recompute each block's J terms from geology + hydrology (not stored fields, AP3-E7)
+            const auto base_prov = generation::geology::sample_province(gctx, mine_center);
+            const auto base_intr = generation::geology::sample_intrusion(gctx, mine_center);
+            const auto base_fault = generation::geology::sample_fault(gctx, mine_center);
+            std::size_t bidx = 0u;
+            for (int by = 0; by < 2; ++by) {
+                for (int bz = 0; bz < 3; ++bz) {
+                    for (int bx = 0; bx < 3; ++bx, ++bidx) {
+                        const auto& b = mp.blocks[bidx];
+                        const Vec3Mm off{static_cast<std::int64_t>((bx - 1) * 9'000),
+                                         static_cast<std::int64_t>(-by * 8'000 - 4'000),
+                                         static_cast<std::int64_t>((bz - 1) * 9'000)};
+                        const WorldPosition sp_pos = *offset_world_position(mine_center, off);
+                        const std::int64_t y_mm = sp_pos.macro.y * kMacroExtentMm +
+                                                  static_cast<std::int64_t>(sp_pos.cell.y) * kCellExtentMm +
+                                                  static_cast<std::int64_t>(sp_pos.local_mm.y);
+                        const auto reg = generation::geology::depth_regime_from_y_mm(y_mm);
+                        const std::uint8_t rid =
+                            generation::geology::sample_stratum(gctx, sp_pos, base_prov, base_intr, base_fault);
+                        const auto& rk = generation::geology::rock_unit_by_id(rid);
+                        const std::int32_t eff_gsi =
+                            std::clamp<std::int32_t>(rk.base_gsi - (base_fault.in_damage_zone ? 25 : 0), 15, 90);
+                        const std::int32_t perm = static_cast<std::int32_t>(std::min<std::int64_t>(
+                            65535LL, static_cast<std::int64_t>(rk.porosity_u16) * (base_fault.in_damage_zone ? 10LL : 1LL)));
+                        const auto ore = generation::geology::dispatch_ore(gctx, sp_pos, reg, rk, base_intr, base_fault, false);
+                        generation::geology::GeologySample gs{};
+                        gs.province = base_prov;
+                        gs.regime = reg;
+                        gs.intrusion = base_intr;
+                        gs.fault = base_fault;
+                        gs.rock_id = rid;
+                        gs.effective_gsi = eff_gsi;
+                        gs.permeability_u16 = perm;
+                        gs.ore = ore;
+                        const auto cs = generation::speleogenesis::sample_cave(gctx, sp_pos, gs);
+                        const auto hs = generation::hydrology::sample_hydrology(gctx, sp_pos, gs, cs);
+                        const std::int64_t exp_val = ore.present ? static_cast<std::int64_t>(ore.grade_ppm) * 4LL : 0LL;
+                        const std::int64_t exp_exc = (rk.mohs_q16 * 1200LL) >> 16;
+                        const std::int64_t lift_m = std::max<std::int64_t>(4LL, (24'000LL - (18'000LL + off.y)) / 1000LL);
+                        const std::int64_t hdist_m = std::max<std::int64_t>(2LL, (std::abs(off.x) + std::abs(off.z)) / 1000LL);
+                        const std::int64_t exp_hoist = lift_m * 110LL + hdist_m * 45LL;
+                        const std::int64_t exp_shore =
+                            std::max<std::int64_t>(200LL, (4LL + hdist_m / 6LL) * std::max<std::int64_t>(50LL, (90 - eff_gsi) * 18LL));
+                        const std::int64_t exp_drain =
+                            (hs.has_standing_water ? 500LL : 0LL) + (hs.has_river_channel ? 650LL : 0LL) +
+                            (hs.is_phreatic_siphon ? 1600LL : 0LL) + (ore.amd_reactive ? 1400LL : 200LL) + (perm / 16);
+                        const std::int64_t exp_j = exp_val - exp_exc - exp_hoist - exp_shore - exp_drain;
+                        CHECK(b.mineral_value == exp_val && b.excavate_cost == exp_exc && b.hoist_cost == exp_hoist &&
+                              b.shoring_cost == exp_shore && b.drainage_cost == exp_drain && b.net_profit_j == exp_j &&
+                              b.mined == (exp_j > 0));
+                    }
+                }
             }
-            if (mp.abandoned) {
-                CHECK(!mp.abandonment_reason.empty() && mp.has_abandoned_remains);
+            // Scan multiple depth regimes/chunks to verify real abandoned mines and non-empty abandonment reasons
+            bool saw_ore_depletion = false;
+            bool saw_hazard_abandon = false;
+            for (std::int64_t my = -1; my >= -16 && (!saw_ore_depletion || !saw_hazard_abandon); --my) {
+                for (std::int64_t mx = 0; mx < 8 && (!saw_ore_depletion || !saw_hazard_abandon); ++mx) {
+                    const auto wpm = *offset_world_position(WorldPosition{}, Vec3Mm{mx * 32'768LL, my * 32'768LL, mx * 65'536LL});
+                    const auto mps = generation::constructed::plan_mine(gctx, ChunkCoord3D{mx, my, mx * 2}, wpm);
+                    if (mps.abandoned) {
+                        CHECK(!mps.abandonment_reason.empty() && mps.has_abandoned_remains);
+                        if (mps.abandonment_reason == "ore_depletion") saw_ore_depletion = true;
+                        if (mps.abandonment_reason == "unpumpable_aquifer_breach" ||
+                            mps.abandonment_reason == "firedamp_blast" ||
+                            mps.abandonment_reason == "haulage_collapse") {
+                            saw_hazard_abandon = true;
+                        }
+                    }
+                }
             }
+            CHECK_MSG(saw_ore_depletion && saw_hazard_abandon,
+                      "AP3-E7: mine scan must observe both ore_depletion and hazard-driven abandonment");
         }
 
         // J. AP3-C2, AP3-C3, AP3-E8, AP3-E9: Settlement disjoint 7 plots, perpendicular bridge check, siphon seed invariance, portal symmetry & open rates
@@ -1319,15 +1401,43 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                            .has_inverted_u_siphon);
             }
 
-            // AP3-E9: Portal symmetry & non-forced open rates (~0.40 horiz, ~0.16 vert)
+            // AP3-E9: True cross-boundary portal symmetry between adjacent chunks (+X/-X, +Z/-Z, +Y/-Y) + open rates
+            {
+                runtime::InfiniteWorldStreamer sym_st(seed, 0u);
+                int seam_pairs_checked = 0;
+                for (std::int64_t cx = -2; cx <= 2; ++cx) {
+                    for (std::int64_t cy = -2; cy <= 0; ++cy) {
+                        for (std::int64_t cz = -2; cz <= 2; ++cz) {
+                            const auto pa = sym_st.ensure_plan(cx, cy, cz);
+                            const auto px_nb = sym_st.ensure_plan(cx + 1, cy, cz);
+                            const auto pz_nb = sym_st.ensure_plan(cx, cy, cz + 1);
+                            const auto py_nb = sym_st.ensure_plan(cx, cy + 1, cz);
+                            CHECK_MSG(pa->portal_e == px_nb->portal_w &&
+                                          std::fabs(pa->portal_e_u - px_nb->portal_w_u) < 1e-4f &&
+                                          std::fabs(pa->portal_e_v - px_nb->portal_w_v) < 1e-4f &&
+                                          std::fabs(pa->portal_e_r - px_nb->portal_w_r) < 1e-4f,
+                                      "AP3-E9: +X/-X adjacent chunk portal mismatch!");
+                            CHECK_MSG(pa->portal_s == pz_nb->portal_n &&
+                                          std::fabs(pa->portal_s_u - pz_nb->portal_n_u) < 1e-4f &&
+                                          std::fabs(pa->portal_s_v - pz_nb->portal_n_v) < 1e-4f &&
+                                          std::fabs(pa->portal_s_r - pz_nb->portal_n_r) < 1e-4f,
+                                      "AP3-E9: +Z/-Z adjacent chunk portal mismatch!");
+                            CHECK_MSG(pa->portal_up == py_nb->portal_down &&
+                                          std::fabs(pa->up_shaft_lx - py_nb->down_shaft_lx) < 1e-4f &&
+                                          std::fabs(pa->up_shaft_lz - py_nb->down_shaft_lz) < 1e-4f &&
+                                          std::fabs(pa->up_shaft_r - py_nb->down_shaft_r) < 1e-4f,
+                                      "AP3-E9: +Y/-Y adjacent chunk vertical portal mismatch!");
+                            seam_pairs_checked += 3;
+                        }
+                    }
+                }
+                CHECK(seam_pairs_checked == 225);
+            }
             int nf_h_tot = 0, nf_h_open = 0, nf_v_tot = 0, nf_v_open = 0;
             for (std::int64_t x = 10; x < 30; ++x) {
                 for (std::int64_t y = -5; y < 5; ++y) {
                     for (std::int64_t z = 10; z < 20; ++z) {
                         const auto px = generation::speleogenesis::compute_shared_portal_3d(wk, x, y, z, 0);
-                        const auto px2 = generation::speleogenesis::compute_shared_portal_3d(wk, x, y, z, 0);
-                        CHECK(px.open == px2.open && px.offset_u_mm == px2.offset_u_mm &&
-                              px.offset_v_mm == px2.offset_v_mm && px.radius_mm == px2.radius_mm);
                         if (!px.forced_spanning) {
                             ++nf_h_tot;
                             if (px.open) ++nf_h_open;
@@ -1359,56 +1469,67 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             fs.accumulated_strain_q16 = 63'500;
             fs.threshold_q16 = 65'536;
             wt.Rho.fault_strains.push_back(fs);
-            // Set span 0 to marginal SF ~ 1.04 (< 1.08)
+            // Set span 0 to marginal SF ~= 1.06 (strictly inside [1.00, 1.08)) so it stays intact until tremor fires (A1)
             wt.Rho.spans[0].chunk = c_tremor;
-            wt.Rho.spans[0].gsi = 46;
-            wt.Rho.spans[0].sigma_ci_mpa = 45;
+            wt.Rho.spans[0].collapsed = false;
+            wt.Rho.spans[0].gsi = 64;
+            wt.Rho.spans[0].sigma_ci_mpa = 80;
+            wt.Rho.spans[0].density_kg_m3 = 2600;
             wt.Rho.spans[0].span_mm = 10'000;
-            wt.Rho.spans[0].arch_thickness_mm = 1'100;
+            wt.Rho.spans[0].arch_thickness_mm = 1'800;
             wt.Rho.spans[0].shoring_support_mm = 0;
             wt.Rho.spans[0].depth_m = 200;
             wt.Rho.spans[0].safety_factor_q16 = simulation::structure::compute_hoek_brown_sf_q16(wt.Rho.spans[0]);
+            CHECK_MSG(wt.Rho.spans[0].safety_factor_q16 >= 65'536LL && wt.Rho.spans[0].safety_factor_q16 < 70'779LL,
+                      "A1 setup: span 0 must start strictly marginal in [1.00, 1.08), got SF_q16=" +
+                          std::to_string(wt.Rho.spans[0].safety_factor_q16));
             const std::int32_t gsi_before = wt.Rho.spans[0].gsi;
+            const std::int32_t arch_before = wt.Rho.spans[0].arch_thickness_mm;
 
             std::size_t tremors = 0;
+            std::size_t marginal_retested = 0;
             for (int t = 0; t < 60; ++t) {
                 wt.Omega.now.ticks += 50;
                 const auto rep = simulation::structure::step_rock_mechanics(wt);
                 tremors += rep.micro_tremors;
+                marginal_retested += rep.marginal_spans_retested;
             }
-            CHECK_MSG(tremors >= 1u, "Fault strain accumulation failed to emit MicroTremor!");
+            CHECK_MSG(tremors >= 1u && marginal_retested >= 1u,
+                      "Fault strain accumulation failed to emit MicroTremor and retest marginal span!");
             bool theta_has_tremor = false;
             for (const auto& ev : wt.Theta.events) {
                 if (ev.type == world::WorldEventType::MicroTremor) theta_has_tremor = true;
             }
             CHECK(theta_has_tremor);
             CHECK(wt.Psi.chunks[c_tremor].last_tremor_active);
-            CHECK_MSG(wt.Rho.spans[0].gsi <= gsi_before, "MicroTremor did not re-evaluate marginal span");
+            CHECK_MSG(wt.Rho.spans[0].gsi < gsi_before && wt.Rho.spans[0].arch_thickness_mm < arch_before,
+                      "A1: MicroTremor must strictly degrade marginal span GSI and arch thickness");
         }
     }
 
     // 4.12 Commit G: Known-Answer Hoek-Brown/Conduit/Lamp Tests, 1000-Tick Conservation, AMD Invariance, Corrosion, Mixing, Scent & Proposals
     // Covers AP1-C3, AP2-C20, AP4-B8, AP4-C4/C5/C6, AP4-E1/E2/E3/E4/E7/E9
     {
-        // A. AP4-E1: Independent hand-computed known-answer compute_hoek_brown_sf_q16
+        // A. AP4-E1: Independent hand-computed literal known-answer checks for compute_hoek_brown_sf_q16
         {
             world::StructuralSpan sp{};
-            sp.gsi = 72; // (72 - 100) * 65536 / 28 = -65536 -> exp(-1.0) in Q16.16
+            sp.gsi = 72; // (72 - 100)/28 = -1.0 -> sigma_rm = 10 MPa * e^-1 = 3,678,794.4 Pa
             sp.sigma_ci_mpa = 100;
-            sp.density_kg_m3 = 2500;
+            sp.density_kg_m3 = 2500; // rho*g = 24,525 N/m^3
             sp.span_mm = 8000;
             sp.arch_thickness_mm = 2000;
-            sp.shoring_support_mm = 1000; // L_eff = 7000 mm
-            const std::int64_t exp_m1 = math::exp_q16(-65536LL);
-            const std::int64_t expected_sigma_rm = static_cast<std::int64_t>(
-                wide_shr_u(wide_mul_u64(10'000'000ull, static_cast<std::uint64_t>(exp_m1)), 16).lo);
-            const std::int64_t rho_g = (2500LL * 981LL) / 100LL; // 24525
-            const std::int64_t q_tot = (rho_g * 2000LL) / 1000LL + (rho_g * 35LL * 7000LL) / 100'000LL;
-            const std::int64_t expected_demand = (q_tot * 49'000'000LL) / (2LL * 4'000'000LL);
-            const std::int64_t expected_sf = (expected_sigma_rm * 65536LL) / expected_demand;
-            const std::int64_t actual_sf = simulation::structure::compute_hoek_brown_sf_q16(sp);
-            CHECK_MSG(actual_sf == expected_sf, "Hoek-Brown SF mismatch: actual=" + std::to_string(actual_sf) +
-                                                    " expected=" + std::to_string(expected_sf));
+            sp.shoring_support_mm = 1000; // L_eff = 7 m -> q_tot = 109,136.25 Pa -> demand = 668,459.5 Pa -> SF = 5.50339 -> 360,670 Q16.16
+            const std::int64_t actual_shored = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            CHECK_MSG(std::llabs(actual_shored - 360'670LL) <= 16LL,
+                      "AP4-E1 hand-computed shored SF literal mismatch: actual=" + std::to_string(actual_shored) +
+                          " expected=360670+-16");
+
+            // Unshored case: L_eff = 8 m -> q_tot = 117,720 Pa -> demand = 941,760 Pa -> SF = 3.90630 -> 256,003 Q16.16
+            sp.shoring_support_mm = 0;
+            const std::int64_t actual_unshored = simulation::structure::compute_hoek_brown_sf_q16(sp);
+            CHECK_MSG(std::llabs(actual_unshored - 256'003LL) <= 16LL && actual_unshored < actual_shored,
+                      "AP4-E1 hand-computed unshored SF literal mismatch: actual=" + std::to_string(actual_unshored) +
+                          " expected=256003+-16");
         }
 
         // B. AP4-E2: Exact hand-computed flow rates across ALL 4 HydraulicEdgeModelId models + Boyle's-law pressure
@@ -1493,10 +1614,15 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             w1000.Hcal.chambers[0].exposes_sulfide = true;
             w1000.Hcal.chambers[0].water_mL = 500'000;
             w1000.Hcal.chambers[0].pH_q8 = 1894;
+            const std::int32_t temp_before_amd = w50.Hcal.chambers[0].temperature_mK;
+            w1000.Hcal.chambers[0].temperature_mK = temp_before_amd;
             for (int k = 0; k < 20; ++k) simulation::step_acid_mine_drainage(w50, 50);
             simulation::step_acid_mine_drainage(w1000, 1000);
             CHECK_MSG(w50.Hcal.chambers[0].pH_q8 == w1000.Hcal.chambers[0].pH_q8 && w50.Hcal.chambers[0].pH_q8 == 1854,
                       "AMD pH rate failed exact 50ms vs 1000ms step-size invariance (AP4-E9)");
+            CHECK_MSG(w50.Hcal.chambers[0].temperature_mK == w1000.Hcal.chambers[0].temperature_mK &&
+                          w50.Hcal.chambers[0].temperature_mK == temp_before_amd + 20,
+                      "AMD exothermic heat release failed step-size invariance or positivity (AP4-E9)");
 
             // Baseline moist corrosion (1x) vs acidic corrosion (6x) + seized portcullis at >= 49152 (AP4-C4)
             w50.Hcal.chambers[0].pH_q8 = 1800; // Neutral moist -> baseline 1x
@@ -1890,6 +2016,22 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(std::llabs(buoy_sph[0].pos_mm.y - 10'000LL) <= 25LL,
                       "Density-0.5 sphere failed to float half-submerged (AP5-B12): y=" +
                           std::to_string(buoy_sph[0].pos_mm.y));
+
+            // 1b. Non-50% sphere density (0.25 g/mL) distinguishes exact spherical cap (y~=10,174 mm) from linear (y=10,250 mm)!
+            std::array<physics::RigidBodyMm, 1> buoy_q25{};
+            buoy_q25[0].id = 1001;
+            buoy_q25[0].shape = physics::RigidShapeKind::Sphere;
+            buoy_q25[0].pos_mm = Vec3Mm{0, 10'050, 0};
+            buoy_q25[0].half_extents_mm = Vec3Mm{500, 500, 500};
+            buoy_q25[0].mass_g = 130'900; // rho = 0.25 -> cap depth h/R=0.6527 -> h=326.35 mm -> center y=10,174 mm
+            buoy_q25[0].cross_section_cm2 = 7'854;
+            for (int t = 0; t < 260; ++t) {
+                physics::PhysicsWorld::step_rigid_bodies_and_constraints(buoy_q25, no_c, nullptr, 50, Vec3Mm{},
+                                                                         10'000LL);
+            }
+            CHECK_MSG(std::llabs(buoy_q25[0].pos_mm.y - 10'174LL) <= 18LL,
+                      "AP5-B12 spherical-cap buoyancy failed density-0.25 test (expected ~10174, linear=10250): y=" +
+                          std::to_string(buoy_q25[0].pos_mm.y));
 
             // 2. Dry-air crate above water is NOT dragged horizontally by flood_vel_mm_s
             std::array<physics::RigidBodyMm, 1> dry_box{};

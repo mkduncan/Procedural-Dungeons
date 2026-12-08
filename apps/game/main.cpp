@@ -1620,73 +1620,39 @@ int run_play(const tools::CliArgs& args) {
         }
 
         qa_srv.poll([&](const JsonValue& cmd) -> JsonValue {
-            JsonValue rep = JsonValue::object();
-            rep["ok"] = true;
-            const auto& obj = cmd.as_object();
-            const std::string op = (obj.count("op") && obj.at("op").is_string()) ? obj.at("op").as_string() : "status";
-            if (op == "move") {
-                constexpr std::int64_t kMaxMoveMm = 32768; // Clamp single QA move delta to 1 chunk (AP7-E18)
-                if (obj.count("dx"))
-                    st.lx += static_cast<float>(std::clamp(obj.at("dx").as_int(), -kMaxMoveMm, kMaxMoveMm)) * 0.001f;
-                if (obj.count("dy"))
-                    st.ly += static_cast<float>(std::clamp(obj.at("dy").as_int(), -kMaxMoveMm, kMaxMoveMm)) * 0.001f;
-                if (obj.count("dz"))
-                    st.lz += static_cast<float>(std::clamp(obj.at("dz").as_int(), -kMaxMoveMm, kMaxMoveMm)) * 0.001f;
-                st.prev_lx = st.lx;
-                st.prev_ly = st.ly;
-                st.prev_lz = st.lz;
-            } else if (op == "look") {
-                if (obj.count("dyaw_mrad")) st.yaw += static_cast<float>(obj.at("dyaw_mrad").as_int()) * 0.001f;
-                if (obj.count("dpitch_mrad"))
-                    st.pitch = std::clamp(st.pitch + static_cast<float>(obj.at("dpitch_mrad").as_int()) * 0.001f,
-                                          -1.42f, 1.42f);
-                look_dx = game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch);
-                look_dy = game_det_sin_f(st.pitch);
-                look_dz = -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch);
-            } else if (op == "stance") {
-                // Persisted via PlayState::qa_stance_override so step_play_fixed_movement honors it (AP7-C14)
-                const std::string mode_s =
-                    (obj.count("mode") && obj.at("mode").is_string()) ? obj.at("mode").as_string() : "walk";
-                st.qa_stance_override = (mode_s == "crouch" || mode_s == "crawl");
-                st.qa_crouch = (mode_s == "crouch");
-                st.qa_crawl = (mode_s == "crawl");
-                st.fps_ctrl.crouching = st.qa_crouch;
-                st.fps_ctrl.crawling = st.qa_crawl;
-            } else if (op == "pause") {
-                st.paused = !st.paused;
-            } else if (op == "hammer_tap") {
-                const auto hr =
-                    streamer.strike_survey_hammer(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, false, st.fps_ctrl);
-                auto tap =
-                    media::audio::synthesize_modal(w.Omega.world_key, media::audio::ModalPreset::HollowWallHammerTap,
-                                                   hr.hollow_behind ? hr.wall_thickness_m : 3.6f, 260u);
+            runtime::QaDispatchContext qctx{};
+            qctx.world = &w;
+            qctx.streamer = &streamer;
+            qctx.fps_ctrl = &st.fps_ctrl;
+            qctx.lx = &st.lx;
+            qctx.ly = &st.ly;
+            qctx.lz = &st.lz;
+            qctx.prev_lx = &st.prev_lx;
+            qctx.prev_ly = &st.prev_ly;
+            qctx.prev_lz = &st.prev_lz;
+            qctx.yaw = &st.yaw;
+            qctx.pitch = &st.pitch;
+            qctx.look_dx = &look_dx;
+            qctx.look_dy = &look_dy;
+            qctx.look_dz = &look_dz;
+            qctx.paused = &st.paused;
+            qctx.menu_open = st.pause_menu.open;
+            qctx.qa_stance_override = &st.qa_stance_override;
+            qctx.qa_crouch = &st.qa_crouch;
+            qctx.qa_crawl = &st.qa_crawl;
+            qctx.on_caption = [&](const std::string& msg) { st.push_caption(msg); };
+            qctx.on_hammer_tap = [&](bool hollow, float wall_m, float echo_m) {
+                auto tap = media::audio::synthesize_modal(w.Omega.world_key,
+                                                          media::audio::ModalPreset::HollowWallHammerTap,
+                                                          hollow ? wall_m : 3.6f, 260u);
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, std::move(tap.pcm_mono), 0.85f, 0.0f,
                                 lp_cut);
-                mixer.trigger_echolocation_reflection(hr.echo_distance_m);
-                st.push_caption(hr.report);
-            } else if (op == "sluice") {
-                // Distinct sluice-gate actuation (AP7-C15)
-                std::string s_msg;
-                if (streamer.toggle_nearest_sluice(st.lx, st.ly, st.lz, &s_msg)) {
-                    mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.82f, 0.0f, lp_cut);
-                    st.push_caption(s_msg);
-                    rep["sluice_toggled"] = true;
-                }
-            } else if (op == "interact") {
-                const auto ir = streamer.try_interact(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, &st.fps_ctrl);
-                if (ir.triggered) st.push_caption(ir.prompt_or_status);
-            } else if (op == "blaze") {
-                (void)streamer.place_chalk_blaze(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz, 0u);
-            }
-            rep["cx"] = streamer.origin_chunk().x;
-            rep["cy"] = streamer.origin_chunk().y;
-            rep["cz"] = streamer.origin_chunk().z;
-            rep["tick"] = w.Omega.now.ticks;
-            rep["paused"] = st.paused || st.pause_menu.open;
-            rep["stance"] = st.qa_crawl ? "crawl" : (st.qa_crouch ? "crouch" : "walk");
-            rep["hp"] = static_cast<std::int64_t>(st.fps_ctrl.health_hp);
-            rep["entities"] = static_cast<std::int64_t>(streamer.active_entity_count());
-            return rep;
+                mixer.trigger_echolocation_reflection(echo_m);
+            };
+            qctx.on_sluice_toggle = [&]() {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.plunge, 0.82f, 0.0f, lp_cut);
+            };
+            return runtime::dispatch_qa_command(cmd, qctx);
         });
 
         const bool sim_paused = st.paused || st.pause_menu.open;

@@ -1,4 +1,6 @@
 #include "loopback_server.hpp"
+#include "infinite_world.hpp"
+#include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -255,6 +257,107 @@ void LoopbackQaServer::poll(const CommandHandler& handler) {
             return;
         }
     }
+}
+
+JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
+    JsonValue rep = JsonValue::object();
+    if (!ctx.world || !ctx.streamer || !ctx.fps_ctrl || !ctx.lx || !ctx.ly || !ctx.lz || !ctx.yaw || !ctx.pitch ||
+        !ctx.look_dx || !ctx.look_dy || !ctx.look_dz || !ctx.paused || !ctx.qa_stance_override || !ctx.qa_crouch ||
+        !ctx.qa_crawl) {
+        rep["ok"] = false;
+        rep["error"] = "uninitialized_qa_context";
+        return rep;
+    }
+
+    auto det_sin_f = [](float rad) noexcept -> float {
+        const std::int64_t q = static_cast<std::int64_t>(rad * 65536.0f);
+        return static_cast<float>(math::sin_q16(q)) / 65536.0f;
+    };
+    auto det_cos_f = [](float rad) noexcept -> float {
+        const std::int64_t q = static_cast<std::int64_t>(rad * 65536.0f);
+        return static_cast<float>(math::cos_q16(q)) / 65536.0f;
+    };
+
+    rep["ok"] = true;
+    const auto& obj = cmd.as_object();
+    const std::string op = (obj.count("op") && obj.at("op").is_string()) ? obj.at("op").as_string() : "status";
+    rep["op"] = op;
+
+    if (op == "move") {
+        constexpr std::int64_t kMaxMoveMm = 32768; // Clamp single QA move delta to 1 chunk (AP7-E18)
+        if (obj.count("dx"))
+            *ctx.lx += static_cast<float>(std::clamp(obj.at("dx").as_int(), -kMaxMoveMm, kMaxMoveMm)) * 0.001f;
+        if (obj.count("dy"))
+            *ctx.ly += static_cast<float>(std::clamp(obj.at("dy").as_int(), -kMaxMoveMm, kMaxMoveMm)) * 0.001f;
+        if (obj.count("dz"))
+            *ctx.lz += static_cast<float>(std::clamp(obj.at("dz").as_int(), -kMaxMoveMm, kMaxMoveMm)) * 0.001f;
+        if (ctx.prev_lx) *ctx.prev_lx = *ctx.lx;
+        if (ctx.prev_ly) *ctx.prev_ly = *ctx.ly;
+        if (ctx.prev_lz) *ctx.prev_lz = *ctx.lz;
+    } else if (op == "look") {
+        if (obj.count("dyaw_mrad")) *ctx.yaw += static_cast<float>(obj.at("dyaw_mrad").as_int()) * 0.001f;
+        if (obj.count("dpitch_mrad")) {
+            *ctx.pitch =
+                std::clamp(*ctx.pitch + static_cast<float>(obj.at("dpitch_mrad").as_int()) * 0.001f, -1.42f, 1.42f);
+        }
+        *ctx.look_dx = det_sin_f(*ctx.yaw) * det_cos_f(*ctx.pitch);
+        *ctx.look_dy = det_sin_f(*ctx.pitch);
+        *ctx.look_dz = -det_cos_f(*ctx.yaw) * det_cos_f(*ctx.pitch);
+    } else if (op == "stance") {
+        // Persisted via qa_stance_override so step_play_fixed_movement honors it (AP7-C14)
+        const std::string mode_s =
+            (obj.count("mode") && obj.at("mode").is_string()) ? obj.at("mode").as_string() : "walk";
+        *ctx.qa_stance_override = (mode_s == "crouch" || mode_s == "crawl");
+        *ctx.qa_crouch = (mode_s == "crouch");
+        *ctx.qa_crawl = (mode_s == "crawl");
+        ctx.fps_ctrl->crouching = *ctx.qa_crouch;
+        ctx.fps_ctrl->crawling = *ctx.qa_crawl;
+    } else if (op == "pause") {
+        *ctx.paused = !(*ctx.paused);
+    } else if (op == "hammer_tap") {
+        const auto hr = ctx.streamer->strike_survey_hammer(*ctx.lx, *ctx.ly, *ctx.lz, *ctx.look_dx, *ctx.look_dy,
+                                                           *ctx.look_dz, false, *ctx.fps_ctrl);
+        if (ctx.on_hammer_tap) ctx.on_hammer_tap(hr.hollow_behind, hr.wall_thickness_m, hr.echo_distance_m);
+        if (ctx.on_caption) ctx.on_caption(hr.report);
+        rep["hammer_echo_mm"] = static_cast<std::int64_t>(hr.echo_distance_m * 1000.0f);
+        rep["hollow_behind"] = hr.hollow_behind;
+    } else if (op == "sluice") {
+        // Distinct sluice-gate actuation (AP7-C15)
+        std::string s_msg;
+        if (ctx.streamer->toggle_nearest_sluice(*ctx.lx, *ctx.ly, *ctx.lz, &s_msg)) {
+            if (ctx.on_sluice_toggle) ctx.on_sluice_toggle();
+            if (ctx.on_caption) ctx.on_caption(s_msg);
+            rep["sluice_toggled"] = true;
+        } else {
+            rep["sluice_toggled"] = false;
+        }
+    } else if (op == "interact") {
+        const auto ir = ctx.streamer->try_interact(*ctx.lx, *ctx.ly, *ctx.lz, *ctx.look_dx, *ctx.look_dy, *ctx.look_dz,
+                                                   ctx.fps_ctrl);
+        if (ir.triggered && ctx.on_caption) ctx.on_caption(ir.prompt_or_status);
+        rep["interacted"] = ir.triggered;
+    } else if (op == "blaze") {
+        const bool placed =
+            ctx.streamer->place_chalk_blaze(*ctx.lx, *ctx.ly, *ctx.lz, *ctx.look_dx, *ctx.look_dy, *ctx.look_dz, 0u);
+        rep["blaze_placed"] = placed;
+    } else if (op != "status") {
+        rep["ok"] = false;
+        rep["error"] = "unknown_op";
+    }
+
+    rep["cx"] = ctx.streamer->origin_chunk().x;
+    rep["cy"] = ctx.streamer->origin_chunk().y;
+    rep["cz"] = ctx.streamer->origin_chunk().z;
+    rep["lx_mm"] = static_cast<std::int64_t>(*ctx.lx * 1000.0f);
+    rep["ly_mm"] = static_cast<std::int64_t>(*ctx.ly * 1000.0f);
+    rep["lz_mm"] = static_cast<std::int64_t>(*ctx.lz * 1000.0f);
+    rep["yaw_mrad"] = static_cast<std::int64_t>(*ctx.yaw * 1000.0f);
+    rep["tick"] = ctx.world->Omega.now.ticks;
+    rep["paused"] = *ctx.paused || ctx.menu_open;
+    rep["stance"] = *ctx.qa_crawl ? "crawl" : (*ctx.qa_crouch ? "crouch" : "walk");
+    rep["hp"] = static_cast<std::int64_t>(ctx.fps_ctrl->health_hp);
+    rep["entities"] = static_cast<std::int64_t>(ctx.streamer->active_entity_count());
+    return rep;
 }
 
 } // namespace islwe::runtime

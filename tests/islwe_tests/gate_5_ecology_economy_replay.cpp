@@ -394,24 +394,100 @@ void gate_5_ecology_economy_epistemic_realization() {
     // 5.9 Commit G: Causal Genesis, Rumors, Exact Biomass Ledger, Regime Filtering, Queued Recipes, Caravans, R4 Demotion & Rescues
     // Covers AP1-A1/B14/C1/C4, AP4-A6..A9/B9/C1..C3/C7/C8/D2/D4/E6/E8
     {
-        // A. AP4-E6: Field-by-field catalog verification (12 species, 18 goods, 12 recipes, 3 reference cultures)
+        // A. AP4-E6: Field-by-field literal spec table verification (12 species, 18 goods, 12 recipes, 3 reference cultures)
         const auto& sp_cat = simulation::species_catalog();
         const auto& gd_cat = simulation::goods_catalog();
         const auto& rc_cat = simulation::recipes_catalog();
         const auto& cult_cat = world::reference_cultures();
         CHECK(sp_cat.size() == 12u && gd_cat.size() == 18u && rc_cat.size() == 12u && cult_cat.size() == 3u);
-        for (std::size_t i = 0; i < 12u; ++i) {
-            CHECK(sp_cat[i].id == i && !sp_cat[i].logical_id.empty() && sp_cat[i].trophic_level <= 2u &&
-                  sp_cat[i].adult_mass_mg > 0 && sp_cat[i].min_regime <= sp_cat[i].max_regime &&
-                  sp_cat[i].max_regime <= 5u);
-        }
-        for (std::size_t i = 0; i < 18u; ++i) {
-            CHECK(gd_cat[i].id == i && !gd_cat[i].logical_id.empty() && gd_cat[i].base_credits > 0 &&
-                  gd_cat[i].unit_mass_g > 0);
-        }
-        for (std::size_t i = 0; i < 12u; ++i) {
-            CHECK(rc_cat[i].id == i && !rc_cat[i].recipe_id.empty() && rc_cat[i].duration_ticks > 0 &&
-                  simulation::verify_recipe_gram_balance(rc_cat[i]));
+        {
+            struct ExpSpecies {
+                std::uint8_t id;
+                const char* logical_id;
+                std::uint8_t trophic;
+                std::int64_t mass_mg;
+                std::uint8_t min_r;
+                std::uint8_t max_r;
+                bool blind;
+            };
+            constexpr std::array<ExpSpecies, 12> kSpecSpecies = {{
+                {0, "species.chemo_mat", 0, 1'000, 0, 4, false},
+                {1, "species.abyssal_lithotroph", 0, 800, 4, 5, false},
+                {2, "species.glow_fungus", 0, 25'000, 0, 3, false},
+                {3, "species.mycelial_cord", 0, 15'000, 1, 3, false},
+                {4, "species.cave_isopod", 1, 1'800, 0, 3, false},
+                {5, "species.cave_cricket", 1, 3'200, 0, 2, false},
+                {6, "species.blind_cavefish", 1, 18'000, 1, 3, true},
+                {7, "species.vent_tubeworm", 1, 140'000, 3, 5, true},
+                {8, "species.snare_glowworm", 2, 4'500, 0, 2, true},
+                {9, "species.cave_salamander", 2, 42'000, 0, 3, true},
+                {10, "species.cave_bat", 2, 28'000, 0, 1, false},
+                {11, "species.echo_stalker", 2, 950'000, 2, 4, true},
+            }};
+            for (std::size_t i = 0; i < 12u; ++i) {
+                CHECK(sp_cat[i].id == kSpecSpecies[i].id && sp_cat[i].logical_id == kSpecSpecies[i].logical_id &&
+                      sp_cat[i].trophic_level == kSpecSpecies[i].trophic &&
+                      sp_cat[i].adult_mass_mg == kSpecSpecies[i].mass_mg &&
+                      sp_cat[i].min_regime == kSpecSpecies[i].min_r && sp_cat[i].max_regime == kSpecSpecies[i].max_r &&
+                      sp_cat[i].blind_predator == kSpecSpecies[i].blind);
+            }
+            struct ExpGood {
+                std::uint8_t id;
+                const char* logical_id;
+                std::int32_t credits;
+                std::int32_t mass_g;
+            };
+            constexpr std::array<ExpGood, 18> kSpecGoods = {{
+                {0, "good.water", 4, 1000},           {1, "good.organic_substrate", 6, 500},
+                {2, "good.rations", 12, 500},         {3, "good.timber", 14, 4000},
+                {4, "good.wood_scrap", 2, 500},       {5, "good.coal_lump", 16, 2000},
+                {6, "good.ore_lump", 20, 3000},       {7, "good.slag", 2, 500},
+                {8, "good.iron_ingot", 52, 2000},     {9, "good.steel_ingot", 90, 2000},
+                {10, "good.lamp_oil", 24, 500},       {11, "good.tools", 80, 2500},
+                {12, "good.broken_tool", 15, 2500},   {13, "good.climb_piton", 35, 500},
+                {14, "good.rope_coil", 38, 1000},     {15, "good.sulfur_salt", 28, 500},
+                {16, "good.medicine", 65, 250},       {17, "good.crystal_shard", 95, 500},
+            }};
+            for (std::size_t i = 0; i < 18u; ++i) {
+                CHECK(gd_cat[i].id == kSpecGoods[i].id && gd_cat[i].logical_id == kSpecGoods[i].logical_id &&
+                      gd_cat[i].base_credits == kSpecGoods[i].credits && gd_cat[i].unit_mass_g == kSpecGoods[i].mass_g);
+            }
+            struct ExpRecipe {
+                std::uint8_t id;
+                const char* recipe_id;
+                std::int64_t expected_mass_g;
+                std::int32_t h2o_sink_g;
+                std::int32_t co2_sink_g;
+                std::int32_t duration_ticks;
+            };
+            constexpr std::array<ExpRecipe, 12> kSpecRecipes = {{
+                {0, "recipe.cultivate_rations", 2000, 500, 0, 40'000},
+                {1, "recipe.compost_substrate", 2000, 0, 0, 20'000},
+                {2, "recipe.smelt_iron", 8000, 0, 1000, 30'000},
+                {3, "recipe.smelt_iron_charcoal", 10000, 1000, 1000, 35'000},
+                {4, "recipe.refine_steel", 4000, 0, 1000, 35'000},
+                {5, "recipe.forge_tools", 6000, 0, 0, 25'000},
+                {6, "recipe.forge_pitons", 2000, 0, 0, 18'000},
+                {7, "recipe.braid_rope", 1500, 0, 0, 16'000},
+                {8, "recipe.press_lamp_oil", 1000, 0, 0, 20'000},
+                {9, "recipe.extract_sulfur", 3000, 0, 0, 24'000},
+                {10, "recipe.brew_medicine", 1500, 0, 0, 32'000},
+                {11, "recipe.salvage_broken_tool", 2500, 0, 0, 12'000},
+            }};
+            for (std::size_t i = 0; i < 12u; ++i) {
+                std::int64_t in_g = 0, out_g = 0;
+                CHECK(rc_cat[i].id == kSpecRecipes[i].id && rc_cat[i].recipe_id == kSpecRecipes[i].recipe_id &&
+                      rc_cat[i].hcal_h2o_sink_g == kSpecRecipes[i].h2o_sink_g &&
+                      rc_cat[i].hcal_co2_sink_g == kSpecRecipes[i].co2_sink_g &&
+                      rc_cat[i].duration_ticks == kSpecRecipes[i].duration_ticks &&
+                      simulation::verify_recipe_gram_balance(rc_cat[i], &in_g, &out_g) &&
+                      in_g == kSpecRecipes[i].expected_mass_g && out_g == kSpecRecipes[i].expected_mass_g);
+            }
+            CHECK(cult_cat[0].id == world::CultureId::Delver && cult_cat[0].name == "Delver" &&
+                  cult_cat[0].hold_names[0] == "Khar-Dum" && cult_cat[1].id == world::CultureId::Deepfolk &&
+                  cult_cat[1].name == "Deepfolk" && cult_cat[1].hold_names[0] == "Sael-Vora" &&
+                  cult_cat[2].id == world::CultureId::Wardens && cult_cat[2].name == "Wardens" &&
+                  cult_cat[2].hold_names[0] == "Ironwatch");
         }
 
         // B. AP1-C1, AP4-C1, AP4-A6, AP4-A9, AP4-D2: Causal genesis varies with seed & years, instantiates all 4 conduits & stelae
@@ -712,6 +788,46 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(qctrl.crouching && !qctrl.crawling && qctrl.eye_height_m < 1.30f);
             qa_st.step_fps_controller(qlx, qly, qlz, qctrl, 0.0f, 0.0f, 0.0f, false, false, false, true, 0.05f);
             CHECK(qctrl.crawling && !qctrl.crouching && qctrl.eye_height_m < 0.75f);
+
+            // I. A-03 (1.15): 30 Hz / 60 Hz / 144 Hz real-time frame-rate invariance over 2.000 s (40 fixed 50 ms ticks)
+            auto run_at_fps = [&](std::uint64_t hz) {
+                world::World wf = world::World::create(s1, *config::resolve_rule_stack("default", s1));
+                simulation::run_world_genesis(wf, 50u);
+                simulation::ClockSession clk(simulation::ClockDriverKind::RealTime, 50);
+                physics::CharacterBody body{};
+                body.pos = QuantizedWorldPoint{16'384, 12'000, 16'384};
+                physics::EnvironmentProbe ep{};
+                auto flat_floor = [](Vec3Mm p) noexcept -> std::int64_t { return 12'000LL - p.y; };
+                std::uint64_t rem_us = 0u;
+                std::uint64_t total_us = 0u;
+                constexpr std::uint64_t kTargetUs = 2'000'000u; // Exact 2.000 s = 40 fixed 50 ms steps
+                while (total_us < kTargetUs) {
+                    const std::uint64_t dt_us = std::min<std::uint64_t>(1'000'000u / hz, kTargetUs - total_us);
+                    total_us += dt_us;
+                    const std::uint64_t acc = rem_us + dt_us;
+                    const std::int32_t ms = static_cast<std::int32_t>(acc / 1000u);
+                    rem_us = acc % 1000u;
+                    (void)clk.advance_real_time_with_callback(
+                        wf, ms,
+                        [&](std::int32_t step_ms) {
+                            physics::MoveInput mv{};
+                            mv.wish_dir_x_q16 = 65536;
+                            mv.wish_dir_z_q16 = -32768;
+                            mv.sprint = (clk.total_steps() % 4u) == 0u;
+                            physics::PhysicsWorld::move_character(body, mv, ep, flat_floor, step_ms);
+                        },
+                        nullptr, 5u);
+                }
+                return std::pair{wf.compute_authoritative_hash(), body};
+            };
+            const auto [h30, b30] = run_at_fps(30u);
+            const auto [h60, b60] = run_at_fps(60u);
+            const auto [h144, b144] = run_at_fps(144u);
+            CHECK_MSG(h30 == h60 && h60 == h144,
+                      "A-03: 30/60/144 Hz frame loops produced divergent authoritative World hashes!");
+            CHECK_MSG(b30.pos == b60.pos && b60.pos == b144.pos && b30.vel_mm_s == b60.vel_mm_s &&
+                          b60.vel_mm_s == b144.vel_mm_s && b30.pos.x_mm > 16'384LL,
+                      "A-03: 30/60/144 Hz frame loops produced divergent CharacterBody kinematics!");
         }
     }
 }

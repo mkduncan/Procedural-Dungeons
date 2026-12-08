@@ -590,6 +590,12 @@ std::size_t AudioDevice::pump(std::uint64_t simulated_elapsed_us) {
         silent_frame_rem_us_ = total_scaled % 1'000'000u;
         if (consume_frames > 0u) {
             std::size_t remaining_floats = static_cast<std::size_t>(consume_frames) * 2u;
+            // Detect buffer starvation in silent mode if elapsed audio exceeds queued ring contents (§17.2, 3.T)
+            const std::size_t initial_avail =
+                write_idx_.load(std::memory_order_acquire) - read_idx_.load(std::memory_order_relaxed);
+            if (remaining_floats > initial_avail) {
+                underflows_.fetch_add(1u, std::memory_order_relaxed);
+            }
             std::array<float, kMixerBlockFrames * 2u> blk{};
             std::size_t total_blocks = 0u;
             while (remaining_floats > 0u) {

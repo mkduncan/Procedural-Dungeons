@@ -1673,12 +1673,91 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             runtime::detail::append_audible_tripwire(gv, gi, 0.0f, 10.6f, 0.0f, false);
             CHECK(!gv.empty() && !gi.empty());
 
-            // AP3-A10: Speleothem sync preserves exact 1 mL water conservation
+            // AP3-A10: Speleothem sync on dungeon (0 tips -> 0 Hz) vs karst cavern (>0 tips -> exact rate + 1 mL conservation)
             p_st.sync_chunk_to_world(wp_test, c_gran);
-            const std::int64_t hydro_before = simulation::total_hydro_water_mL(wp_test);
-            (void)p_st.build_chunk_mesh(0, 0, 0, 0u);
-            p_st.sync_chunk_to_world(wp_test, c_gran);
-            CHECK(simulation::total_hydro_water_mL(wp_test) == hydro_before);
+            CHECK_MSG(wp_test.Psi.chunks.count(c_gran) == 0u || wp_test.Psi.chunks.at(c_gran).last_drip_rate_hz == 0.0f,
+                      "AP3-A10: dungeon chunk without stalactites must emit 0 Hz drip rate");
+            ChunkCoord3D c_karst{0, -1, 0};
+            std::int32_t found_tips = 0;
+            for (std::int64_t ky = -1; ky >= -2 && found_tips == 0; --ky) {
+                for (std::int64_t kz = -1; kz <= 1 && found_tips == 0; ++kz) {
+                    for (std::int64_t kx = -1; kx <= 1 && found_tips == 0; ++kx) {
+                        const auto kp = p_st.ensure_plan(kx, ky, kz);
+                        if (kp->archetype == runtime::ChunkArchetype::AncientDungeon ||
+                            kp->archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
+                            continue;
+                        }
+                        const auto km0 = p_st.build_chunk_mesh(kx, ky, kz, 0u);
+                        if (km0.stalactite_drip_tips > 0) {
+                            c_karst = ChunkCoord3D{kx, ky, kz};
+                            found_tips = km0.stalactite_drip_tips;
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(found_tips > 0, "AP3-A10: expected a real karst/cavern chunk with active stalactite drip tips");
+            // Pre-register c_karst's chamber so the first sync_chunk_to_world fires one-shot speleothem_sync cleanly
+            {
+                bool has_kch = false;
+                for (const auto& ch : wp_test.Hcal.chambers) {
+                    if (ch.chunk == c_karst) has_kch = true;
+                }
+                if (!has_kch) {
+                    world::HydroChamberNode kch{};
+                    kch.id = StableId{0xA10ull, 1u};
+                    kch.chunk = c_karst;
+                    kch.floor_y_mm = c_karst.y * kChunkExtentMm + 10'000LL;
+                    kch.ceil_y_mm = c_karst.y * kChunkExtentMm + 22'000LL;
+                    kch.capacity_mL = 10'000'000LL;
+                    kch.water_mL = 100'000LL;
+                    wp_test.Hcal.chambers.push_back(kch);
+                }
+            }
+            wp_test.Hcal.conserved_vapor_sink_mL += 5'000LL;
+            std::int64_t dst_water_before = -1LL;
+            for (const auto& ch : wp_test.Hcal.chambers) {
+                if (ch.chunk == c_karst) dst_water_before = ch.water_mL;
+            }
+            CHECK(dst_water_before >= 0LL);
+            const std::int64_t liquid_before = simulation::total_hydro_water_mL(wp_test);
+            const std::int64_t vapor_before = wp_test.Hcal.conserved_vapor_sink_mL;
+            p_st.sync_chunk_to_world(wp_test, c_karst);
+            std::int64_t dst_water_after = -1LL;
+            for (const auto& ch : wp_test.Hcal.chambers) {
+                if (ch.chunk == c_karst) dst_water_after = ch.water_mL;
+            }
+            const std::int64_t expected_drip_mL = static_cast<std::int64_t>(found_tips) * 5LL;
+            CHECK_MSG(wp_test.Psi.chunks.count(c_karst) == 1u &&
+                          std::fabs(wp_test.Psi.chunks.at(c_karst).last_drip_rate_hz -
+                                    static_cast<float>(found_tips) * 0.25f) < 1e-4f,
+                      "AP3-A10: karst drip rate must scale exactly as tips * 0.25 Hz");
+            CHECK_MSG(dst_water_after == dst_water_before + expected_drip_mL,
+                      "AP3-A10: karst drip must transfer exactly tips * 5 mL into receiving chamber");
+            CHECK_MSG(simulation::total_hydro_water_mL(wp_test) + wp_test.Hcal.conserved_vapor_sink_mL ==
+                          liquid_before + vapor_before,
+                      "AP3-A10: speleothem drip condensation violated exact 1 mL liquid+vapor conservation");
+
+            // AP5-E: Free-Fly locomotion mode vertical ascent & descent with zero gravity / zero floor snap
+            {
+                float flx = 16.384f, fly = 13.5f, flz = 16.384f;
+                p_st.teleport_to_chunk(0, 0, 0, flx, fly, flz, true);
+                runtime::FpsControllerState fly_ctrl{};
+                fly_ctrl.free_fly = true;
+                const float y_start = fly;
+                for (int s = 0; s < 10; ++s) {
+                    p_st.step_fps_controller(flx, fly, flz, fly_ctrl, 0.0f, 0.0f, 1.0f, false, false, false, false,
+                                             0.05f);
+                }
+                const float y_after_up = fly;
+                CHECK_MSG(y_after_up > y_start + 1.0f && !fly_ctrl.grounded,
+                          "AP5-E: Free-Fly upward input must ascend cleanly without ground snap");
+                for (int s = 0; s < 10; ++s) {
+                    p_st.step_fps_controller(flx, fly, flz, fly_ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
+                                             0.05f);
+                }
+                CHECK_MSG(std::fabs(fly - y_after_up) < 0.05f,
+                          "AP5-E: Free-Fly neutral hover must hold altitude with zero gravity drop");
+            }
         }
 
         // 3.26 Commit K: Unrounded 6-Face 20-Seed Seams, Mixed-LOD Raycasts, 2-Manifold, Streamer Edge Cases & Channels

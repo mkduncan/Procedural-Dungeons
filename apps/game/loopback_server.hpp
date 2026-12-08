@@ -1,6 +1,7 @@
 #pragma once
 
 #include "islwe/core/utf8_json.hpp"
+#include "islwe/world/channels.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -8,6 +9,37 @@
 #include <vector>
 
 namespace islwe::runtime {
+
+class InfiniteWorldStreamer;
+struct FpsControllerState;
+
+// Live game QA command dispatch state shared by islwe_game and Gate 6 integration tests (§17.3, 3.T)
+struct QaDispatchContext {
+    world::World* world{nullptr};
+    InfiniteWorldStreamer* streamer{nullptr};
+    FpsControllerState* fps_ctrl{nullptr};
+    float* lx{nullptr};
+    float* ly{nullptr};
+    float* lz{nullptr};
+    float* prev_lx{nullptr};
+    float* prev_ly{nullptr};
+    float* prev_lz{nullptr};
+    float* yaw{nullptr};
+    float* pitch{nullptr};
+    float* look_dx{nullptr};
+    float* look_dy{nullptr};
+    float* look_dz{nullptr};
+    bool* paused{nullptr};
+    bool menu_open{false};
+    bool* qa_stance_override{nullptr};
+    bool* qa_crouch{nullptr};
+    bool* qa_crawl{nullptr};
+    std::function<void(const std::string&)> on_caption;
+    std::function<void(bool hollow_behind, float wall_thickness_m, float echo_distance_m)> on_hammer_tap;
+    std::function<void()> on_sluice_toggle;
+};
+
+[[nodiscard]] JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx);
 
 // Loopback NDJSON QA Automation Server strictly bound to 127.0.0.1 (§17)
 // Accepts: move, look, stance, hammer_tap, sluice, blaze, interact, pause, status

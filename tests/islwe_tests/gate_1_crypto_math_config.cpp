@@ -681,7 +681,16 @@ void gate_1_crypto_math_config() {
                     }
                 }
             }
-            // Seed sensitivity of streamer plan
+            // Seed sensitivity of BOTH authoritative World hash and streamer plan (AP1-E15)
+            {
+                const Seed128 s_other = seed128_from_u64(0x1517E2026ull, 99999ull);
+                auto r_other = *config::resolve_rule_stack("default", s_other);
+                world::World wt_other = world::World::create(s_other, r_other);
+                simulation::run_world_genesis(wt_other, 50u);
+                simulation::step_world_tick(wt_other, 50, nullptr);
+                CHECK_MSG(wt_other.compute_authoritative_hash() != ref_hash,
+                          "AP1-E15: distinct master seeds must produce distinct authoritative world hashes");
+            }
             runtime::InfiniteWorldStreamer st_s1(seed128_from_u64(0x1517E2026ull, 42ull), 0u);
             runtime::InfiniteWorldStreamer st_s2(seed128_from_u64(0x1517E2026ull, 99999ull), 0u);
             const auto p1 = st_s1.ensure_plan(3, -1, 4);
