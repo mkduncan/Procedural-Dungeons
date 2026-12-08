@@ -37,10 +37,10 @@ inline double det_hypot_d(double a, double b) noexcept {
     return std::sqrt(a * a + b * b);
 }
 
-inline float smin_f(float a, float b, float k) noexcept {
-    if (k <= 1e-5f) return std::min(a, b);
-    const float h = std::max(k - std::fabs(a - b), 0.0f) / k;
-    return std::min(a, b) - h * h * k * 0.25f;
+inline double smin_d(double a, double b, double k) noexcept {
+    if (k <= 1e-9) return std::min(a, b);
+    const double h = std::max(k - std::fabs(a - b), 0.0) / k;
+    return std::min(a, b) - h * h * k * 0.25;
 }
 
 inline float wrap_angle_pi(float a) noexcept {
@@ -76,11 +76,23 @@ inline float keyed_unit(const WorldKey& wk, MacroCoord macro, std::int64_t cx, s
     return static_cast<float>(keyed_u24(wk, macro, cx, cy, cz, salt)) * (1.0f / 16777215.0f);
 }
 
-// Convert exact global mm coordinate relative to a specific chunk's origin into chunk-local float meters
+// Convert exact global mm coordinate relative to a specific chunk's origin into chunk-local binary64/float meters
+inline std::array<double, 3> mm_to_chunk_local_d(Vec3Mm global_mm, ChunkCoord3D c) noexcept {
+    return {static_cast<double>(global_mm.x - c.x * kChunkExtentMm) * 0.001,
+            static_cast<double>(global_mm.y - c.y * kChunkExtentMm) * 0.001,
+            static_cast<double>(global_mm.z - c.z * kChunkExtentMm) * 0.001};
+}
+
 inline std::array<float, 3> mm_to_chunk_local_f(Vec3Mm global_mm, ChunkCoord3D c) noexcept {
     return {static_cast<float>(global_mm.x - c.x * kChunkExtentMm) * 0.001f,
             static_cast<float>(global_mm.y - c.y * kChunkExtentMm) * 0.001f,
             static_cast<float>(global_mm.z - c.z * kChunkExtentMm) * 0.001f};
+}
+
+inline bool aabb3f_contains_d(const Aabb3f& b, double x, double y, double z) noexcept {
+    return x >= static_cast<double>(b.min_x) && x <= static_cast<double>(b.max_x) &&
+           y >= static_cast<double>(b.min_y) && y <= static_cast<double>(b.max_y) &&
+           z >= static_cast<double>(b.min_z) && z <= static_cast<double>(b.max_z);
 }
 
 inline Vec3Mm chunk_local_f_to_mm(ChunkCoord3D c, float lx, float ly, float lz) noexcept {
@@ -89,190 +101,220 @@ inline Vec3Mm chunk_local_f_to_mm(ChunkCoord3D c, float lx, float ly, float lz) 
                   c.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lz) * 1000.0))};
 }
 
-inline float eval_capsule_f(const SdfCapsule3f& c, float wx, float wy, float wz, float& h_out) noexcept {
-    const float pax = wx - c.ax, pay = wy - c.ay, paz = wz - c.az;
-    const float bax = c.bx - c.ax, bay = c.by - c.ay, baz = c.bz - c.az;
-    const float baba = bax * bax + bay * bay + baz * baz;
-    const float h = (baba > 1e-6f) ? std::clamp((pax * bax + pay * bay + paz * baz) / baba, 0.0f, 1.0f) : 0.0f;
+inline double eval_capsule_d(const SdfCapsule3f& c, double wx, double wy, double wz, double& h_out) noexcept {
+    const double ax = static_cast<double>(c.ax), ay = static_cast<double>(c.ay), az = static_cast<double>(c.az);
+    const double bx = static_cast<double>(c.bx), by = static_cast<double>(c.by), bz = static_cast<double>(c.bz);
+    const double pax = wx - ax, pay = wy - ay, paz = wz - az;
+    const double bax = bx - ax, bay = by - ay, baz = bz - az;
+    const double baba = bax * bax + bay * bay + baz * baz;
+    const double h = (baba > 1e-12) ? std::clamp((pax * bax + pay * bay + paz * baz) / baba, 0.0, 1.0) : 0.0;
     h_out = h;
-    const float dx = pax - bax * h;
-    const float dy = pay - bay * h;
-    const float dz = paz - baz * h;
-    const float r = c.ra + (c.rb - c.ra) * h;
+    const double dx = pax - bax * h;
+    const double dy = pay - bay * h;
+    const double dz = paz - baz * h;
+    const double ra = static_cast<double>(c.ra), rb = static_cast<double>(c.rb);
+    const double r = ra + (rb - ra) * h;
     if (c.is_arch_vault) {
-        const float horiz = std::sqrt(dx * dx + dz * dz);
-        const float arch_y = (dy > 0.0f) ? (dy * 0.84f) : (dy * 1.10f);
+        const double horiz = std::sqrt(dx * dx + dz * dz);
+        const double arch_y = (dy > 0.0) ? (dy * 0.84) : (dy * 1.10);
         return std::sqrt(horiz * horiz + arch_y * arch_y) - r;
     }
     return std::sqrt(dx * dx + dy * dy + dz * dz) - r;
 }
 
-inline float eval_ellipsoid_f(float wx, float wy, float wz, float cx, float cy, float cz, float rx, float ry,
-                              float rz) noexcept {
-    const float irx = 1.0f / std::max(rx, 1.0f);
-    const float iry = 1.0f / std::max(ry, 1.0f);
-    const float irz = 1.0f / std::max(rz, 1.0f);
-    const float dx = (wx - cx) * irx;
-    const float dy = (wy - cy) * iry;
-    const float dz = (wz - cz) * irz;
-    const float k0 = std::sqrt(dx * dx + dy * dy + dz * dz);
-    if (k0 < 1e-5f) return -std::min({rx, ry, rz});
-    const float gx = dx * irx, gy = dy * iry, gz = dz * irz;
-    const float k1 = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-5f);
-    return k0 * (k0 - 1.0f) / k1;
+inline double eval_ellipsoid_d(double wx, double wy, double wz, double cx, double cy, double cz, double rx, double ry,
+                               double rz) noexcept {
+    const double irx = 1.0 / std::max(rx, 1.0);
+    const double iry = 1.0 / std::max(ry, 1.0);
+    const double irz = 1.0 / std::max(rz, 1.0);
+    const double dx = (wx - cx) * irx;
+    const double dy = (wy - cy) * iry;
+    const double dz = (wz - cz) * irz;
+    const double k0 = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (k0 < 1e-9) return -std::min({rx, ry, rz});
+    const double gx = dx * irx, gy = dy * iry, gz = dz * irz;
+    const double k1 = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-9);
+    return k0 * (k0 - 1.0) / k1;
 }
 
-inline float eval_box_f(float wx, float wy, float wz, float cx, float cy, float cz, float hx, float hy,
-                        float hz) noexcept {
-    const float qx = std::fabs(wx - cx) - hx;
-    const float qy = std::fabs(wy - cy) - hy;
-    const float qz = std::fabs(wz - cz) - hz;
-    const float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f), oz = std::max(qz, 0.0f);
-    return std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(std::max({qx, qy, qz}), 0.0f);
+inline double eval_box_d(double wx, double wy, double wz, double cx, double cy, double cz, double hx, double hy,
+                         double hz) noexcept {
+    const double qx = std::fabs(wx - cx) - hx;
+    const double qy = std::fabs(wy - cy) - hy;
+    const double qz = std::fabs(wz - cz) - hz;
+    const double ox = std::max(qx, 0.0), oy = std::max(qy, 0.0), oz = std::max(qz, 0.0);
+    return std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(std::max({qx, qy, qz}), 0.0);
 }
 
-inline float eval_collider_f(const SolidCollider3f& c, float lx, float ly, float lz) noexcept {
+// Exact integer-millimetre + binary64 solid prop collider evaluation (§2.1, AP1-B6)
+inline double eval_collider_mm_d(const SolidColliderMm& c, Vec3Mm rel_mm) noexcept {
+    const double dx = static_cast<double>(rel_mm.x - c.local_mm.x);
+    const double dy = static_cast<double>(rel_mm.y - c.local_mm.y);
+    const double dz = static_cast<double>(rel_mm.z - c.local_mm.z);
+    const double hx = static_cast<double>(c.half_extents_mm.x);
+    const double hy = static_cast<double>(c.half_extents_mm.y);
+    const double hz = static_cast<double>(c.half_extents_mm.z);
     if (c.shape == ColliderShape::CylinderY) {
-        const float dx = lx - c.lx, dz = lz - c.lz;
-        const float qh = std::sqrt(dx * dx + dz * dz) - c.hx;
-        const float qv = std::fabs(ly - c.ly) - c.hy;
-        const float oh = std::max(qh, 0.0f), ov = std::max(qv, 0.0f);
-        return std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0f);
+        const double qh = std::sqrt(dx * dx + dz * dz) - hx;
+        const double qv = std::fabs(dy) - hy;
+        const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
+        return std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
     }
     if (c.shape == ColliderShape::Sphere) {
-        const float dx = lx - c.lx, dy = ly - c.ly, dz = lz - c.lz;
-        return std::sqrt(dx * dx + dy * dy + dz * dz) - c.hx;
+        return std::sqrt(dx * dx + dy * dy + dz * dz) - hx;
     }
-    return eval_box_f(lx, ly, lz, c.lx, c.ly, c.lz, c.hx, c.hy, c.hz);
+    return eval_box_d(dx, dy, dz, 0.0, 0.0, 0.0, hx, hy, hz);
 }
 
-// All ChunkPlan geometric evaluators operate strictly in chunk-local meters relative to p.coord!
-inline float eval_chamber_shell_local(const ChunkPlan& p, float lx, float ly, float lz) noexcept {
-    float d = 0.0f;
+// All ChunkPlan geometric evaluators operate strictly in chunk-local binary64 meters relative to p.coord!
+inline double eval_chamber_shell_local_d(const ChunkPlan& p, double lx, double ly, double lz) noexcept {
+    double d = 0.0;
+    const double hub_lx = static_cast<double>(p.hub_lx);
+    const double hub_ly = static_cast<double>(p.hub_ly);
+    const double hub_lz = static_cast<double>(p.hub_lz);
+    const double hub_rx = static_cast<double>(p.hub_rx);
+    const double hub_ry = static_cast<double>(p.hub_ry);
+    const double hub_rz = static_cast<double>(p.hub_rz);
+    const double floor_ly = static_cast<double>(p.floor_ly);
     if (p.archetype == ChunkArchetype::AncientDungeon) {
-        const float bx =
-            eval_box_f(lx, ly, lz, p.hub_lx, p.floor_ly + 2.6f, p.hub_lz, p.hub_rx * 0.78f, 3.0f, p.hub_rz * 0.78f);
-        const float dome = eval_ellipsoid_f(lx, ly, lz, p.hub_lx, p.floor_ly + 4.4f, p.hub_lz, p.hub_rx * 0.86f, 5.2f,
-                                            p.hub_rz * 0.86f);
-        d = smin_f(bx, dome, 0.85f);
+        const double bx = eval_box_d(lx, ly, lz, hub_lx, floor_ly + 2.6, hub_lz, hub_rx * 0.78, 3.0, hub_rz * 0.78);
+        const double dome =
+            eval_ellipsoid_d(lx, ly, lz, hub_lx, floor_ly + 4.4, hub_lz, hub_rx * 0.86, 5.2, hub_rz * 0.86);
+        d = smin_d(bx, dome, 0.85);
     } else if (p.archetype == ChunkArchetype::DelverMine) {
-        const float box =
-            eval_box_f(lx, ly, lz, p.hub_lx, p.floor_ly + 2.4f, p.hub_lz, p.hub_rx * 0.82f, 2.8f, p.hub_rz * 0.72f);
-        const float arch = eval_ellipsoid_f(lx, ly, lz, p.hub_lx, p.floor_ly + 4.0f, p.hub_lz, p.hub_rx * 0.88f, 4.6f,
-                                            p.hub_rz * 0.80f);
-        d = smin_f(box, arch, 1.1f);
+        const double box = eval_box_d(lx, ly, lz, hub_lx, floor_ly + 2.4, hub_lz, hub_rx * 0.82, 2.8, hub_rz * 0.72);
+        const double arch =
+            eval_ellipsoid_d(lx, ly, lz, hub_lx, floor_ly + 4.0, hub_lz, hub_rx * 0.88, 4.6, hub_rz * 0.80);
+        d = smin_d(box, arch, 1.1);
     } else if (p.archetype == ChunkArchetype::SubterraneanSettlement) {
-        const float plaza = eval_box_f(lx, ly, lz, p.hub_lx, p.floor_ly + 3.6f, p.hub_lz, 12.4f, 4.0f, 12.4f);
-        const float dome = eval_ellipsoid_f(lx, ly, lz, p.hub_lx, p.floor_ly + 5.8f, p.hub_lz, 13.8f, 7.0f, 13.8f);
-        d = smin_f(plaza, dome, 1.25f);
+        const double plaza = eval_box_d(lx, ly, lz, hub_lx, floor_ly + 3.6, hub_lz, 12.4, 4.0, 12.4);
+        const double dome = eval_ellipsoid_d(lx, ly, lz, hub_lx, floor_ly + 5.8, hub_lz, 13.8, 7.0, 13.8);
+        d = smin_d(plaza, dome, 1.25);
     } else {
-        d = eval_ellipsoid_f(lx, ly, lz, p.hub_lx, p.hub_ly, p.hub_lz, p.hub_rx, p.hub_ry, p.hub_rz);
+        d = eval_ellipsoid_d(lx, ly, lz, hub_lx, hub_ly, hub_lz, hub_rx, hub_ry, hub_rz);
         for (const auto& lobe : p.secondary_lobes) {
-            if (!lobe.bounds.contains(lx, ly, lz)) continue;
-            const float dl = eval_ellipsoid_f(lx, ly, lz, lobe.cx, lobe.cy, lobe.cz, lobe.rx, lobe.ry, lobe.rz);
-            d = smin_f(d, dl, 2.2f);
+            if (!aabb3f_contains_d(lobe.bounds, lx, ly, lz)) continue;
+            const double dl = eval_ellipsoid_d(lx, ly, lz, static_cast<double>(lobe.cx), static_cast<double>(lobe.cy),
+                                               static_cast<double>(lobe.cz), static_cast<double>(lobe.rx),
+                                               static_cast<double>(lobe.ry), static_cast<double>(lobe.rz));
+            d = smin_d(d, dl, 2.2);
         }
     }
     if (p.has_secret_vault) {
-        const float d_sv = eval_box_f(lx, ly, lz, p.secret_vault_lx, p.secret_vault_ly, p.secret_vault_lz,
-                                      p.secret_vault_r, 1.95f, p.secret_vault_r);
+        const double sv_r = static_cast<double>(p.secret_vault_r);
+        const double d_sv =
+            eval_box_d(lx, ly, lz, static_cast<double>(p.secret_vault_lx), static_cast<double>(p.secret_vault_ly),
+                       static_cast<double>(p.secret_vault_lz), sv_r, 1.95, sv_r);
         d = std::min(d, d_sv);
     }
     return d;
 }
 
-inline float eval_chamber_floor_ly(const ChunkPlan& nb, float lx, float lz) noexcept {
-    float y_fl = nb.floor_ly;
+inline double eval_chamber_floor_ly_d(const ChunkPlan& nb, double lx, double lz) noexcept {
+    double y_fl = static_cast<double>(nb.floor_ly);
     if (!nb.has_water) return y_fl;
 
+    const double hub_lx = static_cast<double>(nb.hub_lx);
+    const double hub_lz = static_cast<double>(nb.hub_lz);
+    const double hub_rx = static_cast<double>(nb.hub_rx);
+    const double hub_rz = static_cast<double>(nb.hub_rz);
+    const double floor_ly = static_cast<double>(nb.floor_ly);
+    const double water_ly = static_cast<double>(nb.water_ly);
+
     if (nb.archetype == ChunkArchetype::SubterraneanSettlement) {
-        const float abs_dz = std::fabs(lz - nb.hub_lz);
-        constexpr float kBankInner = 1.55f;
-        constexpr float kBankOuter = 2.35f;
+        const double abs_dz = std::fabs(lz - hub_lz);
+        constexpr double kBankInner = 1.55;
+        constexpr double kBankOuter = 2.35;
         if (abs_dz < kBankOuter) {
-            const float t = 1.0f - std::clamp((abs_dz - kBankInner) / (kBankOuter - kBankInner), 0.0f, 1.0f);
-            const float smooth = t * t * (3.0f - 2.0f * t);
-            y_fl -= 1.36f * smooth;
+            const double t = 1.0 - std::clamp((abs_dz - kBankInner) / (kBankOuter - kBankInner), 0.0, 1.0);
+            const double smooth = t * t * (3.0 - 2.0 * t);
+            y_fl -= 1.36 * smooth;
         }
         if (nb.portal_down) {
-            const float sx = lx - nb.down_shaft_lx, sz = lz - nb.down_shaft_lz;
-            const float sd = std::sqrt(sx * sx + sz * sz);
-            const float r0 = nb.down_shaft_r + 0.10f;
-            const float r1 = nb.down_shaft_r + 2.35f;
+            const double sx = lx - static_cast<double>(nb.down_shaft_lx);
+            const double sz = lz - static_cast<double>(nb.down_shaft_lz);
+            const double sd = std::sqrt(sx * sx + sz * sz);
+            const double r0 = static_cast<double>(nb.down_shaft_r) + 0.10;
+            const double r1 = static_cast<double>(nb.down_shaft_r) + 2.35;
             if (sd < r1) {
-                const float t = 1.0f - std::clamp((sd - r0) / std::max(r1 - r0, 0.2f), 0.0f, 1.0f);
-                const float lip_y = nb.water_ly - 0.16f;
-                y_fl = std::max(y_fl,
-                                (nb.floor_ly - 0.85f) + (lip_y - (nb.floor_ly - 0.85f)) * (t * t * (3.0f - 2.0f * t)));
+                const double t = 1.0 - std::clamp((sd - r0) / std::max(r1 - r0, 0.2), 0.0, 1.0);
+                const double lip_y = water_ly - 0.16;
+                y_fl = std::max(y_fl, (floor_ly - 0.85) + (lip_y - (floor_ly - 0.85)) * (t * t * (3.0 - 2.0 * t)));
             }
         }
         return y_fl;
     }
 
-    const float dx = lx - nb.hub_lx;
-    const float dz = lz - nb.hub_lz;
-    const float r_norm2 = (dx * dx) / std::max(nb.hub_rx * nb.hub_rx * 0.56f, 4.0f) +
-                          (dz * dz) / std::max(nb.hub_rz * nb.hub_rz * 0.56f, 4.0f);
-    const float bowl = std::clamp((1.0f - r_norm2) * 1.85f, 0.0f, 1.0f);
-    y_fl -= 1.38f * (bowl * bowl * (3.0f - 2.0f * bowl));
+    const double dx = lx - hub_lx;
+    const double dz = lz - hub_lz;
+    const double r_norm2 =
+        (dx * dx) / std::max(hub_rx * hub_rx * 0.56, 4.0) + (dz * dz) / std::max(hub_rz * hub_rz * 0.56, 4.0);
+    const double bowl = std::clamp((1.0 - r_norm2) * 1.85, 0.0, 1.0);
+    y_fl -= 1.38 * (bowl * bowl * (3.0 - 2.0 * bowl));
 
     if (nb.portal_up) {
-        const float ux = lx - nb.up_shaft_lx, uz = lz - nb.up_shaft_lz;
-        const float ud2 = ux * ux + uz * uz;
-        const float shoal_r = nb.up_shaft_r + 1.35f;
+        const double ux = lx - static_cast<double>(nb.up_shaft_lx);
+        const double uz = lz - static_cast<double>(nb.up_shaft_lz);
+        const double ud2 = ux * ux + uz * uz;
+        const double shoal_r = static_cast<double>(nb.up_shaft_r) + 1.35;
         if (ud2 < shoal_r * shoal_r) {
-            const float st = 1.0f - std::sqrt(ud2) / shoal_r;
-            const float shoal_y = nb.floor_ly + 0.22f;
-            y_fl = y_fl + (shoal_y - y_fl) * std::clamp(st * 1.9f, 0.0f, 1.0f);
+            const double st = 1.0 - std::sqrt(ud2) / shoal_r;
+            const double shoal_y = floor_ly + 0.22;
+            y_fl = y_fl + (shoal_y - y_fl) * std::clamp(st * 1.9, 0.0, 1.0);
         }
     }
 
     if (nb.portal_down) {
-        const float sx = lx - nb.down_shaft_lx, sz = lz - nb.down_shaft_lz;
-        const float sd = std::sqrt(sx * sx + sz * sz);
-        const float r0 = nb.down_shaft_r + 0.10f;
-        const float r1 = nb.down_shaft_r + 2.45f;
+        const double sx = lx - static_cast<double>(nb.down_shaft_lx);
+        const double sz = lz - static_cast<double>(nb.down_shaft_lz);
+        const double sd = std::sqrt(sx * sx + sz * sz);
+        const double r0 = static_cast<double>(nb.down_shaft_r) + 0.10;
+        const double r1 = static_cast<double>(nb.down_shaft_r) + 2.45;
         if (sd < r1) {
-            const float t = 1.0f - std::clamp((sd - r0) / std::max(r1 - r0, 0.2f), 0.0f, 1.0f);
-            const float lip_y = nb.floor_ly + 0.24f;
-            y_fl = std::max(y_fl, nb.floor_ly - 0.45f + (lip_y - (nb.floor_ly - 0.45f)) * (t * t * (3.0f - 2.0f * t)));
+            const double t = 1.0 - std::clamp((sd - r0) / std::max(r1 - r0, 0.2), 0.0, 1.0);
+            const double lip_y = floor_ly + 0.24;
+            y_fl = std::max(y_fl, floor_ly - 0.45 + (lip_y - (floor_ly - 0.45)) * (t * t * (3.0 - 2.0 * t)));
         }
     }
     return y_fl;
 }
 
-// WorldKey-keyed integer-millimetre geological rock relief (zero float coordinate drift at cx=30,000, AP1-B4, AP2-B8)
-inline float rock_geological_relief_mm(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
-                                       std::uint16_t mat_id) noexcept {
+inline float eval_chamber_floor_ly(const ChunkPlan& nb, float lx, float lz) noexcept {
+    return static_cast<float>(eval_chamber_floor_ly_d(nb, static_cast<double>(lx), static_cast<double>(lz)));
+}
+
+// WorldKey-keyed integer-millimetre geological rock relief in binary64 meters (zero float coordinate drift, AP1-B4/B6)
+inline double rock_geological_relief_m_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
+                                         std::uint16_t mat_id) noexcept {
     const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
                       p_mm.z + macro.z * kMacroExtentMm};
     const auto g1 = math::grad_noise3_q16(wk, 101u, w_mm, 7142LL);
-    const float n1 = static_cast<float>(g1.value_q16) * (1.0f / 65536.0f);
+    const double n1 = static_cast<double>(g1.value_q16) * (1.0 / 65536.0);
     // Domain-warp octave 2 using analytical gradient derivatives from octave 1 (AP1-D2)
     const Vec3Mm w2_mm{w_mm.x + math::mul_q16(g1.dx_q16, 480LL) + math::mul_q16(g1.value_q16, 2200LL),
                        w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
                        w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
     const std::int64_t n2_q = math::value_noise3_q16(wk, 202u, w2_mm, 3226LL);
-    const float n2 = static_cast<float>(n2_q) * (1.0f / 65536.0f);
+    const double n2 = static_cast<double>(n2_q) * (1.0 / 65536.0);
 
     if (mat_id == 1) {
-        return n1 * 0.10f + n2 * 0.05f;
+        return n1 * 0.10 + n2 * 0.05;
     }
-    const float ridge = 1.0f - std::fabs(n2);
+    const double ridge = 1.0 - std::fabs(n2);
     // Exact modulo-wrapped Q16.16 strata phase (precision-invariant for any int64_t mm!)
     const std::int64_t horiz_phase = (floor_mod(w_mm.x, 78'540LL) * 80LL + floor_mod(w_mm.z, 69'813LL) * 90LL) / 1000LL;
     const std::int64_t horiz_q = (horiz_phase * 65536LL) / 1000LL;
     const std::int64_t warp_q = math::mul_q16(math::sin_q16(horiz_q), 78643LL);  // * 1.2
     const std::int64_t y_q = (floor_mod(w_mm.y, 100'000LL) * 108134LL) / 1000LL; // 1.65 rad/m
-    const float strata =
-        static_cast<float>(math::sin_q16(y_q + math::mul_q16(g1.value_q16, 121242LL) + warp_q)) * (1.0f / 65536.0f);
+    const double strata =
+        static_cast<double>(math::sin_q16(y_q + math::mul_q16(g1.value_q16, 121242LL) + warp_q)) * (1.0 / 65536.0);
     if (mat_id == 7) {
-        return n1 * 0.40f + (ridge - 0.55f) * 0.48f + strata * 0.20f;
+        return n1 * 0.40 + (ridge - 0.55) * 0.48 + strata * 0.20;
     }
     const std::int64_t shelf_y_q = (floor_mod(w_mm.y, 100'000LL) * 47186LL) / 1000LL; // 0.72 rad/m
-    const float shelf =
-        static_cast<float>(math::sin_q16(shelf_y_q + math::mul_q16(g1.value_q16, 58982LL))) * (0.22f / 65536.0f);
-    return n1 * 0.44f + (ridge - 0.50f) * 0.42f + strata * 0.24f + shelf;
+    const double shelf =
+        static_cast<double>(math::sin_q16(shelf_y_q + math::mul_q16(g1.value_q16, 58982LL))) * (0.22 / 65536.0);
+    return n1 * 0.44 + (ridge - 0.50) * 0.42 + strata * 0.24 + shelf;
 }
 
 // =============================================================================
@@ -281,22 +323,32 @@ inline float rock_geological_relief_mm(const WorldKey& wk, MacroCoord macro, Vec
 // INCLUDING SdfGraph CSG nodes and WorldKey-keyed integer-mm rock relief.
 // =============================================================================
 struct ChunkEvalAccelerator {
+    struct TaggedChamber {
+        const ChunkPlan* plan{nullptr};
+        Vec3Mm origin_mm{};
+        AabbMm global_bounds_mm{};
+    };
     struct TaggedCapsule {
-        ChunkCoord3D owner{};
-        SdfCapsule3f cap;
+        Vec3Mm origin_mm{};
+        AabbMm global_bounds_mm{};
+        SdfCapsule3f cap{};
+        double ax{}, ay{}, az{};
+        double bax{}, bay{}, baz{}, baba{};
+        double ra{}, rb{}, floor_a{}, floor_b{};
+        double seg_len{}, tx{}, tz{};
         std::uint16_t mat_id{0};
     };
     struct TaggedCsg {
-        ChunkCoord3D owner{};
+        Vec3Mm origin_mm{};
+        AabbMm global_bounds_mm{};
         const geometry::SdfGraph* graph{nullptr};
         geometry::SdfGraph::NodeId root{geometry::SdfGraph::kInvalidNode};
-        AabbMm bounds_mm{};
         std::uint16_t mat_id{0};
     };
 
     WorldKey world_key_{};
     MacroCoord macro_shift_{};
-    std::vector<const ChunkPlan*> chambers;
+    std::vector<TaggedChamber> chambers;
     std::vector<TaggedCapsule> horiz;
     std::vector<TaggedCapsule> sloped_ramps;
     std::vector<TaggedCapsule> all_ramps;
@@ -304,6 +356,50 @@ struct ChunkEvalAccelerator {
     std::vector<TaggedCsg> csgs;
     bool uniform_mat{true};
     std::uint16_t single_mat_id{0};
+
+    static TaggedCapsule make_tagged_capsule(ChunkCoord3D owner, const SdfCapsule3f& c, const AabbMm& g_bounds,
+                                             std::uint16_t mat_id) noexcept {
+        TaggedCapsule tc{};
+        tc.origin_mm = Vec3Mm{owner.x * kChunkExtentMm, owner.y * kChunkExtentMm, owner.z * kChunkExtentMm};
+        tc.global_bounds_mm = g_bounds;
+        tc.cap = c;
+        tc.ax = static_cast<double>(c.ax);
+        tc.ay = static_cast<double>(c.ay);
+        tc.az = static_cast<double>(c.az);
+        tc.bax = static_cast<double>(c.bx) - tc.ax;
+        tc.bay = static_cast<double>(c.by) - tc.ay;
+        tc.baz = static_cast<double>(c.bz) - tc.az;
+        tc.baba = tc.bax * tc.bax + tc.bay * tc.bay + tc.baz * tc.baz;
+        tc.ra = static_cast<double>(c.ra);
+        tc.rb = static_cast<double>(c.rb);
+        tc.floor_a = static_cast<double>(c.floor_a);
+        tc.floor_b = static_cast<double>(c.floor_b);
+        tc.seg_len = std::sqrt(tc.bax * tc.bax + tc.baz * tc.baz);
+        if (tc.seg_len > 1e-3) {
+            tc.tx = tc.bax / tc.seg_len;
+            tc.tz = tc.baz / tc.seg_len;
+        }
+        tc.mat_id = mat_id;
+        return tc;
+    }
+
+    static double eval_tagged_capsule_d(const TaggedCapsule& tc, double wx, double wy, double wz,
+                                        double& h_out) noexcept {
+        const double pax = wx - tc.ax, pay = wy - tc.ay, paz = wz - tc.az;
+        const double h =
+            (tc.baba > 1e-12) ? std::clamp((pax * tc.bax + pay * tc.bay + paz * tc.baz) / tc.baba, 0.0, 1.0) : 0.0;
+        h_out = h;
+        const double dx = pax - tc.bax * h;
+        const double dy = pay - tc.bay * h;
+        const double dz = paz - tc.baz * h;
+        const double r = tc.ra + (tc.rb - tc.ra) * h;
+        if (tc.cap.is_arch_vault) {
+            const double horiz_d = std::sqrt(dx * dx + dz * dz);
+            const double arch_y = (dy > 0.0) ? (dy * 0.84) : (dy * 1.10);
+            return std::sqrt(horiz_d * horiz_d + arch_y * arch_y) - r;
+        }
+        return std::sqrt(dx * dx + dy * dy + dz * dz) - r;
+    }
 
     static AabbMm local_aabb_to_global_mm(ChunkCoord3D c, const Aabb3f& b) noexcept {
         return AabbMm{
@@ -335,182 +431,215 @@ struct ChunkEvalAccelerator {
         uniform_mat = true;
         for (const auto& nb : neighbors) {
             if (!nb) continue;
-            if (!local_aabb_to_global_mm(nb->coord, nb->expanded_bounds_3d).intersects(domain_mm)) continue;
+            const Vec3Mm orig_mm{nb->coord.x * kChunkExtentMm, nb->coord.y * kChunkExtentMm,
+                                 nb->coord.z * kChunkExtentMm};
+            const AabbMm nb_g{Vec3Mm{orig_mm.x + nb->expanded_bounds_mm.min.x, orig_mm.y + nb->expanded_bounds_mm.min.y,
+                                     orig_mm.z + nb->expanded_bounds_mm.min.z},
+                              Vec3Mm{orig_mm.x + nb->expanded_bounds_mm.max.x, orig_mm.y + nb->expanded_bounds_mm.max.y,
+                                     orig_mm.z + nb->expanded_bounds_mm.max.z}};
+            if (!nb_g.intersects(domain_mm)) continue;
             if (first_m) {
                 single_mat_id = nb->primary_mat_id;
                 first_m = false;
             } else if (nb->primary_mat_id != single_mat_id) {
                 uniform_mat = false;
             }
-            chambers.push_back(nb.get());
+            chambers.push_back(TaggedChamber{nb.get(), orig_mm, nb_g});
             for (const auto& c : nb->horiz_capsules) {
-                if (local_aabb_to_global_mm(nb->coord, c.bounds).intersects(domain_mm)) {
-                    horiz.push_back({nb->coord, c, nb->primary_mat_id});
+                const AabbMm cg = local_aabb_to_global_mm(nb->coord, c.bounds);
+                if (cg.intersects(domain_mm)) {
+                    horiz.push_back(make_tagged_capsule(nb->coord, c, cg, nb->primary_mat_id));
                 }
             }
             for (const auto& r : nb->spiral_ramps) {
-                if (local_aabb_to_global_mm(nb->coord, r.bounds).intersects(domain_mm)) {
-                    all_ramps.push_back({nb->coord, r, nb->primary_mat_id});
-                    if (r.has_floor && std::fabs(r.floor_b - r.floor_a) > 0.05f) {
-                        sloped_ramps.push_back({nb->coord, r, nb->primary_mat_id});
+                const AabbMm rg = local_aabb_to_global_mm(nb->coord, r.bounds);
+                if (rg.intersects(domain_mm)) {
+                    const TaggedCapsule tr = make_tagged_capsule(nb->coord, r, rg, nb->primary_mat_id);
+                    all_ramps.push_back(tr);
+                    if (r.has_floor && std::fabs(r.floor_b - r.floor_a) > 0.05f && tr.seg_len > 1e-3) {
+                        sloped_ramps.push_back(tr);
                     }
                 }
             }
             for (const auto& s : nb->vertical_shafts) {
-                if (local_aabb_to_global_mm(nb->coord, s.bounds).intersects(domain_mm)) {
-                    shafts.push_back({nb->coord, s, nb->primary_mat_id});
+                const AabbMm sg = local_aabb_to_global_mm(nb->coord, s.bounds);
+                if (sg.intersects(domain_mm)) {
+                    shafts.push_back(make_tagged_capsule(nb->coord, s, sg, nb->primary_mat_id));
                 }
             }
             if (nb->csg_graph && nb->csg_root != geometry::SdfGraph::kInvalidNode) {
-                const AabbMm csg_g{Vec3Mm{nb->coord.x * kChunkExtentMm + nb->csg_bounds_mm.min.x,
-                                          nb->coord.y * kChunkExtentMm + nb->csg_bounds_mm.min.y,
-                                          nb->coord.z * kChunkExtentMm + nb->csg_bounds_mm.min.z},
-                                   Vec3Mm{nb->coord.x * kChunkExtentMm + nb->csg_bounds_mm.max.x,
-                                          nb->coord.y * kChunkExtentMm + nb->csg_bounds_mm.max.y,
-                                          nb->coord.z * kChunkExtentMm + nb->csg_bounds_mm.max.z}};
+                const AabbMm csg_g{Vec3Mm{orig_mm.x + nb->csg_bounds_mm.min.x, orig_mm.y + nb->csg_bounds_mm.min.y,
+                                          orig_mm.z + nb->csg_bounds_mm.min.z},
+                                   Vec3Mm{orig_mm.x + nb->csg_bounds_mm.max.x, orig_mm.y + nb->csg_bounds_mm.max.y,
+                                          orig_mm.z + nb->csg_bounds_mm.max.z}};
                 if (csg_g.intersects(domain_mm)) {
-                    csgs.push_back(
-                        {nb->coord, nb->csg_graph.get(), nb->csg_root, nb->csg_bounds_mm, nb->primary_mat_id});
+                    csgs.push_back(TaggedCsg{orig_mm, csg_g, nb->csg_graph.get(), nb->csg_root, nb->primary_mat_id});
                 }
             }
         }
     }
 
-    // Single authoritative chunk-relative evaluator (used identically for meshing and collision)
-    [[nodiscard]] static float eval_plans_mm(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
-                                             const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
-                                             std::uint16_t* mat_id_out = nullptr) noexcept {
-        float d_void = +16.384f;
+    // Single authoritative chunk-relative binary64 evaluator returning exact millimetres (shared by meshing &
+    // collision, §2.1, AP1-B6)
+    [[nodiscard]] static double eval_plans_mm_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
+                                                const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                                std::uint16_t* mat_id_out = nullptr) noexcept {
+        double d_void = +16.384;
         std::uint16_t best_mat = 0;
-        float near_floor_damp = 1.0f;
+        double near_floor_damp = 1.0;
 
         for (const auto& nb : neighbors) {
             if (!nb) continue;
-            const auto lp = mm_to_chunk_local_f(p_mm, nb->coord);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!nb->expanded_bounds_3d.contains(lx, ly, lz)) continue;
+            const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
+                                p_mm.z - nb->coord.z * kChunkExtentMm};
+            if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
+            const double lx = static_cast<double>(rel_mm.x) * 0.001;
+            const double ly = static_cast<double>(rel_mm.y) * 0.001;
+            const double lz = static_cast<double>(rel_mm.z) * 0.001;
 
-            float d_ch = eval_chamber_shell_local(*nb, lx, ly, lz);
-            const float y_fl = eval_chamber_floor_ly(*nb, lx, lz);
-            const float d_fl = y_fl - ly;
-            if (d_fl > d_ch - 0.6f && d_ch < 1.2f) {
-                near_floor_damp = std::min(near_floor_damp, 0.22f);
+            double d_ch = eval_chamber_shell_local_d(*nb, lx, ly, lz);
+            const double y_fl = eval_chamber_floor_ly_d(*nb, lx, lz);
+            const double d_fl = y_fl - ly;
+            if (d_fl > d_ch - 0.6 && d_ch < 1.2) {
+                near_floor_damp = std::min(near_floor_damp, 0.22);
             }
             if (nb->has_secret_vault) {
-                const float svdx = lx - nb->secret_vault_lx, svdz = lz - nb->secret_vault_lz;
-                if (svdx * svdx + svdz * svdz < (nb->secret_vault_r + 1.5f) * (nb->secret_vault_r + 1.5f)) {
-                    near_floor_damp = std::min(near_floor_damp, 0.08f);
+                const double svdx = lx - static_cast<double>(nb->secret_vault_lx);
+                const double svdz = lz - static_cast<double>(nb->secret_vault_lz);
+                const double svr = static_cast<double>(nb->secret_vault_r) + 1.5;
+                if (svdx * svdx + svdz * svdz < svr * svr) {
+                    near_floor_damp = std::min(near_floor_damp, 0.08);
                 }
             }
             if (nb->has_water && nb->portal_down) {
-                const float fdx = lx - nb->down_shaft_lx, fdz = lz - nb->down_shaft_lz;
-                if (fdx * fdx + fdz * fdz < (nb->down_shaft_r + 2.4f) * (nb->down_shaft_r + 2.4f)) {
-                    near_floor_damp = std::min(near_floor_damp, 0.05f);
+                const double fdx = lx - static_cast<double>(nb->down_shaft_lx);
+                const double fdz = lz - static_cast<double>(nb->down_shaft_lz);
+                const double fr = static_cast<double>(nb->down_shaft_r) + 2.4;
+                if (fdx * fdx + fdz * fdz < fr * fr) {
+                    near_floor_damp = std::min(near_floor_damp, 0.05);
                 }
             }
             if (nb->has_water && nb->portal_up) {
-                const float fdx = lx - nb->up_shaft_lx, fdz = lz - nb->up_shaft_lz;
-                if (fdx * fdx + fdz * fdz < (nb->up_shaft_r + 1.8f) * (nb->up_shaft_r + 1.8f)) {
-                    near_floor_damp = std::min(near_floor_damp, 0.05f);
+                const double fdx = lx - static_cast<double>(nb->up_shaft_lx);
+                const double fdz = lz - static_cast<double>(nb->up_shaft_lz);
+                const double fr = static_cast<double>(nb->up_shaft_r) + 1.8;
+                if (fdx * fdx + fdz * fdz < fr * fr) {
+                    near_floor_damp = std::min(near_floor_damp, 0.05);
                 }
             }
             d_ch = std::max(d_ch, d_fl);
             if (d_ch < d_void) best_mat = nb->primary_mat_id;
-            d_void = smin_f(d_void, d_ch, 1.15f);
+            d_void = smin_d(d_void, d_ch, 1.15);
         }
 
         for (const auto& nb : neighbors) {
             if (!nb) continue;
-            const auto lp = mm_to_chunk_local_f(p_mm, nb->coord);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!nb->expanded_bounds_3d.contains(lx, ly, lz)) continue;
+            const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
+                                p_mm.z - nb->coord.z * kChunkExtentMm};
+            if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
+            const double lx = static_cast<double>(rel_mm.x) * 0.001;
+            const double ly = static_cast<double>(rel_mm.y) * 0.001;
+            const double lz = static_cast<double>(rel_mm.z) * 0.001;
             for (const SdfCapsule3f& cap : nb->horiz_capsules) {
-                if (!cap.bounds.contains(lx, ly, lz)) continue;
-                float h_param = 0.0f;
-                float dc = eval_capsule_f(cap, lx, ly, lz, h_param);
+                if (!aabb3f_contains_d(cap.bounds, lx, ly, lz)) continue;
+                double h_param = 0.0;
+                double dc = eval_capsule_d(cap, lx, ly, lz, h_param);
                 if (cap.has_floor) {
-                    const float cap_fl = cap.floor_a + (cap.floor_b - cap.floor_a) * h_param;
-                    const float cfl_d = cap_fl - ly;
-                    if (cfl_d > dc - 0.6f && dc < 1.2f) near_floor_damp = std::min(near_floor_damp, 0.18f);
+                    const double fa = static_cast<double>(cap.floor_a);
+                    const double fb = static_cast<double>(cap.floor_b);
+                    const double cap_fl = fa + (fb - fa) * h_param;
+                    const double cfl_d = cap_fl - ly;
+                    if (cfl_d > dc - 0.6 && dc < 1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
                     dc = std::max(dc, cfl_d);
                 }
                 if (dc < d_void) best_mat = nb->primary_mat_id;
-                d_void = smin_f(d_void, dc, 1.05f);
+                d_void = smin_d(d_void, dc, 1.05);
             }
         }
 
         for (const auto& nb : neighbors) {
             if (!nb) continue;
-            const auto lp = mm_to_chunk_local_f(p_mm, nb->coord);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!nb->expanded_bounds_3d.contains(lx, ly, lz)) continue;
+            const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
+                                p_mm.z - nb->coord.z * kChunkExtentMm};
+            if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
+            const double lx = static_cast<double>(rel_mm.x) * 0.001;
+            const double ly = static_cast<double>(rel_mm.y) * 0.001;
+            const double lz = static_cast<double>(rel_mm.z) * 0.001;
             for (const SdfCapsule3f& ramp : nb->spiral_ramps) {
                 if (!ramp.has_floor || std::fabs(ramp.floor_b - ramp.floor_a) <= 0.05f) continue;
-                if (!ramp.bounds.contains(lx, ly, lz)) continue;
-                const float bax = ramp.bx - ramp.ax, baz = ramp.bz - ramp.az;
-                const float seg_len = std::sqrt(bax * bax + baz * baz);
-                if (seg_len <= 1e-3f) continue;
-                const float tx = bax / seg_len, tz = baz / seg_len;
-                const float pax = lx - ramp.ax, paz = lz - ramp.az;
-                const float along = pax * tx + paz * tz;
-                const float perp = std::fabs(pax * (-tz) + paz * tx);
-                const float h2 = std::clamp(along / seg_len, 0.0f, 1.0f);
-                const float rfl = ramp.floor_a + (ramp.floor_b - ramp.floor_a) * h2;
-                const float r_use = ramp.ra + (ramp.rb - ramp.ra) * h2;
-                const float qa = std::fabs(along - seg_len * 0.5f) - (seg_len * 0.5f + 0.45f);
-                const float qp = perp - (r_use * 0.94f);
-                const float qv = std::fabs(ly - (rfl - 0.72f)) - 0.72f;
-                const float oa = std::max(qa, 0.0f), op = std::max(qp, 0.0f), ov = std::max(qv, 0.0f);
-                const float d_deck = std::sqrt(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0f);
+                if (!aabb3f_contains_d(ramp.bounds, lx, ly, lz)) continue;
+                const double rax = static_cast<double>(ramp.ax), raz = static_cast<double>(ramp.az);
+                const double rbx = static_cast<double>(ramp.bx), rbz = static_cast<double>(ramp.bz);
+                const double bax = rbx - rax, baz = rbz - raz;
+                const double seg_len = std::sqrt(bax * bax + baz * baz);
+                if (seg_len <= 1e-3) continue;
+                const double tx = bax / seg_len, tz = baz / seg_len;
+                const double pax = lx - rax, paz = lz - raz;
+                const double along = pax * tx + paz * tz;
+                const double perp = std::fabs(pax * (-tz) + paz * tx);
+                const double h2 = std::clamp(along / seg_len, 0.0, 1.0);
+                const double fa = static_cast<double>(ramp.floor_a), fb = static_cast<double>(ramp.floor_b);
+                const double rfl = fa + (fb - fa) * h2;
+                const double ra = static_cast<double>(ramp.ra), rb = static_cast<double>(ramp.rb);
+                const double r_use = ra + (rb - ra) * h2;
+                const double qa = std::fabs(along - seg_len * 0.5) - (seg_len * 0.5 + 0.45);
+                const double qp = perp - (r_use * 0.94);
+                const double qv = std::fabs(ly - (rfl - 0.72)) - 0.72;
+                const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
+                const double d_deck = std::sqrt(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
                 if (-d_deck > d_void) {
                     best_mat = nb->primary_mat_id;
                     d_void = -d_deck;
                 }
-                if (std::fabs(d_deck) < 0.60f) near_floor_damp = std::min(near_floor_damp, 0.10f);
+                if (std::fabs(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
             }
         }
 
         for (const auto& nb : neighbors) {
             if (!nb) continue;
-            const auto lp = mm_to_chunk_local_f(p_mm, nb->coord);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!nb->expanded_bounds_3d.contains(lx, ly, lz)) continue;
+            const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
+                                p_mm.z - nb->coord.z * kChunkExtentMm};
+            if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
+            const double lx = static_cast<double>(rel_mm.x) * 0.001;
+            const double ly = static_cast<double>(rel_mm.y) * 0.001;
+            const double lz = static_cast<double>(rel_mm.z) * 0.001;
             for (const SdfCapsule3f& ramp : nb->spiral_ramps) {
-                if (!ramp.bounds.contains(lx, ly, lz)) continue;
-                float h_param = 0.0f;
-                float dr = eval_capsule_f(ramp, lx, ly, lz, h_param);
+                if (!aabb3f_contains_d(ramp.bounds, lx, ly, lz)) continue;
+                double h_param = 0.0;
+                double dr = eval_capsule_d(ramp, lx, ly, lz, h_param);
                 if (ramp.has_floor) {
-                    const float rfl = ramp.floor_a + (ramp.floor_b - ramp.floor_a) * h_param;
-                    const float rfl_d = rfl - ly;
-                    if (rfl_d > dr - 0.7f && dr < 1.2f) near_floor_damp = std::min(near_floor_damp, 0.10f);
+                    const double fa = static_cast<double>(ramp.floor_a), fb = static_cast<double>(ramp.floor_b);
+                    const double rfl = fa + (fb - fa) * h_param;
+                    const double rfl_d = rfl - ly;
+                    if (rfl_d > dr - 0.7 && dr < 1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
                     dr = std::max(dr, rfl_d);
                 }
                 if (dr < d_void) best_mat = nb->primary_mat_id;
-                d_void = smin_f(d_void, dr, 0.50f);
+                d_void = smin_d(d_void, dr, 0.50);
             }
         }
 
         for (const auto& nb : neighbors) {
             if (!nb) continue;
-            const auto lp = mm_to_chunk_local_f(p_mm, nb->coord);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!nb->expanded_bounds_3d.contains(lx, ly, lz)) continue;
+            const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
+                                p_mm.z - nb->coord.z * kChunkExtentMm};
+            if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
+            const double lx = static_cast<double>(rel_mm.x) * 0.001;
+            const double ly = static_cast<double>(rel_mm.y) * 0.001;
+            const double lz = static_cast<double>(rel_mm.z) * 0.001;
             for (const SdfCapsule3f& shaft : nb->vertical_shafts) {
-                if (!shaft.bounds.contains(lx, ly, lz)) continue;
-                float h_unused = 0.0f;
-                const float ds = eval_capsule_f(shaft, lx, ly, lz, h_unused);
+                if (!aabb3f_contains_d(shaft.bounds, lx, ly, lz)) continue;
+                double h_unused = 0.0;
+                const double ds = eval_capsule_d(shaft, lx, ly, lz, h_unused);
                 if (ds < d_void) best_mat = nb->primary_mat_id;
-                d_void = smin_f(d_void, ds, 0.75f);
+                d_void = smin_d(d_void, ds, 0.75);
             }
             if (nb->csg_graph && nb->csg_root != geometry::SdfGraph::kInvalidNode) {
-                const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
-                                    p_mm.z - nb->coord.z * kChunkExtentMm};
                 if (nb->csg_bounds_mm.contains(rel_mm)) {
-                    const std::int64_t ub_mm =
-                        static_cast<std::int64_t>(std::ceil(static_cast<double>(d_void) * 1000.0)) + 2LL;
-                    const float d_csg =
-                        static_cast<float>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk, nullptr, ub_mm)) *
-                        0.001f;
+                    const std::int64_t ub_mm = static_cast<std::int64_t>(std::ceil(d_void * 1000.0)) + 2LL;
+                    const double d_csg =
+                        static_cast<double>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk, nullptr, ub_mm)) *
+                        0.001;
                     if (d_csg < d_void) best_mat = nb->primary_mat_id;
                     d_void = std::min(d_void, d_csg);
                 }
@@ -518,132 +647,152 @@ struct ChunkEvalAccelerator {
         }
 
         if (mat_id_out) *mat_id_out = best_mat;
-        if (d_void > 2.8f || d_void < -3.4f) return d_void;
-        return d_void + rock_geological_relief_mm(wk, macro, p_mm, best_mat) * near_floor_damp;
+        if (d_void > 2.8 || d_void < -3.4) return d_void * 1000.0;
+        return (d_void + rock_geological_relief_m_d(wk, macro, p_mm, best_mat) * near_floor_damp) * 1000.0;
     }
 
-    [[nodiscard]] float eval_mm(Vec3Mm p_mm, std::uint16_t* mat_id_out = nullptr) const noexcept {
-        float d_void = +16.384f;
-        std::uint16_t best_mat = 0;
-        float near_floor_damp = 1.0f;
+    [[nodiscard]] static float eval_plans_mm(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
+                                             const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                             std::uint16_t* mat_id_out = nullptr) noexcept {
+        return static_cast<float>(eval_plans_mm_d(wk, macro, p_mm, neighbors, mat_id_out) * 0.001);
+    }
 
-        for (const ChunkPlan* nb : chambers) {
-            const auto lp = mm_to_chunk_local_f(p_mm, nb->coord);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!nb->expanded_bounds_3d.contains(lx, ly, lz)) continue;
-            float d_ch = eval_chamber_shell_local(*nb, lx, ly, lz);
-            const float y_fl = eval_chamber_floor_ly(*nb, lx, lz);
-            const float d_fl = y_fl - ly;
-            if (d_fl > d_ch - 0.6f && d_ch < 1.2f) {
-                near_floor_damp = std::min(near_floor_damp, 0.22f);
+    [[nodiscard]] double eval_mm_d(Vec3Mm p_mm, std::uint16_t* mat_id_out = nullptr) const noexcept {
+        double d_void = +16.384;
+        std::uint16_t best_mat = 0;
+        double near_floor_damp = 1.0;
+
+        for (const auto& ch : chambers) {
+            if (!ch.global_bounds_mm.contains(p_mm)) continue;
+            const ChunkPlan* nb = ch.plan;
+            const double lx = static_cast<double>(p_mm.x - ch.origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(p_mm.y - ch.origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(p_mm.z - ch.origin_mm.z) * 0.001;
+            double d_ch = eval_chamber_shell_local_d(*nb, lx, ly, lz);
+            const double y_fl = eval_chamber_floor_ly_d(*nb, lx, lz);
+            const double d_fl = y_fl - ly;
+            if (d_fl > d_ch - 0.6 && d_ch < 1.2) {
+                near_floor_damp = std::min(near_floor_damp, 0.22);
             }
             if (nb->has_secret_vault) {
-                const float svdx = lx - nb->secret_vault_lx, svdz = lz - nb->secret_vault_lz;
-                if (svdx * svdx + svdz * svdz < (nb->secret_vault_r + 1.5f) * (nb->secret_vault_r + 1.5f)) {
-                    near_floor_damp = std::min(near_floor_damp, 0.08f);
+                const double svdx = lx - static_cast<double>(nb->secret_vault_lx);
+                const double svdz = lz - static_cast<double>(nb->secret_vault_lz);
+                const double svr = static_cast<double>(nb->secret_vault_r) + 1.5;
+                if (svdx * svdx + svdz * svdz < svr * svr) {
+                    near_floor_damp = std::min(near_floor_damp, 0.08);
                 }
             }
             if (nb->has_water && nb->portal_down) {
-                const float fdx = lx - nb->down_shaft_lx, fdz = lz - nb->down_shaft_lz;
-                if (fdx * fdx + fdz * fdz < (nb->down_shaft_r + 2.4f) * (nb->down_shaft_r + 2.4f)) {
-                    near_floor_damp = std::min(near_floor_damp, 0.05f);
+                const double fdx = lx - static_cast<double>(nb->down_shaft_lx);
+                const double fdz = lz - static_cast<double>(nb->down_shaft_lz);
+                const double fr = static_cast<double>(nb->down_shaft_r) + 2.4;
+                if (fdx * fdx + fdz * fdz < fr * fr) {
+                    near_floor_damp = std::min(near_floor_damp, 0.05);
                 }
             }
             if (nb->has_water && nb->portal_up) {
-                const float fdx = lx - nb->up_shaft_lx, fdz = lz - nb->up_shaft_lz;
-                if (fdx * fdx + fdz * fdz < (nb->up_shaft_r + 1.8f) * (nb->up_shaft_r + 1.8f)) {
-                    near_floor_damp = std::min(near_floor_damp, 0.05f);
+                const double fdx = lx - static_cast<double>(nb->up_shaft_lx);
+                const double fdz = lz - static_cast<double>(nb->up_shaft_lz);
+                const double fr = static_cast<double>(nb->up_shaft_r) + 1.8;
+                if (fdx * fdx + fdz * fdz < fr * fr) {
+                    near_floor_damp = std::min(near_floor_damp, 0.05);
                 }
             }
             d_ch = std::max(d_ch, d_fl);
             if (d_ch < d_void) best_mat = nb->primary_mat_id;
-            d_void = smin_f(d_void, d_ch, 1.15f);
+            d_void = smin_d(d_void, d_ch, 1.15);
         }
 
         for (const auto& tc : horiz) {
-            const auto lp = mm_to_chunk_local_f(p_mm, tc.owner);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!tc.cap.bounds.contains(lx, ly, lz)) continue;
-            float h_param = 0.0f;
-            float dc = eval_capsule_f(tc.cap, lx, ly, lz, h_param);
+            if (!tc.global_bounds_mm.contains(p_mm)) continue;
+            const double lx = static_cast<double>(p_mm.x - tc.origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(p_mm.y - tc.origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(p_mm.z - tc.origin_mm.z) * 0.001;
+            if (!aabb3f_contains_d(tc.cap.bounds, lx, ly, lz)) continue;
+            double h_param = 0.0;
+            double dc = eval_tagged_capsule_d(tc, lx, ly, lz, h_param);
             if (tc.cap.has_floor) {
-                const float cap_fl = tc.cap.floor_a + (tc.cap.floor_b - tc.cap.floor_a) * h_param;
-                const float cfl_d = cap_fl - ly;
-                if (cfl_d > dc - 0.6f && dc < 1.2f) near_floor_damp = std::min(near_floor_damp, 0.18f);
+                const double cap_fl = tc.floor_a + (tc.floor_b - tc.floor_a) * h_param;
+                const double cfl_d = cap_fl - ly;
+                if (cfl_d > dc - 0.6 && dc < 1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
                 dc = std::max(dc, cfl_d);
             }
             if (dc < d_void) best_mat = tc.mat_id;
-            d_void = smin_f(d_void, dc, 1.05f);
+            d_void = smin_d(d_void, dc, 1.05);
         }
 
         for (const auto& tr : sloped_ramps) {
-            const auto lp = mm_to_chunk_local_f(p_mm, tr.owner);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            const auto& ramp = tr.cap;
-            if (!ramp.bounds.contains(lx, ly, lz)) continue;
-            const float bax = ramp.bx - ramp.ax, baz = ramp.bz - ramp.az;
-            const float seg_len = std::sqrt(bax * bax + baz * baz);
-            if (seg_len <= 1e-3f) continue;
-            const float tx = bax / seg_len, tz = baz / seg_len;
-            const float pax = lx - ramp.ax, paz = lz - ramp.az;
-            const float along = pax * tx + paz * tz;
-            const float perp = std::fabs(pax * (-tz) + paz * tx);
-            const float h2 = std::clamp(along / seg_len, 0.0f, 1.0f);
-            const float rfl = ramp.floor_a + (ramp.floor_b - ramp.floor_a) * h2;
-            const float r_use = ramp.ra + (ramp.rb - ramp.ra) * h2;
-            const float qa = std::fabs(along - seg_len * 0.5f) - (seg_len * 0.5f + 0.45f);
-            const float qp = perp - (r_use * 0.94f);
-            const float qv = std::fabs(ly - (rfl - 0.72f)) - 0.72f;
-            const float oa = std::max(qa, 0.0f), op = std::max(qp, 0.0f), ov = std::max(qv, 0.0f);
-            const float d_deck = std::sqrt(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0f);
+            if (!tr.global_bounds_mm.contains(p_mm)) continue;
+            const double lx = static_cast<double>(p_mm.x - tr.origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(p_mm.y - tr.origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(p_mm.z - tr.origin_mm.z) * 0.001;
+            if (!aabb3f_contains_d(tr.cap.bounds, lx, ly, lz)) continue;
+            const double pax = lx - tr.ax, paz = lz - tr.az;
+            const double along = pax * tr.tx + paz * tr.tz;
+            const double perp = std::fabs(pax * (-tr.tz) + paz * tr.tx);
+            const double h2 = std::clamp(along / tr.seg_len, 0.0, 1.0);
+            const double rfl = tr.floor_a + (tr.floor_b - tr.floor_a) * h2;
+            const double r_use = tr.ra + (tr.rb - tr.ra) * h2;
+            const double qa = std::fabs(along - tr.seg_len * 0.5) - (tr.seg_len * 0.5 + 0.45);
+            const double qp = perp - (r_use * 0.94);
+            const double qv = std::fabs(ly - (rfl - 0.72)) - 0.72;
+            const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
+            const double d_deck = std::sqrt(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
             if (-d_deck > d_void) {
                 best_mat = tr.mat_id;
                 d_void = -d_deck;
             }
-            if (std::fabs(d_deck) < 0.60f) near_floor_damp = std::min(near_floor_damp, 0.10f);
+            if (std::fabs(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
         }
 
         for (const auto& tr : all_ramps) {
-            const auto lp = mm_to_chunk_local_f(p_mm, tr.owner);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            const auto& ramp = tr.cap;
-            if (!ramp.bounds.contains(lx, ly, lz)) continue;
-            float h_param = 0.0f;
-            float dr = eval_capsule_f(ramp, lx, ly, lz, h_param);
-            if (ramp.has_floor) {
-                const float rfl = ramp.floor_a + (ramp.floor_b - ramp.floor_a) * h_param;
-                const float rfl_d = rfl - ly;
-                if (rfl_d > dr - 0.7f && dr < 1.2f) near_floor_damp = std::min(near_floor_damp, 0.10f);
+            if (!tr.global_bounds_mm.contains(p_mm)) continue;
+            const double lx = static_cast<double>(p_mm.x - tr.origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(p_mm.y - tr.origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(p_mm.z - tr.origin_mm.z) * 0.001;
+            if (!aabb3f_contains_d(tr.cap.bounds, lx, ly, lz)) continue;
+            double h_param = 0.0;
+            double dr = eval_tagged_capsule_d(tr, lx, ly, lz, h_param);
+            if (tr.cap.has_floor) {
+                const double rfl = tr.floor_a + (tr.floor_b - tr.floor_a) * h_param;
+                const double rfl_d = rfl - ly;
+                if (rfl_d > dr - 0.7 && dr < 1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
                 dr = std::max(dr, rfl_d);
             }
             if (dr < d_void) best_mat = tr.mat_id;
-            d_void = smin_f(d_void, dr, 0.50f);
+            d_void = smin_d(d_void, dr, 0.50);
         }
 
         for (const auto& ts : shafts) {
-            const auto lp = mm_to_chunk_local_f(p_mm, ts.owner);
-            const float lx = lp[0], ly = lp[1], lz = lp[2];
-            if (!ts.cap.bounds.contains(lx, ly, lz)) continue;
-            float h_unused = 0.0f;
-            const float ds = eval_capsule_f(ts.cap, lx, ly, lz, h_unused);
+            if (!ts.global_bounds_mm.contains(p_mm)) continue;
+            const double lx = static_cast<double>(p_mm.x - ts.origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(p_mm.y - ts.origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(p_mm.z - ts.origin_mm.z) * 0.001;
+            if (!aabb3f_contains_d(ts.cap.bounds, lx, ly, lz)) continue;
+            double h_unused = 0.0;
+            const double ds = eval_tagged_capsule_d(ts, lx, ly, lz, h_unused);
             if (ds < d_void) best_mat = ts.mat_id;
-            d_void = smin_f(d_void, ds, 0.75f);
+            d_void = smin_d(d_void, ds, 0.75);
         }
 
         for (const auto& tc : csgs) {
-            const Vec3Mm rel_mm{p_mm.x - tc.owner.x * kChunkExtentMm, p_mm.y - tc.owner.y * kChunkExtentMm,
-                                p_mm.z - tc.owner.z * kChunkExtentMm};
-            if (!tc.bounds_mm.contains(rel_mm)) continue;
-            const std::int64_t ub_mm = static_cast<std::int64_t>(std::ceil(static_cast<double>(d_void) * 1000.0)) + 2LL;
-            const float d_csg =
-                static_cast<float>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, ub_mm)) * 0.001f;
+            if (!tc.global_bounds_mm.contains(p_mm)) continue;
+            const Vec3Mm rel_mm{p_mm.x - tc.origin_mm.x, p_mm.y - tc.origin_mm.y, p_mm.z - tc.origin_mm.z};
+            const std::int64_t ub_mm = static_cast<std::int64_t>(std::ceil(d_void * 1000.0)) + 2LL;
+            const double d_csg =
+                static_cast<double>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, ub_mm)) * 0.001;
             if (d_csg < d_void) best_mat = tc.mat_id;
             d_void = std::min(d_void, d_csg);
         }
 
         if (mat_id_out) *mat_id_out = best_mat;
-        if (d_void > 2.8f || d_void < -3.4f) return d_void;
-        return d_void + rock_geological_relief_mm(world_key_, macro_shift_, p_mm, best_mat) * near_floor_damp;
+        if (d_void > 2.8 || d_void < -3.4) return d_void * 1000.0;
+        return (d_void + rock_geological_relief_m_d(world_key_, macro_shift_, p_mm, best_mat) * near_floor_damp) *
+               1000.0;
+    }
+
+    [[nodiscard]] float eval_mm(Vec3Mm p_mm, std::uint16_t* mat_id_out = nullptr) const noexcept {
+        return static_cast<float>(eval_mm_d(p_mm, mat_id_out) * 0.001);
     }
 };
 

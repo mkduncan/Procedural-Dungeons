@@ -348,7 +348,7 @@ std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float c
     for (const auto& e : entities_) {
         if (!e.active) continue;
         const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
-        const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+        const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
         const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
         const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (dist > 3.8f || dist < 1e-3f) continue;
@@ -407,7 +407,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         for (auto& e : entities_) {
             if (!e.active) continue;
             const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
-            const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+            const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
             const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > 3.8f || dist < 1e-3f) continue;
@@ -787,7 +787,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             for (auto& e : entities_) {
                 if (!e.active || e.kind != InteractiveKind::HostilePredator) continue;
                 const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
-                const float dy = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f + e.half_h_m;
+                const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
                 const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
                 const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist > 3.25f || dist < 1e-3f) continue;
@@ -1090,7 +1090,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             }
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
-                talus_mounds_.push_back(TalusMound{hc, talus_g_mm, 1.35f});
+                talus_mounds_.push_back(TalusMound{hc, talus_g_mm, 1350LL});
                 for (int bi = 0; bi < 2 && physics_props_.size() < 512u; ++bi) {
                     LivePhysicsProp spall{};
                     spall.home_chunk = hc;

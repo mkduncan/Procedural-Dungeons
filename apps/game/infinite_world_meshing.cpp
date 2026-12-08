@@ -1421,7 +1421,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                 auto next_vol = prev_vol ? prev_vol->clone() : std::make_shared<geometry::SparseChunkVolume>();
                 next_vol->apply_edit(translated, [&](Vec3Mm local_mm) -> std::int64_t {
                     const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
-                    return static_cast<std::int64_t>(std::llround(eval_world_sdf_mm(g_mm, nb) * 1000.0f));
+                    return static_cast<std::int64_t>(std::llround(eval_world_sdf_mm_exact(g_mm, nb)));
                 });
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 sparse_edits_[ec] = std::move(next_vol);
@@ -1678,8 +1678,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 const Vec3Mm g_pos{cc.x * kChunkExtentMm + edits[i].local_center_mm.x,
                                    cc.y * kChunkExtentMm + edits[i].local_center_mm.y,
                                    cc.z * kChunkExtentMm + edits[i].local_center_mm.z};
-                talus_mounds_.push_back(
-                    TalusMound{cc, g_pos, std::max(0.8f, static_cast<float>(edits[i].radius_mm) * 0.001f)});
+                talus_mounds_.push_back(TalusMound{cc, g_pos, std::max<std::int64_t>(800LL, edits[i].radius_mm)});
                 chunk_collapsed_[cc] = true;
             }
             dirty_chunks.insert(cc);

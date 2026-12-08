@@ -18,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -89,13 +90,31 @@ enum class ColliderShape : std::uint8_t {
     Sphere = 2,
 };
 
-struct SolidCollider3f {
+struct SolidColliderMm {
     ColliderShape shape{ColliderShape::CylinderY};
-    float lx{}, ly{}, lz{};             // Chunk-local meters relative to owning ChunkPlan::coord
-    float hx{0.5f}, hy{1.0f}, hz{0.5f}; // Cylinder: hx=radius, hy=half_height; Box: half-extents; Sphere: hx=radius
+    Vec3Mm local_mm{};                      // Chunk-local integer millimetres relative to owning ChunkPlan::coord
+    Vec3Mm half_extents_mm{500, 1000, 500}; // Cylinder: x=radius, y=half_height; Box: half-extents; Sphere: x=radius
     std::uint16_t mat_id{1};
     bool climbable{false}; // True for shaft ladders & anchored climbing ropes.
     bool is_gate{false};   // Disabled dynamically when chunk's portcullis gate is open.
+
+    [[nodiscard]] static SolidColliderMm from_local_meters(ColliderShape shape_in, double lx_m, double ly_m,
+                                                           double lz_m, double hx_m, double hy_m, double hz_m,
+                                                           std::uint16_t mat_id_in = 1u, bool climbable_in = false,
+                                                           bool is_gate_in = false) noexcept {
+        return SolidColliderMm{
+            shape_in,
+            Vec3Mm{static_cast<std::int64_t>(std::llround(lx_m * 1000.0)),
+                   static_cast<std::int64_t>(std::llround(ly_m * 1000.0)),
+                   static_cast<std::int64_t>(std::llround(lz_m * 1000.0))},
+            Vec3Mm{static_cast<std::int64_t>(std::llround(hx_m * 1000.0)),
+                   static_cast<std::int64_t>(std::llround(hy_m * 1000.0)),
+                   static_cast<std::int64_t>(std::llround(hz_m * 1000.0))},
+            mat_id_in,
+            climbable_in,
+            is_gate_in,
+        };
+    }
 };
 
 enum class InteractiveKind : std::uint8_t {
@@ -128,8 +147,8 @@ struct WorldInteractiveEntity {
     Vec3Mm base_mm{};
     float vx{0.0f}, vy{0.0f}, vz{0.0f};
     float yaw{0.0f};
-    float radius_m{0.42f};
-    float half_h_m{0.85f};
+    std::int64_t radius_mm{420};
+    std::int64_t half_h_mm{850};
     std::int64_t rail_min_mm{0}, rail_max_mm{0};
     float hp{80.0f};
     float max_hp{80.0f};
@@ -330,11 +349,12 @@ struct ChunkPlan {
     std::uint16_t primary_mat_id{0};
 
     Aabb3f expanded_bounds_3d{};
+    AabbMm expanded_bounds_mm{};
     std::vector<SdfLobe3f> secondary_lobes;
     std::vector<SdfCapsule3f> horiz_capsules;
     std::vector<SdfCapsule3f> spiral_ramps;
     std::vector<SdfCapsule3f> vertical_shafts;
-    std::vector<SolidCollider3f> prop_colliders;
+    std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
     std::uint64_t last_used_frame{0};
 };
@@ -441,9 +461,9 @@ struct FpsControllerState {
     float lamp_oil{100.0f};
     std::int32_t body_temp_uC{37'000'000}; // Authoritative core body temperature (micro-°C; 37000000 nominal, <35000000
                                            // chill, <33000000 hypothermia)
-    float body_temp_c{37.0f};   // Presentation mirror derived from body_temp_uC
-    float wetness{0.0f};        // [0.100%] clothing water saturation
-    float lantern_sway_x{0.0f}; // 2nd-order handheld lantern pendulum state
+    float body_temp_c{37.0f};              // Presentation mirror derived from body_temp_uC
+    float wetness{0.0f};                   // [0.100%] clothing water saturation
+    float lantern_sway_x{0.0f};            // 2nd-order handheld lantern pendulum state
     float lantern_sway_vx{0.0f};
     float lantern_sway_y{0.0f};
     float lantern_sway_vy{0.0f};
@@ -541,7 +561,12 @@ public:
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
 
-    // True 3D Volumetric SDF evaluated across 3x3x3 neighbor ChunkPlans at exact integer mm (§15.2, AP2-B5/B8)
+    // Exact binary64 millimeter volumetric terrain SDF across 3x3x3 neighbor ChunkPlans (§2.1, §15.2, AP1-B6)
+    [[nodiscard]] double eval_world_sdf_mm_exact(Vec3Mm global_mm,
+                                                 const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                                 std::uint16_t* mat_id_out = nullptr) const noexcept;
+
+    // Convenience meter wrapper delegating directly to eval_world_sdf_mm_exact (§15.2, AP2-B5/B8)
     [[nodiscard]] float eval_world_sdf_mm(Vec3Mm global_mm,
                                           const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                           std::uint16_t* mat_id_out = nullptr) const noexcept;
@@ -873,7 +898,7 @@ private:
     struct TalusMound {
         ChunkCoord3D chunk{};
         Vec3Mm pos_mm{};
-        float radius_m{1.35f};
+        std::int64_t radius_mm{1350};
     };
 
     world::World* attached_world_{nullptr};

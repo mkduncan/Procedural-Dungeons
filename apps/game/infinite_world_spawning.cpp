@@ -120,9 +120,13 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
         for (const auto& col : plan.prop_colliders) {
             if (col.climbable) continue;
-            const float dc = eval_collider_f(col, nx_l, ny_l + 0.72f, nz_l);
+            const Vec3Mm q_rel{static_cast<std::int64_t>(std::llround(static_cast<double>(nx_l) * 1000.0)),
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(ny_l + 0.72f) * 1000.0)),
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(nz_l) * 1000.0))};
+            const float dc = static_cast<float>(eval_collider_mm_d(col, q_rel) * 0.001);
             if (dc < 0.65f) {
-                const float dx = nx_l - col.lx, dz = nz_l - col.lz;
+                const float dx = nx_l - static_cast<float>(col.local_mm.x) * 0.001f;
+                const float dz = nz_l - static_cast<float>(col.local_mm.z) * 0.001f;
                 const float dl = det_hypot_f(dx, dz);
                 nx_l += ((dl > 1e-3f) ? (dx / dl) : 1.0f) * (0.70f - dc);
                 nz_l += ((dl > 1e-3f) ? (dz / dl) : 0.0f) * (0.70f - dc);
@@ -167,8 +171,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             }
             const float aq_y = plan.water_ly - ((aq.subtype == 0u) ? 0.34f : 0.22f);
             aq.pos_mm = aq.base_mm = chunk_local_f_to_mm(c, aq_x, aq_y, aq_z);
-            aq.radius_m = 0.35f;
-            aq.half_h_m = 0.24f;
+            aq.radius_mm = 350;
+            aq.half_h_mm = 240;
             entities_.push_back(aq);
         }
         for (std::uint32_t iso_i = 0; iso_i < 2u; ++iso_i) {
@@ -183,8 +187,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             const float iz = plan.hub_lz + (iso_i == 0 ? -3.4f : 3.8f);
             const float iy = std::max(eval_chamber_floor_ly(plan, ix, iz), plan.water_ly - 0.12f);
             iso.pos_mm = iso.base_mm = chunk_local_f_to_mm(c, ix, iy, iz);
-            iso.radius_m = 0.42f;
-            iso.half_h_m = 0.25f;
+            iso.radius_mm = 420;
+            iso.half_h_mm = 250;
             entities_.push_back(iso);
         }
     } else {
@@ -201,8 +205,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             const float bz = plan.hub_lz + det_sin_f(ang) * 3.1f;
             const float by = plan.floor_ly + 4.3f + 0.35f * static_cast<float>(bi % 2u);
             bat.pos_mm = bat.base_mm = chunk_local_f_to_mm(c, bx, by, bz);
-            bat.radius_m = 0.36f;
-            bat.half_h_m = 0.24f;
+            bat.radius_mm = 360;
+            bat.half_h_mm = 240;
             entities_.push_back(bat);
         }
         for (std::uint32_t ci = 0; ci < 2u; ++ci) {
@@ -217,8 +221,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             const float cz_l = plan.hub_lz + (ci == 0 ? 3.2f : -4.6f);
             const float cy_l = eval_chamber_floor_ly(plan, cx_l, cz_l);
             crit.pos_mm = crit.base_mm = chunk_local_f_to_mm(c, cx_l, cy_l, cz_l);
-            crit.radius_m = 0.32f;
-            crit.half_h_m = 0.25f;
+            crit.radius_mm = 320;
+            crit.half_h_mm = 250;
             entities_.push_back(crit);
         }
     }
@@ -241,8 +245,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         const float fy =
             std::max(eval_chamber_floor_ly(plan, fx, fz), plan.has_water ? (plan.water_ly - 0.05f) : -10000.0f);
         flora.pos_mm = flora.base_mm = chunk_local_f_to_mm(c, fx, fy, fz);
-        flora.radius_m = 0.55f;
-        flora.half_h_m = 0.45f;
+        flora.radius_mm = 550;
+        flora.half_h_mm = 450;
         entities_.push_back(flora);
     }
 
@@ -283,9 +287,13 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
         for (const auto& col : plan.prop_colliders) {
             if (col.climbable) continue;
-            const float dc = eval_collider_f(col, px_l, py_l + 0.72f, pz_l);
+            const Vec3Mm q_rel{static_cast<std::int64_t>(std::llround(static_cast<double>(px_l) * 1000.0)),
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(py_l + 0.72f) * 1000.0)),
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(pz_l) * 1000.0))};
+            const float dc = static_cast<float>(eval_collider_mm_d(col, q_rel) * 0.001);
             if (dc < 0.78f) {
-                const float dx = px_l - col.lx, dz = pz_l - col.lz;
+                const float dx = px_l - static_cast<float>(col.local_mm.x) * 0.001f;
+                const float dz = pz_l - static_cast<float>(col.local_mm.z) * 0.001f;
                 const float dl = det_hypot_f(dx, dz);
                 px_l += ((dl > 1e-3f) ? (dx / dl) : 1.0f) * (0.85f - dc);
                 pz_l += ((dl > 1e-3f) ? (dz / dl) : 0.0f) * (0.85f - dc);
@@ -293,8 +301,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
         py_l = std::max(eval_chamber_floor_ly(plan, px_l, pz_l), plan.has_water ? (plan.water_ly + 0.05f) : -10000.0f);
         pred.pos_mm = pred.base_mm = chunk_local_f_to_mm(c, px_l, py_l, pz_l);
-        pred.radius_m = 0.68f;
-        pred.half_h_m = 0.72f;
+        pred.radius_mm = 680;
+        pred.half_h_mm = 720;
         entities_.push_back(pred);
     }
 
@@ -321,8 +329,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                        : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
         item.pos_mm = item.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly + 0.52f, plan.hub_lz - 3.2f);
-        item.radius_m = 0.35f;
-        item.half_h_m = 0.30f;
+        item.radius_mm = 350;
+        item.half_h_mm = 300;
         entities_.push_back(item);
 
         if (plan.has_secret_vault) {
@@ -334,8 +342,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             relic.speech_or_lore = "Concealed behind a 0.85 m hollow ashlar wall since the Third Siege!";
             relic.pos_mm = relic.base_mm =
                 chunk_local_f_to_mm(c, plan.secret_vault_lx, plan.floor_ly + 0.35f, plan.secret_vault_lz);
-            relic.radius_m = 0.42f;
-            relic.half_h_m = 0.35f;
+            relic.radius_mm = 420;
+            relic.half_h_mm = 350;
             entities_.push_back(relic);
         }
 
@@ -354,8 +362,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                     emb.pos_mm = emb.base_mm =
                         chunk_local_f_to_mm(c, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f,
                                             plan.floor_ly + 0.42f, plan.hub_lz + 2.2f);
-                    emb.radius_m = 0.35f;
-                    emb.half_h_m = 0.30f;
+                    emb.radius_mm = 350;
+                    emb.half_h_mm = 300;
                     entities_.push_back(emb);
                 }
             }
@@ -373,8 +381,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             trap.speech_or_lore =
                 "Protrudes 35 mm above ashlar paving; crouch (C) to cross safely or press E to wedge with a piton!";
             trap.pos_mm = trap.base_mm = chunk_local_f_to_mm(c, plan.hub_lx - 2.8f, plan.floor_ly, plan.hub_lz + 3.6f);
-            trap.radius_m = 0.68f;
-            trap.half_h_m = 0.25f;
+            trap.radius_mm = 680;
+            trap.half_h_mm = 250;
             entities_.push_back(trap);
 
             std::uint8_t extra_traps = 0u;
@@ -400,8 +408,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 tr2.pos_mm = tr2.base_mm =
                     chunk_local_f_to_mm(c, plan.hub_lx + (st_trap == 1u ? 3.2f : -3.4f), plan.floor_ly,
                                         plan.hub_lz + (st_trap == 1u ? 3.8f : -3.8f));
-                tr2.radius_m = 0.62f;
-                tr2.half_h_m = 0.28f;
+                tr2.radius_mm = 620;
+                tr2.half_h_mm = 280;
                 entities_.push_back(tr2);
                 ++extra_traps;
             }
@@ -427,8 +435,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             cart.rail_max_mm =
                 c.z * kChunkExtentMm +
                 static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
-            cart.radius_m = 0.72f;
-            cart.half_h_m = 0.55f;
+            cart.radius_mm = 720;
+            cart.half_h_mm = 550;
             entities_.push_back(cart);
         }
 
@@ -446,7 +454,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                                                   : std::string("High-grade hydrothermal vein specimen.");
         ore.pos_mm = ore.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx - 2.4f, plan.floor_ly + 0.16f, plan.hub_lz + 1.6f);
-        ore.radius_m = 0.32f;
+        ore.radius_mm = 320;
         entities_.push_back(ore);
 
         // Abandoned mine archaeology: discarded tools & secondary ore pile (§9.2.3, AP3-A6, AP3-D2)
@@ -460,7 +468,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 "Left behind when this mine was abandoned (" + plan.mine_plan.abandonment_reason + ").";
             tool_rem.pos_mm = tool_rem.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx + 2.6f, plan.floor_ly + 0.18f, plan.hub_lz + 2.2f);
-            tool_rem.radius_m = 0.34f;
+            tool_rem.radius_mm = 340;
             entities_.push_back(tool_rem);
 
             WorldInteractiveEntity ore_pile{};
@@ -472,7 +480,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 "Stacked near the drift collar before abandonment (" + plan.mine_plan.abandonment_reason + ").";
             ore_pile.pos_mm = ore_pile.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx - 2.9f, plan.floor_ly + 0.18f, plan.hub_lz - 2.4f);
-            ore_pile.radius_m = 0.38f;
+            ore_pile.radius_mm = 380;
             entities_.push_back(ore_pile);
         }
 
@@ -487,8 +495,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 chunk_local_f_to_mm(c, plan.down_shaft_lx, plan.floor_ly, plan.down_shaft_lz);
             hoist.rail_max_mm = hoist.pos_mm.y;
             hoist.rail_min_mm = hoist.pos_mm.y - kChunkExtentMm;
-            hoist.radius_m = 1.08f;
-            hoist.half_h_m = 1.20f;
+            hoist.radius_mm = 1080;
+            hoist.half_h_mm = 1200;
             entities_.push_back(hoist);
         }
     } else if (plan.archetype == ChunkArchetype::SubterraneanSettlement) {
@@ -512,8 +520,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         sluice.speech_or_lore =
             "Regulates river weir head feeding the Undershot Waterwheel and Inverted-U Cistern Siphon.";
         sluice.pos_mm = sluice.base_mm = chunk_local_f_to_mm(c, plan.hub_lx + 3.6f, plan.floor_ly, plan.hub_lz - 4.2f);
-        sluice.radius_m = 0.45f;
-        sluice.half_h_m = 0.65f;
+        sluice.radius_mm = 450;
+        sluice.half_h_mm = 650;
         entities_.push_back(sluice);
 
         WorldInteractiveEntity ingot{};
@@ -524,7 +532,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         ingot.speech_or_lore = "Stamped beneath the waterwheel trip-hammer of Khar-Vael Hold.";
         ingot.pos_mm = ingot.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx + 4.4f, plan.floor_ly + 0.32f, plan.hub_lz + 3.4f);
-        ingot.radius_m = 0.32f;
+        ingot.radius_mm = 320;
         entities_.push_back(ingot);
 
         WorldInteractiveEntity chart{};
@@ -535,7 +543,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         chart.speech_or_lore = "Records the parabolic river bridge, cistern siphon, and trade drifts of the Hold.";
         chart.pos_mm = chart.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx - 4.2f, plan.floor_ly + 0.36f, plan.hub_lz - 5.2f);
-        chart.radius_m = 0.35f;
+        chart.radius_mm = 350;
         entities_.push_back(chart);
     } else if (plan.has_water) {
         WorldInteractiveEntity sluice{};
@@ -548,8 +556,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         const float sz_l = plan.hub_lz - 4.8f;
         const float sy_l = std::max(eval_chamber_floor_ly(plan, sx_l, sz_l), plan.water_ly + 0.05f);
         sluice.pos_mm = sluice.base_mm = chunk_local_f_to_mm(c, sx_l, sy_l, sz_l);
-        sluice.radius_m = 0.45f;
-        sluice.half_h_m = 0.65f;
+        sluice.radius_mm = 450;
+        sluice.half_h_mm = 650;
         entities_.push_back(sluice);
     }
 

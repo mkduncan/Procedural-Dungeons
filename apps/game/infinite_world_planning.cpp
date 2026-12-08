@@ -603,9 +603,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             push_capsule(plan->horiz_capsules, plan->hub_lx, floor_up + 2.4f, plan->hub_lz, sx, floor_up + 2.4f, sz,
                          3.1f, 2.9f, true, floor_up, floor_up, arch_style);
             // Climbable wooden/iron shaft ladder mounted flush on +X wall of drop shaft.
-            plan->prop_colliders.push_back(SolidCollider3f{ColliderShape::Box, sx + r_drop - 0.16f,
-                                                           0.5f * (seam_ly + floor_up + 1.2f), sz, 0.28f,
-                                                           0.5f * (floor_up + 1.2f - seam_ly), 0.36f, 2u, true, false});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                ColliderShape::Box, sx + r_drop - 0.16f, 0.5f * (seam_ly + floor_up + 1.2f), sz, 0.28f,
+                0.5f * (floor_up + 1.2f - seam_ly), 0.36f, 2u, true, false));
         } else {
             plan->up_shaft_lx = sx;
             plan->up_shaft_lz = sz;
@@ -614,9 +614,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                          false, 0.0f, 0.0f, false);
             push_capsule(plan->horiz_capsules, plan->hub_lx, floor_dn + 2.4f, plan->hub_lz, sx, floor_dn + 2.4f, sz,
                          3.1f, 2.9f, true, floor_dn, floor_dn, arch_style);
-            plan->prop_colliders.push_back(SolidCollider3f{ColliderShape::Box, sx + r_drop - 0.16f,
-                                                           0.5f * (floor_dn + seam_ly), sz, 0.28f,
-                                                           0.5f * (seam_ly - floor_dn), 0.36f, 2u, true, false});
+            plan->prop_colliders.push_back(
+                SolidColliderMm::from_local_meters(ColliderShape::Box, sx + r_drop - 0.16f, 0.5f * (floor_dn + seam_ly),
+                                                   sz, 0.28f, 0.5f * (seam_ly - floor_dn), 0.36f, 2u, true, false));
         }
 
         static constexpr int kSteps = 24;
@@ -988,37 +988,42 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 const float lx_p = plan->hub_lx + px, lz_p = plan->hub_lz + pz;
                 if (!near_shaft_plan(lx_p, lz_p, 1.4f)) {
                     // Plinth box + fluted column cylinder
-                    plan->prop_colliders.push_back({ColliderShape::Box, lx_p, plan->floor_ly + 0.26f, lz_p, 0.88f,
-                                                    0.30f, 0.88f, 1u, false, false});
-                    plan->prop_colliders.push_back({ColliderShape::CylinderY, lx_p, plan->floor_ly + 3.2f, lz_p, 0.56f,
-                                                    3.2f, 0.56f, 1u, false, false});
+                    plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                        ColliderShape::Box, lx_p, plan->floor_ly + 0.26f, lz_p, 0.88f, 0.30f, 0.88f, 1u, false, false));
+                    plan->prop_colliders.push_back(
+                        SolidColliderMm::from_local_meters(ColliderShape::CylinderY, lx_p, plan->floor_ly + 3.2f, lz_p,
+                                                           0.56f, 3.2f, 0.56f, 1u, false, false));
                 }
             }
         }
         for (auto [bx_off, bz_off] : std::array<std::pair<float, float>, 2>{{{-3.4f, -3.2f}, {3.4f, 3.2f}}}) {
             const float lx_p = plan->hub_lx + bx_off, lz_p = plan->hub_lz + bz_off;
             if (!near_shaft_plan(lx_p, lz_p, 1.2f)) {
-                plan->prop_colliders.push_back({ColliderShape::CylinderY, lx_p, plan->floor_ly + 0.72f, lz_p, 0.58f,
-                                                0.72f, 0.58f, 3u, false, false});
+                plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(ColliderShape::CylinderY, lx_p,
+                                                                                  plan->floor_ly + 0.72f, lz_p, 0.58f,
+                                                                                  0.72f, 0.58f, 3u, false, false));
             }
         }
         // Stone sanctum pedestal dais for artifact/map
         if (!near_shaft_plan(plan->hub_lx + 3.4f, plan->hub_lz - 3.2f, 1.0f)) {
-            plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_lx + 3.4f, plan->floor_ly + 0.25f,
-                                            plan->hub_lz - 3.2f, 0.65f, 0.26f, 0.65f, 1u, false, false});
+            plan->prop_colliders.push_back(
+                SolidColliderMm::from_local_meters(ColliderShape::Box, plan->hub_lx + 3.4f, plan->floor_ly + 0.25f,
+                                                   plan->hub_lz - 3.2f, 0.65f, 0.26f, 0.65f, 1u, false, false));
         }
         if (plan->has_portcullis_gate) {
-            plan->prop_colliders.push_back({ColliderShape::Box, plan->portal_n_u, plan->floor_ly + 2.2f, 3.2f, 3.2f,
-                                            2.4f, 0.22f, 3u, false, true});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                ColliderShape::Box, plan->portal_n_u, plan->floor_ly + 2.2f, 3.2f, 3.2f, 2.4f, 0.22f, 3u, false, true));
         }
     } else if (plan->archetype == ChunkArchetype::DelverMine) {
         for (float dz : {-4.6f, 0.0f, 4.6f}) {
             const float lz_p = plan->hub_lz + dz;
             if (!near_shaft_plan(plan->hub_lx, lz_p, 1.5f)) {
-                plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_lx - 3.5f, plan->floor_ly + 2.4f, lz_p,
-                                                0.22f, 2.5f, 0.22f, 2u, false, false});
-                plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_lx + 3.5f, plan->floor_ly + 2.4f, lz_p,
-                                                0.22f, 2.5f, 0.22f, 2u, false, false});
+                plan->prop_colliders.push_back(
+                    SolidColliderMm::from_local_meters(ColliderShape::Box, plan->hub_lx - 3.5f, plan->floor_ly + 2.4f,
+                                                       lz_p, 0.22f, 2.5f, 0.22f, 2u, false, false));
+                plan->prop_colliders.push_back(
+                    SolidColliderMm::from_local_meters(ColliderShape::Box, plan->hub_lx + 3.5f, plan->floor_ly + 2.4f,
+                                                       lz_p, 0.22f, 2.5f, 0.22f, 2u, false, false));
             }
         }
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
@@ -1033,38 +1038,42 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         for (const auto& [bz_off, top_rise] : bridge_steps) {
             const float cy_box = plan->floor_ly + 0.5f * (top_rise - 1.20f);
             const float hy_box = 0.5f * (top_rise + 1.20f);
-            plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_lx, cy_box, plan->hub_lz + bz_off, 1.62f,
-                                            hy_box, 0.72f, 1u, false, false});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(ColliderShape::Box, plan->hub_lx, cy_box,
+                                                                              plan->hub_lz + bz_off, 1.62f, hy_box,
+                                                                              0.72f, 1u, false, false));
         }
         for (float sx : {-1.62f, 1.62f}) {
-            plan->prop_colliders.push_back({ColliderShape::Box, plan->hub_lx + sx, plan->floor_ly + 0.72f, plan->hub_lz,
-                                            0.18f, 0.46f, 3.45f, 1u, false, false});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(ColliderShape::Box, plan->hub_lx + sx,
+                                                                              plan->floor_ly + 0.72f, plan->hub_lz,
+                                                                              0.18f, 0.46f, 3.45f, 1u, false, false));
         }
         const float hx = plan->hub_lx - 6.0f, hz = plan->hub_lz - 5.8f;
         if (!near_shaft_plan(hx, hz, 2.6f)) {
             for (float sx : {-1.95f, 1.95f}) {
                 for (float sz : {-1.75f, 1.75f}) {
-                    plan->prop_colliders.push_back({ColliderShape::Box, hx + sx, plan->floor_ly + 1.55f, hz + sz, 0.28f,
-                                                    1.45f, 0.28f, 1u, false, false});
+                    plan->prop_colliders.push_back(
+                        SolidColliderMm::from_local_meters(ColliderShape::Box, hx + sx, plan->floor_ly + 1.55f, hz + sz,
+                                                           0.28f, 1.45f, 0.28f, 1u, false, false));
                 }
             }
         }
         const float fx = plan->hub_lx + 5.8f, fz = plan->hub_lz + 3.8f;
         if (!near_shaft_plan(fx, fz, 2.2f)) {
-            plan->prop_colliders.push_back({ColliderShape::Box, fx + 0.95f, plan->floor_ly + 1.35f, fz + 0.85f, 0.72f,
-                                            1.35f, 0.66f, 1u, false, false});
-            plan->prop_colliders.push_back(
-                {ColliderShape::Box, fx, plan->floor_ly + 0.58f, fz + 0.32f, 0.32f, 0.58f, 0.44f, 3u, false, false});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(ColliderShape::Box, fx + 0.95f,
+                                                                              plan->floor_ly + 1.35f, fz + 0.85f, 0.72f,
+                                                                              1.35f, 0.66f, 1u, false, false));
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                ColliderShape::Box, fx, plan->floor_ly + 0.58f, fz + 0.32f, 0.32f, 0.58f, 0.44f, 3u, false, false));
         }
         const float kx = plan->hub_lx + 5.8f, kz = plan->hub_lz - 5.6f;
         if (!near_shaft_plan(kx, kz, 2.0f)) {
-            plan->prop_colliders.push_back(
-                {ColliderShape::Box, kx, plan->floor_ly + 0.45f, kz, 1.65f, 0.52f, 1.65f, 1u, false, false});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                ColliderShape::Box, kx, plan->floor_ly + 0.45f, kz, 1.65f, 0.52f, 1.65f, 1u, false, false));
         }
         const float bx = plan->hub_lx + 6.3f, bz = plan->hub_lz + 7.2f;
         if (!near_shaft_plan(bx, bz, 1.8f)) {
-            plan->prop_colliders.push_back(
-                {ColliderShape::Box, bx, plan->floor_ly + 0.75f, bz, 1.35f, 0.78f, 1.35f, 1u, false, false});
+            plan->prop_colliders.push_back(SolidColliderMm::from_local_meters(
+                ColliderShape::Box, bx, plan->floor_ly + 0.75f, bz, 1.35f, 0.78f, 1.35f, 1u, false, false));
         }
     } else if (plan->archetype == ChunkArchetype::CrystalRift || plan->archetype == ChunkArchetype::SeleniteGeode) {
         const std::array<std::array<float, 3>, 4> cpos = {
@@ -1073,8 +1082,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             const float lx_p = plan->hub_lx + cp[0], lz_p = plan->hub_lz + cp[1];
             if (!near_shaft_plan(lx_p, lz_p, 1.2f)) {
                 const float fy = eval_chamber_floor_ly(*plan, lx_p, lz_p);
-                plan->prop_colliders.push_back({ColliderShape::CylinderY, lx_p, fy + 1.3f * cp[2], lz_p, 0.62f * cp[2],
-                                                1.5f * cp[2], 0.62f * cp[2], 4u, false, false});
+                plan->prop_colliders.push_back(
+                    SolidColliderMm::from_local_meters(ColliderShape::CylinderY, lx_p, fy + 1.3f * cp[2], lz_p,
+                                                       0.62f * cp[2], 1.5f * cp[2], 0.62f * cp[2], 4u, false, false));
             }
         }
     }
@@ -1090,13 +1100,17 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             if (!near_shaft_plan(lx_p, lz_p, 1.4f)) {
                 const float sh = 0.9f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 230u + si) * 1.9f;
                 const float fy = eval_chamber_floor_ly(*plan, lx_p, lz_p);
-                plan->prop_colliders.push_back({ColliderShape::CylinderY, lx_p, fy + sh * 0.45f, lz_p,
-                                                0.28f + sh * 0.06f, sh * 0.48f, 0.28f, 7u, false, false});
+                plan->prop_colliders.push_back(
+                    SolidColliderMm::from_local_meters(ColliderShape::CylinderY, lx_p, fy + sh * 0.45f, lz_p,
+                                                       0.28f + sh * 0.06f, sh * 0.48f, 0.28f, 7u, false, false));
             }
         }
     }
 
     plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
+    plan->expanded_bounds_mm =
+        AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
+               Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
         plan->lights.push_back(
@@ -1403,8 +1417,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             const auto nb = gather_neighbors_3x3x3(c.x, c.y, c.z);
             const Vec3Mm origin_mm{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
             auto sdf_mm_fn = [&](Vec3Mm g_mm) -> std::int64_t {
-                return static_cast<std::int64_t>(
-                    std::llround(static_cast<double>(eval_world_sdf_mm(g_mm, nb)) * 1000.0));
+                return static_cast<std::int64_t>(std::llround(eval_world_sdf_mm_exact(g_mm, nb)));
             };
             const auto speleos =
                 generation::speleogenesis::generate_speleothems(world_key_, c, origin_mm, plan->cave, sdf_mm_fn);

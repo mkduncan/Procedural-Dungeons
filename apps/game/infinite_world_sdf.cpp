@@ -41,10 +41,16 @@ InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, 
     return out;
 }
 
+double InfiniteWorldStreamer::eval_world_sdf_mm_exact(Vec3Mm global_mm,
+                                                      const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
+                                                      std::uint16_t* mat_id_out) const noexcept {
+    return ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, global_mm, neighbors, mat_id_out);
+}
+
 float InfiniteWorldStreamer::eval_world_sdf_mm(Vec3Mm global_mm,
                                                const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                                std::uint16_t* mat_id_out) const noexcept {
-    return ChunkEvalAccelerator::eval_plans_mm(world_key_, macro_shift_, global_mm, neighbors, mat_id_out);
+    return static_cast<float>(eval_world_sdf_mm_exact(global_mm, neighbors, mat_id_out) * 0.001);
 }
 
 float InfiniteWorldStreamer::eval_world_sdf_3d(double gx_m, double gy_m, double gz_m,
@@ -61,15 +67,15 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm) {
     const std::int64_t cy = floor_div(global_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(global_mm.z, kChunkExtentMm);
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
-    float d = eval_world_sdf_mm(global_mm, nb);
+    double d_mm = eval_world_sdf_mm_exact(global_mm, nb);
     std::lock_guard<std::mutex> lk(cache_mtx_);
     if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
         const Vec3Mm loc{floor_mod(global_mm.x, kChunkExtentMm), floor_mod(global_mm.y, kChunkExtentMm),
                          floor_mod(global_mm.z, kChunkExtentMm)};
-        const std::int64_t mod_mm = it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d * 1000.0f)));
-        d = static_cast<float>(mod_mm) * 0.001f;
+        const std::int64_t mod_mm = it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm)));
+        d_mm = static_cast<double>(mod_mm);
     }
-    return d;
+    return static_cast<float>(d_mm * 0.001);
 }
 
 float InfiniteWorldStreamer::eval_local_sdf(float lx_m, float ly_m, float lz_m) {
@@ -93,7 +99,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
 
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
     std::uint16_t best_mat = 0u;
-    double d_mm = static_cast<double>(eval_world_sdf_mm(g_mm, nb, &best_mat)) * 1000.0;
+    double d_mm = eval_world_sdf_mm_exact(g_mm, nb, &best_mat);
 
     auto eval_box_mm_d = [](double px, double py, double pz, double cx_m, double cy_m, double cz_m, double hx,
                             double hy, double hz) noexcept -> double {
@@ -102,31 +108,6 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
         const double qz = std::fabs(pz - cz_m) - hz;
         const double ox = std::max(qx, 0.0), oy = std::max(qy, 0.0), oz = std::max(qz, 0.0);
         return std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(std::max({qx, qy, qz}), 0.0);
-    };
-
-    auto eval_collider_mm_d = [&](const SolidCollider3f& col, double plx_mm, double ply_mm,
-                                  double plz_mm) noexcept -> double {
-        const double clx = static_cast<double>(col.lx) * 1000.0;
-        const double cly = static_cast<double>(col.ly) * 1000.0;
-        const double clz = static_cast<double>(col.lz) * 1000.0;
-        const double chx = static_cast<double>(col.hx) * 1000.0;
-        const double chy = static_cast<double>(col.hy) * 1000.0;
-        const double chz = static_cast<double>(col.hz) * 1000.0;
-        if (col.shape == ColliderShape::CylinderY) {
-            const double dx = plx_mm - clx;
-            const double dz = plz_mm - clz;
-            const double qh = std::sqrt(dx * dx + dz * dz) - chx;
-            const double qv = std::fabs(ply_mm - cly) - chy;
-            const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
-            return std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
-        }
-        if (col.shape == ColliderShape::Sphere) {
-            const double dx = plx_mm - clx;
-            const double dy = ply_mm - cly;
-            const double dz = plz_mm - clz;
-            return std::sqrt(dx * dx + dy * dy + dz * dz) - chx;
-        }
-        return eval_box_mm_d(plx_mm, ply_mm, plz_mm, clx, cly, clz, chx, chy, chz);
     };
 
     bool near_climb = false;
@@ -138,22 +119,20 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             d_mm = static_cast<double>(it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm))));
         }
 
-        // Union solid 3D props, columns, timbers, closed gates & ladders in exact binary64 mm (AP2-B8, §1.2)
+        // Union solid 3D props, columns, timbers, closed gates & ladders in exact integer mm + binary64 (§2.1, AP1-B6)
         for (const auto& plan_ptr : nb) {
             if (!plan_ptr) continue;
-            const double plx_mm = static_cast<double>(g_mm.x - plan_ptr->coord.x * kChunkExtentMm);
-            const double ply_mm = static_cast<double>(g_mm.y - plan_ptr->coord.y * kChunkExtentMm);
-            const double plz_mm = static_cast<double>(g_mm.z - plan_ptr->coord.z * kChunkExtentMm);
-            if (!plan_ptr->expanded_bounds_3d.contains(static_cast<float>(plx_mm * 0.001),
-                                                       static_cast<float>(ply_mm * 0.001),
-                                                       static_cast<float>(plz_mm * 0.001))) {
+            const Vec3Mm rel_mm{g_mm.x - plan_ptr->coord.x * kChunkExtentMm,
+                                g_mm.y - plan_ptr->coord.y * kChunkExtentMm,
+                                g_mm.z - plan_ptr->coord.z * kChunkExtentMm};
+            if (!plan_ptr->expanded_bounds_mm.contains(rel_mm)) {
                 continue;
             }
             const bool gate_open =
                 gate_open_states_.count(plan_ptr->coord) ? gate_open_states_.at(plan_ptr->coord) : false;
             for (const auto& col : plan_ptr->prop_colliders) {
                 if (col.is_gate && gate_open) continue;
-                const double dc_mm = eval_collider_mm_d(col, plx_mm, ply_mm, plz_mm);
+                const double dc_mm = eval_collider_mm_d(col, rel_mm);
                 if (col.climbable) {
                     if (dc_mm < 480.0) near_climb = true;
                     continue; // Ladders guide climbing without blocking shaft interior
@@ -165,7 +144,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             }
         }
 
-        // Collide against solid dynamic entities using exact integer mm deltas + binary64 math (§1.2)
+        // Collide against solid dynamic entities using exact integer mm deltas + binary64 math (§2.1, AP1-B6)
         for (const auto& e : entities_) {
             if (!e.active) continue;
             if ((ignore_entity.hi != 0ull || ignore_entity.lo != 0ull) && e.id.hi == ignore_entity.hi &&
@@ -192,8 +171,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
                 continue;
             }
             if (dx * dx + dz * dz > 9'000'000.0) continue;
-            const double r_mm = static_cast<double>(e.radius_m) * 1000.0;
-            const double hh_mm = static_cast<double>(e.half_h_m) * 1000.0;
+            const double r_mm = static_cast<double>(e.radius_mm);
+            const double hh_mm = static_cast<double>(e.half_h_mm);
             const double qh = std::sqrt(dx * dx + dz * dz) - r_mm;
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
@@ -206,7 +185,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             }
         }
 
-        // Collide against conserved Hoek-Brown collapse talus rubble mounds (§8.3.1)
+        // Collide against conserved Hoek-Brown collapse talus rubble mounds (§8.3.1, §2.1)
         for (const auto& tm : talus_mounds_) {
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - tm.pos_mm.z;
@@ -215,8 +194,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             const double dy = static_cast<double>(g_mm.y - tm.pos_mm.y);
             const double dz = static_cast<double>(dz_mm);
             if (dx * dx + dz * dz > 9'000'000.0) continue;
-            const double dt_mm =
-                std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_m) * 1000.0;
+            const double dt_mm = std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_mm);
             if (-dt_mm > d_mm) {
                 d_mm = -dt_mm;
                 best_mat = 0u;

@@ -27,6 +27,7 @@
 #include <queue>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -398,32 +399,35 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(!p0->prop_colliders.empty());
 
         // Find a tall carved stone pillar inside (0,0,0) and prove collision SDF is solid (> 0) & blocks player.
-        const runtime::SolidCollider3f* solid_col = nullptr;
+        const runtime::SolidColliderMm* solid_col = nullptr;
         for (const auto& col : p0->prop_colliders) {
-            if (!col.climbable && !col.is_gate && col.hy > 1.2f && col.hx > 0.35f) {
+            if (!col.climbable && !col.is_gate && col.half_extents_mm.y > 1200LL && col.half_extents_mm.x > 350LL) {
                 solid_col = &col;
                 break;
             }
         }
         CHECK(solid_col != nullptr);
         if (solid_col != nullptr) {
-            const float d_rock = sim_stream.eval_local_sdf(solid_col->lx, p0->floor_ly + 1.0f, solid_col->lz);
-            const float d_coll = sim_stream.eval_local_collision_sdf(solid_col->lx, p0->floor_ly + 1.0f, solid_col->lz);
+            const float col_lx = static_cast<float>(solid_col->local_mm.x) * 0.001f;
+            const float col_lz = static_cast<float>(solid_col->local_mm.z) * 0.001f;
+            const float col_hx = static_cast<float>(solid_col->half_extents_mm.x) * 0.001f;
+            const float d_rock = sim_stream.eval_local_sdf(col_lx, p0->floor_ly + 1.0f, col_lz);
+            const float d_coll = sim_stream.eval_local_collision_sdf(col_lx, p0->floor_ly + 1.0f, col_lz);
             CHECK_MSG(d_rock < -0.2f, "Expected pillar center to sit in open chamber air");
             CHECK_MSG(d_coll > 0.15f,
                       "Expected pillar center to be solid in collision SDF, got " + std::to_string(d_coll));
 
             runtime::FpsControllerState c_prop{};
-            float cx = solid_col->lx - (solid_col->hx + 1.25f);
+            float cx = col_lx - (col_hx + 1.25f);
             float cy = p0->floor_ly + c_prop.eye_height_m;
-            float cz = solid_col->lz;
+            float cz = col_lz;
             sim_stream.sync_authoritative_body_from_local(cx, cy, cz, c_prop);
             for (int i = 0; i < 45; ++i) {
                 sim_stream.step_fps_controller(cx, cy, cz, c_prop, 1.0f, 0.0f, 0.0f, false, false, false, false,
                                                0.025f);
             }
-            const float dist_after = std::hypot(cx - solid_col->lx, cz - solid_col->lz);
-            CHECK_MSG(dist_after >= solid_col->hx + c_prop.radius_m - 0.10f,
+            const float dist_after = std::hypot(cx - col_lx, cz - col_lz);
+            CHECK_MSG(dist_after >= col_hx + c_prop.radius_m - 0.10f,
                       "Player walked inside solid prop! dist_after=" + std::to_string(dist_after));
         }
 
@@ -2907,28 +2911,66 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     CHECK_MSG(std::fabs(ax - expected_ax) < 0.01f,
                               "1.5: float eye position was not re-projected from authoritative CharacterBody");
 
-                    // 1.6: Exact integer Vec3Mm collision SDF (binary64 collider math, no float coordinate round-trip)
+                    // 1.6: Exact integer Vec3Mm collision SDF (binary64 terrain + integer-mm SolidColliderMm, §2.1,
+                    // AP1-B6)
                     const auto p0_col = st_auth.ensure_plan(0, 0, 0);
                     CHECK(p0_col != nullptr && !p0_col->prop_colliders.empty());
-                    const runtime::SolidCollider3f* pillar_col = nullptr;
+                    const runtime::SolidColliderMm* pillar_col = nullptr;
                     for (const auto& col : p0_col->prop_colliders) {
-                        if (!col.climbable && !col.is_gate && col.hy > 1.2f && col.hx > 0.35f) {
+                        static_assert(std::is_same_v<decltype(col.local_mm), Vec3Mm>);
+                        static_assert(std::is_same_v<decltype(col.half_extents_mm), Vec3Mm>);
+                        static_assert(
+                            std::is_same_v<decltype(runtime::WorldInteractiveEntity::radius_mm), std::int64_t>);
+                        static_assert(
+                            std::is_same_v<decltype(runtime::WorldInteractiveEntity::half_h_mm), std::int64_t>);
+                        if (!col.climbable && !col.is_gate && col.half_extents_mm.y > 1200LL &&
+                            col.half_extents_mm.x > 350LL) {
                             pillar_col = &col;
                             break;
                         }
                     }
                     CHECK(pillar_col != nullptr);
                     if (pillar_col != nullptr) {
-                        const Vec3Mm pillar_mm{
-                            static_cast<std::int64_t>(std::llround(static_cast<double>(pillar_col->lx) * 1000.0)),
-                            static_cast<std::int64_t>(
-                                std::llround(static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
-                            static_cast<std::int64_t>(std::llround(static_cast<double>(pillar_col->lz) * 1000.0))};
+                        const Vec3Mm pillar_mm{pillar_col->local_mm.x,
+                                               static_cast<std::int64_t>(
+                                                   std::llround(static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
+                                               pillar_col->local_mm.z};
                         const std::int64_t d_mm = st_auth.eval_collision_sdf_mm(pillar_mm);
                         const std::int64_t d_mm_off =
                             st_auth.eval_collision_sdf_mm(Vec3Mm{pillar_mm.x + 1LL, pillar_mm.y, pillar_mm.z});
-                        CHECK_MSG(d_mm > 150LL && std::llabs(d_mm - d_mm_off) <= 2LL,
-                                  "1.6: eval_collision_sdf_mm failed exact millimeter prop evaluation");
+                        // Moving 1 mm radially from the exact integer-mm cylinder axis reduces interior solid depth by
+                        // 1 mm
+                        CHECK_MSG(
+                            d_mm == pillar_col->half_extents_mm.x && d_mm_off == pillar_col->half_extents_mm.x - 1LL,
+                            "1.6: eval_collision_sdf_mm failed exact 1-mm integer SolidColliderMm sensitivity: d=" +
+                                std::to_string(d_mm) + " d+1=" + std::to_string(d_mm_off) +
+                                " hx=" + std::to_string(pillar_col->half_extents_mm.x));
+
+                        // Verify binary64 terrain SDF matches ChunkEvalAccelerator::eval_mm_d to < 1e-9 mm even at far
+                        // chunk cx=30,000
+                        std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb_far{};
+                        int far_idx = 0;
+                        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                                    nb_far[static_cast<std::size_t>(far_idx++)] =
+                                        st_auth.ensure_plan(30'000 + dx, dy, dz);
+                                }
+                            }
+                        }
+                        const Vec3Mm far_pt{30'000LL * kChunkExtentMm + 16'384LL, 11'500LL, 16'384LL};
+                        const double d_far_exact = st_auth.eval_world_sdf_mm_exact(far_pt, nb_far);
+                        const std::int64_t d_far_coll = st_auth.eval_collision_sdf_mm(far_pt);
+                        runtime::detail::ChunkEvalAccelerator far_acc;
+                        far_acc.build(st_auth.world_key(), st_auth.macro_shift(), nb_far,
+                                      AabbMm{Vec3Mm{far_pt.x - 2000LL, far_pt.y - 2000LL, far_pt.z - 2000LL},
+                                             Vec3Mm{far_pt.x + 2000LL, far_pt.y + 2000LL, far_pt.z + 2000LL}});
+                        const double d_far_acc = far_acc.eval_mm_d(far_pt);
+                        CHECK_MSG(std::fabs(d_far_exact - d_far_acc) < 1e-9,
+                                  "1.6: binary64 terrain eval_world_sdf_mm_exact diverged from "
+                                  "ChunkEvalAccelerator::eval_mm_d");
+                        CHECK_MSG(d_far_coll >= static_cast<std::int64_t>(std::llround(d_far_exact)),
+                                  "1.6: far-chunk eval_collision_sdf_mm lost terrain binary64 precision");
                     }
 
                     // 1.11: Settlement chunk (0,0,1) sync populates all 7 non-overlapping plot anchors in World::A
