@@ -1215,6 +1215,161 @@ void gate_7_media_audio_klatt_bidi() {
                 if (px > 0u) ++ink;
             CHECK(ink > 0);
         }
+
+        // 7.7E Full UAX #9 Conformance Suite (D9 character classes + P1-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1-L4)
+        {
+            using BC = text::BidiClass;
+            // 1. D9 DerivedBidiClass fixes
+            CHECK(text::classify_bidi(0x060Cu) == BC::CS); // ARABIC COMMA
+            CHECK(text::classify_bidi(0x066Bu) == BC::AN); // ARABIC DECIMAL SEPARATOR
+            CHECK(text::classify_bidi(0x066Cu) == BC::AN); // ARABIC THOUSANDS SEPARATOR
+            CHECK(text::classify_bidi(0x0600u) == BC::AN && text::classify_bidi(0x0605u) == BC::AN);
+            CHECK(text::classify_bidi(0x066Au) == BC::ET); // ARABIC PERCENT SIGN
+            CHECK(text::classify_bidi(0x06D6u) == BC::NSM && text::classify_bidi(0x06DCu) == BC::NSM);
+            CHECK(text::classify_bidi(0x06DFu) == BC::NSM && text::classify_bidi(0x06E4u) == BC::NSM);
+            CHECK(text::classify_bidi(0x200Eu) == BC::L);  // LRM
+            CHECK(text::classify_bidi(0x200Fu) == BC::R);  // RLM
+            CHECK(text::classify_bidi(0x061Cu) == BC::AL); // ALM
+            CHECK(text::classify_bidi(0x00A0u) == BC::CS); // NBSP
+            CHECK(text::classify_bidi(0x00B0u) == BC::ET && text::classify_bidi(0x00B1u) == BC::ET);
+            CHECK(text::classify_bidi(0x2212u) == BC::ES); // MINUS SIGN
+            CHECK(text::classify_bidi(0x06F5u) == BC::EN); // Extended Arabic-Indic digit
+            CHECK(text::classify_bidi(0x202Au) == BC::LRE && text::classify_bidi(0x202Bu) == BC::RLE &&
+                  text::classify_bidi(0x202Cu) == BC::PDF && text::classify_bidi(0x202Du) == BC::LRO &&
+                  text::classify_bidi(0x202Eu) == BC::RLO);
+            CHECK(text::classify_bidi(0x2066u) == BC::LRI && text::classify_bidi(0x2067u) == BC::RLI &&
+                  text::classify_bidi(0x2068u) == BC::FSI && text::classify_bidi(0x2069u) == BC::PDI);
+            CHECK(text::classify_bidi(0x200Bu) == BC::BN && text::classify_bidi(0xFEFFu) == BC::BN);
+
+            auto check_bidi_vec = [&](const char* label, const std::vector<char32_t>& cps, int para_dir,
+                                      const std::vector<std::int16_t>& exp_levels,
+                                      const std::vector<std::size_t>& exp_vis) {
+                std::vector<std::int16_t> got_levels;
+                const auto vis = text::resolve_bidi(cps, para_dir, &got_levels);
+                std::vector<std::size_t> got_vis;
+                got_vis.reserve(vis.size());
+                for (const auto& u : vis) got_vis.push_back(u.logical_index);
+                CHECK_MSG(got_levels == exp_levels,
+                          std::string("UAX #9 levels mismatch for ") + label);
+                CHECK_MSG(got_vis == exp_vis,
+                          std::string("UAX #9 visual order mismatch for ") + label);
+            };
+
+            // 2. X4 RLO override reverses Latin chars inside LTR paragraph: "A" RLO "abc" PDF "Z" -> visual "AcbaZ"
+            check_bidi_vec("RLO_override",
+                           {U'A', 0x202Eu, U'a', U'b', U'c', 0x202Cu, U'Z'}, 0,
+                           {0, -1, 1, 1, 1, -1, 0},
+                           {0, 4, 3, 2, 6});
+
+            // 3. X5 LRO override forces Hebrew letters LTR inside RTL paragraph: "א" LRO "בג" PDF -> visual [2,3,0]
+            check_bidi_vec("LRO_in_RTL",
+                           {0x05D0u, 0x202Du, 0x05D1u, 0x05D2u, 0x202Cu}, 1,
+                           {1, -1, 2, 2, -1},
+                           {2, 3, 0});
+
+            // 4. X2 RLE embedding with RTL text + European digit inside LTR: "a" RLE "א 1" PDF "z"
+            check_bidi_vec("RLE_embedding",
+                           {U'a', 0x202Bu, 0x05D0u, U' ', U'1', 0x202Cu, U'z'}, 0,
+                           {0, -1, 1, 1, 2, -1, 0},
+                           {0, 4, 3, 2, 6});
+
+            // 5. X5a/X6a RLI..PDI isolates prevent RTL bleed into following neutral/digit in LTR paragraph!
+            //    "a " RLI "א" PDI " - 1": RLI..PDI acts as ON in outer LTR seq so '-' and '1' stay level 0!
+            check_bidi_vec("RLI_isolate_no_bleed",
+                           {U'a', U' ', 0x2067u, 0x05D0u, 0x2069u, U' ', U'-', U' ', U'1'}, 0,
+                           {0, 0, 0, 1, 0, 0, 0, 0, 0},
+                           {0, 1, 2, 3, 4, 5, 6, 7, 8});
+
+            // 6. X5c FSI auto-direction: FSI "123 א" PDI inside LTR -> RTL isolate (level 1 for א, level 2 for 123);
+            //    FSI "123 a" PDI inside RTL -> LTR isolate (level 2 for 123 and a)!
+            check_bidi_vec("FSI_rtl_auto",
+                           {0x2068u, U'1', U' ', 0x05D0u, 0x2069u}, 0,
+                           {0, 2, 1, 1, 0},
+                           {0, 3, 2, 1, 4});
+            check_bidi_vec("FSI_ltr_auto_in_RTL",
+                           {0x05D0u, U' ', 0x2068u, U'1', U' ', U'a', 0x2069u}, 1,
+                           {1, 1, 1, 2, 2, 2, 1},
+                           {6, 3, 4, 5, 2, 1, 0});
+
+            // 7. P2 skips isolate interior when detecting paragraph direction!
+            //    RLI "א" PDI " a" with auto (-1) -> base_level MUST be 0 (from 'a', skipping RLI..PDI)!
+            check_bidi_vec("P2_skips_isolate",
+                           {0x2067u, 0x05D0u, 0x2069u, U' ', U'a'}, -1,
+                           {0, 1, 0, 0, 0},
+                           {0, 1, 2, 3, 4});
+
+            // 8. Full L1 internal segment separator (Tab '\t') resets preceding whitespace to paragraph level!
+            //    LTR: "אב \t גד" -> space(2) & tab(3) reset to level 0, visual: [1, 0, 2, 3, 5, 4]
+            check_bidi_vec("L1_internal_tab",
+                           {0x05D0u, 0x05D1u, U' ', U'\t', 0x05D2u, 0x05D3u}, 0,
+                           {1, 1, 0, 0, 1, 1},
+                           {1, 0, 2, 3, 5, 4});
+
+            // 9. P1 multi-paragraph split on '\n' (B) resolves each paragraph independently;
+            //    per L1+L2, '\n' (index 3) gets RTL paragraph 1's base level 1 and reverses to visual left [3,2,1,0].
+            check_bidi_vec("P1_multi_paragraph",
+                           {0x05D0u, U' ', U'1', U'\n', U'a', U' ', 0x05D1u}, -1,
+                           {1, 1, 2, 1, 0, 0, 1},
+                           {3, 2, 1, 0, 4, 5, 6});
+
+            // 10. Arabic decimal U+066B (AN) & Arabic comma U+060C (CS) between Arabic-Indic digits stay LTR level 2!
+            check_bidi_vec("Arabic_AN_CS_numbers",
+                           {0x0643u, U' ', 0x0661u, 0x066Bu, 0x0665u, 0x060Cu, 0x0662u}, 1,
+                           {1, 1, 2, 2, 2, 2, 2},
+                           {2, 3, 4, 5, 6, 1, 0});
+
+            // 11. N0 paired bracket with opposite strong + NSM after closing bracket + L4 mirroring
+            {
+                const std::vector<char32_t> br_cps = {0x05D0u, U'(', U'a', U')', 0x0301u};
+                std::vector<std::int16_t> lvls;
+                const auto vis = text::resolve_bidi(br_cps, 1, &lvls);
+                // In RTL para, '(' and ')' surround 'a' (opp=L) with preceding R -> brackets & trailing NSM resolve to R (level 1) and mirror!
+                CHECK_MSG(lvls == (std::vector<std::int16_t>{1, 1, 2, 1, 1}),
+                          "UAX #9 N0 + trailing NSM resolution failed");
+                bool found_open_mirrored = false, found_close_mirrored = false;
+                for (const auto& u : vis) {
+                    if (u.logical_index == 1u && u.mirrored) found_open_mirrored = true;
+                    if (u.logical_index == 3u && u.mirrored) found_close_mirrored = true;
+                }
+                CHECK(found_open_mirrored && found_close_mirrored);
+            }
+
+            // 12. Max depth 125 overflow counter guard (130 nested RLE/LRE must clamp <= 125 and never crash)
+            {
+                std::vector<char32_t> deep;
+                for (int k = 0; k < 130; ++k) deep.push_back((k & 1) ? 0x202Au : 0x202Bu);
+                deep.push_back(U'A');
+                for (int k = 0; k < 130; ++k) deep.push_back(0x202Cu);
+                deep.push_back(U'Z');
+                std::vector<std::int16_t> dlvls;
+                const auto dvis = text::resolve_bidi(deep, 0, &dlvls);
+                CHECK(dvis.size() == 2u && dlvls[130] <= 126 && dlvls.back() == 0);
+            }
+
+            // 13. Invisible Bidi controls stripped from HUD GlyphAtlas512 output & Arabic HUD line bitmap determinism
+            {
+                const std::string iso_hud = "O2 \xE2\x81\xA7\xD9\x83\xD9\x87\xD9\x81\xE2\x81\xA9 100%"; // "O2 RLI كهف PDI 100%"
+                const auto g_iso = atlas.shape_and_layout_utf8(iso_hud, 0);
+                CHECK_MSG(g_iso.size() == 11u, "Invisible RLI/PDI controls leaked as visible glyphs!");
+                const auto g_ar_hud =
+                    atlas.shape_and_layout_utf8("\xD8\xA7\xD9\x84\xD8\xB9\xD9\x85\xD9\x82: 120m | \xD9\x83\xD9\x87\xD9\x81");
+                std::vector<std::uint8_t> raster_bytes;
+                for (const auto& gl : g_ar_hud) {
+                    const auto bm = extract_glyph_bitmap(atlas, gl);
+                    raster_bytes.insert(raster_bytes.end(), bm.begin(), bm.end());
+                }
+                CHECK(!raster_bytes.empty());
+                // Every non-space glyph in the Arabic HUD line must rasterize with ink
+                for (const auto& gl : g_ar_hud) {
+                    if (gl.codepoint == U' ') continue;
+                    const auto bm = extract_glyph_bitmap(atlas, gl);
+                    int ink = 0;
+                    for (std::uint8_t px : bm)
+                        if (px > 0u) ++ink;
+                    CHECK(ink > 0);
+                }
+            }
+        }
     }
 
     // =========================================================================

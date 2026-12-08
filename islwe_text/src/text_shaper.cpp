@@ -103,17 +103,118 @@ bool is_open_bracket(char32_t cp, char32_t& close_out) noexcept {
     case U'{':
         close_out = U'}';
         return true;
+    case 0x2329u:
+    case 0x3008u:
+        close_out = 0x3009u;
+        return true;
+    case 0x27E8u:
+        close_out = 0x27E9u;
+        return true;
+    case 0x300Au:
+        close_out = 0x300Bu;
+        return true;
+    case 0x300Cu:
+        close_out = 0x300Du;
+        return true;
+    case 0x300Eu:
+        close_out = 0x300Fu;
+        return true;
+    case 0x3010u:
+        close_out = 0x3011u;
+        return true;
+    case 0x3014u:
+        close_out = 0x3015u;
+        return true;
+    case 0x3016u:
+        close_out = 0x3017u;
+        return true;
+    case 0x3018u:
+        close_out = 0x3019u;
+        return true;
+    case 0x301Au:
+        close_out = 0x301Bu;
+        return true;
+    case 0xFD3Eu:
+        close_out = 0xFD3Fu;
+        return true;
     default:
         return false;
     }
 }
 
+char32_t canonical_close_bracket(char32_t cp) noexcept {
+    if (cp == 0x232Au) return 0x3009u; // Canonical equivalence U+232A == U+3009 (UAX #9 BD16)
+    return cp;
+}
+
 bool is_close_bracket(char32_t cp) noexcept {
-    return cp == U')' || cp == U']' || cp == U'}';
+    switch (cp) {
+    case U')':
+    case U']':
+    case U'}':
+    case 0x232Au:
+    case 0x27E9u:
+    case 0x3009u:
+    case 0x300Bu:
+    case 0x300Du:
+    case 0x300Fu:
+    case 0x3011u:
+    case 0x3015u:
+    case 0x3017u:
+    case 0x3019u:
+    case 0x301Bu:
+    case 0xFD3Fu:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool is_isolate_initiator(BidiClass c) noexcept {
+    return c == BidiClass::LRI || c == BidiClass::RLI || c == BidiClass::FSI;
+}
+
+bool is_x9_removed(BidiClass c) noexcept {
+    return c == BidiClass::RLE || c == BidiClass::LRE || c == BidiClass::RLO || c == BidiClass::LRO ||
+           c == BidiClass::PDF || c == BidiClass::BN;
 }
 
 bool is_ni(BidiClass c) noexcept {
-    return c == BidiClass::B || c == BidiClass::S || c == BidiClass::WS || c == BidiClass::ON;
+    return c == BidiClass::B || c == BidiClass::S || c == BidiClass::WS || c == BidiClass::ON ||
+           c == BidiClass::FSI || c == BidiClass::LRI || c == BidiClass::RLI || c == BidiClass::PDI;
+}
+
+bool is_l1_resettable(BidiClass c) noexcept {
+    return c == BidiClass::WS || c == BidiClass::FSI || c == BidiClass::LRI || c == BidiClass::RLI ||
+           c == BidiClass::PDI || is_x9_removed(c);
+}
+
+bool is_invisible_bidi_control(char32_t cp) noexcept {
+    if (cp == 0x200Eu || cp == 0x200Fu || cp == 0x061Cu) return true;
+    if ((cp >= 0x202Au && cp <= 0x202Eu) || (cp >= 0x2066u && cp <= 0x2069u)) return true;
+    const BidiClass c = classify_bidi(cp);
+    return is_x9_removed(c);
+}
+
+std::uint8_t determine_first_strong_level(const std::vector<BidiClass>& orig_cls, std::size_t start, std::size_t end,
+                                          bool stop_at_unmatched_pdi) noexcept {
+    std::size_t isolate_depth = 0u;
+    for (std::size_t i = start; i < end; ++i) {
+        const BidiClass c = orig_cls[i];
+        if (is_isolate_initiator(c)) {
+            ++isolate_depth;
+        } else if (c == BidiClass::PDI) {
+            if (isolate_depth > 0u) {
+                --isolate_depth;
+            } else if (stop_at_unmatched_pdi) {
+                break;
+            }
+        } else if (isolate_depth == 0u) {
+            if (c == BidiClass::L) return 0u;
+            if (c == BidiClass::R || c == BidiClass::AL) return 1u;
+        }
+    }
+    return 0u;
 }
 
 } // namespace
@@ -132,22 +233,107 @@ LatinDecomposition decompose_latin_codepoint(char32_t cp) noexcept {
 }
 
 BidiClass classify_bidi(char32_t cp) noexcept {
-    if (cp == U'\n' || cp == U'\r' || cp == 0x0085u || cp == 0x2029u) return BidiClass::B;
-    if (cp == U'\t') return BidiClass::S;
-    if (cp == U' ' || cp == 0x000Cu || cp == 0x2000u) return BidiClass::WS;
-    if (cp >= U'0' && cp <= U'9') return BidiClass::EN;
-    if (cp == U'+' || cp == U'-') return BidiClass::ES;
-    if (cp == U'%' || cp == U'$' || cp == U'#' || cp == 0x00A3u || cp == 0x00A5u || cp == 0x20ACu) return BidiClass::ET;
-    if (cp == U',' || cp == U'.' || cp == U':' || cp == U'/') return BidiClass::CS;
-    if ((cp >= 0x0660u && cp <= 0x0669u) || (cp >= 0x06F0u && cp <= 0x06F9u)) return BidiClass::AN;
-    if ((cp >= 0x064Bu && cp <= 0x065Fu) || cp == 0x0670u || (cp >= 0x0300u && cp <= 0x036Fu)) return BidiClass::NSM;
-    if ((cp >= 0x0600u && cp <= 0x06FFu) || (cp >= 0x0750u && cp <= 0x077Fu) || (cp >= 0xFB50u && cp <= 0xFDFFu) ||
-        (cp >= 0xFE70u && cp <= 0xFEFFu)) {
+    // Explicit directional formatting controls (UAX #9 / DerivedBidiClass.txt, D9)
+    switch (cp) {
+    case 0x202Au:
+        return BidiClass::LRE;
+    case 0x202Bu:
+        return BidiClass::RLE;
+    case 0x202Cu:
+        return BidiClass::PDF;
+    case 0x202Du:
+        return BidiClass::LRO;
+    case 0x202Eu:
+        return BidiClass::RLO;
+    case 0x2066u:
+        return BidiClass::LRI;
+    case 0x2067u:
+        return BidiClass::RLI;
+    case 0x2068u:
+        return BidiClass::FSI;
+    case 0x2069u:
+        return BidiClass::PDI;
+    case 0x200Eu: // LEFT-TO-RIGHT MARK (LRM)
+        return BidiClass::L;
+    case 0x200Fu: // RIGHT-TO-LEFT MARK (RLM)
+        return BidiClass::R;
+    case 0x061Cu: // ARABIC LETTER MARK (ALM)
+        return BidiClass::AL;
+    default:
+        break;
+    }
+
+    // Paragraph separators (B)
+    if (cp == 0x000Au || cp == 0x000Du || (cp >= 0x001Cu && cp <= 0x001Eu) || cp == 0x0085u || cp == 0x2029u) {
+        return BidiClass::B;
+    }
+    // Segment separators (S)
+    if (cp == 0x0009u || cp == 0x000Bu || cp == 0x001Fu) return BidiClass::S;
+    // Whitespace (WS)
+    if (cp == 0x000Cu || cp == 0x0020u || cp == 0x1680u || (cp >= 0x2000u && cp <= 0x200Au) || cp == 0x2028u ||
+        cp == 0x205Fu || cp == 0x3000u) {
+        return BidiClass::WS;
+    }
+    // Boundary Neutral (BN): C0/C1 controls, soft hyphen, zero-width controls, BOM
+    if (cp <= 0x0008u || (cp >= 0x000Eu && cp <= 0x001Bu) || (cp >= 0x007Fu && cp <= 0x0084u) ||
+        (cp >= 0x0086u && cp <= 0x009Fu) || cp == 0x00ADu || (cp >= 0x200Bu && cp <= 0x200Du) ||
+        (cp >= 0x2060u && cp <= 0x2064u) || cp == 0xFEFFu) {
+        return BidiClass::BN;
+    }
+
+    // European Numbers (EN): ASCII digits, superscript 1/2/3, Extended Arabic-Indic digits U+06F0..U+06F9
+    if ((cp >= U'0' && cp <= U'9') || cp == 0x00B2u || cp == 0x00B3u || cp == 0x00B9u ||
+        (cp >= 0x06F0u && cp <= 0x06F9u)) {
+        return BidiClass::EN;
+    }
+    // European Separators (ES): '+', '-', U+2212 MINUS SIGN, Hebrew plus, small/fullwidth +-
+    if (cp == U'+' || cp == U'-' || cp == 0x2212u || cp == 0xFB29u || cp == 0xFE62u || cp == 0xFE63u ||
+        cp == 0xFF0Bu || cp == 0xFF0Du) {
+        return BidiClass::ES;
+    }
+    // European Terminators (ET): '#', '$', '%', currency signs, U+00B0 DEGREE, U+00B1 PLUS-MINUS, U+066A ARABIC PERCENT
+    if (cp == U'#' || cp == U'$' || cp == U'%' || (cp >= 0x00A2u && cp <= 0x00A5u) || cp == 0x00B0u ||
+        cp == 0x00B1u || cp == 0x0609u || cp == 0x060Au || cp == 0x066Au || (cp >= 0x2030u && cp <= 0x2034u) ||
+        (cp >= 0x20A0u && cp <= 0x20CFu) || cp == 0x212Eu || cp == 0x2213u) {
+        return BidiClass::ET;
+    }
+    // Common Separators (CS): ',', '.', '/', ':', U+00A0 NBSP, U+060C ARABIC COMMA, narrow NBSP, fraction slash
+    if (cp == U',' || cp == U'.' || cp == U'/' || cp == U':' || cp == 0x00A0u || cp == 0x060Cu || cp == 0x202Fu ||
+        cp == 0x2044u || cp == 0xFE50u || cp == 0xFE52u || cp == 0xFE55u || cp == 0xFF0Cu || cp == 0xFF0Eu ||
+        cp == 0xFF0Fu || cp == 0xFF1Au) {
+        return BidiClass::CS;
+    }
+    // Arabic Numbers (AN): U+0600..U+0605 number signs, U+0660..U+0669 digits, U+066B/U+066C decimal/thousands, U+06DD
+    if ((cp >= 0x0600u && cp <= 0x0605u) || (cp >= 0x0660u && cp <= 0x0669u) || cp == 0x066Bu || cp == 0x066Cu ||
+        cp == 0x06DDu) {
+        return BidiClass::AN;
+    }
+    // Nonspacing Marks (NSM): combining diacritics, Hebrew cantillation/points, Arabic tashkeel & Koranic marks (D9)
+    if ((cp >= 0x0300u && cp <= 0x036Fu) || (cp >= 0x0483u && cp <= 0x0489u) ||
+        (cp >= 0x0591u && cp <= 0x05BDu) || cp == 0x05BFu || cp == 0x05C1u || cp == 0x05C2u || cp == 0x05C4u ||
+        cp == 0x05C5u || cp == 0x05C7u || (cp >= 0x0610u && cp <= 0x061Au) || (cp >= 0x064Bu && cp <= 0x065Fu) ||
+        cp == 0x0670u || (cp >= 0x06D6u && cp <= 0x06DCu) || (cp >= 0x06DFu && cp <= 0x06E4u) ||
+        cp == 0x06E7u || cp == 0x06E8u || (cp >= 0x06EAu && cp <= 0x06EDu) || cp == 0xFB1Eu) {
+        return BidiClass::NSM;
+    }
+    // Arabic block ON symbols (explicitly excluded from AL per DerivedBidiClass.txt)
+    if (cp == 0x0606u || cp == 0x0607u || cp == 0x060Eu || cp == 0x060Fu || cp == 0x06DEu || cp == 0x06E9u ||
+        cp == 0xFD3Eu || cp == 0xFD3Fu) {
+        return BidiClass::ON;
+    }
+    // Arabic Letters (AL)
+    if ((cp >= 0x0608u && cp <= 0x06FFu) || (cp >= 0x0750u && cp <= 0x077Fu) || (cp >= 0x08A0u && cp <= 0x08FFu) ||
+        (cp >= 0xFB50u && cp <= 0xFDFFu) || (cp >= 0xFE70u && cp <= 0xFEFCu)) {
         return BidiClass::AL;
     }
-    if (cp >= 0x0590u && cp <= 0x05FFu) return BidiClass::R;
-    if ((cp >= U'A' && cp <= U'Z') || (cp >= U'a' && cp <= U'z') ||
-        (cp >= 0x00C0u && cp <= 0x024Fu && cp != 0x00D7u && cp != 0x00F7u) || (cp >= 0x1E00u && cp <= 0x1EFFu)) {
+    // Right-to-Left (R): Hebrew letters & presentation forms
+    if ((cp >= 0x0590u && cp <= 0x05FFu) || (cp >= 0xFB1Du && cp <= 0xFB4Fu)) {
+        return BidiClass::R;
+    }
+    // Left-to-Right (L): ASCII, Latin-1/Ext-A/Ext-B/Ext-Additional, Greek, Cyrillic
+    if ((cp >= U'A' && cp <= U'Z') || (cp >= U'a' && cp <= U'z') || cp == 0x00AAu || cp == 0x00B5u || cp == 0x00BAu ||
+        (cp >= 0x00C0u && cp <= 0x024Fu && cp != 0x00D7u && cp != 0x00F7u) ||
+        (cp >= 0x0370u && cp <= 0x058Fu && cp != 0x037Eu && cp != 0x0387u) || (cp >= 0x1E00u && cp <= 0x1EFFu)) {
         return BidiClass::L;
     }
     return BidiClass::ON;
@@ -171,240 +357,571 @@ char32_t bidi_mirror_bracket(char32_t cp) noexcept {
         return U'>';
     case U'>':
         return U'<';
+    case 0x00ABu:
+        return 0x00BBu;
+    case 0x00BBu:
+        return 0x00ABu;
+    case 0x2039u:
+        return 0x203Au;
+    case 0x203Au:
+        return 0x2039u;
+    case 0x2329u:
+        return 0x232Au;
+    case 0x232Au:
+        return 0x2329u;
+    case 0x27E8u:
+        return 0x27E9u;
+    case 0x27E9u:
+        return 0x27E8u;
+    case 0x3008u:
+        return 0x3009u;
+    case 0x3009u:
+        return 0x3008u;
+    case 0x300Au:
+        return 0x300Bu;
+    case 0x300Bu:
+        return 0x300Au;
+    case 0x300Cu:
+        return 0x300Du;
+    case 0x300Du:
+        return 0x300Cu;
+    case 0x300Eu:
+        return 0x300Fu;
+    case 0x300Fu:
+        return 0x300Eu;
+    case 0x3010u:
+        return 0x3011u;
+    case 0x3011u:
+        return 0x3010u;
+    case 0x3014u:
+        return 0x3015u;
+    case 0x3015u:
+        return 0x3014u;
+    case 0x3016u:
+        return 0x3017u;
+    case 0x3017u:
+        return 0x3016u;
+    case 0x3018u:
+        return 0x3019u;
+    case 0x3019u:
+        return 0x3018u;
+    case 0x301Au:
+        return 0x301Bu;
+    case 0x301Bu:
+        return 0x301Au;
+    case 0xFD3Eu:
+        return 0xFD3Fu;
+    case 0xFD3Fu:
+        return 0xFD3Eu;
     default:
         return cp;
     }
 }
 
-std::vector<BidiResolvedUnit> resolve_bidi(const std::vector<char32_t>& codepoints, int paragraph_level) {
-    const std::size_t n = codepoints.size();
-    std::vector<BidiResolvedUnit> out(n);
-    if (n == 0u) return out;
+namespace {
 
-    std::vector<BidiClass> orig_cls(n);
-    std::vector<BidiClass> cls(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        orig_cls[i] = classify_bidi(codepoints[i]);
+void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::vector<BidiClass>& all_orig_cls,
+                            std::size_t p_start, std::size_t p_end, int paragraph_level,
+                            std::vector<std::int16_t>* resolved_levels_out,
+                            std::vector<BidiResolvedUnit>& visual_out) {
+    const std::size_t m = p_end - p_start;
+    if (m == 0u) return;
+
+    std::vector<BidiClass> orig_cls(m);
+    std::vector<BidiClass> cls(m);
+    for (std::size_t i = 0; i < m; ++i) {
+        orig_cls[i] = all_orig_cls[p_start + i];
         cls[i] = orig_cls[i];
     }
 
-    // P2 / P3: Determine paragraph embedding level (0=LTR, 1=RTL)
+    // P2 / P3: Determine paragraph embedding level (0=LTR, 1=RTL), skipping isolate interiors
     std::uint8_t base_level = 0u;
     if (paragraph_level == 0 || paragraph_level == 1) {
         base_level = static_cast<std::uint8_t>(paragraph_level);
     } else {
-        for (std::size_t i = 0; i < n; ++i) {
-            if (cls[i] == BidiClass::L) {
-                base_level = 0u;
-                break;
+        base_level = determine_first_strong_level(orig_cls, 0u, m, false);
+    }
+
+    // X1-X8: Explicit Levels and Directions (max_depth = 125)
+    enum class DirOverride : std::uint8_t { Neutral = 0, L = 1, R = 2 };
+    struct StatusEntry {
+        std::uint8_t level{0};
+        DirOverride override_status{DirOverride::Neutral};
+        bool isolate_status{false};
+    };
+    constexpr std::uint8_t kMaxDepth = 125u;
+    auto next_odd = [](std::uint8_t lvl) noexcept -> std::uint8_t {
+        return static_cast<std::uint8_t>((lvl + 1u) | 1u);
+    };
+    auto next_even = [](std::uint8_t lvl) noexcept -> std::uint8_t {
+        return static_cast<std::uint8_t>((lvl + 2u) & ~1u);
+    };
+
+    std::vector<StatusEntry> status_stack;
+    status_stack.reserve(128u);
+    status_stack.push_back(StatusEntry{base_level, DirOverride::Neutral, false});
+    std::uint32_t overflow_isolate_count = 0u;
+    std::uint32_t overflow_embedding_count = 0u;
+    std::uint32_t valid_isolate_count = 0u;
+
+    std::vector<std::uint8_t> levels(m, base_level);
+    std::vector<bool> removed(m, false);
+
+    for (std::size_t i = 0; i < m; ++i) {
+        const BidiClass c = orig_cls[i];
+        const StatusEntry top = status_stack.back();
+
+        if (c == BidiClass::RLE || c == BidiClass::LRE || c == BidiClass::RLO || c == BidiClass::LRO) {
+            const bool is_rtl_fmt = (c == BidiClass::RLE || c == BidiClass::RLO);
+            const std::uint8_t nl = is_rtl_fmt ? next_odd(top.level) : next_even(top.level);
+            const DirOverride ov = (c == BidiClass::RLO)
+                                       ? DirOverride::R
+                                       : ((c == BidiClass::LRO) ? DirOverride::L : DirOverride::Neutral);
+            if (nl <= kMaxDepth && overflow_isolate_count == 0u && overflow_embedding_count == 0u) {
+                status_stack.push_back(StatusEntry{nl, ov, false});
+            } else if (overflow_isolate_count == 0u) {
+                ++overflow_embedding_count;
             }
-            if (cls[i] == BidiClass::R || cls[i] == BidiClass::AL) {
-                base_level = 1u;
-                break;
-            }
-        }
-    }
-    const BidiClass sos = (base_level & 1u) ? BidiClass::R : BidiClass::L;
-    const BidiClass eos = sos;
-
-    // W1: Nonspacing marks inherit previous character type (or sos)
-    for (std::size_t i = 0; i < n; ++i) {
-        if (cls[i] == BidiClass::NSM) {
-            cls[i] = (i == 0u) ? sos : cls[i - 1u];
-        }
-    }
-
-    // W2: EN becomes AN if preceding strong type (L, R, AL) is AL
-    {
-        BidiClass last_strong = sos;
-        for (std::size_t i = 0; i < n; ++i) {
-            if (cls[i] == BidiClass::L || cls[i] == BidiClass::R || cls[i] == BidiClass::AL) {
-                last_strong = cls[i];
-            } else if (cls[i] == BidiClass::EN && last_strong == BidiClass::AL) {
-                cls[i] = BidiClass::AN;
-            }
-        }
-    }
-
-    // W3: Change all AL to R
-    for (std::size_t i = 0; i < n; ++i) {
-        if (cls[i] == BidiClass::AL) cls[i] = BidiClass::R;
-    }
-
-    // W4: Single ES between EN and EN -> EN; single CS between two of same number type (EN/AN) -> that type
-    for (std::size_t i = 1; i + 1u < n; ++i) {
-        if (cls[i] == BidiClass::ES && cls[i - 1u] == BidiClass::EN && cls[i + 1u] == BidiClass::EN) {
-            cls[i] = BidiClass::EN;
-        } else if (cls[i] == BidiClass::CS) {
-            if (cls[i - 1u] == BidiClass::EN && cls[i + 1u] == BidiClass::EN) {
-                cls[i] = BidiClass::EN;
-            } else if (cls[i - 1u] == BidiClass::AN && cls[i + 1u] == BidiClass::AN) {
-                cls[i] = BidiClass::AN;
-            }
-        }
-    }
-
-    // W5: Sequence of ET adjacent to EN changes to EN
-    for (std::size_t i = 0; i < n;) {
-        if (cls[i] != BidiClass::ET) {
-            ++i;
-            continue;
-        }
-        std::size_t j = i;
-        while (j < n && cls[j] == BidiClass::ET)
-            ++j;
-        const bool adj_en = (i > 0u && cls[i - 1u] == BidiClass::EN) || (j < n && cls[j] == BidiClass::EN);
-        if (adj_en) {
-            for (std::size_t k = i; k < j; ++k)
-                cls[k] = BidiClass::EN;
-        }
-        i = j;
-    }
-
-    // W6: Remaining ES, ET, CS become ON
-    for (std::size_t i = 0; i < n; ++i) {
-        if (cls[i] == BidiClass::ES || cls[i] == BidiClass::ET || cls[i] == BidiClass::CS) {
-            cls[i] = BidiClass::ON;
-        }
-    }
-
-    // W7: EN changes to L if preceding strong type (L or R) is L (or sos == L)
-    {
-        BidiClass last_strong = sos;
-        for (std::size_t i = 0; i < n; ++i) {
-            if (cls[i] == BidiClass::L || cls[i] == BidiClass::R) {
-                last_strong = cls[i];
-            } else if (cls[i] == BidiClass::EN && last_strong == BidiClass::L) {
+            removed[i] = true;
+        } else if (c == BidiClass::RLI || c == BidiClass::LRI || c == BidiClass::FSI) {
+            levels[i] = top.level;
+            if (top.override_status == DirOverride::L)
                 cls[i] = BidiClass::L;
+            else if (top.override_status == DirOverride::R)
+                cls[i] = BidiClass::R;
+
+            bool is_rtl_iso = (c == BidiClass::RLI);
+            if (c == BidiClass::FSI) {
+                is_rtl_iso = (determine_first_strong_level(orig_cls, i + 1u, m, true) == 1u);
             }
+            const std::uint8_t nl = is_rtl_iso ? next_odd(top.level) : next_even(top.level);
+            if (nl <= kMaxDepth && overflow_isolate_count == 0u && overflow_embedding_count == 0u) {
+                ++valid_isolate_count;
+                status_stack.push_back(StatusEntry{nl, DirOverride::Neutral, true});
+            } else {
+                ++overflow_isolate_count;
+            }
+        } else if (c == BidiClass::PDI) {
+            if (overflow_isolate_count > 0u) {
+                --overflow_isolate_count;
+            } else if (valid_isolate_count > 0u) {
+                overflow_embedding_count = 0u;
+                while (status_stack.size() > 1u && !status_stack.back().isolate_status) {
+                    status_stack.pop_back();
+                }
+                if (status_stack.size() > 1u) status_stack.pop_back();
+                --valid_isolate_count;
+            }
+            const StatusEntry after = status_stack.back();
+            levels[i] = after.level;
+            if (after.override_status == DirOverride::L)
+                cls[i] = BidiClass::L;
+            else if (after.override_status == DirOverride::R)
+                cls[i] = BidiClass::R;
+        } else if (c == BidiClass::PDF) {
+            if (overflow_isolate_count > 0u) {
+                // X7: PDF inside overflowed isolate is ignored
+            } else if (overflow_embedding_count > 0u) {
+                --overflow_embedding_count;
+            } else if (!top.isolate_status && status_stack.size() >= 2u) {
+                status_stack.pop_back();
+            }
+            removed[i] = true;
+        } else if (c == BidiClass::BN) {
+            removed[i] = true;
+        } else if (c == BidiClass::B) {
+            levels[i] = base_level;
+        } else {
+            // X6: All other characters
+            levels[i] = top.level;
+            if (top.override_status == DirOverride::L)
+                cls[i] = BidiClass::L;
+            else if (top.override_status == DirOverride::R)
+                cls[i] = BidiClass::R;
         }
     }
 
-    // N0: Paired Bracket Resolution (BD16 + N0)
+    // X10: Build maximal level runs (BD7) and chain isolate initiator -> matching PDI into Isolating Run Sequences (BD13)
+    struct LevelRun {
+        std::vector<std::size_t> indices;
+        std::uint8_t level{0};
+    };
+    std::vector<LevelRun> runs;
+    std::vector<std::size_t> run_of(m, SIZE_MAX);
+    std::vector<std::size_t> active_indices;
+    active_indices.reserve(m);
+    for (std::size_t i = 0; i < m; ++i) {
+        if (removed[i]) continue;
+        active_indices.push_back(i);
+        if (runs.empty() || runs.back().level != levels[i]) {
+            runs.push_back(LevelRun{{i}, levels[i]});
+        } else {
+            runs.back().indices.push_back(i);
+        }
+        run_of[i] = runs.size() - 1u;
+    }
+
+    // Match isolate initiators to their closing PDI in logical order
+    std::vector<std::size_t> match_pdi(m, SIZE_MAX);
+    std::vector<std::size_t> match_init(m, SIZE_MAX);
     {
-        struct StackEntry {
-            std::size_t idx;
-            char32_t expected_close;
-        };
-        std::vector<StackEntry> stack;
-        std::vector<std::pair<std::size_t, std::size_t>> pairs;
-        for (std::size_t i = 0; i < n; ++i) {
-            if (cls[i] != BidiClass::ON) continue;
-            char32_t close_cp = 0;
-            if (is_open_bracket(codepoints[i], close_cp)) {
-                if (stack.size() < 63u) stack.push_back({i, close_cp});
-            } else if (is_close_bracket(codepoints[i])) {
-                for (std::size_t s = stack.size(); s > 0u; --s) {
-                    if (stack[s - 1u].expected_close == codepoints[i]) {
-                        pairs.push_back({stack[s - 1u].idx, i});
-                        stack.resize(s - 1u);
-                        break;
-                    }
+        std::vector<std::size_t> iso_stack;
+        for (std::size_t idx : active_indices) {
+            if (is_isolate_initiator(orig_cls[idx])) {
+                iso_stack.push_back(idx);
+            } else if (orig_cls[idx] == BidiClass::PDI && !iso_stack.empty()) {
+                const std::size_t init = iso_stack.back();
+                iso_stack.pop_back();
+                if (levels[init] == levels[idx]) {
+                    match_pdi[init] = idx;
+                    match_init[idx] = init;
                 }
-            }
-        }
-        std::sort(pairs.begin(), pairs.end(), [](auto a, auto b) { return a.first < b.first; });
-        const BidiClass embed_dir = sos;
-        const BidiClass opp_dir = (embed_dir == BidiClass::L) ? BidiClass::R : BidiClass::L;
-        for (const auto& [o, c] : pairs) {
-            bool found_embed = false;
-            bool found_opp = false;
-            for (std::size_t k = o + 1u; k < c; ++k) {
-                const BidiClass st =
-                    (cls[k] == BidiClass::EN || cls[k] == BidiClass::AN) ? BidiClass::R : cls[k];
-                if (st == embed_dir) {
-                    found_embed = true;
-                    break;
-                }
-                if (st == opp_dir) found_opp = true;
-            }
-            if (found_embed) {
-                cls[o] = embed_dir;
-                cls[c] = embed_dir;
-            } else if (found_opp) {
-                BidiClass ctx = sos;
-                for (std::size_t k = o; k > 0u; --k) {
-                    const BidiClass st = (cls[k - 1u] == BidiClass::EN || cls[k - 1u] == BidiClass::AN) ? BidiClass::R
-                                                                                                       : cls[k - 1u];
-                    if (st == BidiClass::L || st == BidiClass::R) {
-                        ctx = st;
-                        break;
-                    }
-                }
-                const BidiClass chosen = (ctx == opp_dir) ? opp_dir : embed_dir;
-                cls[o] = chosen;
-                cls[c] = chosen;
             }
         }
     }
 
-    // N1 & N2: Neutral and Isolate formatting resolution
-    for (std::size_t i = 0; i < n;) {
-        if (!is_ni(cls[i])) {
-            ++i;
-            continue;
+    // Precompute previous/next active index in paragraph for sos/eos computation
+    std::vector<std::size_t> prev_active(m, SIZE_MAX);
+    std::vector<std::size_t> next_active(m, SIZE_MAX);
+    for (std::size_t ai = 0; ai < active_indices.size(); ++ai) {
+        if (ai > 0u) prev_active[active_indices[ai]] = active_indices[ai - 1u];
+        if (ai + 1u < active_indices.size()) next_active[active_indices[ai]] = active_indices[ai + 1u];
+    }
+
+    struct IsolatingRunSeq {
+        std::vector<std::size_t> indices;
+        std::uint8_t level{0};
+        BidiClass sos{BidiClass::L};
+        BidiClass eos{BidiClass::L};
+    };
+    std::vector<IsolatingRunSeq> seqs;
+    for (std::size_t r = 0; r < runs.size(); ++r) {
+        const std::size_t first_in_run = runs[r].indices.front();
+        // Skip runs whose first character is a matched PDI (they are chained onto their initiator's sequence)
+        if (orig_cls[first_in_run] == BidiClass::PDI && match_init[first_in_run] != SIZE_MAX) continue;
+
+        IsolatingRunSeq seq{};
+        seq.level = runs[r].level;
+        std::size_t cur_r = r;
+        while (cur_r != SIZE_MAX) {
+            const auto& rv = runs[cur_r].indices;
+            seq.indices.insert(seq.indices.end(), rv.begin(), rv.end());
+            const std::size_t last = rv.back();
+            if (is_isolate_initiator(orig_cls[last]) && match_pdi[last] != SIZE_MAX) {
+                const std::size_t nr = run_of[match_pdi[last]];
+                if (nr != SIZE_MAX && nr != cur_r && runs[nr].level == seq.level) {
+                    cur_r = nr;
+                    continue;
+                }
+            }
+            break;
         }
-        std::size_t j = i;
-        while (j < n && is_ni(cls[j]))
-            ++j;
-        auto strong_of = [&](BidiClass b) noexcept -> BidiClass {
+        const std::size_t first_idx = seq.indices.front();
+        const std::size_t last_idx = seq.indices.back();
+        const std::uint8_t pred_lvl = (prev_active[first_idx] != SIZE_MAX) ? levels[prev_active[first_idx]] : base_level;
+        const bool unmatched_iso_end = is_isolate_initiator(orig_cls[last_idx]) && match_pdi[last_idx] == SIZE_MAX;
+        const std::uint8_t succ_lvl =
+            (!unmatched_iso_end && next_active[last_idx] != SIZE_MAX) ? levels[next_active[last_idx]] : base_level;
+        seq.sos = (std::max(pred_lvl, seq.level) & 1u) ? BidiClass::R : BidiClass::L;
+        seq.eos = (std::max(succ_lvl, seq.level) & 1u) ? BidiClass::R : BidiClass::L;
+        seqs.push_back(std::move(seq));
+    }
+
+    // Apply W1-W7, N0 (BD16), N1-N2, and I1-I2 per Isolating Run Sequence
+    for (const auto& seq : seqs) {
+        const std::size_t sn = seq.indices.size();
+        if (sn == 0u) continue;
+        const BidiClass embed_dir = (seq.level & 1u) ? BidiClass::R : BidiClass::L;
+        const BidiClass opp_dir = (embed_dir == BidiClass::L) ? BidiClass::R : BidiClass::L;
+
+        // W1: Nonspacing marks inherit preceding type (or ON after isolate initiator/PDI, or sos at sequence start)
+        for (std::size_t k = 0; k < sn; ++k) {
+            const std::size_t idx = seq.indices[k];
+            if (cls[idx] == BidiClass::NSM) {
+                if (k == 0u) {
+                    cls[idx] = seq.sos;
+                } else {
+                    const BidiClass prev_orig = orig_cls[seq.indices[k - 1u]];
+                    if (is_isolate_initiator(prev_orig) || prev_orig == BidiClass::PDI) {
+                        cls[idx] = BidiClass::ON;
+                    } else {
+                        cls[idx] = cls[seq.indices[k - 1u]];
+                    }
+                }
+            }
+        }
+
+        // W2: EN becomes AN if preceding strong type (L, R, AL) is AL
+        {
+            BidiClass last_strong = seq.sos;
+            for (std::size_t k = 0; k < sn; ++k) {
+                const std::size_t idx = seq.indices[k];
+                if (cls[idx] == BidiClass::L || cls[idx] == BidiClass::R || cls[idx] == BidiClass::AL) {
+                    last_strong = cls[idx];
+                } else if (cls[idx] == BidiClass::EN && last_strong == BidiClass::AL) {
+                    cls[idx] = BidiClass::AN;
+                }
+            }
+        }
+
+        // W3: Change all AL to R
+        for (std::size_t k = 0; k < sn; ++k) {
+            if (cls[seq.indices[k]] == BidiClass::AL) cls[seq.indices[k]] = BidiClass::R;
+        }
+
+        // W4: Single ES between EN and EN -> EN; single CS between two EN or two AN -> that type
+        for (std::size_t k = 1; k + 1u < sn; ++k) {
+            const std::size_t cur = seq.indices[k];
+            const BidiClass prev = cls[seq.indices[k - 1u]];
+            const BidiClass next = cls[seq.indices[k + 1u]];
+            if (cls[cur] == BidiClass::ES && prev == BidiClass::EN && next == BidiClass::EN) {
+                cls[cur] = BidiClass::EN;
+            } else if (cls[cur] == BidiClass::CS) {
+                if (prev == BidiClass::EN && next == BidiClass::EN) {
+                    cls[cur] = BidiClass::EN;
+                } else if (prev == BidiClass::AN && next == BidiClass::AN) {
+                    cls[cur] = BidiClass::AN;
+                }
+            }
+        }
+
+        // W5: Sequence of ET adjacent to EN changes to EN
+        for (std::size_t k = 0; k < sn;) {
+            if (cls[seq.indices[k]] != BidiClass::ET) {
+                ++k;
+                continue;
+            }
+            std::size_t j = k;
+            while (j < sn && cls[seq.indices[j]] == BidiClass::ET) ++j;
+            const bool adj_en = (k > 0u && cls[seq.indices[k - 1u]] == BidiClass::EN) ||
+                                (j < sn && cls[seq.indices[j]] == BidiClass::EN);
+            if (adj_en) {
+                for (std::size_t q = k; q < j; ++q) cls[seq.indices[q]] = BidiClass::EN;
+            }
+            k = j;
+        }
+
+        // W6: Remaining ES, ET, CS become ON
+        for (std::size_t k = 0; k < sn; ++k) {
+            BidiClass& c = cls[seq.indices[k]];
+            if (c == BidiClass::ES || c == BidiClass::ET || c == BidiClass::CS) c = BidiClass::ON;
+        }
+
+        // W7: EN changes to L if preceding strong type (L or R) is L (or sos == L)
+        {
+            BidiClass last_strong = seq.sos;
+            for (std::size_t k = 0; k < sn; ++k) {
+                const std::size_t idx = seq.indices[k];
+                if (cls[idx] == BidiClass::L || cls[idx] == BidiClass::R) {
+                    last_strong = cls[idx];
+                } else if (cls[idx] == BidiClass::EN && last_strong == BidiClass::L) {
+                    cls[idx] = BidiClass::L;
+                }
+            }
+        }
+
+        // N0: Paired Bracket Resolution (BD16 with 63-opener limit + trailing NSM update)
+        {
+            struct BracketEntry {
+                std::size_t seq_pos;
+                char32_t expected_close;
+            };
+            std::vector<BracketEntry> stack;
+            std::vector<std::pair<std::size_t, std::size_t>> pairs;
+            for (std::size_t k = 0; k < sn; ++k) {
+                const std::size_t idx = seq.indices[k];
+                if (cls[idx] != BidiClass::ON) continue;
+                const char32_t cp = codepoints[p_start + idx];
+                char32_t close_cp = 0;
+                if (is_open_bracket(cp, close_cp)) {
+                    if (stack.size() >= 63u) break; // BD16: stop on stack overflow
+                    stack.push_back(BracketEntry{k, close_cp});
+                } else if (is_close_bracket(cp)) {
+                    const char32_t canon_close = canonical_close_bracket(cp);
+                    for (std::size_t s = stack.size(); s > 0u; --s) {
+                        if (stack[s - 1u].expected_close == canon_close) {
+                            pairs.push_back({stack[s - 1u].seq_pos, k});
+                            stack.resize(s - 1u);
+                            break;
+                        }
+                    }
+                }
+            }
+            std::sort(pairs.begin(), pairs.end(), [](auto a, auto b) { return a.first < b.first; });
+            auto strong_n0 = [](BidiClass b) noexcept -> BidiClass {
+                return (b == BidiClass::EN || b == BidiClass::AN) ? BidiClass::R : b;
+            };
+            for (const auto& [o, c] : pairs) {
+                bool found_embed = false;
+                bool found_opp = false;
+                for (std::size_t k = o + 1u; k < c; ++k) {
+                    const BidiClass st = strong_n0(cls[seq.indices[k]]);
+                    if (st == embed_dir) {
+                        found_embed = true;
+                        break;
+                    }
+                    if (st == opp_dir) found_opp = true;
+                }
+                BidiClass chosen = BidiClass::ON;
+                if (found_embed) {
+                    chosen = embed_dir;
+                } else if (found_opp) {
+                    BidiClass ctx = seq.sos;
+                    for (std::size_t k = o; k > 0u; --k) {
+                        const BidiClass st = strong_n0(cls[seq.indices[k - 1u]]);
+                        if (st == BidiClass::L || st == BidiClass::R) {
+                            ctx = st;
+                            break;
+                        }
+                    }
+                    chosen = (ctx == opp_dir) ? opp_dir : embed_dir;
+                }
+                if (chosen != BidiClass::ON) {
+                    auto apply_with_nsm = [&](std::size_t pos) {
+                        cls[seq.indices[pos]] = chosen;
+                        for (std::size_t t = pos + 1u; t < sn; ++t) {
+                            if (orig_cls[seq.indices[t]] == BidiClass::NSM) {
+                                cls[seq.indices[t]] = chosen;
+                            } else {
+                                break;
+                            }
+                        }
+                    };
+                    apply_with_nsm(o);
+                    apply_with_nsm(c);
+                }
+            }
+        }
+
+        // N1 & N2: Neutral and Isolate formatting resolution
+        auto strong_of = [](BidiClass b) noexcept -> BidiClass {
             return (b == BidiClass::EN || b == BidiClass::AN) ? BidiClass::R : b;
         };
-        const BidiClass left_s = (i == 0u) ? sos : strong_of(cls[i - 1u]);
-        const BidiClass right_s = (j >= n) ? eos : strong_of(cls[j]);
-        const BidiClass resolved = (left_s == right_s && (left_s == BidiClass::L || left_s == BidiClass::R)) ? left_s : sos;
-        for (std::size_t k = i; k < j; ++k)
-            cls[k] = resolved;
-        i = j;
-    }
+        for (std::size_t k = 0; k < sn;) {
+            if (!is_ni(cls[seq.indices[k]])) {
+                ++k;
+                continue;
+            }
+            std::size_t j = k;
+            while (j < sn && is_ni(cls[seq.indices[j]])) ++j;
+            const BidiClass left_s = (k == 0u) ? seq.sos : strong_of(cls[seq.indices[k - 1u]]);
+            const BidiClass right_s = (j >= sn) ? seq.eos : strong_of(cls[seq.indices[j]]);
+            const BidiClass resolved =
+                (left_s == right_s && (left_s == BidiClass::L || left_s == BidiClass::R)) ? left_s : embed_dir;
+            for (std::size_t q = k; q < j; ++q) cls[seq.indices[q]] = resolved;
+            k = j;
+        }
 
-    // I1 & I2: Implicit levels
-    std::vector<std::uint8_t> levels(n, base_level);
-    for (std::size_t i = 0; i < n; ++i) {
-        if ((base_level & 1u) == 0u) {
-            if (cls[i] == BidiClass::R)
-                levels[i] = static_cast<std::uint8_t>(base_level + 1u);
-            else if (cls[i] == BidiClass::AN || cls[i] == BidiClass::EN)
-                levels[i] = static_cast<std::uint8_t>(base_level + 2u);
-        } else {
-            if (cls[i] == BidiClass::L || cls[i] == BidiClass::EN || cls[i] == BidiClass::AN)
-                levels[i] = static_cast<std::uint8_t>(base_level + 1u);
+        // I1 & I2: Implicit levels
+        for (std::size_t k = 0; k < sn; ++k) {
+            const std::size_t idx = seq.indices[k];
+            if ((seq.level & 1u) == 0u) {
+                if (cls[idx] == BidiClass::R)
+                    levels[idx] = static_cast<std::uint8_t>(seq.level + 1u);
+                else if (cls[idx] == BidiClass::AN || cls[idx] == BidiClass::EN)
+                    levels[idx] = static_cast<std::uint8_t>(seq.level + 2u);
+            } else {
+                if (cls[idx] == BidiClass::L || cls[idx] == BidiClass::EN || cls[idx] == BidiClass::AN)
+                    levels[idx] = static_cast<std::uint8_t>(seq.level + 1u);
+            }
         }
     }
 
-    // L1: Reset trailing whitespace / segment/paragraph separators at end of line to paragraph level
-    for (std::size_t i = n; i > 0u; --i) {
-        const BidiClass oc = orig_cls[i - 1u];
-        if (oc == BidiClass::WS || oc == BidiClass::S || oc == BidiClass::B) {
-            levels[i - 1u] = base_level;
+    // L1: Reset segment separators (S), paragraph separators (B), and any sequence of whitespace/isolates
+    // preceding S, B, or end-of-line to paragraph embedding level (skipping X9-removed formatting chars).
+    for (std::size_t i = 0; i < m; ++i) {
+        if (orig_cls[i] == BidiClass::S || orig_cls[i] == BidiClass::B) {
+            levels[i] = base_level;
+            for (std::size_t k = i; k > 0u; --k) {
+                if (is_l1_resettable(orig_cls[k - 1u])) {
+                    if (!removed[k - 1u]) levels[k - 1u] = base_level;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    for (std::size_t k = m; k > 0u; --k) {
+        if (is_l1_resettable(orig_cls[k - 1u])) {
+            if (!removed[k - 1u]) levels[k - 1u] = base_level;
         } else {
             break;
         }
     }
 
-    std::uint8_t max_level = base_level;
-    for (std::size_t i = 0; i < n; ++i) {
-        out[i].logical_index = i;
-        out[i].level = levels[i];
-        out[i].mirrored = ((levels[i] & 1u) != 0u) && (bidi_mirror_bracket(codepoints[i]) != codepoints[i]);
-        max_level = std::max(max_level, levels[i]);
+    // Record logical-order resolved levels (-1 for X9-removed characters) if requested
+    if (resolved_levels_out != nullptr) {
+        for (std::size_t i = 0; i < m; ++i) {
+            (*resolved_levels_out)[p_start + i] = removed[i] ? static_cast<std::int16_t>(-1)
+                                                             : static_cast<std::int16_t>(levels[i]);
+        }
     }
 
-    // L2: Reverse contiguous runs at each level from max_level down to 1
-    for (int lvl = static_cast<int>(max_level); lvl >= 1; --lvl) {
-        std::size_t i = 0;
-        while (i < n) {
-            if (static_cast<int>(out[i].level) >= lvl) {
-                std::size_t j = i;
-                while (j < n && static_cast<int>(out[j].level) >= lvl)
-                    ++j;
-                std::reverse(out.begin() + static_cast<std::ptrdiff_t>(i),
-                             out.begin() + static_cast<std::ptrdiff_t>(j));
-                i = j;
-            } else {
-                ++i;
+    // Collect non-X9-removed units in paragraph and apply L2 reordering + L4 mirroring
+    std::vector<BidiResolvedUnit> p_vis;
+    p_vis.reserve(active_indices.size());
+    std::uint8_t max_level = 0u;
+    std::uint8_t lowest_odd = 255u;
+    for (std::size_t idx : active_indices) {
+        const std::size_t g_idx = p_start + idx;
+        const std::uint8_t lvl = levels[idx];
+        BidiResolvedUnit u{};
+        u.logical_index = g_idx;
+        u.level = lvl;
+        u.mirrored = ((lvl & 1u) != 0u) && (bidi_mirror_bracket(codepoints[g_idx]) != codepoints[g_idx]);
+        p_vis.push_back(u);
+        max_level = std::max(max_level, lvl);
+        if ((lvl & 1u) != 0u) lowest_odd = std::min(lowest_odd, lvl);
+    }
+
+    if (lowest_odd <= max_level) {
+        for (int lvl = static_cast<int>(max_level); lvl >= static_cast<int>(lowest_odd); --lvl) {
+            std::size_t i = 0;
+            while (i < p_vis.size()) {
+                if (static_cast<int>(p_vis[i].level) >= lvl) {
+                    std::size_t j = i;
+                    while (j < p_vis.size() && static_cast<int>(p_vis[j].level) >= lvl) ++j;
+                    std::reverse(p_vis.begin() + static_cast<std::ptrdiff_t>(i),
+                                 p_vis.begin() + static_cast<std::ptrdiff_t>(j));
+                    i = j;
+                } else {
+                    ++i;
+                }
             }
         }
+    }
+
+    visual_out.insert(visual_out.end(), p_vis.begin(), p_vis.end());
+}
+
+} // namespace
+
+std::vector<BidiResolvedUnit> resolve_bidi(const std::vector<char32_t>& codepoints, int paragraph_level,
+                                           std::vector<std::int16_t>* resolved_levels_out) {
+    const std::size_t n = codepoints.size();
+    std::vector<BidiResolvedUnit> out;
+    if (resolved_levels_out != nullptr) resolved_levels_out->assign(n, -1);
+    if (n == 0u) return out;
+    out.reserve(n);
+
+    std::vector<BidiClass> orig_cls(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        orig_cls[i] = classify_bidi(codepoints[i]);
+    }
+
+    // P1: Split text into paragraphs terminated by B (keeping CRLF pairs together)
+    std::size_t p_start = 0u;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (orig_cls[i] == BidiClass::B) {
+            if (codepoints[i] == U'\r' && i + 1u < n && codepoints[i + 1u] == U'\n') {
+                ++i;
+            }
+            resolve_bidi_paragraph(codepoints, orig_cls, p_start, i + 1u, paragraph_level, resolved_levels_out, out);
+            p_start = i + 1u;
+        }
+    }
+    if (p_start < n) {
+        resolve_bidi_paragraph(codepoints, orig_cls, p_start, n, paragraph_level, resolved_levels_out, out);
     }
     return out;
 }
@@ -1062,11 +1579,12 @@ std::vector<ShapedGlyph> GlyphAtlas512::shape_and_layout_utf8(std::string_view u
         unit_cps.push_back(u.cp);
     const auto resolved = resolve_bidi(unit_cps, paragraph_level);
 
-    // 4. Pack glyphs into 512x512 R8_UNORM atlas and emit ShapedGlyphs in visual order
+    // 4. Pack glyphs into 512x512 R8_UNORM atlas and emit ShapedGlyphs in visual order (skipping invisible Bidi controls)
     std::vector<ShapedGlyph> out;
     out.reserve(resolved.size());
     for (const auto& ru : resolved) {
         const auto& u = units[ru.logical_index];
+        if (!u.is_lam_alef && is_invisible_bidi_control(u.cp)) continue;
         const char32_t vis_cp = ru.mirrored ? bidi_mirror_bracket(u.cp) : u.cp;
         const char32_t vis_glyph_cp = u.is_lam_alef ? u.glyph_cp : vis_cp;
         const auto rect = ensure_glyph_cached(GlyphKey{vis_glyph_cp, static_cast<std::uint8_t>(u.form), u.is_lam_alef});

@@ -182,20 +182,29 @@ struct LatinDecomposition {
 [[nodiscard]] LatinDecomposition decompose_latin_codepoint(char32_t cp) noexcept;
 
 enum class BidiClass : std::uint8_t {
-    L = 0,   // Left-to-Right (Latin, etc.)
-    R = 1,   // Right-to-Left (Hebrew, etc.)
-    AL = 2,  // Arabic Letter
-    EN = 3,  // European Number ('0'..'9')
-    ES = 4,  // European Separator ('+', '-')
-    ET = 5,  // European Terminator ('%', '$', '#')
-    AN = 6,  // Arabic Number (U+0660..U+0669)
-    CS = 7,  // Common Separator (',', '.', ':')
-    NSM = 8, // Nonspacing Mark (Arabic tashkeel, combining marks)
-    BN = 9,  // Boundary Neutral
-    B = 10,  // Paragraph Separator
-    S = 11,  // Segment Separator (Tab)
-    WS = 12, // Whitespace
-    ON = 13, // Other Neutral (punctuation, symbols, brackets)
+    L = 0,    // Left-to-Right (Latin, LRM, etc.)
+    R = 1,    // Right-to-Left (Hebrew, RLM, etc.)
+    AL = 2,   // Arabic Letter (Arabic, ALM)
+    EN = 3,   // European Number ('0'..'9', U+06F0..U+06F9)
+    ES = 4,   // European Separator ('+', '-', U+2212)
+    ET = 5,   // European Terminator ('%', '$', '#', U+00B0, U+00B1, U+066A)
+    AN = 6,   // Arabic Number (U+0600..U+0605, U+0660..U+0669, U+066B, U+066C)
+    CS = 7,   // Common Separator (',', '.', ':', '/', U+00A0, U+060C)
+    NSM = 8,  // Nonspacing Mark (combining marks, Arabic/Hebrew diacritics)
+    BN = 9,   // Boundary Neutral (C0/C1 controls, ZWSP/ZWNJ/ZWJ, BOM)
+    B = 10,   // Paragraph Separator ('\n', '\r', U+0085, U+2029)
+    S = 11,   // Segment Separator ('\t', U+000B, U+001F)
+    WS = 12,  // Whitespace (' ', U+2000..U+200A, U+3000)
+    ON = 13,  // Other Neutral (punctuation, symbols, brackets)
+    LRE = 14, // U+202A Left-to-Right Embedding
+    LRO = 15, // U+202D Left-to-Right Override
+    RLE = 16, // U+202B Right-to-Left Embedding
+    RLO = 17, // U+202E Right-to-Left Override
+    PDF = 18, // U+202C Pop Directional Format
+    LRI = 19, // U+2066 Left-to-Right Isolate
+    RLI = 20, // U+2067 Right-to-Left Isolate
+    FSI = 21, // U+2068 First Strong Isolate
+    PDI = 22, // U+2069 Pop Directional Isolate
 };
 
 struct BidiResolvedUnit {
@@ -207,10 +216,12 @@ struct BidiResolvedUnit {
 [[nodiscard]] BidiClass classify_bidi(char32_t cp) noexcept;
 [[nodiscard]] char32_t bidi_mirror_bracket(char32_t cp) noexcept;
 
-// Full UAX #9 Bidirectional Algorithm (P2/P3, W1-W7, N0-N2, I1-I2, L1, L2, L4) (§14.5)
+// Full UAX #9 Bidirectional Algorithm (P1-P3, X1-X10, W1-W7, N0 [BD16], N1-N2, I1-I2, L1-L4) (§14.5)
 // paragraph_level: 0 = explicit LTR, 1 = explicit RTL, -1 = auto via P2/P3 first strong character.
+// resolved_levels_out (optional): logical-order resolved embedding level per input codepoint (-1 for X9-removed).
 [[nodiscard]] std::vector<BidiResolvedUnit> resolve_bidi(const std::vector<char32_t>& codepoints,
-                                                         int paragraph_level = -1);
+                                                         int paragraph_level = -1,
+                                                         std::vector<std::int16_t>* resolved_levels_out = nullptr);
 
 enum class ArabicJoinForm : std::uint8_t {
     Isolated = 0,
