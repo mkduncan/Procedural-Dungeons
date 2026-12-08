@@ -776,7 +776,7 @@ jobs:
       - name: Configure and build full suite with ThreadSanitizer
         run: |
           cmake -B build/tsan -G Ninja \
-            -DCMAKE_BUILD_TYPE=Dev \
+            -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer" \

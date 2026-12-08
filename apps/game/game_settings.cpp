@@ -16,7 +16,9 @@ namespace {
 
 struct RebindSlotInfo {
     const char* label;
-    std::uint8_t config::InputBindings::* member;
+    // clang-format off
+    std::uint8_t config::InputBindings::*member;
+    // clang-format on
 };
 
 constexpr std::array<RebindSlotInfo, 14> kRebindSlots{{

@@ -513,19 +513,22 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
             vkCmdSetViewport(s.cmd_buf, 0, 1, &main_vp);
             vkCmdSetScissor(s.cmd_buf, 0, 1, &main_sc);
-            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0,
-                                    nullptr);
-            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, sizeof(PushConstants), &frame.push);
             vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
 
             // 2a. Vertex-only Depth Pre-Pass: primes Hi-Z so occluded cavern chunks & backfaces execute zero fragment
-            // ops.
+            // ops. Push constants after binding each pipeline so drivers (including Mesa Lavapipe) always refresh
+            // stage-specific push constant blocks when switching from a vertex-only to a vertex+fragment pipeline.
             vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.depth_prepass_pipeline);
+            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(PushConstants), &frame.push);
             emit_scene_draws();
 
             // 2b. Full Cook-Torrance GGX Shading Pass at 1.0x fragment overdraw (depthCompareOp = LESS_OR_EQUAL).
             vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipeline);
+            vkCmdBindDescriptorSets(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.main_pipe_layout, 0, 1, &s.main_ds, 0,
+                                    nullptr);
+            vkCmdPushConstants(s.cmd_buf, s.main_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(PushConstants), &frame.push);
             emit_scene_draws();
         }
         if (s.ts_query_pool) {

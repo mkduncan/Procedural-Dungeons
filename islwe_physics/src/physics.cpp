@@ -703,8 +703,9 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
 
             const std::int64_t hy_mm = (b.shape == RigidShapeKind::Sphere) ? b.half_extents_mm.x : b.half_extents_mm.y;
             const std::int64_t bot_y_um = pos_um[i].y - hy_mm * 1000LL;
-            const std::int64_t wy_um = water_y_mm * 1000LL;
-            const bool in_water = (water_y_mm > kFloorNotFoundMm / 2) && (bot_y_um < wy_um);
+            const bool has_water_plane = (water_y_mm > kFloorNotFoundMm / 2) && (water_y_mm < (INT64_MAX / 1000LL));
+            const std::int64_t wy_um = has_water_plane ? (water_y_mm * 1000LL) : 0LL;
+            const bool in_water = has_water_plane && (bot_y_um < wy_um);
             if (in_water) {
                 const std::int64_t span_y = std::max<std::int64_t>(2LL, hy_mm * 2LL);
                 const std::int64_t sub_mm = std::clamp<std::int64_t>((wy_um - bot_y_um + 500LL) / 1000LL, 0LL, span_y);

@@ -280,13 +280,17 @@ void gate_1_crypto_math_config() {
                 CHECK(accum == ref_accum);
             }
 
-            // Exception propagation without hanging or std::terminate
+            // Exception propagation without hanging or std::terminate (uses a lightweight std::exception subclass
+            // rather than std::runtime_error to avoid Ubuntu 24.04 libc++abi __libcpp_refstring ASan mismatch).
+            struct WorkerTestFault final : std::exception {
+                const char* what() const noexcept override { return "intentional_worker_fault"; }
+            };
             bool caught = false;
             try {
                 js.parallel_for_deterministic(64u, [](std::size_t idx) {
-                    if (idx == 19u) throw std::runtime_error("intentional_worker_fault");
+                    if (idx == 19u) throw WorkerTestFault{};
                 });
-            } catch (const std::runtime_error& ex) {
+            } catch (const WorkerTestFault& ex) {
                 caught = (std::string(ex.what()) == "intentional_worker_fault");
             }
             CHECK_MSG(caught, "JobSystem failed to propagate exception cleanly for workers=" + std::to_string(tc));

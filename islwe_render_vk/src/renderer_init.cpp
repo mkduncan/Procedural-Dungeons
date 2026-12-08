@@ -619,7 +619,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         main_deps[1].dstStageMask =
             opts.offscreen ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
         main_deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        main_deps[1].dstAccessMask = opts.offscreen ? VK_ACCESS_TRANSFER_READ_BIT : 0u;
+        main_deps[1].dstAccessMask =
+            opts.offscreen ? static_cast<VkAccessFlags>(VK_ACCESS_TRANSFER_READ_BIT) : VkAccessFlags{0u};
 
         auto mrpi = vk_init<VkRenderPassCreateInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO);
         mrpi.attachmentCount = 2u;
