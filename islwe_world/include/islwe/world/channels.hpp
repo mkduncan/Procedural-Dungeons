@@ -230,6 +230,13 @@ struct CarvedStele {
     std::string inscription;
 };
 
+struct ShoringPostRecord {
+    StableId id{};
+    ChunkCoord3D chunk{};
+    Vec3Mm base_mm{};
+    std::int64_t ceil_y_mm{0};
+};
+
 struct PersistentDeltaChannel {
     std::map<ChunkCoord3D, std::vector<geometry::SdfEditDelta>> sdf_edits;
     std::map<StableId, std::uint16_t> sluice_apertures;
@@ -237,6 +244,7 @@ struct PersistentDeltaChannel {
     std::vector<ChalkBlaze> chalk_blazes;
     std::vector<GuidelineAnchor> guidelines;
     std::vector<CarvedStele> stelae;
+    std::vector<ShoringPostRecord> shoring_posts;
     std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> undo_stack;
     std::vector<std::pair<ChunkCoord3D, geometry::SdfEditDelta>> redo_stack;
 };

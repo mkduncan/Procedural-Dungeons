@@ -1433,6 +1433,11 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             chalk_blazes_.clear();
             guideline_anchors_.clear();
             shoring_posts_.clear();
+            explored_nodes_.clear();
+            has_breadcrumb_ = false;
+            beacon_active_ = false;
+            beacon_path_mm_.clear();
+            beacon_path_length_m_ = 0.0f;
             chunk_excavations_.clear();
             chunk_shoring_count_.clear();
             chunk_collapsed_.clear();
@@ -1497,55 +1502,85 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                     }
                 }
             }
-            // Restore placed timber shoring posts & counts from authoritative Rho.spans (AP2-D24)
-            for (const auto& sp : w.Rho.spans) {
-                if (sp.shoring_support_mm > 600) {
-                    const std::uint32_t posts =
-                        static_cast<std::uint32_t>(std::max<std::int32_t>(1, (sp.shoring_support_mm - 600 + 600) / 1200));
-                    chunk_shoring_count_[sp.chunk] = std::max(chunk_shoring_count_[sp.chunk], posts);
-                    if (shoring_posts_.size() < 64u) {
-                        const Vec3Mm base_mm{sp.center_mm.x, sp.center_mm.y - 3800LL, sp.center_mm.z};
-                        shoring_posts_.push_back(TimberShoringPost{sp.chunk, base_mm, sp.center_mm.y + 800LL});
-                    }
+            // Restore ONLY explicitly player-placed timber shoring posts from authoritative Dcal.shoring_posts (N1).
+            // Never fabricate posts from genesis/Delver-mine Rho.spans shoring_support_mm.
+            for (const auto& sp : w.Dcal.shoring_posts) {
+                if (shoring_posts_.size() < 64u) {
+                    shoring_posts_.push_back(TimberShoringPost{sp.chunk, sp.base_mm, sp.ceil_y_mm});
+                }
+                ++chunk_shoring_count_[sp.chunk];
+            }
+            // Restore breadcrumb and explored chunk graph ONLY from the player's AgentKnowledge in Kappa (N2).
+            // Never merge NPC agents' visited chunks and restore recorded player positions instead of synthetic centers.
+            ObjectId player_id{1ull, 1ull};
+            for (const auto& ent : w.E.entities) {
+                if (ent.kind == world::EntityKind::Player) {
+                    player_id = ent.id;
+                    break;
                 }
             }
-            // Restore breadcrumb and explored chunk graph from authoritative Kappa (AP2-D24)
             constexpr StableId kBreadcrumbSubj{0xB4EAD001ull, 1ull};
-            std::set<ChunkCoord3D> auth_explored;
-            for (const auto& [aid, ak] : w.Kappa.agent_knowledge) {
-                (void)aid;
-                for (const auto& vc : ak.visited_chunks) auth_explored.insert(vc);
-                for (const auto& bl : ak.beliefs) {
+            constexpr std::uint64_t kExploredPosHi = 0xE7C00001ull;
+            if (auto kit = w.Kappa.agent_knowledge.find(player_id); kit != w.Kappa.agent_knowledge.end()) {
+                const auto& pak = kit->second;
+                std::map<ChunkCoord3D, Vec3Mm> recorded_pos_by_chunk;
+                for (const auto& bl : pak.beliefs) {
                     if (bl.subject_id == kBreadcrumbSubj && !bl.claim.empty()) {
                         const std::size_t c1 = bl.claim.find(',');
-                        const std::size_t c2 = (c1 != std::string::npos) ? bl.claim.find(',', c1 + 1u) : std::string::npos;
+                        const std::size_t c2 =
+                            (c1 != std::string::npos) ? bl.claim.find(',', c1 + 1u) : std::string::npos;
                         if (c1 != std::string::npos && c2 != std::string::npos) {
                             std::int64_t bx = 0, by = 0, bz = 0;
-                            (void)std::from_chars(bl.claim.data(), bl.claim.data() + c1, bx);
-                            (void)std::from_chars(bl.claim.data() + c1 + 1u, bl.claim.data() + c2, by);
-                            (void)std::from_chars(bl.claim.data() + c2 + 1u, bl.claim.data() + bl.claim.size(), bz);
-                            has_breadcrumb_ = true;
-                            breadcrumb_chunk_ = bl.believed_chunk;
-                            breadcrumb_mm_ = Vec3Mm{bx, by, bz};
+                            auto r1 = std::from_chars(bl.claim.data(), bl.claim.data() + c1, bx);
+                            auto r2 = std::from_chars(bl.claim.data() + c1 + 1u, bl.claim.data() + c2, by);
+                            auto r3 = std::from_chars(bl.claim.data() + c2 + 1u, bl.claim.data() + bl.claim.size(), bz);
+                            if (r1.ec == std::errc{} && r2.ec == std::errc{} && r3.ec == std::errc{}) {
+                                has_breadcrumb_ = true;
+                                breadcrumb_chunk_ = bl.believed_chunk;
+                                breadcrumb_mm_ = Vec3Mm{bx, by, bz};
+                            }
+                        }
+                    } else if (bl.subject_id.hi == kExploredPosHi && bl.claim.starts_with("explored_pos:")) {
+                        const std::string_view sv(bl.claim.data() + 13u, bl.claim.size() - 13u);
+                        const std::size_t c1 = sv.find(',');
+                        const std::size_t c2 =
+                            (c1 != std::string_view::npos) ? sv.find(',', c1 + 1u) : std::string_view::npos;
+                        if (c1 != std::string_view::npos && c2 != std::string_view::npos) {
+                            std::int64_t ex = 0, ey = 0, ez = 0;
+                            auto r1 = std::from_chars(sv.data(), sv.data() + c1, ex);
+                            auto r2 = std::from_chars(sv.data() + c1 + 1u, sv.data() + c2, ey);
+                            auto r3 = std::from_chars(sv.data() + c2 + 1u, sv.data() + sv.size(), ez);
+                            if (r1.ec == std::errc{} && r2.ec == std::errc{} && r3.ec == std::errc{}) {
+                                recorded_pos_by_chunk[bl.believed_chunk] = Vec3Mm{ex, ey, ez};
+                            }
                         }
                     }
                 }
-            }
-            for (const auto& ec : auth_explored) {
-                bool present = false;
-                for (const auto& nd : explored_nodes_) {
-                    const ChunkCoord3D nc{floor_div(nd.pos_mm.x, kChunkExtentMm), floor_div(nd.pos_mm.y, kChunkExtentMm),
-                                          floor_div(nd.pos_mm.z, kChunkExtentMm)};
-                    if (nc == ec) {
-                        present = true;
-                        break;
+                for (const auto& ec : pak.visited_chunks) {
+                    if (explored_nodes_.size() >= 4096u) break;
+                    bool present = false;
+                    for (const auto& nd : explored_nodes_) {
+                        const ChunkCoord3D nc{floor_div(nd.pos_mm.x, kChunkExtentMm),
+                                              floor_div(nd.pos_mm.y, kChunkExtentMm),
+                                              floor_div(nd.pos_mm.z, kChunkExtentMm)};
+                        if (nc == ec) {
+                            present = true;
+                            break;
+                        }
                     }
-                }
-                if (!present && explored_nodes_.size() < 4096u) {
-                    ExploredNavNode gn{};
-                    gn.pos_mm = Vec3Mm{ec.x * kChunkExtentMm + 16'384LL, ec.y * kChunkExtentMm + 12'000LL,
-                                       ec.z * kChunkExtentMm + 16'384LL};
-                    explored_nodes_.push_back(std::move(gn));
+                    if (!present) {
+                        ExploredNavNode gn{};
+                        if (auto pit = recorded_pos_by_chunk.find(ec); pit != recorded_pos_by_chunk.end()) {
+                            gn.pos_mm = pit->second;
+                        } else if (has_breadcrumb_ && breadcrumb_chunk_ == ec) {
+                            gn.pos_mm = breadcrumb_mm_;
+                        } else {
+                            // Legacy WLD3 fallback without recorded_pos: place on walkable chunk floor, never rock center
+                            gn.pos_mm = Vec3Mm{ec.x * kChunkExtentMm + 16'384LL, ec.y * kChunkExtentMm + 10'900LL,
+                                               ec.z * kChunkExtentMm + 16'384LL};
+                        }
+                        explored_nodes_.push_back(std::move(gn));
+                    }
                 }
             }
         }
@@ -1622,13 +1657,25 @@ std::vector<ChunkCoord3D> InfiniteWorldStreamer::snapshot_visited_chunks() const
     std::set<ChunkCoord3D> uniq;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        uniq.insert(origin_chunk_);
         for (const auto& nd : explored_nodes_) {
             uniq.insert(ChunkCoord3D{floor_div(nd.pos_mm.x, kChunkExtentMm), floor_div(nd.pos_mm.y, kChunkExtentMm),
                                      floor_div(nd.pos_mm.z, kChunkExtentMm)});
         }
     }
     return std::vector<ChunkCoord3D>(uniq.begin(), uniq.end());
+}
+
+std::vector<TimberShoringPost> InfiniteWorldStreamer::snapshot_shoring_posts() const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    return shoring_posts_;
+}
+
+std::vector<Vec3Mm> InfiniteWorldStreamer::snapshot_explored_node_positions() const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    std::vector<Vec3Mm> out;
+    out.reserve(explored_nodes_.size());
+    for (const auto& nd : explored_nodes_) out.push_back(nd.pos_mm);
+    return out;
 }
 
 Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh) {

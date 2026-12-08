@@ -2134,7 +2134,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 std::filesystem::remove(rt_path, rt_ec);
             }
 
-            // H. AP2-D24: Full active-play save -> restart -> load round-trip across authoritative channels & streamer
+            // H. AP2-D24 + N1 + N2 + N12: Active-play save -> restart -> load round-trip (zero inject-on-failure fallbacks)
             {
                 auto rules_d24 = *config::resolve_rule_stack("default", seed);
                 world::World w1 = world::World::create(seed, rules_d24);
@@ -2144,77 +2144,117 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 float sx = 16.384f, sy = 12.4f, sz = 16.384f;
                 st_d1.teleport_to_chunk(0, 0, 0, sx, sy, sz, true);
                 st_d1.sync_chunk_to_world(w1, ChunkCoord3D{0, 0, 0});
+                st_d1.sync_chunk_to_world(w1, ChunkCoord3D{1, 0, 0}); // Delver mine span (shoring_support_mm = 1200)
 
-                runtime::FpsControllerState c1{};
-                // 1. Place checkpoint breadcrumb & explored graph node (Kappa)
-                const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
-                CHECK(bc1.placed);
-                // 2. Place chalk blaze (Dcal.chalk_blazes)
-                bool blazed = false;
-                for (float dx : {1.0f, -1.0f, 0.0f}) {
-                    for (float dz : {0.0f, 1.0f, -1.0f}) {
-                        if (dx == 0.0f && dz == 0.0f) continue;
-                        if (st_d1.place_chalk_blaze(sx, sy, sz, dx, 0.0f, dz, 2u)) {
-                            blazed = true;
-                            break;
+                // N1 & N2 pre-check: fresh world with genesis/Delver-mine Rho.spans & NPC 0 visited chunks
+                // MUST restore ZERO player shoring posts and ZERO player explored chunks!
+                const runtime::FpsControllerState c_probe{};
+                const float sf_before_fresh_save =
+                    st_d1.sample_local_environment(sx, sy, sz, c_probe, 0.0f).safety_factor;
+                const auto fresh_path = std::filesystem::temp_directory_path() / "islwe_gate3_n1_n2_fresh.islwe";
+                std::error_code d24_ec;
+                std::filesystem::remove(fresh_path, d24_ec);
+                {
+                    auto sc_f = persistence::SaveContainer::create_new(fresh_path, w1.Omega.world_id, seed);
+                    CHECK(sc_f.has_value() && sc_f->save_world_snapshot(w1, true).has_value());
+                    auto ro_f = persistence::SaveContainer::open_existing(fresh_path);
+                    CHECK(ro_f.has_value());
+                    if (ro_f) {
+                        auto lw_f = ro_f->load_world_snapshot();
+                        CHECK(lw_f.has_value());
+                        if (lw_f) {
+                            runtime::InfiniteWorldStreamer st_f(seed, 0u);
+                            st_f.set_attached_world(&*lw_f);
+                            float fx = sx, fy = sy, fz = sz;
+                            st_f.teleport_to_chunk(0, 0, 0, fx, fy, fz, true);
+                            st_f.sync_world_edits_from_dcal(*lw_f, true);
+                            CHECK_MSG(st_f.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 0u &&
+                                          st_f.shoring_post_count(ChunkCoord3D{1, 0, 0}) == 0u &&
+                                          st_f.snapshot_shoring_posts().empty(),
+                                      "N1 regression: phantom timber shoring posts appeared after loading unshored world!");
+                            const float sf_after_fresh_load =
+                                st_f.sample_local_environment(fx, fy, fz, c_probe, 0.0f).safety_factor;
+                            CHECK_MSG(std::fabs(sf_after_fresh_load - sf_before_fresh_save) < 1e-4f,
+                                      "N1 regression: Hoek-Brown SF changed after save/load with zero player shoring!");
+                            CHECK_MSG(st_f.snapshot_visited_chunks().empty(),
+                                      "N2 regression: NPC Kappa visited_chunks leaked into player explored graph!");
                         }
                     }
-                    if (blazed) break;
                 }
-                if (!blazed) {
-                    simulation::apply_recorded_command(
-                        w1, simulation::RecordedCommand{{}, "blaze", 16'000, 12'400, 16'000, 0, {0, 0, 0}, "SUMP"});
+                std::filesystem::remove(fresh_path, d24_ec);
+
+                runtime::FpsControllerState c1{};
+                // 1. Record player exploration at a real open-air point in (0,0,0) (which NPC 0 ALSO knows; guards N2)
+                const float exp_lx = sx + 0.75f, exp_ly = sy, exp_lz = sz - 0.50f;
+                st_d1.record_player_exploration(exp_lx, exp_ly, exp_lz, c1, 0.0f, false);
+                const Vec3Mm expected_exp_mm{
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(exp_lx) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(exp_ly - c1.eye_height_m + 0.30f) * 1000.0)),
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(exp_lz) * 1000.0))};
+                const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
+                CHECK(bc1.placed);
+
+                // 2. Place chalk blaze via real game handler (scan to actual wall inside chunk (0,0,0); zero fallback!)
+                bool blazed = false;
+                for (float d = 0.5f; d <= 14.0f && !blazed; d += 0.5f) {
+                    if (st_d1.eval_local_sdf(sx + d, sy, sz) >= 0.0f) {
+                        const float stand_x = sx + std::max(0.0f, d - 1.5f);
+                        blazed = st_d1.place_chalk_blaze(stand_x, sy, sz, 1.0f, 0.0f, 0.0f, 2u);
+                        break;
+                    }
                 }
+                CHECK_MSG(blazed, "3.26H: real place_chalk_blaze handler must succeed on a real wall (no fallback)");
+
                 // 3. Anchor steel piton guideline (Dcal.guidelines)
                 std::int32_t rope_mm = 100'000;
                 CHECK(st_d1.anchor_guideline_piton(sx, sy, sz, 0.0f, 0.0f, -1.0f, &rope_mm));
-                // 4. Erect timber shoring post (Rho.spans)
-                bool shored = st_d1.erect_timber_shoring(sx, sy, sz, 0.0f, -1.0f);
-                if (!shored) {
-                    simulation::apply_recorded_command(w1, simulation::RecordedCommand{{}, "shore", 1'200, 0, 0, 0, {0, 0, 0}, {}});
-                }
+
+                // 4. Erect exactly ONE player timber shoring post via real handler (zero fallback!)
+                CHECK_MSG(st_d1.erect_timber_shoring(sx, sy, sz, 0.0f, -1.0f),
+                          "3.26H: real erect_timber_shoring handler must succeed (no fallback)");
+                const auto placed_posts = st_d1.snapshot_shoring_posts();
+                CHECK_MSG(placed_posts.size() == 1u && st_d1.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 1u,
+                          "3.26H: expected exactly 1 player-placed shoring post");
+
                 // 5. Toggle sluice gate (Dcal.sluice_apertures + Hcal)
                 CHECK(st_d1.toggle_nearest_sluice(sx, sy, sz));
-                // 6. Toggle a portcullis/mechanism & collect an active entity across loaded 3x3x3 neighborhood (Dcal.door_states + E)
+
+                // 6. Exercise REAL try_interact on a portcullis/mechanism & a collectible item (no direct command bypass!)
                 const auto snap1 = st_d1.snapshot_entities();
                 StableId test_gate_id{};
                 bool test_gate_target = false;
                 StableId test_item_id{};
+                Vec3Mm test_item_pos_mm{};
                 for (const auto& e : snap1) {
                     if (!e.active) continue;
                     if ((e.kind == runtime::InteractiveKind::PortcullisLever ||
                          e.kind == runtime::InteractiveKind::PressureTrap ||
                          e.kind == runtime::InteractiveKind::HoistLift) &&
                         test_gate_id.is_null()) {
-                        test_gate_id = e.id;
+                        const float elx = static_cast<float>(e.pos_mm.x) * 0.001f;
+                        const float ely = static_cast<float>(e.pos_mm.y) * 0.001f + 0.9f;
+                        const float elz = static_cast<float>(e.pos_mm.z) * 0.001f;
                         test_gate_target = !e.toggled;
-                        simulation::apply_recorded_command(
-                            w1, simulation::RecordedCommand{{},
-                                                            "door",
-                                                            static_cast<std::int64_t>(e.id.hi),
-                                                            static_cast<std::int64_t>(e.id.lo),
-                                                            test_gate_target ? 1LL : 0LL,
-                                                            0,
-                                                            e.home_chunk,
-                                                            "gate"});
+                        const auto ir = st_d1.try_interact(elx, ely, elz + 1.0f, 0.0f, 0.0f, -1.0f, &c1);
+                        if (ir.triggered) test_gate_id = e.id;
                     } else if ((e.kind == runtime::InteractiveKind::CollectibleArtifact ||
                                 e.kind == runtime::InteractiveKind::CollectibleOre ||
                                 e.kind == runtime::InteractiveKind::CollectibleMap ||
                                 e.kind == runtime::InteractiveKind::HarvestableFlora) &&
                                test_item_id.is_null()) {
-                        test_item_id = e.id;
-                        simulation::apply_recorded_command(
-                            w1, simulation::RecordedCommand{{},
-                                                            "entity_state",
-                                                            static_cast<std::int64_t>(e.id.hi),
-                                                            static_cast<std::int64_t>(e.id.lo),
-                                                            0LL,
-                                                            0LL,
-                                                            e.home_chunk,
-                                                            "collected"});
+                        const float elx = static_cast<float>(e.pos_mm.x) * 0.001f;
+                        const float ely = static_cast<float>(e.pos_mm.y) * 0.001f + 0.8f;
+                        const float elz = static_cast<float>(e.pos_mm.z) * 0.001f;
+                        const auto ir = st_d1.try_interact(elx, ely, elz + 0.9f, 0.0f, -0.2f, -1.0f, &c1);
+                        if (ir.item_collected) {
+                            test_item_id = e.id;
+                            test_item_pos_mm = e.pos_mm;
+                        }
                     }
                 }
-                CHECK(!test_gate_id.is_null() && !test_item_id.is_null());
+                CHECK_MSG(!test_gate_id.is_null() && !test_item_id.is_null(),
+                          "3.26H: real try_interact must toggle a gate/mechanism and collect a real item");
+
                 // 7. Record an SDF excavation (Dcal.sdf_edits)
                 simulation::apply_recorded_command(
                     w1, simulation::RecordedCommand{{}, "excavate", 16'384, 12'400, 14'500, 1'150, {0, 0, 0}, {}});
@@ -2223,12 +2263,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                 const Blake3Hash h_d24_before = w1.compute_authoritative_hash();
                 const auto d24_path = std::filesystem::temp_directory_path() / "islwe_gate3_d24_active_play.islwe";
-                std::error_code d24_ec;
                 std::filesystem::remove(d24_path, d24_ec);
                 auto sc24 = persistence::SaveContainer::create_new(d24_path, w1.Omega.world_id, seed);
                 CHECK(sc24.has_value() && sc24->save_world_snapshot(w1, true).has_value());
 
-                // Restart: brand-new World + brand-new InfiniteWorldStreamer loaded solely from saved WLD3
+                // Restart: brand-new World + brand-new InfiniteWorldStreamer loaded solely from saved WLD4
                 auto ro24 = persistence::SaveContainer::open_existing(d24_path);
                 CHECK(ro24.has_value());
                 if (ro24) {
@@ -2237,6 +2276,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (lw24) {
                         CHECK_MSG(lw24->compute_authoritative_hash() == h_d24_before,
                                   "AP2-D24 active-play authoritative hash must match identically across save/load");
+                        // N12: collected entity record in WLD4 E.entities must carry real pos_mm, not fabricated center
+                        bool real_pos_saved = false;
+                        for (const auto& we : lw24->E.entities) {
+                            if (we.id == test_item_id) {
+                                real_pos_saved = (we.pos.x_mm == test_item_pos_mm.x &&
+                                                  we.pos.y_mm == test_item_pos_mm.y &&
+                                                  we.pos.z_mm == test_item_pos_mm.z);
+                                break;
+                            }
+                        }
+                        CHECK_MSG(real_pos_saved, "N12 regression: E.entities record stored fabricated position!");
+
                         runtime::InfiniteWorldStreamer st_d2(seed, 1u);
                         st_d2.set_attached_world(&*lw24);
                         float sx2 = 16.384f, sy2 = 12.4f, sz2 = 16.384f;
@@ -2246,8 +2297,24 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         ChunkCoord3D r_bc_c{};
                         Vec3Mm r_bc_mm{};
                         CHECK(st_d2.get_breadcrumb(r_bc_c, r_bc_mm) && r_bc_c == bc1.chunk && r_bc_mm == bc1.global_mm);
-                        CHECK(!st_d2.snapshot_visited_chunks().empty());
-                        CHECK(st_d2.shoring_post_count(ChunkCoord3D{0, 0, 0}) >= 1u);
+                        // N2: player explored chunks MUST contain ONLY (0,0,0) with player's real traversed position!
+                        const auto r_visited = st_d2.snapshot_visited_chunks();
+                        const auto r_exp_nodes = st_d2.snapshot_explored_node_positions();
+                        const ChunkCoord3D c000{0, 0, 0};
+                        const ChunkCoord3D c100{1, 0, 0};
+                        const bool n2_ok = (r_visited.size() == 1u && r_visited[0] == c000 &&
+                                            r_exp_nodes.size() == 1u && r_exp_nodes[0] == expected_exp_mm);
+                        CHECK_MSG(n2_ok,
+                                  "N2 regression: player-only visited_chunks or real traversed position failed restore!");
+                        // N1: shoring MUST restore EXACTLY the 1 player post at its exact base_mm & ceil_y_mm!
+                        const auto r_posts = st_d2.snapshot_shoring_posts();
+                        const bool n1_ok = (st_d2.shoring_post_count(c000) == 1u &&
+                                            st_d2.shoring_post_count(c100) == 0u &&
+                                            r_posts.size() == 1u && placed_posts.size() == 1u &&
+                                            r_posts[0].base_mm == placed_posts[0].base_mm &&
+                                            r_posts[0].ceil_y_mm == placed_posts[0].ceil_y_mm);
+                        CHECK_MSG(n1_ok,
+                                  "N1 regression: exact player shoring post position/count failed round-trip!");
                         CHECK(!lw24->Dcal.chalk_blazes.empty() && !lw24->Dcal.guidelines.empty());
                         CHECK(!lw24->Dcal.sluice_apertures.empty() && !lw24->Dcal.sdf_edits.empty());
 

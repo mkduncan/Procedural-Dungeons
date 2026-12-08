@@ -292,6 +292,20 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_u32_le(buf, static_cast<std::uint32_t>(st.inscription.size()));
         buf.insert(buf.end(), st.inscription.begin(), st.inscription.end());
     }
+    if (!Dcal.shoring_posts.empty()) {
+        append_u32_le(buf, 0x54081E01u);
+        append_u64_le(buf, Dcal.shoring_posts.size());
+        for (const auto& sp : Dcal.shoring_posts) {
+            append_stable_id_le(buf, sp.id);
+            append_i64_le(buf, sp.chunk.x);
+            append_i64_le(buf, sp.chunk.y);
+            append_i64_le(buf, sp.chunk.z);
+            append_i64_le(buf, sp.base_mm.x);
+            append_i64_le(buf, sp.base_mm.y);
+            append_i64_le(buf, sp.base_mm.z);
+            append_i64_le(buf, sp.ceil_y_mm);
+        }
+    }
 
     // A (Anchors)
     append_u64_le(buf, A.anchors.size());

@@ -674,6 +674,7 @@ public:
 
     [[nodiscard]] std::vector<LivePhysicsProp> snapshot_physics_props() const;
     [[nodiscard]] std::size_t shoring_post_count(ChunkCoord3D c) const;
+    [[nodiscard]] std::vector<TimberShoringPost> snapshot_shoring_posts() const;
 
     // Extracts watertight 6-face LOD0/LOD1/LOD2 chunk mesh + closed 2-manifold props + shoreline-welded water
     [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
@@ -740,6 +741,7 @@ public:
     [[nodiscard]] std::size_t active_beacon_waypoint_count() const;
     [[nodiscard]] float active_beacon_distance_m() const;
     [[nodiscard]] std::size_t explored_node_count() const;
+    [[nodiscard]] std::vector<Vec3Mm> snapshot_explored_node_positions() const;
     // Computes portal-graph acoustic propagation (path distance, bends, closed doors & listener-relative azimuth) (§14.2, AP6-D26/D27)
     [[nodiscard]] PortalAcousticPath estimate_portal_acoustic_path(float listener_lx, float listener_ly,
                                                                    float listener_lz, float listener_yaw,

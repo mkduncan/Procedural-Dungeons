@@ -776,13 +776,19 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
     if (attached_world_ != nullptr) {
         const ChunkCoord3D cur_c{floor_div(cur_mm.x, kChunkExtentMm), floor_div(cur_mm.y, kChunkExtentMm),
                                  floor_div(cur_mm.z, kChunkExtentMm)};
-        bool already_visited = false;
-        for (const auto& [aid, ak] : attached_world_->Kappa.agent_knowledge) {
-            (void)aid;
-            if (std::find(ak.visited_chunks.begin(), ak.visited_chunks.end(), cur_c) != ak.visited_chunks.end()) {
-                already_visited = true;
+        // Check ONLY the player's own AgentKnowledge (never NPC agents' knowledge; N2)
+        ObjectId player_id{1ull, 1ull};
+        for (const auto& ent : attached_world_->E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
                 break;
             }
+        }
+        bool already_visited = false;
+        if (auto kit = attached_world_->Kappa.agent_knowledge.find(player_id);
+            kit != attached_world_->Kappa.agent_knowledge.end()) {
+            const auto& vc = kit->second.visited_chunks;
+            already_visited = (std::find(vc.begin(), vc.end(), cur_c) != vc.end());
         }
         if (!already_visited) {
             dispatch_world_command(*attached_world_,

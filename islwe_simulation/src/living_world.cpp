@@ -1644,8 +1644,11 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
     } else if (cmd.command_type == "shore") {
         const std::int32_t add_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0 > 0 ? cmd.arg0 : 1200LL, 100LL, 3200LL));
+        Vec3Mm fallback_center{cmd.chunk.x * kChunkExtentMm + 16'384LL, cmd.chunk.y * kChunkExtentMm + 10'600LL,
+                               cmd.chunk.z * kChunkExtentMm + 16'384LL};
         for (auto& sp : w.Rho.spans) {
             if (sp.chunk == cmd.chunk) {
+                fallback_center = sp.center_mm;
                 const std::int64_t sf_before = structure::compute_hoek_brown_sf_q16(sp);
                 sp.shoring_support_mm = std::min<std::int32_t>(std::max(0, sp.span_mm - 500), sp.shoring_support_mm + add_mm);
                 std::int64_t sf_after = structure::compute_hoek_brown_sf_q16(sp);
@@ -1657,6 +1660,23 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 break;
             }
         }
+        // Explicitly record player-placed timber shoring posts in Dcal (never infer from genesis/mine Rho.spans; N1)
+        const bool has_explicit_pos = (cmd.arg1 != 0 || cmd.arg2 != 0 || cmd.arg3 != 0 || !cmd.tag.empty());
+        const Vec3Mm base_mm = has_explicit_pos
+                                   ? Vec3Mm{cmd.arg1, cmd.arg2, cmd.arg3}
+                                   : Vec3Mm{fallback_center.x, fallback_center.y - 3800LL, fallback_center.z};
+        std::int64_t ceil_y_mm = base_mm.y + 4400LL;
+        if (!cmd.tag.empty()) {
+            std::int64_t parsed = ceil_y_mm;
+            auto [ptr, ec] = std::from_chars(cmd.tag.data(), cmd.tag.data() + cmd.tag.size(), parsed);
+            if (ec == std::errc{} && ptr == cmd.tag.data() + cmd.tag.size()) {
+                ceil_y_mm = parsed;
+            }
+        }
+        if (w.Dcal.shoring_posts.size() >= 64u) w.Dcal.shoring_posts.erase(w.Dcal.shoring_posts.begin());
+        const StableId pid = derive_stable_id(w.Omega.world_key, "ISLWE/SHORING", w.Omega.master_seed,
+                                              static_cast<std::uint32_t>(w.Dcal.shoring_posts.size() + 1u));
+        w.Dcal.shoring_posts.push_back(world::ShoringPostRecord{pid, cmd.chunk, base_mm, ceil_y_mm});
     } else if (cmd.command_type == "door") {
         const StableId did{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
         w.Dcal.door_states[did] = (cmd.arg2 != 0);
@@ -1783,8 +1803,28 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         pak.agent_id = player_id;
         pak.maps.push_back(std::move(pm));
     } else if (cmd.command_type == "entity_state") {
-        // Persist streamer entity collection/defeat state into authoritative World::E (AP2-D24)
+        // Persist streamer entity collection/defeat state with real entity coordinates into World::E (AP2-D24, N12)
         const ObjectId eid{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
+        std::string label = cmd.tag.empty() ? std::string("collected") : cmd.tag;
+        bool has_real_pos = false;
+        QuantizedWorldPoint real_pos{};
+        if (const std::size_t at_pos = label.find('@'); at_pos != std::string::npos) {
+            const std::string_view coords(label.data() + at_pos + 1u, label.size() - at_pos - 1u);
+            const std::size_t c1 = coords.find(',');
+            const std::size_t c2 = (c1 != std::string_view::npos) ? coords.find(',', c1 + 1u) : std::string_view::npos;
+            if (c1 != std::string_view::npos && c2 != std::string_view::npos) {
+                std::int64_t px = 0, py = 0, pz = 0;
+                auto r1 = std::from_chars(coords.data(), coords.data() + c1, px);
+                auto r2 = std::from_chars(coords.data() + c1 + 1u, coords.data() + c2, py);
+                auto r3 = std::from_chars(coords.data() + c2 + 1u, coords.data() + coords.size(), pz);
+                if (r1.ec == std::errc{} && r2.ec == std::errc{} && r3.ec == std::errc{}) {
+                    real_pos = QuantizedWorldPoint{px, py, pz};
+                    has_real_pos = true;
+                }
+            }
+            label.resize(at_pos);
+            if (label.empty()) label = "collected";
+        }
         world::EntityRecord* found = nullptr;
         for (auto& ent : w.E.entities) {
             if (ent.id == eid) {
@@ -1796,14 +1836,16 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             world::EntityRecord rec{};
             rec.id = eid;
             rec.kind = (cmd.arg2 == 0) ? world::EntityKind::Item : world::EntityKind::Fauna;
-            rec.tag = cmd.tag.empty() ? std::string("collected") : cmd.tag;
-            rec.pos = QuantizedWorldPoint{cmd.chunk.x * kChunkExtentMm + 16'384LL,
-                                          cmd.chunk.y * kChunkExtentMm + 12'000LL,
-                                          cmd.chunk.z * kChunkExtentMm + 16'384LL};
+            rec.tag = label;
+            rec.pos = has_real_pos
+                          ? real_pos
+                          : QuantizedWorldPoint{cmd.chunk.x * kChunkExtentMm, cmd.chunk.y * kChunkExtentMm,
+                                                cmd.chunk.z * kChunkExtentMm};
             rec.health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
             w.E.entities.push_back(std::move(rec));
         } else {
-            if (!cmd.tag.empty()) found->tag = cmd.tag;
+            found->tag = label;
+            if (has_real_pos) found->pos = real_pos;
             found->health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
         }
     } else if (cmd.command_type == "breadcrumb") {
@@ -1840,7 +1882,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             pak.visited_chunks.push_back(cmd.chunk);
         }
     } else if (cmd.command_type == "explore_chunk") {
-        // Persist explored chunk graph into authoritative player Kappa (AP2-D24)
+        // Persist explored chunk & real traversed position into authoritative player-only Kappa (AP2-D24, N2)
         ObjectId player_id{1ull, 1ull};
         for (const auto& ent : w.E.entities) {
             if (ent.kind == world::EntityKind::Player) {
@@ -1850,8 +1892,30 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
         auto& pak = w.Kappa.agent_knowledge[player_id];
         pak.agent_id = player_id;
-        if (std::find(pak.visited_chunks.begin(), pak.visited_chunks.end(), cmd.chunk) == pak.visited_chunks.end()) {
+        const bool is_new_chunk =
+            (std::find(pak.visited_chunks.begin(), pak.visited_chunks.end(), cmd.chunk) == pak.visited_chunks.end());
+        if (is_new_chunk) {
             pak.visited_chunks.push_back(cmd.chunk);
+        }
+        if (cmd.arg0 != 0 || cmd.arg1 != 0 || cmd.arg2 != 0) {
+            constexpr std::uint64_t kExploredPosHi = 0xE7C00001ull;
+            const std::string pos_claim =
+                "explored_pos:" + std::to_string(cmd.arg0) + "," + std::to_string(cmd.arg1) + "," +
+                std::to_string(cmd.arg2);
+            bool updated = false;
+            for (auto& bl : pak.beliefs) {
+                if (bl.subject_id.hi == kExploredPosHi && bl.believed_chunk == cmd.chunk) {
+                    bl.claim = pos_claim;
+                    bl.last_updated = w.Omega.now;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                pak.beliefs.push_back(world::BeliefRecord{
+                    StableId{kExploredPosHi, static_cast<std::uint64_t>(pak.visited_chunks.size())}, cmd.chunk,
+                    pos_claim, 65536, w.Omega.now, false});
+            }
         }
     }
 }

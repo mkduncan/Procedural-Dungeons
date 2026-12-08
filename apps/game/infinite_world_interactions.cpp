@@ -484,14 +484,16 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                    best->kind == InteractiveKind::CollectibleMap || best->kind == InteractiveKind::CollectibleOre ||
                    best->kind == InteractiveKind::CollectibleOil) {
             best->active = false;
-            deferred_cmds.push_back(simulation::RecordedCommand{{},
-                                                                "entity_state",
-                                                                static_cast<std::int64_t>(best->id.hi),
-                                                                static_cast<std::int64_t>(best->id.lo),
-                                                                0LL,
-                                                                0LL,
-                                                                best->home_chunk,
-                                                                "collected"});
+            deferred_cmds.push_back(simulation::RecordedCommand{
+                {},
+                "entity_state",
+                static_cast<std::int64_t>(best->id.hi),
+                static_cast<std::int64_t>(best->id.lo),
+                0LL,
+                0LL,
+                best->home_chunk,
+                "collected@" + std::to_string(best->pos_mm.x) + "," + std::to_string(best->pos_mm.y) + "," +
+                    std::to_string(best->pos_mm.z)});
             res.item_collected = true;
             res.prompt_or_status = "[ACQUIRED] " + best->name + " — " + best->speech_or_lore;
             if (ctrl) {
@@ -511,14 +513,16 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             }
         } else if (best->kind == InteractiveKind::HarvestableFlora) {
             best->active = false;
-            deferred_cmds.push_back(simulation::RecordedCommand{{},
-                                                                "entity_state",
-                                                                static_cast<std::int64_t>(best->id.hi),
-                                                                static_cast<std::int64_t>(best->id.lo),
-                                                                0LL,
-                                                                0LL,
-                                                                best->home_chunk,
-                                                                "harvested"});
+            deferred_cmds.push_back(simulation::RecordedCommand{
+                {},
+                "entity_state",
+                static_cast<std::int64_t>(best->id.hi),
+                static_cast<std::int64_t>(best->id.lo),
+                0LL,
+                0LL,
+                best->home_chunk,
+                "harvested@" + std::to_string(best->pos_mm.x) + "," + std::to_string(best->pos_mm.y) + "," +
+                    std::to_string(best->pos_mm.z)});
             res.item_collected = true;
             res.prompt_or_status = "[HARVESTED] " + best->name + " — " + best->speech_or_lore;
             if (ctrl) {
@@ -689,6 +693,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         bool record_defeated = false;
         StableId defeated_id{};
         ChunkCoord3D defeated_chunk{};
+        Vec3Mm defeated_pos_mm{};
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             for (auto& e : entities_) {
@@ -731,6 +736,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     record_defeated = true;
                     defeated_id = e.id;
                     defeated_chunk = e.home_chunk;
+                    defeated_pos_mm = e.pos_mm;
                     ++ctrl.defeated_predators;
                     ctrl.health_hp = std::min(100.0f, ctrl.health_hp + 15.0f);
                     out.report = "[COMBAT] Defeated " + e.name + "! Salvaged chitin & restorative gland (+15 HP)!";
@@ -746,14 +752,17 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
         if (record_defeated && attached_world_ != nullptr) {
             dispatch_world_command(*attached_world_,
-                                   simulation::RecordedCommand{{},
-                                                               "entity_state",
-                                                               static_cast<std::int64_t>(defeated_id.hi),
-                                                               static_cast<std::int64_t>(defeated_id.lo),
-                                                               1LL,
-                                                               0LL,
-                                                               defeated_chunk,
-                                                               "defeated"});
+                                   simulation::RecordedCommand{
+                                       {},
+                                       "entity_state",
+                                       static_cast<std::int64_t>(defeated_id.hi),
+                                       static_cast<std::int64_t>(defeated_id.lo),
+                                       1LL,
+                                       0LL,
+                                       defeated_chunk,
+                                       "defeated@" + std::to_string(defeated_pos_mm.x) + "," +
+                                           std::to_string(defeated_pos_mm.y) + "," +
+                                           std::to_string(defeated_pos_mm.z)});
         }
         if (melee_done) return out;
     }
@@ -1174,16 +1183,16 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
 
     const ChunkCoord3D cur_origin = origin_chunk();
     float new_sf = 2.4f;
+    const Vec3Mm base_mm = chunk_local_f_to_mm(cur_origin, px, fl_ly, pz);
+    const std::int64_t ceil_y_mm =
+        cur_origin.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(cl_ly) * 1000.0));
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (shoring_posts_.size() >= 64u) shoring_posts_.erase(shoring_posts_.begin());
-        const Vec3Mm base_mm = chunk_local_f_to_mm(cur_origin, px, fl_ly, pz);
-        const std::int64_t ceil_y_mm =
-            cur_origin.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(cl_ly) * 1000.0));
         shoring_posts_.push_back(TimberShoringPost{cur_origin, base_mm, ceil_y_mm});
         ++chunk_shoring_count_[cur_origin];
     }
-    // Couple timber shoring directly into authoritative World::Rho StructuralSpan (AP5-D7)
+    // Couple timber shoring directly into authoritative World::Rho StructuralSpan & Dcal.shoring_posts (AP5-D7, N1)
     if (attached_world_ != nullptr) {
         bool found_sp = false;
         for (const auto& sp : attached_world_->Rho.spans) {
@@ -1199,6 +1208,10 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
         shcmd.command_type = "shore";
         shcmd.chunk = cur_origin;
         shcmd.arg0 = 1'200LL;
+        shcmd.arg1 = base_mm.x;
+        shcmd.arg2 = base_mm.y;
+        shcmd.arg3 = base_mm.z;
+        shcmd.tag = std::to_string(ceil_y_mm);
         dispatch_world_command(*attached_world_, std::move(shcmd));
     }
     const FpsControllerState dummy{};

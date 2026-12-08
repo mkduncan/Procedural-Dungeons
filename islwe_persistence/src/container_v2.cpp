@@ -33,7 +33,8 @@ namespace {
 
 inline constexpr std::uint32_t kIdentityBlockMagic = 0x44495749u; // ASCII "IWID"
 inline constexpr std::uint32_t kWld2Magic = 0x574C4432u;          // ASCII "WLD2" (v2.2.0 legacy read)
-inline constexpr std::uint32_t kWld3Magic = 0x574C4433u;          // ASCII "WLD3" (v2.3.0 complete)
+inline constexpr std::uint32_t kWld3Magic = 0x574C4433u;          // ASCII "WLD3" (v2.3.0 read)
+inline constexpr std::uint32_t kWld4Magic = 0x574C4434u;          // ASCII "WLD4" (v2.3.1+: includes Dcal.shoring_posts)
 inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u;   // ASCII "PLS1" (legacy read)
 inline constexpr std::uint32_t kPlayerStateV2Magic = 0x32534C50u; // ASCII "PLS2" (includes macro_shift + breadcrumb)
 
@@ -635,7 +636,8 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
         if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) continue;
         auto rec = verify_directory_segment(bytes, e, limits);
         if (!rec || rec->raw_payload.size() < 4u + 16u + 16u + 32u + 32u) continue;
-        if (decode_u32_le(rec->raw_payload.data()) == kWld3Magic) {
+        const std::uint32_t ck_magic = decode_u32_le(rec->raw_payload.data());
+        if (ck_magic == kWld3Magic || ck_magic == kWld4Magic) {
             std::memcpy(out.world_id, rec->raw_payload.data() + 4u, 16u);
             std::memcpy(out.master_seed, rec->raw_payload.data() + 20u, 16u);
             std::memcpy(out.content_manifest_hash, rec->raw_payload.data() + 36u, 32u);
@@ -1535,7 +1537,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
 std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w, const FileHeaderV2& hdr) {
     std::vector<std::uint8_t> b;
     b.reserve(16384u);
-    append_u32_le(b, kWld3Magic); // "WLD3" complete authoritative binary world state
+    append_u32_le(b, kWld4Magic); // "WLD4" complete authoritative binary world state (includes Dcal.shoring_posts)
     // Embedded identity header (16 + 16 + 32 + 32 = 96 bytes) for torn-header self-identification
     b.insert(b.end(), hdr.world_id, hdr.world_id + 16u);
     b.insert(b.end(), hdr.master_seed, hdr.master_seed + 16u);
@@ -1692,6 +1694,17 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i64_le(b, st.local_mm.z);
         append_u64_le(b, st.event_seq);
         append_str_le(b, st.inscription);
+    }
+    append_u64_le(b, w.Dcal.shoring_posts.size());
+    for (const auto& sp : w.Dcal.shoring_posts) {
+        append_stable_id_le(b, sp.id);
+        append_i64_le(b, sp.chunk.x);
+        append_i64_le(b, sp.chunk.y);
+        append_i64_le(b, sp.chunk.z);
+        append_i64_le(b, sp.base_mm.x);
+        append_i64_le(b, sp.base_mm.y);
+        append_i64_le(b, sp.base_mm.z);
+        append_i64_le(b, sp.ceil_y_mm);
     }
 
     // A (Anchors)
@@ -2002,11 +2015,12 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                                                         std::span<const std::uint8_t> raw) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
-    if (!rd.read_u32(magic) || (magic != kWld2Magic && magic != kWld3Magic)) {
+    if (!rd.read_u32(magic) || (magic != kWld2Magic && magic != kWld3Magic && magic != kWld4Magic)) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "invalid WLD2/WLD3 checkpoint magic", "container_v2"});
+            Error{FailureKind::SchemaFailure, "invalid WLD2/WLD3/WLD4 checkpoint magic", "container_v2"});
     }
-    const bool is_wld3 = (magic == kWld3Magic);
+    const bool is_wld3 = (magic == kWld3Magic || magic == kWld4Magic);
+    const bool is_wld4 = (magic == kWld4Magic);
 
     auto fail = [](const char* msg = "invalid or truncated checkpoint payload") {
         return std::unexpected(Error{FailureKind::SchemaFailure, msg, "container_v2"});
@@ -2191,6 +2205,16 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             if (!rd.read_id(st.id) || !rd.read_i64(st.chunk.x) || !rd.read_i64(st.chunk.y) || !rd.read_i64(st.chunk.z) ||
                 !rd.read_i64(st.local_mm.x) || !rd.read_i64(st.local_mm.y) || !rd.read_i64(st.local_mm.z) ||
                 !rd.read_u64(st.event_seq) || !rd.read_str(st.inscription))
+                return fail();
+        }
+    }
+    if (is_wld4) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 72u)) return fail();
+        w.Dcal.shoring_posts.resize(static_cast<std::size_t>(n));
+        for (auto& sp : w.Dcal.shoring_posts) {
+            if (!rd.read_id(sp.id) || !rd.read_i64(sp.chunk.x) || !rd.read_i64(sp.chunk.y) || !rd.read_i64(sp.chunk.z) ||
+                !rd.read_i64(sp.base_mm.x) || !rd.read_i64(sp.base_mm.y) || !rd.read_i64(sp.base_mm.z) ||
+                !rd.read_i64(sp.ceil_y_mm))
                 return fail();
         }
     }
