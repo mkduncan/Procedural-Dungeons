@@ -17,17 +17,17 @@
 | `W` / `A` / `S` / `D` or `Left Stick` | Move horizontally (`Walk`, `Wade`, `Swim`, `Crawl`) or climb along ladder/rope holds |
 | `Mouse` (`M` toggles capture) or `Right Stick` / `Arrow Keys` | First-person look (`Yaw` / `Pitch`, sensitivity & Y-inversion configurable in Pause Menu or `--bindings`) |
 | `Space` (Gamepad `A` / South) | Jump (when grounded), ascend ladder/rope (`Climb`), swim upward, or respawn when fallen |
-| `Left Shift` (Gamepad `L3`) | Sprint (increases exertion and O2 consumption; supports `--toggle-sprint` / `F4`) |
+| `Left Shift` | Sprint (increases exertion and O2 consumption; supports `--toggle-sprint` / `F4`) |
 | `C` (Gamepad `B` / East) / `Left Ctrl` | Crouch (`1.20 m`) / Crawl (`0.68 m` clearance; safely crosses `35 mm` pressure plates) or dive underwater |
 | `F` | Toggle developer Free-Fly inspection camera (`E` / `Q` ascend / descend) |
 
 ### Subterranean Equipment, Interaction & Navigation
 | Default Input | Action |
 | :--- | :--- |
-| `E` (Gamepad `X` / West) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
-| `L` (Gamepad `Y` / North) | Toggle Davy safety-lamp flame on/off (prevents `CH4` firedamp ignition; non-color-solely HUD badge shows `LAMP:OK[*]`, `LAMP:HALO[^]`, `LAMP:LOW-O2[v]`, `LAMP:LEL[!!]`, `LAMP:OUT[X]`) |
-| `H` or `Left Click` (Gamepad `RT`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap |
-| `R` or `Right Click` (Gamepad `LT`) | Excavate persistent `Dcal` rock spheres, breach concealed `0.85 m` `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability |
+| `E` or `Middle Click` (Gamepad `X` / West) | Contextual interact: talk with NPCs, operate sluice capstans & portcullis levers, ride counterweight mine hoist cages, wedge traps, harvest fungi/ore/maps |
+| `L` (Gamepad `Y` / North or `LT`) | Toggle Davy safety-lamp flame on/off (prevents `CH4` firedamp ignition; non-color-solely HUD badge shows `LAMP:OK[*]`, `LAMP:HALO[^]`, `LAMP:LOW-O2[v]`, `LAMP:LEL[!!]`, `LAMP:OUT[X]`) |
+| `H` or `Left Click` (Gamepad `RB` or `RT`) | Survey-hammer melee strike & `< 1.8 m` hollow-wall acoustic echolocation tap |
+| `R` (Gamepad `LB`) | Excavate persistent `Dcal` rock spheres, breach concealed `0.85 m` `SecretHollowVault` walls, harvest sulfide ore veins, and test Hoek-Brown roof stability (`Right Click` defaults to hold-to-look) |
 | `G` | Throw ignited magnesium flare (illuminates shafts & dazzles photophobic lurkers; ignites `5%–15% CH4` pockets!) or acoustic echo stone |
 | `B` (`Shift+B` cycles 7 symbols) / `T` / `Y` | Mark rock face with glowing mineral chalk blaze / Anchor forged steel piton & `100 m` guideline cord / Inspect gyroscopic survey transit |
 | `P` | Open/close **Epistemic Parchment Map** viewer (authored from NPC $\mathcal{K}_a$ subjective beliefs & blazes) |
@@ -40,8 +40,8 @@
 | `1` / `2` / `3` / `4` | Gram-balanced field craft & engineering (`execute_recipe` in `w`): **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
 | `[` / `]` and `Tab` | Shift subterranean radar Z-slice (`dY = -2..+2`) / Toggle `5×5` vs. `7×7` radar zoom (with non-color-solely geometric icons: `+` shaft up, `-` shaft down, square Settlement keep, `!` gas) |
 | `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x–1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
-| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD3` + `PLS2` dual-superblock commit in per-user save dir) / Quick-Load / Pause & Settings Menu |
-| `--seed <hex128\|u64>` | Full 32-hex 128-bit master seed (e.g. `0000000000000000000000000000002a`) or compatible 64-bit decimal seed (`42`) across all 8 tools |
+| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD4` + `PLS3` dual-superblock commit in per-user save dir) / Quick-Load / Pause & Settings Menu |
+| `--seed <0xhex128\|u64>` | Full 128-bit hex seed (`0x`-prefixed or containing `a-f`, e.g. `0x0000000000000000000000000000002a`) or 64-bit decimal seed (`42`) across all 8 tools (ambiguous unprefixed 32-digit decimal strings are rejected) |
 | `--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`) |
 | `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |
 | `--bindings <file.json>` | Load custom JSON keyboard, mouse-button, and gamepad remapping, sensitivity, deadzone, and hold/toggle preferences |

@@ -158,8 +158,8 @@ This specification is completely self-contained and requires zero external docum
 - **C++ Standard:** ISO C++23 (`CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_STANDARD_REQUIRED ON`, `CMAKE_CXX_EXTENSIONS OFF`).
 - **Character Encoding:** All source files and string literals `MUST` be UTF-8 without BOM with LF (`\n`) line endings. On MSVC, `/utf-8` `MUST` be enabled on all targets.
 - **Authoritative Numeric & Hardware Control-Word Discipline:**
-  - Authoritative world generation, persistence, physics, and simulation (`islwe_core` through `islwe_simulation`) `MUST` execute in checked 64/128-bit integers, fixed-point `Q16.16`, or deterministic `double` (`binary64`, 53-bit significand, 11-bit exponent) arithmetic with fused multiply-add contraction and fast-math optimizations disabled (`/fp:strict` on MSVC; `-ffp-contract=off -fno-fast-math` on Clang/GCC).
-  - Single-precision `binary32` (`float`) is permitted **only** in bounded chunk-local presentation/surface-extraction helpers (such as chunk-local Surface Nets QEF refinement and `eval_world_sdf_3d` scalar field evaluation over chunk-relative metres whose dual vertices are snapped to exact integer millimetres before cross-chunk welding) and non-authoritative visual/audio rendering (`islwe_media` audio/mesh builders, `islwe_audio`, `islwe_render_vk`), compiled with strict rounding and contraction disabled. Authoritative paths `MUST` use the integer and fixed-point evaluators defined in §3.3 (`sin_q16`, `cos_q16`, `atan2_q16`, `exp2_q16`, `exp_q16`, `isqrt64`, `isqrt128`) and `MUST NEVER` call C standard library `<cmath>` transcendental functions (`std::sin`, `std::cos`, `std::tan`, `std::atan2`, `std::exp`, `std::log`, `std::pow`, `std::hypot`).
+  - Authoritative world generation, persistence, physics, collision (`eval_collision_sdf_mm` over exact signed 64-bit millimetre `Vec3Mm` coordinates and `binary64` collider distances), and simulation `MUST` execute in checked 64/128-bit integers, fixed-point `Q16.16`, or deterministic `double` (`binary64`, 53-bit significand, 11-bit exponent) arithmetic with fused multiply-add contraction and fast-math optimizations disabled (`/fp:strict` on MSVC; `-ffp-contract=off -fno-fast-math` on Clang/GCC).
+  - Single-precision `binary32` (`float`) is permitted **only** in non-authoritative visual/audio rendering (`islwe_media` audio/mesh builders, `islwe_audio`, `islwe_render_vk`) and bounded chunk-local Surface Nets mesh extraction whose dual vertices are snapped to exact integer millimetres before cross-chunk welding, compiled with strict rounding and contraction disabled. Authoritative paths `MUST` use the integer and fixed-point evaluators defined in §3.3 (`sin_q16`, `cos_q16`, `atan2_q16`, `exp2_q16`, `exp_q16`, `isqrt64`, `isqrt128`) and `MUST NEVER` call C standard library `<cmath>` transcendental functions (`std::sin`, `std::cos`, `std::tan`, `std::atan2`, `std::exp`, `std::log`, `std::pow`, `std::hypot`).
   - Because third-party graphics or audio drivers occasionally mutate calling-thread FPU status registers, every authoritative tick and background generation worker `MUST` instantiate an RAII `ScopedDeterministicFp` guard at entry that sets hardware rounding to round-to-nearest-even (`std::fesetround(FE_TONEAREST)`) and clears Flush-To-Zero and Denormals-Are-Zero control bits (`_MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_OFF)` and `MXCSR` bit `6 = 0` on x86_64; `FPCR` bit `24 = 0` on ARM64), restoring previous thread flags on scope exit.
 - **Warning Discipline:** `/W4 /permissive-` (MSVC) or `-Wall -Wextra -Wpedantic` (Clang/GCC). In the `Determinism` configuration, warnings `MUST` be treated as errors (`/WX` / `-Werror`). Code `MUST` never apply unary `-` to unsigned integer types (avoiding MSVC warning `C4146`; always write `0u - x`).
 
@@ -328,7 +328,7 @@ struct WorldTime {
 ```
 
 - **Endianness Rule:** All multi-byte integers hashed or persisted to disk `MUST` be encoded in explicit two's-complement **little-endian** byte order (`encode_u16_le`, `encode_u32_le`, `encode_u64_le`). `StableId` serializes as `encode_u64_le(hi) || encode_u64_le(lo)` (16 bytes).
-- **Deterministic Worker Pool (`islwe::JobSystem`):** Provides a fixed-size `std::jthread` pool. When `requested_threads == 0`, default worker count is `1` if `std::thread::hardware_concurrency() <= 1`, otherwise `min(8u, hardware_concurrency() - 1u)`. An explicit `--threads N` request `MUST` clamp to `[1, 8]` (`1` executes synchronously on the caller thread without spawning worker threads). Parallel batch dispatch `parallel_for_deterministic(count, fn, commit_fn)` `MUST` assign deterministic work indices `0 .. count - 1`, propagate worker exceptions safely across the join barrier, and execute optional `commit_fn` strictly in ascending index order so thread timing never affects state hashes.
+- **Deterministic Worker Pool (`islwe::JobSystem`):** Provides a fixed-size `std::jthread` pool. When `requested_threads == 0`, default worker count is `1` if `std::thread::hardware_concurrency() <= 1`, otherwise `min(8u, hardware_concurrency() - 1u)`. An explicit `--threads N` request `MUST` clamp to `[1, 8]` (`1` executes synchronously on the caller thread without spawning worker threads). Parallel batch dispatch `parallel_for_deterministic(count, fn, commit_fn)` `MUST` assign deterministic work indices `0 .. count - 1`, propagate worker exceptions safely across the join barrier, and commit outputs strictly in ascending index order at the join barrier (via `commit_fn` or post-barrier ordered reduction) so thread timing never affects state hashes.
 
 ## 3.2 Checked 64/128-Bit Arithmetic, Exact Integer Roots, and Canonical Floor Division
 
@@ -615,8 +615,8 @@ To extract a 100% watertight, strictly 2-manifold, crack-free 3D mesh across all
      - **+Y edge** $(x,y,z) \to (x,y+1,z)$: emit quad `(x-1, y, z-1), (x-1, y, z), (x, y, z), (x, y, z-1)`.
      - **+Z edge** $(x,y,z) \to (x,y,z+1)$: emit quad `(x-1, y-1, z), (x, y-1, z), (x, y, z), (x-1, y, z)`.
    - Orient winding toward the $f < 0$ endpoint and split along the normal-coherent diagonal (`dot(n0, n2) >= dot(n1, n3)` with exact 256-bit `orient3d_mm` tie-breaker when `|d02 - d13| < 0.05`).
-4. **Two-Tier Hierarchical Lipschitz Cell Culling & Inter-LOD Flange Skirts:**
-   - Assuming field Lipschitz bound $\|\nabla f\| \le 1.5$, strictly interior corner lattices (`[7, C - 8]^3` on `LOD0` and `[6, C - 7]^3` on `LOD0`/`LOD1`) probe `4 × 4 × 4` (`macro_skip_d = 4.95 * delta_m + 1.10`) and `2 × 2 × 2` (`interior_skip_d = 2.68 * delta_m + 0.62`) block centers first, while the outer halo skin uses ultra-conservative deep-bulk thresholds (`deep_macro_skip_d = 11.5 * delta_m + 1.50`, `deep_skin_skip_d = 7.5 * delta_m + 1.50`) so zero active cells or stencils ever read skipped corners and all 6 boundary faces stay bit-identical across adjacent chunks. `LOD1`/`LOD2` extend one coarse cell past chunk bounds (`[1, N + 1]^3`) and emit `1.05 * delta_m` rock-inward boundary flange skirts that visually mask (rather than topologically weld) inter-LOD T-junction transitions.
+4. **Two-Tier Hierarchical Interior Cell Culling & Inter-LOD Flange Skirts:**
+   - Strictly interior corner lattices (`[7, C - 8]^3` on `LOD0` and `[6, C - 7]^3` on `LOD0`/`LOD1`) probe `4 × 4 × 4` (`macro_skip_d = 4.95 * delta_m + 1.10`) and `2 × 2 × 2` (`interior_skip_d = 2.68 * delta_m + 0.62`) block centers first, pruning deep solid rock and open cavern air while directly evaluating every outer seam/halo skin cell (`[0..4]` and `[C - 5..C - 1]`) so all 6 boundary halo faces stay bit-for-bit identical across adjacent chunks. `LOD1`/`LOD2` extend one coarse cell past chunk bounds (`[1, N + 1]^3`) and emit `1.05 * delta_m` rock-inward boundary flange skirts sealing coarse-to-fine LOD transitions.
 
 ---
 
@@ -649,7 +649,7 @@ All world state `MUST` reside in 20 strongly typed channels owned by `islwe::wor
 | `S` | Cultural Style | Region / Faction | Derivable | Masonry motifs, musical mode/Euclidean meter, phonotactic naming grammars |
 | `Rcal` | Realization Index | Global / Region | Authoritative | Tier (`R0`–`R4`) and conserved stock summaries of every 3D region and cohort |
 
-- **Required Authoritative vs. Reconstructible Channels (`compute_authoritative_hash` & `WLD3`):** Channels marked `Authoritative` or `Irreversible` (`Omega`, `Hcal` [chambers, conduits, `FlashFloodGrid`, `SpatialGasGrid`, scent plumes], `Dcal` [ordered `sdf_edits`, sluice/door/guideline/stela/piton states], `A`, `E`, `Theta` [events + `ProvenanceRecord`], `Kappa` [beliefs, rumors, faction knowledge, maps], `Lambda` [regions + conservation ledger], `Xi` [holds, recipes, caravans, active jobs], `Sigma` [factions, charters, expeditions], `Rho` [spans, fault strain, active fires], `Rcal`) are mandatory runtime state serialized in `WLD3` checkpoints and covered by `World::compute_authoritative_hash()`. Channels marked `Derivable`, `Reconstructible`, or `Presentation` (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `M`, `Psi`, `S`) are optional runtime/derived caches synchronized on chunk streaming (`sync_chunk_to_world`) and safely droppable via `drop_derivable_caches()` without altering `world_checkpoint_hash`.
+- **Authoritative vs. Deterministically Reconstructible Channels (`compute_authoritative_hash` & `WLD4`):** All 20 typed channels are mandatory members of `World`. The 12 `Authoritative` / `Irreversible` channels (`Omega`, `Hcal` [chambers, conduits, `FlashFloodGrid`, `SpatialGasGrid`, scent plumes], `Dcal` [ordered `sdf_edits`, `shoring_posts`, sluice/door/guideline/stela/piton states], `A`, `E`, `Theta` [events + `ProvenanceRecord`], `Kappa` [beliefs, rumors, faction knowledge, maps], `Lambda` [regions + conservation ledger], `Xi` [holds, recipes, caravans, active jobs], `Sigma` [factions, charters, expeditions], `Rho` [spans, fault strain, active fires], `Rcal`) are serialized in `WLD4` checkpoints and covered by `World::compute_authoritative_hash()`. The 8 `Derivable` / `Reconstructible` / `Presentation` channels (`Gcal`, `Phi`, `Gamma`, `V`, `N`, `M`, `Psi`, `S`) are populated on chunk streaming (`sync_chunk_to_world`), deterministically reconstructible from `WorldKey` and authoritative state (verified by drop-and-rebuild parity in Gate 6), and safely droppable from `.islwe` archives via `drop_derivable_caches()` without altering `world_checkpoint_hash`.
 
 ## 5.2 Deterministic Concurrent Proposal & Tick Barrier Protocol
 
@@ -667,13 +667,13 @@ Worker threads (`JobSystem::parallel_for_deterministic`, with caller-thread work
 1. **3D Jittered Voronoi Tectonic Provinces:**
    Each `MacroCoord` ($1{,}073.74\text{ km}$ cube) generates one Philox-jittered tectonic site $\mathbf{s}(M) = M \cdot E_{\text{macro}} + (\frac{1}{4}E_{\text{macro}} + \text{jitter}_{x,y,z})$. Querying the $3 \times 3 \times 3 = 27$ neighboring `MacroCoord` cells via exact `WideInt128` squared Euclidean distance yields `ProvinceSample { ProvinceId id, LithologyClass {CratonicShield, CarbonateKarstBasin, EvaporiteCoalRift, VolcanicArc}, uint8_t fabric_axis, int32_t geothermal_grad_mK_per_m [22..65], uint64_t province_age_yr }`.
 2. **Six Vertical Crustal Depth Regimes (Driven by Global Depth $Z_{\text{depth}} = -Y$; elevations $Y > +200\text{ m}$ clamp into Regime 0):**
-   Local temperature evaluates as $T(Y) = 285{,}000 + g_{\text{prov}} \cdot \max(0, \lfloor -Y_{\text{mm}} / 1000 \rfloor)\text{ mK}$ where $g_{\text{prov}} \in [22, 65]\text{ mK/m}$ (`RuleConfig::identity.geothermal_bias_mK` adds an optional deterministic bias); the per-regime temperatures below denote representative values at the median continental gradient ($\approx 32\text{ mK/m}$):
-   - **Regime 0 — Epikarst & Vadose Threshold ($Y \ge -180\text{ m}$, typical surface/epikarst up to $+200\text{ m}$):** Percolating meteoric water, organic detritus influx, vertical vadose canyons/shafts, cool cave air ($\approx 285\text{–}291\text{ K}$).
+   Local temperature evaluates as $T(Y) = 284{,}000 + g_{\text{prov}} \cdot \max(0, \lfloor -Y_{\text{mm}} / 1000 \rfloor) + \Delta T_{\text{plume}}\text{ mK}$ where $g_{\text{prov}} \in [22, 65]\text{ mK/m}$ (`RuleConfig::identity.geothermal_bias_mK_per_m` adds a deterministic bias) and $\Delta T_{\text{plume}}$ is `IntrusionSample::thermal_plume_mK`:
+   - **Regime 0 — Epikarst & Vadose Threshold ($Y \ge -180\text{ m}$, typical surface/epikarst up to $+200\text{ m}$):** Percolating meteoric water, organic detritus influx, vertical vadose canyons/shafts, cool cave air ($284\text{–}290\text{ K}$ at typical gradient).
    - **Regime 1 — Epiphreatic Karst & Coal Measures ($Y \in (-180\text{ m}, -650\text{ m}]$):** Fluctuating piezometric water table, keyhole river caves, interbedded anthracite coal seams (`CH4` firedamp), historical delver mines and holds.
    - **Regime 2 — Deep Phreatic & Hypogene Sulfuric Belt ($Y \in (-650\text{ m}, -1{,}800\text{ m}]$):** Pressurized flooded siphon loops, upwelling $\text{H}_2\text{S}$ sulfuric-acid cupola megachambers, halite/gypsum evaporite domes.
-   - **Regime 3 — Mesothermal Metamorphic & Skarn Aureole ($Y \in (-1{,}800\text{ m}, -4{,}000\text{ m}]$):** Folded marble/schist, magnetite-copper contact skarns (inducing compass anomalies), giant hydrothermal selenite crystal geodes ($\approx 312\text{–}342\text{ K}$).
+   - **Regime 3 — Mesothermal Metamorphic & Skarn Aureole ($Y \in (-1{,}800\text{ m}, -4{,}000\text{ m}]$):** Folded marble/schist, magnetite-copper contact skarns (inducing compass anomalies), giant hydrothermal selenite crystal geodes ($312\text{–}342\text{ K}$ at typical gradient).
    - **Regime 4 — Cratonic High-Stress & Radiolytic Basement ($Y \in (-4{,}000\text{ m}, -7{,}500\text{ m}]$):** Brittle granite, high hoop-stress rockburst spalling, piezoelectric quartz veins, ancient hypersaline radiolytic brines ($\text{H}_2$ + trace radon).
-   - **Regime 5 — Abyssal Ultramafic & Magmatic Root ($Y < -7{,}500\text{ m}$):** Serpentinizing peridotite venting abiotic $\text{H}_2$ and $\text{CH}_4$, active basaltic sills, hyperthermophilic lithotrophic vents ($\approx > 355\text{ K}$).
+   - **Regime 5 — Abyssal Ultramafic & Magmatic Root ($Y < -7{,}500\text{ m}$):** Serpentinizing peridotite venting abiotic $\text{H}_2$ and $\text{CH}_4$, active basaltic sills, hyperthermophilic lithotrophic vents ($> 355\text{ K}$).
 
 ## 6.2 Embedded Reference Catalog of All 12 Canonical `RockUnit`s
 
@@ -698,8 +698,8 @@ Worker threads (`JobSystem::parallel_for_deterministic`, with caller-thread work
    - Every $16 \times 16 \times 16$-cell block (`1,048.576 m` cube) hashes `(WorldKey, "ISLWE/GEO/PLUTON", block_coord)` to place an optional 3D ellipsoidal stock (`Granite` `1` or `Basalt` `7`, radii $120\text{–}420\text{ m}$) and $1\text{–}3$ radial planar dikes (`thickness 1.8–6.0 m`).
    - Points inside the stock return the intrusive `RockUnit` (`is_intrusion = true`). Points within `kContactAureoleMm = 85,000` ($85\text{ m}$ around local stocks, or $25\text{ km}$ around macro batholith cores) set `in_contact_aureole = true`, thermally metamorphosing carbonate beds into `Hydrothermal Skarn` (`6`) or `Marble` (`11`)!
 2. **Dipping Faults, Riedel Breccia Halos, and Folded Horizons (`sample_stratum`):**
-   - Faults are tiled on a macro-continuous `512 m` grid anchored vertically at `-3.8 km` (`7 × 7` tile neighborhood search guaranteeing zero tile-boundary discontinuities across all 6 crustal depth regimes). Each fault carries horizontal strike normal $\mathbf{n}_s$, realistic dip angle $\delta \in [48^\circ, 78^\circ]$ (`dip_q16`), oblique slip throw `slip_mm` $\in [8{,}000, 32{,}000]\text{ mm}$, and a **fault-core gouge & Riedel breccia halo** of half-width $w_{\text{dmg}} = \max(1{,}500\text{ mm}, \lfloor 0.08 \cdot \text{slip\_mm} \rfloor)$ where `GSI` decreases by $-25$ and hydraulic permeability increases $10\times$.
-   - Hanging-wall coordinates unfault along both horizontal and vertical components of the dipping plane before evaluating 3D folded stratigraphic horizons $y_{\text{base}}(x, z) = y_{\text{prov}} + \operatorname{tilt}(x, z) + \operatorname{fold}(x, z) + \operatorname{fbm}(x, z)$ where $y_{\text{prov}}$ is `ProvinceSample::datum_y_mm`, fold wavelength spans $120\text{–}360\text{ m}$, and fold amplitude spans $35\text{–}110\text{ m}$, so horizontal movement (`cy = const`) naturally crosses tilted formations while vertical movement (`cy` varying) traverses the full crustal column!
+   - Faults are tiled on a macro-continuous `2,097.152 m` grid (`kFaultGridMm = 2,097,152`, `512` exact tiles per macro province, 2 candidate slots/tile) anchored vertically at `-3.8 km` (`7 × 7` tile neighborhood search guaranteeing zero tile-boundary discontinuities across all 6 crustal depth regimes). Each fault carries horizontal strike normal $\mathbf{n}_s$, realistic dip angle $\delta \in [48^\circ, 78^\circ]$ (`dip_q16`), oblique slip throw `slip_mm` $\in [8{,}000, 32{,}000]\text{ mm}$, and a **fault-core gouge & Riedel breccia halo** of half-width $w_{\text{dmg}} = \max(1{,}500\text{ mm}, \lfloor 0.08 \cdot \text{slip\_mm} \rfloor)$ where `GSI` decreases by $-25$ and hydraulic permeability increases $10\times$.
+   - Hanging-wall coordinates unfault along both horizontal and vertical components of the dipping plane before evaluating 3D folded stratigraphic horizons $y_{\text{base}}(x, z) = y_{\text{prov}} + \operatorname{tilt}(x, z) + \operatorname{fold}(x, z) + \operatorname{fbm}(x, z)$ where $y_{\text{prov}}$ is `ProvinceSample::datum_y_mm` ($\in [-18\text{ m}, +18\text{ m}]$), `fold` is a `68 m`-amplitude sinusoidal wave along strike (`wavelength ≈ 3.8 km`, `phase = floor_div((3x + 2z) * 32, 1000)`), and `fbm` adds 3-octave `fbm_gradient_noise3` (`262.144 m` base wavelength, `42 m` amplitude, combined relief up to `110 m`), so horizontal movement (`cy = const`) naturally crosses tilted formations while vertical movement (`cy` varying) traverses the full crustal column!
 3. **Episodic Micro-Seismicity, Piezoelectric Flashes, and Magnetite Compass Anomalies:**
    - Faults accumulate tectonic shear strain over `WorldTime`; crossing threshold emits a deterministic `MicroTremor` in $\Theta$, propagating sub-bass rumble through `Psi`, testing marginal `SF < 1.08` spans in `Rho`, and triggering transient **piezoelectric luminescence flashes** along exposed quartz-rich granite/vein walls!
    - Magnetite-bearing bodies (`rock.hydrothermal_skarn`, `rock.peridotite_serpentinite`) induce a deterministic dipole magnetic anomaly $\mathbf{B}_{\text{anom}}(\mathbf{p}) \propto r^{-3}$, deflecting handheld magnetic compass needles by $\Delta \psi_{\text{mag}} \in [-65^\circ, +65^\circ]$ so players and NPC surveyors rely on chalk blazes, gyroscopic transits, or acoustic bearings near skarns!
@@ -822,10 +822,10 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
    - **Zone 0 — Floor Sump ($[y_{\text{floor}}, y_{\text{floor}} + 0.25 H]$):** Pools dense **$\text{CO}_2$ chokedamp**, **$\text{H}_2\text{S}$ stinkdamp**, and heavy **Radon** in unventilated pits and crawlways. Crawling (`eye_mm = 520`) samples Zone 0 directly—so a low crawlway can be hypoxic even while standing air above is breathable.
    - **Zone 1 — Breathable Mid-Column ($[y_{\text{floor}} + 0.25 H, y_{\text{floor}} + 0.78 H]$):** Primary standing breathing and hand-lantern zone.
    - **Zone 2 — Ceiling Dome Crown ($[y_{\text{floor}} + 0.78 H, y_{\text{ceil}}]$):** Pools buoyant **$\text{CH}_4$ firedamp**, warm **$\text{CO}$ whitedamp**, and geothermal steam in roof cupolas and high stopes.
-   - Bulk dry-air constituents (`N2` and `O2`) are **explicitly exempt** from gravitational buoyant sorting (preventing unphysical air demixing). Quiescent ticks relax only trace hazard species (`CO2`, `H2S`, `RadonTrace` downward; `CH4`, `CO`, `SmokeSpores` upward) by molar-mass buoyancy rate $k_b \propto |M_s - 28.97|$. Ventilation airflow $Q_{\text{wind}}$ turbulently mixes all three zones whenever conduit Reynolds number $\text{Re} > 2{,}300$ scaled by the Miles-Howard gradient Richardson damping factor $\max(0, 1 - \text{Ri} / 0.25)$ while conserving every species to the exact micromole.
+   - Bulk dry-air constituents (`N2` and `O2`) are **explicitly exempt** from gravitational buoyant sorting (preventing unphysical air demixing). Quiescent ticks relax only trace hazard species (`CO2`, `H2S`, `RadonTrace` downward; `CH4`, `CO`, `SmokeSpores` upward) by molar-mass buoyancy rate $k_b \propto |M_s - 28.97|$. Ventilation airflow $Q_{\text{wind}}$ turbulently mixes all three zones whenever conduit Reynolds number $\text{Re} = \lfloor v_{\text{air,mm/s}} \cdot 2{,}000 / 15 \rfloor > 2{,}300$ with shear rate $\sqrt{\text{Re} / 2{,}300}$ attenuated above the Miles-Howard stability threshold ($\text{Ri} > 0.25$) by $1 / (1 + 4\max(0, \text{Ri} - 0.25))$ while conserving every species to the exact micromole.
 
 ### 8.2.2 Stoichiometric Combustion & `5%–15%` Firedamp Deflagration
-   - Standard fire (`step_fire`) requires `fuel_g > 0`, $X_{\text{O2}} \ge 0.120$, and `ActiveFire::temperature_mK >= T_ign` (`573,000 mK` for timber/oil combustion; `810,000 mK` for unshielded methane ignition); consumes stoichiometric $\text{O}_2$ and fuel, emits heat + $\text{CO}_2$ + $\text{CO}$ + `SmokeSpores`, and self-extinguishes below $12\%\text{ O}_2$.
+   - Standard fire (`step_fire`) requires `fuel_g > 0`, $1000\,X_{\text{O2}} \ge 120$, and `ActiveFire::temperature_mK >= 520,000` (`520 K`); consumes stoichiometric $\text{O}_2$ and fuel (at reduced rate for contained braziers `< 800 K` vs. uncontrolled blazes `>= 900 K`), emits heat + $\text{CO}_2$ + $\text{CO}$ + `SmokeSpores`, and self-extinguishes below $12\%\text{ O}_2$.
    - **Explosive Firedamp Envelope:** If an unshielded flame (`brazier`, `torch`, flint spark, or shattered lantern, `shielded_safety_lamp == false`) enters a zone with integer permille $1000\,X_{\text{CH4}} \in [50, 150]$ (`5.0%–15.0%` inclusive LEL–UEL) and $1000\,X_{\text{O2}} \ge 120$, trigger stoichiometric **Firedamp Deflagration** ($\text{CH}_4 + 2\text{O}_2 \to \text{CO}_2 + 2\text{H}_2\text{O}$): instant overpressure wave $\Delta P$ across `G_fluid`, flash temperature spike, shockwave impulse in `Psi`, and structural blast damage to nearby `Rho` timber shoring and brattices.
 
 ### 8.2.3 Shielded Davy/Geordie Miner's Safety Lamp (`item.miners_safety_lamp`)
@@ -834,7 +834,7 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
      - **$1000\,X_{\text{O2}} < 165$ (`< 16.5%`):** Flame dims, reddens, and **extinguishes at $1000\,X_{\text{O2}} < 125$ (`< 12.5%`)**, giving unmistakable advance warning of chokedamp before player hypoxia ($X_{\text{O2}} < 0.100$).
 
 ### 8.2.4 Barometric Tide & Thermal Chimney-Effect Cave Wind
-   - Conduit air draft solves $Q_{ij} = G_{ij}\operatorname{sgn}(\Delta P_{\text{draft}})\sqrt{|\Delta P_{\text{draft}}|}$ driven by slow planetary barometric oscillation $P_{\text{baro}}(t) = 101{,}325 + 800 \cdot \sin(2\pi t / 43{,}200{,}000)\text{ Pa}$ (12-hour tide, `±800 Pa` amplitude) applied strictly to surface-linked epikarst shafts (`surface_linked == true`, i.e., `chunk.y >= 0`) and thermal buoyancy head $\Delta P_{\text{chimney}} = (\rho_i - \rho_j) g (z_j - z_i)$ above deep geothermal vents—evaluated antisymmetrically (node-order invariant) and advecting smoke, spores, steam, and olfactory scent trails across `Gamma`.
+   - Conduit air draft solves $Q_{ij} = G_{ij}\operatorname{sgn}(\Delta P_{\text{draft}})\sqrt{|\Delta P_{\text{draft}}|}$ driven by slow planetary barometric oscillation $\Delta P_{\text{baro}}(t) = \operatorname{mul\_q16}(\operatorname{sin\_q16}(\lfloor t_{\text{ticks}} / 100 \rfloor \bmod 411{,}775), 180)\text{ Pa}$ (`±180 Pa` amplitude, period `41,177,500` ticks $\approx 11.44\text{ h}$) applied strictly to surface-linked epikarst chambers (`vented && !sealed && ceil_y_mm >= -180,000`) and thermal buoyancy head $\Delta P_{\text{chimney}} = \lfloor (\bar{T}_{\text{K}} - 286)\cdot \Delta z_{\text{m}} / 25 \rfloor$ above deep geothermal vents—evaluated antisymmetrically (node-order invariant) and advecting smoke, spores, steam, and olfactory scent trails across `Gamma`.
 
 ### 8.2.5 Resident Spatial 3D Gas Advection-Diffusion Grid (`SpatialGasGrid`)
    - Active `R4` chunks optionally materialize a chunk-local `16 × 3 × 16` (`2.048 m` horizontal × 3 vertical buoyancy strata) integer micromole grid (`Hcal.gas_grids`) stepped in parallel by `step_spatial_gas_grids`:
@@ -852,7 +852,7 @@ Every speleothem verifies solid host-rock overburden and buries its root inside 
    - **Precursor Fair Telegraphing:** When $1.00 \le \text{SF} < 1.25$, emit periodic audible rock-stress micro-fracture pops (`synthesize_modal`) and falling dust/grit wisps. When $\text{SF} < 1.00$ (from over-mining a pillar, fire burning oak shoring, or seismic slip), append `RoofCollapse` to $\Theta$, apply a volume-conserved `CollapseTalus` `SdfEditDelta` to `Dcal` (caving ceiling upward into a stable breakout arch while depositing conserved rubble scree on the floor below), and propagate a shockwave.
 
 ### 8.3.2 Deep-Crustal Hoop-Stress Rockbursts ($Z_{\text{depth}} > 2{,}500\text{ m}$)
-   - In brittle high-modulus rock (`Granite`, `Basalt`, `Peridotite`), tangential wall stress $\sigma_\theta = 2.4 \rho g Z_{\text{depth}}$ exceeding $0.45 \sigma_{ci}$ without yielding iron rock-bolting/shoring (`shoring_support_mm >= 1,200 mm`) triggers sudden brittle slab spalling with sharp rifle-crack acoustics and piezoelectric quartz flashes.
+   - In brittle high-modulus rock (`Granite`, `Basalt`, `Peridotite`), tangential wall stress $\sigma_\theta = 2.4 \rho g Z_{\text{depth}}$ exceeding $0.45 \sigma_{ci}$ without yielding iron rock-bolting/shoring (`shoring_support_mm >= 1,500 mm`) triggers sudden brittle slab spalling with sharp rifle-crack acoustics and piezoelectric quartz flashes.
 
 ---
 
@@ -898,7 +898,7 @@ Mines `MUST` solve a historical economic optimization over real 3D `Gcal` ore an
    - **Optical/Gyroscopic Survey Transit (`item.survey_transit`):** Immune to magnetite skarn compass deviation; measures exact inclination, azimuth, and acoustic/optical range to record accurate chunk entries into $\Kappa$.
 
 ### 9.3.3 Multi-Chunk Subterranean Settlements
-   - Grow organically along $G_{\text{walk}}$ from water + ore/chemosynthetic anchors across non-overlapping 3D `AabbMm` plots (`CommonsHall`, `HydraulicForge`, `MushroomTerrace`, `Cistern`, `WatchBastion`, `LiftHeadframe`, `DeepObservatory`) spanning adjacent district chunks. In live exploration, chunks `(0,0,1)` and `(1,0,1)` illustrate a primary hold (arched bridge and undershot waterwheel forge) linked via a shared vaulted canal arcade into an East Annex (market terraces, canal quays, granary silos, and bastion pillars), while `run_world_genesis` places historical faction hold seats causally from multi-chunk geology, hydrology, and cultural scans.
+   - Grow organically along $G_{\text{walk}}$ from water + ore/chemosynthetic anchors across 7 non-overlapping 3D `AabbMm` plots (`CommonsHall`, `HydraulicForge`, `MushroomTerrace`, `Cistern`, `WatchBastion`, `LiftHeadframe`, `DeepObservatory`) reserved into authoritative `World::A` (`plan_settlement`) and spanning adjacent district chunks (e.g., primary hold `(0,0,1)` with arched bridge and undershot waterwheel forge linked via a shared vaulted canal arcade into the East Annex `(1,0,1)` housing market terraces, canal quays, granary silos, and bastion pillars, alongside causally placed historical holds in `run_world_genesis`).
 
 ---
 
@@ -993,8 +993,8 @@ Every good in `Xi` carries an exact integer `unit_mass_g`, and every recipe cons
 ## 10.5 Five Realization Tiers (`R0`–`R4`), Parallel Fixed-Step Ticks & Clock Drivers
 
 - `R0` (Latent seed + `Theta`/`Dcal`), `R1` (Statistical basin/hold aggregates), `R2` (Abstract graph cohorts/caravans), `R3` (3D millimetre kinematics within $2\text{–}4$ chunks), `R4` (Full physical, 48-byte GGX mesh, 16-light + cubemap shadow GPU, 48 kHz FDN audio in the active $3 \times 3 \times 3$ 3D chunk cube). Runtime exploration dynamically promotes active chunk regions into `R4` and demotes distant regions via `transition_region_tier`, conserving exact integer mass, currency, biomass, and unique artifact custody.
-- `step_world_tick(World& w, std::int64_t dt_ms = 50, JobSystem* jobs = nullptr)` executes hydrology (`FlashFloodGrid` + AMD), atmospheric physics (`SpatialGasGrid` + 3-zone gas + wind + fire), rock mechanics (`StateProposal` + `resolve_proposals_deterministic`), and ecology deterministically across `jobs` (`1T == NT` bit-identical), using `std::int64_t dt_ms` consistently across all simulation sub-steps.
-- `ClockSession` implements three clock driver modes (`ClockMode::RealTime` at $20\text{ Hz}$ / $50\text{ ms}$ fixed authoritative step with sub-millisecond remainder carry and a maximum of `5` catch-up ticks per frame; `ClockMode::TurnBased` via `advance_turn`; and `ClockMode::Replay` consuming recorded command ticks).
+- `step_world_tick(World& w, std::int64_t dt_ms = 50, JobSystem* jobs = nullptr)` executes hydrology (`FlashFloodGrid` + AMD), atmospheric physics (`SpatialGasGrid` + 3-zone gas + wind + fire), rock mechanics (`StateProposal` + `resolve_proposals_deterministic`), and ecology deterministically across `jobs` (`1T == NT` bit-identical), passing clamped `std::int32_t dt_ms` into per-subsystem step functions.
+- `ClockSession` implements three clock driver kinds (`ClockDriverKind::RealTime` at $20\text{ Hz}$ / $50\text{ ms}$ fixed authoritative step with sub-millisecond remainder carry and a maximum of `5` catch-up ticks per frame; `ClockDriverKind::TurnBased` via `advance_turn`; and `ClockDriverKind::Replay` consuming recorded command ticks).
 
 ---
 
@@ -1010,12 +1010,12 @@ Live player locomotion in `islwe_game` executes directly through authoritative `
    - Engages on ladders, anchored `good.climb_piton` + `good.rope_coil` lines, hoist cages, or rough rock faces (`Mohs >= 3.0 && slope_deg in [65, 92] && stamina > 0`) at `1,400 mm/s`; reaching a ledge $\le 1,350\text{ mm}$ above feet with `1,800 mm` standing headroom triggers smooth `250 ms` multi-tick `Mantle` vaulting.
 5. **`Swim` (`1,560 mm` height, `1,480 mm` eye, Free Water Surface):** Engages when `water_depth_mm > 1,150`; `dt_ms`-proportional Archimedes buoyancy holds eyes $+280\text{ mm}$ above `water_y_mm` (feet at `water_y - 1,200 mm`, strictly deeper than the `1,150 mm` entry threshold to prevent surface chatter) at `2,200 mm/s` plus `FlashFloodGrid` current drift.
 6. **`SubmergedDive` (`900 mm` height, `500 mm` eye, Flooded Phreatic Siphons & Silt-Out Mechanics):**
-   - Submerges into 3D flooded passages (`water_depth_mm > 1,150 && want_dive`). Tracks `pulmonary_o2_ms` (`45,000 ms` baseline, replenished immediately upon surfacing in a sealed **siphon air-bell** where `Zone 1` $X_{\text{O2}} \ge 0.140$).
-   - **Silt-Out Turbidity Plume:** Swimming within `650 mm` of a sediment/mud/ochre floor (`sprinting || kick_impulse`) injects `silt_turbidity_q16` (capped at `121,242`) into the active `Hcal` chamber and `M` ochre surface state, decaying linearly over `25,000` ticks and mapping via `silt_turbidity_to_underwater_fog_density` linearly across `[0.08, 1.85]` (visibility $< 0.6\text{ m}$ unless disabled via `enable_silt_out`), rewarding calm trim and spooled `rope_coil` guidelines!
+   - Submerges into 3D underwater conduits (`G_fluid`) and flooded passages (`water_depth_mm > 1,150 && want_dive`). Tracks `pulmonary_o2_ms` (`45,000 ms` baseline, replenished immediately upon surfacing in a sealed **siphon air-bell** where `Zone 1` $X_{\text{O2}} \ge 0.140$).
+   - **Silt-Out Turbidity Plume:** Swimming within `650 mm` of a sediment/mud/ochre floor (`sprinting || kick_impulse`) injects `silt_turbidity_q16` (capped at `121,242`) into the active `Hcal` chamber and `M` ochre surface state, raising underwater exponential fog density from `0.08` to `1.85` via `silt_turbidity_to_underwater_fog_density` (visibility $< 0.6\text{ m}$ until advected/settled over `25,000` ticks, unless disabled via `enable_silt_out`), rewarding calm trim and spooled `rope_coil` guidelines!
 
 ## 11.2 Telegraphed Combat, Hammer-Tap Echolocation, and Two-Tier $\mathbb{Z}^3$ Navigation
 
-- **Combat & Survey Strikes:** Explicit windup $\to$ active-arc $\to$ recovery `WorldTime` windows (`CombatSwingState::ActiveArc`). Striking rock with `item.survey_hammer` excavates softened/fractured host rock (`GSI < 50`), coal/evaporite/ore bricks, or weakened masonry by recording exact hit-chunk `SdfEditDelta`s into `Dcal`/`SparseChunkVolume`, or emits a bisected ($\le 1\text{ mm}$ accuracy) **echolocation impulse** (`Psi`) returning exact acoustic distance to shaft bottoms/walls and flexural **drumminess** pitch shift when a `SecretHollowVault` or cave lies $< 1.8\text{ m}$ behind solid stone!
+- **Combat & Survey Strikes:** Explicit windup $\to$ active-arc $\to$ recovery `WorldTime` windows (`CombatSwingState::ActiveArc`). A primary survey-hammer tap (`LMB` / `H`) strikes melee foes/physics props or emits a bisected ($\le 1\text{ mm}$ accuracy) **echolocation impulse** (`Psi`) returning exact acoustic distance to shaft bottoms/walls and flexural **drumminess** pitch shift when a `SecretHollowVault` or cave lies $< 1.8\text{ m}$ behind solid stone; an excavation strike (`R` / excavate mode) carves a `1,150 mm` sphere recorded as an exact hit-chunk `SdfEditDelta` in `Dcal`/`SparseChunkVolume`, degrading `Rho` spans and triggering volume-conserved `DepositTalus` roof breakout if `SF < 1.00`.
 - **Two-Tier 3D Navigation (`NavigationRuntime`):** Tier 1 A* over $\mathbb{Z}^3$ `PortalGraph` filtered by capability mask (`Walk | Crawl | Climb | Swim | Dive | Fly`); Tier 2 3D voxel/ledge/fluid A* (`512 mm` cell) inside resident chunks.
 
 ## 11.3 Millimetre Rotational Multi-Body Rigid Dynamics, XPBD Cable Tethers, Hydrodynamic Drag & Subterranean Thermoregulation
@@ -1072,21 +1072,23 @@ Live player locomotion in `islwe_game` executes directly through authoritative `
 | `0x2C` | `4` | `uint32_le` | `payload_crc32c` = `crc32c(stored_payload)` |
 | `0x30` | `16` | `uint8[16]` | `payload_hash_prefix` = `blake3_hash(stored_payload)[0..15]` |
 
-- **Header Integrity, `SafeToSkip`, and `Tombstone` Semantics:** `RecordHeaderV2` has no separate header-only checksum; record validity is enforced by structural field checks (`record_magic == "IWR2"`, `header_bytes == 64`, `schema_version == 1`, `payload_bytes`/`raw_bytes` within `ParserLimits`, subtraction-safe EOF bounds) combined with payload `payload_crc32c` and 16-byte `payload_hash_prefix` (and superblock/directory chaining). Setting `flags & 1` (`kRecordFlagSafeToSkip`) marks non-critical or future extension records that readers safely skip during log scan; `record_type == 6` (`Tombstone`) encodes a deleted `(segment_type, scope_id)` entry honored on log replay and pruned during `compact()`.
+- **Header Integrity, `SafeToSkip`, and `Tombstone` Semantics:** `RecordHeaderV2` has no separate header-only checksum; record validity is enforced by structural field checks (`record_magic == "IWR2"`, `header_bytes == 64`, `schema_version == 1`, `payload_bytes`/`raw_bytes` within `ParserLimits`, subtraction-safe EOF bounds) combined with payload `payload_crc32c` and 16-byte `payload_hash_prefix` (and superblock/directory chaining). Setting `flags & 1` (`kRecordFlagSafeToSkip`) marks non-critical or future extension records that readers safely skip during log scan and preserve across `compact()`; `record_type == 6` (`Tombstone`, 28 bytes: `segment_type(u32) || scope_id(16B) || tx_seq(u64)`) appends an auditable deletion record whose matching `(segment_type, scope_id)` entry is removed from the transaction's rewritten `Directory` (and reclaimed during `compact()`).
 
-### 12.1.3 116-Byte `DirectoryEntryV2`, `SuperblockPayloadV2`, `WLD3` Checkpoint & `PLS2` PlayerState
+### 12.1.3 116-Byte `DirectoryEntryV2`, `SuperblockPayloadV2`, `WLD4` Checkpoint & `PLS3` PlayerState
 
 - **`Directory` Payload:** `uint32_le entry_count` ($\le 262{,}144$), followed by `entry_count × 116-byte` `DirectoryEntryV2` records:
   `0x00` `segment_type (u32)` [`1=EventArchive, 2=DeltaArchive, 3=Checkpoint, 4=DerivedCache, 5=PhysicalProjection, 6=Provenance, 7=MigrationEpoch, 8=AutosaveMarker, 9=RuleConfig, 10=PlayerState`] | `0x04` `scope_id (16B)` | `0x14` `logical_sequence (u64)` | `0x1C` `record_offset (u64)` | `0x24` `record_length (u64)` | `0x2C` `payload_hash (32B)` | `0x4C` `state_class (u8)` | `0x4D` `pad[3]=0` | `0x50` `flags (u32)` | `0x54` `semantic_hash (32B)` (**Total $= 116\text{ B}$**).
 - **`SuperblockPayloadV2` (Exact 128 Bytes):**
   `0x00` `generation (u64)` | `0x08` `committed_tx_seq (u64)` | `0x10` `committed_tx_hash (32B)` | `0x30` `directory_record_offset (u64)` | `0x38` `directory_hash (32B)` | `0x58` `prev_superblock_offset (u64)` | `0x60` `world_checkpoint_hash (32B)` (**Total $= 8+8+32+8+32+8+32 = 128\text{ B}$**).
-  `directory_hash` hashes the raw uncompressed `Directory` payload bytes; `world_checkpoint_hash` hashes `"ISLWE/WCKPT"` concatenated with every non-`Derivable` directory entry sorted by `(segment_type, scope_id, logical_sequence)` (`segment_type || scope_id || logical_sequence || semantic_hash`), so `drop_derivable_caches()` preserves `world_checkpoint_hash` bit-identically.
-- **`TxBegin` / `TxCommit`, `WLD4` Checkpoint & `PLS3` PlayerState Payloads:** `TxBegin` carries the 36-byte `"IWID" || world_id(16B) || master_seed(16B)` identity frame (enabling authenticated recovery if the 192-byte file header is torn); `TxCommit` carries `tx_seq(u64) || world_checkpoint_hash(32B)`. `Checkpoint` segments serialize `WLD4` (all authoritative channels `Omega, Hcal, Dcal` [including `Dcal.shoring_posts` player-placed timber posts: `count(u64)` × `{id(16B), chunk(3×i64), base_mm(3×i64), ceil_y_mm(i64)}` = 72 B/record], `A, E, Theta, Kappa, Lambda, Xi, Sigma, Rho, Rcal`; readers retain backward compatibility with `WLD3` checkpoints and refuse legacy `WLD2` or mismatched/all-zero `generator_bundle_hash` saves by default on `load_world_snapshot` to prevent silent terrain corruption), while `PlayerState` segments serialize `PLS3` (extending `PLS2` [`macro_shift`, `origin_chunk`, eye position/orientation, stance/vitals/lamp/thermoregulation, inventory/charges, checkpoint breadcrumb, explored `visited_chunks`] with exact authoritative integer-mm `CharacterBody` state: `auth_body_pos(3×i64) || auth_body_vel_mm_s(3×i64) || auth_eye_offset_mm(i32) || auth_grounded(u8)` = +53 B; readers retain backward compatibility with `PLS1`/`PLS2`).
+  `directory_hash` hashes the raw uncompressed `Directory` payload bytes; `world_checkpoint_hash` computes `blake3_hash` over `u64_le(canonical_count)` followed by every non-`Derivable` and non-`Presentation` directory entry sorted by `(segment_type, scope_id, logical_sequence)`, each serialized as `segment_type(u32) || scope_id(16B) || logical_sequence(u64) || state_class(u8) || flags(u32) || semantic_hash(32B)` (65 bytes/entry), so `drop_derivable_caches()` preserves `world_checkpoint_hash` bit-identically.
+- **`TxBegin` / `TxCommit`, `WLD4` Checkpoint & `PLS3` PlayerState Payloads:** `TxBegin` is 116 bytes: `tx_seq(u64) || op_count(u64) || "IWID"(u32) || world_id(16B) || master_seed(16B) || content_manifest_hash(32B) || generator_bundle_hash(32B)` (enabling authenticated identity recovery if the 192-byte file header is torn); `TxCommit` is 40 bytes: `tx_seq(u64) || tx_hash(32B)` where `tx_hash = blake3_hash(tx_seq(u64) || blake3(each tombstone raw) || blake3(each segment raw))`. `Checkpoint` segments serialize `WLD4` (all authoritative channels `Omega, Hcal, Dcal` [including `Dcal.shoring_posts` player-placed timber posts: `count(u64)` × `{id(16B), chunk(3×i64), base_mm(3×i64), ceil_y_mm(i64)}` = 72 B/record], `A, E, Theta, Kappa, Lambda, Xi, Sigma, Rho, Rcal`; readers retain backward compatibility with `WLD3` checkpoints and refuse legacy `WLD2` or mismatched/all-zero `generator_bundle_hash` saves by default on `load_world_snapshot` to prevent silent terrain corruption), while `PlayerState` segments serialize `PLS3` (extending `PLS2` [`macro_shift`, `origin_chunk`, eye position/orientation, stance/vitals/lamp/thermoregulation, inventory/charges, checkpoint breadcrumb, explored `visited_chunks`] with exact authoritative integer-mm `CharacterBody` state: `auth_body_pos(3×i64) || auth_body_vel_mm_s(3×i64) || auth_eye_offset_mm(i32) || auth_grounded(u8)` = +53 B; readers retain backward compatibility with `PLS1`/`PLS2`).
 
 ## 12.2 Verbatim Self-Contained `LzBlock` Compressor, Decompressor, and `FramedLzBlock`
 
 1. **Deterministic Hash-Table `LzBlock` Compressor (`lz_block_compress`):**
    ```cpp
+   inline constexpr std::size_t kLzBlockMaxMatchLen = 180u;
+
    inline std::vector<std::uint8_t> lz_block_compress(std::span<const std::uint8_t> raw) {
        std::vector<std::uint8_t> out;
        if (raw.empty()) return out;
@@ -1111,13 +1113,15 @@ Live player locomotion in `islwe_game` executes directly through authoritative `
                const std::size_t lit_len = pos - anchor;
                const std::size_t offset  = pos - static_cast<std::size_t>(ref);
                std::size_t mlen = 4;
-               while (pos + mlen < raw.size() && raw[static_cast<std::size_t>(ref) + mlen] == raw[pos + mlen])
+               while (mlen < kLzBlockMaxMatchLen && pos + mlen < raw.size() &&
+                      raw[static_cast<std::size_t>(ref) + mlen] == raw[pos + mlen])
                    ++mlen;
                const std::uint8_t t_lit = static_cast<std::uint8_t>(std::min<std::size_t>(lit_len, 15));
                const std::uint8_t t_mat = static_cast<std::uint8_t>(std::min<std::size_t>(mlen - 4, 15));
                out.push_back(static_cast<std::uint8_t>((t_lit << 4) | t_mat));
                if (lit_len >= 15) append_ext(lit_len - 15);
-               out.insert(out.end(), raw.begin() + anchor, raw.begin() + pos);
+               out.insert(out.end(), raw.begin() + static_cast<std::ptrdiff_t>(anchor),
+                          raw.begin() + static_cast<std::ptrdiff_t>(pos));
                out.push_back(static_cast<std::uint8_t>(offset & 0xFFu));
                out.push_back(static_cast<std::uint8_t>((offset >> 8) & 0xFFu));
                if (mlen - 4 >= 15) append_ext((mlen - 4) - 15);
@@ -1130,16 +1134,30 @@ Live player locomotion in `islwe_game` executes directly through authoritative `
        const std::size_t tail_len = raw.size() - anchor;
        out.push_back(static_cast<std::uint8_t>(std::min<std::size_t>(tail_len, 15) << 4));
        if (tail_len >= 15) append_ext(tail_len - 15);
-       out.insert(out.end(), raw.begin() + anchor, raw.end());
+       out.insert(out.end(), raw.begin() + static_cast<std::ptrdiff_t>(anchor), raw.end());
        return out;
    }
    ```
-2. **Exact `LzBlock` Decompressor (`lz_block_decompress`):**
+2. **Exact Hardened `LzBlock` Decompressor (`lz_block_decompress`):**
    ```cpp
    inline Result<std::vector<std::uint8_t>> lz_block_decompress(
-       std::span<const std::uint8_t> src, std::size_t raw_bytes)
+       std::span<const std::uint8_t> src, std::size_t raw_bytes, const ParserLimits& limits = {})
    {
-       if (raw_bytes > 67'108'864u) return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw_bytes", "lz"});
+       if (raw_bytes > limits.max_record_raw_bytes)
+           return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw_bytes", "lz"});
+       if (raw_bytes == 0) {
+           if (!src.empty()) return std::unexpected(Error{FailureKind::ChecksumFailure, "non_empty_zero_raw", "lz"});
+           return std::vector<std::uint8_t>{};
+       }
+       if (src.empty()) return std::unexpected(Error{FailureKind::ChecksumFailure, "empty_src", "lz"});
+       if (limits.max_decompression_ratio > 0) {
+           const std::size_t ratio = static_cast<std::size_t>(limits.max_decompression_ratio);
+           const std::size_t max_allowed = (src.size() > std::numeric_limits<std::size_t>::max() / ratio)
+                                               ? std::numeric_limits<std::size_t>::max()
+                                               : (src.size() * ratio);
+           if (raw_bytes > max_allowed)
+               return std::unexpected(Error{FailureKind::ParserBoundFailure, "decompression_ratio", "lz"});
+       }
        std::vector<std::uint8_t> out;
        out.reserve(raw_bytes);
        std::size_t pos = 0;
@@ -1150,15 +1168,19 @@ Live player locomotion in `islwe_game` executes directly through authoritative `
                std::uint8_t b = 0;
                do {
                    if (pos >= src.size()) return std::unexpected(Error{FailureKind::ChecksumFailure, "eof", "lz"});
-                   b = src[pos++]; lit_len += b;
+                   b = src[pos++];
+                   if (lit_len > raw_bytes - out.size() || b > raw_bytes - out.size() - lit_len)
+                       return std::unexpected(Error{FailureKind::ChecksumFailure, "lit_bounds", "lz"});
+                   lit_len += b;
                } while (b == 255);
            }
-           if (pos + lit_len > src.size() || out.size() + lit_len > raw_bytes)
+           if (lit_len > src.size() - pos || lit_len > raw_bytes - out.size())
                return std::unexpected(Error{FailureKind::ChecksumFailure, "lit_bounds", "lz"});
-           out.insert(out.end(), src.begin() + pos, src.begin() + pos + lit_len);
+           out.insert(out.end(), src.begin() + static_cast<std::ptrdiff_t>(pos),
+                      src.begin() + static_cast<std::ptrdiff_t>(pos + lit_len));
            pos += lit_len;
            if (pos == src.size()) break;
-           if (pos + 2 > src.size()) return std::unexpected(Error{FailureKind::ChecksumFailure, "off_eof", "lz"});
+           if (src.size() - pos < 2u) return std::unexpected(Error{FailureKind::ChecksumFailure, "off_eof", "lz"});
            const std::size_t offset = static_cast<std::size_t>(src[pos]) | (static_cast<std::size_t>(src[pos + 1]) << 8);
            pos += 2;
            if (offset == 0 || offset > out.size())
@@ -1168,10 +1190,13 @@ Live player locomotion in `islwe_game` executes directly through authoritative `
                std::uint8_t b = 0;
                do {
                    if (pos >= src.size()) return std::unexpected(Error{FailureKind::ChecksumFailure, "mat_eof", "lz"});
-                   b = src[pos++]; mlen += b;
+                   b = src[pos++];
+                   if (mlen > raw_bytes - out.size() || b > raw_bytes - out.size() - mlen)
+                       return std::unexpected(Error{FailureKind::ChecksumFailure, "mat_bounds", "lz"});
+                   mlen += b;
                } while (b == 255);
            }
-           if (out.size() + mlen > raw_bytes)
+           if (mlen > raw_bytes - out.size())
                return std::unexpected(Error{FailureKind::ChecksumFailure, "mat_bounds", "lz"});
            for (std::size_t i = 0; i < mlen; ++i) out.push_back(out[out.size() - offset]);
        }
@@ -1253,7 +1278,7 @@ All synthesizers output finite `[-1.0f, +1.0f]` float32 PCM (zero `NaN`/`Inf`):
 ## 14.2 Sabine-Calibrated 8-Line Hadamard FDN Reverb, Binaural Spatialization, and Echolocation (`islwe_audio`)
 
 1. **Topological Portal Diffraction & Low-Pass Occlusion:**
-   $$L_{\text{dB}} = L_0 - 20\log_{10}(\max(1.0, d_{\text{path}})) - \sum_{\text{bends}} 4.5\text{ dB} - \sum_{\text{closed\_doors}} 18.0\text{ dB}, \qquad f_c = 18{,}000 \cdot 2^{-0.65 N_{\text{bends}}}\text{ Hz}$$
+   $$L_{\text{dB}} = L_0 - 20\log_{10}(\max(1.0, d_{\text{path}})) - \sum_{\text{bends}} 4.5\text{ dB} - \sum_{\text{closed\_doors}} 18.0\text{ dB}, \qquad f_c = \operatorname{clamp}\!\left(18{,}000 \cdot 2^{-0.65 (N_{\text{bends}} + 2 N_{\text{closed\_doors}})},\; 350,\; 18{,}000\right)\text{ Hz}$$
 2. **Binaural ITD/ILD 5-Bus Mixer, Head/Pinna Rear Cueing & 6-Tap Early Reflections (`256` Stereo Frames $= 5.33\text{ ms}$):**
    - Buses: `Master, Music, Ambience, Sfx, Dialogue`. Supports mono and interleaved stereo voices, priority stealing (`Dialogue > Sfx > Ambient`), interaural time delay $\Delta n_{\text{ITD}} = \lfloor 0.00062 f_s \sin\theta_{\text{az}} \rfloor$ ($\pm 30$ samples), constant-power head-shadow panning, and outer-ear **head/pinna rear-hemisphere diffraction cueing** ($f_{\text{pinna}} = 1{,}650 + 18{,}350\,u_{\text{front}}^2\text{ Hz}$ where $u_{\text{front}} = \frac{1}{2}(1 + \cos\theta_{\text{az}})$, rolling off rear sources above $c / D_{\text{head}} \approx 1.65\text{ kHz}$).
    - **6-Tap Image-Source Cavern Early Reflections (`EarlyReflections`):** Precedes the diffuse FDN tail with 6 lateral, floor, and ceiling discrete reflection taps scaled from the chamber mean free path $\bar{\ell} = 4V / S$ (`[1.8, 28.0] m`).
@@ -1269,26 +1294,22 @@ All synthesizers output finite `[-1.0f, +1.0f]` float32 PCM (zero `NaN`/`Inf`):
 - **Inputs & Phrase Geometry:** `num_bars = clamp(duration_ms / 2400, 1, 6)`, `steps = bar_steps * num_bars`. `FastPrng(key, "ISLWE/AUDIO/MUSIC", section_id * 7919 + now.ticks / 2000)` rotates per-bar Bjorklund Euclidean rhythms $E(\text{bar\_pulses}, \text{bar\_steps})$ (leaving breathing cadence rests when `danger_q16 < 24000`) and seeds melodic arch targets across `10` scale degrees (`1.5` octaves, `target_deg[0] = (section_id % 2 == 0) ? 0 : 4`, `target_deg[steps - 1] = (section_id % 3 == 2) ? 0 : 2`).
 - **DP State Space & Cost Function:** State `dp[t][d]` for step $t \in [0, \text{steps})$ and degree $d \in [0, 9]$ initializes `dp[0][d] = |d - target_deg[0]| * 10` and transitions via:
   $$\text{cost}(p \to d) = dp[t-1][p] + \text{repeat\_pen}(p == d ? 6 : 0) + \text{leap\_pen}(|d - p|, \text{tension\_q16}) + 4\,|d - \text{target\_deg}[t]|$$
-  where $\text{leap\_pen}(\ell) = 3\ell$ for $\ell \le 2$ else $\ell \cdot (\text{tension\_q16} > 32768 ? 5 : 9)$. Backtracking the minimum-cost terminal state emits deterministic `midi_notes` verified across all 3 cultures in Gate 7 (§20.1).
+  where $\text{leap\_pen}(\ell) = 3\ell$ for $\ell \le 2$ else $\ell \cdot (\text{tension\_q16} > 32768 ? 5 : 9)$. Backtracking the minimum-cost terminal state emits deterministic `midi_notes` verified for repeat determinism, scale membership, and tension/danger response across all 3 cultures in Gate 7 (§20.1).
 
 ## 14.4 Pure-`Q16.16` Unity-DC Klatt Formant Cascade Speech Synthesis (`islwe_media::voice`)
 
 ### 14.4.1 Honest Disclosure
    - Reports `VoiceClaim::DiagnosticParametricFormant` (`"VOICE-KLATT-DIAGNOSTIC-v2"`).
 
-### 14.4.2 G2P & Explicit Formant/Bandwidth Table ($F_1, B_1, F_2, B_2, F_3, B_3$ in Hz)
-   - `AA:(730,80, 1090,90, 2440,120)` | `AE:(660,75, 1720,100, 2410,120)` | `AH:(520,70, 1190,90, 2390,120)` | `AO:(570,75, 840,80, 2410,120)`
-   - `EH:(530,70, 1840,100, 2480,120)` | `ER:(490,70, 1350,90, 1690,110)` | `EY:(460,65, 1980,100, 2550,130)` | `IH:(390,65, 1990,100, 2550,130)`
-   - `IY:(270,60, 2290,100, 3010,140)` | `OW:(450,70, 900,80, 2450,120)` | `UW:(300,65, 870,80, 2240,115)`
-   - `L:(380,70, 1150,95, 2600,130)` | `R:(420,70, 1300,95, 1650,115)` | `M/N:(280,90, 1200,130, 2400,150 + 270 Hz nasal pole / 465 Hz nasal zero)`
+### 14.4.2 G2P & Explicit Formant/Bandwidth Table ($F_1, B_1, F_2, B_2, F_3, B_3$ in Hz, `canonical_klatt_formant_table`)
+   - `AA:(720,92, 1090,105, 2440,145)` | `AE:(655,88, 1720,112, 2410,145)` | `AH:(590,88, 1220,108, 2390,145)` | `AO:(565,88, 845,95, 2410,145)`
+   - `EH:(530,84, 1840,114, 2480,145)` | `ER:(480,88, 1345,108, 1685,132)` | `EY:(diphthong EH->IY)` | `IH:(395,80, 1985,114, 2555,150)`
+   - `IY:(285,74, 2295,114, 3010,158)` | `OW:(diphthong AO->UW)` | `UW:(315,78, 870,94, 2240,135)`
+   - `L:(365,88, 1060,115, 2660,155)` | `R:(415,88, 1280,115, 1625,138)` | `M:(260,110, 980,150, 2250,175)` | `N:(270,110, 1680,155, 2530,180)` (nasals coupled with `270 Hz` nasal pole `r_np` / `465 Hz` nasal zero `z_nz`)
    - Parallel frication (`2200–5800 Hz`) for `S/SH/F/TH/HH/V/DH/Z` and `25 ms` closure (`1,200` samples) + burst for `P/T/K/B/D/G`.
 
 ### 14.4.3 Deterministic Fixed-Point Unity-DC Cascade Filter (Zero `-41 dB` Attenuation & Zero `<cmath>`)
-   For each vocal-tract cascade stage $k \in \{1, 2, 3, 4, 5\}$ (`F1, F2, F3`, nasal pole `r_np = 270 Hz` paired with anti-resonator zero `z_nz = 465 Hz`, and `165 Hz` subglottal chest resonance) at $f_s = 48{,}000$, compute in `Q16.16`:
-   - `r_q16 = exp_q16(floor_div(-205887LL * B_k, 48000LL))`, `w_q16 = floor_div(411775LL * F_k, 48000LL)`
-   - `r2_q16 = mul_q16(r_q16, r_q16)`, `b1_q16 = 2LL * mul_q16(r_q16, cos_q16(w_q16))`
-   - **Exact Unity-DC Gain:** `A_q16 = 65536LL - b1_q16 + r2_q16` (`A_q16 + b1_q16 - r2_q16 == 65536` identically)
-   - Step `y_k[n] = mul_q16(A_q16, x_k[n]) + mul_q16(b1_q16, y_k[n-1]) - mul_q16(r2_q16, y_k[n-2])` across stages `1..5` (inserting `AntiResonatorQ16 z_nz` at `465 Hz` with anticipatory/carryover vowel nasalization), lip radiation `y_out[n] = y_5[n] - mul_q16(62915LL, y_5[n-1])`, and a 3-band parallel consonant bank. Subtitles `MUST` always derive directly from `plan.surface_nfc`.
+   The vocal tract runs a 5-formant unity-DC cascade `r1..r5` (`F1..F3` phoneme-driven + vocal-tract-scaled `F4 = 3480 Hz / B4 = 215 Hz`, `F5 = 4150 Hz / B5 = 280 Hz`), fed by pre-cascade subglottal chest warmth (`r_chest = 165 Hz / 130 Hz`) and a cross-faded nasal pole-zero branch (`r_np = 270 Hz / 105 Hz`, `AntiResonatorQ16 z_nz = 465 Hz / 175 Hz` with anticipatory/carryover vowel nasalization), plus parallel `p2`/`p3` articulation and a 3-band consonant frication bank (`2400 / 3250 / 5150 Hz`). Each `CascadeResonatorQ16` computes pure-integer `Q30` Taylor `exp_neg_q30_small` and `cos_q30_small` coefficients quantized to internal `Q28` (`r2_q28`, `b1_q28`, `a_q28 = 2^28 - b1_q28 + r2_q28`) and steps `Q24` filter state (`y_q24 = round((a_q28 * x_q24 + b1_q28 * y1_q24 - r2_q28 * y2_q24) / 2^28)`) while exposing exact unity-DC public `Q16.16` coefficients (`a_q16 + b1_q16 - r2_q16 == 65536` identically), followed by exact lip radiation `y_out[n] = y_5[n] - mul_q16(62915LL, y_5[n-1])`. Subtitles `MUST` always derive directly from `plan.surface_nfc`.
    - **Expressive Per-Clause ToBI Prosody, 744-Word ARPAbet Lexicon & Connected-Speech Allophony:** Segments text at punctuation/conjunctions into `ClauseSpan` intonation phrases (`CommaContinuation` `L-H%` pre-boundary rise + fresh F0 reset, `DeclarativeStop` `!H*` downstepped nuclear accents + `L-L%` cadence, `YesNoQuestion` `L* H-H%` interrogative rise, `WhQuestion` early focus peak, and `Exclamation` `H*!` expanded register); resolves primary/secondary/unstressed lexical stress (`0` schwa reduction vs. `1` nuclear prominence) via a 744-word ARPAbet stress lexicon (provenance unconfirmed; licensing audit pending) plus morphological prefix/suffix rules; applies `28 ms` voiced intervocalic alveolar flapping (`P_DX` `[ɾ]` in `"water"`, `"steady"`, cross-word sandhi), post-`/s/` stop de-aspiration, softened coda stops, dynamic Fant-LF open quotient (`OQ`), segmental microprosody, and pre-phrase inhalation whispers.
 
 ### 14.4.4 Optional Presentation-Layer Offline OS Speech Extension (`islwe_audio::synthesize_speech_48k`)
@@ -1326,28 +1347,59 @@ The interactive subterranean universe partitions $\mathbb{R}^3$ into unbounded s
    *(CLI two-argument `--chunk X Z` maps to `(X, 0, Z)`, while `--chunk3 X Y Z` targets any 3D coordinate directly.)*
 2. **Three-Tier Volumetric Residency & Eviction Policy (`LOD0` + `LOD1` + `LOD2`):**
    - **Inner `3 × 3 × 3` Cube (`27` chunks, `98.304 m` edge):** Pinned at full `LOD0` (`32³` `1.024 m` cells) with full `R4` entity collision, point lights, shadow casters, and interactive props; never evicted while inside the active `3³` cube.
-   - **Outer `5 × 5 × 5` Horizon Shell (`98` shell slots out to `163.840 m`):** Scheduled selectively at coarse `LOD1` (`16³` `2.048 m` cells) for sightline-connected chunks (or full inner ring) and prioritized below `LOD0` during LRU eviction.
-   - **Far `7 × 7 × 7` Megachamber Horizon (`LOD2`, `8³` `4.096 m` cells):** Scheduled opportunistically for long sightlines within the active quality-tier cache budget (`kMaxCachedChunkMeshes = 96` default for `High`, scaled by quality tier up to `160` for `Ultra`; `kMaxCachedChunkPlans = 320`); evicted first in strict LRU order (`LOD2` $\to$ non-pinned `LOD1` $\to$ out-of-cube `LOD0`).
+   - **Outer `5 × 5 × 5` Horizon Shell (`98` shell slots out to `163.840 m`):** Scheduled selectively at coarse `LOD1` (`16³` `2.048 m` cells) for sightline-connected chunks across every quality tier (never collapsed by quality-tier cache scaling) and prioritized below `LOD0` during LRU eviction.
+   - **Far `7 × 7 × 7` Megachamber Horizon (`LOD2`, `8³` `4.096 m` cells):** Scheduled for long sightlines within the active quality-tier cache budget (`kMaxCachedChunkMeshes = 96` default for `High`, scaled across tiers: `Low = 48`, `Medium = 64`, `High = 96`, `Ultra = 160`; `kMaxCachedChunkPlans = 320`); evicted first in strict LRU order (`LOD2` $\to$ non-pinned `LOD1` $\to$ out-of-cube `LOD0`).
 3. **Asynchronous `StreamDirector` State Machine (`islwe_world::streaming`) & Static Per-Chunk GPU Buffers:**
    - Tracks `StreamItemKey { StreamableKind, RegionId, ChunkCoord3D, uint8_t lod }` across `Unrequested -> Queued -> Loading -> ReadyToCommit -> Resident -> Unloaded`.
-   - Background worker threads (`JobSystem`) execute `ensure_plan` and `extract_chunk_surface` off the render thread; completed chunk meshes upload once into per-chunk `DEVICE_LOCAL` static GPU vertex/index buffers (`VulkanRenderer::upload_chunk_mesh` / `evict_chunk_mesh`, rendered with instanced per-chunk observer-relative offset in vertex binding `1`) rather than re-copying static terrain every frame.
+   - Background worker threads (`JobSystem`) execute `ensure_plan` and `extract_chunk_surface` off the render thread; completed chunk meshes upload once into per-chunk `DEVICE_LOCAL` static GPU vertex/index buffers keyed by full 64-bit `(macro_x/y/z, cx/cy/cz, lod)` (`VulkanRenderer::upload_chunk_mesh` / `evict_chunk_mesh`, rendered with instanced per-chunk observer-relative offset in vertex binding `1`) and are evicted in lockstep with CPU cache LRU eviction, `Dcal` edits, and `shift_macro`.
    - `commit_barrier()` atomically promotes completed chunks to `Resident` at the start of a frame with **zero main-thread stalls** (`main_thread_mesh_stalls == 0`).
-   - `prefetch(PrefetchQuery)` projects 3D velocity `(vx, vy, vz)` up to `6` chunks ahead along open $\mathbb{Z}^3$ portals; `evict_to_budget()` evicts non-pinned LRU meshes to the active tier cache budget (`96` default, `320` plans).
+   - `prefetch(PrefetchQuery)` projects 3D velocity `(vx, vy, vz)` up to `6` chunks ahead along open $\mathbb{Z}^3$ portals; `evict_to_budget()` evicts non-pinned LRU meshes to the active tier cache budget (`48`–`160`, `320` plans).
 
 ## 15.2 Per-Chunk Causal 3D Plan (`ChunkPlan`) & True 3D Volumetric SDF (`eval_world_sdf_3d`)
 
 When `ensure_plan(cx, cy, cz)` executes for chunk $(c_x, c_y, c_z)$:
 1. **Invoke Real Engine Generators:**
    - Query `geo = sample_geology(geo_ctx, world_pos)`, `cq = sample_cave(cave_ctx, world_pos)`, `hq = sample_hydrology(hydro_ctx, world_pos)`, and all 6 shared faces (`±X, ±Y, ±Z`) via `compute_shared_portal_3d` (§7.3).
-   - Select causal `ChunkArchetype` $\in \{ \text{NaturalCavern}, \text{AncientDungeon}, \text{DelverMine}, \text{CrystalRift}, \text{SeleniteGeode}, \text{FloodedGrotto}, \text{LavaTubeGallery}, \text{AbyssalVentChamber}, \text{SubterraneanSettlement} \}$:
-     - Origin crossroads `(0,0,0)` and `(0,0,-1)` $\rightarrow$ `AncientDungeon`; `(1,0,0)` or `geo.ore.present` $\rightarrow$ `DelverMine`; `(-1,0,0)` $\rightarrow$ `CrystalRift`; `(0,-1,0)` $\rightarrow$ vertical vadose shaft nexus into `FloodedGrotto`; `(0,0,1)` and `(1,0,1)` (and causally qualified water/ore/portal crossroads) $\rightarrow$ `SubterraneanSettlement`.
+   - Select causal `ChunkArchetype` $\in \{ \text{NaturalCavern}, \text{AncientDungeon}, \text{DelverMine}, \text{CrystalRift}, \text{SeleniteGeode}, \text{FloodedGrotto}, \text{LavaTubeGallery}, \text{AbyssalVentChamber}, \text{SubterraneanSettlement} \}$ from geology/hydrology/portal rules (with optional origin-crossroads landmark presets, e.g., `(0,0,0)` `AncientDungeon`, `(1,0,0)` `DelverMine`, `(-1,0,0)` `CrystalRift`, `(0,-1,0)` `FloodedGrotto`, `(0,0,1)`/`(1,0,1)` `SubterraneanSettlement`).
    - Run `generate_dungeon`, `plan_mine`, `generate_cave_skeleton`, or `plan_settlement` when applicable, compile constructed chambers/passages/alcoves into a balanced binary `SdfGraph` BVH, and map all 12 `RockUnit`s and 8 `CaveProcess`es to physically grounded linear rock albedos, wetness, iridescence, and bioluminescent/crystal spectra.
-2. **Unified Chunk-Local Volumetric SDF Evaluation (`ChunkEvalAccelerator::eval_plans_mm` / `eval_world_sdf_3d`):**
-   Both live collision/physics (`eval_world_sdf_global_mm`) and Surface Nets meshing (`extract_chunk_surface`) evaluate the **single unified world field** in chunk-relative integer millimetres across the $3 \times 3 \times 3$ neighbor `ChunkPlan`s (eliminating global float32 precision loss even at `cx = 30,000`):
-   - **Chamber & Constructed Shells (`eval_chamber_shell` + `local_floor_y`):** Initializes background rock to `+16.384 m`, evaluates each neighbor's hub ellipsoid/box shell plus its compiled `SdfGraph` (carving rooms, stopes, cave B-spline sweeps, and secret hollow alcoves), applies scoped local floor flattening `max(d_ch, y_fl - wy)` (depressed across river beds, never sealing chunks at `cy - 1`), and smoothly unions horizontal `N/S/E/W` portal capsules (`+3.2 m` cross-border overlap).
-   - **Vertical Shafts (`vertical_shafts`):** Smoothly unions `Up/Down` vertical shafts, vadose pitches, spiral stepwells, and hoist shafts **after** chamber floor cuts so vertical openings punch cleanly between `cy` and `cy - 1`.
-   - **Sparse `Dcal` Brick Overrides (`apply_sparse_dcal_edits`):** Applies persistent `SdfEditDelta` records (`CarveSphere`, `CarveBox`, `DepositTalus`, `PlaceMasonry`, `ChalkBlaze`) across overlapping $3 \times 3 \times 3$ `SparseChunkVolume`s before early-out (`d_void > 2.4 m || d_void < -3.2 m`).
-   - **Deterministic Keyed Surface Relief (`rock_geological_relief_mm`):** Near the isosurface, perturbs `d_void` using `WorldKey`-keyed `grad_noise3_q16` (domain-warping octave 2 via analytical `dx_q16/dy_q16/dz_q16`), `value_noise3_q16`, and `sin_q16` strata relief with zero `<cmath>` transcendentals.
+2. **Unified Chunk-Local Volumetric SDF Evaluation (`eval_world_sdf_3d` / `ChunkEvalAccelerator::eval_plans_mm` & Exact-mm `eval_collision_sdf_mm`):**
+   Both authoritative collision/physics (`eval_collision_sdf_mm`, uniting exact signed 64-bit millimetre `Vec3Mm` terrain evaluation with `binary64` prop/entity/talus/shoring colliders) and Surface Nets meshing (`extract_chunk_surface`) evaluate the **single unified world field** in chunk-relative integer millimetres across the $3 \times 3 \times 3$ neighbor `ChunkPlan`s (eliminating global float32 precision loss even at `cx = 30,000`):
+   ```cpp
+   // Conceptual architecture of eval_world_sdf_3d / eval_world_sdf_mm over 3x3x3 neighbor ChunkPlans:
+   float d_void = +16.384f; // Background is 100% solid host rock everywhere in R^3!
+   for (const ChunkPlan* nb : neighbor_plans_3x3x3) {
+       if (!nb || !nb->expanded_bounds_3d.contains(wx, wy, wz)) continue;
+       // 1. Central chamber shell + compiled SdfGraph WITH SCOPED LOCAL FLOOR (never seals cy - 1!):
+       float d_ch = eval_chamber_and_sdf_graph(*nb, wx, wy, wz);
+       float y_fl = nb->local_floor_y(wx, wz); // Depressed smoothly across river channels
+       d_ch = std::max(d_ch, y_fl - wy);       // Scoped strictly inside d_ch < 0!
+       d_void = smin(d_void, d_ch, 1.25f);
+       // 2. Horizontal N/S/E/W portal & skeleton capsules (+3.2 m border overlap, local floor cut):
+       for (const SdfCapsule& cap : nb->horiz_capsules) {
+           if (!cap.bounds.contains(wx, wy, wz)) continue;
+           float h_param = 0.0f;
+           float dc = eval_capsule(cap, wx, wy, wz, h_param);
+           float cap_fl = std::lerp(cap.floor_a, cap.floor_b, h_param);
+           dc = std::max(dc, cap_fl - wy);
+           d_void = smin(d_void, dc, 1.15f);
+       }
+   }
+   // 3. Vertical Up/Down shafts, pitch series & hoist shafts (applied AFTER chamber floors
+   //    so vertical shafts punch cleanly through floors between cy and cy - 1!):
+   for (const ChunkPlan* nb : neighbor_plans_3x3x3) {
+       if (!nb || !nb->expanded_bounds_3d.contains(wx, wy, wz)) continue;
+       for (const SdfCapsule& shaft : nb->vertical_shafts) {
+           if (!shaft.bounds.contains(wx, wy, wz)) continue;
+           float h_unused = 0.0f;
+           d_void = smin(d_void, eval_capsule(shaft, wx, wy, wz, h_unused), 0.85f);
+       }
+   }
+   // 4. Apply sparse Dcal brick overrides (mining, collapse talus) + interior-rock fast early-out:
+   d_void = apply_sparse_dcal_edits(d_void, g_mm);
+   if (d_void > 2.4f || d_void < -3.2f) return d_void; // Exact at d == 0 isosurface!
+   // 5. Add deterministic WorldKey-keyed Q16.16 rock fracture/strata relief (zero <cmath>):
+   return d_void + rock_geological_relief_mm(world_key, g_mm);
+   ```
 
 ## 15.3 3D Floating-Origin Rebasing, Dynamic 16-Light Gather, and Multi-Slice Radar
 
@@ -1374,11 +1426,11 @@ When `ensure_plan(cx, cy, cz)` executes for chunk $(c_x, c_y, c_z)$:
 
 1. **Swapchain, Vulkan 1.3 Dynamic Rendering & Legacy Vulkan 1.1/1.2 Fallback:**
    - Primary path uses Vulkan 1.3 `VK_KHR_dynamic_rendering` (`vkCmdBeginRendering`) and `VK_KHR_synchronization2` (`vkCmdPipelineBarrier2`, `vkQueueSubmit2`). When running on a Vulkan 1.1/1.2 driver lacking `dynamicRendering` or `synchronization2` (or when `RendererInitOptions::force_legacy_render_pass == true` for automated verification), the renderer automatically falls back to explicit `VkRenderPass` + `VkFramebuffer` subpass synchronization with identical shader pipelines and draw commands.
-   - Prefer `VK_FORMAT_B8G8R8A8_SRGB` or `VK_FORMAT_R8G8B8A8_SRGB` (`is_srgb = true`), `VK_PRESENT_MODE_FIFO_KHR`, `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`, cave-black linear clear `{0.0015f, 0.0022f, 0.0045f, 1.0f}` (converted to sRGB on non-sRGB targets), and `VK_FORMAT_D32_SFLOAT` main depth buffer (`VK_COMPARE_OP_LESS`).
+   - Prefer `VK_FORMAT_B8G8R8A8_SRGB` or `VK_FORMAT_R8G8B8A8_SRGB` (`is_srgb = true`), `VK_PRESENT_MODE_FIFO_KHR`, `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`, cave-black linear clear `{0.0015f, 0.0022f, 0.0045f, 1.0f}`, and `VK_FORMAT_D32_SFLOAT` main depth buffer (`VK_COMPARE_OP_LESS`).
    - Output linear ACES-tonemapped RGB directly when `is_srgb == true`, applying `pow(mapped, 1.0 / 2.2)` **only** when `is_srgb == false`.
 2. **6-Face Omnidirectional Point-Light Depth Cubemap (`uLanternShadow`):**
    - Allocates a 6-layer cube-compatible depth image (`512 × 512 × 6` default, quality-tier configurable via `reconfigure_shadow_cubemap` down to `256²` Medium or `1×1×6` pre-cleared `1.0f` on Low, `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`, `VK_FORMAT_D16_UNORM`, viewed as `VK_IMAGE_VIEW_TYPE_CUBE` at `binding = 2` via `samplerCube`).
-   - Before the main pass, renders nearby shadow-casting geometry into the 6 standard $90^\circ$-FOV linear perspective cubemap faces (`±X, ±Y, ±Z`, near plane `0.15 m`, far plane `max_shadow_r = max(light_pos_radius.w * 2.0, 10.0)`) centered at `light_pos_radius.xyz`, writing normalized linear radial distance `gl_FragDepth = clamp(length(v_world_pos - light_pos) / max_shadow_r, 0.0, 1.0);`—eliminating paraboloid nonlinear triangle-warping artifacts completely! (`QualityTier::Low` binds the pre-cleared `1×1×6` `1.0f` cubemap and skips the 6-face shadow render pass completely without touching `gameplay_hash`.)
+   - Before the main pass, renders nearby shadow-casting geometry into the 6 standard $90^\circ$-FOV linear perspective cubemap faces (`±X, ±Y, ±Z`, near plane `0.10 m`, far plane `max_shadow_r = max(light_pos_radius.w * 2.0, 10.0)`) centered at `light_pos_radius.xyz`, writing normalized linear radial distance `gl_FragDepth = clamp(length(v_world_pos - light_pos) / max_shadow_r, 0.0, 1.0);`—eliminating paraboloid nonlinear triangle-warping artifacts completely! (`QualityTier::Low` binds the pre-cleared `1×1×6` `1.0f` cubemap and skips the 6-face shadow render pass completely without touching `gameplay_hash`.)
 3. **48-Byte Smooth-Normal `GpuPresentationVertex` + Per-Chunk Instanced Offset (Binding `1`):**
    ```cpp
    struct GpuPresentationVertex {
@@ -2181,7 +2233,7 @@ void main() {
    }
    ```
 2. **Atlas-Backed + Solid-Geometry 2D HUD Pipeline (`hud_pipeline`):**
-   - Vertex `HudVertex { float x, y, u, v, r, g, b, a; }` in NDC `[-1, +1]^2` (`depthTestEnable = VK_FALSE`, alpha blend `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, `set = 0, binding = 0` bound to the `512 × 512` `VK_FORMAT_R8_UNORM` glyph atlas; `hud.frag` applies linear-to-sRGB conversion on non-sRGB targets via push/flag handling so HUD contrast stays consistent across sRGB and non-sRGB swapchains):
+   - Vertex `HudVertex { float x, y, u, v, r, g, b, a; }` in NDC `[-1, +1]^2` (`depthTestEnable = VK_FALSE`, alpha blend `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, `set = 0, binding = 0` bound to the `512 × 512` `VK_FORMAT_R8_UNORM` glyph atlas). Because `HudCanvas` authors UI colors in sRGB space, `VulkanRenderer::render_frame` decodes `HudVertex` RGB from sRGB to linear via the IEC 61966-2-1 EOTF during VBO upload whenever `is_srgb == true` (while `hud.frag` outputs `v_rgba.rgb` directly), keeping HUD dark backdrops (`< 55` luma) and crisp foreground text (`> 165` luma) consistent on both `_SRGB` and `_UNORM` color targets:
 
 <!-- SHADER-SYNC-START: islwe_render_vk/shaders/hud.vert -->
 ```glsl
@@ -2251,8 +2303,8 @@ void main() {
      ```
 3. **Self-Contained Immediate-Mode Debug Deck (`islwe::ui::ImmediateDeck` for `islwe_showcase` & `islwe_editor` Only):**
    Emits `HudVertex` primitives from cursor state `(mouse_x, mouse_y, lmb_down, lmb_pressed, active_id)` implementing `begin_panel`, `tab_bar`, `button`, `same_line`, `checkbox`, `slider_float`, `slider_int`, `combo_cycle`, and `plot_lines`. `islwe_game` `MUST NOT` link `ImmediateDeck`.
-4. **24-Bit `.BMP` Owned/Validated Readback (`capture_screenshot_bmp`):**
-   Validates `TRANSFER_SRC` usage and supported BGRA/RGBA format via `validate_screenshot_readback`, copies from the application-owned offscreen color image (or pre-present swapchain image when `TRANSFER_SRC` is granted), swizzles `BGRA`/`RGBA` (preserving `_SRGB` bytes directly without double gamma), and writes a verified 54-byte header 24-bit bottom-up `.bmp`.
+4. **24-Bit `.BMP` Render-Target Readback (`capture_screenshot_bmp`):**
+   Validates `TRANSFER_SRC` usage and supported BGRA/RGBA format via `validate_screenshot_readback`; in offscreen mode copies directly from the application-owned offscreen color image (`TRANSFER_SRC_OPTIMAL`), and in windowed mode transitions the last-presented swapchain image `PRESENT_SRC_KHR -> TRANSFER_SRC_OPTIMAL -> PRESENT_SRC_KHR` when `TRANSFER_SRC` is granted, swizzles `BGRA`/`RGBA` (preserving `_SRGB` bytes directly without double gamma), and writes a verified 54-byte header 24-bit bottom-up `.bmp`.
 
 ---
 
@@ -2260,38 +2312,39 @@ void main() {
 
 ## 17.1 `islwe::platform::Platform` Windowing & Input Mapping
 
-- **Windows:** Native Win32 (`RegisterClassExW`, `CreateWindowExW`, Per-Monitor V2 DPI awareness, `WM_INPUT` HID `0x01/0x02` raw mouse deltas, XInput gamepad via shared `decode_xinput_gamepad_state`, `vkCreateWin32SurfaceKHR`).
+- **Windows:** Native Win32 (`RegisterClassExW`, `CreateWindowExW`, Per-Monitor V2 DPI awareness, `WM_INPUT` HID `0x01/0x02` raw mouse deltas, XInput gamepad via shared `decode_xinput_gamepad_state` with tracked release state `pad_keys_down`, `vkCreateWin32SurfaceKHR`).
 - **Linux:** Native **`xdg-shell` Wayland** (`wayland-client` + build-time `wayland-scanner` codegen for `xdg-shell`, `pointer-constraints-unstable-v1`, and `relative-pointer-unstable-v1`, non-blocking `wl_display_prepare_read` + `poll`, `vkCreateWaylandSurfaceKHR`) alongside **XCB** (`vkCreateXcbSurfaceKHR`, X11 and XWayland fallback) and Linux gamepad input (`/dev/input/event*` evdev and `/dev/input/js0` joystick interfaces via an injectable event reader). Automatically selects Wayland when `WAYLAND_DISPLAY` is set (falling back to XCB if unavailable) and honors `ISLWE_PLATFORM_BACKEND=wayland|xcb` override; cleanly bypasses window creation when `video == false`.
 - **Canonical Cross-Backend Input Mapping Table (`map_win32_vk`, `map_evdev_key_to_vk`, `map_x11_keysym_to_vk`, `GamepadButtonMap`):**
 
 | Logical Action / Key | Canonical VK (`InputBindings`) | Win32 VK | Linux evdev | X11 KeySym | Default Gamepad (`GamepadButtonMap`) |
 |---|---|---|---|---|---|
 | Move (`W/A/S/D`) | `'W','A','S','D'` | `0x57,0x41,0x53,0x44` | `KEY_W/A/S/D` | `XK_w/a/s/d` | Left Stick (`move_x/move_y`) |
-| Jump / Ascend | `0x20` (`Space`) | `VK_SPACE` | `KEY_SPACE` | `XK_space` | South (`A` / Cross) |
-| Crouch / Crawl | `0x11` (`Ctrl`) / `'C'` | `VK_CONTROL` / `0x43` | `KEY_LEFTCTRL` / `KEY_C` | `XK_Control_L` / `XK_c` | East (`B` / Circle) |
-| Sprint | `0x10` (`Shift`) | `VK_SHIFT` | `KEY_LEFTSHIFT` | `XK_Shift_L` | Left Stick Click (`L3`) |
-| Interact / Pick up | `'E'` | `0x45` | `KEY_E` | `XK_e` | West (`X` / Square) |
-| Lantern Toggle | `'F'` | `0x46` | `KEY_F` | `XK_f` | North (`Y` / Triangle) |
-| Survey Hammer / Attack | LMB (`mouse_btn_hammer = 0`) | `WM_LBUTTONDOWN` | `BTN_LEFT` | `Button1` | Right Trigger (`RT > 0.35`) |
-| Secondary / Throw Flare | RMB (`mouse_btn_flare = 1`) | `WM_RBUTTONDOWN` | `BTN_RIGHT` | `Button3` | Left Trigger (`LT > 0.35`) |
-| Radar Slice `[` / `]` | `0xDB` / `0xDD` | `VK_OEM_4` / `VK_OEM_6` (`VK_LWIN` unmapped) | `KEY_LEFTBRACE` / `KEY_RIGHTBRACE` | `XK_bracketleft` / `XK_bracketright` | D-Pad Up / Down |
-| Pause / Settings Menu | `0x1B` (`Esc`) | `VK_ESCAPE` | `KEY_ESC` | `XK_Escape` | Start (`Menu`) |
+| Jump / Ascend | `0x20` (`Space`) | `VK_SPACE` | `KEY_SPACE` | `XK_space` | South (`A` / Cross -> `0x20`) |
+| Crouch / Crawl | `'C'` / `0x11` (`Ctrl`) | `0x43` / `VK_CONTROL` | `KEY_C` / `KEY_LEFTCTRL` | `XK_c` / `XK_Control_L` | East (`B` / Circle -> `'C'`) |
+| Sprint | `0x10` (`Shift`) | `VK_SHIFT` | `KEY_LEFTSHIFT` | `XK_Shift_L` | Unmapped by default |
+| Interact / Pick up | `'E'` / MMB (`mouse_btn_interact = 3`) | `0x45` / `WM_MBUTTONDOWN` | `KEY_E` / `BTN_MIDDLE` | `XK_e` / `Button2` | West (`X` / Square -> `'E'`) |
+| Lantern Toggle | `'L'` | `0x4C` | `KEY_L` | `XK_l` | North (`Y` / Triangle) & `LT >= 120/255` -> `'L'` |
+| Survey Hammer / Attack | `'H'` / LMB (`mouse_btn_hammer = 1`) | `0x48` / `WM_LBUTTONDOWN` | `KEY_H` / `BTN_LEFT` | `XK_h` / `Button1` | `RB` & `RT >= 120/255` -> `'H'` |
+| Excavate Rock | `'R'` | `0x52` | `KEY_R` | `XK_r` | `LB` -> `'R'` |
+| Look Hold / Free-Fly | RMB (`mouse_btn_look = 2`) / `'F'` | `WM_RBUTTONDOWN` / `0x46` | `BTN_RIGHT` / `KEY_F` | `Button3` / `XK_f` | Right Stick (`look_x/look_y`) |
+| Radar Slice `[` / `]` | `0xDB` / `0xDD` | `VK_OEM_4` / `VK_OEM_6` (`VK_LWIN` unmapped) | `KEY_LEFTBRACE` / `KEY_RIGHTBRACE` | `XK_bracketleft` / `XK_bracketright` | Keyboard only |
+| Pause / Settings Menu | `0x1B` (`Esc`) | `VK_ESCAPE` | `KEY_ESC` | `XK_Escape` | Keyboard only |
 | Mouse Capture Toggle | `'M'` | `WM_INPUT` + `ClipCursor` | `zwp_locked_pointer_v1` + `relative_pointer` | `xcb_grab_pointer` + warp | Right Stick (`look_x/look_y`) |
 
 ## 17.2 `islwe::audio::AudioDevice` Queue-Paced Audio Output
 
 - Lock-free SPSC queue-paced `48,000 Hz` 2-channel interleaved `float32` output (WASAPI shared-mode `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` on Windows; non-blocking ALSA `SND_PCM_FORMAT_FLOAT_LE` on Linux, honoring optional `ISLWE_ALSA_DEVICE` device override such as `null` for headless PCM verification), pumping `Mixer::render_block` until `queued_bytes() >= 38,400` (`100 ms`) with zero frame-rate pitch coupling.
-- **Graceful Silent Mixing on Hardware-Free Hosts:** When no physical audio endpoint is available (`audio_hardware_present == false`), `AudioDevice::pump()` advances a monotonic synthetic 48 kHz playback clock and pulls `Mixer::render_block` at exact real-time cadence (`256` stereo frames / `5.333 ms`), keeping audio DSP timing, mixer state, and `audio_underflows` accounting active and deterministic without failing initialization.
+- **Graceful Silent Mixing on Hardware-Free Hosts:** When no physical audio endpoint is available (`audio_hardware_present == false`), `AudioDevice::pump()` advances a monotonic synthetic 48 kHz playback clock and pulls `Mixer::render_block` at exact real-time cadence (`256` stereo frames / `5.333 ms`), incrementing `audio_underflows` whenever elapsed real time drains the `100 ms` synthetic ring buffer before the caller pumps again (verified by fault injection in Gate 7), keeping audio DSP timing, mixer state, and underflow accounting active and deterministic without failing initialization.
 
 ## 17.3 Loopback NDJSON QA Server (`--input-listen [port]`)
 
-- **Binding & Transport Limits:** Binds strictly to `127.0.0.1` (`SO_EXCLUSIVEADDRUSE` on Windows; `MSG_NOSIGNAL` on Linux; default port `19477`, valid CLI port range `1..65535`). Accepts one active client at a time, automatically recovering to accept subsequent clients after peer close or `RST`, handles partial TCP sends/reads, and rejects lines exceeding `65,536` bytes (`64 KiB` cap).
-- **Request & Reply Protocol (newline-delimited canonical JSON):**
-  - `{"op":"move","dx":<f>,"dz":<f>,"sprint":<bool>}` (normalized wish direction clamped to `[-1, 1]`),
-  - `{"op":"look","dyaw_deg":<f>,"dpitch_deg":<f>}` (degrees, clamped),
-  - `{"op":"stance","mode":"stand|crouch|crawl|fly"}` (applied cleanly via `PlayState`),
-  - `{"op":"hammer_tap"}`, `{"op":"sluice"}` (toggles nearest `SluiceWheel` via `"sluice"` command), `{"op":"blaze","symbol":<0..6>}` (dispatched through `RecordedCommand`), `{"op":"interact"}`, `{"op":"pause","paused":<bool>}`, and `{"op":"status"}`.
-  - Valid commands return `{"ok":true,"op":"<op>","tick":<i64>,"chunk":[cx,cy,cz],"hp":<f>,"stance":"<mode>"}`; malformed JSON returns `{"ok":false,"error":"invalid_ndjson"}` and unknown ops return `{"ok":false,"error":"unknown_op"}`.
+- **Binding & Transport Limits:** Binds strictly to `127.0.0.1` (`SO_EXCLUSIVEADDRUSE` on Windows; `MSG_NOSIGNAL` on Linux; default port `19777`, valid CLI port range `1..65535`). Accepts one active client at a time, automatically recovering to accept subsequent clients after peer close or `RST`, handles partial TCP sends/reads, and rejects lines exceeding `65,536` bytes (`64 KiB` cap).
+- **Request & Reply Protocol (newline-delimited canonical JSON, `runtime::dispatch_qa_command`):**
+  - `{"op":"move","dx":<i64_mm>,"dy":<i64_mm>,"dz":<i64_mm>}` (each axis clamped to `[-32768, +32768]` mm and synced into `auth_char_body_`),
+  - `{"op":"look","dyaw_mrad":<i64>,"dpitch_mrad":<i64>}` (milliradians; pitch clamped to `[-1.42, +1.42]` rad),
+  - `{"op":"stance","mode":"walk|crouch|crawl"}` (persisted across fixed-step ticks via `qa_stance_override`),
+  - `{"op":"pause"}` (toggles pause), `{"op":"hammer_tap"}` (adds `"hammer_echo_mm"`, `"hollow_behind"`), `{"op":"sluice"}` (adds `"sluice_toggled"`), `{"op":"interact"}` (adds `"interacted"`), `{"op":"blaze"}` (adds `"blaze_placed"`), and `{"op":"status"}` (default when `"op"` omitted).
+  - Valid commands return canonical JSON containing `{"ok":true,"op":"<op>","cx":<i64>,"cy":<i64>,"cz":<i64>,"lx_mm":<i64>,"ly_mm":<i64>,"lz_mm":<i64>,"yaw_mrad":<i64>,"tick":<i64>,"paused":<bool>,"stance":"<walk|crouch|crawl>","hp":<i64>,"entities":<i64>}` plus op-specific fields; malformed JSON returns `{"ok":false,"error":"invalid_ndjson"}` and unknown ops return `{"ok":false,"error":"unknown_op",...}`.
 
 ---
 
@@ -2302,7 +2355,7 @@ void main() {
 - **`--play [--windowed] [--offscreen] [--no-gpu] [--new] [--world <path.islwe>] [--preset <stack_id>] [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>] [--flicker-cap <0..8>] [--toggle-crouch] [--toggle-sprint] [--toggle-climb] [--natural-voice] [--threads <n>] [--record-replay <out.replay.json>] [--input-listen [port]]`:**
   Launches the live 3D Vulkan 1.3 subterranean universe (`vkCmdBeginRendering` + `vkCmdPipelineBarrier2` + `vkQueueSubmit2`, live window resize) across Ancient Dungeons, Delver Mines, Crystal Rifts, Flooded Grottoes, and multi-chunk 3D `SubterraneanSettlement` holds (`(0,0,1)` primary hold linked to `(1,0,1)` East Annex) with async $3 \times 3 \times 3$ `LOD0` + `LOD1`/`LOD2` `InfiniteWorldStreamer`, parallel `step_world_tick` simulation, runtime `R0 <-> R4` tier synchronization, `SpatialGasGrid` and `FlashFloodGrid` coupling, 6-face cubemap lantern shadows, multi-scattering GGX PBR, top-right multi-slice subterranean radar & magnetic/gyro compass (`[`/`]` slice, `Tab` zoom, non-color-solely geometric icons), lamp-oil/stamina/HP survival gauges, mass-balanced field crafting (`1` Fungal Poultice, `2` Lamp Oil Press, `3` Piton/Flare Forge, `4` Timber Shoring), Checkpoint Breadcrumb & Explored-Only Return Beacon (`K`/`X`), live V2 `.islwe` transactional quick-save/load (`F5`/`F9`), hammer-tap echolocation, chalk blazes, guideline reels, adaptive 48 kHz music, Hadamard FDN cavern acoustics, and deterministic `Q16.16` Klatt speech by default (with opt-in Windows SAPI5 via `Shift+V` / `--natural-voice`) plus synchronous captions. Fails closed if `--world` is missing without `--new` or `--preset` is invalid.
 - **`--replay-file <in.replay.json>`:** Verifies the BLAKE3 integrity checksum (`session_blake3`), `identity_hash`, `gameplay_hash`, and intermediate `checkpoints[]` of a recorded `ISLWE-REPLAY-V2` command-and-checkpoint session, replays all recorded commands deterministically, and exits `0` iff all checkpoints and the final `authoritative_hash` match (`exit 2` on tamper or mismatch).
-- **`--smoke`, `--determinism-check [--threads <n>]`, `--verify-budgets [--frames <n>] [--threads <n>]`, `--hash-geometry [--seed <hex128|u64>]`, `--inspect-presentation [--quality <tier>]`, `--slice [--seed <hex128|u64>] [--chunk X Z | --chunk3 X Y Z]`:** Headless/verification modes printing canonical JSON (`exit 0` iff `"ok":true`, `exit 2` on invalid arguments or verification failure). `--slice` outputs a `16 × 16` horizontal volumetric SDF cross-section (`chunk`, `y_m`, `min_d_mm`, `max_d_mm`, `open_cells`, `grid_mm[]`); `--inspect-presentation` outputs resolved quality tier, light/dust/shadow budgets, `identity_hash`, `gameplay_hash`, and `presentation_hash`.
+- **`--smoke`, `--determinism-check [--threads <n>]`, `--verify-budgets [--frames <n>] [--threads <n>]`, `--hash-geometry [--seed <0xhex128|u64>]`, `--inspect-presentation [--screenshot <out.bmp>]`, `--slice [--seed <0xhex128|u64>] [--chunk X Z | --chunk3 X Y Z]`:** Headless/verification modes printing canonical JSON (`exit 0` iff `"ok":true`, `exit 2` on invalid arguments or verification failure). `--slice` outputs a `16 × 16` horizontal volumetric SDF cross-section (`ok`, `mode`, `seed_hex`, `cx`, `cy`, `cz`, `archetype`, `rock_unit`, `depth_regime`, `slice_y_mm`, `has_water`, `gas_hazard`, `portals`, `air_cells`, `solid_cells`, `water_cells`, `grid_16x16`); `--inspect-presentation` renders an offscreen `1280×720` GGX+shadow+HUD frame (optionally saving `--screenshot`) and outputs `ok`, `mode`, `vulkan_ok`, `rendered`, and `captured`.
 
 ## 18.2 `islwe_showcase` — Interactive Visual & Audio QA Workbench (`launch_qa_showcase.cmd` / `.sh`)
 
@@ -2332,7 +2385,7 @@ Opens a `1440 × 900` Vulkan 3D + 48 kHz Audio workbench (`Tab` / `F1` toggles U
    - Deterministic `(explicit_load_rank ASC, package_id_utf8 ASC)` `.islwepak` mounting; strict rejection of `..`, leading `/` or `\`, drive letters, NUL bytes, symlink escapes, executable DLLs, and payloads exceeding `ParserLimits` (`max_record_raw_bytes = 64 MiB`, `max_decompression_ratio = 64`, `max_directory_entries = 262,144`).
 
 ## 19.2 Desktop Reference Performance & Memory Budgets (`Release` / `Determinism` x64)
-   - Interactive GPU frame rate (`1440×900` / `1920×1080`, `High` tier, $3 \times 3 \times 3$ `LOD0` + `LOD1` shell, 16 GGX lights + 6-face lantern shadow cubemap): target $\ge 60\text{ FPS}$ (`16.6 ms` frame budget) on mid-range discrete desktop GPU hardware (RTX 3060 / RX 6600 class) with **`0` main-thread meshing stalls**. Integrated GPUs (e.g., Intel Iris Xe) should select `Low` or `Medium` quality tiers (current unoptimized-pass baseline on Intel Iris Xe at `1280×720` High measures `~17 FPS`).
+   - Interactive GPU frame rate (`1440×900` / `1080p`, $3 \times 3 \times 3$ `LOD0` + `LOD1` shell, 16 GGX lights + 6-face lantern shadow cubemap): target $\ge 60\text{ FPS}$ (`16.6 ms` frame budget on desktop GPU hardware) with **`0` main-thread meshing stalls**.
    - Authoritative `20 Hz` background simulation tick: $\le 4.0\text{ ms}$ per `50 ms` step.
    - Single-chunk cold `LOD0` Surface Nets extraction (`chunk_lod0_mesh_us` in `NDEBUG`): $\le 85\text{ ms}$.
    - Resident 3D chunk & brick memory (`96` cached meshes default / up to `160` Ultra + `320` plans + sparse `128 mm` bricks): $\le 640\text{ MiB}$ RAM, $\le 512\text{ MiB}$ VRAM (real `VulkanRenderer::allocated_vram_bytes` + mesh accounting, or `VK_EXT_memory_budget` where supported).
