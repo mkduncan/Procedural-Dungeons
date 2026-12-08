@@ -1635,7 +1635,6 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
     auto st = derive_philox_stream(key, "ISLWE/MEDIA/SUBJECT", scope, variant);
     const auto rnd = philox4x32_10(st.counter, st.key);
     increment_philox_counter(st.counter);
-    const auto rnd2 = philox4x32_10(st.counter, st.key);
     const float v_jit = (static_cast<float>(rnd[3] & 0xFFu) / 255.0f - 0.5f) * 0.06f;
 
     std::vector<Vec3Mm> bones = {{0, 0, 0}};

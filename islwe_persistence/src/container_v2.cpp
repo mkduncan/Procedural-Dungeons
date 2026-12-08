@@ -97,19 +97,16 @@ inline bool flush_and_sync(std::FILE* fp) noexcept {
 #endif
 }
 
+#ifndef _WIN32
 inline bool sync_parent_directory(const std::filesystem::path& path) noexcept {
-#ifdef _WIN32
-    (void)path;
-    return true;
-#else
     const std::filesystem::path dir = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
     const int fd = open(dir.c_str(), O_RDONLY);
     if (fd < 0) return false;
     const bool ok = (fsync(fd) == 0);
     close(fd);
     return ok;
-#endif
 }
+#endif
 
 inline bool atomic_replace_file(const std::filesystem::path& tmp_path, const std::filesystem::path& dst_path) noexcept {
 #ifdef _WIN32

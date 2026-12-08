@@ -20,10 +20,6 @@ struct GridCell {
     friend constexpr auto operator<=>(GridCell, GridCell) noexcept = default;
 };
 
-inline std::int64_t manhattan_grid(GridCell a, GridCell b) noexcept {
-    return std::llabs(a.x - b.x) + std::llabs(a.y - b.y) + std::llabs(a.z - b.z);
-}
-
 } // namespace
 
 MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkCoord3D goal,
