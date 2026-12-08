@@ -84,22 +84,48 @@ jobs:
           python scripts/verify_golden_hashes.py --build-dir build/release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Cross-build Release determinism & DLL import verification (Windows x64)
+      - name: Cross-build Release determinism & DLL import allowlist verification (Windows x64)
         shell: pwsh
         run: |
+          python scripts/verify_golden_hashes.py --build-dir build/release --dump "$env:RUNNER_TEMP\win_hashes_1.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -B build/release-verify -G Ninja -DCMAKE_BUILD_TYPE=Release -DISLWE_ENABLE_GPU_TESTS=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/release-verify --target islwe_headless islwe_game islwe_bench
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/verify_golden_hashes.py --build-dir build/release-verify
+          python scripts/verify_golden_hashes.py --build-dir build/release-verify --dump "$env:RUNNER_TEMP\win_hashes_2.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $h1 = (Get-FileHash -Algorithm SHA256 -Path "$env:RUNNER_TEMP\win_hashes_1.json").Hash
+          $h2 = (Get-FileHash -Algorithm SHA256 -Path "$env:RUNNER_TEMP\win_hashes_2.json").Hash
+          if ($h1 -ne $h2) {
+            throw "Cross-build determinism hash JSON mismatch between build/release ($h1) and build/release-verify ($h2)"
+          }
+          $allowed = @(
+            '^kernel32\.dll$', '^user32\.dll$', '^gdi32\.dll$', '^shell32\.dll$',
+            '^ole32\.dll$', '^oleaut32\.dll$', '^advapi32\.dll$', '^ws2_32\.dll$',
+            '^winmm\.dll$', '^xinput1_4\.dll$', '^xinput9_1_0\.dll$', '^shcore\.dll$',
+            '^dwmapi\.dll$', '^vulkan-1\.dll$', '^vcruntime140(_1)?\.dll$',
+            '^msvcp140(_1|_2|_atomic_wait|_codecvt_ids)?\.dll$',
+            '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
+          )
           foreach ($e in @(
             "build\release\apps\game\islwe_game.exe",
             "build\release\apps\headless\islwe_headless.exe"
           )) {
             Write-Host "=== DLL imports for $e ==="
-            dumpbin /dependents $e
+            $out = dumpbin /dependents $e
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $out | Write-Host
+            $dlls = $out | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[A-Za-z0-9._-]+\.dll$' }
+            foreach ($dll in $dlls) {
+              $ok = $false
+              foreach ($pat in $allowed) {
+                if ($dll.ToLowerInvariant() -match $pat) { $ok = $true; break }
+              }
+              if (-not $ok) {
+                throw "Disallowed DLL import '$dll' in $e"
+              }
+            }
           }
 
       - name: Verify executable versions and package Windows x64 archive
@@ -195,19 +221,25 @@ jobs:
           ctest --preset release --output-on-failure
           python3 scripts/verify_golden_hashes.py --build-dir build/release
 
-      - name: Cross-build Release determinism & binary hash verification (Linux x64)
+      - name: Cross-build Release determinism verification (Linux x64)
         run: |
+          python3 scripts/verify_golden_hashes.py --build-dir build/release --dump /tmp/linux_hashes_1.json
           cmake -B build/release-verify -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
-            -DISLWE_ENABLE_GPU_TESTS=OFF
+            -DISLWE_ENABLE_GPU_TESTS=ON
           cmake --build build/release-verify --target islwe_headless islwe_game islwe_bench
-          python3 scripts/verify_golden_hashes.py --build-dir build/release-verify
+          python3 scripts/verify_golden_hashes.py --build-dir build/release-verify --dump /tmp/linux_hashes_2.json
+          diff -u /tmp/linux_hashes_1.json /tmp/linux_hashes_2.json
           for rel in apps/headless/islwe_headless apps/game/islwe_game apps/bench/islwe_bench; do
             h1="$(sha256sum "build/release/$rel" | awk '{print $1}')"
             h2="$(sha256sum "build/release-verify/$rel" | awk '{print $1}')"
             echo "$rel: build1=$h1 build2=$h2"
+            if [ "$h1" != "$h2" ]; then
+              echo "ERROR: non-reproducible binary hash mismatch for $rel ($h1 vs $h2)" >&2
+              exit 1
+            fi
           done
 
       - name: Package and smoke-test Linux x64 release tarball (Weston & Xvfb)
@@ -279,25 +311,18 @@ jobs:
           python3 scripts/extract_release_notes.py "${{ needs.package-windows.outputs.tag }}" --out release-assets/release_notes.md
           cat release-assets/release_notes.md
 
-      - name: Create or update GitHub Release with Windows & Linux archives (idempotent)
+      - name: Create GitHub Release with Windows & Linux archives (refuses overwriting existing releases)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.package-windows.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              "release-assets/${{ needs.package-windows.outputs.zip }}" \
-              "release-assets/${{ needs.package-linux.outputs.tarball }}" \
-              "release-assets/SHA256SUMS.txt" \
-              --clobber
-            gh release edit "$TAG" \
-              --title "Procedural-Dungeons ${TAG}" \
-              --notes-file release-assets/release_notes.md
-          else
-            gh release create "$TAG" \
-              "release-assets/${{ needs.package-windows.outputs.zip }}" \
-              "release-assets/${{ needs.package-linux.outputs.tarball }}" \
-              "release-assets/SHA256SUMS.txt" \
-              --title "Procedural-Dungeons ${TAG}" \
-              --notes-file release-assets/release_notes.md
+            echo "ERROR: GitHub Release '$TAG' already exists. Refusing to replace published assets or SHA256SUMS.txt (--clobber is forbidden)." >&2
+            exit 1
           fi
+          gh release create "$TAG" \
+            "release-assets/${{ needs.package-windows.outputs.zip }}" \
+            "release-assets/${{ needs.package-linux.outputs.tarball }}" \
+            "release-assets/SHA256SUMS.txt" \
+            --title "Procedural-Dungeons ${TAG}" \
+            --notes-file release-assets/release_notes.md

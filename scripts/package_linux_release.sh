@@ -138,7 +138,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         xvfb-run -a -s "-screen 0 1280x720x24" env LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
             "$DIST/$script" $flags >"$errlog" 2>&1
         cat "$errlog" >&2
-        grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
+        grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb$' "$errlog"
     done
 
     echo "--- Tarball headless Weston (Wayland xdg-shell) launcher check ---"
@@ -171,7 +171,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         WAYLAND_DISPLAY=wayland-islwe-pkg LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
             "$DIST/$script" $flags >"$errlog" 2>&1
         cat "$errlog" >&2
-        grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
+        grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland$' "$errlog"
     done
 
     kill "$WESTON_PID" 2>/dev/null || true

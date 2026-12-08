@@ -436,7 +436,7 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb$' "$errlog"
           done
 
           echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification (asserting platform_backend=wayland) ==="
@@ -461,7 +461,7 @@ jobs:
             WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland$' "$errlog"
           done
           kill "$WESTON_PID" 2>/dev/null || true
           wait "$WESTON_PID" 2>/dev/null || true
@@ -602,7 +602,7 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -q '^\[ISLWE\] platform_backend=xcb$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb$' "$errlog"
           done
 
           echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification (asserting platform_backend=wayland) ==="
@@ -627,7 +627,7 @@ jobs:
             WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -q '^\[ISLWE\] platform_backend=wayland$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland$' "$errlog"
           done
           kill "$WESTON_PID" 2>/dev/null || true
           wait "$WESTON_PID" 2>/dev/null || true
@@ -756,14 +756,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Clang 18, Ninja, and CMake
+      - name: Install Clang 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 llvm-18 libclang-rt-18-dev ninja-build cmake python3
+            clang-18 llvm-18 libclang-rt-18-dev ninja-build cmake \
+            libvulkan-dev libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev glslang-tools python3
           clang++-18 --version
 
-      - name: Configure and build headless suite with ThreadSanitizer
+      - name: Configure and build full suite with ThreadSanitizer
         run: |
           cmake -B build/tsan -G Ninja \
             -DCMAKE_BUILD_TYPE=Dev \
@@ -771,7 +773,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
-            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_HEADLESS_ONLY=OFF \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build build/tsan
 
@@ -781,6 +783,7 @@ jobs:
         run: |
           ctest --test-dir build/tsan --output-on-failure
           ./build/tsan/apps/game/islwe_game --determinism-check --seed 42 --threads 4
+          ./build/tsan/apps/game/islwe_game --play --no-gpu --frames 20 --seed 42 --threads 4
           ./build/tsan/apps/headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
 
   cross-config-determinism:
@@ -807,8 +810,13 @@ jobs:
               -DCMAKE_C_COMPILER=gcc-14 \
               -DCMAKE_CXX_COMPILER=g++-14 \
               -DISLWE_ENABLE_GPU_TESTS=OFF
-            cmake --build --preset "$preset" --target islwe_headless islwe_game islwe_bench
-            python3 scripts/verify_golden_hashes.py --build-dir "build/$preset"
+            if [ "$preset" = "headless" ]; then
+              cmake --build --preset "$preset" --target islwe_headless islwe_bench
+              python3 scripts/verify_golden_hashes.py --build-dir "build/$preset" --headless-only
+            else
+              cmake --build --preset "$preset" --target islwe_headless islwe_game islwe_bench
+              python3 scripts/verify_golden_hashes.py --build-dir "build/$preset"
+            fi
           done
 
   linux-coverage:
