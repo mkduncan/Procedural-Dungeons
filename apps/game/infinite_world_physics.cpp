@@ -70,6 +70,7 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.damage_flash_s = 0.0f;
     ctrl.breath_o2_s = 45.0f;
     ctrl.stamina = 100.0f;
+    ctrl.body_temp_uC = 37'000'000;
     ctrl.body_temp_c = 37.0f;
     ctrl.wetness = 0.0f;
     ctrl.lantern_sway_x = 0.0f;
@@ -320,7 +321,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.rock_mohs_q16 = generation::geology::rock_unit_by_id(cp->geo.rock_id).mohs_q16;
     eprobe.wall_slope_deg = wall_slope_deg;
     eprobe.over_sediment_floor = cp->has_water;
-    eprobe.body_temp_mC = static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.body_temp_c) * 1000.0));
+    eprobe.body_temp_mC = ctrl.body_temp_uC / 1000;
     eprobe.enable_silt_out = attached_world_ ? attached_world_->Omega.rules.gameplay.enable_silt_out : true;
 
     // Sample air-bell / chamber O2 directly from authoritative Hcal if attached (AP4-D1)
@@ -429,21 +430,24 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     };
     physics::PhysicsWorld::move_character(auth_char_body_, minp, eprobe, auth_sdf, dt_ms);
 
-    // Subtle solid-collider lateral depenetration against diagonal props/columns keeping integer mm authority
+    // Subtle solid-collider lateral depenetration against diagonal props/columns in pure integer mm (2.20)
     {
-        const float rad = static_cast<float>(auth_char_body_.radius_mm) * 0.001f;
-        float cx = static_cast<float>(auth_char_body_.pos.x_mm - cur_origin.x * kChunkExtentMm) * 0.001f;
-        float cy = static_cast<float>(auth_char_body_.pos.y_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
-        float cz = static_cast<float>(auth_char_body_.pos.z_mm - cur_origin.z * kChunkExtentMm) * 0.001f;
-        const float mid_h = static_cast<float>(auth_char_body_.height_mm) * 0.0005f;
-        const float d_lat = eval_local_collision_sdf(cx, cy + mid_h, cz);
-        if (d_lat > -rad) {
-            const auto gn = eval_local_collision_grad(cx, cy + mid_h, cz);
-            const float nh = det_hypot_f(gn[0], gn[2]);
-            if (nh > 0.15f) {
-                const float pen = d_lat + rad;
-                auth_char_body_.pos.x_mm += static_cast<std::int64_t>(std::llround(static_cast<double>((gn[0] / nh) * pen) * 1000.0));
-                auth_char_body_.pos.z_mm += static_cast<std::int64_t>(std::llround(static_cast<double>((gn[2] / nh) * pen) * 1000.0));
+        const std::int64_t rad_mm = auth_char_body_.radius_mm;
+        const std::int64_t mid_y_mm = auth_char_body_.pos.y_mm + (auth_char_body_.height_mm / 2LL);
+        const Vec3Mm mid_p{auth_char_body_.pos.x_mm, mid_y_mm, auth_char_body_.pos.z_mm};
+        const std::int64_t d_lat_mm = auth_sdf(mid_p);
+        if (d_lat_mm > -rad_mm) {
+            constexpr std::int64_t kEpsMm = 70LL;
+            const std::int64_t nx_mm = -(auth_sdf(Vec3Mm{mid_p.x + kEpsMm, mid_p.y, mid_p.z}) -
+                                         auth_sdf(Vec3Mm{mid_p.x - kEpsMm, mid_p.y, mid_p.z}));
+            const std::int64_t nz_mm = -(auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z + kEpsMm}) -
+                                         auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z - kEpsMm}));
+            const std::uint64_t nh2 = static_cast<std::uint64_t>(nx_mm * nx_mm + nz_mm * nz_mm);
+            const std::int64_t nh_mm = static_cast<std::int64_t>(isqrt64(nh2));
+            if (nh_mm > 21LL) { // > 0.15 * (2 * 70 mm)
+                const std::int64_t pen_mm = d_lat_mm + rad_mm;
+                auth_char_body_.pos.x_mm += (nx_mm * pen_mm) / nh_mm;
+                auth_char_body_.pos.z_mm += (nz_mm * pen_mm) / nh_mm;
             }
         }
     }
@@ -508,21 +512,28 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         apply_player_damage(ctrl, 18.0f * dt, "Submerged siphon drowning");
     }
 
-    // Couple silt-out plume into authoritative Hcal chamber & M surface channel (AP5-A1, AP5-B8)
+    // Couple silt-out plume into authoritative Hcal chamber & M surface channel via RecordedCommand (AP5-A1, 2.20)
     std::int32_t eff_silt_q16 = auth_char_body_.silt_turbidity_q16;
     if (attached_world_ != nullptr && eprobe.enable_silt_out) {
         if (auth_char_body_.silt_plume_triggered) {
-            if (active_ch_idx < attached_world_->Hcal.chambers.size()) {
-                simulation::RecordedCommand scmd{};
-                scmd.command_type = "silt_disturb";
-                scmd.chunk = attached_world_->Hcal.chambers[active_ch_idx].chunk;
-                scmd.arg0 = 121'242LL;
-                dispatch_world_command(*attached_world_, std::move(scmd));
+            const ChunkCoord3D ch_chunk =
+                (active_ch_idx < attached_world_->Hcal.chambers.size())
+                    ? attached_world_->Hcal.chambers[active_ch_idx].chunk
+                    : phys_chunk;
+            simulation::RecordedCommand scmd{};
+            scmd.command_type = "silt_disturb";
+            scmd.chunk = ch_chunk;
+            scmd.arg0 = (active_ch_idx < attached_world_->Hcal.chambers.size()) ? 121'242LL : 0LL;
+            scmd.arg1 = (ch_chunk == phys_chunk) ? 2048LL : 0LL;
+            dispatch_world_command(*attached_world_, std::move(scmd));
+            if (ch_chunk != phys_chunk) {
+                simulation::RecordedCommand mcmd{};
+                mcmd.command_type = "silt_disturb";
+                mcmd.chunk = phys_chunk;
+                mcmd.arg0 = 0LL;
+                mcmd.arg1 = 2048LL;
+                dispatch_world_command(*attached_world_, std::move(mcmd));
             }
-            auto& m_patch = attached_world_->M.chunks[phys_chunk];
-            m_patch.chunk = phys_chunk;
-            m_patch.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
-                std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(m_patch.yellowboy_ochre_u16) + 2048u));
         }
         if (active_ch_idx < attached_world_->Hcal.chambers.size()) {
             eff_silt_q16 = std::max(eff_silt_q16, attached_world_->Hcal.chambers[active_ch_idx].silt_turbidity_q16);
@@ -582,24 +593,41 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         const float dry_rate = 1.6f + radiant_kw * 6.5f;
         ctrl.wetness = std::max(0.0f, ctrl.wetness - dry_rate * dt);
     }
-    const float wind_spd = det_hypot_f(cp->wind_vx, cp->wind_vz);
-    const float metabolic_heat = (sprint && wish_len > 0.1f) ? 0.045f : (wish_len > 0.1f ? 0.022f : 0.012f);
-    const float water_chill =
-        ctrl.in_water ? (std::max(0.0f, 24.0f - water_temp_c) * ctrl.submergence * 0.0048f) : 0.0f;
-    const float evap_chill =
+    // Integrate authoritative core body temperature in integer micro-°C (2.20, zero sub-tick truncation)
+    const std::int64_t air_temp_mC = static_cast<std::int64_t>(std::llround(static_cast<double>(air_temp_c) * 1000.0));
+    const std::int64_t water_temp_mC =
+        static_cast<std::int64_t>(std::llround(static_cast<double>(water_temp_c) * 1000.0));
+    const std::int64_t wind_mm_s =
+        static_cast<std::int64_t>(std::llround(static_cast<double>(det_hypot_f(cp->wind_vx, cp->wind_vz)) * 1000.0));
+    const std::int64_t rad_mkw = std::clamp<std::int64_t>(
+        static_cast<std::int64_t>(std::llround(static_cast<double>(radiant_kw) * 1000.0)), 0LL, 20'000LL);
+    const std::int64_t subm_pm = std::clamp<std::int64_t>(
+        static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.submergence) * 1000.0)), 0LL, 1000LL);
+    const std::int64_t wet_pm = std::clamp<std::int64_t>(
+        static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.wetness) * 10.0)), 0LL, 1000LL);
+    const std::int64_t metabolic_uC_s = (sprint && wish_len > 0.1f) ? 45'000LL : (wish_len > 0.1f ? 22'000LL : 12'000LL);
+    const std::int64_t water_chill_uC_s =
+        ctrl.in_water ? ((std::max<std::int64_t>(0LL, 24'000LL - water_temp_mC) * subm_pm * 48LL) / 10'000LL) : 0LL;
+    const std::int64_t evap_chill_uC_s =
         (!ctrl.in_water)
-            ? ((ctrl.wetness * 0.01f) * (0.008f + wind_spd * 0.006f) * std::max(0.0f, 20.0f - air_temp_c) * 0.08f)
-            : 0.0f;
-    const float warm_recov =
-        (37.0f - ctrl.body_temp_c) * (0.045f + radiant_kw * 0.12f) + radiant_kw * 0.018f + metabolic_heat;
-    ctrl.body_temp_c = std::clamp(ctrl.body_temp_c + (warm_recov - water_chill - evap_chill) * dt, 31.5f, 37.4f);
-    // Exact 35.0 C hypothermia shivering & stamina penalty onset (§11.3, AP5-B14)
-    if (ctrl.body_temp_c < 35.0f) {
+            ? ((((wet_pm * (8'000LL + wind_mm_s * 6LL)) / 1000LL) * std::max<std::int64_t>(0LL, 20'000LL - air_temp_mC) *
+                8LL) /
+               100'000'000LL)
+            : 0LL;
+    const std::int64_t warm_recov_uC_s =
+        ((37'000'000LL - static_cast<std::int64_t>(ctrl.body_temp_uC)) * (45LL + (rad_mkw * 120LL) / 1000LL)) / 1000LL +
+        rad_mkw * 18LL + metabolic_uC_s;
+    const std::int64_t d_temp_uC = ((warm_recov_uC_s - water_chill_uC_s - evap_chill_uC_s) * dt_ms) / 1000LL;
+    ctrl.body_temp_uC =
+        std::clamp<std::int32_t>(ctrl.body_temp_uC + static_cast<std::int32_t>(d_temp_uC), 31'500'000, 37'400'000);
+    ctrl.body_temp_c = static_cast<float>(ctrl.body_temp_uC) * 0.000001f;
+    // Exact 35.0 C (35000000 uC) hypothermia shivering & stamina penalty onset (§11.3, AP5-B14)
+    if (ctrl.body_temp_uC < 35'000'000) {
         const float shiver = det_sin_f(static_cast<float>(ctrl.combat_clock_ms) * 0.035f) * 0.014f *
                              std::clamp((35.0f - ctrl.body_temp_c) * 0.5f, 0.2f, 1.0f);
         ctrl.camera_roll_rad += shiver;
     }
-    if (ctrl.body_temp_c < 33.0f && !ctrl.free_fly) {
+    if (ctrl.body_temp_uC < 33'000'000 && !ctrl.free_fly) {
         apply_player_damage(ctrl, (33.0f - ctrl.body_temp_c) * 2.2f * dt, "Subterranean cold-water hypothermia");
     }
 

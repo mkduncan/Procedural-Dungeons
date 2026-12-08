@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Fixed CI and packaging script defects `D1` (`[Procedural Dungeons( Showcase| Editor)?] platform_backend=` grep), `D2` (`headless` preset target list), `D3` (non-headless `linux-tsan` build), `D14` (real two-build determinism compare, Windows `dumpbin` DLL allowlist, and refusing `--clobber` in `release.yml`), and strict missing-key enforcement in `scripts/verify_golden_hashes.py`.
 - Fixed `headless` (`ISLWE_HEADLESS_ONLY=ON`) `islwe_tests` link failure (`B-13`) by inlining pure-CPU renderer helpers in `islwe_render_vk/include/islwe/render/renderer.hpp`, fixed `clang-cl 23.1.6` + VS 18 STL vectorization compatibility (`B-17`), and fixed flaky `AudioDevice::pump(0u) == 0u` (`D15`) by anchoring `last_silent_pump_us_` after initial ring pre-fill.
 - Committed standalone MSVC `19.51.36263` `/O2` signed-remainder `floor_div` reproducer (`tests/repro/msvc_1951_floor_div_o2.cpp`, `N7`).
+- Fixed determinism defects `2.18` (`speleothem_sync` now derived from `ChunkPlan` + world SDF instead of background LOD0 mesh cache timing), `2.19` (`dt_ms`-scaled tectonic fault strain, yellowboy ochre precipitation, and corroded bolt decay with `20 × 50 ms == 1 × 1000 ms` invariance), and `2.20` (command-logged `M` ochre writes via `"silt_disturb"`, integer-mm lateral depenetration on `auth_char_body_`, integer micro-°C `body_temp_uC`, and integer `keyed_u24` archetype/culture thresholds; zero golden-hash drift across MSVC `19.51` and `clang-cl 23.1.6`).
 
 ## [2.3.0] - 2026-12-07
 

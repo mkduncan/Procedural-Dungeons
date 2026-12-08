@@ -789,13 +789,16 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
     }
 
     const std::int32_t base_corr = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 20LL) / 1000LL);
+    const std::uint32_t ochre_inc =
+        static_cast<std::uint32_t>(std::max<std::int64_t>(0LL, (static_cast<std::int64_t>(dt_ms) * 5120LL) / 1000LL));
+    const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
     for (std::size_t i = 0; i < n; ++i) {
-        if (marks[i].reacted) {
-            // Precipitate yellowboy ochre crust onto surface channel M
+        if (marks[i].reacted && ochre_inc > 0u) {
+            // Precipitate yellowboy ochre crust onto surface channel M (dt_ms-scaled: 256 per 50 ms tick)
             auto& surf = w.M.chunks[marks[i].chunk];
             surf.chunk = marks[i].chunk;
             surf.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
-                std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + 256u));
+                std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + ochre_inc));
         }
 
         // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§8.3.2, AP4-C4)
@@ -814,8 +817,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
                             edge.blocked = true;
                         }
                     }
-                    if (!sp.collapsed && sp.shoring_support_mm > 0) {
-                        sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - 2);
+                    if (!sp.collapsed && sp.shoring_support_mm > 0 && bolt_decay > 0) {
+                        sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - bolt_decay);
                     }
                 }
             }

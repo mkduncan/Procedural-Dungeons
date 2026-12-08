@@ -2036,6 +2036,89 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 s_c0, g_c1, c_walk, corridor_sdf, -1'000'000LL, 1024u, c0_and_c1, &macro_corr);
             CHECK_MSG(corr_ok.found, "Tier 1 macro-corridor guided Tier 2 path failed!");
         }
+
+        // 4.18 Step-size invariance (2.19) & command-logged M ochre (2.20)
+        {
+            const Seed128 s_dt = seed128_from_u64(0x1517E2026ull, 4180ull);
+            auto rules_dt = config::resolve_rule_stack("determinism_reference", s_dt);
+            CHECK(rules_dt.has_value());
+            if (rules_dt) {
+                world::World w_small = world::World::create(s_dt, *rules_dt);
+                world::World w_large = world::World::create(s_dt, *rules_dt);
+                const ChunkCoord3D c_test{4, -2, 3};
+
+                auto seed_dt_world = [&](world::World& w) {
+                    world::FaultStrainState fs{};
+                    fs.fault_id = StableId{0xFA017ull, 1ull};
+                    fs.chunk = c_test;
+                    fs.accumulated_strain_q16 = 0;
+                    fs.threshold_q16 = 65536LL * 100LL; // avoid wrap during 1s comparison
+                    w.Rho.fault_strains.push_back(fs);
+
+                    world::HydroChamberNode ch{};
+                    ch.chunk = c_test;
+                    ch.capacity_mL = 500'000'000LL;
+                    ch.water_mL = 40'000'000LL;
+                    ch.pH_q8 = 1024; // pH 4.0 < 4.5 acidic
+                    ch.exposes_sulfide = true;
+                    ch.temperature_mK = 285'000;
+                    ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] = 50'000'000LL;
+                    w.Hcal.chambers.push_back(ch);
+
+                    world::StructuralSpan sp{};
+                    sp.id = StableId{0x5A01ull, 1ull};
+                    sp.chunk = c_test;
+                    sp.span_mm = 6000;
+                    sp.arch_thickness_mm = 1200;
+                    sp.gsi = 65;
+                    sp.sigma_ci_mpa = 80;
+                    sp.shoring_support_mm = 1200;
+                    sp.iron_corrosion_u16 = 50'000; // >= 49152 triggers corroded bolt decay
+                    w.Rho.spans.push_back(sp);
+                };
+                seed_dt_world(w_small);
+                seed_dt_world(w_large);
+
+                for (int i = 0; i < 20; ++i) {
+                    (void)simulation::structure::step_rock_mechanics(w_small, nullptr, 50);
+                    simulation::step_acid_mine_drainage(w_small, 50, nullptr);
+                }
+                (void)simulation::structure::step_rock_mechanics(w_large, nullptr, 1000);
+                simulation::step_acid_mine_drainage(w_large, 1000, nullptr);
+
+                CHECK_MSG(w_small.Rho.fault_strains[0].accumulated_strain_q16 > 0LL &&
+                              w_small.Rho.fault_strains[0].accumulated_strain_q16 ==
+                                  w_large.Rho.fault_strains[0].accumulated_strain_q16,
+                          "2.19 fault strain not dt-invariant: 20x50ms=" +
+                              std::to_string(w_small.Rho.fault_strains[0].accumulated_strain_q16) +
+                              " vs 1x1000ms=" + std::to_string(w_large.Rho.fault_strains[0].accumulated_strain_q16));
+                CHECK_MSG(w_small.M.chunks[c_test].yellowboy_ochre_u16 == 5120u &&
+                              w_small.M.chunks[c_test].yellowboy_ochre_u16 ==
+                                  w_large.M.chunks[c_test].yellowboy_ochre_u16,
+                          "2.19 yellowboy ochre not dt-invariant: 20x50ms=" +
+                              std::to_string(w_small.M.chunks[c_test].yellowboy_ochre_u16) +
+                              " vs 1x1000ms=" + std::to_string(w_large.M.chunks[c_test].yellowboy_ochre_u16));
+                CHECK_MSG(w_small.Rho.spans[0].shoring_support_mm == w_large.Rho.spans[0].shoring_support_mm &&
+                              w_small.Rho.spans[0].shoring_support_mm == 1160,
+                          "2.19 corroded bolt shoring decay not dt-invariant: 20x50ms=" +
+                              std::to_string(w_small.Rho.spans[0].shoring_support_mm) +
+                              " vs 1x1000ms=" + std::to_string(w_large.Rho.spans[0].shoring_support_mm));
+
+                // 2.20 M yellowboy ochre disturbance routed through recorded "silt_disturb" command
+                world::World w_rec = world::World::create(s_dt, *rules_dt);
+                world::World w_rep = world::World::create(s_dt, *rules_dt);
+                simulation::RecordedCommand scmd{};
+                scmd.command_type = "silt_disturb";
+                scmd.chunk = c_test;
+                scmd.arg0 = 121'242LL;
+                scmd.arg1 = 2048LL;
+                simulation::apply_recorded_command(w_rec, scmd);
+                simulation::apply_recorded_command(w_rep, scmd);
+                CHECK_MSG(w_rec.M.chunks[c_test].yellowboy_ochre_u16 == 2048u &&
+                              w_rec.compute_authoritative_hash() == w_rep.compute_authoritative_hash(),
+                          "2.20 silt_disturb command must record M yellowboy ochre deterministically");
+            }
+        }
     }
 }
 

@@ -2264,6 +2264,55 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
                 std::filesystem::remove(d24_path, d24_ec);
             }
+
+            // I. 2.18 speleothem_sync must NOT depend on background LOD0 mesh cache timing
+            {
+                const Seed128 s_sp = seed128_from_u64(0x1517E2026ull, 2180ull);
+                auto rules_sp = config::resolve_rule_stack("determinism_reference", s_sp);
+                CHECK(rules_sp.has_value());
+                if (rules_sp) {
+                    world::World w_nomesh = world::World::create(s_sp, *rules_sp);
+                    world::World w_premesh = world::World::create(s_sp, *rules_sp);
+                    simulation::run_world_genesis(w_nomesh, 40u);
+                    simulation::run_world_genesis(w_premesh, 40u);
+
+                    runtime::InfiniteWorldStreamer st_nomesh(s_sp, 0u);
+                    runtime::InfiniteWorldStreamer st_premesh(s_sp, 0u);
+                    // Pick a non-dungeon, non-settlement chunk that genuinely emits speleothem drips/columns
+                    ChunkCoord3D target_c{0, -1, 0};
+                    bool found_speleo_chunk = false;
+                    for (std::int64_t dz = -2; dz <= 2 && !found_speleo_chunk; ++dz) {
+                        for (std::int64_t dx = -2; dx <= 2 && !found_speleo_chunk; ++dx) {
+                            const ChunkCoord3D cand{dx, -1, dz};
+                            const auto pl = st_premesh.ensure_plan(cand.x, cand.y, cand.z);
+                            if (pl->archetype == runtime::ChunkArchetype::AncientDungeon ||
+                                pl->archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
+                                continue;
+                            }
+                            const auto m0 = st_premesh.build_chunk_mesh(cand.x, cand.y, cand.z, 0u);
+                            if (m0.stalactite_drip_tips > 0 || m0.calcite_column_support_mm > 0) {
+                                target_c = cand;
+                                found_speleo_chunk = true;
+                            }
+                        }
+                    }
+                    CHECK_MSG(found_speleo_chunk, "2.18 test expected at least one non-dungeon speleothem chunk");
+                    // Populate LOD0 mesh cache ONLY in st_premesh (via synchronous update_player), leave st_nomesh unmeshed
+                    float px = 16.384f, py = 12.0f, pz = 16.384f;
+                    st_premesh.teleport_to_chunk(target_c.x, target_c.y, target_c.z, px, py, pz, true);
+                    st_premesh.sync_chunk_to_world(w_premesh, target_c);
+
+                    st_nomesh.sync_chunk_to_world(w_nomesh, target_c);
+
+                    CHECK_MSG(w_nomesh.compute_authoritative_hash() == w_premesh.compute_authoritative_hash(),
+                              "2.18 speleothem_sync diverged depending on whether LOD0 mesh was cached!");
+                    const auto pit_a = w_nomesh.Psi.chunks.find(target_c);
+                    const auto pit_b = w_premesh.Psi.chunks.find(target_c);
+                    CHECK_MSG(pit_a != w_nomesh.Psi.chunks.end() && pit_b != w_premesh.Psi.chunks.end() &&
+                                  pit_a->second.last_drip_rate_hz == pit_b->second.last_drip_rate_hz,
+                              "2.18 Psi drip rate must match identically without mesh cache");
+                }
+            }
         }
     }
 }

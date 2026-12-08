@@ -437,7 +437,8 @@ struct FpsControllerState {
     float stamina{100.0f};
     float breath_o2_s{45.0f};
     float lamp_oil{100.0f};
-    float body_temp_c{37.0f};   // Core body temperature (°C; 37.0 nominal, <35.2 mild chill, <33.0 hypothermia)
+    std::int32_t body_temp_uC{37'000'000}; // Authoritative core body temperature (micro-°C; 37000000 nominal, <35000000 chill, <33000000 hypothermia)
+    float body_temp_c{37.0f};              // Presentation mirror derived from body_temp_uC
     float wetness{0.0f};        // [0.100%] clothing water saturation
     float lantern_sway_x{0.0f}; // 2nd-order handheld lantern pendulum state
     float lantern_sway_vx{0.0f};
@@ -889,6 +890,7 @@ private:
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
+    std::set<ChunkCoord3D> synced_speleothem_chunks_;
     std::set<ChunkCoord3D> pending_spawn_chunks_;
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};

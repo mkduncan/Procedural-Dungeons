@@ -267,7 +267,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     const bool settlement_causal =
         (std::llabs(gcx) >= 2 || std::llabs(gcz) >= 2) && gcy <= 0 && open_horiz_portals >= 3 &&
         (plan->hydro.has_river_channel || plan->geo.ore.present) &&
-        keyed_unit(world_key_, macro_shift_, cx, cy, cz, 909u) < 0.22f;
+        static_cast<std::uint64_t>(keyed_u24(world_key_, macro_shift_, cx, cy, cz, 909u)) * 100ull <
+            22ull * 16777215ull;
 
     if (gcx == 0 && gcy == 0 && (gcz == 0 || gcz == -1)) {
         plan->archetype = ChunkArchetype::AncientDungeon;
@@ -327,8 +328,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->water_ly = settle_has_river ? (plan->floor_ly - 0.28f) : -40.0f;
         plan->has_settlement = true;
         world::SpatialAnchorChannel local_anchors;
-        const auto cult = (keyed_unit(world_key_, macro_shift_, cx, cy, cz, 911u) < 0.55f) ? world::CultureId::Delver
-                                                                                           : world::CultureId::Deepfolk;
+        const auto cult =
+            (static_cast<std::uint64_t>(keyed_u24(world_key_, macro_shift_, cx, cy, cz, 911u)) * 100ull <
+             55ull * 16777215ull)
+                ? world::CultureId::Delver
+                : world::CultureId::Deepfolk;
         plan->settlement = generation::constructed::plan_settlement(
             world_key_, ChunkCoord3D{gcx, gcy, gcz},
             Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm}, cult, local_anchors,
@@ -1325,20 +1329,56 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     }
 
     // Emit speleothem roof support & active stalactite drip events into Rho/Psi/Hcal (§7.4, AP3-A10)
+    // Computed deterministically from ChunkPlan + world SDF (zero dependence on background mesher cache timing; 2.18).
     if (plan->archetype != ChunkArchetype::AncientDungeon &&
         plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-        std::int32_t col_sup = 0;
-        std::int32_t drips = 0;
+        bool already_synced = false;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            if (auto mit = meshes_.find(MeshKey{c, 0u}); mit != meshes_.end() && mit->second) {
-                col_sup = mit->second->calcite_column_support_mm;
-                drips = mit->second->stalactite_drip_tips;
-            }
+            already_synced = (synced_speleothem_chunks_.count(c) != 0u);
         }
-        if (col_sup > 0 || drips > 0) {
-            auto& psi_c = w.Psi.chunks[c];
-            if (psi_c.last_drip_rate_hz <= 0.0f) {
+        const auto psi_it = w.Psi.chunks.find(c);
+        const bool psi_has_drips = (psi_it != w.Psi.chunks.end() && psi_it->second.last_drip_rate_hz > 0.0f);
+        if (!already_synced && !psi_has_drips) {
+            const auto nb = gather_neighbors_3x3x3(c.x, c.y, c.z);
+            const Vec3Mm origin_mm{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
+            auto sdf_mm_fn = [&](Vec3Mm g_mm) -> std::int64_t {
+                return static_cast<std::int64_t>(std::llround(static_cast<double>(eval_world_sdf_mm(g_mm, nb)) * 1000.0));
+            };
+            const auto speleos =
+                generation::speleogenesis::generate_speleothems(world_key_, c, origin_mm, plan->cave, sdf_mm_fn);
+            auto near_drop_shaft_mm = [&](std::int64_t lx_mm, std::int64_t lz_mm) -> bool {
+                if (plan->portal_down) {
+                    const std::int64_t dx = lx_mm - static_cast<std::int64_t>(std::llround(static_cast<double>(plan->down_shaft_lx) * 1000.0));
+                    const std::int64_t dz = lz_mm - static_cast<std::int64_t>(std::llround(static_cast<double>(plan->down_shaft_lz) * 1000.0));
+                    const std::int64_t mr = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->down_shaft_r + 1.4f) * 1000.0));
+                    if (dx * dx + dz * dz < mr * mr) return true;
+                }
+                if (plan->portal_up) {
+                    const std::int64_t dx = lx_mm - static_cast<std::int64_t>(std::llround(static_cast<double>(plan->up_shaft_lx) * 1000.0));
+                    const std::int64_t dz = lz_mm - static_cast<std::int64_t>(std::llround(static_cast<double>(plan->up_shaft_lz) * 1000.0));
+                    const std::int64_t mr = static_cast<std::int64_t>(std::llround(static_cast<double>(plan->up_shaft_r + 1.4f) * 1000.0));
+                    if (dx * dx + dz * dz < mr * mr) return true;
+                }
+                return false;
+            };
+            std::int32_t col_sup = 0;
+            std::int32_t drips = 0;
+            for (const auto& sp : speleos) {
+                const std::int64_t lx_mm = sp.anchor_mm.x - origin_mm.x;
+                const std::int64_t lz_mm = sp.anchor_mm.z - origin_mm.z;
+                if (near_drop_shaft_mm(lx_mm, lz_mm)) continue;
+                if (sp.kind == generation::speleogenesis::SpeleothemClass::Stalactite && sp.emits_drips) {
+                    ++drips;
+                } else if (sp.kind == generation::speleogenesis::SpeleothemClass::CalciteColumn) {
+                    col_sup = std::max(col_sup, sp.structural_support_mm);
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                synced_speleothem_chunks_.insert(c);
+            }
+            if (col_sup > 0 || drips > 0) {
                 simulation::RecordedCommand spcmd{};
                 spcmd.command_type = "speleothem_sync";
                 spcmd.chunk = c;

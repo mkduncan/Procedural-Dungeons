@@ -1280,6 +1280,11 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         for (const auto& c : pending_spawn_chunks_) nxt.insert(shift_c(c));
         pending_spawn_chunks_ = std::move(nxt);
     }
+    {
+        std::set<ChunkCoord3D> nxt;
+        for (const auto& c : synced_speleothem_chunks_) nxt.insert(shift_c(c));
+        synced_speleothem_chunks_ = std::move(nxt);
+    }
     for (auto& e : entities_) {
         e.home_chunk = shift_c(e.home_chunk);
         e.pos_mm = shift_mm(e.pos_mm);
@@ -1423,6 +1428,7 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
             }
             sparse_edits_.clear();
             applied_dcal_counts_.clear();
+            synced_speleothem_chunks_.clear();
             talus_mounds_.clear();
             chalk_blazes_.clear();
             guideline_anchors_.clear();

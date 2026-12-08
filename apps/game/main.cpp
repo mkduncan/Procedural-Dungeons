@@ -242,7 +242,7 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
     ps.health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
     ps.stamina_ms = static_cast<std::int32_t>(std::llround(st.fps_ctrl.stamina * 100.0f));
     ps.pulmonary_o2_ms = static_cast<std::int32_t>(std::llround(st.fps_ctrl.breath_o2_s * 1000.0f));
-    ps.body_temp_mC = static_cast<std::int32_t>(std::llround(st.fps_ctrl.body_temp_c * 1000.0f));
+    ps.body_temp_mC = st.fps_ctrl.body_temp_uC / 1000;
     ps.wetness_u16 = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.wetness * 655.35f), 0LL, 65535LL));
     ps.lamp_oil_mL = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.lamp_oil * 10.0f), 0LL, 1000LL));
     ps.lantern_lit = st.fps_ctrl.lantern_lit;
@@ -286,7 +286,8 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ps.health_hp), 1.0f, st.fps_ctrl.max_health_hp);
     st.fps_ctrl.stamina = std::clamp<float>(static_cast<float>(ps.stamina_ms) * 0.01f, 0.0f, 100.0f);
     st.fps_ctrl.breath_o2_s = std::clamp<float>(static_cast<float>(ps.pulmonary_o2_ms) * 0.001f, 0.0f, 45.0f);
-    st.fps_ctrl.body_temp_c = std::clamp<float>(static_cast<float>(ps.body_temp_mC) * 0.001f, 31.5f, 37.4f);
+    st.fps_ctrl.body_temp_uC = std::clamp<std::int32_t>(ps.body_temp_mC, 31'500, 37'400) * 1000;
+    st.fps_ctrl.body_temp_c = static_cast<float>(st.fps_ctrl.body_temp_uC) * 0.000001f;
     st.fps_ctrl.wetness = std::clamp<float>(static_cast<float>(ps.wetness_u16) / 655.35f, 0.0f, 100.0f);
     st.fps_ctrl.lamp_oil = std::clamp<float>(static_cast<float>(ps.lamp_oil_mL) * 0.1f, 0.0f, 100.0f);
     st.fps_ctrl.lantern_lit = ps.lantern_lit;

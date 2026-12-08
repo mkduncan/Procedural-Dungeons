@@ -1257,7 +1257,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ms, JobSystem* jobs) {
     step_three_zone_gases_and_wind(w, step_i32, jobs);
     step_spatial_gas_grids(w, step_i32, jobs);
     (void)step_fire_and_deflagration(w, step_i32);
-    (void)structure::step_rock_mechanics(w, jobs);
+    (void)structure::step_rock_mechanics(w, jobs, step_i32);
     step_ecology(w, step_i32, jobs);
     step_economy(w, step_i32);
     step_epistemic_rumors(w, dt_ms);
@@ -1604,11 +1604,21 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
     } else if (cmd.command_type == "silt_disturb") {
         const std::int32_t target_q16 = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 121'242LL));
-        for (auto& ch : w.Hcal.chambers) {
-            if (ch.chunk == cmd.chunk) {
-                ch.silt_turbidity_q16 = std::max(ch.silt_turbidity_q16, target_q16);
-                break;
+        if (target_q16 > 0) {
+            for (auto& ch : w.Hcal.chambers) {
+                if (ch.chunk == cmd.chunk) {
+                    ch.silt_turbidity_q16 = std::max(ch.silt_turbidity_q16, target_q16);
+                    break;
+                }
             }
+        }
+        const std::uint32_t ochre_add =
+            static_cast<std::uint32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 65535LL));
+        if (ochre_add > 0u) {
+            auto& m_patch = w.M.chunks[cmd.chunk];
+            m_patch.chunk = cmd.chunk;
+            m_patch.yellowboy_ochre_u16 = static_cast<std::uint16_t>(
+                std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(m_patch.yellowboy_ochre_u16) + ochre_add));
         }
     } else if (cmd.command_type == "ignite_fire") {
         if (!w.Hcal.chambers.empty()) {

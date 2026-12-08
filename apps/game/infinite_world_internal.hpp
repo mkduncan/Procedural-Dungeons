@@ -52,9 +52,9 @@ inline float wrap_angle_pi(float a) noexcept {
     return a;
 }
 
-// WorldKey-keyed Philox4x32-10 deterministic unit random in [0, 1] (zero seedless hashes, AP1-B4)
-inline float keyed_unit(const WorldKey& wk, MacroCoord macro, std::int64_t cx, std::int64_t cy, std::int64_t cz,
-                        std::uint32_t salt) noexcept {
+// WorldKey-keyed Philox4x32-10 deterministic 24-bit integer sample in [0, 16777215] (zero float threshold drift)
+inline std::uint32_t keyed_u24(const WorldKey& wk, MacroCoord macro, std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                               std::uint32_t salt) noexcept {
     const std::int64_t gx = cx + macro.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t gy = cy + macro.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
     const std::int64_t gz = cz + macro.z * static_cast<std::int64_t>(kChunksPerMacroAxis);
@@ -67,7 +67,13 @@ inline float keyed_unit(const WorldKey& wk, MacroCoord macro, std::int64_t cx, s
         static_cast<std::uint32_t>(ux), static_cast<std::uint32_t>(uy), static_cast<std::uint32_t>(uz),
         static_cast<std::uint32_t>((ux >> 32) ^ ((uy >> 32) * 0x27D4EB2Du) ^ ((uz >> 32) * 0x165667B1u))};
     const auto out = philox4x32_10(ctr, pk);
-    return static_cast<float>(out[0] & 0x00FFFFFFu) * (1.0f / 16777215.0f);
+    return out[0] & 0x00FFFFFFu;
+}
+
+// WorldKey-keyed Philox4x32-10 deterministic unit random in [0, 1] (zero seedless hashes, AP1-B4)
+inline float keyed_unit(const WorldKey& wk, MacroCoord macro, std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                        std::uint32_t salt) noexcept {
+    return static_cast<float>(keyed_u24(wk, macro, cx, cy, cz, salt)) * (1.0f / 16777215.0f);
 }
 
 // Convert exact global mm coordinate relative to a specific chunk's origin into chunk-local float meters
