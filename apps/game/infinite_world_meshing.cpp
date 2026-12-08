@@ -368,10 +368,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 const std::int64_t oz_g =
                     (cz + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
                 for (const auto& pl : self_plan->settlement.plots) {
-                    const float px = std::clamp(
-                        static_cast<float>((pl.bounds.min.x + pl.bounds.max.x) / 2 - ox_g) * 0.001f, 4.5f, 28.2f);
-                    const float pz = std::clamp(
-                        static_cast<float>((pl.bounds.min.z + pl.bounds.max.z) / 2 - oz_g) * 0.001f, 4.5f, 28.2f);
+                    const std::int64_t mid_x_mm = (pl.bounds.min.x + pl.bounds.max.x) / 2;
+                    const std::int64_t mid_z_mm = (pl.bounds.min.z + pl.bounds.max.z) / 2;
+                    const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
+                    const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
                     const float hx = static_cast<float>(pl.bounds.max.x - pl.bounds.min.x) * 0.0005f;
                     const float hz = static_cast<float>(pl.bounds.max.z - pl.bounds.min.z) * 0.0005f;
                     if (!near_drop_shaft(px, pz, 1.8f)) {
@@ -863,7 +863,8 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             wp_player.local_mm.x += static_cast<std::int32_t>(lx_mm);
             wp_player.local_mm.y += static_cast<std::int32_t>(ly_mm);
             wp_player.local_mm.z += static_cast<std::int32_t>(lz_mm);
-            (void)normalize_world_position(wp_player);
+            const auto norm_res = normalize_world_position(wp_player);
+            (void)norm_res;
         }
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);

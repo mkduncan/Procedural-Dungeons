@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -111,7 +112,8 @@ bool mesh_uvs_overlap_free_and_bounded(const media::geometry::ProceduralMesh& m)
         const int by1 = std::clamp(static_cast<int>(t.max_v * kBins), 0, kBins - 1);
         for (int by = by0; by <= by1; ++by) {
             for (int bx = bx0; bx <= bx1; ++bx) {
-                auto& cell = grid[static_cast<std::size_t>(by * kBins + bx)];
+                auto& cell =
+                    grid[static_cast<std::size_t>(by) * static_cast<std::size_t>(kBins) + static_cast<std::size_t>(bx)];
                 for (std::size_t oj : cell) {
                     const auto& o = tris[oj];
                     if (t.max_u <= o.min_u + 1e-6 || o.max_u <= t.min_u + 1e-6 || t.max_v <= o.min_v + 1e-6 ||
@@ -130,13 +132,15 @@ bool mesh_uvs_overlap_free_and_bounded(const media::geometry::ProceduralMesh& m)
 std::vector<std::uint8_t> extract_glyph_bitmap(const text::GlyphAtlas512& atlas, const text::ShapedGlyph& g) {
     const int x0 = static_cast<int>(std::llround(g.u0 * 512.0f));
     const int y0 = static_cast<int>(std::llround(g.v0 * 512.0f));
-    std::vector<std::uint8_t> cell(static_cast<std::size_t>(text::GlyphAtlas512::kCellW * text::GlyphAtlas512::kCellH),
+    std::vector<std::uint8_t> cell(static_cast<std::size_t>(text::GlyphAtlas512::kCellW) *
+                                       static_cast<std::size_t>(text::GlyphAtlas512::kCellH),
                                    0u);
     for (int y = 0; y < text::GlyphAtlas512::kCellH; ++y) {
         for (int x = 0; x < text::GlyphAtlas512::kCellW; ++x) {
             const int px = std::clamp(x0 + x, 0, 511);
             const int py = std::clamp(y0 + y, 0, 511);
-            cell[static_cast<std::size_t>(y * text::GlyphAtlas512::kCellW + x)] =
+            cell[static_cast<std::size_t>(y) * static_cast<std::size_t>(text::GlyphAtlas512::kCellW) +
+                 static_cast<std::size_t>(x)] =
                 atlas.r8_pixels()[static_cast<std::size_t>(py) * 512u + static_cast<std::size_t>(px)];
         }
     }
@@ -261,7 +265,13 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK(pack1.size() == rects.size() && pack2.size() == rects.size());
         bool pack_identical = true;
         for (std::size_t i = 0; i < pack1.size(); ++i) {
-            if (std::memcmp(&pack1[i], &pack2[i], sizeof(PackedRect)) != 0) pack_identical = false;
+            if (pack1[i].id != pack2[i].id ||
+                std::bit_cast<std::uint32_t>(pack1[i].x) != std::bit_cast<std::uint32_t>(pack2[i].x) ||
+                std::bit_cast<std::uint32_t>(pack1[i].y) != std::bit_cast<std::uint32_t>(pack2[i].y) ||
+                std::bit_cast<std::uint32_t>(pack1[i].w) != std::bit_cast<std::uint32_t>(pack2[i].w) ||
+                std::bit_cast<std::uint32_t>(pack1[i].h) != std::bit_cast<std::uint32_t>(pack2[i].h)) {
+                pack_identical = false;
+            }
             CHECK(pack1[i].x >= 0.0f && pack1[i].y >= 0.0f && pack1[i].x + pack1[i].w <= 1.0001f &&
                   pack1[i].y + pack1[i].h <= 1.0001f);
         }
@@ -303,7 +313,7 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK(cyl.verify_bone_weight_sums());
         std::array<double, kRings> ring_w0{};
         for (int r = 0; r < kRings; ++r) {
-            const auto& v = cyl.vertices[static_cast<std::size_t>(r * kSegs)];
+            const auto& v = cyl.vertices[static_cast<std::size_t>(r) * static_cast<std::size_t>(kSegs)];
             double w0 = 0.0;
             for (int k = 0; k < 4; ++k) {
                 if (v.bone_idx[static_cast<std::size_t>(k)] == 0u) {
@@ -1334,6 +1344,7 @@ void gate_7_media_audio_klatt_bidi() {
             // 12. Max depth 125 overflow counter guard (130 nested RLE/LRE must clamp <= 125 and never crash)
             {
                 std::vector<char32_t> deep;
+                deep.reserve(262u);
                 for (int k = 0; k < 130; ++k)
                     deep.push_back((k & 1) ? 0x202Au : 0x202Bu);
                 deep.push_back(U'A');

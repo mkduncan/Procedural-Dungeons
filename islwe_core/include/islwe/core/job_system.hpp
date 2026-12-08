@@ -82,6 +82,7 @@ private:
     std::condition_variable idle_cv_;
     std::deque<std::function<void()>> queue_;
     std::size_t active_tasks_{0};
+    std::atomic<std::uint64_t> unhandled_exceptions_{0};
     bool stopping_{false};
 #if defined(__cpp_lib_jthread)
     std::vector<std::jthread> workers_;

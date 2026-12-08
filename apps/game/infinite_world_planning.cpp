@@ -114,8 +114,10 @@ void InfiniteWorldStreamer::init_subject_templates() {
             out.material_class = static_cast<std::uint8_t>(res->default_material_class);
             // Map real LSCM+Skyline UVs [0, 1]^2 into the 4x3 12-class synthesized PBR texture atlas (AP6-D28)
             const std::uint8_t mc = static_cast<std::uint8_t>(out.material_class % 12u);
-            const float tile_col = static_cast<float>(mc % 4u);
-            const float tile_row = static_cast<float>(mc / 4u);
+            const std::uint8_t col_idx = static_cast<std::uint8_t>(mc % 4u);
+            const std::uint8_t row_idx = static_cast<std::uint8_t>(mc / 4u);
+            const float tile_col = static_cast<float>(col_idx);
+            const float tile_row = static_cast<float>(row_idx);
 
             out.verts.reserve(res->vertices.size());
             out.bone_idx.reserve(res->vertices.size());

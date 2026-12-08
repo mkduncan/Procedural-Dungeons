@@ -1233,7 +1233,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             cow_ed.kind = geometry::SdfEditKind::CarveSphere;
             cow_ed.local_center_mm = Vec3Mm{16384 + iter * 256, 12000, 16384};
             cow_ed.radius_mm = 700;
-            cow_ed.tick = static_cast<std::int64_t>(iter + 1);
+            cow_ed.tick = static_cast<std::int64_t>(iter) + 1LL;
             st_a.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
             st_b.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, cow_ed);
             st_a.update_player(ax, ay, az, 1.0f, 0.0f, 0.0f, false);

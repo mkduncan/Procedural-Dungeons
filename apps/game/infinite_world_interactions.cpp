@@ -183,8 +183,9 @@ const char* InfiniteWorldStreamer::chalk_blaze_symbol_name(std::uint8_t sym) noe
         return "CLAN_DEEPFOLK";
     case 6u:
         return "CLAN_WARDEN";
+    default:
+        return "ARROW_N";
     }
-    return "ARROW_N";
 }
 
 std::uint8_t InfiniteWorldStreamer::chalk_blaze_symbol_from_name(std::string_view tag) noexcept {

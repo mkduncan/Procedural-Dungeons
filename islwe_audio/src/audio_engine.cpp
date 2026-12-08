@@ -82,27 +82,27 @@ void FdnReverb::set_uniform_line_gains(float gain) noexcept {
 void FdnReverb::apply_walsh_hadamard_8(std::array<float, 8>& x) noexcept {
     constexpr float kInvSqrt8 = 0.35355339059327376f;
     float t0, t1;
-    for (int i = 0; i < 8; i += 2) {
-        t0 = x[static_cast<std::size_t>(i)] + x[static_cast<std::size_t>(i + 1)];
-        t1 = x[static_cast<std::size_t>(i)] - x[static_cast<std::size_t>(i + 1)];
-        x[static_cast<std::size_t>(i)] = t0;
-        x[static_cast<std::size_t>(i + 1)] = t1;
+    for (std::size_t i = 0; i < 8u; i += 2u) {
+        t0 = x[i] + x[i + 1u];
+        t1 = x[i] - x[i + 1u];
+        x[i] = t0;
+        x[i + 1u] = t1;
     }
-    for (int i = 0; i < 8; i += 4) {
-        t0 = x[static_cast<std::size_t>(i)] + x[static_cast<std::size_t>(i + 2)];
-        t1 = x[static_cast<std::size_t>(i)] - x[static_cast<std::size_t>(i + 2)];
-        x[static_cast<std::size_t>(i)] = t0;
-        x[static_cast<std::size_t>(i + 2)] = t1;
-        t0 = x[static_cast<std::size_t>(i + 1)] + x[static_cast<std::size_t>(i + 3)];
-        t1 = x[static_cast<std::size_t>(i + 1)] - x[static_cast<std::size_t>(i + 3)];
-        x[static_cast<std::size_t>(i + 1)] = t0;
-        x[static_cast<std::size_t>(i + 3)] = t1;
+    for (std::size_t i = 0; i < 8u; i += 4u) {
+        t0 = x[i] + x[i + 2u];
+        t1 = x[i] - x[i + 2u];
+        x[i] = t0;
+        x[i + 2u] = t1;
+        t0 = x[i + 1u] + x[i + 3u];
+        t1 = x[i + 1u] - x[i + 3u];
+        x[i + 1u] = t0;
+        x[i + 3u] = t1;
     }
-    for (int i = 0; i < 4; ++i) {
-        t0 = x[static_cast<std::size_t>(i)] + x[static_cast<std::size_t>(i + 4)];
-        t1 = x[static_cast<std::size_t>(i)] - x[static_cast<std::size_t>(i + 4)];
-        x[static_cast<std::size_t>(i)] = t0;
-        x[static_cast<std::size_t>(i + 4)] = t1;
+    for (std::size_t i = 0; i < 4u; ++i) {
+        t0 = x[i] + x[i + 4u];
+        t1 = x[i] - x[i + 4u];
+        x[i] = t0;
+        x[i + 4u] = t1;
     }
     for (float& v : x) {
         v *= kInvSqrt8;

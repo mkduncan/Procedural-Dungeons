@@ -791,7 +791,7 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
                     const char32_t canon_close = canonical_close_bracket(cp);
                     for (std::size_t s = stack.size(); s > 0u; --s) {
                         if (stack[s - 1u].expected_close == canon_close) {
-                            pairs.push_back({stack[s - 1u].seq_pos, k});
+                            pairs.emplace_back(stack[s - 1u].seq_pos, k);
                             stack.resize(s - 1u);
                             break;
                         }

@@ -16,6 +16,7 @@
 #include "islwe/world/mod_sandbox.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -218,7 +219,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         pm.author_id = ak.agent_id;
         pm.authored_at = WorldTime{500};
         pm.known_chunks.push_back(ChunkCoord3D{0, 0, 0});
-        pm.annotations.push_back("Flooded drift north");
+        pm.annotations.emplace_back("Flooded drift north");
         pm.contains_outdated_drift = true;
         ak.maps.push_back(std::move(pm));
     }

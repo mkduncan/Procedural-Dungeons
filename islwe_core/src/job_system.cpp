@@ -70,6 +70,7 @@ void JobSystem::worker_loop() {
             if (task) task();
         } catch (...) {
             // Unhandled background task exception must never terminate the worker thread or wedge wait_idle()
+            unhandled_exceptions_.fetch_add(1u, std::memory_order_relaxed);
         }
         {
             std::lock_guard<std::mutex> lk(mutex_);
@@ -101,7 +102,7 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
         std::atomic<std::size_t> next_index{0};
         std::atomic<bool> failed{false};
         std::mutex exc_mtx;
-        std::exception_ptr first_exc{};
+        std::exception_ptr first_exc;
         std::mutex done_mtx;
         std::condition_variable done_cv;
         std::size_t remaining{0};

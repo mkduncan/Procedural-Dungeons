@@ -474,7 +474,7 @@ struct MeshBuilder {
 
     // True 24-iteration XPBD cloth draping with Lagrange multipliers, compliance & bending constraints (§13.1, AP6-B19)
     void add_xpbd_banner(int nx, int ny, float width, float height, float r, float g, float b) {
-        const std::size_t n_pts = static_cast<std::size_t>((nx + 1) * (ny + 1));
+        const std::size_t n_pts = static_cast<std::size_t>(nx + 1) * static_cast<std::size_t>(ny + 1);
         std::vector<std::array<float, 3>> pos(n_pts);
         std::vector<float> inv_mass(n_pts, 1.0f);
         auto idx = [nx](int ix, int iy) {
@@ -635,12 +635,17 @@ ProceduralMesh dual_contour_csg(const HermiteSdfFn& sdf, std::array<float, 3> bm
     const float hz = (bmax[2] - bmin[2]) / static_cast<float>(n);
     const float eps = std::max(1e-4f, std::min({hx, hy, hz}) * 0.25f);
 
-    auto nidx = [np](int ix, int iy, int iz) -> std::size_t {
-        return static_cast<std::size_t>((iz * np + iy) * np + ix);
+    const std::size_t np_s = static_cast<std::size_t>(np);
+    const std::size_t n_s = static_cast<std::size_t>(n);
+    auto nidx = [np_s](int ix, int iy, int iz) -> std::size_t {
+        return (static_cast<std::size_t>(iz) * np_s + static_cast<std::size_t>(iy)) * np_s +
+               static_cast<std::size_t>(ix);
     };
-    auto cidx = [n](int ix, int iy, int iz) -> std::size_t { return static_cast<std::size_t>((iz * n + iy) * n + ix); };
+    auto cidx = [n_s](int ix, int iy, int iz) -> std::size_t {
+        return (static_cast<std::size_t>(iz) * n_s + static_cast<std::size_t>(iy)) * n_s + static_cast<std::size_t>(ix);
+    };
 
-    std::vector<float> vals(static_cast<std::size_t>(np * np * np), 1.0f);
+    std::vector<float> vals(np_s * np_s * np_s, 1.0f);
     for (int iz = 0; iz <= n; ++iz) {
         const float z = bmin[2] + static_cast<float>(iz) * hz;
         for (int iy = 0; iy <= n; ++iy) {
@@ -1316,17 +1321,18 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                         for (int k = 0; k < 3; ++k) {
                             const int fi = free_id[tg.idx[static_cast<std::size_t>(k)]];
                             if (fi < 0) continue;
-                            const double uk = x[static_cast<std::size_t>(fi * 2)];
-                            const double vk = x[static_cast<std::size_t>(fi * 2 + 1)];
+                            const std::size_t fi2 = static_cast<std::size_t>(fi) * 2u;
+                            const double uk = x[fi2];
+                            const double vk = x[fi2 + 1u];
                             r1 += tg.gx[static_cast<std::size_t>(k)] * uk - tg.gy[static_cast<std::size_t>(k)] * vk;
                             r2 += tg.gy[static_cast<std::size_t>(k)] * uk + tg.gx[static_cast<std::size_t>(k)] * vk;
                         }
                         for (int k = 0; k < 3; ++k) {
                             const int fi = free_id[tg.idx[static_cast<std::size_t>(k)]];
                             if (fi < 0) continue;
-                            y[static_cast<std::size_t>(fi * 2)] +=
-                                tg.gx[static_cast<std::size_t>(k)] * r1 + tg.gy[static_cast<std::size_t>(k)] * r2;
-                            y[static_cast<std::size_t>(fi * 2 + 1)] +=
+                            const std::size_t fi2 = static_cast<std::size_t>(fi) * 2u;
+                            y[fi2] += tg.gx[static_cast<std::size_t>(k)] * r1 + tg.gy[static_cast<std::size_t>(k)] * r2;
+                            y[fi2 + 1u] +=
                                 -tg.gy[static_cast<std::size_t>(k)] * r1 + tg.gx[static_cast<std::size_t>(k)] * r2;
                         }
                     }
@@ -1348,9 +1354,9 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                     for (int k = 0; k < 3; ++k) {
                         const int fi = free_id[tg.idx[static_cast<std::size_t>(k)]];
                         if (fi < 0) continue;
-                        rhs[static_cast<std::size_t>(fi * 2)] -=
-                            tg.gx[static_cast<std::size_t>(k)] * r1 + tg.gy[static_cast<std::size_t>(k)] * r2;
-                        rhs[static_cast<std::size_t>(fi * 2 + 1)] -=
+                        const std::size_t fi2 = static_cast<std::size_t>(fi) * 2u;
+                        rhs[fi2] -= tg.gx[static_cast<std::size_t>(k)] * r1 + tg.gy[static_cast<std::size_t>(k)] * r2;
+                        rhs[fi2 + 1u] -=
                             -tg.gy[static_cast<std::size_t>(k)] * r1 + tg.gx[static_cast<std::size_t>(k)] * r2;
                     }
                 }
@@ -1359,8 +1365,9 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                 std::vector<double> x(dim, 0.0);
                 for (std::size_t i = 0; i < lv; ++i) {
                     if (free_id[i] >= 0) {
-                        x[static_cast<std::size_t>(free_id[i] * 2)] = proj_uv[i][0];
-                        x[static_cast<std::size_t>(free_id[i] * 2 + 1)] = proj_uv[i][1];
+                        const std::size_t fi2 = static_cast<std::size_t>(free_id[i]) * 2u;
+                        x[fi2] = proj_uv[i][0];
+                        x[fi2 + 1u] = proj_uv[i][1];
                     }
                 }
                 std::vector<double> Ax(dim), r(dim), p(dim), Ap(dim);
@@ -1394,8 +1401,9 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                 std::vector<std::array<double, 2>> cand_uv = proj_uv;
                 for (std::size_t i = 0; i < lv; ++i) {
                     if (free_id[i] >= 0) {
-                        cand_uv[i][0] = x[static_cast<std::size_t>(free_id[i] * 2)];
-                        cand_uv[i][1] = x[static_cast<std::size_t>(free_id[i] * 2 + 1)];
+                        const std::size_t fi2 = static_cast<std::size_t>(free_id[i]) * 2u;
+                        cand_uv[i][0] = x[fi2];
+                        cand_uv[i][1] = x[fi2 + 1u];
                     }
                 }
                 bool valid_lscm = true;
