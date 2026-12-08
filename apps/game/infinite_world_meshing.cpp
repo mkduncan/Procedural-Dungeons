@@ -357,8 +357,12 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             } else if (self_plan->settlement_district_role == 2u && !self_plan->settlement.plots.empty()) {
                 // Procedurally planned settlement built directly from SettlementPlan::plots (AP3-D3)
                 if (self_plan->settlement.hydraulics.has_arched_bridge) {
+                    const float bdx =
+                        static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.x) / 65536.0f;
+                    const float bdz =
+                        static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.z) / 65536.0f;
                     append_parabolic_arched_bridge(out.vertices, out.indices, cx_l, loc_fl, cz_l, 3.55f, 1.70f, 0.56f,
-                                                   lod);
+                                                   lod, bdx, bdz);
                 }
                 const std::int64_t ox_g =
                     (cx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
@@ -1522,13 +1526,25 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                     }
                 }
             }
-            // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E (AP2-D24)
+            // Restore portcullis gates, traps, hoist lifts & inactive entities from Dcal/E/Gamma (AP2-D24, 2.9)
             gate_open_states_.clear();
             for (auto& e : entities_) {
                 if (auto dit = w.Dcal.door_states.find(e.id); dit != w.Dcal.door_states.end()) {
                     e.toggled = dit->second;
                     if (e.kind == InteractiveKind::PortcullisLever) {
                         gate_open_states_[e.home_chunk] = e.toggled;
+                    }
+                }
+                if (e.kind == InteractiveKind::PortcullisLever) {
+                    for (const auto& edge : w.Gamma.edges) {
+                        const bool in_chunk =
+                            (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == e.home_chunk) ||
+                            (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == e.home_chunk);
+                        if (in_chunk && edge.has_door && edge.blocked && !edge.door_open) {
+                            e.toggled = false;
+                            gate_open_states_[e.home_chunk] = false;
+                            break;
+                        }
                     }
                 }
                 for (const auto& we : w.E.entities) {

@@ -18,7 +18,7 @@ inline constexpr std::array<std::int32_t, 8> kMolarMassCenti = {
     2801,  // CO (slightly buoyant warm -> Zone 2)
     3408,  // H2S (heavy -> Zone 0)
     22200, // RadonTrace (very heavy -> Zone 0)
-    2950   // SmokeSpores
+    2400   // SmokeSpores (warm buoyant smoke/spores -> Zone 2, §8.2, 2.17)
 };
 
 inline std::int64_t chamber_water_level_mm(const world::HydroChamberNode& c) noexcept {
@@ -932,13 +932,26 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
                 if (sp.chunk != marks[i].chunk) continue;
                 sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + corr_step);
                 if (sp.iron_corrosion_u16 >= 49'152) {
-                    // Severe iron corrosion (>= 75%) seizes iron portcullis gates & weakens corroded bolts (AP4-C4)
-                    w.Dcal.door_states[sp.id] = false;
+                    // Severe iron corrosion (>= 75%) seizes iron portcullis gates in sp.chunk & weakens corroded bolts (AP4-C4, 2.9)
                     for (auto& edge : w.Gamma.edges) {
-                        if (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk &&
-                            edge.has_door) {
+                        const bool in_chunk =
+                            (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk) ||
+                            (edge.to < w.Gamma.nodes.size() && w.Gamma.nodes[edge.to].chunk == sp.chunk);
+                        if (in_chunk && edge.has_door) {
                             edge.door_open = false;
                             edge.blocked = true;
+                        }
+                    }
+                    for (const auto& ent : w.E.entities) {
+                        const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
+                                              floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                              floor_div(ent.pos.z_mm, kChunkExtentMm)};
+                        if (ec != sp.chunk) continue;
+                        if (w.Dcal.door_states.find(ent.id) != w.Dcal.door_states.end() ||
+                            ent.tag.find("portcullis") != std::string::npos ||
+                            ent.tag.find("door") != std::string::npos ||
+                            ent.tag.find("gate") != std::string::npos) {
+                            w.Dcal.door_states[ent.id] = false;
                         }
                     }
                     if (!sp.collapsed && sp.shoring_support_mm > 0 && bolt_decay > 0) {
@@ -1343,17 +1356,25 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
             continue;
         }
 
-        // Standard stoichiometric combustion
+        // Standard stoichiometric combustion (2.7: realistic rates by source intensity;
+        // shielded safety lamps and contained iron floor braziers < 900,000 mK do NOT strip ceiling timber shoring!)
+        const bool is_uncontrolled_blaze = (!fire.shielded_safety_lamp && fire.temperature_mK >= 900'000);
         const std::int64_t burn_g = std::min<std::int64_t>(fire.fuel_g, std::max<std::int64_t>(1LL, dt_ms / 50));
         fire.fuel_g -= burn_g;
-        const std::int64_t o2_burn_umol = std::min<std::int64_t>(o2_avail, burn_g * 30'000LL);
+        const std::int64_t o2_demand_umol = fire.shielded_safety_lamp
+                                                ? std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 120LL) / 50LL)
+                                                : (is_uncontrolled_blaze
+                                                       ? (burn_g * 30'000LL)
+                                                       : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 1'500LL) / 50LL));
+        const std::int64_t o2_burn_umol = std::min<std::int64_t>(o2_avail, o2_demand_umol);
         add_zone_species(world::GasSpecies::O2, -o2_burn_umol);
         add_zone_species(world::GasSpecies::CO2, (o2_burn_umol * 90) / 100);
         add_zone_species(world::GasSpecies::CO, (o2_burn_umol * 8) / 100);
         add_zone_species(world::GasSpecies::SmokeSpores, (o2_burn_umol * 2) / 100);
-        ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + static_cast<std::int32_t>(burn_g * 80));
-        // Ordinary unshielded mine fires gradually burn oak timber shoring in the same chunk (§8.3.1, AP4-A4)
-        if (!fire.shielded_safety_lamp && fire.temperature_mK >= 650'000) {
+        const std::int32_t heat_add = is_uncontrolled_blaze ? static_cast<std::int32_t>(burn_g * 80) : 2;
+        ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + heat_add);
+        // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§8.3.1, AP4-A4, 2.7)
+        if (is_uncontrolled_blaze) {
             const std::int32_t burn_shoring_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ms / 25));
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > 0) {

@@ -950,6 +950,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         st.push_caption("[GAS] FIREDAMP DEFLAGRATION! Open flare ignited ceiling CH4 pocket!");
     }
     const ChunkCoord3D cur_c = streamer.origin_chunk();
+    const bool piezo_triggered = streamer.should_trigger_piezo_flash(w, cur_c);
     if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end()) {
         if (pit->second.rockburst_this_tick) {
             pit->second.rockburst_this_tick = false;
@@ -962,7 +963,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                 "[ROCK-STRESS] Sharp rock precursor pop overhead (Hoek-Brown SF 1.00..1.25) — shore with [4]!");
         }
     }
-    if (streamer.should_trigger_piezo_flash(w, cur_c)) {
+    if (piezo_triggered) {
         st.piezo_flash = flicker_cap;
         if (auto pit = w.Psi.chunks.find(cur_c); pit != w.Psi.chunks.end() && pit->second.last_tremor_active) {
             pit->second.last_tremor_active = false;

@@ -255,7 +255,8 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
                 }
                 // 3. Traverse dungeon edges permitted by (mask, dr)
                 for (const auto& e : plan.edges) {
-                    const bool gate_ok = !e.gated || ((mask & (1 << e.gate_bit)) != 0);
+                    const bool gate_ok =
+                        !e.gated || (e.gate_bit < 4u && ((static_cast<std::uint32_t>(mask) & (1u << e.gate_bit)) != 0u));
                     const bool water_ok = !e.requires_drained_water || (dr == 1);
                     if (!gate_ok || !water_ok) continue;
                     if (e.from == r) adj[s].push_back(encode(e.to, mask, dr));
@@ -770,6 +771,8 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D 
                                         std::int32_t river_width_mm, Vec3Mm river_dir_q16, Vec3Mm bridge_dir_q16) {
     HydraulicWorksPlan h{};
     h.bridge_perpendicular_to_river = false;
+    h.river_dir_q16 = river_dir_q16;
+    h.bridge_dir_q16 = bridge_dir_q16;
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
     encode_i64_le(scope.data() + 8, chunk.y);

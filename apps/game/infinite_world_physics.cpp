@@ -324,17 +324,23 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.body_temp_mC = ctrl.body_temp_uC / 1000;
     eprobe.enable_silt_out = attached_world_ ? attached_world_->Omega.rules.gameplay.enable_silt_out : true;
 
-    // Sample air-bell / chamber O2 directly from authoritative Hcal if attached (AP4-D1)
+    // Sample air-bell / chamber O2 directly from authoritative Hcal (SpatialGasGrid at R4, else HydroChamberNode) (AP4-D1, 2.1)
     std::int32_t ch_o2_permille = cp->gas_hazard ? 120 : 209;
     std::size_t active_ch_idx = SIZE_MAX;
     if (attached_world_ != nullptr) {
         for (std::size_t ci = 0; ci < attached_world_->Hcal.chambers.size(); ++ci) {
             if (attached_world_->Hcal.chambers[ci].chunk == phys_chunk) {
                 active_ch_idx = ci;
-                const auto lr = simulation::evaluate_safety_lamp(attached_world_->Hcal.chambers[ci], 1u);
-                ch_o2_permille = lr.o2_permille;
                 break;
             }
+        }
+        if (auto git = attached_world_->Hcal.gas_grids.find(phys_chunk);
+            git != attached_world_->Hcal.gas_grids.end() && git->second.active) {
+            const auto lr = simulation::sample_spatial_gas_lamp(git->second, fx_pre, 1u, fz_pre);
+            ch_o2_permille = lr.o2_permille;
+        } else if (active_ch_idx != SIZE_MAX) {
+            const auto lr = simulation::evaluate_safety_lamp(attached_world_->Hcal.chambers[active_ch_idx], 1u);
+            ch_o2_permille = lr.o2_permille;
         }
     }
     const bool head_in_air_bell =
@@ -343,8 +349,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.in_sealed_air_bell = head_in_air_bell;
     eprobe.air_bell_o2_permille = ch_o2_permille;
 
-    // Populate EnvironmentProbe::water_current_mm_s from active FlashFloodGrid cell or river channel (AP5-D1)
-    eprobe.water_current_mm_s = Vec3Mm{};
+    // Add active FlashFloodGrid shallow-water velocity ON TOP OF river/millrace + surge_drag_mN (never wiping them, 2.4)
     if (attached_world_ != nullptr) {
         if (auto sit = attached_world_->Hcal.surge_grids.find(phys_chunk);
             sit != attached_world_->Hcal.surge_grids.end() && sit->second.active) {
@@ -361,15 +366,15 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                     static_cast<std::int64_t>(sg.flux_e_mL[idx]) - static_cast<std::int64_t>(sg.flux_w_mL[idx]);
                 const std::int64_t net_fz =
                     static_cast<std::int64_t>(sg.flux_s_mL[idx]) - static_cast<std::int64_t>(sg.flux_n_mL[idx]);
-                eprobe.water_current_mm_s.x = std::clamp<std::int64_t>((net_fx * 20LL) / depth_mm, -12'000LL, 12'000LL);
-                eprobe.water_current_mm_s.z = std::clamp<std::int64_t>((net_fz * 20LL) / depth_mm, -12'000LL, 12'000LL);
+                eprobe.water_current_mm_s.x +=
+                    std::clamp<std::int64_t>((net_fx * 20LL) / depth_mm, -12'000LL, 12'000LL);
+                eprobe.water_current_mm_s.z +=
+                    std::clamp<std::int64_t>((net_fz * 20LL) / depth_mm, -12'000LL, 12'000LL);
             }
         }
     }
-    if (eprobe.water_current_mm_s.x == 0 && eprobe.water_current_mm_s.z == 0 && cp->has_water &&
-        cp->archetype == ChunkArchetype::SubterraneanSettlement) {
-        eprobe.water_current_mm_s.x = 1350LL;
-    }
+    eprobe.water_current_mm_s.x = std::clamp<std::int64_t>(eprobe.water_current_mm_s.x, -12'000LL, 12'000LL);
+    eprobe.water_current_mm_s.z = std::clamp<std::int64_t>(eprobe.water_current_mm_s.z, -12'000LL, 12'000LL);
 
     // Build authoritative MoveInput (with stagger & wade scaling)
     const float stagger_mult = (ctrl.stagger_timer_s > 0.0f) ? 0.38f : 1.0f;

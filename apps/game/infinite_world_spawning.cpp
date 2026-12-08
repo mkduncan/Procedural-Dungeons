@@ -634,7 +634,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             bld.body.id = next_phys_prop_id_++;
             bld.body.shape = physics::RigidShapeKind::Sphere;
             bld.body.half_extents_mm = {290, 290, 290};
-            bld.body.mass_g = 28'000;
+            // Real rock density ~2,600 kg/m^3 * (4/3 pi 0.29^3 = 102.16 L) = 265,600 g (sinks in water, 2.14)
+            bld.body.mass_g = 265'600;
+            bld.body.inertia_g_mm2 = physics::PhysicsWorld::compute_principal_inertia_g_mm2(bld.body);
             bld.body.restitution_u16 = 13'107;
             bld.body.friction_u16 = 39'321;
             bld.body.cross_section_cm2 = 2'600;

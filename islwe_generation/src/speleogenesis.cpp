@@ -70,17 +70,8 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
         out.component_id = "ALG-CAVE-HYPOGENE-v2";
         out.suggested_radius_mm = 16'000; // Up to 64 m span cupola megachambers (§7.1)
         out.is_megachamber = true;
-    } else if (rock.base_gsi < 45 || geo.effective_gsi < 45) {
-        out.process = CaveProcess::TalusCollapse;
-        out.profile = geometry::PassageProfile::AngularFracture;
-        out.component_id = "ALG-CAVE-TALUS-v2";
-        out.suggested_radius_mm = 4800;
-    } else if (geo.fault.in_damage_zone || geo.fault.fracture_accepted) {
-        out.process = CaveProcess::TectonicFissure;
-        out.profile = geometry::PassageProfile::AngularFracture;
-        out.component_id = "ALG-CAVE-FISSURE-v2";
-        out.suggested_radius_mm = 2600;
     } else if (rock.soluble_for_karst) {
+        // §7.1 strict precedence: EvaporiteGeode > LavaTube > HypogeneSulfuric > soluble karst > TalusCollapse > TectonicFissure
         if (out.dy_water_mm > 4'000LL) {
             out.process = CaveProcess::VadoseKarst;
             out.profile = geometry::PassageProfile::Canyon;
@@ -97,6 +88,16 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
             out.component_id = "ALG-CAVE-PHREATIC-v2";
             out.suggested_radius_mm = static_cast<std::int32_t>(math::mul_q16(3600LL, karst_scale_q16));
         }
+    } else if (rock.base_gsi < 45 || geo.effective_gsi < 45) {
+        out.process = CaveProcess::TalusCollapse;
+        out.profile = geometry::PassageProfile::AngularFracture;
+        out.component_id = "ALG-CAVE-TALUS-v2";
+        out.suggested_radius_mm = 4800;
+    } else if (geo.fault.in_damage_zone || geo.fault.fracture_accepted) {
+        out.process = CaveProcess::TectonicFissure;
+        out.profile = geometry::PassageProfile::AngularFracture;
+        out.component_id = "ALG-CAVE-FISSURE-v2";
+        out.suggested_radius_mm = 2600;
     } else {
         // Intact non-soluble un-faulted host rock: no spontaneous speleogenesis (portal-only tight jointing)
         out.causal_cave_present = false;

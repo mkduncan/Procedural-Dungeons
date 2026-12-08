@@ -176,6 +176,24 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
         return -1;
     };
 
+    // Exact SDF floor elevation (mm) to enforce PhysicsWorld::move_character's 450 mm max step-up (§11.1, 2.13)
+    constexpr std::int64_t kMaxWalkStepUpMm = 450LL;
+    auto find_floor_y_mm = [&](GridCell cell, int floor_k) -> std::int64_t {
+        const Vec3Mm c_mm = to_mm(cell);
+        std::int64_t lo = c_mm.y - static_cast<std::int64_t>(std::max(1, floor_k)) * kCellMm - (kCellMm / 2LL);
+        std::int64_t hi = c_mm.y;
+        if (sdf_mm_fn(Vec3Mm{c_mm.x, lo, c_mm.z}) < 0LL) return lo;
+        for (int iter = 0; iter < 10; ++iter) {
+            const std::int64_t mid = lo + (hi - lo) / 2LL;
+            if (sdf_mm_fn(Vec3Mm{c_mm.x, mid, c_mm.z}) >= 0LL) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return hi;
+    };
+
     auto has_walk_clearance = [&](GridCell cell, int floor_k) -> bool {
         // Standing clearance ~1,800 mm above floor: verify open headroom 2 & 3 cells above floor cell
         const std::int64_t floor_y_cell = (floor_k > 0) ? (cell.y - floor_k) : (cell.y - 1);
@@ -264,12 +282,28 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
                     if (!can_walk && !can_crawl && !can_climb) continue;
                     fdepth = floor_depth_cells(nb, support_reach);
                     if (fdepth < 0) continue;
+                    if (!can_climb) {
+                        const int cur_fd = floor_depth_cells(cur.c, support_reach);
+                        if (cur_fd >= 0) {
+                            const std::int64_t rise_mm =
+                                find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
+                            if (rise_mm > kMaxWalkStepUpMm) continue;
+                        }
+                    }
                 } else if (horiz && d[1] > 0) {
-                    // 1-cell step-up (stairs/ramp/ledge): requires walk/crawl/climb, supported upper tread & headroom above cur
+                    // 1-cell step-up (stairs/ramp/ledge): requires walk/crawl/climb, supported upper tread, headroom
+                    // AND actual floor rise <= 450 mm when non-climbing (matches PhysicsWorld::move_character, 2.13)
                     if (!can_walk && !can_crawl && !can_climb) continue;
                     fdepth = floor_depth_cells(nb, support_reach);
                     if (fdepth < 0) continue;
                     if (sample_cell_sdf(GridCell{cur.c.x, cur.c.y + 1, cur.c.z}) >= -100LL) continue;
+                    if (!can_climb) {
+                        const int cur_fd = floor_depth_cells(cur.c, support_reach);
+                        if (cur_fd < 0) continue;
+                        const std::int64_t rise_mm =
+                            find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
+                        if (rise_mm > kMaxWalkStepUpMm) continue;
+                    }
                 } else if (horiz && d[1] < 0) {
                     // 1-cell step-down (stairs/safe drop): requires walk/crawl/climb, clear horizontal entry & landing within drop limit
                     if (!can_walk && !can_crawl && !can_climb) continue;

@@ -923,46 +923,58 @@ inline void append_talus_rubble_mound(std::vector<render::GpuPresentationVertex>
 // Subterranean Settlement & Hydraulic Infrastructure 2-Manifold Builders (§9.3)
 // =============================================================================
 
-// Parabolic Arched Stone Bridge perpendicular across the East-West river canal (§9.3.1)
+// Parabolic Arched Stone Bridge oriented perpendicular to the river channel along (span_dir_x, span_dir_z) (§9.3.1, 2.12)
 inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVertex>& verts,
                                            std::vector<std::uint32_t>& idx, float cx, float floor_y, float cz,
-                                           float half_span_z, float half_width_x, float arch_rise, std::uint8_t lod) {
-    const int n_segs = (lod == 0) ? 7 : 3;
-    const float dz = (2.0f * half_span_z) / static_cast<float>(n_segs);
+                                           float half_span, float half_width, float arch_rise, std::uint8_t lod,
+                                           float span_dir_x = 0.0f, float span_dir_z = 1.0f) {
+    const float dir_len = det_hypot_f(span_dir_x, span_dir_z);
+    const float bx = (dir_len > 1e-4f) ? (span_dir_x / dir_len) : 0.0f;
+    const float bz = (dir_len > 1e-4f) ? (span_dir_z / dir_len) : 1.0f;
+    // Right-handed width axis U = (bz, 0, -bx) so U x (0,1,0) = (bx, 0, bz)
+    const float ux = bz;
+    const float uz = -bx;
 
-    // Stone abutment piers seated firmly into North & South masonry riverbanks
-    for (float sz : {-half_span_z + 0.35f, half_span_z - 0.35f}) {
-        append_box_mesh(verts, idx, cx, floor_y - 0.45f, cz + sz, half_width_x + 0.18f, 0.62f, 0.46f, 1u, 0.60f, 0.56f,
-                        0.49f, 0.38f, lod);
+    const int n_segs = (lod == 0) ? 7 : 3;
+    const float ds = (2.0f * half_span) / static_cast<float>(n_segs);
+
+    // Stone abutment piers seated firmly into both masonry riverbanks along span direction
+    for (float sp : {-half_span + 0.35f, half_span - 0.35f}) {
+        append_oriented_box_mesh(verts, idx, cx + bx * sp, floor_y - 0.45f, cz + bz * sp, ux, 0.0f, uz, 0.0f, 1.0f,
+                                 0.0f, bx, 0.0f, bz, half_width + 0.18f, 0.62f, 0.46f, 1u, 0.60f, 0.56f, 0.49f, 0.38f,
+                                 lod);
     }
 
     for (int i = 0; i < n_segs; ++i) {
-        const float z0 = -half_span_z + static_cast<float>(i) * dz;
-        const float z1 = z0 + dz;
-        const float zm = 0.5f * (z0 + z1);
-        auto arch_y = [&](float z_rel) noexcept -> float {
-            const float u = z_rel / std::max(half_span_z, 0.5f);
+        const float s0 = -half_span + static_cast<float>(i) * ds;
+        const float s1 = s0 + ds;
+        const float sm = 0.5f * (s0 + s1);
+        auto arch_y = [&](float s_rel) noexcept -> float {
+            const float u = s_rel / std::max(half_span, 0.5f);
             return arch_rise * std::max(0.0f, 1.0f - u * u);
         };
-        const float y0 = arch_y(z0);
-        const float y1 = arch_y(z1);
+        const float y0 = arch_y(s0);
+        const float y1 = arch_y(s1);
         const float ym = 0.5f * (y0 + y1);
-        const float seg_len = det_hypot_f(dz, y1 - y0);
-        const float wz = dz / seg_len;
+        const float seg_len = det_hypot_f(ds, y1 - y0);
+        const float ws = ds / seg_len;
         const float wy = (y1 - y0) / seg_len;
-        const float vz = -wy;
-        const float vy = wz;
+        const float vx = -bx * wy;
+        const float vy = ws;
+        const float vz = -bz * wy;
+        const float wx = bx * ws;
+        const float wz = bz * ws;
 
         // Parabolic voussoir arch barrel + paved stone roadway slab
-        append_oriented_box_mesh(verts, idx, cx, floor_y + ym - 0.12f, cz + zm, 1.0f, 0.0f, 0.0f, 0.0f, vy, vz, 0.0f,
-                                 wy, wz, half_width_x, 0.22f, seg_len * 0.52f, 1u, 0.66f, 0.62f, 0.54f, 0.24f, lod);
+        append_oriented_box_mesh(verts, idx, cx + bx * sm, floor_y + ym - 0.12f, cz + bz * sm, ux, 0.0f, uz, vx, vy, vz,
+                                 wx, wy, wz, half_width, 0.22f, seg_len * 0.52f, 1u, 0.66f, 0.62f, 0.54f, 0.24f, lod);
 
         // Chiseled stone side parapets along bridge roadway
         if (lod <= 1) {
-            for (float sx : {-(half_width_x - 0.15f), (half_width_x - 0.15f)}) {
-                append_oriented_box_mesh(verts, idx, cx + sx, floor_y + ym + 0.42f, cz + zm, 1.0f, 0.0f, 0.0f, 0.0f, vy,
-                                         vz, 0.0f, wy, wz, 0.15f, 0.34f, seg_len * 0.51f, 1u, 0.62f, 0.58f, 0.50f,
-                                         0.20f, lod);
+            for (float sx : {-(half_width - 0.15f), (half_width - 0.15f)}) {
+                append_oriented_box_mesh(verts, idx, cx + bx * sm + ux * sx, floor_y + ym + 0.42f,
+                                         cz + bz * sm + uz * sx, ux, 0.0f, uz, vx, vy, vz, wx, wy, wz, 0.15f, 0.34f,
+                                         seg_len * 0.51f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);
             }
         }
     }

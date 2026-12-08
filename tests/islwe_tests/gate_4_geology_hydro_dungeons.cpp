@@ -1136,7 +1136,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, g_geode).process == CP::EvaporiteGeode);
             CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(7, 74, false, false)).process ==
                   CP::LavaTube);
-            const auto talus = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(2, 38, false, false));
+            // §7.1 strict precedence (2.5): soluble karst (Limestone, id=2) beats TalusCollapse even when GSI < 45;
+            // non-soluble weak rock (Shale, id=4) forms TalusCollapse (which beats TectonicFissure);
+            // non-soluble intact faulted rock (Granite, id=1) forms TectonicFissure!
+            const auto lime_weak = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(2, 38, false, true));
+            CHECK_MSG(lime_weak.process == CP::VadoseKarst,
+                      "2.5: soluble karst must take precedence over TalusCollapse & TectonicFissure per §7.1");
+            const auto talus = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(4, 38, false, true));
             CHECK(talus.process == CP::TalusCollapse && talus.profile == geometry::PassageProfile::AngularFracture);
             const auto fiss = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(1, 78, false, true));
             CHECK(fiss.process == CP::TectonicFissure && fiss.causal_cave_present);
@@ -1507,9 +1513,36 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "Baseline (1x) vs Acidic (6x) iron corrosion ratio failed (AP4-C4)");
 
             w50.Rho.spans[0].iron_corrosion_u16 = 49'140;
+            // Register a real portcullis Gamma edge & real door entity in span 0's chunk (2.9: never key by span.id!)
+            const std::uint32_t gn0 = static_cast<std::uint32_t>(w50.Gamma.nodes.size());
+            w50.Gamma.nodes.push_back(world::TopologyNode{
+                StableId{0xD001ull, 1u}, w50.Rho.spans[0].chunk, Vec3Mm{16'384, 12'000, 16'384}, 2400, 0u});
+            w50.Gamma.nodes.push_back(world::TopologyNode{
+                StableId{0xD001ull, 2u}, ChunkCoord3D{w50.Rho.spans[0].chunk.x + 1, 0, 0},
+                Vec3Mm{49'152, 12'000, 16'384}, 2400, 0u});
+            const std::size_t door_edge_idx = w50.Gamma.edges.size();
+            world::TopologyEdge de{};
+            de.from = gn0;
+            de.to = gn0 + 1u;
+            de.has_door = true;
+            de.door_open = true;
+            de.blocked = false;
+            w50.Gamma.edges.push_back(de);
+            world::EntityRecord port_ent{};
+            port_ent.id = StableId{0xC000ull, 999u};
+            port_ent.kind = world::EntityKind::Item;
+            port_ent.tag = "iron_portcullis_door";
+            port_ent.pos = QuantizedWorldPoint{w50.Rho.spans[0].chunk.x * kChunkExtentMm + 16'000LL,
+                                               w50.Rho.spans[0].chunk.y * kChunkExtentMm + 12'000LL,
+                                               w50.Rho.spans[0].chunk.z * kChunkExtentMm + 16'000LL};
+            w50.E.entities.push_back(port_ent);
+            w50.Dcal.door_states[port_ent.id] = true;
             simulation::step_acid_mine_drainage(w50, 1000);
-            CHECK(w50.Rho.spans[0].iron_corrosion_u16 >= 49'152 && w50.Dcal.door_states.count(w50.Rho.spans[0].id) == 1u &&
-                  !w50.Dcal.door_states.at(w50.Rho.spans[0].id));
+            CHECK_MSG(w50.Rho.spans[0].iron_corrosion_u16 >= 49'152 &&
+                          !w50.Gamma.edges[door_edge_idx].door_open && w50.Gamma.edges[door_edge_idx].blocked &&
+                          !w50.Dcal.door_states.at(port_ent.id) &&
+                          w50.Dcal.door_states.count(w50.Rho.spans[0].id) == 0u,
+                      "2.9: severe iron corrosion must seize real chunk doors/portcullis edges, not span.id");
 
             // gas_emission_scale_u16 controls coal CH4 desorption (AP1-C3)
             simulation::transition_region_tier(w50, w50.Hcal.chambers[0].chunk, world::RealizationTier::R2);
@@ -1978,17 +2011,33 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const std::uint8_t c_crawl = static_cast<std::uint8_t>(world::TraversalCapability::Crawl);
             const std::uint8_t c_fly = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
 
-            // 1. Staircase rising 4 steps (+512 mm per +512 mm in X): Walk-only MUST succeed!
-            auto stair_sdf = [](Vec3Mm p) -> std::int64_t {
+            // 1. Staircase step-up parity with PhysicsWorld::move_character 450 mm limit (AP5-B10, 2.13):
+            //    440 mm steps MUST succeed for Walk-only; 512 mm sheer steps MUST fail Walk-only and succeed for Climb!
+            const std::uint8_t c_climb = static_cast<std::uint8_t>(world::TraversalCapability::Climb);
+            auto stair_440_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return 1000LL;
+                const std::int64_t step_idx = std::clamp<std::int64_t>((p.x - 1024LL) / 512LL, 0LL, 4LL);
+                const std::int64_t floor_y = (p.x >= 1024LL) ? (step_idx * 440LL) : 0LL;
+                return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
+            };
+            const auto stair_ok = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 1792, 1024}, c_walk, stair_440_sdf, -1'000'000LL, 2048u);
+            CHECK_MSG(stair_ok.found && stair_ok.waypoints_mm.size() >= 6u,
+                      "2.13: Walk-only agent failed to climb valid 440 mm staircase (<= 450 mm controller cap)!");
+
+            auto stair_512_sdf = [](Vec3Mm p) -> std::int64_t {
                 if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return 1000LL;
                 const std::int64_t step_idx = std::clamp<std::int64_t>((p.x - 1024LL) / 512LL, 0LL, 4LL);
                 const std::int64_t floor_y = (p.x >= 1024LL) ? (step_idx * 512LL) : 0LL;
                 return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
             };
-            const auto stair_path = navigation::NavigationRuntime::find_local_path_3d(
-                Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 2304, 1024}, c_walk, stair_sdf, -1'000'000LL, 2048u);
-            CHECK_MSG(stair_path.found && stair_path.waypoints_mm.size() >= 6u,
-                      "Walk-only agent failed to climb 512 mm staircase (AP5-B10)!");
+            const auto stair_too_tall_walk = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 2304, 1024}, c_walk, stair_512_sdf, -1'000'000LL, 2048u);
+            const auto stair_too_tall_climb = navigation::NavigationRuntime::find_local_path_3d(
+                Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 2304, 1024},
+                static_cast<std::uint8_t>(c_walk | c_climb), stair_512_sdf, -1'000'000LL, 2048u);
+            CHECK_MSG(!stair_too_tall_walk.found && stair_too_tall_climb.found,
+                      "2.13: Tier-2 nav must reject 512 mm (>450 mm) sheer steps for Walk-only and allow Climb!");
 
             // 2. 2 m wide chasm (pit floor at y = -3500 mm): Walk-only MUST FAIL, Fly MUST SUCCEED!
             auto chasm_sdf = [](Vec3Mm p) -> std::int64_t {
@@ -2122,6 +2171,136 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK_MSG(w_rec.M.chunks[c_test].yellowboy_ochre_u16 == 2048u &&
                               w_rec.compute_authoritative_hash() == w_rep.compute_authoritative_hash(),
                           "2.20 silt_disturb command must record M yellowboy ochre deterministically");
+            }
+
+            // 4.19 Part 2 Regression Guards: 2.3 (surge target sump), 2.7 (brazier vs blaze), 2.8 (precursor one-shot),
+            // 2.11 (map author), 2.12 (non-tautological bridge perpendicular check), 2.16 (gate_bit bounds), 2.17 (SmokeSpores rises)
+            {
+                const auto rules_p2 = config::resolve_rule_stack("determinism_reference", seed);
+                CHECK(rules_p2.has_value());
+
+                // 2.3 "surge" command routes target_sump_node to cmd.chunk's chamber, NOT hardcoded chamber 0!
+                world::World w_sg = world::World::create(seed, *rules_p2);
+                simulation::run_world_genesis(w_sg, 100u);
+                CHECK(w_sg.Hcal.chambers.size() >= 3u);
+                const ChunkCoord3D c2 = w_sg.Hcal.chambers[2].chunk;
+                w_sg.Hcal.chambers[2].water_mL = 500'000LL;
+                w_sg.Hcal.chambers[2].capacity_mL = 5'000'000LL;
+                const std::int64_t ch0_w_before = w_sg.Hcal.chambers[0].water_mL;
+                const std::int64_t tot_w_before = simulation::total_hydro_water_mL(w_sg);
+                simulation::apply_recorded_command(
+                    w_sg, simulation::RecordedCommand{{}, "surge", 2LL, 31LL, 31LL, 200'000LL, c2, {}});
+                CHECK_MSG(w_sg.Hcal.surge_grids.count(c2) == 1u &&
+                              w_sg.Hcal.surge_grids.at(c2).target_sump_node == 2u,
+                          "2.3: surge command hard-coded target_sump_node=0 instead of resolving cmd.chunk's chamber");
+                for (int t = 0; t < 40; ++t) simulation::step_flash_flood_grids(w_sg, 50);
+                CHECK_MSG(w_sg.Hcal.chambers[0].water_mL == ch0_w_before &&
+                              w_sg.Hcal.chambers[2].water_mL > 300'000LL &&
+                              simulation::total_hydro_water_mL(w_sg) == tot_w_before,
+                          "2.3: surge drained water into chamber 0 instead of chamber 2");
+
+                // 2.7 Contained iron floor brazier (740,000 mK) does NOT strip roof shoring or suffocate room in 15s!
+                world::World w_br = world::World::create(seed, *rules_p2);
+                simulation::run_world_genesis(w_br, 100u);
+                simulation::transition_region_tier(w_br, w_br.Hcal.chambers[0].chunk, world::RealizationTier::R2);
+                w_br.Rho.spans[0].shoring_support_mm = 600;
+                const std::int64_t o2_init = w_br.Hcal.chambers[0].gas_umol[1][1];
+                world::ActiveFire braz{};
+                braz.id = StableId{0xB4A20001ull, 1u};
+                braz.chamber_index = 0u;
+                braz.gas_zone = 1u;
+                braz.fuel_g = 240'000;
+                braz.temperature_mK = 740'000;
+                braz.shielded_safety_lamp = false;
+                braz.active = true;
+                w_br.Rho.fires.push_back(braz);
+                for (int t = 0; t < 300; ++t) (void)simulation::step_fire_and_deflagration(w_br, 50);
+                CHECK_MSG(w_br.Rho.spans[0].shoring_support_mm == 600,
+                          "2.7: contained iron floor brazier stripped ceiling timber shoring");
+                CHECK_MSG(w_br.Hcal.chambers[0].gas_umol[1][1] > o2_init / 2LL,
+                          "2.7: contained iron floor brazier consumed excessive O2 (>50% in 15s)");
+
+                // 2.8 Precursor pop is strictly one-shot in [1.0, 1.25) and re-arms only if shored back >= 1.25!
+                world::World w_pp = world::World::create(seed, *rules_p2);
+                world::StructuralSpan psp{};
+                psp.id = StableId{0x7770ull, 1u};
+                psp.chunk = ChunkCoord3D{0, 0, 0};
+                psp.gsi = 35;
+                psp.sigma_ci_mpa = 28;
+                psp.density_kg_m3 = 2600;
+                psp.span_mm = 7000;
+                psp.arch_thickness_mm = 900;
+                psp.shoring_support_mm = 0;
+                while (simulation::structure::compute_hoek_brown_sf_q16(psp) >= 81920LL) psp.span_mm += 500;
+                while (simulation::structure::compute_hoek_brown_sf_q16(psp) < 65536LL) psp.span_mm -= 200;
+                w_pp.Rho.spans.push_back(psp);
+                const auto p1 = simulation::structure::step_rock_mechanics(w_pp);
+                const auto p2 = simulation::structure::step_rock_mechanics(w_pp);
+                const auto p3 = simulation::structure::step_rock_mechanics(w_pp);
+                CHECK_MSG(p1.precursor_pops == 1u && p2.precursor_pops == 0u && p3.precursor_pops == 0u,
+                          "2.8: precursor pop spammed every tick instead of firing once in [1.0, 1.25)");
+                w_pp.Rho.spans[0].shoring_support_mm = 3000; // Shore back >= 1.25 -> re-arms!
+                (void)simulation::structure::step_rock_mechanics(w_pp);
+                w_pp.Rho.spans[0].shoring_support_mm = 0; // Degrade again -> fires once again!
+                const auto p4 = simulation::structure::step_rock_mechanics(w_pp);
+                CHECK_MSG(p4.precursor_pops == 1u, "2.8: precursor pop failed to re-arm after shoring back >= 1.25");
+
+                // 2.11 acquire_map honors explicit author ID AND chunk-matched NPC (not always first NPC)
+                world::World w_mp = world::World::create(seed, *rules_p2);
+                simulation::run_world_genesis(w_mp, 100u);
+                const ObjectId npc_b_id{0xAABBCCDDull, 42u};
+                const ChunkCoord3D c_nb{3, 0, 3};
+                world::EntityRecord npc_b{};
+                npc_b.id = npc_b_id;
+                npc_b.kind = world::EntityKind::Npc;
+                npc_b.tag = "cartographer_b";
+                npc_b.pos = QuantizedWorldPoint{c_nb.x * kChunkExtentMm + 16'000LL, 12'000LL,
+                                                c_nb.z * kChunkExtentMm + 16'000LL};
+                w_mp.E.entities.push_back(npc_b);
+                auto& kb = w_mp.Kappa.agent_knowledge[npc_b_id];
+                kb.agent_id = npc_b_id;
+                kb.visited_chunks.push_back(c_nb);
+                kb.beliefs.push_back(world::BeliefRecord{StableId{9, 9}, c_nb, "Unique_NPC_B_Belief", 65536, {}, false});
+                simulation::apply_recorded_command(
+                    w_mp, simulation::RecordedCommand{{}, "acquire_map", 0, 0, 0, 0, c_nb, "ChunkMap"});
+                const ObjectId pid_m = w_mp.E.entities[0].id;
+                CHECK_MSG(!w_mp.Kappa.agent_knowledge[pid_m].maps.empty() &&
+                              w_mp.Kappa.agent_knowledge[pid_m].maps.back().author_id == npc_b_id,
+                          "2.11: acquire_map defaulted to first NPC instead of chunk-matched NPC author");
+
+                // 2.12 Non-tautological plan_hydraulic_works perpendicular test (parallel bridge MUST fail!)
+                const auto h_perp = generation::constructed::plan_hydraulic_works(
+                    wk, ChunkCoord3D{0, 0, 1}, true, 4000, Vec3Mm{65536, 0, 0}, Vec3Mm{0, 0, 65536});
+                const auto h_par = generation::constructed::plan_hydraulic_works(
+                    wk, ChunkCoord3D{0, 0, 1}, true, 4000, Vec3Mm{65536, 0, 0}, Vec3Mm{65536, 0, 0});
+                CHECK_MSG(h_perp.bridge_perpendicular_to_river && !h_par.bridge_perpendicular_to_river &&
+                              h_perp.bridge_dir_q16.z == 65536,
+                          "2.12: plan_hydraulic_works must reject parallel bridge and preserve bridge_dir_q16");
+
+                // 2.16 verify_dungeon_zero_softlock bounds-checks gate_bit without UB (e.g. gate_bit = 35)
+                generation::constructed::DungeonPlan bad_dp{};
+                bad_dp.entry_room = 0u;
+                bad_dp.sanctum_room = 1u;
+                bad_dp.rooms.resize(2u);
+                bad_dp.edges.push_back(generation::constructed::DungeonEdge{0u, 1u, true, 35u, false, false});
+                CHECK_MSG(!generation::constructed::verify_no_softlock_states(bad_dp),
+                          "2.16: out-of-range gate_bit=35 must safely fail softlock check without UB");
+
+                // 2.17 SmokeSpores (molar mass < 28.97) MUST rise to Zone 2 ceiling dome (conserving exact umol)
+                world::World w_sm = world::World::create(seed, *rules_p2);
+                world::HydroChamberNode sc{};
+                sc.chunk = ChunkCoord3D{0, 0, 0};
+                sc.gas_umol[0] = {780'000, 200'000, 10'000, 0, 0, 0, 0, 100'000};
+                sc.gas_umol[1] = {780'000, 200'000, 10'000, 0, 0, 0, 0, 100'000};
+                sc.gas_umol[2] = {780'000, 200'000, 10'000, 0, 0, 0, 0, 100'000};
+                w_sm.Hcal.chambers.push_back(sc);
+                for (int t = 0; t < 40; ++t) simulation::step_three_zone_gases_and_wind(w_sm, 50);
+                const std::int64_t sm_tot = w_sm.Hcal.chambers[0].gas_umol[0][7] +
+                                            w_sm.Hcal.chambers[0].gas_umol[1][7] +
+                                            w_sm.Hcal.chambers[0].gas_umol[2][7];
+                CHECK_MSG(sm_tot == 300'000LL && w_sm.Hcal.chambers[0].gas_umol[2][7] > 101'000LL &&
+                              w_sm.Hcal.chambers[0].gas_umol[0][7] < 99'000LL,
+                          "2.17: SmokeSpores must rise toward ceiling Zone 2 conserving exact umol");
             }
         }
     }

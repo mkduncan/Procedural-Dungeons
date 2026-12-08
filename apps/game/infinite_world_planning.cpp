@@ -1188,30 +1188,33 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         }
     }
 
-    // 5. M — Surface State
-    world::SurfacePatchState m{};
-    m.chunk = c;
-    m.wetness_u16 = static_cast<std::uint16_t>(std::clamp(plan->rock_wet * 65535.0f, 0.0f, 65535.0f));
-    m.yellowboy_ochre_u16 = (plan->geo.ore.present && plan->has_water) ? 28672u : 0u;
-    m.soot_u16 =
+    // 5. M — Surface State (non-destructive merge preserving historical floods/soot/AMD ochre marks, 2.10)
+    const std::uint16_t base_wet = static_cast<std::uint16_t>(std::clamp(plan->rock_wet * 65535.0f, 0.0f, 65535.0f));
+    const std::uint16_t base_ochre = (plan->geo.ore.present && plan->has_water) ? 28672u : 0u;
+    const std::uint16_t base_soot =
         (plan->archetype == ChunkArchetype::AncientDungeon || plan->archetype == ChunkArchetype::SubterraneanSettlement)
             ? 12288u
             : 0u;
-    m.oxidation_u16 = (plan->archetype == ChunkArchetype::DelverMine) ? 16384u : 4096u;
-    m.flowstone_sheen_u16 =
+    const std::uint16_t base_oxid = (plan->archetype == ChunkArchetype::DelverMine) ? 16384u : 4096u;
+    const std::uint16_t base_flow =
         (plan->archetype == ChunkArchetype::FloodedGrotto || plan->archetype == ChunkArchetype::NaturalCavern) ? 24576u
                                                                                                                : 6144u;
-    w.M.chunks[c] = m;
+    auto& dst_m = w.M.chunks[c];
+    dst_m.chunk = c;
+    dst_m.wetness_u16 = std::max(dst_m.wetness_u16, base_wet);
+    dst_m.yellowboy_ochre_u16 = std::max(dst_m.yellowboy_ochre_u16, base_ochre);
+    dst_m.soot_u16 = std::max(dst_m.soot_u16, base_soot);
+    dst_m.oxidation_u16 = std::max(dst_m.oxidation_u16, base_oxid);
+    dst_m.flowstone_sheen_u16 = std::max(dst_m.flowstone_sheen_u16, base_flow);
 
-    // 6. Psi — Sabine Cavern Acoustics
-    world::ChamberAcoustics psi{};
-    psi.chunk = c;
-    psi.volume_m3 = plan->chamber_volume_m3;
-    psi.surface_area_m2 = plan->chamber_surface_m2;
-    psi.mean_absorption = plan->rock_absorption;
-    const float denom = std::max(1.0f, psi.surface_area_m2 * psi.mean_absorption);
-    psi.rt60_s = std::clamp(0.161f * psi.volume_m3 / denom, 0.35f, 8.5f);
-    w.Psi.chunks[c] = psi;
+    // 6. Psi — Sabine Cavern Acoustics (preserve transient impulse/drip fields when already populated)
+    auto& dst_psi = w.Psi.chunks[c];
+    dst_psi.chunk = c;
+    dst_psi.volume_m3 = plan->chamber_volume_m3;
+    dst_psi.surface_area_m2 = plan->chamber_surface_m2;
+    dst_psi.mean_absorption = plan->rock_absorption;
+    const float denom = std::max(1.0f, dst_psi.surface_area_m2 * dst_psi.mean_absorption);
+    dst_psi.rt60_s = std::clamp(0.161f * dst_psi.volume_m3 / denom, 0.35f, 8.5f);
 
     // 7. S — Cultural Style
     world::CulturalStyleEntry cs{};
@@ -1399,11 +1402,10 @@ bool InfiniteWorldStreamer::should_trigger_piezo_flash(const world::World& w, Ch
         piezo_ok = cp && (cp->geo.piezo_active || generation::geology::rock_unit_by_id(cp->geo.rock_id).piezo_quartz);
     }
     if (!piezo_ok) return false;
-    if (auto pit = w.Psi.chunks.find(c); pit != w.Psi.chunks.end() && pit->second.last_tremor_active) {
+    // Trigger ONLY on transient per-tick seismic/rockburst impulse in Psi (never latching permanently on collapsed spans, 2.6)
+    if (auto pit = w.Psi.chunks.find(c);
+        pit != w.Psi.chunks.end() && (pit->second.last_tremor_active || pit->second.rockburst_this_tick)) {
         return true;
-    }
-    for (const auto& sp : w.Rho.spans) {
-        if (sp.chunk == c && (sp.rockburst_triggered || sp.collapsed)) return true;
     }
     return false;
 }

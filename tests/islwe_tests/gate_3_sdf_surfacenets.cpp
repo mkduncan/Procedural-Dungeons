@@ -2492,6 +2492,161 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                   " lod2=" + std::to_string(lod_hi.lod2_chunks) + ")");
                 }
             }
+
+            // 3.26K Part 2 Regression Guards: 2.2 (scoped sluice), 2.4 (water current), 2.6 (non-latching piezo),
+            // 2.10 (M history merge), 2.12 (bridge orientation), and 2.14 (rock boulder sinks in water)
+            {
+                const auto rules_reg = config::resolve_rule_stack("determinism_reference", seed);
+                CHECK(rules_reg.has_value());
+                world::World wreg = world::World::create(seed, *rules_reg);
+                simulation::run_world_genesis(wreg, 100u);
+                runtime::InfiniteWorldStreamer st_reg(seed, 0u);
+                st_reg.set_attached_world(&wreg);
+
+                // 2.2 Sluice wheel toggle MUST change only conduits incident to its own chunk, NOT unrelated sluice gates!
+                const ChunkCoord3D c_local{0, 0, 0};
+                const ChunkCoord3D c_settle{0, 0, 1};
+                const ChunkCoord3D c_far1{5, 0, 0};
+                const ChunkCoord3D c_far2{6, 0, 0};
+                st_reg.sync_chunk_to_world(wreg, c_settle);
+                std::uint32_t idx_settle = 0xFFFFFFFFu;
+                for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(wreg.Hcal.chambers.size()); ++ci) {
+                    if (wreg.Hcal.chambers[ci].chunk == c_settle) {
+                        idx_settle = ci;
+                        break;
+                    }
+                }
+                CHECK(idx_settle < wreg.Hcal.chambers.size());
+                world::HydroChamberNode ch_f1 = wreg.Hcal.chambers[0];
+                ch_f1.chunk = c_far1;
+                world::HydroChamberNode ch_f2 = wreg.Hcal.chambers[0];
+                ch_f2.chunk = c_far2;
+                const std::uint32_t idx_f1 = static_cast<std::uint32_t>(wreg.Hcal.chambers.size());
+                wreg.Hcal.chambers.push_back(ch_f1);
+                const std::uint32_t idx_f2 = static_cast<std::uint32_t>(wreg.Hcal.chambers.size());
+                wreg.Hcal.chambers.push_back(ch_f2);
+                const std::size_t local_sl_idx = wreg.Hcal.conduits.size();
+                wreg.Hcal.conduits.push_back(world::HydroConduitEdge{
+                    0u, idx_settle, world::HydraulicEdgeModelId::SluiceGate, 10'000, 120, 12'345u, 60, 0, 0});
+                const std::size_t far_sl_idx = wreg.Hcal.conduits.size();
+                wreg.Hcal.conduits.push_back(world::HydroConduitEdge{
+                    idx_f1, idx_f2, world::HydraulicEdgeModelId::SluiceGate, 10'000, 120, 23'456u, 60, 0, 0});
+                float lx = 16.384f, ly = 12.4f, lz = 16.384f;
+                st_reg.teleport_to_chunk(0, 0, 1, lx, ly, lz, true);
+                CHECK(st_reg.toggle_nearest_sluice(lx, ly, lz));
+                CHECK_MSG(wreg.Hcal.conduits[local_sl_idx].aperture_u16 != 12'345u,
+                          "2.2: toggling local sluice wheel must actuate its chunk's incident sluice gate");
+                CHECK_MSG(wreg.Hcal.conduits[far_sl_idx].aperture_u16 == 23'456u,
+                          "2.2: toggling local sluice wheel must NOT open unrelated distant sluice gates");
+
+                // 2.10 sync_chunk_to_world MUST preserve existing historical M soot/wetness/ochre marks!
+                auto& hist_m = wreg.M.chunks[c_local];
+                hist_m.chunk = c_local;
+                hist_m.wetness_u16 = 65535u;
+                hist_m.soot_u16 = 65535u;
+                hist_m.yellowboy_ochre_u16 = 54321u;
+                st_reg.sync_chunk_to_world(wreg, c_local);
+                CHECK_MSG(wreg.M.chunks[c_local].wetness_u16 == 65535u &&
+                              wreg.M.chunks[c_local].soot_u16 == 65535u &&
+                              wreg.M.chunks[c_local].yellowboy_ochre_u16 == 54321u,
+                          "2.10: sync_chunk_to_world overwrote historical M surface marks");
+
+                // 2.6 should_trigger_piezo_flash MUST NOT latch permanently on collapsed/rockburst spans in quartz rock!
+                const ChunkCoord3D c_qz{4, 0, 4};
+                wreg.Gcal.chunk_cache[c_qz].chunk = c_qz;
+                wreg.Gcal.chunk_cache[c_qz].primary_rock_id = 1u; // Granite (piezo_quartz == true)
+                world::StructuralSpan qsp{};
+                qsp.chunk = c_qz;
+                qsp.collapsed = true;
+                qsp.rockburst_triggered = true;
+                wreg.Rho.spans.push_back(qsp);
+                wreg.Psi.chunks[c_qz].last_tremor_active = false;
+                wreg.Psi.chunks[c_qz].rockburst_this_tick = false;
+                CHECK_MSG(!st_reg.should_trigger_piezo_flash(wreg, c_qz),
+                          "2.6: piezo flash latched permanently on historical collapsed/rockburst span");
+                wreg.Psi.chunks[c_qz].last_tremor_active = true;
+                CHECK_MSG(st_reg.should_trigger_piezo_flash(wreg, c_qz),
+                          "2.6: piezo flash must still trigger during an active seismic tremor tick");
+                wreg.Psi.chunks[c_qz].last_tremor_active = false;
+                CHECK_MSG(!st_reg.should_trigger_piezo_flash(wreg, c_qz),
+                          "2.6: piezo flash must clear once tremor impulse is consumed");
+
+                // 2.4 Water current & surge_drag_mN MUST NOT be overwritten in step_fps_controller!
+                runtime::InfiniteWorldStreamer st_cur0(seed, 0u);
+                runtime::InfiniteWorldStreamer st_cur1(seed, 0u);
+                float x0 = 16.384f, y0 = 12.4f, z0 = 16.384f;
+                float x1 = 16.384f, y1 = 12.4f, z1 = 16.384f;
+                // Landmark settlement chunk (0,0,1) has a deep E-W river channel at hub_lz; place player waist-deep
+                // (eye_y = water_ly + 1.05 -> feet at water_ly - 0.67, 670 mm submerged in open canal!)
+                st_cur0.teleport_to_chunk(0, 0, 1, x0, y0, z0, true);
+                st_cur1.teleport_to_chunk(0, 0, 1, x1, y1, z1, true);
+                const auto p_set = st_cur0.ensure_plan(0, 0, 1);
+                CHECK(p_set && p_set->has_water);
+                const float start_x = p_set->hub_lx + 4.5f;
+                x0 = x1 = start_x;
+                z0 = z1 = p_set->hub_lz;
+                y0 = y1 = p_set->water_ly + 1.05f;
+                runtime::FpsControllerState c0{}, c1{};
+                for (int s = 0; s < 16; ++s) {
+                    st_cur0.step_fps_controller(x0, y0, z0, c0, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f,
+                                                0.0f, 0.0f, Vec3Mm{0, 0, 0});
+                    st_cur1.step_fps_controller(x1, y1, z1, c1, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f,
+                                                0.0f, 0.0f, Vec3Mm{0, 0, 9'000'000LL});
+                }
+                CHECK_MSG(x0 > start_x + 0.05f,
+                          "2.4: settlement river current (+X) was wiped out in step_fps_controller (x0=" +
+                              std::to_string(x0) + " start_x=" + std::to_string(start_x) + ")");
+                CHECK_MSG(z1 > z0 + 0.05f,
+                          "2.4: surge_drag_mN argument was overwritten/dead in step_fps_controller (z1=" +
+                              std::to_string(z1) + " z0=" + std::to_string(z0) + ")");
+
+                // 2.12 append_parabolic_arched_bridge MUST orient span along (span_dir_x, span_dir_z)
+                std::vector<render::GpuPresentationVertex> bv_z, bv_x;
+                std::vector<std::uint32_t> bi_z, bi_x;
+                runtime::detail::append_parabolic_arched_bridge(bv_z, bi_z, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f,
+                                                                0u, 0.0f, 1.0f);
+                runtime::detail::append_parabolic_arched_bridge(bv_x, bi_x, 16.0f, 10.0f, 16.0f, 3.55f, 1.70f, 0.56f,
+                                                                0u, 1.0f, 0.0f);
+                auto extent_xz = [](const std::vector<render::GpuPresentationVertex>& vs) {
+                    float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
+                    for (const auto& v : vs) {
+                        minx = std::min(minx, v.x);
+                        maxx = std::max(maxx, v.x);
+                        minz = std::min(minz, v.z);
+                        maxz = std::max(maxz, v.z);
+                    }
+                    return std::pair<float, float>{maxx - minx, maxz - minz};
+                };
+                const auto [ex_z, ez_z] = extent_xz(bv_z);
+                const auto [ex_x, ez_x] = extent_xz(bv_x);
+                CHECK_MSG(ez_z > ex_z + 2.0f && ex_x > ez_x + 2.0f,
+                          "2.12: arched bridge mesher ignored bridge orientation vector");
+
+                // 2.14 Rock boulders have real rock density (~2,600 kg/m^3) and SINK in water!
+                auto pool_sdf = [](Vec3Mm p) -> std::int64_t { return -p.y; };
+                std::vector<physics::RigidBodyMm> rbs(2);
+                // Spall boulder (r=260 mm, mass=191,400 g -> 2.60 g/mL > water 1.0 g/mL)
+                rbs[0].id = 1u;
+                rbs[0].shape = physics::RigidShapeKind::Sphere;
+                rbs[0].half_extents_mm = {260, 260, 260};
+                rbs[0].mass_g = 191'400;
+                rbs[0].inertia_g_mm2 = physics::PhysicsWorld::compute_principal_inertia_g_mm2(rbs[0]);
+                rbs[0].pos_mm = {0, 3'500, 0};
+                // Wooden crate (half=280 mm, V=175.6 L, mass=14,500 g -> floats)
+                rbs[1].id = 2u;
+                rbs[1].shape = physics::RigidShapeKind::Box;
+                rbs[1].half_extents_mm = {280, 280, 280};
+                rbs[1].mass_g = 14'500;
+                rbs[1].inertia_g_mm2 = physics::PhysicsWorld::compute_principal_inertia_g_mm2(rbs[1]);
+                rbs[1].pos_mm = {4'000, 3'500, 0};
+                std::vector<physics::XpbdDistanceConstraintMm> no_c;
+                for (int t = 0; t < 80; ++t) {
+                    physics::PhysicsWorld::step_rigid_bodies_and_constraints(rbs, no_c, pool_sdf, 50, {}, 5'000LL);
+                }
+                CHECK_MSG(rbs[0].pos_mm.y < 1'000LL && rbs[1].pos_mm.y > 4'000LL,
+                          "2.14: spall boulder must sink in water while wooden crate floats (boulder_y=" +
+                              std::to_string(rbs[0].pos_mm.y) + " crate_y=" + std::to_string(rbs[1].pos_mm.y) + ")");
+            }
         }
     }
 }

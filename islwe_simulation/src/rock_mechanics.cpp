@@ -142,7 +142,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (sp.collapsed) return;
         SpanEval ev{};
         ev.sf_q16 = compute_hoek_brown_sf_q16(sp);
-        ev.precursor = (ev.sf_q16 >= 65536LL && ev.sf_q16 < 81920LL);
+        ev.precursor = (!sp.precursor_pop_emitted && ev.sf_q16 >= 65536LL && ev.sf_q16 < 81920LL);
         ev.collapse = (ev.sf_q16 < 65536LL);
         ev.rockburst = (!sp.rockburst_triggered && check_deep_rockburst_risk(sp));
         evals[idx] = ev;
@@ -161,6 +161,10 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         auto& sp = w.Rho.spans[i];
         if (sp.collapsed) continue;
         sp.safety_factor_q16 = evals[i].sf_q16;
+        if (evals[i].sf_q16 >= 81920LL) {
+            // Re-arm one-shot precursor pop once shored back above SF 1.25 (2.8)
+            sp.precursor_pop_emitted = false;
+        }
         if (evals[i].precursor) {
             sp.precursor_pop_emitted = true;
             ++rep.precursor_pops;

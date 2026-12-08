@@ -1378,8 +1378,21 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
     } else if (cmd.command_type == "surge") {
         if (cmd.arg0 >= 0) {
-            (void)inject_flash_flood_surge(w, static_cast<std::uint32_t>(cmd.arg0), cmd.chunk,
-                                           static_cast<int>(cmd.arg1), static_cast<int>(cmd.arg2), cmd.arg3, 0u);
+            const std::uint32_t donor_idx = static_cast<std::uint32_t>(cmd.arg0);
+            std::uint32_t sump_idx = donor_idx;
+            if (auto sit = w.Hcal.surge_grids.find(cmd.chunk);
+                sit != w.Hcal.surge_grids.end() && sit->second.target_sump_node < w.Hcal.chambers.size()) {
+                sump_idx = sit->second.target_sump_node;
+            } else {
+                for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
+                    if (w.Hcal.chambers[ci].chunk == cmd.chunk) {
+                        sump_idx = ci;
+                        break;
+                    }
+                }
+            }
+            (void)inject_flash_flood_surge(w, donor_idx, cmd.chunk, static_cast<int>(cmd.arg1),
+                                           static_cast<int>(cmd.arg2), cmd.arg3, sump_idx);
         }
     } else if (cmd.command_type == "aquifer_flood") {
         if (cmd.arg0 >= 0 && cmd.arg1 >= 0) {
@@ -1572,7 +1585,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 bf.chamber_index = ch_idx;
                 bf.gas_zone = 1u;
                 bf.fuel_g = 240'000;
-                bf.temperature_mK = 880'000;
+                bf.temperature_mK = 740'000; // Contained iron floor brazier (< 900 K, never burns roof shoring, 2.7)
                 bf.shielded_safety_lamp = false;
                 bf.active = true;
                 w.Rho.fires.push_back(bf);
@@ -1790,17 +1803,25 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         }
     } else if (cmd.command_type == "acquire_map") {
-        // Persist a subjective Kappa_a parchment map into the player's AgentKnowledge (AP4-C8)
+        // Persist a subjective Kappa_a parchment map into the player's AgentKnowledge (AP4-C8, 2.11)
         ObjectId player_id{1ull, 1ull};
-        ObjectId author_id{};
+        ObjectId chunk_npc_id{};
+        ObjectId first_npc_id{};
         for (const auto& ent : w.E.entities) {
             if (ent.kind == world::EntityKind::Player) player_id = ent.id;
-            if (ent.kind == world::EntityKind::Npc && author_id.is_null()) author_id = ent.id;
+            if (ent.kind == world::EntityKind::Npc) {
+                if (first_npc_id.is_null()) first_npc_id = ent.id;
+                const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
+                                      floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                      floor_div(ent.pos.z_mm, kChunkExtentMm)};
+                if (ec == cmd.chunk && chunk_npc_id.is_null()) chunk_npc_id = ent.id;
+            }
         }
+        const ObjectId fallback_author = !chunk_npc_id.is_null() ? chunk_npc_id : first_npc_id;
         const ObjectId src_id =
             (cmd.arg0 != 0 || cmd.arg1 != 0)
                 ? ObjectId{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)}
-                : author_id;
+                : fallback_author;
         auto pm = author_npc_parchment_map(w, src_id);
         if (pm.known_chunks.empty()) pm.known_chunks.push_back(cmd.chunk);
         if (!cmd.tag.empty()) pm.annotations.push_back(cmd.tag);

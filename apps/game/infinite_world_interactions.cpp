@@ -501,8 +501,31 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                     ++ctrl->collected_artifacts;
                 else if (best->kind == InteractiveKind::CollectibleMap) {
                     ++ctrl->collected_maps;
-                    deferred_cmds.push_back(
-                        simulation::RecordedCommand{{}, "acquire_map", 0, 0, 0, 0, best->home_chunk, best->speech_or_lore});
+                    // Resolve the actual NPC author in this chunk (or nearest NPC), never hardcoding (0,0) (2.11)
+                    ObjectId author_id = best->id;
+                    float best_npc_d2 = 1.0e18f;
+                    for (const auto& cand : entities_) {
+                        if (!cand.active || cand.kind != InteractiveKind::NpcExplorer) continue;
+                        if (cand.home_chunk == best->home_chunk) {
+                            author_id = cand.id;
+                            break;
+                        }
+                        const float ndx = static_cast<float>(cand.pos_mm.x - best->pos_mm.x) * 0.001f;
+                        const float ndz = static_cast<float>(cand.pos_mm.z - best->pos_mm.z) * 0.001f;
+                        const float d2 = ndx * ndx + ndz * ndz;
+                        if (d2 < best_npc_d2) {
+                            best_npc_d2 = d2;
+                            author_id = cand.id;
+                        }
+                    }
+                    deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                        "acquire_map",
+                                                                        static_cast<std::int64_t>(author_id.hi),
+                                                                        static_cast<std::int64_t>(author_id.lo),
+                                                                        0,
+                                                                        0,
+                                                                        best->home_chunk,
+                                                                        best->speech_or_lore});
                 } else if (best->kind == InteractiveKind::CollectibleOre) {
                     ++ctrl->collected_ore;
                     deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 6, 1, 0, 0, best->home_chunk, {}});
@@ -556,39 +579,60 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
             if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
         }
-        // Couple SluiceWheel directly into authoritative Hcal SluiceGate conduit & FlashFloodGrid surge (AP4-A1, AP4-D1)
-        if (attached_world_ != nullptr && !attached_world_->Hcal.chambers.empty()) {
+        // Couple SluiceWheel directly into authoritative Hcal SluiceGate conduit & FlashFloodGrid surge (AP4-A1, AP4-D1, 2.2)
+        if (attached_world_ != nullptr) {
+            auto find_ch = [&]() -> std::uint32_t {
+                for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
+                    if (attached_world_->Hcal.chambers[i].chunk == rebuild_water_chunk) return i;
+                }
+                return 0xFFFFFFFFu;
+            };
+            std::uint32_t ch_idx = find_ch();
+            if (ch_idx == 0xFFFFFFFFu) {
+                sync_chunk_to_world(*attached_world_, rebuild_water_chunk);
+                ch_idx = find_ch();
+            }
             const std::uint16_t target_ap = (primary_d > 0.0f) ? 65535u : 8192u;
-            std::uint32_t ch_idx = 0u;
-            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
-                if (attached_world_->Hcal.chambers[i].chunk == rebuild_water_chunk) {
-                    ch_idx = i;
-                    break;
+            if (ch_idx < attached_world_->Hcal.chambers.size()) {
+                bool matched_sluice = false;
+                for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
+                    const auto& cd = attached_world_->Hcal.conduits[ei];
+                    const bool incident = (cd.node_a == ch_idx || cd.node_b == ch_idx);
+                    if (incident && cd.model == world::HydraulicEdgeModelId::SluiceGate) {
+                        matched_sluice = true;
+                        simulation::RecordedCommand scmd{};
+                        scmd.command_type = "sluice";
+                        scmd.chunk = rebuild_water_chunk;
+                        scmd.arg0 = static_cast<std::int64_t>(ei);
+                        scmd.arg1 = static_cast<std::int64_t>(target_ap);
+                        dispatch_world_command(*attached_world_, std::move(scmd));
+                    }
                 }
-            }
-            for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
-                const auto& cd = attached_world_->Hcal.conduits[ei];
-                if (cd.node_a == ch_idx || cd.node_b == ch_idx ||
-                    cd.model == world::HydraulicEdgeModelId::SluiceGate) {
-                    simulation::RecordedCommand scmd{};
-                    scmd.command_type = "sluice";
-                    scmd.chunk = rebuild_water_chunk;
-                    scmd.arg0 = static_cast<std::int64_t>(ei);
-                    scmd.arg1 = static_cast<std::int64_t>(target_ap);
-                    dispatch_world_command(*attached_world_, std::move(scmd));
+                if (!matched_sluice) {
+                    for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
+                        const auto& cd = attached_world_->Hcal.conduits[ei];
+                        if (cd.node_a == ch_idx || cd.node_b == ch_idx) {
+                            simulation::RecordedCommand scmd{};
+                            scmd.command_type = "sluice";
+                            scmd.chunk = rebuild_water_chunk;
+                            scmd.arg0 = static_cast<std::int64_t>(ei);
+                            scmd.arg1 = static_cast<std::int64_t>(target_ap);
+                            dispatch_world_command(*attached_world_, std::move(scmd));
+                        }
+                    }
                 }
-            }
-            const std::int64_t surge_mL =
-                std::min<std::int64_t>(attached_world_->Hcal.chambers[ch_idx].water_mL / 8LL, 450'000LL);
-            if (surge_mL > 0) {
-                simulation::RecordedCommand sgcmd{};
-                sgcmd.command_type = "surge";
-                sgcmd.chunk = rebuild_water_chunk;
-                sgcmd.arg0 = static_cast<std::int64_t>(ch_idx);
-                sgcmd.arg1 = 16;
-                sgcmd.arg2 = 16;
-                sgcmd.arg3 = surge_mL;
-                dispatch_world_command(*attached_world_, std::move(sgcmd));
+                const std::int64_t surge_mL =
+                    std::min<std::int64_t>(attached_world_->Hcal.chambers[ch_idx].water_mL / 8LL, 450'000LL);
+                if (surge_mL > 0) {
+                    simulation::RecordedCommand sgcmd{};
+                    sgcmd.command_type = "surge";
+                    sgcmd.chunk = rebuild_water_chunk;
+                    sgcmd.arg0 = static_cast<std::int64_t>(ch_idx);
+                    sgcmd.arg1 = 16;
+                    sgcmd.arg2 = 16;
+                    sgcmd.arg3 = surge_mL;
+                    dispatch_world_command(*attached_world_, std::move(sgcmd));
+                }
             }
         }
     }
@@ -640,24 +684,46 @@ bool InfiniteWorldStreamer::toggle_nearest_sluice(float cam_lx, float cam_ly, fl
         if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
         if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
     }
-    if (attached_world_ != nullptr && !attached_world_->Hcal.chambers.empty()) {
-        const std::uint16_t target_ap = opened ? 65535u : 8192u;
-        std::uint32_t ch_idx = 0u;
-        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
-            if (attached_world_->Hcal.chambers[i].chunk == target_chunk) {
-                ch_idx = i;
-                break;
+    if (attached_world_ != nullptr) {
+        auto find_ch = [&]() -> std::uint32_t {
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
+                if (attached_world_->Hcal.chambers[i].chunk == target_chunk) return i;
             }
+            return 0xFFFFFFFFu;
+        };
+        std::uint32_t ch_idx = find_ch();
+        if (ch_idx == 0xFFFFFFFFu) {
+            sync_chunk_to_world(*attached_world_, target_chunk);
+            ch_idx = find_ch();
         }
-        for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
-            const auto& cd = attached_world_->Hcal.conduits[ei];
-            if (cd.node_a == ch_idx || cd.node_b == ch_idx || cd.model == world::HydraulicEdgeModelId::SluiceGate) {
-                simulation::RecordedCommand scmd{};
-                scmd.command_type = "sluice";
-                scmd.chunk = target_chunk;
-                scmd.arg0 = static_cast<std::int64_t>(ei);
-                scmd.arg1 = static_cast<std::int64_t>(target_ap);
-                dispatch_world_command(*attached_world_, std::move(scmd));
+        const std::uint16_t target_ap = opened ? 65535u : 8192u;
+        if (ch_idx < attached_world_->Hcal.chambers.size()) {
+            bool matched_sluice = false;
+            for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
+                const auto& cd = attached_world_->Hcal.conduits[ei];
+                const bool incident = (cd.node_a == ch_idx || cd.node_b == ch_idx);
+                if (incident && cd.model == world::HydraulicEdgeModelId::SluiceGate) {
+                    matched_sluice = true;
+                    simulation::RecordedCommand scmd{};
+                    scmd.command_type = "sluice";
+                    scmd.chunk = target_chunk;
+                    scmd.arg0 = static_cast<std::int64_t>(ei);
+                    scmd.arg1 = static_cast<std::int64_t>(target_ap);
+                    dispatch_world_command(*attached_world_, std::move(scmd));
+                }
+            }
+            if (!matched_sluice) {
+                for (std::size_t ei = 0; ei < attached_world_->Hcal.conduits.size(); ++ei) {
+                    const auto& cd = attached_world_->Hcal.conduits[ei];
+                    if (cd.node_a == ch_idx || cd.node_b == ch_idx) {
+                        simulation::RecordedCommand scmd{};
+                        scmd.command_type = "sluice";
+                        scmd.chunk = target_chunk;
+                        scmd.arg0 = static_cast<std::int64_t>(ei);
+                        scmd.arg1 = static_cast<std::int64_t>(target_ap);
+                        dispatch_world_command(*attached_world_, std::move(scmd));
+                    }
+                }
             }
         }
     }
@@ -1010,7 +1076,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     spall.body.id = next_phys_prop_id_++;
                     spall.body.shape = physics::RigidShapeKind::Sphere;
                     spall.body.half_extents_mm = {260, 260, 260};
-                    spall.body.mass_g = 24'000;
+                    // Real rock density ~2,600 kg/m^3 * (4/3 pi 0.26^3 = 73.62 L) = 191,400 g (sinks in water, 2.14)
+                    spall.body.mass_g = 191'400;
+                    spall.body.inertia_g_mm2 = physics::PhysicsWorld::compute_principal_inertia_g_mm2(spall.body);
                     spall.body.restitution_u16 = 16'384;
                     spall.body.friction_u16 = 39'321;
                     spall.body.cross_section_cm2 = 2'100;

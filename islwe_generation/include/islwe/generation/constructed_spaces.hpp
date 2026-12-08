@@ -122,6 +122,8 @@ struct HydraulicWorksPlan {
     bool has_arched_bridge{false};
     std::int32_t bridge_approach_clearance_mm{3400}; // >= 3.2 m
     bool bridge_perpendicular_to_river{true};
+    Vec3Mm river_dir_q16{65536, 0, 0};
+    Vec3Mm bridge_dir_q16{0, 0, 65536};
     bool has_sluice_gate{false};
     bool has_inverted_u_siphon{false};
     bool has_undershot_waterwheel{false};
