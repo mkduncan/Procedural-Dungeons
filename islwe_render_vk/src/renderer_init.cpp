@@ -365,6 +365,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     if (vkCreateFence(s.device, &fci, nullptr, &s.render_fence) != VK_SUCCESS) {
         return fail(StatusCode::BackendFailure, "vkCreateFence failed");
     }
+    s.render_fence_in_flight = false;
+    if (vkCreateFence(s.device, &fci, nullptr, &s.upload_fence) != VK_SUCCESS) {
+        return fail(StatusCode::BackendFailure, "vkCreateFence(upload) failed");
+    }
     auto smci = vk_init<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
     if (vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_avail) != VK_SUCCESS ||
         vkCreateSemaphore(s.device, &smci, nullptr, &s.sem_done) != VK_SUCCESS) {
@@ -1129,6 +1133,8 @@ void VulkanRenderer::shutdown() {
         if (s.main_render_pass) vkDestroyRenderPass(s.device, s.main_render_pass, nullptr);
         if (s.ts_query_pool) vkDestroyQueryPool(s.device, s.ts_query_pool, nullptr);
         if (s.render_fence) vkDestroyFence(s.device, s.render_fence, nullptr);
+        if (s.upload_fence) vkDestroyFence(s.device, s.upload_fence, nullptr);
+        s.render_fence_in_flight = false;
         if (s.sem_avail) vkDestroySemaphore(s.device, s.sem_avail, nullptr);
         if (s.sem_done) vkDestroySemaphore(s.device, s.sem_done, nullptr);
         if (s.cmd_pool) vkDestroyCommandPool(s.device, s.cmd_pool, nullptr);
@@ -1144,14 +1150,18 @@ void VulkanRenderer::shutdown() {
 
 Status VulkanRenderer::reconfigure_shadow_cubemap(std::uint32_t shadow_cubemap_size) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
-    auto& s = *impl_;
-    const std::uint32_t clamped = std::clamp(shadow_cubemap_size, 1u, 1024u);
-    if (clamped == s.shadow_size && s.shadow_cube_image != VK_NULL_HANDLE) return kStatusOk;
-    vkDeviceWaitIdle(s.device);
-    if (!s.build_shadow_cubemap_resources(clamped)) {
-        return Status{StatusCode::BackendFailure, "failed to rebuild shadow cubemap"};
+    if (shadow_cubemap_size == 0u || shadow_cubemap_size > 2048u) {
+        return Status{StatusCode::InvalidArgument, "shadow cubemap size must be in [1, 2048]"};
     }
-    s.opts.shadow_cubemap_size = clamped;
+    auto& s = *impl_;
+    if (shadow_cubemap_size == s.shadow_size && s.shadow_cube_image != VK_NULL_HANDLE) return kStatusOk;
+    s.wait_render_fence_if_in_flight();
+    vkDeviceWaitIdle(s.device);
+    if (!s.build_shadow_cubemap_resources(shadow_cubemap_size)) {
+        // Atomic rollback in build_shadow_cubemap_resources preserves the prior valid cubemap & descriptors (D13)
+        return Status{StatusCode::BackendFailure, "failed to rebuild shadow cubemap; previous cubemap retained"};
+    }
+    s.opts.shadow_cubemap_size = shadow_cubemap_size;
     s.update_main_descriptors();
     return kStatusOk;
 }
@@ -1182,7 +1192,7 @@ Status VulkanRenderer::upload_chunk_mesh(RenderChunkMeshKey key, std::uint64_t g
         return kStatusOk;
     }
     if (it != s.chunk_meshes.end()) {
-        vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+        s.wait_render_fence_if_in_flight();
         s.destroy_buffer(it->second.vbo);
         s.destroy_buffer(it->second.ibo);
     }
@@ -1209,7 +1219,7 @@ void VulkanRenderer::evict_chunk_mesh(RenderChunkMeshKey key) {
     auto& s = *impl_;
     auto it = s.chunk_meshes.find(key);
     if (it == s.chunk_meshes.end()) return;
-    vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+    s.wait_render_fence_if_in_flight();
     s.destroy_buffer(it->second.vbo);
     s.destroy_buffer(it->second.ibo);
     s.chunk_meshes.erase(it);
@@ -1220,7 +1230,7 @@ void VulkanRenderer::clear_chunk_meshes() {
     if (!initialized()) return;
     auto& s = *impl_;
     if (s.chunk_meshes.empty()) return;
-    vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+    s.wait_render_fence_if_in_flight();
     for (auto& [k, cm] : s.chunk_meshes) {
         (void)k;
         s.destroy_buffer(cm.vbo);

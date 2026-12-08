@@ -332,6 +332,10 @@ void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_tr
     for (std::size_t vk = 1; vk < 256u; ++vk) {
         if (pad_vk_mapped[vk] && pad_vk_down[vk]) {
             apply_pad_vk_button(input, static_cast<int>(vk), true);
+            input.pad_keys_down[vk] = true;
+        } else if (input.pad_keys_down[vk]) {
+            apply_pad_vk_button(input, static_cast<int>(vk), false);
+            input.pad_keys_down[vk] = false;
         }
     }
 }
@@ -1116,6 +1120,12 @@ void Platform::poll_events() {
     } else {
         input_.pad_connected = false;
         input_.pad_lx = input_.pad_ly = input_.pad_rx = input_.pad_ry = input_.pad_lt = input_.pad_rt = 0.0f;
+        for (std::size_t vk = 1; vk < 256u; ++vk) {
+            if (input_.pad_keys_down[vk]) {
+                apply_pad_vk_button(input_, static_cast<int>(vk), false);
+                input_.pad_keys_down[vk] = false;
+            }
+        }
     }
 #else
     if (!linux_state_) return;

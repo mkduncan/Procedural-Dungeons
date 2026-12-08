@@ -1412,6 +1412,15 @@ void gate_7_media_audio_klatt_bidi() {
                   xi_in.keys['R'] && xi_in.keys['H']);
             CHECK(xi_in.pad_lx > 0.70f && xi_in.pad_ly > 0.45f && xi_in.pad_rx < -0.45f && xi_in.pad_ry > 0.35f);
             CHECK(xi_in.pad_lt > 0.40f && xi_in.pad_lt < 0.46f && xi_in.pad_rt > 0.74f);
+
+            // D4 regression guard: releasing all gamepad buttons/triggers MUST release every gamepad-pressed VK,
+            // while preserving an independently held keyboard key (e.g. 'W').
+            xi_in.keys['W'] = true;
+            platform::decode_xinput_gamepad_state(0u, 0u, 0u, 0, 0, 0, 0, xi_map, xi_in);
+            CHECK_MSG(!xi_in.keys[platform::Platform::kKeySpace] && !xi_in.keys['C'] && !xi_in.keys['E'] &&
+                          !xi_in.keys['L'] && !xi_in.keys['R'] && !xi_in.keys['H'],
+                      "D4 regression: XInput buttons/triggers remained stuck after release!");
+            CHECK_MSG(xi_in.keys['W'], "D4 regression: XInput release clobbered an unrelated keyboard key!");
             // Verify right-stick deadzone (< 8689) zeroes output cleanly
             platform::InputState xi_dz{};
             platform::decode_xinput_gamepad_state(0u, 20u, 25u, 7000, -7000, 8000, -8000, xi_map, xi_dz);

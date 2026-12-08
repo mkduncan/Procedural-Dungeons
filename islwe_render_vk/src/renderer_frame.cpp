@@ -257,7 +257,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         if (ts[3] >= ts[0]) s.telem.last_gpu_frame_us = static_cast<double>(ts[3] - ts[0]) * scale_us;
     };
 
-    vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+    s.wait_render_fence_if_in_flight();
     if (s.ts_query_pool && s.ts_written_prev_frame && !s.opts.offscreen) {
         std::uint64_t ts[4]{0, 0, 0, 0};
         if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),
@@ -279,7 +279,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             return Status{StatusCode::BackendFailure, "vkAcquireNextImageKHR failed"};
         }
     }
-    vkResetFences(s.device, 1u, &s.render_fence);
+    // Do NOT reset render_fence before fallible buffer grows / command recording (D5).
+    // Reset occurs immediately before vkQueueSubmit/2 once all fallible preparation succeeds.
     s.last_image_index = img_idx;
 
     // Upload SceneLights UBO (enforce bit0=is_srgb, bit1=shadows_on, optional bit2+bits3..9=flicker cap permille)
@@ -592,7 +593,14 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (s.ts_query_pool) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 3u);
     }
-    vkEndCommandBuffer(s.cmd_buf);
+    if (vkEndCommandBuffer(s.cmd_buf) != VK_SUCCESS) {
+        return Status{StatusCode::BackendFailure, "vkEndCommandBuffer failed"};
+    }
+
+    // Reset fence ONLY immediately before queue submission so any earlier error never deadlocks the next frame (D5)
+    if (vkResetFences(s.device, 1u, &s.render_fence) != VK_SUCCESS) {
+        return Status{StatusCode::BackendFailure, "vkResetFences failed"};
+    }
 
     if (s.use_vk13_dynamic && s.pfn_queue_submit2) {
         auto cb_sub = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
@@ -631,6 +639,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             return Status{StatusCode::BackendFailure, "vkQueueSubmit failed"};
         }
     }
+    s.render_fence_in_flight = true;
 
     if (!s.opts.offscreen) {
         auto pi = vk_init<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
@@ -644,7 +653,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
             (void)resize(s.extent.width, s.extent.height);
         }
     } else {
-        vkWaitForFences(s.device, 1u, &s.render_fence, VK_TRUE, UINT64_MAX);
+        s.wait_render_fence_if_in_flight();
         if (s.ts_query_pool) {
             std::uint64_t ts[4]{0, 0, 0, 0};
             if (vkGetQueryPoolResults(s.device, s.ts_query_pool, 0u, 4u, sizeof(ts), ts, sizeof(std::uint64_t),

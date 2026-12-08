@@ -1021,6 +1021,20 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         vk.evict_chunk_mesh(ck);
         CHECK(!vk.has_chunk_mesh(ck, 1u) && vk.telemetry().allocated_vram_bytes < vram_after_upload);
 
+        // D5 & D13 regression guard: rejected shadow cubemap reconfigure MUST fail cleanly without
+        // leaving a dangling view or unsignalled fence, and subsequent render_frame must succeed.
+        const std::uint32_t prev_sh_size = vk.telemetry().shadow_cubemap_size;
+        CHECK_MSG(!vk.reconfigure_shadow_cubemap(0u).ok(), "D13: shadow_cubemap_size=0 must return error");
+        CHECK_MSG(!vk.reconfigure_shadow_cubemap(8192u).ok(), "D13: shadow_cubemap_size=8192 must return error");
+        CHECK_MSG(vk.telemetry().shadow_cubemap_size == prev_sh_size,
+                  "D13: failed reconfigure_shadow_cubemap must retain previous valid shadow size");
+        CHECK_MSG(vk.render_frame(sfd).ok(),
+                  "D5/D13: render_frame after failed shadow reconfigure must succeed without fence hang");
+        CHECK(vk.reconfigure_shadow_cubemap(256u).ok());
+        CHECK(vk.telemetry().shadow_cubemap_size == 256u);
+        CHECK(vk.render_frame(sfd).ok());
+        CHECK(vk.telemetry().validation_errors == 0u);
+
         // 2. Legacy VkRenderPass fallback + non-sRGB UNORM + RGBA offscreen target smoke verification
         auto run_variant_vk = [&](bool legacy, bool non_srgb, bool rgba, const char* tag) {
             render::VulkanRenderer v2;

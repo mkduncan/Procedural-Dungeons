@@ -39,6 +39,7 @@ struct InputState {
     float pad_lt{0.0f};
     float pad_rt{0.0f};
     bool pad_connected{false};
+    std::array<bool, 256> pad_keys_down{}; // Tracks VKs currently held by gamepad so release never sticks or clobbers keyboard (D4)
     bool quit_requested{false};
 };
 

@@ -1694,8 +1694,16 @@ int run_play(const tools::CliArgs& args) {
             streamer.set_max_cached_meshes(w.Omega.rules.presentation.max_cached_chunk_meshes);
             if (!offscreen) plat.set_fullscreen(st.user_settings.fullscreen);
             if (!no_gpu && vk.initialized()) {
-                (void)vk.reconfigure_shadow_cubemap(w.Omega.rules.presentation.shadow_cubemap_size);
-                (void)vk.set_vsync(st.user_settings.vsync);
+                const Status sh_st = vk.reconfigure_shadow_cubemap(w.Omega.rules.presentation.shadow_cubemap_size);
+                if (!sh_st.ok()) {
+                    st.caption = std::string("[RENDER] Shadow cubemap reconfigure failed: ") +
+                                 (sh_st.message ? sh_st.message : "unknown error");
+                }
+                const Status vs_st = vk.set_vsync(st.user_settings.vsync);
+                if (!vs_st.ok()) {
+                    st.caption = std::string("[RENDER] VSync reconfigure failed: ") +
+                                 (vs_st.message ? vs_st.message : "unknown error");
+                }
                 if (w.Omega.rules.presentation.pbr_texture_size != last_pbr_size) {
                     last_pbr_size = w.Omega.rules.presentation.pbr_texture_size;
                     upload_game_pbr_atlas_12(vk, w.Omega.world_key, last_pbr_size);

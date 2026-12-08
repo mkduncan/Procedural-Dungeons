@@ -81,6 +81,8 @@ struct VulkanRenderer::Impl {
     VkCommandPool cmd_pool{VK_NULL_HANDLE};
     VkCommandBuffer cmd_buf{VK_NULL_HANDLE};
     VkFence render_fence{VK_NULL_HANDLE};
+    bool render_fence_in_flight{false}; // True ONLY after a successful vkQueueSubmit/2 until waited (D5)
+    VkFence upload_fence{VK_NULL_HANDLE}; // Dedicated fence for one-shot transfers instead of vkQueueWaitIdle (D13)
     VkSemaphore sem_avail{VK_NULL_HANDLE};
     VkSemaphore sem_done{VK_NULL_HANDLE};
     VkQueryPool ts_query_pool{VK_NULL_HANDLE};
@@ -195,41 +197,50 @@ struct VulkanRenderer::Impl {
         sync_vram_telemetry();
     }
 
+    void wait_render_fence_if_in_flight() {
+        if (render_fence_in_flight && device != VK_NULL_HANDLE && render_fence != VK_NULL_HANDLE) {
+            vkWaitForFences(device, 1u, &render_fence, VK_TRUE, UINT64_MAX);
+            render_fence_in_flight = false;
+        }
+    }
+
     bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, VkBufferRes& out,
                        bool map_persist = false) {
-        destroy_buffer(out);
+        VkBufferRes tmp{};
         auto bi = vk_init<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
         bi.size = std::max<VkDeviceSize>(size, 256u);
         bi.usage = usage;
         bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateBuffer(device, &bi, nullptr, &out.buffer) != VK_SUCCESS) return false;
+        if (vkCreateBuffer(device, &bi, nullptr, &tmp.buffer) != VK_SUCCESS) return false;
         VkMemoryRequirements mr{};
-        vkGetBufferMemoryRequirements(device, out.buffer, &mr);
+        vkGetBufferMemoryRequirements(device, tmp.buffer, &mr);
         const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, props);
         if (mt == 0xFFFFFFFFu) {
-            destroy_buffer(out);
+            destroy_buffer(tmp);
             return false;
         }
         auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
         ai.allocationSize = mr.size;
         ai.memoryTypeIndex = mt;
-        if (vkAllocateMemory(device, &ai, nullptr, &out.memory) != VK_SUCCESS) {
-            destroy_buffer(out);
+        if (vkAllocateMemory(device, &ai, nullptr, &tmp.memory) != VK_SUCCESS) {
+            destroy_buffer(tmp);
             return false;
         }
-        out.alloc_bytes = mr.size;
+        tmp.alloc_bytes = mr.size;
         tracked_vram_bytes += mr.size;
-        if (vkBindBufferMemory(device, out.buffer, out.memory, 0) != VK_SUCCESS) {
-            destroy_buffer(out);
+        if (vkBindBufferMemory(device, tmp.buffer, tmp.memory, 0) != VK_SUCCESS) {
+            destroy_buffer(tmp);
             return false;
         }
-        out.capacity = bi.size;
+        tmp.capacity = bi.size;
         if (map_persist) {
-            if (vkMapMemory(device, out.memory, 0, bi.size, 0, &out.mapped) != VK_SUCCESS) {
-                destroy_buffer(out);
+            if (vkMapMemory(device, tmp.memory, 0, bi.size, 0, &tmp.mapped) != VK_SUCCESS) {
+                destroy_buffer(tmp);
                 return false;
             }
         }
+        destroy_buffer(out);
+        out = tmp;
         sync_vram_telemetry();
         return true;
     }
@@ -364,57 +375,83 @@ struct VulkanRenderer::Impl {
     }
 
     bool build_shadow_cubemap_resources(std::uint32_t req_size) {
-        destroy_shadow_cubemap_resources();
-        shadow_size = std::clamp(req_size, 1u, 1024u);
+        // Atomic build-then-swap: NEVER destroy the live cubemap before the new one succeeds (D13)
+        const std::uint32_t new_size = std::clamp(req_size, 1u, 2048u);
+        VkImage new_img = VK_NULL_HANDLE;
+        VkDeviceMemory new_mem = VK_NULL_HANDLE;
+        VkDeviceSize new_alloc = 0;
+        VkImageView new_cube_view = VK_NULL_HANDLE;
+        std::array<VkImageView, 6> new_face_views{};
+        std::array<VkFramebuffer, 6> new_fbs{};
+
+        auto cleanup_new = [&]() {
+            for (auto& fb : new_fbs) {
+                if (fb) vkDestroyFramebuffer(device, fb, nullptr);
+            }
+            for (auto& v : new_face_views) {
+                if (v) vkDestroyImageView(device, v, nullptr);
+            }
+            if (new_cube_view) vkDestroyImageView(device, new_cube_view, nullptr);
+            if (new_img) vkDestroyImage(device, new_img, nullptr);
+            if (new_mem) vkFreeMemory(device, new_mem, nullptr);
+            if (tracked_vram_bytes >= new_alloc) {
+                tracked_vram_bytes -= new_alloc;
+            } else {
+                tracked_vram_bytes = 0;
+            }
+            new_alloc = 0;
+            sync_vram_telemetry();
+        };
+
         auto ci = vk_init<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         ci.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
         ci.imageType = VK_IMAGE_TYPE_2D;
         ci.format = shadow_format;
-        ci.extent = {shadow_size, shadow_size, 1u};
+        ci.extent = {new_size, new_size, 1u};
         ci.mipLevels = 1u;
         ci.arrayLayers = 6u;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                    VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (vkCreateImage(device, &ci, nullptr, &shadow_cube_image) != VK_SUCCESS) return false;
+        if (vkCreateImage(device, &ci, nullptr, &new_img) != VK_SUCCESS) return false;
         VkMemoryRequirements mr{};
-        vkGetImageMemoryRequirements(device, shadow_cube_image, &mr);
+        vkGetImageMemoryRequirements(device, new_img, &mr);
         const std::uint32_t mt = find_memory_type(mem_props, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (mt == 0xFFFFFFFFu) {
-            destroy_shadow_cubemap_resources();
+            cleanup_new();
             return false;
         }
         auto ai = vk_init<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
         ai.allocationSize = mr.size;
         ai.memoryTypeIndex = mt;
-        if (vkAllocateMemory(device, &ai, nullptr, &shadow_cube_mem) != VK_SUCCESS) {
-            destroy_shadow_cubemap_resources();
+        if (vkAllocateMemory(device, &ai, nullptr, &new_mem) != VK_SUCCESS) {
+            cleanup_new();
             return false;
         }
-        shadow_cube_alloc_bytes = mr.size;
+        new_alloc = mr.size;
         tracked_vram_bytes += mr.size;
-        if (vkBindImageMemory(device, shadow_cube_image, shadow_cube_mem, 0) != VK_SUCCESS) {
-            destroy_shadow_cubemap_resources();
+        if (vkBindImageMemory(device, new_img, new_mem, 0) != VK_SUCCESS) {
+            cleanup_new();
             return false;
         }
         auto cvi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
-        cvi.image = shadow_cube_image;
+        cvi.image = new_img;
         cvi.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
         cvi.format = shadow_format;
         cvi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 6};
-        if (vkCreateImageView(device, &cvi, nullptr, &shadow_cube_view) != VK_SUCCESS) {
-            destroy_shadow_cubemap_resources();
+        if (vkCreateImageView(device, &cvi, nullptr, &new_cube_view) != VK_SUCCESS) {
+            cleanup_new();
             return false;
         }
         for (std::uint32_t f = 0; f < 6u; ++f) {
             auto fvi = vk_init<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
-            fvi.image = shadow_cube_image;
+            fvi.image = new_img;
             fvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
             fvi.format = shadow_format;
             fvi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, f, 1};
-            if (vkCreateImageView(device, &fvi, nullptr, &shadow_face_views[f]) != VK_SUCCESS) {
-                destroy_shadow_cubemap_resources();
+            if (vkCreateImageView(device, &fvi, nullptr, &new_face_views[f]) != VK_SUCCESS) {
+                cleanup_new();
                 return false;
             }
         }
@@ -423,12 +460,12 @@ struct VulkanRenderer::Impl {
                 auto fbi = vk_init<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
                 fbi.renderPass = shadow_render_pass;
                 fbi.attachmentCount = 1u;
-                fbi.pAttachments = &shadow_face_views[f];
-                fbi.width = shadow_size;
-                fbi.height = shadow_size;
+                fbi.pAttachments = &new_face_views[f];
+                fbi.width = new_size;
+                fbi.height = new_size;
                 fbi.layers = 1u;
-                if (vkCreateFramebuffer(device, &fbi, nullptr, &shadow_framebuffers[f]) != VK_SUCCESS) {
-                    destroy_shadow_cubemap_resources();
+                if (vkCreateFramebuffer(device, &fbi, nullptr, &new_fbs[f]) != VK_SUCCESS) {
+                    cleanup_new();
                     return false;
                 }
             }
@@ -436,18 +473,27 @@ struct VulkanRenderer::Impl {
         // Clear all 6 depth faces to 1.0f and leave in SHADER_READ_ONLY_OPTIMAL so shadow-off frames skip shadow passes.
         VkCommandBuffer cb = begin_one_shot();
         if (!cb) {
-            destroy_shadow_cubemap_resources();
+            cleanup_new();
             return false;
         }
-        transition_image(cb, shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_UNDEFINED,
+        transition_image(cb, new_img, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_UNDEFINED,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkClearDepthStencilValue clr{1.0f, 0u};
         VkImageSubresourceRange rng{VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 6u};
-        vkCmdClearDepthStencilImage(cb, shadow_cube_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clr, 1u, &rng);
-        transition_image(cb, shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        vkCmdClearDepthStencilImage(cb, new_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clr, 1u, &rng);
+        transition_image(cb, new_img, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         end_one_shot(cb);
 
+        // Commit swap: now safe to destroy previous shadow cubemap resources
+        destroy_shadow_cubemap_resources();
+        shadow_size = new_size;
+        shadow_cube_image = new_img;
+        shadow_cube_mem = new_mem;
+        shadow_cube_alloc_bytes = new_alloc;
+        shadow_cube_view = new_cube_view;
+        shadow_face_views = new_face_views;
+        shadow_framebuffers = new_fbs;
         telem.shadow_cubemap_size = shadow_size;
         sync_vram_telemetry();
         return true;
@@ -471,20 +517,31 @@ struct VulkanRenderer::Impl {
 
     void end_one_shot(VkCommandBuffer cb) {
         vkEndCommandBuffer(cb);
+        const VkFence fence = upload_fence;
+        if (fence != VK_NULL_HANDLE) {
+            vkResetFences(device, 1u, &fence);
+        }
+        VkResult sr = VK_ERROR_UNKNOWN;
         if (use_vk13_dynamic && pfn_queue_submit2) {
             auto cbi = vk_init<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
             cbi.commandBuffer = cb;
             auto si2 = vk_init<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
             si2.commandBufferInfoCount = 1u;
             si2.pCommandBufferInfos = &cbi;
-            pfn_queue_submit2(queue, 1u, &si2, VK_NULL_HANDLE);
+            sr = pfn_queue_submit2(queue, 1u, &si2, fence);
         } else {
             auto si = vk_init<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
             si.commandBufferCount = 1u;
             si.pCommandBuffers = &cb;
-            vkQueueSubmit(queue, 1u, &si, VK_NULL_HANDLE);
+            sr = vkQueueSubmit(queue, 1u, &si, fence);
         }
-        vkQueueWaitIdle(queue);
+        if (sr == VK_SUCCESS) {
+            if (fence != VK_NULL_HANDLE) {
+                vkWaitForFences(device, 1u, &fence, VK_TRUE, UINT64_MAX);
+            } else {
+                vkQueueWaitIdle(queue);
+            }
+        }
         vkFreeCommandBuffers(device, cmd_pool, 1u, &cb);
     }
 
