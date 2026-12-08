@@ -1995,41 +1995,50 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(rl.meta[0] <= 4.0f, "max_point_lights=4 not enforced: got " + std::to_string(rl.meta[0]));
                 CHECK_MSG(rl.env_params[0] == 0.0f, "volumetric_dust_enabled=false did not zero env_params.x");
 
-                // AP8-B6: Sample handheld lamp intensity over 1.0 s at lamp_oil = 10% and assert peak-to-mean <= 8%
-                float min_int = 1e9f, max_int = -1e9f, sum_int = 0.0f;
-                constexpr int kFlickerSamples = 40;
-                for (int fi = 0; fi < kFlickerSamples; ++fi) {
-                    const float ts = static_cast<float>(fi) * 0.025f;
-                    rv.clear();
-                    ri.clear();
-                    st_sc.build_render_scene(ts, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr,
-                                             &lctrl, 0.0f, 0.0f, &popt);
-                    // Handheld lamp light is the highest-intensity or first dynamic light near camera
-                    float lamp_i = 0.0f;
-                    const int n_l = static_cast<int>(rl.meta[0]);
-                    for (int li = 0; li < n_l; ++li) {
-                        const float dx = rl.pos_rad[li][0] - lx;
-                        const float dy = rl.pos_rad[li][1] - ly;
-                        const float dz = rl.pos_rad[li][2] - lz;
-                        if (dx * dx + dy * dy + dz * dz < 4.0f) {
-                            lamp_i = rl.col_int[li][3];
-                            break;
-                        }
-                    }
-                    min_int = std::min(min_int, lamp_i);
-                    max_int = std::max(max_int, lamp_i);
-                    sum_int += lamp_i;
-                }
-                const float mean_int = sum_int / static_cast<float>(kFlickerSamples);
-                const float peak_dev = (mean_int > 1e-4f)
-                                           ? std::max(max_int - mean_int, mean_int - min_int) / mean_int
-                                           : 0.0f;
-                CHECK_MSG(mean_int > 0.1f && peak_dev <= 0.085f,
-                          "Low-oil lamp flicker exceeded 8% cap! peak_dev=" + std::to_string(peak_dev * 100.0f) + "%");
-
                 // Beacon refusal when no breadcrumb has been placed
                 const auto b_refuse = st_sc.toggle_breadcrumb_beacon(lx, ly, lz, lctrl, 0.0f);
                 CHECK(!b_refuse.active && !b_refuse.path_found);
+
+                // AP8-B6 & D12: Sample actual time-varying low-oil handheld lamp + waystone emissive vertices
+                // over 1.0 s and prove (a) flicker is active (>1%) and <=8% at cap=0.08, and (b) ==0% at cap=0.0!
+                CHECK(st_sc.place_checkpoint_breadcrumb(lx, ly, lz, lctrl, 0.0f).placed);
+                auto measure_emissive_peak_dev = [&](float cap_val) -> std::pair<float, float> {
+                    runtime::ScenePresentationOptions fpopt = popt;
+                    fpopt.flicker_cap_frac = cap_val;
+                    float vmin = 1e9f, vmax = -1e9f, vsum = 0.0f;
+                    constexpr int kFlickerSamples = 40;
+                    for (int fi = 0; fi < kFlickerSamples; ++fi) {
+                        const float ts = static_cast<float>(fi) * 0.025f;
+                        rv.clear();
+                        ri.clear();
+                        st_sc.build_render_scene(ts, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr,
+                                                 &lctrl, 0.0f, 0.0f, &fpopt);
+                        // Sample the handheld lamp flame vertices (mat_tag==106 near camera) & waystone core
+                        float max_em = 0.0f;
+                        for (const auto& v : rv) {
+                            if (v.r > 1.05f || v.g > 1.05f || v.b > 1.05f) {
+                                const float dx = v.x - lx, dy = v.y - ly, dz = v.z - lz;
+                                if (dx * dx + dy * dy + dz * dz < 4.0f) {
+                                    max_em = std::max(max_em, std::max({v.r, v.g, v.b}));
+                                }
+                            }
+                        }
+                        vmin = std::min(vmin, max_em);
+                        vmax = std::max(vmax, max_em);
+                        vsum += max_em;
+                    }
+                    const float mean_v = vsum / static_cast<float>(kFlickerSamples);
+                    const float dev = (mean_v > 1e-4f) ? std::max(vmax - mean_v, mean_v - vmin) / mean_v : 0.0f;
+                    return {mean_v, dev};
+                };
+                const auto [em_mean_8, em_dev_8] = measure_emissive_peak_dev(0.08f);
+                const auto [em_mean_0, em_dev_0] = measure_emissive_peak_dev(0.0f);
+                CHECK_MSG(em_mean_8 > 1.0f && em_dev_8 > 0.01f && em_dev_8 <= 0.081f,
+                          "D12/AP8-B6: low-oil lamp/waystone flicker must be active and <=8% (mean=" +
+                              std::to_string(em_mean_8) + " dev=" + std::to_string(em_dev_8 * 100.0f) + "%)");
+                CHECK_MSG(em_mean_0 > 1.0f && em_dev_0 < 1e-4f,
+                          "D12/AP8-B6: flicker_cap=0 must eliminate temporal flicker (dev=" +
+                              std::to_string(em_dev_0 * 100.0f) + "%)");
 
                 // Respawn fallback restores full HP and valid open void position at Sanctum (0,0,0)
                 st_sc.apply_player_damage(lctrl, 150.0f, "test_lethal");

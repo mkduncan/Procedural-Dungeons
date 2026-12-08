@@ -1447,6 +1447,7 @@ void main() {
 <!-- SHADER-SYNC-START: islwe_render_vk/shaders/presentation.vert -->
 ```glsl
 #version 460
+invariant gl_Position;
 layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec3 in_nrm;
 layout(location = 2) in vec2 in_uv;
@@ -1623,15 +1624,15 @@ float fbm3(vec3 p) {
     return s * (1.0 / 0.875);
 }
 
-// Fast 2x2x2 jittered 3D Voronoi returning (F1, F2 - F1) for rock fractures & ore veins (8 cells vs 27)
+// Exact 3x3x3 jittered 3D Voronoi returning (F1, F2 - F1) for rock fractures & ore veins (N11)
 vec2 voronoi3(vec3 x) {
-    vec3 n = floor(x - 0.5);
-    vec3 f = x - n;
+    vec3 n = floor(x);
+    vec3 f = fract(x);
     float f1 = 8.0;
     float f2 = 8.0;
-    for (int k = 0; k <= 1; ++k) {
-        for (int j = 0; j <= 1; ++j) {
-            for (int i = 0; i <= 1; ++i) {
+    for (int k = -1; k <= 1; ++k) {
+        for (int j = -1; j <= 1; ++j) {
+            for (int i = -1; i <= 1; ++i) {
                 vec3 g = vec3(float(i), float(j), float(k));
                 vec3 o = 0.14 + 0.72 * hash33(n + g);
                 vec3 r = g + o - f;
@@ -1922,9 +1923,9 @@ void main() {
             roughness = 0.24;
             sss = 0.45; // §7.4 #4 Drapery subsurface scattering
             wet_coat = 0.48;
-        } else if (mat_id == 6) { // Bioluminescent Cave Flora, Mycelial Cords & Glowworm Snares
+        } else if (mat_id == 6) { // Bioluminescent Cave Flora, Mycelial Cords & Glowworm Snares (flicker-capped, D12)
             float gill = fbm2(wp * 11.0);
-            float pulse = 0.90 + 0.10 * sin(time_s * 2.3 + wp.x * 1.7 + wp.z * 1.3);
+            float pulse = 1.0 + flick_amp * sin(time_s * 2.3 + wp.x * 1.7 + wp.z * 1.3);
             albedo *= mix(0.74, 1.28, gill) * pulse;
             roughness = 0.38;
             sss = 0.68;
@@ -2149,13 +2150,13 @@ void main() {
     vec3 emissive = is_emissive ? pow(v_color / max(max_c, 1.0), vec3(1.6)) * clamp((max_c - 1.0) * 1.35, 0.25, 2.4) : vec3(0.0);
     vec3 lit = direct * mix(0.24, 1.0, ao) + ambient + emissive + piezo + lamp_col * vol_scatter;
 
-    // Distance-matched subterranean depth fog + underwater Beer-Lambert absorption & silt-out turbidity.
-    float eff_fog_d = max(pc.fog_color_density.w, 0.0) + uLights.env_params.w;
-    vec3 eff_fog_c = mix(pc.fog_color_density.rgb, vec3(0.08, 0.065, 0.045), clamp(uLights.env_params.w, 0.0, 0.85));
+    // Distance-matched subterranean depth fog + single-application underwater Beer-Lambert absorption & silt-out turbidity (D11).
+    float eff_fog_d = max(pc.fog_color_density.w, 0.0);
+    vec3 eff_fog_c = pc.fog_color_density.rgb;
     if (cam_underwater) {
         vec3 beer = exp(-cam_dist * vec3(0.26, 0.085, 0.068));
         lit *= beer;
-        eff_fog_d = max(eff_fog_d, 0.11) + uLights.env_params.w * 0.95;
+        eff_fog_d = max(eff_fog_d, 0.11 + uLights.env_params.w * 0.95);
         eff_fog_c = mix(vec3(0.008, 0.048, 0.064), vec3(0.09, 0.072, 0.042), clamp(uLights.env_params.w, 0.0, 0.90));
     }
     float horizon_veil = 1.0 - smoothstep(64.0, 96.0, cam_dist);

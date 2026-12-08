@@ -615,10 +615,10 @@ inline void append_npc_explorer(std::vector<render::GpuPresentationVertex>& vert
     append_transformed_template(verts, idx, hammer_v, hammer_i, ham_pos[0], ham_pos[1], ham_pos[2], yaw, 0.4f, 0.80f);
 }
 
-// Physical 3D Survey Checkpoint Breadcrumb Waystone + Harmonic Beacon Spire
+// Physical 3D Survey Checkpoint Breadcrumb Waystone + Harmonic Beacon Spire (flicker-capped, D12)
 inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex>& verts,
                                        std::vector<std::uint32_t>& idx, float x, float floor_y, float z, float time_s,
-                                       bool beacon_active) {
+                                       bool beacon_active, float flicker_cap_frac = 0.08f) {
     // Octagonal forged-brass & carved-stone survey cairn base flush on floor
     std::vector<std::pair<float, float>> plinth = {
         {0.34f, -0.06f}, {0.32f, 0.08f}, {0.22f, 0.16f}, {0.16f, 0.30f}, {0.06f, 0.34f}};
@@ -626,7 +626,8 @@ inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex
 
     // Levitating faceted luminescent crystal core
     const float bob = 0.04f * det_sin_f(time_s * 2.8f);
-    const float pulse = 0.88f + 0.18f * det_sin_f(time_s * 4.2f);
+    const float amp = std::clamp(flicker_cap_frac, 0.0f, 0.08f);
+    const float pulse = 1.0f + amp * det_sin_f(time_s * 4.2f);
     const float cr = beacon_active ? (0.42f * pulse) : (1.65f * pulse);
     const float cg = beacon_active ? (1.92f * pulse) : (1.32f * pulse);
     const float cb = beacon_active ? (1.58f * pulse) : (0.42f * pulse);
@@ -641,11 +642,13 @@ inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex
     }
 }
 
-// Glowing Epistemic Return Path Trail: 3D Directional V-Chevrons + Traveling Light Wave Toward Breadcrumb.
+// Glowing Epistemic Return Path Trail: 3D Directional V-Chevrons + Flicker-Capped Traveling Wave (D12).
 inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx,
-                                        const std::vector<std::array<float, 3>>& local_pts, float time_s) {
+                                        const std::vector<std::array<float, 3>>& local_pts, float time_s,
+                                        float flicker_cap_frac = 0.08f) {
     if (local_pts.size() < 2u) return;
+    const float amp = std::clamp(flicker_cap_frac, 0.0f, 0.08f);
     float arc_m = 0.0f;
     for (std::size_t i = 0; i + 1 < local_pts.size(); ++i) {
         const auto& p0 = local_pts[i];
@@ -664,10 +667,10 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
         const float my = 0.5f * (p0[1] + p1[1]) + 0.04f * det_sin_f(time_s * 3.0f + arc_m * 0.9f);
         const float mz = 0.5f * (p0[2] + p1[2]);
 
-        // Traveling wave sweeps strictly forward along arc_m toward the Breadcrumb.
-        const float wave = 0.5f + 0.5f * det_sin_f(arc_m * 1.9f - time_s * 6.4f);
-        const float inten = 0.62f + 0.78f * (wave * wave);
-        const float cr = 0.36f * inten + 0.28f * wave;
+        // Traveling wave sweeps strictly forward along arc_m toward the Breadcrumb within <= flicker_cap_frac.
+        const float wave = det_sin_f(arc_m * 1.9f - time_s * 6.4f);
+        const float inten = 1.0f + amp * wave;
+        const float cr = 0.50f * inten;
         const float cg = 1.68f * inten;
         const float cb = 1.42f * inten;
 

@@ -683,8 +683,11 @@ void InfiniteWorldStreamer::build_render_scene(
     if (snap_has_bc) {
         const auto bcl = mm_to_chunk_local_f(snap_bc_mm, cur_origin);
         const float bc_lx = bcl[0], bc_ly = bcl[1] - 0.30f, bc_lz = bcl[2];
+        const float waystone_flicker_cap =
+            pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
         if (std::fabs(bc_lx - cam_lx) < 96.0f && std::fabs(bc_lz - cam_lz) < 96.0f) {
-            append_breadcrumb_waystone(verts_out, indices_out, bc_lx, bc_ly, bc_lz, time_s, snap_beacon_on);
+            append_breadcrumb_waystone(verts_out, indices_out, bc_lx, bc_ly, bc_lz, time_s, snap_beacon_on,
+                                       waystone_flicker_cap);
             push_ranked_light(bc_lx, bc_ly + 0.75f, bc_lz, snap_beacon_on ? 14.0f : 9.5f,
                               snap_beacon_on ? 0.30f : 1.00f, snap_beacon_on ? 1.00f : 0.82f,
                               snap_beacon_on ? 0.86f : 0.28f, snap_beacon_on ? 2.15f : 1.45f);
@@ -699,7 +702,9 @@ void InfiniteWorldStreamer::build_render_scene(
                     trail_local.push_back({pl[0], pl[1] - 0.04f, pl[2]});
                 }
             }
-            append_beacon_chevron_trail(verts_out, indices_out, trail_local, time_s);
+            const float trail_flicker_cap =
+                pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
+            append_beacon_chevron_trail(verts_out, indices_out, trail_local, time_s, trail_flicker_cap);
             const std::size_t stride = std::max<std::size_t>(2u, trail_local.size() / 4u);
             std::size_t added_guide_lights = 0;
             for (std::size_t gi = 1; gi < trail_local.size() && added_guide_lights < 3u; gi += stride) {
@@ -758,7 +763,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float ly_vm = cam_ly + fy * 0.48f + ry * (0.28f + bob_x) + uy * (-0.16f + bob_y);
         const float lz_vm = cam_lz + fz * 0.48f + rz * (0.28f + bob_x) + uz * (-0.16f + bob_y);
         const float sputter = (viewmodel_ctrl->lamp_oil < 14.0f)
-                                  ? (1.0f - flicker_cap + flicker_cap * std::sin(time_s * 19.0f))
+                                  ? (1.0f + flicker_cap * det_sin_f(time_s * 19.0f))
                                   : 1.0f;
         const float lamp_em = viewmodel_ctrl->lantern_lit ? (1.28f * sputter) : 0.32f;
         const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
@@ -769,7 +774,7 @@ void InfiniteWorldStreamer::build_render_scene(
                                     lamp_em * (1.0f - ch4_halo * 0.25f), lamp_em + ch4_halo * 0.85f, sl_hang);
         record_template_instance(kTplSafetyLamp, &scene_tpl_mask);
         if (viewmodel_ctrl->lantern_lit) {
-            const float flk = 1.0f + std::min(0.05f, flicker_cap) * std::sin(time_s * 11.3f);
+            const float flk = 1.0f + std::min(0.05f, flicker_cap) * det_sin_f(time_s * 11.3f);
             const float flame_dy = (sl_gauze[1] - sl_hang[1]) * 0.52f;
             append_box_mesh(verts_out, indices_out, lx_vm + ux * flame_dy, ly_vm + uy * flame_dy, lz_vm + uz * flame_dy,
                             0.014f, (0.024f + ch4_halo * 0.026f) * flk, 0.014f, 6u,
