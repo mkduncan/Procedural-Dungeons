@@ -855,6 +855,7 @@ private:
     std::size_t max_cached_plans_{kDefaultInteractivePlanCache};
 
     // All 27 pre-compiled canonical procedural 3D meshes (§13.2) with 12-class PBR atlas UVs, skinning & anchors
+    mutable std::once_flag subject_tpl_once_{};
     std::array<SubjectGpuTemplate, 27> subject_templates_{};
     mutable std::array<std::atomic<std::uint32_t>, 27> template_inst_counts_{};
     std::uint32_t last_scene_template_mask_{0};

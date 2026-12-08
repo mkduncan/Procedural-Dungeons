@@ -76,6 +76,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         main_thread_mesh_stalls_.fetch_add(1u, std::memory_order_relaxed);
     }
 
+    init_subject_templates();
     const std::uint64_t t_start_us = (lod == 0) ? steady_monotonic_us() : 0u;
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
     const auto& self_plan = nb[13];

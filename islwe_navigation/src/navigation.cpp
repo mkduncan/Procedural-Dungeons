@@ -178,20 +178,29 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
 
     // Exact SDF floor elevation (mm) to enforce PhysicsWorld::move_character's 450 mm max step-up (§11.1, 2.13)
     constexpr std::int64_t kMaxWalkStepUpMm = 450LL;
+    std::unordered_map<GridCell, std::int64_t, GridCellHash> floor_y_cache;
+    floor_y_cache.reserve(std::min<std::size_t>(max_expansions * 2u, 4096u));
     auto find_floor_y_mm = [&](GridCell cell, int floor_k) -> std::int64_t {
+        if (auto it = floor_y_cache.find(cell); it != floor_y_cache.end()) return it->second;
         const Vec3Mm c_mm = to_mm(cell);
         std::int64_t lo = c_mm.y - static_cast<std::int64_t>(std::max(1, floor_k)) * kCellMm - (kCellMm / 2LL);
         std::int64_t hi = c_mm.y;
-        if (sdf_mm_fn(Vec3Mm{c_mm.x, lo, c_mm.z}) < 0LL) return lo;
-        for (int iter = 0; iter < 10; ++iter) {
-            const std::int64_t mid = lo + (hi - lo) / 2LL;
-            if (sdf_mm_fn(Vec3Mm{c_mm.x, mid, c_mm.z}) >= 0LL) {
-                lo = mid;
-            } else {
-                hi = mid;
+        std::int64_t ans = hi;
+        if (sdf_mm_fn(Vec3Mm{c_mm.x, lo, c_mm.z}) < 0LL) {
+            ans = lo;
+        } else {
+            for (int iter = 0; iter < 10; ++iter) {
+                const std::int64_t mid = lo + (hi - lo) / 2LL;
+                if (sdf_mm_fn(Vec3Mm{c_mm.x, mid, c_mm.z}) >= 0LL) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
             }
+            ans = hi;
         }
-        return hi;
+        floor_y_cache.emplace(cell, ans);
+        return ans;
     };
 
     auto has_walk_clearance = [&](GridCell cell, int floor_k) -> bool {

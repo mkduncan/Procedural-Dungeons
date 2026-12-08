@@ -10,11 +10,31 @@ using namespace detail;
 std::array<std::shared_ptr<const ChunkPlan>, 27>
 InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
     std::array<std::shared_ptr<const ChunkPlan>, 27> out{};
-    int idx = 0;
-    for (std::int64_t dz = -1; dz <= 1; ++dz) {
-        for (std::int64_t dy = -1; dy <= 1; ++dy) {
-            for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                out[static_cast<std::size_t>(idx++)] = ensure_plan(cx + dx, cy + dy, cz + dz);
+    std::array<ChunkCoord3D, 27> coords{};
+    std::uint32_t missing_mask = 0u;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        int idx = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    const ChunkCoord3D c{cx + dx, cy + dy, cz + dz};
+                    coords[static_cast<std::size_t>(idx)] = c;
+                    if (auto it = plans_.find(c); it != plans_.end() && it->second) {
+                        out[static_cast<std::size_t>(idx)] = it->second;
+                    } else {
+                        missing_mask |= (1u << static_cast<unsigned>(idx));
+                    }
+                    ++idx;
+                }
+            }
+        }
+    }
+    if (missing_mask != 0u) {
+        for (int idx = 0; idx < 27; ++idx) {
+            if ((missing_mask & (1u << static_cast<unsigned>(idx))) != 0u) {
+                const auto c = coords[static_cast<std::size_t>(idx)];
+                out[static_cast<std::size_t>(idx)] = ensure_plan(c.x, c.y, c.z);
             }
         }
     }

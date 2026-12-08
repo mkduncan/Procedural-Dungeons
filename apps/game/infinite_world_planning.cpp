@@ -69,7 +69,6 @@ InfiniteWorldStreamer::InfiniteWorldStreamer(const Seed128& seed, std::uint32_t 
       director_(max_cached_meshes, max_cached_plans), max_cached_meshes_(max_cached_meshes),
       max_cached_plans_(max_cached_plans) {
     geo_ctx_.world_key = world_key_;
-    init_subject_templates();
 }
 
 InfiniteWorldStreamer::~InfiniteWorldStreamer() {
@@ -78,59 +77,100 @@ InfiniteWorldStreamer::~InfiniteWorldStreamer() {
 }
 
 void InfiniteWorldStreamer::init_subject_templates() {
-    if (!subject_templates_[0].verts.empty()) return;
-    const auto& catalog = media::geometry::canonical_subject_recipes();
-    const std::size_t n = std::min<std::size_t>(catalog.size(), subject_templates_.size());
-    for (std::size_t ri = 0; ri < n; ++ri) {
-        const auto& r = catalog[ri];
-        SubjectGpuTemplate out{};
-        const auto res = media::geometry::compile_subject_mesh(world_key_, r.family, r.subject_id, 0u);
-        if (!res) continue;
+    std::call_once(subject_tpl_once_, [this]() {
+        using TemplateArray = std::array<SubjectGpuTemplate, 27>;
+        struct CachedTemplates {
+            std::array<std::uint8_t, 32> key{};
+            std::shared_ptr<const TemplateArray> templates;
+        };
+        static std::mutex g_tpl_cache_mtx;
+        static std::vector<CachedTemplates> g_tpl_cache;
 
-        out.indices = res->indices;
-        out.material_class = static_cast<std::uint8_t>(res->default_material_class);
-        // Map real LSCM+Skyline UVs [0, 1]^2 into the 4x3 12-class synthesized PBR texture atlas (AP6-D28)
-        const std::uint8_t mc = static_cast<std::uint8_t>(out.material_class % 12u);
-        const float tile_col = static_cast<float>(mc % 4u);
-        const float tile_row = static_cast<float>(mc / 4u);
+        std::shared_ptr<const TemplateArray> found;
+        {
+            std::lock_guard<std::mutex> lk(g_tpl_cache_mtx);
+            for (const auto& entry : g_tpl_cache) {
+                if (entry.key == world_key_) {
+                    found = entry.templates;
+                    break;
+                }
+            }
+        }
+        if (found) {
+            subject_templates_ = *found;
+            return;
+        }
 
-        out.verts.reserve(res->vertices.size());
-        out.bone_idx.reserve(res->vertices.size());
-        out.bone_w.reserve(res->vertices.size());
-        for (const auto& v : res->vertices) {
-            const float em = 1.0f + v.emissive * 1.4f;
-            const float u01 = std::clamp(static_cast<float>(v.u_q16) / 65536.0f, 0.0f, 1.0f);
-            const float v01 = std::clamp(static_cast<float>(v.v_q16) / 65536.0f, 0.0f, 1.0f);
-            const float atlas_u = (tile_col + 0.02f + 0.96f * u01) * 0.25f;
-            const float atlas_v = (tile_row + 0.02f + 0.96f * v01) * (1.0f / 3.0f);
-            out.verts.push_back(render::GpuPresentationVertex{
-                static_cast<float>(v.p.x) * 0.001f, static_cast<float>(v.p.y) * 0.001f,
-                static_cast<float>(v.p.z) * 0.001f, static_cast<float>(v.nx_q16) / 65536.0f,
-                static_cast<float>(v.ny_q16) / 65536.0f, static_cast<float>(v.nz_q16) / 65536.0f, atlas_u, atlas_v,
-                v.r * em, v.g * em, v.b * em, 0.35f});
-            out.bone_idx.push_back(v.bone_idx);
-            out.bone_w.push_back({static_cast<float>(v.bone_w_u16[0]) / 65535.0f,
-                                  static_cast<float>(v.bone_w_u16[1]) / 65535.0f,
-                                  static_cast<float>(v.bone_w_u16[2]) / 65535.0f,
-                                  static_cast<float>(v.bone_w_u16[3]) / 65535.0f});
+        auto built = std::make_shared<TemplateArray>();
+        const auto& catalog = media::geometry::canonical_subject_recipes();
+        const std::size_t n = std::min<std::size_t>(catalog.size(), built->size());
+        for (std::size_t ri = 0; ri < n; ++ri) {
+            const auto& r = catalog[ri];
+            SubjectGpuTemplate out{};
+            const auto res = media::geometry::compile_subject_mesh(world_key_, r.family, r.subject_id, 0u);
+            if (!res) continue;
+
+            out.indices = res->indices;
+            out.material_class = static_cast<std::uint8_t>(res->default_material_class);
+            // Map real LSCM+Skyline UVs [0, 1]^2 into the 4x3 12-class synthesized PBR texture atlas (AP6-D28)
+            const std::uint8_t mc = static_cast<std::uint8_t>(out.material_class % 12u);
+            const float tile_col = static_cast<float>(mc % 4u);
+            const float tile_row = static_cast<float>(mc / 4u);
+
+            out.verts.reserve(res->vertices.size());
+            out.bone_idx.reserve(res->vertices.size());
+            out.bone_w.reserve(res->vertices.size());
+            for (const auto& v : res->vertices) {
+                const float em = 1.0f + v.emissive * 1.4f;
+                const float u01 = std::clamp(static_cast<float>(v.u_q16) / 65536.0f, 0.0f, 1.0f);
+                const float v01 = std::clamp(static_cast<float>(v.v_q16) / 65536.0f, 0.0f, 1.0f);
+                const float atlas_u = (tile_col + 0.02f + 0.96f * u01) * 0.25f;
+                const float atlas_v = (tile_row + 0.02f + 0.96f * v01) * (1.0f / 3.0f);
+                out.verts.push_back(render::GpuPresentationVertex{
+                    static_cast<float>(v.p.x) * 0.001f, static_cast<float>(v.p.y) * 0.001f,
+                    static_cast<float>(v.p.z) * 0.001f, static_cast<float>(v.nx_q16) / 65536.0f,
+                    static_cast<float>(v.ny_q16) / 65536.0f, static_cast<float>(v.nz_q16) / 65536.0f, atlas_u, atlas_v,
+                    v.r * em, v.g * em, v.b * em, 0.35f});
+                out.bone_idx.push_back(v.bone_idx);
+                out.bone_w.push_back({static_cast<float>(v.bone_w_u16[0]) / 65535.0f,
+                                      static_cast<float>(v.bone_w_u16[1]) / 65535.0f,
+                                      static_cast<float>(v.bone_w_u16[2]) / 65535.0f,
+                                      static_cast<float>(v.bone_w_u16[3]) / 65535.0f});
+            }
+            for (const auto& anc : res->anchors) {
+                out.anchors_m[anc.name] = {static_cast<float>(anc.pos_mm.x) * 0.001f,
+                                           static_cast<float>(anc.pos_mm.y) * 0.001f,
+                                           static_cast<float>(anc.pos_mm.z) * 0.001f};
+            }
+            // Compute semantic bone pivots for live 4-bone linear-blend skinning (AP6-D30)
+            if (ri == kTplCaveBat) {
+                out.bone_pivots_m = {{{0.0f, 0.03f, 0.0f}, {-0.07f, 0.03f, 0.0f}, {0.07f, 0.03f, 0.0f}, {0.0f, 0.02f, -0.08f}}};
+            } else if (ri == kTplXpbdBanner) {
+                out.bone_pivots_m = {{{0.0f, 1.85f, 0.0f}, {0.0f, 1.30f, 0.0f}, {0.0f, 0.72f, 0.0f}, {0.0f, 0.16f, 0.0f}}};
+            } else if (ri == kTplBlindCavefish || ri == kTplCaveSalamander) {
+                out.bone_pivots_m = {{{0.0f, 0.06f, 0.08f}, {0.0f, 0.06f, 0.0f}, {0.0f, 0.06f, -0.10f}, {0.0f, 0.06f, -0.22f}}};
+            } else {
+                out.bone_pivots_m = {{{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.50f, 0.0f}, {0.0f, 0.75f, 0.0f}}};
+            }
+            (*built)[ri] = std::move(out);
         }
-        for (const auto& anc : res->anchors) {
-            out.anchors_m[anc.name] = {static_cast<float>(anc.pos_mm.x) * 0.001f,
-                                       static_cast<float>(anc.pos_mm.y) * 0.001f,
-                                       static_cast<float>(anc.pos_mm.z) * 0.001f};
+
+        subject_templates_ = *built;
+        {
+            std::lock_guard<std::mutex> lk(g_tpl_cache_mtx);
+            bool present = false;
+            for (const auto& entry : g_tpl_cache) {
+                if (entry.key == world_key_) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                if (g_tpl_cache.size() >= 8u) g_tpl_cache.erase(g_tpl_cache.begin());
+                g_tpl_cache.push_back(CachedTemplates{world_key_, std::move(built)});
+            }
         }
-        // Compute semantic bone pivots for live 4-bone linear-blend skinning (AP6-D30)
-        if (ri == kTplCaveBat) {
-            out.bone_pivots_m = {{{0.0f, 0.03f, 0.0f}, {-0.07f, 0.03f, 0.0f}, {0.07f, 0.03f, 0.0f}, {0.0f, 0.02f, -0.08f}}};
-        } else if (ri == kTplXpbdBanner) {
-            out.bone_pivots_m = {{{0.0f, 1.85f, 0.0f}, {0.0f, 1.30f, 0.0f}, {0.0f, 0.72f, 0.0f}, {0.0f, 0.16f, 0.0f}}};
-        } else if (ri == kTplBlindCavefish || ri == kTplCaveSalamander) {
-            out.bone_pivots_m = {{{0.0f, 0.06f, 0.08f}, {0.0f, 0.06f, 0.0f}, {0.0f, 0.06f, -0.10f}, {0.0f, 0.06f, -0.22f}}};
-        } else {
-            out.bone_pivots_m = {{{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.50f, 0.0f}, {0.0f, 0.75f, 0.0f}}};
-        }
-        subject_templates_[ri] = std::move(out);
-    }
+    });
 }
 
 std::array<std::uint32_t, 27> InfiniteWorldStreamer::snapshot_template_instance_counts() const noexcept {

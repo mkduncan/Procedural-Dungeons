@@ -142,6 +142,21 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     auto check_seam = [&](const geometry::SurfaceNetMesh& a, const geometry::SurfaceNetMesh& b, int axis,
                           double b_shift_m, const char* label) {
         constexpr double kChunkM = 32.768;
+        struct SeamPt {
+            double p[3];
+        };
+        std::vector<SeamPt> b_seam;
+        b_seam.reserve(b.vertices.size() / 4u + 64u);
+        for (const auto& vb : b.vertices) {
+            SeamPt sp{{static_cast<double>(std::llround(static_cast<double>(vb.x) * 1000.0)) * 0.001,
+                       static_cast<double>(std::llround(static_cast<double>(vb.y) * 1000.0)) * 0.001,
+                       static_cast<double>(std::llround(static_cast<double>(vb.z) * 1000.0)) * 0.001}};
+            sp.p[axis] += b_shift_m;
+            const double c = sp.p[axis];
+            const bool near_seam = (b_shift_m > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1)
+                                                     : (c >= -2.1 && c <= 1.1);
+            if (near_seam) b_seam.push_back(sp);
+        }
         int matched = 0;
         double worst_err = 0.0;
         for (const auto& va : a.vertices) {
@@ -159,19 +174,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
             if (!on_seam || !inside_other) continue;
 
-            double best_d = 1e9;
-            for (const auto& vb : b.vertices) {
-                double gb[3] = {static_cast<double>(std::llround(static_cast<double>(vb.x) * 1000.0)) * 0.001,
-                                static_cast<double>(std::llround(static_cast<double>(vb.y) * 1000.0)) * 0.001,
-                                static_cast<double>(std::llround(static_cast<double>(vb.z) * 1000.0)) * 0.001};
-                gb[axis] += b_shift_m;
-                const double dx = ga[0] - gb[0];
-                const double dy = ga[1] - gb[1];
-                const double dz = ga[2] - gb[2];
-                const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (d < best_d) best_d = d;
+            double best_d2 = 1e18;
+            for (const auto& sp : b_seam) {
+                const double dx = ga[0] - sp.p[0];
+                const double dy = ga[1] - sp.p[1];
+                const double dz = ga[2] - sp.p[2];
+                const double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < best_d2) best_d2 = d2;
             }
-            worst_err = std::max(worst_err, best_d);
+            worst_err = std::max(worst_err, std::sqrt(best_d2));
             ++matched;
         }
         CHECK_MSG(matched > 0, std::string(label) + " seam had 0 shared vertices");
@@ -280,9 +291,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     // 3.7 Grounded First-Person Fall-Through Open Vertical Drop Shaft (0,0,0) -> (0,-1,0)
     {
-        runtime::InfiniteWorldStreamer phys_stream(seed, 1u);
+        runtime::InfiniteWorldStreamer phys_stream(seed, 1u, 16u, 320u);
         float px = 16.384f, py = 12.4f, pz = 16.384f;
-        phys_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        phys_stream.teleport_to_chunk(0, 0, 0, px, py, pz, false);
+        phys_stream.flush_streaming();
         runtime::FpsControllerState ctrl{};
         ctrl.free_fly = false;
 
@@ -381,9 +393,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     // 3.10 Solid 3D Prop Collisions, Shaft Ladder Climbing, Water Plunge Drag, Buoyant Swim & Submerged Dive
     {
-        runtime::InfiniteWorldStreamer sim_stream(seed, 1u);
+        runtime::InfiniteWorldStreamer sim_stream(seed, 1u, 16u, 320u);
         float px = 16.384f, py = 12.4f, pz = 16.384f;
-        sim_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        sim_stream.teleport_to_chunk(0, 0, 0, px, py, pz, false);
+        sim_stream.flush_streaming();
         const auto p0 = sim_stream.ensure_plan(0, 0, 0);
         CHECK(!p0->prop_colliders.empty());
 
@@ -435,7 +448,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
 
         // Verify buoyant Swim & SubmergedDive O2 consumption in FloodedGrotto (0,-1,0) deep basin
-        sim_stream.teleport_to_chunk(0, -1, 0, px, py, pz, true);
+        sim_stream.teleport_to_chunk(0, -1, 0, px, py, pz, false);
+        sim_stream.flush_streaming();
         const auto pf = sim_stream.ensure_plan(0, -1, 0);
         CHECK(pf->has_water);
         const float local_wy = pf->water_ly;
@@ -477,9 +491,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     // 3.11 Live 3D NPCs, Sensory AI, Portcullis Lever, Minecart, Sluice Capstan & Live Hammer Excavation
     {
-        runtime::InfiniteWorldStreamer live_stream(seed, 1u);
+        runtime::InfiniteWorldStreamer live_stream(seed, 1u, 16u, 320u);
         float px = 16.384f, py = 12.4f, pz = 16.384f;
-        live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, false);
+        live_stream.flush_streaming();
         const auto p0 = live_stream.ensure_plan(0, 0, 0);
         CHECK(live_stream.active_entity_count() >= 3u);
 
@@ -505,7 +520,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
 
         // 3. Push Riveted Ore Minecart in DelverMine (1,0,0)
-        live_stream.teleport_to_chunk(1, 0, 0, px, py, pz, true);
+        live_stream.teleport_to_chunk(1, 0, 0, px, py, pz, false);
+        live_stream.flush_streaming();
         const auto p_mine = live_stream.ensure_plan(1, 0, 0);
         {
             float rail_lx = p_mine->hub_lx;
@@ -524,7 +540,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
 
         // 4. Turn Cast-Iron Hydraulic Sluice Capstan in FloodedGrotto (0,-1,0)
-        live_stream.teleport_to_chunk(0, -1, 0, px, py, pz, true);
+        live_stream.teleport_to_chunk(0, -1, 0, px, py, pz, false);
+        live_stream.flush_streaming();
         const auto p_fl = live_stream.ensure_plan(0, -1, 0);
         {
             const float w_before = live_stream.effective_chunk_water_ly(*p_fl);
@@ -542,7 +559,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
 
         // 5. Live 128 mm Survey Hammer Excavation & Thrown Magnesium Flare
-        live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+        live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, false);
+        live_stream.flush_streaming();
         {
             const float dx_w = 0.70710678f, dz_w = -0.70710678f;
             float hx = p0->hub_lx, hy = p0->floor_ly + 1.5f, hz = p0->hub_lz;
@@ -603,9 +621,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // B. Hostile Predator (Blind Echo Stalker) melee combat & Bioluminescent Flora harvest in (0, 0, -1)
             {
-                runtime::InfiniteWorldStreamer pred_stream(seed, 0u);
+                runtime::InfiniteWorldStreamer pred_stream(seed, 1u, 16u, 320u);
                 float ppx = 16.384f, ppy = 12.4f, ppz = 16.384f;
-                pred_stream.teleport_to_chunk(0, 0, -1, ppx, ppy, ppz, true);
+                pred_stream.teleport_to_chunk(0, 0, -1, ppx, ppy, ppz, false);
+                pred_stream.flush_streaming();
                 const auto p_nc = pred_stream.ensure_plan(0, 0, -1);
 
                 const float fl_lx = p_nc->hub_lx - 5.8f;
@@ -648,7 +667,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
 
             // C. Concealed SecretHollowVault (< 1.8m acoustic hollow-wall probe + live excavation breach) in (0,0,0)
-            live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, true);
+            live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, false);
+        live_stream.flush_streaming();
             const auto p_sv = live_stream.ensure_plan(0, 0, 0);
             CHECK_MSG(p_sv->has_secret_vault, "AncientDungeon (0,0,0) missing SecretHollowVault");
             if (p_sv->has_secret_vault) {
@@ -703,9 +723,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             // A. Prove NPCs, Predators & Fauna NEVER teleport/snap position or yaw even under rapid footstep/alert
             // transitions.
-            runtime::InfiniteWorldStreamer nav_stream(seed, 0u);
+            runtime::InfiniteWorldStreamer nav_stream(seed, 1u, 16u, 320u);
             float npx = 16.384f, npy = 12.4f, npz = 16.384f;
-            nav_stream.teleport_to_chunk(0, 0, 0, npx, npy, npz, true);
+            nav_stream.teleport_to_chunk(0, 0, 0, npx, npy, npz, false);
+            nav_stream.flush_streaming();
             (void)nav_stream.ensure_plan(0, 0, -1); // Include EchoStalker in (0,0,-1)
 
             auto snap0 = nav_stream.snapshot_entities();
@@ -752,9 +773,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "NPC failed to walk smoothly along A* patrol! travel=" + std::to_string(total_npc_travel));
 
             // B. Epistemic Checkpoint Breadcrumb & Explored-Only Return Beacon + C. Lethal Health & Checkpoint Respawn.
-            runtime::InfiniteWorldStreamer bc_stream(seed, 0u);
+            runtime::InfiniteWorldStreamer bc_stream(seed, 1u, 32u, 320u);
             float bx = 16.384f, by = 12.4f, bz = 16.384f;
-            bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
+            bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, false);
+            bc_stream.flush_streaming();
             const auto p0_bc = bc_stream.ensure_plan(0, 0, 0);
             bx = p0_bc->portal_n_u - 0.5f;
             bz = 11.8f;
@@ -769,14 +791,16 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // Epistemic Honesty Test: Teleport to distant UNEXPLORED chunk (3, 0, 3) without walking there.
             // Activating the Beacon MUST NOT fabricate a path through unexplored solid rock.
             float ux = 16.384f, uy = 12.4f, uz = 16.384f;
-            bc_stream.teleport_to_chunk(3, 0, 3, ux, uy, uz, true);
+            bc_stream.teleport_to_chunk(3, 0, 3, ux, uy, uz, false);
+            bc_stream.flush_streaming();
             const auto bs_unexplored = bc_stream.set_breadcrumb_beacon_active(true, ux, uy, uz, bctrl, 0.0f);
             CHECK_MSG(!bs_unexplored.path_found && bc_stream.active_beacon_waypoint_count() == 0u,
                       "Beacon cheated across unexplored space from (3,0,3) to (0,0,0)!");
             (void)bc_stream.set_breadcrumb_beacon_active(false, ux, uy, uz, bctrl, 0.0f);
 
             // Return to Breadcrumb in (0,0,0) and physically walk North down the vaulted stone gallery.
-            bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, true);
+            bc_stream.teleport_to_chunk(0, 0, 0, bx, by, bz, false);
+            bc_stream.flush_streaming();
             bx = bc_start_x;
             bz = bc_start_z;
             by = p0_bc->floor_ly + 1.68f;
@@ -816,9 +840,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // D. Operable Counterweight Hoist Cage Lift in (2, 0, 3) DelverMine vertical shaft (§9.2.2)
             {
-                runtime::InfiniteWorldStreamer h_stream(seed, 0u);
+                runtime::InfiniteWorldStreamer h_stream(seed, 1u, 16u, 320u);
                 float hx = 16.384f, hy = 12.4f, hz = 16.384f;
-                h_stream.teleport_to_chunk(2, 0, 3, hx, hy, hz, true);
+                h_stream.teleport_to_chunk(2, 0, 3, hx, hy, hz, false);
+                h_stream.flush_streaming();
                 const auto p4 = h_stream.ensure_plan(2, 0, 3);
                 CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down);
                 const float h_lx = p4->down_shaft_lx + 2.1f;
@@ -845,9 +870,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // E. Telegraphed Stone Pressure Plate Trap in (0, 0, -1): Crouch-Safe, Standing-Triggered & Piton-Wedgeable
             // (§9.1.3)
             {
-                runtime::InfiniteWorldStreamer t_stream(seed, 0u);
+                runtime::InfiniteWorldStreamer t_stream(seed, 1u, 16u, 320u);
                 float tx = 16.384f, ty = 12.4f, tz = 16.384f;
-                t_stream.teleport_to_chunk(0, 0, -1, tx, ty, tz, true);
+                t_stream.teleport_to_chunk(0, 0, -1, tx, ty, tz, false);
+                t_stream.flush_streaming();
                 const auto pm1 = t_stream.ensure_plan(0, 0, -1);
                 const float trap_lx = pm1->hub_lx - 2.8f;
                 const float trap_lz = pm1->hub_lz + 3.6f;
@@ -877,9 +903,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // F. Continuous Sluice Surge Wave & G. Hoek-Brown Over-Mining Roof Collapse (§8.1.4, §8.3.1)
             {
-                runtime::InfiniteWorldStreamer m_stream(seed, 0u);
+                runtime::InfiniteWorldStreamer m_stream(seed, 1u, 16u, 320u);
                 float mx = 16.384f, my = 12.4f, mz = 16.384f;
-                m_stream.teleport_to_chunk(0, -1, 0, mx, my, mz, true);
+                m_stream.teleport_to_chunk(0, -1, 0, mx, my, mz, false);
+                m_stream.flush_streaming();
                 const auto pgrotto = m_stream.ensure_plan(0, -1, 0);
                 const float base_wy = m_stream.effective_chunk_water_ly(*pgrotto);
                 const float sl_lx = pgrotto->hub_lx - 5.4f;
@@ -894,7 +921,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                 // Over-excavate rock wall in (1, 0, 0) until Hoek-Brown SF drops < 1.0 -> triggers roof breakout &
                 // talus.
-                m_stream.teleport_to_chunk(1, 0, 0, mx, my, mz, true);
+                m_stream.teleport_to_chunk(1, 0, 0, mx, my, mz, false);
+                m_stream.flush_streaming();
                 const auto pmine = m_stream.ensure_plan(1, 0, 0);
                 bool saw_collapse = false;
                 int carved_cnt = 0;
@@ -918,9 +946,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // H. Adversarial Live XPBD Hanging Lantern Swing, Stacked Crates, River Current Drag, Thermoregulation &
             // Timber Shoring (§8.1.4, §8.3, §11.3)
             {
-                runtime::InfiniteWorldStreamer p_stream(seed, 0u);
+                runtime::InfiniteWorldStreamer p_stream(seed, 1u, 16u, 320u);
                 float p_lx = 16.384f, p_ly = 12.4f, p_lz = 16.384f;
-                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
+                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, false);
+                p_stream.flush_streaming();
                 const auto props0 = p_stream.snapshot_physics_props();
                 const runtime::LivePhysicsProp* lamp_ptr = nullptr;
                 int crate_cnt = 0;
@@ -981,7 +1010,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(sf_after >= sf_before + 0.55f, "Timber shoring failed to increase Hoek-Brown SF!");
 
                 // Hydrodynamic Mill-River Current Drag in SubterraneanSettlement (0, 0, 1)
-                p_stream.teleport_to_chunk(0, 0, 1, p_lx, p_ly, p_lz, true);
+                p_stream.teleport_to_chunk(0, 0, 1, p_lx, p_ly, p_lz, false);
+                p_stream.flush_streaming();
                 const auto pset = p_stream.ensure_plan(0, 0, 1);
                 float rx_l = pset->hub_lx - 4.8f; // Upstream West of arched bridge
                 float rz_l = pset->hub_lz;
@@ -999,7 +1029,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 // Radiant Brazier Drying & Re-Warming in (0, 0, 0)
                 const float chilled_temp = rctrl.body_temp_c;
                 const float soaked_wet = rctrl.wetness;
-                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, true);
+                p_stream.teleport_to_chunk(0, 0, 0, p_lx, p_ly, p_lz, false);
+                p_stream.flush_streaming();
                 const auto p0_warm = p_stream.ensure_plan(0, 0, 0);
                 float wx_l = p0_warm->hub_lx - 2.6f; // Next to lit dungeon brazier at (-3.4, -3.2)
                 float wz_l = p0_warm->hub_lz - 2.6f;
@@ -1428,8 +1459,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // B. Seed sensitivity: two distinct seeds must produce distinct chunk plans, SDFs & meshes
         const Seed128 seed_alt = seed128_from_u64(0x1122334455667788ull, 0x99AABBCCDDEEFF00ull);
-        runtime::InfiniteWorldStreamer st_s1(seed, 0u);
-        runtime::InfiniteWorldStreamer st_s2(seed_alt, 0u);
+        runtime::InfiniteWorldStreamer st_s1(seed, 1u, 16u, 320u);
+        runtime::InfiniteWorldStreamer st_s2(seed_alt, 1u, 16u, 320u);
         const auto p_s1 = st_s1.ensure_plan(3, -1, 4);
         const auto p_s2 = st_s2.ensure_plan(3, -1, 4);
         const bool plans_differ =
@@ -1469,7 +1500,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     // 3.23 Cross-Border & Halo Dcal Carve + Real Main-Thread Stall Counter + 35mm Trap Plate (AP2-B6/B15, AP2-C19/C20)
     {
-        runtime::InfiniteWorldStreamer cb_stream(seed, 2u);
+        runtime::InfiniteWorldStreamer cb_stream(seed, 2u, 32u, 320u);
         geometry::SdfEditDelta border_carve{};
         border_carve.kind = geometry::SdfEditKind::CarveSphere;
         border_carve.local_center_mm = Vec3Mm{250, 12000, 16384}; // Straddles x=0 border into (-1,0,0)
@@ -1623,7 +1654,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             // AP3-E10: Siphon on (0,0,1) holds independently of seed
             for (std::uint64_t sv : {42ull, 108ull, 99999ull}) {
-                runtime::InfiniteWorldStreamer ss(seed128_from_u64(sv, sv ^ 0xA5A5ull), 0u);
+                runtime::InfiniteWorldStreamer ss(seed128_from_u64(sv, sv ^ 0xA5A5ull), 1u, 16u, 320u);
                 const auto ps = ss.ensure_plan(0, 0, 1);
                 CHECK_MSG(ps->settlement.hydraulics.has_inverted_u_siphon &&
                               ps->settlement.hydraulics.bridge_perpendicular_to_river,
@@ -1774,8 +1805,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // A. AP2-B13: Known-answer deterministic SDF sign & exact repeatability on seed 42
             {
                 const Seed128 s42 = seed128_from_u64(0x1517E2026ull, 42ull);
-                runtime::InfiniteWorldStreamer st42_a(s42, 0u);
-                runtime::InfiniteWorldStreamer st42_b(s42, 0u);
+                runtime::InfiniteWorldStreamer st42_a(s42, 1u, 16u, 320u);
+                runtime::InfiniteWorldStreamer st42_b(s42, 1u, 16u, 320u);
                 const float d_hub_a = st42_a.eval_world_sdf_global_mm(Vec3Mm{16'384, 12'400, 16'384});
                 const float d_hub_b = st42_b.eval_world_sdf_global_mm(Vec3Mm{16'384, 12'400, 16'384});
                 const float d_rock_a = st42_a.eval_world_sdf_global_mm(Vec3Mm{16'384, 3'000, 16'384});
@@ -1809,6 +1840,22 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                              double shift, int& matched_out, double& worst_pos_out,
                                              double& worst_ndot_out) {
                         constexpr double kChunkM = 32.768;
+                        struct DstPt {
+                            double p[3];
+                            double nx, ny, nz;
+                        };
+                        std::vector<DstPt> dst_seam;
+                        dst_seam.reserve(dst.vertices.size() / 4u + 64u);
+                        for (const auto& vb : dst.vertices) {
+                            DstPt dp{{static_cast<double>(vb.x), static_cast<double>(vb.y), static_cast<double>(vb.z)},
+                                     static_cast<double>(vb.nx), static_cast<double>(vb.ny),
+                                     static_cast<double>(vb.nz)};
+                            dp.p[axis] += shift;
+                            const double c = dp.p[axis];
+                            const bool near_seam = (shift > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1)
+                                                                 : (c >= -2.1 && c <= 1.1);
+                            if (near_seam) dst_seam.push_back(dp);
+                        }
                         matched_out = 0;
                         worst_pos_out = 0.0;
                         worst_ndot_out = 1.0;
@@ -1822,21 +1869,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                 if (k != axis && (ga[k] < 0.0 || ga[k] > kChunkM)) inside = false;
                             }
                             if (!on_seam || !inside) continue;
-                            double best_d = 1e9;
+                            double best_d2 = 1e18;
                             double best_ndot = -1.0;
-                            for (const auto& vb : dst.vertices) {
-                                double gb[3] = {static_cast<double>(vb.x), static_cast<double>(vb.y),
-                                                static_cast<double>(vb.z)};
-                                gb[axis] += shift;
-                                const double dx = ga[0] - gb[0], dy = ga[1] - gb[1], dz = ga[2] - gb[2];
-                                const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
-                                if (d < best_d) {
-                                    best_d = d;
-                                    best_ndot = static_cast<double>(va.nx) * vb.nx + static_cast<double>(va.ny) * vb.ny +
-                                                static_cast<double>(va.nz) * vb.nz;
+                            for (const auto& dp : dst_seam) {
+                                const double dx = ga[0] - dp.p[0], dy = ga[1] - dp.p[1], dz = ga[2] - dp.p[2];
+                                const double d2 = dx * dx + dy * dy + dz * dz;
+                                if (d2 < best_d2) {
+                                    best_d2 = d2;
+                                    best_ndot = static_cast<double>(va.nx) * dp.nx + static_cast<double>(va.ny) * dp.ny +
+                                                static_cast<double>(va.nz) * dp.nz;
                                 }
                             }
-                            worst_pos_out = std::max(worst_pos_out, best_d);
+                            worst_pos_out = std::max(worst_pos_out, std::sqrt(best_d2));
                             worst_ndot_out = std::min(worst_ndot_out, best_ndot);
                             ++matched_out;
                         }
@@ -1868,7 +1912,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                                            {{0, 0, 1}, 2},
                                                                            {{0, 0, -1}, 2}}};
                 {
-                    runtime::InfiniteWorldStreamer st_deep(seed128_from_u64(0x1517E2026ull, 42ull), 0u);
+                    runtime::InfiniteWorldStreamer st_deep(seed128_from_u64(0x1517E2026ull, 42ull), 1u, 16u, 320u);
                     const ChunkCoord3D base{0, -3, 0};
                     const auto m_base = extract_sn_for(st_deep, base);
                     for (std::size_t d = 0; d < dirs.size(); ++d) {
@@ -1901,7 +1945,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
                 for (std::uint64_t si = 1u; si < 20u; ++si) {
                     const Seed128 s_i = seed128_from_u64(0x1517E2026ull, 100ull + si * 37ull);
-                    runtime::InfiniteWorldStreamer st_i(s_i, 0u);
+                    runtime::InfiniteWorldStreamer st_i(s_i, 1u, 16u, 320u);
                     const std::size_t d = static_cast<std::size_t>(si % 6u);
                     const ChunkCoord3D c000{0, 0, 0};
                     const ChunkCoord3D nb_c{dirs[d].first.x, dirs[d].first.y, dirs[d].first.z};
@@ -1913,7 +1957,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // C. AP2-E27: Mixed-LOD (LOD0 adjacent to LOD1/LOD2) & coarse border overlap ray-cast test
             {
-                runtime::InfiniteWorldStreamer st_lod(seed, 0u);
+                runtime::InfiniteWorldStreamer st_lod(seed, 1u, 16u, 320u);
                 const auto m0 = st_lod.build_chunk_mesh(0, 0, 0, 0u);
                 const auto m1 = st_lod.build_chunk_mesh(1, 0, 0, 1u);
                 const auto m2 = st_lod.build_chunk_mesh(1, 0, 0, 2u);
@@ -2073,7 +2117,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // E. AP2-E31 & AP8-B6: map_snapshot, light cap, dust toggle, <=8% flicker cap, LRU eviction, respawn, beacon refusal, 7 damage sources
             {
-                runtime::InfiniteWorldStreamer st_sc(seed, 0u, 8u, 64u);
+                runtime::InfiniteWorldStreamer st_sc(seed, 1u, 8u, 320u);
                 float lx = 16.384f, ly = 12.4f, lz = 16.384f;
                 st_sc.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
                 const auto map_entries = st_sc.map_snapshot(2, 0);
