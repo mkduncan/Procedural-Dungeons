@@ -12,7 +12,7 @@
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/media/geometry_assets.hpp"
 #include "islwe/physics/physics.hpp"
-#include "islwe/render/renderer.hpp"
+#include "islwe/render/render_types.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/world/stream_director.hpp"
 
@@ -226,11 +226,9 @@ struct ScenePresentationOptions {
     std::uint32_t max_point_lights{16};
     bool volumetric_dust_enabled{true};
     float flicker_cap_frac{0.08f};
-#ifndef ISLWE_HEADLESS_ONLY
-    render::VulkanRenderer* static_gpu_renderer{nullptr};
+    render::StaticGpuMeshSink* static_gpu_renderer{nullptr};
     std::vector<render::StaticChunkDraw>* static_chunk_draws_out{nullptr};
     std::vector<render::StaticChunkDraw>* static_shadow_chunk_draws_out{nullptr};
-#endif
 };
 
 struct LivingWorldAudioEvents {
@@ -908,5 +906,18 @@ private:
     Vec3Mm last_synced_auth_feet_mm_{};
     LodRenderStats last_lod_stats_{};
 };
+
+// Single unified world-geometry determinism hash report shared by both
+// `islwe_game --hash-geometry` and `islwe_headless hash-geometry` (AP8-D4).
+struct WorldGeometryHashReport {
+    std::int64_t chunks{4};
+    Blake3Hash sdf_hash{};
+    std::array<Blake3Hash, 3> lod_mesh_hashes{};
+    std::array<std::int64_t, 3> lod_verts{0, 0, 0};
+    std::array<std::int64_t, 3> lod_tris{0, 0, 0};
+};
+
+[[nodiscard]] Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh);
+[[nodiscard]] WorldGeometryHashReport hash_canonical_world_geometry(const Seed128& seed);
 
 } // namespace islwe::runtime

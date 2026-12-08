@@ -21,10 +21,6 @@ namespace islwe::game {
 
 namespace {
 
-inline std::uint32_t canonical_f32_bits(float v) noexcept {
-    return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
-}
-
 std::int64_t percentile_i64(std::vector<std::int64_t> v, double pct) {
     if (v.empty()) return 0;
     std::sort(v.begin(), v.end());
@@ -44,22 +40,7 @@ int emit_game_cli_error(const std::string& msg) {
 }
 
 Blake3Hash hash_chunk_mesh_entry(const runtime::ChunkMeshEntry& mesh) {
-    std::vector<std::uint8_t> buf;
-    buf.reserve(16u + mesh.vertices.size() * 24u + mesh.indices.size() * 4u);
-    append_u32_le(buf, static_cast<std::uint32_t>(mesh.vertices.size()));
-    append_u32_le(buf, static_cast<std::uint32_t>(mesh.indices.size()));
-    append_u32_le(buf, static_cast<std::uint32_t>(mesh.lod));
-    for (const auto& v : mesh.vertices) {
-        append_u32_le(buf, canonical_f32_bits(v.x));
-        append_u32_le(buf, canonical_f32_bits(v.y));
-        append_u32_le(buf, canonical_f32_bits(v.z));
-        append_u32_le(buf, canonical_f32_bits(v.nx));
-        append_u32_le(buf, canonical_f32_bits(v.ny));
-        append_u32_le(buf, canonical_f32_bits(v.nz));
-    }
-    for (const auto idx : mesh.indices)
-        append_u32_le(buf, idx);
-    return blake3_hash(buf);
+    return runtime::hash_chunk_mesh_entry(mesh);
 }
 
 int run_smoke(std::uint32_t threads) {
@@ -181,62 +162,22 @@ int run_hash_geometry(const tools::CliArgs& args) {
     const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);
     if (!seed_res) return emit_game_cli_error(seed_res.error().message);
     const Seed128 seed = *seed_res;
-    runtime::InfiniteWorldStreamer streamer(seed, 0u);
-
-    const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
-    std::vector<std::uint8_t> sdf_bytes;
-    std::array<std::vector<std::uint8_t>, 3> lod_hashes{};
-    std::array<std::int64_t, 3> lod_verts{0, 0, 0};
-    std::array<std::int64_t, 3> lod_tris{0, 0, 0};
-
-    for (const auto& c : chunks) {
-        std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
-        int nidx = 0;
-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    nb[static_cast<std::size_t>(nidx++)] = streamer.ensure_plan(c.x + dx, c.y + dy, c.z + dz);
-                }
-            }
-        }
-        const double ox = static_cast<double>(c.x) * 32.768;
-        const double oy = static_cast<double>(c.y) * 32.768;
-        const double oz = static_cast<double>(c.z) * 32.768;
-        for (int iz = 0; iz < 5; ++iz) {
-            for (int iy = 0; iy < 5; ++iy) {
-                for (int ix = 0; ix < 5; ++ix) {
-                    std::uint16_t mat_id = 0;
-                    const float d = streamer.eval_world_sdf_3d(ox + static_cast<double>(ix) * 8.192,
-                                                               oy + static_cast<double>(iy) * 8.192,
-                                                               oz + static_cast<double>(iz) * 8.192, nb, &mat_id);
-                    append_u32_le(sdf_bytes, canonical_f32_bits(d));
-                    append_u16_le(sdf_bytes, mat_id);
-                }
-            }
-        }
-        for (std::uint8_t lod = 0; lod < 3u; ++lod) {
-            const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, lod);
-            const Blake3Hash mh = hash_chunk_mesh_entry(mesh);
-            lod_hashes[lod].insert(lod_hashes[lod].end(), mh.begin(), mh.end());
-            lod_verts[lod] += static_cast<std::int64_t>(mesh.vertices.size());
-            lod_tris[lod] += static_cast<std::int64_t>(mesh.indices.size() / 3u);
-        }
-    }
+    const auto report = runtime::hash_canonical_world_geometry(seed);
 
     JsonValue out = JsonValue::object();
     out["ok"] = true;
     out["mode"] = "hash-geometry";
-    out["chunks"] = static_cast<std::int64_t>(chunks.size());
-    out["sdf_hash"] = hex_encode(blake3_hash(sdf_bytes));
-    out["lod0_mesh_hash"] = hex_encode(blake3_hash(lod_hashes[0]));
-    out["lod1_mesh_hash"] = hex_encode(blake3_hash(lod_hashes[1]));
-    out["lod2_mesh_hash"] = hex_encode(blake3_hash(lod_hashes[2]));
-    out["lod0_verts"] = lod_verts[0];
-    out["lod1_verts"] = lod_verts[1];
-    out["lod2_verts"] = lod_verts[2];
-    out["lod0_tris"] = lod_tris[0];
-    out["lod1_tris"] = lod_tris[1];
-    out["lod2_tris"] = lod_tris[2];
+    out["chunks"] = report.chunks;
+    out["sdf_hash"] = hex_encode(report.sdf_hash);
+    out["lod0_mesh_hash"] = hex_encode(report.lod_mesh_hashes[0]);
+    out["lod1_mesh_hash"] = hex_encode(report.lod_mesh_hashes[1]);
+    out["lod2_mesh_hash"] = hex_encode(report.lod_mesh_hashes[2]);
+    out["lod0_verts"] = report.lod_verts[0];
+    out["lod1_verts"] = report.lod_verts[1];
+    out["lod2_verts"] = report.lod_verts[2];
+    out["lod0_tris"] = report.lod_tris[0];
+    out["lod1_tris"] = report.lod_tris[1];
+    out["lod2_tris"] = report.lod_tris[2];
     std::cout << out.to_canonical_json() << "\n";
     return 0;
 }
@@ -271,7 +212,7 @@ int run_determinism_check(const tools::CliArgs& args, std::uint32_t threads) {
         js.parallel_for_deterministic(chunks.size(), [&](std::size_t idx) {
             const auto& c = chunks[idx];
             const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, 0u);
-            mesh_hashes[idx] = hash_chunk_mesh_entry(mesh);
+            mesh_hashes[idx] = runtime::hash_chunk_mesh_entry(mesh);
         });
         std::vector<std::uint8_t> agg;
         for (const auto& h : mesh_hashes)

@@ -23,15 +23,10 @@ target_link_libraries(islwe_infinite_streamer PUBLIC
     ISLWE::media
     ISLWE::text
 )
-if(NOT ISLWE_HEADLESS_ONLY)
-    target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::render_vk)
-else()
-    # Uses pure-CPU POD vertex/UBO structs from renderer.hpp without linking Vulkan
-    target_include_directories(islwe_infinite_streamer PUBLIC
-        "${CMAKE_SOURCE_DIR}/islwe_render_vk/include"
-    )
-    target_link_libraries(islwe_infinite_streamer PUBLIC ISLWE::platform)
-endif()
+# Pure-CPU POD vertex/UBO/sink structs from render_types.hpp — zero Vulkan, platform, or audio links
+target_include_directories(islwe_infinite_streamer PUBLIC
+    "${CMAKE_SOURCE_DIR}/islwe_render_vk/include"
+)
 islwe_configure_target(islwe_infinite_streamer)
 if(WIN32)
     target_link_libraries(islwe_infinite_streamer PUBLIC ws2_32)

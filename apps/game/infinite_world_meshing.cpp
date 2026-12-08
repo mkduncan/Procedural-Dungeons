@@ -1,8 +1,9 @@
 #include "infinite_world_geom_helpers.hpp"
-#include "islwe/platform/platform.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -11,6 +12,16 @@ namespace islwe::runtime {
 using namespace detail;
 
 namespace {
+
+[[nodiscard]] inline std::uint64_t steady_monotonic_us() noexcept {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
+[[nodiscard]] inline std::uint32_t canonical_f32_bits_mesh(float v) noexcept {
+    return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
+}
 
 thread_local bool g_in_async_job_dispatch = false;
 
@@ -65,7 +76,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         main_thread_mesh_stalls_.fetch_add(1u, std::memory_order_relaxed);
     }
 
-    const std::uint64_t t_start_us = (lod == 0) ? platform::Platform::monotonic_time_us() : 0u;
+    const std::uint64_t t_start_us = (lod == 0) ? steady_monotonic_us() : 0u;
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
     const auto& self_plan = nb[13];
     const ChunkCoord3D self_c{cx, cy, cz};
@@ -734,7 +745,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     }
 
     if (lod == 0) {
-        const std::uint64_t dt_us = platform::Platform::monotonic_time_us() - t_start_us;
+        const std::uint64_t dt_us = steady_monotonic_us() - t_start_us;
         last_lod0_mesh_ms_.store(static_cast<float>(dt_us) * 0.001f, std::memory_order_relaxed);
     }
     return out;
@@ -1612,6 +1623,74 @@ std::vector<ChunkCoord3D> InfiniteWorldStreamer::snapshot_visited_chunks() const
         }
     }
     return std::vector<ChunkCoord3D>(uniq.begin(), uniq.end());
+}
+
+Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh) {
+    std::vector<std::uint8_t> buf;
+    buf.reserve(16u + mesh.vertices.size() * 24u + mesh.indices.size() * 4u);
+    append_u32_le(buf, static_cast<std::uint32_t>(mesh.vertices.size()));
+    append_u32_le(buf, static_cast<std::uint32_t>(mesh.indices.size()));
+    append_u32_le(buf, static_cast<std::uint32_t>(mesh.lod));
+    for (const auto& v : mesh.vertices) {
+        append_u32_le(buf, canonical_f32_bits_mesh(v.x));
+        append_u32_le(buf, canonical_f32_bits_mesh(v.y));
+        append_u32_le(buf, canonical_f32_bits_mesh(v.z));
+        append_u32_le(buf, canonical_f32_bits_mesh(v.nx));
+        append_u32_le(buf, canonical_f32_bits_mesh(v.ny));
+        append_u32_le(buf, canonical_f32_bits_mesh(v.nz));
+    }
+    for (const auto idx : mesh.indices)
+        append_u32_le(buf, idx);
+    return blake3_hash(buf);
+}
+
+WorldGeometryHashReport hash_canonical_world_geometry(const Seed128& seed) {
+    InfiniteWorldStreamer streamer(seed, 0u);
+    const std::array<ChunkCoord3D, 4> chunks = {{{0, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 0, 1}}};
+    std::vector<std::uint8_t> sdf_bytes;
+    std::array<std::vector<std::uint8_t>, 3> lod_hashes{};
+    WorldGeometryHashReport report{};
+    report.chunks = static_cast<std::int64_t>(chunks.size());
+
+    for (const auto& c : chunks) {
+        std::array<std::shared_ptr<const ChunkPlan>, 27> nb{};
+        int nidx = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    nb[static_cast<std::size_t>(nidx++)] = streamer.ensure_plan(c.x + dx, c.y + dy, c.z + dz);
+                }
+            }
+        }
+        const std::int64_t ox_mm = c.x * kChunkExtentMm;
+        const std::int64_t oy_mm = c.y * kChunkExtentMm;
+        const std::int64_t oz_mm = c.z * kChunkExtentMm;
+        for (int iz = 0; iz < 5; ++iz) {
+            for (int iy = 0; iy < 5; ++iy) {
+                for (int ix = 0; ix < 5; ++ix) {
+                    std::uint16_t mat_id = 0;
+                    const Vec3Mm pt_mm{ox_mm + static_cast<std::int64_t>(ix) * 8192LL,
+                                       oy_mm + static_cast<std::int64_t>(iy) * 8192LL,
+                                       oz_mm + static_cast<std::int64_t>(iz) * 8192LL};
+                    const float d = streamer.eval_world_sdf_mm(pt_mm, nb, &mat_id);
+                    append_u32_le(sdf_bytes, canonical_f32_bits_mesh(d));
+                    append_u16_le(sdf_bytes, mat_id);
+                }
+            }
+        }
+        for (std::uint8_t lod = 0; lod < 3u; ++lod) {
+            const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, lod);
+            const Blake3Hash mh = hash_chunk_mesh_entry(mesh);
+            lod_hashes[lod].insert(lod_hashes[lod].end(), mh.begin(), mh.end());
+            report.lod_verts[lod] += static_cast<std::int64_t>(mesh.vertices.size());
+            report.lod_tris[lod] += static_cast<std::int64_t>(mesh.indices.size() / 3u);
+        }
+    }
+    report.sdf_hash = blake3_hash(sdf_bytes);
+    for (std::size_t lod = 0; lod < 3u; ++lod) {
+        report.lod_mesh_hashes[lod] = blake3_hash(lod_hashes[lod]);
+    }
+    return report;
 }
 
 } // namespace islwe::runtime

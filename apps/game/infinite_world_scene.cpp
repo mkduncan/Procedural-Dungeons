@@ -31,15 +31,11 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.last_lod0_mesh_ms = last_lod0_mesh_ms_.load(std::memory_order_relaxed);
     std::uint32_t static_total_tris = 0u;
     std::uint32_t static_shadow_tris = 0u;
-#ifndef ISLWE_HEADLESS_ONLY
     const bool use_static_gpu = (pres_opts != nullptr && pres_opts->static_gpu_renderer != nullptr &&
                                  pres_opts->static_chunk_draws_out != nullptr &&
                                  pres_opts->static_gpu_renderer->initialized());
     if (pres_opts && pres_opts->static_chunk_draws_out) pres_opts->static_chunk_draws_out->clear();
     if (pres_opts && pres_opts->static_shadow_chunk_draws_out) pres_opts->static_shadow_chunk_draws_out->clear();
-#else
-    constexpr bool use_static_gpu = false;
-#endif
 
     struct RankedLight {
         float sort_key{};
@@ -273,7 +269,6 @@ void InfiniteWorldStreamer::build_render_scene(
         const float oz = static_cast<float>(sc.dz) * kChunkM;
 
         bool emitted_gpu_static = false;
-#ifndef ISLWE_HEADLESS_ONLY
         if (use_static_gpu && !sc.mesh->indices.empty()) {
             const render::RenderChunkMeshKey rkey{static_cast<std::int32_t>(sc.c.x), static_cast<std::int32_t>(sc.c.y),
                                                   static_cast<std::int32_t>(sc.c.z), sc.mesh->lod};
@@ -290,9 +285,6 @@ void InfiniteWorldStreamer::build_render_scene(
                 emitted_gpu_static = true;
             }
         }
-#else
-        (void)is_near_shadow_caster;
-#endif
         if (!emitted_gpu_static) {
             const auto vbase = static_cast<std::uint32_t>(verts_out.size());
             for (const auto& v : sc.mesh->vertices) {

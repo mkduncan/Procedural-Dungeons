@@ -11,4 +11,7 @@ target_link_libraries(islwe_bench PRIVATE
     ISLWE::tools_common
     ISLWE::infinite_streamer
 )
+if(NOT ISLWE_HEADLESS_ONLY)
+    target_link_libraries(islwe_bench PRIVATE ISLWE::render_vk)
+endif()
 islwe_configure_target(islwe_bench)

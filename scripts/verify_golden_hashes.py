@@ -99,6 +99,13 @@ def collect_hashes(build_dir: Path, *, headless_only: bool) -> dict:
             entry["game_lod0_hash"] = ggeom.get("lod0_mesh_hash")
             entry["game_lod1_hash"] = ggeom.get("lod1_mesh_hash")
             entry["game_lod2_hash"] = ggeom.get("lod2_mesh_hash")
+            # Enforce unified world-geometry path (AP8-D4): headless hash-geometry MUST match game --hash-geometry
+            for suffix in ("sdf_hash", "lod0_hash", "lod1_hash", "lod2_hash"):
+                if entry[f"headless_{suffix}"] != entry[f"game_{suffix}"]:
+                    raise RuntimeError(
+                        f"Seed {s} headless_{suffix} != game_{suffix}: "
+                        f"{entry[f'headless_{suffix}']} vs {entry[f'game_{suffix}']}"
+                    )
 
         required_keys = HEADLESS_KEYS if headless_only else ALL_KEYS
         missing = [k for k in required_keys if not isinstance(entry.get(k), str) or len(entry[k]) < 16]

@@ -14,5 +14,6 @@ target_link_libraries(islwe_headless PRIVATE
     ISLWE::navigation
     ISLWE::simulation
     ISLWE::tools_common
+    ISLWE::infinite_streamer
 )
 islwe_configure_target(islwe_headless)
