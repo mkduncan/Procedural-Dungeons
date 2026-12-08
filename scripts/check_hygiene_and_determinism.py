@@ -26,6 +26,8 @@ AUTHORITATIVE_PREFIXES = (
 
 AUTHORITATIVE_EXACT_FILES = {
     "islwe_media/src/voice_klatt.cpp",
+    "apps/game/infinite_world_geom_helpers.hpp",
+    "apps/game/infinite_world_internal.hpp",
     "apps/game/infinite_world_planning.cpp",
     "apps/game/infinite_world_sdf.cpp",
     "apps/game/infinite_world_meshing.cpp",
@@ -33,6 +35,8 @@ AUTHORITATIVE_EXACT_FILES = {
     "apps/game/infinite_world_entities.cpp",
     "apps/game/infinite_world_interactions.cpp",
     "apps/game/infinite_world_spawning.cpp",
+    "apps/game/main.cpp",
+    "apps/headless/main.cpp",
 }
 
 CMATH_TRANSCENDENTAL_RE = re.compile(

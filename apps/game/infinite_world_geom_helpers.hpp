@@ -443,8 +443,8 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
                                         float tint_b = 1.0f, std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
     if (src_v.empty() || src_i.empty()) return;
     const auto base = static_cast<std::uint32_t>(dst_v.size());
-    const float cy = std::cos(yaw), sy = std::sin(yaw);
-    const float cp = std::cos(pitch), sp = std::sin(pitch);
+    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
+    const float cp = det_cos_f(pitch), sp = det_sin_f(pitch);
     for (const auto& v : src_v) {
         const float lx = v.x - anchor_offset_m[0];
         const float ly = v.y - anchor_offset_m[1];
@@ -489,16 +489,16 @@ inline void append_skinned_template(std::vector<render::GpuPresentationVertex>& 
     }
     std::array<float, 4> cx{}, sx{}, cy_b{}, sy_b{}, cz{}, sz{};
     for (std::size_t b = 0; b < 4u; ++b) {
-        cx[b] = std::cos(bone_rot_x[b]);
-        sx[b] = std::sin(bone_rot_x[b]);
-        cy_b[b] = std::cos(bone_rot_y[b]);
-        sy_b[b] = std::sin(bone_rot_y[b]);
-        cz[b] = std::cos(bone_rot_z[b]);
-        sz[b] = std::sin(bone_rot_z[b]);
+        cx[b] = det_cos_f(bone_rot_x[b]);
+        sx[b] = det_sin_f(bone_rot_x[b]);
+        cy_b[b] = det_cos_f(bone_rot_y[b]);
+        sy_b[b] = det_sin_f(bone_rot_y[b]);
+        cz[b] = det_cos_f(bone_rot_z[b]);
+        sz[b] = det_sin_f(bone_rot_z[b]);
     }
     const auto base = static_cast<std::uint32_t>(dst_v.size());
-    const float cy = std::cos(yaw), sy = std::sin(yaw);
-    const float cp = std::cos(pitch), sp = std::sin(pitch);
+    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
+    const float cp = det_cos_f(pitch), sp = det_sin_f(pitch);
 
     for (std::size_t vi = 0; vi < src_v.size(); ++vi) {
         const auto& v = src_v[vi];
@@ -564,7 +564,7 @@ inline void append_npc_explorer(std::vector<render::GpuPresentationVertex>& vert
                                 const std::vector<std::uint32_t>& lamp_i,
                                 const std::vector<render::GpuPresentationVertex>& hammer_v,
                                 const std::vector<std::uint32_t>& hammer_i) {
-    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
     auto rot_pt = [&](float ox, float oy, float oz) -> std::array<float, 3> {
         return {x + ox * cy + oz * sy, feet_y + oy, z - ox * sy + oz * cy};
     };
@@ -582,7 +582,7 @@ inline void append_npc_explorer(std::vector<render::GpuPresentationVertex>& vert
         cb = 0.22f;
     } // Warden crimson-iron
 
-    const float stride = std::sin(walk_phase) * 0.14f;
+    const float stride = det_sin_f(walk_phase) * 0.14f;
     // Left & right boots + legs
     const auto ll = rot_pt(-0.14f, 0.38f, stride);
     const auto rl = rot_pt(0.14f, 0.38f, -stride);
@@ -625,8 +625,8 @@ inline void append_breadcrumb_waystone(std::vector<render::GpuPresentationVertex
     append_lathe_prop(verts, idx, x, floor_y, z, plinth, 8, 0.0f, 0, 3u, 0.72f, 0.56f, 0.26f, 0.15f);
 
     // Levitating faceted luminescent crystal core
-    const float bob = 0.04f * std::sin(time_s * 2.8f);
-    const float pulse = 0.88f + 0.18f * std::sin(time_s * 4.2f);
+    const float bob = 0.04f * det_sin_f(time_s * 2.8f);
+    const float pulse = 0.88f + 0.18f * det_sin_f(time_s * 4.2f);
     const float cr = beacon_active ? (0.42f * pulse) : (1.65f * pulse);
     const float cg = beacon_active ? (1.92f * pulse) : (1.32f * pulse);
     const float cb = beacon_active ? (1.58f * pulse) : (0.42f * pulse);
@@ -656,16 +656,16 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
 
         const float ux = dx / seg_len, uy = dy / seg_len, uz = dz / seg_len;
         // Horizontal perpendicular vector for V-chevron wings
-        const float hl = std::hypot(ux, uz);
+        const float hl = det_hypot_f(ux, uz);
         const float px = (hl > 1e-3f) ? (-uz / hl) : 1.0f;
         const float pz = (hl > 1e-3f) ? (ux / hl) : 0.0f;
 
         const float mx = 0.5f * (p0[0] + p1[0]);
-        const float my = 0.5f * (p0[1] + p1[1]) + 0.04f * std::sin(time_s * 3.0f + arc_m * 0.9f);
+        const float my = 0.5f * (p0[1] + p1[1]) + 0.04f * det_sin_f(time_s * 3.0f + arc_m * 0.9f);
         const float mz = 0.5f * (p0[2] + p1[2]);
 
         // Traveling wave sweeps strictly forward along arc_m toward the Breadcrumb.
-        const float wave = 0.5f + 0.5f * std::sin(arc_m * 1.9f - time_s * 6.4f);
+        const float wave = 0.5f + 0.5f * det_sin_f(arc_m * 1.9f - time_s * 6.4f);
         const float inten = 0.62f + 0.78f * (wave * wave);
         const float cr = 0.36f * inten + 0.28f * wave;
         const float cg = 1.68f * inten;
@@ -691,7 +691,7 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
 // Articulated 3D Blind Chitinous Apex Predator: species.echo_stalker (§10.2 #12, §11.2)
 inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                 float x, float feet_y, float z, float yaw, float walk_phase, float windup_s) {
-    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
     auto rot_pt = [&](float ox, float oy, float oz) -> std::array<float, 3> {
         return {x + ox * cy + oz * sy, feet_y + oy, z - ox * sy + oz * cy};
     };
@@ -730,8 +730,8 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
         for (int s = 0; s < 2; ++s) {
             const float side = (s == 0) ? -1.0f : 1.0f;
             const float ph = walk_phase + static_cast<float>(leg * 2 + s) * 1.047f;
-            const float step_z = std::sin(ph) * 0.14f;
-            const float lift_y = std::max(0.0f, std::cos(ph)) * 0.10f;
+            const float step_z = det_sin_f(ph) * 0.14f;
+            const float lift_y = std::max(0.0f, det_cos_f(ph)) * 0.10f;
             const auto hip = rot_pt(side * 0.36f, 0.62f, z_off);
             const auto knee = rot_pt(side * 0.72f, 0.68f + lift_y * 0.6f, z_off + step_z * 0.6f);
             const auto foot = rot_pt(side * 0.86f, 0.02f + lift_y, z_off + step_z);
@@ -746,7 +746,7 @@ inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& vert
 // Articulated 3D Photophobic Ambush Predator: Abyssal Rock-Scorpion Lurker
 inline void append_abyssal_lurker(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                   float x, float feet_y, float z, float yaw, float walk_phase, float windup_s) {
-    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
     auto rot_pt = [&](float ox, float oy, float oz) -> std::array<float, 3> {
         return {x + ox * cy + oz * sy, feet_y + oy, z - ox * sy + oz * cy};
     };
@@ -768,7 +768,7 @@ inline void append_abyssal_lurker(std::vector<render::GpuPresentationVertex>& ve
         append_box_mesh(verts, idx, pin[0], pin[1], pin[2], 0.10f, 0.07f, 0.22f, 9u, 0.54f, 0.25f, 0.16f, 0.30f);
         for (int l = 0; l < 3; ++l) {
             const float ph = walk_phase * 1.4f + static_cast<float>(l) * 1.2f + side;
-            const auto lp = rot_pt(side * 0.46f, 0.18f, -0.26f + static_cast<float>(l) * 0.26f + std::sin(ph) * 0.09f);
+            const auto lp = rot_pt(side * 0.46f, 0.18f, -0.26f + static_cast<float>(l) * 0.26f + det_sin_f(ph) * 0.09f);
             append_box_mesh(verts, idx, lp[0], lp[1], lp[2], 0.16f, 0.16f, 0.045f, 9u, 0.38f, 0.18f, 0.13f, 0.30f);
         }
     }
@@ -800,14 +800,14 @@ inline void append_vent_tubeworm_colony(std::vector<render::GpuPresentationVerte
 inline void append_ceiling_drapery(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                    float cx, float ceil_y, float cz, float yaw, float drop_len, float span_w, float r,
                                    float g, float b) {
-    const float ca = std::cos(yaw), sa = std::sin(yaw);
+    const float ca = det_cos_f(yaw), sa = det_sin_f(yaw);
     constexpr int kCols = 6;
     const auto base = static_cast<std::uint32_t>(verts.size());
     for (int col = 0; col <= kCols; ++col) {
         const float u = static_cast<float>(col) / static_cast<float>(kCols);
         const float along = (u - 0.5f) * span_w;
-        const float wave = std::sin(u * 3.14159f * 2.5f) * 0.12f;
-        const float h_drop = drop_len * (0.35f + 0.65f * std::sin(u * kPiF));
+        const float wave = det_sin_f(u * 3.14159f * 2.5f) * 0.12f;
+        const float h_drop = drop_len * (0.35f + 0.65f * det_sin_f(u * kPiF));
         const float wx = cx + along * ca - wave * sa;
         const float wz = cz + along * sa + wave * ca;
         const float nx = -sa, nz = ca;
@@ -984,10 +984,10 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
 
     // 12-segment closed timber wheel rims, radial spokes & wet oak undershot paddles.
     constexpr int kBlades = 12;
-    const float chord_half = radius * std::sin(kPiF / static_cast<float>(kBlades)) * 1.04f;
+    const float chord_half = radius * det_sin_f(kPiF / static_cast<float>(kBlades)) * 1.04f;
     for (int k = 0; k < kBlades; ++k) {
         const float a = theta + static_cast<float>(k) * (2.0f * kPiF / static_cast<float>(kBlades));
-        const float ca = std::cos(a), sa = std::sin(a); // radial in (Y=sa, Z=ca)
+        const float ca = det_cos_f(a), sa = det_sin_f(a); // radial in (Y=sa, Z=ca)
         const float ty = ca, tz = -sa;                  // tangent in (Y, Z)
 
         // Left & right circular wheel shroud rims
@@ -1011,9 +1011,9 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
     }
 
     // Oscillating water-driven trip-hammer helve & heavy iron striker head over the forge anvil.
-    const float strike_wave = std::max(0.0f, std::sin(theta * 3.0f));
+    const float strike_wave = std::max(0.0f, det_sin_f(theta * 3.0f));
     const float helve_pitch = -0.18f + 0.34f * strike_wave;
-    const float cp = std::cos(helve_pitch), sp = std::sin(helve_pitch);
+    const float cp = det_cos_f(helve_pitch), sp = det_sin_f(helve_pitch);
     const float pivot_y = forge_fl_y + 1.28f;
     const float pivot_z = forge_z - 0.85f;
     append_oriented_box_mesh(verts, idx, forge_x, pivot_y + sp * 0.62f, pivot_z + cp * 0.62f, 1.0f, 0.0f, 0.0f, 0.0f,
@@ -1228,18 +1228,18 @@ inline void append_lantern_dust_motes(std::vector<render::GpuPresentationVertex>
     constexpr float kSpan = 8.0f;
     for (int i = 0; i < 18; ++i) {
         const float fi = static_cast<float>(i);
-        const float sx = std::sin(fi * 12.9898f) * 43758.5453f;
-        const float sy = std::sin(fi * 78.2330f) * 24634.6345f;
-        const float sz = std::sin(fi * 37.7190f) * 19531.1357f;
+        const float sx = det_sin_f(fi * 12.9898f) * 43758.5453f;
+        const float sy = det_sin_f(fi * 78.2330f) * 24634.6345f;
+        const float sz = det_sin_f(fi * 37.7190f) * 19531.1357f;
         const float ox =
-            wrap_box((sx - std::floor(sx)) * kSpan + wind_vx * time_s + std::sin(time_s * 0.7f + fi) * 0.18f, kSpan) -
+            wrap_box((sx - std::floor(sx)) * kSpan + wind_vx * time_s + det_sin_f(time_s * 0.7f + fi) * 0.18f, kSpan) -
             0.5f * kSpan;
         const float oy =
-            wrap_box((sy - std::floor(sy)) * 4.4f + (wind_vy - 0.08f) * time_s + std::cos(time_s * 0.9f + fi) * 0.14f,
+            wrap_box((sy - std::floor(sy)) * 4.4f + (wind_vy - 0.08f) * time_s + det_cos_f(time_s * 0.9f + fi) * 0.14f,
                      4.4f) -
             2.2f;
         const float oz =
-            wrap_box((sz - std::floor(sz)) * kSpan + wind_vz * time_s + std::cos(time_s * 0.6f + fi * 1.3f) * 0.18f,
+            wrap_box((sz - std::floor(sz)) * kSpan + wind_vz * time_s + det_cos_f(time_s * 0.6f + fi * 1.3f) * 0.18f,
                      kSpan) -
             0.5f * kSpan;
         const float d2 = ox * ox + oy * oy + oz * oz;

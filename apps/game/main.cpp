@@ -62,6 +62,24 @@ struct PlaySfxBank {
     std::array<std::vector<float>, 7> nhpp_ambiences; // All 7 AmbienceFamily NHPP clips (§14.1, AP6-D31)
 };
 
+// Deterministic Q16.16 trig/exp2 helpers (zero <cmath> transcendentals in apps/game/main.cpp)
+inline float game_det_sin_f(float rad) noexcept {
+    const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
+    return static_cast<float>(math::sin_q16(q)) * (1.0f / 65536.0f);
+}
+inline float game_det_cos_f(float rad) noexcept {
+    const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
+    return static_cast<float>(math::cos_q16(q)) * (1.0f / 65536.0f);
+}
+inline float game_det_hypot_f(float a, float b) noexcept {
+    return std::sqrt(a * a + b * b);
+}
+inline float game_det_db_to_linear(std::int32_t delta_db) noexcept {
+    // 10^(delta_db / 20) = 2^(delta_db * log2(10) / 20), log2(10) * 65536 = 217706
+    const std::int64_t exp2_arg_q16 = floor_div(static_cast<std::int64_t>(delta_db) * 217706LL, 20LL);
+    return static_cast<float>(math::exp2_q16(exp2_arg_q16)) * (1.0f / 65536.0f);
+}
+
 // Synthesizes all 12 Coupled Procedural PBR Material Classes into a 4x3 GPU texture atlas (§13.3, AP6-D28, AP7-A2)
 void upload_game_pbr_atlas_12(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
     const std::uint32_t tile =
@@ -484,7 +502,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         dpitch_frame -= in.raw_mouse_dy * mouse_sens * look_y_sign;
     }
     if (in.pad_connected) {
-        const float rs_mag = std::hypot(in.pad_rx, in.pad_ry);
+        const float rs_mag = game_det_hypot_f(in.pad_rx, in.pad_ry);
         if (rs_mag > dz_norm) {
             const float rs_scale = (rs_mag - dz_norm) / std::max(1.0f - dz_norm, 0.1f);
             dyaw_frame += (in.pad_rx / rs_mag) * rs_scale * pad_sens * frame_dt_s;
@@ -498,12 +516,12 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     st.fps_ctrl.view_sway_y += (-std::clamp(dpitch_frame * 0.35f, -0.040f, 0.040f) - st.fps_ctrl.view_sway_y) *
                                std::min(1.0f, frame_dt_s * 12.0f);
 
-    look_dx = std::sin(st.yaw) * std::cos(st.pitch);
-    look_dy = std::sin(st.pitch);
-    look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
+    look_dx = game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch);
+    look_dy = game_det_sin_f(st.pitch);
+    look_dz = -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch);
 
-    const float fx = std::sin(st.yaw), fz = -std::cos(st.yaw);
-    const float rx = std::cos(st.yaw), rz = std::sin(st.yaw);
+    const float fx = game_det_sin_f(st.yaw), fz = -game_det_cos_f(st.yaw);
+    const float rx = game_det_cos_f(st.yaw), rz = game_det_sin_f(st.yaw);
     MovementWish mv{};
     if (in.keys[bind.key_forward]) {
         mv.wish_x += fx;
@@ -525,7 +543,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     if (st.fps_ctrl.free_fly && in.keys[bind.key_interact]) mv.fly_y += 1.0f;
 
     if (in.pad_connected) {
-        const float ls_mag = std::hypot(in.pad_lx, in.pad_ly);
+        const float ls_mag = game_det_hypot_f(in.pad_lx, in.pad_ly);
         if (ls_mag > dz_norm) {
             const float ls_scale = (ls_mag - dz_norm) / std::max(1.0f - dz_norm, 0.1f);
             const float nx = (in.pad_lx / ls_mag) * ls_scale;
@@ -1055,8 +1073,7 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                            ? sfx.step_iron
                            : ((st.fps_ctrl.footstep_mat_id == 6u) ? sfx.step_mycelium
                                                                   : sfx.step_stone[st.step_cycle++ & 3u]));
-            const float step_db_gain =
-                0.34f * std::pow(10.0f, static_cast<float>(st.fps_ctrl.footstep_db - 44) / 20.0f);
+            const float step_db_gain = 0.34f * game_det_db_to_linear(st.fps_ctrl.footstep_db - 44);
             mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Ambient, clip,
                             std::clamp(step_db_gain, 0.04f, 0.72f), 0.0f, lp_cut);
         }
@@ -1191,7 +1208,7 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
 
     const float horiz_spd = std::sqrt(st.fps_ctrl.vx * st.fps_ctrl.vx + st.fps_ctrl.vz * st.fps_ctrl.vz);
     const float bob_y = (st.fps_ctrl.grounded && !st.fps_ctrl.free_fly)
-                            ? std::sin(st.fps_ctrl.walk_bob_phase) * std::min(0.038f, horiz_spd * 0.008f)
+                            ? game_det_sin_f(st.fps_ctrl.walk_bob_phase) * std::min(0.038f, horiz_spd * 0.008f)
                             : 0.0f;
     const float cam_y = r_ly - st.fps_ctrl.camera_dip_m + bob_y;
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
@@ -1199,7 +1216,8 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
         render::make_vulkan_perspective(fov_rad, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
     const auto view =
         render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
-                             std::sin(st.fps_ctrl.camera_roll_rad), std::cos(st.fps_ctrl.camera_roll_rad), 0.0f);
+                             game_det_sin_f(st.fps_ctrl.camera_roll_rad), game_det_cos_f(st.fps_ctrl.camera_roll_rad),
+                             0.0f);
     const auto mvp = render::mul_mat4(proj, view);
 
     render::RenderFrameDesc frame{};
@@ -1223,8 +1241,8 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     frame.push.mvp = mvp;
     frame.push.camera_pos_mode = {r_lx, cam_y, r_lz, 1.0f};
     const float lamp_r = st.fps_ctrl.lantern_lit ? (st.fps_ctrl.diving ? 13.5f : 18.5f) : 2.8f;
-    frame.push.light_pos_radius = {r_lx + 0.28f * std::cos(st.yaw), cam_y - 0.18f, r_lz + 0.28f * std::sin(st.yaw),
-                                   lamp_r};
+    frame.push.light_pos_radius = {r_lx + 0.28f * game_det_cos_f(st.yaw), cam_y - 0.18f,
+                                   r_lz + 0.28f * game_det_sin_f(st.yaw), lamp_r};
     if (st.fps_ctrl.diving) {
         const std::int32_t silt_q16 = static_cast<std::int32_t>(std::lround(total_silt * 121242.0f));
         const float fog_d = physics::silt_turbidity_to_underwater_fog_density(silt_q16);
@@ -1560,9 +1578,9 @@ int run_play(const tools::CliArgs& args) {
             time_us_rem = (total_us >= 250'000u) ? 0u : (total_us % 1000u);
         }
 
-        float look_dx = std::sin(st.yaw) * std::cos(st.pitch);
-        float look_dy = std::sin(st.pitch);
-        float look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
+        float look_dx = game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch);
+        float look_dy = game_det_sin_f(st.pitch);
+        float look_dz = -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch);
         const float lp_cut = st.fps_ctrl.diving ? 650.0f : 16500.0f;
 
         if (st.pause_menu.trigger_quicksave) {
@@ -1595,9 +1613,9 @@ int run_play(const tools::CliArgs& args) {
                 if (obj.count("dpitch_mrad"))
                     st.pitch = std::clamp(st.pitch + static_cast<float>(obj.at("dpitch_mrad").as_int()) * 0.001f,
                                           -1.42f, 1.42f);
-                look_dx = std::sin(st.yaw) * std::cos(st.pitch);
-                look_dy = std::sin(st.pitch);
-                look_dz = -std::cos(st.yaw) * std::cos(st.pitch);
+                look_dx = game_det_sin_f(st.yaw) * game_det_cos_f(st.pitch);
+                look_dy = game_det_sin_f(st.pitch);
+                look_dz = -game_det_cos_f(st.yaw) * game_det_cos_f(st.pitch);
             } else if (op == "stance") {
                 // Persisted via PlayState::qa_stance_override so step_play_fixed_movement honors it (AP7-C14)
                 const std::string mode_s =
