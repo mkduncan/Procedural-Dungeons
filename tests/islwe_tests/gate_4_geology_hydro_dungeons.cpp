@@ -1512,6 +1512,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                   !w50.Dcal.door_states.at(w50.Rho.spans[0].id));
 
             // gas_emission_scale_u16 controls coal CH4 desorption (AP1-C3)
+            simulation::transition_region_tier(w50, w50.Hcal.chambers[0].chunk, world::RealizationTier::R2);
             w50.Hcal.chambers[0].exposes_coal = true;
             w50.Hcal.conduits.clear();
             const std::int64_t ch4_0 = w50.Hcal.chambers[0].gas_umol[2][3];
@@ -1525,6 +1526,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // Reynolds/Richardson turbulent mixing & downwind conduit scent advection (AP4-B8, AP4-C6)
             world::World wm = world::World::create(seed, r_a);
             simulation::run_world_genesis(wm, 100u);
+            simulation::transition_region_tier(wm, wm.Hcal.chambers[0].chunk, world::RealizationTier::R2);
             wm.Hcal.chambers[0].exposes_coal = false;
             wm.Hcal.chambers[1].exposes_coal = false;
             wm.Hcal.chambers[0].pressure_Pa = 102'400; // Strong downwind pressure from 0 -> 1
@@ -1613,26 +1615,23 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         }
 
         // F. AP4-E4: Long-horizon 10,000-tick exact water (1 mL) & 8-species gas (1 umol) conservation sweep
+        // across R4 promotion, coupled conduit/spatial-grid advection, and R4->R2 demotion (2.1)
         {
             const auto r_c = *config::resolve_rule_stack("determinism_reference", seed);
             world::World wc = world::World::create(seed, r_c);
             simulation::run_world_genesis(wc, 100u);
             for (auto& ch : wc.Hcal.chambers) ch.exposes_coal = false;
+            const std::int64_t water0 = simulation::total_hydro_water_mL(wc);
+            std::array<std::int64_t, 8> world_gas0{};
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                world_gas0[sp] = simulation::total_world_gas_umol(wc, static_cast<world::GasSpecies>(sp));
+            }
             (void)simulation::enable_coupled_surge_grid(wc, ChunkCoord3D{0, 0, 0}, 0u);
             (void)simulation::enable_spatial_gas_grid(wc, ChunkCoord3D{0, 0, 0}, 0u, 220, -110);
             (void)simulation::inject_flash_flood_surge(wc, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 400'000LL, 0u);
-            const std::int64_t water0 = simulation::total_hydro_water_mL(wc);
-            auto sum_ch_gas = [&](std::size_t sp) -> std::int64_t {
-                std::int64_t s = 0;
-                for (const auto& ch : wc.Hcal.chambers)
-                    for (int z = 0; z < 3; ++z) s += ch.gas_umol[z][sp];
-                return s;
-            };
-            std::array<std::int64_t, 8> ch_gas0{};
-            std::array<std::int64_t, 8> grid_gas0{};
             for (std::size_t sp = 0; sp < 8u; ++sp) {
-                ch_gas0[sp] = sum_ch_gas(sp);
-                grid_gas0[sp] = simulation::total_spatial_gas_umol(wc, static_cast<world::GasSpecies>(sp));
+                CHECK_MSG(simulation::total_world_gas_umol(wc, static_cast<world::GasSpecies>(sp)) == world_gas0[sp],
+                          "enable_spatial_gas_grid duplicated or lost gas moles on R4 promotion (2.1)");
             }
             for (int t = 0; t < 10'000; ++t) {
                 simulation::step_hydrology(wc, 50);
@@ -1645,11 +1644,17 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                             " after=" + std::to_string(water1));
             bool all_gas_exact = true;
             for (std::size_t sp = 0; sp < 8u; ++sp) {
-                const std::int64_t ch_g1 = sum_ch_gas(sp);
-                const std::int64_t gr_g1 = simulation::total_spatial_gas_umol(wc, static_cast<world::GasSpecies>(sp));
-                if (ch_g1 != ch_gas0[sp] || gr_g1 != grid_gas0[sp]) all_gas_exact = false;
+                if (simulation::total_world_gas_umol(wc, static_cast<world::GasSpecies>(sp)) != world_gas0[sp]) {
+                    all_gas_exact = false;
+                }
             }
-            CHECK_MSG(all_gas_exact, "10,000-tick 8-species gas conservation drift!");
+            CHECK_MSG(all_gas_exact, "10,000-tick 8-species coupled chamber+grid gas conservation drift!");
+            simulation::transition_region_tier(wc, ChunkCoord3D{0, 0, 0}, world::RealizationTier::R2);
+            CHECK_MSG(simulation::total_hydro_water_mL(wc) == water0, "R4->R2 demotion drifted water after 10k ticks");
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                CHECK_MSG(simulation::total_world_gas_umol(wc, static_cast<world::GasSpecies>(sp)) == world_gas0[sp],
+                          "R4->R2 demotion drifted gas moles after 10k ticks (2.1)");
+            }
         }
     }
 

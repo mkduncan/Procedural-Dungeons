@@ -1153,7 +1153,12 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
                         }
                     }
                 }
-                w.Hcal.chambers[pidx].gas_umol = layer_sums;
+                for (int y = 0; y < 3; ++y) {
+                    for (int s = 0; s < 8; ++s) {
+                        w.Hcal.chambers[pidx].gas_umol[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)] +=
+                            layer_sums[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)];
+                    }
+                }
             }
             w.Hcal.gas_grids.erase(git);
         }

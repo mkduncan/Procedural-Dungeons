@@ -545,23 +545,92 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "Caravan with missing destination failed to return cargo conserving exact mass (AP4-C3)");
         }
 
-        // F. AP1-C4, AP4-C2: Real R4 -> R2 demotion collapses FlashFloodGrid & SpatialGasGrid conserving 100% water & gas
+        // F. AP1-C4, AP4-C2, 2.1: Real R0 <-> R4 promotion & demotion conserve 100% water & all 8 gas species
+        // without duplication on promotion, without loss on demotion, and with unified fire/breathing gas pool!
         {
             world::World wt = world::World::create(s1, *config::resolve_rule_stack("default", s1));
             simulation::run_world_genesis(wt, 100u);
+            for (auto& ch : wt.Hcal.chambers) ch.exposes_coal = false;
             const ChunkCoord3D rc = wt.Hcal.chambers[0].chunk;
+            // Genesis starts hold 0 at R4: verify chamber 0 holds 0 duplicate moles while its R4 grid is active,
+            // then demote to R2 so we test a full clean R2 -> R4 -> R2 -> R0 cycle with zero duplication/loss!
+            CHECK_MSG((wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] +
+                       wt.Hcal.chambers[0].gas_umol[2][1]) == 0,
+                      "Genesis R4 promotion left duplicate O2 moles in chamber 0 (2.1)");
+            simulation::transition_region_tier(wt, rc, world::RealizationTier::R2);
+            const std::int64_t w_before_all = simulation::total_hydro_water_mL(wt);
+            std::array<std::int64_t, 8> gas_before_all{};
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                gas_before_all[sp] = simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp));
+            }
+            const std::int64_t ch0_o2_before =
+                wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] + wt.Hcal.chambers[0].gas_umol[2][1];
+            CHECK(ch0_o2_before > 0);
+
+            // Promote to R4: chamber 0 gas must MOVE into the spatial grid (ch0 becomes 0; total world gas unchanged!)
             simulation::transition_region_tier(wt, rc, world::RealizationTier::R4);
             CHECK(wt.Hcal.gas_grids.count(rc) == 1u);
+            const std::int64_t ch0_o2_while_r4 =
+                wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] + wt.Hcal.chambers[0].gas_umol[2][1];
+            CHECK_MSG(ch0_o2_while_r4 == 0, "R4 promotion must move chamber gas to grid rather than copying it (2.1)");
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) == gas_before_all[sp],
+                          "R4 promotion duplicated or lost world gas moles (2.1)");
+            }
+
+            // Step 40 ticks at R4 with surge + wind + spatial advection; verify exact conservation across tiers!
             (void)simulation::inject_flash_flood_surge(wt, 0u, rc, 12, 12, 250'000LL, 0u);
-            const std::int64_t w_before = simulation::total_hydro_water_mL(wt);
-            const std::int64_t o2_grid_before = simulation::total_spatial_gas_umol(wt, world::GasSpecies::O2);
+            for (int t = 0; t < 40; ++t) {
+                simulation::step_hydrology(wt, 50);
+                simulation::step_flash_flood_grids(wt, 50);
+                simulation::step_three_zone_gases_and_wind(wt, 50);
+                simulation::step_spatial_gas_grids(wt, 50);
+            }
+            CHECK_MSG(simulation::total_hydro_water_mL(wt) == w_before_all, "R4 active step drifted water_mL");
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) == gas_before_all[sp],
+                          "R4 active step drifted total world gas moles (2.1)");
+            }
+
+            // Inject extra chamber-side O2 into ch0 before demoting to verify demotion ADDS (+=) rather than overwrites (=)
+            const std::int64_t bonus_o2 = 12'345LL;
+            wt.Hcal.chambers[0].gas_umol[1][1] += bonus_o2;
+            const std::int64_t o2_expected_after_demote = gas_before_all[1] + bonus_o2;
+
             simulation::transition_region_tier(wt, rc, world::RealizationTier::R2);
             CHECK(wt.Hcal.surge_grids.count(rc) == 0u && wt.Hcal.gas_grids.count(rc) == 0u);
-            CHECK_MSG(simulation::total_hydro_water_mL(wt) == w_before,
+            CHECK_MSG(simulation::total_hydro_water_mL(wt) == w_before_all,
                       "R4->R2 surge grid demotion lost water_mL (AP4-C2)");
-            const std::int64_t o2_ch_after =
-                wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] + wt.Hcal.chambers[0].gas_umol[2][1];
-            CHECK_MSG(o2_ch_after == o2_grid_before, "R4->R2 gas grid demotion lost O2 moles (AP4-C2)");
+            CHECK_MSG(simulation::total_world_gas_umol(wt, world::GasSpecies::O2) == o2_expected_after_demote,
+                      "R4->R2 gas grid demotion overwrote chamber-side O2 instead of summing (2.1)");
+            for (std::size_t sp = 0; sp < 8u; ++sp) {
+                if (sp == 1u) continue;
+                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) == gas_before_all[sp],
+                          "R4->R2 gas grid demotion drifted non-O2 species moles (AP4-C2)");
+            }
+
+            // Unified fire + player breathing gas pool at R4: a fire in an R4 chamber MUST burn O2 from the active grid
+            // so the player's safety lamp reads reduced O2 and increased CO2/CO from the same grid!
+            simulation::transition_region_tier(wt, rc, world::RealizationTier::R4);
+            const std::int64_t grid_o2_pre_fire = simulation::total_spatial_gas_umol(wt, world::GasSpecies::O2);
+            const std::int64_t grid_co2_pre_fire = simulation::total_spatial_gas_umol(wt, world::GasSpecies::CO2);
+            world::ActiveFire r4_fire{};
+            r4_fire.id = derive_stable_id(wt.Omega.world_key, "TEST/R4_FIRE", s1, 1u);
+            r4_fire.chamber_index = 0u;
+            r4_fire.gas_zone = 1u;
+            r4_fire.fuel_g = 500;
+            r4_fire.temperature_mK = 800'000;
+            r4_fire.shielded_safety_lamp = false;
+            r4_fire.active = true;
+            wt.Rho.fires.push_back(r4_fire);
+            const auto frep = simulation::step_fire_and_deflagration(wt, 50);
+            CHECK_MSG(frep.fires_burned >= 1u, "Fire in R4-promoted chamber failed to burn from active SpatialGasGrid (2.1)");
+            const std::int64_t grid_o2_post_fire = simulation::total_spatial_gas_umol(wt, world::GasSpecies::O2);
+            const std::int64_t grid_co2_post_fire = simulation::total_spatial_gas_umol(wt, world::GasSpecies::CO2);
+            CHECK_MSG(grid_o2_post_fire < grid_o2_pre_fire && grid_co2_post_fire > grid_co2_pre_fire,
+                      "Fire in R4 chamber did not consume O2 / emit CO2 in the active SpatialGasGrid (2.1)");
+            simulation::transition_region_tier(wt, rc, world::RealizationTier::R0);
+            CHECK(wt.Hcal.gas_grids.empty());
         }
 
         // G. AP4-C7, AP4-C8, AP4-D4: Stock-deducted moving rescue expedition, Kappa_a parchment map & TurnBased ClockSession

@@ -58,6 +58,9 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
 // Exact conserved total micromoles of a gas species across all active SpatialGasGrids
 [[nodiscard]] std::int64_t total_spatial_gas_umol(const world::World& w, world::GasSpecies sp) noexcept;
 
+// Exact conserved total micromoles of a gas species across all HydroGraph chambers + active SpatialGasGrids
+[[nodiscard]] std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) noexcept;
+
 // Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol conservation (§8.2)
 void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
