@@ -56,9 +56,9 @@ inline void apply_pad_vk_button(InputState& input, int vk, bool down) noexcept {
 int map_win32_vk(std::uint32_t vk) noexcept {
     // Reject Windows/Menu keys (0x5B=VK_LWIN, 0x5C=VK_RWIN, 0x5D=VK_APPS) so they NEVER collide with '['/']'!
     if (vk == 0x5Bu || vk == 0x5Cu || vk == 0x5Du) return 0;
-    if (vk == 0xA0u || vk == 0xA1u) return Platform::kKeyShift; // VK_LSHIFT/VK_RSHIFT
-    if (vk == 0xA2u || vk == 0xA3u) return Platform::kKeyCtrl;  // VK_LCONTROL/VK_RCONTROL
-    if (vk == 0xA4u || vk == 0xA5u) return Platform::kKeyAlt;   // VK_LMENU/VK_RMENU
+    if (vk == 0xA0u || vk == 0xA1u) return Platform::kKeyShift;                  // VK_LSHIFT/VK_RSHIFT
+    if (vk == 0xA2u || vk == 0xA3u) return Platform::kKeyCtrl;                   // VK_LCONTROL/VK_RCONTROL
+    if (vk == 0xA4u || vk == 0xA5u) return Platform::kKeyAlt;                    // VK_LMENU/VK_RMENU
     if (vk >= 0x60u && vk <= 0x69u) return static_cast<int>('0' + (vk - 0x60u)); // VK_NUMPAD0..9
     if (vk < 256u) return static_cast<int>(vk);
     return 0;
@@ -306,12 +306,14 @@ void decode_xinput_gamepad_state(std::uint16_t w_buttons, std::uint8_t b_left_tr
     input.pad_ly = norm_axis(thumb_ly, kLeftDz);
     input.pad_rx = norm_axis(thumb_rx, kRightDz);
     input.pad_ry = norm_axis(thumb_ry, kRightDz);
-    input.pad_lt = (b_left_trigger > kTrigThresh)
-                       ? std::clamp(static_cast<float>(b_left_trigger - kTrigThresh) / (255.0f - kTrigThresh), 0.0f, 1.0f)
-                       : 0.0f;
-    input.pad_rt = (b_right_trigger > kTrigThresh)
-                       ? std::clamp(static_cast<float>(b_right_trigger - kTrigThresh) / (255.0f - kTrigThresh), 0.0f, 1.0f)
-                       : 0.0f;
+    input.pad_lt =
+        (b_left_trigger > kTrigThresh)
+            ? std::clamp(static_cast<float>(b_left_trigger - kTrigThresh) / (255.0f - kTrigThresh), 0.0f, 1.0f)
+            : 0.0f;
+    input.pad_rt =
+        (b_right_trigger > kTrigThresh)
+            ? std::clamp(static_cast<float>(b_right_trigger - kTrigThresh) / (255.0f - kTrigThresh), 0.0f, 1.0f)
+            : 0.0f;
 
     std::array<bool, 256> pad_vk_down{};
     std::array<bool, 256> pad_vk_mapped{};
@@ -608,8 +610,8 @@ void wl_ptr_button(void* data, wl_pointer*, std::uint32_t, std::uint32_t, std::u
 }
 
 #ifdef ISLWE_HAS_WAYLAND_RELATIVE_POINTER
-void wl_rel_ptr_motion(void* data, zwp_relative_pointer_v1*, std::uint32_t, std::uint32_t, wl_fixed_t dx,
-                       wl_fixed_t dy, wl_fixed_t dx_unaccel, wl_fixed_t dy_unaccel) {
+void wl_rel_ptr_motion(void* data, zwp_relative_pointer_v1*, std::uint32_t, std::uint32_t, wl_fixed_t dx, wl_fixed_t dy,
+                       wl_fixed_t dx_unaccel, wl_fixed_t dy_unaccel) {
     auto* st = static_cast<LinuxPlatformState*>(data);
     if (!st || !st->owner) return;
     auto& in = st->owner->mutable_input();
@@ -1111,7 +1113,8 @@ void Platform::poll_events() {
         dpi_scale_ = query_window_dpi_scale(static_cast<HWND>(handle_.native_window));
     }
 
-    // Poll XInput controller 0: thumbsticks, face/shoulder buttons & analog triggers through shared GamepadButtonMap (§17.1, AP7-A3)
+    // Poll XInput controller 0: thumbsticks, face/shoulder buttons & analog triggers through shared GamepadButtonMap
+    // (§17.1, AP7-A3)
     XINPUT_STATE xst{};
     if (XInputGetState(0, &xst) == ERROR_SUCCESS) {
         decode_xinput_gamepad_state(xst.Gamepad.wButtons, xst.Gamepad.bLeftTrigger, xst.Gamepad.bRightTrigger,
@@ -1362,7 +1365,8 @@ void Platform::set_mouse_capture(bool capture) {
                         ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
                 }
                 if (st->wl_rel_ptr_mgr && !st->wl_rel_ptr) {
-                    st->wl_rel_ptr = zwp_relative_pointer_manager_v1_get_relative_pointer(st->wl_rel_ptr_mgr, st->wl_ptr);
+                    st->wl_rel_ptr =
+                        zwp_relative_pointer_manager_v1_get_relative_pointer(st->wl_rel_ptr_mgr, st->wl_ptr);
                     if (st->wl_rel_ptr) {
                         zwp_relative_pointer_v1_add_listener(st->wl_rel_ptr, &get_wl_rel_ptr_listener(), st);
                     }
@@ -1464,9 +1468,8 @@ void Platform::set_fullscreen(bool fullscreen) {
         mi.cbSize = sizeof(mi);
         if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
             SetWindowLongW(hwnd, GWL_STYLE, static_cast<LONG>(windowed_style_ & ~WS_OVERLAPPEDWINDOW));
-            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
-                         mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
-                         SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                         mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         }
     } else {
         SetWindowLongW(hwnd, GWL_STYLE, static_cast<LONG>(windowed_style_ ? windowed_style_ : WS_OVERLAPPEDWINDOW));

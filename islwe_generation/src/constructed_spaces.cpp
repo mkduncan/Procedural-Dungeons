@@ -70,7 +70,8 @@ void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey ke
     bsp_split_3d(right, depth + 1, ctr, key, leaves);
 }
 
-// True BSP leaf face-contact predicate (§9.1.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0 none
+// True BSP leaf face-contact predicate (§9.1.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0
+// none
 int bsp_leaves_face_adjacent(const AabbMm& a, const AabbMm& b) noexcept {
     const std::int64_t ox = std::min(a.max.x, b.max.x) - std::max(a.min.x, b.min.x);
     const std::int64_t oy = std::min(a.max.y, b.max.y) - std::max(a.min.y, b.min.y);
@@ -169,21 +170,23 @@ std::vector<std::int32_t> compute_dominator_tree(std::size_t node_count, std::ui
         const std::size_t max_steps = node_count * 2u + 4u;
         while (f1 != f2 && guard < max_steps) {
             ++guard;
-            while (f1 >= 0 && f2 >= 0 && rpo_idx[static_cast<std::size_t>(f1)] > rpo_idx[static_cast<std::size_t>(f2)] &&
-                   guard < max_steps) {
+            while (f1 >= 0 && f2 >= 0 &&
+                   rpo_idx[static_cast<std::size_t>(f1)] > rpo_idx[static_cast<std::size_t>(f2)] && guard < max_steps) {
                 ++guard;
                 const std::int32_t nxt = idom[static_cast<std::size_t>(f1)];
-                if (nxt < 0 || nxt == f1 || rpo_idx[static_cast<std::size_t>(nxt)] >= rpo_idx[static_cast<std::size_t>(f1)]) {
+                if (nxt < 0 || nxt == f1 ||
+                    rpo_idx[static_cast<std::size_t>(nxt)] >= rpo_idx[static_cast<std::size_t>(f1)]) {
                     f1 = static_cast<std::int32_t>(entry);
                     break;
                 }
                 f1 = nxt;
             }
-            while (f1 >= 0 && f2 >= 0 && rpo_idx[static_cast<std::size_t>(f2)] > rpo_idx[static_cast<std::size_t>(f1)] &&
-                   guard < max_steps) {
+            while (f1 >= 0 && f2 >= 0 &&
+                   rpo_idx[static_cast<std::size_t>(f2)] > rpo_idx[static_cast<std::size_t>(f1)] && guard < max_steps) {
                 ++guard;
                 const std::int32_t nxt = idom[static_cast<std::size_t>(f2)];
-                if (nxt < 0 || nxt == f2 || rpo_idx[static_cast<std::size_t>(nxt)] >= rpo_idx[static_cast<std::size_t>(f2)]) {
+                if (nxt < 0 || nxt == f2 ||
+                    rpo_idx[static_cast<std::size_t>(nxt)] >= rpo_idx[static_cast<std::size_t>(f2)]) {
                     f2 = static_cast<std::int32_t>(entry);
                     break;
                 }
@@ -255,8 +258,8 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
                 }
                 // 3. Traverse dungeon edges permitted by (mask, dr)
                 for (const auto& e : plan.edges) {
-                    const bool gate_ok =
-                        !e.gated || (e.gate_bit < 4u && ((static_cast<std::uint32_t>(mask) & (1u << e.gate_bit)) != 0u));
+                    const bool gate_ok = !e.gated || (e.gate_bit < 4u &&
+                                                      ((static_cast<std::uint32_t>(mask) & (1u << e.gate_bit)) != 0u));
                     const bool water_ok = !e.requires_drained_water || (dr == 1);
                     if (!gate_ok || !water_ok) continue;
                     if (e.from == r) adj[s].push_back(encode(e.to, mask, dr));
@@ -425,7 +428,8 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
     plan.entry_room = 0u;
     for (std::uint32_t i = 0; i < n; ++i) {
         if (face_adj[i].empty()) continue;
-        if (face_adj[plan.entry_room].empty() || plan.rooms[i].bounds.min.z < plan.rooms[plan.entry_room].bounds.min.z ||
+        if (face_adj[plan.entry_room].empty() ||
+            plan.rooms[i].bounds.min.z < plan.rooms[plan.entry_room].bounds.min.z ||
             (plan.rooms[i].bounds.min.z == plan.rooms[plan.entry_room].bounds.min.z &&
              plan.rooms[i].bounds.min.y < plan.rooms[plan.entry_room].bounds.min.y)) {
             plan.entry_room = i;
@@ -677,33 +681,37 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, c
                 geo.fault = base_fault;
                 geo.rock_id = geology::sample_stratum(geo_ctx, sample_pos, geo.province, geo.intrusion, geo.fault);
                 const auto& rock = geology::rock_unit_by_id(geo.rock_id);
-                geo.effective_gsi = std::clamp<std::int32_t>(rock.base_gsi - (geo.fault.in_damage_zone ? 25 : 0), 15, 90);
+                geo.effective_gsi =
+                    std::clamp<std::int32_t>(rock.base_gsi - (geo.fault.in_damage_zone ? 25 : 0), 15, 90);
                 const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
-                geo.temperature_mK = static_cast<std::int32_t>(284'000LL + depth_m * geo.province.geothermal_grad_mK_per_m +
-                                                               geo.intrusion.thermal_plume_mK);
+                geo.temperature_mK = static_cast<std::int32_t>(
+                    284'000LL + depth_m * geo.province.geothermal_grad_mK_per_m + geo.intrusion.thermal_plume_mK);
                 geo.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
                     65535LL, static_cast<std::int64_t>(rock.porosity_u16) * (geo.fault.in_damage_zone ? 10LL : 1LL)));
-                geo.h2s_upwelling = (geo.regime == geology::DepthRegime::DeepPhreaticHypogene ||
-                                     geo.regime == geology::DepthRegime::AbyssalUltramafic ||
-                                     geo.intrusion.thermal_plume_mK > 6000);
+                geo.h2s_upwelling =
+                    (geo.regime == geology::DepthRegime::DeepPhreaticHypogene ||
+                     geo.regime == geology::DepthRegime::AbyssalUltramafic || geo.intrusion.thermal_plume_mK > 6000);
                 geo.ore = geology::dispatch_ore(geo_ctx, sample_pos, geo.regime, rock, geo.intrusion, geo.fault, false);
                 const auto cave = speleogenesis::sample_cave(geo_ctx, sample_pos, geo);
                 const auto hydro = hydrology::sample_hydrology(geo_ctx, sample_pos, geo, cave);
 
                 MineExtractionBlock blk{};
                 blk.center_mm = Vec3Mm{16'384 + off.x, 18'000 + off.y, 16'384 + off.z};
-                // J(b_k) = V_mineral - C_excavate(Mohs) - C_hoist(dist, lift) - C_shoring(GSI, span) - C_drainage(Q, AMD)
+                // J(b_k) = V_mineral - C_excavate(Mohs) - C_hoist(dist, lift) - C_shoring(GSI, span) - C_drainage(Q,
+                // AMD)
                 blk.mineral_value = geo.ore.present ? static_cast<std::int64_t>(geo.ore.grade_ppm) * 4LL : 0LL;
                 blk.excavate_cost = (rock.mohs_q16 * 1200LL) >> 16;
                 const std::int64_t lift_m = std::max<std::int64_t>(4LL, (mp.collar_mm.y - blk.center_mm.y) / 1000LL);
                 const std::int64_t hdist_m = std::max<std::int64_t>(2LL, (std::abs(off.x) + std::abs(off.z)) / 1000LL);
                 blk.hoist_cost = lift_m * 110LL + hdist_m * 45LL;
                 const std::int64_t span_m = 4LL + (hdist_m / 6LL);
-                blk.shoring_cost = std::max<std::int64_t>(200LL, span_m * std::max<std::int64_t>(50LL, (90 - geo.effective_gsi) * 18LL));
-                const std::int64_t q_water_cost =
-                    (hydro.has_standing_water ? 500LL : 0LL) + (hydro.has_river_channel ? 650LL : 0LL) +
-                    (hydro.is_phreatic_siphon ? 1600LL : 0LL);
-                blk.drainage_cost = q_water_cost + (geo.ore.amd_reactive ? 1400LL : 200LL) + (geo.permeability_u16 / 16);
+                blk.shoring_cost = std::max<std::int64_t>(
+                    200LL, span_m * std::max<std::int64_t>(50LL, (90 - geo.effective_gsi) * 18LL));
+                const std::int64_t q_water_cost = (hydro.has_standing_water ? 500LL : 0LL) +
+                                                  (hydro.has_river_channel ? 650LL : 0LL) +
+                                                  (hydro.is_phreatic_siphon ? 1600LL : 0LL);
+                blk.drainage_cost =
+                    q_water_cost + (geo.ore.amd_reactive ? 1400LL : 200LL) + (geo.permeability_u16 / 16);
                 blk.net_profit_j =
                     blk.mineral_value - blk.excavate_cost - blk.hoist_cost - blk.shoring_cost - blk.drainage_cost;
                 blk.mined = (blk.net_profit_j > 0);
@@ -790,8 +798,8 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D 
         const std::int64_t bdz = math::mul_q16(bridge_dir_q16.z, 3'500LL);
         const int side_pos = math::orient2d_mm(-rdx, -rdz, rdx, rdz, bdx, bdz);
         const int side_neg = math::orient2d_mm(-rdx, -rdz, rdx, rdz, -bdx, -bdz);
-        const std::int64_t dot_rb = math::mul_q16(river_dir_q16.x, bridge_dir_q16.x) +
-                                    math::mul_q16(river_dir_q16.z, bridge_dir_q16.z);
+        const std::int64_t dot_rb =
+            math::mul_q16(river_dir_q16.x, bridge_dir_q16.x) + math::mul_q16(river_dir_q16.z, bridge_dir_q16.z);
         const std::int64_t abs_dot = (dot_rb < 0) ? -dot_rb : dot_rb;
         // Bridge genuinely crosses opposite banks (strict opposite half-spaces) and is within ~15 deg of perpendicular
         h.bridge_perpendicular_to_river = (side_pos != 0 && side_pos == -side_neg && abs_dot <= 17'000LL);
@@ -862,8 +870,8 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
         bool placed = false;
         const std::size_t start_dir = pw[0] % kWalkDirs.size();
         for (int ring = 0; ring < 6 && !placed; ++ring) {
-            const std::int64_t step_mm = 5'600LL + static_cast<std::int64_t>(ring) * 2'600LL +
-                                         static_cast<std::int64_t>(pw[1] % 1'400u);
+            const std::int64_t step_mm =
+                5'600LL + static_cast<std::int64_t>(ring) * 2'600LL + static_cast<std::int64_t>(pw[1] % 1'400u);
             for (std::size_t d = 0; d < kWalkDirs.size() && !placed; ++d) {
                 const auto [dx, dz] = kWalkDirs[(start_dir + d) % kWalkDirs.size()];
                 const Vec3Mm anchor_pt = frontier[(pw[2] + static_cast<std::uint32_t>(d)) % frontier.size()];

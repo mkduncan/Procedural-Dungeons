@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 env:
   DETERMINISM_SEEDS: "42 108 777 2026 99999"
@@ -140,9 +140,11 @@ jobs:
           & "build\determinism\tests\islwe_tests\islwe_tests.exe" --skip-gpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "build\determinism\tests\islwe_tests\islwe_tests.exe" --gate 8 --skip-gpu
-          if ($LASTEXITCODE -ne 77) {
-            throw "Expected exit code 77 (SKIP_RETURN_CODE) for --gate 8 --skip-gpu, got $LASTEXITCODE"
+          $skipRc = $LASTEXITCODE
+          if ($skipRc -ne 77) {
+            throw "Expected exit code 77 (SKIP_RETURN_CODE) for --gate 8 --skip-gpu, got $skipRc"
           }
+          $global:LASTEXITCODE = 0
 
       - name: Run CLI, version/help, golden hashes, smoke, bench regression, replay, and negative-arg checks
         shell: pwsh
@@ -249,6 +251,7 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for invalid quality, got $LASTEXITCODE" }
           & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing replay, got $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
         shell: pwsh
@@ -296,6 +299,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hashes-windows-msvc
+          retention-days: 7
           path: |
             hashes-windows-msvc.txt
             bench-windows-msvc.json
@@ -505,6 +509,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hashes-linux-gcc
+          retention-days: 7
           path: |
             hashes-linux-gcc.txt
             bench-linux-gcc.json
@@ -668,6 +673,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hashes-linux-clang
+          retention-days: 7
           path: |
             hashes-linux-clang.txt
             bench-linux-clang.json
@@ -736,6 +742,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Dev \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_SANITIZE=ON \
             -DISLWE_BUILD_FUZZERS=ON
@@ -756,11 +764,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Clang 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
+      - name: Install Clang 18, libc++ 18, Ninja, CMake, and Vulkan/Wayland/XCB/ALSA headers
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 llvm-18 libclang-rt-18-dev ninja-build cmake \
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake \
             libvulkan-dev libwayland-dev libwayland-bin wayland-protocols \
             libxcb1-dev libasound2-dev glslang-tools python3
           clang++-18 --version
@@ -771,8 +779,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Dev \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
-            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fsanitize=thread -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fsanitize=thread" \
             -DISLWE_HEADLESS_ONLY=OFF \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build build/tsan
@@ -827,11 +835,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Clang 18, LLVM 18 coverage tools, Ninja, and CMake
+      - name: Install Clang 18, libc++ 18, LLVM 18 coverage tools, Ninja, and CMake
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 llvm-18 libclang-rt-18-dev ninja-build cmake python3
+            clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake python3
 
       - name: Configure and build headless suite with source-based coverage
         run: |
@@ -839,8 +847,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Dev \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
-            -DCMAKE_CXX_FLAGS="-O1 -g -fprofile-instr-generate -fcoverage-mapping" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -O1 -g -fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fprofile-instr-generate -fcoverage-mapping" \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_ENABLE_GPU_TESTS=OFF
           cmake --build build/coverage --target islwe_tests

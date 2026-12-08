@@ -73,8 +73,7 @@ int main(int argc, char** argv) try {
             std::cerr << "[FAIL] Gate " << gate_num << " (" << gate_name << ") executed 0 assertions!\n";
         }
         std::cout << "  -> Gate " << gate_num << " (" << gate_name << "): " << (a_run - f_run) << "/" << a_run
-                  << " assertions passed across " << sites_run << " distinct check sites (" << f_run
-                  << " failures)\n";
+                  << " assertions passed across " << sites_run << " distinct check sites (" << f_run << " failures)\n";
     };
 
     run_gate(1, "crypto_math_config", gate_1_crypto_math_config);

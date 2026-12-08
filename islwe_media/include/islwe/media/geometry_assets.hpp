@@ -87,11 +87,9 @@ using HermiteSdfFn = std::function<float(float x, float y, float z)>; // < 0 ins
 [[nodiscard]] std::vector<PackedRect> pack_skyline_rects(const std::vector<std::array<float, 2>>& sizes,
                                                          float pad = 0.004f);
 void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh);
-[[nodiscard]] std::string expand_lsystem_grammar(std::string_view axiom,
-                                                 const std::vector<std::pair<char, std::string>>& rules,
-                                                 int generations);
-void compute_screened_poisson_skinning(ProceduralMesh& mesh, const std::vector<Vec3Mm>& bones,
-                                       int iterations = 32);
+[[nodiscard]] std::string
+expand_lsystem_grammar(std::string_view axiom, const std::vector<std::pair<char, std::string>>& rules, int generations);
+void compute_screened_poisson_skinning(ProceduralMesh& mesh, const std::vector<Vec3Mm>& bones, int iterations = 32);
 
 // Returns all canonical addressable (AssetFamily, subject_id) recipes (§13.2)
 [[nodiscard]] const std::vector<SubjectRecipeId>& canonical_subject_recipes();

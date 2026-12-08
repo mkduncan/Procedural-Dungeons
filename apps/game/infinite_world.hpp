@@ -218,7 +218,8 @@ struct PortalAcousticPath {
 struct ChunkPlan;
 struct LocalEnvironmentSample;
 
-// Returns a 7-bit mask of active media::audio::AmbienceFamily values (0..6) for this chunk & environment (§14.1, AP6-D31)
+// Returns a 7-bit mask of active media::audio::AmbienceFamily values (0..6) for this chunk & environment (§14.1,
+// AP6-D31)
 [[nodiscard]] std::uint8_t select_active_ambience_mask(const ChunkPlan& plan,
                                                        const LocalEnvironmentSample& env) noexcept;
 
@@ -413,7 +414,8 @@ struct FpsControllerState {
     bool footstep_this_frame{false};
     std::uint16_t footstep_mat_id{0};
     bool footstep_wading{false};
-    std::int32_t footstep_db{44}; // Directly driven by PhysicsWorld::move_character (Stand 44 dB, Crouch 32 dB = -12 dB)
+    std::int32_t footstep_db{
+        44}; // Directly driven by PhysicsWorld::move_character (Stand 44 dB, Crouch 32 dB = -12 dB)
     float stride_accum_m{0.0f};
 
     // Damped spring-mass camera compression, head-bob & landing stagger
@@ -437,8 +439,9 @@ struct FpsControllerState {
     float stamina{100.0f};
     float breath_o2_s{45.0f};
     float lamp_oil{100.0f};
-    std::int32_t body_temp_uC{37'000'000}; // Authoritative core body temperature (micro-°C; 37000000 nominal, <35000000 chill, <33000000 hypothermia)
-    float body_temp_c{37.0f};              // Presentation mirror derived from body_temp_uC
+    std::int32_t body_temp_uC{37'000'000}; // Authoritative core body temperature (micro-°C; 37000000 nominal, <35000000
+                                           // chill, <33000000 hypothermia)
+    float body_temp_c{37.0f};   // Presentation mirror derived from body_temp_uC
     float wetness{0.0f};        // [0.100%] clothing water saturation
     float lantern_sway_x{0.0f}; // 2nd-order handheld lantern pendulum state
     float lantern_sway_vx{0.0f};
@@ -446,7 +449,8 @@ struct FpsControllerState {
     float lantern_sway_vy{0.0f};
     float dynamic_silt_turbidity{0.0f};
     bool lantern_lit{true};
-    bool safety_lamp_intact{true}; // Intact Davy gauze never ignites CH4; shattered lantern triggers deflagration (AP4-A2)
+    bool safety_lamp_intact{
+        true}; // Intact Davy gauze never ignites CH4; shattered lantern triggers deflagration (AP4-A2)
     float hammer_swing_phase{0.0f}; // 0 = idle, (0.1] = Windup -> Strike -> Recovery
     physics::CombatSwingState hammer_combat_state{};
     std::int64_t combat_clock_ms{0};
@@ -549,7 +553,8 @@ public:
 
     // Populates and consumes World channels Gcal, Phi, Gamma, Hcal, V, N, M, Psi, S, Rho, and SpatialAnchorChannel A
     void sync_chunk_to_world(world::World& w, ChunkCoord3D c);
-    // Applies persistent Dcal SDF edits, blazes, guidelines, sluices & doors to streamer (force_reset clears stale edits on load)
+    // Applies persistent Dcal SDF edits, blazes, guidelines, sluices & doors to streamer (force_reset clears stale
+    // edits on load)
     void sync_world_edits_from_dcal(const world::World& w, bool force_reset = false);
     void set_attached_world(world::World* w) noexcept {
         attached_world_ = w;
@@ -579,7 +584,9 @@ public:
                                               std::int32_t pulmonary_o2_ms, std::int32_t eye_offset_mm, bool grounded);
     [[nodiscard]] bool get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept;
     [[nodiscard]] std::vector<ChunkCoord3D> snapshot_visited_chunks() const;
-    [[nodiscard]] const physics::CharacterBody& authoritative_character_body() const noexcept { return auth_char_body_; }
+    [[nodiscard]] const physics::CharacterBody& authoritative_character_body() const noexcept {
+        return auth_char_body_;
+    }
 
     // Evaluates global rock SDF at arbitrary global integer millimetre coordinate
     [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm);
@@ -598,7 +605,8 @@ public:
     [[nodiscard]] std::array<float, 3> eval_local_collision_grad(float lx_m, float ly_m, float lz_m,
                                                                  StableId ignore_entity = {});
 
-    // Explicitly repositions authoritative integer-mm CharacterBody from local eye coords (e.g. CLI offset / QA move, 1.5)
+    // Explicitly repositions authoritative integer-mm CharacterBody from local eye coords (e.g. CLI offset / QA
+    // move, 1.5)
     void sync_authoritative_body_from_local(float lx_m, float ly_m, float lz_m, const FpsControllerState& ctrl);
 
     // Effective water surface height in chunk-local meters (relative to plan.coord.y) & exact global mm
@@ -703,7 +711,8 @@ public:
     void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz, float& lx_m, float& ly_m, float& lz_m,
                            bool synchronous_fill = true);
 
-    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1); preserves active state when preserve_state=true
+    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1); preserves active state when
+    // preserve_state=true
     void shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state = false);
 
     // Enqueues a non-blocking background mesh rebuild for a modified chunk (AP2-C19)
@@ -754,7 +763,8 @@ public:
     [[nodiscard]] float active_beacon_distance_m() const;
     [[nodiscard]] std::size_t explored_node_count() const;
     [[nodiscard]] std::vector<Vec3Mm> snapshot_explored_node_positions() const;
-    // Computes portal-graph acoustic propagation (path distance, bends, closed doors & listener-relative azimuth) (§14.2, AP6-D26/D27)
+    // Computes portal-graph acoustic propagation (path distance, bends, closed doors & listener-relative azimuth)
+    // (§14.2, AP6-D26/D27)
     [[nodiscard]] PortalAcousticPath estimate_portal_acoustic_path(float listener_lx, float listener_ly,
                                                                    float listener_lz, float listener_yaw,
                                                                    Vec3Mm source_global_mm);
@@ -819,8 +829,8 @@ private:
         std::map<std::string, std::array<float, 3>> anchors_m;
         std::uint8_t material_class{0};
 
-        [[nodiscard]] std::array<float, 3> anchor_or(std::string_view name,
-                                                     std::array<float, 3> fallback = {0.0f, 0.0f, 0.0f}) const noexcept {
+        [[nodiscard]] std::array<float, 3> anchor_or(std::string_view name, std::array<float, 3> fallback = {
+                                                                                0.0f, 0.0f, 0.0f}) const noexcept {
             if (auto it = anchors_m.find(std::string(name)); it != anchors_m.end()) return it->second;
             return fallback;
         }

@@ -141,9 +141,8 @@ void InfiniteWorldStreamer::sync_authoritative_body_from_local(float lx_m, float
                                       static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vy) * 1000.0)),
                                       static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vz) * 1000.0))};
     auth_char_body_.grounded = ctrl.grounded;
-    auth_char_body_.stamina_ms =
-        std::clamp<std::int32_t>(static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.stamina) * 100.0)), 0,
-                                 10'000);
+    auth_char_body_.stamina_ms = std::clamp<std::int32_t>(
+        static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.stamina) * 100.0)), 0, 10'000);
     auth_char_body_.pulmonary_o2_ms = std::clamp<std::int32_t>(
         static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.breath_o2_s) * 1000.0)), 0, 45'000);
     auth_char_body_.mantling = false;
@@ -236,11 +235,13 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         fly_in.wish_dir_z_q16 = static_cast<std::int32_t>(std::llround(std::clamp(nwz, -1.0f, 1.0f) * 65536.0f));
         physics::EnvironmentProbe empty_env{};
         physics::PhysicsWorld::move_character(auth_char_body_, fly_in, empty_env, nullptr, dt_ms);
-        const auto olp = mm_to_chunk_local_f(Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm}, cur_origin);
+        const auto olp = mm_to_chunk_local_f(
+            Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm}, cur_origin);
         lx_m = olp[0];
         ly_m = olp[1] + ctrl.eye_height_m;
         lz_m = olp[2];
-        last_synced_auth_feet_mm_ = Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm};
+        last_synced_auth_feet_mm_ =
+            Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm};
         ctrl.vx = static_cast<float>(auth_char_body_.vel_mm_s.x) * 0.001f;
         ctrl.vy = static_cast<float>(auth_char_body_.vel_mm_s.y) * 0.001f;
         ctrl.vz = static_cast<float>(auth_char_body_.vel_mm_s.z) * 0.001f;
@@ -302,8 +303,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         const auto wn = eval_local_collision_grad(fx_pre + ux_w * 0.60f, fy_pre + 1.0f, fz_pre + uz_w * 0.60f);
         const float horiz_n = det_hypot_f(wn[0], wn[2]);
         const float slope_rad = det_atan2_f(horiz_n, wn[1]);
-        wall_slope_deg = std::clamp<std::int32_t>(
-            static_cast<std::int32_t>(std::lround(slope_rad * (180.0f / kPiF))), 0, 180);
+        wall_slope_deg =
+            std::clamp<std::int32_t>(static_cast<std::int32_t>(std::lround(slope_rad * (180.0f / kPiF))), 0, 180);
     }
 
     // Build authoritative EnvironmentProbe including millrace / river / FlashFloodGrid surge currents
@@ -331,7 +332,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.body_temp_mC = ctrl.body_temp_uC / 1000;
     eprobe.enable_silt_out = attached_world_ ? attached_world_->Omega.rules.gameplay.enable_silt_out : true;
 
-    // Sample air-bell / chamber O2 directly from authoritative Hcal (SpatialGasGrid at R4, else HydroChamberNode) (AP4-D1, 2.1)
+    // Sample air-bell / chamber O2 directly from authoritative Hcal (SpatialGasGrid at R4, else HydroChamberNode)
+    // (AP4-D1, 2.1)
     std::int32_t ch_o2_permille = cp->gas_hazard ? 120 : 209;
     std::size_t active_ch_idx = SIZE_MAX;
     if (attached_world_ != nullptr) {
@@ -350,13 +352,14 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             ch_o2_permille = lr.o2_permille;
         }
     }
-    const bool head_in_air_bell =
-        cp->has_water && eval_local_sdf(fx_pre, fy_pre + ctrl.eye_height_m + 0.18f, fz_pre) < -0.22f &&
-        (fy_pre + ctrl.eye_height_m >= local_wy - 0.05f);
+    const bool head_in_air_bell = cp->has_water &&
+                                  eval_local_sdf(fx_pre, fy_pre + ctrl.eye_height_m + 0.18f, fz_pre) < -0.22f &&
+                                  (fy_pre + ctrl.eye_height_m >= local_wy - 0.05f);
     eprobe.in_sealed_air_bell = head_in_air_bell;
     eprobe.air_bell_o2_permille = ch_o2_permille;
 
-    // Add active FlashFloodGrid shallow-water velocity ON TOP OF river/millrace + surge_drag_mN (never wiping them, 2.4)
+    // Add active FlashFloodGrid shallow-water velocity ON TOP OF river/millrace + surge_drag_mN (never wiping
+    // them, 2.4)
     if (attached_world_ != nullptr) {
         if (auto sit = attached_world_->Hcal.surge_grids.find(phys_chunk);
             sit != attached_world_->Hcal.surge_grids.end() && sit->second.active) {
@@ -429,7 +432,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const bool was_in_water = ctrl.in_water;
     const std::int64_t pre_vy_mm_s = auth_char_body_.vel_mm_s.y;
 
-    // Step authoritative millimetre 6-mode character controller with exact integer-mm + binary64 collision SDF (§1.2, §11.1, 1.6)
+    // Step authoritative millimetre 6-mode character controller with exact integer-mm + binary64 collision SDF (§1.2,
+    // §11.1, 1.6)
     std::uint16_t last_floor_mat = ctrl.footstep_mat_id;
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
@@ -461,8 +465,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         }
     }
 
-    last_synced_auth_feet_mm_ =
-        Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm};
+    last_synced_auth_feet_mm_ = Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm, auth_char_body_.pos.z_mm};
 
     const float fx = static_cast<float>(auth_char_body_.pos.x_mm - cur_origin.x * kChunkExtentMm) * 0.001f;
     const float fy = static_cast<float>(auth_char_body_.pos.y_mm - cur_origin.y * kChunkExtentMm) * 0.001f;
@@ -525,10 +528,9 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     std::int32_t eff_silt_q16 = auth_char_body_.silt_turbidity_q16;
     if (attached_world_ != nullptr && eprobe.enable_silt_out) {
         if (auth_char_body_.silt_plume_triggered) {
-            const ChunkCoord3D ch_chunk =
-                (active_ch_idx < attached_world_->Hcal.chambers.size())
-                    ? attached_world_->Hcal.chambers[active_ch_idx].chunk
-                    : phys_chunk;
+            const ChunkCoord3D ch_chunk = (active_ch_idx < attached_world_->Hcal.chambers.size())
+                                              ? attached_world_->Hcal.chambers[active_ch_idx].chunk
+                                              : phys_chunk;
             simulation::RecordedCommand scmd{};
             scmd.command_type = "silt_disturb";
             scmd.chunk = ch_chunk;
@@ -586,11 +588,12 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         hydrothermal ? 28.5f : ((cp->archetype == ChunkArchetype::SubterraneanSettlement) ? 16.5f : 12.8f);
     const float water_temp_c = hydrothermal ? 26.0f : 9.2f;
     float radiant_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
-    const float ly_in_cp = (fy + ctrl.eye_height_m) + static_cast<float>((cur_origin.y - cur_cy) * kChunkExtentMm) * 0.001f;
+    const float ly_in_cp =
+        (fy + ctrl.eye_height_m) + static_cast<float>((cur_origin.y - cur_cy) * kChunkExtentMm) * 0.001f;
     for (const auto& lp : cp->lights) {
         if (lp.r > lp.b * 1.25f) {
-            const float d2 = (fx - lp.lx) * (fx - lp.lx) + (ly_in_cp - lp.ly) * (ly_in_cp - lp.ly) +
-                             (fz - lp.lz) * (fz - lp.lz);
+            const float d2 =
+                (fx - lp.lx) * (fx - lp.lx) + (ly_in_cp - lp.ly) * (ly_in_cp - lp.ly) + (fz - lp.lz) * (fz - lp.lz);
             if (d2 < 36.0f) {
                 radiant_kw += (lp.intensity * 1.35f) / (1.0f + 0.35f * d2);
             }
@@ -614,15 +617,15 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.submergence) * 1000.0)), 0LL, 1000LL);
     const std::int64_t wet_pm = std::clamp<std::int64_t>(
         static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.wetness) * 10.0)), 0LL, 1000LL);
-    const std::int64_t metabolic_uC_s = (sprint && wish_len > 0.1f) ? 45'000LL : (wish_len > 0.1f ? 22'000LL : 12'000LL);
+    const std::int64_t metabolic_uC_s =
+        (sprint && wish_len > 0.1f) ? 45'000LL : (wish_len > 0.1f ? 22'000LL : 12'000LL);
     const std::int64_t water_chill_uC_s =
         ctrl.in_water ? ((std::max<std::int64_t>(0LL, 24'000LL - water_temp_mC) * subm_pm * 48LL) / 10'000LL) : 0LL;
-    const std::int64_t evap_chill_uC_s =
-        (!ctrl.in_water)
-            ? ((((wet_pm * (8'000LL + wind_mm_s * 6LL)) / 1000LL) * std::max<std::int64_t>(0LL, 20'000LL - air_temp_mC) *
-                8LL) /
-               100'000'000LL)
-            : 0LL;
+    const std::int64_t evap_chill_uC_s = (!ctrl.in_water)
+                                             ? ((((wet_pm * (8'000LL + wind_mm_s * 6LL)) / 1000LL) *
+                                                 std::max<std::int64_t>(0LL, 20'000LL - air_temp_mC) * 8LL) /
+                                                100'000'000LL)
+                                             : 0LL;
     const std::int64_t warm_recov_uC_s =
         ((37'000'000LL - static_cast<std::int64_t>(ctrl.body_temp_uC)) * (45LL + (rad_mkw * 120LL) / 1000LL)) / 1000LL +
         rad_mkw * 18LL + metabolic_uC_s;
@@ -800,8 +803,9 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
             already_visited = (std::find(vc.begin(), vc.end(), cur_c) != vc.end());
         }
         if (!already_visited) {
-            dispatch_world_command(*attached_world_,
-                                   simulation::RecordedCommand{{}, "explore_chunk", cur_mm.x, cur_mm.y, cur_mm.z, 0, cur_c, {}});
+            dispatch_world_command(
+                *attached_world_,
+                simulation::RecordedCommand{{}, "explore_chunk", cur_mm.x, cur_mm.y, cur_mm.z, 0, cur_c, {}});
         }
     }
 
@@ -911,7 +915,8 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
             return st;
         }
         // Tier 1 macro portal-graph path guides fine explored-graph search (AP5-D4)
-        for (const auto& mc : macro.chunks) macro_corridor_set.insert(mc);
+        for (const auto& mc : macro.chunks)
+            macro_corridor_set.insert(mc);
     }
 
     // Find nearest explored nodes to player & breadcrumb

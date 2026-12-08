@@ -18,7 +18,8 @@ inline std::int32_t to_q16(float v) noexcept {
     return static_cast<std::int32_t>(std::clamp(std::llround(v * 65536.0f), -65536LL, 65536LL));
 }
 
-inline std::uint32_t lattice_hash(const PhiloxKey& pk, std::uint32_t salt, int gx, int gy, std::uint32_t channel) noexcept {
+inline std::uint32_t lattice_hash(const PhiloxKey& pk, std::uint32_t salt, int gx, int gy,
+                                  std::uint32_t channel) noexcept {
     PhiloxCounter ctr{static_cast<std::uint32_t>(gx), static_cast<std::uint32_t>(gy), salt, channel};
     return philox4x32_10(ctr, pk)[0];
 }
@@ -45,9 +46,9 @@ float periodic_grad_noise2(const PhiloxKey& pk, std::uint32_t salt, float u, flo
         const std::uint32_t h = lattice_hash(pk, salt, gx, gy, 0u);
         static constexpr std::array<float, 16> kGx = {
             1.0f,  0.9238795f,  0.7071068f,  0.3826834f,  0.0f, -0.3826834f, -0.7071068f, -0.9238795f,
-           -1.0f, -0.9238795f, -0.7071068f, -0.3826834f,  0.0f,  0.3826834f,  0.7071068f,  0.9238795f};
+            -1.0f, -0.9238795f, -0.7071068f, -0.3826834f, 0.0f, 0.3826834f,  0.7071068f,  0.9238795f};
         static constexpr std::array<float, 16> kGy = {
-            0.0f,  0.3826834f,  0.7071068f,  0.9238795f,  1.0f,  0.9238795f,  0.7071068f,  0.3826834f,
+            0.0f, 0.3826834f,  0.7071068f,  0.9238795f,  1.0f,  0.9238795f,  0.7071068f,  0.3826834f,
             0.0f, -0.3826834f, -0.7071068f, -0.9238795f, -1.0f, -0.9238795f, -0.7071068f, -0.3826834f};
         const std::size_t idx = h & 15u;
         return kGx[idx] * dx + kGy[idx] * dy;

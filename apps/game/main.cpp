@@ -82,8 +82,7 @@ inline float game_det_db_to_linear(std::int32_t delta_db) noexcept {
 
 // Synthesizes all 12 Coupled Procedural PBR Material Classes into a 4x3 GPU texture atlas (§13.3, AP6-D28, AP7-A2)
 void upload_game_pbr_atlas_12(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
-    const std::uint32_t tile =
-        (req_tile_size >= 256u) ? 256u : ((req_tile_size >= 128u) ? 128u : 64u);
+    const std::uint32_t tile = (req_tile_size >= 256u) ? 256u : ((req_tile_size >= 128u) ? 128u : 64u);
     const std::uint32_t atlas_w = tile * 4u;
     const std::uint32_t atlas_h = tile * 3u;
     std::vector<std::uint8_t> albedo_ao(static_cast<std::size_t>(atlas_w) * atlas_h * 4u, 255u);
@@ -146,8 +145,8 @@ PlaySfxBank build_play_sfx_bank(const WorldKey& wk) {
 
 void populate_play_ambience_bank(PlaySfxBank& b, const WorldKey& wk) {
     for (std::size_t i = 0; i < 7u; ++i) {
-        b.nhpp_ambiences[i] = media::audio::synthesize_nhpp_ambience(
-            wk, static_cast<media::audio::AmbienceFamily>(i), 2800u, 90u + static_cast<std::uint32_t>(i) * 11u);
+        b.nhpp_ambiences[i] = media::audio::synthesize_nhpp_ambience(wk, static_cast<media::audio::AmbienceFamily>(i),
+                                                                     2800u, 90u + static_cast<std::uint32_t>(i) * 11u);
     }
 }
 
@@ -669,7 +668,8 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
 
     if (in.keys_pressed[bind.key_blaze]) {
         if (in.keys[bind.key_sprint]) {
-            st.fps_ctrl.selected_blaze_symbol = static_cast<std::uint8_t>((st.fps_ctrl.selected_blaze_symbol + 1u) % 7u);
+            st.fps_ctrl.selected_blaze_symbol =
+                static_cast<std::uint8_t>((st.fps_ctrl.selected_blaze_symbol + 1u) % 7u);
             st.push_caption(std::string("[SURVEY] Selected chalk blaze symbol: ") +
                             runtime::InfiniteWorldStreamer::chalk_blaze_symbol_name(st.fps_ctrl.selected_blaze_symbol));
         } else if (streamer.place_chalk_blaze(st.lx, st.ly, st.lz, look_dx, look_dy, look_dz,
@@ -800,7 +800,8 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
             }
         }
         if (shown != nullptr) {
-            std::string note = shown->annotations.empty() ? std::string("Surveyed passages") : shown->annotations.front();
+            std::string note =
+                shown->annotations.empty() ? std::string("Surveyed passages") : shown->annotations.front();
             st.push_caption("[PARCHMENT MAP] " + std::to_string(shown->known_chunks.size()) + " surveyed sectors" +
                             (shown->contains_outdated_drift ? " (OUTDATED DRIFT)" : "") + " | " + note);
         } else {
@@ -849,7 +850,8 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
     if (in.keys_pressed[bind.key_crouch] || in.keys_pressed[bind.key_crawl]) st.qa_stance_override = false;
 
     mv.sprint = bind.toggle_sprint ? st.sprint_latched : in.keys[bind.key_sprint];
-    mv.crouch = st.qa_stance_override ? st.qa_crouch : (bind.toggle_crouch ? st.crouch_latched : in.keys[bind.key_crouch]);
+    mv.crouch =
+        st.qa_stance_override ? st.qa_crouch : (bind.toggle_crouch ? st.crouch_latched : in.keys[bind.key_crouch]);
     mv.crawl = st.qa_stance_override ? st.qa_crawl : (bind.toggle_crawl ? st.crawl_latched : in.keys[bind.key_crawl]);
     mv.jump = in.keys[bind.key_jump] || (bind.toggle_climb && st.climb_latched);
     return mv;
@@ -1168,8 +1170,8 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
                                                             24000 + danger_i / 2, danger_i, 7600u);
             mixer.play_stereo(audio::BusId::Music, audio::VoicePriority::Ambient, std::move(phr.pcm_stereo), 0.34f,
                               false);
-            st.music_timer_s = std::clamp(640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)),
-                                          6.2f, 8.6f);
+            st.music_timer_s =
+                std::clamp(640.0f / static_cast<float>(std::max<std::uint16_t>(60u, cprof.base_tempo_bpm)), 6.2f, 8.6f);
         }
     }
 
@@ -1241,10 +1243,9 @@ void render_play_frame(render::VulkanRenderer& vk, const render::RendererInitOpt
     const float fov_rad = std::clamp(st.user_settings.fov_deg, 55.0f, 105.0f) * (3.14159265f / 180.0f);
     const auto proj =
         render::make_vulkan_perspective(fov_rad, static_cast<float>(ropts.width) / static_cast<float>(ropts.height));
-    const auto view =
-        render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
-                             game_det_sin_f(st.fps_ctrl.camera_roll_rad), game_det_cos_f(st.fps_ctrl.camera_roll_rad),
-                             0.0f);
+    const auto view = render::make_look_at(r_lx, cam_y, r_lz, r_lx + look_dx, cam_y + look_dy, r_lz + look_dz,
+                                           game_det_sin_f(st.fps_ctrl.camera_roll_rad),
+                                           game_det_cos_f(st.fps_ctrl.camera_roll_rad), 0.0f);
     const auto mvp = render::mul_mat4(proj, view);
 
     render::RenderFrameDesc frame{};
@@ -1439,8 +1440,7 @@ int run_play(const tools::CliArgs& args) {
         const std::string raw_port = args.get("input-listen", "19777");
         std::int64_t port_i64 = 19777;
         if (raw_port != "true") {
-            std::from_chars_result pr =
-                std::from_chars(raw_port.data(), raw_port.data() + raw_port.size(), port_i64);
+            std::from_chars_result pr = std::from_chars(raw_port.data(), raw_port.data() + raw_port.size(), port_i64);
             if (pr.ec != std::errc{} || pr.ptr != raw_port.data() + raw_port.size() || port_i64 < 1 ||
                 port_i64 > 65535) {
                 std::cerr << "[islwe_game] Invalid --input-listen port (must be 1..65535): " << raw_port << "\n";
@@ -1645,9 +1645,8 @@ int run_play(const tools::CliArgs& args) {
             qctx.qa_crawl = &st.qa_crawl;
             qctx.on_caption = [&](const std::string& msg) { st.push_caption(msg); };
             qctx.on_hammer_tap = [&](bool hollow, float wall_m, float echo_m) {
-                auto tap = media::audio::synthesize_modal(w.Omega.world_key,
-                                                          media::audio::ModalPreset::HollowWallHammerTap,
-                                                          hollow ? wall_m : 3.6f, 260u);
+                auto tap = media::audio::synthesize_modal(
+                    w.Omega.world_key, media::audio::ModalPreset::HollowWallHammerTap, hollow ? wall_m : 3.6f, 260u);
                 mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, std::move(tap.pcm_mono), 0.85f, 0.0f,
                                 lp_cut);
                 mixer.trigger_echolocation_reflection(echo_m);
@@ -1757,25 +1756,27 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (args.has("help") || args.command == "help") {
-        std::cout << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
-                  << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-                  << "                  [--quality <low|medium|high|ultra>] [--mods-dir <dir>]\n"
-                  << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
-                  << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
-                  << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
-                  << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
-                  << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
-                  << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "
-                     "[--flicker-cap <0..8>]\n"
-                  << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
-                  << "                  [--smoke | --slice | --determinism-check | --verify-budgets | --hash-geometry | "
-                     "--inspect-presentation | --version]\n"
-                  << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n";
+        std::cout
+            << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
+            << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+            << "                  [--quality <low|medium|high|ultra>] [--mods-dir <dir>]\n"
+            << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
+            << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
+            << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
+            << "                  [--threads <n>] [--natural-voice] [--input-listen <port>]\n"
+            << "                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]\n"
+            << "                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] "
+               "[--flicker-cap <0..8>]\n"
+            << "                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]\n"
+            << "                  [--smoke | --slice | --determinism-check | --verify-budgets | --hash-geometry | "
+               "--inspect-presentation | --version]\n"
+            << "                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]\n";
         return 0;
     }
     const auto threads_res = args.try_get_i64("threads", 0);
     if (!threads_res || *threads_res < 0 || *threads_res > 64) {
-        return islwe::game::emit_game_cli_error(!threads_res ? threads_res.error().message : "threads must be in 0..64");
+        return islwe::game::emit_game_cli_error(!threads_res ? threads_res.error().message
+                                                             : "threads must be in 0..64");
     }
     const auto threads = static_cast<std::uint32_t>(*threads_res);
     if (args.has("replay-file")) return islwe::game::run_replay_file(args);

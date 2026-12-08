@@ -54,8 +54,8 @@ struct PakBuildResult {
                                                                 const ParserLimits& limits = {});
 
 // Deterministic .islwepak discovery, verification, validation & load-rank sorting (§19)
-[[nodiscard]] Result<std::vector<world::ModPackageManifest>>
-mount_mod_packages(const std::filesystem::path& mods_dir, const ParserLimits& limits = {});
+[[nodiscard]] Result<std::vector<world::ModPackageManifest>> mount_mod_packages(const std::filesystem::path& mods_dir,
+                                                                                const ParserLimits& limits = {});
 
 // Per-user writable data/save directory (never pollutes working directory; Part A §5)
 [[nodiscard]] std::filesystem::path default_user_data_dir();

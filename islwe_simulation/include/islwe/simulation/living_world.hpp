@@ -79,8 +79,8 @@ void emit_rumor(world::World& w, StableId origin_agent, StableId origin_faction,
 void step_epistemic_rumors(world::World& w, std::int64_t dt_ms);
 
 // Schedules a hold survey expedition charter along a chunk route (AP4-C7)
-[[nodiscard]] bool schedule_hold_expedition(world::World& w, std::size_t hold_index,
-                                            std::vector<ChunkCoord3D> route, std::int64_t duration_ticks = 60'000);
+[[nodiscard]] bool schedule_hold_expedition(world::World& w, std::size_t hold_index, std::vector<ChunkCoord3D> route,
+                                            std::int64_t duration_ticks = 60'000);
 
 // 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);

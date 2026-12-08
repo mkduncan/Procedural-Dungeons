@@ -399,7 +399,8 @@ private:
             auto val = parse_value(depth);
             if (!val) return val;
             if (!obj.emplace(std::move(*key), std::move(*val)).second) {
-                return std::unexpected(Error{FailureKind::InputValidationFailure, "duplicate object key", "parse_json"});
+                return std::unexpected(
+                    Error{FailureKind::InputValidationFailure, "duplicate object key", "parse_json"});
             }
             skip_ws();
             if (pos_ >= s_.size()) {

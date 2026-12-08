@@ -17,7 +17,7 @@ namespace islwe::persistence {
 inline constexpr std::array<std::uint8_t, 8> kFileMagicV2 = {'I', 'S', 'L', 'W', 'E', 'W', 'L', 'D'};
 inline constexpr std::uint32_t kContainerVersionV2 = 2u;
 inline constexpr std::uint32_t kEndianMarkerV2 = 0x01020304u;
-inline constexpr std::uint32_t kRecordMagicV2 = 0x32525749u; // ASCII "IWR2"
+inline constexpr std::uint32_t kRecordMagicV2 = 0x32525749u;    // ASCII "IWR2"
 inline constexpr std::uint32_t kRecordFlagSafeToSkip = 1u << 0; // §12.1.2 bit 0 = SafeToSkip
 
 // Deterministic non-zero default manifest & generator bundle hashes (§12.1.1)
@@ -149,7 +149,8 @@ struct RecoveryReport {
     std::size_t live_segment_count{0};
 };
 
-// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3, PLS3 with PLS1/PLS2 backward read)
+// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3, PLS3 with PLS1/PLS2 backward
+// read)
 struct PlayerStateSnapshot {
     QuantizedWorldPoint pos{};
     QuantizedWorldPoint auth_body_pos{}; // Authoritative CharacterBody integer-mm feet position (PLS3, 1.4)
@@ -245,10 +246,10 @@ public:
     [[nodiscard]] static Blake3Hash compute_world_checkpoint_hash(const std::vector<DirectoryEntryV2>& dir);
 
 private:
-    Result<SuperblockPayloadV2> commit_transaction_impl(const std::vector<SegmentWriteSpec>& segments,
-                                                        const std::vector<DirectoryEntryV2>& base_dir,
-                                                        const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones,
-                                                        int fault_after_phase);
+    Result<SuperblockPayloadV2>
+    commit_transaction_impl(const std::vector<SegmentWriteSpec>& segments,
+                            const std::vector<DirectoryEntryV2>& base_dir,
+                            const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones, int fault_after_phase);
     Result<std::vector<LoadedSegment>> read_all_live_segments_internal(bool preserve_unknown_safe_to_skip) const;
     Result<std::vector<std::uint8_t>> load_backing_bytes() const;
 

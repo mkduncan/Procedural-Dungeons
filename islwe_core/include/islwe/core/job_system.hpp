@@ -18,7 +18,8 @@
 
 namespace islwe {
 
-// Deterministic Worker Pool (§3.1) using std::jthread, exception propagation & ordered commit
+// Deterministic Worker Pool (§3.1) using std::jthread (when supported by stdlib), exception propagation & ordered
+// commit
 class JobSystem {
 public:
     static constexpr std::uint32_t kMaxWorkers = 32u;
@@ -69,7 +70,11 @@ public:
     [[nodiscard]] static std::uint32_t default_worker_count() noexcept;
 
 private:
+#if defined(__cpp_lib_jthread)
     void worker_loop(std::stop_token st);
+#else
+    void worker_loop();
+#endif
 
     std::uint32_t worker_count_{1};
     std::mutex mutex_;
@@ -78,7 +83,11 @@ private:
     std::deque<std::function<void()>> queue_;
     std::size_t active_tasks_{0};
     bool stopping_{false};
+#if defined(__cpp_lib_jthread)
     std::vector<std::jthread> workers_;
+#else
+    std::vector<std::thread> workers_;
+#endif
 };
 
 } // namespace islwe

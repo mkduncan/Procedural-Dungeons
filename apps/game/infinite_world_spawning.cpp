@@ -247,16 +247,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     }
 
     // 3. Hostile Subterranean Predators (§10.2 #12, §10.4, §11.2)
-    const bool spawn_stalker =
-        (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
-        ((gcx == 0 && gcy == 0 && gcz == -1) || (gcx == 0 && gcy == -2 && gcz == 0) ||
-         (!(gcx == 0 && gcy == 0 && gcz == 0) && !plan.has_water &&
-          keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 811u) < 0.42f));
+    const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
+                               ((gcx == 0 && gcy == 0 && gcz == -1) || (gcx == 0 && gcy == -2 && gcz == 0) ||
+                                (!(gcx == 0 && gcy == 0 && gcz == 0) && !plan.has_water &&
+                                 keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 811u) < 0.42f));
     const bool spawn_lurker =
         (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
-        ((gcx == 1 && gcy == 0 && gcz == 0) ||
-         (!(gcx == 0 && gcy == 0 && gcz == 0) && !spawn_stalker &&
-          keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 812u) < 0.36f));
+        ((gcx == 1 && gcy == 0 && gcz == 0) || (!(gcx == 0 && gcy == 0 && gcz == 0) && !spawn_stalker &&
+                                                keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 812u) < 0.36f));
     if (spawn_stalker || spawn_lurker) {
         WorldInteractiveEntity pred{};
         pred.id = StableId{0xF000ull, id_base + 80u};
@@ -319,10 +317,10 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         item.kind = (gcz == 0) ? InteractiveKind::CollectibleMap : InteractiveKind::CollectibleArtifact;
         item.name = (gcz == 0) ? "Surveyor's Parchment Map (Kappa)" : "Votive Sunless Medallion (Theta)";
         item.speech_or_lore =
-            (gcz == 0)
-                ? "Hand-drawn Delver chart showing nearby shafts, secret hollow walls & rumored east mine veins."
-                : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
-        item.pos_mm = item.base_mm = chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly + 0.52f, plan.hub_lz - 3.2f);
+            (gcz == 0) ? "Hand-drawn Delver chart showing nearby shafts, secret hollow walls & rumored east mine veins."
+                       : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
+        item.pos_mm = item.base_mm =
+            chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly + 0.52f, plan.hub_lz - 3.2f);
         item.radius_m = 0.35f;
         item.half_h_m = 0.30f;
         entities_.push_back(item);
@@ -341,7 +339,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(relic);
         }
 
-        // Spawn LockKeyPlan mechanisms (CounterweightLever, KeyRingEmblem, HydraulicSluiceWheel) from DungeonPlan (AP3-D1)
+        // Spawn LockKeyPlan mechanisms (CounterweightLever, KeyRingEmblem, HydraulicSluiceWheel) from DungeonPlan
+        // (AP3-D1)
         if (plan.has_dungeon_plan) {
             for (std::size_t li = 0; li < plan.dungeon_plan.lock_plan.placements.size(); ++li) {
                 const auto& lkp = plan.dungeon_plan.lock_plan.placements[li];
@@ -352,8 +351,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                     emb.kind = InteractiveKind::CollectibleArtifact;
                     emb.name = "Warden Gate Key-Ring Emblem (Bit " + std::to_string(lkp.gate_bit) + ")";
                     emb.speech_or_lore = "Non-consumable lock-and-key emblem placed inside the dominator pre-cut zone.";
-                    emb.pos_mm = emb.base_mm = chunk_local_f_to_mm(
-                        c, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f, plan.floor_ly + 0.42f, plan.hub_lz + 2.2f);
+                    emb.pos_mm = emb.base_mm =
+                        chunk_local_f_to_mm(c, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f,
+                                            plan.floor_ly + 0.42f, plan.hub_lz + 2.2f);
                     emb.radius_m = 0.35f;
                     emb.half_h_m = 0.30f;
                     entities_.push_back(emb);
@@ -362,7 +362,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
 
         if (!(gcx == 0 && gcy == 0 && gcz == 0)) {
-            // Spawn fair telegraphed traps matching DungeonPlan::rooms[].trap_telegraph (plate, dart embrasure, tripwire; AP3-A7)
+            // Spawn fair telegraphed traps matching DungeonPlan::rooms[].trap_telegraph (plate, dart embrasure,
+            // tripwire; AP3-A7)
             WorldInteractiveEntity trap{};
             trap.id = StableId{0xC300ull, id_base + 48u};
             trap.home_chunk = c;
@@ -371,8 +372,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             trap.name = "Bronze-Rimmed Stone Pressure Plate Trap";
             trap.speech_or_lore =
                 "Protrudes 35 mm above ashlar paving; crouch (C) to cross safely or press E to wedge with a piton!";
-            trap.pos_mm = trap.base_mm =
-                chunk_local_f_to_mm(c, plan.hub_lx - 2.8f, plan.floor_ly, plan.hub_lz + 3.6f);
+            trap.pos_mm = trap.base_mm = chunk_local_f_to_mm(c, plan.hub_lx - 2.8f, plan.floor_ly, plan.hub_lz + 3.6f);
             trap.radius_m = 0.68f;
             trap.half_h_m = 0.25f;
             entities_.push_back(trap);
@@ -391,15 +391,15 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 tr2.home_chunk = c;
                 tr2.kind = InteractiveKind::PressureTrap;
                 tr2.subtype = st_trap;
-                tr2.name = (st_trap == 1u) ? "Visible Bronze Wall Dart Embrasure Trap"
-                                           : "Audible Taut Tripwire Snare Trap";
+                tr2.name =
+                    (st_trap == 1u) ? "Visible Bronze Wall Dart Embrasure Trap" : "Audible Taut Tripwire Snare Trap";
                 tr2.speech_or_lore =
                     (st_trap == 1u)
                         ? "Recessed bronze firing slits with scorch/acid wear decals; crouch or disarm (E)!"
                         : "Glinting taut bronze tripwire humming in draft; crouch beneath or cut/wedge (E)!";
-                tr2.pos_mm = tr2.base_mm = chunk_local_f_to_mm(
-                    c, plan.hub_lx + (st_trap == 1u ? 3.2f : -3.4f), plan.floor_ly,
-                    plan.hub_lz + (st_trap == 1u ? 3.8f : -3.8f));
+                tr2.pos_mm = tr2.base_mm =
+                    chunk_local_f_to_mm(c, plan.hub_lx + (st_trap == 1u ? 3.2f : -3.4f), plan.floor_ly,
+                                        plan.hub_lz + (st_trap == 1u ? 3.8f : -3.8f));
                 tr2.radius_m = 0.62f;
                 tr2.half_h_m = 0.28f;
                 entities_.push_back(tr2);
@@ -421,29 +421,29 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             cart.name = "Riveted Ore Minecart";
             cart.speech_or_lore = "Rolls along the graded iron haulage rails on conserved momentum.";
             cart.pos_mm = cart.base_mm = chunk_local_f_to_mm(c, rail_lx, plan.floor_ly + 0.42f, plan.hub_lz - 1.8f);
-            cart.rail_min_mm = c.z * kChunkExtentMm +
-                               static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz - 5.2f) * 1000.0));
-            cart.rail_max_mm = c.z * kChunkExtentMm +
-                               static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
+            cart.rail_min_mm =
+                c.z * kChunkExtentMm +
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz - 5.2f) * 1000.0));
+            cart.rail_max_mm =
+                c.z * kChunkExtentMm +
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan.hub_lz + 5.2f) * 1000.0));
             cart.radius_m = 0.72f;
             cart.half_h_m = 0.55f;
             entities_.push_back(cart);
         }
 
         // Per-ore mineral assemblage drives collectible cobble name (§6.4, AP3-A9)
-        const std::string assemblage_name =
-            (plan.geo.ore.present && plan.geo.ore.assemblage != "none")
-                ? (std::string(plan.geo.ore.assemblage) + " Ore Cobble (3.0 kg)")
-                : std::string("Au-Ag-Quartz-Chalcopyrite Ore Cobble (3.0 kg)");
+        const std::string assemblage_name = (plan.geo.ore.present && plan.geo.ore.assemblage != "none")
+                                                ? (std::string(plan.geo.ore.assemblage) + " Ore Cobble (3.0 kg)")
+                                                : std::string("Au-Ag-Quartz-Chalcopyrite Ore Cobble (3.0 kg)");
         WorldInteractiveEntity ore{};
         ore.id = StableId{0xD100ull, id_base + 51u};
         ore.home_chunk = c;
         ore.kind = InteractiveKind::CollectibleOre;
         ore.name = assemblage_name;
-        ore.speech_or_lore = plan.geo.ore.present
-                                 ? ("Causal ore deposit: " + std::string(plan.geo.ore.logical_id) + " (" +
-                                    std::to_string(plan.geo.ore.grade_ppm) + " ppm).")
-                                 : std::string("High-grade hydrothermal vein specimen.");
+        ore.speech_or_lore = plan.geo.ore.present ? ("Causal ore deposit: " + std::string(plan.geo.ore.logical_id) +
+                                                     " (" + std::to_string(plan.geo.ore.grade_ppm) + " ppm).")
+                                                  : std::string("High-grade hydrothermal vein specimen.");
         ore.pos_mm = ore.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx - 2.4f, plan.floor_ly + 0.16f, plan.hub_lz + 1.6f);
         ore.radius_m = 0.32f;
@@ -456,7 +456,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             tool_rem.home_chunk = c;
             tool_rem.kind = InteractiveKind::CollectibleOil;
             tool_rem.name = "Abandoned Delver Lamp & Survey Kit";
-            tool_rem.speech_or_lore = "Left behind when this mine was abandoned (" + plan.mine_plan.abandonment_reason + ").";
+            tool_rem.speech_or_lore =
+                "Left behind when this mine was abandoned (" + plan.mine_plan.abandonment_reason + ").";
             tool_rem.pos_mm = tool_rem.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx + 2.6f, plan.floor_ly + 0.18f, plan.hub_lz + 2.2f);
             tool_rem.radius_m = 0.34f;
@@ -467,8 +468,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             ore_pile.home_chunk = c;
             ore_pile.kind = InteractiveKind::CollectibleOre;
             ore_pile.name = "Abandoned Ore Pile (" + assemblage_name + ")";
-            ore_pile.speech_or_lore = "Stacked near the drift collar before abandonment (" +
-                                      plan.mine_plan.abandonment_reason + ").";
+            ore_pile.speech_or_lore =
+                "Stacked near the drift collar before abandonment (" + plan.mine_plan.abandonment_reason + ").";
             ore_pile.pos_mm = ore_pile.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx - 2.9f, plan.floor_ly + 0.18f, plan.hub_lz - 2.4f);
             ore_pile.radius_m = 0.38f;

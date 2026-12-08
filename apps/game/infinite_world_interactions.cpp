@@ -42,7 +42,8 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
         simulation::SafetyLampReading lr{};
         sampled_auth_gas = try_sample_world_gas(lr);
         if (!sampled_auth_gas) {
-            // Auto-sync unvisited chunk into attached authoritative World::Hcal so live play never uses hardcoded fallbacks (1.12)
+            // Auto-sync unvisited chunk into attached authoritative World::Hcal so live play never uses hardcoded
+            // fallbacks (1.12)
             sync_chunk_to_world(*attached_world_, cur_origin);
             sampled_auth_gas = try_sample_world_gas(lr);
         }
@@ -87,11 +88,13 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
             std::int64_t peak_air = 0;
             for (const auto& ed : attached_world_->Hcal.conduits) {
                 if (ed.node_a == ch_i || ed.node_b == ch_i) {
-                    peak_air = std::max(peak_air, std::llabs(ed.last_air_flux_mL));
+                    peak_air =
+                        std::max<std::int64_t>(peak_air, static_cast<std::int64_t>(std::llabs(ed.last_air_flux_mL)));
                 }
             }
             if (peak_air > 0) {
-                out.wind_speed_mps = std::max(out.wind_speed_mps, std::min(8.5f, static_cast<float>(peak_air) * 0.0005f));
+                out.wind_speed_mps =
+                    std::max(out.wind_speed_mps, std::min(8.5f, static_cast<float>(peak_air) * 0.0005f));
             }
         }
     }
@@ -110,14 +113,13 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     }
 
     // Ambient cavern temperature derived directly from GeologySample::temperature_mK (§6.1, AP3-D7)
-    const float geo_temp_c =
-        std::clamp(static_cast<float>(cp->geo.temperature_mK - 273'150) * 0.001f, -5.0f, 120.0f);
+    const float geo_temp_c = std::clamp(static_cast<float>(cp->geo.temperature_mK - 273'150) * 0.001f, -5.0f, 120.0f);
     out.ambient_temp_c = geo_temp_c;
     const bool hydrothermal =
         (cp->geo.intrusion.thermal_plume_mK > 2000 || cp->archetype == ChunkArchetype::AbyssalVentChamber ||
          cp->archetype == ChunkArchetype::LavaTubeGallery);
-    out.water_temp_c = hydrothermal ? std::clamp(geo_temp_c + 4.0f, 18.0f, 95.0f)
-                                    : std::clamp(geo_temp_c - 3.2f, 4.0f, 45.0f);
+    out.water_temp_c =
+        hydrothermal ? std::clamp(geo_temp_c + 4.0f, 18.0f, 95.0f) : std::clamp(geo_temp_c - 3.2f, 4.0f, 45.0f);
     out.radiant_heat_kw = ctrl.lantern_lit ? 0.28f : 0.0f;
     for (const auto& lp : cp->lights) {
         if (lp.r > lp.b * 1.25f) {
@@ -141,14 +143,13 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     }
     std::lock_guard<std::mutex> lk(cache_mtx_);
     if (!sampled_auth_sf) {
-        const std::uint32_t shored =
-            chunk_shoring_count_.count(cur_origin) ? chunk_shoring_count_.at(cur_origin) : 0u;
+        const std::uint32_t shored = chunk_shoring_count_.count(cur_origin) ? chunk_shoring_count_.at(cur_origin) : 0u;
         if (chunk_collapsed_.count(cur_origin) && chunk_collapsed_.at(cur_origin)) {
             out.safety_factor = 1.85f + static_cast<float>(shored) * 0.60f;
         } else {
             const std::uint32_t bores = chunk_excavations_.count(cur_origin) ? chunk_excavations_.at(cur_origin) : 0u;
-            out.safety_factor =
-                std::clamp(base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
+            out.safety_factor = std::clamp(
+                base_sf + static_cast<float>(shored) * 0.60f - static_cast<float>(bores) * 0.42f, 0.75f, 4.50f);
         }
     }
     for (const auto& e : entities_) {
@@ -245,9 +246,8 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
             const std::int64_t dyg = end_mm.y - start_mm.y;
             const std::int64_t dzg = end_mm.z - start_mm.z;
             seg_len_mm = static_cast<std::int32_t>(std::min<std::int64_t>(
-                200'000LL, static_cast<std::int64_t>(
-                               isqrt128(wide_add(wide_add(wide_mul_i64(dxg, dxg), wide_mul_i64(dyg, dyg)),
-                                                 wide_mul_i64(dzg, dzg))))));
+                200'000LL, static_cast<std::int64_t>(isqrt128(wide_add(
+                               wide_add(wide_mul_i64(dxg, dxg), wide_mul_i64(dyg, dyg)), wide_mul_i64(dzg, dzg))))));
         } else {
             seg_len_mm = 1'000; // 1.0 m initial anchor tie-off
         }
@@ -281,8 +281,9 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
         dispatch_world_command(*attached_world_, std::move(gcmd));
     }
     if (out_status) {
-        const float rem_m = rope_remaining_mm ? (static_cast<float>(*rope_remaining_mm) * 0.001f)
-                                              : (static_cast<float>(std::max(0, 100'000 - total_guideline_paid_mm())) * 0.001f);
+        const float rem_m = rope_remaining_mm
+                                ? (static_cast<float>(*rope_remaining_mm) * 0.001f)
+                                : (static_cast<float>(std::max(0, 100'000 - total_guideline_paid_mm())) * 0.001f);
         char gbuf[160];
         std::snprintf(gbuf, sizeof(gbuf), "[GUIDELINE] Anchored steel piton (+%.1f m line, %.1f m remaining on coil)!",
                       static_cast<float>(seg_len_mm) * 0.001f, rem_m);
@@ -306,8 +307,10 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
         }
     }
     float az_deg = yaw * (180.0f / kPiF);
-    while (az_deg >= 360.0f) az_deg -= 360.0f;
-    while (az_deg < 0.0f) az_deg += 360.0f;
+    while (az_deg >= 360.0f)
+        az_deg -= 360.0f;
+    while (az_deg < 0.0f)
+        az_deg += 360.0f;
     const float inc_deg = pitch * (180.0f / kPiF);
     const ChunkCoord3D cur_origin = origin_chunk();
     const auto cp = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
@@ -492,16 +495,16 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                    best->kind == InteractiveKind::CollectibleMap || best->kind == InteractiveKind::CollectibleOre ||
                    best->kind == InteractiveKind::CollectibleOil) {
             best->active = false;
-            deferred_cmds.push_back(simulation::RecordedCommand{
-                {},
-                "entity_state",
-                static_cast<std::int64_t>(best->id.hi),
-                static_cast<std::int64_t>(best->id.lo),
-                0LL,
-                0LL,
-                best->home_chunk,
-                "collected@" + std::to_string(best->pos_mm.x) + "," + std::to_string(best->pos_mm.y) + "," +
-                    std::to_string(best->pos_mm.z)});
+            deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                "entity_state",
+                                                                static_cast<std::int64_t>(best->id.hi),
+                                                                static_cast<std::int64_t>(best->id.lo),
+                                                                0LL,
+                                                                0LL,
+                                                                best->home_chunk,
+                                                                "collected@" + std::to_string(best->pos_mm.x) + "," +
+                                                                    std::to_string(best->pos_mm.y) + "," +
+                                                                    std::to_string(best->pos_mm.z)});
             res.item_collected = true;
             res.prompt_or_status = "[ACQUIRED] " + best->name + " — " + best->speech_or_lore;
             if (ctrl) {
@@ -536,33 +539,38 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                                                                         best->speech_or_lore});
                 } else if (best->kind == InteractiveKind::CollectibleOre) {
                     ++ctrl->collected_ore;
-                    deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 6, 1, 0, 0, best->home_chunk, {}});
+                    deferred_cmds.push_back(
+                        simulation::RecordedCommand{{}, "pickup_good", 6, 1, 0, 0, best->home_chunk, {}});
                 } else {
                     ctrl->lamp_oil = 100.0f;
-                    deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 10, 1, 0, 0, best->home_chunk, {}});
+                    deferred_cmds.push_back(
+                        simulation::RecordedCommand{{}, "pickup_good", 10, 1, 0, 0, best->home_chunk, {}});
                 }
             }
         } else if (best->kind == InteractiveKind::HarvestableFlora) {
             best->active = false;
-            deferred_cmds.push_back(simulation::RecordedCommand{
-                {},
-                "entity_state",
-                static_cast<std::int64_t>(best->id.hi),
-                static_cast<std::int64_t>(best->id.lo),
-                0LL,
-                0LL,
-                best->home_chunk,
-                "harvested@" + std::to_string(best->pos_mm.x) + "," + std::to_string(best->pos_mm.y) + "," +
-                    std::to_string(best->pos_mm.z)});
+            deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                "entity_state",
+                                                                static_cast<std::int64_t>(best->id.hi),
+                                                                static_cast<std::int64_t>(best->id.lo),
+                                                                0LL,
+                                                                0LL,
+                                                                best->home_chunk,
+                                                                "harvested@" + std::to_string(best->pos_mm.x) + "," +
+                                                                    std::to_string(best->pos_mm.y) + "," +
+                                                                    std::to_string(best->pos_mm.z)});
             res.item_collected = true;
             res.prompt_or_status = "[HARVESTED] " + best->name + " — " + best->speech_or_lore;
             if (ctrl) {
                 ++ctrl->collected_flora;
                 ctrl->health_hp = std::min(100.0f, ctrl->health_hp + 15.0f);
                 ctrl->lamp_oil = std::min(100.0f, ctrl->lamp_oil + 20.0f);
-                deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 2, 2, 0, 0, best->home_chunk, {}});
-                deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 15, 1, 0, 0, best->home_chunk, {}});
-                deferred_cmds.push_back(simulation::RecordedCommand{{}, "pickup_good", 17, 1, 0, 0, best->home_chunk, {}});
+                deferred_cmds.push_back(
+                    simulation::RecordedCommand{{}, "pickup_good", 2, 2, 0, 0, best->home_chunk, {}});
+                deferred_cmds.push_back(
+                    simulation::RecordedCommand{{}, "pickup_good", 15, 1, 0, 0, best->home_chunk, {}});
+                deferred_cmds.push_back(
+                    simulation::RecordedCommand{{}, "pickup_good", 17, 1, 0, 0, best->home_chunk, {}});
             }
         } else {
             res.prompt_or_status = "[ECOLOGY] " + best->name + ": " + best->speech_or_lore;
@@ -582,12 +590,17 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
             std::lock_guard<std::mutex> lk(cache_mtx_);
             primary_d = sluice_target_deltas_[rebuild_water_chunk];
             const float coupled_d = primary_d * 0.65f;
-            if (sp->portal_n) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z - 1}] = coupled_d;
-            if (sp->portal_s) sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z + 1}] = coupled_d;
-            if (sp->portal_w) sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
-            if (sp->portal_e) sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
+            if (sp->portal_n)
+                sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z - 1}] = coupled_d;
+            if (sp->portal_s)
+                sluice_target_deltas_[ChunkCoord3D{sp->coord.x, sp->coord.y, sp->coord.z + 1}] = coupled_d;
+            if (sp->portal_w)
+                sluice_target_deltas_[ChunkCoord3D{sp->coord.x - 1, sp->coord.y, sp->coord.z}] = coupled_d;
+            if (sp->portal_e)
+                sluice_target_deltas_[ChunkCoord3D{sp->coord.x + 1, sp->coord.y, sp->coord.z}] = coupled_d;
         }
-        // Couple SluiceWheel directly into authoritative Hcal SluiceGate conduit & FlashFloodGrid surge (AP4-A1, AP4-D1, 2.2)
+        // Couple SluiceWheel directly into authoritative Hcal SluiceGate conduit & FlashFloodGrid surge (AP4-A1,
+        // AP4-D1, 2.2)
         if (attached_world_ != nullptr) {
             auto find_ch = [&]() -> std::uint32_t {
                 for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(attached_world_->Hcal.chambers.size()); ++i) {
@@ -826,17 +839,16 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
         if (record_defeated && attached_world_ != nullptr) {
             dispatch_world_command(*attached_world_,
-                                   simulation::RecordedCommand{
-                                       {},
-                                       "entity_state",
-                                       static_cast<std::int64_t>(defeated_id.hi),
-                                       static_cast<std::int64_t>(defeated_id.lo),
-                                       1LL,
-                                       0LL,
-                                       defeated_chunk,
-                                       "defeated@" + std::to_string(defeated_pos_mm.x) + "," +
-                                           std::to_string(defeated_pos_mm.y) + "," +
-                                           std::to_string(defeated_pos_mm.z)});
+                                   simulation::RecordedCommand{{},
+                                                               "entity_state",
+                                                               static_cast<std::int64_t>(defeated_id.hi),
+                                                               static_cast<std::int64_t>(defeated_id.lo),
+                                                               1LL,
+                                                               0LL,
+                                                               defeated_chunk,
+                                                               "defeated@" + std::to_string(defeated_pos_mm.x) + "," +
+                                                                   std::to_string(defeated_pos_mm.y) + "," +
+                                                                   std::to_string(defeated_pos_mm.z)});
         }
         if (melee_done) return out;
     }
@@ -865,9 +877,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             for (int sk = 0; sk < 8 && spark_particles_.size() < 96u; ++sk) {
                 const float a = static_cast<float>(sk) * 0.785f;
                 SparkBurstParticle sp{};
-                sp.pos_mm = Vec3Mm{pp.body.pos_mm.x - static_cast<std::int64_t>(std::llround(ux * 150.0)),
-                                   pp.body.pos_mm.y,
-                                   pp.body.pos_mm.z - static_cast<std::int64_t>(std::llround(uz * 150.0))};
+                sp.pos_mm =
+                    Vec3Mm{pp.body.pos_mm.x - static_cast<std::int64_t>(std::llround(ux * 150.0)), pp.body.pos_mm.y,
+                           pp.body.pos_mm.z - static_cast<std::int64_t>(std::llround(uz * 150.0))};
                 sp.vx = -ux * 2.2f + det_cos_f(a) * 2.4f;
                 sp.vy = 1.8f + (sk & 1) * 1.4f;
                 sp.vz = -uz * 2.2f + det_sin_f(a) * 2.4f;
@@ -929,9 +941,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
 
     // Emit incandescent flint / pyrite / crystal spark shower at hammer impact point
     {
-        const Vec3Mm hit_spark_mm = chunk_local_f_to_mm(cur_origin, cam_lx + ux * (first_hit_t - 0.08f),
-                                                        cam_ly + uy * (first_hit_t - 0.08f),
-                                                        cam_lz + uz * (first_hit_t - 0.08f));
+        const Vec3Mm hit_spark_mm =
+            chunk_local_f_to_mm(cur_origin, cam_lx + ux * (first_hit_t - 0.08f), cam_ly + uy * (first_hit_t - 0.08f),
+                                cam_lz + uz * (first_hit_t - 0.08f));
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (int sk = 0; sk < 10 && spark_particles_.size() < 96u; ++sk) {
             const float a = static_cast<float>(sk) * 0.6283f + first_hit_t;
@@ -970,9 +982,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     }
 
     if (excavate_rock) {
-        const Vec3Mm g_mm =
-            chunk_local_f_to_mm(cur_origin, cam_lx + ux * first_hit_t, cam_ly + uy * first_hit_t,
-                                cam_lz + uz * first_hit_t);
+        const Vec3Mm g_mm = chunk_local_f_to_mm(cur_origin, cam_lx + ux * first_hit_t, cam_ly + uy * first_hit_t,
+                                                cam_lz + uz * first_hit_t);
         const ChunkCoord3D hc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
         const Vec3Mm loc_mm{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
@@ -989,7 +1000,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         out.applied_center_mm = loc_mm;
         out.applied_radius_mm = carve.radius_mm;
 
-        // Record exact applied hammer carve delta in authoritative Dcal, degrade Rho span & check water breach (AP2-B7, AP4-A1/A4, AP5-B9)
+        // Record exact applied hammer carve delta in authoritative Dcal, degrade Rho span & check water breach (AP2-B7,
+        // AP4-A1/A4, AP5-B9)
         if (attached_world_ != nullptr) {
             simulation::RecordedCommand ecmd{};
             ecmd.command_type = "excavate";
@@ -1021,8 +1033,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             if (attached_world_ != nullptr) {
                 for (const auto& sp : attached_world_->Rho.spans) {
                     if (sp.chunk == hc) {
-                        out.post_strike_sf = std::min(out.post_strike_sf,
-                                                      static_cast<float>(sp.safety_factor_q16) / 65536.0f);
+                        out.post_strike_sf =
+                            std::min(out.post_strike_sf, static_cast<float>(sp.safety_factor_q16) / 65536.0f);
                         break;
                     }
                 }
@@ -1048,12 +1060,13 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             const float fl_ly = eval_chamber_floor_ly(*hplan, hit_hlp[0], hit_hlp[2]);
             const Vec3Mm talus_g_mm = chunk_local_f_to_mm(hc, hit_hlp[0], fl_ly, hit_hlp[2]);
 
-            // Paired volume-conserved DepositTalus floor scree recorded into Dcal alongside CarveSphere (AP2-B7, AP4-B5)
+            // Paired volume-conserved DepositTalus floor scree recorded into Dcal alongside CarveSphere (AP2-B7,
+            // AP4-B5)
             geometry::SdfEditDelta talus_ed{};
             talus_ed.kind = geometry::SdfEditKind::DepositTalus;
-            talus_ed.local_center_mm = Vec3Mm{floor_mod(talus_g_mm.x, kChunkExtentMm),
-                                              floor_mod(talus_g_mm.y, kChunkExtentMm),
-                                              floor_mod(talus_g_mm.z, kChunkExtentMm)};
+            talus_ed.local_center_mm =
+                Vec3Mm{floor_mod(talus_g_mm.x, kChunkExtentMm), floor_mod(talus_g_mm.y, kChunkExtentMm),
+                       floor_mod(talus_g_mm.z, kChunkExtentMm)};
             talus_ed.radius_mm = 1650;
             talus_ed.mat_id = 0;
             talus_ed.tick = carve.tick;
@@ -1136,10 +1149,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                           out.post_strike_sf);
             out.report = sbuf;
         } else {
-            const std::string ore_label =
-                (hplan->geo.ore.present && hplan->geo.ore.assemblage != "none")
-                    ? std::string(hplan->geo.ore.assemblage)
-                    : std::string("Au-Ag-Quartz-Chalcopyrite");
+            const std::string ore_label = (hplan->geo.ore.present && hplan->geo.ore.assemblage != "none")
+                                              ? std::string(hplan->geo.ore.assemblage)
+                                              : std::string("Au-Ag-Quartz-Chalcopyrite");
             out.report = out.yielded_ore ? ("[EXCAVATE] Excavated 1.15m bore & extracted " + ore_label + " Ore!")
                                          : "[EXCAVATE] Excavated 1.15m rock bore into persistent SparseChunkVolume!";
         }
@@ -1159,8 +1171,8 @@ void InfiniteWorldStreamer::throw_flare_or_stone(float cam_lx, float cam_ly, flo
                                                  float dir_z, bool is_flare) {
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
     ThrownProjectile p{};
-    p.pos_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx + (dir_x / dl) * 0.55f,
-                                   cam_ly - 0.12f + (dir_y / dl) * 0.55f, cam_lz + (dir_z / dl) * 0.55f);
+    p.pos_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx + (dir_x / dl) * 0.55f, cam_ly - 0.12f + (dir_y / dl) * 0.55f,
+                                   cam_lz + (dir_z / dl) * 0.55f);
     p.vx = (dir_x / dl) * 13.5f;
     p.vy = (dir_y / dl) * 13.5f + 1.8f;
     p.vz = (dir_z / dl) * 13.5f;
@@ -1359,8 +1371,7 @@ PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float li
         out.path_distance_m = direct_dist;
         const auto p = ensure_plan(start_c.x, start_c.y, start_c.z);
         if (direct_dist > 2.0f) {
-            const Vec3Mm mid_mm{(listener_mm.x + source_global_mm.x) / 2LL,
-                                (listener_mm.y + source_global_mm.y) / 2LL,
+            const Vec3Mm mid_mm{(listener_mm.x + source_global_mm.x) / 2LL, (listener_mm.y + source_global_mm.y) / 2LL,
                                 (listener_mm.z + source_global_mm.z) / 2LL};
             if (eval_world_sdf_global_mm(mid_mm) > 0.25f) {
                 out.portal_bends = 1;
@@ -1439,8 +1450,8 @@ PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float li
         if (cur.hops >= 5) continue;
         const auto p = ensure_plan(cur.c.x, cur.c.y, cur.c.z);
         if (!p) continue;
-        const std::array<bool, 6> open = {p->portal_w, p->portal_e, p->portal_down, p->portal_up, p->portal_n,
-                                          p->portal_s};
+        const std::array<bool, 6> open = {p->portal_w,  p->portal_e, p->portal_down,
+                                          p->portal_up, p->portal_n, p->portal_s};
         for (int dir = 0; dir < 6; ++dir) {
             if (!open[static_cast<std::size_t>(dir)]) continue;
             const ChunkCoord3D nxt{cur.c.x + kDirs[static_cast<std::size_t>(dir)].x,

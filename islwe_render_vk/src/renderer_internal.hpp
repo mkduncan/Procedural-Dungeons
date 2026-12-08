@@ -81,7 +81,7 @@ struct VulkanRenderer::Impl {
     VkCommandPool cmd_pool{VK_NULL_HANDLE};
     VkCommandBuffer cmd_buf{VK_NULL_HANDLE};
     VkFence render_fence{VK_NULL_HANDLE};
-    bool render_fence_in_flight{false}; // True ONLY after a successful vkQueueSubmit/2 until waited (D5)
+    bool render_fence_in_flight{false};   // True ONLY after a successful vkQueueSubmit/2 until waited (D5)
     VkFence upload_fence{VK_NULL_HANDLE}; // Dedicated fence for one-shot transfers instead of vkQueueWaitIdle (D13)
     VkSemaphore sem_avail{VK_NULL_HANDLE};
     VkSemaphore sem_done{VK_NULL_HANDLE};
@@ -248,9 +248,9 @@ struct VulkanRenderer::Impl {
     bool create_static_buffer(const void* data, VkDeviceSize byte_count, VkBufferUsageFlags usage, VkBufferRes& out) {
         if (!data || byte_count == 0u) return false;
         // Prefer direct DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT on iGPU/ReBAR, else stage into DEVICE_LOCAL.
-        constexpr VkMemoryPropertyFlags kDirectFlags =
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        constexpr VkMemoryPropertyFlags kDirectFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         if (create_buffer(byte_count, usage, kDirectFlags, out, true)) {
             std::memcpy(out.mapped, data, static_cast<std::size_t>(byte_count));
             vkUnmapMemory(device, out.memory);
@@ -412,8 +412,8 @@ struct VulkanRenderer::Impl {
         ci.arrayLayers = 6u;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ci.usage =
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         if (vkCreateImage(device, &ci, nullptr, &new_img) != VK_SUCCESS) return false;
         VkMemoryRequirements mr{};
         vkGetImageMemoryRequirements(device, new_img, &mr);
@@ -470,7 +470,8 @@ struct VulkanRenderer::Impl {
                 }
             }
         }
-        // Clear all 6 depth faces to 1.0f and leave in SHADER_READ_ONLY_OPTIMAL so shadow-off frames skip shadow passes.
+        // Clear all 6 depth faces to 1.0f and leave in SHADER_READ_ONLY_OPTIMAL so shadow-off frames skip shadow
+        // passes.
         VkCommandBuffer cb = begin_one_shot();
         if (!cb) {
             cleanup_new();

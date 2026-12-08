@@ -267,19 +267,20 @@ std::vector<float> synthesize_water(const WorldKey& key, float bubble_radius_mm,
         out[i] = (b0 + b1 + b2) * bed_gain * swell;
     }
 
-    // Poisson-timed upward-chirping Minnaert air bubbles f_b = 3.26 / r_b (3260 / r_mm Hz), r_b in [0.8, 5.5] mm (§14.1)
+    // Poisson-timed upward-chirping Minnaert air bubbles f_b = 3.26 / r_b (3260 / r_mm Hz), r_b in [0.8, 5.5] mm
+    // (§14.1)
     const float r_mm = std::clamp(bubble_radius_mm, 0.8f, 5.5f);
     const int base_bubbles = std::clamp(static_cast<int>(duration_ms / 160u), 3, 48);
     const int num_bubbles = base_bubbles + static_cast<int>(rng.next_u32() % 4u);
     for (int b = 0; b < num_bubbles; ++b) {
-        const float rb = (b == 0 && seed_ordinal == 0u)
-                             ? r_mm
-                             : std::clamp(r_mm * (0.55f + 0.95f * rng.next_unit()), 0.8f, 5.5f);
+        const float rb =
+            (b == 0 && seed_ordinal == 0u) ? r_mm : std::clamp(r_mm * (0.55f + 0.95f * rng.next_unit()), 0.8f, 5.5f);
         const float f0 = 3260.0f / rb;
         const std::size_t start =
             (b == 0 && seed_ordinal == 0u)
                 ? std::min<std::size_t>(n / 10u, 240u)
-                : static_cast<std::size_t>(rng.next_unit() * static_cast<float>(n - std::min<std::size_t>(n / 2u, 2400u)));
+                : static_cast<std::size_t>(rng.next_unit() *
+                                           static_cast<float>(n - std::min<std::size_t>(n / 2u, 2400u)));
         const std::size_t blen = std::min<std::size_t>(n - start, 3800u);
         const float amp = (b == 0 && seed_ordinal == 0u) ? 0.82f : (0.32f + 0.48f * rng.next_unit());
         float phase = 0.0f;
@@ -513,7 +514,8 @@ constexpr NhppFamilySpec nhpp_family_spec(AmbienceFamily family) noexcept {
     }
 }
 
-void stamp_grain(std::vector<float>& dst, std::size_t start_frame, const std::vector<float>& grain, float gain) noexcept {
+void stamp_grain(std::vector<float>& dst, std::size_t start_frame, const std::vector<float>& grain,
+                 float gain) noexcept {
     if (start_frame >= dst.size() || grain.empty()) return;
     const std::size_t count = std::min(grain.size(), dst.size() - start_frame);
     const std::size_t env_n = std::min<std::size_t>(96u, count / 4u);
@@ -568,7 +570,8 @@ std::vector<float> synthesize_nhpp_ambience(const WorldKey& key, AmbienceFamily 
     const std::size_t target_frames =
         std::max<std::size_t>(kFadeFrames * 2u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     const std::size_t pad_frames = target_frames + kFadeFrames;
-    const std::uint32_t pad_ms = static_cast<std::uint32_t>((pad_frames * 1000ull + kSampleRateHz - 1ull) / kSampleRateHz);
+    const std::uint32_t pad_ms =
+        static_cast<std::uint32_t>((pad_frames * 1000ull + kSampleRateHz - 1ull) / kSampleRateHz);
     const float pad_duration_s = static_cast<float>(pad_frames) / kFs;
 
     // 1. Subtle continuous physical cavern floor bed appropriate to each family

@@ -465,12 +465,17 @@ Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_t
 
     if (auto it = tbl.find("presentation.quality_tier"); it != tbl.end() && it->second.is_string()) {
         const std::string& q = it->second.as_string();
-        if (q == "low") apply_quality_tier(stack, QualityTier::Low);
-        else if (q == "medium") apply_quality_tier(stack, QualityTier::Medium);
-        else if (q == "high") apply_quality_tier(stack, QualityTier::High);
-        else if (q == "ultra") apply_quality_tier(stack, QualityTier::Ultra);
+        if (q == "low")
+            apply_quality_tier(stack, QualityTier::Low);
+        else if (q == "medium")
+            apply_quality_tier(stack, QualityTier::Medium);
+        else if (q == "high")
+            apply_quality_tier(stack, QualityTier::High);
+        else if (q == "ultra")
+            apply_quality_tier(stack, QualityTier::Ultra);
     }
-    if (auto it = tbl.find("presentation.locale"); it != tbl.end() && it->second.is_string() && !it->second.as_string().empty()) {
+    if (auto it = tbl.find("presentation.locale");
+        it != tbl.end() && it->second.is_string() && !it->second.as_string().empty()) {
         stack.presentation.locale = it->second.as_string();
     }
     recompute_hashes(stack);

@@ -39,7 +39,8 @@ struct InputState {
     float pad_lt{0.0f};
     float pad_rt{0.0f};
     bool pad_connected{false};
-    std::array<bool, 256> pad_keys_down{}; // Tracks VKs currently held by gamepad so release never sticks or clobbers keyboard (D4)
+    std::array<bool, 256>
+        pad_keys_down{}; // Tracks VKs currently held by gamepad so release never sticks or clobbers keyboard (D4)
     bool quit_requested{false};
 };
 
@@ -144,10 +145,10 @@ public:
     static constexpr std::uint16_t kEvAbs = 0x03u;
     static constexpr std::uint16_t kAbsX = 0x00u;
     static constexpr std::uint16_t kAbsY = 0x01u;
-    static constexpr std::uint16_t kAbsZ = 0x02u;  // Left Trigger
+    static constexpr std::uint16_t kAbsZ = 0x02u; // Left Trigger
     static constexpr std::uint16_t kAbsRx = 0x03u;
     static constexpr std::uint16_t kAbsRy = 0x04u;
-    static constexpr std::uint16_t kAbsRz = 0x05u; // Right Trigger
+    static constexpr std::uint16_t kAbsRz = 0x05u;     // Right Trigger
     static constexpr std::uint16_t kBtnSouth = 0x130u; // 304 (A / Cross)
     static constexpr std::uint16_t kBtnEast = 0x131u;  // 305 (B / Circle)
     static constexpr std::uint16_t kBtnNorth = 0x133u; // 307 (X / Square on Linux evdev)

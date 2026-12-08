@@ -84,7 +84,8 @@ struct PlayState {
     }
 
     void tick_captions(float dt_s) noexcept {
-        for (auto& c : caption_queue) c.age_s += dt_s;
+        for (auto& c : caption_queue)
+            c.age_s += dt_s;
         while (caption_queue.size() > 1u && caption_queue.front().age_s >= caption_queue.front().ttl_s) {
             caption_queue.erase(caption_queue.begin());
         }

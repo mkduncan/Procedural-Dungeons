@@ -421,9 +421,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
                                            frame.push.light_pos_radius[2], 0.10f, max_sh_r);
         spc.light_pos_maxr = {frame.push.light_pos_radius[0], frame.push.light_pos_radius[1],
                               frame.push.light_pos_radius[2], max_sh_r};
-        vkCmdPushConstants(s.cmd_buf, s.shadow_pipe_layout,
-                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                           sizeof(ShadowPushConstants), &spc);
+        vkCmdPushConstants(s.cmd_buf, s.shadow_pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(ShadowPushConstants), &spc);
         const VkDeviceSize off = 0;
         vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
         if (have_dyn) {
@@ -440,13 +439,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
 
     if (do_shadow_pass) {
         if (s.use_vk13_dynamic) {
-            s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+            s.transition_image_sync2(
+                s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 
             for (int f = 0; f < 6; ++f) {
                 auto d_att = vk_init<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -465,13 +463,12 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
                 s.pfn_end_rendering(s.cmd_buf);
             }
 
-            s.transition_image_sync2(s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
-                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            s.transition_image_sync2(
+                s.cmd_buf, s.shadow_cube_image, VK_IMAGE_ASPECT_DEPTH_BIT, 6u,
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         } else {
             for (int f = 0; f < 6; ++f) {
                 VkClearValue sh_clear{};
@@ -522,7 +519,8 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
                                0, sizeof(PushConstants), &frame.push);
             vkCmdBindVertexBuffers(s.cmd_buf, 1u, 1u, &s.instance_offset_vbo.buffer, &off);
 
-            // 2a. Vertex-only Depth Pre-Pass: primes Hi-Z so occluded cavern chunks & backfaces execute zero fragment ops.
+            // 2a. Vertex-only Depth Pre-Pass: primes Hi-Z so occluded cavern chunks & backfaces execute zero fragment
+            // ops.
             vkCmdBindPipeline(s.cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, s.depth_prepass_pipeline);
             emit_scene_draws();
 

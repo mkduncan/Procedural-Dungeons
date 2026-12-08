@@ -62,18 +62,18 @@ struct InputBindings {
 
     // Extended keyboard bindings (AP7-B10, AP8-A9, §19.3)
     std::uint8_t key_descend{'Q'};
-    std::uint8_t key_radar_zoom{0x09};    // Tab
-    std::uint8_t key_slice_down{0xDB};    // '[' (portable VK_OEM_4, never VK_LWIN 0x5B)
-    std::uint8_t key_slice_up{0xDD};      // ']' (portable VK_OEM_6, never VK_APPS 0x5D)
+    std::uint8_t key_radar_zoom{0x09}; // Tab
+    std::uint8_t key_slice_down{0xDB}; // '[' (portable VK_OEM_4, never VK_LWIN 0x5B)
+    std::uint8_t key_slice_up{0xDD};   // ']' (portable VK_OEM_6, never VK_APPS 0x5D)
     std::uint8_t key_craft_1{'1'};
     std::uint8_t key_craft_2{'2'};
     std::uint8_t key_craft_3{'3'};
     std::uint8_t key_craft_4{'4'};
-    std::uint8_t key_quicksave{0x74};     // F5
-    std::uint8_t key_quickload{0x78};     // F9
+    std::uint8_t key_quicksave{0x74}; // F5
+    std::uint8_t key_quickload{0x78}; // F9
     std::uint8_t key_mouse_capture{'M'};
     std::uint8_t key_parchment_map{'P'};
-    std::uint8_t key_pause{0x1B};         // Esc
+    std::uint8_t key_pause{0x1B}; // Esc
 
     // Mouse button bindings (0=None, 1=LMB, 2=RMB, 3=MMB) (§19.3, AP8-A9)
     std::uint8_t mouse_btn_hammer{1};

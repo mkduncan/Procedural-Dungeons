@@ -119,11 +119,10 @@ Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t def
             if (c < '0' || c > '9') all_digits = false;
         }
         if (all_digits && !has_hex_alpha) {
-            return std::unexpected(
-                Error{FailureKind::InputValidationFailure,
-                      "ambiguous 32-digit all-decimal seed for --" + std::string(key) +
-                          ": prefix with 0x for 128-bit hex or pass a <=20-digit decimal uint64",
-                      "CliArgs"});
+            return std::unexpected(Error{FailureKind::InputValidationFailure,
+                                         "ambiguous 32-digit all-decimal seed for --" + std::string(key) +
+                                             ": prefix with 0x for 128-bit hex or pass a <=20-digit decimal uint64",
+                                         "CliArgs"});
         }
     }
     if (has_hex_prefix || raw.size() == 32u) {
@@ -138,10 +137,9 @@ Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t def
             padded.append(hex);
             auto bytes = hex_decode(padded);
             if (!bytes || bytes->size() != 16u) {
-                return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                             "invalid 128-bit hex seed for --" + std::string(key) + ": '" +
-                                                 std::string(raw) + "'",
-                                             "CliArgs"});
+                return std::unexpected(Error{
+                    FailureKind::InputValidationFailure,
+                    "invalid 128-bit hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'", "CliArgs"});
             }
             Seed128 out{};
             std::copy(bytes->begin(), bytes->end(), out.begin());
@@ -433,8 +431,8 @@ Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uin
         if (comp_len > static_cast<std::uint64_t>(body_end - off)) {
             return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated payload", "verify_islwepak"});
         }
-        auto dec = persistence::framed_lz_block_decompress(
-            data.subspan(off, static_cast<std::size_t>(comp_len)), static_cast<std::size_t>(raw_len), limits);
+        auto dec = persistence::framed_lz_block_decompress(data.subspan(off, static_cast<std::size_t>(comp_len)),
+                                                           static_cast<std::size_t>(raw_len), limits);
         if (!dec) return std::unexpected(dec.error());
         off += static_cast<std::size_t>(comp_len);
         m.entry_paths.push_back(*val);

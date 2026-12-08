@@ -156,10 +156,10 @@ SdfGraph::NodeId SdfGraph::add_box(Vec3Mm center_mm, Vec3Mm half_extents_mm) {
     n.has_bounds = true;
     const std::int64_t r_min = std::min({n.b.x, n.b.y, n.b.z});
     const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
-    n.lb_scale_q16 = static_cast<std::int32_t>(
-        wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(r_min)), 16),
-                   wide_from_u64(static_cast<std::uint64_t>(r_max)))
-            .lo);
+    n.lb_scale_q16 =
+        static_cast<std::int32_t>(wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(r_min)), 16),
+                                             wide_from_u64(static_cast<std::uint64_t>(r_max)))
+                                      .lo);
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -176,10 +176,10 @@ SdfGraph::NodeId SdfGraph::add_ellipsoid(Vec3Mm center_mm, Vec3Mm radii_mm) {
     n.has_bounds = true;
     const std::int64_t r_min = std::min({n.b.x, n.b.y, n.b.z});
     const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
-    n.lb_scale_q16 = static_cast<std::int32_t>(
-        wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(r_min)), 16),
-                   wide_from_u64(static_cast<std::uint64_t>(r_max)))
-            .lo);
+    n.lb_scale_q16 =
+        static_cast<std::int32_t>(wide_div_u(wide_shl(wide_from_u64(static_cast<std::uint64_t>(r_min)), 16),
+                                             wide_from_u64(static_cast<std::uint64_t>(r_max)))
+                                      .lo);
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -513,12 +513,15 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
     for (std::uint32_t i = 0; i < n.sweep_count; ++i) {
         const SweepSegFrame& f = sweep_frames_[n.sweep_offset + i];
         // Fast conservative Chebyshev AABB check before 128-bit Euclidean distance
-        const std::int64_t cdx =
-            (p.x < f.seg_bounds.min.x) ? (f.seg_bounds.min.x - p.x) : ((p.x > f.seg_bounds.max.x) ? (p.x - f.seg_bounds.max.x) : 0LL);
-        const std::int64_t cdy =
-            (p.y < f.seg_bounds.min.y) ? (f.seg_bounds.min.y - p.y) : ((p.y > f.seg_bounds.max.y) ? (p.y - f.seg_bounds.max.y) : 0LL);
-        const std::int64_t cdz =
-            (p.z < f.seg_bounds.min.z) ? (f.seg_bounds.min.z - p.z) : ((p.z > f.seg_bounds.max.z) ? (p.z - f.seg_bounds.max.z) : 0LL);
+        const std::int64_t cdx = (p.x < f.seg_bounds.min.x)
+                                     ? (f.seg_bounds.min.x - p.x)
+                                     : ((p.x > f.seg_bounds.max.x) ? (p.x - f.seg_bounds.max.x) : 0LL);
+        const std::int64_t cdy = (p.y < f.seg_bounds.min.y)
+                                     ? (f.seg_bounds.min.y - p.y)
+                                     : ((p.y > f.seg_bounds.max.y) ? (p.y - f.seg_bounds.max.y) : 0LL);
+        const std::int64_t cdz = (p.z < f.seg_bounds.min.z)
+                                     ? (f.seg_bounds.min.z - p.z)
+                                     : ((p.z > f.seg_bounds.max.z) ? (p.z - f.seg_bounds.max.z) : 0LL);
         const std::int64_t cheb = std::max({cdx, cdy, cdz});
         const std::int64_t cheb_lb = (n.profile == PassageProfile::PhreaticTube) ? cheb : ((cheb * 4LL) / 10LL);
         if (cheb_lb >= best) {
@@ -684,9 +687,10 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     case SdfNodeKind::Capsule: {
         const Vec3Mm pa{p.x - n.a.x, p.y - n.a.y, p.z - n.a.z};
         const Vec3Mm ba{n.b.x - n.a.x, n.b.y - n.a.y, n.b.z - n.a.z};
-        const std::uint64_t m_cap = static_cast<std::uint64_t>(iabs64(pa.x)) | static_cast<std::uint64_t>(iabs64(pa.y)) |
-                                    static_cast<std::uint64_t>(iabs64(pa.z)) | static_cast<std::uint64_t>(iabs64(ba.x)) |
-                                    static_cast<std::uint64_t>(iabs64(ba.y)) | static_cast<std::uint64_t>(iabs64(ba.z));
+        const std::uint64_t m_cap =
+            static_cast<std::uint64_t>(iabs64(pa.x)) | static_cast<std::uint64_t>(iabs64(pa.y)) |
+            static_cast<std::uint64_t>(iabs64(pa.z)) | static_cast<std::uint64_t>(iabs64(ba.x)) |
+            static_cast<std::uint64_t>(iabs64(ba.y)) | static_cast<std::uint64_t>(iabs64(ba.z));
         std::int64_t h_q16 = 0;
         if (m_cap <= 1'000'000ull) {
             const std::int64_t baba64 = ba.x * ba.x + ba.y * ba.y + ba.z * ba.z;
@@ -768,7 +772,8 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         return eval_sweep(n, p, upper_bound_mm, pruned_count);
 
     case SdfNodeKind::Union: {
-        // Exact conservative lower-bound pruning (§4.2, AP2-B16): evaluate closer child first, skip farther if LB >= best
+        // Exact conservative lower-bound pruning (§4.2, AP2-B16): evaluate closer child first, skip farther if LB >=
+        // best
         NodeId first = n.child_a;
         NodeId second = n.child_b;
         std::int64_t lb_first = node_lower_bound_mm(first, p);

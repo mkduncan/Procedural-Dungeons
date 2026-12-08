@@ -75,8 +75,8 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
 
     // 1. Tectonic Fault Strain Accumulation & MicroTremor Events (§6.3, AP3-A1)
     // Scale strain rate by gameplay.seismic_rate_u16 (32768 == 1.0x nominal) and dt_ms (50 ms = 1 nominal tick).
-    const std::int64_t seismic_scale_q16 = std::max<std::int64_t>(
-        0LL, static_cast<std::int64_t>(w.Omega.rules.gameplay.seismic_rate_u16) * 2LL);
+    const std::int64_t seismic_scale_q16 =
+        std::max<std::int64_t>(0LL, static_cast<std::int64_t>(w.Omega.rules.gameplay.seismic_rate_u16) * 2LL);
     for (auto& fs : w.Rho.fault_strains) {
         if (fs.threshold_q16 <= 0) fs.threshold_q16 = 65536LL;
         // Deterministic per-fault strain increment per nominal 50 ms tick derived from world_key + fault_id
@@ -177,13 +177,13 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             const std::int64_t r_mm = std::clamp<std::int64_t>(sp.span_mm / 3, 900LL, 3200LL);
             world::StateProposal prop{};
             prop.proposer_id = sp.id.is_null() ? StableId{0ull, static_cast<std::uint64_t>(i)} : sp.id;
-            prop.scope_id = StableId{static_cast<std::uint64_t>(sp.chunk.x),
-                                     static_cast<std::uint64_t>(sp.chunk.z) ^ (static_cast<std::uint64_t>(sp.chunk.y) << 32)};
+            prop.scope_id =
+                StableId{static_cast<std::uint64_t>(sp.chunk.x),
+                         static_cast<std::uint64_t>(sp.chunk.z) ^ (static_cast<std::uint64_t>(sp.chunk.y) << 32)};
             prop.priority = 1000u;
             prop.sequence = static_cast<std::uint64_t>(i);
-            prop.conflict_aabb = AabbMm{
-                Vec3Mm{sp.center_mm.x - r_mm, sp.center_mm.y - r_mm, sp.center_mm.z - r_mm},
-                Vec3Mm{sp.center_mm.x + r_mm, sp.center_mm.y + r_mm, sp.center_mm.z + r_mm}};
+            prop.conflict_aabb = AabbMm{Vec3Mm{sp.center_mm.x - r_mm, sp.center_mm.y - r_mm, sp.center_mm.z - r_mm},
+                                        Vec3Mm{sp.center_mm.x + r_mm, sp.center_mm.y + r_mm, sp.center_mm.z + r_mm}};
             prop.exclusive_spatial = true;
             prop.payload_tag = "Dcal.RoofCollapse";
             proposals.push_back(std::move(prop));
@@ -195,13 +195,13 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
             const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);
             const std::int64_t lz_mm = floor_mod(sp.center_mm.z, kChunkExtentMm);
-            w.Dcal.sdf_edits[sp.chunk].push_back(geometry::SdfEditDelta{
-                geometry::SdfEditKind::CarveSphere, Vec3Mm{lx_mm, ly_mm, lz_mm}, Vec3Mm{}, 650, 0, 0,
-                w.Omega.now.ticks});
-            w.Dcal.sdf_edits[sp.chunk].push_back(geometry::SdfEditDelta{
-                geometry::SdfEditKind::DepositTalus,
-                Vec3Mm{lx_mm, std::max<std::int64_t>(1000LL, ly_mm - 1800LL), lz_mm}, Vec3Mm{}, 650, 0, 0,
-                w.Omega.now.ticks});
+            w.Dcal.sdf_edits[sp.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
+                                                                        Vec3Mm{lx_mm, ly_mm, lz_mm}, Vec3Mm{}, 650, 0,
+                                                                        0, w.Omega.now.ticks});
+            w.Dcal.sdf_edits[sp.chunk].push_back(
+                geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus,
+                                       Vec3Mm{lx_mm, std::max<std::int64_t>(1000LL, ly_mm - 1800LL), lz_mm}, Vec3Mm{},
+                                       650, 0, 0, w.Omega.now.ticks});
             w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
                                  sp.center_mm, "Deep-crustal hoop-stress rockburst spall");
             auto& psi = w.Psi.chunks[sp.chunk];
@@ -228,7 +228,8 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             w.Theta.append_event(w.Omega.now, world::WorldEventType::RoofCollapse, sp.id, StableId{}, sp.chunk,
                                  sp.center_mm, "Hoek-Brown roof collapse (SF < 1.00)");
 
-            // Volume-conserved paired breakout CarveSphere (ceiling arch) + DepositTalus (floor rubble) in Dcal (§8.3.1, AP4-B5)
+            // Volume-conserved paired breakout CarveSphere (ceiling arch) + DepositTalus (floor rubble) in Dcal
+            // (§8.3.1, AP4-B5)
             const std::int32_t r_mm = std::clamp<std::int32_t>(sp.span_mm / 3, 900, 3200);
             const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
             const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);

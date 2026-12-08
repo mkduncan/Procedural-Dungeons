@@ -97,14 +97,15 @@ MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkC
     return res;
 }
 
-LocalPathResult NavigationRuntime::find_local_path_3d(
-    Vec3Mm start_mm, Vec3Mm goal_mm, std::uint8_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
-    std::int64_t water_y_mm, std::size_t max_expansions, const ResidentChunkFn& is_chunk_resident,
-    const std::vector<ChunkCoord3D>* macro_corridor) {
+LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm,
+                                                      std::uint8_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
+                                                      std::int64_t water_y_mm, std::size_t max_expansions,
+                                                      const ResidentChunkFn& is_chunk_resident,
+                                                      const std::vector<ChunkCoord3D>* macro_corridor) {
     LocalPathResult res{};
     if (!sdf_mm_fn || agent_capability_mask == 0u) return res;
-    constexpr std::int64_t kCellMm = 512LL;   // 512 mm local 3D voxel cell (§11.2)
-    constexpr int kMaxDropCells = 4;          // <= 2.048 m safe drop without Fly/Climb/Swim
+    constexpr std::int64_t kCellMm = 512LL; // 512 mm local 3D voxel cell (§11.2)
+    constexpr int kMaxDropCells = 4;        // <= 2.048 m safe drop without Fly/Climb/Swim
 
     auto to_cell = [](Vec3Mm p) -> GridCell {
         return GridCell{floor_div(p.x, kCellMm), floor_div(p.y, kCellMm), floor_div(p.z, kCellMm)};
@@ -138,10 +139,8 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
     }
 
     const bool can_walk = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Walk)) != 0u;
-    const bool can_crawl =
-        (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Crawl)) != 0u;
-    const bool can_climb =
-        (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Climb)) != 0u;
+    const bool can_crawl = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Crawl)) != 0u;
+    const bool can_climb = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Climb)) != 0u;
     const bool can_swim = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Swim)) != 0u;
     const bool can_dive = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Dive)) != 0u;
     const bool can_fly = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Fly)) != 0u;
@@ -236,9 +235,9 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
 
     // 6 cardinal moves + 4 diagonal 1-cell step-ups + 4 diagonal 1-cell step-downs for stairs, ramps & ledges
     static constexpr int kMoves[14][3] = {
-        {1, 0, 0},  {-1, 0, 0}, {0, 0, 1},  {0, 0, -1}, // Horizontal
-        {0, 1, 0},  {0, -1, 0},                         // Pure vertical (climb/swim/fly/drop)
-        {1, 1, 0},  {-1, 1, 0}, {0, 1, 1},  {0, 1, -1}, // 1-cell step-up (stairs / ledges)
+        {1, 0, 0},  {-1, 0, 0},  {0, 0, 1},  {0, 0, -1}, // Horizontal
+        {0, 1, 0},  {0, -1, 0},                          // Pure vertical (climb/swim/fly/drop)
+        {1, 1, 0},  {-1, 1, 0},  {0, 1, 1},  {0, 1, -1}, // 1-cell step-up (stairs / ledges)
         {1, -1, 0}, {-1, -1, 0}, {0, -1, 1}, {0, -1, -1} // 1-cell step-down (stairs / safe ledges)
     };
 
@@ -287,15 +286,15 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
 
             if (!free_3d) {
                 if (horiz && d[1] == 0) {
-                    // Horizontal ground/crawl move: must have walk/crawl/climb and solid floor support (no mid-air bridge!)
+                    // Horizontal ground/crawl move: must have walk/crawl/climb and solid floor support (no mid-air
+                    // bridge!)
                     if (!can_walk && !can_crawl && !can_climb) continue;
                     fdepth = floor_depth_cells(nb, support_reach);
                     if (fdepth < 0) continue;
                     if (!can_climb) {
                         const int cur_fd = floor_depth_cells(cur.c, support_reach);
                         if (cur_fd >= 0) {
-                            const std::int64_t rise_mm =
-                                find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
+                            const std::int64_t rise_mm = find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
                             if (rise_mm > kMaxWalkStepUpMm) continue;
                         }
                     }
@@ -309,12 +308,12 @@ LocalPathResult NavigationRuntime::find_local_path_3d(
                     if (!can_climb) {
                         const int cur_fd = floor_depth_cells(cur.c, support_reach);
                         if (cur_fd < 0) continue;
-                        const std::int64_t rise_mm =
-                            find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
+                        const std::int64_t rise_mm = find_floor_y_mm(nb, fdepth) - find_floor_y_mm(cur.c, cur_fd);
                         if (rise_mm > kMaxWalkStepUpMm) continue;
                     }
                 } else if (horiz && d[1] < 0) {
-                    // 1-cell step-down (stairs/safe drop): requires walk/crawl/climb, clear horizontal entry & landing within drop limit
+                    // 1-cell step-down (stairs/safe drop): requires walk/crawl/climb, clear horizontal entry & landing
+                    // within drop limit
                     if (!can_walk && !can_crawl && !can_climb) continue;
                     if (sample_cell_sdf(GridCell{nb.x, cur.c.y, nb.z}) >= -100LL) continue;
                     if (!can_climb) {

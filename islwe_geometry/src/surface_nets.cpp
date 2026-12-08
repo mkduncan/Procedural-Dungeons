@@ -26,12 +26,12 @@ struct CubeFaceDesc {
     int e[4];
 };
 inline constexpr CubeFaceDesc kCubeFaces[6] = {
-    {{0, 1, 3, 2}, {0, 5, 1, 4}}, // z = 0
-    {{4, 5, 7, 6}, {2, 7, 3, 6}}, // z = 1
-    {{0, 1, 5, 4}, {0, 9, 2, 8}}, // y = 0
+    {{0, 1, 3, 2}, {0, 5, 1, 4}},   // z = 0
+    {{4, 5, 7, 6}, {2, 7, 3, 6}},   // z = 1
+    {{0, 1, 5, 4}, {0, 9, 2, 8}},   // y = 0
     {{2, 3, 7, 6}, {1, 11, 3, 10}}, // y = 1
-    {{0, 2, 6, 4}, {4, 10, 6, 8}}, // x = 0
-    {{1, 3, 7, 5}, {5, 11, 7, 9}}, // x = 1
+    {{0, 2, 6, 4}, {4, 10, 6, 8}},  // x = 0
+    {{1, 3, 7, 5}, {5, 11, 7, 9}},  // x = 1
 };
 
 // Compile-time table: true iff cube sign mask has >= 2 topological edge components or any checkerboard face.
@@ -41,7 +41,8 @@ constexpr std::array<std::uint8_t, 256> make_mask_may_split_table() noexcept {
         bool ambiguous_face = false;
         std::uint8_t uf[12]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
         auto find_r = [&](std::uint8_t a) noexcept -> std::uint8_t {
-            while (uf[a] != a) a = uf[a];
+            while (uf[a] != a)
+                a = uf[a];
             return a;
         };
         auto unite = [&](std::uint8_t a, std::uint8_t b) noexcept {
@@ -368,7 +369,8 @@ SurfaceNetMesh extract_chunk_surface(
                 if (kMaskMaySplit[mask] != 0u) {
                     std::uint8_t uf[12]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
                     auto find_r = [&](std::uint8_t a) noexcept -> std::uint8_t {
-                        while (uf[a] != a) a = uf[a];
+                        while (uf[a] != a)
+                            a = uf[a];
                         return a;
                     };
                     auto unite = [&](int a, int b) noexcept {
@@ -495,9 +497,10 @@ SurfaceNetMesh extract_chunk_surface(
                             max_rel_mm)};
                     const Vec3Mm v_global_mm{cell_origin_mm.x + v_rel_mm.x, cell_origin_mm.y + v_rel_mm.y,
                                              cell_origin_mm.z + v_rel_mm.z};
-                    const Vec3f v_pos{static_cast<float>(static_cast<double>(v_global_mm.x - chunk_origin_mm.x) * 0.001),
-                                      static_cast<float>(static_cast<double>(v_global_mm.y - chunk_origin_mm.y) * 0.001),
-                                      static_cast<float>(static_cast<double>(v_global_mm.z - chunk_origin_mm.z) * 0.001)};
+                    const Vec3f v_pos{
+                        static_cast<float>(static_cast<double>(v_global_mm.x - chunk_origin_mm.x) * 0.001),
+                        static_cast<float>(static_cast<double>(v_global_mm.y - chunk_origin_mm.y) * 0.001),
+                        static_cast<float>(static_cast<double>(v_global_mm.z - chunk_origin_mm.z) * 0.001)};
 
                     const float vrx = v_rel.x * inv_delta;
                     const float vry = v_rel.y * inv_delta;
@@ -584,10 +587,8 @@ SurfaceNetMesh extract_chunk_surface(
     //     reconnect both face contours around the back (vA1 == vA2 && vB1 == vB2), inserting two
     //     distinct face-contour midpoint vertices so every mesh edge is strictly 2-manifold (§4.4).
     auto pack_pinch_key = [](int edge_axis, int gx, int gy, int gz, int side) noexcept -> std::uint64_t {
-        return (static_cast<std::uint64_t>(edge_axis & 3) << 40) |
-               (static_cast<std::uint64_t>(side & 3) << 36) |
-               (static_cast<std::uint64_t>(gx & 0x3FF) << 24) |
-               (static_cast<std::uint64_t>(gy & 0x3FF) << 12) |
+        return (static_cast<std::uint64_t>(edge_axis & 3) << 40) | (static_cast<std::uint64_t>(side & 3) << 36) |
+               (static_cast<std::uint64_t>(gx & 0x3FF) << 24) | (static_cast<std::uint64_t>(gy & 0x3FF) << 12) |
                static_cast<std::uint64_t>(gz & 0x3FF);
     };
     std::unordered_map<std::uint64_t, std::uint32_t> pinch_mids;
@@ -615,10 +616,10 @@ SurfaceNetMesh extract_chunk_surface(
         auto face_edge_pt = [&](int slot) -> Vec3f {
             const int e = kCubeFaces[fB].e[slot];
             const int c0 = kCubeEdges[e][0], c1 = kCubeEdges[e][1];
-            const float d0 = corners[cidx(base_bx + kCornerOff[c0][0], base_by + kCornerOff[c0][1],
-                                          base_bz + kCornerOff[c0][2])];
-            const float d1 = corners[cidx(base_bx + kCornerOff[c1][0], base_by + kCornerOff[c1][1],
-                                          base_bz + kCornerOff[c1][2])];
+            const float d0 =
+                corners[cidx(base_bx + kCornerOff[c0][0], base_by + kCornerOff[c0][1], base_bz + kCornerOff[c0][2])];
+            const float d1 =
+                corners[cidx(base_bx + kCornerOff[c1][0], base_by + kCornerOff[c1][1], base_bz + kCornerOff[c1][2])];
             const float denom = d0 - d1;
             const float t = (std::fabs(denom) > 1e-7f) ? std::clamp(d0 / denom, 0.0f, 1.0f) : 0.5f;
             return Vec3f{(static_cast<float>(kCornerOff[c0][0]) +
@@ -643,8 +644,8 @@ SurfaceNetMesh extract_chunk_surface(
                                   clamp_or_zero(p_rel.z, cf.axis == 2)};
             const Vec3Mm v_global_mm{cell_origin_mm.x + v_rel_mm.x, cell_origin_mm.y + v_rel_mm.y,
                                      cell_origin_mm.z + v_rel_mm.z};
-            const Vec3f grad = grad_grid_rel(base_bx, base_by, base_bz, p_rel.x * inv_delta, p_rel.y * inv_delta,
-                                             p_rel.z * inv_delta);
+            const Vec3f grad =
+                grad_grid_rel(base_bx, base_by, base_bz, p_rel.x * inv_delta, p_rel.y * inv_delta, p_rel.z * inv_delta);
             const float g_len = std::max(len3(grad), 1e-5f);
             const Vec3f nrm{-grad.x / g_len, -grad.y / g_len, -grad.z / g_len};
             SurfaceMaterialSample ms{};
@@ -670,20 +671,32 @@ SurfaceNetMesh extract_chunk_surface(
         const std::uint32_t vF2 = add_face_mid_vert(s2a, s2b);
         auto bind_slot = [&](int slot, std::uint32_t mid_v) {
             if (cf.axis == 2) { // XY face at (x, y, z)
-                if (slot == 0) pinch_mids[pack_pinch_key(0, cf.x, cf.y, cf.z, 1)] = mid_v;
-                else if (slot == 1) pinch_mids[pack_pinch_key(1, cf.x + 1, cf.y, cf.z, 0)] = mid_v;
-                else if (slot == 2) pinch_mids[pack_pinch_key(0, cf.x, cf.y + 1, cf.z, 3)] = mid_v;
-                else pinch_mids[pack_pinch_key(1, cf.x, cf.y, cf.z, 2)] = mid_v;
+                if (slot == 0)
+                    pinch_mids[pack_pinch_key(0, cf.x, cf.y, cf.z, 1)] = mid_v;
+                else if (slot == 1)
+                    pinch_mids[pack_pinch_key(1, cf.x + 1, cf.y, cf.z, 0)] = mid_v;
+                else if (slot == 2)
+                    pinch_mids[pack_pinch_key(0, cf.x, cf.y + 1, cf.z, 3)] = mid_v;
+                else
+                    pinch_mids[pack_pinch_key(1, cf.x, cf.y, cf.z, 2)] = mid_v;
             } else if (cf.axis == 1) { // XZ face at (x, y, z)
-                if (slot == 0) pinch_mids[pack_pinch_key(0, cf.x, cf.y, cf.z, 2)] = mid_v;
-                else if (slot == 1) pinch_mids[pack_pinch_key(2, cf.x + 1, cf.y, cf.z, 3)] = mid_v;
-                else if (slot == 2) pinch_mids[pack_pinch_key(0, cf.x, cf.y, cf.z + 1, 0)] = mid_v;
-                else pinch_mids[pack_pinch_key(2, cf.x, cf.y, cf.z, 1)] = mid_v;
+                if (slot == 0)
+                    pinch_mids[pack_pinch_key(0, cf.x, cf.y, cf.z, 2)] = mid_v;
+                else if (slot == 1)
+                    pinch_mids[pack_pinch_key(2, cf.x + 1, cf.y, cf.z, 3)] = mid_v;
+                else if (slot == 2)
+                    pinch_mids[pack_pinch_key(0, cf.x, cf.y, cf.z + 1, 0)] = mid_v;
+                else
+                    pinch_mids[pack_pinch_key(2, cf.x, cf.y, cf.z, 1)] = mid_v;
             } else { // YZ face at (x, y, z)
-                if (slot == 0) pinch_mids[pack_pinch_key(1, cf.x, cf.y, cf.z, 1)] = mid_v;
-                else if (slot == 1) pinch_mids[pack_pinch_key(2, cf.x, cf.y + 1, cf.z, 0)] = mid_v;
-                else if (slot == 2) pinch_mids[pack_pinch_key(1, cf.x, cf.y, cf.z + 1, 3)] = mid_v;
-                else pinch_mids[pack_pinch_key(2, cf.x, cf.y, cf.z, 2)] = mid_v;
+                if (slot == 0)
+                    pinch_mids[pack_pinch_key(1, cf.x, cf.y, cf.z, 1)] = mid_v;
+                else if (slot == 1)
+                    pinch_mids[pack_pinch_key(2, cf.x, cf.y + 1, cf.z, 0)] = mid_v;
+                else if (slot == 2)
+                    pinch_mids[pack_pinch_key(1, cf.x, cf.y, cf.z + 1, 3)] = mid_v;
+                else
+                    pinch_mids[pack_pinch_key(2, cf.x, cf.y, cf.z, 2)] = mid_v;
             }
         };
         bind_slot(s1a, vF1);
@@ -766,8 +779,8 @@ SurfaceNetMesh extract_chunk_surface(
         vc.x = 0.25f * (q0.x + q1.x + q2.x + q3.x);
         vc.y = 0.25f * (q0.y + q1.y + q2.y + q3.y);
         vc.z = 0.25f * (q0.z + q1.z + q2.z + q3.z);
-        const Vec3f cn = norm3(Vec3f{q0.nx + q1.nx + q2.nx + q3.nx, q0.ny + q1.ny + q2.ny + q3.ny,
-                                     q0.nz + q1.nz + q2.nz + q3.nz});
+        const Vec3f cn =
+            norm3(Vec3f{q0.nx + q1.nx + q2.nx + q3.nx, q0.ny + q1.ny + q2.ny + q3.ny, q0.nz + q1.nz + q2.nz + q3.nz});
         vc.nx = cn.x;
         vc.ny = cn.y;
         vc.nz = cn.z;
@@ -849,17 +862,17 @@ SurfaceNetMesh extract_chunk_surface(
                 for (int u = 1; u <= N; ++u) {
                     // X-boundary plane: +Y and +Z edges
                     if ((corners[cidx(ec + 1, u + 1, v + 1)] < 0.0f) != (corners[cidx(ec + 1, u + 2, v + 1)] < 0.0f)) {
-                        emit_edge_skirt(get_cell_edge_vert(b_plane, u, v - 1, 7),
-                                        get_cell_edge_vert(b_plane, u, v, 5), b_plane == 0);
+                        emit_edge_skirt(get_cell_edge_vert(b_plane, u, v - 1, 7), get_cell_edge_vert(b_plane, u, v, 5),
+                                        b_plane == 0);
                     }
                     if ((corners[cidx(ec + 1, u + 1, v + 1)] < 0.0f) != (corners[cidx(ec + 1, u + 1, v + 2)] < 0.0f)) {
-                        emit_edge_skirt(get_cell_edge_vert(b_plane, u - 1, v, 11),
-                                        get_cell_edge_vert(b_plane, u, v, 9), b_plane != 0);
+                        emit_edge_skirt(get_cell_edge_vert(b_plane, u - 1, v, 11), get_cell_edge_vert(b_plane, u, v, 9),
+                                        b_plane != 0);
                     }
                     // Y-boundary plane: +X and +Z edges
                     if ((corners[cidx(u + 1, ec + 1, v + 1)] < 0.0f) != (corners[cidx(u + 2, ec + 1, v + 1)] < 0.0f)) {
-                        emit_edge_skirt(get_cell_edge_vert(u, b_plane, v - 1, 3),
-                                        get_cell_edge_vert(u, b_plane, v, 1), b_plane != 0);
+                        emit_edge_skirt(get_cell_edge_vert(u, b_plane, v - 1, 3), get_cell_edge_vert(u, b_plane, v, 1),
+                                        b_plane != 0);
                     }
                     if ((corners[cidx(u + 1, ec + 1, v + 1)] < 0.0f) != (corners[cidx(u + 1, ec + 1, v + 2)] < 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(u - 1, b_plane, v, 11),
@@ -867,12 +880,12 @@ SurfaceNetMesh extract_chunk_surface(
                     }
                     // Z-boundary plane: +X and +Y edges
                     if ((corners[cidx(u + 1, v + 1, ec + 1)] < 0.0f) != (corners[cidx(u + 2, v + 1, ec + 1)] < 0.0f)) {
-                        emit_edge_skirt(get_cell_edge_vert(u, v - 1, b_plane, 3),
-                                        get_cell_edge_vert(u, v, b_plane, 2), b_plane == 0);
+                        emit_edge_skirt(get_cell_edge_vert(u, v - 1, b_plane, 3), get_cell_edge_vert(u, v, b_plane, 2),
+                                        b_plane == 0);
                     }
                     if ((corners[cidx(u + 1, v + 1, ec + 1)] < 0.0f) != (corners[cidx(u + 1, v + 2, ec + 1)] < 0.0f)) {
-                        emit_edge_skirt(get_cell_edge_vert(u - 1, v, b_plane, 7),
-                                        get_cell_edge_vert(u, v, b_plane, 6), b_plane != 0);
+                        emit_edge_skirt(get_cell_edge_vert(u - 1, v, b_plane, 7), get_cell_edge_vert(u, v, b_plane, 6),
+                                        b_plane != 0);
                     }
                 }
             }

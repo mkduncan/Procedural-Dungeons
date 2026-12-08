@@ -308,9 +308,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             pfn_feat2(s.phys_device, &feat2);
         }
     }
-    const bool want_vk13 =
-        !opts.force_legacy_render_pass &&
-        (vk13_supported.dynamicRendering == VK_TRUE && vk13_supported.synchronization2 == VK_TRUE);
+    const bool want_vk13 = !opts.force_legacy_render_pass &&
+                           (vk13_supported.dynamicRendering == VK_TRUE && vk13_supported.synchronization2 == VK_TRUE);
     if (want_vk13) {
         vk13_enable.dynamicRendering = VK_TRUE;
         vk13_enable.synchronization2 = VK_TRUE;
@@ -398,9 +397,9 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     if (s.depth_format == VK_FORMAT_UNDEFINED) {
         return fail(StatusCode::Unsupported, "no supported depth attachment format");
     }
-    s.shadow_format = pick_depth_format(
-        {VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT},
-        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+    s.shadow_format =
+        pick_depth_format({VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT},
+                          VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
     if (s.shadow_format == VK_FORMAT_UNDEFINED) {
         return fail(StatusCode::Unsupported, "no supported shadow cubemap depth format");
     }
@@ -485,10 +484,10 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         sw.imageColorSpace = chosen.colorSpace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
-                        (s.target_supports_transfer_src
-                             ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-                             : VkImageUsageFlags{0});
+        sw.imageUsage =
+            static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+            (s.target_supports_transfer_src ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                                            : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
         sw.compositeAlpha = comp_alpha;
@@ -538,8 +537,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     }
 
     // Main depth buffer (§16.1: D32_SFLOAT preferred, validated against physical device features)
-    if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format,
-                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
+    if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                           VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
         return fail(StatusCode::BackendFailure, "main depth buffer failed");
     }
 
@@ -904,10 +903,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             {1, sizeof(float) * 3u, VK_VERTEX_INPUT_RATE_INSTANCE},
         };
         VkVertexInputAttributeDescription vad[5] = {
-            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
-            {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
-            {2, 0, VK_FORMAT_R32G32_SFLOAT, 24},
-            {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
+            {2, 0, VK_FORMAT_R32G32_SFLOAT, 24},   {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
             {4, 1, VK_FORMAT_R32G32B32_SFLOAT, 0},
         };
         auto vi =
@@ -1367,10 +1364,10 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         sw.imageColorSpace = cspace;
         sw.imageExtent = s.extent;
         sw.imageArrayLayers = 1u;
-        sw.imageUsage = static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
-                        (s.target_supports_transfer_src
-                             ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-                             : VkImageUsageFlags{0});
+        sw.imageUsage =
+            static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+            (s.target_supports_transfer_src ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                                            : VkImageUsageFlags{0});
         sw.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sw.preTransform = caps.currentTransform;
         sw.compositeAlpha = comp_alpha;
@@ -1406,8 +1403,8 @@ Status VulkanRenderer::resize(std::uint32_t width, std::uint32_t height) {
         s.swapchain_est_bytes = static_cast<VkDeviceSize>(s.extent.width) * s.extent.height * 4u * actual_n;
     }
 
-    if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format,
-                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
+    if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                           VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
         return Status{StatusCode::BackendFailure, "resize depth buffer failed"};
     }
 

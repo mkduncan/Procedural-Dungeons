@@ -230,7 +230,8 @@ void gate_1_crypto_math_config() {
     CHECK(rs.gameplay_hash == gp_h0);
     CHECK(rs.presentation_hash != pr_ultra);
 
-    // 1.9 JobSystem Isolation: Exact-Once, Ordered Commit (1/2/4T), Exception Rethrow, CancellationToken, Cap (Part A §2)
+    // 1.9 JobSystem Isolation: Exact-Once, Ordered Commit (1/2/4T), Exception Rethrow, CancellationToken, Cap (Part A
+    // §2)
     {
         JobSystem capped(999u);
         CHECK(capped.worker_count() == JobSystem::kMaxWorkers);
@@ -246,7 +247,8 @@ void gate_1_crypto_math_config() {
             std::vector<std::atomic<int>> hits(kN);
             for (auto& h : hits)
                 h.store(0, std::memory_order_relaxed);
-            js.parallel_for_deterministic(kN, [&](std::size_t idx) { hits[idx].fetch_add(1, std::memory_order_relaxed); });
+            js.parallel_for_deterministic(kN,
+                                          [&](std::size_t idx) { hits[idx].fetch_add(1, std::memory_order_relaxed); });
             bool exact_once = true;
             for (std::size_t i = 0; i < kN; ++i) {
                 if (hits[i].load(std::memory_order_relaxed) != 1) {
@@ -293,13 +295,13 @@ void gate_1_crypto_math_config() {
             CancellationToken tok;
             tok.request_stop();
             std::atomic<int> ran{0};
-            js.parallel_for_deterministic(
-                64u, [&](std::size_t) { ran.fetch_add(1, std::memory_order_relaxed); }, &tok);
+            js.parallel_for_deterministic(64u, [&](std::size_t) { ran.fetch_add(1, std::memory_order_relaxed); }, &tok);
             CHECK(ran.load() == 0);
         }
     }
 
-    // 1.10 Strict CLI parsing: 128-bit hex & 64-bit decimal seeds, --chunk/--chunk3, invalid numeric rejection (Part A §9, AP2-A2)
+    // 1.10 Strict CLI parsing: 128-bit hex & 64-bit decimal seeds, --chunk/--chunk3, invalid numeric rejection (Part A
+    // §9, AP2-A2)
     {
         auto parse_vec = [](std::vector<std::string> toks) {
             std::vector<char*> argv;
@@ -311,7 +313,8 @@ void gate_1_crypto_math_config() {
 
         // Full 128-bit hex seed (with and without 0x prefix)
         {
-            const auto a = parse_vec({"prog", "--seed", "0x0123456789ABCDEFfedcba9876543210", "--chunk3", "3", "-2", "7"});
+            const auto a =
+                parse_vec({"prog", "--seed", "0x0123456789ABCDEFfedcba9876543210", "--chunk3", "3", "-2", "7"});
             const auto s = a.try_get_seed128("seed", 0x1517E2026ull, 42ull);
             CHECK(s.has_value());
             CHECK(hex_encode(*s) == "0123456789abcdeffedcba9876543210");
@@ -389,10 +392,10 @@ void gate_1_crypto_math_config() {
         const auto id_before = st_r.identity_hash;
         const auto gp_before = st_r.gameplay_hash;
         const auto pr_before = st_r.presentation_hash;
-        CHECK(config::apply_rule_overrides_toml(
-                  st_r, "[presentation]\nquality_tier = \"low\"\nlocale = \"de\"\n")
+        CHECK(config::apply_rule_overrides_toml(st_r, "[presentation]\nquality_tier = \"low\"\nlocale = \"de\"\n")
                   .has_value());
-        CHECK(st_r.identity_hash == id_before && st_r.gameplay_hash == gp_before && st_r.presentation_hash != pr_before);
+        CHECK(st_r.identity_hash == id_before && st_r.gameplay_hash == gp_before &&
+              st_r.presentation_hash != pr_before);
         CHECK(st_r.presentation.quality_tier == config::QualityTier::Low && st_r.presentation.locale == "de");
         CHECK(config::apply_rule_overrides_toml(
                   st_r, "[identity]\ngeothermal_bias_mK_per_m = 12\n[gameplay]\ngas_emission_scale_u16 = 49152\n")
@@ -522,8 +525,8 @@ void gate_1_crypto_math_config() {
         {
             CHECK(math::mul_q16(-1LL, 65536LL) == -1LL);
             CHECK(math::mul_q16(-32769LL, 65536LL) == -32769LL);
-            CHECK(math::mul_q16(-1LL, 32768LL) == 0LL);   // floor((-32768 + 32768) / 65536) == 0
-            CHECK(math::mul_q16(-1LL, 32769LL) == -1LL);  // floor((-32769 + 32768) / 65536) == -1
+            CHECK(math::mul_q16(-1LL, 32768LL) == 0LL);  // floor((-32768 + 32768) / 65536) == 0
+            CHECK(math::mul_q16(-1LL, 32769LL) == -1LL); // floor((-32769 + 32768) / 65536) == -1
             CHECK(math::exp_q16(0LL) == 65536LL);
             CHECK(std::llabs(math::exp_q16(65536LL) - 178145LL) <= 4LL);
             CHECK(std::llabs(math::exp_q16(-65536LL) - 24109LL) <= 4LL);
@@ -537,8 +540,8 @@ void gate_1_crypto_math_config() {
                 const double err = std::fabs(static_cast<double>(math::sin_q16(a)) - ref_q16);
                 if (err > max_sin_lsb_err) max_sin_lsb_err = err;
             }
-            CHECK_MSG(max_sin_lsb_err <= 8.0, "sin_q16 max full-domain error exceeded 8.0 LSB: " +
-                                                  std::to_string(max_sin_lsb_err));
+            CHECK_MSG(max_sin_lsb_err <= 8.0,
+                      "sin_q16 max full-domain error exceeded 8.0 LSB: " + std::to_string(max_sin_lsb_err));
         }
 
         // AP1-E8: All UTF-8 rejection classes & boundary valid code points
@@ -553,8 +556,8 @@ void gate_1_crypto_math_config() {
             CHECK(!utf8_is_well_formed(std::string_view("\xC1\xBF", 2)));
             CHECK(!utf8_is_well_formed(std::string_view("\xE0\x9F\xBF", 3)));
             CHECK(!utf8_is_well_formed(std::string_view("\xF0\x8F\xBF\xBF", 4)));
-            CHECK(!utf8_is_well_formed(std::string_view("\xED\xA0\x80", 3))); // U+D800
-            CHECK(!utf8_is_well_formed(std::string_view("\xED\xBF\xBF", 3))); // U+DFFF
+            CHECK(!utf8_is_well_formed(std::string_view("\xED\xA0\x80", 3)));     // U+D800
+            CHECK(!utf8_is_well_formed(std::string_view("\xED\xBF\xBF", 3)));     // U+DFFF
             CHECK(!utf8_is_well_formed(std::string_view("\xF4\x90\x80\x80", 4))); // U+110000
             CHECK(!utf8_is_well_formed(std::string_view("\xC2", 1)));             // truncated 2-byte
             CHECK(!utf8_is_well_formed(std::string_view("\xE2\x82", 2)));         // truncated 3-byte
@@ -609,8 +612,7 @@ void gate_1_crypto_math_config() {
             const auto g_l = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'191LL, 2'000LL, 3'000LL}, 8'192LL);
             const auto g_m = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'192LL, 2'000LL, 3'000LL}, 8'192LL);
             const auto g_r = math::grad_noise3_q16(wk, 42u, Vec3Mm{8'193LL, 2'000LL, 3'000LL}, 8'192LL);
-            CHECK(std::llabs(g_m.value_q16 - g_l.value_q16) < 64LL &&
-                  std::llabs(g_r.value_q16 - g_m.value_q16) < 64LL);
+            CHECK(std::llabs(g_m.value_q16 - g_l.value_q16) < 64LL && std::llabs(g_r.value_q16 - g_m.value_q16) < 64LL);
             const auto v_l = math::value_noise3_q16(wk, 42u, Vec3Mm{8'191LL, 2'000LL, 3'000LL}, 8'192LL);
             const auto v_m = math::value_noise3_q16(wk, 42u, Vec3Mm{8'192LL, 2'000LL, 3'000LL}, 8'192LL);
             CHECK(std::llabs(v_m - v_l) < 64LL);
@@ -624,9 +626,12 @@ void gate_1_crypto_math_config() {
             const auto gym = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y - kEps, p0.z}, kWave);
             const auto gzp = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y, p0.z + kEps}, kWave);
             const auto gzm = math::grad_noise3_q16(wk, 42u, Vec3Mm{p0.x, p0.y, p0.z - kEps}, kWave);
-            const double fd_x = static_cast<double>(gxp.value_q16 - gxm.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
-            const double fd_y = static_cast<double>(gyp.value_q16 - gym.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
-            const double fd_z = static_cast<double>(gzp.value_q16 - gzm.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
+            const double fd_x =
+                static_cast<double>(gxp.value_q16 - gxm.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
+            const double fd_y =
+                static_cast<double>(gyp.value_q16 - gym.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
+            const double fd_z =
+                static_cast<double>(gzp.value_q16 - gzm.value_q16) * (static_cast<double>(kWave) / (2.0 * kEps));
             CHECK_MSG(std::fabs(fd_x - static_cast<double>(gn.dx_q16)) < 600.0 &&
                           std::fabs(fd_y - static_cast<double>(gn.dy_q16)) < 600.0 &&
                           std::fabs(fd_z - static_cast<double>(gn.dz_q16)) < 600.0,
@@ -661,9 +666,8 @@ void gate_1_crypto_math_config() {
             const Seed128 s_inv = seed128_from_u64(0x1517E2026ull, 42ull);
             Blake3Hash ref_hash{};
             bool have_ref = false;
-            for (const auto tier :
-                 {config::QualityTier::Low, config::QualityTier::Medium, config::QualityTier::High,
-                  config::QualityTier::Ultra}) {
+            for (const auto tier : {config::QualityTier::Low, config::QualityTier::Medium, config::QualityTier::High,
+                                    config::QualityTier::Ultra}) {
                 for (const std::string_view loc : {"en", "ar", "en-XA"}) {
                     auto r = *config::resolve_rule_stack("default", s_inv);
                     config::apply_quality_tier(r, tier);
@@ -695,8 +699,8 @@ void gate_1_crypto_math_config() {
             runtime::InfiniteWorldStreamer st_s2(seed128_from_u64(0x1517E2026ull, 99999ull), 0u);
             const auto p1 = st_s1.ensure_plan(3, -1, 4);
             const auto p2 = st_s2.ensure_plan(3, -1, 4);
-            CHECK(p1->geo.rock_id != p2->geo.rock_id || p1->archetype != p2->archetype ||
-                  p1->hub_lx != p2->hub_lx || p1->portal_n != p2->portal_n);
+            CHECK(p1->geo.rock_id != p2->geo.rock_id || p1->archetype != p2->archetype || p1->hub_lx != p2->hub_lx ||
+                  p1->portal_n != p2->portal_n);
         }
 
         // Extended keyboard + mouse + gamepad InputBindings JSON parsing (AP8-A9, A-10)

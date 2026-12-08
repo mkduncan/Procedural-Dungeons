@@ -26,7 +26,8 @@ inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64
                                     std::int64_t z, std::int64_t max_up_mm, std::int64_t max_down_mm) {
     if (!sdf) return kFloorNotFoundMm;
     std::int64_t best_floor = kFloorNotFoundMm;
-    // Start 50 mm above max_up_mm in open void so floors right at ref_y + max_up_mm (e.g. exact 450/1350 mm) are detected
+    // Start 50 mm above max_up_mm in open void so floors right at ref_y + max_up_mm (e.g. exact 450/1350 mm) are
+    // detected
     const std::int64_t start_y = ref_y + max_up_mm + 50LL;
     const std::int64_t end_y = ref_y - max_down_mm;
     std::int64_t prev_d = sdf(Vec3Mm{x, start_y, z});
@@ -93,8 +94,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     const std::int64_t water_depth_mm =
         (env.water_y_mm > kFloorNotFoundMm / 2) ? (env.water_y_mm - body.pos.y_mm) : 0LL;
     const bool assisted_climb = env.near_ladder_or_rope || env.near_ladder || env.near_rope || env.near_hoist;
-    const bool rough_rock_climb = (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 &&
-                                   env.wall_slope_deg <= 92 && body.stamina_ms > 0);
+    const bool rough_rock_climb =
+        (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 && env.wall_slope_deg <= 92 && body.stamina_ms > 0);
 
     // 1. Mode Selection & Clearance Validation (§11.1)
     if (input.want_fly) {
@@ -208,8 +209,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     if (!drained_stamina && body.mode != LocomotionMode::Fly) {
         // Hypothermia stamina regen penalty onset strictly at < 35.0 C (35,000 mC) (§11.3, AP5-B14)
         const std::int64_t chill_pct = (env.body_temp_mC < 35'000) ? 62LL : 100LL;
-        const std::int32_t regen_ms =
-            static_cast<std::int32_t>(std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 18LL * chill_pct) / 1000LL));
+        const std::int32_t regen_ms = static_cast<std::int32_t>(
+            std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 18LL * chill_pct) / 1000LL));
         body.stamina_ms = std::min<std::int32_t>(10'000, body.stamina_ms + regen_ms);
     }
 
@@ -350,7 +351,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         // Archimedes buoyancy holds eye +280 mm above water_y_mm with dt_ms-proportional step (§11.1, AP5-B6)
         const std::int64_t target_feet = env.water_y_mm + 280LL - body.eye_offset_mm;
         const std::int64_t diff = target_feet - body.pos.y_mm;
-        const std::int64_t max_buoy_step = std::max<std::int64_t>(1LL, (2400LL * static_cast<std::int64_t>(dt_ms)) / 1000LL);
+        const std::int64_t max_buoy_step =
+            std::max<std::int64_t>(1LL, (2400LL * static_cast<std::int64_t>(dt_ms)) / 1000LL);
         const std::int64_t step_y = std::clamp<std::int64_t>(diff, -max_buoy_step, max_buoy_step);
         if (has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm + step_y, body.pos.z_mm}, body.height_mm,
                           body.radius_mm)) {
@@ -374,7 +376,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
             // Hydrodynamic plunge drag when falling rapidly into shallow wading water
             if (water_depth_mm > 150LL && body.vel_mm_s.y < -2000LL) {
                 const std::int64_t abs_vy = -body.vel_mm_s.y;
-                const std::int64_t sub_permille = std::clamp<std::int64_t>((water_depth_mm * 1000LL) / 1150LL, 100LL, 1000LL);
+                const std::int64_t sub_permille =
+                    std::clamp<std::int64_t>((water_depth_mm * 1000LL) / 1150LL, 100LL, 1000LL);
                 const std::int64_t drag_dv = (650LL * sub_permille * abs_vy * abs_vy * dt_ms) / 1'000'000'000'000LL;
                 body.vel_mm_s.y = std::min<std::int64_t>(0LL, body.vel_mm_s.y + drag_dv);
             }
@@ -382,7 +385,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         }
         const std::int64_t cand_y = body.pos.y_mm + (body.vel_mm_s.y * dt_ms) / 1000LL;
         const std::int64_t search_down = std::max<std::int64_t>(2400LL, body.pos.y_mm - cand_y + 400LL);
-        const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 450, search_down);
+        const std::int64_t fl =
+            find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 450, search_down);
         if (fl > kFloorNotFoundMm / 2 && cand_y <= fl && body.vel_mm_s.y <= 0) {
             if (!body.grounded && body.vel_mm_s.y < -3200LL) {
                 body.impact_speed_mm_s = -body.vel_mm_s.y;
@@ -703,16 +707,16 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             const bool in_water = (water_y_mm > kFloorNotFoundMm / 2) && (bot_y_um < wy_um);
             if (in_water) {
                 const std::int64_t span_y = std::max<std::int64_t>(2LL, hy_mm * 2LL);
-                const std::int64_t sub_mm =
-                    std::clamp<std::int64_t>((wy_um - bot_y_um + 500LL) / 1000LL, 0LL, span_y);
+                const std::int64_t sub_mm = std::clamp<std::int64_t>((wy_um - bot_y_um + 500LL) / 1000LL, 0LL, span_y);
                 const std::int64_t hx = b.half_extents_mm.x;
                 const std::int64_t hz = (b.shape == RigidShapeKind::Sphere) ? hx : b.half_extents_mm.z;
                 std::int64_t disp_g = 0;
                 if (b.shape == RigidShapeKind::Sphere) {
-                    // Exact spherical cap displaced water volume: V_mL = floor((pi/3) * h^2 * (3R - h) / 1000) (AP5-B12)
+                    // Exact spherical cap displaced water volume: V_mL = floor((pi/3) * h^2 * (3R - h) / 1000)
+                    // (AP5-B12)
                     const std::uint64_t h = static_cast<std::uint64_t>(sub_mm);
-                    const std::uint64_t three_r_minus_h = static_cast<std::uint64_t>(
-                        std::max<std::int64_t>(0LL, 3LL * hx - sub_mm));
+                    const std::uint64_t three_r_minus_h =
+                        static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, 3LL * hx - sub_mm));
                     const WideInt128 h2 = wide_mul_u64(h, h);
                     const WideInt128 h2_term = wide_mul(h2, wide_from_u64(three_r_minus_h));
                     const WideInt128 num = wide_mul(h2_term, wide_from_u64(1'047'198ull));
@@ -736,7 +740,8 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                     const std::int64_t drag_den =
                         std::max<std::int64_t>(1LL, static_cast<std::int64_t>(b.mass_g) * 1000LL);
                     auto drag_axis = [drag_num, drag_den](std::int64_t dv) noexcept -> std::int64_t {
-                        return static_cast<std::int64_t>(wide_div_s(wide_mul_i64(drag_num, dv), wide_from_i64(drag_den)).lo);
+                        return static_cast<std::int64_t>(
+                            wide_div_s(wide_mul_i64(drag_num, dv), wide_from_i64(drag_den)).lo);
                     };
                     acc_x += drag_axis(dvx);
                     acc_y += drag_axis(dvy);
@@ -754,7 +759,8 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             pos_um[i].z += (b.vel_mm_s.z * sub_us) / 1000LL;
         }
 
-        // 2. True XPBD Distance Constraints (with accumulated Lagrange multiplier lambda) + SDF Contact + Multi-Body Stacking
+        // 2. True XPBD Distance Constraints (with accumulated Lagrange multiplier lambda) + SDF Contact + Multi-Body
+        // Stacking
         constexpr std::int64_t kLamScale = 1'000'000LL;
         for (int iter = 0; iter < 6; ++iter) {
             // 2a. XPBD rope/cable/strut distance constraints
@@ -974,13 +980,12 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             const std::int64_t dp_n = (dp.x * n.x + dp.y * n.y + dp.z * n.z) / 65536LL;
             const Vec3Mm dp_t{dp.x - math::mul_q16(dp_n, n.x), dp.y - math::mul_q16(dp_n, n.y),
                               dp.z - math::mul_q16(dp_n, n.z)};
-            const WideInt128 st2 = wide_add(
-                wide_add(wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.x)),
-                                      static_cast<std::uint64_t>(std::llabs(dp_t.x))),
-                         wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.y)),
-                                      static_cast<std::uint64_t>(std::llabs(dp_t.y)))),
-                wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.z)),
-                             static_cast<std::uint64_t>(std::llabs(dp_t.z))));
+            const WideInt128 st2 = wide_add(wide_add(wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.x)),
+                                                                  static_cast<std::uint64_t>(std::llabs(dp_t.x))),
+                                                     wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.y)),
+                                                                  static_cast<std::uint64_t>(std::llabs(dp_t.y)))),
+                                            wide_mul_u64(static_cast<std::uint64_t>(std::llabs(dp_t.z)),
+                                                         static_cast<std::uint64_t>(std::llabs(dp_t.z))));
             const std::int64_t slip_um = static_cast<std::int64_t>(isqrt128(st2));
             if (slip_um <= 0) continue;
 
@@ -996,9 +1001,12 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                 pos_um[i].z -= dp_t.z;
             } else if (max_fric_um > 0) {
                 // Dynamic Coulomb friction opposes slip by mu * delta_x_n
-                pos_um[i].x -= static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.x, max_fric_um), wide_from_i64(slip_um)).lo);
-                pos_um[i].y -= static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.y, max_fric_um), wide_from_i64(slip_um)).lo);
-                pos_um[i].z -= static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.z, max_fric_um), wide_from_i64(slip_um)).lo);
+                pos_um[i].x -=
+                    static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.x, max_fric_um), wide_from_i64(slip_um)).lo);
+                pos_um[i].y -=
+                    static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.y, max_fric_um), wide_from_i64(slip_um)).lo);
+                pos_um[i].z -=
+                    static_cast<std::int64_t>(wide_div_s(wide_mul_i64(dp_t.z, max_fric_um), wide_from_i64(slip_um)).lo);
             }
         }
 

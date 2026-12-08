@@ -353,7 +353,8 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(cap_clk.interpolation_alpha() == 0.0f);
     }
 
-    // 5.8 Commit E: Recipe CO2 routed to crafting hold's chamber (AP4-B7) & Replay set_tier/enable_grids/sync_chunk parity (AP8-B3)
+    // 5.8 Commit E: Recipe CO2 routed to crafting hold's chamber (AP4-B7) & Replay set_tier/enable_grids/sync_chunk
+    // parity (AP8-B3)
     {
         world::World wc = world::World::create(seed, rs);
         simulation::run_world_genesis(wc, 100u);
@@ -367,13 +368,17 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK_MSG(wc.Hcal.chambers[1].gas_umol[0][2] > ch1_co2_before,
                   "Recipe CO2 from hold 1 was not routed to hold 1's chamber (AP4-B7)");
 
-        // Replay session with set_tier + enable_grids + sync_chunk + craft + shore reproduces bit-identical hash (AP8-B3)
+        // Replay session with set_tier + enable_grids + sync_chunk + craft + shore reproduces bit-identical hash
+        // (AP8-B3)
         world::World w_rec = world::World::create(seed, rs);
         simulation::run_world_genesis(w_rec, 100u);
         simulation::ClockSession rclk(simulation::ClockDriverKind::RealTime, 50);
-        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "set_tier", 4, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
-        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "enable_grids", 0, 320, -140, 1, ChunkCoord3D{0, 0, 0}, {}});
-        rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "shore", 1200, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.record_and_apply(w_rec,
+                              simulation::RecordedCommand{{}, "set_tier", 4, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.record_and_apply(
+            w_rec, simulation::RecordedCommand{{}, "enable_grids", 0, 320, -140, 1, ChunkCoord3D{0, 0, 0}, {}});
+        rclk.record_and_apply(w_rec,
+                              simulation::RecordedCommand{{}, "shore", 1200, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
         rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "craft", 0, 8, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
         rclk.advance_real_time(w_rec, 250);
         simulation::ReplaySession s_e{};
@@ -391,10 +396,11 @@ void gate_5_ecology_economy_epistemic_realization() {
                   "Replay with set_tier/enable_grids/shore/craft failed bit-identity: " + vr_e.error);
     }
 
-    // 5.9 Commit G: Causal Genesis, Rumors, Exact Biomass Ledger, Regime Filtering, Queued Recipes, Caravans, R4 Demotion & Rescues
-    // Covers AP1-A1/B14/C1/C4, AP4-A6..A9/B9/C1..C3/C7/C8/D2/D4/E6/E8
+    // 5.9 Commit G: Causal Genesis, Rumors, Exact Biomass Ledger, Regime Filtering, Queued Recipes, Caravans, R4
+    // Demotion & Rescues Covers AP1-A1/B14/C1/C4, AP4-A6..A9/B9/C1..C3/C7/C8/D2/D4/E6/E8
     {
-        // A. AP4-E6: Field-by-field literal spec table verification (12 species, 18 goods, 12 recipes, 3 reference cultures)
+        // A. AP4-E6: Field-by-field literal spec table verification (12 species, 18 goods, 12 recipes, 3 reference
+        // cultures)
         const auto& sp_cat = simulation::species_catalog();
         const auto& gd_cat = simulation::goods_catalog();
         const auto& rc_cat = simulation::recipes_catalog();
@@ -438,15 +444,24 @@ void gate_5_ecology_economy_epistemic_realization() {
                 std::int32_t mass_g;
             };
             constexpr std::array<ExpGood, 18> kSpecGoods = {{
-                {0, "good.water", 4, 1000},           {1, "good.organic_substrate", 6, 500},
-                {2, "good.rations", 12, 500},         {3, "good.timber", 14, 4000},
-                {4, "good.wood_scrap", 2, 500},       {5, "good.coal_lump", 16, 2000},
-                {6, "good.ore_lump", 20, 3000},       {7, "good.slag", 2, 500},
-                {8, "good.iron_ingot", 52, 2000},     {9, "good.steel_ingot", 90, 2000},
-                {10, "good.lamp_oil", 24, 500},       {11, "good.tools", 80, 2500},
-                {12, "good.broken_tool", 15, 2500},   {13, "good.climb_piton", 35, 500},
-                {14, "good.rope_coil", 38, 1000},     {15, "good.sulfur_salt", 28, 500},
-                {16, "good.medicine", 65, 250},       {17, "good.crystal_shard", 95, 500},
+                {0, "good.water", 4, 1000},
+                {1, "good.organic_substrate", 6, 500},
+                {2, "good.rations", 12, 500},
+                {3, "good.timber", 14, 4000},
+                {4, "good.wood_scrap", 2, 500},
+                {5, "good.coal_lump", 16, 2000},
+                {6, "good.ore_lump", 20, 3000},
+                {7, "good.slag", 2, 500},
+                {8, "good.iron_ingot", 52, 2000},
+                {9, "good.steel_ingot", 90, 2000},
+                {10, "good.lamp_oil", 24, 500},
+                {11, "good.tools", 80, 2500},
+                {12, "good.broken_tool", 15, 2500},
+                {13, "good.climb_piton", 35, 500},
+                {14, "good.rope_coil", 38, 1000},
+                {15, "good.sulfur_salt", 28, 500},
+                {16, "good.medicine", 65, 250},
+                {17, "good.crystal_shard", 95, 500},
             }};
             for (std::size_t i = 0; i < 18u; ++i) {
                 CHECK(gd_cat[i].id == kSpecGoods[i].id && gd_cat[i].logical_id == kSpecGoods[i].logical_id &&
@@ -490,7 +505,8 @@ void gate_5_ecology_economy_epistemic_realization() {
                   cult_cat[2].hold_names[0] == "Ironwatch");
         }
 
-        // B. AP1-C1, AP4-C1, AP4-A6, AP4-A9, AP4-D2: Causal genesis varies with seed & years, instantiates all 4 conduits & stelae
+        // B. AP1-C1, AP4-C1, AP4-A6, AP4-A9, AP4-D2: Causal genesis varies with seed & years, instantiates all 4
+        // conduits & stelae
         const Seed128 s1 = seed128_from_u64(1111ull, 2222ull);
         const Seed128 s2 = seed128_from_u64(3333ull, 4444ull);
         world::World w_short = world::World::create(s1, *config::resolve_rule_stack("default", s1));
@@ -532,7 +548,8 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK_MSG(w_long.Kappa.faction_knowledge[f2_id].beliefs.size() > f2_beliefs_0,
                   "RumorPacket failed to deliver to target faction_knowledge after transit delay (AP1-A1)");
 
-        // D. AP1-B14, AP4-A7, AP4-E8: Exact 0-mg biomass ledger, regime filtering, zero-flux stillness & bounded predators
+        // D. AP1-B14, AP4-A7, AP4-E8: Exact 0-mg biomass ledger, regime filtering, zero-flux stillness & bounded
+        // predators
         {
             world::World we = world::World::create(s1, *config::resolve_rule_stack("default", s1));
             // Shallow epikarst region (regime 0): abyssal_lithotroph (idx 1, min_regime=4) must NOT grow!
@@ -556,12 +573,14 @@ void gate_5_ecology_economy_epistemic_realization() {
 
             auto sum_bio = [](const world::RegionEcology& r) -> std::int64_t {
                 std::int64_t s = 0;
-                for (std::int64_t m : r.biomass_mg) s += m;
+                for (std::int64_t m : r.biomass_mg)
+                    s += m;
                 return s;
             };
             const std::int64_t init0 = sum_bio(r0);
             const std::int64_t init4 = sum_bio(r4);
-            for (int k = 0; k < 200; ++k) simulation::step_ecology(we, 1000);
+            for (int k = 0; k < 200; ++k)
+                simulation::step_ecology(we, 1000);
             const auto& out0 = we.Lambda.regions[r0.region_chunk];
             const auto& out4 = we.Lambda.regions[r4.region_chunk];
             const auto& outz = we.Lambda.regions[rz.region_chunk];
@@ -578,8 +597,10 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "Zero geochemical flux failed exact stillness (AP4-E8)");
 
             // Bounded predator biomass check over 500 further steps
-            const std::int64_t pred_200 = out0.biomass_mg[8] + out0.biomass_mg[9] + out0.biomass_mg[10] + out0.biomass_mg[11];
-            for (int k = 0; k < 500; ++k) simulation::step_ecology(we, 1000);
+            const std::int64_t pred_200 =
+                out0.biomass_mg[8] + out0.biomass_mg[9] + out0.biomass_mg[10] + out0.biomass_mg[11];
+            for (int k = 0; k < 500; ++k)
+                simulation::step_ecology(we, 1000);
             const auto& out0_700 = we.Lambda.regions[r0.region_chunk];
             const std::int64_t pred_700 =
                 out0_700.biomass_mg[8] + out0_700.biomass_mg[9] + out0_700.biomass_mg[10] + out0_700.biomass_mg[11];
@@ -611,11 +632,13 @@ void gate_5_ecology_economy_epistemic_realization() {
             // Delete destination hold while caravan is in transit -> must reverse & return cargo to hold 0!
             const std::int64_t removed_hold_mass = [&]() {
                 std::int64_t g = 0;
-                for (std::size_t k = 0; k < 18u; ++k) g += wec.Xi.holds[1].goods_units[k] * gd_cat[k].unit_mass_g;
+                for (std::size_t k = 0; k < 18u; ++k)
+                    g += wec.Xi.holds[1].goods_units[k] * gd_cat[k].unit_mass_g;
                 return g;
             }();
             wec.Xi.holds.erase(wec.Xi.holds.begin() + 1);
-            for (int k = 0; k < 20 && !wec.Xi.caravans.empty(); ++k) simulation::step_economy(wec, 1000);
+            for (int k = 0; k < 20 && !wec.Xi.caravans.empty(); ++k)
+                simulation::step_economy(wec, 1000);
             CHECK_MSG(wec.Xi.caravans.empty() && wec.Xi.holds[0].goods_units[8] == src_iron_before &&
                           simulation::total_economy_mass_g(wec) == mass0 - removed_hold_mass,
                       "Caravan with missing destination failed to return cargo conserving exact mass (AP4-C3)");
@@ -626,7 +649,8 @@ void gate_5_ecology_economy_epistemic_realization() {
         {
             world::World wt = world::World::create(s1, *config::resolve_rule_stack("default", s1));
             simulation::run_world_genesis(wt, 100u);
-            for (auto& ch : wt.Hcal.chambers) ch.exposes_coal = false;
+            for (auto& ch : wt.Hcal.chambers)
+                ch.exposes_coal = false;
             const ChunkCoord3D rc = wt.Hcal.chambers[0].chunk;
             // Genesis starts hold 0 at R4: verify chamber 0 holds 0 duplicate moles while its R4 grid is active,
             // then demote to R2 so we test a full clean R2 -> R4 -> R2 -> R0 cycle with zero duplication/loss!
@@ -639,18 +663,20 @@ void gate_5_ecology_economy_epistemic_realization() {
             for (std::size_t sp = 0; sp < 8u; ++sp) {
                 gas_before_all[sp] = simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp));
             }
-            const std::int64_t ch0_o2_before =
-                wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] + wt.Hcal.chambers[0].gas_umol[2][1];
+            const std::int64_t ch0_o2_before = wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] +
+                                               wt.Hcal.chambers[0].gas_umol[2][1];
             CHECK(ch0_o2_before > 0);
 
             // Promote to R4: chamber 0 gas must MOVE into the spatial grid (ch0 becomes 0; total world gas unchanged!)
             simulation::transition_region_tier(wt, rc, world::RealizationTier::R4);
             CHECK(wt.Hcal.gas_grids.count(rc) == 1u);
-            const std::int64_t ch0_o2_while_r4 =
-                wt.Hcal.chambers[0].gas_umol[0][1] + wt.Hcal.chambers[0].gas_umol[1][1] + wt.Hcal.chambers[0].gas_umol[2][1];
+            const std::int64_t ch0_o2_while_r4 = wt.Hcal.chambers[0].gas_umol[0][1] +
+                                                 wt.Hcal.chambers[0].gas_umol[1][1] +
+                                                 wt.Hcal.chambers[0].gas_umol[2][1];
             CHECK_MSG(ch0_o2_while_r4 == 0, "R4 promotion must move chamber gas to grid rather than copying it (2.1)");
             for (std::size_t sp = 0; sp < 8u; ++sp) {
-                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) == gas_before_all[sp],
+                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) ==
+                              gas_before_all[sp],
                           "R4 promotion duplicated or lost world gas moles (2.1)");
             }
 
@@ -664,11 +690,13 @@ void gate_5_ecology_economy_epistemic_realization() {
             }
             CHECK_MSG(simulation::total_hydro_water_mL(wt) == w_before_all, "R4 active step drifted water_mL");
             for (std::size_t sp = 0; sp < 8u; ++sp) {
-                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) == gas_before_all[sp],
+                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) ==
+                              gas_before_all[sp],
                           "R4 active step drifted total world gas moles (2.1)");
             }
 
-            // Inject extra chamber-side O2 into ch0 before demoting to verify demotion ADDS (+=) rather than overwrites (=)
+            // Inject extra chamber-side O2 into ch0 before demoting to verify demotion ADDS (+=) rather than overwrites
+            // (=)
             const std::int64_t bonus_o2 = 12'345LL;
             wt.Hcal.chambers[0].gas_umol[1][1] += bonus_o2;
             const std::int64_t o2_expected_after_demote = gas_before_all[1] + bonus_o2;
@@ -681,7 +709,8 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "R4->R2 gas grid demotion overwrote chamber-side O2 instead of summing (2.1)");
             for (std::size_t sp = 0; sp < 8u; ++sp) {
                 if (sp == 1u) continue;
-                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) == gas_before_all[sp],
+                CHECK_MSG(simulation::total_world_gas_umol(wt, static_cast<world::GasSpecies>(sp)) ==
+                              gas_before_all[sp],
                           "R4->R2 gas grid demotion drifted non-O2 species moles (AP4-C2)");
             }
 
@@ -700,7 +729,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             r4_fire.active = true;
             wt.Rho.fires.push_back(r4_fire);
             const auto frep = simulation::step_fire_and_deflagration(wt, 50);
-            CHECK_MSG(frep.fires_burned >= 1u, "Fire in R4-promoted chamber failed to burn from active SpatialGasGrid (2.1)");
+            CHECK_MSG(frep.fires_burned >= 1u,
+                      "Fire in R4-promoted chamber failed to burn from active SpatialGasGrid (2.1)");
             const std::int64_t grid_o2_post_fire = simulation::total_spatial_gas_umol(wt, world::GasSpecies::O2);
             const std::int64_t grid_co2_post_fire = simulation::total_spatial_gas_umol(wt, world::GasSpecies::CO2);
             CHECK_MSG(grid_o2_post_fire < grid_o2_pre_fire && grid_co2_post_fire > grid_co2_pre_fire,
@@ -709,7 +739,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(wt.Hcal.gas_grids.empty());
         }
 
-        // G. AP4-C7, AP4-C8, AP4-D4: Stock-deducted moving rescue expedition, Kappa_a parchment map & TurnBased ClockSession
+        // G. AP4-C7, AP4-C8, AP4-D4: Stock-deducted moving rescue expedition, Kappa_a parchment map & TurnBased
+        // ClockSession
         {
             world::World wx = world::World::create(s1, *config::resolve_rule_stack("default", s1));
             simulation::run_world_genesis(wx, 100u);
@@ -727,7 +758,8 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "Rescue expedition must physically deduct supplies from hold conserving mass (AP4-C7)");
 
             // acquire_map command persists subjective Kappa_a parchment map & TurnBased advance_turn advances exact ms
-            simulation::apply_recorded_command(wx, simulation::RecordedCommand{wx.Omega.now, "acquire_map", 0, 0, 0, 0, c0, "North tunnel"});
+            simulation::apply_recorded_command(
+                wx, simulation::RecordedCommand{wx.Omega.now, "acquire_map", 0, 0, 0, 0, c0, "North tunnel"});
             const ObjectId pid = wx.E.entities[0].id;
             CHECK(!wx.Kappa.agent_knowledge[pid].maps.empty());
             simulation::ClockSession tclk(simulation::ClockDriverKind::TurnBased, 50);
@@ -736,9 +768,11 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(wx.Omega.now.ticks == t0 + 500 && tclk.total_steps() == 10u);
         }
 
-        // H. Commit K: Explicit Zero-Solar-Input assertion in Lambda (AP8-E7) & QA stance/sluice distinction (AP7-C14..C15)
+        // H. Commit K: Explicit Zero-Solar-Input assertion in Lambda (AP8-E7) & QA stance/sluice distinction
+        // (AP7-C14..C15)
         {
-            // Verify every single species in species_catalog() is strictly sunlight-free (no solar/photic species or flux)
+            // Verify every single species in species_catalog() is strictly sunlight-free (no solar/photic species or
+            // flux)
             bool all_non_photic = true;
             for (const auto& sp : simulation::species_catalog()) {
                 if (sp.logical_id.find("solar") != std::string_view::npos ||
@@ -756,11 +790,13 @@ void gate_5_ecology_economy_epistemic_realization() {
             reg_ns.e_serpentinization_h2 = 0;
             reg_ns.e_radiolysis = 0;
             reg_ns.e_detritus = 0;
-            reg_ns.biomass_mg = {50'000, 10'000, 50'000, 20'000, 10'000, 10'000, 5'000, 5'000, 3'000, 3'000, 2'000, 1'000};
+            reg_ns.biomass_mg = {50'000, 10'000, 50'000, 20'000, 10'000, 10'000,
+                                 5'000,  5'000,  3'000,  3'000,  2'000,  1'000};
             const std::int64_t t0_init =
                 reg_ns.biomass_mg[0] + reg_ns.biomass_mg[1] + reg_ns.biomass_mg[2] + reg_ns.biomass_mg[3];
             w_nosun.Lambda.regions[reg_ns.region_chunk] = reg_ns;
-            for (int i = 0; i < 40; ++i) simulation::step_ecology(w_nosun, 1000);
+            for (int i = 0; i < 40; ++i)
+                simulation::step_ecology(w_nosun, 1000);
             const auto& ns_after = w_nosun.Lambda.regions[reg_ns.region_chunk];
             const std::int64_t t0_after =
                 ns_after.biomass_mg[0] + ns_after.biomass_mg[1] + ns_after.biomass_mg[2] + ns_after.biomass_mg[3];
@@ -790,7 +826,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             qa_st.step_fps_controller(qlx, qly, qlz, qctrl, 0.0f, 0.0f, 0.0f, false, false, false, true, 0.05f);
             CHECK(qctrl.crawling && !qctrl.crouching && qctrl.eye_height_m < 0.75f);
 
-            // I. A-03 (1.15): 30 Hz / 60 Hz / 144 Hz real-time frame-rate invariance over 2.000 s (40 fixed 50 ms ticks)
+            // I. A-03 (1.15): 30 Hz / 60 Hz / 144 Hz real-time frame-rate invariance over 2.000 s (40 fixed 50 ms
+            // ticks)
             auto run_at_fps = [&](std::uint64_t hz) {
                 world::World wf = world::World::create(s1, *config::resolve_rule_stack("default", s1));
                 simulation::run_world_genesis(wf, 50u);

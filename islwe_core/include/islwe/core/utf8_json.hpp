@@ -13,14 +13,14 @@
 namespace islwe {
 
 struct ParserLimits {
-    std::size_t max_record_raw_bytes{67'108'864u};             // 64 MiB (§19)
-    std::size_t max_record_payload_bytes{71'303'168u};         // 68 MiB stored record payload cap
+    std::size_t max_record_raw_bytes{67'108'864u};     // 64 MiB (§19)
+    std::size_t max_record_payload_bytes{71'303'168u}; // 68 MiB stored record payload cap
     std::uint32_t max_decompression_ratio{64u};
     std::uint32_t max_directory_entries{262'144u};
     std::size_t max_json_depth{64u};
     std::size_t max_json_bytes{16'777'216u};
     std::size_t max_toml_bytes{4'194'304u};
-    std::size_t max_pak_file_bytes{268'435'456u};              // 256 MiB .islwepak archive cap
+    std::size_t max_pak_file_bytes{268'435'456u}; // 256 MiB .islwepak archive cap
 };
 
 // Strict RFC 3629 UTF-8 validation (§3.8)

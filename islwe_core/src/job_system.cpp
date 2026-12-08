@@ -12,12 +12,15 @@ std::uint32_t JobSystem::default_worker_count() noexcept {
 }
 
 JobSystem::JobSystem(std::uint32_t thread_count) {
-    worker_count_ =
-        (thread_count == 0u) ? default_worker_count() : std::min<std::uint32_t>(thread_count, kMaxWorkers);
+    worker_count_ = (thread_count == 0u) ? default_worker_count() : std::min<std::uint32_t>(thread_count, kMaxWorkers);
     if (worker_count_ > 1u) {
         workers_.reserve(worker_count_);
         for (std::uint32_t i = 0; i < worker_count_; ++i) {
+#if defined(__cpp_lib_jthread)
             workers_.emplace_back([this](std::stop_token st) { worker_loop(st); });
+#else
+            workers_.emplace_back([this]() { worker_loop(); });
+#endif
         }
     }
 }
@@ -27,22 +30,36 @@ JobSystem::~JobSystem() {
         std::lock_guard<std::mutex> lk(mutex_);
         stopping_ = true;
     }
+#if defined(__cpp_lib_jthread)
     for (auto& w : workers_) {
         w.request_stop();
     }
     cv_.notify_all();
     workers_.clear(); // std::jthread joins automatically
+#else
+    cv_.notify_all();
+    for (auto& w : workers_) {
+        if (w.joinable()) w.join();
+    }
+    workers_.clear();
+#endif
 }
 
+#if defined(__cpp_lib_jthread)
 void JobSystem::worker_loop(std::stop_token st) {
+    auto stop_requested = [this, &st]() noexcept { return stopping_ || st.stop_requested(); };
+#else
+void JobSystem::worker_loop() {
+    auto stop_requested = [this]() noexcept { return stopping_; };
+#endif
     ScopedDeterministicFp fp_guard;
     for (;;) {
         std::function<void()> task;
         {
             std::unique_lock<std::mutex> lk(mutex_);
-            cv_.wait(lk, [this, &st]() { return stopping_ || st.stop_requested() || !queue_.empty(); });
+            cv_.wait(lk, [&]() { return stop_requested() || !queue_.empty(); });
             if (queue_.empty()) {
-                if (stopping_ || st.stop_requested()) return;
+                if (stop_requested()) return;
                 continue;
             }
             task = std::move(queue_.front());

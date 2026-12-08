@@ -102,7 +102,8 @@ inline void credit_recipe_completion(world::World& w, std::size_t hold_index, co
         for (std::uint8_t i = 0; i < r.output_count; ++i) {
             h.goods_units[r.outputs[i].good_id] += r.outputs[i].count;
         }
-        // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into crafting hold's chamber (AP4-B7).
+        // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into crafting hold's chamber
+        // (AP4-B7).
         w.Hcal.conserved_vapor_sink_mL += r.hcal_h2o_sink_g;
         w.Hcal.conserved_co2_sink_g += r.hcal_co2_sink_g;
         if (!w.Hcal.chambers.empty() && r.hcal_co2_sink_g > 0) {
@@ -202,9 +203,9 @@ bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::siz
 
     std::array<std::uint8_t, 16> scope{};
     encode_stable_id_le(scope.data(), src.hold_id);
-    const ObjectId cid = derive_stable_id(
-        w.Omega.world_key, "ISLWE/CARAVAN", scope,
-        static_cast<std::uint32_t>(w.Xi.caravans.size() + (w.Omega.now.ticks & 0xFFFFLL) + 1));
+    const ObjectId cid =
+        derive_stable_id(w.Omega.world_key, "ISLWE/CARAVAN", scope,
+                         static_cast<std::uint32_t>(w.Xi.caravans.size() + (w.Omega.now.ticks & 0xFFFFLL) + 1));
     auto route = build_manhattan_chunk_route(src.chunk, dst.chunk);
     const std::int64_t hops = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(route.size()) - 1LL);
 
@@ -234,11 +235,13 @@ bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::siz
 
 std::int64_t total_economy_mass_g(const world::World& w) noexcept {
     std::int64_t m = w.Hcal.conserved_vapor_sink_mL + w.Hcal.conserved_co2_sink_g;
-    for (const auto& h : w.Xi.holds) m += sum_hold_goods_g(h);
+    for (const auto& h : w.Xi.holds)
+        m += sum_hold_goods_g(h);
     for (const auto& cv : w.Xi.caravans) {
         if (cv.good_id < 18u) m += cv.units * kGoods[cv.good_id].unit_mass_g;
     }
-    for (const auto& jb : w.Xi.active_jobs) m += jb.committed_input_mass_g;
+    for (const auto& jb : w.Xi.active_jobs)
+        m += jb.committed_input_mass_g;
     for (const auto& e : w.E.entities) {
         for (std::size_t g = 0; g < 18u; ++g) {
             m += e.inventory_units[g] * kGoods[g].unit_mass_g;
@@ -249,8 +252,8 @@ std::int64_t total_economy_mass_g(const world::World& w) noexcept {
 
 void emit_rumor(world::World& w, StableId origin_agent, StableId origin_faction, StableId target_faction,
                 ChunkCoord3D origin_chunk, ChunkCoord3D target_chunk, std::string claim) {
-    const std::int64_t dist = std::llabs(target_chunk.x - origin_chunk.x) + std::llabs(target_chunk.y - origin_chunk.y) +
-                              std::llabs(target_chunk.z - origin_chunk.z);
+    const std::int64_t dist = std::llabs(target_chunk.x - origin_chunk.x) +
+                              std::llabs(target_chunk.y - origin_chunk.y) + std::llabs(target_chunk.z - origin_chunk.z);
     world::RumorPacket pkt{};
     pkt.origin_agent = origin_agent;
     pkt.origin_faction = origin_faction;
@@ -278,7 +281,8 @@ void step_epistemic_rumors(world::World& w, std::int64_t dt_ms) {
                 auto& fk = w.Kappa.faction_knowledge[it->target_faction];
                 fk.agent_id = it->target_faction;
                 fk.beliefs.push_back(br);
-                if (std::find(fk.visited_chunks.begin(), fk.visited_chunks.end(), it->chunk) == fk.visited_chunks.end()) {
+                if (std::find(fk.visited_chunks.begin(), fk.visited_chunks.end(), it->chunk) ==
+                    fk.visited_chunks.end()) {
                     fk.visited_chunks.push_back(it->chunk);
                 }
                 for (const auto& ent : w.E.entities) {
@@ -364,8 +368,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                 const auto hyd = generation::hydrology::sample_hydrology(gctx, wp_val, geo, cave);
                 const auto wb = philox4x32_10(st.counter, st.key);
                 increment_philox_counter(st.counter);
-                std::int64_t score = static_cast<std::int64_t>(geo.effective_gsi) * 10LL +
-                                     static_cast<std::int64_t>(wb[0] % 350u);
+                std::int64_t score =
+                    static_cast<std::int64_t>(geo.effective_gsi) * 10LL + static_cast<std::int64_t>(wb[0] % 350u);
                 if (prefer_ore && geo.ore.present) score += 600LL;
                 if (!prefer_ore && (hyd.has_river_channel || hyd.has_standing_water)) score += 600LL;
                 if (score > best_score) {
@@ -412,16 +416,16 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         hs.goods_units[cprof.secondary_trade_good] += 4 + static_cast<std::int64_t>(sw[2] % 5u);
         w.Xi.holds.push_back(hs);
 
-        auto ch = generation::hydrology::make_hydro_chamber(w.Omega.world_key, hc, 8'000LL, 20'000LL, 6'000LL,
-                                                            16'384LL, (i == 2), geo);
+        auto ch = generation::hydrology::make_hydro_chamber(w.Omega.world_key, hc, 8'000LL, 20'000LL, 6'000LL, 16'384LL,
+                                                            (i == 2), geo);
         w.Hcal.chambers.push_back(ch);
 
         const auto& ru = generation::geology::rock_unit_by_id(geo.rock_id);
         world::StructuralSpan sp{};
         sp.id = derive_stable_id(w.Omega.world_key, "ISLWE/SPAN", w.Omega.master_seed, static_cast<std::uint32_t>(i));
         sp.chunk = hc;
-        sp.center_mm = Vec3Mm{hc.x * kChunkExtentMm + 16'384, hc.y * kChunkExtentMm + 18'000,
-                              hc.z * kChunkExtentMm + 16'384};
+        sp.center_mm =
+            Vec3Mm{hc.x * kChunkExtentMm + 16'384, hc.y * kChunkExtentMm + 18'000, hc.z * kChunkExtentMm + 16'384};
         sp.rock_unit_id = geo.rock_id;
         sp.gsi = geo.effective_gsi;
         sp.sigma_ci_mpa = ru.sigma_ci_mpa;
@@ -453,13 +457,14 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         const ChunkCoord3D sump_c{0, -1, 0};
         auto wp_s = chunk_to_world_center(MacroCoord{}, sump_c);
         const auto geo_s = generation::geology::sample_geology(gctx, wp_s ? *wp_s : WorldPosition{});
-        auto ch_s = generation::hydrology::make_hydro_chamber(w.Omega.world_key, sump_c, -24'000LL, -12'000LL,
-                                                              6'500LL, 42'000LL, true, geo_s);
+        auto ch_s = generation::hydrology::make_hydro_chamber(w.Omega.world_key, sump_c, -24'000LL, -12'000LL, 6'500LL,
+                                                              42'000LL, true, geo_s);
         w.Hcal.chambers.push_back(ch_s);
     }
 
     // Instantiate all 4 canonical hydraulic conduit models (§8.1, AP4-D2):
-    // 0: FreeSurfaceWeir (0 <-> 1), 1: SluiceGate (1 <-> 2), 2: SubmergedOrifice (0 <-> 3), 3: PressurizedPipe (2 <-> 3)
+    // 0: FreeSurfaceWeir (0 <-> 1), 1: SluiceGate (1 <-> 2), 2: SubmergedOrifice (0 <-> 3), 3: PressurizedPipe (2 <->
+    // 3)
     w.Hcal.conduits.push_back(
         world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 11'000, 160, 65535, 120, 0, 0});
     w.Hcal.conduits.push_back(
@@ -487,9 +492,9 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         npc.id = derive_stable_id(w.Omega.world_key, "ISLWE/ENTITY/NPC", w.Omega.master_seed, i);
         npc.kind = world::EntityKind::Npc;
         npc.tag = (i == 0) ? "surveyor" : ((i == 1) ? "miner_captain" : "archivist");
-        npc.pos = QuantizedWorldPoint{hold_chunks[i].x * kChunkExtentMm + 16'384,
-                                      hold_chunks[i].y * kChunkExtentMm + 12'000,
-                                      hold_chunks[i].z * kChunkExtentMm + 16'384};
+        npc.pos =
+            QuantizedWorldPoint{hold_chunks[i].x * kChunkExtentMm + 16'384, hold_chunks[i].y * kChunkExtentMm + 12'000,
+                                hold_chunks[i].z * kChunkExtentMm + 16'384};
         npc.faction_id = w.Sigma.factions[i].id;
         npc.credits = 400;
         w.E.entities.push_back(npc);
@@ -498,8 +503,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     // 3. Causal Epochal Simulation proportional to history_years (100..500 yr) using Philox + geology (AP1-C1, AP4-C1)
     const std::int64_t ticks_per_year = 31'536'000'000LL;
     const std::uint32_t num_epochs = std::clamp<std::uint32_t>(years / 15u, 8u, 36u);
-    const std::int64_t epoch_step = (static_cast<std::int64_t>(years) * ticks_per_year) /
-                                    static_cast<std::int64_t>(num_epochs + 6u);
+    const std::int64_t epoch_step =
+        (static_cast<std::int64_t>(years) * ticks_per_year) / static_cast<std::int64_t>(num_epochs + 6u);
     std::int64_t hist_tick = -static_cast<std::int64_t>(years) * ticks_per_year;
 
     const StableId f0 = w.Sigma.factions[0].id;
@@ -510,14 +515,16 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     const ObjectId npc2 = w.E.entities[3].id;
 
     auto chunk_center_mm = [](ChunkCoord3D cc, std::int64_t ly_mm = 12'000LL) noexcept -> Vec3Mm {
-        return Vec3Mm{cc.x * kChunkExtentMm + 16'384LL, cc.y * kChunkExtentMm + ly_mm, cc.z * kChunkExtentMm + 16'384LL};
+        return Vec3Mm{cc.x * kChunkExtentMm + 16'384LL, cc.y * kChunkExtentMm + ly_mm,
+                      cc.z * kChunkExtentMm + 16'384LL};
     };
 
     auto carve_stele_for_event = [&](std::uint64_t seq, ChunkCoord3D cc, std::string text) {
         std::array<std::uint8_t, 8> sb{};
         encode_u64_le(sb.data(), seq);
         world::CarvedStele stele{};
-        stele.id = derive_stable_id(w.Omega.world_key, "ISLWE/STELE", sb, static_cast<std::uint32_t>(w.Dcal.stelae.size()));
+        stele.id =
+            derive_stable_id(w.Omega.world_key, "ISLWE/STELE", sb, static_cast<std::uint32_t>(w.Dcal.stelae.size()));
         stele.chunk = cc;
         stele.local_mm = Vec3Mm{12'000LL + static_cast<std::int64_t>((w.Dcal.stelae.size() % 4u) * 2'200LL), 10'600LL,
                                 12'000LL + static_cast<std::int64_t>((w.Dcal.stelae.size() / 4u) * 2'200LL)};
@@ -526,7 +533,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         w.Dcal.stelae.push_back(std::move(stele));
     };
 
-    // Founding phase (causal sequence: Expedition -> Ore Strike -> Mine -> Settlement -> Forged Artifact -> Custody Transfer)
+    // Founding phase (causal sequence: Expedition -> Ore Strike -> Mine -> Settlement -> Forged Artifact -> Custody
+    // Transfer)
     std::array<bool, 10> seen_type{};
     auto record_ev = [&](world::WorldEventType tp, StableId actor, StableId target, ChunkCoord3D cc, Vec3Mm pos,
                          std::string summary) -> std::uint64_t {
@@ -549,13 +557,13 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                     w.Sigma.factions[2].name + " chartered permanent cistern hold at " + w.Xi.holds[2].name);
 
     const ObjectId art_id = derive_stable_id(w.Omega.world_key, "ISLWE/ARTIFACT", w.Omega.master_seed, 0u);
-    const std::uint64_t ev_forge = record_ev(
-        world::WorldEventType::ArtifactForged, f0, art_id, hold_chunks[0], chunk_center_mm(hold_chunks[0]),
-        "Gyroscopic brass survey transit forged at " + w.Xi.holds[0].name + " hydraulic forge");
+    const std::uint64_t ev_forge =
+        record_ev(world::WorldEventType::ArtifactForged, f0, art_id, hold_chunks[0], chunk_center_mm(hold_chunks[0]),
+                  "Gyroscopic brass survey transit forged at " + w.Xi.holds[0].name + " hydraulic forge");
     const std::int64_t forged_tick = hist_tick;
-    const std::uint64_t ev_xfer = record_ev(
-        world::WorldEventType::CustodyTransferred, npc0, art_id, hold_chunks[1], chunk_center_mm(hold_chunks[1]),
-        "Survey transit entrusted to " + w.Xi.holds[1].name + " mining expedition");
+    const std::uint64_t ev_xfer = record_ev(world::WorldEventType::CustodyTransferred, npc0, art_id, hold_chunks[1],
+                                            chunk_center_mm(hold_chunks[1]),
+                                            "Survey transit entrusted to " + w.Xi.holds[1].name + " mining expedition");
 
     world::ProvenanceRecord art{};
     art.artifact_id = art_id;
@@ -580,7 +588,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         std::uint32_t ev_kind = 0u;
         if (ep + 4u >= num_epochs && !seen_type[static_cast<std::size_t>(world::WorldEventType::TreatyOrTrade)]) {
             ev_kind = 0u;
-        } else if (ep + 3u >= num_epochs && !seen_type[static_cast<std::size_t>(world::WorldEventType::SiegeOrSkirmish)]) {
+        } else if (ep + 3u >= num_epochs &&
+                   !seen_type[static_cast<std::size_t>(world::WorldEventType::SiegeOrSkirmish)]) {
             ev_kind = 1u;
         } else if (ep + 2u >= num_epochs && !seen_type[static_cast<std::size_t>(world::WorldEventType::AquiferFlood)]) {
             ev_kind = 2u;
@@ -615,11 +624,12 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
             carve_stele_for_event(seq, hold_chunks[h_other], "BATTLE STELE: " + desc);
             // Project retrospective archaeology: soot fan + masonry barricade into M & Dcal (AP4-A6)
             w.M.chunks[hold_chunks[h_other]].chunk = hold_chunks[h_other];
-            w.M.chunks[hold_chunks[h_other]].soot_u16 =
-                static_cast<std::uint16_t>(std::min<std::uint32_t>(65535u, w.M.chunks[hold_chunks[h_other]].soot_u16 + 24'000u));
+            w.M.chunks[hold_chunks[h_other]].soot_u16 = static_cast<std::uint16_t>(
+                std::min<std::uint32_t>(65535u, w.M.chunks[hold_chunks[h_other]].soot_u16 + 24'000u));
             if (w.Dcal.sdf_edits[hold_chunks[h_other]].size() < 4u) {
-                w.Dcal.sdf_edits[hold_chunks[h_other]].push_back(geometry::SdfEditDelta{
-                    geometry::SdfEditKind::DepositTalus, Vec3Mm{15'000, 10'800, 14'200}, Vec3Mm{}, 750, 1, 0, hist_tick});
+                w.Dcal.sdf_edits[hold_chunks[h_other]].push_back(
+                    geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus, Vec3Mm{15'000, 10'800, 14'200},
+                                           Vec3Mm{}, 750, 1, 0, hist_tick});
             }
         } else if (ev_kind == 2u) {
             const ChunkCoord3D flood_c{hc.x, -1, hc.z};
@@ -635,25 +645,27 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
             w.M.chunks[hc].soot_u16 =
                 static_cast<std::uint16_t>(std::min<std::uint32_t>(65535u, w.M.chunks[hc].soot_u16 + 14'000u));
             if (w.Dcal.sdf_edits[hc].size() < 4u) {
-                w.Dcal.sdf_edits[hc].push_back(geometry::SdfEditDelta{
-                    geometry::SdfEditKind::CarveSphere, Vec3Mm{20'000, 16'500, 18'000}, Vec3Mm{}, 950, 0, 0, hist_tick});
-                w.Dcal.sdf_edits[hc].push_back(geometry::SdfEditDelta{
-                    geometry::SdfEditKind::DepositTalus, Vec3Mm{20'000, 10'800, 18'000}, Vec3Mm{}, 950, 0, 0, hist_tick});
+                w.Dcal.sdf_edits[hc].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
+                                                                      Vec3Mm{20'000, 16'500, 18'000}, Vec3Mm{}, 950, 0,
+                                                                      0, hist_tick});
+                w.Dcal.sdf_edits[hc].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::DepositTalus,
+                                                                      Vec3Mm{20'000, 10'800, 18'000}, Vec3Mm{}, 950, 0,
+                                                                      0, hist_tick});
             }
-            w.Dcal.chalk_blazes.push_back(world::ChalkBlaze{
-                derive_stable_id(w.Omega.world_key, "ISLWE/BLAZE", w.Omega.master_seed,
-                                 static_cast<std::uint32_t>(w.Dcal.chalk_blazes.size())),
-                hc, Vec3Mm{14'000, 12'500, 16'000}, "UNSTABLE", hist_tick});
+            w.Dcal.chalk_blazes.push_back(
+                world::ChalkBlaze{derive_stable_id(w.Omega.world_key, "ISLWE/BLAZE", w.Omega.master_seed,
+                                                   static_cast<std::uint32_t>(w.Dcal.chalk_blazes.size())),
+                                  hc, Vec3Mm{14'000, 12'500, 16'000}, "UNSTABLE", hist_tick});
         } else {
             // Transfer artifact custody between real NPC custodians (using math::bernoulli with UnitRatioU16, AP1-D4)
             const auto b_chk = philox4x32_10(st.counter, st.key);
             increment_philox_counter(st.counter);
             const ObjectId next_cust = math::bernoulli(math::UnitRatioU16{32768}, b_chk) ? npc2 : npc1;
             const std::size_t dst_hold = (next_cust == npc2) ? 2u : 1u;
-            const std::uint64_t seq = record_ev(
-                world::WorldEventType::CustodyTransferred, w.Theta.artifacts[0].current_custodian, art_id,
-                hold_chunks[dst_hold], chunk_center_mm(hold_chunks[dst_hold]),
-                "Brass Transit transferred to " + w.Xi.holds[dst_hold].name);
+            const std::uint64_t seq =
+                record_ev(world::WorldEventType::CustodyTransferred, w.Theta.artifacts[0].current_custodian, art_id,
+                          hold_chunks[dst_hold], chunk_center_mm(hold_chunks[dst_hold]),
+                          "Brass Transit transferred to " + w.Xi.holds[dst_hold].name);
             w.Theta.artifacts[0].current_custodian = next_cust;
             w.Theta.artifacts[0].current_chunk = hold_chunks[dst_hold];
             w.Theta.artifacts[0].current_pos_mm = chunk_center_mm(hold_chunks[dst_hold]);
@@ -665,10 +677,10 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     auto& k0 = w.Kappa.agent_knowledge[npc0];
     k0.agent_id = npc0;
     k0.visited_chunks = {hold_chunks[0], hold_chunks[1], hold_chunks[2]};
-    k0.beliefs.push_back(world::BeliefRecord{
-        art_id, hold_chunks[0],
-        "East drift open; " + w.Theta.artifacts[0].name + " stored in " + w.Xi.holds[0].name + " vault", 52000,
-        WorldTime{-epoch_step * 4}, true});
+    k0.beliefs.push_back(world::BeliefRecord{art_id, hold_chunks[0],
+                                             "East drift open; " + w.Theta.artifacts[0].name + " stored in " +
+                                                 w.Xi.holds[0].name + " vault",
+                                             52000, WorldTime{-epoch_step * 4}, true});
     k0.maps.push_back(author_npc_parchment_map(w, npc0));
 
     // Seed an initial finite-speed rumor in flight between Faction 0 and Faction 2 (AP1-A1)
@@ -688,14 +700,14 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
 
     // Initialize Rcal conserved stock summaries: player's starting hold chunk at R4 (active), remote holds at R3
     for (std::size_t i = 0; i < 3; ++i) {
-        transition_region_tier(w, hold_chunks[i],
-                               (i == 0) ? world::RealizationTier::R4 : world::RealizationTier::R3);
+        transition_region_tier(w, hold_chunks[i], (i == 0) ? world::RealizationTier::R4 : world::RealizationTier::R3);
     }
 }
 
 void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     if (dt_ms <= 0 || w.Lambda.regions.empty()) return;
-    // Zero solar photosynthesis; exact integer biomass ledger + DepthRegime filtering + bounded predators (AP1-B14, AP4-A7, AP4-E8)
+    // Zero solar photosynthesis; exact integer biomass ledger + DepthRegime filtering + bounded predators (AP1-B14,
+    // AP4-A7, AP4-E8)
     std::vector<world::RegionEcology*> regs;
     regs.reserve(w.Lambda.regions.size());
     for (auto& [cc, reg] : w.Lambda.regions) {
@@ -705,8 +717,8 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
 
     auto update_region = [dt_ms, &regs](std::size_t idx) {
         auto& reg = *regs[idx];
-        const std::uint8_t regime = static_cast<std::uint8_t>(
-            generation::geology::depth_regime_from_y_mm(reg.region_chunk.y * kChunkExtentMm));
+        const std::uint8_t regime =
+            static_cast<std::uint8_t>(generation::geology::depth_regime_from_y_mm(reg.region_chunk.y * kChunkExtentMm));
         auto is_eligible = [regime](int s) noexcept -> bool {
             return regime >= kSpecies[static_cast<std::size_t>(s)].min_regime &&
                    regime <= kSpecies[static_cast<std::size_t>(s)].max_regime;
@@ -715,7 +727,8 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         const std::int64_t e_in = reg.e_sulfide_iron + reg.e_serpentinization_h2 + reg.e_radiolysis + reg.e_detritus;
         const std::int64_t prod_gain = (e_in > 0) ? ((e_in * dt_ms) / 100'000LL) : 0LL;
 
-        // 1. Trophic 0 producers (indices 0..3): grow strictly in eligible DepthRegimes; overflow/remainder -> detritus sink
+        // 1. Trophic 0 producers (indices 0..3): grow strictly in eligible DepthRegimes; overflow/remainder -> detritus
+        // sink
         if (prod_gain > 0) {
             reg.cumulative_geochem_input_mg += prod_gain;
             int elig_t0 = 0;
@@ -741,9 +754,8 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         int elig_t1 = 0;
         for (int i = 4; i < 8; ++i)
             if (is_eligible(i)) ++elig_t1;
-        const std::int64_t graze_total = (elig_t1 > 0 && t0_sum > 0)
-                                             ? std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL)
-                                             : 0LL;
+        const std::int64_t graze_total =
+            (elig_t1 > 0 && t0_sum > 0) ? std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL) : 0LL;
         if (graze_total > 0) {
             std::int64_t rem = graze_total;
             for (int i = 0; i < 4 && rem > 0; ++i) {
@@ -768,9 +780,8 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         int elig_t2 = 0;
         for (int i = 8; i < 12; ++i)
             if (is_eligible(i)) ++elig_t2;
-        const std::int64_t pred_total = (elig_t2 > 0 && t1_sum > 0)
-                                            ? std::min(t1_sum / 100LL, (t1_sum * dt_ms) / 600'000LL)
-                                            : 0LL;
+        const std::int64_t pred_total =
+            (elig_t2 > 0 && t1_sum > 0) ? std::min(t1_sum / 100LL, (t1_sum * dt_ms) / 600'000LL) : 0LL;
         if (pred_total > 0) {
             std::int64_t rem = pred_total;
             for (int i = 4; i < 8 && rem > 0; ++i) {
@@ -790,7 +801,8 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
             reg.detritus_respiration_sink_mg += (actual_pred - added_t2);
         }
 
-        // 4. Basal metabolic respiration/mortality & out-of-regime die-off (bounds predator biomass, conserves exact mg)
+        // 4. Basal metabolic respiration/mortality & out-of-regime die-off (bounds predator biomass, conserves exact
+        // mg)
         for (int s = 0; s < 12; ++s) {
             if (reg.biomass_mg[s] <= 0) continue;
             std::int64_t mort = 0;
@@ -864,8 +876,8 @@ void step_economy(world::World& w, std::int32_t dt_ms) {
             const std::size_t max_idx = it->route.size() - 1u;
             const std::int64_t total_t = std::max<std::int64_t>(1'000LL, static_cast<std::int64_t>(max_idx) * 1'000LL);
             const std::int64_t elapsed = std::clamp<std::int64_t>(total_t - it->remaining_ticks, 0LL, total_t);
-            const std::size_t step_idx =
-                std::min<std::size_t>(max_idx, static_cast<std::size_t>((elapsed * static_cast<std::int64_t>(max_idx)) / total_t));
+            const std::size_t step_idx = std::min<std::size_t>(
+                max_idx, static_cast<std::size_t>((elapsed * static_cast<std::int64_t>(max_idx)) / total_t));
             it->route_index = step_idx;
             it->current_chunk = it->route[step_idx];
             for (auto& ent : w.E.entities) {
@@ -892,16 +904,16 @@ void step_economy(world::World& w, std::int32_t dt_ms) {
                 it->returning = true;
                 std::reverse(it->route.begin(), it->route.end());
                 it->route_index = 0u;
-                const std::int64_t hops = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(it->route.size()) - 1LL);
+                const std::int64_t hops =
+                    std::max<std::int64_t>(1LL, static_cast<std::int64_t>(it->route.size()) - 1LL);
                 it->remaining_ticks = hops * 1'000LL;
                 ++it;
                 continue;
             }
             // Remove transient caravan entity upon delivery
-            w.E.entities.erase(
-                std::remove_if(w.E.entities.begin(), w.E.entities.end(),
-                               [&](const world::EntityRecord& e) { return e.id == it->caravan_id; }),
-                w.E.entities.end());
+            w.E.entities.erase(std::remove_if(w.E.entities.begin(), w.E.entities.end(),
+                                              [&](const world::EntityRecord& e) { return e.id == it->caravan_id; }),
+                               w.E.entities.end());
             it = w.Xi.caravans.erase(it);
         } else {
             ++it;
@@ -974,15 +986,15 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
             const std::int64_t span_t = std::max<std::int64_t>(1LL, ex.expected_return.ticks - ex.departed_at.ticks);
             const std::int64_t elap = std::clamp<std::int64_t>(w.Omega.now.ticks - ex.departed_at.ticks, 0LL, span_t);
             const std::size_t max_ri = ex.filed_route.size() - 1u;
-            const std::size_t ri =
-                std::min<std::size_t>(max_ri, static_cast<std::size_t>((elap * static_cast<std::int64_t>(max_ri)) / span_t));
+            const std::size_t ri = std::min<std::size_t>(
+                max_ri, static_cast<std::size_t>((elap * static_cast<std::int64_t>(max_ri)) / span_t));
             const ChunkCoord3D cur_c = ex.filed_route[ri];
             for (const auto& mid : ex.members) {
                 for (auto& ent : w.E.entities) {
                     if (ent.id == mid) {
-                        ent.pos = QuantizedWorldPoint{cur_c.x * kChunkExtentMm + 16'384,
-                                                      cur_c.y * kChunkExtentMm + 12'000,
-                                                      cur_c.z * kChunkExtentMm + 16'384};
+                        ent.pos =
+                            QuantizedWorldPoint{cur_c.x * kChunkExtentMm + 16'384, cur_c.y * kChunkExtentMm + 12'000,
+                                                cur_c.z * kChunkExtentMm + 16'384};
                         break;
                     }
                 }
@@ -1027,14 +1039,15 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
 
         if (ex.rescue_dispatched) continue;
         if (ex.trapped && w.Omega.now.ticks >= ex.expected_return.ticks + ex.grace_ticks) {
-            // Automatically commission a Rescue Expedition funded strictly from commissioning hold stock (AP1-B9, AP4-C7)
+            // Automatically commission a Rescue Expedition funded strictly from commissioning hold stock (AP1-B9,
+            // AP4-C7)
             ex.rescue_dispatched = true;
             std::array<std::uint8_t, 16> cid_buf{};
             encode_stable_id_le(cid_buf.data(), ex.charter_id);
             world::ExpeditionCharter rescue{};
-            rescue.charter_id = derive_stable_id(
-                w.Omega.world_key, "ISLWE/RESCUE", cid_buf,
-                static_cast<std::uint32_t>(w.Sigma.expeditions.size() + new_rescues.size()));
+            rescue.charter_id =
+                derive_stable_id(w.Omega.world_key, "ISLWE/RESCUE", cid_buf,
+                                 static_cast<std::uint32_t>(w.Sigma.expeditions.size() + new_rescues.size()));
             rescue.hold_id = ex.hold_id;
             rescue.filed_route = ex.filed_route;
             rescue.departed_at = w.Omega.now;
@@ -1087,7 +1100,8 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 
     auto it = w.Kappa.agent_knowledge.find(npc_id);
     if (it != w.Kappa.agent_knowledge.end()) {
-        // Strictly derived from subjective Kappa_a + observed Dcal chalk blazes — NEVER reads Theta directly (§1.3, AP4-C8)
+        // Strictly derived from subjective Kappa_a + observed Dcal chalk blazes — NEVER reads Theta directly (§1.3,
+        // AP4-C8)
         map.known_chunks = it->second.visited_chunks;
         for (const auto& b : it->second.beliefs) {
             map.annotations.push_back(b.claim);
@@ -1125,11 +1139,11 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
         // Demote FlashFloodGrid -> return 100% of cell water_mL to parent chamber (exact 1 mL conservation)
         if (auto sit = w.Hcal.surge_grids.find(region); sit != w.Hcal.surge_grids.end()) {
             std::int64_t grid_water = 0;
-            for (std::int64_t cm : sit->second.water_mL) grid_water += cm;
-            const std::uint32_t dst_idx =
-                (sit->second.target_sump_node < w.Hcal.chambers.size())
-                    ? sit->second.target_sump_node
-                    : ((region_ch_idx < w.Hcal.chambers.size()) ? region_ch_idx : 0u);
+            for (std::int64_t cm : sit->second.water_mL)
+                grid_water += cm;
+            const std::uint32_t dst_idx = (sit->second.target_sump_node < w.Hcal.chambers.size())
+                                              ? sit->second.target_sump_node
+                                              : ((region_ch_idx < w.Hcal.chambers.size()) ? region_ch_idx : 0u);
             if (dst_idx < w.Hcal.chambers.size()) {
                 w.Hcal.chambers[dst_idx].water_mL += grid_water;
             }
@@ -1187,11 +1201,13 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
         if (ch.chunk == region) water += ch.water_mL;
     }
     if (auto sit = w.Hcal.surge_grids.find(region); sit != w.Hcal.surge_grids.end()) {
-        for (std::int64_t cm : sit->second.water_mL) water += cm;
+        for (std::int64_t cm : sit->second.water_mL)
+            water += cm;
     }
     std::int64_t bio = 0;
     if (auto it = w.Lambda.regions.find(region); it != w.Lambda.regions.end()) {
-        for (std::int64_t m : it->second.biomass_mg) bio += m;
+        for (std::int64_t m : it->second.biomass_mg)
+            bio += m;
     }
     std::int64_t goods_g = 0;
     std::int64_t credits = 0;
@@ -1231,7 +1247,8 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
         for (std::size_t j = 0; j < i; ++j) {
             if (arts[j].artifact_id == a.artifact_id) return false; // Duplicate artifact forbidden.
         }
-        // Verify every event sequence in event_chain exists in Theta in strictly increasing order and starts with ArtifactForged
+        // Verify every event sequence in event_chain exists in Theta in strictly increasing order and starts with
+        // ArtifactForged
         std::uint64_t prev_seq = 0;
         for (std::size_t k = 0; k < a.event_chain.size(); ++k) {
             const std::uint64_t seq = a.event_chain[k];
@@ -1290,19 +1307,23 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 auto level_mm = [](const world::HydroChamberNode& c) noexcept -> std::int64_t {
                     if (c.capacity_mL <= 0) return c.floor_y_mm;
                     const std::int64_t h = std::max<std::int64_t>(1000LL, c.ceil_y_mm - c.floor_y_mm);
-                    const WideInt128 num = wide_mul_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, c.water_mL)),
-                                                        static_cast<std::uint64_t>(h));
+                    const WideInt128 num =
+                        wide_mul_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, c.water_mL)),
+                                     static_cast<std::uint64_t>(h));
                     return c.floor_y_mm +
-                           std::min(h, static_cast<std::int64_t>(
-                                           wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(c.capacity_mL))).lo));
+                           std::min(h,
+                                    static_cast<std::int64_t>(
+                                        wide_div_u(num, wide_from_u64(static_cast<std::uint64_t>(c.capacity_mL))).lo));
                 };
                 const std::int64_t dh = level_mm(ca) - level_mm(cb);
                 if (dh > 350LL || dh < -350LL) {
                     const std::uint32_t donor_i = (dh > 0) ? edge.node_a : edge.node_b;
                     const std::uint32_t recv_i = (dh > 0) ? edge.node_b : edge.node_a;
-                    const std::int64_t surge_mL = std::min<std::int64_t>(w.Hcal.chambers[donor_i].water_mL / 10LL, 250'000LL);
+                    const std::int64_t surge_mL =
+                        std::min<std::int64_t>(w.Hcal.chambers[donor_i].water_mL / 10LL, 250'000LL);
                     if (surge_mL > 0) {
-                        (void)inject_flash_flood_surge(w, donor_i, w.Hcal.chambers[recv_i].chunk, 16, 16, surge_mL, recv_i);
+                        (void)inject_flash_flood_surge(w, donor_i, w.Hcal.chambers[recv_i].chunk, 16, 16, surge_mL,
+                                                       recv_i);
                     }
                 }
             }
@@ -1319,11 +1340,13 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
             const auto& ch = w.Hcal.chambers[ci];
             if (ch.water_mL <= 0 || ch.capacity_mL <= 0) continue;
-            const std::int64_t dist_c = std::max(
-                {std::llabs(ch.chunk.x - cmd.chunk.x), std::llabs(ch.chunk.y - cmd.chunk.y), std::llabs(ch.chunk.z - cmd.chunk.z)});
+            const std::int64_t dist_c =
+                std::max({std::llabs(ch.chunk.x - cmd.chunk.x), std::llabs(ch.chunk.y - cmd.chunk.y),
+                          std::llabs(ch.chunk.z - cmd.chunk.z)});
             if (dist_c > 1) continue;
             const std::int64_t h_span = std::max<std::int64_t>(1000LL, ch.ceil_y_mm - ch.floor_y_mm);
-            const WideInt128 num = wide_mul_u64(static_cast<std::uint64_t>(ch.water_mL), static_cast<std::uint64_t>(h_span));
+            const WideInt128 num =
+                wide_mul_u64(static_cast<std::uint64_t>(ch.water_mL), static_cast<std::uint64_t>(h_span));
             const std::int64_t wy_mm =
                 ch.floor_y_mm +
                 std::min(h_span, static_cast<std::int64_t>(
@@ -1342,10 +1365,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         const auto tier = static_cast<world::RealizationTier>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 4LL));
         transition_region_tier(w, cmd.chunk, tier);
     } else if (cmd.command_type == "enable_grids") {
-        const std::uint32_t parent_ch =
-            (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Hcal.chambers.size())
-                ? static_cast<std::uint32_t>(cmd.arg0)
-                : 0u;
+        const std::uint32_t parent_ch = (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Hcal.chambers.size())
+                                            ? static_cast<std::uint32_t>(cmd.arg0)
+                                            : 0u;
         (void)enable_spatial_gas_grid(w, cmd.chunk, parent_ch, static_cast<std::int32_t>(cmd.arg1),
                                       static_cast<std::int32_t>(cmd.arg2));
         if (cmd.arg3 != 0) {
@@ -1416,7 +1438,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         const std::uint64_t flags = static_cast<std::uint64_t>(cmd.arg3);
         const std::uint32_t anchor_kind = static_cast<std::uint32_t>((flags >> 11u) & 3u);
         if (anchor_kind == 1u) {
-            // Reserve all 7 real non-overlapping settlement plot anchors directly into authoritative World::A (1.11, AP2-D23)
+            // Reserve all 7 real non-overlapping settlement plot anchors directly into authoritative World::A (1.11,
+            // AP2-D23)
             const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/HOLD/PLOT", scope, 0u);
             bool settlement_present = false;
             for (const auto& a : w.A.anchors) {
@@ -1433,9 +1456,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 const bool e_open = ((flags >> 1u) & 1u) != 0u;
                 const bool w_open = ((flags >> 0u) & 1u) != 0u;
                 const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
-                const auto sp_plan = generation::constructed::plan_settlement(
-                    w.Omega.world_key, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, has_w,
-                    has_w ? 4'500 : 0, rdir);
+                const auto sp_plan = generation::constructed::plan_settlement(w.Omega.world_key, c, Vec3Mm{ox, oy, oz},
+                                                                              world::CultureId::Delver, w.A, has_w,
+                                                                              has_w ? 4'500 : 0, rdir);
                 (void)sp_plan;
             }
         } else if (anchor_kind != 0u) {
@@ -1451,10 +1474,10 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 world::SpatialAnchor anc{};
                 anc.id = aid;
                 anc.kind = (anchor_kind == 2u) ? "dungeon" : "mine";
-                anc.bounds = AabbMm{Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL,
-                                           c.z * kChunkExtentMm + 2000LL},
-                                    Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
-                                           (c.z + 1) * kChunkExtentMm - 2000LL}};
+                anc.bounds = AabbMm{
+                    Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL, c.z * kChunkExtentMm + 2000LL},
+                    Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
+                           (c.z + 1) * kChunkExtentMm - 2000LL}};
                 anc.priority = 120u;
                 (void)w.A.try_reserve(anc);
             }
@@ -1467,9 +1490,10 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         auto wp = chunk_to_world_center(MacroCoord{}, c);
         const auto geo = generation::geology::sample_geology(gctx, wp ? *wp : WorldPosition{});
         const std::uint64_t a2 = static_cast<std::uint64_t>(cmd.arg2);
-        const std::int64_t rad_mm = std::clamp<std::int64_t>(static_cast<std::int64_t>(a2 & 0xFFFFFFFFull), 4000LL, 14000LL);
-        const std::int32_t span_mm =
-            static_cast<std::int32_t>(std::clamp<std::int64_t>(static_cast<std::int64_t>((a2 >> 32u) & 0xFFFFFFFFull), 5200LL, 9200LL));
+        const std::int64_t rad_mm =
+            std::clamp<std::int64_t>(static_cast<std::int64_t>(a2 & 0xFFFFFFFFull), 4000LL, 14000LL);
+        const std::int32_t span_mm = static_cast<std::int32_t>(
+            std::clamp<std::int64_t>(static_cast<std::int64_t>((a2 >> 32u) & 0xFFFFFFFFull), 5200LL, 9200LL));
         const bool has_water = ((flags >> 6u) & 1u) != 0u;
         const bool is_sealed_siphon = ((flags >> 7u) & 1u) != 0u;
         const bool gas_hazard = ((flags >> 8u) & 1u) != 0u;
@@ -1485,7 +1509,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
         if (ch_idx == 0xFFFFFFFFu) {
             const std::int64_t floor_mm = cmd.arg0;
-            const std::int64_t ceil_mm = std::max(floor_mm + 4500LL, cmd.arg1);
+            const std::int64_t ceil_mm = std::max<std::int64_t>(floor_mm + 4500LL, cmd.arg1);
             const std::int64_t fill_q16 = has_water ? 24576LL : 0LL;
             auto ch = generation::hydrology::make_hydro_chamber(w.Omega.world_key, c, floor_mm, ceil_mm, rad_mm,
                                                                 fill_q16, is_sealed_siphon, geo);
@@ -1653,8 +1677,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
         }
-        const std::uint32_t ochre_add =
-            static_cast<std::uint32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 65535LL));
+        const std::uint32_t ochre_add = static_cast<std::uint32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 65535LL));
         if (ochre_add > 0u) {
             auto& m_patch = w.M.chunks[cmd.chunk];
             m_patch.chunk = cmd.chunk;
@@ -1684,14 +1707,16 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         }
     } else if (cmd.command_type == "shore") {
-        const std::int32_t add_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0 > 0 ? cmd.arg0 : 1200LL, 100LL, 3200LL));
+        const std::int32_t add_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0 > 0 ? cmd.arg0 : 1200LL, 100LL, 3200LL));
         Vec3Mm fallback_center{cmd.chunk.x * kChunkExtentMm + 16'384LL, cmd.chunk.y * kChunkExtentMm + 10'600LL,
                                cmd.chunk.z * kChunkExtentMm + 16'384LL};
         for (auto& sp : w.Rho.spans) {
             if (sp.chunk == cmd.chunk) {
                 fallback_center = sp.center_mm;
                 const std::int64_t sf_before = structure::compute_hoek_brown_sf_q16(sp);
-                sp.shoring_support_mm = std::min<std::int32_t>(std::max(0, sp.span_mm - 500), sp.shoring_support_mm + add_mm);
+                sp.shoring_support_mm =
+                    std::min<std::int32_t>(std::max(0, sp.span_mm - 500), sp.shoring_support_mm + add_mm);
                 std::int64_t sf_after = structure::compute_hoek_brown_sf_q16(sp);
                 while (sf_after < sf_before + 39'322LL && sp.shoring_support_mm + 300 < sp.span_mm - 500) {
                     sp.shoring_support_mm += 300;
@@ -1737,10 +1762,11 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
         const StableId gid = derive_stable_id(w.Omega.world_key, "ISLWE/GUIDELINE", w.Omega.master_seed,
                                               static_cast<std::uint32_t>(w.Dcal.guidelines.size() + 1u));
-        w.Dcal.guidelines.push_back(
-            world::GuidelineAnchor{gid, start_mm, end_mm, static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 100'000LL))});
+        w.Dcal.guidelines.push_back(world::GuidelineAnchor{
+            gid, start_mm, end_mm, static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 100'000LL))});
     } else if (cmd.command_type == "collapse_pair") {
-        const std::int32_t rad_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));
+        const std::int32_t rad_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1650LL, 256LL, 4000LL));
         std::int64_t floor_y = 0LL;
         if (!cmd.tag.empty()) {
             (void)std::from_chars(cmd.tag.data(), cmd.tag.data() + cmd.tag.size(), floor_y);
@@ -1767,7 +1793,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             w.Xi.holds[0].goods_units[static_cast<std::size_t>(cmd.arg0)] += cmd.arg1;
         }
     } else if (cmd.command_type == "transit_survey") {
-        // Record accurate gyroscopic transit survey measurement into subjective epistemic channel Kappa (§9.3.2, AP3-A8)
+        // Record accurate gyroscopic transit survey measurement into subjective epistemic channel Kappa (§9.3.2,
+        // AP3-A8)
         ObjectId player_id{1ull, 1ull};
         for (const auto& ent : w.E.entities) {
             if (ent.kind == world::EntityKind::Player) {
@@ -1790,14 +1817,15 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             subj, cmd.chunk, cmd.tag.empty() ? std::string("Gyroscopic transit chunk survey") : cmd.tag, 65536,
             w.Omega.now, false});
     } else if (cmd.command_type == "speleothem_sync") {
-        // Apply joined CalciteColumn roof support into Rho and active stalactite tip drips into Psi & Hcal (§7.4, AP3-A10)
+        // Apply joined CalciteColumn roof support into Rho and active stalactite tip drips into Psi & Hcal (§7.4,
+        // AP3-A10)
         const std::int32_t col_support_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 4000LL));
         const std::int32_t drip_tips = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 32LL));
         if (col_support_mm > 0) {
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == cmd.chunk) {
-                    sp.shoring_support_mm =
-                        std::min<std::int32_t>(std::max(0, sp.span_mm - 500), std::max(sp.shoring_support_mm, col_support_mm));
+                    sp.shoring_support_mm = std::min<std::int32_t>(std::max(0, sp.span_mm - 500),
+                                                                   std::max(sp.shoring_support_mm, col_support_mm));
                     sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
                     break;
                 }
@@ -1834,17 +1862,15 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             if (ent.kind == world::EntityKind::Player) player_id = ent.id;
             if (ent.kind == world::EntityKind::Npc) {
                 if (first_npc_id.is_null()) first_npc_id = ent.id;
-                const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
-                                      floor_div(ent.pos.y_mm, kChunkExtentMm),
+                const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm), floor_div(ent.pos.y_mm, kChunkExtentMm),
                                       floor_div(ent.pos.z_mm, kChunkExtentMm)};
                 if (ec == cmd.chunk && chunk_npc_id.is_null()) chunk_npc_id = ent.id;
             }
         }
         const ObjectId fallback_author = !chunk_npc_id.is_null() ? chunk_npc_id : first_npc_id;
-        const ObjectId src_id =
-            (cmd.arg0 != 0 || cmd.arg1 != 0)
-                ? ObjectId{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)}
-                : fallback_author;
+        const ObjectId src_id = (cmd.arg0 != 0 || cmd.arg1 != 0) ? ObjectId{static_cast<std::uint64_t>(cmd.arg0),
+                                                                            static_cast<std::uint64_t>(cmd.arg1)}
+                                                                 : fallback_author;
         auto pm = author_npc_parchment_map(w, src_id);
         if (pm.known_chunks.empty()) pm.known_chunks.push_back(cmd.chunk);
         if (!cmd.tag.empty()) pm.annotations.push_back(cmd.tag);
@@ -1886,10 +1912,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             rec.id = eid;
             rec.kind = (cmd.arg2 == 0) ? world::EntityKind::Item : world::EntityKind::Fauna;
             rec.tag = label;
-            rec.pos = has_real_pos
-                          ? real_pos
-                          : QuantizedWorldPoint{cmd.chunk.x * kChunkExtentMm, cmd.chunk.y * kChunkExtentMm,
-                                                cmd.chunk.z * kChunkExtentMm};
+            rec.pos = has_real_pos ? real_pos
+                                   : QuantizedWorldPoint{cmd.chunk.x * kChunkExtentMm, cmd.chunk.y * kChunkExtentMm,
+                                                         cmd.chunk.z * kChunkExtentMm};
             rec.health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
             w.E.entities.push_back(std::move(rec));
         } else {
@@ -1948,9 +1973,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
         if (cmd.arg0 != 0 || cmd.arg1 != 0 || cmd.arg2 != 0) {
             constexpr std::uint64_t kExploredPosHi = 0xE7C00001ull;
-            const std::string pos_claim =
-                "explored_pos:" + std::to_string(cmd.arg0) + "," + std::to_string(cmd.arg1) + "," +
-                std::to_string(cmd.arg2);
+            const std::string pos_claim = "explored_pos:" + std::to_string(cmd.arg0) + "," + std::to_string(cmd.arg1) +
+                                          "," + std::to_string(cmd.arg2);
             bool updated = false;
             for (auto& bl : pak.beliefs) {
                 if (bl.subject_id.hi == kExploredPosHi && bl.believed_chunk == cmd.chunk) {
@@ -1961,9 +1985,9 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 }
             }
             if (!updated) {
-                pak.beliefs.push_back(world::BeliefRecord{
-                    StableId{kExploredPosHi, static_cast<std::uint64_t>(pak.visited_chunks.size())}, cmd.chunk,
-                    pos_claim, 65536, w.Omega.now, false});
+                pak.beliefs.push_back(
+                    world::BeliefRecord{StableId{kExploredPosHi, static_cast<std::uint64_t>(pak.visited_chunks.size())},
+                                        cmd.chunk, pos_claim, 65536, w.Omega.now, false});
             }
         }
     }
@@ -1985,8 +2009,8 @@ std::uint32_t ClockSession::advance_real_time_with_callback(world::World& w, std
                                                             const std::function<void(std::int32_t)>& pre_step_cb,
                                                             JobSystem* jobs, std::uint32_t max_steps_per_call) {
     const std::int32_t clamped_elapsed = std::max<std::int32_t>(0, elapsed_ms);
-    const std::int64_t cap_ms = static_cast<std::int64_t>(std::max(1u, max_steps_per_call)) *
-                                static_cast<std::int64_t>(fixed_step_ms_);
+    const std::int64_t cap_ms =
+        static_cast<std::int64_t>(std::max(1u, max_steps_per_call)) * static_cast<std::int64_t>(fixed_step_ms_);
     accumulator_ms_ = static_cast<std::int32_t>(
         std::min<std::int64_t>(static_cast<std::int64_t>(accumulator_ms_) + clamped_elapsed, cap_ms));
     std::uint32_t steps = 0;
@@ -2250,8 +2274,8 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     }
     if (auto it_cps = p.find("checkpoints"); it_cps != p.end()) {
         if (!it_cps->second.is_array()) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "checkpoints must be an array",
-                                         "ReplaySession::from_json_verified"});
+            return std::unexpected(
+                Error{FailureKind::SchemaFailure, "checkpoints must be an array", "ReplaySession::from_json_verified"});
         }
         const auto& carr = it_cps->second.as_array();
         if (carr.size() > kMaxReplayCheckpoints) {
@@ -2315,8 +2339,8 @@ Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path&
     const auto sz = ifs.tellg();
     const ParserLimits limits{};
     if (sz < 0 || static_cast<std::uint64_t>(sz) > limits.max_json_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure,
-                                     "replay file exceeds max_json_bytes limit", "ReplaySession::load_from_file"});
+        return std::unexpected(Error{FailureKind::ParserBoundFailure, "replay file exceeds max_json_bytes limit",
+                                     "ReplaySession::load_from_file"});
     }
     std::string text(static_cast<std::size_t>(sz), '\0');
     ifs.seekg(0, std::ios::beg);

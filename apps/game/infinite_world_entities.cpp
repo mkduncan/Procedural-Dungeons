@@ -90,11 +90,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             return static_cast<std::int64_t>(std::llround(d_m * 1000.0f));
         };
 
-        const std::uint8_t cap = static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-                                 static_cast<std::uint8_t>(world::TraversalCapability::Crawl) |
-                                 ((e.kind == InteractiveKind::HostilePredator)
-                                      ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
-                                      : std::uint8_t{0u});
+        const std::uint8_t cap =
+            static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
+            static_cast<std::uint8_t>(world::TraversalCapability::Crawl) |
+            ((e.kind == InteractiveKind::HostilePredator) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
+                                                          : std::uint8_t{0u});
         const std::int64_t wy_mm = home_p.has_water ? effective_chunk_water_mm(home_p) : -1'000'000'000LL;
         const ChunkCoord3D s_chunk{floor_div(s_mm.x, kChunkExtentMm), floor_div(s_mm.y, kChunkExtentMm),
                                    floor_div(s_mm.z, kChunkExtentMm)};
@@ -107,20 +107,24 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (!resident_fn(from)) return 0u;
                 const auto fp = ensure_plan(from.x, from.y, from.z);
                 bool open = false;
-                if (axis == 0) open = (dir > 0) ? fp->portal_e : fp->portal_w;
-                else if (axis == 1) open = (dir > 0) ? fp->portal_up : fp->portal_down;
-                else open = (dir > 0) ? fp->portal_s : fp->portal_n;
+                if (axis == 0)
+                    open = (dir > 0) ? fp->portal_e : fp->portal_w;
+                else if (axis == 1)
+                    open = (dir > 0) ? fp->portal_up : fp->portal_down;
+                else
+                    open = (dir > 0) ? fp->portal_s : fp->portal_n;
                 if (!open) return 0u;
                 return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
                                    : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
             };
-            const auto macro =
-                navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
-            if (macro.found) corridor = macro.chunks;
-            else corridor.push_back(g_chunk);
+            const auto macro = navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
+            if (macro.found)
+                corridor = macro.chunks;
+            else
+                corridor.push_back(g_chunk);
         }
-        const auto astar = navigation::NavigationRuntime::find_local_path_3d(
-            s_mm, g_mm, cap, sdf_fn, wy_mm, 280u, resident_fn, &corridor);
+        const auto astar = navigation::NavigationRuntime::find_local_path_3d(s_mm, g_mm, cap, sdf_fn, wy_mm, 280u,
+                                                                             resident_fn, &corridor);
 
         if (astar.found && astar.waypoints_mm.size() >= 2u) {
             std::vector<Vec3Mm> raw;
@@ -138,14 +142,14 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     bool clear = true;
                     for (int k = 1; k <= 4; ++k) {
                         const double t = static_cast<double>(k) * 0.2;
-                        const Vec3Mm sp_mm{
-                            raw[cur_i].x + static_cast<std::int64_t>(std::llround(
-                                               static_cast<double>(raw[test_i].x - raw[cur_i].x) * t)),
-                            raw[cur_i].y + static_cast<std::int64_t>(std::llround(
-                                               static_cast<double>(raw[test_i].y - raw[cur_i].y) * t)) +
-                                720LL,
-                            raw[cur_i].z + static_cast<std::int64_t>(std::llround(
-                                               static_cast<double>(raw[test_i].z - raw[cur_i].z) * t))};
+                        const Vec3Mm sp_mm{raw[cur_i].x + static_cast<std::int64_t>(std::llround(
+                                                              static_cast<double>(raw[test_i].x - raw[cur_i].x) * t)),
+                                           raw[cur_i].y +
+                                               static_cast<std::int64_t>(std::llround(
+                                                   static_cast<double>(raw[test_i].y - raw[cur_i].y) * t)) +
+                                               720LL,
+                                           raw[cur_i].z + static_cast<std::int64_t>(std::llround(
+                                                              static_cast<double>(raw[test_i].z - raw[cur_i].z) * t))};
                         if (home_p.portal_down) {
                             const auto hp = mm_to_chunk_local_f(sp_mm, home_p.coord);
                             if (det_hypot_f(hp[0] - home_p.down_shaft_lx, hp[2] - home_p.down_shaft_lz) <
@@ -303,10 +307,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                         const auto& off = kOffsets[(e.patrol_idx + static_cast<std::uint8_t>(tries)) & 3u];
                         const float cx_t = home_p->hub_lx + off.first;
                         const float cz_t = home_p->hub_lz + off.second;
-                        const bool clear_shaft = !home_p->portal_down ||
-                                                 (det_hypot_f(cx_t - home_p->down_shaft_lx,
-                                                              cz_t - home_p->down_shaft_lz) >
-                                                  home_p->down_shaft_r + 1.9f);
+                        const bool clear_shaft = !home_p->portal_down || (det_hypot_f(cx_t - home_p->down_shaft_lx,
+                                                                                      cz_t - home_p->down_shaft_lz) >
+                                                                          home_p->down_shaft_r + 1.9f);
                         const Vec3Mm cand_mm = chunk_local_f_to_mm(home_p->coord, cx_t, home_p->floor_ly, cz_t);
                         const auto olp = mm_to_chunk_local_f(cand_mm, cur_origin);
                         if (clear_shaft && eval_local_collision_sdf(olp[0], olp[1] + 0.85f, olp[2]) < -0.52f) {
@@ -366,11 +369,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     e.vocal_cooldown_s = 4.2f;
                 }
                 e.alert_hold_s = 3.2f;
-                e.last_target_mm = Vec3Mm{
-                    player_mm.x,
-                    home_p->coord.y * kChunkExtentMm +
-                        static_cast<std::int64_t>(std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
-                    player_mm.z};
+                e.last_target_mm =
+                    Vec3Mm{player_mm.x,
+                           home_p->coord.y * kChunkExtentMm +
+                               static_cast<std::int64_t>(std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
+                           player_mm.z};
                 e.alerted_sight = sres.detected_by_sight;
                 e.alerted_sound = sres.detected_by_hearing;
             } else if (e.alert_hold_s <= 0.0f) {
@@ -407,11 +410,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (hdist <= 2.45f && std::fabs(dy) < 2.2f) {
                     steer_and_ground_walker(e, 0.0f, 0.0f, 9.5f, 6.2f, face_player_yaw, true, 4.5f, *home_p);
                     // Gate predator melee attack strictly on CombatSwingState::ActiveArc driven by Omega.now (AP5-B7)
-                    const bool want_trigger = (e.attack_cooldown_s <= 0.0f &&
-                                               e.combat_swing.phase == physics::CombatPhase::Idle);
+                    const bool want_trigger =
+                        (e.attack_cooldown_s <= 0.0f && e.combat_swing.phase == physics::CombatPhase::Idle);
                     physics::PhysicsWorld::step_combat_swing(e.combat_swing, combat_now, want_trigger);
                     if (e.combat_swing.phase == physics::CombatPhase::Windup) {
-                        const std::int64_t el = std::max<std::int64_t>(0LL, combat_now.ticks - e.combat_swing.phase_start.ticks);
+                        const std::int64_t el =
+                            std::max<std::int64_t>(0LL, combat_now.ticks - e.combat_swing.phase_start.ticks);
                         e.windup_s = std::clamp(static_cast<float>(el) * 0.001f, 0.0f, 0.55f);
                         e.hit_delivered_this_arc = false;
                     } else if (e.combat_swing.phase == physics::CombatPhase::ActiveArc && !e.hit_delivered_this_arc) {
@@ -466,12 +470,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 if (e.nav_waypoints_mm.empty() || e.nav_wp_idx >= e.nav_waypoints_mm.size() ||
                     e.nav_repath_timer_s <= 0.0f) {
                     const float ang = static_cast<float>(e.patrol_idx) * (kPiF * 0.5f) + 0.4f;
-                    const Vec3Mm patrol_mm{e.base_mm.x + static_cast<std::int64_t>(std::llround(det_cos_f(ang) * 2500.0)),
-                                           home_p->coord.y * kChunkExtentMm +
-                                               static_cast<std::int64_t>(
-                                                   std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
-                                           e.base_mm.z +
-                                               static_cast<std::int64_t>(std::llround(det_sin_f(ang) * 2100.0))};
+                    const Vec3Mm patrol_mm{
+                        e.base_mm.x + static_cast<std::int64_t>(std::llround(det_cos_f(ang) * 2500.0)),
+                        home_p->coord.y * kChunkExtentMm +
+                            static_cast<std::int64_t>(std::llround(static_cast<double>(home_p->floor_ly) * 1000.0)),
+                        e.base_mm.z + static_cast<std::int64_t>(std::llround(det_sin_f(ang) * 2100.0))};
                     plan_smooth_entity_path(e, patrol_mm, *home_p);
                     e.nav_repath_timer_s = 2.6f;
                 }
@@ -495,9 +498,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
                 if (is_blind_stalker && dist_m < 24.0f && e.vocal_cooldown_s <= 0.0f && out_events &&
                     out_events->predator_mimic_speech.empty()) {
-                    out_events->predator_mimic_speech =
-                        ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u) ? "Over here, hold the light."
-                                                                                      : "Help, below the stone.";
+                    out_events->predator_mimic_speech = ((frame_counter_.load(std::memory_order_relaxed) & 1u) == 0u)
+                                                            ? "Over here, hold the light."
+                                                            : "Help, below the stone.";
                     out_events->predator_az_rad = az_from_cam_mm(e.pos_mm);
                     out_events->predator_pos_mm = e.pos_mm;
                     e.vocal_cooldown_s = 9.5f;
@@ -738,7 +741,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             pr.life_s = 0.25f;
             pr.settled = true;
             if (out_events) out_events->firedamp_deflagration = true;
-            // Drive authoritative stoichiometric CH4 + 2 O2 -> CO2 + 2 H2O deflagration in World::Hcal/Rho (AP4-A2, AP4-D1)
+            // Drive authoritative stoichiometric CH4 + 2 O2 -> CO2 + 2 H2O deflagration in World::Hcal/Rho (AP4-A2,
+            // AP4-D1)
             if (attached_world_ != nullptr) {
                 simulation::RecordedCommand icmd{};
                 icmd.command_type = "ignite_fire";
@@ -844,8 +848,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     pp.body.vel_mm_s.z += static_cast<std::int64_t>((cur_p->wind_vz * 180.0f - gust * 75.0f) * dt);
                 } else if (!ctrl.free_fly && !ctrl.is_dead) {
                     const float pdx = static_cast<float>(pp.body.pos_mm.x - player_mm.x) * 0.001f;
-                    const float pdy = static_cast<float>(pp.body.pos_mm.y - player_mm.y) * 0.001f +
-                                      (ctrl.eye_height_m - 0.45f);
+                    const float pdy =
+                        static_cast<float>(pp.body.pos_mm.y - player_mm.y) * 0.001f + (ctrl.eye_height_m - 0.45f);
                     const float pdz = static_cast<float>(pp.body.pos_mm.z - player_mm.z) * 0.001f;
                     const float hd = det_hypot_f(pdx, pdz);
                     if (hd < 0.88f && hd > 1e-3f && std::fabs(pdy) < 0.65f && player_spd > 0.3f) {

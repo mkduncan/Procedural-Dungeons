@@ -231,8 +231,9 @@ int main(int argc, char** argv) try {
     if (!vk.init(ropts).ok()) return 1;
 
     const WorldKey wk = derive_world_key(seed);
-    runtime::InfiniteWorldStreamer streamer(seed, threads, rules.presentation.max_cached_chunk_meshes,
-                                            std::max<std::size_t>(320u, rules.presentation.max_cached_chunk_meshes * 3u));
+    runtime::InfiniteWorldStreamer streamer(
+        seed, threads, rules.presentation.max_cached_chunk_meshes,
+        std::max<std::size_t>(320u, rules.presentation.max_cached_chunk_meshes * 3u));
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
     streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, lx, ly, lz, true);
     if (args.has("dx")) lx += static_cast<float>(*dx_res);
@@ -324,9 +325,9 @@ int main(int argc, char** argv) try {
     }
 
     float yaw = args.has("yaw-deg") ? static_cast<float>(*yaw_res) * (3.14159265f / 180.0f) : 0.0f;
-    float pitch =
-        args.has("pitch-deg") ? std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f)
-                              : -0.08f;
+    float pitch = args.has("pitch-deg")
+                      ? std::clamp(static_cast<float>(*pitch_res) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+                      : -0.08f;
     runtime::FpsControllerState fps_ctrl{};
     fps_ctrl.free_fly = false;
     bool show_viewmodels = true;
@@ -371,8 +372,10 @@ int main(int argc, char** argv) try {
         }
         const auto& in = plat.input();
         if (in.keys_pressed[platform::Platform::kKeyEscape]) {
-            if (in.mouse_captured) plat.set_mouse_capture(false);
-            else break;
+            if (in.mouse_captured)
+                plat.set_mouse_capture(false);
+            else
+                break;
         }
         if (in.keys_pressed[platform::Platform::kKeyTab] || in.keys_pressed[platform::Platform::kKeyF1]) {
             show_ui = !show_ui;
@@ -401,10 +404,22 @@ int main(int argc, char** argv) try {
         const float look_dy = std::sin(pitch);
         const float look_dz = -std::cos(yaw) * std::cos(pitch);
         float wish_x = 0.0f, wish_z = 0.0f, fly_y = 0.0f;
-        if (in.keys['W']) { wish_x += fx; wish_z += fz; }
-        if (in.keys['S']) { wish_x -= fx; wish_z -= fz; }
-        if (in.keys['D']) { wish_x += rx; wish_z += rz; }
-        if (in.keys['A']) { wish_x -= rx; wish_z -= rz; }
+        if (in.keys['W']) {
+            wish_x += fx;
+            wish_z += fz;
+        }
+        if (in.keys['S']) {
+            wish_x -= fx;
+            wish_z -= fz;
+        }
+        if (in.keys['D']) {
+            wish_x += rx;
+            wish_z += rz;
+        }
+        if (in.keys['A']) {
+            wish_x -= rx;
+            wish_z -= rz;
+        }
         if (in.keys['Q']) fly_y -= 1.0f;
         if (in.keys[0x25]) yaw -= 1.8f * dt_s;
         if (in.keys[0x27]) yaw += 1.8f * dt_s;
@@ -425,9 +440,9 @@ int main(int argc, char** argv) try {
                 if (ir.triggered) {
                     live_status = ir.prompt_or_status;
                     if (!ir.klatt_speech_text.empty()) {
-                        auto tts = audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
-                                                                static_cast<std::uint32_t>(frame_num),
-                                                                voice_mode_idx == 1);
+                        auto tts =
+                            audio::synthesize_speech_48k(wk, ir.klatt_speech_text, ir.voice_pitch_hz,
+                                                         static_cast<std::uint32_t>(frame_num), voice_mode_idx == 1);
                         mixer.play_mono(audio::BusId::Dialogue, audio::VoicePriority::Dialogue,
                                         std::move(tts.pcm_mono_48k), 0.94f, 0.0f, lp_cut);
                     } else if (ir.gate_toggled || ir.item_collected) {
@@ -602,8 +617,8 @@ int main(int argc, char** argv) try {
             if (drip_timer_s <= 0.0f) {
                 const float az = (next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
                 mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient,
-                                sfx_drips[static_cast<std::size_t>(nhpp_rng & 3u)], 0.18f + 0.16f * next_nhpp_u01(),
-                                az, lp_cut);
+                                sfx_drips[static_cast<std::size_t>(nhpp_rng & 3u)], 0.18f + 0.16f * next_nhpp_u01(), az,
+                                lp_cut);
                 drip_timer_s = 1.4f + next_nhpp_u01() * 4.2f;
             }
             geology_timer_s -= dt_s;
@@ -687,8 +702,8 @@ int main(int argc, char** argv) try {
                 deck.text_line(lod_info, 0.56f, 0.94f, 0.72f);
 
                 // Live HydroChamberNode + evaluate_safety_lamp simulator (AP8-A3)
-                world::HydroChamberNode sim_ch = generation::hydrology::make_hydro_chamber(
-                    wk, cp->coord, 0, 6000, 6000, 0, false, cp->geo);
+                world::HydroChamberNode sim_ch =
+                    generation::hydrology::make_hydro_chamber(wk, cp->coord, 0, 6000, 6000, 0, false, cp->geo);
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::O2)] = 200'000LL;
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::N2)] = 780'000LL;
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] =
@@ -696,9 +711,9 @@ int main(int argc, char** argv) try {
                 sim_ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CO2)] = 4'000LL;
                 const auto sim_lamp = simulation::evaluate_safety_lamp(sim_ch, 2u);
                 char lsim[128];
-                std::snprintf(lsim, sizeof(lsim), "Davy Sim: CH4=%d.%d%% O2=%d.%d%% %s",
-                              sim_lamp.ch4_permille / 10, sim_lamp.ch4_permille % 10, sim_lamp.o2_permille / 10,
-                              sim_lamp.o2_permille % 10, sim_lamp.explosive_envelope ? "[LEL!]" : "[SAFE]");
+                std::snprintf(lsim, sizeof(lsim), "Davy Sim: CH4=%d.%d%% O2=%d.%d%% %s", sim_lamp.ch4_permille / 10,
+                              sim_lamp.ch4_permille % 10, sim_lamp.o2_permille / 10, sim_lamp.o2_permille % 10,
+                              sim_lamp.explosive_envelope ? "[LEL!]" : "[SAFE]");
                 deck.text_line(lsim, sim_lamp.explosive_envelope ? 1.0f : 0.88f,
                                sim_lamp.explosive_envelope ? 0.38f : 0.90f, 0.52f);
 
@@ -740,7 +755,11 @@ int main(int argc, char** argv) try {
                         float cr = cell.has_water ? 0.14f : (cell.has_ore ? 0.62f : 0.24f);
                         float cg = cell.has_water ? 0.42f : (cell.has_ore ? 0.46f : 0.30f);
                         float cb = cell.has_water ? 0.58f : (cell.has_ore ? 0.18f : 0.38f);
-                        if (is_cur) { cr = 0.96f; cg = 0.78f; cb = 0.22f; }
+                        if (is_cur) {
+                            cr = 0.96f;
+                            cg = 0.78f;
+                            cb = 0.22f;
+                        }
                         hud.add_rect(x, y, cs - 4.0f, cs - 4.0f, cr, cg, cb, 0.92f);
                         if (cell.portal_e)
                             hud.add_rect(x + cs - 4.0f, y + 9.0f, 4.0f, 6.0f, 0.85f, 0.88f, 0.94f, 0.90f);
@@ -784,10 +803,10 @@ int main(int argc, char** argv) try {
                     upload_active_pbr(mat_idx);
                 }
                 char pbuf[96];
-                std::snprintf(pbuf, sizeof(pbuf), "%s (%ux%u PBR, 3-Pt GGX)",
-                              media::materials::material_class_name(
-                                  static_cast<media::materials::MaterialClass>(mat_idx)),
-                              rules.presentation.pbr_texture_size, rules.presentation.pbr_texture_size);
+                std::snprintf(
+                    pbuf, sizeof(pbuf), "%s (%ux%u PBR, 3-Pt GGX)",
+                    media::materials::material_class_name(static_cast<media::materials::MaterialClass>(mat_idx)),
+                    rules.presentation.pbr_texture_size, rules.presentation.pbr_texture_size);
                 deck.text_line(pbuf);
                 if (deck.button("Export .OBJ") && cur_asset) {
                     std::ofstream ofs("showcase_asset.obj", std::ios::binary | std::ios::trunc);
@@ -943,8 +962,8 @@ int main(int argc, char** argv) try {
                     }
                     if (pass) {
                         auto reopened = persistence::SaveContainer::open_existing(tmp);
-                        auto reloaded = reopened ? reopened->load_world_snapshot()
-                                                 : Result<world::World>{std::unexpected(Error{})};
+                        auto reloaded =
+                            reopened ? reopened->load_world_snapshot() : Result<world::World>{std::unexpected(Error{})};
                         pass = reloaded.has_value() && (reloaded->compute_authoritative_hash() == orig_hash);
                     }
                     qa_status = pass ? "V2 Save+Compact+Reopen+Reload: PASS" : "V2 Save+Compact+Reopen+Reload: FAIL";
@@ -973,9 +992,9 @@ int main(int argc, char** argv) try {
             frame.push.fog_color_density = {0.01f, 0.015f, 0.025f, 0.01f};
             frame.push.key_color_shade = {1.0f, 0.92f, 0.82f, static_cast<float>(shade_mode)};
             frame.lights.meta = {2.0f, time_s, -10.0f, 3.0f};
-            frame.lights.pos_rad[0] = {-1.5f, 0.8f, 1.1f, 8.0f};  // Fill light (cool soft fill)
+            frame.lights.pos_rad[0] = {-1.5f, 0.8f, 1.1f, 8.0f}; // Fill light (cool soft fill)
             frame.lights.col_int[0] = {0.38f, 0.62f, 0.96f, 0.85f};
-            frame.lights.pos_rad[1] = {0.2f, 1.2f, -1.6f, 8.0f};  // Rim light (crisp silhouette backlight)
+            frame.lights.pos_rad[1] = {0.2f, 1.2f, -1.6f, 8.0f}; // Rim light (crisp silhouette backlight)
             frame.lights.col_int[1] = {0.95f, 0.86f, 0.72f, 1.35f};
         } else {
             const float cx_scr = static_cast<float>(ropts.width) * 0.5f;
@@ -1015,13 +1034,15 @@ int main(int argc, char** argv) try {
             const float cam_eff_y = ly - fps_ctrl.camera_dip_m + std::sin(fps_ctrl.walk_bob_phase) * 0.022f;
             const auto proj = render::make_vulkan_perspective(1.15f, static_cast<float>(ropts.width) /
                                                                          static_cast<float>(ropts.height));
-            const auto view = render::make_look_at(lx, cam_eff_y, lz, lx + look_dx, cam_eff_y + look_dy, lz + look_dz,
-                                                   std::sin(fps_ctrl.camera_roll_rad),
-                                                   std::cos(fps_ctrl.camera_roll_rad), 0.0f);
+            const auto view =
+                render::make_look_at(lx, cam_eff_y, lz, lx + look_dx, cam_eff_y + look_dy, lz + look_dz,
+                                     std::sin(fps_ctrl.camera_roll_rad), std::cos(fps_ctrl.camera_roll_rad), 0.0f);
             frame.push.mvp = render::mul_mat4(proj, view);
             frame.push.camera_pos_mode = {lx, cam_eff_y, lz, 1.0f};
-            const float rig_r = (light_rig_idx == 2) ? 0.5f : ((light_rig_idx == 1) ? 9.5f : ((light_rig_idx == 3) ? 28.0f : 16.0f));
-            const float rig_k = (light_rig_idx == 2) ? 0.12f : ((light_rig_idx == 1) ? 0.55f : ((light_rig_idx == 3) ? 1.45f : 1.0f));
+            const float rig_r =
+                (light_rig_idx == 2) ? 0.5f : ((light_rig_idx == 1) ? 9.5f : ((light_rig_idx == 3) ? 28.0f : 16.0f));
+            const float rig_k =
+                (light_rig_idx == 2) ? 0.12f : ((light_rig_idx == 1) ? 0.55f : ((light_rig_idx == 3) ? 1.45f : 1.0f));
             const float lamp_r = fps_ctrl.lantern_lit ? rig_r : 0.2f;
             frame.push.light_pos_radius = {lx + 0.35f, cam_eff_y - 0.20f, lz - 0.35f, lamp_r};
             frame.push.fog_color_density = {0.008f, 0.012f, 0.020f, 0.028f};

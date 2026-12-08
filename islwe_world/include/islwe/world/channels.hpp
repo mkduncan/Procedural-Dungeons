@@ -139,7 +139,7 @@ struct HydroChamberNode {
     bool vented{true};
     bool exposes_sulfide{false};
     bool exposes_coal{false};
-    std::int32_t silt_turbidity_q16{0}; // 0.65536+ (underwater silt-out)
+    std::int32_t silt_turbidity_q16{0};  // 0.65536+ (underwater silt-out)
     std::int32_t scent_intensity_q16{0}; // Advected olfaction plume intensity along Hcal wind (AP4-C6)
     ChunkCoord3D scent_source_chunk{};
     // 3 buoyancy zones: [0]=Floor Sump, [1]=Breathable Mid-Column, [2]=Ceiling Dome Crown
@@ -397,7 +397,8 @@ struct RegionEcology {
     std::int64_t e_detritus{0};
     // 12 canonical species biomass stocks in exact milligrams (>= 0)
     std::array<std::int64_t, 12> biomass_mg{};
-    // Exact integer biomass conservation ledger (sum(biomass_mg) + detritus_respiration_sink_mg - cumulative_geochem_input_mg == const, AP1-B14)
+    // Exact integer biomass conservation ledger (sum(biomass_mg) + detritus_respiration_sink_mg -
+    // cumulative_geochem_input_mg == const, AP1-B14)
     std::int64_t cumulative_geochem_input_mg{0};
     std::int64_t detritus_respiration_sink_mg{0};
     std::int64_t mycelial_vibration_tick{-1};

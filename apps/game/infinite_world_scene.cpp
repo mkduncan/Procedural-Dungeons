@@ -31,9 +31,9 @@ void InfiniteWorldStreamer::build_render_scene(
     stats.last_lod0_mesh_ms = last_lod0_mesh_ms_.load(std::memory_order_relaxed);
     std::uint32_t static_total_tris = 0u;
     std::uint32_t static_shadow_tris = 0u;
-    const bool use_static_gpu = (pres_opts != nullptr && pres_opts->static_gpu_renderer != nullptr &&
-                                 pres_opts->static_chunk_draws_out != nullptr &&
-                                 pres_opts->static_gpu_renderer->initialized());
+    const bool use_static_gpu =
+        (pres_opts != nullptr && pres_opts->static_gpu_renderer != nullptr &&
+         pres_opts->static_chunk_draws_out != nullptr && pres_opts->static_gpu_renderer->initialized());
     if (pres_opts && pres_opts->static_chunk_draws_out) pres_opts->static_chunk_draws_out->clear();
     if (pres_opts && pres_opts->static_shadow_chunk_draws_out) pres_opts->static_shadow_chunk_draws_out->clear();
 
@@ -288,8 +288,8 @@ void InfiniteWorldStreamer::build_render_scene(
 
         bool emitted_gpu_static = false;
         if (use_static_gpu && !sc.mesh->indices.empty()) {
-            const render::RenderChunkMeshKey rkey{macro_snap.x, macro_snap.y, macro_snap.z,
-                                                  sc.c.x, sc.c.y, sc.c.z, sc.mesh->lod};
+            const render::RenderChunkMeshKey rkey{macro_snap.x, macro_snap.y, macro_snap.z, sc.c.x,
+                                                  sc.c.y,       sc.c.z,       sc.mesh->lod};
             const std::uint64_t gen = sc.mesh->edit_epoch + 1u;
             if (pres_opts->static_gpu_renderer->upload_chunk_mesh(rkey, gen, sc.mesh->vertices, sc.mesh->indices)
                     .ok()) {
@@ -358,7 +358,8 @@ void InfiniteWorldStreamer::build_render_scene(
                                 0.055f, 2.15f, 0.055f, 3u, 0.40f, 0.42f, 0.46f, 0.15f);
             }
         }
-        // Hanging XPBD Expedition Cloth Banners skinned via 4-bone screened-Poisson weights in real cave draft (AP6-D30)
+        // Hanging XPBD Expedition Cloth Banners skinned via 4-bone screened-Poisson weights in real cave draft
+        // (AP6-D30)
         const auto& tpl_banner = subject_templates_[kTplXpbdBanner];
         if ((plan->archetype == ChunkArchetype::AncientDungeon ||
              plan->archetype == ChunkArchetype::SubterraneanSettlement) &&
@@ -367,8 +368,8 @@ void InfiniteWorldStreamer::build_render_scene(
             const float sway1 = std::sin(time_s * 2.1f) * draft;
             const float sway2 = std::sin(time_s * 2.1f - 0.7f) * draft * 1.45f;
             const float sway3 = std::sin(time_s * 2.1f - 1.4f) * draft * 1.90f;
-            const float bx_l = ch_ox + plan->hub_lx -
-                               ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
+            const float bx_l =
+                ch_ox + plan->hub_lx - ((plan->archetype == ChunkArchetype::SubterraneanSettlement) ? 6.0f : 4.4f);
             const float bz_l = ch_oz + plan->hub_lz - 3.65f;
             const float by_l = ch_oy + plan->floor_ly + 2.85f;
             const auto anc_rod = tpl_banner.anchor_or("rod_mount", {0.0f, 1.85f, 0.0f});
@@ -498,14 +499,12 @@ void InfiniteWorldStreamer::build_render_scene(
             }
         } else if (e.kind == InteractiveKind::FaunaCreature) {
             static constexpr std::array<std::size_t, 6> kFaunaTplIdx = {
-                kTplBlindCavefish, kTplCaveSalamander, kTplCaveIsopod,
-                kTplCaveCricket,   kTplCaveBat,        kTplSnareGlowworm};
+                kTplBlindCavefish, kTplCaveSalamander, kTplCaveIsopod, kTplCaveCricket, kTplCaveBat, kTplSnareGlowworm};
             const std::size_t sub = std::min<std::size_t>(e.subtype, 5u);
             const std::size_t tpl_i = kFaunaTplIdx[sub];
             const auto& ftpl = subject_templates_[tpl_i];
             const float f_scale =
-                (sub == 0u) ? 1.55f
-                            : ((sub == 1u) ? 1.95f : ((sub == 2u) ? 3.20f : ((sub == 3u) ? 2.40f : 1.35f)));
+                (sub == 0u) ? 1.55f : ((sub == 1u) ? 1.95f : ((sub == 2u) ? 3.20f : ((sub == 3u) ? 2.40f : 1.35f)));
             const float phase_id = static_cast<float>(e.id.lo & 15u);
             if (sub == 4u) {
                 // Real 4-bone linear-blend skeletal wing-flapping on Cave Bat (wing_l=bone 1, wing_r=bone 2, AP6-D30)
@@ -609,13 +608,21 @@ void InfiniteWorldStreamer::build_render_scene(
         // Distinct chalk blaze colors for ARROW_N, GAS, SUMP, UNSTABLE & Clan runes (§9.3.2, AP3-A8)
         float br = 0.35f, bg = 1.75f, bb = 1.35f;
         if (b.symbol == 1u) { // GAS hazard cross (amber-yellow)
-            br = 1.85f; bg = 1.45f; bb = 0.25f;
+            br = 1.85f;
+            bg = 1.45f;
+            bb = 0.25f;
         } else if (b.symbol == 2u) { // SUMP water hazard (azure)
-            br = 0.28f; bg = 1.15f; bb = 1.95f;
+            br = 0.28f;
+            bg = 1.15f;
+            bb = 1.95f;
         } else if (b.symbol == 3u) { // UNSTABLE roof hazard (crimson-orange)
-            br = 1.95f; bg = 0.45f; bb = 0.22f;
+            br = 1.95f;
+            bg = 0.45f;
+            bb = 0.22f;
         } else if (b.symbol >= 4u) { // Clan rune (gold)
-            br = 1.75f; bg = 1.32f; bb = 0.42f;
+            br = 1.75f;
+            bg = 1.32f;
+            bb = 0.42f;
         }
         append_box_mesh(verts_out, indices_out, ox + b.lx, oy + b.ly, oz + b.lz, 0.16f, 0.04f, 0.16f, 6u, br, bg, bb,
                         0.85f);
@@ -683,8 +690,7 @@ void InfiniteWorldStreamer::build_render_scene(
     if (snap_has_bc) {
         const auto bcl = mm_to_chunk_local_f(snap_bc_mm, cur_origin);
         const float bc_lx = bcl[0], bc_ly = bcl[1] - 0.30f, bc_lz = bcl[2];
-        const float waystone_flicker_cap =
-            pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
+        const float waystone_flicker_cap = pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
         if (std::fabs(bc_lx - cam_lx) < 96.0f && std::fabs(bc_lz - cam_lz) < 96.0f) {
             append_breadcrumb_waystone(verts_out, indices_out, bc_lx, bc_ly, bc_lz, time_s, snap_beacon_on,
                                        waystone_flicker_cap);
@@ -702,8 +708,7 @@ void InfiniteWorldStreamer::build_render_scene(
                     trail_local.push_back({pl[0], pl[1] - 0.04f, pl[2]});
                 }
             }
-            const float trail_flicker_cap =
-                pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
+            const float trail_flicker_cap = pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
             append_beacon_chevron_trail(verts_out, indices_out, trail_local, time_s, trail_flicker_cap);
             const std::size_t stride = std::max<std::size_t>(2u, trail_local.size() / 4u);
             std::size_t added_guide_lights = 0;
@@ -762,9 +767,8 @@ void InfiniteWorldStreamer::build_render_scene(
         const float lx_vm = cam_lx + fx * 0.48f + rx * (0.28f + bob_x) + ux * (-0.16f + bob_y);
         const float ly_vm = cam_ly + fy * 0.48f + ry * (0.28f + bob_x) + uy * (-0.16f + bob_y);
         const float lz_vm = cam_lz + fz * 0.48f + rz * (0.28f + bob_x) + uz * (-0.16f + bob_y);
-        const float sputter = (viewmodel_ctrl->lamp_oil < 14.0f)
-                                  ? (1.0f + flicker_cap * det_sin_f(time_s * 19.0f))
-                                  : 1.0f;
+        const float sputter =
+            (viewmodel_ctrl->lamp_oil < 14.0f) ? (1.0f + flicker_cap * det_sin_f(time_s * 19.0f)) : 1.0f;
         const float lamp_em = viewmodel_ctrl->lantern_lit ? (1.28f * sputter) : 0.32f;
         const auto& tpl_sl = subject_templates_[kTplSafetyLamp];
         const auto sl_hang = tpl_sl.anchor_or("hang_ring", {0.0f, 0.24f, 0.0f});
@@ -804,12 +808,12 @@ void InfiniteWorldStreamer::build_render_scene(
 
     std::sort(all_lights.begin(), all_lights.end(),
               [](const RankedLight& a, const RankedLight& b) { return a.sort_key < b.sort_key; });
-    const std::size_t max_lights =
-        pres_opts ? std::clamp<std::size_t>(pres_opts->max_point_lights, 0u, 16u) : 16u;
+    const std::size_t max_lights = pres_opts ? std::clamp<std::size_t>(pres_opts->max_point_lights, 0u, 16u) : 16u;
     const std::size_t n_lights = std::min(max_lights, all_lights.size());
     lights_out.meta = {static_cast<float>(n_lights), time_s, water_y_local, 3.0f};
     const bool dust_enabled = !pres_opts || pres_opts->volumetric_dust_enabled;
-    const float dust = dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
+    const float dust =
+        dust_enabled ? ((viewmodel_ctrl && viewmodel_ctrl->stagger_timer_s > 0.0f) ? 0.85f : 0.32f) : 0.0f;
     // Do not double-count dynamic_silt_turbidity when caller already passes silt_turbidity (AP5-B8, AP7-B8)
     const float eff_silt =
         (silt_turbidity > 0.0f) ? silt_turbidity : (viewmodel_ctrl ? viewmodel_ctrl->dynamic_silt_turbidity : 0.0f);

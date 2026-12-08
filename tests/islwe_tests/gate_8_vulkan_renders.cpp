@@ -58,8 +58,7 @@ BmpStats inspect_bmp_file(const std::filesystem::path& path, std::uint32_t expec
     const std::uint32_t stride = ((w * 3u) + 3u) & ~3u;
     const std::uint32_t expected_img_bytes = stride * h;
     if (hdr[0] != 'B' || hdr[1] != 'M' || bf_off != 54u || bi_size != 40u || w != expected_w || h != expected_h ||
-        bi_planes != 1u || bpp != 24u || bi_comp != 0u ||
-        (bi_img_size != 0u && bi_img_size != expected_img_bytes) ||
+        bi_planes != 1u || bpp != 24u || bi_comp != 0u || (bi_img_size != 0u && bi_img_size != expected_img_bytes) ||
         bf_size != 54u + expected_img_bytes) {
         return st;
     }
@@ -370,11 +369,11 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     const auto st02 = render_chunk_shot("02_chunk_0_0_0_normals.bmp", {0, 0, 0}, 1.0f, true, 0.0f,
                                         "CHUNK (0,0,0) | SMOOTH ANALYTICAL NORMALS");
     check_required_reference_image_256x144(st02, kW, kH, "02_normals_256x144.ppm", "02_chunk_0_0_0_normals");
-    const auto st03 = render_chunk_shot("03_chunk_0_0_0_albedo.bmp", {0, 0, 0}, 2.0f, true, 0.0f,
-                                        "CHUNK (0,0,0) | LINEAR ALBEDO");
+    const auto st03 =
+        render_chunk_shot("03_chunk_0_0_0_albedo.bmp", {0, 0, 0}, 2.0f, true, 0.0f, "CHUNK (0,0,0) | LINEAR ALBEDO");
     check_required_reference_image_256x144(st03, kW, kH, "03_albedo_256x144.ppm", "03_chunk_0_0_0_albedo");
-    const auto st04 = render_chunk_shot("04_chunk_0_0_0_depth.bmp", {0, 0, 0}, 3.0f, true, 0.0f,
-                                        "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
+    const auto st04 =
+        render_chunk_shot("04_chunk_0_0_0_depth.bmp", {0, 0, 0}, 3.0f, true, 0.0f, "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
     check_required_reference_image_256x144(st04, kW, kH, "04_depth_256x144.ppm", "04_chunk_0_0_0_depth");
     const auto shot_mine = render_chunk_shot("05_chunk_1_0_0_delver_mine.bmp", {1, 0, 0}, 0.0f, true, 0.35f,
                                              "CHUNK (1,0,0) | DELVER MINE | CH4 HALO 2.5%");
@@ -384,7 +383,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     check_reference_image_256x144(shot_rift, kW, kH, "06_crystal_rift_256x144.ppm", "06_chunk_neg1_0_0_crystal_rift");
     const auto st07 = render_chunk_shot("07_chunk_0_neg1_0_flooded_grotto.bmp", {0, -1, 0}, 0.0f, true, 0.0f,
                                         "CHUNK (0,-1,0) | DEPTH -33m | FLOODED GROTTO");
-    check_required_reference_image_256x144(st07, kW, kH, "07_flooded_grotto_256x144.ppm", "07_chunk_0_neg1_0_flooded_grotto");
+    check_required_reference_image_256x144(st07, kW, kH, "07_flooded_grotto_256x144.ppm",
+                                           "07_chunk_0_neg1_0_flooded_grotto");
     const auto st08 = render_chunk_shot("08_chunk_0_neg3_0_deep_cavern.bmp", {0, -3, 0}, 0.0f, true, 0.0f,
                                         "CHUNK (0,-3,0) | DEPTH -98m | DEEP CAVERN");
     check_required_reference_image_256x144(st08, kW, kH, "08_deep_cavern_256x144.ppm", "08_chunk_0_neg3_0_deep_cavern");
@@ -974,7 +974,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     CHECK_MSG(vk.telemetry().validation_errors == 0u,
               "Vulkan validation errors during Gate 8 rendering: " + std::to_string(vk.telemetry().validation_errors));
 
-    // Commit K (AP7-E22): Per-chunk static GPU buffers, Low-tier 1x1x6 shadow skip, legacy render-pass, non-sRGB & RGBA targets
+    // Commit K (AP7-E22): Per-chunk static GPU buffers, Low-tier 1x1x6 shadow skip, legacy render-pass, non-sRGB & RGBA
+    // targets
     {
         // 1. Static per-chunk GPU upload / instanced draw / eviction & VRAM accounting
         const auto m0_gpu = streamer.build_chunk_mesh(0, 0, 0, 0u);
@@ -987,7 +988,8 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         render::RenderFrameDesc sfd{};
         sfd.static_chunk_draws.push_back({ck, {0.0f, 0.0f, 0.0f}});
         sfd.static_shadow_chunk_draws.push_back({ck, {0.0f, 0.0f, 0.0f}});
-        const auto pproj = render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 128.0f);
+        const auto pproj =
+            render::make_vulkan_perspective(1.10f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 128.0f);
         const auto pview = render::make_look_at(16.0f, 12.6f, 20.0f, 16.0f, 12.2f, 12.0f, 0.0f, 1.0f, 0.0f);
         sfd.push.mvp = render::mul_mat4(pproj, pview);
         sfd.push.camera_pos_mode = {16.0f, 12.6f, 20.0f, 1.0f};
@@ -1026,9 +1028,10 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
             const int db = std::abs(static_cast<int>(st_hi.rgb[pi + 2u]) - static_cast<int>(st_l1.rgb[pi + 2u]));
             if (dr + dg + db > 12) ++tier_diff_pixels;
         }
-        CHECK_MSG(tier_diff_pixels > 500u,
-                  "3.T: High-tier (512^2 shadows + dust) and Low-tier (1x1x6 no-shadow) renders must visually differ; diff=" +
-                      std::to_string(tier_diff_pixels));
+        CHECK_MSG(
+            tier_diff_pixels > 500u,
+            "3.T: High-tier (512^2 shadows + dust) and Low-tier (1x1x6 no-shadow) renders must visually differ; diff=" +
+                std::to_string(tier_diff_pixels));
         std::filesystem::remove(p_low1, ec);
         std::filesystem::remove(p_low2, ec);
 

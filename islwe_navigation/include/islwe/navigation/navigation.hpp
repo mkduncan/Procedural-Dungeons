@@ -37,12 +37,13 @@ public:
                                                             const PortalMaskFn& portal_fn,
                                                             std::int64_t search_radius_chunks = 16);
 
-    // Tier 2: Local 3D voxel/ledge/fluid A* (512 mm cell) inside resident chunk(s) & optional Tier 1 macro corridor (§11.2, AP5-B10, AP5-D4)
-    [[nodiscard]] static LocalPathResult find_local_path_3d(
-        Vec3Mm start_mm, Vec3Mm goal_mm, std::uint8_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
-        std::int64_t water_y_mm = -1'000'000LL, std::size_t max_expansions = 4096u,
-        const ResidentChunkFn& is_chunk_resident = {},
-        const std::vector<ChunkCoord3D>* macro_corridor = nullptr);
+    // Tier 2: Local 3D voxel/ledge/fluid A* (512 mm cell) inside resident chunk(s) & optional Tier 1 macro corridor
+    // (§11.2, AP5-B10, AP5-D4)
+    [[nodiscard]] static LocalPathResult
+    find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint8_t agent_capability_mask,
+                       const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm = -1'000'000LL,
+                       std::size_t max_expansions = 4096u, const ResidentChunkFn& is_chunk_resident = {},
+                       const std::vector<ChunkCoord3D>* macro_corridor = nullptr);
 };
 
 } // namespace islwe::navigation

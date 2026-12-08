@@ -161,8 +161,8 @@ int main(int argc, char** argv) try {
     if (!args.has("ui")) {
         // Headless editor causal inspection, undo/redo, and optional --world / --save-out round-trip
         const std::size_t pre_edits = w.Dcal.sdf_edits[ChunkCoord3D{init_cx, init_cy, init_cz}].size();
-        geometry::SdfEditDelta carve{geometry::SdfEditKind::CarveSphere, {16384, 12000, 14000}, {}, 1200, 0, 0,
-                                     w.Omega.now.ticks + 1};
+        geometry::SdfEditDelta carve{
+            geometry::SdfEditKind::CarveSphere, {16384, 12000, 14000}, {}, 1200, 0, 0, w.Omega.now.ticks + 1};
         apply_edit_undoable({init_cx, init_cy, init_cz}, carve);
         const bool undone = undo_edit();
         const bool redone = redo_edit();
@@ -231,8 +231,9 @@ int main(int argc, char** argv) try {
     int npc_idx = 0;
     std::string editor_status = loaded_from_file ? ("Loaded: " + world_in_path) : "Ready (Causal Inspector)";
     float yaw = args.has("yaw-deg") ? static_cast<float>(*yaw_r) * (3.14159265f / 180.0f) : 0.45f;
-    float pitch =
-        args.has("pitch-deg") ? std::clamp(static_cast<float>(*pitch_r) * (3.14159265f / 180.0f), -1.42f, 1.42f) : -0.18f;
+    float pitch = args.has("pitch-deg")
+                      ? std::clamp(static_cast<float>(*pitch_r) * (3.14159265f / 180.0f), -1.42f, 1.42f)
+                      : -0.18f;
     std::uint64_t frame_num = 0;
     std::uint64_t prev_us = platform::Platform::monotonic_time_us();
     ChunkCoord3D last_synced_chunk{999999, 999999, 999999};
@@ -293,8 +294,8 @@ int main(int argc, char** argv) try {
 
         const auto cp = streamer.ensure_plan(oc.x, oc.y, oc.z);
         char cbuf[96];
-        std::snprintf(cbuf, sizeof(cbuf), "Chunk (%lld, %lld, %lld) | Dcal Edits: %zu",
-                      static_cast<long long>(oc.x), static_cast<long long>(oc.y), static_cast<long long>(oc.z),
+        std::snprintf(cbuf, sizeof(cbuf), "Chunk (%lld, %lld, %lld) | Dcal Edits: %zu", static_cast<long long>(oc.x),
+                      static_cast<long long>(oc.y), static_cast<long long>(oc.z),
                       w.Dcal.sdf_edits.count(oc) ? w.Dcal.sdf_edits.at(oc).size() : 0u);
         deck.text_line(cbuf, 0.72f, 0.90f, 0.98f);
 
@@ -366,7 +367,8 @@ int main(int argc, char** argv) try {
                     npc_idx = (npc_idx + 1) % static_cast<int>(w.Kappa.agent_knowledge.size());
                 }
                 auto it = w.Kappa.agent_knowledge.begin();
-                std::advance(it, static_cast<std::ptrdiff_t>(npc_idx % static_cast<int>(w.Kappa.agent_knowledge.size())));
+                std::advance(it,
+                             static_cast<std::ptrdiff_t>(npc_idx % static_cast<int>(w.Kappa.agent_knowledge.size())));
                 const ObjectId aid = it->first;
                 const auto& ak = it->second;
                 char nbuf[96];
@@ -382,8 +384,8 @@ int main(int argc, char** argv) try {
                 // Live subjective parchment map authored from this NPC's Kappa_a (AP8-A5)
                 const auto pmap = simulation::author_npc_parchment_map(w, aid);
                 char mbuf[128];
-                std::snprintf(mbuf, sizeof(mbuf), "Authored Map: %zu sectors | Outdated=%s",
-                              pmap.known_chunks.size(), pmap.contains_outdated_drift ? "YES" : "NO");
+                std::snprintf(mbuf, sizeof(mbuf), "Authored Map: %zu sectors | Outdated=%s", pmap.known_chunks.size(),
+                              pmap.contains_outdated_drift ? "YES" : "NO");
                 deck.text_line(mbuf, 0.92f, 0.84f, 0.56f);
             }
             // Real ground-truth Theta / Rho / Hcal lookup for current chunk (never hardcoded, AP8-C3)

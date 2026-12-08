@@ -11,58 +11,106 @@ namespace {
 
 // Complete 64-entry Unicode Latin-1 Supplement (U+00C0..U+00FF) decomposition table (§14.5)
 inline constexpr std::array<LatinDecomposition, 64> kLatin1Table = {{
-    {'A', LatinAccentKind::Grave},      {'A', LatinAccentKind::Acute},      {'A', LatinAccentKind::Circumflex}, {'A', LatinAccentKind::Tilde},      // U+00C0..U+00C3
-    {'A', LatinAccentKind::Diaeresis},  {'A', LatinAccentKind::Ring},       {'A', LatinAccentKind::None},       {'C', LatinAccentKind::Cedilla},    // U+00C4..U+00C7 (C6=Æ)
-    {'E', LatinAccentKind::Grave},      {'E', LatinAccentKind::Acute},      {'E', LatinAccentKind::Circumflex}, {'E', LatinAccentKind::Diaeresis},  // U+00C8..U+00CB
-    {'I', LatinAccentKind::Grave},      {'I', LatinAccentKind::Acute},      {'I', LatinAccentKind::Circumflex}, {'I', LatinAccentKind::Diaeresis},  // U+00CC..U+00CF
-    {'D', LatinAccentKind::Stroke},     {'N', LatinAccentKind::Tilde},      {'O', LatinAccentKind::Grave},      {'O', LatinAccentKind::Acute},      // U+00D0..U+00D3 (D0=Ð)
-    {'O', LatinAccentKind::Circumflex}, {'O', LatinAccentKind::Tilde},      {'O', LatinAccentKind::Diaeresis},  {'X', LatinAccentKind::None},       // U+00D4..U+00D7 (D7=×)
-    {'O', LatinAccentKind::Slash},      {'U', LatinAccentKind::Grave},      {'U', LatinAccentKind::Acute},      {'U', LatinAccentKind::Circumflex}, // U+00D8..U+00DB (D8=Ø)
-    {'U', LatinAccentKind::Diaeresis},  {'Y', LatinAccentKind::Acute},      {'P', LatinAccentKind::None},       {'S', LatinAccentKind::None},       // U+00DC..U+00DF (DE=Þ, DF=ß)
-    {'A', LatinAccentKind::Grave},      {'A', LatinAccentKind::Acute},      {'A', LatinAccentKind::Circumflex}, {'A', LatinAccentKind::Tilde},      // U+00E0..U+00E3
-    {'A', LatinAccentKind::Diaeresis},  {'A', LatinAccentKind::Ring},       {'A', LatinAccentKind::None},       {'C', LatinAccentKind::Cedilla},    // U+00E4..U+00E7 (E6=æ)
-    {'E', LatinAccentKind::Grave},      {'E', LatinAccentKind::Acute},      {'E', LatinAccentKind::Circumflex}, {'E', LatinAccentKind::Diaeresis},  // U+00E8..U+00EB
-    {'I', LatinAccentKind::Grave},      {'I', LatinAccentKind::Acute},      {'I', LatinAccentKind::Circumflex}, {'I', LatinAccentKind::Diaeresis},  // U+00EC..U+00EF
-    {'D', LatinAccentKind::Stroke},     {'N', LatinAccentKind::Tilde},      {'O', LatinAccentKind::Grave},      {'O', LatinAccentKind::Acute},      // U+00F0..U+00F3 (F0=ð)
-    {'O', LatinAccentKind::Circumflex}, {'O', LatinAccentKind::Tilde},      {'O', LatinAccentKind::Diaeresis},  {'/', LatinAccentKind::None},       // U+00F4..U+00F7 (F7=÷)
-    {'O', LatinAccentKind::Slash},      {'U', LatinAccentKind::Grave},      {'U', LatinAccentKind::Acute},      {'U', LatinAccentKind::Circumflex}, // U+00F8..U+00FB (F8=ø)
-    {'U', LatinAccentKind::Diaeresis},  {'Y', LatinAccentKind::Acute},      {'P', LatinAccentKind::None},       {'Y', LatinAccentKind::Diaeresis},  // U+00FC..U+00FF (FE=þ, FF=ÿ)
+    {'A', LatinAccentKind::Grave},      {'A', LatinAccentKind::Acute},
+    {'A', LatinAccentKind::Circumflex}, {'A', LatinAccentKind::Tilde}, // U+00C0..U+00C3
+    {'A', LatinAccentKind::Diaeresis},  {'A', LatinAccentKind::Ring},
+    {'A', LatinAccentKind::None},       {'C', LatinAccentKind::Cedilla}, // U+00C4..U+00C7 (C6=Æ)
+    {'E', LatinAccentKind::Grave},      {'E', LatinAccentKind::Acute},
+    {'E', LatinAccentKind::Circumflex}, {'E', LatinAccentKind::Diaeresis}, // U+00C8..U+00CB
+    {'I', LatinAccentKind::Grave},      {'I', LatinAccentKind::Acute},
+    {'I', LatinAccentKind::Circumflex}, {'I', LatinAccentKind::Diaeresis}, // U+00CC..U+00CF
+    {'D', LatinAccentKind::Stroke},     {'N', LatinAccentKind::Tilde},
+    {'O', LatinAccentKind::Grave},      {'O', LatinAccentKind::Acute}, // U+00D0..U+00D3 (D0=Ð)
+    {'O', LatinAccentKind::Circumflex}, {'O', LatinAccentKind::Tilde},
+    {'O', LatinAccentKind::Diaeresis},  {'X', LatinAccentKind::None}, // U+00D4..U+00D7 (D7=×)
+    {'O', LatinAccentKind::Slash},      {'U', LatinAccentKind::Grave},
+    {'U', LatinAccentKind::Acute},      {'U', LatinAccentKind::Circumflex}, // U+00D8..U+00DB (D8=Ø)
+    {'U', LatinAccentKind::Diaeresis},  {'Y', LatinAccentKind::Acute},
+    {'P', LatinAccentKind::None},       {'S', LatinAccentKind::None}, // U+00DC..U+00DF (DE=Þ, DF=ß)
+    {'A', LatinAccentKind::Grave},      {'A', LatinAccentKind::Acute},
+    {'A', LatinAccentKind::Circumflex}, {'A', LatinAccentKind::Tilde}, // U+00E0..U+00E3
+    {'A', LatinAccentKind::Diaeresis},  {'A', LatinAccentKind::Ring},
+    {'A', LatinAccentKind::None},       {'C', LatinAccentKind::Cedilla}, // U+00E4..U+00E7 (E6=æ)
+    {'E', LatinAccentKind::Grave},      {'E', LatinAccentKind::Acute},
+    {'E', LatinAccentKind::Circumflex}, {'E', LatinAccentKind::Diaeresis}, // U+00E8..U+00EB
+    {'I', LatinAccentKind::Grave},      {'I', LatinAccentKind::Acute},
+    {'I', LatinAccentKind::Circumflex}, {'I', LatinAccentKind::Diaeresis}, // U+00EC..U+00EF
+    {'D', LatinAccentKind::Stroke},     {'N', LatinAccentKind::Tilde},
+    {'O', LatinAccentKind::Grave},      {'O', LatinAccentKind::Acute}, // U+00F0..U+00F3 (F0=ð)
+    {'O', LatinAccentKind::Circumflex}, {'O', LatinAccentKind::Tilde},
+    {'O', LatinAccentKind::Diaeresis},  {'/', LatinAccentKind::None}, // U+00F4..U+00F7 (F7=÷)
+    {'O', LatinAccentKind::Slash},      {'U', LatinAccentKind::Grave},
+    {'U', LatinAccentKind::Acute},      {'U', LatinAccentKind::Circumflex}, // U+00F8..U+00FB (F8=ø)
+    {'U', LatinAccentKind::Diaeresis},  {'Y', LatinAccentKind::Acute},
+    {'P', LatinAccentKind::None},       {'Y', LatinAccentKind::Diaeresis}, // U+00FC..U+00FF (FE=þ, FF=ÿ)
 }};
 
 // Complete 128-entry Unicode Latin Extended-A (U+0100..U+017F) explicit table (zero hash fallback, §14.5)
 inline constexpr std::array<LatinDecomposition, 128> kLatinExtATable = {{
-    {'A', LatinAccentKind::Macron},      {'A', LatinAccentKind::Macron},      {'A', LatinAccentKind::Breve},       {'A', LatinAccentKind::Breve},       // U+0100..U+0103
-    {'A', LatinAccentKind::Ogonek},      {'A', LatinAccentKind::Ogonek},      {'C', LatinAccentKind::Acute},       {'C', LatinAccentKind::Acute},       // U+0104..U+0107
-    {'C', LatinAccentKind::Circumflex},  {'C', LatinAccentKind::Circumflex},  {'C', LatinAccentKind::DotAbove},    {'C', LatinAccentKind::DotAbove},    // U+0108..U+010B
-    {'C', LatinAccentKind::Caron},       {'C', LatinAccentKind::Caron},       {'D', LatinAccentKind::Caron},       {'D', LatinAccentKind::Caron},       // U+010C..U+010F
-    {'D', LatinAccentKind::Stroke},      {'D', LatinAccentKind::Stroke},      {'E', LatinAccentKind::Macron},      {'E', LatinAccentKind::Macron},      // U+0110..U+0113
-    {'E', LatinAccentKind::Breve},       {'E', LatinAccentKind::Breve},       {'E', LatinAccentKind::DotAbove},    {'E', LatinAccentKind::DotAbove},    // U+0114..U+0117
-    {'E', LatinAccentKind::Ogonek},      {'E', LatinAccentKind::Ogonek},      {'E', LatinAccentKind::Caron},       {'E', LatinAccentKind::Caron},       // U+0118..U+011B
-    {'G', LatinAccentKind::Circumflex},  {'G', LatinAccentKind::Circumflex},  {'G', LatinAccentKind::Breve},       {'G', LatinAccentKind::Breve},       // U+011C..U+011F
-    {'G', LatinAccentKind::DotAbove},    {'G', LatinAccentKind::DotAbove},    {'G', LatinAccentKind::Cedilla},     {'G', LatinAccentKind::Cedilla},     // U+0120..U+0123
-    {'H', LatinAccentKind::Circumflex},  {'H', LatinAccentKind::Circumflex},  {'H', LatinAccentKind::Stroke},      {'H', LatinAccentKind::Stroke},      // U+0124..U+0127
-    {'I', LatinAccentKind::Tilde},       {'I', LatinAccentKind::Tilde},       {'I', LatinAccentKind::Macron},      {'I', LatinAccentKind::Macron},      // U+0128..U+012B
-    {'I', LatinAccentKind::Breve},       {'I', LatinAccentKind::Breve},       {'I', LatinAccentKind::Ogonek},      {'I', LatinAccentKind::Ogonek},      // U+012C..U+012F
-    {'I', LatinAccentKind::DotAbove},    {'I', LatinAccentKind::None},        {'I', LatinAccentKind::None},        {'I', LatinAccentKind::None},        // U+0130..U+0133
-    {'J', LatinAccentKind::Circumflex},  {'J', LatinAccentKind::Circumflex},  {'K', LatinAccentKind::Cedilla},     {'K', LatinAccentKind::Cedilla},     // U+0134..U+0137
-    {'K', LatinAccentKind::None},        {'L', LatinAccentKind::Acute},       {'L', LatinAccentKind::Acute},       {'L', LatinAccentKind::Cedilla},     // U+0138..U+013B
-    {'L', LatinAccentKind::Cedilla},     {'L', LatinAccentKind::Caron},       {'L', LatinAccentKind::Caron},       {'L', LatinAccentKind::DotAbove},    // U+013C..U+013F
-    {'L', LatinAccentKind::DotAbove},    {'L', LatinAccentKind::Stroke},      {'L', LatinAccentKind::Stroke},      {'N', LatinAccentKind::Acute},       // U+0140..U+0143
-    {'N', LatinAccentKind::Acute},       {'N', LatinAccentKind::Cedilla},     {'N', LatinAccentKind::Cedilla},     {'N', LatinAccentKind::Caron},       // U+0144..U+0147
-    {'N', LatinAccentKind::Caron},       {'N', LatinAccentKind::Acute},       {'N', LatinAccentKind::None},        {'N', LatinAccentKind::None},        // U+0148..U+014B
-    {'O', LatinAccentKind::Macron},      {'O', LatinAccentKind::Macron},      {'O', LatinAccentKind::Breve},       {'O', LatinAccentKind::Breve},       // U+014C..U+014F
-    {'O', LatinAccentKind::DoubleAcute}, {'O', LatinAccentKind::DoubleAcute}, {'O', LatinAccentKind::None},        {'O', LatinAccentKind::None},        // U+0150..U+0153
-    {'R', LatinAccentKind::Acute},       {'R', LatinAccentKind::Acute},       {'R', LatinAccentKind::Cedilla},     {'R', LatinAccentKind::Cedilla},     // U+0154..U+0157
-    {'R', LatinAccentKind::Caron},       {'R', LatinAccentKind::Caron},       {'S', LatinAccentKind::Acute},       {'S', LatinAccentKind::Acute},       // U+0158..U+015B
-    {'S', LatinAccentKind::Circumflex},  {'S', LatinAccentKind::Circumflex},  {'S', LatinAccentKind::Cedilla},     {'S', LatinAccentKind::Cedilla},     // U+015C..U+015F
-    {'S', LatinAccentKind::Caron},       {'S', LatinAccentKind::Caron},       {'T', LatinAccentKind::Cedilla},     {'T', LatinAccentKind::Cedilla},     // U+0160..U+0163
-    {'T', LatinAccentKind::Caron},       {'T', LatinAccentKind::Caron},       {'T', LatinAccentKind::Stroke},      {'T', LatinAccentKind::Stroke},      // U+0164..U+0167
-    {'U', LatinAccentKind::Tilde},       {'U', LatinAccentKind::Tilde},       {'U', LatinAccentKind::Macron},      {'U', LatinAccentKind::Macron},      // U+0168..U+016B
-    {'U', LatinAccentKind::Breve},       {'U', LatinAccentKind::Breve},       {'U', LatinAccentKind::Ring},        {'U', LatinAccentKind::Ring},        // U+016C..U+016F
-    {'U', LatinAccentKind::DoubleAcute}, {'U', LatinAccentKind::DoubleAcute}, {'U', LatinAccentKind::Ogonek},      {'U', LatinAccentKind::Ogonek},      // U+0170..U+0173
-    {'W', LatinAccentKind::Circumflex},  {'W', LatinAccentKind::Circumflex},  {'Y', LatinAccentKind::Circumflex},  {'Y', LatinAccentKind::Circumflex},  // U+0174..U+0177
-    {'Y', LatinAccentKind::Diaeresis},   {'Z', LatinAccentKind::Acute},       {'Z', LatinAccentKind::Acute},       {'Z', LatinAccentKind::DotAbove},    // U+0178..U+017B
-    {'Z', LatinAccentKind::DotAbove},    {'Z', LatinAccentKind::Caron},       {'Z', LatinAccentKind::Caron},       {'S', LatinAccentKind::None},        // U+017C..U+017F
+    {'A', LatinAccentKind::Macron},      {'A', LatinAccentKind::Macron},
+    {'A', LatinAccentKind::Breve},       {'A', LatinAccentKind::Breve}, // U+0100..U+0103
+    {'A', LatinAccentKind::Ogonek},      {'A', LatinAccentKind::Ogonek},
+    {'C', LatinAccentKind::Acute},       {'C', LatinAccentKind::Acute}, // U+0104..U+0107
+    {'C', LatinAccentKind::Circumflex},  {'C', LatinAccentKind::Circumflex},
+    {'C', LatinAccentKind::DotAbove},    {'C', LatinAccentKind::DotAbove}, // U+0108..U+010B
+    {'C', LatinAccentKind::Caron},       {'C', LatinAccentKind::Caron},
+    {'D', LatinAccentKind::Caron},       {'D', LatinAccentKind::Caron}, // U+010C..U+010F
+    {'D', LatinAccentKind::Stroke},      {'D', LatinAccentKind::Stroke},
+    {'E', LatinAccentKind::Macron},      {'E', LatinAccentKind::Macron}, // U+0110..U+0113
+    {'E', LatinAccentKind::Breve},       {'E', LatinAccentKind::Breve},
+    {'E', LatinAccentKind::DotAbove},    {'E', LatinAccentKind::DotAbove}, // U+0114..U+0117
+    {'E', LatinAccentKind::Ogonek},      {'E', LatinAccentKind::Ogonek},
+    {'E', LatinAccentKind::Caron},       {'E', LatinAccentKind::Caron}, // U+0118..U+011B
+    {'G', LatinAccentKind::Circumflex},  {'G', LatinAccentKind::Circumflex},
+    {'G', LatinAccentKind::Breve},       {'G', LatinAccentKind::Breve}, // U+011C..U+011F
+    {'G', LatinAccentKind::DotAbove},    {'G', LatinAccentKind::DotAbove},
+    {'G', LatinAccentKind::Cedilla},     {'G', LatinAccentKind::Cedilla}, // U+0120..U+0123
+    {'H', LatinAccentKind::Circumflex},  {'H', LatinAccentKind::Circumflex},
+    {'H', LatinAccentKind::Stroke},      {'H', LatinAccentKind::Stroke}, // U+0124..U+0127
+    {'I', LatinAccentKind::Tilde},       {'I', LatinAccentKind::Tilde},
+    {'I', LatinAccentKind::Macron},      {'I', LatinAccentKind::Macron}, // U+0128..U+012B
+    {'I', LatinAccentKind::Breve},       {'I', LatinAccentKind::Breve},
+    {'I', LatinAccentKind::Ogonek},      {'I', LatinAccentKind::Ogonek}, // U+012C..U+012F
+    {'I', LatinAccentKind::DotAbove},    {'I', LatinAccentKind::None},
+    {'I', LatinAccentKind::None},        {'I', LatinAccentKind::None}, // U+0130..U+0133
+    {'J', LatinAccentKind::Circumflex},  {'J', LatinAccentKind::Circumflex},
+    {'K', LatinAccentKind::Cedilla},     {'K', LatinAccentKind::Cedilla}, // U+0134..U+0137
+    {'K', LatinAccentKind::None},        {'L', LatinAccentKind::Acute},
+    {'L', LatinAccentKind::Acute},       {'L', LatinAccentKind::Cedilla}, // U+0138..U+013B
+    {'L', LatinAccentKind::Cedilla},     {'L', LatinAccentKind::Caron},
+    {'L', LatinAccentKind::Caron},       {'L', LatinAccentKind::DotAbove}, // U+013C..U+013F
+    {'L', LatinAccentKind::DotAbove},    {'L', LatinAccentKind::Stroke},
+    {'L', LatinAccentKind::Stroke},      {'N', LatinAccentKind::Acute}, // U+0140..U+0143
+    {'N', LatinAccentKind::Acute},       {'N', LatinAccentKind::Cedilla},
+    {'N', LatinAccentKind::Cedilla},     {'N', LatinAccentKind::Caron}, // U+0144..U+0147
+    {'N', LatinAccentKind::Caron},       {'N', LatinAccentKind::Acute},
+    {'N', LatinAccentKind::None},        {'N', LatinAccentKind::None}, // U+0148..U+014B
+    {'O', LatinAccentKind::Macron},      {'O', LatinAccentKind::Macron},
+    {'O', LatinAccentKind::Breve},       {'O', LatinAccentKind::Breve}, // U+014C..U+014F
+    {'O', LatinAccentKind::DoubleAcute}, {'O', LatinAccentKind::DoubleAcute},
+    {'O', LatinAccentKind::None},        {'O', LatinAccentKind::None}, // U+0150..U+0153
+    {'R', LatinAccentKind::Acute},       {'R', LatinAccentKind::Acute},
+    {'R', LatinAccentKind::Cedilla},     {'R', LatinAccentKind::Cedilla}, // U+0154..U+0157
+    {'R', LatinAccentKind::Caron},       {'R', LatinAccentKind::Caron},
+    {'S', LatinAccentKind::Acute},       {'S', LatinAccentKind::Acute}, // U+0158..U+015B
+    {'S', LatinAccentKind::Circumflex},  {'S', LatinAccentKind::Circumflex},
+    {'S', LatinAccentKind::Cedilla},     {'S', LatinAccentKind::Cedilla}, // U+015C..U+015F
+    {'S', LatinAccentKind::Caron},       {'S', LatinAccentKind::Caron},
+    {'T', LatinAccentKind::Cedilla},     {'T', LatinAccentKind::Cedilla}, // U+0160..U+0163
+    {'T', LatinAccentKind::Caron},       {'T', LatinAccentKind::Caron},
+    {'T', LatinAccentKind::Stroke},      {'T', LatinAccentKind::Stroke}, // U+0164..U+0167
+    {'U', LatinAccentKind::Tilde},       {'U', LatinAccentKind::Tilde},
+    {'U', LatinAccentKind::Macron},      {'U', LatinAccentKind::Macron}, // U+0168..U+016B
+    {'U', LatinAccentKind::Breve},       {'U', LatinAccentKind::Breve},
+    {'U', LatinAccentKind::Ring},        {'U', LatinAccentKind::Ring}, // U+016C..U+016F
+    {'U', LatinAccentKind::DoubleAcute}, {'U', LatinAccentKind::DoubleAcute},
+    {'U', LatinAccentKind::Ogonek},      {'U', LatinAccentKind::Ogonek}, // U+0170..U+0173
+    {'W', LatinAccentKind::Circumflex},  {'W', LatinAccentKind::Circumflex},
+    {'Y', LatinAccentKind::Circumflex},  {'Y', LatinAccentKind::Circumflex}, // U+0174..U+0177
+    {'Y', LatinAccentKind::Diaeresis},   {'Z', LatinAccentKind::Acute},
+    {'Z', LatinAccentKind::Acute},       {'Z', LatinAccentKind::DotAbove}, // U+0178..U+017B
+    {'Z', LatinAccentKind::DotAbove},    {'Z', LatinAccentKind::Caron},
+    {'Z', LatinAccentKind::Caron},       {'S', LatinAccentKind::None}, // U+017C..U+017F
 }};
 
 enum class JoinClass : std::uint8_t {
@@ -180,8 +228,8 @@ bool is_x9_removed(BidiClass c) noexcept {
 }
 
 bool is_ni(BidiClass c) noexcept {
-    return c == BidiClass::B || c == BidiClass::S || c == BidiClass::WS || c == BidiClass::ON ||
-           c == BidiClass::FSI || c == BidiClass::LRI || c == BidiClass::RLI || c == BidiClass::PDI;
+    return c == BidiClass::B || c == BidiClass::S || c == BidiClass::WS || c == BidiClass::ON || c == BidiClass::FSI ||
+           c == BidiClass::LRI || c == BidiClass::RLI || c == BidiClass::PDI;
 }
 
 bool is_l1_resettable(BidiClass c) noexcept {
@@ -287,13 +335,13 @@ BidiClass classify_bidi(char32_t cp) noexcept {
         return BidiClass::EN;
     }
     // European Separators (ES): '+', '-', U+2212 MINUS SIGN, Hebrew plus, small/fullwidth +-
-    if (cp == U'+' || cp == U'-' || cp == 0x2212u || cp == 0xFB29u || cp == 0xFE62u || cp == 0xFE63u ||
-        cp == 0xFF0Bu || cp == 0xFF0Du) {
+    if (cp == U'+' || cp == U'-' || cp == 0x2212u || cp == 0xFB29u || cp == 0xFE62u || cp == 0xFE63u || cp == 0xFF0Bu ||
+        cp == 0xFF0Du) {
         return BidiClass::ES;
     }
     // European Terminators (ET): '#', '$', '%', currency signs, U+00B0 DEGREE, U+00B1 PLUS-MINUS, U+066A ARABIC PERCENT
-    if (cp == U'#' || cp == U'$' || cp == U'%' || (cp >= 0x00A2u && cp <= 0x00A5u) || cp == 0x00B0u ||
-        cp == 0x00B1u || cp == 0x0609u || cp == 0x060Au || cp == 0x066Au || (cp >= 0x2030u && cp <= 0x2034u) ||
+    if (cp == U'#' || cp == U'$' || cp == U'%' || (cp >= 0x00A2u && cp <= 0x00A5u) || cp == 0x00B0u || cp == 0x00B1u ||
+        cp == 0x0609u || cp == 0x060Au || cp == 0x066Au || (cp >= 0x2030u && cp <= 0x2034u) ||
         (cp >= 0x20A0u && cp <= 0x20CFu) || cp == 0x212Eu || cp == 0x2213u) {
         return BidiClass::ET;
     }
@@ -309,11 +357,11 @@ BidiClass classify_bidi(char32_t cp) noexcept {
         return BidiClass::AN;
     }
     // Nonspacing Marks (NSM): combining diacritics, Hebrew cantillation/points, Arabic tashkeel & Koranic marks (D9)
-    if ((cp >= 0x0300u && cp <= 0x036Fu) || (cp >= 0x0483u && cp <= 0x0489u) ||
-        (cp >= 0x0591u && cp <= 0x05BDu) || cp == 0x05BFu || cp == 0x05C1u || cp == 0x05C2u || cp == 0x05C4u ||
-        cp == 0x05C5u || cp == 0x05C7u || (cp >= 0x0610u && cp <= 0x061Au) || (cp >= 0x064Bu && cp <= 0x065Fu) ||
-        cp == 0x0670u || (cp >= 0x06D6u && cp <= 0x06DCu) || (cp >= 0x06DFu && cp <= 0x06E4u) ||
-        cp == 0x06E7u || cp == 0x06E8u || (cp >= 0x06EAu && cp <= 0x06EDu) || cp == 0xFB1Eu) {
+    if ((cp >= 0x0300u && cp <= 0x036Fu) || (cp >= 0x0483u && cp <= 0x0489u) || (cp >= 0x0591u && cp <= 0x05BDu) ||
+        cp == 0x05BFu || cp == 0x05C1u || cp == 0x05C2u || cp == 0x05C4u || cp == 0x05C5u || cp == 0x05C7u ||
+        (cp >= 0x0610u && cp <= 0x061Au) || (cp >= 0x064Bu && cp <= 0x065Fu) || cp == 0x0670u ||
+        (cp >= 0x06D6u && cp <= 0x06DCu) || (cp >= 0x06DFu && cp <= 0x06E4u) || cp == 0x06E7u || cp == 0x06E8u ||
+        (cp >= 0x06EAu && cp <= 0x06EDu) || cp == 0xFB1Eu) {
         return BidiClass::NSM;
     }
     // Arabic block ON symbols (explicitly excluded from AL per DerivedBidiClass.txt)
@@ -422,8 +470,7 @@ namespace {
 
 void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::vector<BidiClass>& all_orig_cls,
                             std::size_t p_start, std::size_t p_end, int paragraph_level,
-                            std::vector<std::int16_t>* resolved_levels_out,
-                            std::vector<BidiResolvedUnit>& visual_out) {
+                            std::vector<std::int16_t>* resolved_levels_out, std::vector<BidiResolvedUnit>& visual_out) {
     const std::size_t m = p_end - p_start;
     if (m == 0u) return;
 
@@ -541,7 +588,8 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
         }
     }
 
-    // X10: Build maximal level runs (BD7) and chain isolate initiator -> matching PDI into Isolating Run Sequences (BD13)
+    // X10: Build maximal level runs (BD7) and chain isolate initiator -> matching PDI into Isolating Run Sequences
+    // (BD13)
     struct LevelRun {
         std::vector<std::size_t> indices;
         std::uint8_t level{0};
@@ -618,7 +666,8 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
         }
         const std::size_t first_idx = seq.indices.front();
         const std::size_t last_idx = seq.indices.back();
-        const std::uint8_t pred_lvl = (prev_active[first_idx] != SIZE_MAX) ? levels[prev_active[first_idx]] : base_level;
+        const std::uint8_t pred_lvl =
+            (prev_active[first_idx] != SIZE_MAX) ? levels[prev_active[first_idx]] : base_level;
         const bool unmatched_iso_end = is_isolate_initiator(orig_cls[last_idx]) && match_pdi[last_idx] == SIZE_MAX;
         const std::uint8_t succ_lvl =
             (!unmatched_iso_end && next_active[last_idx] != SIZE_MAX) ? levels[next_active[last_idx]] : base_level;
@@ -692,11 +741,13 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
                 continue;
             }
             std::size_t j = k;
-            while (j < sn && cls[seq.indices[j]] == BidiClass::ET) ++j;
+            while (j < sn && cls[seq.indices[j]] == BidiClass::ET)
+                ++j;
             const bool adj_en = (k > 0u && cls[seq.indices[k - 1u]] == BidiClass::EN) ||
                                 (j < sn && cls[seq.indices[j]] == BidiClass::EN);
             if (adj_en) {
-                for (std::size_t q = k; q < j; ++q) cls[seq.indices[q]] = BidiClass::EN;
+                for (std::size_t q = k; q < j; ++q)
+                    cls[seq.indices[q]] = BidiClass::EN;
             }
             k = j;
         }
@@ -803,12 +854,14 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
                 continue;
             }
             std::size_t j = k;
-            while (j < sn && is_ni(cls[seq.indices[j]])) ++j;
+            while (j < sn && is_ni(cls[seq.indices[j]]))
+                ++j;
             const BidiClass left_s = (k == 0u) ? seq.sos : strong_of(cls[seq.indices[k - 1u]]);
             const BidiClass right_s = (j >= sn) ? seq.eos : strong_of(cls[seq.indices[j]]);
             const BidiClass resolved =
                 (left_s == right_s && (left_s == BidiClass::L || left_s == BidiClass::R)) ? left_s : embed_dir;
-            for (std::size_t q = k; q < j; ++q) cls[seq.indices[q]] = resolved;
+            for (std::size_t q = k; q < j; ++q)
+                cls[seq.indices[q]] = resolved;
             k = j;
         }
 
@@ -852,8 +905,8 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
     // Record logical-order resolved levels (-1 for X9-removed characters) if requested
     if (resolved_levels_out != nullptr) {
         for (std::size_t i = 0; i < m; ++i) {
-            (*resolved_levels_out)[p_start + i] = removed[i] ? static_cast<std::int16_t>(-1)
-                                                             : static_cast<std::int16_t>(levels[i]);
+            (*resolved_levels_out)[p_start + i] =
+                removed[i] ? static_cast<std::int16_t>(-1) : static_cast<std::int16_t>(levels[i]);
         }
     }
 
@@ -880,7 +933,8 @@ void resolve_bidi_paragraph(const std::vector<char32_t>& codepoints, const std::
             while (i < p_vis.size()) {
                 if (static_cast<int>(p_vis[i].level) >= lvl) {
                     std::size_t j = i;
-                    while (j < p_vis.size() && static_cast<int>(p_vis[j].level) >= lvl) ++j;
+                    while (j < p_vis.size() && static_cast<int>(p_vis[j].level) >= lvl)
+                        ++j;
                     std::reverse(p_vis.begin() + static_cast<std::ptrdiff_t>(i),
                                  p_vis.begin() + static_cast<std::ptrdiff_t>(j));
                     i = j;
@@ -1579,7 +1633,8 @@ std::vector<ShapedGlyph> GlyphAtlas512::shape_and_layout_utf8(std::string_view u
         unit_cps.push_back(u.cp);
     const auto resolved = resolve_bidi(unit_cps, paragraph_level);
 
-    // 4. Pack glyphs into 512x512 R8_UNORM atlas and emit ShapedGlyphs in visual order (skipping invisible Bidi controls)
+    // 4. Pack glyphs into 512x512 R8_UNORM atlas and emit ShapedGlyphs in visual order (skipping invisible Bidi
+    // controls)
     std::vector<ShapedGlyph> out;
     out.reserve(resolved.size());
     for (const auto& ru : resolved) {

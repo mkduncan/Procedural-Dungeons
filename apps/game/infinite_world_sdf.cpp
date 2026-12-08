@@ -215,7 +215,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             const double dy = static_cast<double>(g_mm.y - tm.pos_mm.y);
             const double dz = static_cast<double>(dz_mm);
             if (dx * dx + dz * dz > 9'000'000.0) continue;
-            const double dt_mm = std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_m) * 1000.0;
+            const double dt_mm =
+                std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_m) * 1000.0;
             if (-dt_mm > d_mm) {
                 d_mm = -dt_mm;
                 best_mat = 0u;

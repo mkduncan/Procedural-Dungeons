@@ -11,7 +11,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     limits.max_directory_entries = 4096u;
 
     islwe::persistence::RecoveryReport rep{};
-    auto sc = islwe::persistence::SaveContainer::open_from_bytes(std::span<const std::uint8_t>(data, size), limits, &rep);
+    auto sc =
+        islwe::persistence::SaveContainer::open_from_bytes(std::span<const std::uint8_t>(data, size), limits, &rep);
     if (sc) {
         (void)sc->read_all_live_segments();
         (void)sc->load_world_snapshot();

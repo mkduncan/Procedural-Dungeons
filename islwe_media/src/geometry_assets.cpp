@@ -21,14 +21,24 @@ struct Vec3f {
     float x{0.0f}, y{0.0f}, z{0.0f};
 };
 
-inline Vec3f v3_add(Vec3f a, Vec3f b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline Vec3f v3_sub(Vec3f a, Vec3f b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline Vec3f v3_scale(Vec3f a, float s) noexcept { return {a.x * s, a.y * s, a.z * s}; }
-inline float v3_dot(Vec3f a, Vec3f b) noexcept { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline Vec3f v3_add(Vec3f a, Vec3f b) noexcept {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+inline Vec3f v3_sub(Vec3f a, Vec3f b) noexcept {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+inline Vec3f v3_scale(Vec3f a, float s) noexcept {
+    return {a.x * s, a.y * s, a.z * s};
+}
+inline float v3_dot(Vec3f a, Vec3f b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
 inline Vec3f v3_cross(Vec3f a, Vec3f b) noexcept {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
-inline float v3_len(Vec3f a) noexcept { return std::sqrt(v3_dot(a, a)); }
+inline float v3_len(Vec3f a) noexcept {
+    return std::sqrt(v3_dot(a, a));
+}
 inline Vec3f v3_norm(Vec3f a, Vec3f fallback = {0.0f, 1.0f, 0.0f}) noexcept {
     const float l = v3_len(a);
     return (l > 1e-6f) ? v3_scale(a, 1.0f / l) : fallback;
@@ -174,7 +184,8 @@ struct MeshBuilder {
     void append_mesh(const ProceduralMesh& src) {
         const std::uint32_t base = static_cast<std::uint32_t>(mesh.vertices.size());
         mesh.vertices.insert(mesh.vertices.end(), src.vertices.begin(), src.vertices.end());
-        for (std::uint32_t idx : src.indices) mesh.indices.push_back(base + idx);
+        for (std::uint32_t idx : src.indices)
+            mesh.indices.push_back(base + idx);
         mesh.max_emissive = std::max(mesh.max_emissive, src.max_emissive);
     }
 
@@ -379,8 +390,8 @@ struct MeshBuilder {
             if (ch == 'F') {
                 const float seg_l = step_len * std::pow(0.84f, static_cast<float>(st.depth));
                 const Vec3f next_p = v3_add(st.pos, v3_scale(st.fwd, seg_l));
-                add_swept_tube({{st.pos.x, st.pos.y, st.pos.z}, {next_p.x, next_p.y, next_p.z}}, st.rad, 5, r, g, b,
-                               em, 0.78f);
+                add_swept_tube({{st.pos.x, st.pos.y, st.pos.z}, {next_p.x, next_p.y, next_p.z}}, st.rad, 5, r, g, b, em,
+                               0.78f);
                 st.pos = next_p;
                 st.rad *= 0.82f;
             } else if (ch == '+') {
@@ -455,10 +466,12 @@ struct MeshBuilder {
         edges.reserve(n_pts * 5u);
         // Structural constraints (near-inextensible: compliance = 0)
         for (int iy = 0; iy <= ny; ++iy) {
-            for (int ix = 0; ix < nx; ++ix) edges.push_back({idx(ix, iy), idx(ix + 1, iy), rest_x, 0.0f, 0.0f});
+            for (int ix = 0; ix < nx; ++ix)
+                edges.push_back({idx(ix, iy), idx(ix + 1, iy), rest_x, 0.0f, 0.0f});
         }
         for (int iy = 0; iy < ny; ++iy) {
-            for (int ix = 0; ix <= nx; ++ix) edges.push_back({idx(ix, iy), idx(ix, iy + 1), rest_y, 0.0f, 0.0f});
+            for (int ix = 0; ix <= nx; ++ix)
+                edges.push_back({idx(ix, iy), idx(ix, iy + 1), rest_y, 0.0f, 0.0f});
         }
         // Shear + 2-hop bending constraints
         for (int iy = 0; iy < ny; ++iy) {
@@ -581,9 +594,7 @@ ProceduralMesh dual_contour_csg(const HermiteSdfFn& sdf, std::array<float, 3> bm
     auto nidx = [np](int ix, int iy, int iz) -> std::size_t {
         return static_cast<std::size_t>((iz * np + iy) * np + ix);
     };
-    auto cidx = [n](int ix, int iy, int iz) -> std::size_t {
-        return static_cast<std::size_t>((iz * n + iy) * n + ix);
-    };
+    auto cidx = [n](int ix, int iy, int iz) -> std::size_t { return static_cast<std::size_t>((iz * n + iy) * n + ix); };
 
     std::vector<float> vals(static_cast<std::size_t>(np * np * np), 1.0f);
     for (int iz = 0; iz <= n; ++iz) {
@@ -648,7 +659,8 @@ ProceduralMesh dual_contour_csg(const HermiteSdfFn& sdf, std::array<float, 3> bm
                     const double rhs = n0[0] * d0[0] + n0[1] * d0[1] + n0[2] * d0[2];
                     for (int r0 = 0; r0 < 3; ++r0) {
                         atb[r0] += n0[r0] * rhs;
-                        for (int c0 = 0; c0 < 3; ++c0) ata[r0][c0] += n0[r0] * n0[c0];
+                        for (int c0 = 0; c0 < 3; ++c0)
+                            ata[r0][c0] += n0[r0] * n0[c0];
                     }
                 }
                 double sol[3] = {0.0, 0.0, 0.0};
@@ -827,8 +839,10 @@ QuadMesh subdivide_catmull_clark(const QuadMesh& in) {
             out.verts.push_back(p);
         }
     }
-    for (const auto& fp : face_pts) out.verts.push_back(fp);
-    for (const auto& ep : edge_pts) out.verts.push_back(ep);
+    for (const auto& fp : face_pts)
+        out.verts.push_back(fp);
+    for (const auto& ep : edge_pts)
+        out.verts.push_back(ep);
 
     // 4. Emit 4 sub-quads per input quad
     out.quads.reserve(nf * 4u);
@@ -1272,7 +1286,8 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                                 -tg.gy[static_cast<std::size_t>(k)] * r1 + tg.gx[static_cast<std::size_t>(k)] * r2;
                         }
                     }
-                    for (std::size_t i = 0; i < dim; ++i) y[i] += 1e-7 * x[i];
+                    for (std::size_t i = 0; i < dim; ++i)
+                        y[i] += 1e-7 * x[i];
                 };
 
                 // RHS from pinned vertices (at their tangent-plane positions to preserve chart scale/orientation!)
@@ -1315,7 +1330,8 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                 for (int cg = 0; cg < 64 && rr > 1e-18; ++cg) {
                     apply_A(p, Ap);
                     double pAp = 0.0;
-                    for (std::size_t i = 0; i < dim; ++i) pAp += p[i] * Ap[i];
+                    for (std::size_t i = 0; i < dim; ++i)
+                        pAp += p[i] * Ap[i];
                     if (pAp <= 1e-22) break;
                     const double alpha = rr / pAp;
                     double rr_new = 0.0;
@@ -1325,7 +1341,8 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh) {
                         rr_new += r[i] * r[i];
                     }
                     const double beta = rr_new / rr;
-                    for (std::size_t i = 0; i < dim; ++i) p[i] = r[i] + beta * p[i];
+                    for (std::size_t i = 0; i < dim; ++i)
+                        p[i] = r[i] + beta * p[i];
                     rr = rr_new;
                 }
 
@@ -1488,14 +1505,16 @@ void compute_screened_poisson_skinning(ProceduralMesh& mesh, const std::vector<V
         conf[u] = 1.0 / (best_d2 + 0.004);
     }
 
-    // 32-iteration screened-Poisson heat diffusion solver: (c_u + lambda * deg(u)) H_b(u) = c_u * B_b(u) + lambda * sum_{v in N(u)} H_b(v)
+    // 32-iteration screened-Poisson heat diffusion solver: (c_u + lambda * deg(u)) H_b(u) = c_u * B_b(u) + lambda *
+    // sum_{v in N(u)} H_b(v)
     constexpr double kLambda = 1.6;
     std::array<std::vector<double>, 4> H{};
     std::array<std::vector<double>, 4> H_next{};
     for (std::size_t bi = 0; bi < nb; ++bi) {
         H[bi].resize(nn, 0.0);
         H_next[bi].resize(nn, 0.0);
-        for (std::size_t u = 0; u < nn; ++u) H[bi][u] = (nearest_b[u] == bi) ? 1.0 : 0.0;
+        for (std::size_t u = 0; u < nn; ++u)
+            H[bi][u] = (nearest_b[u] == bi) ? 1.0 : 0.0;
     }
     const int n_iter = std::max(1, iterations);
     for (int it = 0; it < n_iter; ++it) {
@@ -1503,7 +1522,8 @@ void compute_screened_poisson_skinning(ProceduralMesh& mesh, const std::vector<V
             for (std::size_t u = 0; u < nn; ++u) {
                 const double deg = static_cast<double>(adj[u].size());
                 double sum_nb = 0.0;
-                for (std::size_t v : adj[u]) sum_nb += H[bi][v];
+                for (std::size_t v : adj[u])
+                    sum_nb += H[bi][v];
                 const double src = (nearest_b[u] == bi) ? conf[u] : 0.0;
                 H_next[bi][u] = (src + kLambda * sum_nb) / (conf[u] + kLambda * deg);
             }
@@ -1670,24 +1690,23 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         b.add_anchor("gauze_top", 0.0f, 0.31f, 0.0f);
         b.add_anchor("hang_ring", 0.0f, 0.35f, 0.0f);
     } else if (family == AssetFamily::Manufactured && subject_id.empty()) {
-        // R3 Ceramic mug: Hermite Dual-Contouring hollowed stoneware cylinder (outer - inner) + parallel-transport handle (AP6-A1, AP6-A6)
+        // R3 Ceramic mug: Hermite Dual-Contouring hollowed stoneware cylinder (outer - inner) + parallel-transport
+        // handle (AP6-A1, AP6-A6)
         b.mesh.default_material_class = 0;
         auto mug_sdf = [](float x, float y, float z) -> float {
             const float rad = std::sqrt(x * x + z * z);
             // Outer cylinder: r=0.072, y in [0.000, 0.125]
             const float outer_r = rad - 0.072f;
             const float outer_y = std::max(-y, y - 0.125f);
-            const float d_outer =
-                std::min(std::max(outer_r, outer_y), 0.0f) +
-                std::sqrt(std::max(outer_r, 0.0f) * std::max(outer_r, 0.0f) +
-                          std::max(outer_y, 0.0f) * std::max(outer_y, 0.0f));
+            const float d_outer = std::min(std::max(outer_r, outer_y), 0.0f) +
+                                  std::sqrt(std::max(outer_r, 0.0f) * std::max(outer_r, 0.0f) +
+                                            std::max(outer_y, 0.0f) * std::max(outer_y, 0.0f));
             // Inner cavity cylinder: r=0.056, y in [0.015, 0.160]
             const float inner_r = rad - 0.056f;
             const float inner_y = std::max(0.015f - y, y - 0.160f);
-            const float d_inner =
-                std::min(std::max(inner_r, inner_y), 0.0f) +
-                std::sqrt(std::max(inner_r, 0.0f) * std::max(inner_r, 0.0f) +
-                          std::max(inner_y, 0.0f) * std::max(inner_y, 0.0f));
+            const float d_inner = std::min(std::max(inner_r, inner_y), 0.0f) +
+                                  std::sqrt(std::max(inner_r, 0.0f) * std::max(inner_r, 0.0f) +
+                                            std::max(inner_y, 0.0f) * std::max(inner_y, 0.0f));
             return csg_eval(CsgOp::Subtract, d_outer, d_inner);
         };
         const ProceduralMesh dc_mug =
@@ -1739,14 +1758,16 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
                     0.54f, 0.30f);
         // Catmull-Clark subdivided cabochon gem dome (AP6-A2)
         QuadMesh gem_q{};
-        gem_q.verts = {{-0.022f, 0.008f, -0.022f}, {0.022f, 0.008f, -0.022f}, {0.022f, 0.008f, 0.022f},
+        gem_q.verts = {{-0.022f, 0.008f, -0.022f}, {0.022f, 0.008f, -0.022f},  {0.022f, 0.008f, 0.022f},
                        {-0.022f, 0.008f, 0.022f},  {-0.022f, 0.028f, -0.022f}, {0.022f, 0.028f, -0.022f},
                        {0.022f, 0.028f, 0.022f},   {-0.022f, 0.028f, 0.022f}};
         gem_q.quads = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
         const QuadMesh sub_gem = subdivide_catmull_clark(gem_q);
         const std::uint32_t gb = static_cast<std::uint32_t>(b.mesh.vertices.size());
-        for (const auto& vp : sub_gem.verts) b.add_v(vp[0], vp[1], vp[2], 0.5f, 0.5f, 0.25f, 0.85f, 0.92f, 0.42f);
-        for (const auto& qf : sub_gem.quads) b.add_quad(gb + qf[0], gb + qf[1], gb + qf[2], gb + qf[3]);
+        for (const auto& vp : sub_gem.verts)
+            b.add_v(vp[0], vp[1], vp[2], 0.5f, 0.5f, 0.25f, 0.85f, 0.92f, 0.42f);
+        for (const auto& qf : sub_gem.quads)
+            b.add_quad(gb + qf[0], gb + qf[1], gb + qf[2], gb + qf[3]);
         b.add_anchor("cord_loop", 0.0f, 0.02f, -0.06f);
         b.add_anchor("gem_core", 0.0f, 0.02f, 0.0f);
     } else if (family == AssetFamily::Manufactured && subject_id == "good.lamp_oil") {
@@ -1809,7 +1830,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         b.add_anchor("axle", 0.0f, 0.94f, 0.0f);
         b.add_anchor("rim_grip", 0.42f, 0.94f, 0.0f);
     } else if (family == AssetFamily::Manufactured && subject_id == "structure.minecart") {
-        // R11 Minecart: OPEN-TOP riveted iron tub (interior floor below rim!), oak chassis, 4 flanged wheels & brake lever (AP6-A6)
+        // R11 Minecart: OPEN-TOP riveted iron tub (interior floor below rim!), oak chassis, 4 flanged wheels & brake
+        // lever (AP6-A6)
         b.mesh.default_material_class = 3;
         // Bottom floor plate at y = 0.28..0.34 (open cavity above up to rim y = 0.90!)
         b.add_box(0.0f, 0.31f, 0.0f, 0.56f, 0.03f, 0.36f, 0.34f, 0.32f, 0.31f);
@@ -1951,7 +1973,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
                                gold ? 0.84f : 0.42f, gold ? 0.68f : 0.76f, gold ? 0.24f : 0.68f);
         }
     } else if (family == AssetFamily::Plant && subject_id.empty()) {
-        // R17 Bioluminescent cave flora: gill-cap mushrooms + 3D bracketed L-system spore fronds (emissive >= 0.50, AP6-A4, AP6-A6)
+        // R17 Bioluminescent cave flora: gill-cap mushrooms + 3D bracketed L-system spore fronds (emissive >= 0.50,
+        // AP6-A4, AP6-A6)
         b.mesh.default_material_class = 7;
         for (int m = 0; m < 3; ++m) {
             const float mx = (static_cast<float>(m) - 1.0f) * 0.16f;
@@ -1973,8 +1996,9 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             const float a = static_cast<float>(k) * (2.0f * kPi / 5.0f) + v_jit;
             mid_nodes[static_cast<std::size_t>(k)] = {std::cos(a) * 0.32f, 0.022f, std::sin(a) * 0.32f};
             tip_nodes[static_cast<std::size_t>(k)] = {std::cos(a + 0.3f) * 0.68f, 0.015f, std::sin(a + 0.3f) * 0.68f};
-            b.add_swept_tube({{0, 0.015f, 0}, mid_nodes[static_cast<std::size_t>(k)], tip_nodes[static_cast<std::size_t>(k)]},
-                             0.014f, 6, 0.68f, 0.84f, 0.72f, 0.35f);
+            b.add_swept_tube(
+                {{0, 0.015f, 0}, mid_nodes[static_cast<std::size_t>(k)], tip_nodes[static_cast<std::size_t>(k)]},
+                0.014f, 6, 0.68f, 0.84f, 0.72f, 0.35f);
             // Bioluminescent junction nodes
             b.add_superquadric(mid_nodes[static_cast<std::size_t>(k)][0], 0.028f,
                                mid_nodes[static_cast<std::size_t>(k)][2], 0.028f, 0.020f, 0.028f, 0.8f, 0.8f, 4, 6,
@@ -1987,7 +2011,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
                              5, 0.58f, 0.88f, 0.78f, 0.44f);
         }
     } else if (family == AssetFamily::Creature && subject_id == "species.cave_bat") {
-        // R19 Cave bat: torso + pointed acoustic pinnae (ears) + multi-panel ribbed membrane wings + 4-bone skinning (AP6-A6)
+        // R19 Cave bat: torso + pointed acoustic pinnae (ears) + multi-panel ribbed membrane wings + 4-bone skinning
+        // (AP6-A6)
         b.mesh.default_material_class = 7;
         bones = {{0, 0, 0}, {-280, 30, 0}, {280, 30, 0}, {0, 0, -120}};
         b.add_superquadric(0, 0, 0, 0.07f, 0.06f, 0.11f, 0.9f, 0.9f, 6, 8, 0.34f, 0.30f, 0.28f);
@@ -1996,8 +2021,9 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             b.add_tapered_box(side * 0.036f, 0.088f, -0.065f, 0.016f, 0.012f, 0.003f, 0.003f, 0.042f, 0.42f, 0.34f,
                               0.32f);
             // Wing arm bone + finger ribs + stretched membrane wing panels
-            b.add_swept_tube({{side * 0.06f, 0.01f, -0.02f}, {side * 0.24f, 0.05f, -0.03f}, {side * 0.44f, 0.02f, 0.0f}},
-                             0.010f, 5, 0.30f, 0.26f, 0.24f);
+            b.add_swept_tube(
+                {{side * 0.06f, 0.01f, -0.02f}, {side * 0.24f, 0.05f, -0.03f}, {side * 0.44f, 0.02f, 0.0f}}, 0.010f, 5,
+                0.30f, 0.26f, 0.24f);
             for (int f = 0; f < 3; ++f) {
                 const float fz = -0.02f + static_cast<float>(f) * 0.055f;
                 const float fx = side * (0.43f - static_cast<float>(f) * 0.06f);
@@ -2022,7 +2048,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         b.add_anchor("wing_l", -0.44f, 0.02f, 0.0f);
         b.add_anchor("wing_r", 0.44f, 0.02f, 0.0f);
     } else if (family == AssetFamily::Creature && subject_id == "species.cave_salamander") {
-        // R20 Cave salamander (olm): 6-segment spine + 6 external feathery gill stalks + vertically flattened paddle tail (AP6-A6)
+        // R20 Cave salamander (olm): 6-segment spine + 6 external feathery gill stalks + vertically flattened paddle
+        // tail (AP6-A6)
         b.mesh.default_material_class = 7;
         bones = {{0, 40, -240}, {0, 40, -60}, {0, 40, 120}, {0, 40, 280}};
         for (int s = 0; s < 6; ++s) {
@@ -2034,9 +2061,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         for (float side : {-1.0f, 1.0f}) {
             for (int gi = 0; gi < 3; ++gi) {
                 const float gz = -0.19f + static_cast<float>(gi) * 0.022f;
-                b.add_swept_tube(
-                    {{side * 0.032f, 0.052f, gz}, {side * 0.088f, 0.074f + 0.010f * gi, gz + 0.015f}}, 0.006f, 4, 0.86f,
-                    0.26f, 0.30f);
+                b.add_swept_tube({{side * 0.032f, 0.052f, gz}, {side * 0.088f, 0.074f + 0.010f * gi, gz + 0.015f}},
+                                 0.006f, 4, 0.86f, 0.26f, 0.30f);
             }
         }
         // Vertically flattened aquatic paddle tail (+Z end)
@@ -2103,17 +2129,18 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             for (int j = 0; j < nv; ++j) {
                 for (int i = 0; i < nu; ++i) {
                     const std::uint32_t a = fb + static_cast<std::uint32_t>(j * (nu + 1) + i);
-                    b.add_quad(a, a + 1u, a + static_cast<std::uint32_t>(nu + 2), a + static_cast<std::uint32_t>(nu + 1));
+                    b.add_quad(a, a + 1u, a + static_cast<std::uint32_t>(nu + 2),
+                               a + static_cast<std::uint32_t>(nu + 1));
                 }
             }
         };
         const float hx = 0.42f, hy = 0.22f, hz = 0.26f, cy = 0.22f;
-        add_face_grid({-hx, cy - hy, +hz}, {2 * hx, 0, 0}, {0, 2 * hy, 0}, 6, 4); // +Z
+        add_face_grid({-hx, cy - hy, +hz}, {2 * hx, 0, 0}, {0, 2 * hy, 0}, 6, 4);  // +Z
         add_face_grid({+hx, cy - hy, -hz}, {-2 * hx, 0, 0}, {0, 2 * hy, 0}, 6, 4); // -Z
         add_face_grid({+hx, cy - hy, +hz}, {0, 0, -2 * hz}, {0, 2 * hy, 0}, 4, 4); // +X
-        add_face_grid({-hx, cy - hy, -hz}, {0, 0, 2 * hz}, {0, 2 * hy, 0}, 4, 4); // -X
+        add_face_grid({-hx, cy - hy, -hz}, {0, 0, 2 * hz}, {0, 2 * hy, 0}, 4, 4);  // -X
         add_face_grid({-hx, cy + hy, +hz}, {2 * hx, 0, 0}, {0, 0, -2 * hz}, 6, 4); // +Y
-        add_face_grid({-hx, cy - hy, -hz}, {2 * hx, 0, 0}, {0, 0, 2 * hz}, 6, 4); // -Y
+        add_face_grid({-hx, cy - hy, -hz}, {2 * hx, 0, 0}, {0, 0, 2 * hz}, 6, 4);  // -Y
 
         // Pick 2 distinct corner Voronoi fracture seeds deterministically from (WorldKey, variant)
         const int c1 = static_cast<int>((rnd[0] + variant) % 4u);
@@ -2140,7 +2167,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         chip_corner(c1);
         chip_corner(c2);
     } else if (family == AssetFamily::Damaged && subject_id == "material.metal") {
-        // R27 Impact-dented & torn forged iron plate: 10x10 tessellated sheet + radial dent + open tear boundary loop (AP6-C22)
+        // R27 Impact-dented & torn forged iron plate: 10x10 tessellated sheet + radial dent + open tear boundary loop
+        // (AP6-C22)
         b.mesh.default_material_class = 3;
         const int gx = 10, gy = 10;
         const float w = 0.72f, h = 0.70f, dent_cx = 0.04f + v_jit, dent_cy = 0.36f, dent_r = 0.24f, dent_depth = 0.062f;

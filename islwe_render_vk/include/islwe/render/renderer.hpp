@@ -105,9 +105,9 @@ struct RenderFrameDesc {
 struct RendererInitOptions {
     std::uint32_t width{1440};
     std::uint32_t height{900};
-    bool offscreen{false};         // True = headless Vulkan offscreen image (zero window needed)
-    bool enable_validation{false}; // Also enabled via ISLWE_VK_VALIDATION=1 environment variable
-    bool vsync{true};              // Windowed swapchain present mode: true=FIFO, false=Mailbox/Immediate
+    bool offscreen{false};                // True = headless Vulkan offscreen image (zero window needed)
+    bool enable_validation{false};        // Also enabled via ISLWE_VK_VALIDATION=1 environment variable
+    bool vsync{true};                     // Windowed swapchain present mode: true=FIFO, false=Mailbox/Immediate
     bool force_legacy_render_pass{false}; // Forces VkRenderPass path even when Vulkan 1.3 dynamic rendering exists
     bool offscreen_non_srgb{false};       // Uses UNORM offscreen format (tests software sRGB gamma encoding)
     bool offscreen_rgba{false};           // Uses R8G8B8A8 offscreen format (tests RGBA->BMP channel swizzle)

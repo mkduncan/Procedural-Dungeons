@@ -253,8 +253,7 @@ public:
 
     // Shapes UTF-8 text (Latin, accented en-XA U+00C0..U+017F, U+1E7D, U+2014, contextual Arabic U+0621..U+064A +
     // Lam-Alef variants) and resolves visual order via UAX #9 resolve_bidi.
-    [[nodiscard]] std::vector<ShapedGlyph> shape_and_layout_utf8(std::string_view utf8_text,
-                                                                 int paragraph_level = -1);
+    [[nodiscard]] std::vector<ShapedGlyph> shape_and_layout_utf8(std::string_view utf8_text, int paragraph_level = -1);
 
     [[nodiscard]] const std::vector<std::uint8_t>& r8_pixels() const noexcept { return pixels_; }
     [[nodiscard]] std::uint64_t dirty_generation() const noexcept { return dirty_gen_; }

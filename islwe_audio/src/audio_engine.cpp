@@ -521,7 +521,8 @@ bool AudioDevice::start(Mixer* mixer, bool allow_hardware) {
             const std::size_t r = read_idx_.load(std::memory_order_acquire);
             if (kRingFloats - (w - r) < blk.size()) break;
             mixer_->render_block(blk);
-            for (std::size_t i = 0; i < blk.size(); ++i) ring_[(w + i) & kRingMask] = blk[i];
+            for (std::size_t i = 0; i < blk.size(); ++i)
+                ring_[(w + i) & kRingMask] = blk[i];
             write_idx_.store(w + blk.size(), std::memory_order_release);
         }
     }
@@ -575,17 +576,18 @@ std::size_t AudioDevice::pump(std::uint64_t simulated_elapsed_us) {
     if (running_.load(std::memory_order_acquire) && !hw_thread_alive_.load(std::memory_order_acquire)) {
         std::uint64_t elapsed_us = simulated_elapsed_us;
         if (elapsed_us == 0u) {
-            const std::uint64_t now_us = static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch())
-                    .count());
-            elapsed_us = (now_us > last_silent_pump_us_) ? std::min<std::uint64_t>(now_us - last_silent_pump_us_, 250'000u)
-                                                         : 0u;
+            const std::uint64_t now_us =
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now().time_since_epoch())
+                                               .count());
+            elapsed_us =
+                (now_us > last_silent_pump_us_) ? std::min<std::uint64_t>(now_us - last_silent_pump_us_, 250'000u) : 0u;
             last_silent_pump_us_ = now_us;
         } else {
             last_silent_pump_us_ += elapsed_us;
         }
-        const std::uint64_t total_scaled = silent_frame_rem_us_ + elapsed_us * static_cast<std::uint64_t>(kAudioSampleRate);
+        const std::uint64_t total_scaled =
+            silent_frame_rem_us_ + elapsed_us * static_cast<std::uint64_t>(kAudioSampleRate);
         const std::uint64_t consume_frames = total_scaled / 1'000'000u;
         silent_frame_rem_us_ = total_scaled % 1'000'000u;
         if (consume_frames > 0u) {
@@ -612,11 +614,13 @@ std::size_t AudioDevice::pump(std::uint64_t simulated_elapsed_us) {
                     const std::size_t r2 = read_idx_.load(std::memory_order_acquire);
                     if (kRingFloats - (w2 - r2) < blk.size()) break;
                     mixer_->render_block(blk);
-                    for (std::size_t i = 0; i < blk.size(); ++i) ring_[(w2 + i) & kRingMask] = blk[i];
+                    for (std::size_t i = 0; i < blk.size(); ++i)
+                        ring_[(w2 + i) & kRingMask] = blk[i];
                     write_idx_.store(w2 + blk.size(), std::memory_order_release);
                     ++total_blocks;
                 }
-                if (step == 0u && write_idx_.load(std::memory_order_acquire) == read_idx_.load(std::memory_order_acquire)) {
+                if (step == 0u &&
+                    write_idx_.load(std::memory_order_acquire) == read_idx_.load(std::memory_order_acquire)) {
                     break;
                 }
             }
@@ -824,7 +828,8 @@ void AudioDevice::hardware_thread_main() {
 
 namespace {
 
-// Studio-grade 48 kHz vocal chest-resonance warmth + dynamic sibilance de-esser
+#ifdef _WIN32
+// Studio-grade 48 kHz vocal chest-resonance warmth + dynamic sibilance de-esser (SAPI5 speech polish)
 void polish_vocal_presence_48k(std::vector<float>& pcm) noexcept {
     if (pcm.size() < 64u) return;
     float chest_lp = 0.0f;
@@ -848,7 +853,6 @@ void polish_vocal_presence_48k(std::vector<float>& pcm) noexcept {
     }
 }
 
-#ifdef _WIN32
 void append_xml_escaped(std::string& out, std::string_view s) {
     for (char ch : s) {
         if (ch == '&')

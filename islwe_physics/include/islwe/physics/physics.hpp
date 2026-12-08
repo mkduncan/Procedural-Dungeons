@@ -51,11 +51,10 @@ struct CharacterBody {
     constexpr float kBaselineFog = 0.08f;
     constexpr float kPeakFog = 1.85f;
     constexpr float kMaxQ16 = 121242.0f;
-    const float t = (silt_turbidity_q16 <= 0)
-                        ? 0.0f
-                        : ((static_cast<float>(silt_turbidity_q16) >= kMaxQ16)
-                               ? 1.0f
-                               : (static_cast<float>(silt_turbidity_q16) / kMaxQ16));
+    const float t = (silt_turbidity_q16 <= 0) ? 0.0f
+                                              : ((static_cast<float>(silt_turbidity_q16) >= kMaxQ16)
+                                                     ? 1.0f
+                                                     : (static_cast<float>(silt_turbidity_q16) / kMaxQ16));
     return kBaselineFog + (kPeakFog - kBaselineFog) * t;
 }
 

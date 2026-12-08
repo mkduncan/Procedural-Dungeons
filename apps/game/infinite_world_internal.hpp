@@ -262,7 +262,7 @@ inline float rock_geological_relief_mm(const WorldKey& wk, MacroCoord macro, Vec
     // Exact modulo-wrapped Q16.16 strata phase (precision-invariant for any int64_t mm!)
     const std::int64_t horiz_phase = (floor_mod(w_mm.x, 78'540LL) * 80LL + floor_mod(w_mm.z, 69'813LL) * 90LL) / 1000LL;
     const std::int64_t horiz_q = (horiz_phase * 65536LL) / 1000LL;
-    const std::int64_t warp_q = math::mul_q16(math::sin_q16(horiz_q), 78643LL); // * 1.2
+    const std::int64_t warp_q = math::mul_q16(math::sin_q16(horiz_q), 78643LL);  // * 1.2
     const std::int64_t y_q = (floor_mod(w_mm.y, 100'000LL) * 108134LL) / 1000LL; // 1.65 rad/m
     const float strata =
         static_cast<float>(math::sin_q16(y_q + math::mul_q16(g1.value_q16, 121242LL) + warp_q)) * (1.0f / 65536.0f);
@@ -369,7 +369,8 @@ struct ChunkEvalAccelerator {
                                           nb->coord.y * kChunkExtentMm + nb->csg_bounds_mm.max.y,
                                           nb->coord.z * kChunkExtentMm + nb->csg_bounds_mm.max.z}};
                 if (csg_g.intersects(domain_mm)) {
-                    csgs.push_back({nb->coord, nb->csg_graph.get(), nb->csg_root, nb->csg_bounds_mm, nb->primary_mat_id});
+                    csgs.push_back(
+                        {nb->coord, nb->csg_graph.get(), nb->csg_root, nb->csg_bounds_mm, nb->primary_mat_id});
                 }
             }
         }
@@ -633,8 +634,7 @@ struct ChunkEvalAccelerator {
             const Vec3Mm rel_mm{p_mm.x - tc.owner.x * kChunkExtentMm, p_mm.y - tc.owner.y * kChunkExtentMm,
                                 p_mm.z - tc.owner.z * kChunkExtentMm};
             if (!tc.bounds_mm.contains(rel_mm)) continue;
-            const std::int64_t ub_mm =
-                static_cast<std::int64_t>(std::ceil(static_cast<double>(d_void) * 1000.0)) + 2LL;
+            const std::int64_t ub_mm = static_cast<std::int64_t>(std::ceil(static_cast<double>(d_void) * 1000.0)) + 2LL;
             const float d_csg =
                 static_cast<float>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, ub_mm)) * 0.001f;
             if (d_csg < d_void) best_mat = tc.mat_id;

@@ -150,7 +150,8 @@ std::vector<std::uint8_t> extract_glyph_bitmap(const text::GlyphAtlas512& atlas,
 //         Q16.16 Klatt TTS, UAX #9 Bidi, and Live Game Wiring (§13, §14)
 // =============================================================================
 void gate_7_media_audio_klatt_bidi() {
-    std::cout << "[Gate 7] Procedural 3D Subjects, Solvers, 12 PBR Maps, Sabine FDN, Q16.16 Klatt TTS & UAX #9 Bidi...\n";
+    std::cout
+        << "[Gate 7] Procedural 3D Subjects, Solvers, 12 PBR Maps, Sabine FDN, Q16.16 Klatt TTS & UAX #9 Bidi...\n";
 
     const auto wk = derive_world_key(seed128_from_u64(0x77777777ull, 0x88888888ull));
 
@@ -314,7 +315,8 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK(ring_w0[0] > 0.70 && ring_w0[kRings - 1] < 0.30);
         bool mono_dec = true;
         for (int r = 1; r < kRings; ++r) {
-            if (ring_w0[static_cast<std::size_t>(r)] > ring_w0[static_cast<std::size_t>(r - 1)] + 1e-3) mono_dec = false;
+            if (ring_w0[static_cast<std::size_t>(r)] > ring_w0[static_cast<std::size_t>(r - 1)] + 1e-3)
+                mono_dec = false;
         }
         CHECK_MSG(mono_dec, "Screened-Poisson 2-bone cylinder weights are not monotonically decreasing along Y");
 
@@ -331,8 +333,8 @@ void gate_7_media_audio_klatt_bidi() {
             std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, std::uint32_t> pos_id;
             std::vector<std::uint32_t> vmap(d_metal->vertices.size());
             for (std::size_t vi = 0; vi < d_metal->vertices.size(); ++vi) {
-                const auto k = std::make_tuple(d_metal->vertices[vi].p.x, d_metal->vertices[vi].p.y,
-                                               d_metal->vertices[vi].p.z);
+                const auto k =
+                    std::make_tuple(d_metal->vertices[vi].p.x, d_metal->vertices[vi].p.y, d_metal->vertices[vi].p.z);
                 auto [it, ins] = pos_id.emplace(k, static_cast<std::uint32_t>(pos_id.size()));
                 vmap[vi] = it->second;
             }
@@ -408,8 +410,7 @@ void gate_7_media_audio_klatt_bidi() {
             if (!m) continue;
             CHECK(!m->vertices.empty() && !m->indices.empty());
             CHECK_MSG(m->verify_bone_weight_sums(), std::string(r.subject_id) + " bone weights != 65535");
-            CHECK_MSG(mesh_uvs_overlap_free_and_bounded(*m),
-                      std::string(r.subject_id) + " UV overlap or out of [0,1]");
+            CHECK_MSG(mesh_uvs_overlap_free_and_bounded(*m), std::string(r.subject_id) + " UV overlap or out of [0,1]");
 
             // Exact specified emissive thresholds (AP6-E40: 0.35, 0.55, 0.50)
             if (r.subject_id == "item.lantern" || r.subject_id == "item.miners_safety_lamp") {
@@ -468,7 +469,8 @@ void gate_7_media_audio_klatt_bidi() {
                 int near_top = 0;
                 for (const auto& v : m->vertices)
                     if (v.p.y >= max_y - 10LL) ++near_top;
-                CHECK_MSG(near_top >= 6, "Basalt top looks like a single pyramid apex! near_top=" + std::to_string(near_top));
+                CHECK_MSG(near_top >= 6,
+                          "Basalt top looks like a single pyramid apex! near_top=" + std::to_string(near_top));
             }
             if (r.family == AssetFamily::Plant && r.subject_id.empty()) {
                 CHECK_MSG(m->max_emissive >= 0.50f, "Plant flora max_emissive < 0.50");
@@ -562,8 +564,7 @@ void gate_7_media_audio_klatt_bidi() {
         const double alpha1_meas = -0.5 * std::log(std::max(p_late, 1e-12) / std::max(p_early, 1e-12)) / 0.08;
         const double alpha1_exp = 3.14159265 * f1_exp * 0.008 * (1.0 + 0.15 * 1.0);
         CHECK_MSG(std::fabs(alpha1_meas - alpha1_exp) / alpha1_exp < 0.05,
-                  "Modal alpha_1 mismatch: meas=" + std::to_string(alpha1_meas) +
-                      " exp=" + std::to_string(alpha1_exp));
+                  "Modal alpha_1 mismatch: meas=" + std::to_string(alpha1_meas) + " exp=" + std::to_string(alpha1_exp));
 
         // 7.4B Waveguide lowest spectral peak for L = 18 m equals 343 / (2 * 18) = 9.528 Hz within 2% (AP6-B12, E36)
         const auto wg = synthesize_waveguide(wk, 18.0f, 2000u, 0u);
@@ -606,7 +607,8 @@ void gate_7_media_audio_klatt_bidi() {
         const auto sc_hi = synthesize_scrape(wk, 4.5f, 250u, 1u);
         CHECK(verify_pcm_finite_clamped(sc_lo) && verify_pcm_finite_clamped(sc_hi));
 
-        // 7.4E All 7 NHPP Ambience Families: onset count vs integral of lambda(t), non-periodicity & seamless loop (AP6-A5)
+        // 7.4E All 7 NHPP Ambience Families: onset count vs integral of lambda(t), non-periodicity & seamless loop
+        // (AP6-A5)
         for (int f = 0; f < static_cast<int>(AmbienceFamily::Count); ++f) {
             const auto fam = static_cast<AmbienceFamily>(f);
             constexpr float kDurS = 20.0f;
@@ -619,8 +621,8 @@ void gate_7_media_audio_klatt_bidi() {
             }
             const double std_dev = std::sqrt(std::max(1.0, integral_rate));
             CHECK_MSG(std::fabs(static_cast<double>(evs.size()) - integral_rate) <= 4.0 * std_dev,
-                      "NHPP event count outside 4-sigma for family " + std::to_string(f) + ": got=" +
-                          std::to_string(evs.size()) + " exp=" + std::to_string(integral_rate));
+                      "NHPP event count outside 4-sigma for family " + std::to_string(f) +
+                          ": got=" + std::to_string(evs.size()) + " exp=" + std::to_string(integral_rate));
             // Non-periodicity check: inter-onset CV > 0.35
             if (evs.size() >= 6u) {
                 double sum_dt = 0.0, sum_dt2 = 0.0;
@@ -676,8 +678,10 @@ void gate_7_media_audio_klatt_bidi() {
             }
             CHECK_MSG(all_in_mode, "Cultural music note outside modal scale for culture " + std::to_string(ci));
         }
-        const auto m0 = compose_cultural_music(wk, MusicCulture::PluckedChamber, WorldTime{1000}, 0u, 28000, 8192, 1800u);
-        const auto m1 = compose_cultural_music(wk, MusicCulture::PluckedChamber, WorldTime{1000}, 1u, 28000, 8192, 1800u);
+        const auto m0 =
+            compose_cultural_music(wk, MusicCulture::PluckedChamber, WorldTime{1000}, 0u, 28000, 8192, 1800u);
+        const auto m1 =
+            compose_cultural_music(wk, MusicCulture::PluckedChamber, WorldTime{1000}, 1u, 28000, 8192, 1800u);
         CHECK(m0.midi_notes != m1.midi_notes && m0.pcm_stereo != m1.pcm_stereo);
     }
 
@@ -688,7 +692,8 @@ void gate_7_media_audio_klatt_bidi() {
     // =========================================================================
     {
         // 7.5A FDN prime delays, Walsh-Hadamard orthogonality, Sabine formula & -60 dB decay (AP6-E33)
-        static constexpr std::array<std::size_t, 8> kExpPrimes = {1481u, 1877u, 2311u, 2803u, 3371u, 4007u, 4793u, 5653u};
+        static constexpr std::array<std::size_t, 8> kExpPrimes = {1481u, 1877u, 2311u, 2803u,
+                                                                  3371u, 4007u, 4793u, 5653u};
         CHECK(audio::FdnReverb::kPrimeDelays == kExpPrimes);
 
         std::array<float, 8> hv = {0.73f, -1.12f, 0.41f, 0.95f, -0.28f, 0.64f, -0.87f, 0.19f};
@@ -698,8 +703,7 @@ void gate_7_media_audio_klatt_bidi() {
         audio::FdnReverb::apply_walsh_hadamard_8(hv);
         for (float v : hv)
             norm_after += static_cast<double>(v) * v;
-        CHECK_MSG(std::fabs(norm_after - norm_before) < 1e-5,
-                  "Walsh-Hadamard matrix failed energy preservation");
+        CHECK_MSG(std::fabs(norm_after - norm_before) < 1e-5, "Walsh-Hadamard matrix failed energy preservation");
 
         audio::FdnReverb fdn;
         const float rt60 = fdn.calibrate_sabine(2400.0f, 1100.0f, 0.08f);
@@ -792,8 +796,10 @@ void gate_7_media_audio_klatt_bidi() {
             }
             return {peak_l - peak_r, max_l, max_r};
         };
-        const auto [itd_pos, gl_pos, gr_pos] = measure_itd(1.5707963f);  // +90 deg (right): right leads -> peak_l > peak_r
-        const auto [itd_neg, gl_neg, gr_neg] = measure_itd(-1.5707963f); // -90 deg (left): left leads -> peak_r > peak_l
+        const auto [itd_pos, gl_pos, gr_pos] =
+            measure_itd(1.5707963f); // +90 deg (right): right leads -> peak_l > peak_r
+        const auto [itd_neg, gl_neg, gr_neg] =
+            measure_itd(-1.5707963f); // -90 deg (left): left leads -> peak_r > peak_l
         // Note at exactly +/-90 deg one channel gain is 0 by constant-power pan, so test ITD at +/-85 deg (sin=0.996)
         const auto [itd_r85, gl_r85, gr_r85] = measure_itd(1.4835f);
         const auto [itd_l85, gl_l85, gr_l85] = measure_itd(-1.4835f);
@@ -823,8 +829,8 @@ void gate_7_media_audio_klatt_bidi() {
         static constexpr std::array<double, 6> kMults = {0.42, 0.59, 0.78, 1.03, 1.31, 1.67};
         for (std::size_t k = 0; k < 6u; ++k) {
             const auto exp_d = static_cast<std::size_t>(std::llround(base_s * kMults[k]));
-            CHECK_MSG(delays[k] == exp_d, "MFP 28m tap delay mismatch at k=" + std::to_string(k) + ": got=" +
-                                              std::to_string(delays[k]) + " exp=" + std::to_string(exp_d));
+            CHECK_MSG(delays[k] == exp_d, "MFP 28m tap delay mismatch at k=" + std::to_string(k) +
+                                              ": got=" + std::to_string(delays[k]) + " exp=" + std::to_string(exp_d));
             if (k > 0u) CHECK(delays[k] > delays[k - 1u]);
         }
 
@@ -1045,7 +1051,8 @@ void gate_7_media_audio_klatt_bidi() {
             for (std::size_t k = mid_b; k + 480u < sp_below.pcm_mono_48k.size(); ++k)
                 e_syl2 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
             const double rms1 = std::sqrt(e_syl1 / std::max<std::size_t>(1u, mid_b - 480u));
-            const double rms2 = std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
+            const double rms2 =
+                std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
             CHECK_MSG(rms2 > rms1 * 1.08, "Iambic 'below' stress mismatch");
 
             auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {
@@ -1070,8 +1077,10 @@ void gate_7_media_audio_klatt_bidi() {
                 }
                 return 48000.0 / static_cast<double>(best_lag);
             };
-            const double f0_decl = estimate_tail_f0_hz(synthesize_klatt_speech(wk, "The cavern air is clear.", 125).pcm_mono_48k);
-            const double f0_ques = estimate_tail_f0_hz(synthesize_klatt_speech(wk, "Is the cavern air clear?", 125).pcm_mono_48k);
+            const double f0_decl =
+                estimate_tail_f0_hz(synthesize_klatt_speech(wk, "The cavern air is clear.", 125).pcm_mono_48k);
+            const double f0_ques =
+                estimate_tail_f0_hz(synthesize_klatt_speech(wk, "Is the cavern air clear?", 125).pcm_mono_48k);
             CHECK(f0_ques > f0_decl * 1.15);
 
             // Pinna cutoff progression across 0, 90, 180 degrees (AP6-E34)
@@ -1114,11 +1123,16 @@ void gate_7_media_audio_klatt_bidi() {
             const auto d = text::decompose_latin_codepoint(cp);
             CHECK_MSG(d.base != '?', "Missing Latin decomposition for U+" + std::to_string(static_cast<unsigned>(cp)));
         }
-        CHECK(text::decompose_latin_codepoint(0x0107u) == (text::LatinDecomposition{'C', text::LatinAccentKind::Acute}));
-        CHECK(text::decompose_latin_codepoint(0x00FFu) == (text::LatinDecomposition{'Y', text::LatinAccentKind::Diaeresis}));
-        CHECK(text::decompose_latin_codepoint(0x00D8u) == (text::LatinDecomposition{'O', text::LatinAccentKind::Slash}));
-        CHECK(text::decompose_latin_codepoint(0x00D0u) == (text::LatinDecomposition{'D', text::LatinAccentKind::Stroke}));
-        CHECK(text::decompose_latin_codepoint(0x1E7Du) == (text::LatinDecomposition{'V', text::LatinAccentKind::Tilde}));
+        CHECK(text::decompose_latin_codepoint(0x0107u) ==
+              (text::LatinDecomposition{'C', text::LatinAccentKind::Acute}));
+        CHECK(text::decompose_latin_codepoint(0x00FFu) ==
+              (text::LatinDecomposition{'Y', text::LatinAccentKind::Diaeresis}));
+        CHECK(text::decompose_latin_codepoint(0x00D8u) ==
+              (text::LatinDecomposition{'O', text::LatinAccentKind::Slash}));
+        CHECK(text::decompose_latin_codepoint(0x00D0u) ==
+              (text::LatinDecomposition{'D', text::LatinAccentKind::Stroke}));
+        CHECK(text::decompose_latin_codepoint(0x1E7Du) ==
+              (text::LatinDecomposition{'V', text::LatinAccentKind::Tilde}));
         // Distinct Ring vs Circumflex bitmap (Å != Â)
         const auto g_ring = atlas.shape_and_layout_utf8("\xC3\x85"); // Å
         const auto g_circ = atlas.shape_and_layout_utf8("\xC3\x82"); // Â
@@ -1126,12 +1140,12 @@ void gate_7_media_audio_klatt_bidi() {
         CHECK_MSG(extract_glyph_bitmap(atlas, g_ring[0]) != extract_glyph_bitmap(atlas, g_circ[0]),
                   "Ring (Å) and Circumflex (Â) rendered identical bitmaps!");
         // Distinct Arabic glyphs: isolated Jeem != Hah, Dal != Reh, لأ != لا
-        const auto g_jeem = atlas.shape_and_layout_utf8("\xD8\xAC"); // ج
-        const auto g_hah = atlas.shape_and_layout_utf8("\xD8\xAD");  // ح
-        const auto g_dal = atlas.shape_and_layout_utf8("\xD8\xAF");  // د
-        const auto g_reh = atlas.shape_and_layout_utf8("\xD8\xB1");  // ر
-        const auto g_la = atlas.shape_and_layout_utf8("\xD9\x84\xD8\xA7");   // لا
-        const auto g_lha = atlas.shape_and_layout_utf8("\xD9\x84\xD8\xA3");  // لأ
+        const auto g_jeem = atlas.shape_and_layout_utf8("\xD8\xAC");        // ج
+        const auto g_hah = atlas.shape_and_layout_utf8("\xD8\xAD");         // ح
+        const auto g_dal = atlas.shape_and_layout_utf8("\xD8\xAF");         // د
+        const auto g_reh = atlas.shape_and_layout_utf8("\xD8\xB1");         // ر
+        const auto g_la = atlas.shape_and_layout_utf8("\xD9\x84\xD8\xA7");  // لا
+        const auto g_lha = atlas.shape_and_layout_utf8("\xD9\x84\xD8\xA3"); // لأ
         CHECK(extract_glyph_bitmap(atlas, g_jeem[0]) != extract_glyph_bitmap(atlas, g_hah[0]));
         CHECK(extract_glyph_bitmap(atlas, g_dal[0]) != extract_glyph_bitmap(atlas, g_reh[0]));
         CHECK(g_la.size() == 1u && g_lha.size() == 1u && g_la[0].is_lam_alef && g_lha[0].is_lam_alef);
@@ -1139,17 +1153,20 @@ void gate_7_media_audio_klatt_bidi() {
         // Em dash U+2014 renders as dash (not fallback box)
         const auto g_emdash = atlas.shape_and_layout_utf8("\xE2\x80\x94");
         const auto g_unk = atlas.shape_and_layout_utf8("\xE2\x98\x83"); // ☃ fallback box
-        CHECK(g_emdash.size() == 1u && extract_glyph_bitmap(atlas, g_emdash[0]) != extract_glyph_bitmap(atlas, g_unk[0]));
+        CHECK(g_emdash.size() == 1u &&
+              extract_glyph_bitmap(atlas, g_emdash[0]) != extract_glyph_bitmap(atlas, g_unk[0]));
 
         // 7.7B Arabic 4 joining forms (dual-joining Beh ب) & 2 joining forms (right-joining Dal د) (AP6-E39)
-        const auto g_beh_iso = atlas.shape_and_layout_utf8("\xD8\xA8");                 // ب -> Isolated
-        const auto g_beh_tri = atlas.shape_and_layout_utf8("\xD8\xA8\xD8\xA8\xD8\xA8"); // ببب -> Visual: Final, Medial, Initial
+        const auto g_beh_iso = atlas.shape_and_layout_utf8("\xD8\xA8"); // ب -> Isolated
+        const auto g_beh_tri =
+            atlas.shape_and_layout_utf8("\xD8\xA8\xD8\xA8\xD8\xA8"); // ببب -> Visual: Final, Medial, Initial
         CHECK(g_beh_iso.size() == 1u && g_beh_iso[0].arabic_form == text::ArabicJoinForm::Isolated);
         CHECK(g_beh_tri.size() == 3u);
         CHECK(g_beh_tri[0].arabic_form == text::ArabicJoinForm::Final);
         CHECK(g_beh_tri[1].arabic_form == text::ArabicJoinForm::Medial);
         CHECK(g_beh_tri[2].arabic_form == text::ArabicJoinForm::Initial);
-        const auto g_dal_pair = atlas.shape_and_layout_utf8("\xD8\xA8\xD8\xAF\xD8\xA8"); // بدب -> Visual: Isolated(ب), Final(د), Initial(ب)
+        const auto g_dal_pair =
+            atlas.shape_and_layout_utf8("\xD8\xA8\xD8\xAF\xD8\xA8"); // بدب -> Visual: Isolated(ب), Final(د), Initial(ب)
         CHECK(g_dal_pair.size() == 3u && g_dal_pair[1].arabic_form == text::ArabicJoinForm::Final &&
               g_dal_pair[0].arabic_form == text::ArabicJoinForm::Isolated);
 
@@ -1176,8 +1193,8 @@ void gate_7_media_audio_klatt_bidi() {
         };
         const auto g_hud_o2 = atlas.shape_and_layout_utf8("O2 30s | \xD9\x83\xD9\x87\xD9\x81"); // "O2 30s | كهف"
         CHECK_MSG(visual_ascii_prefix(g_hud_o2, 9u) == "O2 30s | ",
-                  "UAX #9 regression! 'O2 30s | كهف' scrambled Latin prefix to: '" +
-                      visual_ascii_prefix(g_hud_o2, 9u) + "'");
+                  "UAX #9 regression! 'O2 30s | كهف' scrambled Latin prefix to: '" + visual_ascii_prefix(g_hud_o2, 9u) +
+                      "'");
         CHECK(g_hud_o2.size() == 12u && g_hud_o2[9].codepoint == 0x0641u && g_hud_o2[10].codepoint == 0x0647u &&
               g_hud_o2[11].codepoint == 0x0643u);
 
@@ -1248,82 +1265,62 @@ void gate_7_media_audio_klatt_bidi() {
                 const auto vis = text::resolve_bidi(cps, para_dir, &got_levels);
                 std::vector<std::size_t> got_vis;
                 got_vis.reserve(vis.size());
-                for (const auto& u : vis) got_vis.push_back(u.logical_index);
-                CHECK_MSG(got_levels == exp_levels,
-                          std::string("UAX #9 levels mismatch for ") + label);
-                CHECK_MSG(got_vis == exp_vis,
-                          std::string("UAX #9 visual order mismatch for ") + label);
+                for (const auto& u : vis)
+                    got_vis.push_back(u.logical_index);
+                CHECK_MSG(got_levels == exp_levels, std::string("UAX #9 levels mismatch for ") + label);
+                CHECK_MSG(got_vis == exp_vis, std::string("UAX #9 visual order mismatch for ") + label);
             };
 
             // 2. X4 RLO override reverses Latin chars inside LTR paragraph: "A" RLO "abc" PDF "Z" -> visual "AcbaZ"
-            check_bidi_vec("RLO_override",
-                           {U'A', 0x202Eu, U'a', U'b', U'c', 0x202Cu, U'Z'}, 0,
-                           {0, -1, 1, 1, 1, -1, 0},
+            check_bidi_vec("RLO_override", {U'A', 0x202Eu, U'a', U'b', U'c', 0x202Cu, U'Z'}, 0, {0, -1, 1, 1, 1, -1, 0},
                            {0, 4, 3, 2, 6});
 
             // 3. X5 LRO override forces Hebrew letters LTR inside RTL paragraph: "א" LRO "בג" PDF -> visual [2,3,0]
-            check_bidi_vec("LRO_in_RTL",
-                           {0x05D0u, 0x202Du, 0x05D1u, 0x05D2u, 0x202Cu}, 1,
-                           {1, -1, 2, 2, -1},
+            check_bidi_vec("LRO_in_RTL", {0x05D0u, 0x202Du, 0x05D1u, 0x05D2u, 0x202Cu}, 1, {1, -1, 2, 2, -1},
                            {2, 3, 0});
 
             // 4. X2 RLE embedding with RTL text + European digit inside LTR: "a" RLE "א 1" PDF "z"
-            check_bidi_vec("RLE_embedding",
-                           {U'a', 0x202Bu, 0x05D0u, U' ', U'1', 0x202Cu, U'z'}, 0,
-                           {0, -1, 1, 1, 2, -1, 0},
-                           {0, 4, 3, 2, 6});
+            check_bidi_vec("RLE_embedding", {U'a', 0x202Bu, 0x05D0u, U' ', U'1', 0x202Cu, U'z'}, 0,
+                           {0, -1, 1, 1, 2, -1, 0}, {0, 4, 3, 2, 6});
 
             // 5. X5a/X6a RLI..PDI isolates prevent RTL bleed into following neutral/digit in LTR paragraph!
             //    "a " RLI "א" PDI " - 1": RLI..PDI acts as ON in outer LTR seq so '-' and '1' stay level 0!
-            check_bidi_vec("RLI_isolate_no_bleed",
-                           {U'a', U' ', 0x2067u, 0x05D0u, 0x2069u, U' ', U'-', U' ', U'1'}, 0,
-                           {0, 0, 0, 1, 0, 0, 0, 0, 0},
-                           {0, 1, 2, 3, 4, 5, 6, 7, 8});
+            check_bidi_vec("RLI_isolate_no_bleed", {U'a', U' ', 0x2067u, 0x05D0u, 0x2069u, U' ', U'-', U' ', U'1'}, 0,
+                           {0, 0, 0, 1, 0, 0, 0, 0, 0}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
 
             // 6. X5c FSI auto-direction: FSI "123 א" PDI inside LTR -> RTL isolate (level 1 for א, level 2 for 123);
             //    FSI "123 a" PDI inside RTL -> LTR isolate (level 2 for 123 and a)!
-            check_bidi_vec("FSI_rtl_auto",
-                           {0x2068u, U'1', U' ', 0x05D0u, 0x2069u}, 0,
-                           {0, 2, 1, 1, 0},
+            check_bidi_vec("FSI_rtl_auto", {0x2068u, U'1', U' ', 0x05D0u, 0x2069u}, 0, {0, 2, 1, 1, 0},
                            {0, 3, 2, 1, 4});
-            check_bidi_vec("FSI_ltr_auto_in_RTL",
-                           {0x05D0u, U' ', 0x2068u, U'1', U' ', U'a', 0x2069u}, 1,
-                           {1, 1, 1, 2, 2, 2, 1},
-                           {6, 3, 4, 5, 2, 1, 0});
+            check_bidi_vec("FSI_ltr_auto_in_RTL", {0x05D0u, U' ', 0x2068u, U'1', U' ', U'a', 0x2069u}, 1,
+                           {1, 1, 1, 2, 2, 2, 1}, {6, 3, 4, 5, 2, 1, 0});
 
             // 7. P2 skips isolate interior when detecting paragraph direction!
             //    RLI "א" PDI " a" with auto (-1) -> base_level MUST be 0 (from 'a', skipping RLI..PDI)!
-            check_bidi_vec("P2_skips_isolate",
-                           {0x2067u, 0x05D0u, 0x2069u, U' ', U'a'}, -1,
-                           {0, 1, 0, 0, 0},
+            check_bidi_vec("P2_skips_isolate", {0x2067u, 0x05D0u, 0x2069u, U' ', U'a'}, -1, {0, 1, 0, 0, 0},
                            {0, 1, 2, 3, 4});
 
             // 8. Full L1 internal segment separator (Tab '\t') resets preceding whitespace to paragraph level!
             //    LTR: "אב \t גד" -> space(2) & tab(3) reset to level 0, visual: [1, 0, 2, 3, 5, 4]
-            check_bidi_vec("L1_internal_tab",
-                           {0x05D0u, 0x05D1u, U' ', U'\t', 0x05D2u, 0x05D3u}, 0,
-                           {1, 1, 0, 0, 1, 1},
+            check_bidi_vec("L1_internal_tab", {0x05D0u, 0x05D1u, U' ', U'\t', 0x05D2u, 0x05D3u}, 0, {1, 1, 0, 0, 1, 1},
                            {1, 0, 2, 3, 5, 4});
 
             // 9. P1 multi-paragraph split on '\n' (B) resolves each paragraph independently;
             //    per L1+L2, '\n' (index 3) gets RTL paragraph 1's base level 1 and reverses to visual left [3,2,1,0].
-            check_bidi_vec("P1_multi_paragraph",
-                           {0x05D0u, U' ', U'1', U'\n', U'a', U' ', 0x05D1u}, -1,
-                           {1, 1, 2, 1, 0, 0, 1},
-                           {3, 2, 1, 0, 4, 5, 6});
+            check_bidi_vec("P1_multi_paragraph", {0x05D0u, U' ', U'1', U'\n', U'a', U' ', 0x05D1u}, -1,
+                           {1, 1, 2, 1, 0, 0, 1}, {3, 2, 1, 0, 4, 5, 6});
 
             // 10. Arabic decimal U+066B (AN) & Arabic comma U+060C (CS) between Arabic-Indic digits stay LTR level 2!
-            check_bidi_vec("Arabic_AN_CS_numbers",
-                           {0x0643u, U' ', 0x0661u, 0x066Bu, 0x0665u, 0x060Cu, 0x0662u}, 1,
-                           {1, 1, 2, 2, 2, 2, 2},
-                           {2, 3, 4, 5, 6, 1, 0});
+            check_bidi_vec("Arabic_AN_CS_numbers", {0x0643u, U' ', 0x0661u, 0x066Bu, 0x0665u, 0x060Cu, 0x0662u}, 1,
+                           {1, 1, 2, 2, 2, 2, 2}, {2, 3, 4, 5, 6, 1, 0});
 
             // 11. N0 paired bracket with opposite strong + NSM after closing bracket + L4 mirroring
             {
                 const std::vector<char32_t> br_cps = {0x05D0u, U'(', U'a', U')', 0x0301u};
                 std::vector<std::int16_t> lvls;
                 const auto vis = text::resolve_bidi(br_cps, 1, &lvls);
-                // In RTL para, '(' and ')' surround 'a' (opp=L) with preceding R -> brackets & trailing NSM resolve to R (level 1) and mirror!
+                // In RTL para, '(' and ')' surround 'a' (opp=L) with preceding R -> brackets & trailing NSM resolve to
+                // R (level 1) and mirror!
                 CHECK_MSG(lvls == (std::vector<std::int16_t>{1, 1, 2, 1, 1}),
                           "UAX #9 N0 + trailing NSM resolution failed");
                 bool found_open_mirrored = false, found_close_mirrored = false;
@@ -1337,9 +1334,11 @@ void gate_7_media_audio_klatt_bidi() {
             // 12. Max depth 125 overflow counter guard (130 nested RLE/LRE must clamp <= 125 and never crash)
             {
                 std::vector<char32_t> deep;
-                for (int k = 0; k < 130; ++k) deep.push_back((k & 1) ? 0x202Au : 0x202Bu);
+                for (int k = 0; k < 130; ++k)
+                    deep.push_back((k & 1) ? 0x202Au : 0x202Bu);
                 deep.push_back(U'A');
-                for (int k = 0; k < 130; ++k) deep.push_back(0x202Cu);
+                for (int k = 0; k < 130; ++k)
+                    deep.push_back(0x202Cu);
                 deep.push_back(U'Z');
                 std::vector<std::int16_t> dlvls;
                 const auto dvis = text::resolve_bidi(deep, 0, &dlvls);
@@ -1348,11 +1347,12 @@ void gate_7_media_audio_klatt_bidi() {
 
             // 13. Invisible Bidi controls stripped from HUD GlyphAtlas512 output & Arabic HUD line bitmap determinism
             {
-                const std::string iso_hud = "O2 \xE2\x81\xA7\xD9\x83\xD9\x87\xD9\x81\xE2\x81\xA9 100%"; // "O2 RLI كهف PDI 100%"
+                const std::string iso_hud =
+                    "O2 \xE2\x81\xA7\xD9\x83\xD9\x87\xD9\x81\xE2\x81\xA9 100%"; // "O2 RLI كهف PDI 100%"
                 const auto g_iso = atlas.shape_and_layout_utf8(iso_hud, 0);
                 CHECK_MSG(g_iso.size() == 11u, "Invisible RLI/PDI controls leaked as visible glyphs!");
-                const auto g_ar_hud =
-                    atlas.shape_and_layout_utf8("\xD8\xA7\xD9\x84\xD8\xB9\xD9\x85\xD9\x82: 120m | \xD9\x83\xD9\x87\xD9\x81");
+                const auto g_ar_hud = atlas.shape_and_layout_utf8(
+                    "\xD8\xA7\xD9\x84\xD8\xB9\xD9\x85\xD9\x82: 120m | \xD9\x83\xD9\x87\xD9\x81");
                 std::vector<std::uint8_t> raster_bytes;
                 for (const auto& gl : g_ar_hud) {
                     const auto bm = extract_glyph_bitmap(atlas, gl);
@@ -1396,7 +1396,8 @@ void gate_7_media_audio_klatt_bidi() {
         runtime::InfiniteWorldStreamer streamer(seed128_from_u64(0x1517E2026ull, 42ull), 1u, 128u, 256u);
         streamer.reset_template_instance_counts();
 
-        // Build landmark 3x3x3 neighborhood covering AncientDungeon, SubterraneanSettlement, DelverMine, CrystalRift, FloodedGrotto
+        // Build landmark 3x3x3 neighborhood covering AncientDungeon, SubterraneanSettlement, DelverMine, CrystalRift,
+        // FloodedGrotto
         const std::array<ChunkCoord3D, 7> kLandmarks = {
             {{0, 0, 0}, {0, 0, -1}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {-1, 0, 0}, {0, -1, 0}}};
         std::uint32_t combined_mask = 0u;
@@ -1411,7 +1412,8 @@ void gate_7_media_audio_klatt_bidi() {
             sim_env.near_waterfall = (c.y < 0);
             combined_amb_mask |= runtime::select_active_ambience_mask(*p, sim_env);
         }
-        // Build live scene around (0,0,0), (0,0,-1), (0,0,1), (1,0,0), (0,-1,0) with viewmodel to instance all dynamic recipes
+        // Build live scene around (0,0,0), (0,0,-1), (0,0,1), (1,0,0), (0,-1,0) with viewmodel to instance all dynamic
+        // recipes
         runtime::FpsControllerState vm{};
         std::vector<render::GpuPresentationVertex> rv;
         std::vector<std::uint32_t> ri;
@@ -1434,20 +1436,20 @@ void gate_7_media_audio_klatt_bidi() {
                   "Not all 7 NHPP ambience families were selected across game biomes! mask=" +
                       std::to_string(combined_amb_mask));
 
-        // Portal diffraction test: (a) source across (0,0,-1) closed portcullis vs open, (b) source around multi-chunk bend (AP6-D26)
+        // Portal diffraction test: (a) source across (0,0,-1) closed portcullis vs open, (b) source around multi-chunk
+        // bend (AP6-D26)
         float px = 16.384f, py = 12.2f, pz = 16.384f;
         streamer.teleport_to_chunk(0, 0, -1, px, py, pz, false);
         streamer.set_portcullis_open_state({0, 0, -1}, false);
-        const Vec3Mm behind_gate = {16384LL, 12200LL, -1LL * kChunkExtentMm + 1200LL}; // North side of (0,0,-1) portcullis
+        const Vec3Mm behind_gate = {16384LL, 12200LL,
+                                    -1LL * kChunkExtentMm + 1200LL}; // North side of (0,0,-1) portcullis
         const auto ap_closed = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, behind_gate);
-        const auto diff_closed =
-            audio::compute_portal_diffraction(76.0f, ap_closed.path_distance_m, ap_closed.portal_bends,
-                                              ap_closed.closed_doors);
+        const auto diff_closed = audio::compute_portal_diffraction(76.0f, ap_closed.path_distance_m,
+                                                                   ap_closed.portal_bends, ap_closed.closed_doors);
         streamer.set_portcullis_open_state({0, 0, -1}, true);
         const auto ap_open = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, behind_gate);
-        const auto diff_open =
-            audio::compute_portal_diffraction(76.0f, ap_open.path_distance_m, ap_open.portal_bends,
-                                              ap_open.closed_doors);
+        const auto diff_open = audio::compute_portal_diffraction(76.0f, ap_open.path_distance_m, ap_open.portal_bends,
+                                                                 ap_open.closed_doors);
         CHECK_MSG(ap_closed.closed_doors >= 1 && ap_open.closed_doors == 0,
                   "Closed portcullis not reflected in acoustic path! closed=" + std::to_string(ap_closed.closed_doors) +
                       " open=" + std::to_string(ap_open.closed_doors));
@@ -1457,9 +1459,8 @@ void gate_7_media_audio_klatt_bidi() {
         streamer.teleport_to_chunk(0, 0, 0, px, py, pz, false);
         const Vec3Mm far_src = {1LL * kChunkExtentMm + 16384LL, 12200LL, -1LL * kChunkExtentMm + 16384LL};
         const auto ap_bend = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, far_src);
-        const auto diff_bend =
-            audio::compute_portal_diffraction(76.0f, ap_bend.path_distance_m, ap_bend.portal_bends,
-                                              ap_bend.closed_doors);
+        const auto diff_bend = audio::compute_portal_diffraction(76.0f, ap_bend.path_distance_m, ap_bend.portal_bends,
+                                                                 ap_bend.closed_doors);
         CHECK_MSG(ap_bend.portal_bends >= 1, "Multi-chunk corner path missed portal bend");
         CHECK(diff_bend.linear_gain < 0.05f && diff_bend.lowpass_cutoff_hz < 12000.0f);
 
@@ -1626,13 +1627,16 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(dev.start(&silent_mix, false));
             CHECK(!dev.hardware_active());
             CHECK(dev.backend_name() == "SilentSoftware");
-            // Initial ring prefill is full; deterministic 1 us advance consumes 0 frames at 48 kHz (no wall-clock flake, D15).
+            // Initial ring prefill is full; deterministic 1 us advance consumes 0 frames at 48 kHz (no wall-clock
+            // flake, D15).
             CHECK(dev.pump(1u) == 0u);
             CHECK(dev.underflow_count() == 0u);
-            // A 6 ms explicit advance exceeds one 5.33 ms (256-frame) mixer block and refills at least 1 block without underflow.
+            // A 6 ms explicit advance exceeds one 5.33 ms (256-frame) mixer block and refills at least 1 block without
+            // underflow.
             CHECK(dev.pump(6000u) >= 1u);
             CHECK(dev.underflow_count() == 0u);
-            // Advance simulated silent clock across 4 normal 50 ms frames (= 200 ms -> ~37 blocks, ~9,472 frames) with 0 underflows.
+            // Advance simulated silent clock across 4 normal 50 ms frames (= 200 ms -> ~37 blocks, ~9,472 frames) with
+            // 0 underflows.
             std::size_t mixed_blocks = 0u;
             for (int f = 0; f < 4; ++f) {
                 mixed_blocks += dev.pump(50000u);
@@ -1645,7 +1649,8 @@ void gate_7_media_audio_klatt_bidi() {
             std::vector<float> sc_l, sc_r;
             silent_mix.copy_oscilloscope(sc_l, sc_r);
             float scope_peak = 0.0f;
-            for (float s : sc_l) scope_peak = std::max(scope_peak, std::fabs(s));
+            for (float s : sc_l)
+                scope_peak = std::max(scope_peak, std::fabs(s));
             CHECK(scope_peak > 1e-4f);
 
             // 3.T Fault-injection guard: stalling > 100 ms target buffer (250 ms) MUST increment underflow_count()
@@ -1715,12 +1720,13 @@ void gate_7_media_audio_klatt_bidi() {
             CHECK(render::validate_resize_extent(0u, 720u).code == StatusCode::Unavailable);
             CHECK(render::validate_resize_extent(1280u, 0u).code == StatusCode::Unavailable);
 
-            CHECK(render::validate_screenshot_readback(true, 50u).ok());  // B8G8R8A8_SRGB
-            CHECK(render::validate_screenshot_readback(true, 44u).ok());  // B8G8R8A8_UNORM
-            CHECK(render::validate_screenshot_readback(true, 43u).ok());  // R8G8B8A8_SRGB
-            CHECK(render::validate_screenshot_readback(true, 37u).ok());  // R8G8B8A8_UNORM
+            CHECK(render::validate_screenshot_readback(true, 50u).ok()); // B8G8R8A8_SRGB
+            CHECK(render::validate_screenshot_readback(true, 44u).ok()); // B8G8R8A8_UNORM
+            CHECK(render::validate_screenshot_readback(true, 43u).ok()); // R8G8B8A8_SRGB
+            CHECK(render::validate_screenshot_readback(true, 37u).ok()); // R8G8B8A8_UNORM
             CHECK(render::validate_screenshot_readback(false, 50u).code == StatusCode::Unsupported);
-            CHECK(render::validate_screenshot_readback(true, 97u).code == StatusCode::Unsupported); // R16G16B16A16_SFLOAT
+            CHECK(render::validate_screenshot_readback(true, 97u).code ==
+                  StatusCode::Unsupported); // R16G16B16A16_SFLOAT
 
             // AP8-E9: Explicit MaterialClass::Count == 12 check
             CHECK(static_cast<std::size_t>(media::materials::MaterialClass::Count) == 12u);
@@ -1731,7 +1737,8 @@ void gate_7_media_audio_klatt_bidi() {
             for (char ch : kCanonical52) {
                 const auto cols = text::hud_glyph_cols(ch);
                 std::uint8_t bits = 0u;
-                for (std::uint8_t c : cols) bits |= c;
+                for (std::uint8_t c : cols)
+                    bits |= c;
                 if (bits == 0u) all_52_nonempty = false;
             }
             CHECK_MSG(all_52_nonempty, "One or more of the 52 canonical HUD glyph bitmaps is empty (AP7-E20)");
@@ -1743,10 +1750,8 @@ void gate_7_media_audio_klatt_bidi() {
             {
                 auto mul_vec4 = [](const std::array<float, 16>& m, float x, float y, float z,
                                    float w) -> std::array<float, 4> {
-                    return {m[0] * x + m[4] * y + m[8] * z + m[12] * w,
-                            m[1] * x + m[5] * y + m[9] * z + m[13] * w,
-                            m[2] * x + m[6] * y + m[10] * z + m[14] * w,
-                            m[3] * x + m[7] * y + m[11] * z + m[15] * w};
+                    return {m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+                            m[2] * x + m[6] * y + m[10] * z + m[14] * w, m[3] * x + m[7] * y + m[11] * z + m[15] * w};
                 };
                 const auto proj = render::make_vulkan_perspective(1.04719755f, 16.0f / 9.0f, 0.25f, 100.0f);
                 CHECK(proj[5] < 0.0f); // Vulkan flipped Y
@@ -1755,14 +1760,17 @@ void gate_7_media_audio_klatt_bidi() {
                 CHECK(std::fabs(p_near[2] / p_near[3] - 0.0f) < 1e-4f);
                 CHECK(std::fabs(p_far[2] / p_far[3] - 1.0f) < 1e-4f);
 
-                const std::array<std::array<float, 3>, 6> face_pts = {
-                    {{2.0f, 0.0f, 0.0f}, {-2.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f},
-                     {0.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 2.0f}, {0.0f, 0.0f, -2.0f}}};
+                const std::array<std::array<float, 3>, 6> face_pts = {{{2.0f, 0.0f, 0.0f},
+                                                                       {-2.0f, 0.0f, 0.0f},
+                                                                       {0.0f, 2.0f, 0.0f},
+                                                                       {0.0f, -2.0f, 0.0f},
+                                                                       {0.0f, 0.0f, 2.0f},
+                                                                       {0.0f, 0.0f, -2.0f}}};
                 for (int f = 0; f < 6; ++f) {
                     const auto vp = render::make_cubemap_face_vp(f, 0.0f, 0.0f, 0.0f, 0.1f, 20.0f);
-                    const auto clip = mul_vec4(vp, face_pts[static_cast<std::size_t>(f)][0],
-                                               face_pts[static_cast<std::size_t>(f)][1],
-                                               face_pts[static_cast<std::size_t>(f)][2], 1.0f);
+                    const auto clip =
+                        mul_vec4(vp, face_pts[static_cast<std::size_t>(f)][0], face_pts[static_cast<std::size_t>(f)][1],
+                                 face_pts[static_cast<std::size_t>(f)][2], 1.0f);
                     CHECK_MSG(clip[3] > 0.1f && std::fabs(clip[0] / clip[3]) < 1e-3f &&
                                   std::fabs(clip[1] / clip[3]) < 1e-3f && (clip[2] / clip[3]) > 0.0f &&
                                   (clip[2] / clip[3]) < 1.0f,

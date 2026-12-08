@@ -101,11 +101,10 @@ inline std::int64_t add_umol_to_grid_layer(world::SpatialGasGrid& g, int y, std:
         for (int x = 0; x < world::SpatialGasGrid::kDimX; ++x) {
             auto& cv = g.gas_umol[world::SpatialGasGrid::cell_index(x, y, z)][s];
             if (cv <= 0) continue;
-            const std::int64_t d =
-                static_cast<std::int64_t>(wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(cv),
-                                                                  static_cast<std::uint64_t>(take)),
-                                                     wide_from_u64(static_cast<std::uint64_t>(layer_sum)))
-                                              .lo);
+            const std::int64_t d = static_cast<std::int64_t>(
+                wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(cv), static_cast<std::uint64_t>(take)),
+                           wide_from_u64(static_cast<std::uint64_t>(layer_sum)))
+                    .lo);
             const std::int64_t clamped = std::min<std::int64_t>(cv, d);
             cv -= clamped;
             removed += clamped;
@@ -201,7 +200,8 @@ std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
 void step_hydrology(world::World& w, std::int32_t dt_ms) {
     if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
 
-    // 1. Update Boyle's-law sealed air-bell pressures & settle suspended underwater silt over 25,000 ticks (AP4-B3, AP5-A1)
+    // 1. Update Boyle's-law sealed air-bell pressures & settle suspended underwater silt over 25,000 ticks (AP4-B3,
+    // AP5-A1)
     const std::int32_t silt_settle = static_cast<std::int32_t>(
         std::max<std::int64_t>(1LL, (121'242LL * static_cast<std::int64_t>(dt_ms) + 12'500LL) / 25'000LL));
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
@@ -271,11 +271,11 @@ void step_hydrology(world::World& w, std::int32_t dt_ms) {
 
         // Advect suspended silt proportionally to water transfer (AP5-A1)
         if (transfer_mL > 0 && donor.silt_turbidity_q16 > 0 && donor.water_mL > 0) {
-            const std::int64_t adv_silt =
-                std::min<std::int64_t>(donor.silt_turbidity_q16,
-                                       (static_cast<std::int64_t>(donor.silt_turbidity_q16) * transfer_mL) /
-                                           std::max<std::int64_t>(1LL, donor.water_mL));
-            donor.silt_turbidity_q16 = std::max<std::int32_t>(0, donor.silt_turbidity_q16 - static_cast<std::int32_t>(adv_silt));
+            const std::int64_t adv_silt = std::min<std::int64_t>(
+                donor.silt_turbidity_q16, (static_cast<std::int64_t>(donor.silt_turbidity_q16) * transfer_mL) /
+                                              std::max<std::int64_t>(1LL, donor.water_mL));
+            donor.silt_turbidity_q16 =
+                std::max<std::int32_t>(0, donor.silt_turbidity_q16 - static_cast<std::int32_t>(adv_silt));
             recv.silt_turbidity_q16 =
                 std::min<std::int32_t>(121'242, recv.silt_turbidity_q16 + static_cast<std::int32_t>(adv_silt));
         }
@@ -467,8 +467,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                 const std::int64_t wave_c_mm_s =
                     static_cast<std::int64_t>(isqrt64(9810ull * static_cast<std::uint64_t>(depth_mm)));
                 // Max pipe outflow per step bounded by shallow-water wave transport (c * h * dx * dt)
-                const std::int64_t cfl_pipe_mL = std::max<std::int64_t>(
-                    1LL, (wave_c_mm_s * depth_mm * static_cast<std::int64_t>(dt_ms)) / 1000LL);
+                const std::int64_t cfl_pipe_mL =
+                    std::max<std::int64_t>(1LL, (wave_c_mm_s * depth_mm * static_cast<std::int64_t>(dt_ms)) / 1000LL);
 
                 struct NeighborTarget {
                     ChunkCoord3D target_cc{};
@@ -775,8 +775,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                             sum_out += raw_h[d];
                         }
 
-                        // Vertical buoyancy exchange (exempt bulk air N2/O2 to prevent unphysical air separation, AP4-B2;
-                        // heavy CO2/H2S/Radon -> y-1; light CH4/CO -> y+1)
+                        // Vertical buoyancy exchange (exempt bulk air N2/O2 to prevent unphysical air separation,
+                        // AP4-B2; heavy CO2/H2S/Radon -> y-1; light CH4/CO -> y+1)
                         const bool is_bulk_air = (si == static_cast<std::size_t>(world::GasSpecies::N2) ||
                                                   si == static_cast<std::size_t>(world::GasSpecies::O2));
                         const std::int32_t dm = kMolarMassCenti[si] - 2897;
@@ -887,8 +887,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
             marks[i] = AmdMark{false, false, false, ch.chunk};
             return;
         }
-        const std::int64_t o2 =
-            ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] + grid_floor_o2[i];
+        const std::int64_t o2 = ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] + grid_floor_o2[i];
         if (o2 <= 0) {
             marks[i] = AmdMark{false, is_damp, ch.pH_q8 < 1152, ch.chunk};
             return;
@@ -932,7 +931,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
                 if (sp.chunk != marks[i].chunk) continue;
                 sp.iron_corrosion_u16 = std::min<std::int32_t>(65535, sp.iron_corrosion_u16 + corr_step);
                 if (sp.iron_corrosion_u16 >= 49'152) {
-                    // Severe iron corrosion (>= 75%) seizes iron portcullis gates in sp.chunk & weakens corroded bolts (AP4-C4, 2.9)
+                    // Severe iron corrosion (>= 75%) seizes iron portcullis gates in sp.chunk & weakens corroded bolts
+                    // (AP4-C4, 2.9)
                     for (auto& edge : w.Gamma.edges) {
                         const bool in_chunk =
                             (edge.from < w.Gamma.nodes.size() && w.Gamma.nodes[edge.from].chunk == sp.chunk) ||
@@ -949,8 +949,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
                         if (ec != sp.chunk) continue;
                         if (w.Dcal.door_states.find(ent.id) != w.Dcal.door_states.end() ||
                             ent.tag.find("portcullis") != std::string::npos ||
-                            ent.tag.find("door") != std::string::npos ||
-                            ent.tag.find("gate") != std::string::npos) {
+                            ent.tag.find("door") != std::string::npos || ent.tag.find("gate") != std::string::npos) {
                             w.Dcal.door_states[ent.id] = false;
                         }
                     }
@@ -1111,9 +1110,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                 std::clamp<std::int64_t>((air_vol_mL * 1'000'000LL) / donor_gas_vol_mL, 0LL, 250'000LL);
             if (adv_ppm > 0) {
                 for (std::size_t s = 0; s < 8u; ++s) {
-                    const std::int64_t avail =
-                        (g_donor != nullptr) ? sum_grid_layer_umol(*g_donor, 1, s)
-                                             : std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
+                    const std::int64_t avail = (g_donor != nullptr) ? sum_grid_layer_umol(*g_donor, 1, s)
+                                                                    : std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
                     const std::int64_t adv_umol = (avail * adv_ppm) / 1'000'000LL;
                     if (adv_umol <= 0) continue;
                     std::int64_t moved = 0;
@@ -1134,11 +1132,9 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
             }
             // Advect olfaction scent plume strictly downwind along conduit air flux (§10.4, AP4-C6)
             if (donor.scent_intensity_q16 > 64) {
-                const std::int64_t scent_frac_bp =
-                    std::clamp<std::int64_t>((abs_q * dt_ms) / 4'000LL, 250LL, 5'000LL);
-                const std::int32_t sent =
-                    static_cast<std::int32_t>((static_cast<std::int64_t>(donor.scent_intensity_q16) * scent_frac_bp) /
-                                              10'000LL);
+                const std::int64_t scent_frac_bp = std::clamp<std::int64_t>((abs_q * dt_ms) / 4'000LL, 250LL, 5'000LL);
+                const std::int32_t sent = static_cast<std::int32_t>(
+                    (static_cast<std::int64_t>(donor.scent_intensity_q16) * scent_frac_bp) / 10'000LL);
                 if (sent > 0) {
                     const std::int32_t new_recv = std::min<std::int32_t>(65536, recv.scent_intensity_q16 + sent);
                     if (new_recv > recv.scent_intensity_q16) {
@@ -1156,16 +1152,14 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         const std::int64_t v_air_mm_s = std::min<std::int64_t>(20'000LL, abs_q_air * 2LL);
         const std::int64_t reynolds = (v_air_mm_s * 2'000LL) / 15LL;
         if (reynolds > 2'300LL) {
-            const std::int64_t re_ratio_q16 = std::min<std::int64_t>(
-                (reynolds * 65536LL) / 2'300LL, 65536LL * 256LL);
+            const std::int64_t re_ratio_q16 = std::min<std::int64_t>((reynolds * 65536LL) / 2'300LL, 65536LL * 256LL);
             const std::int64_t shear_q16 = math::sqrt_q16(re_ratio_q16);
             auto mix_chamber = [&](world::HydroChamberNode& ch, world::SpatialGasGrid* cg) {
                 auto zone_molar_centi = [&](int z) noexcept -> std::int64_t {
                     std::int64_t tot = 0, weighted = 0;
                     for (std::size_t s = 0; s < 8u; ++s) {
-                        const std::int64_t m =
-                            (cg != nullptr) ? sum_grid_layer_umol(*cg, z, s)
-                                            : std::max<std::int64_t>(0LL, ch.gas_umol[z][s]);
+                        const std::int64_t m = (cg != nullptr) ? sum_grid_layer_umol(*cg, z, s)
+                                                               : std::max<std::int64_t>(0LL, ch.gas_umol[z][s]);
                         tot += m;
                         weighted += m * kMolarMassCenti[s];
                     }
@@ -1177,8 +1171,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                 const std::int64_t h_m = std::clamp<std::int64_t>((ch.ceil_y_mm - ch.floor_y_mm) / 1000LL, 2LL, 40LL);
                 const std::int64_t v2_scaled = std::max<std::int64_t>(100LL, (v_air_mm_s * v_air_mm_s) / 1000LL);
                 // Ri_q16 = g(9.81) * H_m * (delta_m / 2897) / v_m_s^2 * 65536
-                const std::int64_t ri_q16 = std::min<std::int64_t>(
-                    655'360LL, (9'810LL * h_m * delta_m * 65536LL) / (2'897LL * v2_scaled));
+                const std::int64_t ri_q16 =
+                    std::min<std::int64_t>(655'360LL, (9'810LL * h_m * delta_m * 65536LL) / (2'897LL * v2_scaled));
                 // Miles-Howard damping: full shear mixing for Ri < 0.25 (16384), attenuated by 1/(1 + 4*Ri) above
                 const std::int64_t damp_den = 65536LL + ((ri_q16 > 16384LL) ? (4LL * (ri_q16 - 16384LL)) : 0LL);
                 const std::int64_t eff_shear_q16 = (shear_q16 * 65536LL) / damp_den;
@@ -1361,11 +1355,12 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         const bool is_uncontrolled_blaze = (!fire.shielded_safety_lamp && fire.temperature_mK >= 900'000);
         const std::int64_t burn_g = std::min<std::int64_t>(fire.fuel_g, std::max<std::int64_t>(1LL, dt_ms / 50));
         fire.fuel_g -= burn_g;
-        const std::int64_t o2_demand_umol = fire.shielded_safety_lamp
-                                                ? std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 120LL) / 50LL)
-                                                : (is_uncontrolled_blaze
-                                                       ? (burn_g * 30'000LL)
-                                                       : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 1'500LL) / 50LL));
+        const std::int64_t o2_demand_umol =
+            fire.shielded_safety_lamp
+                ? std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 120LL) / 50LL)
+                : (is_uncontrolled_blaze
+                       ? (burn_g * 30'000LL)
+                       : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 1'500LL) / 50LL));
         const std::int64_t o2_burn_umol = std::min<std::int64_t>(o2_avail, o2_demand_umol);
         add_zone_species(world::GasSpecies::O2, -o2_burn_umol);
         add_zone_species(world::GasSpecies::CO2, (o2_burn_umol * 90) / 100);

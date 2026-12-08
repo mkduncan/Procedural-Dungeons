@@ -29,8 +29,8 @@ struct UserSettings {
 
 struct PauseMenuState {
     bool open{false};
-    int page{0};        // 0=Main, 1=Settings, 2=Controls
-    int cursor{0};      // Keyboard highlight index on active page
+    int page{0};         // 0=Main, 1=Settings, 2=Controls
+    int cursor{0};       // Keyboard highlight index on active page
     int rebind_slot{-1}; // >= 0 while awaiting a new key press for that action
     bool quit_requested{false};
     bool trigger_quicksave{false};

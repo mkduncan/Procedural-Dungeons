@@ -49,8 +49,8 @@ struct ScopedAsyncJobFlag {
     return b;
 }
 
-[[nodiscard]] std::uint64_t
-combined_27_epoch(const std::map<ChunkCoord3D, std::uint64_t>& epochs, ChunkCoord3D c) noexcept {
+[[nodiscard]] std::uint64_t combined_27_epoch(const std::map<ChunkCoord3D, std::uint64_t>& epochs,
+                                              ChunkCoord3D c) noexcept {
     std::uint64_t acc = 0ull;
     std::uint64_t idx = 1ull;
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -351,17 +351,15 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     record_template_instance(kTplLampOil, &out.template_mask);
 
                     const auto& tpl_dlim = subject_templates_[kTplDamagedLimestone];
-                    append_transformed_template(out.vertices, out.indices, tpl_dlim.verts, tpl_dlim.indices, cx_l + 2.4f,
-                                                loc_fl, cz_l - 6.2f, 0.6f, 0.0f, 1.0f);
+                    append_transformed_template(out.vertices, out.indices, tpl_dlim.verts, tpl_dlim.indices,
+                                                cx_l + 2.4f, loc_fl, cz_l - 6.2f, 0.6f, 0.0f, 1.0f);
                     record_template_instance(kTplDamagedLimestone, &out.template_mask);
                 }
             } else if (self_plan->settlement_district_role == 2u && !self_plan->settlement.plots.empty()) {
                 // Procedurally planned settlement built directly from SettlementPlan::plots (AP3-D3)
                 if (self_plan->settlement.hydraulics.has_arched_bridge) {
-                    const float bdx =
-                        static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.x) / 65536.0f;
-                    const float bdz =
-                        static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.z) / 65536.0f;
+                    const float bdx = static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.x) / 65536.0f;
+                    const float bdz = static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.z) / 65536.0f;
                     append_parabolic_arched_bridge(out.vertices, out.indices, cx_l, loc_fl, cz_l, 3.55f, 1.70f, 0.56f,
                                                    lod, bdx, bdz);
                 }
@@ -405,8 +403,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
             const bool is_landmark_mine = ((cx == 1 && cy == 0 && cz == 0) || (cx == 2 && cy == 0 && cz == 3));
-            const bool draw_shoring = is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_oak_shoring;
-            const bool draw_rails = is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_minecart_rails;
+            const bool draw_shoring =
+                is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_oak_shoring;
+            const bool draw_rails =
+                is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_minecart_rails;
             if (draw_shoring) {
                 for (float dz : {-4.6f, 0.0f, 4.6f}) {
                     const float z = cz_l + dz;
@@ -478,8 +478,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             record_template_instance(kTplSeleniteBeam, &out.template_mask);
 
             const auto& tpl_bas = subject_templates_[kTplBasalt];
-            append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l + 4.4f,
-                                        loc_fl, cz_l - 3.4f, 0.2f, 0.0f, 1.1f);
+            append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l + 4.4f, loc_fl,
+                                        cz_l - 3.4f, 0.2f, 0.0f, 1.1f);
             record_template_instance(kTplBasalt, &out.template_mask);
         }
 
@@ -782,8 +782,8 @@ void InfiniteWorldStreamer::evict_lru_locked() {
         const MeshKey vk = victim->first;
         director_.invalidate(mesh_stream_key(vk.c, vk.lod));
         if (!pending_gpu_clear_all_) {
-            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                macro_shift_.x, macro_shift_.y, macro_shift_.z, vk.c.x, vk.c.y, vk.c.z, vk.lod});
+            pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z,
+                                                                        vk.c.x, vk.c.y, vk.c.z, vk.lod});
         }
         meshes_.erase(victim);
         evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
@@ -924,7 +924,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
     auto portal_fn = [&](ChunkCoord3D c) -> world::streaming::PortalConnectivityMask {
         const auto p = ensure_plan(c.x, c.y, c.z);
-        return world::streaming::PortalConnectivityMask{p->portal_w, p->portal_e, p->portal_down,
+        return world::streaming::PortalConnectivityMask{p->portal_w,  p->portal_e, p->portal_down,
                                                         p->portal_up, p->portal_n, p->portal_s};
     };
 
@@ -1017,12 +1017,12 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
         for (const auto& req : missing) {
             const bool fill_lod1 =
-                (req.mk.lod == 1u) &&
-                ((max_cached_meshes_ >= 96u && req.dy_abs <= 1 && req.dist2 <= 8) ||
-                 (max_cached_meshes_ >= 64u &&
-                  ((req.dy_abs == 0 && req.dist2 <= 8) || (req.dy_abs == 1 && req.dist2 <= 5))) ||
-                 (max_cached_meshes_ >= 48u && req.dy_abs == 0 && req.dist2 <= 8));
-            const bool fill_lod2 = (req.mk.lod == 2u && max_cached_meshes_ >= 96u && req.dy_abs == 0 && req.dist2 <= 10);
+                (req.mk.lod == 1u) && ((max_cached_meshes_ >= 96u && req.dy_abs <= 1 && req.dist2 <= 8) ||
+                                       (max_cached_meshes_ >= 64u &&
+                                        ((req.dy_abs == 0 && req.dist2 <= 8) || (req.dy_abs == 1 && req.dist2 <= 5))) ||
+                                       (max_cached_meshes_ >= 48u && req.dy_abs == 0 && req.dist2 <= 8));
+            const bool fill_lod2 =
+                (req.mk.lod == 2u && max_cached_meshes_ >= 96u && req.dy_abs == 0 && req.dist2 <= 10);
             const bool fill_now = (req.mk.lod == 0u) || fill_lod1 || fill_lod2;
             if (!fill_now) continue;
             auto entry =
@@ -1056,9 +1056,9 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 if (r <= max_shell) {
                     mptr->last_used_frame = fnum;
                     const bool pin = (mk.lod == 0u && r <= 1) ||
-                                 (mk.lod == 1u && r == 2 &&
-                                  ((max_cached_meshes_ >= 96u && std::llabs(mk.c.y - cur_origin.y) <= 1) ||
-                                   (max_cached_meshes_ >= 48u && mk.c.y == cur_origin.y)));
+                                     (mk.lod == 1u && r == 2 &&
+                                      ((max_cached_meshes_ >= 96u && std::llabs(mk.c.y - cur_origin.y) <= 1) ||
+                                       (max_cached_meshes_ >= 48u && mk.c.y == cur_origin.y)));
                     director_.set_pinned(mesh_stream_key(mk.c, mk.lod), pin);
                 }
             }
@@ -1120,16 +1120,16 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 ek.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
                 if (meshes_.erase(MeshKey{ek.chunk, ek.lod}) > 0u) {
                     if (!pending_gpu_clear_all_) {
-                        pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{
-                            macro_shift_.x, macro_shift_.y, macro_shift_.z, ek.chunk.x, ek.chunk.y, ek.chunk.z,
-                            ek.lod});
+                        pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y,
+                                                                                    macro_shift_.z, ek.chunk.x,
+                                                                                    ek.chunk.y, ek.chunk.z, ek.lod});
                     }
                     evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
                 }
             } else if (ek.kind == world::streaming::StreamableKind::ChunkPlan) {
-                const std::int64_t r = std::max({std::llabs(ek.chunk.x - cur_origin.x),
-                                                 std::llabs(ek.chunk.y - cur_origin.y),
-                                                 std::llabs(ek.chunk.z - cur_origin.z)});
+                const std::int64_t r =
+                    std::max({std::llabs(ek.chunk.x - cur_origin.x), std::llabs(ek.chunk.y - cur_origin.y),
+                              std::llabs(ek.chunk.z - cur_origin.z)});
                 if (r > 1) plans_.erase(ek.chunk);
             }
         }
@@ -1260,7 +1260,9 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         return;
     }
 
-    auto shift_c = [&](ChunkCoord3D c) noexcept -> ChunkCoord3D { return ChunkCoord3D{c.x - dcx, c.y - dcy, c.z - dcz}; };
+    auto shift_c = [&](ChunkCoord3D c) noexcept -> ChunkCoord3D {
+        return ChunkCoord3D{c.x - dcx, c.y - dcy, c.z - dcz};
+    };
     auto shift_mm = [&](Vec3Mm p) noexcept -> Vec3Mm {
         return Vec3Mm{p.x + neg_dx_mm, p.y + neg_dy_mm, p.z + neg_dz_mm};
     };
@@ -1316,12 +1318,14 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
 
     {
         std::set<ChunkCoord3D> nxt;
-        for (const auto& c : pending_spawn_chunks_) nxt.insert(shift_c(c));
+        for (const auto& c : pending_spawn_chunks_)
+            nxt.insert(shift_c(c));
         pending_spawn_chunks_ = std::move(nxt);
     }
     {
         std::set<ChunkCoord3D> nxt;
-        for (const auto& c : synced_speleothem_chunks_) nxt.insert(shift_c(c));
+        for (const auto& c : synced_speleothem_chunks_)
+            nxt.insert(shift_c(c));
         synced_speleothem_chunks_ = std::move(nxt);
     }
     for (auto& e : entities_) {
@@ -1336,7 +1340,8 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
             e.rail_min_mm -= dz_mm;
             e.rail_max_mm -= dz_mm;
         }
-        for (auto& wp : e.nav_waypoints_mm) wp = shift_mm(wp);
+        for (auto& wp : e.nav_waypoints_mm)
+            wp = shift_mm(wp);
     }
     for (auto& pp : physics_props_) {
         pp.home_chunk = shift_c(pp.home_chunk);
@@ -1353,20 +1358,27 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         sp.base_mm = shift_mm(sp.base_mm);
         sp.ceil_y_mm -= dy_mm;
     }
-    for (auto& sp : spark_particles_) sp.pos_mm = shift_mm(sp.pos_mm);
-    for (auto& pr : projectiles_) pr.pos_mm = shift_mm(pr.pos_mm);
-    for (auto& bl : chalk_blazes_) bl.chunk = shift_c(bl.chunk);
-    for (auto& ga : guideline_anchors_) ga.pos_mm = shift_mm(ga.pos_mm);
-    for (auto& en : explored_nodes_) en.pos_mm = shift_mm(en.pos_mm);
+    for (auto& sp : spark_particles_)
+        sp.pos_mm = shift_mm(sp.pos_mm);
+    for (auto& pr : projectiles_)
+        pr.pos_mm = shift_mm(pr.pos_mm);
+    for (auto& bl : chalk_blazes_)
+        bl.chunk = shift_c(bl.chunk);
+    for (auto& ga : guideline_anchors_)
+        ga.pos_mm = shift_mm(ga.pos_mm);
+    for (auto& en : explored_nodes_)
+        en.pos_mm = shift_mm(en.pos_mm);
     if (has_breadcrumb_) {
         breadcrumb_chunk_ = shift_c(breadcrumb_chunk_);
         breadcrumb_mm_ = shift_mm(breadcrumb_mm_);
     }
-    for (auto& bp : beacon_path_mm_) bp = shift_mm(bp);
+    for (auto& bp : beacon_path_mm_)
+        bp = shift_mm(bp);
 }
 
 void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::SdfEditDelta& delta) {
-    // Global edit center & radius/extents so edits straddling chunk borders update BOTH neighbor chunks + halos (AP2-B6)
+    // Global edit center & radius/extents so edits straddling chunk borders update BOTH neighbor chunks + halos
+    // (AP2-B6)
     const Vec3Mm g_center{c.x * kChunkExtentMm + delta.local_center_mm.x,
                           c.y * kChunkExtentMm + delta.local_center_mm.y,
                           c.z * kChunkExtentMm + delta.local_center_mm.z};
@@ -1395,8 +1407,8 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                 const auto nb = gather_neighbors_3x3x3(ec.x, ec.y, ec.z);
                 const Vec3Mm origin_mm{ec.x * kChunkExtentMm, ec.y * kChunkExtentMm, ec.z * kChunkExtentMm};
                 geometry::SdfEditDelta translated = delta;
-                translated.local_center_mm = Vec3Mm{g_center.x - origin_mm.x, g_center.y - origin_mm.y,
-                                                    g_center.z - origin_mm.z};
+                translated.local_center_mm =
+                    Vec3Mm{g_center.x - origin_mm.x, g_center.y - origin_mm.y, g_center.z - origin_mm.z};
 
                 std::shared_ptr<const geometry::SparseChunkVolume> prev_vol;
                 {
@@ -1570,7 +1582,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 ++chunk_shoring_count_[sp.chunk];
             }
             // Restore breadcrumb and explored chunk graph ONLY from the player's AgentKnowledge in Kappa (N2).
-            // Never merge NPC agents' visited chunks and restore recorded player positions instead of synthetic centers.
+            // Never merge NPC agents' visited chunks and restore recorded player positions instead of synthetic
+            // centers.
             ObjectId player_id{1ull, 1ull};
             for (const auto& ent : w.E.entities) {
                 if (ent.kind == world::EntityKind::Player) {
@@ -1634,7 +1647,8 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                         } else if (has_breadcrumb_ && breadcrumb_chunk_ == ec) {
                             gn.pos_mm = breadcrumb_mm_;
                         } else {
-                            // Legacy WLD3 fallback without recorded_pos: place on walkable chunk floor, never rock center
+                            // Legacy WLD3 fallback without recorded_pos: place on walkable chunk floor, never rock
+                            // center
                             gn.pos_mm = Vec3Mm{ec.x * kChunkExtentMm + 16'384LL, ec.y * kChunkExtentMm + 10'900LL,
                                                ec.z * kChunkExtentMm + 16'384LL};
                         }
@@ -1717,9 +1731,12 @@ void InfiniteWorldStreamer::restore_visited_chunks(const std::vector<ChunkCoord3
     for (const auto& ec : visited_chunks) {
         if (present.count(ec) > 0u) continue;
         const auto ep = ensure_plan(ec.x, ec.y, ec.z);
-        const std::int64_t hx_mm = ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->hub_lx) * 1000.0)) : 16'384LL;
-        const std::int64_t hy_mm = ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->floor_ly + 1.5f) * 1000.0)) : 12'000LL;
-        const std::int64_t hz_mm = ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->hub_lz) * 1000.0)) : 16'384LL;
+        const std::int64_t hx_mm =
+            ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->hub_lx) * 1000.0)) : 16'384LL;
+        const std::int64_t hy_mm =
+            ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->floor_ly + 1.5f) * 1000.0)) : 12'000LL;
+        const std::int64_t hz_mm =
+            ep ? static_cast<std::int64_t>(std::llround(static_cast<double>(ep->hub_lz) * 1000.0)) : 16'384LL;
         ExploredNavNode nd{};
         nd.pos_mm = Vec3Mm{ec.x * kChunkExtentMm + hx_mm, ec.y * kChunkExtentMm + hy_mm, ec.z * kChunkExtentMm + hz_mm};
         nd.climb_or_swim = ep ? ep->has_water : false;
@@ -1731,9 +1748,9 @@ void InfiniteWorldStreamer::restore_visited_chunks(const std::vector<ChunkCoord3
     }
 }
 
-void InfiniteWorldStreamer::restore_authoritative_character_body(const QuantizedWorldPoint& pos,
-                                                                 const Vec3Mm& vel_mm_s, std::uint8_t posture,
-                                                                 std::int32_t stamina_ms, std::int32_t pulmonary_o2_ms,
+void InfiniteWorldStreamer::restore_authoritative_character_body(const QuantizedWorldPoint& pos, const Vec3Mm& vel_mm_s,
+                                                                 std::uint8_t posture, std::int32_t stamina_ms,
+                                                                 std::int32_t pulmonary_o2_ms,
                                                                  std::int32_t eye_offset_mm, bool grounded) {
     // 1.4: Restore exact authoritative integer-mm CharacterBody pos/vel/vitals without float eye drift
     auth_char_body_.pos = pos;
@@ -1777,7 +1794,8 @@ std::vector<Vec3Mm> InfiniteWorldStreamer::snapshot_explored_node_positions() co
     std::lock_guard<std::mutex> lk(cache_mtx_);
     std::vector<Vec3Mm> out;
     out.reserve(explored_nodes_.size());
-    for (const auto& nd : explored_nodes_) out.push_back(nd.pos_mm);
+    for (const auto& nd : explored_nodes_)
+        out.push_back(nd.pos_mm);
     return out;
 }
 

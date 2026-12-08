@@ -71,7 +71,8 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 // Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
 void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
-// 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection (§8.2)
+// 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
+// (§8.2)
 void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // Injects an olfaction scent plume into a chamber for downwind conduit advection (§10.4, AP4-C6)

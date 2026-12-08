@@ -47,28 +47,50 @@ std::string format_vk_label(std::uint8_t vk) {
         return std::string(1u, static_cast<char>(vk));
     }
     switch (vk) {
-    case 0x20: return "SPACE";
-    case 0x10: return "SHIFT";
-    case 0x11: return "CTRL";
-    case 0x12: return "ALT";
-    case 0x09: return "TAB";
-    case 0x0D: return "ENTER";
-    case 0x1B: return "ESC";
-    case 0x08: return "BKSP";
-    case 0xDB: return "[";
-    case 0xDD: return "]";
-    case 0x70: return "F1";
-    case 0x71: return "F2";
-    case 0x72: return "F3";
-    case 0x73: return "F4";
-    case 0x74: return "F5";
-    case 0x75: return "F6";
-    case 0x76: return "F7";
-    case 0x77: return "F8";
-    case 0x78: return "F9";
-    case 0x79: return "F10";
-    case 0x7A: return "F11";
-    case 0x7B: return "F12";
+    case 0x20:
+        return "SPACE";
+    case 0x10:
+        return "SHIFT";
+    case 0x11:
+        return "CTRL";
+    case 0x12:
+        return "ALT";
+    case 0x09:
+        return "TAB";
+    case 0x0D:
+        return "ENTER";
+    case 0x1B:
+        return "ESC";
+    case 0x08:
+        return "BKSP";
+    case 0xDB:
+        return "[";
+    case 0xDD:
+        return "]";
+    case 0x70:
+        return "F1";
+    case 0x71:
+        return "F2";
+    case 0x72:
+        return "F3";
+    case 0x73:
+        return "F4";
+    case 0x74:
+        return "F5";
+    case 0x75:
+        return "F6";
+    case 0x76:
+        return "F7";
+    case 0x77:
+        return "F8";
+    case 0x78:
+        return "F9";
+    case 0x79:
+        return "F10";
+    case 0x7A:
+        return "F11";
+    case 0x7B:
+        return "F12";
     default: {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(vk));
@@ -79,10 +101,14 @@ std::string format_vk_label(std::uint8_t vk) {
 
 std::string format_mouse_btn_label(std::uint8_t btn) {
     switch (btn) {
-    case 1: return "LMB";
-    case 2: return "RMB";
-    case 3: return "MMB";
-    default: return "NONE";
+    case 1:
+        return "LMB";
+    case 2:
+        return "RMB";
+    case 3:
+        return "MMB";
+    default:
+        return "NONE";
     }
 }
 
@@ -168,8 +194,8 @@ bool load_user_settings(const std::filesystem::path& path, UserSettings& out) {
     if (auto it = obj.find("ui_scale_q8"); it != obj.end() && it->second.is_int()) {
         out.ui_scale_q8 = static_cast<std::uint16_t>(std::clamp<std::int64_t>(it->second.as_int(), 256, 448));
     }
-    if (auto it = obj.find("locale"); it != obj.end() && it->second.is_string() &&
-        config::is_supported_locale(it->second.as_string())) {
+    if (auto it = obj.find("locale");
+        it != obj.end() && it->second.is_string() && config::is_supported_locale(it->second.as_string())) {
         out.locale = it->second.as_string();
     }
     if (auto it = obj.find("flicker_cap_u16"); it != obj.end() && it->second.is_int()) {
@@ -229,9 +255,9 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     hud.add_rect(px, py, pw, ph, 0.04f, 0.06f, 0.10f, 0.95f);
     hud.add_rect_outline(px, py, pw, ph, 2.0f, 0.42f, 0.72f, 0.88f, 0.96f);
 
-    const char* title = (menu.page == 0) ? "PROCEDURAL DUNGEONS — PAUSED"
-                                         : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)"
-                                                             : "CONTROLS & KEY REBINDING");
+    const char* title = (menu.page == 0)
+                            ? "PROCEDURAL DUNGEONS — PAUSED"
+                            : ((menu.page == 1) ? "SETTINGS (SAVED TO USER CONFIG)" : "CONTROLS & KEY REBINDING");
     hud.add_text(px + 20.0f, py + 16.0f, 1.25f * sc, title, 0.96f, 0.92f, 0.72f, 1.0f);
     hud.add_rect(px + 16.0f, py + 44.0f * sc, pw - 32.0f, 2.0f, 0.34f, 0.58f, 0.72f, 0.75f);
 
@@ -269,15 +295,14 @@ void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::
     const float list_w = pw - 48.0f;
     float cur_y = py + 56.0f * sc;
 
-    auto draw_row = [&](int idx, std::string_view label, std::string_view value, bool& activate_out,
-                        int& delta_out) {
+    auto draw_row = [&](int idx, std::string_view label, std::string_view value, bool& activate_out, int& delta_out) {
         activate_out = false;
         delta_out = 0;
         const bool hover = point_in_rect(in.mouse_x, in.mouse_y, list_x, cur_y, list_w, row_h - 3.0f);
         if (hover && menu.rebind_slot < 0) menu.cursor = idx;
         const bool sel = (menu.cursor == idx);
-        hud.add_rect(list_x, cur_y, list_w, row_h - 3.0f, sel ? 0.14f : 0.07f, sel ? 0.24f : 0.10f,
-                     sel ? 0.34f : 0.16f, 0.90f);
+        hud.add_rect(list_x, cur_y, list_w, row_h - 3.0f, sel ? 0.14f : 0.07f, sel ? 0.24f : 0.10f, sel ? 0.34f : 0.16f,
+                     0.90f);
         if (sel) {
             hud.add_rect_outline(list_x, cur_y, list_w, row_h - 3.0f, 1.2f, 0.72f, 0.88f, 0.98f, 0.95f);
         }

@@ -87,7 +87,8 @@ std::string make_checksummed_replay_json(const JsonValue& payload) {
 // GATE 6: V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback QA
 // =============================================================================
 void gate_6_persistence_crash_recovery_sandbox() {
-    std::cout << "[Gate 6] V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback...\n";
+    std::cout
+        << "[Gate 6] V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback...\n";
 
     static_assert(sizeof(persistence::FileHeaderV2) == 192);
     static_assert(sizeof(persistence::RecordHeaderV2) == 64);
@@ -317,7 +318,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(lps.has_value() && lps->health_hp == 87 && lps->lamp_oil_mL == 640 && !lps->lantern_lit &&
                       lps->visited_chunks.size() == 2u);
             } else {
-                // Phase 5/6/7 wrote durable superblock -> reverse-scan MUST recover gen1 + 1, world identity, AND full world!
+                // Phase 5/6/7 wrote durable superblock -> reverse-scan MUST recover gen1 + 1, world identity, AND full
+                // world!
                 CHECK(rep.recovered_via_reverse_scan);
                 CHECK(rep.identity_recovered);
                 CHECK(rep.active_generation == gen1 + 1);
@@ -405,7 +407,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(res.error().message.find("unsupported container version 99") != std::string::npos);
         }
 
-        // Wrapping record payload_bytes = UINT64_MAX in header -> fails safely with ParserBoundFailure / ChecksumFailure
+        // Wrapping record payload_bytes = UINT64_MAX in header -> fails safely with ParserBoundFailure /
+        // ChecksumFailure
         {
             auto wrap_pay = raw;
             const std::uint64_t sb_off = c.header().superblock_a_offset;
@@ -884,7 +887,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
             }
         }
 
-        // 4. Post-RST second client: verify peer is strictly 127.0.0.1, invalid NDJSON returns error, and all 9 ops succeed (AP7-E18)
+        // 4. Post-RST second client: verify peer is strictly 127.0.0.1, invalid NDJSON returns error, and all 9 ops
+        // succeed (AP7-E18)
         {
             const auto cli = connect_loopback(port);
             CHECK(cli != static_cast<std::uintptr_t>(-1));
@@ -930,8 +934,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 // Exercise every real game QA command and verify real state mutation (closes 3.T QA echo stub)
                 const float lx0 = qa_lx;
                 const std::string r_move = roundtrip("{\"op\":\"move\",\"dx\":500000}\n"); // Must clamp to +32768 mm!
-                CHECK_MSG(r_move.find("\"ok\":true") != std::string::npos &&
-                              std::fabs((qa_lx - lx0) - 32.768f) < 0.01f,
+                CHECK_MSG(r_move.find("\"ok\":true") != std::string::npos && std::fabs((qa_lx - lx0) - 32.768f) < 0.01f,
                           "3.T: QA move must move player and clamp single delta to 32768 mm");
                 qa_lx = lx0;
 
@@ -979,7 +982,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                           "3.T: QA blaze must execute real place_chalk_blaze");
 
                 const std::string r_st = roundtrip("{\"op\":\"status\"}\n");
-                CHECK_MSG(r_st.find("\"ok\":true") != std::string::npos && r_st.find("\"entities\":") != std::string::npos,
+                CHECK_MSG(r_st.find("\"ok\":true") != std::string::npos &&
+                              r_st.find("\"entities\":") != std::string::npos,
                           "3.T: QA status must report live streamer entity count and chunk");
                 close_client_sock(cli);
             }
@@ -988,7 +992,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
         srv.stop();
     }
 
-    // Commit E verification: PLS2 PlayerStateSnapshot macro_shift + breadcrumb round-trip & drop_derivable_caches (AP1-A2, AP5-A3, AP5-D3)
+    // Commit E verification: PLS2 PlayerStateSnapshot macro_shift + breadcrumb round-trip & drop_derivable_caches
+    // (AP1-A2, AP5-A3, AP5-D3)
     {
         const auto pls2_path = tmp_dir / "pls2_roundtrip.islwe";
         auto sc = persistence::SaveContainer::create_new(pls2_path, w.Omega.world_id, seed);
@@ -1045,7 +1050,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
         auto after_drop_ps = reopened->load_player_state();
         CHECK(after_drop_ps.has_value() && after_drop_ps->macro_shift == ps.macro_shift);
 
-        // Commit G WLD3 round-trip: stelae, scent, faction_knowledge, rumors, ecology ledger, active_jobs & caravan routes
+        // Commit G WLD3 round-trip: stelae, scent, faction_knowledge, rumors, ecology ledger, active_jobs & caravan
+        // routes
         world::World wg = world::World::create(seed, rs);
         simulation::run_world_genesis(wg, 200u);
         simulation::inject_chamber_scent(wg, wg.Hcal.chambers[0].chunk, 44'000);
@@ -1134,7 +1140,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(decode_u32_le(fbytes.data() + 0x0BC) == 0u);
                 // Verify exact 64B RecordHeader at offset 192 (TxBegin)
                 CHECK(decode_u32_le(fbytes.data() + 192u + 0x00) == persistence::kRecordMagicV2);
-                CHECK(decode_u16_le(fbytes.data() + 192u + 0x04) == static_cast<std::uint16_t>(persistence::RecordTypeV2::TxBegin));
+                CHECK(decode_u16_le(fbytes.data() + 192u + 0x04) ==
+                      static_cast<std::uint16_t>(persistence::RecordTypeV2::TxBegin));
                 CHECK(decode_u16_le(fbytes.data() + 192u + 0x06) == 64u);
                 CHECK(decode_u32_le(fbytes.data() + 192u + 0x08) == 1u);
                 CHECK(decode_u64_le(fbytes.data() + 192u + 0x10) == 1ull);
@@ -1190,7 +1197,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(nsc->commit_transaction({nsp}).has_value());
 
             std::ifstream rf(npath, std::ios::binary);
-            const std::vector<std::uint8_t> good((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
+            const std::vector<std::uint8_t> good((std::istreambuf_iterator<char>(rf)),
+                                                 std::istreambuf_iterator<char>());
             auto fix_hdr_crc = [](std::vector<std::uint8_t>& buf) {
                 const std::uint32_t c = crc32c(std::span<const std::uint8_t>(buf.data(), 0x0B8));
                 encode_u32_le(buf.data() + 0x0B8, c);
@@ -1242,8 +1250,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 const std::uint64_t sb_off = decode_u64_le(good.data() + 0x078);
                 auto mutate_sb = [&](std::size_t rel, std::uint32_t val, bool is16) {
                     auto b = good;
-                    if (is16) encode_u16_le(b.data() + sb_off + rel, static_cast<std::uint16_t>(val));
-                    else encode_u32_le(b.data() + sb_off + rel, val);
+                    if (is16)
+                        encode_u16_le(b.data() + sb_off + rel, static_cast<std::uint16_t>(val));
+                    else
+                        encode_u32_le(b.data() + sb_off + rel, val);
                     return persistence::SaveContainer::open_from_bytes(b).has_value();
                 };
                 CHECK(!mutate_sb(0x00, 0xDEADBEEFu, false)); // bad record magic
@@ -1295,10 +1305,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
             std::vector<std::uint8_t> zeros_100k(100'000u, 0u);
             const auto zcomp = persistence::framed_lz_block_compress(zeros_100k);
             const auto zdecomp = persistence::framed_lz_block_decompress(zcomp, zeros_100k.size());
-            CHECK_MSG(zdecomp.has_value() && *zdecomp == zeros_100k, "100,000 zero-byte FramedLzBlock round-trip failed!");
+            CHECK_MSG(zdecomp.has_value() && *zdecomp == zeros_100k,
+                      "100,000 zero-byte FramedLzBlock round-trip failed!");
         }
 
-        // D. AP5-C2, AP5-C3, AP5-E6, AP5-E7: Real DerivedCache round-trip, RuleConfig tamper check, 25-save compact & 100-tick identity
+        // D. AP5-C2, AP5-C3, AP5-E6, AP5-E7: Real DerivedCache round-trip, RuleConfig tamper check, 25-save compact &
+        // 100-tick identity
         {
             world::World wfull = world::World::create(seed, rs);
             simulation::run_world_genesis(wfull, 150u);
@@ -1360,9 +1372,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 // Rebuild Gcal derived chunk cache deterministically from authoritative seed and verify exact parity
                 auto build_gcal_entry = [](const WorldKey& k, ChunkCoord3D cc) {
                     const generation::geology::GeologyContext gc{k};
-                    const auto wp = *offset_world_position(
-                        WorldPosition{}, Vec3Mm{cc.x * kChunkExtentMm + 16'384LL, cc.y * kChunkExtentMm + 16'384LL,
-                                                cc.z * kChunkExtentMm + 16'384LL});
+                    const auto wp = *offset_world_position(WorldPosition{}, Vec3Mm{cc.x * kChunkExtentMm + 16'384LL,
+                                                                                   cc.y * kChunkExtentMm + 16'384LL,
+                                                                                   cc.z * kChunkExtentMm + 16'384LL});
                     const auto gs = generation::geology::sample_geology(gc, wp);
                     return world::GeologySummaryEntry{cc,
                                                       gs.rock_id,
@@ -1379,8 +1391,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                               reb_g0.depth_regime == exp_g0.depth_regime &&
                               reb_g0.has_intrusion == exp_g0.has_intrusion && reb_g0.has_fault == exp_g0.has_fault &&
                               reb_g0.has_ore == exp_g0.has_ore &&
-                              reb_g0.mag_deflection_mdeg == exp_g0.mag_deflection_mdeg &&
-                              reb_g0.primary_rock_id != 0u,
+                              reb_g0.mag_deflection_mdeg == exp_g0.mag_deflection_mdeg && reb_g0.primary_rock_id != 0u,
                           "AP2-A4: rebuilt Gcal DerivedCache must match original seed derivation field-for-field");
                 CHECK_MSG(wdropped->compute_authoritative_hash() == wfull.compute_authoritative_hash(),
                           "AP2-A4: rebuilding Gcal DerivedCache must preserve exact authoritative World hash");
@@ -1398,7 +1409,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
             bad_rc.logical_sequence = 999ull;
             bad_rc.state_class = world::StateClass::Authoritative;
             bad_rc.codec = persistence::CodecIdV2::None;
-            const std::string bad_json = "{\"gameplay_hash\":\"00\",\"identity_hash\":\"00\",\"preset_id\":\"tampered\"}";
+            const std::string bad_json =
+                "{\"gameplay_hash\":\"00\",\"identity_hash\":\"00\",\"preset_id\":\"tampered\"}";
             bad_rc.raw_payload.assign(bad_json.begin(), bad_json.end());
             CHECK(dopen->commit_transaction({bad_rc}).has_value());
             auto wtampered = dopen->load_world_snapshot();
@@ -1432,9 +1444,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
             {
                 const auto mis_path = tmp_dir / "mismatch_gen_hash.islwe";
                 Blake3Hash fake_gen = blake3_hash("ISLWE/GENERATOR-BUNDLE/v2.2.0-OLD");
-                auto sc = persistence::SaveContainer::create_new(mis_path, wss.Omega.world_id, seed,
-                                                                 persistence::default_content_manifest_hash(),
-                                                                 fake_gen);
+                auto sc = persistence::SaveContainer::create_new(
+                    mis_path, wss.Omega.world_id, seed, persistence::default_content_manifest_hash(), fake_gen);
                 CHECK(sc.has_value() && sc->save_world_snapshot(wss, false).has_value());
                 persistence::RecoveryReport rep{};
                 auto re = persistence::SaveContainer::open_existing(mis_path, ParserLimits{}, &rep);
@@ -1454,7 +1465,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 std::ifstream rf(zero_path, std::ios::binary);
                 std::vector<std::uint8_t> raw((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
                 rf.close();
-                // Zero out content_manifest_hash (0x038..0x057) and generator_bundle_hash (0x058..0x077) and re-CRC header
+                // Zero out content_manifest_hash (0x038..0x057) and generator_bundle_hash (0x058..0x077) and re-CRC
+                // header
                 std::memset(raw.data() + 0x038, 0, 64u);
                 const std::uint32_t hcrc = crc32c(std::span<const std::uint8_t>(raw.data(), 0x0B8));
                 encode_u32_le(raw.data() + 0x0B8, hcrc);
@@ -1493,7 +1505,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 auto sc = persistence::SaveContainer::create_new(wrap_path, wss.Omega.world_id, seed);
                 CHECK(sc.has_value() && sc->save_world_snapshot(wss, false).has_value());
                 {
-                    // Append an uncommitted/corrupt 64-byte record header with magic "IWR2", type=Segment, rseq=UINT64_MAX
+                    // Append an uncommitted/corrupt 64-byte record header with magic "IWR2", type=Segment,
+                    // rseq=UINT64_MAX
                     std::ofstream af(wrap_path, std::ios::binary | std::ios::app);
                     std::array<std::uint8_t, 64> junk{};
                     encode_u32_le(junk.data() + 0x00, persistence::kRecordMagicV2);
@@ -1539,8 +1552,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 const Blake3Hash chk_before = sc->world_checkpoint_hash();
                 CHECK(sc->directory().size() == 2u);
                 CHECK(sc->compact().has_value());
-                CHECK_MSG(sc->directory().size() == 2u && sc->world_checkpoint_hash() == chk_before,
-                          "2.23: compact() dropped unknown SafeToSkip extension segment or altered world_checkpoint_hash");
+                CHECK_MSG(
+                    sc->directory().size() == 2u && sc->world_checkpoint_hash() == chk_before,
+                    "2.23: compact() dropped unknown SafeToSkip extension segment or altered world_checkpoint_hash");
                 auto ext_re = sc->read_segment(static_cast<persistence::SegmentTypeV2>(999u), StableId{2, 2});
                 CHECK_MSG(ext_re.has_value() && *ext_re == ext.raw_payload,
                           "2.23: unknown SafeToSkip segment payload was not preserved verbatim across compact()");
@@ -1567,8 +1581,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 bad_ck.raw_payload = *ck_bytes;
                 CHECK(sc->commit_transaction({bad_ck}).has_value());
                 auto bload = sc->load_world_snapshot();
-                CHECK_MSG(!bload.has_value() && bload.error().kind == FailureKind::SchemaFailure,
-                          "2.24: invalid preset_id in checkpoint silently fell back instead of returning SchemaFailure");
+                CHECK_MSG(
+                    !bload.has_value() && bload.error().kind == FailureKind::SchemaFailure,
+                    "2.24: invalid preset_id in checkpoint silently fell back instead of returning SchemaFailure");
             }
 
             // 2.27: Committed deterministic LzBlock + WLD4/PLS3 persistence golden vectors!

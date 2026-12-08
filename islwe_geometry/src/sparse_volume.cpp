@@ -159,7 +159,8 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                     }
                 }
 
-                // Collapse uniform far-solid / far-void bricks to HomogeneousSolid / HomogeneousVoid and free RAM (§4.3, AP2-C21)
+                // Collapse uniform far-solid / far-void bricks to HomogeneousSolid / HomogeneousVoid and free RAM
+                // (§4.3, AP2-C21)
                 bool all_solid = true;
                 bool all_void = true;
                 for (std::size_t vi = 0; vi < br.dist_mm.size(); ++vi) {

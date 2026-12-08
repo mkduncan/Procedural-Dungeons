@@ -153,8 +153,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                        static_cast<double>(std::llround(static_cast<double>(vb.z) * 1000.0)) * 0.001}};
             sp.p[axis] += b_shift_m;
             const double c = sp.p[axis];
-            const bool near_seam = (b_shift_m > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1)
-                                                     : (c >= -2.1 && c <= 1.1);
+            const bool near_seam =
+                (b_shift_m > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1) : (c >= -2.1 && c <= 1.1);
             if (near_seam) b_seam.push_back(sp);
         }
         int matched = 0;
@@ -269,16 +269,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float mx = 0.5f * (ramp.ax + ramp.bx);
                 const float mz = 0.5f * (ramp.az + ramp.bz);
                 const float mfl = 0.5f * (ramp.floor_a + ramp.floor_b);
-                const float d_head = streamer.eval_world_sdf_global_mm(
-                    Vec3Mm{plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
-                           plan.coord.y * kChunkExtentMm +
-                               static_cast<std::int64_t>(std::llround((mfl + 1.50f) * 1000.0)),
-                           plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
-                const float d_floor = streamer.eval_world_sdf_global_mm(
-                    Vec3Mm{plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
-                           plan.coord.y * kChunkExtentMm +
-                               static_cast<std::int64_t>(std::llround((mfl - 0.85f) * 1000.0)),
-                           plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
+                const float d_head = streamer.eval_world_sdf_global_mm(Vec3Mm{
+                    plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
+                    plan.coord.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((mfl + 1.50f) * 1000.0)),
+                    plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
+                const float d_floor = streamer.eval_world_sdf_global_mm(Vec3Mm{
+                    plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
+                    plan.coord.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((mfl - 0.85f) * 1000.0)),
+                    plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
                 CHECK_MSG(d_head < -0.45f, std::string(tag) + " ramp headroom blocked d=" + std::to_string(d_head));
                 CHECK_MSG(d_floor > 0.05f, std::string(tag) + " ramp floor missing d=" + std::to_string(d_floor));
                 ++checked_segs;
@@ -359,9 +357,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(ls.total_triangles > 10000u,
                   "Expected >10000 rendered triangles, got " + std::to_string(ls.total_triangles));
         // Wall-clock 85 ms LOD0 extraction budget is enforced in islwe_bench (not Gate 3 correctness, Part A §6)
-        CHECK_MSG(ls.last_lod0_mesh_ms > 0.0f,
-                  "LOD0 chunk meshing failed to record positive timing telemetry: " +
-                      std::to_string(ls.last_lod0_mesh_ms));
+        CHECK_MSG(ls.last_lod0_mesh_ms > 0.0f, "LOD0 chunk meshing failed to record positive timing telemetry: " +
+                                                   std::to_string(ls.last_lod0_mesh_ms));
 
         // 3.9 Frontier Bulkhead Sealing (0 Open Portals to Empty Void) & Multi-LOD Shoreline-Welded Water
         const auto plan_000_cap = streamer.ensure_plan(0, 0, 0);
@@ -639,9 +636,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float st_lz = p_nc->hub_lz - 1.4f;
                 const float st_ly = p_nc->floor_ly + 0.72f;
                 runtime::FpsControllerState cctrl{};
-                // First strike enters Windup (zero instant damage!), then advancing combat_clock_ms into ActiveArc delivers melee hits (AP5-B7)
-                const auto hr_windup = pred_stream.strike_survey_hammer(st_lx + 1.7f, st_ly, st_lz, -1.0f, 0.0f, 0.0f,
-                                                                        false, cctrl);
+                // First strike enters Windup (zero instant damage!), then advancing combat_clock_ms into ActiveArc
+                // delivers melee hits (AP5-B7)
+                const auto hr_windup =
+                    pred_stream.strike_survey_hammer(st_lx + 1.7f, st_ly, st_lz, -1.0f, 0.0f, 0.0f, false, cctrl);
                 CHECK_MSG(hr_windup.pending_windup && !hr_windup.hit_enemy && cctrl.defeated_predators == 0u,
                           "Survey hammer melee must enter Windup before delivering ActiveArc hit (AP5-B7)");
                 bool hit_any = false, defeated = false;
@@ -654,8 +652,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                                false, cctrl);
                     }
                     cctrl.combat_clock_ms += 200;
-                    physics::PhysicsWorld::step_combat_swing(cctrl.hammer_combat_state, WorldTime{cctrl.combat_clock_ms},
-                                                             false);
+                    physics::PhysicsWorld::step_combat_swing(cctrl.hammer_combat_state,
+                                                             WorldTime{cctrl.combat_clock_ms}, false);
                     CHECK(cctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc);
                     const auto hr_e = pred_stream.strike_survey_hammer(st_lx + 1.7f - step_in, st_ly, st_lz, -1.0f,
                                                                        0.0f, 0.0f, false, cctrl);
@@ -668,7 +666,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // C. Concealed SecretHollowVault (< 1.8m acoustic hollow-wall probe + live excavation breach) in (0,0,0)
             live_stream.teleport_to_chunk(0, 0, 0, px, py, pz, false);
-        live_stream.flush_streaming();
+            live_stream.flush_streaming();
             const auto p_sv = live_stream.ensure_plan(0, 0, 0);
             CHECK_MSG(p_sv->has_secret_vault, "AncientDungeon (0,0,0) missing SecretHollowVault");
             if (p_sv->has_secret_vault) {
@@ -1204,9 +1202,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto m_annex = st1.build_chunk_mesh(1, 0, 1, 0u);
         CHECK(!m_annex.vertices.empty() && !m_annex.indices.empty());
         // Non-vacuous VRAM accounting & breathing gas zone elevation assertions (AP8-E15)
-        const std::size_t settle_mesh_bytes =
-            m_settle.vertices.size() * sizeof(render::GpuPresentationVertex) +
-            m_settle.indices.size() * sizeof(std::uint32_t);
+        const std::size_t settle_mesh_bytes = m_settle.vertices.size() * sizeof(render::GpuPresentationVertex) +
+                                              m_settle.indices.size() * sizeof(std::uint32_t);
         CHECK_MSG(br_stream.estimated_vram_bytes() >= settle_mesh_bytes,
                   "estimated_vram_bytes() smaller than resident chunk mesh bytes");
         {
@@ -1220,7 +1217,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
     }
 
-    // 3.18 Concurrent CoW SparseChunkVolume Edits vs Async Mesh Streaming & Deterministic Entity Spawn Order (Part A §2)
+    // 3.18 Concurrent CoW SparseChunkVolume Edits vs Async Mesh Streaming & Deterministic Entity Spawn Order (Part A
+    // §2)
     {
         runtime::InfiniteWorldStreamer st_a(seed, 1u);
         runtime::InfiniteWorldStreamer st_b(seed, 2u);
@@ -1298,7 +1296,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // Case B: Intersect(BoxA, BoxB) whose L2 intersected AABB dist (1414) > max(dA, dB) (1000)
         const auto b_a = g_prune.add_box(Vec3Mm{-6000, 0, 0}, Vec3Mm{5000, 10000, 5000}); // x in [-11000, -1000]
-        const auto b_b = g_prune.add_box(Vec3Mm{0, 6000, 0}, Vec3Mm{10000, 5000, 5000}); // y in [1000, 11000]
+        const auto b_b = g_prune.add_box(Vec3Mm{0, 6000, 0}, Vec3Mm{10000, 5000, 5000});  // y in [1000, 11000]
         const auto n_inter = g_prune.add_intersect(b_a, b_b);
         const auto decoy_i = g_prune.add_sphere(Vec3Mm{0, 0, 1200}, 100); // d = 1100 (> 1000, < 1414)
         const auto u_inter = g_prune.add_union(n_inter, decoy_i);
@@ -1382,7 +1380,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(vol_solid.sample_mm(Vec3Mm{3072, 3072, 3072}, -500LL) == 16'384LL);
     }
 
-    // 3.21 Surface Nets Cell-Local Seam Identity (0-ULP Positions, Normals & AO) + StreamDirector Portal Prefetch (AP2-B9, AP2-C17/18)
+    // 3.21 Surface Nets Cell-Local Seam Identity (0-ULP Positions, Normals & AO) + StreamDirector Portal Prefetch
+    // (AP2-B9, AP2-C17/18)
     {
         // Asymmetric steep field crossing the skip threshold near the x = 32.768 m seam
         auto seam_sdf = [](Vec3Mm p) noexcept -> float {
@@ -1395,7 +1394,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto m_left = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, seam_sdf);
         const auto m_right =
             geometry::extract_chunk_surface(ChunkCoord3D{1, 0, 0}, Vec3Mm{kChunkExtentMm, 0, 0}, 0u, seam_sdf);
-        // Every vertex in m_left at x in [31.744, 32.768] (cell x=N) must have a 0-ULP match in m_right at x' = x - 32.768
+        // Every vertex in m_left at x in [31.744, 32.768] (cell x=N) must have a 0-ULP match in m_right at x' = x
+        // - 32.768
         std::size_t seam_matches = 0;
         std::size_t seam_mismatches = 0;
         for (const auto& vl : m_left.vertices) {
@@ -1469,10 +1469,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(plans_differ, "ChunkPlans did not vary across different seeds!");
         const auto ms1 = st_s1.build_chunk_mesh(3, -1, 4, 0u);
         const auto ms2 = st_s2.build_chunk_mesh(3, -1, 4, 0u);
-        const bool meshes_differ =
-            (ms1.vertices.size() != ms2.vertices.size()) || (ms1.indices != ms2.indices) ||
-            (std::memcmp(ms1.vertices.data(), ms2.vertices.data(),
-                         ms1.vertices.size() * sizeof(render::GpuPresentationVertex)) != 0);
+        const bool meshes_differ = (ms1.vertices.size() != ms2.vertices.size()) || (ms1.indices != ms2.indices) ||
+                                   (std::memcmp(ms1.vertices.data(), ms2.vertices.data(),
+                                                ms1.vertices.size() * sizeof(render::GpuPresentationVertex)) != 0);
         CHECK_MSG(meshes_differ, "Chunk meshes did not vary across different seeds!");
 
         // C. Unified SDF + SdfGraph AshlarVault alcove in (0,0,0): alcove interior MUST be open void (not buried!)
@@ -1531,15 +1530,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         std::vector<std::uint32_t> pi;
         runtime::detail::append_pressure_trap_plate(pv, pi, 0.0f, 10.600f, 0.0f, false);
         float max_y_armed = -1e9f;
-        for (const auto& v : pv) max_y_armed = std::max(max_y_armed, v.y);
+        for (const auto& v : pv)
+            max_y_armed = std::max(max_y_armed, v.y);
         CHECK_MSG(std::fabs((max_y_armed - 10.600f) - 0.035f) < 0.002f,
-                  "Armed pressure plate height must be 35 mm, got " + std::to_string((max_y_armed - 10.600f) * 1000.0f) +
-                      " mm");
+                  "Armed pressure plate height must be 35 mm, got " +
+                      std::to_string((max_y_armed - 10.600f) * 1000.0f) + " mm");
         pv.clear();
         pi.clear();
         runtime::detail::append_pressure_trap_plate(pv, pi, 0.0f, 10.600f, 0.0f, true);
         float max_y_disarmed = -1e9f;
-        for (const auto& v : pv) max_y_disarmed = std::max(max_y_disarmed, v.y);
+        for (const auto& v : pv)
+            max_y_disarmed = std::max(max_y_disarmed, v.y);
         CHECK_MSG(max_y_disarmed <= 10.606f, "Disarmed pressure plate must sit flush!");
     }
 
@@ -1563,8 +1564,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                   "Expected shifted origin_chunk.x==-16384, got " + std::to_string(prov_stream.origin_chunk().x));
         CHECK_MSG(prov_stream.has_checkpoint_breadcrumb(),
                   "Automatic province shift discarded player Checkpoint Breadcrumb!");
-        CHECK_MSG(prov_stream.active_entity_count() > 0u,
-                  "Automatic province shift wiped live entities!");
+        CHECK_MSG(prov_stream.active_entity_count() > 0u, "Automatic province shift wiped live entities!");
 
         // Verify sync_chunk_to_world populates Gcal, Phi, Gamma, V, N, M, Psi, S, and A
         auto rules = config::resolve_rule_stack("default", seed);
@@ -1595,7 +1595,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(w.Hcal.chambers.size() >= 3u);
         CHECK(w.Rho.spans.size() >= 3u);
 
-        // Commit E verification: sync_world_edits_from_dcal materializes simulation-written collapse edits + force_reset clears stale edits (AP2-A1, AP4-D3, AP5-A4)
+        // Commit E verification: sync_world_edits_from_dcal materializes simulation-written collapse edits +
+        // force_reset clears stale edits (AP2-A1, AP4-D3, AP5-A4)
         {
             const ChunkCoord3D c0{0, 0, 0};
             const auto p0 = sync_stream.ensure_plan(0, 0, 0);
@@ -1622,7 +1623,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "sync_world_edits_from_dcal(force_reset=true) failed to clear stale unsaved chunk edits!");
         }
 
-        // Commit E verification: timber shoring updates World::Rho StructuralSpan & footstep_db reflects crouch (-12 dB) (AP5-D7, AP5-B17)
+        // Commit E verification: timber shoring updates World::Rho StructuralSpan & footstep_db reflects crouch (-12
+        // dB) (AP5-D7, AP5-B17)
         {
             float tlx = 16.384f, tly = 12.32f, tlz = 16.384f;
             sync_stream.teleport_to_chunk(0, 0, 0, tlx, tly, tlz, false);
@@ -1698,7 +1700,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const std::string tr = p_st.inspect_survey_transit(alx, aly, alz, 0.0f, 0.0f);
             CHECK(!tr.empty() && wp_test.Kappa.agent_knowledge[player_agent_id].beliefs.size() > kappa_before);
 
-            // AP3-B11 & AP3-A7: Octagonal stepped dais, 8-sided pillars & all 3 trap telegraph helpers emit valid meshes
+            // AP3-B11 & AP3-A7: Octagonal stepped dais, 8-sided pillars & all 3 trap telegraph helpers emit valid
+            // meshes
             std::vector<render::GpuPresentationVertex> gv;
             std::vector<std::uint32_t> gi;
             runtime::detail::append_octagonal_stepped_dais(gv, gi, 0.0f, 10.6f, 0.0f);
@@ -1712,7 +1715,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             runtime::detail::append_audible_tripwire(gv, gi, 0.0f, 10.6f, 0.0f, false);
             CHECK(!gv.empty() && !gi.empty());
 
-            // AP3-A10: Speleothem sync on dungeon (0 tips -> 0 Hz) vs karst cavern (>0 tips -> exact rate + 1 mL conservation)
+            // AP3-A10: Speleothem sync on dungeon (0 tips -> 0 Hz) vs karst cavern (>0 tips -> exact rate + 1 mL
+            // conservation)
             p_st.sync_chunk_to_world(wp_test, c_gran);
             CHECK_MSG(wp_test.Psi.chunks.count(c_gran) == 0u || wp_test.Psi.chunks.at(c_gran).last_drip_rate_hz == 0.0f,
                       "AP3-A10: dungeon chunk without stalactites must emit 0 Hz drip rate");
@@ -1848,12 +1852,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         dst_seam.reserve(dst.vertices.size() / 4u + 64u);
                         for (const auto& vb : dst.vertices) {
                             DstPt dp{{static_cast<double>(vb.x), static_cast<double>(vb.y), static_cast<double>(vb.z)},
-                                     static_cast<double>(vb.nx), static_cast<double>(vb.ny),
+                                     static_cast<double>(vb.nx),
+                                     static_cast<double>(vb.ny),
                                      static_cast<double>(vb.nz)};
                             dp.p[axis] += shift;
                             const double c = dp.p[axis];
-                            const bool near_seam = (shift > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1)
-                                                                 : (c >= -2.1 && c <= 1.1);
+                            const bool near_seam =
+                                (shift > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1) : (c >= -2.1 && c <= 1.1);
                             if (near_seam) dst_seam.push_back(dp);
                         }
                         matched_out = 0;
@@ -1862,8 +1867,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         for (const auto& va : src.vertices) {
                             const double ga[3] = {static_cast<double>(va.x), static_cast<double>(va.y),
                                                   static_cast<double>(va.z)};
-                            const bool on_seam = (shift > 0.0) ? (ga[axis] >= kChunkM - 1.0241 && ga[axis] <= kChunkM + 1e-4)
-                                                               : (ga[axis] >= -1.0241 && ga[axis] <= 1e-4);
+                            const bool on_seam = (shift > 0.0)
+                                                     ? (ga[axis] >= kChunkM - 1.0241 && ga[axis] <= kChunkM + 1e-4)
+                                                     : (ga[axis] >= -1.0241 && ga[axis] <= 1e-4);
                             bool inside = true;
                             for (int k = 0; k < 3; ++k) {
                                 if (k != axis && (ga[k] < 0.0 || ga[k] > kChunkM)) inside = false;
@@ -1876,8 +1882,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                 const double d2 = dx * dx + dy * dy + dz * dz;
                                 if (d2 < best_d2) {
                                     best_d2 = d2;
-                                    best_ndot = static_cast<double>(va.nx) * dp.nx + static_cast<double>(va.ny) * dp.ny +
-                                                static_cast<double>(va.nz) * dp.nz;
+                                    best_ndot = static_cast<double>(va.nx) * dp.nx +
+                                                static_cast<double>(va.ny) * dp.ny + static_cast<double>(va.nz) * dp.nz;
                                 }
                             }
                             worst_pos_out = std::max(worst_pos_out, std::sqrt(best_d2));
@@ -1892,8 +1898,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     // Float32 ULP at 32.768 m is ~3.8e-6 m, so unrounded tolerance is 1e-5 m
                     CHECK_MSG(m_ab > 0 && m_ba > 0 && err_ab < 1e-5 && err_ba < 1e-5 && ndot_ab > 0.9999 &&
                                   ndot_ba > 0.9999,
-                              label + " seam fail: m=(" + std::to_string(m_ab) + "," + std::to_string(m_ba) + ") err=(" +
-                                  std::to_string(err_ab) + "," + std::to_string(err_ba) + ") ndot=(" +
+                              label + " seam fail: m=(" + std::to_string(m_ab) + "," + std::to_string(m_ba) +
+                                  ") err=(" + std::to_string(err_ab) + "," + std::to_string(err_ba) + ") ndot=(" +
                                   std::to_string(ndot_ab) + "," + std::to_string(ndot_ba) + ")");
                 };
                 auto check_unrounded_bidir_seam = [&](runtime::InfiniteWorldStreamer& st, ChunkCoord3D ca,
@@ -1920,7 +1926,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                 base.z + dirs[d].first.z};
                         const double shift =
                             (dirs[d].first.x + dirs[d].first.y + dirs[d].first.z > 0) ? +32.768 : -32.768;
-                        // Only require shared seam vertices when the shared portal is open (or check open face on (0,0,0))
+                        // Only require shared seam vertices when the shared portal is open (or check open face on
+                        // (0,0,0))
                         const auto p_base = st_deep.ensure_plan(base.x, base.y, base.z);
                         const bool open = (d == 0 && p_base->portal_e) || (d == 1 && p_base->portal_w) ||
                                           (d == 2 && p_base->portal_up) || (d == 3 && p_base->portal_down) ||
@@ -1963,9 +1970,12 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const auto m2 = st_lod.build_chunk_mesh(1, 0, 0, 2u);
                 // Coarse LOD1/LOD2 meshes include the 1-cell border overlap (x < 0) overlapping LOD0's [31.744, 32.768]
                 float m1_min_x = 1e9f, m2_min_x = 1e9f, m0_max_x = -1e9f;
-                for (const auto& v : m0.vertices) m0_max_x = std::max(m0_max_x, v.x);
-                for (const auto& v : m1.vertices) m1_min_x = std::min(m1_min_x, v.x);
-                for (const auto& v : m2.vertices) m2_min_x = std::min(m2_min_x, v.x);
+                for (const auto& v : m0.vertices)
+                    m0_max_x = std::max(m0_max_x, v.x);
+                for (const auto& v : m1.vertices)
+                    m1_min_x = std::min(m1_min_x, v.x);
+                for (const auto& v : m2.vertices)
+                    m2_min_x = std::min(m2_min_x, v.x);
                 CHECK_MSG(m0_max_x >= 32.760f && m1_min_x <= 0.01f && m2_min_x <= 0.01f,
                           "Mixed-LOD seam overlap failed: m0_max_x=" + std::to_string(m0_max_x) +
                               " m1_min_x=" + std::to_string(m1_min_x) + " m2_min_x=" + std::to_string(m2_min_x));
@@ -2011,45 +2021,45 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // D. AP2-E28: Real-chunk 2-manifold test on chunk (0,0,0) AND merged/welded 7-chunk neighborhood
             {
-                auto check_manifold_mesh = [](const std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t>>& pts_mm,
-                                              const std::vector<std::uint32_t>& tris,
-                                              std::int64_t min_mm, std::int64_t max_mm,
-                                              std::size_t& non_manifold, std::size_t& unpaired_int,
-                                              std::string* diag = nullptr) {
-                    std::map<std::pair<std::uint32_t, std::uint32_t>, int> he_cnt;
-                    for (std::size_t t = 0; t + 2u < tris.size(); t += 3u) {
-                        const std::uint32_t i0 = tris[t + 0u], i1 = tris[t + 1u], i2 = tris[t + 2u];
-                        if (i0 == i1 || i1 == i2 || i2 == i0) continue;
-                        ++he_cnt[{i0, i1}];
-                        ++he_cnt[{i1, i2}];
-                        ++he_cnt[{i2, i0}];
-                    }
-                    auto is_int = [min_mm, max_mm](const std::tuple<std::int64_t, std::int64_t, std::int64_t>& p) {
-                        const auto [px, py, pz] = p;
-                        return px > min_mm && px < max_mm && py > min_mm && py < max_mm && pz > min_mm && pz < max_mm;
-                    };
-                    non_manifold = 0;
-                    unpaired_int = 0;
-                    int shown = 0;
-                    for (const auto& [he, cnt] : he_cnt) {
-                        if (cnt != 1) {
-                            ++non_manifold;
-                            if (diag != nullptr && shown < 4) {
-                                const auto [x1, y1, z1] = pts_mm[he.first];
-                                const auto [x2, y2, z2] = pts_mm[he.second];
-                                *diag += " [cnt=" + std::to_string(cnt) + " (" + std::to_string(x1) + "," +
-                                         std::to_string(y1) + "," + std::to_string(z1) + ")->(" +
-                                         std::to_string(x2) + "," + std::to_string(y2) + "," + std::to_string(z2) +
-                                         ")]";
-                                ++shown;
+                auto check_manifold_mesh =
+                    [](const std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t>>& pts_mm,
+                       const std::vector<std::uint32_t>& tris, std::int64_t min_mm, std::int64_t max_mm,
+                       std::size_t& non_manifold, std::size_t& unpaired_int, std::string* diag = nullptr) {
+                        std::map<std::pair<std::uint32_t, std::uint32_t>, int> he_cnt;
+                        for (std::size_t t = 0; t + 2u < tris.size(); t += 3u) {
+                            const std::uint32_t i0 = tris[t + 0u], i1 = tris[t + 1u], i2 = tris[t + 2u];
+                            if (i0 == i1 || i1 == i2 || i2 == i0) continue;
+                            ++he_cnt[{i0, i1}];
+                            ++he_cnt[{i1, i2}];
+                            ++he_cnt[{i2, i0}];
+                        }
+                        auto is_int = [min_mm, max_mm](const std::tuple<std::int64_t, std::int64_t, std::int64_t>& p) {
+                            const auto [px, py, pz] = p;
+                            return px > min_mm && px < max_mm && py > min_mm && py < max_mm && pz > min_mm &&
+                                   pz < max_mm;
+                        };
+                        non_manifold = 0;
+                        unpaired_int = 0;
+                        int shown = 0;
+                        for (const auto& [he, cnt] : he_cnt) {
+                            if (cnt != 1) {
+                                ++non_manifold;
+                                if (diag != nullptr && shown < 4) {
+                                    const auto [x1, y1, z1] = pts_mm[he.first];
+                                    const auto [x2, y2, z2] = pts_mm[he.second];
+                                    *diag += " [cnt=" + std::to_string(cnt) + " (" + std::to_string(x1) + "," +
+                                             std::to_string(y1) + "," + std::to_string(z1) + ")->(" +
+                                             std::to_string(x2) + "," + std::to_string(y2) + "," + std::to_string(z2) +
+                                             ")]";
+                                    ++shown;
+                                }
+                            }
+                            if (is_int(pts_mm[he.first]) && is_int(pts_mm[he.second])) {
+                                auto tw = he_cnt.find({he.second, he.first});
+                                if (tw == he_cnt.end() || tw->second != 1) ++unpaired_int;
                             }
                         }
-                        if (is_int(pts_mm[he.first]) && is_int(pts_mm[he.second])) {
-                            auto tw = he_cnt.find({he.second, he.first});
-                            if (tw == he_cnt.end() || tw->second != 1) ++unpaired_int;
-                        }
-                    }
-                };
+                    };
 
                 // 1) Single chunk (0,0,0) interior check (direct index topology)
                 std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t>> p0_mm;
@@ -2063,8 +2073,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 check_manifold_mesh(p0_mm, m000.indices, 1500, 31268, non_manifold_edges, unpaired_interior);
                 CHECK_MSG(non_manifold_edges == 0u && unpaired_interior == 0u,
                           "Real chunk (0,0,0) Surface Nets mesh failed 2-manifold check: non_manifold=" +
-                              std::to_string(non_manifold_edges) + " unpaired_interior=" +
-                              std::to_string(unpaired_interior));
+                              std::to_string(non_manifold_edges) +
+                              " unpaired_interior=" + std::to_string(unpaired_interior));
 
                 // 2) Merged & integer-mm welded 27-chunk neighborhood ([-1,1]^3 around (0,0,0)):
                 //    ALL edges inside [0, 32768]^3 (every face, edge & corner seam of (0,0,0)!) must be 2-manifold.
@@ -2101,7 +2111,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                 per_chunk_diag += " chunk(" + std::to_string(cx) + "," + std::to_string(cy) + "," +
                                                   std::to_string(cz) + ")=" + std::to_string(c_nm);
                             }
-                            for (std::uint32_t idx : cm.indices) welded_tris.push_back(remap[idx]);
+                            for (std::uint32_t idx : cm.indices)
+                                welded_tris.push_back(remap[idx]);
                         }
                     }
                 }
@@ -2115,7 +2126,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                               " per_chunk:[" + per_chunk_diag + "]" + seam_diag);
             }
 
-            // E. AP2-E31 & AP8-B6: map_snapshot, light cap, dust toggle, <=8% flicker cap, LRU eviction, respawn, beacon refusal, 7 damage sources
+            // E. AP2-E31 & AP8-B6: map_snapshot, light cap, dust toggle, <=8% flicker cap, LRU eviction, respawn,
+            // beacon refusal, 7 damage sources
             {
                 runtime::InfiniteWorldStreamer st_sc(seed, 1u, 8u, 320u);
                 float lx = 16.384f, ly = 12.4f, lz = 16.384f;
@@ -2241,7 +2253,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK(v1.size() == v4.size() && i1 == i4);
             }
 
-            // G. AP2-E33: Active SpatialGasGrid, FlashFloodGrid, ActiveFire & non-default StructuralSpan WLD3 round-trip
+            // G. AP2-E33: Active SpatialGasGrid, FlashFloodGrid, ActiveFire & non-default StructuralSpan WLD3
+            // round-trip
             {
                 auto rules_rt = *config::resolve_rule_stack("default", seed);
                 world::World w_rt = world::World::create(seed, rules_rt);
@@ -2287,7 +2300,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 std::filesystem::remove(rt_path, rt_ec);
             }
 
-            // H. AP2-D24 + N1 + N2 + N12: Active-play save -> restart -> load round-trip (zero inject-on-failure fallbacks)
+            // H. AP2-D24 + N1 + N2 + N12: Active-play save -> restart -> load round-trip (zero inject-on-failure
+            // fallbacks)
             {
                 auto rules_d24 = *config::resolve_rule_stack("default", seed);
                 world::World w1 = world::World::create(seed, rules_d24);
@@ -2323,10 +2337,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             st_f.teleport_to_chunk(0, 0, 0, fx, fy, fz, false);
                             st_f.flush_streaming();
                             st_f.sync_world_edits_from_dcal(*lw_f, true);
-                            CHECK_MSG(st_f.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 0u &&
-                                          st_f.shoring_post_count(ChunkCoord3D{1, 0, 0}) == 0u &&
-                                          st_f.snapshot_shoring_posts().empty(),
-                                      "N1 regression: phantom timber shoring posts appeared after loading unshored world!");
+                            CHECK_MSG(
+                                st_f.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 0u &&
+                                    st_f.shoring_post_count(ChunkCoord3D{1, 0, 0}) == 0u &&
+                                    st_f.snapshot_shoring_posts().empty(),
+                                "N1 regression: phantom timber shoring posts appeared after loading unshored world!");
                             const float sf_after_fresh_load =
                                 st_f.sample_local_environment(fx, fy, fz, c_probe, 0.0f).safety_factor;
                             CHECK_MSG(std::fabs(sf_after_fresh_load - sf_before_fresh_save) < 1e-4f,
@@ -2344,7 +2359,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 st_d1.record_player_exploration(exp_lx, exp_ly, exp_lz, c1, 0.0f, false);
                 const Vec3Mm expected_exp_mm{
                     static_cast<std::int64_t>(std::llround(static_cast<double>(exp_lx) * 1000.0)),
-                    static_cast<std::int64_t>(std::llround(static_cast<double>(exp_ly - c1.eye_height_m + 0.30f) * 1000.0)),
+                    static_cast<std::int64_t>(
+                        std::llround(static_cast<double>(exp_ly - c1.eye_height_m + 0.30f) * 1000.0)),
                     static_cast<std::int64_t>(std::llround(static_cast<double>(exp_lz) * 1000.0))};
                 const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
                 CHECK(bc1.placed);
@@ -2374,7 +2390,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 // 5. Toggle sluice gate (Dcal.sluice_apertures + Hcal)
                 CHECK(st_d1.toggle_nearest_sluice(sx, sy, sz));
 
-                // 6. Exercise REAL try_interact on a portcullis/mechanism & a collectible item (no direct command bypass!)
+                // 6. Exercise REAL try_interact on a portcullis/mechanism & a collectible item (no direct command
+                // bypass!)
                 const auto snap1 = st_d1.snapshot_entities();
                 StableId test_gate_id{};
                 bool test_gate_target = false;
@@ -2435,9 +2452,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         bool real_pos_saved = false;
                         for (const auto& we : lw24->E.entities) {
                             if (we.id == test_item_id) {
-                                real_pos_saved = (we.pos.x_mm == test_item_pos_mm.x &&
-                                                  we.pos.y_mm == test_item_pos_mm.y &&
-                                                  we.pos.z_mm == test_item_pos_mm.z);
+                                real_pos_saved =
+                                    (we.pos.x_mm == test_item_pos_mm.x && we.pos.y_mm == test_item_pos_mm.y &&
+                                     we.pos.z_mm == test_item_pos_mm.z);
                                 break;
                             }
                         }
@@ -2460,17 +2477,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         const ChunkCoord3D c100{1, 0, 0};
                         const bool n2_ok = (r_visited.size() == 1u && r_visited[0] == c000 &&
                                             r_exp_nodes.size() == 1u && r_exp_nodes[0] == expected_exp_mm);
-                        CHECK_MSG(n2_ok,
-                                  "N2 regression: player-only visited_chunks or real traversed position failed restore!");
+                        CHECK_MSG(
+                            n2_ok,
+                            "N2 regression: player-only visited_chunks or real traversed position failed restore!");
                         // N1: shoring MUST restore EXACTLY the 1 player post at its exact base_mm & ceil_y_mm!
                         const auto r_posts = st_d2.snapshot_shoring_posts();
-                        const bool n1_ok = (st_d2.shoring_post_count(c000) == 1u &&
-                                            st_d2.shoring_post_count(c100) == 0u &&
-                                            r_posts.size() == 1u && placed_posts.size() == 1u &&
-                                            r_posts[0].base_mm == placed_posts[0].base_mm &&
-                                            r_posts[0].ceil_y_mm == placed_posts[0].ceil_y_mm);
-                        CHECK_MSG(n1_ok,
-                                  "N1 regression: exact player shoring post position/count failed round-trip!");
+                        const bool n1_ok =
+                            (st_d2.shoring_post_count(c000) == 1u && st_d2.shoring_post_count(c100) == 0u &&
+                             r_posts.size() == 1u && placed_posts.size() == 1u &&
+                             r_posts[0].base_mm == placed_posts[0].base_mm &&
+                             r_posts[0].ceil_y_mm == placed_posts[0].ceil_y_mm);
+                        CHECK_MSG(n1_ok, "N1 regression: exact player shoring post position/count failed round-trip!");
                         CHECK(!lw24->Dcal.chalk_blazes.empty() && !lw24->Dcal.guidelines.empty());
                         CHECK(!lw24->Dcal.sluice_apertures.empty() && !lw24->Dcal.sdf_edits.empty());
 
@@ -2481,8 +2498,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                             if (e.id == test_gate_id && e.toggled == test_gate_target) gate_restored_state = true;
                             if (e.id == test_item_id && !e.active) item_restored_inactive = true;
                         }
-                        CHECK_MSG(gate_restored_state, "AP2-D24 portcullis/mechanism toggled state must restore on load");
-                        CHECK_MSG(item_restored_inactive, "AP2-D24 collected entity inactive state must restore on load");
+                        CHECK_MSG(gate_restored_state,
+                                  "AP2-D24 portcullis/mechanism toggled state must restore on load");
+                        CHECK_MSG(item_restored_inactive,
+                                  "AP2-D24 collected entity inactive state must restore on load");
                     }
                 }
                 std::filesystem::remove(d24_path, d24_ec);
@@ -2520,7 +2539,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         }
                     }
                     CHECK_MSG(found_speleo_chunk, "2.18 test expected at least one non-dungeon speleothem chunk");
-                    // Populate LOD0 mesh cache ONLY in st_premesh (via synchronous update_player), leave st_nomesh unmeshed
+                    // Populate LOD0 mesh cache ONLY in st_premesh (via synchronous update_player), leave st_nomesh
+                    // unmeshed
                     float px = 16.384f, py = 12.0f, pz = 16.384f;
                     st_premesh.teleport_to_chunk(target_c.x, target_c.y, target_c.z, px, py, pz, true);
                     st_premesh.sync_chunk_to_world(w_premesh, target_c);
@@ -2565,7 +2585,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const render::RenderChunkMeshKey k_big{0, 0, 0, 5'000'000'000LL, 0, 0, 0u};
                 const render::RenderChunkMeshKey k_trunc{
                     0, 0, 0, static_cast<std::int64_t>(static_cast<std::int32_t>(5'000'000'000LL)), 0, 0, 0u};
-                CHECK_MSG(k_m0 != k_m1 && k_big != k_trunc, "D7: RenderChunkMeshKey must preserve 64-bit macro & chunk coords");
+                CHECK_MSG(k_m0 != k_m1 && k_big != k_trunc,
+                          "D7: RenderChunkMeshKey must preserve 64-bit macro & chunk coords");
 
                 // D8: verify Low (48) gets LOD1, High (96) gets LOD0 + LOD1 + LOD2, and Ultra has 160 cache budget
                 auto r_low = *config::resolve_rule_stack("default", seed);
@@ -2598,8 +2619,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     const auto lod_low = st_low.last_lod_stats();
                     CHECK_MSG(lod_low.lod0_chunks >= 27u && lod_low.lod1_chunks >= 8u,
                               "D8: Low tier (48) must stream LOD0 + LOD1 horizon (got lod0=" +
-                                  std::to_string(lod_low.lod0_chunks) + " lod1=" +
-                                  std::to_string(lod_low.lod1_chunks) + ")");
+                                  std::to_string(lod_low.lod0_chunks) + " lod1=" + std::to_string(lod_low.lod1_chunks) +
+                                  ")");
 
                     // Teleport to far-apart chunks so LRU eviction fires and GPU resident map stays bounded!
                     for (std::int64_t tx : {8LL, 16LL}) {
@@ -2609,8 +2630,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     }
                     CHECK_MSG(sink.evictions > 0u && sink.resident.size() <= r_low.presentation.max_cached_chunk_meshes,
                               "D6: static GPU chunk meshes must be evicted on LRU trim (evictions=" +
-                                  std::to_string(sink.evictions) + " resident=" +
-                                  std::to_string(sink.resident.size()) + ")");
+                                  std::to_string(sink.evictions) + " resident=" + std::to_string(sink.resident.size()) +
+                                  ")");
 
                     // D6 + D7: shift_macro MUST clear old province GPU meshes and tag new ones with macro_x == 1
                     st_low.shift_macro(1, 0, 0, false);
@@ -2622,8 +2643,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         (void)gen;
                         if (rk.macro_x != 1) all_macro1 = false;
                     }
-                    CHECK_MSG(sink.clears >= 1u && all_macro1,
-                              "D6/D7: shift_macro must clear old province GPU meshes and key new meshes with macro_x==1");
+                    CHECK_MSG(
+                        sink.clears >= 1u && all_macro1,
+                        "D6/D7: shift_macro must clear old province GPU meshes and key new meshes with macro_x==1");
                 }
 
                 // Test High tier (96): must stream LOD0 + LOD1 + LOD2 horizon (D8)
@@ -2650,7 +2672,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 runtime::InfiniteWorldStreamer st_reg(seed, 1u, 16u, 320u);
                 st_reg.set_attached_world(&wreg);
 
-                // 2.2 Sluice wheel toggle MUST change only conduits incident to its own chunk, NOT unrelated sluice gates!
+                // 2.2 Sluice wheel toggle MUST change only conduits incident to its own chunk, NOT unrelated sluice
+                // gates!
                 const ChunkCoord3D c_local{0, 0, 0};
                 const ChunkCoord3D c_settle{0, 0, 1};
                 const ChunkCoord3D c_far1{5, 0, 0};
@@ -2694,12 +2717,12 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 hist_m.soot_u16 = 65535u;
                 hist_m.yellowboy_ochre_u16 = 54321u;
                 st_reg.sync_chunk_to_world(wreg, c_local);
-                CHECK_MSG(wreg.M.chunks[c_local].wetness_u16 == 65535u &&
-                              wreg.M.chunks[c_local].soot_u16 == 65535u &&
+                CHECK_MSG(wreg.M.chunks[c_local].wetness_u16 == 65535u && wreg.M.chunks[c_local].soot_u16 == 65535u &&
                               wreg.M.chunks[c_local].yellowboy_ochre_u16 == 54321u,
                           "2.10: sync_chunk_to_world overwrote historical M surface marks");
 
-                // 2.6 should_trigger_piezo_flash MUST NOT latch permanently on collapsed/rockburst spans in quartz rock!
+                // 2.6 should_trigger_piezo_flash MUST NOT latch permanently on collapsed/rockburst spans in quartz
+                // rock!
                 const ChunkCoord3D c_qz{4, 0, 4};
                 wreg.Gcal.chunk_cache[c_qz].chunk = c_qz;
                 wreg.Gcal.chunk_cache[c_qz].primary_rock_id = 1u; // Granite (piezo_quartz == true)
@@ -2809,8 +2832,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     st_save.restore_visited_chunks(exp_visited);
 
                     persistence::PlayerStateSnapshot ps_out{};
-                    ps_out.pos = QuantizedWorldPoint{exact_body_pos.x_mm, exact_body_pos.y_mm + 1'180LL,
-                                                     exact_body_pos.z_mm};
+                    ps_out.pos =
+                        QuantizedWorldPoint{exact_body_pos.x_mm, exact_body_pos.y_mm + 1'180LL, exact_body_pos.z_mm};
                     ps_out.auth_body_pos = exact_body_pos;
                     ps_out.auth_body_vel_mm_s = exact_body_vel;
                     ps_out.auth_eye_offset_mm = 1'180;
@@ -2898,16 +2921,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (pillar_col != nullptr) {
                         const Vec3Mm pillar_mm{
                             static_cast<std::int64_t>(std::llround(static_cast<double>(pillar_col->lx) * 1000.0)),
-                            static_cast<std::int64_t>(std::llround(static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
+                            static_cast<std::int64_t>(
+                                std::llround(static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
                             static_cast<std::int64_t>(std::llround(static_cast<double>(pillar_col->lz) * 1000.0))};
                         const std::int64_t d_mm = st_auth.eval_collision_sdf_mm(pillar_mm);
-                        const std::int64_t d_mm_off = st_auth.eval_collision_sdf_mm(
-                            Vec3Mm{pillar_mm.x + 1LL, pillar_mm.y, pillar_mm.z});
+                        const std::int64_t d_mm_off =
+                            st_auth.eval_collision_sdf_mm(Vec3Mm{pillar_mm.x + 1LL, pillar_mm.y, pillar_mm.z});
                         CHECK_MSG(d_mm > 150LL && std::llabs(d_mm - d_mm_off) <= 2LL,
                                   "1.6: eval_collision_sdf_mm failed exact millimeter prop evaluation");
                     }
 
-                    // 1.11: Settlement chunk (0,0,1) sync populates all 7 non-overlapping plot anchors in World::A (idempotently)
+                    // 1.11: Settlement chunk (0,0,1) sync populates all 7 non-overlapping plot anchors in World::A
+                    // (idempotently)
                     auto rules_set = config::resolve_rule_stack("determinism_reference", seed);
                     CHECK(rules_set.has_value());
                     world::World w_set = world::World::create(seed, *rules_set);
@@ -2949,14 +2974,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     if (ch_set != nullptr) {
                         for (int z = 0; z < 3; ++z) {
                             ch_set->gas_umol[static_cast<std::size_t>(z)].fill(0LL);
-                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::N2)] =
-                                803'000'000LL;
-                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::O2)] =
-                                154'000'000LL;
-                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::CO2)] =
-                                31'000'000LL;
-                            ch_set->gas_umol[static_cast<std::size_t>(z)][static_cast<std::size_t>(world::GasSpecies::CH4)] =
-                                12'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)]
+                                            [static_cast<std::size_t>(world::GasSpecies::N2)] = 803'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)]
+                                            [static_cast<std::size_t>(world::GasSpecies::O2)] = 154'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)]
+                                            [static_cast<std::size_t>(world::GasSpecies::CO2)] = 31'000'000LL;
+                            ch_set->gas_umol[static_cast<std::size_t>(z)]
+                                            [static_cast<std::size_t>(world::GasSpecies::CH4)] = 12'000'000LL;
                         }
                         const auto env_mutated = st_auth.sample_local_environment(sx, sy, sz, actrl, 0.0f);
                         CHECK_MSG(std::fabs(env_mutated.o2_pct - 15.4f) < 0.15f &&

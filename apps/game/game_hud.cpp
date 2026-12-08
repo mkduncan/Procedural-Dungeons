@@ -39,12 +39,12 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                                                                  : (st.fps_ctrl.grounded ? "WALK" : "FALL"))))));
     char top_bar[340];
     const std::string_view arch_label = runtime::chunk_archetype_display_name(cur_plan.archetype, pres.locale);
-    const char* shade_lbl = (st.shade_mode == 1)
-                                ? " | SHADE:NRM"
-                                : ((st.shade_mode == 2) ? " | SHADE:ALB"
-                                                        : ((st.shade_mode == 3)
-                                                               ? " | SHADE:DEPTH"
-                                                               : ((st.shade_mode == 4) ? " | SHADE:LOD" : "")));
+    const char* shade_lbl =
+        (st.shade_mode == 1)
+            ? " | SHADE:NRM"
+            : ((st.shade_mode == 2)
+                   ? " | SHADE:ALB"
+                   : ((st.shade_mode == 3) ? " | SHADE:DEPTH" : ((st.shade_mode == 4) ? " | SHADE:LOD" : "")));
     std::snprintf(top_bar, sizeof(top_bar),
                   "CHUNK (%lld,%lld,%lld) | %lldM | %.*s | %s | HP %.0f%% | O2 %.0fs | %s | CH4 %d.%d%%%s",
                   static_cast<long long>(streamer.origin_chunk().x), static_cast<long long>(streamer.origin_chunk().y),
@@ -112,7 +112,8 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                      0.98f, 0.88f, 0.54f, 1.0f);
     }
 
-    // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7, AP8-C5)
+    // Top-Right Multi-Slice Subterranean Survey Radar with Gyro+Magnetic Compass & Non-Colour-Solely Icons (AP8-B7,
+    // AP8-C5)
     {
         const float mx0 = rad_left;
         const float my0 = 12.0f;
@@ -138,16 +139,26 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
             const float ty = grid_y0 + static_cast<float>(gz_i) * rad_cell;
             float cr = 0.16f, cg = 0.20f, cb = 0.24f;
             if (ce.archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
-                cr = 0.48f; cg = 0.42f; cb = 0.20f;
+                cr = 0.48f;
+                cg = 0.42f;
+                cb = 0.20f;
             } else if (ce.archetype == runtime::ChunkArchetype::AncientDungeon) {
-                cr = 0.42f; cg = 0.36f; cb = 0.24f;
+                cr = 0.42f;
+                cg = 0.36f;
+                cb = 0.24f;
             } else if (ce.archetype == runtime::ChunkArchetype::DelverMine) {
-                cr = 0.38f; cg = 0.28f; cb = 0.18f;
+                cr = 0.38f;
+                cg = 0.28f;
+                cb = 0.18f;
             } else if (ce.has_water) {
-                cr = 0.12f; cg = 0.38f; cb = 0.48f;
+                cr = 0.12f;
+                cg = 0.38f;
+                cb = 0.48f;
             } else if (ce.archetype == runtime::ChunkArchetype::CrystalRift ||
                        ce.archetype == runtime::ChunkArchetype::SeleniteGeode) {
-                cr = 0.24f; cg = 0.34f; cb = 0.52f;
+                cr = 0.24f;
+                cg = 0.34f;
+                cb = 0.52f;
             }
             hud.add_rect(tx + 1.0f, ty + 1.0f, rad_cell - 2.0f, rad_cell - 2.0f, cr, cg, cb,
                          ce.resident ? 0.92f : 0.45f);
@@ -163,32 +174,29 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                              0.90f, 0.72f, 0.90f);
             } else if (ce.archetype == runtime::ChunkArchetype::DelverMine) {
                 // Diagonal crossed timbers / pick
-                hud.add_line(tx + rad_cell * 0.26f, ty + rad_cell * 0.72f, tx + rad_cell * 0.74f,
-                             ty + rad_cell * 0.28f, 1.4f, 0.94f, 0.78f, 0.48f, 0.85f);
+                hud.add_line(tx + rad_cell * 0.26f, ty + rad_cell * 0.72f, tx + rad_cell * 0.74f, ty + rad_cell * 0.28f,
+                             1.4f, 0.94f, 0.78f, 0.48f, 0.85f);
             } else if (ce.archetype == runtime::ChunkArchetype::CrystalRift ||
                        ce.archetype == runtime::ChunkArchetype::SeleniteGeode) {
                 // Diamond facet cross
-                hud.add_line(tx + rad_cell * 0.50f, ty + rad_cell * 0.22f, tx + rad_cell * 0.76f,
-                             ty + rad_cell * 0.50f, 1.3f, 0.72f, 0.92f, 1.0f, 0.90f);
-                hud.add_line(tx + rad_cell * 0.50f, ty + rad_cell * 0.22f, tx + rad_cell * 0.24f,
-                             ty + rad_cell * 0.50f, 1.3f, 0.72f, 0.92f, 1.0f, 0.90f);
+                hud.add_line(tx + rad_cell * 0.50f, ty + rad_cell * 0.22f, tx + rad_cell * 0.76f, ty + rad_cell * 0.50f,
+                             1.3f, 0.72f, 0.92f, 1.0f, 0.90f);
+                hud.add_line(tx + rad_cell * 0.50f, ty + rad_cell * 0.22f, tx + rad_cell * 0.24f, ty + rad_cell * 0.50f,
+                             1.3f, 0.72f, 0.92f, 1.0f, 0.90f);
             }
             if (ce.has_water) {
                 hud.add_rect(tx + rad_cell * 0.22f, ty + rad_cell * 0.68f, rad_cell * 0.56f, 1.6f, 0.58f, 0.94f, 1.0f,
                              0.90f);
             }
-            if (ce.portal_n)
-                hud.add_rect(tx + rad_cell * 0.42f, ty, rad_cell * 0.16f, 3.0f, 0.75f, 0.90f, 0.95f, 0.9f);
+            if (ce.portal_n) hud.add_rect(tx + rad_cell * 0.42f, ty, rad_cell * 0.16f, 3.0f, 0.75f, 0.90f, 0.95f, 0.9f);
             if (ce.portal_s)
                 hud.add_rect(tx + rad_cell * 0.42f, ty + rad_cell - 3.0f, rad_cell * 0.16f, 3.0f, 0.75f, 0.90f, 0.95f,
                              0.9f);
-            if (ce.portal_w)
-                hud.add_rect(tx, ty + rad_cell * 0.42f, 3.0f, rad_cell * 0.16f, 0.75f, 0.90f, 0.95f, 0.9f);
+            if (ce.portal_w) hud.add_rect(tx, ty + rad_cell * 0.42f, 3.0f, rad_cell * 0.16f, 0.75f, 0.90f, 0.95f, 0.9f);
             if (ce.portal_e)
                 hud.add_rect(tx + rad_cell - 3.0f, ty + rad_cell * 0.42f, 3.0f, rad_cell * 0.16f, 0.75f, 0.90f, 0.95f,
                              0.9f);
-            if (ce.portal_down)
-                hud.add_rect(tx + 2.0f, ty + 4.0f, 6.0f * rad_sc, 2.0f, 0.98f, 0.58f, 0.24f, 0.98f);
+            if (ce.portal_down) hud.add_rect(tx + 2.0f, ty + 4.0f, 6.0f * rad_sc, 2.0f, 0.98f, 0.58f, 0.24f, 0.98f);
             if (ce.portal_up) {
                 hud.add_rect(tx + rad_cell - 8.0f * rad_sc, ty + 4.0f, 6.0f * rad_sc, 2.0f, 0.38f, 0.98f, 0.72f, 0.98f);
                 hud.add_rect(tx + rad_cell - 6.0f * rad_sc, ty + 2.0f, 2.0f, 6.0f * rad_sc, 0.38f, 0.98f, 0.72f, 0.98f);

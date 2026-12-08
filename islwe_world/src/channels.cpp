@@ -7,16 +7,7 @@ namespace islwe::world {
 namespace {
 
 inline constexpr std::array<CultureProfile, 3> kReferenceCultures = {{
-    {CultureId::Delver,
-     "Delver",
-     "Mining Guild",
-     {"Khar-Dum", "Varn-Hold", "Durn-Delve"},
-     0u,
-     0u,
-     92u,
-     110u,
-     8u,
-     5u},
+    {CultureId::Delver, "Delver", "Mining Guild", {"Khar-Dum", "Varn-Hold", "Durn-Delve"}, 0u, 0u, 92u, 110u, 8u, 5u},
     {CultureId::Deepfolk,
      "Deepfolk",
      "Cistern Conclave",
@@ -27,16 +18,7 @@ inline constexpr std::array<CultureProfile, 3> kReferenceCultures = {{
      123u,
      2u,
      10u},
-    {CultureId::Wardens,
-     "Wardens",
-     "Vault Watch",
-     {"Ironwatch", "Deepgate", "Stoneward"},
-     2u,
-     2u,
-     84u,
-     98u,
-     9u,
-     16u},
+    {CultureId::Wardens, "Wardens", "Vault Watch", {"Ironwatch", "Deepgate", "Stoneward"}, 2u, 2u, 84u, 98u, 9u, 16u},
 }};
 
 } // namespace
@@ -71,7 +53,8 @@ std::uint64_t HistoryChannel::append_event(WorldTime t, WorldEventType type, Sta
 }
 
 ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> proposals) {
-    // Strictly stable-sort by (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC) (§5.2, AP2-B10)
+    // Strictly stable-sort by (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC) (§5.2,
+    // AP2-B10)
     std::stable_sort(proposals.begin(), proposals.end(), [](const StateProposal& a, const StateProposal& b) {
         if (a.priority != b.priority) return a.priority > b.priority;
         if (a.proposer_id != b.proposer_id) return a.proposer_id < b.proposer_id;

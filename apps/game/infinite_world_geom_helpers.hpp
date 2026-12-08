@@ -187,8 +187,8 @@ inline void append_fluted_column(std::vector<render::GpuPresentationVertex>& ver
     std::vector<std::pair<float, float>> prof = {{0.62f, 0.52f},     {0.54f, h * 0.35f}, {0.50f, h * 0.72f},
                                                  {0.47f, h - 0.52f}, {0.66f, h - 0.22f}, {0.76f, h + 0.12f}};
     // Exact 8-sided fluted ashlar pillar on stepped plinth (§9.1.3, AP3-B11)
-    append_lathe_prop(verts, idx, x, floor_y, z, prof, lod == 0 ? 8 : 6, lod == 0 ? 0.08f : 0.0f, 8, 1u, r, g, b,
-                      0.22f, lod);
+    append_lathe_prop(verts, idx, x, floor_y, z, prof, lod == 0 ? 8 : 6, lod == 0 ? 0.08f : 0.0f, 8, 1u, r, g, b, 0.22f,
+                      lod);
 }
 
 // Stepped Octagonal Sanctum Dais (3 concentric 8-sided tiers, §9.1.3, AP3-B11)
@@ -440,7 +440,8 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
                                         const std::vector<render::GpuPresentationVertex>& src_v,
                                         const std::vector<std::uint32_t>& src_i, float tx, float ty, float tz,
                                         float yaw, float pitch, float scale, float tint_r = 1.0f, float tint_g = 1.0f,
-                                        float tint_b = 1.0f, std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
+                                        float tint_b = 1.0f,
+                                        std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
     if (src_v.empty() || src_i.empty()) return;
     const auto base = static_cast<std::uint32_t>(dst_v.size());
     const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
@@ -470,18 +471,16 @@ inline void append_transformed_template(std::vector<render::GpuPresentationVerte
         dst_i.push_back(base + idx);
 }
 
-// 4-Bone Linear-Blend Skinned Instantiation consuming screened-Poisson bone_idx/bone_w & semantic anchors (§13.1, AP6-D30)
-inline void append_skinned_template(std::vector<render::GpuPresentationVertex>& dst_v,
-                                    std::vector<std::uint32_t>& dst_i,
-                                    const std::vector<render::GpuPresentationVertex>& src_v,
-                                    const std::vector<std::uint32_t>& src_i,
-                                    const std::vector<std::array<std::uint8_t, 4>>& bone_idx,
-                                    const std::vector<std::array<float, 4>>& bone_w,
-                                    const std::array<std::array<float, 3>, 4>& bone_pivots,
-                                    const std::array<float, 4>& bone_rot_x, const std::array<float, 4>& bone_rot_y,
-                                    const std::array<float, 4>& bone_rot_z, float tx, float ty, float tz, float yaw,
-                                    float pitch, float scale, float tint_r = 1.0f, float tint_g = 1.0f,
-                                    float tint_b = 1.0f, std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
+// 4-Bone Linear-Blend Skinned Instantiation consuming screened-Poisson bone_idx/bone_w & semantic anchors (§13.1,
+// AP6-D30)
+inline void append_skinned_template(
+    std::vector<render::GpuPresentationVertex>& dst_v, std::vector<std::uint32_t>& dst_i,
+    const std::vector<render::GpuPresentationVertex>& src_v, const std::vector<std::uint32_t>& src_i,
+    const std::vector<std::array<std::uint8_t, 4>>& bone_idx, const std::vector<std::array<float, 4>>& bone_w,
+    const std::array<std::array<float, 3>, 4>& bone_pivots, const std::array<float, 4>& bone_rot_x,
+    const std::array<float, 4>& bone_rot_y, const std::array<float, 4>& bone_rot_z, float tx, float ty, float tz,
+    float yaw, float pitch, float scale, float tint_r = 1.0f, float tint_g = 1.0f, float tint_b = 1.0f,
+    std::array<float, 3> anchor_offset_m = {0.0f, 0.0f, 0.0f}) {
     if (src_v.empty() || src_i.empty() || bone_idx.size() != src_v.size() || bone_w.size() != src_v.size()) {
         append_transformed_template(dst_v, dst_i, src_v, src_i, tx, ty, tz, yaw, pitch, scale, tint_r, tint_g, tint_b,
                                     anchor_offset_m);
@@ -886,8 +885,8 @@ inline void append_dart_embrasure(std::vector<render::GpuPresentationVertex>& ve
     append_box_mesh(verts, idx, x, floor_y + 0.002f, z, 0.85f, 0.002f, 0.85f, 0u, 0.22f, 0.24f, 0.16f, 0.40f);
     append_box_mesh(verts, idx, x - 0.95f, floor_y + 0.62f, z, 0.26f, 0.64f, 0.44f, 1u, 0.54f, 0.50f, 0.44f, 0.22f);
     for (float dy : {0.46f, 0.76f}) {
-        append_box_mesh(verts, idx, x - 0.68f, floor_y + dy, z, 0.04f, 0.055f, 0.26f, 3u,
-                        disarmed ? 0.28f : 0.72f, disarmed ? 0.58f : 0.34f, 0.22f, 0.18f);
+        append_box_mesh(verts, idx, x - 0.68f, floor_y + dy, z, 0.04f, 0.055f, 0.26f, 3u, disarmed ? 0.28f : 0.72f,
+                        disarmed ? 0.58f : 0.34f, 0.22f, 0.18f);
     }
 }
 
@@ -923,7 +922,8 @@ inline void append_talus_rubble_mound(std::vector<render::GpuPresentationVertex>
 // Subterranean Settlement & Hydraulic Infrastructure 2-Manifold Builders (§9.3)
 // =============================================================================
 
-// Parabolic Arched Stone Bridge oriented perpendicular to the river channel along (span_dir_x, span_dir_z) (§9.3.1, 2.12)
+// Parabolic Arched Stone Bridge oriented perpendicular to the river channel along (span_dir_x, span_dir_z)
+// (§9.3.1, 2.12)
 inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVertex>& verts,
                                            std::vector<std::uint32_t>& idx, float cx, float floor_y, float cz,
                                            float half_span, float half_width, float arch_rise, std::uint8_t lod,
@@ -1003,7 +1003,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
     for (int k = 0; k < kBlades; ++k) {
         const float a = theta + static_cast<float>(k) * (2.0f * kPiF / static_cast<float>(kBlades));
         const float ca = det_cos_f(a), sa = det_sin_f(a); // radial in (Y=sa, Z=ca)
-        const float ty = ca, tz = -sa;                  // tangent in (Y, Z)
+        const float ty = ca, tz = -sa;                    // tangent in (Y, Z)
 
         // Left & right circular wheel shroud rims
         for (float sx : {-(half_w - 0.07f), (half_w - 0.07f)}) {
@@ -1130,8 +1130,8 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
             const float z_out = kz + 0.95f;
             append_box_mesh(verts, idx, kx, floor_y + 1.35f, z_intake, 0.16f, 2.05f, 0.16f, 3u, 0.44f, 0.47f, 0.50f,
                             0.45f, lod);
-            append_box_mesh(verts, idx, kx, floor_y + 1.90f, z_out, 0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f,
-                            0.45f, lod);
+            append_box_mesh(verts, idx, kx, floor_y + 1.90f, z_out, 0.16f, 1.50f, 0.16f, 3u, 0.44f, 0.47f, 0.50f, 0.45f,
+                            lod);
             append_box_mesh(verts, idx, kx, floor_y + 3.32f, 0.5f * (z_intake + z_out), 0.18f, 0.18f,
                             0.5f * std::fabs(z_intake - z_out) + 0.16f, 3u, 0.48f, 0.50f, 0.54f, 0.32f, lod);
         }

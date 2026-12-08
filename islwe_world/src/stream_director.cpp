@@ -156,8 +156,8 @@ StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
                     bool open;
                 };
                 const Cand cands[6] = {
-                    {{cur.x - 1, cur.y, cur.z}, -nx, pm.west}, {{cur.x + 1, cur.y, cur.z}, nx, pm.east},
-                    {{cur.x, cur.y - 1, cur.z}, -ny, pm.down}, {{cur.x, cur.y + 1, cur.z}, ny, pm.up},
+                    {{cur.x - 1, cur.y, cur.z}, -nx, pm.west},  {{cur.x + 1, cur.y, cur.z}, nx, pm.east},
+                    {{cur.x, cur.y - 1, cur.z}, -ny, pm.down},  {{cur.x, cur.y + 1, cur.z}, ny, pm.up},
                     {{cur.x, cur.y, cur.z - 1}, -nz, pm.north}, {{cur.x, cur.y, cur.z + 1}, nz, pm.south},
                 };
                 int best_i = -1;

@@ -50,7 +50,8 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
 
     // Causal precedence dispatch (§7.1, AP3-B7, AP3-D4):
     // 1) EvaporiteGeode -> 2) LavaTube -> 3) HypogeneSulfuric -> 4) TalusCollapse ->
-    // 5) TectonicFissure -> 6) Soluble Karst (Vadose / Keyhole / Phreatic) -> 7) Intact host (causal_cave_present=false)
+    // 5) TectonicFissure -> 6) Soluble Karst (Vadose / Keyhole / Phreatic) -> 7) Intact host
+    // (causal_cave_present=false)
     const std::int64_t karst_scale_q16 = std::clamp<std::int64_t>(
         static_cast<std::int64_t>(ctx.karst_solubility_scale_u16) * 2LL, 45'875LL, 85'196LL); // 0.70..1.30x
     if (rock.id == 9 && geo.intrusion.thermal_plume_mK > 2000) {
@@ -71,7 +72,8 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
         out.suggested_radius_mm = 16'000; // Up to 64 m span cupola megachambers (§7.1)
         out.is_megachamber = true;
     } else if (rock.soluble_for_karst) {
-        // §7.1 strict precedence: EvaporiteGeode > LavaTube > HypogeneSulfuric > soluble karst > TalusCollapse > TectonicFissure
+        // §7.1 strict precedence: EvaporiteGeode > LavaTube > HypogeneSulfuric > soluble karst > TalusCollapse >
+        // TectonicFissure
         if (out.dy_water_mm > 4'000LL) {
             out.process = CaveProcess::VadoseKarst;
             out.profile = geometry::PassageProfile::Canyon;
@@ -341,7 +343,8 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
     const std::uint32_t extra_loops = std::min<std::uint32_t>(6u, initial_node_count / 3u);
     for (std::uint32_t k = 0; k < extra_loops; ++k) {
         const std::uint32_t a = uniform_int(initial_node_count, st.counter, st.key);
-        const std::uint32_t b = (a + 1u + uniform_int(initial_node_count - 1u, st.counter, st.key)) % initial_node_count;
+        const std::uint32_t b =
+            (a + 1u + uniform_int(initial_node_count - 1u, st.counter, st.key)) % initial_node_count;
         make_edge(a, b, false);
     }
 

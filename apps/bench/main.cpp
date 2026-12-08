@@ -47,7 +47,8 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_bench " << kEngineVersion << "\n"
-                  << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--quality <low|medium|high|ultra>]\n"
+                  << "Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--quality "
+                     "<low|medium|high|ultra>]\n"
                   << "                   [--hash-audio --seed <u64|hex128>] [--version]\n"
                   << "  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,\n"
                   << "  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time "
@@ -60,8 +61,8 @@ int main(int argc, char** argv) try {
     if (!runs_r || !frames_r || !seed_r) {
         JsonValue err = JsonValue::object();
         err["ok"] = false;
-        err["error"] = !runs_r ? runs_r.error().message
-                               : (!frames_r ? frames_r.error().message : seed_r.error().message);
+        err["error"] =
+            !runs_r ? runs_r.error().message : (!frames_r ? frames_r.error().message : seed_r.error().message);
         std::cout << err.to_canonical_json() << "\n";
         return 2;
     }
@@ -136,8 +137,8 @@ int main(int argc, char** argv) try {
         const auto t_mesh1 = std::chrono::steady_clock::now();
         mesh_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_mesh1 - t_mesh0).count());
         lod0_verts = static_cast<std::int64_t>(m0.vertices.size());
-        vram_est = m0.vertices.size() * sizeof(render::GpuPresentationVertex) +
-                   m0.indices.size() * sizeof(std::uint32_t);
+        vram_est =
+            m0.vertices.size() * sizeof(render::GpuPresentationVertex) + m0.indices.size() * sizeof(std::uint32_t);
     }
 
     // 3. Real-time 48 kHz audio + 8-line Hadamard FDN block DSP budget (<= 600 us per 5.33 ms block) + 0 underflows
@@ -155,7 +156,8 @@ int main(int argc, char** argv) try {
     }
     audio::AudioDevice audio_dev;
     (void)audio_dev.start(&mixer, false);
-    for (int f = 0; f < 20; ++f) (void)audio_dev.pump(50000u);
+    for (int f = 0; f < 20; ++f)
+        (void)audio_dev.pump(50000u);
     const std::uint64_t audio_underflows = audio_dev.underflow_count();
     audio_dev.stop();
 
