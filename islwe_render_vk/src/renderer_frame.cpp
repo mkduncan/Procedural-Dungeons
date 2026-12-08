@@ -371,7 +371,25 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     if (vbo_bytes > 0)
         std::memcpy(s.world_vbo.mapped, frame.world_vertices.data(), static_cast<std::size_t>(vbo_bytes));
     if (ibo_bytes > 0) std::memcpy(s.world_ibo.mapped, frame.world_indices.data(), static_cast<std::size_t>(ibo_bytes));
-    if (hud_bytes > 0) std::memcpy(s.hud_vbo.mapped, frame.hud_vertices.data(), static_cast<std::size_t>(hud_bytes));
+    if (hud_bytes > 0) {
+        if (s.telem.is_srgb) {
+            // Decode sRGB HUD colors to linear so hardware SRGB targets match intended sRGB UI values (N5).
+            auto srgb_to_lin = [](float c) noexcept -> float {
+                const float x = std::clamp(c, 0.0f, 1.0f);
+                return (x <= 0.04045f) ? (x / 12.92f) : std::pow((x + 0.055f) / 1.055f, 2.4f);
+            };
+            auto* dst = static_cast<HudVertex*>(s.hud_vbo.mapped);
+            for (std::size_t i = 0; i < frame.hud_vertices.size(); ++i) {
+                HudVertex v = frame.hud_vertices[i];
+                v.r = srgb_to_lin(v.r);
+                v.g = srgb_to_lin(v.g);
+                v.b = srgb_to_lin(v.b);
+                dst[i] = v;
+            }
+        } else {
+            std::memcpy(s.hud_vbo.mapped, frame.hud_vertices.data(), static_cast<std::size_t>(hud_bytes));
+        }
+    }
 
     vkResetCommandBuffer(s.cmd_buf, 0);
     auto cbi = vk_init<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);

@@ -1,6 +1,6 @@
 {
-  "driver_note": "Intel(R) Iris(R) Xe Graphics Vulkan 1.3 (Windows 10 x64, analytical noise gradients + depth pre-pass)",
-  "generated_utc": "2026-12-07T22:00:47Z",
+  "driver_note": "Intel(R) Iris(R) Xe Graphics Vulkan 1.3 (Windows 10 x64, driver 101.7092, validation=false, sRGB HUD EOTF + invariant pre-pass + 3x3x3 Voronoi + D11 silt fix)",
+  "generated_utc": "2026-12-08T04:37:40Z",
   "gpu_telemetry": "GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
   "platform": "Windows-10-10.0.19045-SP0",
   "reference_count": 19,

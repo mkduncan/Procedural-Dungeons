@@ -229,7 +229,7 @@ void check_hud_banner_text_legible(const BmpStats& st, std::uint32_t w, std::uin
             if (lum > 165.0) {
                 ++bright_ink;
                 ink_sum += lum;
-            } else if (lum < 105.0) {
+            } else if (lum < 55.0) {
                 ++dark_bg;
                 bg_sum += lum;
             }
@@ -246,13 +246,10 @@ void check_hud_banner_text_legible(const BmpStats& st, std::uint32_t w, std::uin
                   "% bg=" + std::to_string(bg_frac * 100.0) + "% contrast=" + std::to_string(contrast));
 }
 
-void check_optional_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h,
+// All 19 reference PPMs are mandatory; missing files MUST fail loudly (never silently skipped, N6).
+void check_required_reference_image_256x144(const BmpStats& st, std::uint32_t w, std::uint32_t h,
                                             const char* ref_filename, const char* label) {
-    const std::filesystem::path ref_path = std::filesystem::path(ISLWE_TEST_REF_DIR) / ref_filename;
-    const char* upd = std::getenv("ISLWE_UPDATE_REFS");
-    if ((upd != nullptr && upd[0] == '1') || std::filesystem::exists(ref_path)) {
-        check_reference_image_256x144(st, w, h, ref_filename, label);
-    }
+    check_reference_image_256x144(st, w, h, ref_filename, label);
 }
 
 void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture_dir, bool keep_captures) {
@@ -335,7 +332,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.render_shadows = shadows;
 
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 700.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 700.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 700.0f, 44.0f, 2.0f, 0.85f, 0.65f, 0.28f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.4f, hud_title, 0.96f, 0.92f, 0.82f, 1.0f);
         CHECK(vk.upload_glyph_atlas(atlas).ok());
@@ -372,13 +369,13 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 
     const auto st02 = render_chunk_shot("02_chunk_0_0_0_normals.bmp", {0, 0, 0}, 1.0f, true, 0.0f,
                                         "CHUNK (0,0,0) | SMOOTH ANALYTICAL NORMALS");
-    check_optional_reference_image_256x144(st02, kW, kH, "02_normals_256x144.ppm", "02_chunk_0_0_0_normals");
+    check_required_reference_image_256x144(st02, kW, kH, "02_normals_256x144.ppm", "02_chunk_0_0_0_normals");
     const auto st03 = render_chunk_shot("03_chunk_0_0_0_albedo.bmp", {0, 0, 0}, 2.0f, true, 0.0f,
                                         "CHUNK (0,0,0) | LINEAR ALBEDO");
-    check_optional_reference_image_256x144(st03, kW, kH, "03_albedo_256x144.ppm", "03_chunk_0_0_0_albedo");
+    check_required_reference_image_256x144(st03, kW, kH, "03_albedo_256x144.ppm", "03_chunk_0_0_0_albedo");
     const auto st04 = render_chunk_shot("04_chunk_0_0_0_depth.bmp", {0, 0, 0}, 3.0f, true, 0.0f,
                                         "CHUNK (0,0,0) | EXPONENTIAL DEPTH");
-    check_optional_reference_image_256x144(st04, kW, kH, "04_depth_256x144.ppm", "04_chunk_0_0_0_depth");
+    check_required_reference_image_256x144(st04, kW, kH, "04_depth_256x144.ppm", "04_chunk_0_0_0_depth");
     const auto shot_mine = render_chunk_shot("05_chunk_1_0_0_delver_mine.bmp", {1, 0, 0}, 0.0f, true, 0.35f,
                                              "CHUNK (1,0,0) | DELVER MINE | CH4 HALO 2.5%");
     check_reference_image_256x144(shot_mine, kW, kH, "05_delver_mine_256x144.ppm", "05_chunk_1_0_0_delver_mine");
@@ -387,10 +384,10 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     check_reference_image_256x144(shot_rift, kW, kH, "06_crystal_rift_256x144.ppm", "06_chunk_neg1_0_0_crystal_rift");
     const auto st07 = render_chunk_shot("07_chunk_0_neg1_0_flooded_grotto.bmp", {0, -1, 0}, 0.0f, true, 0.0f,
                                         "CHUNK (0,-1,0) | DEPTH -33m | FLOODED GROTTO");
-    check_optional_reference_image_256x144(st07, kW, kH, "07_flooded_grotto_256x144.ppm", "07_chunk_0_neg1_0_flooded_grotto");
+    check_required_reference_image_256x144(st07, kW, kH, "07_flooded_grotto_256x144.ppm", "07_chunk_0_neg1_0_flooded_grotto");
     const auto st08 = render_chunk_shot("08_chunk_0_neg3_0_deep_cavern.bmp", {0, -3, 0}, 0.0f, true, 0.0f,
                                         "CHUNK (0,-3,0) | DEPTH -98m | DEEP CAVERN");
-    check_optional_reference_image_256x144(st08, kW, kH, "08_deep_cavern_256x144.ppm", "08_chunk_0_neg3_0_deep_cavern");
+    check_required_reference_image_256x144(st08, kW, kH, "08_deep_cavern_256x144.ppm", "08_chunk_0_neg3_0_deep_cavern");
 
     // 10: Hierarchical 3-Tier LOD Visualization (LOD0 Emerald / LOD1 Amber / LOD2 Azure) down multi-chunk corridor
     {
@@ -414,7 +411,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.82f, 0.56f, 4.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 780.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 780.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 780.0f, 44.0f, 2.0f, 0.30f, 0.88f, 0.55f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.35f, "HIERARCHICAL LOD TIERS | EMERALD=LOD0  AMBER=LOD1  AZURE=LOD2", 0.94f, 0.96f,
                      0.92f, 1.0f);
@@ -425,7 +422,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p10).ok());
         const auto st10 = inspect_bmp_file(p10, kW, kH);
         CHECK(st10.valid_header && st10.mean_luma > 4.0 && st10.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st10, kW, kH, "10_lod_tiers_256x144.ppm", "10_lod_tiers_visualization");
+        check_required_reference_image_256x144(st10, kW, kH, "10_lod_tiers_256x144.ppm", "10_lod_tiers_visualization");
     }
 
     // 11: Open Vertical Drop Shaft & Walkable Helical Spiral Ramp Descent into (0,-1,0)
@@ -459,7 +456,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.78f, 0.46f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 760.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 760.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 760.0f, 44.0f, 2.0f, 0.85f, 0.65f, 0.28f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.35f, "OPEN DROP SHAFT + WALKABLE SPIRAL RAMP | (0,0,0) TO (0,-1,0)", 0.96f, 0.92f,
                      0.82f, 1.0f);
@@ -470,7 +467,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p11).ok());
         const auto st11 = inspect_bmp_file(p11, kW, kH);
         CHECK(st11.valid_header && st11.mean_luma > 4.0 && st11.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st11, kW, kH, "11_vertical_shaft_256x144.ppm",
+        check_required_reference_image_256x144(st11, kW, kH, "11_vertical_shaft_256x144.ppm",
                                                "11_vertical_shaft_and_spiral_ramp");
     }
 
@@ -506,7 +503,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.78f, 0.48f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 830.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 830.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 830.0f, 44.0f, 2.0f, 0.90f, 0.70f, 0.32f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.32f, "LIVE 3D WARDEN NPC + MAP DAIS + 1ST-PERSON DAVY LAMP + HAMMER", 0.96f, 0.92f,
                      0.82f, 1.0f);
@@ -517,7 +514,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p12).ok());
         const auto st12 = inspect_bmp_file(p12, kW, kH);
         CHECK(st12.valid_header && st12.mean_luma > 4.0 && st12.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st12, kW, kH, "12_npc_tools_256x144.ppm",
+        check_required_reference_image_256x144(st12, kW, kH, "12_npc_tools_256x144.ppm",
                                                "12_npc_and_first_person_tools");
     }
 
@@ -547,7 +544,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.78f, 0.48f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 800.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 800.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 800.0f, 44.0f, 2.0f, 0.90f, 0.70f, 0.32f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.32f, "DELVER MINE (1,0,0) | OPERABLE MINECART + MASTER DELVER NPC", 0.96f, 0.92f,
                      0.82f, 1.0f);
@@ -558,7 +555,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p13).ok());
         const auto st13 = inspect_bmp_file(p13, kW, kH);
         CHECK(st13.valid_header && st13.mean_luma > 4.0 && st13.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st13, kW, kH, "13_mine_cart_npc_256x144.ppm",
+        check_required_reference_image_256x144(st13, kW, kH, "13_mine_cart_npc_256x144.ppm",
                                                "13_delver_mine_cart_and_npc");
     }
 
@@ -589,7 +586,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {0.58f, 0.92f, 0.88f, 0.0f};
         fr.render_shadows = false;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.03f, 0.10f, 0.12f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.03f, 0.10f, 0.12f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.25f, 0.88f, 0.85f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.30f, "SUBMERGED SIPHON DIVE | BEER-LAMBERT OPTICS + CAUSTICS + CAVEFISH", 0.82f,
                      0.98f, 0.96f, 1.0f);
@@ -600,7 +597,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p14).ok());
         const auto st14 = inspect_bmp_file(p14, kW, kH);
         CHECK(st14.valid_header && st14.mean_luma > 3.0 && st14.stddev_luma > 4.0);
-        check_optional_reference_image_256x144(st14, kW, kH, "14_underwater_siphon_256x144.ppm",
+        check_required_reference_image_256x144(st14, kW, kH, "14_underwater_siphon_256x144.ppm",
                                                "14_underwater_siphon_dive_optics");
     }
 
@@ -632,7 +629,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.80f, 0.52f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.07f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.22f, 0.92f, 0.72f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.30f, "HOSTILE ECHO STALKER + BIOLUMINESCENT FLORA + VAULT BATS (0,0,-1)", 0.92f,
                      0.98f, 0.94f, 1.0f);
@@ -643,7 +640,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p15).ok());
         const auto st15 = inspect_bmp_file(p15, kW, kH);
         CHECK(st15.valid_header && st15.mean_luma > 4.0 && st15.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st15, kW, kH, "15_echo_stalker_256x144.ppm",
+        check_required_reference_image_256x144(st15, kW, kH, "15_echo_stalker_256x144.ppm",
                                                "15_echo_stalker_and_biolum_flora");
     }
 
@@ -697,7 +694,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {0.96f, 0.84f, 0.62f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.04f, 0.08f, 0.12f, 0.82f);
+        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.04f, 0.08f, 0.12f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.30f, 0.88f, 0.92f, 0.90f);
         hud.add_text(30.0f, 28.0f, 1.30f, "FLOODED DROP SHAFT | RADIAL WATER COLLAR + 3D PLUNGING WATERFALL", 0.92f,
                      0.98f, 1.0f, 1.0f);
@@ -708,7 +705,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p16).ok());
         const auto st16 = inspect_bmp_file(p16, kW, kH);
         CHECK(st16.valid_header && st16.mean_luma > 4.0 && st16.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st16, kW, kH, "16_waterfall_256x144.ppm",
+        check_required_reference_image_256x144(st16, kW, kH, "16_waterfall_256x144.ppm",
                                                "16_flooded_hole_3d_waterfall");
     }
 
@@ -753,7 +750,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {0.95f, 0.78f, 0.50f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 860.0f, 44.0f, 0.04f, 0.08f, 0.11f, 0.84f);
+        hud.add_rect(18.0f, 16.0f, 860.0f, 44.0f, 0.04f, 0.08f, 0.11f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 860.0f, 44.0f, 2.0f, 0.30f, 0.94f, 0.80f, 0.92f);
         hud.add_text(30.0f, 28.0f, 1.28f, "CHECKPOINT BREADCRUMB WAYSTONE + EXPLORED-ONLY GLOWING BEACON PATH", 0.90f,
                      1.0f, 0.96f, 1.0f);
@@ -764,7 +761,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p17).ok());
         const auto st17 = inspect_bmp_file(p17, kW, kH);
         CHECK(st17.valid_header && st17.mean_luma > 4.0 && st17.stddev_luma > 6.0);
-        check_optional_reference_image_256x144(st17, kW, kH, "17_breadcrumb_beacon_256x144.ppm",
+        check_required_reference_image_256x144(st17, kW, kH, "17_breadcrumb_beacon_256x144.ppm",
                                                "17_breadcrumb_beacon_glowing_path");
     }
 
@@ -794,7 +791,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.80f, 0.50f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.84f);
+        hud.add_rect(18.0f, 16.0f, 840.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 840.0f, 44.0f, 2.0f, 0.92f, 0.68f, 0.32f, 0.92f);
         hud.add_text(30.0f, 28.0f, 1.25f, "DELVER MINE (2,0,3) | COUNTERWEIGHT HOIST CAGE LIFT & TIMBER SHORING", 0.98f,
                      0.90f, 0.72f, 1.0f);
@@ -805,7 +802,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p18).ok());
         const auto st18 = inspect_bmp_file(p18, kW, kH);
         CHECK(st18.valid_header && st18.mean_luma > 3.5 && st18.stddev_luma > 5.0);
-        check_optional_reference_image_256x144(st18, kW, kH, "18_mine_hoist_256x144.ppm",
+        check_required_reference_image_256x144(st18, kW, kH, "18_mine_hoist_256x144.ppm",
                                                "18_mine_hoist_cage_and_rails");
     }
 
@@ -858,7 +855,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         fr.push.key_color_shade = {1.00f, 0.82f, 0.54f, 0.0f};
         fr.render_shadows = true;
         render::HudCanvas hud(kW, kH, &atlas);
-        hud.add_rect(18.0f, 16.0f, 880.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.84f);
+        hud.add_rect(18.0f, 16.0f, 880.0f, 44.0f, 0.05f, 0.06f, 0.09f, 0.94f);
         hud.add_rect_outline(18.0f, 16.0f, 880.0f, 44.0f, 2.0f, 0.96f, 0.78f, 0.36f, 0.92f);
         hud.add_text(30.0f, 28.0f, 1.25f,
                      "SUBTERRANEAN SETTLEMENT (0,0,1) | PARABOLIC ARCHED BRIDGE & WATERWHEEL FORGE", 0.98f, 0.92f,
@@ -933,7 +930,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         CHECK(vk.capture_screenshot_bmp(p9).ok());
         const auto st9 = inspect_bmp_file(p9, kW, kH);
         CHECK(st9.valid_header && st9.mean_luma > 3.0 && st9.stddev_luma > 5.0);
-        check_optional_reference_image_256x144(st9, kW, kH, "09_asset_pbr_turntable_256x144.ppm",
+        check_required_reference_image_256x144(st9, kW, kH, "09_asset_pbr_turntable_256x144.ppm",
                                                "09_asset_pbr_turntable_arabic_hud");
 
         // Export & verify both Natural Offline OS Voice and Pure-Q16.16 Klatt Voice .wav clips.
@@ -997,10 +994,17 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         sfd.push.light_pos_radius = {16.0f, 13.0f, 18.0f, 18.0f};
         sfd.push.fog_color_density = {0.008f, 0.010f, 0.015f, 0.028f};
         sfd.push.key_color_shade = {1.0f, 0.80f, 0.50f, 0.0f};
+        sfd.lights.env_params = {0.45f, 0.0f, 0.0f, 0.0f}; // High-tier volumetric dust scatter + 512^2 cubemap shadows
         sfd.render_shadows = true;
         CHECK(vk.render_frame(sfd).ok());
+        const auto p_high = capture_dir / "20h_high_tier_cube512.bmp";
+        CHECK(vk.capture_screenshot_bmp(p_high).ok());
+        const auto st_hi = inspect_bmp_file(p_high, kW, kH);
+        CHECK(st_hi.valid_header);
+        std::filesystem::remove(p_high, ec);
 
-        // Low-tier 1x1x6 pre-cleared shadow cubemap skips shadow pass cleanly and matches render_shadows=false
+        // Low-tier 1x1x6 pre-cleared shadow cubemap skips shadow pass cleanly, matches render_shadows=false,
+        // AND visibly differs from High-tier shadowed+volumetric render (closes 3.T Gate 8 tier tautology).
         CHECK(vk.reconfigure_shadow_cubemap(1u).ok());
         CHECK(vk.telemetry().shadow_cubemap_size == 1u);
         sfd.lights.env_params = {0.0f, 0.0f, 0.0f, 0.0f}; // Low-tier zero volumetric dust scatter
@@ -1015,6 +1019,16 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         const auto st_l1 = inspect_bmp_file(p_low1, kW, kH);
         const auto st_l2 = inspect_bmp_file(p_low2, kW, kH);
         CHECK(st_l1.valid_header && st_l2.valid_header && st_l1.rgb == st_l2.rgb);
+        std::uint64_t tier_diff_pixels = 0;
+        for (std::size_t pi = 0; pi + 2u < st_hi.rgb.size() && pi + 2u < st_l1.rgb.size(); pi += 3u) {
+            const int dr = std::abs(static_cast<int>(st_hi.rgb[pi]) - static_cast<int>(st_l1.rgb[pi]));
+            const int dg = std::abs(static_cast<int>(st_hi.rgb[pi + 1u]) - static_cast<int>(st_l1.rgb[pi + 1u]));
+            const int db = std::abs(static_cast<int>(st_hi.rgb[pi + 2u]) - static_cast<int>(st_l1.rgb[pi + 2u]));
+            if (dr + dg + db > 12) ++tier_diff_pixels;
+        }
+        CHECK_MSG(tier_diff_pixels > 500u,
+                  "3.T: High-tier (512^2 shadows + dust) and Low-tier (1x1x6 no-shadow) renders must visually differ; diff=" +
+                      std::to_string(tier_diff_pixels));
         std::filesystem::remove(p_low1, ec);
         std::filesystem::remove(p_low2, ec);
 

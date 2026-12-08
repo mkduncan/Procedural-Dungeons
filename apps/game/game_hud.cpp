@@ -64,7 +64,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
 
     const float top_h = 34.0f * ui_sc;
     const float top_w = std::min(max_hud_w, std::min(1068.0f * ui_sc, std::max(320.0f, rad_left - 24.0f)));
-    hud.add_rect(12.0f, 12.0f, top_w, top_h, 0.04f, 0.06f, 0.10f, 0.80f);
+    hud.add_rect(12.0f, 12.0f, top_w, top_h, 0.04f, 0.06f, 0.10f, 0.94f);
     hud.add_rect_outline(12.0f, 12.0f, top_w, top_h, 1.0f, 0.34f, 0.56f, 0.74f, 0.85f);
     hud.add_text(22.0f, 12.0f + 8.0f * ui_sc, 1.08f * ui_sc, top_bar, 0.94f, 0.97f, 1.0f, 1.0f);
 
@@ -72,7 +72,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
     const float row2_h = 22.0f * ui_sc;
     const float hp_w = 240.0f * ui_sc;
     const float hp_frac = std::clamp(st.fps_ctrl.health_hp / std::max(1.0f, st.fps_ctrl.max_health_hp), 0.0f, 1.0f);
-    hud.add_rect(12.0f, row2_y, hp_w, row2_h, 0.06f, 0.05f, 0.07f, 0.84f);
+    hud.add_rect(12.0f, row2_y, hp_w, row2_h, 0.06f, 0.05f, 0.07f, 0.94f);
     const float h_r = (hp_frac < 0.5f) ? 0.95f : (0.95f - (hp_frac - 0.5f) * 1.4f);
     const float h_g = (hp_frac > 0.5f) ? 0.86f : (hp_frac * 1.6f);
     hud.add_rect(14.0f, row2_y + 2.0f, (hp_w - 4.0f) * hp_frac, row2_h - 4.0f, h_r, h_g, 0.28f, 0.92f);
