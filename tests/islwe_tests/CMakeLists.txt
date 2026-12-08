@@ -49,6 +49,15 @@ add_test(NAME gate_4_geology_hydro_gas_structure_dungeons  COMMAND islwe_tests -
 add_test(NAME gate_5_ecology_economy_epistemic_realization COMMAND islwe_tests --gate 5)
 add_test(NAME gate_6_persistence_crash_recovery_sandbox    COMMAND islwe_tests --gate 6)
 add_test(NAME gate_7_media_audio_klatt_bidi                COMMAND islwe_tests --gate 7)
+set(_islwe_gate_timeout 180)
+set(_islwe_gate3_timeout 420)
+set(_islwe_gate8_timeout 300)
+if(CMAKE_BUILD_TYPE STREQUAL "Dev")
+    # Unoptimized /Od /RTC1 debug builds with checked STL iterators are 10-15x slower than /O2 (B-11)
+    set(_islwe_gate_timeout 480)
+    set(_islwe_gate3_timeout 2400)
+    set(_islwe_gate8_timeout 600)
+endif()
 set_tests_properties(
     gate_1_crypto_math_config
     gate_2_spatial_and_predicates
@@ -56,11 +65,11 @@ set_tests_properties(
     gate_5_ecology_economy_epistemic_realization
     gate_6_persistence_crash_recovery_sandbox
     gate_7_media_audio_klatt_bidi
-    PROPERTIES TIMEOUT 180
+    PROPERTIES TIMEOUT ${_islwe_gate_timeout}
 )
-# Unoptimized (/Od) dev builds need >180 s for Gate 3's 20-seed 6-face seam + full LOD verification (B-11)
-set_tests_properties(gate_3_sdf_surfacenets_portal_lattice PROPERTIES TIMEOUT 420)
+# Gate 3 runs 20-seed 6-face unrounded seams, 27-chunk manifoldness, & full LOD1/LOD2 horizon verification (B-11)
+set_tests_properties(gate_3_sdf_surfacenets_portal_lattice PROPERTIES TIMEOUT ${_islwe_gate3_timeout})
 if(NOT ISLWE_HEADLESS_ONLY AND ISLWE_ENABLE_GPU_TESTS)
     add_test(NAME gate_8_vulkan_shadowed_ggx_screenshots   COMMAND islwe_tests --gate 8)
-    set_tests_properties(gate_8_vulkan_shadowed_ggx_screenshots PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    set_tests_properties(gate_8_vulkan_shadowed_ggx_screenshots PROPERTIES TIMEOUT ${_islwe_gate8_timeout} SKIP_RETURN_CODE 77)
 endif()

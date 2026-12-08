@@ -770,10 +770,11 @@ void gate_5_ecology_economy_epistemic_realization() {
             // AP7-C14..C15: QA stance persistence & distinct toggle_nearest_sluice behavior
             world::World w_qa = world::World::create(s1, *config::resolve_rule_stack("default", s1));
             simulation::run_world_genesis(w_qa, 80u);
-            runtime::InfiniteWorldStreamer qa_st(s1, 0u);
+            runtime::InfiniteWorldStreamer qa_st(s1, 1u, 16u, 320u);
             qa_st.set_attached_world(&w_qa);
             float qlx = 16.384f, qly = 12.4f, qlz = 16.384f;
-            qa_st.teleport_to_chunk(0, -1, 0, qlx, qly, qlz, true);
+            qa_st.teleport_to_chunk(0, -1, 0, qlx, qly, qlz, false);
+            qa_st.flush_streaming();
             const auto pg = qa_st.ensure_plan(0, -1, 0);
             const float wy0 = qa_st.effective_chunk_water_ly(*pg);
             std::string sl_msg;
@@ -783,7 +784,7 @@ void gate_5_ecology_economy_epistemic_realization() {
             qa_st.step_living_entities(qlx, qly, qlz, qctrl, 0.25f);
             CHECK(qa_st.effective_chunk_water_ly(*pg) > wy0 + 0.01f);
             // Verify stance inputs (crouch & crawl) genuinely update posture & eye height
-            qa_st.teleport_to_chunk(0, 0, 0, qlx, qly, qlz, true);
+            qa_st.teleport_to_chunk(0, 0, 0, qlx, qly, qlz, false);
             qa_st.step_fps_controller(qlx, qly, qlz, qctrl, 0.0f, 0.0f, 0.0f, false, false, true, false, 0.05f);
             CHECK(qctrl.crouching && !qctrl.crawling && qctrl.eye_height_m < 1.30f);
             qa_st.step_fps_controller(qlx, qly, qlz, qctrl, 0.0f, 0.0f, 0.0f, false, false, false, true, 0.05f);

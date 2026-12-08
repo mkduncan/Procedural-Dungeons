@@ -106,10 +106,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 for (std::int64_t dx = -1; dx <= 1; ++dx)
                     nb[static_cast<std::size_t>(idx++)] = streamer.ensure_plan(c.x + dx, c.y + dy, c.z + dz);
 
-        return geometry::extract_chunk_surface(c, origin_mm, 0u, [&](Vec3Mm g_mm) -> float {
-            return streamer.eval_world_sdf_3d(static_cast<double>(g_mm.x) * 0.001, static_cast<double>(g_mm.y) * 0.001,
-                                              static_cast<double>(g_mm.z) * 0.001, nb);
-        });
+        runtime::detail::ChunkEvalAccelerator accel;
+        accel.build(streamer.world_key(), streamer.macro_shift(), nb,
+                    AabbMm{Vec3Mm{origin_mm.x - 4096, origin_mm.y - 4096, origin_mm.z - 4096},
+                           Vec3Mm{origin_mm.x + kChunkExtentMm + 4096, origin_mm.y + kChunkExtentMm + 4096,
+                                  origin_mm.z + kChunkExtentMm + 4096}});
+        return geometry::extract_chunk_surface(c, origin_mm, 0u,
+                                               [&](Vec3Mm g_mm) -> float { return accel.eval_mm(g_mm); });
     };
 
     const auto m000 = extract_raw_sn(ChunkCoord3D{0, 0, 0});
@@ -1136,7 +1139,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // Walk North-to-South across the Parabolic Arched Stone Bridge over the flowing river in (0,0,1):
         // player must climb the arch crown smoothly and stay completely dry above the river channel.
-        runtime::InfiniteWorldStreamer br_stream(seed, 0u);
+        runtime::InfiniteWorldStreamer br_stream(seed, 1u, 32u, 320u);
         float br_x = 16.384f, br_y = 12.4f, br_z = 16.384f;
         br_stream.teleport_to_chunk(0, 0, 1, br_x, br_y, br_z, true);
         br_x = p_settle->hub_lx;
@@ -1511,16 +1514,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     // 3.24 Automatic Province shift_macro Preserving State & World Channel Sync (AP1-A2, AP2-A4/D23/D25)
     {
-        runtime::InfiniteWorldStreamer prov_stream(seed, 0u);
+        runtime::InfiniteWorldStreamer prov_stream(seed, 1u, 16u, 320u);
         float plx = 16.384f, ply = 12.4f, plz = 16.384f;
-        prov_stream.teleport_to_chunk(16383, 0, 0, plx, ply, plz, true);
+        prov_stream.teleport_to_chunk(16383, 0, 0, plx, ply, plz, false);
+        prov_stream.flush_streaming();
         runtime::FpsControllerState pctrl{};
         const auto bc = prov_stream.place_checkpoint_breadcrumb(plx, ply, plz, pctrl, 0.0f);
         CHECK(bc.placed && prov_stream.has_checkpoint_breadcrumb());
 
         // Step across x = 32.768 m from cx = 16383 -> cx = 16384 -> automatic MacroCoord shift (+1, 0, 0)!
         plx = 34.0f;
-        (void)prov_stream.update_player(plx, ply, plz, 2.0f, 0.0f, 0.0f, true);
+        (void)prov_stream.update_player(plx, ply, plz, 2.0f, 0.0f, 0.0f, false);
+        prov_stream.flush_streaming();
         CHECK_MSG(prov_stream.macro_shift().x == 1,
                   "Expected automatic macro_shift.x==1, got " + std::to_string(prov_stream.macro_shift().x));
         CHECK_MSG(prov_stream.origin_chunk().x == -16384,
@@ -1534,7 +1539,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         auto rules = config::resolve_rule_stack("default", seed);
         CHECK(rules.has_value());
         world::World w = world::World::create(seed, *rules);
-        runtime::InfiniteWorldStreamer sync_stream(seed, 0u);
+        runtime::InfiniteWorldStreamer sync_stream(seed, 1u, 16u, 320u);
         sync_stream.set_attached_world(&w);
         geometry::SdfEditDelta ed_v{};
         ed_v.kind = geometry::SdfEditKind::CarveSphere;
@@ -1589,7 +1594,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // Commit E verification: timber shoring updates World::Rho StructuralSpan & footstep_db reflects crouch (-12 dB) (AP5-D7, AP5-B17)
         {
             float tlx = 16.384f, tly = 12.32f, tlz = 16.384f;
-            sync_stream.teleport_to_chunk(0, 0, 0, tlx, tly, tlz, true);
+            sync_stream.teleport_to_chunk(0, 0, 0, tlx, tly, tlz, false);
             std::int64_t sf_before = 0;
             for (const auto& sp : w.Rho.spans) {
                 if (sp.chunk == ChunkCoord3D{0, 0, 0}) sf_before = sp.safety_factor_q16;
@@ -1628,7 +1633,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // AP3-A2: Piezoelectric flash triggers strictly on Granite+MicroTremor, NOT Limestone+MicroTremor
             auto rules_p = config::resolve_rule_stack("default", seed);
             world::World wp_test = world::World::create(seed, *rules_p);
-            runtime::InfiniteWorldStreamer p_st(seed, 0u);
+            runtime::InfiniteWorldStreamer p_st(seed, 1u, 16u, 320u);
             p_st.set_attached_world(&wp_test);
             const ChunkCoord3D c_gran{0, 0, 0};
             const ChunkCoord3D c_lime{1, 0, 0};
@@ -1642,7 +1647,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // AP3-A8: 100 m rope-coil payout refusal, hazard/clan chalk blazes, transit Kappa write
             float alx = 16.384f, aly = 12.32f, alz = 16.384f;
-            p_st.teleport_to_chunk(0, 0, 0, alx, aly, alz, true);
+            p_st.teleport_to_chunk(0, 0, 0, alx, aly, alz, false);
             std::int32_t rope_mm = 100'000;
             CHECK(p_st.anchor_guideline_piton(alx, aly, alz, 0.0f, -1.0f, 0.0f, &rope_mm));
             CHECK(rope_mm == 99'000); // Initial 1.0 m anchor tie-off deducted
@@ -1743,7 +1748,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // AP5-E: Free-Fly locomotion mode vertical ascent & descent with zero gravity / zero floor snap
             {
                 float flx = 16.384f, fly = 13.5f, flz = 16.384f;
-                p_st.teleport_to_chunk(0, 0, 0, flx, fly, flz, true);
+                p_st.teleport_to_chunk(0, 0, 0, flx, fly, flz, false);
                 runtime::FpsControllerState fly_ctrl{};
                 fly_ctrl.free_fly = true;
                 const float y_start = fly;
@@ -1781,23 +1786,25 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
             // B. AP2-E26 & AP8-E4: Unrounded bidirectional 6-face seam test across 20 seeds (including cy <= -3)
             {
-                auto check_unrounded_bidir_seam = [&](runtime::InfiniteWorldStreamer& st, ChunkCoord3D ca,
-                                                      ChunkCoord3D cb, int axis, double b_shift_m,
-                                                      const std::string& label) {
-                    auto extract_sn = [&](ChunkCoord3D cc) {
-                        std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
-                        int idx = 0;
-                        for (std::int64_t dz = -1; dz <= 1; ++dz)
-                            for (std::int64_t dy = -1; dy <= 1; ++dy)
-                                for (std::int64_t dx = -1; dx <= 1; ++dx)
-                                    nb[static_cast<std::size_t>(idx++)] = st.ensure_plan(cc.x + dx, cc.y + dy, cc.z + dz);
-                        const Vec3Mm orig{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
-                        return geometry::extract_chunk_surface(cc, orig, 0u, [&](Vec3Mm g_mm) -> float {
-                            return st.eval_world_sdf_mm(g_mm, nb);
-                        });
-                    };
-                    const auto ma = extract_sn(ca);
-                    const auto mb = extract_sn(cb);
+                auto extract_sn_for = [](runtime::InfiniteWorldStreamer& st, ChunkCoord3D cc) {
+                    std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb{};
+                    int idx = 0;
+                    for (std::int64_t dz = -1; dz <= 1; ++dz)
+                        for (std::int64_t dy = -1; dy <= 1; ++dy)
+                            for (std::int64_t dx = -1; dx <= 1; ++dx)
+                                nb[static_cast<std::size_t>(idx++)] = st.ensure_plan(cc.x + dx, cc.y + dy, cc.z + dz);
+                    const Vec3Mm orig{cc.x * kChunkExtentMm, cc.y * kChunkExtentMm, cc.z * kChunkExtentMm};
+                    runtime::detail::ChunkEvalAccelerator accel;
+                    accel.build(st.world_key(), st.macro_shift(), nb,
+                                AabbMm{Vec3Mm{orig.x - 4096, orig.y - 4096, orig.z - 4096},
+                                       Vec3Mm{orig.x + kChunkExtentMm + 4096, orig.y + kChunkExtentMm + 4096,
+                                              orig.z + kChunkExtentMm + 4096}});
+                    return geometry::extract_chunk_surface(cc, orig, 0u,
+                                                           [&](Vec3Mm g_mm) -> float { return accel.eval_mm(g_mm); });
+                };
+                auto check_unrounded_bidir_seam_meshes = [&](const geometry::SurfaceNetMesh& ma,
+                                                             const geometry::SurfaceNetMesh& mb, int axis,
+                                                             double b_shift_m, const std::string& label) {
                     auto check_one_dir = [&](const geometry::SurfaceNetMesh& src, const geometry::SurfaceNetMesh& dst,
                                              double shift, int& matched_out, double& worst_pos_out,
                                              double& worst_ndot_out) {
@@ -1845,6 +1852,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                   std::to_string(err_ab) + "," + std::to_string(err_ba) + ") ndot=(" +
                                   std::to_string(ndot_ab) + "," + std::to_string(ndot_ba) + ")");
                 };
+                auto check_unrounded_bidir_seam = [&](runtime::InfiniteWorldStreamer& st, ChunkCoord3D ca,
+                                                      ChunkCoord3D cb, int axis, double b_shift_m,
+                                                      const std::string& label) {
+                    const auto ma = extract_sn_for(st, ca);
+                    const auto mb = extract_sn_for(st, cb);
+                    check_unrounded_bidir_seam_meshes(ma, mb, axis, b_shift_m, label);
+                };
 
                 // All 6 faces (+/-X, +/-Y, +/-Z) on deep chunk (0, -3, 0) + 19 more distinct seeds (20 seeds total)
                 const std::array<std::pair<ChunkCoord3D, int>, 6> dirs = {{{{1, 0, 0}, 0},
@@ -1856,6 +1870,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 {
                     runtime::InfiniteWorldStreamer st_deep(seed128_from_u64(0x1517E2026ull, 42ull), 0u);
                     const ChunkCoord3D base{0, -3, 0};
+                    const auto m_base = extract_sn_for(st_deep, base);
                     for (std::size_t d = 0; d < dirs.size(); ++d) {
                         const ChunkCoord3D nb_c{base.x + dirs[d].first.x, base.y + dirs[d].first.y,
                                                 base.z + dirs[d].first.z};
@@ -1867,18 +1882,21 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                           (d == 2 && p_base->portal_up) || (d == 3 && p_base->portal_down) ||
                                           (d == 4 && p_base->portal_s) || (d == 5 && p_base->portal_n);
                         if (open) {
-                            check_unrounded_bidir_seam(st_deep, base, nb_c, dirs[d].second, shift,
-                                                       "deep(0,-3,0) dir=" + std::to_string(d));
+                            const auto m_nb = extract_sn_for(st_deep, nb_c);
+                            check_unrounded_bidir_seam_meshes(m_base, m_nb, dirs[d].second, shift,
+                                                              "deep(0,-3,0) dir=" + std::to_string(d));
                         }
                     }
                     // Guaranteed all-6-face unrounded check around (0,0,0) (which has all 6 portals open)
                     const ChunkCoord3D c000{0, 0, 0};
+                    const auto m_c000 = extract_sn_for(st_deep, c000);
                     for (std::size_t d = 0; d < dirs.size(); ++d) {
                         const ChunkCoord3D nb_c{dirs[d].first.x, dirs[d].first.y, dirs[d].first.z};
                         const double shift =
                             (dirs[d].first.x + dirs[d].first.y + dirs[d].first.z > 0) ? +32.768 : -32.768;
-                        check_unrounded_bidir_seam(st_deep, c000, nb_c, dirs[d].second, shift,
-                                                   "seed42 (0,0,0) face=" + std::to_string(d));
+                        const auto m_nb = extract_sn_for(st_deep, nb_c);
+                        check_unrounded_bidir_seam_meshes(m_c000, m_nb, dirs[d].second, shift,
+                                                          "seed42 (0,0,0) face=" + std::to_string(d));
                     }
                 }
                 for (std::uint64_t si = 1u; si < 20u; ++si) {
@@ -2230,10 +2248,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 auto rules_d24 = *config::resolve_rule_stack("default", seed);
                 world::World w1 = world::World::create(seed, rules_d24);
                 simulation::run_world_genesis(w1, 80u);
-                runtime::InfiniteWorldStreamer st_d1(seed, 1u);
+                runtime::InfiniteWorldStreamer st_d1(seed, 1u, 16u, 320u);
                 st_d1.set_attached_world(&w1);
                 float sx = 16.384f, sy = 12.4f, sz = 16.384f;
-                st_d1.teleport_to_chunk(0, 0, 0, sx, sy, sz, true);
+                st_d1.teleport_to_chunk(0, 0, 0, sx, sy, sz, false);
+                st_d1.flush_streaming();
                 st_d1.sync_chunk_to_world(w1, ChunkCoord3D{0, 0, 0});
                 st_d1.sync_chunk_to_world(w1, ChunkCoord3D{1, 0, 0}); // Delver mine span (shoring_support_mm = 1200)
 
@@ -2254,10 +2273,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         auto lw_f = ro_f->load_world_snapshot();
                         CHECK(lw_f.has_value());
                         if (lw_f) {
-                            runtime::InfiniteWorldStreamer st_f(seed, 0u);
+                            runtime::InfiniteWorldStreamer st_f(seed, 1u, 16u, 320u);
                             st_f.set_attached_world(&*lw_f);
                             float fx = sx, fy = sy, fz = sz;
-                            st_f.teleport_to_chunk(0, 0, 0, fx, fy, fz, true);
+                            st_f.teleport_to_chunk(0, 0, 0, fx, fy, fz, false);
+                            st_f.flush_streaming();
                             st_f.sync_world_edits_from_dcal(*lw_f, true);
                             CHECK_MSG(st_f.shoring_post_count(ChunkCoord3D{0, 0, 0}) == 0u &&
                                           st_f.shoring_post_count(ChunkCoord3D{1, 0, 0}) == 0u &&
@@ -2379,10 +2399,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         }
                         CHECK_MSG(real_pos_saved, "N12 regression: E.entities record stored fabricated position!");
 
-                        runtime::InfiniteWorldStreamer st_d2(seed, 1u);
+                        runtime::InfiniteWorldStreamer st_d2(seed, 1u, 16u, 320u);
                         st_d2.set_attached_world(&*lw24);
                         float sx2 = 16.384f, sy2 = 12.4f, sz2 = 16.384f;
-                        st_d2.teleport_to_chunk(0, 0, 0, sx2, sy2, sz2, true);
+                        st_d2.teleport_to_chunk(0, 0, 0, sx2, sy2, sz2, false);
+                        st_d2.flush_streaming();
                         st_d2.sync_world_edits_from_dcal(*lw24, true);
 
                         ChunkCoord3D r_bc_c{};
@@ -2434,8 +2455,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     simulation::run_world_genesis(w_nomesh, 40u);
                     simulation::run_world_genesis(w_premesh, 40u);
 
-                    runtime::InfiniteWorldStreamer st_nomesh(s_sp, 0u);
-                    runtime::InfiniteWorldStreamer st_premesh(s_sp, 0u);
+                    runtime::InfiniteWorldStreamer st_nomesh(s_sp, 1u, 16u, 320u);
+                    runtime::InfiniteWorldStreamer st_premesh(s_sp, 1u, 16u, 320u);
                     // Pick a non-dungeon, non-settlement chunk that genuinely emits speleothem drips/columns
                     ChunkCoord3D target_c{0, -1, 0};
                     bool found_speleo_chunk = false;
@@ -2582,7 +2603,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK(rules_reg.has_value());
                 world::World wreg = world::World::create(seed, *rules_reg);
                 simulation::run_world_genesis(wreg, 100u);
-                runtime::InfiniteWorldStreamer st_reg(seed, 0u);
+                runtime::InfiniteWorldStreamer st_reg(seed, 1u, 16u, 320u);
                 st_reg.set_attached_world(&wreg);
 
                 // 2.2 Sluice wheel toggle MUST change only conduits incident to its own chunk, NOT unrelated sluice gates!
@@ -2614,7 +2635,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 wreg.Hcal.conduits.push_back(world::HydroConduitEdge{
                     idx_f1, idx_f2, world::HydraulicEdgeModelId::SluiceGate, 10'000, 120, 23'456u, 60, 0, 0});
                 float lx = 16.384f, ly = 12.4f, lz = 16.384f;
-                st_reg.teleport_to_chunk(0, 0, 1, lx, ly, lz, true);
+                st_reg.teleport_to_chunk(0, 0, 1, lx, ly, lz, false);
+                st_reg.flush_streaming();
                 CHECK(st_reg.toggle_nearest_sluice(lx, ly, lz));
                 CHECK_MSG(wreg.Hcal.conduits[local_sl_idx].aperture_u16 != 12'345u,
                           "2.2: toggling local sluice wheel must actuate its chunk's incident sluice gate");
@@ -2654,14 +2676,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "2.6: piezo flash must clear once tremor impulse is consumed");
 
                 // 2.4 Water current & surge_drag_mN MUST NOT be overwritten in step_fps_controller!
-                runtime::InfiniteWorldStreamer st_cur0(seed, 0u);
-                runtime::InfiniteWorldStreamer st_cur1(seed, 0u);
+                runtime::InfiniteWorldStreamer st_cur0(seed, 1u, 16u, 320u);
+                runtime::InfiniteWorldStreamer st_cur1(seed, 1u, 16u, 320u);
                 float x0 = 16.384f, y0 = 12.4f, z0 = 16.384f;
                 float x1 = 16.384f, y1 = 12.4f, z1 = 16.384f;
                 // Landmark settlement chunk (0,0,1) has a deep E-W river channel at hub_lz; place player waist-deep
                 // (eye_y = water_ly + 1.05 -> feet at water_ly - 0.67, 670 mm submerged in open canal!)
-                st_cur0.teleport_to_chunk(0, 0, 1, x0, y0, z0, true);
-                st_cur1.teleport_to_chunk(0, 0, 1, x1, y1, z1, true);
+                st_cur0.teleport_to_chunk(0, 0, 1, x0, y0, z0, false);
+                st_cur1.teleport_to_chunk(0, 0, 1, x1, y1, z1, false);
                 const auto p_set = st_cur0.ensure_plan(0, 0, 1);
                 CHECK(p_set && p_set->has_water);
                 const float start_x = p_set->hub_lx + 4.5f;
@@ -2731,10 +2753,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                 // 1.4 & 2.15: PLS3 authoritative CharacterBody + visited_chunks + shift_macro save/reload round-trip!
                 {
-                    runtime::InfiniteWorldStreamer st_save(seed, 0u);
+                    runtime::InfiniteWorldStreamer st_save(seed, 1u, 16u, 320u);
                     float slx = 16.384f, sly = 12.4f, slz = 16.384f;
                     st_save.shift_macro(2, 0, -1, false);
-                    st_save.teleport_to_chunk(1, 0, 2, slx, sly, slz, true);
+                    st_save.teleport_to_chunk(1, 0, 2, slx, sly, slz, false);
                     const QuantizedWorldPoint exact_body_pos{48'765LL, 11'234LL, 79'123LL};
                     const Vec3Mm exact_body_vel{1'250LL, -340LL, 890LL};
                     st_save.restore_authoritative_character_body(exact_body_pos, exact_body_vel, 1u, 8'200, 41'500,
@@ -2768,13 +2790,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     CHECK(ro_p3.has_value());
                     auto ps_in = ro_p3->load_player_state();
                     CHECK(ps_in.has_value());
-                    runtime::InfiniteWorldStreamer st_load(seed, 0u);
+                    runtime::InfiniteWorldStreamer st_load(seed, 1u, 16u, 320u);
                     st_load.set_macro_shift_for_load(ps_in->macro_shift);
                     float llx = 0.0f, lly = 0.0f, llz = 0.0f;
                     st_load.teleport_to_chunk(floor_div(ps_in->auth_body_pos.x_mm, kChunkExtentMm),
                                               floor_div(ps_in->auth_body_pos.y_mm, kChunkExtentMm),
                                               floor_div(ps_in->auth_body_pos.z_mm, kChunkExtentMm), llx, lly, llz,
-                                              true);
+                                              false);
                     st_load.restore_authoritative_character_body(
                         ps_in->auth_body_pos, ps_in->auth_body_vel_mm_s, ps_in->posture, ps_in->stamina_ms,
                         ps_in->pulmonary_o2_ms, ps_in->auth_eye_offset_mm, ps_in->auth_grounded);
@@ -2796,9 +2818,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 // settlement plot anchor reservation in World::A, and attached World::Hcal gas sampling!
                 {
                     // 1.5: Mutating float eye coords between step_fps_controller calls MUST NOT hijack auth_char_body_!
-                    runtime::InfiniteWorldStreamer st_auth(seed, 0u);
+                    runtime::InfiniteWorldStreamer st_auth(seed, 1u, 16u, 320u);
                     float ax = 16.384f, ay = 12.4f, az = 16.384f;
-                    st_auth.teleport_to_chunk(0, 0, 0, ax, ay, az, true);
+                    st_auth.teleport_to_chunk(0, 0, 0, ax, ay, az, false);
                     runtime::FpsControllerState actrl{};
                     for (int i = 0; i < 4; ++i) {
                         st_auth.step_fps_controller(ax, ay, az, actrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
@@ -2870,7 +2892,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                     // 1.12: Attached World sample_local_environment reads Hcal gas directly (never hardcoded table!)
                     float sx = 16.384f, sy = 12.4f, sz = 16.384f;
-                    st_auth.teleport_to_chunk(0, 0, 1, sx, sy, sz, true);
+                    st_auth.teleport_to_chunk(0, 0, 1, sx, sy, sz, false);
                     const auto env_initial = st_auth.sample_local_environment(sx, sy, sz, actrl, 0.0f);
                     world::HydroChamberNode* ch_set = nullptr;
                     for (auto& ch : w_set.Hcal.chambers) {
