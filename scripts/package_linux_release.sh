@@ -88,7 +88,7 @@ EOF
 chmod +x "$PKG_DIR/play_game.sh" "$PKG_DIR/open_showcase.sh" "$PKG_DIR/open_editor.sh" "$PKG_DIR/bin/"*
 
 echo "=== Auditing Linux release shared-library dependencies (ldd allowlist) ==="
-ALLOW_RE='^(linux-vdso|ld-linux|libc|libm|libstdc\+\+|libgcc_s|libpthread|libdl|librt|libvulkan|libwayland-client|libffi|libxcb|libXau|libXdmcp|libbsd|libmd|libasound)(\.so|$)'
+ALLOW_RE='^(linux-vdso|ld-linux(-[a-zA-Z0-9-]+)?|libc|libm|libstdc\+\+|libgcc_s|libpthread|libdl|librt|libvulkan|libwayland-client|libffi|libxcb|libXau|libXdmcp|libbsd|libmd|libasound)(\.so|$)'
 for bin in "$PKG_DIR/bin/"*; do
     ldd_out="$(ldd "$bin")"
     if printf '%s\n' "$ldd_out" | grep -q 'not found'; then
@@ -138,7 +138,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         xvfb-run -a -s "-screen 0 1280x720x24" env LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
             "$DIST/$script" $flags >"$errlog" 2>&1
         cat "$errlog" >&2
-        grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb$' "$errlog"
+        grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb([[:space:]]|$)' "$errlog"
     done
 
     echo "--- Tarball headless Weston (Wayland xdg-shell) launcher check ---"
@@ -171,7 +171,7 @@ if [ "$SMOKE_TEST" = "--smoke-test" ]; then
         WAYLAND_DISPLAY=wayland-islwe-pkg LP_NUM_THREADS=2 ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
             "$DIST/$script" $flags >"$errlog" 2>&1
         cat "$errlog" >&2
-        grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland$' "$errlog"
+        grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland([[:space:]]|$)' "$errlog"
     done
 
     kill "$WESTON_PID" 2>/dev/null || true

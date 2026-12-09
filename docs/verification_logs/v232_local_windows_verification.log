@@ -1,0 +1,244 @@
+ISLWE v2.3.2 Local Windows Verification Log
+Date (UTC): 2026-12-09T00:05:04Z
+Commit: eeb8343
+Clean tree (git status --porcelain): YES (empty)
+
+=== islwe_game --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\game\islwe_game.exe --version
+islwe_game 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_game --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\game\islwe_game.exe --help
+Procedural Dungeons (islwe_game) 2.3.2
+Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]
+                  [--quality <low|medium|high|ultra>] [--mods-dir <dir>]
+                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]
+                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]
+                  [--width <u32> --height <u32>] [--capture-time <sec>]
+                  [--threads <n>] [--natural-voice] [--input-listen <port>]
+                  [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>]
+                  [--toggle-crouch] [--toggle-crawl] [--toggle-sprint] [--toggle-climb] [--flicker-cap <0..8>]
+                  [--record-replay <out.replay.json> | --replay-file <in.replay.json>]
+                  [--smoke | --slice | --determinism-check | --verify-budgets | --hash-geometry | --inspect-presentation | --version]
+                  [--offscreen | --no-gpu] [--frames <n>] [--screenshot <out.bmp>]
+exit_code=0 (expected 0)
+
+=== islwe_showcase --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\showcase\islwe_showcase.exe --version
+islwe_showcase 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_showcase --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\showcase\islwe_showcase.exe --help
+Procedural Dungeons — Visual & Audio QA Workbench (islwe_showcase) 2.3.2
+Usage: islwe_showcase [--seed <u64|hex128>] [--quality <low|medium|high|ultra>]
+                      [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>] [--dx <f> --dy <f> --dz <f>]
+                      [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] [--capture-time <sec>]
+                      [--threads <n>] [--tab <0..4>] [--shade <0..4>] [--smoke] [--version] [--offscreen --frames <n> --screenshot <out.bmp>]
+exit_code=0 (expected 0)
+
+=== islwe_editor --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\editor\islwe_editor.exe --version
+islwe_editor 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_editor --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\editor\islwe_editor.exe --help
+Procedural Dungeons — Causal World Editor (islwe_editor) 2.3.2
+Usage: islwe_editor [--ui] [--world <in.islwe>] [--save-out <out.islwe>] [--seed <u64|hex128>]
+                    [--chunk <X> <Z> | --chunk3 <X> <Y> <Z> | --cx <i64> --cy <i64> --cz <i64>] [--tab <0..3>]
+                    [--yaw-deg <f>] [--pitch-deg <f>] [--width <u32> --height <u32>] [--capture-time <sec>]
+                    [--version] [--offscreen --frames <n> --screenshot <out.bmp>]
+exit_code=0 (expected 0)
+
+=== islwe_headless --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\headless\islwe_headless.exe --version
+islwe_headless 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_headless --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\headless\islwe_headless.exe --help
+islwe_headless 2.3.2
+Usage: islwe_headless <genesis|simulate|simulate-heavy|hash-geometry|stats|region|audit|record|replay> [--seed <u64|hex128>] [--preset <name>]
+                      [--world <file.islwe>] [--file <session.replay.json>] [--out <session.replay.json>]
+                      [--config <overrides.toml>] [--years <n>] [--ticks <n>] [--threads <n>]
+                      [--turn-based] [--turn-ms <n>]
+                      [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>] [--version]
+exit_code=0 (expected 0)
+
+=== islwe_worldtool --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\worldtool\islwe_worldtool.exe --version
+islwe_worldtool 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_worldtool --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\worldtool\islwe_worldtool.exe --help
+islwe_worldtool 2.3.2
+Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact|drop-caches> [options]
+  diff <a.islwe> <b.islwe>             Compare world container hashes and generations
+  repair <world.islwe>                 Recover latest valid superblock and compact
+  compact <world.islwe>                Compact append-only segments preserving checkpoint hash
+  drop-caches <world.islwe>            Drop derivable cache segments preserving checkpoint hash
+  seedscan [--start <u64> --count <n>] Survey procedural geology and speleogenesis across seeds
+  conformance                          Audit mass balance and single-custodian invariants
+  slo                                  Measure 20 Hz simulation tick budget compliance
+exit_code=0 (expected 0)
+
+=== islwe_mediagen --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\mediagen\islwe_mediagen.exe --version
+islwe_mediagen 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_mediagen --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\mediagen\islwe_mediagen.exe --help
+islwe_mediagen 2.3.2
+Usage: islwe_mediagen [--seed <u64|hex128>] [--out <directory>] [--version]
+  Compiles all 27 procedural 3D subject meshes and 12 coupled PBR materials,
+  optionally exporting .obj meshes and albedo/normal .bmp maps to --out.
+exit_code=0 (expected 0)
+
+=== islwe_assetc --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\assetc\islwe_assetc.exe --version
+islwe_assetc 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_assetc --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\assetc\islwe_assetc.exe --help
+islwe_assetc 2.3.2
+Usage: islwe_assetc pack --in <dir> --out <file.islwepak> [--id <pkg_id>] [--rank <n>]
+       islwe_assetc verify <file.islwepak> | --version
+exit_code=0 (expected 0)
+
+=== islwe_bench --version ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\bench\islwe_bench.exe --version
+islwe_bench 2.3.2
+exit_code=0 (expected 0)
+
+=== islwe_bench --help ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\bench\islwe_bench.exe --help
+islwe_bench 2.3.2
+Usage: islwe_bench [--runs <N>] [--offscreen-render] [--frames <N>] [--quality <low|medium|high|ultra>]
+                   [--hash-audio --seed <u64|hex128>] [--version]
+  Runs median-sampled 20 Hz simulation tick (1T & NT), LOD0 Surface Nets,
+  48 kHz Hadamard FDN audio, offline audio hashing, and optional Vulkan offscreen frame-time benchmarks.
+exit_code=0 (expected 0)
+
+=== Negative CLI: --seed abc ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\headless\islwe_headless.exe genesis --seed abc
+{"error":"invalid seed for --seed: 'abc'","ok":false}
+exit_code=2 (expected 2)
+
+=== Negative CLI: --preset invalid_preset ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\headless\islwe_headless.exe genesis --preset invalid_preset
+{"error":"Unknown rule preset: invalid_preset","ok":false}
+exit_code=2 (expected 2)
+
+=== Negative CLI: --quality invalid_tier ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\game\islwe_game.exe --verify-budgets --quality invalid_tier
+{"error":"Invalid quality tier (expected low|medium|high|ultra): 'invalid_tier'","ok":false}
+exit_code=2 (expected 2)
+
+=== Negative CLI: missing --replay-file ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\game\islwe_game.exe --replay-file C:\Users\Mike\Downloads\ISLWE\ISLWE\build\no_such_replay_v232.json
+{"error":"failed to open replay file: C:\\Users\\Mike\\Downloads\\ISLWE\\ISLWE\\build\\no_such_replay_v232.json","ok":false}
+exit_code=2 (expected 2)
+
+=== islwe_worldtool conformance ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\worldtool\islwe_worldtool.exe conformance
+{"authoritative_hash":"be02fbe4f9065860ab403b163687b73d709876ce34a607a22d91b476d46a2b70","ok":true,"recipes_gram_balanced":true,"single_custodian_artifacts":true}
+exit_code=0 (expected 0)
+
+=== dumpbin /dependents islwe_headless.exe ===
+$ C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\dumpbin.exe /dependents C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\headless\islwe_headless.exe
+Microsoft (R) COFF/PE Dumper Version 14.52.37029.0
+Copyright (C) Microsoft Corporation.  All rights reserved.
+
+
+Dump of file C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\headless\islwe_headless.exe
+
+File Type: EXECUTABLE IMAGE
+
+  Image has the following dependencies:
+
+    KERNEL32.dll
+    MSVCP140.dll
+    MSVCP140_ATOMIC_WAIT.dll
+    VCRUNTIME140.dll
+    VCRUNTIME140_1.dll
+    api-ms-win-crt-heap-l1-1-0.dll
+    api-ms-win-crt-stdio-l1-1-0.dll
+    api-ms-win-crt-filesystem-l1-1-0.dll
+    api-ms-win-crt-runtime-l1-1-0.dll
+    api-ms-win-crt-string-l1-1-0.dll
+    api-ms-win-crt-math-l1-1-0.dll
+    api-ms-win-crt-locale-l1-1-0.dll
+
+  Summary
+
+        2000 .data
+        7000 .pdata
+       1D000 .rdata
+        1000 .reloc
+        1000 .rsrc
+       F1000 .text
+exit_code=0 (expected 0)
+
+=== dumpbin /dependents islwe_game.exe ===
+$ C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\dumpbin.exe /dependents C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\game\islwe_game.exe
+Microsoft (R) COFF/PE Dumper Version 14.52.37029.0
+Copyright (C) Microsoft Corporation.  All rights reserved.
+
+
+Dump of file C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\apps\game\islwe_game.exe
+
+File Type: EXECUTABLE IMAGE
+
+  Image has the following dependencies:
+
+    ole32.dll
+    USER32.dll
+    XINPUT1_4.dll
+    vulkan-1.dll
+    WS2_32.dll
+    KERNEL32.dll
+    MSVCP140.dll
+    MSVCP140_ATOMIC_WAIT.dll
+    VCRUNTIME140.dll
+    VCRUNTIME140_1.dll
+    api-ms-win-crt-math-l1-1-0.dll
+    api-ms-win-crt-heap-l1-1-0.dll
+    api-ms-win-crt-stdio-l1-1-0.dll
+    api-ms-win-crt-filesystem-l1-1-0.dll
+    api-ms-win-crt-runtime-l1-1-0.dll
+    api-ms-win-crt-string-l1-1-0.dll
+    api-ms-win-crt-environment-l1-1-0.dll
+    api-ms-win-crt-convert-l1-1-0.dll
+    api-ms-win-crt-locale-l1-1-0.dll
+
+  Summary
+
+        4000 .data
+        B000 .pdata
+       6A000 .rdata
+        2000 .reloc
+        1000 .rsrc
+      1AD000 .text
+exit_code=0 (expected 0)
+
+=== Gate 8 (Live Intel Iris Xe Vulkan 1.4.323, validation=false) ===
+$ C:\Users\Mike\Downloads\ISLWE\ISLWE\build\determinism\tests\islwe_tests\islwe_tests.exe --gate 8
+[Gate 8] Live Vulkan 1.3 GGX PBR + 6-Face Cubemap Shadow Screenshot Verification...
+  GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)
+  -> Gate 8 (vulkan_shadowed_ggx_screenshots): 187/187 assertions passed across 101 distinct check sites (0 failures)
+
+========================================
+ISLWE Verification Suite: 187/187 assertions passed across 101 distinct check sites (0 failures)
+========================================
+exit_code=0 (expected 0)
+
+=== Golden Hashes (70/70 strict) ===
+$ C:\Users\Mike\AppData\Local\Programs\Python\Python312\python.exe scripts/verify_golden_hashes.py --build-dir build/determinism
+Golden hashes verified bit-for-bit: 70/70 keys across all 5 canonical seeds (golden_hashes.json).
+exit_code=0 (expected 0)
+

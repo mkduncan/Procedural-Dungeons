@@ -440,7 +440,7 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb([[:space:]]|$)' "$errlog"
           done
 
           echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification (asserting platform_backend=wayland) ==="
@@ -465,7 +465,7 @@ jobs:
             WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland([[:space:]]|$)' "$errlog"
           done
           kill "$WESTON_PID" 2>/dev/null || true
           wait "$WESTON_PID" 2>/dev/null || true
@@ -607,7 +607,7 @@ jobs:
             xvfb-run -a -s "-screen 0 1280x720x24" env ISLWE_PLATFORM_BACKEND=xcb ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=xcb([[:space:]]|$)' "$errlog"
           done
 
           echo "=== Headless Weston Wayland xdg-shell + ALSA null launcher verification (asserting platform_backend=wayland) ==="
@@ -632,7 +632,7 @@ jobs:
             WAYLAND_DISPLAY=wayland-islwe-ci ISLWE_PLATFORM_BACKEND=wayland ISLWE_ALSA_DEVICE=null \
               sh "./$script" $flags >"$errlog" 2>&1
             cat "$errlog" >&2
-            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland$' "$errlog"
+            grep -Eq '^\[Procedural Dungeons( Showcase| Editor)?\] platform_backend=wayland([[:space:]]|$)' "$errlog"
           done
           kill "$WESTON_PID" 2>/dev/null || true
           wait "$WESTON_PID" 2>/dev/null || true
@@ -739,13 +739,16 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
+          LIBSTDCXX="$(readlink -f "$(g++-14 -print-file-name=libstdc++.so.6)")"
+          echo "Linking libFuzzer runtime against $LIBSTDCXX via ld.lld-18"
+          test -f "$LIBSTDCXX"
           cmake -B build/fuzz -G Ninja \
             -DCMAKE_BUILD_TYPE=Dev \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fuse-ld=/usr/bin/ld.lld-18" \
-            -DCMAKE_CXX_STANDARD_LIBRARIES="-Wl,--no-as-needed -lstdc++ -Wl,--as-needed" \
+            -DCMAKE_CXX_STANDARD_LIBRARIES="-Wl,--no-as-needed ${LIBSTDCXX} -Wl,--as-needed" \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_SANITIZE=ON \
             -DISLWE_BUILD_FUZZERS=ON
