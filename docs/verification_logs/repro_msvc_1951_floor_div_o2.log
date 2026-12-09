@@ -1,0 +1,20 @@
+cl : Microsoft (R) C/C++ Optimizing Compiler Version 19.51.36263 for x64
+At line:12 char:3
++   cl 2>&1 | Select-Object -First 2
++   ~~~~~~~
+    + CategoryInfo          : NotSpecified: (Microsoft (R) C...1.36263 for x64:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+usage: cl [ option... ] filename... [ /link linkoption... ]
+msvc_1951_floor_div_o2.cpp
+--- /Od ---
+old_mismatches=0 new_mismatches=0
+exit=0
+msvc_1951_floor_div_o2.cpp
+--- /O2 /fp:strict ---
+OLD_MISMATCH i=-1024 got=-5 exp=-4
+OLD_MISMATCH i=-768 got=-4 exp=-3
+OLD_MISMATCH i=-512 got=-3 exp=-2
+OLD_MISMATCH i=-256 got=-2 exp=-1
+old_mismatches=4 new_mismatches=0
+exit=1

@@ -1,0 +1,117 @@
+UpdateCTestConfiguration  from :C:/Users/Mike/Downloads/ISLWE/ISLWE/DartConfiguration.tcl
+Test project C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 3
+    Start 3: gate_3_sdf_surfacenets_portal_lattice
+
+3: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "3"
+3: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+3: Test timeout computed to be: 420
+test 8
+    Start 8: gate_8_vulkan_shadowed_ggx_screenshots
+
+8: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "8"
+8: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+8: Test timeout computed to be: 300
+8: [Gate 8] Live Vulkan 1.3 GGX PBR + 6-Face Cubemap Shadow Screenshot Verification...
+8:   GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)
+8:   -> Gate 8 (vulkan_shadowed_ggx_screenshots): 187/187 assertions passed across 101 distinct check sites (0 failures)
+8: 
+8: ========================================
+8: ISLWE Verification Suite: 187/187 assertions passed across 101 distinct check sites (0 failures)
+8: ========================================
+1/8 Test #8: gate_8_vulkan_shadowed_ggx_screenshots .........   Passed   24.71 sec
+test 6
+    Start 6: gate_6_persistence_crash_recovery_sandbox
+
+6: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "6"
+6: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+6: Test timeout computed to be: 180
+6: [Gate 6] V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback...
+6:   -> Gate 6 (persistence_crash_recovery_sandbox): 368/368 assertions passed across 259 distinct check sites (0 failures)
+6: 
+6: ========================================
+6: ISLWE Verification Suite: 368/368 assertions passed across 259 distinct check sites (0 failures)
+6: ========================================
+2/8 Test #6: gate_6_persistence_crash_recovery_sandbox ......   Passed   13.90 sec
+test 5
+    Start 5: gate_5_ecology_economy_epistemic_realization
+
+5: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "5"
+5: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+5: Test timeout computed to be: 180
+5: [Gate 5] 12-Species Ecology, 18-Good/12-Recipe Gram Balance & Epistemic Separation...
+5:   -> Gate 5 (ecology_economy_epistemic_realization): 228/228 assertions passed across 101 distinct check sites (0 failures)
+5: 
+5: ========================================
+5: ISLWE Verification Suite: 228/228 assertions passed across 101 distinct check sites (0 failures)
+5: ========================================
+3/8 Test #5: gate_5_ecology_economy_epistemic_realization ...   Passed    4.21 sec
+test 7
+    Start 7: gate_7_media_audio_klatt_bidi
+
+7: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "7"
+7: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+7: Test timeout computed to be: 180
+7: [Gate 7] Procedural 3D Subjects, Solvers, 12 PBR Maps, Sabine FDN, Q16.16 Klatt TTS & UAX #9 Bidi...
+7:   -> Gate 7 (media_audio_klatt_bidi): 929/929 assertions passed across 290 distinct check sites (0 failures)
+7: 
+7: ========================================
+7: ISLWE Verification Suite: 929/929 assertions passed across 290 distinct check sites (0 failures)
+7: ========================================
+4/8 Test #7: gate_7_media_audio_klatt_bidi ..................   Passed    7.19 sec
+test 4
+    Start 4: gate_4_geology_hydro_gas_structure_dungeons
+
+4: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "4"
+4: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+4: Test timeout computed to be: 180
+4: [Gate 4] Causal Geology, Caves, Surge Hydrology, 3-Zone Gas, Hoek-Brown & Dungeons...
+4:   -> Gate 4 (geology_hydro_gas_structure_dungeons): 3597/3597 assertions passed across 292 distinct check sites (0 failures)
+4: 
+4: ========================================
+4: ISLWE Verification Suite: 3597/3597 assertions passed across 292 distinct check sites (0 failures)
+4: ========================================
+5/8 Test #4: gate_4_geology_hydro_gas_structure_dungeons ....   Passed    5.00 sec
+test 1
+    Start 1: gate_1_crypto_math_config
+
+1: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "1"
+1: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+1: Test timeout computed to be: 180
+1: [Gate 1] Cryptographic, PRNG & Fixed-Point Transcendental Oracles...
+1:   -> Gate 1 (crypto_math_config): 311/311 assertions passed across 220 distinct check sites (0 failures)
+1: 
+1: ========================================
+1: ISLWE Verification Suite: 311/311 assertions passed across 220 distinct check sites (0 failures)
+1: ========================================
+6/8 Test #1: gate_1_crypto_math_config ......................   Passed    0.09 sec
+test 2
+    Start 2: gate_2_spatial_and_predicates
+
+2: Test command: C:\Users\Mike\Downloads\ISLWE\ISLWE\build\release\tests\islwe_tests\islwe_tests.exe "--gate" "2"
+2: Working Directory: C:/Users/Mike/Downloads/ISLWE/ISLWE/build/release/tests/islwe_tests
+2: Test timeout computed to be: 180
+2: [Gate 2] Power-of-Two 3D Spatial Hierarchy & Exact 256-Bit Predicates...
+2:   -> Gate 2 (spatial_and_predicates): 34/34 assertions passed across 34 distinct check sites (0 failures)
+2: 
+2: ========================================
+2: ISLWE Verification Suite: 34/34 assertions passed across 34 distinct check sites (0 failures)
+2: ========================================
+7/8 Test #2: gate_2_spatial_and_predicates ..................   Passed    0.01 sec
+3: [Gate 3] True 3D Volumetric SDF, 6-Face Surface Nets & Z^3 Portal Lattice...
+3:   -> Gate 3 (sdf_surfacenets_portal_lattice): 535/535 assertions passed across 323 distinct check sites (0 failures)
+3: 
+3: ========================================
+3: ISLWE Verification Suite: 535/535 assertions passed across 323 distinct check sites (0 failures)
+3: ========================================
+8/8 Test #3: gate_3_sdf_surfacenets_portal_lattice ..........   Passed  117.48 sec
+
+100% tests passed out of 8
+
+Total Test time (real) = 117.49 sec

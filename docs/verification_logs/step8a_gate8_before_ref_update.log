@@ -1,0 +1,7 @@
+[Gate 8] Live Vulkan 1.3 GGX PBR + 6-Face Cubemap Shadow Screenshot Verification...
+  GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)
+  -> Gate 8 (vulkan_shadowed_ggx_screenshots): 168/187 assertions passed across 101 distinct check sites (19 failures)
+
+========================================
+ISLWE Verification Suite: 168/187 assertions passed across 101 distinct check sites (19 failures)
+========================================

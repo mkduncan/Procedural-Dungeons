@@ -46,20 +46,21 @@ def render_table(data: dict) -> str:
     clang = ci_meta["linux_clang"]
     local = data.get("local_hardware")
 
-    ci_ver = ci_meta.get("engine_version", "2.2.0")
+    ci_ver = ci_meta.get("engine_version", "2.3.2")
     lines = [
         f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).",
         "",
-        f"- **Historical CI Source (`v{ci_ver}` only — CI disabled for `v2.3.x`):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
+        f"- **CI Source (`v{ci_ver}`):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
     ]
     if local:
         rf = local.get("bench", {}).get("render_frames", 12)
+        loc_ver = local.get("engine_version", "2.3.0")
         lines.append(
-            f"- **Provisional Local Laptop Source (`v2.3.0`, static-scene offscreen bench + game-loop verify-budgets):** {local['machine']} ({local['os']}, GPU `{local['gpu']}`), commit `{local['commit']}` ({local['date']}); median of `3` runs, `{rf}` static frames (`islwe_bench --offscreen-render` re-submits one static frame `{rf}` times). All local laptop timings are provisional."
+            f"- **Provisional Local Laptop Source (`v{loc_ver}`, static-scene offscreen bench + game-loop verify-budgets):** {local['machine']} ({local['os']}, GPU `{local['gpu']}`), commit `{local['commit']}` ({local['date']}); median of `3` runs, `{rf}` static frames (`islwe_bench --offscreen-render` re-submits one static frame `{rf}` times). All local laptop timings are provisional."
         )
     lines.append("")
 
-    header = f"| Metric | Spec Budget (§19.2) | CI Gate (when enabled) | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
+    header = f"| Metric | Spec Budget (§19.2) | CI Gate | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
     sep = "| :--- | :---: | :---: | :---: | :---: | :---: |"
     if local:
         header += " Local Laptop (Provisional) |"
@@ -228,7 +229,7 @@ def render_table(data: dict) -> str:
         ))
     lines.append("")
     lines.append(
-        "> **Caveat on Historical CI & Provisional Local Measurements:** The three CI columns are historical **v2.2.0** (`78aa36e`, 2026-12-06) runs because GitHub Actions CI is currently disabled and has not run on `v2.3.x`. Linux CI ran offscreen rendering on **Mesa Lavapipe** (CPU software Vulkan). Local Intel Iris Xe figures are **provisional** single-laptop captures (`i5-1135G7`, Windows 10 Pro x64, 2026-12-07): `islwe_bench --offscreen-render` re-submits a single pre-built chunk `(0,0,0)` static frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), whereas the live game-loop `--verify-budgets` `High` run measured CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`). All three `8a9ec7d` local `islwe_bench` runs reported `ok=false` because cold LOD0 meshing for `12,200` vertices took `117.06–148.68 ms` against the `85.00 ms` budget (and `178.60 ms` in baseline `release` run `B-09`; `84.14 ms` in baseline `determinism` run `B-04`; see `docs/VERIFICATION.md`). The Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
+        f"> **Caveat on CI Software Rasterizer & Provisional Local Measurements:** The three CI columns are **v{ci_ver}** GitHub Actions runs on standard free runners (`windows-2025` and `ubuntu-24.04`), where all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`). Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. Local Intel Iris Xe figures are **provisional** single-laptop captures (`i5-1135G7`, Windows 10 Pro x64, `v2.3.0` commit `8a9ec7d`, 2026-12-07): `islwe_bench --offscreen-render` re-submits a single pre-built chunk `(0,0,0)` static frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), whereas the live game-loop `--verify-budgets` `High` run measured CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`), and `8a9ec7d` local `islwe_bench` runs reported `ok=false` on throttled cold LOD0 meshing (`117.06–148.68 ms` vs `85.00 ms`; `78.5 ms` `ok=true` on `v2.3.2` `c191864`; see `docs/VERIFICATION.md`). The Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
     )
     return "\n".join(lines)
 

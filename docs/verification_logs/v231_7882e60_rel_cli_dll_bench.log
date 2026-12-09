@@ -1,0 +1,20 @@
+=== CLI, DLL, Low==Ultra, Budgets & Bench on 7882e60 ===
+OK build\release\apps\game\islwe_game.exe : islwe_game 2.3.1
+OK build\release\apps\showcase\islwe_showcase.exe : islwe_showcase 2.3.1
+OK build\release\apps\editor\islwe_editor.exe : islwe_editor 2.3.1
+OK build\release\apps\headless\islwe_headless.exe : islwe_headless 2.3.1
+OK build\release\apps\worldtool\islwe_worldtool.exe : islwe_worldtool 2.3.1
+OK build\release\apps\mediagen\islwe_mediagen.exe : islwe_mediagen 2.3.1
+OK build\release\apps\assetc\islwe_assetc.exe : islwe_assetc 2.3.1
+OK build\release\apps\bench\islwe_bench.exe : islwe_bench 2.3.1
+OK build\release\apps\game\islwe_game.exe imports: ole32.dll, USER32.dll, XINPUT1_4.dll, vulkan-1.dll, WS2_32.dll, KERNEL32.dll, MSVCP140.dll, MSVCP140_ATOMIC_WAIT.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll, api-ms-win-crt-math-l1-1-0.dll, api-ms-win-crt-heap-l1-1-0.dll, api-ms-win-crt-stdio-l1-1-0.dll, api-ms-win-crt-filesystem-l1-1-0.dll, api-ms-win-crt-runtime-l1-1-0.dll, api-ms-win-crt-string-l1-1-0.dll, api-ms-win-crt-environment-l1-1-0.dll, api-ms-win-crt-convert-l1-1-0.dll, api-ms-win-crt-locale-l1-1-0.dll
+OK build\release\apps\headless\islwe_headless.exe imports: KERNEL32.dll, MSVCP140.dll, MSVCP140_ATOMIC_WAIT.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll, api-ms-win-crt-heap-l1-1-0.dll, api-ms-win-crt-stdio-l1-1-0.dll, api-ms-win-crt-filesystem-l1-1-0.dll, api-ms-win-crt-runtime-l1-1-0.dll, api-ms-win-crt-string-l1-1-0.dll, api-ms-win-crt-math-l1-1-0.dll, api-ms-win-crt-locale-l1-1-0.dll
+{"checkpoints_verified":9,"commands":163,"end_ticks":1000,"expected_final_hash":"90edb5974df25fa19c001291bef682477c54b7996f9745afe89f2a1841e8be0c","file":"build\\logs\\v231_7882e60_replay_low.json","final_hash":"90edb5974df25fa19c001291bef682477c54b7996f9745afe89f2a1841e8be0c","mode":"replay-file","ok":true,"preset":"default","steps_executed":20,"verified_hash_match":true}
+OK Low==Ultra replay: blake3=9266c6ec522baf226544bc4b1b612737f0b8401054189a5f6a54caaa38c71268 final=90edb5974df25fa19c001291bef682477c54b7996f9745afe89f2a1841e8be0c
+{"air_cells":119,"archetype":"Ancient Dungeon","cx":0,"cy":0,"cz":0,"depth_regime":"Epikarst & Vadose Threshold","gas_hazard":false,"grid_16x16":["################","################","####.###########","####..#..#######","###.........#.##","####........#.##","####........####","..............##","................","................","####........#...","###..........#..","###......##.####","#####....#######","####....########","#####...########"],"has_water":false,"mode":"slice","ok":true,"portals":"NSEWUD","rock_unit":"rock.basalt","seed_hex":"26207e51010000002a00000000000000","slice_y_mm":11800,"solid_cells":137,"water_cells":0}
+{"captured":false,"mode":"inspect-presentation","ok":true,"rendered":true,"vulkan_ok":true}
+{"digest":"04b7bad8d8b67f9d9025dd9c625b63b1befd651a2ccc566d303355f9ca7277d9","mode":"determinism-check","ok":true,"seed_hex":"26207e51010000002a00000000000000","single_vs_multi_sim_and_mesh_identical":true,"threads_tested":4}
+{"audio_underflows":0,"chunk_cache_mesh_bytes":36946848,"estimated_vram_bytes":36946848,"frames":20,"main_thread_mesh_stalls":0,"mode":"verify-budgets","ok":true,"quality_tier":"High","ram_budget_bytes":671088640,"ram_margin_bytes":563585024,"runs":3,"sim_budget_us":4000,"sim_margin_us":3072,"sim_threads":4,"sim_tick_avg_us":928,"vram_budget_bytes":536870912,"vram_margin_bytes":499924064,"working_set_bytes":107503616}
+verify-budgets exit=0
+{"audio_block_avg_us":28,"audio_budget_us":600,"audio_margin_us":572,"audio_underflows":0,"chunk_lod0_mesh_budget_us":85000,"chunk_lod0_mesh_enforced":true,"chunk_lod0_mesh_margin_us":-45012,"chunk_lod0_mesh_us":130012,"chunk_lod0_verts":12200,"estimated_vram_bytes":758664,"ok":false,"ram_budget_bytes":671088640,"runs":1,"sim_budget_us":4000,"sim_margin_us":3698,"sim_parallel_threads":7,"sim_parallel_tick_avg_us":387,"sim_tick_avg_us":302,"vram_budget_bytes":536870912,"working_set_bytes":10256384}
+islwe_bench exit=1
