@@ -242,6 +242,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto it = plans_.find(key); it != plans_.end()) {
             it->second->last_used_frame = cur_frame;
+            it->second->last_access_seq = ++plan_access_seq_;
             return it->second;
         }
     }
@@ -1144,6 +1145,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
 
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
+        plan->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
+        plan->last_access_seq = ++plan_access_seq_;
         plans_[key] = plan;
         if (!spawned_entity_chunks_.count(key)) {
             pending_spawn_chunks_.insert(key);

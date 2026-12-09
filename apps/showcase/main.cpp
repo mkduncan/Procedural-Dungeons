@@ -233,7 +233,7 @@ int main(int argc, char** argv) try {
     const WorldKey wk = derive_world_key(seed);
     runtime::InfiniteWorldStreamer streamer(
         seed, threads, rules.presentation.max_cached_chunk_meshes,
-        std::max<std::size_t>(320u, rules.presentation.max_cached_chunk_meshes * 3u));
+        std::max<std::size_t>(512u, rules.presentation.max_cached_chunk_meshes * 5u));
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
     streamer.teleport_to_chunk(chunk_res->x, chunk_res->y, chunk_res->z, lx, ly, lz, true);
     if (args.has("dx")) lx += static_cast<float>(*dx_res);

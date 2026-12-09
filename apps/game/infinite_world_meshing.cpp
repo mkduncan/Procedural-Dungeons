@@ -791,13 +791,16 @@ void InfiniteWorldStreamer::evict_lru_locked() {
 
     while (plans_.size() > max_cached_plans_) {
         auto victim = plans_.end();
+        std::int64_t victim_r = -1;
         for (auto it = plans_.begin(); it != plans_.end(); ++it) {
             const std::int64_t r =
                 std::max({std::llabs(it->first.x - origin_chunk_.x), std::llabs(it->first.y - origin_chunk_.y),
                           std::llabs(it->first.z - origin_chunk_.z)});
             if (r <= 1) continue;
-            if (victim == plans_.end() || it->second->last_used_frame < victim->second->last_used_frame) {
+            if (victim == plans_.end() || r > victim_r ||
+                (r == victim_r && it->second->last_access_seq < victim->second->last_access_seq)) {
                 victim = it;
+                victim_r = r;
             }
         }
         if (victim == plans_.end()) break;
@@ -1419,9 +1422,15 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                     }
                 }
                 auto next_vol = prev_vol ? prev_vol->clone() : std::make_shared<geometry::SparseChunkVolume>();
+                ChunkEvalAccelerator edit_accel;
+                edit_accel.build(
+                    world_key_, macro_shift_, nb,
+                    AabbMm{Vec3Mm{origin_mm.x - 256LL, origin_mm.y - 256LL, origin_mm.z - 256LL},
+                           Vec3Mm{origin_mm.x + kChunkExtentMm + 256LL, origin_mm.y + kChunkExtentMm + 256LL,
+                                  origin_mm.z + kChunkExtentMm + 256LL}});
                 next_vol->apply_edit(translated, [&](Vec3Mm local_mm) -> std::int64_t {
                     const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
-                    return static_cast<std::int64_t>(std::llround(eval_world_sdf_mm_exact(g_mm, nb)));
+                    return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d(g_mm)));
                 });
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 sparse_edits_[ec] = std::move(next_vol);

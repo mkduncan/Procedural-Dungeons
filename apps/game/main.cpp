@@ -1457,7 +1457,7 @@ int run_play(const tools::CliArgs& args) {
     JobSystem sim_jobs(sim_threads);
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
     runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap,
-                                            std::max<std::size_t>(320u, init_mesh_cap * 3u));
+                                            std::max<std::size_t>(512u, init_mesh_cap * 5u));
     streamer.set_attached_world(&w);
     if (recording_replay) {
         streamer.set_world_command_sink(

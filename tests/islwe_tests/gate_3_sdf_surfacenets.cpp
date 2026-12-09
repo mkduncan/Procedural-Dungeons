@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -3035,6 +3036,85 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     }
                     st_auth.set_attached_world(nullptr);
                 }
+            }
+        }
+
+        // 3.27 Regression: Plan-Cache LRU Self-Eviction Thrashing & High-Tier First-Tick Freeze
+        {
+            // A. Tight plan budget intra-frame LRU must never self-evict recently accessed chunks on frame ties.
+            {
+                runtime::InfiniteWorldStreamer st_tight(seed, 1u, 16u, 48u);
+                float tlx = 16.384f, tly = 12.4f, tlz = 16.384f;
+                st_tight.teleport_to_chunk(0, 0, 0, tlx, tly, tlz, false);
+                st_tight.flush_streaming();
+
+                // Fill cache to capacity with distant r=3 chunks first, then access an r=2 cluster (-2,1,-2)
+                // whose coordinates sit at the lexicographical front of std::map<ChunkCoord3D>.
+                for (std::int64_t dx = -3; dx <= 3; ++dx) {
+                    for (std::int64_t dz = -3; dz <= 3; ++dz) {
+                        if (std::llabs(dx) == 3 || std::llabs(dz) == 3) {
+                            (void)st_tight.ensure_plan(dx, 0, dz);
+                        }
+                    }
+                }
+                const std::array<ChunkCoord3D, 8> hot_r2 = {{
+                    {-2, 1, -2},
+                    {-2, 0, -2},
+                    {-2, 1, -1},
+                    {-1, 1, -2},
+                    {-2, -1, -2},
+                    {-2, 0, -1},
+                    {-1, 0, -2},
+                    {-2, -1, -1},
+                }};
+                for (const auto& hc : hot_r2) {
+                    (void)st_tight.ensure_plan(hc.x, hc.y, hc.z);
+                }
+                const std::uint64_t gen_before = st_tight.total_chunks_generated();
+                for (int pass = 0; pass < 3; ++pass) {
+                    for (const auto& hc : hot_r2) {
+                        (void)st_tight.ensure_plan(hc.x, hc.y, hc.z);
+                    }
+                }
+                const std::uint64_t thrash_rebuilds = st_tight.total_chunks_generated() - gen_before;
+                CHECK_MSG(thrash_rebuilds == 0u,
+                          "3.27A: intra-frame plan cache self-evicted hot r=2 chunks! rebuilds=" +
+                              std::to_string(thrash_rebuilds));
+            }
+
+            // B. High-tier (96 meshes) synchronous fill + step_living_entities must not thrash plans or freeze.
+            {
+                runtime::InfiniteWorldStreamer st_hi(seed, 1u, 96u, 320u);
+                float hlx = 16.384f, hly = 12.4f, hlz = 16.384f;
+                st_hi.teleport_to_chunk(0, 0, 0, hlx, hly, hlz, true);
+
+                runtime::FpsControllerState hctrl{};
+                const std::uint64_t gen_before = st_hi.total_chunks_generated();
+                const auto t0 = std::chrono::steady_clock::now();
+                for (int s = 0; s < 10; ++s) {
+                    st_hi.step_living_entities(hlx, hly, hlz, hctrl, 0.05f);
+                }
+                const auto elapsed_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                        .count();
+                const std::uint64_t gen_delta = st_hi.total_chunks_generated() - gen_before;
+                CHECK_MSG(gen_delta == 0u, "3.27B: High-tier step_living_entities thrashed ChunkPlan cache! rebuilds=" +
+                                               std::to_string(gen_delta));
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define ISLWE_TEST_UNDER_SANITIZER 1
+#endif
+#endif
+#if defined(ISLWE_SANITIZED_BUILD) || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define ISLWE_TEST_UNDER_SANITIZER 1
+#endif
+#if defined(NDEBUG) && !defined(ISLWE_TEST_UNDER_SANITIZER)
+                CHECK_MSG(elapsed_ms < 2500, "3.27B: High-tier 10x step_living_entities stalled too long! elapsed_ms=" +
+                                                 std::to_string(elapsed_ms));
+#else
+                (void)elapsed_ms;
+#endif
+#undef ISLWE_TEST_UNDER_SANITIZER
             }
         }
     }

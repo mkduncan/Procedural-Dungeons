@@ -357,6 +357,7 @@ struct ChunkPlan {
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
     std::uint64_t last_used_frame{0};
+    std::uint64_t last_access_seq{0};
 };
 
 // Sealed rock bulkhead cap closing an outer-frontier portal when its neighbor mesh isn't resident
@@ -906,6 +907,7 @@ private:
 
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;
+    std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
     std::map<ChunkCoord3D, bool> gate_open_states_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;

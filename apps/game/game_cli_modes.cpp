@@ -291,7 +291,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
         worker_cnt = static_cast<std::int64_t>(sim_jobs.worker_count());
         runtime::InfiniteWorldStreamer streamer(
             seed, threads, rules->presentation.max_cached_chunk_meshes,
-            std::max<std::size_t>(320u, rules->presentation.max_cached_chunk_meshes * 3u));
+            std::max<std::size_t>(512u, rules->presentation.max_cached_chunk_meshes * 5u));
         streamer.set_attached_world(&w);
         float lx = 16.384f, ly = 12.32f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
