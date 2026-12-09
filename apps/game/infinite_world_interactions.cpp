@@ -1228,9 +1228,10 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             const std::int64_t ceil_arch_loc_y_mm = static_cast<std::int64_t>(
                 std::llround(static_cast<double>(fl_ly + std::max(4.2f, hplan->hub_ry * 1.9f)) * 1000.0));
             const std::int64_t breakout_loc_y_mm =
-                is_ceiling_strike ? std::min<std::int64_t>(kChunkExtentMm - 1800LL, loc_mm.y + 1650LL)
-                                  : std::clamp<std::int64_t>(std::max(loc_mm.y + 1650LL, ceil_arch_loc_y_mm), 1800LL,
-                                                             kChunkExtentMm - 1800LL);
+                is_ceiling_strike
+                    ? std::min<std::int64_t>(kChunkExtentMm - 1800LL, loc_mm.y + 1650LL)
+                    : std::clamp<std::int64_t>(std::max<std::int64_t>(loc_mm.y + 1650LL, ceil_arch_loc_y_mm), 1800LL,
+                                               kChunkExtentMm - 1800LL);
 
             geometry::SdfEditDelta breakout{};
             breakout.kind = geometry::SdfEditKind::CarveSphere;
@@ -1285,9 +1286,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     spall.body.restitution_u16 = 16'384;
                     spall.body.friction_u16 = 39'321;
                     spall.body.cross_section_cm2 = 2'100;
-                    const std::int64_t spall_y_mm = is_ceiling_strike
-                                                        ? std::max(talus_g_mm.y + 450LL, breakout_world_y_mm - 650LL)
-                                                        : (talus_g_mm.y + 450LL);
+                    const std::int64_t spall_y_mm =
+                        is_ceiling_strike ? std::max<std::int64_t>(talus_g_mm.y + 450LL, breakout_world_y_mm - 650LL)
+                                          : (talus_g_mm.y + 450LL);
                     spall.body.pos_mm =
                         Vec3Mm{g_mm.x + (bi == 0 ? -420LL : 420LL), spall_y_mm + static_cast<std::int64_t>(bi) * 320LL,
                                g_mm.z + (bi == 0 ? 320LL : -320LL)};
