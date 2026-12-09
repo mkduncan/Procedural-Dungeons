@@ -477,7 +477,12 @@ struct FpsControllerState {
     std::int64_t combat_clock_ms{0};
     bool pending_melee_strike{false};
     bool pending_strike_hit_delivered{false};
+    bool queued_melee_swing{false};
     float pending_strike_dx{0.0f}, pending_strike_dy{0.0f}, pending_strike_dz{-1.0f};
+    bool has_completed_melee_result{false};
+    bool completed_melee_hit_enemy{false};
+    bool completed_melee_defeated_enemy{false};
+    std::string completed_melee_report;
 
     std::uint32_t collected_artifacts{0};
     std::uint32_t collected_maps{0};

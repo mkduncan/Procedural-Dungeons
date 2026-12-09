@@ -94,6 +94,13 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.is_dead = false;
     ctrl.death_timer_s = 0.0f;
     ctrl.just_respawned_this_frame = true;
+    ctrl.pending_melee_strike = false;
+    ctrl.pending_strike_hit_delivered = false;
+    ctrl.queued_melee_swing = false;
+    ctrl.has_completed_melee_result = false;
+    ctrl.completed_melee_hit_enemy = false;
+    ctrl.completed_melee_defeated_enemy = false;
+    ctrl.completed_melee_report.clear();
 
     // Reset authoritative millimetre character body on respawn
     auth_char_body_.stamina_ms = 10'000;
@@ -191,12 +198,32 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.combat_clock_ms += dt_ms;
     }
     physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, false);
+    if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Idle && ctrl.queued_melee_swing) {
+        ctrl.queued_melee_swing = false;
+        ctrl.hammer_swing_phase = 1.0f;
+        ctrl.pending_melee_strike = true;
+        ctrl.pending_strike_hit_delivered = false;
+        physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, true);
+    }
     if (ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc && ctrl.pending_melee_strike &&
         !ctrl.pending_strike_hit_delivered) {
-        ctrl.pending_strike_hit_delivered = true;
         ctrl.pending_melee_strike = false;
-        (void)strike_survey_hammer(lx_m, ly_m, lz_m, ctrl.pending_strike_dx, ctrl.pending_strike_dy,
-                                   ctrl.pending_strike_dz, false, ctrl);
+        float sdx = ctrl.pending_strike_dx;
+        float sdy = ctrl.pending_strike_dy;
+        float sdz = ctrl.pending_strike_dz;
+        if (look_pitch_rad != 0.0f || look_yaw_rad != 0.0f) {
+            sdx = det_sin_f(look_yaw_rad) * det_cos_f(look_pitch_rad);
+            sdy = det_sin_f(look_pitch_rad);
+            sdz = -det_cos_f(look_yaw_rad) * det_cos_f(look_pitch_rad);
+        }
+        const auto hr = strike_survey_hammer(lx_m, ly_m, lz_m, sdx, sdy, sdz, false, ctrl);
+        ctrl.pending_strike_hit_delivered = true;
+        if (hr.hit_enemy || hr.hit_prop || !hr.report.empty()) {
+            ctrl.has_completed_melee_result = true;
+            ctrl.completed_melee_hit_enemy = hr.hit_enemy;
+            ctrl.completed_melee_defeated_enemy = hr.defeated_enemy;
+            ctrl.completed_melee_report = hr.report;
+        }
     } else if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Idle ||
                ctrl.hammer_combat_state.phase == physics::CombatPhase::Recovery) {
         ctrl.pending_melee_strike = false;

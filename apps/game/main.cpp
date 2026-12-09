@@ -625,7 +625,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
         }
     }
 
-    const bool mouse_hammer = in.mouse_captured && game::is_mouse_button_pressed(in, bind.mouse_btn_hammer);
+    const bool mouse_hammer = game::is_mouse_button_pressed(in, bind.mouse_btn_hammer);
     if (in.keys_pressed[bind.key_hammer] || mouse_hammer || in.keys_pressed[bind.key_excavate]) {
         const bool excavate = in.keys_pressed[bind.key_excavate];
         const auto hr =
@@ -947,6 +947,19 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
     const auto& pres = w.Omega.rules.presentation;
 
     streamer.sync_world_edits_from_dcal(w, false);
+
+    if (st.fps_ctrl.has_completed_melee_result) {
+        st.fps_ctrl.has_completed_melee_result = false;
+        if (!st.fps_ctrl.completed_melee_report.empty()) {
+            st.push_caption(st.fps_ctrl.completed_melee_report);
+        }
+        if (st.fps_ctrl.completed_melee_hit_enemy) {
+            mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.hard_impact, 0.90f, 0.0f, lp_cut);
+            if (st.fps_ctrl.completed_melee_defeated_enemy) {
+                mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.stalker_roar, 0.72f, 0.0f, lp_cut);
+            }
+        }
+    }
 
     float proj_imp = 0.0f;
     bool proj_splash = false;

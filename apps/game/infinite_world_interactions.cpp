@@ -775,24 +775,124 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     const ChunkCoord3D cur_origin = origin_chunk();
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
 
-    // 1. Close-quarters melee combat strike against HostilePredator — strictly gated on CombatPhase::ActiveArc (AP5-B7)
-    if (!excavate_rock) {
+    // Terrain-only acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1).
+    // Uses pure terrain SDF (never dynamic entity colliders) so creatures are never mistaken for rock faces,
+    // and we know exact wall occlusion distance before evaluating melee combat & excavation reach.
+    const Vec3Mm probe_origin_mm{static_cast<std::int64_t>(std::llround(cam_lx * 1000.0)),
+                                 static_cast<std::int64_t>(std::llround(cam_ly * 1000.0)),
+                                 static_cast<std::int64_t>(std::llround(cam_lz * 1000.0))};
+    const Vec3Mm probe_dir_q16{static_cast<std::int64_t>(std::llround(ux * 65536.0)),
+                               static_cast<std::int64_t>(std::llround(uy * 65536.0)),
+                               static_cast<std::int64_t>(std::llround(uz * 65536.0))};
+    auto probe_sdf_mm = [&](Vec3Mm p_mm) -> std::int64_t {
+        const float d = eval_local_sdf(static_cast<float>(p_mm.x) * 0.001f, static_cast<float>(p_mm.y) * 0.001f,
+                                       static_cast<float>(p_mm.z) * 0.001f);
+        return static_cast<std::int64_t>(std::llround(d * 1000.0f));
+    };
+    const auto echo_probe =
+        physics::PhysicsWorld::survey_hammer_echolocation_probe(probe_origin_mm, probe_dir_q16, probe_sdf_mm, 36'000LL);
+    const float first_hit_t = echo_probe.hit_surface ? (static_cast<float>(echo_probe.distance_mm) * 0.001f) : -1.0f;
+
+    // 1. Close-quarters melee combat strike against HostilePredator & FaunaCreature — strictly gated on
+    //    CombatPhase::ActiveArc (AP5-B7). Evaluated BEFORE rock excavation so aiming at a spider/creature
+    //    (even when pressing R) strikes the creature instead of mining the cave wall behind it.
+    {
         bool melee_done = false;
         bool record_defeated = false;
         StableId defeated_id{};
         ChunkCoord3D defeated_chunk{};
         Vec3Mm defeated_pos_mm{};
+        bool apply_knockback = false;
+        StableId kb_id{};
+        Vec3Mm kb_start_mm{};
+        float kb_ux = 0.0f, kb_uz = 0.0f, kb_total_mm = 0.0f, kb_clear_m = 0.45f;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            for (auto& e : entities_) {
-                if (!e.active || e.kind != InteractiveKind::HostilePredator) continue;
-                const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
-                const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
-                const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
-                const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (dist > 3.25f || dist < 1e-3f) continue;
-                if ((dx * ux + dy * uy + dz * uz) / dist < 0.45f) continue;
+            const float max_melee_reach = excavate_rock ? 2.65f : 3.25f;
+            std::size_t best_idx = entities_.size();
+            float best_score = 1e9f;
+            float best_dist = 0.0f;
+            bool best_is_pred = false;
 
+            for (std::size_t ei = 0; ei < entities_.size(); ++ei) {
+                const auto& e = entities_[ei];
+                if (!e.active) continue;
+                const bool is_pred = (e.kind == InteractiveKind::HostilePredator);
+                const bool is_fauna = (e.kind == InteractiveKind::FaunaCreature);
+                if (!is_pred && !is_fauna) continue;
+
+                const float ex = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+                const float ey = static_cast<float>(e.pos_mm.y - player_mm.y) * 0.001f;
+                const float ez = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
+                const float y_bot = ey + (is_pred ? 0.08f : 0.0f);
+                const float y_top = ey + std::max(static_cast<float>(e.half_h_mm) * 0.002f, is_pred ? 1.05f : 0.65f);
+                const float y_mid = 0.5f * (y_bot + y_top);
+
+                // Closest approach between the player's aim ray P(t) and the creature's vertical body segment
+                const float h_den = ux * ux + uz * uz;
+                const float t_h =
+                    (h_den > 1e-4f) ? std::clamp((ex * ux + ez * uz) / h_den, 0.0f, max_melee_reach) : 0.0f;
+                const std::array<float, 4> cand_t = {
+                    t_h,
+                    std::clamp(ex * ux + y_bot * uy + ez * uz, 0.0f, max_melee_reach),
+                    std::clamp(ex * ux + y_mid * uy + ez * uz, 0.0f, max_melee_reach),
+                    std::clamp(ex * ux + y_top * uy + ez * uz, 0.0f, max_melee_reach),
+                };
+                float seg_dist = 1e9f;
+                float hit_t = 0.0f;
+                for (float ct : cand_t) {
+                    const float rx = ct * ux - ex;
+                    const float rz = ct * uz - ez;
+                    const float ry = ct * uy - std::clamp(ct * uy, y_bot, y_top);
+                    const float d = std::sqrt(rx * rx + ry * ry + rz * rz);
+                    if (d < seg_dist) {
+                        seg_dist = d;
+                        hit_t = ct;
+                    }
+                }
+
+                const float body_r = static_cast<float>(e.radius_mm) * 0.001f;
+                const float r_hit =
+                    excavate_rock ? (body_r + 0.14f) : std::max(is_pred ? 0.84f : 0.64f, body_r + 0.22f);
+                const float cdx = ex;
+                const float cdy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
+                const float cdz = ez;
+                const float cdist = std::sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
+                const float cdot = (cdist > 1e-3f) ? ((cdx * ux + cdy * uy + cdz * uz) / cdist) : -1.0f;
+
+                const bool ray_hit = (hit_t > 0.05f && hit_t <= max_melee_reach && seg_dist <= r_hit);
+                const bool arc_hit = (!excavate_rock && is_pred && cdist >= 1e-3f && cdist <= 3.25f && cdot >= 0.45f);
+                if (!ray_hit && !arc_hit) continue;
+
+                const float eff_t = ray_hit ? hit_t : cdist;
+                // Never strike through solid intervening rock walls, but always strike creatures in front of walls
+                if (first_hit_t >= 0.0f && eff_t > first_hit_t + (excavate_rock ? 0.15f : 0.40f)) continue;
+
+                const float score = eff_t + seg_dist * 0.35f;
+                if (best_idx == entities_.size() || (is_pred && !best_is_pred) ||
+                    (is_pred == best_is_pred && score < best_score)) {
+                    best_idx = ei;
+                    best_score = score;
+                    best_dist = eff_t;
+                    best_is_pred = is_pred;
+                }
+            }
+
+            if (best_idx < entities_.size()) {
+                auto& e = entities_[best_idx];
+                if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Recovery ||
+                    (ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc &&
+                     ctrl.pending_strike_hit_delivered)) {
+                    ctrl.queued_melee_swing = true;
+                    ctrl.pending_strike_dx = ux;
+                    ctrl.pending_strike_dy = uy;
+                    ctrl.pending_strike_dz = uz;
+                    out.pending_windup = true;
+                    out.distance_m = best_dist;
+                    out.echo_distance_m = best_dist;
+                    out.report = "[COMBAT] Recovering Survey Hammer — next strike queued against " + e.name + "...";
+                    return out;
+                }
                 if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
                     ctrl.pending_melee_strike = true;
                     ctrl.pending_strike_hit_delivered = false;
@@ -800,24 +900,51 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     ctrl.pending_strike_dy = uy;
                     ctrl.pending_strike_dz = uz;
                     out.pending_windup = true;
-                    out.distance_m = dist;
-                    out.echo_distance_m = dist;
+                    out.distance_m = best_dist;
+                    out.echo_distance_m = best_dist;
                     out.report = "[COMBAT] Winding up Survey Hammer strike against " + e.name + "...";
                     return out;
                 }
 
-                e.hp -= 42.0f;
+                const bool is_pred = (e.kind == InteractiveKind::HostilePredator);
+                const float dmg = is_pred ? 42.0f : 55.0f;
+                e.hp -= dmg;
                 e.windup_s = 0.0f;
                 e.combat_swing = physics::CombatSwingState{physics::CombatPhase::Idle, WorldTime{ctrl.combat_clock_ms},
                                                            550, 140, 860};
                 e.hit_delivered_this_arc = false;
                 e.attack_cooldown_s = 0.75f;
-                const float hdist = std::max(det_hypot_f(dx, dz), 1e-3f);
-                e.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>((dx / hdist) * 950.0f)));
-                e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>((dz / hdist) * 950.0f)));
+                const float kdx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+                const float kdz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
+                const float hdist = std::max(det_hypot_f(kdx, kdz), 1e-3f);
+                if (e.hp > 0.0f) {
+                    apply_knockback = true;
+                    kb_id = e.id;
+                    kb_start_mm = e.pos_mm;
+                    kb_ux = kdx / hdist;
+                    kb_uz = kdz / hdist;
+                    kb_total_mm = is_pred ? 950.0f : 520.0f;
+                    kb_clear_m = std::max(0.45f, static_cast<float>(e.radius_mm) * 0.001f);
+                }
+
+                // Emit impact sparks at creature carapace so melee strikes have clear visual feedback
+                for (int sk = 0; sk < 8 && spark_particles_.size() < 96u; ++sk) {
+                    const float a = static_cast<float>(sk) * 0.785f;
+                    SparkBurstParticle sp{};
+                    sp.pos_mm = Vec3Mm{e.pos_mm.x, e.pos_mm.y + std::max<std::int64_t>(e.half_h_mm, 320LL), e.pos_mm.z};
+                    sp.vx = -ux * 2.0f + det_cos_f(a) * 2.2f;
+                    sp.vy = 1.6f + static_cast<float>(sk & 1) * 1.3f;
+                    sp.vz = -uz * 2.0f + det_sin_f(a) * 2.2f;
+                    sp.life_s = sp.max_life_s = 0.38f;
+                    sp.r = 2.25f;
+                    sp.g = 0.85f;
+                    sp.b = 0.32f;
+                    spark_particles_.push_back(sp);
+                }
+
                 out.hit_enemy = true;
-                out.distance_m = dist;
-                out.echo_distance_m = dist;
+                out.distance_m = best_dist;
+                out.echo_distance_m = best_dist;
                 if (e.hp <= 0.0f) {
                     e.active = false;
                     out.defeated_enemy = true;
@@ -825,17 +952,49 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     defeated_id = e.id;
                     defeated_chunk = e.home_chunk;
                     defeated_pos_mm = e.pos_mm;
-                    ++ctrl.defeated_predators;
-                    ctrl.health_hp = std::min(100.0f, ctrl.health_hp + 15.0f);
-                    out.report = "[COMBAT] Defeated " + e.name + "! Salvaged chitin & restorative gland (+15 HP)!";
+                    if (is_pred) {
+                        ++ctrl.defeated_predators;
+                        ctrl.health_hp = std::min(100.0f, ctrl.health_hp + 15.0f);
+                        out.report = "[COMBAT] Defeated " + e.name + "! Salvaged chitin & restorative gland (+15 HP)!";
+                    } else {
+                        out.report = "[COMBAT] Struck down " + e.name + "!";
+                    }
                 } else {
-                    char cbuf[140];
-                    std::snprintf(cbuf, sizeof(cbuf), "[COMBAT] Struck %s with Survey Hammer! (Predator HP: %.0f/%.0f)",
+                    char cbuf[160];
+                    std::snprintf(cbuf, sizeof(cbuf),
+                                  is_pred ? "[COMBAT] Struck %s with Survey Hammer! (Predator HP: %.0f/%.0f)"
+                                          : "[COMBAT] Struck %s with Survey Hammer! (Creature HP: %.0f/%.0f)",
                                   e.name.c_str(), e.hp, e.max_hp);
                     out.report = cbuf;
                 }
                 melee_done = true;
-                break;
+            }
+        }
+        if (apply_knockback) {
+            // Clamp melee knockback against solid rock SDF so creatures are never shoved inside cave walls
+            Vec3Mm safe_mm = kb_start_mm;
+            for (int kstep = 1; kstep <= 4; ++kstep) {
+                const float frac = static_cast<float>(kstep) * 0.25f;
+                const Vec3Mm cand{kb_start_mm.x + static_cast<std::int64_t>(
+                                                      std::llround(static_cast<double>(kb_ux * kb_total_mm * frac))),
+                                  kb_start_mm.y,
+                                  kb_start_mm.z + static_cast<std::int64_t>(
+                                                      std::llround(static_cast<double>(kb_uz * kb_total_mm * frac)))};
+                if (eval_world_sdf_global_mm(Vec3Mm{cand.x, cand.y + 550LL, cand.z}) < -kb_clear_m) {
+                    safe_mm = cand;
+                } else {
+                    break;
+                }
+            }
+            if (safe_mm.x != kb_start_mm.x || safe_mm.z != kb_start_mm.z) {
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                for (auto& e : entities_) {
+                    if (e.id == kb_id && e.active) {
+                        e.pos_mm.x = safe_mm.x;
+                        e.pos_mm.z = safe_mm.z;
+                        break;
+                    }
+                }
             }
         }
         if (record_defeated && attached_world_ != nullptr) {
@@ -865,6 +1024,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist > 3.15f || dist < 1e-3f) continue;
             if ((dx * ux + dy * uy + dz * uz) / dist < 0.78f) continue;
+            if (first_hit_t >= 0.0f && dist > first_hit_t + 0.25f) continue;
 
             const Vec3Mm imp_mN_s{static_cast<std::int64_t>(ux * 26'000.0f),
                                   static_cast<std::int64_t>(std::max(7'500.0f, uy * 18'000.0f + 8'500.0f)),
@@ -901,26 +1061,6 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
     }
 
-    // Authoritative acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1)
-    const Vec3Mm probe_origin_mm{static_cast<std::int64_t>(std::llround(cam_lx * 1000.0)),
-                                 static_cast<std::int64_t>(std::llround(cam_ly * 1000.0)),
-                                 static_cast<std::int64_t>(std::llround(cam_lz * 1000.0))};
-    const Vec3Mm probe_dir_q16{static_cast<std::int64_t>(std::llround(ux * 65536.0)),
-                               static_cast<std::int64_t>(std::llround(uy * 65536.0)),
-                               static_cast<std::int64_t>(std::llround(uz * 65536.0))};
-    std::uint16_t hit_mat = 0u;
-    auto probe_sdf_mm = [&](Vec3Mm p_mm) -> std::int64_t {
-        std::uint16_t m = 0u;
-        const float d =
-            eval_local_collision_sdf(static_cast<float>(p_mm.x) * 0.001f, static_cast<float>(p_mm.y) * 0.001f,
-                                     static_cast<float>(p_mm.z) * 0.001f, &m, nullptr);
-        if (d >= 0.0f) hit_mat = m;
-        return static_cast<std::int64_t>(std::llround(d * 1000.0f));
-    };
-    const auto echo_probe =
-        physics::PhysicsWorld::survey_hammer_echolocation_probe(probe_origin_mm, probe_dir_q16, probe_sdf_mm, 36'000LL);
-    const float first_hit_t = echo_probe.hit_surface ? (static_cast<float>(echo_probe.distance_mm) * 0.001f) : -1.0f;
-
     if (first_hit_t < 0.0f) {
         out.echo_distance_m = 34.0f;
         out.report = "[ECHO] Deep abyssal void ahead (>34 m echo)";
@@ -928,12 +1068,33 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     }
 
     out.echo_distance_m = first_hit_t;
-    if (first_hit_t > 3.3f) {
+    constexpr float kExcavateReachM = 2.85f;
+    constexpr float kTapReachM = 3.30f;
+    if (excavate_rock && first_hit_t > kExcavateReachM) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "[EXCAVATE] Rock face is %.1f m away — step within %.1f m to mine!",
+                      first_hit_t, kExcavateReachM);
+        out.report = buf;
+        return out;
+    }
+    if (!excavate_rock && first_hit_t > kTapReachM) {
         char buf[128];
         std::snprintf(buf, sizeof(buf), "[ECHO] Hammer impulse reflected off rock at %.1f m (%.1f ms)", first_hit_t,
                       (2.0f * first_hit_t / 343.0f) * 1000.0f);
         out.report = buf;
         return out;
+    }
+
+    const float hit_lx = cam_lx + ux * first_hit_t;
+    const float hit_ly = cam_ly + uy * first_hit_t;
+    const float hit_lz = cam_lz + uz * first_hit_t;
+    const Vec3Mm hit_g_mm = chunk_local_f_to_mm(cur_origin, hit_lx, hit_ly, hit_lz);
+    std::uint16_t hit_mat = 0u;
+    {
+        const auto hnb =
+            gather_neighbors_3x3x3(floor_div(hit_g_mm.x, kChunkExtentMm), floor_div(hit_g_mm.y, kChunkExtentMm),
+                                   floor_div(hit_g_mm.z, kChunkExtentMm));
+        (void)eval_world_sdf_mm_exact(hit_g_mm, hnb, &hit_mat);
     }
 
     out.hit_rock = true;
@@ -983,8 +1144,14 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     }
 
     if (excavate_rock) {
-        const Vec3Mm g_mm = chunk_local_f_to_mm(cur_origin, cam_lx + ux * first_hit_t, cam_ly + uy * first_hit_t,
-                                                cam_lz + uz * first_hit_t);
+        const Vec3Mm g_mm = hit_g_mm;
+
+        // Outward terrain surface normal before carving (+Y = upward floor, -Y = overhead ceiling, ~0 = wall)
+        const auto hit_n = eval_local_sdf_grad(hit_lx, hit_ly, hit_lz);
+        const float hit_ny = hit_n[1];
+        const bool is_floor_strike = (hit_ny > 0.45f) || (g_mm.y < player_mm.y - 950LL && uy < -0.45f);
+        const bool is_ceiling_strike = (hit_ny < -0.45f) || (g_mm.y > player_mm.y + 300LL && uy > 0.35f);
+
         const ChunkCoord3D hc{floor_div(g_mm.x, kChunkExtentMm), floor_div(g_mm.y, kChunkExtentMm),
                               floor_div(g_mm.z, kChunkExtentMm)};
         const Vec3Mm loc_mm{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
@@ -1022,11 +1189,13 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         const float base_sf =
             std::clamp(1.12f + (static_cast<float>(hplan->geo.effective_gsi) - 35.0f) * 0.038f, 1.08f, 3.80f);
         bool do_collapse = false;
+        bool collapse_hit_player = false;
+        float collapse_dmg_dealt = 0.0f;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
             const std::uint32_t bores = ++chunk_excavations_[hc];
             const std::uint32_t shored = chunk_shoring_count_.count(hc) ? chunk_shoring_count_.at(hc) : 0u;
-            const bool already_col = chunk_collapsed_.count(hc) ? chunk_collapsed_[hc] : false;
+            bool already_col = chunk_collapsed_.count(hc) ? chunk_collapsed_[hc] : false;
             out.post_strike_sf =
                 already_col
                     ? (1.85f + static_cast<float>(shored) * 0.60f)
@@ -1034,8 +1203,13 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
             if (attached_world_ != nullptr) {
                 for (const auto& sp : attached_world_->Rho.spans) {
                     if (sp.chunk == hc) {
-                        out.post_strike_sf =
-                            std::min(out.post_strike_sf, static_cast<float>(sp.safety_factor_q16) / 65536.0f);
+                        if (sp.collapsed) {
+                            already_col = true;
+                            chunk_collapsed_[hc] = true;
+                        } else if (!is_floor_strike || bores >= 2u) {
+                            out.post_strike_sf =
+                                std::min(out.post_strike_sf, static_cast<float>(sp.safety_factor_q16) / 65536.0f);
+                        }
                         break;
                     }
                 }
@@ -1049,16 +1223,22 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
 
         if (do_collapse) {
+            const auto hit_hlp = mm_to_chunk_local_f(g_mm, hc);
+            const float fl_ly = eval_chamber_floor_ly(*hplan, hit_hlp[0], hit_hlp[2]);
+            const std::int64_t ceil_arch_loc_y_mm = static_cast<std::int64_t>(
+                std::llround(static_cast<double>(fl_ly + std::max(4.2f, hplan->hub_ry * 1.9f)) * 1000.0));
+            const std::int64_t breakout_loc_y_mm =
+                is_ceiling_strike ? std::min<std::int64_t>(kChunkExtentMm - 1800LL, loc_mm.y + 1650LL)
+                                  : std::clamp<std::int64_t>(std::max(loc_mm.y + 1650LL, ceil_arch_loc_y_mm), 1800LL,
+                                                             kChunkExtentMm - 1800LL);
+
             geometry::SdfEditDelta breakout{};
             breakout.kind = geometry::SdfEditKind::CarveSphere;
-            breakout.local_center_mm =
-                Vec3Mm{loc_mm.x, std::min<std::int64_t>(kChunkExtentMm - 1800, loc_mm.y + 1650), loc_mm.z};
+            breakout.local_center_mm = Vec3Mm{loc_mm.x, breakout_loc_y_mm, loc_mm.z};
             breakout.radius_mm = 1650;
             breakout.tick = carve.tick;
             apply_chunk_edit(hc, breakout);
 
-            const auto hit_hlp = mm_to_chunk_local_f(g_mm, hc);
-            const float fl_ly = eval_chamber_floor_ly(*hplan, hit_hlp[0], hit_hlp[2]);
             const Vec3Mm talus_g_mm = chunk_local_f_to_mm(hc, hit_hlp[0], fl_ly, hit_hlp[2]);
 
             // Paired volume-conserved DepositTalus floor scree recorded into Dcal alongside CarveSphere (AP2-B7,
@@ -1088,6 +1268,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
                 }
             }
+            const std::int64_t breakout_world_y_mm = hc.y * kChunkExtentMm + breakout.local_center_mm.y;
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 talus_mounds_.push_back(TalusMound{hc, talus_g_mm, 1350LL});
@@ -1104,18 +1285,31 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     spall.body.restitution_u16 = 16'384;
                     spall.body.friction_u16 = 39'321;
                     spall.body.cross_section_cm2 = 2'100;
-                    spall.body.pos_mm = Vec3Mm{g_mm.x + (bi == 0 ? -420LL : 420LL),
-                                               g_mm.y + 950LL + static_cast<std::int64_t>(bi) * 380LL,
-                                               g_mm.z + (bi == 0 ? 320LL : -320LL)};
+                    const std::int64_t spall_y_mm = is_ceiling_strike
+                                                        ? std::max(talus_g_mm.y + 450LL, breakout_world_y_mm - 650LL)
+                                                        : (talus_g_mm.y + 450LL);
+                    spall.body.pos_mm =
+                        Vec3Mm{g_mm.x + (bi == 0 ? -420LL : 420LL), spall_y_mm + static_cast<std::int64_t>(bi) * 320LL,
+                               g_mm.z + (bi == 0 ? 320LL : -320LL)};
                     spall.body.prev_pos_mm = spall.body.pos_mm;
                     physics_props_.push_back(spall);
                 }
             }
-            if (first_hit_t < 3.6f) {
-                apply_player_damage(ctrl, 24.0f, "Hoek-Brown roof arch spall collapse");
+            // Falling stone ONLY strikes the player when overhead ceiling rock collapses directly above the player's
+            // horizontal footprint — never from digging floors, breaking walls, or distant ceiling collapses.
+            const float horiz_dist_m = det_hypot_f(static_cast<float>(g_mm.x - player_mm.x) * 0.001f,
+                                                   static_cast<float>(g_mm.z - player_mm.z) * 0.001f);
+            const bool hit_by_overhead_rockfall =
+                is_ceiling_strike && (breakout_world_y_mm > player_mm.y + 150LL) && (horiz_dist_m < 1.25f);
+            if (hit_by_overhead_rockfall) {
+                collapse_dmg_dealt = std::clamp(24.0f * (1.0f - horiz_dist_m / 1.50f), 8.0f, 24.0f);
+                apply_player_damage(ctrl, collapse_dmg_dealt, "Hoek-Brown roof arch spall collapse");
                 ctrl.stagger_timer_s = 0.55f;
                 ctrl.camera_dip_vel += 3.6f;
                 ctrl.camera_roll_rad = 0.15f;
+                collapse_hit_player = true;
+            } else {
+                ctrl.camera_dip_vel += 0.85f;
             }
         }
 
@@ -1141,8 +1335,17 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         }
         out.carved_voxel = true;
         if (out.triggered_collapse) {
-            out.report =
-                "[COLLAPSE!] Over-mining dropped Hoek-Brown SF < 1.0 — roof caved into breakout arch & talus mound!";
+            if (collapse_hit_player) {
+                char cbuf[160];
+                std::snprintf(
+                    cbuf, sizeof(cbuf),
+                    "[COLLAPSE!] Overhead Hoek-Brown roof arch caved onto you (-%.0f HP)! Step back or shore!",
+                    collapse_dmg_dealt);
+                out.report = cbuf;
+            } else {
+                out.report = "[COLLAPSE!] Over-mining dropped Hoek-Brown SF < 1.0 — roof arch caved into talus rubble "
+                             "ahead (you stayed clear)!";
+            }
         } else if (out.post_strike_sf < 1.30f) {
             char sbuf[160];
             std::snprintf(sbuf, sizeof(sbuf),

@@ -3117,6 +3117,241 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 #undef ISLWE_TEST_UNDER_SANITIZER
             }
         }
+
+        // 3.28 Regression: Physically Accurate Rockfall Damage (No Bogus Floor/Wall/Distant Rockfall),
+        //      Hammer Reach Cap, and Killable Arachnids & Cave Fauna (Live Windup + Recovery Queue + R Priority)
+        {
+            // A. Mining reach cap (>2.85 m refused) + floor & side-wall over-mining collapses deal ZERO player damage.
+            {
+                runtime::InfiniteWorldStreamer st_rf(seed, 1u, 16u, 320u);
+                float rlx = 16.384f, rly = 12.4f, rlz = 16.384f;
+                st_rf.teleport_to_chunk(1, 0, 0, rlx, rly, rlz, false);
+                st_rf.flush_streaming();
+                const auto p1 = st_rf.ensure_plan(1, 0, 0);
+                runtime::FpsControllerState fctrl{};
+
+                // Distant wall (> 2.85 m away from chamber center) must NOT be excavated at a distance.
+                const auto hr_far = st_rf.strike_survey_hammer(p1->hub_lx, p1->floor_ly + 1.68f, p1->hub_lz, 1.0f, 0.0f,
+                                                               0.0f, true, fctrl);
+                CHECK_MSG(!hr_far.carved_voxel && fctrl.health_hp == 100.0f,
+                          "3.28A: Excavate carved distant rock beyond 2.85 m reach or damaged player! dist=" +
+                              std::to_string(hr_far.distance_m) + " hp=" + std::to_string(fctrl.health_hp));
+
+                // Repeated floor excavation until Hoek-Brown collapse must deal ZERO falling-stone damage.
+                bool floor_col = false;
+                for (int b = 0; b < 10 && !floor_col; ++b) {
+                    const float ang = static_cast<float>(b) * 0.42f;
+                    const auto hr =
+                        st_rf.strike_survey_hammer(p1->hub_lx, p1->floor_ly + 1.55f, p1->hub_lz, std::cos(ang) * 0.55f,
+                                                   -0.82f, std::sin(ang) * 0.55f, true, fctrl);
+                    if (hr.triggered_collapse) floor_col = true;
+                }
+                CHECK_MSG(floor_col && fctrl.health_hp == 100.0f,
+                          "3.28A: Floor excavation collapse must deal 0 falling-stone damage! col=" +
+                              std::to_string(floor_col ? 1 : 0) + " hp=" + std::to_string(fctrl.health_hp));
+
+                // Side-wall excavation until collapse in (0, 0, 0) must also deal ZERO falling-stone damage.
+                st_rf.teleport_to_chunk(0, 0, 0, rlx, rly, rlz, false);
+                st_rf.flush_streaming();
+                const auto p0_w = st_rf.ensure_plan(0, 0, 0);
+                const float wdx = 0.70710678f, wdz = -0.70710678f;
+                float wx = p0_w->hub_lx, wy = p0_w->floor_ly + 1.55f, wz = p0_w->hub_lz;
+                for (int s = 0; s < 45; ++s) {
+                    if (st_rf.eval_local_sdf(wx + wdx * 1.4f, wy, wz + wdz * 1.4f) > 0.05f) break;
+                    wx += wdx * 0.35f;
+                    wz += wdz * 0.35f;
+                }
+                runtime::FpsControllerState wctrl{};
+                bool wall_col = false;
+                for (int b = 0; b < 12 && !wall_col; ++b) {
+                    const auto hr = st_rf.strike_survey_hammer(wx, wy, wz, wdx, 0.0f, wdz, true, wctrl);
+                    if (hr.triggered_collapse) wall_col = true;
+                    wx += wdx * 0.35f;
+                    wz += wdz * 0.35f;
+                }
+                CHECK_MSG(wall_col && wctrl.health_hp == 100.0f,
+                          "3.28A: Side-wall collapse must deal 0 falling-stone damage! col=" +
+                              std::to_string(wall_col ? 1 : 0) + " hp=" + std::to_string(wctrl.health_hp));
+            }
+
+            // B. Direct overhead ceiling collapse hurts player underneath (<1.25 m), while distant angled ceiling
+            //    collapse (>=1.5 m horizontally away) misses cleanly.
+            {
+                runtime::InfiniteWorldStreamer st_ceil(seed, 1u, 16u, 320u);
+                float clx = 16.384f, cly = 12.4f, clz = 16.384f;
+                st_ceil.teleport_to_chunk(1, 0, 0, clx, cly, clz, false);
+                st_ceil.flush_streaming();
+                const auto pc = st_ceil.ensure_plan(1, 0, 0);
+                // Scan upward from chamber center to find actual solid ceiling height
+                float ceil_y = pc->floor_ly + 3.0f;
+                for (float dy = 1.5f; dy <= 14.0f; dy += 0.15f) {
+                    if (st_ceil.eval_local_sdf(pc->hub_lx, pc->floor_ly + dy, pc->hub_lz) >= 0.0f) {
+                        ceil_y = pc->floor_ly + dy;
+                        break;
+                    }
+                }
+                // Stand safely offset horizontally (~1.65 m) and chip ceiling at an angle (within 2.85 m reach)
+                runtime::FpsControllerState safe_ctrl{};
+                bool safe_col = false;
+                for (int b = 0; b < 12 && !safe_col; ++b) {
+                    const float z_off = static_cast<float>(b - 5) * 0.65f;
+                    const auto hr = st_ceil.strike_survey_hammer(pc->hub_lx - 1.65f, ceil_y - 1.05f, pc->hub_lz + z_off,
+                                                                 0.80f, 0.60f, 0.0f, true, safe_ctrl);
+                    if (hr.triggered_collapse) safe_col = true;
+                }
+                CHECK_MSG(safe_col && safe_ctrl.health_hp == 100.0f,
+                          "3.28B: Distant angled ceiling collapse (>1.25m horiz) must not hurt player! col=" +
+                              std::to_string(safe_col ? 1 : 0) + " hp=" + std::to_string(safe_ctrl.health_hp));
+
+                // Now stand directly underneath the ceiling in a fresh streamer and mine straight up until collapse
+                runtime::InfiniteWorldStreamer st_under(seed, 1u, 16u, 320u);
+                st_under.teleport_to_chunk(1, 0, 0, clx, cly, clz, false);
+                st_under.flush_streaming();
+                runtime::FpsControllerState under_ctrl{};
+                bool under_col = false;
+                for (int b = 0; b < 12 && !under_col; ++b) {
+                    const float z_off = static_cast<float>(b - 5) * 0.75f;
+                    const auto hr = st_under.strike_survey_hammer(pc->hub_lx, ceil_y - 1.25f, pc->hub_lz + z_off, 0.0f,
+                                                                  1.0f, 0.0f, true, under_ctrl);
+                    if (hr.triggered_collapse) under_col = true;
+                }
+                CHECK_MSG(under_col && under_ctrl.health_hp < 100.0f,
+                          "3.28B: Overhead ceiling collapse directly above player must inflict falling-stone damage! "
+                          "col=" +
+                              std::to_string(under_col ? 1 : 0) + " hp=" + std::to_string(under_ctrl.health_hp));
+            }
+
+            // C. Venomous Abyssal Rock-Lurker spider & Troglomorphic Cave Cricket are reliably killable even when
+            //    aiming down at low body height, pressing R, using automatic Windup->ActiveArc, and queueing Recovery.
+            {
+                runtime::InfiniteWorldStreamer st_cb(seed, 1u, 16u, 320u);
+                float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+                st_cb.teleport_to_chunk(1, 0, 0, blx, bly, blz, false);
+                st_cb.flush_streaming();
+                runtime::WorldInteractiveEntity lurker{};
+                bool found_lurker = false;
+                for (const auto& e : st_cb.snapshot_entities()) {
+                    if (e.active && e.home_chunk == ChunkCoord3D{1, 0, 0} &&
+                        e.kind == runtime::InteractiveKind::HostilePredator) {
+                        lurker = e;
+                        found_lurker = true;
+                        break;
+                    }
+                }
+                CHECK_MSG(found_lurker, "3.28C: Expected Abyssal Rock-Lurker spider in chunk (1,0,0)");
+                if (found_lurker) {
+                    const float lkx = static_cast<float>(lurker.pos_mm.x - kChunkExtentMm) * 0.001f;
+                    const float lky = static_cast<float>(lurker.pos_mm.y) * 0.001f;
+                    const float lkz = static_cast<float>(lurker.pos_mm.z) * 0.001f;
+                    // Stand 1.75 m away at eye height, aiming down at the low arachnid body (+0.34 m above feet)
+                    float px_c = lkx - 1.75f, py_c = lky + 1.68f, pz_c = lkz;
+                    const float aim_dx = lkx - px_c;
+                    const float aim_dy = (lky + 0.34f) - py_c;
+                    const float aim_dz = lkz - pz_c;
+                    const float aim_yaw = std::atan2(aim_dx, -aim_dz);
+                    const float aim_pitch = std::atan2(aim_dy, std::hypot(aim_dx, aim_dz));
+
+                    runtime::FpsControllerState cctrl{};
+                    // Pressing R (excavate_rock=true) directly at the spider must engage melee, NOT carve stone!
+                    const auto hr_r = st_cb.strike_survey_hammer(px_c, py_c, pz_c, aim_dx, aim_dy, aim_dz, true, cctrl);
+                    CHECK_MSG(hr_r.pending_windup && !hr_r.carved_voxel && cctrl.health_hp == 100.0f,
+                              "3.28C: Pressing R on spider mined rock instead of engaging melee! report=" +
+                                  hr_r.report);
+
+                    // Advance step_fps_controller through Windup -> ActiveArc -> automatic melee hit & feedback!
+                    bool saw_auto_hit = false;
+                    for (int t = 0; t < 6; ++t) {
+                        st_cb.step_fps_controller(px_c, py_c, pz_c, cctrl, 0.0f, 0.0f, 0.0f, false, false, false, false,
+                                                  0.05f, aim_pitch, aim_yaw);
+                        if (cctrl.has_completed_melee_result && cctrl.completed_melee_hit_enemy) {
+                            saw_auto_hit = true;
+                            cctrl.has_completed_melee_result = false;
+                        }
+                    }
+                    CHECK_MSG(saw_auto_hit, "3.28C: Windup->ActiveArc failed to deliver automatic melee hit on spider");
+
+                    // Now re-aim at knocked-back predator during Recovery and queue follow-up strikes until defeated!
+                    float hp_after_hit1 = lurker.max_hp;
+                    for (const auto& e : st_cb.snapshot_entities()) {
+                        if (e.id == lurker.id) {
+                            hp_after_hit1 = e.hp;
+                            break;
+                        }
+                    }
+                    CHECK_MSG(hp_after_hit1 < lurker.max_hp - 35.0f,
+                              "3.28C: First auto-hit did not reduce predator HP! hp=" + std::to_string(hp_after_hit1));
+                    bool queued_followup_hit = false;
+                    for (int follow = 0; follow < 3 && cctrl.defeated_predators == 0u; ++follow) {
+                        for (const auto& e : st_cb.snapshot_entities()) {
+                            if (e.id == lurker.id && e.active) {
+                                const float nkx = static_cast<float>(e.pos_mm.x - kChunkExtentMm) * 0.001f;
+                                const float nky = static_cast<float>(e.pos_mm.y) * 0.001f;
+                                const float nkz = static_cast<float>(e.pos_mm.z) * 0.001f;
+                                px_c = nkx - 1.65f;
+                                py_c = nky + 1.68f;
+                                pz_c = nkz;
+                                st_cb.sync_authoritative_body_from_local(px_c, py_c, pz_c, cctrl);
+                                const float adx2 = nkx - px_c, ady2 = (nky + 0.34f) - py_c, adz2 = nkz - pz_c;
+                                const float ay2 = std::atan2(adx2, -adz2);
+                                const float ap2 = std::atan2(ady2, std::hypot(adx2, adz2));
+                                (void)st_cb.strike_survey_hammer(px_c, py_c, pz_c, adx2, ady2, adz2, false, cctrl);
+                                for (int t = 0; t < 14 && cctrl.defeated_predators == 0u; ++t) {
+                                    st_cb.step_fps_controller(px_c, py_c, pz_c, cctrl, 0.0f, 0.0f, 0.0f, false, false,
+                                                              false, false, 0.05f, ap2, ay2);
+                                    if (cctrl.has_completed_melee_result && cctrl.completed_melee_hit_enemy) {
+                                        if (follow == 0) queued_followup_hit = true;
+                                        cctrl.has_completed_melee_result = false;
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    CHECK_MSG(queued_followup_hit && cctrl.defeated_predators >= 1u,
+                              "3.28C: Queued Recovery follow-up swings failed to defeat predator (" + lurker.name +
+                                  ")! queued_hit=" + std::to_string(queued_followup_hit ? 1 : 0));
+                }
+
+                // Cave Fauna (Troglomorphic Cave Cricket in (0,0,0)) must also be strikeable & killable.
+                st_cb.teleport_to_chunk(0, 0, 0, blx, bly, blz, false);
+                st_cb.flush_streaming();
+                runtime::WorldInteractiveEntity fauna{};
+                bool found_fauna = false;
+                for (const auto& e : st_cb.snapshot_entities()) {
+                    if (e.active && e.home_chunk == ChunkCoord3D{0, 0, 0} &&
+                        e.kind == runtime::InteractiveKind::FaunaCreature && e.subtype == 3u) {
+                        fauna = e;
+                        found_fauna = true;
+                        break;
+                    }
+                }
+                CHECK_MSG(found_fauna, "3.28C: Expected Troglomorphic Cave Cricket in (0,0,0)");
+                if (found_fauna) {
+                    runtime::FpsControllerState fa_ctrl{};
+                    bool fauna_defeated = false;
+                    for (int swing = 0; swing < 3 && !fauna_defeated; ++swing) {
+                        for (const auto& e : st_cb.snapshot_entities()) {
+                            if (e.id == fauna.id && e.active) {
+                                const float fx = static_cast<float>(e.pos_mm.x) * 0.001f;
+                                const float fy = static_cast<float>(e.pos_mm.y) * 0.001f;
+                                const float fz = static_cast<float>(e.pos_mm.z) * 0.001f;
+                                const float ox = fx - 1.35f, oy = fy + 1.45f, oz = fz;
+                                const float adx = fx - ox, ady = (fy + 0.25f) - oy, adz = fz - oz;
+                                (void)st_cb.strike_survey_hammer(ox, oy, oz, adx, ady, adz, false, fa_ctrl);
+                                fa_ctrl.combat_clock_ms += 200;
+                                const auto hr = st_cb.strike_survey_hammer(ox, oy, oz, adx, ady, adz, false, fa_ctrl);
+                                if (hr.defeated_enemy) fauna_defeated = true;
+                                fa_ctrl.combat_clock_ms += 600;
+                                break;
+                            }
+                        }
+                    }
+                    CHECK_MSG(fauna_defeated,
+                              "3.28C: Troglomorphic Cave Cricket remained unkillable under Survey Hammer strikes!");
+                }
+            }
+        }
     }
 }
 
