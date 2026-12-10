@@ -308,51 +308,88 @@ def verify_conformance_rollup(repo_root: Path) -> list[str]:
     if not path.is_file():
         return ["docs/CONFORMANCE.md is missing"]
     text = path.read_text(encoding="utf-8")
+    spec_path = active_spec_path(repo_root)
+    spec_text = spec_path.read_text(encoding="utf-8") if spec_path.is_file() else ""
+
     rows: list[tuple[str, list[int]]] = []
     pat = re.compile(
-        r"^\| (Part A.*|Appendix \d|\*\*Total\*\*) \| [^|]+ \| "
+        r"^\| (Category [1-4]: [^|]+|\*\*Total\*\*) \| [^|]+ \| "
         r"\**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \| \**(\d+)\** \|$"
     )
-    allowed_statuses = {"verified", "implemented", "closed-spec", "owner-decision", "open"}
-    status_order = ["verified", "implemented", "closed-spec", "owner-decision", "open"]
+    allowed_statuses = {"verified", "implemented", "open", "hardware-gated", "deferred"}
+    status_order = ["verified", "implemented", "open", "hardware-gated", "deferred"]
     sec_counts: dict[str, dict[str, int]] = {}
+    sec_ids: dict[str, set[str]] = {}
     cur_sec: str | None = None
     errors: list[str] = []
+
     for idx, line in enumerate(text.splitlines(), start=1):
-        if line.startswith("## Part A"):
-            cur_sec = "Part A"
-        elif sm := re.match(r"^## (Appendix \d+)", line):
-            cur_sec = sm.group(1)
+        if sm := re.match(r"^## (Category [1-4]: .+)$", line):
+            cur_sec = sm.group(1).strip()
+            sec_counts.setdefault(cur_sec, {k: 0 for k in status_order})
+            sec_ids.setdefault(cur_sec, set())
+            continue
         m = pat.match(line)
         if m:
-            rows.append((m.group(1), [int(m.group(i)) for i in range(2, 8)]))
+            rows.append((m.group(1).strip(), [int(m.group(i)) for i in range(2, 8)]))
             continue
-        rm = re.match(r"^\|\s*(A-\d+|AP\d+-[^|]+)\s*\|[^|]+\|([^|]+)\|\s*`([^`]+)`\s*\|", line)
-        if rm:
-            st = rm.group(3)
-            if st not in allowed_statuses:
-                errors.append(
-                    f"docs/CONFORMANCE.md:{idx}: invalid Rule 17 status `{st}` "
-                    f"(allowed: {sorted(allowed_statuses)})"
-                )
-            elif cur_sec is not None:
-                wm = re.search(r"\(`(\d+)` items\)", rm.group(2))
-                w = int(wm.group(1)) if wm else 1
-                sec_counts.setdefault(cur_sec, {k: 0 for k in status_order})[st] += w
-    if len(rows) != 10:
-        errors.append(f"docs/CONFORMANCE.md expected 10 rollup rows, found {len(rows)}")
+        if cur_sec is not None:
+            rm = re.match(r"^\|\s*`([^`]+)`\s*\|[^|]+\|[^|]+\|[^|]+\|\s*`([^`]+)`\s*\|$", line)
+            if rm:
+                item_id, st = rm.group(1).strip(), rm.group(2).strip()
+                if st not in allowed_statuses:
+                    errors.append(
+                        f"docs/CONFORMANCE.md:{idx}: invalid 3.0.3 conformance status `{st}` "
+                        f"(allowed: {sorted(allowed_statuses)})"
+                    )
+                else:
+                    sec_counts[cur_sec][st] += 1
+                    sec_ids[cur_sec].add(item_id)
+
+    if len(rows) != 5:
+        errors.append(f"docs/CONFORMANCE.md expected 5 rollup rows (4 categories + Total), found {len(rows)}")
         return errors
+
     for name, nums in rows:
         if nums[0] != sum(nums[1:]):
             errors.append(f"docs/CONFORMANCE.md row '{name}' total {nums[0]} != sum({nums[1:]})")
-        sec_key = "Part A" if name.startswith("Part A") else (name if name.startswith("Appendix ") else None)
-        if sec_key and sec_key in sec_counts:
-            actual_vec = [sum(sec_counts[sec_key].values())] + [sec_counts[sec_key][k] for k in status_order]
-            if nums != actual_vec:
-                errors.append(f"docs/CONFORMANCE.md rollup '{name}' {nums} != row-summed {actual_vec}")
+        if name != "**Total**":
+            if name not in sec_counts:
+                errors.append(f"docs/CONFORMANCE.md rollup category '{name}' missing matching ## section")
+            else:
+                actual_vec = [sum(sec_counts[name].values())] + [sec_counts[name][k] for k in status_order]
+                if nums != actual_vec:
+                    errors.append(f"docs/CONFORMANCE.md rollup '{name}' {nums} != row-summed {actual_vec}")
+
     tot = [sum(r[1][i] for r in rows[:-1]) for i in range(6)]
     if tot != rows[-1][1]:
         errors.append(f"docs/CONFORMANCE.md Total row {rows[-1][1]} != column sum {tot}")
+
+    # Cross-check completeness against active SPECIFICATION.md (59 H2 sections, S01-S18, 36 ALG-*-v3)
+    if spec_text:
+        expected_h2 = {f"§{m}" for m in re.findall(r"^## (\d+\.\d+)\s+", spec_text, flags=re.M)}
+        cat1_ids = next((ids for k, ids in sec_ids.items() if k.startswith("Category 1:")), set())
+        if expected_h2 and cat1_ids != expected_h2:
+            errors.append(
+                f"docs/CONFORMANCE.md Category 1 sections mismatch vs {spec_path.name}: "
+                f"missing={sorted(expected_h2 - cat1_ids)[:5]} extra={sorted(cat1_ids - expected_h2)[:5]}"
+            )
+        expected_scenes = {f"S{i:02d}" for i in range(1, 19)}
+        cat3_ids = next((ids for k, ids in sec_ids.items() if k.startswith("Category 3:")), set())
+        if cat3_ids != expected_scenes:
+            errors.append(
+                f"docs/CONFORMANCE.md Category 3 scenes mismatch: missing={sorted(expected_scenes - cat3_ids)}"
+            )
+        if "## 16.6 " in spec_text and "# Appendix A" in spec_text:
+            p166 = spec_text[spec_text.index("## 16.6 ") : spec_text.index("# Appendix A")]
+            expected_algs = set(re.findall(r"^\|\s*`(ALG-[A-Z0-9-]+-v3)`\s*\|", p166, flags=re.M))
+            cat4_ids = next((ids for k, ids in sec_ids.items() if k.startswith("Category 4:")), set())
+            if cat4_ids != expected_algs:
+                errors.append(
+                    f"docs/CONFORMANCE.md Category 4 ALG-*-v3 mismatch: "
+                    f"missing={sorted(expected_algs - cat4_ids)[:5]} extra={sorted(cat4_ids - expected_algs)[:5]}"
+                )
+
     return errors
 
 

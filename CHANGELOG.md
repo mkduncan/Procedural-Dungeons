@@ -4,6 +4,14 @@ All notable changes to **Procedural-Dungeons (ISLWE)** are documented in this fi
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed (Milestone M1 — `ISLWE-MONO-SPEC-3.0.3` Completion & Swap)
+- Promoted the completed `ISLWE-MONO-SPEC-3.0.3` monolith into [`SPECIFICATION.md`](SPECIFICATION.md) (`SpecificationClosed`: Appendix A covers all 97 prior `v2.3.3` numbered headings plus `v2.2.1` parts/appendices; Appendix B has `0` open items) and moved both retired predecessor drafts out of the repository tree.
+- Reconciled Ring-0 / Ring-1 dependency policies, `120 kHz` timekeeping, solid-negative SDF (`D < 0`), `56`-byte `UPGX` / `86`-byte `FluxReceipt` headers, `124`-byte `EventStub`, Gate 1 `Q16.16` KAT vectors, all `36` `ALG-*-v3` contracts (§16.6), and external data pins (`third_party.lock.toml`, shader compiler lock, `cmudict`, Unicode 16.0.0 UCD / OFL Noto font subsets).
+- Updated [`scripts/sync_spec.py`](scripts/sync_spec.py) and [`scripts/verify_doc_counts.py`](scripts/verify_doc_counts.py) for `3.0.3` § citation resolution, §14.4/§14.5 verbatim sync, and 5-catalog validation (`12` rocks, `12` species, `18` goods, `12` recipes, `28` asset recipes), and repointed `§` citations across the repository.
+- Rebuilt [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) and aligned [`README.md`](README.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/STATUS.md`](docs/STATUS.md), and [`docs/VERIFICATION.md`](docs/VERIFICATION.md) with `ISLWE-MONO-SPEC-3.0.3`.
+
 ## [2.3.3] - 2026-12-10
 
 *(Verified on standard free GitHub Actions runners [`windows-2025`, `ubuntu-24.04`] — **9/9 `ci.yml` jobs green** on `f8709eb` in [Actions Run `48382526971`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48382526971) and [Actions Run `48379742877`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48379742877), `6,212/6,212` assertions across `1,639` check sites [`0` failures], and `70/70` golden hashes unchanged bit-for-bit across Windows MSVC, Linux GCC 14, and Linux Clang 18, plus final green CI and reproducible packaging on the exact `v2.3.3` commit. Recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
