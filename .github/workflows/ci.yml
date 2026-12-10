@@ -20,6 +20,7 @@ env:
   DETERMINISM_SEEDS: "42 108 777 2026 99999"
   VULKAN_SDK_VERSION: "1.4.363.1"
   VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  GLSLANG_VERSION: "16.7.0"
 
 jobs:
   format-and-tidy:
@@ -35,11 +36,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-format-18 clang-tidy-18 clang-18 libc++-18-dev libc++abi-18-dev \
-            ninja-build cmake libvulkan-dev libwayland-dev libwayland-bin \
-            wayland-protocols libxcb1-dev libasound2-dev glslang-tools python3
+            ninja-build cmake curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxcb1-dev libasound2-dev python3
           clang-format-18 --version
           clang-tidy-18 --version
           clang++-18 --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
       - name: Check hygiene, determinism lint, specification sync & documentation drift
         run: |
@@ -53,6 +70,8 @@ jobs:
 
       - name: Configure and generate SPIR-V / Wayland headers for clang-tidy-18
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
@@ -313,22 +332,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and glslangValidator
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-14 g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
             libwayland-dev libwayland-bin wayland-protocols weston \
-            libxcb1-dev libasound2-dev xvfb xauth glslang-tools python3
+            libxcb1-dev libasound2-dev xvfb xauth python3
           g++-14 --version
           cmake --version
           ninja --version
           wayland-scanner --version
           weston --version
-          glslangValidator --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
@@ -523,23 +559,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and glslangValidator
+      - name: Install Clang 18, libc++ 18, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, Weston, XCB, ALSA, Xvfb, and build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake \
+            clang-18 libc++-18-dev libc++abi-18-dev ninja-build cmake curl ca-certificates \
             libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
             libwayland-dev libwayland-bin wayland-protocols weston \
-            libxcb1-dev libasound2-dev xvfb xauth glslang-tools python3
+            libxcb1-dev libasound2-dev xvfb xauth python3
           clang++-18 --version
           cmake --version
           ninja --version
           wayland-scanner --version
           weston --version
-          glslangValidator --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
       - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
@@ -692,14 +745,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 llvm-18 lld-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev g++-14 \
-            ninja-build cmake libvulkan-dev mesa-vulkan-drivers \
+            ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
             libwayland-dev libwayland-bin wayland-protocols \
-            libxcb1-dev libasound2-dev glslang-tools
+            libxcb1-dev libasound2-dev
           clang++-18 --version
           ld.lld-18 --version
 
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
       - name: Configure and build full suite (including Wayland, XCB & Vulkan renderer) with ASan + UBSan
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           cmake --preset sanitizer \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
@@ -774,12 +845,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 llvm-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build cmake \
-            libvulkan-dev libwayland-dev libwayland-bin wayland-protocols \
-            libxcb1-dev libasound2-dev glslang-tools python3
+            curl ca-certificates libvulkan-dev libwayland-dev libwayland-bin wayland-protocols \
+            libxcb1-dev libasound2-dev python3
           clang++-18 --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
       - name: Configure and build full suite with ThreadSanitizer
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           cmake -B build/tsan -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-18 \
@@ -811,12 +900,30 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-14 g++-14 ninja-build cmake libvulkan-dev \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev \
             libwayland-dev libwayland-bin wayland-protocols \
-            libxcb1-dev libasound2-dev glslang-tools python3
+            libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
       - name: Build Dev, Release, Determinism, and Headless presets and verify golden hashes match
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           for preset in dev release determinism headless; do
             echo "=== Configuring & building preset: $preset ==="
             cmake --preset "$preset" \
@@ -875,9 +982,162 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  linux-arm64:
+    name: Linux ARM64 (GCC 14 Determinism)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, XCB, ALSA, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+          uname -m
+          g++-14 --version
+          cmake --version
+          ninja --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            CC=gcc-14 CXX=g++-14 bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Configure and build (Determinism preset with Wayland xdg-shell, XCB, ALSA & GPU tests)
+        run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON | tee cmake_configure_arm64.log
+          grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_arm64.log
+          grep -q "ISLWE Linux XCB backend enabled" cmake_configure_arm64.log
+          cmake --build --preset determinism
+
+      - name: Run full 8-gate CTest suite and golden hashes on Linux ARM64 (Mesa Lavapipe)
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          ctest --preset determinism --output-on-failure
+          ./build/determinism/tests/islwe_tests/islwe_tests | tee test_counts_arm64.log
+          python3 scripts/verify_doc_counts.py --test-log test_counts_arm64.log
+          python3 scripts/verify_golden_hashes.py --build-dir build/determinism
+
+      - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (ARM64)
+        run: |
+          HL="build/determinism/apps/headless/islwe_headless"
+          GM="build/determinism/apps/game/islwe_game"
+          BN="build/determinism/apps/bench/islwe_bench"
+          : > hashes-linux-arm64.txt
+          for s in $DETERMINISM_SEEDS; do
+            G="$("$HL" genesis --seed "$s" --years 200)"
+            S1="$("$HL" simulate --seed "$s" --ticks 40 --threads 1)"
+            S4="$("$HL" simulate --seed "$s" --ticks 40 --threads 4)"
+            if [ "$(printf '%s' "$S1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" != "$(printf '%s' "$S4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" ]; then
+              echo "1T vs 4T simulation mismatch on seed $s: $S1 vs $S4" >&2
+              exit 1
+            fi
+            H1="$("$HL" simulate-heavy --seed "$s" --ticks 80 --threads 1)"
+            H4="$("$HL" simulate-heavy --seed "$s" --ticks 80 --threads 4)"
+            if [ "$(printf '%s' "$H1" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" != "$(printf '%s' "$H4" | sed -E 's/"threads_used":[0-9]+/"threads_used":N/')" ]; then
+              echo "1T vs 4T simulate-heavy mismatch on seed $s: $H1 vs $H4" >&2
+              exit 1
+            fi
+            echo "SEED_${s}_GENESIS: $G" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_SIM40: $S1" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_SIM40_4T: $S4" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_SIMHEAVY80: $H1" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_SIMHEAVY80_4T: $H4" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_HEADLESS_GEOM: $("$HL" hash-geometry --seed "$s")" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_GAME_GEOM: $("$GM" --hash-geometry --seed "$s")" >> hashes-linux-arm64.txt
+            echo "SEED_${s}_AUDIO_MIX: $("$BN" --hash-audio --seed "$s")" >> hashes-linux-arm64.txt
+          done
+          cat hashes-linux-arm64.txt
+
+      - name: Upload ARM64 hashes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hashes-linux-arm64
+          retention-days: 7
+          path: hashes-linux-arm64.txt
+
+  verify-233-regressions:
+    name: Regression Guard (Revert 2.3.3 Fixes -> Expect 3.27 & 3.28 Fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install GCC 14, Ninja, and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake
+
+      - name: Revert 2.3.3 production fixes while retaining 3.27 and 3.28 regression tests
+        run: |
+          git checkout b3eb0b2^ -- \
+            apps/game/game_cli_modes.cpp \
+            apps/game/infinite_world_entities.cpp \
+            apps/game/infinite_world_interactions.cpp \
+            apps/game/infinite_world_meshing.cpp \
+            apps/game/infinite_world_physics.cpp \
+            apps/game/infinite_world_planning.cpp \
+            apps/game/infinite_world_scene.cpp \
+            apps/game/main.cpp \
+            apps/showcase/main.cpp
+
+      - name: Build headless islwe_tests against reverted 2.3.3 fixes
+        run: |
+          cmake -B build/revert-check -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/revert-check --target islwe_tests
+
+      - name: Run Gate 3 and assert both 3.27 and 3.28 fail
+        run: |
+          set +e
+          ./build/revert-check/tests/islwe_tests/islwe_tests --gate 3 | tee revert_gate3.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "ERROR: Gate 3 unexpectedly passed after reverting 2.3.3 fixes!" >&2
+            exit 1
+          fi
+          grep -Eq '3\.27[AB]:' revert_gate3.log
+          grep -Eq '3\.28[ABC]:' revert_gate3.log
+          {
+            echo "### Regression Guard Verified (Tests 3.27 & 3.28 Fail With 2.3.3 Fixes Reverted)"
+            echo ""
+            echo "Gate 3 exited with status \`$rc\` as expected:"
+            echo '```text'
+            grep -E '3\.2[78][ABC]:' revert_gate3.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   cross-compiler-determinism:
-    name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
-    needs: [windows-msvc, linux-gcc, linux-clang]
+    name: Cross-Compiler & Cross-Arch Determinism (MSVC vs GCC x64 vs Clang x64 vs GCC ARM64)
+    needs: [windows-msvc, linux-gcc, linux-clang, linux-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -899,24 +1159,34 @@ jobs:
           name: hashes-linux-clang
           path: hashes
 
-      - name: Compare simulation (1T & 4T, standard & heavy), geometry, and audio hashes byte-for-byte across MSVC, GCC, and Clang
+      - name: Download ARM64 hashes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hashes-linux-arm64
+          path: hashes
+
+      - name: Compare simulation (1T & 4T, standard & heavy), geometry, and audio hashes byte-for-byte across MSVC, GCC x64, Clang x64, and GCC ARM64
         run: |
           tr -d '\r' < hashes/hashes-windows-msvc.txt > hashes/msvc.norm
           tr -d '\r' < hashes/hashes-linux-gcc.txt  > hashes/gcc.norm
           tr -d '\r' < hashes/hashes-linux-clang.txt > hashes/clang.norm
+          tr -d '\r' < hashes/hashes-linux-arm64.txt > hashes/arm64.norm
 
-          echo "=== Diff: Windows MSVC vs Linux GCC ==="
+          echo "=== Diff: Windows MSVC vs Linux GCC x64 ==="
           diff -u hashes/msvc.norm hashes/gcc.norm
 
-          echo "=== Diff: Windows MSVC vs Linux Clang ==="
+          echo "=== Diff: Windows MSVC vs Linux Clang x64 ==="
           diff -u hashes/msvc.norm hashes/clang.norm
 
-          echo "ALL_THREE_COMPILERS_BIT_IDENTICAL"
+          echo "=== Diff: Windows MSVC vs Linux GCC ARM64 ==="
+          diff -u hashes/msvc.norm hashes/arm64.norm
+
+          echo "ALL_FOUR_TARGETS_BIT_IDENTICAL"
           {
             cat <<'EOF'
-          ### Cross-Compiler & Multi-Threaded Determinism Verified
+          ### Cross-Compiler, Cross-Arch & Multi-Threaded Determinism Verified
 
-          Windows MSVC, Linux GCC 14 (`libstdc++`), and Linux Clang 18 (`libc++`) produced bit-identical canonical world genesis, single- and 4-thread 40-tick simulation (`1T == 4T`), 80-tick multi-subsystem `simulate-heavy` (`1T == 4T` with coupled flood surges, 3D spatial gas grids, collapses, and 6-DOF rotational physics), causal SDF samples, QEF Surface Nets meshes (LOD 0, 1, 2), and 48 kHz offline audio mix hashes for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
+          Windows MSVC (x64), Linux GCC 14 (`libstdc++`, x64), Linux Clang 18 (`libc++`, x64), and Linux GCC 14 (`libstdc++`, ARM64) produced bit-identical canonical world genesis, single- and 4-thread 40-tick simulation (`1T == 4T`), 80-tick multi-subsystem `simulate-heavy` (`1T == 4T` with coupled flood surges, 3D spatial gas grids, collapses, and 6-DOF rotational physics), causal SDF samples, QEF Surface Nets meshes (LOD 0, 1, 2), and 48 kHz offline audio mix hashes for all five fixed seeds (`42`, `108`, `777`, `2026`, `99999`).
 
           ```text
           EOF

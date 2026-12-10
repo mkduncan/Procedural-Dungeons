@@ -13,6 +13,7 @@ permissions:
 env:
   VULKAN_SDK_VERSION: "1.4.363.1"
   VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+  GLSLANG_VERSION: "16.7.0"
 
 jobs:
   package-windows:
@@ -183,6 +184,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-x64
+          retention-days: 14
           path: |
             ${{ steps.pkg.outputs.zip }}
             SHA256SUMS-win64.txt
@@ -202,17 +204,35 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-14 g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers \
             libwayland-dev libwayland-bin wayland-protocols weston \
-            libxcb1-dev libasound2-dev xvfb xauth glslang-tools python3
+            libxcb1-dev libasound2-dev xvfb xauth python3
           g++-14 --version
           cmake --version
           ninja --version
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
       - name: Configure, build, and test Release preset (Gates 1-8 on Mesa Lavapipe)
         env:
           LP_NUM_THREADS: "2"
         run: |
+          test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
+          glslangValidator --version
           cmake --preset release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
@@ -259,6 +279,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-x64
+          retention-days: 14
           path: |
             dist-linux/${{ steps.pkg.outputs.tarball }}
             dist-linux/SHA256SUMS-linux-x64.txt

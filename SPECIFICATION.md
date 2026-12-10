@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.3` (Specification Closure — Reconciled Wire, Shader, Physics, and Persistence Contracts Edition)  
+**Version:** `3.0.4` (Upstream Linux Shader Compiler Pin Amendment)  
 **Date:** `2026-12-10`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -47,6 +47,8 @@
   2. **Build-Tool Shader Compiler Lock (§2.3.1):** Pinned offline GLSL 460 -> SPIR-V 1.6 compiler (`glslangValidator` / `glslc`) by version and SHA-256 (`LunarG Vulkan SDK 1.4.363.1` on Windows x64 + host `glslang-tools` package lock on Linux) with mandatory zero runtime linkage.
   3. **CMUdict G2P/Lexicon, Unicode 16.0.0 UCD & OFL Font Subsets (§15.4.1, §15.4.2, §15.5.2):** Pinned `cmusphinx/cmudict` (`BSD-2-Clause`) to replace the `744`-entry bootstrap lexicon in Phase 9; pinned Unicode 16.0.0 UCD files (`Unicode-3.0`) including verified `BidiTest.txt` / `BidiCharacterTest.txt` SHA-256 digests and `NormalizationTest.txt`; and specified deterministic embedded **Noto Sans** and **Noto Naskh Arabic** (`OFL-1.1`) glyph subsets under `assets/fonts/`.
   4. **Appendix A Exhaustive Closure & Empty Appendix B:** Replaced the Appendix A summary table with Table A.1 (all 97 numbered headings of prior `SPECIFICATION.md`) and Table A.2 (all 4 Parts, sections `0`–`98`, and Appendices `A`–`KQ` of `v2.2.1`); removed `OB-03`, leaving Appendix B empty (`0` open items).
+- **`3.0.4` (M1 CI Hardening — Upstream Linux `glslang` Pin Amendment):**
+  1. **Pinned Upstream Linux Shader Compiler (§1.4.1, §2.3.1):** Replaced the distro `glslang-tools` package reference on Linux x64 and ARM64 with upstream `KhronosGroup/glslang 16.7.0`, verified by SHA-256 via `scripts/install_pinned_glslang.sh` (`glslang-16.7.0-linux-x86_64-release.tar.gz` SHA-256 `d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c` on Linux x64; source archive `16.7.0.tar.gz` SHA-256 `68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e` built standalone on Linux ARM64). Appendix B remains empty (`0` open items).
 
 ---
 
@@ -214,6 +216,26 @@ sdk_or_package_version    = "LunarG Vulkan SDK 1.4.363.1"
 binary_or_installer_sha256 = "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
 linked_at_runtime         = false
 
+[[build_tool]]
+name                      = "glslangValidator"
+role                      = "offline_spirv_compiler"
+executable                = "glslangValidator"
+version_string            = "16.7.0"
+platform                  = "linux-x64"
+sdk_or_package_version    = "KhronosGroup/glslang 16.7.0 (glslang-16.7.0-linux-x86_64-release.tar.gz)"
+binary_or_installer_sha256 = "d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c"
+linked_at_runtime         = false
+
+[[build_tool]]
+name                      = "glslangValidator"
+role                      = "offline_spirv_compiler"
+executable                = "glslangValidator"
+version_string            = "16.7.0"
+platform                  = "linux-arm64"
+sdk_or_package_version    = "KhronosGroup/glslang 16.7.0 (tags/16.7.0.tar.gz)"
+binary_or_installer_sha256 = "68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e"
+linked_at_runtime         = false
+
 [[data_asset]]
 name                     = "ucd-16.0.0"
 category                 = "unicode_ucd"
@@ -319,7 +341,7 @@ islwe/
 
 The GLSL 460-to-SPIR-V compiler is strictly an **offline build tool** (`linked_at_runtime = false`) recorded by version and SHA-256 under `[[build_tool]]` in `third_party/third_party.lock.toml` and `build_manifest.json`:
 
-- **Pinned Toolchains:** Windows x64 builds pin `glslangValidator` from LunarG Vulkan SDK **`1.4.363.1`** (`installer SHA-256 c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a`, verifying `glslangValidator --version` before compile); Linux x64/ARM64 builds pin host `glslang-tools` (`glslangValidator` or `glslc` package version + binary SHA-256 recorded in the lockfile and CI provenance artifact).
+- **Pinned Toolchains:** Windows x64 builds pin `glslangValidator` / `glslc` from LunarG Vulkan SDK **`1.4.363.1`** (`installer SHA-256 c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a`, verifying `--version` before compile); Linux x64 and Linux ARM64 builds pin upstream **`KhronosGroup/glslang 16.7.0`** installed via `scripts/install_pinned_glslang.sh` (`glslang-16.7.0-linux-x86_64-release.tar.gz` SHA-256 `d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c` on Linux x64; `tags/16.7.0.tar.gz` SHA-256 `68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e` compiled standalone on Linux ARM64) instead of unpinned distro `glslang-tools`.
 - **Invocation & Zero Runtime Coupling:** `cmake/CompileSpirvHeader.cmake` invokes the offline compiler with `-V --target-env vulkan1.3 --quiet` (stripping source paths so generated `constexpr std::uint32_t kSpirv_<Name>[]` byte arrays are byte-identical across build directories), validates SPIR-V magic `0x07230203` + descriptor bindings, and fails configure/release packaging (`dumpbin`/`ldd` checks) if any runtime target links `glslang` or `shaderc`.
 
 ---
