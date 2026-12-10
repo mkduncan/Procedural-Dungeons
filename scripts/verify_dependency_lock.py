@@ -247,8 +247,46 @@ def verify_lockfile(repo_root: pathlib.Path, compute_only: bool) -> int:
         for e in errors:
             print(f"FAIL: {e}", file=sys.stderr)
         return 1
+
+    tools = data.get("build_tool", [])
+    tool_fields = (
+        "name",
+        "version",
+        "spdx_license",
+        "upstream_url",
+        "installer_script",
+        "linux_x86_64_release_sha256",
+        "source_tarball_sha256",
+        "linked_into_binaries",
+    )
+    for idx, tool in enumerate(tools):
+        for f in tool_fields:
+            if f not in tool:
+                errors.append(f"build_tool[{idx}]: missing required field '{f}'")
+        if errors:
+            continue
+        tname = tool["name"]
+        if tool["linked_into_binaries"] is not False:
+            errors.append(f"build_tool {tname}: linked_into_binaries must be false")
+        script_path = repo_root / tool["installer_script"]
+        if not script_path.is_file():
+            errors.append(f"build_tool {tname}: missing installer_script '{tool['installer_script']}'")
+            continue
+        script_txt = script_path.read_text(encoding="utf-8")
+        for key in ("version", "linux_x86_64_release_sha256", "source_tarball_sha256"):
+            val = str(tool[key])
+            if val not in script_txt:
+                errors.append(f"build_tool {tname}: {key} ('{val}') not found in {tool['installer_script']}")
+
+    if errors:
+        for e in errors:
+            print(f"FAIL: {e}", file=sys.stderr)
+        return 1
     if not compute_only:
-        print(f"OK: verified {len(deps)} third_party.lock.toml dependency entry/entries via BLAKE3-256.")
+        print(
+            f"OK: verified {len(deps)} dependency and {len(tools)} build_tool "
+            f"entry/entries in third_party.lock.toml."
+        )
     return 0
 
 

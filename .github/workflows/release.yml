@@ -164,6 +164,9 @@ jobs:
           foreach ($f in @("README.md", "LICENSE", "CHANGELOG.md")) {
             if (Test-Path $f) { Copy-Item $f -Destination "$stage\" }
           }
+          if (Test-Path "third_party\THIRD_PARTY_NOTICES.md") {
+            Copy-Item "third_party\THIRD_PARTY_NOTICES.md" -Destination "$stage\THIRD_PARTY_NOTICES.md"
+          }
           foreach ($d in @("docs\ARCHITECTURE.md", "docs\CONTROLS.md", "docs\STATUS.md", "docs\REPLAY_FORMAT.md")) {
             if (Test-Path $d) { Copy-Item $d -Destination "$stage\docs\" }
           }

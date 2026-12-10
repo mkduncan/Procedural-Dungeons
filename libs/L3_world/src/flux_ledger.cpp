@@ -211,8 +211,7 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             }
             std::int64_t next = 0LL;
             if (!checked_sub_i64(cur, r.amount, &next) || next < 0LL) {
-                return std::unexpected(
-                    Error{FailureKind::Overflow, "E_GATE_SUB_OVERFLOW", "Donor balance underflow"});
+                return std::unexpected(Error{FailureKind::Overflow, "E_GATE_SUB_OVERFLOW", "Donor balance underflow"});
             }
             staged_balances[fk] = next;
         } else {

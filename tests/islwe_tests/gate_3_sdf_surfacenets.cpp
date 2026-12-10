@@ -601,7 +601,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const auto hr = live_stream.strike_survey_hammer(hx, hy, hz, dx_w, 0.0f, dz_w, true, hctrl);
             CHECK_MSG(hr.hit_rock && hr.carved_voxel, "Survey hammer failed to excavate chamber rock wall");
             const float d_post = live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f);
-            CHECK_MSG(d_post > d_pre + 0.15f, "SparseChunkVolume SDF did not increase toward void after live excavation");
+            CHECK_MSG(d_post > d_pre + 0.15f,
+                      "SparseChunkVolume SDF did not increase toward void after live excavation");
 
             live_stream.throw_flare_or_stone(px, py, pz, 0.0f, 0.15f, -1.0f, true);
             float imp = 0.0f;
@@ -729,7 +730,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     p_sv->hub_lz + dir_z * ((dir_z != 0.0f) ? (p_sv->hub_rz * 0.78f + 0.44f) : ddz);
                 const float d_breach = live_stream.eval_local_sdf(mid_wall_x, probe_y, mid_wall_z);
                 CHECK_MSG(d_breach > 0.05f, "Excavating thin wall did not open breach into SecretHollowVault! d=" +
-                                                 std::to_string(d_breach));
+                                                std::to_string(d_breach));
 
                 // D. Anchor steel piton + taut guideline cord & inspect gyroscopic survey transit.
                 const float rev_x = (dir_x != 0.0f) ? -dir_x : 0.0f;
@@ -1302,7 +1303,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         CHECK(g_prune.evaluate_mm(n_plane, Vec3Mm{0, 1000, 0}) == 1000);
         CHECK(g_prune.evaluate_mm(n_torus, Vec3Mm{2500, 0, 0}) == 0);
-        CHECK(g_prune.evaluate_mm(n_cap, Vec3Mm{0, 0, 0}) == -500); // Scoped local floor at y=500 -> 0 - 500 = -500 (solid)
+        CHECK(g_prune.evaluate_mm(n_cap, Vec3Mm{0, 0, 0}) ==
+              -500); // Scoped local floor at y=500 -> 0 - 500 = -500 (solid)
         CHECK(g_prune.evaluate_mm(n_sub, Vec3Mm{4000, 0, 0}) == -500);
         CHECK(g_prune.evaluate_mm(n_smin, Vec3Mm{2000, 0, 0}) >= -1000);
         CHECK(g_prune.evaluate_mm(n_cmin, Vec3Mm{2000, 0, 0}) >= -1000);
@@ -1316,8 +1318,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const std::int64_t d_hex_v = g_prune.evaluate_mm(n_hex, Vec3Mm{0, 0, 2155});
         CHECK_MSG(d_hex_v <= -995 && d_hex_v >= -1005, "HexPrism vertex distance was " + std::to_string(d_hex_v));
 
-        // Adversarial Union pruning checks: Union(A, B) MUST ALWAYS equal exact max(eval(A), eval(B)) in solid-negative V3
-        // Case A: Oblate Ellipsoid(4000,1000,4000) vs decoy sphere at (6000,1500,0) (where d_ellip ~-1538 > d_decoy ~-1700)
+        // Adversarial Union pruning checks: Union(A, B) MUST ALWAYS equal exact max(eval(A), eval(B)) in solid-negative
+        // V3 Case A: Oblate Ellipsoid(4000,1000,4000) vs decoy sphere at (6000,1500,0) (where d_ellip ~-1538 > d_decoy
+        // ~-1700)
         const auto decoy_e = g_prune.add_sphere(Vec3Mm{6000, 1500, 1800}, 100);
         const auto u_ellip = g_prune.add_union(n_ellip, decoy_e);
         const Vec3Mm pe{6000, 1500, 0};
@@ -1630,8 +1633,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             const ChunkCoord3D c0{0, 0, 0};
             const auto p0 = sync_stream.ensure_plan(0, 0, 0);
-            const Vec3Mm probe_mm{5'000LL,
-                                  static_cast<std::int64_t>(std::llround((p0->floor_ly + 1.6f) * 1000.0)),
+            const Vec3Mm probe_mm{5'000LL, static_cast<std::int64_t>(std::llround((p0->floor_ly + 1.6f) * 1000.0)),
                                   5'000LL};
             const float d_before = sync_stream.eval_world_sdf_global_mm(probe_mm);
             CHECK_MSG(d_before < -0.5f, "probe_mm must start in solid rock");
@@ -1679,9 +1681,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             sync_stream.step_fps_controller(tlx, tly, tlz, db_ctrl, 0.0f, -1.0f, 0.0f, false, false, true, false,
                                             0.05f);
             const std::int32_t crouch_db = db_ctrl.footstep_db;
-            CHECK_MSG(stand_db == 44 && crouch_db == 32 && (stand_db - crouch_db) == 12,
-                      "Authoritative PhysicsWorld::move_character must drive stand=44 dB / crouch=32 dB (-12 dB) stand=" +
-                          std::to_string(stand_db) + " crouch=" + std::to_string(crouch_db));
+            CHECK_MSG(
+                stand_db == 44 && crouch_db == 32 && (stand_db - crouch_db) == 12,
+                "Authoritative PhysicsWorld::move_character must drive stand=44 dB / crouch=32 dB (-12 dB) stand=" +
+                    std::to_string(stand_db) + " crouch=" + std::to_string(crouch_db));
         }
 
         // 3.25 Commit F Verification (AP3-A2/A7/A8/A10, AP3-B6/B11, AP3-D1..D7, AP3-E10)
@@ -2397,7 +2400,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
                 CHECK(bc1.placed);
 
-                // 2. Place chalk blaze via real game handler (scan cardinal + diagonal rays to actual wall; zero fallback!)
+                // 2. Place chalk blaze via real game handler (scan cardinal + diagonal rays to actual wall; zero
+                // fallback!)
                 bool blazed = false;
                 constexpr float kInvSqrt2 = 0.70710678f;
                 const std::array<std::pair<float, float>, 8> kBlazeDirs = {{{kInvSqrt2, kInvSqrt2},

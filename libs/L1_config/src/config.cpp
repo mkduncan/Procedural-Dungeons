@@ -61,7 +61,8 @@ Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& 
             return s;
         }
     }
-    return std::unexpected(Error{FailureKind::InputValidation, "resolve_rule_stack", "Unknown rule preset: " + std::string(preset_id)});
+    return std::unexpected(
+        Error{FailureKind::InputValidation, "resolve_rule_stack", "Unknown rule preset: " + std::string(preset_id)});
 }
 
 Blake3Hash compute_identity_hash(const RuleStack& stack) {
@@ -175,7 +176,8 @@ Result<QualityTier> parse_quality_tier(std::string_view name) {
     if (lower == "medium" || lower == "med" || lower == "1") return QualityTier::Medium;
     if (lower == "high" || lower == "2") return QualityTier::High;
     if (lower == "ultra" || lower == "3") return QualityTier::Ultra;
-    return std::unexpected(Error{FailureKind::InputValidation, "parse_quality_tier", "Invalid quality tier (expected low|medium|high|ultra): '" + std::string(name) + "'"});
+    return std::unexpected(Error{FailureKind::InputValidation, "parse_quality_tier",
+                                 "Invalid quality tier (expected low|medium|high|ultra): '" + std::string(name) + "'"});
 }
 
 bool is_supported_locale(std::string_view locale) noexcept {
@@ -243,7 +245,8 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
     auto parsed = parse_json(json_text);
     if (!parsed) return std::unexpected(parsed.error());
     if (!parsed->is_object()) {
-        return std::unexpected(Error{FailureKind::SchemaMismatch, "parse_input_bindings_json", "InputBindings JSON root must be an object"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "parse_input_bindings_json",
+                                     "InputBindings JSON root must be an object"});
     }
     const auto& obj = parsed->as_object();
     InputBindings b{};
@@ -375,7 +378,8 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
         !read_key("pad_btn_north", b.pad_btn_north) || !read_key("pad_btn_rb", b.pad_btn_rb) ||
         !read_key("pad_btn_lb", b.pad_btn_lb) || !read_key("pad_trigger_rt", b.pad_trigger_rt) ||
         !read_key("pad_trigger_lt", b.pad_trigger_lt)) {
-        return std::unexpected(Error{FailureKind::InputValidation, "parse_input_bindings_json", "Invalid virtual key or button binding in InputBindings JSON"});
+        return std::unexpected(Error{FailureKind::InputValidation, "parse_input_bindings_json",
+                                     "Invalid virtual key or button binding in InputBindings JSON"});
     }
 
     if (obj.count("mouse_sensitivity_q8") && obj.at("mouse_sensitivity_q8").is_int()) {

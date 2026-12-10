@@ -142,7 +142,8 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                                 break;
                             case SdfEditKind::DepositTalus:
                             case SdfEditKind::PlaceMasonry: {
-                                // Deposit solid (d < 0): min(d_cur, -d_prim) turns void (d>0) into solid (d<0) inside prim
+                                // Deposit solid (d < 0): min(d_cur, -d_prim) turns void (d>0) into solid (d<0) inside
+                                // prim
                                 const std::int64_t d_solid = -d_prim;
                                 if (d_solid < d_cur) {
                                     br.dist_mm[vi] = clamp_dist16(d_solid);

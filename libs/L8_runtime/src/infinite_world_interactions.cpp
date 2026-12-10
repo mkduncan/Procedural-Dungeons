@@ -764,7 +764,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         ctrl.combat_clock_ms = attached_world_->Omega.now.ticks / kTicksPerMillisecond;
     }
     const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
-                                             : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
+                                               : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
     // Always advance combat phase to current clock first before checking ActiveArc or triggering a new Windup (AP5-B7)
     physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, false);
     if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
@@ -912,8 +912,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 const float dmg = is_pred ? 42.0f : 55.0f;
                 e.hp -= dmg;
                 e.windup_s = 0.0f;
-                e.combat_swing = physics::CombatSwingState{physics::CombatPhase::Idle, combat_now,
-                                                           66'000, 16'800, 103'200};
+                e.combat_swing =
+                    physics::CombatSwingState{physics::CombatPhase::Idle, combat_now, 66'000, 16'800, 103'200};
                 e.hit_delivered_this_arc = false;
                 e.attack_cooldown_s = 0.75f;
                 const float kdx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;

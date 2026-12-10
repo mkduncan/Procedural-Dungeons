@@ -1203,9 +1203,19 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     float ground_y = find_ground_y_for(best_lx, best_lz);
 
     static constexpr std::array<std::pair<float, float>, 13> kTeleportOffsets = {{
-        {0.0f, 0.0f},   {0.0f, -2.0f}, {0.0f, 2.0f},  {-2.0f, 0.0f}, {2.0f, 0.0f},
-        {-4.2f, 0.0f},  {4.2f, 0.0f},  {0.0f, -4.2f}, {0.0f, 4.2f},  {-4.2f, -4.2f},
-        {4.2f, -4.2f},  {-4.2f, 4.2f}, {4.2f, 4.2f},
+        {0.0f, 0.0f},
+        {0.0f, -2.0f},
+        {0.0f, 2.0f},
+        {-2.0f, 0.0f},
+        {2.0f, 0.0f},
+        {-4.2f, 0.0f},
+        {4.2f, 0.0f},
+        {0.0f, -4.2f},
+        {0.0f, 4.2f},
+        {-4.2f, -4.2f},
+        {4.2f, -4.2f},
+        {-4.2f, 4.2f},
+        {4.2f, 4.2f},
     }};
     for (const auto& [ox, oz] : kTeleportOffsets) {
         const float cand_x = std::clamp(p->hub_lx + ox, 9.0f, 23.0f);
@@ -1219,12 +1229,10 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         }
         const float cand_gy = find_ground_y_for(cand_x, cand_z);
         bool near_ladder = false;
-        const std::int64_t d_low =
-            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.35f, cand_z));
-        const std::int64_t d_mid = eval_collision_sdf_mm(
-            chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.85f, cand_z), nullptr, &near_ladder);
-        const std::int64_t d_head =
-            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 1.68f, cand_z));
+        const std::int64_t d_low = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.35f, cand_z));
+        const std::int64_t d_mid =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.85f, cand_z), nullptr, &near_ladder);
+        const std::int64_t d_head = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 1.68f, cand_z));
         if (!near_ladder && d_low >= 280LL && d_mid >= 280LL && d_head >= 280LL) {
             best_lx = cand_x;
             best_lz = cand_z;

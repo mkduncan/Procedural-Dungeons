@@ -299,8 +299,7 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ps.health_hp), 1.0f, st.fps_ctrl.max_health_hp);
     st.fps_ctrl.stamina = std::clamp<float>(static_cast<float>(ps.stamina_ticks) / 12000.0f, 0.0f, 100.0f);
     st.fps_ctrl.breath_o2_s = std::clamp<float>(static_cast<float>(ps.pulmonary_o2_ticks) / 120000.0f, 0.0f, 45.0f);
-    st.fps_ctrl.body_temp_uC =
-        std::clamp<std::int32_t>(ps.body_temp_mK - 273'150, 31'500, 37'400) * 1000;
+    st.fps_ctrl.body_temp_uC = std::clamp<std::int32_t>(ps.body_temp_mK - 273'150, 31'500, 37'400) * 1000;
     st.fps_ctrl.body_temp_c = static_cast<float>(st.fps_ctrl.body_temp_uC) * 0.000001f;
     st.fps_ctrl.wetness = std::clamp<float>(static_cast<float>(ps.wetness_u16) / 655.35f, 0.0f, 100.0f);
     st.fps_ctrl.lamp_oil = std::clamp<float>(static_cast<float>(ps.lamp_oil_mL) * 0.1f, 0.0f, 100.0f);
@@ -1679,8 +1678,7 @@ int run_play(const tools::CliArgs& args) {
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
                 [&](std::int64_t step_ticks) {
-                    const float fixed_dt_s =
-                        static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
+                    const float fixed_dt_s = static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
                     st.prev_lx = st.lx;
                     st.prev_ly = st.ly;
                     st.prev_lz = st.lz;

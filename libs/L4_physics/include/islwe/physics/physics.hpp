@@ -83,7 +83,7 @@ struct EnvironmentProbe {
     bool over_sediment_floor{false};
     bool in_sealed_air_bell{false};
     std::int32_t air_bell_o2_permille{209}; // >= 140 replenishes O2
-    std::int32_t body_temp_mK{310'150};      // < 308,150 mK (35.0 C) applies hypothermia stamina regen penalty (§12.1)
+    std::int32_t body_temp_mK{310'150};     // < 308,150 mK (35.0 C) applies hypothermia stamina regen penalty (§12.1)
     bool enable_silt_out{true};             // Mirrors RuleStack::gameplay.enable_silt_out (AP5-A1)
 };
 

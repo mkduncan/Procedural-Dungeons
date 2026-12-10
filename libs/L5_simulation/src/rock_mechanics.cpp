@@ -84,7 +84,8 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         encode_stable_id_le(fscope.data(), fs.fault_id);
         const auto fst = derive_philox_stream(w.Omega.world_key, "ISLWE/GEO/STRAIN", fscope, 0u);
         const auto fw = philox4x32_10(fst.counter, fst.key);
-        const std::int64_t base_rate_q16 = 48LL + static_cast<std::int64_t>(fw[0] % 97u); // ~48..144 / 65536 per 6000 ticks
+        const std::int64_t base_rate_q16 =
+            48LL + static_cast<std::int64_t>(fw[0] % 97u); // ~48..144 / 65536 per 6000 ticks
         const std::int64_t per_step_q16 = math::mul_q16(base_rate_q16, seismic_scale_q16);
         const std::int64_t inc_q16 = (per_step_q16 * eff_dt_ticks) / kEnvStepTicks20Hz;
         fs.accumulated_strain_q16 += inc_q16;

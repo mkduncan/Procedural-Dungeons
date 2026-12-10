@@ -762,7 +762,8 @@ void gate_5_ecology_economy_epistemic_realization() {
                           simulation::total_economy_mass_g(wx) == exp_mass_before,
                       "Rescue expedition must physically deduct supplies from hold conserving mass (AP4-C7)");
 
-            // acquire_map command persists subjective Kappa_a parchment map & TurnBased advance_turn advances exact ticks
+            // acquire_map command persists subjective Kappa_a parchment map & TurnBased advance_turn advances exact
+            // ticks
             simulation::apply_recorded_command(
                 wx, simulation::RecordedCommand{wx.Omega.now, "acquire_map", 0, 0, 0, 0, c0, "North tunnel"});
             const ObjectId pid = wx.E.entities[0].id;
@@ -858,8 +859,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                             mv.wish_dir_z_q16 = -32768;
                             mv.sprint = (clk.total_steps() % 4u) == 0u;
                             physics::PhysicsWorld::move_character(
-                                body, mv, ep, flat_floor,
-                                static_cast<std::int32_t>(step_ticks / kTicksPerMillisecond));
+                                body, mv, ep, flat_floor, static_cast<std::int32_t>(step_ticks / kTicksPerMillisecond));
                         },
                         nullptr, 5u);
                 }
@@ -892,7 +892,8 @@ void gate_5_ecology_economy_epistemic_realization() {
             env_j["payload"] = pay;
             env_j["session_blake3"] = hex_encode(blake3_hash(pay.to_canonical_json()));
             const auto v2_parsed = simulation::ReplaySession::from_json_verified(env_j.to_canonical_json());
-            CHECK_MSG(v2_parsed.has_value() && v2_parsed->fixed_step_ticks == 6'000 && v2_parsed->end_tick.ticks == 12'000,
+            CHECK_MSG(v2_parsed.has_value() && v2_parsed->fixed_step_ticks == 6'000 &&
+                          v2_parsed->end_tick.ticks == 12'000,
                       "ISLWE-REPLAY-V2 backward-compatible ms->ticks import failed");
         }
 
@@ -915,8 +916,9 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "Mutating derivable FidelityChannel L must not alter authoritative world hash");
 
             // 2. LockChannel H (Authoritative): duplicate lock rejection & authoritative hash sensitivity
-            world::ConstraintLock lk1{StableId{0xA1ull, 1u}, StableId{0xB1ull, 1u}, world::LockStrength::Hard,
-                                      "quest.gate.sealed", "true", WorldTime{120'000}};
+            world::ConstraintLock lk1{
+                StableId{0xA1ull, 1u}, StableId{0xB1ull, 1u}, world::LockStrength::Hard, "quest.gate.sealed", "true",
+                WorldTime{120'000}};
             CHECK(w2.H.add_lock(lk1));
             CHECK(!w2.H.add_lock(lk1)); // duplicate lock_id rejected
             CHECK(w2.H.find_lock(StableId{0xA1ull, 1u}) != nullptr);
@@ -949,8 +951,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                       "EventStub wire encoding must equal 124 + 8*parent + 16*live bytes");
             const auto stub_rt = world::deserialize_event_stub(stub_wire);
             CHECK(stub_rt.has_value() && stub_rt->original_event_seq == 42ull &&
-                  stub_rt->parent_event_seqs == es.parent_event_seqs &&
-                  stub_rt->live_object_ids == es.live_object_ids);
+                  stub_rt->parent_event_seqs == es.parent_event_seqs && stub_rt->live_object_ids == es.live_object_ids);
 
             auto stub_bad_res = stub_wire;
             stub_bad_res[42] = 1u; // nonzero reserved
@@ -958,18 +959,16 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(!world::deserialize_event_stub(std::span<const std::uint8_t>(stub_wire).first(100u)).has_value());
 
             w2.Theta.event_stubs.push_back(es);
-            w2.Theta.frontier_contracts.push_back(
-                world::FrontierContract{StableId{0x88ull, 1u}, ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
-                                        WorldTime{120'000}, world::FrontierContractKind::TradeRoute,
-                                        StableId{0x99ull, 1u}, blake3_hash("frontier"), false});
+            w2.Theta.frontier_contracts.push_back(world::FrontierContract{
+                StableId{0x88ull, 1u}, ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}, WorldTime{120'000},
+                world::FrontierContractKind::TradeRoute, StableId{0x99ull, 1u}, blake3_hash("frontier"), false});
             const Blake3Hash h_after_theta = w2.compute_authoritative_hash();
             CHECK(h_after_theta != h_after_t);
 
             // drop_derivable_caches() clears L while preserving H, T, Theta.event_stubs, Theta.frontier_contracts
             w2.drop_derivable_caches();
             CHECK(w2.L.chunks.empty() && w2.L.active_geometry_budget == 0u && w2.H.locks.size() == 1u &&
-                  w2.T.size() == 3u && w2.Theta.event_stubs.size() == 1u &&
-                  w2.Theta.frontier_contracts.size() == 1u);
+                  w2.T.size() == 3u && w2.Theta.event_stubs.size() == 1u && w2.Theta.frontier_contracts.size() == 1u);
             CHECK(w2.compute_authoritative_hash() == h_after_theta);
 
             const auto popped = w2.T.pop_due(WorldTime{6'000});
@@ -995,10 +994,22 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(w2.E.active_index.size() == 1u && w2.E.active_index.contains(oid1));
 
             // 6. 86-byte FluxReceipt & 56-byte-header UPGX framing
-            const tx::FluxReceipt fr1{StableId{1u, 10u}, StableId{2u, 1u}, StableId{10u, 1u}, StableId{20u, 1u},
-                                      6'000LL, tx::ConservedQuantity::GoodGrams, 3u, 500LL};
-            const tx::FluxReceipt fr2{StableId{1u, 11u}, StableId{2u, 1u}, StableId{20u, 1u}, StableId{},
-                                      6'000LL, tx::ConservedQuantity::GoodGrams, 3u, 100LL};
+            const tx::FluxReceipt fr1{StableId{1u, 10u},
+                                      StableId{2u, 1u},
+                                      StableId{10u, 1u},
+                                      StableId{20u, 1u},
+                                      6'000LL,
+                                      tx::ConservedQuantity::GoodGrams,
+                                      3u,
+                                      500LL};
+            const tx::FluxReceipt fr2{StableId{1u, 11u},
+                                      StableId{2u, 1u},
+                                      StableId{20u, 1u},
+                                      StableId{},
+                                      6'000LL,
+                                      tx::ConservedQuantity::GoodGrams,
+                                      3u,
+                                      100LL};
             const auto wire86 = tx::serialize_flux_receipt(fr1);
             CHECK(wire86.size() == 86u);
             const auto fr1_rt = tx::deserialize_flux_receipt(wire86);
@@ -1047,8 +1058,14 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(!gate.commit_batch(dup_tx, 1u, 0u).has_value());
             verify_unchanged();
 
-            const tx::FluxReceipt fresh_small{StableId{1u, 12u}, StableId{2u, 1u}, owner_a, owner_b,
-                                              12'000LL, tx::ConservedQuantity::GoodGrams, 3u, 100LL};
+            const tx::FluxReceipt fresh_small{StableId{1u, 12u},
+                                              StableId{2u, 1u},
+                                              owner_a,
+                                              owner_b,
+                                              12'000LL,
+                                              tx::ConservedQuantity::GoodGrams,
+                                              3u,
+                                              100LL};
             CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&fresh_small, 1u), 1u, 1u).error().kind ==
                   FailureKind::InputValidation);
             verify_unchanged();
@@ -1056,14 +1073,26 @@ void gate_5_ecology_economy_epistemic_realization() {
                   FailureKind::StaleSnapshot);
             verify_unchanged();
 
-            const tx::FluxReceipt overdraw{StableId{1u, 13u}, StableId{2u, 1u}, owner_a, owner_b,
-                                           12'000LL, tx::ConservedQuantity::GoodGrams, 3u, 600LL};
+            const tx::FluxReceipt overdraw{StableId{1u, 13u},
+                                           StableId{2u, 1u},
+                                           owner_a,
+                                           owner_b,
+                                           12'000LL,
+                                           tx::ConservedQuantity::GoodGrams,
+                                           3u,
+                                           600LL};
             CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&overdraw, 1u), 1u, 0u).error().kind ==
                   FailureKind::UnsatisfiableConstraint);
             verify_unchanged();
 
-            const tx::FluxReceipt overflow_tx{StableId{1u, 14u}, StableId{2u, 1u}, owner_a, owner_b,
-                                              12'000LL, tx::ConservedQuantity::GoodGrams, 3u, 200LL};
+            const tx::FluxReceipt overflow_tx{StableId{1u, 14u},
+                                              StableId{2u, 1u},
+                                              owner_a,
+                                              owner_b,
+                                              12'000LL,
+                                              tx::ConservedQuantity::GoodGrams,
+                                              3u,
+                                              200LL};
             CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&overflow_tx, 1u), 1u, 0u).error().kind ==
                   FailureKind::Overflow);
             verify_unchanged();

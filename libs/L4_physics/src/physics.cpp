@@ -94,8 +94,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     const std::int64_t water_depth_mm =
         (env.water_y_mm > kFloorNotFoundMm / 2) ? (env.water_y_mm - body.pos.y_mm) : 0LL;
     const bool assisted_climb = env.near_ladder_or_rope || env.near_ladder || env.near_rope || env.near_hoist;
-    const bool rough_rock_climb =
-        (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 && env.wall_slope_deg <= 92 && body.stamina_ticks > 0);
+    const bool rough_rock_climb = (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 &&
+                                   env.wall_slope_deg <= 92 && body.stamina_ticks > 0);
 
     // 1. Mode Selection & Clearance Validation (§12.1)
     if (input.want_fly) {
@@ -169,7 +169,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         speed_mm_s = can_sprint ? 5400 : 3200;
         body.footstep_db = can_sprint ? 54 : 44;
         if (can_sprint && moving_horiz) {
-            body.stamina_ticks = std::max<std::int32_t>(0, body.stamina_ticks - static_cast<std::int32_t>((dt_ticks * 14) / 10));
+            body.stamina_ticks =
+                std::max<std::int32_t>(0, body.stamina_ticks - static_cast<std::int32_t>((dt_ticks * 14) / 10));
             drained_stamina = true;
         }
         break;
@@ -209,8 +210,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     if (!drained_stamina && body.mode != LocomotionMode::Fly) {
         // Hypothermia stamina regen penalty onset strictly at < 308,150 mK (35.0 C) (§12.1)
         const std::int64_t chill_pct = (env.body_temp_mK < 308'150) ? 62LL : 100LL;
-        const std::int32_t regen_ticks = static_cast<std::int32_t>(
-            std::max<std::int64_t>(1LL, (dt_ticks * 18LL * chill_pct) / 1000LL));
+        const std::int32_t regen_ticks =
+            static_cast<std::int32_t>(std::max<std::int64_t>(1LL, (dt_ticks * 18LL * chill_pct) / 1000LL));
         body.stamina_ticks = std::min<std::int32_t>(1'200'000, body.stamina_ticks + regen_ticks);
     }
 
@@ -219,7 +220,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         if (env.in_sealed_air_bell && env.air_bell_o2_permille >= 140) {
             body.pulmonary_o2_ticks = 5'400'000;
         } else {
-            body.pulmonary_o2_ticks = std::max<std::int32_t>(0, body.pulmonary_o2_ticks - static_cast<std::int32_t>(dt_ticks));
+            body.pulmonary_o2_ticks =
+                std::max<std::int32_t>(0, body.pulmonary_o2_ticks - static_cast<std::int32_t>(dt_ticks));
         }
         if (env.enable_silt_out) {
             const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 200, 1000);
@@ -231,13 +233,14 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
             }
         }
     } else {
-        body.pulmonary_o2_ticks = std::min<std::int32_t>(5'400'000, body.pulmonary_o2_ticks + static_cast<std::int32_t>(dt_ticks * 4));
+        body.pulmonary_o2_ticks =
+            std::min<std::int32_t>(5'400'000, body.pulmonary_o2_ticks + static_cast<std::int32_t>(dt_ticks * 4));
     }
 
     // Silt settles gradually over 3,000,000 ticks (25 s): 121,242 Q16 / 3,000,000 ticks
     if (body.silt_turbidity_q16 > 0 && !body.silt_plume_triggered) {
-        const std::int32_t settle = static_cast<std::int32_t>(
-            std::max<std::int64_t>(1LL, (121'242LL * dt_ticks + 1'500'000LL) / 3'000'000LL));
+        const std::int32_t settle =
+            static_cast<std::int32_t>(std::max<std::int64_t>(1LL, (121'242LL * dt_ticks + 1'500'000LL) / 3'000'000LL));
         body.silt_turbidity_q16 = std::max<std::int32_t>(0, body.silt_turbidity_q16 - settle);
     }
 

@@ -182,8 +182,7 @@ public:
         if (!val) return val;
         skip_ws();
         if (pos_ != s_.size()) {
-            return std::unexpected(
-                Error{FailureKind::InputValidation, "parse_json", "trailing json characters"});
+            return std::unexpected(Error{FailureKind::InputValidation, "parse_json", "trailing json characters"});
         }
         return val;
     }
@@ -252,13 +251,11 @@ private:
             const unsigned char c = static_cast<unsigned char>(s_[pos_++]);
             if (c == '"') return out;
             if (c < 0x20u) {
-                return std::unexpected(
-                    Error{FailureKind::InputValidation, "parse_json", "unescaped control char"});
+                return std::unexpected(Error{FailureKind::InputValidation, "parse_json", "unescaped control char"});
             }
             if (c == '\\') {
                 if (pos_ >= s_.size()) {
-                    return std::unexpected(
-                        Error{FailureKind::InputValidation, "parse_json", "truncated escape"});
+                    return std::unexpected(Error{FailureKind::InputValidation, "parse_json", "truncated escape"});
                 }
                 const char esc = s_[pos_++];
                 switch (esc) {
@@ -288,8 +285,7 @@ private:
                     break;
                 case 'u': {
                     if (pos_ + 4 > s_.size()) {
-                        return std::unexpected(
-                            Error{FailureKind::InputValidation, "parse_json", "short \\u escape"});
+                        return std::unexpected(Error{FailureKind::InputValidation, "parse_json", "short \\u escape"});
                     }
                     std::uint32_t u = 0;
                     auto res = std::from_chars(s_.data() + pos_, s_.data() + pos_ + 4, u, 16);
@@ -342,7 +338,8 @@ private:
                 ++pos_;
         }
         if (pos_ < s_.size() && (s_[pos_] == '.' || s_[pos_] == 'e' || s_[pos_] == 'E')) {
-            return std::unexpected(Error{FailureKind::SchemaMismatch, "parse_json", "floating numbers disallowed in canonical integer json"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "parse_json",
+                                         "floating numbers disallowed in canonical integer json"});
         }
         std::int64_t val = 0;
         const auto res = std::from_chars(s_.data() + start, s_.data() + pos_, val);
@@ -399,8 +396,7 @@ private:
             auto val = parse_value(depth);
             if (!val) return val;
             if (!obj.emplace(std::move(*key), std::move(*val)).second) {
-                return std::unexpected(
-                    Error{FailureKind::InputValidation, "parse_json", "duplicate object key"});
+                return std::unexpected(Error{FailureKind::InputValidation, "parse_json", "duplicate object key"});
             }
             skip_ws();
             if (pos_ >= s_.size()) {
@@ -480,8 +476,7 @@ Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits)
         const std::string_view key = trim(line.substr(0, eq));
         const std::string_view val_sv = trim(line.substr(eq + 1));
         if (key.empty() || val_sv.empty()) {
-            return std::unexpected(
-                Error{FailureKind::InputValidation, "parse_toml", "empty key or value in toml"});
+            return std::unexpected(Error{FailureKind::InputValidation, "parse_toml", "empty key or value in toml"});
         }
         const std::string full_key = section.empty() ? std::string(key) : (section + "." + std::string(key));
         if (val_sv == "true") {

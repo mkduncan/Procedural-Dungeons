@@ -895,7 +895,8 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
             return;
         }
 
-        // Pyrite oxidation lowers pH_q8 linearly with dt_ticks (exact step-size invariance: 20x6000 == 1x120000, AP4-E9)
+        // Pyrite oxidation lowers pH_q8 linearly with dt_ticks (exact step-size invariance: 20x6000 == 1x120000,
+        // AP4-E9)
         const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
         if (ch.pH_q8 > target_pH_q8) {
             const std::int32_t drop =
@@ -1020,8 +1021,9 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
         }
         // Gentle scent decay over time
         if (ch.scent_intensity_q16 > 0) {
-            const std::int32_t decay = static_cast<std::int32_t>(std::max<std::int64_t>(
-                1LL, (static_cast<std::int64_t>(ch.scent_intensity_q16) * dt_ticks) / (120'000LL * kTicksPerMillisecond)));
+            const std::int32_t decay = static_cast<std::int32_t>(
+                std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(ch.scent_intensity_q16) * dt_ticks) /
+                                                (120'000LL * kTicksPerMillisecond)));
             ch.scent_intensity_q16 = std::max<std::int32_t>(0, ch.scent_intensity_q16 - decay);
         }
 
@@ -1141,8 +1143,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             }
             // Advect olfaction scent plume strictly downwind along conduit air flux (§11.4, AP4-C6)
             if (donor.scent_intensity_q16 > 64) {
-                const std::int64_t scent_frac_bp = std::clamp<std::int64_t>(
-                    (abs_q * dt_ticks) / (4'000LL * kTicksPerMillisecond), 250LL, 5'000LL);
+                const std::int64_t scent_frac_bp =
+                    std::clamp<std::int64_t>((abs_q * dt_ticks) / (4'000LL * kTicksPerMillisecond), 250LL, 5'000LL);
                 const std::int32_t sent = static_cast<std::int32_t>(
                     (static_cast<std::int64_t>(donor.scent_intensity_q16) * scent_frac_bp) / 10'000LL);
                 if (sent > 0) {
@@ -1370,9 +1372,9 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         const std::int64_t o2_demand_umol =
             fire.shielded_safety_lamp
                 ? std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ticks) * 120LL) / kEnvStepTicks20Hz)
-                : (is_uncontrolled_blaze
-                       ? (burn_g * 30'000LL)
-                       : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ticks) * 1'500LL) / kEnvStepTicks20Hz));
+                : (is_uncontrolled_blaze ? (burn_g * 30'000LL)
+                                         : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ticks) * 1'500LL) /
+                                                                           kEnvStepTicks20Hz));
         const std::int64_t o2_burn_umol = std::min<std::int64_t>(o2_avail, o2_demand_umol);
         add_zone_species(world::GasSpecies::O2, -o2_burn_umol);
         add_zone_species(world::GasSpecies::CO2, (o2_burn_umol * 90) / 100);
@@ -1382,7 +1384,8 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
         ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + heat_add);
         // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§9.2.1, AP4-A4, 2.7)
         if (is_uncontrolled_blaze) {
-            const std::int32_t burn_shoring_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
+            const std::int32_t burn_shoring_mm =
+                static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > 0) {
                     sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - burn_shoring_mm);

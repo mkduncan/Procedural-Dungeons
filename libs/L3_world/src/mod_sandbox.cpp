@@ -53,8 +53,7 @@ Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path) {
         return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "drive letter rejected"});
     }
     if (has_forbidden_extension(raw_path)) {
-        return std::unexpected(
-            Error{FailureKind::InputValidation, "mod_sandbox", "executable extension rejected"});
+        return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "executable extension rejected"});
     }
 
     // Split on '/' or '\\' and reject '.' or '.' traversal segments

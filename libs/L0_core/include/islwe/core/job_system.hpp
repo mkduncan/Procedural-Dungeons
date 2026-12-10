@@ -43,8 +43,8 @@ public:
 
     // Parallel compute across workers followed by strict ascending-index commit on the calling thread (§3.1).
     template <typename ComputeFn, typename CommitFn>
-        requires (!std::is_void_v<std::invoke_result_t<ComputeFn, std::size_t>>) &&
-                 std::invocable<CommitFn, std::size_t, std::invoke_result_t<ComputeFn, std::size_t>>
+        requires(!std::is_void_v<std::invoke_result_t<ComputeFn, std::size_t>>) &&
+                std::invocable<CommitFn, std::size_t, std::invoke_result_t<ComputeFn, std::size_t>>
     void parallel_for_deterministic_commit(std::size_t count, ComputeFn&& compute_fn, CommitFn&& commit_fn,
                                            const CancellationToken* cancel = nullptr) {
         if (count == 0u) return;
@@ -66,8 +66,8 @@ public:
 
     // Spec §3.1 2-stage deterministic overload (eval_fn(i) -> slot[i], commit_fn(i, slot[i]) in ascending order).
     template <typename ComputeFn, typename CommitFn>
-        requires (!std::is_void_v<std::invoke_result_t<ComputeFn, std::size_t>>) &&
-                 std::invocable<CommitFn, std::size_t, std::invoke_result_t<ComputeFn, std::size_t>>
+        requires(!std::is_void_v<std::invoke_result_t<ComputeFn, std::size_t>>) &&
+                std::invocable<CommitFn, std::size_t, std::invoke_result_t<ComputeFn, std::size_t>>
     void parallel_for_deterministic(std::size_t count, ComputeFn&& eval_fn, CommitFn&& commit_fn,
                                     const CancellationToken* cancel = nullptr) {
         parallel_for_deterministic_commit(count, std::forward<ComputeFn>(eval_fn), std::forward<CommitFn>(commit_fn),

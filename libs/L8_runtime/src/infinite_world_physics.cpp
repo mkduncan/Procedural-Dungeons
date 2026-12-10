@@ -198,7 +198,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.combat_clock_ms += dt_ms;
     }
     const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
-                                             : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
+                                               : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
     physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, false);
     if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Idle && ctrl.queued_melee_swing) {
         ctrl.queued_melee_swing = false;
@@ -481,9 +481,9 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         if (d_lat_mm < rad_mm) {
             constexpr std::int64_t kEpsMm = 70LL;
             const std::int64_t nx_mm = auth_sdf(Vec3Mm{mid_p.x + kEpsMm, mid_p.y, mid_p.z}) -
-                                         auth_sdf(Vec3Mm{mid_p.x - kEpsMm, mid_p.y, mid_p.z});
+                                       auth_sdf(Vec3Mm{mid_p.x - kEpsMm, mid_p.y, mid_p.z});
             const std::int64_t nz_mm = auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z + kEpsMm}) -
-                                         auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z - kEpsMm});
+                                       auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z - kEpsMm});
             const std::uint64_t nh2 = static_cast<std::uint64_t>(nx_mm * nx_mm + nz_mm * nz_mm);
             const std::int64_t nh_mm = static_cast<std::int64_t>(isqrt64(nh2));
             if (nh_mm > 21LL) { // > 0.15 * (2 * 70 mm)

@@ -47,3 +47,12 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+---
+
+## 2. Build-Time Shader Compiler (`KhronosGroup/glslang` `16.7.0`, Never Linked)
+
+- **SPDX License:** `BSD-3-Clause AND Apache-2.0`
+- **Upstream Repository:** `https://github.com/KhronosGroup/glslang`
+- **Pinned Version:** `16.7.0` (`scripts/install_pinned_glslang.sh`, verified against `third_party/third_party.lock.toml`)
+- **Linkage Status:** Offline SPIR-V build tool only (`glslangValidator`, `linked_into_binaries = false`); zero runtime/static dependency in engine libraries or shipping binaries.

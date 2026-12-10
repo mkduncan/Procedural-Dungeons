@@ -17,3 +17,13 @@ cmake_options = [
   "ZSTD_LEGACY_SUPPORT=0",
   "ZSTD_MULTITHREAD=0",
 ]
+
+[[build_tool]]
+name = "glslang"
+version = "16.7.0"
+spdx_license = "BSD-3-Clause AND Apache-2.0"
+upstream_url = "https://github.com/KhronosGroup/glslang"
+installer_script = "scripts/install_pinned_glslang.sh"
+linux_x86_64_release_sha256 = "d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c"
+source_tarball_sha256 = "68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e"
+linked_into_binaries = false

@@ -300,13 +300,13 @@ StableId id_from_digest_prefix(const Blake3Hash& d) noexcept {
 PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view domain_tag_ascii,
                                   std::span<const std::uint8_t> scope_bytes, std::uint64_t sample_ordinal) noexcept {
     return derive_philox_stream_impl<std::uint64_t, &encode_u64_le>(world_key, domain_tag_ascii, scope_bytes,
-                                                                   sample_ordinal);
+                                                                    sample_ordinal);
 }
 
 PhiloxStream derive_philox_stream_v2(const WorldKey& world_key, std::string_view domain_tag_ascii,
                                      std::span<const std::uint8_t> scope_bytes, std::uint32_t sample_ordinal) noexcept {
     return derive_philox_stream_impl<std::uint32_t, &encode_u32_le>(world_key, domain_tag_ascii, scope_bytes,
-                                                                   sample_ordinal);
+                                                                    sample_ordinal);
 }
 
 StableId derive_stable_id(const WorldKey& world_key, std::string_view domain_tag_ascii,
@@ -344,8 +344,8 @@ bool StableIdRegistry::insert_known_digest_for_test(StableId id, const Blake3Has
 }
 
 StableId StableIdRegistry::derive_and_register(const WorldKey& world_key, std::string_view domain_tag_ascii,
-                                                 std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
-                                                 std::uint64_t ordinal) {
+                                               std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
+                                               std::uint64_t ordinal) {
     std::uint32_t collision_ordinal = 0u;
     for (;;) {
         const Blake3Hash full_digest =

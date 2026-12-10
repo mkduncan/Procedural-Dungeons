@@ -483,7 +483,8 @@ struct ChunkEvalAccelerator {
         }
     }
 
-    // Single authoritative chunk-relative binary64 evaluator returning exact millimetres (V3 solid-negative: <0 solid, >0 void, §7.3)
+    // Single authoritative chunk-relative binary64 evaluator returning exact millimetres (V3 solid-negative: <0 solid,
+    // >0 void, §7.3)
     [[nodiscard]] static double eval_plans_mm_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
                                                 const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                                 std::uint16_t* mat_id_out = nullptr) noexcept {

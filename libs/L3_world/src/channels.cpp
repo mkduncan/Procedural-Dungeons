@@ -106,8 +106,8 @@ Result<EntityHandle> ActiveEntityIndex::insert(ObjectId id) {
             Error{FailureKind::InputValidation, "E_ACTIVE_IDX_NULL", "Null ObjectId cannot enter ActiveEntityIndex"});
     }
     if (id_to_handle_.find(id) != id_to_handle_.end()) {
-        return std::unexpected(Error{FailureKind::InputValidation, "E_ACTIVE_IDX_DUP",
-                                     "Duplicate ObjectId in ActiveEntityIndex"});
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "E_ACTIVE_IDX_DUP", "Duplicate ObjectId in ActiveEntityIndex"});
     }
     std::uint32_t idx = 0u;
     if (!free_slots_.empty()) {

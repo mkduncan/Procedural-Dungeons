@@ -60,7 +60,7 @@ struct FluxReceipt {
 
 [[nodiscard]] Result<std::vector<std::uint8_t>> serialize_upgx_batch(std::span<const FluxReceipt> receipts);
 [[nodiscard]] Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uint8_t> bytes,
-                                                                       std::size_t max_raw_bytes = (64u << 20));
+                                                                      std::size_t max_raw_bytes = (64u << 20));
 
 // Atomic 128-bit zero-sum transaction verifier (§4.2).
 // Rejects any invalid, negative, overflowing, duplicate, nonzero-flag, or stale batch cleanly without mutating state.

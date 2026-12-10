@@ -28,7 +28,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     if (ctrl.hammer_swing_phase > 0.85f) player_sound_db = std::max(player_sound_db, 72);
 
     const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
-                                             : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
+                                               : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
 
     if (out_proj_impact_mps) *out_proj_impact_mps = 0.0f;
     if (out_proj_water_splash) *out_proj_water_splash = false;

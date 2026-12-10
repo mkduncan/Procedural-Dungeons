@@ -2123,7 +2123,8 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     auto it_pay = root.find("payload");
     auto it_sig = root.find("session_blake3");
     if (it_pay == root.end() || !it_pay->second.is_object() || it_sig == root.end() || !it_sig->second.is_string()) {
-        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "missing replay payload or session_blake3"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "missing replay payload or session_blake3"});
     }
 
     const std::string canonical_payload = it_pay->second.to_canonical_json();
@@ -2131,19 +2132,22 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     auto exp_sig_bytes = hex_decode(it_sig->second.as_string());
     if (!exp_sig_bytes || exp_sig_bytes->size() != 32u ||
         !std::equal(actual_sig.begin(), actual_sig.end(), exp_sig_bytes->begin())) {
-        return std::unexpected(Error{FailureKind::ChecksumMismatch, "ReplaySession::from_json_verified", "replay session_blake3 integrity check failed"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "ReplaySession::from_json_verified",
+                                     "replay session_blake3 integrity check failed"});
     }
 
     const auto& p = it_pay->second.as_object();
     auto it_fmt = p.find("format");
     if (it_fmt == p.end() || !it_fmt->second.is_string()) {
-        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "unsupported replay format version"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "unsupported replay format version"});
     }
     const std::string& fmt = it_fmt->second.as_string();
     const bool is_v3 = (fmt == "ISLWE-REPLAY-V3");
     const bool is_v2 = (fmt == "ISLWE-REPLAY-V2");
     if (!is_v3 && !is_v2) {
-        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "unsupported replay format version"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "unsupported replay format version"});
     }
 
     auto decode_hash32 = [&](const char* key, Blake3Hash& dst) -> bool {
@@ -2187,11 +2191,13 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             return true;
         }
         if (!it->second.is_int()) {
-            return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", std::string(key) + " must be an integer"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                         std::string(key) + " must be an integer"});
         }
         const std::int64_t v = it->second.as_int();
         if (v < lo || v > hi) {
-            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", std::string(key) + " out of allowed bounds"});
+            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
+                                         std::string(key) + " out of allowed bounds"});
         }
         out_val = v;
         return true;
@@ -2228,7 +2234,8 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
 
     if (!decode_hash32("identity_hash", s.identity_hash) || !decode_hash32("gameplay_hash", s.gameplay_hash) ||
         !decode_hash32("expected_final_hash", s.expected_final_hash)) {
-        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid replay verification hashes"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "invalid replay verification hashes"});
     }
 
     if (auto it_cmds = p.find("commands"); it_cmds != p.end()) {
@@ -2238,28 +2245,34 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
         }
         const auto& arr = it_cmds->second.as_array();
         if (arr.size() > kMaxReplayCommands) {
-            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "replay commands exceed limit"});
+            return std::unexpected(
+                Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "replay commands exceed limit"});
         }
         s.commands.reserve(arr.size());
         for (const auto& item : arr) {
             if (!item.is_object()) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "replay command entry must be object"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "replay command entry must be object"});
             }
             const auto& co = item.as_object();
             RecordedCommand rc{};
             auto it_t = co.find("at_tick");
             if (it_t != co.end() && !it_t->second.is_int()) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "command at_tick must be int"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "command at_tick must be int"});
             }
             const std::int64_t raw_cmd_tick = (it_t != co.end()) ? it_t->second.as_int(0) : 0;
-            if (raw_cmd_tick < 0 || raw_cmd_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
-                return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "command at_tick out of range"});
+            if (raw_cmd_tick < 0 ||
+                raw_cmd_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
+                return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
+                                             "command at_tick out of range"});
             }
             const std::int64_t cmd_tick = is_v3 ? raw_cmd_tick : (raw_cmd_tick * kTicksPerMillisecond);
             rc.at_tick = WorldTime{cmd_tick};
             auto it_ty = co.find("type");
             if (it_ty == co.end() || !it_ty->second.is_string() || it_ty->second.as_string().empty()) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "command type must be non-empty string"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "command type must be non-empty string"});
             }
             rc.command_type = it_ty->second.as_string();
             rc.arg0 = co.count("arg0") ? co.at("arg0").as_int(0) : 0;
@@ -2271,7 +2284,8 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             rc.chunk.z = co.count("cz") ? co.at("cz").as_int(0) : 0;
             if (auto it_tag = co.find("tag"); it_tag != co.end()) {
                 if (!it_tag->second.is_string()) {
-                    return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "command tag must be string"});
+                    return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                                 "command tag must be string"});
                 }
                 rc.tag = it_tag->second.as_string();
             }
@@ -2280,34 +2294,41 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     }
     if (auto it_cps = p.find("checkpoints"); it_cps != p.end()) {
         if (!it_cps->second.is_array()) {
-            return std::unexpected(
-                Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "checkpoints must be an array"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                         "checkpoints must be an array"});
         }
         const auto& carr = it_cps->second.as_array();
         if (carr.size() > kMaxReplayCheckpoints) {
-            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "replay checkpoints exceed limit"});
+            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
+                                         "replay checkpoints exceed limit"});
         }
         s.checkpoints.reserve(carr.size());
         for (const auto& item : carr) {
             if (!item.is_object()) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "replay checkpoint entry must be object"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "replay checkpoint entry must be object"});
             }
             const auto& cpo = item.as_object();
             auto it_h = cpo.find("state_hash");
             if (it_h == cpo.end() || !it_h->second.is_string()) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid replay checkpoint hash"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "invalid replay checkpoint hash"});
             }
             auto hb = hex_decode(it_h->second.as_string());
             if (!hb || hb->size() != 32u) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid replay checkpoint hash length"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "invalid replay checkpoint hash length"});
             }
             auto it_ct = cpo.find("at_tick");
             if (it_ct != cpo.end() && !it_ct->second.is_int()) {
-                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "checkpoint at_tick must be int"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                             "checkpoint at_tick must be int"});
             }
             const std::int64_t raw_cp_tick = (it_ct != cpo.end()) ? it_ct->second.as_int(0) : 0;
-            if (raw_cp_tick < 0 || raw_cp_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
-                return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "checkpoint at_tick out of range"});
+            if (raw_cp_tick < 0 ||
+                raw_cp_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
+                return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
+                                             "checkpoint at_tick out of range"});
             }
             const std::int64_t cp_tick = is_v3 ? raw_cp_tick : (raw_cp_tick * kTicksPerMillisecond);
             ReplayCheckpoint cp{};
@@ -2334,17 +2355,20 @@ bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* 
 Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path& path) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
-        return std::unexpected(Error{FailureKind::InputValidation, "ReplaySession::load_from_file", "failed to open replay file: " + path.string()});
+        return std::unexpected(Error{FailureKind::InputValidation, "ReplaySession::load_from_file",
+                                     "failed to open replay file: " + path.string()});
     }
     const auto sz = ifs.tellg();
     const ParserLimits limits{};
     if (sz < 0 || static_cast<std::uint64_t>(sz) > limits.max_json_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::load_from_file", "replay file exceeds max_json_bytes limit"});
+        return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::load_from_file",
+                                     "replay file exceeds max_json_bytes limit"});
     }
     std::string text(static_cast<std::size_t>(sz), '\0');
     ifs.seekg(0, std::ios::beg);
     if (!text.empty() && !ifs.read(text.data(), static_cast<std::streamsize>(text.size()))) {
-        return std::unexpected(Error{FailureKind::InternalInvariant, "ReplaySession::load_from_file", "failed to read replay file"});
+        return std::unexpected(
+            Error{FailureKind::InternalInvariant, "ReplaySession::load_from_file", "failed to read replay file"});
     }
     return from_json_verified(text);
 }
