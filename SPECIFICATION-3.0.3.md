@@ -32,6 +32,11 @@
   13. **Recipes 3–5 $\text{CO}_2$ exhaust (§11.3):** Stated explicitly that `Hcal` $\text{CO}_2$ exhaust in Recipes 3–5 is gram-balanced accounting exhaust, not atom-balanced.
   14. **Phase 10 `A4` `REFIMG` oracle (§16.5):** Placed offline compute `A4` `REFIMG` (no RT hardware needed) into Phase 10 test infrastructure so `S13 MATERIAL` runs before unlocking Phase 11.
   15. **Appendices initialized:** Added Appendix A (Supersession Map scaffold) and Appendix B (Open Items tracker for remaining Items 3–5).
+- **`3.0.3` (Item 3 — Carried-Forward Contracts & Gate 1 KAT Vectors):**
+  1. **Math, KAT Vectors, Spatial Normalization, Noise & UTF-8/JSON (§3.3.1, §3.5.1, §3.6.1, §3.6.2, §16.4 Gate 1):** Added explicit known-answer vectors for `sin_q16`, `cos_q16`, `atan2_q16` (including `INT64_MIN`), and `exp2_q16` verified against verbatim §3.3 code; added exact `normalize_world_position`, `chunk_to_world_center`, `rebase_origin_mm` overflow bound, lattice noise hashing/salts/evaluators, and strict UTF-8 / Canonical JSON byte rules.
+  2. **Proposal Sort Key, `WorldEvent` Types & Clock Catch-Up (§4.2.1, §4.2.2, §11.4.1):** Added `StateProposal`, `JobSystem::parallel_for_deterministic` work-stealing rules, `(priority DESC, proposer_id ASC, sequence ASC)` sort/reservation conflict protocol, complete 12-value `WorldEventType` enum + `WorldEvent` fields, and `ClockSession` remainder-carry / 5-step catch-up cap (`SlowWorld`).
+  3. **Geology, Speleogenesis, Streamer, Rock Mechanics & Dungeon Parameters (§5.3.1, §6.1.1, §6.2.1, §7.4, §9.2.1, §9.3.1, §10.2.1):** Carried forward exact 6-model ore dispatch rules/probs/grades, piezometric $W(x,z)$, 9-process precedence & radii, `CaveSkeleton` B-spline/overpass/capability rules, asynchronous `3×3×3` `LOD0`/`5×5×5` `LOD1`/`7×7×7` `LOD2` `StreamDirector` + solid-negative `ChunkPlan` SDF rules, `120 kHz` fire/deflagration rates, Hoek-Brown/seismic/rockburst formulas, and 3D BSP dungeon/non-softlock bounds. Documented engineering choice in §6.1.1: quantized `Q16.16` conduit cost weights `w_lith=22938`, `w_perm=16384`, `w_up=19661`, `w_joint=9830`, `w_barrier=65536`.
+  4. **Audio, Music DP, Klatt Table/Lexicon, SDL3 Platform/Audio, Loopback QA, CLI Flags & Performance Budgets (§15.1.1, §15.2.1, §15.3.1, §15.4.1, §15.6, §16.2.1, §16.2.2, §16.3.1):** Carried forward modal/waveguide/Minnaert/ITD/pinna formulas, 3-culture music DP cost function, `canonical_klatt_formant_table`, `Q30`->`Q28`->`Q24` cascade & `744`-word bootstrap lexicon (`provenance unconfirmed`), SDL3 platform/canonical input mapping & queue-paced `48 kHz` audio device contracts, loopback NDJSON protocol, per-app CLI flags across all 8 executables, and automated CI/bench SLO budgets.
 
 ---
 
@@ -427,6 +432,18 @@ struct EventId {
   }
   ```
 
+### 3.3.1 Mandatory Gate 1 `Q16.16` Transcendental Known-Answer Vectors
+
+Every conformant build (`Debug`, `Dev`, `Release`, `Determinism`, `Sanitize` across MSVC, GCC, Clang, x86_64, and ARM64) `MUST` reproduce these exact signed 64-bit integer outputs from the verbatim §3.3 evaluators with zero signed overflow or UB:
+
+| Function | Exact Inputs | Expected Exact Output |
+|---|---|---|
+| `sin_q16` | `0`, `34315`, `102944`, `-102944` | `0`, `32768`, `65536`, `-65536` |
+| `cos_q16` | `0`, `102944`, `205887` | `65536`, `0`, `-65536` |
+| `atan2_q16` | `(0, 0)`, `(65536, 65536)`, `(32768, 56756)`, `(0, -100)` | `0`, `51472`, `34315`, `205887` |
+| `atan2_q16` (`INT64_MIN`) | `(INT64_MIN, INT64_MIN)`, `(INT64_MIN, 0)`, `(0, INT64_MIN)` | `-154415`, `-102945`, `205887` |
+| `exp2_q16` | `-1048576`, `-65536`, `0`, `65535`, `65536`, `131072`, `983040` | `0`, `32768`, `65536`, `131071`, `131072`, `262144`, `2147483647` |
+
 ## 3.4 Verbatim First-Party Cryptographic & Counter-PRNG Primitives (`L0_core`)
 
 ### 3.4.1 Verbatim Warning-Clean `CRC-32C` (Castagnoli)
@@ -545,6 +562,16 @@ struct AabbMm           { Vec3Mm min{}, max{}; };
 - Every conversion between `WorldPosition`, `RegionCoord3D` ($256^3$ per Macro), `DistrictCoord3D` ($2{,}048^3$ per Macro), `ChunkCoord3D` ($32{,}768^3$ per Macro), and `BrickKey` uses exact `floor_div` and `floor_mod` Euclidean carry-borrow with **zero floating-point operations**.
 - **Origin Rebasing (`OriginAnchor`):** Rendering and local `R4` Jolt physics execute in camera/anchor-rebased coordinates relative to the active `OriginAnchor` (`MacroCoord` + `ChunkCoord3D`). Crossing a chunk boundary shifts `OriginAnchor` atomically between physics ticks, updating active Jolt body transforms and render instance offsets with zero world-event emission and zero sub-millimetre precision loss at $\pm 10^{12}\text{ m}$.
 
+### 3.5.1 Position Normalization, Chunk-Center Conversion & Rebase Bounds
+
+- **Canonical Position Normalization (`normalize_world_position`):** For each axis $a \in \{x, y, z\}$:
+  1. `carry_cell = floor_div(pos.local_mm.a, 65536LL)` and `out.local_mm.a = static_cast<int32_t>(floor_mod(pos.local_mm.a, 65536LL))`;
+  2. `tot_cell = checked_add(static_cast<int64_t>(pos.cell.a), carry_cell)`;
+  3. `carry_macro = floor_div(tot_cell, 16384LL)` and `out.cell.a = static_cast<int32_t>(floor_mod(tot_cell, 16384LL))`;
+  4. `out.macro.a = checked_add(pos.macro.a, carry_macro)` (fails closed with `FailureKind::Overflow` on signed 64-bit overflow).
+- **Exact Integer `chunk_to_world_center(MacroCoord m_base, ChunkCoord3D c)`:** For each axis $a \in \{x, y, z\}$, sets `cell_a = floor_div(c.a, 2LL)`, `half_a = floor_mod(c.a, 2LL)`, and `local_a = static_cast<int32_t>(half_a * 32768LL + 16384LL)`, then normalizes through `normalize_world_position`. Zero floating-point or `<cmath>` operations occur.
+- **Exact Rebase Difference (`rebase_origin_mm(origin, target)`):** Computes signed 64-bit millimetre delta `target - origin` across `(MacroCoord, CellCoord, LocalMillimeters)` using checked 64-bit multiplies/adds and fails closed with `FailureKind::Overflow` if macro delta exceeds $\pm 2^{33}$ provinces ($|\Delta \text{macro}| > 2^{33}$, preventing signed 64-bit overflow at $kMacroExtentMm = 2^{30}\text{ mm}$).
+
 ## 3.6 Multi-Scale 3D Lattice Noise, Worley Fields, Exact Predicates & Config Stack
 
 1. **First-Party 3D Noise (`L1_math`):** Quintic $C^2$ fade $s(u) = u^3(6u^2 - 15u + 10)$ and analytical derivative $s'(u) = 30u^2(u - 1)^2$ in `Q16.16`; 12-edge `grad_noise3_q16` returning `{val, dx, dy, dz}`; `value_noise3_q16`; octave-normalized `fbm_gradient_noise3`; and jitter-clamped (`[8192, 57344]`) 27-cell `worley3_q16` returning `{f1_q16, f2_minus_f1_q16, cell_hash}`.
@@ -553,6 +580,27 @@ struct AabbMm           { Vec3Mm min{}, max{}; };
    - `utf8_is_well_formed` rejects overlongs, surrogates `U+D800..U+DFFF`, and `> U+10FFFF`.
    - `JsonValue::to_canonical_json()` emits whitespace-free UTF-8 with byte-lexicographically sorted keys and exact signed 64-bit integer literals (no raw floats in authoritative schemas).
    - Configuration hashes split strictly into `identity_hash` (seed, generator bundle version, geological/world-law constants), `gameplay_hash` (`identity_hash` + simulationism, director authority, difficulty), and `presentation_hash` (tier `A0`–`A4`, render scale, upscaler, audio device, UI scale, locale). Mutating any presentation setting leaves `identity_hash` and `gameplay_hash` bit-identical.
+
+### 3.6.1 Noise Hashing, Salts, Field Evaluators & Exact Predicates
+
+1. **Lattice Coordinates & `lattice_hash`:** Given integer world/local millimetre point $\mathbf{p}$ and wavelength $W_{\text{mm}} \ge 1$, compute per-axis lattice cell $i_a = \operatorname{floor\_div}(p_a, W_{\text{mm}})$ and `Q16.16` fractional coordinate $u_a = \lfloor \operatorname{floor\_mod}(p_a, W_{\text{mm}}) \cdot 65536 / W_{\text{mm}} \rfloor$. Derive `PhiloxKey pk = derive_philox_stream(world_key, "ISLWE/NOISE", salt)` (encoding the sample ordinal as `u64_le` in V3 or pinned `u32_le` in V2 replay) and evaluate `philox4x32_10(c, pk)` with counter:
+   $$c = \{\text{u32}(i_x),\; \text{u32}(i_y),\; \text{u32}(i_z),\; \text{u32}((i_x \gg 32) \oplus ((i_y \gg 32)\cdot \text{0x85EBCA6Bu}) \oplus ((i_z \gg 32)\cdot \text{0xC2B2AE35u}))\}$$
+2. **Gradient, Value, fBm & Worley Evaluators (`Q16.16`):**
+   - `grad_noise3_q16`: selects uniformly among the 12 cube-edge gradient directions `{(±1,±1,0), (±1,0,±1), (0,±1,±1)}` by `h[0] % 12`, blends using quintic fade $s(u) = u^3(6u^2 - 15u + 10)$ and exact derivative $s'(u) = 30u^2(u - 1)^2$, returning `{value_q16, dx_q16, dy_q16, dz_q16}`.
+   - `value_noise3_q16`: maps corner hash `clamp(int64(h[0] >> 15) - 65536, -65536, +65536)` and trilinearly interpolates with `s(u)`.
+   - `fbm_gradient_noise3`: evaluates $k = \operatorname{clamp}(\text{octaves}, 1, 8)$ octaves with lacunarity `2` (`wave = max(1, wave >> 1)`), per-octave salt `salt + i * 7919u`, default `persistence_q16 = 32768` (`0.5`), and amplitude normalization `div_q16(sum, norm)`.
+   - `worley3_q16`: jitters one feature point per neighbor cell in $[-1, +1]^3$ strictly into `[8192, 57344]` (`[0.125, 0.875]` via `8192 + ((h[axis] >> 16) * 49152) / 65536`), returning `{ f1_q16 = isqrt64(best1_sq), f2_minus_f1_q16, cell_hash = h[3] }`.
+3. **Exact Integer Predicates:** `orient2d_mm(A, B, C)` evaluates $(B_x - A_x)(C_y - A_y) - (B_y - A_y)(C_x - A_x)$ in `WideInt128`; `orient3d_mm(A, B, C, D)` evaluates the exact $3 \times 3$ determinant in 4-limb signed `int64[4]` 256-bit integer arithmetic with zero floating-point roundoff.
+
+### 3.6.2 Strict UTF-8 Byte Rules & Canonical JSON Encoding
+
+1. **Strict UTF-8 Validation (`utf8_is_well_formed`):** Accepts strictly:
+   - 1-byte ASCII: `0x00..0x7F`;
+   - 2-byte: lead `0xC2..0xDF`, trail `0x80..0xBF`;
+   - 3-byte: (`0xE0` + `0xA0..0xBF`), (`0xED` + `0x80..0x9F` rejecting UTF-16 surrogates `U+D800..U+DFFF`), or (`0xE1..0xEC, 0xEE..0xEF` + `0x80..0xBF`), followed by trail `0x80..0xBF`;
+   - 4-byte: (`0xF0` + `0x90..0xBF`), (`0xF1..0xF3` + `0x80..0xBF`), or (`0xF4` + `0x80..0x8F` rejecting `> U+10FFFF`), followed by two trail bytes `0x80..0xBF`.
+   All overlong encodings, truncated sequences, and lone continuation bytes `MUST` fail closed with `FailureKind::Utf8Invalid`.
+2. **Canonical JSON (`JsonValue::to_canonical_json` & `parse_json`):** Emits zero insignificant whitespace, sorts object keys strictly by raw unsigned UTF-8 byte lexicographic order, formats integers as base-10 signed 64-bit decimal literals without `+` or leading zeros, and escapes only `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, and lowercase `\u00xx` for remaining control bytes `0x00..0x1F` (never escaping `/` or valid UTF-8 code points `>= 0x20`). `parse_json` `MUST` fail closed on floating-point literals, duplicate object keys, non-UTF-8 sequences, recursion/size overflows (`ParserLimits`), and trailing tokens.
 
 ---
 
@@ -639,6 +687,18 @@ struct FluxReceipt {
   - Inside `.islwe` V3 containers (§16.1), `UPGX` batches are persisted both as streaming append-log records (`record_type = 8` `FluxLedgerRecord`) and indexed in `DirectoryEntryV3` under `segment_type = 11` (`FluxLedgerArchive`, `state_class = Irreversible`).
 - **Hard Conservation Gate:** At commit, `WideInt128` summation verifies that for every `(ConservedQuantity, subtype_id)`, $\text{Initial} + \sum \text{ExternalSources} - \sum \text{ExternalSinks} - \text{Final} == 0$ (zero clamp-hiding of negative stocks; any overflow, negative donor balance, duplicate `transaction_id`, nonzero `flags`, or stale read-set rejects the transaction cleanly without mutating canonical state).
 
+### 4.2.1 Deterministic Proposal Sort Key & Exclusive-Reservation Conflict Resolution
+
+Worker threads (`JobSystem::parallel_for_deterministic`, bounded `1..64` workers with caller-thread work stealing and granularity threshold `>= 2` items/grids so multi-threaded execution exercises concurrency even on small worlds) evaluate immutable tick snapshots into per-index scratch buffers and emit `StateProposal { StableId proposer_id, StableId scope_id, std::uint32_t priority, std::uint64_t sequence, bool exclusive, AabbMm conflict_aabb, std::string payload }`. At the Stage-8 tick barrier (`world::resolve_proposals_deterministic`):
+1. Stable-sort all collected proposals strictly by **`(priority DESC, proposer_id ASC, sequence ASC)`** (`StableId` compared by `(hi, lo)` unsigned integers).
+2. Accept each proposal in sorted order iff its `conflict_aabb` does not intersect any already-accepted `exclusive == true` reservation (rejecting both conflicting `exclusive` proposals and non-exclusive proposals overlapping accepted exclusive bounds); record deterministic counts into `Rho.last_tick_accepted_proposals` and `Rho.last_tick_rejected_proposals`.
+3. Commit accepted proposals to authoritative channels strictly in sorted order before advancing `Omega.now`, guaranteeing bit-identical world hashes across `1..64` worker threads (`1T == NT`).
+
+### 4.2.2 Canonical `WorldEvent` Types & Record Layout
+
+Every immutable causal record appended to `Theta` carries `{ std::uint64_t sequence, WorldTime timestamp /* 120 kHz */, WorldEventType type, StableId actor_id, StableId target_id, ChunkCoord3D location_chunk, Vec3Mm location_mm, std::string summary }` with closed `WorldEventType` enumeration:
+`0 = ExpeditionFounded`, `1 = OreVeinDiscovered`, `2 = MineExcavated`, `3 = SettlementFounded`, `4 = ArtifactForged`, `5 = CustodyTransferred`, `6 = TreatyOrTrade`, `7 = SiegeOrSkirmish`, `8 = AquiferFlood`, `9 = RoofCollapse`, `10 = MicroTremor`, `11 = FiredampBlast`.
+
 ---
 
 # Part 5 — Multiscale 3D Geology, 6 Crustal Depth Regimes, Geochemistry & 6-Model Ore Genesis
@@ -685,7 +745,18 @@ struct FluxReceipt {
    - Fault tectonic strain release emits `MicroTremor` events in $\Theta$, propagating sub-bass waves through `Psi`, testing `SF < 1.08` roofs in `Rho`, and inducing transient blue-violet piezoelectric flashes along `piezo_quartz` walls.
    - `magnetic_suscept` bodies (`Skarn`, `Peridotite`) generate dipole magnetic anomalies $\mathbf{B}_{\text{anom}}(\mathbf{p}) \propto r^{-3}$ deflecting magnetic compasses by up to $\pm 65^\circ$ (while gyroscopic/optical `survey_transit` instruments remain unaffected).
 4. **Closed 6-Model Ore & Coal Dispatcher (`ALG-GEO-ORE-DISPATCH-v3`):**
-   Evaluated in deterministic precedence: (1) `mineral.hydrothermal_vein` (`Au-Ag-Quartz-Chalcopyrite` in permeable fault damage zones); (2) `mineral.contact_skarn` (`Cu-W-Magnetite` inside carbonate contact aureoles); (3) `mineral.bedded_sulfide` (`Pyrite-Sphalerite-Galena` in `stratiform_host` horizons; drives Acid Mine Drainage); (4) `mineral.karst_precipitate` (`Fluorite-Barite-Amethyst` at karst fluid-mixing zones); (5) `mineral.placer_heavy` (`Cassiterite-NativeGold` in `Sandstone` or active subterranean river point-bars); (6) `mineral.coal_seam_measure` (`Anthracite + Adsorbed CH4` interbedded with Regime-1 `Shale`/`Sandstone`).
+   Evaluated on a global `16,384 mm` ore-block lattice (`65,536` blocks per macro axis including full `MacroCoord` in the 3×`int64_t` scope so ore never repeats across `1,073.74 km`), deriving stream `"ISLWE/GEO/ORE"`. Nominal probability scaling is `scaled_prob(base_pct) = clamp((base_pct * ore_richness_u16) / 32768, 1, 95)` (`32768 == 1.0x`).
+
+### 5.3.1 Six-Model Ore & Coal Seam Dispatch Parameters
+
+| Precedence | Logical ID (`Assemblage`) | Exact Causal Condition | Base Prob | Grade (`ppm`) | Systemic Flags |
+|---|---|---|---|---|---|
+| 1 | `mineral.coal_seam_measure` (`Anthracite + Adsorbed CH4`) | `rock.combustible_seam && regime == EpiphreaticKarstCoal` (Regime 1) | `100%` | `100,000–650,000` (`w[0] % 550,001`) | `amd_reactive`, `emits_ch4` |
+| 2 | `mineral.contact_skarn` (`Cu-W-Magnetite`) | `intr.in_contact_aureole && !rock.is_intrusion && rock.id in {2, 6, 8}` | `70%` | `2,500–24,000` (`w[1] % 21,501`) | Magnetic dipole source |
+| 3 | `mineral.hydrothermal_vein` (`Au-Ag-Quartz-Chalcopyrite`) | `fault.present && dist <= w_dmg && aperture_mm > 120 && fracture_accepted` | `68%` | `1,200–18,000` (`w[1] % 16,801`) | Structural vein |
+| 4 | `mineral.bedded_sulfide` (`Pyrite-Sphalerite-Galena`) | `rock.stratiform_host && horizon_idx in {0, 2}` (`floor_div(global_y_mm, 24,000) mod 4`) | `36%` | `3,000–16,000` (`w[1] % 13,001`) | `amd_reactive` |
+| 5 | `mineral.karst_precipitate` (`Fluorite-Barite-Amethyst`) | `rock.soluble_for_karst && (thermal_plume_mK > 0 \|\| regime >= 1 \|\| in_river_channel)` | `28%` | `1,500–12,000` (`w[1] % 10,501`) | Karst void lining |
+| 6 | `mineral.placer_heavy` (`Cassiterite-NativeGold`) | `(rock.id == 4 [Sandstone] \|\| in_river_channel)` (`(w[2] >> 8) % 100`) | `32%` | `800–6,500` (`w[1] % 5,701`) | Point-bar alluvial |
 
 ---
 
@@ -711,6 +782,21 @@ To eliminate 33-meter chunk-room repetition, natural cave topology `MUST` be aut
 2. **Explicit Kilometer-Scale Mega-Caverns (`MegaCavernDescriptor`):**
    - Reserved at Macro/Region scope ($350\text{ m}$ to $2{,}400\text{ m}$ horizontal span, $80\text{ m}$ to $320\text{ m}$ vault clearance) with explicit structural arch support envelopes, internal watershed channels, waterfalls, subterranean lakes, condensation mist layers, and enclosed chemosynthetic/bioluminescent or hydrothermal pseudo-outdoor valleys—while maintaining a physically closed subterranean rock ceiling overhead.
 3. **Negative-Space & Pacing Control:** Region topology `MUST` decouple `void_volume_fraction`, `traversable_network_density`, and `landmark_content_density`, intentionally preserving quiet transit tubes and unremarkable rock stretches so mega-caverns, ruins, and holds retain dramatic spatial contrast.
+
+### 6.1.1 Piezometric Water-Table, 9-Process Precedence & Anisotropic Conduit Cost Parameters
+
+- **Piezometric Surface $W(x,z)$:** Evaluated at global horizontal coordinates via `sample_water_table_y_mm`:
+  $$W(x, z) = -185{,}000\text{ mm} + \operatorname{mul\_q16}(\text{fbm\_gradient\_noise3}(\text{0xA901u}, 524{,}288\text{ mm}, 3),\; 120{,}000) + \operatorname{mul\_q16}(\text{grad\_noise3\_q16}(\text{0xA902u}, 131{,}072\text{ mm}),\; 24{,}000)$$
+- **Canonical Conduit Cost Weights (`Q16.16`):** In §6.1 item 1's anisotropic cost $c(e)$, normalized multipliers are fixed as: `w_lith = 22,938` (`0.35`), `w_perm = 16,384` (`0.25`), `w_up = 19,661` (`0.30`), `w_joint = 9,830` (`0.15`), `w_barrier = 65,536` (`1.00`), evaluated in fixed `Q16.16` integer arithmetic over edge length $L_e$ (mm).
+- **Deterministic 9-Process Dispatch Precedence & Nominal Radii (`k = clamp(karst_solubility_scale_u16 * 2, 45875, 85196)` = `0.70..1.30x`):**
+  1. `IceCave` (`CryoGlacialShelf && T < 273,150 mK && regime == 0`, radius `3,600 mm`);
+  2. `EvaporiteGeode` (`rock == EvaporiteGypsum && thermal_plume_mK > 2,000`, radius `7,800 mm`, `is_megachamber`);
+  3. `LavaTube` (`rock.lava_tube_host`, radius `4,200 mm`);
+  4. `HypogeneSulfuric` (`dy_w < -12,000 mm && h2s_upwelling`, radius `16,000 mm` [up to `64 m` cupola], `is_megachamber`);
+  5. `rock.soluble_for_karst`: `VadoseKarst` (`dy_w > +4,000 mm`, `mul_q16(3400, k)`), `EpiphreaticKeyhole` (`|dy_w| <= 4,000 mm`, `mul_q16(3800, k)`), or `PhreaticConduit` (`dy_w < -4,000 mm`, `mul_q16(3600, k)`);
+  6. `TalusCollapse` (`rock.base_gsi < 45 || effective_gsi < 45`, radius `4,800 mm`);
+  7. `TectonicFissure` (`in_damage_zone || fracture_accepted`, radius `2,600 mm`);
+  8. Intact non-soluble un-faulted host rock (`causal_cave_present = false`, tight `1,900 mm` portal-only jointing).
 
 ## 6.2 N-Way 3D Topological Weaving, `BoundaryContract` Slicing & Verbatim $\mathbb{Z}^3$ Spanning Backbone
 
@@ -750,6 +836,17 @@ To eliminate 33-meter chunk-room repetition, natural cave topology `MUST` be aut
      }
      ```
 3. **Three Distinct Connectivity Graphs:** Maintain $\Gamma_S$ (intended historical/semantic routes), $\Gamma_G$ (realized open geometric void/fluid portals), and $\Gamma_N(c, t)$ (capability-filtered traversability for `Walk`, `Crawl`, `Climb`, `Swim`, `SubmergedDive`, `Fly`, `Minecart`, `Hoist`).
+
+### 6.2.1 3D `CaveSkeleton` Geometry, Overpass Separation & Portal Thresholds
+
+- **`CaveSkeleton` Node & Cubic B-Spline Construction (`"ISLWE/CAVE/SKELETON"`):**
+  Synthesizes $12 + \operatorname{uniform\_int}(21)$ base nodes plus coupled vertical shaft top/bottom pairs ($\le 36$ nodes total; Node `0` hub at local `{16,384, 14,000, 16,384} mm` with `suggested_radius_mm`; other nodes in `[4,000..28,767] × [5,000..26,999] × [4,000..28,767] mm` with radius `[1,300..4,099] mm`; vertical shafts separate upper rim `[22,500..26,999] mm` from lower sump by `10,500 mm`, minimum `5,000 mm`). Edges use uniform clamped 4-point cubic B-splines ($B_0(t)=\frac{(1-t)^3}{6}, B_1(t)=\frac{3t^3-6t^2+4}{6}, B_2(t)=\frac{-3t^3+3t^2+3t+1}{6}, B_3(t)=\frac{t^3}{6}$) with deterministic perpendicular lateral meander `±1,800 mm` and vertical meander `±600 mm`.
+- **2D XZ Plan-Crossing Overpass Check:** Uses `orient2d_mm` to test edge plan crossings. Whenever two passages cross in XZ with vertical clearance $|\Delta y| \ge r_{\text{new}} + r_{\text{prev}} + 2{,}400\text{ mm}$, preserve both as a **grade-separated 3D overpass** (`0` SDF merge); otherwise merge at an explicit junction/karst-piracy node.
+- **Capability Graph Thresholds & Non-Forced Portals:**
+  - `Fluid` ($G_{\text{fluid}}$): conduit diameter `>= 100 mm`;
+  - `Walk` ($G_{\text{walk}}$): `width >= 900 mm`, `height >= 1,800 mm`, `slope <= 38 deg` (`|dy|*1000 <= horiz*781`), `dy_water > -600 mm`;
+  - `Crawl` (`>= 680 mm`), `Climb` (`slope > 38 deg` or shaft), `Swim`/`Dive` (`dy_water <= -600 mm`), jumpable chasm `<= 3.2 m`.
+  - Non-forced lattice boundary faces open via `bernoulli_raw` on `"ISLWE/PORTAL/3D"` with $p_{\text{horiz}} = 0.40$ (`26214/65535`) and $p_{\text{vert}} = 0.16$ (`10486/65535`).
 
 ## 6.3 Eight-Class Causally Grounded Speleothems (Zero Floating Geometry)
 
@@ -804,6 +901,24 @@ To render kilometer-scale mega-caverns simultaneously with centimeter-scale fore
 3. **Separate Conservative Collision Proxy:**
    - `R4` Jolt physics and ray selection consume the un-decimated `LOD0` static collision mesh / canonical `128 mm` SDF within the active `3 × 3 × 3` player reality cube, plus conservative solid barriers at any not-yet-generated frontier—guaranteeing an entity can never fall through streamed terrain.
 
+## 7.4 Asynchronous 3D Volumetric Streamer, Residency Shells & `ChunkPlan` (`L8_runtime`)
+
+1. **Three-Tier Volumetric Residency & LRU Cache Budgets:**
+   - **Inner `3 × 3 × 3` Cube (`27` chunks, `98.304 m` edge):** Pinned at `LOD0` (`1,024 mm` contour cells, full `R4` collision, Cluster DAGs, lights, and props); never evicted while inside the active `3³` cube.
+   - **Outer `5 × 5 × 5` Horizon Shell (`98` shell slots out to `163.840 m`):** Scheduled selectively at `LOD1` (`2,048 mm` cells) for sightline-connected chunks across every tier (`A0`–`A4`), prioritized below `LOD0` during LRU eviction.
+   - **Far `7 × 7 × 7` Megachamber Horizon (`LOD2`, `4,096 mm` cells out to `229 m`):** Handed off seamlessly beyond `229 m` into §7.3 Region-scale Cluster DAG macro-clusters (`A0`–`A3`), bounded by per-tier mesh/plan budgets (`A0: 48` meshes / `256` plans; `A1: 96` / `320`; `A2: 160` / `512`; `A3: 256` / `768`) and evicted in strict LRU order (`LOD2 -> non-pinned LOD1 -> out-of-cube LOD0`).
+2. **Asynchronous `StreamDirector` State Machine (`StreamItemKey`):**
+   - Keys every streamable unit as `StreamItemKey { StreamableKind, RegionId, ChunkCoord3D, std::uint8_t lod }` transitioning strictly `Unrequested -> Queued -> Loading -> ReadyToCommit -> Resident -> Unloaded`.
+   - Worker threads (`JobSystem`) execute `ensure_plan`, geometry extraction, and Cluster DAG cooking off the main thread; GPU buffers upload once per unique `(MacroCoord, ChunkCoord3D, lod)` and retire strictly in lockstep with CPU LRU eviction, `Dcal` edits, and `OriginAnchor` shifts.
+   - `commit_barrier()` atomically promotes ready chunks at frame start within `p99 <= 2.0 ms` (`main_thread_mesh_stalls == 0`); `prefetch()` projects player velocity up to `6` chunks ahead along open $\Gamma_G$ portals.
+3. **`ChunkPlan` & Unified `3 × 3 × 3` Neighbor SDF Composition (`D < 0` Solid):**
+   - `ensure_plan(cx, cy, cz)` queries `sample_geology`, `sample_cave`, `sample_hydrology`, and 6-face `compute_shared_portal_3d`, assigns causal `ChunkArchetype` (`NaturalCavern`, `AncientDungeon`, `DelverMine`, `CrystalRift`, `SeleniteGeode`, `FloodedGrotto`, `LavaTubeGallery`, `AbyssalVentChamber`, `SubterraneanSettlement`), and builds the chunk `SdfGraph` BVH + horizontal/vertical capsule arrays.
+   - **Restated in 3.0 Solid-Negative Convention (§1.2):** World SDF starts at background rock `d_world = -16,384 mm` (solid). Over the `3 × 3 × 3` neighbor `ChunkPlan`s:
+     1. Each chamber shell ($D_{\text{shell}} > 0$ inside void) applies its **scoped local floor** $D_{\text{ch}} = \min(D_{\text{shell}},\; y - y_{\text{local\_floor}}(x, z))$ and carves void via $\operatorname{smax}(D_{\text{world}}, D_{\text{ch}}, 1{,}250\text{ mm})$;
+     2. Horizontal N/S/E/W portal/skeleton capsules (`+3.2 m` halo overlap, lerped local floor) carve via $\operatorname{smax}(D_{\text{world}}, D_{\text{cap}}, 1{,}150\text{ mm})$;
+     3. Vertical Up/Down shafts unite **after** chamber floors via $\operatorname{smax}(D_{\text{world}}, D_{\text{shaft}}, 850\text{ mm})$, punching cleanly across vertical chunk layers without sealing deeper $c_y$;
+     4. Sparse `Dcal` `128 mm` brick edits and solid speleothems/talus ($\min(D, D_{\text{solid}})$) apply, with fast early-out outside `[-2,400 mm, +3,200 mm]` before adding deterministic `WorldKey`-keyed `Q16.16` rock relief.
+
 ---
 
 # Part 8 — Multiscale Conserved Hydrology (`F0`–`F2` Authoritative $\to$ `F3` Presentation APIC/FLIP) & Acid Mine Drainage
@@ -854,6 +969,13 @@ Authoritative water volume lives strictly in tiers `F0`–`F2` and is conserved 
   - **$1000\,X_{\text{CH4}} \in [10, 49]$ (`1.0%–4.9%`):** A **pale cyan-blue methane aureole halo** rises above the wick proportional to `CH4` concentration; at `>= 5.0%` the gauze fills with blue flame and hisses audible warning.
   - **$1000\,X_{\text{O2}} < 165$ (`< 16.5%`):** Flame dims and reddens, **extinguishing cleanly at `< 12.5% O2`** before player hypoxia (`< 10.0% O2`).
 
+### 9.2.1 Stoichiometric Fire & Firedamp Deflagration Parameters (`120 kHz` Ticks)
+
+Stepped in `step_fire_and_deflagration` over interval `dt_ticks` (nominal `6,000` ticks $= 50\text{ ms}$; `dt_ms = floor_div(dt_ticks, 120)`):
+- **Ignition & Self-Extinguishment:** Active fire requires `fuel_g > 0`, `1000 * X_O2 >= 120` (`12.0%`), and `ActiveFire::temperature_mK >= 520,000` (`520 K`). An uncontrolled blaze is `!shielded_safety_lamp && temperature_mK >= 900,000`.
+- **Fuel & Stoichiometric Gas Exchange:** Fuel consumed per step is `burn_g = min(fuel_g, max(1, dt_ticks / 6,000))`. $\text{O}_2$ demand per `6,000` ticks is `120 µmol` (shielded safety lamp), `1,500 µmol` (contained brazier `< 900 K`), or `burn_g * 30,000 µmol` (uncontrolled blaze). Consumed `o2_burn_umol = min(o2_avail, o2_demand)` converts stoichiometrically (`90%` `CO2`, `8%` `CO`, `2%` `SmokeSpores`) with temperature gain `+burn_g * 80 mK` (blaze) or `+2 mK` (contained), capped at `950,000 mK`. Uncontrolled blazes (`>= 900 K`) burn overhead timber shoring by `max(1, dt_ticks / 3,000) mm` per step (braziers/lamps never strip shoring).
+- **Firedamp Deflagration (`5.0%–15.0% CH4`):** Triggers iff `!shielded_safety_lamp && enable_firedamp_deflagration && 50 <= ch4_permille <= 150 && o2_permille >= 120`. Reacts `react_ch4 = min(ch4_avail, o2_avail / 2)` (`-react_ch4` `CH4`, `-2*react_ch4` `O2`, `+react_ch4` `CO2`, `+react_ch4 / 4` `SmokeSpores`), spikes zone pressure `+240,000 Pa` (cap `650,000 Pa`) and temperature `+850,000 mK` (cap `1,800,000 mK`), halves local timber shoring, drops chunk `GSI -= 10` (floor `15`), sets `soot_u16 = 65535`, and pushes `+65,000 Pa` (scaled by `aperture_u16 / 65535` on sluices, cap `550,000 Pa`) + `1/8` of `SmokeSpores` through open conduits.
+
 ## 9.3 Hoek-Brown / Voussoir Rock Mechanics, Rockbursts & `Manifold` + `Jolt` Voronoi Fracture (`Rho`, `L4_physics`)
 
 1. **Hoek-Brown & Voussoir Arch Safety Factor (`SF`):**
@@ -863,6 +985,16 @@ Authoritative water volume lives strictly in tiers `F0`–`F2` and is conserved 
 2. **Watertight `Manifold` Voronoi Fracture $\to$ `Jolt` Debris $\to$ Conserved `Dcal` SDF Talus:**
    - When $\text{SF} < 1.00$, excavate the failed roof slab upward ($+Y$) into a stable parabolic Voussoir breakout arch via `Dcal` `SdfEditDelta` ($D > 0$ void carve).
    - In `R4`, clip the detached rock solid against stress-aligned 3D Voronoi half-spaces using **`Manifold`** (`MANIFOLD_PAR=OFF`) to guarantee **100% watertight, non-overlapping fracture shards** ($\le 24$ convex/compound **Jolt** rigid bodies whose exact volumes sum to the detached rock mass), simulate dynamic fall and impacts in Jolt (crossing `PhysicsSemanticCommit` for entity/prop damage), and once kinetic energy settles below sleep threshold, bake the settled shards into a permanent volume-conserved `Dcal` SDF rubble talus bed ($D < 0$ solid deposit) + dust plume while invalidating `Recast` nav tiles, `Hcal`, `Psi`, and GI caches at a single epoch barrier!
+
+### 9.3.1 Hoek-Brown, Voussoir Arch, Seismic Strain & Rockburst Parameters
+
+- **Exact Integer `SF_q16` Formula (`compute_hoek_brown_sf_q16`):**
+  1. `gsi = clamp(span.gsi, 15, 90)`, `sigma_rm_pa = floor((sigma_ci_pa / 10) * exp_q16(floor_div((gsi - 100) * 65536, 28)) / 65536)` (`WideInt128`).
+  2. `L_eff_mm = max(500, span_mm - shoring_support_mm)`, `t_arch_mm = max(250, arch_thickness_mm)`, `rho_g = (density_kg_m3 * 981) / 100`.
+  3. `q_tot_pa = (rho_g * t_arch_mm) / 1000 + (rho_g * 35 * L_eff_mm) / 100,000`; `sigma_demand_pa = max(1, floor((q_tot_pa * L_eff_mm^2) / (2 * t_arch_mm^2)))` (`WideInt128`).
+  4. `SF_q16 = min(0x7FFFFFFF, floor((sigma_rm_pa << 16) / sigma_demand_pa))`: precursor `[65536, 81920)` (`1.00..1.25`), collapse `< 65536` (`< 1.00`).
+- **Excavation & Seismic Strain Coupling (`120 kHz`):** Mining radius `r = clamp(radius_mm, 200, 4000)` adds `span_mm = min(32000, span_mm + r)` and reduces `arch_thickness_mm = max(350, arch_thickness_mm - r / 5)`. Fault strain (`"ISLWE/GEO/STRAIN"`) accumulates `48..144 / 65536` per `6,000` ticks scaled by `seismic_rate_u16 * 2`; reaching `threshold_q16 = 65536` emits `MicroTremor` and loosens adjacent spans with `SF_q16 < 70,779` (`1.08`: `t_arch -= 180 mm` min `300 mm`, `GSI -= 3` min `15`).
+- **Deep Rockburst Condition:** Triggers iff `depth_m > 2,500`, `rock_unit_id in {1 [Granite], 7 [Basalt], 12 [Peridotite]}`, `shoring_support_mm < 1,500`, and `(24 * density_kg_m3 * 981 * depth_m) / 1000 > (45 * sigma_ci_mpa * 1,000,000) / 100`.
 
 ---
 
@@ -881,6 +1013,12 @@ Authoritative water volume lives strictly in tiers `F0`–`F2` and is conserved 
 - Partitions 3D `AabbMm` envelopes into multi-elevation chambers (`EntryVestibule`, `PillaredNave`, `SpiralStepwellShaft`, `ChasmBridge`, `HydraulicSluiceChamber`, `CatacombCrypt`, `SanctumAltar`, and `SecretHollowVault` concealed behind a $0.85\text{ m}$ stone wall detectable via survey-hammer acoustic drumminess).
 - **Mathematically Proven Zero-Softlock Puzzle Graph:** Builds the dominator tree from `entry` to `sanctum`. Every locked portcullis, flooded siphon lock, or drawbridge on cut edge $(u \to v)$ is controlled by a **non-consumable persistent `KeyRing` emblem, counterweight lever, or hydraulic capstan sluice wheel** placed inside `visited_without_edge(entry, u->v)`. Full state-space BFS (`verify_no_softlock_states`) `MUST` prove `sanctum` and `exit` remain reachable from **every** reachable `(room, gate_mask, water_level_state)` tuple.
 - **Fair Physical Traps:** All artificial traps have historical builder provenance, age/maintenance decay, and unmistakable physical telegraphing ($35\text{ mm}$ raised bronze-rimmed pressure plates, wall dart embrasures, tensioned tripwires, scorch/ochre floor wear; crouch-safe or wedgeable with `good.climb_piton`).
+
+### 10.2.1 3D BSP Dungeon Size, Wall-Gap & Softlock Verification Parameters
+
+- **Minimum Chamber Extents & Masonry Gaps:** `kMinRoomXMm = 6,000`, `kMinRoomYMm = 4,200`, `kMinRoomZMm = 6,000`; inter-room half-gaps `kWallHalfXZMm = 400` (`800 mm` walls) and `kSlabHalfYMm = 300` (`600 mm` floor/ceiling slabs).
+- **BSP Split & Room Count:** Splits an axis iff `sx >= 12,800` (X), `sz >= 12,800` (Z), or `sy >= 9,000` (Y), sampling split ratio `frac_q16 in [26,214..39,321]` (`0.40..0.60`), clamped to `[min_cut, extent - min_cut]`, up to `depth = 5` and `<= 28` BSP leaves (`8–32` rooms including concealed vault behind `850 mm` wall).
+- **Face-Adjacency & Non-Softlock State Space:** Horizontal portal adjacency requires `gap_xz <= 900 mm`, `oy >= 2,200 mm`, lateral overlap `>= 1,600 mm`; vertical stair/shaft adjacency requires `gap_y <= 700 mm`, `ox >= 2,000 mm`, `oz >= 2,000 mm`. Cooper-Harvey-Kennedy dominator tree + `verify_no_softlock_states` BFS checks `n * 16 * 2` states (`<= 4` gate bits, reversible `dr in {0, 1}` sluice state) to prove `entry` and `sanctum` remain reachable from every reachable state.
 
 ## 10.3 Historical Mines, Hydraulic Works & Multi-District Subterranean Cities
 
@@ -983,6 +1121,13 @@ Every good in `Xi` carries an exact integer `unit_mass_g`, and every production 
 3. **Conserved `R0`–`R4` Realization & Unified Clock Drivers:**
    - `R0` (Latent) $\leftrightarrow$ `R1` (Statistical) $\leftrightarrow$ `R2` (Traveling Cohort) $\leftrightarrow$ `R3` (Semantic Individual) $\leftrightarrow$ `R4` (Active ECS + Jolt + Render/Audio) promote and demote with hysteresis (`ALG-REALIZATION-ASSIGN-v3`) verified by `FluxReceipt` conservation.
    - `Realtime`, `TurnBased`, `RealtimeWithPause`, `Replay`, and `FastForward` clock drivers all advance the single `120 kHz` simulation (`SlowWorld` default under sustained CPU overload—never dropping authoritative ticks).
+
+### 11.4.1 Clock Drivers & Bounded Catch-Up Policy (`ClockSession`)
+
+All clock modes advance the identical `120 kHz` timeline (`fixed_step_ticks = 6,000` [`50 ms`, `20 Hz`] default authoritative step; `2,000` ticks [`60 Hz`] character/Jolt sub-step):
+- **`RealTime` / `RealtimeWithPause`:** Accumulates clamped elapsed ticks (`elapsed_ticks >= 0`), capping `accumulator_ticks = min(accumulator_ticks + elapsed_ticks, max_steps_per_call * fixed_step_ticks)` (`max_steps_per_call = 5` default) before stepping up to `max_steps_per_call` fixed steps per frame (`SlowWorld` graceful dilation on overload, zero dropped ticks).
+- **`TurnBased`:** Advances `turn_ticks = max(fixed_step_ticks, requested_turn_ticks)` sliced deterministically into `min(rem, fixed_step_ticks)` increments.
+- **`Replay`:** Advances `advance_replay_to(target_tick)` applying every recorded command with `at_tick <= Omega.now` in sequence order prior to each `fixed_step_ticks` step.
 
 ---
 
@@ -1655,6 +1800,14 @@ Internal synthesis operates at **`48,000 Hz` float32** (`96,000 Hz` float64 in `
    - **Helmholtz Wind, Stoichiometric Fire Crackle, Ice Fracture Creak, Asperity Scrape/Minecart Roll & Syrinx/Stridulation Fauna.**
 2. **Time-Addressed NHPP Ambient Soundscapes (`ALG-AMBIENT-NHPP-v3`):** Evaluates nonhomogeneous Poisson thinning in fixed `120,000`-tick (`1.0 s`) windows across 7 causal families (`Hydrology`, `Airflow`, `Ecology`, `Settlement`, `Machinery`, `Fire`, `Geology`) so traversal direction and FPS never alter ambient event history.
 
+### 15.1.1 Modal Bank, 1D Waveguide & Minnaert Formulas
+
+- **12-Mode Dispersive Euler-Bernoulli Bank (`synthesize_modal`):** Mode frequency and decay rate:
+  $$f_m = \min\!\left(0.45 f_s,\; \frac{\sqrt{E/\rho}}{2L}\,m\sqrt{1 + 0.018 m^2}\right), \qquad \alpha_m = \pi f_m \eta (1 + 0.15 m) \qquad (m = 1..12)$$
+  For hollow-wall drumminess ($t_{\text{wall}} < 1.8\text{ m}$ concealing a void), $f_1$ scales by $\max(0.42, t_{\text{wall}} / 1.8\text{ m})$ and $\eta$ scales by $0.55\times$.
+- **1D Digital Waveguide Tube (`synthesize_waveguide`):** Active when $L / D_h \ge 6$ and $L \ge 2.0\text{ m}$; delay length $N = \operatorname{clamp}(\lfloor 2 L f_s / 343.0 \rfloor, 16, 8192)$ frames with wall low-pass reflection filter $R(z) = -0.94(0.7 + 0.3z^{-1})$.
+- **NHPP Ambience Windowing:** `7` ambient families switch/blend with `1,024`-frame linear/raised-cosine crossfades.
+
 ## 15.2 3D Portal Diffraction, Sabine 8-Line Hadamard FDN, Echolocation & HRTF Binaural Mixer (`L6_audio`)
 
 1. **3D Portal Propagation & Occlusion:** Bounded Dijkstra over `Psi` 3D chamber/shaft portals:
@@ -1666,22 +1819,68 @@ Internal synthesis operates at **`48,000 Hz` float32** (`96,000 Hz` float64 in `
    - **Hammer-Tap Echolocation Tap:** Emits a discrete primary reflection impulse at $\tau_{\text{echo}} = 2 d_{\text{ray}} / 343.0\text{ s}$ from the facing shaft floor or cavern wall.
 3. **HRTF Binaural Spatialization & 6-Bus Mastering (`Master`, `Music`, `Ambience`, `Sfx`, `Dialogue`, `UI`):** Convolves point sources with interpolated 256-tap HRTF FIR pairs (from the build-time 72-direction spherical-head-and-pinna table in `L6_audio`, or populated into `L6_audio`'s `HrtfTable` by optional Ring-1 `L6_audio_sofa` wrapping `libmysofa`) + sub-sample ITD, sidechain dialogue ducking, EBU R128 loudness normalization, and $4\times$-oversampled `-1.0 dBTP` true-peak limiting.
 
+### 15.2.1 Interaural Time Delay (ITD), Rear Pinna Cue & Voice Priority
+
+- **ITD & Constant-Power ILD / Pinna Fallback/Companion Model:** Horizontal azimuth $\theta_{\text{az}}$ yields integer-bounded ITD $\Delta n_{\text{ITD}} = \lfloor 0.00062 f_s \sin\theta_{\text{az}} \rfloor$ ($\pm 30$ samples at $f_s = 48{,}000\text{ Hz}$), constant-power head-shadow panning, and outer-ear rear-hemisphere pinna rolloff $f_{\text{pinna}} = 1{,}650 + 18{,}350\,u_{\text{front}}^2\text{ Hz}$ where $u_{\text{front}} = \frac{1}{2}(1 + \cos\theta_{\text{az}})$.
+- **Voice Stealing & Cavern Absorption:** Active mixer voices prioritize `Dialogue > Sfx > Ambience` during polyphony contention (`256`-frame blocks $= 5.333\text{ ms}$); chamber Sabine $\bar{\alpha}$ spans `0.03` (wet flowstone) to `0.18` (mudstone/timber).
+
 ## 15.3 Adaptive Cultural Music (`ALG-MUSIC-DP-v3`)
 
 Dynamic-programming voice-leading & Bjorklund Euclidean rhythm composer across cultural grammars (`Delver` 4/4 Dorian + modal stone/iron percussion, `Deepfolk` 5/4 Phrygian + bowed/wind waveguides, `Warden` 3/4 Aeolian + Karplus-Strong plucked strings), transitioning cleanly on bar/phrase boundaries in response to regional culture, discovery, and danger tension.
+
+### 15.3.1 Cultural Grammars & Dynamic-Programming Voice-Leading Cost Function
+
+- **Cultural Grammars:** `Delver` (`4/4` Dorian above D3 `MIDI 50`, `bar_steps = 8`, Euclidean pulses `5` or `7`); `Deepfolk` (`5/4` Phrygian above E3 `MIDI 52`, `bar_steps = 10`, pulses `5` or `7`); `Warden` (`3/4` Aeolian above A2 `MIDI 45`, `bar_steps = 6`, pulses `4` or `5`).
+- **Phrase Geometry (`120 kHz` Ticks) & DP Transitions:** For phrase duration `duration_ticks`, `num_bars = clamp(duration_ticks / 288,000, 1, 6)` and `steps = bar_steps * num_bars`. PRNG `"ISLWE/AUDIO/MUSIC"` keyed by `section_id * 7919 + now.ticks / 240,000` rotates Bjorklund rhythms $E(\text{pulses}, \text{bar\_steps})$ (inserting cadence rests when `danger_q16 < 24,000`) and seeds contour targets across `10` scale degrees (`1.5` octaves: `target_deg[0] = (section_id % 2 == 0) ? 0 : 4`, `target_deg[steps - 1] = (section_id % 3 == 2) ? 0 : 2`). State cost (`dp[0][d] = |d - target_deg[0]| * 10`):
+  $$\text{cost}(p \to d) = dp[t-1][p] + (p == d \;?\; 6 : 0) + \text{leap\_pen}(|d - p|, \text{tension\_q16}) + 4\,|d - \text{target\_deg}[t]|$$
+  where $\text{leap\_pen}(\ell) = 3\ell$ for $\ell \le 2$ else $\ell \cdot (\text{tension\_q16} > 32768 \;?\; 5 : 9)$. Backtracking minimum-cost terminal state emits deterministic `midi_notes`.
 
 ## 15.4 Dual-Tier Non-ML Speech Stack & Optional `CommittedSurface` Edge-LLM Prose
 
 1. **Primary Human Voice Tier — Non-ML Concatenative Unit-Selection (`ALG-TTS-UNITSELECT-v3`):**
    - When a consented/licensed `.islwevox` 48 kHz voice pack ($\ge 12\text{ hr}$ clean 48 kHz/24-bit source, $\ge 98\%$ reachable diphone coverage for `ProductionVoice` claims) is mounted, runs deterministic text normalization $\to$ stress lexicon + packed WFST G2P fallback (`CompiledFstV1`) $\to$ ToBI clause prosody (`L-H%`, `!H* L-L%`, `L* H-H%`) $\to$ Viterbi dynamic-programming unit selection minimizing target + spectral/phase join cost $\to$ pitch-synchronous TD-PSOLA (voiced) and WSOLA (`960`-sample window, unvoiced) adaptation, emitting natural human speech + exact phoneme/viseme lip-sync timestamps.
 2. **Guaranteed Universal Fallback & Diegetic Creature Tier — Pure-`Q16.16` Unity-DC Klatt Formant Cascade (`ALG-TTS-KLATT-v3`):**
-   - Always compiled into Ring 0 with zero external voice files (explicitly disclosed as `DiagnosticParametricFormant` rather than `ProductionVoice`): 5-formant unity-DC cascade (`a_q16 + b1_q16 - r2_q16 == 65536`), subglottal chest resonator (`165 Hz`), nasal pole/zero (`270 / 465 Hz`), 3-band consonant frication, alveolar flapping (`[ɾ]`), and Fant-LF glottal source. Serves automatically whenever no `.islwevox` pack is installed, renders procedural fictional-language chants/inscriptions, and powers **`Echo Stalker` uncanny voice-mimicry lures**.
+   - Always compiled into Ring 0 with zero external voice files (explicitly disclosed via `VoiceClaim::DiagnosticParametricFormant` rather than `ProductionVoice`): 5-formant unity-DC cascade (`a_q16 + b1_q16 - r2_q16 == 65536`), subglottal chest resonator (`165 Hz`), nasal pole/zero (`270 / 465 Hz`), 3-band consonant frication, alveolar flapping (`[ɾ]`), and Fant-LF glottal source. Serves automatically whenever no `.islwevox` pack is installed, renders procedural fictional-language chants/inscriptions, and powers **`Echo Stalker` uncanny voice-mimicry lures**.
+
+### 15.4.1 Klatt Formant/Bandwidth Table, Fixed-Point Cascade & Bootstrap Lexicon
+
+- **Formant & Bandwidth Table (`canonical_klatt_formant_table`, Hz `[F1, B1, F2, B2, F3, B3]`):**
+  `AA:(720,92, 1090,105, 2440,145)` | `AE:(655,88, 1720,112, 2410,145)` | `AH:(590,88, 1220,108, 2390,145)` | `AO:(565,88, 845,95, 2410,145)` | `EH:(530,84, 1840,114, 2480,145)` | `ER:(480,88, 1345,108, 1685,132)` | `EY:(diphthong EH->IY)` | `IH:(395,80, 1985,114, 2555,150)` | `IY:(285,74, 2295,114, 3010,158)` | `OW:(diphthong AO->UW)` | `UW:(315,78, 870,94, 2240,135)` | `L:(365,88, 1060,115, 2660,155)` | `R:(415,88, 1280,115, 1625,138)` | `M:(260,110, 980,150, 2250,175)` | `N:(270,110, 1680,155, 2530,180)`. Plus parallel frication (`2,200–5,800 Hz`, 3-band bank `2,400 / 3,250 / 5,150 Hz`) and `25 ms` (`1,200`-sample) stop closure + burst (`P/T/K/B/D/G`) and `28 ms` intervocalic alveolar flapping (`[ɾ]`).
+- **Fixed-Point Cascade & Lip Radiation (`<cmath>`-free):** Vocal-tract scaled `F4 = 3480/215`, `F5 = 4150/280`, pre-cascade chest `r_chest = 165/130`, nasal branch `r_np = 270/105` and `z_nz = 465/175`. `CascadeResonatorQ16` derives pure-integer `Q30` Taylor `exp_neg_q30_small`/`cos_q30_small` -> `Q28` (`a_q28 = 2^28 - b1_q28 + r2_q28`) -> `Q24` difference state while guaranteeing public `Q16.16` unity-DC `a_q16 + b1_q16 - r2_q16 == 65536`, followed by `y_out[n] = y_5[n] - mul_q16(62915LL, y_5[n-1])`.
+- **Bootstrap Stress Lexicon (`744` Entries):** Existing Ring-0 code embeds a `744`-entry English ARPAbet stress lexicon (**provenance unconfirmed**) paired with morphological prefix/suffix rules; Phase 9 replaces/expands the lexicon via the pinned CMUdict source (item 5 external input).
 3. **Optional Local Edge-LLM Surface Prose (`ISLWE_ENABLE_EDGE_LLM=ON`):** Confined strictly to read-only `Kappa_a`/`DocumentPlan` surface phrasing (`IGenerativeTextProvider`). Never mutates authoritative channels; validated against named-entity/date/number hallucination checks; immediately falls back to deterministic cultural grammar templates on timeout or absence; and once exposed to the player, persists its exact UTF-8 bytes as a `CommittedSurface` record so books never rewrite themselves on reload.
 
 ## 15.5 Crisp Multi-Script Vector Bidi Typography & Commercial UX (`L6_text`, `HudCanvas`)
 
 - **Pipeline:** Validated UTF-8 NFC $\to$ first-party **UAX #9 Bidirectional Algorithm** (`P1–P3`, `X1–X10`, `W1–W7`, BD16 paired brackets `N0–N2`, `I1–I2`, `L1–L4` 18-pair bracket mirroring) $\to$ **HarfBuzz** OpenType shaping (full contextual Arabic joining, ligatures, kerning, and diacritic mark attachment) $\to$ **FreeType** vector SDF/grayscale rasterization from embedded permissive fonts into a dynamic `1024 × 1024` `VK_FORMAT_R8_UNORM` GPU glyph atlas (retaining the procedural `5×7` Latin + `8×12` Arabic stroke-grid rasterizer solely as an emergency zero-font boot diagnostic fallback).
 - **Shipping `HudCanvas` & Accessibility:** Renders crisp resolution-independent UI (`1.0x–1.75x` scale) in `en`, `ar` (mirrored RTL layout), and `en-XA` (+35% expansion) across the full commercial application state machine (Boot capability check, Main Menu, New World Genesis with cancel, Save/Local-Branch-Conflict browser, In-Game diegetic HUD & multi-slice 3D radar, Rebindable Keyboard/Mouse/Gamepad controls, High-Contrast & Non-Color-Solely hazard icons, $\le 8\%$ flicker cap, and synchronous directional `[VOICE]`/`[ECHO]`/`[GAS]`/`[ROCK-STRESS]`/`[SURGE]` captions).
+
+## 15.6 Platform Windowing, Input Mapping & Audio Device Contracts (`L6_platform`)
+
+### 15.6.1 SDL3 Platform Contract & Canonical Input Mapping Table
+
+- **Unified SDL3 Platform Layer (`L6_platform`):** Window creation, Per-Monitor DPI scaling, Vulkan `VkSurfaceKHR` creation (`SDL_Vulkan_CreateSurface`), raw relative mouse delta capture, keyboard events, and gamepad state/release tracking execute through `L6_platform`'s SDL3 adapter across Windows x64, Linux x64 (Wayland primary / XCB fallback), and Linux ARM64 POSIX hosts; clean headless/video-off bypass when `--offscreen` or `--no-gpu` (`video == false`).
+- **Canonical Cross-Backend Input Mapping Table (`InputBindings`, JSON-remappable):**
+
+| Logical Action | Canonical VK | SDL3 Scancode / Button | Default Gamepad (`GamepadButtonMap`) |
+|---|---|---|---|
+| Move (`W/A/S/D`) | `'W','A','S','D'` | `W/A/S/D` | Left Stick (`move_x/move_y`) |
+| Jump / Ascend | `0x20` (`Space`) | `Space` | South (`A`/`Cross` -> `0x20`) |
+| Crouch / Crawl | `'C'` / `0x11` (`Ctrl`) | `C` / `LCtrl` | East (`B`/`Circle` -> `'C'`) |
+| Sprint | `0x10` (`Shift`) | `LShift` | Unmapped by default |
+| Interact / Pick up | `'E'` / MMB (`3`) | `E` / `SDL_BUTTON_MIDDLE` | West (`X`/`Square` -> `'E'`) |
+| Lantern Toggle | `'L'` | `L` | North (`Y`/`Triangle`) & `LT >= 120/255` |
+| Survey Hammer / Attack | `'H'` / LMB (`1`) | `H` / `SDL_BUTTON_LEFT` | `RB` & `RT >= 120/255` |
+| Excavate Rock | `'R'` | `R` | `LB` -> `'R'` |
+| Look Hold / Free-Fly | RMB (`2`) / `'F'` | `SDL_BUTTON_RIGHT` / `F` | Right Stick (`look_x/look_y`) |
+| Radar Slice `[` / `]` | `0xDB` / `0xDD` | `[` / `]` | Keyboard only |
+| Pause / Settings Menu | `0x1B` (`Esc`) | `Escape` | Keyboard only |
+| Mouse Capture Toggle | `'M'` | `M` + `SDL_SetWindowRelativeMouseMode` | Right Stick (`look_x/look_y`) |
+
+### 15.6.2 Queue-Paced Audio Device Contract & Hardware-Free Silent Mixing
+
+- Lock-free SPSC queue-paced **`48,000 Hz` 2-channel interleaved `float32`** output over SDL3 audio stream callback (`256` stereo frames $= 5.333\text{ ms}$ DSP block, pulling until `queued_bytes >= 38,400` [`100 ms`] with zero heap allocations, locks, or frame-rate pitch coupling on the audio callback thread).
+- **Graceful Hardware-Free Hosts:** When no physical audio endpoint exists (`audio_hardware_present == false` or `SDL_AUDIODEVICE_DEFAULT` null/dummy backend), the audio pump advances a deterministic synthetic `48 kHz` clock at `5.333 ms` / `256`-frame blocks and tracks `audio_underflows` on caller starvation without failing initialization or mutating authoritative hashes.
 
 ---
 
@@ -1917,6 +2116,23 @@ inline Result<std::vector<std::uint8_t>> lz_block_decompress(
    - **`islwe_editor`:** Integrated Vulkan 3D causal world inspector exposing live *"Why Does This Exist?"* (`Theta`/`Gcal`/`SdfGraph` causal trees), *"Where Did This Come From?"* (`ProvenanceRecord`), *"What Does This NPC Know?"* ($\Kappa_a$ vs. $\Theta$), and *"What Is Simulated Here?"* (`Rcal`/`F0–F3`/`Hcal`/`Rho`) queries + reversible `Dcal` editing.
    - **CLI Suite (`exit 0` pass, `1` runtime/IO error, `2` validation/arg failure):** `islwe_headless`, `islwe_worldtool`, `islwe_mediagen` (including `U-CINE` offline 4K HDR EXR/AV1 + 48 kHz binaural export from immutable snapshots), `islwe_assetc`, and `islwe_bench`.
 
+### 16.2.1 Loopback NDJSON QA Server Protocol (`--input-listen [port]`)
+
+- **Binding & Transport Limits:** Binds strictly to `127.0.0.1` (`SO_EXCLUSIVEADDRUSE` on Windows; `MSG_NOSIGNAL` on Linux; default port `19777`, valid CLI port `1..65535`). Accepts one active client at a time with automatic reconnect recovery on close/`RST` and rejects lines exceeding `65,536` bytes (`64 KiB` cap).
+- **Request/Reply Contract (`runtime::dispatch_qa_command`):** Accepts `{"op":"move","dx":i64,"dy":i64,"dz":i64}` (`[-32768, +32768] mm`), `{"op":"look","dyaw_mrad":i64,"dpitch_mrad":i64}` (`pitch in [-1.42, +1.42] rad`), `{"op":"stance","mode":"walk|crouch|crawl"}`, `{"op":"pause"}`, `{"op":"hammer_tap"}`, `{"op":"sluice"}`, `{"op":"interact"}`, `{"op":"blaze"}`, and `{"op":"status"}`. Valid commands emit canonical JSON containing `ok:true, op, cx, cy, cz, lx_mm, ly_mm, lz_mm, yaw_mrad, tick, paused, stance, hp, entities` plus op fields (`hammer_echo_mm`, `hollow_behind`, `sluice_toggled`, `interacted`, `blaze_placed`); malformed/unknown ops fail closed with `{"ok":false,"error":"invalid_ndjson"|"unknown_op"}`.
+
+### 16.2.2 Per-Application CLI Flag & Exit-Code Contracts
+
+All 8 shipping/tool executables enforce uniform exit codes (`0` = success, `1` = runtime/IO error, `2` = invalid CLI args/schema/verification failure) and support `--help` (exits `0`), `--version`, and `--seed <32-hex128|u64>`:
+- **`islwe_game`:** `--play [--windowed] [--offscreen] [--no-gpu] [--new] [--world <path.islwe>] [--preset <stack_id>] [--bindings <keymap.json>] [--ui-scale <1.0..1.75>] [--locale <en|ar|en-XA>] [--flicker-cap <0..8>] [--toggle-crouch] [--toggle-sprint] [--toggle-climb] [--natural-voice] [--threads <1..64>] [--record-replay <out.replay.json>] [--input-listen [port]]`; plus `--replay-file <in.replay.json>`, `--smoke`, `--determinism-check [--threads N]`, `--verify-budgets [--frames N] [--threads N]`, `--hash-geometry`, `--inspect-presentation [--screenshot <out>]`, `--slice [--chunk X Z | --chunk3 X Y Z]`.
+- **`islwe_showcase`:** `[--frames N] [--smoke]` (6-tab Vulkan + audio/TTS/persistence workbench).
+- **`islwe_editor`:** `[--ui] [--world <in.islwe>] [--save-out <out.islwe>] [--frames N]`.
+- **`islwe_headless`:** `genesis`, `simulate [--ticks N] [--threads N] [--turn-based --turn-ms M]`, `hash-geometry`, `stats`, `region`, `audit`, `record`, `replay [--file <in.replay.json>]`.
+- **`islwe_worldtool`:** `diff <a.islwe> <b.islwe>`, `repair <in.islwe>`, `compact <in.islwe>`, `drop-caches <in.islwe>`, `migrate <in_v2.islwe> <out_v3.islwe>`, `explain <in.islwe> --scope <id>`, `seedscan [--count N]`, `conformance`, `slo`.
+- **`islwe_mediagen`:** Baseline 28-recipe mesh/KTX2/WAV batch exporter + `--ucine` (`U-CINE` offline 4K HDR EXR/AV1 + 48 kHz binaural export from immutable snapshot).
+- **`islwe_assetc`:** `pack <dir> <out.islwepak>`, `verify <in.islwepak>`, `compile-fst <in> <out.fst>` (`CompiledFstV1`).
+- **`islwe_bench`:** `[--runs N] [--frames N] [--offscreen-render]` emitting CPU/GPU `p50`/`p95`/`p99`, meshing, audio, RAM/VRAM JSON and `"ok":true|false`.
+
 ## 16.3 Complete 18-Scene (`S01`–`S18`) Benchmark, Optical-Oracle & Adversarial Verification Corpus
 
 Every scene uses deterministic `64-bit` decimal seeds (`21001`–`21018`), fixed scripted traversal/action timelines (`10` minutes sustained per benchmark run, `3` repeats cold and warm, frame generation disabled, nearest-rank `p50`/`p95`/`p99` real frame intervals):
@@ -1942,11 +2158,23 @@ Every scene uses deterministic `64-bit` decimal seeds (`21001`–`21018`), fixed
 | `S17 CINE` / `21017` | `U-CINE` offline 4K HDR + 48 kHz binaural export along jerk-bounded collision-free camera spline: verifies exact frame/sample A/V sync, EBU R128 `-1.0 dBTP` mastering, and unchanged source world snapshot hash. |
 | `S18 WORLD` / `21018` | Multi-hour exploration across `HistoricalFrontier` boundaries + `100,000`-seed headless topological sweep: `100%` `FrontierContract` projection consistency, `1T == 8T` bit-identical authoritative hashes, motif repetition within bounds, and bounded RAM/save growth. |
 
+### 16.3.1 Reference CPU, Meshing, Audio & Memory Performance Budgets (`NDEBUG`)
+
+In addition to §1.3 tier frame-rate/VRAM caps (`A0: 30 Hz / 1.5 GiB`, `A1: 60 Hz / 5 GiB`, `A2: 60 Hz / 8 GiB`, `A3: 30–60 Hz / 14 GiB`), every build enforces these continuous automated SLOs in `islwe_game --verify-budgets` and `islwe_bench` (`NDEBUG` / `Release` / `Determinism`):
+
+| Metric | Hard Ceiling / Budget | Scope |
+|---|---|---|
+| Authoritative step (`sim_tick_avg_us`) | `<= 4,000 µs` (`4.0 ms` per `6,000`-tick `50 ms` step) | `L5_simulation`, `1T` & `NT` |
+| Cold `LOD0` chunk extraction (`chunk_lod0_mesh_us`) | `<= 85,000 µs` (`85 ms`) | `L2_geometry` off main thread |
+| Main-thread streaming commit (`commit_barrier`) | `p99 <= 2.0 ms`, `main_thread_mesh_stalls == 0` | `L8_runtime` (`S11 FAST`) |
+| Real-time audio DSP block (`256` frames @ `48 kHz`) | `audio_block_avg_us <= 600 µs`, `audio_underflows == 0` | `L5_media::audio` + `L6_audio` |
+| Baseline resident working set (`working_set_bytes`) | `<= 640 MiB` RAM, `<= 512 MiB` baseline VRAM (`S01`–`S10` baseline; tier caps in §1.3) | `L8_runtime` + `L7_render_vk` |
+
 ## 16.4 Mandatory Automated KAT Gates (`islwe_tests`) & Independent Human QA Panels
 
 ### Automated Gate Summary (`islwe_tests` — 100% Pass Required for `ConformancePassing`)
 
-1. **Gate 1 (Ring-0 Math, Crypto & C11/C++23 ABI):** Verifies `crc32c("123456789") == 0xE3069283u`, `blake3_hash("") == af1349b9...`, `philox4x32_10({0,0,0,0},{0,0}) == {0x6627E8D5u, 0xE169C58Du, 0xBC57AC4Cu, 0x9B00DBD8u}`, all `sin_q16`/`cos_q16`/`atan2_q16`/`exp2_q16` vectors (including `INT64_MIN`), 256-bit `orient3d_mm`, `"ISLWE/MASTER-SEED-KEY/v1"` key stability, and clean compilation of `UPG_BACKEND_V1_H` under **both `-std=c11` and `-std=c++23`**.
+1. **Gate 1 (Ring-0 Math, Crypto & C11/C++23 ABI):** Verifies `crc32c("123456789") == 0xE3069283u`, `blake3_hash("") == af1349b9...`, `philox4x32_10({0,0,0,0},{0,0}) == {0x6627E8D5u, 0xE169C58Du, 0xBC57AC4Cu, 0x9B00DBD8u}`, **every `sin_q16`/`cos_q16`/`atan2_q16`/`exp2_q16` vector in §3.3.1** (including `atan2_q16(INT64_MIN, INT64_MIN) == -154415`), 256-bit `orient3d_mm`, `"ISLWE/MASTER-SEED-KEY/v1"` key stability, and clean compilation of `UPG_BACKEND_V1_H` under **both `-std=c11` and `-std=c++23`**.
 2. **Gate 2 (Manifold Geometry, Enclosure, Speleothem Grounding & Cluster-DAG):** 20-seed 6-face (`±X, ±Y, ±Z`) `0 ULP` seam welding, `0` non-manifold edges across all §7.2 adversarial fixtures, $D < 0$ solid-rock burial verification on all 8 speleothem classes, sub-mm `Manifold` watertightness on all 28 3D asset recipes, `Depth32 | VisibleClusterId25 | TriId7` bit-unpack accuracy up to `> 1,000,000` clusters, and `1,331 / 1,331` $\mathbb{Z}^3$ spanning reachability.
 3. **Gate 3 (56-Byte-Header `UPGX` / 86-Byte `FluxReceipt` Conservation, Zero-Softlock & `1T == NT` Replay):** Exact `0 mL` authoritative water drift (`F0`–`F2`; invariant with `F3` `LocalPhysical` presentation enabled or disabled), `0 µmol` gas drift, `0 mg` ice phase/biomass drift, exact gram equality across all **12 crafting recipes**, `56-byte`-header `UPGX` + `86-byte` `FluxReceipt` wire round-trip, 100% state-space non-softlock dungeon proof, and bit-identical `1T == 4T == 8T` parallel world hashes.
 4. **Gate 4 (Persistence V3/V2, `124-Byte` `EventStub`, Optical & Audio Integrity):** Verifies `FileHeaderV3 (192B)`, `RecordHeaderV3 (64B)`, `DirectoryEntryV3 (116B)`, `SuperblockPayloadV3 (128B)`, `EventStub (124B base)`, `LzBlock`/`FramedLzBlock`/`ZstdFrame` round-trips, 7-phase torn-write recovery, non-destructive V2 (`"IWR2"`, `1 ms`, void-negative) $\to$ V3 (`"IWR3"`, `120 kHz`, solid-negative) migration, `S01`/`S13` optical error bounds, `0` NaN/Inf audio frames, unity-DC Klatt + Unit-Selection TTS timing, and `en`/`ar`/`en-XA` UAX #9 Bidi shaping.
@@ -1986,21 +2214,21 @@ This map links every normative area of the prior specifications (`SPECIFICATION.
 |---|---|---|---|
 | Product Vision, Normative Keywords, Core Axioms, Dependency Policy | v2 Part 1 (`1.1`–`1.4`), v2.2.1 `1`–`2` | §1.1, §1.2, §1.3, §1.4 | Superseded by Two-Ring policy and 4-stage claim ladder |
 | Compiler/FP Discipline, Repo DAG, Build & Codegen | v2 Part 2 (`2.1`–`2.3`), v2.2.1 `3`, `69` | §2.1, §2.2, §2.3 | Superseded by 18-target `libs/L*` DAG |
-| Foundational Math, Crypto, Philox, Spatial Grid, Noise, JSON | v2 Part 3 (`3.1`–`3.8`), v2.2.1 `4`–`6` | §3.1–§3.6 | Detailed KAT vectors and noise salts completing in Item 3 |
-| Signed Distance Fields, Sparse Bricks, 6-Face QEF Mesher | v2 Part 4 (`4.1`–`4.4`), v2.2.1 `13` | §1.2 (Sign/Floor), §7.1–§7.3 | Sign inverted to solid-negative ($D < 0$) |
-| 23-Channel State Model, Tick Barrier, Proposals, `UPGX` | v2 Part 5 (`5.1`–`5.2`), v2.2.1 `7`–`8` | §4.1–§4.2 | Proposal sort key & `WorldEvent` detail completing in Item 3 |
-| Geology, 12 Lithologies, Faults, Ore Genesis | v2 Part 6 (`6.1`–`6.4`), v2.2.1 `10` | §5.1–§5.3 | Detailed parameters completing in Item 3 |
-| Speleogenesis, Weaving, Spanning Lattice, Speleothems | v2 Part 7 (`7.1`–`7.4`), v2.2.1 `11` | §6.1–§6.3 | Cave skeleton & `ALG-CAVE-DISPATCH-v3` completing in Items 3–4 |
-| Conserved Hydrology, Gas, Safety Lamp, Fire, Hoek-Brown | v2 Part 8 (`8.1`–`8.3`), v2.2.1 `12` | §8.1–§8.2, §9.1–§9.3 | `F3` clarified as `LocalPhysical` presentation only |
-| Constructed Spaces, Dungeons, Mines, Cities | v2 Part 9 (`9.1`–`9.3`), v2.2.1 `14`, `17`–`18` | §10.1–§10.3 | Dungeon/mine parameters & `ALG-*` completing in Items 3–4 |
-| History, Ecology, Economy, Sensory AI, Realization | v2 Part 10 (`10.1`–`10.5`), v2.2.1 `15`–`16`, `19`–`23` | §11.1–§11.4 | `ALG-*` contracts completing in Item 4 |
-| Locomotion, Combat, Rigid Dynamics, 3D Navigation | v2 Part 11 (`11.1`–`11.3`), v2.2.1 `24`–`29`, `49`–`50` | §12 (Part 12) | `RecastReferenceProfileV3` completing in Item 4 |
+| Foundational Math, Crypto, Philox, Spatial Grid, Noise, JSON | v2 Part 3 (`3.1`–`3.8`), v2.2.1 `4`–`6` | §3.1–§3.6 (incl. §3.3.1, §3.5.1, §3.6.1, §3.6.2) | Gate 1 KAT vectors, position norm, noise salts & UTF-8/JSON closed in Item 3 |
+| Signed Distance Fields, Sparse Bricks, 6-Face QEF Mesher | v2 Part 4 (`4.1`–`4.4`), v2.2.1 `13` | §1.2 (Sign/Floor), §7.1–§7.4 | Sign inverted to solid-negative ($D < 0$); streamer + `ChunkPlan` in §7.4 |
+| 23-Channel State Model, Tick Barrier, Proposals, `UPGX` | v2 Part 5 (`5.1`–`5.2`), v2.2.1 `7`–`8` | §4.1–§4.2 (incl. §4.2.1, §4.2.2) | Proposal sort key & `WorldEvent` catalog closed in Item 3 |
+| Geology, 12 Lithologies, Faults, Ore Genesis | v2 Part 6 (`6.1`–`6.4`), v2.2.1 `10` | §5.1–§5.3 (incl. §5.3.1) | 6-model ore lattice, probabilities & grades closed in Item 3 |
+| Speleogenesis, Weaving, Spanning Lattice, Speleothems | v2 Part 7 (`7.1`–`7.4`), v2.2.1 `11` | §6.1–§6.3 (incl. §6.1.1, §6.2.1) | Cave cost, 9-process precedence & skeleton closed; `ALG-CAVE-DISPATCH-v3` in Item 4 |
+| Conserved Hydrology, Gas, Safety Lamp, Fire, Hoek-Brown | v2 Part 8 (`8.1`–`8.3`), v2.2.1 `12` | §8.1–§8.2, §9.1–§9.3 (incl. §9.2.1, §9.3.1) | `F3` presentation-only; fire & Hoek-Brown parameters closed in Item 3 |
+| Constructed Spaces, Dungeons, Mines, Cities | v2 Part 9 (`9.1`–`9.3`), v2.2.1 `14`, `17`–`18` | §10.1–§10.3 (incl. §10.2.1) | Dungeon BSP/softlock bounds closed; `ALG-*` contracts in Item 4 |
+| History, Ecology, Economy, Sensory AI, Realization | v2 Part 10 (`10.1`–`10.5`), v2.2.1 `15`–`16`, `19`–`23` | §11.1–§11.4 (incl. §11.4.1) | Clock drivers & catch-up closed; `ALG-*` contracts in Item 4 |
+| Locomotion, Combat, Rigid Dynamics, 3D Navigation | v2 Part 11 (`11.1`–`11.3`), v2.2.1 `24`–`29`, `49`–`50` | §12 (§12.1–§12.3) | `RecastReferenceProfileV3` completing in Item 4 |
 | `.islwe` V2 Container, `LzBlock`, Crash Recovery | v2 Part 12 (`12.1`–`12.2`), v2.2.1 `38`, `61`, `72` | §16.1 | V3 container + frozen `2.3.3` V2 migration bundle |
 | Procedural 3D Assets & Coupled PBR Materials | v2 Part 13 (`13.1`–`13.3`), v2.2.1 `39`–`40` | §13.1–§13.2 | 27+1 baseline recipes (`Echo Stalker` 28th) & `BC7` SVT |
-| 48 kHz Physical Audio, FDN, Music, Klatt, Bidi Text | v2 Part 14 (`14.1`–`14.5`), v2.2.1 `34`, `91`–`92` | §15.1–§15.5 | Formulas, Klatt table/lexicon, UCD/CMUdict/Noto completing in Items 3–5 |
-| Asynchronous Streamer, Floating Origin, `ChunkPlan` | v2 Part 15 (`15.1`–`15.4`), v2.2.1 `35` | §3.5, §7.1–§7.3 (Streamer `L8_runtime`) | Streamer contract & shells completing in Item 3 |
+| 48 kHz Physical Audio, FDN, Music, Klatt, Bidi Text | v2 Part 14 (`14.1`–`14.5`), v2.2.1 `34`, `91`–`92` | §15.1–§15.5 (incl. §15.1.1–§15.4.1) | Formulas & Klatt table closed; 72-dir HRTF model (Item 4); UCD/CMUdict/Noto (Item 5) |
+| Asynchronous Streamer, Floating Origin, `ChunkPlan` | v2 Part 15 (`15.1`–`15.4`), v2.2.1 `35` | §3.5.1, §7.4 | Residency shells, `StreamDirector`, and `ChunkPlan` SDF closed in Item 3 |
 | Vulkan 1.3 GGX Renderer, Shaders, HUD | v2 Part 16 (`16.1`–`16.4`), v2.2.1 `30`, `48` | §14.1–§14.5, §15.5 | Descriptor table & shader reconciled in 3.0.3 |
-| Platform, Audio Device, Loopback QA, Apps, Security, KATs | v2 Parts 17–20, v2.2.1 `32`, `74`–`83`, `94` | §16.2–§16.5 | CLI flags, platform/audio contracts, `ISLWE-REPLAY-V3` completing in Items 3–4 |
+| Platform, Audio Device, Loopback QA, Apps, Security, KATs | v2 Parts 17–20, v2.2.1 `32`, `74`–`83`, `94` | §15.6, §16.2–§16.5 (incl. §16.2.1–§16.3.1) | Platform/audio, loopback QA, CLI & budgets closed; `ISLWE-REPLAY-V3` in Item 4 |
 | Legacy Preview3D raylib/ImGui debug viewer & v1.x Appendices | v2.2.1 `31`, historical 561-entry appendices | Retired | Prohibited by §1.4 explicit exclusions; replaced by Vulkan showcase/editor |
 
 ---
@@ -2011,7 +2239,6 @@ Open specification items tracked to `0` prior to retiring `UPG_ISLWE_Monolithic_
 
 | ID | Work Item | Summary of Remaining Closure Work | Target PR |
 |---|---|---|---|
-| `OB-01` | M1 Item 3 | Carry forward concrete contracts from current `SPECIFICATION.md` and code in 3.0 conventions (`D < 0` solid, `120 kHz` ticks, `mK`): noise hashing/salts, position normalization, UTF-8/JSON byte rules; proposal sort key, `WorldEvent` types, clock catch-up; streamer residency shells/`ChunkPlan`/budgets, SDL3 platform contract, audio device contract, per-app CLI flags; performance budgets; Klatt formant table and lexicon provenance/count, music DP cost, modal/waveguide/ITD formulas; ore/cave-cost/SF/fire/dungeon-size parameters and cave skeleton; plus explicit Gate 1 KAT vectors for `sin_q16`, `cos_q16`, `atan2_q16` (including `INT64_MIN`), and `exp2_q16`. | Item 3 PR |
 | `OB-02` | M1 Item 4 | Define all named structures/formats (`PhysicsSemanticCommit`, `RecastReferenceProfileV3`, `VerticalMorphologyProfile`, `MotifDefinition`, `ImmediateDeck`, 72-direction spherical-head-and-pinna HRTF model, `ISLWE-REPLAY-V3`) and complete input/output/constant/tie-break/RNG-domain contracts for all `ALG-*` identifiers named in 3.0.x (porting v2.2.1 contracts where present). | Item 4 PR |
 | `OB-03` | M1 Item 5 | Fill external inputs per Decision 3: exact dependency pin policy & `third_party.lock.toml` schema, pinned build-tool shader compiler (`glslangValidator`/`glslc` version+hash), UCD 16.0 files/hashes/licence for NFC + UAX #9, CMUdict G2P/lexicon source/hash/licence, and Noto Sans + Noto Naskh Arabic OFL font subset policy; complete Appendix A map and drive Appendix B to empty (`0` open items). | Item 5 PR |
 
