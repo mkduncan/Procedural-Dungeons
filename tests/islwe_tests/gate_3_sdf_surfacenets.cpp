@@ -48,7 +48,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     const std::array<Vec3Mm, 3> pts = {Vec3Mm{0, 0, 0}, Vec3Mm{4000, 1000, 0}, Vec3Mm{8000, 1000, 3000}};
     const std::array<std::int32_t, 3> rads = {2000, 2200, 2000};
     const auto sw = g.add_sweep(pts, rads, geometry::PassageProfile::Keyhole, true, -1000);
-    CHECK(g.sweep_frame_count() == 8u); // 2 cubic B-spline segments * 4 precomputed Bishop sub-frames (§4.2)
+    CHECK(g.sweep_frame_count() == 8u); // 2 cubic B-spline segments * 4 precomputed Bishop sub-frames (§7.1)
     auto u = g.add_union(g.add_union(s1, s2), g.add_union(s3, sw));
     std::uint64_t pruned = 0;
     const std::int64_t d_near_s1 = g.evaluate_mm(u, Vec3Mm{100, 0, 0}, nullptr, &pruned);
@@ -197,7 +197,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     check_seam(m000, m001, 2, +32.768, "+Z seam (0,0,0)<->(0,0,1)");
     check_seam(m000, m00m1, 2, -32.768, "-Z seam (0,0,0)<->(0,0,-1)");
 
-    // 3.5 Proven Z^3 Spanning Portal Lattice BFS Gate (§7.3, §20.1 Gate 3)
+    // 3.5 Proven Z^3 Spanning Portal Lattice BFS Gate (§6.2, §16.4 Gate 3)
     {
         std::set<ChunkCoord3D> visited;
         std::queue<ChunkCoord3D> q;
@@ -841,7 +841,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(!bctrl.is_dead && saw_respawn_flag && bctrl.health_hp == 100.0f && respawn_err < 0.25f,
                       "Player failed to respawn at Checkpoint Breadcrumb! respawn_err=" + std::to_string(respawn_err));
 
-            // D. Operable Counterweight Hoist Cage Lift in (2, 0, 3) DelverMine vertical shaft (§9.2.2)
+            // D. Operable Counterweight Hoist Cage Lift in (2, 0, 3) DelverMine vertical shaft (§10.3)
             {
                 runtime::InfiniteWorldStreamer h_stream(seed, 1u, 16u, 320u);
                 float hx = 16.384f, hy = 12.4f, hz = 16.384f;
@@ -871,7 +871,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
 
             // E. Telegraphed Stone Pressure Plate Trap in (0, 0, -1): Crouch-Safe, Standing-Triggered & Piton-Wedgeable
-            // (§9.1.3)
+            // (§10.2)
             {
                 runtime::InfiniteWorldStreamer t_stream(seed, 1u, 16u, 320u);
                 float tx = 16.384f, ty = 12.4f, tz = 16.384f;
@@ -904,7 +904,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK(!tev.trap_triggered && tctrl.health_hp == 100.0f); // Permanently wedged flush.
             }
 
-            // F. Continuous Sluice Surge Wave & G. Hoek-Brown Over-Mining Roof Collapse (§8.1.4, §8.3.1)
+            // F. Continuous Sluice Surge Wave & G. Hoek-Brown Over-Mining Roof Collapse (§8.1, §9.3.1)
             {
                 runtime::InfiniteWorldStreamer m_stream(seed, 1u, 16u, 320u);
                 float mx = 16.384f, my = 12.4f, mz = 16.384f;
@@ -947,7 +947,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
 
             // H. Adversarial Live XPBD Hanging Lantern Swing, Stacked Crates, River Current Drag, Thermoregulation &
-            // Timber Shoring (§8.1.4, §8.3, §11.3)
+            // Timber Shoring (§8.1, §9.3, §12.1)
             {
                 runtime::InfiniteWorldStreamer p_stream(seed, 1u, 16u, 320u);
                 float p_lx = 16.384f, p_ly = 12.4f, p_lz = 16.384f;
@@ -1141,7 +1141,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
 
         // 3.16 SubterraneanSettlement (0,0,1) Architectural Districts, Non-Degeneracy & Parabolic Bridge Walkability
-        // (§9.3)
+        // (§10.3)
         const auto p_settle = st1.ensure_plan(0, 0, 1);
         CHECK(p_settle->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
         CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());

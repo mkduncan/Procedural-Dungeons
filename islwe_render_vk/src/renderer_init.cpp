@@ -274,7 +274,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     std::vector<const char*> dev_exts;
     if (!opts.offscreen) dev_exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 
-    // Detect VK_EXT_memory_budget for device-local VRAM reporting (§19.2)
+    // Detect VK_EXT_memory_budget for device-local VRAM reporting (§16.3.1)
     {
         std::uint32_t dext_count = 0;
         vkEnumerateDeviceExtensionProperties(s.phys_device, nullptr, &dext_count, nullptr);
@@ -294,7 +294,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
     }
 
-    // Query & enable Vulkan 1.3 Core Dynamic Rendering + Synchronization2 (§16)
+    // Query & enable Vulkan 1.3 Core Dynamic Rendering + Synchronization2 (§14)
     auto vk13_supported =
         vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     auto vk13_enable = vk_init<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
@@ -422,7 +422,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         return VK_PRESENT_MODE_FIFO_KHR;
     };
 
-    // Swapchain or Offscreen Color Target (§16.1: prefer SRGB, FIFO/VSync, COLOR_ATTACHMENT | TRANSFER_SRC)
+    // Swapchain or Offscreen Color Target (§14.1: prefer SRGB, FIFO/VSync, COLOR_ATTACHMENT | TRANSFER_SRC)
     if (!opts.offscreen) {
         VkSurfaceCapabilitiesKHR caps{};
         if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.phys_device, s.surface, &caps) != VK_SUCCESS) {
@@ -536,7 +536,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         s.target_views = {s.offscreen_color.view};
     }
 
-    // Main depth buffer (§16.1: D32_SFLOAT preferred, validated against physical device features)
+    // Main depth buffer (§14.1: D32_SFLOAT preferred, validated against physical device features)
     if (!s.create_image_2d(s.extent.width, s.extent.height, s.depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                            VK_IMAGE_ASPECT_DEPTH_BIT, s.main_depth)) {
         return fail(StatusCode::BackendFailure, "main depth buffer failed");
@@ -676,7 +676,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
         }
     }
 
-    // Descriptor Pool & Layouts (§16.2)
+    // Descriptor Pool & Layouts (§14.1)
     {
         VkDescriptorPoolSize ps[2] = {
             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8u},
@@ -976,7 +976,7 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
     }
 
     {
-        // 3. 2D HUD Atlas Pipeline (§16.4: depthTestEnable=FALSE, SRC_ALPHA / ONE_MINUS_SRC_ALPHA)
+        // 3. 2D HUD Atlas Pipeline (§15.5: depthTestEnable=FALSE, SRC_ALPHA / ONE_MINUS_SRC_ALPHA)
         auto pl = vk_init<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
         pl.setLayoutCount = 1u;
         pl.pSetLayouts = &s.hud_dsl;

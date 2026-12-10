@@ -137,7 +137,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         npc.yaw = keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 702u) * 2.0f * kPiF;
         entities_.push_back(npc);
 
-        // NPC Surveyors leave deterministic mineral chalk blazes in Dcal (§9.3.2, AP3-A8)
+        // NPC Surveyors leave deterministic mineral chalk blazes in Dcal (§12.3, AP3-A8)
         if (chalk_blazes_.size() < 64u) {
             const std::uint8_t npc_sym = plan.gas_hazard ? 1u : (plan.has_water ? 2u : (npc.subtype == 0u ? 4u : 0u));
             chalk_blazes_.push_back(ChalkBlazeMark{c, nx_l + 0.65f, ny_l + 1.25f, nz_l, 0.0f, 0.0f, 1.0f, npc_sym,
@@ -145,7 +145,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         }
     }
 
-    // 2. Diverse 12-Species Troglomorphic Fauna & Bioluminescent Harvestable Flora (§10.2)
+    // 2. Diverse 12-Species Troglomorphic Fauna & Bioluminescent Harvestable Flora (§11.2)
     if (plan.has_water) {
         for (std::uint32_t fi = 0; fi < 4u; ++fi) {
             WorldInteractiveEntity aq{};
@@ -250,7 +250,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         entities_.push_back(flora);
     }
 
-    // 3. Hostile Subterranean Predators (§10.2 #12, §10.4, §11.2)
+    // 3. Hostile Subterranean Predators (§11.2 #12, §11.4, §12.3)
     const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
                                ((gcx == 0 && gcy == 0 && gcz == -1) || (gcx == 0 && gcy == -2 && gcz == 0) ||
                                 (!(gcx == 0 && gcy == 0 && gcz == 0) && !plan.has_water &&
@@ -306,7 +306,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         entities_.push_back(pred);
     }
 
-    // 4. Archetype-Specific Interactive Mechanisms, Secret-Vault Treasures & Collectibles (§9, §10.4)
+    // 4. Archetype-Specific Interactive Mechanisms, Secret-Vault Treasures & Collectibles (§10, §11.4)
     if (plan.archetype == ChunkArchetype::AncientDungeon) {
         if (plan.has_portcullis_gate) {
             WorldInteractiveEntity lev{};
@@ -440,7 +440,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(cart);
         }
 
-        // Per-ore mineral assemblage drives collectible cobble name (§6.4, AP3-A9)
+        // Per-ore mineral assemblage drives collectible cobble name (§5.3.1, AP3-A9)
         const std::string assemblage_name = (plan.geo.ore.present && plan.geo.ore.assemblage != "none")
                                                 ? (std::string(plan.geo.ore.assemblage) + " Ore Cobble (3.0 kg)")
                                                 : std::string("Au-Ag-Quartz-Chalcopyrite Ore Cobble (3.0 kg)");
@@ -457,7 +457,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         ore.radius_mm = 320;
         entities_.push_back(ore);
 
-        // Abandoned mine archaeology: discarded tools & secondary ore pile (§9.2.3, AP3-A6, AP3-D2)
+        // Abandoned mine archaeology: discarded tools & secondary ore pile (§10.3, AP3-A6, AP3-D2)
         if (plan.has_mine_plan && plan.mine_plan.abandoned && plan.mine_plan.has_abandoned_remains) {
             WorldInteractiveEntity tool_rem{};
             tool_rem.id = StableId{0xD180ull, id_base + 52u};
@@ -561,7 +561,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         entities_.push_back(sluice);
     }
 
-    // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§11.3)
+    // 5. Authoritative Millimetre Rigid-Body & XPBD Tethered Hanging Props (§9.3.2)
     if (physics_props_.size() < 512u) {
         auto safe_alcove = [&](float& px, float& pz) {
             if (plan.portal_down) {

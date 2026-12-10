@@ -851,7 +851,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         }
     }
 
-    // Reverse scan from EOF on 8-byte boundaries for valid "IWR2" Superblock records (§12.2).
+    // Reverse scan from EOF on 8-byte boundaries for valid "IWR2" Superblock records (§16.1.4).
     const bool may_have_newer_tail_sb = (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
                                         (have_valid_sb && sc.active_sb_offset_ <= bytes.size() &&
                                          bytes.size() - sc.active_sb_offset_ >= 64u + 128u + 8u);
@@ -948,7 +948,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         return std::unexpected(Error{FailureKind::ChecksumFailure, "no valid superblock found", "container_v2"});
     }
 
-    // Validate header manifest / generator hashes (§12.1.1, M7)
+    // Validate header manifest / generator hashes (§16.1.1, M7)
     if (sc.identity_valid_) {
         const bool cmh_zero = is_all_zero_hash(sc.header_.content_manifest_hash);
         const bool gbh_zero = is_all_zero_hash(sc.header_.generator_bundle_hash);

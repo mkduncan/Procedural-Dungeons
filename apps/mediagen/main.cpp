@@ -47,7 +47,7 @@ bool write_rgba8_bmp(const std::filesystem::path& path, std::uint32_t w, std::ui
 
 } // namespace
 
-// Procedural 3D Subject & Coupled PBR Material Compiler + .OBJ/.BMP Exporter (§2.2, §18.3)
+// Procedural 3D Subject & Coupled PBR Material Compiler + .OBJ/.BMP Exporter (§2.2, §16.2.2)
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;

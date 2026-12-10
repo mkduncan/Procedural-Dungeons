@@ -38,11 +38,11 @@ void gate_1_crypto_math_config() {
     CHECK(kEngineVersion == (std::to_string(kEngineVersionMajor) + "." + std::to_string(kEngineVersionMinor) + "." +
                              std::to_string(kEngineVersionPatch)));
 
-    // 1.1 CRC-32C exact oracle (§3.4.1, §20.1)
+    // 1.1 CRC-32C exact oracle (§3.4.1, §16.4)
     CHECK(crc32c_str("123456789") == 0xE3069283u);
     CHECK(crc32c_str("") == 0x00000000u);
 
-    // 1.2 BLAKE3-256 exact empty oracle + multi-chunk (> 2048 B) + keyed + derive_key (§3.4.2, §20.1)
+    // 1.2 BLAKE3-256 exact empty oracle + multi-chunk (> 2048 B) + keyed + derive_key (§3.4.2, §16.4)
     CHECK(hex_encode(blake3_hash("")) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
 
     // Official BLAKE3 sequential input vectors (byte[i] = i % 251)
@@ -113,7 +113,7 @@ void gate_1_crypto_math_config() {
     const auto dk2 = blake3_derive_key("ISLWE/TEST/B", v5121);
     CHECK(dk1 != dk2 && dk1 != h5121);
 
-    // 1.3 Philox-4x32-10 exact oracle (§3.5, §20.1)
+    // 1.3 Philox-4x32-10 exact oracle (§3.4.3, §16.4)
     const auto ph = philox4x32_10(PhiloxCounter{0, 0, 0, 0}, PhiloxKey{0, 0});
     CHECK(ph[0] == 0x6627E8D5u);
     CHECK(ph[1] == 0xE169C58Du);
@@ -129,7 +129,7 @@ void gate_1_crypto_math_config() {
     CHECK(!bernoulli_raw(0u, ph));
     CHECK(bernoulli_raw(65535u, ph));
 
-    // 1.4 Fixed-Point Q16.16 Transcendental Oracles (§3.3, §20.1)
+    // 1.4 Fixed-Point Q16.16 Transcendental Oracles (§3.3, §16.4)
     CHECK(math::sin_q16(0) == 0);
     CHECK(math::sin_q16(34315) == 32768);
     CHECK(math::sin_q16(102944) == 65536);
@@ -180,7 +180,7 @@ void gate_1_crypto_math_config() {
         CHECK(floor_div(i64_min, 256LL) == -(1LL << 55) && floor_mod(i64_min, 256LL) == 0LL);
     }
 
-    // 1.6 Strict UTF-8 Validation & Canonical JSON Sorting (§3.8)
+    // 1.6 Strict UTF-8 Validation & Canonical JSON Sorting (§3.6.2)
     CHECK(utf8_is_well_formed("ISLWE Subterranean 123"));
     CHECK(utf8_is_well_formed("\xD8\xA7\xD9\x84\xD9\x83\xD9\x87\xD9\x81")); // Arabic
     const std::string bad_surrogate("\xED\xA0\x80", 3);
@@ -197,7 +197,7 @@ void gate_1_crypto_math_config() {
     const auto parsed = parse_json(canon);
     CHECK(parsed.has_value() && parsed->to_canonical_json() == canon);
 
-    // 1.7 QualityTier identity_hash == gameplay_hash invariance (§3.8)
+    // 1.7 QualityTier identity_hash == gameplay_hash invariance (§3.6.2)
     const auto rs_res = config::resolve_rule_stack("default", seed128_from_u64(42, 99));
     CHECK(rs_res.has_value());
     auto rs = *rs_res;
@@ -212,7 +212,7 @@ void gate_1_crypto_math_config() {
     CHECK(rs.identity_hash == id_h0);
     CHECK(rs.gameplay_hash == gp_h0);
 
-    // 1.8 Accessibility, UI Scaling, Flicker Cap & InputBindings JSON Remapping Invariance (§3.8, §19.3)
+    // 1.8 Accessibility, UI Scaling, Flicker Cap & InputBindings JSON Remapping Invariance (§3.6.2, §15.5)
     const auto pr_ultra = rs.presentation_hash;
     const auto parsed_bind = config::parse_input_bindings_json(
         R"({"key_forward":"I","key_jump":"SPACE","key_sprint":"SHIFT","toggle_crouch":true,"toggle_sprint":true,"mouse_sensitivity_q8":320})");
@@ -305,7 +305,7 @@ void gate_1_crypto_math_config() {
     }
 
     // 1.10 Strict CLI parsing: 128-bit hex & 64-bit decimal seeds, --chunk/--chunk3, invalid numeric rejection (Part A
-    // §9, AP2-A2)
+    // §10, AP2-A2)
     {
         auto parse_vec = [](std::vector<std::string> toks) {
             std::vector<char*> argv;
@@ -446,7 +446,7 @@ void gate_1_crypto_math_config() {
         increment_philox_counter(c4);
         CHECK(c4 == (PhiloxCounter{0u, 0u, 0u, 0u}));
 
-        // bernoulli_raw exact threshold boundaries: ((uint64(block[0]) * 65535) >> 32) < p_raw (§3.5, AP1-E3)
+        // bernoulli_raw exact threshold boundaries: ((uint64(block[0]) * 65535) >> 32) < p_raw (§3.4.3, AP1-E3)
         CHECK(!bernoulli_raw(0u, {0u, 0u, 0u, 0u}));
         CHECK(bernoulli_raw(1u, {0x00010001u, 0u, 0u, 0u}));
         CHECK(!bernoulli_raw(1u, {0x00010002u, 0u, 0u, 0u}));

@@ -35,15 +35,15 @@ struct CaveSample {
     bool causal_cave_present{true}; // False in intact non-soluble un-faulted rock (AP3-B7)
 };
 
-// Continuous Q16.16 piezometric water-table elevation W(x, z) in mm (§7.1)
+// Continuous Q16.16 piezometric water-table elevation W(x, z) in mm (§6.1)
 [[nodiscard]] std::int64_t sample_water_table_y_mm(const geology::GeologyContext& ctx,
                                                    const WorldPosition& pos) noexcept;
 
-// Causal 8-process speleogenesis dispatcher ALG-CAVE-DISPATCH-v2 (§7.1)
+// Causal 8-process speleogenesis dispatcher ALG-CAVE-DISPATCH-v2 (§6.1)
 [[nodiscard]] CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& pos,
                                      const geology::GeologySample& geo) noexcept;
 
-// Mathematically Proven Single-Component Z^3 Spanning Portal Lattice (§7.3)
+// Mathematically Proven Single-Component Z^3 Spanning Portal Lattice (§6.2)
 // Exact verbatim function guaranteeing 100% reachability in Z^3 and on every horizontal plane cy in Z.
 [[nodiscard]] constexpr bool is_forced_spanning_portal_3d(std::int64_t ix, std::int64_t iy, std::int64_t iz,
                                                           int axis) noexcept {
@@ -81,11 +81,11 @@ struct SharedPortal3D {
     std::int32_t radius_mm{3200};
 };
 
-// Purely boundary-keyed shared portal evaluation (zero inter-chunk communication) (§7.3)
+// Purely boundary-keyed shared portal evaluation (zero inter-chunk communication) (§6.2)
 [[nodiscard]] SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key, std::int64_t ix, std::int64_t iy,
                                                       std::int64_t iz, int axis) noexcept;
 
-// 3D CaveSkeleton Weaving & Capability Graphs (§7.2)
+// 3D CaveSkeleton Weaving & Capability Graphs (§6.2)
 struct CaveNode {
     std::uint32_t index{0};
     Vec3Mm pos_mm{};
@@ -116,7 +116,7 @@ struct CaveSkeleton {
 [[nodiscard]] CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chunk,
                                                   const CaveSample& cave_sample);
 
-// Eight-Class Grounded Speleothem Mineralogy (§7.4)
+// Eight-Class Grounded Speleothem Mineralogy (§6.3)
 enum class SpeleothemClass : std::uint8_t {
     Stalactite = 0,
     Stalagmite = 1,
@@ -139,7 +139,7 @@ struct SpeleothemInstance {
     std::int32_t structural_support_mm{0}; // Joined columns contribute roof support to Rho.
 };
 
-// Generates grounded speleothems by ray-marching SDF and verifying solid overburden (§7.4)
+// Generates grounded speleothems by ray-marching SDF and verifying solid overburden (§6.3)
 [[nodiscard]] std::vector<SpeleothemInstance>
 generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
                      const CaveSample& cave_sample, const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn);

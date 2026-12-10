@@ -10,7 +10,7 @@
 
 namespace islwe::navigation {
 
-// Two-Tier Hierarchical 3D Navigation Runtime (§11.2)
+// Two-Tier Hierarchical 3D Navigation Runtime (§12.3)
 struct MacroPathResult {
     bool found{false};
     std::vector<ChunkCoord3D> chunks;
@@ -38,7 +38,7 @@ public:
                                                             std::int64_t search_radius_chunks = 16);
 
     // Tier 2: Local 3D voxel/ledge/fluid A* (512 mm cell) inside resident chunk(s) & optional Tier 1 macro corridor
-    // (§11.2, AP5-B10, AP5-D4)
+    // (§12.3, AP5-B10, AP5-D4)
     [[nodiscard]] static LocalPathResult
     find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm, std::uint8_t agent_capability_mask,
                        const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm = -1'000'000LL,

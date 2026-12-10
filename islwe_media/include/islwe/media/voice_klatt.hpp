@@ -16,10 +16,10 @@
 namespace islwe::media::voice {
 
 enum class VoiceClaim : std::uint8_t {
-    DiagnosticParametricFormant = 0, // Honest disclosure ("VOICE-KLATT-DIAGNOSTIC-v2") (§14.4)
+    DiagnosticParametricFormant = 0, // Honest disclosure ("VOICE-KLATT-DIAGNOSTIC-v2") (§15.4.1)
 };
 
-// Pure-Integer Fixed-Point Unity-DC Klatt Cascade Resonator (ZERO <cmath>) (§14.4)
+// Pure-Integer Fixed-Point Unity-DC Klatt Cascade Resonator (ZERO <cmath>) (§15.4.1)
 // Public Q16.16 invariant: a_q16 + b1_q16 - r2_q16 == 65536 identically.
 // Internal Q28 coefficients + Q24 state eliminate Q16 low-F1 frequency quantization and DC deadband.
 struct CascadeResonatorQ16 {
@@ -101,7 +101,7 @@ struct CascadeResonatorQ16 {
     }
 };
 
-// Pure-Q16.16 Lip Radiation Stage: y[n] = x[n] - mul_q16(62915, x[n-1]) (1 - 0.96 z^-1) (§14.4)
+// Pure-Q16.16 Lip Radiation Stage: y[n] = x[n] - mul_q16(62915, x[n-1]) (1 - 0.96 z^-1) (§15.4.1)
 [[nodiscard]] inline std::int64_t klatt_lip_radiation_step(std::int64_t x_q16, std::int64_t& prev_x_q16) noexcept {
     const std::int64_t y = x_q16 - math::mul_q16(62915LL, prev_x_q16);
     prev_x_q16 = x_q16;
@@ -127,7 +127,7 @@ struct FormantTableRow {
 struct SpeechPlan {
     VoiceClaim claim{VoiceClaim::DiagnosticParametricFormant};
     std::string claim_tag{"VOICE-KLATT-DIAGNOSTIC-v2"};
-    std::string surface_nfc; // Authoritative subtitle source (§14.4)
+    std::string surface_nfc; // Authoritative subtitle source (§15.4.1)
     std::int32_t pitch_hz{125};
     std::size_t clause_count{1};
 };
@@ -139,7 +139,7 @@ struct SpeechSynthResult {
     std::string subtitle_text; // Always derived directly from plan.surface_nfc
 };
 
-// Pure-Q16.16 Unity-DC Klatt Formant Cascade Speech Synthesis (ZERO <cmath>) (§14.4)
+// Pure-Q16.16 Unity-DC Klatt Formant Cascade Speech Synthesis (ZERO <cmath>) (§15.4.1)
 [[nodiscard]] SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view text_utf8,
                                                         std::int32_t pitch_hz = 128, std::uint32_t voice_seed = 0u);
 

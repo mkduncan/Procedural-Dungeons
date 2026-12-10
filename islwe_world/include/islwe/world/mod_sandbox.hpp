@@ -10,7 +10,7 @@
 
 namespace islwe::world {
 
-// Mod Sandboxing & .islwepak deterministic ordering (§19)
+// Mod Sandboxing & .islwepak deterministic ordering (§16.2)
 struct ModPackageManifest {
     std::string package_id_utf8;
     std::uint32_t explicit_load_rank{100};

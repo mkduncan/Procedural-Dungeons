@@ -34,14 +34,14 @@ void step_hydrology(world::World& w, std::int32_t dt_ms);
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
                               int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx);
 
-// Appends an AquiferFlood event to Theta and injects a conserved FlashFloodGrid surge when chunk is R4 (§8.1.4, AP4-A1)
+// Appends an AquiferFlood event to Theta and injects a conserved FlashFloodGrid surge when chunk is R4 (§8.1, AP4-A1)
 bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D target_chunk,
                            std::int64_t volume_mL, std::uint32_t target_sump_idx);
 
 // Registers an adjacent chunk's 32x32 FlashFloodGrid for seamless conserved cross-chunk spillover (§8.1)
 world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D chunk, std::uint32_t target_sump_idx);
 
-// Computes deterministic hydrodynamic surge drag force in milliNewtons (§8.1.4):
+// Computes deterministic hydrodynamic surge drag force in milliNewtons (§8.1):
 // F_drag = 0.5 * rho_w * C_d * A_perp * ||v_w - v_e|| * (v_w - v_e)
 [[nodiscard]] Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid, int cell_x, int cell_z,
                                                  Vec3Mm entity_vel_mm_s,
@@ -50,7 +50,7 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D c
 // Steps coupled multi-chunk 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
-// Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§8.2)
+// Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§9.1)
 world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk,
                                                std::uint32_t parent_chamber_idx = 0u, std::int32_t draft_vx_mm_s = 0,
                                                std::int32_t draft_vz_mm_s = 0);
@@ -61,7 +61,7 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
 // Exact conserved total micromoles of a gas species across all HydroGraph chambers + active SpatialGasGrids
 [[nodiscard]] std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) noexcept;
 
-// Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol conservation (§8.2)
+// Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol conservation (§9.1)
 void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
@@ -72,21 +72,21 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
 void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
 // 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
-// (§8.2)
+// (§9.1)
 void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
 
-// Injects an olfaction scent plume into a chamber for downwind conduit advection (§10.4, AP4-C6)
+// Injects an olfaction scent plume into a chamber for downwind conduit advection (§11.4, AP4-C6)
 void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16);
 
 // Queries whether an observer chamber detects advected scent originating from target_chunk via Hcal air flux (AP4-C6)
 [[nodiscard]] std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D observer_chunk,
                                                      ChunkCoord3D* source_chunk_out = nullptr) noexcept;
 
-// Shielded Davy/Geordie Miner's Safety Lamp diegetic gas diagnostics (§8.2)
+// Shielded Davy/Geordie Miner's Safety Lamp diegetic gas diagnostics (§9.1)
 [[nodiscard]] SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
                                                      std::uint8_t gas_zone) noexcept;
 
-// Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§8.2)
+// Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§9.1)
 FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms);
 
 } // namespace islwe::simulation

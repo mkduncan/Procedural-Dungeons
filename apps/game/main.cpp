@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-// NOTE: islwe_game MUST NEVER include or link islwe/ui/immediate_deck.hpp (§1.3 #7, §16.4 #3).
+// NOTE: islwe_game MUST NEVER include or link islwe/ui/immediate_deck.hpp (§1.1 #7, §14.1 #3).
 
 namespace {
 
@@ -59,7 +59,7 @@ struct PlaySfxBank {
     std::vector<float> stalker_roar;
     std::vector<float> cricket;
     std::vector<float> bat_sonar;
-    std::array<std::vector<float>, 7> nhpp_ambiences; // All 7 AmbienceFamily NHPP clips (§14.1, AP6-D31)
+    std::array<std::vector<float>, 7> nhpp_ambiences; // All 7 AmbienceFamily NHPP clips (§15.1, AP6-D31)
 };
 
 // Deterministic Q16.16 trig/exp2 helpers (zero <cmath> transcendentals in apps/game/main.cpp)
@@ -80,7 +80,7 @@ inline float game_det_db_to_linear(std::int32_t delta_db) noexcept {
     return static_cast<float>(math::exp2_q16(exp2_arg_q16)) * (1.0f / 65536.0f);
 }
 
-// Synthesizes all 12 Coupled Procedural PBR Material Classes into a 4x3 GPU texture atlas (§13.3, AP6-D28, AP7-A2)
+// Synthesizes all 12 Coupled Procedural PBR Material Classes into a 4x3 GPU texture atlas (§13.2, AP6-D28, AP7-A2)
 void upload_game_pbr_atlas_12(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
     const std::uint32_t tile = (req_tile_size >= 256u) ? 256u : ((req_tile_size >= 128u) ? 128u : 64u);
     const std::uint32_t atlas_w = tile * 4u;
@@ -1357,7 +1357,7 @@ int run_play(const tools::CliArgs& args) {
     }
     if (!apply_cli_presentation_overrides(args, *rules_res, st.user_settings)) return 2;
 
-    // Discover, verify & mount sandboxed .islwepak mod packages (§19.1, §18.1, AP8-A2, AP8-D1)
+    // Discover, verify & mount sandboxed .islwepak mod packages (§16.2, §16.2.2, AP8-A2, AP8-D1)
     {
         const bool explicit_mods = args.has("mods-dir");
         const std::filesystem::path mods_dir =
@@ -1593,7 +1593,7 @@ int run_play(const tools::CliArgs& args) {
                 st.crouch_latched = st.sprint_latched = st.climb_latched = false;
                 w.Omega.rules.presentation_hash = config::compute_presentation_hash(w.Omega.rules);
                 st.push_caption(bind.toggle_crouch
-                                    ? "[MODE] Hold-to-Toggle Stance/Sprint/Climb ENABLED (Accessibility §19.3)"
+                                    ? "[MODE] Hold-to-Toggle Stance/Sprint/Climb ENABLED (Accessibility §15.5)"
                                     : "[MODE] Standard Hold Stance/Sprint/Climb restored");
             }
             if (in.keys_pressed[0x75]) { // F6: Diagnostic shade mode cycle (AP7-D17)

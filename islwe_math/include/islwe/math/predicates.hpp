@@ -8,7 +8,7 @@
 
 namespace islwe::math {
 
-// Exact 4-limb signed two's-complement 256-bit integer (negative iff (limb[3] >> 63) != 0) (§3.7)
+// Exact 4-limb signed two's-complement 256-bit integer (negative iff (limb[3] >> 63) != 0) (§3.6)
 struct Int256 {
     std::array<std::uint64_t, 4> limb{};
     friend constexpr bool operator==(const Int256&, const Int256&) noexcept = default;
@@ -22,7 +22,7 @@ struct Int256 {
 [[nodiscard]] Int256 int256_mul(const Int256& a, const Int256& b) noexcept;
 [[nodiscard]] int int256_sign(const Int256& a) noexcept; // -1, 0, +1
 
-// Exact integer orientation predicates (§3.7) - zero floating-point roundoff
+// Exact integer orientation predicates (§3.6) - zero floating-point roundoff
 // Returns sign of det([[bx-ax, by-ay], [cx-ax, cy-ay]]) in {-1, 0, +1}.
 [[nodiscard]] int orient2d_mm(std::int64_t ax, std::int64_t ay, std::int64_t bx, std::int64_t by, std::int64_t cx,
                               std::int64_t cy) noexcept;

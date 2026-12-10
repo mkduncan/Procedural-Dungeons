@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Verify doc assertion counts, § citations, Part 13 recipe count, version sync, and truthfulness rules."""
+"""Verify doc assertion counts, § citations, 5 specification/code catalogs, version sync, and truthfulness rules."""
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from sync_spec import active_spec_path, parse_spec_headings, verify_spec_citations  # noqa: E402
 
 GATE_LINE_RE = re.compile(
     r"->\s+Gate\s+(\d+)\s+\([^)]+\):\s+(\d+)/(\d+)\s+assertions passed"
@@ -19,7 +23,6 @@ TOTAL_LINE_RE = re.compile(
     r"ISLWE Verification Suite:\s+(\d+)/(\d+)\s+assertions passed"
     r"(?:\s+across\s+(\d+)\s+distinct check sites)?\s+\((\d+)\s+failures\)"
 )
-SPEC_CITE_RE = re.compile(r"§(\d+(?:\.\d+)*)")
 
 BANNED_PHRASES = [
     ("hardware gpus in ci", "CI runs Mesa Lavapipe software Vulkan 1.3"),
@@ -41,8 +44,20 @@ BANNED_PHRASES = [
 ]
 
 
+def find_repo_file(repo_root: Path, candidates: tuple[str, ...]) -> Path:
+    for rel in candidates:
+        p = repo_root / rel
+        if p.is_file():
+            return p
+    raise RuntimeError(f"Could not locate any of: {', '.join(candidates)}")
+
+
 def count_klatt_lexicon_entries(repo_root: Path) -> int:
-    src = (repo_root / "islwe_media" / "src" / "voice_klatt.cpp").read_text(encoding="utf-8")
+    path = find_repo_file(
+        repo_root,
+        ("islwe_media/src/voice_klatt.cpp", "libs/L5_media/src/voice_klatt.cpp"),
+    )
+    src = path.read_text(encoding="utf-8")
     m = re.search(r"static constexpr std::array<LexEntry,\s*(\d+)>\s*k(?:Klatt)?Lex(?:icon)?\s*=", src)
     if m:
         return int(m.group(1))
@@ -50,74 +65,213 @@ def count_klatt_lexicon_entries(repo_root: Path) -> int:
     if start < 0:
         start = src.find("kLex")
     if start < 0:
-        raise RuntimeError("Could not locate kKlattLexicon/kLex table in islwe_media/src/voice_klatt.cpp")
+        raise RuntimeError(f"Could not locate kKlattLexicon/kLex table in {path}")
     brace = src.find("{", start)
     end = src.find("};", brace)
     if brace < 0 or end < 0:
-        raise RuntimeError("Could not parse kLex array bounds in voice_klatt.cpp")
+        raise RuntimeError(f"Could not parse kLex array bounds in {path}")
     block = src[brace:end]
     return len(re.findall(r'\{\s*"[a-z\'-]+"\s*,', block))
 
 
-def count_part13_recipes(repo_root: Path) -> int:
-    src = (repo_root / "islwe_media" / "src" / "geometry_assets.cpp").read_text(encoding="utf-8")
+def _parse_code_asset_recipes(repo_root: Path) -> list[tuple[str, str]]:
+    path = find_repo_file(
+        repo_root,
+        ("islwe_media/src/geometry_assets.cpp", "libs/L5_media/src/geometry_assets.cpp"),
+    )
+    src = path.read_text(encoding="utf-8")
     start = src.find("canonical_subject_recipes()")
     if start < 0:
-        raise RuntimeError("Could not locate canonical_subject_recipes() in geometry_assets.cpp")
+        raise RuntimeError(f"Could not locate canonical_subject_recipes() in {path}")
     brace = src.find("kRecipes = {", start)
     end = src.find("};", brace)
     if brace < 0 or end < 0:
-        raise RuntimeError("Could not parse kRecipes table in geometry_assets.cpp")
+        raise RuntimeError(f"Could not parse kRecipes table in {path}")
     block = src[brace:end]
-    return len(re.findall(r"\{\s*AssetFamily::\w+\s*,", block))
+    return re.findall(r'\{\s*AssetFamily::(\w+)\s*,\s*"([^"]*)"', block)
 
 
-def parse_spec_headings(spec_path: Path) -> set[str]:
+def count_part13_recipes(repo_root: Path) -> int:
+    return len(_parse_code_asset_recipes(repo_root))
+
+
+def _parse_code_rocks(repo_root: Path) -> list[tuple[int, str, int, int, int]]:
+    path = find_repo_file(
+        repo_root,
+        ("islwe_generation/src/geology.cpp", "libs/L4_generation/src/geology.cpp"),
+    )
+    src = path.read_text(encoding="utf-8")
+    start = src.find("kRockCatalog = {{")
+    if start < 0:
+        raise RuntimeError(f"Could not locate kRockCatalog in {path}")
+    end = src.find("}};", start)
+    block = src[start:end]
+    rows: list[tuple[int, str, int, int, int]] = []
+    for m in re.finditer(
+        r'\{\s*(\d+)\s*,\s*"(rock\.[a-z_]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)',
+        block,
+    ):
+        # (id, logical_id, density, sigma_ci, gsi) — group 4 is mohs_q16
+        rows.append((int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(5)), int(m.group(6))))
+    return rows
+
+
+def _parse_code_living_world_catalogs(
+    repo_root: Path,
+) -> tuple[
+    list[tuple[str, int, int]],
+    list[tuple[int, str, int, int]],
+    list[str],
+]:
+    path = find_repo_file(
+        repo_root,
+        ("islwe_simulation/src/living_world.cpp", "libs/L5_simulation/src/living_world.cpp"),
+    )
+    src = path.read_text(encoding="utf-8")
+
+    # kSpecies
+    s_start = src.find("kSpecies = {{")
+    s_end = src.find("}};", s_start)
+    sp_block = src[s_start:s_end]
+    code_species: list[tuple[str, int, int]] = []
+    for m in re.finditer(r'\{\s*\d+\s*,\s*"(species\.[a-z_]+)"\s*,\s*(\d+)\s*,\s*([0-9\']+)', sp_block):
+        code_species.append((m.group(1), int(m.group(2)), int(m.group(3).replace("'", ""))))
+
+    # kGoods
+    g_start = src.find("kGoods = {{")
+    g_end = src.find("}};", g_start)
+    g_block = src[g_start:g_end]
+    code_goods: list[tuple[int, str, int, int]] = []
+    for m in re.finditer(r'\{\s*(\d+)\s*,\s*"(good\.[a-z_]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*\}', g_block):
+        code_goods.append((int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4))))
+
+    # kRecipes (id, name, inputs, n_in, outputs, n_out, h2o_g, co2_g, dur)
+    r_start = src.find("kRecipes = {{")
+    r_end = src.find("}};", r_start)
+    r_block = src[r_start:r_end]
+    goods_mass = {gid: mass for gid, _, _, mass in code_goods}
+    code_recipes: list[str] = []
+    rec_pat = re.compile(
+        r'\{\s*\d+\s*,\s*"(recipe\.[a-z_]+)"\s*,\s*'
+        r"\{\{\s*((?:\{\s*\d+\s*,\s*\d+\s*\}\s*,?\s*)+)\s*\}\}\s*,\s*(\d+)\s*,\s*"
+        r"\{\{\s*((?:\{\s*\d+\s*,\s*\d+\s*\}\s*,?\s*)+)\s*\}\}\s*,\s*(\d+)\s*,\s*"
+        r"(\d+)\s*,\s*(\d+)\s*,\s*[0-9']+?\s*\}"
+    )
+    for m in rec_pat.finditer(r_block):
+        rname = m.group(1)
+        code_recipes.append(rname)
+        in_pairs = [(int(a), int(b)) for a, b in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", m.group(2))]
+        n_in = int(m.group(3))
+        out_pairs = [(int(a), int(b)) for a, b in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", m.group(4))]
+        n_out = int(m.group(5))
+        h2o_g = int(m.group(6))
+        co2_g = int(m.group(7))
+        in_g = sum(goods_mass[gid] * cnt for gid, cnt in in_pairs[:n_in])
+        out_g = sum(goods_mass[gid] * cnt for gid, cnt in out_pairs[:n_out]) + h2o_g + co2_g
+        if in_g != out_g or in_g <= 0:
+            raise RuntimeError(f"Recipe {rname} fails gram conservation in code: in={in_g}g != out={out_g}g")
+
+    return code_species, code_goods, code_recipes
+
+
+def verify_catalog_tables(repo_root: Path) -> tuple[str, list[str]]:
+    """Cross-check all 5 3.0.3 catalog tables (12 rocks, 12 species, 18 goods, 12 recipes, 28 assets) against code."""
+    spec_path = active_spec_path(repo_root)
     spec = spec_path.read_text(encoding="utf-8")
-    headings: set[str] = set()
-    for line in spec.splitlines():
-        m = re.match(r"^#{1,4}\s+(.*)$", line)
-        if not m:
-            continue
-        title = m.group(1).strip()
-        sm = re.match(r"^(\d+(?:\.\d+)*)\b", title)
-        if sm:
-            headings.add(sm.group(1))
-        pm = re.match(r"^Part\s+(\d+)\b", title)
-        if pm:
-            headings.add(pm.group(1))
-    return headings
-
-
-def verify_spec_citations(repo_root: Path) -> tuple[int, list[str]]:
-    headings = parse_spec_headings(repo_root / "SPECIFICATION.md")
-    draft_spec = repo_root / "SPECIFICATION-3.0.3.md"
-    draft_headings = parse_spec_headings(draft_spec) if draft_spec.is_file() else headings
-    ignored_root_files = {
-        "SESSION_STATE.md",
-        "islwe_monolithic_specification_v3_0_2.md",
-        "UPG_ISLWE_Monolithic_Specification_v2.2.1.md",
-    }
     errors: list[str] = []
-    total_cites = 0
-    exts = {".cpp", ".hpp", ".h", ".c", ".md", ".cmake", ".py", ".txt"}
-    for path in sorted(repo_root.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(repo_root).as_posix()
-        if rel.startswith(("build/", ".git/", "docs/images/")) or rel in ignored_root_files:
-            continue
-        if path.suffix.lower() not in exts:
-            continue
-        active_headings = draft_headings if rel == "SPECIFICATION-3.0.3.md" else headings
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for idx, line in enumerate(text.splitlines(), start=1):
-            for m in SPEC_CITE_RE.finditer(line):
-                sec = m.group(1)
-                total_cites += 1
-                if sec not in active_headings:
-                    errors.append(f"{rel}:{idx}: unresolved specification citation §{sec}")
-    return total_cites, errors
+
+    # 1. 12 Rock Units (§5.2)
+    try:
+        s52 = spec[spec.index("## 5.2 ") : spec.index("## 5.3 ")]
+        spec_rocks = [
+            (int(a), b, int(c), int(d), int(e))
+            for a, b, c, d, e in re.findall(
+                r"\|\s*`(\d+)`\s*\|\s*`(rock\.[a-z_]+)`\s*\|\s*`(\d+)`\s*\|[^|]+\|\s*`(\d+)`\s*\|\s*`(\d+)`\s*\|",
+                s52,
+            )
+        ]
+        code_rocks = _parse_code_rocks(repo_root)
+        if len(spec_rocks) != 12 or len(code_rocks) != 12 or spec_rocks != code_rocks:
+            errors.append(
+                f"{spec_path.name} §5.2 rock catalog ({len(spec_rocks)}) != geology.cpp kRockCatalog ({len(code_rocks)})"
+            )
+    except (ValueError, RuntimeError) as exc:
+        errors.append(f"Rock catalog verification error: {exc}")
+
+    # 2-4. 12 Species (§11.2), 18 Goods (§11.3), 12 Production Recipes (§11.3)
+    try:
+        code_species, code_goods, code_recipes = _parse_code_living_world_catalogs(repo_root)
+
+        s112 = spec[spec.index("## 11.2 ") : spec.index("## 11.3 ")]
+        spec_species = [
+            (sp, int(tr), int(mg.replace(",", "")))
+            for sp, tr, mg in re.findall(
+                r"\|\s*\d+\s*\|\s*`(species\.[a-z_]+)`\s*\|\s*`(\d+)`\s*\|\s*`([0-9,]+)`\s*\|",
+                s112,
+            )
+        ]
+        if len(spec_species) != 12 or len(code_species) != 12 or spec_species != code_species:
+            errors.append(
+                f"{spec_path.name} §11.2 species catalog ({len(spec_species)}) != "
+                f"living_world.cpp kSpecies ({len(code_species)})"
+            )
+
+        s_goods = spec[spec.index("### Embedded Catalog of All 18") : spec.index("### Embedded Catalog of All 12")]
+        spec_goods = [
+            (int(i), g, int(cr), int(mass))
+            for i, g, cr, mass in re.findall(
+                r"\|\s*`(\d+)`\s*\|\s*`(good\.[a-z_]+)`\s*\|\s*`(\d+)`\s*\|\s*`(\d+)`\s*\|",
+                s_goods,
+            )
+        ]
+        if len(spec_goods) != 18 or len(code_goods) != 18 or spec_goods != code_goods:
+            errors.append(
+                f"{spec_path.name} §11.3 goods catalog ({len(spec_goods)}) != living_world.cpp kGoods ({len(code_goods)})"
+            )
+
+        s_rec = spec[spec.index("### Embedded Catalog of All 12") : spec.index("## 11.4 ")]
+        spec_recipes = re.findall(r"\|\s*\d+\s*\|\s*`(recipe\.[a-z_]+)`", s_rec)
+        if len(spec_recipes) != 12 or len(code_recipes) != 12 or spec_recipes != code_recipes:
+            errors.append(
+                f"{spec_path.name} §11.3 recipe catalog ({len(spec_recipes)}) != "
+                f"living_world.cpp kRecipes ({len(code_recipes)})"
+            )
+    except (ValueError, RuntimeError) as exc:
+        errors.append(f"Living-world catalog verification error: {exc}")
+
+    # 5. 28 Asset Recipes (§13.1 vs geometry_assets.cpp 27+1 baseline or 28 Phase 8)
+    asset_label = "27/28"
+    try:
+        s131 = spec[spec.index("## 13.1 ") : spec.index("## 13.2 ")]
+        spec_assets = re.findall(r"(?:\d+\.\s*`|plus\s*`)([a-z]+\.[a-z_]+)`", s131)
+        code_assets = _parse_code_asset_recipes(repo_root)
+        asset_label = f"{len(code_assets)}/{len(spec_assets)}"
+        if len(spec_assets) != 28:
+            errors.append(f"{spec_path.name} §13.1 expected 28 asset recipes, found {len(spec_assets)}")
+        elif len(code_assets) == 28:
+            code_ids = [sid for _, sid in code_assets]
+            if code_ids != spec_assets:
+                errors.append(f"{spec_path.name} §13.1 28 asset recipes do not match geometry_assets.cpp kRecipes")
+        elif len(code_assets) == 27:
+            legacy_aliases = {
+                ("Manufactured", ""): "item.ceramic_mug",
+                ("Plant", ""): "flora.glow_mushroom",
+                ("Cloth", ""): "cloth.expedition_banner",
+                ("Damaged", "material.limestone"): "damaged.ashlar_limestone",
+                ("Damaged", "material.metal"): "damaged.forged_iron_plate",
+            }
+            norm_code = [legacy_aliases.get((fam, sid), sid) for fam, sid in code_assets]
+            if norm_code != spec_assets[:27] or spec_assets[27] != "species.echo_stalker":
+                errors.append(
+                    f"{spec_path.name} §13.1 pre-Phase-8 27+1 asset recipe list does not match geometry_assets.cpp"
+                )
+        else:
+            errors.append(f"geometry_assets.cpp kRecipes has unexpected count {len(code_assets)} (expected 27 or 28)")
+    except (ValueError, RuntimeError) as exc:
+        errors.append(f"Asset recipe catalog verification error: {exc}")
+
+    summary = f"12 rocks, 12 species, 18 goods, 12 recipes, {asset_label} assets"
+    return summary, errors
 
 
 def parse_test_log(log_path: Path) -> tuple[dict[int, int], dict[int, int], int, int]:
@@ -239,8 +393,12 @@ def verify_readme_counts(readme: str, gates: dict[int, int], total: int, lex_cou
 
     if str(lex_count) not in readme:
         errors.append(f"README.md missing exact Klatt lexicon entry count {lex_count}")
-    if f"{recipe_count} 3D subject" not in readme and f"{recipe_count} procedural 3D" not in readme and f"{recipe_count} canonical" not in readme:
-        errors.append(f"README.md missing exact Part 13 recipe count ({recipe_count})")
+    if (
+        f"{recipe_count} 3D subject" not in readme
+        and f"{recipe_count} procedural 3D" not in readme
+        and f"{recipe_count} canonical" not in readme
+    ):
+        errors.append(f"README.md missing exact asset recipe count ({recipe_count})")
     return errors
 
 
@@ -257,17 +415,7 @@ def verify_status_counts(status: str, gates: dict[int, int], total: int, lex_cou
     if str(lex_count) not in status:
         errors.append(f"docs/STATUS.md missing exact Klatt lexicon entry count {lex_count}")
     if str(recipe_count) not in status:
-        errors.append(f"docs/STATUS.md missing exact Part 13 recipe count {recipe_count}")
-    return errors
-
-
-def verify_spec_recipe_count(repo_root: Path, recipe_count: int) -> list[str]:
-    spec = (repo_root / "SPECIFICATION.md").read_text(encoding="utf-8")
-    errors: list[str] = []
-    if f"Part 13 — Deterministic Non-ML Procedural 3D Asset ({recipe_count} Recipes)" not in spec:
-        errors.append(f"SPECIFICATION.md Part 13 heading does not match {recipe_count} Recipes")
-    if f"## 13.2 Embedded Catalog of All {recipe_count} Canonical 3D Subject Recipes" not in spec:
-        errors.append(f"SPECIFICATION.md §13.2 heading does not match {recipe_count} Canonical 3D Subject Recipes")
+        errors.append(f"docs/STATUS.md missing exact asset recipe count {recipe_count}")
     return errors
 
 
@@ -276,6 +424,7 @@ def verify_banned_phrases(repo_root: Path) -> list[str]:
     docs = [
         repo_root / "README.md",
         repo_root / "SPECIFICATION.md",
+        repo_root / "SPECIFICATION-3.0.3.md",
         repo_root / "CONTRIBUTING.md",
         repo_root / "SECURITY.md",
         repo_root / "docs" / "STATUS.md",
@@ -312,9 +461,12 @@ def verify_version_sync(repo_root: Path) -> list[str]:
     changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8")
     if f"## [{ver}]" not in changelog:
         errors.append(f"CHANGELOG.md missing heading `## [{ver}]`")
-    types_hpp = (repo_root / "islwe_core" / "include" / "islwe" / "core" / "types.hpp").read_text(encoding="utf-8")
+    types_hpp = find_repo_file(
+        repo_root,
+        ("islwe_core/include/islwe/core/types.hpp", "libs/L0_core/include/islwe/core/types.hpp"),
+    ).read_text(encoding="utf-8")
     if re.search(r'#\s*define\s+ISLWE_VERSION_STRING\s+"', types_hpp):
-        errors.append("islwe_core/include/islwe/core/types.hpp must not define a fallback ISLWE_VERSION_STRING literal")
+        errors.append("types.hpp must not define a fallback ISLWE_VERSION_STRING literal")
     security_md = (repo_root / "SECURITY.md").read_text(encoding="utf-8")
     if f"`{major_minor}.x`" not in security_md:
         errors.append(f"SECURITY.md does not list supported release line `{major_minor}.x`")
@@ -335,7 +487,8 @@ def main() -> int:
     errors: list[str] = []
     cite_count, cite_errors = verify_spec_citations(repo_root)
     errors.extend(cite_errors)
-    errors.extend(verify_spec_recipe_count(repo_root, recipe_count))
+    catalog_summary, catalog_errors = verify_catalog_tables(repo_root)
+    errors.extend(catalog_errors)
     errors.extend(verify_banned_phrases(repo_root))
     errors.extend(verify_conformance_rollup(repo_root))
     if not args.skip_version_check:
@@ -385,15 +538,17 @@ def main() -> int:
 
     if errors:
         print("Documentation drift / truthfulness check FAILED:", file=sys.stderr)
-        for e in errors:
+        for e in errors[:60]:
             print(f"  - {e}", file=sys.stderr)
+        if len(errors) > 60:
+            print(f"  ... and {len(errors) - 60} more errors", file=sys.stderr)
         return 1
 
     gate_summary = (
         f"{len(gates)} gates ({fmt_int(total)} assertions / {fmt_int(total_sites)} check sites), " if gates else ""
     )
     print(
-        f"OK: verified {gate_summary}{cite_count} § citations, Part 13 ({recipe_count} recipes), "
+        f"OK: verified {gate_summary}{cite_count} § citations, catalogs ({catalog_summary}), "
         f"Klatt lexicon ({lex_count} entries), CONFORMANCE rollup, spec sync, hygiene lint, version sync, "
         f"and banned-phrase audit."
     )

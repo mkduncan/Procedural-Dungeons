@@ -82,7 +82,7 @@ int run_smoke(std::uint32_t threads) {
     return j["ok"].as_bool() ? 0 : 1;
 }
 
-// Horizontal 16x16 volumetric SDF cross-section report for the requested chunk (§18.1, AP8-A8)
+// Horizontal 16x16 volumetric SDF cross-section report for the requested chunk (§16.2.2, AP8-A8)
 int run_slice(const tools::CliArgs& args) {
     ScopedDeterministicFp fp;
     const auto seed_res = args.try_get_seed128("seed", 0x1517E2026ull, 42ull);

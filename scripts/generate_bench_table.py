@@ -60,7 +60,7 @@ def render_table(data: dict) -> str:
         )
     lines.append("")
 
-    header = f"| Metric | Spec Budget (§19.2) | CI Gate | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
+    header = f"| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
     sep = "| :--- | :---: | :---: | :---: | :---: | :---: |"
     if local:
         header += " Local Laptop (Provisional) |"

@@ -53,7 +53,7 @@ std::uint64_t HistoryChannel::append_event(WorldTime t, WorldEventType type, Sta
 }
 
 ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> proposals) {
-    // Strictly stable-sort by (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC) (§5.2,
+    // Strictly stable-sort by (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC) (§4.2,
     // AP2-B10)
     std::stable_sort(proposals.begin(), proposals.end(), [](const StateProposal& a, const StateProposal& b) {
         if (a.priority != b.priority) return a.priority > b.priority;

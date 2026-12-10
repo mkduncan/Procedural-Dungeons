@@ -18,9 +18,9 @@ inline constexpr std::array<std::uint8_t, 8> kFileMagicV2 = {'I', 'S', 'L', 'W',
 inline constexpr std::uint32_t kContainerVersionV2 = 2u;
 inline constexpr std::uint32_t kEndianMarkerV2 = 0x01020304u;
 inline constexpr std::uint32_t kRecordMagicV2 = 0x32525749u;    // ASCII "IWR2"
-inline constexpr std::uint32_t kRecordFlagSafeToSkip = 1u << 0; // §12.1.2 bit 0 = SafeToSkip
+inline constexpr std::uint32_t kRecordFlagSafeToSkip = 1u << 0; // §16.1.2 bit 0 = SafeToSkip
 
-// Deterministic non-zero default manifest & generator bundle hashes (§12.1.1)
+// Deterministic non-zero default manifest & generator bundle hashes (§16.1.1)
 [[nodiscard]] Blake3Hash default_content_manifest_hash() noexcept;
 [[nodiscard]] Blake3Hash default_generator_bundle_hash() noexcept;
 
@@ -54,7 +54,7 @@ enum class SegmentTypeV2 : std::uint32_t {
 
 #pragma pack(push, 1)
 
-// Exact 192-byte File Header (§12.1.1)
+// Exact 192-byte File Header (§16.1.1)
 struct FileHeaderV2 {
     std::uint8_t magic[8];                  // 0x000
     std::uint32_t container_version;        // 0x008 == 2
@@ -74,7 +74,7 @@ struct FileHeaderV2 {
     std::uint32_t reserved_trailer;         // 0x0BC (must be 0x00000000)
 };
 
-// Exact 64-byte Framed Record Header (§12.1.2)
+// Exact 64-byte Framed Record Header (§16.1.2)
 struct RecordHeaderV2 {
     std::uint32_t record_magic;           // 0x00 == 0x32525749 ("IWR2")
     std::uint16_t record_type;            // 0x04 1.6
@@ -89,7 +89,7 @@ struct RecordHeaderV2 {
     std::uint8_t payload_hash_prefix[16]; // 0x30 blake3(stored_payload)[0.15]
 };
 
-// Exact 116-byte Directory Entry (§12.1.3)
+// Exact 116-byte Directory Entry (§16.1.3)
 struct DirectoryEntryV2 {
     std::uint32_t segment_type;     // 0x00 1.10
     std::uint8_t scope_id[16];      // 0x04
@@ -103,7 +103,7 @@ struct DirectoryEntryV2 {
     std::uint8_t semantic_hash[32]; // 0x54
 };
 
-// Exact 128-byte Superblock Payload (§12.1.3)
+// Exact 128-byte Superblock Payload (§16.1.3)
 struct SuperblockPayloadV2 {
     std::uint64_t generation;               // 0x00
     std::uint64_t committed_tx_seq;         // 0x08
@@ -149,7 +149,7 @@ struct RecoveryReport {
     std::size_t live_segment_count{0};
 };
 
-// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§12.1.3, PLS3 with PLS1/PLS2 backward
+// Serialized player live-session state stored in SegmentTypeV2::PlayerState (§16.1.3, PLS3 with PLS1/PLS2 backward
 // read)
 struct PlayerStateSnapshot {
     QuantizedWorldPoint pos{};
@@ -187,7 +187,7 @@ struct PlayerStateSnapshot {
     std::vector<ChunkCoord3D> visited_chunks;
 };
 
-// Transactional V2 .islwe Binary Container (§12)
+// Transactional V2 .islwe Binary Container (§16)
 class SaveContainer {
 public:
     SaveContainer() = default;
@@ -203,7 +203,7 @@ public:
     static Result<SaveContainer> open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits = {},
                                                  RecoveryReport* report_out = nullptr);
 
-    // 7-phase transactional commit (§12.2):
+    // 7-phase transactional commit (§16.1.4):
     // fault_after_phase in [1..7] simulates a power-loss / torn write after that phase for crash-recovery testing.
     //   Phase 1: TxBegin written
     //   Phase 2: Segments written

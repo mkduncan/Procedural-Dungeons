@@ -162,7 +162,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
             }
             hud.add_rect(tx + 1.0f, ty + 1.0f, rad_cell - 2.0f, rad_cell - 2.0f, cr, cg, cb,
                          ce.resident ? 0.92f : 0.45f);
-            // Distinct non-colour-solely geometric overlays per archetype & hazard (colorblind-accessible, §19.3)
+            // Distinct non-colour-solely geometric overlays per archetype & hazard (colorblind-accessible, §15.5)
             if (ce.archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
                 hud.add_rect_outline(tx + rad_cell * 0.22f, ty + rad_cell * 0.22f, rad_cell * 0.56f, rad_cell * 0.56f,
                                      1.3f, 1.0f, 0.90f, 0.44f, 0.96f);
@@ -245,7 +245,7 @@ void build_play_hud(render::HudCanvas& hud, std::uint32_t width, std::uint32_t h
                      0.62f, 1.0f);
     }
 
-    // Queued multi-line accessible closed-caption stack (up to 4 lines, §19.3, AP8-A4)
+    // Queued multi-line accessible closed-caption stack (up to 4 lines, §15.5, AP8-A4)
     const std::size_t n_caps = st.caption_queue.empty() ? 1u : st.caption_queue.size();
     const float line_h = 24.0f * ui_sc;
     const float cap_h = static_cast<float>(n_caps) * line_h + 10.0f * ui_sc;

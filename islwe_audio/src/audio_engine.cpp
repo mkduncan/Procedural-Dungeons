@@ -118,7 +118,7 @@ void FdnReverb::clear() noexcept {
 }
 
 void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames) noexcept {
-    // Orthogonal normalized 8-point Walsh-Hadamard transform (1/sqrt(8) * H_8) (§14.2)
+    // Orthogonal normalized 8-point Walsh-Hadamard transform (1/sqrt(8) * H_8) (§15.2)
     for (std::size_t n = 0; n < frames; ++n) {
         const float in_l = interleaved_lr[n * 2u + 0u];
         const float in_r = interleaved_lr[n * 2u + 1u];
@@ -151,7 +151,7 @@ void FdnReverb::process_stereo_inplace(float* interleaved_lr, std::size_t frames
 }
 
 void EarlyReflections::calibrate(float volume_m3, float surface_area_m2, float mean_absorption) noexcept {
-    // Derive chamber mean free path l_mfp = clamp(4*V / S, 1.8, 28.0) m -> physical early reflection delays (§14.2).
+    // Derive chamber mean free path l_mfp = clamp(4*V / S, 1.8, 28.0) m -> physical early reflection delays (§15.2).
     const float mfp_m = std::clamp((4.0f * std::max(4.0f, volume_m3)) / std::max(12.0f, surface_area_m2), 1.8f, 28.0f);
     const float base_samp = (mfp_m / 343.0f) * static_cast<float>(kAudioSampleRate);
     static constexpr std::array<float, 6> kTapMults = {0.42f, 0.59f, 0.78f, 1.03f, 1.31f, 1.67f};
@@ -197,7 +197,7 @@ void EarlyReflections::process_block(const float* in_lr, float* early_out_lr, st
 }
 
 void EchoTapState::configure(float ray_distance_m, float gain) {
-    // tau_echo = 2 * d_ray / 343.0 s (§14.2) with finite 1.15s acoustic decay (never comb-flanges dialogue)
+    // tau_echo = 2 * d_ray / 343.0 s (§15.2) with finite 1.15s acoustic decay (never comb-flanges dialogue)
     const float delay_s = std::clamp((2.0f * std::max(0.5f, ray_distance_m)) / 343.0f, 0.004f, 1.5f);
     delay_frames = static_cast<std::size_t>(std::llround(delay_s * static_cast<float>(kAudioSampleRate)));
     if (ring.size() < delay_frames + 16u) {
@@ -242,7 +242,7 @@ float Mixer::bus_gain(BusId bus) const noexcept {
 }
 
 std::size_t Mixer::acquire_voice_slot_locked(VoicePriority prio) const noexcept {
-    // Priority stealing: Dialogue > Sfx > Ambient (§14.2)
+    // Priority stealing: Dialogue > Sfx > Ambient (§15.2)
     for (std::size_t i = 0; i < kMaxVoices; ++i) {
         if (!voices_[i].active) return i;
     }
@@ -572,7 +572,7 @@ std::size_t AudioDevice::pump(std::uint64_t simulated_elapsed_us) {
     if (!mixer_ || ring_.empty()) return 0u;
 
     // Hardware-free silent clock consumer: advance read_idx_ at exact 48 kHz so voices, reverb, and scope
-    // progress continuously on cardless / offscreen hosts (§17.2, AP7-A5)
+    // progress continuously on cardless / offscreen hosts (§15.6.2, AP7-A5)
     if (running_.load(std::memory_order_acquire) && !hw_thread_alive_.load(std::memory_order_acquire)) {
         std::uint64_t elapsed_us = simulated_elapsed_us;
         if (elapsed_us == 0u) {
@@ -592,7 +592,7 @@ std::size_t AudioDevice::pump(std::uint64_t simulated_elapsed_us) {
         silent_frame_rem_us_ = total_scaled % 1'000'000u;
         if (consume_frames > 0u) {
             std::size_t remaining_floats = static_cast<std::size_t>(consume_frames) * 2u;
-            // Detect buffer starvation in silent mode if elapsed audio exceeds queued ring contents (§17.2, 3.T)
+            // Detect buffer starvation in silent mode if elapsed audio exceeds queued ring contents (§15.6.2, 3.T)
             const std::size_t initial_avail =
                 write_idx_.load(std::memory_order_acquire) - read_idx_.load(std::memory_order_relaxed);
             if (remaining_floats > initial_avail) {
@@ -764,7 +764,7 @@ void AudioDevice::hardware_thread_main() {
     hardware_active_.store(false, std::memory_order_release);
     cleanup();
 #elif defined(ISLWE_HAS_ALSA)
-    // Non-blocking ALSA 48,000 Hz 2-channel interleaved SND_PCM_FORMAT_FLOAT_LE output (§17.2)
+    // Non-blocking ALSA 48,000 Hz 2-channel interleaved SND_PCM_FORMAT_FLOAT_LE output (§15.6.2)
     // Supports ISLWE_ALSA_DEVICE override (e.g. "null" in CI); gracefully falls back on cardless hosts.
     const char* env_dev = std::getenv("ISLWE_ALSA_DEVICE");
     const char* alsa_dev = (env_dev && env_dev[0] != '\0') ? env_dev : "default";

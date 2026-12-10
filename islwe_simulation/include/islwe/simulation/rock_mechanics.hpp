@@ -7,11 +7,11 @@
 
 namespace islwe::simulation::structure {
 
-// Exact deterministic Hoek-Brown / Voussoir Arch Safety Factor in Q16.16 (§8.3)
+// Exact deterministic Hoek-Brown / Voussoir Arch Safety Factor in Q16.16 (§9.3)
 // Returns SF_q16 (65536 == 1.00). Uses math::exp_q16 (zero <cmath>).
 [[nodiscard]] std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexcept;
 
-// Evaluates deep-crustal tangential wall stress (sigma_theta = 2.4 * rho * g * Z_depth > 0.45 * sigma_ci) (§8.3)
+// Evaluates deep-crustal tangential wall stress (sigma_theta = 2.4 * rho * g * Z_depth > 0.45 * sigma_ci) (§9.3)
 [[nodiscard]] bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept;
 
 struct RockMechanicsStepReport {
@@ -23,7 +23,7 @@ struct RockMechanicsStepReport {
     std::uint32_t rejected_proposals{0};
 };
 
-// Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§8.3.1, AP4-A4)
+// Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§9.3.1, AP4-A4)
 void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int32_t radius_mm);
 
 // Steps all Rho spans in parallel (deterministic proposal commit via resolve_proposals_deterministic):

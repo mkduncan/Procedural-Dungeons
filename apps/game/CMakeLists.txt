@@ -33,7 +33,7 @@ if(WIN32)
 endif()
 
 if(NOT ISLWE_HEADLESS_ONLY)
-# Shipping game executable — MUST NOT link ISLWE::debug_deck (ImmediateDeck)! (§1.3 #7, §16.4 #3)
+# Shipping game executable — MUST NOT link ISLWE::debug_deck (ImmediateDeck)! (§2.2 #7, §15.5.1 #3)
 add_executable(islwe_game
     main.cpp
     game_settings.cpp

@@ -40,21 +40,21 @@ struct ModalSynthResult {
     float fundamental_hz{0.0f};
 };
 
-// 1. 12-mode dispersive Euler-Bernoulli Modal Resonator Bank + Hollow-Wall Drumminess (§14.1)
+// 1. 12-mode dispersive Euler-Bernoulli Modal Resonator Bank + Hollow-Wall Drumminess (§15.1)
 // When wall_thickness_m < 1.8f, scales f1 by max(0.42f, wall_thickness_m / 1.8f) and damping by 0.55x.
 [[nodiscard]] ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float wall_thickness_m = 4.0f,
                                                 std::uint32_t duration_ms = 320u, std::uint32_t seed_ordinal = 0u);
 
-// 2. 1D Digital Waveguide Shaft (bidirectional delay lines, R(z) = -0.94*(0.7 + 0.3 z^-1)) (§14.1)
+// 2. 1D Digital Waveguide Shaft (bidirectional delay lines, R(z) = -0.94*(0.7 + 0.3 z^-1)) (§15.1)
 [[nodiscard]] std::vector<float> synthesize_waveguide(const WorldKey& key, float shaft_length_m,
                                                       std::uint32_t duration_ms = 450u,
                                                       std::uint32_t seed_ordinal = 0u);
 
-// 3. Minnaert Bubble & Stream Synthesis (f_b = 3.26 / r_b) (§14.1)
+// 3. Minnaert Bubble & Stream Synthesis (f_b = 3.26 / r_b) (§15.1)
 [[nodiscard]] std::vector<float> synthesize_water(const WorldKey& key, float bubble_radius_mm = 2.2f,
                                                   std::uint32_t duration_ms = 500u, std::uint32_t seed_ordinal = 0u);
 
-// 4. Additional Physical Models (§14.1)
+// 4. Additional Physical Models (§15.1)
 [[nodiscard]] std::vector<float> synthesize_wind(const WorldKey& key, float draft_speed_mps,
                                                  std::uint32_t duration_ms = 600u, std::uint32_t seed_ordinal = 0u);
 [[nodiscard]] std::vector<float> synthesize_fire(const WorldKey& key, float intensity, std::uint32_t duration_ms = 600u,
@@ -64,7 +64,7 @@ struct ModalSynthResult {
 [[nodiscard]] std::vector<float> synthesize_organic(const WorldKey& key, std::uint8_t species_idx,
                                                     std::uint32_t duration_ms = 420u, std::uint32_t seed_ordinal = 0u);
 
-// 5. 7 Click-Free 1024-Frame Crossfaded NHPP Ambience Families (§14.1)
+// 5. 7 Click-Free 1024-Frame Crossfaded NHPP Ambience Families (§15.1)
 struct NhppEvent {
     float time_s{0.0f};
     float amplitude{1.0f};
@@ -80,7 +80,7 @@ struct NhppEvent {
                                                           std::uint32_t duration_ms = 1200u,
                                                           std::uint32_t seed_ordinal = 0u);
 
-// 6. Adaptive Cultural Music Composer (ALG-MUSIC-DP-v1) (§14.3)
+// 6. Adaptive Cultural Music Composer (ALG-MUSIC-DP-v1) (§15.3)
 struct MusicPhrase {
     MusicCulture culture{MusicCulture::Delver};
     std::vector<int> midi_notes;

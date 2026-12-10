@@ -24,7 +24,7 @@ inline std::uint32_t lattice_hash(const PhiloxKey& pk, std::uint32_t salt, int g
     return philox4x32_10(ctr, pk)[0];
 }
 
-// Strictly periodic 2D gradient noise on an integer torus [0, period) x [0, period) (§13.3)
+// Strictly periodic 2D gradient noise on an integer torus [0, period) x [0, period) (§13.2)
 float periodic_grad_noise2(const PhiloxKey& pk, std::uint32_t salt, float u, float v, int period) noexcept {
     const float px = u * static_cast<float>(period);
     const float py = v * static_cast<float>(period);
@@ -221,7 +221,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 h = 0.45f + 0.15f * n01;
                 break;
             case MaterialClass::OxidizedMetal: {
-                // Crevice-coupled rust/verdigris: metallic drops to 0.08, roughness rises to 0.85 in crevices (§13.3)
+                // Crevice-coupled rust/verdigris: metallic drops to 0.08, roughness rises to 0.85 in crevices (§13.2)
                 const float crevice = std::clamp(1.0f - cell * 3.0f, 0.0f, 1.0f);
                 const float rust = std::clamp(crevice * 0.90f + (1.0f - n01) * 0.55f, 0.0f, 1.0f);
                 cr = 0.54f * (1.0f - rust) + 0.48f * rust;
@@ -279,7 +279,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 cr = 0.66f + 0.16f * rib;
                 cg = 0.58f + 0.14f * rib;
                 cb = 0.46f + 0.12f * rib;
-                rh = 0.16f; // Exact roughness = 0.16 -> byte 41 (§13.3)
+                rh = 0.16f; // Exact roughness = 0.16 -> byte 41 (§13.2)
                 mt = 0.0f;
                 h = rib;
                 break;
@@ -288,7 +288,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 cr = 0.86f + 0.10f * n01;
                 cg = 0.90f + 0.08f * n01;
                 cb = 0.94f + 0.05f * n01;
-                rh = 0.09f; // Exact roughness = 0.09 -> byte 23 (§13.3)
+                rh = 0.09f; // Exact roughness = 0.09 -> byte 23 (§13.2)
                 mt = 0.0f;
                 h = 0.5f + 0.35f * cell;
                 break;
@@ -296,7 +296,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
                 cr = 0.08f + 0.05f * n01;
                 cg = 0.08f + 0.05f * n01;
                 cb = 0.10f + 0.06f * n01;
-                rh = 0.24f; // Exact roughness = 0.24 -> byte 61 (§13.3)
+                rh = 0.24f; // Exact roughness = 0.24 -> byte 61 (§13.2)
                 mt = 0.05f;
                 h = 0.4f + 0.5f * cell;
                 break;

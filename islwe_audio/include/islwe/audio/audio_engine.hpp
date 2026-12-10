@@ -19,8 +19,8 @@
 namespace islwe::audio {
 
 inline constexpr std::uint32_t kAudioSampleRate = 48'000u;
-inline constexpr std::size_t kMixerBlockFrames = 256u;     // 5.33 ms stereo block (§14.2)
-inline constexpr std::size_t kTargetQueuedBytes = 38'400u; // 100 ms stereo float32 (§17)
+inline constexpr std::size_t kMixerBlockFrames = 256u;     // 5.33 ms stereo block (§15.2)
+inline constexpr std::size_t kTargetQueuedBytes = 38'400u; // 100 ms stereo float32 (§15.6)
 
 enum class BusId : std::uint8_t {
     Master = 0,
@@ -34,10 +34,10 @@ enum class BusId : std::uint8_t {
 enum class VoicePriority : std::uint8_t {
     Ambient = 0,
     Sfx = 1,
-    Dialogue = 2, // Highest: Dialogue > Sfx > Ambient (§14.2)
+    Dialogue = 2, // Highest: Dialogue > Sfx > Ambient (§15.2)
 };
 
-// Topological Portal Diffraction & Low-Pass Occlusion (§14.2)
+// Topological Portal Diffraction & Low-Pass Occlusion (§15.2)
 struct PortalDiffractionResult {
     float level_db{0.0f};
     float linear_gain{1.0f};
@@ -47,7 +47,7 @@ struct PortalDiffractionResult {
 [[nodiscard]] PortalDiffractionResult compute_portal_diffraction(float source_db, float path_distance_m,
                                                                  int portal_bends, int closed_doors) noexcept;
 
-// Sabine-Calibrated 8-Line Walsh-Hadamard Feedback Delay Network (§14.2)
+// Sabine-Calibrated 8-Line Walsh-Hadamard Feedback Delay Network (§15.2)
 class FdnReverb {
 public:
     static constexpr std::array<std::size_t, 8> kPrimeDelays = {1481u, 1877u, 2311u, 2803u, 3371u, 4007u, 4793u, 5653u};
@@ -64,7 +64,7 @@ public:
     void process_stereo_inplace(float* interleaved_lr, std::size_t frames) noexcept;
     void clear() noexcept;
 
-    // Orthogonal normalized 8-point Walsh-Hadamard transform (1/sqrt(8) * H_8) (§14.2)
+    // Orthogonal normalized 8-point Walsh-Hadamard transform (1/sqrt(8) * H_8) (§15.2)
     static void apply_walsh_hadamard_8(std::array<float, 8>& x) noexcept;
 
     [[nodiscard]] float rt60_seconds() const noexcept { return rt60_s_; }
@@ -80,9 +80,9 @@ private:
     float wet_mix_{0.35f};
 };
 
-// 6-Tap Shoebox Image-Source Early Lateral Cavern Reflections (§14.2)
+// 6-Tap Shoebox Image-Source Early Lateral Cavern Reflections (§15.2)
 struct EarlyReflections {
-    // 8192 frames (~170.7 ms @ 48 kHz) accommodates max tap 1.67 * 28.0 m = 6544 frames cleanly (§14.2)
+    // 8192 frames (~170.7 ms @ 48 kHz) accommodates max tap 1.67 * 28.0 m = 6544 frames cleanly (§15.2)
     static constexpr std::size_t kRingSize = 8192u;
     static constexpr std::size_t kRingMask = kRingSize - 1u;
     std::array<float, kRingSize> ring_l{};
@@ -99,7 +99,7 @@ struct EarlyReflections {
     void clear() noexcept;
 };
 
-// Hammer-Tap Echolocation Early Reflection Delay Line (§14.2)
+// Hammer-Tap Echolocation Early Reflection Delay Line (§15.2)
 struct EchoTapState {
     std::vector<float> ring;
     std::size_t write_pos{0};
@@ -136,7 +136,7 @@ struct ActiveVoice {
     bool active{false};
 };
 
-// Binaural ITD/ILD 5-Bus 48 kHz Mixer (§14.2)
+// Binaural ITD/ILD 5-Bus 48 kHz Mixer (§15.2)
 class Mixer {
 public:
     static constexpr std::size_t kMaxVoices = 32u;
@@ -168,7 +168,7 @@ public:
     [[nodiscard]] std::array<std::size_t, 6> early_reflection_delays() const;
     [[nodiscard]] std::array<float, 8> reverb_line_gains() const;
 
-    // Test/verification hooks for unclamped peak headroom inspection (§14.2, AP6-E32)
+    // Test/verification hooks for unclamped peak headroom inspection (§15.2, AP6-E32)
     void set_output_clamp_enabled(bool enabled) noexcept;
     [[nodiscard]] float last_preclamp_peak() const noexcept;
 
@@ -191,7 +191,7 @@ private:
     std::size_t scope_pos_{0};
 };
 
-// Dual-Tier Speech Synthesis (§14.4.4):
+// Dual-Tier Speech Synthesis (§15.4):
 //   1. Native Offline OS Concatenative Voice (Windows SAPI5 48 kHz in-memory PCM, zero network/DLLs,
 //      routed through binaural ITD/ILD + Sabine 8-line Hadamard cavern FDN)
 //   2. Pure-Q16.16 Deterministic Articulatory-Klatt Formant Synthesizer fallback / diagnostic mode.
@@ -207,7 +207,7 @@ struct SpeechAudioResult {
     bool used_natural_os_voice{false};
 };
 
-// Defaults to deterministic built-in Q16.16 Klatt speech on all platforms (§14.4.4, AP6-B17).
+// Defaults to deterministic built-in Q16.16 Klatt speech on all platforms (§15.4, AP6-B17).
 [[nodiscard]] SpeechAudioResult synthesize_speech_48k(const WorldKey& wk, std::string_view text_utf8,
                                                       std::int32_t pitch_hz = 122, std::uint32_t voice_seed = 0u,
                                                       bool prefer_natural_os_voice = false);
@@ -219,7 +219,7 @@ struct SpeechAudioResult {
 // Writes 48,000 Hz 16-bit PCM mono RIFF .wav file for QA auditing & showcase export
 [[nodiscard]] bool write_wav_mono_48k(const std::filesystem::path& path, std::span<const float> pcm_mono_48k);
 
-// Deterministic offline audio mix verification (§14.1, §14.2, §14.4)
+// Deterministic offline audio mix verification (§15.1, §15.2, §15.4.1)
 struct OfflineAudioAuditResult {
     bool ok{false};
     std::size_t stereo_frames{0};
@@ -232,7 +232,7 @@ struct OfflineAudioAuditResult {
 
 [[nodiscard]] OfflineAudioAuditResult run_offline_audio_audit(const WorldKey& key);
 
-// Queue-Paced Real-Time 48 kHz Stereo Float32 Audio Output Device (WASAPI / ALSA / Silent fallback) (§17)
+// Queue-Paced Real-Time 48 kHz Stereo Float32 Audio Output Device (WASAPI / ALSA / Silent fallback) (§15.6)
 class AudioDevice {
 public:
     AudioDevice() = default;
@@ -246,7 +246,8 @@ public:
 
     // Pumps Mixer::render_block until queued_bytes() >= kTargetQueuedBytes (38,400 B = 100 ms).
     // When no hardware consumer is active, advances the silent software clock at 48 kHz using
-    // simulated_elapsed_us (if > 0) or monotonic wall-clock time so voices, reverb, and scope progress (§17.2, AP7-A5).
+    // simulated_elapsed_us (if > 0) or monotonic wall-clock time so voices, reverb, and scope progress (§15.6.2,
+    // AP7-A5).
     std::size_t pump(std::uint64_t simulated_elapsed_us = 0u);
 
     [[nodiscard]] std::size_t queued_bytes() const noexcept;

@@ -36,7 +36,7 @@ std::int64_t percentile_i64(std::vector<std::int64_t> samples, double pct) {
 
 } // namespace
 
-// Deterministic Throughput, Frame-Time & Memory Benchmark Runner (§18.3, §19.2 Budgets)
+// Deterministic Throughput, Frame-Time & Memory Benchmark Runner (§16.2.2, §16.3.1 Budgets)
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;

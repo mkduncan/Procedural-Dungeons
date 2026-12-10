@@ -17,10 +17,10 @@ namespace islwe::persistence {
 
 // Maximum match length per emitted LzBlock sequence.
 // Capping at 180 bytes (4 output bytes for 180 input bytes => <= 45:1) guarantees every valid
-// buffer up to 64 MiB round-trips cleanly under the §19 ParserLimits::max_decompression_ratio = 64.
+// buffer up to 64 MiB round-trips cleanly under the §16.3.1 ParserLimits::max_decompression_ratio = 64.
 inline constexpr std::size_t kLzBlockMaxMatchLen = 180u;
 
-// Self-Contained Deterministic Hash-Table LzBlock Compressor (§12.2)
+// Self-Contained Deterministic Hash-Table LzBlock Compressor (§16.1.4)
 [[nodiscard]] inline std::vector<std::uint8_t> lz_block_compress(std::span<const std::uint8_t> raw) {
     std::vector<std::uint8_t> out;
     if (raw.empty()) return out;
@@ -72,7 +72,7 @@ inline constexpr std::size_t kLzBlockMaxMatchLen = 180u;
     return out;
 }
 
-// Exact Hardened LzBlock Decompressor (§12.2, §19.1)
+// Exact Hardened LzBlock Decompressor (§16.1.4, §16.2)
 [[nodiscard]] inline Result<std::vector<std::uint8_t>>
 lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, const ParserLimits& limits = {}) {
     if (raw_bytes > limits.max_record_raw_bytes) {
@@ -154,7 +154,7 @@ lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, co
     return out;
 }
 
-// FramedLzBlock (codec_id = 2): lz_block_compress(raw) || encode_u32_le(crc32c(raw)) (§12.2)
+// FramedLzBlock (codec_id = 2): lz_block_compress(raw) || encode_u32_le(crc32c(raw)) (§16.1.4)
 [[nodiscard]] inline std::vector<std::uint8_t> framed_lz_block_compress(std::span<const std::uint8_t> raw) {
     std::vector<std::uint8_t> out = lz_block_compress(raw);
     const std::uint32_t crc = crc32c(raw);

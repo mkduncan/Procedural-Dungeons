@@ -607,7 +607,7 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
             break;
         }
         case PassageProfile::MegaChamber: {
-            // Colossal hypogene cupola dome (wide 1.35r span, domed roof 1.15r, flat-dished floor at -0.55r) (§7.1)
+            // Colossal hypogene cupola dome (wide 1.35r span, domed roof 1.15r, flat-dished floor at -0.55r) (§6.1)
             const std::int64_t su = (u_loc * 100LL) / 135LL;
             const std::int64_t sv = (v_loc > 0) ? ((v_loc * 100LL) / 115LL) : v_loc;
             const std::int64_t rad = hypot2_mm(su, sv);
@@ -618,7 +618,7 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
             break;
         }
         case PassageProfile::PitchShaft: {
-            // Vertical/sub-vertical vadose dissolution shaft with fluted cylindrical cross-section (§7.1)
+            // Vertical/sub-vertical vadose dissolution shaft with fluted cylindrical cross-section (§6.1)
             const std::int64_t rad = vec_len_mm(Vec3Mm{u_loc, v_loc, ax_out});
             const std::int64_t shaft_r = (r * 85LL) / 100LL;
             d_prof = rad - shaft_r;
@@ -772,7 +772,7 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         return eval_sweep(n, p, upper_bound_mm, pruned_count);
 
     case SdfNodeKind::Union: {
-        // Exact conservative lower-bound pruning (§4.2, AP2-B16): evaluate closer child first, skip farther if LB >=
+        // Exact conservative lower-bound pruning (§7.1, AP2-B16): evaluate closer child first, skip farther if LB >=
         // best
         NodeId first = n.child_a;
         NodeId second = n.child_b;

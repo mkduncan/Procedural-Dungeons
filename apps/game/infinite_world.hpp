@@ -237,7 +237,7 @@ struct PortalAcousticPath {
 struct ChunkPlan;
 struct LocalEnvironmentSample;
 
-// Returns a 7-bit mask of active media::audio::AmbienceFamily values (0..6) for this chunk & environment (§14.1,
+// Returns a 7-bit mask of active media::audio::AmbienceFamily values (0..6) for this chunk & environment (§15.1,
 // AP6-D31)
 [[nodiscard]] std::uint8_t select_active_ambience_mask(const ChunkPlan& plan,
                                                        const LocalEnvironmentSample& env) noexcept;
@@ -337,7 +337,7 @@ struct ChunkPlan {
     AabbMm csg_bounds_mm{};
     std::vector<std::array<float, 3>> mycelial_webs;
 
-    // Sabine cavern acoustic metrics & 3D barometric/chimney cave wind (§8.2.4, §14.2)
+    // Sabine cavern acoustic metrics & 3D barometric/chimney cave wind (§9.1, §15.2)
     float chamber_volume_m3{1800.0f};
     float chamber_surface_m2{820.0f};
     float rock_absorption{0.06f};
@@ -493,7 +493,7 @@ struct FpsControllerState {
     std::uint32_t flare_count{5};
     std::uint32_t chalk_charges{24};
     std::uint32_t shoring_timbers{4};
-    std::int32_t rope_remaining_mm{100'000}; // 100 m per good.rope_coil (§9.3.2, AP3-A8)
+    std::int32_t rope_remaining_mm{100'000}; // 100 m per good.rope_coil (§12.3, AP3-A8)
     std::uint8_t selected_blaze_symbol{0};
     float view_sway_x{0.0f};
     float view_sway_y{0.0f};
@@ -550,7 +550,7 @@ struct HammerStrikeResult {
     std::string report;
 };
 
-// Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§15)
+// Real-Time Asynchronous Infinite 3D Volumetric Chunk Streamer with 3-Tier LOD, Physics & Living Entities (§7.4)
 class InfiniteWorldStreamer {
 public:
     static constexpr std::size_t kDefaultInteractiveMeshCache = 448u;
@@ -561,18 +561,18 @@ public:
                                    std::size_t max_cached_plans = kDefaultInteractivePlanCache);
     ~InfiniteWorldStreamer();
 
-    // Exact integer WorldPosition of chunk center (zero <cmath>) (§15.1)
+    // Exact integer WorldPosition of chunk center (zero <cmath>) (§7.4)
     [[nodiscard]] WorldPosition chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const;
 
     // Ensures causal ChunkPlan (and deterministic chunk NPCs/fauna/mechanisms) exists in cache
     std::shared_ptr<const ChunkPlan> ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz);
 
-    // Exact binary64 millimeter volumetric terrain SDF across 3x3x3 neighbor ChunkPlans (§2.1, §15.2, AP1-B6)
+    // Exact binary64 millimeter volumetric terrain SDF across 3x3x3 neighbor ChunkPlans (§2.1, §7.4, AP1-B6)
     [[nodiscard]] double eval_world_sdf_mm_exact(Vec3Mm global_mm,
                                                  const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                                  std::uint16_t* mat_id_out = nullptr) const noexcept;
 
-    // Convenience meter wrapper delegating directly to eval_world_sdf_mm_exact (§15.2, AP2-B5/B8)
+    // Convenience meter wrapper delegating directly to eval_world_sdf_mm_exact (§7.4, AP2-B5/B8)
     [[nodiscard]] float eval_world_sdf_mm(Vec3Mm global_mm,
                                           const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                           std::uint16_t* mat_id_out = nullptr) const noexcept;
@@ -691,11 +691,11 @@ public:
     [[nodiscard]] LocalEnvironmentSample sample_local_environment(float cam_lx, float cam_ly, float cam_lz,
                                                                   const FpsControllerState& ctrl, float cam_yaw = 0.0f);
 
-    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord up to 100 m per coil (§9.3.2).
+    // Anchors a forged steel piton and pays out a physical 3D taut guideline cord up to 100 m per coil (§12.3).
     bool anchor_guideline_piton(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
                                 std::int32_t* rope_remaining_mm = nullptr, std::string* out_status = nullptr);
 
-    // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§9.3.2).
+    // Optical/gyroscopic survey transit readout immune to magnetite skarn compass deviation (§12.3).
     [[nodiscard]] std::string inspect_survey_transit(float cam_lx, float cam_ly, float cam_lz, float yaw, float pitch);
 
     // Context-sensitive interaction (NPC speech/trade, portcullis lever, sluice wheel, minecart, artifacts/maps/ore)
@@ -703,7 +703,7 @@ public:
                                                       float dir_y, float dir_z);
     InteractionResult try_interact(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
                                    FpsControllerState* ctrl = nullptr);
-    // Distinct sluice-gate water-control toggle for QA automation and direct sluice actuation (§17.3, AP7-C15)
+    // Distinct sluice-gate water-control toggle for QA automation and direct sluice actuation (§16.2.1, AP7-C15)
     bool toggle_nearest_sluice(float cam_lx, float cam_ly, float cam_lz, std::string* out_status = nullptr);
 
     // Survey hammer acoustic hollow-wall probe (< 1.8m) & live 128mm SparseChunkVolume rock/ore excavation.
@@ -731,7 +731,7 @@ public:
     [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                   std::uint8_t lod = 0);
 
-    // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§15.3)
+    // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false);
 
@@ -742,7 +742,7 @@ public:
     void teleport_to_chunk(std::int64_t cx, std::int64_t cy, std::int64_t cz, float& lx_m, float& ly_m, float& lz_m,
                            bool synchronous_fill = true);
 
-    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§15.1); preserves active state when
+    // Shifts unbounded 1,073.74 km MacroCoord tectonic province (§7.4); preserves active state when
     // preserve_state=true
     void shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state = false);
 
@@ -766,7 +766,7 @@ public:
 
     void set_max_cached_meshes(std::size_t max_meshes);
 
-    // Multi-slice 2D/3D underground radar (§15.3)
+    // Multi-slice 2D/3D underground radar (§15.5)
     [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);
 
     [[nodiscard]] ChunkCoord3D origin_chunk() const noexcept {
@@ -795,13 +795,13 @@ public:
     [[nodiscard]] std::size_t explored_node_count() const;
     [[nodiscard]] std::vector<Vec3Mm> snapshot_explored_node_positions() const;
     // Computes portal-graph acoustic propagation (path distance, bends, closed doors & listener-relative azimuth)
-    // (§14.2, AP6-D26/D27)
+    // (§15.2, AP6-D26/D27)
     [[nodiscard]] PortalAcousticPath estimate_portal_acoustic_path(float listener_lx, float listener_ly,
                                                                    float listener_lz, float listener_yaw,
                                                                    Vec3Mm source_global_mm);
     void set_portcullis_open_state(ChunkCoord3D c, bool open);
 
-    // Bitmask and counts of all 27 canonical 3D recipes instanced across built meshes & scenes (§13.2, AP6-D29)
+    // Bitmask and counts of all 27 canonical 3D recipes instanced across built meshes & scenes (§13.1, AP6-D29)
     [[nodiscard]] std::array<std::uint32_t, 27> snapshot_template_instance_counts() const noexcept;
     [[nodiscard]] std::uint32_t last_scene_template_mask() const noexcept { return last_scene_template_mask_; }
     void reset_template_instance_counts() noexcept;
@@ -822,7 +822,7 @@ private:
         friend constexpr auto operator<=>(MeshKey, MeshKey) noexcept = default;
     };
 
-    // Canonical recipe indices matching media::geometry::canonical_subject_recipes() rows 0..26 (§13.2)
+    // Canonical recipe indices matching media::geometry::canonical_subject_recipes() rows 0..26 (§13.1)
     static constexpr std::size_t kTplLantern = 0u;
     static constexpr std::size_t kTplSafetyLamp = 1u;
     static constexpr std::size_t kTplCeramicMug = 2u;
@@ -895,7 +895,7 @@ private:
     std::size_t max_cached_meshes_{kDefaultInteractiveMeshCache};
     std::size_t max_cached_plans_{kDefaultInteractivePlanCache};
 
-    // All 27 pre-compiled canonical procedural 3D meshes (§13.2) with 12-class PBR atlas UVs, skinning & anchors
+    // All 27 pre-compiled canonical procedural 3D meshes (§13.1) with 12-class PBR atlas UVs, skinning & anchors
     mutable std::once_flag subject_tpl_once_{};
     std::array<SubjectGpuTemplate, 27> subject_templates_{};
     mutable std::array<std::atomic<std::uint32_t>, 27> template_inst_counts_{};

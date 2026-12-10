@@ -125,7 +125,7 @@ inline constexpr std::int64_t kCordicAtanQ16[16] = {51472, 30386, 16055, 8150, 4
     return exp2_q16(mul_q16(x_q16, 94548LL)); // log2(e) * 65536 = 94548
 }
 
-// Single-formula canonical Bernoulli (§3.5)
+// Single-formula canonical Bernoulli (§3.4.3)
 [[nodiscard]] constexpr bool bernoulli(UnitRatioU16 p, const std::array<std::uint32_t, 4>& block) noexcept {
     return bernoulli_raw(p.raw, block);
 }

@@ -36,7 +36,7 @@ struct CliArgs {
     [[nodiscard]] Result<ChunkCoord3D> try_get_chunk(ChunkCoord3D def = {0, 0, 0}) const;
 };
 
-// .islwepak deterministic content packager (§2.2, §19)
+// .islwepak deterministic content packager (§2.2, §16.2)
 struct PakBuildResult {
     bool ok{false};
     std::size_t entry_count{0};
@@ -53,14 +53,14 @@ struct PakBuildResult {
 [[nodiscard]] Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path,
                                                                 const ParserLimits& limits = {});
 
-// Deterministic .islwepak discovery, verification, validation & load-rank sorting (§19)
+// Deterministic .islwepak discovery, verification, validation & load-rank sorting (§16.2)
 [[nodiscard]] Result<std::vector<world::ModPackageManifest>> mount_mod_packages(const std::filesystem::path& mods_dir,
                                                                                 const ParserLimits& limits = {});
 
 // Per-user writable data/save directory (never pollutes working directory; Part A §5)
 [[nodiscard]] std::filesystem::path default_user_data_dir();
 
-// World tool helpers: diff, repair, compact, drop-caches, seedscan, conformance, slo (§2.2, §18.3, AP5-D3)
+// World tool helpers: diff, repair, compact, drop-caches, seedscan, conformance, slo (§2.2, §16.2.2, AP5-D3)
 [[nodiscard]] JsonValue diff_world_containers(const std::filesystem::path& a, const std::filesystem::path& b);
 [[nodiscard]] JsonValue repair_world_container(const std::filesystem::path& path);
 [[nodiscard]] JsonValue compact_world_container(const std::filesystem::path& path);

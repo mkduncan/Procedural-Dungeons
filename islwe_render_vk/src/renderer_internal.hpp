@@ -20,7 +20,7 @@ template <typename T> inline T vk_init(VkStructureType st) noexcept {
     return v;
 }
 
-// Zero-Dependency Vulkan Memory Selector (§16.4)
+// Zero-Dependency Vulkan Memory Selector (§14.1)
 inline std::uint32_t find_memory_type(const VkPhysicalDeviceMemoryProperties& mp, std::uint32_t type_bits,
                                       VkMemoryPropertyFlags req) noexcept {
     for (std::uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
@@ -103,7 +103,7 @@ struct VulkanRenderer::Impl {
     VkImageRes main_depth{};
     std::uint32_t last_image_index{0};
 
-    // 6-Face Omnidirectional Lantern Depth Cubemap (§16.1)
+    // 6-Face Omnidirectional Lantern Depth Cubemap (§14.1)
     std::uint32_t shadow_size{512};
     VkImage shadow_cube_image{VK_NULL_HANDLE};
     VkDeviceMemory shadow_cube_mem{VK_NULL_HANDLE};

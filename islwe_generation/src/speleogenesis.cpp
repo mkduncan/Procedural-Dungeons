@@ -48,7 +48,7 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
     out.dy_water_mm = y_mm - out.water_table_y_mm;
     const auto& rock = geology::rock_unit_by_id(geo.rock_id);
 
-    // Causal precedence dispatch (§7.1, AP3-B7, AP3-D4):
+    // Causal precedence dispatch (§6.1, AP3-B7, AP3-D4):
     // 1) EvaporiteGeode -> 2) LavaTube -> 3) HypogeneSulfuric -> 4) TalusCollapse ->
     // 5) TectonicFissure -> 6) Soluble Karst (Vadose / Keyhole / Phreatic) -> 7) Intact host
     // (causal_cave_present=false)
@@ -69,10 +69,10 @@ CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& 
         out.process = CaveProcess::HypogeneSulfuric;
         out.profile = geometry::PassageProfile::MegaChamber;
         out.component_id = "ALG-CAVE-HYPOGENE-v2";
-        out.suggested_radius_mm = 16'000; // Up to 64 m span cupola megachambers (§7.1)
+        out.suggested_radius_mm = 16'000; // Up to 64 m span cupola megachambers (§6.1)
         out.is_megachamber = true;
     } else if (rock.soluble_for_karst) {
-        // §7.1 strict precedence: EvaporiteGeode > LavaTube > HypogeneSulfuric > soluble karst > TalusCollapse >
+        // §6.1 strict precedence: EvaporiteGeode > LavaTube > HypogeneSulfuric > soluble karst > TalusCollapse >
         // TectonicFissure
         if (out.dy_water_mm > 4'000LL) {
             out.process = CaveProcess::VadoseKarst;
@@ -125,10 +125,10 @@ SharedPortal3D compute_shared_portal_3d(const WorldKey& world_key, std::int64_t 
     if (p.forced_spanning) {
         p.open = true;
     } else if (axis == 1) {
-        // Non-forced vertical shaft probability p_vert = 0.16 (§7.3)
+        // Non-forced vertical shaft probability p_vert = 0.16 (§6.2)
         p.open = bernoulli_raw(10486u, w); // round(0.16 * 65535) = 10486
     } else {
-        // Non-forced horizontal face probability p_horiz = 0.40 (§7.3)
+        // Non-forced horizontal face probability p_horiz = 0.40 (§6.2)
         p.open = bernoulli_raw(26214u, w); // round(0.40 * 65535) = 26214
     }
 
@@ -238,7 +238,7 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
             const Vec3Mm c2{nb.pos_mm.x - 240LL, na.pos_mm.y + (2 * dy) / 3, nb.pos_mm.z + 260LL};
             e.control_points = {na.pos_mm, c1, c2, nb.pos_mm};
         } else {
-            // 4-point non-collinear uniform clamped cubic B-spline with deterministic lateral meander (§7.2, AP3-C4)
+            // 4-point non-collinear uniform clamped cubic B-spline with deterministic lateral meander (§6.2, AP3-C4)
             const auto mw = philox4x32_10(st.counter, st.key);
             increment_philox_counter(st.counter);
             const std::int64_t perp_x = (-dz * 65536LL) / std::max<std::int64_t>(1LL, horiz);
@@ -258,7 +258,7 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
             e.control_points = {na.pos_mm, c1, c2, nb.pos_mm};
         }
 
-        // Capability graphs: G_walk, G_traverse, G_fluid (§7.2)
+        // Capability graphs: G_walk, G_traverse, G_fluid (§6.2)
         const std::int32_t width_mm = e.radius_mm * 2;
         const std::int32_t height_mm = e.radius_mm * 2;
         if (width_mm >= 100) {
@@ -290,7 +290,7 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
         const Vec3Mm pb = sk.nodes[b].pos_mm;
         const std::int32_t r_new = std::min(sk.nodes[a].radius_mm, sk.nodes[b].radius_mm);
 
-        // True 2D plan-crossing overpass vs junction merge check (§7.2, AP3-C4)
+        // True 2D plan-crossing overpass vs junction merge check (§6.2, AP3-C4)
         bool is_overpass = false;
         if (!is_shaft_edge) {
             for (const auto& prev : sk.edges) {
@@ -401,7 +401,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
             }
         }
 
-        // Giant Hydrothermal Selenite Megacrystal in EvaporiteGeode (§7.4 #8, verified solid floor anchor!)
+        // Giant Hydrothermal Selenite Megacrystal in EvaporiteGeode (§6.3 #8, verified solid floor anchor!)
         if (cave_sample.process == CaveProcess::EvaporiteGeode && found_floor && found_ceil &&
             sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) > 0 && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) > 0) {
             SpeleothemInstance sp{};
@@ -419,7 +419,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
 
         const std::uint32_t sel = w[3] % 100u;
 
-        // 1, 4, 7. Ceiling classes: verify solid overburden at BOTH +0.90 m AND full root burial (§7.4, AP3-D5)
+        // 1, 4, 7. Ceiling classes: verify solid overburden at BOTH +0.90 m AND full root burial (§6.3, AP3-D5)
         if (found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) > 0) {
             if (sel < 30u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) > 0) {
                 SpeleothemInstance sp{};
@@ -454,7 +454,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
             }
         }
 
-        // 2, 3, 5, 6. Floor classes: verify solid floor overburden at exact root burial depth (§7.4, AP3-D5)
+        // 2, 3, 5, 6. Floor classes: verify solid floor overburden at exact root burial depth (§6.3, AP3-D5)
         if (found_floor && sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) > 0) {
             if (sel >= 54u && sel < 72u) {
                 SpeleothemInstance sp{};

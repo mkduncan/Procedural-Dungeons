@@ -52,7 +52,7 @@ inline void apply_pad_vk_button(InputState& input, int vk, bool down) noexcept {
 
 } // namespace
 
-// Portable cross-platform virtual-key mappers (§17.1, AP7-B10, AP7-E23)
+// Portable cross-platform virtual-key mappers (§15.6.1, AP7-B10, AP7-E23)
 int map_win32_vk(std::uint32_t vk) noexcept {
     // Reject Windows/Menu keys (0x5B=VK_LWIN, 0x5C=VK_RWIN, 0x5D=VK_APPS) so they NEVER collide with '['/']'!
     if (vk == 0x5Bu || vk == 0x5Cu || vk == 0x5Du) return 0;
@@ -438,7 +438,7 @@ LRESULT CALLBACK islwe_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         in.mouse_y = static_cast<float>(static_cast<short>(HIWORD(lp)));
         return 0;
     case WM_INPUT: {
-        // HID 0x01/0x02 raw mouse deltas (§17)
+        // HID 0x01/0x02 raw mouse deltas (§15.6)
         UINT sz = 0;
         GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz,
                         sizeof(RAWINPUTHEADER)); // NOLINT(performance-no-int-to-ptr)
@@ -900,7 +900,7 @@ bool Platform::init(const WindowConfig& cfg) {
         windowed_h_ = wr.bottom - wr.top;
     }
 
-    // Register HID raw mouse input (UsagePage 0x01, Usage 0x02) (§17)
+    // Register HID raw mouse input (UsagePage 0x01, Usage 0x02) (§15.6)
     RAWINPUTDEVICE rid{};
     rid.usUsagePage = 0x01;
     rid.usUsage = 0x02;
@@ -1114,7 +1114,7 @@ void Platform::poll_events() {
     }
 
     // Poll XInput controller 0: thumbsticks, face/shoulder buttons & analog triggers through shared GamepadButtonMap
-    // (§17.1, AP7-A3)
+    // (§15.6.1, AP7-A3)
     XINPUT_STATE xst{};
     if (XInputGetState(0, &xst) == ERROR_SUCCESS) {
         decode_xinput_gamepad_state(xst.Gamepad.wButtons, xst.Gamepad.bLeftTrigger, xst.Gamepad.bRightTrigger,

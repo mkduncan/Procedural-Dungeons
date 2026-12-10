@@ -304,7 +304,7 @@ SurfaceNetMesh extract_chunk_surface(
 
     // 2. Hermite QEF-Regularized Dual Vertex Placement for active cells [0, N + 1]^3
     //    Uses exact Asymptotic Decider per-face pairing to split multi-sheet / checkerboard saddle
-    //    cells into disjoint topological components, guaranteeing strictly 2-manifold topology (§4.4).
+    //    cells into disjoint topological components, guaranteeing strictly 2-manifold topology (§7.2).
     std::vector<std::uint32_t> cell_vert(static_cast<std::size_t>(G * G * G), 0xFFFFFFFFu);
     std::vector<MultiCellVerts> multi_cells;
     struct CheckerFaceRec {
@@ -445,7 +445,7 @@ SurfaceNetMesh extract_chunk_surface(
                     mean_g = mean_g * inv_e;
                     Vec3f v_rel = mass_pt_rel;
 
-                    // Tikhonov-regularized Jacobi QEF refinement for sharp features (LOD0/LOD1) (§4.4)
+                    // Tikhonov-regularized Jacobi QEF refinement for sharp features (LOD0/LOD1) (§7.2)
                     const float normal_variance = 1.0f - len3(mean_g);
                     if (lod <= 1 && normal_variance > 0.12f) {
                         constexpr float kLambda = 0.08f;
@@ -585,7 +585,7 @@ SurfaceNetMesh extract_chunk_surface(
 
     // 2b. Resolve ultra-rare saddle-through-saddle checkerboard faces where BOTH adjacent cells
     //     reconnect both face contours around the back (vA1 == vA2 && vB1 == vB2), inserting two
-    //     distinct face-contour midpoint vertices so every mesh edge is strictly 2-manifold (§4.4).
+    //     distinct face-contour midpoint vertices so every mesh edge is strictly 2-manifold (§7.2).
     auto pack_pinch_key = [](int edge_axis, int gx, int gy, int gz, int side) noexcept -> std::uint64_t {
         return (static_cast<std::uint64_t>(edge_axis & 3) << 40) | (static_cast<std::uint64_t>(side & 3) << 36) |
                (static_cast<std::uint64_t>(gx & 0x3FF) << 24) | (static_cast<std::uint64_t>(gy & 0x3FF) << 12) |
@@ -718,7 +718,7 @@ SurfaceNetMesh extract_chunk_surface(
         const float d13 = v1.nx * v3.nx + v1.ny * v3.ny + v1.nz * v3.nz;
         bool split_02 = (d02 >= d13);
         if (std::fabs(d02 - d13) < 0.05f) {
-            // Exact 256-bit millimeter orientation predicate tie-breaker for nearly-flat quads (§3.7, §4.4)
+            // Exact 256-bit millimeter orientation predicate tie-breaker for nearly-flat quads (§3.6, §7.2)
             auto to_mm = [](const SurfaceNetVertex& v) noexcept -> Vec3Mm {
                 return Vec3Mm{static_cast<std::int64_t>(std::llround(static_cast<double>(v.x) * 1000.0)),
                               static_cast<std::int64_t>(std::llround(static_cast<double>(v.y) * 1000.0)),

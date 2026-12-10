@@ -28,7 +28,7 @@ struct SurfaceMaterialSample {
     float r{0.55f}, g{0.52f}, b{0.48f}, a{0.25f};
 };
 
-// 6-Face Haloed QEF-Regularized Dual-Feature Surface Nets (§4.4)
+// 6-Face Haloed QEF-Regularized Dual-Feature Surface Nets (§7.2)
 // Evaluates field_fn(global_mm) in metres (<0 void, 0 surface, >0 solid) on exact integer
 // millimetre corners p_{i,j,k} = chunk_origin_mm + ((i-1)*delta, (j-1)*delta, (k-1)*delta).
 // Produces 100% watertight, crack-free meshes across all 6 faces (±X, ±Y, ±Z) of adjacent chunks.

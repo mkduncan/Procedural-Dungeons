@@ -4,7 +4,7 @@
 #include <exception>
 #include <iostream>
 
-// .islwepak Deterministic Content Packager & Sandbox Verifier (§2.2, §18.3, §19)
+// .islwepak Deterministic Content Packager & Sandbox Verifier (§2.2, §16.2.2, §16.2)
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;

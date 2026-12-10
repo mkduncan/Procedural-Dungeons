@@ -9,7 +9,7 @@
 
 namespace islwe::render {
 
-// 48-Byte Smooth-Normal Vertex (§16.1)
+// 48-Byte Smooth-Normal Vertex (§14.1)
 struct GpuPresentationVertex {
     float x{}, y{}, z{};      // location 0: VK_FORMAT_R32G32B32_SFLOAT    (offset 0)
     float nx{}, ny{}, nz{};   // location 1: VK_FORMAT_R32G32B32_SFLOAT    (offset 12)
@@ -18,7 +18,7 @@ struct GpuPresentationVertex {
 };
 static_assert(sizeof(GpuPresentationVertex) == 48, "GpuPresentationVertex must be 48 bytes");
 
-// 32-Byte 2D HUD Vertex (§16.4)
+// 32-Byte 2D HUD Vertex (§15.5)
 struct HudVertex {
     float x{}, y{};           // NDC [-1, +1]^2
     float u{-1.0f}, v{-1.0f}; // (-1,-1) solid; >= 0 samples uGlyphAtlas
@@ -26,7 +26,7 @@ struct HudVertex {
 };
 static_assert(sizeof(HudVertex) == 32, "HudVertex must be 32 bytes");
 
-// 128-Byte Main Push Constants (§16.2)
+// 128-Byte Main Push Constants (§14.1)
 struct PushConstants {
     std::array<float, 16> mvp{};
     std::array<float, 4> camera_pos_mode{};   // xyz eye, w=1.0 world tagged else 0.0 UV PBR
@@ -36,14 +36,14 @@ struct PushConstants {
 };
 static_assert(sizeof(PushConstants) == 128, "PushConstants must be 128 bytes");
 
-// 80-Byte Shadow Cubemap Push Constants (§16.3)
+// 80-Byte Shadow Cubemap Push Constants (§14.4)
 struct ShadowPushConstants {
     std::array<float, 16> face_vp{};
     std::array<float, 4> light_pos_maxr{};
 };
 static_assert(sizeof(ShadowPushConstants) == 80, "ShadowPushConstants must be 80 bytes");
 
-// Exact 544-Byte std140 SceneLights Uniform Buffer (§16.2)
+// Exact 544-Byte std140 SceneLights Uniform Buffer (§14.1)
 struct SceneLightsUbo {
     std::array<float, 4> meta{};       // x=count, y=time_s, z=water_y_m, w=flags (bit0=is_srgb, bit1=shadows_on)
     std::array<float, 4> env_params{}; // x=dust_scatter, y=piezo_flash, z=ch4_halo, w=silt_turbidity
