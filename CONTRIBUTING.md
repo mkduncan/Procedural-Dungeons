@@ -1,11 +1,11 @@
 # Contributing to Procedural Dungeons (ISLWE)
 
-Thank you for your interest in contributing. This codebase is designed around strict bit-identical determinism, zero external engine or middleware dependencies (linking only the C++23 standard library, OS system libraries, and Vulkan), and clean acyclic library boundaries.
+Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0.3`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, an isolated Ring-0 core, a pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `v2.3.3` currently ships with no third-party engine or middleware libraries, with surgical Ring-1 vendoring starting with `zstd` in `3.0.0`), and clean acyclic library boundaries.
 
 ## Core Engineering Rules
 
-1. **No third-party engine or middleware libraries:** Do not add external dependencies beyond the C++23 standard library, OS system APIs, and the Vulkan headers/SDK.
-2. **Strict acyclic layering:** Every static library at Layer $L$ may depend only on targets at Layers $< L$. Layers `0`–`5` and `islwe_headless` must never link Vulkan, OS windowing, or audio backends, and `islwe_game` must never link `islwe_debug_deck`. `cmake/VerifyLayering.cmake` enforces the full 19-target graph (17 engine libraries in Layers `0–7` + 2 app-support libraries in Layer `8`) at configure time.
+1. **Two-ring dependency discipline (`§1.4`, `§1.4.1`):** Keep Ring-0 first-party crates free of third-party code (`v2.3.3` links only the C++23 standard library, OS system APIs, and Vulkan headers/SDK). Beginning in `3.0.0`, only libraries pinned in `third_party.lock.toml` and verified by `VerifyDependencyLock.cmake` may live in Ring-1.
+2. **Strict acyclic layering (`§2.2`):** Every static library at Layer $L$ may depend only on targets at Layers $< L$. Layers `0`–`5` and `islwe_headless` must never link Vulkan, OS windowing, or audio backends, and `islwe_game` must never link `islwe_debug_deck` / `ImmediateDeck`. `cmake/VerifyLayering.cmake` enforces the full acyclic graph at configure time (currently the `19`-target `islwe_*` graph on `v2.3.3`, migrating to the `18`-target `libs/L*` + `apps/islwe_*` DAG in M2).
 3. **Bit-identical determinism:**
    - Authoritative generation, simulation, navigation, physics, and persistence code must use checked integer arithmetic, `Q16.16` fixed-point math (`islwe_math`), or strict IEEE-754 `double` with `/fp:strict` (`-ffp-contract=off -fno-fast-math`).
    - Do not call `<cmath>` transcendental functions (`std::sin`, `std::cos`, `std::exp`, `std::pow`, `std::hypot`, etc.) or raw-memory `reinterpret_cast` on `StableId` in authoritative world-state paths. Both invariants are enforced automatically by `scripts/check_hygiene_and_determinism.py`.
@@ -58,13 +58,13 @@ python scripts/verify_golden_hashes.py --build-dir build/determinism
 # 2. Verify 1T vs 4T simulation + async chunk meshing for a specific 128-bit or 64-bit seed
 .\build\determinism\apps\game\islwe_game.exe --determinism-check --seed 2026 --threads 4
 
-# 3. Verify encoding hygiene, <cmath>/StableId lint, SPEC TOC/shader sync, citations & CONFORMANCE rollup
+# 3. Verify encoding hygiene, <cmath>/StableId lint, SPEC § citations, 5 catalogs & CONFORMANCE rollup
 python scripts/check_hygiene_and_determinism.py
 python scripts/sync_spec.py --check
 python scripts/verify_doc_counts.py
 ```
 
-If an intentional bug fix or algorithm change alters hashes, regenerate `tests/islwe_tests/golden_hashes.json` via `python scripts/verify_golden_hashes.py --build-dir build/determinism --update` and explain the cause in your PR description. If you modify any GLSL shader under `islwe_render_vk/shaders/` or headings in `SPECIFICATION.md`, run `python scripts/sync_spec.py --update`.
+If an intentional bug fix or algorithm change alters hashes, regenerate `tests/islwe_tests/golden_hashes.json` via `python scripts/verify_golden_hashes.py --build-dir build/determinism --update` and explain the cause in your PR description. If you modify the verbatim `§14.4` shader (`visbuffer_shade.comp`) or `§14.5` C11/C++23 ABI (`UPG_BACKEND_V1_H`) once their `3.0.3` source files land, run `python scripts/sync_spec.py --update`.
 
 ## Formatting and Static Analysis
 
@@ -83,6 +83,6 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 ## Pull Request Checklist
 
 - Branch from `main` with focused, logical commits.
-- Confirm CI workflow checks (`format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-sanitizers` including libFuzzer smoke runs, `linux-tsan`, `cross-config-determinism` across `dev`/`release`/`determinism`/`headless`, `linux-coverage`, and `cross-compiler-determinism`) pass cleanly. *(Cross-architecture Linux ARM64 determinism verification is tracked as a post-2.3.0 portability milestone.)*
+- Confirm CI workflow checks (`format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-sanitizers` including libFuzzer smoke runs, `linux-tsan`, `cross-config-determinism` across `dev`/`release`/`determinism`/`headless`, `linux-coverage`, and `cross-compiler-determinism`) pass cleanly. **Windows x64**, **Linux x64**, and **Linux ARM64** are first-class `ISLWE-MONO-SPEC-3.0.3` determinism targets (`§2.1`).
 - Keep `docs/CONFORMANCE.md`, `docs/STATUS.md`, `docs/ARCHITECTURE.md`, `SPECIFICATION.md`, and `README.md` accurate when changing behavior, CLI flags, or conformance status.
 - Run `check_format.py`, `check_hygiene_and_determinism.py`, `sync_spec.py --check`, `verify_doc_counts.py`, `verify_golden_hashes.py`, and the full verification suite before requesting review.

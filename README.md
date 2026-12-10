@@ -1,6 +1,8 @@
 # Procedural Dungeons
 
-**Procedural Dungeons** *(internal engine name: ISLWE — Infinite Subterranean Living-World Engine)* is a deterministic **C++23** and **Vulkan 1.3** first-person subterranean exploration game and engine with no third-party engine or middleware libraries (linking only the C++23 standard library, OS system libraries, and Vulkan).
+**Procedural Dungeons** *(internal engine name: ISLWE — Infinite Subterranean Living-World Engine)* targets **`ISLWE-MONO-SPEC-3.0.3`** ([`SPECIFICATION.md`](SPECIFICATION.md)) from a deterministic **C++23** and **Vulkan 1.3** `v2.3.3` baseline. In `v2.3.3`, the codebase compiles with **no third-party engine or middleware libraries** (linking only the C++23 standard library, OS system libraries, and Vulkan); under `3.0.3` (`§1.4`), Ring-0 first-party math/crypto/container primitives remain dependency-free while surgical Ring-1 library vendoring begins with `zstd` in `v3.0.0`.
+
+> **Current Claim Status (`§1.1`):** Reaching an empty Appendix B (`0` open items) establishes **`SpecificationClosed`** for `SPECIFICATION.md` (`ISLWE-MONO-SPEC-3.0.3`). The current `v2.3.3` engine targets `ISLWE-MONO-SPEC-3.0.3` and does **not** claim **`ConformancePassing`** or **`CommercialAccepted`** (neither the Phase 10 `A1` hardware performance gate, `A2`–`A4` ray-tracing/path-tracing gates, nor the independent human QA panels have been met).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
@@ -221,12 +223,12 @@ A transparent summary of current physical-hardware boundaries, deferred checks, 
 ## Repository Structure & Documentation
 
 - **[`docs/VERIFICATION.md`](docs/VERIFICATION.md):** Authoritative log of CI runs, tracked local verification logs (`docs/verification_logs/`), golden-hash checks, delegated owner decisions, and outward-facing approvals.
-- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement conformance audit ledger using strict Rule 17 statuses (`verified`, `implemented`, `closed-spec`, `owner-decision`, `open`).
-- **[`docs/STATUS.md`](docs/STATUS.md):** 20-part specification status matrix and manual physical-hardware / CI checklist.
-- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md):** 19-target acyclic library DAG (`17` engine libraries in Layers `0–7` + `2` app-support static libraries in Layer `8`), enforced by [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake).
+- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement `ISLWE-MONO-SPEC-3.0.3` conformance ledger tracking `59` spec sections, `8` gates/panels, `18` scenes (`S01`–`S18`), and `36` `ALG-*-v3` contracts under `verified`, `implemented`, `open`, `hardware-gated`, and `deferred`.
+- **[`docs/STATUS.md`](docs/STATUS.md):** 16-part `ISLWE-MONO-SPEC-3.0.3` status matrix, `v2.3.3` baseline verification snapshot (`6,212` assertions across `1,639` check sites), and manual physical-hardware / CI checklist.
+- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md):** Acyclic library DAG architecture (currently `19` `islwe_*` targets on `v2.3.3`, migrating to the `18`-target `libs/L*` + `apps/islwe_*` DAG in M2), enforced by [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake).
 - **[`docs/CONTROLS.md`](docs/CONTROLS.md):** First-person game, Pause/Settings/Key-Rebinding menu, accessibility flags, QA Workbench, and 3D Causal World Editor controls.
-- **[`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md):** Complete schema and verification algorithm for `ISLWE-REPLAY-V2`.
-- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 20-part mathematical, physical, cryptographic, and systems specification (clickable TOC & verbatim §14.4 shaders kept synced via `scripts/sync_spec.py`).
+- **[`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md):** Complete schema and verification algorithm for deterministic replays (`ISLWE-REPLAY-V2` baseline; `ISLWE-REPLAY-V3` defined in §16.1.5).
+- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 16-part `ISLWE-MONO-SPEC-3.0.3` mathematical, physical, cryptographic, and systems specification (`SpecificationClosed`, `§` citations & `§14.4`/`§14.5` blocks verified via `scripts/sync_spec.py`, 5 catalogs checked via `scripts/verify_doc_counts.py`).
 - **[`CONTRIBUTING.md`](CONTRIBUTING.md)** | **[`CHANGELOG.md`](CHANGELOG.md)** | **[`SECURITY.md`](SECURITY.md)**
 
 ---
