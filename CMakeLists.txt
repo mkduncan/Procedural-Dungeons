@@ -123,6 +123,9 @@ function(islwe_configure_target target_name)
         target_compile_options(${target_name} PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Wconversion;-ffp-contract=off;-fno-fast-math;-fno-associative-math;-fno-reciprocal-math>
         )
+        if(ISLWE_BUILD_FUZZERS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT target_name MATCHES "^fuzz_")
+            target_compile_options(${target_name} PRIVATE -fsanitize=fuzzer-no-link)
+        endif()
         if(_islwe_sanitize_active)
             target_compile_options(${target_name} PRIVATE
                 -fsanitize=address,undefined

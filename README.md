@@ -1,15 +1,15 @@
 # Procedural Dungeons
 
-**Procedural Dungeons** *(internal engine name: ISLWE — Infinite Subterranean Living-World Engine)* targets **`ISLWE-MONO-SPEC-3.0.3`** ([`SPECIFICATION.md`](SPECIFICATION.md)) from a deterministic **C++23** and **Vulkan 1.3** `v2.3.3` baseline. In `v2.3.3`, the codebase compiles with **no third-party engine or middleware libraries** (linking only the C++23 standard library, OS system libraries, and Vulkan); under `3.0.3` (`§1.4`), Ring-0 first-party math/crypto/container primitives remain dependency-free while surgical Ring-1 library vendoring begins with `zstd` in `v3.0.0`.
+**Procedural Dungeons** *(internal engine name: ISLWE — Infinite Subterranean Living-World Engine)* targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.4)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) from a deterministic **C++23** and **Vulkan 1.3** `v2.3.3` baseline. In `v2.3.3`, the codebase compiles with **no third-party engine or middleware libraries** (linking only the C++23 standard library, OS system libraries, and Vulkan); under `3.0` (`§1.4`), Ring-0 first-party math/crypto/container primitives remain dependency-free while surgical Ring-1 library vendoring begins with `zstd` in `v3.0.0`.
 
-> **Current Claim Status (`§1.1`):** Reaching an empty Appendix B (`0` open items) establishes **`SpecificationClosed`** for `SPECIFICATION.md` (`ISLWE-MONO-SPEC-3.0.3`). The current `v2.3.3` engine targets `ISLWE-MONO-SPEC-3.0.3` and does **not** claim **`ConformancePassing`** or **`CommercialAccepted`** (neither the Phase 10 `A1` hardware performance gate, `A2`–`A4` ray-tracing/path-tracing gates, nor the independent human QA panels have been met).
+> **Current Claim Status (`§1.1`):** Reaching an empty Appendix B (`0` open items) establishes **`SpecificationClosed`** for `SPECIFICATION.md` (`ISLWE-MONO-SPEC-3.0 (version 3.0.4)`). The current `v2.3.3` engine targets `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` and does **not** claim **`ConformancePassing`** or **`CommercialAccepted`** (neither the Phase 10 `A1` hardware performance gate, `A2`–`A4` ray-tracing/path-tracing gates, nor the independent human QA panels have been met).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Standard: ISO C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Graphics: Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C.svg)
 ![Version: 2.3.3](https://img.shields.io/badge/Version-2.3.3-2ea44f.svg)
 
-*(GitHub Actions CI runs on standard free `windows-2025` and `ubuntu-24.04` runners across Windows MSVC, Linux GCC 14, and Linux Clang 18; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
+*(GitHub Actions CI runs 11 jobs on standard free `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm` runners across Windows MSVC x64, Linux GCC 14 x64, Linux Clang 18 x64, and Linux GCC 14 ARM64, plus weekly ASan+UBSan `fuzz.yml` runs; CI run URLs and tracked local verification logs are recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).)*
 
 ![First-Person Subterranean Settlement Gameplay HUD, Arched Bridge, Waterwheel Forge, and Multi-Slice Radar](docs/images/08_gameplay_hud_settlement.png)
 
@@ -17,7 +17,7 @@ From a single 128-bit seed (`--seed <0xhex128|u64>`), Procedural Dungeons genera
 
 > **Platform Support at a Glance:**
 > - **Windows x64 (MSVC):** Interactive game (`islwe_game --play`, Pause/Settings/Key-Rebinding menu, `--quality`), 5-tab QA Workbench (`islwe_showcase`), 3D Causal World Editor (`islwe_editor --ui --world`), Win32 Per-Monitor V2 DPI, HID raw mouse, XInput gamepad, WASAPI `48 kHz` audio, deterministic `Q16.16` Klatt speech by default (opt-in offline SAPI5 via `Shift+V` / `--natural-voice`), Vulkan 1.3 dynamic rendering + `vkQueueSubmit2` (with Vulkan 1.2 `VkRenderPass` fallback), per-chunk static GPU buffers, `.cmd` launchers, and CLI tools.
-> - **Linux x64 (GCC 14+ / Clang 18+):** Native **`xdg-shell` Wayland** (`pointer-constraints-unstable-v1` + `relative-pointer-unstable-v1` + `VK_KHR_wayland_surface`) and **XCB** (`VK_KHR_xcb_surface`, selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb`), Linux `evdev` (`/dev/input/event*`) + `/dev/input/js0` gamepad decoding, non-blocking **ALSA** `48 kHz` audio (with `ISLWE_ALSA_DEVICE` override and silent fallback), `Q16.16` Klatt speech, `.sh` launchers, and pure zero-Vulkan headless server builds (`--preset headless`).
+> - **Linux x64 / ARM64 (GCC 14+ / Clang 18+):** Native **`xdg-shell` Wayland** (`pointer-constraints-unstable-v1` + `relative-pointer-unstable-v1` + `VK_KHR_wayland_surface`) and **XCB** (`VK_KHR_xcb_surface`, selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb`), Linux `evdev` (`/dev/input/event*`) + `/dev/input/js0` gamepad decoding, non-blocking **ALSA** `48 kHz` audio (with `ISLWE_ALSA_DEVICE` override and silent fallback), `Q16.16` Klatt speech, `.sh` launchers, and pure zero-Vulkan headless server builds (`--preset headless`).
 
 ---
 
@@ -52,7 +52,7 @@ All nine gallery captures below were generated deterministically at **`1280×720
 - **Asymptotic-Decider QEF Surface Nets (`LOD0`/`LOD1`/`LOD2`):** 2-cell halo (`37³` at `LOD0`) extraction with exact bilinear Asymptotic Decider dual-component splitting + saddle-through-saddle quad-center fans (`0` non-manifold edges checked in Gate 3 on merged 27-chunk `[-1,1]^3` neighborhoods), exact 256-bit `orient3d_mm` diagonal tie-breaking, and 6-face seam identity across 20 seeds (including `cy <= -3`). Cold-chunk `(0,0,0)` LOD0 extraction (`12,190` vertices, pure `binary64` terrain SDF) measures `26.88 ms` (Linux Clang 18), `34.52 ms` (Linux GCC 14), and `69.59 ms` (Windows MSVC) (`ok=true` vs `85.00 ms` budget in 9/9 green CI run [`48194224849`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48194224849); `78.5 ms` `ok=true` on provisional local laptop `determinism`, historical `v2.3.0`/`v2.3.1` laptop runs recorded in [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 
 ### 2. Authoritative 6-Mode Physics, Conservation Laws, Parallel Simulation & Epistemic Separation
-- **Authoritative Millimetre Physics & 6-DOF XPBD Props:** Player motion runs through `PhysicsWorld::move_character` (`Stand`, `Crouch`, `Crawl` `0.68 m`, `Climb`/`Mantle`, `Swim`, `SubmergedDive`) over pure IEEE-754 `binary64` shared terrain SDF (`ChunkEvalAccelerator::eval_mm_d` / `eval_world_sdf_mm_exact`) and exact integer-millimetre collider primitives (`SolidColliderMm`, `radius_mm`, `half_h_mm`) in `eval_collision_sdf_mm` with no floating-point master override, coupled with `FlashFloodGrid` surge drag, thermoregulation (`35.0 °C` hypothermia onset), timber shoring (`Key 4`, persisted in `WLD4` `Dcal.shoring_posts`), attached `World::Hcal` gas sampling, and 6-DOF integer-quaternion rigid bodies (`QuatQ16`, exact sphere buoyancy, Coulomb friction, XPBD ceiling-tethered hanging lanterns, and `r × J` torque impulses). Note: transient streamer-owned creatures, props, and talus mounds still live outside `World::E`; full entity ownership migration (`AP2-D24`) remains open in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
+- **Authoritative Millimetre Physics & 6-DOF XPBD Props:** Player motion runs through `PhysicsWorld::move_character` (`Stand`, `Crouch`, `Crawl` `0.68 m`, `Climb`/`Mantle`, `Swim`, `SubmergedDive`) over pure IEEE-754 `binary64` shared terrain SDF (`ChunkEvalAccelerator::eval_mm_d` / `eval_world_sdf_mm_exact`) and exact integer-millimetre collider primitives (`SolidColliderMm`, `radius_mm`, `half_h_mm`) in `eval_collision_sdf_mm` with no floating-point master override, coupled with `FlashFloodGrid` surge drag, thermoregulation (`35.0 °C` hypothermia onset), timber shoring (`Key 4`, persisted in `WLD4` `Dcal.shoring_posts`), attached `World::Hcal` gas sampling, and 6-DOF integer-quaternion rigid bodies (`QuatQ16`, exact sphere buoyancy, Coulomb friction, XPBD ceiling-tethered hanging lanterns, and `r × J` torque impulses). Note: transient streamer-owned creatures, props, and talus mounds still live outside `World::E`; full `3.0` channel and entity ownership migration (`§4.1` / `§11.4`) remains open in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md).
 - **Conservation & Parallel Living-World Ticks (`1T == NT`):** Exact millilitre `HydroGraph` + coupled hydrostatic pipe `FlashFloodGrid`, 3-zone & `16×3×16` `SpatialGasGrid` (`1 µmol` exact across `R0 <-> R4` tier transitions, bulk `N2`/`O2` exempt from buoyant demixing, Boyle's-law air-bells, `5.0%–15.0% CH4` deflagration), Hoek-Brown roof mechanics & rockbursts, 12-species sunlight-free ecology (`0 mg` ledger conservation), 18-good / 12-recipe gram-balanced economy with `ActiveRecipeJob`s & physical trade caravans, `R0`–`R4` realization tiers, finite-speed `RumorPacket`s, and fixed `20 Hz` `ClockSession` ticks invariant across `30/60/144 FPS` and `1..N` worker threads.
 - **Strict $\Theta$ vs. $\mathcal{K}$ Epistemic Split:** Objective world history ($\Theta$) is strictly separated from per-agent subjective beliefs ($\mathcal{K}$), finite-speed rumors, and NPC-authored parchment maps (`P` in-game).
 
@@ -63,7 +63,7 @@ All nine gallery captures below were generated deterministically at **`1280×720
 
 ### 4. Transactional Persistence (`WLD4`/`PLS3`), Checksummed Replays & Golden-Hash Determinism
 - **Crash-Safe V2 `.islwe` Container & `ISLWE-REPLAY-V2`:** 64-bit file I/O, dual 128-byte superblocks (`Slot A` / `Slot B`), `LzBlock`/`FramedLzBlock` with overflow-safe `ParserLimits`, 7-phase atomic commit & reverse-scan recovery, atomic compaction swap preserving `SafeToSkip` extensions, `WLD4`/`PLS3` checkpoints (reads `WLD3`/`PLS1`/`PLS2`; refuses incompatible `generator_bundle_hash` and legacy `v2.2.0` `WLD2` saves by default on `load_world_snapshot()` to prevent silent terrain corruption), `F5`/`F9` quick-save/load in per-user save directories, and BLAKE3-checksummed command-and-checkpoint session replays ([`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md)).
-- **Golden Hashes & Security Hardening:** Committed [`tests/islwe_tests/golden_hashes.json`](tests/islwe_tests/golden_hashes.json) verified bit-for-bit across Windows MSVC, Linux GCC 14 (`Dev`/`Release`/`Determinism`/`Headless`), and Linux Clang 18 (`libc++`) across 5 canonical seeds (`42`, `108`, `777`, `2026`, `99999`) via [`scripts/verify_golden_hashes.py`](scripts/verify_golden_hashes.py) (`70/70` bit-identical keys with `headless_*_hash == game_*_hash`; `50/50` keys on `headless`), 5 libFuzzer targets under `tests/fuzz/` smoke-run under ASan/UBSan in Linux CI, ThreadSanitizer + LLVM source coverage jobs, hardened mod sandboxing, and [`SECURITY.md`](SECURITY.md).
+- **Golden Hashes & Security Hardening:** Committed [`tests/islwe_tests/golden_hashes.json`](tests/islwe_tests/golden_hashes.json) verified bit-for-bit across Windows MSVC x64, Linux GCC 14 x64 (`Debug`/`Dev`/`Release`/`Determinism`/`Headless`), Linux Clang 18 x64 (`libc++`), and Linux GCC 14 ARM64 across 5 canonical seeds (`42`, `108`, `777`, `2026`, `99999`) via [`scripts/verify_golden_hashes.py`](scripts/verify_golden_hashes.py) (`70/70` bit-identical keys with `headless_*_hash == game_*_hash`; `50/50` keys on `headless`), 5 libFuzzer targets under `tests/fuzz/` built with `-fsanitize=fuzzer-no-link` and run in `ci.yml` + weekly `.github/workflows/fuzz.yml` (`600 s` × 5 under ASan+UBSan), ThreadSanitizer + LLVM source coverage + regression-guard CI jobs, hardened mod sandboxing, and [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -78,7 +78,7 @@ Tagged GitHub Releases (`v2.2.0`, `v2.3.2+`) publish prebuilt **Windows x64** (`
 
 - **Compiler (C++23 + C):** Windows x64 MSVC 19.38+ (Visual Studio 2022 / 2026) or Linux x64 GCC 14+ / Clang 18+ (`libc++-18-dev`).
 - **Build System:** CMake 3.24+ and Ninja.
-- **Platform & Vulkan Packages:** Vulkan SDK (`glslc` or `glslangValidator`) on Windows; `libvulkan-dev`, `glslang-tools`, `libwayland-dev`, `libwayland-bin`, `wayland-protocols`, `libxcb1-dev`, `libasound2-dev` on Linux. Pure headless builds (`--preset headless`) require **no Vulkan, windowing, or audio headers**.
+- **Platform & Vulkan Packages:** Vulkan SDK (`glslc` or `glslangValidator`) on Windows; `libvulkan-dev`, pinned upstream `KhronosGroup/glslang 16.7.0` (installed via `bash scripts/install_pinned_glslang.sh`), `libwayland-dev`, `libwayland-bin`, `wayland-protocols`, `libxcb1-dev`, `libasound2-dev` on Linux. Pure headless builds (`--preset headless`) require **no Vulkan, windowing, or audio headers**.
 
 ---
 
@@ -97,7 +97,7 @@ ctest --preset determinism --output-on-failure
 python scripts/verify_golden_hashes.py --build-dir build/determinism
 python scripts/check_hygiene_and_determinism.py
 python scripts/sync_spec.py --check
-.\build\determinism\apps\game\islwe_game.exe --verify-budgets --frames 20 --threads 4
+.\build\determinism\apps\islwe_game\islwe_game.exe --verify-budgets --frames 20 --threads 4
 
 # Launch the game, 5-tab QA Workbench, or 3D Causal World Editor
 .\launch_game.cmd
@@ -105,12 +105,14 @@ python scripts/sync_spec.py --check
 .\launch_editor.cmd
 ```
 
-### Linux x64
+### Linux x64 / ARM64
 
 ```bash
 sudo apt-get install -y gcc-14 g++-14 ninja-build cmake libvulkan-dev mesa-vulkan-drivers \
   vulkan-validationlayers libwayland-dev libwayland-bin wayland-protocols libxcb1-dev \
-  libasound2-dev glslang-tools
+  libasound2-dev curl ca-certificates
+bash scripts/install_pinned_glslang.sh "$HOME/.local/glslang-16.7.0"
+export PATH="$HOME/.local/glslang-16.7.0/bin:$PATH"
 
 cmake --preset determinism -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
 cmake --build --preset determinism
@@ -150,14 +152,14 @@ All 8 executables report version `2.3.3` via `--version`, accept `--help` (exit 
 
 | Executable | Purpose | Verified Command Example |
 | :--- | :--- | :--- |
-| `islwe_game` | First-person game, Pause/Settings, `--quality`, `--mods-dir`, `--slice`, `--record-replay`/`--replay-file`, `--verify-budgets`, `--determinism-check` | `.\build\determinism\apps\game\islwe_game.exe --verify-budgets --frames 20 --threads 4` |
-| `islwe_showcase` | 5-tab interactive Vulkan 1.3 + 48 kHz QA Workbench (`--frames <n>`, `--smoke`) | `.\build\determinism\apps\showcase\islwe_showcase.exe --smoke` |
-| `islwe_editor` | 3D Causal World Editor with `--world` / `--save-out`, $\Theta$/$\mathcal{K}$ inspector & undoable `Dcal` | `.\build\determinism\apps\editor\islwe_editor.exe --save-out test.islwe` |
-| `islwe_headless` | Zero-GPU `genesis`, parallel `simulate [--turn-based]`, `hash-geometry`, `stats`, `region`, `audit`, `record`/`replay` | `.\build\determinism\apps\headless\islwe_headless.exe simulate --seed 42 --ticks 40 --threads 4` |
-| `islwe_worldtool` | `.islwe` `diff`, `repair`, `compact`, `drop-caches`, `seedscan`, `conformance`, `slo` | `.\build\determinism\apps\worldtool\islwe_worldtool.exe conformance` |
-| `islwe_mediagen` | Procedural 3D mesh (`.obj`) & coupled PBR map (`.bmp`) compiler/exporter | `.\build\determinism\apps\mediagen\islwe_mediagen.exe` |
-| `islwe_assetc` | Deterministic `.islwepak` content packager (`pack`) & sandbox verifier (`verify`) | `.\build\determinism\apps\assetc\islwe_assetc.exe --help` |
-| `islwe_bench` | Single- & multi-threaded 20 Hz tick, Surface Nets LOD0, 48 kHz FDN, RAM, VRAM & GPU timestamp benchmark | `.\build\determinism\apps\bench\islwe_bench.exe --runs 1` |
+| `islwe_game` | First-person game, Pause/Settings, `--quality`, `--mods-dir`, `--slice`, `--record-replay`/`--replay-file`, `--verify-budgets`, `--determinism-check` | `.\build\determinism\apps\islwe_game\islwe_game.exe --verify-budgets --frames 20 --threads 4` |
+| `islwe_showcase` | 5-tab interactive Vulkan 1.3 + 48 kHz QA Workbench (`--frames <n>`, `--smoke`) | `.\build\determinism\apps\islwe_showcase\islwe_showcase.exe --smoke` |
+| `islwe_editor` | 3D Causal World Editor with `--world` / `--save-out`, $\Theta$/$\mathcal{K}$ inspector & undoable `Dcal` | `.\build\determinism\apps\islwe_editor\islwe_editor.exe --save-out test.islwe` |
+| `islwe_headless` | Zero-GPU `genesis`, parallel `simulate [--turn-based]`, `hash-geometry`, `stats`, `region`, `audit`, `record`/`replay` | `.\build\determinism\apps\islwe_headless\islwe_headless.exe simulate --seed 42 --ticks 40 --threads 4` |
+| `islwe_worldtool` | `.islwe` `diff`, `repair`, `compact`, `drop-caches`, `seedscan`, `conformance`, `slo` | `.\build\determinism\apps\islwe_worldtool\islwe_worldtool.exe conformance` |
+| `islwe_mediagen` | Procedural 3D mesh (`.obj`) & coupled PBR map (`.bmp`) compiler/exporter | `.\build\determinism\apps\islwe_mediagen\islwe_mediagen.exe` |
+| `islwe_assetc` | Deterministic `.islwepak` content packager (`pack`) & sandbox verifier (`verify`) | `.\build\determinism\apps\islwe_assetc\islwe_assetc.exe --help` |
+| `islwe_bench` | Single- & multi-threaded 20 Hz tick, Surface Nets LOD0, 48 kHz FDN, RAM, VRAM & GPU timestamp benchmark | `.\build\determinism\apps\islwe_bench\islwe_bench.exe --runs 1` |
 
 ### Automated Verification Suite (`ctest`)
 
@@ -212,8 +214,8 @@ Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchma
 A transparent summary of current physical-hardware boundaries, deferred checks, and intentional design scope (see also [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) and [`docs/STATUS.md`](docs/STATUS.md)):
 
 1. **GPU frame-time target & integrated GPUs:** The `60 FPS` (`16.6 ms`) `High`-tier interactive target applies to mid-range discrete desktop GPUs (`1440×900`/`1080p` High) and has not been benchmarked on discrete hardware. On integrated Intel Iris Xe graphics (`Windows 10 x64`, `1280×720`, provisional single-laptop measurements), `islwe_bench --offscreen-render` re-submits one static chunk `(0,0,0)` frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), while the live game-loop `--verify-budgets` `High` run measures CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`). `60 FPS` gameplay is not demonstrated on integrated graphics.
-2. **Physical Linux workstation hardware:** GitHub Actions CI verifies Linux GCC 14 and Clang 18 builds, 3-compiler golden hashes, ASan/LSan/UBSan + 5 libFuzzer targets, ThreadSanitizer, LLVM source coverage, Mesa Lavapipe + Khronos Vulkan Validation Layers, and headless Weston Wayland / `Xvfb` XCB + `ALSA null` launcher smoke checks. Interactive human playtesting on a physical Linux desktop, audible verification on physical Linux speaker hardware, and physical USB gamepad testing remain manual (see [`docs/STATUS.md`](docs/STATUS.md) and [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
-3. **Two-worlds boundary & fluid/gas discretization scope:** Terrain meshing and collision share a plan-driven field, player motion runs through `PhysicsWorld::move_character` over exact integer-mm `eval_collision_sdf_mm` with no floating-point master override, settlement chunks reserve all 7 `plan_settlement` plots in `World::A`, and attached play reads live `World::Hcal` gas; however, transient streamer-owned creatures, props, and talus mounds still live outside `World::E` (`AP2-D24` open in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md)). Water surges use coupled `32×32` 2.5D hydrostatic pipe-model `FlashFloodGrid`s plus lumped `HydroGraph` conservation (`1 mL` exact), and resident atmospheric plumes use coupled `16×3×16` 3D `SpatialGasGrid`s plus 3-zone chamber columns rather than full 3D Navier-Stokes volumetric CFD.
+2. **Physical Linux workstation hardware:** GitHub Actions CI (`11/11` jobs across `windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`) verifies Linux GCC 14 (x64 & ARM64) and Clang 18 (x64) builds, 4-target golden hashes, ASan/LSan/UBSan + 5 libFuzzer targets (plus weekly 10-minute `fuzz.yml` runs with `-fsanitize=fuzzer-no-link`), ThreadSanitizer, LLVM source coverage, regression-guard verification, Mesa Lavapipe + Khronos Vulkan Validation Layers, and headless Weston Wayland / `Xvfb` XCB + `ALSA null` launcher smoke checks. Interactive human playtesting on a physical Linux desktop, audible verification on physical Linux speaker hardware, and physical USB gamepad testing remain manual (see [`docs/STATUS.md`](docs/STATUS.md) and [`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
+3. **Two-worlds boundary & fluid/gas discretization scope:** Terrain meshing and collision share a plan-driven field, player motion runs through `PhysicsWorld::move_character` over exact integer-mm `eval_collision_sdf_mm` with no floating-point master override, settlement chunks reserve all 7 `plan_settlement` plots in `World::A`, and attached play reads live `World::Hcal` gas; however, transient streamer-owned creatures, props, and talus mounds still live outside `World::E` (full `3.0` single-owner migration remains open under `§4.1` and `§11.4` in [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md)). Water surges use coupled `32×32` 2.5D hydrostatic pipe-model `FlashFloodGrid`s plus lumped `HydroGraph` conservation (`1 mL` exact), and resident atmospheric plumes use coupled `16×3×16` 3D `SpatialGasGrid`s plus 3-zone chamber columns rather than full 3D Navier-Stokes volumetric CFD.
 4. **Replays use unkeyed BLAKE3 checksums:** `ISLWE-REPLAY-V2` records authoritative simulation commands and intermediate state checkpoints guarded by an unkeyed BLAKE3-256 digest (`session_blake3`), not a public-key or HMAC signature. See [`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md).
 5. **Speech defaults & Windows SAPI5:** Both `islwe_game` and `islwe_showcase` default to the deterministic built-in `Q16.16` Klatt formant synthesizer (`744`-word ARPAbet lexicon, provenance unconfirmed) on all platforms; optional Windows offline SAPI5 natural speech (`Shift+V` / `--natural-voice`) depends on OS-installed voices and is non-deterministic across machines.
 6. **Save-file compatibility & single-player offline scope:** Save Container V2 writes `WLD4`/`PLS3` checkpoints (backward-compatible read of `WLD3`/`PLS1`/`PLS2`). Because terrain generation changed after `v2.2.0`, `load_world_snapshot()` explicitly refuses legacy `v2.2.0` `WLD2` saves and mismatched or all-zero `generator_bundle_hash` headers with `SchemaFailure` to prevent silent terrain/edit corruption. Unsupported future container or schema versions also fail closed with `SchemaFailure`. Networked multiplayer and external scripting VMs are out of scope.
@@ -223,12 +225,12 @@ A transparent summary of current physical-hardware boundaries, deferred checks, 
 ## Repository Structure & Documentation
 
 - **[`docs/VERIFICATION.md`](docs/VERIFICATION.md):** Authoritative log of CI runs, tracked local verification logs (`docs/verification_logs/`), golden-hash checks, delegated owner decisions, and outward-facing approvals.
-- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement `ISLWE-MONO-SPEC-3.0.3` conformance ledger tracking `59` spec sections, `8` gates/panels, `18` scenes (`S01`–`S18`), and `36` `ALG-*-v3` contracts under `verified`, `implemented`, `open`, `hardware-gated`, and `deferred`.
-- **[`docs/STATUS.md`](docs/STATUS.md):** 16-part `ISLWE-MONO-SPEC-3.0.3` status matrix, `v2.3.3` baseline verification snapshot (`6,212` assertions across `1,639` check sites), and manual physical-hardware / CI checklist.
+- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` conformance ledger tracking `59` spec sections, `8` gates/panels, `18` scenes (`S01`–`S18`), and `36` `ALG-*-v3` contracts under `verified`, `implemented`, `open`, `hardware-gated`, and `deferred`.
+- **[`docs/STATUS.md`](docs/STATUS.md):** 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` status matrix, `v2.3.3` baseline verification snapshot (`6,212` assertions across `1,639` check sites), and manual physical-hardware / CI checklist.
 - **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md):** Acyclic 19-target CMake library DAG (`libs/L0_core`–`libs/L7_*` + Layer 8 `libs/L8_runtime` & `islwe_debug_deck` + `apps/islwe_*`), enforced by [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake) (`§2.2`).
 - **[`docs/CONTROLS.md`](docs/CONTROLS.md):** First-person game, Pause/Settings/Key-Rebinding menu, accessibility flags, QA Workbench, and 3D Causal World Editor controls.
 - **[`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md):** Complete schema and verification algorithm for deterministic replays (`ISLWE-REPLAY-V2` baseline; `ISLWE-REPLAY-V3` defined in §16.1.5).
-- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 16-part `ISLWE-MONO-SPEC-3.0.3` mathematical, physical, cryptographic, and systems specification (`SpecificationClosed`, `§` citations & `§14.4`/`§14.5` blocks verified via `scripts/sync_spec.py`, 5 catalogs checked via `scripts/verify_doc_counts.py`).
+- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` mathematical, physical, cryptographic, and systems specification (`SpecificationClosed`, `§` citations & `§14.4`/`§14.5` blocks verified via `scripts/sync_spec.py`, 5 catalogs checked via `scripts/verify_doc_counts.py`).
 - **[`CONTRIBUTING.md`](CONTRIBUTING.md)** | **[`CHANGELOG.md`](CHANGELOG.md)** | **[`SECURITY.md`](SECURITY.md)**
 
 ---

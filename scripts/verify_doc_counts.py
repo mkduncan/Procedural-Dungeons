@@ -175,7 +175,7 @@ def _parse_code_living_world_catalogs(
 
 
 def verify_catalog_tables(repo_root: Path) -> tuple[str, list[str]]:
-    """Cross-check all 5 3.0.3 catalog tables (12 rocks, 12 species, 18 goods, 12 recipes, 28 assets) against code."""
+    """Cross-check all 5 ISLWE-MONO-SPEC-3.0 catalog tables (12 rocks, 12 species, 18 goods, 12 recipes, 28 assets) against code."""
     spec_path = active_spec_path(repo_root)
     spec = spec_path.read_text(encoding="utf-8")
     errors: list[str] = []
@@ -339,7 +339,7 @@ def verify_conformance_rollup(repo_root: Path) -> list[str]:
                 item_id, st = rm.group(1).strip(), rm.group(2).strip()
                 if st not in allowed_statuses:
                     errors.append(
-                        f"docs/CONFORMANCE.md:{idx}: invalid 3.0.3 conformance status `{st}` "
+                        f"docs/CONFORMANCE.md:{idx}: invalid conformance status `{st}` "
                         f"(allowed: {sorted(allowed_statuses)})"
                     )
                 else:
@@ -461,7 +461,6 @@ def verify_banned_phrases(repo_root: Path) -> list[str]:
     docs = [
         repo_root / "README.md",
         repo_root / "SPECIFICATION.md",
-        repo_root / "SPECIFICATION-3.0.3.md",
         repo_root / "CONTRIBUTING.md",
         repo_root / "SECURITY.md",
         repo_root / "docs" / "STATUS.md",

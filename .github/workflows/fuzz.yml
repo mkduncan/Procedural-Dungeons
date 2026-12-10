@@ -67,6 +67,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
+          set -euo pipefail
           DUR="${{ inputs.duration_seconds || '600' }}"
           CORPUS="tests/fuzz/corpus/${{ matrix.target }}"
           mkdir -p "$CORPUS" crash_artifacts
