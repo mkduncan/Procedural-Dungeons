@@ -76,16 +76,16 @@ inline constexpr std::size_t kLzBlockMaxMatchLen = 180u;
 [[nodiscard]] inline Result<std::vector<std::uint8_t>>
 lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, const ParserLimits& limits = {}) {
     if (raw_bytes > limits.max_record_raw_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw_bytes", "lz"});
+        return std::unexpected(Error{FailureKind::ParserBound, "lz", "raw_bytes"});
     }
     if (raw_bytes == 0) {
         if (!src.empty()) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "non_empty_zero_raw", "lz"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "non_empty_zero_raw"});
         }
         return std::vector<std::uint8_t>{};
     }
     if (src.empty()) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "empty_src", "lz"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "empty_src"});
     }
     if (limits.max_decompression_ratio > 0) {
         const std::size_t ratio = static_cast<std::size_t>(limits.max_decompression_ratio);
@@ -93,7 +93,7 @@ lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, co
                                             ? std::numeric_limits<std::size_t>::max()
                                             : (src.size() * ratio);
         if (raw_bytes > max_allowed) {
-            return std::unexpected(Error{FailureKind::ParserBoundFailure, "decompression_ratio", "lz"});
+            return std::unexpected(Error{FailureKind::ParserBound, "lz", "decompression_ratio"});
         }
     }
 
@@ -106,50 +106,50 @@ lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, co
         if (lit_len == 15) {
             std::uint8_t b = 0;
             do {
-                if (pos >= src.size()) return std::unexpected(Error{FailureKind::ChecksumFailure, "eof", "lz"});
+                if (pos >= src.size()) return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "eof"});
                 b = src[pos++];
                 if (lit_len > raw_bytes - out.size() || b > raw_bytes - out.size() - lit_len) {
-                    return std::unexpected(Error{FailureKind::ChecksumFailure, "lit_bounds", "lz"});
+                    return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "lit_bounds"});
                 }
                 lit_len += b;
             } while (b == 255);
         }
         if (lit_len > src.size() - pos || lit_len > raw_bytes - out.size()) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "lit_bounds", "lz"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "lit_bounds"});
         }
         out.insert(out.end(), src.begin() + static_cast<std::ptrdiff_t>(pos),
                    src.begin() + static_cast<std::ptrdiff_t>(pos + lit_len));
         pos += lit_len;
         if (pos == src.size()) break;
         if (src.size() - pos < 2u) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "off_eof", "lz"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "off_eof"});
         }
         const std::size_t offset = static_cast<std::size_t>(src[pos]) | (static_cast<std::size_t>(src[pos + 1]) << 8);
         pos += 2;
         if (offset == 0 || offset > out.size()) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "bad_offset", "lz"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "bad_offset"});
         }
         std::size_t mlen = 4 + (token & 0x0Fu);
         if ((token & 0x0Fu) == 15) {
             std::uint8_t b = 0;
             do {
-                if (pos >= src.size()) return std::unexpected(Error{FailureKind::ChecksumFailure, "mat_eof", "lz"});
+                if (pos >= src.size()) return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "mat_eof"});
                 b = src[pos++];
                 if (mlen > raw_bytes - out.size() || b > raw_bytes - out.size() - mlen) {
-                    return std::unexpected(Error{FailureKind::ChecksumFailure, "mat_bounds", "lz"});
+                    return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "mat_bounds"});
                 }
                 mlen += b;
             } while (b == 255);
         }
         if (mlen > raw_bytes - out.size()) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "mat_bounds", "lz"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "mat_bounds"});
         }
         for (std::size_t i = 0; i < mlen; ++i) {
             out.push_back(out[out.size() - offset]);
         }
     }
     if (out.size() != raw_bytes) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "size_mismatch", "lz"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "lz", "size_mismatch"});
     }
     return out;
 }
@@ -165,13 +165,13 @@ lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, co
 [[nodiscard]] inline Result<std::vector<std::uint8_t>>
 framed_lz_block_decompress(std::span<const std::uint8_t> src, std::size_t raw_bytes, const ParserLimits& limits = {}) {
     if (src.size() < 4u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "framed_lz_short", "framed_lz"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "framed_lz", "framed_lz_short"});
     }
     const std::uint32_t expected_crc = decode_u32_le(src.data() + src.size() - 4u);
     auto dec = lz_block_decompress(src.subspan(0, src.size() - 4u), raw_bytes, limits);
     if (!dec) return dec;
     if (crc32c(*dec) != expected_crc) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "framed_lz_crc_mismatch", "framed_lz"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "framed_lz", "framed_lz_crc_mismatch"});
     }
     return dec;
 }

@@ -71,13 +71,12 @@ Result<std::int64_t> CliArgs::try_get_i64(std::string_view key, std::int64_t def
     const std::string& raw = it->second;
     if (raw.empty()) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "empty integer value for --" + std::string(key), "CliArgs"});
+            Error{FailureKind::InputValidation, "CliArgs", "empty integer value for --" + std::string(key)});
     }
     std::int64_t v = 0;
     const auto res = std::from_chars(raw.data(), raw.data() + raw.size(), v);
     if (res.ec != std::errc{} || res.ptr != raw.data() + raw.size()) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "invalid integer for --" + std::string(key) + ": '" + raw + "'", "CliArgs"});
+        return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid integer for --" + std::string(key) + ": '" + raw + "'"});
     }
     return v;
 }
@@ -88,14 +87,13 @@ Result<double> CliArgs::try_get_f64(std::string_view key, double def) const {
     const std::string& raw = it->second;
     if (raw.empty()) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "empty numeric value for --" + std::string(key), "CliArgs"});
+            Error{FailureKind::InputValidation, "CliArgs", "empty numeric value for --" + std::string(key)});
     }
     errno = 0;
     char* end = nullptr;
     const double v = std::strtod(raw.c_str(), &end);
     if (end != raw.c_str() + raw.size() || errno == ERANGE || !std::isfinite(v)) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "invalid float for --" + std::string(key) + ": '" + raw + "'", "CliArgs"});
+        return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid float for --" + std::string(key) + ": '" + raw + "'"});
     }
     return v;
 }
@@ -107,7 +105,7 @@ Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t def
     std::string_view raw = it->second;
     if (raw.empty()) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "empty seed value for --" + std::string(key), "CliArgs"});
+            Error{FailureKind::InputValidation, "CliArgs", "empty seed value for --" + std::string(key)});
     }
     const bool has_hex_prefix = (raw.size() >= 2u && raw[0] == '0' && (raw[1] == 'x' || raw[1] == 'X'));
     if (!has_hex_prefix && raw.size() == 32u) {
@@ -119,27 +117,21 @@ Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t def
             if (c < '0' || c > '9') all_digits = false;
         }
         if (all_digits && !has_hex_alpha) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                         "ambiguous 32-digit all-decimal seed for --" + std::string(key) +
-                                             ": prefix with 0x for 128-bit hex or pass a <=20-digit decimal uint64",
-                                         "CliArgs"});
+            return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "ambiguous 32-digit all-decimal seed for --" + std::string(key) +
+                                             ": prefix with 0x for 128-bit hex or pass a <=20-digit decimal uint64"});
         }
     }
     if (has_hex_prefix || raw.size() == 32u) {
         std::string_view hex = has_hex_prefix ? raw.substr(2u) : raw;
         if (hex.empty() || hex.size() > 32u) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                         "invalid hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'",
-                                         "CliArgs"});
+            return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'"});
         }
         if (hex.size() == 32u || (has_hex_prefix && hex.size() > 16u)) {
             std::string padded(32u - hex.size(), '0');
             padded.append(hex);
             auto bytes = hex_decode(padded);
             if (!bytes || bytes->size() != 16u) {
-                return std::unexpected(Error{
-                    FailureKind::InputValidationFailure,
-                    "invalid 128-bit hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'", "CliArgs"});
+                return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid 128-bit hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'"});
             }
             Seed128 out{};
             std::copy(bytes->begin(), bytes->end(), out.begin());
@@ -149,25 +141,19 @@ Result<Seed128> CliArgs::try_get_seed128(std::string_view key, std::uint64_t def
         std::uint64_t lo = 0;
         const auto res = std::from_chars(hex.data(), hex.data() + hex.size(), lo, 16);
         if (res.ec != std::errc{} || res.ptr != hex.data() + hex.size()) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                         "invalid hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'",
-                                         "CliArgs"});
+            return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid hex seed for --" + std::string(key) + ": '" + std::string(raw) + "'"});
         }
         return seed128_from_u64(default_hi, lo);
     }
 
     // 64-bit unsigned decimal seed (backward-compatible with existing seeds 42, 108, 777, 2026, 99999)
     if (raw.front() == '-') {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "seed must be non-negative decimal or 128-bit hex: '" + std::string(raw) + "'",
-                                     "CliArgs"});
+        return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "seed must be non-negative decimal or 128-bit hex: '" + std::string(raw) + "'"});
     }
     std::uint64_t lo = 0;
     const auto res = std::from_chars(raw.data(), raw.data() + raw.size(), lo, 10);
     if (res.ec != std::errc{} || res.ptr != raw.data() + raw.size()) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "invalid seed for --" + std::string(key) + ": '" + std::string(raw) + "'",
-                                     "CliArgs"});
+        return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid seed for --" + std::string(key) + ": '" + std::string(raw) + "'"});
     }
     return seed128_from_u64(default_hi, lo);
 }
@@ -184,8 +170,7 @@ Result<ChunkCoord3D> CliArgs::try_get_chunk(ChunkCoord3D def) const {
         const std::size_t comma = v.find(',');
         if (comma == std::string_view::npos || !parse_part(v.substr(0, comma), out.x) ||
             !parse_part(v.substr(comma + 1), out.z)) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                         "invalid --chunk X Z specification: '" + it->second + "'", "CliArgs"});
+            return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid --chunk X Z specification: '" + it->second + "'"});
         }
     }
     if (auto it = options.find("chunk3"); it != options.end()) {
@@ -194,8 +179,7 @@ Result<ChunkCoord3D> CliArgs::try_get_chunk(ChunkCoord3D def) const {
         const std::size_t c2 = (c1 == std::string_view::npos) ? std::string_view::npos : v.find(',', c1 + 1u);
         if (c1 == std::string_view::npos || c2 == std::string_view::npos || !parse_part(v.substr(0, c1), out.x) ||
             !parse_part(v.substr(c1 + 1u, c2 - c1 - 1u), out.y) || !parse_part(v.substr(c2 + 1u), out.z)) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                         "invalid --chunk3 X Y Z specification: '" + it->second + "'", "CliArgs"});
+            return std::unexpected(Error{FailureKind::InputValidation, "CliArgs", "invalid --chunk3 X Y Z specification: '" + it->second + "'"});
         }
     }
     if (has("cx")) {
@@ -357,30 +341,28 @@ Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uin
                                                         const ParserLimits& limits) {
     if (data.size() > limits.max_pak_file_bytes) {
         return std::unexpected(
-            Error{FailureKind::ParserBoundFailure, "pak exceeds max_pak_file_bytes", "verify_islwepak"});
+            Error{FailureKind::ParserBound, "verify_islwepak", "pak exceeds max_pak_file_bytes"});
     }
     if (data.size() < 56u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "pak too short", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "pak too short"});
     }
     if (std::memcmp(data.data(), "ISLWEPAK", 8) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "bad pak magic", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "bad pak magic"});
     }
     const std::size_t body_end = data.size() - 32u;
     const Blake3Hash expected_h = blake3_hash(data.subspan(0, body_end));
     if (std::memcmp(expected_h.data(), data.data() + body_end, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "pak hash mismatch", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "pak hash mismatch"});
     }
 
     const std::uint32_t ver = decode_u32_le(data.data() + 8u);
     if (ver != 1u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure,
-                                     "unsupported pak version " + std::to_string(ver) + " (expected 1)",
-                                     "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "verify_islwepak", "unsupported pak version " + std::to_string(ver) + " (expected 1)"});
     }
 
     std::size_t off = 12u;
     if (body_end - off < 8u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated pak header", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "truncated pak header"});
     }
     world::ModPackageManifest m{};
     m.explicit_load_rank = decode_u32_le(data.data() + off);
@@ -388,29 +370,29 @@ Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uin
     const std::uint32_t id_len = decode_u32_le(data.data() + off);
     off += 4u;
     if (id_len == 0u || id_len > 1024u || id_len > body_end - off || body_end - off - id_len < 4u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated or invalid pak id", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "truncated or invalid pak id"});
     }
     m.package_id_utf8.assign(reinterpret_cast<const char*>(data.data() + off), id_len);
     off += id_len;
     if (!utf8_is_well_formed(m.package_id_utf8)) {
-        return std::unexpected(Error{FailureKind::Utf8Failure, "malformed utf-8 package id", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::Utf8Invalid, "verify_islwepak", "malformed utf-8 package id"});
     }
     const std::uint32_t count = decode_u32_le(data.data() + off);
     off += 4u;
     if (count > limits.max_directory_entries) {
         return std::unexpected(
-            Error{FailureKind::ParserBoundFailure, "pak entry count exceeds limit", "verify_islwepak"});
+            Error{FailureKind::ParserBound, "verify_islwepak", "pak entry count exceeds limit"});
     }
     m.content_hash = expected_h;
 
     for (std::uint32_t i = 0; i < count; ++i) {
         if (body_end - off < 4u) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated entry", "verify_islwepak"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "truncated entry"});
         }
         const std::uint32_t plen = decode_u32_le(data.data() + off);
         off += 4u;
         if (plen == 0u || plen > 4096u || plen > body_end - off || body_end - off - plen < 16u) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated path", "verify_islwepak"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "truncated path"});
         }
         const std::string p(reinterpret_cast<const char*>(data.data() + off), plen);
         off += plen;
@@ -422,14 +404,14 @@ Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uin
         off += 8u;
         if (raw_len > limits.max_record_raw_bytes) {
             return std::unexpected(
-                Error{FailureKind::ParserBoundFailure, "pak entry raw_len exceeds limit", "verify_islwepak"});
+                Error{FailureKind::ParserBound, "verify_islwepak", "pak entry raw_len exceeds limit"});
         }
         if (comp_len > limits.max_record_payload_bytes) {
             return std::unexpected(
-                Error{FailureKind::ParserBoundFailure, "pak entry comp_len exceeds limit", "verify_islwepak"});
+                Error{FailureKind::ParserBound, "verify_islwepak", "pak entry comp_len exceeds limit"});
         }
         if (comp_len > static_cast<std::uint64_t>(body_end - off)) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "truncated payload", "verify_islwepak"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "truncated payload"});
         }
         auto dec = persistence::framed_lz_block_decompress(data.subspan(off, static_cast<std::size_t>(comp_len)),
                                                            static_cast<std::size_t>(raw_len), limits);
@@ -439,31 +421,31 @@ Result<world::ModPackageManifest> verify_islwepak_bytes(std::span<const std::uin
     }
 
     if (off != body_end) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "trailing bytes in pak", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "trailing bytes in pak"});
     }
     const Status st = world::validate_mod_package(m, limits);
     if (!st.ok()) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, st.message, "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::InputValidation, "verify_islwepak", st.message});
     }
     return m;
 }
 
 Result<world::ModPackageManifest> verify_islwepak(const std::filesystem::path& pak_path, const ParserLimits& limits) {
     std::ifstream ifs(pak_path, std::ios::binary | std::ios::ate);
-    if (!ifs) return std::unexpected(Error{FailureKind::InputValidationFailure, "cannot open pak", "verify_islwepak"});
+    if (!ifs) return std::unexpected(Error{FailureKind::InputValidation, "verify_islwepak", "cannot open pak"});
     const auto sz = ifs.tellg();
     if (sz < 0) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "tellg failed", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "verify_islwepak", "tellg failed"});
     }
     if (static_cast<std::uint64_t>(sz) > limits.max_pak_file_bytes) {
         return std::unexpected(
-            Error{FailureKind::ParserBoundFailure, "pak exceeds max_pak_file_bytes", "verify_islwepak"});
+            Error{FailureKind::ParserBound, "verify_islwepak", "pak exceeds max_pak_file_bytes"});
     }
-    if (sz < 56) return std::unexpected(Error{FailureKind::ChecksumFailure, "pak too short", "verify_islwepak"});
+    if (sz < 56) return std::unexpected(Error{FailureKind::ChecksumMismatch, "verify_islwepak", "pak too short"});
     std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
     ifs.seekg(0, std::ios::beg);
     if (!ifs.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "pak read failed", "verify_islwepak"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "verify_islwepak", "pak read failed"});
     }
     return verify_islwepak_bytes(data, limits);
 }
@@ -631,7 +613,7 @@ JsonValue run_conformance_audit() {
     auto rules = config::resolve_rule_stack("determinism_reference", seed);
     world::World w = world::World::create(seed, *rules);
     simulation::run_world_genesis(w, 200u);
-    simulation::step_world_tick(w, 50);
+    simulation::step_world_tick(w, kEnvStepTicks20Hz);
 
     bool all_recipes_balanced = true;
     for (const auto& r : simulation::recipes_catalog()) {
@@ -656,7 +638,7 @@ JsonValue run_slo_check() {
     JobSystem sim_jobs(2u);
     const auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < 20; ++i)
-        simulation::step_world_tick(w, 50, &sim_jobs);
+        simulation::step_world_tick(w, kEnvStepTicks20Hz, &sim_jobs);
     const auto t1 = std::chrono::steady_clock::now();
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
     const std::int64_t avg_us = us / 20;

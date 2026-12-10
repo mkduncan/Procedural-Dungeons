@@ -217,10 +217,24 @@ WorldKey derive_world_key(const Seed128& master_seed) noexcept {
     return blake3_derive_key("ISLWE/MASTER-SEED-KEY/v1", master_seed);
 }
 
-PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view domain_tag_ascii,
-                                  std::span<const std::uint8_t> scope_bytes, std::uint32_t sample_ordinal) noexcept {
+namespace {
+
+PhiloxStream stream_from_digest(const Blake3Hash& d) noexcept {
+    PhiloxStream s{};
+    s.key[0] = decode_u32_le(d.data() + 0);
+    s.key[1] = decode_u32_le(d.data() + 4);
+    s.counter[0] = decode_u32_le(d.data() + 8);
+    s.counter[1] = decode_u32_le(d.data() + 12);
+    s.counter[2] = decode_u32_le(d.data() + 16);
+    s.counter[3] = decode_u32_le(d.data() + 20);
+    return s;
+}
+
+template <typename OrdInt, void (*EncodeOrd)(std::uint8_t*, OrdInt)>
+PhiloxStream derive_philox_stream_impl(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                       std::span<const std::uint8_t> scope_bytes, OrdInt sample_ordinal) noexcept {
     std::uint8_t stack_buf[512];
-    const std::size_t needed = domain_tag_ascii.size() + 1 + scope_bytes.size() + 4;
+    const std::size_t needed = domain_tag_ascii.size() + 1 + scope_bytes.size() + sizeof(OrdInt);
     std::unique_ptr<std::uint8_t[]> heap_buf;
     std::uint8_t* ptr = stack_buf;
     if (needed > sizeof(stack_buf)) {
@@ -228,7 +242,6 @@ PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view do
         if (heap_buf) {
             ptr = heap_buf.get();
         } else {
-            // Fallback bounded to stack_buf on extreme allocation failure
             return PhiloxStream{};
         }
     }
@@ -242,21 +255,62 @@ PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view do
         std::memcpy(ptr + off, scope_bytes.data(), scope_bytes.size());
         off += scope_bytes.size();
     }
-    encode_u32_le(ptr + off, sample_ordinal);
+    EncodeOrd(ptr + off, sample_ordinal);
+    return stream_from_digest(blake3_keyed_hash(world_key, std::span<const std::uint8_t>(ptr, needed)));
+}
 
-    const Blake3Hash d = blake3_keyed_hash(world_key, std::span<const std::uint8_t>(ptr, needed));
-    PhiloxStream s{};
-    s.key[0] = decode_u32_le(d.data() + 0);
-    s.key[1] = decode_u32_le(d.data() + 4);
-    s.counter[0] = decode_u32_le(d.data() + 8);
-    s.counter[1] = decode_u32_le(d.data() + 12);
-    s.counter[2] = decode_u32_le(d.data() + 16);
-    s.counter[3] = decode_u32_le(d.data() + 20);
-    return s;
+Blake3Hash compute_stable_id_v3_digest(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                       std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
+                                       std::uint64_t ordinal, std::uint32_t collision_ordinal) noexcept {
+    std::uint8_t stack_buf[256];
+    const std::size_t needed = domain_tag_ascii.size() + 1u + 2u + 16u + 8u + 4u;
+    std::unique_ptr<std::uint8_t[]> heap_buf;
+    std::uint8_t* ptr = stack_buf;
+    if (needed > sizeof(stack_buf)) {
+        heap_buf.reset(new (std::nothrow) std::uint8_t[needed]);
+        if (!heap_buf) return Blake3Hash{};
+        ptr = heap_buf.get();
+    }
+    std::size_t off = 0;
+    if (!domain_tag_ascii.empty()) {
+        std::memcpy(ptr + off, domain_tag_ascii.data(), domain_tag_ascii.size());
+        off += domain_tag_ascii.size();
+    }
+    ptr[off++] = 0x00u;
+    encode_u16_le(ptr + off, kind_u16);
+    off += 2u;
+    std::memcpy(ptr + off, scope_16b.data(), 16u);
+    off += 16u;
+    encode_u64_le(ptr + off, ordinal);
+    off += 8u;
+    encode_u32_le(ptr + off, collision_ordinal);
+    return blake3_keyed_hash(world_key, std::span<const std::uint8_t>(ptr, needed));
+}
+
+StableId id_from_digest_prefix(const Blake3Hash& d) noexcept {
+    StableId id{};
+    id.hi = decode_u64_le(d.data() + 0);
+    id.lo = decode_u64_le(d.data() + 8);
+    if (id.is_null()) id.lo = 1ull;
+    return id;
+}
+
+} // namespace
+
+PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                  std::span<const std::uint8_t> scope_bytes, std::uint64_t sample_ordinal) noexcept {
+    return derive_philox_stream_impl<std::uint64_t, &encode_u64_le>(world_key, domain_tag_ascii, scope_bytes,
+                                                                   sample_ordinal);
+}
+
+PhiloxStream derive_philox_stream_v2(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                     std::span<const std::uint8_t> scope_bytes, std::uint32_t sample_ordinal) noexcept {
+    return derive_philox_stream_impl<std::uint32_t, &encode_u32_le>(world_key, domain_tag_ascii, scope_bytes,
+                                                                   sample_ordinal);
 }
 
 StableId derive_stable_id(const WorldKey& world_key, std::string_view domain_tag_ascii,
-                          std::span<const std::uint8_t> scope_bytes, std::uint32_t ordinal) noexcept {
+                          std::span<const std::uint8_t> scope_bytes, std::uint64_t ordinal) noexcept {
     const auto stream = derive_philox_stream(world_key, domain_tag_ascii, scope_bytes, ordinal);
     const auto w = philox4x32_10(stream.counter, stream.key);
     StableId id{};
@@ -264,6 +318,63 @@ StableId derive_stable_id(const WorldKey& world_key, std::string_view domain_tag
     id.lo = (static_cast<std::uint64_t>(w[2]) << 32) | static_cast<std::uint64_t>(w[3]);
     if (id.is_null()) id.lo = 1ull;
     return id;
+}
+
+StableId derive_stable_id_v2(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                             std::span<const std::uint8_t> scope_bytes, std::uint32_t ordinal) noexcept {
+    const auto stream = derive_philox_stream_v2(world_key, domain_tag_ascii, scope_bytes, ordinal);
+    const auto w = philox4x32_10(stream.counter, stream.key);
+    StableId id{};
+    id.hi = (static_cast<std::uint64_t>(w[0]) << 32) | static_cast<std::uint64_t>(w[1]);
+    id.lo = (static_cast<std::uint64_t>(w[2]) << 32) | static_cast<std::uint64_t>(w[3]);
+    if (id.is_null()) id.lo = 1ull;
+    return id;
+}
+
+const Blake3Hash* StableIdRegistry::find_digest(StableId id) const noexcept {
+    const auto it = digests_.find(id);
+    return (it == digests_.end()) ? nullptr : &it->second;
+}
+
+bool StableIdRegistry::insert_known_digest_for_test(StableId id, const Blake3Hash& digest) {
+    if (id.is_null()) return false;
+    auto [it, inserted] = digests_.emplace(id, digest);
+    (void)it;
+    return inserted;
+}
+
+StableId StableIdRegistry::derive_and_register(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                                 std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
+                                                 std::uint64_t ordinal) {
+    std::uint32_t collision_ordinal = 0u;
+    for (;;) {
+        const Blake3Hash full_digest =
+            compute_stable_id_v3_digest(world_key, domain_tag_ascii, kind_u16, scope_16b, ordinal, collision_ordinal);
+        const StableId id = id_from_digest_prefix(full_digest);
+        const auto it = digests_.find(id);
+        if (it == digests_.end()) {
+            digests_.emplace(id, full_digest);
+            return id;
+        }
+        if (it->second == full_digest) {
+            return id;
+        }
+        if (collision_ordinal == UINT32_MAX) {
+            return id;
+        }
+        ++collision_ordinal;
+    }
+}
+
+StableId derive_stable_id_v3(const WorldKey& world_key, std::string_view domain_tag_ascii, std::uint16_t kind_u16,
+                             std::span<const std::uint8_t, 16> scope_16b, std::uint64_t ordinal,
+                             StableIdRegistry* registry) {
+    if (registry) {
+        return registry->derive_and_register(world_key, domain_tag_ascii, kind_u16, scope_16b, ordinal);
+    }
+    const Blake3Hash full_digest =
+        compute_stable_id_v3_digest(world_key, domain_tag_ascii, kind_u16, scope_16b, ordinal, 0u);
+    return id_from_digest_prefix(full_digest);
 }
 
 } // namespace islwe

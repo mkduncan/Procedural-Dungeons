@@ -27,7 +27,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
     if (ctrl.stepped_mycelium_this_frame) player_sound_db = std::max(player_sound_db, 68);
     if (ctrl.hammer_swing_phase > 0.85f) player_sound_db = std::max(player_sound_db, 72);
 
-    const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks : ctrl.combat_clock_ms};
+    const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
+                                             : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
 
     if (out_proj_impact_mps) *out_proj_impact_mps = 0.0f;
     if (out_proj_water_splash) *out_proj_water_splash = false;
@@ -201,7 +202,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             if (!pg.expanded_bounds_mm.contains(rel_mm)) continue;
             for (const auto& col : pg.colliders) {
                 const double dc_mm = eval_collider_mm_d(col, rel_mm);
-                if (-dc_mm > d_mm) d_mm = -dc_mm;
+                if (dc_mm < d_mm) d_mm = dc_mm;
             }
         }
         for (const auto& se : cache.nearby_solid_ents) {
@@ -217,7 +218,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double dz = static_cast<double>(dz_mm);
             if (se.kind == InteractiveKind::HoistLift) {
                 const double dh_mm = eval_box_mm_d(dx, dy, dz, 0.0, -80.0, 0.0, 1080.0, 100.0, 1080.0);
-                if (-dh_mm > d_mm) d_mm = -dh_mm;
+                if (dh_mm < d_mm) d_mm = dh_mm;
                 continue;
             }
             if (dx * dx + dz * dz > 9'000'000.0) continue;
@@ -227,7 +228,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
             const double de_mm = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
-            if (-de_mm > d_mm) d_mm = -de_mm;
+            if (de_mm < d_mm) d_mm = de_mm;
         }
         for (const auto& tm : cache.nearby_talus) {
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
@@ -238,7 +239,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double dz = static_cast<double>(dz_mm);
             if (dx * dx + dz * dz > 9'000'000.0) continue;
             const double dt_mm = std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_mm);
-            if (-dt_mm > d_mm) d_mm = -dt_mm;
+            if (dt_mm < d_mm) d_mm = dt_mm;
         }
         for (const auto& sp : cache.nearby_shoring) {
             const std::int64_t dx_mm = g_mm.x - sp.base_mm.x;
@@ -251,7 +252,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             const double dy = static_cast<double>(g_mm.y - mid_y_mm);
             const double half_h = std::max(500.0, static_cast<double>(sp.ceil_y_mm - sp.base_mm.y) * 0.5);
             const double dsp_mm = eval_box_mm_d(dx, dy, dz, 0.0, 0.0, 0.0, 160.0, half_h, 160.0);
-            if (-dsp_mm > d_mm) d_mm = -dsp_mm;
+            if (dsp_mm < d_mm) d_mm = dsp_mm;
         }
         for (const auto& pp : cache.nearby_props) {
             const std::int64_t dx_mm = g_mm.x - pp.body.pos_mm.x;
@@ -269,7 +270,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                       static_cast<double>(pp.body.half_extents_mm.y),
                                       static_cast<double>(pp.body.half_extents_mm.z));
             }
-            if (-dp_mm > d_mm) d_mm = -dp_mm;
+            if (dp_mm < d_mm) d_mm = dp_mm;
         }
         return static_cast<std::int64_t>(std::llround(d_mm));
     };
@@ -290,7 +291,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const float gz = fast_local_collision_sdf(lx_m, ly_m, lz_m + eps, ignore_entity) -
                          fast_local_collision_sdf(lx_m, ly_m, lz_m - eps, ignore_entity);
         const float l = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-5f);
-        return {-gx / l, -gy / l, -gz / l};
+        return {gx / l, gy / l, gz / l};
     };
 
     // Check if any hostile EchoStalker is active nearby (suppresses cave-cricket chirps per §11.2 #6)
@@ -319,7 +320,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 const auto hp = mm_to_chunk_local_f(pos_mm, home_p.coord);
                 if (det_hypot_f(hp[0] - home_p.down_shaft_lx, hp[2] - home_p.down_shaft_lz) <
                     home_p.down_shaft_r + 1.25f) {
-                    return 600LL;
+                    return -600LL;
                 }
             }
             return fast_collision_sdf_mm(pos_mm, e.id);
@@ -393,7 +394,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                 break;
                             }
                         }
-                        if (static_cast<float>(fast_collision_sdf_mm(sp_mm, e.id)) * 0.001f > -0.40f) {
+                        if (static_cast<float>(fast_collision_sdf_mm(sp_mm, e.id)) * 0.001f < 0.40f) {
                             clear = false;
                             break;
                         }
@@ -436,12 +437,12 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         const float col_r = 0.42f;
         for (int iter = 0; iter < 2; ++iter) {
             const float d_w = fast_local_collision_sdf(lx, ly + 0.72f, lz, e.id);
-            if (d_w > -col_r) {
+            if (d_w < col_r) {
                 const auto n = fast_local_collision_grad(lx, ly + 0.72f, lz, e.id);
                 const float nh = det_hypot_f(n[0], n[2]);
                 if (nh > 1e-3f) {
                     const float nx = n[0] / nh, nz = n[2] / nh;
-                    const float pen = std::min(d_w + col_r, 3.0f * dt);
+                    const float pen = std::min(col_r - d_w, 3.0f * dt);
                     lx += nx * pen;
                     lz += nz * pen;
                     const float vn = e.vx * nx + e.vz * nz;
@@ -458,7 +459,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         for (int step = 0; step < 20; ++step) {
             const float y_p = (ly + 0.95f) - static_cast<float>(step) * 0.12f;
             if (y_p < ly - 1.35f) break;
-            if (fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_p, lz)) >= 0.0f) {
+            if (fast_terrain_sdf_m(chunk_local_f_to_mm(cur_origin, lx, y_p, lz)) <= 0.0f) {
                 target_ly = y_p;
                 break;
             }
@@ -556,7 +557,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                                  home_p->down_shaft_r + 1.9f);
                             const Vec3Mm cand_mm = chunk_local_f_to_mm(home_p->coord, cx_t, home_p->floor_ly, cz_t);
                             const Vec3Mm test_mm{cand_mm.x, cand_mm.y + 850LL, cand_mm.z};
-                            if (clear_shaft && static_cast<float>(fast_collision_sdf_mm(test_mm)) * 0.001f < -0.52f) {
+                            if (clear_shaft && static_cast<float>(fast_collision_sdf_mm(test_mm)) * 0.001f > 0.52f) {
                                 goal_mm = cand_mm;
                                 e.patrol_idx =
                                     static_cast<std::uint8_t>((e.patrol_idx + static_cast<std::uint8_t>(tries)) & 3u);
@@ -661,7 +662,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                     if (e.combat_swing.phase == physics::CombatPhase::Windup) {
                         const std::int64_t el =
                             std::max<std::int64_t>(0LL, combat_now.ticks - e.combat_swing.phase_start.ticks);
-                        e.windup_s = std::clamp(static_cast<float>(el) * 0.001f, 0.0f, 0.55f);
+                        e.windup_s = std::clamp(static_cast<float>(el) / 120000.0f, 0.0f, 0.55f);
                         e.hit_delivered_this_arc = false;
                     } else if (e.combat_swing.phase == physics::CombatPhase::ActiveArc && !e.hit_delivered_this_arc) {
                         e.hit_delivered_this_arc = true;
@@ -1049,9 +1050,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
 
         const auto olp = mm_to_chunk_local_f(pr.pos_mm, cur_origin);
         const float d = fast_local_collision_sdf(olp[0], olp[1], olp[2]);
-        if (d > -0.10f) {
+        if (d < 0.10f) {
             const auto n = fast_local_collision_grad(olp[0], olp[1], olp[2]);
-            const float pen = d + 0.10f;
+            const float pen = 0.10f - d;
             pr.pos_mm.x += static_cast<std::int64_t>(std::llround(static_cast<double>(n[0] * pen) * 1000.0));
             pr.pos_mm.y += static_cast<std::int64_t>(std::llround(static_cast<double>(n[1] * pen) * 1000.0));
             pr.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(n[2] * pen) * 1000.0));

@@ -14,29 +14,28 @@ inline constexpr std::int64_t kFloorNotFoundMm = std::numeric_limits<std::int64_
 inline bool has_clearance(const PhysicsWorld::SdfMmFn& sdf, Vec3Mm feet_mm, std::int32_t height_mm,
                           std::int32_t radius_mm) {
     if (!sdf) return true;
-    // Check ankles, waist, and crown inside open void (sdf < -radius_mm/2)
+    // Check ankles, waist, and crown inside open void (sdf >= +radius_mm/2, §7.2)
     const std::int64_t d_low = sdf(Vec3Mm{feet_mm.x, feet_mm.y + 350, feet_mm.z});
     const std::int64_t d_mid = sdf(Vec3Mm{feet_mm.x, feet_mm.y + height_mm / 2, feet_mm.z});
     const std::int64_t d_head = sdf(Vec3Mm{feet_mm.x, feet_mm.y + height_mm - 120, feet_mm.z});
-    const std::int64_t margin = -(radius_mm / 2);
-    return (d_low <= margin) && (d_mid <= margin) && (d_head <= margin);
+    const std::int64_t margin = radius_mm / 2;
+    return (d_low >= margin) && (d_mid >= margin) && (d_head >= margin);
 }
 
 inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64_t x, std::int64_t ref_y,
                                     std::int64_t z, std::int64_t max_up_mm, std::int64_t max_down_mm) {
     if (!sdf) return kFloorNotFoundMm;
     std::int64_t best_floor = kFloorNotFoundMm;
-    // Start 50 mm above max_up_mm in open void so floors right at ref_y + max_up_mm (e.g. exact 450/1350 mm) are
-    // detected
+    // Start 50 mm above max_up_mm in open void (d > 0) so floors right at ref_y + max_up_mm are detected
     const std::int64_t start_y = ref_y + max_up_mm + 50LL;
     const std::int64_t end_y = ref_y - max_down_mm;
     std::int64_t prev_d = sdf(Vec3Mm{x, start_y, z});
     for (std::int64_t y = start_y - 50; y >= end_y; y -= 50) {
         const std::int64_t cur_d = sdf(Vec3Mm{x, y, z});
-        if (prev_d < 0 && cur_d >= 0) {
+        if (prev_d > 0 && cur_d <= 0) {
             // Linear integer interpolation of zero-crossing
-            const std::int64_t span = cur_d - prev_d;
-            const std::int64_t frac = (span > 0) ? ((cur_d * 50LL) / span) : 25LL;
+            const std::int64_t span = prev_d - cur_d;
+            const std::int64_t frac = (span > 0) ? ((-cur_d * 50LL) / span) : 25LL;
             const std::int64_t candidate = y + frac;
             if (candidate <= ref_y + max_up_mm) {
                 best_floor = candidate;
@@ -53,15 +52,16 @@ inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64
 void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, const EnvironmentProbe& env,
                                   const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms) {
     if (dt_ms <= 0) return;
+    const std::int64_t dt_ticks = static_cast<std::int64_t>(dt_ms) * kTicksPerMillisecond;
     body.mantled_this_step = false;
     body.silt_plume_triggered = false;
     body.impact_speed_mm_s = 0;
 
     // 0. Continue multi-tick smooth Mantle vaulting toward verified full-standing ledge (§12.1, AP5-B16)
     if (body.mantling) {
-        body.mantle_elapsed_ms += dt_ms;
-        const std::int32_t dur = std::max<std::int32_t>(1, body.mantle_duration_ms);
-        if (body.mantle_elapsed_ms >= dur) {
+        body.mantle_elapsed_ticks += static_cast<std::int32_t>(dt_ticks);
+        const std::int32_t dur = std::max<std::int32_t>(1, body.mantle_duration_ticks);
+        if (body.mantle_elapsed_ticks >= dur) {
             body.pos.x_mm = body.mantle_target_mm.x;
             body.pos.y_mm = body.mantle_target_mm.y;
             body.pos.z_mm = body.mantle_target_mm.z;
@@ -76,8 +76,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         } else {
             // Smooth two-phase vault: rise vertically in first half, pull forward onto ledge in second half
             const std::int64_t half = std::max<std::int64_t>(1LL, dur / 2);
-            const std::int64_t y_num = std::min<std::int64_t>(body.mantle_elapsed_ms, half);
-            const std::int64_t xz_num = std::max<std::int64_t>(0LL, body.mantle_elapsed_ms - half);
+            const std::int64_t y_num = std::min<std::int64_t>(body.mantle_elapsed_ticks, half);
+            const std::int64_t xz_num = std::max<std::int64_t>(0LL, body.mantle_elapsed_ticks - half);
             const std::int64_t xz_den = std::max<std::int64_t>(1LL, dur - half);
             body.pos.y_mm =
                 body.mantle_start_mm.y + ((body.mantle_target_mm.y - body.mantle_start_mm.y) * y_num) / half;
@@ -95,7 +95,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         (env.water_y_mm > kFloorNotFoundMm / 2) ? (env.water_y_mm - body.pos.y_mm) : 0LL;
     const bool assisted_climb = env.near_ladder_or_rope || env.near_ladder || env.near_rope || env.near_hoist;
     const bool rough_rock_climb =
-        (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 && env.wall_slope_deg <= 92 && body.stamina_ms > 0);
+        (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 && env.wall_slope_deg <= 92 && body.stamina_ticks > 0);
 
     // 1. Mode Selection & Clearance Validation (§12.1)
     if (input.want_fly) {
@@ -160,7 +160,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
 
     // 2. Determine target speed, stamina drain/regen (with 35.0 C hypothermia onset) & acoustic footstep level
     const bool moving_horiz = (input.wish_dir_x_q16 != 0 || input.wish_dir_z_q16 != 0);
-    const bool can_sprint = input.sprint && (body.stamina_ms > 200 || body.mode == LocomotionMode::Fly);
+    const bool can_sprint = input.sprint && (body.stamina_ticks > 24'000 || body.mode == LocomotionMode::Fly);
     std::int64_t speed_mm_s = 3200;
     body.footstep_db = 44;
     bool drained_stamina = false;
@@ -169,7 +169,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         speed_mm_s = can_sprint ? 5400 : 3200;
         body.footstep_db = can_sprint ? 54 : 44;
         if (can_sprint && moving_horiz) {
-            body.stamina_ms = std::max<std::int32_t>(0, body.stamina_ms - (dt_ms * 14) / 10);
+            body.stamina_ticks = std::max<std::int32_t>(0, body.stamina_ticks - static_cast<std::int32_t>((dt_ticks * 14) / 10));
             drained_stamina = true;
         }
         break;
@@ -185,7 +185,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         speed_mm_s = 1400;
         body.footstep_db = 38;
         if (!assisted_climb) {
-            body.stamina_ms = std::max<std::int32_t>(0, body.stamina_ms - dt_ms);
+            body.stamina_ticks = std::max<std::int32_t>(0, body.stamina_ticks - static_cast<std::int32_t>(dt_ticks));
             drained_stamina = true;
         }
         break;
@@ -197,7 +197,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         speed_mm_s = can_sprint ? 2400 : 1550;
         body.footstep_db = 22;
         if (can_sprint && moving_horiz) {
-            body.stamina_ms = std::max<std::int32_t>(0, body.stamina_ms - dt_ms);
+            body.stamina_ticks = std::max<std::int32_t>(0, body.stamina_ticks - static_cast<std::int32_t>(dt_ticks));
             drained_stamina = true;
         }
         break;
@@ -207,19 +207,19 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         break;
     }
     if (!drained_stamina && body.mode != LocomotionMode::Fly) {
-        // Hypothermia stamina regen penalty onset strictly at < 35.0 C (35,000 mC) (§12.1, AP5-B14)
-        const std::int64_t chill_pct = (env.body_temp_mC < 35'000) ? 62LL : 100LL;
-        const std::int32_t regen_ms = static_cast<std::int32_t>(
-            std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 18LL * chill_pct) / 1000LL));
-        body.stamina_ms = std::min<std::int32_t>(10'000, body.stamina_ms + regen_ms);
+        // Hypothermia stamina regen penalty onset strictly at < 308,150 mK (35.0 C) (§12.1)
+        const std::int64_t chill_pct = (env.body_temp_mK < 308'150) ? 62LL : 100LL;
+        const std::int32_t regen_ticks = static_cast<std::int32_t>(
+            std::max<std::int64_t>(1LL, (dt_ticks * 18LL * chill_pct) / 1000LL));
+        body.stamina_ticks = std::min<std::int32_t>(1'200'000, body.stamina_ticks + regen_ticks);
     }
 
     // 3. Pulmonary O2 & Silt-Out Turbidity Plume (§12.1, AP5-A1, AP5-B8)
     if (body.mode == LocomotionMode::SubmergedDive) {
         if (env.in_sealed_air_bell && env.air_bell_o2_permille >= 140) {
-            body.pulmonary_o2_ms = 45'000;
+            body.pulmonary_o2_ticks = 5'400'000;
         } else {
-            body.pulmonary_o2_ms = std::max<std::int32_t>(0, body.pulmonary_o2_ms - dt_ms);
+            body.pulmonary_o2_ticks = std::max<std::int32_t>(0, body.pulmonary_o2_ticks - static_cast<std::int32_t>(dt_ticks));
         }
         if (env.enable_silt_out) {
             const std::int64_t fl = find_floor_y_mm(sdf_mm_fn, body.pos.x_mm, body.pos.y_mm, body.pos.z_mm, 200, 1000);
@@ -231,13 +231,13 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
             }
         }
     } else {
-        body.pulmonary_o2_ms = std::min<std::int32_t>(45'000, body.pulmonary_o2_ms + dt_ms * 4);
+        body.pulmonary_o2_ticks = std::min<std::int32_t>(5'400'000, body.pulmonary_o2_ticks + static_cast<std::int32_t>(dt_ticks * 4));
     }
 
-    // Silt settles gradually over 25,000 ticks (ms): 121,242 Q16 / 25,000 ms (~4.85 Q16/ms)
+    // Silt settles gradually over 3,000,000 ticks (25 s): 121,242 Q16 / 3,000,000 ticks
     if (body.silt_turbidity_q16 > 0 && !body.silt_plume_triggered) {
         const std::int32_t settle = static_cast<std::int32_t>(
-            std::max<std::int64_t>(1LL, (121'242LL * static_cast<std::int64_t>(dt_ms) + 12'500LL) / 25'000LL));
+            std::max<std::int64_t>(1LL, (121'242LL * dt_ticks + 1'500'000LL) / 3'000'000LL));
         body.silt_turbidity_q16 = std::max<std::int32_t>(0, body.silt_turbidity_q16 - settle);
     }
 
@@ -307,9 +307,9 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
                 has_clearance(sdf_mm_fn, Vec3Mm{lx, ledge, lz}, 1800, body.radius_mm)) {
                 body.mantle_start_mm = Vec3Mm{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
                 body.mantle_target_mm = Vec3Mm{lx, ledge, lz};
-                body.mantle_duration_ms = 250;
-                body.mantle_elapsed_ms = dt_ms;
-                if (body.mantle_elapsed_ms >= body.mantle_duration_ms) {
+                body.mantle_duration_ticks = 30'000;
+                body.mantle_elapsed_ticks = dt_ms * static_cast<std::int32_t>(kTicksPerMillisecond);
+                if (body.mantle_elapsed_ticks >= body.mantle_duration_ticks) {
                     body.pos.x_mm = lx;
                     body.pos.y_mm = ledge;
                     body.pos.z_mm = lz;
@@ -322,8 +322,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
                     body.grounded = true;
                 } else {
                     body.mantling = true;
-                    const std::int64_t half = std::max<std::int64_t>(1LL, body.mantle_duration_ms / 2);
-                    const std::int64_t y_num = std::min<std::int64_t>(body.mantle_elapsed_ms, half);
+                    const std::int64_t half = std::max<std::int64_t>(1LL, body.mantle_duration_ticks / 2);
+                    const std::int64_t y_num = std::min<std::int64_t>(body.mantle_elapsed_ticks, half);
                     body.pos.y_mm =
                         body.mantle_start_mm.y + ((body.mantle_target_mm.y - body.mantle_start_mm.y) * y_num) / half;
                     body.grounded = false;
@@ -419,15 +419,15 @@ void PhysicsWorld::step_combat_swing(CombatSwingState& state, WorldTime now, boo
             return;
         }
         const std::int64_t elapsed = now.ticks - state.phase_start.ticks;
-        if (state.phase == CombatPhase::Windup && elapsed >= state.windup_ms) {
+        if (state.phase == CombatPhase::Windup && elapsed >= state.windup_ticks) {
             state.phase = CombatPhase::ActiveArc;
-            state.phase_start.ticks += state.windup_ms;
-        } else if (state.phase == CombatPhase::ActiveArc && elapsed >= state.active_ms) {
+            state.phase_start.ticks += state.windup_ticks;
+        } else if (state.phase == CombatPhase::ActiveArc && elapsed >= state.active_ticks) {
             state.phase = CombatPhase::Recovery;
-            state.phase_start.ticks += state.active_ms;
-        } else if (state.phase == CombatPhase::Recovery && elapsed >= state.recovery_ms) {
+            state.phase_start.ticks += state.active_ticks;
+        } else if (state.phase == CombatPhase::Recovery && elapsed >= state.recovery_ticks) {
             state.phase = CombatPhase::Idle;
-            state.phase_start.ticks += state.recovery_ms;
+            state.phase_start.ticks += state.recovery_ticks;
         } else {
             return;
         }
@@ -446,18 +446,18 @@ EcholocationProbeResult PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm or
         return sdf_mm_fn(p);
     };
 
-    // 1. March through open void (d < 0) to bracket first solid rock face (d >= 0), then bisect to <= 1 mm (AP5-B11)
+    // 1. March through open void (d > 0) to bracket first solid rock face (d <= 0), then bisect to <= 1 mm (§7.2)
     std::int64_t prev_dist = 0;
     std::int64_t dist = 0;
     bool hit = false;
     while (dist < max_range_mm) {
         const std::int64_t d = sample_along(dist);
-        if (d >= 0) {
+        if (d <= 0) {
             hit = true;
             break;
         }
         prev_dist = dist;
-        const std::int64_t step = std::max<std::int64_t>(40LL, std::min<std::int64_t>(-d, 250LL));
+        const std::int64_t step = std::max<std::int64_t>(40LL, std::min<std::int64_t>(d, 250LL));
         dist += step;
     }
 
@@ -468,7 +468,7 @@ EcholocationProbeResult PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm or
         std::int64_t hi = dist;
         while (hi - lo > 1LL) {
             const std::int64_t mid = lo + (hi - lo) / 2LL;
-            if (sample_along(mid) >= 0) {
+            if (sample_along(mid) <= 0) {
                 hi = mid;
             } else {
                 lo = mid;
@@ -480,16 +480,15 @@ EcholocationProbeResult PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm or
     res.hit_surface = true;
     res.distance_mm = dist;
 
-    // 2. Probe behind rock face up to 2,200 mm to detect SecretHollowVault / adjacent cave (< 1.8 m),
-    //    bisecting exit surface to <= 1 mm accuracy (§12.3, §15.1, AP5-B11)
+    // 2. Probe behind rock face up to 2,200 mm to detect SecretHollowVault / adjacent cave (void d > 0) (§12.3)
     std::int64_t prev_thick = 0;
     for (std::int64_t thick = 50; thick <= 2200; thick += 50) {
-        if (sample_along(dist + thick) < 0) {
+        if (sample_along(dist + thick) > 0) {
             std::int64_t lo = prev_thick;
             std::int64_t hi = thick;
             while (hi - lo > 1LL) {
                 const std::int64_t mid = lo + (hi - lo) / 2LL;
-                if (sample_along(dist + mid) < 0) {
+                if (sample_along(dist + mid) > 0) {
                     hi = mid;
                 } else {
                     lo = mid;
@@ -638,7 +637,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
         const std::int64_t len = static_cast<std::int64_t>(isqrt64(len2));
         out_len = len;
         if (len <= 0) return Vec3Mm{0, 65536, 0};
-        return Vec3Mm{(-dx * 65536LL) / len, (-dy * 65536LL) / len, (-dz * 65536LL) / len};
+        return Vec3Mm{(dx * 65536LL) / len, (dy * 65536LL) / len, (dz * 65536LL) / len};
     };
 
     auto eval_sdf_submm_um = [&](Vec3Mm p_um, Vec3Mm& out_n_q16) -> std::int64_t {
@@ -653,7 +652,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
             const std::int64_t fy = p_um.y - p_mm.y * 1000LL;
             const std::int64_t fz = p_um.z - p_mm.z * 1000LL;
             const std::int64_t dot_n_f = (out_n_q16.x * fx + out_n_q16.y * fy + out_n_q16.z * fz) / 65536LL;
-            d_um -= dot_n_f;
+            d_um += dot_n_f;
         }
         return d_um;
     };
@@ -863,7 +862,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                     const Vec3Mm ctr_mm{floor_div(pos_um[i].x, 1000LL), floor_div(pos_um[i].y, 1000LL),
                                         floor_div(pos_um[i].z, 1000LL)};
                     const std::int64_t d_coarse_mm = sdf_mm_fn(ctr_mm);
-                    if (d_coarse_mm + max_support_mm + 2LL > 0) {
+                    if (d_coarse_mm - max_support_mm - 2LL < 0) {
                         Vec3Mm n_ctr{};
                         const std::int64_t d_ctr_raw_um = eval_sdf_submm_um(pos_um[i], n_ctr);
                         std::int64_t support_um = 0;
@@ -874,7 +873,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                                           std::llabs(n_ctr.z) * rz_mm) *
                                          1000LL / 65536LL;
                         }
-                        const std::int64_t pen_ctr_um = d_ctr_raw_um + support_um;
+                        const std::int64_t pen_ctr_um = support_um - d_ctr_raw_um;
                         if (pen_ctr_um > 0) {
                             pos_um[i].x += math::mul_q16(n_ctr.x, pen_ctr_um);
                             pos_um[i].y += math::mul_q16(n_ctr.y, pen_ctr_um);
@@ -890,9 +889,9 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                     const Vec3Mm bot_um{pos_um[i].x, pos_um[i].y - ry_mm * 1000LL, pos_um[i].z};
                     const Vec3Mm bot_mm{floor_div(bot_um.x, 1000LL), floor_div(bot_um.y, 1000LL),
                                         floor_div(bot_um.z, 1000LL)};
-                    if (sdf_mm_fn(bot_mm) + 2LL > 0) {
+                    if (sdf_mm_fn(bot_mm) - 2LL < 0) {
                         Vec3Mm n_bot{};
-                        const std::int64_t pen_bot_um = eval_sdf_submm_um(bot_um, n_bot);
+                        const std::int64_t pen_bot_um = -eval_sdf_submm_um(bot_um, n_bot);
                         if (pen_bot_um > 0) {
                             pos_um[i].x += math::mul_q16(n_bot.x, pen_bot_um);
                             pos_um[i].y += math::mul_q16(n_bot.y, pen_bot_um);

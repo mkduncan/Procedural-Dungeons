@@ -69,24 +69,24 @@ void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int3
     }
 }
 
-RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, std::int32_t dt_ms) {
+RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, std::int32_t dt_ticks) {
     RockMechanicsStepReport rep{};
-    const std::int64_t eff_dt_ms = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(dt_ms));
+    const std::int64_t eff_dt_ticks = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(dt_ticks));
 
     // 1. Tectonic Fault Strain Accumulation & MicroTremor Events (§5.3, AP3-A1)
-    // Scale strain rate by gameplay.seismic_rate_u16 (32768 == 1.0x nominal) and dt_ms (50 ms = 1 nominal tick).
+    // Scale strain rate by gameplay.seismic_rate_u16 (32768 == 1.0x nominal) and dt_ticks (6,000 ticks = 20 Hz step).
     const std::int64_t seismic_scale_q16 =
         std::max<std::int64_t>(0LL, static_cast<std::int64_t>(w.Omega.rules.gameplay.seismic_rate_u16) * 2LL);
     for (auto& fs : w.Rho.fault_strains) {
         if (fs.threshold_q16 <= 0) fs.threshold_q16 = 65536LL;
-        // Deterministic per-fault strain increment per nominal 50 ms tick derived from world_key + fault_id
+        // Deterministic per-fault strain increment per nominal 6,000-tick step derived from world_key + fault_id
         std::array<std::uint8_t, 16> fscope{};
         encode_stable_id_le(fscope.data(), fs.fault_id);
         const auto fst = derive_philox_stream(w.Omega.world_key, "ISLWE/GEO/STRAIN", fscope, 0u);
         const auto fw = philox4x32_10(fst.counter, fst.key);
-        const std::int64_t base_rate_q16 = 48LL + static_cast<std::int64_t>(fw[0] % 97u); // ~48..144 / 65536 per 50 ms
-        const std::int64_t per_50ms_q16 = math::mul_q16(base_rate_q16, seismic_scale_q16);
-        const std::int64_t inc_q16 = (per_50ms_q16 * eff_dt_ms) / 50LL;
+        const std::int64_t base_rate_q16 = 48LL + static_cast<std::int64_t>(fw[0] % 97u); // ~48..144 / 65536 per 6000 ticks
+        const std::int64_t per_step_q16 = math::mul_q16(base_rate_q16, seismic_scale_q16);
+        const std::int64_t inc_q16 = (per_step_q16 * eff_dt_ticks) / kEnvStepTicks20Hz;
         fs.accumulated_strain_q16 += inc_q16;
         int tremor_iters = 0;
         while (fs.accumulated_strain_q16 >= fs.threshold_q16 && tremor_iters < 64) {

@@ -55,20 +55,20 @@ inline const std::array<GoodDef, 18> kGoods = {{
     {17, "good.crystal_shard", 95, 500},
 }};
 
-// §11.3 Exact 12 Gram-Balanced Production Recipes
+// §11.3 Exact 12 Gram-Balanced Production Recipes (120 kHz durations)
 inline const std::array<RecipeDef, 12> kRecipes = {{
-    {0, "recipe.cultivate_rations", {{{0, 1}, {1, 2}, {0, 0}}}, 2, {{{2, 3}, {0, 0}}}, 1, 500, 0, 40'000},
-    {1, "recipe.compost_substrate", {{{4, 2}, {0, 1}, {0, 0}}}, 2, {{{1, 4}, {0, 0}}}, 1, 0, 0, 20'000},
-    {2, "recipe.smelt_iron", {{{6, 2}, {5, 1}, {0, 0}}}, 2, {{{8, 2}, {7, 6}}}, 2, 0, 1000, 30'000},
-    {3, "recipe.smelt_iron_charcoal", {{{6, 2}, {3, 1}, {0, 0}}}, 2, {{{8, 1}, {7, 12}}}, 2, 1000, 1000, 35'000},
-    {4, "recipe.refine_steel", {{{8, 1}, {5, 1}, {0, 0}}}, 2, {{{9, 1}, {7, 2}}}, 2, 0, 1000, 35'000},
-    {5, "recipe.forge_tools", {{{8, 1}, {3, 1}, {0, 0}}}, 2, {{{11, 2}, {4, 2}}}, 2, 0, 0, 25'000},
-    {6, "recipe.forge_pitons", {{{9, 1}, {0, 0}, {0, 0}}}, 1, {{{13, 4}, {0, 0}}}, 1, 0, 0, 18'000},
-    {7, "recipe.braid_rope", {{{1, 3}, {0, 0}, {0, 0}}}, 1, {{{14, 1}, {4, 1}}}, 2, 0, 0, 16'000},
-    {8, "recipe.press_lamp_oil", {{{2, 2}, {0, 0}, {0, 0}}}, 1, {{{10, 1}, {1, 1}}}, 2, 0, 0, 20'000},
-    {9, "recipe.extract_sulfur", {{{6, 1}, {0, 0}, {0, 0}}}, 1, {{{15, 2}, {7, 4}}}, 2, 0, 0, 24'000},
-    {10, "recipe.brew_medicine", {{{2, 1}, {15, 1}, {17, 1}}}, 3, {{{16, 4}, {7, 1}}}, 2, 0, 0, 32'000},
-    {11, "recipe.salvage_broken_tool", {{{12, 1}, {0, 0}, {0, 0}}}, 1, {{{8, 1}, {4, 1}}}, 2, 0, 0, 12'000},
+    {0, "recipe.cultivate_rations", {{{0, 1}, {1, 2}, {0, 0}}}, 2, {{{2, 3}, {0, 0}}}, 1, 500, 0, 4'800'000},
+    {1, "recipe.compost_substrate", {{{4, 2}, {0, 1}, {0, 0}}}, 2, {{{1, 4}, {0, 0}}}, 1, 0, 0, 2'400'000},
+    {2, "recipe.smelt_iron", {{{6, 2}, {5, 1}, {0, 0}}}, 2, {{{8, 2}, {7, 6}}}, 2, 0, 1000, 3'600'000},
+    {3, "recipe.smelt_iron_charcoal", {{{6, 2}, {3, 1}, {0, 0}}}, 2, {{{8, 1}, {7, 12}}}, 2, 1000, 1000, 4'200'000},
+    {4, "recipe.refine_steel", {{{8, 1}, {5, 1}, {0, 0}}}, 2, {{{9, 1}, {7, 2}}}, 2, 0, 1000, 4'200'000},
+    {5, "recipe.forge_tools", {{{8, 1}, {3, 1}, {0, 0}}}, 2, {{{11, 2}, {4, 2}}}, 2, 0, 0, 3'000'000},
+    {6, "recipe.forge_pitons", {{{9, 1}, {0, 0}, {0, 0}}}, 1, {{{13, 4}, {0, 0}}}, 1, 0, 0, 2'160'000},
+    {7, "recipe.braid_rope", {{{1, 3}, {0, 0}, {0, 0}}}, 1, {{{14, 1}, {4, 1}}}, 2, 0, 0, 1'920'000},
+    {8, "recipe.press_lamp_oil", {{{2, 2}, {0, 0}, {0, 0}}}, 1, {{{10, 1}, {1, 1}}}, 2, 0, 0, 2'400'000},
+    {9, "recipe.extract_sulfur", {{{6, 1}, {0, 0}, {0, 0}}}, 1, {{{15, 2}, {7, 4}}}, 2, 0, 0, 2'880'000},
+    {10, "recipe.brew_medicine", {{{2, 1}, {15, 1}, {17, 1}}}, 3, {{{16, 4}, {7, 1}}}, 2, 0, 0, 3'840'000},
+    {11, "recipe.salvage_broken_tool", {{{12, 1}, {0, 0}, {0, 0}}}, 1, {{{8, 1}, {4, 1}}}, 2, 0, 0, 1'440'000},
 }};
 
 inline std::int64_t sum_hold_goods_g(const world::HoldStockpile& h) noexcept {
@@ -216,7 +216,7 @@ bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::siz
     cv.to_hold = dst.hold_id;
     cv.good_id = good_id;
     cv.units = units;
-    cv.remaining_ticks = hops * 1'000LL;
+    cv.remaining_ticks = hops * kWorldTicksPerSecond;
     cv.current_chunk = src.chunk;
     cv.route = std::move(route);
     cv.route_index = 0u;
@@ -263,16 +263,16 @@ void emit_rumor(world::World& w, StableId origin_agent, StableId origin_faction,
     pkt.chunk = origin_chunk;
     pkt.target_chunk = target_chunk;
     pkt.hops = 0;
-    pkt.transit_ticks_remaining = std::max<std::int64_t>(1LL, dist) * 500LL; // Finite physical travel time (AP1-A1)
+    pkt.transit_ticks_remaining = std::max<std::int64_t>(1LL, dist) * 60'000LL; // Finite physical travel time (500 ms)
     pkt.confidence_q16 = 65536;
     pkt.emitted_at = w.Omega.now;
     w.Kappa.in_flight_rumors.push_back(std::move(pkt));
 }
 
-void step_epistemic_rumors(world::World& w, std::int64_t dt_ms) {
-    if (dt_ms <= 0 || w.Kappa.in_flight_rumors.empty()) return;
+void step_epistemic_rumors(world::World& w, std::int64_t dt_ticks) {
+    if (dt_ticks <= 0 || w.Kappa.in_flight_rumors.empty()) return;
     for (auto it = w.Kappa.in_flight_rumors.begin(); it != w.Kappa.in_flight_rumors.end();) {
-        it->transit_ticks_remaining -= dt_ms;
+        it->transit_ticks_remaining -= dt_ticks;
         if (it->transit_ticks_remaining <= 0) {
             const std::int32_t next_hops = it->hops + 1;
             const std::int32_t next_conf = std::max<std::int32_t>(16384, it->confidence_q16 - 8192 * next_hops);
@@ -314,7 +314,7 @@ bool schedule_hold_expedition(world::World& w, std::size_t hold_index, std::vect
     ex.filed_route = std::move(route);
     ex.departed_at = w.Omega.now;
     ex.expected_return = WorldTime{w.Omega.now.ticks + duration_ticks};
-    ex.grace_ticks = std::max<std::int64_t>(5'000LL, duration_ticks / 4LL);
+    ex.grace_ticks = std::max<std::int64_t>(600'000LL, duration_ticks / 4LL);
     for (const auto& ent : w.E.entities) {
         if (ent.kind == world::EntityKind::Npc) {
             bool matches_faction = false;
@@ -705,8 +705,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     }
 }
 
-void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
-    if (dt_ms <= 0 || w.Lambda.regions.empty()) return;
+void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    if (dt_ticks <= 0 || w.Lambda.regions.empty()) return;
     // Zero solar photosynthesis; exact integer biomass ledger + DepthRegime filtering + bounded predators (AP1-B14,
     // AP4-A7, AP4-E8)
     std::vector<world::RegionEcology*> regs;
@@ -716,7 +716,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         regs.push_back(&reg);
     }
 
-    auto update_region = [dt_ms, &regs](std::size_t idx) {
+    auto update_region = [dt_ticks, &regs](std::size_t idx) {
         auto& reg = *regs[idx];
         const std::uint8_t regime =
             static_cast<std::uint8_t>(generation::geology::depth_regime_from_y_mm(reg.region_chunk.y * kChunkExtentMm));
@@ -726,7 +726,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         };
 
         const std::int64_t e_in = reg.e_sulfide_iron + reg.e_serpentinization_h2 + reg.e_radiolysis + reg.e_detritus;
-        const std::int64_t prod_gain = (e_in > 0) ? ((e_in * dt_ms) / 100'000LL) : 0LL;
+        const std::int64_t prod_gain = (e_in > 0) ? ((e_in * dt_ticks) / 12'000'000LL) : 0LL;
 
         // 1. Trophic 0 producers (indices 0..3): grow strictly in eligible DepthRegimes; overflow/remainder -> detritus
         // sink
@@ -756,7 +756,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         for (int i = 4; i < 8; ++i)
             if (is_eligible(i)) ++elig_t1;
         const std::int64_t graze_total =
-            (elig_t1 > 0 && t0_sum > 0) ? std::min(t0_sum / 100LL, (t0_sum * dt_ms) / 500'000LL) : 0LL;
+            (elig_t1 > 0 && t0_sum > 0) ? std::min(t0_sum / 100LL, (t0_sum * dt_ticks) / 60'000'000LL) : 0LL;
         if (graze_total > 0) {
             std::int64_t rem = graze_total;
             for (std::size_t i = 0; i < 4u && rem > 0; ++i) {
@@ -782,7 +782,7 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
         for (int i = 8; i < 12; ++i)
             if (is_eligible(i)) ++elig_t2;
         const std::int64_t pred_total =
-            (elig_t2 > 0 && t1_sum > 0) ? std::min(t1_sum / 100LL, (t1_sum * dt_ms) / 600'000LL) : 0LL;
+            (elig_t2 > 0 && t1_sum > 0) ? std::min(t1_sum / 100LL, (t1_sum * dt_ticks) / 72'000'000LL) : 0LL;
         if (pred_total > 0) {
             std::int64_t rem = pred_total;
             for (std::size_t i = 4u; i < 8u && rem > 0; ++i) {
@@ -808,12 +808,12 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
             if (reg.biomass_mg[s] <= 0) continue;
             std::int64_t mort = 0;
             if (!is_eligible(static_cast<int>(s))) {
-                mort = std::max<std::int64_t>(1LL, (reg.biomass_mg[s] * dt_ms) / 100'000LL);
+                mort = std::max<std::int64_t>(1LL, (reg.biomass_mg[s] * dt_ticks) / 12'000'000LL);
             } else if (s >= 8u) {
                 // Predators experience proportional basal respiration so steady-state biomass stays strictly bounded
-                mort = (reg.biomass_mg[s] * dt_ms) / 400'000LL;
+                mort = (reg.biomass_mg[s] * dt_ticks) / 48'000'000LL;
             } else if (s >= 4u) {
-                mort = (reg.biomass_mg[s] * dt_ms) / 1'200'000LL;
+                mort = (reg.biomass_mg[s] * dt_ticks) / 144'000'000LL;
             }
             mort = std::min(reg.biomass_mg[s], mort);
             if (mort > 0) {
@@ -831,12 +831,12 @@ void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
     }
 }
 
-void step_economy(world::World& w, std::int32_t dt_ms) {
-    if (dt_ms <= 0) return;
+void step_economy(world::World& w, std::int32_t dt_ticks) {
+    if (dt_ticks <= 0) return;
 
     // 1. Advance queued duration_ticks recipe jobs conserving 100% mass across Xi + Hcal (AP4-A8)
     for (auto it = w.Xi.active_jobs.begin(); it != w.Xi.active_jobs.end();) {
-        it->remaining_ticks -= dt_ms;
+        it->remaining_ticks -= dt_ticks;
         if (it->remaining_ticks <= 0) {
             if (it->recipe_id < kRecipes.size()) {
                 credit_recipe_completion(w, it->hold_index, kRecipes[it->recipe_id]);
@@ -848,7 +848,7 @@ void step_economy(world::World& w, std::int32_t dt_ms) {
     }
 
     // 2. Causally dispatch physical trade caravans between holds with culture primary-good surplus/deficit (AP4-C3)
-    if (w.Xi.holds.size() >= 2u && w.Xi.caravans.size() < 4u && (w.Omega.now.ticks % 2'000LL) == 0LL) {
+    if (w.Xi.holds.size() >= 2u && w.Xi.caravans.size() < 4u && (w.Omega.now.ticks % 240'000LL) == 0LL) {
         for (std::size_t src_i = 0; src_i < w.Xi.holds.size() && w.Xi.caravans.size() < 4u; ++src_i) {
             world::CultureId cult = world::CultureId::Delver;
             for (const auto& f : w.Sigma.factions) {
@@ -872,10 +872,11 @@ void step_economy(world::World& w, std::int32_t dt_ms) {
 
     // 3. Advance physical caravans step-by-step along route chunks; return cargo if destination is missing (AP4-C3)
     for (auto it = w.Xi.caravans.begin(); it != w.Xi.caravans.end();) {
-        it->remaining_ticks -= dt_ms;
+        it->remaining_ticks -= dt_ticks;
         if (!it->route.empty()) {
             const std::size_t max_idx = it->route.size() - 1u;
-            const std::int64_t total_t = std::max<std::int64_t>(1'000LL, static_cast<std::int64_t>(max_idx) * 1'000LL);
+            const std::int64_t total_t =
+                std::max<std::int64_t>(kWorldTicksPerSecond, static_cast<std::int64_t>(max_idx) * kWorldTicksPerSecond);
             const std::int64_t elapsed = std::clamp<std::int64_t>(total_t - it->remaining_ticks, 0LL, total_t);
             const std::size_t step_idx = std::min<std::size_t>(
                 max_idx, static_cast<std::size_t>((elapsed * static_cast<std::int64_t>(max_idx)) / total_t));
@@ -907,7 +908,7 @@ void step_economy(world::World& w, std::int32_t dt_ms) {
                 it->route_index = 0u;
                 const std::int64_t hops =
                     std::max<std::int64_t>(1LL, static_cast<std::int64_t>(it->route.size()) - 1LL);
-                it->remaining_ticks = hops * 1'000LL;
+                it->remaining_ticks = hops * kWorldTicksPerSecond;
                 ++it;
                 continue;
             }
@@ -1052,7 +1053,7 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
             rescue.hold_id = ex.hold_id;
             rescue.filed_route = ex.filed_route;
             rescue.departed_at = w.Omega.now;
-            rescue.expected_return = WorldTime{w.Omega.now.ticks + 300'000};
+            rescue.expected_return = WorldTime{w.Omega.now.ticks + 36'000'000LL};
             ex.rescue_charter_id = rescue.charter_id;
 
             std::array<std::uint8_t, 16> rid_buf{};
@@ -1271,9 +1272,9 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
     return true;
 }
 
-void step_world_tick(world::World& w, std::int64_t dt_ms, JobSystem* jobs) {
+void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
     ScopedDeterministicFp fp_guard;
-    const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ms, 0LL, 1'000'000LL));
+    const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ticks, 0LL, 120'000'000LL));
     step_hydrology(w, step_i32);
     step_flash_flood_grids(w, step_i32, jobs);
     step_acid_mine_drainage(w, step_i32, jobs);
@@ -1283,9 +1284,9 @@ void step_world_tick(world::World& w, std::int64_t dt_ms, JobSystem* jobs) {
     (void)structure::step_rock_mechanics(w, jobs, step_i32);
     step_ecology(w, step_i32, jobs);
     step_economy(w, step_i32);
-    step_epistemic_rumors(w, dt_ms);
-    // Advance authoritative world clock at the deterministic tick barrier (§4.2, AP2-C20, AP4-B9)
-    w.Omega.now.ticks += dt_ms;
+    step_epistemic_rumors(w, dt_ticks);
+    // Advance authoritative world clock at the deterministic 120 kHz tick barrier (§3.1, §4.2)
+    w.Omega.now.ticks += dt_ticks;
     (void)step_expeditions_and_rescues(w);
 }
 
@@ -2006,35 +2007,34 @@ void ClockSession::record_and_apply(world::World& w, RecordedCommand cmd) {
     ++replay_cursor_;
 }
 
-std::uint32_t ClockSession::advance_real_time_with_callback(world::World& w, std::int32_t elapsed_ms,
+std::uint32_t ClockSession::advance_real_time_with_callback(world::World& w, std::int64_t elapsed_ticks,
                                                             const std::function<void(std::int32_t)>& pre_step_cb,
                                                             JobSystem* jobs, std::uint32_t max_steps_per_call) {
-    const std::int32_t clamped_elapsed = std::max<std::int32_t>(0, elapsed_ms);
-    const std::int64_t cap_ms =
-        static_cast<std::int64_t>(std::max(1u, max_steps_per_call)) * static_cast<std::int64_t>(fixed_step_ms_);
-    accumulator_ms_ = static_cast<std::int32_t>(
-        std::min<std::int64_t>(static_cast<std::int64_t>(accumulator_ms_) + clamped_elapsed, cap_ms));
+    const std::int64_t clamped_elapsed = std::max<std::int64_t>(0LL, elapsed_ticks);
+    const std::int64_t cap_ticks =
+        static_cast<std::int64_t>(std::max(1u, max_steps_per_call)) * static_cast<std::int64_t>(fixed_step_ticks_);
+    accumulator_ticks_ = std::min<std::int64_t>(accumulator_ticks_ + clamped_elapsed, cap_ticks);
     std::uint32_t steps = 0;
-    while (accumulator_ms_ >= fixed_step_ms_ && steps < max_steps_per_call) {
-        if (pre_step_cb) pre_step_cb(fixed_step_ms_);
-        step_world_tick(w, fixed_step_ms_, jobs);
-        accumulator_ms_ -= fixed_step_ms_;
+    while (accumulator_ticks_ >= fixed_step_ticks_ && steps < max_steps_per_call) {
+        if (pre_step_cb) pre_step_cb(fixed_step_ticks_);
+        step_world_tick(w, fixed_step_ticks_, jobs);
+        accumulator_ticks_ -= fixed_step_ticks_;
         ++steps;
         ++total_steps_;
     }
     return steps;
 }
 
-std::uint32_t ClockSession::advance_real_time(world::World& w, std::int32_t elapsed_ms, JobSystem* jobs,
+std::uint32_t ClockSession::advance_real_time(world::World& w, std::int64_t elapsed_ticks, JobSystem* jobs,
                                               std::uint32_t max_steps_per_call) {
-    return advance_real_time_with_callback(w, elapsed_ms, {}, jobs, max_steps_per_call);
+    return advance_real_time_with_callback(w, elapsed_ticks, {}, jobs, max_steps_per_call);
 }
 
-void ClockSession::advance_turn(world::World& w, std::int32_t turn_ms, JobSystem* jobs) {
-    const std::int32_t total = std::max<std::int32_t>(fixed_step_ms_, turn_ms);
-    std::int32_t rem = total;
+void ClockSession::advance_turn(world::World& w, std::int64_t turn_ticks, JobSystem* jobs) {
+    const std::int64_t total = std::max<std::int64_t>(fixed_step_ticks_, turn_ticks);
+    std::int64_t rem = total;
     while (rem > 0) {
-        const std::int32_t dt = std::min(rem, fixed_step_ms_);
+        const std::int64_t dt = std::min<std::int64_t>(rem, fixed_step_ticks_);
         step_world_tick(w, dt, jobs);
         rem -= dt;
         ++total_steps_;
@@ -2047,8 +2047,7 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
         while (replay_cursor_ < replay_log_.size() && replay_log_[replay_cursor_].at_tick.ticks <= w.Omega.now.ticks) {
             apply_recorded_command(w, replay_log_[replay_cursor_++]);
         }
-        const std::int32_t dt =
-            static_cast<std::int32_t>(std::min<std::int64_t>(fixed_step_ms_, target_tick.ticks - w.Omega.now.ticks));
+        const std::int64_t dt = std::min<std::int64_t>(fixed_step_ticks_, target_tick.ticks - w.Omega.now.ticks);
         step_world_tick(w, dt, jobs);
         ++steps;
         ++total_steps_;
@@ -2061,11 +2060,11 @@ std::uint32_t ClockSession::advance_replay_to(world::World& w, WorldTime target_
 
 std::string ReplaySession::to_canonical_json_checksummed(Blake3Hash* out_session_hash) const {
     JsonValue payload = JsonValue::object();
-    payload["format"] = "ISLWE-REPLAY-V2";
+    payload["format"] = "ISLWE-REPLAY-V3";
     payload["master_seed_hex"] = hex_encode(master_seed);
     payload["preset_id"] = preset_id;
     payload["history_years"] = static_cast<std::int64_t>(history_years);
-    payload["fixed_step_ms"] = static_cast<std::int64_t>(fixed_step_ms);
+    payload["fixed_step_ticks"] = static_cast<std::int64_t>(fixed_step_ticks);
     payload["end_tick"] = end_tick.ticks;
     payload["identity_hash"] = hex_encode(identity_hash);
     payload["gameplay_hash"] = hex_encode(gameplay_hash);
@@ -2118,14 +2117,13 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     if (!parsed) return std::unexpected(parsed.error());
     if (!parsed->is_object()) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "replay root must be JSON object", "ReplaySession::from_json_verified"});
+            Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "replay root must be JSON object"});
     }
     const auto& root = parsed->as_object();
     auto it_pay = root.find("payload");
     auto it_sig = root.find("session_blake3");
     if (it_pay == root.end() || !it_pay->second.is_object() || it_sig == root.end() || !it_sig->second.is_string()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "missing replay payload or session_blake3",
-                                     "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "missing replay payload or session_blake3"});
     }
 
     const std::string canonical_payload = it_pay->second.to_canonical_json();
@@ -2133,15 +2131,19 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     auto exp_sig_bytes = hex_decode(it_sig->second.as_string());
     if (!exp_sig_bytes || exp_sig_bytes->size() != 32u ||
         !std::equal(actual_sig.begin(), actual_sig.end(), exp_sig_bytes->begin())) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "replay session_blake3 integrity check failed",
-                                     "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "ReplaySession::from_json_verified", "replay session_blake3 integrity check failed"});
     }
 
     const auto& p = it_pay->second.as_object();
     auto it_fmt = p.find("format");
-    if (it_fmt == p.end() || !it_fmt->second.is_string() || it_fmt->second.as_string() != "ISLWE-REPLAY-V2") {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported replay format version",
-                                     "ReplaySession::from_json_verified"});
+    if (it_fmt == p.end() || !it_fmt->second.is_string()) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "unsupported replay format version"});
+    }
+    const std::string& fmt = it_fmt->second.as_string();
+    const bool is_v3 = (fmt == "ISLWE-REPLAY-V3");
+    const bool is_v2 = (fmt == "ISLWE-REPLAY-V2");
+    if (!is_v3 && !is_v2) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "unsupported replay format version"});
     }
 
     auto decode_hash32 = [&](const char* key, Blake3Hash& dst) -> bool {
@@ -2157,12 +2159,12 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     auto it_seed = p.find("master_seed_hex");
     if (it_seed == p.end() || !it_seed->second.is_string()) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "missing master_seed_hex", "ReplaySession::from_json_verified"});
+            Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "missing master_seed_hex"});
     }
     auto seed_bytes = hex_decode(it_seed->second.as_string());
     if (!seed_bytes || seed_bytes->size() != 16u) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "invalid master_seed_hex", "ReplaySession::from_json_verified"});
+            Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid master_seed_hex"});
     }
     std::copy(seed_bytes->begin(), seed_bytes->end(), s.master_seed.begin());
 
@@ -2170,7 +2172,7 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     if (it_preset != p.end()) {
         if (!it_preset->second.is_string()) {
             return std::unexpected(
-                Error{FailureKind::SchemaFailure, "preset_id must be a string", "ReplaySession::from_json_verified"});
+                Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "preset_id must be a string"});
         }
         s.preset_id = it_preset->second.as_string();
     } else {
@@ -2185,75 +2187,79 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             return true;
         }
         if (!it->second.is_int()) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, std::string(key) + " must be an integer",
-                                         "ReplaySession::from_json_verified"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", std::string(key) + " must be an integer"});
         }
         const std::int64_t v = it->second.as_int();
         if (v < lo || v > hi) {
-            return std::unexpected(Error{FailureKind::ParserBoundFailure, std::string(key) + " out of allowed bounds",
-                                         "ReplaySession::from_json_verified"});
+            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", std::string(key) + " out of allowed bounds"});
         }
         out_val = v;
         return true;
     };
 
-    static constexpr std::int64_t kMaxReplayEndTick = 86'400'000LL; // 24 h of simulated ticks (1 tick = 1 ms)
+    static constexpr std::int64_t kMaxReplayEndTick = 10'368'000'000LL; // 24 h at 120 kHz
     static constexpr std::int64_t kMaxReplaySteps = 1'000'000LL;
     static constexpr std::size_t kMaxReplayCommands = 100'000u;
     static constexpr std::size_t kMaxReplayCheckpoints = 10'000u;
 
-    std::int64_t hist_v = 200, step_v = 50, end_v = 0;
+    std::int64_t hist_v = 200;
+    std::int64_t step_v = kEnvStepTicks20Hz;
+    std::int64_t end_v = 0;
     if (auto r = read_bounded_int("history_years", 200, 1, 5000, hist_v); !r) return std::unexpected(r.error());
-    if (auto r = read_bounded_int("fixed_step_ms", 50, 1, 10000, step_v); !r) return std::unexpected(r.error());
-    if (auto r = read_bounded_int("end_tick", 0, 0, kMaxReplayEndTick, end_v); !r) return std::unexpected(r.error());
+    if (is_v3) {
+        if (auto r = read_bounded_int("fixed_step_ticks", kEnvStepTicks20Hz, 120, 1'200'000, step_v); !r)
+            return std::unexpected(r.error());
+        if (auto r = read_bounded_int("end_tick", 0, 0, kMaxReplayEndTick, end_v); !r)
+            return std::unexpected(r.error());
+    } else {
+        std::int64_t step_ms = 50, end_ms = 0;
+        if (auto r = read_bounded_int("fixed_step_ms", 50, 1, 10000, step_ms); !r) return std::unexpected(r.error());
+        if (auto r = read_bounded_int("end_tick", 0, 0, 86'400'000LL, end_ms); !r) return std::unexpected(r.error());
+        step_v = step_ms * kTicksPerMillisecond;
+        end_v = end_ms * kTicksPerMillisecond;
+    }
     if (end_v / step_v > kMaxReplaySteps) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure,
-                                     "replay step count (end_tick / fixed_step_ms) exceeds limit",
-                                     "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
+                                     "replay step count (end_tick / fixed_step_ticks) exceeds limit"});
     }
     s.history_years = static_cast<std::uint32_t>(hist_v);
-    s.fixed_step_ms = static_cast<std::int32_t>(step_v);
+    s.fixed_step_ticks = static_cast<std::int32_t>(step_v);
     s.end_tick = WorldTime{end_v};
 
     if (!decode_hash32("identity_hash", s.identity_hash) || !decode_hash32("gameplay_hash", s.gameplay_hash) ||
         !decode_hash32("expected_final_hash", s.expected_final_hash)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay verification hashes",
-                                     "ReplaySession::from_json_verified"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid replay verification hashes"});
     }
 
     if (auto it_cmds = p.find("commands"); it_cmds != p.end()) {
         if (!it_cmds->second.is_array()) {
             return std::unexpected(
-                Error{FailureKind::SchemaFailure, "commands must be an array", "ReplaySession::from_json_verified"});
+                Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "commands must be an array"});
         }
         const auto& arr = it_cmds->second.as_array();
         if (arr.size() > kMaxReplayCommands) {
-            return std::unexpected(Error{FailureKind::ParserBoundFailure, "replay commands exceed limit",
-                                         "ReplaySession::from_json_verified"});
+            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "replay commands exceed limit"});
         }
         s.commands.reserve(arr.size());
         for (const auto& item : arr) {
             if (!item.is_object()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "replay command entry must be object",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "replay command entry must be object"});
             }
             const auto& co = item.as_object();
             RecordedCommand rc{};
             auto it_t = co.find("at_tick");
             if (it_t != co.end() && !it_t->second.is_int()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "command at_tick must be int",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "command at_tick must be int"});
             }
-            const std::int64_t cmd_tick = (it_t != co.end()) ? it_t->second.as_int(0) : 0;
-            if (cmd_tick < 0 || cmd_tick > s.end_tick.ticks) {
-                return std::unexpected(Error{FailureKind::ParserBoundFailure, "command at_tick out of range",
-                                             "ReplaySession::from_json_verified"});
+            const std::int64_t raw_cmd_tick = (it_t != co.end()) ? it_t->second.as_int(0) : 0;
+            if (raw_cmd_tick < 0 || raw_cmd_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
+                return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "command at_tick out of range"});
             }
+            const std::int64_t cmd_tick = is_v3 ? raw_cmd_tick : (raw_cmd_tick * kTicksPerMillisecond);
             rc.at_tick = WorldTime{cmd_tick};
             auto it_ty = co.find("type");
             if (it_ty == co.end() || !it_ty->second.is_string() || it_ty->second.as_string().empty()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "command type must be non-empty string",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "command type must be non-empty string"});
             }
             rc.command_type = it_ty->second.as_string();
             rc.arg0 = co.count("arg0") ? co.at("arg0").as_int(0) : 0;
@@ -2265,8 +2271,7 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
             rc.chunk.z = co.count("cz") ? co.at("cz").as_int(0) : 0;
             if (auto it_tag = co.find("tag"); it_tag != co.end()) {
                 if (!it_tag->second.is_string()) {
-                    return std::unexpected(Error{FailureKind::SchemaFailure, "command tag must be string",
-                                                 "ReplaySession::from_json_verified"});
+                    return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "command tag must be string"});
                 }
                 rc.tag = it_tag->second.as_string();
             }
@@ -2276,40 +2281,35 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
     if (auto it_cps = p.find("checkpoints"); it_cps != p.end()) {
         if (!it_cps->second.is_array()) {
             return std::unexpected(
-                Error{FailureKind::SchemaFailure, "checkpoints must be an array", "ReplaySession::from_json_verified"});
+                Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "checkpoints must be an array"});
         }
         const auto& carr = it_cps->second.as_array();
         if (carr.size() > kMaxReplayCheckpoints) {
-            return std::unexpected(Error{FailureKind::ParserBoundFailure, "replay checkpoints exceed limit",
-                                         "ReplaySession::from_json_verified"});
+            return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "replay checkpoints exceed limit"});
         }
         s.checkpoints.reserve(carr.size());
         for (const auto& item : carr) {
             if (!item.is_object()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "replay checkpoint entry must be object",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "replay checkpoint entry must be object"});
             }
             const auto& cpo = item.as_object();
             auto it_h = cpo.find("state_hash");
             if (it_h == cpo.end() || !it_h->second.is_string()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid replay checkpoint hash"});
             }
             auto hb = hex_decode(it_h->second.as_string());
             if (!hb || hb->size() != 32u) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "invalid replay checkpoint hash length",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid replay checkpoint hash length"});
             }
             auto it_ct = cpo.find("at_tick");
             if (it_ct != cpo.end() && !it_ct->second.is_int()) {
-                return std::unexpected(Error{FailureKind::SchemaFailure, "checkpoint at_tick must be int",
-                                             "ReplaySession::from_json_verified"});
+                return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "checkpoint at_tick must be int"});
             }
-            const std::int64_t cp_tick = (it_ct != cpo.end()) ? it_ct->second.as_int(0) : 0;
-            if (cp_tick < 0 || cp_tick > s.end_tick.ticks) {
-                return std::unexpected(Error{FailureKind::ParserBoundFailure, "checkpoint at_tick out of range",
-                                             "ReplaySession::from_json_verified"});
+            const std::int64_t raw_cp_tick = (it_ct != cpo.end()) ? it_ct->second.as_int(0) : 0;
+            if (raw_cp_tick < 0 || raw_cp_tick > (is_v3 ? s.end_tick.ticks : (s.end_tick.ticks / kTicksPerMillisecond))) {
+                return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified", "checkpoint at_tick out of range"});
             }
+            const std::int64_t cp_tick = is_v3 ? raw_cp_tick : (raw_cp_tick * kTicksPerMillisecond);
             ReplayCheckpoint cp{};
             cp.at_tick = WorldTime{cp_tick};
             std::copy(hb->begin(), hb->end(), cp.state_hash.begin());
@@ -2334,20 +2334,17 @@ bool ReplaySession::save_to_file(const std::filesystem::path& path, Blake3Hash* 
 Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path& path) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "failed to open replay file: " + path.string(), "ReplaySession::load_from_file"});
+        return std::unexpected(Error{FailureKind::InputValidation, "ReplaySession::load_from_file", "failed to open replay file: " + path.string()});
     }
     const auto sz = ifs.tellg();
     const ParserLimits limits{};
     if (sz < 0 || static_cast<std::uint64_t>(sz) > limits.max_json_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "replay file exceeds max_json_bytes limit",
-                                     "ReplaySession::load_from_file"});
+        return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::load_from_file", "replay file exceeds max_json_bytes limit"});
     }
     std::string text(static_cast<std::size_t>(sz), '\0');
     ifs.seekg(0, std::ios::beg);
     if (!text.empty() && !ifs.read(text.data(), static_cast<std::streamsize>(text.size()))) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "failed to read replay file",
-                                     "ReplaySession::load_from_file"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "ReplaySession::load_from_file", "failed to read replay file"});
     }
     return from_json_verified(text);
 }
@@ -2374,7 +2371,7 @@ ReplayVerificationResult run_verified_replay(const ReplaySession& session) {
     world::World w = world::World::create(session.master_seed, *rules);
     run_world_genesis(w, session.history_years);
 
-    ClockSession clock(ClockDriverKind::Replay, session.fixed_step_ms);
+    ClockSession clock(ClockDriverKind::Replay, session.fixed_step_ticks);
     clock.set_replay_log(session.commands);
 
     std::vector<ReplayCheckpoint> sorted_cps = session.checkpoints;

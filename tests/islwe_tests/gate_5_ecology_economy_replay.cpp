@@ -129,30 +129,30 @@ void gate_5_ecology_economy_epistemic_realization() {
         world::World rw = world::World::create(rseed, rrules);
         simulation::run_world_genesis(rw, rrules.identity.history_years);
 
-        simulation::ClockSession recorder(simulation::ClockDriverKind::RealTime, 50);
+        simulation::ClockSession recorder(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
         std::vector<simulation::ReplayCheckpoint> cps;
         recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
-        recorder.advance_real_time(rw, 150);
+        recorder.advance_real_time(rw, 150 * kTicksPerMillisecond);
         recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
-        recorder.advance_real_time(rw, 150);
+        recorder.advance_real_time(rw, 150 * kTicksPerMillisecond);
         recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "excavate", 16000, 12000, 16000, 800,
                                                                   ChunkCoord3D{0, 0, 0}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
-        recorder.advance_real_time(rw, 100);
+        recorder.advance_real_time(rw, 100 * kTicksPerMillisecond);
         recorder.record_and_apply(rw, simulation::RecordedCommand{rw.Omega.now, "blaze", 16384, 11200, 15000, 0,
                                                                   ChunkCoord3D{0, 0, 0}, "GAS"});
         recorder.record_and_apply(rw,
                                   simulation::RecordedCommand{rw.Omega.now, "player_state", 16384, 12320, 15200,
                                                               (92LL << 16) | (1LL << 8), ChunkCoord3D{0, 0, 0}, ""});
         cps.push_back(simulation::ReplayCheckpoint{rw.Omega.now, rw.compute_authoritative_hash()});
-        recorder.advance_real_time(rw, 200);
+        recorder.advance_real_time(rw, 200 * kTicksPerMillisecond);
 
         simulation::ReplaySession sess{};
         sess.master_seed = rseed;
         sess.preset_id = "default";
         sess.history_years = rrules.identity.history_years;
-        sess.fixed_step_ms = 50;
+        sess.fixed_step_ticks = kEnvStepTicks20Hz;
         sess.end_tick = rw.Omega.now;
         sess.identity_hash = rrules.identity_hash;
         sess.gameplay_hash = rrules.gameplay_hash;
@@ -174,7 +174,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(pos != std::string::npos);
         tampered[pos + 1] = 'X';
         const auto bad_parse = simulation::ReplaySession::from_json_verified(tampered);
-        CHECK(!bad_parse.has_value() && bad_parse.error().kind == FailureKind::ChecksumFailure);
+        CHECK(!bad_parse.has_value() && bad_parse.error().kind == FailureKind::ChecksumMismatch);
 
         // Intermediate checkpoint divergence rejection: corrupt checkpoint[1] hash -> MUST fail closed.
         simulation::ReplaySession bad_cp = sess;
@@ -232,8 +232,8 @@ void gate_5_ecology_economy_epistemic_realization() {
         world::World w4 = build_multi_world();
         JobSystem pool4(4u);
         for (int t = 0; t < 30; ++t) {
-            simulation::step_world_tick(w1, 50, nullptr);
-            simulation::step_world_tick(w4, 50, &pool4);
+            simulation::step_world_tick(w1, kEnvStepTicks20Hz, nullptr);
+            simulation::step_world_tick(w4, kEnvStepTicks20Hz, &pool4);
         }
         CHECK_MSG(w1.compute_authoritative_hash() == w4.compute_authoritative_hash(),
                   "Parallel 4T step_world_tick diverged from 1T single-threaded hash!");
@@ -288,7 +288,7 @@ void gate_5_ecology_economy_epistemic_realization() {
 
     // 5.10 Fixed 20 Hz Timestep Invariance across 30 / 60 / 144 FPS Schedules + Catch-up Cap (Part A §3, AP1-B3)
     {
-        auto flat_floor_sdf = [](Vec3Mm p) noexcept -> std::int64_t { return -p.y; };
+        auto flat_floor_sdf = [](Vec3Mm p) noexcept -> std::int64_t { return p.y; };
         struct FpsRunResult {
             std::int64_t end_ticks{0};
             std::uint64_t total_steps{0};
@@ -299,7 +299,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         auto run_at_fps = [&](int fps) -> FpsRunResult {
             world::World wf = world::World::create(seed, rs);
             simulation::run_world_genesis(wf, 50u);
-            simulation::ClockSession clk(simulation::ClockDriverKind::RealTime, 50);
+            simulation::ClockSession clk(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
 
             physics::CharacterBody ch{};
             ch.pos = QuantizedWorldPoint{2000, 0, 2000};
@@ -322,9 +322,10 @@ void gate_5_ecology_economy_epistemic_realization() {
                 rem_us = tot_us % 1000u;
 
                 (void)clk.advance_real_time_with_callback(
-                    wf, el_ms,
-                    [&](std::int32_t dt_ms) {
-                        physics::PhysicsWorld::move_character(ch, in, env, flat_floor_sdf, dt_ms);
+                    wf, static_cast<std::int64_t>(el_ms) * kTicksPerMillisecond,
+                    [&](std::int64_t dt_ticks) {
+                        physics::PhysicsWorld::move_character(
+                            ch, in, env, flat_floor_sdf, static_cast<std::int32_t>(dt_ticks / kTicksPerMillisecond));
                     },
                     nullptr, 5u);
             }
@@ -335,9 +336,9 @@ void gate_5_ecology_economy_epistemic_realization() {
         const auto r30 = run_at_fps(30);
         const auto r60 = run_at_fps(60);
         const auto r144 = run_at_fps(144);
-        CHECK(r30.end_ticks == 1000 && r30.total_steps == 20u);
-        CHECK(r60.end_ticks == 1000 && r60.total_steps == 20u);
-        CHECK(r144.end_ticks == 1000 && r144.total_steps == 20u);
+        CHECK(r30.end_ticks == kWorldTicksPerSecond && r30.total_steps == 20u);
+        CHECK(r60.end_ticks == kWorldTicksPerSecond && r60.total_steps == 20u);
+        CHECK(r144.end_ticks == kWorldTicksPerSecond && r144.total_steps == 20u);
         CHECK_MSG(r30.world_hash == r60.world_hash && r60.world_hash == r144.world_hash,
                   "Authoritative world hash differed between 30/60/144 FPS schedules!");
         CHECK_MSG(r30.char_pos == r60.char_pos && r60.char_pos == r144.char_pos,
@@ -347,9 +348,9 @@ void gate_5_ecology_economy_epistemic_realization() {
 
         // Spiral-of-death catch-up cap: 5,000 ms stall executes at most 5 fixed steps and clears backlog
         world::World wcap = world::World::create(seed, rs);
-        simulation::ClockSession cap_clk(simulation::ClockDriverKind::RealTime, 50);
-        const std::uint32_t ran_steps = cap_clk.advance_real_time(wcap, 5000, nullptr, 5u);
-        CHECK(ran_steps == 5u && cap_clk.total_steps() == 5u && cap_clk.accumulator_ms() == 0);
+        simulation::ClockSession cap_clk(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
+        const std::uint32_t ran_steps = cap_clk.advance_real_time(wcap, 5000 * kTicksPerMillisecond, nullptr, 5u);
+        CHECK(ran_steps == 5u && cap_clk.total_steps() == 5u && cap_clk.accumulator_ticks() == 0);
         CHECK(cap_clk.interpolation_alpha() == 0.0f);
     }
 
@@ -372,7 +373,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         // (AP8-B3)
         world::World w_rec = world::World::create(seed, rs);
         simulation::run_world_genesis(w_rec, 100u);
-        simulation::ClockSession rclk(simulation::ClockDriverKind::RealTime, 50);
+        simulation::ClockSession rclk(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
         rclk.record_and_apply(w_rec,
                               simulation::RecordedCommand{{}, "set_tier", 4, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
         rclk.record_and_apply(
@@ -380,12 +381,12 @@ void gate_5_ecology_economy_epistemic_realization() {
         rclk.record_and_apply(w_rec,
                               simulation::RecordedCommand{{}, "shore", 1200, 0, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
         rclk.record_and_apply(w_rec, simulation::RecordedCommand{{}, "craft", 0, 8, 0, 0, ChunkCoord3D{0, 0, 0}, {}});
-        rclk.advance_real_time(w_rec, 250);
+        rclk.advance_real_time(w_rec, 250 * kTicksPerMillisecond);
         simulation::ReplaySession s_e{};
         s_e.master_seed = seed;
         s_e.preset_id = "default";
         s_e.history_years = 100u;
-        s_e.fixed_step_ms = 50;
+        s_e.fixed_step_ticks = kEnvStepTicks20Hz;
         s_e.end_tick = w_rec.Omega.now;
         s_e.identity_hash = rs.identity_hash;
         s_e.gameplay_hash = rs.gameplay_hash;
@@ -476,18 +477,18 @@ void gate_5_ecology_economy_epistemic_realization() {
                 std::int32_t duration_ticks;
             };
             constexpr std::array<ExpRecipe, 12> kSpecRecipes = {{
-                {0, "recipe.cultivate_rations", 2000, 500, 0, 40'000},
-                {1, "recipe.compost_substrate", 2000, 0, 0, 20'000},
-                {2, "recipe.smelt_iron", 8000, 0, 1000, 30'000},
-                {3, "recipe.smelt_iron_charcoal", 10000, 1000, 1000, 35'000},
-                {4, "recipe.refine_steel", 4000, 0, 1000, 35'000},
-                {5, "recipe.forge_tools", 6000, 0, 0, 25'000},
-                {6, "recipe.forge_pitons", 2000, 0, 0, 18'000},
-                {7, "recipe.braid_rope", 1500, 0, 0, 16'000},
-                {8, "recipe.press_lamp_oil", 1000, 0, 0, 20'000},
-                {9, "recipe.extract_sulfur", 3000, 0, 0, 24'000},
-                {10, "recipe.brew_medicine", 1500, 0, 0, 32'000},
-                {11, "recipe.salvage_broken_tool", 2500, 0, 0, 12'000},
+                {0, "recipe.cultivate_rations", 2000, 500, 0, 40'000 * 120},
+                {1, "recipe.compost_substrate", 2000, 0, 0, 20'000 * 120},
+                {2, "recipe.smelt_iron", 8000, 0, 1000, 30'000 * 120},
+                {3, "recipe.smelt_iron_charcoal", 10000, 1000, 1000, 35'000 * 120},
+                {4, "recipe.refine_steel", 4000, 0, 1000, 35'000 * 120},
+                {5, "recipe.forge_tools", 6000, 0, 0, 25'000 * 120},
+                {6, "recipe.forge_pitons", 2000, 0, 0, 18'000 * 120},
+                {7, "recipe.braid_rope", 1500, 0, 0, 16'000 * 120},
+                {8, "recipe.press_lamp_oil", 1000, 0, 0, 20'000 * 120},
+                {9, "recipe.extract_sulfur", 3000, 0, 0, 24'000 * 120},
+                {10, "recipe.brew_medicine", 1500, 0, 0, 32'000 * 120},
+                {11, "recipe.salvage_broken_tool", 2500, 0, 0, 12'000 * 120},
             }};
             for (std::size_t i = 0; i < 12u; ++i) {
                 std::int64_t in_g = 0, out_g = 0;
@@ -541,10 +542,10 @@ void gate_5_ecology_economy_epistemic_realization() {
         const std::size_t f2_beliefs_0 = w_long.Kappa.faction_knowledge[f2_id].beliefs.size();
         simulation::emit_rumor(w_long, w_long.E.entities[1].id, f0_id, f2_id, ChunkCoord3D{0, 0, 0},
                                ChunkCoord3D{2, 0, 1}, "Chokedamp pocket spreading in south gallery");
-        simulation::step_epistemic_rumors(w_long, 100); // Dist=3 -> 1500 ms transit; NOT arrived yet!
+        simulation::step_epistemic_rumors(w_long, 12'000); // Dist=3 -> 1500 ms transit; NOT arrived yet!
         CHECK_MSG(w_long.Kappa.faction_knowledge[f2_id].beliefs.size() == f2_beliefs_0,
                   "RumorPacket arrived instantaneously instead of respecting finite transit delay (AP1-A1)");
-        simulation::step_epistemic_rumors(w_long, 2000);
+        simulation::step_epistemic_rumors(w_long, 240'000);
         CHECK_MSG(w_long.Kappa.faction_knowledge[f2_id].beliefs.size() > f2_beliefs_0,
                   "RumorPacket failed to deliver to target faction_knowledge after transit delay (AP1-A1)");
 
@@ -618,10 +619,10 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::int64_t crafted0 = wec.Xi.total_crafted_recipes;
             CHECK(simulation::queue_recipe_job(wec, 0u, 2u)); // smelt_iron, duration=30,000
             CHECK(wec.Xi.active_jobs.size() == 1u && simulation::total_economy_mass_g(wec) == mass0);
-            simulation::step_economy(wec, 10'000);
+            simulation::step_economy(wec, 1'200'000);
             CHECK(wec.Xi.active_jobs.size() == 1u && wec.Xi.total_crafted_recipes == crafted0 &&
                   simulation::total_economy_mass_g(wec) == mass0);
-            simulation::step_economy(wec, 25'000);
+            simulation::step_economy(wec, 3'000'000);
             CHECK(wec.Xi.active_jobs.empty() && wec.Xi.total_crafted_recipes == crafted0 + 1 &&
                   simulation::total_economy_mass_g(wec) == mass0);
 
@@ -638,7 +639,7 @@ void gate_5_ecology_economy_epistemic_realization() {
             }();
             wec.Xi.holds.erase(wec.Xi.holds.begin() + 1);
             for (int k = 0; k < 20 && !wec.Xi.caravans.empty(); ++k)
-                simulation::step_economy(wec, 1000);
+                simulation::step_economy(wec, 120'000);
             CHECK_MSG(wec.Xi.caravans.empty() && wec.Xi.holds[0].goods_units[8] == src_iron_before &&
                           simulation::total_economy_mass_g(wec) == mass0 - removed_hold_mass,
                       "Caravan with missing destination failed to return cargo conserving exact mass (AP4-C3)");
@@ -747,25 +748,25 @@ void gate_5_ecology_economy_epistemic_realization() {
             const std::int64_t exp_mass_before = simulation::total_economy_mass_g(wx);
             const ChunkCoord3D c0 = wx.Xi.holds[0].chunk;
             const ChunkCoord3D c1 = wx.Xi.holds[1].chunk;
-            CHECK(simulation::schedule_hold_expedition(wx, 0u, {c0, c1}, 10'000));
+            CHECK(simulation::schedule_hold_expedition(wx, 0u, {c0, c1}, 10'000 * kTicksPerMillisecond));
             // Collapse span in c1 -> expedition becomes trapped causally!
             wx.Rho.spans[1].collapsed = true;
-            wx.Omega.now.ticks = 30'000;
+            wx.Omega.now.ticks = 30'000 * kTicksPerMillisecond;
             const std::int64_t pitons_before = wx.Xi.holds[0].goods_units[13];
             const std::uint32_t disp = simulation::step_expeditions_and_rescues(wx);
             CHECK_MSG(disp >= 1u && wx.Xi.holds[0].goods_units[13] < pitons_before &&
                           simulation::total_economy_mass_g(wx) == exp_mass_before,
                       "Rescue expedition must physically deduct supplies from hold conserving mass (AP4-C7)");
 
-            // acquire_map command persists subjective Kappa_a parchment map & TurnBased advance_turn advances exact ms
+            // acquire_map command persists subjective Kappa_a parchment map & TurnBased advance_turn advances exact ticks
             simulation::apply_recorded_command(
                 wx, simulation::RecordedCommand{wx.Omega.now, "acquire_map", 0, 0, 0, 0, c0, "North tunnel"});
             const ObjectId pid = wx.E.entities[0].id;
             CHECK(!wx.Kappa.agent_knowledge[pid].maps.empty());
-            simulation::ClockSession tclk(simulation::ClockDriverKind::TurnBased, 50);
+            simulation::ClockSession tclk(simulation::ClockDriverKind::TurnBased, kEnvStepTicks20Hz);
             const std::int64_t t0 = wx.Omega.now.ticks;
-            tclk.advance_turn(wx, 500);
-            CHECK(wx.Omega.now.ticks == t0 + 500 && tclk.total_steps() == 10u);
+            tclk.advance_turn(wx, 500 * kTicksPerMillisecond);
+            CHECK(wx.Omega.now.ticks == t0 + 500 * kTicksPerMillisecond && tclk.total_steps() == 10u);
         }
 
         // H. Commit K: Explicit Zero-Solar-Input assertion in Lambda (AP8-E7) & QA stance/sluice distinction
@@ -796,7 +797,7 @@ void gate_5_ecology_economy_epistemic_realization() {
                 reg_ns.biomass_mg[0] + reg_ns.biomass_mg[1] + reg_ns.biomass_mg[2] + reg_ns.biomass_mg[3];
             w_nosun.Lambda.regions[reg_ns.region_chunk] = reg_ns;
             for (int i = 0; i < 40; ++i)
-                simulation::step_ecology(w_nosun, 1000);
+                simulation::step_ecology(w_nosun, static_cast<std::int32_t>(kWorldTicksPerSecond));
             const auto& ns_after = w_nosun.Lambda.regions[reg_ns.region_chunk];
             const std::int64_t t0_after =
                 ns_after.biomass_mg[0] + ns_after.biomass_mg[1] + ns_after.biomass_mg[2] + ns_after.biomass_mg[3];
@@ -831,11 +832,11 @@ void gate_5_ecology_economy_epistemic_realization() {
             auto run_at_fps = [&](std::uint64_t hz) {
                 world::World wf = world::World::create(s1, *config::resolve_rule_stack("default", s1));
                 simulation::run_world_genesis(wf, 50u);
-                simulation::ClockSession clk(simulation::ClockDriverKind::RealTime, 50);
+                simulation::ClockSession clk(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
                 physics::CharacterBody body{};
                 body.pos = QuantizedWorldPoint{16'384, 12'000, 16'384};
                 physics::EnvironmentProbe ep{};
-                auto flat_floor = [](Vec3Mm p) noexcept -> std::int64_t { return 12'000LL - p.y; };
+                auto flat_floor = [](Vec3Mm p) noexcept -> std::int64_t { return p.y - 12'000LL; };
                 std::uint64_t rem_us = 0u;
                 std::uint64_t total_us = 0u;
                 constexpr std::uint64_t kTargetUs = 2'000'000u; // Exact 2.000 s = 40 fixed 50 ms steps
@@ -846,13 +847,15 @@ void gate_5_ecology_economy_epistemic_realization() {
                     const std::int32_t ms = static_cast<std::int32_t>(acc / 1000u);
                     rem_us = acc % 1000u;
                     (void)clk.advance_real_time_with_callback(
-                        wf, ms,
-                        [&](std::int32_t step_ms) {
+                        wf, static_cast<std::int64_t>(ms) * kTicksPerMillisecond,
+                        [&](std::int64_t step_ticks) {
                             physics::MoveInput mv{};
                             mv.wish_dir_x_q16 = 65536;
                             mv.wish_dir_z_q16 = -32768;
                             mv.sprint = (clk.total_steps() % 4u) == 0u;
-                            physics::PhysicsWorld::move_character(body, mv, ep, flat_floor, step_ms);
+                            physics::PhysicsWorld::move_character(
+                                body, mv, ep, flat_floor,
+                                static_cast<std::int32_t>(step_ticks / kTicksPerMillisecond));
                         },
                         nullptr, 5u);
                 }
@@ -866,6 +869,27 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK_MSG(b30.pos == b60.pos && b60.pos == b144.pos && b30.vel_mm_s == b60.vel_mm_s &&
                           b60.vel_mm_s == b144.vel_mm_s && b30.pos.x_mm > 16'384LL,
                       "A-03: 30/60/144 Hz frame loops produced divergent CharacterBody kinematics!");
+        }
+
+        // J. Backward-compatible ISLWE-REPLAY-V2 import converts ms durations -> 120 kHz ticks
+        {
+            JsonValue pay = JsonValue::object();
+            pay["format"] = "ISLWE-REPLAY-V2";
+            pay["master_seed_hex"] = hex_encode(s1);
+            pay["preset_id"] = "default";
+            pay["history_years"] = 200;
+            pay["fixed_step_ms"] = 50;
+            pay["end_tick"] = 100;
+            pay["identity_hash"] = hex_encode(rs.identity_hash);
+            pay["gameplay_hash"] = hex_encode(rs.gameplay_hash);
+            pay["expected_final_hash"] = hex_encode(Blake3Hash{});
+            pay["commands"] = JsonValue::array();
+            JsonValue env_j = JsonValue::object();
+            env_j["payload"] = pay;
+            env_j["session_blake3"] = hex_encode(blake3_hash(pay.to_canonical_json()));
+            const auto v2_parsed = simulation::ReplaySession::from_json_verified(env_j.to_canonical_json());
+            CHECK_MSG(v2_parsed.has_value() && v2_parsed->fixed_step_ticks == 6'000 && v2_parsed->end_tick.ticks == 12'000,
+                      "ISLWE-REPLAY-V2 backward-compatible ms->ticks import failed");
         }
     }
 }

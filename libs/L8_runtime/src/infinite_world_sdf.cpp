@@ -88,7 +88,7 @@ std::array<float, 3> InfiniteWorldStreamer::eval_local_sdf_grad(float lx_m, floa
     const float gy = eval_local_sdf(lx_m, ly_m + eps, lz_m) - eval_local_sdf(lx_m, ly_m - eps, lz_m);
     const float gz = eval_local_sdf(lx_m, ly_m, lz_m + eps) - eval_local_sdf(lx_m, ly_m, lz_m - eps);
     const float l = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-5f);
-    return {-gx / l, -gy / l, -gz / l};
+    return {gx / l, gy / l, gz / l};
 }
 
 std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint16_t* hit_mat_out,
@@ -137,8 +137,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
                     if (dc_mm < 480.0) near_climb = true;
                     continue; // Ladders guide climbing without blocking shaft interior
                 }
-                if (-dc_mm > d_mm) {
-                    d_mm = -dc_mm;
+                if (dc_mm < d_mm) {
+                    d_mm = dc_mm;
                     best_mat = col.mat_id;
                 }
             }
@@ -160,8 +160,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
 
             if (e.kind == InteractiveKind::HoistLift) {
                 const double dh_mm = eval_box_mm_d(dx, dy, dz, 0.0, -80.0, 0.0, 1080.0, 100.0, 1080.0);
-                if (-dh_mm > d_mm) {
-                    d_mm = -dh_mm;
+                if (dh_mm < d_mm) {
+                    d_mm = dh_mm;
                     best_mat = 3u;
                 }
                 continue;
@@ -177,8 +177,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             const double qv = std::fabs(dy - hh_mm) - hh_mm;
             const double oh = std::max(qh, 0.0), ov = std::max(qv, 0.0);
             const double de_mm = std::sqrt(oh * oh + ov * ov) + std::min(std::max(qh, qv), 0.0);
-            if (-de_mm > d_mm) {
-                d_mm = -de_mm;
+            if (de_mm < d_mm) {
+                d_mm = de_mm;
                 best_mat = (e.kind == InteractiveKind::HostilePredator)
                                ? 9u
                                : ((e.kind == InteractiveKind::NpcExplorer) ? 2u : 3u);
@@ -195,8 +195,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             const double dz = static_cast<double>(dz_mm);
             if (dx * dx + dz * dz > 9'000'000.0) continue;
             const double dt_mm = std::sqrt(dx * dx + dy * dy * 2.2 + dz * dz) - static_cast<double>(tm.radius_mm);
-            if (-dt_mm > d_mm) {
-                d_mm = -dt_mm;
+            if (dt_mm < d_mm) {
+                d_mm = dt_mm;
                 best_mat = 0u;
             }
         }
@@ -213,8 +213,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             const double dy = static_cast<double>(g_mm.y - mid_y_mm);
             const double half_h = std::max(500.0, static_cast<double>(sp.ceil_y_mm - sp.base_mm.y) * 0.5);
             const double dsp_mm = eval_box_mm_d(dx, dy, dz, 0.0, 0.0, 0.0, 160.0, half_h, 160.0);
-            if (-dsp_mm > d_mm) {
-                d_mm = -dsp_mm;
+            if (dsp_mm < d_mm) {
+                d_mm = dsp_mm;
                 best_mat = 2u;
             }
         }
@@ -237,8 +237,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
                                       static_cast<double>(pp.body.half_extents_mm.y),
                                       static_cast<double>(pp.body.half_extents_mm.z));
             }
-            if (-dp_mm > d_mm) {
-                d_mm = -dp_mm;
+            if (dp_mm < d_mm) {
+                d_mm = dp_mm;
                 best_mat = (pp.kind == PhysicsPropKind::SupplyCrate) ? 2u : 0u;
             }
         }
@@ -265,7 +265,7 @@ std::array<float, 3> InfiniteWorldStreamer::eval_local_collision_grad(float lx_m
     const float gz = eval_local_collision_sdf(lx_m, ly_m, lz_m + eps, nullptr, nullptr, ignore_entity) -
                      eval_local_collision_sdf(lx_m, ly_m, lz_m - eps, nullptr, nullptr, ignore_entity);
     const float l = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-5f);
-    return {-gx / l, -gy / l, -gz / l};
+    return {gx / l, gy / l, gz / l};
 }
 
 float InfiniteWorldStreamer::effective_chunk_water_ly(const ChunkPlan& plan) const {

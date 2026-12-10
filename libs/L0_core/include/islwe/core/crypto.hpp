@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string_view>
 
@@ -47,12 +48,40 @@ struct PhiloxStream {
     PhiloxCounter counter{};
 };
 
+// Domain-separated Philox stream & StableId derivation (§3.1, §3.4.3).
+// V3 uses 64-bit sample_ordinal; *_v2 preserves the pinned 32-bit V2 generator/save ordinal encoding.
 [[nodiscard]] PhiloxStream derive_philox_stream(const WorldKey& world_key, std::string_view domain_tag_ascii,
                                                 std::span<const std::uint8_t> scope_bytes,
-                                                std::uint32_t sample_ordinal = 0) noexcept;
+                                                std::uint64_t sample_ordinal = 0) noexcept;
+
+[[nodiscard]] PhiloxStream derive_philox_stream_v2(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                                   std::span<const std::uint8_t> scope_bytes,
+                                                   std::uint32_t sample_ordinal = 0) noexcept;
 
 [[nodiscard]] StableId derive_stable_id(const WorldKey& world_key, std::string_view domain_tag_ascii,
-                                        std::span<const std::uint8_t> scope_bytes, std::uint32_t ordinal = 0) noexcept;
+                                        std::span<const std::uint8_t> scope_bytes, std::uint64_t ordinal = 0) noexcept;
+
+[[nodiscard]] StableId derive_stable_id_v2(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                           std::span<const std::uint8_t> scope_bytes,
+                                           std::uint32_t ordinal = 0) noexcept;
+
+class StableIdRegistry {
+public:
+    void clear() noexcept { digests_.clear(); }
+    [[nodiscard]] std::size_t size() const noexcept { return digests_.size(); }
+    [[nodiscard]] const Blake3Hash* find_digest(StableId id) const noexcept;
+    [[nodiscard]] StableId derive_and_register(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                               std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
+                                               std::uint64_t ordinal = 0);
+    bool insert_known_digest_for_test(StableId id, const Blake3Hash& digest);
+
+private:
+    std::map<StableId, Blake3Hash> digests_;
+};
+
+[[nodiscard]] StableId derive_stable_id_v3(const WorldKey& world_key, std::string_view domain_tag_ascii,
+                                           std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
+                                           std::uint64_t ordinal = 0, StableIdRegistry* registry = nullptr);
 
 [[nodiscard]] constexpr std::array<std::uint32_t, 4> philox4x32_10(PhiloxCounter c, PhiloxKey k) noexcept {
     for (int r = 0; r < 10; ++r) {
@@ -100,6 +129,10 @@ constexpr void increment_philox_counter(PhiloxCounter& c) noexcept {
     if (p_raw == 0u) return false;
     if (p_raw == 65535u) return true;
     return ((static_cast<std::uint64_t>(block[0]) * 65535ull) >> 32) < static_cast<std::uint64_t>(p_raw);
+}
+
+[[nodiscard]] constexpr bool bernoulli(UnitRatioU16 p, const std::array<std::uint32_t, 4>& block) noexcept {
+    return bernoulli_raw(p.raw, block);
 }
 
 } // namespace islwe

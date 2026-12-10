@@ -161,7 +161,7 @@ SurfaceNetMesh extract_chunk_surface(
     // 1. Sample SDF on corner lattice [0, C)^3 with conservative interior-only skip
     //    Boundary/seam skin [0..4] and [C-5..C-1] is ALWAYS directly evaluated so shared seam
     //    cells & their gradient/AO stencils are bit-identical across all 6 chunk faces (AP2-B9).
-    std::vector<float> corners(static_cast<std::size_t>(C * C * C), 16.384f);
+    std::vector<float> corners(static_cast<std::size_t>(C * C * C), -16.384f);
     std::vector<std::uint8_t> sampled(static_cast<std::size_t>(C * C * C), 0u);
     const float interior_skip_d = 2.68f * delta_m + 0.62f;
     const float macro_skip_d = 4.95f * delta_m + 1.10f;
@@ -325,7 +325,7 @@ SurfaceNetMesh extract_chunk_surface(
                     const float v =
                         corners[cidx(x + 1 + kCornerOff[c][0], y + 1 + kCornerOff[c][1], z + 1 + kCornerOff[c][2])];
                     vals[c] = v;
-                    if (v < 0.0f) mask |= (1u << c);
+                    if (v > 0.0f) mask |= (1u << c);
                 }
                 if (mask == 0u || mask == 255u) continue;
 
@@ -348,7 +348,7 @@ SurfaceNetMesh extract_chunk_surface(
                     const int c1 = kCubeEdges[e][1];
                     const float d0 = vals[c0];
                     const float d1 = vals[c1];
-                    if ((d0 < 0.0f) == (d1 < 0.0f)) continue;
+                    if ((d0 > 0.0f) == (d1 > 0.0f)) continue;
                     const float denom = d0 - d1;
                     const float t = (std::fabs(denom) > 1e-7f) ? std::clamp(d0 / denom, 0.0f, 1.0f) : 0.5f;
                     const float ux = static_cast<float>(kCornerOff[c0][0]) +
@@ -385,8 +385,8 @@ SurfaceNetMesh extract_chunk_surface(
                     for (int f = 0; f < 6; ++f) {
                         const int c0 = kCubeFaces[f].c[0], c1 = kCubeFaces[f].c[1], c2 = kCubeFaces[f].c[2],
                                   c3 = kCubeFaces[f].c[3];
-                        const bool n0 = (vals[c0] < 0.0f), n1 = (vals[c1] < 0.0f), n2 = (vals[c2] < 0.0f),
-                                   n3 = (vals[c3] < 0.0f);
+                        const bool n0 = (vals[c0] > 0.0f), n1 = (vals[c1] > 0.0f), n2 = (vals[c2] > 0.0f),
+                                   n3 = (vals[c3] > 0.0f);
                         const bool b0 = (n0 != n1), b1 = (n1 != n2), b2 = (n2 != n3), b3 = (n3 != n0);
                         const int cnt = (b0 ? 1 : 0) + (b1 ? 1 : 0) + (b2 ? 1 : 0) + (b3 ? 1 : 0);
                         if (cnt == 2) {
@@ -506,10 +506,10 @@ SurfaceNetMesh extract_chunk_surface(
                     const float vry = v_rel.y * inv_delta;
                     const float vrz = v_rel.z * inv_delta;
 
-                    // Smooth inward-pointing normal n(v) = -grad f(v) / ||grad f(v)|| (pointing into f < 0 void)
+                    // Smooth outward normal n(v) = +grad f(v) / ||grad f(v)|| (pointing into f > 0 void, §7.2)
                     const Vec3f grad = grad_grid_rel(base_bx, base_by, base_bz, vrx, vry, vrz);
                     const float g_len = std::max(len3(grad), 1e-5f);
-                    const Vec3f nrm{-grad.x / g_len, -grad.y / g_len, -grad.z / g_len};
+                    const Vec3f nrm{grad.x / g_len, grad.y / g_len, grad.z / g_len};
 
                     // Fast grid-interpolated 4-ray hemispherical SDF ambient occlusion in [0.18, 1.0]
                     const Vec3f ref_up = (std::fabs(nrm.y) < 0.9f) ? Vec3f{0.0f, 1.0f, 0.0f} : Vec3f{1.0f, 0.0f, 0.0f};
@@ -528,7 +528,7 @@ SurfaceNetMesh extract_chunk_surface(
                     for (int r = 0; r < n_rays; ++r) {
                         const float d_samp = sample_grid_rel(base_bx, base_by, base_bz, vrx + rays[r].x * step_g,
                                                              vry + rays[r].y * step_g, vrz + rays[r].z * step_g);
-                        ao_accum += std::clamp(-d_samp / step_m, 0.0f, 1.0f);
+                        ao_accum += std::clamp(d_samp / step_m, 0.0f, 1.0f);
                     }
                     const float ao = std::clamp(0.18f + 0.82f * (ao_accum / static_cast<float>(n_rays)), 0.18f, 1.0f);
 
@@ -647,7 +647,7 @@ SurfaceNetMesh extract_chunk_surface(
             const Vec3f grad =
                 grad_grid_rel(base_bx, base_by, base_bz, p_rel.x * inv_delta, p_rel.y * inv_delta, p_rel.z * inv_delta);
             const float g_len = std::max(len3(grad), 1e-5f);
-            const Vec3f nrm{-grad.x / g_len, -grad.y / g_len, -grad.z / g_len};
+            const Vec3f nrm{grad.x / g_len, grad.y / g_len, grad.z / g_len};
             SurfaceMaterialSample ms{};
             if (mat_fn) ms = mat_fn(v_global_mm, nrm.x, nrm.y, nrm.z);
             SurfaceNetVertex vtx{};
@@ -800,30 +800,30 @@ SurfaceNetMesh extract_chunk_surface(
         for (int y = 1; y <= e_max; ++y) {
             for (int x = 1; x <= e_max; ++x) {
                 const float d0 = corners[cidx(x + 1, y + 1, z + 1)];
-                const bool neg0 = (d0 < 0.0f);
+                const bool void0 = (d0 > 0.0f);
 
                 // +X edge
-                const bool neg_x = (corners[cidx(x + 2, y + 1, z + 1)] < 0.0f);
-                if (neg0 != neg_x) {
+                const bool void_x = (corners[cidx(x + 2, y + 1, z + 1)] > 0.0f);
+                if (void0 != void_x) {
                     emit_grid_quad(0, x, y, z, get_cell_edge_vert(x, y - 1, z - 1, 3),
                                    get_cell_edge_vert(x, y, z - 1, 2), get_cell_edge_vert(x, y, z, 0),
-                                   get_cell_edge_vert(x, y - 1, z, 1), neg0);
+                                   get_cell_edge_vert(x, y - 1, z, 1), void0);
                 }
 
                 // +Y edge
-                const bool neg_y = (corners[cidx(x + 1, y + 2, z + 1)] < 0.0f);
-                if (neg0 != neg_y) {
+                const bool void_y = (corners[cidx(x + 1, y + 2, z + 1)] > 0.0f);
+                if (void0 != void_y) {
                     emit_grid_quad(1, x, y, z, get_cell_edge_vert(x - 1, y, z - 1, 7),
                                    get_cell_edge_vert(x - 1, y, z, 5), get_cell_edge_vert(x, y, z, 4),
-                                   get_cell_edge_vert(x, y, z - 1, 6), neg0);
+                                   get_cell_edge_vert(x, y, z - 1, 6), void0);
                 }
 
                 // +Z edge
-                const bool neg_z = (corners[cidx(x + 1, y + 1, z + 2)] < 0.0f);
-                if (neg0 != neg_z) {
+                const bool void_z = (corners[cidx(x + 1, y + 1, z + 2)] > 0.0f);
+                if (void0 != void_z) {
                     emit_grid_quad(2, x, y, z, get_cell_edge_vert(x - 1, y - 1, z, 11),
                                    get_cell_edge_vert(x, y - 1, z, 10), get_cell_edge_vert(x, y, z, 8),
-                                   get_cell_edge_vert(x - 1, y, z, 9), neg0);
+                                   get_cell_edge_vert(x - 1, y, z, 9), void0);
                 }
             }
         }
@@ -861,29 +861,29 @@ SurfaceNetMesh extract_chunk_surface(
             for (int v = 1; v <= N; ++v) {
                 for (int u = 1; u <= N; ++u) {
                     // X-boundary plane: +Y and +Z edges
-                    if ((corners[cidx(ec + 1, u + 1, v + 1)] < 0.0f) != (corners[cidx(ec + 1, u + 2, v + 1)] < 0.0f)) {
+                    if ((corners[cidx(ec + 1, u + 1, v + 1)] > 0.0f) != (corners[cidx(ec + 1, u + 2, v + 1)] > 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(b_plane, u, v - 1, 7), get_cell_edge_vert(b_plane, u, v, 5),
                                         b_plane == 0);
                     }
-                    if ((corners[cidx(ec + 1, u + 1, v + 1)] < 0.0f) != (corners[cidx(ec + 1, u + 1, v + 2)] < 0.0f)) {
+                    if ((corners[cidx(ec + 1, u + 1, v + 1)] > 0.0f) != (corners[cidx(ec + 1, u + 1, v + 2)] > 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(b_plane, u - 1, v, 11), get_cell_edge_vert(b_plane, u, v, 9),
                                         b_plane != 0);
                     }
                     // Y-boundary plane: +X and +Z edges
-                    if ((corners[cidx(u + 1, ec + 1, v + 1)] < 0.0f) != (corners[cidx(u + 2, ec + 1, v + 1)] < 0.0f)) {
+                    if ((corners[cidx(u + 1, ec + 1, v + 1)] > 0.0f) != (corners[cidx(u + 2, ec + 1, v + 1)] > 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(u, b_plane, v - 1, 3), get_cell_edge_vert(u, b_plane, v, 1),
                                         b_plane != 0);
                     }
-                    if ((corners[cidx(u + 1, ec + 1, v + 1)] < 0.0f) != (corners[cidx(u + 1, ec + 1, v + 2)] < 0.0f)) {
+                    if ((corners[cidx(u + 1, ec + 1, v + 1)] > 0.0f) != (corners[cidx(u + 1, ec + 1, v + 2)] > 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(u - 1, b_plane, v, 11),
                                         get_cell_edge_vert(u, b_plane, v, 10), b_plane == 0);
                     }
                     // Z-boundary plane: +X and +Y edges
-                    if ((corners[cidx(u + 1, v + 1, ec + 1)] < 0.0f) != (corners[cidx(u + 2, v + 1, ec + 1)] < 0.0f)) {
+                    if ((corners[cidx(u + 1, v + 1, ec + 1)] > 0.0f) != (corners[cidx(u + 2, v + 1, ec + 1)] > 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(u, v - 1, b_plane, 3), get_cell_edge_vert(u, v, b_plane, 2),
                                         b_plane == 0);
                     }
-                    if ((corners[cidx(u + 1, v + 1, ec + 1)] < 0.0f) != (corners[cidx(u + 1, v + 2, ec + 1)] < 0.0f)) {
+                    if ((corners[cidx(u + 1, v + 1, ec + 1)] > 0.0f) != (corners[cidx(u + 1, v + 2, ec + 1)] > 0.0f)) {
                         emit_edge_skirt(get_cell_edge_vert(u - 1, v, b_plane, 7), get_cell_edge_vert(u, v, b_plane, 6),
                                         b_plane != 0);
                     }

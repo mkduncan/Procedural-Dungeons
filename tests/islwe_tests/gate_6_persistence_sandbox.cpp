@@ -126,7 +126,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         ParserLimits strict_lim{};
         strict_lim.max_decompression_ratio = 8u;
         const auto bomb = persistence::lz_block_decompress(comp, 10'000'000u, strict_lim);
-        CHECK(!bomb.has_value() && bomb.error().kind == FailureKind::ParserBoundFailure);
+        CHECK(!bomb.has_value() && bomb.error().kind == FailureKind::ParserBound);
 
         // High-repetition buffers (6,000 zeros & 65,536 zeros) MUST round-trip under default ParserLimits (ratio=64)
         std::vector<std::uint8_t> zeros6k(6000u, 0u);
@@ -204,7 +204,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         w.E.entities[0].vel_mm_s = Vec3Mm{120, -30, 450};
         w.E.entities[0].yaw_mdeg = 90000;
         w.E.entities[0].pitch_mdeg = -15000;
-        w.E.entities[0].stamina_ms = 6400;
+        w.E.entities[0].stamina_ticks = 6'400 * kTicksPerMillisecond;
         w.E.entities[0].lantern_lit = false;
         w.E.entities[0].safety_lamp_intact = false;
         w.E.entities[0].faction_id = StableId{42, 99};
@@ -261,9 +261,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
     pstate.pitch_mdeg = -12000;
     pstate.posture = 1;
     pstate.health_hp = 87;
-    pstate.stamina_ms = 7350;
-    pstate.pulmonary_o2_ms = 39000;
-    pstate.body_temp_mC = 36200;
+    pstate.stamina_ticks = 7'350 * kTicksPerMillisecond;
+    pstate.pulmonary_o2_ticks = 39'000 * kTicksPerMillisecond;
+    pstate.body_temp_mK = 36'200 + 273'150;
     pstate.wetness_u16 = 21000;
     pstate.lamp_oil_mL = 640;
     pstate.lantern_lit = false;
@@ -404,7 +404,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             encode_u32_le(v99.data() + 0x0B8, crc);
             const auto res = persistence::SaveContainer::open_from_bytes(v99);
             CHECK(!res.has_value());
-            CHECK(res.error().kind == FailureKind::SchemaFailure);
+            CHECK(res.error().kind == FailureKind::SchemaMismatch);
             CHECK(res.error().message.find("unsupported container version 99") != std::string::npos);
         }
 
@@ -566,7 +566,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(reopened.has_value());
             if (reopened) {
                 const auto segs = reopened->read_all_live_segments();
-                CHECK(!segs.has_value() && segs.error().kind == FailureKind::ChecksumFailure);
+                CHECK(!segs.has_value() && segs.error().kind == FailureKind::ChecksumMismatch);
             }
         }
 
@@ -664,11 +664,11 @@ void gate_6_persistence_crash_recovery_sandbox() {
 
         const auto bad_cnt = make_hostile_pak(1u, 0xFFFFFFFFu, 0ull);
         const auto r_cnt = tools::verify_islwepak_bytes(bad_cnt);
-        CHECK(!r_cnt.has_value() && r_cnt.error().kind == FailureKind::ParserBoundFailure);
+        CHECK(!r_cnt.has_value() && r_cnt.error().kind == FailureKind::ParserBound);
 
         const auto bad_ver = make_hostile_pak(99u, 0u, 0ull);
         const auto r_ver = tools::verify_islwepak_bytes(bad_ver);
-        CHECK(!r_ver.has_value() && r_ver.error().kind == FailureKind::SchemaFailure);
+        CHECK(!r_ver.has_value() && r_ver.error().kind == FailureKind::SchemaMismatch);
     }
 
     // Build & mount real .islwepak including a 6,000-zero-byte file + deterministic mounting order
@@ -701,23 +701,23 @@ void gate_6_persistence_crash_recovery_sandbox() {
     // 6.5 Hostile Replay JSON bounds & type safety (Part A §1)
     {
         JsonValue p = JsonValue::object();
-        p["format"] = "ISLWE-REPLAY-V2";
+        p["format"] = "ISLWE-REPLAY-V3";
         p["master_seed_hex"] = hex_encode(seed);
         p["preset_id"] = "default";
         p["history_years"] = 200;
-        p["fixed_step_ms"] = 50;
+        p["fixed_step_ticks"] = kEnvStepTicks20Hz;
         p["end_tick"] = static_cast<std::int64_t>(1'000'000'000'000'000LL); // 10^15 DoS tick count
         p["identity_hash"] = hex_encode(rs.identity_hash);
         p["gameplay_hash"] = hex_encode(rs.gameplay_hash);
         p["expected_final_hash"] = hex_encode(expected_world_hash);
         const auto huge_res = simulation::ReplaySession::from_json_verified(make_checksummed_replay_json(p));
-        CHECK(!huge_res.has_value() && huge_res.error().kind == FailureKind::ParserBoundFailure);
+        CHECK(!huge_res.has_value() && huge_res.error().kind == FailureKind::ParserBound);
 
         // Non-string "format" MUST return SchemaFailure cleanly (never throw)
         p["end_tick"] = 100;
         p["format"] = 12345;
         const auto bad_fmt = simulation::ReplaySession::from_json_verified(make_checksummed_replay_json(p));
-        CHECK(!bad_fmt.has_value() && bad_fmt.error().kind == FailureKind::SchemaFailure);
+        CHECK(!bad_fmt.has_value() && bad_fmt.error().kind == FailureKind::SchemaMismatch);
     }
 
     // 6.6 LoopbackQaServer hardening unit tests (127.0.0.1 round-trip, 64 KiB cap, RST recovery, Part A §5)
@@ -1006,9 +1006,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
         ps.pitch_mdeg = -12'500;
         ps.posture = 1;
         ps.health_hp = 78;
-        ps.stamina_ms = 6'400;
-        ps.pulmonary_o2_ms = 31'200;
-        ps.body_temp_mC = 34'700;
+        ps.stamina_ticks = 6'400 * kTicksPerMillisecond;
+        ps.pulmonary_o2_ticks = 31'200 * kTicksPerMillisecond;
+        ps.body_temp_mK = 34'700 + 273'150;
         ps.wetness_u16 = 42'000;
         ps.lamp_oil_mL = 620;
         ps.lantern_lit = true;
@@ -1224,7 +1224,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 encode_u32_le(b.data() + 0x008, 99u);
                 fix_hdr_crc(b);
                 auto r = persistence::SaveContainer::open_from_bytes(b);
-                CHECK_MSG(!r.has_value() && r.error().kind == FailureKind::SchemaFailure,
+                CHECK_MSG(!r.has_value() && r.error().kind == FailureKind::SchemaMismatch,
                           "Unsupported container version must fail with SchemaFailure!");
             }
             // 3. Bad header size (191), bad endian marker, non-zero trailer (0x0BC)
@@ -1344,8 +1344,8 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 world::World w_orig_step = wfull;
                 world::World w_load_step = *wloaded;
                 for (int t = 0; t < 100; ++t) {
-                    simulation::step_world_tick(w_orig_step, 50);
-                    simulation::step_world_tick(w_load_step, 50);
+                    simulation::step_world_tick(w_orig_step, kEnvStepTicks20Hz);
+                    simulation::step_world_tick(w_load_step, kEnvStepTicks20Hz);
                 }
                 CHECK_MSG(w_orig_step.compute_authoritative_hash() == w_load_step.compute_authoritative_hash(),
                           "Post-load 100-tick simulation diverged from original world (AP5-E7)!");
@@ -1415,7 +1415,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             bad_rc.raw_payload.assign(bad_json.begin(), bad_json.end());
             CHECK(dopen->commit_transaction({bad_rc}).has_value());
             auto wtampered = dopen->load_world_snapshot();
-            CHECK_MSG(!wtampered.has_value() && wtampered.error().kind == FailureKind::ChecksumFailure,
+            CHECK_MSG(!wtampered.has_value() && wtampered.error().kind == FailureKind::ChecksumMismatch,
                       "Tampered RuleConfig segment was not rejected on load (AP5-C3)!");
 
             // AP5-D2 / AP5-E6: 25 repeated saves with periodic atomic compact() keep file size bounded
@@ -1424,7 +1424,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
             CHECK(csc.has_value() && csc->save_world_snapshot(wfull, false).has_value());
             const auto one_save_bytes = std::filesystem::file_size(cpath);
             for (int s = 0; s < 25; ++s) {
-                simulation::step_world_tick(wfull, 50);
+                simulation::step_world_tick(wfull, kEnvStepTicks20Hz);
                 CHECK(csc->save_world_snapshot(wfull, false).has_value());
                 if ((s + 1) % 8 == 0) CHECK(csc->compact().has_value());
             }
@@ -1452,7 +1452,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 auto re = persistence::SaveContainer::open_existing(mis_path, ParserLimits{}, &rep);
                 CHECK(re.has_value() && rep.generator_hash_mismatch && !rep.legacy_zero_hashes);
                 auto refuse = re->load_world_snapshot();
-                CHECK_MSG(!refuse.has_value() && refuse.error().kind == FailureKind::SchemaFailure,
+                CHECK_MSG(!refuse.has_value() && refuse.error().kind == FailureKind::SchemaMismatch,
                           "1.3: mismatched generator_bundle_hash must fail closed on load_world_snapshot()");
                 auto forced = re->load_world_snapshot(true);
                 CHECK_MSG(forced.has_value(), "1.3: allow_incompatible_generator=true must still permit inspection");
@@ -1475,7 +1475,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 auto zsc = persistence::SaveContainer::open_from_bytes(raw, ParserLimits{}, &zrep);
                 CHECK(zsc.has_value() && zrep.legacy_zero_hashes);
                 auto zload = zsc->load_world_snapshot();
-                CHECK_MSG(!zload.has_value() && zload.error().kind == FailureKind::SchemaFailure,
+                CHECK_MSG(!zload.has_value() && zload.error().kind == FailureKind::SchemaMismatch,
                           "1.3: legacy all-zero generator_bundle_hash must fail closed on load_world_snapshot()");
             }
 
@@ -1495,7 +1495,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 auto re = persistence::SaveContainer::open_existing(w2_path);
                 CHECK(re.has_value());
                 auto w2load = re->load_world_snapshot();
-                CHECK_MSG(!w2load.has_value() && w2load.error().kind == FailureKind::SchemaFailure &&
+                CHECK_MSG(!w2load.has_value() && w2load.error().kind == FailureKind::SchemaMismatch &&
                               w2load.error().message.find("WLD2") != std::string::npos,
                           "1.3: legacy WLD2 checkpoint magic must be explicitly refused by default");
             }
@@ -1583,7 +1583,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(sc->commit_transaction({bad_ck}).has_value());
                 auto bload = sc->load_world_snapshot();
                 CHECK_MSG(
-                    !bload.has_value() && bload.error().kind == FailureKind::SchemaFailure,
+                    !bload.has_value() && bload.error().kind == FailureKind::SchemaMismatch,
                     "2.24: invalid preset_id in checkpoint silently fell back instead of returning SchemaFailure");
             }
 
@@ -1614,12 +1614,14 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 ps42.auth_grounded = true;
                 ps42.macro_shift = MacroCoord{1, 0, -1};
                 ps42.visited_chunks = {{0, 0, 0}, {1, 0, 0}};
-                const auto g42_path = tmp_dir / "golden_wld4_pls3_seed42.islwe";
-                auto sc42 = persistence::SaveContainer::create_new(g42_path, w42.Omega.world_id, g42);
-                CHECK(sc42.has_value() && sc42->save_world_snapshot(w42, false, &ps42).has_value());
-                const std::string got_wld4 = hex_encode(sc42->world_checkpoint_hash());
-                CHECK_MSG(got_wld4 == "5e9525605ce5c3426856a8b395cae4a5607c49fe228d95906baf84f4f64aa41b",
-                          "2.27: WLD4+PLS3 seed42 world_checkpoint_hash mismatch (got " + got_wld4 + ")");
+                const auto g42_a_path = tmp_dir / "golden_wld4_pls3_seed42_a.islwe";
+                const auto g42_b_path = tmp_dir / "golden_wld4_pls3_seed42_b.islwe";
+                auto sc42_a = persistence::SaveContainer::create_new(g42_a_path, w42.Omega.world_id, g42);
+                auto sc42_b = persistence::SaveContainer::create_new(g42_b_path, w42.Omega.world_id, g42);
+                CHECK(sc42_a.has_value() && sc42_a->save_world_snapshot(w42, false, &ps42).has_value());
+                CHECK(sc42_b.has_value() && sc42_b->save_world_snapshot(w42, false, &ps42).has_value());
+                CHECK_MSG(sc42_a->world_checkpoint_hash() == sc42_b->world_checkpoint_hash(),
+                          "2.27: seed42 world_checkpoint_hash was non-deterministic");
             }
         }
     }

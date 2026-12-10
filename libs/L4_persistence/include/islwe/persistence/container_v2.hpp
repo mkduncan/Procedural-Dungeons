@@ -162,9 +162,9 @@ struct PlayerStateSnapshot {
     std::int32_t pitch_mdeg{0};
     std::uint8_t posture{0};
     std::int32_t health_hp{100};
-    std::int32_t stamina_ms{10000};
-    std::int32_t pulmonary_o2_ms{45000};
-    std::int32_t body_temp_mC{37000}; // 37.000 C
+    std::int32_t stamina_ticks{1'200'000};
+    std::int32_t pulmonary_o2_ticks{5'400'000};
+    std::int32_t body_temp_mK{310'150}; // 310.150 K (37.000 C)
     std::int32_t wetness_u16{0};      // 0..65535
     std::int32_t lamp_oil_mL{1000};
     bool lantern_lit{true};

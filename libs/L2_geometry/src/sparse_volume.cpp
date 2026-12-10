@@ -11,6 +11,7 @@ inline std::int16_t clamp_dist16(std::int64_t d) noexcept {
     return static_cast<std::int16_t>(std::clamp<std::int64_t>(d, -32767LL, 32767LL));
 }
 
+// Returns V3 solid-negative signed distance for primitive: > 0 inside primitive, < 0 outside.
 inline std::int64_t eval_edit_primitive_mm(const SdfEditDelta& delta, Vec3Mm p) noexcept {
     const std::int64_t dx = p.x - delta.local_center_mm.x;
     const std::int64_t dy = p.y - delta.local_center_mm.y;
@@ -23,10 +24,10 @@ inline std::int64_t eval_edit_primitive_mm(const SdfEditDelta& delta, Vec3Mm p) 
         const std::int64_t oy = std::max<std::int64_t>(qy, 0LL);
         const std::int64_t oz = std::max<std::int64_t>(qz, 0LL);
         const WideInt128 sq = wide_add(wide_add(wide_mul_i64(ox, ox), wide_mul_i64(oy, oy)), wide_mul_i64(oz, oz));
-        return static_cast<std::int64_t>(isqrt128(sq)) + std::min<std::int64_t>(std::max({qx, qy, qz}), 0LL);
+        return -(static_cast<std::int64_t>(isqrt128(sq)) + std::min<std::int64_t>(std::max({qx, qy, qz}), 0LL));
     }
     const WideInt128 sq = wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz));
-    return static_cast<std::int64_t>(isqrt128(sq)) - static_cast<std::int64_t>(delta.radius_mm);
+    return static_cast<std::int64_t>(delta.radius_mm) - static_cast<std::int64_t>(isqrt128(sq));
 }
 
 } // namespace
@@ -94,7 +95,7 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                     bricks_[bi] = std::make_unique<VoxelBrick>();
                     VoxelBrick& br = *bricks_[bi];
                     if (prev_tag == BrickTag::HomogeneousSolid || prev_tag == BrickTag::HomogeneousVoid) {
-                        const std::int16_t fill_d = (prev_tag == BrickTag::HomogeneousSolid) ? 16384 : -16384;
+                        const std::int16_t fill_d = (prev_tag == BrickTag::HomogeneousSolid) ? -16384 : 16384;
                         br.dist_mm.fill(fill_d);
                         br.mat_id.fill(0);
                     } else {
@@ -108,7 +109,7 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                                                     static_cast<std::int64_t>(bz * kBrickExtentMm + vz * kBrickVoxelMm +
                                                                               kBrickVoxelMm / 2)};
                                     const std::size_t vi = voxel_index(vx, vy, vz);
-                                    br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : 16384LL);
+                                    br.dist_mm[vi] = clamp_dist16(base_eval ? base_eval(vp) : -16384LL);
                                     br.mat_id[vi] = 0;
                                 }
                             }
@@ -133,24 +134,24 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                             switch (delta.kind) {
                             case SdfEditKind::CarveSphere:
                             case SdfEditKind::CarveBox:
-                                // Carve void: min(d_cur, d_prim) since d < 0 is open void
-                                if (d_prim < d_cur) {
+                                // Carve void (d > 0): max(d_cur, d_prim)
+                                if (d_prim > d_cur) {
                                     br.dist_mm[vi] = clamp_dist16(d_prim);
                                     if (delta.mat_id != 0) br.mat_id[vi] = delta.mat_id;
                                 }
                                 break;
                             case SdfEditKind::DepositTalus:
                             case SdfEditKind::PlaceMasonry: {
-                                // Deposit solid: max(d_cur, -d_prim) -> turns void (d<0) into solid (d>0) inside prim
+                                // Deposit solid (d < 0): min(d_cur, -d_prim) turns void (d>0) into solid (d<0) inside prim
                                 const std::int64_t d_solid = -d_prim;
-                                if (d_solid > d_cur) {
+                                if (d_solid < d_cur) {
                                     br.dist_mm[vi] = clamp_dist16(d_solid);
                                     br.mat_id[vi] = delta.mat_id;
                                 }
                                 break;
                             }
                             case SdfEditKind::ChalkBlaze:
-                                if (d_prim <= 0) {
+                                if (d_prim >= 0) {
                                     br.mat_id[vi] = delta.mat_id;
                                 }
                                 break;
@@ -159,8 +160,7 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                     }
                 }
 
-                // Collapse uniform far-solid / far-void bricks to HomogeneousSolid / HomogeneousVoid and free RAM
-                // (§7.1, AP2-C21)
+                // Collapse uniform far-solid (<= -16384) / far-void (>= +16384) bricks and free RAM (§7.1)
                 bool all_solid = true;
                 bool all_void = true;
                 for (std::size_t vi = 0; vi < br.dist_mm.size(); ++vi) {
@@ -169,8 +169,8 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                         all_void = false;
                         break;
                     }
-                    if (br.dist_mm[vi] < 16384) all_solid = false;
-                    if (br.dist_mm[vi] > -16384) all_void = false;
+                    if (br.dist_mm[vi] > -16384) all_solid = false;
+                    if (br.dist_mm[vi] < 16384) all_void = false;
                     if (!all_solid && !all_void) break;
                 }
                 if (all_solid || all_void) {
@@ -198,9 +198,9 @@ std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedur
     case BrickTag::ProceduralImplicit:
         return procedural_d_mm;
     case BrickTag::HomogeneousSolid:
-        return 16'384LL;
-    case BrickTag::HomogeneousVoid:
         return -16'384LL;
+    case BrickTag::HomogeneousVoid:
+        return 16'384LL;
     case BrickTag::Materialized: {
         const int vx = static_cast<int>(floor_div(floor_mod(local_mm.x, kBrickExtentMm), kBrickVoxelMm));
         const int vy = static_cast<int>(floor_div(floor_mod(local_mm.y, kBrickExtentMm), kBrickVoxelMm));

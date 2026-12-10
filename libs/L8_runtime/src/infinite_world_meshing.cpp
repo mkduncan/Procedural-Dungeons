@@ -210,15 +210,15 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
         auto find_surface_y = [&](float lx, float lz, float start_ly, float dir, float max_d, float& hit_ly) -> bool {
             float prev = eval_local_field(lx, start_ly, lz);
-            if (prev >= 0.0f) return false;
+            if (prev <= 0.0f) return false;
             const int max_steps = static_cast<int>(max_d / 0.25f) + 1;
             for (int step = 1; step <= max_steps; ++step) {
                 const float s = static_cast<float>(step) * 0.25f;
                 if (s > max_d) break;
                 const float y_try = start_ly + dir * s;
                 const float d = eval_local_field(lx, y_try, lz);
-                if (d >= 0.0f) {
-                    const float t = (d - prev > 1e-4f) ? (-prev / (d - prev)) : 0.5f;
+                if (d <= 0.0f) {
+                    const float t = (prev - d > 1e-4f) ? (prev / (prev - d)) : 0.5f;
                     hit_ly = (y_try - dir * 0.25f) + dir * (0.25f * std::clamp(t, 0.0f, 1.0f));
                     return true;
                 }
@@ -696,12 +696,12 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 const float xm = 0.25f * (p0x + p1x + p2x + p3x);
                 const float zm = 0.25f * (p0z + p1z + p2z + p3z);
 
-                const float d_c = std::min({accel.eval_mm(chunk_local_f_to_mm(self_c, xm, wy_l, zm)),
+                const float d_c = std::max({accel.eval_mm(chunk_local_f_to_mm(self_c, xm, wy_l, zm)),
                                             accel.eval_mm(chunk_local_f_to_mm(self_c, p0x, wy_l, p0z)),
                                             accel.eval_mm(chunk_local_f_to_mm(self_c, p1x, wy_l, p1z)),
                                             accel.eval_mm(chunk_local_f_to_mm(self_c, p2x, wy_l, p2z)),
                                             accel.eval_mm(chunk_local_f_to_mm(self_c, p3x, wy_l, p3z))});
-                if (d_c > 2.65f) continue;
+                if (d_c < -2.65f) continue;
 
                 const auto wb = static_cast<std::uint32_t>(out.water_vertices.size());
                 out.water_vertices.push_back({p0x, wy_l, p0z, 0, 1, 0, w_tag, 0.95f, 0.12f, 0.36f, 0.44f, 0.08f});
@@ -1172,30 +1172,68 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     }
     const auto p = ensure_plan(cx, cy, cz);
 
-    lx_m = p->hub_lx;
-    lz_m = p->hub_lz;
-    if (p->portal_down) {
-        const float dx = lx_m - p->down_shaft_lx;
-        const float dz = lz_m - p->down_shaft_lz;
-        if (dx * dx + dz * dz < (p->down_shaft_r + 2.4f) * (p->down_shaft_r + 2.4f)) {
-            lx_m = std::clamp(lx_m + ((dx >= 0.0f) ? 4.2f : -4.2f), 9.0f, 23.0f);
-            lz_m = std::clamp(lz_m + ((dz >= 0.0f) ? 4.2f : -4.2f), 9.0f, 23.0f);
-        }
-    }
-    float ground_y = p->floor_ly;
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
     const ChunkCoord3D dest_c{cx, cy, cz};
-    for (int step = 0; step <= 62; ++step) {
-        const float y_try = (ground_y + 3.2f) - static_cast<float>(step) * 0.10f;
-        if (y_try < ground_y - 3.0f) break;
-        if (eval_world_sdf_mm(chunk_local_f_to_mm(dest_c, lx_m, y_try, lz_m), nb) >= 0.0f) {
-            ground_y = y_try;
+    auto find_ground_y_for = [&](float tx, float tz) -> float {
+        float gy = p->floor_ly;
+        for (int step = 0; step <= 62; ++step) {
+            const float y_try = (gy + 3.2f) - static_cast<float>(step) * 0.10f;
+            if (y_try < gy - 3.0f) break;
+            if (eval_world_sdf_mm(chunk_local_f_to_mm(dest_c, tx, y_try, tz), nb) <= 0.0f) {
+                gy = y_try;
+                break;
+            }
+        }
+        if (p->has_water) {
+            gy = std::max(gy, effective_chunk_water_ly(*p) - 0.35f);
+        }
+        return gy;
+    };
+
+    float best_lx = p->hub_lx;
+    float best_lz = p->hub_lz;
+    if (p->portal_down) {
+        const float dx = best_lx - p->down_shaft_lx;
+        const float dz = best_lz - p->down_shaft_lz;
+        if (dx * dx + dz * dz < (p->down_shaft_r + 2.4f) * (p->down_shaft_r + 2.4f)) {
+            best_lx = std::clamp(best_lx + ((dx >= 0.0f) ? 4.2f : -4.2f), 9.0f, 23.0f);
+            best_lz = std::clamp(best_lz + ((dz >= 0.0f) ? 4.2f : -4.2f), 9.0f, 23.0f);
+        }
+    }
+    float ground_y = find_ground_y_for(best_lx, best_lz);
+
+    static constexpr std::array<std::pair<float, float>, 13> kTeleportOffsets = {{
+        {0.0f, 0.0f},   {0.0f, -2.0f}, {0.0f, 2.0f},  {-2.0f, 0.0f}, {2.0f, 0.0f},
+        {-4.2f, 0.0f},  {4.2f, 0.0f},  {0.0f, -4.2f}, {0.0f, 4.2f},  {-4.2f, -4.2f},
+        {4.2f, -4.2f},  {-4.2f, 4.2f}, {4.2f, 4.2f},
+    }};
+    for (const auto& [ox, oz] : kTeleportOffsets) {
+        const float cand_x = std::clamp(p->hub_lx + ox, 9.0f, 23.0f);
+        const float cand_z = std::clamp(p->hub_lz + oz, 9.0f, 23.0f);
+        if (p->portal_down) {
+            const float dx = cand_x - p->down_shaft_lx;
+            const float dz = cand_z - p->down_shaft_lz;
+            if (dx * dx + dz * dz < (p->down_shaft_r + 2.4f) * (p->down_shaft_r + 2.4f)) {
+                continue;
+            }
+        }
+        const float cand_gy = find_ground_y_for(cand_x, cand_z);
+        bool near_ladder = false;
+        const std::int64_t d_low =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.35f, cand_z));
+        const std::int64_t d_mid = eval_collision_sdf_mm(
+            chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.85f, cand_z), nullptr, &near_ladder);
+        const std::int64_t d_head =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 1.68f, cand_z));
+        if (!near_ladder && d_low >= 280LL && d_mid >= 280LL && d_head >= 280LL) {
+            best_lx = cand_x;
+            best_lz = cand_z;
+            ground_y = cand_gy;
             break;
         }
     }
-    if (p->has_water) {
-        ground_y = std::max(ground_y, effective_chunk_water_ly(*p) - 0.35f);
-    }
+    lx_m = best_lx;
+    lz_m = best_lz;
     ly_m = ground_y + 1.68f;
     const Vec3Mm teleport_feet_mm = chunk_local_f_to_mm(dest_c, lx_m, ground_y, lz_m);
     auth_char_body_.pos = QuantizedWorldPoint{teleport_feet_mm.x, teleport_feet_mm.y, teleport_feet_mm.z};
@@ -1758,15 +1796,15 @@ void InfiniteWorldStreamer::restore_visited_chunks(const std::vector<ChunkCoord3
 }
 
 void InfiniteWorldStreamer::restore_authoritative_character_body(const QuantizedWorldPoint& pos, const Vec3Mm& vel_mm_s,
-                                                                 std::uint8_t posture, std::int32_t stamina_ms,
-                                                                 std::int32_t pulmonary_o2_ms,
+                                                                 std::uint8_t posture, std::int32_t stamina_ticks,
+                                                                 std::int32_t pulmonary_o2_ticks,
                                                                  std::int32_t eye_offset_mm, bool grounded) {
     // 1.4: Restore exact authoritative integer-mm CharacterBody pos/vel/vitals without float eye drift
     auth_char_body_.pos = pos;
     auth_char_body_.vel_mm_s = vel_mm_s;
     auth_char_body_.mode = static_cast<physics::LocomotionMode>(std::min<std::uint8_t>(posture, 6u));
-    auth_char_body_.stamina_ms = std::clamp<std::int32_t>(stamina_ms, 0, 10'000);
-    auth_char_body_.pulmonary_o2_ms = std::clamp<std::int32_t>(pulmonary_o2_ms, 0, 45'000);
+    auth_char_body_.stamina_ticks = std::clamp<std::int32_t>(stamina_ticks, 0, 1'200'000);
+    auth_char_body_.pulmonary_o2_ticks = std::clamp<std::int32_t>(pulmonary_o2_ticks, 0, 5'400'000);
     auth_char_body_.eye_offset_mm = std::clamp<std::int32_t>(eye_offset_mm, 400, 2'000);
     auth_char_body_.grounded = grounded;
     auth_char_body_.mantling = false;

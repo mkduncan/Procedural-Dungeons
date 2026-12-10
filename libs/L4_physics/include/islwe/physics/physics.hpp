@@ -29,21 +29,21 @@ struct CharacterBody {
     std::int32_t radius_mm{320};
     std::int32_t height_mm{1800};
     std::int32_t eye_offset_mm{1720};
-    std::int32_t stamina_ms{10'000};
-    std::int32_t pulmonary_o2_ms{45'000};
-    std::int32_t silt_turbidity_q16{0}; // 0..121242 (maps underwater fog 0.08 -> 1.85 over 25,000 ticks)
+    std::int32_t stamina_ticks{1'200'000};
+    std::int32_t pulmonary_o2_ticks{5'400'000};
+    std::int32_t silt_turbidity_q16{0}; // 0..121242 (maps underwater fog 0.08 -> 1.85 over 3,000,000 ticks)
     std::uint8_t breathing_gas_zone{1}; // 0=FloorSump, 1=MidColumn, 2=DomeCrown
     std::int32_t footstep_db{44};
     std::int64_t impact_speed_mm_s{0};
     bool grounded{false};
     bool mantled_this_step{false};
     bool silt_plume_triggered{false};
-    // Multi-tick smooth Mantle interpolation state (§12.1, AP5-B16)
+    // Multi-tick smooth Mantle interpolation state (§12.1, AP5-B16, 120 kHz ticks)
     bool mantling{false};
     Vec3Mm mantle_start_mm{};
     Vec3Mm mantle_target_mm{};
-    std::int32_t mantle_elapsed_ms{0};
-    std::int32_t mantle_duration_ms{250};
+    std::int32_t mantle_elapsed_ticks{0};
+    std::int32_t mantle_duration_ticks{30'000};
 };
 
 // Maps authoritative silt_turbidity_q16 [0..121242] cleanly onto underwater exponential fog density [0.08..1.85]
@@ -83,7 +83,7 @@ struct EnvironmentProbe {
     bool over_sediment_floor{false};
     bool in_sealed_air_bell{false};
     std::int32_t air_bell_o2_permille{209}; // >= 140 replenishes O2
-    std::int32_t body_temp_mC{37'000};      // < 35,000 mC (35.0 C) applies hypothermia stamina regen penalty (AP5-B14)
+    std::int32_t body_temp_mK{310'150};      // < 308,150 mK (35.0 C) applies hypothermia stamina regen penalty (§12.1)
     bool enable_silt_out{true};             // Mirrors RuleStack::gameplay.enable_silt_out (AP5-A1)
 };
 
@@ -98,9 +98,9 @@ enum class CombatPhase : std::uint8_t {
 struct CombatSwingState {
     CombatPhase phase{CombatPhase::Idle};
     WorldTime phase_start{};
-    std::int64_t windup_ms{180};
-    std::int64_t active_ms{120};
-    std::int64_t recovery_ms{240};
+    std::int64_t windup_ticks{21'600};   // 180 ms at 120 kHz
+    std::int64_t active_ticks{14'400};   // 120 ms at 120 kHz
+    std::int64_t recovery_ticks{28'800}; // 240 ms at 120 kHz
 };
 
 struct EcholocationProbeResult {

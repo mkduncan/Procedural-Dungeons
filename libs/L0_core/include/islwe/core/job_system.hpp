@@ -3,6 +3,7 @@
 #include "islwe/core/types.hpp"
 
 #include <atomic>
+#include <concepts>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +23,7 @@ namespace islwe {
 // commit
 class JobSystem {
 public:
-    static constexpr std::uint32_t kMaxWorkers = 32u;
+    static constexpr std::uint32_t kMaxWorkers = 64u;
 
     // thread_count == 0 -> auto max(1u, min(8u, hardware_concurrency - 1)) (1 if hw <= 1)
     // thread_count == 1 -> synchronous deterministic single-threaded execution
@@ -42,6 +43,8 @@ public:
 
     // Parallel compute across workers followed by strict ascending-index commit on the calling thread (§3.1).
     template <typename ComputeFn, typename CommitFn>
+        requires (!std::is_void_v<std::invoke_result_t<ComputeFn, std::size_t>>) &&
+                 std::invocable<CommitFn, std::size_t, std::invoke_result_t<ComputeFn, std::size_t>>
     void parallel_for_deterministic_commit(std::size_t count, ComputeFn&& compute_fn, CommitFn&& commit_fn,
                                            const CancellationToken* cancel = nullptr) {
         if (count == 0u) return;
@@ -59,6 +62,16 @@ public:
                 commit_fn(i, std::move(*outputs[i]));
             }
         }
+    }
+
+    // Spec §3.1 2-stage deterministic overload (eval_fn(i) -> slot[i], commit_fn(i, slot[i]) in ascending order).
+    template <typename ComputeFn, typename CommitFn>
+        requires (!std::is_void_v<std::invoke_result_t<ComputeFn, std::size_t>>) &&
+                 std::invocable<CommitFn, std::size_t, std::invoke_result_t<ComputeFn, std::size_t>>
+    void parallel_for_deterministic(std::size_t count, ComputeFn&& eval_fn, CommitFn&& commit_fn,
+                                    const CancellationToken* cancel = nullptr) {
+        parallel_for_deterministic_commit(count, std::forward<ComputeFn>(eval_fn), std::forward<CommitFn>(commit_fn),
+                                          cancel);
     }
 
     // Enqueue a background task (runs immediately inline if worker_count_ == 1).

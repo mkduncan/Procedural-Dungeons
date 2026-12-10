@@ -153,10 +153,10 @@ inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b, 
     if (out_unsupported_version) *out_unsupported_version = false;
     if (out_version) *out_version = 0u;
     if (b.size() < 192u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "header too short", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "header too short"});
     }
     if (std::memcmp(b.data(), kFileMagicV2.data(), 8) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "bad magic", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "bad magic"});
     }
     FileHeaderV2 h{};
     std::memcpy(h.magic, b.data(), 8);
@@ -182,23 +182,21 @@ inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b, 
         if (h.header_crc32c == expected_crc && out_unsupported_version) {
             *out_unsupported_version = true;
         }
-        return std::unexpected(Error{
-            FailureKind::SchemaFailure,
-            "unsupported container version " + std::to_string(h.container_version) + " (expected 2)", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "unsupported container version " + std::to_string(h.container_version) + " (expected 2)"});
     }
     if (h.header_size != 192u || h.endian_marker != kEndianMarkerV2) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid header fields", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid header fields"});
     }
     for (std::uint8_t z : h.reserved) {
         if (z != 0u) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved bytes", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "non-zero reserved bytes"});
         }
     }
     if (h.reserved_trailer != 0u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved trailer", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "non-zero reserved trailer"});
     }
     if (h.header_crc32c != expected_crc) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "header crc mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "header crc mismatch"});
     }
     return h;
 }
@@ -221,7 +219,7 @@ inline std::array<std::uint8_t, 64> serialize_record_header(const RecordHeaderV2
 
 inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uint8_t> b) {
     if (b.size() < 64u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record header short", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record header short"});
     }
     RecordHeaderV2 r{};
     r.record_magic = decode_u32_le(b.data() + 0x00);
@@ -237,17 +235,17 @@ inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uin
     std::memcpy(r.payload_hash_prefix, b.data() + 0x30, 16);
 
     if (r.record_magic != kRecordMagicV2 || r.header_bytes != 64u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "bad record header magic", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "bad record header magic"});
     }
     const bool safe_to_skip = (r.flags & kRecordFlagSafeToSkip) != 0u;
     if (r.schema_version != 1u && !safe_to_skip) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported record schema_version", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "unsupported record schema_version"});
     }
     if ((r.record_type < 1u || r.record_type > 6u) && !safe_to_skip) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record type", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "bad record type"});
     }
     if (r.codec_id > 2u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record codec", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "bad record codec"});
     }
     return r;
 }
@@ -278,15 +276,15 @@ inline std::vector<std::uint8_t> serialize_directory(const std::vector<Directory
 inline Result<std::vector<DirectoryEntryV2>>
 deserialize_directory(std::span<const std::uint8_t> raw, std::uint64_t file_size, const ParserLimits& limits) {
     if (raw.size() < 4u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory short", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory short"});
     }
     const std::uint32_t count = decode_u32_le(raw.data());
     if (count > limits.max_directory_entries) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "directory count exceeds limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "directory count exceeds limit"});
     }
     const std::size_t body_bytes = raw.size() - 4u;
     if (body_bytes / 116u != static_cast<std::size_t>(count) || (body_bytes % 116u) != 0u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory size mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory size mismatch"});
     }
     std::vector<DirectoryEntryV2> dir(count);
     std::size_t off = 4u;
@@ -303,7 +301,7 @@ deserialize_directory(std::span<const std::uint8_t> raw, std::uint64_t file_size
         e.pad[1] = raw[off + 0x4E];
         e.pad[2] = raw[off + 0x4F];
         if ((e.pad[0] | e.pad[1] | e.pad[2]) != 0u) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero dir entry pad", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "non-zero dir entry pad"});
         }
         e.flags = decode_u32_le(raw.data() + off + 0x50);
         std::memcpy(e.semantic_hash, raw.data() + off + 0x54, 32);
@@ -311,15 +309,15 @@ deserialize_directory(std::span<const std::uint8_t> raw, std::uint64_t file_size
 
         const bool safe_to_skip = (e.flags & kRecordFlagSafeToSkip) != 0u;
         if ((e.segment_type < 1u || e.segment_type > 10u) && !safe_to_skip) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "invalid dir segment_type", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid dir segment_type"});
         }
         if (e.state_class > static_cast<std::uint8_t>(world::StateClass::Presentation)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "invalid dir state_class", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid dir state_class"});
         }
         if (e.record_offset < 192ull || (e.record_offset & 7ull) != 0ull || e.record_length < 64ull ||
             e.record_offset > file_size || e.record_length > file_size - e.record_offset) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "dir entry record out of bounds", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "dir entry record out of bounds"});
         }
     }
     return dir;
@@ -339,7 +337,7 @@ inline std::array<std::uint8_t, 128> serialize_superblock(const SuperblockPayloa
 
 inline Result<SuperblockPayloadV2> deserialize_superblock(std::span<const std::uint8_t> raw) {
     if (raw.size() != 128u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "superblock must be 128 bytes", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "superblock must be 128 bytes"});
     }
     SuperblockPayloadV2 sb{};
     sb.generation = decode_u64_le(raw.data() + 0x00);
@@ -356,22 +354,22 @@ inline Result<std::vector<std::uint8_t>> read_file_bytes(const std::filesystem::
                                                          std::size_t max_bytes = 536'870'912u) {
     std::FILE* fp = open_file_binary(path, "rb");
     if (!fp) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "failed to open file", "container_v2"});
+        return std::unexpected(Error{FailureKind::InputValidation, "container_v2", "failed to open file"});
     }
     std::uint64_t sz = 0;
     if (!file_seek64(fp, 0, SEEK_END) || !file_tell64(fp, sz) || !file_seek64(fp, 0, SEEK_SET)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek/tell failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek/tell failed"});
     }
     if (sz > static_cast<std::uint64_t>(max_bytes)) {
         std::fclose(fp);
         return std::unexpected(
-            Error{FailureKind::ParserBoundFailure, "container file exceeds in-memory read limit", "container_v2"});
+            Error{FailureKind::ParserBound, "container_v2", "container file exceeds in-memory read limit"});
     }
     std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
     if (!data.empty() && std::fread(data.data(), 1, data.size(), fp) != data.size()) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "read failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "read failed"});
     }
     std::fclose(fp);
     return data;
@@ -387,27 +385,27 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
                                                     const ParserLimits& limits) {
     const std::uint64_t fsz = static_cast<std::uint64_t>(file_bytes.size());
     if (offset < 192ull || (offset & 7ull) != 0ull || offset > fsz || fsz - offset < 64ull) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record offset invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record offset invalid"});
     }
     auto rh = deserialize_record_header(file_bytes.subspan(static_cast<std::size_t>(offset), 64u));
     if (!rh) return std::unexpected(rh.error());
     if (rh->raw_bytes > limits.max_record_raw_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "record raw_bytes limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "record raw_bytes limit"});
     }
     if (rh->payload_bytes > limits.max_record_payload_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "record payload_bytes limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "record payload_bytes limit"});
     }
     if (rh->payload_bytes > fsz - offset - 64ull) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload truncated", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record payload truncated"});
     }
     const auto stored =
         file_bytes.subspan(static_cast<std::size_t>(offset + 64ull), static_cast<std::size_t>(rh->payload_bytes));
     if (crc32c(stored) != rh->payload_crc32c) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload crc mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record payload crc mismatch"});
     }
     const Blake3Hash h = blake3_hash(stored);
     if (std::memcmp(h.data(), rh->payload_hash_prefix, 16u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record blake3 prefix mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record blake3 prefix mismatch"});
     }
 
     DecodedRecord out{};
@@ -416,7 +414,7 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
     const auto codec = static_cast<CodecIdV2>(rh->codec_id);
     if (codec == CodecIdV2::None) {
         if (rh->payload_bytes != rh->raw_bytes) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "uncompressed size mismatch", "container_v2"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "uncompressed size mismatch"});
         }
         out.raw_payload.assign(stored.begin(), stored.end());
     } else if (codec == CodecIdV2::LzBlock) {
@@ -428,7 +426,7 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
         if (!dec) return std::unexpected(dec.error());
         out.raw_payload = std::move(*dec);
     } else {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "unknown codec_id", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "unknown codec_id"});
     }
     return out;
 }
@@ -449,7 +447,7 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
                       std::uint32_t flags, CodecIdV2 codec, std::span<const std::uint8_t> raw_payload,
                       const ParserLimits& limits, Blake3Hash* stored_hash_out = nullptr) {
     if (raw_payload.size() > limits.max_record_raw_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw payload exceeds limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "raw payload exceeds limit"});
     }
     CodecIdV2 chosen_codec = codec;
     std::vector<std::uint8_t> stored;
@@ -493,7 +491,7 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
         std::uint8_t zeros[8]{};
         const std::size_t pad = static_cast<std::size_t>(start_off - cur_offset);
         if (std::fwrite(zeros, 1, pad, fp) != pad) {
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "pad write failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "pad write failed"});
         }
         cur_offset = start_off;
     }
@@ -501,11 +499,11 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
     const auto hdr_bytes = serialize_record_header(rh);
     if (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) != hdr_bytes.size()) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "record header write failed", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "record header write failed"});
     }
     if (!stored.empty() && std::fwrite(stored.data(), 1, stored.size(), fp) != stored.size()) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "record payload write failed", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "record payload write failed"});
     }
     const std::uint64_t unpadded_len = 64ull + static_cast<std::uint64_t>(stored.size());
     cur_offset += unpadded_len;
@@ -516,7 +514,7 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
         const std::size_t pad = static_cast<std::size_t>(aligned_end - cur_offset);
         if (std::fwrite(zeros, 1, pad, fp) != pad) {
             return std::unexpected(
-                Error{FailureKind::InternalInvariantFailure, "tail pad write failed", "container_v2"});
+                Error{FailureKind::InternalInvariant, "container_v2", "tail pad write failed"});
         }
         cur_offset = aligned_end;
     }
@@ -534,35 +532,35 @@ inline Result<ValidatedSuperblock> validate_superblock_at(std::span<const std::u
     auto sb_rec = read_and_verify_record(file_bytes, sb_offset, limits);
     if (!sb_rec) return std::unexpected(sb_rec.error());
     if (sb_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "not a superblock record", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "not a superblock record"});
     }
     auto sb = deserialize_superblock(sb_rec->raw_payload);
     if (!sb) return std::unexpected(sb.error());
 
     if (sb->directory_record_offset < 192ull || sb->directory_record_offset >= sb_offset) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory offset out of range", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory offset out of range"});
     }
     if (sb->prev_superblock_offset != 0ull &&
         (sb->prev_superblock_offset < 192ull || (sb->prev_superblock_offset & 7ull) != 0ull ||
          sb->prev_superblock_offset >= sb_offset)) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "prev superblock offset invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "prev superblock offset invalid"});
     }
 
     auto dir_rec = read_and_verify_record(file_bytes, sb->directory_record_offset, limits);
     if (!dir_rec) return std::unexpected(dir_rec.error());
     if (dir_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Directory)) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory pointer invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory pointer invalid"});
     }
     const Blake3Hash dir_hash = blake3_hash(dir_rec->raw_payload);
     if (std::memcmp(dir_hash.data(), sb->directory_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory hash mismatch"});
     }
     auto dir = deserialize_directory(dir_rec->raw_payload, static_cast<std::uint64_t>(file_bytes.size()), limits);
     if (!dir) return std::unexpected(dir.error());
 
     const Blake3Hash chk_hash = SaveContainer::compute_world_checkpoint_hash(*dir);
     if (std::memcmp(chk_hash.data(), sb->world_checkpoint_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "checkpoint hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "checkpoint hash mismatch"});
     }
     ValidatedSuperblock out{};
     out.sb = *sb;
@@ -591,17 +589,17 @@ inline Result<DecodedRecord> verify_directory_segment(std::span<const std::uint8
     if (!rec) return std::unexpected(rec.error());
     if (rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Segment)) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "directory entry does not point to segment", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "directory entry does not point to segment"});
     }
     if (64ull + rec->header.payload_bytes != e.record_length) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment record_length mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "segment record_length mismatch"});
     }
     if (std::memcmp(rec->stored_hash.data(), e.payload_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment stored hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "segment stored hash mismatch"});
     }
     const Blake3Hash sem = blake3_hash(rec->raw_payload);
     if (std::memcmp(sem.data(), e.semantic_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment semantic hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "segment semantic hash mismatch"});
     }
     return rec;
 }
@@ -683,8 +681,9 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
         Seed128 cand_seed{};
         std::memcpy(cand_seed.data(), bytes.data() + 0x028, 16u);
         const WorldKey wk = derive_world_key(cand_seed);
-        const WorldId expected_wid = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
-        if (!cand_wid.is_null() && cand_wid == expected_wid) {
+        const WorldId expected_wid_v3 = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
+        const WorldId expected_wid_v2 = derive_stable_id_v2(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
+        if (!cand_wid.is_null() && (cand_wid == expected_wid_v3 || cand_wid == expected_wid_v2)) {
             bool matches_dir = true;
             for (const auto& e : dir) {
                 if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) {
@@ -791,14 +790,14 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
 
     std::FILE* fp = open_file_binary(path, "wb");
     if (!fp) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "cannot create save file", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "cannot create save file"});
     }
     const bool write_ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
     const bool sync_ok = write_ok && flush_and_sync(fp);
     const bool close_ok = (std::fclose(fp) == 0);
     if (!write_ok || !sync_ok || !close_ok) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "header write or fsync failed", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "header write or fsync failed"});
     }
     return sc;
 }
@@ -806,7 +805,7 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
 Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits,
                                                      RecoveryReport* report_out) {
     if (bytes.size() < 192u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "file smaller than 192B header", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "file smaller than 192B header"});
     }
 
     SaveContainer sc{};
@@ -941,11 +940,9 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
 
     if (!have_valid_sb) {
         if (seen_ver != 0u && seen_ver != kContainerVersionV2) {
-            return std::unexpected(Error{FailureKind::SchemaFailure,
-                                         "unsupported container version " + std::to_string(seen_ver) + " (expected 2)",
-                                         "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "unsupported container version " + std::to_string(seen_ver) + " (expected 2)"});
         }
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "no valid superblock found", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "no valid superblock found"});
     }
 
     // Validate header manifest / generator hashes (§16.1.1, M7)
@@ -965,7 +962,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     if (sc.active_sb_.committed_tx_seq == std::numeric_limits<std::uint64_t>::max() ||
         max_seen_seq == std::numeric_limits<std::uint64_t>::max()) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "container transaction or record sequence overflow", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "container transaction or record sequence overflow"});
     }
     sc.next_tx_seq_ = sc.active_sb_.committed_tx_seq + 1ull;
     sc.next_record_seq_ = std::max<std::uint64_t>(1ull, max_seen_seq + 1ull);
@@ -1005,22 +1002,21 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones, int fault_after_phase) {
     if (in_memory_) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "cannot commit to in-memory container", "container_v2"});
+            Error{FailureKind::InputValidation, "container_v2", "cannot commit to in-memory container"});
     }
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                     "world identity unrecoverable from torn header; refusing commit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "world identity unrecoverable from torn header; refusing commit"});
     }
 
     std::FILE* fp = open_file_binary(path_, "r+b");
     if (!fp) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "cannot open container for write", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "cannot open container for write"});
     }
     std::uint64_t cur_off = 0;
     if (!file_seek64(fp, 0, SEEK_END) || !file_tell64(fp, cur_off)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek/tell end failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek/tell end failed"});
     }
     if (cur_off < 192ull) cur_off = 192ull;
 
@@ -1175,7 +1171,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     }
     if (!flush_and_sync(fp)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "superblock fsync failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "superblock fsync failed"});
     }
 
     if (fault_after_phase == 5) {
@@ -1201,7 +1197,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
         hdr_bytes[0x0B8] ^= 0xFFu;
         if (!file_seek64(fp, 0, SEEK_SET)) {
             std::fclose(fp);
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek header failed"});
         }
         (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
         (void)flush_and_sync(fp);
@@ -1214,7 +1210,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
         hdr_bytes.fill(0xFFu);
         if (!file_seek64(fp, 0, SEEK_SET)) {
             std::fclose(fp);
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek header failed"});
         }
         (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
         (void)flush_and_sync(fp);
@@ -1224,14 +1220,14 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
 
     if (!file_seek64(fp, 0, SEEK_SET)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek header failed"});
     }
     const bool hdr_ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
     const bool sync_ok = hdr_ok && flush_and_sync(fp);
     const bool close_ok = (std::fclose(fp) == 0);
     if (!hdr_ok || !sync_ok || !close_ok) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "header update write or fsync failed", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "header update write or fsync failed"});
     }
 
     header_ = next_hdr;
@@ -1260,12 +1256,10 @@ Result<SuperblockPayloadV2> SaveContainer::drop_derivable_caches() {
 Result<SuperblockPayloadV2> SaveContainer::compact() {
     if (in_memory_) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "cannot compact in-memory container", "container_v2"});
+            Error{FailureKind::InputValidation, "container_v2", "cannot compact in-memory container"});
     }
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                     "world identity unrecoverable from torn header; refusing compact",
-                                     "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "world identity unrecoverable from torn header; refusing compact"});
     }
     // Preserve unknown SafeToSkip extension segments verbatim during compaction so world_checkpoint_hash stays exact
     // (2.23)
@@ -1315,7 +1309,7 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
         std::error_code ec;
         std::filesystem::remove(tmp_path, ec);
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "atomic compact replace failed", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "atomic compact replace failed"});
     }
 
     header_ = fresh->header_;
@@ -1338,7 +1332,7 @@ Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type
         }
     }
     if (!target) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "segment not found", "container_v2"});
+        return std::unexpected(Error{FailureKind::InputValidation, "container_v2", "segment not found"});
     }
     auto bytes_res = load_backing_bytes();
     if (!bytes_res) return std::unexpected(bytes_res.error());
@@ -1456,9 +1450,9 @@ std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) 
     append_i32_le(b, ps.pitch_mdeg);
     b.push_back(ps.posture);
     append_i32_le(b, ps.health_hp);
-    append_i32_le(b, ps.stamina_ms);
-    append_i32_le(b, ps.pulmonary_o2_ms);
-    append_i32_le(b, ps.body_temp_mC);
+    append_i32_le(b, ps.stamina_ticks / static_cast<std::int32_t>(kTicksPerMillisecond));
+    append_i32_le(b, ps.pulmonary_o2_ticks / static_cast<std::int32_t>(kTicksPerMillisecond));
+    append_i32_le(b, ps.body_temp_mK - 273'150);
     append_i32_le(b, ps.wetness_u16);
     append_i32_le(b, ps.lamp_oil_mL);
     b.push_back(static_cast<std::uint8_t>((ps.lantern_lit ? 1u : 0u) | (ps.safety_lamp_intact ? 2u : 0u) |
@@ -1509,38 +1503,42 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
     if (!rd.read_u32(magic) ||
         (magic != kPlayerStateMagic && magic != kPlayerStateV2Magic && magic != kPlayerStateV3Magic)) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "invalid PLS1/PLS2/PLS3 player state magic", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "invalid PLS1/PLS2/PLS3 player state magic"});
     }
     const bool is_v2 = (magic == kPlayerStateV2Magic || magic == kPlayerStateV3Magic);
     const bool is_v3 = (magic == kPlayerStateV3Magic);
     PlayerStateSnapshot ps{};
     std::uint8_t fl = 0;
+    std::int32_t ps_stamina_ms = 0, ps_o2_ms = 0, ps_temp_mC = 0;
     if (!rd.read_i64(ps.pos.x_mm) || !rd.read_i64(ps.pos.y_mm) || !rd.read_i64(ps.pos.z_mm) ||
         !rd.read_i32(ps.yaw_mdeg) || !rd.read_i32(ps.pitch_mdeg) || !rd.read_u8(ps.posture) || ps.posture > 6u ||
-        !rd.read_i32(ps.health_hp) || !rd.read_i32(ps.stamina_ms) || !rd.read_i32(ps.pulmonary_o2_ms) ||
-        !rd.read_i32(ps.body_temp_mC) || !rd.read_i32(ps.wetness_u16) || !rd.read_i32(ps.lamp_oil_mL) ||
+        !rd.read_i32(ps.health_hp) || !rd.read_i32(ps_stamina_ms) || !rd.read_i32(ps_o2_ms) ||
+        !rd.read_i32(ps_temp_mC) || !rd.read_i32(ps.wetness_u16) || !rd.read_i32(ps.lamp_oil_mL) ||
         !rd.read_u8(fl) || !rd.read_i32(ps.flares) || !rd.read_i32(ps.pitons) || !rd.read_i32(ps.chalk_charges) ||
         !rd.read_i32(ps.shoring_timbers) || !rd.read_i32(ps.ore_collected) || !rd.read_i32(ps.flora_collected) ||
         !rd.read_i32(ps.artifacts_collected) || !rd.read_i32(ps.maps_collected)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS payload", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS payload"});
     }
+    ps.stamina_ticks = ps_stamina_ms * static_cast<std::int32_t>(kTicksPerMillisecond);
+    ps.pulmonary_o2_ticks = ps_o2_ms * static_cast<std::int32_t>(kTicksPerMillisecond);
+    ps.body_temp_mK = ps_temp_mC + 273'150;
     ps.lantern_lit = (fl & 1u) != 0u;
     ps.safety_lamp_intact = (fl & 2u) != 0u;
     ps.free_fly = (fl & 4u) != 0u;
     ps.has_breadcrumb = (fl & 8u) != 0u;
     for (auto& u : ps.inventory_units) {
         if (!rd.read_i64(u)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS inventory", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS inventory"});
         }
     }
     std::uint64_t nv = 0;
     if (!rd.read_u64(nv) || !rd.check_count(nv, 24u, 262'144ull)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS visited count", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid PLS visited count"});
     }
     ps.visited_chunks.resize(static_cast<std::size_t>(nv));
     for (auto& cc : ps.visited_chunks) {
         if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS visited chunk", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS visited chunk"});
         }
     }
     if (is_v2) {
@@ -1549,7 +1547,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
             !rd.read_i64(ps.breadcrumb_chunk.x) || !rd.read_i64(ps.breadcrumb_chunk.y) ||
             !rd.read_i64(ps.breadcrumb_chunk.z) || !rd.read_i64(ps.breadcrumb_mm.x) ||
             !rd.read_i64(ps.breadcrumb_mm.y) || !rd.read_i64(ps.breadcrumb_mm.z)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS2 extension", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS2 extension"});
         }
     }
     if (is_v3) {
@@ -1558,7 +1556,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
             !rd.read_i64(ps.auth_body_pos.z_mm) || !rd.read_i64(ps.auth_body_vel_mm_s.x) ||
             !rd.read_i64(ps.auth_body_vel_mm_s.y) || !rd.read_i64(ps.auth_body_vel_mm_s.z) ||
             !rd.read_i32(ps.auth_eye_offset_mm) || !rd.read_u8(grd)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS3 extension", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS3 extension"});
         }
         ps.auth_grounded = (grd != 0u);
     } else {
@@ -1568,7 +1566,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
         ps.auth_grounded = true;
     }
     if (rd.pos != rd.buf.size()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "trailing bytes in PLS payload", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "trailing bytes in PLS payload"});
     }
     return ps;
 }
@@ -1589,7 +1587,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_i32_le(b, w.Omega.rules.identity.geothermal_bias_mK_per_m);
     append_u16_le(b, w.Omega.rules.identity.karst_solubility_scale_u16);
     append_u16_le(b, w.Omega.rules.identity.ore_richness_u16);
-    append_u32_le(b, w.Omega.rules.gameplay.fixed_step_ms);
+    append_u32_le(b, std::max<std::uint32_t>(
+                         1u, w.Omega.rules.gameplay.fixed_step_ticks / static_cast<std::uint32_t>(kTicksPerMillisecond)));
     append_u16_le(b, w.Omega.rules.gameplay.hazard_lethality_u16);
     append_u16_le(b, w.Omega.rules.gameplay.gas_emission_scale_u16);
     append_u16_le(b, w.Omega.rules.gameplay.seismic_rate_u16);
@@ -1776,8 +1775,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i32_le(b, e.pitch_mdeg);
         b.push_back(e.posture);
         append_i32_le(b, e.health_hp);
-        append_i32_le(b, e.stamina_ms);
-        append_i32_le(b, e.pulmonary_o2_ms);
+        append_i32_le(b, e.stamina_ticks / static_cast<std::int32_t>(kTicksPerMillisecond));
+        append_i32_le(b, e.pulmonary_o2_ticks / static_cast<std::int32_t>(kTicksPerMillisecond));
         b.push_back(static_cast<std::uint8_t>((e.lantern_lit ? 1u : 0u) | (e.safety_lamp_intact ? 2u : 0u)));
         append_stable_id_le(b, e.faction_id);
         for (std::int64_t u : e.inventory_units)
@@ -2057,19 +2056,17 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     std::uint32_t magic = 0;
     if (!rd.read_u32(magic) || (magic != kWld2Magic && magic != kWld3Magic && magic != kWld4Magic)) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "invalid WLD2/WLD3/WLD4 checkpoint magic", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "invalid WLD2/WLD3/WLD4 checkpoint magic"});
     }
     if (magic == kWld2Magic && !allow_incompatible_generator) {
-        return std::unexpected(Error{FailureKind::SchemaFailure,
-                                     "incompatible legacy v2.2.0 WLD2 save checkpoint (terrain/simulation generator "
-                                     "changed since v2.2.0); start a new world or inspect with islwe_worldtool",
-                                     "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "incompatible legacy v2.2.0 WLD2 save checkpoint (terrain/simulation generator "
+                                     "changed since v2.2.0); start a new world or inspect with islwe_worldtool"});
     }
     const bool is_wld3 = (magic == kWld3Magic || magic == kWld4Magic);
     const bool is_wld4 = (magic == kWld4Magic);
 
     auto fail = [](const char* msg = "invalid or truncated checkpoint payload") {
-        return std::unexpected(Error{FailureKind::SchemaFailure, msg, "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", msg});
     };
 
     if (is_wld3) {
@@ -2083,9 +2080,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         }
         if (decode_stable_id_le(emb_wid) != expected_wid || std::memcmp(emb_seed, seed.data(), 16u) != 0 ||
             std::memcmp(emb_gbh, hdr.generator_bundle_hash, 32u) != 0) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                         "WLD3/WLD4 embedded identity or generator_bundle_hash mismatches header",
-                                         "container_v2"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "WLD3/WLD4 embedded identity or generator_bundle_hash mismatches header"});
         }
     }
 
@@ -2093,24 +2088,25 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     if (!rd.read_str(preset, 128u)) return fail("corrupt preset_id");
     // 2.24: Never silently fall back to "default" on invalid preset_id!
     if (!config::is_valid_rule_preset(preset)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure,
-                                     "invalid rule preset_id in checkpoint: '" + preset + "'", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid rule preset_id in checkpoint: '" + preset + "'"});
     }
     auto rules = config::resolve_rule_stack(preset, seed);
     if (!rules) return std::unexpected(rules.error());
 
+    std::uint32_t step_ms = 0;
     std::uint8_t b0 = 0, b1 = 0, b2 = 0;
     if (!rd.read_u32(rules->identity.generator_epoch) || !rd.read_u32(rules->identity.history_years) ||
         !rd.read_i32(rules->identity.geothermal_bias_mK_per_m) ||
         !rd.read_u16(rules->identity.karst_solubility_scale_u16) || !rd.read_u16(rules->identity.ore_richness_u16) ||
-        !rd.read_u32(rules->gameplay.fixed_step_ms) || !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
+        !rd.read_u32(step_ms) || !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
         !rd.read_u16(rules->gameplay.gas_emission_scale_u16) || !rd.read_u16(rules->gameplay.seismic_rate_u16) ||
         !rd.read_u8(b0) || !rd.read_u8(b1) || !rd.read_u8(b2)) {
         return fail("truncated rules");
     }
-    if (rules->gameplay.fixed_step_ms < 1u || rules->gameplay.fixed_step_ms > 10000u) {
+    if (step_ms < 1u || step_ms > 10000u) {
         return fail("invalid fixed_step_ms");
     }
+    rules->gameplay.fixed_step_ticks = step_ms * static_cast<std::uint32_t>(kTicksPerMillisecond);
     rules->gameplay.enable_firedamp_deflagration = (b0 != 0);
     rules->gameplay.enable_silt_out = (b1 != 0);
     rules->gameplay.enable_rescue_expeditions = (b2 != 0);
@@ -2299,9 +2295,13 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         }
         if (!rd.read_u8(e.posture) || e.posture > 6u || !rd.read_i32(e.health_hp)) return fail();
         if (is_wld3) {
-            if (!rd.read_i32(e.stamina_ms)) return fail();
+            std::int32_t est_ms = 0;
+            if (!rd.read_i32(est_ms)) return fail();
+            e.stamina_ticks = est_ms * static_cast<std::int32_t>(kTicksPerMillisecond);
         }
-        if (!rd.read_i32(e.pulmonary_o2_ms)) return fail();
+        std::int32_t eo2_ms = 0;
+        if (!rd.read_i32(eo2_ms)) return fail();
+        e.pulmonary_o2_ticks = eo2_ms * static_cast<std::int32_t>(kTicksPerMillisecond);
         if (is_wld3) {
             std::uint8_t lfl = 0;
             if (!rd.read_u8(lfl) || !rd.read_id(e.faction_id)) return fail();
@@ -2709,25 +2709,19 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
 
 Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_generator) const {
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                     "world identity unrecoverable from torn header; cannot load snapshot",
-                                     "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "world identity unrecoverable from torn header; cannot load snapshot"});
     }
     // 1.3 (Delegated Decision 7): Refuse loading saves whose generator_bundle_hash is all-zero (legacy v2.2.0)
     // or mismatches the current engine generator, preventing silent terrain/edit corruption!
     if (!allow_incompatible_generator) {
         const Blake3Hash expected_gbh = default_generator_bundle_hash();
         if (is_all_zero_hash(header_.generator_bundle_hash)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure,
-                                         "incompatible legacy save (all-zero generator_bundle_hash from v2.2.0 or "
-                                         "earlier): refusing to load into mismatched terrain",
-                                         "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "incompatible legacy save (all-zero generator_bundle_hash from v2.2.0 or "
+                                         "earlier): refusing to load into mismatched terrain"});
         }
         if (std::memcmp(header_.generator_bundle_hash, expected_gbh.data(), 32u) != 0) {
-            return std::unexpected(Error{FailureKind::SchemaFailure,
-                                         "incompatible save generator_bundle_hash (created by a different terrain/"
-                                         "simulation generator version): refusing to load to prevent silent corruption",
-                                         "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "incompatible save generator_bundle_hash (created by a different terrain/"
+                                         "simulation generator version): refusing to load to prevent silent corruption"});
         }
     }
     const WorldId wid = decode_stable_id_le(header_.world_id);
@@ -2754,7 +2748,7 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         const std::string_view sv(reinterpret_cast<const char*>(rc_res->data()), rc_res->size());
         auto parsed = parse_json(sv, limits_);
         if (!parsed || !parsed->is_object()) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "corrupt RuleConfig segment", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "corrupt RuleConfig segment"});
         }
         const auto& obj = parsed->as_object();
         const std::string exp_id_hex = hex_encode(w_res->Omega.rules.identity_hash);
@@ -2762,17 +2756,17 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         if (auto it = obj.find("preset_id"); it == obj.end() || !it->second.is_string() ||
                                              it->second.as_string() != w_res->Omega.rules.identity.preset_id) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "RuleConfig preset_id mismatches checkpoint", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "RuleConfig preset_id mismatches checkpoint"});
         }
         if (auto it = obj.find("identity_hash");
             it == obj.end() || !it->second.is_string() || it->second.as_string() != exp_id_hex) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "RuleConfig identity_hash mismatches checkpoint", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "RuleConfig identity_hash mismatches checkpoint"});
         }
         if (auto it = obj.find("gameplay_hash");
             it == obj.end() || !it->second.is_string() || it->second.as_string() != exp_gp_hex) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "RuleConfig gameplay_hash mismatches checkpoint", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "RuleConfig gameplay_hash mismatches checkpoint"});
         }
     }
 
@@ -2860,7 +2854,7 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
 
 Result<PlayerStateSnapshot> SaveContainer::load_player_state() const {
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "world identity invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "world identity invalid"});
     }
     const WorldId wid = decode_stable_id_le(header_.world_id);
     auto ps_res = read_segment(SegmentTypeV2::PlayerState, wid);

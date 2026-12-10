@@ -54,21 +54,25 @@ inline constexpr Status kStatusOk{StatusCode::Ok, ""};
 
 enum class FailureKind : std::uint8_t {
     None = 0,
-    InputValidationFailure = 1,
-    OverflowFailure = 2,
-    ParserBoundFailure = 3,
-    Utf8Failure = 4,
-    SchemaFailure = 5,
-    ChecksumFailure = 6,
-    CancelledFailure = 7,
-    ResourceExhaustedFailure = 8,
-    InternalInvariantFailure = 9,
+    InputValidation = 1,
+    Overflow = 2,
+    ParserBound = 3,
+    Utf8Invalid = 4,
+    SchemaMismatch = 5,
+    ChecksumMismatch = 6,
+    Cancelled = 7,
+    ResourceExhausted = 8,
+    UnsatisfiableConstraint = 9,
+    StaleSnapshot = 10,
+    DeviceLost = 11,
+    SpecAmbiguity = 12,
+    InternalInvariant = 13,
 };
 
 struct Error {
-    FailureKind kind{FailureKind::InternalInvariantFailure};
+    FailureKind kind{FailureKind::InternalInvariant};
+    std::string code;
     std::string message;
-    std::string origin_algorithm;
 };
 
 template <typename T> using Result = std::expected<T, Error>;
@@ -95,15 +99,49 @@ struct StableId {
 
 using ObjectId = StableId;
 using WorldId = StableId;
+using BranchId = StableId;
 using ProvinceId = StableId;
+using RegionId = StableId;
+using DistrictId = StableId;
 using Blake3Hash = std::array<std::uint8_t, 32>;
 using Seed128 = std::array<std::uint8_t, 16>;
 using WorldKey = std::array<std::uint8_t, 32>;
 
+inline constexpr std::int64_t kWorldTicksPerSecond = 120'000LL;
+inline constexpr std::int64_t kTicksPerMillisecond = 120LL;    // Exact V2 1ms -> V3 tick conversion multiplier
+inline constexpr std::int64_t kPhysicsStepTicks60Hz = 2'000LL; // Exact 16.666... ms
+inline constexpr std::int64_t kEnvStepTicks20Hz = 6'000LL;     // Exact 50.0 ms
+
+struct UnitRatioU16 {
+    std::uint16_t raw{};
+    friend constexpr bool operator==(UnitRatioU16, UnitRatioU16) noexcept = default;
+    friend constexpr auto operator<=>(UnitRatioU16, UnitRatioU16) noexcept = default;
+};
+
 struct WorldTime {
-    std::int64_t ticks{}; // 1 tick = 1 ms of authoritative simulation time (1,000 ticks = 1.0 s)
+    std::int64_t ticks{}; // 1 tick = 1/120,000 s (120 kHz, 1 ms = 120 ticks)
     friend constexpr bool operator==(WorldTime, WorldTime) noexcept = default;
     friend constexpr auto operator<=>(WorldTime, WorldTime) noexcept = default;
+};
+
+struct WorldDuration {
+    std::int64_t ticks{};
+    friend constexpr bool operator==(WorldDuration, WorldDuration) noexcept = default;
+    friend constexpr auto operator<=>(WorldDuration, WorldDuration) noexcept = default;
+};
+
+struct GeologicAgeYears {
+    std::int64_t years_before_present{};
+    friend constexpr bool operator==(GeologicAgeYears, GeologicAgeYears) noexcept = default;
+    friend constexpr auto operator<=>(GeologicAgeYears, GeologicAgeYears) noexcept = default;
+};
+
+struct EventId {
+    WorldId world;
+    BranchId branch;
+    std::uint64_t sequence{};
+    friend constexpr bool operator==(EventId, EventId) noexcept = default;
+    friend constexpr auto operator<=>(EventId, EventId) noexcept = default;
 };
 
 // RAII hardware FP determinism guard (§2.1): forces FE_TONEAREST and clears FTZ/DAZ.
@@ -255,7 +293,7 @@ inline std::string hex_encode(std::span<const std::uint8_t> bytes) {
 
 inline Result<std::vector<std::uint8_t>> hex_decode(std::string_view hex) {
     if ((hex.size() & 1u) != 0) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "odd hex length", "hex_decode"});
+        return std::unexpected(Error{FailureKind::InputValidation, "hex_decode", "odd hex length"});
     }
     auto nibble = [](char c) -> int {
         if (c >= '0' && c <= '9') return c - '0';
@@ -269,7 +307,7 @@ inline Result<std::vector<std::uint8_t>> hex_decode(std::string_view hex) {
         const int hi = nibble(hex[i]);
         const int lo = nibble(hex[i + 1]);
         if (hi < 0 || lo < 0) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure, "invalid hex char", "hex_decode"});
+            return std::unexpected(Error{FailureKind::InputValidation, "hex_decode", "invalid hex char"});
         }
         out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
     }

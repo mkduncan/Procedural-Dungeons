@@ -300,6 +300,13 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->portal_w_v = 13.000f;
         plan->portal_w_r = 3.800f;
     }
+    // Force landmark AncientDungeon North portcullis archway linking (0,0,-1) <-> (0,0,-2) symmetrically
+    if (gcx == 0 && gcy == 0 && gcz == -1) {
+        plan->portal_n = true;
+    }
+    if (gcx == 0 && gcy == 0 && gcz == -2) {
+        plan->portal_s = true;
+    }
     plan->portal_n_u = static_cast<float>(pn.offset_u_mm) * 0.001f;
     plan->portal_n_v = static_cast<float>(pn.offset_v_mm) * 0.001f;
     plan->portal_n_r = static_cast<float>(pn.radius_mm) * 0.001f;

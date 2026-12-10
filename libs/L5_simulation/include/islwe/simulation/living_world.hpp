@@ -76,20 +76,20 @@ struct RecipeDef {
 // Emits a finite-speed RumorPacket in Kappa propagating between factions/agents without touching Theta (AP1-A1)
 void emit_rumor(world::World& w, StableId origin_agent, StableId origin_faction, StableId target_faction,
                 ChunkCoord3D origin_chunk, ChunkCoord3D target_chunk, std::string claim);
-void step_epistemic_rumors(world::World& w, std::int64_t dt_ms);
+void step_epistemic_rumors(world::World& w, std::int64_t dt_ticks);
 
 // Schedules a hold survey expedition charter along a chunk route (AP4-C7)
 [[nodiscard]] bool schedule_hold_expedition(world::World& w, std::size_t hold_index, std::vector<ChunkCoord3D> route,
-                                            std::int64_t duration_ticks = 60'000);
+                                            std::int64_t duration_ticks = 7'200'000);
 
 // 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
-void step_ecology(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
 
 // 10.3 Economy & Physical Caravan Transit Step
-void step_economy(world::World& w, std::int32_t dt_ms);
+void step_economy(world::World& w, std::int32_t dt_ticks);
 
 // 10.4 Tri-Modal Subterranean Sensory AI (Zero Omniscience)
 struct SensoryQuery {
@@ -121,14 +121,14 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 void transition_region_tier(world::World& w, ChunkCoord3D region, world::RealizationTier target_tier);
 [[nodiscard]] bool verify_single_custodian_artifacts(const world::World& w) noexcept;
 
-// Master fixed-step authoritative simulation tick (20 Hz / 50 ms)
+// Master fixed-step authoritative simulation tick (20 Hz = 6,000 ticks at 120 kHz, §3.1)
 // When jobs != nullptr and jobs->worker_count() > 1, executes data-parallel simulation phases
 // deterministically (bit-identical to jobs == nullptr single-threaded execution).
-void step_world_tick(world::World& w, std::int64_t dt_ms = 50, JobSystem* jobs = nullptr);
+void step_world_tick(world::World& w, std::int64_t dt_ticks = kEnvStepTicks20Hz, JobSystem* jobs = nullptr);
 
-// Clock Drivers (§11.4)
+// Clock Drivers (§11.4.1, 120 kHz)
 enum class ClockDriverKind : std::uint8_t {
-    RealTime = 0,  // 20 Hz / 50 ms fixed authoritative step
+    RealTime = 0,  // 20 Hz / 6,000 ticks fixed authoritative step
     TurnBased = 1, // Explicit turn advance
     Replay = 2,    // Deterministic recorded input playback
 };
@@ -149,24 +149,27 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd);
 
 class ClockSession {
 public:
-    explicit ClockSession(ClockDriverKind kind = ClockDriverKind::RealTime, std::int32_t fixed_step_ms = 50)
-        : kind_(kind), fixed_step_ms_(std::clamp(fixed_step_ms, 1, 1000)) {}
+    explicit ClockSession(ClockDriverKind kind = ClockDriverKind::RealTime,
+                          std::int32_t fixed_step_ticks = static_cast<std::int32_t>(kEnvStepTicks20Hz))
+        : kind_(kind), fixed_step_ticks_(std::clamp(fixed_step_ticks, 120, 120'000)) {}
 
     void set_replay_log(std::vector<RecordedCommand> log);
     void record_and_apply(world::World& w, RecordedCommand cmd);
-    std::uint32_t advance_real_time(world::World& w, std::int32_t elapsed_ms, JobSystem* jobs = nullptr,
+    std::uint32_t advance_real_time(world::World& w, std::int64_t elapsed_ticks, JobSystem* jobs = nullptr,
                                     std::uint32_t max_steps_per_call = 5u);
-    std::uint32_t advance_real_time_with_callback(world::World& w, std::int32_t elapsed_ms,
+    std::uint32_t advance_real_time_with_callback(world::World& w, std::int64_t elapsed_ticks,
                                                   const std::function<void(std::int32_t)>& pre_step_cb,
                                                   JobSystem* jobs = nullptr, std::uint32_t max_steps_per_call = 5u);
-    void advance_turn(world::World& w, std::int32_t turn_ms = 1000, JobSystem* jobs = nullptr);
+    void advance_turn(world::World& w, std::int64_t turn_ticks = kWorldTicksPerSecond, JobSystem* jobs = nullptr);
     std::uint32_t advance_replay_to(world::World& w, WorldTime target_tick, JobSystem* jobs = nullptr);
 
     [[nodiscard]] ClockDriverKind kind() const noexcept { return kind_; }
-    [[nodiscard]] std::int32_t fixed_step_ms() const noexcept { return fixed_step_ms_; }
-    [[nodiscard]] std::int32_t accumulator_ms() const noexcept { return accumulator_ms_; }
+    [[nodiscard]] std::int32_t fixed_step_ticks() const noexcept { return fixed_step_ticks_; }
+    [[nodiscard]] std::int64_t accumulator_ticks() const noexcept { return accumulator_ticks_; }
     [[nodiscard]] float interpolation_alpha() const noexcept {
-        return (fixed_step_ms_ > 0) ? (static_cast<float>(accumulator_ms_) / static_cast<float>(fixed_step_ms_)) : 0.0f;
+        return (fixed_step_ticks_ > 0)
+                   ? (static_cast<float>(accumulator_ticks_) / static_cast<float>(fixed_step_ticks_))
+                   : 0.0f;
     }
     [[nodiscard]] std::uint64_t total_steps() const noexcept { return total_steps_; }
     [[nodiscard]] std::size_t commands_applied() const noexcept { return replay_cursor_; }
@@ -174,14 +177,14 @@ public:
 
 private:
     ClockDriverKind kind_{ClockDriverKind::RealTime};
-    std::int32_t fixed_step_ms_{50};
-    std::int32_t accumulator_ms_{0};
+    std::int32_t fixed_step_ticks_{static_cast<std::int32_t>(kEnvStepTicks20Hz)};
+    std::int64_t accumulator_ticks_{0};
     std::uint64_t total_steps_{0};
     std::vector<RecordedCommand> replay_log_;
     std::size_t replay_cursor_{0};
 };
 
-// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §11.4, §16.1.5)
+// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V3", with V2 import, §11.4, §16.1.5)
 // Records authoritative commands and intermediate state checkpoints (not raw per-frame input).
 struct ReplayCheckpoint {
     WorldTime at_tick{};
@@ -192,7 +195,7 @@ struct ReplaySession {
     Seed128 master_seed{};
     std::string preset_id{"default"};
     std::uint32_t history_years{200};
-    std::int32_t fixed_step_ms{50};
+    std::int32_t fixed_step_ticks{static_cast<std::int32_t>(kEnvStepTicks20Hz)};
     WorldTime end_tick{0};
     Blake3Hash identity_hash{};
     Blake3Hash gameplay_hash{};

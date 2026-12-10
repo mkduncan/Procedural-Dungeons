@@ -8,19 +8,30 @@
 
 namespace islwe::math {
 
-// Exact 4-limb signed two's-complement 256-bit integer (negative iff (limb[3] >> 63) != 0) (§3.6)
-struct Int256 {
-    std::array<std::uint64_t, 4> limb{};
-    friend constexpr bool operator==(const Int256&, const Int256&) noexcept = default;
-};
+// Exact 4-limb signed two's-complement 256-bit integer backed by L0_core::WideInt256 (§3.2, §3.6)
+using Int256 = WideInt256;
 
-[[nodiscard]] Int256 int256_from_i64(std::int64_t v) noexcept;
-[[nodiscard]] Int256 int256_from_wide(WideInt128 v) noexcept;
-[[nodiscard]] Int256 int256_add(const Int256& a, const Int256& b) noexcept;
-[[nodiscard]] Int256 int256_sub(const Int256& a, const Int256& b) noexcept;
-[[nodiscard]] Int256 int256_neg(const Int256& a) noexcept;
-[[nodiscard]] Int256 int256_mul(const Int256& a, const Int256& b) noexcept;
-[[nodiscard]] int int256_sign(const Int256& a) noexcept; // -1, 0, +1
+[[nodiscard]] constexpr Int256 int256_from_i64(std::int64_t v) noexcept {
+    return wide256_from_i64(v);
+}
+[[nodiscard]] constexpr Int256 int256_from_wide(WideInt128 v) noexcept {
+    return wide256_from_wide128(v);
+}
+[[nodiscard]] constexpr Int256 int256_add(const Int256& a, const Int256& b) noexcept {
+    return wide256_add(a, b);
+}
+[[nodiscard]] constexpr Int256 int256_sub(const Int256& a, const Int256& b) noexcept {
+    return wide256_sub(a, b);
+}
+[[nodiscard]] constexpr Int256 int256_neg(const Int256& a) noexcept {
+    return wide256_neg(a);
+}
+[[nodiscard]] constexpr Int256 int256_mul(const Int256& a, const Int256& b) noexcept {
+    return wide256_mul(a, b);
+}
+[[nodiscard]] constexpr int int256_sign(const Int256& a) noexcept {
+    return wide256_sign(a);
+}
 
 // Exact integer orientation predicates (§3.6) - zero floating-point roundoff
 // Returns sign of det([[bx-ax, by-ay], [cx-ax, cy-ay]]) in {-1, 0, +1}.

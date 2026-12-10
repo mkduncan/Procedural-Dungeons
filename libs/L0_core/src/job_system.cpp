@@ -12,7 +12,8 @@ std::uint32_t JobSystem::default_worker_count() noexcept {
 }
 
 JobSystem::JobSystem(std::uint32_t thread_count) {
-    worker_count_ = (thread_count == 0u) ? default_worker_count() : std::min<std::uint32_t>(thread_count, kMaxWorkers);
+    worker_count_ = (thread_count == 0u) ? default_worker_count()
+                                         : std::clamp<std::uint32_t>(thread_count, 1u, kMaxWorkers);
     if (worker_count_ > 1u) {
         workers_.reserve(worker_count_);
         for (std::uint32_t i = 0; i < worker_count_; ++i) {

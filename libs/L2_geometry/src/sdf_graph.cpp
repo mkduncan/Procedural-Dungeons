@@ -125,8 +125,9 @@ SdfGraph::NodeId SdfGraph::add_plane(Vec3Mm normal_q16, std::int64_t offset_mm) 
     SdfNode n{};
     n.kind = SdfNodeKind::Plane;
     n.has_bounds = false;
-    n.a = normalize_q16(normal_q16);
-    n.p0_mm = offset_mm;
+    const Vec3Mm nq = normalize_q16(normal_q16);
+    n.a = Vec3Mm{-nq.x, -nq.y, -nq.z};
+    n.p0_mm = -offset_mm;
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
     return id;
@@ -457,8 +458,8 @@ SdfGraph::NodeId SdfGraph::add_warp(NodeId child, std::int64_t amp_mm, std::int6
 }
 
 SdfGraph::NodeId SdfGraph::add_scoped_floor(NodeId shell, std::int64_t floor_y_mm) {
-    // d_plane = dot((0, -1, 0), p) - (-floor_y_mm) = floor_y_mm - p.y
-    const NodeId fl = add_plane(Vec3Mm{0, -math::kOneQ16, 0}, -floor_y_mm);
+    // Void-positive floor plane: d_plane = p.y - floor_y_mm (>0 above floor, <0 solid below floor)
+    const NodeId fl = add_plane(Vec3Mm{0, math::kOneQ16, 0}, floor_y_mm);
     return add_intersect(shell, fl);
 }
 
@@ -818,25 +819,25 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
 
     case SdfNodeKind::Subtract: {
         const std::int64_t da = eval_node(n.child_a, p, upper_bound_mm, warp_key, pruned_count);
-        const std::int64_t db = eval_node(n.child_b, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
         return std::max(da, -db);
     }
 
     case SdfNodeKind::SmoothMin: {
-        const std::int64_t da = eval_node(n.child_a, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
         // Conservative pruning for SmoothMin: if lb_b >= da + k, smooth_min(da, db, k) == da identically
         const std::int64_t lb_b = node_lower_bound_mm(n.child_b, p);
         if (lb_b >= da + n.p0_mm) {
             if (pruned_count) ++(*pruned_count);
             return da;
         }
-        const std::int64_t db = eval_node(n.child_b, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
         return smooth_min_mm(da, db, n.p0_mm);
     }
 
     case SdfNodeKind::ChamferMin: {
-        const std::int64_t da = eval_node(n.child_a, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
-        const std::int64_t db = eval_node(n.child_b, p, kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
         // min(min(a,b), (a + b - k) * sqrt(1/2)) where sqrt(0.5) * 65536 = 46341
         const std::int64_t chamfer = math::mul_q16(da + db - n.p0_mm, 46341LL);
         return std::min({da, db, chamfer});
@@ -855,13 +856,15 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         return eval_node(n.child_a, wp, upper_bound_mm, warp_key, pruned_count);
     }
     }
-    return kSdfBackgroundSolidMm;
+    return -kSdfBackgroundSolidMm;
 }
 
 std::int64_t SdfGraph::evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key, std::uint64_t* pruned_count,
-                                   std::int64_t initial_upper_bound_mm) const noexcept {
+                                   std::int64_t initial_lower_bound_mm) const noexcept {
     if (root == kInvalidNode || root >= nodes_.size()) return kSdfBackgroundSolidMm;
-    return eval_node(root, p, initial_upper_bound_mm, warp_key, pruned_count);
+    const std::int64_t internal_ub_mm =
+        (initial_lower_bound_mm <= -1'000'000'000'000LL) ? 1'000'000'000'000LL : -initial_lower_bound_mm;
+    return -eval_node(root, p, internal_ub_mm, warp_key, pruned_count);
 }
 
 } // namespace islwe::geometry

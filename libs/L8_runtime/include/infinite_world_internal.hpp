@@ -43,6 +43,10 @@ inline double smin_d(double a, double b, double k) noexcept {
     return std::min(a, b) - h * h * k * 0.25;
 }
 
+inline double smax_d(double a, double b, double k) noexcept {
+    return -smin_d(-a, -b, k);
+}
+
 inline float wrap_angle_pi(float a) noexcept {
     constexpr float kTwoPi = 2.0f * kPiF;
     while (a > kPiF)
@@ -479,12 +483,11 @@ struct ChunkEvalAccelerator {
         }
     }
 
-    // Single authoritative chunk-relative binary64 evaluator returning exact millimetres (shared by meshing &
-    // collision, §2.1, AP1-B6)
+    // Single authoritative chunk-relative binary64 evaluator returning exact millimetres (V3 solid-negative: <0 solid, >0 void, §7.3)
     [[nodiscard]] static double eval_plans_mm_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
                                                 const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
                                                 std::uint16_t* mat_id_out = nullptr) noexcept {
-        double d_void = +16.384;
+        double d_world = -16.384;
         std::uint16_t best_mat = 0;
         double near_floor_damp = 1.0;
 
@@ -497,10 +500,10 @@ struct ChunkEvalAccelerator {
             const double ly = static_cast<double>(rel_mm.y) * 0.001;
             const double lz = static_cast<double>(rel_mm.z) * 0.001;
 
-            double d_ch = eval_chamber_shell_local_d(*nb, lx, ly, lz);
+            double d_ch = -eval_chamber_shell_local_d(*nb, lx, ly, lz);
             const double y_fl = eval_chamber_floor_ly_d(*nb, lx, lz);
-            const double d_fl = y_fl - ly;
-            if (d_fl > d_ch - 0.6 && d_ch < 1.2) {
+            const double d_fl = ly - y_fl;
+            if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
                 near_floor_damp = std::min(near_floor_damp, 0.22);
             }
             if (nb->has_secret_vault) {
@@ -527,9 +530,9 @@ struct ChunkEvalAccelerator {
                     near_floor_damp = std::min(near_floor_damp, 0.05);
                 }
             }
-            d_ch = std::max(d_ch, d_fl);
-            if (d_ch < d_void) best_mat = nb->primary_mat_id;
-            d_void = smin_d(d_void, d_ch, 1.15);
+            d_ch = std::min(d_ch, d_fl);
+            if (d_ch > d_world) best_mat = nb->primary_mat_id;
+            d_world = smax_d(d_world, d_ch, 1.15);
         }
 
         for (const auto& nb : neighbors) {
@@ -543,17 +546,17 @@ struct ChunkEvalAccelerator {
             for (const SdfCapsule3f& cap : nb->horiz_capsules) {
                 if (!aabb3f_contains_d(cap.bounds, lx, ly, lz)) continue;
                 double h_param = 0.0;
-                double dc = eval_capsule_d(cap, lx, ly, lz, h_param);
+                double dc = -eval_capsule_d(cap, lx, ly, lz, h_param);
                 if (cap.has_floor) {
                     const double fa = static_cast<double>(cap.floor_a);
                     const double fb = static_cast<double>(cap.floor_b);
                     const double cap_fl = fa + (fb - fa) * h_param;
-                    const double cfl_d = cap_fl - ly;
-                    if (cfl_d > dc - 0.6 && dc < 1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
-                    dc = std::max(dc, cfl_d);
+                    const double cfl_d = ly - cap_fl;
+                    if (cfl_d < dc + 0.6 && dc > -1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
+                    dc = std::min(dc, cfl_d);
                 }
-                if (dc < d_void) best_mat = nb->primary_mat_id;
-                d_void = smin_d(d_void, dc, 1.05);
+                if (dc > d_world) best_mat = nb->primary_mat_id;
+                d_world = smax_d(d_world, dc, 1.05);
             }
         }
 
@@ -587,9 +590,9 @@ struct ChunkEvalAccelerator {
                 const double qv = std::fabs(ly - (rfl - 0.72)) - 0.72;
                 const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
                 const double d_deck = std::sqrt(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
-                if (-d_deck > d_void) {
+                if (d_deck < d_world) {
                     best_mat = nb->primary_mat_id;
-                    d_void = -d_deck;
+                    d_world = d_deck;
                 }
                 if (std::fabs(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
             }
@@ -606,16 +609,16 @@ struct ChunkEvalAccelerator {
             for (const SdfCapsule3f& ramp : nb->spiral_ramps) {
                 if (!aabb3f_contains_d(ramp.bounds, lx, ly, lz)) continue;
                 double h_param = 0.0;
-                double dr = eval_capsule_d(ramp, lx, ly, lz, h_param);
+                double dr = -eval_capsule_d(ramp, lx, ly, lz, h_param);
                 if (ramp.has_floor) {
                     const double fa = static_cast<double>(ramp.floor_a), fb = static_cast<double>(ramp.floor_b);
                     const double rfl = fa + (fb - fa) * h_param;
-                    const double rfl_d = rfl - ly;
-                    if (rfl_d > dr - 0.7 && dr < 1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
-                    dr = std::max(dr, rfl_d);
+                    const double rfl_d = ly - rfl;
+                    if (rfl_d < dr + 0.7 && dr > -1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
+                    dr = std::min(dr, rfl_d);
                 }
-                if (dr < d_void) best_mat = nb->primary_mat_id;
-                d_void = smin_d(d_void, dr, 0.50);
+                if (dr > d_world) best_mat = nb->primary_mat_id;
+                d_world = smax_d(d_world, dr, 0.50);
             }
         }
 
@@ -630,25 +633,25 @@ struct ChunkEvalAccelerator {
             for (const SdfCapsule3f& shaft : nb->vertical_shafts) {
                 if (!aabb3f_contains_d(shaft.bounds, lx, ly, lz)) continue;
                 double h_unused = 0.0;
-                const double ds = eval_capsule_d(shaft, lx, ly, lz, h_unused);
-                if (ds < d_void) best_mat = nb->primary_mat_id;
-                d_void = smin_d(d_void, ds, 0.75);
+                const double ds = -eval_capsule_d(shaft, lx, ly, lz, h_unused);
+                if (ds > d_world) best_mat = nb->primary_mat_id;
+                d_world = smax_d(d_world, ds, 0.75);
             }
             if (nb->csg_graph && nb->csg_root != geometry::SdfGraph::kInvalidNode) {
                 if (nb->csg_bounds_mm.contains(rel_mm)) {
-                    const std::int64_t ub_mm = static_cast<std::int64_t>(std::ceil(d_void * 1000.0)) + 2LL;
+                    const std::int64_t lb_mm = static_cast<std::int64_t>(std::floor(d_world * 1000.0)) - 2LL;
                     const double d_csg =
-                        static_cast<double>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk, nullptr, ub_mm)) *
+                        static_cast<double>(nb->csg_graph->evaluate_mm(nb->csg_root, rel_mm, &wk, nullptr, lb_mm)) *
                         0.001;
-                    if (d_csg < d_void) best_mat = nb->primary_mat_id;
-                    d_void = std::min(d_void, d_csg);
+                    if (d_csg > d_world) best_mat = nb->primary_mat_id;
+                    d_world = std::max(d_world, d_csg);
                 }
             }
         }
 
         if (mat_id_out) *mat_id_out = best_mat;
-        if (d_void > 2.8 || d_void < -3.4) return d_void * 1000.0;
-        return (d_void + rock_geological_relief_m_d(wk, macro, p_mm, best_mat) * near_floor_damp) * 1000.0;
+        if (d_world < -2.8 || d_world > 3.4) return d_world * 1000.0;
+        return (d_world - rock_geological_relief_m_d(wk, macro, p_mm, best_mat) * near_floor_damp) * 1000.0;
     }
 
     [[nodiscard]] static float eval_plans_mm(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
@@ -658,7 +661,7 @@ struct ChunkEvalAccelerator {
     }
 
     [[nodiscard]] double eval_mm_d(Vec3Mm p_mm, std::uint16_t* mat_id_out = nullptr) const noexcept {
-        double d_void = +16.384;
+        double d_world = -16.384;
         std::uint16_t best_mat = 0;
         double near_floor_damp = 1.0;
 
@@ -668,10 +671,10 @@ struct ChunkEvalAccelerator {
             const double lx = static_cast<double>(p_mm.x - ch.origin_mm.x) * 0.001;
             const double ly = static_cast<double>(p_mm.y - ch.origin_mm.y) * 0.001;
             const double lz = static_cast<double>(p_mm.z - ch.origin_mm.z) * 0.001;
-            double d_ch = eval_chamber_shell_local_d(*nb, lx, ly, lz);
+            double d_ch = -eval_chamber_shell_local_d(*nb, lx, ly, lz);
             const double y_fl = eval_chamber_floor_ly_d(*nb, lx, lz);
-            const double d_fl = y_fl - ly;
-            if (d_fl > d_ch - 0.6 && d_ch < 1.2) {
+            const double d_fl = ly - y_fl;
+            if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
                 near_floor_damp = std::min(near_floor_damp, 0.22);
             }
             if (nb->has_secret_vault) {
@@ -698,9 +701,9 @@ struct ChunkEvalAccelerator {
                     near_floor_damp = std::min(near_floor_damp, 0.05);
                 }
             }
-            d_ch = std::max(d_ch, d_fl);
-            if (d_ch < d_void) best_mat = nb->primary_mat_id;
-            d_void = smin_d(d_void, d_ch, 1.15);
+            d_ch = std::min(d_ch, d_fl);
+            if (d_ch > d_world) best_mat = nb->primary_mat_id;
+            d_world = smax_d(d_world, d_ch, 1.15);
         }
 
         for (const auto& tc : horiz) {
@@ -710,15 +713,15 @@ struct ChunkEvalAccelerator {
             const double lz = static_cast<double>(p_mm.z - tc.origin_mm.z) * 0.001;
             if (!aabb3f_contains_d(tc.cap.bounds, lx, ly, lz)) continue;
             double h_param = 0.0;
-            double dc = eval_tagged_capsule_d(tc, lx, ly, lz, h_param);
+            double dc = -eval_tagged_capsule_d(tc, lx, ly, lz, h_param);
             if (tc.cap.has_floor) {
                 const double cap_fl = tc.floor_a + (tc.floor_b - tc.floor_a) * h_param;
-                const double cfl_d = cap_fl - ly;
-                if (cfl_d > dc - 0.6 && dc < 1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
-                dc = std::max(dc, cfl_d);
+                const double cfl_d = ly - cap_fl;
+                if (cfl_d < dc + 0.6 && dc > -1.2) near_floor_damp = std::min(near_floor_damp, 0.18);
+                dc = std::min(dc, cfl_d);
             }
-            if (dc < d_void) best_mat = tc.mat_id;
-            d_void = smin_d(d_void, dc, 1.05);
+            if (dc > d_world) best_mat = tc.mat_id;
+            d_world = smax_d(d_world, dc, 1.05);
         }
 
         for (const auto& tr : sloped_ramps) {
@@ -738,9 +741,9 @@ struct ChunkEvalAccelerator {
             const double qv = std::fabs(ly - (rfl - 0.72)) - 0.72;
             const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
             const double d_deck = std::sqrt(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
-            if (-d_deck > d_void) {
+            if (d_deck < d_world) {
                 best_mat = tr.mat_id;
-                d_void = -d_deck;
+                d_world = d_deck;
             }
             if (std::fabs(d_deck) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.10);
         }
@@ -752,15 +755,15 @@ struct ChunkEvalAccelerator {
             const double lz = static_cast<double>(p_mm.z - tr.origin_mm.z) * 0.001;
             if (!aabb3f_contains_d(tr.cap.bounds, lx, ly, lz)) continue;
             double h_param = 0.0;
-            double dr = eval_tagged_capsule_d(tr, lx, ly, lz, h_param);
+            double dr = -eval_tagged_capsule_d(tr, lx, ly, lz, h_param);
             if (tr.cap.has_floor) {
                 const double rfl = tr.floor_a + (tr.floor_b - tr.floor_a) * h_param;
-                const double rfl_d = rfl - ly;
-                if (rfl_d > dr - 0.7 && dr < 1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
-                dr = std::max(dr, rfl_d);
+                const double rfl_d = ly - rfl;
+                if (rfl_d < dr + 0.7 && dr > -1.2) near_floor_damp = std::min(near_floor_damp, 0.10);
+                dr = std::min(dr, rfl_d);
             }
-            if (dr < d_void) best_mat = tr.mat_id;
-            d_void = smin_d(d_void, dr, 0.50);
+            if (dr > d_world) best_mat = tr.mat_id;
+            d_world = smax_d(d_world, dr, 0.50);
         }
 
         for (const auto& ts : shafts) {
@@ -770,24 +773,24 @@ struct ChunkEvalAccelerator {
             const double lz = static_cast<double>(p_mm.z - ts.origin_mm.z) * 0.001;
             if (!aabb3f_contains_d(ts.cap.bounds, lx, ly, lz)) continue;
             double h_unused = 0.0;
-            const double ds = eval_tagged_capsule_d(ts, lx, ly, lz, h_unused);
-            if (ds < d_void) best_mat = ts.mat_id;
-            d_void = smin_d(d_void, ds, 0.75);
+            const double ds = -eval_tagged_capsule_d(ts, lx, ly, lz, h_unused);
+            if (ds > d_world) best_mat = ts.mat_id;
+            d_world = smax_d(d_world, ds, 0.75);
         }
 
         for (const auto& tc : csgs) {
             if (!tc.global_bounds_mm.contains(p_mm)) continue;
             const Vec3Mm rel_mm{p_mm.x - tc.origin_mm.x, p_mm.y - tc.origin_mm.y, p_mm.z - tc.origin_mm.z};
-            const std::int64_t ub_mm = static_cast<std::int64_t>(std::ceil(d_void * 1000.0)) + 2LL;
+            const std::int64_t lb_mm = static_cast<std::int64_t>(std::floor(d_world * 1000.0)) - 2LL;
             const double d_csg =
-                static_cast<double>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, ub_mm)) * 0.001;
-            if (d_csg < d_void) best_mat = tc.mat_id;
-            d_void = std::min(d_void, d_csg);
+                static_cast<double>(tc.graph->evaluate_mm(tc.root, rel_mm, &world_key_, nullptr, lb_mm)) * 0.001;
+            if (d_csg > d_world) best_mat = tc.mat_id;
+            d_world = std::max(d_world, d_csg);
         }
 
         if (mat_id_out) *mat_id_out = best_mat;
-        if (d_void > 2.8 || d_void < -3.4) return d_void * 1000.0;
-        return (d_void + rock_geological_relief_m_d(world_key_, macro_shift_, p_mm, best_mat) * near_floor_damp) *
+        if (d_world < -2.8 || d_world > 3.4) return d_world * 1000.0;
+        return (d_world - rock_geological_relief_m_d(world_key_, macro_shift_, p_mm, best_mat) * near_floor_damp) *
                1000.0;
     }
 

@@ -322,8 +322,8 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, e.pitch_mdeg);
         buf.push_back(e.posture);
         append_i32_le(buf, e.health_hp);
-        append_i32_le(buf, e.stamina_ms);
-        append_i32_le(buf, e.pulmonary_o2_ms);
+        append_i32_le(buf, e.stamina_ticks);
+        append_i32_le(buf, e.pulmonary_o2_ticks);
         buf.push_back(static_cast<std::uint8_t>((e.lantern_lit ? 1u : 0u) | (e.safety_lamp_intact ? 2u : 0u)));
         append_stable_id_le(buf, e.faction_id);
         for (std::int64_t u : e.inventory_units)

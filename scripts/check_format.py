@@ -11,12 +11,16 @@ import sys
 
 CPP_EXTS = {".cpp", ".hpp", ".h"}
 ALLOWED_ROOTS = ("libs/", "apps/", "tests/")
+# Verbatim specification headers checked byte-for-byte by scripts/sync_spec.py
+VERBATIM_EXCLUDED = {"libs/L0_core/include/islwe/core/upg_backend_v1.h"}
 
 
 def collect_files(repo_root: pathlib.Path) -> list[pathlib.Path]:
     tracked = subprocess.check_output(["git", "ls-files"], cwd=repo_root, text=True).splitlines()
     files: list[pathlib.Path] = []
     for rel in tracked:
+        if rel in VERBATIM_EXCLUDED:
+            continue
         if not any(rel.startswith(prefix) for prefix in ALLOWED_ROOTS):
             continue
         p = repo_root / rel

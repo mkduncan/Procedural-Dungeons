@@ -2257,8 +2257,7 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
             }
         }
     } else {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "Unknown subject recipe: " + std::string(subject_id), "compile_subject_mesh"});
+        return std::unexpected(Error{FailureKind::InputValidation, "compile_subject_mesh", "Unknown subject recipe: " + std::string(subject_id)});
     }
 
     b.finalize(bones);

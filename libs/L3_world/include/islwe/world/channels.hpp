@@ -114,7 +114,9 @@ enum class GasSpecies : std::uint8_t {
     CO = 4,
     H2S = 5,
     RadonTrace = 6,
+    H2O_vapor = 6,
     SmokeSpores = 7,
+    Radon_Spores = 7,
     Count = 8,
 };
 
@@ -284,8 +286,8 @@ struct EntityRecord {
     std::int32_t pitch_mdeg{0};
     std::uint8_t posture{0}; // 0=Stand,1=Crouch,2=Crawl,3=Climb,4=Swim,5=SubmergedDive
     std::int32_t health_hp{100};
-    std::int32_t stamina_ms{10000};
-    std::int32_t pulmonary_o2_ms{45000};
+    std::int32_t stamina_ticks{1'200'000};       // 10.0 s at 120 kHz
+    std::int32_t pulmonary_o2_ticks{5'400'000};  // 45.0 s at 120 kHz (§12.1)
     bool lantern_lit{true};
     bool safety_lamp_intact{true};
     StableId faction_id{};

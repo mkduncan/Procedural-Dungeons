@@ -117,13 +117,13 @@ int main(int argc, char** argv) try {
     for (int r = 0; r < runs; ++r) {
         const auto t_sim0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 40; ++i)
-            simulation::step_world_tick(w, 50, nullptr);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz, nullptr);
         const auto t_sim1 = std::chrono::steady_clock::now();
         sim_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_sim1 - t_sim0).count() / 40);
 
         const auto t_psim0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 40; ++i)
-            simulation::step_world_tick(w, 50, &sim_jobs);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz, &sim_jobs);
         const auto t_psim1 = std::chrono::steady_clock::now();
         sim_par_samples.push_back(std::chrono::duration_cast<std::chrono::microseconds>(t_psim1 - t_psim0).count() /
                                   40);
