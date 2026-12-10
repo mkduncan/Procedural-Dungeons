@@ -1117,7 +1117,7 @@ jobs:
       - name: Run Gate 3 and assert both 3.27 and 3.28 fail
         run: |
           set +e
-          ./build/revert-check/tests/islwe_tests/islwe_tests --gate 3 | tee revert_gate3.log
+          ./build/revert-check/tests/islwe_tests/islwe_tests --gate 3 2>&1 | tee revert_gate3.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -eq 0 ]; then

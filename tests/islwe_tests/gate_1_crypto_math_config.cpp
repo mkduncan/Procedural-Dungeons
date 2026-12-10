@@ -649,18 +649,32 @@ void gate_1_crypto_math_config() {
 #if defined(_M_X64) || defined(__x86_64__)
             const unsigned int orig_mxcsr = _mm_getcsr();
             _mm_setcsr(orig_mxcsr | (1u << 15)); // Enable FTZ
+#elif defined(__aarch64__)
+            std::uint64_t orig_fpcr = 0;
+            __asm__ volatile("mrs %0, fpcr" : "=r"(orig_fpcr));
+            const std::uint64_t fz_fpcr = orig_fpcr | (1ull << 24); // Enable FZ
+            __asm__ volatile("msr fpcr, %0" ::"r"(fz_fpcr));
 #endif
             {
                 ScopedDeterministicFp guard;
                 CHECK(std::fegetround() == FE_TONEAREST);
 #if defined(_M_X64) || defined(__x86_64__)
                 CHECK((_mm_getcsr() & ((1u << 15) | (1u << 6))) == 0u);
+#elif defined(__aarch64__)
+                std::uint64_t cur_fpcr = 0;
+                __asm__ volatile("mrs %0, fpcr" : "=r"(cur_fpcr));
+                CHECK((cur_fpcr & ((1ull << 24) | (3ull << 22))) == 0ull);
 #endif
             }
             CHECK(std::fegetround() == FE_UPWARD);
 #if defined(_M_X64) || defined(__x86_64__)
             CHECK((_mm_getcsr() & (1u << 15)) != 0u);
             _mm_setcsr(orig_mxcsr);
+#elif defined(__aarch64__)
+            std::uint64_t after_fpcr = 0;
+            __asm__ volatile("mrs %0, fpcr" : "=r"(after_fpcr));
+            CHECK((after_fpcr & (1ull << 24)) != 0ull);
+            __asm__ volatile("msr fpcr, %0" ::"r"(orig_fpcr));
 #endif
             (void)std::fesetround(orig_round);
         }
