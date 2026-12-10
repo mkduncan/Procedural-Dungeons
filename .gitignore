@@ -40,3 +40,6 @@ test_out/
 
 # Allow curated documentation screenshots
 !docs/images/*.png
+
+# Multi-session agent handoff state (local only)
+SESSION_STATE.md
