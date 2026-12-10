@@ -293,7 +293,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         return {-gx / l, -gy / l, -gz / l};
     };
 
-    // Check if any hostile EchoStalker is active nearby (suppresses cave-cricket chirps per §10.2 #6)
+    // Check if any hostile EchoStalker is active nearby (suppresses cave-cricket chirps per §11.2 #6)
     bool stalker_nearby = false;
     for (const auto& e : ents_work) {
         if (e.active && e.kind == InteractiveKind::HostilePredator && e.subtype == 0u) {
@@ -879,7 +879,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Advance continuous Flash-Flood Sluice Water-Level Surge Waves via non-blocking async rebuilds (§8.1.4, AP2-C19)
+    // Advance continuous Flash-Flood Sluice Water-Level Surge Waves via non-blocking async rebuilds (§8.1, AP2-C19)
     std::vector<ChunkCoord3D> water_rebuilds;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -953,7 +953,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         dispatch_world_command(*attached_world_, std::move(lcmd));
     }
 
-    // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§8.2.2)
+    // Step ballistic rigid-body thrown flares/stones + 5%-15% CH4 Firedamp Deflagration check (§9.2)
     for (auto& pr : projs_copy) {
         pr.life_s -= dt;
         if (pr.settled || pr.life_s <= 0.0f) continue;
@@ -1076,7 +1076,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         }
     }
 
-    // Step Live Millimetre Multi-Body Rigid Bodies & XPBD Tethered Hanging Lanterns (§11.3)
+    // Step Live Millimetre Multi-Body Rigid Bodies & XPBD Tethered Hanging Lanterns (§9.3.2)
     {
         const auto cur_p = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
         const auto nb_phys = gather_neighbors_3x3x3(cur_origin.x, cur_origin.y, cur_origin.z);

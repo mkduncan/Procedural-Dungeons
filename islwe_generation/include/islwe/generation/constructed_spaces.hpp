@@ -76,12 +76,12 @@ struct DungeonPlan {
 
 [[nodiscard]] DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds);
 
-// Computes immediate dominator idom[v] from entry on a directed/undirected room graph (Cooper-Harvey-Kennedy, §9.1.2)
+// Computes immediate dominator idom[v] from entry on a directed/undirected room graph (Cooper-Harvey-Kennedy, §10.2.1)
 [[nodiscard]] std::vector<std::int32_t> compute_dominator_tree(std::size_t node_count, std::uint32_t entry,
                                                                const std::vector<DungeonEdge>& edges);
 
 // Exhaustive state-space BFS over (room, gate_bitmask, water_level_state):
-// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§9.1).
+// proves BOTH sanctum and entry/exit remain 100% reachable from EVERY reachable state (§10.2).
 [[nodiscard]] bool verify_no_softlock_states(const DungeonPlan& plan);
 
 // 9.2 Historical Mine Optimization Planner (ALG-MINE-HISTORICAL-OPT-v2)
@@ -103,14 +103,14 @@ struct MinePlan {
     std::vector<MineExtractionBlock> blocks;
     std::vector<Vec3Mm> hoist_shaft_stations;
     std::vector<std::pair<Vec3Mm, Vec3Mm>> haulage_drifts;
-    std::vector<std::pair<Vec3Mm, Vec3Mm>> exploratory_crosscuts; // Bounded negative-J probes (§9.2.2, AP3-A6)
+    std::vector<std::pair<Vec3Mm, Vec3Mm>> exploratory_crosscuts; // Bounded negative-J probes (§10.3, AP3-A6)
     bool has_counterweight_hoist{false};
     bool has_minecart_rails{false};
     bool has_gravity_sough{false};
     bool has_ventilation_brattices{false};
     bool has_oak_shoring{false};
     bool abandoned{false};
-    bool has_abandoned_remains{false}; // Tools, ore piles & archaeology when abandoned (§9.2.3, AP3-A6)
+    bool has_abandoned_remains{false}; // Tools, ore piles & archaeology when abandoned (§10.3, AP3-A6)
     std::string abandonment_reason;
 };
 

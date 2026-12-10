@@ -16,7 +16,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
     const auto cp = ensure_plan(cur_origin.x, cur_origin.y, cur_origin.z);
     const float h_above_floor = cam_ly - cp->floor_ly;
 
-    // 3-Zone Buoyancy Gas Stratification (§8.2, AP4-A5, AP4-D1):
+    // 3-Zone Buoyancy Gas Stratification (§9.1, AP4-A5, AP4-D1):
     // Prefer authoritative World::Hcal (SpatialGasGrid -> HydroChamberNode) when attached.
     out.gas_zone = (h_above_floor < 0.85f || ctrl.crawling) ? 0 : ((h_above_floor > 3.8f) ? 2 : 1);
     out.o2_pct = 20.8f;
@@ -112,7 +112,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
         }
     }
 
-    // Ambient cavern temperature derived directly from GeologySample::temperature_mK (§6.1, AP3-D7)
+    // Ambient cavern temperature derived directly from GeologySample::temperature_mK (§5.1, AP3-D7)
     const float geo_temp_c = std::clamp(static_cast<float>(cp->geo.temperature_mK - 273'150) * 0.001f, -5.0f, 120.0f);
     out.ambient_temp_c = geo_temp_c;
     const bool hydrothermal =
@@ -252,7 +252,7 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
         } else {
             seg_len_mm = 1'000; // 1.0 m initial anchor tie-off
         }
-        // Enforce strict 100 m (100,000 mm) rope coil limit (§9.3.2 good.rope_coil, AP3-A8)
+        // Enforce strict 100 m (100,000 mm) rope coil limit (§12.3 good.rope_coil, AP3-A8)
         const std::int64_t avail_mm =
             rope_remaining_mm ? static_cast<std::int64_t>(*rope_remaining_mm) : (100'000LL - paid_before);
         if (seg_len_mm > avail_mm || paid_before + seg_len_mm > 100'000LL) {
@@ -324,7 +324,7 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
                   "O2=%.1f%% CH4=%.1f%%",
                   az_deg, inc_deg, range_m, static_cast<int>(rock.logical_id.size()), rock.logical_id.data(),
                   env.safety_factor, env.gas_zone, env.o2_pct, env.ch4_pct);
-    // Record accurate gyroscopic transit chunk entry into subjective epistemic channel Kappa (§9.3.2, AP3-A8)
+    // Record accurate gyroscopic transit chunk entry into subjective epistemic channel Kappa (§12.3, AP3-A8)
     if (attached_world_ != nullptr) {
         simulation::RecordedCommand tcmd{};
         tcmd.command_type = "transit_survey";
@@ -775,7 +775,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     const ChunkCoord3D cur_origin = origin_chunk();
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);
 
-    // Terrain-only acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§11.2, §14.1).
+    // Terrain-only acoustic ray-march & hollow-wall drumminess (< 1.8 m) via PhysicsWorld (§12.3, §15.1).
     // Uses pure terrain SDF (never dynamic entity colliders) so creatures are never mistaken for rock faces,
     // and we know exact wall occlusion distance before evaluating melee combat & excavation reach.
     const Vec3Mm probe_origin_mm{static_cast<std::int64_t>(std::llround(cam_lx * 1000.0)),
@@ -1013,7 +1013,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         if (melee_done) return out;
     }
 
-    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (§11.3)
+    // 1b. Check direct kinetic hammer strike against LivePhysicsProp (§12.1)
     if (!excavate_rock) {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         for (auto& pp : physics_props_) {
@@ -1135,7 +1135,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     out.hollow_behind = echo_probe.hollow_behind_wall;
     out.wall_thickness_m = static_cast<float>(echo_probe.wall_thickness_mm) * 0.001f;
 
-    // Record hammer echolocation impulse into World::Psi acoustics channel (§11.2, AP5-D6)
+    // Record hammer echolocation impulse into World::Psi acoustics channel (§12.3, AP5-D6)
     if (attached_world_ != nullptr) {
         auto& psi = attached_world_->Psi.chunks[cur_origin];
         psi.chunk = cur_origin;
@@ -1547,7 +1547,7 @@ PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float li
     const float dz = static_cast<float>(source_global_mm.z - listener_mm.z) * 0.001f;
     const float direct_dist = std::max(1.0f, std::sqrt(dx * dx + dy * dy + dz * dz));
 
-    // Listener-relative horizontal azimuth (+pi/2 = right ear, -pi/2 = left ear, 0 = straight ahead) (§14.2, AP6-D27)
+    // Listener-relative horizontal azimuth (+pi/2 = right ear, -pi/2 = left ear, 0 = straight ahead) (§15.2, AP6-D27)
     const float fwd_x = det_sin_f(listener_yaw);
     const float fwd_z = -det_cos_f(listener_yaw);
     const float right_x = det_cos_f(listener_yaw);

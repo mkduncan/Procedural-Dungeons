@@ -185,7 +185,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             }
         }
 
-        // Collide against conserved Hoek-Brown collapse talus rubble mounds (§8.3.1, §2.1)
+        // Collide against conserved Hoek-Brown collapse talus rubble mounds (§9.3.1, §2.1)
         for (const auto& tm : talus_mounds_) {
             const std::int64_t dx_mm = g_mm.x - tm.pos_mm.x;
             const std::int64_t dz_mm = g_mm.z - tm.pos_mm.z;
@@ -201,7 +201,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             }
         }
 
-        // Collide against player-erected floor-to-ceiling Timber Shoring Posts (§8.3)
+        // Collide against player-erected floor-to-ceiling Timber Shoring Posts (§9.3)
         for (const auto& sp : shoring_posts_) {
             const std::int64_t dx_mm = g_mm.x - sp.base_mm.x;
             const std::int64_t dz_mm = g_mm.z - sp.base_mm.z;
@@ -219,7 +219,7 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
             }
         }
 
-        // Collide against live 3D Rigid-Body Supply Crates & Spall Boulders (§11.3)
+        // Collide against live 3D Rigid-Body Supply Crates & Spall Boulders (§9.3.2)
         for (const auto& pp : physics_props_) {
             if (!pp.active || pp.kind == PhysicsPropKind::HangingLantern) continue;
             const std::int64_t dx_mm = g_mm.x - pp.body.pos_mm.x;

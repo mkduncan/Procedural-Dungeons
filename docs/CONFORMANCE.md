@@ -96,13 +96,13 @@
 | AP1-E14 | E | Determinism matrix (`Dev`, `Release`, `Determinism`, `headless` + multi-compiler) | `verified` | `c27d264` | `Cross-Config Determinism` (`Dev == Release == Determinism == Headless`) and `Cross-Compiler Determinism` (`Windows MSVC == Linux GCC 14 == Linux Clang 18`, 3-compiler hash-dump SHA-256 `482764f6...`, `70/70` goldens) PASSED in 9/9 green CI Run `48194224849` (`CI-07`), plus local Windows MSVC (`V-23`). |
 | AP1-E15 | E | World-hash invariance across quality tiers & locales; seed sensitivity of streamer plan | `verified` | `801123b` | Strengthened in `801123b` to verify both world-hash invariance AND distinct-seed divergence; Gate 1 (`CI-04`/`CI-05`, `311/311`). |
 | AP1-E16 | E | Script check for BOM, CRLF & invalid UTF-8 in tracked C++ sources | `verified` | `6bf3878` | `scripts/check_hygiene_and_determinism.py` (`CI-04`/`CI-05`, 127 source / 61 auth files OK). |
-| AP1-F1 | F | Spec lines 62 & 921: reconcile hierarchical `WorldPosition` vs flat `QuantizedWorldPoint` | `closed-spec` | `de350ed` | Delegated Decision 4b: hierarchical `WorldPosition` for global coords + province-local `QuantizedWorldPoint` paired with `MacroCoord` (§1.3, §11.1). |
-| AP1-F2 | F | Spec line 71: fix impossible `identity_hash == gameplay_hash` -> both unchanged | `closed-spec` | `de350ed` | Non-weakening mathematical fix (`SPECIFICATION.md` §1.3, Decision 4b). |
+| AP1-F1 | F | Spec lines 62 & 921: reconcile hierarchical `WorldPosition` vs flat `QuantizedWorldPoint` | `closed-spec` | `de350ed` | Delegated Decision 4b: hierarchical `WorldPosition` for global coords + province-local `QuantizedWorldPoint` paired with `MacroCoord` (§1.1, §12.1). |
+| AP1-F2 | F | Spec line 71: fix impossible `identity_hash == gameplay_hash` -> both unchanged | `closed-spec` | `de350ed` | Non-weakening mathematical fix (`SPECIFICATION.md` §1.1, Decision 4b). |
 | AP1-F3 | F | Spec line 304: correct `sin_q16` error bound (`7.95 LSB`) with domain & reference | `closed-spec` | `de350ed` | Non-weakening factual fix (`SPECIFICATION.md` §3.3). |
-| AP1-F4 | F | Spec line 443: specify `uniform_int`/`bernoulli` counter post-state & `bound == 1` | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.5). |
-| AP1-F5 | F | Spec lines 474–478: fully specify noise lattice hash, fBm params, Worley jitter & known-answer vectors | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.7). |
-| AP1-F6 | F | Spec line 486: define JSON minimal escapes & duplicate-key rejection | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.8). |
-| AP1-F7 | F | Spec line 446: define origin rebasing in §3.6 / cross-link §15.3 | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.6/§15.3). |
+| AP1-F4 | F | Spec line 443: specify `uniform_int`/`bernoulli` counter post-state & `bound == 1` | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.4.3). |
+| AP1-F5 | F | Spec lines 474–478: fully specify noise lattice hash, fBm params, Worley jitter & known-answer vectors | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.6). |
+| AP1-F6 | F | Spec line 486: define JSON minimal escapes & duplicate-key rejection | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.6.2). |
+| AP1-F7 | F | Spec line 446: define origin rebasing in §3.5 / cross-link §3.5.1 | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.5/§3.5.1). |
 | AP1-F8 | F | Spec line 256: specify `hardware_concurrency() == 0` & `--threads > 8` behavior | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.1). |
 | AP1-F9 | F | Spec line 264: specify `wide_div_*` names & division-by-zero result | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §3.2). |
 | AP1-F10 | F | Spec lines 91–157: list Layer 8 app-support static libs in 19-target table | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §2.2). |
@@ -148,13 +148,13 @@
 | AP2-E32 | E | Replace Gate 3.15 thread test with real worker-pool LOD0/1/2 identity test | `verified` | `a352f76` | Gate 3 (`CI-04`/`CI-05`). |
 | AP2-E33 | E | Channel round-trip test with active gas/surge grids, fires & non-default spans | `verified` | `a352f76` | Gate 3 (`CI-04`/`CI-05`). |
 | AP2-E34 | E | Dynamic entity population/streaming test (1T == 4T) | `verified` | `a352f76` | Gate 3 (`CI-04`/`CI-05`). |
-| AP2-F35 | F | Spec line 532: define Asymptotic-Decider dual-component splitting | `closed-spec` | `de350ed` | Non-weakening specification of shipped algorithm (`SPECIFICATION.md` §4.4). |
-| AP2-F36 | F | Spec lines 523–526: document 2-cell halo (`37^3` at LOD0) & lattice gradients | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §4.4). |
-| AP2-F37 | F | Spec line 539: interior-only skip thresholds & inter-LOD skirts | `closed-spec` | `8e75c1f` | Reverted outer-skin skip text (`D10`) and `"visually mask"` weakening in `SPECIFICATION.md` §4.4 (Decision 4b). |
-| AP2-F38 | F | Spec lines 574–577: align tick-barrier proposal specification with implementation | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §5.2). |
+| AP2-F35 | F | Spec line 532: define Asymptotic-Decider dual-component splitting | `closed-spec` | `de350ed` | Non-weakening specification of shipped algorithm (`SPECIFICATION.md` §7.2). |
+| AP2-F36 | F | Spec lines 523–526: document 2-cell halo (`37^3` at LOD0) & lattice gradients | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §7.2). |
+| AP2-F37 | F | Spec line 539: interior-only skip thresholds & inter-LOD skirts | `closed-spec` | `8e75c1f` | Reverted outer-skin skip text (`D10`) and `"visually mask"` weakening in `SPECIFICATION.md` §7.2 (Decision 4b). |
+| AP2-F38 | F | Spec lines 574–577: align tick-barrier proposal specification with implementation | `closed-spec` | `de350ed` | Non-weakening clarification (`SPECIFICATION.md` §4.2). |
 | AP2-F39 | F | Spec lines 1228–1235: cache budgets vs LOD residency & static GPU buffers | `closed-spec` | `8e75c1f` | Reverted `"(or full inner ring)"` weakening and aligned `Low=48..Ultra=160` with `config.cpp` (`5f41b44`, `8e75c1f`). |
 | AP2-F40 | F | Spec lines 1242–1283: add `SubterraneanSettlement`, restore `eval_world_sdf_3d` overview | `closed-spec` | `8e75c1f` | Reverted hard-coded origin mandate and restored `eval_world_sdf_3d` listing (`8e75c1f`, Decision 4a.3/4b). |
-| AP2-F41 | F | Spec lines 547–570: required vs deterministically reconstructible channels & drop->rebuild proof | `closed-spec` | `8e75c1f` | Reverted `"optional"` weakening in §5.1 (`8e75c1f`, Decision 4a.2); drop->rebuild parity verified in Gate 6 (`801123b`). |
+| AP2-F41 | F | Spec lines 547–570: required vs deterministically reconstructible channels & drop->rebuild proof | `closed-spec` | `8e75c1f` | Reverted `"optional"` weakening in §4.1 (`8e75c1f`, Decision 4a.2); drop->rebuild parity verified in Gate 6 (`801123b`). |
 
 ---
 
@@ -178,7 +178,7 @@
 | AP3-B4 | B | Set basalt `is_intrusion = false` | `verified` | `776431b` | `geology.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP3-B5 | B | Enforce `6.0 × 4.2 × 6.0 m` minimum room size after wall gap | `verified` | `776431b` | `constructed_spaces.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP3-B6 | B | Set secret wall thickness to `0.85 m` in game & text | `verified` | `776431b` | `infinite_world_planning.cpp`; Gate 3 (`CI-04`/`CI-05`). |
-| AP3-B7 | B | Fix cave process precedence & unconditional fissure fallback (`2.5`) | `verified` | `4414c65` | Restored §7.1 precedence (`soluble karst > TalusCollapse > TectonicFissure`) in `speleogenesis.cpp` (`4414c65`); Gate 4 (`CI-04`/`CI-05`). |
+| AP3-B7 | B | Fix cave process precedence & unconditional fissure fallback (`2.5`) | `verified` | `4414c65` | Restored §6.1 precedence (`soluble karst > TalusCollapse > TectonicFissure`) in `speleogenesis.cpp` (`4414c65`); Gate 4 (`CI-04`/`CI-05`). |
 | AP3-B8 | B | Coal stratigraphic column places seams between shale and sandstone | `verified` | `776431b` | `geology.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP3-B9 | B | Include macro coordinate in ore hash scope | `verified` | `776431b` | `geology.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP3-B10 | B | Set drapery `sss = 0.45`, selenite `sss = 0.65`, flowstone `roughness = 0.16` in shader | `verified` | `776431b` | `presentation.frag`; Gate 8 (`V-10`). |
@@ -204,7 +204,7 @@
 | AP3-E8 | E | Settlement assertions (disjoint plots, all 7 kinds) | `verified` | `776431b` | Gate 4 (`CI-04`/`CI-05`). |
 | AP3-E9 | E | Portal assertions (identical shared face pos/radius, empirical open rates) | `verified` | `801123b` | Strengthened in `801123b` to check cross-boundary adjacent-chunk symmetry across 225 face pairs; Gate 4 (`CI-04`/`CI-05`). |
 | AP3-E10 | E | Seed-independent Gate 3 check `T3:1077` | `verified` | `776431b` | Gate 3 (`CI-04`/`CI-05`). |
-| AP3-F1..F6 | F | Spec fixes (cave precedence, >+200 m regime, regime temp base `284,000 mK`, `2,097.152 m` fault grid & `68 m`/`42 m` fold/fbm, §2.1 integer collision, §9.3.3 settlement holds) (`6` items) | `closed-spec` | `8e75c1f` | All 6 spec items reconciled without weakening (`4414c65`, `35e3d0c`, `8e75c1f`, Decision 4). |
+| AP3-F1..F6 | F | Spec fixes (cave precedence, >+200 m regime, regime temp base `284,000 mK`, `2,097.152 m` fault grid & `68 m`/`42 m` fold/fbm, §2.1 integer collision, §10.3 settlement holds) (`6` items) | `closed-spec` | `8e75c1f` | All 6 spec items reconciled without weakening (`4414c65`, `35e3d0c`, `8e75c1f`, Decision 4). |
 
 ---
 
@@ -228,8 +228,8 @@
 | AP4-B5 | B | Volume-conserved paired carve + deposit collapse edit | `verified` | `8cb4286` | `rock_mechanics.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP4-B6 | B | Barometric forcing on surface-linked chambers only (node-order invariant) | `verified` | `8cb4286` | `hydro_gas_fire.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP4-B7 | B | Route recipe CO2 exhaust to the crafting hold's chamber | `verified` | `8cb4286` | `living_world.cpp`; Gate 5 (`CI-04`/`CI-05`). |
-| AP4-B8 | B | Reynolds/Richardson mixing rate matching spec | `verified` | `8e75c1f` | Reconciled §8.2.1 exact `Re`/`Ri` Miles-Howard formula with `hydro_gas_fire.cpp:1157-1186` (`8e75c1f`); Gate 4 (`CI-04`/`CI-05`). |
-| AP4-B9 | B | Align `step_world_tick` `dt_ms` parameter type across sub-steps & spec | `verified` | `8e75c1f` | Reconciled §10.5 (`std::int64_t` entry clamped to `std::int32_t` sub-steps, `ClockDriverKind`, `8e75c1f`); Gate 5 (`CI-04`/`CI-05`). |
+| AP4-B8 | B | Reynolds/Richardson mixing rate matching spec | `verified` | `8e75c1f` | Reconciled §9.1 exact `Re`/`Ri` Miles-Howard formula with `hydro_gas_fire.cpp:1157-1186` (`8e75c1f`); Gate 4 (`CI-04`/`CI-05`). |
+| AP4-B9 | B | Align `step_world_tick` `dt_ms` parameter type across sub-steps & spec | `verified` | `8e75c1f` | Reconciled §11.4 (`std::int64_t` entry clamped to `std::int32_t` sub-steps, `ClockDriverKind`, `8e75c1f`); Gate 5 (`CI-04`/`CI-05`). |
 | AP4-C1 | C | Causal epoch `run_world_genesis` replacing literal script | `open` | `00cf096` | Same boundary as `AP1-C1`: deterministic seeded multi-epoch generator rather than emergent state-driven simulation. |
 | AP4-C2 | C | Real `R0..R4` realization tier conversions & grid demotion conserving 100% water & gas moles | `verified` | `de10526` | Fixed `2.1` (`de10526`): move-on-promote + sum-on-demote across `SpatialGasGrid` and `HydroChamberNode` with `1 µmol` conservation; Gate 4 (`CI-04`/`CI-05`). |
 | AP4-C3 | C | Physical trade caravans created, moved along paths & conserving cargo | `verified` | `00cf096` | `living_world.cpp`, `container_v2.cpp`; Gate 5 & Gate 6 (`CI-04`/`CI-05`). |
@@ -252,7 +252,7 @@
 | AP4-E7 | E | `step_rock_mechanics` outcome tests | `verified` | `801123b` | Gate 4 (`CI-04`/`CI-05`). |
 | AP4-E8 | E | Ecology tests: `<= 0.15` efficiency, zero-flux stillness, bounded predator biomass | `verified` | `00cf096` | Gate 5 (`CI-04`/`CI-05`). |
 | AP4-E9 | E | Step-size invariance test for AMD pH & heat release (`50 ms` vs `1,000 ms`) | `verified` | `801123b` | Fixed `2.19` (`d652452`) & strengthened Gate 4 with exact heat-release invariance (`801123b`, `CI-04`/`CI-05`). |
-| AP4-F1..F11 | F | Spec fixes F-1 to F-11 (`11` items) | `closed-spec` | `8e75c1f` | Reconciled §8.2.1 `Re`/`Ri`, §8.2.2 `520,000 mK` `T_ign`, §8.2.4 `±180 Pa` `11.44 h` tide, §8.3.2 `1,500 mm` rock-bolting, §10.5 `ClockDriverKind`/`int32_t dt_ms` (`8e75c1f`, Decision 4c). |
+| AP4-F1..F11 | F | Spec fixes F-1 to F-11 (`11` items) | `closed-spec` | `8e75c1f` | Reconciled §9.1 `Re`/`Ri`, §9.2 `520,000 mK` `T_ign`, §9.1 `±180 Pa` `11.44 h` tide, §9.3.1 `1,500 mm` rock-bolting, §11.4 `ClockDriverKind`/`int32_t dt_ms` (`8e75c1f`, Decision 4c). |
 
 ---
 
@@ -260,22 +260,22 @@
 
 | ID | Group | Requirement Area | Status | Commit | Guarding Test / Evidence |
 | :--- | :---: | :--- | :---: | :---: | :--- |
-| AP5-A1 | A | Silt injection into `Hcal`/`M`, `25,000`-tick settling, fog `0.08..1.85`, honor `enable_silt_out` | `verified` | `18a5054` | Fixed `D11` underwater silt single-application (`18a5054`), command-logged `M` ochre writes (`2.20`, `d652452`), & restored §11.1 text (`8e75c1f`); Gate 3 & Gate 8 (`V-10`, `CI-04`/`CI-05`). |
+| AP5-A1 | A | Silt injection into `Hcal`/`M`, `25,000`-tick settling, fog `0.08..1.85`, honor `enable_silt_out` | `verified` | `18a5054` | Fixed `D11` underwater silt single-application (`18a5054`), command-logged `M` ochre writes (`2.20`, `d652452`), & restored §12.1 text (`8e75c1f`); Gate 3 & Gate 8 (`V-10`, `CI-04`/`CI-05`). |
 | AP5-A2 | A | Persist all missing authoritative world fields in `WLD4` + v2.2.0 refusal policy | `verified` | `3cfcd1d` | Dedicated `WLD4` magic (`e3a80f1`, `Dcal.shoring_posts`) & default v2.2.0 `WLD2`/hash mismatch refusal (`1.3`, `3cfcd1d`, Decision 7); Gate 6 (`CI-04`/`CI-05`, `368/368`). |
 | AP5-A3 | A | Save & restore full play session state (`PLS3`) including authoritative body & visited chunks | `verified` | `3cfcd1d` | `PLS3` persists exact integer `CharacterBody` pos/vel/eye/grounded, charges, and restores `visited_chunks` (`1.4`/`2.15`, `3cfcd1d`); Gate 3 & Gate 6 (`CI-04`/`CI-05`). |
 | AP5-A4 | A | Re-apply `w.Dcal.sdf_edits` to streamer & clear stale edits on F9/`--world` | `verified` | `8cb4286` | Gate 3 (`CI-04`/`CI-05`). |
 | AP5-A5 | A | `EnvironmentProbe` wall slope + distinct ladder/rope/hoist flags, rough-rock climb, stamina regen | `verified` | `8cb4286` | `physics.{hpp,cpp}`; Gate 4 (`CI-04`/`CI-05`). |
 | AP5-A6 | A | Compute, verify & enforce `content_manifest_hash` & `generator_bundle_hash` on load | `verified` | `3cfcd1d` | Enforced in `SaveContainer::load_world_snapshot()` (refuses mismatched or all-zero `generator_bundle_hash`, `1.3`, `3cfcd1d`, Decision 7); Gate 6 (`CI-04`/`CI-05`). |
-| AP5-A7 | A | Define & implement `SafeToSkip` and `Tombstone` record handling across compaction | `verified` | `3cfcd1d` | Preserves unknown `SafeToSkip` segments & `world_checkpoint_hash` across `compact()` (`2.23`, `3cfcd1d`) and reconciled §12.1.2 Tombstone semantics (`8e75c1f`); Gate 6 (`CI-04`/`CI-05`). |
+| AP5-A7 | A | Define & implement `SafeToSkip` and `Tombstone` record handling across compaction | `verified` | `3cfcd1d` | Preserves unknown `SafeToSkip` segments & `world_checkpoint_hash` across `compact()` (`2.23`, `3cfcd1d`) and reconciled §16.1.2 Tombstone semantics (`8e75c1f`); Gate 6 (`CI-04`/`CI-05`). |
 | AP5-B1 | B | Fix uint64 wrapping bounds checks in `container_v2.cpp` + offset/WLD validation | `verified` | `9efa91a` | `container_v2.cpp`; Gate 6 (`CI-04`/`CI-05`, `368/368`). |
 | AP5-B2 | B | Preserve `world_id`/`master_seed`/hashes across torn-header recovery; refuse commit/compact if unknown | `verified` | `9efa91a` | `container_v2.cpp`; Gate 6 (`CI-04`/`CI-05`). |
 | AP5-B3 | B | Open containers whose first commit was interrupted (empty generation 0) | `verified` | `9efa91a` | `container_v2.cpp`; Gate 6 (`CI-04`/`CI-05`). |
-| AP5-B4 | B | Reconcile `lz_block_compress` vs `lz_block_decompress` ratio limit & `raw_bytes == 0` | `verified` | `9efa91a` | `lz_block.hpp`, `container_v2.cpp`, & verbatim §12.2 sync (`8e75c1f`); Gate 6 (`CI-04`/`CI-05`). |
+| AP5-B4 | B | Reconcile `lz_block_compress` vs `lz_block_decompress` ratio limit & `raw_bytes == 0` | `verified` | `9efa91a` | `lz_block.hpp`, `container_v2.cpp`, & verbatim §16.1.4 sync (`8e75c1f`); Gate 6 (`CI-04`/`CI-05`). |
 | AP5-B5 | B | Make `PhysicsWorld::move_character` the real player controller (no float master) | `verified` | `35e3d0c` | Removed `sync_err_mm > 250LL` float-master override (`1.5`, `35e3d0c`); clean-tree Gate 3 `535/535` passed across all 5 presets (`V-14`–`V-19`). |
 | AP5-B6 | B | Fix Swim buoyancy eye offset (`+280 mm`) & `dt_ms`-proportional buoyancy step | `verified` | `8cb4286` | `physics.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP5-B7 | B | Gate melee & predator hits on `CombatSwingState::ActiveArc` driven by `Omega.now` | `verified` | `8cb4286` | `physics.cpp`, `infinite_world_interactions.cpp`; Gate 3 (`CI-04`/`CI-05`). |
 | AP5-B8 | B | Map silt fog density cleanly across `0.08..1.85` over `25,000` ticks | `verified` | `18a5054` | Fixed `D11` single-application underwater silt (`18a5054`); Gate 3 & Gate 8 (`V-10`, `CI-04`/`CI-05`). |
-| AP5-B9 | B | Excavate rock spheres & record exact hit-chunk `Dcal` deltas (reconciled with §11.2) | `verified` | `8e75c1f` | Reconciled §11.2 tap-vs-excavate behavior with `infinite_world_interactions.cpp` (`8e75c1f`); Gate 3 (`CI-04`/`CI-05`). |
+| AP5-B9 | B | Excavate rock spheres & record exact hit-chunk `Dcal` deltas (reconciled with §12.3) | `verified` | `8e75c1f` | Reconciled §12.3 tap-vs-excavate behavior with `infinite_world_interactions.cpp` (`8e75c1f`); Gate 3 (`CI-04`/`CI-05`). |
 | AP5-B10 | B | Fix Tier 2 navigation: floor support, step-up matching `450 mm` controller, drop limits, Walk/Crawl clearance | `verified` | `4414c65` | Fixed `2.13` (`4414c65`): Tier-2 voxel navigation enforces `450 mm` step-up via exact SDF floor search; Gate 4 (`CI-04`/`CI-05`). |
 | AP5-B11 | B | Bisect echolocation march & wall thickness to `<= 1 mm` accuracy | `verified` | `8cb4286` | `physics.cpp`; Gate 4 (`CI-04`/`CI-05`). |
 | AP5-B12 | B | Sphere buoyancy volume `4/3 pi r^3` and realistic boulder density | `verified` | `801123b` | Fixed `2.14` (`4414c65`, `2,600 kg/m^3` rock boulders sink) & added density-`0.25` spherical-cap test (`801123b`); Gate 3 & Gate 4 (`CI-04`/`CI-05`). |
@@ -293,7 +293,7 @@
 | AP5-D6 | D | Write survey hammer echolocation delay/drumminess into `Psi` | `verified` | `8cb4286` | `infinite_world_interactions.cpp`; Gate 3 (`CI-04`/`CI-05`). |
 | AP5-D7 | D | Wire player shoring placement to `w.Rho` via `"shore"` command | `verified` | `e3a80f1` | `infinite_world_interactions.cpp`, `living_world.cpp`, `WLD4` `Dcal.shoring_posts` (`N1`); Gate 3 (`CI-04`/`CI-05`). |
 | AP5-E1..E7 | E | Golden `LzBlock`/`WLD4`+`PLS3` vectors, negative parsing, malformed LZ, all 6 `move_character` modes + Free-Fly, rigid-body, save/reload round-trip (`7` items) | `verified` | `801123b` | Added golden `LzBlock` & `WLD4`+`PLS3` hashes (`2.27`, `3cfcd1d`) and Free-Fly vertical test (`AP5-E`, `801123b`); Gate 3, Gate 4 & Gate 6 (`CI-04`/`CI-05`). |
-| AP5-F1..F9 | F | Spec fixes for Parts 11 & 12 (`9` items) | `closed-spec` | `8e75c1f` | Reverted §11.1 dive/silt weakenings; reconciled §12.1.2–§12.2 `Tombstone`, `world_checkpoint_hash`, `TxBegin` 116 B, `TxCommit` 40 B, `WLD4`+`PLS3`, and verbatim `LzBlock` (`kLzBlockMaxMatchLen = 180`) (`8e75c1f`, Decision 4). |
+| AP5-F1..F9 | F | Spec fixes for Parts 11 & 12 (`9` items) | `closed-spec` | `8e75c1f` | Reverted §12.1 dive/silt weakenings; reconciled §16.1.2–§16.1.4 `Tombstone`, `world_checkpoint_hash`, `TxBegin` 116 B, `TxCommit` 40 B, `WLD4`+`PLS3`, and verbatim `LzBlock` (`kLzBlockMaxMatchLen = 180`) (`8e75c1f`, Decision 4). |
 
 ---
 
@@ -307,11 +307,11 @@
 | AP6-A4 | A | 3D bracketed L-system flora (Plant fronds) | `verified` | `27ea85c` | `geometry_assets.{hpp,cpp}`; Gate 7 (`CI-04`/`CI-05`). |
 | AP6-A5 | A | Non-homogeneous Poisson process (NHPP) event scheduler for 7 ambience families | `verified` | `27ea85c` | `audio_synth.{hpp,cpp}`; Gate 7 (`CI-04`/`CI-05`). |
 | AP6-A6 | A | Complete missing recipe components across all 16 simplified recipes | `verified` | `27ea85c` | `geometry_assets.cpp`; Gate 7 (`CI-04`/`CI-05`). |
-| AP6-B7..B21 | B | Reconcile Klatt formants/lip rad/closure/frication/conjunctions, modal, waveguide, bubble, diffraction formula, ER ring, stealing, tubes, XPBD cloth, `PbrMaps` (`15` items) | `verified` | `8e75c1f` | Reconciled §14.2 diffraction cutoff (`doors * 2` + `350 Hz` floor) & §14.4.2–§14.4.3 Klatt formant table and 5-formant `Q28`/`Q24` cascade (`8e75c1f`); Gate 7 (`CI-04`/`CI-05`, `929/929`). |
+| AP6-B7..B21 | B | Reconcile Klatt formants/lip rad/closure/frication/conjunctions, modal, waveguide, bubble, diffraction formula, ER ring, stealing, tubes, XPBD cloth, `PbrMaps` (`15` items) | `verified` | `8e75c1f` | Reconciled §15.2 diffraction cutoff (`doors * 2` + `350 Hz` floor) & §15.4.1–§15.4.1 Klatt formant table and 5-formant `Q28`/`Q24` cascade (`8e75c1f`); Gate 7 (`CI-04`/`CI-05`, `929/929`). |
 | AP6-C22..C25 | C | Tessellated metal plate, Voronoi limestone, 32-iter heat skinning, complete Latin Extended-A + UAX #9 Bidi resolver over supported script repertoire (`4` items) | `verified` | `f17914a` | Implemented UAX #9 (`P1`–`P3`, `X1`–`X10`, `W1`–`W7`, `N0`–`N2`, `I1`–`I2`, `L1`–`L4`, `d6fb565`), qualified supported script repertoire & 15 BD16 bracket pairs (`f17914a`, Decision `4.1b`), and verified against official Unicode 16.0.0 `BidiTest.txt` (`770,241/770,241`) & repertoire-filtered `BidiCharacterTest.txt` (`15,041/15,041`, `docs/verification_logs/uax9_unicode_16_0_0_conformance.log`); Gate 7 `935/935`. |
 | AP6-D26..D31 | D | Wire `compute_portal_diffraction`, 12 PBR classes, all 27 recipes, bone weights/anchors, 7 ambiences into `islwe_game` (`6` items) | `verified` | `27ea85c` | `apps/game/*`; Gate 7 (`CI-04`/`CI-05`, `935/935`). |
 | AP6-E32..E41 | E | Collapse 153,600-loop check + exact FDN/Sabine/ITD/pinna/echo/synth/music/Klatt/UAX #9 Bidi conformance vectors (`10` items) | `verified` | `f17914a` | Official Unicode 16.0.0 `BidiTest.txt` (`770,241/770,241`) + repertoire-filtered `BidiCharacterTest.txt` (`15,041/15,041`, `V-22`) + Gate 7 `7.7E` (`935/935`, `f17914a`). |
-| AP6-F42..F46, AP6-F48 | F | Spec fixes for Parts 13 & 14 (`ALG-MUSIC-DP-v1` scope, Klatt 5-formant `Q28`/`Q24` cascade, diacritic bitmap, Arabic joining, full UAX #9 spec, PBR usage) (`6` items) | `closed-spec` | `8e75c1f` | Reconciled in `SPECIFICATION.md` §§13.3, 14.3, 14.4, 14.5 (`d6fb565`, `8e75c1f`). |
+| AP6-F42..F46, AP6-F48 | F | Spec fixes for Parts 13 & 14 (`ALG-MUSIC-DP-v1` scope, Klatt 5-formant `Q28`/`Q24` cascade, diacritic bitmap, Arabic joining, full UAX #9 spec, PBR usage) (`6` items) | `closed-spec` | `8e75c1f` | Reconciled in `SPECIFICATION.md` §§13.2, 14.3, 14.4, 14.5 (`d6fb565`, `8e75c1f`). |
 | AP6-F47 | F | Klatt 744-word lexicon provenance audit (`1` item) | `open` | `43db09a` | Delegated Decision 6: reverted unverified `"author-curated"` claim to `"provenance unconfirmed"` (`43db09a`); external CMUdict/licensing provenance audit remains open. |
 
 ---
@@ -323,14 +323,14 @@
 | AP7-A1..A2 | A | `--quality` in game + showcase renderer re-init, consume `max_point_lights`/`volumetric_dust_enabled`/`pbr_texture_size` (`2` items) | `verified` | `0ee7171` | Fixed `D8` horizon (`5f41b44`) & added High (`512^2` shadows + dust) vs Low (`1x1x6` shadow skip) rendered-pixel delta > 500 check (`0ee7171`, `V-10`, Gate 8 `187/187`). |
 | AP7-A3, AP7-A5 | A | XInput buttons & triggers with tracked release (`D4`), hardware-free `AudioDevice::pump` clock (`D15`) + silent underflow detection (`2` items) | `verified` | `801123b` | Fixed `D4` (`4bfa0af`), `D15` (`a53f68d`), & silent starvation underflow accounting + fault-injection test (`801123b`); Gate 7 (`CI-04`/`CI-05`, `929/929`). |
 | AP7-A4 | A | Wayland `pointer-constraints-unstable-v1` & `relative-pointer-unstable-v1` runtime execution (`1` item) | `verified` | `c27d264` | Headless Weston Wayland `xdg-shell` + `Xvfb` XCB + `ALSA null` launcher & unpacked Linux release tarball smoke tests (`[Procedural Dungeons*] platform_backend=wayland|xcb`) PASSED on both Linux GCC 14 and Linux Clang 18 in Runs `48194224849` (`CI-07`) & `48194283647` (`CI-08`); physical desktop interactive auditioning remains in `docs/STATUS.md` checklist. |
-| AP7-B6 | B | Reconcile verbatim shaders in `SPECIFICATION.md` §16.3 with `islwe_render_vk/shaders/*.{vert,frag}` + drift guard | `closed-spec` | `18a5054` | `scripts/sync_spec.py --check` verifies all 6 shader listings byte-identically (`18a5054`, `8e75c1f`). |
+| AP7-B6 | B | Reconcile verbatim shaders in `SPECIFICATION.md` §14.4 with `islwe_render_vk/shaders/*.{vert,frag}` + drift guard | `closed-spec` | `18a5054` | `scripts/sync_spec.py --check` verifies all 6 shader listings byte-identically (`18a5054`, `8e75c1f`). |
 | AP7-B8 | B | Fix underwater silt fog double-counting & dry-air `0.028f` fog in `islwe_game` | `verified` | `18a5054` | Fixed `D11` (`18a5054`): single-application underwater silt fog in `presentation.frag`; Gate 8 (`V-10`). |
 | AP7-B7, AP7-B9..B13 | B | Guard `capture_screenshot_bmp`, fix Win32 keys, gamepad bindings, resize, checked `VkResult`s, fence/shadow safety, pre-pass invariance (`6` items) | `verified` | `18a5054` | Fixed `D5` fence deadlock (`4bfa0af`), `D13` atomic shadow cubemap reconfigure + upload fence (`4bfa0af`), `N3` `invariant gl_Position` (`18a5054`), & `docs/CONTROLS.md` (`8e75c1f`); Gate 7 & Gate 8 (`V-10`, `CI-04`/`CI-05`). |
 | AP7-C14..C15 | C | Effective QA `stance` via `PlayState` & distinct `sluice` action (`2` items) | `verified` | `801123b` | Exercised through real `runtime::dispatch_qa_command` over TCP in Gate 6 (`801123b`, `CI-04`/`CI-05`, `368/368`). |
 | AP7-D16..D17 | D | `WindowConfig::video = false` on offscreen paths & `F6` diagnostic shade modes (`2` items) | `verified` | `39cabf4` | `apps/{game,editor,showcase}`; Gate 7 & Gate 8 (`V-10`, `CI-04`/`CI-05`). |
 | AP7-E18..E21, AP7-E23 | E | Harden & test `LoopbackQaServer` (real game handler), `AudioDevice`, CPU renderer, platform key-map tests (`5` items) | `verified` | `801123b` | Extracted real `runtime::dispatch_qa_command` and wired Gate 6 (`6.6`) over TCP (`801123b`); fixed `B-13` headless link & `D15` (`a53f68d`); Gate 6 (`368/368`) & Gate 7 (`929/929`) (`CI-04`/`CI-05`). |
 | AP7-E22 | E | Gate 8 mandatory 19-capture reference check + BMP header + legacy/non-sRGB/Low-tier tests | `verified` | `c27d264` | Fixed Lavapipe push-constant binding (`a9849a9`); all 19/19 mandatory PPMs + strict `< 55` HUD luma + High-vs-Low delta > 500 passed on Mesa Lavapipe + Khronos Validation Layers (`0` errors, GCC 14 & Clang 18 + ASan/LSan/UBSan in 9/9 green CI Run `48194224849`, `CI-07`) and local Intel Iris Xe (`V-23`, `187/187`). |
-| AP7-F24..F30 | F | Spec fixes for Parts 16 & 17 (`7` items) | `closed-spec` | `8e75c1f` | Reconciled §16.1 (`0.10 m` shadow near), §16.4 (HUD sRGB EOTF & BMP readback), §17.1 (input table), §17.2 (silent underflows), & §17.3 (port `19777` & schema) (`8e75c1f`, Decision 4c). |
+| AP7-F24..F30 | F | Spec fixes for Parts 16 & 17 (`7` items) | `closed-spec` | `8e75c1f` | Reconciled §14.1 (`0.10 m` shadow near), §15.5 (HUD sRGB EOTF & BMP readback), §15.6.1 (input table), §15.6.2 (silent underflows), & §16.2.1 (port `19777` & schema) (`8e75c1f`, Decision 4c). |
 
 ---
 
@@ -351,14 +351,14 @@
 | AP8-B2 | B | Keys `1–4` gram-balanced recipes in `w` (`execute_recipe`) | `verified` | `8cb4286` | `apps/game/main.cpp`; Gate 5 (`CI-04`/`CI-05`). |
 | AP8-B3 | B | Remove `if (!recording_replay)` divergence in play loop | `verified` | `8cb4286` | `apps/game/main.cpp`. |
 | AP8-B4 | B | Real shaft traversal in showcase `--smoke` | `verified` | `39cabf4` | `apps/showcase/main.cpp`. |
-| AP8-B5 | B | Reconcile budget cache sizes with LOD residency (`D8`) | `verified` | `5f41b44` | Fixed `D8` horizon across tiers & aligned Ultra=`160` in `config.cpp` and `SPECIFICATION.md` §15.1 (`5f41b44`, `8e75c1f`); Gate 3 (`CI-04`/`CI-05`). |
+| AP8-B5 | B | Reconcile budget cache sizes with LOD residency (`D8`) | `verified` | `5f41b44` | Fixed `D8` horizon across tiers & aligned Ultra=`160` in `config.cpp` and `SPECIFICATION.md` §7.4 (`5f41b44`, `8e75c1f`); Gate 3 (`CI-04`/`CI-05`). |
 | AP8-B6 | B | Enforce flicker cap on ALL lights (including bioluminescence `D12`) | `verified` | `18a5054` | Enforced `flick_amp` / `flicker_cap_frac <= 8%` across `presentation.frag` & `infinite_world_scene.cpp` (`18a5054`); Gate 3 `3.26E` (`CI-04`/`CI-05`). |
 | AP8-B7 | B | LZ ratio slack alignment (`kLzBlockMaxMatchLen = 180` + writer `None` fallback) | `verified` | `9efa91a` | `lz_block.hpp`, `container_v2.cpp`; Gate 6 (`CI-04`/`CI-05`). |
 | AP8-C1 | C | Real `main_thread_mesh_stalls_` counter | `verified` | `0a8f383` | `infinite_world_meshing.cpp`; Gate 3 (`CI-04`/`CI-05`). |
 | AP8-C2 | C | Real renderer VRAM accounting | `verified` | `5f41b44` | `VulkanRenderer::allocated_vram_bytes` + live chunk eviction (`D6`, `5f41b44`); Gate 3 (`CI-04`/`CI-05`). |
 | AP8-C3 | C | Real editor Panel 3 (`Theta` vs `Kappa`) | `verified` | `39cabf4` | `apps/editor/main.cpp`. |
 | AP8-C4 | C | Real showcase gas/lamp/silt simulation | `verified` | `39cabf4` | `apps/showcase/main.cpp`. |
-| AP8-C5 | C | Define `--slice` CLI option consistently across code & spec | `verified` | `8e75c1f` | `apps/game/game_cli_modes.cpp` & `SPECIFICATION.md` §18.1 (`8e75c1f`). |
+| AP8-C5 | C | Define `--slice` CLI option consistently across code & spec | `verified` | `8e75c1f` | `apps/game/game_cli_modes.cpp` & `SPECIFICATION.md` §16.2.2 (`8e75c1f`). |
 | AP8-C6 | C | Real `bridge_perpendicular_to_river` geometry check | `verified` | `4414c65` | `constructed_spaces.cpp` & oriented bridge mesher (`2.12`, `4414c65`); Gate 3 & Gate 4 (`CI-04`/`CI-05`). |
 | AP8-D1 | D | Wire `sort_mod_packages_deterministic` / `validate_mod_package` | `verified` | `39cabf4` | `apps/game/main.cpp`; Gate 6 (`CI-04`/`CI-05`). |
 | AP8-D2 | D | Surface simulation channels (`Hcal`/`Rho`/`Psi`/`Dcal`/`A`) in play | `verified` | `35e3d0c` | All 5 channels wired (incl. `World::A` 7-plot settlements `1.11` & attached `Hcal` gas `1.12`, `35e3d0c`); clean-tree Gate 3 `535/535` passed across all 5 presets (`V-14`–`V-19`). |
@@ -368,4 +368,4 @@
 | AP8-E3 | E | Cross-config determinism (`dev`, `release`, `determinism`, `headless`) | `verified` | `7882e60` | Fixed `D2` (`b8ec867`), `B-13` (`a53f68d`), & `B-11` (`99f4ae9`/`7882e60`); clean-tree `dev`, `determinism`, `release`, and `clang_det` (`70/70`, SHA-256 `bbffa526...`) + `headless` (`50/50`) verified bit-for-bit (`V-14`–`V-19`). |
 | AP8-E12 | E | Full CLI coverage (`worldtool`, `headless`, `game`, `assetc`, negative exit 2) | `verified` | `7882e60` | All 8 executables `--version` (`2.3.1`) & `--help`, negative exit-2 seed/quality checks, `worldtool conformance`, `--slice`, `--inspect-presentation`, `--determinism-check`, `--replay-file`, `--verify-budgets`, and `dumpbin /dependents` DLL allowlist verified on clean `7882e60` (`V-17`). |
 | AP8-E13 | E | Gate 8 HUD banner text legibility verification | `verified` | `0ee7171` | Fixed HUD sRGB EOTF (`N5`, `0ee7171`) and restored strict `lum < 55.0 && lum > 165.0 && contrast >= 80.0`; Gate 8 `187/187` (`V-10`). |
-| AP8-F1..F7 | F | Spec fixes for Parts 18–20 (`7` items) | `closed-spec` | `8e75c1f` | Reverted §19.2 narrowed GPU target & undated `~17 FPS` note and aligned §18.1 `--slice`/`--inspect-presentation` JSON contracts (`8e75c1f`, Decision 4). |
+| AP8-F1..F7 | F | Spec fixes for Parts 18–20 (`7` items) | `closed-spec` | `8e75c1f` | Reverted §16.3.1 narrowed GPU target & undated `~17 FPS` note and aligned §16.2.2 `--slice`/`--inspect-presentation` JSON contracts (`8e75c1f`, Decision 4). |

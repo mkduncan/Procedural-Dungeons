@@ -13,7 +13,7 @@ namespace islwe::runtime {
 class InfiniteWorldStreamer;
 struct FpsControllerState;
 
-// Live game QA command dispatch state shared by islwe_game and Gate 6 integration tests (§17.3, 3.T)
+// Live game QA command dispatch state shared by islwe_game and Gate 6 integration tests (§16.2.1, 3.T)
 struct QaDispatchContext {
     world::World* world{nullptr};
     InfiniteWorldStreamer* streamer{nullptr};
@@ -41,13 +41,13 @@ struct QaDispatchContext {
 
 [[nodiscard]] JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx);
 
-// Loopback NDJSON QA Automation Server strictly bound to 127.0.0.1 (§17)
+// Loopback NDJSON QA Automation Server strictly bound to 127.0.0.1 (§16.2.1)
 // Accepts: move, look, stance, hammer_tap, sluice, blaze, interact, pause, status
 class LoopbackQaServer {
 public:
     using CommandHandler = std::function<JsonValue(const JsonValue& cmd)>;
 
-    static constexpr std::size_t kMaxRecvBufBytes = 65536u;  // 64 KiB cap (§17, security hardening)
+    static constexpr std::size_t kMaxRecvBufBytes = 65536u;  // 64 KiB cap (§16.2.1, security hardening)
     static constexpr std::size_t kMaxSendBufBytes = 262144u; // 256 KiB queued reply cap
 
     LoopbackQaServer() = default;

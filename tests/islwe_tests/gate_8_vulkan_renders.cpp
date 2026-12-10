@@ -807,7 +807,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     }
 
     // 19: Subterranean Settlement (0, 0, 1) — Parabolic Arched Stone Bridge, Flowing River, Rotating Undershot
-    // Waterwheel & Forge (§9.3) + Live Offscreen Resize.
+    // Waterwheel & Forge (§10.3) + Live Offscreen Resize.
     {
         runtime::InfiniteWorldStreamer set_vis(seed, 0u);
         float sx = 16.384f, sy = 12.4f, sz = 16.384f;

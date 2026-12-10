@@ -104,7 +104,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
                                                       const std::vector<ChunkCoord3D>* macro_corridor) {
     LocalPathResult res{};
     if (!sdf_mm_fn || agent_capability_mask == 0u) return res;
-    constexpr std::int64_t kCellMm = 512LL; // 512 mm local 3D voxel cell (§11.2)
+    constexpr std::int64_t kCellMm = 512LL; // 512 mm local 3D voxel cell (§12.3)
     constexpr int kMaxDropCells = 4;        // <= 2.048 m safe drop without Fly/Climb/Swim
 
     auto to_cell = [](Vec3Mm p) -> GridCell {
@@ -175,7 +175,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
         return -1;
     };
 
-    // Exact SDF floor elevation (mm) to enforce PhysicsWorld::move_character's 450 mm max step-up (§11.1, 2.13)
+    // Exact SDF floor elevation (mm) to enforce PhysicsWorld::move_character's 450 mm max step-up (§12.1, 2.13)
     constexpr std::int64_t kMaxWalkStepUpMm = 450LL;
     std::unordered_map<GridCell, std::int64_t, GridCellHash> floor_y_cache;
     floor_y_cache.reserve(std::min<std::size_t>(max_expansions * 2u, 4096u));

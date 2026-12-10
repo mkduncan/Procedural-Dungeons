@@ -30,7 +30,7 @@ namespace {
 
 using namespace islwe;
 
-// §18.2 --smoke Canonical JSON Contract (traverses vertical shaft by stepping downward through Y rebasing, AP8-C4)
+// §16.2.2 --smoke Canonical JSON Contract (traverses vertical shaft by stepping downward through Y rebasing, AP8-C4)
 int run_showcase_smoke(std::uint32_t threads) {
     ScopedDeterministicFp fp;
     const Seed128 seed = seed128_from_u64(0x1517E5C0ull, 2026ull);

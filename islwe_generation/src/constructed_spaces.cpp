@@ -24,7 +24,7 @@ void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey ke
     const std::int64_t sy = box.max.y - box.min.y;
     const std::int64_t sz = box.max.z - box.min.z;
 
-    // Enforce strict 6.0 m x 4.2 m x 6.0 m minimum room extents AFTER wall/slab half-gaps (§9.1.1, AP3-B5)
+    // Enforce strict 6.0 m x 4.2 m x 6.0 m minimum room extents AFTER wall/slab half-gaps (§10.2.1, AP3-B5)
     const bool can_x = (sx >= 2LL * (kMinRoomXMm + kWallHalfXZMm)); // >= 12,800 mm
     const bool can_y = (sy >= 2LL * (kMinRoomYMm + kSlabHalfYMm));  // >= 9,000 mm
     const bool can_z = (sz >= 2LL * (kMinRoomZMm + kWallHalfXZMm)); // >= 12,800 mm
@@ -70,7 +70,7 @@ void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey ke
     bsp_split_3d(right, depth + 1, ctr, key, leaves);
 }
 
-// True BSP leaf face-contact predicate (§9.1.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0
+// True BSP leaf face-contact predicate (§10.2.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0
 // none
 int bsp_leaves_face_adjacent(const AabbMm& a, const AabbMm& b) noexcept {
     const std::int64_t ox = std::min(a.max.x, b.max.x) - std::max(a.min.x, b.min.x);
@@ -132,7 +132,7 @@ std::vector<std::int32_t> compute_dominator_tree(std::size_t node_count, std::ui
         }
     }
 
-    // Iterative DFS postorder from entry (Cooper-Harvey-Kennedy, §9.1.2, AP3-A4)
+    // Iterative DFS postorder from entry (Cooper-Harvey-Kennedy, §10.2.1, AP3-A4)
     std::vector<bool> vis(node_count, false);
     std::vector<std::uint32_t> postorder;
     postorder.reserve(node_count);
@@ -405,7 +405,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         plan.rooms.push_back(r);
     }
 
-    // Build true BSP leaf face-contact adjacency graph (§9.1.1, AP3-A5)
+    // Build true BSP leaf face-contact adjacency graph (§10.2.1, AP3-A5)
     struct FacePair {
         std::uint32_t a{};
         std::uint32_t b{};
@@ -526,7 +526,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         ++added_cycles;
     }
 
-    // Optional one-way loop-back barred shortcut from sanctum toward an adjacent lower-depth room (§9.1)
+    // Optional one-way loop-back barred shortcut from sanctum toward an adjacent lower-depth room (§10.2)
     for (const auto& [nb, ck] : face_adj[plan.sanctum_room]) {
         if (nb != plan.secret_vault_room && dist[nb] >= 0 && dist[nb] < dist[plan.sanctum_room] - 1 &&
             !has_edge_pair(plan.sanctum_room, nb)) {
@@ -535,11 +535,11 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         }
     }
 
-    // Assign causal architectural roles by BFS depth tier & verticality (§9.1.1)
+    // Assign causal architectural roles by BFS depth tier & verticality (§10.2.1)
     plan.rooms[plan.entry_room].role = DungeonRoomRole::EntryVestibule;
     plan.rooms[plan.sanctum_room].role = DungeonRoomRole::SanctumAltar;
     plan.rooms[plan.secret_vault_room].role = DungeonRoomRole::SecretHollowVault;
-    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall (§9.1.1, AP3-B6)
+    plan.rooms[plan.secret_vault_room].secret_wall_thickness_mm = 850; // 0.85 m ashlar hollow wall (§10.2.1, AP3-B6)
 
     static constexpr std::array<const char*, 3> kTrapTelegraphs = {"protruding_35mm_plate", "visible_dart_embrasure",
                                                                    "audible_tripwire"};
@@ -566,7 +566,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         }
     }
 
-    // Compute true dominator tree from entry to sanctum (§9.1.2, AP3-A4)
+    // Compute true dominator tree from entry to sanctum (§10.2.1, AP3-A4)
     const auto idom = compute_dominator_tree(n, plan.entry_room, plan.edges);
     std::vector<std::size_t> dom_cut_edges;
     for (std::int32_t v = static_cast<std::int32_t>(plan.sanctum_room);
@@ -646,7 +646,7 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, c
     mp.mine_id = derive_stable_id(geo_ctx.world_key, "ISLWE/MINE/ID", scope, 0u);
     mp.collar_mm = Vec3Mm{16'384, 24'000, 16'384};
 
-    // Sample a 3x2x3 grid of candidate extraction blocks across real 3D Gcal ore/coal grades (§9.2, AP3-A6, AP3-C1)
+    // Sample a 3x2x3 grid of candidate extraction blocks across real 3D Gcal ore/coal grades (§10.3, AP3-A6, AP3-C1)
     int profitable_count = 0;
     int ch4_mined_blocks = 0;
     bool hit_aquifer_breach = false;
@@ -738,7 +738,7 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, c
         }
     }
 
-    // Bounded exploratory crosscuts (1..3 short drifts probing barren/faulted faces, §9.2.2, AP3-A6)
+    // Bounded exploratory crosscuts (1..3 short drifts probing barren/faulted faces, §10.3, AP3-A6)
     const std::size_t max_cc = std::min<std::size_t>(3u, crosscut_candidates.size());
     for (std::size_t i = 0; i < max_cc; ++i) {
         const Vec3Mm target = crosscut_candidates[i];
@@ -757,7 +757,7 @@ MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, c
     mp.has_oak_shoring = any_weak_gsi_mined;
     mp.has_ventilation_brattices = any_gassy_mined;
 
-    // All 4 causal historical abandonment transitions (§9.2.3, AP3-A6)
+    // All 4 causal historical abandonment transitions (§10.3, AP3-A6)
     if (profitable_count == 0) {
         mp.abandoned = true;
         mp.abandonment_reason = "ore_depletion";
@@ -791,7 +791,7 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D 
     if (has_river) {
         h.has_arched_bridge = true;
         // Exact 2D millimeter orientation test comparing actual river channel tangent vs bridge span endpoints
-        // (§3.7, §9.3.1, AP1-C2, AP3-C3, AP8-C6)
+        // (§3.6, §10.3, AP1-C2, AP3-C3, AP8-C6)
         const std::int64_t rdx = math::mul_q16(river_dir_q16.x, 4'000LL);
         const std::int64_t rdz = math::mul_q16(river_dir_q16.z, 4'000LL);
         const std::int64_t bdx = math::mul_q16(bridge_dir_q16.x, 3'500LL);
@@ -829,7 +829,7 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
     const auto w = philox4x32_10(st.counter, st.key);
     increment_philox_counter(st.counter);
 
-    // Derive settlement hold name directly from canonical kReferenceCultures profile (§10.4, AP4-A9)
+    // Derive settlement hold name directly from canonical kReferenceCultures profile (§11.4, AP4-A9)
     const auto& cprof = world::culture_profile(culture);
     sp.name = std::string(cprof.hold_names[w[0] % cprof.hold_names.size()]);
 
@@ -853,7 +853,7 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
         {3'600LL, 4'800LL, 3'600LL}, // DeepObservatory
     }};
 
-    // Organic walk-graph plot growth anchored from central water/ore hub (NOT a fixed 4x2 grid, §9.3.3, AP3-C2)
+    // Organic walk-graph plot growth anchored from central water/ore hub (NOT a fixed 4x2 grid, §10.3, AP3-C2)
     std::vector<Vec3Mm> frontier;
     frontier.push_back(Vec3Mm{origin_mm.x + 16'384LL, origin_mm.y + 10'600LL, origin_mm.z + 16'384LL});
 

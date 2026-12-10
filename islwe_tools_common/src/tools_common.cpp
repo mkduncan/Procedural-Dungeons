@@ -664,7 +664,7 @@ JsonValue run_slo_check() {
     constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
 
     JsonValue j = JsonValue::object();
-    j["ok"] = (avg_us <= 4000 && rss_bytes <= kRamBudget); // <= 4.0 ms per 50 ms step & <= 640 MiB RAM (§19)
+    j["ok"] = (avg_us <= 4000 && rss_bytes <= kRamBudget); // <= 4.0 ms per 50 ms step & <= 640 MiB RAM (§16.3.1)
     j["avg_tick_us"] = avg_us;
     j["budget_us"] = 4000;
     j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);

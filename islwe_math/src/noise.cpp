@@ -7,7 +7,7 @@ namespace islwe::math {
 
 namespace {
 
-// 12 cube-edge gradient vectors (§3.7)
+// 12 cube-edge gradient vectors (§3.6)
 inline constexpr std::array<std::array<std::int64_t, 3>, 12> kGrad12 = {{
     {1, 1, 0},
     {-1, 1, 0},

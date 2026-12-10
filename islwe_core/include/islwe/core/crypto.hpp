@@ -36,7 +36,7 @@ namespace islwe {
 [[nodiscard]] Blake3Hash blake3_derive_key(std::string_view context_ascii,
                                            std::span<const std::uint8_t> key_material) noexcept;
 
-// Master seed & Philox-4x32-10 (§3.5)
+// Master seed & Philox-4x32-10 (§3.4.3)
 using PhiloxKey = std::array<std::uint32_t, 2>;
 using PhiloxCounter = std::array<std::uint32_t, 4>;
 

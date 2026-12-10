@@ -13,7 +13,7 @@
 namespace islwe {
 
 struct ParserLimits {
-    std::size_t max_record_raw_bytes{67'108'864u};     // 64 MiB (§19)
+    std::size_t max_record_raw_bytes{67'108'864u};     // 64 MiB (§16.2)
     std::size_t max_record_payload_bytes{71'303'168u}; // 68 MiB stored record payload cap
     std::uint32_t max_decompression_ratio{64u};
     std::uint32_t max_directory_entries{262'144u};
@@ -23,12 +23,12 @@ struct ParserLimits {
     std::size_t max_pak_file_bytes{268'435'456u}; // 256 MiB .islwepak archive cap
 };
 
-// Strict RFC 3629 UTF-8 validation (§3.8)
+// Strict RFC 3629 UTF-8 validation (§3.6.2)
 [[nodiscard]] bool utf8_is_well_formed(std::string_view s) noexcept;
 [[nodiscard]] bool utf8_decode_next(std::string_view s, std::size_t& index, char32_t& cp_out) noexcept;
 void utf8_append_codepoint(std::string& out, char32_t cp);
 
-// Canonical JSON (§3.8) - object keys strictly sorted by raw UTF-8 byte lexicographic order
+// Canonical JSON (§3.6.2) - object keys strictly sorted by raw UTF-8 byte lexicographic order
 struct JsonValue {
     using Object = std::map<std::string, JsonValue, std::less<>>;
     using Array = std::vector<JsonValue>;

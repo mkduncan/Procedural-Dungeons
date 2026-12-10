@@ -9,7 +9,7 @@
 
 namespace islwe::render {
 
-// Right-handed Vulkan [0, 1] Y-flipped Perspective Matrix (§16.2)
+// Right-handed Vulkan [0, 1] Y-flipped Perspective Matrix (§14.1)
 std::array<float, 16> make_vulkan_perspective(float fov_y_rad, float aspect, float zn, float zf) noexcept {
     const float f = 1.0f / std::tan(fov_y_rad * 0.5f);
     const float a = std::max(aspect, 0.01f);
@@ -399,7 +399,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.ts_query_pool, 0u);
     }
 
-    // 1. 6-Face Omnidirectional Lantern Depth Cubemap Pass (§16.1, §16.3)
+    // 1. 6-Face Omnidirectional Lantern Depth Cubemap Pass (§14.1, §14.4)
     // Completely skipped when !render_shadows or shadow_size <= 1 (cubemap stays pre-cleared to 1.0f, AP7-A1).
     const float max_sh_r = std::max(frame.push.light_pos_radius[3] * 2.0f, 10.0f);
     const std::uint32_t sh_count =
@@ -489,7 +489,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
         vkCmdWriteTimestamp(s.cmd_buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.ts_query_pool, 1u);
     }
 
-    // 2. Main 3D Cook-Torrance GGX PBR + 2D HUD Pass (§16.1: cave-black linear clear {0.0015, 0.0022, 0.0045, 1.0})
+    // 2. Main 3D Cook-Torrance GGX PBR + 2D HUD Pass (§14.1: cave-black linear clear {0.0015, 0.0022, 0.0045, 1.0})
     const VkViewport main_vp{0.0f, 0.0f, static_cast<float>(s.extent.width), static_cast<float>(s.extent.height),
                              0.0f, 1.0f};
     const VkRect2D main_sc{{0, 0}, s.extent};
@@ -687,7 +687,7 @@ Status VulkanRenderer::render_frame(const RenderFrameDesc& frame) {
     return kStatusOk;
 }
 
-// 24-Bit .BMP Swapchain / Render-Target Readback (§16.4)
+// 24-Bit .BMP Swapchain / Render-Target Readback (§14.1)
 Status VulkanRenderer::capture_screenshot_bmp(const std::filesystem::path& out_bmp_path) {
     if (!initialized()) return Status{StatusCode::Unavailable, "renderer not initialized"};
     auto& s = *impl_;

@@ -38,7 +38,7 @@ struct CharacterBody {
     bool grounded{false};
     bool mantled_this_step{false};
     bool silt_plume_triggered{false};
-    // Multi-tick smooth Mantle interpolation state (§11.1, AP5-B16)
+    // Multi-tick smooth Mantle interpolation state (§12.1, AP5-B16)
     bool mantling{false};
     Vec3Mm mantle_start_mm{};
     Vec3Mm mantle_target_mm{};
@@ -79,7 +79,7 @@ struct EnvironmentProbe {
     bool near_rope{false};
     bool near_hoist{false};
     std::int64_t rock_mohs_q16{262'144}; // 4.0 Mohs default
-    std::int32_t wall_slope_deg{90};     // Rough-rock climbable range [65..92] deg (§11.1, AP5-A5)
+    std::int32_t wall_slope_deg{90};     // Rough-rock climbable range [65..92] deg (§12.1, AP5-A5)
     bool over_sediment_floor{false};
     bool in_sealed_air_bell{false};
     std::int32_t air_bell_o2_permille{209}; // >= 140 replenishes O2
@@ -87,7 +87,7 @@ struct EnvironmentProbe {
     bool enable_silt_out{true};             // Mirrors RuleStack::gameplay.enable_silt_out (AP5-A1)
 };
 
-// Telegraphed Combat & Survey-Hammer Strikes (§11.2)
+// Telegraphed Combat & Survey-Hammer Strikes (§12.3)
 enum class CombatPhase : std::uint8_t {
     Idle = 0,
     Windup = 1,
@@ -111,13 +111,13 @@ struct EcholocationProbeResult {
     float drumminess_pitch_ratio{1.0f}; // < 1.0 when wall_thickness_mm < 1800 mm.
 };
 
-// Authoritative Millimetre Rigid-Body & XPBD Rope/Cable Constraint Solver (§11.3)
+// Authoritative Millimetre Rigid-Body & XPBD Rope/Cable Constraint Solver (§9.3.2)
 enum class RigidShapeKind : std::uint8_t {
     Sphere = 0,
     Box = 1,
 };
 
-// Deterministic unit quaternion in Q16.16 fixed-point (65536 == 1.0) (§11.3)
+// Deterministic unit quaternion in Q16.16 fixed-point (65536 == 1.0) (§12.1)
 struct QuatQ16 {
     std::int32_t x{0};
     std::int32_t y{0};
@@ -159,7 +159,7 @@ class PhysicsWorld {
 public:
     using SdfMmFn = std::function<std::int64_t(Vec3Mm pos_mm)>;
 
-    // Authoritative millimetre 6-mode character controller (§11.1)
+    // Authoritative millimetre 6-mode character controller (§12.1)
     // Floor search initializes strictly to INT64_MIN / 2 (never 0).
     static void move_character(CharacterBody& body, const MoveInput& input, const EnvironmentProbe& env,
                                const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms);
@@ -167,7 +167,7 @@ public:
     // Advances explicit Windup -> ActiveArc -> Recovery combat/strike state machine
     static void step_combat_swing(CombatSwingState& state, WorldTime now, bool trigger_swing) noexcept;
 
-    // Survey-hammer acoustic raycast for echolocation distance & hollow-wall drumminess (< 1.8m) (§11.2, §14.1)
+    // Survey-hammer acoustic raycast for echolocation distance & hollow-wall drumminess (< 1.8m) (§12.3, §15.1)
     [[nodiscard]] static EcholocationProbeResult survey_hammer_echolocation_probe(Vec3Mm origin_mm, Vec3Mm dir_q16,
                                                                                   const SdfMmFn& sdf_mm_fn,
                                                                                   std::int64_t max_range_mm = 48'000LL);
@@ -182,7 +182,7 @@ public:
     [[nodiscard]] static std::array<float, 9> quat_to_basis3(const QuatQ16& q) noexcept;
 
     // Deterministic millimetre multi-body rigid-body stacking, rotational dynamics, SDF contact, flood drag & XPBD
-    // rope/cable solver (§11.3)
+    // rope/cable solver (§12.1)
     static void
     step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodies, std::span<XpbdDistanceConstraintMm> constraints,
                                       const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms, Vec3Mm flood_vel_mm_s = {},

@@ -190,7 +190,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         return;
     }
 
-    // Advance authoritative Windup -> ActiveArc -> Recovery combat clock driven by Omega.now (§11.2, AP5-B7)
+    // Advance authoritative Windup -> ActiveArc -> Recovery combat clock driven by Omega.now (§12.2, AP5-B7)
     const std::int32_t dt_ms = std::clamp(static_cast<std::int32_t>(std::lround(dt * 1000.0f)), 1, 50);
     if (attached_world_ != nullptr) {
         ctrl.combat_clock_ms = attached_world_->Omega.now.ticks;
@@ -290,7 +290,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const float fx_pre = static_cast<float>(auth_char_body_.pos.x_mm - cur_origin.x * kChunkExtentMm) * 0.001f;
     const float fz_pre = static_cast<float>(auth_char_body_.pos.z_mm - cur_origin.z * kChunkExtentMm) * 0.001f;
 
-    // Probe climbable aids: ladders, anchored guideline ropes, mine hoists, and rough rock wall slope (§11.1, AP5-A5)
+    // Probe climbable aids: ladders, anchored guideline ropes, mine hoists, and rough rock wall slope (§12.1, AP5-A5)
     bool near_ladder = false;
     (void)eval_local_collision_sdf(fx_pre, fy_pre + 0.85f, fz_pre, nullptr, &near_ladder);
     bool near_rope = false;
@@ -460,7 +460,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const std::int64_t pre_vy_mm_s = auth_char_body_.vel_mm_s.y;
 
     // Step authoritative millimetre 6-mode character controller with exact integer-mm + binary64 collision SDF (§1.2,
-    // §11.1, 1.6)
+    // §12.1, 1.6)
     std::uint16_t last_floor_mat = ctrl.footstep_mat_id;
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
@@ -603,7 +603,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         ctrl.footstep_mat_id = last_floor_mat;
     }
 
-    // Realistic Davy Safety Lamp fungal-lipid oil consumption & Subterranean Thermoregulation (§11.3, AP5-B14)
+    // Realistic Davy Safety Lamp fungal-lipid oil consumption & Subterranean Thermoregulation (§12.1, AP5-B14)
     if (ctrl.lantern_lit && !ctrl.free_fly && !ctrl.is_dead) {
         ctrl.lamp_oil = std::max(0.0f, ctrl.lamp_oil - 0.22f * dt);
         if (ctrl.lamp_oil <= 0.0f) ctrl.lantern_lit = false;
@@ -660,7 +660,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     ctrl.body_temp_uC =
         std::clamp<std::int32_t>(ctrl.body_temp_uC + static_cast<std::int32_t>(d_temp_uC), 31'500'000, 37'400'000);
     ctrl.body_temp_c = static_cast<float>(ctrl.body_temp_uC) * 0.000001f;
-    // Exact 35.0 C (35000000 uC) hypothermia shivering & stamina penalty onset (§11.3, AP5-B14)
+    // Exact 35.0 C (35000000 uC) hypothermia shivering & stamina penalty onset (§12.1, AP5-B14)
     if (ctrl.body_temp_uC < 35'000'000) {
         const float shiver = det_sin_f(static_cast<float>(ctrl.combat_clock_ms) * 0.035f) * 0.014f *
                              std::clamp((35.0f - ctrl.body_temp_c) * 0.5f, 0.2f, 1.0f);
@@ -889,7 +889,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
         return st;
     }
 
-    // Tier-1 Macro Explored-Chunk Connectivity Verification via NavigationRuntime::find_macro_path_3d (§11.2).
+    // Tier-1 Macro Explored-Chunk Connectivity Verification via NavigationRuntime::find_macro_path_3d (§12.3).
     const ChunkCoord3D start_chunk{floor_div(player_mm.x, kChunkExtentMm), floor_div(player_mm.y, kChunkExtentMm),
                                    floor_div(player_mm.z, kChunkExtentMm)};
     const ChunkCoord3D goal_chunk{floor_div(goal_mm.x, kChunkExtentMm), floor_div(goal_mm.y, kChunkExtentMm),

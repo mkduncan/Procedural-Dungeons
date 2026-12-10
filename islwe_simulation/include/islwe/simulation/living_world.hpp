@@ -126,7 +126,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
 // deterministically (bit-identical to jobs == nullptr single-threaded execution).
 void step_world_tick(world::World& w, std::int64_t dt_ms = 50, JobSystem* jobs = nullptr);
 
-// Clock Drivers (§10.5)
+// Clock Drivers (§11.4)
 enum class ClockDriverKind : std::uint8_t {
     RealTime = 0,  // 20 Hz / 50 ms fixed authoritative step
     TurnBased = 1, // Explicit turn advance
@@ -144,7 +144,7 @@ struct RecordedCommand {
     std::string tag{};
 };
 
-// Deterministically applies a single authoritative command to World state (§10.5)
+// Deterministically applies a single authoritative command to World state (§11.4)
 void apply_recorded_command(world::World& w, const RecordedCommand& cmd);
 
 class ClockSession {
@@ -181,7 +181,7 @@ private:
     std::size_t replay_cursor_{0};
 };
 
-// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §10.5, §18)
+// BLAKE3-Checksummed Deterministic Session Replay Container ("ISLWE-REPLAY-V2", §11.4, §16.1.5)
 // Records authoritative commands and intermediate state checkpoints (not raw per-frame input).
 struct ReplayCheckpoint {
     WorldTime at_tick{};

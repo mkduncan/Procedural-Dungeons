@@ -91,7 +91,7 @@ void unwrap_lscm_and_pack_skyline(ProceduralMesh& mesh);
 expand_lsystem_grammar(std::string_view axiom, const std::vector<std::pair<char, std::string>>& rules, int generations);
 void compute_screened_poisson_skinning(ProceduralMesh& mesh, const std::vector<Vec3Mm>& bones, int iterations = 32);
 
-// Returns all canonical addressable (AssetFamily, subject_id) recipes (§13.2)
+// Returns all canonical addressable (AssetFamily, subject_id) recipes (§13.1)
 [[nodiscard]] const std::vector<SubjectRecipeId>& canonical_subject_recipes();
 [[nodiscard]] const char* asset_family_name(AssetFamily f) noexcept;
 

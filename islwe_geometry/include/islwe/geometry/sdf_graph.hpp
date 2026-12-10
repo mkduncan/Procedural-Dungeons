@@ -10,7 +10,7 @@
 
 namespace islwe::geometry {
 
-inline constexpr std::int64_t kSdfBackgroundSolidMm = 16'384LL; // +16.384 m host rock (§4.1)
+inline constexpr std::int64_t kSdfBackgroundSolidMm = 16'384LL; // +16.384 m host rock (§7.1)
 
 enum class PassageProfile : std::uint8_t {
     PhreaticTube = 0,
@@ -40,7 +40,7 @@ enum class SdfNodeKind : std::uint8_t {
     Warp = 13,
 };
 
-// Precomputed parallel-transport segment frame (§4.2) — zero heap alloc / recomputation in evaluate()
+// Precomputed parallel-transport segment frame (§7.1) — zero heap alloc / recomputation in evaluate()
 struct SweepSegFrame {
     Vec3Mm p0{};
     Vec3Mm p1{};
@@ -83,7 +83,7 @@ struct SdfNode {
     std::int64_t lb_bias_mm{0};
 };
 
-// Authoritative SdfGraph DAG with conservative AABB lower-bound pruning (§4.2)
+// Authoritative SdfGraph DAG with conservative AABB lower-bound pruning (§7.1)
 class SdfGraph {
 public:
     using NodeId = std::uint32_t;
@@ -100,7 +100,7 @@ public:
     NodeId add_torus(Vec3Mm center_mm, std::int64_t major_r_mm, std::int64_t minor_r_mm);
     NodeId add_hex_prism(Vec3Mm center_mm, std::int64_t apothem_mm, std::int64_t half_height_mm);
 
-    // Precomputes parallel-transport SweepSegFrames at construction time (§4.2)
+    // Precomputes parallel-transport SweepSegFrames at construction time (§7.1)
     NodeId add_sweep(std::span<const Vec3Mm> control_points, std::span<const std::int32_t> radii_mm,
                      PassageProfile profile, bool has_local_floor = false, std::int64_t floor_offset_mm = 0);
 
@@ -112,7 +112,7 @@ public:
     NodeId add_chamfer_min(NodeId a, NodeId b, std::int64_t k_mm);
     NodeId add_warp(NodeId child, std::int64_t amp_mm, std::int64_t wavelength_mm, std::uint32_t salt);
 
-    // Scoped Local Floor helper (§4.1): max(d_shell(p), floor_y_mm - p.y)
+    // Scoped Local Floor helper (§7.1): max(d_shell(p), floor_y_mm - p.y)
     NodeId add_scoped_floor(NodeId shell, std::int64_t floor_y_mm);
 
     // Zero-allocation authoritative evaluation in millimetres (<0 void, 0 surface, >0 solid)

@@ -57,7 +57,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     body.silt_plume_triggered = false;
     body.impact_speed_mm_s = 0;
 
-    // 0. Continue multi-tick smooth Mantle vaulting toward verified full-standing ledge (§11.1, AP5-B16)
+    // 0. Continue multi-tick smooth Mantle vaulting toward verified full-standing ledge (§12.1, AP5-B16)
     if (body.mantling) {
         body.mantle_elapsed_ms += dt_ms;
         const std::int32_t dur = std::max<std::int32_t>(1, body.mantle_duration_ms);
@@ -97,7 +97,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     const bool rough_rock_climb =
         (env.rock_mohs_q16 >= 196'608LL && env.wall_slope_deg >= 65 && env.wall_slope_deg <= 92 && body.stamina_ms > 0);
 
-    // 1. Mode Selection & Clearance Validation (§11.1)
+    // 1. Mode Selection & Clearance Validation (§12.1)
     if (input.want_fly) {
         body.mode = LocomotionMode::Fly;
         body.height_mm = 1800;
@@ -123,7 +123,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         body.mode = LocomotionMode::Crawl;
         body.height_mm = 680;
         body.eye_offset_mm = 520;
-        body.breathing_gas_zone = 0; // Crawling samples Zone 0 (Floor Sump) directly. (§8.2, §11.1)
+        body.breathing_gas_zone = 0; // Crawling samples Zone 0 (Floor Sump) directly. (§9.1, §12.1)
     } else if (input.want_crouch) {
         if (body.mode == LocomotionMode::Crawl &&
             !has_clearance(sdf_mm_fn, Vec3Mm{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm}, 1200, body.radius_mm)) {
@@ -138,7 +138,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
             body.breathing_gas_zone = 1;
         }
     } else {
-        // Uncrouching / standing checks ceiling SDF clearance first (§11.1)
+        // Uncrouching / standing checks ceiling SDF clearance first (§12.1)
         const Vec3Mm feet{body.pos.x_mm, body.pos.y_mm, body.pos.z_mm};
         if (has_clearance(sdf_mm_fn, feet, 1800, body.radius_mm)) {
             body.mode = LocomotionMode::Stand;
@@ -175,7 +175,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         break;
     case LocomotionMode::Crouch:
         speed_mm_s = 1850;
-        body.footstep_db = 32; // Exact -12 dB stealth relative to Stand 44 dB (§11.1, AP5-B17)
+        body.footstep_db = 32; // Exact -12 dB stealth relative to Stand 44 dB (§12.1, AP5-B17)
         break;
     case LocomotionMode::Crawl:
         speed_mm_s = 950;
@@ -207,14 +207,14 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         break;
     }
     if (!drained_stamina && body.mode != LocomotionMode::Fly) {
-        // Hypothermia stamina regen penalty onset strictly at < 35.0 C (35,000 mC) (§11.3, AP5-B14)
+        // Hypothermia stamina regen penalty onset strictly at < 35.0 C (35,000 mC) (§12.1, AP5-B14)
         const std::int64_t chill_pct = (env.body_temp_mC < 35'000) ? 62LL : 100LL;
         const std::int32_t regen_ms = static_cast<std::int32_t>(
             std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 18LL * chill_pct) / 1000LL));
         body.stamina_ms = std::min<std::int32_t>(10'000, body.stamina_ms + regen_ms);
     }
 
-    // 3. Pulmonary O2 & Silt-Out Turbidity Plume (§11.1, AP5-A1, AP5-B8)
+    // 3. Pulmonary O2 & Silt-Out Turbidity Plume (§12.1, AP5-A1, AP5-B8)
     if (body.mode == LocomotionMode::SubmergedDive) {
         if (env.in_sealed_air_bell && env.air_bell_o2_permille >= 140) {
             body.pulmonary_o2_ms = 45'000;
@@ -278,7 +278,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
             coord += delta;
             return;
         }
-        // Step-up check up to 450 mm (§11.1): probe both center and capsule leading edge so stairs/arches up to 450 mm
+        // Step-up check up to 450 mm (§12.1): probe both center and capsule leading edge so stairs/arches up to 450 mm
         // are climbed smoothly instead of stalling against the riser face.
         const std::int64_t step_dir = (delta > 0) ? 1LL : -1LL;
         const std::int64_t lead_off = step_dir * (static_cast<std::int64_t>(body.radius_mm / 2) + 40LL);
@@ -297,7 +297,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
             return;
         }
         // Multi-tick smooth Mantle check while climbing/swimming if ledge <= 1350 mm AND full 1800 mm standing
-        // clearance exists (§11.1, AP5-B16). Probe across capsule radius onto the ledge lip!
+        // clearance exists (§12.1, AP5-B16). Probe across capsule radius onto the ledge lip!
         if (body.mode == LocomotionMode::Climb || body.mode == LocomotionMode::Swim) {
             const std::int64_t probe_off = step_dir * (static_cast<std::int64_t>(body.radius_mm) + 60LL);
             const std::int64_t lx = is_x ? (nx + probe_off) : nx;
@@ -348,7 +348,7 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         body.vel_mm_s.y = vy;
         body.grounded = false;
     } else if (body.mode == LocomotionMode::Swim) {
-        // Archimedes buoyancy holds eye +280 mm above water_y_mm with dt_ms-proportional step (§11.1, AP5-B6)
+        // Archimedes buoyancy holds eye +280 mm above water_y_mm with dt_ms-proportional step (§12.1, AP5-B6)
         const std::int64_t target_feet = env.water_y_mm + 280LL - body.eye_offset_mm;
         const std::int64_t diff = target_feet - body.pos.y_mm;
         const std::int64_t max_buoy_step =
@@ -481,7 +481,7 @@ EcholocationProbeResult PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm or
     res.distance_mm = dist;
 
     // 2. Probe behind rock face up to 2,200 mm to detect SecretHollowVault / adjacent cave (< 1.8 m),
-    //    bisecting exit surface to <= 1 mm accuracy (§11.2, §14.1, AP5-B11)
+    //    bisecting exit surface to <= 1 mm accuracy (§12.3, §15.1, AP5-B11)
     std::int64_t prev_thick = 0;
     for (std::int64_t thick = 50; thick <= 2200; thick += 50) {
         if (sample_along(dist + thick) < 0) {

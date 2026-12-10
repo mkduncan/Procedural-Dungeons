@@ -7,7 +7,7 @@
 namespace islwe::simulation::structure {
 
 std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexcept {
-    // §8.3 exact formulas:
+    // §9.3 exact formulas:
     // sigma_rm = floor((sigma_ci_Pa / 10) * exp_q16(floor((GSI - 100) * 65536 / 28)) / 65536)
     const std::int64_t gsi = std::clamp<std::int64_t>(span.gsi, 15LL, 90LL);
     const std::int64_t exp_arg = floor_div((gsi - 100LL) * 65536LL, 28LL);
@@ -48,7 +48,7 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
 }
 
 bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept {
-    // Deep-crustal hoop-stress rockbursts (Z_depth > 2,500 m in brittle Granite=1, Basalt=7, Peridotite=12) (§8.3)
+    // Deep-crustal hoop-stress rockbursts (Z_depth > 2,500 m in brittle Granite=1, Basalt=7, Peridotite=12) (§9.3)
     if (span.depth_m <= 2'500) return false;
     if (span.rock_unit_id != 1 && span.rock_unit_id != 7 && span.rock_unit_id != 12) return false;
     if (span.shoring_support_mm >= 1500) return false; // Yielding iron rock-bolts mitigate spalling
@@ -73,7 +73,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
     RockMechanicsStepReport rep{};
     const std::int64_t eff_dt_ms = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(dt_ms));
 
-    // 1. Tectonic Fault Strain Accumulation & MicroTremor Events (§6.3, AP3-A1)
+    // 1. Tectonic Fault Strain Accumulation & MicroTremor Events (§5.3, AP3-A1)
     // Scale strain rate by gameplay.seismic_rate_u16 (32768 == 1.0x nominal) and dt_ms (50 ms = 1 nominal tick).
     const std::int64_t seismic_scale_q16 =
         std::max<std::int64_t>(0LL, static_cast<std::int64_t>(w.Omega.rules.gameplay.seismic_rate_u16) * 2LL);
@@ -155,7 +155,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             eval_one(i);
     }
 
-    // Collect collapse mutations as typed exclusive spatial StateProposals with real conflict_aabb (§5.2, AP2-C20)
+    // Collect collapse mutations as typed exclusive spatial StateProposals with real conflict_aabb (§4.2, AP2-C20)
     std::vector<world::StateProposal> proposals;
     for (std::size_t i = 0; i < n; ++i) {
         auto& sp = w.Rho.spans[i];
@@ -168,7 +168,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (evals[i].precursor) {
             sp.precursor_pop_emitted = true;
             ++rep.precursor_pops;
-            // Emit one-shot precursor pop acoustic cue into Psi for audio/dust particles (§8.3.1, AP4-C5)
+            // Emit one-shot precursor pop acoustic cue into Psi for audio/dust particles (§9.3.1, AP4-C5)
             auto& psi = w.Psi.chunks[sp.chunk];
             psi.chunk = sp.chunk;
             psi.precursor_pop_this_tick = true;
@@ -191,7 +191,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         if (evals[i].rockburst) {
             sp.rockburst_triggered = true;
             ++rep.rockbursts;
-            // Deep-crustal brittle wall rockburst spall edits + Theta event + Psi impulse (§8.3.2, AP4-C5)
+            // Deep-crustal brittle wall rockburst spall edits + Theta event + Psi impulse (§9.3.1, AP4-C5)
             const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
             const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);
             const std::int64_t lz_mm = floor_mod(sp.center_mm.z, kChunkExtentMm);
@@ -229,7 +229,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
                                  sp.center_mm, "Hoek-Brown roof collapse (SF < 1.00)");
 
             // Volume-conserved paired breakout CarveSphere (ceiling arch) + DepositTalus (floor rubble) in Dcal
-            // (§8.3.1, AP4-B5)
+            // (§9.3.1, AP4-B5)
             const std::int32_t r_mm = std::clamp<std::int32_t>(sp.span_mm / 3, 900, 3200);
             const std::int64_t lx_mm = floor_mod(sp.center_mm.x, kChunkExtentMm);
             const std::int64_t ly_mm = floor_mod(sp.center_mm.y, kChunkExtentMm);

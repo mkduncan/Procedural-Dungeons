@@ -41,7 +41,7 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
-# Separate developer/editor debug UI library (ImmediateDeck) — NEVER linked by islwe_game (§1.3 #7, §16.4 #3)
+# Separate developer/editor debug UI library (ImmediateDeck) — NEVER linked by islwe_game (§2.2 #7, §15.5.1 #3)
 add_library(islwe_debug_deck STATIC
     src/immediate_deck.cpp
 )

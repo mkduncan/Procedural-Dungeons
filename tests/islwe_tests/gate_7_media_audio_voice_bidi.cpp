@@ -151,7 +151,7 @@ std::vector<std::uint8_t> extract_glyph_bitmap(const text::GlyphAtlas512& atlas,
 
 // =============================================================================
 // GATE 7: 27 3D Subject Recipes, Solvers, 12 PBR Maps, Sabine FDN Audio,
-//         Q16.16 Klatt TTS, UAX #9 Bidi, and Live Game Wiring (§13, §14)
+//         Q16.16 Klatt TTS, UAX #9 Bidi, and Live Game Wiring (§13, §15)
 // =============================================================================
 void gate_7_media_audio_klatt_bidi() {
     std::cout
@@ -1712,7 +1712,7 @@ void gate_7_media_audio_klatt_bidi() {
             (void)dev.pump(250000u);
             const std::uint64_t uf_after = dev.underflow_count();
             CHECK_MSG(uf_after > uf_before,
-                      "3.T: 250 ms stall beyond 100 ms ring buffer must record an audio underflow (§17.2)");
+                      "3.T: 250 ms stall beyond 100 ms ring buffer must record an audio underflow (§15.6.2)");
             const bool audio_budget_ok_normal = (uf_before == 0u);
             const bool audio_budget_ok_stalled = (uf_after == 0u);
             CHECK_MSG(audio_budget_ok_normal && !audio_budget_ok_stalled,

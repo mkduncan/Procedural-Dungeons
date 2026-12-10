@@ -380,7 +380,7 @@ void InfiniteWorldStreamer::build_render_scene(
             record_template_instance(kTplXpbdBanner, &scene_tpl_mask);
         }
         // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary Settlement Hold
-        // (§9.3.1).
+        // (§10.3).
         if (plan->archetype == ChunkArchetype::SubterraneanSettlement && plan->settlement_district_role == 0u &&
             sc.r <= 1) {
             const float hc_x = ch_ox + plan->hub_lx;
@@ -391,7 +391,7 @@ void InfiniteWorldStreamer::build_render_scene(
         }
     }
 
-    // Render Conserved Hoek-Brown Roof-Breakout Talus Rubble Mounds & Erected Timber Shoring Posts (§8.3)
+    // Render Conserved Hoek-Brown Roof-Breakout Talus Rubble Mounds & Erected Timber Shoring Posts (§9.3)
     for (const auto& tm : local_talus) {
         const auto tl = mm_to_chunk_local_f(tm.pos_mm, cur_origin);
         append_talus_rubble_mound(verts_out, indices_out, tl[0], tl[1], tl[2]);
@@ -411,7 +411,7 @@ void InfiniteWorldStreamer::build_render_scene(
                         0.18f);
     }
 
-    // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows) (§11.3)
+    // Render Live 3D XPBD Tethered Hanging Lanterns, Supply Crates & Spall Boulders (cast real shadows) (§9.3.2)
     for (const auto& pp : local_phys_props) {
         const auto pl = mm_to_chunk_local_f(pp.body.pos_mm, cur_origin);
         const float px = pl[0], py = pl[1], pz = pl[2];
@@ -605,7 +605,7 @@ void InfiniteWorldStreamer::build_render_scene(
         const float ox = static_cast<float>(b.chunk.x - cur_origin.x) * kChunkM;
         const float oy = static_cast<float>(b.chunk.y - cur_origin.y) * kChunkM;
         const float oz = static_cast<float>(b.chunk.z - cur_origin.z) * kChunkM;
-        // Distinct chalk blaze colors for ARROW_N, GAS, SUMP, UNSTABLE & Clan runes (§9.3.2, AP3-A8)
+        // Distinct chalk blaze colors for ARROW_N, GAS, SUMP, UNSTABLE & Clan runes (§12.3, AP3-A8)
         float br = 0.35f, bg = 1.75f, bb = 1.35f;
         if (b.symbol == 1u) { // GAS hazard cross (amber-yellow)
             br = 1.85f;
@@ -660,7 +660,7 @@ void InfiniteWorldStreamer::build_render_scene(
         }
     }
 
-    // Spooling Guideline Reel (§9.3.2): forged steel pitons + taut 3D braided guideline cord.
+    // Spooling Guideline Reel (§12.3): forged steel pitons + taut 3D braided guideline cord.
     for (std::size_t ai = 0; ai < local_anchors.size(); ++ai) {
         const auto al = mm_to_chunk_local_f(local_anchors[ai].pos_mm, cur_origin);
         const float ax = al[0], ay = al[1], az = al[2];
@@ -762,7 +762,7 @@ void InfiniteWorldStreamer::build_render_scene(
                             viewmodel_ctrl->view_sway_y + viewmodel_ctrl->lantern_sway_y;
 
         // Right-hand Davy Safety Lamp aligned via semantic hang_ring/gauze_top anchors (AP6-D30)
-        // Enforce <= flicker_cap_frac (default 8%) on ALL time-varying light/flame flicker (§19.3, AP8-B6)
+        // Enforce <= flicker_cap_frac (default 8%) on ALL time-varying light/flame flicker (§15.5, AP8-B6)
         const float flicker_cap = pres_opts ? std::clamp(pres_opts->flicker_cap_frac, 0.0f, 0.08f) : 0.08f;
         const float lx_vm = cam_lx + fx * 0.48f + rx * (0.28f + bob_x) + ux * (-0.16f + bob_y);
         const float ly_vm = cam_ly + fy * 0.48f + ry * (0.28f + bob_x) + uy * (-0.16f + bob_y);

@@ -8,7 +8,7 @@
 
 namespace islwe::media::materials {
 
-// All 12 Coupled Procedural PBR Material Classes (§13.3)
+// All 12 Coupled Procedural PBR Material Classes (§13.2)
 enum class MaterialClass : std::uint8_t {
     Stone = 0,
     Wood = 1,
@@ -29,7 +29,7 @@ struct PbrMaps {
     MaterialClass material_class{MaterialClass::Stone};
     std::uint32_t width{64};
     std::uint32_t height{64};
-    // Authoritative Q16.16 procedural PBR channels (§13.3):
+    // Authoritative Q16.16 procedural PBR channels (§13.2):
     // Albedo RGB in [0, 65536], tangent normal XY in [-65536, 65536],
     // roughness / metallic / ao / height in [0, 65536].
     std::vector<std::int32_t> albedo_r_q16;
@@ -41,7 +41,7 @@ struct PbrMaps {
     std::vector<std::int32_t> metallic_q16;
     std::vector<std::int32_t> ao_q16;
     std::vector<std::int32_t> height_q16;
-    // Packed RGBA8 GPU textures (§13.3, §16.2):
+    // Packed RGBA8 GPU textures (§13.2, §14.1):
     // uAlbedoAo:         R,G,B = albedo [0.255], A = ao [0.255]
     // uNormalRoughMetal: R,G = tangent normal XY in [0.255], B = roughness [0.255], A = metallic [0.255]
     std::vector<std::uint8_t> albedo_ao_rgba8;

@@ -13,7 +13,7 @@ struct WindowConfig {
     std::string title{"Procedural Dungeons"};
     std::uint32_t width{1440};
     std::uint32_t height{900};
-    bool video{true}; // False cleanly bypasses OS window creation (§17)
+    bool video{true}; // False cleanly bypasses OS window creation (§15.6)
     bool resizable{true};
 };
 
@@ -22,7 +22,7 @@ struct InputState {
     std::array<bool, 256> keys_pressed{};
     float mouse_x{0.0f};
     float mouse_y{0.0f};
-    float raw_mouse_dx{0.0f}; // From WM_INPUT HID 0x01/0x02 or Wayland relative-pointer (§17)
+    float raw_mouse_dx{0.0f}; // From WM_INPUT HID 0x01/0x02 or Wayland relative-pointer (§15.6)
     float raw_mouse_dy{0.0f};
     bool lmb_down{false};
     bool lmb_pressed{false};
@@ -44,7 +44,7 @@ struct InputState {
     bool quit_requested{false};
 };
 
-// Shared Gamepad Button -> Portable VK mapping table (Win32 XInput & Linux evdev/js0) (§17.1, AP7-A3, AP7-B11)
+// Shared Gamepad Button -> Portable VK mapping table (Win32 XInput & Linux evdev/js0) (§15.6.1, AP7-A3, AP7-B11)
 struct GamepadButtonMap {
     int south_vk{0x20}; // A / Cross -> Space (Jump)
     int east_vk{'C'};   // B / Circle -> Crouch
@@ -64,7 +64,7 @@ inline constexpr std::uint16_t kXInputBtnB = 0x2000u;
 inline constexpr std::uint16_t kXInputBtnX = 0x4000u;
 inline constexpr std::uint16_t kXInputBtnY = 0x8000u;
 
-// Portable cross-platform key mappers (testable on every OS) (§17.1, AP7-B10, AP7-E23)
+// Portable cross-platform key mappers (testable on every OS) (§15.6.1, AP7-B10, AP7-E23)
 [[nodiscard]] int map_evdev_key_to_vk(std::uint32_t ev_key) noexcept;
 [[nodiscard]] int map_x11_keysym_to_vk(std::uint32_t sym) noexcept;
 [[nodiscard]] int map_win32_vk(std::uint32_t vk) noexcept;
@@ -102,7 +102,7 @@ struct NativeWindowHandle {
     std::uint32_t xcb_window_id{0}; // xcb_window_t on XCB
 };
 
-// Abstract device event stream for testable Linux gamepad input (§17.1)
+// Abstract device event stream for testable Linux gamepad input (§15.6.1)
 struct GamepadEventReader {
     virtual ~GamepadEventReader() = default;
     // Returns bytes read (>0), 0 on EOF/disconnect, or <0 when no non-blocking event is pending (EAGAIN).
@@ -178,7 +178,7 @@ private:
         {{-32768, 32767}, {-32768, 32767}, {0, 255}, {-32768, 32767}, {-32768, 32767}, {0, 255}}};
 };
 
-// Native OS Windowing, HID Raw Mouse, XInput Gamepad & High-Res Monotonic Timing (§17)
+// Native OS Windowing, HID Raw Mouse, XInput Gamepad & High-Res Monotonic Timing (§15.6)
 class Platform {
 public:
     Platform() = default;

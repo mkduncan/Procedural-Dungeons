@@ -9,7 +9,7 @@
 
 namespace islwe {
 
-// Exact Power-of-Two Unbounded 3D Spatial Hierarchy (§3.6)
+// Exact Power-of-Two Unbounded 3D Spatial Hierarchy (§3.5)
 inline constexpr std::int32_t kBrickVoxelMm = 128;              // 2^7  mm (0.128 m)
 inline constexpr std::int32_t kSurfaceNetCellMm = 1'024;        // 2^10 mm (1.024 m = 32^3 per chunk)
 inline constexpr std::int32_t kBrickExtentMm = 2'048;           // 2^11 mm (2.048 m = 16^3 voxels)
@@ -152,7 +152,7 @@ namespace detail {
     return out;
 }
 
-// Exact Integer chunk_to_world_center (§3.6) - zero floating-point or <cmath>
+// Exact Integer chunk_to_world_center (§3.5) - zero floating-point or <cmath>
 [[nodiscard]] inline Result<WorldPosition> chunk_to_world_center(MacroCoord m_base, ChunkCoord3D c) {
     WorldPosition out{};
     auto build_axis = [&](std::int64_t m0, std::int64_t ci, std::int64_t& m_out, std::int32_t& cell_out,
@@ -226,7 +226,7 @@ namespace detail {
     return world_position_delta_mm(p, WorldPosition{}, out);
 }
 
-// 3D Floating-Origin Rebasing (§15.3) in exact chunk units (32.768 m)
+// 3D Floating-Origin Rebasing (§3.5.1) in exact chunk units (32.768 m)
 struct RebaseResult3D {
     ChunkCoord3D delta_chunk{};
     bool rebased{false};

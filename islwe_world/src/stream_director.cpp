@@ -109,7 +109,7 @@ StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
         }
     }
 
-    // Outer 5x5x5 horizon shell at LOD1 when megachamber sightlines enabled (§15.1)
+    // Outer 5x5x5 horizon shell at LOD1 when megachamber sightlines enabled (§7.4)
     if (query.include_megachamber_lod1) {
         for (std::int64_t dz = -2; dz <= 2; ++dz) {
             for (std::int64_t dy = -2; dy <= 2; ++dy) {
@@ -137,7 +137,7 @@ StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
         }
     }
 
-    // Portal-aware velocity prefetch up to max_ahead_chunks (default 6) (§15.1, AP2-C18)
+    // Portal-aware velocity prefetch up to max_ahead_chunks (default 6) (§7.4, AP2-C18)
     const float spd = std::sqrt(query.vel_x_mps * query.vel_x_mps + query.vel_y_mps * query.vel_y_mps +
                                 query.vel_z_mps * query.vel_z_mps);
     if (spd > 0.25f) {

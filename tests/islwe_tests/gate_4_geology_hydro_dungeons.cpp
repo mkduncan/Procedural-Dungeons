@@ -133,7 +133,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         simulation::step_flash_flood_grids(w, 50);
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
 
-    // Multi-chunk coupled FlashFloodGrid boundary spillover (0,0,0) -> (0,0,1) + Hydrodynamic Surge Drag (§8.1.4)
+    // Multi-chunk coupled FlashFloodGrid boundary spillover (0,0,0) -> (0,0,1) + Hydrodynamic Surge Drag (§8.1)
     {
         const ChunkCoord3D c000{0, 0, 0};
         const ChunkCoord3D c001{0, 0, 1};
@@ -218,7 +218,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     auto rep_boom = simulation::step_fire_and_deflagration(w, 50);
     CHECK(rep_boom.firedamp_deflagrations == 1u);
 
-    // Multi-chamber wind gas & spore/smoke advection across conduits with exact umol conservation (§8.2.4)
+    // Multi-chamber wind gas & spore/smoke advection across conduits with exact umol conservation (§9.1)
     {
         world::World w_wind = world::World::create(seed, rs);
         w_wind.Hcal.chambers.clear();
@@ -456,8 +456,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_fly, open_chimney_sdf, -1'000'000LL, 1024u);
     CHECK(lpath_fly_local.found && lpath_fly_local.waypoints_mm.size() >= 6u);
 
-    // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§11.2,
-    // §11.3)
+    // 4.8 Millimetre Multi-Body Rigid-Body Stacking, XPBD Rope/Cable Tension & Telegraphed Combat State Machine (§12.2,
+    // §12.1)
     {
         // A. Two 500 mm stone crates dropped onto flat SDF floor y = 10,000 mm -> exact vertical stacking equilibrium.
         std::array<physics::RigidBodyMm, 2> stack_boxes{};
@@ -531,7 +531,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(swing.phase == physics::CombatPhase::Idle);
 
         // D. Rotational 3D Rigid-Body Dynamics: Principal Inertia, Off-Center Torque, Q16.16 Quaternion & Rolling
-        // Coupling (§11.3)
+        // Coupling (§12.1)
         std::array<physics::RigidBodyMm, 1> spin_box{};
         spin_box[0].id = 10;
         spin_box[0].shape = physics::RigidShapeKind::Box;
@@ -573,7 +573,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(roller[0].ang_vel_mrad_s.z != 0);
     }
 
-    // 4.9 Spatial 3D Gas Advection-Diffusion Grid (16x3x16), Vertical Buoyancy & Exact 1 umol Conservation (§8.2)
+    // 4.9 Spatial 3D Gas Advection-Diffusion Grid (16x3x16), Vertical Buoyancy & Exact 1 umol Conservation (§9.1)
     {
         const auto rules_g = *config::resolve_rule_stack("determinism_reference", seed);
         world::World wg = world::World::create(seed, rules_g);
@@ -880,7 +880,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
     // 4.11 Commit F Appendix 3 Conformance Suite (AP3-E1..E9, AP3-A1/A3..A6/A9, AP3-B1..B5/B7..B9, AP3-C1..C4)
     {
-        // A. AP3-E1 & AP3-B4: Assert EVERY field of ALL 12 RockUnits against SPECIFICATION.md §6.2
+        // A. AP3-E1 & AP3-B4: Assert EVERY field of ALL 12 RockUnits against SPECIFICATION.md §5.2
         {
             struct ExpectedRock {
                 std::uint8_t id;
@@ -1164,13 +1164,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, g_geode).process == CP::EvaporiteGeode);
             CHECK(generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(7, 74, false, false)).process ==
                   CP::LavaTube);
-            // §7.1 strict precedence (2.5): soluble karst (Limestone, id=2) beats TalusCollapse even when GSI < 45;
+            // §6.1 strict precedence (2.5): soluble karst (Limestone, id=2) beats TalusCollapse even when GSI < 45;
             // non-soluble weak rock (Shale, id=4) forms TalusCollapse (which beats TectonicFissure);
             // non-soluble intact faulted rock (Granite, id=1) forms TectonicFissure!
             const auto lime_weak =
                 generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(2, 38, false, true));
             CHECK_MSG(lime_weak.process == CP::VadoseKarst,
-                      "2.5: soluble karst must take precedence over TalusCollapse & TectonicFissure per §7.1");
+                      "2.5: soluble karst must take precedence over TalusCollapse & TectonicFissure per §6.1");
             const auto talus = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(4, 38, false, true));
             CHECK(talus.process == CP::TalusCollapse && talus.profile == geometry::PassageProfile::AngularFracture);
             const auto fiss = generation::speleogenesis::sample_cave(gctx, wp_wt_p4001, mk_geo(1, 78, false, true));

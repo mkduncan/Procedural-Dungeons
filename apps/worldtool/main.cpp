@@ -4,7 +4,7 @@
 #include <exception>
 #include <iostream>
 
-// World inspection & maintenance CLI: diff, repair, compact, seedscan, conformance, slo (§18.3)
+// World inspection & maintenance CLI: diff, repair, compact, seedscan, conformance, slo (§16.2.2)
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;

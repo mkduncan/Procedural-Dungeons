@@ -10,7 +10,7 @@
 namespace islwe::ui {
 
 // Self-Contained Immediate-Mode Debug Deck (for islwe_showcase & islwe_editor ONLY;
-// NEVER linked by shipping islwe_game) (§16.4 #3)
+// NEVER linked by shipping islwe_game) (§14.1 #3)
 class ImmediateDeck {
 public:
     void begin_frame(render::HudCanvas* canvas, float mouse_x, float mouse_y, bool lmb_down, bool lmb_pressed);

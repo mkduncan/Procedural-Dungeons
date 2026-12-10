@@ -17,7 +17,7 @@
 
 namespace islwe::world {
 
-// Channel state durability class (§5.1, §12.1.3)
+// Channel state durability class (§4.1, §16.1.3)
 enum class StateClass : std::uint8_t {
     Authoritative = 0,
     Irreversible = 1,
@@ -171,7 +171,7 @@ struct FlashFloodGrid {
     bool active{false};
 };
 
-// Local 16x3x16 spatial 3D gas advection-diffusion grid for R4 resident chunks (§8.2)
+// Local 16x3x16 spatial 3D gas advection-diffusion grid for R4 resident chunks (§9.1)
 // Horizontal cell = 2.048 m x 2.048 m; vertical layers y in {0=FloorSump, 1=MidColumn, 2=DomeCrown}.
 struct SpatialGasGrid {
     static constexpr int kDimX = 16;
@@ -453,7 +453,7 @@ enum class CultureId : std::uint8_t {
     Wardens = 2,
 };
 
-// Canonical Reference Subterranean Culture Profiles (§10.4, AP4-A9)
+// Canonical Reference Subterranean Culture Profiles (§11.4, AP4-A9)
 struct CultureProfile {
     CultureId id{CultureId::Delver};
     std::string_view name;
@@ -606,7 +606,7 @@ struct RealizationChannel {
     std::map<ChunkCoord3D, RegionRealizationRecord> regions;
 };
 
-// Deterministic Concurrent Proposal & Tick Barrier Protocol (§5.2)
+// Deterministic Concurrent Proposal & Tick Barrier Protocol (§4.2)
 struct StateProposal {
     StableId proposer_id{};
     StableId scope_id{};
@@ -625,7 +625,7 @@ struct ProposalResolution {
 
 [[nodiscard]] ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> proposals);
 
-// Master World Container owning all 20 strongly typed channels (§5.1)
+// Master World Container owning all 20 strongly typed channels (§4.1)
 struct World {
     OmegaChannel Omega{};
     GeologyChannel Gcal{};

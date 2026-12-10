@@ -26,7 +26,7 @@
 #include <vector>
 
 // Zero-GPU / Zero-Window Headless Simulation & World Tool:
-// genesis, simulate, stats, region, audit, replay (§2.2, §18.3)
+// genesis, simulate, stats, region, audit, replay (§2.2, §16.2.2)
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp;
@@ -124,7 +124,7 @@ int main(int argc, char** argv) try {
         JobSystem sim_jobs(threads);
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
         if (turn_based) {
-            // Turn-based clock driver via ClockSession::advance_turn (§10.5, AP4-D4)
+            // Turn-based clock driver via ClockSession::advance_turn (§11.4, AP4-D4)
             simulation::ClockSession turn_clock(simulation::ClockDriverKind::TurnBased,
                                                 static_cast<std::int32_t>(rules->gameplay.fixed_step_ms));
             for (std::int64_t i = 0; i < ticks; ++i) {

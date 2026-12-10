@@ -18,7 +18,7 @@ inline constexpr std::array<std::int32_t, 8> kMolarMassCenti = {
     2801,  // CO (slightly buoyant warm -> Zone 2)
     3408,  // H2S (heavy -> Zone 0)
     22200, // RadonTrace (very heavy -> Zone 0)
-    2400   // SmokeSpores (warm buoyant smoke/spores -> Zone 2, §8.2, 2.17)
+    2400   // SmokeSpores (warm buoyant smoke/spores -> Zone 2, §9.1, 2.17)
 };
 
 inline std::int64_t chamber_water_level_mm(const world::HydroChamberNode& c) noexcept {
@@ -445,7 +445,7 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
         if (!grid.active) return;
 
         // Hydrostatic virtual-pipe shallow-water dynamics with persistent pipe flux momentum,
-        // bed friction damping, and gravity wave speed c = sqrt(g * h) (§8.1.4, AP4-B4).
+        // bed friction damping, and gravity wave speed c = sqrt(g * h) (§8.1, AP4-B4).
         const std::int64_t damp_permille = std::clamp<std::int64_t>(1000LL - (dt_ms * 8LL) / 5LL, 720LL, 980LL);
 
         for (int z = 0; z < 32; ++z) {
@@ -924,7 +924,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
                 std::min<std::uint32_t>(65535u, static_cast<std::uint32_t>(surf.yellowboy_ochre_u16) + ochre_inc));
         }
 
-        // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§8.3.2, AP4-C4)
+        // Baseline moist iron corrosion (1x) + 6x acidic acceleration when pH < 4.5 (pH_q8 < 1152) (§9.3.1, AP4-C4)
         if (marks[i].damp && base_corr > 0) {
             const std::int32_t corr_step = marks[i].acidic ? (base_corr * 6) : base_corr;
             for (auto& sp : w.Rho.spans) {
@@ -999,7 +999,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         }
     }
 
-    // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§8.2)
+    // 1. Quiescent vertical buoyancy stratification across Zone 0 (Floor), Zone 1 (Mid), Zone 2 (Ceiling Dome) (§9.1)
     // Conserves exact total umol per species. Each chamber is strictly independent -> data-parallel.
     const std::int64_t gas_scale = static_cast<std::int64_t>(w.Omega.rules.gameplay.gas_emission_scale_u16);
     auto stratify_ch = [&, gas_scale](std::size_t ci) {
@@ -1065,7 +1065,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         }
     }
 
-    // 2. Barometric tide (surface-linked chambers only) & antisymmetric thermal chimney-effect wind (§8.2.4, AP4-B6)
+    // 2. Barometric tide (surface-linked chambers only) & antisymmetric thermal chimney-effect wind (§9.1, AP4-B6)
     const std::int64_t baro_sin = math::sin_q16((w.Hcal.barometric_phase_ticks / 100LL) % math::kTwoPiQ16);
     const std::int64_t baro_Pa = math::mul_q16(baro_sin, 180LL);
 
@@ -1094,7 +1094,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                                    static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(abs_dp)));
         edge.last_air_flux_mL = q_air;
 
-        // Multi-chamber wind gas & spore/smoke advection across conduits (§8.2.4):
+        // Multi-chamber wind gas & spore/smoke advection across conduits (§9.1):
         // Conserves exact integer umol across connected chambers and active R4 SpatialGasGrids.
         world::SpatialGasGrid* ga = chamber_grids[edge.node_a];
         world::SpatialGasGrid* gb = chamber_grids[edge.node_b];
@@ -1130,7 +1130,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
                     }
                 }
             }
-            // Advect olfaction scent plume strictly downwind along conduit air flux (§10.4, AP4-C6)
+            // Advect olfaction scent plume strictly downwind along conduit air flux (§11.4, AP4-C6)
             if (donor.scent_intensity_q16 > 64) {
                 const std::int64_t scent_frac_bp = std::clamp<std::int64_t>((abs_q * dt_ms) / 4'000LL, 250LL, 5'000LL);
                 const std::int32_t sent = static_cast<std::int32_t>(
@@ -1145,7 +1145,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
             }
         }
 
-        // Reynolds / Richardson turbulent vertical mixing (§8.2.4, AP4-B8):
+        // Reynolds / Richardson turbulent vertical mixing (§9.1, AP4-B8):
         // Re = v_air * D_h / nu_air (D_h = 2,000 mm, nu_air = 15 mm^2/s); mixing triggers when Re > 2,300
         // and scales inversely with buoyancy Richardson stability number Ri = g*H*(delta_rho/rho) / v^2.
         const std::int64_t abs_q_air = (q_air >= 0) ? q_air : -q_air;
@@ -1233,7 +1233,7 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
     r.ch4_permille = static_cast<std::int32_t>((ch4 * 1000LL) / tot);
     r.co2_permille = static_cast<std::int32_t>((co2 * 1000LL) / tot);
 
-    // §8.2 exact thresholds:
+    // §9.1 exact thresholds:
     // X_O2 < 0.165 -> dim/redden; X_O2 < 0.125 -> extinguished
     r.flame_dim_red = (r.o2_permille < 165);
     r.flame_extinguished = (r.o2_permille < 125);
@@ -1287,7 +1287,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         const std::int64_t o2_permille = (o2_avail * 1000LL) / tot;
         const std::int64_t ch4_permille = (ch4_avail * 1000LL) / tot;
 
-        // Self-extinguishes below 12.0% O2 or out of fuel (§8.2)
+        // Self-extinguishes below 12.0% O2 or out of fuel (§9.1)
         if (o2_permille < 120 || fire.fuel_g <= 0 || fire.temperature_mK < 520'000) {
             fire.active = false;
             if (o2_permille < 120) ++rep.fires_extinguished_low_o2;
@@ -1295,7 +1295,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         }
 
         // Unshielded flame inside 5.0%-15.0% CH4 firedamp envelope triggers stoichiometric deflagration.
-        // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§8.2).
+        // Shielded Davy/Geordie safety lamp NEVER ignites CH4 while intact (§9.1).
         if (!fire.shielded_safety_lamp && w.Omega.rules.gameplay.enable_firedamp_deflagration && ch4_permille >= 50 &&
             ch4_permille <= 150 && o2_permille >= 120) {
             // CH4 + 2 O2 -> CO2 + 2 H2O
@@ -1323,7 +1323,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
                 psi.last_drumminess_ratio = 0.35f;
             }
 
-            // Propagate attenuated blast overpressure & afterdamp smoke across open conduits (§8.2.5)
+            // Propagate attenuated blast overpressure & afterdamp smoke across open conduits (§9.1)
             for (const auto& edge : w.Hcal.conduits) {
                 const bool from_a = (edge.node_a == fire.chamber_index && edge.node_b < w.Hcal.chambers.size());
                 const bool from_b = (edge.node_b == fire.chamber_index && edge.node_a < w.Hcal.chambers.size());
@@ -1368,7 +1368,7 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         add_zone_species(world::GasSpecies::SmokeSpores, (o2_burn_umol * 2) / 100);
         const std::int32_t heat_add = is_uncontrolled_blaze ? static_cast<std::int32_t>(burn_g * 80) : 2;
         ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + heat_add);
-        // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§8.3.1, AP4-A4, 2.7)
+        // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§9.3.1, AP4-A4, 2.7)
         if (is_uncontrolled_blaze) {
             const std::int32_t burn_shoring_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ms / 25));
             for (auto& sp : w.Rho.spans) {

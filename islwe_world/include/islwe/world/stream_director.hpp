@@ -68,7 +68,7 @@ struct StreamSlot {
     std::size_t bytes_used{0};
 };
 
-// Asynchronous 3D StreamDirector state machine (§15.1)
+// Asynchronous 3D StreamDirector state machine (§7.4)
 class StreamDirector {
 public:
     explicit StreamDirector(std::size_t max_meshes = kMaxCachedChunkMeshes,
@@ -95,7 +95,7 @@ public:
     // Projects 3D velocity up to 6 chunks ahead and queues LOD0/LOD1 items
     std::vector<StreamItemKey> prefetch(const PrefetchQuery& query);
 
-    // Portal-aware velocity prefetch up to 6 chunks ahead following open chunk portals (§15.1, AP2-C18)
+    // Portal-aware velocity prefetch up to 6 chunks ahead following open chunk portals (§7.4, AP2-C18)
     std::vector<StreamItemKey>
     prefetch_portal_aware(const PrefetchQuery& query,
                           const std::function<PortalConnectivityMask(ChunkCoord3D)>& portal_fn,

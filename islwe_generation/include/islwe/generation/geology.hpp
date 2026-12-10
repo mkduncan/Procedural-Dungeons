@@ -48,7 +48,7 @@ struct RockUnit {
     bool h2_serpentinizing{false};
 };
 
-// All 12 canonical RockUnits (IDs 1.12) (§6.2)
+// All 12 canonical RockUnits (IDs 1.12) (§5.2)
 [[nodiscard]] const std::array<RockUnit, 12>& rock_unit_catalog() noexcept;
 [[nodiscard]] const RockUnit& rock_unit_by_id(std::uint8_t id) noexcept;
 [[nodiscard]] DepthRegime depth_regime_from_y_mm(std::int64_t y_mm) noexcept;
@@ -67,14 +67,14 @@ struct ProvinceSample {
     std::uint8_t fabric_axis{0};
     std::int32_t geothermal_grad_mK_per_m{30};
     std::uint64_t province_age_yr{320'000'000ull};
-    std::int64_t datum_y_mm{0}; // Per-province stratigraphic datum y_prov (§6.3, AP3-B2)
+    std::int64_t datum_y_mm{0}; // Per-province stratigraphic datum y_prov (§5.3, AP3-B2)
 };
 
 struct IntrusionSample {
     bool present{false};
     bool is_intrusion{false};
     bool in_contact_aureole{false};
-    bool in_batholith_aureole{false}; // True inside 25 km macro batholith contact aureole (§6.3, AP3-A3)
+    bool in_batholith_aureole{false}; // True inside 25 km macro batholith contact aureole (§5.3, AP3-A3)
     bool is_dike{false};
     std::uint8_t intrusive_rock_id{1}; // 1=Granite or 7=Basalt
     std::int64_t dist_to_contact_mm{1'000'000'000};
@@ -110,7 +110,7 @@ struct OreSample {
     bool present{false};
     OreModel model{OreModel::None};
     std::string_view logical_id{"mineral.none"};
-    std::string_view assemblage{"none"}; // §6.4 per-model mineral assemblage (AP3-A9)
+    std::string_view assemblage{"none"}; // §5.3.1 per-model mineral assemblage (AP3-A9)
     std::int32_t grade_ppm{0};
     bool amd_reactive{false};
     bool emits_ch4{false};

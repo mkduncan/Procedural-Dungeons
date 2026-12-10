@@ -15,7 +15,7 @@
 
 namespace islwe::render {
 
-// Right-handed Vulkan [0, 1] Y-flipped Perspective Matrix & LookAt (§16.2)
+// Right-handed Vulkan [0, 1] Y-flipped Perspective Matrix & LookAt (§14.1)
 [[nodiscard]] std::array<float, 16> make_vulkan_perspective(float fov_y_rad, float aspect, float zn = 0.10f,
                                                             float zf = 256.0f) noexcept;
 [[nodiscard]] std::array<float, 16> make_look_at(float ex, float ey, float ez, float cx, float cy, float cz, float ux,
@@ -144,7 +144,7 @@ struct RendererTelemetry {
     std::uint64_t frames_rendered{0};
 };
 
-// Production Vulkan 1.3 GGX PBR + 6-Face Omnidirectional Lantern Shadow Cubemap + 2D HUD Renderer (§16)
+// Production Vulkan 1.3 GGX PBR + 6-Face Omnidirectional Lantern Shadow Cubemap + 2D HUD Renderer (§14)
 class VulkanRenderer : public StaticGpuMeshSink {
 public:
     VulkanRenderer();
@@ -159,7 +159,7 @@ public:
     Status set_vsync(bool enabled);
     void shutdown();
 
-    // Uploads or updates a static per-chunk GPU mesh keyed by (cx, cy, cz, lod) (§15.1, §16.1)
+    // Uploads or updates a static per-chunk GPU mesh keyed by (cx, cy, cz, lod) (§7.4, §14.1)
     Status upload_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation,
                              const std::vector<GpuPresentationVertex>& vertices,
                              const std::vector<std::uint32_t>& indices) override;
@@ -168,7 +168,7 @@ public:
     [[nodiscard]] bool has_chunk_mesh(RenderChunkMeshKey key, std::uint64_t generation = 0u) const noexcept;
     [[nodiscard]] std::size_t uploaded_chunk_count() const noexcept;
 
-    // Uploads coupled PBR textures (uAlbedoAo + uNormalRoughMetal) for UV-mode asset shading (§13.3, §16.2)
+    // Uploads coupled PBR textures (uAlbedoAo + uNormalRoughMetal) for UV-mode asset shading (§13.2, §14.1)
     Status upload_pbr_textures(std::uint32_t width, std::uint32_t height, const std::uint8_t* albedo_ao_rgba8,
                                const std::uint8_t* normal_rough_metal_rgba8);
 
@@ -178,7 +178,7 @@ public:
     // Renders shadow cubemap (6 faces) + main GGX 3D pass + 2D HUD overlay
     Status render_frame(const RenderFrameDesc& frame);
 
-    // Captures last rendered swapchain or offscreen image to 24-bit bottom-up .bmp (§16.4)
+    // Captures last rendered swapchain or offscreen image to 24-bit bottom-up .bmp (§14.1)
     Status capture_screenshot_bmp(const std::filesystem::path& out_bmp_path);
 
     [[nodiscard]] bool initialized() const noexcept override;

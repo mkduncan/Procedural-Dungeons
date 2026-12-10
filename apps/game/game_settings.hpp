@@ -50,7 +50,7 @@ void apply_user_settings_to_mixer(const UserSettings& settings, audio::Mixer& mi
 [[nodiscard]] bool is_mouse_button_down(const platform::InputState& in, std::uint8_t btn) noexcept;
 [[nodiscard]] bool is_mouse_button_pressed(const platform::InputState& in, std::uint8_t btn) noexcept;
 
-// Pure HudCanvas Pause & Settings & Key-Rebinding overlay (NEVER links ImmediateDeck, §1.3 #7, Part A §10)
+// Pure HudCanvas Pause & Settings & Key-Rebinding overlay (NEVER links ImmediateDeck, §2.2 #7, Part A §10)
 void step_and_draw_pause_menu(render::HudCanvas& hud, std::uint32_t width, std::uint32_t height, float ui_sc,
                               const platform::InputState& in, UserSettings& settings, PauseMenuState& menu,
                               const std::filesystem::path& settings_path);

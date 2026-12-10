@@ -9,7 +9,7 @@ namespace islwe::text {
 
 namespace {
 
-// Complete 64-entry Unicode Latin-1 Supplement (U+00C0..U+00FF) decomposition table (§14.5)
+// Complete 64-entry Unicode Latin-1 Supplement (U+00C0..U+00FF) decomposition table (§15.5)
 inline constexpr std::array<LatinDecomposition, 64> kLatin1Table = {{
     {'A', LatinAccentKind::Grave},      {'A', LatinAccentKind::Acute},
     {'A', LatinAccentKind::Circumflex}, {'A', LatinAccentKind::Tilde}, // U+00C0..U+00C3
@@ -45,7 +45,7 @@ inline constexpr std::array<LatinDecomposition, 64> kLatin1Table = {{
     {'P', LatinAccentKind::None},       {'Y', LatinAccentKind::Diaeresis}, // U+00FC..U+00FF (FE=þ, FF=ÿ)
 }};
 
-// Complete 128-entry Unicode Latin Extended-A (U+0100..U+017F) explicit table (zero hash fallback, §14.5)
+// Complete 128-entry Unicode Latin Extended-A (U+0100..U+017F) explicit table (zero hash fallback, §15.5)
 inline constexpr std::array<LatinDecomposition, 128> kLatinExtATable = {{
     {'A', LatinAccentKind::Macron},      {'A', LatinAccentKind::Macron},
     {'A', LatinAccentKind::Breve},       {'A', LatinAccentKind::Breve}, // U+0100..U+0103
@@ -1086,7 +1086,7 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
         return;
     }
 
-    // 1b. Em dash / En dash (U+2013, U+2014) used in game HUD captions (§14.5)
+    // 1b. Em dash / En dash (U+2013, U+2014) used in game HUD captions (§15.5)
     if (!key.lam_alef && (key.cp == 0x2013u || key.cp == 0x2014u)) {
         const int x0 = (key.cp == 0x2014u) ? 0 : 1;
         const int x1 = (key.cp == 0x2014u) ? 7 : 6;
@@ -1095,7 +1095,7 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
         return;
     }
 
-    // 1c. Bespoke Latin-1 symbols & ligatures: Æ/æ, ß, ×, ÷, Œ/œ (§14.5)
+    // 1c. Bespoke Latin-1 symbols & ligatures: Æ/æ, ß, ×, ÷, Œ/œ (§15.5)
     if (!key.lam_alef && (key.cp == 0x00C6u || key.cp == 0x00E6u)) {
         // Æ ligature
         for (int y = 5; y <= 10; ++y) {
@@ -1142,7 +1142,7 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
         return;
     }
 
-    // 2. Accented Latin (U+00C0..U+017F, U+1E7C..U+1E7D) (§14.5)
+    // 2. Accented Latin (U+00C0..U+017F, U+1E7C..U+1E7D) (§15.5)
     if (!key.lam_alef && ((key.cp >= 0x00C0u && key.cp <= 0x017Fu) || key.cp == 0x1E7Cu || key.cp == 0x1E7Du)) {
         const auto m = decompose_latin_codepoint(key.cp);
         const auto cols = hud_glyph_cols(m.base);
@@ -1234,7 +1234,7 @@ void GlyphAtlas512::rasterize_cell(int ox, int oy, GlyphKey key) {
         return;
     }
 
-    // 3. Arabic Lam-Alef Mandatory Ligatures (لا / لأ / لإ / لآ) & Contextual Stroke-Grid Rasterizer (§14.5)
+    // 3. Arabic Lam-Alef Mandatory Ligatures (لا / لأ / لإ / لآ) & Contextual Stroke-Grid Rasterizer (§15.5)
     const bool joins_prev = (key.form == 1u || key.form == 3u);
     const bool joins_next = (key.form == 2u || key.form == 3u);
 
@@ -1574,7 +1574,7 @@ std::vector<ShapedGlyph> GlyphAtlas512::shape_and_layout_utf8(std::string_view u
         cps.push_back(cp);
     }
 
-    // 2. Apply mandatory Arabic Lam + Alef ligature and contextual joining in logical order (§14.5)
+    // 2. Apply mandatory Arabic Lam + Alef ligature and contextual joining in logical order (§15.5)
     struct LogicalUnit {
         char32_t cp{};
         char32_t glyph_cp{};

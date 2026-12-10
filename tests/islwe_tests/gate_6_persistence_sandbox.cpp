@@ -609,7 +609,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         CHECK(loaded_w->compute_authoritative_hash() == expected_world_hash);
     }
 
-    // 6.4 Mod Sandbox Path Traversal, Hostile .islwepak & Deterministic Mounting (§19, AP8-A2, AP8-E1, AP8-E11)
+    // 6.4 Mod Sandbox Path Traversal, Hostile .islwepak & Deterministic Mounting (§16.2, AP8-A2, AP8-E1, AP8-E11)
     CHECK(!world::validate_sandboxed_pak_path("../secret.json").has_value());
     CHECK(!world::validate_sandboxed_pak_path("a/../b.json").has_value());
     CHECK(!world::validate_sandboxed_pak_path("/etc/passwd").has_value());
@@ -1597,7 +1597,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 const auto lz_decomp = persistence::lz_block_decompress(lz_comp, lz_in.size());
                 CHECK(lz_decomp.has_value() && lz_decomp->size() == lz_in.size() &&
                       std::memcmp(lz_decomp->data(), lz_in.data(), lz_in.size()) == 0);
-                // Exact golden compressed byte hash for the verbatim §12.2 LzBlock algorithm
+                // Exact golden compressed byte hash for the verbatim §16.1.4 LzBlock algorithm
                 CHECK_MSG(hex_encode(blake3_hash(lz_comp)) ==
                               "76c9da86901e29c919b9c529d445fbf7d92db54d26634a5846bfdb10f5de4e52",
                           "2.27: LzBlock golden vector hash mismatch (got " + hex_encode(blake3_hash(lz_comp)) + ")");

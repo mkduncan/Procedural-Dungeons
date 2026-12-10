@@ -17,7 +17,7 @@ namespace islwe::simulation {
 
 namespace {
 
-// §10.2 Exact 12 Troglomorphic Species Catalog
+// §11.2 Exact 12 Troglomorphic Species Catalog
 inline const std::array<SpeciesDef, 12> kSpecies = {{
     {0, "species.chemo_mat", 0, 1'000, 0, 4, false},
     {1, "species.abyssal_lithotroph", 0, 800, 4, 5, false},
@@ -33,7 +33,7 @@ inline const std::array<SpeciesDef, 12> kSpecies = {{
     {11, "species.echo_stalker", 2, 950'000, 2, 4, true},
 }};
 
-// §10.3 Exact 18 Reference Goods Catalog
+// §11.3 Exact 18 Reference Goods Catalog
 inline const std::array<GoodDef, 18> kGoods = {{
     {0, "good.water", 4, 1000},
     {1, "good.organic_substrate", 6, 500},
@@ -55,7 +55,7 @@ inline const std::array<GoodDef, 18> kGoods = {{
     {17, "good.crystal_shard", 95, 500},
 }};
 
-// §10.3 Exact 12 Gram-Balanced Production Recipes
+// §11.3 Exact 12 Gram-Balanced Production Recipes
 inline const std::array<RecipeDef, 12> kRecipes = {{
     {0, "recipe.cultivate_rations", {{{0, 1}, {1, 2}, {0, 0}}}, 2, {{{2, 3}, {0, 0}}}, 1, 500, 0, 40'000},
     {1, "recipe.compost_substrate", {{{4, 2}, {0, 1}, {0, 0}}}, 2, {{{1, 4}, {0, 0}}}, 1, 0, 0, 20'000},
@@ -673,7 +673,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         }
     }
 
-    // 4. Populate subjective NPC Knowledge in Kappa (strictly distinct from objective Theta) (§1.3, §10.4)
+    // 4. Populate subjective NPC Knowledge in Kappa (strictly distinct from objective Theta) (§1.1, §11.4)
     auto& k0 = w.Kappa.agent_knowledge[npc0];
     k0.agent_id = npc0;
     k0.visited_chunks = {hold_chunks[0], hold_chunks[1], hold_chunks[2]};
@@ -924,7 +924,7 @@ void step_economy(world::World& w, std::int32_t dt_ms) {
 SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
     SensoryResult r{};
 
-    // 1. Photonic Sight (§10.4):
+    // 1. Photonic Sight (§11.4):
     // Scales strictly with local illuminance on target; dousing lantern (0 millilux) -> 0.0 m visual detection for
     // sighted agents. Blind troglomorphic predators never use sight (unaffected by lantern dousing).
     if (!q.observer_is_blind_troglomorph && q.target_illuminance_millilux > 0) {
@@ -938,7 +938,7 @@ SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
         r.detected_by_sight = false;
     }
 
-    // 2. Topological Hearing (§10.4 & §14.2):
+    // 2. Topological Hearing (§11.4 & §15.2):
     // L_dB = L0 - 20*log10(max(1m, d)) - 4.5*bends - 18.0*closed_doors (exact integer approx)
     const std::int32_t dist_m = std::max<std::int32_t>(1, q.distance_mm / 1000);
     // Integer 20*log10(d): log2(d) * 6 dB
@@ -1100,7 +1100,7 @@ world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_i
 
     auto it = w.Kappa.agent_knowledge.find(npc_id);
     if (it != w.Kappa.agent_knowledge.end()) {
-        // Strictly derived from subjective Kappa_a + observed Dcal chalk blazes — NEVER reads Theta directly (§1.3,
+        // Strictly derived from subjective Kappa_a + observed Dcal chalk blazes — NEVER reads Theta directly (§1.1,
         // AP4-C8)
         map.known_chunks = it->second.visited_chunks;
         for (const auto& b : it->second.beliefs) {
@@ -1283,7 +1283,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ms, JobSystem* jobs) {
     step_ecology(w, step_i32, jobs);
     step_economy(w, step_i32);
     step_epistemic_rumors(w, dt_ms);
-    // Advance authoritative world clock at the deterministic tick barrier (§5.2, AP2-C20, AP4-B9)
+    // Advance authoritative world clock at the deterministic tick barrier (§4.2, AP2-C20, AP4-B9)
     w.Omega.now.ticks += dt_ms;
     (void)step_expeditions_and_rescues(w);
 }
@@ -1597,7 +1597,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             w.Rho.spans.push_back(sp);
         }
 
-        // Register active fault strain tracker when chunk intersects a dipping fault damage zone (§6.3, AP3-A1)
+        // Register active fault strain tracker when chunk intersects a dipping fault damage zone (§5.3, AP3-A1)
         if (geo.fault.present && geo.fault.in_damage_zone) {
             bool has_fs = false;
             for (const auto& fs : w.Rho.fault_strains) {
@@ -1793,7 +1793,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             w.Xi.holds[0].goods_units[static_cast<std::size_t>(cmd.arg0)] += cmd.arg1;
         }
     } else if (cmd.command_type == "transit_survey") {
-        // Record accurate gyroscopic transit survey measurement into subjective epistemic channel Kappa (§9.3.2,
+        // Record accurate gyroscopic transit survey measurement into subjective epistemic channel Kappa (§12.3,
         // AP3-A8)
         ObjectId player_id{1ull, 1ull};
         for (const auto& ent : w.E.entities) {
@@ -1817,7 +1817,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             subj, cmd.chunk, cmd.tag.empty() ? std::string("Gyroscopic transit chunk survey") : cmd.tag, 65536,
             w.Omega.now, false});
     } else if (cmd.command_type == "speleothem_sync") {
-        // Apply joined CalciteColumn roof support into Rho and active stalactite tip drips into Psi & Hcal (§7.4,
+        // Apply joined CalciteColumn roof support into Rho and active stalactite tip drips into Psi & Hcal (§6.3,
         // AP3-A10)
         const std::int32_t col_support_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 4000LL));
         const std::int32_t drip_tips = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 32LL));

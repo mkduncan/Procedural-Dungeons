@@ -46,7 +46,7 @@ struct SdfEditDelta {
     std::int64_t tick{0};
 };
 
-// Sparse Volumetric Page Table (16x16x16 bricks of 16^3 128mm voxels) (§4.3)
+// Sparse Volumetric Page Table (16x16x16 bricks of 16^3 128mm voxels) (§7.1)
 class SparseChunkVolume {
 public:
     using ProceduralEvalFn = std::function<std::int64_t(Vec3Mm local_mm)>;

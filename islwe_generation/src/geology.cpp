@@ -8,8 +8,8 @@ namespace islwe::generation::geology {
 
 namespace {
 
-inline constexpr std::int64_t kContactAureoleMm = 85'000LL;          // 85 m local stock aureole (§6.3)
-inline constexpr std::int64_t kBatholithAureoleMm = 25'000'000LL;    // 25 km macro batholith aureole (§6.3, AP3-A3)
+inline constexpr std::int64_t kContactAureoleMm = 85'000LL;          // 85 m local stock aureole (§5.3)
+inline constexpr std::int64_t kBatholithAureoleMm = 25'000'000LL;    // 25 km macro batholith aureole (§5.3, AP3-A3)
 inline constexpr std::int64_t kPlutonBlockMm = 16LL * kCellExtentMm; // 1,048,576 mm = 1,048.576 m cube
 inline constexpr std::int64_t kFaultGridMm = 2'097'152LL;            // 2,097.152 m fault tiles (512 per macro)
 inline constexpr std::int64_t kFaultTilesPerMacro = kMacroExtentMm / kFaultGridMm; // 512 exact
@@ -135,7 +135,7 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
     MacroCoord best_m = pos.macro;
     std::array<std::uint32_t, 4> best_w{};
 
-    // Query 3x3x3 = 27 neighboring MacroCoord cells via exact WideInt128 squared distance (§6.1)
+    // Query 3x3x3 = 27 neighboring MacroCoord cells via exact WideInt128 squared distance (§5.1)
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
         for (std::int64_t dy = -1; dy <= 1; ++dy) {
             for (std::int64_t dx = -1; dx <= 1; ++dx) {
@@ -183,7 +183,7 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
         22 + static_cast<std::int32_t>((best_w[3] >> 16) % 44u) + ctx.geothermal_bias_mK_per_m, 22, 65);
     out.province_age_yr = 80'000'000ull + static_cast<std::uint64_t>(best_w[0] % 900u) * 1'000'000ull;
     out.datum_y_mm =
-        static_cast<std::int64_t>(best_w[1] % 36'001u) - 18'000LL; // y_prov in [-18 m, +18 m] (§6.3, AP3-B2)
+        static_cast<std::int64_t>(best_w[1] % 36'001u) - 18'000LL; // y_prov in [-18 m, +18 m] (§5.3, AP3-B2)
     return out;
 }
 
@@ -215,7 +215,7 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
     const std::int64_t y_glob = global_y_mm(pos);
 
-    // 1. Macro Batholith Cores with 25 km contact aureole (§6.3, AP3-A3)
+    // 1. Macro Batholith Cores with 25 km contact aureole (§5.3, AP3-A3)
     for (std::int64_t dmz = -1; dmz <= 1; ++dmz) {
         for (std::int64_t dmx = -1; dmx <= 1; ++dmx) {
             const MacroCoord bm{pos.macro.x + dmx, 0LL, pos.macro.z + dmz};
@@ -251,7 +251,7 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
         }
     }
 
-    // 2. Local 16^3-cell (1,048.576 m) Pluton Stocks & Radial Feeder Dikes (85 m contact aureole, §6.3)
+    // 2. Local 16^3-cell (1,048.576 m) Pluton Stocks & Radial Feeder Dikes (85 m contact aureole, §5.3)
     const std::int64_t bx = floor_div(loc.x, kPlutonBlockMm);
     const std::int64_t by = floor_div(loc.y, kPlutonBlockMm);
     const std::int64_t bz = floor_div(loc.z, kPlutonBlockMm);
@@ -282,7 +282,7 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
                 const std::int64_t cy = nby * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[2] % 600'000u);
                 const std::int64_t cz = nbz * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[3] % 600'000u);
 
-                // Radii 120.420 m (§6.3)
+                // Radii 120.420 m (§5.3)
                 const std::int64_t rx = 120'000LL + static_cast<std::int64_t>(w1[0] % 300'001u);
                 const std::int64_t ry = 120'000LL + static_cast<std::int64_t>(w1[1] % 300'001u);
                 const std::int64_t rz = 120'000LL + static_cast<std::int64_t>(w1[2] % 300'001u);
@@ -391,7 +391,7 @@ FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) no
                 const std::int64_t snx = math::cos_q16(strike_ang);
                 const std::int64_t snz = math::sin_q16(strike_ang);
 
-                // Dip angle in [48..78] degrees (§6.3)
+                // Dip angle in [48..78] degrees (§5.3)
                 const std::int64_t dip_deg = 48 + static_cast<std::int64_t>((w[0] >> 8) % 31u);
                 const std::int64_t dip_q16 = dip_deg * math::kPiQ16 / 180;
                 const std::int64_t sin_dip = math::sin_q16(dip_q16);
@@ -444,7 +444,7 @@ std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
         return 12; // Peridotite / Serpentinite
     }
 
-    // Unfault hanging wall by slip_mm along BOTH horizontal dip direction and vertical throw (§6.3, AP3-B2)
+    // Unfault hanging wall by slip_mm along BOTH horizontal dip direction and vertical throw (§5.3, AP3-B2)
     Vec3Mm u_loc = local_pos_in_macro_mm(pos);
     std::int64_t y_unfaulted = y_global;
     if (fault.present && fault.hanging_wall) {
@@ -456,7 +456,7 @@ std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
         y_unfaulted -= math::mul_q16(fault.slip_mm, sin_dip);
     }
 
-    // 3D folded stratigraphic elevation y_base(x,z) = y_prov + tilt + fold + fbm (amplitude 35..110 m, §6.3, AP3-B2)
+    // 3D folded stratigraphic elevation y_base(x,z) = y_prov + tilt + fold + fbm (amplitude 35..110 m, §5.3, AP3-B2)
     const std::int64_t tilt_mm = (u_loc.x / 18) + (u_loc.z / 24);
     // Fold wavelength ~3.8 km (1 Q16 rad per ~600 m along strike)
     const std::int64_t fold_phase = floor_div((u_loc.x * 3 + u_loc.z * 2) * 32LL, 1000LL);
@@ -483,7 +483,7 @@ std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
             break;
         }
         case LithologyClass::EvaporiteCoalRift: {
-            // Every anthracite coal seam (10) is strictly interbedded between shale (3) and sandstone (4) (§6.4,
+            // Every anthracite coal seam (10) is strictly interbedded between shale (3) and sandstone (4) (§5.3.1,
             // AP3-B8)
             static constexpr std::array<std::uint8_t, 12> kCoal = {4, 3, 10, 4, 3, 9, 2, 3, 10, 4, 9, 8};
             rock_id = kCoal[static_cast<std::size_t>(bed_idx)];
@@ -606,7 +606,7 @@ OreSample dispatch_ore(const GeologyContext& ctx, const WorldPosition& pos, Dept
 }
 
 std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm, std::int64_t moment_mdeg_m3) noexcept {
-    // Exact inverse-cube dipole attenuation B_anom(p) proportional to r^-3 in decimeter integer arithmetic (§6.3,
+    // Exact inverse-cube dipole attenuation B_anom(p) proportional to r^-3 in decimeter integer arithmetic (§5.3,
     // AP3-B3)
     const std::int64_t dx = query_mm.x - body_mm.x;
     const std::int64_t dy = query_mm.y - body_mm.y;
@@ -629,7 +629,7 @@ std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm, std::int
 
 std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos, const RockUnit& rock,
                                           const IntrusionSample& intr) noexcept {
-    // True 3D dipole sum over nearby magnetite skarn / peridotite bodies falling strictly as r^-3 (§6.3, AP3-B3)
+    // True 3D dipole sum over nearby magnetite skarn / peridotite bodies falling strictly as r^-3 (§5.3, AP3-B3)
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
     const std::int64_t bx = floor_div(loc.x, kMagBlockMm);
     const std::int64_t by = floor_div(loc.y, kMagBlockMm);

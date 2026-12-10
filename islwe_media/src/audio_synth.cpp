@@ -153,7 +153,7 @@ ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float
         break;
     }
 
-    // Hollow-Wall Drumminess coupling (§14.1):
+    // Hollow-Wall Drumminess coupling (§15.1):
     // When solid stone thickness t_wall < 1.8m, scale f1 by max(0.42, t_wall / 1.8) and damping eta by 0.55x.
     float hollow_freq_scale = 1.0f;
     if (wall_thickness_m < 1.8f) {
@@ -162,7 +162,7 @@ ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float
     }
 
     // Subtle ±6% per-seed pitch micro-variation when seed_ordinal > 0 so footsteps/impacts never machine-gun.
-    // When seed_ordinal == 0, keep exact canonical frequencies for known-answer verification (§14.1).
+    // When seed_ordinal == 0, keep exact canonical frequencies for known-answer verification (§15.1).
     FastPrng rng(key, "ISLWE/AUDIO/MODAL", seed_ordinal + static_cast<std::uint32_t>(preset) * 97u);
     const float seed_detune = (seed_ordinal == 0u) ? 1.0f : (0.94f + 0.12f * rng.next_unit());
     const float base_f = (wave_speed_c / (2.0f * length_L)) * hollow_freq_scale * seed_detune;
@@ -182,7 +182,7 @@ ModalSynthResult synthesize_modal(const WorldKey& key, ModalPreset preset, float
         const float inharm =
             (preset == ModalPreset::StoneFootstep && seed_ordinal != 0u) ? (1.0f + 0.07f * rng.next_signed()) : 1.0f;
         const float fm = std::min(0.45f * kFs, base_f * mf * inharm * std::sqrt(1.0f + 0.018f * mf * mf));
-        // Exact §14.1 modal damping: alpha_m = pi * f_m * eta * (1 + 0.15 * m)
+        // Exact §15.1 modal damping: alpha_m = pi * f_m * eta * (1 + 0.15 * m)
         const float alpha_m = 3.14159265f * fm * eta * (1.0f + 0.15f * mf);
         const float amp = (0.65f + 0.35f * rng.next_unit()) / (mf * 0.88f);
         const float w = kTwoPi * fm / kFs;
@@ -203,7 +203,7 @@ std::vector<float> synthesize_waveguide(const WorldKey& key, float shaft_length_
                                         std::uint32_t seed_ordinal) {
     const std::size_t n = std::max<std::size_t>(256u, (static_cast<std::size_t>(duration_ms) * kSampleRateHz) / 1000u);
     // Round-trip loop length N = clamp(floor(2 * L * fs / 343), 16, 8192) split evenly across forward & backward rails
-    // so lowest resonance is f_1 = c / (2 * L) (§14.1).
+    // so lowest resonance is f_1 = c / (2 * L) (§15.1).
     const std::size_t N = static_cast<std::size_t>(
         std::clamp(static_cast<int>(std::floor((2.0f * std::max(0.2f, shaft_length_m) * kFs) / 343.0f)), 16, 8192));
     const std::size_t n_fwd = std::max<std::size_t>(8u, N / 2u);
@@ -231,7 +231,7 @@ std::vector<float> synthesize_waveguide(const WorldKey& key, float shaft_length_
         const float excite = impulse + cont;
         const float end_sample = fwd[ptr_f];
         const float top_sample = bwd[ptr_b];
-        // Exact reflection filter at both boundaries: R(z) = -0.94 * (0.7 + 0.3 z^-1) (§14.1)
+        // Exact reflection filter at both boundaries: R(z) = -0.94 * (0.7 + 0.3 z^-1) (§15.1)
         const float refl_end = -0.94f * (0.7f * end_sample + 0.3f * prev_end);
         const float refl_top = -0.94f * (0.7f * top_sample + 0.3f * prev_top);
         prev_end = end_sample;
@@ -268,7 +268,7 @@ std::vector<float> synthesize_water(const WorldKey& key, float bubble_radius_mm,
     }
 
     // Poisson-timed upward-chirping Minnaert air bubbles f_b = 3.26 / r_b (3260 / r_mm Hz), r_b in [0.8, 5.5] mm
-    // (§14.1)
+    // (§15.1)
     const float r_mm = std::clamp(bubble_radius_mm, 0.8f, 5.5f);
     const int base_bubbles = std::clamp(static_cast<int>(duration_ms / 160u), 3, 48);
     const int num_bubbles = base_bubbles + static_cast<int>(rng.next_u32() % 4u);
@@ -352,7 +352,7 @@ std::vector<float> synthesize_scrape(const WorldKey& key, float velocity_mps, st
     std::vector<float> out(n, 0.0f);
     FastPrng rng(key, "ISLWE/AUDIO/SCRAPE", seed_ordinal);
 
-    // Physical 1D stick-slip friction oscillator coupled to a 2-mode body resonator (§14.1)
+    // Physical 1D stick-slip friction oscillator coupled to a 2-mode body resonator (§15.1)
     const float spd = std::clamp(velocity_mps, 0.2f, 6.0f);
     const float dt = 1.0f / kFs;
     const float omega_s = kTwoPi * (180.0f + spd * 110.0f);
@@ -546,7 +546,7 @@ std::vector<NhppEvent> schedule_nhpp_events(const WorldKey& key, AmbienceFamily 
     const auto sp = nhpp_family_spec(family);
     FastPrng rng(key, "ISLWE/AUDIO/NHPP", seed_ordinal * 131u + static_cast<std::uint32_t>(family) * 19u + 7u);
 
-    // Exact Ogata thinning Non-Homogeneous Poisson Process (§14.1)
+    // Exact Ogata thinning Non-Homogeneous Poisson Process (§15.1)
     float t = 0.0f;
     while (t < duration_s && events.size() < 4096u) {
         const float u_dt = std::max(1e-6f, rng.next_unit());
@@ -667,7 +667,7 @@ std::vector<float> synthesize_nhpp_ambience(const WorldKey& key, AmbienceFamily 
         ++ev_ord;
     }
 
-    // 3. Click-free 1024-frame loop crossfade (§14.1)
+    // 3. Click-free 1024-frame loop crossfade (§15.1)
     apply_loop_crossfade(buf, kFadeFrames);
     normalize_and_clamp(buf, 0.72f);
     return buf;
@@ -694,7 +694,7 @@ MusicPhrase compose_cultural_music(const WorldKey& key, MusicCulture culture, Wo
     MusicPhrase phrase{};
     phrase.culture = culture;
 
-    // Cultural modal scales across 2 octaves (§14.3):
+    // Cultural modal scales across 2 octaves (§15.3):
     // Delver: 4/4 Dorian above D3 (MIDI 50)
     // Deepfolk: 5/4 Phrygian above E3 (MIDI 52) with Bjorklund E(k,n)
     // PluckedChamber: 3/4 Aeolian above A2 (MIDI 45)

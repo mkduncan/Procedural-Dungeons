@@ -281,7 +281,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->portal_n = pn.open;
     plan->portal_s = ps.open;
 
-    // Force wide vaulted canal/arcade portal linking multi-chunk Subterranean Settlement (0,0,1) <-> (1,0,1) (§9.3)
+    // Force wide vaulted canal/arcade portal linking multi-chunk Subterranean Settlement (0,0,1) <-> (1,0,1) (§10.3)
     plan->portal_w_u = static_cast<float>(pw.offset_u_mm) * 0.001f;
     plan->portal_w_v = static_cast<float>(pw.offset_v_mm) * 0.001f;
     plan->portal_w_r = static_cast<float>(pw.radius_mm) * 0.001f;
@@ -401,7 +401,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->mine_plan = generation::constructed::plan_mine(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp);
         plan->has_mine_plan = !plan->mine_plan.blocks.empty();
     } else if (plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-        // Synthesize 3D B-spline CaveSkeleton for natural cavern chunks (§7.2, AP3-D4)
+        // Synthesize 3D B-spline CaveSkeleton for natural cavern chunks (§6.2, AP3-D4)
         plan->cave_skeleton =
             generation::speleogenesis::generate_cave_skeleton(world_key_, ChunkCoord3D{gcx, gcy, gcz}, plan->cave);
         plan->has_cave_skeleton = !plan->cave_skeleton.edges.empty();
@@ -456,7 +456,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
-    // Derive rock appearance (albedo, wetness, material) causally from ALL 12 RockUnits & CaveProcess (§6.2, AP2-B14)
+    // Derive rock appearance (albedo, wetness, material) causally from ALL 12 RockUnits & CaveProcess (§5.2, AP2-B14)
     static constexpr std::array<std::array<float, 4>, 12> kRockPalettes = {{
         {0.56f, 0.54f, 0.56f, 0.16f}, // 1: rock.granite (speckled pale grey)
         {0.62f, 0.58f, 0.50f, 0.34f}, // 2: rock.limestone (warm buff karst)
@@ -670,7 +670,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     if (pd.open) add_shared_vertical_connection(pd, 0.0f, true);
     if (pu.open) add_shared_vertical_connection(pu, kChunkM, false);
 
-    // Concealed SecretHollowVault behind exact 0.85 m ashlar wall from DungeonPlan (§9.1, AP3-B6)
+    // Concealed SecretHollowVault behind exact 0.85 m ashlar wall from DungeonPlan (§10.2, AP3-B6)
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
         const float wall_hx = plan->hub_rx * 0.78f;
         const float sv_r = 1.75f;
@@ -726,7 +726,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
-    // Build chunk-local AABB-pruned SdfGraph CSG geometry driven directly by the active planner (§4.2, AP2-D22,
+    // Build chunk-local AABB-pruned SdfGraph CSG geometry driven directly by the active planner (§7.1, AP2-D22,
     // AP3-D1..D4)
     {
         auto sg = std::make_shared<geometry::SdfGraph>();
@@ -952,7 +952,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
-    // Register conductive floor species.mycelial_cord webs (§10.2 #4: stepping transmits 20m alert vibration)
+    // Register conductive floor species.mycelial_cord webs (§11.2 #4: stepping transmits 20m alert vibration)
     if (!plan->has_water) {
         for (int mw = 0; mw < 2; ++mw) {
             const float ang =
@@ -1028,7 +1028,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             }
         }
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        // Walkable masonry risers (<= 340 mm each, well within §11.1 450 mm step-up) from plaza apron across arch crown
+        // Walkable masonry risers (<= 340 mm each, well within §12.1 450 mm step-up) from plaza apron across arch crown
         const std::array<std::pair<float, float>, 7> bridge_steps = {{{-3.65f, -0.16f},
                                                                       {-2.70f, 0.18f},
                                                                       {-1.35f, 0.40f},
@@ -1405,7 +1405,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         dispatch_world_command(w, std::move(scmd));
     }
 
-    // Emit speleothem roof support & active stalactite drip events into Rho/Psi/Hcal (§7.4, AP3-A10)
+    // Emit speleothem roof support & active stalactite drip events into Rho/Psi/Hcal (§6.3, AP3-A10)
     // Computed deterministically from ChunkPlan + world SDF (zero dependence on background mesher cache timing; 2.18).
     if (plan->archetype != ChunkArchetype::AncientDungeon &&
         plan->archetype != ChunkArchetype::SubterraneanSettlement) {

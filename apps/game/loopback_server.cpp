@@ -144,7 +144,7 @@ bool LoopbackQaServer::start(std::uint16_t port) {
     (void)setsockopt(raw_s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 #endif
 
-    // Strictly bind ONLY to 127.0.0.1 (§17)
+    // Strictly bind ONLY to 127.0.0.1 (§16.2.1)
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);

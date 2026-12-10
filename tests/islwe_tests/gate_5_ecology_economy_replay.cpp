@@ -122,7 +122,7 @@ void gate_5_ecology_economy_epistemic_realization() {
     CHECK(map_item.contains_outdated_drift);
     CHECK(map_item.known_chunks.size() == 2u);
 
-    // 5.7 BLAKE3-Checksummed Deterministic Session Replay V2 (ISLWE-REPLAY-V2) & Tamper Rejection (§10.5, §18)
+    // 5.7 BLAKE3-Checksummed Deterministic Session Replay V2 (ISLWE-REPLAY-V2) & Tamper Rejection (§11.4, §16.1.5)
     {
         const Seed128 rseed = seed128_from_u64(0x9988776655443322ull, 0x1122334455667788ull);
         const auto rrules = *config::resolve_rule_stack("default", rseed);
@@ -189,7 +189,7 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(!vr_mismatch.ok);
     }
 
-    // 5.5 Parallel Simulation Determinism (1T == 4T Bit-Identical) & StateProposal Conflict Resolution (§3.3, §4.4)
+    // 5.5 Parallel Simulation Determinism (1T == 4T Bit-Identical) & StateProposal Conflict Resolution (§3.3, §7.2)
     {
         auto build_multi_world = [&]() -> world::World {
             world::World wm = world::World::create(seed, rs);

@@ -23,7 +23,7 @@ namespace {
 //   - Connected-speech allophony: intervocalic alveolar tap [ɾ] ("water", "steady"),
 //     post-/s/ stop de-aspiration ("stone", "stalker"), unreleased/soft coda stops ("rock", "deep")
 //   - Nasal pole-zero anti-resonator notch (FNZ/FNP) with anticipatory vowel nasalization
-//   - Dynamic Fant-LF open quotient (OQ) + covarying spectral tilt & microprosodic F0 (§14.4).
+//   - Dynamic Fant-LF open quotient (OQ) + covarying spectral tilt & microprosodic F0 (§15.4.1).
 enum class PhClass : std::uint8_t {
     Vowel = 0,
     Glide = 1,
@@ -93,7 +93,7 @@ inline constexpr PhTarget P_M{PhClass::Nasal, 260, 110, 980, 150, 2250, 175, 0, 
 inline constexpr PhTarget P_N{PhClass::Nasal, 270, 110, 1680, 155, 2530, 180, 0, 0, 60, 50000, 0, 1300};
 inline constexpr PhTarget P_NG{PhClass::Nasal, 275, 115, 2120, 165, 2740, 190, 0, 0, 66, 50000, 0, 1300};
 
-// Fricatives & Soft Glottal Aspiration (all fricatives within 2200-5800 Hz band, §14.4)
+// Fricatives & Soft Glottal Aspiration (all fricatives within 2200-5800 Hz band, §15.4.1)
 inline constexpr PhTarget P_HH{PhClass::Aspiration, 490, 155, 1540, 205, 2500, 255, 2350, 720, 48, 16000, 18000, 22000};
 inline constexpr PhTarget P_F{PhClass::VoicelessFric, 380, 145, 1150, 205, 2400, 265, 2750, 1150, 68, 0, 30000, 1200};
 inline constexpr PhTarget P_TH{PhClass::VoicelessFric, 400, 145, 1550, 205, 2600, 265, 3300, 1250, 64, 0, 30000, 1000};
@@ -1090,7 +1090,7 @@ inline constexpr LexEntry kKlattLexicon[] = {{"a", "AH0"},
                                              {"your", "Y ER0"},
                                              {"zone", "Z OW1 N"}};
 
-static_assert(std::size(kKlattLexicon) == 744u, "Klatt lexicon must contain exactly 744 entries (§14.4)");
+static_assert(std::size(kKlattLexicon) == 744u, "Klatt lexicon must contain exactly 744 entries (§15.4.1)");
 
 bool lookup_lexicon_word(std::string_view w, std::vector<PhTarget>& out, bool allow_stress) {
     for (const auto& e : kKlattLexicon) {
@@ -1517,7 +1517,7 @@ std::vector<PhTarget> g2p_sentence(std::string_view text, std::vector<ClauseSpan
 
     auto flush_word = [&]() {
         if (word_buf.empty()) return;
-        // Split intonation phrase before coordinating conjunctions when preceding clause has >= 2 words (§14.4)
+        // Split intonation phrase before coordinating conjunctions when preceding clause has >= 2 words (§15.4.1)
         if (clause_word_count >= 2u && is_coordinating_conjunction(word_buf)) {
             close_clause_now(BoundaryKind::CommaContinuation, nullptr);
         }
@@ -1640,7 +1640,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
     res.plan.claim_tag = "VOICE-KLATT-DIAGNOSTIC-v2";
     res.plan.surface_nfc = std::string(text_utf8);
     res.plan.pitch_hz = std::clamp<std::int32_t>(pitch_hz, 75, 280);
-    res.subtitle_text = res.plan.surface_nfc; // Strictly derived from plan.surface_nfc (§14.4)
+    res.subtitle_text = res.plan.surface_nfc; // Strictly derived from plan.surface_nfc (§15.4.1)
 
     std::vector<ClauseSpan> clauses;
     const auto phonemes = g2p_sentence(text_utf8, clauses);
@@ -1750,7 +1750,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
             }
         }
 
-        // Compute target 3-band consonant place weights (all fricatives within [2200, 5800] Hz, §14.4)
+        // Compute target 3-band consonant place weights (all fricatives within [2200, 5800] Hz, §15.4.1)
         std::int64_t tgt_w_lab = 0, tgt_w_pal = 0, tgt_w_alv = 0, tgt_w_ab = 0;
         const bool is_stop_burst = (ph.cls == PhClass::VoicelessStop || ph.cls == PhClass::VoicedStop);
         if (ph.fric_hz > 0) {
@@ -1831,7 +1831,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                 tgt_f1 = tgt_f1 - math::mul_q16(dip, 95LL);
                 tgt_af = (u_ph_q16 > 34000LL && u_ph_q16 < 52000LL) ? ph.af_q16 : 0LL;
             } else if (ph.cls == PhClass::VoicelessStop) {
-                // Exact 25 ms (1200-sample @ 48 kHz) stop closure followed by burst + VOT (§14.4)
+                // Exact 25 ms (1200-sample @ 48 kHz) stop closure followed by burst + VOT (§15.4.1)
                 constexpr std::size_t kStopClosureSamples = 1200u;
                 constexpr std::size_t kStopBurstEnd = 1680u; // 10 ms release burst
                 if (i < kStopClosureSamples) {
@@ -1853,7 +1853,7 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                     }
                 }
             } else if (ph.cls == PhClass::VoicedStop) {
-                // Exact 25 ms (1200-sample @ 48 kHz) voiced stop closure voice-bar + release burst (§14.4)
+                // Exact 25 ms (1200-sample @ 48 kHz) voiced stop closure voice-bar + release burst (§15.4.1)
                 constexpr std::size_t kStopClosureSamples = 1200u;
                 if (i < kStopClosureSamples) {
                     tgt_f1 = 195;
@@ -2062,7 +2062,8 @@ SpeechSynthResult synthesize_klatt_speech(const WorldKey& key, std::string_view 
                     math::mul_q16(tract_in, 65536LL - cur_nasal_q16) + math::mul_q16(nasal_branch, cur_nasal_q16);
             }
 
-            // 1. 5-Formant Unity-DC Klatt Cascade Vocal Tract + Exact Lip Radiation (1 - 0.96 z^-1, 62915/65536, §14.4)
+            // 1. 5-Formant Unity-DC Klatt Cascade Vocal Tract + Exact Lip Radiation (1 - 0.96 z^-1, 62915/65536,
+            // §15.4.1)
             const std::int64_t y1 = r1.step(tract_in);
             const std::int64_t y2 = r2.step(y1);
             const std::int64_t y3 = r3.step(y2);

@@ -19,7 +19,7 @@
 #include <string>
 
 // 3D Causal World Editor with 4 chunk-coupled provenance & epistemic panels, reversible Dcal undo/redo,
-// and transactional V2 .islwe world load/save (§18.3, AP8-A5, AP8-C3, Part A §10)
+// and transactional V2 .islwe world load/save (§16.2.2, AP8-A5, AP8-C3, Part A §10)
 int main(int argc, char** argv) try {
     using namespace islwe;
     ScopedDeterministicFp fp_entry;

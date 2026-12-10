@@ -11,7 +11,7 @@
 
 namespace islwe::text {
 
-// Verbatim 5x7 Base Glyph Table (§16.4) — Zero-I/O Boot Fallback and Base Latin Raster Seed
+// Verbatim 5x7 Base Glyph Table (§15.5) — Zero-I/O Boot Fallback and Base Latin Raster Seed
 [[nodiscard]] constexpr std::array<std::uint8_t, 5> hud_glyph_cols(char ch) noexcept {
     if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
     switch (ch) {
@@ -218,7 +218,7 @@ struct BidiResolvedUnit {
 
 // UAX #9 Bidirectional Algorithm (P1-P3, X1-X10, W1-W7, N0 [BD16, 15 paired brackets], N1-N2, I1-I2, L1-L4)
 // over the engine's supported script repertoire (Latin/Greek/Cyrillic/Hebrew/Arabic/common punctuation & controls;
-// non-repertoire codepoints default to ON) (§14.5)
+// non-repertoire codepoints default to ON) (§15.5)
 // paragraph_level: 0 = explicit LTR, 1 = explicit RTL, -1 = auto via P2/P3 first strong character.
 // resolved_levels_out (optional): logical-order resolved embedding level per input codepoint (-1 for X9-removed).
 [[nodiscard]] std::vector<BidiResolvedUnit> resolve_bidi(const std::vector<char32_t>& codepoints,
@@ -241,10 +241,10 @@ struct ShapedGlyph {
     int advance_px{8};
 };
 
-// Embedded Localization Catalog (en, ar, en-XA) (§14.5)
+// Embedded Localization Catalog (en, ar, en-XA) (§15.5)
 [[nodiscard]] std::string_view localize_string(std::string_view locale, std::string_view key) noexcept;
 
-// Self-Contained UAX #9 Bidi Resolver & Contextual Arabic Shaper + 512x512 R8_UNORM Glyph Atlas (§14.5)
+// Self-Contained UAX #9 Bidi Resolver & Contextual Arabic Shaper + 512x512 R8_UNORM Glyph Atlas (§15.5)
 class GlyphAtlas512 {
 public:
     static constexpr std::uint32_t kAtlasSize = 512u;

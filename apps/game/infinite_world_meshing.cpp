@@ -279,7 +279,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     }
                 }
                 if (!near_drop_shaft(cx_l + 3.4f, cz_l - 3.2f, 1.0f)) {
-                    // Stepped octagonal sanctum dais (§9.1.3, AP3-B11)
+                    // Stepped octagonal sanctum dais (§10.2, AP3-B11)
                     append_octagonal_stepped_dais(out.vertices, out.indices, cx_l + 3.4f, loc_fl, cz_l - 3.2f, lod);
                 }
                 for (auto [fx_o, fz_o] : std::array<std::pair<float, float>, 2>{{{-6.2f, 5.4f}, {6.2f, -5.4f}}}) {
@@ -504,7 +504,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         }
 
-        // Conductive bioluminescent floor mycelial cord webs (§10.2 #4)
+        // Conductive bioluminescent floor mycelial cord webs (§11.2 #4)
         if (lod == 0 && !subject_templates_[kTplMycelialCord].verts.empty()) {
             const auto& tpl_myc = subject_templates_[kTplMycelialCord];
             for (std::size_t mwi = 0; mwi < self_plan->mycelial_webs.size(); ++mwi) {
@@ -522,7 +522,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
         if (self_plan->archetype != ChunkArchetype::AncientDungeon &&
             self_plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-            // Eight-Class Grounded Speleothems via generate_speleothems with verified solid overburden (§7.4, AP3-D5)
+            // Eight-Class Grounded Speleothems via generate_speleothems with verified solid overburden (§6.3, AP3-D5)
             auto sdf_mm_fn = [&](Vec3Mm g_mm) -> std::int64_t {
                 return static_cast<std::int64_t>(std::llround(static_cast<double>(field_fn(g_mm)) * 1000.0));
             };

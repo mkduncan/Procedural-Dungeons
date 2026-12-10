@@ -186,12 +186,12 @@ inline void append_fluted_column(std::vector<render::GpuPresentationVertex>& ver
                     lod);
     std::vector<std::pair<float, float>> prof = {{0.62f, 0.52f},     {0.54f, h * 0.35f}, {0.50f, h * 0.72f},
                                                  {0.47f, h - 0.52f}, {0.66f, h - 0.22f}, {0.76f, h + 0.12f}};
-    // Exact 8-sided fluted ashlar pillar on stepped plinth (§9.1.3, AP3-B11)
+    // Exact 8-sided fluted ashlar pillar on stepped plinth (§10.2, AP3-B11)
     append_lathe_prop(verts, idx, x, floor_y, z, prof, lod == 0 ? 8 : 6, lod == 0 ? 0.08f : 0.0f, 8, 1u, r, g, b, 0.22f,
                       lod);
 }
 
-// Stepped Octagonal Sanctum Dais (3 concentric 8-sided tiers, §9.1.3, AP3-B11)
+// Stepped Octagonal Sanctum Dais (3 concentric 8-sided tiers, §10.2, AP3-B11)
 inline void append_octagonal_stepped_dais(std::vector<render::GpuPresentationVertex>& verts,
                                           std::vector<std::uint32_t>& idx, float cx, float floor_y, float cz,
                                           std::uint8_t lod = 0u) {
@@ -300,7 +300,7 @@ inline void append_crystal_cluster(std::vector<render::GpuPresentationVertex>& v
 inline void append_stalagmite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                               float bx, float floor_y, float bz, float height, float base_r, float r, float g, float b,
                               std::uint8_t lod = 0u) {
-    // Flared base buried -0.65 m into verified solid floor rock (§7.4 #2, AP3-D5)
+    // Flared base buried -0.65 m into verified solid floor rock (§6.3 #2, AP3-D5)
     std::vector<std::pair<float, float>> prof = {{base_r * 1.42f, -0.65f},
                                                  {base_r * 1.15f, height * 0.08f},
                                                  {base_r * 0.78f, height * 0.28f},
@@ -314,7 +314,7 @@ inline void append_stalagmite(std::vector<render::GpuPresentationVertex>& verts,
 inline void append_stalactite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                               float bx, float ceil_y, float bz, float length, float base_r, float r, float g, float b,
                               std::uint8_t lod = 0u) {
-    // Root buried +1.45 m into verified solid ceiling rock (§7.4 #1, AP3-D5)
+    // Root buried +1.45 m into verified solid ceiling rock (§6.3 #1, AP3-D5)
     std::vector<std::pair<float, float>> prof = {{0.02f, -length},
                                                  {base_r * 0.16f, -length * 0.84f},
                                                  {base_r * 0.34f, -length * 0.58f},
@@ -324,7 +324,7 @@ inline void append_stalactite(std::vector<render::GpuPresentationVertex>& verts,
     append_lathe_prop(verts, idx, bx, ceil_y, bz, prof, lod == 0 ? 9 : 5, 0.11f, 4, 7u, r, g, b, 0.62f, lod);
 }
 
-// 5. Wet Flowstone Cascade (mat_id=7, roughness=0.16, §7.4 #5, AP3-D5)
+// 5. Wet Flowstone Cascade (mat_id=7, roughness=0.16, §6.3 #5, AP3-D5)
 inline void append_flowstone_cascade(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                      float bx, float floor_y, float bz, float rad, float height, float r, float g,
                                      float b, std::uint8_t lod = 0u) {
@@ -339,7 +339,7 @@ inline void append_flowstone_cascade(std::vector<render::GpuPresentationVertex>&
     }
 }
 
-// 6. Terraced Rimstone Dam / Gour (mat_id=7, §7.4 #6, AP3-D5)
+// 6. Terraced Rimstone Dam / Gour (mat_id=7, §6.3 #6, AP3-D5)
 inline void append_rimstone_dam(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                 float bx, float floor_y, float bz, float rad, float r, float g, float b,
                                 std::uint8_t lod = 0u) {
@@ -353,7 +353,7 @@ inline void append_rimstone_dam(std::vector<render::GpuPresentationVertex>& vert
     }
 }
 
-// 7. Capillary Helictite (§7.4 #7, AP3-D5)
+// 7. Capillary Helictite (§6.3 #7, AP3-D5)
 inline void append_helictite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                              float bx, float ceil_y, float bz, float r, float g, float b, std::uint8_t lod = 0u) {
     append_box_mesh(verts, idx, bx, ceil_y + 0.05f, bz, 0.045f, 0.28f, 0.045f, 7u, r * 1.15f, g * 1.12f, b * 1.05f,
@@ -690,7 +690,7 @@ inline void append_beacon_chevron_trail(std::vector<render::GpuPresentationVerte
     }
 }
 
-// Articulated 3D Blind Chitinous Apex Predator: species.echo_stalker (§10.2 #12, §11.2)
+// Articulated 3D Blind Chitinous Apex Predator: species.echo_stalker (§11.2 #12, §12.3)
 inline void append_echo_stalker(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                 float x, float feet_y, float z, float yaw, float walk_phase, float windup_s) {
     const float cy = det_cos_f(yaw), sy = det_sin_f(yaw);
@@ -776,7 +776,7 @@ inline void append_abyssal_lurker(std::vector<render::GpuPresentationVertex>& ve
     }
 }
 
-// Chemosynthetic Crimson Vent Tubeworm Colony (species.vent_tubeworm, §10.2 #8)
+// Chemosynthetic Crimson Vent Tubeworm Colony (species.vent_tubeworm, §11.2 #8)
 inline void append_vent_tubeworm_colony(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx, float bx, float floor_y, float bz,
                                         std::uint8_t lod) {
@@ -798,7 +798,7 @@ inline void append_vent_tubeworm_colony(std::vector<render::GpuPresentationVerte
     }
 }
 
-// Translucent Inclined Ceiling Calcite Drapery ("Bacon-Rind" Curtain, §7.4 #4)
+// Translucent Inclined Ceiling Calcite Drapery ("Bacon-Rind" Curtain, §6.3 #4)
 inline void append_ceiling_drapery(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                    float cx, float ceil_y, float cz, float yaw, float drop_len, float span_w, float r,
                                    float g, float b) {
@@ -835,7 +835,7 @@ inline void append_ceiling_drapery(std::vector<render::GpuPresentationVertex>& v
     }
 }
 
-// Operable Counterweight Forged-Iron Hoist Cage Lift + Timber Headframe (§9.2.2)
+// Operable Counterweight Forged-Iron Hoist Cage Lift + Timber Headframe (§10.3)
 inline void append_hoist_cage_lift(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                    float cx, float cage_y, float head_y, float cz) {
     // Heavy forged-iron cage floor deck + 4 corner stanchions + safety waist rails + roof crosshead
@@ -862,7 +862,7 @@ inline void append_hoist_cage_lift(std::vector<render::GpuPresentationVertex>& v
                     0.85f);
 }
 
-// Physically Telegraphed 35mm Protruding Stone Pressure Plate + Wear Decal (§9.1.3, AP2-B15, AP3-A7)
+// Physically Telegraphed 35mm Protruding Stone Pressure Plate + Wear Decal (§10.2, AP2-B15, AP3-A7)
 inline void append_pressure_trap_plate(std::vector<render::GpuPresentationVertex>& verts,
                                        std::vector<std::uint32_t>& idx, float x, float floor_y, float z,
                                        bool disarmed) {
@@ -878,7 +878,7 @@ inline void append_pressure_trap_plate(std::vector<render::GpuPresentationVertex
     append_box_mesh(verts, idx, x, floor_y + proud_h - 0.0005f, z, 0.06f, 0.0005f, 0.28f, 6u, r_em, g_em, 0.22f, 0.80f);
 }
 
-// Visible Dart Embrasure Plinth + Scorch & Acid Wear Decal (§9.1.3, AP3-A7)
+// Visible Dart Embrasure Plinth + Scorch & Acid Wear Decal (§10.2, AP3-A7)
 inline void append_dart_embrasure(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                   float x, float floor_y, float z, bool disarmed) {
     // Floor wear/scorch decal + low ashlar firing block with recessed bronze dart slits
@@ -890,7 +890,7 @@ inline void append_dart_embrasure(std::vector<render::GpuPresentationVertex>& ve
     }
 }
 
-// Audible Taut Tripwire between Bronze Anchor Stakes + Floor Wear Decal (§9.1.3, AP3-A7)
+// Audible Taut Tripwire between Bronze Anchor Stakes + Floor Wear Decal (§10.2, AP3-A7)
 inline void append_audible_tripwire(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                     float x, float floor_y, float z, bool disarmed) {
     append_box_mesh(verts, idx, x, floor_y + 0.002f, z, 0.95f, 0.002f, 0.36f, 0u, 0.26f, 0.23f, 0.19f, 0.35f);
@@ -902,7 +902,7 @@ inline void append_audible_tripwire(std::vector<render::GpuPresentationVertex>& 
     }
 }
 
-// Conserved Hoek-Brown Roof-Breakout Talus Rubble Mound (§8.3.1)
+// Conserved Hoek-Brown Roof-Breakout Talus Rubble Mound (§9.3.1)
 inline void append_talus_rubble_mound(std::vector<render::GpuPresentationVertex>& verts,
                                       std::vector<std::uint32_t>& idx, float bx, float floor_y, float bz) {
     const std::array<std::array<float, 5>, 5> rocks = {{
@@ -919,11 +919,11 @@ inline void append_talus_rubble_mound(std::vector<render::GpuPresentationVertex>
 }
 
 // =============================================================================
-// Subterranean Settlement & Hydraulic Infrastructure 2-Manifold Builders (§9.3)
+// Subterranean Settlement & Hydraulic Infrastructure 2-Manifold Builders (§10.3)
 // =============================================================================
 
 // Parabolic Arched Stone Bridge oriented perpendicular to the river channel along (span_dir_x, span_dir_z)
-// (§9.3.1, 2.12)
+// (§10.3, 2.12)
 inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVertex>& verts,
                                            std::vector<std::uint32_t>& idx, float cx, float floor_y, float cz,
                                            float half_span, float half_width, float arch_rise, std::uint8_t lod,
@@ -980,7 +980,7 @@ inline void append_parabolic_arched_bridge(std::vector<render::GpuPresentationVe
     }
 }
 
-// Rotating Undershot Cavern Waterwheel + Oscillating Hydraulic Forge Trip-Hammer (§9.3.1)
+// Rotating Undershot Cavern Waterwheel + Oscillating Hydraulic Forge Trip-Hammer (§10.3)
 inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentationVertex>& verts,
                                                 std::vector<std::uint32_t>& idx, float wheel_x, float axle_y,
                                                 float wheel_z, float forge_x, float forge_fl_y, float forge_z,
@@ -1039,7 +1039,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
 }
 
 // Subterranean Settlement Districts: CommonsHall, HydraulicForge, MushroomTerrace, Cistern + Inverted-U Siphon,
-// WatchBastion & DeepObservatory (§9.3.3)
+// WatchBastion & DeepObservatory (§10.3)
 inline void append_settlement_districts(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx, float cx_l, float floor_y, float cz_l,
                                         std::uint8_t lod, bool build_siphon = true) {
@@ -1093,7 +1093,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
                         0.22f, lod);
     }
 
-    // 4. SW District: Stepped Agricultural MushroomTerrace (§9.3.3)
+    // 4. SW District: Stepped Agricultural MushroomTerrace (§10.3)
     {
         const float mx = cx_l - 6.0f, mz = cz_l + 5.8f;
         for (int tier = 0; tier < 3; ++tier) {
@@ -1110,7 +1110,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
         }
     }
 
-    // 5. NE District: Masonry Cistern + Riveted Cast-Iron Inverted-U Pressurized Siphon Pipe (§9.3.1, §9.3.3)
+    // 5. NE District: Masonry Cistern + Riveted Cast-Iron Inverted-U Pressurized Siphon Pipe (§10.3, §10.3)
     {
         const float kx = cx_l + 5.8f, kz = cz_l - 5.6f;
         // 4 dressed-stone cistern curb walls + dark impounded water prism
@@ -1137,7 +1137,7 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
         }
     }
 
-    // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§9.3.3)
+    // 6. Far SE Overlook: WatchBastion & DeepObservatory Survey Plinth (§10.3)
     if (lod <= 1) {
         const float bx = cx_l + 6.3f, bz = cz_l + 7.2f;
         append_box_mesh(verts, idx, bx, floor_y + 0.72f, bz, 1.35f, 0.78f, 1.35f, 1u, 0.62f, 0.58f, 0.50f, 0.20f, lod);

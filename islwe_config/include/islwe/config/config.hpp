@@ -37,7 +37,7 @@ struct GameplayConfig {
     bool enable_rescue_expeditions{true};
 };
 
-// Configurable Keyboard, Mouse & Gamepad Remapping + Hold/Toggle Accessibility (§19.3)
+// Configurable Keyboard, Mouse & Gamepad Remapping + Hold/Toggle Accessibility (§15.5)
 struct InputBindings {
     std::uint8_t key_forward{'W'};
     std::uint8_t key_back{'S'};
@@ -60,7 +60,7 @@ struct InputBindings {
     std::uint8_t key_transit{'Y'};
     std::uint8_t key_free_fly{'F'};
 
-    // Extended keyboard bindings (AP7-B10, AP8-A9, §19.3)
+    // Extended keyboard bindings (AP7-B10, AP8-A9, §15.5)
     std::uint8_t key_descend{'Q'};
     std::uint8_t key_radar_zoom{0x09}; // Tab
     std::uint8_t key_slice_down{0xDB}; // '[' (portable VK_OEM_4, never VK_LWIN 0x5B)
@@ -75,12 +75,13 @@ struct InputBindings {
     std::uint8_t key_parchment_map{'P'};
     std::uint8_t key_pause{0x1B}; // Esc
 
-    // Mouse button bindings (0=None, 1=LMB, 2=RMB, 3=MMB) (§19.3, AP8-A9)
+    // Mouse button bindings (0=None, 1=LMB, 2=RMB, 3=MMB) (§15.5, AP8-A9)
     std::uint8_t mouse_btn_hammer{1};
     std::uint8_t mouse_btn_look{2};
     std::uint8_t mouse_btn_interact{3};
 
-    // Gamepad button-to-action VK bindings shared across Win32 XInput & Linux evdev/js0 (§17.1, §19.3, AP7-B11, AP8-A9)
+    // Gamepad button-to-action VK bindings shared across Win32 XInput & Linux evdev/js0 (§15.6.1, §15.5, AP7-B11,
+    // AP8-A9)
     std::uint8_t pad_btn_south{0x20}; // A / Cross -> Space (Jump)
     std::uint8_t pad_btn_east{'C'};   // B / Circle -> Crouch
     std::uint8_t pad_btn_west{'E'};   // X / Square -> Interact
@@ -95,7 +96,7 @@ struct InputBindings {
     std::uint16_t gamepad_deadzone_u16{7'864};      // ~12% radial deadzone
     bool invert_look_y{false};
 
-    // Hold-vs-Toggle physical accessibility options (§19.3)
+    // Hold-vs-Toggle physical accessibility options (§15.5)
     bool toggle_crouch{false};
     bool toggle_crawl{false};
     bool toggle_sprint{false};
@@ -112,7 +113,7 @@ struct PresentationConfig {
     std::uint32_t pbr_texture_size{128};
     std::string locale{"en"};
     std::uint16_t ui_scale_q8{256};      // 1.0x (range 256.448 -> 1.0x.1.75x)
-    std::uint16_t flicker_cap_u16{5243}; // <= 8% flicker amplitude cap (§19)
+    std::uint16_t flicker_cap_u16{5243}; // <= 8% flicker amplitude cap (§15.5)
     InputBindings bindings{};
 };
 
@@ -136,7 +137,7 @@ struct RuleStack {
 [[nodiscard]] Blake3Hash compute_presentation_hash(const RuleStack& stack);
 void recompute_hashes(RuleStack& stack);
 
-// Mutates ONLY PresentationConfig & presentation_hash; identity_hash and gameplay_hash stay bit-identical (§3.8)
+// Mutates ONLY PresentationConfig & presentation_hash; identity_hash and gameplay_hash stay bit-identical (§3.6.2)
 void apply_quality_tier(RuleStack& stack, QualityTier tier);
 [[nodiscard]] const char* quality_tier_name(QualityTier tier) noexcept;
 [[nodiscard]] Result<QualityTier> parse_quality_tier(std::string_view name);
