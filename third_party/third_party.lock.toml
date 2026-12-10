@@ -1,0 +1,19 @@
+# Immutable Ring-1 dependency lock manifest (§1.4, §2.2).
+# Verified offline at CMake configure time by cmake/VerifyDependencyLock.cmake -> scripts/verify_dependency_lock.py.
+
+[[dependency]]
+name = "zstd"
+version = "1.5.7"
+spdx_license = "BSD-3-Clause"
+upstream_url = "https://github.com/facebook/zstd"
+git_commit_sha1_40 = "f8745da6ff1ad1e7bab384bd1f9d742439278e99"
+vendor_path = "third_party/vendor/zstd"
+license_file = "third_party/vendor/zstd/LICENSE"
+source_tree_blake3_256 = "bf2d7b5aef0f759922a38df952b4816fd5be8f6591326cf55e63efc04f0dcd26"
+license_file_blake3_256 = "fd68f7342b6267b4b9ab7843c938fdb73845b97af39983248e31dcc9dd204d10"
+ring1_owner = "L4_persistence"
+cmake_options = [
+  "ZSTD_DISABLE_ASM=1",
+  "ZSTD_LEGACY_SUPPORT=0",
+  "ZSTD_MULTITHREAD=0",
+]

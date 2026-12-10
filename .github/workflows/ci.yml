@@ -1086,27 +1086,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install GCC 14, Ninja, and CMake
+      - name: Install GCC 14, Ninja, CMake, and Python 3
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake python3
 
       - name: Revert 2.3.3 production fixes while retaining 3.27 and 3.28 regression tests
-        run: |
-          for spec in \
-            "apps/game/game_cli_modes.cpp:apps/islwe_game/game_cli_modes.cpp" \
-            "apps/game/infinite_world_entities.cpp:libs/L8_runtime/src/infinite_world_entities.cpp" \
-            "apps/game/infinite_world_interactions.cpp:libs/L8_runtime/src/infinite_world_interactions.cpp" \
-            "apps/game/infinite_world_meshing.cpp:libs/L8_runtime/src/infinite_world_meshing.cpp" \
-            "apps/game/infinite_world_physics.cpp:libs/L8_runtime/src/infinite_world_physics.cpp" \
-            "apps/game/infinite_world_planning.cpp:libs/L8_runtime/src/infinite_world_planning.cpp" \
-            "apps/game/infinite_world_scene.cpp:libs/L8_runtime/src/infinite_world_scene.cpp" \
-            "apps/game/main.cpp:apps/islwe_game/main.cpp" \
-            "apps/showcase/main.cpp:apps/islwe_showcase/main.cpp"; do
-            old_p="${spec%%:*}"
-            new_p="${spec#*:}"
-            git show "b3eb0b2^:${old_p}" > "${new_p}"
-          done
+        run: python3 scripts/revert_233_fixes_for_guard.py
 
       - name: Build headless islwe_tests against reverted 2.3.3 fixes
         run: |

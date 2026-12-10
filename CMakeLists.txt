@@ -81,6 +81,7 @@ else()
     set(CMAKE_EXE_LINKER_FLAGS_SANITIZE "" CACHE STRING "" FORCE)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyDependencyLock.cmake")
 if(NOT ISLWE_HEADLESS_ONLY)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileSpirvHeader.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FindOrSynthesizeVulkan.cmake")
@@ -142,6 +143,9 @@ function(islwe_configure_target target_name)
 endfunction()
 
 enable_testing()
+
+# Ring-1 vendored third-party libraries (isolated strictly behind Ring-1 adapters)
+add_subdirectory(third_party)
 
 # Layer 0
 add_subdirectory(libs/L0_core)

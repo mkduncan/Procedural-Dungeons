@@ -53,7 +53,11 @@ def main() -> int:
 
     ver = subprocess.check_output([ct, "--version"], text=True).strip().splitlines()[0]
     cc = json.loads(cc_path.read_text(encoding="utf-8"))
-    files = sorted({entry["file"] for entry in cc if entry["file"].endswith(".cpp")})
+    files = sorted({
+        entry["file"]
+        for entry in cc
+        if entry["file"].endswith(".cpp") and "/third_party/vendor/" not in entry["file"].replace("\\", "/")
+    })
     print(f"Running {ver} across {len(files)} C++ translation units ({args.jobs} workers)...", flush=True)
 
     def run_one(src: str) -> tuple[str, int, str]:

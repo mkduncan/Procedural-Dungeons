@@ -50,6 +50,9 @@ target_link_libraries(islwe_tests PRIVATE
     ISLWE::runtime
 )
 target_include_directories(islwe_tests PRIVATE "${CMAKE_SOURCE_DIR}/apps/islwe_game")
+target_compile_definitions(islwe_tests PRIVATE
+    ISLWE_TEST_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures"
+)
 if(NOT ISLWE_HEADLESS_ONLY)
     target_link_libraries(islwe_tests PRIVATE ISLWE::render_vk ISLWE::debug_deck)
     target_compile_definitions(islwe_tests PRIVATE
