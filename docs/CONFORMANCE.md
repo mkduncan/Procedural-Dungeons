@@ -31,7 +31,7 @@ This ledger tracks implementation and verification conformance of the repository
 | `§1.3` | §1.3 | Determinism Classes, Operating Profiles, and Hardware Capability Tiers | Pending M2–M3 `ISLWE-MONO-SPEC-3.0.3` implementation & CI gate | `open` |
 | `§1.4` | §1.4 | Two-Ring Dependency Architecture & Pinned 11-Library Lock Policy | Ring-0 (`v2.3.3` baseline) complete; Ring-1 11-library `third_party.lock.toml` begins with `zstd` in `3.0.0` | `open` |
 | `§2.1` | §2.1 | Compiler, Floating-Point, and Sanitizer Discipline | Pending M2–M3 `ISLWE-MONO-SPEC-3.0.3` implementation & CI gate | `open` |
-| `§2.2` | §2.2 | Required 18-Target Acyclic Library & Application DAG | Currently `19`-target `islwe_*` graph (`2.3.3`); migrating to `18`-target `libs/L*` + `apps/islwe_*` DAG in M2 | `open` |
+| `§2.2` | §2.2 | Required 18-Target Acyclic Library & Application DAG | Directory layout `libs/L0_core`–`libs/L8_runtime` & `apps/islwe_*` + `#include` `VerifyLayering.cmake` landed in M2; `18`-target merge & `L6_audio_sofa`/`third_party/` open for M3 | `open` |
 | `§2.3` | §2.3 | Build Configurations, Offline SPIR-V Compilation & Deterministic Table Codegen | Pending M2–M3 `ISLWE-MONO-SPEC-3.0.3` implementation & CI gate | `open` |
 | `§3.1` | §3.1 | Core Status, Error, Identity, and `120 kHz` Chronology (`namespace islwe`) | Pending M2–M3 `ISLWE-MONO-SPEC-3.0.3` implementation & CI gate | `open` |
 | `§3.2` | §3.2 | Checked 64/128/256-Bit Arithmetic, Exact Integer Roots & Floor Division | `v2.3.3` checks 64/128-bit arithmetic + `orient3d_mm`; `256`-bit `L1_math` unification opens in M2 Phase 1 | `open` |

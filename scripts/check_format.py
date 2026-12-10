@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 CPP_EXTS = {".cpp", ".hpp", ".h"}
-ALLOWED_ROOTS = ("islwe_", "apps/", "tests/")
+ALLOWED_ROOTS = ("libs/", "apps/", "tests/")
 
 
 def collect_files(repo_root: pathlib.Path) -> list[pathlib.Path]:

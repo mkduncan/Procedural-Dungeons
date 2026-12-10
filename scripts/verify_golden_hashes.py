@@ -52,9 +52,9 @@ def run_json(cmd: list[str]) -> dict:
 
 def collect_hashes(build_dir: Path, *, headless_only: bool) -> dict:
     ext = ".exe" if os.name == "nt" else ""
-    headless = build_dir / "apps" / "headless" / f"islwe_headless{ext}"
-    game = build_dir / "apps" / "game" / f"islwe_game{ext}"
-    bench = build_dir / "apps" / "bench" / f"islwe_bench{ext}"
+    headless = build_dir / "apps" / "islwe_headless" / f"islwe_headless{ext}"
+    game = build_dir / "apps" / "islwe_game" / f"islwe_game{ext}"
+    bench = build_dir / "apps" / "islwe_bench" / f"islwe_bench{ext}"
 
     if not headless.exists():
         raise RuntimeError(f"Missing required binary: {headless}")

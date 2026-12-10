@@ -110,8 +110,8 @@ jobs:
             '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
           )
           foreach ($e in @(
-            "build\release\apps\game\islwe_game.exe",
-            "build\release\apps\headless\islwe_headless.exe"
+            "build\release\apps\islwe_game\islwe_game.exe",
+            "build\release\apps\islwe_headless\islwe_headless.exe"
           )) {
             Write-Host "=== DLL imports for $e ==="
             $out = dumpbin /dependents $e
@@ -142,14 +142,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\docs" | Out-Null
 
           $exes = @(
-            "build\release\apps\game\islwe_game.exe",
-            "build\release\apps\showcase\islwe_showcase.exe",
-            "build\release\apps\editor\islwe_editor.exe",
-            "build\release\apps\headless\islwe_headless.exe",
-            "build\release\apps\worldtool\islwe_worldtool.exe",
-            "build\release\apps\mediagen\islwe_mediagen.exe",
-            "build\release\apps\assetc\islwe_assetc.exe",
-            "build\release\apps\bench\islwe_bench.exe"
+            "build\release\apps\islwe_game\islwe_game.exe",
+            "build\release\apps\islwe_showcase\islwe_showcase.exe",
+            "build\release\apps\islwe_editor\islwe_editor.exe",
+            "build\release\apps\islwe_headless\islwe_headless.exe",
+            "build\release\apps\islwe_worldtool\islwe_worldtool.exe",
+            "build\release\apps\islwe_mediagen\islwe_mediagen.exe",
+            "build\release\apps\islwe_assetc\islwe_assetc.exe",
+            "build\release\apps\islwe_bench\islwe_bench.exe"
           )
           foreach ($e in $exes) {
             $vout = & $e --version
@@ -252,7 +252,7 @@ jobs:
           cmake --build build/release-verify --target islwe_headless islwe_game islwe_bench
           python3 scripts/verify_golden_hashes.py --build-dir build/release-verify --dump /tmp/linux_hashes_2.json
           diff -u /tmp/linux_hashes_1.json /tmp/linux_hashes_2.json
-          for rel in apps/headless/islwe_headless apps/game/islwe_game apps/bench/islwe_bench; do
+          for rel in apps/islwe_headless/islwe_headless apps/islwe_game/islwe_game apps/islwe_bench/islwe_bench; do
             h1="$(sha256sum "build/release/$rel" | awk '{print $1}')"
             h2="$(sha256sum "build/release-verify/$rel" | awk '{print $1}')"
             echo "$rel: build1=$h1 build2=$h2"

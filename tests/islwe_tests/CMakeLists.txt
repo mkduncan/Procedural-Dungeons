@@ -9,7 +9,7 @@ set(ISLWE_TEST_SOURCES
     gate_7_media_audio_voice_bidi.cpp
 )
 if(NOT ISLWE_HEADLESS_ONLY)
-    list(APPEND ISLWE_TEST_SOURCES gate_8_vulkan_renders.cpp ../../apps/game/game_settings.cpp)
+    list(APPEND ISLWE_TEST_SOURCES gate_8_vulkan_renders.cpp ../../apps/islwe_game/game_settings.cpp)
 endif()
 
 add_executable(islwe_tests ${ISLWE_TEST_SOURCES})
@@ -33,8 +33,9 @@ target_link_libraries(islwe_tests PRIVATE
     ISLWE::platform
     ISLWE::release_support
     ISLWE::tools_common
-    ISLWE::infinite_streamer
+    ISLWE::runtime
 )
+target_include_directories(islwe_tests PRIVATE "${CMAKE_SOURCE_DIR}/apps/islwe_game")
 if(NOT ISLWE_HEADLESS_ONLY)
     target_link_libraries(islwe_tests PRIVATE ISLWE::render_vk ISLWE::debug_deck)
     target_compile_definitions(islwe_tests PRIVATE
