@@ -72,8 +72,8 @@ def count_part13_recipes(repo_root: Path) -> int:
     return len(re.findall(r"\{\s*AssetFamily::\w+\s*,", block))
 
 
-def parse_spec_headings(repo_root: Path) -> set[str]:
-    spec = (repo_root / "SPECIFICATION.md").read_text(encoding="utf-8")
+def parse_spec_headings(spec_path: Path) -> set[str]:
+    spec = spec_path.read_text(encoding="utf-8")
     headings: set[str] = set()
     for line in spec.splitlines():
         m = re.match(r"^#{1,4}\s+(.*)$", line)
@@ -90,7 +90,14 @@ def parse_spec_headings(repo_root: Path) -> set[str]:
 
 
 def verify_spec_citations(repo_root: Path) -> tuple[int, list[str]]:
-    headings = parse_spec_headings(repo_root)
+    headings = parse_spec_headings(repo_root / "SPECIFICATION.md")
+    draft_spec = repo_root / "SPECIFICATION-3.0.3.md"
+    draft_headings = parse_spec_headings(draft_spec) if draft_spec.is_file() else headings
+    ignored_root_files = {
+        "SESSION_STATE.md",
+        "islwe_monolithic_specification_v3_0_2.md",
+        "UPG_ISLWE_Monolithic_Specification_v2.2.1.md",
+    }
     errors: list[str] = []
     total_cites = 0
     exts = {".cpp", ".hpp", ".h", ".c", ".md", ".cmake", ".py", ".txt"}
@@ -98,16 +105,17 @@ def verify_spec_citations(repo_root: Path) -> tuple[int, list[str]]:
         if not path.is_file():
             continue
         rel = path.relative_to(repo_root).as_posix()
-        if rel.startswith(("build/", ".git/", "docs/images/")):
+        if rel.startswith(("build/", ".git/", "docs/images/")) or rel in ignored_root_files:
             continue
         if path.suffix.lower() not in exts:
             continue
+        active_headings = draft_headings if rel == "SPECIFICATION-3.0.3.md" else headings
         text = path.read_text(encoding="utf-8", errors="replace")
         for idx, line in enumerate(text.splitlines(), start=1):
             for m in SPEC_CITE_RE.finditer(line):
                 sec = m.group(1)
                 total_cites += 1
-                if sec not in headings:
+                if sec not in active_headings:
                     errors.append(f"{rel}:{idx}: unresolved specification citation §{sec}")
     return total_cites, errors
 
