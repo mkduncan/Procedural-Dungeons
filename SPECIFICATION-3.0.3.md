@@ -42,6 +42,11 @@
   2. **Navigation, HRTF, Debug UI & Replay Definitions (§12.3.1, §15.2.2, §15.5.1, §16.1.5):** Froze `RecastReferenceProfileV3` multi-layer `256 mm` cell / `1,800 mm` humanoid / `512 mm` sparse-3D parameters (§12.3.1); defined the build-time 72-direction spherical-head-and-pinna HRTF table generator (`6` elevations × `12` azimuths, Woodworth ITD, Brown-Duda head shadow, pinna notch/rolloff, 512-FFT minimum-phase 256-tap FIR in §15.2.2); specified dev-only `ImmediateDeck` (`L7_tools_common` only in §15.5.1); and defined `ISLWE-REPLAY-V3` canonical JSON + unkeyed BLAKE3 checksum container with `120 kHz` `fixed_step_ticks` (§16.1.5).
   3. **Canonical Algorithm Contract Registry (§11.4, §16.6):** Expanded `ALG-PERCEPTION-VISION-v3`, `ALG-PERCEPTION-HEARING-v3`, and `ALG-PERCEPTION-CHEMICAL-v3` explicitly in §11.4 and published §16.6 closing inputs, outputs, constants, canonical tie-break keys, and Philox RNG domain tags for all `36` `ALG-*-v3` algorithms.
   4. **Appendices Updated:** Linked all new sections in Appendix A and closed `OB-02` in Appendix B (leaving only `OB-03`).
+- **`3.0.3` (Item 5 — External Inputs Closed, Exhaustive Appendix A & Empty Appendix B):**
+  1. **Ring-1 Pin Policy & Lock Schema (§1.4.1):** Defined newest-stable-upstream-release pin policy at vendoring time, the complete `third_party/third_party.lock.toml` schema (`[[dependency]]`, `[[build_tool]]`, `[[data_asset]]`), offline configure-time `VerifyDependencyLock.cmake` BLAKE3/SHA-256 verification, and honest public dependency disclosure transition starting at `3.0.0`.
+  2. **Build-Tool Shader Compiler Lock (§2.3.1):** Pinned offline GLSL 460 -> SPIR-V 1.6 compiler (`glslangValidator` / `glslc`) by version and SHA-256 (`LunarG Vulkan SDK 1.4.363.1` on Windows x64 + host `glslang-tools` package lock on Linux) with mandatory zero runtime linkage.
+  3. **CMUdict G2P/Lexicon, Unicode 16.0.0 UCD & OFL Font Subsets (§15.4.1, §15.4.2, §15.5.2):** Pinned `cmusphinx/cmudict` (`BSD-2-Clause`) to replace the `744`-entry bootstrap lexicon in Phase 9; pinned Unicode 16.0.0 UCD files (`Unicode-3.0`) including verified `BidiTest.txt` / `BidiCharacterTest.txt` SHA-256 digests and `NormalizationTest.txt`; and specified deterministic embedded **Noto Sans** and **Noto Naskh Arabic** (`OFL-1.1`) glyph subsets under `assets/fonts/`.
+  4. **Appendix A Exhaustive Closure & Empty Appendix B:** Replaced the Appendix A summary table with Table A.1 (all 97 numbered headings of prior `SPECIFICATION.md`) and Table A.2 (all 4 Parts, sections `0`–`98`, and Appendices `A`–`KQ` of `v2.2.1`); removed `OB-03`, leaving Appendix B empty (`0` open items).
 
 ---
 
@@ -177,6 +182,54 @@ Only the following **11 source-vendored, statically linked, permissively license
 - **Explicit Exclusions:** `raylib`, `Dear ImGui`, `ICU4C`, `EnTT`, `Shewchuk predicates.c`, `LZ4`, `CGAL`, `FFmpeg`, `CUDA`/`OptiX`, and runtime scripting interpreters are **prohibited**.
 - **`third_party/third_party.lock.toml` Schema:** Every vendored Ring-1 dependency entry `MUST` record `{ name, spdx_license, upstream_url, git_commit_sha1_40, source_tree_blake3_256, license_file_blake3_256, cmake_options[] }`, verified offline at configure time by `cmake/VerifyDependencyLock.cmake`.
 
+### 1.4.1 Ring-1 Pin Policy, `third_party.lock.toml` Schema & Offline Lock Verification
+
+1. **Vendoring & Pin Rule:** Each Ring-1 dependency in §1.4 (and any enabled optional extension) is vendored into `third_party/vendor/<vendor_subdir>/` **in the first §16.5 implementation phase that requires it** (`zstd` first in Phase 2 / release `3.0.0`), pinned strictly to the **newest stable upstream release tag/commit at or above the stated §1.4 version floor** at the time of vendoring. Floating branch refs, unpinned Git submodules, configure-time `FetchContent`/network downloads (`MANIFOLD_DOWNLOADS=ON`), and copyleft or non-commercial transitive dependencies are prohibited.
+2. **Complete `third_party/third_party.lock.toml` Schema:** All vendored libraries, pinned offline build tools, and external data tables/fonts `MUST` appear in `third_party/third_party.lock.toml` under these three typed table arrays:
+
+```toml
+schema_version = 1
+
+[[dependency]]
+name                  = "zstd"
+spdx_license          = "BSD-3-Clause"
+upstream_url          = "https://github.com/facebook/zstd"
+upstream_version      = "1.5.7"
+git_commit_sha1_40    = "<40-hex commit SHA-1 recorded at vendoring>"
+vendor_subdir         = "zstd"
+license_file          = "third_party/vendor/zstd/LICENSE"
+license_file_sha256   = "<64-hex SHA-256>"
+source_tree_blake3_256 = "<64-hex deterministic sorted-path BLAKE3>"
+first_phase           = 2
+adapter_owner         = "L4_persistence"
+cmake_options         = ["-DZSTD_BUILD_PROGRAMS=OFF", "-DZSTD_BUILD_SHARED=OFF", "-DZSTD_LEGACY_SUPPORT=OFF"]
+
+[[build_tool]]
+name                      = "glslangValidator"
+role                      = "offline_spirv_compiler"
+executable                = "glslangValidator"
+version_string            = "1.4.363.1"
+platform                  = "windows-x64"
+sdk_or_package_version    = "LunarG Vulkan SDK 1.4.363.1"
+binary_or_installer_sha256 = "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+linked_at_runtime         = false
+
+[[data_asset]]
+name                     = "ucd-16.0.0"
+category                 = "unicode_ucd"
+spdx_license             = "Unicode-3.0"
+upstream_url             = "https://www.unicode.org/Public/16.0.0/ucd/"
+upstream_version_or_commit = "16.0.0"
+repo_path                = "third_party/data/ucd-16.0.0"
+license_file             = "third_party/data/ucd-16.0.0/UNICODE-3.0-LICENSE.txt"
+sha256                   = "<64-hex deterministic manifest SHA-256>"
+```
+
+3. **Offline Verification (`cmake/VerifyDependencyLock.cmake` & `THIRD_PARTY_NOTICES.md`):**
+   - Computes sorted POSIX relative path + file-byte `BLAKE3-256` across each active `third_party/vendor/<vendor_subdir>/` and SHA-256 across each `license_file` and `[[data_asset]]`. Any digest mismatch, undeclared vendor directory, or `linked_at_runtime != false` build tool fails CMake configure offline.
+   - `third_party/THIRD_PARTY_NOTICES.md` mirrors every locked `[[dependency]]` and `[[data_asset]]` with its verbatim upstream copyright notice and SPDX licence text.
+   - Public dependency claims follow actual repository state: prior to Phase 2 (`3.0.0`) vendoring `zstd`, `third_party/vendor/` remains empty; from `3.0.0` onward, `README.md` and release notes explicitly list the vendored Ring-1 libraries active in that release.
+
 ---
 
 # Part 2 — Acyclic Repository Graph, CMake Build & Offline SPIR-V/Table Codegen
@@ -261,6 +314,13 @@ islwe/
 - **Required CMake Configurations:** `Debug`, `Dev`, `Release`, `Determinism` (`/fp:strict` / `-ffp-contract=off`, `/WX` / `-Werror`, runtime determinism hash assertions enabled), and `Sanitize`.
 - **Offline SPIR-V Compilation (`cmake/CompileSpirvHeader.cmake`):** Compiles every GLSL 460 compute, vertex, fragment, and ray-query shader offline using the pinned `glslangValidator` / `glslc` (`--target-env vulkan1.3`), validates the binary and descriptor bindings against Part 14 layout manifests, and emits `constexpr std::uint32_t kSpirv_<Name>[]` headers. The runtime `MUST NEVER` require a runtime shader compiler.
 - **Deterministic Build-Time Lookup Tables (`cmake/GenerateLookupTables.cmake`):** Compiles and runs a host-C++23 generator (`islwe_tablegen`) during build to deterministically emit `constexpr` tables for Marching-Cubes/Dual-Contouring edge-component masks, 64-sample Halton/Sobol Owen-scrambled blue-noise tiles, 72-direction spherical-head-and-pinna default HRTF FIR taps, and base English ARPAbet G2P FST arcs.
+
+### 2.3.1 Offline Build-Tool Shader Compiler Lock (`glslangValidator` / `glslc`)
+
+The GLSL 460-to-SPIR-V compiler is strictly an **offline build tool** (`linked_at_runtime = false`) recorded by version and SHA-256 under `[[build_tool]]` in `third_party/third_party.lock.toml` and `build_manifest.json`:
+
+- **Pinned Toolchains:** Windows x64 builds pin `glslangValidator` from LunarG Vulkan SDK **`1.4.363.1`** (`installer SHA-256 c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a`, verifying `glslangValidator --version` before compile); Linux x64/ARM64 builds pin host `glslang-tools` (`glslangValidator` or `glslc` package version + binary SHA-256 recorded in the lockfile and CI provenance artifact).
+- **Invocation & Zero Runtime Coupling:** `cmake/CompileSpirvHeader.cmake` invokes the offline compiler with `-V --target-env vulkan1.3 --quiet` (stripping source paths so generated `constexpr std::uint32_t kSpirv_<Name>[]` byte arrays are byte-identical across build directories), validates SPIR-V magic `0x07230203` + descriptor bindings, and fails configure/release packaging (`dumpbin`/`ldd` checks) if any runtime target links `glslang` or `shaderc`.
 
 ---
 
@@ -2052,8 +2112,16 @@ Dynamic-programming voice-leading & Bjorklund Euclidean rhythm composer across c
 - **Formant & Bandwidth Table (`canonical_klatt_formant_table`, Hz `[F1, B1, F2, B2, F3, B3]`):**
   `AA:(720,92, 1090,105, 2440,145)` | `AE:(655,88, 1720,112, 2410,145)` | `AH:(590,88, 1220,108, 2390,145)` | `AO:(565,88, 845,95, 2410,145)` | `EH:(530,84, 1840,114, 2480,145)` | `ER:(480,88, 1345,108, 1685,132)` | `EY:(diphthong EH->IY)` | `IH:(395,80, 1985,114, 2555,150)` | `IY:(285,74, 2295,114, 3010,158)` | `OW:(diphthong AO->UW)` | `UW:(315,78, 870,94, 2240,135)` | `L:(365,88, 1060,115, 2660,155)` | `R:(415,88, 1280,115, 1625,138)` | `M:(260,110, 980,150, 2250,175)` | `N:(270,110, 1680,155, 2530,180)`. Plus parallel frication (`2,200–5,800 Hz`, 3-band bank `2,400 / 3,250 / 5,150 Hz`) and `25 ms` (`1,200`-sample) stop closure + burst (`P/T/K/B/D/G`) and `28 ms` intervocalic alveolar flapping (`[ɾ]`).
 - **Fixed-Point Cascade & Lip Radiation (`<cmath>`-free):** Vocal-tract scaled `F4 = 3480/215`, `F5 = 4150/280`, pre-cascade chest `r_chest = 165/130`, nasal branch `r_np = 270/105` and `z_nz = 465/175`. `CascadeResonatorQ16` derives pure-integer `Q30` Taylor `exp_neg_q30_small`/`cos_q30_small` -> `Q28` (`a_q28 = 2^28 - b1_q28 + r2_q28`) -> `Q24` difference state while guaranteeing public `Q16.16` unity-DC `a_q16 + b1_q16 - r2_q16 == 65536`, followed by `y_out[n] = y_5[n] - mul_q16(62915LL, y_5[n-1])`.
-- **Bootstrap Stress Lexicon (`744` Entries):** Existing Ring-0 code embeds a `744`-entry English ARPAbet stress lexicon (**provenance unconfirmed**) paired with morphological prefix/suffix rules; Phase 9 replaces/expands the lexicon via the pinned CMUdict source (item 5 external input).
+- **Bootstrap Stress Lexicon (`744` Entries):** Existing Ring-0 code embeds a `744`-entry English ARPAbet stress lexicon (**provenance unconfirmed**) paired with morphological prefix/suffix rules; Phase 9 replaces and expands the lexicon via the pinned CMUdict source defined in §15.4.2.
 3. **Optional Local Edge-LLM Surface Prose (`ISLWE_ENABLE_EDGE_LLM=ON`):** Confined strictly to read-only `Kappa_a`/`DocumentPlan` surface phrasing (`IGenerativeTextProvider`). Never mutates authoritative channels; validated against named-entity/date/number hallucination checks; immediately falls back to deterministic cultural grammar templates on timeout or absence; and once exposed to the player, persists its exact UTF-8 bytes as a `CommittedSurface` record so books never rewrite themselves on reload.
+
+### 15.4.2 Pinned CMUdict G2P & Stress Lexicon Source (`third_party/data/cmudict/`, Phase 9)
+
+To replace the provisional `744`-entry Ring-0 bootstrap table cleanly with fully traced licensing and full-vocabulary coverage:
+
+- **Canonical Source & Licence:** Phase 9 commits the pinned upstream release/commit of **`cmusphinx/cmudict`** (`https://github.com/cmusphinx/cmudict`, newest stable master commit at Phase 9 integration) under `third_party/data/cmudict/` alongside its verbatim **`BSD-2-Clause` `LICENSE`** file, listed in `third_party/third_party.lock.toml` (`[[data_asset]]`) and `third_party/THIRD_PARTY_NOTICES.md` with exact UTF-8 `SHA-256`.
+- **Offline Lexicon & WFST G2P Compilation:** `islwe_tablegen` / `islwe_assetc compile-fst` parses canonical CMUdict 39-phoneme ARPAbet entries with lexical stress markers (`0` unstressed, `1` primary, `2` secondary), strips alternative-variant suffixes only by explicit ordinal rule, emits a minimal perfect-hash / sorted prefix lookup table (`<= 4.5 MiB` packed) plus a deterministic rule/WFST fallback (`CompiledFstV1`) trained purely offline on CMUdict grapheme-to-phoneme alignments for out-of-vocabulary proper nouns and newly coined compound delver words (`>= 99%` accuracy on the frozen curated pronunciation corpus).
+- **Determinism Invariant:** Lexicon compilation uses zero host locale calls; identical CMUdict input bytes yield bit-identical `CompiledFstV1` blobs across Windows x64, Linux x64, and Linux ARM64.
 
 ## 15.5 Crisp Multi-Script Vector Bidi Typography & Commercial UX (`L6_text`, `HudCanvas`)
 
@@ -2088,6 +2156,26 @@ public:
 ```
 
 - **State & Layout Determinism Rules:** `begin_frame` resets widget ID counter `next_id_ = 1`, stores cursor `(mx_, my_, lmb_down_, lmb_pressed_)`, and clears `active_id_ = 0` whenever `!lmb_down_`. `slider_float`/`slider_int` latch `active_id_` on press inside widget bounds and map `(mx_ - track_x) / width` clamped to `[min_v, max_v]` cleanly on subsequent frames even if the cursor exits the track rect while `lmb_down_ == true`. All controls advance cursor `(cur_x_, cur_y_)` in deterministic widget-call order and honor `same_line(spacing)` for horizontal grouping.
+
+### 15.5.2 Pinned Unicode 16.0.0 UCD Data & Embedded OFL-1.1 Noto Font Subsets (`L6_text`)
+
+1. **Unicode 16.0.0 Character Database (`third_party/data/ucd-16.0.0/`, `Unicode-3.0` Licence):**
+   - Phase 9 commits pinned Unicode **`16.0.0`** UCD tables under `third_party/data/ucd-16.0.0/` together with `UNICODE-3.0-LICENSE.txt`, recorded under `[[data_asset]]` in `third_party/third_party.lock.toml` and `third_party/THIRD_PARTY_NOTICES.md`.
+   - **Codegen Inputs (`islwe_tablegen` $\to$ packed compact trie tables in `L6_text`):** `UnicodeData.txt`, `DerivedNormalizationProps.txt`, `CompositionExclusions.txt`, `DerivedBidiClass.txt`, `BidiBrackets.txt`, and `BidiMirroring.txt` (enabling first-party UTF-8 NFC normalization and full UAX #9 `P1–P3`, `X1–X10` incl. isolate embeddings, `W1–W7`, `N0–N2`, `I1–I2`, `L1–L4` across all assigned Unicode code points without linking `ICU4C`).
+   - **Mandatory Conformance Test Vectors:** CI `islwe_tests` Gate 4 executes against the official Unicode `16.0.0` vectors (`100%` pass required once Phase 9 compiles the full UCD tables into `L6_text`; pre-Phase-9 `2.3.x` builds remain scoped to their documented script repertoire):
+     - `BidiTest.txt` (Unicode 16.0.0, `770,241` vectors, `SHA-256 93e5eb9d88ca89dcf895f5576486a3363762ad2aa8f2db2fa56fe60cb82b9520`);
+     - `BidiCharacterTest.txt` (Unicode 16.0.0, `91,707` vectors, `SHA-256 d04a51a90052dcd71c4e91ee5b3a9d973ee35c12406b5a99875ac8163c8f2804`);
+     - `NormalizationTest.txt` (Unicode 16.0.0 NFC invariant assertions, SHA-256 locked on Phase 9 commit).
+
+2. **Embedded SIL Open Font License (`OFL-1.1`) Glyph Subsets (`assets/fonts/`):**
+   - Runtime text shaping `MUST NOT` depend on host OS system fonts. Phase 9 commits deterministic binary font subsets + verbatim `assets/fonts/OFL-1.1-LICENSE.txt` locked via SHA-256 in `third_party/third_party.lock.toml` (`[[data_asset]]`) and embedded into read-only `L6_text` memory buffers:
+
+| Font Family (`assets/fonts/`) | SPDX Licence | Required Unicode Coverage Ranges | Mandatory OpenType Tables & Size Ceiling |
+|---|---|---|---|
+| `NotoSans-Regular.ttf`, `NotoSans-Bold.ttf` | `OFL-1.1` | Basic Latin & Latin-1 (`U+0020–U+00FF`), Latin Ext-A/B (`U+0100–U+024F`), Combining Diacritics (`U+0300–U+036F`), Greek & Cyrillic (`U+0370–U+052F`), Latin Ext Additional (`U+1E00–U+1EFF`), General Punctuation/Currency/Arrows/Operators/Geometric (`U+2000–U+20CF`, `U+2190–U+22FF`, `U+25A0–U+25FF`) | `cmap, head, hhea, hmtx, maxp, name, OS/2, post, glyf, loca` + `GSUB/GPOS` (`ccmp, liga, kern, mark, mkmk`); `<= 384 KiB` combined |
+| `NotoNaskhArabic-Regular.ttf`, `NotoNaskhArabic-Bold.ttf` | `OFL-1.1` | Arabic (`U+0600–U+06FF`), Arabic Supplement (`U+0750–U+077F`), Arabic Ext-A (`U+08A0–U+08FF`), Presentation Forms-A/B (`U+FB50–U+FDFF`, `U+FE70–U+FEFF`), plus ASCII digits/punctuation (`U+0020–U+007E`) | Full Arabic positional & ligature GSUB/GPOS (`ccmp, init, medi, fina, isol, rlig, calt, liga, curs, kern, mark, mkmk`); `<= 256 KiB` combined |
+
+   - Any glyph missing after NFC normalization selects the explicit `.notdef` tofu box of the subset font (`U+FFFD` replacement marker), never falling back silently to `5×7` bitmap strokes during normal UI operation.
 
 ## 15.6 Platform Windowing, Input Mapping & Audio Device Contracts (`L6_platform`)
 
@@ -2549,37 +2637,107 @@ Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0.3` `M
 
 # Appendix A — Supersession Map
 
-This map links every normative area of the prior specifications (`SPECIFICATION.md` v2.x and `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`) to `ISLWE-MONO-SPEC-3.0.3` (or marks retired areas with reason). Complete section-by-section mapping is finalized across M1 Items 3–5 prior to swapping `SPECIFICATION.md`.
+This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.3`)** and **every major part/appendix area of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`** to its exact `ISLWE-MONO-SPEC-3.0.3` target section (or explicitly records its retirement with rationale).
 
-| Prior Spec Area | Prior Reference | `3.0.3` Target Section / Disposition | Notes / Status |
-|---|---|---|---|
-| Product Vision, Normative Keywords, Core Axioms, Dependency Policy | v2 Part 1 (`1.1`–`1.4`), v2.2.1 `1`–`2` | §1.1, §1.2, §1.3, §1.4 | Superseded by Two-Ring policy and 4-stage claim ladder |
-| Compiler/FP Discipline, Repo DAG, Build & Codegen | v2 Part 2 (`2.1`–`2.3`), v2.2.1 `3`, `69` | §2.1, §2.2, §2.3 | Superseded by 18-target `libs/L*` DAG |
-| Foundational Math, Crypto, Philox, Spatial Grid, Noise, JSON | v2 Part 3 (`3.1`–`3.8`), v2.2.1 `4`–`6` | §3.1–§3.6 (incl. §3.3.1, §3.5.1, §3.6.1, §3.6.2) | Gate 1 KAT vectors, position norm, noise salts & UTF-8/JSON closed in Item 3 |
-| Signed Distance Fields, Sparse Bricks, 6-Face QEF Mesher | v2 Part 4 (`4.1`–`4.4`), v2.2.1 `13` | §1.2 (Sign/Floor), §7.1–§7.4 | Sign inverted to solid-negative ($D < 0$); streamer + `ChunkPlan` in §7.4 |
-| 23-Channel State Model, Tick Barrier, Proposals, `UPGX` | v2 Part 5 (`5.1`–`5.2`), v2.2.1 `7`–`8` | §4.1–§4.2 (incl. §4.2.1, §4.2.2) | Proposal sort key & `WorldEvent` catalog closed in Item 3 |
-| Geology, 12 Lithologies, Faults, Ore Genesis | v2 Part 6 (`6.1`–`6.4`), v2.2.1 `10` | §5.1–§5.3 (incl. §5.3.1) | 6-model ore lattice, probabilities & grades closed in Item 3 |
-| Speleogenesis, Weaving, Spanning Lattice, Speleothems | v2 Part 7 (`7.1`–`7.4`), v2.2.1 `11` | §6.1–§6.3 (incl. §6.1.1, §6.2.1, §6.2.2) | Cave cost, 9-process precedence, `CaveSkeleton`, `VerticalMorphologyProfile`, & `ALG-*` closed in Items 3–4 |
-| Conserved Hydrology, Gas, Safety Lamp, Fire, Hoek-Brown | v2 Part 8 (`8.1`–`8.3`), v2.2.1 `12` | §8.1–§8.2, §9.1–§9.3 (incl. §9.2.1, §9.3.1, §9.3.2) | `F3` presentation-only; fire, Hoek-Brown & `PhysicsSemanticCommit` closed in Items 3–4 |
-| Constructed Spaces, Dungeons, Mines, Cities | v2 Part 9 (`9.1`–`9.3`), v2.2.1 `14`, `17`–`18` | §10.1–§10.3 (incl. §10.1.1, §10.2.1), §16.6 | `MotifDefinition`, dungeon BSP/softlock bounds & `ALG-*` contracts closed in Items 3–4 |
-| History, Ecology, Economy, Sensory AI, Realization | v2 Part 10 (`10.1`–`10.5`), v2.2.1 `15`–`16`, `19`–`23` | §11.1–§11.4 (incl. §11.4.1), §16.6 | Clock drivers, catch-up & all `ALG-*` contracts closed in Items 3–4 |
-| Locomotion, Combat, Rigid Dynamics, 3D Navigation | v2 Part 11 (`11.1`–`11.3`), v2.2.1 `24`–`29`, `49`–`50` | §12 (§12.1–§12.3, incl. §12.3.1), §16.6 | `RecastReferenceProfileV3` & `ALG-NAV-*`/`ALG-CROWD-ORCA-v3` closed in Item 4 |
-| `.islwe` V2 Container, `LzBlock`, Crash Recovery, Replay | v2 Part 12 (`12.1`–`12.2`), v2.2.1 `38`, `61`, `72` | §16.1 (incl. §16.1.1–§16.1.5) | V3 container, frozen `2.3.3` V2 migration bundle, & `ISLWE-REPLAY-V3` closed in Item 4 |
-| Procedural 3D Assets & Coupled PBR Materials | v2 Part 13 (`13.1`–`13.3`), v2.2.1 `39`–`40` | §13.1–§13.2, §16.6 | 27+1 baseline recipes (`Echo Stalker` 28th), `BC7` SVT, & `ALG-ASSET-*`/`ALG-PBR-*` closed |
-| 48 kHz Physical Audio, FDN, Music, Klatt, Bidi Text | v2 Part 14 (`14.1`–`14.5`), v2.2.1 `34`, `91`–`92` | §15.1–§15.5 (incl. §15.1.1–§15.5.1), §16.6 | Formulas, Klatt table, 72-dir HRTF model & `ImmediateDeck` closed (Item 4); UCD/CMUdict/Noto (Item 5) |
-| Asynchronous Streamer, Floating Origin, `ChunkPlan` | v2 Part 15 (`15.1`–`15.4`), v2.2.1 `35` | §3.5.1, §7.4 | Residency shells, `StreamDirector`, and `ChunkPlan` SDF closed in Item 3 |
-| Vulkan 1.3 GGX Renderer, Shaders, HUD | v2 Part 16 (`16.1`–`16.4`), v2.2.1 `30`, `48` | §14.1–§14.5, §15.5, §15.5.1, §16.6 | Descriptor table, shader, `ImmediateDeck`, & `ALG-RENDER-BRDF-GGX-v3` closed in Items 2 & 4 |
-| Platform, Audio Device, Loopback QA, Apps, Security, KATs | v2 Parts 17–20, v2.2.1 `32`, `74`–`83`, `94`, Appendices JQ–KB | §15.6, §16.1.5, §16.2–§16.6 | Platform/audio, loopback QA, CLI, budgets, `ISLWE-REPLAY-V3` & all `36` `ALG-*` contracts closed in Items 3–4 |
-| Legacy Preview3D raylib/ImGui debug viewer & v1.x Appendices | v2.2.1 `31`, historical 561-entry appendices | Retired | Prohibited by §1.4 explicit exclusions; replaced by Vulkan showcase/editor |
+## A.1 Complete Section-by-Section Map of Prior `SPECIFICATION.md` (`v2.3.3`, All 97 Numbered Headings)
+
+*(Prior v2 section numbers are shown without `§` so automated citation validation checks exclusively against `3.0.3` headings.)*
+
+| Prior `v2` Heading | Prior Topic | `3.0.3` Disposition |
+|---|---|---|
+| `1.1` | Product Definition | §1.1 (expanded with Flat-Authority governance & 4-stage claim ladder) |
+| `1.2` | Self-Contained Normative Keywords | §1.1–§1.2, §1.4 (keyword semantics retained; dependency table moved to Ring 0 / Ring 1) |
+| `1.3` | Non-Negotiable Architectural Axioms | §1.1–§1.4 (core axioms retained; `Binary32` exclusion and `ImmediateDeck` isolation enforced) |
+| `2.1` | Compiler & Floating-Point Determinism Discipline | §2.1 |
+| `2.2` | Required Directory Tree and Acyclic Library DAG | §2.2 (restructured into `libs/L0_core`..`L8_runtime` & `apps/islwe_*` 18-target DAG) |
+| `2.3` | CMake Build & Portable SPIR-V Header Embedding | §2.3, §2.3.1 (adds pinned build-tool shader compiler lock & `islwe_tablegen`) |
+| `3.1` | Core Status, Error, Cancellation, Job Pool, Identity Types | §3.1 (`14`-value `FailureKind`, `120 kHz` `WorldTime`, `1–64` worker `JobSystem`) |
+| `3.2` | Checked 64/128-Bit Arithmetic, Roots, Floor Division | §3.2 |
+| `3.3` | Fixed-Point `Q16.16` & Deterministic Transcendentals | §3.3, §3.3.1 (adds §3.3.1 Gate 1 KAT vectors incl. `INT64_MIN`) |
+| `3.4`, `3.4.1`, `3.4.2` | Cryptographic & Checksum Primitives (`CRC-32C`, `BLAKE3-256`) | §3.4, §3.4.1, §3.4.2 |
+| `3.5` | Master Seed Derivation and `Philox-4x32-10` | §3.4.3 (`u64` counter ordinal for V3; `u32` preserved for frozen V2 replay/migration) |
+| `3.6` | Unbounded 3D Spatial Hierarchy & Origin Rebasing | §3.5, §3.5.1 |
+| `3.7` | Multi-Scale 3D Lattice Noise, Worley & Exact Predicates | §3.6, §3.6.1 |
+| `3.8` | UTF-8 Validation, Canonical JSON & Config Stack | §3.6.2 (extended config schema with disjoint hashes) |
+| `4.1` | SDF Coordinate Frame, Sign & Scoped Floor Rule | §1.2, §7.1 (**sign inverted** to solid-negative $D < 0$, void background $+16{,}384$, normal $+\nabla D$) |
+| `4.2` | Authoritative `SdfGraph` DAG and Conservative Pruning | §7.1 (prefiltered parallel-transport `SweepSegFrame` + Lipschitz bounds) |
+| `4.3` | Sparse Volumetric Page Table (`16^3` `128 mm` Bricks) | §7.1 |
+| `4.4` | 6-Face Haloed QEF-Regularized Dual-Feature Surface Nets | §7.2, §7.3 (`ALG-MESH-DUAL-CONTOUR-v3` + Cluster-DAG meshlets via `meshoptimizer`) |
+| `5.1` | Typed Channel Registry | §4.1 (`23` explicit channels separating authoritative, derived, and local physical) |
+| `5.2` | Deterministic Concurrent Proposal & Tick Barrier Protocol | §4.2, §4.2.1, §4.2.2 (`56`-byte `UPGX` header + `86`-byte `FluxReceipt`, proposal sort & events) |
+| `6.1` | 3D Voronoi Tectonic Provinces & 6 Crustal Depth Regimes | §5.1 |
+| `6.2` | Embedded Reference Catalog of 12 Canonical `RockUnit`s | §5.2 |
+| `6.3` | 3D Folded Stratigraphy, Intrusions, Faults, Geochemistry | §5.2, §5.3 |
+| `6.4` | Causal 6-Model Ore & Coal Seam Dispatcher | §5.3, §5.3.1 |
+| `7.1` | Piezometric Water-Table Speleogenesis | §6.1, §6.1.1 (upgraded from 5 to 9 causal cave processes incl. `IceCave` & `MegaCavern`) |
+| `7.2` | 3D `CaveSkeleton` Weaving & Capability Connectivity Graphs | §6.2, §6.2.1, §6.2.2 (adds N-way weaving & `VerticalMorphologyProfile`) |
+| `7.3` | Single-Component $\mathbb{Z}^3$ Spanning Portal Lattice | §6.2 (lifted to `4.194 km` Regional scale for V3; chunk scale preserved for V2 replay) |
+| `7.4` | Eight-Class Grounded Speleothem Mineralogy | §6.3 (solid-negative sign updated: $D_{\text{world}} \leftarrow \min(D_{\text{world}}, D_{\text{spel}})$) |
+| `8.1`, `8.1.4` | Conserved `HydroGraph`, Air-Bells, `FlashFloodGrid` Surge, AMD | §8.1, §8.2 (upgraded to positivity-preserving HLL + freeze-thaw; `F3` APIC presentation-only) |
+| `8.2`, `8.2.1–8.2.5` | 3-Zone Gas, Fire/Deflagration, Davy Lamp, Wind, `SpatialGasGrid` | §9.1, §9.2, §9.2.1 (`120 kHz` time & `8` gas species incl. `H2O_vapor` + `Radon_Spores`) |
+| `8.3`, `8.3.1`, `8.3.2` | Hoek-Brown / Voussoir Rock Mechanics & Deep Rockbursts | §9.3, §9.3.1, §9.3.2 (adds `Manifold` Voronoi fracture + Jolt `PhysicsSemanticCommit` talus bake) |
+| `9.1`, `9.1.1–9.1.3` | Multi-Story Non-Softlock Dungeons, BSP, Locks & Fair Traps | §10.1, §10.1.1, §10.2, §10.2.1 (adds `ConstraintCoordinator` & `MotifDefinition`) |
+| `9.2`, `9.2.1–9.2.3` | Historical Mine Optimization, Hoists, Rails, Depletion | §10.3 |
+| `9.3`, `9.3.1–9.3.3` | Hydraulic Works, Diegetic Survey Tools & Subterranean Cities | §10.3 (Settlements & Hydraulics), §12.3 (Diegetic Surveying Tools) |
+| `10.1` | Epochal World History (`Theta`) & Retrospective Archaeology | §11.1 (`HistoricalFrontier` + `FrontierContract`s + `EventStub` compaction) |
+| `10.2` | Sunlight-Free 12-Species Troglomorphic Biosphere (`Lambda`) | §11.2 |
+| `10.3` | Strictly Gram-Conserved 18-Good / 12-Recipe Economy (`Xi`) | §11.3 (`120 kHz` recipe durations; `Hcal` $\text{CO}_2$ accounting exhaust clarified) |
+| `10.4` | Cultural Grammars, Sensory AI, Rescue & Epistemic Maps | §11.1, §11.4 (tri-modal perception + `item.parchment_map` + guild rescue charters) |
+| `10.5` | Five Realization Tiers (`R0`–`R4`), Ticks & Clock Drivers | §11.4, §11.4.1 (`ClockSession` `120 kHz` driver & `SlowWorld` cap) |
+| `11.1` | Six-Mode Millimetre Character Controller | §12.1 |
+| `11.2` | Telegraphed Combat, Echolocation & Two-Tier $\mathbb{Z}^3$ Nav | §12.2, §12.3, §12.3.1 (adds IK/Ragdoll & 4-tier `Recast/Detour` `RecastReferenceProfileV3` + ORCA) |
+| `11.3` | Multi-Body Rigid Dynamics, XPBD Ropes, Drag & Thermoregulation | §9.3.2, §12.1, §12.2 |
+| `12.1`, `12.1.1–12.1.3` | `.islwe` V2 Binary Format, `FileHeaderV2`, `DirectoryEntryV2` | §16.1.1–§16.1.3 (`FileHeaderV3`/`RecordHeaderV3` superseding V2 + `65B` hash + frozen V2 migration) |
+| `12.2` | Verbatim `LzBlock` & `FramedLzBlock` Codecs | §16.1.4 (retains `LzBlock`/`FramedLzBlock` + adds Ring-1 `ZstdFrame` `codec_id = 3`) |
+| `13.1` | Procedural 3D Mesh Data Structures & Compilation Solvers | §13.1 (sub-mm `Manifold` CSG + LSCM UV + heat skinning + XPBD + space colonization) |
+| `13.2` | Embedded Catalog of 27 Canonical 3D Subject Recipes | §13.1 (`27` baseline + `species.echo_stalker` as `28th` rig) |
+| `13.3` | Twelve Coupled Procedural PBR Material Classes | §13.2 (`ALG-PBR-LAYERED-v3` + `BC7` SVT + selenite `roughness = 0.065`) |
+| `14.1` | Physical Audio Synthesis (`48 kHz`) | §15.1, §15.1.1 |
+| `14.2` | Sabine 8-Line Hadamard FDN, Binaural Spatialization & Echo | §15.2, §15.2.1, §15.2.2 (adds 6-tap ER, 72-dir HRTF table & optional Ring-1 `L6_audio_sofa`) |
+| `14.3` | Adaptive Cultural Music Composer | §15.3, §15.3.1 |
+| `14.4`, `14.4.1–14.4.3` | Pure-`Q16.16` Unity-DC Klatt Formant Speech Synthesis | §15.4, §15.4.1, §15.4.2 (primary Unit-Selection + Ring-0 Klatt fallback + pinned CMUdict) |
+| `14.4.4` | Optional Presentation-Layer Offline OS SAPI Extension | **Retired** (superseded cleanly by non-ML Unit-Selection `.islwevox` + Ring-0 Klatt in §15.4) |
+| `14.5` | Multilingual Catalog, Contextual Arabic, Bidi & Glyph Atlas | §15.5, §15.5.2 (FreeType+HarfBuzz `1024^2` atlas + pinned UCD `16.0.0` + OFL Noto subsets) |
+| `15.1` | Unbounded 3D Chunk Lattice, Async Meshing & `StreamDirector` | §7.4 (`StreamDirector` moved next to SDF/meshing; `R0–R4`/`E` entities kept in `L3_world`) |
+| `15.2` | Per-Chunk Causal `ChunkPlan` & True 3D Volumetric SDF | §7.4 (rewritten in solid-negative $D < 0$ convention) |
+| `15.3` | 3D Floating-Origin Rebasing, Light Gather & Multi-Slice Radar | §3.5.1, §15.5 |
+| `15.4` | Extended `LOD2`, Waterfalls, Survival/Respawn & Return Beacon | §7.4, §12.3 |
+| `16.1–16.3` | Vulkan 1.3 GGX Forward Renderer, Cubemap & GLSL Shaders | §14.1–§14.4 (forward `presentation.frag` superseded by Cluster-DAG 64-bit VisBuffer `visbuffer_shade.comp` + Hybrid RT/PT) |
+| `16.4` | Vulkan Memory Selector, `ImmediateDeck` HUD & BMP Readback | §14.1, §15.5, §15.5.1, §16.3 (`ImmediateDeck` retained strictly for dev tools; `HudCanvas` uses HarfBuzz/FreeType) |
+| `17.1`, `17.2` | Native Win32/POSIX Windowing, Input & Queue-Paced Audio | §15.6, §15.6.1, §15.6.2 (unified over Ring-1 `SDL3` adapter in `L6_platform`) |
+| `17.3` | Loopback NDJSON QA Server (`--input-listen`) | §16.2.1 |
+| `18.1–18.3` | `islwe_game`, `islwe_showcase`, `islwe_editor` & CLI Tools | §16.2, §16.2.2 (expands to `8` shipping/CLI executables incl. `islwe_mediagen`, `islwe_assetc`) |
+| `19.1` | Mod Sandboxing & Parser Hardening | §16.2 item 2 |
+| `19.2` | Desktop Reference Performance & Memory Budgets | §1.3 (Tier Table `A0–A4`), §16.3.1 |
+| `19.3` | Accessibility | §15.5 |
+| `20.1` | Mandatory Automated Verification Suite (`islwe_tests`) | §16.1.5 (`ISLWE-REPLAY-V3`), §16.3 (`S01`–`S18`), §16.4 (Gates 1–4 + Human QA Panels) |
+| `20.2` | Recommended 10-Phase Implementation Sequence | §16.5 (expanded to mandatory 12-phase Raster-First sequence with Phase 10 `A1` gate) |
+
+## A.2 Area Supersession Map of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`
+
+| `v2.2.1` Part / Sections / Appendices | `v2.2.1` Topic Scope | `3.0.3` Target Section / Disposition |
+|---|---|---|
+| Part I & II (`UPG_BACKEND_V1_H`, ABI Fixes) | 64-bit Vendor Upscaler/Denoiser C11 ABI & Corrective Clauses | §14.5 (verbatim 16/64/48-byte C-ABI header preserved) |
+| Part III `0`–`3`, `69`–`71`, `AV`, `GP`, `GS`, `GR`, `IZ` | Charter, Technology Policy, Acyclic DAG, Lockfile, Release Eng | §1.1–§1.4.1, §2.1–§2.3.1, §16.2 item 2 |
+| Part III `4`–`9`, `A`–`C`, `AU`, `BA`, `CJ`–`CM`, `FO`–`FU`, `IN`, `IK` | Math, Seed/Philox, Coordinates, Noise, 23 Channels, Proposals | §3.1–§3.6.2, §4.1–§4.2.2 |
+| Part III `10`–`13`, `55`, `58`, `D`, `G`, `N`–`O`, `HP`–`HR`, `JR`, `IU` | Geology, 9-Process Caves, Weaving, Hydrology, Gas, Rock Mech, Bricks/QEF | §5.1–§5.3.1, §6.1–§6.3, §7.1–§7.4, §8.1–§8.2, §9.1–§9.3.2 |
+| Part III `14`, `17`–`18`, `54`, `57`, `59`, `E`–`F` | Attributed Grammars, `ConstraintCoordinator`, `MotifDefinition`, Dungeons/Mines/Cities | §10.1–§10.3, §10.1.1, §10.2.1 |
+| Part III `15`–`16`, `19`–`23`, `51`–`53`, `H`–`M`, `BB`–`EX`, `KB` | Genesis & Frontier History, Ecology, Economy, Knowledge, `R0–R4` | §11.1–§11.4.1, §16.6 |
+| Part III `24`–`29`, `49`–`50`, `V`–`W`, `BD`–`BE`, `BJ`, `BH` | 6-Mode Locomotion, Siphon Diving, IK/Ragdoll, Combat, 4-Tier `Recast`/3D Nav | §9.3.2, §12.1–§12.3.1 |
+| Part III `30`, `48`, `56`, `P`–`U`, `BY`–`CE`, `JU` | Vulkan 1.3 Render Graph, VisBuffer, `visbuffer_shade.comp`, Lighting, Water, UI | §14.1–§14.4, §15.5–§15.5.2 |
+| Part III `31`, `GQ`, `GU`, `GW` | Legacy `Preview3D` raylib / ImGui Frontend & Dual-Renderer Equivalence | **Retired** (explicitly excluded by §1.4; replaced by Vulkan `islwe_showcase` & `islwe_editor`) |
+| Part III `32`, `35`–`38`, `60`–`63`, `72`–`79`, `JE`, `ZQ` | SDL3 Platform, Streamer, V3 Persistence/Migration, CLI, Replay, Local Branch UX | §15.6–§15.6.2, §16.1–§16.2.2 (`JE` cloud sync **retired** -> local-only disk branches per §16.2) |
+| Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
+| Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
+| Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0.3`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
 # Appendix B — Open Items
 
-Open specification items tracked to `0` prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and replacing `SPECIFICATION.md`:
+**Open items: `0` (all specification ambiguities, carried-forward contracts, named types/profiles, canonical `ALG-*-v3` contracts, and external input pins are resolved).**
 
-| ID | Work Item | Summary of Remaining Closure Work | Target PR |
-|---|---|---|---|
-| `OB-03` | M1 Item 5 | Fill external inputs per Decision 3: exact dependency pin policy & `third_party.lock.toml` schema, pinned build-tool shader compiler (`glslangValidator`/`glslc` version+hash), UCD 16.0 files/hashes/licence for NFC + UAX #9, CMUdict G2P/lexicon source/hash/licence, and Noto Sans + Noto Naskh Arabic OFL font subset policy; complete Appendix A map and drive Appendix B to empty (`0` open items). | Item 5 PR |
+*This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
 <!-- END ISLWE-MONO-SPEC-3.0 (v3.0.3) -->
