@@ -8,7 +8,7 @@
 
 ## 1. Canonical JSON Envelope
 
-Every replay file is UTF-8 canonical JSON (lexicographically sorted object keys, no extraneous whitespace, trailing `\n`) emitted by `islwe::simulation::ReplaySession::to_canonical_json_checksummed` in [`islwe_simulation/src/living_world.cpp`](../islwe_simulation/src/living_world.cpp):
+Every replay file is UTF-8 canonical JSON (lexicographically sorted object keys, no extraneous whitespace, trailing `\n`) emitted by `islwe::simulation::ReplaySession::to_canonical_json_checksummed` in [`libs/L5_simulation/src/living_world.cpp`](../libs/L5_simulation/src/living_world.cpp):
 
 ```json
 {

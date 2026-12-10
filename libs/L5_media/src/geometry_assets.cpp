@@ -2116,7 +2116,8 @@ Result<ProceduralMesh> compile_subject_mesh(const WorldKey& key, AssetFamily fam
         for (float side : {-1.0f, 1.0f}) {
             for (int gi = 0; gi < 3; ++gi) {
                 const float gz = -0.19f + static_cast<float>(gi) * 0.022f;
-                b.add_swept_tube({{side * 0.032f, 0.052f, gz}, {side * 0.088f, 0.074f + 0.010f * gi, gz + 0.015f}},
+                b.add_swept_tube({{side * 0.032f, 0.052f, gz},
+                                  {side * 0.088f, 0.074f + 0.010f * static_cast<float>(gi), gz + 0.015f}},
                                  0.006f, 4, 0.86f, 0.26f, 0.30f);
             }
         }

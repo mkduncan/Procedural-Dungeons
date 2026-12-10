@@ -62,7 +62,7 @@ struct PlaySfxBank {
     std::array<std::vector<float>, 7> nhpp_ambiences; // All 7 AmbienceFamily NHPP clips (§15.1, AP6-D31)
 };
 
-// Deterministic Q16.16 trig/exp2 helpers (zero <cmath> transcendentals in apps/game/main.cpp)
+// Deterministic Q16.16 trig/exp2 helpers (zero <cmath> transcendentals in apps/islwe_game/main.cpp)
 inline float game_det_sin_f(float rad) noexcept {
     const auto q = static_cast<std::int64_t>(std::floor(static_cast<double>(rad) * 65536.0 + 0.5));
     return static_cast<float>(math::sin_q16(q)) * (1.0f / 65536.0f);

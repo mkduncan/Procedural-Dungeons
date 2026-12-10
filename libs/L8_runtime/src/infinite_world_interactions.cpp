@@ -1042,7 +1042,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     Vec3Mm{pp.body.pos_mm.x - static_cast<std::int64_t>(std::llround(ux * 150.0)), pp.body.pos_mm.y,
                            pp.body.pos_mm.z - static_cast<std::int64_t>(std::llround(uz * 150.0))};
                 sp.vx = -ux * 2.2f + det_cos_f(a) * 2.4f;
-                sp.vy = 1.8f + (sk & 1) * 1.4f;
+                sp.vy = 1.8f + static_cast<float>(sk & 1) * 1.4f;
                 sp.vz = -uz * 2.2f + det_sin_f(a) * 2.4f;
                 sp.life_s = sp.max_life_s = 0.42f;
                 spark_particles_.push_back(sp);

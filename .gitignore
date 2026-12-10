@@ -41,5 +41,9 @@ test_out/
 # Allow curated documentation screenshots
 !docs/images/*.png
 
+# Python bytecode caches
+__pycache__/
+*.pyc
+
 # Multi-session agent handoff state (local only)
 SESSION_STATE.md

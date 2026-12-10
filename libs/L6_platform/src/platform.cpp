@@ -1167,7 +1167,7 @@ void Platform::poll_events() {
 #ifdef ISLWE_HAS_XCB
     if (handle_.backend == WindowBackend::Xcb && st->xcb_conn) {
         while (xcb_generic_event_t* ev = xcb_poll_for_event(st->xcb_conn)) {
-            const std::uint8_t rt = ev->response_type & ~0x80u;
+            const std::uint8_t rt = static_cast<std::uint8_t>(ev->response_type & 0x7fu);
             switch (rt) {
             case XCB_KEY_PRESS:
             case XCB_KEY_RELEASE: {
