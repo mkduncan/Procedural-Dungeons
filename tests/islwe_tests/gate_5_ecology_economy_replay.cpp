@@ -9,9 +9,13 @@
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/world/channels.hpp"
+#include "islwe/world/flux_ledger.hpp"
 
+#include <array>
 #include <cstdint>
 #include <iostream>
+#include <limits>
+#include <span>
 #include <string>
 
 namespace islwe::tests {
@@ -890,6 +894,179 @@ void gate_5_ecology_economy_epistemic_realization() {
             const auto v2_parsed = simulation::ReplaySession::from_json_verified(env_j.to_canonical_json());
             CHECK_MSG(v2_parsed.has_value() && v2_parsed->fixed_step_ticks == 6'000 && v2_parsed->end_tick.ticks == 12'000,
                       "ISLWE-REPLAY-V2 backward-compatible ms->ticks import failed");
+        }
+
+        // K. Stage 2 (Phase 2): 23-channel World, H/L/T, EventStub (124B+), FrontierContract, ActiveEntityIndex &
+        // 86B FluxReceipt / 56B UPGX ConservationGate (§4.1, §4.2, §16.1.3)
+        {
+            const Seed128 s2_seed = seed128_from_u64(0x1517E2026ull, 2026u);
+            const auto rules2 = *config::resolve_rule_stack("default", s2_seed);
+            world::World w2 = world::World::create(s2_seed, rules2);
+
+            // 1. All 23 channels accessible + BranchId seeded + L (FidelityChannel) is strictly derivable
+            CHECK(!w2.Omega.branch_id.is_null());
+            const Blake3Hash h_base = w2.compute_authoritative_hash();
+
+            w2.L.active_geometry_budget = 4096u;
+            w2.L.active_sim_budget = 64u;
+            w2.L.chunks[ChunkCoord3D{0, 0, 0}] =
+                world::ChunkFidelityBudget{ChunkCoord3D{0, 0, 0}, 2u, world::RealizationTier::R3, 99u};
+            CHECK_MSG(w2.compute_authoritative_hash() == h_base,
+                      "Mutating derivable FidelityChannel L must not alter authoritative world hash");
+
+            // 2. LockChannel H (Authoritative): duplicate lock rejection & authoritative hash sensitivity
+            world::ConstraintLock lk1{StableId{0xA1ull, 1u}, StableId{0xB1ull, 1u}, world::LockStrength::Hard,
+                                      "quest.gate.sealed", "true", WorldTime{120'000}};
+            CHECK(w2.H.add_lock(lk1));
+            CHECK(!w2.H.add_lock(lk1)); // duplicate lock_id rejected
+            CHECK(w2.H.find_lock(StableId{0xA1ull, 1u}) != nullptr);
+            const Blake3Hash h_after_h = w2.compute_authoritative_hash();
+            CHECK(h_after_h != h_base);
+
+            // 3. TemporalChannel T (Authoritative): total order pop_due & authoritative hash sensitivity
+            w2.T.schedule(WorldTime{12'000}, 2u, 10u, StableId{1u, 1u}, 5u, 2u, {0x02u});
+            w2.T.schedule(WorldTime{6'000}, 1u, 20u, StableId{1u, 1u}, 3u, 1u, {0x01u});
+            w2.T.schedule(WorldTime{6'000}, 0u, 30u, StableId{1u, 1u}, 4u, 0u, {0x00u});
+            const Blake3Hash h_after_t = w2.compute_authoritative_hash();
+            CHECK(h_after_t != h_after_h);
+
+            // 4. EventStub (124 + 8*p + 16*l bytes), FiredampBlast == 11 & FrontierContract
+            CHECK(static_cast<std::uint8_t>(world::WorldEventType::FiredampBlast) == 11u);
+            world::EventStub es{};
+            es.world_id = w2.Omega.world_id;
+            es.branch_id = w2.Omega.branch_id;
+            es.original_event_seq = 42ull;
+            es.event_type = static_cast<std::uint16_t>(world::WorldEventType::FiredampBlast);
+            es.reserved = 0u;
+            es.semantic_tick_v3 = 240'000LL;
+            es.scope_id = StableId{0x55ull, 1u};
+            es.summary_anchor_id = StableId{0x66ull, 2u};
+            es.compacted_range_blake3 = blake3_hash("compact-range");
+            es.parent_event_seqs = {10ull, 20ull};
+            es.live_object_ids = {StableId{0x77ull, 3u}};
+            const auto stub_wire = world::serialize_event_stub(es);
+            CHECK_MSG(stub_wire.size() == 124u + 8u * 2u + 16u * 1u,
+                      "EventStub wire encoding must equal 124 + 8*parent + 16*live bytes");
+            const auto stub_rt = world::deserialize_event_stub(stub_wire);
+            CHECK(stub_rt.has_value() && stub_rt->original_event_seq == 42ull &&
+                  stub_rt->parent_event_seqs == es.parent_event_seqs &&
+                  stub_rt->live_object_ids == es.live_object_ids);
+
+            auto stub_bad_res = stub_wire;
+            stub_bad_res[42] = 1u; // nonzero reserved
+            CHECK(!world::deserialize_event_stub(stub_bad_res).has_value());
+            CHECK(!world::deserialize_event_stub(std::span<const std::uint8_t>(stub_wire).first(100u)).has_value());
+
+            w2.Theta.event_stubs.push_back(es);
+            w2.Theta.frontier_contracts.push_back(
+                world::FrontierContract{StableId{0x88ull, 1u}, ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0},
+                                        WorldTime{120'000}, world::FrontierContractKind::TradeRoute,
+                                        StableId{0x99ull, 1u}, blake3_hash("frontier"), false});
+            const Blake3Hash h_after_theta = w2.compute_authoritative_hash();
+            CHECK(h_after_theta != h_after_t);
+
+            // drop_derivable_caches() clears L while preserving H, T, Theta.event_stubs, Theta.frontier_contracts
+            w2.drop_derivable_caches();
+            CHECK(w2.L.chunks.empty() && w2.L.active_geometry_budget == 0u && w2.H.locks.size() == 1u &&
+                  w2.T.size() == 3u && w2.Theta.event_stubs.size() == 1u &&
+                  w2.Theta.frontier_contracts.size() == 1u);
+            CHECK(w2.compute_authoritative_hash() == h_after_theta);
+
+            const auto popped = w2.T.pop_due(WorldTime{6'000});
+            CHECK(popped.size() == 2u && popped[0].phase == 0u && popped[1].phase == 1u && w2.T.size() == 1u);
+
+            // 5. O(1) bidirectional ActiveEntityIndex
+            world::ActiveEntityIndex aidx;
+            const ObjectId oid1{0xE1ull, 1u};
+            const ObjectId oid2{0xE2ull, 2u};
+            const auto h1 = aidx.insert(oid1);
+            CHECK(h1.has_value() && aidx.find_handle(oid1) == *h1 && aidx.find_object(*h1) == oid1);
+            CHECK(!aidx.insert(oid1).has_value()); // duplicate ObjectId rejected
+            CHECK(aidx.remove(oid1));
+            CHECK(!aidx.is_valid(*h1));
+            const auto h2 = aidx.insert(oid2);
+            CHECK(h2.has_value() && h2->index == h1->index && h2->generation != h1->generation);
+            CHECK(!aidx.is_valid(*h1) && aidx.find_object(*h2) == oid2);
+
+            world::EntityRecord rec1{};
+            rec1.id = oid1;
+            w2.E.entities.push_back(rec1);
+            w2.E.active_index.rebuild_from(w2.E.entities);
+            CHECK(w2.E.active_index.size() == 1u && w2.E.active_index.contains(oid1));
+
+            // 6. 86-byte FluxReceipt & 56-byte-header UPGX framing
+            const tx::FluxReceipt fr1{StableId{1u, 10u}, StableId{2u, 1u}, StableId{10u, 1u}, StableId{20u, 1u},
+                                      6'000LL, tx::ConservedQuantity::GoodGrams, 3u, 500LL};
+            const tx::FluxReceipt fr2{StableId{1u, 11u}, StableId{2u, 1u}, StableId{20u, 1u}, StableId{},
+                                      6'000LL, tx::ConservedQuantity::GoodGrams, 3u, 100LL};
+            const auto wire86 = tx::serialize_flux_receipt(fr1);
+            CHECK(wire86.size() == 86u);
+            const auto fr1_rt = tx::deserialize_flux_receipt(wire86);
+            CHECK(fr1_rt.has_value() && *fr1_rt == fr1);
+
+            const std::array<tx::FluxReceipt, 2> batch = {{fr1, fr2}};
+            const auto upgx_res = tx::serialize_upgx_batch(batch);
+            CHECK(upgx_res.has_value() && upgx_res->size() == 56u + 8u + 2u * 86u);
+            CHECK(decode_u32_le(upgx_res->data()) == tx::kUpgxMagic);
+            const auto upgx_rt = tx::deserialize_upgx_batch(*upgx_res);
+            CHECK(upgx_rt.has_value() && upgx_rt->size() == 2u && (*upgx_rt)[0] == fr1 && (*upgx_rt)[1] == fr2);
+
+            auto bad_flags = *upgx_res;
+            bad_flags[0x0Cu] = 1u;
+            const auto res_flags = tx::deserialize_upgx_batch(bad_flags);
+            CHECK(!res_flags.has_value() && res_flags.error().kind == FailureKind::InputValidation);
+
+            auto bad_hash = *upgx_res;
+            bad_hash.back() ^= 0xFFu;
+            const auto res_hash = tx::deserialize_upgx_batch(bad_hash);
+            CHECK(!res_hash.has_value() && res_hash.error().kind == FailureKind::ChecksumMismatch);
+
+            // 7. ConservationGate atomic commit & zero-mutation rejection guarantees
+            tx::ConservationGate gate;
+            const StableId owner_a{10u, 1u};
+            const StableId owner_b{20u, 1u};
+            constexpr std::int64_t kMaxI64 = std::numeric_limits<std::int64_t>::max();
+            gate.set_balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u, 1000LL);
+            gate.set_balance(owner_b, tx::ConservedQuantity::GoodGrams, 3u, kMaxI64 - 550LL);
+
+            const auto ok_commit = gate.commit_batch(std::span<const tx::FluxReceipt>(batch), 0u, 0u);
+            CHECK(ok_commit.has_value() && gate.revision() == 1u && gate.committed_receipts().size() == 2u);
+            CHECK(gate.balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u) == 500LL);
+            CHECK(gate.balance(owner_b, tx::ConservedQuantity::GoodGrams, 3u) == kMaxI64 - 150LL);
+
+            const std::int64_t bal_a_snap = gate.balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u);
+            const std::int64_t bal_b_snap = gate.balance(owner_b, tx::ConservedQuantity::GoodGrams, 3u);
+            const auto verify_unchanged = [&]() {
+                CHECK(gate.revision() == 1u && gate.committed_receipts().size() == 2u);
+                CHECK(gate.balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u) == bal_a_snap);
+                CHECK(gate.balance(owner_b, tx::ConservedQuantity::GoodGrams, 3u) == bal_b_snap);
+            };
+
+            // Reject duplicate tx_id, nonzero flags, stale revision, insufficient balance, and i64 overflow cleanly
+            const std::array<tx::FluxReceipt, 1> dup_tx = {{fr1}};
+            CHECK(!gate.commit_batch(dup_tx, 1u, 0u).has_value());
+            verify_unchanged();
+
+            const tx::FluxReceipt fresh_small{StableId{1u, 12u}, StableId{2u, 1u}, owner_a, owner_b,
+                                              12'000LL, tx::ConservedQuantity::GoodGrams, 3u, 100LL};
+            CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&fresh_small, 1u), 1u, 1u).error().kind ==
+                  FailureKind::InputValidation);
+            verify_unchanged();
+            CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&fresh_small, 1u), 0u, 0u).error().kind ==
+                  FailureKind::StaleSnapshot);
+            verify_unchanged();
+
+            const tx::FluxReceipt overdraw{StableId{1u, 13u}, StableId{2u, 1u}, owner_a, owner_b,
+                                           12'000LL, tx::ConservedQuantity::GoodGrams, 3u, 600LL};
+            CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&overdraw, 1u), 1u, 0u).error().kind ==
+                  FailureKind::UnsatisfiableConstraint);
+            verify_unchanged();
+
+            const tx::FluxReceipt overflow_tx{StableId{1u, 14u}, StableId{2u, 1u}, owner_a, owner_b,
+                                              12'000LL, tx::ConservedQuantity::GoodGrams, 3u, 200LL};
+            CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&overflow_tx, 1u), 1u, 0u).error().kind ==
+                  FailureKind::Overflow);
+            verify_unchanged();
         }
     }
 }
