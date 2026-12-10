@@ -1,6 +1,6 @@
 # Contributing to Procedural Dungeons (ISLWE)
 
-Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0.3`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, an isolated Ring-0 core, a pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `v2.3.3` currently ships with no third-party engine or middleware libraries, with surgical Ring-1 vendoring starting with `zstd` in `3.0.0`), and clean acyclic library boundaries.
+Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.4)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, an isolated Ring-0 core, a pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `v2.3.3` currently ships with no third-party engine or middleware libraries, with surgical Ring-1 vendoring starting with `zstd` in `3.0.0`), and clean acyclic library boundaries.
 
 ## Core Engineering Rules
 
@@ -66,7 +66,7 @@ python scripts/sync_spec.py --check
 python scripts/verify_doc_counts.py
 ```
 
-If an intentional bug fix or algorithm change alters hashes, regenerate `tests/islwe_tests/golden_hashes.json` via `python scripts/verify_golden_hashes.py --build-dir build/determinism --update` and explain the cause in your PR description. If you modify the verbatim `§14.4` shader (`visbuffer_shade.comp`) or `§14.5` C11/C++23 ABI (`UPG_BACKEND_V1_H`) once their `3.0.3` source files land, run `python scripts/sync_spec.py --update`.
+If an intentional bug fix or algorithm change alters hashes, regenerate `tests/islwe_tests/golden_hashes.json` via `python scripts/verify_golden_hashes.py --build-dir build/determinism --update` and explain the cause in your PR description. If you modify the verbatim `§14.4` shader (`visbuffer_shade.comp`) or `§14.5` C11/C++23 ABI (`UPG_BACKEND_V1_H`) once their `3.0` source files land, run `python scripts/sync_spec.py --update`.
 
 ## Formatting and Static Analysis
 
@@ -85,6 +85,6 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 ## Pull Request Checklist
 
 - Branch from `main` with focused, logical commits.
-- Confirm CI workflow checks (`format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-sanitizers` including libFuzzer smoke runs, `linux-tsan`, `cross-config-determinism` across `dev`/`release`/`determinism`/`headless`, `linux-coverage`, and `cross-compiler-determinism`) pass cleanly. **Windows x64**, **Linux x64**, and **Linux ARM64** are first-class `ISLWE-MONO-SPEC-3.0.3` determinism targets (`§2.1`).
+- Confirm all **11** CI workflow checks (`format-and-tidy`, `windows-msvc`, `linux-gcc`, `linux-clang`, `linux-arm64`, `linux-sanitizers` including libFuzzer smoke runs with `-fsanitize=fuzzer-no-link`, `linux-tsan`, `cross-config-determinism` across `debug`/`dev`/`release`/`determinism`/`headless`, `linux-coverage`, `verify-233-regressions`, and `cross-compiler-determinism`) pass cleanly. **Windows x64**, **Linux x64**, and **Linux ARM64** are first-class `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` determinism targets (`§2.1`), using pinned `KhronosGroup/glslang 16.7.0` (`scripts/install_pinned_glslang.sh`) on Linux and weekly `.github/workflows/fuzz.yml` (`600 s` × 5 targets).
 - Keep `docs/CONFORMANCE.md`, `docs/STATUS.md`, `docs/ARCHITECTURE.md`, `SPECIFICATION.md`, and `README.md` accurate when changing behavior, CLI flags, or conformance status.
 - Run `check_format.py`, `check_hygiene_and_determinism.py`, `sync_spec.py --check`, `verify_doc_counts.py`, `verify_golden_hashes.py`, and the full verification suite before requesting review.

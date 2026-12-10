@@ -1142,9 +1142,28 @@ jobs:
   cross-compiler-determinism:
     name: Cross-Compiler Determinism (MSVC vs GCC vs Clang)
     needs: [windows-msvc, linux-gcc, linux-clang, linux-arm64]
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Verify all required determinism target jobs succeeded
+        env:
+          RES_MSVC: ${{ needs.windows-msvc.result }}
+          RES_GCC: ${{ needs.linux-gcc.result }}
+          RES_CLANG: ${{ needs.linux-clang.result }}
+          RES_ARM64: ${{ needs.linux-arm64.result }}
+        run: |
+          set -euo pipefail
+          echo "windows-msvc=$RES_MSVC linux-gcc=$RES_GCC linux-clang=$RES_CLANG linux-arm64=$RES_ARM64"
+          for pair in "windows-msvc:$RES_MSVC" "linux-gcc:$RES_GCC" "linux-clang:$RES_CLANG" "linux-arm64:$RES_ARM64"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [ "$res" != "success" ]; then
+              echo "ERROR: prerequisite determinism job '$name' did not succeed (result='$res')." >&2
+              exit 1
+            fi
+          done
+
       - name: Download MSVC hashes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

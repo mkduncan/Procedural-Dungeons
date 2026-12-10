@@ -79,7 +79,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.3`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.4`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -91,7 +91,7 @@ This document is a **flat-authority standalone specification**. All multi-docume
 ### Mandatory `SpecAmbiguity` STOP Protocol & 4-Stage Claim-Honesty Ladder
 
 1. **Algorithmic Closure & `SpecAmbiguity` STOP Gate:**
-   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0.3", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
+   - Every baseline operation in `ISLWE-MONO-SPEC-3.0` is algorithmically closed. An autonomous implementation agent or engineer encountering any unresolved baseline parameter domain, numerical rounding rule, tie-break key, wire offset, or fallback policy `MUST` halt that specific work item and emit a structured `SpecAmbiguity { spec_id: "ISLWE-MONO-SPEC-3.0 (version 3.0.4)", section_anchor, unresolved_decision, candidate_interpretations[], invariants_at_risk[] }` record rather than silently inventing ad-hoc rules or substituting unverified heuristics. Independent DAG work items `MAY` proceed while the blocked item awaits resolution.
 2. **Strict 4-Stage Claim-Honesty Ladder (Zero Self-Certification):**
    Implementations and release manifests `MUST` distinguish four strictly ordered maturity states—no earlier state implies any later state, and no automated agent may self-certify human perceptual quality:
    - `SpecificationClosed`: Zero unresolved normative design choices or missing wire/math definitions.
@@ -112,7 +112,7 @@ This document is a **flat-authority standalone specification**. All multi-docume
 
 To eliminate sign inversions, clock drift, seed breakage, and wire-size mismatches across all subsystems, every module in `ISLWE-MONO-SPEC-3.0` `MUST` obey the following single set of reconciled conventions:
 
-| Domain | Canonical `ISLWE-MONO-SPEC-3.0.3` Contract |
+| Domain | Canonical `ISLWE-MONO-SPEC-3.0` (`3.0.4`) Contract |
 |---|---|
 | **Coordinate Frame** | Right-handed Cartesian metric space: $+X$ East, $-X$ West, $+Y$ Up/Zenith, $-Y$ Down/Crustal Depth ($Z_{\text{depth}} = -Y$), $-Z$ North (camera forward at `yaw = 0, pitch = 0`), $+Z$ South. Spatial vertical shifts (`+Y` upward into ceiling rock, `-Y` downward into floor rock) are distinct from scalar SDF field signs. |
 | **SDF Sign Convention** | **Solid-Negative / Void-Positive:** $D(\mathbf{p}) < 0 \Rightarrow \text{Solid Host Rock / Masonry / Ice}$; $D(\mathbf{p}) = 0 \Rightarrow \text{Isosurface}$; $D(\mathbf{p}) > 0 \Rightarrow \text{Open Traversable Void / Fluid Space}$. Outward rock-to-void surface normal is $\mathbf{n}(\mathbf{p}) = +\nabla D(\mathbf{p}) / \|\nabla D(\mathbf{p})\|_2$. |
@@ -2585,7 +2585,7 @@ Automated tests cannot self-certify `CommercialAccepted`. Release certification 
 
 ## 16.5 Mandatory 12-Phase Greenfield Implementation Sequence (Raster-First Calibration Rule)
 
-An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0.3` `MUST` execute in this dependency order—**never starting `A2`/`A3` ray tracing or `F3` 3D APIC fluids before Phase 10 (`A1` Navigable Raster Pilot) passes on target hardware**:
+An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` `MUST` execute in this dependency order—**never starting `A2`/`A3` ray tracing or `F3` 3D APIC fluids before Phase 10 (`A1` Navigable Raster Pilot) passes on target hardware**:
 
 1. **Phase 1 — Ring-0 Deterministic Kernel (`L0_core`, `L1_math`, `L1_config`):** `ScopedDeterministicFp`, checked 64/128/256 math, `CRC-32C`, `BLAKE3-256`, `"ISLWE/MASTER-SEED-KEY/v1"`, `Philox-4x32-10`, power-of-two $\mathbb{Z}^3$ coordinates, `120 kHz` `WorldTime`, `Q16.16` Horner/CORDIC math, 3D noise/Worley, 256-bit `orient3d_mm`, UTF-8/JSON, disjoint config hashes, and `islwe_tablegen`.
 2. **Phase 2 — 23-Channel World Store & `.islwe` V3/V2 Persistence (`L3_world`, `L4_persistence`):** 23 channels, deterministic proposal barrier, `56-byte`-header `UPGX` + `86-byte` `FluxReceipt` ledger, `LzBlock`/`FramedLzBlock`/`ZstdFrame`, `124-byte` `EventStub`, 7-phase commit, reverse-scan recovery, and V2 $\to$ V3 migration.
@@ -2602,7 +2602,7 @@ An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0
 
 ## 16.6 Canonical Algorithm Contract Registry (All 36 `ALG-*-v3` Identifiers)
 
-Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0.3` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
+Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
 
 ### 16.6.1 Geology, Speleogenesis, Meshing & Constructed Spaces (`ALG-*`, `1–10`)
 
@@ -2659,13 +2659,13 @@ Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0.3` `M
 
 # Appendix A — Supersession Map
 
-This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.3`)** and **every major part/appendix area of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`** to its exact `ISLWE-MONO-SPEC-3.0.3` target section (or explicitly records its retirement with rationale).
+This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.3`)** and **every major part/appendix area of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`** to its exact `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` target section (or explicitly records its retirement with rationale).
 
 ## A.1 Complete Section-by-Section Map of Prior `SPECIFICATION.md` (`v2.3.3`, All 97 Numbered Headings)
 
-*(Prior v2 section numbers are shown without `§` so automated citation validation checks exclusively against `3.0.3` headings.)*
+*(Prior v2 section numbers are shown without `§` so automated citation validation checks exclusively against `3.0` (`3.0.4`) headings.)*
 
-| Prior `v2` Heading | Prior Topic | `3.0.3` Disposition |
+| Prior `v2` Heading | Prior Topic | `3.0.4` Disposition |
 |---|---|---|
 | `1.1` | Product Definition | §1.1 (expanded with Flat-Authority governance & 4-stage claim ladder) |
 | `1.2` | Self-Contained Normative Keywords | §1.1–§1.2, §1.4 (keyword semantics retained; dependency table moved to Ring 0 / Ring 1) |
@@ -2737,7 +2737,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 ## A.2 Area Supersession Map of `UPG_ISLWE_Monolithic_Specification_v2.2.1.md`
 
-| `v2.2.1` Part / Sections / Appendices | `v2.2.1` Topic Scope | `3.0.3` Target Section / Disposition |
+| `v2.2.1` Part / Sections / Appendices | `v2.2.1` Topic Scope | `3.0.4` Target Section / Disposition |
 |---|---|---|
 | Part I & II (`UPG_BACKEND_V1_H`, ABI Fixes) | 64-bit Vendor Upscaler/Denoiser C11 ABI & Corrective Clauses | §14.5 (verbatim 16/64/48-byte C-ABI header preserved) |
 | Part III `0`–`3`, `69`–`71`, `AV`, `GP`, `GS`, `GR`, `IZ` | Charter, Technology Policy, Acyclic DAG, Lockfile, Release Eng | §1.1–§1.4.1, §2.1–§2.3.1, §16.2 item 2 |
@@ -2752,7 +2752,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0.3`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.4)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2762,4 +2762,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.3) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.4) -->

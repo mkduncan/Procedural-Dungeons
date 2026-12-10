@@ -21,8 +21,7 @@ CITE_SCAN_EXTS = {".cpp", ".hpp", ".h", ".c", ".md", ".cmake", ".py", ".txt"}
 
 
 def active_spec_path(repo_root: Path) -> Path:
-    draft = repo_root / "SPECIFICATION-3.0.3.md"
-    return draft if draft.is_file() else (repo_root / "SPECIFICATION.md")
+    return repo_root / "SPECIFICATION.md"
 
 
 def github_slug(heading: str, seen: dict[str, int]) -> str:
@@ -126,13 +125,10 @@ def list_scan_paths(repo_root: Path) -> list[Path]:
 def verify_spec_citations(repo_root: Path) -> tuple[int, list[str]]:
     spec_path = active_spec_path(repo_root)
     headings = parse_spec_headings(spec_path)
-    skip_legacy_spec = spec_path.name == "SPECIFICATION-3.0.3.md"
     errors: list[str] = []
     total_cites = 0
     for path in list_scan_paths(repo_root):
         rel = path.relative_to(repo_root).as_posix()
-        if skip_legacy_spec and rel == "SPECIFICATION.md":
-            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for idx, line in enumerate(text.splitlines(), start=1):
             for m in SPEC_CITE_RE.finditer(line):
