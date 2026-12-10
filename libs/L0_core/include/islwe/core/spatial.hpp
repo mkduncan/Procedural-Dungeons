@@ -129,7 +129,7 @@ namespace detail {
         !detail::normalize_axis(in.macro.y, in.cell.y, in.local_mm.y, out.macro.y, out.cell.y, out.local_mm.y) ||
         !detail::normalize_axis(in.macro.z, in.cell.z, in.local_mm.z, out.macro.z, out.cell.z, out.local_mm.z)) {
         return std::unexpected(
-            Error{FailureKind::OverflowFailure, "WorldPosition macro overflow", "normalize_world_position"});
+            Error{FailureKind::Overflow, "normalize_world_position", "WorldPosition macro overflow"});
     }
     return out;
 }
@@ -140,14 +140,12 @@ namespace detail {
     if (!checked_add(static_cast<std::int64_t>(base.local_mm.x), delta_mm.x, &lx) ||
         !checked_add(static_cast<std::int64_t>(base.local_mm.y), delta_mm.y, &ly) ||
         !checked_add(static_cast<std::int64_t>(base.local_mm.z), delta_mm.z, &lz)) {
-        return std::unexpected(
-            Error{FailureKind::OverflowFailure, "local_mm offset overflow", "offset_world_position"});
+        return std::unexpected(Error{FailureKind::Overflow, "offset_world_position", "local_mm offset overflow"});
     }
     if (!detail::normalize_axis(base.macro.x, base.cell.x, lx, out.macro.x, out.cell.x, out.local_mm.x) ||
         !detail::normalize_axis(base.macro.y, base.cell.y, ly, out.macro.y, out.cell.y, out.local_mm.y) ||
         !detail::normalize_axis(base.macro.z, base.cell.z, lz, out.macro.z, out.cell.z, out.local_mm.z)) {
-        return std::unexpected(
-            Error{FailureKind::OverflowFailure, "WorldPosition macro overflow", "offset_world_position"});
+        return std::unexpected(Error{FailureKind::Overflow, "offset_world_position", "WorldPosition macro overflow"});
     }
     return out;
 }
@@ -166,8 +164,7 @@ namespace detail {
     if (!build_axis(m_base.x, c.x, out.macro.x, out.cell.x, out.local_mm.x) ||
         !build_axis(m_base.y, c.y, out.macro.y, out.cell.y, out.local_mm.y) ||
         !build_axis(m_base.z, c.z, out.macro.z, out.cell.z, out.local_mm.z)) {
-        return std::unexpected(
-            Error{FailureKind::OverflowFailure, "chunk_to_world_center overflow", "chunk_to_world_center"});
+        return std::unexpected(Error{FailureKind::Overflow, "chunk_to_world_center", "chunk_to_world_center overflow"});
     }
     return out;
 }
@@ -184,8 +181,7 @@ namespace detail {
     if (!build_axis(m_base.x, c.x, out.macro.x, out.cell.x, out.local_mm.x) ||
         !build_axis(m_base.y, c.y, out.macro.y, out.cell.y, out.local_mm.y) ||
         !build_axis(m_base.z, c.z, out.macro.z, out.cell.z, out.local_mm.z)) {
-        return std::unexpected(
-            Error{FailureKind::OverflowFailure, "chunk_to_world_origin overflow", "chunk_to_world_origin"});
+        return std::unexpected(Error{FailureKind::Overflow, "chunk_to_world_origin", "chunk_to_world_origin overflow"});
     }
     return out;
 }

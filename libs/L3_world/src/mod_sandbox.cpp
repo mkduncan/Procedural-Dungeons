@@ -36,25 +36,24 @@ bool has_forbidden_extension(std::string_view path) {
 
 Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path) {
     if (raw_path.empty()) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "empty pak path", "mod_sandbox"});
+        return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "empty pak path"});
     }
     if (!utf8_is_well_formed(raw_path)) {
-        return std::unexpected(Error{FailureKind::Utf8Failure, "malformed utf-8 path", "mod_sandbox"});
+        return std::unexpected(Error{FailureKind::Utf8Invalid, "mod_sandbox", "malformed utf-8 path"});
     }
     for (char c : raw_path) {
         if (c == '\0') {
-            return std::unexpected(Error{FailureKind::InputValidationFailure, "nul byte in path", "mod_sandbox"});
+            return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "nul byte in path"});
         }
     }
     if (raw_path.front() == '/' || raw_path.front() == '\\') {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "leading slash rejected", "mod_sandbox"});
+        return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "leading slash rejected"});
     }
     if (raw_path.size() >= 2 && raw_path[1] == ':') {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "drive letter rejected", "mod_sandbox"});
+        return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "drive letter rejected"});
     }
     if (has_forbidden_extension(raw_path)) {
-        return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "executable extension rejected", "mod_sandbox"});
+        return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "executable extension rejected"});
     }
 
     // Split on '/' or '\\' and reject '.' or '.' traversal segments
@@ -67,10 +66,10 @@ Result<std::string> validate_sandboxed_pak_path(std::string_view raw_path) {
         const std::string_view seg = raw_path.substr(pos, sep - pos);
         if (seg.empty() || seg == "." || seg == "..") {
             return std::unexpected(
-                Error{FailureKind::InputValidationFailure, "path traversal segment rejected", "mod_sandbox"});
+                Error{FailureKind::InputValidation, "mod_sandbox", "path traversal segment rejected"});
         }
         if (seg.find(':') != std::string_view::npos) {
-            return std::unexpected(Error{FailureKind::InputValidationFailure, "colon/stream rejected", "mod_sandbox"});
+            return std::unexpected(Error{FailureKind::InputValidation, "mod_sandbox", "colon/stream rejected"});
         }
         if (!normalized.empty()) normalized.push_back('/');
         normalized.append(seg);

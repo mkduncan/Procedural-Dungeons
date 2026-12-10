@@ -29,7 +29,7 @@ void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int3
 // Steps all Rho spans in parallel (deterministic proposal commit via resolve_proposals_deterministic):
 // precursor pops (1.00 <= SF < 1.25), volume-conserved roof collapses (SF < 1.00),
 // and deep-crustal rockbursts (depth > 2500 m in brittle rock).
-// Tectonic fault strain is dt_ms-scaled (nominal tick = 50 ms).
-RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs = nullptr, std::int32_t dt_ms = 50);
+// Tectonic fault strain is dt_ticks-scaled (nominal 20 Hz step = 6,000 ticks at 120 kHz, §9.3.2).
+RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs = nullptr, std::int32_t dt_ticks = 6'000);
 
 } // namespace islwe::simulation::structure

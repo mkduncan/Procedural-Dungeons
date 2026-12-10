@@ -28,7 +28,7 @@ struct IdentityConfig {
 };
 
 struct GameplayConfig {
-    std::uint32_t fixed_step_ms{50};           // 20 Hz authoritative simulation
+    std::uint32_t fixed_step_ticks{6'000};     // 20 Hz authoritative simulation at 120 kHz (50 ms = 6,000 ticks)
     std::uint16_t hazard_lethality_u16{32768}; // Normal = 0.5
     std::uint16_t gas_emission_scale_u16{32768};
     std::uint16_t seismic_rate_u16{32768};

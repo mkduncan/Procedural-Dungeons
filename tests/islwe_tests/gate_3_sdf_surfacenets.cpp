@@ -52,7 +52,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     auto u = g.add_union(g.add_union(s1, s2), g.add_union(s3, sw));
     std::uint64_t pruned = 0;
     const std::int64_t d_near_s1 = g.evaluate_mm(u, Vec3Mm{100, 0, 0}, nullptr, &pruned);
-    CHECK(d_near_s1 < 0);
+    CHECK(d_near_s1 > 0);
     CHECK(pruned > 0); // Far spheres pruned via AABB lower bound.
 
     // 3.2 SparseChunkVolume zero-alloc unmodified bricks + CarveSphere edit delta
@@ -62,10 +62,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     ed.kind = geometry::SdfEditKind::CarveSphere;
     ed.local_center_mm = Vec3Mm{5000, 5000, 5000};
     ed.radius_mm = 600;
-    vol.apply_edit(ed, [](Vec3Mm) { return 4000LL; });
+    vol.apply_edit(ed, [](Vec3Mm) { return -4000LL; });
     CHECK(vol.materialized_brick_count() >= 1u && vol.materialized_brick_count() <= 8u);
-    CHECK(vol.sample_mm(Vec3Mm{5000, 5000, 5000}, 4000LL) < 0);
-    CHECK(vol.sample_mm(Vec3Mm{28000, 28000, 28000}, 4000LL) == 4000LL);
+    CHECK(vol.sample_mm(Vec3Mm{5000, 5000, 5000}, -4000LL) > 0);
+    CHECK(vol.sample_mm(Vec3Mm{28000, 28000, 28000}, -4000LL) == -4000LL);
 
     // 3.3 True 3D Volumetric SDF at negative depths cy = -1, -3, -10 & vertical shaft (0,0,0)<->(0,-1,0)
     const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
@@ -73,17 +73,42 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
     for (std::int64_t cy : {std::int64_t{-1}, std::int64_t{-3}, std::int64_t{-10}}) {
         const auto plan = streamer.ensure_plan(0, cy, 0);
-        // Walkable interior above floor_ly must be open void (d < -2.0 m); below floor must be solid (d > 0)
+        // Walkable interior above floor_ly must be open void (d > +2.0 m); below floor must be solid (d < 0)
         const std::int64_t hub_x_mm = static_cast<std::int64_t>(std::llround(plan->hub_lx * 1000.0));
         const std::int64_t hub_z_mm = static_cast<std::int64_t>(std::llround(plan->hub_lz * 1000.0));
+        float solid_lx = plan->hub_lx;
+        float solid_lz = plan->hub_lz;
+        if (plan->portal_down) {
+            const float dx_s = solid_lx - plan->down_shaft_lx;
+            const float dz_s = solid_lz - plan->down_shaft_lz;
+            if (dx_s * dx_s + dz_s * dz_s < (plan->down_shaft_r + 2.5f) * (plan->down_shaft_r + 2.5f)) {
+                double best_d2 = -1.0;
+                for (float ox : {-4.5f, 4.5f}) {
+                    for (float oz : {-4.5f, 4.5f}) {
+                        const float cx_c = plan->hub_lx + ox;
+                        const float cz_c = plan->hub_lz + oz;
+                        const double ddx = static_cast<double>(cx_c - plan->down_shaft_lx);
+                        const double ddz = static_cast<double>(cz_c - plan->down_shaft_lz);
+                        const double d2 = ddx * ddx + ddz * ddz;
+                        if (d2 > best_d2) {
+                            best_d2 = d2;
+                            solid_lx = cx_c;
+                            solid_lz = cz_c;
+                        }
+                    }
+                }
+            }
+        }
+        const std::int64_t solid_x_mm = static_cast<std::int64_t>(std::llround(solid_lx * 1000.0));
+        const std::int64_t solid_z_mm = static_cast<std::int64_t>(std::llround(solid_lz * 1000.0));
         const std::int64_t open_y_mm =
             cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround((plan->floor_ly + 2.5f) * 1000.0));
         const std::int64_t solid_y_mm =
             cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround((plan->floor_ly - 2.0f) * 1000.0));
         const float d_open = streamer.eval_world_sdf_global_mm(Vec3Mm{hub_x_mm, open_y_mm, hub_z_mm});
-        const float d_solid = streamer.eval_world_sdf_global_mm(Vec3Mm{hub_x_mm, solid_y_mm, hub_z_mm});
-        CHECK_MSG(d_open < -1.5f, "cy=" + std::to_string(cy) + " d_open=" + std::to_string(d_open));
-        CHECK_MSG(d_solid > 0.5f, "cy=" + std::to_string(cy) + " d_solid=" + std::to_string(d_solid));
+        const float d_solid = streamer.eval_world_sdf_global_mm(Vec3Mm{solid_x_mm, solid_y_mm, solid_z_mm});
+        CHECK_MSG(d_open > 1.5f, "cy=" + std::to_string(cy) + " d_open=" + std::to_string(d_open));
+        CHECK_MSG(d_solid < -0.5f, "cy=" + std::to_string(cy) + " d_solid=" + std::to_string(d_solid));
     }
 
     // Verify vertical shaft punches cleanly through y = 0 between (0,0,0) and (0,-1,0)
@@ -95,7 +120,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     for (int ym = -16; ym <= 12; ym += 2) {
         const float d_shaft = streamer.eval_world_sdf_global_mm(
             Vec3Mm{pd.offset_u_mm, static_cast<std::int64_t>(ym) * 1000LL, pd.offset_v_mm});
-        CHECK_MSG(d_shaft < -0.5f, "shaft blocked at y=" + std::to_string(ym) + " d=" + std::to_string(d_shaft));
+        CHECK_MSG(d_shaft > 0.5f, "shaft blocked at y=" + std::to_string(ym) + " d=" + std::to_string(d_shaft));
     }
 
     // 3.4 Extract 3D neighbor chunks (0,0,0), (1,0,0), (0,-1,0), (0,0,1) & assert ZERO boundary cracks (< 1e-6 m).
@@ -279,8 +304,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     plan.coord.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mx * 1000.0)),
                     plan.coord.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround((mfl - 0.85f) * 1000.0)),
                     plan.coord.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(mz * 1000.0))});
-                CHECK_MSG(d_head < -0.45f, std::string(tag) + " ramp headroom blocked d=" + std::to_string(d_head));
-                CHECK_MSG(d_floor > 0.05f, std::string(tag) + " ramp floor missing d=" + std::to_string(d_floor));
+                CHECK_MSG(d_head > 0.45f, std::string(tag) + " ramp headroom blocked d=" + std::to_string(d_head));
+                CHECK_MSG(d_floor < -0.05f, std::string(tag) + " ramp floor missing d=" + std::to_string(d_floor));
                 ++checked_segs;
             }
             CHECK(checked_segs >= 4);
@@ -414,8 +439,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const float col_hx = static_cast<float>(solid_col->half_extents_mm.x) * 0.001f;
             const float d_rock = sim_stream.eval_local_sdf(col_lx, p0->floor_ly + 1.0f, col_lz);
             const float d_coll = sim_stream.eval_local_collision_sdf(col_lx, p0->floor_ly + 1.0f, col_lz);
-            CHECK_MSG(d_rock < -0.2f, "Expected pillar center to sit in open chamber air");
-            CHECK_MSG(d_coll > 0.15f,
+            CHECK_MSG(d_rock > 0.2f, "Expected pillar center to sit in open chamber air");
+            CHECK_MSG(d_coll < -0.15f,
                       "Expected pillar center to be solid in collision SDF, got " + std::to_string(d_coll));
 
             runtime::FpsControllerState c_prop{};
@@ -567,7 +592,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const float dx_w = 0.70710678f, dz_w = -0.70710678f;
             float hx = p0->hub_lx, hy = p0->floor_ly + 1.5f, hz = p0->hub_lz;
             for (int s = 0; s < 45; ++s) {
-                if (live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f) > 0.05f) break;
+                if (live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f) < -0.05f) break;
                 hx += dx_w * 0.35f;
                 hz += dz_w * 0.35f;
             }
@@ -576,7 +601,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const auto hr = live_stream.strike_survey_hammer(hx, hy, hz, dx_w, 0.0f, dz_w, true, hctrl);
             CHECK_MSG(hr.hit_rock && hr.carved_voxel, "Survey hammer failed to excavate chamber rock wall");
             const float d_post = live_stream.eval_local_sdf(hx + dx_w * 1.4f, hy, hz + dz_w * 1.4f);
-            CHECK_MSG(d_post < d_pre - 0.15f, "SparseChunkVolume SDF did not decrease after live excavation");
+            CHECK_MSG(d_post > d_pre + 0.15f,
+                      "SparseChunkVolume SDF did not increase toward void after live excavation");
 
             live_stream.throw_flare_or_stone(px, py, pz, 0.0f, 0.15f, -1.0f, true);
             float imp = 0.0f;
@@ -657,8 +683,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                                false, cctrl);
                     }
                     cctrl.combat_clock_ms += 200;
-                    physics::PhysicsWorld::step_combat_swing(cctrl.hammer_combat_state,
-                                                             WorldTime{cctrl.combat_clock_ms}, false);
+                    physics::PhysicsWorld::step_combat_swing(
+                        cctrl.hammer_combat_state, WorldTime{cctrl.combat_clock_ms * kTicksPerMillisecond}, false);
                     CHECK(cctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc);
                     const auto hr_e = pred_stream.strike_survey_hammer(st_lx + 1.7f - step_in, st_ly, st_lz, -1.0f,
                                                                        0.0f, 0.0f, false, cctrl);
@@ -703,8 +729,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float mid_wall_z =
                     p_sv->hub_lz + dir_z * ((dir_z != 0.0f) ? (p_sv->hub_rz * 0.78f + 0.44f) : ddz);
                 const float d_breach = live_stream.eval_local_sdf(mid_wall_x, probe_y, mid_wall_z);
-                CHECK_MSG(d_breach < -0.05f, "Excavating thin wall did not open breach into SecretHollowVault! d=" +
-                                                 std::to_string(d_breach));
+                CHECK_MSG(d_breach > 0.05f, "Excavating thin wall did not open breach into SecretHollowVault! d=" +
+                                                std::to_string(d_breach));
 
                 // D. Anchor steel piton + taut guideline cord & inspect gyroscopic survey transit.
                 const float rev_x = (dir_x != 0.0f) ? -dir_x : 0.0f;
@@ -1277,11 +1303,12 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         CHECK(g_prune.evaluate_mm(n_plane, Vec3Mm{0, 1000, 0}) == 1000);
         CHECK(g_prune.evaluate_mm(n_torus, Vec3Mm{2500, 0, 0}) == 0);
-        CHECK(g_prune.evaluate_mm(n_cap, Vec3Mm{0, 0, 0}) == 500); // Scoped local floor at y=500 -> 500 - 0 = +500
-        CHECK(g_prune.evaluate_mm(n_sub, Vec3Mm{4000, 0, 0}) == 500);
-        CHECK(g_prune.evaluate_mm(n_smin, Vec3Mm{2000, 0, 0}) <= 1000);
-        CHECK(g_prune.evaluate_mm(n_cmin, Vec3Mm{2000, 0, 0}) <= 1000);
-        CHECK(g_prune.evaluate_mm(n_floor, Vec3Mm{0, -500, 0}) == 300); // max(-500, -200 - (-500)) = +300
+        CHECK(g_prune.evaluate_mm(n_cap, Vec3Mm{0, 0, 0}) ==
+              -500); // Scoped local floor at y=500 -> 0 - 500 = -500 (solid)
+        CHECK(g_prune.evaluate_mm(n_sub, Vec3Mm{4000, 0, 0}) == -500);
+        CHECK(g_prune.evaluate_mm(n_smin, Vec3Mm{2000, 0, 0}) >= -1000);
+        CHECK(g_prune.evaluate_mm(n_cmin, Vec3Mm{2000, 0, 0}) >= -1000);
+        CHECK(g_prune.evaluate_mm(n_floor, Vec3Mm{0, -500, 0}) == -300); // min(+500, -500 - (-200)) = -300 (solid)
         // Keyed Warp actually perturbs distance vs unkeyed
         const std::int64_t dw_keyed = g_prune.evaluate_mm(n_warp, Vec3Mm{700, 300, 400}, &wk_test);
         const std::int64_t dw_unkeyed = g_prune.evaluate_mm(n_warp, Vec3Mm{700, 300, 400}, nullptr);
@@ -1289,26 +1316,27 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // Exact HexPrism Euclidean distance at Z vertex (0, 0, 2/sqrt(3)*1000 + 1000 = 2155 mm)
         const std::int64_t d_hex_v = g_prune.evaluate_mm(n_hex, Vec3Mm{0, 0, 2155});
-        CHECK_MSG(d_hex_v >= 995 && d_hex_v <= 1005, "HexPrism vertex distance was " + std::to_string(d_hex_v));
+        CHECK_MSG(d_hex_v <= -995 && d_hex_v >= -1005, "HexPrism vertex distance was " + std::to_string(d_hex_v));
 
-        // Adversarial Union pruning checks: Union(A, B) MUST ALWAYS equal exact min(eval(A), eval(B))
-        // Case A: Oblate Ellipsoid(4000,1000,4000) vs decoy sphere at (6000,1500,0) (where d_ellip ~1538 < d_box ~2061)
-        const auto decoy_e = g_prune.add_sphere(Vec3Mm{6000, 1500, 1800}, 100); // d_decoy = 1700 (> 1538, < 2061)
+        // Adversarial Union pruning checks: Union(A, B) MUST ALWAYS equal exact max(eval(A), eval(B)) in solid-negative
+        // V3 Case A: Oblate Ellipsoid(4000,1000,4000) vs decoy sphere at (6000,1500,0) (where d_ellip ~-1538 > d_decoy
+        // ~-1700)
+        const auto decoy_e = g_prune.add_sphere(Vec3Mm{6000, 1500, 1800}, 100);
         const auto u_ellip = g_prune.add_union(n_ellip, decoy_e);
         const Vec3Mm pe{6000, 1500, 0};
         CHECK(g_prune.evaluate_mm(u_ellip, pe) ==
-              std::min(g_prune.evaluate_mm(n_ellip, pe), g_prune.evaluate_mm(decoy_e, pe)));
+              std::max(g_prune.evaluate_mm(n_ellip, pe), g_prune.evaluate_mm(decoy_e, pe)));
 
-        // Case B: Intersect(BoxA, BoxB) whose L2 intersected AABB dist (1414) > max(dA, dB) (1000)
+        // Case B: Intersect(BoxA, BoxB) whose L2 intersected AABB dist (-1414) < min(dA, dB) (-1000)
         const auto b_a = g_prune.add_box(Vec3Mm{-6000, 0, 0}, Vec3Mm{5000, 10000, 5000}); // x in [-11000, -1000]
         const auto b_b = g_prune.add_box(Vec3Mm{0, 6000, 0}, Vec3Mm{10000, 5000, 5000});  // y in [1000, 11000]
         const auto n_inter = g_prune.add_intersect(b_a, b_b);
-        const auto decoy_i = g_prune.add_sphere(Vec3Mm{0, 0, 1200}, 100); // d = 1100 (> 1000, < 1414)
+        const auto decoy_i = g_prune.add_sphere(Vec3Mm{0, 0, 1200}, 100); // d = -1100 (< -1000, > -1414)
         const auto u_inter = g_prune.add_union(n_inter, decoy_i);
         const Vec3Mm pi{0, 0, 0};
         CHECK(g_prune.evaluate_mm(u_inter, pi) ==
-              std::min(g_prune.evaluate_mm(n_inter, pi), g_prune.evaluate_mm(decoy_i, pi)));
-        CHECK(g_prune.evaluate_mm(u_inter, pi) == 1000);
+              std::max(g_prune.evaluate_mm(n_inter, pi), g_prune.evaluate_mm(decoy_i, pi)));
+        CHECK(g_prune.evaluate_mm(u_inter, pi) == -1000);
 
         // Case C: All 6 PassageProfiles in Sweep + Union pruning exactness
         const std::array<Vec3Mm, 3> spts = {{{0, 0, 0}, {0, 0, 4000}, {0, 0, 8000}}};
@@ -1322,7 +1350,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             const auto dec = g_prune.add_sphere(Vec3Mm{12000, 0, 4000}, 500);
             const auto usw = g_prune.add_union(sw_p, dec);
             for (const Vec3Mm pt : {Vec3Mm{0, 0, 4000}, Vec3Mm{-1500, 4500, 4000}, Vec3Mm{6000, 0, 4000}}) {
-                const std::int64_t exact = std::min(g_prune.evaluate_mm(sw_p, pt), g_prune.evaluate_mm(dec, pt));
+                const std::int64_t exact = std::max(g_prune.evaluate_mm(sw_p, pt), g_prune.evaluate_mm(dec, pt));
                 CHECK(g_prune.evaluate_mm(usw, pt) == exact);
             }
         }
@@ -1332,15 +1360,15 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto u_warp = g_prune.add_union(n_warp, decoy_w);
         for (const Vec3Mm pt : {Vec3Mm{1400, 200, -100}, Vec3Mm{1700, 0, 0}}) {
             CHECK(g_prune.evaluate_mm(u_warp, pt, &wk_test) ==
-                  std::min(g_prune.evaluate_mm(n_warp, pt, &wk_test), g_prune.evaluate_mm(decoy_w, pt, &wk_test)));
+                  std::max(g_prune.evaluate_mm(n_warp, pt, &wk_test), g_prune.evaluate_mm(decoy_w, pt, &wk_test)));
         }
     }
 
     // 3.20 SparseChunkVolume All Edit Kinds, Clamp, Boundaries & Homogeneous Brick Collapse (AP2-C21, AP2-E30)
     {
         geometry::SparseChunkVolume vol_col;
-        auto solid_base = [](Vec3Mm) noexcept -> std::int64_t { return 20'000LL; };
-        // Carve a huge void sphere enclosing brick (1,1,1) [2048..4096]^3 so all voxels <= -16384 -> HomogeneousVoid!
+        auto solid_base = [](Vec3Mm) noexcept -> std::int64_t { return -20'000LL; };
+        // Carve a huge void sphere enclosing brick (1,1,1) [2048..4096]^3 so all voxels >= +16384 -> HomogeneousVoid!
         geometry::SdfEditDelta huge_carve{};
         huge_carve.kind = geometry::SdfEditKind::CarveSphere;
         huge_carve.local_center_mm = Vec3Mm{3072, 3072, 3072};
@@ -1348,9 +1376,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         huge_carve.mat_id = 0;
         vol_col.apply_edit(huge_carve, solid_base);
         CHECK(vol_col.brick_tag(1, 1, 1) == geometry::BrickTag::HomogeneousVoid);
-        CHECK(vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 5000LL) == -16'384LL);
+        CHECK(vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, -5000LL) == 16'384LL);
 
-        // Subsequent masonry deposit into collapsed HomogeneousVoid brick must re-materialize from -16384 (not +20000!)
+        // Subsequent masonry deposit into collapsed HomogeneousVoid brick must re-materialize from +16384 (not -20000!)
         geometry::SdfEditDelta masonry{};
         masonry.kind = geometry::SdfEditKind::PlaceMasonry;
         masonry.local_center_mm = Vec3Mm{3072, 3072, 3072};
@@ -1359,9 +1387,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         vol_col.apply_edit(masonry, solid_base);
         CHECK(vol_col.brick_tag(1, 1, 1) == geometry::BrickTag::Materialized);
         std::uint16_t mid = 0u;
-        CHECK(vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 0LL, &mid) > 0 && mid == 1u);
-        // Must remain open void (< -1000 mm from masonry box) rather than reverting to +20000 solid_base
-        CHECK(vol_col.sample_mm(Vec3Mm{2100, 2100, 2100}, 0LL) < -1000LL);
+        CHECK(vol_col.sample_mm(Vec3Mm{3072, 3072, 3072}, 0LL, &mid) < 0 && mid == 1u);
+        // Must remain open void (> +1000 mm from masonry box) rather than reverting to -20000 solid_base
+        CHECK(vol_col.sample_mm(Vec3Mm{2100, 2100, 2100}, 0LL) > 1000LL);
 
         // ChalkBlaze + CarveBox + DepositTalus + int16 clamp check
         geometry::SdfEditDelta blaze{};
@@ -1380,9 +1408,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         huge_fill.local_center_mm = Vec3Mm{3072, 3072, 3072};
         huge_fill.radius_mm = 22'000;
         huge_fill.mat_id = 0;
-        vol_solid.apply_edit(huge_fill, [](Vec3Mm) noexcept -> std::int64_t { return -500LL; });
+        vol_solid.apply_edit(huge_fill, [](Vec3Mm) noexcept -> std::int64_t { return 500LL; });
         CHECK(vol_solid.brick_tag(1, 1, 1) == geometry::BrickTag::HomogeneousSolid);
-        CHECK(vol_solid.sample_mm(Vec3Mm{3072, 3072, 3072}, -500LL) == 16'384LL);
+        CHECK(vol_solid.sample_mm(Vec3Mm{3072, 3072, 3072}, 500LL) == -16'384LL);
     }
 
     // 3.21 Surface Nets Cell-Local Seam Identity (0-ULP Positions, Normals & AO) + StreamDirector Portal Prefetch
@@ -1485,7 +1513,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                static_cast<std::int64_t>(std::llround((p0_csg->floor_ly + 1.85f) * 1000.0)),
                                static_cast<std::int64_t>(std::llround((p0_csg->hub_lz + 7.6f) * 1000.0))};
         const float d_alcove_world = st_s1.eval_world_sdf_global_mm(alcove_pt);
-        CHECK_MSG(d_alcove_world < -0.5f,
+        CHECK_MSG(d_alcove_world > 0.5f,
                   "SdfGraph AshlarVault alcove was buried/solid! d=" + std::to_string(d_alcove_world));
 
         std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb0{};
@@ -1513,7 +1541,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // Both sides of the chunk boundary must be carved open void!
         const float d_pos_side = cb_stream.eval_world_sdf_global_mm(Vec3Mm{250, 12000, 16384});
         const float d_neg_side = cb_stream.eval_world_sdf_global_mm(Vec3Mm{-250, 12000, 16384});
-        CHECK_MSG(d_pos_side < -0.5f && d_neg_side < -0.5f,
+        CHECK_MSG(d_pos_side > 0.5f && d_neg_side > 0.5f,
                   "Cross-border carve failed on neighbor side! d+ = " + std::to_string(d_pos_side) +
                       " d- = " + std::to_string(d_neg_side));
 
@@ -1605,19 +1633,19 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             const ChunkCoord3D c0{0, 0, 0};
             const auto p0 = sync_stream.ensure_plan(0, 0, 0);
-            const Vec3Mm probe_mm{static_cast<std::int64_t>(std::llround((p0->hub_lx + 10.5f) * 1000.0)),
-                                  static_cast<std::int64_t>(std::llround((p0->floor_ly + 1.6f) * 1000.0)),
-                                  static_cast<std::int64_t>(std::llround(p0->hub_lz * 1000.0))};
+            const Vec3Mm probe_mm{5'000LL, static_cast<std::int64_t>(std::llround((p0->floor_ly + 1.6f) * 1000.0)),
+                                  5'000LL};
             const float d_before = sync_stream.eval_world_sdf_global_mm(probe_mm);
+            CHECK_MSG(d_before < -0.5f, "probe_mm must start in solid rock");
             geometry::SdfEditDelta sim_carve{};
             sim_carve.kind = geometry::SdfEditKind::CarveSphere;
             sim_carve.local_center_mm = probe_mm;
             sim_carve.radius_mm = 1800;
-            sim_carve.tick = 500;
+            sim_carve.tick = 500 * kTicksPerMillisecond;
             w.Dcal.sdf_edits[c0].push_back(sim_carve);
             sync_stream.sync_world_edits_from_dcal(w, false);
             const float d_carved = sync_stream.eval_world_sdf_global_mm(probe_mm);
-            CHECK_MSG(d_carved < d_before - 0.5f,
+            CHECK_MSG(d_carved > d_before + 0.5f,
                       "sync_world_edits_from_dcal failed to materialize Dcal CarveSphere into live SDF");
 
             // Now clear Dcal edits (simulating F9 quickload to pre-carve state) and force_reset -> must restore rock!
@@ -1653,8 +1681,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             sync_stream.step_fps_controller(tlx, tly, tlz, db_ctrl, 0.0f, -1.0f, 0.0f, false, false, true, false,
                                             0.05f);
             const std::int32_t crouch_db = db_ctrl.footstep_db;
-            CHECK_MSG(stand_db == 44 && crouch_db == 32 && (stand_db - crouch_db) == 12,
-                      "Authoritative PhysicsWorld::move_character must drive stand=44 dB / crouch=32 dB (-12 dB)");
+            CHECK_MSG(
+                stand_db == 44 && crouch_db == 32 && (stand_db - crouch_db) == 12,
+                "Authoritative PhysicsWorld::move_character must drive stand=44 dB / crouch=32 dB (-12 dB) stand=" +
+                    std::to_string(stand_db) + " crouch=" + std::to_string(crouch_db));
         }
 
         // 3.25 Commit F Verification (AP3-A2/A7/A8/A10, AP3-B6/B11, AP3-D1..D7, AP3-E10)
@@ -1818,10 +1848,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 runtime::InfiniteWorldStreamer st42_b(s42, 1u, 16u, 320u);
                 const float d_hub_a = st42_a.eval_world_sdf_global_mm(Vec3Mm{16'384, 12'400, 16'384});
                 const float d_hub_b = st42_b.eval_world_sdf_global_mm(Vec3Mm{16'384, 12'400, 16'384});
-                const float d_rock_a = st42_a.eval_world_sdf_global_mm(Vec3Mm{16'384, 3'000, 16'384});
-                const float d_rock_b = st42_b.eval_world_sdf_global_mm(Vec3Mm{16'384, 3'000, 16'384});
-                CHECK(d_hub_a == d_hub_b && d_hub_a < -1.0f);
-                CHECK(d_rock_a == d_rock_b && d_rock_a > 2.0f);
+                const float d_rock_a = st42_a.eval_world_sdf_global_mm(Vec3Mm{2'000, 3'000, 2'000});
+                const float d_rock_b = st42_b.eval_world_sdf_global_mm(Vec3Mm{2'000, 3'000, 2'000});
+                CHECK(d_hub_a == d_hub_b && d_hub_a > 1.0f);
+                CHECK(d_rock_a == d_rock_b && d_rock_a < -2.0f);
             }
 
             // B. AP2-E26 & AP8-E4: Unrounded bidirectional 6-face seam test across 20 seeds (including cy <= -3)
@@ -2206,7 +2236,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK(lctrl.is_dead && lctrl.health_hp <= 0.0f);
                 st_sc.respawn_player(lx, ly, lz, lctrl, true);
                 CHECK(!lctrl.is_dead && lctrl.health_hp == lctrl.max_health_hp &&
-                      st_sc.eval_local_sdf(lx, ly, lz) < -0.2f);
+                      st_sc.eval_local_sdf(lx, ly, lz) > 0.2f);
 
                 // All 7 lethal/survival damage sources cause HP loss via apply_player_damage / survival systems
                 for (const std::string_view cause :
@@ -2275,7 +2305,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 af.shielded_safety_lamp = false;
                 af.active = true;
                 w_rt.Rho.fires.push_back(af);
-                simulation::step_world_tick(w_rt, 50, nullptr);
+                simulation::step_world_tick(w_rt, kEnvStepTicks20Hz, nullptr);
                 CHECK(!w_rt.Rho.spans.empty());
                 if (!w_rt.Rho.spans.empty()) {
                     w_rt.Rho.spans[0].gsi = 41;
@@ -2370,13 +2400,27 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const auto bc1 = st_d1.place_checkpoint_breadcrumb(sx, sy, sz, c1, 0.0f);
                 CHECK(bc1.placed);
 
-                // 2. Place chalk blaze via real game handler (scan to actual wall inside chunk (0,0,0); zero fallback!)
+                // 2. Place chalk blaze via real game handler (scan cardinal + diagonal rays to actual wall; zero
+                // fallback!)
                 bool blazed = false;
-                for (float d = 0.5f; d <= 14.0f && !blazed; d += 0.5f) {
-                    if (st_d1.eval_local_sdf(sx + d, sy, sz) >= 0.0f) {
-                        const float stand_x = sx + std::max(0.0f, d - 1.5f);
-                        blazed = st_d1.place_chalk_blaze(stand_x, sy, sz, 1.0f, 0.0f, 0.0f, 2u);
-                        break;
+                constexpr float kInvSqrt2 = 0.70710678f;
+                const std::array<std::pair<float, float>, 8> kBlazeDirs = {{{kInvSqrt2, kInvSqrt2},
+                                                                            {-kInvSqrt2, kInvSqrt2},
+                                                                            {kInvSqrt2, -kInvSqrt2},
+                                                                            {-kInvSqrt2, -kInvSqrt2},
+                                                                            {1.0f, 0.0f},
+                                                                            {-1.0f, 0.0f},
+                                                                            {0.0f, 1.0f},
+                                                                            {0.0f, -1.0f}}};
+                for (const auto& [dx_b, dz_b] : kBlazeDirs) {
+                    if (blazed) break;
+                    for (float d = 0.5f; d <= 16.0f && !blazed; d += 0.5f) {
+                        if (st_d1.eval_local_sdf(sx + dx_b * d, sy, sz + dz_b * d) <= 0.0f) {
+                            const float stand_d = std::max(0.0f, d - 1.5f);
+                            blazed = st_d1.place_chalk_blaze(sx + dx_b * stand_d, sy, sz + dz_b * stand_d, dx_b, 0.0f,
+                                                             dz_b, 2u);
+                            if (blazed) break;
+                        }
                     }
                 }
                 CHECK_MSG(blazed, "3.26H: real place_chalk_blaze handler must succeed on a real wall (no fallback)");
@@ -2799,7 +2843,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "2.12: arched bridge mesher ignored bridge orientation vector");
 
                 // 2.14 Rock boulders have real rock density (~2,600 kg/m^3) and SINK in water!
-                auto pool_sdf = [](Vec3Mm p) -> std::int64_t { return -p.y; };
+                auto pool_sdf = [](Vec3Mm p) -> std::int64_t { return p.y; };
                 std::vector<physics::RigidBodyMm> rbs(2);
                 // Spall boulder (r=260 mm, mass=191,400 g -> 2.60 g/mL > water 1.0 g/mL)
                 rbs[0].id = 1u;
@@ -2831,8 +2875,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     st_save.teleport_to_chunk(1, 0, 2, slx, sly, slz, false);
                     const QuantizedWorldPoint exact_body_pos{48'765LL, 11'234LL, 79'123LL};
                     const Vec3Mm exact_body_vel{1'250LL, -340LL, 890LL};
-                    st_save.restore_authoritative_character_body(exact_body_pos, exact_body_vel, 1u, 8'200, 41'500,
-                                                                 1'180, false);
+                    st_save.restore_authoritative_character_body(exact_body_pos, exact_body_vel, 1u,
+                                                                 8'200 * kTicksPerMillisecond,
+                                                                 41'500 * kTicksPerMillisecond, 1'180, false);
                     const std::vector<ChunkCoord3D> exp_visited = {{0, 0, 0}, {1, 0, 0}, {1, 0, 2}};
                     st_save.restore_visited_chunks(exp_visited);
 
@@ -2845,8 +2890,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     ps_out.auth_grounded = false;
                     ps_out.macro_shift = st_save.macro_shift();
                     ps_out.posture = 1u;
-                    ps_out.stamina_ms = 8'200;
-                    ps_out.pulmonary_o2_ms = 41'500;
+                    ps_out.stamina_ticks = 8'200 * kTicksPerMillisecond;
+                    ps_out.pulmonary_o2_ticks = 41'500 * kTicksPerMillisecond;
                     ps_out.chalk_charges = 17;
                     ps_out.shoring_timbers = 2;
                     ps_out.visited_chunks = st_save.snapshot_visited_chunks();
@@ -2870,8 +2915,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                               floor_div(ps_in->auth_body_pos.z_mm, kChunkExtentMm), llx, lly, llz,
                                               false);
                     st_load.restore_authoritative_character_body(
-                        ps_in->auth_body_pos, ps_in->auth_body_vel_mm_s, ps_in->posture, ps_in->stamina_ms,
-                        ps_in->pulmonary_o2_ms, ps_in->auth_eye_offset_mm, ps_in->auth_grounded);
+                        ps_in->auth_body_pos, ps_in->auth_body_vel_mm_s, ps_in->posture, ps_in->stamina_ticks,
+                        ps_in->pulmonary_o2_ticks, ps_in->auth_eye_offset_mm, ps_in->auth_grounded);
                     st_load.restore_visited_chunks(ps_in->visited_chunks);
 
                     const auto& lb = st_load.authoritative_character_body();
@@ -2942,7 +2987,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                         // Moving 1 mm radially from the exact integer-mm cylinder axis reduces interior solid depth by
                         // 1 mm
                         CHECK_MSG(
-                            d_mm == pillar_col->half_extents_mm.x && d_mm_off == pillar_col->half_extents_mm.x - 1LL,
+                            d_mm == -pillar_col->half_extents_mm.x && d_mm_off == -pillar_col->half_extents_mm.x + 1LL,
                             "1.6: eval_collision_sdf_mm failed exact 1-mm integer SolidColliderMm sensitivity: d=" +
                                 std::to_string(d_mm) + " d+1=" + std::to_string(d_mm_off) +
                                 " hx=" + std::to_string(pillar_col->half_extents_mm.x));
@@ -3157,7 +3202,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float wdx = 0.70710678f, wdz = -0.70710678f;
                 float wx = p0_w->hub_lx, wy = p0_w->floor_ly + 1.55f, wz = p0_w->hub_lz;
                 for (int s = 0; s < 45; ++s) {
-                    if (st_rf.eval_local_sdf(wx + wdx * 1.4f, wy, wz + wdz * 1.4f) > 0.05f) break;
+                    if (st_rf.eval_local_sdf(wx + wdx * 1.4f, wy, wz + wdz * 1.4f) < -0.05f) break;
                     wx += wdx * 0.35f;
                     wz += wdz * 0.35f;
                 }
@@ -3185,7 +3230,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 // Scan upward from chamber center to find actual solid ceiling height
                 float ceil_y = pc->floor_ly + 3.0f;
                 for (float dy = 1.5f; dy <= 14.0f; dy += 0.15f) {
-                    if (st_ceil.eval_local_sdf(pc->hub_lx, pc->floor_ly + dy, pc->hub_lz) >= 0.0f) {
+                    if (st_ceil.eval_local_sdf(pc->hub_lx, pc->floor_ly + dy, pc->hub_lz) <= 0.0f) {
                         ceil_y = pc->floor_ly + dy;
                         break;
                     }

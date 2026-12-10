@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ISLWE VERSION 2.3.3 LANGUAGES C CXX)
+project(ISLWE VERSION 3.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,6 +81,7 @@ else()
     set(CMAKE_EXE_LINKER_FLAGS_SANITIZE "" CACHE STRING "" FORCE)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyDependencyLock.cmake")
 if(NOT ISLWE_HEADLESS_ONLY)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileSpirvHeader.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FindOrSynthesizeVulkan.cmake")
@@ -142,6 +143,9 @@ function(islwe_configure_target target_name)
 endfunction()
 
 enable_testing()
+
+# Ring-1 vendored third-party libraries (isolated strictly behind Ring-1 adapters)
+add_subdirectory(third_party)
 
 # Layer 0
 add_subdirectory(libs/L0_core)

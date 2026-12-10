@@ -7,9 +7,11 @@
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/core/upg_backend_v1.h"
 #include "islwe/core/utf8_json.hpp"
 #include "islwe/math/fixed_point.hpp"
 #include "islwe/math/noise.hpp"
+#include "islwe/math/predicates.hpp"
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/tools/tools_common.hpp"
 #include "islwe/world/channels.hpp"
@@ -24,6 +26,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+extern "C" int islwe_test_upg_backend_c11_abi(void);
 
 namespace islwe::tests {
 
@@ -100,11 +104,11 @@ void gate_1_crypto_math_config() {
     CHECK(hex_encode(wk) == "b8c37da24e4734e72616db50f509064bc97644149169c69afec528f1d79cb195");
     {
         const std::array<std::uint8_t, 5> scope = {'s', 'c', 'o', 'p', 'e'};
-        const auto ps = derive_philox_stream(wk, "ISLWE/TEST/STREAM", scope, 7u);
+        const auto ps = derive_philox_stream_v2(wk, "ISLWE/TEST/STREAM", scope, 7u);
         CHECK(ps.key[0] == 0x2f3c7b24u && ps.key[1] == 0x3e3d540fu);
         CHECK(ps.counter[0] == 0xbfc55019u && ps.counter[1] == 0xf853d700u && ps.counter[2] == 0xde5d1671u &&
               ps.counter[3] == 0x87b64b8eu);
-        const auto sid = derive_stable_id(wk, "ISLWE/TEST/STREAM", scope, 7u);
+        const auto sid = derive_stable_id_v2(wk, "ISLWE/TEST/STREAM", scope, 7u);
         CHECK(sid.hi == 0xa4b18cda4e7330e2ull && sid.lo == 0xf3359e589fa797adull);
     }
     const auto kh = blake3_keyed_hash(wk, v5121);
@@ -693,7 +697,7 @@ void gate_1_crypto_math_config() {
                     config::recompute_hashes(r);
                     world::World wt = world::World::create(s_inv, r);
                     simulation::run_world_genesis(wt, 50u);
-                    simulation::step_world_tick(wt, 50, nullptr);
+                    simulation::step_world_tick(wt, kEnvStepTicks20Hz, nullptr);
                     const auto h = wt.compute_authoritative_hash();
                     if (!have_ref) {
                         ref_hash = h;
@@ -709,7 +713,7 @@ void gate_1_crypto_math_config() {
                 auto r_other = *config::resolve_rule_stack("default", s_other);
                 world::World wt_other = world::World::create(s_other, r_other);
                 simulation::run_world_genesis(wt_other, 50u);
-                simulation::step_world_tick(wt_other, 50, nullptr);
+                simulation::step_world_tick(wt_other, kEnvStepTicks20Hz, nullptr);
                 CHECK_MSG(wt_other.compute_authoritative_hash() != ref_hash,
                           "AP1-E15: distinct master seeds must produce distinct authoritative world hashes");
             }
@@ -729,6 +733,74 @@ void gate_1_crypto_math_config() {
                   jb->pad_btn_south == 0x20u && jb->pad_btn_west == 'E' && jb->pad_btn_rb == 'H');
             CHECK(!config::parse_input_bindings_json(R"({"mouse_btn_hammer":9})").has_value());
             CHECK(!config::parse_input_bindings_json(R"({"pad_btn_south":999})").has_value());
+        }
+
+        // 1.15 V3 Phase 1 Kernel Contracts: 120 kHz, FailureKind/Error, Philox u64 vs v2, bernoulli, WideInt256,
+        // sigmoid_u16, atan2_q16 INT64_MIN, StableIdRegistry, JobSystem 64-worker & 2-stage, C11 UPG ABI (§3, §14.5)
+        {
+            CHECK_MSG(islwe_test_upg_backend_c11_abi() == 0, "ISO C11 UPG_BACKEND_V1_H ABI check failed");
+
+            static_assert(static_cast<std::uint16_t>(FailureKind::None) == 0u);
+            static_assert(static_cast<std::uint16_t>(FailureKind::InternalInvariant) == 13u);
+            static_assert(kWorldTicksPerSecond == 120'000LL);
+            static_assert(kTicksPerMillisecond == 120LL);
+            static_assert(kPhysicsStepTicks60Hz == 2'000LL);
+            static_assert(kEnvStepTicks20Hz == 6'000LL);
+            const Error e{FailureKind::InputValidation, "E_TEST", "msg"};
+            CHECK(e.kind == FailureKind::InputValidation && e.code == "E_TEST" && e.message == "msg");
+
+            // atan2_q16 INT64_MIN overflow resistance & sigmoid_u16 / exp2_q16 KATs (§3.3.1)
+            const std::int64_t a_min_y = math::atan2_q16(std::numeric_limits<std::int64_t>::min(), 0LL);
+            const std::int64_t a_min_x = math::atan2_q16(0LL, std::numeric_limits<std::int64_t>::min());
+            CHECK(std::llabs(a_min_y - (-math::kHalfPiQ16)) <= 2LL);
+            CHECK(a_min_x == math::kPiQ16);
+            CHECK(math::sigmoid_u16(0LL) == 32767u || math::sigmoid_u16(0LL) == 32768u);
+            CHECK(math::sigmoid_u16(-524288LL) < 300u && math::sigmoid_u16(524288LL) > 65000u);
+            CHECK(math::exp2_q16(-1048576LL) == 0LL && math::exp2_q16(0LL) == math::kOneQ16);
+
+            // Single-formula canonical bernoulli (§3.4.3)
+            const WorldKey wk_k1 = derive_world_key(seed128_from_u64(1ull, 2ull));
+            const std::array<std::uint8_t, 4> scope_b{1u, 2u, 3u, 4u};
+            const PhiloxStream ps_u64 = derive_philox_stream(wk_k1, "ISLWE/NOISE", scope_b, 42ull);
+            const PhiloxStream ps_u32 = derive_philox_stream_v2(wk_k1, "ISLWE/NOISE", scope_b, 42u);
+            CHECK_MSG(ps_u64.key != ps_u32.key, "V3 u64 domain key must separate cleanly from V2 u32 key");
+            CHECK(derive_stable_id_v2(wk_k1, "ISLWE/TEST", scope_b, 0u) ==
+                  derive_stable_id_v2(wk_k1, "ISLWE/TEST", scope_b, 0u));
+
+            const auto blk0 = philox4x32_10(ps_u64.counter, ps_u64.key);
+            CHECK(!bernoulli(UnitRatioU16{0u}, blk0));
+            CHECK(bernoulli(UnitRatioU16{65535u}, blk0));
+
+            // WideInt256 exact signed arithmetic
+            const WideInt256 wpos =
+                wide256_mul(wide256_from_i64(1'000'000'000'000LL), wide256_from_i64(2'000'000'000'000LL));
+            const WideInt256 wneg = wide256_from_i64(-1LL);
+            CHECK(wide256_sign(wpos) == 1 && wide256_sign(wneg) == -1 && wide256_sign(WideInt256{}) == 0);
+            const WideInt256 wsum = wide256_sub(wide256_add(wpos, wide256_from_i64(1LL)), wpos);
+            CHECK(wide256_sign(wide256_sub(wsum, wide256_from_i64(1LL))) == 0);
+
+            // StableIdRegistry collision-resolution test (§3.1)
+            StableIdRegistry id_reg;
+            const std::array<std::uint8_t, 16> scope_16b{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+            const StableId base_id = derive_stable_id_v3(wk_k1, "ISLWE/TEST", 7u, scope_16b, 0ull, nullptr);
+            CHECK(id_reg.insert_known_digest_for_test(base_id, blake3_hash("different_preimage")));
+            const StableId resolved_id = derive_stable_id_v3(wk_k1, "ISLWE/TEST", 7u, scope_16b, 0ull, &id_reg);
+            CHECK_MSG(resolved_id != base_id && id_reg.size() == 2u,
+                      "StableIdRegistry failed to resolve synthetic StableId collision");
+
+            // JobSystem 64-worker clamp + 2-stage parallel_for_deterministic
+            CHECK(JobSystem::kMaxWorkers == 64u);
+            JobSystem js_clamped(128u);
+            CHECK(js_clamped.worker_count() == 64u);
+            JobSystem js_4(4u);
+            std::vector<std::int64_t> out_1, out_4;
+            js_clamped.parallel_for_deterministic(
+                32u, [](std::size_t i) -> std::int64_t { return static_cast<std::int64_t>(i * i + 3u); },
+                [&](std::size_t, std::int64_t v) { out_1.push_back(v); });
+            js_4.parallel_for_deterministic(
+                32u, [](std::size_t i) -> std::int64_t { return static_cast<std::int64_t>(i * i + 3u); },
+                [&](std::size_t, std::int64_t v) { out_4.push_back(v); });
+            CHECK(out_1.size() == 32u && out_1 == out_4);
         }
     }
 }

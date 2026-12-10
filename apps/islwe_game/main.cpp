@@ -249,9 +249,9 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
         static_cast<std::int32_t>(std::llround(static_cast<double>(st.pitch) * (180000.0 / 3.141592653589793)));
     ps.posture = static_cast<std::uint8_t>(ab.mode);
     ps.health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
-    ps.stamina_ms = ab.stamina_ms;
-    ps.pulmonary_o2_ms = ab.pulmonary_o2_ms;
-    ps.body_temp_mC = st.fps_ctrl.body_temp_uC / 1000;
+    ps.stamina_ticks = ab.stamina_ticks;
+    ps.pulmonary_o2_ticks = ab.pulmonary_o2_ticks;
+    ps.body_temp_mK = (st.fps_ctrl.body_temp_uC / 1000) + 273'150;
     ps.wetness_u16 = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.wetness * 655.35f), 0LL, 65535LL));
     ps.lamp_oil_mL = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.lamp_oil * 10.0f), 0LL, 1000LL));
     ps.lantern_lit = st.fps_ctrl.lantern_lit;
@@ -285,8 +285,8 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     const std::int64_t tcy = floor_div(ps.auth_body_pos.y_mm, kChunkExtentMm);
     const std::int64_t tcz = floor_div(ps.auth_body_pos.z_mm, kChunkExtentMm);
     streamer.teleport_to_chunk(tcx, tcy, tcz, st.lx, st.ly, st.lz, true);
-    streamer.restore_authoritative_character_body(ps.auth_body_pos, ps.auth_body_vel_mm_s, ps.posture, ps.stamina_ms,
-                                                  ps.pulmonary_o2_ms, ps.auth_eye_offset_mm, ps.auth_grounded);
+    streamer.restore_authoritative_character_body(ps.auth_body_pos, ps.auth_body_vel_mm_s, ps.posture, ps.stamina_ticks,
+                                                  ps.pulmonary_o2_ticks, ps.auth_eye_offset_mm, ps.auth_grounded);
     st.lx = static_cast<float>(ps.auth_body_pos.x_mm - tcx * kChunkExtentMm) * 0.001f;
     st.ly = static_cast<float>((ps.auth_body_pos.y_mm + ps.auth_eye_offset_mm) - tcy * kChunkExtentMm) * 0.001f;
     st.lz = static_cast<float>(ps.auth_body_pos.z_mm - tcz * kChunkExtentMm) * 0.001f;
@@ -297,9 +297,9 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.pitch = std::clamp(static_cast<float>(static_cast<double>(ps.pitch_mdeg) * (3.141592653589793 / 180000.0)),
                           -1.42f, 1.42f);
     st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ps.health_hp), 1.0f, st.fps_ctrl.max_health_hp);
-    st.fps_ctrl.stamina = std::clamp<float>(static_cast<float>(ps.stamina_ms) * 0.01f, 0.0f, 100.0f);
-    st.fps_ctrl.breath_o2_s = std::clamp<float>(static_cast<float>(ps.pulmonary_o2_ms) * 0.001f, 0.0f, 45.0f);
-    st.fps_ctrl.body_temp_uC = std::clamp<std::int32_t>(ps.body_temp_mC, 31'500, 37'400) * 1000;
+    st.fps_ctrl.stamina = std::clamp<float>(static_cast<float>(ps.stamina_ticks) / 12000.0f, 0.0f, 100.0f);
+    st.fps_ctrl.breath_o2_s = std::clamp<float>(static_cast<float>(ps.pulmonary_o2_ticks) / 120000.0f, 0.0f, 45.0f);
+    st.fps_ctrl.body_temp_uC = std::clamp<std::int32_t>(ps.body_temp_mK - 273'150, 31'500, 37'400) * 1000;
     st.fps_ctrl.body_temp_c = static_cast<float>(st.fps_ctrl.body_temp_uC) * 0.000001f;
     st.fps_ctrl.wetness = std::clamp<float>(static_cast<float>(ps.wetness_u16) / 655.35f, 0.0f, 100.0f);
     st.fps_ctrl.lamp_oil = std::clamp<float>(static_cast<float>(ps.lamp_oil_mL) * 0.1f, 0.0f, 100.0f);
@@ -1396,7 +1396,7 @@ int run_play(const tools::CliArgs& args) {
         replay_rec.master_seed = w.Omega.master_seed;
         replay_rec.preset_id = preset;
         replay_rec.history_years = rules_res->identity.history_years;
-        replay_rec.fixed_step_ms = 50;
+        replay_rec.fixed_step_ticks = kEnvStepTicks20Hz;
         replay_rec.identity_hash = w.Omega.rules.identity_hash;
         replay_rec.gameplay_hash = w.Omega.rules.gameplay_hash;
     }
@@ -1507,7 +1507,7 @@ int run_play(const tools::CliArgs& args) {
     st.last_env = streamer.sample_local_environment(st.lx, st.ly, st.lz, st.fps_ctrl, st.yaw);
     if (st.caption_queue.empty()) st.push_caption(st.caption);
 
-    simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, 50);
+    simulation::ClockSession sim_clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
     std::uint64_t time_us_rem = 0u;
     text::GlyphAtlas512 atlas;
     const std::uint64_t t0_us = platform::Platform::monotonic_time_us();
@@ -1612,12 +1612,13 @@ int run_play(const tools::CliArgs& args) {
             (offscreen || has_capture_time) ? 0.05f : std::clamp(static_cast<float>(dt_us) * 1e-6f, 0.0005f, 0.25f);
         st.tick_captions(frame_dt_s);
 
-        std::int32_t elapsed_ms = 0;
+        std::int64_t elapsed_ticks = 0;
         if (offscreen || has_capture_time) {
-            elapsed_ms = sim_clock.fixed_step_ms();
+            elapsed_ticks = sim_clock.fixed_step_ticks();
         } else {
             const std::uint64_t total_us = dt_us + time_us_rem;
-            elapsed_ms = static_cast<std::int32_t>(std::min<std::uint64_t>(total_us / 1000u, 250u));
+            const std::int32_t elapsed_ms = static_cast<std::int32_t>(std::min<std::uint64_t>(total_us / 1000u, 250u));
+            elapsed_ticks = static_cast<std::int64_t>(elapsed_ms) * kTicksPerMillisecond;
             time_us_rem = (total_us >= 250'000u) ? 0u : (total_us % 1000u);
         }
 
@@ -1675,9 +1676,9 @@ int run_play(const tools::CliArgs& args) {
             const MovementWish mv = process_play_frame_input_and_actions(in, w, streamer, mixer, sfx, st, frame_dt_s,
                                                                          look_dx, look_dy, look_dz, lp_cut);
             (void)sim_clock.advance_real_time_with_callback(
-                w, elapsed_ms,
-                [&](std::int32_t step_ms) {
-                    const float fixed_dt_s = static_cast<float>(step_ms) * 0.001f;
+                w, elapsed_ticks,
+                [&](std::int64_t step_ticks) {
+                    const float fixed_dt_s = static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
                     st.prev_lx = st.lx;
                     st.prev_ly = st.ly;
                     st.prev_lz = st.lz;

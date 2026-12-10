@@ -167,7 +167,7 @@ struct WorldInteractiveEntity {
     bool toggled{false}; // Lever/gate open, sluice open, brazier lit
     bool alerted_sight{false};
     bool alerted_sound{false};
-    physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 550, 140, 860};
+    physics::CombatSwingState combat_swing{physics::CombatPhase::Idle, WorldTime{0}, 66'000, 16'800, 103'200};
     bool hit_delivered_this_arc{false};
 };
 
@@ -611,8 +611,9 @@ public:
     void restore_breadcrumb(bool has_bc, ChunkCoord3D bc_chunk, Vec3Mm bc_mm);
     void restore_visited_chunks(const std::vector<ChunkCoord3D>& visited_chunks);
     void restore_authoritative_character_body(const QuantizedWorldPoint& pos, const Vec3Mm& vel_mm_s,
-                                              std::uint8_t posture, std::int32_t stamina_ms,
-                                              std::int32_t pulmonary_o2_ms, std::int32_t eye_offset_mm, bool grounded);
+                                              std::uint8_t posture, std::int32_t stamina_ticks,
+                                              std::int32_t pulmonary_o2_ticks, std::int32_t eye_offset_mm,
+                                              bool grounded);
     [[nodiscard]] bool get_breadcrumb(ChunkCoord3D& chunk_out, Vec3Mm& mm_out) const noexcept;
     [[nodiscard]] std::vector<ChunkCoord3D> snapshot_visited_chunks() const;
     [[nodiscard]] const physics::CharacterBody& authoritative_character_body() const noexcept {

@@ -10,7 +10,7 @@
 
 namespace islwe::geometry {
 
-inline constexpr std::int64_t kSdfBackgroundSolidMm = 16'384LL; // +16.384 m host rock (§7.1)
+inline constexpr std::int64_t kSdfBackgroundSolidMm = -16'384LL; // -16.384 m host rock (solid-negative, §7.1)
 
 enum class PassageProfile : std::uint8_t {
     PhreaticTube = 0,
@@ -90,7 +90,7 @@ public:
     static constexpr NodeId kInvalidNode = 0xFFFFFFFFu;
 
     // Plane signed distance: dot(normal_q16, p)/65536 - offset_mm
-    // For local floor cut (y_local_floor - p_y): normal_q16 = (0, -65536, 0), offset_mm = -y_local_floor
+    // For local floor cut (p_y - y_local_floor): normal_q16 = (0, +65536, 0), offset_mm = y_local_floor
     NodeId add_plane(Vec3Mm normal_q16, std::int64_t offset_mm);
     NodeId add_sphere(Vec3Mm center_mm, std::int64_t radius_mm);
     NodeId add_box(Vec3Mm center_mm, Vec3Mm half_extents_mm);
@@ -112,13 +112,13 @@ public:
     NodeId add_chamfer_min(NodeId a, NodeId b, std::int64_t k_mm);
     NodeId add_warp(NodeId child, std::int64_t amp_mm, std::int64_t wavelength_mm, std::uint32_t salt);
 
-    // Scoped Local Floor helper (§7.1): max(d_shell(p), floor_y_mm - p.y)
+    // Scoped Local Floor helper (§7.3): min(d_shell(p), p.y - floor_y_mm)
     NodeId add_scoped_floor(NodeId shell, std::int64_t floor_y_mm);
 
-    // Zero-allocation authoritative evaluation in millimetres (<0 void, 0 surface, >0 solid)
+    // Zero-allocation authoritative evaluation in millimetres (<0 solid rock, 0 surface, >0 open void)
     [[nodiscard]] std::int64_t evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key = nullptr,
                                            std::uint64_t* pruned_count = nullptr,
-                                           std::int64_t initial_upper_bound_mm = kSdfBackgroundSolidMm) const noexcept;
+                                           std::int64_t initial_lower_bound_mm = kSdfBackgroundSolidMm) const noexcept;
 
     [[nodiscard]] std::size_t node_count() const noexcept { return nodes_.size(); }
     [[nodiscard]] std::size_t sweep_frame_count() const noexcept { return sweep_frames_.size(); }
@@ -145,6 +145,11 @@ private:
     const std::int64_t blend =
         static_cast<std::int64_t>(wide_div_u(h2, wide_from_u64(static_cast<std::uint64_t>(4 * k_mm))).lo);
     return std::min(a, b) - blend;
+}
+
+// Pure deterministic smooth maximum in millimetres (void union in solid-negative SDF, §7.3)
+[[nodiscard]] constexpr std::int64_t smooth_max_mm(std::int64_t a, std::int64_t b, std::int64_t k_mm) noexcept {
+    return -smooth_min_mm(-a, -b, k_mm);
 }
 
 } // namespace islwe::geometry

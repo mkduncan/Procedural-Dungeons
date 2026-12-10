@@ -372,38 +372,38 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
         const std::int64_t gz = chunk_origin_mm.z + 4'000LL + static_cast<std::int64_t>(w[1] % 24'768u);
         const std::int64_t gy0 = chunk_origin_mm.y + 12'000LL + static_cast<std::int64_t>(w[2] % 8'000u);
 
-        // Must begin in open void (f < 0)
+        // Must begin in open void (D > +200 mm, solid-negative §6.3)
         const std::int64_t d0 = sdf_mm_fn(Vec3Mm{gx, gy0, gz});
-        if (d0 >= -200) continue;
+        if (d0 <= 200) continue;
 
-        // Sphere-traced upward march to ceiling (f >= 0)
+        // Sphere-traced upward march to ceiling (D <= 0)
         std::int64_t y_ceil = gy0;
         std::int64_t d_cur = d0;
         bool found_ceil = false;
         for (int step = 0; step < 32 && (y_ceil - gy0) < 20'000LL; ++step) {
-            y_ceil += std::clamp<std::int64_t>(-d_cur, 250LL, 1'600LL);
+            y_ceil += std::clamp<std::int64_t>(d_cur, 250LL, 1'600LL);
             d_cur = sdf_mm_fn(Vec3Mm{gx, y_ceil, gz});
-            if (d_cur >= 0) {
+            if (d_cur <= 0) {
                 found_ceil = true;
                 break;
             }
         }
-        // Sphere-traced downward march to floor (f >= 0)
+        // Sphere-traced downward march to floor (D <= 0)
         std::int64_t y_floor = gy0;
         d_cur = d0;
         bool found_floor = false;
         for (int step = 0; step < 32 && (gy0 - y_floor) < 20'000LL; ++step) {
-            y_floor -= std::clamp<std::int64_t>(-d_cur, 250LL, 1'600LL);
+            y_floor -= std::clamp<std::int64_t>(d_cur, 250LL, 1'600LL);
             d_cur = sdf_mm_fn(Vec3Mm{gx, y_floor, gz});
-            if (d_cur >= 0) {
+            if (d_cur <= 0) {
                 found_floor = true;
                 break;
             }
         }
 
-        // Giant Hydrothermal Selenite Megacrystal in EvaporiteGeode (§6.3 #8, verified solid floor anchor!)
+        // Giant Hydrothermal Selenite Megacrystal in EvaporiteGeode (§6.3 #8, verified solid floor D < 0)
         if (cave_sample.process == CaveProcess::EvaporiteGeode && found_floor && found_ceil &&
-            sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) > 0 && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) > 0) {
+            sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) < 0 && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0) {
             SpeleothemInstance sp{};
             sp.kind = SpeleothemClass::SeleniteMegacrystal;
             sp.anchor_mm = Vec3Mm{gx, y_floor - 650, gz};
@@ -419,9 +419,9 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
 
         const std::uint32_t sel = w[3] % 100u;
 
-        // 1, 4, 7. Ceiling classes: verify solid overburden at BOTH +0.90 m AND full root burial (§6.3, AP3-D5)
-        if (found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) > 0) {
-            if (sel < 30u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) > 0) {
+        // 1, 4, 7. Ceiling classes: verify solid overburden (D < 0) at BOTH +0.90 m AND full root burial (§6.3)
+        if (found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0) {
+            if (sel < 30u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) < 0) {
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::Stalactite;
                 sp.anchor_mm = Vec3Mm{gx, y_ceil + 1450, gz}; // Buried +1.45 m into verified solid ceiling rock
@@ -431,7 +431,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.mat_id = 7;
                 sp.emits_drips = ((w[3] & 1u) == 0u);
                 out.push_back(sp);
-            } else if (sel < 44u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 800, gz}) > 0) {
+            } else if (sel < 44u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 800, gz}) < 0) {
                 // 4. Inclined Ceiling Drapery ("Bacon-Rind", mat_id=10, sss=0.45)
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::CeilingDrapery;
@@ -441,7 +441,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.root_burial_mm = 800;
                 sp.mat_id = 10;
                 out.push_back(sp);
-            } else if (sel < 54u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 300, gz}) > 0) {
+            } else if (sel < 54u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 300, gz}) < 0) {
                 // 7. Capillary Helictite
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::Helictite;
@@ -454,8 +454,8 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
             }
         }
 
-        // 2, 3, 5, 6. Floor classes: verify solid floor overburden at exact root burial depth (§6.3, AP3-D5)
-        if (found_floor && sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) > 0) {
+        // 2, 3, 5, 6. Floor classes: verify solid floor overburden (D < 0) at exact root burial depth (§6.3)
+        if (found_floor && sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) < 0) {
             if (sel >= 54u && sel < 72u) {
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::Stalagmite;
@@ -465,8 +465,8 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.root_burial_mm = -650;
                 sp.mat_id = 7;
                 out.push_back(sp);
-            } else if (sel >= 72u && sel < 82u && found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) > 0 &&
-                       sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) > 0 && (y_ceil - y_floor) <= 10'000LL) {
+            } else if (sel >= 72u && sel < 82u && found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0 &&
+                       sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) < 0 && (y_ceil - y_floor) <= 10'000LL) {
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::CalciteColumn;
                 sp.anchor_mm = Vec3Mm{gx, y_floor - 650, gz};
@@ -476,7 +476,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.mat_id = 7;
                 sp.structural_support_mm = sp.base_radius_mm * 3; // Contributes structural roof support to Rho.
                 out.push_back(sp);
-            } else if (sel >= 82u && sel < 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 400, gz}) > 0) {
+            } else if (sel >= 82u && sel < 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 400, gz}) < 0) {
                 // 5. Wet Flowstone Cascade (mat_id=7, roughness=0.16)
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::FlowstoneCascade;
@@ -486,7 +486,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.root_burial_mm = -400;
                 sp.mat_id = 7;
                 out.push_back(sp);
-            } else if (sel >= 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 300, gz}) > 0) {
+            } else if (sel >= 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 300, gz}) < 0) {
                 // 6. Terraced Rimstone Dam (Gour)
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::RimstoneDam;

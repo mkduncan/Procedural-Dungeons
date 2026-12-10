@@ -17,15 +17,27 @@
 
 namespace islwe::persistence {
 
-Blake3Hash default_content_manifest_hash() noexcept {
+Blake3Hash frozen_v2_content_manifest_hash() noexcept {
     static const Blake3Hash kHash =
         blake3_hash("ISLWE/CONTENT-MANIFEST/v2.3.0|rocks=12|goods=18|species=12|recipes=27|materials=12");
     return kHash;
 }
 
-Blake3Hash default_generator_bundle_hash() noexcept {
+Blake3Hash frozen_v2_generator_bundle_hash() noexcept {
     static const Blake3Hash kHash =
         blake3_hash("ISLWE/GENERATOR-BUNDLE/v2.3.1|geology=6|sdf=v2|surfacenets=qef|checkpoint=WLD4");
+    return kHash;
+}
+
+Blake3Hash default_content_manifest_hash() noexcept {
+    static const Blake3Hash kHash =
+        blake3_hash("ISLWE/CONTENT-MANIFEST/v3.0.0|rocks=12|goods=18|species=12|recipes=27|materials=12");
+    return kHash;
+}
+
+Blake3Hash default_generator_bundle_hash() noexcept {
+    static const Blake3Hash kHash =
+        blake3_hash("ISLWE/GENERATOR-BUNDLE/v3.0.0|geology=6|sdf=v3-solid-neg|ticks=120khz|checkpoint=WLD5");
     return kHash;
 }
 
@@ -34,12 +46,43 @@ namespace {
 inline constexpr std::uint32_t kIdentityBlockMagic = 0x44495749u; // ASCII "IWID"
 inline constexpr std::uint32_t kWld2Magic = 0x574C4432u; // ASCII "WLD2" (v2.2.0 legacy — refused by default, 1.3)
 inline constexpr std::uint32_t kWld3Magic = 0x574C4433u; // ASCII "WLD3" (v2.3.0 read)
-inline constexpr std::uint32_t kWld4Magic = 0x574C4434u; // ASCII "WLD4" (v2.3.1+: includes Dcal.shoring_posts)
+inline constexpr std::uint32_t kWld4Magic = 0x574C4434u; // ASCII "WLD4" (v2.3.1-v2.3.3 V2 read)
+inline constexpr std::uint32_t kWld5Magic = 0x574C4435u; // ASCII "WLD5" (v3.0.0+ 23-channel native)
 inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u; // ASCII "PLS1" (legacy read)
 inline constexpr std::uint32_t kPlayerStateV2Magic =
     0x32534C50u; // ASCII "PLS2" (v2.3.0 read: macro_shift + breadcrumb)
 inline constexpr std::uint32_t kPlayerStateV3Magic =
-    0x33534C50u; // ASCII "PLS3" (v2.3.1+: auth_body pos/vel/eye/grounded)
+    0x33534C50u; // ASCII "PLS3" (v2.3.1-v2.3.3 V2 read: auth_body pos/vel/eye/grounded)
+inline constexpr std::uint32_t kPlayerStateV4Magic =
+    0x34534C50u; // ASCII "PLS4" (v3.0.0+ native 120 kHz ticks + mK temp)
+
+Blake3Hash compute_v2_rule_gameplay_hash(const config::RuleStack& stack) {
+    JsonValue j = JsonValue::object();
+    j["identity_hash"] = hex_encode(stack.identity_hash);
+    j["fixed_step_ms"] = static_cast<std::int64_t>(stack.gameplay.fixed_step_ticks / kTicksPerMillisecond);
+    j["hazard_lethality_u16"] = static_cast<std::int64_t>(stack.gameplay.hazard_lethality_u16);
+    j["gas_emission_scale_u16"] = static_cast<std::int64_t>(stack.gameplay.gas_emission_scale_u16);
+    j["seismic_rate_u16"] = static_cast<std::int64_t>(stack.gameplay.seismic_rate_u16);
+    j["enable_firedamp_deflagration"] = stack.gameplay.enable_firedamp_deflagration;
+    j["enable_silt_out"] = stack.gameplay.enable_silt_out;
+    j["enable_rescue_expeditions"] = stack.gameplay.enable_rescue_expeditions;
+    return blake3_hash(j.to_canonical_json());
+}
+
+inline bool v2_ms_to_v3_ticks(std::int64_t v2_ms, std::int64_t& out) noexcept {
+    return checked_mul_i64(v2_ms, kTicksPerMillisecond, &out);
+}
+
+inline bool v2_mC_to_v3_mK(std::int32_t v2_mC, std::int32_t& out) noexcept {
+    std::int64_t sum = 0;
+    if (!checked_add_i64(static_cast<std::int64_t>(v2_mC), 273'150LL, &sum)) return false;
+    if (sum < static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) ||
+        sum > static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())) {
+        return false;
+    }
+    out = static_cast<std::int32_t>(sum);
+    return true;
+}
 
 inline bool is_all_zero_hash(const std::uint8_t* p) noexcept {
     for (std::size_t i = 0; i < 32u; ++i) {
@@ -153,10 +196,10 @@ inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b, 
     if (out_unsupported_version) *out_unsupported_version = false;
     if (out_version) *out_version = 0u;
     if (b.size() < 192u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "header too short", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "header too short"});
     }
     if (std::memcmp(b.data(), kFileMagicV2.data(), 8) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "bad magic", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "bad magic"});
     }
     FileHeaderV2 h{};
     std::memcpy(h.magic, b.data(), 8);
@@ -177,28 +220,28 @@ inline Result<FileHeaderV2> deserialize_header(std::span<const std::uint8_t> b, 
     h.reserved_trailer = decode_u32_le(b.data() + 0x0BC);
 
     const std::uint32_t expected_crc = crc32c(b.subspan(0, 0x0B8));
-    if (h.container_version != kContainerVersionV2) {
+    if (h.container_version != kContainerVersionV2 && h.container_version != kContainerVersionV3) {
         if (out_version) *out_version = h.container_version;
         if (h.header_crc32c == expected_crc && out_unsupported_version) {
             *out_unsupported_version = true;
         }
-        return std::unexpected(Error{
-            FailureKind::SchemaFailure,
-            "unsupported container version " + std::to_string(h.container_version) + " (expected 2)", "container_v2"});
+        return std::unexpected(
+            Error{FailureKind::SchemaMismatch, "container_v2",
+                  "unsupported container version " + std::to_string(h.container_version) + " (expected 2 or 3)"});
     }
     if (h.header_size != 192u || h.endian_marker != kEndianMarkerV2) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid header fields", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid header fields"});
     }
     for (std::uint8_t z : h.reserved) {
         if (z != 0u) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved bytes", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "non-zero reserved bytes"});
         }
     }
     if (h.reserved_trailer != 0u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero reserved trailer", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "non-zero reserved trailer"});
     }
     if (h.header_crc32c != expected_crc) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "header crc mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "header crc mismatch"});
     }
     return h;
 }
@@ -221,7 +264,7 @@ inline std::array<std::uint8_t, 64> serialize_record_header(const RecordHeaderV2
 
 inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uint8_t> b) {
     if (b.size() < 64u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record header short", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record header short"});
     }
     RecordHeaderV2 r{};
     r.record_magic = decode_u32_le(b.data() + 0x00);
@@ -236,18 +279,18 @@ inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uin
     r.payload_crc32c = decode_u32_le(b.data() + 0x2C);
     std::memcpy(r.payload_hash_prefix, b.data() + 0x30, 16);
 
-    if (r.record_magic != kRecordMagicV2 || r.header_bytes != 64u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "bad record header magic", "container_v2"});
+    if ((r.record_magic != kRecordMagicV2 && r.record_magic != kRecordMagicV3) || r.header_bytes != 64u) {
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "bad record header magic"});
     }
     const bool safe_to_skip = (r.flags & kRecordFlagSafeToSkip) != 0u;
-    if (r.schema_version != 1u && !safe_to_skip) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "unsupported record schema_version", "container_v2"});
+    if (r.schema_version != 1u && r.schema_version != 3u && !safe_to_skip) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "unsupported record schema_version"});
     }
-    if ((r.record_type < 1u || r.record_type > 6u) && !safe_to_skip) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record type", "container_v2"});
+    if ((r.record_type < 1u || r.record_type > 8u) && !safe_to_skip) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "bad record type"});
     }
-    if (r.codec_id > 2u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "bad record codec", "container_v2"});
+    if (r.codec_id > 3u) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "bad record codec"});
     }
     return r;
 }
@@ -278,15 +321,15 @@ inline std::vector<std::uint8_t> serialize_directory(const std::vector<Directory
 inline Result<std::vector<DirectoryEntryV2>>
 deserialize_directory(std::span<const std::uint8_t> raw, std::uint64_t file_size, const ParserLimits& limits) {
     if (raw.size() < 4u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory short", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory short"});
     }
     const std::uint32_t count = decode_u32_le(raw.data());
     if (count > limits.max_directory_entries) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "directory count exceeds limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "directory count exceeds limit"});
     }
     const std::size_t body_bytes = raw.size() - 4u;
     if (body_bytes / 116u != static_cast<std::size_t>(count) || (body_bytes % 116u) != 0u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory size mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory size mismatch"});
     }
     std::vector<DirectoryEntryV2> dir(count);
     std::size_t off = 4u;
@@ -303,23 +346,23 @@ deserialize_directory(std::span<const std::uint8_t> raw, std::uint64_t file_size
         e.pad[1] = raw[off + 0x4E];
         e.pad[2] = raw[off + 0x4F];
         if ((e.pad[0] | e.pad[1] | e.pad[2]) != 0u) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "non-zero dir entry pad", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "non-zero dir entry pad"});
         }
         e.flags = decode_u32_le(raw.data() + off + 0x50);
         std::memcpy(e.semantic_hash, raw.data() + off + 0x54, 32);
         off += 116u;
 
         const bool safe_to_skip = (e.flags & kRecordFlagSafeToSkip) != 0u;
-        if ((e.segment_type < 1u || e.segment_type > 10u) && !safe_to_skip) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "invalid dir segment_type", "container_v2"});
+        if ((e.segment_type < 1u || e.segment_type > 12u) && !safe_to_skip) {
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid dir segment_type"});
         }
         if (e.state_class > static_cast<std::uint8_t>(world::StateClass::Presentation)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "invalid dir state_class", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid dir state_class"});
         }
         if (e.record_offset < 192ull || (e.record_offset & 7ull) != 0ull || e.record_length < 64ull ||
             e.record_offset > file_size || e.record_length > file_size - e.record_offset) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "dir entry record out of bounds", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "dir entry record out of bounds"});
         }
     }
     return dir;
@@ -339,7 +382,7 @@ inline std::array<std::uint8_t, 128> serialize_superblock(const SuperblockPayloa
 
 inline Result<SuperblockPayloadV2> deserialize_superblock(std::span<const std::uint8_t> raw) {
     if (raw.size() != 128u) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "superblock must be 128 bytes", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "superblock must be 128 bytes"});
     }
     SuperblockPayloadV2 sb{};
     sb.generation = decode_u64_le(raw.data() + 0x00);
@@ -356,22 +399,22 @@ inline Result<std::vector<std::uint8_t>> read_file_bytes(const std::filesystem::
                                                          std::size_t max_bytes = 536'870'912u) {
     std::FILE* fp = open_file_binary(path, "rb");
     if (!fp) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "failed to open file", "container_v2"});
+        return std::unexpected(Error{FailureKind::InputValidation, "container_v2", "failed to open file"});
     }
     std::uint64_t sz = 0;
     if (!file_seek64(fp, 0, SEEK_END) || !file_tell64(fp, sz) || !file_seek64(fp, 0, SEEK_SET)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek/tell failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek/tell failed"});
     }
     if (sz > static_cast<std::uint64_t>(max_bytes)) {
         std::fclose(fp);
         return std::unexpected(
-            Error{FailureKind::ParserBoundFailure, "container file exceeds in-memory read limit", "container_v2"});
+            Error{FailureKind::ParserBound, "container_v2", "container file exceeds in-memory read limit"});
     }
     std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
     if (!data.empty() && std::fread(data.data(), 1, data.size(), fp) != data.size()) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "read failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "read failed"});
     }
     std::fclose(fp);
     return data;
@@ -387,27 +430,27 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
                                                     const ParserLimits& limits) {
     const std::uint64_t fsz = static_cast<std::uint64_t>(file_bytes.size());
     if (offset < 192ull || (offset & 7ull) != 0ull || offset > fsz || fsz - offset < 64ull) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record offset invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record offset invalid"});
     }
     auto rh = deserialize_record_header(file_bytes.subspan(static_cast<std::size_t>(offset), 64u));
     if (!rh) return std::unexpected(rh.error());
     if (rh->raw_bytes > limits.max_record_raw_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "record raw_bytes limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "record raw_bytes limit"});
     }
     if (rh->payload_bytes > limits.max_record_payload_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "record payload_bytes limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "record payload_bytes limit"});
     }
     if (rh->payload_bytes > fsz - offset - 64ull) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload truncated", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record payload truncated"});
     }
     const auto stored =
         file_bytes.subspan(static_cast<std::size_t>(offset + 64ull), static_cast<std::size_t>(rh->payload_bytes));
     if (crc32c(stored) != rh->payload_crc32c) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record payload crc mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record payload crc mismatch"});
     }
     const Blake3Hash h = blake3_hash(stored);
     if (std::memcmp(h.data(), rh->payload_hash_prefix, 16u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "record blake3 prefix mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record blake3 prefix mismatch"});
     }
 
     DecodedRecord out{};
@@ -416,7 +459,7 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
     const auto codec = static_cast<CodecIdV2>(rh->codec_id);
     if (codec == CodecIdV2::None) {
         if (rh->payload_bytes != rh->raw_bytes) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure, "uncompressed size mismatch", "container_v2"});
+            return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "uncompressed size mismatch"});
         }
         out.raw_payload.assign(stored.begin(), stored.end());
     } else if (codec == CodecIdV2::LzBlock) {
@@ -427,8 +470,12 @@ inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t
         auto dec = framed_lz_block_decompress(stored, static_cast<std::size_t>(rh->raw_bytes), limits);
         if (!dec) return std::unexpected(dec.error());
         out.raw_payload = std::move(*dec);
+    } else if (codec == CodecIdV2::ZstdFrame) {
+        auto dec = zstd_decompress(stored, static_cast<std::size_t>(rh->raw_bytes), limits);
+        if (!dec) return std::unexpected(dec.error());
+        out.raw_payload = std::move(*dec);
     } else {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "unknown codec_id", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "unknown codec_id"});
     }
     return out;
 }
@@ -445,11 +492,12 @@ inline bool ratio_exceeds_limit(std::size_t raw_bytes, std::size_t compressed_co
 }
 
 inline Result<std::pair<std::uint64_t, std::uint64_t>>
-append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 type, std::uint64_t record_seq,
-                      std::uint32_t flags, CodecIdV2 codec, std::span<const std::uint8_t> raw_payload,
-                      const ParserLimits& limits, Blake3Hash* stored_hash_out = nullptr) {
+append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, std::uint32_t record_magic, RecordTypeV2 type,
+                      std::uint64_t record_seq, std::uint32_t flags, CodecIdV2 codec,
+                      std::span<const std::uint8_t> raw_payload, const ParserLimits& limits,
+                      Blake3Hash* stored_hash_out = nullptr) {
     if (raw_payload.size() > limits.max_record_raw_bytes) {
-        return std::unexpected(Error{FailureKind::ParserBoundFailure, "raw payload exceeds limit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "raw payload exceeds limit"});
     }
     CodecIdV2 chosen_codec = codec;
     std::vector<std::uint8_t> stored;
@@ -462,7 +510,7 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
             chosen_codec = CodecIdV2::None;
             stored.assign(raw_payload.begin(), raw_payload.end());
         }
-    } else {
+    } else if (chosen_codec == CodecIdV2::FramedLzBlock) {
         stored = framed_lz_block_compress(raw_payload);
         const std::size_t core_sz = (stored.size() >= 4u) ? (stored.size() - 4u) : 0u;
         if (ratio_exceeds_limit(raw_payload.size(), core_sz, limits.max_decompression_ratio) ||
@@ -470,16 +518,29 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
             chosen_codec = CodecIdV2::None;
             stored.assign(raw_payload.begin(), raw_payload.end());
         }
+    } else {
+        auto zres = zstd_compress(raw_payload);
+        if (!zres) {
+            chosen_codec = CodecIdV2::None;
+            stored.assign(raw_payload.begin(), raw_payload.end());
+        } else {
+            stored = std::move(*zres);
+            if (ratio_exceeds_limit(raw_payload.size(), stored.size(), limits.max_decompression_ratio) ||
+                stored.size() > limits.max_record_payload_bytes) {
+                chosen_codec = CodecIdV2::None;
+                stored.assign(raw_payload.begin(), raw_payload.end());
+            }
+        }
     }
 
     const Blake3Hash h = blake3_hash(stored);
     if (stored_hash_out) *stored_hash_out = h;
 
     RecordHeaderV2 rh{};
-    rh.record_magic = kRecordMagicV2;
+    rh.record_magic = record_magic;
     rh.record_type = static_cast<std::uint16_t>(type);
     rh.header_bytes = 64u;
-    rh.schema_version = 1u;
+    rh.schema_version = (record_magic == kRecordMagicV3) ? 3u : 1u;
     rh.flags = flags;
     rh.record_sequence = record_seq;
     rh.payload_bytes = static_cast<std::uint64_t>(stored.size());
@@ -493,19 +554,17 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
         std::uint8_t zeros[8]{};
         const std::size_t pad = static_cast<std::size_t>(start_off - cur_offset);
         if (std::fwrite(zeros, 1, pad, fp) != pad) {
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "pad write failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "pad write failed"});
         }
         cur_offset = start_off;
     }
 
     const auto hdr_bytes = serialize_record_header(rh);
     if (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) != hdr_bytes.size()) {
-        return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "record header write failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "record header write failed"});
     }
     if (!stored.empty() && std::fwrite(stored.data(), 1, stored.size(), fp) != stored.size()) {
-        return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "record payload write failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "record payload write failed"});
     }
     const std::uint64_t unpadded_len = 64ull + static_cast<std::uint64_t>(stored.size());
     cur_offset += unpadded_len;
@@ -515,8 +574,7 @@ append_record_to_file(std::FILE* fp, std::uint64_t& cur_offset, RecordTypeV2 typ
         std::uint8_t zeros[8]{};
         const std::size_t pad = static_cast<std::size_t>(aligned_end - cur_offset);
         if (std::fwrite(zeros, 1, pad, fp) != pad) {
-            return std::unexpected(
-                Error{FailureKind::InternalInvariantFailure, "tail pad write failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "tail pad write failed"});
         }
         cur_offset = aligned_end;
     }
@@ -534,35 +592,35 @@ inline Result<ValidatedSuperblock> validate_superblock_at(std::span<const std::u
     auto sb_rec = read_and_verify_record(file_bytes, sb_offset, limits);
     if (!sb_rec) return std::unexpected(sb_rec.error());
     if (sb_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "not a superblock record", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "not a superblock record"});
     }
     auto sb = deserialize_superblock(sb_rec->raw_payload);
     if (!sb) return std::unexpected(sb.error());
 
     if (sb->directory_record_offset < 192ull || sb->directory_record_offset >= sb_offset) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory offset out of range", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory offset out of range"});
     }
     if (sb->prev_superblock_offset != 0ull &&
         (sb->prev_superblock_offset < 192ull || (sb->prev_superblock_offset & 7ull) != 0ull ||
          sb->prev_superblock_offset >= sb_offset)) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "prev superblock offset invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "prev superblock offset invalid"});
     }
 
     auto dir_rec = read_and_verify_record(file_bytes, sb->directory_record_offset, limits);
     if (!dir_rec) return std::unexpected(dir_rec.error());
     if (dir_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Directory)) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory pointer invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory pointer invalid"});
     }
     const Blake3Hash dir_hash = blake3_hash(dir_rec->raw_payload);
     if (std::memcmp(dir_hash.data(), sb->directory_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "directory hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory hash mismatch"});
     }
     auto dir = deserialize_directory(dir_rec->raw_payload, static_cast<std::uint64_t>(file_bytes.size()), limits);
     if (!dir) return std::unexpected(dir.error());
 
     const Blake3Hash chk_hash = SaveContainer::compute_world_checkpoint_hash(*dir);
     if (std::memcmp(chk_hash.data(), sb->world_checkpoint_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "checkpoint hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "checkpoint hash mismatch"});
     }
     ValidatedSuperblock out{};
     out.sb = *sb;
@@ -589,19 +647,24 @@ inline Result<DecodedRecord> verify_directory_segment(std::span<const std::uint8
                                                       const DirectoryEntryV2& e, const ParserLimits& limits) {
     auto rec = read_and_verify_record(file_bytes, e.record_offset, limits);
     if (!rec) return std::unexpected(rec.error());
-    if (rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Segment)) {
+    const bool valid_seg_rec = (rec->header.record_type == static_cast<std::uint16_t>(RecordTypeV2::Segment)) ||
+                               (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::EventStubArchive) &&
+                                rec->header.record_type == static_cast<std::uint16_t>(RecordTypeV2::EventStubRecord)) ||
+                               (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::FluxLedgerArchive) &&
+                                rec->header.record_type == static_cast<std::uint16_t>(RecordTypeV2::FluxLedgerRecord));
+    if (!valid_seg_rec) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "directory entry does not point to segment", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "directory entry does not point to segment"});
     }
     if (64ull + rec->header.payload_bytes != e.record_length) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment record_length mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "segment record_length mismatch"});
     }
     if (std::memcmp(rec->stored_hash.data(), e.payload_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment stored hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "segment stored hash mismatch"});
     }
     const Blake3Hash sem = blake3_hash(rec->raw_payload);
     if (std::memcmp(sem.data(), e.semantic_hash, 32u) != 0) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "segment semantic hash mismatch", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "segment semantic hash mismatch"});
     }
     return rec;
 }
@@ -641,7 +704,7 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
         auto rec = verify_directory_segment(bytes, e, limits);
         if (!rec || rec->raw_payload.size() < 4u + 16u + 16u + 32u + 32u) continue;
         const std::uint32_t ck_magic = decode_u32_le(rec->raw_payload.data());
-        if (ck_magic == kWld3Magic || ck_magic == kWld4Magic) {
+        if (ck_magic == kWld3Magic || ck_magic == kWld4Magic || ck_magic == kWld5Magic) {
             std::memcpy(out.world_id, rec->raw_payload.data() + 4u, 16u);
             std::memcpy(out.master_seed, rec->raw_payload.data() + 20u, 16u);
             std::memcpy(out.content_manifest_hash, rec->raw_payload.data() + 36u, 32u);
@@ -655,7 +718,8 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
         const std::uint64_t start_scan =
             align8(best_sb_off - 64ull) - ((align8(best_sb_off - 64ull) > best_sb_off - 64ull) ? 8ull : 0ull);
         for (std::uint64_t off = start_scan; off >= 192ull;) {
-            if (off + 64ull <= bytes.size() && decode_u32_le(bytes.data() + off) == kRecordMagicV2 &&
+            const std::uint32_t rm = (off + 64ull <= bytes.size()) ? decode_u32_le(bytes.data() + off) : 0u;
+            if ((rm == kRecordMagicV2 || rm == kRecordMagicV3) &&
                 decode_u16_le(bytes.data() + off + 4u) == static_cast<std::uint16_t>(RecordTypeV2::TxBegin)) {
                 auto rec = read_and_verify_record(bytes, off, limits);
                 if (rec && rec->raw_payload.size() >= 116u) {
@@ -675,16 +739,18 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
         }
     }
 
-    // 4. Legacy v2.2.0 torn-header salvage (cryptographically cross-checked: derive(master_seed) == world_id)
+    // 4. Legacy v2.2.0 / V3 torn-header salvage (cryptographically cross-checked: derive(master_seed) == world_id)
     if (bytes.size() >= 192u && std::memcmp(bytes.data(), kFileMagicV2.data(), 8u) == 0 &&
-        decode_u32_le(bytes.data() + 0x008) == kContainerVersionV2 && decode_u32_le(bytes.data() + 0x00C) == 192u &&
-        decode_u32_le(bytes.data() + 0x014) == kEndianMarkerV2) {
+        (decode_u32_le(bytes.data() + 0x008) == kContainerVersionV2 ||
+         decode_u32_le(bytes.data() + 0x008) == kContainerVersionV3) &&
+        decode_u32_le(bytes.data() + 0x00C) == 192u && decode_u32_le(bytes.data() + 0x014) == kEndianMarkerV2) {
         const WorldId cand_wid = decode_stable_id_le(bytes.data() + 0x018);
         Seed128 cand_seed{};
         std::memcpy(cand_seed.data(), bytes.data() + 0x028, 16u);
         const WorldKey wk = derive_world_key(cand_seed);
-        const WorldId expected_wid = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
-        if (!cand_wid.is_null() && cand_wid == expected_wid) {
+        const WorldId expected_wid_v3 = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
+        const WorldId expected_wid_v2 = derive_stable_id_v2(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
+        if (!cand_wid.is_null() && (cand_wid == expected_wid_v3 || cand_wid == expected_wid_v2)) {
             bool matches_dir = true;
             for (const auto& e : dir) {
                 if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) {
@@ -771,7 +837,7 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
     sc.in_memory_ = false;
     sc.identity_valid_ = true;
     std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
-    sc.header_.container_version = kContainerVersionV2;
+    sc.header_.container_version = kContainerVersionV3;
     sc.header_.header_size = 192u;
     sc.header_.flags = 0u;
     sc.header_.endian_marker = kEndianMarkerV2;
@@ -791,14 +857,13 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
 
     std::FILE* fp = open_file_binary(path, "wb");
     if (!fp) {
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "cannot create save file", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "cannot create save file"});
     }
     const bool write_ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
     const bool sync_ok = write_ok && flush_and_sync(fp);
     const bool close_ok = (std::fclose(fp) == 0);
     if (!write_ok || !sync_ok || !close_ok) {
-        return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "header write or fsync failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "header write or fsync failed"});
     }
     return sc;
 }
@@ -806,7 +871,7 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
 Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits,
                                                      RecoveryReport* report_out) {
     if (bytes.size() < 192u) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "file smaller than 192B header", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "file smaller than 192B header"});
     }
 
     SaveContainer sc{};
@@ -851,7 +916,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         }
     }
 
-    // Reverse scan from EOF on 8-byte boundaries for valid "IWR2" Superblock records (§16.1.4).
+    // Reverse scan from EOF on 8-byte boundaries for valid "IWR3" / "IWR2" Superblock records (§16.1.3).
     const bool may_have_newer_tail_sb = (!have_valid_sb && bytes.size() >= 192u + 64u + 128u) ||
                                         (have_valid_sb && sc.active_sb_offset_ <= bytes.size() &&
                                          bytes.size() - sc.active_sb_offset_ >= 64u + 128u + 8u);
@@ -859,6 +924,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     if (may_have_newer_tail_sb && bytes.size() >= 192u + 64u + 128u) {
         std::uint64_t best_gen = have_valid_sb ? sc.active_sb_.generation : 0ull;
         std::uint64_t best_off = have_valid_sb ? sc.active_sb_offset_ : 0ull;
+        std::uint32_t best_magic = kRecordMagicV3;
         SuperblockPayloadV2 best_sb{};
         std::vector<DirectoryEntryV2> best_dir;
         std::uint64_t best_max_seq = max_seen_seq;
@@ -868,7 +934,8 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         const std::uint64_t max_off =
             align8(bytes.size() - 64u) - ((align8(bytes.size() - 64u) > bytes.size() - 64u) ? 8ull : 0ull);
         for (std::uint64_t off = max_off; off >= stop_off;) {
-            if (decode_u32_le(bytes.data() + off) == kRecordMagicV2) {
+            const std::uint32_t rm = decode_u32_le(bytes.data() + off);
+            if (rm == kRecordMagicV3 || rm == kRecordMagicV2) {
                 const std::uint16_t rt = decode_u16_le(bytes.data() + off + 4u);
                 if (rt == static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
                     auto val = validate_superblock_at(bytes, off, limits);
@@ -877,6 +944,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                         if ((!have_valid_sb && !found_better) || val->sb.generation > best_gen) {
                             best_gen = val->sb.generation;
                             best_off = off;
+                            best_magic = rm;
                             best_sb = val->sb;
                             best_dir = std::move(val->dir);
                             best_max_seq = std::max(best_max_seq, val->max_record_seq);
@@ -898,10 +966,12 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
             rep.recovered_via_reverse_scan = true;
             have_valid_sb = true;
             if (!hdr_res) {
+                const std::uint32_t rec_ver =
+                    (best_magic == kRecordMagicV3) ? kContainerVersionV3 : kContainerVersionV2;
                 RecoveredIdentity id{};
                 if (try_recover_identity_from_records(bytes, sc.directory_, best_sb, best_off, limits, id)) {
                     std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
-                    sc.header_.container_version = kContainerVersionV2;
+                    sc.header_.container_version = rec_ver;
                     sc.header_.header_size = 192u;
                     sc.header_.flags = 0u;
                     sc.header_.endian_marker = kEndianMarkerV2;
@@ -921,7 +991,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                     rep.identity_recovered = true;
                 } else {
                     std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
-                    sc.header_.container_version = kContainerVersionV2;
+                    sc.header_.container_version = rec_ver;
                     sc.header_.header_size = 192u;
                     sc.header_.endian_marker = kEndianMarkerV2;
                     sc.header_.superblock_a_offset = best_off;
@@ -940,24 +1010,32 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     }
 
     if (!have_valid_sb) {
-        if (seen_ver != 0u && seen_ver != kContainerVersionV2) {
-            return std::unexpected(Error{FailureKind::SchemaFailure,
-                                         "unsupported container version " + std::to_string(seen_ver) + " (expected 2)",
-                                         "container_v2"});
+        if (seen_ver != 0u && seen_ver != kContainerVersionV2 && seen_ver != kContainerVersionV3) {
+            return std::unexpected(
+                Error{FailureKind::SchemaMismatch, "container_v2",
+                      "unsupported container version " + std::to_string(seen_ver) + " (expected 2 or 3)"});
         }
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "no valid superblock found", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "no valid superblock found"});
     }
 
-    // Validate header manifest / generator hashes (§16.1.1, M7)
+    // Validate header manifest / generator hashes (§16.1.1, §16.1.3 #5, M7)
     if (sc.identity_valid_) {
         const bool cmh_zero = is_all_zero_hash(sc.header_.content_manifest_hash);
         const bool gbh_zero = is_all_zero_hash(sc.header_.generator_bundle_hash);
         rep.legacy_zero_hashes = (cmh_zero && gbh_zero);
         if (!rep.legacy_zero_hashes) {
             const Blake3Hash def_cmh = default_content_manifest_hash();
+            const Blake3Hash v2_cmh = frozen_v2_content_manifest_hash();
             const Blake3Hash def_gbh = default_generator_bundle_hash();
-            rep.manifest_hash_mismatch = (std::memcmp(sc.header_.content_manifest_hash, def_cmh.data(), 32u) != 0);
-            rep.generator_hash_mismatch = (std::memcmp(sc.header_.generator_bundle_hash, def_gbh.data(), 32u) != 0);
+            const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
+            const bool is_v2_baseline = (sc.header_.container_version == kContainerVersionV2) ||
+                                        ((sc.header_.flags & kFileFlagMigratedFromV2) != 0u);
+            rep.manifest_hash_mismatch =
+                (std::memcmp(sc.header_.content_manifest_hash, def_cmh.data(), 32u) != 0) &&
+                !(is_v2_baseline && std::memcmp(sc.header_.content_manifest_hash, v2_cmh.data(), 32u) == 0);
+            rep.generator_hash_mismatch =
+                (std::memcmp(sc.header_.generator_bundle_hash, def_gbh.data(), 32u) != 0) &&
+                !(is_v2_baseline && std::memcmp(sc.header_.generator_bundle_hash, v2_gbh.data(), 32u) == 0);
         }
     }
 
@@ -965,7 +1043,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     if (sc.active_sb_.committed_tx_seq == std::numeric_limits<std::uint64_t>::max() ||
         max_seen_seq == std::numeric_limits<std::uint64_t>::max()) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "container transaction or record sequence overflow", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "container transaction or record sequence overflow"});
     }
     sc.next_tx_seq_ = sc.active_sb_.committed_tx_seq + 1ull;
     sc.next_record_seq_ = std::max<std::uint64_t>(1ull, max_seen_seq + 1ull);
@@ -1005,28 +1083,30 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones, int fault_after_phase) {
     if (in_memory_) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "cannot commit to in-memory container", "container_v2"});
+            Error{FailureKind::InputValidation, "container_v2", "cannot commit to in-memory container"});
     }
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                     "world identity unrecoverable from torn header; refusing commit", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
+                                     "world identity unrecoverable from torn header; refusing commit"});
     }
 
     std::FILE* fp = open_file_binary(path_, "r+b");
     if (!fp) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "cannot open container for write", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "cannot open container for write"});
     }
     std::uint64_t cur_off = 0;
     if (!file_seek64(fp, 0, SEEK_END) || !file_tell64(fp, cur_off)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek/tell end failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek/tell end failed"});
     }
     if (cur_off < 192ull) cur_off = 192ull;
 
     // Work on local copies so failed commits never corrupt in-memory state (M9)
     const std::uint64_t tx_seq = next_tx_seq_;
     std::uint64_t local_rec_seq = next_record_seq_;
+    const std::uint32_t rec_magic =
+        (header_.container_version == kContainerVersionV3) ? kRecordMagicV3 : kRecordMagicV2;
 
     // Phase 1: TxBegin (16B tx header + 100B "IWID" authenticated identity block for torn-header survival)
     std::vector<std::uint8_t> tx_begin_raw;
@@ -1039,8 +1119,8 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     tx_begin_raw.insert(tx_begin_raw.end(), header_.content_manifest_hash, header_.content_manifest_hash + 32u);
     tx_begin_raw.insert(tx_begin_raw.end(), header_.generator_bundle_hash, header_.generator_bundle_hash + 32u);
 
-    auto r_begin = append_record_to_file(fp, cur_off, RecordTypeV2::TxBegin, local_rec_seq++, 0u, CodecIdV2::None,
-                                         tx_begin_raw, limits_);
+    auto r_begin = append_record_to_file(fp, cur_off, rec_magic, RecordTypeV2::TxBegin, local_rec_seq++, 0u,
+                                         CodecIdV2::None, tx_begin_raw, limits_);
     if (!r_begin) {
         std::fclose(fp);
         return std::unexpected(r_begin.error());
@@ -1062,8 +1142,8 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
         append_u32_le(tomb_raw, static_cast<std::uint32_t>(ttype));
         append_stable_id_le(tomb_raw, tscope);
         append_u64_le(tomb_raw, tx_seq);
-        auto r_tomb = append_record_to_file(fp, cur_off, RecordTypeV2::Tombstone, local_rec_seq++, 0u, CodecIdV2::None,
-                                            tomb_raw, limits_);
+        auto r_tomb = append_record_to_file(fp, cur_off, rec_magic, RecordTypeV2::Tombstone, local_rec_seq++, 0u,
+                                            CodecIdV2::None, tomb_raw, limits_);
         if (!r_tomb) {
             std::fclose(fp);
             return std::unexpected(r_tomb.error());
@@ -1085,7 +1165,13 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
         Blake3Hash stored_hash{};
         // Only propagate SafeToSkip flag bit to record header if explicitly requested by seg.flags
         const std::uint32_t rec_flags = seg.flags & kRecordFlagSafeToSkip;
-        auto r_seg = append_record_to_file(fp, cur_off, RecordTypeV2::Segment, local_rec_seq++, rec_flags, seg.codec,
+        RecordTypeV2 seg_rec_type = RecordTypeV2::Segment;
+        if (seg.segment_type == SegmentTypeV2::EventStubArchive) {
+            seg_rec_type = RecordTypeV2::EventStubRecord;
+        } else if (seg.segment_type == SegmentTypeV2::FluxLedgerArchive) {
+            seg_rec_type = RecordTypeV2::FluxLedgerRecord;
+        }
+        auto r_seg = append_record_to_file(fp, cur_off, rec_magic, seg_rec_type, local_rec_seq++, rec_flags, seg.codec,
                                            seg.raw_payload, limits_, &stored_hash);
         if (!r_seg) {
             std::fclose(fp);
@@ -1128,8 +1214,8 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     std::vector<std::uint8_t> tx_commit_raw(40u, 0u);
     encode_u64_le(tx_commit_raw.data(), tx_seq);
     std::memcpy(tx_commit_raw.data() + 8, tx_hash.data(), 32u);
-    auto r_commit = append_record_to_file(fp, cur_off, RecordTypeV2::TxCommit, local_rec_seq++, 0u, CodecIdV2::None,
-                                          tx_commit_raw, limits_);
+    auto r_commit = append_record_to_file(fp, cur_off, rec_magic, RecordTypeV2::TxCommit, local_rec_seq++, 0u,
+                                          CodecIdV2::None, tx_commit_raw, limits_);
     if (!r_commit) {
         std::fclose(fp);
         return std::unexpected(r_commit.error());
@@ -1143,8 +1229,10 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     // Phase 4: Directory
     const std::vector<std::uint8_t> dir_raw = serialize_directory(next_dir);
     const Blake3Hash dir_hash = blake3_hash(dir_raw);
-    auto r_dir = append_record_to_file(fp, cur_off, RecordTypeV2::Directory, local_rec_seq++, 0u,
-                                       CodecIdV2::FramedLzBlock, dir_raw, limits_);
+    auto r_dir = append_record_to_file(fp, cur_off, rec_magic, RecordTypeV2::Directory, local_rec_seq++, 0u,
+                                       (header_.container_version == kContainerVersionV3) ? CodecIdV2::ZstdFrame
+                                                                                          : CodecIdV2::FramedLzBlock,
+                                       dir_raw, limits_);
     if (!r_dir) {
         std::fclose(fp);
         return std::unexpected(r_dir.error());
@@ -1167,15 +1255,15 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     std::memcpy(sb.world_checkpoint_hash, chk_hash.data(), 32u);
 
     const auto sb_raw = serialize_superblock(sb);
-    auto r_sb = append_record_to_file(fp, cur_off, RecordTypeV2::Superblock, local_rec_seq++, 0u, CodecIdV2::None,
-                                      sb_raw, limits_);
+    auto r_sb = append_record_to_file(fp, cur_off, rec_magic, RecordTypeV2::Superblock, local_rec_seq++, 0u,
+                                      CodecIdV2::None, sb_raw, limits_);
     if (!r_sb) {
         std::fclose(fp);
         return std::unexpected(r_sb.error());
     }
     if (!flush_and_sync(fp)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "superblock fsync failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "superblock fsync failed"});
     }
 
     if (fault_after_phase == 5) {
@@ -1201,7 +1289,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
         hdr_bytes[0x0B8] ^= 0xFFu;
         if (!file_seek64(fp, 0, SEEK_SET)) {
             std::fclose(fp);
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek header failed"});
         }
         (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
         (void)flush_and_sync(fp);
@@ -1214,7 +1302,7 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
         hdr_bytes.fill(0xFFu);
         if (!file_seek64(fp, 0, SEEK_SET)) {
             std::fclose(fp);
-            return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek header failed"});
         }
         (void)std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp);
         (void)flush_and_sync(fp);
@@ -1224,14 +1312,14 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
 
     if (!file_seek64(fp, 0, SEEK_SET)) {
         std::fclose(fp);
-        return std::unexpected(Error{FailureKind::InternalInvariantFailure, "seek header failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek header failed"});
     }
     const bool hdr_ok = (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size());
     const bool sync_ok = hdr_ok && flush_and_sync(fp);
     const bool close_ok = (std::fclose(fp) == 0);
     if (!hdr_ok || !sync_ok || !close_ok) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "header update write or fsync failed", "container_v2"});
+            Error{FailureKind::InternalInvariant, "container_v2", "header update write or fsync failed"});
     }
 
     header_ = next_hdr;
@@ -1241,6 +1329,32 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     next_tx_seq_ = tx_seq + 1ull;
     next_record_seq_ = local_rec_seq;
     return sb;
+}
+
+Result<void> SaveContainer::set_header_flags_and_generator(std::uint32_t flags,
+                                                           const Blake3Hash& generator_bundle_hash) {
+    if (in_memory_) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "container_v2", "cannot update header on in-memory container"});
+    }
+    FileHeaderV2 next_hdr = header_;
+    next_hdr.flags = flags;
+    std::memcpy(next_hdr.generator_bundle_hash, generator_bundle_hash.data(), 32u);
+    const auto hdr_bytes = serialize_header(next_hdr);
+    next_hdr.header_crc32c = decode_u32_le(hdr_bytes.data() + 0x0B8);
+    std::FILE* fp = open_file_binary(path_, "r+b");
+    if (!fp) {
+        return std::unexpected(
+            Error{FailureKind::InternalInvariant, "container_v2", "cannot reopen container to update header"});
+    }
+    const bool ok = file_seek64(fp, 0, SEEK_SET) &&
+                    (std::fwrite(hdr_bytes.data(), 1, hdr_bytes.size(), fp) == hdr_bytes.size()) && flush_and_sync(fp);
+    const bool cls = (std::fclose(fp) == 0);
+    if (!ok || !cls) {
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "failed updating V3 header"});
+    }
+    header_ = next_hdr;
+    return {};
 }
 
 Result<SuperblockPayloadV2> SaveContainer::drop_derivable_caches() {
@@ -1260,12 +1374,11 @@ Result<SuperblockPayloadV2> SaveContainer::drop_derivable_caches() {
 Result<SuperblockPayloadV2> SaveContainer::compact() {
     if (in_memory_) {
         return std::unexpected(
-            Error{FailureKind::InputValidationFailure, "cannot compact in-memory container", "container_v2"});
+            Error{FailureKind::InputValidation, "container_v2", "cannot compact in-memory container"});
     }
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                     "world identity unrecoverable from torn header; refusing compact",
-                                     "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
+                                     "world identity unrecoverable from torn header; refusing compact"});
     }
     // Preserve unknown SafeToSkip extension segments verbatim during compaction so world_checkpoint_hash stays exact
     // (2.23)
@@ -1284,6 +1397,20 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
 
     auto fresh = SaveContainer::create_new(tmp_path, wid, seed, cmh, gbh);
     if (!fresh) return std::unexpected(fresh.error());
+    fresh->header_.container_version = header_.container_version;
+    if (header_.flags != 0u || header_.container_version != kContainerVersionV3) {
+        fresh->header_.flags = header_.flags;
+        const auto hb = serialize_header(fresh->header_);
+        fresh->header_.header_crc32c = decode_u32_le(hb.data() + 0x0B8);
+        std::FILE* hfp = open_file_binary(tmp_path, "r+b");
+        if (!hfp || !file_seek64(hfp, 0, SEEK_SET) || std::fwrite(hb.data(), 1, hb.size(), hfp) != hb.size() ||
+            !flush_and_sync(hfp) || std::fclose(hfp) != 0) {
+            if (hfp) (void)std::fclose(hfp);
+            std::error_code ec;
+            std::filesystem::remove(tmp_path, ec);
+            return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "compact header sync failed"});
+        }
+    }
     fresh->limits_ = limits_;
     fresh->active_sb_.generation = active_sb_.generation;
     fresh->next_tx_seq_ = next_tx_seq_;
@@ -1298,7 +1425,8 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
         sp.logical_sequence = ls.entry.logical_sequence;
         sp.state_class = static_cast<world::StateClass>(ls.entry.state_class);
         sp.flags = ls.entry.flags;
-        sp.codec = CodecIdV2::FramedLzBlock;
+        sp.codec =
+            (fresh->header_.container_version == kContainerVersionV3) ? CodecIdV2::ZstdFrame : CodecIdV2::FramedLzBlock;
         sp.raw_payload = std::move(ls.raw_payload);
         specs.push_back(std::move(sp));
     }
@@ -1314,8 +1442,7 @@ Result<SuperblockPayloadV2> SaveContainer::compact() {
     if (!atomic_replace_file(tmp_path, path_)) {
         std::error_code ec;
         std::filesystem::remove(tmp_path, ec);
-        return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "atomic compact replace failed", "container_v2"});
+        return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "atomic compact replace failed"});
     }
 
     header_ = fresh->header_;
@@ -1338,7 +1465,7 @@ Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type
         }
     }
     if (!target) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure, "segment not found", "container_v2"});
+        return std::unexpected(Error{FailureKind::InputValidation, "container_v2", "segment not found"});
     }
     auto bytes_res = load_backing_bytes();
     if (!bytes_res) return std::unexpected(bytes_res.error());
@@ -1354,7 +1481,7 @@ SaveContainer::read_all_live_segments_internal(bool preserve_unknown_safe_to_ski
     std::vector<LoadedSegment> out;
     out.reserve(directory_.size());
     for (const auto& e : directory_) {
-        if (!preserve_unknown_safe_to_skip && (e.segment_type < 1u || e.segment_type > 10u) &&
+        if (!preserve_unknown_safe_to_skip && (e.segment_type < 1u || e.segment_type > 12u) &&
             (e.flags & kRecordFlagSafeToSkip) != 0u) {
             continue;
         }
@@ -1447,8 +1574,8 @@ struct BinReader {
 
 std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) {
     std::vector<std::uint8_t> b;
-    b.reserve(400u + ps.visited_chunks.size() * 24u);
-    append_u32_le(b, kPlayerStateV3Magic);
+    b.reserve(416u + ps.visited_chunks.size() * 24u);
+    append_u32_le(b, kPlayerStateV4Magic);
     append_i64_le(b, ps.pos.x_mm);
     append_i64_le(b, ps.pos.y_mm);
     append_i64_le(b, ps.pos.z_mm);
@@ -1456,9 +1583,9 @@ std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) 
     append_i32_le(b, ps.pitch_mdeg);
     b.push_back(ps.posture);
     append_i32_le(b, ps.health_hp);
-    append_i32_le(b, ps.stamina_ms);
-    append_i32_le(b, ps.pulmonary_o2_ms);
-    append_i32_le(b, ps.body_temp_mC);
+    append_i32_le(b, ps.stamina_ticks);
+    append_i32_le(b, ps.pulmonary_o2_ticks);
+    append_i32_le(b, ps.body_temp_mK);
     append_i32_le(b, ps.wetness_u16);
     append_i32_le(b, ps.lamp_oil_mL);
     b.push_back(static_cast<std::uint8_t>((ps.lantern_lit ? 1u : 0u) | (ps.safety_lamp_intact ? 2u : 0u) |
@@ -1506,23 +1633,43 @@ std::vector<std::uint8_t> serialize_player_state(const PlayerStateSnapshot& ps) 
 Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_t> raw) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
-    if (!rd.read_u32(magic) ||
-        (magic != kPlayerStateMagic && magic != kPlayerStateV2Magic && magic != kPlayerStateV3Magic)) {
+    if (!rd.read_u32(magic) || (magic != kPlayerStateMagic && magic != kPlayerStateV2Magic &&
+                                magic != kPlayerStateV3Magic && magic != kPlayerStateV4Magic)) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "invalid PLS1/PLS2/PLS3 player state magic", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "invalid PLS1/PLS2/PLS3/PLS4 player state magic"});
     }
-    const bool is_v2 = (magic == kPlayerStateV2Magic || magic == kPlayerStateV3Magic);
-    const bool is_v3 = (magic == kPlayerStateV3Magic);
+    const bool is_v2 = (magic == kPlayerStateV2Magic || magic == kPlayerStateV3Magic || magic == kPlayerStateV4Magic);
+    const bool is_v3 = (magic == kPlayerStateV3Magic || magic == kPlayerStateV4Magic);
+    const bool is_v4 = (magic == kPlayerStateV4Magic);
     PlayerStateSnapshot ps{};
     std::uint8_t fl = 0;
+    std::int32_t ps_stamina_raw = 0, ps_o2_raw = 0, ps_temp_raw = 0;
     if (!rd.read_i64(ps.pos.x_mm) || !rd.read_i64(ps.pos.y_mm) || !rd.read_i64(ps.pos.z_mm) ||
         !rd.read_i32(ps.yaw_mdeg) || !rd.read_i32(ps.pitch_mdeg) || !rd.read_u8(ps.posture) || ps.posture > 6u ||
-        !rd.read_i32(ps.health_hp) || !rd.read_i32(ps.stamina_ms) || !rd.read_i32(ps.pulmonary_o2_ms) ||
-        !rd.read_i32(ps.body_temp_mC) || !rd.read_i32(ps.wetness_u16) || !rd.read_i32(ps.lamp_oil_mL) ||
-        !rd.read_u8(fl) || !rd.read_i32(ps.flares) || !rd.read_i32(ps.pitons) || !rd.read_i32(ps.chalk_charges) ||
+        !rd.read_i32(ps.health_hp) || !rd.read_i32(ps_stamina_raw) || !rd.read_i32(ps_o2_raw) ||
+        !rd.read_i32(ps_temp_raw) || !rd.read_i32(ps.wetness_u16) || !rd.read_i32(ps.lamp_oil_mL) || !rd.read_u8(fl) ||
+        !rd.read_i32(ps.flares) || !rd.read_i32(ps.pitons) || !rd.read_i32(ps.chalk_charges) ||
         !rd.read_i32(ps.shoring_timbers) || !rd.read_i32(ps.ore_collected) || !rd.read_i32(ps.flora_collected) ||
         !rd.read_i32(ps.artifacts_collected) || !rd.read_i32(ps.maps_collected)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS payload", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS payload"});
+    }
+    if (is_v4) {
+        ps.stamina_ticks = ps_stamina_raw;
+        ps.pulmonary_o2_ticks = ps_o2_raw;
+        ps.body_temp_mK = ps_temp_raw;
+    } else {
+        std::int64_t st_v3 = 0, o2_v3 = 0;
+        if (!v2_ms_to_v3_ticks(ps_stamina_raw, st_v3) || !v2_ms_to_v3_ticks(ps_o2_raw, o2_v3) ||
+            st_v3 < static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) ||
+            st_v3 > static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()) ||
+            o2_v3 < static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) ||
+            o2_v3 > static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()) ||
+            !v2_mC_to_v3_mK(ps_temp_raw, ps.body_temp_mK)) {
+            return std::unexpected(
+                Error{FailureKind::Overflow, "container_v2", "V2->V3 overflow in player state conversion"});
+        }
+        ps.stamina_ticks = static_cast<std::int32_t>(st_v3);
+        ps.pulmonary_o2_ticks = static_cast<std::int32_t>(o2_v3);
     }
     ps.lantern_lit = (fl & 1u) != 0u;
     ps.safety_lamp_intact = (fl & 2u) != 0u;
@@ -1530,17 +1677,17 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
     ps.has_breadcrumb = (fl & 8u) != 0u;
     for (auto& u : ps.inventory_units) {
         if (!rd.read_i64(u)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS inventory", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS inventory"});
         }
     }
     std::uint64_t nv = 0;
     if (!rd.read_u64(nv) || !rd.check_count(nv, 24u, 262'144ull)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "invalid PLS visited count", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "invalid PLS visited count"});
     }
     ps.visited_chunks.resize(static_cast<std::size_t>(nv));
     for (auto& cc : ps.visited_chunks) {
         if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS visited chunk", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS visited chunk"});
         }
     }
     if (is_v2) {
@@ -1549,7 +1696,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
             !rd.read_i64(ps.breadcrumb_chunk.x) || !rd.read_i64(ps.breadcrumb_chunk.y) ||
             !rd.read_i64(ps.breadcrumb_chunk.z) || !rd.read_i64(ps.breadcrumb_mm.x) ||
             !rd.read_i64(ps.breadcrumb_mm.y) || !rd.read_i64(ps.breadcrumb_mm.z)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS2 extension", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS2 extension"});
         }
     }
     if (is_v3) {
@@ -1558,7 +1705,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
             !rd.read_i64(ps.auth_body_pos.z_mm) || !rd.read_i64(ps.auth_body_vel_mm_s.x) ||
             !rd.read_i64(ps.auth_body_vel_mm_s.y) || !rd.read_i64(ps.auth_body_vel_mm_s.z) ||
             !rd.read_i32(ps.auth_eye_offset_mm) || !rd.read_u8(grd)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "truncated PLS3 extension", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "truncated PLS3 extension"});
         }
         ps.auth_grounded = (grd != 0u);
     } else {
@@ -1568,7 +1715,7 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
         ps.auth_grounded = true;
     }
     if (rd.pos != rd.buf.size()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "trailing bytes in PLS payload", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "trailing bytes in PLS payload"});
     }
     return ps;
 }
@@ -1576,12 +1723,13 @@ Result<PlayerStateSnapshot> deserialize_player_state(std::span<const std::uint8_
 std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w, const FileHeaderV2& hdr) {
     std::vector<std::uint8_t> b;
     b.reserve(16384u);
-    append_u32_le(b, kWld4Magic); // "WLD4" complete authoritative binary world state (includes Dcal.shoring_posts)
-    // Embedded identity header (16 + 16 + 32 + 32 = 96 bytes) for torn-header self-identification
+    append_u32_le(b, kWld5Magic); // "WLD5" complete V3 23-channel authoritative binary LE world state
+    // Embedded identity header (16 + 16 + 32 + 32 = 96 bytes) + BranchId (16 bytes)
     b.insert(b.end(), hdr.world_id, hdr.world_id + 16u);
     b.insert(b.end(), hdr.master_seed, hdr.master_seed + 16u);
     b.insert(b.end(), hdr.content_manifest_hash, hdr.content_manifest_hash + 32u);
     b.insert(b.end(), hdr.generator_bundle_hash, hdr.generator_bundle_hash + 32u);
+    append_stable_id_le(b, w.Omega.branch_id);
 
     append_str_le(b, w.Omega.rules.identity.preset_id);
     append_u32_le(b, w.Omega.rules.identity.generator_epoch);
@@ -1589,7 +1737,7 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_i32_le(b, w.Omega.rules.identity.geothermal_bias_mK_per_m);
     append_u16_le(b, w.Omega.rules.identity.karst_solubility_scale_u16);
     append_u16_le(b, w.Omega.rules.identity.ore_richness_u16);
-    append_u32_le(b, w.Omega.rules.gameplay.fixed_step_ms);
+    append_u32_le(b, std::max<std::uint32_t>(1u, w.Omega.rules.gameplay.fixed_step_ticks));
     append_u16_le(b, w.Omega.rules.gameplay.hazard_lethality_u16);
     append_u16_le(b, w.Omega.rules.gameplay.gas_emission_scale_u16);
     append_u16_le(b, w.Omega.rules.gameplay.seismic_rate_u16);
@@ -1776,8 +1924,8 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i32_le(b, e.pitch_mdeg);
         b.push_back(e.posture);
         append_i32_le(b, e.health_hp);
-        append_i32_le(b, e.stamina_ms);
-        append_i32_le(b, e.pulmonary_o2_ms);
+        append_i32_le(b, e.stamina_ticks);
+        append_i32_le(b, e.pulmonary_o2_ticks);
         b.push_back(static_cast<std::uint8_t>((e.lantern_lit ? 1u : 0u) | (e.safety_lamp_intact ? 2u : 0u)));
         append_stable_id_le(b, e.faction_id);
         for (std::int64_t u : e.inventory_units)
@@ -1817,6 +1965,27 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_u64_le(b, art.event_chain.size());
         for (std::uint64_t seq : art.event_chain)
             append_u64_le(b, seq);
+    }
+    append_u64_le(b, w.Theta.event_stubs.size());
+    for (const auto& stub : w.Theta.event_stubs) {
+        const auto wire = world::serialize_event_stub(stub);
+        append_u32_le(b, static_cast<std::uint32_t>(wire.size()));
+        b.insert(b.end(), wire.begin(), wire.end());
+    }
+    append_u64_le(b, w.Theta.frontier_contracts.size());
+    for (const auto& fc : w.Theta.frontier_contracts) {
+        append_stable_id_le(b, fc.contract_id);
+        append_i64_le(b, fc.source_region.x);
+        append_i64_le(b, fc.source_region.y);
+        append_i64_le(b, fc.source_region.z);
+        append_i64_le(b, fc.target_region.x);
+        append_i64_le(b, fc.target_region.y);
+        append_i64_le(b, fc.target_region.z);
+        append_i64_le(b, fc.committed_at.ticks);
+        append_u16_le(b, static_cast<std::uint16_t>(fc.kind));
+        append_stable_id_le(b, fc.subject_id);
+        b.insert(b.end(), fc.constraint_hash.begin(), fc.constraint_hash.end());
+        b.push_back(fc.fulfilled ? 1u : 0u);
     }
 
     // Kappa (beliefs, complete parchment maps, visited_chunks, in_flight_rumors)
@@ -2047,6 +2216,32 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_u32_le(b, rr.artifact_count);
     }
 
+    // H (Authoritative Locks)
+    append_u64_le(b, w.H.locks.size());
+    for (const auto& lk : w.H.locks) {
+        append_stable_id_le(b, lk.lock_id);
+        append_stable_id_le(b, lk.scope_id);
+        b.push_back(static_cast<std::uint8_t>(lk.strength));
+        append_str_le(b, lk.fact_key);
+        append_str_le(b, lk.canonical_value_json);
+        append_i64_le(b, lk.created_at.ticks);
+    }
+
+    // T (Authoritative Scheduled Event Queue)
+    append_u64_le(b, w.T.next_seq);
+    append_u64_le(b, w.T.queue.size());
+    for (const auto& ev : w.T.queue) {
+        append_i64_le(b, ev.due_tick.ticks);
+        append_u16_le(b, ev.phase);
+        append_u16_le(b, ev.priority);
+        append_stable_id_le(b, ev.owner_id);
+        append_u32_le(b, ev.action_id);
+        append_u64_le(b, ev.ordinal);
+        append_u64_le(b, ev.seq);
+        append_u32_le(b, static_cast<std::uint32_t>(ev.payload.size()));
+        b.insert(b.end(), ev.payload.begin(), ev.payload.end());
+    }
+
     return b;
 }
 
@@ -2055,21 +2250,22 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                                                         bool allow_incompatible_generator) {
     BinReader rd{raw, 0};
     std::uint32_t magic = 0;
-    if (!rd.read_u32(magic) || (magic != kWld2Magic && magic != kWld3Magic && magic != kWld4Magic)) {
+    if (!rd.read_u32(magic) ||
+        (magic != kWld2Magic && magic != kWld3Magic && magic != kWld4Magic && magic != kWld5Magic)) {
         return std::unexpected(
-            Error{FailureKind::SchemaFailure, "invalid WLD2/WLD3/WLD4 checkpoint magic", "container_v2"});
+            Error{FailureKind::SchemaMismatch, "container_v2", "invalid WLD2/WLD3/WLD4/WLD5 checkpoint magic"});
     }
     if (magic == kWld2Magic && !allow_incompatible_generator) {
-        return std::unexpected(Error{FailureKind::SchemaFailure,
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2",
                                      "incompatible legacy v2.2.0 WLD2 save checkpoint (terrain/simulation generator "
-                                     "changed since v2.2.0); start a new world or inspect with islwe_worldtool",
-                                     "container_v2"});
+                                     "changed since v2.2.0); start a new world or inspect with islwe_worldtool"});
     }
-    const bool is_wld3 = (magic == kWld3Magic || magic == kWld4Magic);
-    const bool is_wld4 = (magic == kWld4Magic);
+    const bool is_wld3 = (magic == kWld3Magic || magic == kWld4Magic || magic == kWld5Magic);
+    const bool is_wld4 = (magic == kWld4Magic || magic == kWld5Magic);
+    const bool is_wld5 = (magic == kWld5Magic);
 
     auto fail = [](const char* msg = "invalid or truncated checkpoint payload") {
-        return std::unexpected(Error{FailureKind::SchemaFailure, msg, "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", msg});
     };
 
     if (is_wld3) {
@@ -2079,37 +2275,51 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         std::uint8_t emb_gbh[32]{};
         if (!rd.read_bytes(emb_wid, 16u) || !rd.read_bytes(emb_seed, 16u) || !rd.read_bytes(emb_cmh, 32u) ||
             !rd.read_bytes(emb_gbh, 32u)) {
-            return fail("truncated WLD3/WLD4 identity header");
+            return fail("truncated WLD3/WLD4/WLD5 identity header");
         }
         if (decode_stable_id_le(emb_wid) != expected_wid || std::memcmp(emb_seed, seed.data(), 16u) != 0 ||
             std::memcmp(emb_gbh, hdr.generator_bundle_hash, 32u) != 0) {
-            return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                         "WLD3/WLD4 embedded identity or generator_bundle_hash mismatches header",
-                                         "container_v2"});
+            return std::unexpected(
+                Error{FailureKind::ChecksumMismatch, "container_v2",
+                      "WLD3/WLD4/WLD5 embedded identity or generator_bundle_hash mismatches header"});
         }
+    }
+
+    BranchId wld5_branch_id{};
+    if (is_wld5 && !rd.read_id(wld5_branch_id)) {
+        return fail("truncated WLD5 branch_id");
     }
 
     std::string preset;
     if (!rd.read_str(preset, 128u)) return fail("corrupt preset_id");
     // 2.24: Never silently fall back to "default" on invalid preset_id!
     if (!config::is_valid_rule_preset(preset)) {
-        return std::unexpected(Error{FailureKind::SchemaFailure,
-                                     "invalid rule preset_id in checkpoint: '" + preset + "'", "container_v2"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2",
+                                     "invalid rule preset_id in checkpoint: '" + preset + "'"});
     }
     auto rules = config::resolve_rule_stack(preset, seed);
     if (!rules) return std::unexpected(rules.error());
 
+    std::uint32_t step_val = 0;
     std::uint8_t b0 = 0, b1 = 0, b2 = 0;
     if (!rd.read_u32(rules->identity.generator_epoch) || !rd.read_u32(rules->identity.history_years) ||
         !rd.read_i32(rules->identity.geothermal_bias_mK_per_m) ||
         !rd.read_u16(rules->identity.karst_solubility_scale_u16) || !rd.read_u16(rules->identity.ore_richness_u16) ||
-        !rd.read_u32(rules->gameplay.fixed_step_ms) || !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
+        !rd.read_u32(step_val) || !rd.read_u16(rules->gameplay.hazard_lethality_u16) ||
         !rd.read_u16(rules->gameplay.gas_emission_scale_u16) || !rd.read_u16(rules->gameplay.seismic_rate_u16) ||
         !rd.read_u8(b0) || !rd.read_u8(b1) || !rd.read_u8(b2)) {
         return fail("truncated rules");
     }
-    if (rules->gameplay.fixed_step_ms < 1u || rules->gameplay.fixed_step_ms > 10000u) {
-        return fail("invalid fixed_step_ms");
+    if (is_wld5) {
+        if (step_val < 120u || step_val > 1'200'000u) {
+            return fail("invalid fixed_step_ticks");
+        }
+        rules->gameplay.fixed_step_ticks = step_val;
+    } else {
+        if (step_val < 1u || step_val > 10'000u) {
+            return fail("invalid fixed_step_ms");
+        }
+        rules->gameplay.fixed_step_ticks = step_val * static_cast<std::uint32_t>(kTicksPerMillisecond);
     }
     rules->gameplay.enable_firedamp_deflagration = (b0 != 0);
     rules->gameplay.enable_silt_out = (b1 != 0);
@@ -2117,7 +2327,14 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     config::recompute_hashes(*rules);
 
     world::World w = world::World::create(seed, *rules);
+    w.Omega.world_id = expected_wid;
+    if (is_wld5) {
+        w.Omega.branch_id = wld5_branch_id;
+    }
     if (!rd.read_i64(w.Omega.now.ticks)) return fail("truncated ticks");
+    if (!is_wld5 && !v2_ms_to_v3_ticks(w.Omega.now.ticks, w.Omega.now.ticks)) {
+        return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 Omega.now overflow"});
+    }
 
     // Hcal
     std::uint64_t n = 0;
@@ -2130,6 +2347,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             !rd.read_i64(ch.water_mL) || !rd.read_i32(ch.pH_q8) || !rd.read_i32(ch.temperature_mK) ||
             !rd.read_i32(ch.pressure_Pa) || !rd.read_i32(ch.silt_turbidity_q16))
             return fail();
+        if (!is_wld5 && !v2_mC_to_v3_mK(ch.temperature_mK, ch.temperature_mK)) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 chamber temp overflow"});
+        }
         if (is_wld3) {
             if (!rd.read_i32(ch.scent_intensity_q16) || !rd.read_i64(ch.scent_source_chunk.x) ||
                 !rd.read_i64(ch.scent_source_chunk.y) || !rd.read_i64(ch.scent_source_chunk.z))
@@ -2198,6 +2418,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     if (!rd.read_i64(w.Hcal.barometric_phase_ticks) || !rd.read_i64(w.Hcal.conserved_vapor_sink_mL) ||
         !rd.read_i64(w.Hcal.conserved_co2_sink_g))
         return fail();
+    if (!is_wld5 && !v2_ms_to_v3_ticks(w.Hcal.barometric_phase_ticks, w.Hcal.barometric_phase_ticks)) {
+        return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 barometric_phase overflow"});
+    }
 
     // Dcal
     if (!rd.read_u64(n) || !rd.check_count(n, 32u)) return fail();
@@ -2217,6 +2440,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 !rd.read_i64(e.half_extents_mm.y) || !rd.read_i64(e.half_extents_mm.z) || !rd.read_i32(e.radius_mm) ||
                 !rd.read_u16(e.mat_id) || !rd.read_u32(e.flags) || !rd.read_i64(e.tick))
                 return fail();
+            if (!is_wld5 && !v2_ms_to_v3_ticks(e.tick, e.tick)) {
+                return std::unexpected(
+                    Error{FailureKind::Overflow, "container_v2", "V2->V3 SdfEditDelta tick overflow"});
+            }
             e.kind = static_cast<geometry::SdfEditKind>(k);
         }
     }
@@ -2243,6 +2470,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             !rd.read_i64(cb.local_mm.x) || !rd.read_i64(cb.local_mm.y) || !rd.read_i64(cb.local_mm.z) ||
             !rd.read_str(cb.symbol) || !rd.read_i64(cb.tick))
             return fail();
+        if (!is_wld5 && !v2_ms_to_v3_ticks(cb.tick, cb.tick)) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 ChalkBlaze tick overflow"});
+        }
     }
     if (!rd.read_u64(n) || !rd.check_count(n, 68u)) return fail();
     w.Dcal.guidelines.resize(static_cast<std::size_t>(n));
@@ -2298,10 +2528,30 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 return fail();
         }
         if (!rd.read_u8(e.posture) || e.posture > 6u || !rd.read_i32(e.health_hp)) return fail();
-        if (is_wld3) {
-            if (!rd.read_i32(e.stamina_ms)) return fail();
+        if (is_wld5) {
+            if (!rd.read_i32(e.stamina_ticks) || !rd.read_i32(e.pulmonary_o2_ticks)) return fail();
+        } else if (is_wld3) {
+            std::int32_t est_ms = 0;
+            std::int32_t eo2_ms = 0;
+            if (!rd.read_i32(est_ms) || !rd.read_i32(eo2_ms)) return fail();
+            std::int64_t est_v3 = 0, eo2_v3 = 0;
+            if (!v2_ms_to_v3_ticks(est_ms, est_v3) || !v2_ms_to_v3_ticks(eo2_ms, eo2_v3) ||
+                est_v3 > std::numeric_limits<std::int32_t>::max() ||
+                eo2_v3 > std::numeric_limits<std::int32_t>::max()) {
+                return std::unexpected(
+                    Error{FailureKind::Overflow, "container_v2", "V2->V3 entity stamina/o2 overflow"});
+            }
+            e.stamina_ticks = static_cast<std::int32_t>(est_v3);
+            e.pulmonary_o2_ticks = static_cast<std::int32_t>(eo2_v3);
+        } else {
+            std::int32_t eo2_ms = 0;
+            if (!rd.read_i32(eo2_ms)) return fail();
+            std::int64_t eo2_v3 = 0;
+            if (!v2_ms_to_v3_ticks(eo2_ms, eo2_v3) || eo2_v3 > std::numeric_limits<std::int32_t>::max()) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 entity o2 overflow"});
+            }
+            e.pulmonary_o2_ticks = static_cast<std::int32_t>(eo2_v3);
         }
-        if (!rd.read_i32(e.pulmonary_o2_ms)) return fail();
         if (is_wld3) {
             std::uint8_t lfl = 0;
             if (!rd.read_u8(lfl) || !rd.read_id(e.faction_id)) return fail();
@@ -2313,18 +2563,23 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (!rd.read_i64(e.credits)) return fail();
         e.kind = static_cast<world::EntityKind>(k);
     }
+    w.E.active_index.rebuild_from(w.E.entities);
 
     // Theta
+    const std::uint8_t max_ev_type = is_wld5 ? static_cast<std::uint8_t>(world::WorldEventType::FiredampBlast)
+                                             : static_cast<std::uint8_t>(world::WorldEventType::MicroTremor);
     if (!rd.read_u64(w.Theta.next_seq) || !rd.read_u64(n) || !rd.check_count(n, 101u)) return fail();
     w.Theta.events.resize(static_cast<std::size_t>(n));
     for (auto& ev : w.Theta.events) {
         std::uint8_t tp = 0;
-        if (!rd.read_u64(ev.sequence) || !rd.read_i64(ev.timestamp.ticks) || !rd.read_u8(tp) ||
-            tp > static_cast<std::uint8_t>(world::WorldEventType::MicroTremor) || !rd.read_id(ev.actor_id) ||
-            !rd.read_id(ev.target_id) || !rd.read_i64(ev.location_chunk.x) || !rd.read_i64(ev.location_chunk.y) ||
-            !rd.read_i64(ev.location_chunk.z) || !rd.read_i64(ev.location_mm.x) || !rd.read_i64(ev.location_mm.y) ||
-            !rd.read_i64(ev.location_mm.z) || !rd.read_str(ev.summary))
+        if (!rd.read_u64(ev.sequence) || !rd.read_i64(ev.timestamp.ticks) || !rd.read_u8(tp) || tp > max_ev_type ||
+            !rd.read_id(ev.actor_id) || !rd.read_id(ev.target_id) || !rd.read_i64(ev.location_chunk.x) ||
+            !rd.read_i64(ev.location_chunk.y) || !rd.read_i64(ev.location_chunk.z) || !rd.read_i64(ev.location_mm.x) ||
+            !rd.read_i64(ev.location_mm.y) || !rd.read_i64(ev.location_mm.z) || !rd.read_str(ev.summary))
             return fail();
+        if (!is_wld5 && !v2_ms_to_v3_ticks(ev.timestamp.ticks, ev.timestamp.ticks)) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 event timestamp overflow"});
+        }
         ev.type = static_cast<world::WorldEventType>(tp);
     }
     if (!rd.read_u64(n) || !rd.check_count(n, is_wld3 ? 100u : 92u)) return fail();
@@ -2336,12 +2591,49 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             !rd.read_i64(art.current_pos_mm.x) || !rd.read_i64(art.current_pos_mm.y) ||
             !rd.read_i64(art.current_pos_mm.z))
             return fail();
+        if (!is_wld5 && !v2_ms_to_v3_ticks(art.forged_at.ticks, art.forged_at.ticks)) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 artifact forged_at overflow"});
+        }
         if (is_wld3) {
             std::uint64_t ec_n = 0;
             if (!rd.read_u64(ec_n) || !rd.check_count(ec_n, 8u, 100'000ull)) return fail();
             art.event_chain.resize(static_cast<std::size_t>(ec_n));
             for (auto& seq : art.event_chain)
                 if (!rd.read_u64(seq)) return fail();
+        }
+    }
+    if (is_wld5) {
+        if (!rd.read_u64(n) || !rd.check_count(n, 4u + world::kEventStubBaseWireBytes, 262'144ull)) return fail();
+        w.Theta.event_stubs.reserve(static_cast<std::size_t>(n));
+        for (std::uint64_t i = 0; i < n; ++i) {
+            std::uint32_t slen = 0;
+            if (!rd.read_u32(slen) || slen < world::kEventStubBaseWireBytes || slen > rd.remaining()) {
+                return fail("invalid EventStub slice in WLD5");
+            }
+            const auto sp = rd.buf.subspan(rd.pos, slen);
+            rd.pos += slen;
+            std::size_t consumed = 0u;
+            auto es_res = world::deserialize_event_stub(sp, &consumed);
+            if (!es_res || consumed != slen) {
+                return fail("corrupt EventStub in WLD5");
+            }
+            w.Theta.event_stubs.push_back(std::move(*es_res));
+        }
+        if (!rd.read_u64(n) || !rd.check_count(n, 123u, 100'000ull)) return fail();
+        w.Theta.frontier_contracts.resize(static_cast<std::size_t>(n));
+        for (auto& fc : w.Theta.frontier_contracts) {
+            std::uint16_t fk = 0u;
+            std::uint8_t ff = 0u;
+            if (!rd.read_id(fc.contract_id) || !rd.read_i64(fc.source_region.x) || !rd.read_i64(fc.source_region.y) ||
+                !rd.read_i64(fc.source_region.z) || !rd.read_i64(fc.target_region.x) ||
+                !rd.read_i64(fc.target_region.y) || !rd.read_i64(fc.target_region.z) ||
+                !rd.read_i64(fc.committed_at.ticks) || !rd.read_u16(fk) ||
+                fk > static_cast<std::uint16_t>(world::FrontierContractKind::Rumor) || !rd.read_id(fc.subject_id) ||
+                !rd.read_bytes(fc.constraint_hash.data(), 32u) || !rd.read_u8(ff)) {
+                return fail("corrupt FrontierContract in WLD5");
+            }
+            fc.kind = static_cast<world::FrontierContractKind>(fk);
+            fc.fulfilled = (ff != 0u);
         }
     }
 
@@ -2360,6 +2652,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 !rd.read_i64(bl.believed_chunk.z) || !rd.read_str(bl.claim) || !rd.read_i32(bl.confidence_q16) ||
                 !rd.read_i64(bl.last_updated.ticks) || !rd.read_u8(st))
                 return fail();
+            if (!is_wld5 && !v2_ms_to_v3_ticks(bl.last_updated.ticks, bl.last_updated.ticks)) {
+                return std::unexpected(
+                    Error{FailureKind::Overflow, "container_v2", "V2->V3 belief timestamp overflow"});
+            }
             bl.stale_or_distorted = (st != 0);
         }
         if (!rd.read_u64(nm) || !rd.check_count(nm, is_wld3 ? 57u : 41u, 100'000ull)) return fail();
@@ -2368,6 +2664,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             std::uint8_t dr = 0;
             if (!rd.read_id(mp.map_id) || !rd.read_id(mp.author_id) || !rd.read_i64(mp.authored_at.ticks))
                 return fail();
+            if (!is_wld5 && !v2_ms_to_v3_ticks(mp.authored_at.ticks, mp.authored_at.ticks)) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 map authored_at overflow"});
+            }
             if (is_wld3) {
                 std::uint64_t nkc = 0, nann = 0;
                 if (!rd.read_u64(nkc) || !rd.check_count(nkc, 24u, 100'000ull)) return fail();
@@ -2408,6 +2707,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                     !rd.read_i64(bl.believed_chunk.y) || !rd.read_i64(bl.believed_chunk.z) || !rd.read_str(bl.claim) ||
                     !rd.read_i32(bl.confidence_q16) || !rd.read_i64(bl.last_updated.ticks) || !rd.read_u8(st))
                     return fail();
+                if (!is_wld5 && !v2_ms_to_v3_ticks(bl.last_updated.ticks, bl.last_updated.ticks)) {
+                    return std::unexpected(
+                        Error{FailureKind::Overflow, "container_v2", "V2->V3 faction belief overflow"});
+                }
                 bl.stale_or_distorted = (st != 0);
             }
             if (!rd.read_u64(nvc) || !rd.check_count(nvc, 24u, 262'144ull)) return fail();
@@ -2425,6 +2728,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 !rd.read_i64(rm.target_chunk.z) || !rd.read_i32(rm.hops) || !rd.read_i64(rm.transit_ticks_remaining) ||
                 !rd.read_i32(rm.confidence_q16) || !rd.read_i64(rm.emitted_at.ticks))
                 return fail();
+            if (!is_wld5 && (!v2_ms_to_v3_ticks(rm.transit_ticks_remaining, rm.transit_ticks_remaining) ||
+                             !v2_ms_to_v3_ticks(rm.emitted_at.ticks, rm.emitted_at.ticks))) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 rumor tick overflow"});
+            }
         }
     }
 
@@ -2445,6 +2752,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 !rd.read_i64(reg.mycelial_vibration_tick) || !rd.read_i64(reg.mycelial_vibration_src.x) ||
                 !rd.read_i64(reg.mycelial_vibration_src.y) || !rd.read_i64(reg.mycelial_vibration_src.z))
                 return fail();
+            if (!is_wld5 && !v2_ms_to_v3_ticks(reg.mycelial_vibration_tick, reg.mycelial_vibration_tick)) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 lambda tick overflow"});
+            }
         }
     }
 
@@ -2466,6 +2776,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             !rd.read_i64(cv.remaining_ticks) || !rd.read_i64(cv.current_chunk.x) || !rd.read_i64(cv.current_chunk.y) ||
             !rd.read_i64(cv.current_chunk.z))
             return fail();
+        if (!is_wld5 && !v2_ms_to_v3_ticks(cv.remaining_ticks, cv.remaining_ticks)) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 caravan ticks overflow"});
+        }
         if (is_wld3) {
             std::uint64_t nr = 0, ridx = 0;
             std::uint8_t ret = 0;
@@ -2487,6 +2800,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             if (!rd.read_id(jb.job_id) || !rd.read_u64(hi) || !rd.read_u8(jb.recipe_id) || jb.recipe_id >= 12u ||
                 !rd.read_i64(jb.remaining_ticks) || !rd.read_i64(jb.committed_input_mass_g))
                 return fail();
+            if (!is_wld5 && !v2_ms_to_v3_ticks(jb.remaining_ticks, jb.remaining_ticks)) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 job ticks overflow"});
+            }
             jb.hold_index = static_cast<std::size_t>(hi);
         }
     }
@@ -2522,6 +2838,11 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (!rd.read_i64(ex.departed_at.ticks) || !rd.read_i64(ex.expected_return.ticks) ||
             !rd.read_i64(ex.grace_ticks) || !rd.read_u8(fl) || !rd.read_id(ex.rescue_charter_id))
             return fail();
+        if (!is_wld5 && (!v2_ms_to_v3_ticks(ex.departed_at.ticks, ex.departed_at.ticks) ||
+                         !v2_ms_to_v3_ticks(ex.expected_return.ticks, ex.expected_return.ticks) ||
+                         !v2_ms_to_v3_ticks(ex.grace_ticks, ex.grace_ticks))) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 expedition ticks overflow"});
+        }
         ex.trapped = (fl & 1u) != 0;
         ex.returned = (fl & 2u) != 0;
         ex.rescue_dispatched = (fl & 4u) != 0;
@@ -2555,6 +2876,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             if (!rd.read_id(fi.id) || !rd.read_u32(fi.chamber_index) || !rd.read_u8(fi.gas_zone) || fi.gas_zone >= 3u ||
                 !rd.read_i64(fi.fuel_g) || !rd.read_i32(fi.temperature_mK) || !rd.read_u8(ffl))
                 return fail();
+            if (!is_wld5 && !v2_mC_to_v3_mK(fi.temperature_mK, fi.temperature_mK)) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 fire temp overflow"});
+            }
             fi.shielded_safety_lamp = (ffl & 1u) != 0;
             fi.active = (ffl & 2u) != 0;
         }
@@ -2565,6 +2889,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
                 !rd.read_i64(fs.chunk.z) || !rd.read_i64(fs.accumulated_strain_q16) || !rd.read_i64(fs.threshold_q16) ||
                 !rd.read_i64(fs.last_tremor_tick))
                 return fail();
+            if (!is_wld5 && !v2_ms_to_v3_ticks(fs.last_tremor_tick, fs.last_tremor_tick)) {
+                return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 fault tick overflow"});
+            }
         }
         if (!rd.read_u64(w.Rho.last_tick_accepted_proposals) || !rd.read_u64(w.Rho.last_tick_rejected_proposals)) {
             return fail();
@@ -2585,6 +2912,44 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (!rd.read_i64(rr.stock_water_mL) || !rd.read_i64(rr.stock_biomass_mg) || !rd.read_i64(rr.stock_goods_g) ||
             !rd.read_i64(rr.stock_credits) || !rd.read_u32(rr.artifact_count))
             return fail();
+    }
+
+    if (is_wld5) {
+        // H (Authoritative Locks)
+        if (!rd.read_u64(n) || !rd.check_count(n, 49u, 100'000ull)) return fail();
+        for (std::uint64_t i = 0; i < n; ++i) {
+            world::ConstraintLock lk{};
+            std::uint8_t st = 0u;
+            if (!rd.read_id(lk.lock_id) || !rd.read_id(lk.scope_id) || !rd.read_u8(st) ||
+                st > static_cast<std::uint8_t>(world::LockStrength::Hard) || !rd.read_str(lk.fact_key) ||
+                !rd.read_str(lk.canonical_value_json) || !rd.read_i64(lk.created_at.ticks)) {
+                return fail("corrupt LockChannel entry in WLD5");
+            }
+            lk.strength = static_cast<world::LockStrength>(st);
+            if (!w.H.add_lock(std::move(lk))) {
+                return fail("invalid or duplicate ConstraintLock in WLD5");
+            }
+        }
+
+        // T (Authoritative Scheduled Event Queue)
+        std::uint64_t qn = 0u;
+        if (!rd.read_u64(w.T.next_seq) || !rd.read_u64(qn) || !rd.check_count(qn, 48u, 262'144ull)) {
+            return fail("corrupt TemporalChannel header in WLD5");
+        }
+        for (std::uint64_t i = 0; i < qn; ++i) {
+            world::ScheduledEvent ev{};
+            std::uint32_t plen = 0u;
+            if (!rd.read_i64(ev.due_tick.ticks) || !rd.read_u16(ev.phase) || !rd.read_u16(ev.priority) ||
+                !rd.read_id(ev.owner_id) || !rd.read_u32(ev.action_id) || !rd.read_u64(ev.ordinal) ||
+                !rd.read_u64(ev.seq) || !rd.read_u32(plen) || plen > rd.remaining()) {
+                return fail("corrupt ScheduledEvent in WLD5");
+            }
+            ev.payload.resize(plen);
+            if (plen > 0u && !rd.read_bytes(ev.payload.data(), plen)) {
+                return fail("truncated ScheduledEvent payload in WLD5");
+            }
+            w.T.queue.insert(std::move(ev));
+        }
     }
 
     if (rd.pos != rd.buf.size()) {
@@ -2621,27 +2986,39 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         segs.push_back(std::move(s));
     }
 
-    // 2. Checkpoint (Complete Authoritative & Irreversible binary LE channels, WLD3)
+    // 2. Checkpoint (Complete Authoritative & Irreversible binary LE 23-channel state, WLD5)
     {
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::Checkpoint;
         s.scope_id = w.Omega.world_id;
         s.logical_sequence = lseq;
         s.state_class = world::StateClass::Authoritative;
-        s.codec = CodecIdV2::FramedLzBlock;
+        s.codec = (header_.container_version == kContainerVersionV3) ? CodecIdV2::ZstdFrame : CodecIdV2::FramedLzBlock;
         s.raw_payload = serialize_authoritative_channels(w, header_);
         segs.push_back(std::move(s));
     }
 
-    // 3. Optional PlayerState (Authoritative live play-session state, PLS1)
+    // 3. Optional PlayerState (Authoritative live play-session state, PLS4)
     if (player_state != nullptr) {
         SegmentWriteSpec s{};
         s.segment_type = SegmentTypeV2::PlayerState;
         s.scope_id = w.Omega.world_id;
         s.logical_sequence = lseq;
         s.state_class = world::StateClass::Authoritative;
-        s.codec = CodecIdV2::FramedLzBlock;
+        s.codec = (header_.container_version == kContainerVersionV3) ? CodecIdV2::ZstdFrame : CodecIdV2::FramedLzBlock;
         s.raw_payload = serialize_player_state(*player_state);
+        segs.push_back(std::move(s));
+    }
+
+    // 3b. EventStubArchive when EventStubs are present (§16.1.3 #2, record_type = 7 / segment_type = 12)
+    if (!w.Theta.event_stubs.empty() && header_.container_version == kContainerVersionV3) {
+        SegmentWriteSpec s{};
+        s.segment_type = SegmentTypeV2::EventStubArchive;
+        s.scope_id = w.Omega.world_id;
+        s.logical_sequence = lseq;
+        s.state_class = world::StateClass::Irreversible;
+        s.codec = CodecIdV2::ZstdFrame;
+        s.raw_payload = world::serialize_event_stub_batch(w.Theta.event_stubs);
         segs.push_back(std::move(s));
     }
 
@@ -2709,25 +3086,26 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
 
 Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_generator) const {
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure,
-                                     "world identity unrecoverable from torn header; cannot load snapshot",
-                                     "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
+                                     "world identity unrecoverable from torn header; cannot load snapshot"});
     }
-    // 1.3 (Delegated Decision 7): Refuse loading saves whose generator_bundle_hash is all-zero (legacy v2.2.0)
-    // or mismatches the current engine generator, preventing silent terrain/edit corruption!
+    // 1.3 (Delegated Decision 7) + §16.1.3 #5: Refuse saves with all-zero v2.2.0 or mismatched generator hashes
+    // unless MigratedFromV2 pins the frozen V2 generator bundle hash (or allow_incompatible_generator == true).
     if (!allow_incompatible_generator) {
         const Blake3Hash expected_gbh = default_generator_bundle_hash();
+        const Blake3Hash v2_gbh = frozen_v2_generator_bundle_hash();
+        const bool is_migrated_v2 = ((header_.flags & kFileFlagMigratedFromV2) != 0u) &&
+                                    (std::memcmp(header_.generator_bundle_hash, v2_gbh.data(), 32u) == 0);
         if (is_all_zero_hash(header_.generator_bundle_hash)) {
-            return std::unexpected(Error{FailureKind::SchemaFailure,
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2",
                                          "incompatible legacy save (all-zero generator_bundle_hash from v2.2.0 or "
-                                         "earlier): refusing to load into mismatched terrain",
-                                         "container_v2"});
+                                         "earlier): refusing to load into mismatched terrain"});
         }
-        if (std::memcmp(header_.generator_bundle_hash, expected_gbh.data(), 32u) != 0) {
-            return std::unexpected(Error{FailureKind::SchemaFailure,
-                                         "incompatible save generator_bundle_hash (created by a different terrain/"
-                                         "simulation generator version): refusing to load to prevent silent corruption",
-                                         "container_v2"});
+        if (!is_migrated_v2 && std::memcmp(header_.generator_bundle_hash, expected_gbh.data(), 32u) != 0) {
+            return std::unexpected(
+                Error{FailureKind::SchemaMismatch, "container_v2",
+                      "incompatible save generator_bundle_hash (created by a different terrain/"
+                      "simulation generator version): refusing to load to prevent silent corruption"});
         }
     }
     const WorldId wid = decode_stable_id_le(header_.world_id);
@@ -2754,25 +3132,27 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         const std::string_view sv(reinterpret_cast<const char*>(rc_res->data()), rc_res->size());
         auto parsed = parse_json(sv, limits_);
         if (!parsed || !parsed->is_object()) {
-            return std::unexpected(Error{FailureKind::SchemaFailure, "corrupt RuleConfig segment", "container_v2"});
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2", "corrupt RuleConfig segment"});
         }
         const auto& obj = parsed->as_object();
         const std::string exp_id_hex = hex_encode(w_res->Omega.rules.identity_hash);
-        const std::string exp_gp_hex = hex_encode(w_res->Omega.rules.gameplay_hash);
+        const std::string exp_gp_hex = (header_.container_version == kContainerVersionV2)
+                                           ? hex_encode(compute_v2_rule_gameplay_hash(w_res->Omega.rules))
+                                           : hex_encode(w_res->Omega.rules.gameplay_hash);
         if (auto it = obj.find("preset_id"); it == obj.end() || !it->second.is_string() ||
                                              it->second.as_string() != w_res->Omega.rules.identity.preset_id) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "RuleConfig preset_id mismatches checkpoint", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "RuleConfig preset_id mismatches checkpoint"});
         }
         if (auto it = obj.find("identity_hash");
             it == obj.end() || !it->second.is_string() || it->second.as_string() != exp_id_hex) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "RuleConfig identity_hash mismatches checkpoint", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "RuleConfig identity_hash mismatches checkpoint"});
         }
         if (auto it = obj.find("gameplay_hash");
             it == obj.end() || !it->second.is_string() || it->second.as_string() != exp_gp_hex) {
             return std::unexpected(
-                Error{FailureKind::ChecksumFailure, "RuleConfig gameplay_hash mismatches checkpoint", "container_v2"});
+                Error{FailureKind::ChecksumMismatch, "container_v2", "RuleConfig gameplay_hash mismatches checkpoint"});
         }
     }
 
@@ -2860,12 +3240,176 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
 
 Result<PlayerStateSnapshot> SaveContainer::load_player_state() const {
     if (!identity_valid_) {
-        return std::unexpected(Error{FailureKind::ChecksumFailure, "world identity invalid", "container_v2"});
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "world identity invalid"});
     }
     const WorldId wid = decode_stable_id_le(header_.world_id);
     auto ps_res = read_segment(SegmentTypeV2::PlayerState, wid);
     if (!ps_res) return std::unexpected(ps_res.error());
     return deserialize_player_state(*ps_res);
+}
+
+Result<SuperblockPayloadV3> SaveContainer::append_flux_ledger_batch(StableId scope_id, std::uint64_t logical_sequence,
+                                                                    std::span<const tx::FluxReceipt> receipts,
+                                                                    CodecIdV3 codec) {
+    auto upgx = tx::serialize_upgx_batch(receipts);
+    if (!upgx) return std::unexpected(upgx.error());
+    SegmentWriteSpec spec{};
+    spec.segment_type = SegmentTypeV3::FluxLedgerArchive;
+    spec.scope_id = scope_id;
+    spec.logical_sequence = logical_sequence;
+    spec.state_class = world::StateClass::Irreversible;
+    spec.flags = 0u;
+    spec.codec = codec;
+    spec.raw_payload = std::move(*upgx);
+    return commit_transaction({spec});
+}
+
+Result<std::vector<tx::FluxReceipt>> SaveContainer::read_flux_ledger_batch(StableId scope_id) const {
+    auto seg = read_segment(SegmentTypeV3::FluxLedgerArchive, scope_id);
+    if (!seg) return std::unexpected(seg.error());
+    return tx::deserialize_upgx_batch(*seg, limits_.max_record_raw_bytes);
+}
+
+Result<SuperblockPayloadV3> SaveContainer::append_event_stub_batch(StableId scope_id, std::uint64_t logical_sequence,
+                                                                   std::span<const world::EventStub> stubs,
+                                                                   CodecIdV3 codec) {
+    SegmentWriteSpec spec{};
+    spec.segment_type = SegmentTypeV3::EventStubArchive;
+    spec.scope_id = scope_id;
+    spec.logical_sequence = logical_sequence;
+    spec.state_class = world::StateClass::Irreversible;
+    spec.flags = 0u;
+    spec.codec = codec;
+    spec.raw_payload = world::serialize_event_stub_batch(stubs);
+    return commit_transaction({spec});
+}
+
+Result<std::vector<world::EventStub>> SaveContainer::read_event_stub_batch(StableId scope_id) const {
+    auto seg = read_segment(SegmentTypeV3::EventStubArchive, scope_id);
+    if (!seg) return std::unexpected(seg.error());
+    return world::deserialize_event_stub_batch(*seg);
+}
+
+Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_path,
+                                         const std::filesystem::path& output_v3_path, const ParserLimits& limits) {
+    std::error_code ec;
+    const std::filesystem::path src_abs = std::filesystem::weakly_canonical(source_v2_path, ec);
+    if (!std::filesystem::exists(source_v2_path, ec)) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "migrate_v2_to_v3", "source V2 container does not exist"});
+    }
+    std::filesystem::path dst_path = output_v3_path;
+    if (dst_path.empty()) {
+        std::filesystem::path base = source_v2_path;
+        if (base.extension() == ".islwe") {
+            base.replace_extension(".v3.islwe");
+        } else {
+            base += ".v3.islwe";
+        }
+        dst_path = base;
+    }
+    const std::filesystem::path dst_abs = std::filesystem::weakly_canonical(dst_path, ec);
+    if (src_abs == dst_abs || std::filesystem::equivalent(source_v2_path, dst_path, ec)) {
+        return std::unexpected(Error{FailureKind::InputValidation, "migrate_v2_to_v3",
+                                     "non-destructive V2->V3 migration refuses to overwrite source V2 file in place"});
+    }
+
+    RecoveryReport rep{};
+    auto v2_res = SaveContainer::open_existing(source_v2_path, limits, &rep);
+    if (!v2_res) return std::unexpected(v2_res.error());
+    if (v2_res->header().container_version != kContainerVersionV2) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "migrate_v2_to_v3",
+                                     "source container is not version 2 (found version " +
+                                         std::to_string(v2_res->header().container_version) + ")"});
+    }
+
+    // Read V2 world state & pin exact generator_bundle_hash from the V2 container (§16.1.3 #5)
+    auto world_res = v2_res->load_world_snapshot(true);
+    if (!world_res) return std::unexpected(world_res.error());
+
+    PlayerStateSnapshot ps_buf{};
+    const PlayerStateSnapshot* ps_ptr = nullptr;
+    auto ps_res = v2_res->load_player_state();
+    if (ps_res) {
+        ps_buf = *ps_res;
+        ps_ptr = &ps_buf;
+    }
+
+    const FileHeaderV2& src_hdr = v2_res->header();
+    const WorldId wid = decode_stable_id_le(src_hdr.world_id);
+    Seed128 seed{};
+    std::memcpy(seed.data(), src_hdr.master_seed, 16u);
+    Blake3Hash cmh{}, gbh{};
+    std::memcpy(cmh.data(), src_hdr.content_manifest_hash, 32u);
+    std::memcpy(gbh.data(), src_hdr.generator_bundle_hash, 32u);
+    if (is_all_zero_hash(gbh)) {
+        gbh = frozen_v2_generator_bundle_hash();
+    }
+
+    std::filesystem::path tmp_dst = dst_path;
+    tmp_dst += ".tmp";
+    std::filesystem::remove(tmp_dst, ec);
+
+    auto v3_res = SaveContainer::create_new(tmp_dst, wid, seed, cmh, gbh);
+    if (!v3_res) return std::unexpected(v3_res.error());
+
+    const std::uint32_t v3_flags = src_hdr.flags | kFileFlagMigratedFromV2;
+    auto hdr_upd = v3_res->set_header_flags_and_generator(v3_flags, gbh);
+    if (!hdr_upd) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(hdr_upd.error());
+    }
+
+    auto snap_res = v3_res->save_world_snapshot(*world_res, false, ps_ptr);
+    if (!snap_res) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(snap_res.error());
+    }
+
+    // Record immutable MigrationEpoch audit segment (§16.1.3 #5)
+    JsonValue epoch = JsonValue::object();
+    epoch["schema"] = "MIGE_V2_TO_V3";
+    epoch["source_container_version"] = static_cast<std::int64_t>(src_hdr.container_version);
+    epoch["target_container_version"] = static_cast<std::int64_t>(kContainerVersionV3);
+    epoch["pinned_generator_bundle_hash"] = hex_encode(gbh);
+    epoch["pre_migration_checkpoint_hash"] = hex_encode(v2_res->world_checkpoint_hash());
+    epoch["post_migration_authoritative_hash"] = hex_encode(world_res->compute_authoritative_hash());
+    epoch["migrated_player_state"] = (ps_ptr != nullptr);
+    const std::string epoch_json = epoch.to_canonical_json();
+
+    SegmentWriteSpec mig_seg{};
+    mig_seg.segment_type = SegmentTypeV3::MigrationEpoch;
+    mig_seg.scope_id = wid;
+    mig_seg.logical_sequence = 1ull;
+    mig_seg.state_class = world::StateClass::Irreversible;
+    mig_seg.flags = kFileFlagMigratedFromV2;
+    mig_seg.codec = CodecIdV3::ZstdFrame;
+    mig_seg.raw_payload.assign(epoch_json.begin(), epoch_json.end());
+    auto mig_sb = v3_res->commit_transaction({mig_seg});
+    if (!mig_sb) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(mig_sb.error());
+    }
+
+    if (!atomic_replace_file(tmp_dst, dst_path)) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(
+            Error{FailureKind::InternalInvariant, "migrate_v2_to_v3", "atomic rename to V3 output path failed"});
+    }
+
+    MigrationReport report{};
+    report.source_v2_path = source_v2_path;
+    report.output_v3_path = dst_path;
+    report.world_id = wid;
+    report.source_container_version = src_hdr.container_version;
+    report.output_container_version = kContainerVersionV3;
+    report.output_flags = v3_flags;
+    report.migrated_player_state = (ps_ptr != nullptr);
+    report.pinned_generator_bundle_hash = gbh;
+    report.pre_migration_checkpoint_hash = v2_res->world_checkpoint_hash();
+    report.post_migration_checkpoint_hash = v3_res->world_checkpoint_hash();
+    report.post_migration_authoritative_hash = world_res->compute_authoritative_hash();
+    return report;
 }
 
 } // namespace islwe::persistence

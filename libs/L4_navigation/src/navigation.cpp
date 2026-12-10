@@ -164,11 +164,11 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
     };
 
     // Infer whether caller passes foot-level (floor 1 cell down) or waist-level (floor 2 cells down) reference height
-    const int support_reach = (sample_cell_sdf(GridCell{s.x, s.y - 1, s.z}) >= -100LL) ? 1 : 2;
+    const int support_reach = (sample_cell_sdf(GridCell{s.x, s.y - 1, s.z}) <= 100LL) ? 1 : 2;
 
     auto floor_depth_cells = [&](GridCell cell, int max_check) -> int {
         for (int k = 1; k <= max_check; ++k) {
-            if (sample_cell_sdf(GridCell{cell.x, cell.y - k, cell.z}) >= -100LL) {
+            if (sample_cell_sdf(GridCell{cell.x, cell.y - k, cell.z}) <= 100LL) {
                 return k;
             }
         }
@@ -185,12 +185,12 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
         std::int64_t lo = c_mm.y - static_cast<std::int64_t>(std::max(1, floor_k)) * kCellMm - (kCellMm / 2LL);
         std::int64_t hi = c_mm.y;
         std::int64_t ans = hi;
-        if (sdf_mm_fn(Vec3Mm{c_mm.x, lo, c_mm.z}) < 0LL) {
+        if (sdf_mm_fn(Vec3Mm{c_mm.x, lo, c_mm.z}) > 0LL) {
             ans = lo;
         } else {
             for (int iter = 0; iter < 10; ++iter) {
                 const std::int64_t mid = lo + (hi - lo) / 2LL;
-                if (sdf_mm_fn(Vec3Mm{c_mm.x, mid, c_mm.z}) >= 0LL) {
+                if (sdf_mm_fn(Vec3Mm{c_mm.x, mid, c_mm.z}) <= 0LL) {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -205,8 +205,8 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
     auto has_walk_clearance = [&](GridCell cell, int floor_k) -> bool {
         // Standing clearance ~1,800 mm above floor: verify open headroom 2 & 3 cells above floor cell
         const std::int64_t floor_y_cell = (floor_k > 0) ? (cell.y - floor_k) : (cell.y - 1);
-        return sample_cell_sdf(GridCell{cell.x, floor_y_cell + 2, cell.z}) < -100LL &&
-               sample_cell_sdf(GridCell{cell.x, floor_y_cell + 3, cell.z}) < -100LL;
+        return sample_cell_sdf(GridCell{cell.x, floor_y_cell + 2, cell.z}) > 100LL &&
+               sample_cell_sdf(GridCell{cell.x, floor_y_cell + 3, cell.z}) > 100LL;
     };
 
     auto heuristic = [](GridCell a, GridCell b) noexcept -> std::int64_t {
@@ -272,8 +272,8 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
             // Resident chunk & Tier 1 macro corridor constraint (AP5-B10, AP5-D4)
             if (!chunk_allowed(p_mm)) continue;
 
-            // Must be inside open void (sdf < -200 mm)
-            if (sample_cell_sdf(nb) >= -200LL) continue;
+            // Must be inside open void (sdf > +200 mm)
+            if (sample_cell_sdf(nb) <= 200LL) continue;
 
             const bool underwater = (p_mm.y < water_y_mm - 500LL);
             if (underwater && !can_dive && !can_fly) continue;
@@ -304,7 +304,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
                     if (!can_walk && !can_crawl && !can_climb) continue;
                     fdepth = floor_depth_cells(nb, support_reach);
                     if (fdepth < 0) continue;
-                    if (sample_cell_sdf(GridCell{cur.c.x, cur.c.y + 1, cur.c.z}) >= -100LL) continue;
+                    if (sample_cell_sdf(GridCell{cur.c.x, cur.c.y + 1, cur.c.z}) <= 100LL) continue;
                     if (!can_climb) {
                         const int cur_fd = floor_depth_cells(cur.c, support_reach);
                         if (cur_fd < 0) continue;
@@ -315,7 +315,7 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
                     // 1-cell step-down (stairs/safe drop): requires walk/crawl/climb, clear horizontal entry & landing
                     // within drop limit
                     if (!can_walk && !can_crawl && !can_climb) continue;
-                    if (sample_cell_sdf(GridCell{nb.x, cur.c.y, nb.z}) >= -100LL) continue;
+                    if (sample_cell_sdf(GridCell{nb.x, cur.c.y, nb.z}) <= 100LL) continue;
                     if (!can_climb) {
                         fdepth = floor_depth_cells(nb, kMaxDropCells);
                         if (fdepth < 0) continue;
@@ -333,8 +333,8 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
                 }
             } else if (horiz && d[1] != 0) {
                 // Prevent clipping through corner blocks on diagonal 3D moves
-                if (sample_cell_sdf(GridCell{nb.x, cur.c.y, nb.z}) >= -100LL &&
-                    sample_cell_sdf(GridCell{cur.c.x, nb.y, cur.c.z}) >= -100LL) {
+                if (sample_cell_sdf(GridCell{nb.x, cur.c.y, nb.z}) <= 100LL &&
+                    sample_cell_sdf(GridCell{cur.c.x, nb.y, cur.c.z}) <= 100LL) {
                     continue;
                 }
             }

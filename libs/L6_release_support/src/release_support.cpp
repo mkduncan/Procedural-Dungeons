@@ -34,7 +34,7 @@ void signal_handler(int sig) {
 
 Result<Blake3Hash> hash_file_blake3(const std::filesystem::path& p) {
     std::ifstream ifs(p, std::ios::binary | std::ios::ate);
-    if (!ifs) return std::unexpected(Error{FailureKind::InputValidationFailure, "cannot open file", "hash_file"});
+    if (!ifs) return std::unexpected(Error{FailureKind::InputValidation, "hash_file", "cannot open file"});
     const auto sz = static_cast<std::streamoff>(ifs.tellg());
     std::vector<std::uint8_t> data(static_cast<std::size_t>(sz > 0 ? sz : 0));
     ifs.seekg(0, std::ios::beg);
@@ -99,7 +99,7 @@ Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& 
     std::ofstream ofs(manifest_path, std::ios::binary | std::ios::trunc);
     if (!ofs) {
         return std::unexpected(
-            Error{FailureKind::InternalInvariantFailure, "cannot write support manifest", "write_support_bundle"});
+            Error{FailureKind::InternalInvariant, "write_support_bundle", "cannot write support manifest"});
     }
     const std::string body = root.to_canonical_json();
     ofs.write(body.data(), static_cast<std::streamsize>(body.size()));

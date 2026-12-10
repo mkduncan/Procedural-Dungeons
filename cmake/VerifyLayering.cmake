@@ -151,6 +151,28 @@ function(_islwe_verify_include_boundaries)
         endforeach()
     endforeach()
 
+    # Ring-1 zstd isolation (§1.4 #8): ONLY libs/L4_persistence/src/zstd_codec.cpp may include zstd headers
+    file(GLOB_RECURSE _all_first_party_files
+        "${CMAKE_SOURCE_DIR}/libs/*.hpp"
+        "${CMAKE_SOURCE_DIR}/libs/*.cpp"
+        "${CMAKE_SOURCE_DIR}/libs/*.h"
+        "${CMAKE_SOURCE_DIR}/libs/*.c"
+        "${CMAKE_SOURCE_DIR}/apps/*.hpp"
+        "${CMAKE_SOURCE_DIR}/apps/*.cpp"
+        "${CMAKE_SOURCE_DIR}/apps/*.h"
+        "${CMAKE_SOURCE_DIR}/apps/*.c"
+    )
+    foreach(_f IN LISTS _all_first_party_files)
+        if(_f MATCHES "libs/L4_persistence/src/zstd_codec\\.cpp$")
+            continue()
+        endif()
+        file(STRINGS "${_f}" _zstd_incs REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<](zstd|zstd_errors)\\.h[\">]")
+        if(_zstd_incs)
+            message(FATAL_ERROR
+                "ISLWE Ring-1 zstd isolation violation (§1.4 #8): ${_f} must NOT include zstd headers directly (only libs/L4_persistence/src/zstd_codec.cpp may).")
+        endif()
+    endforeach()
+
     file(GLOB_RECURSE _game_files
         "${CMAKE_SOURCE_DIR}/apps/islwe_game/*.hpp"
         "${CMAKE_SOURCE_DIR}/apps/islwe_game/*.cpp"
@@ -224,6 +246,12 @@ function(islwe_verify_target_layering)
             if(_tgt STREQUAL "islwe_render_vk" AND (_dep STREQUAL "islwe_media" OR _dep STREQUAL "islwe_simulation"))
                 message(FATAL_ERROR
                     "ISLWE renderer isolation violation: islwe_render_vk must not depend on ${_dep}.")
+            endif()
+
+            # Ring-1 zstd linkage isolation: ONLY islwe_persistence may link islwe_vendor_zstd
+            if(_dep STREQUAL "islwe_vendor_zstd" AND NOT _tgt STREQUAL "islwe_persistence")
+                message(FATAL_ERROR
+                    "ISLWE Ring-1 zstd linkage violation (§1.4 #8): ${_tgt} must NOT link islwe_vendor_zstd.")
             endif()
         endforeach()
     endforeach()

@@ -100,6 +100,225 @@ ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> pr
     return res;
 }
 
+Result<EntityHandle> ActiveEntityIndex::insert(ObjectId id) {
+    if (id.is_null()) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "E_ACTIVE_IDX_NULL", "Null ObjectId cannot enter ActiveEntityIndex"});
+    }
+    if (id_to_handle_.find(id) != id_to_handle_.end()) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "E_ACTIVE_IDX_DUP", "Duplicate ObjectId in ActiveEntityIndex"});
+    }
+    std::uint32_t idx = 0u;
+    if (!free_slots_.empty()) {
+        idx = free_slots_.back();
+        free_slots_.pop_back();
+    } else {
+        idx = static_cast<std::uint32_t>(slots_.size());
+        slots_.push_back(Slot{});
+    }
+    auto& slot = slots_[idx];
+    if (slot.generation == 0u) slot.generation = 1u;
+    slot.object_id = id;
+    slot.occupied = true;
+    const EntityHandle handle{idx, slot.generation};
+    id_to_handle_.emplace(id, handle);
+    return handle;
+}
+
+bool ActiveEntityIndex::remove(ObjectId id) {
+    const auto it = id_to_handle_.find(id);
+    if (it == id_to_handle_.end()) return false;
+    return remove(it->second);
+}
+
+bool ActiveEntityIndex::remove(EntityHandle h) {
+    if (!is_valid(h)) return false;
+    auto& slot = slots_[h.index];
+    id_to_handle_.erase(slot.object_id);
+    slot.object_id = ObjectId{};
+    slot.occupied = false;
+    ++slot.generation;
+    if (slot.generation == 0u) slot.generation = 1u;
+    free_slots_.push_back(h.index);
+    return true;
+}
+
+EntityHandle ActiveEntityIndex::find_handle(ObjectId id) const noexcept {
+    const auto it = id_to_handle_.find(id);
+    return (it != id_to_handle_.end()) ? it->second : EntityHandle{};
+}
+
+ObjectId ActiveEntityIndex::find_object(EntityHandle h) const noexcept {
+    return is_valid(h) ? slots_[h.index].object_id : ObjectId{};
+}
+
+bool ActiveEntityIndex::is_valid(EntityHandle h) const noexcept {
+    if (h.is_null() || h.index >= slots_.size()) return false;
+    const auto& slot = slots_[h.index];
+    return slot.occupied && slot.generation == h.generation;
+}
+
+bool ActiveEntityIndex::contains(ObjectId id) const noexcept {
+    return id_to_handle_.find(id) != id_to_handle_.end();
+}
+
+void ActiveEntityIndex::clear() noexcept {
+    slots_.clear();
+    free_slots_.clear();
+    id_to_handle_.clear();
+}
+
+void ActiveEntityIndex::rebuild_from(std::span<const EntityRecord> records) {
+    clear();
+    for (const auto& rec : records) {
+        if (const auto inserted = insert(rec.id); !inserted) {
+            continue;
+        }
+    }
+}
+
+std::vector<std::uint8_t> serialize_event_stub(const EventStub& stub) {
+    std::vector<std::uint8_t> out;
+    out.reserve(kEventStubBaseWireBytes + stub.parent_event_seqs.size() * 8u + stub.live_object_ids.size() * 16u);
+    append_stable_id_le(out, stub.world_id);
+    append_stable_id_le(out, stub.branch_id);
+    append_u64_le(out, stub.original_event_seq);
+    append_u16_le(out, stub.event_type);
+    append_u16_le(out, 0u); // reserved MUST be 0 on wire (§16.1.3 #2)
+    append_i64_le(out, stub.semantic_tick_v3);
+    append_stable_id_le(out, stub.scope_id);
+    append_stable_id_le(out, stub.summary_anchor_id);
+    out.insert(out.end(), stub.compacted_range_blake3.begin(), stub.compacted_range_blake3.end());
+    append_u32_le(out, static_cast<std::uint32_t>(stub.parent_event_seqs.size()));
+    for (std::uint64_t pseq : stub.parent_event_seqs) {
+        append_u64_le(out, pseq);
+    }
+    append_u32_le(out, static_cast<std::uint32_t>(stub.live_object_ids.size()));
+    for (const auto& oid : stub.live_object_ids) {
+        append_stable_id_le(out, oid);
+    }
+    return out;
+}
+
+Result<EventStub> deserialize_event_stub(std::span<const std::uint8_t> bytes, std::size_t* consumed_out) {
+    if (bytes.size() < kEventStubBaseWireBytes) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "E_STUB_SHORT", "EventStub buffer shorter than 124-byte base"});
+    }
+    EventStub s{};
+    const std::uint8_t* p = bytes.data();
+    s.world_id = decode_stable_id_le(p + 0);
+    s.branch_id = decode_stable_id_le(p + 16);
+    s.original_event_seq = decode_u64_le(p + 32);
+    s.event_type = decode_u16_le(p + 40);
+    s.reserved = decode_u16_le(p + 42);
+    if (s.reserved != 0u) {
+        return std::unexpected(
+            Error{FailureKind::SchemaMismatch, "E_STUB_RESERVED", "EventStub reserved field must be zero"});
+    }
+    s.semantic_tick_v3 = decode_i64_le(p + 44);
+    s.scope_id = decode_stable_id_le(p + 52);
+    s.summary_anchor_id = decode_stable_id_le(p + 68);
+    std::copy_n(p + 84, 32u, s.compacted_range_blake3.begin());
+    const std::uint32_t parent_count = decode_u32_le(p + 116);
+    std::size_t off = 120u;
+    if (static_cast<std::size_t>(parent_count) > (bytes.size() - off - 4u) / 8u) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "E_STUB_PARENTS", "EventStub parent_count exceeds buffer"});
+    }
+    s.parent_event_seqs.reserve(parent_count);
+    for (std::uint32_t i = 0u; i < parent_count; ++i) {
+        s.parent_event_seqs.push_back(decode_u64_le(p + off));
+        off += 8u;
+    }
+    const std::uint32_t live_count = decode_u32_le(p + off);
+    off += 4u;
+    if (static_cast<std::size_t>(live_count) > (bytes.size() - off) / 16u) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "E_STUB_LIVES", "EventStub live_ref_count exceeds buffer"});
+    }
+    s.live_object_ids.reserve(live_count);
+    for (std::uint32_t i = 0u; i < live_count; ++i) {
+        s.live_object_ids.push_back(decode_stable_id_le(p + off));
+        off += 16u;
+    }
+    if (consumed_out) *consumed_out = off;
+    return s;
+}
+
+std::vector<std::uint8_t> serialize_event_stub_batch(std::span<const EventStub> stubs) {
+    std::vector<std::uint8_t> out;
+    out.reserve(4u + stubs.size() * kEventStubBaseWireBytes);
+    append_u32_le(out, static_cast<std::uint32_t>(stubs.size()));
+    for (const auto& st : stubs) {
+        const auto encoded = serialize_event_stub(st);
+        out.insert(out.end(), encoded.begin(), encoded.end());
+    }
+    return out;
+}
+
+Result<std::vector<EventStub>> deserialize_event_stub_batch(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() < 4u) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "E_STUB_BATCH_SHORT", "EventStub batch shorter than 4-byte count"});
+    }
+    const std::uint32_t count = decode_u32_le(bytes.data());
+    std::size_t off = 4u;
+    if (static_cast<std::size_t>(count) > (bytes.size() - off) / kEventStubBaseWireBytes) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "E_STUB_BATCH_COUNT", "EventStub batch count exceeds payload bounds"});
+    }
+    std::vector<EventStub> out;
+    out.reserve(count);
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        std::size_t used = 0u;
+        auto parsed = deserialize_event_stub(bytes.subspan(off), &used);
+        if (!parsed) return std::unexpected(parsed.error());
+        out.push_back(std::move(*parsed));
+        off += used;
+    }
+    if (off != bytes.size()) {
+        return std::unexpected(
+            Error{FailureKind::SchemaMismatch, "E_STUB_BATCH_TAIL", "EventStub batch has trailing unparsed bytes"});
+    }
+    return out;
+}
+
+bool LockChannel::add_lock(ConstraintLock lock) {
+    if (lock.lock_id.is_null() || lock.fact_key.empty() || !utf8_is_well_formed(lock.fact_key) ||
+        !utf8_is_well_formed(lock.canonical_value_json)) {
+        return false;
+    }
+    if (find_lock(lock.lock_id) != nullptr) return false;
+    locks.push_back(std::move(lock));
+    return true;
+}
+
+const ConstraintLock* LockChannel::find_lock(StableId lock_id) const noexcept {
+    for (const auto& l : locks) {
+        if (l.lock_id == lock_id) return &l;
+    }
+    return nullptr;
+}
+
+std::uint64_t TemporalChannel::schedule(WorldTime due_tick, std::uint16_t phase, std::uint16_t priority,
+                                        StableId owner_id, std::uint32_t action_id, std::uint64_t ordinal,
+                                        std::vector<std::uint8_t> payload) {
+    const std::uint64_t seq = next_seq++;
+    queue.insert(ScheduledEvent{due_tick, phase, priority, owner_id, action_id, ordinal, seq, std::move(payload)});
+    return seq;
+}
+
+std::vector<ScheduledEvent> TemporalChannel::pop_due(WorldTime now) {
+    std::vector<ScheduledEvent> due;
+    while (!queue.empty() && queue.begin()->due_tick.ticks <= now.ticks) {
+        due.push_back(*queue.begin());
+        queue.erase(queue.begin());
+    }
+    return due;
+}
+
 World World::create(const Seed128& seed, const config::RuleStack& rules) {
     World w{};
     w.Omega.master_seed = seed;
@@ -108,6 +327,7 @@ World World::create(const Seed128& seed, const config::RuleStack& rules) {
     w.Omega.rules.master_seed = seed;
     config::recompute_hashes(w.Omega.rules);
     w.Omega.world_id = derive_stable_id(w.Omega.world_key, "ISLWE/WORLD-ID/v1", seed, 0u);
+    w.Omega.branch_id = derive_stable_id(w.Omega.world_key, "ISLWE/BRANCH-ID/v1", seed, 0u);
     w.Omega.now = WorldTime{0};
     return w;
 }
@@ -117,6 +337,9 @@ void World::drop_derivable_caches() {
     Phi.chunks.clear();
     Gamma.nodes.clear();
     Gamma.edges.clear();
+    L.chunks.clear();
+    L.active_geometry_budget = 0u;
+    L.active_sim_budget = 0u;
     N.cached_portal_edges = 0;
     M.chunks.clear();
     Psi.chunks.clear();
@@ -129,6 +352,7 @@ Blake3Hash World::compute_authoritative_hash() const {
 
     // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash)
     append_stable_id_le(buf, Omega.world_id);
+    append_stable_id_le(buf, Omega.branch_id);
     buf.insert(buf.end(), Omega.master_seed.begin(), Omega.master_seed.end());
     buf.insert(buf.end(), Omega.rules.identity_hash.begin(), Omega.rules.identity_hash.end());
     buf.insert(buf.end(), Omega.rules.gameplay_hash.begin(), Omega.rules.gameplay_hash.end());
@@ -322,8 +546,8 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, e.pitch_mdeg);
         buf.push_back(e.posture);
         append_i32_le(buf, e.health_hp);
-        append_i32_le(buf, e.stamina_ms);
-        append_i32_le(buf, e.pulmonary_o2_ms);
+        append_i32_le(buf, e.stamina_ticks);
+        append_i32_le(buf, e.pulmonary_o2_ticks);
         buf.push_back(static_cast<std::uint8_t>((e.lantern_lit ? 1u : 0u) | (e.safety_lamp_intact ? 2u : 0u)));
         append_stable_id_le(buf, e.faction_id);
         for (std::int64_t u : e.inventory_units)
@@ -365,6 +589,54 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_u64_le(buf, art.event_chain.size());
         for (std::uint64_t seq : art.event_chain)
             append_u64_le(buf, seq);
+    }
+    append_u64_le(buf, Theta.event_stubs.size());
+    for (const auto& stub : Theta.event_stubs) {
+        const auto encoded = serialize_event_stub(stub);
+        buf.insert(buf.end(), encoded.begin(), encoded.end());
+    }
+    append_u64_le(buf, Theta.frontier_contracts.size());
+    for (const auto& fc : Theta.frontier_contracts) {
+        append_stable_id_le(buf, fc.contract_id);
+        append_i64_le(buf, fc.source_region.x);
+        append_i64_le(buf, fc.source_region.y);
+        append_i64_le(buf, fc.source_region.z);
+        append_i64_le(buf, fc.target_region.x);
+        append_i64_le(buf, fc.target_region.y);
+        append_i64_le(buf, fc.target_region.z);
+        append_i64_le(buf, fc.committed_at.ticks);
+        append_u16_le(buf, static_cast<std::uint16_t>(fc.kind));
+        append_stable_id_le(buf, fc.subject_id);
+        buf.insert(buf.end(), fc.constraint_hash.begin(), fc.constraint_hash.end());
+        buf.push_back(fc.fulfilled ? 1u : 0u);
+    }
+
+    // H (Constraint & Designer/Quest Locks — Authoritative)
+    append_u64_le(buf, H.locks.size());
+    for (const auto& lk : H.locks) {
+        append_stable_id_le(buf, lk.lock_id);
+        append_stable_id_le(buf, lk.scope_id);
+        buf.push_back(static_cast<std::uint8_t>(lk.strength));
+        append_u32_le(buf, static_cast<std::uint32_t>(lk.fact_key.size()));
+        buf.insert(buf.end(), lk.fact_key.begin(), lk.fact_key.end());
+        append_u32_le(buf, static_cast<std::uint32_t>(lk.canonical_value_json.size()));
+        buf.insert(buf.end(), lk.canonical_value_json.begin(), lk.canonical_value_json.end());
+        append_i64_le(buf, lk.created_at.ticks);
+    }
+
+    // T (Temporal Scheduled Event Queue — Authoritative)
+    append_u64_le(buf, T.next_seq);
+    append_u64_le(buf, T.queue.size());
+    for (const auto& ev : T.queue) {
+        append_i64_le(buf, ev.due_tick.ticks);
+        append_u16_le(buf, ev.phase);
+        append_u16_le(buf, ev.priority);
+        append_stable_id_le(buf, ev.owner_id);
+        append_u32_le(buf, ev.action_id);
+        append_u64_le(buf, ev.ordinal);
+        append_u64_le(buf, ev.seq);
+        append_u32_le(buf, static_cast<std::uint32_t>(ev.payload.size()));
+        buf.insert(buf.end(), ev.payload.begin(), ev.payload.end());
     }
 
     // Kappa

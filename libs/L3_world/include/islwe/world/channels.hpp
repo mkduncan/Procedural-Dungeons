@@ -12,7 +12,11 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
+#include <span>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace islwe::world {
@@ -37,6 +41,7 @@ enum class RealizationTier : std::uint8_t {
 // 1. Omega — Global World Context (Authoritative)
 struct OmegaChannel {
     WorldId world_id{};
+    BranchId branch_id{};
     Seed128 master_seed{};
     WorldKey world_key{};
     config::RuleStack rules{};
@@ -114,7 +119,9 @@ enum class GasSpecies : std::uint8_t {
     CO = 4,
     H2S = 5,
     RadonTrace = 6,
+    H2O_vapor = 6,
     SmokeSpores = 7,
+    Radon_Spores = 7,
     Count = 8,
 };
 
@@ -284,8 +291,8 @@ struct EntityRecord {
     std::int32_t pitch_mdeg{0};
     std::uint8_t posture{0}; // 0=Stand,1=Crouch,2=Crawl,3=Climb,4=Swim,5=SubmergedDive
     std::int32_t health_hp{100};
-    std::int32_t stamina_ms{10000};
-    std::int32_t pulmonary_o2_ms{45000};
+    std::int32_t stamina_ticks{1'200'000};      // 10.0 s at 120 kHz
+    std::int32_t pulmonary_o2_ticks{5'400'000}; // 45.0 s at 120 kHz (§12.1)
     bool lantern_lit{true};
     bool safety_lamp_intact{true};
     StableId faction_id{};
@@ -293,8 +300,47 @@ struct EntityRecord {
     std::int64_t credits{0};
 };
 
+struct EntityHandle {
+    std::uint32_t index{0};
+    std::uint32_t generation{0}; // 0 == null/invalid handle
+    [[nodiscard]] constexpr bool is_null() const noexcept { return generation == 0u; }
+    friend constexpr bool operator==(EntityHandle, EntityHandle) noexcept = default;
+    friend constexpr auto operator<=>(EntityHandle, EntityHandle) noexcept = default;
+};
+
+// O(1) bidirectional ObjectId <-> EntityHandle bijection with generational slot recycling (§4.1)
+class ActiveEntityIndex {
+public:
+    Result<EntityHandle> insert(ObjectId id);
+    bool remove(ObjectId id);
+    bool remove(EntityHandle h);
+    [[nodiscard]] EntityHandle find_handle(ObjectId id) const noexcept;
+    [[nodiscard]] ObjectId find_object(EntityHandle h) const noexcept;
+    [[nodiscard]] bool is_valid(EntityHandle h) const noexcept;
+    [[nodiscard]] bool contains(ObjectId id) const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept { return id_to_handle_.size(); }
+    void clear() noexcept;
+    void rebuild_from(std::span<const EntityRecord> records);
+
+private:
+    struct Slot {
+        ObjectId object_id{};
+        std::uint32_t generation{1};
+        bool occupied{false};
+    };
+    struct ObjectIdHash {
+        [[nodiscard]] std::size_t operator()(const ObjectId& id) const noexcept {
+            return static_cast<std::size_t>(id.hi ^ (id.lo * 0x9E3779B97F4A7C15ULL));
+        }
+    };
+    std::vector<Slot> slots_;
+    std::vector<std::uint32_t> free_slots_;
+    std::unordered_map<ObjectId, EntityHandle, ObjectIdHash> id_to_handle_;
+};
+
 struct EntityChannel {
     std::vector<EntityRecord> entities;
+    ActiveEntityIndex active_index;
 };
 
 // 10. Theta — Immutable Objective World History & Artifact Provenance (Irreversible)
@@ -310,6 +356,7 @@ enum class WorldEventType : std::uint8_t {
     AquiferFlood = 8,
     RoofCollapse = 9,
     MicroTremor = 10,
+    FiredampBlast = 11,
 };
 
 struct WorldEvent {
@@ -333,9 +380,53 @@ struct ProvenanceRecord {
     std::vector<std::uint64_t> event_chain;
 };
 
+inline constexpr std::size_t kEventStubBaseWireBytes = 124u;
+
+// Compacted immutable summary anchor (§11.1, §16.1.3 #2: 124 + 8*parent + 16*live bytes)
+struct EventStub {
+    WorldId world_id{};
+    BranchId branch_id{};
+    std::uint64_t original_event_seq{0};
+    std::uint16_t event_type{0};
+    std::uint16_t reserved{0}; // MUST be 0
+    std::int64_t semantic_tick_v3{0};
+    StableId scope_id{};
+    StableId summary_anchor_id{};
+    Blake3Hash compacted_range_blake3{};
+    std::vector<std::uint64_t> parent_event_seqs;
+    std::vector<ObjectId> live_object_ids;
+};
+
+[[nodiscard]] std::vector<std::uint8_t> serialize_event_stub(const EventStub& stub);
+[[nodiscard]] Result<EventStub> deserialize_event_stub(std::span<const std::uint8_t> bytes,
+                                                       std::size_t* consumed_out = nullptr);
+[[nodiscard]] std::vector<std::uint8_t> serialize_event_stub_batch(std::span<const EventStub> stubs);
+[[nodiscard]] Result<std::vector<EventStub>> deserialize_event_stub_batch(std::span<const std::uint8_t> bytes);
+
+enum class FrontierContractKind : std::uint16_t {
+    Empire = 0,
+    TradeRoute = 1,
+    River = 2,
+    War = 3,
+    Rumor = 4,
+};
+
+struct FrontierContract {
+    StableId contract_id{};
+    ChunkCoord3D source_region{};
+    ChunkCoord3D target_region{};
+    WorldTime committed_at{};
+    FrontierContractKind kind{FrontierContractKind::TradeRoute};
+    StableId subject_id{};
+    Blake3Hash constraint_hash{};
+    bool fulfilled{false};
+};
+
 struct HistoryChannel {
     std::vector<WorldEvent> events;
     std::vector<ProvenanceRecord> artifacts;
+    std::vector<EventStub> event_stubs;
+    std::vector<FrontierContract> frontier_contracts;
     std::uint64_t next_seq{1};
 
     std::uint64_t append_event(WorldTime t, WorldEventType type, StableId actor, StableId target, ChunkCoord3D chunk,
@@ -625,15 +716,80 @@ struct ProposalResolution {
 
 [[nodiscard]] ProposalResolution resolve_proposals_deterministic(std::vector<StateProposal> proposals);
 
-// Master World Container owning all 20 strongly typed channels (§4.1)
+// 21. H — Constraint & Designer/Quest Locks (Authoritative)
+enum class LockStrength : std::uint8_t {
+    Advisory = 0,
+    Soft = 1,
+    Hard = 2,
+};
+
+struct ConstraintLock {
+    StableId lock_id{};
+    StableId scope_id{};
+    LockStrength strength{LockStrength::Hard};
+    std::string fact_key;
+    std::string canonical_value_json;
+    WorldTime created_at{};
+};
+
+struct LockChannel {
+    std::vector<ConstraintLock> locks;
+    bool add_lock(ConstraintLock lock); // rejects duplicate lock_id or invalid UTF-8
+    [[nodiscard]] const ConstraintLock* find_lock(StableId lock_id) const noexcept;
+};
+
+// 22. L — Independent Geometry & Simulation Fidelity Budgets (Derivable)
+struct ChunkFidelityBudget {
+    ChunkCoord3D chunk{};
+    std::uint8_t geometry_lod{0};
+    RealizationTier sim_tier{RealizationTier::R0};
+    std::uint32_t priority_score{0};
+};
+
+struct FidelityChannel {
+    std::map<ChunkCoord3D, ChunkFidelityBudget> chunks;
+    std::uint32_t active_geometry_budget{0};
+    std::uint32_t active_sim_budget{0};
+};
+
+// 23. T — Multi-Rate Deterministic Scheduled Event Queue (Authoritative)
+struct ScheduledEvent {
+    WorldTime due_tick{};
+    std::uint16_t phase{0};
+    std::uint16_t priority{0};
+    StableId owner_id{};
+    std::uint32_t action_id{0};
+    std::uint64_t ordinal{0};
+    std::uint64_t seq{0};
+    std::vector<std::uint8_t> payload;
+    friend bool operator<(const ScheduledEvent& a, const ScheduledEvent& b) noexcept {
+        return std::tie(a.due_tick.ticks, a.phase, a.priority, a.owner_id, a.action_id, a.ordinal, a.seq) <
+               std::tie(b.due_tick.ticks, b.phase, b.priority, b.owner_id, b.action_id, b.ordinal, b.seq);
+    }
+    friend bool operator==(const ScheduledEvent&, const ScheduledEvent&) noexcept = default;
+};
+
+struct TemporalChannel {
+    std::set<ScheduledEvent> queue;
+    std::uint64_t next_seq{1};
+    std::uint64_t schedule(WorldTime due_tick, std::uint16_t phase, std::uint16_t priority, StableId owner_id,
+                           std::uint32_t action_id, std::uint64_t ordinal, std::vector<std::uint8_t> payload = {});
+    std::vector<ScheduledEvent> pop_due(WorldTime now);
+    [[nodiscard]] bool empty() const noexcept { return queue.empty(); }
+    [[nodiscard]] std::size_t size() const noexcept { return queue.size(); }
+};
+
+// Master World Container owning all 23 strongly typed channels (§4.1)
 struct World {
     OmegaChannel Omega{};
     GeologyChannel Gcal{};
     ImplicitFieldsChannel Phi{};
     TopologyChannel Gamma{};
+    LockChannel H{};
     HydroGasChannel Hcal{};
     SparseVolumeChannel V{};
     PersistentDeltaChannel Dcal{};
+    FidelityChannel L{};
     SpatialAnchorChannel A{};
     EntityChannel E{};
     HistoryChannel Theta{};
@@ -647,10 +803,11 @@ struct World {
     AcousticsChannel Psi{};
     CulturalStyleChannel S{};
     RealizationChannel Rcal{};
+    TemporalChannel T{};
 
     static World create(const Seed128& seed, const config::RuleStack& rules);
 
-    // Clears only Derivable & Presentation channels (Gcal, Phi, Gamma, N, M, Psi, S)
+    // Clears only Derivable & Presentation channels (Gcal, Phi, Gamma, L, N, M, Psi, S)
     void drop_derivable_caches();
 
     // Canonical authoritative state hash (invariant under dropping derivable/presentation caches & quality tiers)

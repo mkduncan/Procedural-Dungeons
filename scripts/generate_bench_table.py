@@ -44,6 +44,7 @@ def render_table(data: dict) -> str:
     msvc = ci_meta["windows_msvc"]
     gcc = ci_meta["linux_gcc"]
     clang = ci_meta["linux_clang"]
+    arm64 = ci_meta.get("linux_arm64")
     local = data.get("local_hardware")
 
     ci_ver = ci_meta.get("engine_version", "2.3.2")
@@ -62,13 +63,18 @@ def render_table(data: dict) -> str:
 
     header = f"| Metric | Spec Budget (§16.3.1) | CI Gate | Windows MSVC (v{ci_ver} CI) | Linux GCC 14 (v{ci_ver} CI) | Linux Clang 18 (v{ci_ver} CI) |"
     sep = "| :--- | :---: | :---: | :---: | :---: | :---: |"
+    if arm64:
+        header += f" Linux ARM64 (v{ci_ver} CI) |"
+        sep += " :---: |"
     if local:
         header += " Local Laptop (Provisional) |"
         sep += " :---: |"
     lines.extend([header, sep])
 
-    def row(metric: str, budget: str, enforced: str, v_msvc: str, v_gcc: str, v_clang: str, v_loc: str = "—") -> str:
+    def row(metric: str, budget: str, enforced: str, v_msvc: str, v_gcc: str, v_clang: str, v_arm64: str = "—", v_loc: str = "—") -> str:
         r = f"| {metric} | {budget} | {enforced} | {v_msvc} | {v_gcc} | {v_clang} |"
+        if arm64:
+            r += f" {v_arm64} |"
         if local:
             r += f" {v_loc} |"
         return r
@@ -76,9 +82,11 @@ def render_table(data: dict) -> str:
     mb = msvc["bench"]
     gb = gcc["bench"]
     cb = clang["bench"]
+    ab = arm64["bench"] if arm64 else {}
     mv = msvc["verify_budgets"]
     gv = gcc["verify_budgets"]
     cv = clang["verify_budgets"]
+    av = arm64["verify_budgets"] if arm64 else {}
     lb = local["bench"] if local else {}
     lv = local["verify_budgets"] if local else {}
 
@@ -89,16 +97,24 @@ def render_table(data: dict) -> str:
         f"{fmt_us(mb['sim_tick_avg_us'])} / {fmt_us(mb['sim_parallel_tick_avg_us'])}",
         f"{fmt_us(gb['sim_tick_avg_us'])} / {fmt_us(gb['sim_parallel_tick_avg_us'])}",
         f"{fmt_us(cb['sim_tick_avg_us'])} / {fmt_us(cb['sim_parallel_tick_avg_us'])}",
+        f"{fmt_us(ab.get('sim_tick_avg_us'))} / {fmt_us(ab.get('sim_parallel_tick_avg_us'))}",
         f"{fmt_us(lb.get('sim_tick_avg_us'))} / {fmt_us(lb.get('sim_parallel_tick_avg_us'))}",
     ))
+    def fmt_vb_sim(obj: dict | None) -> str:
+        if not obj or obj.get("sim_tick_avg_us") is None:
+            return "—"
+        s = fmt_us(obj.get("sim_tick_avg_us"))
+        return f"{s} *(`ok=false`)*" if obj.get("ok") is False else s
+
     lines.append(row(
         "Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids)",
         "`<= 4.00 ms`",
         "Yes",
-        fmt_us(mv["sim_tick_avg_us"]),
-        fmt_us(gv["sim_tick_avg_us"]),
-        fmt_us(cv["sim_tick_avg_us"]),
-        fmt_us(lv.get("sim_tick_avg_us")),
+        fmt_vb_sim(mv),
+        fmt_vb_sim(gv),
+        fmt_vb_sim(cv),
+        fmt_vb_sim(av),
+        fmt_vb_sim(lv),
     ))
     def fmt_lod0(obj: dict | None) -> str:
         if not obj or obj.get("chunk_lod0_mesh_us") is None:
@@ -120,6 +136,7 @@ def render_table(data: dict) -> str:
         fmt_lod0(mb),
         fmt_lod0(gb),
         fmt_lod0(cb),
+        fmt_lod0(ab),
         fmt_lod0(lb),
     ))
     lines.append(row(
@@ -129,6 +146,7 @@ def render_table(data: dict) -> str:
         fmt_us(mb["audio_block_avg_us"]),
         fmt_us(gb["audio_block_avg_us"]),
         fmt_us(cb["audio_block_avg_us"]),
+        fmt_us(ab.get("audio_block_avg_us")),
         fmt_us(lb.get("audio_block_avg_us")),
     ))
     lines.append(row(
@@ -138,6 +156,7 @@ def render_table(data: dict) -> str:
         fmt_mib(mv["working_set_bytes"]),
         fmt_mib(gv["working_set_bytes"]),
         fmt_mib(cv["working_set_bytes"]),
+        fmt_mib(av.get("working_set_bytes")),
         fmt_mib(lv.get("working_set_bytes")),
     ))
     lines.append(row(
@@ -147,6 +166,7 @@ def render_table(data: dict) -> str:
         fmt_mib(mv["estimated_vram_bytes"]),
         fmt_mib(gv["estimated_vram_bytes"]),
         fmt_mib(cv["estimated_vram_bytes"]),
+        fmt_mib(av.get("estimated_vram_bytes")),
         fmt_mib(lv.get("estimated_vram_bytes")),
     ))
     def fmt_vram(obj: dict | None) -> str:
@@ -164,6 +184,7 @@ def render_table(data: dict) -> str:
         "— *(no GPU)*",
         fmt_vram(gb),
         fmt_vram(cb),
+        fmt_vram(ab),
         fmt_vram(lb),
     ))
     lines.append(row(
@@ -173,6 +194,7 @@ def render_table(data: dict) -> str:
         f"`{mv['main_thread_mesh_stalls']}`",
         f"`{gv['main_thread_mesh_stalls']}`",
         f"`{cv['main_thread_mesh_stalls']}`",
+        f"`{av.get('main_thread_mesh_stalls')}`" if arm64 else "—",
         f"`{lv.get('main_thread_mesh_stalls', 0)}`",
     ))
     lines.append(row(
@@ -182,6 +204,7 @@ def render_table(data: dict) -> str:
         "— *(no GPU)*",
         fmt_frame_pct(gb, "cpu"),
         fmt_frame_pct(cb, "cpu"),
+        fmt_frame_pct(ab, "cpu"),
         fmt_frame_pct(lb, "cpu"),
     ))
     lines.append(row(
@@ -191,6 +214,7 @@ def render_table(data: dict) -> str:
         "— *(no GPU)*",
         fmt_frame_pct(gb, "gpu"),
         fmt_frame_pct(cb, "gpu"),
+        fmt_frame_pct(ab, "gpu"),
         fmt_frame_pct(lb, "gpu"),
     ))
     if local and lv.get("cpu_frame_p50_us") is not None:
@@ -198,6 +222,7 @@ def render_table(data: dict) -> str:
             "Game-loop `--verify-budgets` `High` `1280×720` CPU / GPU `p50` (`p95` CPU)",
             "`<= 16.6 ms` *(60 FPS HW target)*",
             "No",
+            "—",
             "—",
             "—",
             "—",
@@ -214,6 +239,7 @@ def render_table(data: dict) -> str:
             "—",
             "—",
             "—",
+            "—",
             f"{lm} / {ls} / {lh}",
         ))
     if local and local.get("bench_low"):
@@ -225,11 +251,23 @@ def render_table(data: dict) -> str:
             "—",
             "—",
             "—",
+            "—",
             f"{fmt_us(ll.get('gpu_frame_p50_us'))} / {fmt_us(ll.get('gpu_frame_p95_us'))}; CPU `p95` {fmt_us(ll.get('cpu_frame_p95_us'))}",
         ))
     lines.append("")
+    ci_col_desc = "four CI columns (`windows-2025`, `ubuntu-24.04`, and `ubuntu-24.04-arm`)" if arm64 else "three CI columns (`windows-2025` and `ubuntu-24.04`)"
+    vb_fail_notes = [
+        f"{lbl} `{obj['sim_tick_avg_us'] / 1000.0:.2f} ms`"
+        for lbl, obj in (("Windows MSVC", mv), ("Linux GCC 14", gv), ("Linux Clang 18", cv), ("Linux ARM64", av))
+        if obj and obj.get("ok") is False
+    ]
+    vb_clause = (
+        f"all `islwe_bench` CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`); `--verify-budgets` `4.00 ms` sim budget reported `ok=false` on {', '.join(vb_fail_notes)}"
+        if vb_fail_notes
+        else "all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`)"
+    )
     lines.append(
-        f"> **Caveat on CI Software Rasterizer & Provisional Local Measurements:** The three CI columns are **v{ci_ver}** GitHub Actions runs on standard free runners (`windows-2025` and `ubuntu-24.04`), where all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`). Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. Local Intel Iris Xe figures are **provisional** single-laptop captures (`i5-1135G7`, Windows 10 Pro x64, `v2.3.0` commit `8a9ec7d`, 2026-12-07): `islwe_bench --offscreen-render` re-submits a single pre-built chunk `(0,0,0)` static frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), whereas the live game-loop `--verify-budgets` `High` run measured CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`), and `8a9ec7d` local `islwe_bench` runs reported `ok=false` on throttled cold LOD0 meshing (`117.06–148.68 ms` vs `85.00 ms`; `78.5 ms` `ok=true` on `v2.3.2` `c191864`; see `docs/VERIFICATION.md`). The Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
+        f"> **Caveat on CI Software Rasterizer & Provisional Local Measurements:** The {ci_col_desc} are **v{ci_ver}** GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. Local Intel Iris Xe figures are **provisional** single-laptop captures (`i5-1135G7`, Windows 10 Pro x64, `v2.3.0` commit `8a9ec7d`, 2026-12-07): `islwe_bench --offscreen-render` re-submits a single pre-built chunk `(0,0,0)` static frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), whereas the live game-loop `--verify-budgets` `High` run measured CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`), and `8a9ec7d` local `islwe_bench` runs reported `ok=false` on throttled cold LOD0 meshing (`117.06–148.68 ms` vs `85.00 ms`; `78.5 ms` `ok=true` on `v2.3.2` `c191864`; see `docs/VERIFICATION.md`). The Part 19 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
     )
     return "\n".join(lines)
 

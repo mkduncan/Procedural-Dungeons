@@ -15,11 +15,13 @@ int main(int argc, char** argv) try {
     }
     if (args.has("help") || args.command == "help") {
         std::cout << "islwe_worldtool " << kEngineVersion << "\n"
-                  << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact|drop-caches> [options]\n"
+                  << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact|drop-caches|migrate> "
+                     "[options]\n"
                   << "  diff <a.islwe> <b.islwe>             Compare world container hashes and generations\n"
                   << "  repair <world.islwe>                 Recover latest valid superblock and compact\n"
                   << "  compact <world.islwe>                Compact append-only segments preserving checkpoint hash\n"
                   << "  drop-caches <world.islwe>            Drop derivable cache segments preserving checkpoint hash\n"
+                  << "  migrate <v2.islwe> [out.v3.islwe]    Non-destructively migrate V2 container to V3\n"
                   << "  seedscan [--start <u64> --count <n>] Survey procedural geology and speleogenesis across seeds\n"
                   << "  conformance                          Audit mass balance and single-custodian invariants\n"
                   << "  slo                                  Measure 20 Hz simulation tick budget compliance\n";
@@ -44,6 +46,15 @@ int main(int argc, char** argv) try {
     } else if (cmd == "drop-caches") {
         const std::string p = args.positional.empty() ? args.get("world") : args.positional[0];
         out = tools::drop_world_derivable_caches(p);
+    } else if (cmd == "migrate") {
+        if (args.positional.empty() && args.get("world").empty()) {
+            out["ok"] = false;
+            out["error"] = "usage: islwe_worldtool migrate <v2.islwe> [out.v3.islwe]";
+        } else {
+            const std::filesystem::path src = args.positional.empty() ? args.get("world") : args.positional[0];
+            const std::filesystem::path dst = (args.positional.size() >= 2u) ? args.positional[1] : args.get("out");
+            out = tools::migrate_world_container(src, dst);
+        }
     } else if (cmd == "seedscan") {
         const auto start_r = args.try_get_i64("start", 1);
         const auto count_r = args.try_get_i64("count", 8);

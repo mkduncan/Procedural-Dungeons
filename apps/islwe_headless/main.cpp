@@ -126,13 +126,13 @@ int main(int argc, char** argv) try {
         if (turn_based) {
             // Turn-based clock driver via ClockSession::advance_turn (§11.4, AP4-D4)
             simulation::ClockSession turn_clock(simulation::ClockDriverKind::TurnBased,
-                                                static_cast<std::int32_t>(rules->gameplay.fixed_step_ms));
+                                                static_cast<std::int32_t>(rules->gameplay.fixed_step_ticks));
             for (std::int64_t i = 0; i < ticks; ++i) {
-                turn_clock.advance_turn(w, static_cast<std::int32_t>(*turn_ms_res), sim_pool);
+                turn_clock.advance_turn(w, (*turn_ms_res) * kTicksPerMillisecond, sim_pool);
             }
         } else {
             for (std::int64_t i = 0; i < ticks; ++i)
-                simulation::step_world_tick(w, static_cast<std::int64_t>(rules->gameplay.fixed_step_ms), sim_pool);
+                simulation::step_world_tick(w, static_cast<std::int64_t>(rules->gameplay.fixed_step_ticks), sim_pool);
         }
         if (!world_path.empty()) {
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, seed);
@@ -272,13 +272,13 @@ int main(int argc, char** argv) try {
         physics::PhysicsWorld::apply_impulse_at_offset_mm(bodies[0], Vec3Mm{42'000, 12'000, -18'000},
                                                           Vec3Mm{180, 220, -140});
 
-        // Floor plane SDF at y == 0 mm (d < 0 open air above y=0, d > 0 solid rock below y=0)
-        auto flat_floor_sdf = [](Vec3Mm p) -> std::int64_t { return -p.y; };
+        // Floor plane SDF at y == 0 mm (d > 0 open air above y=0, d < 0 solid rock below y=0)
+        auto flat_floor_sdf = [](Vec3Mm p) -> std::int64_t { return p.y; };
 
         JobSystem sim_jobs(threads);
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
         for (std::int64_t i = 0; i < ticks; ++i) {
-            simulation::step_world_tick(w, 50, sim_pool);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz, sim_pool);
             physics::PhysicsWorld::step_rigid_bodies_and_constraints(bodies, tethers, flat_floor_sdf, 50,
                                                                      Vec3Mm{120, 0, -40}, -500LL);
         }
@@ -415,7 +415,7 @@ int main(int argc, char** argv) try {
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, years);
 
-        simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
+        simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
         std::vector<simulation::ReplayCheckpoint> cps;
         for (std::int64_t step = 0; step < ticks; ++step) {
             if (step == 1) {
@@ -434,14 +434,14 @@ int main(int argc, char** argv) try {
             if (step > 0 && (step % 5) == 0) {
                 cps.push_back(simulation::ReplayCheckpoint{w.Omega.now, w.compute_authoritative_hash()});
             }
-            simulation::step_world_tick(w, 50);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz);
         }
 
         simulation::ReplaySession sess{};
         sess.master_seed = seed;
         sess.preset_id = preset;
         sess.history_years = years;
-        sess.fixed_step_ms = 50;
+        sess.fixed_step_ticks = kEnvStepTicks20Hz;
         sess.end_tick = w.Omega.now;
         sess.identity_hash = w.Omega.rules.identity_hash;
         sess.gameplay_hash = w.Omega.rules.gameplay_hash;
@@ -500,20 +500,20 @@ int main(int argc, char** argv) try {
 
         world::World w = world::World::create(seed, *rules);
         simulation::run_world_genesis(w, 200u);
-        simulation::ClockSession clock(simulation::ClockDriverKind::Replay, 50);
+        simulation::ClockSession clock(simulation::ClockDriverKind::Replay, kEnvStepTicks20Hz);
         clock.set_replay_log({
-            {WorldTime{100}, "craft", 0, 0, 0, 0, {}, ""},
-            {WorldTime{250}, "craft", 0, 2, 0, 0, {}, ""},
+            {WorldTime{100 * kTicksPerMillisecond}, "craft", 0, 0, 0, 0, {}, ""},
+            {WorldTime{250 * kTicksPerMillisecond}, "craft", 0, 2, 0, 0, {}, ""},
         });
-        clock.advance_replay_to(w, WorldTime{500});
+        clock.advance_replay_to(w, WorldTime{500 * kTicksPerMillisecond});
 
         // Verify checksummed canonical JSON round-trip determinism inline
         simulation::ReplaySession sess{};
         sess.master_seed = seed;
         sess.preset_id = preset;
         sess.history_years = 200u;
-        sess.fixed_step_ms = 50;
-        sess.end_tick = WorldTime{500};
+        sess.fixed_step_ticks = kEnvStepTicks20Hz;
+        sess.end_tick = WorldTime{500 * kTicksPerMillisecond};
         sess.identity_hash = w.Omega.rules.identity_hash;
         sess.gameplay_hash = w.Omega.rules.gameplay_hash;
         sess.expected_final_hash = w.compute_authoritative_hash();

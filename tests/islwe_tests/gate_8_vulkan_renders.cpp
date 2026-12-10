@@ -305,7 +305,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float cam_y = ly + 0.55f;
         float cam_z = lz + 5.6f;
         for (int pull = 0; pull < 8; ++pull) {
-            if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) < -0.55f) break;
+            if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) > 0.55f) break;
             cam_x = lx + (cam_x - lx) * 0.72f;
             cam_y = ly + (cam_y - ly) * 0.72f;
             cam_z = lz + (cam_z - lz) * 0.72f;
@@ -437,7 +437,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float cam_x = p0->down_shaft_lx + (dx_to_hub / dl) * (p0->down_shaft_r + 2.6f);
         float cam_z = p0->down_shaft_lz + (dz_to_hub / dl) * (p0->down_shaft_r + 2.6f);
         float cam_y = p0->floor_ly + 2.65f;
-        if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) >= -0.35f) {
+        if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) <= 0.35f) {
             cam_x = lx;
             cam_y = ly + 0.5f;
             cam_z = lz;
@@ -674,7 +674,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         float cam_x = sx_l + (dx_h / dl) * (pfh->down_shaft_r + 2.55f);
         float cam_z = sz_l + (dz_h / dl) * (pfh->down_shaft_r + 2.55f);
         float cam_y = wy_l + 2.35f;
-        if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) >= -0.35f) {
+        if (streamer.eval_local_sdf(cam_x, cam_y, cam_z) <= 0.35f) {
             cam_x = lx;
             cam_y = ly + 0.6f;
             cam_z = lz;

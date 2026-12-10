@@ -1,0 +1,112 @@
+# v3.0.0 Golden Hashes & Gate 8 Reference Regeneration Log (2026-12-10T21:24:49Z, commit 18d1df6)
+# Executed on Windows 10 x64 MSVC 19.52.37025 (determinism preset) + Intel(R) Iris(R) Xe Graphics (validation=false)
+
+=== BEFORE: verify_golden_hashes.py --build-dir build/determinism ===
+GOLDEN HASH MISMATCHES:
+  - seed=42 genesis_hash: expected e1aad7f6dd84b6f65c6e314aa9a4cc491d917788749226ac8f306990f90cf012, got 7471cc02ff6dfec19dab82380fb6a106222b2ac5f270d55ed6e9e040fc1124f0
+  - seed=42 gameplay_hash: expected 2a98a41ebf183a5688560caf523f25a709989354956fc2e5156cb4ecc8ecefc0, got dba6621bc91b3d404e46a3c7c5a3d8acd8ee7a907c50e467f782d1e16ed1bd3b
+  - seed=42 simulate_200_hash: expected a0982c30c03f597613c16ff86e15f30528066eadcc53892a3763ba8072f3b730, got fece57b2c938ed43a912bc8e0f73df6d3c321fd301535ef461ca83320a970611
+  - seed=42 simulate_heavy_80_hash: expected 5bde68c59ca10c361b0b8da8c0233d8c6f4908e4856920b027bc0b5d39504c9d, got b4e48a6b002467d0b37f144a4faf1cd1260f609fb51cd3aeb17758b1dac33e3b
+  - seed=42 headless_sdf_hash: expected ee75c7ea40d4907f2b2b0d4c9d593e4fd20825fa01580a9c8efd6e81eb5c7477, got cba214dab95dbae69d4ac93c53056261602ee0df75c4c0ee6e684b23f6d16d20
+  - seed=42 headless_lod0_hash: expected a286dc865c56422cb0c41f6fd4957c2f9a0fb3396c5445548f3bf79d591042bd, got adc606b820c6061e69f85e3d25385b432cb3c57b0f62f263cde363cbd2933a54
+  - seed=42 headless_lod1_hash: expected e44070085b393100b33e9b2103f5aa9b340f7b46cbf582ce9b53a8e9a8dbe0c6, got 91a820a56b950aa1a785c85ceb940c1ad221141aec1586feb456a4ce3caadfd4
+  - seed=42 headless_lod2_hash: expected 2d58240c47a7b998cb461ac704dd52b5a342a51eaac4aa34f574979e026cf929, got 773fea332a4094891836537c83094eb53f163953433233ffaafa43c548817b0c
+  - seed=42 audio_mix_hash: expected 3ed83192b3cabe4cc71afce37c3c2559c83ddcae16bdc1849d09b78a0f617382, got c303bf1741db756b0bf9dbad19bc39e5c5c4e8d1f1b157dd80d580104f2206dd
+  - seed=42 game_sdf_hash: expected ee75c7ea40d4907f2b2b0d4c9d593e4fd20825fa01580a9c8efd6e81eb5c7477, got cba214dab95dbae69d4ac93c53056261602ee0df75c4c0ee6e684b23f6d16d20
+  - seed=42 game_lod0_hash: expected a286dc865c56422cb0c41f6fd4957c2f9a0fb3396c5445548f3bf79d591042bd, got adc606b820c6061e69f85e3d25385b432cb3c57b0f62f263cde363cbd2933a54
+  - seed=42 game_lod1_hash: expected e44070085b393100b33e9b2103f5aa9b340f7b46cbf582ce9b53a8e9a8dbe0c6, got 91a820a56b950aa1a785c85ceb940c1ad221141aec1586feb456a4ce3caadfd4
+  - seed=42 game_lod2_hash: expected 2d58240c47a7b998cb461ac704dd52b5a342a51eaac4aa34f574979e026cf929, got 773fea332a4094891836537c83094eb53f163953433233ffaafa43c548817b0c
+  - seed=108 genesis_hash: expected b42dfda417a366beac3dbc5faec7899b758783f6935d4430e0f365ab55c9abb3, got 3bb6958422b22de6822c87ec004f39d2b873ef97bc1604c1299fccd97e377796
+  - seed=108 gameplay_hash: expected e69d063a456b9cbc25dfb16354dcad3a3c15641522299749015bfbfa743e6e45, got 9d793a2bd03e8debf0f3d23a005a73038df80472a3613bbe05781f76a2269f4a
+  - seed=108 simulate_200_hash: expected 8eb46872446985081e6cd7593acc15d98a921f0b6e24c70b4aaf10c068444906, got 635f08156d11c6277f5f1b884ec957c54ed5d2ec72965ee525fc5f0ea512b08e
+  - seed=108 simulate_heavy_80_hash: expected 592601d042a646bd136d175e3bc574b1ff8e4915b202db481766a3c691876534, got 32bfcc161e51fcfa402be79b4388cd100b5dff024c64e7ec86524f8ec48a3dfa
+  - seed=108 headless_sdf_hash: expected 8f5d3c85bc8bf99ae481c5057f604343fd769ec8f731e430f3e1d29c55dc4511, got e4ab369ed4d33091197de29ca5e04d58cccf143463a3b00a834e565688af7428
+  - seed=108 headless_lod0_hash: expected 35db9432f5b360acdcfbaad3498bae147c829facb74b4c69a25ac10d2f050710, got 249d6fe879bbc3769fc9d94db3bcdc76bc3e7d221604c0cd1d4622caae2b67e0
+  - seed=108 headless_lod1_hash: expected 53ad1c73a871f0342978f99c8daa7fe2517f43ccbf21d38e0a14633f48ce5be8, got 91193b05b2ac7f1372512f0e717e9b1ee28c2104f3b202a479086257aea3f338
+  - seed=108 headless_lod2_hash: expected da9c5774b4f95d237d48eadc0d5e274b4249394c6a6f15360f5ddcc00ce7ef64, got ce5f4e1288ca8e9469cf0b76736e3f282a856d0e72eed5caefb54533bee1f1e0
+  - seed=108 audio_mix_hash: expected 0cee4ac99606cb9f2b7eb7d10d9edaa506af50beb2d18d420f44157f8ac68748, got 365905cc60a7ca4f4ce5c052f0a6a3bdbc112797e498470896fd9be5c7c594a1
+  - seed=108 game_sdf_hash: expected 8f5d3c85bc8bf99ae481c5057f604343fd769ec8f731e430f3e1d29c55dc4511, got e4ab369ed4d33091197de29ca5e04d58cccf143463a3b00a834e565688af7428
+  - seed=108 game_lod0_hash: expected 35db9432f5b360acdcfbaad3498bae147c829facb74b4c69a25ac10d2f050710, got 249d6fe879bbc3769fc9d94db3bcdc76bc3e7d221604c0cd1d4622caae2b67e0
+  - seed=108 game_lod1_hash: expected 53ad1c73a871f0342978f99c8daa7fe2517f43ccbf21d38e0a14633f48ce5be8, got 91193b05b2ac7f1372512f0e717e9b1ee28c2104f3b202a479086257aea3f338
+  - seed=108 game_lod2_hash: expected da9c5774b4f95d237d48eadc0d5e274b4249394c6a6f15360f5ddcc00ce7ef64, got ce5f4e1288ca8e9469cf0b76736e3f282a856d0e72eed5caefb54533bee1f1e0
+  - seed=777 genesis_hash: expected eab15f3e026840132b4f3fe8025019c785786b04a32b9b0a808c86637e1ad2ac, got f77ff21990ed19e3f3a55a09513f6ef2c3ab11c8330105c1db639fd3a697e6f5
+  - seed=777 gameplay_hash: expected cfbce908f53471ccb029b23c3628e92f64aaf2545d0095037a850dbe1a15f0c0, got 59e03aabec6cebc064cde39ed0d641eb9e267cb8edc22eef5cd3c04fcfece3d9
+  - seed=777 simulate_200_hash: expected 3bb830f9dcd3c28fcd47792981f68235b96e492dae188a7aaef66a6b8b74b9fb, got b44dd5c2f708128e891040f2e41a642f488daf7ee6b25f1a28c328af66b34db9
+  - seed=777 simulate_heavy_80_hash: expected 51f21f641d8ee423bd0b274e20b9ac7b4fd46f5848b22d4336ba4d1c9c56b550, got 2b7a51e2496eaf9b4963a9b8a8f3dd31de0d039d76fd5389bc7baa66ba329483
+  - seed=777 headless_sdf_hash: expected 9296171d4f052a6f817306483ce590d5e2ea78886912df2c0ad50ef70c6fcb0f, got cb5987ada437f9fbffef8a76c6325a097da7ccf7b4e612a9c8e023aa2884d75f
+  - seed=777 headless_lod0_hash: expected 8916839877a1181962aa01ade1b84c7696ea5e3ce530c2653f564bbda7f2b75e, got ce4f7bcfdfdbe7ec13bb02ba6fef2f88da3447dafe8cd3bb2909b7922cfbcb33
+  - seed=777 headless_lod1_hash: expected 01aef917e49079fa12383c90a0a98acdc0ece6ba670a843d6fb377f3655ca74f, got 1117700dba1175c0c6ec52e87ea5015b87208afddeb77d8ae2c32737a321453a
+  - seed=777 headless_lod2_hash: expected 7c0186dc4f7565b3f285ac11e845e32b844eaf7fc1b97edd5b1f4d208df02a43, got bef0addc3686d2f6842d3a69a1abe9c8b9ce0347ac34dbe91fc90e3d44eb2bf8
+  - seed=777 audio_mix_hash: expected c93ec9402de2459c432ab20cca2fe6dd63d26663528abaecb5c36f63c911cf81, got 2691b73cc07468e11e04c0cb3ada5fec8f154f35325a7bca3d01c33f87fe9e40
+  - seed=777 game_sdf_hash: expected 9296171d4f052a6f817306483ce590d5e2ea78886912df2c0ad50ef70c6fcb0f, got cb5987ada437f9fbffef8a76c6325a097da7ccf7b4e612a9c8e023aa2884d75f
+  - seed=777 game_lod0_hash: expected 8916839877a1181962aa01ade1b84c7696ea5e3ce530c2653f564bbda7f2b75e, got ce4f7bcfdfdbe7ec13bb02ba6fef2f88da3447dafe8cd3bb2909b7922cfbcb33
+  - seed=777 game_lod1_hash: expected 01aef917e49079fa12383c90a0a98acdc0ece6ba670a843d6fb377f3655ca74f, got 1117700dba1175c0c6ec52e87ea5015b87208afddeb77d8ae2c32737a321453a
+  - seed=777 game_lod2_hash: expected 7c0186dc4f7565b3f285ac11e845e32b844eaf7fc1b97edd5b1f4d208df02a43, got bef0addc3686d2f6842d3a69a1abe9c8b9ce0347ac34dbe91fc90e3d44eb2bf8
+  - seed=2026 genesis_hash: expected ebe8573f593f07008eaa7717ba704f9c7138cec4932f84778e6d9aef3e8629ba, got 59ed0781676a1a44b77079744c250a380d7b7ef0f756b17935f260019a5052d1
+  - seed=2026 gameplay_hash: expected facdf5ec2988f5774c5f92a81169493c07aef582f5e3a4328e75bd96d69d53b6, got ac68df07f2ae86eec4348ef64bb9b71a7a8d13d4a389305d6d7a7d8f58307e06
+  - seed=2026 simulate_200_hash: expected cd95eaa20728c18bd4bab282ca194f6036437d9d4459c2f8de19fc6054e5cb6e, got 6a7c881805e49b8cac837906faf83bf93310ecb2c312669dc4d05abbdc0f40f1
+  - seed=2026 simulate_heavy_80_hash: expected 3b437040033cd13f65869b621774119e5a1ef0a69b3ce8e23f43d4086a9f5f43, got e5f3d322c6373d29706706747b384b149f55fd19a06d668d93211578fc448e53
+  - seed=2026 headless_sdf_hash: expected 47351ac9f9bd7bd8ed9db76ce2ed946d307a59a19902c211ec72436fcbc338a7, got 44804197530c7f2ae9709decf28834da1e9afab5d87ae1a2c08c69fca0739519
+  - seed=2026 headless_lod0_hash: expected 27acc9f91c9f10f479c0411b435bd20d6d85b8351c4ab5c0c0dfe39a8aec8f89, got 9e12303d38c4c6e7c8dda3c1be259e29e64e2be0135ee0dcc403e270c6c3915a
+  - seed=2026 headless_lod1_hash: expected b1d580cd249a51f9315de04a6fd0cf43784e3658d401b7870c046b0359f558ce, got 331698bebf557904019c83a6ca3fd25a05865ebe2e4e8bd69efbc9bbfcd669a3
+  - seed=2026 headless_lod2_hash: expected 19a1f0c2c6dfb15a897cf6a10a91cfadb9e67f806d149c8b6a7cc2a9c82262ef, got 8eacee7984429ff0d32220d191ce07c1c2abc4b5fb3d05279bfaf6cb282cf463
+  - seed=2026 audio_mix_hash: expected 5360d44e0880c7e55b38e43d05b81a6f7ade28047dc3f0b9f9093d0feea7c986, got ad0b0a0115af92570668738b4af8d8ac4bab648314d953ef7a13487153a24b58
+  - seed=2026 game_sdf_hash: expected 47351ac9f9bd7bd8ed9db76ce2ed946d307a59a19902c211ec72436fcbc338a7, got 44804197530c7f2ae9709decf28834da1e9afab5d87ae1a2c08c69fca0739519
+  - seed=2026 game_lod0_hash: expected 27acc9f91c9f10f479c0411b435bd20d6d85b8351c4ab5c0c0dfe39a8aec8f89, got 9e12303d38c4c6e7c8dda3c1be259e29e64e2be0135ee0dcc403e270c6c3915a
+  - seed=2026 game_lod1_hash: expected b1d580cd249a51f9315de04a6fd0cf43784e3658d401b7870c046b0359f558ce, got 331698bebf557904019c83a6ca3fd25a05865ebe2e4e8bd69efbc9bbfcd669a3
+  - seed=2026 game_lod2_hash: expected 19a1f0c2c6dfb15a897cf6a10a91cfadb9e67f806d149c8b6a7cc2a9c82262ef, got 8eacee7984429ff0d32220d191ce07c1c2abc4b5fb3d05279bfaf6cb282cf463
+  - seed=99999 genesis_hash: expected 5a8512d48a06859f3937a0af4c311639393fef7fac2274a241334896e296d390, got 0e557c6c416b18ace36e79a3908c54bdafe781975fb038a853ad0226766373e9
+  - seed=99999 gameplay_hash: expected 374c4b84caedd6a138f33e546a5186fd6cb15956dd23f19483698c766acc1579, got 6b531ebab8e3678925d588f7ae57c4ea10b7c89a06296e2e8b189881c4921d71
+  - seed=99999 simulate_200_hash: expected 40e796bd4c2937d1b9c990aeeaf0e68c0cb1ce6f66023ae157d89ab05857ef20, got 63e116a140cfe156666616b85fd4c22ba9bd7e9af9cb7c02c747cf256ef7fe12
+  - seed=99999 simulate_heavy_80_hash: expected 1f9af01487d9dd18b56b544e684a473971e7b5851baf65ada20a87f257bbf84f, got 70c40c7f3edcc13c24f262353c2bfda3dccfc81b2fd1a9beb05e2dd890ac5ec8
+  - seed=99999 headless_sdf_hash: expected 13449732a024998dab91c9ab95a86aaa0634a5a46d46e582e077fd8d66012d8b, got 30a3a264b4d62a6713c837e52f9ef55c2e8e21995414941095d3a907c1f16635
+  - seed=99999 headless_lod0_hash: expected 78803841a1d61280f20a4e68af464b03f707f6d077ff6612a100e6ae56a7846d, got 4abaca796d118e6d23d26f90217f71acfe5d6b9dbf311fcf8dddae4e1fdc5241
+  - seed=99999 headless_lod1_hash: expected 1ffd1996d628f6db83b8996c4b0d48b6ed071efbccedb5a09825ea0e90abdd19, got 26e701ac9a880972d003b32b0d1f21a7c68825f339c40f6ba89735995c91e6f3
+  - seed=99999 headless_lod2_hash: expected cb2a682cba8d4f0080dc9fcce2fe07371f7eb8828074f867a021508387e7378d, got 6ad9e88f35ca4d6f0ceaa75b155de923d108040d4988b83a9878c32ba5d9b408
+  - seed=99999 audio_mix_hash: expected 80f7b65356d40bfdd07ce9c7227744d5917f132eb128955ffc6422435ab97118, got 4f34b962dd7ec6332ffddf652d4072ff7c29ff0118143c6bea482d04fae7b254
+  - seed=99999 game_sdf_hash: expected 13449732a024998dab91c9ab95a86aaa0634a5a46d46e582e077fd8d66012d8b, got 30a3a264b4d62a6713c837e52f9ef55c2e8e21995414941095d3a907c1f16635
+  - seed=99999 game_lod0_hash: expected 78803841a1d61280f20a4e68af464b03f707f6d077ff6612a100e6ae56a7846d, got 4abaca796d118e6d23d26f90217f71acfe5d6b9dbf311fcf8dddae4e1fdc5241
+  - seed=99999 game_lod1_hash: expected 1ffd1996d628f6db83b8996c4b0d48b6ed071efbccedb5a09825ea0e90abdd19, got 26e701ac9a880972d003b32b0d1f21a7c68825f339c40f6ba89735995c91e6f3
+  - seed=99999 game_lod2_hash: expected cb2a682cba8d4f0080dc9fcce2fe07371f7eb8828074f867a021508387e7378d, got 6ad9e88f35ca4d6f0ceaa75b155de923d108040d4988b83a9878c32ba5d9b408
+
+=== BEFORE: islwe_tests --gate 8 (v2.3.3 reference PPMs against v3.0.0 Phases 1-2) ===
+[Gate 8] Live Vulkan 1.3 GGX PBR + 6-Face Cubemap Shadow Screenshot Verification...
+  GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)
+  -> Gate 8 (vulkan_shadowed_ggx_screenshots): 169/187 assertions passed across 101 distinct check sites (18 failures)
+
+========================================
+ISLWE Verification Suite: 169/187 assertions passed across 101 distinct check sites (18 failures)
+========================================
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (01_chunk_0_0_0_ancient_dungeon_lit 256x144 reference drift: MAE=48.468018 NCC=0.489184 outliers=63.902452%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (02_chunk_0_0_0_normals 256x144 reference drift: MAE=47.246501 NCC=0.601758 outliers=73.904080%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (03_chunk_0_0_0_albedo 256x144 reference drift: MAE=17.179344 NCC=0.620294 outliers=24.395074%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (04_chunk_0_0_0_depth 256x144 reference drift: MAE=24.398447 NCC=0.636852 outliers=24.894206%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (05_chunk_1_0_0_delver_mine 256x144 reference drift: MAE=52.919723 NCC=0.458879 outliers=70.035807%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (06_chunk_neg1_0_0_crystal_rift 256x144 reference drift: MAE=42.112938 NCC=0.323825 outliers=42.673069%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (07_chunk_0_neg1_0_flooded_grotto 256x144 reference drift: MAE=11.045745 NCC=0.815238 outliers=11.355252%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (08_chunk_0_neg3_0_deep_cavern 256x144 reference drift: MAE=33.217502 NCC=0.466939 outliers=48.168945%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (10_lod_tiers_visualization 256x144 reference drift: MAE=19.924072 NCC=0.758769 outliers=38.256836%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (11_vertical_shaft_and_spiral_ramp 256x144 reference drift: MAE=28.307708 NCC=0.752886 outliers=34.716797%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (12_npc_and_first_person_tools 256x144 reference drift: MAE=31.905861 NCC=0.746959 outliers=45.334201%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (13_delver_mine_cart_and_npc 256x144 reference drift: MAE=37.434823 NCC=0.645177 outliers=47.637261%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (14_underwater_siphon_dive_optics 256x144 reference drift: MAE=14.595676 NCC=0.823687 outliers=22.894965%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (15_echo_stalker_and_biolum_flora 256x144 reference drift: MAE=24.459898 NCC=0.835250 outliers=28.409831%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (16_flooded_hole_3d_waterfall 256x144 reference drift: MAE=62.992531 NCC=0.150943 outliers=89.613173%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (17_breadcrumb_beacon_glowing_path 256x144 reference drift: MAE=38.850776 NCC=0.567547 outliers=53.298611%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (18_mine_hoist_cage_and_rails 256x144 reference drift: MAE=32.130462 NCC=0.764000 outliers=47.146267%)
+[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE\tests\islwe_tests\gate_8_vulkan_renders.cpp:208: mae <= 8.0 && ncc >= 0.96 && outlier_frac <= 0.025 (19_subterranean_settlement_0_0_1 256x144 reference drift: MAE=7.053196 NCC=0.926456 outliers=8.132595%)
+
+=== AFTER: verify_golden_hashes.py --build-dir build/determinism (70/70 v3.0.0) ===
+Golden hashes verified bit-for-bit: 70/70 keys across all 5 canonical seeds (golden_hashes.json).
+
+=== AFTER: islwe_tests (Full 8-Gate Suite Summary) ===
+  -> Gate 1 (crypto_math_config): 329/329 assertions passed across 238 distinct check sites (0 failures)
+  -> Gate 2 (spatial_and_predicates): 34/34 assertions passed across 34 distinct check sites (0 failures)
+  -> Gate 3 (sdf_surfacenets_portal_lattice): 554/554 assertions passed across 341 distinct check sites (0 failures)
+  -> Gate 4 (geology_hydro_gas_structure_dungeons): 3542/3542 assertions passed across 292 distinct check sites (0 failures)
+  -> Gate 5 (ecology_economy_epistemic_realization): 282/282 assertions passed across 143 distinct check sites (0 failures)
+  -> Gate 6 (persistence_crash_recovery_sandbox): 413/413 assertions passed across 304 distinct check sites (0 failures)
+  -> Gate 7 (media_audio_klatt_bidi): 935/935 assertions passed across 292 distinct check sites (0 failures)
+  GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)
+  -> Gate 8 (vulkan_shadowed_ggx_screenshots): 187/187 assertions passed across 101 distinct check sites (0 failures)
+ISLWE Verification Suite: 6276/6276 assertions passed across 1745 distinct check sites (0 failures)

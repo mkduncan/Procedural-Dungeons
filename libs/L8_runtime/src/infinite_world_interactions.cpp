@@ -220,7 +220,7 @@ bool InfiniteWorldStreamer::anchor_guideline_piton(float cam_lx, float cam_ly, f
     for (int step = 0; step <= 23; ++step) {
         const float t = 0.4f + static_cast<float>(step) * 0.14f;
         if (t > 3.6f) break;
-        if (eval_local_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t) >= 0.0f) {
+        if (eval_local_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t) <= 0.0f) {
             ax = cam_lx + ux * (t - 0.06f);
             ay = cam_ly + uy * (t - 0.06f);
             az = cam_lz + uz * (t - 0.06f);
@@ -302,7 +302,7 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
     for (int step = 0; step <= 192; ++step) {
         const float t = 0.3f + static_cast<float>(step) * 0.25f;
         if (t > 48.0f) break;
-        if (eval_local_collision_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t) >= 0.0f) {
+        if (eval_local_collision_sdf(cam_lx + ux * t, cam_ly + uy * t, cam_lz + uz * t) <= 0.0f) {
             range_m = t;
             break;
         }
@@ -761,13 +761,15 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                                                                FpsControllerState& ctrl) {
     HammerStrikeResult out{};
     if (attached_world_ != nullptr) {
-        ctrl.combat_clock_ms = attached_world_->Omega.now.ticks;
+        ctrl.combat_clock_ms = attached_world_->Omega.now.ticks / kTicksPerMillisecond;
     }
+    const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
+                                               : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
     // Always advance combat phase to current clock first before checking ActiveArc or triggering a new Windup (AP5-B7)
-    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, false);
+    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, false);
     if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
         ctrl.hammer_swing_phase = 1.0f;
-        physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, true);
+        physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, true);
     }
 
     const float dl = std::max(std::sqrt(dir_x * dir_x + dir_y * dir_y + dir_z * dir_z), 1e-5f);
@@ -910,8 +912,8 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 const float dmg = is_pred ? 42.0f : 55.0f;
                 e.hp -= dmg;
                 e.windup_s = 0.0f;
-                e.combat_swing = physics::CombatSwingState{physics::CombatPhase::Idle, WorldTime{ctrl.combat_clock_ms},
-                                                           550, 140, 860};
+                e.combat_swing =
+                    physics::CombatSwingState{physics::CombatPhase::Idle, combat_now, 66'000, 16'800, 103'200};
                 e.hit_delivered_this_arc = false;
                 e.attack_cooldown_s = 0.75f;
                 const float kdx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
@@ -980,7 +982,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                                   kb_start_mm.y,
                                   kb_start_mm.z + static_cast<std::int64_t>(
                                                       std::llround(static_cast<double>(kb_uz * kb_total_mm * frac)))};
-                if (eval_world_sdf_global_mm(Vec3Mm{cand.x, cand.y + 550LL, cand.z}) < -kb_clear_m) {
+                if (eval_world_sdf_global_mm(Vec3Mm{cand.x, cand.y + 550LL, cand.z}) > kb_clear_m) {
                     safe_mm = cand;
                 } else {
                     break;
@@ -1161,7 +1163,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         carve.kind = geometry::SdfEditKind::CarveSphere;
         carve.local_center_mm = loc_mm;
         carve.radius_mm = 1150;
-        carve.tick = attached_world_ ? attached_world_->Omega.now.ticks : ctrl.combat_clock_ms;
+        carve.tick = combat_now.ticks;
         apply_chunk_edit(hc, carve);
 
         out.applied_chunk = hc;
@@ -1411,7 +1413,7 @@ bool InfiniteWorldStreamer::place_chalk_blaze(float cam_lx, float cam_ly, float 
         const float t = 0.3f + static_cast<float>(step) * 0.12f;
         if (t > 3.8f) break;
         const float px = cam_lx + ux * t, py = cam_ly + uy * t, pz = cam_lz + uz * t;
-        if (eval_local_sdf(px, py, pz) >= 0.0f) {
+        if (eval_local_sdf(px, py, pz) <= 0.0f) {
             const auto n = eval_local_sdf_grad(px, py, pz);
             const float bx = px + n[0] * 0.05f;
             const float by = py + n[1] * 0.05f;
@@ -1446,7 +1448,7 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
     const float uz = (hlen > 1e-4f) ? (dir_z / hlen) : -1.0f;
     const float px = cam_lx + ux * 1.55f;
     const float pz = cam_lz + uz * 1.55f;
-    if (eval_local_sdf(px, cam_ly - 0.35f, pz) >= -0.20f) {
+    if (eval_local_sdf(px, cam_ly - 0.35f, pz) <= 0.20f) {
         if (out_status) *out_status = "[SHORING] Need open chamber headroom in front of you to erect timber shoring!";
         return false;
     }
@@ -1455,7 +1457,7 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
     for (int step = 0; step <= 29; ++step) {
         const float s = 0.2f + static_cast<float>(step) * 0.15f;
         if (s > 4.5f) break;
-        if (eval_local_sdf(px, cam_ly - s, pz) >= 0.0f) {
+        if (eval_local_sdf(px, cam_ly - s, pz) <= 0.0f) {
             fl_ly = cam_ly - s;
             break;
         }
@@ -1464,7 +1466,7 @@ bool InfiniteWorldStreamer::erect_timber_shoring(float cam_lx, float cam_ly, flo
     for (int step = 0; step <= 54; ++step) {
         const float s = 0.4f + static_cast<float>(step) * 0.20f;
         if (s > 11.0f) break;
-        if (eval_local_sdf(px, cam_ly + s, pz) >= 0.0f) {
+        if (eval_local_sdf(px, cam_ly + s, pz) <= 0.0f) {
             cl_ly = cam_ly + s;
             break;
         }
@@ -1578,7 +1580,7 @@ PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float li
         if (direct_dist > 2.0f) {
             const Vec3Mm mid_mm{(listener_mm.x + source_global_mm.x) / 2LL, (listener_mm.y + source_global_mm.y) / 2LL,
                                 (listener_mm.z + source_global_mm.z) / 2LL};
-            if (eval_world_sdf_global_mm(mid_mm) > 0.25f) {
+            if (eval_world_sdf_global_mm(mid_mm) < -0.25f) {
                 out.portal_bends = 1;
             }
         }

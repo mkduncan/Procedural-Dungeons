@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 
@@ -102,6 +103,89 @@ struct WideInt128 {
     return neg ? wide_neg(prod) : prod;
 }
 
+struct WideInt256 {
+    std::array<std::uint64_t, 4> limb{};
+
+    friend constexpr bool operator==(const WideInt256&, const WideInt256&) noexcept = default;
+};
+
+[[nodiscard]] constexpr bool wide256_is_neg(const WideInt256& a) noexcept {
+    return (a.limb[3] >> 63) != 0;
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_from_i64(std::int64_t v) noexcept {
+    const std::uint64_t fill = (v < 0) ? ~0ull : 0ull;
+    return WideInt256{{static_cast<std::uint64_t>(v), fill, fill, fill}};
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_from_wide128(WideInt128 v) noexcept {
+    const std::uint64_t fill = wide_is_neg(v) ? ~0ull : 0ull;
+    return WideInt256{{v.lo, v.hi, fill, fill}};
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_add(const WideInt256& a, const WideInt256& b) noexcept {
+    WideInt256 r{};
+    std::uint64_t carry = 0;
+    for (std::size_t i = 0; i < 4u; ++i) {
+        const std::uint64_t s1 = a.limb[i] + b.limb[i];
+        const std::uint64_t c1 = (s1 < a.limb[i]) ? 1ull : 0ull;
+        const std::uint64_t s2 = s1 + carry;
+        const std::uint64_t c2 = (s2 < s1) ? 1ull : 0ull;
+        r.limb[i] = s2;
+        carry = c1 + c2;
+    }
+    return r;
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_neg(const WideInt256& a) noexcept {
+    const WideInt256 inv{{~a.limb[0], ~a.limb[1], ~a.limb[2], ~a.limb[3]}};
+    return wide256_add(inv, WideInt256{{1ull, 0ull, 0ull, 0ull}});
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_sub(const WideInt256& a, const WideInt256& b) noexcept {
+    WideInt256 r{};
+    std::uint64_t borrow = 0;
+    for (std::size_t i = 0; i < 4u; ++i) {
+        const std::uint64_t d1 = a.limb[i] - b.limb[i];
+        const std::uint64_t br1 = (a.limb[i] < b.limb[i]) ? 1ull : 0ull;
+        const std::uint64_t d2 = d1 - borrow;
+        const std::uint64_t br2 = (d1 < borrow) ? 1ull : 0ull;
+        r.limb[i] = d2;
+        borrow = br1 + br2;
+    }
+    return r;
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_mul_u(const WideInt256& a, const WideInt256& b) noexcept {
+    WideInt256 r{};
+    for (std::size_t i = 0; i < 4u; ++i) {
+        std::uint64_t carry = 0;
+        for (std::size_t j = 0; i + j < 4u; ++j) {
+            const WideInt128 p = wide_mul_u64(a.limb[i], b.limb[j]);
+            const std::uint64_t s1 = r.limb[i + j] + p.lo;
+            const std::uint64_t c1 = (s1 < r.limb[i + j]) ? 1ull : 0ull;
+            const std::uint64_t s2 = s1 + carry;
+            const std::uint64_t c2 = (s2 < s1) ? 1ull : 0ull;
+            r.limb[i + j] = s2;
+            carry = p.hi + c1 + c2;
+        }
+    }
+    return r;
+}
+
+[[nodiscard]] constexpr WideInt256 wide256_mul(const WideInt256& a, const WideInt256& b) noexcept {
+    const bool neg = wide256_is_neg(a) != wide256_is_neg(b);
+    const WideInt256 ua = wide256_is_neg(a) ? wide256_neg(a) : a;
+    const WideInt256 ub = wide256_is_neg(b) ? wide256_neg(b) : b;
+    const WideInt256 prod = wide256_mul_u(ua, ub);
+    return neg ? wide256_neg(prod) : prod;
+}
+
+[[nodiscard]] constexpr int wide256_sign(const WideInt256& a) noexcept {
+    if ((a.limb[0] | a.limb[1] | a.limb[2] | a.limb[3]) == 0ull) return 0;
+    return wide256_is_neg(a) ? -1 : 1;
+}
+
 // Wrapping 128x128 -> 128 multiplication
 [[nodiscard]] constexpr WideInt128 wide_mul(WideInt128 a, WideInt128 b) noexcept {
     WideInt128 r = wide_mul_u64(a.lo, b.lo);
@@ -182,6 +266,22 @@ struct WideDivResult {
     if (p.hi != expected_hi) return false;
     if (out) *out = lo_s;
     return true;
+}
+
+[[nodiscard]] constexpr bool checked_add_i64(std::int64_t a, std::int64_t b, std::int64_t* out) noexcept {
+    return checked_add(a, b, out);
+}
+
+[[nodiscard]] constexpr bool checked_sub_i64(std::int64_t a, std::int64_t b, std::int64_t* out) noexcept {
+    return checked_sub(a, b, out);
+}
+
+[[nodiscard]] constexpr bool checked_neg_i64(std::int64_t a, std::int64_t* out) noexcept {
+    return checked_neg(a, out);
+}
+
+[[nodiscard]] constexpr bool checked_mul_i64(std::int64_t a, std::int64_t b, std::int64_t* out) noexcept {
+    return checked_mul(a, b, out);
 }
 
 // Exact integer square roots (§3.2)

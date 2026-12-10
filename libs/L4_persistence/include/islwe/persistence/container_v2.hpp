@@ -4,11 +4,15 @@
 #include "islwe/core/types.hpp"
 #include "islwe/core/utf8_json.hpp"
 #include "islwe/persistence/lz_block.hpp"
+#include "islwe/persistence/zstd_codec.hpp"
 #include "islwe/world/channels.hpp"
+#include "islwe/world/flux_ledger.hpp"
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -16,13 +20,24 @@ namespace islwe::persistence {
 
 inline constexpr std::array<std::uint8_t, 8> kFileMagicV2 = {'I', 'S', 'L', 'W', 'E', 'W', 'L', 'D'};
 inline constexpr std::uint32_t kContainerVersionV2 = 2u;
+inline constexpr std::uint32_t kContainerVersionV3 = 3u;
 inline constexpr std::uint32_t kEndianMarkerV2 = 0x01020304u;
-inline constexpr std::uint32_t kRecordMagicV2 = 0x32525749u;    // ASCII "IWR2"
-inline constexpr std::uint32_t kRecordFlagSafeToSkip = 1u << 0; // §16.1.2 bit 0 = SafeToSkip
+inline constexpr std::uint32_t kRecordMagicV2 = 0x32525749u;      // ASCII "IWR2"
+inline constexpr std::uint32_t kRecordMagicV3 = 0x33525749u;      // ASCII "IWR3"
+inline constexpr std::uint32_t kRecordFlagSafeToSkip = 1u << 0;   // §16.1.2 bit 0 = SafeToSkip
+inline constexpr std::uint32_t kFileFlagMigratedFromV2 = 1u << 0; // §16.1.1 bit 0 = MigratedFromV2
+inline constexpr std::uint32_t kFileFlagForkedBranch = 1u << 1;   // §16.1.1 bit 1 = ForkedBranch
 
-// Deterministic non-zero default manifest & generator bundle hashes (§16.1.1)
+// Deterministic non-zero default V3 & frozen V2 manifest / generator bundle hashes (§16.1.1, §16.1.3)
 [[nodiscard]] Blake3Hash default_content_manifest_hash() noexcept;
 [[nodiscard]] Blake3Hash default_generator_bundle_hash() noexcept;
+[[nodiscard]] Blake3Hash frozen_v2_content_manifest_hash() noexcept;
+[[nodiscard]] Blake3Hash frozen_v2_generator_bundle_hash() noexcept;
+
+// Saturated V2 -> V3 SDF sample sign inversion (d_v3 = -d_v2, INT16_MIN -> +32767, §16.1.3 #5)
+[[nodiscard]] constexpr std::int16_t invert_v2_sdf_sample_i16(std::int16_t d_v2) noexcept {
+    return (d_v2 == std::numeric_limits<std::int16_t>::min()) ? std::int16_t{32767} : static_cast<std::int16_t>(-d_v2);
+}
 
 enum class RecordTypeV2 : std::uint16_t {
     TxBegin = 1,
@@ -31,13 +46,18 @@ enum class RecordTypeV2 : std::uint16_t {
     Directory = 4,
     Superblock = 5,
     Tombstone = 6,
+    EventStubRecord = 7,
+    FluxLedgerRecord = 8,
 };
+using RecordTypeV3 = RecordTypeV2;
 
 enum class CodecIdV2 : std::uint32_t {
     None = 0,
     LzBlock = 1,
     FramedLzBlock = 2,
+    ZstdFrame = 3,
 };
+using CodecIdV3 = CodecIdV2;
 
 enum class SegmentTypeV2 : std::uint32_t {
     EventArchive = 1,
@@ -50,7 +70,10 @@ enum class SegmentTypeV2 : std::uint32_t {
     AutosaveMarker = 8,
     RuleConfig = 9,
     PlayerState = 10,
+    FluxLedgerArchive = 11,
+    EventStubArchive = 12,
 };
+using SegmentTypeV3 = SegmentTypeV2;
 
 #pragma pack(push, 1)
 
@@ -121,6 +144,11 @@ static_assert(sizeof(RecordHeaderV2) == 64, "RecordHeaderV2 must be exactly 64 b
 static_assert(sizeof(DirectoryEntryV2) == 116, "DirectoryEntryV2 must be exactly 116 bytes");
 static_assert(sizeof(SuperblockPayloadV2) == 128, "SuperblockPayloadV2 must be exactly 128 bytes");
 
+using FileHeaderV3 = FileHeaderV2;
+using RecordHeaderV3 = RecordHeaderV2;
+using DirectoryEntryV3 = DirectoryEntryV2;
+using SuperblockPayloadV3 = SuperblockPayloadV2;
+
 struct SegmentWriteSpec {
     SegmentTypeV2 segment_type{SegmentTypeV2::Checkpoint};
     StableId scope_id{};
@@ -162,10 +190,10 @@ struct PlayerStateSnapshot {
     std::int32_t pitch_mdeg{0};
     std::uint8_t posture{0};
     std::int32_t health_hp{100};
-    std::int32_t stamina_ms{10000};
-    std::int32_t pulmonary_o2_ms{45000};
-    std::int32_t body_temp_mC{37000}; // 37.000 C
-    std::int32_t wetness_u16{0};      // 0..65535
+    std::int32_t stamina_ticks{1'200'000};
+    std::int32_t pulmonary_o2_ticks{5'400'000};
+    std::int32_t body_temp_mK{310'150}; // 310.150 K (37.000 C)
+    std::int32_t wetness_u16{0};        // 0..65535
     std::int32_t lamp_oil_mL{1000};
     bool lantern_lit{true};
     bool safety_lamp_intact{true};
@@ -187,7 +215,9 @@ struct PlayerStateSnapshot {
     std::vector<ChunkCoord3D> visited_chunks;
 };
 
-// Transactional V2 .islwe Binary Container (§16)
+struct MigrationReport;
+
+// Transactional V2/V3 .islwe Binary Container (§16)
 class SaveContainer {
 public:
     SaveContainer() = default;
@@ -236,12 +266,24 @@ public:
     [[nodiscard]] bool has_valid_identity() const noexcept { return identity_valid_; }
     [[nodiscard]] Blake3Hash world_checkpoint_hash() const noexcept;
 
-    // Convenience: serialize/deserialize core World snapshot (WLD4; backward-compatible read of WLD3;
-    // refuses incompatible generator_bundle_hash / legacy WLD2 unless allow_incompatible_generator=true, 1.3)
+    // Convenience: serialize/deserialize core World snapshot (WLD5 native V3; backward-compatible read of WLD3/WLD4
+    // V2 saves with MigratedFromV2 flag; refuses incompatible generator_bundle_hash / legacy WLD2 unless
+    // allow_incompatible_generator=true, 1.3)
     Result<SuperblockPayloadV2> save_world_snapshot(const world::World& w, bool include_derivable_cache = true,
                                                     const PlayerStateSnapshot* player_state = nullptr);
     Result<world::World> load_world_snapshot(bool allow_incompatible_generator = false) const;
     [[nodiscard]] Result<PlayerStateSnapshot> load_player_state() const;
+
+    // V3 FluxLedgerRecord (UPGX 56B+86B) & EventStubRecord (124B+) segment helpers (§16.1.3)
+    Result<SuperblockPayloadV3> append_flux_ledger_batch(StableId scope_id, std::uint64_t logical_sequence,
+                                                         std::span<const tx::FluxReceipt> receipts,
+                                                         CodecIdV3 codec = CodecIdV3::ZstdFrame);
+    [[nodiscard]] Result<std::vector<tx::FluxReceipt>> read_flux_ledger_batch(StableId scope_id) const;
+
+    Result<SuperblockPayloadV3> append_event_stub_batch(StableId scope_id, std::uint64_t logical_sequence,
+                                                        std::span<const world::EventStub> stubs,
+                                                        CodecIdV3 codec = CodecIdV3::ZstdFrame);
+    [[nodiscard]] Result<std::vector<world::EventStub>> read_event_stub_batch(StableId scope_id) const;
 
     [[nodiscard]] static Blake3Hash compute_world_checkpoint_hash(const std::vector<DirectoryEntryV2>& dir);
 
@@ -250,6 +292,7 @@ private:
     commit_transaction_impl(const std::vector<SegmentWriteSpec>& segments,
                             const std::vector<DirectoryEntryV2>& base_dir,
                             const std::vector<std::pair<SegmentTypeV2, StableId>>& tombstones, int fault_after_phase);
+    Result<void> set_header_flags_and_generator(std::uint32_t flags, const Blake3Hash& generator_bundle_hash);
     Result<std::vector<LoadedSegment>> read_all_live_segments_internal(bool preserve_unknown_safe_to_skip) const;
     Result<std::vector<std::uint8_t>> load_backing_bytes() const;
 
@@ -264,6 +307,29 @@ private:
     std::uint64_t next_record_seq_{1};
     std::uint64_t next_tx_seq_{1};
     std::vector<DirectoryEntryV2> directory_;
+
+    friend struct MigrationAccess;
+    friend Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path&, const std::filesystem::path&,
+                                                    const ParserLimits&);
 };
+
+struct MigrationReport {
+    std::filesystem::path source_v2_path;
+    std::filesystem::path output_v3_path;
+    WorldId world_id{};
+    std::uint32_t source_container_version{2};
+    std::uint32_t output_container_version{3};
+    std::uint32_t output_flags{0};
+    bool migrated_player_state{false};
+    Blake3Hash pinned_generator_bundle_hash{};
+    Blake3Hash pre_migration_checkpoint_hash{};
+    Blake3Hash post_migration_checkpoint_hash{};
+    Blake3Hash post_migration_authoritative_hash{};
+};
+
+// Non-destructive V2 -> V3 container migration (§16.1.3 #5): never overwrites source_v2_path in place.
+[[nodiscard]] Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_path,
+                                                       const std::filesystem::path& output_v3_path = {},
+                                                       const ParserLimits& limits = {});
 
 } // namespace islwe::persistence

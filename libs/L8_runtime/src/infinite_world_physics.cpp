@@ -103,8 +103,8 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.completed_melee_report.clear();
 
     // Reset authoritative millimetre character body on respawn
-    auth_char_body_.stamina_ms = 10'000;
-    auth_char_body_.pulmonary_o2_ms = 45'000;
+    auth_char_body_.stamina_ticks = 1'200'000;
+    auth_char_body_.pulmonary_o2_ticks = 5'400'000;
     auth_char_body_.silt_turbidity_q16 = 0;
     auth_char_body_.vel_mm_s = Vec3Mm{};
     auth_char_body_.mantling = false;
@@ -148,10 +148,10 @@ void InfiniteWorldStreamer::sync_authoritative_body_from_local(float lx_m, float
                                       static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vy) * 1000.0)),
                                       static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.vz) * 1000.0))};
     auth_char_body_.grounded = ctrl.grounded;
-    auth_char_body_.stamina_ms = std::clamp<std::int32_t>(
-        static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.stamina) * 100.0)), 0, 10'000);
-    auth_char_body_.pulmonary_o2_ms = std::clamp<std::int32_t>(
-        static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.breath_o2_s) * 1000.0)), 0, 45'000);
+    auth_char_body_.stamina_ticks = std::clamp<std::int32_t>(
+        static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.stamina) * 12000.0)), 0, 1'200'000);
+    auth_char_body_.pulmonary_o2_ticks = std::clamp<std::int32_t>(
+        static_cast<std::int32_t>(std::llround(static_cast<double>(ctrl.breath_o2_s) * 120000.0)), 0, 5'400'000);
     auth_char_body_.mantling = false;
     auth_char_body_.mode = ctrl.free_fly ? physics::LocomotionMode::Fly : physics::LocomotionMode::Stand;
     last_synced_auth_feet_mm_ = in_feet_mm;
@@ -193,17 +193,19 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // Advance authoritative Windup -> ActiveArc -> Recovery combat clock driven by Omega.now (§12.2, AP5-B7)
     const std::int32_t dt_ms = std::clamp(static_cast<std::int32_t>(std::lround(dt * 1000.0f)), 1, 50);
     if (attached_world_ != nullptr) {
-        ctrl.combat_clock_ms = attached_world_->Omega.now.ticks;
+        ctrl.combat_clock_ms = attached_world_->Omega.now.ticks / kTicksPerMillisecond;
     } else {
         ctrl.combat_clock_ms += dt_ms;
     }
-    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, false);
+    const WorldTime combat_now{attached_world_ ? attached_world_->Omega.now.ticks
+                                               : (ctrl.combat_clock_ms * kTicksPerMillisecond)};
+    physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, false);
     if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Idle && ctrl.queued_melee_swing) {
         ctrl.queued_melee_swing = false;
         ctrl.hammer_swing_phase = 1.0f;
         ctrl.pending_melee_strike = true;
         ctrl.pending_strike_hit_delivered = false;
-        physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, WorldTime{ctrl.combat_clock_ms}, true);
+        physics::PhysicsWorld::step_combat_swing(ctrl.hammer_combat_state, combat_now, true);
     }
     if (ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc && ctrl.pending_melee_strike &&
         !ctrl.pending_strike_hit_delivered) {
@@ -326,7 +328,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     // Measure facing wall slope for rough-rock climbing (Mohs >= 3.0 && slope in [65..92] deg)
     std::int32_t wall_slope_deg = 0;
     const float d_ahead = eval_local_collision_sdf(fx_pre + ux_w * 0.60f, fy_pre + 1.0f, fz_pre + uz_w * 0.60f);
-    if (d_ahead > -0.45f) {
+    if (d_ahead < 0.45f) {
         const auto wn = eval_local_collision_grad(fx_pre + ux_w * 0.60f, fy_pre + 1.0f, fz_pre + uz_w * 0.60f);
         const float horiz_n = det_hypot_f(wn[0], wn[2]);
         const float slope_rad = det_atan2_f(horiz_n, wn[1]);
@@ -356,7 +358,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.rock_mohs_q16 = generation::geology::rock_unit_by_id(cp->geo.rock_id).mohs_q16;
     eprobe.wall_slope_deg = wall_slope_deg;
     eprobe.over_sediment_floor = cp->has_water;
-    eprobe.body_temp_mC = ctrl.body_temp_uC / 1000;
+    eprobe.body_temp_mK = (ctrl.body_temp_uC / 1000) + 273'150;
     eprobe.enable_silt_out = attached_world_ ? attached_world_->Omega.rules.gameplay.enable_silt_out : true;
 
     // Sample air-bell / chamber O2 directly from authoritative Hcal (SpatialGasGrid at R4, else HydroChamberNode)
@@ -380,7 +382,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         }
     }
     const bool head_in_air_bell = cp->has_water &&
-                                  eval_local_sdf(fx_pre, fy_pre + ctrl.eye_height_m + 0.18f, fz_pre) < -0.22f &&
+                                  eval_local_sdf(fx_pre, fy_pre + ctrl.eye_height_m + 0.18f, fz_pre) > 0.22f &&
                                   (fy_pre + ctrl.eye_height_m >= local_wy - 0.05f);
     eprobe.in_sealed_air_bell = head_in_air_bell;
     eprobe.air_bell_o2_permille = ch_o2_permille;
@@ -419,8 +421,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     const bool deep_water = (water_depth_pre_mm > 1150LL);
     const bool want_climb_now =
         (eprobe.near_ladder_or_rope && !deep_water && (wish_len > 0.1f || jump || std::fabs(fly_y) > 0.1f)) ||
-        (!deep_water && jump && d_ahead > -0.45f && wall_slope_deg >= 65 && wall_slope_deg <= 92 &&
-         eprobe.rock_mohs_q16 >= 196'608LL && auth_char_body_.stamina_ms > 0);
+        (!deep_water && jump && d_ahead < 0.45f && wall_slope_deg >= 65 && wall_slope_deg <= 92 &&
+         eprobe.rock_mohs_q16 >= 196'608LL && auth_char_body_.stamina_ticks > 0);
     const bool want_dive_now =
         deep_water && (crouch || crawl || fly_y < -0.1f || (wish_len > 0.1f && look_pitch_rad < -0.35f) ||
                        (auth_char_body_.mode == physics::LocomotionMode::SubmergedDive && !jump && fly_y <= 0.05f &&
@@ -465,7 +467,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     auto auth_sdf = [&](Vec3Mm p_mm) -> std::int64_t {
         std::uint16_t m = 0u;
         const std::int64_t d_mm = eval_collision_sdf_mm(p_mm, &m, nullptr);
-        if (d_mm >= 0LL) last_floor_mat = m;
+        if (d_mm <= 0LL) last_floor_mat = m;
         return d_mm;
     };
     physics::PhysicsWorld::move_character(auth_char_body_, minp, eprobe, auth_sdf, dt_ms);
@@ -476,16 +478,16 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         const std::int64_t mid_y_mm = auth_char_body_.pos.y_mm + (auth_char_body_.height_mm / 2LL);
         const Vec3Mm mid_p{auth_char_body_.pos.x_mm, mid_y_mm, auth_char_body_.pos.z_mm};
         const std::int64_t d_lat_mm = auth_sdf(mid_p);
-        if (d_lat_mm > -rad_mm) {
+        if (d_lat_mm < rad_mm) {
             constexpr std::int64_t kEpsMm = 70LL;
-            const std::int64_t nx_mm = -(auth_sdf(Vec3Mm{mid_p.x + kEpsMm, mid_p.y, mid_p.z}) -
-                                         auth_sdf(Vec3Mm{mid_p.x - kEpsMm, mid_p.y, mid_p.z}));
-            const std::int64_t nz_mm = -(auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z + kEpsMm}) -
-                                         auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z - kEpsMm}));
+            const std::int64_t nx_mm = auth_sdf(Vec3Mm{mid_p.x + kEpsMm, mid_p.y, mid_p.z}) -
+                                       auth_sdf(Vec3Mm{mid_p.x - kEpsMm, mid_p.y, mid_p.z});
+            const std::int64_t nz_mm = auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z + kEpsMm}) -
+                                       auth_sdf(Vec3Mm{mid_p.x, mid_p.y, mid_p.z - kEpsMm});
             const std::uint64_t nh2 = static_cast<std::uint64_t>(nx_mm * nx_mm + nz_mm * nz_mm);
             const std::int64_t nh_mm = static_cast<std::int64_t>(isqrt64(nh2));
             if (nh_mm > 21LL) { // > 0.15 * (2 * 70 mm)
-                const std::int64_t pen_mm = d_lat_mm + rad_mm;
+                const std::int64_t pen_mm = rad_mm - d_lat_mm;
                 auth_char_body_.pos.x_mm += (nx_mm * pen_mm) / nh_mm;
                 auth_char_body_.pos.z_mm += (nz_mm * pen_mm) / nh_mm;
             }
@@ -509,8 +511,8 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                      auth_char_body_.mode == physics::LocomotionMode::SubmergedDive);
     ctrl.diving = (auth_char_body_.mode == physics::LocomotionMode::SubmergedDive);
     ctrl.footstep_db = auth_char_body_.footstep_db;
-    ctrl.stamina = static_cast<float>(auth_char_body_.stamina_ms) * 0.01f;
-    ctrl.breath_o2_s = static_cast<float>(auth_char_body_.pulmonary_o2_ms) * 0.001f;
+    ctrl.stamina = static_cast<float>(auth_char_body_.stamina_ticks) / 12000.0f;
+    ctrl.breath_o2_s = static_cast<float>(auth_char_body_.pulmonary_o2_ticks) / 120000.0f;
 
     // Smooth camera eye height toward authoritative eye_offset_mm
     const float target_eye = static_cast<float>(auth_char_body_.eye_offset_mm) * 0.001f;
@@ -547,7 +549,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     }
 
     // Drowning hypoxia when pulmonary O2 reaches 0 during SubmergedDive
-    if (ctrl.diving && auth_char_body_.pulmonary_o2_ms <= 0) {
+    if (ctrl.diving && auth_char_body_.pulmonary_o2_ticks <= 0) {
         apply_player_damage(ctrl, 18.0f * dt, "Submerged siphon drowning");
     }
 
@@ -777,7 +779,7 @@ std::uint32_t InfiniteWorldStreamer::insert_explored_node(Vec3Mm pos_mm, bool cl
             const Vec3Mm sample_mm{pos_mm.x + static_cast<std::int64_t>(std::llround(dx * t)),
                                    pos_mm.y + static_cast<std::int64_t>(std::llround(dy * t)) + 220LL,
                                    pos_mm.z + static_cast<std::int64_t>(std::llround(dz * t))};
-            if (eval_world_sdf_global_mm(sample_mm) >= -140.0f * 0.001f) {
+            if (eval_world_sdf_global_mm(sample_mm) <= 140.0f * 0.001f) {
                 clear_los = false;
                 break;
             }
@@ -788,7 +790,7 @@ std::uint32_t InfiniteWorldStreamer::insert_explored_node(Vec3Mm pos_mm, bool cl
             const Vec3Mm mid_mm{(pos_mm.x + b.x) / 2, (pos_mm.y + b.y) / 2, (pos_mm.z + b.z) / 2};
             bool has_floor = false;
             for (std::int64_t drop_mm = 250; drop_mm <= 1650; drop_mm += 350) {
-                if (eval_world_sdf_global_mm(Vec3Mm{mid_mm.x, mid_mm.y - drop_mm, mid_mm.z}) >= -0.05f) {
+                if (eval_world_sdf_global_mm(Vec3Mm{mid_mm.x, mid_mm.y - drop_mm, mid_mm.z}) <= 0.05f) {
                     has_floor = true;
                     break;
                 }
@@ -847,8 +849,8 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
         for (float dist : {2.5f, max_sight_m}) {
             if (dist > max_sight_m + 0.01f) continue;
             // Verify clear visual line-of-sight from player's eyes.
-            if (eval_local_sdf(lx_m + rx * (dist * 0.5f), ly_m - 0.25f, lz_m + rz * (dist * 0.5f)) >= -0.18f) break;
-            if (eval_local_sdf(lx_m + rx * dist, ly_m - 0.25f, lz_m + rz * dist) >= -0.22f) break;
+            if (eval_local_sdf(lx_m + rx * (dist * 0.5f), ly_m - 0.25f, lz_m + rz * (dist * 0.5f)) <= 0.18f) break;
+            if (eval_local_sdf(lx_m + rx * dist, ly_m - 0.25f, lz_m + rz * dist) <= 0.22f) break;
 
             // Find observed walkable floor directly beneath the visible point
             const float tx = lx_m + rx * dist;
@@ -856,7 +858,7 @@ void InfiniteWorldStreamer::record_player_exploration(float lx_m, float ly_m, fl
             for (int step = 0; step <= 11; ++step) {
                 const float y_probe = (fy + 1.1f) - static_cast<float>(step) * 0.25f;
                 if (y_probe < fy - 1.6f) break;
-                if (eval_local_sdf(tx, y_probe, tz) >= 0.0f && eval_local_sdf(tx, y_probe + 0.55f, tz) < -0.28f) {
+                if (eval_local_sdf(tx, y_probe, tz) <= 0.0f && eval_local_sdf(tx, y_probe + 0.55f, tz) > 0.28f) {
                     const Vec3Mm obs_mm{
                         origin_chunk_.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(tx * 1000.0)),
                         origin_chunk_.y * kChunkExtentMm +
@@ -1070,8 +1072,8 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                 const Vec3Mm m{a.x + static_cast<std::int64_t>(std::llround(static_cast<double>(b.x - a.x) * t)),
                                a.y + static_cast<std::int64_t>(std::llround(static_cast<double>(b.y - a.y) * t)),
                                a.z + static_cast<std::int64_t>(std::llround(static_cast<double>(b.z - a.z) * t))};
-                if (eval_world_sdf_global_mm(Vec3Mm{m.x, m.y + 200LL, m.z}) >= -0.18f ||
-                    eval_world_sdf_global_mm(Vec3Mm{m.x, m.y - 950LL, m.z}) < -0.35f) {
+                if (eval_world_sdf_global_mm(Vec3Mm{m.x, m.y + 200LL, m.z}) <= 0.18f ||
+                    eval_world_sdf_global_mm(Vec3Mm{m.x, m.y - 950LL, m.z}) > 0.35f) {
                     ok = false;
                     break;
                 }

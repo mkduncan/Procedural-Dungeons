@@ -197,13 +197,12 @@ std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
     return total;
 }
 
-void step_hydrology(world::World& w, std::int32_t dt_ms) {
-    if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
+void step_hydrology(world::World& w, std::int32_t dt_ticks) {
+    if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
 
-    // 1. Update Boyle's-law sealed air-bell pressures & settle suspended underwater silt over 25,000 ticks (AP4-B3,
-    // AP5-A1)
+    // 1. Update Boyle's-law sealed air-bell pressures & settle suspended underwater silt over 3,000,000 ticks (25 s)
     const std::int32_t silt_settle = static_cast<std::int32_t>(
-        std::max<std::int64_t>(1LL, (121'242LL * static_cast<std::int64_t>(dt_ms) + 12'500LL) / 25'000LL));
+        std::max<std::int64_t>(1LL, (121'242LL * static_cast<std::int64_t>(dt_ticks) + 1'500'000LL) / 3'000'000LL));
     for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
         auto& ch = w.Hcal.chambers[ci];
         update_sealed_air_bell_pressure(w, ci, ch);
@@ -263,7 +262,7 @@ void step_hydrology(world::World& w, std::int32_t dt_ms) {
         }
         }
 
-        std::int64_t transfer_mL = (q_rate * static_cast<std::int64_t>(dt_ms)) / 1000LL;
+        std::int64_t transfer_mL = (q_rate * static_cast<std::int64_t>(dt_ticks)) / kWorldTicksPerSecond;
         // Clamp to exact physical bounds (prevent overshoot past head equilibrium or capacity)
         const std::int64_t max_room = std::max<std::int64_t>(0LL, recv.capacity_mL - recv.water_mL);
         transfer_mL =
@@ -412,8 +411,9 @@ Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid, int cell_x
     return Vec3Mm{scale_axis(dv_x), scale_axis(dv_y), scale_axis(dv_z)};
 }
 
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
-    if (dt_ms <= 0 || w.Hcal.surge_grids.empty()) return;
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    if (dt_ticks <= 0 || w.Hcal.surge_grids.empty()) return;
+    const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
 
     // Parallel Jacobi snapshot across all resident surge grids: workers read strictly from immutable
     // grid snapshots and emit per-grid delta/spill buffers merged in canonical sorted ChunkCoord3D order
@@ -467,8 +467,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                 const std::int64_t wave_c_mm_s =
                     static_cast<std::int64_t>(isqrt64(9810ull * static_cast<std::uint64_t>(depth_mm)));
                 // Max pipe outflow per step bounded by shallow-water wave transport (c * h * dx * dt)
-                const std::int64_t cfl_pipe_mL =
-                    std::max<std::int64_t>(1LL, (wave_c_mm_s * depth_mm * static_cast<std::int64_t>(dt_ms)) / 1000LL);
+                const std::int64_t cfl_pipe_mL = std::max<std::int64_t>(
+                    1LL, (wave_c_mm_s * depth_mm * static_cast<std::int64_t>(dt_ticks)) / kWorldTicksPerSecond);
 
                 struct NeighborTarget {
                     ChunkCoord3D target_cc{};
@@ -514,7 +514,8 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs
                     const std::int64_t dh_mm = h_self - h_nb;
                     const std::int64_t decayed =
                         (static_cast<std::int64_t>(std::max<std::int32_t>(0, prev_flux_mL)) * damp_permille) / 1000LL;
-                    const std::int64_t accel = (dh_mm * wave_c_mm_s * static_cast<std::int64_t>(dt_ms)) / 4096LL;
+                    const std::int64_t accel =
+                        (dh_mm * wave_c_mm_s * static_cast<std::int64_t>(dt_ticks)) / (4096LL * kTicksPerMillisecond);
                     nt.raw_out_mL = std::clamp<std::int64_t>(decayed + accel, 0LL, cfl_pipe_mL);
                     return nt;
                 };
@@ -670,8 +671,9 @@ std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) n
     return tot + total_spatial_gas_umol(w, sp);
 }
 
-void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
-    if (dt_ms <= 0 || w.Hcal.gas_grids.empty()) return;
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    if (dt_ticks <= 0 || w.Hcal.gas_grids.empty()) return;
+    const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
 
     std::vector<ChunkCoord3D> keys;
     std::vector<world::SpatialGasGrid*> grids;
@@ -857,8 +859,8 @@ SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, flo
     return evaluate_safety_lamp(tmp, static_cast<std::uint8_t>(cy));
 }
 
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
-    if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
     const std::size_t n = w.Hcal.chambers.size();
     struct AmdMark {
         bool reacted{false};
@@ -893,13 +895,16 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
             return;
         }
 
-        // Pyrite oxidation lowers pH_q8 linearly with dt_ms (exact step-size invariance: 20x50ms == 1x1000ms, AP4-E9)
+        // Pyrite oxidation lowers pH_q8 linearly with dt_ticks (exact step-size invariance: 20x6000 == 1x120000,
+        // AP4-E9)
         const std::int32_t target_pH_q8 = ch.exposes_sulfide ? 640 : 960; // 2.50 vs 3.75
         if (ch.pH_q8 > target_pH_q8) {
-            const std::int32_t drop = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 40LL) / 1000LL);
+            const std::int32_t drop =
+                static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ticks) * 40LL) / kWorldTicksPerSecond);
             ch.pH_q8 = std::max(target_pH_q8, ch.pH_q8 - drop);
         }
-        const std::int32_t heat_inc = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 20LL) / 1000LL);
+        const std::int32_t heat_inc =
+            static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ticks) * 20LL) / kWorldTicksPerSecond);
         ch.temperature_mK = std::min<std::int32_t>(330'000, ch.temperature_mK + heat_inc);
         marks[i] = AmdMark{true, true, ch.pH_q8 < 1152, ch.chunk};
     };
@@ -911,9 +916,10 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* job
             eval_ch(i);
     }
 
-    const std::int32_t base_corr = static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ms) * 20LL) / 1000LL);
-    const std::uint32_t ochre_inc =
-        static_cast<std::uint32_t>(std::max<std::int64_t>(0LL, (static_cast<std::int64_t>(dt_ms) * 5120LL) / 1000LL));
+    const std::int32_t base_corr =
+        static_cast<std::int32_t>((static_cast<std::int64_t>(dt_ticks) * 20LL) / kWorldTicksPerSecond);
+    const std::uint32_t ochre_inc = static_cast<std::uint32_t>(
+        std::max<std::int64_t>(0LL, (static_cast<std::int64_t>(dt_ticks) * 5120LL) / kWorldTicksPerSecond));
     const std::int32_t bolt_decay = std::max<std::int32_t>(0, base_corr * 2);
     for (std::size_t i = 0; i < n; ++i) {
         if (marks[i].reacted && ochre_inc > 0u) {
@@ -984,9 +990,10 @@ std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D obser
     return 0;
 }
 
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs) {
-    if (dt_ms <= 0 || w.Hcal.chambers.empty()) return;
-    w.Hcal.barometric_phase_ticks += dt_ms;
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+    w.Hcal.barometric_phase_ticks += dt_ticks;
+    const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
 
     // 0. Ensure any residual gas in R4-promoted chambers is flushed into their active SpatialGasGrid
     // so chamber gas and spatial grid gas never split into separate pools.
@@ -1006,7 +1013,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         auto& ch = w.Hcal.chambers[ci];
         // Desorb CH4 firedamp in coal-measure chambers into Zone 2, scaled by gameplay.gas_emission_scale_u16 (AP1-C3)
         if (ch.exposes_coal && gas_scale > 0) {
-            const std::int64_t emit = (static_cast<std::int64_t>(dt_ms) * 8LL * gas_scale) / 32768LL;
+            const std::int64_t emit =
+                (static_cast<std::int64_t>(dt_ticks) * 8LL * gas_scale) / (32768LL * kTicksPerMillisecond);
             if (emit > 0) {
                 ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CH4)] += emit;
             }
@@ -1014,7 +1022,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
         // Gentle scent decay over time
         if (ch.scent_intensity_q16 > 0) {
             const std::int32_t decay = static_cast<std::int32_t>(
-                std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(ch.scent_intensity_q16) * dt_ms) / 120'000LL));
+                std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(ch.scent_intensity_q16) * dt_ticks) /
+                                                (120'000LL * kTicksPerMillisecond)));
             ch.scent_intensity_q16 = std::max<std::int32_t>(0, ch.scent_intensity_q16 - decay);
         }
 
@@ -1067,7 +1076,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
     }
 
     // 2. Barometric tide (surface-linked chambers only) & antisymmetric thermal chimney-effect wind (§9.1, AP4-B6)
-    const std::int64_t baro_sin = math::sin_q16((w.Hcal.barometric_phase_ticks / 100LL) % math::kTwoPiQ16);
+    const std::int64_t baro_sin =
+        math::sin_q16(floor_mod(floor_div(w.Hcal.barometric_phase_ticks, 12'000LL), math::kTwoPiQ16));
     const std::int64_t baro_Pa = math::mul_q16(baro_sin, 180LL);
 
     for (auto& edge : w.Hcal.conduits) {
@@ -1105,7 +1115,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
             world::SpatialGasGrid* g_donor = (q_air > 0) ? ga : gb;
             world::SpatialGasGrid* g_recv = (q_air > 0) ? gb : ga;
             const std::int64_t abs_q = (q_air > 0) ? q_air : -q_air;
-            const std::int64_t air_vol_mL = (abs_q * static_cast<std::int64_t>(dt_ms)) / 1000LL;
+            const std::int64_t air_vol_mL = (abs_q * static_cast<std::int64_t>(dt_ticks)) / kWorldTicksPerSecond;
             const std::int64_t donor_gas_vol_mL = std::max<std::int64_t>(10'000LL, donor.capacity_mL - donor.water_mL);
             const std::int64_t adv_ppm =
                 std::clamp<std::int64_t>((air_vol_mL * 1'000'000LL) / donor_gas_vol_mL, 0LL, 250'000LL);
@@ -1133,7 +1143,8 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSyst
             }
             // Advect olfaction scent plume strictly downwind along conduit air flux (§11.4, AP4-C6)
             if (donor.scent_intensity_q16 > 64) {
-                const std::int64_t scent_frac_bp = std::clamp<std::int64_t>((abs_q * dt_ms) / 4'000LL, 250LL, 5'000LL);
+                const std::int64_t scent_frac_bp =
+                    std::clamp<std::int64_t>((abs_q * dt_ticks) / (4'000LL * kTicksPerMillisecond), 250LL, 5'000LL);
                 const std::int32_t sent = static_cast<std::int32_t>(
                     (static_cast<std::int64_t>(donor.scent_intensity_q16) * scent_frac_bp) / 10'000LL);
                 if (sent > 0) {
@@ -1252,9 +1263,9 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
     return r;
 }
 
-FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks) {
     FireStepReport rep{};
-    if (dt_ms <= 0) return rep;
+    if (dt_ticks <= 0) return rep;
 
     for (auto& fire : w.Rho.fires) {
         if (!fire.active || fire.chamber_index >= w.Hcal.chambers.size()) continue;
@@ -1355,14 +1366,15 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         // Standard stoichiometric combustion (2.7: realistic rates by source intensity;
         // shielded safety lamps and contained iron floor braziers < 900,000 mK do NOT strip ceiling timber shoring!)
         const bool is_uncontrolled_blaze = (!fire.shielded_safety_lamp && fire.temperature_mK >= 900'000);
-        const std::int64_t burn_g = std::min<std::int64_t>(fire.fuel_g, std::max<std::int64_t>(1LL, dt_ms / 50));
+        const std::int64_t burn_g =
+            std::min<std::int64_t>(fire.fuel_g, std::max<std::int64_t>(1LL, dt_ticks / kEnvStepTicks20Hz));
         fire.fuel_g -= burn_g;
         const std::int64_t o2_demand_umol =
             fire.shielded_safety_lamp
-                ? std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 120LL) / 50LL)
-                : (is_uncontrolled_blaze
-                       ? (burn_g * 30'000LL)
-                       : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ms) * 1'500LL) / 50LL));
+                ? std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ticks) * 120LL) / kEnvStepTicks20Hz)
+                : (is_uncontrolled_blaze ? (burn_g * 30'000LL)
+                                         : std::max<std::int64_t>(1LL, (static_cast<std::int64_t>(dt_ticks) * 1'500LL) /
+                                                                           kEnvStepTicks20Hz));
         const std::int64_t o2_burn_umol = std::min<std::int64_t>(o2_avail, o2_demand_umol);
         add_zone_species(world::GasSpecies::O2, -o2_burn_umol);
         add_zone_species(world::GasSpecies::CO2, (o2_burn_umol * 90) / 100);
@@ -1370,9 +1382,10 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms) {
         add_zone_species(world::GasSpecies::SmokeSpores, (o2_burn_umol * 2) / 100);
         const std::int32_t heat_add = is_uncontrolled_blaze ? static_cast<std::int32_t>(burn_g * 80) : 2;
         ch.temperature_mK = std::min<std::int32_t>(950'000, ch.temperature_mK + heat_add);
-        // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§9.3.1, AP4-A4, 2.7)
+        // Uncontrolled mine fires / flares (>= 900 K) gradually burn overhead oak timber shoring (§9.2.1, AP4-A4, 2.7)
         if (is_uncontrolled_blaze) {
-            const std::int32_t burn_shoring_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ms / 25));
+            const std::int32_t burn_shoring_mm =
+                static_cast<std::int32_t>(std::max<std::int64_t>(1LL, dt_ticks / 3'000LL));
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == ch.chunk && !sp.collapsed && sp.shoring_support_mm > 0) {
                     sp.shoring_support_mm = std::max<std::int32_t>(0, sp.shoring_support_mm - burn_shoring_mm);

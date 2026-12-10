@@ -7,3 +7,7 @@
 # Script line endings
 *.sh text eol=lf
 *.cmd text eol=crlf
+
+# Binary save containers and vendored third-party trees
+*.islwe binary
+third_party/vendor/** -text

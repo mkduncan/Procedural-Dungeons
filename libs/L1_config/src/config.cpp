@@ -17,15 +17,15 @@ struct PresetDef {
 const std::array<PresetDef, 5>& presets_table() {
     static const std::array<PresetDef, 5> kTable = {
         {{"default", IdentityConfig{"default", 2, 250, 0, 32768, 32768},
-          GameplayConfig{50, 32768, 32768, 32768, true, true, true}},
+          GameplayConfig{6'000, 32768, 32768, 32768, true, true, true}},
          {"hardcore_karst", IdentityConfig{"hardcore_karst", 2, 350, 4, 49152, 28672},
-          GameplayConfig{50, 49152, 45056, 45056, true, true, true}},
+          GameplayConfig{6'000, 49152, 45056, 45056, true, true, true}},
          {"abyssal_expedition", IdentityConfig{"abyssal_expedition", 2, 450, 12, 36864, 49152},
-          GameplayConfig{50, 40960, 40960, 49152, true, true, true}},
+          GameplayConfig{6'000, 40960, 40960, 49152, true, true, true}},
          {"peaceful_survey", IdentityConfig{"peaceful_survey", 2, 180, -4, 32768, 36864},
-          GameplayConfig{50, 12288, 16384, 16384, false, true, true}},
+          GameplayConfig{6'000, 12288, 16384, 16384, false, true, true}},
          {"determinism_reference", IdentityConfig{"determinism_reference", 2, 200, 0, 32768, 32768},
-          GameplayConfig{50, 32768, 32768, 32768, true, true, true}}}};
+          GameplayConfig{6'000, 32768, 32768, 32768, true, true, true}}}};
     return kTable;
 }
 
@@ -61,8 +61,8 @@ Result<RuleStack> resolve_rule_stack(std::string_view preset_id, const Seed128& 
             return s;
         }
     }
-    return std::unexpected(Error{FailureKind::InputValidationFailure, "Unknown rule preset: " + std::string(preset_id),
-                                 "resolve_rule_stack"});
+    return std::unexpected(
+        Error{FailureKind::InputValidation, "resolve_rule_stack", "Unknown rule preset: " + std::string(preset_id)});
 }
 
 Blake3Hash compute_identity_hash(const RuleStack& stack) {
@@ -81,7 +81,7 @@ Blake3Hash compute_gameplay_hash(const RuleStack& stack) {
     const Blake3Hash id_hash = compute_identity_hash(stack);
     JsonValue j = JsonValue::object();
     j["identity_hash"] = hex_encode(id_hash);
-    j["fixed_step_ms"] = static_cast<std::int64_t>(stack.gameplay.fixed_step_ms);
+    j["fixed_step_ticks"] = static_cast<std::int64_t>(stack.gameplay.fixed_step_ticks);
     j["hazard_lethality_u16"] = static_cast<std::int64_t>(stack.gameplay.hazard_lethality_u16);
     j["gas_emission_scale_u16"] = static_cast<std::int64_t>(stack.gameplay.gas_emission_scale_u16);
     j["seismic_rate_u16"] = static_cast<std::int64_t>(stack.gameplay.seismic_rate_u16);
@@ -176,9 +176,8 @@ Result<QualityTier> parse_quality_tier(std::string_view name) {
     if (lower == "medium" || lower == "med" || lower == "1") return QualityTier::Medium;
     if (lower == "high" || lower == "2") return QualityTier::High;
     if (lower == "ultra" || lower == "3") return QualityTier::Ultra;
-    return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                 "Invalid quality tier (expected low|medium|high|ultra): '" + std::string(name) + "'",
-                                 "parse_quality_tier"});
+    return std::unexpected(Error{FailureKind::InputValidation, "parse_quality_tier",
+                                 "Invalid quality tier (expected low|medium|high|ultra): '" + std::string(name) + "'"});
 }
 
 bool is_supported_locale(std::string_view locale) noexcept {
@@ -246,8 +245,8 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
     auto parsed = parse_json(json_text);
     if (!parsed) return std::unexpected(parsed.error());
     if (!parsed->is_object()) {
-        return std::unexpected(Error{FailureKind::SchemaFailure, "InputBindings JSON root must be an object",
-                                     "parse_input_bindings_json"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "parse_input_bindings_json",
+                                     "InputBindings JSON root must be an object"});
     }
     const auto& obj = parsed->as_object();
     InputBindings b{};
@@ -379,9 +378,8 @@ Result<InputBindings> parse_input_bindings_json(std::string_view json_text) {
         !read_key("pad_btn_north", b.pad_btn_north) || !read_key("pad_btn_rb", b.pad_btn_rb) ||
         !read_key("pad_btn_lb", b.pad_btn_lb) || !read_key("pad_trigger_rt", b.pad_trigger_rt) ||
         !read_key("pad_trigger_lt", b.pad_trigger_lt)) {
-        return std::unexpected(Error{FailureKind::InputValidationFailure,
-                                     "Invalid virtual key or button binding in InputBindings JSON",
-                                     "parse_input_bindings_json"});
+        return std::unexpected(Error{FailureKind::InputValidation, "parse_input_bindings_json",
+                                     "Invalid virtual key or button binding in InputBindings JSON"});
     }
 
     if (obj.count("mouse_sensitivity_q8") && obj.at("mouse_sensitivity_q8").is_int()) {
@@ -447,9 +445,13 @@ Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_t
     get_i("identity.ore_richness_u16", v, 0, 65535);
     stack.identity.ore_richness_u16 = static_cast<std::uint16_t>(v);
 
-    v = stack.gameplay.fixed_step_ms;
-    get_i("gameplay.fixed_step_ms", v, 10, 1000);
-    stack.gameplay.fixed_step_ms = static_cast<std::uint32_t>(v);
+    if (auto it = tbl.find("gameplay.fixed_step_ticks"); it != tbl.end() && it->second.is_int()) {
+        stack.gameplay.fixed_step_ticks =
+            static_cast<std::uint32_t>(std::clamp<std::int64_t>(it->second.as_int(), 120, 120'000));
+    } else if (auto ms_it = tbl.find("gameplay.fixed_step_ms"); ms_it != tbl.end() && ms_it->second.is_int()) {
+        stack.gameplay.fixed_step_ticks =
+            static_cast<std::uint32_t>(std::clamp<std::int64_t>(ms_it->second.as_int(), 10, 1000) * 120LL);
+    }
     v = stack.gameplay.hazard_lethality_u16;
     get_i("gameplay.hazard_lethality_u16", v, 0, 65535);
     stack.gameplay.hazard_lethality_u16 = static_cast<std::uint16_t>(v);

@@ -60,8 +60,8 @@ int run_smoke(std::uint32_t threads) {
     for (auto v : job_vals)
         job_sum += v;
 
-    simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, 50);
-    clock.advance_real_time(w, 1000); // 20 authoritative ticks
+    simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
+    clock.advance_real_time(w, 120'000); // 20 authoritative ticks (1.0 s at 120 kHz)
 
     runtime::InfiniteWorldStreamer streamer(seed, threads);
     float lx = 16.384f, ly = 12.32f, lz = 16.384f;
@@ -118,7 +118,7 @@ int run_slice(const tools::CliArgs& args) {
             const Vec3Mm pt{c.x * kChunkExtentMm + static_cast<std::int64_t>(gx * 2048 + 1024), slice_y_mm,
                             c.z * kChunkExtentMm + static_cast<std::int64_t>(gz * 2048 + 1024)};
             const float d = streamer.eval_world_sdf_mm(pt, nb, nullptr);
-            if (d < 0.0f) {
+            if (d > 0.0f) {
                 if (plan->has_water && slice_y_mm <= water_y_mm) {
                     row[static_cast<std::size_t>(gx)] = '~';
                     ++water_cells;
@@ -205,7 +205,7 @@ int run_determinism_check(const tools::CliArgs& args, std::uint32_t threads) {
         JobSystem js(std::max(1u, worker_threads));
         JobSystem* sim_pool = (worker_threads > 1u) ? &js : nullptr;
         for (int i = 0; i < 40; ++i)
-            simulation::step_world_tick(w, 50, sim_pool);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz, sim_pool);
 
         runtime::InfiniteWorldStreamer streamer(seed, 0u);
         std::array<Blake3Hash, 4> mesh_hashes{};
@@ -346,7 +346,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
             streamer.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, nullptr, 0.0f);
 
             const std::uint64_t t0 = platform::Platform::monotonic_time_us();
-            simulation::step_world_tick(w, 50, &sim_jobs);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz, &sim_jobs);
             const std::uint64_t t1 = platform::Platform::monotonic_time_us();
             total_sim_us += (t1 >= t0) ? (t1 - t0) : 0u;
             (void)audio_dev.pump(50000u); // Advance 50 ms on real 48 kHz silent audio clock (AP8-A6)

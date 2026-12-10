@@ -125,6 +125,12 @@ inline constexpr std::int64_t kCordicAtanQ16[16] = {51472, 30386, 16055, 8150, 4
     return exp2_q16(mul_q16(x_q16, 94548LL)); // log2(e) * 65536 = 94548
 }
 
+// Octave-continuous sigmoid in [0, 65535] (§3.3)
+[[nodiscard]] constexpr std::uint16_t sigmoid_u16(std::int64_t z_q16) noexcept {
+    const std::int64_t e_neg = exp_q16(-std::clamp<std::int64_t>(z_q16, -524288LL, 524288LL));
+    return static_cast<std::uint16_t>(std::clamp<std::int64_t>((65535LL * 65536LL) / (65536LL + e_neg), 0LL, 65535LL));
+}
+
 // Single-formula canonical Bernoulli (§3.4.3)
 [[nodiscard]] constexpr bool bernoulli(UnitRatioU16 p, const std::array<std::uint32_t, 4>& block) noexcept {
     return bernoulli_raw(p.raw, block);

@@ -27,8 +27,8 @@ struct FireStepReport {
 // Total conserved liquid water across all HydroGraph chambers + active FlashFloodGrids (exact mL)
 [[nodiscard]] std::int64_t total_hydro_water_mL(const world::World& w) noexcept;
 
-// Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1)
-void step_hydrology(world::World& w, std::int32_t dt_ms);
+// Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1, 120 kHz ticks)
+void step_hydrology(world::World& w, std::int32_t dt_ticks);
 
 // Injects conserved water volume from chamber into chunk-local 32x32 FlashFloodGrid (§8.1)
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
@@ -48,7 +48,7 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D c
                                                  std::int32_t cross_section_cm2 = 5000) noexcept;
 
 // Steps coupled multi-chunk 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
 
 // Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§9.1)
 world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk,
@@ -62,18 +62,18 @@ world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chu
 [[nodiscard]] std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) noexcept;
 
 // Steps all active 16x3x16 spatial 3D gas advection-diffusion grids with exact 1 umol conservation (§9.1)
-void step_spatial_gas_grids(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
 
 // Samples safety-lamp diagnostics at local chunk coordinates (x_m, z_m in [0, 32.768), zone in {0,1,2})
 [[nodiscard]] SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, float local_x_m,
                                                         std::uint8_t gas_zone, float local_z_m) noexcept;
 
 // Exothermic pyrite Acid Mine Drainage: pH drop, yellowboy ochre crust, 6x iron corrosion (§8.1)
-void step_acid_mine_drainage(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
 
 // 3-Zone vertical buoyancy stratification + barometric/chimney wind + Reynolds/Richardson mixing & scent advection
 // (§9.1)
-void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ms, JobSystem* jobs = nullptr);
+void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
 
 // Injects an olfaction scent plume into a chamber for downwind conduit advection (§11.4, AP4-C6)
 void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t intensity_q16);
@@ -86,7 +86,7 @@ void inject_chamber_scent(world::World& w, ChunkCoord3D chunk, std::int32_t inte
 [[nodiscard]] SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber,
                                                      std::uint8_t gas_zone) noexcept;
 
-// Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§9.1)
-FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ms);
+// Stoichiometric fire + 5%-15% LEL-UEL firedamp deflagration (§9.1, §9.2.1, 120 kHz ticks)
+FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks);
 
 } // namespace islwe::simulation

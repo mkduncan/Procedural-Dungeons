@@ -80,6 +80,8 @@ def main() -> int:
     checked_auth = 0
 
     for rel in tracked:
+        if rel.startswith("third_party/vendor/"):
+            continue
         p = repo_root / rel
         if not p.is_file():
             continue

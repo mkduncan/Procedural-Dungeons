@@ -973,7 +973,7 @@ jobs:
           llvm-profdata-18 merge -sparse build/coverage/islwe-*.profraw -o build/coverage/islwe.profdata
           llvm-cov-18 report ./build/coverage/tests/islwe_tests/islwe_tests \
             -instr-profile=build/coverage/islwe.profdata \
-            -ignore-filename-regex='(tests/|/usr/)' | tee coverage-summary.txt
+            -ignore-filename-regex='(tests/|/usr/|third_party/)' | tee coverage-summary.txt
           {
             echo "### LLVM Source-Based Coverage Summary (Gates 1-7, Headless Suite)"
             echo ""
@@ -1038,6 +1038,23 @@ jobs:
           python3 scripts/verify_doc_counts.py --test-log test_counts_arm64.log
           python3 scripts/verify_golden_hashes.py --build-dir build/determinism
 
+      - name: Run verified-budget and benchmark probes on Linux ARM64
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          BIN="build/determinism/apps"
+          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-arm64.json
+          "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-arm64.json
+
+      - name: Upload Linux ARM64 benchmark JSONs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-linux-arm64
+          retention-days: 7
+          path: |
+            bench-linux-arm64.json
+            budgets-linux-arm64.json
+
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (ARM64)
         run: |
           HL="build/determinism/apps/islwe_headless/islwe_headless"
@@ -1086,27 +1103,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install GCC 14, Ninja, and CMake
+      - name: Install GCC 14, Ninja, CMake, and Python 3
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake python3
 
       - name: Revert 2.3.3 production fixes while retaining 3.27 and 3.28 regression tests
-        run: |
-          for spec in \
-            "apps/game/game_cli_modes.cpp:apps/islwe_game/game_cli_modes.cpp" \
-            "apps/game/infinite_world_entities.cpp:libs/L8_runtime/src/infinite_world_entities.cpp" \
-            "apps/game/infinite_world_interactions.cpp:libs/L8_runtime/src/infinite_world_interactions.cpp" \
-            "apps/game/infinite_world_meshing.cpp:libs/L8_runtime/src/infinite_world_meshing.cpp" \
-            "apps/game/infinite_world_physics.cpp:libs/L8_runtime/src/infinite_world_physics.cpp" \
-            "apps/game/infinite_world_planning.cpp:libs/L8_runtime/src/infinite_world_planning.cpp" \
-            "apps/game/infinite_world_scene.cpp:libs/L8_runtime/src/infinite_world_scene.cpp" \
-            "apps/game/main.cpp:apps/islwe_game/main.cpp" \
-            "apps/showcase/main.cpp:apps/islwe_showcase/main.cpp"; do
-            old_p="${spec%%:*}"
-            new_p="${spec#*:}"
-            git show "b3eb0b2^:${old_p}" > "${new_p}"
-          done
+        run: python3 scripts/revert_233_fixes_for_guard.py
 
       - name: Build headless islwe_tests against reverted 2.3.3 fixes
         run: |

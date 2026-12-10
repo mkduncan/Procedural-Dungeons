@@ -58,6 +58,9 @@ for f in README.md LICENSE CHANGELOG.md; do
         cp "$REPO_ROOT/$f" "$PKG_DIR/"
     fi
 done
+if [ -f "$REPO_ROOT/third_party/THIRD_PARTY_NOTICES.md" ]; then
+    cp "$REPO_ROOT/third_party/THIRD_PARTY_NOTICES.md" "$PKG_DIR/THIRD_PARTY_NOTICES.md"
+fi
 for d in ARCHITECTURE.md CONTROLS.md STATUS.md REPLAY_FORMAT.md; do
     if [ -f "$REPO_ROOT/docs/$d" ]; then
         cp "$REPO_ROOT/docs/$d" "$PKG_DIR/docs/"

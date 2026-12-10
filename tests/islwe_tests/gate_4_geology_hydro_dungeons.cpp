@@ -124,13 +124,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const std::int64_t initial_water_mL = simulation::total_hydro_water_mL(w);
     CHECK(initial_water_mL > 0);
     for (int i = 0; i < 20; ++i)
-        simulation::step_hydrology(w, 50);
+        simulation::step_hydrology(w, 6'000);
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
 
     CHECK(simulation::inject_flash_flood_surge(w, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 250'000LL, 1u));
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
     for (int i = 0; i < 30; ++i)
-        simulation::step_flash_flood_grids(w, 50);
+        simulation::step_flash_flood_grids(w, 6'000);
     CHECK(simulation::total_hydro_water_mL(w) == initial_water_mL);
 
     // Multi-chunk coupled FlashFloodGrid boundary spillover (0,0,0) -> (0,0,1) + Hydrodynamic Surge Drag (§8.1)
@@ -150,7 +150,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         const std::int64_t mc_water_mL = simulation::total_hydro_water_mL(w);
         CHECK(simulation::inject_flash_flood_surge(w, 0u, c000, 16, 31, 500'000LL, 1u));
         CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL);
-        simulation::step_flash_flood_grids(w, 50);
+        simulation::step_flash_flood_grids(w, 6'000);
         CHECK(simulation::total_hydro_water_mL(w) == mc_water_mL); // Exact 1 mL conservation across chunk seam.
         CHECK_MSG(w.Hcal.surge_grids[c001].water_mL[0u * 32u + 16u] > 0,
                   "Surge failed to spill across +Z chunk boundary into (0,0,1)");
@@ -165,7 +165,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     iron_span.chunk = ChunkCoord3D{0, 0, 0};
     w.Rho.spans.push_back(iron_span);
     for (int i = 0; i < 60; ++i)
-        simulation::step_acid_mine_drainage(w, 1000);
+        simulation::step_acid_mine_drainage(w, 120'000);
     CHECK(w.Hcal.chambers[0].pH_q8 < ph_before);
     CHECK(w.Rho.spans[0].iron_corrosion_u16 > 0);
 
@@ -182,7 +182,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const std::int64_t co2_z0_before = gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)];
     const std::int64_t ch4_z2_before = gc.gas_umol[2][static_cast<int>(world::GasSpecies::CH4)];
     for (int i = 0; i < 20; ++i)
-        simulation::step_three_zone_gases_and_wind(w, 250);
+        simulation::step_three_zone_gases_and_wind(w, 30'000);
     CHECK(gc.gas_umol[0][static_cast<int>(world::GasSpecies::CO2)] > co2_z0_before);      // CO2 sinks to floor sump
     CHECK(gc.gas_umol[2][static_cast<int>(world::GasSpecies::CH4)] > ch4_z2_before);      // CH4 rises to dome crown
     CHECK((gc.gas_umol[0][2] + gc.gas_umol[1][2] + gc.gas_umol[2][2]) == co2_tot_before); // Exact umol conservation.
@@ -211,11 +211,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     shielded.shielded_safety_lamp = true;
     shielded.active = true;
     w.Rho.fires.push_back(shielded);
-    auto rep_shielded = simulation::step_fire_and_deflagration(w, 50);
+    auto rep_shielded = simulation::step_fire_and_deflagration(w, 6'000);
     CHECK(rep_shielded.firedamp_deflagrations == 0u);
 
     w.Rho.fires[0].shielded_safety_lamp = false;
-    auto rep_boom = simulation::step_fire_and_deflagration(w, 50);
+    auto rep_boom = simulation::step_fire_and_deflagration(w, 6'000);
     CHECK(rep_boom.firedamp_deflagrations == 1u);
 
     // Multi-chamber wind gas & spore/smoke advection across conduits with exact umol conservation (§9.1)
@@ -246,7 +246,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         };
         const std::int64_t smoke_tot_0 = sum_species(static_cast<std::size_t>(world::GasSpecies::SmokeSpores));
         for (int i = 0; i < 10; ++i)
-            simulation::step_three_zone_gases_and_wind(w_wind, 100);
+            simulation::step_three_zone_gases_and_wind(w_wind, 12'000);
         const std::int64_t smoke_in_b = w_wind.Hcal.chambers[1].gas_umol[0][7] +
                                         w_wind.Hcal.chambers[1].gas_umol[1][7] + w_wind.Hcal.chambers[1].gas_umol[2][7];
         CHECK_MSG(smoke_in_b > 0, "Multi-chamber wind failed to advect SmokeSpores into downstream chamber");
@@ -313,7 +313,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     physics::CharacterBody body{};
     body.pos = QuantizedWorldPoint{16'384, 10'000, 16'384};
     auto flat_floor_sdf = [](Vec3Mm p) -> std::int64_t {
-        return 10'000LL - p.y; // y < 10000 is solid (>0), y > 10000 is void (<0)
+        return p.y - 10'000LL; // y < 10000 is solid (<0), y > 10000 is void (>0)
     };
     physics::MoveInput crawl_in{};
     crawl_in.want_crawl = true;
@@ -329,10 +329,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     dive_in.wish_dir_x_q16 = 65536;
     env.water_y_mm = 16'000;
     env.over_sediment_floor = true;
-    const std::int32_t o2_before = body.pulmonary_o2_ms;
+    const std::int32_t o2_before = body.pulmonary_o2_ticks;
     physics::PhysicsWorld::move_character(body, dive_in, env, flat_floor_sdf, 500);
     CHECK(body.mode == physics::LocomotionMode::SubmergedDive);
-    CHECK(body.pulmonary_o2_ms < o2_before);
+    CHECK(body.pulmonary_o2_ticks < o2_before);
     CHECK(body.silt_turbidity_q16 == 0); // Calm dive does not kick up silt.
     dive_in.jump_or_kick = true;
     physics::PhysicsWorld::move_character(body, dive_in, env, flat_floor_sdf, 500);
@@ -340,10 +340,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
     // Survey hammer hollow-wall detection (< 1.8 m thin slab separating two voids)
     auto thin_wall_sdf = [](Vec3Mm p) -> std::int64_t {
-        // Wall spans x in [3000, 3850] (thickness 850 mm < 1800 mm)
-        if (p.x < 3000) return p.x - 3000;
-        if (p.x > 3850) return 3850 - p.x;
-        return std::min(p.x - 3000, 3850 - p.x);
+        // Wall spans x in [3000, 3850] (thickness 850 mm < 1800 mm); solid < 0, void > 0
+        if (p.x < 3000) return 3000 - p.x;
+        if (p.x > 3850) return p.x - 3850;
+        return -std::min(p.x - 3000, 3850 - p.x);
     };
     const auto echo_res = physics::PhysicsWorld::survey_hammer_echolocation_probe(Vec3Mm{0, 0, 0}, Vec3Mm{65536, 0, 0},
                                                                                   thin_wall_sdf, 12'000);
@@ -397,15 +397,15 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
     // Tier 2 local 3D voxel A* (512 mm cells): wall-with-doorway detour, blocked room, underwater dive, vertical climb
     auto room_with_wall_sdf = [](Vec3Mm p) -> std::int64_t {
-        // Open box x in [0, 8000], y in [0, 4000], z in [0, 8000]
+        // Open box x in [0, 8000], y in [0, 4000], z in [0, 8000]; solid < 0, void > 0
         if (p.x <= 256 || p.x >= 7744 || p.y <= 0 || p.y >= 3800 || p.z <= 256 || p.z >= 7744) {
-            return 1000LL;
+            return -1000LL;
         }
         // Solid dividing wall at x in [3500, 4500] except doorway at z in [5000, 6800]
         if (p.x >= 3500 && p.x <= 4500 && (p.z < 5000 || p.z > 6800)) {
-            return 800LL;
+            return -800LL;
         }
-        return -1000LL;
+        return 1000LL;
     };
     const auto lpath_same = navigation::NavigationRuntime::find_local_path_3d(
         Vec3Mm{1200, 768, 1200}, Vec3Mm{1300, 768, 1300}, cap_walk, room_with_wall_sdf);
@@ -417,16 +417,16 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     bool passed_doorway = false;
     bool all_open_void = true;
     for (const auto& wp : lpath_detour.waypoints_mm) {
-        if (room_with_wall_sdf(wp) >= -200LL) all_open_void = false;
+        if (room_with_wall_sdf(wp) <= 200LL) all_open_void = false;
         if (wp.x >= 3500 && wp.x <= 4500 && wp.z >= 5000 && wp.z <= 6800) passed_doorway = true;
     }
     CHECK(all_open_void && passed_doorway);
 
     // Completely sealed wall with no doorway must fail cleanly
     auto sealed_wall_sdf = [](Vec3Mm p) -> std::int64_t {
-        if (p.x <= 256 || p.x >= 7744 || p.y <= 0 || p.y >= 3800 || p.z <= 256 || p.z >= 7744) return 1000LL;
-        if (p.x >= 3500 && p.x <= 4500) return 800LL;
-        return -1000LL;
+        if (p.x <= 256 || p.x >= 7744 || p.y <= 0 || p.y >= 3800 || p.z <= 256 || p.z >= 7744) return -1000LL;
+        if (p.x >= 3500 && p.x <= 4500) return -800LL;
+        return 1000LL;
     };
     const auto lpath_blocked = navigation::NavigationRuntime::find_local_path_3d(
         Vec3Mm{1500, 768, 1500}, Vec3Mm{6000, 768, 1500}, cap_walk, sealed_wall_sdf, -1'000'000LL, 512u);
@@ -443,8 +443,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
     // Open vertical chimney ascent: Walk-only cannot climb mid-air, Climb and Fly succeed
     auto open_chimney_sdf = [](Vec3Mm p) -> std::int64_t {
-        if (p.x <= 0 || p.x >= 3000 || p.z <= 0 || p.z >= 3000 || p.y <= 0 || p.y >= 6000) return 1000LL;
-        return -1000LL;
+        if (p.x <= 0 || p.x >= 3000 || p.z <= 0 || p.z >= 3000 || p.y <= 0 || p.y >= 6000) return -1000LL;
+        return 1000LL;
     };
     const auto lpath_no_climb = navigation::NavigationRuntime::find_local_path_3d(
         Vec3Mm{1500, 768, 1500}, Vec3Mm{1500, 4096, 1500}, cap_walk, open_chimney_sdf, -1'000'000LL, 1024u);
@@ -521,13 +521,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // C. Telegraphed CombatSwingState Windup -> ActiveArc -> Recovery -> Idle
         physics::CombatSwingState swing{};
-        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{100}, true);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{100 * kTicksPerMillisecond}, true);
         CHECK(swing.phase == physics::CombatPhase::Windup);
-        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{290}, false);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{290 * kTicksPerMillisecond}, false);
         CHECK(swing.phase == physics::CombatPhase::ActiveArc);
-        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{420}, false);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{420 * kTicksPerMillisecond}, false);
         CHECK(swing.phase == physics::CombatPhase::Recovery);
-        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{670}, false);
+        physics::PhysicsWorld::step_combat_swing(swing, WorldTime{670 * kTicksPerMillisecond}, false);
         CHECK(swing.phase == physics::CombatPhase::Idle);
 
         // D. Rotational 3D Rigid-Body Dynamics: Principal Inertia, Off-Center Torque, Q16.16 Quaternion & Rolling
@@ -592,7 +592,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         const std::int64_t tot_o2_0 = simulation::total_spatial_gas_umol(wg, world::GasSpecies::O2);
 
         for (int s = 0; s < 30; ++s) {
-            simulation::step_spatial_gas_grids(wg, 50);
+            simulation::step_spatial_gas_grids(wg, 6'000);
         }
 
         CHECK(simulation::total_spatial_gas_umol(wg, world::GasSpecies::CH4) == tot_ch4_0);
@@ -622,7 +622,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     {
         // A. Swim eye offset +280 mm above water & dt-proportional buoyancy (AP5-B6)
         {
-            auto deep_floor = [](Vec3Mm p) -> std::int64_t { return 5'000LL - p.y; };
+            auto deep_floor = [](Vec3Mm p) -> std::int64_t { return p.y - 5'000LL; };
             physics::CharacterBody sw{};
             sw.pos = QuantizedWorldPoint{0, 8'200, 0};
             physics::EnvironmentProbe ep{};
@@ -641,33 +641,33 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         {
             physics::CharacterBody cl{};
             cl.pos = QuantizedWorldPoint{0, 10'000, 0};
-            cl.stamina_ms = 5'000;
+            cl.stamina_ticks = 5'000 * kTicksPerMillisecond;
             physics::EnvironmentProbe ep{};
             ep.rock_mohs_q16 = 327'680; // Mohs 5.0
             ep.wall_slope_deg = 80;
-            ep.body_temp_mC = 37'000;
+            ep.body_temp_mK = 310'150;
             physics::MoveInput in{};
             in.want_climb = true;
             in.wish_dir_y_q16 = 65536;
             physics::PhysicsWorld::move_character(cl, in, ep, flat_floor_sdf, 100);
-            CHECK_MSG(cl.mode == physics::LocomotionMode::Climb && cl.stamina_ms < 5'000,
+            CHECK_MSG(cl.mode == physics::LocomotionMode::Climb && cl.stamina_ticks < 5'000 * kTicksPerMillisecond,
                       "Rough-rock climb should activate at Mohs>=3.0, slope 80 deg & drain stamina");
             // Smooth slope (45 deg) with no ladder/rope/hoist cannot climb
             ep.wall_slope_deg = 45;
             physics::PhysicsWorld::move_character(cl, in, ep, flat_floor_sdf, 100);
             CHECK_MSG(cl.mode != physics::LocomotionMode::Climb,
                       "Should not rough-rock climb on 45-degree slope without aid");
-            // Hypothermia (< 35.0 C) reduces stamina recovery vs normothermia (35.0 C)
+            // Hypothermia (< 35.0 C = 308,150 mK) reduces stamina recovery vs normothermia (35.0 C)
             physics::CharacterBody normo{}, hypo{};
             normo.pos = hypo.pos = QuantizedWorldPoint{0, 10'000, 0};
-            normo.stamina_ms = hypo.stamina_ms = 4'000;
+            normo.stamina_ticks = hypo.stamina_ticks = 4'000 * kTicksPerMillisecond;
             physics::EnvironmentProbe ep_n{}, ep_h{};
-            ep_n.body_temp_mC = 35'000;
-            ep_h.body_temp_mC = 34'800;
+            ep_n.body_temp_mK = 308'150;
+            ep_h.body_temp_mK = 307'950;
             physics::MoveInput idle{};
             physics::PhysicsWorld::move_character(normo, idle, ep_n, flat_floor_sdf, 500);
             physics::PhysicsWorld::move_character(hypo, idle, ep_h, flat_floor_sdf, 500);
-            CHECK_MSG(normo.stamina_ms > hypo.stamina_ms,
+            CHECK_MSG(normo.stamina_ticks > hypo.stamina_ticks,
                       "Hypothermia (< 35.0 C) must reduce stamina recovery vs 35.0 C");
         }
 
@@ -676,7 +676,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // Step/ledge at x >= 100 mm rising from y = 10,000 mm to y = 11,100 mm (1,100 mm <= 1,350 mm), open above
             auto ledge_sdf = [](Vec3Mm p) -> std::int64_t {
                 const std::int64_t fl = (p.x >= 100LL) ? 11'100LL : 10'000LL;
-                return fl - p.y;
+                return p.y - fl;
             };
             physics::CharacterBody mb{};
             mb.pos = QuantizedWorldPoint{50, 10'000, 0};
@@ -698,8 +698,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // Low ceiling (only 1200 mm above ledge < 1800 mm required) must block mantle
             auto low_ceil_sdf = [](Vec3Mm p) -> std::int64_t {
                 const std::int64_t fl = (p.x >= 100LL) ? 11'100LL : 10'000LL;
-                const std::int64_t ceil_d = (p.x >= 100LL) ? (p.y - 12'300LL) : -10'000LL;
-                return std::max(fl - p.y, ceil_d);
+                const std::int64_t ceil_d = (p.x >= 100LL) ? (12'300LL - p.y) : 10'000LL;
+                return std::min(p.y - fl, ceil_d);
             };
             physics::CharacterBody blocked{};
             blocked.pos = QuantizedWorldPoint{50, 10'000, 0};
@@ -716,7 +716,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             auto slab_sdf = [](Vec3Mm p) -> std::int64_t {
                 const std::int64_t d_front = 1234LL - p.x;
                 const std::int64_t d_back = p.x - 2345LL;
-                return -std::max(d_front, d_back);
+                return std::max(d_front, d_back);
             };
             const auto ep = physics::PhysicsWorld::survey_hammer_echolocation_probe(
                 Vec3Mm{0, 0, 0}, Vec3Mm{65536, 0, 0}, slab_sdf, 10'000LL);
@@ -730,7 +730,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // E. Silt-out toggle & 25,000-tick settling + underwater fog density mapping (AP5-A1, AP5-B8)
         {
-            auto silt_floor = [](Vec3Mm p) -> std::int64_t { return 9'000LL - p.y; };
+            auto silt_floor = [](Vec3Mm p) -> std::int64_t { return p.y - 9'000LL; };
             physics::CharacterBody sb{};
             sb.pos = QuantizedWorldPoint{0, 9'100, 0};
             physics::EnvironmentProbe ep{};
@@ -766,7 +766,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const std::int64_t n2_z0_init = ch_e0.gas_umol[0][0];
             we.Hcal.conduits.clear(); // Isolate single chamber buoyancy
             for (int t = 0; t < 40; ++t)
-                simulation::step_three_zone_gases_and_wind(we, 50);
+                simulation::step_three_zone_gases_and_wind(we, 6'000);
             CHECK_MSG(ch_e0.gas_umol[0][1] == o2_z0_init && ch_e0.gas_umol[2][1] == o2_z2_init &&
                           ch_e0.gas_umol[0][0] == n2_z0_init,
                       "Bulk atmospheric N2 and O2 must NOT stratify vertically under buoyancy (AP4-B2)");
@@ -775,10 +775,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             ch_e0.sealed = true;
             ch_e0.vented = false;
             ch_e0.temperature_mK = 286'000;
-            simulation::step_hydrology(we, 50);
+            simulation::step_hydrology(we, 6'000);
             const std::int32_t p_cool = ch_e0.pressure_Pa;
             ch_e0.temperature_mK = 429'000; // 1.5x absolute T -> ~1.5x P
-            simulation::step_hydrology(we, 50);
+            simulation::step_hydrology(we, 6'000);
             const std::int32_t p_hot = ch_e0.pressure_Pa;
             CHECK_MSG(p_hot > (p_cool * 14) / 10 && p_hot < (p_cool * 16) / 10,
                       "Sealed air bell pressure must obey ideal gas law P ~ n*R*T/V (AP4-B3)");
@@ -804,8 +804,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 0, 0, 65535, 200, 0, 0}};
             wb.Hcal.conduits = {
                 world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 0, 0, 65535, 200, 0, 0}};
-            simulation::step_three_zone_gases_and_wind(wa, 50);
-            simulation::step_three_zone_gases_and_wind(wb, 50);
+            simulation::step_three_zone_gases_and_wind(wa, 6'000);
+            simulation::step_three_zone_gases_and_wind(wb, 6'000);
             CHECK_MSG(wa.Hcal.conduits[0].last_air_flux_mL == -wb.Hcal.conduits[0].last_air_flux_mL,
                       "Wind forcing must be strictly antisymmetric under node swap (AP4-B6)");
         }
@@ -837,7 +837,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             const std::int32_t sh_before = sp.shoring_support_mm;
             for (int t = 0; t < 40; ++t) {
-                (void)simulation::step_fire_and_deflagration(wf, 50);
+                (void)simulation::step_fire_and_deflagration(wf, 6'000);
                 (void)simulation::structure::step_rock_mechanics(wf);
             }
             CHECK_MSG(wf.Rho.spans[0].shoring_support_mm < sh_before,
@@ -865,7 +865,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const bool trig = simulation::trigger_aquifer_flood(ws, 0u, ChunkCoord3D{0, 0, 0}, 3'000'000LL, 0u);
             CHECK(trig && ws.Hcal.surge_grids.count(ChunkCoord3D{0, 0, 0}) == 1u);
             for (int t = 0; t < 20; ++t)
-                simulation::step_flash_flood_grids(ws, 50);
+                simulation::step_flash_flood_grids(ws, 6'000);
             CHECK_MSG(simulation::total_hydro_water_mL(ws) == total_w0,
                       "Aquifer flash-flood surge must conserve world water to exact 1 mL");
             const auto& sg = ws.Hcal.surge_grids.at(ChunkCoord3D{0, 0, 0});
@@ -1200,19 +1200,19 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const std::array<Vec3Mm, 2> mc_pts = {Vec3Mm{10'000, 14'000, 16'000}, Vec3Mm{22'000, 14'000, 16'000}};
             const std::array<std::int32_t, 2> mc_r = {4'000, 4'000};
             const auto mc_n = g8.add_sweep(mc_pts, mc_r, geometry::PassageProfile::MegaChamber, false, 0LL);
-            CHECK(g8.evaluate_mm(mc_n, Vec3Mm{16'000, 14'000, 16'000}) < -1'000LL);
+            CHECK(g8.evaluate_mm(mc_n, Vec3Mm{16'000, 14'000, 16'000}) > 1'000LL);
             const std::array<Vec3Mm, 2> ps_pts = {Vec3Mm{16'000, 22'000, 16'000}, Vec3Mm{16'000, 6'000, 16'000}};
             const std::array<std::int32_t, 2> ps_r = {2'400, 2'400};
             const auto ps_n = g8.add_sweep(ps_pts, ps_r, geometry::PassageProfile::PitchShaft, false, 0LL);
-            CHECK(g8.evaluate_mm(ps_n, Vec3Mm{16'000, 14'000, 16'000}) < -1'000LL);
+            CHECK(g8.evaluate_mm(ps_n, Vec3Mm{16'000, 14'000, 16'000}) > 1'000LL);
 
             // AP3-E5: Zero floating geometry for generate_speleothems across 6 seeds on a real cavern box SDF
             auto cavern_sdf = [](Vec3Mm p) -> std::int64_t {
-                // Hollow cavern interior: x,z in [4000, 28000], y in [8000, 22000]
+                // Hollow cavern interior: x,z in [4000, 28000], y in [8000, 22000]; solid < 0, void > 0
                 const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
                 const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
                 const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
-                return std::max({dx, dy, dz});
+                return -std::max({dx, dy, dz});
             };
             int total_speleo = 0;
             std::array<bool, 8> seen_speleo_cls{};
@@ -1243,7 +1243,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                   "AP3-E5: stalagmite must anchor at analytic floor y<=8250 mm");
                     }
                     const std::int64_t d_anc = cavern_sdf(sp.anchor_mm);
-                    CHECK_MSG(d_anc >= -250LL, "Floating speleothem anchor! d=" + std::to_string(d_anc));
+                    CHECK_MSG(d_anc <= 250LL, "Floating speleothem anchor! d=" + std::to_string(d_anc));
                     if (sp.root_burial_mm > 0) {
                         // Ceiling overburden must be solid at +900 mm and at root burial depth
                         CHECK(sp.anchor_mm.y + 900LL > 22'000LL);
@@ -1524,7 +1524,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             std::size_t tremors = 0;
             std::size_t marginal_retested = 0;
             for (int t = 0; t < 60; ++t) {
-                wt.Omega.now.ticks += 50;
+                wt.Omega.now.ticks += 6'000;
                 const auto rep = simulation::structure::step_rock_mechanics(wt);
                 tremors += rep.micro_tremors;
                 marginal_retested += rep.marginal_spans_retested;
@@ -1588,7 +1588,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 b.water_mL = 4'000'000; // level = 4000 mm -> dh = 4000 mm
                 wh.Hcal.chambers = {a, b};
                 wh.Hcal.conduits.push_back(world::HydroConduitEdge{0, 1, model, 4'000, 100, ap, 100, 0, 0});
-                simulation::step_hydrology(wh, 1000);
+                simulation::step_hydrology(wh, 120'000);
                 CHECK(simulation::total_hydro_water_mL(wh) == 12'000'000LL);
                 return wh.Hcal.conduits[0].last_water_flux_mL;
             };
@@ -1611,10 +1611,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             sb.vented = false;
             sb.gas_umol[1][0] = 40'000'000; // 40 mol -> P = 40e6 * 8314 * 300000 / 1e12 = 99768 Pa
             wb.Hcal.chambers = {sb};
-            simulation::step_hydrology(wb, 50);
+            simulation::step_hydrology(wb, 6'000);
             const std::int32_t p1 = wb.Hcal.chambers[0].pressure_Pa;
             wb.Hcal.chambers[0].water_mL = 1'500'000; // V_gas = 500,000 mL (halved!)
-            simulation::step_hydrology(wb, 50);
+            simulation::step_hydrology(wb, 6'000);
             const std::int32_t p2 = wb.Hcal.chambers[0].pressure_Pa;
             CHECK_MSG(p1 == 99'768 && p2 == 199'536, "Boyle's law exact pressure check failed! p1=" +
                                                          std::to_string(p1) + " p2=" + std::to_string(p2));
@@ -1654,8 +1654,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const std::int32_t temp_before_amd = w50.Hcal.chambers[0].temperature_mK;
             w1000.Hcal.chambers[0].temperature_mK = temp_before_amd;
             for (int k = 0; k < 20; ++k)
-                simulation::step_acid_mine_drainage(w50, 50);
-            simulation::step_acid_mine_drainage(w1000, 1000);
+                simulation::step_acid_mine_drainage(w50, 6'000);
+            simulation::step_acid_mine_drainage(w1000, 120'000);
             CHECK_MSG(w50.Hcal.chambers[0].pH_q8 == w1000.Hcal.chambers[0].pH_q8 && w50.Hcal.chambers[0].pH_q8 == 1854,
                       "AMD pH rate failed exact 50ms vs 1000ms step-size invariance (AP4-E9)");
             CHECK_MSG(w50.Hcal.chambers[0].temperature_mK == w1000.Hcal.chambers[0].temperature_mK &&
@@ -1666,12 +1666,12 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             w50.Hcal.chambers[0].pH_q8 = 1800; // Neutral moist -> baseline 1x
             w50.Hcal.chambers[0].exposes_sulfide = false;
             w50.Rho.spans[0].iron_corrosion_u16 = 0;
-            simulation::step_acid_mine_drainage(w50, 1000);
+            simulation::step_acid_mine_drainage(w50, 120'000);
             const std::int32_t c_base = w50.Rho.spans[0].iron_corrosion_u16;
 
             w50.Hcal.chambers[0].pH_q8 = 900; // Acidic < 4.5 -> 6x
             w50.Rho.spans[0].iron_corrosion_u16 = 0;
-            simulation::step_acid_mine_drainage(w50, 1000);
+            simulation::step_acid_mine_drainage(w50, 120'000);
             const std::int32_t c_acid = w50.Rho.spans[0].iron_corrosion_u16;
             CHECK_MSG(c_base == 20 && c_acid == 120 && c_acid == 6 * c_base,
                       "Baseline (1x) vs Acidic (6x) iron corrosion ratio failed (AP4-C4)");
@@ -1701,7 +1701,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                                w50.Rho.spans[0].chunk.z * kChunkExtentMm + 16'000LL};
             w50.E.entities.push_back(port_ent);
             w50.Dcal.door_states[port_ent.id] = true;
-            simulation::step_acid_mine_drainage(w50, 1000);
+            simulation::step_acid_mine_drainage(w50, 120'000);
             CHECK_MSG(w50.Rho.spans[0].iron_corrosion_u16 >= 49'152 && !w50.Gamma.edges[door_edge_idx].door_open &&
                           w50.Gamma.edges[door_edge_idx].blocked && !w50.Dcal.door_states.at(port_ent.id) &&
                           w50.Dcal.door_states.count(w50.Rho.spans[0].id) == 0u,
@@ -1838,10 +1838,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                           "enable_spatial_gas_grid duplicated or lost gas moles on R4 promotion (2.1)");
             }
             for (int t = 0; t < 10'000; ++t) {
-                simulation::step_hydrology(wc, 50);
-                simulation::step_flash_flood_grids(wc, 50);
-                simulation::step_three_zone_gases_and_wind(wc, 50);
-                simulation::step_spatial_gas_grids(wc, 50);
+                simulation::step_hydrology(wc, 6'000);
+                simulation::step_flash_flood_grids(wc, 6'000);
+                simulation::step_three_zone_gases_and_wind(wc, 6'000);
+                simulation::step_spatial_gas_grids(wc, 6'000);
             }
             const std::int64_t water1 = simulation::total_hydro_water_mL(wc);
             CHECK_MSG(water1 == water0, "10,000-tick water conservation drift! before=" + std::to_string(water0) +
@@ -1866,7 +1866,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     {
         // A. AP5-E4: Exhaustive 6-mode PhysicsWorld::move_character verification
         {
-            auto flat0_sdf = [](Vec3Mm p) -> std::int64_t { return -p.y; }; // Solid y <= 0, void y > 0
+            auto flat0_sdf = [](Vec3Mm p) -> std::int64_t { return p.y; }; // Solid y <= 0, void y > 0
             // 1. Stand walk (3,200 mm/s), sprint (5,400 mm/s), clearance 1,800 mm, eye 1,720 mm, Zone 1
             physics::CharacterBody b{};
             b.pos = QuantizedWorldPoint{0, 0, 0};
@@ -1892,7 +1892,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             auto make_step_sdf = [](std::int64_t step_h) {
                 return [step_h](Vec3Mm p) -> std::int64_t {
                     const std::int64_t floor_y = (p.x >= 500LL) ? step_h : 0LL;
-                    return floor_y - p.y;
+                    return p.y - floor_y;
                 };
             };
             physics::CharacterBody bs1{};
@@ -1913,9 +1913,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             // 3. Crouch (1,200 mm, 1,100 mm eye, 1,850 mm/s, -12 dB -> 32 dB) & uncrouch blocked under 1.5 m ceiling
             auto low_ceil_sdf = [](Vec3Mm p) -> std::int64_t {
-                if (p.y <= 0LL) return -p.y;
-                if (p.y >= 1'500LL) return p.y - 1'500LL;
-                return -std::min<std::int64_t>(p.y, 1'500LL - p.y);
+                if (p.y <= 0LL) return p.y;
+                if (p.y >= 1'500LL) return 1'500LL - p.y;
+                return std::min<std::int64_t>(p.y, 1'500LL - p.y);
             };
             physics::CharacterBody bc{};
             bc.pos = QuantizedWorldPoint{0, 0, 0};
@@ -1946,7 +1946,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "Crawl constants/speed mismatch: x=" + std::to_string(bcr.pos.x_mm));
 
             // 5. Climb (1,400 mm/s), rough-rock slope boundaries (64/65/92/93 deg) & Mohs (2.9/3.0), stamina regen
-            auto void_sdf = [](Vec3Mm) -> std::int64_t { return -10'000LL; };
+            auto void_sdf = [](Vec3Mm) -> std::int64_t { return 10'000LL; };
             physics::CharacterBody bcl{};
             bcl.pos = QuantizedWorldPoint{0, 5'000, 0};
             physics::MoveInput incl{};
@@ -1962,7 +1962,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             auto test_rough = [&](std::int32_t slope, std::int64_t mohs_q16) -> bool {
                 physics::CharacterBody br{};
                 br.pos = QuantizedWorldPoint{0, 5'000, 0};
-                br.stamina_ms = 5'000;
+                br.stamina_ticks = 5'000 * kTicksPerMillisecond;
                 physics::EnvironmentProbe er{};
                 er.wall_slope_deg = slope;
                 er.rock_mohs_q16 = mohs_q16;
@@ -1980,7 +1980,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             auto make_ledge_sdf = [](std::int64_t lh) {
                 return [lh](Vec3Mm p) -> std::int64_t {
                     const std::int64_t fy = (p.x >= 400LL) ? lh : 0LL;
-                    return fy - p.y;
+                    return p.y - fy;
                 };
             };
             physics::CharacterBody bm1{};
@@ -2033,7 +2033,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // to 0)
             physics::CharacterBody bdv{};
             bdv.pos = QuantizedWorldPoint{0, 2'000, 0};
-            bdv.pulmonary_o2_ms = 20'000;
+            bdv.pulmonary_o2_ticks = 20'000 * kTicksPerMillisecond;
             physics::EnvironmentProbe edv{};
             edv.water_y_mm = 8'000LL;
             edv.in_sealed_air_bell = true;
@@ -2041,10 +2041,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             physics::MoveInput indv{};
             indv.want_dive = true;
             physics::PhysicsWorld::move_character(bdv, indv, edv, flat0_sdf, 50);
-            CHECK(bdv.pulmonary_o2_ms < 20'000);
+            CHECK(bdv.pulmonary_o2_ticks < 20'000 * kTicksPerMillisecond);
             edv.air_bell_o2_permille = 140;
             physics::PhysicsWorld::move_character(bdv, indv, edv, flat0_sdf, 50);
-            CHECK(bdv.pulmonary_o2_ms == 45'000);
+            CHECK(bdv.pulmonary_o2_ticks == 5'400'000);
 
             physics::CharacterBody bfall{};
             bfall.pos = QuantizedWorldPoint{0, -5'000, 0};
@@ -2109,7 +2109,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // Normal of 20-deg slope facing (+X, +Y): n = (sin 20, cos 20) = (0.34202, 0.93969)
             // Exact Lipschitz-1 signed distance (solid below plane): sdf(x,y) = -(x*0.34202 + y*0.93969)
             auto slope20_sdf = [](Vec3Mm p) -> std::int64_t {
-                return -((p.x * 342'020LL + p.y * 939'693LL) / 1'000'000LL);
+                return (p.x * 342'020LL + p.y * 939'693LL) / 1'000'000LL;
             };
             // Support radius of 250 mm cube along n=(0.34202, 0.93969) is 250*(0.34202+0.93969) = 320.4 mm
             // Place center at (0, 341 mm) -> resting right on slope surface
@@ -2217,10 +2217,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             //    440 mm steps MUST succeed for Walk-only; 512 mm sheer steps MUST fail Walk-only and succeed for Climb!
             const std::uint8_t c_climb = static_cast<std::uint8_t>(world::TraversalCapability::Climb);
             auto stair_440_sdf = [](Vec3Mm p) -> std::int64_t {
-                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return 1000LL;
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return -1000LL;
                 const std::int64_t step_idx = std::clamp<std::int64_t>((p.x - 1024LL) / 512LL, 0LL, 4LL);
                 const std::int64_t floor_y = (p.x >= 1024LL) ? (step_idx * 440LL) : 0LL;
-                return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
+                return (p.y <= floor_y) ? (p.y - floor_y - 500LL) : 500LL;
             };
             const auto stair_ok = navigation::NavigationRuntime::find_local_path_3d(
                 Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 1792, 1024}, c_walk, stair_440_sdf, -1'000'000LL, 2048u);
@@ -2228,10 +2228,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "2.13: Walk-only agent failed to climb valid 440 mm staircase (<= 450 mm controller cap)!");
 
             auto stair_512_sdf = [](Vec3Mm p) -> std::int64_t {
-                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return 1000LL;
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return -1000LL;
                 const std::int64_t step_idx = std::clamp<std::int64_t>((p.x - 1024LL) / 512LL, 0LL, 4LL);
                 const std::int64_t floor_y = (p.x >= 1024LL) ? (step_idx * 512LL) : 0LL;
-                return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
+                return (p.y <= floor_y) ? (p.y - floor_y - 500LL) : 500LL;
             };
             const auto stair_too_tall_walk = navigation::NavigationRuntime::find_local_path_3d(
                 Vec3Mm{512, 256, 1024}, Vec3Mm{4096, 2304, 1024}, c_walk, stair_512_sdf, -1'000'000LL, 2048u);
@@ -2243,10 +2243,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             // 2. 2 m wide chasm (pit floor at y = -3500 mm): Walk-only MUST FAIL, Fly MUST SUCCEED!
             auto chasm_sdf = [](Vec3Mm p) -> std::int64_t {
-                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 4096) return 1000LL;
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 4096) return -1000LL;
                 const bool in_gap = (p.x >= 1536 && p.x <= 3584);
                 const std::int64_t floor_y = in_gap ? -3500LL : 0LL;
-                return (p.y <= floor_y) ? (floor_y - p.y + 500LL) : -500LL;
+                return (p.y <= floor_y) ? (p.y - floor_y - 500LL) : 500LL;
             };
             const auto chasm_walk = navigation::NavigationRuntime::find_local_path_3d(
                 Vec3Mm{512, 256, 1024}, Vec3Mm{4608, 256, 1024}, c_walk, chasm_sdf, -1'000'000LL, 2048u);
@@ -2258,11 +2258,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             // 3. 600 mm tall crawl tube (floor y=0, ceiling y=600): Walk-only FAILS, Crawl SUCCEEDS!
             auto tube_sdf = [](Vec3Mm p) -> std::int64_t {
-                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 4096) return 1000LL;
-                if (p.y <= 0LL) return -p.y + 400LL;
-                if (p.x >= 1024 && p.x <= 3072 && p.y >= 600LL) return p.y - 600LL + 400LL;
-                if (p.y >= 3000LL) return p.y - 3000LL + 400LL;
-                return -500LL;
+                if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 4096) return -1000LL;
+                if (p.y <= 0LL) return p.y - 400LL;
+                if (p.x >= 1024 && p.x <= 3072 && p.y >= 600LL) return -(p.y - 600LL + 400LL);
+                if (p.y >= 3000LL) return -(p.y - 3000LL + 400LL);
+                return 500LL;
             };
             const auto tube_walk = navigation::NavigationRuntime::find_local_path_3d(
                 Vec3Mm{512, 256, 1024}, Vec3Mm{3584, 256, 1024}, c_walk, tube_sdf, -1'000'000LL, 2048u);
@@ -2274,9 +2274,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             // 4. Resident-chunk predicate & Tier 1 macro corridor restriction (AP5-B10, AP5-D4)
             auto corridor_sdf = [](Vec3Mm p) -> std::int64_t {
-                if (p.y <= 0LL) return -p.y + 400LL;
-                if (p.y >= 3000LL) return p.y - 3000LL + 400LL;
-                return -500LL;
+                if (p.y <= 0LL) return p.y - 400LL;
+                if (p.y >= 3000LL) return -(p.y - 3000LL + 400LL);
+                return 500LL;
             };
             const Vec3Mm s_c0{31'744, 256, 16'384}; // chunk (0,0,0)
             const Vec3Mm g_c1{33'792, 256, 16'384}; // chunk (1,0,0)
@@ -2334,11 +2334,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 seed_dt_world(w_large);
 
                 for (int i = 0; i < 20; ++i) {
-                    (void)simulation::structure::step_rock_mechanics(w_small, nullptr, 50);
-                    simulation::step_acid_mine_drainage(w_small, 50, nullptr);
+                    (void)simulation::structure::step_rock_mechanics(w_small, nullptr, 6'000);
+                    simulation::step_acid_mine_drainage(w_small, 6'000, nullptr);
                 }
-                (void)simulation::structure::step_rock_mechanics(w_large, nullptr, 1000);
-                simulation::step_acid_mine_drainage(w_large, 1000, nullptr);
+                (void)simulation::structure::step_rock_mechanics(w_large, nullptr, 120'000);
+                simulation::step_acid_mine_drainage(w_large, 120'000, nullptr);
 
                 CHECK_MSG(w_small.Rho.fault_strains[0].accumulated_strain_q16 > 0LL &&
                               w_small.Rho.fault_strains[0].accumulated_strain_q16 ==
@@ -2394,7 +2394,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK_MSG(w_sg.Hcal.surge_grids.count(c2) == 1u && w_sg.Hcal.surge_grids.at(c2).target_sump_node == 2u,
                           "2.3: surge command hard-coded target_sump_node=0 instead of resolving cmd.chunk's chamber");
                 for (int t = 0; t < 40; ++t)
-                    simulation::step_flash_flood_grids(w_sg, 50);
+                    simulation::step_flash_flood_grids(w_sg, 6'000);
                 CHECK_MSG(w_sg.Hcal.chambers[0].water_mL == ch0_w_before &&
                               w_sg.Hcal.chambers[2].water_mL > 300'000LL &&
                               simulation::total_hydro_water_mL(w_sg) == tot_w_before,
@@ -2416,7 +2416,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 braz.active = true;
                 w_br.Rho.fires.push_back(braz);
                 for (int t = 0; t < 300; ++t)
-                    (void)simulation::step_fire_and_deflagration(w_br, 50);
+                    (void)simulation::step_fire_and_deflagration(w_br, 6'000);
                 CHECK_MSG(w_br.Rho.spans[0].shoring_support_mm == 600,
                           "2.7: contained iron floor brazier stripped ceiling timber shoring");
                 CHECK_MSG(w_br.Hcal.chambers[0].gas_umol[1][1] > o2_init / 2LL,
@@ -2500,7 +2500,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 sc.gas_umol[2] = {780'000, 200'000, 10'000, 0, 0, 0, 0, 100'000};
                 w_sm.Hcal.chambers.push_back(sc);
                 for (int t = 0; t < 40; ++t)
-                    simulation::step_three_zone_gases_and_wind(w_sm, 50);
+                    simulation::step_three_zone_gases_and_wind(w_sm, 6'000);
                 const std::int64_t sm_tot = w_sm.Hcal.chambers[0].gas_umol[0][7] +
                                             w_sm.Hcal.chambers[0].gas_umol[1][7] + w_sm.Hcal.chambers[0].gas_umol[2][7];
                 CHECK_MSG(sm_tot == 300'000LL && w_sm.Hcal.chambers[0].gas_umol[2][7] > 101'000LL &&

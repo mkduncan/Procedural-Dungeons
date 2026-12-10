@@ -12,11 +12,25 @@ if(NOT ISLWE_HEADLESS_ONLY)
     list(APPEND ISLWE_TEST_SOURCES gate_8_vulkan_renders.cpp ../../apps/islwe_game/game_settings.cpp)
 endif()
 
+add_library(islwe_upg_c11_abi STATIC upg_backend_c11_test.c)
+set_target_properties(islwe_upg_c11_abi PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+target_link_libraries(islwe_upg_c11_abi PRIVATE ISLWE::core)
+if(MSVC)
+    target_compile_options(islwe_upg_c11_abi PRIVATE /W4 /WX /utf-8)
+else()
+    target_compile_options(islwe_upg_c11_abi PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
 add_executable(islwe_tests ${ISLWE_TEST_SOURCES})
 
 islwe_configure_target(islwe_tests)
 
 target_link_libraries(islwe_tests PRIVATE
+    islwe_upg_c11_abi
     ISLWE::core
     ISLWE::math
     ISLWE::config
@@ -36,6 +50,9 @@ target_link_libraries(islwe_tests PRIVATE
     ISLWE::runtime
 )
 target_include_directories(islwe_tests PRIVATE "${CMAKE_SOURCE_DIR}/apps/islwe_game")
+target_compile_definitions(islwe_tests PRIVATE
+    ISLWE_TEST_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures"
+)
 if(NOT ISLWE_HEADLESS_ONLY)
     target_link_libraries(islwe_tests PRIVATE ISLWE::render_vk ISLWE::debug_deck)
     target_compile_definitions(islwe_tests PRIVATE
