@@ -172,7 +172,9 @@ void ActiveEntityIndex::clear() noexcept {
 void ActiveEntityIndex::rebuild_from(std::span<const EntityRecord> records) {
     clear();
     for (const auto& rec : records) {
-        (void)insert(rec.id);
+        if (const auto inserted = insert(rec.id); !inserted) {
+            continue;
+        }
     }
 }
 

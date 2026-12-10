@@ -149,7 +149,7 @@ Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uin
         const std::size_t off = 8u + static_cast<std::size_t>(i) * kFluxReceiptWireBytes;
         auto rec = deserialize_flux_receipt(payload.subspan(off, kFluxReceiptWireBytes));
         if (!rec) return std::unexpected(rec.error());
-        out.push_back(std::move(*rec));
+        out.push_back(*rec);
     }
     return out;
 }

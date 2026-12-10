@@ -126,7 +126,7 @@ int main(int argc, char** argv) try {
         if (turn_based) {
             // Turn-based clock driver via ClockSession::advance_turn (§11.4, AP4-D4)
             simulation::ClockSession turn_clock(simulation::ClockDriverKind::TurnBased,
-                                                static_cast<std::int64_t>(rules->gameplay.fixed_step_ticks));
+                                                static_cast<std::int32_t>(rules->gameplay.fixed_step_ticks));
             for (std::int64_t i = 0; i < ticks; ++i) {
                 turn_clock.advance_turn(w, (*turn_ms_res) * kTicksPerMillisecond, sim_pool);
             }
