@@ -2,7 +2,7 @@
 
 This ledger tracks implementation and verification conformance of the repository against [SPECIFICATION.md](../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0 (version 3.0.4)`, `SpecificationClosed` — Appendix B has `0` open items). Updated whenever a section, automated gate, seeded scene, canonical algorithm (`ALG-*-v3`), or human QA panel changes status, and machine-checked by [`scripts/verify_doc_counts.py`](../scripts/verify_doc_counts.py).
 
-> **Claim Discipline (`§1.1`):** Reaching `SpecificationClosed` certifies that `SPECIFICATION.md` has `0` unresolved open items. Release `3.0.0` (Phases 1–2) targets `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` (`8` CTest gates passing `6,276` assertions locally on MSVC/Iris Xe; see [`docs/VERIFICATION.md`](VERIFICATION.md)) and does **not** claim `ConformancePassing` or `CommercialAccepted`.
+> **Claim Discipline (`§1.1`):** Reaching `SpecificationClosed` certifies that `SPECIFICATION.md` has `0` unresolved open items. Release `3.0.0` (Phases 1–2) targets `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` (`8` CTest gates passing `6,276` assertions across `1,745` check sites with `11/11` CI green in [`48655313251`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48655313251); see [`docs/VERIFICATION.md`](VERIFICATION.md)) and does **not** claim `ConformancePassing` or `CommercialAccepted`.
 
 ## Status Taxonomy
 
@@ -16,11 +16,11 @@ This ledger tracks implementation and verification conformance of the repository
 
 | Category | Scope | Total | verified | implemented | open | hardware-gated | deferred |
 |---|---|---|---|---|---|---|---|
-| Category 1: Specification Sections (§1.1–§16.6) | All 59 level-2 normative sections | 59 | 6 | 8 | 45 | 0 | 0 |
+| Category 1: Specification Sections (§1.1–§16.6) | All 59 level-2 normative sections | 59 | 14 | 0 | 45 | 0 | 0 |
 | Category 2: Automated Gates & Human Panels | 4 Automated KAT Gates + 4 Human QA Panels | 8 | 0 | 0 | 4 | 3 | 1 |
 | Category 3: Benchmark & Adversarial Scenes (`S01`–`S18`) | 18 seeded verification scenes (`21001`–`21018`) | 18 | 0 | 0 | 18 | 0 | 0 |
 | Category 4: Canonical Algorithms (`ALG-*-v3`) | All 36 canonical algorithm contracts | 36 | 6 | 0 | 29 | 0 | 1 |
-| **Total** | **All tracked `ISLWE-MONO-SPEC-3.0` (`3.0.4`) conformance units** | **121** | **12** | **8** | **96** | **3** | **2** |
+| **Total** | **All tracked `ISLWE-MONO-SPEC-3.0` (`3.0.4`) conformance units** | **121** | **20** | **0** | **96** | **3** | **2** |
 
 ## Category 1: Specification Sections (§1.1–§16.6)
 
@@ -33,14 +33,14 @@ This ledger tracks implementation and verification conformance of the repository
 | `§2.1` | §2.1 | Compiler, Floating-Point, and Sanitizer Discipline | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§2.2` | §2.2 | Required 18-Target Acyclic Library & Application DAG | Directory layout `libs/L0_core`–`libs/L8_runtime` & `apps/islwe_*` + `#include` `VerifyLayering.cmake` landed in M2; `18`-target merge & `L6_audio_sofa`/`third_party/` open for M3 | `open` |
 | `§2.3` | §2.3 | Build Configurations, Offline SPIR-V Compilation & Deterministic Table Codegen | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§3.1` | §3.1 | Core Status, Error, Identity, and `120 kHz` Chronology (`namespace islwe`) | Implemented in `libs/L0_core` (`FailureKind` 14 values, `120 kHz` `WorldTime`, `mK` temps, `StableIdRegistry`); awaiting PR #21 CI pass | `implemented` |
-| `§3.2` | §3.2 | Checked 64/128/256-Bit Arithmetic, Exact Integer Roots & Floor Division | Implemented in `L0_core` / `L1_math` (`WideInt256`, `orient3d_mm`, `isqrt64`/`isqrt128`, `checked_*`); awaiting PR #21 CI pass | `implemented` |
+| `§3.1` | §3.1 | Core Status, Error, Identity, and `120 kHz` Chronology (`namespace islwe`) | Guarded in `gate_1` (`FailureKind` 14 values, `120 kHz` `WorldTime`, `mK` temps, `StableIdRegistry`, PR #21 CI `48655313251` 11/11) | `verified` |
+| `§3.2` | §3.2 | Checked 64/128/256-Bit Arithmetic, Exact Integer Roots & Floor Division | Guarded in `gate_1`/`gate_2` (`WideInt256`, `orient3d_mm`, `isqrt64`/`isqrt128`, `checked_*`, CI `48655313251` 11/11) | `verified` |
 | `§3.3` | §3.3 | Fixed-Point `Q16.16` and Overflow-Free Deterministic Transcendentals (`L1_math`) | `Q16.16` transcendentals verified in `gate_1`; `§3.3.1` full KAT expansion open | `open` |
-| `§3.4` | §3.4 | Verbatim First-Party Cryptographic & Counter-PRNG Primitives (`L0_core`) | Implemented in `libs/L0_core` (`CRC-32C`, `BLAKE3-256`, `Philox` `u64`/`u32`, `bernoulli`); awaiting PR #21 CI pass | `implemented` |
-| `§3.5` | §3.5 | Exact Power-of-Two Unbounded 3D Spatial Hierarchy & Origin Rebasing | Implemented in `L0_core/spatial.hpp` + `gate_2` overflow-safe origin rebasing & solid-negative conventions; awaiting PR #21 CI pass | `implemented` |
+| `§3.4` | §3.4 | Verbatim First-Party Cryptographic & Counter-PRNG Primitives (`L0_core`) | Guarded in `gate_1` (`CRC-32C`, `BLAKE3-256`, `Philox` `u64`/`u32`, `bernoulli`, CI `48655313251` 11/11) | `verified` |
+| `§3.5` | §3.5 | Exact Power-of-Two Unbounded 3D Spatial Hierarchy & Origin Rebasing | Guarded in `gate_2`/`gate_3` (`L0_core/spatial.hpp`, overflow-safe origin rebasing & solid-negative conventions, CI `48655313251` 11/11) | `verified` |
 | `§3.6` | §3.6 | Multi-Scale 3D Lattice Noise, Worley Fields, Exact Predicates & Config Stack | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§4.1` | §4.1 | Single-Owner 23-Channel World Store (`L3_world`) | Implemented in `libs/L3_world` (`23` channels, `BranchId`, `H`/`L`/`T`, `EventStub`, `FrontierContract`, `ActiveEntityIndex`, `FiredampBlast`); awaiting PR #21 CI pass | `implemented` |
-| `§4.2` | §4.2 | Deterministic Tick Barrier, Operator Splitting & 56-Byte-Header `UPGX` / 86-Byte `FluxReceipt` Ledger | Implemented in `libs/L3_world/flux_ledger.*` (`UPGX` 56B, `FluxReceipt` 86B, 128-bit `ConservationGate`); awaiting PR #21 CI pass | `implemented` |
+| `§4.1` | §4.1 | Single-Owner 23-Channel World Store (`L3_world`) | Guarded in `gate_5` (`23` channels, `BranchId`, `H`/`L`/`T`, `EventStub`, `FrontierContract`, `ActiveEntityIndex`, `FiredampBlast`, CI `48655313251` 11/11) | `verified` |
+| `§4.2` | §4.2 | Deterministic Tick Barrier, Operator Splitting & 56-Byte-Header `UPGX` / 86-Byte `FluxReceipt` Ledger | Guarded in `gate_5` (`UPGX` 56B, `FluxReceipt` 86B, 128-bit `ConservationGate`, CI `48655313251` 11/11) | `verified` |
 | `§5.1` | §5.1 | 3D Voronoi Tectonic Provinces & 6 Crustal Depth Regimes (`L4_generation::geology`) | Guarded in `gate_4` (`islwe_geology.cpp` 3D Voronoi provinces & 6 crustal depth regimes) | `verified` |
 | `§5.2` | §5.2 | Canonical 12-Unit Lithology Catalog | Guarded in `gate_4` + `verify_doc_counts.py` (12/12 `RockUnit` catalog entries) | `verified` |
 | `§5.3` | §5.3 | Magmatic Intrusions, Dipping Faults, Geophysical Anomalies & 6-Model Ore Dispatch | Guarded in `gate_4` (`§5.3.1` verbatim parameters & 6-model ore dispatch) | `verified` |
@@ -72,14 +72,14 @@ This ledger tracks implementation and verification conformance of the repository
 | `§14.2` | §14.2 | Frame Pipeline & 64-Bit Visibility-Buffer Bit Packing | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§14.3` | §14.3 | Subterranean Surface Shading, True Darkness, GI & Optical Water | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§14.4` | §14.4 | Verbatim GLSL 460 Visibility-Buffer Material-Resolve & Subterranean Lighting Compute Shader (`visbuffer_shade.comp`) | Forward GGX `presentation.frag` passes `gate_8`; VisBuffer `visbuffer_shade.comp` opens in M3 Phase 10 | `open` |
-| `§14.5` | §14.5 | Optional 64-Bit Vendor Backend C11 / C++23 ABI (`UPG_BACKEND_V1_H`) | Implemented in `upg_backend_v1.h` + strict `-std=c11` `islwe_upg_c11_abi` test in `gate_1`; awaiting PR #21 CI pass | `implemented` |
+| `§14.5` | §14.5 | Optional 64-Bit Vendor Backend C11 / C++23 ABI (`UPG_BACKEND_V1_H`) | Guarded in `gate_1` (`upg_backend_v1.h` + strict `-std=c11` `islwe_upg_c11_abi`, CI `48655313251` 11/11) | `verified` |
 | `§15.1` | §15.1 | Physical Foley, Echolocation, Hollow-Wall Drumminess & NHPP Ambience (`L5_media::audio`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§15.2` | §15.2 | 3D Portal Diffraction, Sabine 8-Line Hadamard FDN, Echolocation & HRTF Binaural Mixer (`L6_audio`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§15.3` | §15.3 | Adaptive Cultural Music (`ALG-MUSIC-DP-v3`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§15.4` | §15.4 | Dual-Tier Non-ML Speech Stack & Optional `CommittedSurface` Edge-LLM Prose | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§15.5` | §15.5 | Crisp Multi-Script Vector Bidi Typography & Commercial UX (`L6_text`, `HudCanvas`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§15.6` | §15.6 | Platform Windowing, Input Mapping & Audio Device Contracts (`L6_platform`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§16.1` | §16.1 | `.islwe` V3 Crash-Safe Transactional Container & V2 Compatibility (`L4_persistence`) | Implemented in `libs/L4_persistence` (`"IWR3"`, `WLD5`/`PLS4`, `zstd 1.5.7`, `EventStubRecord`, `FluxLedgerRecord`, `migrate_v2_to_v3`); awaiting PR #21 CI pass | `implemented` |
+| `§16.1` | §16.1 | `.islwe` V3 Crash-Safe Transactional Container & V2 Compatibility (`L4_persistence`) | Guarded in `gate_6` (`"IWR3"`, `WLD5`/`PLS4`, `zstd 1.5.7`, `EventStubRecord`, `FluxLedgerRecord`, non-destructive `migrate_v2_to_v3`, CI `48655313251` 11/11) | `verified` |
 | `§16.2` | §16.2 | Local Save-Branch Conflict UX, `.islwepak` Mod Sandboxing & Integrated Tooling | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§16.3` | §16.3 | Complete 18-Scene (`S01`–`S18`) Benchmark, Optical-Oracle & Adversarial Verification Corpus | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§16.4` | §16.4 | Mandatory Automated KAT Gates (`islwe_tests`) & Independent Human QA Panels | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
