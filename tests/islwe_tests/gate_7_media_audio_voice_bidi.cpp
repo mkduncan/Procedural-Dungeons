@@ -58,12 +58,12 @@ bool uv_tris_overlap(const std::array<std::array<double, 2>, 3>& a,
     constexpr double kEps = 1e-6;
     auto axis_sep = [&](const std::array<std::array<double, 2>, 3>& p,
                         const std::array<std::array<double, 2>, 3>& q) noexcept -> bool {
-        for (int e = 0; e < 3; ++e) {
-            const double ex = p[(e + 1) % 3][0] - p[e][0];
-            const double ey = p[(e + 1) % 3][1] - p[e][1];
+        for (std::size_t e = 0; e < 3u; ++e) {
+            const double ex = p[(e + 1u) % 3u][0] - p[e][0];
+            const double ey = p[(e + 1u) % 3u][1] - p[e][1];
             const double nx = -ey, ny = ex;
             double pmin = 1e30, pmax = -1e30, qmin = 1e30, qmax = -1e30;
-            for (int k = 0; k < 3; ++k) {
+            for (std::size_t k = 0; k < 3u; ++k) {
                 const double dp = nx * p[k][0] + ny * p[k][1];
                 const double dq = nx * q[k][0] + ny * q[k][1];
                 pmin = std::min(pmin, dp);
@@ -216,9 +216,12 @@ void gate_7_media_audio_klatt_bidi() {
             const auto& p0 = dc_cup.vertices[dc_cup.indices[i]].p;
             const auto& p1 = dc_cup.vertices[dc_cup.indices[i + 1u]].p;
             const auto& p2 = dc_cup.vertices[dc_cup.indices[i + 2u]].p;
-            const double x0 = p0.x * 0.001, y0 = p0.y * 0.001, z0 = p0.z * 0.001;
-            const double x1 = p1.x * 0.001, y1 = p1.y * 0.001, z1 = p1.z * 0.001;
-            const double x2 = p2.x * 0.001, y2 = p2.y * 0.001, z2 = p2.z * 0.001;
+            const double x0 = static_cast<double>(p0.x) * 0.001, y0 = static_cast<double>(p0.y) * 0.001,
+                         z0 = static_cast<double>(p0.z) * 0.001;
+            const double x1 = static_cast<double>(p1.x) * 0.001, y1 = static_cast<double>(p1.y) * 0.001,
+                         z1 = static_cast<double>(p1.z) * 0.001;
+            const double x2 = static_cast<double>(p2.x) * 0.001, y2 = static_cast<double>(p2.y) * 0.001,
+                         z2 = static_cast<double>(p2.z) * 0.001;
             signed_vol_m3 += (x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2)) / 6.0;
         }
         const double measured_inner_vol = outer_vol - std::fabs(signed_vol_m3);
@@ -1060,9 +1063,9 @@ void gate_7_media_audio_klatt_bidi() {
                 e_syl1 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
             for (std::size_t k = mid_b; k + 480u < sp_below.pcm_mono_48k.size(); ++k)
                 e_syl2 += static_cast<double>(sp_below.pcm_mono_48k[k]) * sp_below.pcm_mono_48k[k];
-            const double rms1 = std::sqrt(e_syl1 / std::max<std::size_t>(1u, mid_b - 480u));
-            const double rms2 =
-                std::sqrt(e_syl2 / std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b));
+            const double rms1 = std::sqrt(e_syl1 / static_cast<double>(std::max<std::size_t>(1u, mid_b - 480u)));
+            const double rms2 = std::sqrt(
+                e_syl2 / static_cast<double>(std::max<std::size_t>(1u, sp_below.pcm_mono_48k.size() - 480u - mid_b)));
             CHECK_MSG(rms2 > rms1 * 1.08, "Iambic 'below' stress mismatch");
 
             auto estimate_tail_f0_hz = [](const std::vector<float>& pcm) -> double {

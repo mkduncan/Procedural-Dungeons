@@ -28,14 +28,14 @@ PKG_DIR="$STAGE_ROOT/Procedural-Dungeons-${TAG}-linux-x64"
 mkdir -p "$PKG_DIR/bin" "$PKG_DIR/docs" "$OUT_DIR"
 
 EXES=(
-    "apps/game/islwe_game"
-    "apps/showcase/islwe_showcase"
-    "apps/editor/islwe_editor"
-    "apps/headless/islwe_headless"
-    "apps/worldtool/islwe_worldtool"
-    "apps/mediagen/islwe_mediagen"
-    "apps/assetc/islwe_assetc"
-    "apps/bench/islwe_bench"
+    "apps/islwe_game/islwe_game"
+    "apps/islwe_showcase/islwe_showcase"
+    "apps/islwe_editor/islwe_editor"
+    "apps/islwe_headless/islwe_headless"
+    "apps/islwe_worldtool/islwe_worldtool"
+    "apps/islwe_mediagen/islwe_mediagen"
+    "apps/islwe_assetc/islwe_assetc"
+    "apps/islwe_bench/islwe_bench"
 )
 
 for rel in "${EXES[@]}"; do

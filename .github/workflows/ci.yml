@@ -170,14 +170,14 @@ jobs:
         run: |
           $bin = "build\determinism\apps"
           foreach ($exe in @(
-            "game\islwe_game.exe",
-            "showcase\islwe_showcase.exe",
-            "editor\islwe_editor.exe",
-            "headless\islwe_headless.exe",
-            "worldtool\islwe_worldtool.exe",
-            "mediagen\islwe_mediagen.exe",
-            "assetc\islwe_assetc.exe",
-            "bench\islwe_bench.exe"
+            "islwe_game\islwe_game.exe",
+            "islwe_showcase\islwe_showcase.exe",
+            "islwe_editor\islwe_editor.exe",
+            "islwe_headless\islwe_headless.exe",
+            "islwe_worldtool\islwe_worldtool.exe",
+            "islwe_mediagen\islwe_mediagen.exe",
+            "islwe_assetc\islwe_assetc.exe",
+            "islwe_bench\islwe_bench.exe"
           )) {
             & "$bin\$exe" --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -187,97 +187,97 @@ jobs:
           python scripts/verify_golden_hashes.py --build-dir build/determinism
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $det42 = & "$bin\game\islwe_game.exe" --determinism-check --seed 42 --threads 4
+          $det42 = & "$bin\islwe_game\islwe_game.exe" --determinism-check --seed 42 --threads 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $det42
-          $det2026 = & "$bin\game\islwe_game.exe" --determinism-check --seed 2026 --threads 4
+          $det2026 = & "$bin\islwe_game\islwe_game.exe" --determinism-check --seed 2026 --threads 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $det2026
           if (($det42 | ConvertFrom-Json).digest -eq ($det2026 | ConvertFrom-Json).digest) {
             throw "--determinism-check ignored --seed (identical digests for 42 and 2026)"
           }
-          $budJson = & "$bin\game\islwe_game.exe" --verify-budgets --runs 3 --frames 20 --threads 4
+          $budJson = & "$bin\islwe_game\islwe_game.exe" --verify-budgets --runs 3 --frames 20 --threads 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $budJson
           [System.IO.File]::WriteAllText("$PWD\budgets-windows-msvc.json", $budJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
-          $benchJson = & "$bin\bench\islwe_bench.exe" --runs 3
+          $benchJson = & "$bin\islwe_bench\islwe_bench.exe" --runs 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $benchJson
           [System.IO.File]::WriteAllText("$PWD\bench-windows-msvc.json", $benchJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
           python scripts/generate_bench_table.py --compare-current bench-windows-msvc.json --runner-key windows_msvc --tolerance 3.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          & "$bin\game\islwe_game.exe" --smoke
+          & "$bin\islwe_game\islwe_game.exe" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\game\islwe_game.exe" --slice --seed 42
+          & "$bin\islwe_game\islwe_game.exe" --slice --seed 42
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\showcase\islwe_showcase.exe" --smoke
+          & "$bin\islwe_showcase\islwe_showcase.exe" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\editor\islwe_editor.exe"
+          & "$bin\islwe_editor\islwe_editor.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" conformance
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" conformance
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" slo
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" slo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" seedscan --start 1 --count 4
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" seedscan --start 1 --count 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\mediagen\islwe_mediagen.exe"
+          & "$bin\islwe_mediagen\islwe_mediagen.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $wfile = "$env:RUNNER_TEMP\ci_msvc_world.islwe"
-          & "$bin\headless\islwe_headless.exe" genesis --seed 42 --years 200 --world $wfile
+          & "$bin\islwe_headless\islwe_headless.exe" genesis --seed 42 --years 200 --world $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\headless\islwe_headless.exe" stats --world $wfile
+          & "$bin\islwe_headless\islwe_headless.exe" stats --world $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\headless\islwe_headless.exe" region --seed 42 --chunk 0 0
+          & "$bin\islwe_headless\islwe_headless.exe" region --seed 42 --chunk 0 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\headless\islwe_headless.exe" audit
+          & "$bin\islwe_headless\islwe_headless.exe" audit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" diff $wfile $wfile
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" diff $wfile $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" compact $wfile
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" compact $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" drop-caches $wfile
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" drop-caches $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\worldtool\islwe_worldtool.exe" repair $wfile
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" repair $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $pakDir = "$env:RUNNER_TEMP\ci_pak_src"
           New-Item -ItemType Directory -Force -Path $pakDir | Out-Null
           Set-Content -Encoding Ascii -NoNewline -Path "$pakDir\manifest.json" -Value '{"pack":"ci_smoke"}'
           $pakOut = "$env:RUNNER_TEMP\ci_smoke.islwepak"
-          & "$bin\assetc\islwe_assetc.exe" pack --in $pakDir --out $pakOut --id ci.smoke.pack --rank 10
+          & "$bin\islwe_assetc\islwe_assetc.exe" pack --in $pakDir --out $pakOut --id ci.smoke.pack --rank 10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\assetc\islwe_assetc.exe" verify $pakOut
+          & "$bin\islwe_assetc\islwe_assetc.exe" verify $pakOut
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          & "$bin\headless\islwe_headless.exe" record --seed 42 --ticks 20 --out "$env:RUNNER_TEMP\ci_msvc.replay.json"
+          & "$bin\islwe_headless\islwe_headless.exe" record --seed 42 --ticks 20 --out "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\ci_msvc.replay.json"
+          & "$bin\islwe_headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\ci_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\game\islwe_game.exe" --play --no-gpu --frames 20 --seed 2026 --record-replay "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
+          & "$bin\islwe_game\islwe_game.exe" --play --no-gpu --frames 20 --seed 2026 --record-replay "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
+          & "$bin\islwe_game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\ci_game_msvc.replay.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           # Negative CLI validation checks (must exit 2 on bad args / missing replay)
-          & "$bin\headless\islwe_headless.exe" genesis --seed abc | Out-Null
+          & "$bin\islwe_headless\islwe_headless.exe" genesis --seed abc | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for --seed abc, got $LASTEXITCODE" }
-          & "$bin\headless\islwe_headless.exe" genesis --preset invalid_preset | Out-Null
+          & "$bin\islwe_headless\islwe_headless.exe" genesis --preset invalid_preset | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for invalid preset, got $LASTEXITCODE" }
-          & "$bin\game\islwe_game.exe" --verify-budgets --quality invalid_tier | Out-Null
+          & "$bin\islwe_game\islwe_game.exe" --verify-budgets --quality invalid_tier | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for invalid quality, got $LASTEXITCODE" }
-          & "$bin\game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
+          & "$bin\islwe_game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing replay, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
         shell: pwsh
         run: |
-          $hl = "build\determinism\apps\headless\islwe_headless.exe"
-          $gm = "build\determinism\apps\game\islwe_game.exe"
-          $bn = "build\determinism\apps\bench\islwe_bench.exe"
+          $hl = "build\determinism\apps\islwe_headless\islwe_headless.exe"
+          $gm = "build\determinism\apps\islwe_game\islwe_game.exe"
+          $bn = "build\determinism\apps\islwe_bench\islwe_bench.exe"
           $out = @()
           foreach ($s in ($env:DETERMINISM_SEEDS -split " ")) {
             $g = & $hl genesis --seed $s --years 200
@@ -403,59 +403,59 @@ jobs:
         run: |
           BIN="build/determinism/apps"
           for exe in \
-            game/islwe_game \
-            showcase/islwe_showcase \
-            editor/islwe_editor \
-            headless/islwe_headless \
-            worldtool/islwe_worldtool \
-            mediagen/islwe_mediagen \
-            assetc/islwe_assetc \
-            bench/islwe_bench; do
+            islwe_game/islwe_game \
+            islwe_showcase/islwe_showcase \
+            islwe_editor/islwe_editor \
+            islwe_headless/islwe_headless \
+            islwe_worldtool/islwe_worldtool \
+            islwe_mediagen/islwe_mediagen \
+            islwe_assetc/islwe_assetc \
+            islwe_bench/islwe_bench; do
             "$BIN/$exe" --version
             "$BIN/$exe" --help >/dev/null
           done
           python3 scripts/verify_golden_hashes.py --build-dir build/determinism
-          D42="$("$BIN/game/islwe_game" --determinism-check --seed 42 --threads 4)"
-          D2026="$("$BIN/game/islwe_game" --determinism-check --seed 2026 --threads 4)"
+          D42="$("$BIN/islwe_game/islwe_game" --determinism-check --seed 42 --threads 4)"
+          D2026="$("$BIN/islwe_game/islwe_game" --determinism-check --seed 2026 --threads 4)"
           echo "$D42"
           echo "$D2026"
           [ "$D42" != "$D2026" ]
 
-          "$BIN/game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
-          "$BIN/bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
+          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
+          "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-gcc.json --runner-key linux_gcc --tolerance 3.0
-          "$BIN/game/islwe_game" --smoke
-          "$BIN/game/islwe_game" --slice --seed 42
-          "$BIN/game/islwe_game" --inspect-presentation
-          "$BIN/showcase/islwe_showcase" --smoke
-          "$BIN/editor/islwe_editor"
-          "$BIN/worldtool/islwe_worldtool" conformance
-          "$BIN/worldtool/islwe_worldtool" slo
-          "$BIN/worldtool/islwe_worldtool" seedscan --start 1 --count 4
-          "$BIN/mediagen/islwe_mediagen"
-          "$BIN/headless/islwe_headless" genesis --seed 42 --years 200 --world /tmp/ci_gcc_world.islwe
-          "$BIN/headless/islwe_headless" stats --world /tmp/ci_gcc_world.islwe
-          "$BIN/headless/islwe_headless" region --seed 42 --chunk 0 0
-          "$BIN/headless/islwe_headless" audit
-          "$BIN/worldtool/islwe_worldtool" diff /tmp/ci_gcc_world.islwe /tmp/ci_gcc_world.islwe
-          "$BIN/worldtool/islwe_worldtool" compact /tmp/ci_gcc_world.islwe
-          "$BIN/worldtool/islwe_worldtool" drop-caches /tmp/ci_gcc_world.islwe
-          "$BIN/worldtool/islwe_worldtool" repair /tmp/ci_gcc_world.islwe
+          "$BIN/islwe_game/islwe_game" --smoke
+          "$BIN/islwe_game/islwe_game" --slice --seed 42
+          "$BIN/islwe_game/islwe_game" --inspect-presentation
+          "$BIN/islwe_showcase/islwe_showcase" --smoke
+          "$BIN/islwe_editor/islwe_editor"
+          "$BIN/islwe_worldtool/islwe_worldtool" conformance
+          "$BIN/islwe_worldtool/islwe_worldtool" slo
+          "$BIN/islwe_worldtool/islwe_worldtool" seedscan --start 1 --count 4
+          "$BIN/islwe_mediagen/islwe_mediagen"
+          "$BIN/islwe_headless/islwe_headless" genesis --seed 42 --years 200 --world /tmp/ci_gcc_world.islwe
+          "$BIN/islwe_headless/islwe_headless" stats --world /tmp/ci_gcc_world.islwe
+          "$BIN/islwe_headless/islwe_headless" region --seed 42 --chunk 0 0
+          "$BIN/islwe_headless/islwe_headless" audit
+          "$BIN/islwe_worldtool/islwe_worldtool" diff /tmp/ci_gcc_world.islwe /tmp/ci_gcc_world.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" compact /tmp/ci_gcc_world.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" drop-caches /tmp/ci_gcc_world.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" repair /tmp/ci_gcc_world.islwe
           mkdir -p /tmp/ci_gcc_pak_src
           printf '{"pack":"ci_smoke"}' > /tmp/ci_gcc_pak_src/manifest.json
-          "$BIN/assetc/islwe_assetc" pack --in /tmp/ci_gcc_pak_src --out /tmp/ci_gcc_smoke.islwepak --id ci.smoke.pack --rank 10
-          "$BIN/assetc/islwe_assetc" verify /tmp/ci_gcc_smoke.islwepak
-          "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_gcc.replay.json
-          "$BIN/headless/islwe_headless" replay --file /tmp/ci_gcc.replay.json
-          "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
-          "$BIN/game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
+          "$BIN/islwe_assetc/islwe_assetc" pack --in /tmp/ci_gcc_pak_src --out /tmp/ci_gcc_smoke.islwepak --id ci.smoke.pack --rank 10
+          "$BIN/islwe_assetc/islwe_assetc" verify /tmp/ci_gcc_smoke.islwepak
+          "$BIN/islwe_headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_gcc.replay.json
+          "$BIN/islwe_headless/islwe_headless" replay --file /tmp/ci_gcc.replay.json
+          "$BIN/islwe_game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_gcc.replay.json
+          "$BIN/islwe_game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
 
           # Negative CLI validation checks (must exit 2)
           for bad in \
-            "$BIN/headless/islwe_headless genesis --seed abc" \
-            "$BIN/headless/islwe_headless genesis --preset invalid_preset" \
-            "$BIN/game/islwe_game --verify-budgets --quality invalid_tier" \
-            "$BIN/game/islwe_game --replay-file /tmp/does_not_exist_replay.json"; do
+            "$BIN/islwe_headless/islwe_headless genesis --seed abc" \
+            "$BIN/islwe_headless/islwe_headless genesis --preset invalid_preset" \
+            "$BIN/islwe_game/islwe_game --verify-budgets --quality invalid_tier" \
+            "$BIN/islwe_game/islwe_game --replay-file /tmp/does_not_exist_replay.json"; do
             set +e
             # shellcheck disable=SC2086
             $bad >/dev/null 2>&1
@@ -512,9 +512,9 @@ jobs:
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (GCC 14)
         run: |
-          HL="build/determinism/apps/headless/islwe_headless"
-          GM="build/determinism/apps/game/islwe_game"
-          BN="build/determinism/apps/bench/islwe_bench"
+          HL="build/determinism/apps/islwe_headless/islwe_headless"
+          GM="build/determinism/apps/islwe_game/islwe_game"
+          BN="build/determinism/apps/islwe_bench/islwe_bench"
           : > hashes-linux-gcc.txt
           for s in $DETERMINISM_SEEDS; do
             G="$("$HL" genesis --seed "$s" --years 200)"
@@ -625,31 +625,31 @@ jobs:
         run: |
           BIN="build/determinism/apps"
           for exe in \
-            game/islwe_game \
-            showcase/islwe_showcase \
-            editor/islwe_editor \
-            headless/islwe_headless \
-            worldtool/islwe_worldtool \
-            mediagen/islwe_mediagen \
-            assetc/islwe_assetc \
-            bench/islwe_bench; do
+            islwe_game/islwe_game \
+            islwe_showcase/islwe_showcase \
+            islwe_editor/islwe_editor \
+            islwe_headless/islwe_headless \
+            islwe_worldtool/islwe_worldtool \
+            islwe_mediagen/islwe_mediagen \
+            islwe_assetc/islwe_assetc \
+            islwe_bench/islwe_bench; do
             "$BIN/$exe" --version
             "$BIN/$exe" --help >/dev/null
           done
           python3 scripts/verify_golden_hashes.py --build-dir build/determinism
-          "$BIN/game/islwe_game" --determinism-check --seed 42 --threads 4
-          "$BIN/game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-clang.json
-          "$BIN/bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-clang.json
+          "$BIN/islwe_game/islwe_game" --determinism-check --seed 42 --threads 4
+          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-clang.json
+          "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-clang.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-clang.json --runner-key linux_clang --tolerance 3.0
-          "$BIN/game/islwe_game" --smoke
-          "$BIN/showcase/islwe_showcase" --smoke
-          "$BIN/editor/islwe_editor"
-          "$BIN/worldtool/islwe_worldtool" conformance
-          "$BIN/worldtool/islwe_worldtool" slo
-          "$BIN/headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_clang.replay.json
-          "$BIN/headless/islwe_headless" replay --file /tmp/ci_clang.replay.json
-          "$BIN/game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
-          "$BIN/game/islwe_game" --replay-file /tmp/ci_game_clang.replay.json
+          "$BIN/islwe_game/islwe_game" --smoke
+          "$BIN/islwe_showcase/islwe_showcase" --smoke
+          "$BIN/islwe_editor/islwe_editor"
+          "$BIN/islwe_worldtool/islwe_worldtool" conformance
+          "$BIN/islwe_worldtool/islwe_worldtool" slo
+          "$BIN/islwe_headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_clang.replay.json
+          "$BIN/islwe_headless/islwe_headless" replay --file /tmp/ci_clang.replay.json
+          "$BIN/islwe_game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
+          "$BIN/islwe_game/islwe_game" --replay-file /tmp/ci_game_clang.replay.json
 
           echo "=== Xvfb XCB + ALSA null launcher verification (asserting platform_backend=xcb) ==="
           for entry in "launch_game.sh:--frames 2 --seed 42" "launch_qa_showcase.sh:--frames 2" "launch_editor.sh:--frames 2"; do
@@ -693,9 +693,9 @@ jobs:
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (Clang 18)
         run: |
-          HL="build/determinism/apps/headless/islwe_headless"
-          GM="build/determinism/apps/game/islwe_game"
-          BN="build/determinism/apps/bench/islwe_bench"
+          HL="build/determinism/apps/islwe_headless/islwe_headless"
+          GM="build/determinism/apps/islwe_game/islwe_game"
+          BN="build/determinism/apps/islwe_bench/islwe_bench"
           : > hashes-linux-clang.txt
           for s in $DETERMINISM_SEEDS; do
             G="$("$HL" genesis --seed "$s" --years 200)"
@@ -771,14 +771,14 @@ jobs:
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
-          cmake --preset sanitizer \
+          cmake --preset sanitize \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
             -DISLWE_HEADLESS_ONLY=OFF \
             -DISLWE_ENABLE_GPU_TESTS=ON
-          cmake --build --preset sanitizer
+          cmake --build --preset sanitize
 
       - name: Run Gates 1-7 under ASan + LSan + UBSan
         env:
@@ -786,7 +786,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
         run: |
-          ctest --preset sanitizer -E gate_8 --output-on-failure
+          ctest --preset sanitize -E gate_8 --output-on-failure
 
       - name: Run Gate 8 (Vulkan 1.3 on Mesa Lavapipe) under ASan + LSan (driver-scoped suppressions) + UBSan
         env:
@@ -802,7 +802,7 @@ jobs:
           fi
           echo "Preloading Lavapipe ICD to retain driver symbols across vkDestroyInstance() dlclose: $LVP_LIB"
           test -n "$LVP_LIB" && test -f "$LVP_LIB"
-          LD_PRELOAD="$LVP_LIB" ctest --preset sanitizer -R gate_8 --output-on-failure
+          LD_PRELOAD="$LVP_LIB" ctest --preset sanitize -R gate_8 --output-on-failure
 
       - name: Build and smoke-run libFuzzer targets (5 parser/container fuzzers, 15 s each)
         env:
@@ -884,9 +884,9 @@ jobs:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
         run: |
           ctest --test-dir build/tsan --output-on-failure
-          ./build/tsan/apps/game/islwe_game --determinism-check --seed 42 --threads 4
-          ./build/tsan/apps/game/islwe_game --play --no-gpu --frames 20 --seed 42 --threads 4
-          ./build/tsan/apps/headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
+          ./build/tsan/apps/islwe_game/islwe_game --determinism-check --seed 42 --threads 4
+          ./build/tsan/apps/islwe_game/islwe_game --play --no-gpu --frames 20 --seed 42 --threads 4
+          ./build/tsan/apps/islwe_headless/islwe_headless simulate-heavy --seed 42 --ticks 80 --threads 4
 
   cross-config-determinism:
     name: Cross-Config Determinism (Dev == Release == Determinism == Headless)
@@ -920,11 +920,11 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
-      - name: Build Dev, Release, Determinism, and Headless presets and verify golden hashes match
+      - name: Build Debug, Dev, Release, Determinism, and Headless presets and verify golden hashes match
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
-          for preset in dev release determinism headless; do
+          for preset in debug dev release determinism headless; do
             echo "=== Configuring & building preset: $preset ==="
             cmake --preset "$preset" \
               -DCMAKE_C_COMPILER=gcc-14 \
@@ -1040,9 +1040,9 @@ jobs:
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (ARM64)
         run: |
-          HL="build/determinism/apps/headless/islwe_headless"
-          GM="build/determinism/apps/game/islwe_game"
-          BN="build/determinism/apps/bench/islwe_bench"
+          HL="build/determinism/apps/islwe_headless/islwe_headless"
+          GM="build/determinism/apps/islwe_game/islwe_game"
+          BN="build/determinism/apps/islwe_bench/islwe_bench"
           : > hashes-linux-arm64.txt
           for s in $DETERMINISM_SEEDS; do
             G="$("$HL" genesis --seed "$s" --years 200)"
@@ -1093,16 +1093,20 @@ jobs:
 
       - name: Revert 2.3.3 production fixes while retaining 3.27 and 3.28 regression tests
         run: |
-          git checkout b3eb0b2^ -- \
-            apps/game/game_cli_modes.cpp \
-            apps/game/infinite_world_entities.cpp \
-            apps/game/infinite_world_interactions.cpp \
-            apps/game/infinite_world_meshing.cpp \
-            apps/game/infinite_world_physics.cpp \
-            apps/game/infinite_world_planning.cpp \
-            apps/game/infinite_world_scene.cpp \
-            apps/game/main.cpp \
-            apps/showcase/main.cpp
+          for spec in \
+            "apps/game/game_cli_modes.cpp:apps/islwe_game/game_cli_modes.cpp" \
+            "apps/game/infinite_world_entities.cpp:libs/L8_runtime/src/infinite_world_entities.cpp" \
+            "apps/game/infinite_world_interactions.cpp:libs/L8_runtime/src/infinite_world_interactions.cpp" \
+            "apps/game/infinite_world_meshing.cpp:libs/L8_runtime/src/infinite_world_meshing.cpp" \
+            "apps/game/infinite_world_physics.cpp:libs/L8_runtime/src/infinite_world_physics.cpp" \
+            "apps/game/infinite_world_planning.cpp:libs/L8_runtime/src/infinite_world_planning.cpp" \
+            "apps/game/infinite_world_scene.cpp:libs/L8_runtime/src/infinite_world_scene.cpp" \
+            "apps/game/main.cpp:apps/islwe_game/main.cpp" \
+            "apps/showcase/main.cpp:apps/islwe_showcase/main.cpp"; do
+            old_p="${spec%%:*}"
+            new_p="${spec#*:}"
+            git show "b3eb0b2^:${old_p}" > "${new_p}"
+          done
 
       - name: Build headless islwe_tests against reverted 2.3.3 fixes
         run: |

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed (Milestone M2 — §2.2 Repository Layout Migration, No Behavior Change)
+- Reorganized all 17 engine libraries into [`libs/`](libs/) (`L0_core`–`L7_tools_common`), extracted `InfiniteWorldStreamer` + `loopback_server` into [`libs/L8_runtime/`](libs/L8_runtime/), and renamed all 8 executables under [`apps/`](apps/) (`islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_headless`, `islwe_worldtool`, `islwe_mediagen`, `islwe_assetc`, `islwe_bench`).
+- Added all 5 §2.3 build configurations (`Debug`, `Dev`, `Release`, `Determinism`, `Sanitize`) in [`CMakeLists.txt`](CMakeLists.txt) and [`CMakePresets.json`](CMakePresets.json), enabled `-Wconversion` + `-fno-associative-math -fno-reciprocal-math` on GCC/Clang, and fixed all implicit narrowing/sign-conversion warnings with behavior-preserving `static_cast`s (`70/70` golden hashes unchanged).
+- Upgraded [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake) to enforce configure-time `#include` boundaries and headless/shipping-UI isolation alongside target link layering.
+
 ### Changed (Milestone M1 — `ISLWE-MONO-SPEC-3.0.4` Completion, Swap & CI Hardening)
 - Promoted the completed `ISLWE-MONO-SPEC-3.0.3` monolith into [`SPECIFICATION.md`](SPECIFICATION.md) (`SpecificationClosed`: Appendix A covers all 97 prior `v2.3.3` numbered headings plus `v2.2.1` parts/appendices; Appendix B has `0` open items), moved both retired predecessor drafts out of the repository tree, and bumped `SPECIFICATION.md` to `3.0.4` for pinned upstream Linux `glslang 16.7.0` SHA-256 verification (§1.4.1, §2.3.1).
 - Reconciled Ring-0 / Ring-1 dependency policies, `120 kHz` timekeeping, solid-negative SDF (`D < 0`), `56`-byte `UPGX` / `86`-byte `FluxReceipt` headers, `124`-byte `EventStub`, Gate 1 `Q16.16` KAT vectors, all `36` `ALG-*-v3` contracts (§16.6), and external data pins (`third_party.lock.toml`, pinned upstream `glslang`, `cmudict`, Unicode 16.0.0 UCD / OFL Noto font subsets).

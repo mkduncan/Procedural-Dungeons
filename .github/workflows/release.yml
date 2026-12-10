@@ -110,8 +110,8 @@ jobs:
             '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
           )
           foreach ($e in @(
-            "build\release\apps\game\islwe_game.exe",
-            "build\release\apps\headless\islwe_headless.exe"
+            "build\release\apps\islwe_game\islwe_game.exe",
+            "build\release\apps\islwe_headless\islwe_headless.exe"
           )) {
             Write-Host "=== DLL imports for $e ==="
             $out = dumpbin /dependents $e
@@ -142,14 +142,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$stage\bin", "$stage\docs" | Out-Null
 
           $exes = @(
-            "build\release\apps\game\islwe_game.exe",
-            "build\release\apps\showcase\islwe_showcase.exe",
-            "build\release\apps\editor\islwe_editor.exe",
-            "build\release\apps\headless\islwe_headless.exe",
-            "build\release\apps\worldtool\islwe_worldtool.exe",
-            "build\release\apps\mediagen\islwe_mediagen.exe",
-            "build\release\apps\assetc\islwe_assetc.exe",
-            "build\release\apps\bench\islwe_bench.exe"
+            "build\release\apps\islwe_game\islwe_game.exe",
+            "build\release\apps\islwe_showcase\islwe_showcase.exe",
+            "build\release\apps\islwe_editor\islwe_editor.exe",
+            "build\release\apps\islwe_headless\islwe_headless.exe",
+            "build\release\apps\islwe_worldtool\islwe_worldtool.exe",
+            "build\release\apps\islwe_mediagen\islwe_mediagen.exe",
+            "build\release\apps\islwe_assetc\islwe_assetc.exe",
+            "build\release\apps\islwe_bench\islwe_bench.exe"
           )
           foreach ($e in $exes) {
             $vout = & $e --version

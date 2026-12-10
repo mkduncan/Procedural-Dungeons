@@ -240,7 +240,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         auto sum_species = [&](std::size_t sp) -> std::int64_t {
             std::int64_t s = 0;
             for (const auto& ch : w_wind.Hcal.chambers)
-                for (int z = 0; z < 3; ++z)
+                for (std::size_t z = 0; z < 3u; ++z)
                     s += ch.gas_umol[z][sp];
             return s;
         };

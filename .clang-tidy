@@ -29,6 +29,6 @@ Checks: >
   readability-redundant-member-init,
   readability-redundant-string-init
 WarningsAsErrors: ''
-HeaderFilterRegex: '^(islwe_|apps/)'
+HeaderFilterRegex: '^(libs/|apps/)'
 FormatStyle: file
 ...

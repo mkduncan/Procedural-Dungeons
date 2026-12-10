@@ -5,9 +5,9 @@ Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO
 ## Core Engineering Rules
 
 1. **Two-ring dependency discipline (`§1.4`, `§1.4.1`):** Keep Ring-0 first-party crates free of third-party code (`v2.3.3` links only the C++23 standard library, OS system APIs, and Vulkan headers/SDK). Beginning in `3.0.0`, only libraries pinned in `third_party.lock.toml` and verified by `VerifyDependencyLock.cmake` may live in Ring-1.
-2. **Strict acyclic layering (`§2.2`):** Every static library at Layer $L$ may depend only on targets at Layers $< L$. Layers `0`–`5` and `islwe_headless` must never link Vulkan, OS windowing, or audio backends, and `islwe_game` must never link `islwe_debug_deck` / `ImmediateDeck`. `cmake/VerifyLayering.cmake` enforces the full acyclic graph at configure time (currently the `19`-target `islwe_*` graph on `v2.3.3`, migrating to the `18`-target `libs/L*` + `apps/islwe_*` DAG in M2).
+2. **Strict acyclic layering (`§2.2`):** Every static library at Layer $L$ may depend only on targets at Layers $< L$. Layers `0`–`5` and `islwe_headless` must never link Vulkan, OS windowing, or audio backends, and `islwe_game` must never link `islwe_debug_deck` / `ImmediateDeck`. `cmake/VerifyLayering.cmake` enforces both `#include` boundaries and target link rules across the `libs/L0_core`–`libs/L8_runtime` + `apps/islwe_*` layout at configure time.
 3. **Bit-identical determinism:**
-   - Authoritative generation, simulation, navigation, physics, and persistence code must use checked integer arithmetic, `Q16.16` fixed-point math (`islwe_math`), or strict IEEE-754 `double` with `/fp:strict` (`-ffp-contract=off -fno-fast-math`).
+   - Authoritative generation, simulation, navigation, physics, and persistence code must use checked integer arithmetic, `Q16.16` fixed-point math (`libs/L1_math`), or strict IEEE-754 `double` with `/fp:strict` (`-ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math`).
    - Do not call `<cmath>` transcendental functions (`std::sin`, `std::cos`, `std::exp`, `std::pow`, `std::hypot`, etc.) or raw-memory `reinterpret_cast` on `StableId` in authoritative world-state paths. Both invariants are enforced automatically by `scripts/check_hygiene_and_determinism.py`.
    - Do not rely on `long long` literals matching `std::int64_t` in template calls (`std::min`/`std::max`/`std::clamp`) because `std::int64_t` is `long` on Linux LP64; qualify types explicitly (`std::min<std::int64_t>(...)`).
 4. **File hygiene:** UTF-8 without BOM and LF (`\n`) line endings on all C++/header/shader/shell sources (`.cmd` scripts use CRLF; enforced by `.editorconfig`, `.gitattributes`, and `scripts/check_hygiene_and_determinism.py`).
@@ -33,19 +33,21 @@ cmake --build --preset determinism
 ctest --preset determinism --output-on-failure
 
 # Full-renderer Clang 18 ASan + LSan (driver-scoped Lavapipe suppressions) + UBSan across Gates 1-8
-cmake --preset sanitizer \
+cmake --preset sanitize \
+  -DISLWE_HEADLESS_ONLY=OFF \
+  -DISLWE_ENABLE_GPU_TESTS=ON \
   -DCMAKE_C_COMPILER=clang-18 \
   -DCMAKE_CXX_COMPILER=clang++-18 \
   -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
   -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++"
-cmake --build --preset sanitizer
+cmake --build --preset sanitize
 ASAN_OPTIONS=abort_on_error=1:detect_leaks=1 \
 LSAN_OPTIONS=suppressions=tests/lsan_lavapipe.supp \
 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
-ctest --preset sanitizer --output-on-failure
+ctest --preset sanitize --output-on-failure
 ```
 
-Pure zero-Vulkan/zero-window server builds are available via `cmake --preset headless`.
+Five build configurations (`Debug`, `Dev`, `Release`, `Determinism`, `Sanitize` with `-Wconversion`) are defined in `CMakeLists.txt` and `CMakePresets.json`. Pure zero-Vulkan/zero-window server builds are available via `cmake --preset headless`.
 
 ### Verifying Determinism, Golden Hashes & Documentation Sync
 
@@ -56,7 +58,7 @@ Before opening a pull request, verify determinism, golden hashes, specification 
 python scripts/verify_golden_hashes.py --build-dir build/determinism
 
 # 2. Verify 1T vs 4T simulation + async chunk meshing for a specific 128-bit or 64-bit seed
-.\build\determinism\apps\game\islwe_game.exe --determinism-check --seed 2026 --threads 4
+.\build\determinism\apps\islwe_game\islwe_game.exe --determinism-check --seed 2026 --threads 4
 
 # 3. Verify encoding hygiene, <cmath>/StableId lint, SPEC § citations, 5 catalogs & CONFORMANCE rollup
 python scripts/check_hygiene_and_determinism.py
@@ -70,7 +72,7 @@ If an intentional bug fix or algorithm change alters hashes, regenerate `tests/i
 
 - **Formatting:** Run `python scripts/check_format.py` (enforces `.clang-format` and `.editorconfig` using `clang-format-18`).
 - **Static analysis:** Run `python scripts/run_clang_tidy.py` against a `compile_commands.json` build (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; `.clang-tidy` documents every check suppression).
-- **Warnings:** Zero warnings are required under `/W4 /permissive- /WX` (MSVC) and `-Wall -Wextra -Wpedantic -Werror` (GCC and Clang) in `Determinism` builds.
+- **Warnings:** Zero warnings are required under `/W4 /permissive- /WX` (MSVC) and `-Wall -Wextra -Wpedantic -Wconversion -Werror` (GCC and Clang) in `Determinism` builds.
 
 ## Save-Format Compatibility & Versioning Policy
 

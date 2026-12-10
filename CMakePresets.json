@@ -7,6 +7,15 @@
   },
   "configurePresets": [
     {
+      "name": "debug",
+      "displayName": "ISLWE Debug (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
       "name": "dev",
       "displayName": "ISLWE Dev (Ninja)",
       "generator": "Ninja",
@@ -44,18 +53,33 @@
       }
     },
     {
+      "name": "sanitize",
+      "displayName": "ISLWE Sanitize (Ninja, ASan + UBSan)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/sanitize",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Sanitize",
+        "ISLWE_HEADLESS_ONLY": "ON",
+        "ISLWE_SANITIZE": "ON"
+      }
+    },
+    {
       "name": "sanitizer",
       "displayName": "ISLWE Headless Sanitizers (Ninja, ASan + UBSan)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/sanitizer",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Dev",
+        "CMAKE_BUILD_TYPE": "Sanitize",
         "ISLWE_HEADLESS_ONLY": "ON",
         "ISLWE_SANITIZE": "ON"
       }
     }
   ],
   "buildPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug"
+    },
     {
       "name": "dev",
       "configurePreset": "dev"
@@ -73,11 +97,22 @@
       "configurePreset": "headless"
     },
     {
+      "name": "sanitize",
+      "configurePreset": "sanitize"
+    },
+    {
       "name": "sanitizer",
       "configurePreset": "sanitizer"
     }
   ],
   "testPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
     {
       "name": "dev",
       "configurePreset": "dev",
@@ -102,6 +137,13 @@
     {
       "name": "headless",
       "configurePreset": "headless",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "sanitize",
+      "configurePreset": "sanitize",
       "output": {
         "outputOnFailure": true
       }

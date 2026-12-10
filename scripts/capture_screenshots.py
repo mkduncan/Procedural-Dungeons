@@ -145,9 +145,9 @@ def main() -> int:
 
     build_dir = args.build_dir.resolve()
     out_dir = args.out_dir.resolve()
-    game_exe = find_exe(build_dir, ["apps", "game"], "islwe_game")
-    showcase_exe = find_exe(build_dir, ["apps", "showcase"], "islwe_showcase")
-    editor_exe = find_exe(build_dir, ["apps", "editor"], "islwe_editor")
+    game_exe = find_exe(build_dir, ["apps", "islwe_game"], "islwe_game")
+    showcase_exe = find_exe(build_dir, ["apps", "islwe_showcase"], "islwe_showcase")
+    editor_exe = find_exe(build_dir, ["apps", "islwe_editor"], "islwe_editor")
     tests_exe = find_exe(build_dir, ["tests", "islwe_tests"], "islwe_tests")
 
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="islwe_gallery_"))
