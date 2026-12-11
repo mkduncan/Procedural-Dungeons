@@ -16,7 +16,7 @@ inline constexpr int kBricksPerChunkAxis = 16; // 16 * 2048 mm = 32768 mm
 inline constexpr int kVoxelsPerBrickAxis = 16; // 16 * 128 mm = 2048 mm
 inline constexpr std::size_t kBricksPerChunk = 16u * 16u * 16u;
 inline constexpr std::size_t kVoxelsPerBrick = 16u * 16u * 16u;
-inline constexpr std::size_t kMaxDeltaChainLength = 64u;   // §7.1 #2 compact edit chain once length > 64
+inline constexpr std::size_t kMaxDeltaChainLength = 64u;     // §7.1 #2 compact edit chain once length > 64
 inline constexpr std::int64_t kBrickHalfDiagCeilMm = 1774LL; // ceil((sqrt(3)/2) * 2048 mm)
 
 enum class BrickTag : std::uint8_t {
@@ -74,7 +74,7 @@ public:
     // Certify untouched bricks using conservative interval bounds [d_min, d_max] over each brick AABB
     void certify_bricks_interval(const BrickIntervalFn& interval_fn);
     [[nodiscard]] bool is_brick_certified_constant(Vec3Mm local_mm,
-                                                    std::int64_t* certified_dist_mm = nullptr) const noexcept;
+                                                   std::int64_t* certified_dist_mm = nullptr) const noexcept;
 
     // Appends delta and materializes only touched 2048 mm bricks; compacts chain when length > 64 (§7.1 #2)
     void apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval);

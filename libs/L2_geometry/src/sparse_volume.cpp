@@ -133,8 +133,7 @@ void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_
     }
 }
 
-bool SparseChunkVolume::is_brick_certified_constant(Vec3Mm local_mm,
-                                                     std::int64_t* certified_dist_mm) const noexcept {
+bool SparseChunkVolume::is_brick_certified_constant(Vec3Mm local_mm, std::int64_t* certified_dist_mm) const noexcept {
     if (local_mm.x < 0 || local_mm.x >= kChunkExtentMm || local_mm.y < 0 || local_mm.y >= kChunkExtentMm ||
         local_mm.z < 0 || local_mm.z >= kChunkExtentMm) {
         return false;

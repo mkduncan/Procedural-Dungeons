@@ -4,14 +4,54 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace islwe::geometry {
 
+inline constexpr std::int64_t kHeroLodCellMm = 256LL; // Near-field architecture / speleothem HeroLOD (§7.2 #1)
+
+struct CanonicalEdgeKey {
+    Vec3Mm lower_endpoint_mm{};
+    std::uint8_t axis{0}; // 0 = +X, 1 = +Y, 2 = +Z
+    std::uint8_t lod{0};
+
+    [[nodiscard]] constexpr bool operator==(const CanonicalEdgeKey& o) const noexcept {
+        return lower_endpoint_mm.x == o.lower_endpoint_mm.x && lower_endpoint_mm.y == o.lower_endpoint_mm.y &&
+               lower_endpoint_mm.z == o.lower_endpoint_mm.z && axis == o.axis && lod == o.lod;
+    }
+
+    [[nodiscard]] constexpr bool operator<(const CanonicalEdgeKey& o) const noexcept {
+        if (axis != o.axis) return axis < o.axis;
+        if (lower_endpoint_mm.z != o.lower_endpoint_mm.z) return lower_endpoint_mm.z < o.lower_endpoint_mm.z;
+        if (lower_endpoint_mm.y != o.lower_endpoint_mm.y) return lower_endpoint_mm.y < o.lower_endpoint_mm.y;
+        if (lower_endpoint_mm.x != o.lower_endpoint_mm.x) return lower_endpoint_mm.x < o.lower_endpoint_mm.x;
+        return lod < o.lod;
+    }
+};
+
+using EdgeParamQ24 = std::uint32_t; // 24-bit fixed-point root parameter in [0, 2^24] (§7.2 #2)
+
+struct HermiteEdgeCrossing {
+    CanonicalEdgeKey key{};
+    EdgeParamQ24 param_q24{0};
+    Vec3Mm pos_mm{};
+    double nx{0.0};
+    double ny{1.0};
+    double nz{0.0};
+};
+
+struct QefSolveResult {
+    Vec3Mm local_mm{};
+    double residual{0.0};
+    std::uint8_t rank{0};
+    bool clamped{false};
+};
+
 struct SurfaceNetVertex {
     float x{}, y{}, z{};                          // Chunk-local meters (origin_mm subtracted)
-    float nx{}, ny{}, nz{};                       // Unit inward-pointing normal (into f < 0 void)
-    float ao{1.0f};                               // 4-ray hemispherical SDF ambient occlusion in [0.18, 1.0]
+    float nx{}, ny{}, nz{};                       // Unit outward rock-to-void normal (+grad D, pointing into D > 0)
+    float ao{1.0f};                               // Hemispherical SDF ambient occlusion in [0.18, 1.0]
     std::uint16_t mat_id{0};                      // Surface material tag
     float r{0.55f}, g{0.52f}, b{0.48f}, a{0.25f}; // Base RGB + wetness/SSS
 };
@@ -28,14 +68,30 @@ struct SurfaceMaterialSample {
     float r{0.55f}, g{0.52f}, b{0.48f}, a{0.25f};
 };
 
-// 6-Face Haloed QEF-Regularized Dual-Feature Surface Nets (§7.2)
-// Evaluates field_fn(global_mm) in metres (<0 void, 0 surface, >0 solid) on exact integer
-// millimetre corners p_{i,j,k} = chunk_origin_mm + ((i-1)*delta, (j-1)*delta, (k-1)*delta).
-// Produces 100% watertight, crack-free meshes across all 6 faces (±X, ±Y, ±Z) of adjacent chunks.
-[[nodiscard]] SurfaceNetMesh extract_chunk_surface(
-    ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
-    std::uint8_t lod, // 0 -> N=32 (1.024m), 1 -> N=16 (2.048m), 2 -> N=8 (4.096m)
-    const std::function<float(Vec3Mm global_mm)>& field_fn,
-    const std::function<SurfaceMaterialSample(Vec3Mm global_mm, float nx, float ny, float nz)>& mat_fn = {});
+using SurfaceFieldFn = std::function<float(Vec3Mm global_mm)>;
+using SurfaceMaterialFn = std::function<SurfaceMaterialSample(Vec3Mm global_mm, float nx, float ny, float nz)>;
+
+// 12-Step Fixed-Work Hermite Edge Bisection & Symmetric Central-Difference Outward Gradient (§7.2 #2)
+[[nodiscard]] HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::int64_t delta_mm, float d0,
+                                                           float d1, const SurfaceFieldFn& field_fn);
+
+// 12-Sweep Jacobi Eigendecomposition Constrained QEF (binary64, Tikhonov lambda = 0.08, integer-mm snap) (§7.2 #3)
+[[nodiscard]] QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
+                                                 std::span<const HermiteEdgeCrossing> crossings);
+
+// Arbitrary-resolution 6-Face Haloed Asymptotic-Decider QEF Dual-Feature Extraction (ALG-MESH-DUAL-CONTOUR-v3)
+[[nodiscard]] SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int cells_per_axis,
+                                                  std::int64_t delta_mm, std::uint8_t lod_tag,
+                                                  const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn = {},
+                                                  bool emit_lod_skirts = false);
+
+// 6-Face Haloed QEF Dual-Feature Surface Extraction for standard 32.768 m Chunks (§7.2)
+// Evaluates field_fn(global_mm) in metres (<0 solid rock, 0 surface, >0 open void) on global
+// integer millimetre coordinates p_{i,j,k} = chunk_origin_mm + ((i-2)*delta, (j-2)*delta, (k-2)*delta).
+// Produces 100% watertight, crack-free 2-manifold meshes across all 6 faces (+-X, +-Y, +-Z) of adjacent chunks.
+[[nodiscard]] SurfaceNetMesh
+extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
+                      std::uint8_t lod, // 0 -> N=32 (1024mm), 1 -> N=16 (2048mm), 2 -> N=8 (4096mm)
+                      const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn = {});
 
 } // namespace islwe::geometry
