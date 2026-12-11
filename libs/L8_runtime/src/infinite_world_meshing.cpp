@@ -1452,7 +1452,9 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
 
     std::lock_guard<std::mutex> lk(cache_mtx_);
     in_flight_.clear();
+    in_flight_plans_.clear();
     ready_queue_.clear();
+    ready_plan_queue_.clear();
     director_.clear();
     pending_gpu_clear_all_ = true;
     pending_gpu_evictions_.clear();
@@ -1464,6 +1466,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
         pending_spawn_chunks_.clear();
         chunk_edit_epoch_.clear();
         sparse_edits_.clear();
+        certified_volumes_.clear();
         gate_open_states_.clear();
         sluice_water_deltas_.clear();
         sluice_target_deltas_.clear();
@@ -1548,6 +1551,7 @@ void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std:
     shift_chunk_map(chunk_shoring_count_);
     shift_chunk_map(chunk_collapsed_);
     shift_chunk_map(sparse_edits_);
+    shift_chunk_map(certified_volumes_);
     shift_chunk_map(chunk_edit_epoch_);
     shift_chunk_map(applied_dcal_counts_);
     auth_char_body_.pos.x_mm -= dx_mm;

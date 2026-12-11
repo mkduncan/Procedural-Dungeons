@@ -441,6 +441,7 @@ struct ChunkEvalAccelerator {
     std::vector<TaggedCapsule> shafts;
     std::vector<TaggedCsg> csgs;
     std::vector<TaggedCapsule> speleothems;
+    std::vector<std::shared_ptr<const ChunkPlan>> held_plans;
     bool uniform_mat{true};
     std::uint16_t single_mat_id{0};
     math::CachedGradNoise3 relief_grad_{};
@@ -1078,6 +1079,7 @@ struct ChunkEvalAccelerator {
         shafts.clear();
         csgs.clear();
         speleothems.clear();
+        held_plans.clear();
         use_grid_masks_ = false;
         chambers.reserve(8);
         horiz.reserve(16);
@@ -1086,6 +1088,7 @@ struct ChunkEvalAccelerator {
         shafts.reserve(8);
         csgs.reserve(4);
         speleothems.reserve(16);
+        held_plans.reserve(neighbors.size());
         bool first_m = true;
         uniform_mat = true;
         for (const auto& nb : neighbors) {
@@ -1097,6 +1100,7 @@ struct ChunkEvalAccelerator {
                               Vec3Mm{orig_mm.x + nb->expanded_bounds_mm.max.x, orig_mm.y + nb->expanded_bounds_mm.max.y,
                                      orig_mm.z + nb->expanded_bounds_mm.max.z}};
             if (!nb_g.intersects(domain_mm)) continue;
+            held_plans.push_back(nb);
             if (first_m) {
                 single_mat_id = nb->primary_mat_id;
                 first_m = false;
