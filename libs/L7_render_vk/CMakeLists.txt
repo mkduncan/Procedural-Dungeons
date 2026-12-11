@@ -27,7 +27,7 @@ target_include_directories(islwe_render_vk
     PRIVATE "${_spv_dir}"
 )
 # Strictly no dependency on islwe_media or islwe_simulation (§2.2)
-target_link_libraries(islwe_render_vk PUBLIC ISLWE::core ISLWE::text ISLWE::platform ISLWE::render_types ISLWE::Vulkan)
+target_link_libraries(islwe_render_vk PUBLIC ISLWE::core ISLWE::text ISLWE::platform ISLWE::render_types ISLWE::hud_canvas ISLWE::Vulkan)
 islwe_configure_target(islwe_render_vk)
 
 if(UNIX AND NOT APPLE)
@@ -40,12 +40,3 @@ if(UNIX AND NOT APPLE)
         target_include_directories(islwe_render_vk PRIVATE "${ISLWE_WAYLAND_INCLUDE_DIR}")
     endif()
 endif()
-
-# Separate developer/editor debug UI library (ImmediateDeck) — NEVER linked by islwe_game (§2.2 #7, §15.5.1 #3)
-add_library(islwe_debug_deck STATIC
-    src/immediate_deck.cpp
-)
-add_library(ISLWE::debug_deck ALIAS islwe_debug_deck)
-target_include_directories(islwe_debug_deck PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(islwe_debug_deck PUBLIC ISLWE::render_vk ISLWE::text)
-islwe_configure_target(islwe_debug_deck)

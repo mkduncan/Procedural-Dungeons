@@ -1,6 +1,6 @@
 #pragma once
 
-#include "islwe/render/renderer.hpp"
+#include "islwe/render/hud_canvas.hpp"
 
 #include <cstdint>
 #include <string>
@@ -9,8 +9,9 @@
 
 namespace islwe::ui {
 
-// Self-Contained Immediate-Mode Debug Deck (for islwe_showcase & islwe_editor ONLY;
-// NEVER linked by shipping islwe_game) (§14.1 #3)
+// Self-Contained Immediate-Mode Debug Deck hosted in L7_tools_common (for islwe_showcase & islwe_editor ONLY;
+// pure-CPU HudCanvas + text, ZERO ISLWE::render_vk/vulkan.h; NEVER linked by islwe_game or islwe_headless)
+// (§2.2, §15.5.1)
 class ImmediateDeck {
 public:
     void begin_frame(render::HudCanvas* canvas, float mouse_x, float mouse_y, bool lmb_down, bool lmb_pressed);

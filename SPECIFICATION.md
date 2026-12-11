@@ -2,7 +2,7 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.5` (Internal Contradiction Reconciliation Amendment)  
+**Version:** `3.0.6` (ImmediateDeck Placement & Layering Resolution Amendment)  
 **Date:** `2026-12-11`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
@@ -58,6 +58,9 @@
   6. **`VerticalMorphologyProfile` Exhaustion `FailureKind` (§6.2.2 vs. §3.1):** Replaced nonexistent `FailureKind::GenerationFailure` in §6.2.2 with `FailureKind::UnsatisfiableConstraint` (error code `"GENERATION_PROFILE_UNSATISFIED"`), preserving §3.1's closed 14-value `FailureKind` enum.
   7. **`ALG-MESH-DUAL-CONTOUR-v3` Parameters (§7.2 vs. §16.6.1):** Unified §16.6.1 with §7.2 (`SurfaceFieldFn + Chunk16³ SdfBricks`, 2-cell global border halo `[0, N+4]³`, `HeroLOD 256 mm` / `LOD0 1,024 mm` / `LOD1 2,048 mm`, 12-sweep Jacobi eigensolver `rank_eps = 2^-40 * lambda_max`, Tikhonov `lambda = 0.08`, `[2 mm, Delta_mm - 2 mm]³` snap, Nielson asymptotic decider + saddle-through-saddle 2-manifold fan).
   8. **`PlayerState` V3 Tag (§16.1.3):** Updated `segment_type = 10` native V3 `PlayerState` magic label in §16.1.3 to `PLS4` (`120 kHz` ticks, `mK`; retaining `PLS1`/`PLS2`/`PLS3` V2 import). Appendix B remains empty (`0` open items).
+- **`3.0.6` (Item 5a Step 2 — `ImmediateDeck` Placement & Pure-CPU Layering Resolution under Decision 1):**
+  1. **`ImmediateDeck` Restored to `libs/L7_tools_common/` (§2.2, §15.5.1):** Undoes Item 2 of `3.0.5` and restores `ImmediateDeck` (`immediate_deck.{hpp,cpp}`) physically to `libs/L7_tools_common/` (`3.0.4` placement). Records the `SpecAmbiguity` resolution: shipped `islwe_game` and `islwe_headless` both link Ring-0 `ISLWE::tools_common` (`CliArgs`, `.islwepak`, audit), while §2.2 Rule 3 forbids `islwe_game` from linking or including `ImmediateDeck`, §2.2 Rule 2 forbids `islwe_headless` from linking `L6_text`/`vulkan.h`, and §1.4 keeps `ISLWE::tools_common` Ring-0. Therefore `libs/L7_tools_common/` builds two isolated static targets with disjoint include trees: Ring-0 `ISLWE::tools_common` (`include/`) and dev-only pure-CPU `ISLWE::debug_deck` (`debug_deck_include/`, `debug_deck_src/`).
+  2. **Pure-CPU `HudCanvas` Extraction (`ISLWE::hud_canvas`, §2.2, §15.5.1):** Moves `HudCanvas` into pure-CPU `ISLWE::hud_canvas` (`libs/L7_render_vk/hud_include/`, `src/hud_canvas.cpp`, linking ONLY `ISLWE::render_types` + `ISLWE::text`), so `ISLWE::debug_deck` links ONLY `ISLWE::hud_canvas` + `ISLWE::text` with **zero** `ISLWE::render_vk` and **zero** `vulkan.h`, enforced alongside `_ring0_targets` (`islwe_release_support`, `islwe_tools_common`) by `cmake/VerifyLayering.cmake`. Appendix B remains empty (`0` open items).
 
 ---
 
@@ -88,7 +91,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.5`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.6`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -319,7 +322,7 @@ islwe/
 │   ├── L6_platform/                  # [Ring 1: SDL3] Window, raw HID mouse, gamepad, Vulkan surface, SPSC 48 kHz audio pump, NDJSON QA socket
 │   ├── L6_release_support/           # [Ring 0] Crash dump handler, redacted support bundle, SBOM/provenance manifest
 │   ├── L7_render_vk/                 # [Ring 1: volk+VMA] Vulkan 1.3 render graph, 64-bit VisBuffer, VSM, ReSTIR/DDGI/PT, SVT, TAAU, HUD
-│   ├── L7_tools_common/              # [Ring 0] CLI parser, .islwepak packager, diff/repair/compact/seedscan (dev-only ImmediateDeck lives in isolated islwe_debug_deck)
+│   ├── L7_tools_common/              # [Ring 0 + dev deck] Ring-0 ISLWE::tools_common (include/: CLI, .islwepak, audit) + isolated dev-only pure-CPU ISLWE::debug_deck (debug_deck_include/: ImmediateDeck)
 │   └── L8_runtime/                   # [Ring 0+1] InfiniteWorldStreamer, origin rebasing, R0-R4/F0-F3 runtime coordinator, GameSession
 ├── apps/
 │   ├── islwe_game/                   # Shipping playable 3D subterranean game (links HudCanvas; NEVER links ImmediateDeck)
@@ -2159,9 +2162,9 @@ To replace the provisional `744`-entry Ring-0 bootstrap table cleanly with fully
 - **Pipeline:** Validated UTF-8 NFC $\to$ first-party **UAX #9 Bidirectional Algorithm** (`P1–P3`, `X1–X10`, `W1–W7`, BD16 paired brackets `N0–N2`, `I1–I2`, `L1–L4` 18-pair bracket mirroring) $\to$ **HarfBuzz** OpenType shaping (full contextual Arabic joining, ligatures, kerning, and diacritic mark attachment) $\to$ **FreeType** vector SDF/grayscale rasterization from embedded permissive fonts into a dynamic `1024 × 1024` `VK_FORMAT_R8_UNORM` GPU glyph atlas (retaining the procedural `5×7` Latin + `8×12` Arabic stroke-grid rasterizer solely as an emergency zero-font boot diagnostic fallback).
 - **Shipping `HudCanvas` & Accessibility:** Renders crisp resolution-independent UI (`1.0x–1.75x` scale) in `en`, `ar` (mirrored RTL layout), and `en-XA` (+35% expansion) across the full commercial application state machine (Boot capability check, Main Menu, New World Genesis with cancel, Save/Local-Branch-Conflict browser, In-Game diegetic HUD & multi-slice 3D radar, Rebindable Keyboard/Mouse/Gamepad controls, High-Contrast & Non-Color-Solely hazard icons, $\le 8\%$ flicker cap, and synchronous directional `[VOICE]`/`[ECHO]`/`[GAS]`/`[ROCK-STRESS]`/`[SURGE]` captions).
 
-### 15.5.1 Developer-Only Immediate-Mode UI Deck (`ImmediateDeck`, `islwe_debug_deck` Only)
+### 15.5.1 Developer-Only Immediate-Mode UI Deck (`ImmediateDeck`, `L7_tools_common` / `islwe_debug_deck`)
 
-`islwe::ui::ImmediateDeck` is the self-contained immediate-mode GUI for `islwe_showcase`, `islwe_editor`, and visual `islwe_tests` fixtures, built as an isolated dev-only static library target (`islwe_debug_deck`, depending only on pure-CPU `HudCanvas` + `L6_text`) separate from Ring-0 `L7_tools_common`. It emits strictly `HudCanvas` rectangles and glyphs with **zero direct Vulkan API calls and zero external IMGUI dependencies**, and is forbidden from `islwe_game` and `islwe_headless` linkage by `cmake/VerifyLayering.cmake` (§2.2):
+`islwe::ui::ImmediateDeck` is the self-contained immediate-mode GUI for `islwe_showcase`, `islwe_editor`, and visual `islwe_tests` fixtures. Its sources live physically under `libs/L7_tools_common/` (`debug_deck_include/`, `debug_deck_src/`) and build as the isolated dev-only static library target `islwe_debug_deck` (`ISLWE::debug_deck`), separate from Ring-0 `ISLWE::tools_common` (`include/`, `src/`) so `islwe_game` and `islwe_headless` link `tools_common` without ever linking or including `ImmediateDeck`. It depends strictly on pure-CPU `ISLWE::hud_canvas` (`HudCanvas`) and `ISLWE::text` with **zero `ISLWE::render_vk` dependency, zero Vulkan API calls (`vulkan.h`), and zero external IMGUI dependencies**, enforced at configure time by `cmake/VerifyLayering.cmake` (§2.2):
 
 ```cpp
 namespace islwe::ui {
@@ -2611,7 +2614,7 @@ An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0
 
 ## 16.6 Canonical Algorithm Contract Registry (All 36 `ALG-*-v3` Identifiers)
 
-Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (version 3.0.5)` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
+Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
 
 ### 16.6.1 Geology, Speleogenesis, Meshing & Constructed Spaces (`ALG-*`, `1–10`)
 
@@ -2761,7 +2764,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.5)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.6)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2771,4 +2774,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.5) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.6) -->

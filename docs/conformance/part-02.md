@@ -1,6 +1,6 @@
-# Part 02 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`)
+# Part 02 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`) at `6c11570`.
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`) at `6c11570`.
 
 ## §2.1 Compiler, Floating-Point, and Sanitizer Discipline
 
@@ -31,8 +31,8 @@
 |---|---|---|---|---|---|
 | `2.2-R1a` | `§2.2` | Required build CMake modules & directory layout (`cmake/VerifyLayering.cmake`, `VerifyDependencyLock.cmake`, `CompileSpirvHeader.cmake`, `GenerateLookupTables.cmake`, `libs/L0..L8`, `apps/islwe_*`, `tests/islwe_tests`) | `cmake/`, `libs/`, `apps/`, `tests/islwe_tests/` | CMake configure + CI builds pass across all 4 targets | `verified` |
 | `2.2-R1b` | `§2.2` | Required `third_party/vendor/*`, `third_party/data/*`, and `assets/{fonts,voices}/` directories for Phase 5–10 libraries and data assets | `third_party/`, `assets/` | `9/11` `third_party/vendor/` dirs, `third_party/data/`, and `assets/{fonts,voices}/` remain Phase 5–10 | `open` |
-| `2.2-R2a` | `§2.2` | All 18 baseline static library targets + `ISLWE::render_types` + `ISLWE::debug_deck` + `ISLWE::generated_tables` + 8 application targets exist (`L6_audio_sofa` optional) | `CMakeLists.txt`, `libs/*/CMakeLists.txt`, `apps/islwe_*/CMakeLists.txt` | CMake configure + CI build across all 8 apps and `islwe_tests` | `verified` |
-| `2.2-R2b` | `§2.2` | Acyclic DAG & Ring-0 boundary enforcement without `INCLUDE_DIRECTORIES` bypasses across all libs and apps | `cmake/VerifyLayering.cmake` | `_ring0_targets` omits Ring-0 `islwe_release_support` & `islwe_tools_common`; `INCLUDE_DIRECTORIES` bypass check skips `apps/` & `L7_render_vk/types_include` | `open` |
+| `2.2-R2a` | `§2.2` | All 18 baseline static library targets + `ISLWE::render_types` + `ISLWE::hud_canvas` + `ISLWE::debug_deck` (`ImmediateDeck` in `L7_tools_common`) + `ISLWE::generated_tables` + 8 application targets exist (`L6_audio_sofa` optional) | `CMakeLists.txt`, `libs/*/CMakeLists.txt`, `apps/islwe_*/CMakeLists.txt` | CMake configure + CI build across all 8 apps and `islwe_tests` | `verified` |
+| `2.2-R2b` | `§2.2` | Acyclic DAG & Ring-0 boundary enforcement without `INCLUDE_DIRECTORIES` bypasses across all libs and apps | `cmake/VerifyLayering.cmake` | `_ring0_targets` covers `islwe_release_support` & `islwe_tools_common`, `L7_tools_common` isolates Ring-0 `tools_common` vs pure-CPU `debug_deck` (`zero ISLWE::render_vk`), & `INCLUDE_DIRECTORIES` bypass checks `(include|hud_include|types_include|debug_deck_include)`; only `apps/` bypass check remains open | `open` |
 | `2.2-R3a` | `§2.2` | Layering Rule 1: Target at Layer `L_i` must not link any target at `L_j` with `j > i` | `cmake/VerifyLayering.cmake` | Configure-time link check passes in CI, **but** `-DISLWE_TEST_LAYERING_NEGATIVE=ON` has `0` negative tests for link-layering | `open` |
 | `2.2-R3b` | `§2.2` | Layering Rule 1: Target at Layer `L_i` must not `#include` headers from `L_j` with `j > i` | `cmake/VerifyLayering.cmake` | `_islwe_verify_include_boundaries` skips `*.c`, non-`islwe/` public headers (e.g. `L8_runtime/include/infinite_world.hpp`), & relative paths | `open` |
 | `2.2-R4` | `§2.2` | Layering Rule 2: `L0_core`..`L5_simulation`, `L6_audio`, and `islwe_headless` must not include `vulkan.h`, `SDL3/*`, `Jolt/*`, `manifold/*`, `Recast.h`, `mysofa.h`, or external audio/font headers | `cmake/VerifyLayering.cmake`, `libs/L6_audio/src/audio_engine.cpp` | `L6_audio` still includes ALSA/Win32 audio headers until Phase 9 SDL3 migration | `open` |

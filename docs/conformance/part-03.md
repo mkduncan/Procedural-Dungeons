@@ -1,6 +1,6 @@
-# Part 03 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`)
+# Part 03 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`) at `6c11570`.
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`) at `6c11570`.
 
 ## §3.1 Core Status, Error, Identity, and `120 kHz` Chronology (`namespace islwe`)
 

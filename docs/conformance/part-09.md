@@ -1,6 +1,6 @@
-# Part 09 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`)
+# Part 09 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`).
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`).
 
 ## §9.1 Three-Zone Molar Gas Buoyancy, `16×3×16` Spatial Gas Grid & Cave Winds (`Hcal`)
 
