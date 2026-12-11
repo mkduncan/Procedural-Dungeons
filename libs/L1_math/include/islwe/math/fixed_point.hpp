@@ -35,6 +35,10 @@ struct UnitRatioU16 {
 
 // Overflow-free rounded Q16.16 multiplication, bit-identical to floor_div(a * b + 32768LL, 65536LL)
 [[nodiscard]] constexpr std::int64_t mul_q16(std::int64_t a, std::int64_t b) noexcept {
+    constexpr std::uint64_t kFastBias = 1ull << 30;
+    if ((((static_cast<std::uint64_t>(a) + kFastBias) | (static_cast<std::uint64_t>(b) + kFastBias)) >> 31) == 0ull) {
+        return (a * b + 32768LL) >> 16;
+    }
     const WideInt128 p = wide_add(wide_mul_i64(a, b), wide_from_i64(32768LL));
     const std::uint64_t shifted = (p.lo >> 16) | (p.hi << 48);
     return static_cast<std::int64_t>(shifted);
@@ -59,7 +63,10 @@ struct UnitRatioU16 {
 
 // Overflow-free Minimax Horner sin_q16 & cos_q16 (§3.3)
 [[nodiscard]] constexpr std::int64_t sin_q16(std::int64_t angle_q16) noexcept {
-    std::int64_t a = floor_mod(angle_q16 + 205887LL, 411775LL) - 205887LL;
+    std::int64_t a = angle_q16;
+    if (a < -205887LL || a > 205887LL) {
+        a = floor_mod(angle_q16 + 205887LL, 411775LL) - 205887LL;
+    }
     if (a > 102944LL)
         a = 205887LL - a;
     else if (a < -102944LL)

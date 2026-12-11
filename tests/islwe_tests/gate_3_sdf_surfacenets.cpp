@@ -5,12 +5,16 @@
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
+#include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/cluster_dag.hpp"
+#include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
+#include "islwe/math/noise.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -2011,7 +2015,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     m1_min_x = std::min(m1_min_x, v.x);
                 for (const auto& v : m2.vertices)
                     m2_min_x = std::min(m2_min_x, v.x);
-                CHECK_MSG(m0_max_x >= 32.760f && m1_min_x <= 0.01f && m2_min_x <= 0.01f,
+                // Physical seam overlap: LOD0 seam vertices occupy [31.744, 32.768] while LOD1/LOD2 skirts overlap back
+                // into LOD0
+                CHECK_MSG(m0_max_x >= 31.746f && m0_max_x > 32.768f + m1_min_x && m0_max_x > 32.768f + m2_min_x &&
+                              m1_min_x <= 0.01f && m2_min_x <= 0.01f,
                           "Mixed-LOD seam overlap failed: m0_max_x=" + std::to_string(m0_max_x) +
                               " m1_min_x=" + std::to_string(m1_min_x) + " m2_min_x=" + std::to_string(m2_min_x));
 
@@ -3397,6 +3404,426 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
         }
+    }
+
+    // 3.29 Phase 3 §7.1: Certified 128mm Bricks, SmoothMax, WarpOp Lipschitz Step Factor & Delta-Chain Compaction
+    {
+        // A. SmoothMax solid-negative smooth intersection + conservative lower-bound pruning
+        geometry::SdfGraph g3;
+        const auto s_a = g3.add_sphere(Vec3Mm{0, 0, 0}, 4000);
+        const auto s_b = g3.add_sphere(Vec3Mm{3000, 0, 0}, 4000);
+        const auto smx = g3.add_smooth_max(s_a, s_b, 600);
+        // At center of overlap (1500, 0, 0), both spheres are void (>0) -> SmoothMax is void (>0)
+        CHECK(g3.evaluate_mm(smx, Vec3Mm{1500, 0, 0}) > 0);
+        // Far outside either sphere (10000, 0, 0), intersection is deeply solid (<0)
+        CHECK(g3.evaluate_mm(smx, Vec3Mm{10000, 0, 0}) < -5000);
+        // Blend softens corner relative to hard Intersect
+        const auto hard_i = g3.add_intersect(s_a, s_b);
+        CHECK(g3.evaluate_mm(smx, Vec3Mm{1500, 3200, 0}) < g3.evaluate_mm(hard_i, Vec3Mm{1500, 3200, 0}));
+
+        // B. WarpOp Lipschitz step factor <= 1 / (1 + ||grad w||_inf) & global 1-Lipschitz bound
+        const std::int64_t step_q16 = geometry::SdfGraph::warp_lipschitz_step_factor_q16(450, 2400);
+        CHECK(step_q16 > 0 && step_q16 < math::kOneQ16);
+        CHECK(g3.lipschitz_bound_q16(smx) == math::kOneQ16);
+        const auto w_sph = g3.add_sphere(Vec3Mm{0, 0, 0}, 5000);
+        const auto w_node = g3.add_warp(w_sph, 450, 2400, 77u);
+        CHECK(g3.lipschitz_bound_q16(w_node) == math::kOneQ16);
+        const WorldKey wk_lip = derive_world_key(seed128_from_u64(0x71051u, 3u));
+        auto rng_lip = derive_philox_stream(wk_lip, "ISLWE/TEST/LIPSCHITZ", {});
+        for (int s = 0; s < 250; ++s) {
+            const auto w0 = philox4x32_10(rng_lip.counter, rng_lip.key);
+            increment_philox_counter(rng_lip.counter);
+            const auto w1 = philox4x32_10(rng_lip.counter, rng_lip.key);
+            increment_philox_counter(rng_lip.counter);
+            const auto ax = static_cast<std::int64_t>(static_cast<std::int32_t>(w0[0]) % 9000);
+            const auto ay = static_cast<std::int64_t>(static_cast<std::int32_t>(w0[1]) % 9000);
+            const auto az = static_cast<std::int64_t>(static_cast<std::int32_t>(w0[2]) % 9000);
+            const auto dx = static_cast<std::int64_t>(static_cast<std::int32_t>(w1[0]) % 800);
+            const auto dy = static_cast<std::int64_t>(static_cast<std::int32_t>(w1[1]) % 800);
+            const auto dz = static_cast<std::int64_t>(static_cast<std::int32_t>(w1[2]) % 800);
+            const Vec3Mm pa{ax, ay, az};
+            const Vec3Mm pb{ax + dx, ay + dy, az + dz};
+            const std::int64_t da = g3.evaluate_mm(w_node, pa, &wk_lip);
+            const std::int64_t db = g3.evaluate_mm(w_node, pb, &wk_lip);
+            const std::int64_t diff_d = (da > db) ? (da - db) : (db - da);
+            const std::int64_t dist_p = static_cast<std::int64_t>(
+                isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+            CHECK_MSG(diff_d <= dist_p + 4LL, "WarpOp exceeded 1-Lipschitz bound: diff=" + std::to_string(diff_d) +
+                                                  " vs dist=" + std::to_string(dist_p));
+        }
+
+        // C. Certified ConstantSolid / ConstantVoid 16^3 brick tagging (0 false certifications, 0 heap payload)
+        auto sph_eval = [](Vec3Mm p) noexcept -> std::int64_t {
+            const std::int64_t dx = p.x - 16384LL, dy = p.y - 16384LL, dz = p.z - 16384LL;
+            const std::int64_t r = static_cast<std::int64_t>(
+                isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+            return 5000LL - r; // +5000 void at center -> 0 at r=5000 -> -solid outside
+        };
+        geometry::SparseChunkVolume cert_vol;
+        cert_vol.certify_bricks(sph_eval);
+        CHECK(cert_vol.materialized_brick_count() == 0u);
+        CHECK(cert_vol.certified_solid_brick_count() > 2500u);
+        CHECK(cert_vol.certified_void_brick_count() >= 8u);
+        CHECK(cert_vol.procedural_brick_count() > 0u);
+        CHECK(cert_vol.brick_tag(0, 0, 0) == geometry::BrickTag::ConstantSolid);
+        CHECK(cert_vol.brick_tag(7, 7, 7) == geometry::BrickTag::ConstantVoid);
+        CHECK(cert_vol.is_brick_certified_constant(Vec3Mm{1000, 1000, 1000}));
+        // Exhaustively verify zero false certifications: every voxel in ConstantSolid < 0, ConstantVoid > 0
+        for (int bz = 0; bz < geometry::kBricksPerChunkAxis; ++bz) {
+            for (int by = 0; by < geometry::kBricksPerChunkAxis; ++by) {
+                for (int bx = 0; bx < geometry::kBricksPerChunkAxis; ++bx) {
+                    const auto tag = cert_vol.brick_tag(bx, by, bz);
+                    if (tag != geometry::BrickTag::ConstantSolid && tag != geometry::BrickTag::ConstantVoid) continue;
+                    for (int sz : {0, 8, 15}) {
+                        for (int sy : {0, 8, 15}) {
+                            for (int sx : {0, 8, 15}) {
+                                const Vec3Mm vp{
+                                    static_cast<std::int64_t>(bx * kBrickExtentMm + sx * kBrickVoxelMm + 64),
+                                    static_cast<std::int64_t>(by * kBrickExtentMm + sy * kBrickVoxelMm + 64),
+                                    static_cast<std::int64_t>(bz * kBrickExtentMm + sz * kBrickVoxelMm + 64)};
+                                const std::int64_t d_true = sph_eval(vp);
+                                if (tag == geometry::BrickTag::ConstantSolid) CHECK(d_true < 0LL);
+                                if (tag == geometry::BrickTag::ConstantVoid) CHECK(d_true > 0LL);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Interval certification variant
+        geometry::SparseChunkVolume int_vol;
+        int_vol.certify_bricks_interval([&](const AabbMm& b) -> std::pair<std::int64_t, std::int64_t> {
+            const Vec3Mm c{(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2};
+            const std::int64_t dc = sph_eval(c);
+            return {dc - geometry::kBrickHalfDiagCeilMm, dc + geometry::kBrickHalfDiagCeilMm};
+        });
+        CHECK(int_vol.certified_solid_brick_count() == cert_vol.certified_solid_brick_count());
+        CHECK(int_vol.certified_void_brick_count() == cert_vol.certified_void_brick_count());
+
+        // D. >64 Edit Delta-Chain Automatic Compaction preserving exact voxel state
+        geometry::SparseChunkVolume chain_vol;
+        for (int ei = 0; ei < 64; ++ei) {
+            geometry::SdfEditDelta ed_i{};
+            ed_i.kind = (ei % 3 == 0) ? geometry::SdfEditKind::DepositTalus : geometry::SdfEditKind::CarveSphere;
+            ed_i.local_center_mm = Vec3Mm{8000LL + (ei % 4) * 512LL, 8000LL + ((ei / 4) % 4) * 512LL, 8000LL};
+            ed_i.radius_mm = 384;
+            ed_i.mat_id = static_cast<std::uint16_t>(1 + (ei % 5));
+            ed_i.tick = ei;
+            chain_vol.apply_edit(ed_i, sph_eval);
+        }
+        CHECK(chain_vol.active_delta_chain_length() == 64u);
+        CHECK(chain_vol.compaction_count() == 0u);
+        // Snapshot voxels before the 65th edit + compaction
+        std::vector<std::int64_t> pre_samples;
+        for (int z = 7000; z <= 9500; z += 512)
+            for (int y = 7000; y <= 9500; y += 512)
+                for (int x = 7000; x <= 9500; x += 512)
+                    pre_samples.push_back(chain_vol.sample_mm(Vec3Mm{x, y, z}, -16384LL));
+        // 65th edit triggers automatic compaction!
+        geometry::SdfEditDelta ed_65{};
+        ed_65.kind = geometry::SdfEditKind::ChalkBlaze;
+        ed_65.local_center_mm = Vec3Mm{12000, 12000, 12000};
+        ed_65.radius_mm = 128;
+        ed_65.mat_id = 12u;
+        ed_65.tick = 65;
+        chain_vol.apply_edit(ed_65, sph_eval);
+        CHECK(chain_vol.compaction_count() == 1u);
+        CHECK(chain_vol.compacted_edit_count() == 65u);
+        CHECK(chain_vol.active_delta_chain_length() == 0u);
+        std::size_t si = 0;
+        for (int z = 7000; z <= 9500; z += 512)
+            for (int y = 7000; y <= 9500; y += 512)
+                for (int x = 7000; x <= 9500; x += 512)
+                    CHECK(chain_vol.sample_mm(Vec3Mm{x, y, z}, -16384LL) == pre_samples[si++]);
+    }
+
+    // 3.30 Phase 3 §7.2: Bit-Exact Cached Noise, 12-Step Bisection, 12-Sweep Jacobi QEF & UNI-MESH-001..004 Verifier
+    {
+        // A. Bit-exact CachedGradNoise3 & CachedValueNoise3 across 1,000 points (inside & outside cache bounds)
+        const WorldKey wk_nc = derive_world_key(seed128_from_u64(0x9015E3u, 42u));
+        const AabbMm nc_dom{Vec3Mm{-4000, -4000, -4000}, Vec3Mm{36000, 36000, 36000}};
+        math::CachedGradNoise3 cg;
+        math::CachedValueNoise3 cv;
+        cg.build(wk_nc, 101u, 7142LL, nc_dom);
+        cv.build(wk_nc, 202u, 3226LL, nc_dom);
+        CHECK(!cg.grad_vec.empty() && !cv.corner_q16.empty());
+
+        auto rng_nc = derive_philox_stream(wk_nc, "ISLWE/TEST/CACHE_NOISE", {});
+        for (int i = 0; i < 1000; ++i) {
+            const auto w = philox4x32_10(rng_nc.counter, rng_nc.key);
+            increment_philox_counter(rng_nc.counter);
+            const Vec3Mm pt{(i < 850) ? Vec3Mm{-4000LL + static_cast<std::int64_t>(w[0] % 40000u),
+                                               -4000LL + static_cast<std::int64_t>(w[1] % 40000u),
+                                               -4000LL + static_cast<std::int64_t>(w[2] % 40000u)}
+                                      : Vec3Mm{-12000LL + static_cast<std::int64_t>(w[0] % 65000u),
+                                               -12000LL + static_cast<std::int64_t>(w[1] % 65000u),
+                                               -12000LL + static_cast<std::int64_t>(w[2] % 65000u)}};
+            const auto ref_g = math::grad_noise3_q16(wk_nc, 101u, pt, 7142LL);
+            const auto got_g = cg.sample(pt);
+            CHECK(got_g.value_q16 == ref_g.value_q16 && got_g.dx_q16 == ref_g.dx_q16 && got_g.dy_q16 == ref_g.dy_q16 &&
+                  got_g.dz_q16 == ref_g.dz_q16);
+            CHECK(cv.sample(pt) == math::value_noise3_q16(wk_nc, 202u, pt, 3226LL));
+        }
+
+        // B. 12-Step Fixed-Work Hermite Bisection & CanonicalEdgeKey Permutation-Invariant 12-Sweep Jacobi QEF
+        auto sph_void_field = [](Vec3Mm p) noexcept -> float {
+            const double dx = static_cast<double>(p.x) * 0.001;
+            const double dy = static_cast<double>(p.y) * 0.001;
+            const double dz = static_cast<double>(p.z) * 0.001;
+            return static_cast<float>(2.375 - std::sqrt(dx * dx + dy * dy + dz * dz));
+        };
+        const geometry::CanonicalEdgeKey ek{Vec3Mm{2048, 0, 0}, 0u, 0u};
+        const float ed0 = sph_void_field(Vec3Mm{2048, 0, 0});
+        const float ed1 = sph_void_field(Vec3Mm{3072, 0, 0});
+        CHECK((ed0 > 0.0f) != (ed1 > 0.0f));
+        const auto cr = geometry::bisect_canonical_edge_12(ek, 1024LL, ed0, ed1, sph_void_field);
+        CHECK(std::llabs(cr.pos_mm.x - 2375LL) <= 2LL);
+        CHECK(cr.nx < -0.95); // +grad D points inward from outside sphere toward void center (0,0,0)
+
+        // Sharp 3D box corner at (700, 700, 700) inside [0, 1024]^3 cell: compare Jacobi QEF vs mass point &
+        // permutation
+        const std::vector<geometry::HermiteEdgeCrossing> sharp_crossings = {
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u}, (1u << 23), Vec3Mm{700, 0, 0}, -1.0, 0.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 1024}, 0u, 0u}, (1u << 23), Vec3Mm{700, 0, 1024}, -1.0, 0.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 1u, 0u}, (1u << 23), Vec3Mm{0, 700, 0}, 0.0, -1.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{1024, 0, 0}, 1u, 0u}, (1u << 23), Vec3Mm{1024, 700, 0}, 0.0, -1.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 2u, 0u}, (1u << 23), Vec3Mm{0, 0, 700}, 0.0, 0.0, -1.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 2u, 0u}, (1u << 23), Vec3Mm{0, 1024, 700}, 0.0, 0.0, -1.0},
+        };
+        // Recompute crossings whose exact plane point lies at 700mm along axis:
+        std::vector<geometry::HermiteEdgeCrossing> corner_crossings = {
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u},
+             static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{700, 0, 0}, -1.0, 0.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 0u, 0u},
+             static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{700, 1024, 0}, -1.0, 0.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 1u, 0u},
+             static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{0, 700, 0}, 0.0, -1.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 1024}, 1u, 0u},
+             static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{0, 700, 1024}, 0.0, -1.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 2u, 0u},
+             static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{0, 0, 700}, 0.0, 0.0, -1.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{1024, 0, 0}, 2u, 0u},
+             static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{1024, 0, 700}, 0.0, 0.0, -1.0},
+        };
+        const auto qef_a = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, corner_crossings);
+        std::vector<geometry::HermiteEdgeCrossing> rev_crossings(corner_crossings.rbegin(), corner_crossings.rend());
+        const auto qef_b = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, rev_crossings);
+        CHECK(qef_a.rank == 3u);
+        CHECK(qef_a.local_mm == qef_b.local_mm);
+        CHECK(std::llabs(qef_a.local_mm.x - 700LL) <= 25LL && std::llabs(qef_a.local_mm.y - 700LL) <= 25LL &&
+              std::llabs(qef_a.local_mm.z - 700LL) <= 25LL);
+
+        // Rank-1 & boundary clamping check
+        const std::vector<geometry::HermiteEdgeCrossing> clamp_crossings = {
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u}, (1u << 23), Vec3Mm{512, 0, 0}, -1.0, -1.0, 0.0},
+            {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 0u, 0u}, (1u << 23), Vec3Mm{512, 1024, 0}, 0.0, -1.0, 0.0},
+        };
+        const auto qef_clamp = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, clamp_crossings);
+        CHECK(qef_clamp.local_mm.x >= 2LL && qef_clamp.local_mm.x <= 1022LL);
+        CHECK(qef_clamp.local_mm.y >= 2LL && qef_clamp.local_mm.y <= 1022LL);
+        CHECK(qef_clamp.local_mm.z >= 2LL && qef_clamp.local_mm.z <= 1022LL);
+        CHECK(qef_clamp.rank >= 1u);
+
+        // C. HeroLOD (256 mm) HexPrism & Box sharp crease extraction + UNI-MESH-001..004 manifold/enclosure check
+        geometry::SdfGraph g_hex;
+        const auto hex_id = g_hex.add_hex_prism(Vec3Mm{4096, 4096, 4096}, 2100, 1900);
+        auto hex_field = [&](Vec3Mm p) -> float { return static_cast<float>(g_hex.evaluate_mm(hex_id, p)) * 0.001f; };
+        const AabbMm hex_dom{Vec3Mm{0, 0, 0}, Vec3Mm{8192, 8192, 8192}};
+        const auto hex_mesh = geometry::extract_surface_grid(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 32,
+                                                             geometry::kHeroLodCellMm, 0u, hex_field);
+        CHECK(!hex_mesh.vertices.empty() && !hex_mesh.indices.empty());
+        auto hex_rep = geometry::verify_mesh_manifold_and_enclosure(hex_mesh, hex_dom, {}, false);
+        geometry::verify_conservative_voxel_enclosure(hex_dom, 256LL, hex_field, Vec3Mm{4096, 4096, 4096}, {}, false,
+                                                      hex_rep);
+        CHECK_MSG(hex_rep.ok() && hex_rep.open_boundary_edges == 0u,
+                  "HeroLOD HexPrism verification failed: nm_edges=" + std::to_string(hex_rep.non_manifold_edges) +
+                      " nm_verts=" + std::to_string(hex_rep.non_manifold_vertices) +
+                      " leaks=" + std::to_string(hex_rep.unexpected_leaks));
+
+        // D. Thin 0.5m wall separating two S01-like chambers + Checkerboard saddle + AuthorizedPortal check
+        auto thin_wall_field = [](Vec3Mm p) noexcept -> float {
+            auto box_d = [](Vec3Mm pt, Vec3Mm c, Vec3Mm h) noexcept -> double {
+                const double qx = std::fabs(static_cast<double>(pt.x - c.x)) - static_cast<double>(h.x);
+                const double qy = std::fabs(static_cast<double>(pt.y - c.y)) - static_cast<double>(h.y);
+                const double qz = std::fabs(static_cast<double>(pt.z - c.z)) - static_cast<double>(h.z);
+                const double ox = std::max(qx, 0.0), oy = std::max(qy, 0.0), oz = std::max(qz, 0.0);
+                return -(std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(std::max({qx, qy, qz}), 0.0));
+            };
+            // Chamber A [2000..15750] and Chamber B [16250..30000] separated by 500 mm solid wall at x in
+            // [15750..16250]
+            const double d_a = box_d(p, Vec3Mm{8875, 16384, 16384}, Vec3Mm{6875, 4500, 4500});
+            const double d_b = box_d(p, Vec3Mm{23125, 16384, 16384}, Vec3Mm{6875, 4500, 4500});
+            return static_cast<float>(std::max(d_a, d_b) * 0.001);
+        };
+        const AabbMm chunk_dom{Vec3Mm{0, 0, 0}, Vec3Mm{32768, 32768, 32768}};
+        const auto tw_mesh =
+            geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, thin_wall_field);
+        auto tw_rep = geometry::verify_mesh_manifold_and_enclosure(tw_mesh, chunk_dom, {}, false);
+        geometry::verify_conservative_voxel_enclosure(chunk_dom, 256LL, thin_wall_field, Vec3Mm{8875, 16384, 16384}, {},
+                                                      false, tw_rep);
+        CHECK_MSG(tw_rep.ok() && tw_rep.open_boundary_edges == 0u,
+                  "Thin-wall dual chamber enclosure failed: leaks=" + std::to_string(tw_rep.unexpected_leaks));
+
+        // Checkerboard saddle sphere pair inside chunk
+        auto saddle_field = [](Vec3Mm p) noexcept -> float {
+            const double x = static_cast<double>(p.x - 16384LL) * 0.001;
+            const double y = static_cast<double>(p.y - 16384LL) * 0.001;
+            const double z = static_cast<double>(p.z - 16384LL) * 0.001;
+            const double d1 = 3.2 - std::sqrt((x - 2.5) * (x - 2.5) + y * y + z * z);
+            const double d2 = 3.2 - std::sqrt((x + 2.5) * (x + 2.5) + y * y + z * z);
+            const double env = 9.0 - std::sqrt(x * x + y * y + z * z);
+            return static_cast<float>(std::min(env, std::max(d1, d2)));
+        };
+        const auto sad_mesh = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, saddle_field);
+        const auto sad_rep = geometry::verify_mesh_manifold_and_enclosure(sad_mesh, chunk_dom, {}, false);
+        CHECK_MSG(sad_rep.ok() && sad_rep.non_manifold_edges == 0u, "Saddle fixture non-manifold!");
+
+        // E. Negative Verifier Tests: deleted-quad leak, 3-tri non-manifold edge, bowtie pinch vertex, voxel breach
+        {
+            auto broken_hole = hex_mesh;
+            broken_hole.indices.resize(broken_hole.indices.size() - 3u);
+            const auto rep_hole = geometry::verify_mesh_manifold_and_enclosure(broken_hole, hex_dom, {}, false);
+            CHECK(!rep_hole.ok() && rep_hole.unexpected_leaks > 0u);
+        }
+        {
+            auto bad_nm_edge = hex_mesh;
+            const auto v0 = bad_nm_edge.indices[0];
+            const auto v1 = bad_nm_edge.indices[1];
+            const auto nv = static_cast<std::uint32_t>(bad_nm_edge.vertices.size());
+            const auto& p0 = bad_nm_edge.vertices[v0];
+            const auto& p1 = bad_nm_edge.vertices[v1];
+            const float ex = p1.x - p0.x, ey = p1.y - p0.y, ez = p1.z - p0.z;
+            const float rx = (std::fabs(ey) < 0.8f * std::sqrt(ex * ex + ey * ey + ez * ez)) ? 0.0f : 1.0f;
+            const float ry = (rx == 0.0f) ? 1.0f : 0.0f;
+            const float px = ey * 0.0f - ez * ry;
+            const float py = ez * rx - ex * 0.0f;
+            const float pz = ex * ry - ey * rx;
+            const float plen = std::max(std::sqrt(px * px + py * py + pz * pz), 1e-4f);
+            auto extra = p0;
+            extra.x = 0.5f * (p0.x + p1.x) + 0.5f * (px / plen);
+            extra.y = 0.5f * (p0.y + p1.y) + 0.5f * (py / plen);
+            extra.z = 0.5f * (p0.z + p1.z) + 0.5f * (pz / plen);
+            bad_nm_edge.vertices.push_back(extra);
+            bad_nm_edge.indices.push_back(v0);
+            bad_nm_edge.indices.push_back(v1);
+            bad_nm_edge.indices.push_back(nv);
+            const auto rep_nm = geometry::verify_mesh_manifold_and_enclosure(bad_nm_edge, hex_dom, {}, false);
+            CHECK(!rep_nm.ok() && rep_nm.non_manifold_edges > 0u && rep_nm.malformed_surface_faults > 0u);
+        }
+        {
+            geometry::SurfaceNetMesh bowtie{};
+            auto pv = [](float x, float y, float z) {
+                geometry::SurfaceNetVertex v{};
+                v.x = x;
+                v.y = y;
+                v.z = z;
+                return v;
+            };
+            bowtie.vertices = {pv(0, 0, 0), pv(1, 0, 0), pv(0, 1, 0), pv(-1, 0, 0), pv(0, -1, 0)};
+            bowtie.indices = {0, 1, 2, 0, 3, 4}; // Two disjoint fans meeting solely at pinch vertex 0
+            const auto rep_bow = geometry::verify_mesh_manifold_and_enclosure(bowtie, hex_dom, {}, true);
+            CHECK(!rep_bow.ok() && rep_bow.non_manifold_vertices >= 1u && rep_bow.malformed_surface_faults >= 1u);
+        }
+        {
+            auto open_tunnel = [](Vec3Mm p) noexcept -> float {
+                return (std::llabs(p.y - 4096LL) < 1200LL && std::llabs(p.z - 4096LL) < 1200LL) ? 1.0f : -1.0f;
+            };
+            geometry::MeshVerificationReport rep_breach{};
+            geometry::verify_conservative_voxel_enclosure(hex_dom, 512LL, open_tunnel, Vec3Mm{4096, 4096, 4096}, {},
+                                                          false, rep_breach);
+            CHECK(!rep_breach.ok() && !rep_breach.flood_fill_agreed && rep_breach.unexpected_leaks > 0u);
+
+            // Now declare both +-X authorized portals -> passes!
+            const std::array<geometry::AuthorizedPortalSpec, 2> auth_portals = {
+                geometry::AuthorizedPortalSpec{AabbMm{Vec3Mm{0, 2000, 2000}, Vec3Mm{1024, 6000, 6000}}, 0u},
+                geometry::AuthorizedPortalSpec{AabbMm{Vec3Mm{7168, 2000, 2000}, Vec3Mm{8192, 6000, 6000}}, 1u},
+            };
+            geometry::MeshVerificationReport rep_auth{};
+            geometry::verify_conservative_voxel_enclosure(hex_dom, 512LL, open_tunnel, Vec3Mm{4096, 4096, 4096},
+                                                          auth_portals, false, rep_auth);
+            CHECK(rep_auth.ok() && rep_auth.flood_fill_agreed && rep_auth.unexpected_leaks == 0u);
+        }
+    }
+
+    // 3.31 Phase 3 §7.3 & Gate 2: Hierarchical meshoptimizer Cluster DAGs, Crack-Free Cuts, Region Merge & VisBuffer
+    {
+        // A. Live chunk (0,0,0) LOD0 mesh -> Cluster DAG hierarchy
+        const auto dag_m000 =
+            geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u,
+                                            [&](Vec3Mm p) -> float { return streamer.eval_world_sdf_global_mm(p); });
+        CHECK(!dag_m000.vertices.empty() && !dag_m000.indices.empty());
+
+        const auto dag0 = geometry::build_cluster_dag(dag_m000);
+        CHECK(dag0.leaf_cluster_count > 0u);
+        CHECK(dag0.max_lod_level >= 1u);
+        CHECK(dag0.clusters.size() >= dag0.leaf_cluster_count);
+
+        for (const auto& cn : dag0.clusters) {
+            CHECK(cn.vertex_count > 0u && cn.vertex_count <= geometry::kClusterMaxVertices);
+            CHECK(cn.triangle_count > 0u && cn.triangle_count <= geometry::kClusterMaxTriangles);
+            for (const std::uint32_t pid : cn.parent_cluster_ids) {
+                CHECK(dag0.clusters[pid].self_error_m > cn.self_error_m);
+            }
+        }
+
+        // Deterministic hash repeatability
+        const auto dag0_repeat = geometry::build_cluster_dag(dag_m000);
+        CHECK(dag0.dag_hash == dag0_repeat.dag_hash);
+
+        // Crack-free cut verification across A0 (2.0 px), A1 (1.5 px), A2 (1.0 px) & 5 camera distances
+        std::uint32_t near_tris = 0u;
+        std::uint32_t far_tris = 0u;
+        for (const float thr :
+             {geometry::kDagErrorThresholdPxA0, geometry::kDagErrorThresholdPxA1, geometry::kDagErrorThresholdPxA2}) {
+            for (const double dist_m : {1.0, 15.0, 60.0, 250.0, 1200.0}) {
+                const geometry::DagCutView view{16.384, 12.0, 16.384 + dist_m, 900.0, thr, false};
+                const auto cut = geometry::select_cluster_dag_cut(dag0, view);
+                const auto ver = geometry::verify_cluster_dag_cut(dag0, cut);
+                CHECK_MSG(ver.ok, "Cluster DAG cut invalid at dist=" + std::to_string(dist_m) + " thr=" +
+                                      std::to_string(thr) + " uncovered=" + std::to_string(ver.uncovered_leaves) +
+                                      " overlap=" + std::to_string(ver.overlapping_leaves) +
+                                      " mono=" + std::to_string(ver.monotonicity_violations));
+                if (thr == geometry::kDagErrorThresholdPxA1) {
+                    if (dist_m == 1.0) near_tris = cut.total_triangles;
+                    if (dist_m == 1200.0) far_tris = cut.total_triangles;
+                }
+            }
+        }
+        CHECK(near_tris > 0u && far_tris > 0u && far_tris <= near_tris);
+
+        // B. Multi-chunk Region Macro-Cluster Merge across (0,0,0) and (1,0,0) unlocking interior seam
+        const auto dag_m100 =
+            geometry::extract_chunk_surface(ChunkCoord3D{1, 0, 0}, Vec3Mm{kChunkExtentMm, 0, 0}, 0u,
+                                            [&](Vec3Mm p) -> float { return streamer.eval_world_sdf_global_mm(p); });
+        const auto dag1 = geometry::build_cluster_dag(dag_m100);
+        const std::array<geometry::ClusterDag, 2> pair_dags = {dag0, dag1};
+        const auto region_dag = geometry::merge_chunk_dags_to_region_dag(pair_dags);
+        CHECK(region_dag.leaf_cluster_count > 0u && region_dag.max_lod_level >= 1u);
+        const auto reg_near =
+            geometry::select_cluster_dag_cut(region_dag, geometry::DagCutView{32.768, 12.0, 16.0, 900.0, 1.5f, false});
+        const auto reg_far = geometry::select_cluster_dag_cut(
+            region_dag, geometry::DagCutView{32.768, 12.0, 1000.0, 900.0, 1.5f, false});
+        CHECK(geometry::verify_cluster_dag_cut(region_dag, reg_near).ok);
+        CHECK(geometry::verify_cluster_dag_cut(region_dag, reg_far).ok);
+        CHECK(reg_far.total_triangles < reg_near.total_triangles);
+
+        // C. Gate 2 64-bit Visibility-Buffer Bit-Unpack Accuracy up to > 1,000,000 clusters (§16.4)
+        const std::array<std::uint32_t, 7> test_cids = {
+            0u, 1u, 65535u, 1'000'000u, 1'500'000u, 16'777'215u, geometry::kVisBufferMaxVisibleClusters};
+        const std::array<std::uint8_t, 5> test_tids = {0u, 1u, 63u, 123u, geometry::kVisBufferMaxTriId};
+        const std::array<std::uint32_t, 4> test_depths = {0u, 0x3F800000u, 0x7FFFFFFFu, 0xFFFFFFFFu};
+        for (const auto d32 : test_depths) {
+            for (const auto cid : test_cids) {
+                for (const auto tid : test_tids) {
+                    const std::uint64_t packed = geometry::pack_visbuffer_u64(d32, cid, tid);
+                    const auto unp = geometry::unpack_visbuffer_u64(packed);
+                    CHECK(unp.depth32 == d32 && unp.visible_cluster_id == cid && unp.tri_id == tid);
+                }
+            }
+        }
+        // Reversed-Z monotonicity check
+        CHECK(geometry::pack_visbuffer_u64(0x90000000u, 1'234'567u, 123u) >
+              geometry::pack_visbuffer_u64(0x80000000u, 33'554'431u, 127u));
     }
 }
 

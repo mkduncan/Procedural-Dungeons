@@ -42,3 +42,37 @@ else()
         )
     endif()
 endif()
+
+file(GLOB _meshoptimizer_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/vendor/meshoptimizer/src/*.cpp")
+
+add_library(islwe_vendor_meshoptimizer STATIC
+    ${_meshoptimizer_sources}
+)
+add_library(ISLWE::vendor_meshoptimizer ALIAS islwe_vendor_meshoptimizer)
+
+set_target_properties(islwe_vendor_meshoptimizer PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+)
+
+target_include_directories(islwe_vendor_meshoptimizer
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/vendor/meshoptimizer/src"
+)
+
+if(MSVC)
+    target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fp:strict /w /WX- /utf-8)
+    if(_islwe_sanitize_active)
+        target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fsanitize=address)
+    endif()
+else()
+    target_compile_options(islwe_vendor_meshoptimizer PRIVATE -fno-fast-math -ffp-contract=off -w -Wno-error)
+    if(_islwe_sanitize_active)
+        target_compile_options(islwe_vendor_meshoptimizer PRIVATE
+            -fsanitize=address,undefined
+            -fno-sanitize-recover=all
+            -fno-omit-frame-pointer
+        )
+    endif()
+endif()

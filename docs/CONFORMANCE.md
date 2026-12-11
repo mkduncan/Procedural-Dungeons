@@ -2,7 +2,7 @@
 
 This ledger tracks implementation and verification conformance of the repository against [SPECIFICATION.md](../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0 (version 3.0.4)`, `SpecificationClosed` — Appendix B has `0` open items). Updated whenever a section, automated gate, seeded scene, canonical algorithm (`ALG-*-v3`), or human QA panel changes status, and machine-checked by [`scripts/verify_doc_counts.py`](../scripts/verify_doc_counts.py).
 
-> **Claim Discipline (`§1.1`):** Reaching `SpecificationClosed` certifies that `SPECIFICATION.md` has `0` unresolved open items. Release `3.0.0` (Phases 1–2) targets `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` (`8` CTest gates passing `6,276` assertions across `1,745` check sites with `11/11` CI green in [`48655313251`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48655313251); see [`docs/VERIFICATION.md`](VERIFICATION.md)) and does **not** claim `ConformancePassing` or `CommercialAccepted`.
+> **Claim Discipline (`§1.1`):** Reaching `SpecificationClosed` certifies that `SPECIFICATION.md` has `0` unresolved open items. Release `3.1.0` (Phases 1–3: Ring-0 kernel, `23`-channel world store + `UPGX` ledger, V3 `.islwe` `zstd` persistence, and Phase 3 Geometry Kernel) targets `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` (`11/11` green CI run [`48703268501`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48703268501) on `003986f`, `8` CMake gates passing `116,414` assertions across `1,807` check sites; see [`docs/VERIFICATION.md`](VERIFICATION.md)) and does **not** claim `ConformancePassing` or `CommercialAccepted`.
 
 ## Status Taxonomy
 
@@ -16,11 +16,11 @@ This ledger tracks implementation and verification conformance of the repository
 
 | Category | Scope | Total | verified | implemented | open | hardware-gated | deferred |
 |---|---|---|---|---|---|---|---|
-| Category 1: Specification Sections (§1.1–§16.6) | All 59 level-2 normative sections | 59 | 14 | 0 | 45 | 0 | 0 |
+| Category 1: Specification Sections (§1.1–§16.6) | All 59 level-2 normative sections | 59 | 17 | 0 | 42 | 0 | 0 |
 | Category 2: Automated Gates & Human Panels | 4 Automated KAT Gates + 4 Human QA Panels | 8 | 0 | 0 | 4 | 3 | 1 |
 | Category 3: Benchmark & Adversarial Scenes (`S01`–`S18`) | 18 seeded verification scenes (`21001`–`21018`) | 18 | 0 | 0 | 18 | 0 | 0 |
-| Category 4: Canonical Algorithms (`ALG-*-v3`) | All 36 canonical algorithm contracts | 36 | 6 | 0 | 29 | 0 | 1 |
-| **Total** | **All tracked `ISLWE-MONO-SPEC-3.0` (`3.0.4`) conformance units** | **121** | **20** | **0** | **96** | **3** | **2** |
+| Category 4: Canonical Algorithms (`ALG-*-v3`) | All 36 canonical algorithm contracts | 36 | 7 | 0 | 28 | 0 | 1 |
+| **Total** | **All tracked `ISLWE-MONO-SPEC-3.0` (`3.0.4`) conformance units** | **121** | **24** | **0** | **92** | **3** | **2** |
 
 ## Category 1: Specification Sections (§1.1–§16.6)
 
@@ -29,7 +29,7 @@ This ledger tracks implementation and verification conformance of the repository
 | `§1.1` | §1.1 | Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards | Pending M2–M3 implementation; `SpecificationClosed` (`0` Appendix B items), not `ConformancePassing` | `open` |
 | `§1.2` | §1.2 | Master Reconciliation Table (Unified Mathematical & Binary Conventions) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§1.3` | §1.3 | Determinism Classes, Operating Profiles, and Hardware Capability Tiers | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§1.4` | §1.4 | Two-Ring Dependency Architecture & Pinned 11-Library Lock Policy | Ring-0 complete; `third_party/third_party.lock.toml` + `VerifyDependencyLock.cmake` landed in `3.0.0` for `zstd 1.5.7` & `glslang 16.7.0`; remaining 10 Ring-1 libs open for Phases 3–10 | `open` |
+| `§1.4` | §1.4 | Two-Ring Dependency Architecture & Pinned 11-Library Lock Policy | Ring-0 complete; `third_party/third_party.lock.toml` + `VerifyDependencyLock.cmake` active for `zstd 1.5.7`, `meshoptimizer v1.3`, & `glslang 16.7.0`; remaining 9 Ring-1 libs open for Phases 4–10 | `open` |
 | `§2.1` | §2.1 | Compiler, Floating-Point, and Sanitizer Discipline | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§2.2` | §2.2 | Required 18-Target Acyclic Library & Application DAG | Directory layout `libs/L0_core`–`libs/L8_runtime` & `apps/islwe_*` + `#include` `VerifyLayering.cmake` landed in M2; `18`-target merge & `L6_audio_sofa`/`third_party/` open for M3 | `open` |
 | `§2.3` | §2.3 | Build Configurations, Offline SPIR-V Compilation & Deterministic Table Codegen | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
@@ -47,9 +47,9 @@ This ledger tracks implementation and verification conformance of the repository
 | `§6.1` | §6.1 | Top-Down Regional 9-Process Speleogenesis & Mega-Cavern Architecture (`L4_generation::caves`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§6.2` | §6.2 | N-Way 3D Topological Weaving, `BoundaryContract` Slicing & Verbatim $\mathbb{Z}^3$ Spanning Backbone | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§6.3` | §6.3 | Eight-Class Causally Grounded Speleothems (Zero Floating Geometry) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§7.1` | §7.1 | Sparse Volumetric Page Table & Certified SDF Bricks (`L2_geometry`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§7.2` | §7.2 | 6-Face Haloed Asymptotic-Decider QEF Dual-Feature Surface Extraction (`ALG-MESH-DUAL-CONTOUR-v3`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
-| `§7.3` | §7.3 | Hierarchical GPU Cluster DAG Virtual Geometry (`L2_geometry` + `meshoptimizer`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
+| `§7.1` | §7.1 | Sparse Volumetric Page Table & Certified SDF Bricks (`L2_geometry`) | Guarded in `gate_3` `3.29` (`128 mm` interval/Lipschitz SDF bricks, `SmoothMax`, `Warp` step-factor, edit-delta compaction, PR #22 CI `48703268501` 11/11 `003986f`) | `verified` |
+| `§7.2` | §7.2 | 6-Face Haloed Asymptotic-Decider QEF Dual-Feature Surface Extraction (`ALG-MESH-DUAL-CONTOUR-v3`) | Guarded in `gate_3` `3.30` (`ALG-MESH-DUAL-CONTOUR-v3` 12-step canonical-edge bisection + Jacobi QEF, `UNI-MESH-001..004`, PR #22 CI `48703268501` 11/11 `003986f`) | `verified` |
+| `§7.3` | §7.3 | Hierarchical GPU Cluster DAG Virtual Geometry (`L2_geometry` + `meshoptimizer`) | Guarded in `gate_3` `3.31` (Ring-1 `meshoptimizer v1.3` Cluster DAGs `<=64v/<=124t`, crack-free cuts, Region merge, 64-bit VisBuffer bit-packing, PR #22 CI `48703268501` 11/11 `003986f`) | `verified` |
 | `§7.4` | §7.4 | Asynchronous 3D Volumetric Streamer, Residency Shells & `ChunkPlan` (`L8_runtime`) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§8.1` | §8.1 | Four-Tier Hydrology Architecture (`F0`–`F2` Conserved Authoritative `Hcal`, `F3` Presentation Only) | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
 | `§8.2` | §8.2 | Exothermic Pyrite Acid Mine Drainage (`AMD`) & Freeze-Thaw Phase Coupling | Pending M3 `ISLWE-MONO-SPEC-3.0` implementation & CI gate | `open` |
@@ -91,7 +91,7 @@ This ledger tracks implementation and verification conformance of the repository
 | ID | Spec Ref | Subject / Contract | Evidence & Notes | Status |
 |---|---|---|---|---|
 | `GATE-1` | §16.4 | Gate 1 (Ring-0 Math, Crypto, §3.3.1 KAT & `UPG_BACKEND_V1_H` C11/C++23) | Phase 1 `FailureKind`, `120 kHz`, `Philox` `u64`, & `upg_backend_v1.h` C11 ABI active in `gate_1`; `§3.3.1` full KAT vectors open | `open` |
-| `GATE-2` | §16.4 | Gate 2 (Manifold Geometry, Enclosure, Speleothem & Cluster-DAG) | Legacy `gate_3`/`gate_4` pass solid-negative SDF Surface Nets; Phase 3 QEF `Manifold`/Cluster-DAG open | `open` |
+| `GATE-2` | §16.4 | Gate 2 (Manifold Geometry, Enclosure, Speleothem & Cluster-DAG) | Phase 3 QEF `UNI-MESH-001..004` enclosure + Cluster DAG + 64-bit VisBuffer bit-unpack checks active locally in `gate_3` (`V-24`); Phase 4 grounded speleothem enclosure & CI gate pending | `open` |
 | `GATE-3` | §16.4 | Gate 3 (`UPGX` 56B / `FluxReceipt` 86B Conservation, Softlock & `1T==NT`) | `UPGX` 56B / `FluxReceipt` 86B `ConservationGate` & 23-channel `L3_world` active in `gate_5`; Phase 5–6 HLL/biome migrations open | `open` |
 | `GATE-4` | §16.4 | Gate 4 (Persistence V3/V2, `124B` `EventStub`, Optical, Audio, Klatt & Bidi) | V3 `"IWR3"` / `ZstdFrame` / `EventStub` / `FluxLedgerRecord` / V2 migration pass `gate_6`; Phase 9–10 `S13`/`HarfBuzz` open | `open` |
 | `PANEL-1` | §16.4 | Visual & Experiential Panel (`>= 5` blind reviewers, 30 scenes + 28 assets) | Requires physical desktop GPU & human QA panel outside CI | `hardware-gated` |
@@ -131,7 +131,7 @@ This ledger tracks implementation and verification conformance of the repository
 | `ALG-GEO-ORE-DISPATCH-v3` | `AuthoritativeSemantic`, §5.3, §5.3.1 | ALG-GEO-ORE-DISPATCH-v3 | Verified in `gate_4` (`§5.3.1` 6-model ore & coal seam dispatcher) | `verified` |
 | `ALG-CAVE-DISPATCH-v3` | `AuthoritativeSemantic`, §6.1, §6.1.1 | ALG-CAVE-DISPATCH-v3 | Contract closed in §16.6; M3 `3.0` implementation & verification pending | `open` |
 | `ALG-ENCOUNTER-NWAY-v3` | `AuthoritativeSemantic`, §6.2, §6.2.1, §6.2.2 | ALG-ENCOUNTER-NWAY-v3 | Contract closed in §16.6; M3 `3.0` implementation & verification pending | `open` |
-| `ALG-MESH-DUAL-CONTOUR-v3` | `DerivedCache`, §7.2 | ALG-MESH-DUAL-CONTOUR-v3 | Contract closed in §16.6; M3 `3.0` implementation & verification pending | `open` |
+| `ALG-MESH-DUAL-CONTOUR-v3` | `DerivedCache`, §7.2 | ALG-MESH-DUAL-CONTOUR-v3 | Verified in `gate_3` `3.30` (`surface_nets.cpp`, `mesh_verifier.cpp` `UNI-MESH-001..004`, PR #22 CI `48703268501` 11/11 `003986f`) | `verified` |
 | `ALG-CONSTRUCT-GRAPH-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.1, §10.1.1 | ALG-CONSTRUCT-GRAPH-GRAMMAR-v3 | Contract closed in §16.6; M3 `3.0` implementation & verification pending | `open` |
 | `ALG-DUNGEON-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.2, §10.2.1 | ALG-DUNGEON-GRAMMAR-v3 | Verified in `gate_4` (`3D` BSP, `n * 16 * 2` state-space `verify_no_softlock_states`) | `verified` |
 | `ALG-MINE-HISTORICAL-OPT-v3` | `AuthoritativeSemantic`, §10.3 | ALG-MINE-HISTORICAL-OPT-v3 | Contract closed in §16.6; M3 `3.0` implementation & verification pending | `open` |

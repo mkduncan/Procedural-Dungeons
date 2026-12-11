@@ -202,8 +202,9 @@ jobs:
           [System.IO.File]::WriteAllText("$PWD\budgets-windows-msvc.json", $budJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
           $benchJson = & "$bin\islwe_bench\islwe_bench.exe" --runs 3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $benchRc = $LASTEXITCODE
           Write-Host $benchJson
+          if ($benchRc -ne 0) { exit $benchRc }
           [System.IO.File]::WriteAllText("$PWD\bench-windows-msvc.json", $benchJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
           python scripts/generate_bench_table.py --compare-current bench-windows-msvc.json --runner-key windows_msvc --tolerance 3.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
