@@ -196,11 +196,9 @@ struct SolveReport {
     std::vector<std::uint64_t> violated_hard_constraints;
 };
 
-[[nodiscard]] SolveReport solve_constraints(std::vector<ConstraintVar> vars,
-                                            std::vector<HardConstraint> hard_constraints,
-                                            std::vector<SoftObjective> soft_objectives,
-                                            const world::LockChannel& locks, std::uint64_t expected_snapshot_gen,
-                                            std::uint64_t current_snapshot_gen, SolveBudget budget = {},
-                                            std::uint32_t algorithm_id = 1001u);
+[[nodiscard]] SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardConstraint> hard,
+                                            std::vector<SoftObjective> soft, const world::LockChannel& locks,
+                                            std::uint64_t expected_snapshot_gen, std::uint64_t current_snapshot_gen,
+                                            SolveBudget budget = {}, std::uint32_t algorithm_id = 1001u);
 
 } // namespace islwe::generation::constructed

@@ -11,18 +11,26 @@ namespace islwe::generation::constructed {
 namespace {
 
 inline std::uint32_t all_transforms_mask() noexcept {
-    return static_cast<std::uint32_t>(MotifTransformBit::Aged) | static_cast<std::uint32_t>(MotifTransformBit::Collapsed) |
-           static_cast<std::uint32_t>(MotifTransformBit::Burned) |
-           static_cast<std::uint32_t>(MotifTransformBit::Flooded) | static_cast<std::uint32_t>(MotifTransformBit::Frozen) |
-           static_cast<std::uint32_t>(MotifTransformBit::Looted) |
-           static_cast<std::uint32_t>(MotifTransformBit::Reoccupied) |
-           static_cast<std::uint32_t>(MotifTransformBit::Fortified) |
-           static_cast<std::uint32_t>(MotifTransformBit::Overgrown) |
-           static_cast<std::uint32_t>(MotifTransformBit::AcidCorroded) |
-           static_cast<std::uint32_t>(MotifTransformBit::ExcavatedThrough) |
-           static_cast<std::uint32_t>(MotifTransformBit::PartiallyBuried) |
-           static_cast<std::uint32_t>(MotifTransformBit::ConvertedToNewUse) |
-           static_cast<std::uint32_t>(MotifTransformBit::Contaminated);
+    constexpr std::array<MotifTransformBit, 14> kAllBits = {
+        MotifTransformBit::Aged,
+        MotifTransformBit::Collapsed,
+        MotifTransformBit::Burned,
+        MotifTransformBit::Flooded,
+        MotifTransformBit::Frozen,
+        MotifTransformBit::Looted,
+        MotifTransformBit::Reoccupied,
+        MotifTransformBit::Fortified,
+        MotifTransformBit::Overgrown,
+        MotifTransformBit::AcidCorroded,
+        MotifTransformBit::ExcavatedThrough,
+        MotifTransformBit::PartiallyBuried,
+        MotifTransformBit::ConvertedToNewUse,
+        MotifTransformBit::Contaminated,
+    };
+    std::uint32_t mask = 0u;
+    for (MotifTransformBit bit : kAllBits)
+        mask |= static_cast<std::uint32_t>(bit);
+    return mask;
 }
 
 [[nodiscard]] Blake3Hash hash_solver_state(const std::vector<ConstraintVar>& vars) {
@@ -230,11 +238,11 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
         }
     }
 
-    std::sort(hard_constraints.begin(), hard_constraints.end(),
-              [](const HardConstraint& a, const HardConstraint& b) {
-                  if (a.priority_class != b.priority_class) return a.priority_class > b.priority_class;
-                  return a.constraint_id < b.constraint_id;
-              });
+    const auto cmp_hard = [](const HardConstraint& a, const HardConstraint& b) {
+        if (a.priority_class != b.priority_class) return a.priority_class > b.priority_class;
+        return a.constraint_id < b.constraint_id;
+    };
+    std::sort(hard_constraints.begin(), hard_constraints.end(), cmp_hard);
     std::sort(soft_objectives.begin(), soft_objectives.end(), [](const SoftObjective& a, const SoftObjective& b) {
         if (a.priority_class != b.priority_class) return a.priority_class > b.priority_class;
         return a.objective_id < b.objective_id;
