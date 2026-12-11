@@ -279,20 +279,6 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     out.last_used_frame = frame_counter_.load(std::memory_order_relaxed);
     out.vertices.reserve(sn.vertices.size() + (lod == 0 ? 1800u : 256u));
     out.indices = sn.indices;
-    if (lod == 0u) {
-        const Vec3Mm hero_orig{
-            origin_mm.x +
-                static_cast<std::int64_t>(std::llround(static_cast<double>(self_plan->hub_lx - 2.048f) * 1000.0)),
-            origin_mm.y +
-                static_cast<std::int64_t>(std::llround(static_cast<double>(self_plan->floor_ly - 1.024f) * 1000.0)),
-            origin_mm.z +
-                static_cast<std::int64_t>(std::llround(static_cast<double>(self_plan->hub_lz - 2.048f) * 1000.0))};
-        const auto hero_mesh =
-            geometry::extract_hero_lod_surface(self_c, hero_orig, 16, raw_field_fn, &fctx, &MeshingFieldCtx::eval_mat,
-                                               &fctx, &MeshingFieldCtx::set_box_scope, &MeshingFieldCtx::cert_box);
-        out.hero_lod_verts = static_cast<std::uint32_t>(hero_mesh.vertices.size());
-        out.hero_lod_tris = static_cast<std::uint32_t>(hero_mesh.indices.size() / 3u);
-    }
 
     const float lod_u_bias = static_cast<float>(std::min<std::uint8_t>(lod, 2u)) * 20.0f;
     for (const auto& v : sn.vertices) {
