@@ -8,7 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Documentation & Audit Repair (`v3.2.1` Item 5a Step 1 — PR #31)
 - **Requirement-by-Requirement Conformance Audit (`docs/CONFORMANCE.md`, `docs/conformance/part-01.md`–`part-16.md`):** Unbundled multi-`MUST` rows into single-requirement rows across all audited part files, removed fragile source line-number citations, re-checked every row against shipped `islwe_game`/`islwe_headless` runtime reachability and non-tautological `islwe_tests` guards, and reset `17` ledger rows (`§2.1`, `§3.1`–`§3.2`, `§3.4`–`§3.6`, `§4.2`, `§5.1`, `§5.3`, `§7.1`–`§7.2`, `§7.4`, `§16.1`, `ALG-01`–`ALG-03`, `ALG-06`) to `open` (`3 verified`, `0 implemented`, `112 open`, `3 hardware-gated`, `3 deferred`).
-- **Verification & Status Records (`docs/VERIFICATION.md`, `docs/STATUS.md`, `README.md`, `CONTRIBUTING.md`):** Recorded missing CI runs (`CI-24f`, `CI-28f`, `CI-29f`, `CI-29`), annotated provisional local runs (`V-26`, `V-27`) honestly against `CI-29`, synchronized `docs/STATUS.md` and `README.md` (distinguishing `v3.2.0` `3.0.4` from `main` `3.0.5`), and updated `.github/workflows/fuzz.yml` documentation in `CONTRIBUTING.md` (`7` targets).
+- **Verification & Status Records (`docs/VERIFICATION.md`, `docs/STATUS.md`, `README.md`, `CONTRIBUTING.md`):** Recorded missing CI runs (`CI-24f`, `CI-28f`, `CI-29f`, `CI-29`, `CI-30f`, `CI-31f`, `CI-31`), annotated provisional local runs (`V-26`, `V-27`) honestly against `CI-29`, synchronized `docs/STATUS.md` and `README.md` (distinguishing `v3.2.0` `3.0.4` from `main` `3.0.5`), and updated `.github/workflows/fuzz.yml` documentation in `CONTRIBUTING.md` (`7` targets).
+
+### Performance
+- **Cold `LOD0` Meshing Throughput (`libs/L8_runtime`, PR #32 `68f110b` -> `6480ffd`):** Removed dead throwaway `extract_hero_lod_surface` work inside `build_chunk_mesh()` (and unused `hero_lod_verts`/`hero_lod_tris` fields on `ChunkMeshEntry`), restoring Windows x64 MSVC `islwe_bench --runs 3` `chunk_lod0_mesh_us` from `80–93 ms` back to `41.7 ms` (`<= 85 ms`) with `0` golden hash changes.
 
 ## [3.2.0] - 2026-12-11
 
