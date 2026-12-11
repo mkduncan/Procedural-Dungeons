@@ -906,8 +906,14 @@ template <typename NodePosFn, typename EdgeFn>
         }
     }
 
-    const std::int64_t s_q16 = std::clamp<std::int64_t>(static_cast<std::int64_t>(s * 65536.0 + 0.5), 0LL, 65536LL);
-    const std::int64_t t_q16 = std::clamp<std::int64_t>(static_cast<std::int64_t>(t * 65536.0 + 0.5), 0LL, 65536LL);
+    auto round_unit_q16 = [](double v) noexcept -> std::int64_t {
+        const double scaled = std::clamp(v, 0.0, 1.0) * 65536.0;
+        const auto whole = static_cast<std::int64_t>(scaled);
+        const std::int64_t rounded = whole + ((scaled - static_cast<double>(whole) >= 0.5) ? 1LL : 0LL);
+        return std::clamp<std::int64_t>(rounded, 0LL, 65536LL);
+    };
+    const std::int64_t s_q16 = round_unit_q16(s);
+    const std::int64_t t_q16 = round_unit_q16(t);
     const Vec3Mm c1{p0.x + math::mul_q16(d1.x, s_q16), p0.y + math::mul_q16(d1.y, s_q16),
                     p0.z + math::mul_q16(d1.z, s_q16)};
     const Vec3Mm c2{q0.x + math::mul_q16(d2.x, t_q16), q0.y + math::mul_q16(d2.y, t_q16),

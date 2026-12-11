@@ -194,7 +194,7 @@ Result<GrammarExpansionResult> expand_attributed_grammar(const GrammarSiteContex
         mi.provenance_epoch = site.epoch;
         mi.culture = site.culture;
 
-        res.nodes.push_back(GrammarNode{i, specs[i].role, std::move(mi), specs[i].locked});
+        res.nodes.push_back(GrammarNode{i, specs[i].role, mi, specs[i].locked});
         res.reserved_ids.push_back(res_id);
         if (i > 0u) {
             res.edges.push_back(GrammarEdge{0u, i, i, specs[i].caps});

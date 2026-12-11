@@ -2642,7 +2642,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // Region-scale Z^3 spanning backbone: 1,331/1,331 reachability on [-5..5]^3 (explored with [-6..6]^3 halo)
         std::vector<bool> vis(13u * 13u * 13u, false);
         auto idx3 = [](int x, int y, int z) -> std::size_t {
-            return static_cast<std::size_t>(((y + 6) * 13 + (z + 6)) * 13 + (x + 6));
+            const auto ux = static_cast<std::size_t>(x + 6);
+            const auto uy = static_cast<std::size_t>(y + 6);
+            const auto uz = static_cast<std::size_t>(z + 6);
+            return (uy * 13u + uz) * 13u + ux;
         };
         std::vector<std::array<int, 3>> bfs;
         bfs.push_back({0, 0, 0});
@@ -2914,10 +2917,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                         static_cast<int>(floor_div(p.y - kBaseY, kCell)), static_cast<int>(floor_div(p.z, kCell))};
             };
             const int nx = 64, ny = 38, nz = 48;
+            const auto unx = static_cast<std::size_t>(nx);
+            const auto uny = static_cast<std::size_t>(ny);
+            const auto unz = static_cast<std::size_t>(nz);
             auto lin = [&](int x, int y, int z) -> std::size_t {
-                return static_cast<std::size_t>((y * nz + z) * nx + x);
+                return (static_cast<std::size_t>(y) * unz + static_cast<std::size_t>(z)) * unx +
+                       static_cast<std::size_t>(x);
             };
-            std::vector<bool> seen(static_cast<std::size_t>(nx * ny * nz), false);
+            std::vector<bool> seen(unx * uny * unz, false);
             const auto st_i = to_idx(start_mm);
             const auto gl_i = to_idx(goal_mm);
             std::vector<std::array<int, 3>> q;

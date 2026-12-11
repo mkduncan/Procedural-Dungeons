@@ -1092,7 +1092,7 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
                 mi.world_bounds = sc.box;
                 mi.provenance_epoch = ep + 1u;
                 mi.culture = culture;
-                city.districts.push_back(CityDistrictPlot{pid, kind, sc.box, sc.utility_q16, ep + 1u, std::move(mi)});
+                city.districts.push_back(CityDistrictPlot{pid, kind, sc.box, sc.utility_q16, ep + 1u, mi});
                 built = true;
                 break;
             }
@@ -1115,7 +1115,7 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
                     mi.world_bounds = box;
                     mi.provenance_epoch = ep + 1u;
                     mi.culture = culture;
-                    city.districts.push_back(CityDistrictPlot{pid, kind, box, 32'768, ep + 1u, std::move(mi)});
+                    city.districts.push_back(CityDistrictPlot{pid, kind, box, 32'768, ep + 1u, mi});
                     built = true;
                 }
             }
