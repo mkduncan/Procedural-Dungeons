@@ -27,6 +27,7 @@ Result<std::vector<std::uint8_t>> zstd_compress(std::span<const std::uint8_t> ra
     }
     if (ZSTD_isError(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_compressionLevel, level)) ||
         ZSTD_isError(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_windowLog, static_cast<int>(kZstdMaxWindowLog))) ||
+        ZSTD_isError(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_contentSizeFlag, 1)) ||
         ZSTD_isError(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_checksumFlag, 1)) ||
         ZSTD_isError(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_nbWorkers, 0))) {
         return std::unexpected(Error{FailureKind::InternalInvariant, "zstd_codec", "ZSTD_CCtx_setParameter failed"});
@@ -65,10 +66,11 @@ Result<std::vector<std::uint8_t>> zstd_decompress(std::span<const std::uint8_t> 
     }
 
     const unsigned long long fcs = ZSTD_getFrameContentSize(stored.data(), stored.size());
-    if (fcs == ZSTD_CONTENTSIZE_ERROR) {
-        return std::unexpected(Error{FailureKind::ChecksumMismatch, "zstd_codec", "corrupt zstd frame header"});
+    if (fcs == ZSTD_CONTENTSIZE_ERROR || fcs == ZSTD_CONTENTSIZE_UNKNOWN) {
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "zstd_codec",
+                                     "corrupt or missing zstd frame content size (ZSTD_CONTENTSIZE_UNKNOWN rejected)"});
     }
-    if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != static_cast<unsigned long long>(expected_raw_bytes)) {
+    if (fcs != static_cast<unsigned long long>(expected_raw_bytes)) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "zstd_codec",
                                      "zstd frame content size mismatches expected raw_bytes"});
     }

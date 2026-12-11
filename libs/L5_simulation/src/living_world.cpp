@@ -2309,9 +2309,11 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 (void)step_fire_and_deflagration(w, 50);
             }
         }
-    } else if (cmd.command_type == "shore") {
-        const std::int32_t add_mm =
-            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0 > 0 ? cmd.arg0 : 1200LL, 100LL, 3200LL));
+    } else if (cmd.command_type == "place_shoring" || cmd.command_type == "shore") {
+        const bool is_v3_shoring = (cmd.command_type == "place_shoring");
+        const std::int64_t raw_sup = is_v3_shoring ? cmd.arg3 : cmd.arg0;
+        const std::int32_t add_mm = static_cast<std::int32_t>(
+            std::clamp<std::int64_t>(raw_sup > 0 ? raw_sup : 1200LL, 100LL, is_v3_shoring ? 4000LL : 3200LL));
         Vec3Mm fallback_center{cmd.chunk.x * kChunkExtentMm + 16'384LL, cmd.chunk.y * kChunkExtentMm + 10'600LL,
                                cmd.chunk.z * kChunkExtentMm + 16'384LL};
         for (auto& sp : w.Rho.spans) {
@@ -2330,12 +2332,18 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         }
         // Explicitly record player-placed timber shoring posts in Dcal (never infer from genesis/mine Rho.spans; N1)
-        const bool has_explicit_pos = (cmd.arg1 != 0 || cmd.arg2 != 0 || cmd.arg3 != 0 || !cmd.tag.empty());
-        const Vec3Mm base_mm = has_explicit_pos
-                                   ? Vec3Mm{cmd.arg1, cmd.arg2, cmd.arg3}
-                                   : Vec3Mm{fallback_center.x, fallback_center.y - 3800LL, fallback_center.z};
+        Vec3Mm base_mm{fallback_center.x, fallback_center.y - 3800LL, fallback_center.z};
+        if (is_v3_shoring) {
+            base_mm = Vec3Mm{cmd.chunk.x * kChunkExtentMm + cmd.arg0, cmd.chunk.y * kChunkExtentMm + cmd.arg1,
+                             cmd.chunk.z * kChunkExtentMm + cmd.arg2};
+        } else {
+            const bool has_explicit_pos = (cmd.arg1 != 0 || cmd.arg2 != 0 || cmd.arg3 != 0 || !cmd.tag.empty());
+            if (has_explicit_pos) {
+                base_mm = Vec3Mm{cmd.arg1, cmd.arg2, cmd.arg3};
+            }
+        }
         std::int64_t ceil_y_mm = base_mm.y + 4400LL;
-        if (!cmd.tag.empty()) {
+        if (!is_v3_shoring && !cmd.tag.empty()) {
             std::int64_t parsed = ceil_y_mm;
             auto [ptr, ec] = std::from_chars(cmd.tag.data(), cmd.tag.data() + cmd.tag.size(), parsed);
             if (ec == std::errc{} && ptr == cmd.tag.data() + cmd.tag.size()) {
@@ -2598,6 +2606,82 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                                         cmd.chunk, pos_claim, 65536, w.Omega.now, false});
             }
         }
+    } else if (cmd.command_type == "hammer_tap") {
+        std::int64_t arch_mm = 1800LL;
+        std::int64_t sf_q16 = 131072LL;
+        for (const auto& sp : w.Rho.spans) {
+            if (sp.chunk == cmd.chunk) {
+                arch_mm = std::max<std::int64_t>(200LL, sp.arch_thickness_mm);
+                sf_q16 = sp.safety_factor_q16;
+                break;
+            }
+        }
+        const std::uint64_t mag = static_cast<std::uint64_t>(cmd.arg0 >= 0 ? cmd.arg0 : -cmd.arg0) +
+                                  static_cast<std::uint64_t>(cmd.arg1 >= 0 ? cmd.arg1 : -cmd.arg1) +
+                                  static_cast<std::uint64_t>(cmd.arg2 >= 0 ? cmd.arg2 : -cmd.arg2);
+        const std::int64_t echo_mm =
+            850LL + static_cast<std::int64_t>((mag + static_cast<std::uint64_t>(arch_mm)) % 3500ull);
+        const std::int64_t drum_q16 =
+            (arch_mm < 1000LL || sf_q16 < 81'920LL)
+                ? 163'840LL
+                : (65'536LL + static_cast<std::int64_t>((static_cast<std::uint64_t>(cmd.arg3) & 255ull) * 128ull));
+        auto& ac = w.Psi.chunks[cmd.chunk];
+        ac.chunk = cmd.chunk;
+        ac.last_echo_delay_s = static_cast<float>(echo_mm) / 343000.0f;
+        ac.last_drumminess_ratio = static_cast<float>(drum_q16) / 65536.0f;
+
+        StableId player_id{1, 1};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+        auto& pak = w.Kappa.agent_knowledge[player_id];
+        pak.agent_id = player_id;
+        constexpr std::uint64_t kHammerTapHi = 0x48414D4Dull;
+        const std::string tap_claim = "hammer_tap:" + std::to_string(echo_mm) + ":" + std::to_string(drum_q16);
+        bool updated = false;
+        for (auto& bl : pak.beliefs) {
+            if (bl.subject_id.hi == kHammerTapHi && bl.believed_chunk == cmd.chunk) {
+                bl.claim = tap_claim;
+                bl.last_updated = w.Omega.now;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            pak.beliefs.push_back(
+                world::BeliefRecord{StableId{kHammerTapHi, static_cast<std::uint64_t>(pak.beliefs.size() + 1u)},
+                                    cmd.chunk, tap_claim, 65536, w.Omega.now, false});
+        }
+    } else if (cmd.command_type == "toggle_beacon") {
+        StableId player_id{1, 1};
+        for (const auto& ent : w.E.entities) {
+            if (ent.kind == world::EntityKind::Player) {
+                player_id = ent.id;
+                break;
+            }
+        }
+        auto& pak = w.Kappa.agent_knowledge[player_id];
+        pak.agent_id = player_id;
+        constexpr StableId kBeaconId{0xBEAC0001ull, 1ull};
+        const std::string beacon_claim = (cmd.arg0 != 0)
+                                             ? ("beacon:on:hops=" + std::to_string(pak.visited_chunks.size()))
+                                             : std::string("beacon:off");
+        bool updated = false;
+        for (auto& bl : pak.beliefs) {
+            if (bl.subject_id == kBeaconId) {
+                bl.believed_chunk = cmd.chunk;
+                bl.claim = beacon_claim;
+                bl.last_updated = w.Omega.now;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            pak.beliefs.push_back(world::BeliefRecord{kBeaconId, cmd.chunk, beacon_claim, 65536, w.Omega.now, false});
+        }
     }
 }
 
@@ -2771,10 +2855,18 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
         return std::unexpected(
             Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "missing master_seed_hex"});
     }
-    auto seed_bytes = hex_decode(it_seed->second.as_string());
+    const std::string& seed_hex = it_seed->second.as_string();
+    const bool seed_lower_hex = (seed_hex.size() == 32u) && std::all_of(seed_hex.begin(), seed_hex.end(), [](char c) {
+                                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                                });
+    if (!seed_lower_hex) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "invalid master_seed_hex (must be 32 lowercase hex chars)"});
+    }
+    auto seed_bytes = hex_decode(seed_hex);
     if (!seed_bytes || seed_bytes->size() != 16u) {
-        return std::unexpected(
-            Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified", "invalid master_seed_hex"});
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "ReplaySession::from_json_verified",
+                                     "invalid master_seed_hex (must be 32 lowercase hex chars)"});
     }
     std::copy(seed_bytes->begin(), seed_bytes->end(), s.master_seed.begin());
 

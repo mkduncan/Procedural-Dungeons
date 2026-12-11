@@ -340,7 +340,8 @@ int main(int argc, char** argv) try {
 
     if (cmd == "stats") {
         if (!world_path.empty()) {
-            auto sc = persistence::SaveContainer::open_existing(world_path);
+            std::filesystem::path migrated_path;
+            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path);
             if (!sc) {
                 JsonValue err = JsonValue::object();
                 err["ok"] = false;
@@ -354,6 +355,10 @@ int main(int argc, char** argv) try {
             out["ok"] = true;
             out["command"] = "stats";
             out["checkpoint_hash"] = hex_encode(sc->world_checkpoint_hash());
+            out["container_version"] = static_cast<std::int64_t>(sc->header().container_version);
+            if (!migrated_path.empty()) {
+                out["migrated_v3_path"] = migrated_path.generic_string();
+            }
             std::cout << out.to_canonical_json() << "\n";
             return 0;
         }
@@ -422,10 +427,13 @@ int main(int argc, char** argv) try {
                 clock.record_and_apply(w, {w.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
                 clock.record_and_apply(
                     w, {w.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL, {}, ""});
+                clock.record_and_apply(w, {w.Omega.now, "toggle_beacon", 1, 0, 0, 0, {0, 0, 0}, ""});
             } else if (step == ticks / 2) {
                 clock.record_and_apply(w, {w.Omega.now, "craft", 0, 2, 0, 0, {}, ""});
                 clock.record_and_apply(w, {w.Omega.now, "blaze", 14800, 12600, 16000, 0, {0, 0, 0}, "ARROW_N"});
                 clock.record_and_apply(w, {w.Omega.now, "excavate", 18000, 12400, 15000, 1100, {0, 0, 0}, ""});
+                clock.record_and_apply(w, {w.Omega.now, "place_shoring", 16384, 8500, 16384, 1200, {0, 0, 0}, ""});
+                clock.record_and_apply(w, {w.Omega.now, "hammer_tap", 16384, 12320, 15200, 1, {0, 0, 0}, ""});
             } else if (step + 1 == ticks) {
                 clock.record_and_apply(w, {w.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
                 clock.record_and_apply(
@@ -482,7 +490,7 @@ int main(int argc, char** argv) try {
                 err["ok"] = false;
                 err["error"] = loaded.error().message;
                 std::cout << err.to_canonical_json() << "\n";
-                return 1;
+                return 2;
             }
             auto ver = simulation::run_verified_replay(*loaded);
             JsonValue out = ver.final_world.summarize_canonical();
@@ -495,7 +503,7 @@ int main(int argc, char** argv) try {
             out["steps_executed"] = static_cast<std::int64_t>(ver.steps_executed);
             if (!ver.ok) out["error"] = ver.error;
             std::cout << out.to_canonical_json() << "\n";
-            return ver.ok ? 0 : 1;
+            return ver.ok ? 0 : 2;
         }
 
         world::World w = world::World::create(seed, *rules);

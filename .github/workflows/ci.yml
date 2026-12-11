@@ -291,6 +291,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bin\islwe_worldtool\islwe_worldtool.exe" repair $wfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $v2copy = "$env:RUNNER_TEMP\ci_msvc_v2_copy.islwe"
+          $v3mig = "$env:RUNNER_TEMP\ci_msvc_v3_mig.islwe"
+          $v3fork = "$env:RUNNER_TEMP\ci_msvc_v3_fork.islwe"
+          Copy-Item -Force "tests\fixtures\v233_genesis_seed42.islwe" $v2copy
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" migrate $v2copy $v3mig
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" fork $v3mig $v3fork
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\islwe_worldtool\islwe_worldtool.exe" diff $v3mig $v3fork
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\islwe_headless\islwe_headless.exe" stats --world $v2copy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $pakDir = "$env:RUNNER_TEMP\ci_pak_src"
           New-Item -ItemType Directory -Force -Path $pakDir | Out-Null
@@ -319,6 +331,8 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for invalid quality, got $LASTEXITCODE" }
           & "$bin\islwe_game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing replay, got $LASTEXITCODE" }
+          & "$bin\islwe_headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing headless replay, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
@@ -491,6 +505,11 @@ jobs:
           "$BIN/islwe_worldtool/islwe_worldtool" compact /tmp/ci_gcc_world.islwe
           "$BIN/islwe_worldtool/islwe_worldtool" drop-caches /tmp/ci_gcc_world.islwe
           "$BIN/islwe_worldtool/islwe_worldtool" repair /tmp/ci_gcc_world.islwe
+          cp tests/fixtures/v233_genesis_seed42.islwe /tmp/ci_gcc_v2_copy.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" migrate /tmp/ci_gcc_v2_copy.islwe /tmp/ci_gcc_v3_mig.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" fork /tmp/ci_gcc_v3_mig.islwe /tmp/ci_gcc_v3_fork.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" diff /tmp/ci_gcc_v3_mig.islwe /tmp/ci_gcc_v3_fork.islwe
+          "$BIN/islwe_headless/islwe_headless" stats --world /tmp/ci_gcc_v2_copy.islwe
           mkdir -p /tmp/ci_gcc_pak_src
           printf '{"pack":"ci_smoke"}' > /tmp/ci_gcc_pak_src/manifest.json
           "$BIN/islwe_assetc/islwe_assetc" pack --in /tmp/ci_gcc_pak_src --out /tmp/ci_gcc_smoke.islwepak --id ci.smoke.pack --rank 10
@@ -505,7 +524,8 @@ jobs:
             "$BIN/islwe_headless/islwe_headless genesis --seed abc" \
             "$BIN/islwe_headless/islwe_headless genesis --preset invalid_preset" \
             "$BIN/islwe_game/islwe_game --verify-budgets --quality invalid_tier" \
-            "$BIN/islwe_game/islwe_game --replay-file /tmp/does_not_exist_replay.json"; do
+            "$BIN/islwe_game/islwe_game --replay-file /tmp/does_not_exist_replay.json" \
+            "$BIN/islwe_headless/islwe_headless replay --file /tmp/does_not_exist_replay.json"; do
             set +e
             # shellcheck disable=SC2086
             $bad >/dev/null 2>&1
@@ -697,8 +717,21 @@ jobs:
           "$BIN/islwe_editor/islwe_editor"
           "$BIN/islwe_worldtool/islwe_worldtool" conformance
           "$BIN/islwe_worldtool/islwe_worldtool" slo
+          cp tests/fixtures/v233_genesis_seed42.islwe /tmp/ci_clang_v2_copy.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" migrate /tmp/ci_clang_v2_copy.islwe /tmp/ci_clang_v3_mig.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" fork /tmp/ci_clang_v3_mig.islwe /tmp/ci_clang_v3_fork.islwe
+          "$BIN/islwe_worldtool/islwe_worldtool" diff /tmp/ci_clang_v3_mig.islwe /tmp/ci_clang_v3_fork.islwe
+          "$BIN/islwe_headless/islwe_headless" stats --world /tmp/ci_clang_v2_copy.islwe
           "$BIN/islwe_headless/islwe_headless" record --seed 42 --ticks 20 --out /tmp/ci_clang.replay.json
           "$BIN/islwe_headless/islwe_headless" replay --file /tmp/ci_clang.replay.json
+          set +e
+          "$BIN/islwe_headless/islwe_headless" replay --file /tmp/does_not_exist_replay.json >/dev/null 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 2 ]; then
+            echo "Expected exit 2 for missing headless replay, got $rc" >&2
+            exit 1
+          fi
           "$BIN/islwe_game/islwe_game" --play --offscreen --frames 6 --seed 42 --record-replay /tmp/ci_game_clang.replay.json
           "$BIN/islwe_game/islwe_game" --replay-file /tmp/ci_game_clang.replay.json
 
@@ -855,7 +888,7 @@ jobs:
           test -n "$LVP_LIB" && test -f "$LVP_LIB"
           LD_PRELOAD="$LVP_LIB" ctest --preset sanitize -R gate_8 --output-on-failure
 
-      - name: Build and smoke-run libFuzzer targets (5 parser/container fuzzers, 15 s each)
+      - name: Build and smoke-run libFuzzer targets (7 parser/container fuzzers, 15 s each)
         env:
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=1:symbolize=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -875,8 +908,8 @@ jobs:
             -DISLWE_SANITIZE=ON \
             -DISLWE_BUILD_FUZZERS=ON
           cmake --build build/fuzz --target \
-            fuzz_container_v2 fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak
-          for tgt in fuzz_container_v2 fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak; do
+            fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak
+          for tgt in fuzz_container_v2 fuzz_container_v3 fuzz_upgx_event_stub fuzz_lz_block fuzz_utf8_json fuzz_replay_json fuzz_islwepak; do
             CORPUS="tests/fuzz/corpus/$tgt"
             mkdir -p "$CORPUS"
             echo "=== Running libFuzzer smoke: $tgt ==="
