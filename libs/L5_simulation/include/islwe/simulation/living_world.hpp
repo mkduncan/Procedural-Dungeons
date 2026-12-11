@@ -68,7 +68,8 @@ struct RecipeDef {
 
 // Dispatches a physical trade caravan along a chunk route conserving cargo mass (AP4-C3)
 [[nodiscard]] bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::size_t to_hold_idx,
-                                          std::uint8_t good_id, std::int64_t units);
+                                          std::uint8_t good_id, std::int64_t units,
+                                          std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // Total conserved mass (grams) across holds, caravans, active jobs, entity inventories & Hcal vapor/CO2 sinks
 [[nodiscard]] std::int64_t total_economy_mass_g(const world::World& w) noexcept;
@@ -85,11 +86,17 @@ void step_epistemic_rumors(world::World& w, std::int64_t dt_ticks);
 // 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
+// Synchronizes ConservationGate balances & refreshes Stage-1/Stage-9 Theta stubs and L fidelity channel (§4.1, §4.2)
+void sync_world_flux_gate(world::World& w);
+void compact_closed_history_stubs(world::World& w, std::size_t keep_recent_events = 6u);
+void refresh_fidelity_channel(world::World& w);
+
 // 10.2 Sunlight-Free Ecology Step (eta <= 0.15, zero solar input, integer mg >= 0)
-void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
+void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                  std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // 10.3 Economy & Physical Caravan Transit Step
-void step_economy(world::World& w, std::int32_t dt_ticks);
+void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // 10.4 Tri-Modal Subterranean Sensory AI (Zero Omniscience)
 struct SensoryQuery {

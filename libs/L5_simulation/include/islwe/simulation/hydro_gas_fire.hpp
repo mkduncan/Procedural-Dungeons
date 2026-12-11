@@ -5,6 +5,7 @@
 #include "islwe/world/channels.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace islwe::simulation {
 
@@ -26,13 +27,16 @@ struct FireStepReport {
 
 // Total conserved liquid water across all HydroGraph chambers + active FlashFloodGrids (exact mL)
 [[nodiscard]] std::int64_t total_hydro_water_mL(const world::World& w) noexcept;
+[[nodiscard]] StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexcept;
+[[nodiscard]] StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept;
 
 // Conserved HydroGraph transfer step + Boyle's-law sealed air-bell pressure (§8.1, 120 kHz ticks)
-void step_hydrology(world::World& w, std::int32_t dt_ticks);
+void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // Injects conserved water volume from chamber into chunk-local 32x32 FlashFloodGrid (§8.1)
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
-                              int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx);
+                              int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx,
+                              std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // Appends an AquiferFlood event to Theta and injects a conserved FlashFloodGrid surge when chunk is R4 (§8.1, AP4-A1)
 bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D target_chunk,
@@ -48,7 +52,8 @@ world::FlashFloodGrid& enable_coupled_surge_grid(world::World& w, ChunkCoord3D c
                                                  std::int32_t cross_section_cm2 = 5000) noexcept;
 
 // Steps coupled multi-chunk 2.5D shallow-water pipe-model surge grids conservatively into sump nodes
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr);
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs = nullptr,
+                            std::vector<tx::FluxReceipt>* out_flux = nullptr);
 
 // Registers and initializes a 16x3x16 chunk-local spatial 3D gas advection-diffusion grid (§9.1)
 world::SpatialGasGrid& enable_spatial_gas_grid(world::World& w, ChunkCoord3D chunk,

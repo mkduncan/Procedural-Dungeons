@@ -1729,6 +1729,51 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(got.parent_event_seqs == es.parent_event_seqs);
                 CHECK(got.live_object_ids == es.live_object_ids);
             }
+
+            // Runtime save_world_snapshot on a genesis + ticked world emits BOTH EventStubArchive (record 7)
+            // and FluxLedgerArchive (record 8) and round-trips Omega.snapshot + E.soa + flux_gate (§4.2, §16.1.3)
+            {
+                const auto rt_path = tmp_dir / "part4_runtime_upgx_stubs.v3.islwe";
+                world::World wrt = world::World::create(s3, r3);
+                simulation::run_world_genesis(wrt, 150u);
+                for (int t = 0; t < 12; ++t) {
+                    simulation::step_world_tick(wrt, kEnvStepTicks20Hz, nullptr);
+                }
+                CHECK(!wrt.Theta.event_stubs.empty() && !wrt.flux_gate.committed_receipts().empty());
+                auto sc_rt = persistence::SaveContainer::create_new(rt_path, wrt.Omega.world_id, s3);
+                CHECK(sc_rt.has_value());
+                CHECK(sc_rt->save_world_snapshot(wrt, false, nullptr).has_value());
+
+                bool has_ev_stub_seg = false;
+                bool has_flux_seg = false;
+                for (const auto& de : sc_rt->directory()) {
+                    if (de.segment_type == static_cast<std::uint32_t>(persistence::SegmentTypeV2::EventStubArchive))
+                        has_ev_stub_seg = true;
+                    if (de.segment_type == static_cast<std::uint32_t>(persistence::SegmentTypeV2::FluxLedgerArchive))
+                        has_flux_seg = true;
+                }
+                CHECK(has_ev_stub_seg && has_flux_seg);
+
+                auto re_rt = persistence::SaveContainer::open_existing(rt_path);
+                CHECK(re_rt.has_value());
+                const auto loaded_rt = re_rt->load_world_snapshot();
+                CHECK(loaded_rt.has_value());
+                CHECK(loaded_rt->Omega.snapshot == wrt.Omega.snapshot);
+                CHECK(loaded_rt->E.soa.size() == wrt.E.entities.size());
+                CHECK(loaded_rt->E.active_index.size() == wrt.E.entities.size());
+                CHECK(loaded_rt->last_upgx_batch == wrt.last_upgx_batch);
+                const auto upgx_rt = tx::deserialize_upgx_batch(wrt.last_upgx_batch);
+                CHECK(upgx_rt.has_value() && loaded_rt->flux_gate.committed_receipts() == *upgx_rt);
+                CHECK(loaded_rt->compute_authoritative_hash() == wrt.compute_authoritative_hash());
+
+                world::World loaded_mut = *loaded_rt;
+                for (int t = 0; t < 6; ++t) {
+                    simulation::step_world_tick(wrt, kEnvStepTicks20Hz, nullptr);
+                    simulation::step_world_tick(loaded_mut, kEnvStepTicks20Hz, nullptr);
+                }
+                CHECK(loaded_mut.compute_authoritative_hash() == wrt.compute_authoritative_hash());
+                CHECK(loaded_mut.last_upgx_batch == wrt.last_upgx_batch);
+            }
         }
 
         // Non-destructive V2 -> V3 migration on frozen v233_genesis_seed42.islwe fixture

@@ -99,15 +99,109 @@ inline std::vector<ChunkCoord3D> build_manhattan_chunk_route(ChunkCoord3D src, C
     return route;
 }
 
-inline void credit_recipe_completion(world::World& w, std::size_t hold_index, const RecipeDef& r) {
+inline StableId hold_vapor_sink_id() noexcept {
+    return StableId{0x4843414Cull, 0x5641504Full}; // "HCAL" / "VAPO"
+}
+
+inline StableId eco_biomass_owner(ChunkCoord3D cc, std::uint32_t slot) noexcept {
+    const std::uint64_t h = (static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^
+                            (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
+                            (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
+    return StableId{0x45434F3000000000ull ^ static_cast<std::uint64_t>(slot), h | 1ull};
+}
+
+inline StableId chunk_lock_scope_id(ChunkCoord3D cc) noexcept {
+    return StableId{static_cast<std::uint64_t>(cc.x) ^ (static_cast<std::uint64_t>(cc.y) * 0x9E3779B97F4A7C15ull),
+                    static_cast<std::uint64_t>(cc.z) ^ 0x4C4F434Bull};
+}
+
+inline bool is_hard_locked(const world::World& w, std::string_view fact_key, StableId scope_id) noexcept {
+    for (const auto& lk : w.H.locks) {
+        if (lk.strength != world::LockStrength::Hard || lk.fact_key != fact_key || lk.canonical_value_json != "true") {
+            continue;
+        }
+        if (lk.scope_id.is_null() || lk.scope_id == scope_id) return true;
+    }
+    return false;
+}
+
+inline void ensure_good_balance_seeded(world::World& w, StableId owner_id, std::uint8_t good_id,
+                                       std::int64_t current_units) {
+    if (owner_id.is_null() || good_id >= 18u) return;
+    if (!w.flux_gate.has_balance(owner_id, tx::ConservedQuantity::GoodGrams, good_id)) {
+        const std::int64_t grams = std::max<std::int64_t>(0LL, current_units) * kGoods[good_id].unit_mass_g;
+        if (!w.flux_gate.set_balance(owner_id, tx::ConservedQuantity::GoodGrams, good_id, grams).has_value()) {
+            return;
+        }
+    }
+}
+
+inline void ensure_zero_balance_seeded(world::World& w, StableId owner_id, tx::ConservedQuantity qty,
+                                       std::uint32_t subtype_id, std::int64_t current_amount = 0LL) {
+    if (owner_id.is_null()) return;
+    if (!w.flux_gate.has_balance(owner_id, qty, subtype_id)) {
+        if (!w.flux_gate.set_balance(owner_id, qty, subtype_id, std::max<std::int64_t>(0LL, current_amount))
+                 .has_value()) {
+            return;
+        }
+    }
+}
+
+inline StableId make_flux_tx(world::World& w, std::string_view tag, StableId scope_id) {
+    std::array<std::uint8_t, 16> scope{};
+    encode_stable_id_le(scope.data(), scope_id);
+    return derive_stable_id_v3(w.Omega.world_key, tag, 11u, scope, w.next_flux_tx_ordinal++);
+}
+
+inline void commit_or_append_flux(world::World& w, std::vector<tx::FluxReceipt>& batch,
+                                  std::vector<tx::FluxReceipt>* out_flux) {
+    if (batch.empty()) return;
+    if (out_flux != nullptr) {
+        out_flux->insert(out_flux->end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+        return;
+    }
+    if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
+        if (auto upgx = tx::serialize_upgx_batch(batch)) {
+            w.last_upgx_batch = std::move(*upgx);
+        }
+    }
+}
+
+inline void credit_recipe_completion(world::World& w, std::size_t hold_index, const RecipeDef& r,
+                                     std::vector<tx::FluxReceipt>* out_flux, StableId escrowed_job_id) {
     if (hold_index < w.Xi.holds.size()) {
         auto& h = w.Xi.holds[hold_index];
+        std::vector<tx::FluxReceipt> receipts;
+        const bool from_job = !escrowed_job_id.is_null();
+        if (from_job) {
+            for (std::uint8_t i = 0; i < r.input_count; ++i) {
+                const auto gid = r.inputs[i].good_id;
+                const std::int64_t g = r.inputs[i].count * kGoods[gid].unit_mass_g;
+                ensure_zero_balance_seeded(w, escrowed_job_id, tx::ConservedQuantity::GoodGrams, gid, g);
+                receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/RECIPE-IN", escrowed_job_id), h.hold_id,
+                                                   escrowed_job_id, StableId{}, w.Omega.now.ticks,
+                                                   tx::ConservedQuantity::GoodGrams, gid, g});
+            }
+        }
         for (std::uint8_t i = 0; i < r.output_count; ++i) {
-            h.goods_units[r.outputs[i].good_id] += r.outputs[i].count;
+            const auto gid = r.outputs[i].good_id;
+            ensure_good_balance_seeded(w, h.hold_id, gid, h.goods_units[gid]);
+            h.goods_units[gid] += r.outputs[i].count;
+            const std::int64_t g = r.outputs[i].count * kGoods[gid].unit_mass_g;
+            receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/RECIPE-OUT", h.hold_id), h.hold_id,
+                                               StableId{}, h.hold_id, w.Omega.now.ticks,
+                                               tx::ConservedQuantity::GoodGrams, gid, g});
         }
         // Route conserved H2O vapor (1 g == 1 mL) and CO2 exhaust (1 g CO2 = 22,727 umol) into crafting hold's chamber
         // (AP4-B7).
-        w.Hcal.conserved_vapor_sink_mL += r.hcal_h2o_sink_g;
+        if (r.hcal_h2o_sink_g > 0) {
+            ensure_zero_balance_seeded(w, hold_vapor_sink_id(), tx::ConservedQuantity::WaterMilliliters, 0u,
+                                       w.Hcal.conserved_vapor_sink_mL);
+            w.Hcal.conserved_vapor_sink_mL += r.hcal_h2o_sink_g;
+            receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/RECIPE-H2O", h.hold_id), h.hold_id,
+                                               StableId{}, hold_vapor_sink_id(), w.Omega.now.ticks,
+                                               tx::ConservedQuantity::WaterMilliliters, 0u, r.hcal_h2o_sink_g});
+        }
         w.Hcal.conserved_co2_sink_g += r.hcal_co2_sink_g;
         if (!w.Hcal.chambers.empty() && r.hcal_co2_sink_g > 0) {
             std::size_t target_ch = (hold_index < w.Hcal.chambers.size()) ? hold_index : 0u;
@@ -117,10 +211,19 @@ inline void credit_recipe_completion(world::World& w, std::size_t hold_index, co
                     break;
                 }
             }
-            w.Hcal.chambers[target_ch].gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CO2)] +=
-                r.hcal_co2_sink_g * 22'727LL;
+            const auto co2_idx = static_cast<std::size_t>(world::GasSpecies::CO2);
+            const std::int64_t co2_umol = r.hcal_co2_sink_g * 22'727LL;
+            const StableId ch_id = w.Hcal.chambers[target_ch].id;
+            ensure_zero_balance_seeded(w, ch_id, tx::ConservedQuantity::GasMicromoles,
+                                       static_cast<std::uint32_t>(co2_idx),
+                                       w.Hcal.chambers[target_ch].gas_umol[0][co2_idx]);
+            w.Hcal.chambers[target_ch].gas_umol[0][co2_idx] += co2_umol;
+            receipts.push_back(tx::FluxReceipt{
+                make_flux_tx(w, "ISLWE/FLUX/RECIPE-CO2", h.hold_id), h.hold_id, StableId{}, ch_id, w.Omega.now.ticks,
+                tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(co2_idx), co2_umol});
         }
         ++w.Xi.total_crafted_recipes;
+        commit_or_append_flux(w, receipts, out_flux);
     }
 }
 
@@ -160,11 +263,18 @@ bool execute_recipe(world::World& w, std::size_t hold_index, std::uint8_t recipe
     for (std::uint8_t i = 0; i < r.input_count; ++i) {
         if (h.goods_units[r.inputs[i].good_id] < r.inputs[i].count) return false;
     }
+    std::vector<tx::FluxReceipt> in_receipts;
     // Deduct inputs
     for (std::uint8_t i = 0; i < r.input_count; ++i) {
-        h.goods_units[r.inputs[i].good_id] -= r.inputs[i].count;
+        const auto gid = r.inputs[i].good_id;
+        ensure_good_balance_seeded(w, h.hold_id, gid, h.goods_units[gid]);
+        h.goods_units[gid] -= r.inputs[i].count;
+        const std::int64_t g = r.inputs[i].count * kGoods[gid].unit_mass_g;
+        in_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/CRAFT-IN", h.hold_id), h.hold_id, h.hold_id,
+                                              StableId{}, w.Omega.now.ticks, tx::ConservedQuantity::GoodGrams, gid, g});
     }
-    credit_recipe_completion(w, hold_index, r);
+    commit_or_append_flux(w, in_receipts, nullptr);
+    credit_recipe_completion(w, hold_index, r, nullptr, StableId{});
     return true;
 }
 
@@ -177,15 +287,24 @@ bool queue_recipe_job(world::World& w, std::size_t hold_index, std::uint8_t reci
         if (h.goods_units[r.inputs[i].good_id] < r.inputs[i].count) return false;
         in_g += r.inputs[i].count * kGoods[r.inputs[i].good_id].unit_mass_g;
     }
-    for (std::uint8_t i = 0; i < r.input_count; ++i) {
-        h.goods_units[r.inputs[i].good_id] -= r.inputs[i].count;
-    }
     std::array<std::uint8_t, 16> scope{};
     encode_stable_id_le(scope.data(), h.hold_id);
     world::ActiveRecipeJob job{};
-    job.job_id = derive_stable_id(w.Omega.world_key, "ISLWE/RECIPE-JOB", scope,
-                                  static_cast<std::uint32_t>(static_cast<std::size_t>(w.Xi.total_crafted_recipes) +
-                                                             w.Xi.active_jobs.size() + 1u));
+    job.job_id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/RECIPE-JOB", 12u, scope,
+                                     static_cast<std::uint64_t>(w.Xi.total_crafted_recipes) +
+                                         static_cast<std::uint64_t>(w.Xi.active_jobs.size()) + 1ull,
+                                     &w.id_registry);
+    std::vector<tx::FluxReceipt> receipts;
+    for (std::uint8_t i = 0; i < r.input_count; ++i) {
+        const auto gid = r.inputs[i].good_id;
+        ensure_good_balance_seeded(w, h.hold_id, gid, h.goods_units[gid]);
+        ensure_zero_balance_seeded(w, job.job_id, tx::ConservedQuantity::GoodGrams, gid, 0LL);
+        h.goods_units[gid] -= r.inputs[i].count;
+        const std::int64_t g = r.inputs[i].count * kGoods[gid].unit_mass_g;
+        receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/JOB-ESCROW", job.job_id), h.hold_id, h.hold_id,
+                                           job.job_id, w.Omega.now.ticks, tx::ConservedQuantity::GoodGrams, gid, g});
+    }
+    commit_or_append_flux(w, receipts, nullptr);
     job.hold_index = hold_index;
     job.recipe_id = recipe_id;
     job.remaining_ticks = r.duration_ticks;
@@ -195,7 +314,7 @@ bool queue_recipe_job(world::World& w, std::size_t hold_index, std::uint8_t reci
 }
 
 bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::size_t to_hold_idx, std::uint8_t good_id,
-                            std::int64_t units) {
+                            std::int64_t units, std::vector<tx::FluxReceipt>* out_flux) {
     if (from_hold_idx >= w.Xi.holds.size() || to_hold_idx >= w.Xi.holds.size() || from_hold_idx == to_hold_idx ||
         good_id >= 18u || units <= 0) {
         return false;
@@ -203,13 +322,20 @@ bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::siz
     auto& src = w.Xi.holds[from_hold_idx];
     const auto& dst = w.Xi.holds[to_hold_idx];
     if (src.goods_units[good_id] < units) return false;
-    src.goods_units[good_id] -= units;
 
     std::array<std::uint8_t, 16> scope{};
     encode_stable_id_le(scope.data(), src.hold_id);
     const ObjectId cid =
-        derive_stable_id(w.Omega.world_key, "ISLWE/CARAVAN", scope,
-                         static_cast<std::uint32_t>(w.Xi.caravans.size() + (w.Omega.now.ticks & 0xFFFFLL) + 1));
+        derive_stable_id_v3(w.Omega.world_key, "ISLWE/CARAVAN", 13u, scope, w.next_flux_tx_ordinal++, &w.id_registry);
+    ensure_good_balance_seeded(w, src.hold_id, good_id, src.goods_units[good_id]);
+    ensure_zero_balance_seeded(w, cid, tx::ConservedQuantity::GoodGrams, good_id, 0LL);
+    src.goods_units[good_id] -= units;
+    const std::int64_t cargo_g = units * kGoods[good_id].unit_mass_g;
+    std::vector<tx::FluxReceipt> receipts = {tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/CARAVAN-LOAD", cid),
+                                                             src.hold_id, src.hold_id, cid, w.Omega.now.ticks,
+                                                             tx::ConservedQuantity::GoodGrams, good_id, cargo_g}};
+    commit_or_append_flux(w, receipts, out_flux);
+
     auto route = build_manhattan_chunk_route(src.chunk, dst.chunk);
     const std::int64_t hops = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(route.size()) - 1LL);
 
@@ -233,7 +359,9 @@ bool dispatch_trade_caravan(world::World& w, std::size_t from_hold_idx, std::siz
     ce.pos = QuantizedWorldPoint{src.chunk.x * kChunkExtentMm + 16'384, src.chunk.y * kChunkExtentMm + 12'000,
                                  src.chunk.z * kChunkExtentMm + 16'384};
     ce.safety_lamp_intact = true;
-    w.E.entities.push_back(ce);
+    if (!w.E.spawn(std::move(ce)).has_value()) {
+        return false;
+    }
     return true;
 }
 
@@ -335,6 +463,105 @@ bool schedule_hold_expedition(world::World& w, std::size_t hold_index, std::vect
     }
     w.Sigma.expeditions.push_back(std::move(ex));
     return true;
+}
+
+void sync_world_flux_gate(world::World& w) {
+    for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(w.Hcal.chambers.size()); ++ci) {
+        const auto& ch = w.Hcal.chambers[ci];
+        const StableId ch_oid = hydro_chamber_flux_owner(w, ci);
+        if (!ch_oid.is_null() && !w.flux_gate.has_balance(ch_oid, tx::ConservedQuantity::WaterMilliliters, 0u)) {
+            if (!w.flux_gate
+                     .set_balance(ch_oid, tx::ConservedQuantity::WaterMilliliters, 0u,
+                                  std::max<std::int64_t>(0LL, ch.water_mL))
+                     .has_value()) {
+                continue;
+            }
+        }
+        if (!ch_oid.is_null()) {
+            const auto co2_idx = static_cast<std::size_t>(world::GasSpecies::CO2);
+            if (!w.flux_gate.has_balance(ch_oid, tx::ConservedQuantity::GasMicromoles,
+                                         static_cast<std::uint32_t>(co2_idx))) {
+                if (!w.flux_gate
+                         .set_balance(ch_oid, tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(co2_idx),
+                                      std::max<std::int64_t>(0LL, ch.gas_umol[0][co2_idx]))
+                         .has_value()) {
+                    continue;
+                }
+            }
+        }
+    }
+    for (const auto& [cc, sg] : w.Hcal.surge_grids) {
+        std::int64_t sg_mL = 0LL;
+        for (std::int64_t cell_mL : sg.water_mL)
+            sg_mL += std::max<std::int64_t>(0LL, cell_mL);
+        ensure_zero_balance_seeded(w, surge_grid_flux_owner(cc), tx::ConservedQuantity::WaterMilliliters, 0u, sg_mL);
+    }
+    for (const auto& [cc, reg] : w.Lambda.regions) {
+        for (std::uint32_t s = 0u; s < 12u; ++s) {
+            ensure_zero_balance_seeded(w, eco_biomass_owner(cc, s), tx::ConservedQuantity::BiomassMg, 0u,
+                                       reg.biomass_mg[s]);
+        }
+        ensure_zero_balance_seeded(w, eco_biomass_owner(cc, 12u), tx::ConservedQuantity::BiomassMg, 0u,
+                                   reg.detritus_respiration_sink_mg);
+    }
+    for (const auto& h : w.Xi.holds) {
+        for (std::uint8_t g = 0u; g < 18u; ++g) {
+            ensure_good_balance_seeded(w, h.hold_id, g, h.goods_units[g]);
+        }
+    }
+}
+
+void compact_closed_history_stubs(world::World& w, std::size_t keep_recent_events) {
+    if (w.Theta.events.size() <= keep_recent_events) return;
+    const std::size_t end_idx = w.Theta.events.size() - keep_recent_events;
+    std::uint64_t already_covered_seq = 0u;
+    for (const auto& s : w.Theta.event_stubs) {
+        already_covered_seq = std::max(already_covered_seq, s.original_event_seq);
+    }
+    const auto& last_covered = w.Theta.events[end_idx - 1u];
+    if (last_covered.sequence <= already_covered_seq) return;
+
+    std::vector<std::uint8_t> digest_buf;
+    std::vector<std::uint64_t> parent_seqs;
+    for (std::size_t i = 0u; i < end_idx; ++i) {
+        const auto& ev = w.Theta.events[i];
+        if (ev.sequence <= already_covered_seq) continue;
+        append_u64_le(digest_buf, ev.sequence);
+        append_i64_le(digest_buf, ev.timestamp.ticks);
+        digest_buf.push_back(static_cast<std::uint8_t>(ev.type));
+        if (parent_seqs.size() < 4u) parent_seqs.push_back(ev.sequence);
+    }
+    world::EventStub stub{};
+    stub.world_id = w.Omega.world_id;
+    stub.branch_id = w.Omega.branch_id;
+    stub.original_event_seq = last_covered.sequence;
+    stub.event_type = static_cast<std::uint16_t>(last_covered.type);
+    stub.reserved = 0u;
+    stub.semantic_tick_v3 = last_covered.timestamp.ticks;
+    stub.scope_id = !last_covered.actor_id.is_null() ? last_covered.actor_id : w.Omega.world_id;
+    std::array<std::uint8_t, 16> s_scope{};
+    encode_u64_le(s_scope.data(), last_covered.sequence);
+    stub.summary_anchor_id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/THETA/STUB", 14u, s_scope,
+                                                 static_cast<std::uint64_t>(w.Theta.event_stubs.size()));
+    stub.compacted_range_blake3 = blake3_hash(digest_buf);
+    stub.parent_event_seqs = std::move(parent_seqs);
+    for (const auto& art : w.Theta.artifacts) {
+        if (!art.artifact_id.is_null()) stub.live_object_ids.push_back(art.artifact_id);
+    }
+    w.Theta.event_stubs.push_back(std::move(stub));
+}
+
+void refresh_fidelity_channel(world::World& w) {
+    const auto hbudget = hardware_tier_budget(w.Omega.rules.presentation.hardware_tier);
+    w.L.active_geometry_budget = static_cast<std::uint32_t>(hbudget.vram_soft_cap_mib);
+    w.L.active_sim_budget = static_cast<std::uint32_t>(std::max<std::size_t>(1u, w.E.soa.size()));
+    w.L.chunks.clear();
+    for (const auto& [rc, rrec] : w.Rcal.regions) {
+        const std::uint8_t lod =
+            (rrec.tier == world::RealizationTier::R4) ? 0u : ((rrec.tier == world::RealizationTier::R3) ? 1u : 2u);
+        const std::uint32_t prio = 100u + static_cast<std::uint32_t>(rrec.tier) * 100u;
+        w.L.chunks[rc] = world::ChunkFidelityBudget{rc, lod, rrec.tier, prio};
+    }
 }
 
 void run_world_genesis(world::World& w, std::uint32_t history_years) {
@@ -496,7 +723,9 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         player.inventory_units[10] = 2;
         player.inventory_units[13] = 4;
         player.inventory_units[14] = 2;
-        w.E.entities.push_back(player);
+        if (!w.E.spawn(std::move(player)).has_value()) {
+            return;
+        }
     }
     for (std::uint32_t i = 0; i < 3; ++i) {
         world::EntityRecord npc{};
@@ -509,7 +738,9 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                                 hold_chunks[i].z * kChunkExtentMm + 16'384};
         npc.faction_id = w.Sigma.factions[i].id;
         npc.credits = 400;
-        w.E.entities.push_back(npc);
+        if (!w.E.spawn(std::move(npc)).has_value()) {
+            return;
+        }
     }
 
     // 3. Causal Epochal Simulation proportional to history_years (100..500 yr) using Philox + geology (AP1-C1, AP4-C1)
@@ -755,9 +986,24 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         }
         w.N.cached_portal_edges = w.Gamma.edges.size();
     }
+
+    // Seed authoritative Channel H founding metadata lock, Channel T recurring multi-rate tasks,
+    // Theta.event_stubs, ConservationGate balances, and Channel L fidelity budgets (§4.1, §4.2).
+    if (!w.Xi.holds.empty()) {
+        const StableId lock_id =
+            derive_stable_id_v3(w.Omega.world_key, "ISLWE/LOCK/FOUNDING", 15u, seed_scope, 0ull, &w.id_registry);
+        (void)w.H.add_lock(world::ConstraintLock{lock_id, chunk_lock_scope_id(hold_chunks[0]),
+                                                 world::LockStrength::Hard, "hold.founding.site",
+                                                 "{\"protected\":false}", w.Omega.now});
+    }
+    (void)w.T.schedule(WorldTime{240'000}, 1u, 10u, w.Omega.world_id, 1u, 1ull);
+    (void)w.T.schedule(WorldTime{600'000}, 2u, 20u, w.Omega.world_id, 2u, 2ull);
+    compact_closed_history_stubs(w, 6u);
+    sync_world_flux_gate(w);
+    refresh_fidelity_channel(w);
 }
 
-void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::vector<tx::FluxReceipt>* out_flux) {
     if (dt_ticks <= 0 || w.Lambda.regions.empty()) return;
     // Zero solar photosynthesis; exact integer biomass ledger + DepthRegime filtering + bounded predators (AP1-B14,
     // AP4-A7, AP4-E8)
@@ -768,8 +1014,29 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
         regs.push_back(&reg);
     }
 
-    auto update_region = [dt_ticks, &regs](std::size_t idx) {
+    struct EcoFluxScratch {
+        ChunkCoord3D chunk{};
+        std::array<std::int64_t, 12> pre_biomass{};
+        std::int64_t pre_detritus{0};
+        std::array<std::int64_t, 4> prod_t0{};
+        std::int64_t prod_detritus{0};
+        std::array<std::int64_t, 4> graze_taken_t0{};
+        std::array<std::int64_t, 4> graze_added_t1{};
+        std::int64_t graze_detritus{0};
+        std::array<std::int64_t, 4> pred_taken_t1{};
+        std::array<std::int64_t, 4> pred_added_t2{};
+        std::int64_t pred_detritus{0};
+        std::array<std::int64_t, 12> mort_to_detritus{};
+    };
+    std::vector<EcoFluxScratch> scratches(regs.size());
+
+    auto update_region = [dt_ticks, &regs, &scratches](std::size_t idx) {
         auto& reg = *regs[idx];
+        auto& sc = scratches[idx];
+        sc.chunk = reg.region_chunk;
+        sc.pre_biomass = reg.biomass_mg;
+        sc.pre_detritus = reg.detritus_respiration_sink_mg;
+
         const std::uint8_t regime =
             static_cast<std::uint8_t>(generation::geology::depth_regime_from_y_mm(reg.region_chunk.y * kChunkExtentMm));
         auto is_eligible = [regime](int s) noexcept -> bool {
@@ -796,10 +1063,13 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
                     const std::int64_t room = std::max<std::int64_t>(0LL, cap - reg.biomass_mg[i]);
                     const std::int64_t add = std::min(share, room);
                     reg.biomass_mg[i] += add;
+                    sc.prod_t0[i] = add;
                     added_t0 += add;
                 }
             }
-            reg.detritus_respiration_sink_mg += (prod_gain - added_t0);
+            const std::int64_t overflow_det = prod_gain - added_t0;
+            reg.detritus_respiration_sink_mg += overflow_det;
+            sc.prod_detritus = overflow_det;
         }
 
         // 2. Trophic 1 grazers (indices 4..7) consume Trophic 0 with trophic efficiency eta <= 0.15
@@ -814,6 +1084,7 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
             for (std::size_t i = 0; i < 4u && rem > 0; ++i) {
                 const std::int64_t take = std::min(reg.biomass_mg[i], rem / static_cast<std::int64_t>(4u - i) + 1);
                 reg.biomass_mg[i] -= take;
+                sc.graze_taken_t0[i] = take;
                 rem -= take;
             }
             const std::int64_t actual_grazed = graze_total - rem;
@@ -823,9 +1094,12 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
             for (std::size_t i = 4u; i < 8u; ++i) {
                 if (!is_eligible(static_cast<int>(i))) continue;
                 reg.biomass_mg[i] += per_t1;
+                sc.graze_added_t1[i - 4u] = per_t1;
                 added_t1 += per_t1;
             }
-            reg.detritus_respiration_sink_mg += (actual_grazed - added_t1);
+            const std::int64_t gr_det = actual_grazed - added_t1;
+            reg.detritus_respiration_sink_mg += gr_det;
+            sc.graze_detritus = gr_det;
         }
 
         // 3. Trophic 2 predators (indices 8..11) consume Trophic 1 with eta <= 0.15
@@ -840,6 +1114,7 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
             for (std::size_t i = 4u; i < 8u && rem > 0; ++i) {
                 const std::int64_t take = std::min(reg.biomass_mg[i], rem / static_cast<std::int64_t>(8u - i) + 1);
                 reg.biomass_mg[i] -= take;
+                sc.pred_taken_t1[i - 4u] = take;
                 rem -= take;
             }
             const std::int64_t actual_pred = pred_total - rem;
@@ -849,9 +1124,12 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
             for (std::size_t i = 8u; i < 12u; ++i) {
                 if (!is_eligible(static_cast<int>(i))) continue;
                 reg.biomass_mg[i] += per_t2;
+                sc.pred_added_t2[i - 8u] = per_t2;
                 added_t2 += per_t2;
             }
-            reg.detritus_respiration_sink_mg += (actual_pred - added_t2);
+            const std::int64_t pr_det = actual_pred - added_t2;
+            reg.detritus_respiration_sink_mg += pr_det;
+            sc.pred_detritus = pr_det;
         }
 
         // 4. Basal metabolic respiration/mortality & out-of-regime die-off (bounds predator biomass, conserves exact
@@ -871,6 +1149,7 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
             if (mort > 0) {
                 reg.biomass_mg[s] -= mort;
                 reg.detritus_respiration_sink_mg += mort;
+                sc.mort_to_detritus[s] = mort;
             }
         }
     };
@@ -881,9 +1160,99 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
         for (std::size_t i = 0; i < regs.size(); ++i)
             update_region(i);
     }
+
+    // Emit conserved Lambda BiomassMg FluxReceipts in canonical sorted region order (§4.2)
+    std::vector<tx::FluxReceipt> eco_receipts;
+    for (const auto& sc : scratches) {
+        const StableId det_id = eco_biomass_owner(sc.chunk, 12u);
+        const StableId pool_id = eco_biomass_owner(sc.chunk, 13u);
+        bool any_flow = (sc.prod_detritus > 0 || sc.graze_detritus > 0 || sc.pred_detritus > 0);
+        for (std::size_t i = 0; i < 4u && !any_flow; ++i) {
+            if (sc.prod_t0[i] > 0 || sc.graze_taken_t0[i] > 0 || sc.graze_added_t1[i] > 0 || sc.pred_taken_t1[i] > 0 ||
+                sc.pred_added_t2[i] > 0) {
+                any_flow = true;
+            }
+        }
+        for (std::size_t s = 0; s < 12u && !any_flow; ++s) {
+            if (sc.mort_to_detritus[s] > 0) any_flow = true;
+        }
+        if (!any_flow) continue;
+
+        for (std::uint32_t s = 0u; s < 12u; ++s) {
+            ensure_zero_balance_seeded(w, eco_biomass_owner(sc.chunk, s), tx::ConservedQuantity::BiomassMg, 0u,
+                                       sc.pre_biomass[s]);
+        }
+        ensure_zero_balance_seeded(w, det_id, tx::ConservedQuantity::BiomassMg, 0u, sc.pre_detritus);
+        ensure_zero_balance_seeded(w, pool_id, tx::ConservedQuantity::BiomassMg, 0u, 0LL);
+
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            if (sc.prod_t0[i] > 0) {
+                const StableId sp_id = eco_biomass_owner(sc.chunk, i);
+                eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-PROD", sp_id), sp_id, StableId{},
+                                                       sp_id, w.Omega.now.ticks, tx::ConservedQuantity::BiomassMg, 0u,
+                                                       sc.prod_t0[i]});
+            }
+        }
+        if (sc.prod_detritus > 0) {
+            eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-PROD-DET", det_id), det_id,
+                                                   StableId{}, det_id, w.Omega.now.ticks,
+                                                   tx::ConservedQuantity::BiomassMg, 0u, sc.prod_detritus});
+        }
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            if (sc.graze_taken_t0[i] > 0) {
+                const StableId sp_id = eco_biomass_owner(sc.chunk, i);
+                eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-GRAZE-IN", sp_id), pool_id,
+                                                       sp_id, pool_id, w.Omega.now.ticks,
+                                                       tx::ConservedQuantity::BiomassMg, 0u, sc.graze_taken_t0[i]});
+            }
+        }
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            if (sc.graze_added_t1[i] > 0) {
+                const StableId sp_id = eco_biomass_owner(sc.chunk, 4u + i);
+                eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-GRAZE-OUT", sp_id), sp_id,
+                                                       pool_id, sp_id, w.Omega.now.ticks,
+                                                       tx::ConservedQuantity::BiomassMg, 0u, sc.graze_added_t1[i]});
+            }
+        }
+        if (sc.graze_detritus > 0) {
+            eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-GRAZE-DET", det_id), det_id, pool_id,
+                                                   det_id, w.Omega.now.ticks, tx::ConservedQuantity::BiomassMg, 0u,
+                                                   sc.graze_detritus});
+        }
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            if (sc.pred_taken_t1[i] > 0) {
+                const StableId sp_id = eco_biomass_owner(sc.chunk, 4u + i);
+                eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-PRED-IN", sp_id), pool_id, sp_id,
+                                                       pool_id, w.Omega.now.ticks, tx::ConservedQuantity::BiomassMg, 0u,
+                                                       sc.pred_taken_t1[i]});
+            }
+        }
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            if (sc.pred_added_t2[i] > 0) {
+                const StableId sp_id = eco_biomass_owner(sc.chunk, 8u + i);
+                eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-PRED-OUT", sp_id), sp_id,
+                                                       pool_id, sp_id, w.Omega.now.ticks,
+                                                       tx::ConservedQuantity::BiomassMg, 0u, sc.pred_added_t2[i]});
+            }
+        }
+        if (sc.pred_detritus > 0) {
+            eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-PRED-DET", det_id), det_id, pool_id,
+                                                   det_id, w.Omega.now.ticks, tx::ConservedQuantity::BiomassMg, 0u,
+                                                   sc.pred_detritus});
+        }
+        for (std::uint32_t s = 0u; s < 12u; ++s) {
+            if (sc.mort_to_detritus[s] > 0) {
+                const StableId sp_id = eco_biomass_owner(sc.chunk, s);
+                eco_receipts.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/ECO-MORT", sp_id), det_id, sp_id,
+                                                       det_id, w.Omega.now.ticks, tx::ConservedQuantity::BiomassMg, 0u,
+                                                       sc.mort_to_detritus[s]});
+            }
+        }
+    }
+    commit_or_append_flux(w, eco_receipts, out_flux);
 }
 
-void step_economy(world::World& w, std::int32_t dt_ticks) {
+void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
     if (dt_ticks <= 0) return;
 
     // 1. Advance queued duration_ticks recipe jobs conserving 100% mass across Xi + Hcal (AP4-A8)
@@ -891,7 +1260,7 @@ void step_economy(world::World& w, std::int32_t dt_ticks) {
         it->remaining_ticks -= dt_ticks;
         if (it->remaining_ticks <= 0) {
             if (it->recipe_id < kRecipes.size()) {
-                credit_recipe_completion(w, it->hold_index, kRecipes[it->recipe_id]);
+                credit_recipe_completion(w, it->hold_index, kRecipes[it->recipe_id], out_flux, it->job_id);
             }
             it = w.Xi.active_jobs.erase(it);
         } else {
@@ -914,7 +1283,7 @@ void step_economy(world::World& w, std::int32_t dt_ticks) {
                 for (std::size_t dst_i = 0; dst_i < w.Xi.holds.size(); ++dst_i) {
                     if (dst_i == src_i) continue;
                     if (w.Xi.holds[dst_i].goods_units[good_id] < 8) {
-                        (void)dispatch_trade_caravan(w, src_i, dst_i, good_id, 2);
+                        (void)dispatch_trade_caravan(w, src_i, dst_i, good_id, 2, out_flux);
                         break;
                     }
                 }
@@ -923,6 +1292,7 @@ void step_economy(world::World& w, std::int32_t dt_ticks) {
     }
 
     // 3. Advance physical caravans step-by-step along route chunks; return cargo if destination is missing (AP4-C3)
+    std::vector<tx::FluxReceipt> delivery_receipts;
     for (auto it = w.Xi.caravans.begin(); it != w.Xi.caravans.end();) {
         it->remaining_ticks -= dt_ticks;
         if (!it->route.empty()) {
@@ -934,12 +1304,18 @@ void step_economy(world::World& w, std::int32_t dt_ticks) {
                 max_idx, static_cast<std::size_t>((elapsed * static_cast<std::int64_t>(max_idx)) / total_t));
             it->route_index = step_idx;
             it->current_chunk = it->route[step_idx];
-            for (auto& ent : w.E.entities) {
-                if (ent.id == it->caravan_id) {
-                    ent.pos = QuantizedWorldPoint{it->current_chunk.x * kChunkExtentMm + 16'384,
-                                                  it->current_chunk.y * kChunkExtentMm + 12'000,
-                                                  it->current_chunk.z * kChunkExtentMm + 16'384};
-                    break;
+            if (auto* cent = w.E.find_mut(it->caravan_id)) {
+                cent->pos = QuantizedWorldPoint{it->current_chunk.x * kChunkExtentMm + 16'384,
+                                                it->current_chunk.y * kChunkExtentMm + 12'000,
+                                                it->current_chunk.z * kChunkExtentMm + 16'384};
+            } else {
+                for (auto& ent : w.E.entities) {
+                    if (ent.id == it->caravan_id) {
+                        ent.pos = QuantizedWorldPoint{it->current_chunk.x * kChunkExtentMm + 16'384,
+                                                      it->current_chunk.y * kChunkExtentMm + 12'000,
+                                                      it->current_chunk.z * kChunkExtentMm + 16'384};
+                        break;
+                    }
                 }
             }
         }
@@ -948,7 +1324,14 @@ void step_economy(world::World& w, std::int32_t dt_ticks) {
             bool delivered = false;
             for (auto& h : w.Xi.holds) {
                 if (h.hold_id == target_id && it->good_id < 18u) {
+                    const std::int64_t cargo_g = it->units * kGoods[it->good_id].unit_mass_g;
+                    ensure_good_balance_seeded(w, h.hold_id, it->good_id, h.goods_units[it->good_id]);
+                    ensure_zero_balance_seeded(w, it->caravan_id, tx::ConservedQuantity::GoodGrams, it->good_id,
+                                               cargo_g);
                     h.goods_units[it->good_id] += it->units;
+                    delivery_receipts.push_back(tx::FluxReceipt{
+                        make_flux_tx(w, "ISLWE/FLUX/CARAVAN-DELIV", h.hold_id), h.hold_id, it->caravan_id, h.hold_id,
+                        w.Omega.now.ticks, tx::ConservedQuantity::GoodGrams, it->good_id, cargo_g});
                     delivered = true;
                     break;
                 }
@@ -964,15 +1347,19 @@ void step_economy(world::World& w, std::int32_t dt_ticks) {
                 ++it;
                 continue;
             }
-            // Remove transient caravan entity upon delivery
-            w.E.entities.erase(std::remove_if(w.E.entities.begin(), w.E.entities.end(),
-                                              [&](const world::EntityRecord& e) { return e.id == it->caravan_id; }),
-                               w.E.entities.end());
+            // Remove transient caravan entity upon delivery via maintained EntityChannel index
+            if (!w.E.despawn(it->caravan_id)) {
+                w.E.entities.erase(std::remove_if(w.E.entities.begin(), w.E.entities.end(),
+                                                  [&](const world::EntityRecord& e) { return e.id == it->caravan_id; }),
+                                   w.E.entities.end());
+                w.E.sync_from_entities();
+            }
             it = w.Xi.caravans.erase(it);
         } else {
             ++it;
         }
     }
+    commit_or_append_flux(w, delivery_receipts, out_flux);
 }
 
 SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
@@ -1010,7 +1397,9 @@ SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
     return r;
 }
 
-std::uint32_t step_expeditions_and_rescues(world::World& w) {
+namespace {
+
+std::uint32_t step_expeditions_and_rescues_at(world::World& w, WorldTime eval_now) {
     if (!w.Omega.rules.gameplay.enable_rescue_expeditions) return 0u;
     std::uint32_t dispatched = 0u;
     std::vector<world::ExpeditionCharter> new_rescues;
@@ -1038,18 +1427,22 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
         // Move active expedition members along filed_route chunks (AP4-C7)
         if (!ex.filed_route.empty()) {
             const std::int64_t span_t = std::max<std::int64_t>(1LL, ex.expected_return.ticks - ex.departed_at.ticks);
-            const std::int64_t elap = std::clamp<std::int64_t>(w.Omega.now.ticks - ex.departed_at.ticks, 0LL, span_t);
+            const std::int64_t elap = std::clamp<std::int64_t>(eval_now.ticks - ex.departed_at.ticks, 0LL, span_t);
             const std::size_t max_ri = ex.filed_route.size() - 1u;
             const std::size_t ri = std::min<std::size_t>(
                 max_ri, static_cast<std::size_t>((elap * static_cast<std::int64_t>(max_ri)) / span_t));
             const ChunkCoord3D cur_c = ex.filed_route[ri];
+            const QuantizedWorldPoint next_pos{cur_c.x * kChunkExtentMm + 16'384, cur_c.y * kChunkExtentMm + 12'000,
+                                               cur_c.z * kChunkExtentMm + 16'384};
             for (const auto& mid : ex.members) {
-                for (auto& ent : w.E.entities) {
-                    if (ent.id == mid) {
-                        ent.pos =
-                            QuantizedWorldPoint{cur_c.x * kChunkExtentMm + 16'384, cur_c.y * kChunkExtentMm + 12'000,
-                                                cur_c.z * kChunkExtentMm + 16'384};
-                        break;
+                if (auto* ent = w.E.find_mut(mid)) {
+                    ent->pos = next_pos;
+                } else {
+                    for (auto& e : w.E.entities) {
+                        if (e.id == mid) {
+                            e.pos = next_pos;
+                            break;
+                        }
                     }
                 }
             }
@@ -1065,20 +1458,26 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
         }
 
         // Complete non-trapped expedition or rescue expedition upon reaching expected_return
-        if (!ex.trapped && w.Omega.now.ticks >= ex.expected_return.ticks) {
+        if (!ex.trapped && eval_now.ticks >= ex.expected_return.ticks) {
             ex.returned = true;
             // If this was a rescue party, return unused provisions to hold & mark rescued charter returned
             auto* hold = find_hold_by_id(ex.hold_id);
             for (const auto& mid : ex.members) {
-                for (auto& ent : w.E.entities) {
-                    if (ent.id == mid && ent.tag == "rescue_expedition") {
-                        if (hold) {
-                            for (std::size_t g = 0; g < 18u; ++g) {
-                                hold->goods_units[g] += ent.inventory_units[g];
-                                ent.inventory_units[g] = 0;
-                            }
+                world::EntityRecord* found_ent = w.E.find_mut(mid);
+                if (!found_ent) {
+                    for (auto& e : w.E.entities) {
+                        if (e.id == mid) {
+                            found_ent = &e;
+                            break;
                         }
-                        break;
+                    }
+                }
+                if (found_ent && found_ent->tag == "rescue_expedition") {
+                    if (hold) {
+                        for (std::size_t g = 0; g < 18u; ++g) {
+                            hold->goods_units[g] += found_ent->inventory_units[g];
+                            found_ent->inventory_units[g] = 0;
+                        }
                     }
                 }
             }
@@ -1092,7 +1491,7 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
         }
 
         if (ex.rescue_dispatched) continue;
-        if (ex.trapped && w.Omega.now.ticks >= ex.expected_return.ticks + ex.grace_ticks) {
+        if (ex.trapped && eval_now.ticks >= ex.expected_return.ticks + ex.grace_ticks) {
             // Automatically commission a Rescue Expedition funded strictly from commissioning hold stock (AP1-B9,
             // AP4-C7)
             ex.rescue_dispatched = true;
@@ -1104,8 +1503,8 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
                                  static_cast<std::uint32_t>(w.Sigma.expeditions.size() + new_rescues.size()));
             rescue.hold_id = ex.hold_id;
             rescue.filed_route = ex.filed_route;
-            rescue.departed_at = w.Omega.now;
-            rescue.expected_return = WorldTime{w.Omega.now.ticks + 36'000'000LL};
+            rescue.departed_at = eval_now;
+            rescue.expected_return = WorldTime{eval_now.ticks + 36'000'000LL};
             ex.rescue_charter_id = rescue.charter_id;
 
             std::array<std::uint8_t, 16> rid_buf{};
@@ -1129,8 +1528,10 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
                                                   hold->chunk.y * kChunkExtentMm + 12'000,
                                                   hold->chunk.z * kChunkExtentMm + 16'384};
             }
-            w.E.entities.push_back(rescuer);
-            rescue.members.push_back(rescuer.id);
+            const ObjectId rescuer_id = rescuer.id;
+            if (w.E.spawn(std::move(rescuer)).has_value()) {
+                rescue.members.push_back(rescuer_id);
+            }
 
             new_rescues.push_back(std::move(rescue));
             ++dispatched;
@@ -1141,6 +1542,12 @@ std::uint32_t step_expeditions_and_rescues(world::World& w) {
         w.Sigma.expeditions.push_back(std::move(nr));
     }
     return dispatched;
+}
+
+} // namespace
+
+std::uint32_t step_expeditions_and_rescues(world::World& w) {
+    return step_expeditions_and_rescues_at(w, w.Omega.now);
 }
 
 world::ParchmentMapItem author_npc_parchment_map(world::World& w, ObjectId npc_id) {
@@ -1185,6 +1592,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
         }
     }
 
+    std::vector<tx::FluxReceipt> demote_flux;
     if (target_tier == world::RealizationTier::R4) {
         if (region_ch_idx != 0xFFFFFFFFu && w.Hcal.gas_grids.find(region) == w.Hcal.gas_grids.end()) {
             (void)enable_spatial_gas_grid(w, region, region_ch_idx, 0, 0);
@@ -1199,6 +1607,16 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
                                               ? sit->second.target_sump_node
                                               : ((region_ch_idx < w.Hcal.chambers.size()) ? region_ch_idx : 0u);
             if (dst_idx < w.Hcal.chambers.size()) {
+                if (grid_water > 0) {
+                    const StableId sg_id = surge_grid_flux_owner(region);
+                    const StableId dst_id = hydro_chamber_flux_owner(w, dst_idx);
+                    ensure_zero_balance_seeded(w, sg_id, tx::ConservedQuantity::WaterMilliliters, 0u, grid_water);
+                    ensure_zero_balance_seeded(w, dst_id, tx::ConservedQuantity::WaterMilliliters, 0u,
+                                               w.Hcal.chambers[dst_idx].water_mL);
+                    demote_flux.push_back(tx::FluxReceipt{make_flux_tx(w, "ISLWE/FLUX/R4-WATER", dst_id), dst_id, sg_id,
+                                                          dst_id, w.Omega.now.ticks,
+                                                          tx::ConservedQuantity::WaterMilliliters, 0u, grid_water});
+                }
                 w.Hcal.chambers[dst_idx].water_mL += grid_water;
             }
             w.Hcal.surge_grids.erase(sit);
@@ -1221,6 +1639,23 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
                         }
                     }
                 }
+                const StableId gg_id{0x47475244ull, static_cast<std::uint64_t>(pidx) + 1ull};
+                const StableId ch_id = w.Hcal.chambers[pidx].id;
+                for (int s = 0; s < 8; ++s) {
+                    const std::int64_t s_tot = layer_sums[0][static_cast<std::size_t>(s)] +
+                                               layer_sums[1][static_cast<std::size_t>(s)] +
+                                               layer_sums[2][static_cast<std::size_t>(s)];
+                    if (s_tot > 0 && !ch_id.is_null()) {
+                        ensure_zero_balance_seeded(w, gg_id, tx::ConservedQuantity::GasMicromoles,
+                                                   static_cast<std::uint32_t>(s), s_tot);
+                        ensure_zero_balance_seeded(w, ch_id, tx::ConservedQuantity::GasMicromoles,
+                                                   static_cast<std::uint32_t>(s),
+                                                   w.Hcal.chambers[pidx].gas_umol[0][static_cast<std::size_t>(s)]);
+                        demote_flux.push_back(tx::FluxReceipt{
+                            make_flux_tx(w, "ISLWE/FLUX/R4-GAS", ch_id), ch_id, gg_id, ch_id, w.Omega.now.ticks,
+                            tx::ConservedQuantity::GasMicromoles, static_cast<std::uint32_t>(s), s_tot});
+                    }
+                }
                 for (int y = 0; y < 3; ++y) {
                     for (int s = 0; s < 8; ++s) {
                         w.Hcal.chambers[pidx].gas_umol[static_cast<std::size_t>(y)][static_cast<std::size_t>(s)] +=
@@ -1230,6 +1665,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
             }
             w.Hcal.gas_grids.erase(git);
         }
+        commit_or_append_flux(w, demote_flux, nullptr);
         // Demote R3 -> R2/R1/R0: freeze fine 3D velocities on non-player entities in region while conserving stocks
         if (target_tier <= world::RealizationTier::R2) {
             for (auto& ent : w.E.entities) {
@@ -1290,6 +1726,7 @@ void transition_region_tier(world::World& w, ChunkCoord3D region, world::Realiza
     rec.stock_goods_g = goods_g;
     rec.stock_credits = credits;
     rec.artifact_count = arts;
+    refresh_fidelity_channel(w);
 }
 
 bool verify_single_custodian_artifacts(const world::World& w) noexcept {
@@ -1332,20 +1769,109 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
         std::abort();
     }
 #endif
+    const world::WorldSnapshotHeader snap = w.snapshot_header();
+    const WorldTime next_now = advance_world_time(snap.tick, WorldDuration{dt_ticks});
     const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ticks, 0LL, 120'000'000LL));
-    step_hydrology(w, step_i32);
-    step_flash_flood_grids(w, step_i32, jobs);
+    std::size_t pre_sdf_edits = 0u;
+    for (const auto& [cc, vec] : w.Dcal.sdf_edits) {
+        (void)cc;
+        pre_sdf_edits += vec.size();
+    }
+
+    // Stage 1: Intake quantized due ScheduledEvents from Channel T (§4.2)
+    if (dt_ticks > 0LL) {
+        const auto due_events = w.T.pop_due(next_now);
+        for (const auto& ev : due_events) {
+            if (ev.owner_id == w.Omega.world_id && ev.action_id == 1u) {
+                (void)w.T.schedule(WorldTime{ev.due_tick.ticks + 240'000LL}, ev.phase, ev.priority, ev.owner_id,
+                                   ev.action_id, ev.ordinal + 1ull);
+            } else if (ev.owner_id == w.Omega.world_id && ev.action_id == 2u) {
+                compact_closed_history_stubs(w, 6u);
+                (void)w.T.schedule(WorldTime{ev.due_tick.ticks + 600'000LL}, ev.phase, ev.priority, ev.owner_id,
+                                   ev.action_id, ev.ordinal + 1ull);
+            }
+        }
+    }
+
+    // Stage 2: Sync EntityChannel SoA tables (Jolt R4 step attaches in Phase 5/7)
+    for (std::size_t i = 0u; i < w.E.entities.size(); ++i) {
+        w.E.sync_soa_at(i);
+    }
+
+    // Stage 3: Hoek-Brown / Voussoir structural evaluation BEFORE Hcal (§4.2)
+    std::vector<world::StateProposal> tick_proposals;
+    (void)structure::step_rock_mechanics(w, jobs, step_i32, &tick_proposals);
+
+    // Stage 4: Portal / sluice / breach conductance update -> Hcal
+    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+        auto& edge = w.Hcal.conduits[ei];
+        if (edge.model == world::HydraulicEdgeModelId::SluiceGate) {
+            const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
+            if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end()) {
+                edge.aperture_u16 = it->second;
+            }
+        }
+    }
+
+    // Stage 5: Coupled HydroGraph + FlashFloodGrid (F0-F2 authoritative hydrology) -> Hcal + FluxReceipts
+    std::vector<tx::FluxReceipt> tick_flux;
+    step_hydrology(w, step_i32, &tick_flux);
+    step_flash_flood_grids(w, step_i32, jobs, &tick_flux);
+
+    // Stage 6: Coupled AMD / 3-zone & SpatialGasGrid buoyancy / fire-deflagration -> Hcal / Rho / Theta
     step_acid_mine_drainage(w, step_i32, jobs);
     step_three_zone_gases_and_wind(w, step_i32, jobs);
     step_spatial_gas_grids(w, step_i32, jobs);
     (void)step_fire_and_deflagration(w, step_i32);
-    (void)structure::step_rock_mechanics(w, jobs, step_i32);
-    step_ecology(w, step_i32, jobs);
-    step_economy(w, step_i32);
+
+    // Stage 7: Ecology (Lambda), Economy (Xi) -> FluxReceipts, Epistemic Rumors (Kappa), Expeditions (Sigma)
+    step_ecology(w, step_i32, jobs, &tick_flux);
+    step_economy(w, step_i32, &tick_flux);
     step_epistemic_rumors(w, dt_ticks);
-    // Advance authoritative world clock at the deterministic 120 kHz tick barrier (§3.1, §4.2)
-    w.Omega.now = advance_world_time(w.Omega.now, WorldDuration{dt_ticks});
-    (void)step_expeditions_and_rescues(w);
+    (void)step_expeditions_and_rescues_at(w, next_now);
+
+    // Stage 8: Cross-subsystem proposal barrier + UPGX/FluxReceipt zero-sum gate -> Atomic Epoch Publish (§4.2)
+    w.Rho.last_tick_accepted_proposals = 0u;
+    w.Rho.last_tick_rejected_proposals = 0u;
+    if (!tick_proposals.empty()) {
+        const auto resolved = world::resolve_proposals_deterministic(std::move(tick_proposals));
+        w.Rho.last_tick_accepted_proposals = static_cast<std::uint64_t>(resolved.accepted.size());
+        w.Rho.last_tick_rejected_proposals = static_cast<std::uint64_t>(resolved.rejected.size());
+        structure::apply_accepted_roof_collapse_proposals(w, resolved.accepted);
+    }
+    if (!tick_flux.empty()) {
+        const auto gate_res = w.flux_gate.commit_batch(tick_flux, w.flux_gate.revision(), 0u);
+        const auto upgx_res = tx::serialize_upgx_batch(tick_flux);
+#if defined(ISLWE_BUILD_DETERMINISM)
+        if (!gate_res.has_value() || !upgx_res.has_value()) {
+            std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",
+                         !gate_res ? gate_res.error().message.c_str() : upgx_res.error().message.c_str());
+            std::abort();
+        }
+#endif
+        if (gate_res.has_value() && upgx_res.has_value()) {
+            w.last_upgx_batch = *upgx_res;
+        }
+    }
+
+    w.Omega.now = next_now;
+    ++w.Omega.snapshot.world_rev;
+    ++w.Omega.snapshot.env_epoch;
+    ++w.Omega.snapshot.phys_epoch;
+    w.Omega.snapshot.tick = w.Omega.now;
+
+    std::size_t post_sdf_edits = 0u;
+    for (const auto& [cc, vec] : w.Dcal.sdf_edits) {
+        (void)cc;
+        post_sdf_edits += vec.size();
+    }
+    if (post_sdf_edits != pre_sdf_edits) {
+        ++w.Omega.snapshot.geom_rev;
+        ++w.N.version;
+    }
+
+    // Stage 9: Derived fidelity & cache refresh
+    refresh_fidelity_channel(w);
 #if defined(ISLWE_BUILD_DETERMINISM)
     if ((w.Omega.now.ticks % (kEnvStepTicks20Hz * 20LL)) == 0LL) {
         const auto h1 = w.compute_authoritative_hash();
@@ -1365,11 +1891,13 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         }
     } else if (cmd.command_type == "sluice") {
         if (cmd.arg0 >= 0 && static_cast<std::size_t>(cmd.arg0) < w.Hcal.conduits.size()) {
+            const StableId sluice_id{0x5101CEull, static_cast<std::uint64_t>(cmd.arg0)};
+            if (is_hard_locked(w, "sluice.locked", sluice_id)) return;
             auto& edge = w.Hcal.conduits[static_cast<std::size_t>(cmd.arg0)];
             const std::uint16_t prev_ap = edge.aperture_u16;
             const auto ap = static_cast<std::uint16_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 65535LL));
             edge.aperture_u16 = ap;
-            w.Dcal.sluice_apertures[StableId{0x5101CEull, static_cast<std::uint64_t>(cmd.arg0)}] = ap;
+            w.Dcal.sluice_apertures[sluice_id] = ap;
             // Opening a sluice gate with water head difference triggers a conserved FlashFloodGrid surge (AP4-A1)
             if (ap > prev_ap && edge.node_a < w.Hcal.chambers.size() && edge.node_b < w.Hcal.chambers.size()) {
                 const auto& ca = w.Hcal.chambers[edge.node_a];
@@ -1399,6 +1927,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         }
     } else if (cmd.command_type == "excavate") {
+        if (is_hard_locked(w, "chunk.excavation.locked", chunk_lock_scope_id(cmd.chunk))) return;
         const std::int32_t rad_mm =
             static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3 > 0 ? cmd.arg3 : 1200LL, 128LL, 8000LL));
         w.Dcal.sdf_edits[cmd.chunk].push_back(geometry::SdfEditDelta{geometry::SdfEditKind::CarveSphere,
@@ -1458,15 +1987,19 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         }
         if (!p_ent) {
-            w.E.entities.push_back(world::EntityRecord{StableId{1, 1}, world::EntityKind::Player, "player"});
-            p_ent = &w.E.entities.back();
+            if (w.E.spawn(world::EntityRecord{StableId{1, 1}, world::EntityKind::Player, "player"}).has_value()) {
+                p_ent = w.E.find_mut(StableId{1, 1});
+            }
         }
-        p_ent->pos = QuantizedWorldPoint{cmd.arg0, cmd.arg1, cmd.arg2};
-        p_ent->posture = static_cast<std::uint8_t>(cmd.arg3 & 0xFF);
-        p_ent->lantern_lit = ((cmd.arg3 >> 8) & 1LL) != 0;
-        const std::int64_t hp_packed = (cmd.arg3 >> 16);
-        if (hp_packed > 0) {
-            p_ent->health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(hp_packed, 0LL, 100LL));
+        if (p_ent) {
+            p_ent->pos = QuantizedWorldPoint{cmd.arg0, cmd.arg1, cmd.arg2};
+            p_ent->posture = static_cast<std::uint8_t>(cmd.arg3 & 0xFF);
+            p_ent->lantern_lit = ((cmd.arg3 >> 8) & 1LL) != 0;
+            const std::int64_t hp_packed = (cmd.arg3 >> 16);
+            if (hp_packed > 0) {
+                p_ent->health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(hp_packed, 0LL, 100LL));
+            }
+            w.E.sync_from_entities();
         }
     } else if (cmd.command_type == "surge") {
         if (cmd.arg0 >= 0) {
@@ -1970,11 +2503,13 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             label.resize(at_pos);
             if (label.empty()) label = "collected";
         }
-        world::EntityRecord* found = nullptr;
-        for (auto& ent : w.E.entities) {
-            if (ent.id == eid) {
-                found = &ent;
-                break;
+        world::EntityRecord* found = w.E.find_mut(eid);
+        if (!found) {
+            for (auto& ent : w.E.entities) {
+                if (ent.id == eid) {
+                    found = &ent;
+                    break;
+                }
             }
         }
         if (!found) {
@@ -1986,11 +2521,14 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                                    : QuantizedWorldPoint{cmd.chunk.x * kChunkExtentMm, cmd.chunk.y * kChunkExtentMm,
                                                          cmd.chunk.z * kChunkExtentMm};
             rec.health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
-            w.E.entities.push_back(std::move(rec));
+            if (!w.E.spawn(std::move(rec)).has_value()) {
+                return;
+            }
         } else {
             found->tag = label;
             if (has_real_pos) found->pos = real_pos;
             found->health_hp = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg3, 0LL, 1000LL));
+            w.E.sync_from_entities();
         }
     } else if (cmd.command_type == "breadcrumb") {
         // Persist checkpoint breadcrumb position in player's subjective Kappa channel (AP2-D24)

@@ -154,9 +154,27 @@ Result<std::vector<FluxReceipt>> deserialize_upgx_batch(std::span<const std::uin
     return out;
 }
 
-void ConservationGate::set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
-                                   std::int64_t amount) {
-    balances_[BalanceKey{owner, quantity, subtype_id}] = std::max<std::int64_t>(0LL, amount);
+Result<void> ConservationGate::set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
+                                           std::int64_t amount) {
+    if (owner.is_null()) {
+        return std::unexpected(Error{FailureKind::InputValidation, "E_GATE_NULL_OWNER",
+                                     "Null owner cannot hold a ConservationGate balance"});
+    }
+    if (!is_valid_conserved_quantity(quantity)) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "E_GATE_BAD_QTY", "Invalid ConservedQuantity in set_balance"});
+    }
+    if (amount < 0LL) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "E_GATE_NEG_SET", "Negative balance rejected by ConservationGate"});
+    }
+    balances_[BalanceKey{owner, quantity, subtype_id}] = amount;
+    return {};
+}
+
+bool ConservationGate::has_balance(StableId owner, ConservedQuantity quantity,
+                                   std::uint32_t subtype_id) const noexcept {
+    return balances_.find(BalanceKey{owner, quantity, subtype_id}) != balances_.end();
 }
 
 std::int64_t ConservationGate::balance(StableId owner, ConservedQuantity quantity,
@@ -264,6 +282,22 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
     ledger_.insert(ledger_.end(), receipts.begin(), receipts.end());
     ++revision_;
     return {};
+}
+
+void ConservationGate::restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev) {
+    committed_tx_ids_.clear();
+    for (const auto& r : receipts) {
+        if (!r.transaction_id.is_null()) committed_tx_ids_.insert(r.transaction_id);
+    }
+    ledger_ = std::move(receipts);
+    revision_ = rev;
+}
+
+void ConservationGate::clear() noexcept {
+    balances_.clear();
+    committed_tx_ids_.clear();
+    ledger_.clear();
+    revision_ = 0u;
 }
 
 } // namespace islwe::tx
