@@ -9,29 +9,34 @@ namespace islwe::runtime {
 using namespace detail;
 
 void InfiniteWorldStreamer::evict_distant_entities_locked() {
-    // Evict entities and physics props beyond streaming radius (>4 chunks Chebyshev from origin_chunk_)
+    // Evict entities and physics props progressively beyond streaming radius (never evicting active 3x3x3 r<=1)
     // so exploring arbitrarily many chunks never hits a permanent entity cap stall (AP2-E34).
     const ChunkCoord3D oc = origin_chunk_;
-    auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
-        return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > 4LL;
+    auto evict_beyond = [&](std::int64_t keep_r) {
+        auto is_far = [&](ChunkCoord3D hc) noexcept -> bool {
+            return std::max({std::llabs(hc.x - oc.x), std::llabs(hc.y - oc.y), std::llabs(hc.z - oc.z)}) > keep_r;
+        };
+        std::set<ChunkCoord3D> evicted_chunks;
+        entities_.erase(std::remove_if(entities_.begin(), entities_.end(),
+                                       [&](const WorldInteractiveEntity& e) {
+                                           if (is_far(e.home_chunk)) {
+                                               evicted_chunks.insert(e.home_chunk);
+                                               return true;
+                                           }
+                                           return false;
+                                       }),
+                        entities_.end());
+        physics_props_.erase(std::remove_if(physics_props_.begin(), physics_props_.end(),
+                                            [&](const LivePhysicsProp& pp) { return is_far(pp.home_chunk); }),
+                             physics_props_.end());
+        for (const auto& ec : evicted_chunks) {
+            spawned_entity_chunks_.erase(ec);
+        }
     };
 
-    std::set<ChunkCoord3D> evicted_chunks;
-    entities_.erase(std::remove_if(entities_.begin(), entities_.end(),
-                                   [&](const WorldInteractiveEntity& e) {
-                                       if (is_far(e.home_chunk)) {
-                                           evicted_chunks.insert(e.home_chunk);
-                                           return true;
-                                       }
-                                       return false;
-                                   }),
-                    entities_.end());
-    physics_props_.erase(std::remove_if(physics_props_.begin(), physics_props_.end(),
-                                        [&](const LivePhysicsProp& pp) { return is_far(pp.home_chunk); }),
-                         physics_props_.end());
-    for (const auto& ec : evicted_chunks) {
-        spawned_entity_chunks_.erase(ec);
-    }
+    evict_beyond(4LL);
+    if (entities_.size() > 512u || physics_props_.size() > 384u) evict_beyond(3LL);
+    if (entities_.size() > 512u || physics_props_.size() > 384u) evict_beyond(2LL);
 }
 
 void InfiniteWorldStreamer::flush_pending_spawns_locked() {
@@ -39,8 +44,25 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked() {
     if (entities_.size() > 512u || physics_props_.size() > 384u) {
         evict_distant_entities_locked();
     }
-    // Drain in strictly ascending ChunkCoord3D order on the main/tick thread (thread-count invariant & race-free)
+    const ChunkCoord3D oc = origin_chunk_;
+    auto radius_from_origin = [&](const ChunkCoord3D& cc) noexcept -> std::int64_t {
+        return std::max({std::llabs(cc.x - oc.x), std::llabs(cc.y - oc.y), std::llabs(cc.z - oc.z)});
+    };
+    std::vector<ChunkCoord3D> ordered;
+    ordered.reserve(pending_spawn_chunks_.size());
     for (const auto& cc : pending_spawn_chunks_) {
+        if (!spawned_entity_chunks_.count(cc) && radius_from_origin(cc) <= 4LL) {
+            ordered.push_back(cc);
+        }
+    }
+    std::sort(ordered.begin(), ordered.end(), [&](const ChunkCoord3D& a, const ChunkCoord3D& b) {
+        const auto ra = radius_from_origin(a);
+        const auto rb = radius_from_origin(b);
+        if (ra != rb) return ra < rb;
+        return a < b;
+    });
+    // Drain nearest chunks first in deterministic order on the main/tick thread (thread-count invariant & race-free)
+    for (const auto& cc : ordered) {
         if (spawned_entity_chunks_.count(cc)) continue;
         if (auto it = plans_.find(cc); it != plans_.end() && it->second) {
             spawn_chunk_entities_locked(*it->second);
@@ -51,10 +73,13 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked() {
 
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     if (spawned_entity_chunks_.count(plan.coord)) return;
+    const std::int64_t r =
+        std::max({std::llabs(plan.coord.x - origin_chunk_.x), std::llabs(plan.coord.y - origin_chunk_.y),
+                  std::llabs(plan.coord.z - origin_chunk_.z)});
     if (entities_.size() > 700u) {
         evict_distant_entities_locked();
     }
-    if (entities_.size() > 768u) return;
+    if (r > 1LL && entities_.size() > 768u) return;
     spawned_entity_chunks_[plan.coord] = true;
 
     const auto c = plan.coord;
@@ -65,8 +90,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                                   (static_cast<std::uint64_t>(gcy & 0xFFFF) << 16) ^
                                   static_cast<std::uint64_t>(gcz & 0xFFFF);
 
-    // 1. Culturally-authentic NPC Surveyor / Miner / Warden in key landmarks & ~35% of caverns
-    const bool landmark = (std::llabs(gcx) <= 1 && std::llabs(gcy) <= 1 && std::llabs(gcz) <= 1);
+    // 1. Culturally-authentic NPC Surveyor / Miner / Warden across archetypes
+    const bool landmark =
+        (plan.archetype == ChunkArchetype::AncientDungeon || plan.archetype == ChunkArchetype::SubterraneanSettlement);
     if (landmark || keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 701u) < 0.35f) {
         WorldInteractiveEntity npc{};
         npc.id = StableId{0xA000ull, id_base + 1u};
@@ -74,12 +100,9 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         npc.kind = InteractiveKind::NpcExplorer;
         if (plan.archetype == ChunkArchetype::AncientDungeon) {
             npc.subtype = 2u; // Warden
-            npc.name = (gcx == 0 && gcy == 0 && gcz == 0) ? "Warden-Surveyor Torvath" : "Ironwatch Sentinel";
-            npc.speech_or_lore =
-                (gcx == 0 && gcy == 0 && gcz == 0)
-                    ? "Hold the lamp high. Beyond the north arch lies a blind Echo Stalker, and a secret vault hides "
-                      "behind these stone walls."
-                    : "Keep quiet when moving north. The blind stalkers hunt by sound and floor vibrations.";
+            npc.name = "Ironwatch Sentinel";
+            npc.speech_or_lore = "Hold the lamp high. Beyond the north arch lies a blind Echo Stalker, and a "
+                                 "secret vault hides behind these stone walls.";
         } else if (plan.archetype == ChunkArchetype::DelverMine) {
             npc.subtype = 0u; // Delver
             npc.name = "Master Delver Khar-Bram";
@@ -251,14 +274,11 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     }
 
     // 3. Hostile Subterranean Predators (§11.2 #12, §11.4, §12.3)
-    const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
-                               ((gcx == 0 && gcy == 0 && gcz == -1) || (gcx == 0 && gcy == -2 && gcz == 0) ||
-                                (!(gcx == 0 && gcy == 0 && gcz == 0) && !plan.has_water &&
-                                 keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 811u) < 0.42f));
-    const bool spawn_lurker =
-        (plan.archetype != ChunkArchetype::SubterraneanSettlement) &&
-        ((gcx == 1 && gcy == 0 && gcz == 0) || (!(gcx == 0 && gcy == 0 && gcz == 0) && !spawn_stalker &&
-                                                keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 812u) < 0.36f));
+    const bool spawn_stalker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) && !plan.has_water &&
+                               keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 811u) < 0.42f;
+    const bool spawn_lurker = (plan.archetype != ChunkArchetype::SubterraneanSettlement) && !spawn_stalker &&
+                              (plan.archetype == ChunkArchetype::DelverMine ||
+                               keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 812u) < 0.36f);
     if (spawn_stalker || spawn_lurker) {
         WorldInteractiveEntity pred{};
         pred.id = StableId{0xF000ull, id_base + 80u};
@@ -273,6 +293,10 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         pred.hp = pred.max_hp = spawn_stalker ? 105.0f : 75.0f;
         float px_l = plan.hub_lx + (spawn_stalker ? -1.6f : 4.5f);
         float pz_l = plan.hub_lz + (spawn_stalker ? -1.4f : 4.2f);
+        if (c.x == 0 && c.y == 0 && c.z == 0 && det_hypot_f(px_l - plan.hub_lx, pz_l - plan.hub_lz) < 8.0f) {
+            px_l = plan.hub_lx + 8.5f;
+            pz_l = plan.hub_lz + 2.5f;
+        }
         float py_l =
             std::max(eval_chamber_floor_ly(plan, px_l, pz_l), plan.has_water ? (plan.water_ly + 0.05f) : -10000.0f);
         if (plan.portal_down) {
@@ -322,11 +346,12 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         WorldInteractiveEntity item{};
         item.id = StableId{0xD000ull, id_base + 40u};
         item.home_chunk = c;
-        item.kind = (gcz == 0) ? InteractiveKind::CollectibleMap : InteractiveKind::CollectibleArtifact;
-        item.name = (gcz == 0) ? "Surveyor's Parchment Map (Kappa)" : "Votive Sunless Medallion (Theta)";
+        const bool is_map_cache = (keyed_u24(world_key_, macro_shift_, c.x, c.y, c.z, 831u) % 2u) == 0u;
+        item.kind = is_map_cache ? InteractiveKind::CollectibleMap : InteractiveKind::CollectibleArtifact;
+        item.name = is_map_cache ? "Surveyor's Parchment Map (Kappa)" : "Votive Sunless Medallion (Theta)";
         item.speech_or_lore =
-            (gcz == 0) ? "Hand-drawn Delver chart showing nearby shafts, secret hollow walls & rumored east mine veins."
-                       : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
+            is_map_cache ? "Hand-drawn Delver chart showing nearby shafts, secret hollow walls & rumored mine veins."
+                         : "Forged in Year 84 of Khar-Dum; single-custodian provenance verified.";
         item.pos_mm = item.base_mm =
             chunk_local_f_to_mm(c, plan.hub_lx + 3.4f, plan.floor_ly + 0.52f, plan.hub_lz - 3.2f);
         item.radius_mm = 350;
@@ -369,7 +394,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             }
         }
 
-        if (!(gcx == 0 && gcy == 0 && gcz == 0)) {
+        if (keyed_u24(world_key_, macro_shift_, c.x, c.y, c.z, 835u) % 3u != 0u) {
             // Spawn fair telegraphed traps matching DungeonPlan::rooms[].trap_telegraph (plate, dart embrasure,
             // tripwire; AP3-A7)
             WorldInteractiveEntity trap{};
@@ -415,13 +440,12 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             }
         }
     } else if (plan.archetype == ChunkArchetype::DelverMine) {
-        const bool is_landmark_mine = ((gcx == 1 && gcy == 0 && gcz == 0) || (gcx == 2 && gcy == 0 && gcz == 3));
         float rail_lx = plan.hub_lx;
         if (plan.portal_down && std::fabs(rail_lx - plan.down_shaft_lx) < plan.down_shaft_r + 1.4f) {
             rail_lx = plan.down_shaft_lx +
                       ((plan.hub_lx >= plan.down_shaft_lx) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
         }
-        if (is_landmark_mine || !plan.has_mine_plan || plan.mine_plan.has_minecart_rails) {
+        if (!plan.has_mine_plan || plan.mine_plan.has_minecart_rails) {
             WorldInteractiveEntity cart{};
             cart.id = StableId{0xC100ull, id_base + 50u};
             cart.home_chunk = c;
@@ -484,7 +508,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(ore_pile);
         }
 
-        if (plan.portal_down && (is_landmark_mine || !plan.has_mine_plan || plan.mine_plan.has_counterweight_hoist)) {
+        if (plan.portal_down && (!plan.has_mine_plan || plan.mine_plan.has_counterweight_hoist)) {
             WorldInteractiveEntity hoist{};
             hoist.id = StableId{0xC400ull, id_base + 55u};
             hoist.home_chunk = c;

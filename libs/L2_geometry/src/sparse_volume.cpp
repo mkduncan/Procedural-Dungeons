@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <string>
 
 namespace islwe::geometry {
 
@@ -319,9 +320,9 @@ std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedur
     case BrickTag::ProceduralImplicit:
         return procedural_d_mm;
     case BrickTag::HomogeneousSolid:
-        return -16'384LL;
+        return (edit_touched_[bi] != 0u) ? -16'384LL : procedural_d_mm;
     case BrickTag::HomogeneousVoid:
-        return 16'384LL;
+        return (edit_touched_[bi] != 0u) ? 16'384LL : procedural_d_mm;
     case BrickTag::Materialized: {
         const int vx = static_cast<int>(floor_div(floor_mod(local_mm.x, kBrickExtentMm), kBrickVoxelMm));
         const int vy = static_cast<int>(floor_div(floor_mod(local_mm.y, kBrickExtentMm), kBrickVoxelMm));
@@ -334,6 +335,142 @@ std::int64_t SparseChunkVolume::sample_mm(Vec3Mm local_mm, std::int64_t procedur
     }
     }
     return procedural_d_mm;
+}
+
+std::vector<std::uint8_t> SparseChunkVolume::serialize_compacted_bricks(ChunkCoord3D chunk) const {
+    std::uint32_t mat_bricks = 0u;
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        if (bricks_[bi]) ++mat_bricks;
+    }
+    std::vector<std::uint8_t> out;
+    out.reserve(44u + kBricksPerChunk * 2u + static_cast<std::size_t>(mat_bricks) * (2u + kVoxelsPerBrick * 4u));
+    out.push_back(static_cast<std::uint8_t>('S'));
+    out.push_back(static_cast<std::uint8_t>('B'));
+    out.push_back(static_cast<std::uint8_t>('K'));
+    out.push_back(static_cast<std::uint8_t>('3'));
+    append_i64_le(out, chunk.x);
+    append_i64_le(out, chunk.y);
+    append_i64_le(out, chunk.z);
+    append_u32_le(out, compaction_count_);
+    append_u64_le(out, static_cast<std::uint64_t>(compacted_edit_count_));
+    for (const auto tag : tags_) {
+        out.push_back(static_cast<std::uint8_t>(tag));
+    }
+    for (const auto touched : edit_touched_) {
+        out.push_back(touched);
+    }
+    append_u32_le(out, mat_bricks);
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        if (!bricks_[bi]) continue;
+        append_u16_le(out, static_cast<std::uint16_t>(bi));
+        const VoxelBrick& br = *bricks_[bi];
+        for (const std::int16_t d : br.dist_mm) {
+            append_u16_le(out, static_cast<std::uint16_t>(d));
+        }
+        for (const std::uint16_t m : br.mat_id) {
+            append_u16_le(out, m);
+        }
+    }
+    return out;
+}
+
+Result<std::pair<ChunkCoord3D, std::shared_ptr<SparseChunkVolume>>>
+SparseChunkVolume::deserialize_compacted_bricks(std::span<const std::uint8_t> bytes) {
+    constexpr std::size_t kHeaderSize = 4u + 24u + 4u + 8u + kBricksPerChunk * 2u + 4u;
+    if (bytes.size() < kHeaderSize || bytes[0] != static_cast<std::uint8_t>('S') ||
+        bytes[1] != static_cast<std::uint8_t>('B') || bytes[2] != static_cast<std::uint8_t>('K') ||
+        bytes[3] != static_cast<std::uint8_t>('3')) {
+        return std::unexpected(
+            Error{FailureKind::SchemaMismatch, "deserialize_compacted_bricks", "invalid SBK3 header/magic"});
+    }
+    std::size_t pos = 4u;
+    ChunkCoord3D chunk{};
+    chunk.x = decode_i64_le(bytes.data() + pos);
+    pos += 8u;
+    chunk.y = decode_i64_le(bytes.data() + pos);
+    pos += 8u;
+    chunk.z = decode_i64_le(bytes.data() + pos);
+    pos += 8u;
+    const std::uint32_t comp_cnt = decode_u32_le(bytes.data() + pos);
+    pos += 4u;
+    const std::uint64_t comp_edits = decode_u64_le(bytes.data() + pos);
+    pos += 8u;
+
+    auto vol = std::make_shared<SparseChunkVolume>();
+    vol->compaction_count_ = comp_cnt;
+    vol->compacted_edit_count_ = static_cast<std::size_t>(comp_edits);
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        const std::uint8_t t = bytes[pos++];
+        if (t > static_cast<std::uint8_t>(BrickTag::Materialized)) {
+            return std::unexpected(
+                Error{FailureKind::SchemaMismatch, "deserialize_compacted_bricks", "invalid BrickTag value"});
+        }
+        vol->tags_[bi] = static_cast<BrickTag>(t);
+    }
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        vol->edit_touched_[bi] = (bytes[pos++] != 0u) ? 1u : 0u;
+    }
+    const std::uint32_t mat_bricks = decode_u32_le(bytes.data() + pos);
+    pos += 4u;
+    if (mat_bricks > kBricksPerChunk) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "deserialize_compacted_bricks",
+                                     "materialized brick count exceeds kBricksPerChunk"});
+    }
+    const std::size_t kBrickPayloadBytes = 2u + kVoxelsPerBrick * 4u;
+    if (bytes.size() - pos != static_cast<std::size_t>(mat_bricks) * kBrickPayloadBytes) {
+        return std::unexpected(
+            Error{FailureKind::SchemaMismatch, "deserialize_compacted_bricks", "SBK3 payload byte length mismatch"});
+    }
+    for (std::uint32_t mi = 0; mi < mat_bricks; ++mi) {
+        const std::uint16_t bi = decode_u16_le(bytes.data() + pos);
+        pos += 2u;
+        if (bi >= kBricksPerChunk || vol->bricks_[bi] != nullptr) {
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "deserialize_compacted_bricks",
+                                         "invalid or duplicate materialized brick index"});
+        }
+        auto br = std::make_unique<VoxelBrick>();
+        for (std::size_t vi = 0; vi < kVoxelsPerBrick; ++vi) {
+            br->dist_mm[vi] = static_cast<std::int16_t>(decode_u16_le(bytes.data() + pos));
+            pos += 2u;
+        }
+        for (std::size_t vi = 0; vi < kVoxelsPerBrick; ++vi) {
+            br->mat_id[vi] = decode_u16_le(bytes.data() + pos);
+            pos += 2u;
+        }
+        vol->bricks_[bi] = std::move(br);
+    }
+    std::size_t actual_mat = 0u;
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        if ((vol->tags_[bi] == BrickTag::Materialized) != (vol->bricks_[bi] != nullptr)) {
+            return std::unexpected(Error{FailureKind::SchemaMismatch, "deserialize_compacted_bricks",
+                                         "tag/payload mismatch in SBK3 brick table"});
+        }
+        if (vol->bricks_[bi]) ++actual_mat;
+    }
+    vol->materialized_count_ = actual_mat;
+    return std::make_pair(chunk, std::move(vol));
+}
+
+Blake3Hash SparseChunkVolume::compute_compacted_hash() const {
+    std::vector<std::uint8_t> buf;
+    buf.reserve(64u + materialized_count_ * (4u + kVoxelsPerBrick * 4u));
+    append_u32_le(buf, compaction_count_);
+    append_u64_le(buf, static_cast<std::uint64_t>(compacted_edit_count_));
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        if (edit_touched_[bi] == 0u) continue;
+        append_u16_le(buf, static_cast<std::uint16_t>(bi));
+        buf.push_back(static_cast<std::uint8_t>(tags_[bi]));
+        if (tags_[bi] == BrickTag::Materialized && bricks_[bi]) {
+            const VoxelBrick& br = *bricks_[bi];
+            for (const std::int16_t d : br.dist_mm) {
+                append_u16_le(buf, static_cast<std::uint16_t>(d));
+            }
+            for (const std::uint16_t m : br.mat_id) {
+                append_u16_le(buf, m);
+            }
+        }
+    }
+    return blake3_hash(buf);
 }
 
 } // namespace islwe::geometry

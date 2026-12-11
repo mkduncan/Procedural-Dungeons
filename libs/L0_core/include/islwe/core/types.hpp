@@ -122,6 +122,8 @@ struct HardwareTierBudget {
     std::uint64_t vram_soft_cap_mib{5120};
     bool has_rt_pipeline{false};
     bool has_f3_apic_presentation{false};
+    std::uint32_t max_cached_chunk_meshes{96};
+    std::uint32_t max_cached_chunk_plans{320};
 };
 
 [[nodiscard]] constexpr const char* hardware_tier_name(HardwareTier tier) noexcept {
@@ -143,19 +145,20 @@ struct HardwareTierBudget {
 [[nodiscard]] constexpr HardwareTierBudget hardware_tier_budget(HardwareTier tier) noexcept {
     switch (tier) {
     case HardwareTier::A0:
-        return HardwareTierBudget{HardwareTier::A0, 1280u,   720u,    172u,  256u, 30u,
-                                  33333u,           4096ull, 1536ull, false, false};
+        return HardwareTierBudget{HardwareTier::A0, 1280u,   720u,  172u,  256u, 30u, 33333u,
+                                  4096ull,          1536ull, false, false, 48u,  256u};
     case HardwareTier::A1:
-        return HardwareTierBudget{HardwareTier::A1, 1920u,   1080u,   172u,  256u, 60u,
-                                  16667u,           8192ull, 5120ull, false, false};
+        return HardwareTierBudget{HardwareTier::A1, 1920u,   1080u, 172u,  256u, 60u, 16667u,
+                                  8192ull,          5120ull, false, false, 96u,  320u};
     case HardwareTier::A2:
-        return HardwareTierBudget{HardwareTier::A2, 2560u,    1440u,   172u, 256u, 60u,
-                                  16667u,           12288ull, 8192ull, true, true};
+        return HardwareTierBudget{HardwareTier::A2, 2560u,   1440u, 172u, 256u, 60u, 16667u,
+                                  12288ull,         8192ull, true,  true, 160u, 512u};
     case HardwareTier::A3:
-        return HardwareTierBudget{HardwareTier::A3, 3840u,    2160u,    128u, 192u, 30u,
-                                  33333u,           20480ull, 14336ull, true, true};
+        return HardwareTierBudget{HardwareTier::A3, 3840u,    2160u, 128u, 192u, 30u, 33333u,
+                                  20480ull,         14336ull, true,  true, 256u, 768u};
     case HardwareTier::A4:
-        return HardwareTierBudget{HardwareTier::A4, 3840u, 2160u, 256u, 256u, 0u, 0u, 0ull, 0ull, true, true};
+        return HardwareTierBudget{
+            HardwareTier::A4, 3840u, 2160u, 256u, 256u, 0u, 0u, 0ull, 0ull, true, true, 256u, 768u};
     }
     return HardwareTierBudget{};
 }

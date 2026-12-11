@@ -1,5 +1,6 @@
 #pragma once
 
+#include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -86,6 +88,10 @@ public:
 
     [[nodiscard]] const std::vector<SdfEditDelta>& edit_log() const noexcept { return edit_log_; }
     [[nodiscard]] std::shared_ptr<SparseChunkVolume> clone() const;
+    [[nodiscard]] std::vector<std::uint8_t> serialize_compacted_bricks(ChunkCoord3D chunk) const;
+    [[nodiscard]] static Result<std::pair<ChunkCoord3D, std::shared_ptr<SparseChunkVolume>>>
+    deserialize_compacted_bricks(std::span<const std::uint8_t> bytes);
+    [[nodiscard]] Blake3Hash compute_compacted_hash() const;
     void clear();
 
 private:

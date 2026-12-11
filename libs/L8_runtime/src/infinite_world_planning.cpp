@@ -243,8 +243,17 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         if (auto it = plans_.find(key); it != plans_.end()) {
             it->second->last_used_frame = cur_frame;
             it->second->last_access_seq = ++plan_access_seq_;
+            if (!spawned_entity_chunks_.count(key) &&
+                std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
+                          std::llabs(key.z - origin_chunk_.z)}) <= 4LL) {
+                pending_spawn_chunks_.insert(key);
+            }
             return it->second;
         }
+    }
+    if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&
+        std::this_thread::get_id() == owner_thread_id_) {
+        main_thread_plan_stalls_.fetch_add(1u, std::memory_order_relaxed);
     }
 
     auto plan = std::make_shared<ChunkPlan>();
@@ -281,32 +290,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->portal_n = pn.open;
     plan->portal_s = ps.open;
 
-    // Force wide vaulted canal/arcade portal linking multi-chunk Subterranean Settlement (0,0,1) <-> (1,0,1) (§10.3)
     plan->portal_w_u = static_cast<float>(pw.offset_u_mm) * 0.001f;
     plan->portal_w_v = static_cast<float>(pw.offset_v_mm) * 0.001f;
     plan->portal_w_r = static_cast<float>(pw.radius_mm) * 0.001f;
     plan->portal_e_u = static_cast<float>(pe.offset_u_mm) * 0.001f;
     plan->portal_e_v = static_cast<float>(pe.offset_v_mm) * 0.001f;
     plan->portal_e_r = static_cast<float>(pe.radius_mm) * 0.001f;
-    if (gcy == 0 && gcz == 1 && gcx == 0) {
-        plan->portal_e = true;
-        plan->portal_e_u = 16.384f;
-        plan->portal_e_v = 13.000f;
-        plan->portal_e_r = 3.800f;
-    }
-    if (gcy == 0 && gcz == 1 && gcx == 1) {
-        plan->portal_w = true;
-        plan->portal_w_u = 16.384f;
-        plan->portal_w_v = 13.000f;
-        plan->portal_w_r = 3.800f;
-    }
-    // Force landmark AncientDungeon North portcullis archway linking (0,0,-1) <-> (0,0,-2) symmetrically
-    if (gcx == 0 && gcy == 0 && gcz == -1) {
-        plan->portal_n = true;
-    }
-    if (gcx == 0 && gcy == 0 && gcz == -2) {
-        plan->portal_s = true;
-    }
     plan->portal_n_u = static_cast<float>(pn.offset_u_mm) * 0.001f;
     plan->portal_n_v = static_cast<float>(pn.offset_v_mm) * 0.001f;
     plan->portal_n_r = static_cast<float>(pn.radius_mm) * 0.001f;
@@ -316,36 +305,31 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
 
     const int open_horiz_portals =
         (plan->portal_w ? 1 : 0) + (plan->portal_e ? 1 : 0) + (plan->portal_n ? 1 : 0) + (plan->portal_s ? 1 : 0);
+    const std::uint32_t roll_settle = keyed_u24(world_key_, macro_shift_, cx, cy, cz, 909u) % 100u;
+    const std::uint32_t roll_arch = keyed_u24(world_key_, macro_shift_, cx, cy, cz, 913u) % 100u;
     const bool settlement_causal =
-        (std::llabs(gcx) >= 2 || std::llabs(gcz) >= 2) && gcy <= 0 && open_horiz_portals >= 3 &&
-        (plan->hydro.has_river_channel || plan->geo.ore.present) &&
-        static_cast<std::uint64_t>(keyed_u24(world_key_, macro_shift_, cx, cy, cz, 909u)) * 100ull <
-            22ull * 16777215ull;
+        open_horiz_portals >= 3 && (plan->hydro.has_river_channel || plan->geo.ore.present) && roll_settle < 24u;
 
-    if (gcx == 0 && gcy == 0 && (gcz == 0 || gcz == -1)) {
+    if (settlement_causal) {
+        plan->archetype = ChunkArchetype::SubterraneanSettlement;
+        plan->settlement_district_role = static_cast<std::uint8_t>(roll_arch % 3u);
+    } else if (open_horiz_portals >= 2 && roll_arch < 18u) {
         plan->archetype = ChunkArchetype::AncientDungeon;
-    } else if ((gcx == 0 || gcx == 1) && gcy == 0 && gcz == 1) {
-        plan->archetype = ChunkArchetype::SubterraneanSettlement;
-        plan->settlement_district_role = (gcx == 1) ? 1u : 0u;
-    } else if ((gcx == 1 && gcy == 0 && gcz == 0) || (gcx == 2 && gcy == 0 && gcz == 3)) {
-        plan->archetype = ChunkArchetype::DelverMine;
-    } else if (gcx == -1 && gcy == 0 && gcz == 0) {
-        plan->archetype = ChunkArchetype::CrystalRift;
-    } else if (gcx == 0 && gcy == -1 && gcz == 0) {
-        plan->archetype = ChunkArchetype::FloodedGrotto;
-    } else if (settlement_causal) {
-        plan->archetype = ChunkArchetype::SubterraneanSettlement;
-        plan->settlement_district_role =
-            2u; // Procedurally planned plot layout driven by SettlementPlan::plots (AP3-D3)
     } else if (plan->geo.ore.present) {
         plan->archetype = ChunkArchetype::DelverMine;
-    } else if (plan->geo.regime == generation::geology::DepthRegime::AbyssalUltramafic) {
+    } else if (plan->geo.regime == generation::geology::DepthRegime::AbyssalUltramafic || plan->geo.h2s_upwelling ||
+               plan->geo.temperature_mK >= 335'000) {
         plan->archetype = ChunkArchetype::AbyssalVentChamber;
-    } else if (plan->cave.process == generation::speleogenesis::CaveProcess::EvaporiteGeode) {
+    } else if (plan->cave.process == generation::speleogenesis::CaveProcess::EvaporiteGeode ||
+               (!plan->geo.ore.present && roll_arch >= 18u && roll_arch < 26u)) {
         plan->archetype = ChunkArchetype::SeleniteGeode;
-    } else if (plan->cave.process == generation::speleogenesis::CaveProcess::LavaTube) {
+    } else if (plan->cave.process == generation::speleogenesis::CaveProcess::LavaTube ||
+               (plan->geo.intrusion.present && plan->geo.intrusion.intrusive_rock_id == 7u && roll_arch < 55u)) {
         plan->archetype = ChunkArchetype::LavaTubeGallery;
-    } else if (plan->hydro.has_standing_water && gcy < 0) {
+    } else if (plan->geo.piezo_active || (plan->geo.fault.present && roll_arch >= 26u && roll_arch < 52u) ||
+               (roll_arch >= 26u && roll_arch < 38u)) {
+        plan->archetype = ChunkArchetype::CrystalRift;
+    } else if (plan->hydro.has_standing_water || (gcy < 0 && plan->hydro.has_river_channel)) {
         plan->archetype = ChunkArchetype::FloodedGrotto;
     } else {
         plan->archetype = ChunkArchetype::NaturalCavern;
@@ -370,15 +354,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     }
     plan->floor_ly = 10.600f;
     if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        const bool is_landmark_hold = ((gcx == 0 || gcx == 1) && gcy == 0 && gcz == 1);
-        const bool settle_has_river = is_landmark_hold ? true : plan->hydro.has_river_channel;
+        const bool settle_has_river = plan->hydro.has_river_channel;
         const std::int32_t settle_river_w =
-            is_landmark_hold ? 4'500
-                             : (settle_has_river ? std::max<std::int32_t>(3'200, plan->hydro.river_width_mm) : 0);
-        // Derive true river channel tangent from open canal axis (E-W on landmark hold or dominant open portal axis,
-        // AP3-C3)
-        const Vec3Mm river_dir_q16 =
-            (is_landmark_hold || (plan->portal_w && plan->portal_e)) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+            settle_has_river ? std::max<std::int32_t>(3'200, plan->hydro.river_width_mm) : 0;
+        // Derive river channel tangent causally from open portal axes (AP3-C3)
+        const Vec3Mm river_dir_q16 = (plan->portal_w && plan->portal_e) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
         plan->has_water = settle_has_river;
         plan->water_ly = settle_has_river ? (plan->floor_ly - 0.28f) : -40.0f;
         plan->has_settlement = true;
@@ -418,10 +398,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     // wall.)
     plan->gas_hazard = (plan->archetype != ChunkArchetype::SubterraneanSettlement) &&
                        (plan->geo.ore.emits_ch4 || plan->geo.h2s_upwelling);
-    // Operable portcullis gate on AncientDungeon chunks (other than (0,0,0) smoke-walk doorway, or openable at
-    // (0,0,-1))
-    plan->has_portcullis_gate =
-        (plan->archetype == ChunkArchetype::AncientDungeon && plan->portal_n && !(gcx == 0 && gcy == 0 && gcz == 0));
+    // Operable portcullis gate on AncientDungeon chunks with open North portal
+    plan->has_portcullis_gate = (plan->archetype == ChunkArchetype::AncientDungeon && plan->portal_n);
 
     // Sabine acoustic geometry metrics + 3D Barometric/Thermal Chimney Cave Wind + Magnetite Compass Deviation.
     plan->chamber_volume_m3 = (4.188f * plan->hub_rx * plan->hub_ry * plan->hub_rz) * 0.55f;
@@ -596,10 +574,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     };
 
-    if (plan->portal_w) add_horiz_tunnel(-3.4f, plan->portal_w_v, plan->portal_w_u, plan->portal_w_r, 101u);
-    if (plan->portal_e) add_horiz_tunnel(kChunkM + 3.4f, plan->portal_e_v, plan->portal_e_u, plan->portal_e_r, 103u);
-    if (plan->portal_n) add_horiz_tunnel(plan->portal_n_u, plan->portal_n_v, -3.4f, plan->portal_n_r, 105u);
-    if (plan->portal_s) add_horiz_tunnel(plan->portal_s_u, plan->portal_s_v, kChunkM + 3.4f, plan->portal_s_r, 107u);
+    if (plan->portal_w) add_horiz_tunnel(-3.2f, plan->portal_w_v, plan->portal_w_u, plan->portal_w_r, 101u);
+    if (plan->portal_e) add_horiz_tunnel(kChunkM + 3.2f, plan->portal_e_v, plan->portal_e_u, plan->portal_e_r, 103u);
+    if (plan->portal_n) add_horiz_tunnel(plan->portal_n_u, plan->portal_n_v, -3.2f, plan->portal_n_r, 105u);
+    if (plan->portal_s) add_horiz_tunnel(plan->portal_s_u, plan->portal_s_v, kChunkM + 3.2f, plan->portal_s_r, 107u);
 
     auto add_shared_vertical_connection = [&](const generation::speleogenesis::SharedPortal3D& port, float seam_ly,
                                               bool is_upper_owner) {
@@ -786,7 +764,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
             const auto sw = sg->add_sweep(pts, rads, geometry::PassageProfile::AshlarVault, false, 0LL);
             const auto dome = sg->add_sphere(Vec3Mm{ax - 300LL, ay + 400LL, az}, 1550);
-            const auto alcove = sg->add_scoped_floor(sg->add_union(sw, dome), floor_mm);
+            const auto alcove = sg->add_smooth_max(sg->add_union(sw, dome),
+                                                   sg->add_plane(Vec3Mm{0, math::kOneQ16, 0}, floor_mm), 200LL);
             unite_node(alcove, AabbMm{Vec3Mm{ax - 3200LL, floor_mm - 2600LL, az - 3600LL},
                                       Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}});
 
@@ -932,8 +911,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                     eb.max.z = std::max(eb.max.z, cp.z + r_clamped * 2);
                 }
                 if (hit_vertical) continue;
-                const auto sw = sg->add_scoped_floor(sg->add_sweep(clamped_pts, rads, e.profile, false, 0LL), floor_mm);
-                unite_node(sw, eb);
+                const auto raw_sw =
+                    sg->add_scoped_floor(sg->add_sweep(clamped_pts, rads, e.profile, false, 0LL), floor_mm);
+                const auto sw = sg->add_warp(raw_sw, 180LL, 2'400LL, 701u);
+                unite_node(sw, eb.expand(320LL));
             }
         }
 
@@ -1122,6 +1103,59 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
+    // Solid CSG speleothem SDF capsules for grounded stalactites/stalagmites/columns/flowstone/rimstone (§6.3, §7.4 #2)
+    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
+        const Vec3Mm local_origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
+        auto local_sdf_mm = [&](Vec3Mm g_mm) -> std::int64_t {
+            const double lx = static_cast<double>(g_mm.x - local_origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(g_mm.z - local_origin_mm.z) * 0.001;
+            const double d_ch = -eval_chamber_shell_local_d(*plan, lx, ly, lz);
+            const double d_fl = ly - eval_chamber_floor_ly_d(*plan, lx, lz);
+            return static_cast<std::int64_t>(std::llround(std::min(d_ch, d_fl) * 1000.0));
+        };
+        const auto speleos =
+            generation::speleogenesis::generate_speleothems(world_key_, key, local_origin_mm, plan->cave, local_sdf_mm);
+        for (const auto& sp : speleos) {
+            if (plan->solid_speleothems.size() >= 6u) break;
+            if (sp.kind != generation::speleogenesis::SpeleothemClass::Stalactite &&
+                sp.kind != generation::speleogenesis::SpeleothemClass::Stalagmite &&
+                sp.kind != generation::speleogenesis::SpeleothemClass::CalciteColumn &&
+                sp.kind != generation::speleogenesis::SpeleothemClass::FlowstoneCascade &&
+                sp.kind != generation::speleogenesis::SpeleothemClass::RimstoneDam) {
+                continue;
+            }
+            const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
+            const float ly0 = static_cast<float>(sp.anchor_mm.y - local_origin_mm.y) * 0.001f;
+            const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;
+            const float lx1 = static_cast<float>(sp.tip_mm.x - local_origin_mm.x) * 0.001f;
+            const float ly1 = static_cast<float>(sp.tip_mm.y - local_origin_mm.y) * 0.001f;
+            const float lz1 = static_cast<float>(sp.tip_mm.z - local_origin_mm.z) * 0.001f;
+            if (near_shaft_plan(lx0, lz0, 1.5f)) continue;
+            if (lx0 < 2.0f || lx0 > kChunkM - 2.0f || lz0 < 2.0f || lz0 > kChunkM - 2.0f) continue;
+            const float ra = std::clamp(static_cast<float>(sp.base_radius_mm) * 0.001f, 0.22f, 0.65f);
+            const float rb =
+                (sp.kind == generation::speleogenesis::SpeleothemClass::CalciteColumn) ? (ra * 0.85f) : 0.10f;
+            const float r_pad = std::max(ra, rb) + 0.15f;
+            SdfCapsule3f sc{};
+            sc.ax = lx0;
+            sc.ay = ly0;
+            sc.az = lz0;
+            sc.bx = std::clamp(lx1, 1.5f, kChunkM - 1.5f);
+            sc.by = std::clamp(ly1, 1.5f, kChunkM - 1.5f);
+            sc.bz = std::clamp(lz1, 1.5f, kChunkM - 1.5f);
+            sc.ra = ra;
+            sc.rb = rb;
+            sc.has_floor = false;
+            sc.is_arch_vault = false;
+            sc.bounds =
+                Aabb3f{std::min(sc.ax, sc.bx) - r_pad, std::min(sc.ay, sc.by) - r_pad, std::min(sc.az, sc.bz) - r_pad,
+                       std::max(sc.ax, sc.bx) + r_pad, std::max(sc.ay, sc.by) + r_pad, std::max(sc.az, sc.bz) + r_pad};
+            plan->solid_speleothems.push_back(sc);
+        }
+    }
+
     plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
     plan->expanded_bounds_mm =
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
@@ -1272,6 +1306,8 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
             w.V.chunks[c] = sit->second->clone();
+        } else if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
+            w.V.chunks[c] = cit->second->clone();
         }
     }
 

@@ -3184,6 +3184,23 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         segs.push_back(std::move(s));
     }
 
+    // 3d. DeltaArchive ("SBK3") for compacted SparseChunkVolume bricks (§7.1)
+    for (const auto& [cc, vol] : w.V.chunks) {
+        if (!vol || vol->compaction_count() == 0u) continue;
+        std::array<std::uint8_t, 24> scope_buf{};
+        encode_u64_le(scope_buf.data() + 0, static_cast<std::uint64_t>(cc.x));
+        encode_u64_le(scope_buf.data() + 8, static_cast<std::uint64_t>(cc.y));
+        encode_u64_le(scope_buf.data() + 16, static_cast<std::uint64_t>(cc.z));
+        SegmentWriteSpec s{};
+        s.segment_type = SegmentTypeV2::DeltaArchive;
+        s.scope_id = derive_stable_id(w.Omega.world_key, "DELTA_BRICK_CHUNK", scope_buf, 0u);
+        s.logical_sequence = lseq;
+        s.state_class = world::StateClass::Irreversible;
+        s.codec = (header_.container_version == kContainerVersionV3) ? CodecIdV2::ZstdFrame : CodecIdV2::FramedLzBlock;
+        s.raw_payload = vol->serialize_compacted_bricks(cc);
+        segs.push_back(std::move(s));
+    }
+
     // 4. Optional DerivedCache (Real Derivable Gcal/M/S cache — excluded from world_checkpoint_hash, AP5-C2)
     if (include_derivable_cache) {
         JsonValue dc = JsonValue::object();
@@ -3405,6 +3422,19 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
         w_res->flux_gate.restore_committed_ledger(std::move(*fl_res), 1u);
         if (auto upgx = tx::serialize_upgx_batch(w_res->flux_gate.committed_receipts())) {
             w_res->last_upgx_batch = std::move(*upgx);
+        }
+    }
+
+    // Hydrate compacted SBK3 DeltaArchive brick segments into World::V (§7.1)
+    for (const auto& e : directory_) {
+        if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::DeltaArchive)) continue;
+        const StableId scope = decode_stable_id_le(e.scope_id);
+        auto seg_res = read_segment(SegmentTypeV2::DeltaArchive, scope);
+        if (!seg_res) return std::unexpected(seg_res.error());
+        if (seg_res->size() >= 4u && std::memcmp(seg_res->data(), "SBK3", 4u) == 0) {
+            auto vol_res = geometry::SparseChunkVolume::deserialize_compacted_bricks(*seg_res);
+            if (!vol_res) return std::unexpected(vol_res.error());
+            w_res->V.chunks[vol_res->first] = std::move(vol_res->second);
         }
     }
     return w_res;

@@ -354,6 +354,7 @@ struct ChunkPlan {
     std::vector<SdfCapsule3f> horiz_capsules;
     std::vector<SdfCapsule3f> spiral_ramps;
     std::vector<SdfCapsule3f> vertical_shafts;
+    std::vector<SdfCapsule3f> solid_speleothems;
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
     std::uint64_t last_used_frame{0};
@@ -378,6 +379,8 @@ struct ChunkMeshEntry {
     std::array<PortalBulkheadCap, 6> frontier_caps{};
     std::int32_t stalactite_drip_tips{0};
     std::int32_t calcite_column_support_mm{0};
+    std::uint32_t hero_lod_verts{0};
+    std::uint32_t hero_lod_tris{0};
     std::uint32_t template_mask{0}; // Bitmask of canonical recipe indices 0..26 baked into this chunk mesh (AP6-D29)
     std::uint64_t last_used_frame{0};
 };
@@ -663,6 +666,15 @@ public:
     [[nodiscard]] std::uint32_t main_thread_mesh_stalls() const noexcept {
         return main_thread_mesh_stalls_.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] std::uint32_t main_thread_plan_stalls() const noexcept {
+        return main_thread_plan_stalls_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t last_commit_barrier_us() const noexcept {
+        return last_commit_barrier_us_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t max_commit_barrier_us() const noexcept {
+        return max_commit_barrier_us_.load(std::memory_order_relaxed);
+    }
 
     // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0.
     void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
@@ -734,6 +746,17 @@ public:
     [[nodiscard]] ChunkMeshEntry build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                   std::uint8_t lod = 0);
 
+    // Extracts raw terrain SurfaceNetMesh (at LOD0/1/2 or HeroLOD 256 mm) with certified brick skipping (§7.2 #1)
+    [[nodiscard]] geometry::SurfaceNetMesh
+    extract_chunk_raw_surface(ChunkCoord3D chunk, std::uint8_t lod = 0,
+                              geometry::SurfaceExtractionStats* stats_out = nullptr);
+    [[nodiscard]] geometry::SurfaceNetMesh
+    extract_hero_lod_region(ChunkCoord3D chunk, Vec3Mm local_origin_mm, int cells_per_axis = 16,
+                            geometry::SurfaceExtractionStats* stats_out = nullptr);
+
+    // Compacts a chunk's Dcal edit chain into authoritative SparseChunkVolume bricks when chain length > 64 (§7.1 #2)
+    bool compact_chunk_deltas(world::World& w, ChunkCoord3D c);
+
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
                        float vz_mps = 0.0f, bool synchronous_fill = false);
@@ -768,6 +791,7 @@ public:
                             float cam_pitch = 0.0f, const ScenePresentationOptions* pres_opts = nullptr);
 
     void set_max_cached_meshes(std::size_t max_meshes);
+    void set_cache_budgets(std::size_t max_meshes, std::size_t max_plans);
 
     // Multi-slice 2D/3D underground radar (§15.5)
     [[nodiscard]] std::vector<ChunkMapEntry> map_snapshot(int radius = 3, std::int64_t slice_dy = 0);
@@ -949,12 +973,15 @@ private:
     std::vector<render::RenderChunkMeshKey> pending_gpu_evictions_;
     bool pending_gpu_clear_all_{false};
     std::set<MeshKey> in_flight_;
+    std::set<ChunkCoord3D> in_flight_plans_;
     std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> sparse_edits_;
+    std::map<ChunkCoord3D, std::shared_ptr<const geometry::SparseChunkVolume>> certified_volumes_;
     std::map<ChunkCoord3D, std::uint64_t> chunk_edit_epoch_;
     std::map<ChunkCoord3D, std::size_t> applied_dcal_counts_;
     std::set<ChunkCoord3D> synced_speleothem_chunks_;
     std::set<ChunkCoord3D> pending_spawn_chunks_;
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
+    std::vector<ChunkCoord3D> ready_plan_queue_;
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
 
     std::atomic<std::uint64_t> frame_counter_{1};
@@ -963,6 +990,9 @@ private:
     std::atomic<std::uint64_t> evicted_meshes_{0};
     std::atomic<float> last_lod0_mesh_ms_{0.0f};
     std::atomic<std::uint32_t> main_thread_mesh_stalls_{0};
+    std::atomic<std::uint32_t> main_thread_plan_stalls_{0};
+    std::atomic<std::uint64_t> last_commit_barrier_us_{0};
+    std::atomic<std::uint64_t> max_commit_barrier_us_{0};
     std::thread::id owner_thread_id_{std::this_thread::get_id()};
     std::atomic<bool> in_async_frame_loop_{false};
     physics::CharacterBody auth_char_body_{};

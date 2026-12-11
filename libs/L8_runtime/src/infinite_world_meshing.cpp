@@ -23,12 +23,10 @@ namespace {
     return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
 }
 
-thread_local bool g_in_async_job_dispatch = false;
-
 struct ScopedAsyncJobFlag {
     bool prev;
-    ScopedAsyncJobFlag() noexcept : prev(g_in_async_job_dispatch) { g_in_async_job_dispatch = true; }
-    ~ScopedAsyncJobFlag() noexcept { g_in_async_job_dispatch = prev; }
+    ScopedAsyncJobFlag() noexcept : prev(detail::g_in_async_job_dispatch) { detail::g_in_async_job_dispatch = true; }
+    ~ScopedAsyncJobFlag() noexcept { detail::g_in_async_job_dispatch = prev; }
 };
 
 [[nodiscard]] world::streaming::StreamItemKey mesh_stream_key(ChunkCoord3D c, std::uint8_t lod) noexcept {
@@ -71,7 +69,7 @@ struct ScopedAsyncJobFlag {
 
 ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int64_t cy, std::int64_t cz,
                                                        std::uint8_t lod) {
-    if (in_async_frame_loop_.load(std::memory_order_relaxed) && !g_in_async_job_dispatch &&
+    if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&
         std::this_thread::get_id() == owner_thread_id_) {
         main_thread_mesh_stalls_.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -124,6 +122,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         std::int64_t cx{0};
         std::int64_t cy{0};
         std::int64_t cz{0};
+        bool any_edits{false};
         detail::ChunkEvalAccelerator::CellMasks scope_masks_{};
         bool has_scope_{false};
 
@@ -136,14 +135,68 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             }
         }
 
-        static float eval_no_edits(void* ctx, Vec3Mm g_mm) {
+        static bool cert_box(void* ctx, const AabbMm* box_mm, float* out_val) {
             const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
-            return c->has_scope_ ? c->accel->eval_mm_scoped(g_mm, c->scope_masks_) : c->accel->eval_mm(g_mm);
+            if (box_mm == nullptr || out_val == nullptr) return false;
+            if (c->any_edits && c->nb_edits != nullptr) {
+                const std::int64_t cx0 = floor_div(box_mm->min.x, kChunkExtentMm);
+                const std::int64_t cy0 = floor_div(box_mm->min.y, kChunkExtentMm);
+                const std::int64_t cz0 = floor_div(box_mm->min.z, kChunkExtentMm);
+                const std::int64_t cx1 = floor_div(box_mm->max.x, kChunkExtentMm);
+                const std::int64_t cy1 = floor_div(box_mm->max.y, kChunkExtentMm);
+                const std::int64_t cz1 = floor_div(box_mm->max.z, kChunkExtentMm);
+                for (std::int64_t ncz = cz0; ncz <= cz1; ++ncz) {
+                    const std::int64_t dz = ncz - c->cz;
+                    if (dz < -1 || dz > 1) continue;
+                    for (std::int64_t ncy = cy0; ncy <= cy1; ++ncy) {
+                        const std::int64_t dy = ncy - c->cy;
+                        if (dy < -1 || dy > 1) continue;
+                        for (std::int64_t ncx = cx0; ncx <= cx1; ++ncx) {
+                            const std::int64_t dx = ncx - c->cx;
+                            if (dx < -1 || dx > 1) continue;
+                            const auto& ev =
+                                (*c->nb_edits)[static_cast<std::size_t>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1))];
+                            if (!ev) continue;
+                            const Vec3Mm orig{ncx * kChunkExtentMm, ncy * kChunkExtentMm, ncz * kChunkExtentMm};
+                            const int bx0 =
+                                std::clamp(static_cast<int>(floor_div(box_mm->min.x - orig.x, 2048LL)), 0, 15);
+                            const int by0 =
+                                std::clamp(static_cast<int>(floor_div(box_mm->min.y - orig.y, 2048LL)), 0, 15);
+                            const int bz0 =
+                                std::clamp(static_cast<int>(floor_div(box_mm->min.z - orig.z, 2048LL)), 0, 15);
+                            const int bx1 =
+                                std::clamp(static_cast<int>(floor_div(box_mm->max.x - orig.x, 2048LL)), 0, 15);
+                            const int by1 =
+                                std::clamp(static_cast<int>(floor_div(box_mm->max.y - orig.y, 2048LL)), 0, 15);
+                            const int bz1 =
+                                std::clamp(static_cast<int>(floor_div(box_mm->max.z - orig.z, 2048LL)), 0, 15);
+                            for (int bz = bz0; bz <= bz1; ++bz) {
+                                for (int by = by0; by <= by1; ++by) {
+                                    for (int bx = bx0; bx <= bx1; ++bx) {
+                                        if (ev->brick_tag(bx, by, bz) != geometry::BrickTag::ProceduralImplicit) {
+                                            return false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            const auto [lo_mm, hi_mm] = c->accel->brick_interval_mm(*box_mm);
+            if (hi_mm < 0LL) {
+                *out_val = -16.384f;
+                return true;
+            }
+            if (lo_mm > 0LL) {
+                *out_val = 16.384f;
+                return true;
+            }
+            return false;
         }
 
-        static float eval_with_edits(void* ctx, Vec3Mm g_mm) {
+        static bool edit_lookup(void* ctx, Vec3Mm g_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept {
             const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
-            float d = c->has_scope_ ? c->accel->eval_mm_scoped(g_mm, c->scope_masks_) : c->accel->eval_mm(g_mm);
             const std::int64_t ncx = floor_div(g_mm.x, kChunkExtentMm);
             const std::int64_t ncy = floor_div(g_mm.y, kChunkExtentMm);
             const std::int64_t ncz = floor_div(g_mm.z, kChunkExtentMm);
@@ -155,11 +208,28 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 if (ev) {
                     const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
                                      floor_mod(g_mm.z, kChunkExtentMm)};
-                    const auto d_mm = ev->sample_mm(loc, static_cast<std::int64_t>(std::llround(d * 1000.0f)));
-                    d = static_cast<float>(d_mm) * 0.001f;
+                    const std::int64_t sampled = ev->sample_mm(loc, base_mm);
+                    if (sampled != base_mm) {
+                        *out_mm = sampled;
+                        return true;
+                    }
                 }
             }
-            return d;
+            return false;
+        }
+
+        static float eval_no_edits(void* ctx, Vec3Mm g_mm) {
+            const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
+            return c->has_scope_ ? c->accel->eval_mm_scoped(g_mm, c->scope_masks_) : c->accel->eval_mm(g_mm);
+        }
+
+        static float eval_with_edits(void* ctx, Vec3Mm g_mm) {
+            auto* c = static_cast<MeshingFieldCtx*>(ctx);
+            const detail::SdfEditEvalHook hook{&MeshingFieldCtx::edit_lookup, c};
+            if (c->has_scope_) {
+                return c->accel->eval_mm_scoped(g_mm, c->scope_masks_, hook);
+            }
+            return static_cast<float>(c->accel->eval_mm_d(g_mm, nullptr, hook) * 0.001);
         }
 
         static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float /*nx*/, float /*ny*/,
@@ -181,13 +251,26 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         }
     };
 
-    MeshingFieldCtx fctx{&accel, &nb_edits, self_plan.get(), cx, cy, cz};
+    MeshingFieldCtx fctx{&accel, &nb_edits, self_plan.get(), cx, cy, cz, any_edits};
     const geometry::SurfaceFieldRawFn raw_field_fn =
         any_edits ? &MeshingFieldCtx::eval_with_edits : &MeshingFieldCtx::eval_no_edits;
     auto field_fn = [&](Vec3Mm g_mm) -> float { return raw_field_fn(&fctx, g_mm); };
 
-    const auto sn = geometry::extract_chunk_surface(self_c, origin_mm, lod, raw_field_fn, &fctx,
-                                                    &MeshingFieldCtx::eval_mat, &fctx, &MeshingFieldCtx::set_box_scope);
+    if (lod == 0u) {
+        auto cert = std::make_shared<geometry::SparseChunkVolume>();
+        cert->certify_bricks_interval([&](const AabbMm& local_box) {
+            const AabbMm g_box{
+                Vec3Mm{origin_mm.x + local_box.min.x, origin_mm.y + local_box.min.y, origin_mm.z + local_box.min.z},
+                Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}};
+            return accel.brick_interval_mm(g_box);
+        });
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        certified_volumes_[self_c] = std::move(cert);
+    }
+
+    const auto sn =
+        geometry::extract_chunk_surface(self_c, origin_mm, lod, raw_field_fn, &fctx, &MeshingFieldCtx::eval_mat, &fctx,
+                                        &MeshingFieldCtx::set_box_scope, &MeshingFieldCtx::cert_box);
 
     ChunkMeshEntry out{};
     out.coord = self_c;
@@ -196,6 +279,20 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     out.last_used_frame = frame_counter_.load(std::memory_order_relaxed);
     out.vertices.reserve(sn.vertices.size() + (lod == 0 ? 1800u : 256u));
     out.indices = sn.indices;
+    if (lod == 0u) {
+        const Vec3Mm hero_orig{
+            origin_mm.x +
+                static_cast<std::int64_t>(std::llround(static_cast<double>(self_plan->hub_lx - 2.048f) * 1000.0)),
+            origin_mm.y +
+                static_cast<std::int64_t>(std::llround(static_cast<double>(self_plan->floor_ly - 1.024f) * 1000.0)),
+            origin_mm.z +
+                static_cast<std::int64_t>(std::llround(static_cast<double>(self_plan->hub_lz - 2.048f) * 1000.0))};
+        const auto hero_mesh =
+            geometry::extract_hero_lod_surface(self_c, hero_orig, 16, raw_field_fn, &fctx, &MeshingFieldCtx::eval_mat,
+                                               &fctx, &MeshingFieldCtx::set_box_scope, &MeshingFieldCtx::cert_box);
+        out.hero_lod_verts = static_cast<std::uint32_t>(hero_mesh.vertices.size());
+        out.hero_lod_tris = static_cast<std::uint32_t>(hero_mesh.indices.size() / 3u);
+    }
 
     const float lod_u_bias = static_cast<float>(std::min<std::uint8_t>(lod, 2u)) * 20.0f;
     for (const auto& v : sn.vertices) {
@@ -434,11 +531,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
-            const bool is_landmark_mine = ((cx == 1 && cy == 0 && cz == 0) || (cx == 2 && cy == 0 && cz == 3));
-            const bool draw_shoring =
-                is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_oak_shoring;
-            const bool draw_rails =
-                is_landmark_mine || !self_plan->has_mine_plan || self_plan->mine_plan.has_minecart_rails;
+            const bool draw_shoring = !self_plan->has_mine_plan || self_plan->mine_plan.has_oak_shoring;
+            const bool draw_rails = !self_plan->has_mine_plan || self_plan->mine_plan.has_minecart_rails;
             if (draw_shoring) {
                 for (float dz : {-4.6f, 0.0f, 4.6f}) {
                     const float z = cz_l + dz;
@@ -802,12 +896,21 @@ void InfiniteWorldStreamer::evict_lru_locked() {
         return false;
     };
 
+    auto mesh_evict_rank = [](std::uint8_t lod) noexcept -> int {
+        if (lod >= 2u) return 0;
+        if (lod == 1u) return 1;
+        return 2;
+    };
     while (meshes_.size() > max_cached_meshes_) {
         auto victim = meshes_.end();
+        int victim_rank = 3;
         for (auto it = meshes_.begin(); it != meshes_.end(); ++it) {
             if (is_protected(it->first)) continue;
-            if (victim == meshes_.end() || it->second->last_used_frame < victim->second->last_used_frame) {
+            const int rnk = mesh_evict_rank(it->first.lod);
+            if (victim == meshes_.end() || rnk < victim_rank ||
+                (rnk == victim_rank && it->second->last_used_frame < victim->second->last_used_frame)) {
                 victim = it;
+                victim_rank = rnk;
             }
         }
         if (victim == meshes_.end()) break;
@@ -931,10 +1034,24 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
     // Schedule LOD1 horizon on Low/Medium (>= 48) and LOD1 + LOD2 horizon on High/Ultra (>= 96) (D8)
     const int max_shell = (max_cached_meshes_ >= 96u) ? 3 : ((max_cached_meshes_ >= 48u) ? 2 : 1);
 
-    // 1. Commit any worker-finished meshes through StreamDirector barrier
+    // 1. Commit any worker-finished meshes & plans through StreamDirector barrier
     {
+        const std::uint64_t barrier_t0 = steady_monotonic_us();
         std::lock_guard<std::mutex> lk(cache_mtx_);
         director_.begin_frame(fnum);
+        for (const auto& pc : ready_plan_queue_) {
+            in_flight_plans_.erase(pc);
+            const auto skey =
+                world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, StableId{}, pc, 0u};
+            const std::int64_t r = std::max(
+                {std::llabs(pc.x - cur_origin.x), std::llabs(pc.y - cur_origin.y), std::llabs(pc.z - cur_origin.z)});
+            if (director_.state_of(skey) == world::streaming::StreamState::Loading) {
+                director_.mark_ready_to_commit(skey, sizeof(ChunkPlan));
+            } else {
+                director_.mark_resident(skey, sizeof(ChunkPlan), r <= 1);
+            }
+        }
+        ready_plan_queue_.clear();
         for (auto& m : ready_queue_) {
             const MeshKey mk{m->coord, m->lod};
             in_flight_.erase(mk);
@@ -953,6 +1070,12 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         ready_queue_.clear();
         (void)director_.commit_barrier();
         flush_pending_spawns_locked();
+        const std::uint64_t barrier_us = steady_monotonic_us() - barrier_t0;
+        last_commit_barrier_us_.store(barrier_us, std::memory_order_relaxed);
+        std::uint64_t prev_max = max_commit_barrier_us_.load(std::memory_order_relaxed);
+        while (barrier_us > prev_max &&
+               !max_commit_barrier_us_.compare_exchange_weak(prev_max, barrier_us, std::memory_order_relaxed)) {
+        }
     }
 
     // 2. Drive portal-aware prefetch (up to 6 chunks ahead along open portals) via StreamDirector (AP2-C17/C18)
@@ -965,12 +1088,19 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
     pq.include_megachamber_lod1 = (max_shell >= 2);
 
     auto portal_fn = [&](ChunkCoord3D c) -> world::streaming::PortalConnectivityMask {
-        const auto p = ensure_plan(c.x, c.y, c.z);
-        return world::streaming::PortalConnectivityMask{p->portal_w,  p->portal_e, p->portal_down,
-                                                        p->portal_up, p->portal_n, p->portal_s};
+        const std::int64_t gcx = c.x + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        const std::int64_t gcy = c.y + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        const std::int64_t gcz = c.z + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        const bool pw = generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz, 0).open;
+        const bool pe = generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx + 1, gcy, gcz, 0).open;
+        const bool pd = generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz, 1).open;
+        const bool pu = generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy + 1, gcz, 1).open;
+        const bool pn = generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz, 2).open;
+        const bool ps = generation::speleogenesis::compute_shared_portal_3d(world_key_, gcx, gcy, gcz + 1, 2).open;
+        return world::streaming::PortalConnectivityMask{pw, pe, pd, pu, pn, ps};
     };
 
-    // Pre-warm plans along portal chain up to 6 chunks ahead without holding cache_mtx_ (zero deadlock risk)
+    // Query velocity-path portals via boundary-keyed compute_shared_portal_3d (zero main-thread ChunkPlan stalls)
     const float spd = std::sqrt(vx_mps * vx_mps + vy_mps * vy_mps + vz_mps * vz_mps);
     std::map<ChunkCoord3D, world::streaming::PortalConnectivityMask> portal_snap;
     if (spd > 0.25f) {
@@ -1003,11 +1133,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
     auto snap_portal_fn = [&](ChunkCoord3D c) -> world::streaming::PortalConnectivityMask {
         if (auto it = portal_snap.find(c); it != portal_snap.end()) return it->second;
-        if (auto pit = plans_.find(c); pit != plans_.end() && pit->second) {
-            const auto& p = *pit->second;
-            return {p.portal_w, p.portal_e, p.portal_down, p.portal_up, p.portal_n, p.portal_s};
-        }
-        return {};
+        return portal_fn(c);
     };
 
     if (synchronous_fill) {
@@ -1042,7 +1168,6 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                     for (int dx_i = -max_shell; dx_i <= max_shell; ++dx_i) {
                         const int r = std::max({std::abs(dx_i), std::abs(dy_i), std::abs(dz_i)});
                         const std::uint8_t req_lod = (r <= 1) ? 0u : ((r == 2) ? 1u : 2u);
-                        if (req_lod == 2u && std::abs(dy_i) > 2) continue;
                         const ChunkCoord3D c{cur_origin.x + dx_i, cur_origin.y + dy_i, cur_origin.z + dz_i};
                         const MeshKey mk{c, req_lod};
                         if (meshes_.find(mk) == meshes_.end() && !in_flight_.count(mk)) {
@@ -1105,14 +1230,19 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 }
             }
 
-            // Pop queued work from StreamDirector: plans are warmed lightly; up to 12 meshes go to worker threads
+            // Pop queued work from StreamDirector: missing plans & meshes dispatch off main thread
             for (int iter = 0; iter < 6 && meshes_to_dispatch.size() < 12u; ++iter) {
-                const auto popped = director_.pop_queued(24u);
+                const std::size_t rem_meshes = 12u - meshes_to_dispatch.size();
+                const auto popped = director_.pop_queued(rem_meshes);
                 if (popped.empty()) break;
                 for (const auto& sk : popped) {
                     if (sk.kind == world::streaming::StreamableKind::ChunkPlan) {
-                        plans_to_warm.push_back(sk.chunk);
-                        director_.mark_ready_to_commit(sk, sizeof(ChunkPlan));
+                        if (plans_.count(sk.chunk)) {
+                            director_.mark_ready_to_commit(sk, sizeof(ChunkPlan));
+                        } else if (!in_flight_plans_.count(sk.chunk)) {
+                            in_flight_plans_.insert(sk.chunk);
+                            plans_to_warm.push_back(sk.chunk);
+                        }
                     } else if (sk.kind == world::streaming::StreamableKind::ChunkMeshLod0 ||
                                sk.kind == world::streaming::StreamableKind::ChunkMeshLod1 ||
                                sk.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
@@ -1130,7 +1260,21 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
         }
 
         for (const auto& pc : plans_to_warm) {
-            (void)ensure_plan(pc.x, pc.y, pc.z);
+            jobs_.enqueue([this, pc, tok]() {
+                ScopedAsyncJobFlag async_guard;
+                if (tok && tok->stop_requested()) {
+                    std::lock_guard<std::mutex> lk(cache_mtx_);
+                    in_flight_plans_.erase(pc);
+                    return;
+                }
+                (void)ensure_plan(pc.x, pc.y, pc.z);
+                std::lock_guard<std::mutex> lk(cache_mtx_);
+                if (tok && tok->stop_requested()) {
+                    in_flight_plans_.erase(pc);
+                    return;
+                }
+                ready_plan_queue_.push_back(pc);
+            });
         }
 
         for (const auto& mk : meshes_to_dispatch) {
@@ -1185,6 +1329,13 @@ void InfiniteWorldStreamer::flush_streaming() {
     jobs_.wait_idle();
     std::lock_guard<std::mutex> lk(cache_mtx_);
     in_flight_.clear();
+    in_flight_plans_.clear();
+    for (const auto& pc : ready_plan_queue_) {
+        const auto skey =
+            world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, StableId{}, pc, 0u};
+        director_.mark_resident(skey, sizeof(ChunkPlan), true);
+    }
+    ready_plan_queue_.clear();
     for (auto& m : ready_queue_) {
         const std::uint64_t cur_ep = combined_27_epoch(chunk_edit_epoch_, m->coord);
         if (m->edit_epoch == cur_ep) {
@@ -1514,7 +1665,7 @@ void InfiniteWorldStreamer::apply_chunk_edit(ChunkCoord3D c, const geometry::Sdf
                                   origin_mm.z + kChunkExtentMm + 256LL}});
                 next_vol->apply_edit(translated, [&](Vec3Mm local_mm) -> std::int64_t {
                     const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
-                    return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d(g_mm)));
+                    return static_cast<std::int64_t>(std::llround(edit_accel.eval_mm_d_impl<false>(g_mm)));
                 });
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 sparse_edits_[ec] = std::move(next_vol);
@@ -1578,6 +1729,12 @@ void InfiniteWorldStreamer::sync_world_edits_from_dcal(const world::World& w, bo
                 cleared.push_back(cc);
             }
             sparse_edits_.clear();
+            for (const auto& [vcc, vvol] : w.V.chunks) {
+                if (vvol && vvol->compaction_count() > 0u) {
+                    sparse_edits_[vcc] = vvol->clone();
+                    ++chunk_edit_epoch_[vcc];
+                }
+            }
             applied_dcal_counts_.clear();
             synced_speleothem_chunks_.clear();
             pending_gpu_clear_all_ = true;
@@ -1909,6 +2066,287 @@ Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh) {
     for (const auto idx : mesh.indices)
         append_u32_le(buf, idx);
     return blake3_hash(buf);
+}
+
+geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkCoord3D chunk, std::uint8_t lod,
+                                                                          geometry::SurfaceExtractionStats* stats_out) {
+    const auto nb = gather_neighbors_3x3x3(chunk.x, chunk.y, chunk.z);
+    const auto& self_plan = nb[13];
+    const Vec3Mm origin_mm{chunk.x * kChunkExtentMm, chunk.y * kChunkExtentMm, chunk.z * kChunkExtentMm};
+    const std::int64_t delta_mm = (lod == 0u) ? 1024LL : ((lod == 1u) ? 2048LL : 4096LL);
+    const std::int64_t halo_mm = delta_mm * 3LL;
+    const AabbMm domain_mm{Vec3Mm{origin_mm.x - halo_mm, origin_mm.y - halo_mm, origin_mm.z - halo_mm},
+                           Vec3Mm{origin_mm.x + kChunkExtentMm + halo_mm, origin_mm.y + kChunkExtentMm + halo_mm,
+                                  origin_mm.z + kChunkExtentMm + halo_mm}};
+    ChunkEvalAccelerator accel;
+    accel.build(world_key_, macro_shift_, nb, domain_mm);
+
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> nb_edits{};
+    bool any_edits = false;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        int ei = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
+                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
+                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                        any_edits = true;
+                    }
+                    ++ei;
+                }
+            }
+        }
+    }
+
+    struct RawFieldCtx {
+        const detail::ChunkEvalAccelerator* accel;
+        const std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27>* nb_edits;
+        const ChunkPlan* self_plan;
+        ChunkCoord3D c;
+        bool any_edits;
+        detail::ChunkEvalAccelerator::CellMasks scope_masks{};
+        bool has_scope{false};
+
+        static void set_box_scope(void* ctx, const AabbMm* box_mm) {
+            auto* r = static_cast<RawFieldCtx*>(ctx);
+            r->has_scope = (box_mm != nullptr) && r->accel->build_box_masks(*box_mm, r->scope_masks);
+        }
+        static bool cert_box(void* ctx, const AabbMm* box_mm, float* out_val) {
+            const auto* r = static_cast<const RawFieldCtx*>(ctx);
+            if (box_mm == nullptr || out_val == nullptr) return false;
+            if (r->any_edits) {
+                const std::int64_t cx0 = floor_div(box_mm->min.x, kChunkExtentMm);
+                const std::int64_t cy0 = floor_div(box_mm->min.y, kChunkExtentMm);
+                const std::int64_t cz0 = floor_div(box_mm->min.z, kChunkExtentMm);
+                const std::int64_t cx1 = floor_div(box_mm->max.x, kChunkExtentMm);
+                const std::int64_t cy1 = floor_div(box_mm->max.y, kChunkExtentMm);
+                const std::int64_t cz1 = floor_div(box_mm->max.z, kChunkExtentMm);
+                for (std::int64_t ncz = cz0; ncz <= cz1; ++ncz) {
+                    const std::int64_t dz = ncz - r->c.z;
+                    if (dz < -1 || dz > 1) continue;
+                    for (std::int64_t ncy = cy0; ncy <= cy1; ++ncy) {
+                        const std::int64_t dy = ncy - r->c.y;
+                        if (dy < -1 || dy > 1) continue;
+                        for (std::int64_t ncx = cx0; ncx <= cx1; ++ncx) {
+                            const std::int64_t dx = ncx - r->c.x;
+                            if (dx < -1 || dx > 1) continue;
+                            if ((*r->nb_edits)[static_cast<std::size_t>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1))]) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+            const auto [lo_mm, hi_mm] = r->accel->brick_interval_mm(*box_mm);
+            if (hi_mm < 0LL) {
+                *out_val = -16.384f;
+                return true;
+            }
+            if (lo_mm > 0LL) {
+                *out_val = 16.384f;
+                return true;
+            }
+            return false;
+        }
+        static bool edit_lookup(void* ctx, Vec3Mm g_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept {
+            const auto* r = static_cast<const RawFieldCtx*>(ctx);
+            const std::int64_t dx = floor_div(g_mm.x, kChunkExtentMm) - r->c.x;
+            const std::int64_t dy = floor_div(g_mm.y, kChunkExtentMm) - r->c.y;
+            const std::int64_t dz = floor_div(g_mm.z, kChunkExtentMm) - r->c.z;
+            if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1 && dz >= -1 && dz <= 1) {
+                const auto& ev = (*r->nb_edits)[static_cast<std::size_t>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1))];
+                if (ev) {
+                    const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
+                                     floor_mod(g_mm.z, kChunkExtentMm)};
+                    const std::int64_t sampled = ev->sample_mm(loc, base_mm);
+                    if (sampled != base_mm) {
+                        *out_mm = sampled;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        static float eval(void* ctx, Vec3Mm g_mm) {
+            auto* r = static_cast<RawFieldCtx*>(ctx);
+            const detail::SdfEditEvalHook hook =
+                r->any_edits ? detail::SdfEditEvalHook{&RawFieldCtx::edit_lookup, r} : detail::SdfEditEvalHook{};
+            if (r->has_scope) return r->accel->eval_mm_scoped(g_mm, r->scope_masks, hook);
+            return static_cast<float>(r->accel->eval_mm_d(g_mm, nullptr, hook) * 0.001);
+        }
+        static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float, float, float) {
+            const auto* r = static_cast<const RawFieldCtx*>(ctx);
+            geometry::SurfaceMaterialSample ms{};
+            ms.mat_id = r->accel->uniform_mat ? r->accel->single_mat_id : r->accel->eval_mat_id_only(g_mm);
+            ms.r = r->self_plan->rock_r;
+            ms.g = r->self_plan->rock_g;
+            ms.b = r->self_plan->rock_b;
+            ms.a = r->self_plan->rock_wet;
+            return ms;
+        }
+    };
+
+    RawFieldCtx fctx{&accel, &nb_edits, self_plan.get(), chunk, any_edits};
+    return geometry::extract_chunk_surface(chunk, origin_mm, lod, &RawFieldCtx::eval, &fctx, &RawFieldCtx::eval_mat,
+                                           &fctx, &RawFieldCtx::set_box_scope, &RawFieldCtx::cert_box, stats_out);
+}
+
+geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoord3D chunk, Vec3Mm local_origin_mm,
+                                                                        int cells_per_axis,
+                                                                        geometry::SurfaceExtractionStats* stats_out) {
+    const auto nb = gather_neighbors_3x3x3(chunk.x, chunk.y, chunk.z);
+    const auto& self_plan = nb[13];
+    const Vec3Mm chunk_origin_mm{chunk.x * kChunkExtentMm, chunk.y * kChunkExtentMm, chunk.z * kChunkExtentMm};
+    const Vec3Mm region_origin_mm{chunk_origin_mm.x + local_origin_mm.x, chunk_origin_mm.y + local_origin_mm.y,
+                                  chunk_origin_mm.z + local_origin_mm.z};
+    const std::int64_t span_mm = static_cast<std::int64_t>(std::max(1, cells_per_axis)) * geometry::kHeroLodCellMm;
+    const std::int64_t halo_mm = geometry::kHeroLodCellMm * 3LL;
+    const AabbMm domain_mm{
+        Vec3Mm{region_origin_mm.x - halo_mm, region_origin_mm.y - halo_mm, region_origin_mm.z - halo_mm},
+        Vec3Mm{region_origin_mm.x + span_mm + halo_mm, region_origin_mm.y + span_mm + halo_mm,
+               region_origin_mm.z + span_mm + halo_mm}};
+    ChunkEvalAccelerator accel;
+    accel.build(world_key_, macro_shift_, nb, domain_mm);
+
+    std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27> nb_edits{};
+    bool any_edits = false;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        int ei = 0;
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    const ChunkCoord3D nc{chunk.x + dx, chunk.y + dy, chunk.z + dz};
+                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
+                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                        any_edits = true;
+                    }
+                    ++ei;
+                }
+            }
+        }
+    }
+
+    struct HeroFieldCtx {
+        const detail::ChunkEvalAccelerator* accel;
+        const std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27>* nb_edits;
+        const ChunkPlan* self_plan;
+        ChunkCoord3D c;
+        bool any_edits;
+
+        static bool cert_box(void* ctx, const AabbMm* box_mm, float* out_val) {
+            const auto* h = static_cast<const HeroFieldCtx*>(ctx);
+            if (box_mm == nullptr || out_val == nullptr || h->any_edits) return false;
+            const auto [lo_mm, hi_mm] = h->accel->brick_interval_mm(*box_mm);
+            if (hi_mm < 0LL) {
+                *out_val = -16.384f;
+                return true;
+            }
+            if (lo_mm > 0LL) {
+                *out_val = 16.384f;
+                return true;
+            }
+            return false;
+        }
+        static bool edit_lookup(void* ctx, Vec3Mm g_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept {
+            const auto* h = static_cast<const HeroFieldCtx*>(ctx);
+            const std::int64_t dx = floor_div(g_mm.x, kChunkExtentMm) - h->c.x;
+            const std::int64_t dy = floor_div(g_mm.y, kChunkExtentMm) - h->c.y;
+            const std::int64_t dz = floor_div(g_mm.z, kChunkExtentMm) - h->c.z;
+            if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1 && dz >= -1 && dz <= 1) {
+                const auto& ev = (*h->nb_edits)[static_cast<std::size_t>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1))];
+                if (ev) {
+                    const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
+                                     floor_mod(g_mm.z, kChunkExtentMm)};
+                    const std::int64_t sampled = ev->sample_mm(loc, base_mm);
+                    if (sampled != base_mm) {
+                        *out_mm = sampled;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        static float eval(void* ctx, Vec3Mm g_mm) {
+            auto* h = static_cast<HeroFieldCtx*>(ctx);
+            const detail::SdfEditEvalHook hook =
+                h->any_edits ? detail::SdfEditEvalHook{&HeroFieldCtx::edit_lookup, h} : detail::SdfEditEvalHook{};
+            return static_cast<float>(h->accel->eval_mm_d(g_mm, nullptr, hook) * 0.001);
+        }
+        static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float, float, float) {
+            const auto* h = static_cast<const HeroFieldCtx*>(ctx);
+            geometry::SurfaceMaterialSample ms{};
+            ms.mat_id = h->accel->uniform_mat ? h->accel->single_mat_id : h->accel->eval_mat_id_only(g_mm);
+            ms.r = h->self_plan->rock_r;
+            ms.g = h->self_plan->rock_g;
+            ms.b = h->self_plan->rock_b;
+            ms.a = h->self_plan->rock_wet;
+            return ms;
+        }
+    };
+
+    HeroFieldCtx fctx{&accel, &nb_edits, self_plan.get(), chunk, any_edits};
+    return geometry::extract_hero_lod_surface(chunk, region_origin_mm, cells_per_axis, &HeroFieldCtx::eval, &fctx,
+                                              &HeroFieldCtx::eval_mat, &fctx, nullptr, &HeroFieldCtx::cert_box,
+                                              stats_out);
+}
+
+bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c) {
+    auto it = w.Dcal.sdf_edits.find(c);
+    if (it == w.Dcal.sdf_edits.end() || it->second.size() <= geometry::kMaxDeltaChainLength) {
+        return false;
+    }
+    const auto nb = gather_neighbors_3x3x3(c.x, c.y, c.z);
+    const Vec3Mm origin_mm{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
+    ChunkEvalAccelerator accel;
+    accel.build(world_key_, macro_shift_, nb,
+                AabbMm{Vec3Mm{origin_mm.x - 256LL, origin_mm.y - 256LL, origin_mm.z - 256LL},
+                       Vec3Mm{origin_mm.x + kChunkExtentMm + 256LL, origin_mm.y + kChunkExtentMm + 256LL,
+                              origin_mm.z + kChunkExtentMm + 256LL}});
+
+    std::shared_ptr<geometry::SparseChunkVolume> vol;
+    if (auto vit = w.V.chunks.find(c); vit != w.V.chunks.end() && vit->second) {
+        vol = vit->second->clone();
+    } else {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
+            vol = sit->second->clone();
+        }
+    }
+    if (!vol) {
+        vol = std::make_shared<geometry::SparseChunkVolume>();
+        vol->certify_bricks_interval([&](const AabbMm& local_box) {
+            return accel.brick_interval_mm(AabbMm{
+                Vec3Mm{origin_mm.x + local_box.min.x, origin_mm.y + local_box.min.y, origin_mm.z + local_box.min.z},
+                Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}});
+        });
+    }
+    auto base_eval = [&](Vec3Mm local_mm) -> std::int64_t {
+        const Vec3Mm g_mm{origin_mm.x + local_mm.x, origin_mm.y + local_mm.y, origin_mm.z + local_mm.z};
+        return static_cast<std::int64_t>(std::llround(accel.eval_mm_d_impl<false>(g_mm)));
+    };
+    for (const auto& delta : it->second) {
+        vol->apply_edit(delta, base_eval);
+    }
+    vol->compact_delta_chain();
+    it->second.clear();
+    w.V.chunks[c] = vol->clone();
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        sparse_edits_[c] = std::move(vol);
+        applied_dcal_counts_[c] = 0u;
+        ++chunk_edit_epoch_[c];
+        for (std::uint8_t lod = 0u; lod < 3u; ++lod) {
+            if (meshes_.erase(MeshKey{c, lod}) > 0u && !pending_gpu_clear_all_) {
+                pending_gpu_evictions_.push_back(
+                    render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z, c.x, c.y, c.z, lod});
+            }
+            director_.invalidate(mesh_stream_key(c, lod));
+        }
+    }
+    return true;
 }
 
 WorldGeometryHashReport hash_canonical_world_geometry(const Seed128& seed) {

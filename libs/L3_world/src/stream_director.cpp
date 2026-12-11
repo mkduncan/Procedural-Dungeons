@@ -1,7 +1,10 @@
 #include "islwe/world/stream_director.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <queue>
+#include <set>
 
 namespace islwe::world::streaming {
 
@@ -109,24 +112,62 @@ StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
         }
     }
 
-    // Outer 5x5x5 horizon shell at LOD1 when megachamber sightlines enabled (§7.4)
+    // Outer 5x5x5 horizon shell at LOD1 filtered by open-portal sightlines when portal_fn is provided (§7.4 #1)
     if (query.include_megachamber_lod1) {
-        for (std::int64_t dz = -2; dz <= 2; ++dz) {
-            for (std::int64_t dy = -2; dy <= 2; ++dy) {
-                for (std::int64_t dx = -2; dx <= 2; ++dx) {
-                    if (std::abs(dx) <= 1 && std::abs(dy) <= 1 && std::abs(dz) <= 1) continue;
-                    const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy,
-                                         query.origin_chunk.z + dz};
-                    queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod1, StableId{}, c, 1}, false);
+        if (portal_fn) {
+            std::set<ChunkCoord3D> visited;
+            std::set<ChunkCoord3D> sightline_lod1;
+            std::queue<std::pair<ChunkCoord3D, int>> bfs;
+            visited.insert(query.origin_chunk);
+            bfs.emplace(query.origin_chunk, 0);
+            while (!bfs.empty()) {
+                const auto [cur, depth] = bfs.front();
+                bfs.pop();
+                if (depth >= 4) continue;
+                const PortalConnectivityMask pm = portal_fn(cur);
+                const std::array<std::pair<ChunkCoord3D, bool>, 6> nbrs = {{
+                    {{cur.x - 1, cur.y, cur.z}, pm.west},
+                    {{cur.x + 1, cur.y, cur.z}, pm.east},
+                    {{cur.x, cur.y - 1, cur.z}, pm.down},
+                    {{cur.x, cur.y + 1, cur.z}, pm.up},
+                    {{cur.x, cur.y, cur.z - 1}, pm.north},
+                    {{cur.x, cur.y, cur.z + 1}, pm.south},
+                }};
+                for (const auto& [nc, open] : nbrs) {
+                    if (!open) continue;
+                    const std::int64_t adx = std::llabs(nc.x - query.origin_chunk.x);
+                    const std::int64_t ady = std::llabs(nc.y - query.origin_chunk.y);
+                    const std::int64_t adz = std::llabs(nc.z - query.origin_chunk.z);
+                    const std::int64_t r = std::max({adx, ady, adz});
+                    if (r > 2) continue;
+                    if (!visited.insert(nc).second) continue;
+                    if (r == 2) {
+                        sightline_lod1.insert(nc);
+                    }
+                    bfs.emplace(nc, depth + 1);
+                }
+            }
+            for (const auto& c : sightline_lod1) {
+                queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod1, StableId{}, c, 1}, false);
+            }
+        } else {
+            for (std::int64_t dz = -2; dz <= 2; ++dz) {
+                for (std::int64_t dy = -2; dy <= 2; ++dy) {
+                    for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                        if (std::abs(dx) <= 1 && std::abs(dy) <= 1 && std::abs(dz) <= 1) continue;
+                        const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy,
+                                             query.origin_chunk.z + dz};
+                        queue_if_new(StreamItemKey{StreamableKind::ChunkMeshLod1, StableId{}, c, 1}, false);
+                    }
                 }
             }
         }
     }
 
-    // Outer 7x7x5 horizon shell at LOD2 when mesh cache budget permits
+    // Far 7x7x7 horizon shell at LOD2 (§7.4 #1)
     if (include_lod2_shell) {
         for (std::int64_t dz = -3; dz <= 3; ++dz) {
-            for (std::int64_t dy = -2; dy <= 2; ++dy) {
+            for (std::int64_t dy = -3; dy <= 3; ++dy) {
                 for (std::int64_t dx = -3; dx <= 3; ++dx) {
                     if (std::abs(dx) <= 2 && std::abs(dy) <= 2 && std::abs(dz) <= 2) continue;
                     const ChunkCoord3D c{query.origin_chunk.x + dx, query.origin_chunk.y + dy,
@@ -188,37 +229,58 @@ StreamDirector::prefetch_portal_aware(const PrefetchQuery& query,
             }
         }
     }
+    // Evict stale unstarted Queued slots from earlier frames so moving across chunks doesn't starve current LOD1/LOD2
+    for (auto& [k, slot] : slots_) {
+        (void)k;
+        if (slot.state == StreamState::Queued && slot.last_touch_frame < frame_) {
+            slot.state = StreamState::Unloaded;
+            slot.pinned = false;
+        }
+    }
+
     return newly_queued;
 }
 
 std::vector<StreamItemKey> StreamDirector::evict_to_budget() {
     std::vector<StreamItemKey> evicted;
 
+    auto mesh_evict_rank = [](StreamableKind k) noexcept -> int {
+        if (k == StreamableKind::ChunkMeshLod2) return 0;
+        if (k == StreamableKind::ChunkMeshLod1) return 1;
+        return 2;
+    };
+
     auto evict_kind = [&](auto predicate, std::size_t budget) {
-        std::vector<std::pair<std::uint64_t, StreamItemKey>> candidates;
+        struct Cand {
+            int rank;
+            std::uint64_t touch;
+            StreamItemKey key;
+        };
+        std::vector<Cand> candidates;
         std::size_t resident = 0;
         for (const auto& [k, slot] : slots_) {
             if (!predicate(k.kind)) continue;
             if (slot.state == StreamState::Resident) {
                 ++resident;
                 if (!slot.pinned) {
-                    candidates.emplace_back(slot.last_touch_frame, k);
+                    candidates.push_back(Cand{mesh_evict_rank(k.kind), slot.last_touch_frame, k});
                 }
             }
         }
         if (resident <= budget) return;
-        std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-            if (a.first != b.first) return a.first < b.first;
-            return a.second < b.second;
+        std::sort(candidates.begin(), candidates.end(), [](const Cand& a, const Cand& b) {
+            if (a.rank != b.rank) return a.rank < b.rank;
+            if (a.touch != b.touch) return a.touch < b.touch;
+            return a.key < b.key;
         });
         std::size_t to_evict = resident - budget;
-        for (const auto& [ts, k] : candidates) {
+        for (const auto& cand : candidates) {
             if (to_evict == 0) break;
-            auto it = slots_.find(k);
+            auto it = slots_.find(cand.key);
             if (it != slots_.end()) {
                 it->second.state = StreamState::Unloaded;
                 it->second.bytes_used = 0;
-                evicted.push_back(k);
+                evicted.push_back(cand.key);
                 ++total_evictions_;
                 --to_evict;
             }
