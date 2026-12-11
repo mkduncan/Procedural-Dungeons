@@ -854,7 +854,7 @@ void gate_1_crypto_math_config() {
             CHECK(a3.output_width == 3840u && a3.output_height == 2160u && a3.target_hz == 30u);
             CHECK(a4.output_width == 3840u && a4.target_hz == 0u);
 
-            const SpecAmbiguity amb{"ISLWE-MONO-SPEC-3.0 (version 3.0.5)",
+            const SpecAmbiguity amb{"ISLWE-MONO-SPEC-3.0 (version 3.0.6)",
                                     "§1.1",
                                     "Test decision",
                                     {"Option A", "Option B"},
@@ -877,7 +877,7 @@ void gate_1_crypto_math_config() {
                     std::ifstream ifs(*sb_res, std::ios::binary);
                     std::string body((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
                     CHECK(body.find("\"maturity_stage\":\"SpecificationClosed\"") != std::string::npos);
-                    CHECK(body.find("\"spec_version\":\"3.0.5\"") != std::string::npos);
+                    CHECK(body.find("\"spec_version\":\"3.0.6\"") != std::string::npos);
                     CHECK(release_support::audit_manifest_integrity(*sb_res).ok);
                 }
                 std::filesystem::remove_all(sb_dir);

@@ -225,12 +225,12 @@ A transparent summary of current physical-hardware boundaries, deferred checks, 
 ## Repository Structure & Documentation
 
 - **[`docs/VERIFICATION.md`](docs/VERIFICATION.md):** Authoritative log of CI runs, tracked local verification logs (`docs/verification_logs/`), golden-hash checks, delegated owner decisions, and outward-facing approvals.
-- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement `ISLWE-MONO-SPEC-3.0 (version 3.0.5)` conformance ledger tracking `59` spec sections, `8` gates/panels, `18` scenes (`S01`–`S18`), and `36` `ALG-*-v3` contracts, backed by [`docs/conformance/part-01.md`](docs/conformance/part-01.md)–[`part-16.md`](docs/conformance/part-16.md).
-- **[`docs/STATUS.md`](docs/STATUS.md):** 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.5)` status matrix, active verification snapshot (`118,929` assertions across `2,247` check sites), and manual physical-hardware / CI checklist.
-- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md):** Acyclic 19-target CMake library DAG (`libs/L0_core`–`libs/L7_*` + Layer 8 `libs/L8_runtime` & `islwe_debug_deck` + `apps/islwe_*`), enforced by [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake) (`§2.2`).
+- **[`docs/CONFORMANCE.md`](docs/CONFORMANCE.md):** Requirement-by-requirement `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` conformance ledger tracking `59` spec sections, `8` gates/panels, `18` scenes (`S01`–`S18`), and `36` `ALG-*-v3` contracts, backed by [`docs/conformance/part-01.md`](docs/conformance/part-01.md)–[`part-16.md`](docs/conformance/part-16.md).
+- **[`docs/STATUS.md`](docs/STATUS.md):** 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` status matrix, active verification snapshot (`118,929` assertions across `2,247` check sites), and manual physical-hardware / CI checklist.
+- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md):** Acyclic 20-target CMake library DAG (`libs/L0_core`–`libs/L7_*` incl. pure-CPU `islwe_hud_canvas` + Layer 8 `libs/L8_runtime` & `islwe_debug_deck` in `L7_tools_common` + `apps/islwe_*`), enforced by [`cmake/VerifyLayering.cmake`](cmake/VerifyLayering.cmake) (`§2.2`).
 - **[`docs/CONTROLS.md`](docs/CONTROLS.md):** First-person game, Pause/Settings/Key-Rebinding menu, accessibility flags, QA Workbench, and 3D Causal World Editor controls.
 - **[`docs/REPLAY_FORMAT.md`](docs/REPLAY_FORMAT.md):** Complete schema and verification algorithm for deterministic replays (`ISLWE-REPLAY-V3` defined in §16.1.5).
-- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.5)` mathematical, physical, cryptographic, and systems specification (`SpecificationClosed`, `§` citations & `§14.4`/`§14.5` blocks verified via `scripts/sync_spec.py`, 5 catalogs checked via `scripts/verify_doc_counts.py`).
+- **[`SPECIFICATION.md`](SPECIFICATION.md):** Full 16-part `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` mathematical, physical, cryptographic, and systems specification (`SpecificationClosed`, `§` citations & `§14.4`/`§14.5` blocks verified via `scripts/sync_spec.py`, 5 catalogs checked via `scripts/verify_doc_counts.py`).
 - **[`CONTRIBUTING.md`](CONTRIBUTING.md)** | **[`CHANGELOG.md`](CHANGELOG.md)** | **[`SECURITY.md`](SECURITY.md)**
 
 ---

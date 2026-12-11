@@ -212,7 +212,7 @@ template <typename T> using Result = std::expected<T, Error>;
 
 // Structured SpecAmbiguity STOP gate record (§1.1)
 struct SpecAmbiguity {
-    std::string spec_id{"ISLWE-MONO-SPEC-3.0 (version 3.0.5)"};
+    std::string spec_id{"ISLWE-MONO-SPEC-3.0 (version 3.0.6)"};
     std::string section_anchor;
     std::string unresolved_decision;
     std::vector<std::string> candidate_interpretations;
