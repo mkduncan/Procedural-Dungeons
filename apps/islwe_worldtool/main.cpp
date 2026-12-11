@@ -14,17 +14,19 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (args.has("help") || args.command == "help") {
-        std::cout << "islwe_worldtool " << kEngineVersion << "\n"
-                  << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact|drop-caches|migrate> "
-                     "[options]\n"
-                  << "  diff <a.islwe> <b.islwe>             Compare world container hashes and generations\n"
-                  << "  repair <world.islwe>                 Recover latest valid superblock and compact\n"
-                  << "  compact <world.islwe>                Compact append-only segments preserving checkpoint hash\n"
-                  << "  drop-caches <world.islwe>            Drop derivable cache segments preserving checkpoint hash\n"
-                  << "  migrate <v2.islwe> [out.v3.islwe]    Non-destructively migrate V2 container to V3\n"
-                  << "  seedscan [--start <u64> --count <n>] Survey procedural geology and speleogenesis across seeds\n"
-                  << "  conformance                          Audit mass balance and single-custodian invariants\n"
-                  << "  slo                                  Measure 20 Hz simulation tick budget compliance\n";
+        std::cout
+            << "islwe_worldtool " << kEngineVersion << "\n"
+            << "Usage: islwe_worldtool <conformance|slo|seedscan|diff|repair|compact|drop-caches|migrate|fork> "
+               "[options]\n"
+            << "  diff <a.islwe> <b.islwe>             Compare world container hashes, generations, and branches\n"
+            << "  repair <world.islwe>                 Recover latest valid superblock and compact\n"
+            << "  compact <world.islwe>                Compact append-only segments preserving checkpoint hash\n"
+            << "  drop-caches <world.islwe>            Drop derivable cache segments preserving checkpoint hash\n"
+            << "  migrate <v2.islwe> [out.v3.islwe]    Non-destructively migrate V2 container to V3\n"
+            << "  fork <v3.islwe> <out_fork.islwe>     Fork divergent local branch with fresh BranchId\n"
+            << "  seedscan [--start <u64> --count <n>] Survey procedural geology and speleogenesis across seeds\n"
+            << "  conformance                          Audit mass balance and single-custodian invariants\n"
+            << "  slo                                  Measure 20 Hz simulation tick budget compliance\n";
         return 0;
     }
     const std::string cmd = args.command.empty() ? "conformance" : args.command;
@@ -55,6 +57,14 @@ int main(int argc, char** argv) try {
             const std::filesystem::path dst = (args.positional.size() >= 2u) ? args.positional[1] : args.get("out");
             out = tools::migrate_world_container(src, dst);
         }
+    } else if (cmd == "fork") {
+        if (args.positional.size() < 2u) {
+            out["ok"] = false;
+            out["error"] = "usage: islwe_worldtool fork <v3.islwe> <out_fork.islwe>";
+            std::cout << out.to_canonical_json() << "\n";
+            return 2;
+        }
+        out = tools::fork_world_container(args.positional[0], args.positional[1]);
     } else if (cmd == "seedscan") {
         const auto start_r = args.try_get_i64("start", 1);
         const auto count_r = args.try_get_i64("count", 8);

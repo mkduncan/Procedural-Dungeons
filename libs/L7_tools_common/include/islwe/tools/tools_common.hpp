@@ -67,6 +67,8 @@ struct PakBuildResult {
 [[nodiscard]] JsonValue drop_world_derivable_caches(const std::filesystem::path& path);
 [[nodiscard]] JsonValue migrate_world_container(const std::filesystem::path& source_v2_path,
                                                 const std::filesystem::path& output_v3_path = {});
+[[nodiscard]] JsonValue fork_world_container(const std::filesystem::path& source_v3_path,
+                                             const std::filesystem::path& forked_v3_path);
 [[nodiscard]] JsonValue scan_seeds(std::uint64_t seed_start, std::uint32_t count);
 [[nodiscard]] JsonValue run_conformance_audit();
 [[nodiscard]] JsonValue run_slo_check();

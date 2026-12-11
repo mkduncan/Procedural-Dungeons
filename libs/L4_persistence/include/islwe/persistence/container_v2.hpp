@@ -39,6 +39,12 @@ inline constexpr std::uint32_t kFileFlagForkedBranch = 1u << 1;   // §16.1.1 bi
     return (d_v2 == std::numeric_limits<std::int16_t>::min()) ? std::int16_t{32767} : static_cast<std::int16_t>(-d_v2);
 }
 
+inline void migrate_v2_brick_samples_to_v3(std::span<std::int16_t> samples) noexcept {
+    for (auto& d : samples) {
+        d = invert_v2_sdf_sample_i16(d);
+    }
+}
+
 enum class RecordTypeV2 : std::uint16_t {
     TxBegin = 1,
     Segment = 2,
@@ -268,9 +274,10 @@ public:
 
     // Convenience: serialize/deserialize core World snapshot (WLD5 native V3; backward-compatible read of WLD3/WLD4
     // V2 saves with MigratedFromV2 flag; refuses incompatible generator_bundle_hash / legacy WLD2 unless
-    // allow_incompatible_generator=true, 1.3)
+    // allow_incompatible_generator=true, 1.3; rejects U-LAB save writes with PolicyDenied)
     Result<SuperblockPayloadV2> save_world_snapshot(const world::World& w, bool include_derivable_cache = true,
-                                                    const PlayerStateSnapshot* player_state = nullptr);
+                                                    const PlayerStateSnapshot* player_state = nullptr,
+                                                    OperatingProfile profile = OperatingProfile::ULive);
     Result<world::World> load_world_snapshot(bool allow_incompatible_generator = false) const;
     [[nodiscard]] Result<PlayerStateSnapshot> load_player_state() const;
 
@@ -311,6 +318,8 @@ private:
     friend struct MigrationAccess;
     friend Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path&, const std::filesystem::path&,
                                                     const ParserLimits&);
+    friend Result<SaveContainer> fork_local_branch(const std::filesystem::path&, const std::filesystem::path&,
+                                                   const ParserLimits&);
 };
 
 struct MigrationReport {
@@ -331,5 +340,28 @@ struct MigrationReport {
 [[nodiscard]] Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_path,
                                                        const std::filesystem::path& output_v3_path = {},
                                                        const ParserLimits& limits = {});
+
+// Direct open helper for runtime/tools: automatically runs non-destructive migrate_v2_to_v3 on V2 files (§16.1.3 #5)
+[[nodiscard]] Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::path& path,
+                                                                    const ParserLimits& limits = {},
+                                                                    RecoveryReport* report_out = nullptr,
+                                                                    std::filesystem::path* migrated_out_path = nullptr);
+
+// Local save-branch conflict detection & non-merging explicit fork (§16.1.1 ForkedBranch, §16.2)
+struct BranchConflictInfo {
+    bool same_world{false};
+    bool divergent{false};
+    WorldId world_id{};
+    BranchId primary_branch_id{};
+    BranchId incoming_branch_id{};
+    Blake3Hash primary_tx_hash{};
+    Blake3Hash incoming_tx_hash{};
+};
+
+[[nodiscard]] Result<BranchConflictInfo> detect_branch_conflict(const SaveContainer& primary,
+                                                                const SaveContainer& incoming);
+[[nodiscard]] Result<SaveContainer> fork_local_branch(const std::filesystem::path& source_v3_path,
+                                                      const std::filesystem::path& forked_v3_path,
+                                                      const ParserLimits& limits = {});
 
 } // namespace islwe::persistence

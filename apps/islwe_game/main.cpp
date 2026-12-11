@@ -359,10 +359,12 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
 }
 
 bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleStack& rules, const Seed128& seed,
-                               world::World& w, bool& loaded_existing_out, bool& has_player_state_out,
-                               persistence::PlayerStateSnapshot& player_state_out) {
+                               OperatingProfile profile, world::World& w,
+                               std::filesystem::path& resolved_world_path_out, bool& loaded_existing_out,
+                               bool& has_player_state_out, persistence::PlayerStateSnapshot& player_state_out) {
     const std::string world_path = args.get("world", "");
     const bool create_new = args.has("new");
+    resolved_world_path_out = world_path.empty() ? std::filesystem::path{} : std::filesystem::path(world_path);
     loaded_existing_out = false;
     has_player_state_out = false;
     w = world::World::create(seed, rules);
@@ -373,10 +375,14 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
             return false;
         }
         if (std::filesystem::exists(world_path)) {
-            auto sc = persistence::SaveContainer::open_existing(world_path);
+            std::filesystem::path migrated_path;
+            auto sc = persistence::open_or_migrate_world_container(world_path, ParserLimits{}, nullptr, &migrated_path);
             if (!sc) {
                 (void)game::emit_game_cli_error("failed to open world: " + sc.error().message);
                 return false;
+            }
+            if (!migrated_path.empty()) {
+                resolved_world_path_out = migrated_path;
             }
             auto loaded = sc->load_world_snapshot();
             if (!loaded) {
@@ -391,13 +397,17 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
                 has_player_state_out = true;
             }
         } else if (create_new) {
+            if (profile == OperatingProfile::ULab) {
+                (void)game::emit_game_cli_error("U-LAB operating profile cannot create/write U-LIVE saves (§1.3)");
+                return false;
+            }
             if (const auto parent = std::filesystem::path(world_path).parent_path(); !parent.empty()) {
                 std::error_code ec;
                 std::filesystem::create_directories(parent, ec);
             }
             simulation::run_world_genesis(w, rules.identity.history_years);
             auto sc = persistence::SaveContainer::create_new(world_path, w.Omega.world_id, w.Omega.master_seed);
-            if (!sc || !sc->save_world_snapshot(w, true)) {
+            if (!sc || !sc->save_world_snapshot(w, true, nullptr, profile)) {
                 (void)game::emit_game_cli_error("failed to save new world snapshot: " + world_path);
                 return false;
             }
@@ -413,6 +423,10 @@ bool load_or_create_play_world(const tools::CliArgs& args, const config::RuleSta
 
 void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer, audio::Mixer& mixer,
                        const PlaySfxBank& sfx, PlayState& st, float lp_cut) {
+    if (st.operating_profile == OperatingProfile::ULab) {
+        st.push_caption("[QUICKSAVE DENIED] U-LAB operating profile cannot write U-LIVE saves (§1.3)");
+        return;
+    }
     const ChunkCoord3D oc = streamer.origin_chunk();
     world::EntityRecord* p_ent = nullptr;
     for (auto& ent : w.E.entities) {
@@ -458,7 +472,7 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
         }
     }
     const auto ps = build_player_state_snapshot(w, streamer, st);
-    auto sb = sc->save_world_snapshot(w, true, &ps);
+    auto sb = sc->save_world_snapshot(w, true, &ps, st.operating_profile);
     if (!sb) {
         st.push_caption("[QUICKSAVE FAILED] " + sb.error().message);
         return;
@@ -474,7 +488,7 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
         }
     }
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Dialogue, sfx.crystal_chime, 0.82f, 0.0f, lp_cut);
-    st.push_caption("[QUICKSAVE F5] Transactional V2 snapshot + PlayerState saved to " +
+    st.push_caption("[QUICKSAVE F5] Transactional V3 snapshot + PlayerState saved to " +
                     st.save_file_path.filename().string() + " (gen " + std::to_string(sb->generation) + ")!");
 }
 
@@ -484,10 +498,14 @@ void execute_quickload(world::World& w, runtime::InfiniteWorldStreamer& streamer
         st.push_caption("[QUICKLOAD FAILED] No save file exists at " + st.save_file_path.string());
         return;
     }
-    auto sc = persistence::SaveContainer::open_existing(st.save_file_path);
+    std::filesystem::path migrated_path;
+    auto sc = persistence::open_or_migrate_world_container(st.save_file_path, ParserLimits{}, nullptr, &migrated_path);
     if (!sc) {
         st.push_caption("[QUICKLOAD FAILED] " + sc.error().message);
         return;
+    }
+    if (!migrated_path.empty()) {
+        st.save_file_path = migrated_path;
     }
     auto loaded = sc->load_world_snapshot();
     if (!loaded) {
@@ -522,7 +540,7 @@ void execute_quickload(world::World& w, runtime::InfiniteWorldStreamer& streamer
     }
     st.prev_acoustics_chunk = ChunkCoord3D{999999, 999999, 999999};
     mixer.play_mono(audio::BusId::Sfx, audio::VoicePriority::Sfx, sfx.crystal_chime, 0.88f, 0.0f, lp_cut);
-    st.push_caption("[QUICKLOAD F9] Restored verified V2 snapshot + PlayerState from " +
+    st.push_caption("[QUICKLOAD F9] Restored verified V3 snapshot + PlayerState from " +
                     st.save_file_path.filename().string() + "!");
 }
 
@@ -1380,7 +1398,24 @@ int run_play(const tools::CliArgs& args) {
     auto rules_res = config::resolve_rule_stack(preset, seed);
     if (!rules_res) return 2;
 
+    OperatingProfile op_profile = OperatingProfile::ULive;
+    if (args.has("profile")) {
+        const std::string prof = args.get("profile", "live");
+        if (prof == "live") {
+            op_profile = OperatingProfile::ULive;
+        } else if (prof == "bounded") {
+            op_profile = OperatingProfile::UBounded;
+        } else if (prof == "cine") {
+            op_profile = OperatingProfile::UCine;
+        } else if (prof == "lab") {
+            op_profile = OperatingProfile::ULab;
+        } else {
+            return game::emit_game_cli_error("invalid --profile (expected live|bounded|cine|lab): " + prof);
+        }
+    }
+
     PlayState st{};
+    st.operating_profile = op_profile;
     st.settings_file_path = tools::default_user_data_dir() / "settings.json";
     if (!offscreen) {
         (void)game::load_user_settings(st.settings_file_path, st.user_settings);
@@ -1409,11 +1444,12 @@ int run_play(const tools::CliArgs& args) {
     }
 
     world::World w{};
+    std::filesystem::path resolved_world_path;
     bool loaded_existing_world = false;
     bool loaded_player_state = false;
     persistence::PlayerStateSnapshot init_player_state{};
-    if (!load_or_create_play_world(args, *rules_res, seed, w, loaded_existing_world, loaded_player_state,
-                                   init_player_state))
+    if (!load_or_create_play_world(args, *rules_res, seed, st.operating_profile, w, resolved_world_path,
+                                   loaded_existing_world, loaded_player_state, init_player_state))
         return 2;
     // Always preserve session presentation preferences (quality/locale/bindings/UI scale) over loaded snapshots
     w.Omega.rules.presentation = rules_res->presentation;
@@ -1508,9 +1544,8 @@ int run_play(const tools::CliArgs& args) {
             [&](const simulation::RecordedCommand& cmd) { replay_rec.commands.push_back(cmd); });
     }
     st.prefer_natural_voice = args.has("natural-voice");
-    const std::string world_path = args.get("world", "");
-    st.save_file_path = world_path.empty() ? (tools::default_user_data_dir() / "saves" / "quicksave.islwe")
-                                           : std::filesystem::path(world_path);
+    st.save_file_path = !resolved_world_path.empty() ? resolved_world_path
+                                                     : (tools::default_user_data_dir() / "saves" / "quicksave.islwe");
 
     if (loaded_existing_world && loaded_player_state) {
         restore_player_state_snapshot(init_player_state, w, streamer, st);
@@ -1812,6 +1847,7 @@ int main(int argc, char** argv) try {
         std::cout
             << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
             << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
+            << "                  [--profile <live|bounded|cine|lab>]\n"
             << "                  [--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
                "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
             << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"

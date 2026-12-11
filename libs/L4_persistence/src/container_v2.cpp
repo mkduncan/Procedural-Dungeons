@@ -6,6 +6,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 
 #ifdef _WIN32
 #include <io.h>
@@ -262,7 +263,8 @@ inline std::array<std::uint8_t, 64> serialize_record_header(const RecordHeaderV2
     return b;
 }
 
-inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uint8_t> b) {
+inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uint8_t> b,
+                                                        std::uint32_t expected_magic = 0u) {
     if (b.size() < 64u) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record header short"});
     }
@@ -281,6 +283,10 @@ inline Result<RecordHeaderV2> deserialize_record_header(std::span<const std::uin
 
     if ((r.record_magic != kRecordMagicV2 && r.record_magic != kRecordMagicV3) || r.header_bytes != 64u) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "bad record header magic"});
+    }
+    if (expected_magic != 0u && r.record_magic != expected_magic) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "container_v2",
+                                     "record_magic does not match container version (§16.1.2)"});
     }
     const bool safe_to_skip = (r.flags & kRecordFlagSafeToSkip) != 0u;
     if (r.schema_version != 1u && r.schema_version != 3u && !safe_to_skip) {
@@ -396,7 +402,7 @@ inline Result<SuperblockPayloadV2> deserialize_superblock(std::span<const std::u
 }
 
 inline Result<std::vector<std::uint8_t>> read_file_bytes(const std::filesystem::path& path,
-                                                         std::size_t max_bytes = 536'870'912u) {
+                                                         std::uint64_t max_bytes = 536'870'912ull) {
     std::FILE* fp = open_file_binary(path, "rb");
     if (!fp) {
         return std::unexpected(Error{FailureKind::InputValidation, "container_v2", "failed to open file"});
@@ -406,10 +412,10 @@ inline Result<std::vector<std::uint8_t>> read_file_bytes(const std::filesystem::
         std::fclose(fp);
         return std::unexpected(Error{FailureKind::InternalInvariant, "container_v2", "seek/tell failed"});
     }
-    if (sz > static_cast<std::uint64_t>(max_bytes)) {
+    if (sz > max_bytes || sz > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
         std::fclose(fp);
         return std::unexpected(
-            Error{FailureKind::ParserBound, "container_v2", "container file exceeds in-memory read limit"});
+            Error{FailureKind::ParserBound, "container_v2", "container file exceeds max_file_bytes limit"});
     }
     std::vector<std::uint8_t> data(static_cast<std::size_t>(sz));
     if (!data.empty() && std::fread(data.data(), 1, data.size(), fp) != data.size()) {
@@ -427,12 +433,12 @@ struct DecodedRecord {
 };
 
 inline Result<DecodedRecord> read_and_verify_record(std::span<const std::uint8_t> file_bytes, std::uint64_t offset,
-                                                    const ParserLimits& limits) {
+                                                    const ParserLimits& limits, std::uint32_t expected_magic = 0u) {
     const std::uint64_t fsz = static_cast<std::uint64_t>(file_bytes.size());
     if (offset < 192ull || (offset & 7ull) != 0ull || offset > fsz || fsz - offset < 64ull) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "record offset invalid"});
     }
-    auto rh = deserialize_record_header(file_bytes.subspan(static_cast<std::size_t>(offset), 64u));
+    auto rh = deserialize_record_header(file_bytes.subspan(static_cast<std::size_t>(offset), 64u), expected_magic);
     if (!rh) return std::unexpected(rh.error());
     if (rh->raw_bytes > limits.max_record_raw_bytes) {
         return std::unexpected(Error{FailureKind::ParserBound, "container_v2", "record raw_bytes limit"});
@@ -588,12 +594,14 @@ struct ValidatedSuperblock {
 };
 
 inline Result<ValidatedSuperblock> validate_superblock_at(std::span<const std::uint8_t> file_bytes,
-                                                          std::uint64_t sb_offset, const ParserLimits& limits) {
-    auto sb_rec = read_and_verify_record(file_bytes, sb_offset, limits);
+                                                          std::uint64_t sb_offset, const ParserLimits& limits,
+                                                          std::uint32_t expected_magic = 0u) {
+    auto sb_rec = read_and_verify_record(file_bytes, sb_offset, limits, expected_magic);
     if (!sb_rec) return std::unexpected(sb_rec.error());
     if (sb_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "not a superblock record"});
     }
+    const std::uint32_t chain_magic = (expected_magic != 0u) ? expected_magic : sb_rec->header.record_magic;
     auto sb = deserialize_superblock(sb_rec->raw_payload);
     if (!sb) return std::unexpected(sb.error());
 
@@ -606,7 +614,7 @@ inline Result<ValidatedSuperblock> validate_superblock_at(std::span<const std::u
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "prev superblock offset invalid"});
     }
 
-    auto dir_rec = read_and_verify_record(file_bytes, sb->directory_record_offset, limits);
+    auto dir_rec = read_and_verify_record(file_bytes, sb->directory_record_offset, limits, chain_magic);
     if (!dir_rec) return std::unexpected(dir_rec.error());
     if (dir_rec->header.record_type != static_cast<std::uint16_t>(RecordTypeV2::Directory)) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "directory pointer invalid"});
@@ -622,6 +630,62 @@ inline Result<ValidatedSuperblock> validate_superblock_at(std::span<const std::u
     if (std::memcmp(chk_hash.data(), sb->world_checkpoint_hash, 32u) != 0) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "checkpoint hash mismatch"});
     }
+
+    // Validate TxCommit record precedes Directory with matching committed_tx_seq & committed_tx_hash and
+    // strictly monotonic sequence numbers (tx_seq_rec < dir_rec < sb_rec, §16.1.4)
+    auto verify_tx_commit_at = [&](std::uint64_t txc_off, std::optional<Error>& schema_err) -> bool {
+        if (txc_off < 192ull || txc_off + 64ull > sb->directory_record_offset) return false;
+        const std::uint32_t rm = decode_u32_le(file_bytes.data() + txc_off);
+        const std::uint16_t rt = decode_u16_le(file_bytes.data() + txc_off + 4u);
+        if (rt != static_cast<std::uint16_t>(RecordTypeV2::TxCommit)) return false;
+        if (rm != kRecordMagicV2 && rm != kRecordMagicV3) return false;
+        if (rm != chain_magic) {
+            auto probe = read_and_verify_record(file_bytes, txc_off, limits, 0u);
+            if (probe && probe->raw_payload.size() == 40u &&
+                decode_u64_le(probe->raw_payload.data()) == sb->committed_tx_seq) {
+                schema_err = Error{FailureKind::SchemaMismatch, "container_v2",
+                                   "TxCommit record_magic mismatches container version"};
+            }
+            return false;
+        }
+        auto txc_rec = read_and_verify_record(file_bytes, txc_off, limits, chain_magic);
+        if (!txc_rec) {
+            if (txc_rec.error().kind == FailureKind::SchemaMismatch) schema_err = txc_rec.error();
+            return false;
+        }
+        if (txc_rec->raw_payload.size() != 40u) return false;
+        if (decode_u64_le(txc_rec->raw_payload.data()) != sb->committed_tx_seq) return false;
+        if (std::memcmp(txc_rec->raw_payload.data() + 8u, sb->committed_tx_hash, 32u) != 0) return false;
+        return txc_rec->header.record_sequence < dir_rec->header.record_sequence &&
+               dir_rec->header.record_sequence < sb_rec->header.record_sequence;
+    };
+
+    std::optional<Error> txc_schema_err;
+    bool valid_tx_commit = false;
+    if (sb->directory_record_offset >= 192ull + 104ull) {
+        valid_tx_commit = verify_tx_commit_at(sb->directory_record_offset - 104ull, txc_schema_err);
+    }
+    if (!valid_tx_commit && !txc_schema_err && sb->directory_record_offset >= 192ull + 64ull) {
+        const std::uint64_t floor_off = std::max<std::uint64_t>(192ull, sb->prev_superblock_offset);
+        const std::uint64_t raw_top = sb->directory_record_offset - 64ull;
+        const std::uint64_t top_off = align8(raw_top) - ((align8(raw_top) > raw_top) ? 8ull : 0ull);
+        for (std::uint64_t off = top_off; off >= floor_off;) {
+            if (verify_tx_commit_at(off, txc_schema_err)) {
+                valid_tx_commit = true;
+                break;
+            }
+            if (txc_schema_err || off < floor_off + 8ull) break;
+            off -= 8ull;
+        }
+    }
+    if (txc_schema_err) {
+        return std::unexpected(*txc_schema_err);
+    }
+    if (!valid_tx_commit) {
+        return std::unexpected(
+            Error{FailureKind::ChecksumMismatch, "container_v2", "missing or invalid TxCommit chain record (§16.1.4)"});
+    }
+
     ValidatedSuperblock out{};
     out.sb = *sb;
     out.dir = std::move(*dir);
@@ -644,8 +708,9 @@ inline bool decode_hex_fixed(const std::string& hex, std::uint8_t* dst, std::siz
 }
 
 inline Result<DecodedRecord> verify_directory_segment(std::span<const std::uint8_t> file_bytes,
-                                                      const DirectoryEntryV2& e, const ParserLimits& limits) {
-    auto rec = read_and_verify_record(file_bytes, e.record_offset, limits);
+                                                      const DirectoryEntryV2& e, const ParserLimits& limits,
+                                                      std::uint32_t expected_magic = 0u) {
+    auto rec = read_and_verify_record(file_bytes, e.record_offset, limits, expected_magic);
     if (!rec) return std::unexpected(rec.error());
     const bool valid_seg_rec = (rec->header.record_type == static_cast<std::uint16_t>(RecordTypeV2::Segment)) ||
                                (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::EventStubArchive) &&
@@ -672,11 +737,12 @@ inline Result<DecodedRecord> verify_directory_segment(std::span<const std::uint8
 inline bool try_recover_identity_from_records(std::span<const std::uint8_t> bytes,
                                               const std::vector<DirectoryEntryV2>& dir,
                                               const SuperblockPayloadV2& best_sb, std::uint64_t best_sb_off,
-                                              const ParserLimits& limits, RecoveredIdentity& out) {
+                                              const ParserLimits& limits, std::uint32_t expected_magic,
+                                              RecoveredIdentity& out) {
     // 1. Authenticated RuleConfig segment carrying embedded container identity fields
     for (const auto& e : dir) {
         if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::RuleConfig)) continue;
-        auto rec = verify_directory_segment(bytes, e, limits);
+        auto rec = verify_directory_segment(bytes, e, limits, expected_magic);
         if (!rec) continue;
         const std::string_view sv(reinterpret_cast<const char*>(rec->raw_payload.data()), rec->raw_payload.size());
         auto parsed = parse_json(sv, limits);
@@ -701,7 +767,7 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
     // 2. Authenticated WLD3 Checkpoint segment carrying embedded identity header
     for (const auto& e : dir) {
         if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) continue;
-        auto rec = verify_directory_segment(bytes, e, limits);
+        auto rec = verify_directory_segment(bytes, e, limits, expected_magic);
         if (!rec || rec->raw_payload.size() < 4u + 16u + 16u + 32u + 32u) continue;
         const std::uint32_t ck_magic = decode_u32_le(rec->raw_payload.data());
         if (ck_magic == kWld3Magic || ck_magic == kWld4Magic || ck_magic == kWld5Magic) {
@@ -721,7 +787,7 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
             const std::uint32_t rm = (off + 64ull <= bytes.size()) ? decode_u32_le(bytes.data() + off) : 0u;
             if ((rm == kRecordMagicV2 || rm == kRecordMagicV3) &&
                 decode_u16_le(bytes.data() + off + 4u) == static_cast<std::uint16_t>(RecordTypeV2::TxBegin)) {
-                auto rec = read_and_verify_record(bytes, off, limits);
+                auto rec = read_and_verify_record(bytes, off, limits, expected_magic);
                 if (rec && rec->raw_payload.size() >= 116u) {
                     const std::uint64_t tx_seq = decode_u64_le(rec->raw_payload.data());
                     const std::uint32_t id_magic = decode_u32_le(rec->raw_payload.data() + 16u);
@@ -817,9 +883,13 @@ Blake3Hash SaveContainer::world_checkpoint_hash() const noexcept {
 
 Result<std::vector<std::uint8_t>> SaveContainer::load_backing_bytes() const {
     if (in_memory_) {
+        if (static_cast<std::uint64_t>(memory_backing_.size()) > limits_.max_file_bytes) {
+            return std::unexpected(
+                Error{FailureKind::ParserBound, "container_v2", "in-memory container exceeds max_file_bytes"});
+        }
         return memory_backing_;
     }
-    return read_file_bytes(path_);
+    return read_file_bytes(path_, limits_.max_file_bytes);
 }
 
 Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& path, WorldId world_id,
@@ -873,6 +943,10 @@ Result<SaveContainer> SaveContainer::create_new(const std::filesystem::path& pat
 
 Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_t> bytes, const ParserLimits& limits,
                                                      RecoveryReport* report_out) {
+    if (static_cast<std::uint64_t>(bytes.size()) > limits.max_file_bytes) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "container_v2", "container bytes exceed max_file_bytes"});
+    }
     if (bytes.size() < 192u) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2", "file smaller than 192B header"});
     }
@@ -890,8 +964,12 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
         return std::unexpected(hdr_res.error());
     }
 
+    const std::uint32_t hdr_magic =
+        hdr_res ? ((hdr_res->container_version == kContainerVersionV3) ? kRecordMagicV3 : kRecordMagicV2) : 0u;
+
     bool have_valid_sb = false;
     std::uint64_t max_seen_seq = 0ull;
+    std::optional<Error> first_schema_err;
 
     if (hdr_res) {
         sc.header_ = *hdr_res;
@@ -907,8 +985,14 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
 
         for (const auto& c : cands) {
             if (c.off < 192ull || c.off >= bytes.size()) continue;
-            auto val = validate_superblock_at(bytes, c.off, limits);
-            if (val && (c.gen == 0ull || val->sb.generation == c.gen)) {
+            auto val = validate_superblock_at(bytes, c.off, limits, hdr_magic);
+            if (!val) {
+                if (!first_schema_err && val.error().kind == FailureKind::SchemaMismatch) {
+                    first_schema_err = val.error();
+                }
+                continue;
+            }
+            if (c.gen == 0ull || val->sb.generation == c.gen) {
                 sc.active_sb_ = val->sb;
                 sc.directory_ = std::move(val->dir);
                 sc.active_sb_offset_ = c.off;
@@ -927,7 +1011,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     if (may_have_newer_tail_sb && bytes.size() >= 192u + 64u + 128u) {
         std::uint64_t best_gen = have_valid_sb ? sc.active_sb_.generation : 0ull;
         std::uint64_t best_off = have_valid_sb ? sc.active_sb_offset_ : 0ull;
-        std::uint32_t best_magic = kRecordMagicV3;
+        std::uint32_t best_magic = (hdr_magic != 0u) ? hdr_magic : kRecordMagicV3;
         SuperblockPayloadV2 best_sb{};
         std::vector<DirectoryEntryV2> best_dir;
         std::uint64_t best_max_seq = max_seen_seq;
@@ -938,10 +1022,12 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
             align8(bytes.size() - 64u) - ((align8(bytes.size() - 64u) > bytes.size() - 64u) ? 8ull : 0ull);
         for (std::uint64_t off = max_off; off >= stop_off;) {
             const std::uint32_t rm = decode_u32_le(bytes.data() + off);
-            if (rm == kRecordMagicV3 || rm == kRecordMagicV2) {
+            const bool magic_match =
+                (hdr_magic != 0u) ? (rm == hdr_magic) : (rm == kRecordMagicV3 || rm == kRecordMagicV2);
+            if (magic_match) {
                 const std::uint16_t rt = decode_u16_le(bytes.data() + off + 4u);
                 if (rt == static_cast<std::uint16_t>(RecordTypeV2::Superblock)) {
-                    auto val = validate_superblock_at(bytes, off, limits);
+                    auto val = validate_superblock_at(bytes, off, limits, rm);
                     if (val) {
                         max_seen_seq = std::max(max_seen_seq, val->max_record_seq);
                         if ((!have_valid_sb && !found_better) || val->sb.generation > best_gen) {
@@ -953,6 +1039,8 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                             best_max_seq = std::max(best_max_seq, val->max_record_seq);
                             found_better = true;
                         }
+                    } else if (!first_schema_err && val.error().kind == FailureKind::SchemaMismatch) {
+                        first_schema_err = val.error();
                     }
                 }
                 // Never absorb record_sequence from unvalidated tail bytes (prevents UINT64_MAX wrap, 2.22).
@@ -972,7 +1060,8 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                 const std::uint32_t rec_ver =
                     (best_magic == kRecordMagicV3) ? kContainerVersionV3 : kContainerVersionV2;
                 RecoveredIdentity id{};
-                if (try_recover_identity_from_records(bytes, sc.directory_, best_sb, best_off, limits, id)) {
+                if (try_recover_identity_from_records(bytes, sc.directory_, best_sb, best_off, limits, best_magic,
+                                                      id)) {
                     std::memcpy(sc.header_.magic, kFileMagicV2.data(), 8u);
                     sc.header_.container_version = rec_ver;
                     sc.header_.header_size = 192u;
@@ -1013,6 +1102,9 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     }
 
     if (!have_valid_sb) {
+        if (first_schema_err) {
+            return std::unexpected(*first_schema_err);
+        }
         if (seen_ver != 0u && seen_ver != kContainerVersionV2 && seen_ver != kContainerVersionV3) {
             return std::unexpected(
                 Error{FailureKind::SchemaMismatch, "container_v2",
@@ -1061,7 +1153,13 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
 
 Result<SaveContainer> SaveContainer::open_existing(const std::filesystem::path& path, const ParserLimits& limits,
                                                    RecoveryReport* report_out) {
-    auto bytes_res = read_file_bytes(path);
+    std::error_code ec;
+    const auto fsz = std::filesystem::file_size(path, ec);
+    if (!ec && fsz > limits.max_file_bytes) {
+        return std::unexpected(
+            Error{FailureKind::ParserBound, "container_v2", "container file exceeds max_file_bytes limit"});
+    }
+    auto bytes_res = read_file_bytes(path, limits.max_file_bytes);
     if (!bytes_res) return std::unexpected(bytes_res.error());
     auto sc_res = open_from_bytes(*bytes_res, limits, report_out);
     if (!sc_res) return std::unexpected(sc_res.error());
@@ -1091,6 +1189,23 @@ Result<SuperblockPayloadV2> SaveContainer::commit_transaction_impl(
     if (!identity_valid_) {
         return std::unexpected(Error{FailureKind::ChecksumMismatch, "container_v2",
                                      "world identity unrecoverable from torn header; refusing commit"});
+    }
+
+    // Enforce ParserLimits::max_tx_raw_bytes (§16.1.2) before touching disk
+    {
+        std::uint64_t tx_raw_bytes = 116ull + 40ull + 128ull + static_cast<std::uint64_t>(tombstones.size()) * 28ull;
+        if (tx_raw_bytes > limits_.max_tx_raw_bytes) {
+            return std::unexpected(
+                Error{FailureKind::ParserBound, "container_v2", "transaction metadata exceeds max_tx_raw_bytes"});
+        }
+        for (const auto& seg : segments) {
+            const std::uint64_t plen = static_cast<std::uint64_t>(seg.raw_payload.size());
+            if (plen > limits_.max_tx_raw_bytes || tx_raw_bytes > limits_.max_tx_raw_bytes - plen) {
+                return std::unexpected(
+                    Error{FailureKind::ParserBound, "container_v2", "transaction payload exceeds max_tx_raw_bytes"});
+            }
+            tx_raw_bytes += plen;
+        }
     }
 
     std::FILE* fp = open_file_binary(path_, "r+b");
@@ -1472,7 +1587,9 @@ Result<std::vector<std::uint8_t>> SaveContainer::read_segment(SegmentTypeV2 type
     }
     auto bytes_res = load_backing_bytes();
     if (!bytes_res) return std::unexpected(bytes_res.error());
-    auto rec = verify_directory_segment(*bytes_res, *target, limits_);
+    const std::uint32_t rec_magic =
+        (header_.container_version == kContainerVersionV3) ? kRecordMagicV3 : kRecordMagicV2;
+    auto rec = verify_directory_segment(*bytes_res, *target, limits_, rec_magic);
     if (!rec) return std::unexpected(rec.error());
     return rec->raw_payload;
 }
@@ -1481,15 +1598,24 @@ Result<std::vector<LoadedSegment>>
 SaveContainer::read_all_live_segments_internal(bool preserve_unknown_safe_to_skip) const {
     auto bytes_res = load_backing_bytes();
     if (!bytes_res) return std::unexpected(bytes_res.error());
+    const std::uint32_t rec_magic =
+        (header_.container_version == kContainerVersionV3) ? kRecordMagicV3 : kRecordMagicV2;
     std::vector<LoadedSegment> out;
     out.reserve(directory_.size());
+    std::uint64_t total_raw_bytes = 0ull;
     for (const auto& e : directory_) {
         if (!preserve_unknown_safe_to_skip && (e.segment_type < 1u || e.segment_type > 12u) &&
             (e.flags & kRecordFlagSafeToSkip) != 0u) {
             continue;
         }
-        auto rec = verify_directory_segment(*bytes_res, e, limits_);
+        auto rec = verify_directory_segment(*bytes_res, e, limits_, rec_magic);
         if (!rec) return std::unexpected(rec.error());
+        const std::uint64_t plen = static_cast<std::uint64_t>(rec->raw_payload.size());
+        if (plen > limits_.max_tx_raw_bytes || total_raw_bytes > limits_.max_tx_raw_bytes - plen) {
+            return std::unexpected(
+                Error{FailureKind::ParserBound, "container_v2", "live segments exceed max_tx_raw_bytes"});
+        }
+        total_raw_bytes += plen;
         out.push_back(LoadedSegment{e, std::move(rec->raw_payload)});
     }
     return out;
@@ -2981,7 +3107,12 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
 } // namespace
 
 Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::World& w, bool include_derivable_cache,
-                                                               const PlayerStateSnapshot* player_state) {
+                                                               const PlayerStateSnapshot* player_state,
+                                                               OperatingProfile profile) {
+    if (profile == OperatingProfile::ULab) {
+        return std::unexpected(Error{FailureKind::InputValidation, "PolicyDenied",
+                                     "U-LAB operating profile cannot write U-LIVE saves (§1.3)"});
+    }
     std::vector<SegmentWriteSpec> segs;
     const std::uint64_t lseq = static_cast<std::uint64_t>(std::max<std::int64_t>(1, w.Omega.now.ticks + 1));
 
@@ -3407,6 +3538,60 @@ Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_
         return std::unexpected(snap_res.error());
     }
 
+    // Migrate any V2 DeltaArchive segments (and invert BRK2 SDF sample polarity -> BRK3, §16.1.3 #5)
+    std::vector<SegmentWriteSpec> migrated_deltas;
+    for (const auto& e : v2_res->directory()) {
+        if (e.segment_type != static_cast<std::uint32_t>(SegmentTypeV2::DeltaArchive)) continue;
+        const StableId scope = decode_stable_id_le(e.scope_id);
+        auto seg_res = v2_res->read_segment(SegmentTypeV2::DeltaArchive, scope);
+        if (!seg_res) {
+            std::filesystem::remove(tmp_dst, ec);
+            return std::unexpected(seg_res.error());
+        }
+        SegmentWriteSpec ds{};
+        ds.segment_type = SegmentTypeV3::DeltaArchive;
+        ds.scope_id = scope;
+        ds.logical_sequence = e.logical_sequence;
+        ds.state_class = static_cast<world::StateClass>(e.state_class);
+        ds.flags = e.flags | kFileFlagMigratedFromV2;
+        ds.codec = CodecIdV3::ZstdFrame;
+        if (seg_res->size() >= 8u && seg_res->data()[0] == 'B' && seg_res->data()[1] == 'R' &&
+            seg_res->data()[2] == 'K' && seg_res->data()[3] == '2') {
+            const std::uint32_t count = decode_u32_le(seg_res->data() + 4u);
+            if (static_cast<std::uint64_t>(count) * 2ull + 8ull != seg_res->size()) {
+                std::filesystem::remove(tmp_dst, ec);
+                return std::unexpected(
+                    Error{FailureKind::SchemaMismatch, "migrate_v2_to_v3", "corrupt BRK2 DeltaArchive length"});
+            }
+            std::vector<std::int16_t> samples(count);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const std::uint16_t raw_u =
+                    static_cast<std::uint16_t>(decode_u16_le(seg_res->data() + 8u + static_cast<std::size_t>(i) * 2u));
+                samples[i] = static_cast<std::int16_t>(raw_u);
+            }
+            migrate_v2_brick_samples_to_v3(samples);
+            ds.raw_payload.reserve(8u + static_cast<std::size_t>(count) * 2u);
+            ds.raw_payload.push_back(static_cast<std::uint8_t>('B'));
+            ds.raw_payload.push_back(static_cast<std::uint8_t>('R'));
+            ds.raw_payload.push_back(static_cast<std::uint8_t>('K'));
+            ds.raw_payload.push_back(static_cast<std::uint8_t>('3'));
+            append_u32_le(ds.raw_payload, count);
+            for (std::int16_t s : samples) {
+                append_u16_le(ds.raw_payload, static_cast<std::uint16_t>(s));
+            }
+        } else {
+            ds.raw_payload = std::move(*seg_res);
+        }
+        migrated_deltas.push_back(std::move(ds));
+    }
+    if (!migrated_deltas.empty()) {
+        auto d_sb = v3_res->commit_transaction(migrated_deltas);
+        if (!d_sb) {
+            std::filesystem::remove(tmp_dst, ec);
+            return std::unexpected(d_sb.error());
+        }
+    }
+
     // Record immutable MigrationEpoch audit segment (§16.1.3 #5)
     JsonValue epoch = JsonValue::object();
     epoch["schema"] = "MIGE_V2_TO_V3";
@@ -3451,6 +3636,130 @@ Result<MigrationReport> migrate_v2_to_v3(const std::filesystem::path& source_v2_
     report.post_migration_checkpoint_hash = v3_res->world_checkpoint_hash();
     report.post_migration_authoritative_hash = world_res->compute_authoritative_hash();
     return report;
+}
+
+Result<SaveContainer> open_or_migrate_world_container(const std::filesystem::path& path, const ParserLimits& limits,
+                                                      RecoveryReport* report_out,
+                                                      std::filesystem::path* migrated_out_path) {
+    if (migrated_out_path) migrated_out_path->clear();
+    auto sc_res = SaveContainer::open_existing(path, limits, report_out);
+    if (!sc_res) return std::unexpected(sc_res.error());
+    if (sc_res->header().container_version == kContainerVersionV2) {
+        auto mig_res = migrate_v2_to_v3(path, {}, limits);
+        if (!mig_res) return std::unexpected(mig_res.error());
+        if (migrated_out_path) *migrated_out_path = mig_res->output_v3_path;
+        return SaveContainer::open_existing(mig_res->output_v3_path, limits, report_out);
+    }
+    return sc_res;
+}
+
+Result<BranchConflictInfo> detect_branch_conflict(const SaveContainer& primary, const SaveContainer& incoming) {
+    BranchConflictInfo info{};
+    const WorldId p_wid = decode_stable_id_le(primary.header().world_id);
+    const WorldId i_wid = decode_stable_id_le(incoming.header().world_id);
+    info.world_id = p_wid;
+    info.same_world = (p_wid == i_wid) && !p_wid.is_null();
+    std::memcpy(info.primary_tx_hash.data(), primary.active_superblock().committed_tx_hash, 32u);
+    std::memcpy(info.incoming_tx_hash.data(), incoming.active_superblock().committed_tx_hash, 32u);
+
+    if (auto pw = primary.load_world_snapshot(true)) {
+        info.primary_branch_id = pw->Omega.branch_id;
+    }
+    if (auto iw = incoming.load_world_snapshot(true)) {
+        info.incoming_branch_id = iw->Omega.branch_id;
+    }
+
+    info.divergent = info.same_world && ((info.primary_tx_hash != info.incoming_tx_hash) ||
+                                         (info.primary_branch_id != info.incoming_branch_id) ||
+                                         ((primary.header().flags & kFileFlagForkedBranch) != 0u) ||
+                                         ((incoming.header().flags & kFileFlagForkedBranch) != 0u));
+    return info;
+}
+
+Result<SaveContainer> fork_local_branch(const std::filesystem::path& source_v3_path,
+                                        const std::filesystem::path& forked_v3_path, const ParserLimits& limits) {
+    if (forked_v3_path.empty()) {
+        return std::unexpected(Error{FailureKind::InputValidation, "fork_local_branch", "empty forked output path"});
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(source_v3_path, ec)) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "fork_local_branch", "source V3 container does not exist"});
+    }
+    const std::filesystem::path src_abs = std::filesystem::weakly_canonical(source_v3_path, ec);
+    const std::filesystem::path dst_abs = std::filesystem::weakly_canonical(forked_v3_path, ec);
+    if (src_abs == dst_abs || std::filesystem::equivalent(source_v3_path, forked_v3_path, ec)) {
+        return std::unexpected(Error{FailureKind::InputValidation, "fork_local_branch",
+                                     "non-destructive branch fork refuses to overwrite source container"});
+    }
+
+    auto src_res = SaveContainer::open_existing(source_v3_path, limits);
+    if (!src_res) return std::unexpected(src_res.error());
+    if (src_res->header().container_version != kContainerVersionV3) {
+        return std::unexpected(Error{FailureKind::SchemaMismatch, "fork_local_branch", "source container must be V3"});
+    }
+
+    auto world_res = src_res->load_world_snapshot(true);
+    if (!world_res) return std::unexpected(world_res.error());
+
+    PlayerStateSnapshot ps_buf{};
+    const PlayerStateSnapshot* ps_ptr = nullptr;
+    if (auto ps_res = src_res->load_player_state()) {
+        ps_buf = *ps_res;
+        ps_ptr = &ps_buf;
+    }
+
+    const FileHeaderV2& src_hdr = src_res->header();
+    const WorldId wid = decode_stable_id_le(src_hdr.world_id);
+    Seed128 seed{};
+    std::memcpy(seed.data(), src_hdr.master_seed, 16u);
+    Blake3Hash cmh{}, gbh{};
+    std::memcpy(cmh.data(), src_hdr.content_manifest_hash, 32u);
+    std::memcpy(gbh.data(), src_hdr.generator_bundle_hash, 32u);
+
+    const WorldKey wk = derive_world_key(seed);
+    std::vector<std::uint8_t> fork_ctx;
+    fork_ctx.reserve(64u);
+    fork_ctx.insert(fork_ctx.end(), src_res->active_superblock().committed_tx_hash,
+                    src_res->active_superblock().committed_tx_hash + 32u);
+    append_u64_le(fork_ctx, src_res->active_superblock().committed_tx_seq);
+    append_stable_id_le(fork_ctx, world_res->Omega.branch_id);
+    const Blake3Hash fork_digest = blake3_hash(fork_ctx);
+    const std::uint64_t fork_ord = src_res->active_superblock().generation + 1ull;
+    const BranchId prev_branch = world_res->Omega.branch_id;
+    world_res->Omega.branch_id =
+        derive_stable_id_v3(wk, "ISLWE/BRANCH-FORK/v3", 1u, std::span<const std::uint8_t, 16>(fork_digest.data(), 16u),
+                            fork_ord, &world_res->id_registry);
+    if (world_res->Omega.branch_id == prev_branch) {
+        world_res->Omega.branch_id = derive_stable_id_v3(wk, "ISLWE/BRANCH-FORK/v3", 1u,
+                                                         std::span<const std::uint8_t, 16>(fork_digest.data(), 16u),
+                                                         fork_ord + 1ull, &world_res->id_registry);
+    }
+
+    std::filesystem::path tmp_dst = forked_v3_path;
+    tmp_dst += ".tmp";
+    std::filesystem::remove(tmp_dst, ec);
+
+    auto forked_res = SaveContainer::create_new(tmp_dst, wid, seed, cmh, gbh);
+    if (!forked_res) return std::unexpected(forked_res.error());
+
+    auto hdr_upd = forked_res->set_header_flags_and_generator(src_hdr.flags | kFileFlagForkedBranch, gbh);
+    if (!hdr_upd) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(hdr_upd.error());
+    }
+    auto snap_res = forked_res->save_world_snapshot(*world_res, false, ps_ptr, OperatingProfile::ULive);
+    if (!snap_res) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(snap_res.error());
+    }
+
+    if (!atomic_replace_file(tmp_dst, forked_v3_path)) {
+        std::filesystem::remove(tmp_dst, ec);
+        return std::unexpected(
+            Error{FailureKind::InternalInvariant, "fork_local_branch", "atomic rename to forked output failed"});
+    }
+    return SaveContainer::open_existing(forked_v3_path, limits);
 }
 
 } // namespace islwe::persistence

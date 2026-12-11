@@ -10,8 +10,8 @@
 
 namespace islwe::persistence {
 
-inline constexpr int kZstdDefaultLevel = 3;
-inline constexpr std::uint32_t kZstdMaxWindowLog = 22u; // 4 MiB bounded window (§1.4 #8)
+inline constexpr int kZstdDefaultLevel = 6;
+inline constexpr std::uint32_t kZstdMaxWindowLog = 23u; // 8 MiB bounded window (§16.1.4)
 
 [[nodiscard]] Result<std::vector<std::uint8_t>> zstd_compress(std::span<const std::uint8_t> raw,
                                                               int level = kZstdDefaultLevel);

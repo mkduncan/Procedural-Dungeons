@@ -45,6 +45,7 @@ struct PlayState {
     std::filesystem::path settings_file_path;
     UserSettings user_settings{};
     PauseMenuState pause_menu{};
+    OperatingProfile operating_profile{OperatingProfile::ULive};
     std::vector<std::string> mounted_mod_ids;
     std::string caption{"WASD Move | E Interact | H/R Hammer/Mine | K/X Breadcrumb/Beacon | 1-4 Craft/Shore | V Voice "
                         "| F5/F9 Save/Load | ESC Menu"};

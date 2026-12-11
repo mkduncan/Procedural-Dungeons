@@ -38,8 +38,9 @@ support_bundle*/
 qa_captures/
 test_out/
 
-# Allow curated documentation screenshots
+# Allow curated documentation screenshots and fuzzer seed containers
 !docs/images/*.png
+!tests/fuzz/corpus/*/*.islwe
 
 # Python bytecode caches
 __pycache__/

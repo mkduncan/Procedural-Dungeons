@@ -1821,6 +1821,218 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(loaded_ps.has_value());
             }
         }
+
+        // Part 16 / 1.3-R2 / 16.1-R1 / R2 / R4 / R5 / 16.2-R1 baseline:
+        {
+            // 1. ZstdFrame level=6, 8 MiB max windowLog=23, frame content size present, and
+            //    explicit rejection of ZSTD_CONTENTSIZE_UNKNOWN frames (§16.1.4)
+            CHECK(persistence::kZstdDefaultLevel == 6);
+            CHECK(persistence::kZstdMaxWindowLog == 23u);
+            const std::vector<std::uint8_t> z_raw(512u, 0x5Au);
+            const auto z_comp = persistence::zstd_compress(z_raw);
+            CHECK(z_comp.has_value() && z_comp->size() > 6u);
+            if (z_comp && z_comp->size() > 5u) {
+                const std::uint8_t fhd = (*z_comp)[4];
+                const bool has_fcs = ((fhd >> 6u) != 0u) || ((fhd & 0x20u) != 0u);
+                CHECK(has_fcs);
+                const auto z_back = persistence::zstd_decompress(*z_comp, z_raw.size());
+                CHECK(z_back.has_value() && *z_back == z_raw);
+            }
+            // Valid 14-byte RFC 8878 raw Zstd block frame with FHD=0x00 (no FCS => ZSTD_CONTENTSIZE_UNKNOWN)
+            const std::array<std::uint8_t, 14> z_unknown_fcs = {{
+                0x28u,
+                0xB5u,
+                0x2Fu,
+                0xFDu,
+                0x00u,
+                0x00u,
+                0x29u,
+                0x00u,
+                0x00u,
+                'h',
+                'e',
+                'l',
+                'l',
+                'o',
+            }};
+            const auto z_rej = persistence::zstd_decompress(z_unknown_fcs, 5u);
+            CHECK(!z_rej.has_value() && z_rej.error().kind == FailureKind::ChecksumMismatch);
+
+            // 2. Strict "IWR2"-in-V3 magic rejection (SchemaMismatch), TxCommit chain validation,
+            //    ParserLimits::max_file_bytes / max_tx_raw_bytes bounds, and OperatingProfile::Lab write-guard
+            const auto v3_strict_path = tmp_dir / "strict_v3.v3.islwe";
+            const Seed128 s_strict = seed128_from_u64(0x61626364ull, 6162u);
+            const auto r_strict = *config::resolve_rule_stack("default", s_strict);
+            world::World w_strict = world::World::create(s_strict, r_strict);
+            simulation::run_world_genesis(w_strict, 80u);
+            {
+                auto sc_s = persistence::SaveContainer::create_new(v3_strict_path, w_strict.Omega.world_id, s_strict);
+                CHECK(sc_s.has_value());
+                // U-LAB write-guard must refuse live save without advancing generation (1.3-R2)
+                const auto lab_err = sc_s->save_world_snapshot(w_strict, false, nullptr, OperatingProfile::ULab);
+                CHECK(!lab_err.has_value() && lab_err.error().kind == FailureKind::InputValidation &&
+                      lab_err.error().code == "PolicyDenied");
+                CHECK(sc_s->active_superblock().generation == 0ull);
+                CHECK(sc_s->save_world_snapshot(w_strict, false, nullptr, OperatingProfile::ULive).has_value());
+            }
+
+            std::ifstream fs_strict(v3_strict_path, std::ios::binary);
+            CHECK(fs_strict.good());
+            const std::vector<std::uint8_t> v3_bytes((std::istreambuf_iterator<char>(fs_strict)),
+                                                     std::istreambuf_iterator<char>());
+            CHECK(v3_bytes.size() > 192u);
+
+            // ParserLimits::max_file_bytes on open_from_bytes and open_existing (§16.1.2)
+            {
+                ParserLimits lim{};
+                lim.max_file_bytes = static_cast<std::uint64_t>(v3_bytes.size() - 1u);
+                const auto bf = persistence::SaveContainer::open_from_bytes(v3_bytes, lim);
+                CHECK(!bf.has_value() && bf.error().kind == FailureKind::ParserBound);
+                const auto ef = persistence::SaveContainer::open_existing(v3_strict_path, lim);
+                CHECK(!ef.has_value() && ef.error().kind == FailureKind::ParserBound);
+            }
+
+            // ParserLimits::max_tx_raw_bytes on read_all_live_segments and commit_transaction (§16.1.2)
+            {
+                ParserLimits lim{};
+                lim.max_tx_raw_bytes = 512ull;
+                auto sc_lim = persistence::SaveContainer::open_existing(v3_strict_path, lim);
+                CHECK(sc_lim.has_value());
+                const auto segs_lim = sc_lim->read_all_live_segments();
+                CHECK(!segs_lim.has_value() && segs_lim.error().kind == FailureKind::ParserBound);
+
+                persistence::SegmentWriteSpec big_seg{};
+                big_seg.segment_type = persistence::SegmentTypeV3::AutosaveMarker;
+                big_seg.scope_id = w_strict.Omega.world_id;
+                big_seg.logical_sequence = 99ull;
+                big_seg.state_class = world::StateClass::Irreversible;
+                big_seg.codec = persistence::CodecIdV3::None;
+                big_seg.raw_payload.assign(1024u, 0x33u);
+                const auto tx_lim = sc_lim->commit_transaction({big_seg});
+                CHECK(!tx_lim.has_value() && tx_lim.error().kind == FailureKind::ParserBound);
+            }
+
+            // "IWR2" record magic inside a V3 container must fail with SchemaMismatch (SB + Segment + TxCommit)
+            {
+                auto b_sb_iwr2 = v3_bytes;
+                const std::uint64_t sb_off = decode_u64_le(v3_bytes.data() + 0x078);
+                b_sb_iwr2[static_cast<std::size_t>(sb_off + 3u)] = '2'; // "IWR3" -> "IWR2"
+                const auto r_sb_m = persistence::SaveContainer::open_from_bytes(b_sb_iwr2);
+                CHECK(!r_sb_m.has_value() && r_sb_m.error().kind == FailureKind::SchemaMismatch);
+
+                auto b_seg_iwr2 = v3_bytes;
+                auto sc_ok = persistence::SaveContainer::open_existing(v3_strict_path);
+                CHECK(sc_ok.has_value() && !sc_ok->directory().empty());
+                if (sc_ok && !sc_ok->directory().empty()) {
+                    const std::uint64_t seg_off = sc_ok->directory()[0].record_offset;
+                    b_seg_iwr2[static_cast<std::size_t>(seg_off + 3u)] = '2';
+                    auto sc_seg = persistence::SaveContainer::open_from_bytes(b_seg_iwr2);
+                    CHECK(sc_seg.has_value());
+                    if (sc_seg) {
+                        const auto seg_rd = sc_seg->read_all_live_segments();
+                        CHECK(!seg_rd.has_value() && seg_rd.error().kind == FailureKind::SchemaMismatch);
+                    }
+                }
+
+                // Corrupted TxCommit tx_hash (even with recomputed valid record CRC & BLAKE3 prefix) rejected!
+                const std::uint64_t dir_off = decode_u64_le(v3_bytes.data() + sb_off + 64u + 0x30u);
+                CHECK(dir_off >= 192ull + 104ull);
+                const std::uint64_t txc_off = dir_off - 104ull;
+                auto b_txc_bad = v3_bytes;
+                b_txc_bad[static_cast<std::size_t>(txc_off + 64u + 8u)] ^= 0x01u; // flip byte in tx_hash
+                const auto txc_span = std::span<const std::uint8_t>(b_txc_bad.data() + txc_off + 64u, 40u);
+                encode_u32_le(b_txc_bad.data() + txc_off + 0x2Cu, crc32c(txc_span));
+                const auto txc_h = blake3_hash(txc_span);
+                std::memcpy(b_txc_bad.data() + txc_off + 0x30u, txc_h.data(), 16u);
+                const auto r_txc = persistence::SaveContainer::open_from_bytes(b_txc_bad);
+                CHECK(!r_txc.has_value() && r_txc.error().kind == FailureKind::ChecksumMismatch);
+            }
+
+            // 3. Auto-migration (open_or_migrate_world_container) + BRK2 -> BRK3 SDF sample polarity inversion
+            {
+                const std::filesystem::path src_v2 =
+                    std::filesystem::path(ISLWE_TEST_FIXTURES_DIR) / "v233_genesis_seed42.islwe";
+                const std::filesystem::path v2_auto = tmp_dir / "auto_mig_test.islwe";
+                std::filesystem::copy_file(src_v2, v2_auto, std::filesystem::copy_options::overwrite_existing);
+
+                // Commit a BRK2 DeltaArchive record into the V2 copy and verify migrate_v2_to_v3 inverts to BRK3
+                auto sc_v2_mut = persistence::SaveContainer::open_existing(v2_auto);
+                CHECK(sc_v2_mut.has_value());
+                const StableId brk_scope{0xB2B30001ull, 7ull};
+                if (sc_v2_mut) {
+                    const std::array<std::int16_t, 4> v2_samples = {{
+                        std::numeric_limits<std::int16_t>::min(),
+                        -500,
+                        0,
+                        1200,
+                    }};
+                    std::vector<std::uint8_t> brk2;
+                    brk2.push_back('B');
+                    brk2.push_back('R');
+                    brk2.push_back('K');
+                    brk2.push_back('2');
+                    for (int shift = 0; shift < 32; shift += 8)
+                        brk2.push_back(static_cast<std::uint8_t>((4u >> shift) & 0xFFu));
+                    for (std::int16_t v : v2_samples) {
+                        const auto u = static_cast<std::uint16_t>(v);
+                        brk2.push_back(static_cast<std::uint8_t>(u & 0xFFu));
+                        brk2.push_back(static_cast<std::uint8_t>((u >> 8u) & 0xFFu));
+                    }
+                    persistence::SegmentWriteSpec ds{};
+                    ds.segment_type = persistence::SegmentTypeV2::DeltaArchive;
+                    ds.scope_id = brk_scope;
+                    ds.logical_sequence = 1ull;
+                    ds.state_class = world::StateClass::Irreversible;
+                    ds.codec = persistence::CodecIdV2::FramedLzBlock;
+                    ds.raw_payload = std::move(brk2);
+                    CHECK(sc_v2_mut->commit_transaction({ds}).has_value());
+                }
+
+                std::filesystem::path migrated_out;
+                auto sc_auto =
+                    persistence::open_or_migrate_world_container(v2_auto, ParserLimits{}, nullptr, &migrated_out);
+                CHECK(sc_auto.has_value());
+                CHECK(migrated_out == (tmp_dir / "auto_mig_test.v3.islwe"));
+                if (sc_auto) {
+                    CHECK(sc_auto->header().container_version == persistence::kContainerVersionV3);
+                    const auto brk3_res = sc_auto->read_segment(persistence::SegmentTypeV3::DeltaArchive, brk_scope);
+                    CHECK(brk3_res.has_value() && brk3_res->size() == 16u);
+                    if (brk3_res && brk3_res->size() == 16u) {
+                        CHECK((*brk3_res)[0] == 'B' && (*brk3_res)[1] == 'R' && (*brk3_res)[2] == 'K' &&
+                              (*brk3_res)[3] == '3');
+                        auto read_i16 = [&](std::size_t idx) -> std::int16_t {
+                            const std::uint16_t u = decode_u16_le(brk3_res->data() + 8u + idx * 2u);
+                            return static_cast<std::int16_t>(u);
+                        };
+                        CHECK(read_i16(0) == 32767 && read_i16(1) == 500 && read_i16(2) == 0 && read_i16(3) == -1200);
+                    }
+                }
+            }
+
+            // 4. Local branch conflict detection & non-merging explicit fork (16.2-R1 baseline)
+            {
+                const auto fork_path = tmp_dir / "strict_v3_fork.v3.islwe";
+                CHECK(!persistence::fork_local_branch(v3_strict_path, v3_strict_path).has_value());
+                auto sc_primary = persistence::SaveContainer::open_existing(v3_strict_path);
+                CHECK(sc_primary.has_value());
+                auto sc_fork = persistence::fork_local_branch(v3_strict_path, fork_path);
+                CHECK(sc_fork.has_value());
+                if (sc_primary && sc_fork) {
+                    CHECK((sc_fork->header().flags & persistence::kFileFlagForkedBranch) != 0u);
+                    const auto same = persistence::detect_branch_conflict(*sc_primary, *sc_primary);
+                    CHECK(same.has_value() && same->same_world && !same->divergent);
+                    const auto diff_bc = persistence::detect_branch_conflict(*sc_primary, *sc_fork);
+                    CHECK(diff_bc.has_value() && diff_bc->same_world && diff_bc->divergent);
+                    CHECK(diff_bc->primary_branch_id != diff_bc->incoming_branch_id);
+
+                    JsonValue dj = tools::diff_world_containers(v3_strict_path, fork_path);
+                    CHECK(dj["ok"].as_bool() && dj["same_world"].as_bool() && dj["branch_divergent"].as_bool() &&
+                          !dj["forked_branch_a"].as_bool() && dj["forked_branch_b"].as_bool());
+                }
+                auto tool_fork = tools::fork_world_container(v3_strict_path, tmp_dir / "tool_fork.v3.islwe");
+                CHECK(tool_fork["ok"].as_bool());
+            }
+        }
     }
 
     std::filesystem::remove_all(tmp_dir, ec);

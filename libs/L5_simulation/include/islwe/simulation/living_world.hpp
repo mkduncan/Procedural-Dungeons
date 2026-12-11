@@ -158,7 +158,7 @@ class ClockSession {
 public:
     explicit ClockSession(ClockDriverKind kind = ClockDriverKind::RealTime,
                           std::int32_t fixed_step_ticks = static_cast<std::int32_t>(kEnvStepTicks20Hz))
-        : kind_(kind), fixed_step_ticks_(std::clamp(fixed_step_ticks, 120, 120'000)) {}
+        : kind_(kind), fixed_step_ticks_(std::clamp(fixed_step_ticks, 120, 1'200'000)) {}
 
     void set_replay_log(std::vector<RecordedCommand> log);
     void record_and_apply(world::World& w, RecordedCommand cmd);

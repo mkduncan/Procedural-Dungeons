@@ -9,6 +9,12 @@ endfunction()
 islwe_add_fuzzer(fuzz_container_v2 fuzz_container_v2.cpp)
 target_link_libraries(fuzz_container_v2 PRIVATE ISLWE::persistence ISLWE::world ISLWE::core)
 
+islwe_add_fuzzer(fuzz_container_v3 fuzz_container_v3.cpp)
+target_link_libraries(fuzz_container_v3 PRIVATE ISLWE::persistence ISLWE::core)
+
+islwe_add_fuzzer(fuzz_upgx_event_stub fuzz_upgx_event_stub.cpp)
+target_link_libraries(fuzz_upgx_event_stub PRIVATE ISLWE::world ISLWE::core)
+
 islwe_add_fuzzer(fuzz_lz_block fuzz_lz_block.cpp)
 target_link_libraries(fuzz_lz_block PRIVATE ISLWE::persistence ISLWE::core)
 

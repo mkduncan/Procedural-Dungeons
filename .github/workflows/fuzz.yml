@@ -28,6 +28,8 @@ jobs:
       matrix:
         target:
           - fuzz_container_v2
+          - fuzz_container_v3
+          - fuzz_upgx_event_stub
           - fuzz_lz_block
           - fuzz_utf8_json
           - fuzz_replay_json

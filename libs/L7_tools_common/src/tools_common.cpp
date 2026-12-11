@@ -537,6 +537,15 @@ JsonValue diff_world_containers(const std::filesystem::path& a, const std::files
     j["generation_b"] = static_cast<std::int64_t>(cb->active_superblock().generation);
     j["segments_a"] = static_cast<std::int64_t>(ca->directory().size());
     j["segments_b"] = static_cast<std::int64_t>(cb->directory().size());
+    if (auto conflict = persistence::detect_branch_conflict(*ca, *cb)) {
+        j["same_world"] = conflict->same_world;
+        j["branch_divergent"] = conflict->divergent;
+    } else {
+        j["same_world"] = false;
+        j["branch_divergent"] = false;
+    }
+    j["forked_branch_a"] = (ca->header().flags & persistence::kFileFlagForkedBranch) != 0u;
+    j["forked_branch_b"] = (cb->header().flags & persistence::kFileFlagForkedBranch) != 0u;
     return j;
 }
 
@@ -617,6 +626,32 @@ JsonValue migrate_world_container(const std::filesystem::path& source_v2_path,
     j["pre_migration_checkpoint_hash"] = hex_encode(res->pre_migration_checkpoint_hash);
     j["post_migration_checkpoint_hash"] = hex_encode(res->post_migration_checkpoint_hash);
     j["post_migration_authoritative_hash"] = hex_encode(res->post_migration_authoritative_hash);
+    return j;
+}
+
+JsonValue fork_world_container(const std::filesystem::path& source_v3_path,
+                               const std::filesystem::path& forked_v3_path) {
+    JsonValue j = JsonValue::object();
+    auto res = persistence::fork_local_branch(source_v3_path, forked_v3_path);
+    if (!res) {
+        j["ok"] = false;
+        j["error"] = res.error().message;
+        return j;
+    }
+    const auto wid = decode_stable_id_le(res->header().world_id);
+    StableId branch_id{};
+    if (auto lw = res->load_world_snapshot(true)) {
+        branch_id = lw->Omega.branch_id;
+    }
+    j["ok"] = true;
+    j["source_v3_path"] = source_v3_path.generic_string();
+    j["forked_v3_path"] = forked_v3_path.generic_string();
+    j["world_id_hi"] = static_cast<std::int64_t>(wid.hi);
+    j["world_id_lo"] = static_cast<std::int64_t>(wid.lo);
+    j["branch_id_hi"] = static_cast<std::int64_t>(branch_id.hi);
+    j["branch_id_lo"] = static_cast<std::int64_t>(branch_id.lo);
+    j["flags"] = static_cast<std::int64_t>(res->header().flags);
+    j["world_checkpoint_hash"] = hex_encode(res->world_checkpoint_hash());
     return j;
 }
 

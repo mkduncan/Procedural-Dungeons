@@ -1285,6 +1285,95 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(simulation::total_hydro_water_mL(wt1) == water_before_demote);
             CHECK(wt1.flux_gate.committed_receipts().size() > receipts_before_demote);
         }
+
+        // M. Part 16 / 11.4-R2 / 12.3-R1 / 16.1-R6: 1.2M-tick ClockSession, lowercase seed hex, & 10-cmd Replay V3
+        {
+            const simulation::ClockSession clk_5s(simulation::ClockDriverKind::RealTime, 600'000);
+            CHECK(clk_5s.fixed_step_ticks() == 600'000);
+            const simulation::ClockSession clk_10s(simulation::ClockDriverKind::RealTime, 1'200'000);
+            CHECK(clk_10s.fixed_step_ticks() == 1'200'000);
+            const simulation::ClockSession clk_clamped(simulation::ClockDriverKind::RealTime, 2'400'000);
+            CHECK(clk_clamped.fixed_step_ticks() == 1'200'000);
+
+            const Seed128 r_seed = seed128_from_u64(0x16161616ull, 2026u);
+            const auto r_rules = *config::resolve_rule_stack("default", r_seed);
+            world::World w_rec = world::World::create(r_seed, r_rules);
+            simulation::run_world_genesis(w_rec, 120u);
+
+            simulation::ClockSession clock(simulation::ClockDriverKind::RealTime, kEnvStepTicks20Hz);
+            std::vector<simulation::ReplayCheckpoint> cps;
+            const std::size_t shoring_before = w_rec.Dcal.shoring_posts.size();
+
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "craft", 0, 0, 0, 0, {}, ""});
+            clock.record_and_apply(
+                w_rec, {w_rec.Omega.now, "player_state", 16384, 12320, 15200, (95LL << 16) | (1LL << 8) | 0LL, {}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "toggle_beacon", 1, 0, 0, 0, {0, 0, 0}, ""});
+            simulation::step_world_tick(w_rec, kEnvStepTicks20Hz);
+            cps.push_back(simulation::ReplayCheckpoint{w_rec.Omega.now, w_rec.compute_authoritative_hash()});
+            simulation::step_world_tick(w_rec, kEnvStepTicks20Hz);
+
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "place_shoring", 16384, 8500, 16384, 1200, {0, 0, 0}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "hammer_tap", 16384, 12320, 15200, 3, {0, 0, 0}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "excavate", 18000, 12400, 15000, 900, {0, 0, 0}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "blaze", 14800, 12600, 16000, 0, {0, 0, 0}, "ARROW_N"});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "sluice", 0, 32768, 0, 0, {}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "surge", 0, 12, 12, 200'000, {0, 0, 0}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "trap_expedition", 0, 0, 0, 0, {}, ""});
+            clock.record_and_apply(w_rec, {w_rec.Omega.now, "toggle_beacon", 0, 0, 0, 0, {0, 0, 0}, ""});
+            simulation::step_world_tick(w_rec, kEnvStepTicks20Hz);
+
+            CHECK(w_rec.Dcal.shoring_posts.size() == shoring_before + 1u);
+            CHECK(w_rec.Psi.chunks.count(ChunkCoord3D{0, 0, 0}) == 1u);
+            CHECK(w_rec.Psi.chunks.at(ChunkCoord3D{0, 0, 0}).last_echo_delay_s > 0.0f);
+
+            simulation::ReplaySession sess{};
+            sess.master_seed = r_seed;
+            sess.preset_id = "default";
+            sess.history_years = 120u;
+            sess.fixed_step_ticks = kEnvStepTicks20Hz;
+            sess.end_tick = w_rec.Omega.now;
+            sess.identity_hash = w_rec.Omega.rules.identity_hash;
+            sess.gameplay_hash = w_rec.Omega.rules.gameplay_hash;
+            sess.expected_final_hash = w_rec.compute_authoritative_hash();
+            sess.commands = clock.recorded_log();
+            sess.checkpoints = cps;
+
+            const std::string json = sess.to_canonical_json_checksummed();
+            auto parsed = simulation::ReplaySession::from_json_verified(json);
+            CHECK(parsed.has_value());
+            if (parsed) {
+                const auto ver = simulation::run_verified_replay(*parsed);
+                CHECK_MSG(ver.ok && ver.commands_applied == sess.commands.size() && ver.checkpoints_verified == 1u,
+                          "10-command ISLWE-REPLAY-V3 session failed bit-identical replay verification");
+            }
+
+            // Negative: reject uppercase hex in master_seed_hex even with valid session_blake3 (§16.1.5)
+            auto upper_env = parse_json(json);
+            CHECK(upper_env.has_value() && upper_env->is_object());
+            if (upper_env && upper_env->is_object()) {
+                auto& payload_obj = (*upper_env)["payload"];
+                std::string s_hex = payload_obj["master_seed_hex"].as_string();
+                for (char& ch : s_hex) {
+                    if (ch >= 'a' && ch <= 'f') {
+                        ch = static_cast<char>(ch - 'a' + 'A');
+                        break;
+                    }
+                }
+                payload_obj["master_seed_hex"] = s_hex;
+                (*upper_env)["session_blake3"] = hex_encode(blake3_hash(payload_obj.to_canonical_json()));
+                const auto bad_upper = simulation::ReplaySession::from_json_verified(upper_env->to_canonical_json());
+                CHECK(!bad_upper.has_value() && bad_upper.error().kind == FailureKind::SchemaMismatch);
+            }
+
+            // Negative: single-bit tampering in expected_final_hash fails closed
+            auto parsed_bad = parsed;
+            CHECK(parsed_bad.has_value());
+            if (parsed_bad) {
+                parsed_bad->expected_final_hash[0] ^= 0x01u;
+                const auto ver_bad = simulation::run_verified_replay(*parsed_bad);
+                CHECK(!ver_bad.ok);
+            }
+        }
     }
 }
 
