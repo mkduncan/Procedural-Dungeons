@@ -1441,8 +1441,11 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     if (!field_fn)
         return extract_surface_grid(chunk, origin_mm, cells_per_axis, delta_mm, lod_tag, nullptr, nullptr, nullptr,
                                     nullptr, emit_lod_skirts);
-    auto raw_field = [](void* ctx, Vec3Mm p) -> float { return (*static_cast<const SurfaceFieldFn*>(ctx))(p); };
-    auto raw_mat = [](void* ctx, Vec3Mm p, float nx, float ny, float nz) -> SurfaceMaterialSample {
+    const SurfaceFieldRawFn raw_field = [](void* ctx, Vec3Mm p) -> float {
+        return (*static_cast<const SurfaceFieldFn*>(ctx))(p);
+    };
+    const SurfaceMaterialRawFn raw_mat = [](void* ctx, Vec3Mm p, float nx, float ny,
+                                            float nz) -> SurfaceMaterialSample {
         return (*static_cast<const SurfaceMaterialFn*>(ctx))(p, nx, ny, nz);
     };
     return extract_surface_grid(chunk, origin_mm, cells_per_axis, delta_mm, lod_tag, raw_field,
