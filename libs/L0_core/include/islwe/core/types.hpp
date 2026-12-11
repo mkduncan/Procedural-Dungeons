@@ -256,7 +256,8 @@ inline constexpr std::int64_t kPhysicsStepTicks60Hz = 2'000LL; // Exact 16.666..
 inline constexpr std::int64_t kEnvStepTicks20Hz = 6'000LL;     // Exact 50.0 ms
 
 struct UnitRatioU16 {
-    std::uint16_t raw{};
+    std::uint16_t raw{}; // [0, 65535] -> raw / 65535
+    [[nodiscard]] constexpr double to_double() const noexcept { return static_cast<double>(raw) / 65535.0; }
     friend constexpr bool operator==(UnitRatioU16, UnitRatioU16) noexcept = default;
     friend constexpr auto operator<=>(UnitRatioU16, UnitRatioU16) noexcept = default;
 };
@@ -272,6 +273,14 @@ struct WorldDuration {
     friend constexpr bool operator==(WorldDuration, WorldDuration) noexcept = default;
     friend constexpr auto operator<=>(WorldDuration, WorldDuration) noexcept = default;
 };
+
+[[nodiscard]] constexpr WorldTime advance_world_time(WorldTime t, WorldDuration dt) noexcept {
+    return WorldTime{t.ticks + dt.ticks};
+}
+
+[[nodiscard]] constexpr WorldDuration elapsed_world_duration(WorldTime from, WorldTime to) noexcept {
+    return WorldDuration{to.ticks - from.ticks};
+}
 
 struct GeologicAgeYears {
     std::int64_t years_before_present{};

@@ -137,37 +137,30 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         bool collapse{false};
         bool rockburst{false};
     };
-    std::vector<SpanEval> evals(n);
 
-    auto eval_one = [&](std::size_t idx) {
+    auto eval_one = [&](std::size_t idx) -> SpanEval {
         const auto& sp = w.Rho.spans[idx];
-        if (sp.collapsed) return;
+        if (sp.collapsed) return {};
         SpanEval ev{};
         ev.sf_q16 = compute_hoek_brown_sf_q16(sp);
         ev.precursor = (!sp.precursor_pop_emitted && ev.sf_q16 >= 65536LL && ev.sf_q16 < 81920LL);
         ev.collapse = (ev.sf_q16 < 65536LL);
         ev.rockburst = (!sp.rockburst_triggered && check_deep_rockburst_risk(sp));
-        evals[idx] = ev;
+        return ev;
     };
 
-    if (jobs && jobs->worker_count() > 1u && n >= 2u) {
-        jobs->parallel_for_deterministic(n, eval_one);
-    } else {
-        for (std::size_t i = 0; i < n; ++i)
-            eval_one(i);
-    }
-
-    // Collect collapse mutations as typed exclusive spatial StateProposals with real conflict_aabb (§4.2, AP2-C20)
+    // Collect collapse mutations as typed exclusive spatial StateProposals strictly in ascending span index order
+    // (§3.1, §4.2)
     std::vector<world::StateProposal> proposals;
-    for (std::size_t i = 0; i < n; ++i) {
+    auto commit_one = [&](std::size_t i, const SpanEval& ev) {
         auto& sp = w.Rho.spans[i];
-        if (sp.collapsed) continue;
-        sp.safety_factor_q16 = evals[i].sf_q16;
-        if (evals[i].sf_q16 >= 81920LL) {
+        if (sp.collapsed) return;
+        sp.safety_factor_q16 = ev.sf_q16;
+        if (ev.sf_q16 >= 81920LL) {
             // Re-arm one-shot precursor pop once shored back above SF 1.25 (2.8)
             sp.precursor_pop_emitted = false;
         }
-        if (evals[i].precursor) {
+        if (ev.precursor) {
             sp.precursor_pop_emitted = true;
             ++rep.precursor_pops;
             // Emit one-shot precursor pop acoustic cue into Psi for audio/dust particles (§9.3.1, AP4-C5)
@@ -175,7 +168,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             psi.chunk = sp.chunk;
             psi.precursor_pop_this_tick = true;
         }
-        if (evals[i].collapse) {
+        if (ev.collapse) {
             const std::int64_t r_mm = std::clamp<std::int64_t>(sp.span_mm / 3, 900LL, 3200LL);
             world::StateProposal prop{};
             prop.proposer_id = sp.id.is_null() ? StableId{0ull, static_cast<std::uint64_t>(i)} : sp.id;
@@ -190,7 +183,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             prop.payload_tag = "Dcal.RoofCollapse";
             proposals.push_back(std::move(prop));
         }
-        if (evals[i].rockburst) {
+        if (ev.rockburst) {
             sp.rockburst_triggered = true;
             ++rep.rockbursts;
             // Deep-crustal brittle wall rockburst spall edits + Theta event + Psi impulse (§9.3.1, AP4-C5)
@@ -212,6 +205,13 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             psi.last_echo_delay_s = 0.04f;
             psi.last_drumminess_ratio = 0.28f;
         }
+    };
+
+    if (jobs) {
+        jobs->parallel_for_deterministic(n, eval_one, commit_one);
+    } else {
+        for (std::size_t i = 0; i < n; ++i)
+            commit_one(i, eval_one(i));
     }
 
     w.Rho.last_tick_accepted_proposals = 0u;

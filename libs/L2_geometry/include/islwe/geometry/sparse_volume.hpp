@@ -12,7 +12,7 @@
 
 namespace islwe::geometry {
 
-inline constexpr int kBricksPerChunkAxis = 16; // 16 * 2048 mm = 32768 mm
+using islwe::kBricksPerChunkAxis;              // 16 * 2048 mm = 32768 mm
 inline constexpr int kVoxelsPerBrickAxis = 16; // 16 * 128 mm = 2048 mm
 inline constexpr std::size_t kBricksPerChunk = 16u * 16u * 16u;
 inline constexpr std::size_t kVoxelsPerBrick = 16u * 16u * 16u;

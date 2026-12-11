@@ -26,12 +26,7 @@ struct FixedRatioQ16_16 {
     friend constexpr auto operator<=>(FixedRatioQ16_16, FixedRatioQ16_16) noexcept = default;
 };
 
-struct UnitRatioU16 {
-    std::uint16_t raw{}; // [0, 65535] -> raw / 65535
-    [[nodiscard]] constexpr double to_double() const noexcept { return static_cast<double>(raw) / 65535.0; }
-    friend constexpr bool operator==(UnitRatioU16, UnitRatioU16) noexcept = default;
-    friend constexpr auto operator<=>(UnitRatioU16, UnitRatioU16) noexcept = default;
-};
+using islwe::UnitRatioU16;
 
 // Overflow-free rounded Q16.16 multiplication, bit-identical to floor_div(a * b + 32768LL, 65536LL)
 [[nodiscard]] constexpr std::int64_t mul_q16(std::int64_t a, std::int64_t b) noexcept {
@@ -46,9 +41,20 @@ struct UnitRatioU16 {
 
 [[nodiscard]] constexpr std::int64_t div_q16(std::int64_t a, std::int64_t b) noexcept {
     if (b == 0) return (a >= 0) ? 0x7FFFFFFFLL : -0x7FFFFFFFLL;
-    const WideInt128 num = wide_shl(wide_from_i64(a), 16);
-    const WideInt128 q = wide_div_s(num, wide_from_i64(b));
-    return static_cast<std::int64_t>(q.lo);
+    const bool neg = (a < 0) != (b < 0);
+    const std::uint64_t ua = (a < 0) ? (0ull - static_cast<std::uint64_t>(a)) : static_cast<std::uint64_t>(a);
+    const std::uint64_t ub = (b < 0) ? (0ull - static_cast<std::uint64_t>(b)) : static_cast<std::uint64_t>(b);
+    const WideInt128 num = wide_shl(wide_from_u64(ua), 16u);
+    const WideInt128 den = wide_from_u64(ub);
+    const WideDivResult dm = wide_divmod_u(num, den);
+    WideInt128 q = dm.quotient;
+    const WideInt128 rem2 = wide_shl(dm.remainder, 1u);
+    const int cmp = wide_cmp_u(rem2, den);
+    if (cmp > 0 || (cmp == 0 && (q.lo & 1ull) != 0ull)) {
+        q = wide_add(q, WideInt128{1ull, 0ull});
+    }
+    const WideInt128 signed_q = neg ? wide_neg(q) : q;
+    return static_cast<std::int64_t>(signed_q.lo);
 }
 
 [[nodiscard]] constexpr std::int64_t sqrt_q16(std::int64_t x_q16) noexcept {
@@ -139,8 +145,6 @@ inline constexpr std::int64_t kCordicAtanQ16[16] = {51472, 30386, 16055, 8150, 4
 }
 
 // Single-formula canonical Bernoulli (§3.4.3)
-[[nodiscard]] constexpr bool bernoulli(UnitRatioU16 p, const std::array<std::uint32_t, 4>& block) noexcept {
-    return bernoulli_raw(p.raw, block);
-}
+using islwe::bernoulli;
 
 } // namespace islwe::math

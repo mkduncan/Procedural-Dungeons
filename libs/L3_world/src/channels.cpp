@@ -326,9 +326,13 @@ World World::create(const Seed128& seed, const config::RuleStack& rules) {
     w.Omega.rules = rules;
     w.Omega.rules.master_seed = seed;
     config::recompute_hashes(w.Omega.rules);
-    w.Omega.world_id = derive_stable_id(w.Omega.world_key, "ISLWE/WORLD-ID/v1", seed, 0u);
-    w.Omega.branch_id = derive_stable_id(w.Omega.world_key, "ISLWE/BRANCH-ID/v1", seed, 0u);
+    const std::span<const std::uint8_t, 16> seed_scope(seed.data(), 16u);
+    w.Omega.world_id =
+        derive_stable_id_v3(w.Omega.world_key, "ISLWE/WORLD-ID/v3", 1u, seed_scope, 0ull, &w.id_registry);
+    w.Omega.branch_id =
+        derive_stable_id_v3(w.Omega.world_key, "ISLWE/BRANCH-ID/v3", 2u, seed_scope, 0ull, &w.id_registry);
     w.Omega.now = WorldTime{0};
+    w.Omega.genesis_age = GeologicAgeYears{static_cast<std::int64_t>(w.Omega.rules.identity.history_years)};
     return w;
 }
 

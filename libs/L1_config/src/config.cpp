@@ -16,15 +16,15 @@ struct PresetDef {
 
 const std::array<PresetDef, 5>& presets_table() {
     static const std::array<PresetDef, 5> kTable = {
-        {{"default", IdentityConfig{"default", 2, 250, 0, 32768, 32768},
+        {{"default", IdentityConfig{"default", 3, 250, 0, 32768, 32768},
           GameplayConfig{6'000, 32768, 32768, 32768, true, true, true}},
-         {"hardcore_karst", IdentityConfig{"hardcore_karst", 2, 350, 4, 49152, 28672},
+         {"hardcore_karst", IdentityConfig{"hardcore_karst", 3, 350, 4, 49152, 28672},
           GameplayConfig{6'000, 49152, 45056, 45056, true, true, true}},
-         {"abyssal_expedition", IdentityConfig{"abyssal_expedition", 2, 450, 12, 36864, 49152},
+         {"abyssal_expedition", IdentityConfig{"abyssal_expedition", 3, 450, 12, 36864, 49152},
           GameplayConfig{6'000, 40960, 40960, 49152, true, true, true}},
-         {"peaceful_survey", IdentityConfig{"peaceful_survey", 2, 180, -4, 32768, 36864},
+         {"peaceful_survey", IdentityConfig{"peaceful_survey", 3, 180, -4, 32768, 36864},
           GameplayConfig{6'000, 12288, 16384, 16384, false, true, true}},
-         {"determinism_reference", IdentityConfig{"determinism_reference", 2, 200, 0, 32768, 32768},
+         {"determinism_reference", IdentityConfig{"determinism_reference", 3, 200, 0, 32768, 32768},
           GameplayConfig{6'000, 32768, 32768, 32768, true, true, true}}}};
     return kTable;
 }
@@ -94,6 +94,10 @@ Blake3Hash compute_gameplay_hash(const RuleStack& stack) {
 Blake3Hash compute_presentation_hash(const RuleStack& stack) {
     JsonValue j = JsonValue::object();
     j["quality_tier"] = quality_tier_name(stack.presentation.quality_tier);
+    j["hardware_tier"] = hardware_tier_name(stack.presentation.hardware_tier);
+    j["render_scale_q8"] = static_cast<std::int64_t>(stack.presentation.render_scale_q8);
+    j["upscaler"] = stack.presentation.upscaler;
+    j["audio_device"] = stack.presentation.audio_device;
     j["shadow_cubemap_size"] = static_cast<std::int64_t>(stack.presentation.shadow_cubemap_size);
     j["shadows_enabled"] = stack.presentation.shadows_enabled;
     j["volumetric_dust_enabled"] = stack.presentation.volumetric_dust_enabled;
@@ -117,6 +121,8 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
     stack.presentation.quality_tier = tier;
     switch (tier) {
     case QualityTier::Low:
+        stack.presentation.hardware_tier = HardwareTier::A0;
+        stack.presentation.render_scale_q8 = 172u;
         stack.presentation.shadow_cubemap_size = 1;
         stack.presentation.shadows_enabled = false;
         stack.presentation.volumetric_dust_enabled = false;
@@ -125,6 +131,8 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.pbr_texture_size = 64;
         break;
     case QualityTier::Medium:
+        stack.presentation.hardware_tier = HardwareTier::A1;
+        stack.presentation.render_scale_q8 = 256u;
         stack.presentation.shadow_cubemap_size = 256;
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
@@ -133,6 +141,8 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.pbr_texture_size = 64;
         break;
     case QualityTier::High:
+        stack.presentation.hardware_tier = HardwareTier::A1;
+        stack.presentation.render_scale_q8 = 256u;
         stack.presentation.shadow_cubemap_size = 512;
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
@@ -141,6 +151,8 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.pbr_texture_size = 128;
         break;
     case QualityTier::Ultra:
+        stack.presentation.hardware_tier = HardwareTier::A2;
+        stack.presentation.render_scale_q8 = 256u;
         stack.presentation.shadow_cubemap_size = 1024;
         stack.presentation.shadows_enabled = true;
         stack.presentation.volumetric_dust_enabled = true;
@@ -150,6 +162,29 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         break;
     }
     // Mutate ONLY presentation_hash; identity_hash and gameplay_hash are untouched
+    stack.presentation_hash = compute_presentation_hash(stack);
+}
+
+void apply_hardware_tier(RuleStack& stack, HardwareTier tier) {
+    const auto budget = hardware_tier_budget(tier);
+    switch (tier) {
+    case HardwareTier::A0:
+        apply_quality_tier(stack, QualityTier::Low);
+        break;
+    case HardwareTier::A1:
+        apply_quality_tier(stack, QualityTier::High);
+        break;
+    case HardwareTier::A2:
+    case HardwareTier::A3:
+    case HardwareTier::A4:
+        apply_quality_tier(stack, QualityTier::Ultra);
+        break;
+    }
+    stack.presentation.hardware_tier = tier;
+    stack.presentation.render_scale_q8 = budget.max_scale_q8;
+    if (tier == HardwareTier::A3) {
+        stack.presentation.render_scale_q8 = budget.min_scale_q8; // 0.50x internal for 4K A3 envelope (§1.3)
+    }
     stack.presentation_hash = compute_presentation_hash(stack);
 }
 
@@ -180,8 +215,26 @@ Result<QualityTier> parse_quality_tier(std::string_view name) {
                                  "Invalid quality tier (expected low|medium|high|ultra): '" + std::string(name) + "'"});
 }
 
+Result<HardwareTier> parse_hardware_tier(std::string_view name) {
+    std::string lower(name);
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (lower == "a0") return HardwareTier::A0;
+    if (lower == "a1") return HardwareTier::A1;
+    if (lower == "a2") return HardwareTier::A2;
+    if (lower == "a3") return HardwareTier::A3;
+    if (lower == "a4") return HardwareTier::A4;
+    return std::unexpected(Error{FailureKind::InputValidation, "parse_hardware_tier",
+                                 "Invalid hardware tier (expected A0..A4): '" + std::string(name) + "'"});
+}
+
 bool is_supported_locale(std::string_view locale) noexcept {
     return locale == "en" || locale == "ar" || locale == "en-XA";
+}
+
+bool is_supported_upscaler(std::string_view upscaler) noexcept {
+    return upscaler == "none" || upscaler == "native" || upscaler == "fsr" || upscaler == "xess" || upscaler == "dlss";
 }
 
 JsonValue input_bindings_to_json(const InputBindings& b) {
@@ -420,67 +473,139 @@ Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_t
     auto parsed = parse_toml(toml_text);
     if (!parsed) return std::unexpected(parsed.error());
     const auto& tbl = *parsed;
-    auto get_i = [&](std::string_view key, std::int64_t& dst, std::int64_t lo, std::int64_t hi) {
-        if (auto it = tbl.find(std::string(key)); it != tbl.end() && it->second.is_int()) {
-            dst = std::clamp<std::int64_t>(it->second.as_int(), lo, hi);
+
+    RuleStack updated = stack;
+    for (const auto& [k, val] : tbl) {
+        auto require_int = [&](std::int64_t lo, std::int64_t hi) -> Result<std::int64_t> {
+            if (!val.is_int()) {
+                return std::unexpected(
+                    Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Expected integer for key: " + k});
+            }
+            const std::int64_t iv = val.as_int();
+            if (iv < lo || iv > hi) {
+                return std::unexpected(Error{FailureKind::InputValidation, "apply_rule_overrides_toml",
+                                             "Out-of-range integer for key: " + k});
+            }
+            return iv;
+        };
+        auto require_bool = [&]() -> Result<bool> {
+            if (!val.is_bool()) {
+                return std::unexpected(
+                    Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Expected boolean for key: " + k});
+            }
+            return val.as_bool();
+        };
+        auto require_str = [&]() -> Result<std::string> {
+            if (!val.is_string()) {
+                return std::unexpected(
+                    Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Expected string for key: " + k});
+            }
+            return val.as_string();
+        };
+
+        if (k == "identity.history_years") {
+            auto r = require_int(100, 500);
+            if (!r) return std::unexpected(r.error());
+            updated.identity.history_years = static_cast<std::uint32_t>(*r);
+        } else if (k == "identity.geothermal_bias_mK_per_m") {
+            auto r = require_int(-20, 40);
+            if (!r) return std::unexpected(r.error());
+            updated.identity.geothermal_bias_mK_per_m = static_cast<std::int32_t>(*r);
+        } else if (k == "identity.karst_solubility_scale_u16") {
+            auto r = require_int(0, 65535);
+            if (!r) return std::unexpected(r.error());
+            updated.identity.karst_solubility_scale_u16 = static_cast<std::uint16_t>(*r);
+        } else if (k == "identity.ore_richness_u16") {
+            auto r = require_int(0, 65535);
+            if (!r) return std::unexpected(r.error());
+            updated.identity.ore_richness_u16 = static_cast<std::uint16_t>(*r);
+        } else if (k == "gameplay.fixed_step_ticks") {
+            auto r = require_int(120, 120'000);
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.fixed_step_ticks = static_cast<std::uint32_t>(*r);
+        } else if (k == "gameplay.fixed_step_ms") {
+            auto r = require_int(10, 1000);
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.fixed_step_ticks = static_cast<std::uint32_t>(*r * 120LL);
+        } else if (k == "gameplay.hazard_lethality_u16") {
+            auto r = require_int(0, 65535);
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.hazard_lethality_u16 = static_cast<std::uint16_t>(*r);
+        } else if (k == "gameplay.gas_emission_scale_u16") {
+            auto r = require_int(0, 65535);
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.gas_emission_scale_u16 = static_cast<std::uint16_t>(*r);
+        } else if (k == "gameplay.seismic_rate_u16") {
+            auto r = require_int(0, 65535);
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.seismic_rate_u16 = static_cast<std::uint16_t>(*r);
+        } else if (k == "gameplay.enable_firedamp_deflagration") {
+            auto r = require_bool();
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.enable_firedamp_deflagration = *r;
+        } else if (k == "gameplay.enable_silt_out") {
+            auto r = require_bool();
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.enable_silt_out = *r;
+        } else if (k == "gameplay.enable_rescue_expeditions") {
+            auto r = require_bool();
+            if (!r) return std::unexpected(r.error());
+            updated.gameplay.enable_rescue_expeditions = *r;
+        } else if (k == "presentation.quality_tier") {
+            auto r = require_str();
+            if (!r) return std::unexpected(r.error());
+            auto qr = parse_quality_tier(*r);
+            if (!qr) return std::unexpected(qr.error());
+            apply_quality_tier(updated, *qr);
+        } else if (k == "presentation.hardware_tier") {
+            auto r = require_str();
+            if (!r) return std::unexpected(r.error());
+            auto hr = parse_hardware_tier(*r);
+            if (!hr) return std::unexpected(hr.error());
+            apply_hardware_tier(updated, *hr);
+        } else if (k == "presentation.render_scale_q8") {
+            auto r = require_int(128, 256);
+            if (!r) return std::unexpected(r.error());
+            updated.presentation.render_scale_q8 = static_cast<std::uint16_t>(*r);
+        } else if (k == "presentation.upscaler") {
+            auto r = require_str();
+            if (!r) return std::unexpected(r.error());
+            if (!is_supported_upscaler(*r)) {
+                return std::unexpected(
+                    Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Unsupported upscaler: " + *r});
+            }
+            updated.presentation.upscaler = *r;
+        } else if (k == "presentation.audio_device") {
+            auto r = require_str();
+            if (!r) return std::unexpected(r.error());
+            if (r->empty()) {
+                return std::unexpected(
+                    Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Empty audio_device"});
+            }
+            updated.presentation.audio_device = *r;
+        } else if (k == "presentation.locale") {
+            auto r = require_str();
+            if (!r) return std::unexpected(r.error());
+            if (!is_supported_locale(*r)) {
+                return std::unexpected(
+                    Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Unsupported locale: " + *r});
+            }
+            updated.presentation.locale = *r;
+        } else if (k == "presentation.ui_scale_q8") {
+            auto r = require_int(256, 448);
+            if (!r) return std::unexpected(r.error());
+            updated.presentation.ui_scale_q8 = static_cast<std::uint16_t>(*r);
+        } else if (k == "presentation.flicker_cap_u16") {
+            auto r = require_int(0, 5243);
+            if (!r) return std::unexpected(r.error());
+            updated.presentation.flicker_cap_u16 = static_cast<std::uint16_t>(*r);
+        } else {
+            return std::unexpected(
+                Error{FailureKind::InputValidation, "apply_rule_overrides_toml", "Unknown override key: " + k});
         }
-    };
-    auto get_b = [&](std::string_view key, bool& dst) {
-        if (auto it = tbl.find(std::string(key)); it != tbl.end() && it->second.is_bool()) {
-            dst = it->second.as_bool();
-        }
-    };
-
-    std::int64_t v = 0;
-    v = stack.identity.history_years;
-    get_i("identity.history_years", v, 100, 500);
-    stack.identity.history_years = static_cast<std::uint32_t>(v);
-    v = stack.identity.geothermal_bias_mK_per_m;
-    get_i("identity.geothermal_bias_mK_per_m", v, -20, 40);
-    stack.identity.geothermal_bias_mK_per_m = static_cast<std::int32_t>(v);
-    v = stack.identity.karst_solubility_scale_u16;
-    get_i("identity.karst_solubility_scale_u16", v, 0, 65535);
-    stack.identity.karst_solubility_scale_u16 = static_cast<std::uint16_t>(v);
-    v = stack.identity.ore_richness_u16;
-    get_i("identity.ore_richness_u16", v, 0, 65535);
-    stack.identity.ore_richness_u16 = static_cast<std::uint16_t>(v);
-
-    if (auto it = tbl.find("gameplay.fixed_step_ticks"); it != tbl.end() && it->second.is_int()) {
-        stack.gameplay.fixed_step_ticks =
-            static_cast<std::uint32_t>(std::clamp<std::int64_t>(it->second.as_int(), 120, 120'000));
-    } else if (auto ms_it = tbl.find("gameplay.fixed_step_ms"); ms_it != tbl.end() && ms_it->second.is_int()) {
-        stack.gameplay.fixed_step_ticks =
-            static_cast<std::uint32_t>(std::clamp<std::int64_t>(ms_it->second.as_int(), 10, 1000) * 120LL);
     }
-    v = stack.gameplay.hazard_lethality_u16;
-    get_i("gameplay.hazard_lethality_u16", v, 0, 65535);
-    stack.gameplay.hazard_lethality_u16 = static_cast<std::uint16_t>(v);
-    v = stack.gameplay.gas_emission_scale_u16;
-    get_i("gameplay.gas_emission_scale_u16", v, 0, 65535);
-    stack.gameplay.gas_emission_scale_u16 = static_cast<std::uint16_t>(v);
-    v = stack.gameplay.seismic_rate_u16;
-    get_i("gameplay.seismic_rate_u16", v, 0, 65535);
-    stack.gameplay.seismic_rate_u16 = static_cast<std::uint16_t>(v);
-    get_b("gameplay.enable_firedamp_deflagration", stack.gameplay.enable_firedamp_deflagration);
-    get_b("gameplay.enable_silt_out", stack.gameplay.enable_silt_out);
-    get_b("gameplay.enable_rescue_expeditions", stack.gameplay.enable_rescue_expeditions);
-
-    if (auto it = tbl.find("presentation.quality_tier"); it != tbl.end() && it->second.is_string()) {
-        const std::string& q = it->second.as_string();
-        if (q == "low")
-            apply_quality_tier(stack, QualityTier::Low);
-        else if (q == "medium")
-            apply_quality_tier(stack, QualityTier::Medium);
-        else if (q == "high")
-            apply_quality_tier(stack, QualityTier::High);
-        else if (q == "ultra")
-            apply_quality_tier(stack, QualityTier::Ultra);
-    }
-    if (auto it = tbl.find("presentation.locale");
-        it != tbl.end() && it->second.is_string() && !it->second.as_string().empty()) {
-        stack.presentation.locale = it->second.as_string();
-    }
-    recompute_hashes(stack);
+    recompute_hashes(updated);
+    stack = std::move(updated);
     return {};
 }
 
@@ -488,6 +613,10 @@ JsonValue rule_stack_to_json(const RuleStack& stack) {
     JsonValue j = JsonValue::object();
     j["preset_id"] = stack.identity.preset_id;
     j["quality_tier"] = quality_tier_name(stack.presentation.quality_tier);
+    j["hardware_tier"] = hardware_tier_name(stack.presentation.hardware_tier);
+    j["render_scale_q8"] = static_cast<std::int64_t>(stack.presentation.render_scale_q8);
+    j["upscaler"] = stack.presentation.upscaler;
+    j["audio_device"] = stack.presentation.audio_device;
     j["identity_hash"] = hex_encode(stack.identity_hash);
     j["gameplay_hash"] = hex_encode(stack.gameplay_hash);
     j["presentation_hash"] = hex_encode(stack.presentation_hash);

@@ -263,7 +263,7 @@ Blake3Hash compute_stable_id_v3_digest(const WorldKey& world_key, std::string_vi
                                        std::uint16_t kind_u16, std::span<const std::uint8_t, 16> scope_16b,
                                        std::uint64_t ordinal, std::uint32_t collision_ordinal) noexcept {
     std::uint8_t stack_buf[256];
-    const std::size_t needed = domain_tag_ascii.size() + 1u + 2u + 16u + 8u + 4u;
+    const std::size_t needed = domain_tag_ascii.size() + 2u + 16u + 8u + 4u;
     std::unique_ptr<std::uint8_t[]> heap_buf;
     std::uint8_t* ptr = stack_buf;
     if (needed > sizeof(stack_buf)) {
@@ -276,7 +276,6 @@ Blake3Hash compute_stable_id_v3_digest(const WorldKey& world_key, std::string_vi
         std::memcpy(ptr + off, domain_tag_ascii.data(), domain_tag_ascii.size());
         off += domain_tag_ascii.size();
     }
-    ptr[off++] = 0x00u;
     encode_u16_le(ptr + off, kind_u16);
     off += 2u;
     std::memcpy(ptr + off, scope_16b.data(), 16u);

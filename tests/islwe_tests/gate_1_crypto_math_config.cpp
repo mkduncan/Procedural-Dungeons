@@ -32,6 +32,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 extern "C" int islwe_test_upg_backend_c11_abi(void);
@@ -399,7 +400,7 @@ void gate_1_crypto_math_config() {
         const std::uint32_t v1 = uniform_int(1u, c, k);
         CHECK_MSG(v1 == 0u && c[0] == 8u, "uniform_int(bound=1) must consume 1 Philox block (AP1-B8)");
         const std::uint32_t v0 = uniform_int(0u, c, k);
-        CHECK(v0 == 0u && c[0] == 8u);
+        CHECK_MSG(v0 == 0u && c[0] == 9u, "uniform_int(bound=0) must consume 1 Philox block (§3.4.3)");
 
         // apply_rule_overrides_toml consumes parse_toml & maintains hash separation (AP1-D4)
         const Seed128 ts = seed128_from_u64(42ull, 99ull);
@@ -407,11 +408,11 @@ void gate_1_crypto_math_config() {
         const auto id_before = st_r.identity_hash;
         const auto gp_before = st_r.gameplay_hash;
         const auto pr_before = st_r.presentation_hash;
-        CHECK(config::apply_rule_overrides_toml(st_r, "[presentation]\nquality_tier = \"low\"\nlocale = \"de\"\n")
+        CHECK(config::apply_rule_overrides_toml(st_r, "[presentation]\nquality_tier = \"low\"\nlocale = \"ar\"\n")
                   .has_value());
         CHECK(st_r.identity_hash == id_before && st_r.gameplay_hash == gp_before &&
               st_r.presentation_hash != pr_before);
-        CHECK(st_r.presentation.quality_tier == config::QualityTier::Low && st_r.presentation.locale == "de");
+        CHECK(st_r.presentation.quality_tier == config::QualityTier::Low && st_r.presentation.locale == "ar");
         CHECK(config::apply_rule_overrides_toml(
                   st_r, "[identity]\ngeothermal_bias_mK_per_m = 12\n[gameplay]\ngas_emission_scale_u16 = 49152\n")
                   .has_value());
@@ -764,13 +765,30 @@ void gate_1_crypto_math_config() {
             CHECK(e.kind == FailureKind::InputValidation && e.code == "E_TEST" && e.message == "msg");
 
             // atan2_q16 INT64_MIN overflow resistance & sigmoid_u16 / exp2_q16 KATs (§3.3.1)
-            const std::int64_t a_min_y = math::atan2_q16(std::numeric_limits<std::int64_t>::min(), 0LL);
-            const std::int64_t a_min_x = math::atan2_q16(0LL, std::numeric_limits<std::int64_t>::min());
-            CHECK(std::llabs(a_min_y - (-math::kHalfPiQ16)) <= 2LL);
-            CHECK(a_min_x == math::kPiQ16);
-            CHECK(math::sigmoid_u16(0LL) == 32767u || math::sigmoid_u16(0LL) == 32768u);
+            CHECK(math::sin_q16(0) == 0LL);
+            CHECK(math::sin_q16(34315) == 32768LL);
+            CHECK(math::sin_q16(102944) == 65536LL);
+            CHECK(math::sin_q16(-102944) == -65536LL);
+            CHECK(math::cos_q16(0) == 65536LL);
+            CHECK(math::cos_q16(102944) == 0LL);
+            CHECK(math::cos_q16(205887) == -65536LL);
+            CHECK(math::atan2_q16(0, 0) == 0LL);
+            CHECK(math::atan2_q16(65536, 65536) == 51472LL);
+            CHECK(math::atan2_q16(32768, 56756) == 34315LL);
+            CHECK(math::atan2_q16(0, -100) == 205887LL);
+            CHECK(math::atan2_q16(std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::min()) ==
+                  -154415LL);
+            CHECK(math::atan2_q16(std::numeric_limits<std::int64_t>::min(), 0LL) == -102945LL);
+            CHECK(math::atan2_q16(0LL, std::numeric_limits<std::int64_t>::min()) == 205887LL);
+            CHECK(math::exp2_q16(-1048576LL) == 0LL);
+            CHECK(math::exp2_q16(-65536LL) == 32768LL);
+            CHECK(math::exp2_q16(0LL) == 65536LL);
+            CHECK(math::exp2_q16(65535LL) == 131071LL);
+            CHECK(math::exp2_q16(65536LL) == 131072LL);
+            CHECK(math::exp2_q16(131072LL) == 262144LL);
+            CHECK(math::exp2_q16(983040LL) == 2147483647LL);
+            CHECK(math::sigmoid_u16(0LL) == 32767u);
             CHECK(math::sigmoid_u16(-524288LL) < 300u && math::sigmoid_u16(524288LL) > 65000u);
-            CHECK(math::exp2_q16(-1048576LL) == 0LL && math::exp2_q16(0LL) == math::kOneQ16);
 
             // Single-formula canonical bernoulli (§3.4.3)
             const WorldKey wk_k1 = derive_world_key(seed128_from_u64(1ull, 2ull));
@@ -917,6 +935,263 @@ void gate_1_crypto_math_config() {
             CHECK(ISLWE_BUILD_DETERMINISM == 1);
             CHECK(is_deterministic_fp_env_active());
 #endif
+        }
+
+        // 1.17 Part 3 Complete Conformance: FailureKind 0..13, Chronology, Verbatim StableIdV3,
+        // JobSystem 2-Stage FP Commit, wide_divmod_s + WideInt128 LE, div_q16 RNE,
+        // §3.6.1 Noise Keying, Strict JSON/TOML Bounds, and Config A0-A4 Hardening (§3.1-§3.6)
+        {
+            // §3.1 FailureKind exhaustive coverage & Result<T>
+            static_assert(static_cast<std::uint8_t>(FailureKind::None) == 0u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::InputValidation) == 1u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::Overflow) == 2u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::ParserBound) == 3u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::Utf8Invalid) == 4u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::SchemaMismatch) == 5u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::ChecksumMismatch) == 6u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::Cancelled) == 7u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::ResourceExhausted) == 8u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::UnsatisfiableConstraint) == 9u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::StaleSnapshot) == 10u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::DeviceLost) == 11u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::SpecAmbiguity) == 12u);
+            static_assert(static_cast<std::uint8_t>(FailureKind::InternalInvariant) == 13u);
+            CHECK(Error{}.kind == FailureKind::InternalInvariant);
+            Result<int> r_ok = 7;
+            Result<int> r_err = std::unexpected(Error{FailureKind::Overflow, "OVF", "ovf"});
+            CHECK(r_ok.has_value() && *r_ok == 7 && !r_err.has_value() && r_err.error().kind == FailureKind::Overflow);
+
+            // §3.1 120 kHz chronology helpers
+            const WorldTime t0{120'000LL};
+            const WorldDuration d0{kPhysicsStepTicks60Hz};
+            const WorldTime t1 = advance_world_time(t0, d0);
+            CHECK(t1.ticks == 122'000LL && elapsed_world_duration(t0, t1) == d0);
+            const GeologicAgeYears age{250LL};
+            const EventId ev_id{StableId{1ull, 2ull}, StableId{3ull, 4ull}, 99ull};
+            CHECK(age.years_before_present == 250LL && ev_id.sequence == 99ull);
+
+            // §3.1 Verbatim derive_stable_id_v3 independent BLAKE3 preimage oracle & World::create registry
+            {
+                const WorldKey wk_v3 = derive_world_key(seed128_from_u64(0x1517E2026ull, 42ull));
+                const std::array<std::uint8_t, 16> scope16{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+                const std::string_view tag = "ISLWE/UNIT/IDV3";
+                const std::uint16_t kind_u16 = 0x1234u;
+                const std::uint64_t ord = 0x0102030405060708ull;
+                std::vector<std::uint8_t> pre;
+                pre.insert(pre.end(), tag.begin(), tag.end());
+                append_u16_le(pre, kind_u16);
+                pre.insert(pre.end(), scope16.begin(), scope16.end());
+                append_u64_le(pre, ord);
+                append_u32_le(pre, 0u);
+                const Blake3Hash expected_d = blake3_keyed_hash(wk_v3, pre);
+                const StableId expected_sid{decode_u64_le(expected_d.data()), decode_u64_le(expected_d.data() + 8)};
+                const StableId actual_sid = derive_stable_id_v3(wk_v3, tag, kind_u16, scope16, ord, nullptr);
+                CHECK(actual_sid == expected_sid);
+
+                const auto wr = config::resolve_rule_stack("default", seed128_from_u64(0x1517E2026ull, 42ull));
+                CHECK(wr.has_value());
+                const world::World ww = world::World::create(seed128_from_u64(0x1517E2026ull, 42ull), *wr);
+                CHECK(ww.id_registry.size() >= 2u && ww.id_registry.find_digest(ww.Omega.world_id) != nullptr &&
+                      ww.id_registry.find_digest(ww.Omega.branch_id) != nullptr);
+            }
+
+            // §3.1 2-stage JobSystem::parallel_for_deterministic FP guard in BOTH eval_fn & commit_fn across 1/2/4/8T
+            {
+                std::uint64_t ref_sum = 0ull;
+                for (std::uint32_t tc : {1u, 2u, 4u, 8u}) {
+                    JobSystem js(tc);
+                    std::uint64_t sum = 0ull;
+                    bool fp_eval_ok = true;
+                    bool fp_commit_ok = true;
+                    (void)std::fesetround(FE_TOWARDZERO);
+#if defined(_M_X64) || defined(__x86_64__)
+                    const unsigned int saved_mxcsr = _mm_getcsr();
+                    _mm_setcsr(saved_mxcsr | (1u << 15) | (1u << 6));
+#endif
+                    js.parallel_for_deterministic(
+                        32u,
+                        [&](std::size_t idx) -> std::uint64_t {
+                            if (!is_deterministic_fp_env_active()) fp_eval_ok = false;
+                            return static_cast<std::uint64_t>(idx * 37u + 11u);
+                        },
+                        [&](std::size_t idx, std::uint64_t v) {
+                            if (!is_deterministic_fp_env_active()) fp_commit_ok = false;
+                            sum = sum * 1315423911ull + v + static_cast<std::uint64_t>(idx);
+                        });
+#if defined(_M_X64) || defined(__x86_64__)
+                    _mm_setcsr(saved_mxcsr);
+#endif
+                    (void)std::fesetround(FE_TONEAREST);
+                    CHECK(fp_eval_ok && fp_commit_ok);
+                    if (tc == 1u) {
+                        ref_sum = sum;
+                    } else {
+                        CHECK(sum == ref_sum);
+                    }
+                }
+            }
+
+            // §3.2 Checked signed i64 wrappers, wide_divmod_s, and 16-byte LE WideInt128 serialization
+            {
+                std::int64_t out64 = 0;
+                CHECK(checked_add_i64(100LL, 23LL, &out64) && out64 == 123LL);
+                CHECK(!checked_add_i64(std::numeric_limits<std::int64_t>::max(), 1LL, &out64));
+                CHECK(checked_sub_i64(50LL, 80LL, &out64) && out64 == -30LL);
+                CHECK(!checked_sub_i64(std::numeric_limits<std::int64_t>::min(), 1LL, &out64));
+                CHECK(checked_mul_i64(-12LL, 11LL, &out64) && out64 == -132LL);
+                CHECK(!checked_mul_i64(1'000'000'000'000LL, 1'000'000'000LL, &out64));
+                CHECK(checked_neg_i64(-99LL, &out64) && out64 == 99LL);
+                CHECK(!checked_neg_i64(std::numeric_limits<std::int64_t>::min(), &out64));
+
+                const auto zdiv = wide_divmod_s(wide_from_i64(42LL), wide_from_i64(0LL));
+                CHECK(wide_is_zero(zdiv.quotient) && wide_is_zero(zdiv.remainder));
+
+                const WideInt128 big_num = wide_mul_i64(-1'000'000'000'000LL, 3'000'000'000'000LL);
+                const WideInt128 big_den = wide_from_i64(700'000'000LL);
+                const auto dm_big = wide_divmod_s(big_num, big_den);
+                CHECK(wide_add(wide_mul(dm_big.quotient, big_den), dm_big.remainder) == big_num);
+
+                const WideInt128 i128_min{0ull, (1ull << 63)};
+                const auto dm_min = wide_divmod_s(i128_min, wide_from_i64(-2LL));
+                CHECK(!wide_is_neg(dm_min.quotient) && dm_min.quotient == (WideInt128{0ull, (1ull << 62)}) &&
+                      wide_is_zero(dm_min.remainder));
+
+                const WideInt128 w_ser{0x0123456789ABCDEFull, 0xFEDCBA9876543210ull};
+                const auto bytes16 = wide128_to_le_bytes(w_ser);
+                CHECK(bytes16[0] == 0xEFu && bytes16[7] == 0x01u && bytes16[8] == 0x10u && bytes16[15] == 0xFEu);
+                CHECK(wide128_from_le_bytes(bytes16) == w_ser);
+            }
+
+            // §3.3 Single UnitRatioU16 type, mul_q16 slow path, and round-to-nearest-even div_q16
+            {
+                static_assert(std::is_same_v<islwe::UnitRatioU16, islwe::math::UnitRatioU16>);
+                CHECK(std::abs(islwe::UnitRatioU16{65535u}.to_double() - 1.0) < 1e-12);
+                // Slow path where |a|, |b| > 2^30 (e.g. 2^31 * 2^16 = 2^47 Q16 product = 2^31)
+                const std::int64_t a_big = (1LL << 31);
+                const std::int64_t b_big = 131072LL; // 2.0 in Q16.16
+                CHECK(math::mul_q16(a_big, b_big) == (1LL << 32));
+                // Round-to-nearest-even ties on div_q16((a << 16) / b):
+                // 0.5 ULP with even quotient -> rounds to 0; 1.5 ULP with odd quotient -> rounds to 2
+                CHECK(math::div_q16(1LL, 2LL * 65536LL) == 0LL);
+                CHECK(math::div_q16(3LL, 2LL * 65536LL) == 2LL);
+                CHECK(math::div_q16(-1LL, 2LL * 65536LL) == 0LL);
+                CHECK(math::div_q16(-3LL, 2LL * 65536LL) == -2LL);
+                CHECK(math::div_q16(3LL * 65536LL, 2LL * 65536LL) == 98304LL);
+                CHECK(math::div_q16(100LL, 0LL) == 0x7FFFFFFFLL && math::div_q16(-100LL, 0LL) == -0x7FFFFFFFLL);
+            }
+
+            // §3.6.1 Noise keying via full 32B WorldKey + "ISLWE/NOISE"
+            {
+                WorldKey wk_a = derive_world_key(seed128_from_u64(777ull, 888ull));
+                WorldKey wk_b = wk_a;
+                wk_b[31] ^= 0x80u; // Flip ONLY high byte outside [0..7]
+                const Vec3Mm p{12'345LL, -6'789LL, 43'210LL};
+                const auto ga = math::grad_noise3_q16(wk_a, 13u, p, 32'768LL);
+                const auto gb = math::grad_noise3_q16(wk_b, 13u, p, 32'768LL);
+                const auto va = math::value_noise3_q16(wk_a, 13u, p, 32'768LL);
+                const auto vb = math::value_noise3_q16(wk_b, 13u, p, 32'768LL);
+                const auto fa = math::fbm_gradient_noise3(wk_a, 13u, p, 65'536LL, 4);
+                const auto fb = math::fbm_gradient_noise3(wk_b, 13u, p, 65'536LL, 4);
+                const auto wa = math::worley3_q16(wk_a, 13u, p, 32'768LL);
+                const auto wb = math::worley3_q16(wk_b, 13u, p, 32'768LL);
+                CHECK(ga.value_q16 != gb.value_q16 || ga.dx_q16 != gb.dx_q16);
+                CHECK(va != vb);
+                CHECK(fa != fb);
+                CHECK(wa.cell_hash != wb.cell_hash || wa.f1_q16 != wb.f1_q16);
+            }
+
+            // §3.6.2 Strict ParserLimits, malformed UTF-8 / unpaired surrogates, '/' non-escaping, strict TOML
+            {
+                ParserLimits lim{};
+                CHECK(lim.max_file_bytes == (16ull << 30) && lim.max_record_raw_bytes == (64u << 20) &&
+                      lim.max_tx_raw_bytes == (256u << 20) && lim.max_decompression_ratio == 64u &&
+                      lim.max_directory_entries == 262'144u);
+
+                ParserLimits tight{};
+                tight.max_json_depth = 2u;
+                tight.max_json_bytes = 24u;
+                const auto d_err = parse_json("{\"a\":{\"b\":{\"c\":1}}}", tight);
+                CHECK(!d_err.has_value() && d_err.error().kind == FailureKind::ParserBound);
+                const auto b_err = parse_json("{\"long_key_exceeding_bytes\":1}", tight);
+                CHECK(!b_err.has_value() && b_err.error().kind == FailureKind::ParserBound);
+
+                const std::string bad_utf8("\xF4\x90\x80\x80", 4); // > U+10FFFF
+                const auto u1 = parse_json("\"" + bad_utf8 + "\"");
+                CHECK(!u1.has_value() && u1.error().kind == FailureKind::Utf8Invalid);
+                const auto u2 = parse_json("\"\\uD800\"");
+                CHECK(!u2.has_value() && u2.error().kind == FailureKind::Utf8Invalid);
+                const auto u3 = parse_json("{\"x\":1.5}");
+                CHECK(!u3.has_value() && u3.error().kind == FailureKind::SchemaMismatch);
+
+                JsonValue j_slash = JsonValue::object();
+                j_slash["path"] = "a/b";
+                CHECK(j_slash.to_canonical_json() == "{\"path\":\"a/b\"}");
+
+                CHECK(!parse_toml("[sec]\na = 1\na = 2\n").has_value());
+                const auto t_esc = parse_toml("[presentation]\nlocale = \"en\"\naudio_device = \"hw\\\"0\\\"\"\n");
+                CHECK(t_esc.has_value() && t_esc->at("presentation.audio_device").as_string() == "hw\"0\"");
+                CHECK(!parse_toml("[presentation]\nlocale = \"bad\\q\"\n").has_value());
+            }
+
+            // §3.6.2 Disjoint hashes across A0..A4 hardware tiers / upscaler / audio_device & strict TOML overrides
+            {
+                const Seed128 ts3 = seed128_from_u64(42ull, 99ull);
+                auto st = *config::resolve_rule_stack("default", ts3);
+                CHECK(st.identity.generator_epoch == 3u);
+                const auto id0 = st.identity_hash;
+                const auto gp0 = st.gameplay_hash;
+                const auto pr0 = st.presentation_hash;
+
+                for (HardwareTier ht :
+                     {HardwareTier::A0, HardwareTier::A1, HardwareTier::A2, HardwareTier::A3, HardwareTier::A4}) {
+                    config::apply_hardware_tier(st, ht);
+                    CHECK(st.identity_hash == id0 && st.gameplay_hash == gp0);
+                }
+                CHECK(st.presentation_hash != pr0);
+
+                const auto pr_before = st.presentation_hash;
+                CHECK(config::apply_rule_overrides_toml(
+                          st, "[presentation]\nupscaler = \"fsr\"\naudio_device = \"sdl3_null\"\nrender_scale_q8 = "
+                              "200\n")
+                          .has_value());
+                CHECK(st.identity_hash == id0 && st.gameplay_hash == gp0 && st.presentation_hash != pr_before);
+                CHECK(st.presentation.upscaler == "fsr" && st.presentation.audio_device == "sdl3_null" &&
+                      st.presentation.render_scale_q8 == 200u);
+
+                // Strict fail-closed TOML rejections
+                CHECK(!config::apply_rule_overrides_toml(st, "[presentation]\nunknown_key = 1\n").has_value());
+                CHECK(!config::apply_rule_overrides_toml(st, "[presentation]\nlocale = \"de\"\n").has_value());
+                CHECK(!config::apply_rule_overrides_toml(st, "[presentation]\nhardware_tier = \"A9\"\n").has_value());
+                CHECK(!config::apply_rule_overrides_toml(st, "[presentation]\nupscaler = \"magic\"\n").has_value());
+                CHECK(!config::apply_rule_overrides_toml(st, "[identity]\nhistory_years = \"bad\"\n").has_value());
+            }
+
+            // §16.4 Gate 1: Exact 256-bit orient3d_mm predicate + SoS tie-break inside Gate 1
+            {
+                constexpr std::int64_t kHuge = 1'000'000'000'000'000LL; // 10^15 mm (> 2^49, exceeds double exactness)
+                const Vec3Mm oa{0LL, 0LL, 0LL};
+                const Vec3Mm ob{kHuge, 0LL, 0LL};
+                const Vec3Mm oc{0LL, kHuge, 0LL};
+                CHECK(math::orient3d_mm(oa, ob, oc, Vec3Mm{kHuge / 2LL, kHuge / 2LL, 1LL}) == 1);
+                CHECK(math::orient3d_mm(oa, ob, oc, Vec3Mm{kHuge / 2LL, kHuge / 2LL, -1LL}) == -1);
+                CHECK(math::orient3d_mm(oa, ob, oc, Vec3Mm{kHuge / 2LL, kHuge / 2LL, 0LL}) == 0);
+
+                // Near-coplanar point where double arithmetic underflows catastrophic cancellation:
+                const Vec3Mm q0{0LL, 0LL, 0LL};
+                const Vec3Mm q1{100'000'000LL, 1LL, 0LL};
+                const Vec3Mm q2{0LL, 100'000'000LL, 0LL};
+                const Vec3Mm q3_pos{100'000'000LL, 100'000'000LL, 1LL};
+                const Vec3Mm q3_cop{100'000'000LL, 100'000'000LL, 0LL};
+                CHECK(math::orient3d_mm(q0, q1, q2, q3_pos) == 1);
+                CHECK(math::orient3d_mm(q0, q1, q2, q3_cop) == 0);
+
+                const StableId s0{101ull, 0ull}, s1{202ull, 0ull}, s2{303ull, 0ull}, s3{404ull, 0ull};
+                const int sos_ab =
+                    math::orient3d_sos_mm(oa, s0, ob, s1, oc, s2, Vec3Mm{kHuge / 2LL, kHuge / 2LL, 0LL}, s3);
+                const int sos_ba =
+                    math::orient3d_sos_mm(ob, s1, oa, s0, oc, s2, Vec3Mm{kHuge / 2LL, kHuge / 2LL, 0LL}, s3);
+                CHECK(sos_ab != 0 && sos_ab == -sos_ba);
+            }
         }
     }
 }

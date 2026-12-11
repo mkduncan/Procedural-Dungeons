@@ -899,7 +899,13 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             wp_player.local_mm.y += static_cast<std::int32_t>(ly_mm);
             wp_player.local_mm.z += static_cast<std::int32_t>(lz_mm);
             const auto norm_res = normalize_world_position(wp_player);
-            (void)norm_res;
+            if (!norm_res) {
+                return false;
+            }
+            const auto delta_res = rebase_origin_mm(*wp_orig, *norm_res);
+            if (!delta_res) {
+                return false;
+            }
         }
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);

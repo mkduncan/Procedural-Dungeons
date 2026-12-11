@@ -57,9 +57,12 @@ public:
                 outputs[idx].emplace(compute_fn(idx));
             },
             cancel);
-        for (std::size_t i = 0; i < count; ++i) {
-            if (outputs[i].has_value()) {
-                commit_fn(i, std::move(*outputs[i]));
+        {
+            ScopedDeterministicFp commit_fp_guard;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (outputs[i].has_value()) {
+                    commit_fn(i, std::move(*outputs[i]));
+                }
             }
         }
     }

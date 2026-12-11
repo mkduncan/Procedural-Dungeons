@@ -20,6 +20,8 @@ struct ParserLimits {
     std::size_t max_json_depth{64u};
     std::size_t max_json_bytes{16'777'216u};
     std::size_t max_toml_bytes{4'194'304u};
+    std::uint64_t max_file_bytes{16ull << 30};    // 16 GiB world container cap (§16.1)
+    std::size_t max_tx_raw_bytes{256u << 20};     // 256 MiB transaction cap (§16.1)
     std::size_t max_pak_file_bytes{268'435'456u}; // 256 MiB .islwepak archive cap
 };
 

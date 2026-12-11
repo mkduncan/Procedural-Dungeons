@@ -163,6 +163,32 @@ void play_diffracted_positional(runtime::InfiniteWorldStreamer& streamer, audio:
 
 bool apply_cli_presentation_overrides(const tools::CliArgs& args, config::RuleStack& rules,
                                       game::UserSettings& settings) {
+    if (args.has("rules-toml")) {
+        std::ifstream tifs(args.get("rules-toml"), std::ios::binary);
+        if (!tifs) {
+            (void)game::emit_game_cli_error("failed to open rules-toml file: " + args.get("rules-toml"));
+            return false;
+        }
+        std::string ttxt((std::istreambuf_iterator<char>(tifs)), std::istreambuf_iterator<char>());
+        auto tr = config::apply_rule_overrides_toml(rules, ttxt);
+        if (!tr) {
+            (void)game::emit_game_cli_error(tr.error().message);
+            return false;
+        }
+        settings.quality_tier = rules.presentation.quality_tier;
+        settings.locale = rules.presentation.locale;
+        settings.ui_scale_q8 = rules.presentation.ui_scale_q8;
+        settings.flicker_cap_u16 = rules.presentation.flicker_cap_u16;
+    }
+    if (args.has("hardware-tier")) {
+        const auto ht = config::parse_hardware_tier(args.get("hardware-tier"));
+        if (!ht) {
+            (void)game::emit_game_cli_error(ht.error().message);
+            return false;
+        }
+        config::apply_hardware_tier(rules, *ht);
+        settings.quality_tier = rules.presentation.quality_tier;
+    }
     if (args.has("quality")) {
         const auto qr = config::parse_quality_tier(args.get("quality"));
         if (!qr) {
@@ -1680,11 +1706,19 @@ int run_play(const tools::CliArgs& args) {
             (void)sim_clock.advance_real_time_with_callback(
                 w, elapsed_ticks,
                 [&](std::int64_t step_ticks) {
+                    static_assert(kEnvStepTicks20Hz == 3LL * kPhysicsStepTicks60Hz);
                     const float fixed_dt_s = static_cast<float>(step_ticks) / static_cast<float>(kWorldTicksPerSecond);
+                    const int physics_substeps = (step_ticks == kEnvStepTicks20Hz) ? 3 : 1;
+                    const float phys_dt_s =
+                        (step_ticks == kEnvStepTicks20Hz)
+                            ? (static_cast<float>(kPhysicsStepTicks60Hz) / static_cast<float>(kWorldTicksPerSecond))
+                            : fixed_dt_s;
                     st.prev_lx = st.lx;
                     st.prev_ly = st.ly;
                     st.prev_lz = st.lz;
-                    step_play_fixed_movement(mv, w, streamer, st, fixed_dt_s);
+                    for (int sub = 0; sub < physics_substeps; ++sub) {
+                        step_play_fixed_movement(mv, w, streamer, st, phys_dt_s);
+                    }
                     st.last_env = step_play_world_and_audio(w, streamer, mixer, sfx, st, offscreen, recording_replay,
                                                             replay_rec, sim_clock.total_steps(), fixed_dt_s, lp_cut);
                 },
@@ -1775,7 +1809,8 @@ int main(int argc, char** argv) try {
         std::cout
             << "Procedural Dungeons (islwe_game) " << islwe::kEngineVersion << "\n"
             << "Usage: islwe_game [--play] [--seed <u64|hex128>] [--preset <name>] [--world <file.islwe> [--new]]\n"
-            << "                  [--quality <low|medium|high|ultra>] [--mods-dir <dir>]\n"
+            << "                  [--quality <low|medium|high|ultra>] [--hardware-tier <A0|A1|A2|A3|A4>] "
+               "[--rules-toml <file.toml>] [--mods-dir <dir>]\n"
             << "                  [--chunk <x> <z> | --chunk3 <x> <y> <z> | --cx <i64> --cy <i64> --cz <i64>]\n"
             << "                  [--dx <f> --dy <f> --dz <f>] [--yaw-deg <f>] [--pitch-deg <f>]\n"
             << "                  [--width <u32> --height <u32>] [--capture-time <sec>]\n"
