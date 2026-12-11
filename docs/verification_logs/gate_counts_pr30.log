@@ -14,8 +14,8 @@
   -> Gate 7 (media_audio_klatt_bidi): 940/940 assertions passed across 297 distinct check sites (0 failures)
 [Gate 8] Live Vulkan 1.3 GGX PBR + 6-Face Cubemap Shadow Screenshot Verification...
   GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)
-  -> Gate 8 (vulkan_shadowed_ggx_screenshots): 198/198 assertions passed across 110 distinct check sites (0 failures)
+  -> Gate 8 (vulkan_shadowed_ggx_screenshots): 195/195 assertions passed across 107 distinct check sites (0 failures)
 
 ========================================
-ISLWE Verification Suite: 118932/118932 assertions passed across 2250 distinct check sites (0 failures)
+ISLWE Verification Suite: 118929/118929 assertions passed across 2247 distinct check sites (0 failures)
 ========================================
