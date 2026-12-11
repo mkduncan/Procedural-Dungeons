@@ -379,8 +379,6 @@ struct ChunkMeshEntry {
     std::array<PortalBulkheadCap, 6> frontier_caps{};
     std::int32_t stalactite_drip_tips{0};
     std::int32_t calcite_column_support_mm{0};
-    std::uint32_t hero_lod_verts{0};
-    std::uint32_t hero_lod_tris{0};
     std::uint32_t template_mask{0}; // Bitmask of canonical recipe indices 0..26 baked into this chunk mesh (AP6-D29)
     std::uint64_t last_used_frame{0};
 };
