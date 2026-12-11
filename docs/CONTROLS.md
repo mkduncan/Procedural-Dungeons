@@ -40,13 +40,13 @@
 | `1` / `2` / `3` / `4` | Gram-balanced field craft & engineering (`execute_recipe` in `w`): **Fungal-Sulfur Poultice** (`1`, `+35 HP`), **Fungal-Lipid Lamp Oil** (`2`, `+55%` oil), **Forged Pitons & Flares** (`3`, `+2` each from ore), **Mortised Timber Shoring Post** (`4`, floor-to-ceiling support `+0.60` Hoek-Brown roof `SF`) |
 | `[` / `]` and `Tab` | Shift subterranean radar Z-slice (`dY = -2..+2`) / Toggle `5×5` vs. `7×7` radar zoom (with non-color-solely geometric icons: `+` shaft up, `-` shaft down, square Settlement keep, `!` gas) |
 | `F2` / `F3` / `F4` / `F6` | Cycle HUD UI scale (`1.00x–1.75x`) / Cycle HUD locale (`en` / `ar` / `en-XA`) / Toggle Hold-vs-Toggle stance, sprint & climb / Cycle diagnostic shade mode (`0=Lit GGX`, `1=Normals`, `2=Albedo`, `3=Depth`, `4=LOD Tiers`) |
-| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD4` + `PLS3` dual-superblock commit in per-user save dir) / Quick-Load / Pause & Settings Menu |
+| `F5` / `F9` / `Esc` | Transactional Quick-Save (`WLD5` + `PLS4` dual-superblock commit in per-user save dir) / Quick-Load / Pause & Settings Menu |
 | `--seed <0xhex128\|u64>` | Full 128-bit hex seed (`0x`-prefixed or containing `a-f`, e.g. `0x0000000000000000000000000000002a`) or 64-bit decimal seed (`42`) across all 8 tools (ambiguous unprefixed 32-digit decimal strings are rejected) |
 | `--quality <low\|medium\|high\|ultra>` | Set presentation quality tier (`identity_hash` and `gameplay_hash` unchanged; invalid tier exits `2`) |
 | `--mods-dir <path>` | Deterministically mount validated `.islwepak` mod packages under strict sandbox rules |
 | `--bindings <file.json>` | Load custom JSON keyboard, mouse-button, and gamepad remapping, sensitivity, deadzone, and hold/toggle preferences |
 | `--ui-scale <1.0..1.75>` / `--locale <en\|ar\|en-XA>` / `--flicker-cap <0..8>` | Set initial UI scale, localized RTL/LTR HUD language, and photophobia luminance modulation cap (`<= 8%`) |
-| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V2` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
+| `--record-replay <out.replay.json>` / `--replay-file <in.replay.json>` | Record a BLAKE3-checksummed `ISLWE-REPLAY-V3` command-and-checkpoint session (see [`REPLAY_FORMAT.md`](REPLAY_FORMAT.md)) or verify bit-identical playback (supports `--no-gpu`) |
 | `--slice [--seed <s128>] [--chunk X Z \| --chunk3 X Y Z]` / `--inspect-presentation` | Emit canonical JSON `16×16` volumetric SDF cross-section or presentation/quality-tier diagnostic report |
 | `--determinism-check [--seed <s128>] [--threads <n>]` / `--verify-budgets [--runs <n>] [--frames <n>] [--threads <n>] [--offscreen-render]` | Verify `1T == NT` parallel `step_world_tick` & chunk-meshing bit-identity, or enforce CPU tick, RAM, VRAM, `audio_underflows == 0`, and `0` main-thread mesh stalls |
 
