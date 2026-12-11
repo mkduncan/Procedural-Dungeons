@@ -256,6 +256,9 @@ void gate_6_persistence_crash_recovery_sandbox() {
         w.Rho.spans[0].span_mm = 8400;
         w.Rho.spans[0].shoring_support_mm = 1200;
         w.Rho.spans[0].precursor_pop_emitted = true;
+        w.Rho.spans[0].principal_stress_s1_q16 = 81'920;
+        w.Rho.spans[0].principal_stress_s3_q16 = 31'200;
+        w.Rho.spans[0].principal_stress_azimuth_q16 = 102'944;
     }
     w.Rho.fires.push_back(world::ActiveFire{StableId{910, 1}, 0u, 1u, 12000, 980000, true, true});
 

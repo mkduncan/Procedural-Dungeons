@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace islwe::generation::geology {
@@ -81,7 +82,35 @@ struct GeologyContext {
     std::uint16_t ore_richness_u16{32768};
 };
 
+struct ProvinceNeighborEdge {
+    ProvinceId neighbor_id{};
+    MacroCoord neighbor_macro{};
+    std::int64_t boundary_dist_mm{0};
+    std::uint8_t stencil_idx{0};
+};
+
+struct VoronoiCandidate {
+    ProvinceId site_id{};
+    MacroCoord macro{};
+    Vec3Mm site_rel_mm{};
+    WideInt128 dist_sq_mm{};
+};
+
+struct StratumLayerCandidate {
+    std::uint16_t layer_rank{0};
+    std::uint8_t unit_id{2};
+    std::int32_t thickness_mm{24'000};
+};
+
+struct StratumSample {
+    std::uint8_t rock_id{2};
+    std::uint16_t layer_rank{0};
+    std::int32_t thickness_mm{24'000};
+};
+
 struct ProvinceSample {
+    static constexpr std::size_t kMaxProvinceNeighbors = 6u;
+
     ProvinceId id{};
     LithologyClass lithology{LithologyClass::CarbonateKarstBasin};
     std::uint8_t fabric_axis{0};
@@ -90,9 +119,12 @@ struct ProvinceSample {
     PrincipalStressTensorQ16 stress{};
     std::uint64_t province_age_yr{320'000'000ull};
     std::int64_t datum_y_mm{0}; // Per-province stratigraphic datum y_prov (§5.3, AP3-B2)
+    std::array<ProvinceNeighborEdge, kMaxProvinceNeighbors> neighbor_edges{};
+    std::uint8_t neighbor_edge_count{0};
 };
 
 struct IntrusionSample {
+    StableId intrusion_id{};
     bool present{false};
     bool is_intrusion{false};
     bool in_contact_aureole{false};
@@ -136,6 +168,8 @@ struct OreSample {
     std::int32_t grade_ppm{0};
     bool amd_reactive{false};
     bool emits_ch4{false};
+    StableId source_id{};
+    std::uint8_t model_precedence{0};
 };
 
 struct GeologySample {
@@ -144,6 +178,8 @@ struct GeologySample {
     IntrusionSample intrusion{};
     FaultRecord fault{};
     std::uint8_t rock_id{2};
+    std::int32_t stratum_thickness_mm{24'000};
+    std::uint16_t stratum_layer_rank{0};
     std::int32_t effective_gsi{68};
     std::int32_t temperature_mK{286000};
     std::int32_t permeability_u16{4096};
@@ -153,14 +189,24 @@ struct GeologySample {
     OreSample ore{};
 };
 
+[[nodiscard]] std::size_t select_nearest_voronoi_site(std::span<const VoronoiCandidate> candidates) noexcept;
+[[nodiscard]] Vec3Mm sample_province_site_local_mm(const GeologyContext& ctx, MacroCoord macro,
+                                                   ProvinceId* site_id_out = nullptr) noexcept;
 [[nodiscard]] ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] bool sample_macro_batholith(const GeologyContext& ctx, MacroCoord macro, Vec3Mm* center_in_macro_mm,
                                           std::int64_t* radius_mm) noexcept;
 [[nodiscard]] IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
+[[nodiscard]] StratumLayerCandidate select_stratum_layer(std::span<const StratumLayerCandidate> candidates) noexcept;
+[[nodiscard]] StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosition& pos,
+                                                    const ProvinceSample& prov, const IntrusionSample& intr,
+                                                    const FaultRecord& fault) noexcept;
 [[nodiscard]] std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
                                           const ProvinceSample& prov, const IntrusionSample& intr,
                                           const FaultRecord& fault) noexcept;
+[[nodiscard]] OreSample dispatch_ore_multi(const GeologyContext& ctx, const WorldPosition& pos, DepthRegime regime,
+                                           const RockUnit& rock, std::span<const IntrusionSample> plutons,
+                                           std::span<const FaultRecord> faults, bool in_river_channel = false) noexcept;
 [[nodiscard]] OreSample dispatch_ore(const GeologyContext& ctx, const WorldPosition& pos, DepthRegime regime,
                                      const RockUnit& rock, const IntrusionSample& intr, const FaultRecord& fault,
                                      bool in_river_channel = false) noexcept;

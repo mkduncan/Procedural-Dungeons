@@ -547,6 +547,26 @@ void gate_7_media_audio_klatt_bidi() {
         }
     }
 
+    // 7.3B Phase-Coupled mat.glacial_ice PBR Spec & Periodic Synthesis (§5.2, §13.2)
+    {
+        const auto ice_spec = media::materials::glacial_ice_pbr_spec();
+        CHECK(ice_spec.logical_id == "mat.glacial_ice" && ice_spec.mat_id == 12u);
+        CHECK(ice_spec.density_kg_m3 == 917 && ice_spec.ior_milli == 1'310 && ice_spec.f0_q16 == 1'180 &&
+              ice_spec.roughness_q16 == 4'260 && ice_spec.sss_q16 == 42'598 && ice_spec.friction_mu_q16 == 5'243);
+        const auto ice_a = media::materials::synthesize_glacial_ice_material(wk, 64u, 0u);
+        const auto ice_b = media::materials::synthesize_glacial_ice_material(wk, 64u, 0u);
+        CHECK(ice_a.ior_milli == 1'310 && ice_a.albedo_ao_rgba8 == ice_b.albedo_ao_rgba8 &&
+              ice_a.normal_rough_metal_rgba8 == ice_b.normal_rough_metal_rgba8);
+        CHECK(ice_a.normal_rough_metal_rgba8[2u] == 17u && ice_a.normal_rough_metal_rgba8[3u] == 0u);
+        double interior_dx = 0.0, seam_dx = 0.0;
+        for (std::uint32_t y = 0; y < 64u; ++y) {
+            const std::size_t row = static_cast<std::size_t>(y) * 64u;
+            seam_dx += std::fabs(static_cast<double>(ice_a.height_q16[row] - ice_a.height_q16[row + 63u]));
+            interior_dx += std::fabs(static_cast<double>(ice_a.height_q16[row + 32u] - ice_a.height_q16[row + 31u]));
+        }
+        CHECK_MSG(seam_dx <= interior_dx * 2.4 + 65536.0, "GlacialIce height seam discontinuity");
+    }
+
     // =========================================================================
     // 7.4 Physical Audio Synthesizers, Real NHPP Scheduler & Cultural Music
     //     (AP6-A5, B11..B13, E36, E37)

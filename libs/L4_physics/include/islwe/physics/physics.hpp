@@ -85,6 +85,8 @@ struct EnvironmentProbe {
     std::int32_t air_bell_o2_permille{209}; // >= 140 replenishes O2
     std::int32_t body_temp_mK{310'150};     // < 308,150 mK (35.0 C) applies hypothermia stamina regen penalty (§12.1)
     bool enable_silt_out{true};             // Mirrors RuleStack::gameplay.enable_silt_out (AP5-A1)
+    std::int32_t surface_friction_mu_q16{
+        45'875}; // Surface kinetic friction mu in Q16.16 (~0.70 dry rock; 5,243 = 0.08 glacial ice)
 };
 
 // Telegraphed Combat & Survey-Hammer Strikes (§12.3)

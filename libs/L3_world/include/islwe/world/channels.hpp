@@ -685,6 +685,9 @@ struct StructuralSpan {
     bool precursor_pop_emitted{false};
     bool rockburst_triggered{false};
     std::int32_t iron_corrosion_u16{0};
+    std::int32_t principal_stress_s1_q16{65536};  // Province sigma_1 (Q16.16) (§5.1)
+    std::int32_t principal_stress_s3_q16{39322};  // Province sigma_3 (Q16.16) (§5.1)
+    std::int32_t principal_stress_azimuth_q16{0}; // Province horizontal stress azimuth [0, 2*pi)
 };
 
 struct ActiveFire {

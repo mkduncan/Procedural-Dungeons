@@ -473,10 +473,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->primary_mat_id = 7u;
         plan->rock_wet = std::max(plan->rock_wet, 0.58f);
     } else if (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave) {
-        plan->primary_mat_id = 7u;
-        plan->rock_r = 0.74f;
-        plan->rock_g = 0.86f;
-        plan->rock_b = 0.94f;
+        plan->primary_mat_id = 12u; // Phase-coupled mat.glacial_ice (IOR 1.310, mu=0.08, §5.2)
+        plan->rock_r = 0.68f;
+        plan->rock_g = 0.88f;
+        plan->rock_b = 0.96f;
         plan->rock_wet = 0.72f;
         plan->rock_absorption = 0.028f;
     }
@@ -501,12 +501,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         break;
     case ChunkArchetype::CrystalRift:
     case ChunkArchetype::SeleniteGeode:
-        plan->primary_mat_id = 7u;
+        if (plan->cave.process != generation::speleogenesis::CaveProcess::IceCave) {
+            plan->primary_mat_id = 7u;
+        }
         plan->rock_b = std::min(0.86f, plan->rock_b + 0.14f);
         plan->rock_wet = std::max(plan->rock_wet, 0.58f);
         break;
     case ChunkArchetype::FloodedGrotto:
-        plan->primary_mat_id = 7u;
+        if (plan->cave.process != generation::speleogenesis::CaveProcess::IceCave) {
+            plan->primary_mat_id = 7u;
+        }
         plan->rock_wet = 0.85f;
         break;
     case ChunkArchetype::LavaTubeGallery:
