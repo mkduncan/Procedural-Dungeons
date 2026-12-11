@@ -368,6 +368,16 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.over_sediment_floor = cp->has_water;
     eprobe.body_temp_mK = ctrl.body_temp_mK;
     eprobe.enable_silt_out = attached_world_ ? attached_world_->Omega.rules.gameplay.enable_silt_out : true;
+    {
+        std::uint16_t probe_mat = ctrl.footstep_mat_id;
+        const std::int64_t d_fl = eval_collision_sdf_mm(
+            Vec3Mm{auth_char_body_.pos.x_mm, auth_char_body_.pos.y_mm - 120LL, auth_char_body_.pos.z_mm}, &probe_mat,
+            nullptr);
+        const std::uint16_t eff_floor_mat = (d_fl <= 120LL) ? probe_mat : ctrl.footstep_mat_id;
+        if (eff_floor_mat == 12u) {
+            eprobe.surface_friction_mu_q16 = generation::geology::glacial_ice_constants().friction_mu_q16;
+        }
+    }
 
     // Sample air-bell / chamber O2 directly from authoritative Hcal (SpatialGasGrid at R4, else HydroChamberNode)
     // (AP4-D1, 2.1)

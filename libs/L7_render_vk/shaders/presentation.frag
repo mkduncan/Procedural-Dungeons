@@ -433,6 +433,24 @@ void main() {
             albedo += vec3(0.45, 0.62, 0.78) * glint;
             roughness = 0.065;
             sss = 0.65; // §7.4 #8 Selenite crystal subsurface scattering (AP3-B10)
+        } else if (mat_id == 12) { // Phase-Coupled mat.glacial_ice (IOR = 1.310, F0 = 0.018009, cyan-blue transmission, §5.2, §6.1)
+            float bubble = fbm2(wp * 4.2);
+            float micro = (detail_fade > 0.05) ? fbm2(wp * 11.5) : 0.5;
+            vec2 frac_vor = (lod_tier <= 1 && detail_fade > 0.04) ? voronoi3(wp * 0.65) : vec2(0.4, 0.4);
+            float frost_vein = 1.0 - smoothstep(0.015, 0.075, frac_vor.y);
+            if (detail_fade > 0.04 && lod_tier == 0) {
+                vec4 ice_d = fbm2_d(wp * 3.4);
+                vec3 ig = ice_d.yzw * 0.085;
+                n = normalize(n - (ig - n * dot(ig, n)) * detail_fade);
+            }
+            float ice_path = clamp(1.25 - abs(dot(n, view_dir)) * 0.85, 0.25, 1.50);
+            vec3 ice_trans = exp(-ice_path * vec3(0.42, 0.12, 0.05));
+            vec3 ice_tint = mix(vec3(0.56, 0.84, 0.96), vec3(0.86, 0.96, 1.00), bubble * 0.65 + micro * 0.35);
+            albedo = mix(ice_tint * ice_trans, vec3(0.78, 0.93, 0.99), frost_vein * 0.48);
+            roughness = mix(0.065, 0.16, frost_vein);
+            metallic = 0.0;
+            sss = 0.65;
+            wet_coat = 0.55;
         } else if (mat_id == 10) { // Translucent Calcite Ceiling Drapery ("Bacon-Rind", §7.4 #4, AP3-B10)
             float band = sin(wp.y * 14.0 + fbm2(wp * 3.2) * 4.0) * 0.5 + 0.5;
             float rib = fbm2(wp * 8.5);
@@ -623,9 +641,9 @@ void main() {
                 direct += eval_ggx_direct(n, view_dir, li_dir, albedo, roughness, metallic, sss, wet_coat)
                         * lcol * (uLights.col_int[i].w * la * flick * PI);
             }
-            if (mat_id == 5) {
-                float spec_mir = pow(max(dot(refl_view, li_dir), 0.0), 42.0);
-                water_refl_accum += lcol * (uLights.col_int[i].w * la * flick * spec_mir * 1.85);
+            if (mat_id == 5 || mat_id == 12) {
+                float spec_mir = pow(max(dot(refl_view, li_dir), 0.0), (mat_id == 5) ? 42.0 : 56.0);
+                water_refl_accum += lcol * (uLights.col_int[i].w * la * flick * spec_mir * ((mat_id == 5) ? 1.85 : 0.85));
             }
         }
     }
@@ -637,6 +655,12 @@ void main() {
         ambient += (vec3(0.022, 0.082, 0.112) + water_refl_accum) * (0.28 + 1.15 * f_water);
     } else if (mat_id == 4) {
         ambient += albedo * (0.30 + 0.82 * fresnel);
+    } else if (mat_id == 12) {
+        const float f0_ice = 0.018009; // ((1.310 - 1.0) / (1.310 + 1.0))^2 (§5.2, §13.2)
+        float f_ice = f0_ice + (1.0 - f0_ice) * fresnel;
+        float ice_thick = clamp(1.25 - abs(dot(n, view_dir)) * 0.85, 0.25, 1.50);
+        vec3 ice_trans = exp(-ice_thick * vec3(0.42, 0.12, 0.05));
+        ambient += (albedo * ice_trans * 0.24 + (vec3(0.045, 0.145, 0.215) + water_refl_accum * 0.45) * f_ice);
     }
 
     vec3 piezo = (uLights.env_params.y > 0.0001)

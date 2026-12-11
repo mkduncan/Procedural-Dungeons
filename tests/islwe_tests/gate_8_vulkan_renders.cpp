@@ -1134,6 +1134,56 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         run_variant_vk(true, false, false, "legacy_rp");
         run_variant_vk(false, true, false, "non_srgb");
         run_variant_vk(false, false, true, "rgba_swizzle");
+
+        // 3. mat.glacial_ice (mat_id == 12, IOR = 1.310, cyan-blue transmission) vs mat_id == 7 live Vulkan check
+        auto render_mat_quad = [&](std::uint16_t mat_id, const char* tag) -> BmpStats {
+            render::RenderFrameDesc mf{};
+            const float tag_u = 100.0f + static_cast<float>(mat_id);
+            mf.world_vertices = {
+                {-4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, tag_u, 1.0f, 0.72f, 0.86f, 0.94f, 0.72f},
+                {4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, tag_u, 1.0f, 0.72f, 0.86f, 0.94f, 0.72f},
+                {4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, tag_u, 1.0f, 0.72f, 0.86f, 0.94f, 0.72f},
+                {-4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, tag_u, 1.0f, 0.72f, 0.86f, 0.94f, 0.72f},
+            };
+            mf.world_indices = {0u, 1u, 2u, 0u, 2u, 3u};
+            mf.shadow_index_count = 6u;
+            const auto mp =
+                render::make_vulkan_perspective(1.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 64.0f);
+            const auto mv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+            mf.push.mvp = render::mul_mat4(mp, mv);
+            mf.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 1.0f};
+            mf.push.light_pos_radius = {0.6f, 0.4f, 2.8f, 12.0f};
+            mf.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.015f};
+            mf.push.key_color_shade = {1.0f, 0.86f, 0.72f, 0.0f};
+            mf.lights.meta = {1.0f, 1.0f, -99.0f, 1.0f};
+            mf.lights.pos_rad[0] = {-0.8f, 0.3f, 2.4f, 10.0f};
+            mf.lights.col_int[0] = {0.85f, 0.92f, 1.00f, 2.5f};
+            mf.render_shadows = false;
+            CHECK(vk.render_frame(mf).ok());
+            const auto mp_out = capture_dir / (std::string("mat_check_") + tag + ".bmp");
+            CHECK(vk.capture_screenshot_bmp(mp_out).ok());
+            const auto mst = inspect_bmp_file(mp_out, kW, kH);
+            std::filesystem::remove(mp_out, ec);
+            return mst;
+        };
+        const auto st_ice = render_mat_quad(12u, "glacial_ice");
+        const auto st_flow = render_mat_quad(7u, "flowstone");
+        CHECK(st_ice.valid_header && st_flow.valid_header && st_ice.mean_luma > 8.0);
+        double ice_r = 0.0, ice_b = 0.0;
+        std::uint64_t ice_diff = 0u;
+        const std::size_t np_m = st_ice.rgb.size() / 3u;
+        for (std::size_t i = 0; i + 2u < st_ice.rgb.size(); i += 3u) {
+            ice_r += static_cast<double>(st_ice.rgb[i]);
+            ice_b += static_cast<double>(st_ice.rgb[i + 2u]);
+            if (std::abs(static_cast<int>(st_ice.rgb[i]) - static_cast<int>(st_flow.rgb[i])) +
+                    std::abs(static_cast<int>(st_ice.rgb[i + 2u]) - static_cast<int>(st_flow.rgb[i + 2u])) >
+                8) {
+                ++ice_diff;
+            }
+        }
+        CHECK_MSG(ice_b > ice_r && np_m > 0u, "mat.glacial_ice (mat_id=12) render must exhibit cyan-blue transmission");
+        CHECK_MSG(ice_diff > 10'000u, "mat_id=12 glacial ice render must visually differ from mat_id=7 flowstone");
+        CHECK(vk.telemetry().validation_errors == 0u);
     }
 
     vk.shutdown();

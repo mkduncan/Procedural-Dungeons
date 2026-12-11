@@ -31,7 +31,7 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
     const std::int64_t q_loose_pa = (rho_g * 35LL * l_eff_mm) / 100'000LL;
     const std::int64_t q_tot_pa = q_arch_pa + q_loose_pa;
 
-    // sigma_demand = (q_tot * L_eff^2) / (2 * t_arch^2)
+    // sigma_demand = (q_tot * L_eff^2) / (2 * t_arch^2) * stress_anisotropy_mult (§5.1, §9.3)
     const WideInt128 l2 = wide_mul_u64(static_cast<std::uint64_t>(l_eff_mm), static_cast<std::uint64_t>(l_eff_mm));
     const WideInt128 num =
         wide_mul(wide_from_u64(static_cast<std::uint64_t>(std::max<std::int64_t>(1LL, q_tot_pa))), l2);
@@ -40,21 +40,37 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
     const std::int64_t sigma_demand_pa =
         std::max<std::int64_t>(1LL, static_cast<std::int64_t>(wide_div_u(num, den).lo));
 
-    // SF_q16 = floor(sigma_rm * 65536 / max(1, sigma_demand))
+    const std::int64_t s1 = std::max<std::int64_t>(1LL, span.principal_stress_s1_q16);
+    const std::int64_t s3 = std::clamp<std::int64_t>(span.principal_stress_s3_q16, 0LL, s1);
+    const std::int64_t aniso_q16 = std::clamp<std::int64_t>(((s1 - s3) * 65536LL) / s1, 0LL, 65536LL);
+    // Nominal default (s1=65536, s3=39322) => aniso_q16 == 26214 => stress_mult_q16 == 65536 (1.0x exact)
+    const std::int64_t stress_mult_q16 =
+        std::clamp<std::int64_t>(65536LL + (aniso_q16 - 26214LL) / 2LL, 55706LL, 81920LL);
+    const std::int64_t sigma_demand_adj_pa =
+        std::max<std::int64_t>(1LL, math::mul_q16(sigma_demand_pa, stress_mult_q16));
+
+    // SF_q16 = floor(sigma_rm * 65536 / max(1, sigma_demand_adj))
     const WideInt128 sf_num = wide_shl(wide_from_u64(static_cast<std::uint64_t>(sigma_rm_pa)), 16);
-    const WideInt128 sf_q = wide_div_u(sf_num, wide_from_u64(static_cast<std::uint64_t>(sigma_demand_pa)));
+    const WideInt128 sf_q = wide_div_u(sf_num, wide_from_u64(static_cast<std::uint64_t>(sigma_demand_adj_pa)));
     if (sf_q.hi != 0 || sf_q.lo > 0x7FFFFFFFull) return 0x7FFFFFFFLL;
     return static_cast<std::int64_t>(sf_q.lo);
 }
 
 bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept {
-    // Deep-crustal hoop-stress rockbursts (Z_depth > 2,500 m in brittle Granite=1, Basalt=7, Peridotite=12) (§9.3)
+    // Deep-crustal hoop-stress rockbursts (Z_depth > 2,500 m in brittle Granite=1, Basalt=7, Peridotite=12) (§5.1,
+    // §9.3)
     if (span.depth_m <= 2'500) return false;
     if (span.rock_unit_id != 1 && span.rock_unit_id != 7 && span.rock_unit_id != 12) return false;
     if (span.shoring_support_mm >= 1500) return false; // Yielding iron rock-bolts mitigate spalling
 
-    // sigma_theta = 2.4 * rho * g * Z_depth > 0.45 * sigma_ci
-    const std::int64_t sigma_theta_pa = (24LL * span.density_kg_m3 * 981LL * span.depth_m) / 1000LL;
+    // Kirsch tangential wall hoop-stress sigma_theta modulated by tectonic PrincipalStressTensorQ16 (§5.1, §9.3)
+    const std::int64_t s1 = std::max<std::int64_t>(1LL, span.principal_stress_s1_q16);
+    const std::int64_t s3 = std::clamp<std::int64_t>(span.principal_stress_s3_q16, 0LL, s1);
+    const std::int64_t kirsch_q16 = std::clamp<std::int64_t>(3LL * s1 - s3, 98'304LL, 294'912LL);
+    const std::int64_t base_theta_pa = (24LL * span.density_kg_m3 * 981LL * span.depth_m) / 1000LL;
+    // Exact base_theta_pa when default (s1=65536, s3=39322 => kirsch_q16 == 157286)
+    const std::int64_t sigma_theta_pa =
+        (kirsch_q16 == 157'286LL) ? base_theta_pa : ((base_theta_pa * kirsch_q16) / 157'286LL);
     const std::int64_t limit_pa = (45LL * span.sigma_ci_mpa * 1'000'000LL) / 100LL;
     return sigma_theta_pa > limit_pa;
 }

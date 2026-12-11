@@ -1106,10 +1106,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float mid_wy = m_stream.effective_chunk_water_ly(*pgrotto);
                 CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave.
 
-                // Over-excavate rock wall in causal DelverMine until Hoek-Brown SF drops < 1.0 -> collapse & talus.
-                m_stream.teleport_to_chunk(c_mine0.x, c_mine0.y, c_mine0.z, mx, my, mz, false);
+                // Over-excavate rock floor in causal dry DelverMine until Hoek-Brown SF drops < 1.0 -> collapse &
+                // talus.
+                const ChunkCoord3D c_mine_dry = find_causal_chunk(m_stream, [](const auto& p) {
+                    return p.archetype == runtime::ChunkArchetype::DelverMine && !p.has_water;
+                });
+                m_stream.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, mx, my, mz, false);
                 m_stream.flush_streaming();
-                const auto pmine = m_stream.ensure_plan(c_mine0.x, c_mine0.y, c_mine0.z);
                 bool saw_collapse = false;
                 int carved_cnt = 0;
                 std::string last_rep;
@@ -1117,8 +1120,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 for (int b = 0; b < 10 && !saw_collapse; ++b) {
                     const float ang = static_cast<float>(b) * 0.42f;
                     const float dx_b = std::cos(ang) * 0.55f, dz_b = std::sin(ang) * 0.55f;
-                    const auto hr = m_stream.strike_survey_hammer(pmine->hub_lx, pmine->floor_ly + 1.55f, pmine->hub_lz,
-                                                                  dx_b, -0.82f, dz_b, true, mctrl);
+                    const auto hr = m_stream.strike_survey_hammer(mx, my - 0.15f, mz, dx_b, -0.82f, dz_b, true, mctrl);
                     if (hr.carved_voxel) ++carved_cnt;
                     last_rep = hr.report;
                     last_sf = hr.post_strike_sf;

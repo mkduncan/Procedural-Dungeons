@@ -50,6 +50,7 @@ std::int64_t sample_water_table_y_mm(const geology::GeologyContext& ctx, const W
 CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& pos,
                        const geology::GeologySample& geo) noexcept {
     CaveSample out{};
+    out.stress = geo.province.stress;
     const std::int64_t y_mm = global_y_mm(pos);
     out.water_table_y_mm = sample_water_table_y_mm(ctx, pos);
     out.dy_water_mm = y_mm - out.water_table_y_mm;
@@ -259,14 +260,25 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
                 static_cast<std::int64_t>(mw[0] % 3'601u) - 1'800LL; // +/-1.8 m deterministic lateral meander
             const std::int64_t bend2 = static_cast<std::int64_t>(mw[1] % 3'601u) - 1'800LL;
             const std::int64_t bend_y = static_cast<std::int64_t>(mw[2] % 1'201u) - 600LL;
+            // Tectonic joint elongation bias along province sigma_1 azimuth scaled by stress anisotropy (§5.1)
+            const std::int64_t s1 = std::max<std::int64_t>(1LL, cave_sample.stress.sigma_1_q16);
+            const std::int64_t s3 = std::clamp<std::int64_t>(cave_sample.stress.sigma_3_q16, 0LL, s1);
+            const std::int64_t aniso_q16 = std::clamp<std::int64_t>(((s1 - s3) * 65'536LL) / s1, 0LL, 65'536LL);
+            const std::int64_t sx_q16 = math::cos_q16(cave_sample.stress.azimuth_q16);
+            const std::int64_t sz_q16 = math::sin_q16(cave_sample.stress.azimuth_q16);
+            const std::int64_t stress_bias_mm = math::mul_q16(900LL, aniso_q16);
+            const std::int64_t sb_x = math::mul_q16(sx_q16, stress_bias_mm);
+            const std::int64_t sb_z = math::mul_q16(sz_q16, stress_bias_mm);
             const Vec3Mm c1{
-                std::clamp<std::int64_t>(na.pos_mm.x + dx / 3 + math::mul_q16(perp_x, bend1), 2'400LL, 30'368LL),
+                std::clamp<std::int64_t>(na.pos_mm.x + dx / 3 + math::mul_q16(perp_x, bend1) + sb_x, 2'400LL, 30'368LL),
                 std::clamp<std::int64_t>(na.pos_mm.y + dy / 3 + bend_y, 3'500LL, 29'000LL),
-                std::clamp<std::int64_t>(na.pos_mm.z + dz / 3 + math::mul_q16(perp_z, bend1), 2'400LL, 30'368LL)};
-            const Vec3Mm c2{
-                std::clamp<std::int64_t>(na.pos_mm.x + (2 * dx) / 3 + math::mul_q16(perp_x, bend2), 2'400LL, 30'368LL),
-                std::clamp<std::int64_t>(na.pos_mm.y + (2 * dy) / 3 - bend_y / 2, 3'500LL, 29'000LL),
-                std::clamp<std::int64_t>(na.pos_mm.z + (2 * dz) / 3 + math::mul_q16(perp_z, bend2), 2'400LL, 30'368LL)};
+                std::clamp<std::int64_t>(na.pos_mm.z + dz / 3 + math::mul_q16(perp_z, bend1) + sb_z, 2'400LL,
+                                         30'368LL)};
+            const Vec3Mm c2{std::clamp<std::int64_t>(na.pos_mm.x + (2 * dx) / 3 + math::mul_q16(perp_x, bend2) - sb_x,
+                                                     2'400LL, 30'368LL),
+                            std::clamp<std::int64_t>(na.pos_mm.y + (2 * dy) / 3 - bend_y / 2, 3'500LL, 29'000LL),
+                            std::clamp<std::int64_t>(na.pos_mm.z + (2 * dz) / 3 + math::mul_q16(perp_z, bend2) - sb_z,
+                                                     2'400LL, 30'368LL)};
             e.control_points = {na.pos_mm, c1, c2, nb.pos_mm};
         }
 
@@ -1181,6 +1193,28 @@ namespace {
 
 } // namespace
 
+std::int64_t compute_stress_joint_penalty_q16(const geology::PrincipalStressTensorQ16& stress, std::int64_t dx_mm,
+                                              std::int64_t dz_mm) noexcept {
+    const std::int64_t horiz =
+        static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(dx_mm, dx_mm), wide_mul_i64(dz_mm, dz_mm))));
+    if (horiz <= 0) return 8'192LL;
+
+    const std::int64_t ux_q16 =
+        static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(dx_mm), 16), wide_from_i64(horiz)).lo);
+    const std::int64_t uz_q16 =
+        static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(dz_mm), 16), wide_from_i64(horiz)).lo);
+    const std::int64_t sx_q16 = math::cos_q16(stress.azimuth_q16);
+    const std::int64_t sz_q16 = math::sin_q16(stress.azimuth_q16);
+    const std::int64_t raw_dot = math::mul_q16(ux_q16, sx_q16) + math::mul_q16(uz_q16, sz_q16);
+    const std::int64_t cos_align_q16 = std::clamp<std::int64_t>((raw_dot < 0) ? -raw_dot : raw_dot, 0LL, 65'536LL);
+    const std::int64_t misalign_q16 = 65'536LL - cos_align_q16;
+
+    const std::int64_t s1 = std::max<std::int64_t>(1LL, stress.sigma_1_q16);
+    const std::int64_t s3 = std::clamp<std::int64_t>(stress.sigma_3_q16, 0LL, s1);
+    const std::int64_t aniso_q16 = std::clamp<std::int64_t>(((s1 - s3) * 65'536LL) / s1, 0LL, 65'536LL);
+    return 8'192LL + math::mul_q16(misalign_q16, 16'384LL + math::mul_q16(32'768LL, aniso_q16));
+}
+
 Result<RegionCaveNetwork> generate_regional_cave_network(const geology::GeologyContext& geo_ctx, RegionCoord region,
                                                          std::uint32_t vertical_profile_id) {
     const auto& profile = canonical_vertical_profile(vertical_profile_id);
@@ -1348,10 +1382,7 @@ Result<RegionCaveNetwork> generate_regional_cave_network(const geology::GeologyC
         const std::int64_t s_sol = rk.solubility_u16; // Q0.16
         const std::int64_t kappa = ga.permeability_u16;
         const std::int64_t up_q16 = (dy > 0) ? std::min<std::int64_t>(65536LL, (dy * 65536LL) / 40'000LL) : 0LL;
-        const std::int64_t theta_q16 = ((ga.province.fabric_axis == 0u && std::abs(dx) < std::abs(dz)) ||
-                                        (ga.province.fabric_axis == 2u && std::abs(dz) < std::abs(dx)))
-                                           ? 32'768LL
-                                           : 8'192LL;
+        const std::int64_t theta_q16 = compute_stress_joint_penalty_q16(ga.province.stress, dx, dz);
         const std::int64_t barrier_q16 = (!rk.soluble_for_karst && ga.effective_gsi > 65) ? 16'384LL : 0LL;
         const std::int64_t unit_q16 = math::mul_q16(kWLith, 65'536LL - s_sol) +
                                       math::mul_q16(kWPerm, 65'536LL - kappa) + math::mul_q16(kWUp, up_q16) +

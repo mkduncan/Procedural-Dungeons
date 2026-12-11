@@ -245,9 +245,30 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
     }
 
     // 4. Displacement with independent X/Z sliding + 450 mm step-up + smooth multi-tick Mantle vaulting
-    std::int64_t vx = math::mul_q16(speed_mm_s, input.wish_dir_x_q16);
+    const std::int64_t vx_target = math::mul_q16(speed_mm_s, input.wish_dir_x_q16);
     std::int64_t vy = math::mul_q16(speed_mm_s, input.wish_dir_y_q16);
-    std::int64_t vz = math::mul_q16(speed_mm_s, input.wish_dir_z_q16);
+    const std::int64_t vz_target = math::mul_q16(speed_mm_s, input.wish_dir_z_q16);
+
+    std::int64_t vx = vx_target;
+    std::int64_t vz = vz_target;
+    if (body.grounded &&
+        (body.mode == LocomotionMode::Stand || body.mode == LocomotionMode::Crouch ||
+         body.mode == LocomotionMode::Crawl) &&
+        env.surface_friction_mu_q16 < 32'768) {
+        // Coulomb kinetic friction limited horizontal acceleration/deceleration on low-friction ice (mu = 0.08, §5.2)
+        const std::int64_t eff_mu_q16 = std::max<std::int64_t>(655LL, env.surface_friction_mu_q16);
+        const std::int64_t a_max_mm_s2 = std::max<std::int64_t>(100LL, math::mul_q16(9'810LL, eff_mu_q16));
+        const std::int64_t max_dv =
+            std::max<std::int64_t>(1LL, (a_max_mm_s2 * static_cast<std::int64_t>(dt_ms)) / 1000LL);
+        const std::int64_t dvx = vx_target - body.vel_mm_s.x;
+        const std::int64_t dvz = vz_target - body.vel_mm_s.z;
+        const std::int64_t dv_mag =
+            static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dvx * dvx + dvz * dvz)));
+        if (dv_mag > max_dv) {
+            vx = body.vel_mm_s.x + (dvx * max_dv) / dv_mag;
+            vz = body.vel_mm_s.z + (dvz * max_dv) / dv_mag;
+        }
+    }
 
     if (body.mode == LocomotionMode::Swim || body.mode == LocomotionMode::SubmergedDive) {
         vx += env.water_current_mm_s.x;
@@ -259,6 +280,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         vz += (env.water_current_mm_s.z * sub_permille) / 1000LL;
     }
 
+    const std::int64_t pre_x_mm = body.pos.x_mm;
+    const std::int64_t pre_z_mm = body.pos.z_mm;
     const std::int64_t dx = (vx * dt_ms) / 1000LL;
     const std::int64_t dy = (vy * dt_ms) / 1000LL;
     const std::int64_t dz = (vz * dt_ms) / 1000LL;
@@ -408,6 +431,8 @@ void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, c
         }
     }
 
+    if (dx != 0 && body.pos.x_mm == pre_x_mm) vx = 0;
+    if (dz != 0 && body.pos.z_mm == pre_z_mm) vz = 0;
     body.vel_mm_s.x = vx;
     body.vel_mm_s.z = vz;
 }

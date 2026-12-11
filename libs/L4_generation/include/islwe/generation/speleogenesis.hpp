@@ -34,11 +34,16 @@ struct CaveSample {
     std::int32_t suggested_radius_mm{3200};
     bool is_megachamber{false};
     bool causal_cave_present{true}; // False in intact non-soluble un-faulted rock (AP3-B7)
+    geology::PrincipalStressTensorQ16 stress{};
 };
 
 // Continuous Q16.16 piezometric water-table elevation W(x, z) in mm (§6.1)
 [[nodiscard]] std::int64_t sample_water_table_y_mm(const geology::GeologyContext& ctx,
                                                    const WorldPosition& pos) noexcept;
+
+// Computes joint/fracture alignment penalty from province PrincipalStressTensorQ16 (§5.1, §6.1.1)
+[[nodiscard]] std::int64_t compute_stress_joint_penalty_q16(const geology::PrincipalStressTensorQ16& stress,
+                                                            std::int64_t dx_mm, std::int64_t dz_mm) noexcept;
 
 // Causal 9-process speleogenesis dispatcher ALG-CAVE-DISPATCH-v3 (§6.1)
 [[nodiscard]] CaveSample sample_cave(const geology::GeologyContext& ctx, const WorldPosition& pos,
