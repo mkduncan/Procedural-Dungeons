@@ -3,7 +3,7 @@ add_library(islwe_audio STATIC
 )
 add_library(ISLWE::audio ALIAS islwe_audio)
 target_include_directories(islwe_audio PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(islwe_audio PUBLIC ISLWE::core ISLWE::math ISLWE::media)
+target_link_libraries(islwe_audio PUBLIC ISLWE::core ISLWE::math ISLWE::media ISLWE::generated_tables)
 islwe_configure_target(islwe_audio)
 
 if(WIN32)

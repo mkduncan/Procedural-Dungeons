@@ -58,8 +58,10 @@ jobs:
           echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
           "$GLSLANG_PREFIX/bin/glslangValidator" --version
 
-      - name: Check hygiene, determinism lint, specification sync & documentation drift
+      - name: Check hygiene, determinism lint, lockfile self-test, layering negative tests, specification sync & documentation drift
         run: |
+          python3 scripts/verify_dependency_lock.py --self-test
+          cmake -DISLWE_TEST_LAYERING_NEGATIVE=ON -P cmake/VerifyLayering.cmake
           python3 scripts/check_hygiene_and_determinism.py
           python3 scripts/sync_spec.py --check
           python3 scripts/verify_doc_counts.py
@@ -68,7 +70,7 @@ jobs:
         run: |
           python3 scripts/check_format.py --clang-format clang-format-18
 
-      - name: Configure and generate SPIR-V / Wayland headers for clang-tidy-18
+      - name: Configure and generate SPIR-V / Wayland headers / lookup tables for clang-tidy-18
         run: |
           test "$(command -v glslangValidator)" = "$HOME/.local/glslang-${GLSLANG_VERSION}/bin/glslangValidator"
           glslangValidator --version
@@ -77,8 +79,10 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
-            -DISLWE_ENABLE_GPU_TESTS=ON
-          cmake --build --preset determinism --target islwe_render_vk islwe_platform
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          python3 scripts/check_hygiene_and_determinism.py --check-compile-commands build/determinism/compile_commands.json
+          cmake --build --preset determinism --target islwe_tablegen_generate islwe_render_vk islwe_platform
 
       - name: Run clang-tidy-18 across all C++ translation units
         run: |
@@ -128,6 +132,7 @@ jobs:
           }
           Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
           Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+          & "$sdk\Bin\glslangValidator.exe" --version
           & "$sdk\Bin\glslc.exe" --version
 
       - name: Setup MSVC x64 Developer Command Prompt
@@ -148,7 +153,7 @@ jobs:
       - name: Configure and build (Determinism preset)
         shell: pwsh
         run: |
-          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset determinism
 
       - name: Run per-gate CTest suite and verify --skip-gpu semantics (Gates 1-7; hosted runner has no GPU)
@@ -183,6 +188,49 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$bin\$exe" --help | Out-Null
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $allowedWinDlls = @(
+            '^kernel32\.dll$', '^user32\.dll$', '^gdi32\.dll$', '^shell32\.dll$',
+            '^ole32\.dll$', '^oleaut32\.dll$', '^advapi32\.dll$', '^ws2_32\.dll$',
+            '^winmm\.dll$', '^xinput1_4\.dll$', '^xinput9_1_0\.dll$', '^shcore\.dll$',
+            '^dwmapi\.dll$', '^dbghelp\.dll$', '^psapi\.dll$', '^vulkan-1\.dll$',
+            '^vcruntime140(_1)?\.dll$',
+            '^msvcp140(_1|_2|_atomic_wait|_codecvt_ids)?\.dll$',
+            '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
+          )
+          foreach ($exe in @(
+            "islwe_game\islwe_game.exe",
+            "islwe_showcase\islwe_showcase.exe",
+            "islwe_editor\islwe_editor.exe",
+            "islwe_headless\islwe_headless.exe",
+            "islwe_worldtool\islwe_worldtool.exe",
+            "islwe_mediagen\islwe_mediagen.exe",
+            "islwe_assetc\islwe_assetc.exe",
+            "islwe_bench\islwe_bench.exe"
+          )) {
+            $out = dumpbin /dependents "$bin\$exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $dlls = $out | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[A-Za-z0-9._-]+\.dll$' }
+            foreach ($dll in $dlls) {
+              $dlLow = $dll.ToLowerInvariant()
+              if ($dlLow -match 'glslang|shaderc') {
+                throw "Disallowed shader compiler DLL '$dll' in $exe"
+              }
+              $ok = $false
+              foreach ($pat in $allowedWinDlls) {
+                if ($dlLow -match $pat) { $ok = $true; break }
+              }
+              if (-not $ok) {
+                throw "Disallowed DLL import '$dll' in $exe"
+              }
+            }
+          }
+          if (-not (Test-Path "build\determinism\build_manifest.json")) {
+            throw "Missing build\determinism\build_manifest.json"
+          }
+          $bm = Get-Content -Raw "build\determinism\build_manifest.json" | ConvertFrom-Json
+          if ($bm.maturity_stage -ne "SpecificationClosed" -or $bm.shader_compiler.linked_at_runtime -ne $false) {
+            throw "Invalid build_manifest.json metadata"
           }
           python scripts/verify_golden_hashes.py --build-dir build/determinism
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -369,7 +417,8 @@ jobs:
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
-            -DISLWE_ENABLE_GPU_TESTS=ON | tee cmake_configure_gcc.log
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_gcc.log
           grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_gcc.log
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_gcc.log
           cmake --build --preset determinism
@@ -599,7 +648,8 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
             -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++" \
-            -DISLWE_ENABLE_GPU_TESTS=ON | tee cmake_configure_clang.log
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_clang.log
           grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_clang.log
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_clang.log
           cmake --build --preset determinism
@@ -930,10 +980,15 @@ jobs:
             cmake --preset "$preset" \
               -DCMAKE_C_COMPILER=gcc-14 \
               -DCMAKE_CXX_COMPILER=g++-14 \
-              -DISLWE_ENABLE_GPU_TESTS=OFF
+              -DISLWE_ENABLE_GPU_TESTS=OFF \
+              -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
             if [ "$preset" = "headless" ]; then
               cmake --build --preset "$preset" --target islwe_headless islwe_bench
               python3 scripts/verify_golden_hashes.py --build-dir "build/$preset" --headless-only
+            elif [ "$preset" = "debug" ] || [ "$preset" = "release" ]; then
+              cmake --build --preset "$preset" --target islwe_headless islwe_game islwe_bench islwe_tests
+              ctest --preset "$preset" --parallel 4 --output-on-failure
+              python3 scripts/verify_golden_hashes.py --build-dir "build/$preset"
             else
               cmake --build --preset "$preset" --target islwe_headless islwe_game islwe_bench
               python3 scripts/verify_golden_hashes.py --build-dir "build/$preset"
@@ -1025,7 +1080,8 @@ jobs:
           cmake --preset determinism \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
-            -DISLWE_ENABLE_GPU_TESTS=ON | tee cmake_configure_arm64.log
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON | tee cmake_configure_arm64.log
           grep -q "ISLWE Linux Wayland xdg-shell backend enabled" cmake_configure_arm64.log
           grep -q "ISLWE Linux XCB backend enabled" cmake_configure_arm64.log
           cmake --build --preset determinism

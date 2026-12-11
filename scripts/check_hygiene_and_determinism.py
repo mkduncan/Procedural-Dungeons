@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".sh", ".vert", ".frag"}
+SOURCE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".sh", ".vert", ".frag", ".comp", ".rgen", ".rmiss", ".rchit"}
 
 AUTHORITATIVE_PREFIXES = (
     "libs/L0_core/",
@@ -68,11 +69,50 @@ def strip_line_comment(line: str) -> str:
     return line if idx < 0 else line[:idx]
 
 
+def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
+    if not cc_path.is_file():
+        return [f"compile_commands.json not found: {cc_path}"]
+    entries = json.loads(cc_path.read_text(encoding="utf-8"))
+    errors: list[str] = []
+    required_fp = ("-ffp-contract=off", "-fno-fast-math", "-fno-associative-math", "-fno-reciprocal-math")
+    for entry in entries:
+        src = Path(entry["file"])
+        try:
+            rel = src.resolve().relative_to(repo_root.resolve()).as_posix()
+        except ValueError:
+            rel = src.as_posix().replace("\\", "/")
+        cmd = entry.get("command", "")
+        if not cmd:
+            cmd = " ".join(entry.get("arguments", []))
+        if not rel.endswith(".cpp"):
+            continue
+        is_first_party = rel.startswith(("libs/", "apps/", "tests/", "tools/"))
+        is_meshopt = rel.startswith("third_party/vendor/meshoptimizer/")
+        if (is_first_party or is_meshopt) and "cl.exe" not in cmd.lower():
+            for flag in required_fp:
+                if flag not in cmd:
+                    errors.append(f"{rel}: missing required deterministic FP flag '{flag}' in compile_commands.json")
+        if is_first_party and "cl.exe" not in cmd.lower() and "-fvisibility=hidden" not in cmd:
+            errors.append(f"{rel}: missing '-fvisibility=hidden' in compile_commands.json")
+    return errors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
+    ap.add_argument("--check-compile-commands", type=Path, default=None, help="Verify FP/visibility flags in compile_commands.json")
     args = ap.parse_args()
     repo_root = args.repo_root.resolve()
+
+    if args.check_compile_commands is not None:
+        cc_errors = check_compile_commands(args.check_compile_commands.resolve(), repo_root)
+        if cc_errors:
+            print("compile_commands.json check FAILED:", file=sys.stderr)
+            for err in cc_errors[:40]:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+        print(f"OK: verified deterministic FP & hidden-visibility flags in {args.check_compile_commands}.")
+        return 0
 
     tracked = list_tracked_files(repo_root)
     errors: list[str] = []

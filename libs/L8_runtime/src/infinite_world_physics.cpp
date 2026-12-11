@@ -70,7 +70,8 @@ void InfiniteWorldStreamer::respawn_player(float& lx_m, float& ly_m, float& lz_m
     ctrl.damage_flash_s = 0.0f;
     ctrl.breath_o2_s = 45.0f;
     ctrl.stamina = 100.0f;
-    ctrl.body_temp_uC = 37'000'000;
+    ctrl.body_temp_mK = 310'150;
+    ctrl.body_temp_rem_uK = 0;
     ctrl.body_temp_c = 37.0f;
     ctrl.wetness = 0.0f;
     ctrl.lantern_sway_x = 0.0f;
@@ -162,6 +163,13 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
                                                 float wish_x, float wish_z, float fly_y, bool sprint, bool jump,
                                                 bool crouch, bool crawl, float dt_s, float look_pitch_rad,
                                                 float look_yaw_rad, Vec3Mm surge_drag_mN) {
+    ScopedDeterministicFp fp_guard;
+#if defined(ISLWE_BUILD_DETERMINISM)
+    if (!is_deterministic_fp_env_active()) {
+        std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: non-deterministic FP state in step_fps_controller\n");
+        std::abort();
+    }
+#endif
     const float dt = std::clamp(dt_s, 0.001f, 0.05f);
     ctrl.landed_this_frame = false;
     ctrl.impact_speed_mps = 0.0f;
@@ -358,7 +366,7 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
     eprobe.rock_mohs_q16 = generation::geology::rock_unit_by_id(cp->geo.rock_id).mohs_q16;
     eprobe.wall_slope_deg = wall_slope_deg;
     eprobe.over_sediment_floor = cp->has_water;
-    eprobe.body_temp_mK = (ctrl.body_temp_uC / 1000) + 273'150;
+    eprobe.body_temp_mK = ctrl.body_temp_mK;
     eprobe.enable_silt_out = attached_world_ ? attached_world_->Omega.rules.gameplay.enable_silt_out : true;
 
     // Sample air-bell / chamber O2 directly from authoritative Hcal (SpatialGasGrid at R4, else HydroChamberNode)
@@ -634,10 +642,12 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         const float dry_rate = 1.6f + radiant_kw * 6.5f;
         ctrl.wetness = std::max(0.0f, ctrl.wetness - dry_rate * dt);
     }
-    // Integrate authoritative core body temperature in integer micro-°C (2.20, zero sub-tick truncation)
-    const std::int64_t air_temp_mC = static_cast<std::int64_t>(std::llround(static_cast<double>(air_temp_c) * 1000.0));
-    const std::int64_t water_temp_mC =
-        static_cast<std::int64_t>(std::llround(static_cast<double>(water_temp_c) * 1000.0));
+    // Integrate authoritative core body temperature in integer mK + uK remainder (§1.2, §12.1)
+    constexpr std::int64_t kZeroCelsiusMK = 273'150LL;
+    const std::int64_t air_temp_mK =
+        static_cast<std::int64_t>(std::llround(static_cast<double>(air_temp_c) * 1000.0)) + kZeroCelsiusMK;
+    const std::int64_t water_temp_mK =
+        static_cast<std::int64_t>(std::llround(static_cast<double>(water_temp_c) * 1000.0)) + kZeroCelsiusMK;
     const std::int64_t wind_mm_s =
         static_cast<std::int64_t>(std::llround(static_cast<double>(det_hypot_f(cp->wind_vx, cp->wind_vz)) * 1000.0));
     const std::int64_t rad_mkw = std::clamp<std::int64_t>(
@@ -646,29 +656,32 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
         static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.submergence) * 1000.0)), 0LL, 1000LL);
     const std::int64_t wet_pm = std::clamp<std::int64_t>(
         static_cast<std::int64_t>(std::llround(static_cast<double>(ctrl.wetness) * 10.0)), 0LL, 1000LL);
-    const std::int64_t metabolic_uC_s =
+    const std::int64_t cur_body_uK =
+        static_cast<std::int64_t>(ctrl.body_temp_mK) * 1000LL + static_cast<std::int64_t>(ctrl.body_temp_rem_uK);
+    const std::int64_t metabolic_uK_s =
         (sprint && wish_len > 0.1f) ? 45'000LL : (wish_len > 0.1f ? 22'000LL : 12'000LL);
-    const std::int64_t water_chill_uC_s =
-        ctrl.in_water ? ((std::max<std::int64_t>(0LL, 24'000LL - water_temp_mC) * subm_pm * 48LL) / 10'000LL) : 0LL;
-    const std::int64_t evap_chill_uC_s = (!ctrl.in_water)
+    const std::int64_t water_chill_uK_s =
+        ctrl.in_water ? ((std::max<std::int64_t>(0LL, 297'150LL - water_temp_mK) * subm_pm * 48LL) / 10'000LL) : 0LL;
+    const std::int64_t evap_chill_uK_s = (!ctrl.in_water)
                                              ? ((((wet_pm * (8'000LL + wind_mm_s * 6LL)) / 1000LL) *
-                                                 std::max<std::int64_t>(0LL, 20'000LL - air_temp_mC) * 8LL) /
+                                                 std::max<std::int64_t>(0LL, 293'150LL - air_temp_mK) * 8LL) /
                                                 100'000'000LL)
                                              : 0LL;
-    const std::int64_t warm_recov_uC_s =
-        ((37'000'000LL - static_cast<std::int64_t>(ctrl.body_temp_uC)) * (45LL + (rad_mkw * 120LL) / 1000LL)) / 1000LL +
-        rad_mkw * 18LL + metabolic_uC_s;
-    const std::int64_t d_temp_uC = ((warm_recov_uC_s - water_chill_uC_s - evap_chill_uC_s) * dt_ms) / 1000LL;
-    ctrl.body_temp_uC =
-        std::clamp<std::int32_t>(ctrl.body_temp_uC + static_cast<std::int32_t>(d_temp_uC), 31'500'000, 37'400'000);
-    ctrl.body_temp_c = static_cast<float>(ctrl.body_temp_uC) * 0.000001f;
-    // Exact 35.0 C (35000000 uC) hypothermia shivering & stamina penalty onset (§12.1, AP5-B14)
-    if (ctrl.body_temp_uC < 35'000'000) {
+    const std::int64_t warm_recov_uK_s =
+        ((310'150'000LL - cur_body_uK) * (45LL + (rad_mkw * 120LL) / 1000LL)) / 1000LL + rad_mkw * 18LL +
+        metabolic_uK_s;
+    const std::int64_t d_temp_uK = ((warm_recov_uK_s - water_chill_uK_s - evap_chill_uK_s) * dt_ms) / 1000LL;
+    const std::int64_t next_body_uK = std::clamp<std::int64_t>(cur_body_uK + d_temp_uK, 304'650'000LL, 310'550'000LL);
+    ctrl.body_temp_mK = static_cast<std::int32_t>(floor_div(next_body_uK, 1000LL));
+    ctrl.body_temp_rem_uK = static_cast<std::int32_t>(floor_mod(next_body_uK, 1000LL));
+    ctrl.body_temp_c = static_cast<float>(ctrl.body_temp_mK - 273'150) * 0.001f;
+    // Exact 35.0 C (308,150 mK) hypothermia shivering & stamina penalty onset (§12.1, AP5-B14)
+    if (ctrl.body_temp_mK < 308'150) {
         const float shiver = det_sin_f(static_cast<float>(ctrl.combat_clock_ms) * 0.035f) * 0.014f *
                              std::clamp((35.0f - ctrl.body_temp_c) * 0.5f, 0.2f, 1.0f);
         ctrl.camera_roll_rad += shiver;
     }
-    if (ctrl.body_temp_uC < 33'000'000 && !ctrl.free_fly) {
+    if (ctrl.body_temp_mK < 306'150 && !ctrl.free_fly) {
         apply_player_damage(ctrl, (33.0f - ctrl.body_temp_c) * 2.2f * dt, "Subterranean cold-water hypothermia");
     }
 

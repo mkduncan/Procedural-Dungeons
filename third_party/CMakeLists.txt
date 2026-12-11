@@ -67,7 +67,14 @@ if(MSVC)
         target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fsanitize=address)
     endif()
 else()
-    target_compile_options(islwe_vendor_meshoptimizer PRIVATE -fno-fast-math -ffp-contract=off -w -Wno-error)
+    target_compile_options(islwe_vendor_meshoptimizer PRIVATE
+        -ffp-contract=off
+        -fno-fast-math
+        -fno-associative-math
+        -fno-reciprocal-math
+        -w
+        -Wno-error
+    )
     if(_islwe_sanitize_active)
         target_compile_options(islwe_vendor_meshoptimizer PRIVATE
             -fsanitize=address,undefined

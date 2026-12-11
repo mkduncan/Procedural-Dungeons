@@ -497,4 +497,22 @@ Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits)
     return table;
 }
 
+JsonValue spec_ambiguity_to_json(const SpecAmbiguity& rec) {
+    JsonValue obj = JsonValue::object();
+    obj["spec_id"] = rec.spec_id;
+    obj["section_anchor"] = rec.section_anchor;
+    obj["unresolved_decision"] = rec.unresolved_decision;
+    JsonValue candidates = JsonValue::array();
+    for (const auto& c : rec.candidate_interpretations) {
+        candidates.mutable_array().emplace_back(c);
+    }
+    obj["candidate_interpretations"] = std::move(candidates);
+    JsonValue risks = JsonValue::array();
+    for (const auto& r : rec.invariants_at_risk) {
+        risks.mutable_array().emplace_back(r);
+    }
+    obj["invariants_at_risk"] = std::move(risks);
+    return obj;
+}
+
 } // namespace islwe

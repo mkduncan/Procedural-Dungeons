@@ -13,7 +13,6 @@ add_library(islwe_runtime STATIC
 add_library(ISLWE::runtime ALIAS islwe_runtime)
 target_include_directories(islwe_runtime PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_SOURCE_DIR}/libs/L7_render_vk/include"
 )
 target_link_libraries(islwe_runtime PUBLIC
     ISLWE::core
@@ -25,6 +24,7 @@ target_link_libraries(islwe_runtime PUBLIC
     ISLWE::simulation
     ISLWE::media
     ISLWE::text
+    ISLWE::render_types
 )
 islwe_configure_target(islwe_runtime)
 if(WIN32)

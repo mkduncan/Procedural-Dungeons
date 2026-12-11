@@ -251,7 +251,7 @@ persistence::PlayerStateSnapshot build_player_state_snapshot(const world::World&
     ps.health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
     ps.stamina_ticks = ab.stamina_ticks;
     ps.pulmonary_o2_ticks = ab.pulmonary_o2_ticks;
-    ps.body_temp_mK = (st.fps_ctrl.body_temp_uC / 1000) + 273'150;
+    ps.body_temp_mK = st.fps_ctrl.body_temp_mK;
     ps.wetness_u16 = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.wetness * 655.35f), 0LL, 65535LL));
     ps.lamp_oil_mL = static_cast<std::int32_t>(std::clamp(std::llround(st.fps_ctrl.lamp_oil * 10.0f), 0LL, 1000LL));
     ps.lantern_lit = st.fps_ctrl.lantern_lit;
@@ -299,8 +299,9 @@ void restore_player_state_snapshot(const persistence::PlayerStateSnapshot& ps, c
     st.fps_ctrl.health_hp = std::clamp<float>(static_cast<float>(ps.health_hp), 1.0f, st.fps_ctrl.max_health_hp);
     st.fps_ctrl.stamina = std::clamp<float>(static_cast<float>(ps.stamina_ticks) / 12000.0f, 0.0f, 100.0f);
     st.fps_ctrl.breath_o2_s = std::clamp<float>(static_cast<float>(ps.pulmonary_o2_ticks) / 120000.0f, 0.0f, 45.0f);
-    st.fps_ctrl.body_temp_uC = std::clamp<std::int32_t>(ps.body_temp_mK - 273'150, 31'500, 37'400) * 1000;
-    st.fps_ctrl.body_temp_c = static_cast<float>(st.fps_ctrl.body_temp_uC) * 0.000001f;
+    st.fps_ctrl.body_temp_mK = std::clamp<std::int32_t>(ps.body_temp_mK, 304'650, 310'550);
+    st.fps_ctrl.body_temp_rem_uK = 0;
+    st.fps_ctrl.body_temp_c = static_cast<float>(st.fps_ctrl.body_temp_mK - 273'150) * 0.001f;
     st.fps_ctrl.wetness = std::clamp<float>(static_cast<float>(ps.wetness_u16) / 655.35f, 0.0f, 100.0f);
     st.fps_ctrl.lamp_oil = std::clamp<float>(static_cast<float>(ps.lamp_oil_mL) * 0.1f, 0.0f, 100.0f);
     st.fps_ctrl.lantern_lit = ps.lantern_lit;
@@ -859,6 +860,7 @@ MovementWish process_play_frame_input_and_actions(const platform::InputState& in
 
 void step_play_fixed_movement(const MovementWish& mv, const world::World& w, runtime::InfiniteWorldStreamer& streamer,
                               PlayState& st, float fixed_dt_s) {
+    ScopedDeterministicFp fp_guard;
     Vec3Mm surge_drag_mN{};
     if (auto it = w.Hcal.surge_grids.find(streamer.origin_chunk()); it != w.Hcal.surge_grids.end()) {
         const int gx = std::clamp(static_cast<int>(st.lx / 1.024f), 0, 31);

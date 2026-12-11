@@ -18,6 +18,7 @@ struct SupportBundleSpec {
     std::string app_name;
     std::string build_config;
     std::string diagnostic_note;
+    MaturityStage maturity_stage{kCurrentMaturityStage};
     std::vector<std::filesystem::path> attached_files;
 };
 

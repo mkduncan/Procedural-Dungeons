@@ -775,8 +775,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "shadow pipeline layout failed");
         }
 
-        VkShaderModule sv = s.make_shader(spirv::kShadowCubeVertSpv, spirv::kShadowCubeVertSpv_size_bytes);
-        VkShaderModule sf = s.make_shader(spirv::kShadowCubeFragSpv, spirv::kShadowCubeFragSpv_size_bytes);
+        VkShaderModule sv = s.make_shader(spirv::kSpirv_shadow_cube_vert, spirv::kSpirv_shadow_cube_vert_size_bytes);
+        VkShaderModule sf = s.make_shader(spirv::kSpirv_shadow_cube_frag, spirv::kSpirv_shadow_cube_frag_size_bytes);
         if (!sv || !sf) {
             if (sv) vkDestroyShaderModule(s.device, sv, nullptr);
             if (sf) vkDestroyShaderModule(s.device, sf, nullptr);
@@ -876,8 +876,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "main pipeline layout failed");
         }
 
-        VkShaderModule mv = s.make_shader(spirv::kPresentationVertSpv, spirv::kPresentationVertSpv_size_bytes);
-        VkShaderModule mf = s.make_shader(spirv::kPresentationFragSpv, spirv::kPresentationFragSpv_size_bytes);
+        VkShaderModule mv = s.make_shader(spirv::kSpirv_presentation_vert, spirv::kSpirv_presentation_vert_size_bytes);
+        VkShaderModule mf = s.make_shader(spirv::kSpirv_presentation_frag, spirv::kSpirv_presentation_frag_size_bytes);
         if (!mv || !mf) {
             if (mv) vkDestroyShaderModule(s.device, mv, nullptr);
             if (mf) vkDestroyShaderModule(s.device, mf, nullptr);
@@ -984,8 +984,8 @@ Status VulkanRenderer::init(const RendererInitOptions& opts) {
             return fail(StatusCode::BackendFailure, "hud pipeline layout failed");
         }
 
-        VkShaderModule hv = s.make_shader(spirv::kHudVertSpv, spirv::kHudVertSpv_size_bytes);
-        VkShaderModule hf = s.make_shader(spirv::kHudFragSpv, spirv::kHudFragSpv_size_bytes);
+        VkShaderModule hv = s.make_shader(spirv::kSpirv_hud_vert, spirv::kSpirv_hud_vert_size_bytes);
+        VkShaderModule hf = s.make_shader(spirv::kSpirv_hud_frag, spirv::kSpirv_hud_frag_size_bytes);
         if (!hv || !hf) {
             if (hv) vkDestroyShaderModule(s.device, hv, nullptr);
             if (hf) vkDestroyShaderModule(s.device, hf, nullptr);

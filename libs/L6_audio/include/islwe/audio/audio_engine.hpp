@@ -4,6 +4,7 @@
 #include "islwe/core/types.hpp"
 #include "islwe/media/audio_synth.hpp"
 #include "islwe/media/voice_klatt.hpp"
+#include "islwe/tables/hrtf_table_72.hpp"
 
 #include <array>
 #include <atomic>
@@ -46,6 +47,9 @@ struct PortalDiffractionResult {
 
 [[nodiscard]] PortalDiffractionResult compute_portal_diffraction(float source_db, float path_distance_m,
                                                                  int portal_bends, int closed_doors) noexcept;
+
+// Embedded deterministic 72-direction spherical-head-and-pinna HRTF table (§15.2.2)
+[[nodiscard]] const tables::HrtfTable& default_hrtf_table() noexcept;
 
 // Sabine-Calibrated 8-Line Walsh-Hadamard Feedback Delay Network (§15.2)
 class FdnReverb {

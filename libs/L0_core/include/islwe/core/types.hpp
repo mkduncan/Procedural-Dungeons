@@ -30,6 +30,136 @@ inline constexpr int kEngineVersionMajor = ISLWE_VERSION_MAJOR;
 inline constexpr int kEngineVersionMinor = ISLWE_VERSION_MINOR;
 inline constexpr int kEngineVersionPatch = ISLWE_VERSION_PATCH;
 
+// Strict 4-Stage Claim-Honesty Ladder (§1.1)
+enum class MaturityStage : std::uint8_t {
+    SpecificationClosed = 0,
+    ImplementationComplete = 1,
+    ConformancePassing = 2,
+    CommercialAccepted = 3,
+};
+
+inline constexpr MaturityStage kCurrentMaturityStage = MaturityStage::SpecificationClosed;
+
+[[nodiscard]] constexpr const char* maturity_stage_name(MaturityStage stage) noexcept {
+    switch (stage) {
+    case MaturityStage::SpecificationClosed:
+        return "SpecificationClosed";
+    case MaturityStage::ImplementationComplete:
+        return "ImplementationComplete";
+    case MaturityStage::ConformancePassing:
+        return "ConformancePassing";
+    case MaturityStage::CommercialAccepted:
+        return "CommercialAccepted";
+    }
+    return "SpecificationClosed";
+}
+
+// Determinism classes (§1.3)
+enum class DeterminismClass : std::uint8_t {
+    AuthoritativeBitStable = 1,
+    AuthoritativeSemantic = 2,
+    LocalPhysical = 3,
+    DerivedCache = 4,
+    CosmeticNondeterministic = 5,
+};
+
+[[nodiscard]] constexpr const char* determinism_class_name(DeterminismClass dc) noexcept {
+    switch (dc) {
+    case DeterminismClass::AuthoritativeBitStable:
+        return "AuthoritativeBitStable";
+    case DeterminismClass::AuthoritativeSemantic:
+        return "AuthoritativeSemantic";
+    case DeterminismClass::LocalPhysical:
+        return "LocalPhysical";
+    case DeterminismClass::DerivedCache:
+        return "DerivedCache";
+    case DeterminismClass::CosmeticNondeterministic:
+        return "CosmeticNondeterministic";
+    }
+    return "AuthoritativeBitStable";
+}
+
+// Operating profiles (§1.3)
+enum class OperatingProfile : std::uint8_t {
+    ULive = 0,
+    UBounded = 1,
+    UCine = 2,
+    ULab = 3,
+};
+
+[[nodiscard]] constexpr const char* operating_profile_name(OperatingProfile profile) noexcept {
+    switch (profile) {
+    case OperatingProfile::ULive:
+        return "U-LIVE";
+    case OperatingProfile::UBounded:
+        return "U-BOUNDED";
+    case OperatingProfile::UCine:
+        return "U-CINE";
+    case OperatingProfile::ULab:
+        return "U-LAB";
+    }
+    return "U-LIVE";
+}
+
+// Hardware capability tiers A0..A4 (§1.3)
+enum class HardwareTier : std::uint8_t {
+    A0 = 0,
+    A1 = 1,
+    A2 = 2,
+    A3 = 3,
+    A4 = 4,
+};
+
+struct HardwareTierBudget {
+    HardwareTier tier{HardwareTier::A1};
+    std::uint32_t output_width{1920};
+    std::uint32_t output_height{1080};
+    std::uint16_t min_scale_q8{172}; // ~0.67x
+    std::uint16_t max_scale_q8{256}; // 1.00x
+    std::uint32_t target_hz{60};     // 0 = non-real-time offline batch (A4)
+    std::uint32_t target_frame_us{16667};
+    std::uint64_t ram_soft_cap_mib{8192};
+    std::uint64_t vram_soft_cap_mib{5120};
+    bool has_rt_pipeline{false};
+    bool has_f3_apic_presentation{false};
+};
+
+[[nodiscard]] constexpr const char* hardware_tier_name(HardwareTier tier) noexcept {
+    switch (tier) {
+    case HardwareTier::A0:
+        return "A0";
+    case HardwareTier::A1:
+        return "A1";
+    case HardwareTier::A2:
+        return "A2";
+    case HardwareTier::A3:
+        return "A3";
+    case HardwareTier::A4:
+        return "A4";
+    }
+    return "A1";
+}
+
+[[nodiscard]] constexpr HardwareTierBudget hardware_tier_budget(HardwareTier tier) noexcept {
+    switch (tier) {
+    case HardwareTier::A0:
+        return HardwareTierBudget{HardwareTier::A0, 1280u,   720u,    172u,  256u, 30u,
+                                  33333u,           4096ull, 1536ull, false, false};
+    case HardwareTier::A1:
+        return HardwareTierBudget{HardwareTier::A1, 1920u,   1080u,   172u,  256u, 60u,
+                                  16667u,           8192ull, 5120ull, false, false};
+    case HardwareTier::A2:
+        return HardwareTierBudget{HardwareTier::A2, 2560u,    1440u,   172u, 256u, 60u,
+                                  16667u,           12288ull, 8192ull, true, true};
+    case HardwareTier::A3:
+        return HardwareTierBudget{HardwareTier::A3, 3840u,    2160u,    128u, 192u, 30u,
+                                  33333u,           20480ull, 14336ull, true, true};
+    case HardwareTier::A4:
+        return HardwareTierBudget{HardwareTier::A4, 3840u, 2160u, 256u, 256u, 0u, 0u, 0ull, 0ull, true, true};
+    }
+    return HardwareTierBudget{};
+}
+
 enum class StatusCode : std::uint8_t {
     Ok = 0,
     InvalidArgument = 1,
@@ -76,6 +206,19 @@ struct Error {
 };
 
 template <typename T> using Result = std::expected<T, Error>;
+
+// Structured SpecAmbiguity STOP gate record (§1.1)
+struct SpecAmbiguity {
+    std::string spec_id{"ISLWE-MONO-SPEC-3.0 (version 3.0.5)"};
+    std::string section_anchor;
+    std::string unresolved_decision;
+    std::vector<std::string> candidate_interpretations;
+    std::vector<std::string> invariants_at_risk;
+};
+
+[[nodiscard]] inline Error make_spec_ambiguity_error(const SpecAmbiguity& rec) {
+    return Error{FailureKind::SpecAmbiguity, "SPEC_AMBIGUITY", rec.section_anchor + ": " + rec.unresolved_decision};
+}
 
 class CancellationToken {
 public:
@@ -187,6 +330,21 @@ private:
     std::uint64_t prev_fpcr_{0};
 #endif
 };
+
+// Returns true iff FE_TONEAREST is active and hardware FTZ/DAZ/FZ bits are cleared (§2.1, §2.3)
+[[nodiscard]] inline bool is_deterministic_fp_env_active() noexcept {
+    if (std::fegetround() != FE_TONEAREST) return false;
+#if defined(_M_X64) || defined(__x86_64__)
+    const unsigned int mxcsr = _mm_getcsr();
+    constexpr unsigned int kMask = (1u << 15) | (1u << 6) | (3u << 13);
+    if ((mxcsr & kMask) != 0u) return false;
+#elif defined(__aarch64__)
+    std::uint64_t fpcr = 0;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    if ((fpcr & ((1ull << 24) | (3ull << 22))) != 0ull) return false;
+#endif
+    return true;
+}
 
 // Explicit two's-complement little-endian encoding/decoding (§3.1)
 constexpr void encode_u16_le(std::uint8_t* dst, std::uint16_t v) noexcept {

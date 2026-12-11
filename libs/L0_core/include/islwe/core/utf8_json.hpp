@@ -96,4 +96,6 @@ struct JsonValue {
 using TomlTable = std::map<std::string, JsonValue, std::less<>>;
 [[nodiscard]] Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits = {});
 
+[[nodiscard]] JsonValue spec_ambiguity_to_json(const SpecAmbiguity& rec);
+
 } // namespace islwe

@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -1274,6 +1276,12 @@ bool verify_single_custodian_artifacts(const world::World& w) noexcept {
 
 void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
     ScopedDeterministicFp fp_guard;
+#if defined(ISLWE_BUILD_DETERMINISM)
+    if (!is_deterministic_fp_env_active()) {
+        std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: non-deterministic FP state in step_world_tick\n");
+        std::abort();
+    }
+#endif
     const std::int32_t step_i32 = static_cast<std::int32_t>(std::clamp<std::int64_t>(dt_ticks, 0LL, 120'000'000LL));
     step_hydrology(w, step_i32);
     step_flash_flood_grids(w, step_i32, jobs);
@@ -1288,6 +1296,16 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
     // Advance authoritative world clock at the deterministic 120 kHz tick barrier (§3.1, §4.2)
     w.Omega.now.ticks += dt_ticks;
     (void)step_expeditions_and_rescues(w);
+#if defined(ISLWE_BUILD_DETERMINISM)
+    if ((w.Omega.now.ticks % (kEnvStepTicks20Hz * 20LL)) == 0LL) {
+        const auto h1 = w.compute_authoritative_hash();
+        const auto h2 = w.compute_authoritative_hash();
+        if (h1 != h2) {
+            std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: unstable authoritative hash in step_world_tick\n");
+            std::abort();
+        }
+    }
+#endif
 }
 
 void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {

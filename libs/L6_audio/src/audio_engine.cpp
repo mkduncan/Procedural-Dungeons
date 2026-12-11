@@ -28,6 +28,10 @@
 
 namespace islwe::audio {
 
+const tables::HrtfTable& default_hrtf_table() noexcept {
+    return tables::kDefaultHrtfTable72;
+}
+
 PortalDiffractionResult compute_portal_diffraction(float source_db, float path_distance_m, int portal_bends,
                                                    int closed_doors) noexcept {
     const float d = std::max(1.0f, path_distance_m);
