@@ -13,11 +13,11 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `9.2-R1` | `§9.2` | `120 kHz` stoichiometric combustion, rock/ice wall heat conduction, `5.0%–15.0% CH4` deflagration with `Gamma_G` shockwave, Jolt blast impulse & `FiredampBlast` event, Davy lamp cyan halo & `< 12.5% O2` extinguishment | `libs/L5_simulation/src/hydro_gas_fire.cpp` | `gate_4`; missing `FiredampBlast` emission (`4.2-R4`), rock/ice wall thermal PDE, `Gamma_G` shockwave propagation & Jolt blast impulse (Phase 5) | `open` |
+| `9.2-R1` | `§9.2` | `120 kHz` stoichiometric combustion, rock/ice wall heat conduction, `5.0%–15.0% CH4` deflagration with `Gamma_G` shockwave, Jolt blast impulse & `FiredampBlast` event, Davy lamp cyan halo & `< 12.5% O2` extinguishment | `libs/L5_simulation/src/hydro_gas_fire.cpp` | `gate_4`, `gate_5`; `FiredampBlast` event emission implemented (`4.2-R4`), while rock/ice wall thermal PDE, `Gamma_G` shockwave propagation & Jolt blast impulse remain open (Phase 5) | `open` |
 
 ## §9.3 Hoek-Brown / Voussoir Rock Mechanics, Rockbursts & `Manifold` + `Jolt` Voronoi Fracture (`Rho`, `L4_physics`)
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `9.3-R1` | `§9.3` | Exact integer Hoek-Brown/Voussoir `SF_q16`, `1.00 <= SF < 1.25` precursors, `Z > 2,500 m` rockbursts, seismic strain & `MicroTremor` | `libs/L5_simulation/src/rock_mechanics.cpp` | `gate_4`; missing pore-water/freeze-thaw `GSI` degradation and `PrincipalStressTensorQ16` coupling (Phase 5) | `open` |
+| `9.3-R1` | `§9.3` | Exact integer Hoek-Brown/Voussoir `SF_q16`, `1.00 <= SF < 1.25` precursors, `Z > 2,500 m` rockbursts, seismic strain & `MicroTremor` | `libs/L5_simulation/src/rock_mechanics.cpp` | `gate_4` (`4.24C` `PrincipalStressTensorQ16` coupling verified in `CI-29`); pore-water/freeze-thaw `GSI` degradation and full deep rockburst mechanics remain open (Phase 5) | `open` |
 | `9.3-R2` | `§9.3` | Watertight `Manifold` (`MANIFOLD_PAR=OFF`) 3D Voronoi fracture shards (`<=24`) -> `Jolt` dynamic fall & `PhysicsSemanticCommit` (`tick/phase/kind/a/b/contact/impulse_mNs/magnitude_q16/local_ordinal` sort, hysteresis) -> volume-conserved `Dcal` talus & epoch cache invalidation | `libs/L4_physics/`, `libs/L5_simulation/src/rock_mechanics.cpp` | Ring-1 `Manifold` & `JoltPhysics` not vendored; `PhysicsSemanticCommit` struct & Voronoi shard bake unimplemented (Phase 5) | `open` |

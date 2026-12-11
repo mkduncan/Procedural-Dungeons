@@ -12,7 +12,7 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `15.2-R1` | `§15.2` | `§15.2`, `§15.2.1`, `§15.2.2`: Ring-0 `L6_audio` (no ALSA/WASAPI includes/links), `Psi` Dijkstra diffraction, 6-tap early reflections + 8-line Hadamard FDN, 256-tap 72-dir build-time HRTF (`islwe_tablegen`) + Woodworth ITD, 6-bus mixer (`Master`, `Music`, `Ambience`, `Sfx`, `Dialogue`, `UI`) + EBU R128 `-1.0 dBTP` limiter | `libs/L6_audio/src/audio_engine.cpp`, `libs/L6_audio/CMakeLists.txt` | `L6_audio` violates Ring-0 (links ALSA/WASAPI/SAPI5); currently 5-bus mixer without `islwe_tablegen` 72-dir 256-tap HRTF FIRs, dialogue ducking, or 4x EBU R128 limiter (Phase 9; optional `L6_audio_sofa` deferred per Decision 5) | `open` |
+| `15.2-R1` | `§15.2` | `§15.2`, `§15.2.1`, `§15.2.2`: Ring-0 `L6_audio` (no ALSA/WASAPI includes/links), `Psi` Dijkstra diffraction, 6-tap early reflections + 8-line Hadamard FDN, 256-tap 72-dir build-time HRTF (`islwe_tablegen`) + Woodworth ITD, 6-bus mixer (`Master`, `Music`, `Ambience`, `Sfx`, `Dialogue`, `UI`) + EBU R128 `-1.0 dBTP` limiter | `libs/L6_audio/src/audio_engine.cpp`, `libs/L6_audio/CMakeLists.txt` | `L6_audio` is pure Ring-0 static lib (`gate_1`); currently uses 5-bus mixer without `islwe_tablegen` 72-dir 256-tap HRTF FIRs, `Dialogue` ducking, or 4x EBU R128 limiter (Phase 9; optional `L6_audio_sofa` deferred per Decision 5) | `open` |
 
 ## §15.3 Adaptive Cultural Music (`ALG-MUSIC-DP-v3`)
 

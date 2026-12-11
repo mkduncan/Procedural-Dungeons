@@ -6,7 +6,7 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `11.1-R1` | `§11.1` | 9-phase `100–500 yr` Historical Genesis Envelope (`T_playable <= 8 s / 25 s`), lazy `FrontierContract`s & zero-tolerance retrospective projection, `EventStub` compaction | `libs/L5_simulation/src/living_world.cpp`, `libs/L3_world/include/islwe/world/channels.hpp` | `FrontierContract` & `EventStub` have zero runtime population/compaction/fulfillment; current genesis covers baseline v2 epochs only (Phase 6) | `open` |
+| `11.1-R1` | `§11.1` | 9-phase `100–500 yr` Historical Genesis Envelope (`T_playable <= 8 s / 25 s`), lazy `FrontierContract`s & zero-tolerance retrospective projection, `EventStub` compaction | `libs/L5_simulation/src/living_world.cpp`, `libs/L3_world/include/islwe/world/channels.hpp` | `FrontierContract` & `EventStub` structs exist in `L3_world`, and genesis runs baseline v2 epochs without `FrontierContract` evaluation or `EventStub` compaction (Phase 6) | `open` |
 | `11.1-R2` | `§11.1` | >= 3 cultures (`delver`, `deepfolk`, `wardens`) with phonotactic WFST/morpheme name grammars (`ALG-CULTURE-NAME-GRAMMAR-v3`), `ALG-TERRITORY-INFLUENCE-v3`, `EventInterpretation`s, and bounded `ALG-DIRECTOR-OPPORTUNITY-v3` | `libs/L5_simulation/src/living_world.cpp` | Phonotactic name grammar, territory influence Dijkstra, competing `EventInterpretation`s, and `NarrativeDirector` unimplemented (Phase 6) | `open` |
 
 ## §11.2 Sunlight-Free 12-Species Troglomorphic Biosphere (`Lambda`)
