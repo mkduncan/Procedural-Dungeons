@@ -6,21 +6,24 @@ For the full design blueprint, see [`SPECIFICATION.md`](../SPECIFICATION.md). Fo
 
 ---
 
-## 1. Strict Acyclic Library Graph (19 Static Targets)
+## 1. Strict Acyclic Library Graph (20 Static Targets)
 
-The codebase is organized under the **`§2.2` `libs/` and `apps/` layout**: **17 engine libraries across 8 strict dependency layers (`libs/L0_core`–`libs/L7_*`)** plus **2 application-support static libraries (`Layer 8`: `islwe_debug_deck` and `libs/L8_runtime`)**, and **8 executables under `apps/islwe_*`**.
+The codebase is organized under the **`§2.2` `libs/` and `apps/` layout**: **18 engine libraries across 8 strict dependency layers (`libs/L0_core`–`libs/L7_*`, including pure-CPU `islwe_hud_canvas` at Layer 7)** plus **2 application-support static libraries (`Layer 8`: `islwe_debug_deck` hosted in `libs/L7_tools_common` and `libs/L8_runtime`)**, and **8 executables under `apps/islwe_*`**.
 
-Every static library at Layer $L$ may depend **only** on targets at strictly lower Layers $< L$. Layers `0` through `5` and `islwe_headless` never include or link Vulkan, OS windowing, or audio-device backends, and `islwe_game` never links `islwe_debug_deck`. These link and `#include` boundaries are enforced automatically at CMake configure time by [`cmake/VerifyLayering.cmake`](../cmake/VerifyLayering.cmake) across all 5 build configurations (`Debug`, `Dev`, `Release`, `Determinism`, `Sanitize`).
+Every static library at Layer $L$ may depend **only** on targets at strictly lower Layers $< L$. Layers `0` through `5` and `islwe_headless` never include or link Vulkan, OS windowing, or audio-device backends, `islwe_game` and `islwe_headless` never link or include `islwe_debug_deck` (`ImmediateDeck`), and `islwe_debug_deck` is pure-CPU with zero `islwe_render_vk` or `vulkan.h` dependencies. These link and `#include` boundaries are enforced automatically at CMake configure time by [`cmake/VerifyLayering.cmake`](../cmake/VerifyLayering.cmake) across all 5 build configurations (`Debug`, `Dev`, `Release`, `Determinism`, `Sanitize`).
 
 ```mermaid
 flowchart TD
-    L8D["Layer 8 (App Support): islwe_debug_deck (L7_render_vk)"] --> L7R["Layer 7: L7_render_vk (islwe_render_vk)"]
+    L8D["Layer 8 (App Support): islwe_debug_deck (L7_tools_common)"] --> L7H["Layer 7: L7_render_vk (islwe_hud_canvas)"]
     L8D --> L6T["Layer 6: L6_text (islwe_text)"]
-    L8S["Layer 8 (App Support): L8_runtime (islwe_runtime)"] --> L7R
+    L8S["Layer 8 (App Support): L8_runtime (islwe_runtime)"] --> L7R["Layer 7: L7_render_vk (islwe_render_vk)"]
     L8S --> L5S["Layer 5: L5_simulation (islwe_simulation)"]
     L8S --> L5M["Layer 5: L5_media (islwe_media)"]
+    L7R --> L7H
     L7R --> L6T
     L7R --> L6P["Layer 6: L6_platform (islwe_platform)"]
+    L7H --> L6T
+    L7H --> L0["Layer 0: L0_core"]
     L7T["Layer 7: L7_tools_common (islwe_tools_common)"] --> L6S["Layer 6: L6_release_support"]
     L7T --> L5S
     L7T --> L5M
@@ -44,7 +47,7 @@ flowchart TD
     L6S --> L0
 ```
 
-### Engine Libraries (17 Targets, `libs/L0_core`–`libs/L7_*`)
+### Engine Libraries (18 Targets, `libs/L0_core`–`libs/L7_*`)
 
 | Layer | Directory / Target | Direct `ISLWE::*` Dependencies | Core Responsibilities |
 | :---: | :--- | :--- | :--- |
@@ -63,14 +66,15 @@ flowchart TD
 | **6** | `libs/L6_text` (`islwe_text`) | `core` | Localization catalog (`en`, `en-XA`, `ar`, including all 9 HUD chunk archetype display names), UTF-8 NFC normalization, self-contained Arabic contextual shaper, UAX #9 Bidi, `512×512` R8 glyph atlas |
 | **6** | `libs/L6_platform` (`islwe_platform`) | `core` | Cross-platform desktop windowing & input: Win32 + HID raw mouse + XInput on Windows; native `xdg-shell` Wayland (`wayland-client` + build-time `wayland-scanner`) + XCB (X11/XWayland fallback, `ISLWE_PLATFORM_BACKEND=wayland\|xcb`) + `GamepadEventReader` / `LinuxGamepadDecoder` supporting modern Linux `evdev` (`/dev/input/event*`) and legacy `/dev/input/js0`; monotonic microsecond clock |
 | **6** | `libs/L6_release_support` (`islwe_release_support`) | `core` | Crash signal handler, structured support bundle writer, working-set RSS reporting (Win32 PSAPI & Linux `/proc/self/statm`), manifest integrity audit |
-| **7** | `libs/L7_render_vk` (`islwe_render_vk`) | `core`, `text`, `platform`, `Vulkan` | Direct Vulkan 1.3 renderer split across `renderer_internal.hpp` and `renderer_{init,frame}.cpp` (`vkCmdBeginRendering` dynamic rendering, `vkCmdPipelineBarrier2` synchronization2, `vkQueueSubmit2` with Vulkan 1.2 fallback, GPU timestamp queries, `VK_EXT_memory_budget` VRAM queries), optional Khronos validation layers (`ISLWE_VK_VALIDATION=1`), live swapchain/offscreen resize, Win32 / Wayland (`VK_KHR_wayland_surface`) / XCB (`VK_KHR_xcb_surface`) surfaces, multi-scattering GGX PBR, 6-face `512×512` lantern shadow cubemap, volumetric scatter, shipping 2D HUD, BMP readback |
+| **7** | `libs/L7_render_vk` (`islwe_hud_canvas`) | `render_types`, `text` | Pure-CPU 2D HUD canvas vertex/glyph builder shared by `islwe_render_vk` and dev-only `islwe_debug_deck` (zero Vulkan dependency). |
+| **7** | `libs/L7_render_vk` (`islwe_render_vk`) | `core`, `text`, `platform`, `render_types`, `hud_canvas`, `Vulkan` | Direct Vulkan 1.3 renderer split across `renderer_internal.hpp` and `renderer_{init,frame}.cpp` (`vkCmdBeginRendering` dynamic rendering, `vkCmdPipelineBarrier2` synchronization2, `vkQueueSubmit2` with Vulkan 1.2 fallback, GPU timestamp queries, `VK_EXT_memory_budget` VRAM queries), optional Khronos validation layers (`ISLWE_VK_VALIDATION=1`), live swapchain/offscreen resize, Win32 / Wayland (`VK_KHR_wayland_surface`) / XCB (`VK_KHR_xcb_surface`) surfaces, multi-scattering GGX PBR, 6-face `512×512` lantern shadow cubemap, volumetric scatter, shipping 2D HUD, BMP readback |
 | **7** | `libs/L7_tools_common` (`islwe_tools_common`) | `core`, `config`, `world`, `persistence`, `generation`, `simulation`, `media`, `release_support` | CLI parser (`get_i64`/`get_f64`), `.islwepak` builder/verifier, `.islwe` diff/repair/compact/seedscan/conformance/SLO runners |
 
 ### Application-Support Static Libraries (2 Targets, Layer 8)
 
 | Layer | Directory / Target | Direct `ISLWE::*` Dependencies | Purpose & Isolation Rules |
 | :---: | :--- | :--- | :--- |
-| **8** | `libs/L7_render_vk` (`islwe_debug_deck`) | `render_vk`, `text` | Immediate-mode developer/editor UI panels (`ImmediateDeck`). **Forbidden from linking into `islwe_game`** (enforced by `VerifyLayering.cmake`). |
+| **8** | `libs/L7_tools_common` (`islwe_debug_deck`) | `hud_canvas`, `text` | Immediate-mode developer/editor UI panels (`ImmediateDeck`), hosted in `libs/L7_tools_common` (`debug_deck_include/`, `debug_deck_src/`) as a pure-CPU isolated target separate from Ring-0 `islwe_tools_common` with zero `islwe_render_vk` or `vulkan.h` dependencies. **Forbidden from linking into `islwe_game` and `islwe_headless`** (enforced by `VerifyLayering.cmake`). |
 | **8** | `libs/L8_runtime` (`islwe_runtime`) | `core`, `math`, `geometry`, `world`, `generation`, `physics`, `simulation`, `media`, `text` *(plus POD `render_types.hpp` include; zero Vulkan/platform links)* | Split across eight focused translation units (`infinite_world_{planning,spawning,sdf,physics,entities,interactions,meshing,scene}.cpp`) plus `loopback_server.cpp`; shared by `islwe_game`, `islwe_showcase`, `islwe_editor`, `islwe_bench`, `islwe_headless`, and `islwe_tests`. |
 
 ---

@@ -1,8 +1,8 @@
-# Conformance Ledger (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`)
+# Conformance Ledger (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`)
 
-This ledger tracks implementation and verification conformance of the repository against [SPECIFICATION.md](../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0 (version 3.0.5)`, `SpecificationClosed` — Appendix B has `0` open items), backed requirement-by-requirement by the sixteen part files under [`docs/conformance/`](conformance/part-01.md) (`part-01.md`–`part-16.md`) and machine-checked by [`scripts/verify_doc_counts.py`](../scripts/verify_doc_counts.py).
+This ledger tracks implementation and verification conformance of the repository against [SPECIFICATION.md](../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0 (version 3.0.6)`, `SpecificationClosed` — Appendix B has `0` open items), backed requirement-by-requirement by the sixteen part files under [`docs/conformance/`](conformance/part-01.md) (`part-01.md`–`part-16.md`) and machine-checked by [`scripts/verify_doc_counts.py`](../scripts/verify_doc_counts.py).
 
-> **Claim Discipline (`§1.1`):** Reaching `SpecificationClosed` certifies that `SPECIFICATION.md` has `0` unresolved open items. Tag `v3.2.0` (`Phases 1–4` baseline) holds `**Version:** 3.0.4` while `main` (`6c11570`, `CI-29`, `11/11` green CI) runs `ISLWE-MONO-SPEC-3.0 (version 3.0.5)` and does **not** claim `ConformancePassing` or `CommercialAccepted`. Following the strict post-`v3.2.0` requirement-by-requirement audit (`v3.2.1` Catch-Up #8), all unbundled rows in `docs/conformance/part-01.md`–`part-16.md` were re-checked against implementation, `islwe_game`/`islwe_headless` runtime reachability, and non-tautological `islwe_tests` guards; `17` additional ledger rows (`§2.1`, `§3.1`, `§3.2`, `§3.4`, `§3.5`, `§3.6`, `§4.2`, `§5.1`, `§5.3`, `§7.1`, `§7.2`, `§7.4`, `§16.1`, `ALG-01`, `ALG-02`, `ALG-03`, `ALG-06`) were reset to `open` alongside the earlier `34` rows.
+> **Claim Discipline (`§1.1`):** Reaching `SpecificationClosed` certifies that `SPECIFICATION.md` has `0` unresolved open items. Tag `v3.2.0` (`Phases 1–4` baseline) holds `**Version:** 3.0.4` while `main` (`1009065`, `CI-32`, `11/11` green CI) tracks `ISLWE-MONO-SPEC-3.0 (version 3.0.6)` and does **not** claim `ConformancePassing` or `CommercialAccepted`. Following the strict post-`v3.2.0` requirement-by-requirement audit (`v3.2.1` Catch-Up #8), all unbundled rows in `docs/conformance/part-01.md`–`part-16.md` were re-checked against implementation, `islwe_game`/`islwe_headless` runtime reachability, and non-tautological `islwe_tests` guards; `17` additional ledger rows (`§2.1`, `§3.1`, `§3.2`, `§3.4`, `§3.5`, `§3.6`, `§4.2`, `§5.1`, `§5.3`, `§7.1`, `§7.2`, `§7.4`, `§16.1`, `ALG-01`, `ALG-02`, `ALG-03`, `ALG-06`) were reset to `open` alongside the earlier `34` rows.
 
 ## Status Taxonomy
 
@@ -20,7 +20,7 @@ This ledger tracks implementation and verification conformance of the repository
 | Category 2: Automated Gates & Human Panels | 4 Automated KAT Gates + 4 Human QA Panels | 8 | 1 | 0 | 3 | 3 | 1 |
 | Category 3: Benchmark & Adversarial Scenes (`S01`–`S18`) | 18 seeded verification scenes (`21001`–`21018`) | 18 | 0 | 0 | 17 | 0 | 1 |
 | Category 4: Canonical Algorithms (`ALG-*-v3`) | All 36 canonical algorithm contracts | 36 | 0 | 0 | 35 | 0 | 1 |
-| **Total** | **All tracked `ISLWE-MONO-SPEC-3.0` (`3.0.5`) conformance units** | **121** | **3** | **0** | **112** | **3** | **3** |
+| **Total** | **All tracked `ISLWE-MONO-SPEC-3.0` (`3.0.6`) conformance units** | **121** | **3** | **0** | **112** | **3** | **3** |
 
 ## Category 1: Specification Sections (§1.1–§16.6)
 

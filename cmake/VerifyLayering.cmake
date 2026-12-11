@@ -18,7 +18,7 @@ function(_islwe_target_layer target_name out_var)
         set(_lvl 5)
     elseif(target_name MATCHES "^(islwe_audio|islwe_text|islwe_platform|islwe_release_support)$")
         set(_lvl 6)
-    elseif(target_name MATCHES "^(islwe_render_types|islwe_render_vk|islwe_tools_common)$")
+    elseif(target_name MATCHES "^(islwe_render_types|islwe_hud_canvas|islwe_render_vk|islwe_tools_common)$")
         set(_lvl 7)
     elseif(target_name MATCHES "^(islwe_debug_deck|islwe_runtime)$")
         set(_lvl 8)
@@ -59,9 +59,9 @@ function(_islwe_target_own_dir target_name out_var)
         set(_d "L6_platform")
     elseif(target_name STREQUAL "islwe_release_support")
         set(_d "L6_release_support")
-    elseif(target_name MATCHES "^(islwe_render_vk|islwe_render_types|islwe_debug_deck)$")
+    elseif(target_name MATCHES "^(islwe_render_vk|islwe_render_types|islwe_hud_canvas)$")
         set(_d "L7_render_vk")
-    elseif(target_name STREQUAL "islwe_tools_common")
+    elseif(target_name MATCHES "^(islwe_tools_common|islwe_debug_deck)$")
         set(_d "L7_tools_common")
     elseif(target_name STREQUAL "islwe_runtime")
         set(_d "L8_runtime")
@@ -135,6 +135,8 @@ function(_islwe_check_include_line file_path lib_dir lib_lvl own_sub isolation l
             set(_err "ISLWE audio Ring-0 #include violation (§2.2 #2): ${file_path} must not include external/graphics/nav/font header in line: ${line}")
         elseif(lib_dir STREQUAL "L8_runtime" AND line MATCHES "#[ \t]*include[ \t]*[\"<](islwe/ui/immediate_deck\\.hpp|vulkan(/vulkan)?\\.h)")
             set(_err "ISLWE L8_runtime isolation violation (§2.2): ${file_path} must not include ImmediateDeck or Vulkan headers in line: ${line}")
+        elseif(lib_dir MATCHES "^L7_tools_common/debug_deck_" AND line MATCHES "#[ \t]*include[ \t]*[\"<](islwe/render/renderer\\.hpp|vulkan(/vulkan)?\\.h)")
+            set(_err "ISLWE ImmediateDeck pure-CPU isolation violation (§2.2, §15.5.1): ${file_path} must not include renderer.hpp or Vulkan headers in line: ${line}")
         endif()
     endif()
     set(${out_err} "${_err}" PARENT_SCOPE)
@@ -176,7 +178,27 @@ if(DEFINED ISLWE_TEST_LAYERING_NEGATIVE AND ISLWE_TEST_LAYERING_NEGATIVE)
         message(FATAL_ERROR "Negative test failed: L8_runtime -> islwe/render/render_types.hpp was wrongly rejected: ${_e6}")
     endif()
 
-    message(STATUS "OK: VerifyLayering negative self-tests passed (6/6 assertions).")
+    _islwe_check_include_line("libs/L7_tools_common/src/tools_common.cpp" "L7_tools_common/src" 7 "tools" "headless" "#include \"islwe/ui/immediate_deck.hpp\"" _e7)
+    if(_e7 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: Ring-0 L7_tools_common/src -> immediate_deck.hpp was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L7_tools_common/debug_deck_src/immediate_deck.cpp" "L7_tools_common/debug_deck_src" 8 "ui" "headless" "#include \"islwe/render/renderer.hpp\"" _e8)
+    if(_e8 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: ImmediateDeck -> renderer.hpp was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L7_tools_common/debug_deck_src/immediate_deck.cpp" "L7_tools_common/debug_deck_src" 8 "ui" "headless" "#include <vulkan/vulkan.h>" _e9)
+    if(_e9 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: ImmediateDeck -> <vulkan/vulkan.h> was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L7_tools_common/debug_deck_include/islwe/ui/immediate_deck.hpp" "L7_tools_common/debug_deck_include" 8 "ui" "headless" "#include \"islwe/render/hud_canvas.hpp\"" _e10)
+    if(NOT _e10 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: ImmediateDeck -> hud_canvas.hpp was wrongly rejected: ${_e10}")
+    endif()
+
+    message(STATUS "OK: VerifyLayering negative self-tests passed (10/10 assertions).")
     return()
 endif()
 
@@ -229,8 +251,12 @@ function(_islwe_verify_include_boundaries)
         "L6_platform:6:platform:normal"
         "L6_release_support:6:release_support:normal"
         "L7_render_vk/types_include:7:render:headless"
-        "L7_render_vk:7:render|ui:normal"
-        "L7_tools_common:7:tools:normal"
+        "L7_render_vk/hud_include:7:render:headless"
+        "L7_render_vk:7:render:normal"
+        "L7_tools_common/include:7:tools:headless"
+        "L7_tools_common/src:7:tools:headless"
+        "L7_tools_common/debug_deck_include:8:ui:headless"
+        "L7_tools_common/debug_deck_src:8:ui:headless"
         "L8_runtime:8:runtime:normal"
     )
 
@@ -327,7 +353,7 @@ function(islwe_verify_target_layering)
         islwe_generation islwe_persistence islwe_physics islwe_navigation
         islwe_simulation islwe_media
         islwe_audio islwe_text islwe_platform islwe_release_support
-        islwe_render_types islwe_render_vk islwe_tools_common
+        islwe_render_types islwe_hud_canvas islwe_render_vk islwe_tools_common
         islwe_debug_deck islwe_runtime
     )
     set(_ring0_targets
@@ -338,10 +364,13 @@ function(islwe_verify_target_layering)
         islwe_generation
         islwe_persistence
         islwe_simulation
+        islwe_release_support
+        islwe_tools_common
     )
     set(_forbidden_for_headless
         ISLWE::Vulkan
         islwe_render_vk
+        islwe_hud_canvas
         islwe_debug_deck
         islwe_platform
         islwe_audio
@@ -368,7 +397,7 @@ function(islwe_verify_target_layering)
             list(APPEND _inc_dirs ${_iidirs})
         endif()
         foreach(_inc IN LISTS _inc_dirs)
-            if(_inc MATCHES "/libs/(L[0-9]_[A-Za-z0-9_]+)/include")
+            if(_inc MATCHES "/libs/(L[0-9]_[A-Za-z0-9_]+)/(include|hud_include|types_include|debug_deck_include)")
                 set(_inc_owner "${CMAKE_MATCH_1}")
                 if(NOT _inc_owner STREQUAL "${_own_dir}")
                     message(FATAL_ERROR
@@ -400,8 +429,9 @@ function(islwe_verify_target_layering)
                     "ISLWE prohibited external link violation (§1.4, §2.3.1): ${_tgt} links ${_dep}.")
             endif()
 
-            # Allow Layer-7 islwe_render_vk -> islwe_render_types own-module types split
-            if(_tgt STREQUAL "islwe_render_vk" AND _dep STREQUAL "islwe_render_types")
+            # Allow Layer-7 own-module splits (render_types, hud_canvas, render_vk)
+            if((_tgt STREQUAL "islwe_hud_canvas" AND _dep STREQUAL "islwe_render_types") OR
+               (_tgt STREQUAL "islwe_render_vk" AND (_dep STREQUAL "islwe_render_types" OR _dep STREQUAL "islwe_hud_canvas")))
                 continue()
             endif()
 
@@ -421,9 +451,9 @@ function(islwe_verify_target_layering)
                 endif()
             endif()
 
-            # Ring-0 zero-external-library rule (§1.4): reject non-ISLWE external libs except OS thread runtime (and zstd on L4_persistence)
+            # Ring-0 zero-external-library rule (§1.4): reject non-ISLWE third-party libs (allow OS runtime/system libs only)
             if(NOT _ring0_idx EQUAL -1)
-                if(NOT _dep MATCHES "^islwe_" AND NOT _dep MATCHES "^(\\$<|pthread$|Threads::Threads$|m$)")
+                if(NOT _dep MATCHES "^islwe_" AND NOT _dep MATCHES "^(\\$<|pthread$|Threads::Threads$|m$|dbghelp$|psapi$|ws2_32$)")
                     message(FATAL_ERROR
                         "ISLWE Ring-0 zero-external-link violation (§1.4): ${_tgt} must not link external library '${_dep}'.")
                 endif()
@@ -463,6 +493,17 @@ function(islwe_verify_target_layering)
             endif()
         endforeach()
     endforeach()
+
+    # ImmediateDeck pure-CPU isolation (transitive): islwe_debug_deck must NEVER link islwe_render_vk or ISLWE::Vulkan (§15.5.1)
+    if(TARGET islwe_debug_deck)
+        _islwe_collect_transitive_deps(islwe_debug_deck _deck_trans)
+        foreach(_dep IN LISTS _deck_trans)
+            if(_dep STREQUAL "islwe_render_vk" OR _dep STREQUAL "ISLWE::Vulkan")
+                message(FATAL_ERROR
+                    "ISLWE ImmediateDeck isolation violation (§15.5.1): islwe_debug_deck must NEVER transitively link ${_dep}.")
+            endif()
+        endforeach()
+    endif()
 
     # Shipping game UI isolation (transitive): islwe_game must NEVER link islwe_debug_deck
     if(TARGET islwe_game)

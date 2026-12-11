@@ -78,7 +78,7 @@ Result<std::filesystem::path> write_support_bundle(const std::filesystem::path& 
 
     JsonValue root = JsonValue::object();
     root["spec_id"] = "ISLWE-MONO-SPEC-3.0";
-    root["spec_version"] = "3.0.5";
+    root["spec_version"] = "3.0.6";
     root["engine_version"] = kEngineVersion;
     root["maturity_stage"] = maturity_stage_name(spec.maturity_stage);
     root["app_name"] = spec.app_name;

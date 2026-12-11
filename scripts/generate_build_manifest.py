@@ -29,7 +29,7 @@ def main() -> int:
 
     manifest = {
         "spec_id": "ISLWE-MONO-SPEC-3.0",
-        "spec_version": "3.0.5",
+        "spec_version": "3.0.6",
         "engine_version": args.engine_version,
         "maturity_stage": "SpecificationClosed",
         "build_config": args.build_config or "MultiConfig",

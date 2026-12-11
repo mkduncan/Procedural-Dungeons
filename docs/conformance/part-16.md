@@ -1,6 +1,6 @@
-# Part 16 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`)
+# Part 16 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`)
 
-> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`) at `6c11570`. Scenes and algorithms explicitly scoped out under owner Decision 5 (`S17 CINE`, `ALG-TTS-UNITSELECT-v3`, `PANEL-4`) are `deferred`; human QA panels `PANEL-1..3` are `hardware-gated`.
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.6`). Scenes and algorithms explicitly scoped out under owner Decision 5 (`S17 CINE`, `ALG-TTS-UNITSELECT-v3`, `PANEL-4`) are `deferred`; human QA panels `PANEL-1..3` are `hardware-gated`.
 
 ## §16.1 `.islwe` V3 Crash-Safe Transactional Container & V2 Compatibility (`L4_persistence`)
 

@@ -187,6 +187,15 @@ add_library(ISLWE::render_types ALIAS islwe_render_types)
 target_include_directories(islwe_render_types INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/libs/L7_render_vk/types_include")
 target_link_libraries(islwe_render_types INTERFACE ISLWE::core)
 
+# Pure-CPU 2D HUD Canvas builder (shared by L7_render_vk and dev-only L7_tools_common ImmediateDeck; zero Vulkan; §2.2, §15.5.1)
+add_library(islwe_hud_canvas STATIC
+    libs/L7_render_vk/src/hud_canvas.cpp
+)
+add_library(ISLWE::hud_canvas ALIAS islwe_hud_canvas)
+target_include_directories(islwe_hud_canvas PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/libs/L7_render_vk/hud_include")
+target_link_libraries(islwe_hud_canvas PUBLIC ISLWE::render_types ISLWE::text)
+islwe_configure_target(islwe_hud_canvas)
+
 # Layer 7 (Renderer & Tools Common — depend strictly on Layers 0..6)
 if(NOT ISLWE_HEADLESS_ONLY)
     add_subdirectory(libs/L7_render_vk)
