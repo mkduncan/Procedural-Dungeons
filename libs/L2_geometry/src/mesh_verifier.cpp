@@ -46,12 +46,6 @@ struct Vec3d {
 inline Vec3d operator-(Vec3d a, Vec3d b) noexcept {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
-inline Vec3d operator+(Vec3d a, Vec3d b) noexcept {
-    return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-inline Vec3d operator*(Vec3d a, double s) noexcept {
-    return {a.x * s, a.y * s, a.z * s};
-}
 inline double dot3(Vec3d a, Vec3d b) noexcept {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }

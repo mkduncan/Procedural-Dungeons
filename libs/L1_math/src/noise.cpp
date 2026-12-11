@@ -164,7 +164,7 @@ void CachedGradNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::int
     key = wk;
     salt = salt_in;
     wavelength_mm = wave_mm;
-    grad_idx.clear();
+    grad_vec.clear();
     nx = ny = nz = 0;
     base_x_mm = base_y_mm = base_z_mm = 0;
     span_x_mm = span_y_mm = span_z_mm = 0;
@@ -192,7 +192,7 @@ void CachedGradNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::int
     span_z_mm = static_cast<std::uint64_t>(cnz - 1LL) * static_cast<std::uint64_t>(wave_mm);
     inv_wave_q32 = (1ull << 32) / static_cast<std::uint64_t>(wave_mm);
     inv_wave_q48 = (1ull << 48) / static_cast<std::uint64_t>(wave_mm);
-    grad_idx.resize(static_cast<std::size_t>(total));
+    grad_vec.resize(static_cast<std::size_t>(total));
     const PhiloxKey pk = noise_key_from_world(key, salt);
     for (int z = 0; z < nz; ++z) {
         for (int y = 0; y < ny; ++y) {
@@ -201,7 +201,7 @@ void CachedGradNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::int
                 static_cast<std::size_t>(nx);
             for (int x = 0; x < nx; ++x) {
                 const auto h = lattice_hash(pk, ix0 + x, iy0 + y, iz0 + z);
-                grad_idx[row + static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(h[0] % 12u);
+                grad_vec[row + static_cast<std::size_t>(x)] = detail::kGrad12Vec[h[0] % 12u];
             }
         }
     }

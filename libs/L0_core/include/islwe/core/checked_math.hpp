@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <limits>
 
@@ -201,9 +202,15 @@ struct WideDivResult {
 // 128-step binary shift-subtract restoring unsigned division
 [[nodiscard]] constexpr WideDivResult wide_divmod_u(WideInt128 num, WideInt128 den) noexcept {
     if (wide_is_zero(den)) return {};
+    if (wide_is_zero(num)) return {};
+    if (num.hi == 0ull && den.hi == 0ull) {
+        return WideDivResult{WideInt128{num.lo / den.lo, 0ull}, WideInt128{num.lo % den.lo, 0ull}};
+    }
     WideInt128 q{0, 0};
     WideInt128 r{0, 0};
-    for (int i = 127; i >= 0; --i) {
+    const int start_bit = (num.hi != 0ull) ? (63 + static_cast<int>(std::bit_width(num.hi)))
+                                           : (static_cast<int>(std::bit_width(num.lo)) - 1);
+    for (int i = start_bit; i >= 0; --i) {
         r = wide_shl(r, 1);
         const std::uint64_t bit = (i >= 64) ? ((num.hi >> (i - 64)) & 1ull) : ((num.lo >> i) & 1ull);
         r.lo |= bit;
@@ -286,11 +293,11 @@ struct WideDivResult {
 
 // Exact integer square roots (§3.2)
 [[nodiscard]] constexpr std::uint32_t isqrt64(std::uint64_t x) noexcept {
+    if (x == 0ull) return 0u;
     std::uint64_t rem = x;
     std::uint64_t res = 0;
-    std::uint64_t bit = 1ull << 62;
-    while (bit > rem)
-        bit >>= 2;
+    const unsigned shift = static_cast<unsigned>(std::bit_width(x) - 1) & ~1u;
+    std::uint64_t bit = 1ull << shift;
     while (bit != 0) {
         if (rem >= res + bit) {
             rem -= res + bit;
@@ -304,6 +311,7 @@ struct WideDivResult {
 }
 
 [[nodiscard]] constexpr std::uint64_t isqrt128(WideInt128 x) noexcept {
+    if (x.hi == 0ull) return isqrt64(x.lo);
     WideInt128 rem = x;
     WideInt128 res{0, 0};
     WideInt128 bit{0, 1ull << 62}; // 1 << 126

@@ -117,17 +117,41 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         }
     }
 
-    auto field_fn = [&](Vec3Mm g_mm) -> float {
-        float d = accel.eval_mm(g_mm);
-        if (any_edits) {
+    struct MeshingFieldCtx {
+        const detail::ChunkEvalAccelerator* accel{nullptr};
+        const std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27>* nb_edits{nullptr};
+        const ChunkPlan* self_plan{nullptr};
+        std::int64_t cx{0};
+        std::int64_t cy{0};
+        std::int64_t cz{0};
+        detail::ChunkEvalAccelerator::CellMasks scope_masks_{};
+        bool has_scope_{false};
+
+        static void set_box_scope(void* ctx, const AabbMm* box_mm) {
+            auto* c = static_cast<MeshingFieldCtx*>(ctx);
+            if (box_mm == nullptr) {
+                c->has_scope_ = false;
+            } else {
+                c->has_scope_ = c->accel->build_box_masks(*box_mm, c->scope_masks_);
+            }
+        }
+
+        static float eval_no_edits(void* ctx, Vec3Mm g_mm) {
+            const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
+            return c->has_scope_ ? c->accel->eval_mm_scoped(g_mm, c->scope_masks_) : c->accel->eval_mm(g_mm);
+        }
+
+        static float eval_with_edits(void* ctx, Vec3Mm g_mm) {
+            const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
+            float d = c->has_scope_ ? c->accel->eval_mm_scoped(g_mm, c->scope_masks_) : c->accel->eval_mm(g_mm);
             const std::int64_t ncx = floor_div(g_mm.x, kChunkExtentMm);
             const std::int64_t ncy = floor_div(g_mm.y, kChunkExtentMm);
             const std::int64_t ncz = floor_div(g_mm.z, kChunkExtentMm);
-            const std::int64_t dx = ncx - cx;
-            const std::int64_t dy = ncy - cy;
-            const std::int64_t dz = ncz - cz;
+            const std::int64_t dx = ncx - c->cx;
+            const std::int64_t dy = ncy - c->cy;
+            const std::int64_t dz = ncz - c->cz;
             if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1 && dz >= -1 && dz <= 1) {
-                const auto& ev = nb_edits[static_cast<std::size_t>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1))];
+                const auto& ev = (*c->nb_edits)[static_cast<std::size_t>((dz + 1) * 9 + (dy + 1) * 3 + (dx + 1))];
                 if (ev) {
                     const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
                                      floor_mod(g_mm.z, kChunkExtentMm)};
@@ -135,27 +159,35 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     d = static_cast<float>(d_mm) * 0.001f;
                 }
             }
+            return d;
         }
-        return d;
+
+        static geometry::SurfaceMaterialSample eval_mat(void* ctx, Vec3Mm g_mm, float /*nx*/, float /*ny*/,
+                                                        float /*nz*/) {
+            const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
+            geometry::SurfaceMaterialSample ms{};
+            std::uint16_t mid = c->self_plan->primary_mat_id;
+            if (c->accel->uniform_mat) {
+                mid = c->accel->single_mat_id;
+            } else {
+                mid = c->accel->eval_mat_id_only(g_mm);
+            }
+            ms.mat_id = mid;
+            ms.r = c->self_plan->rock_r;
+            ms.g = c->self_plan->rock_g;
+            ms.b = c->self_plan->rock_b;
+            ms.a = c->self_plan->rock_wet;
+            return ms;
+        }
     };
 
-    auto mat_fn = [&](Vec3Mm g_mm, float /*nx*/, float /*ny*/, float /*nz*/) -> geometry::SurfaceMaterialSample {
-        geometry::SurfaceMaterialSample ms{};
-        std::uint16_t mid = self_plan->primary_mat_id;
-        if (accel.uniform_mat) {
-            mid = accel.single_mat_id;
-        } else {
-            (void)accel.eval_mm(g_mm, &mid);
-        }
-        ms.mat_id = mid;
-        ms.r = self_plan->rock_r;
-        ms.g = self_plan->rock_g;
-        ms.b = self_plan->rock_b;
-        ms.a = self_plan->rock_wet;
-        return ms;
-    };
+    MeshingFieldCtx fctx{&accel, &nb_edits, self_plan.get(), cx, cy, cz};
+    const geometry::SurfaceFieldRawFn raw_field_fn =
+        any_edits ? &MeshingFieldCtx::eval_with_edits : &MeshingFieldCtx::eval_no_edits;
+    auto field_fn = [&](Vec3Mm g_mm) -> float { return raw_field_fn(&fctx, g_mm); };
 
-    const auto sn = geometry::extract_chunk_surface(self_c, origin_mm, lod, field_fn, mat_fn);
+    const auto sn = geometry::extract_chunk_surface(self_c, origin_mm, lod, raw_field_fn, &fctx,
+                                                    &MeshingFieldCtx::eval_mat, &fctx, &MeshingFieldCtx::set_box_scope);
 
     ChunkMeshEntry out{};
     out.coord = self_c;

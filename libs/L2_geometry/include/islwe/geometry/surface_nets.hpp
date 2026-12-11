@@ -70,6 +70,9 @@ struct SurfaceMaterialSample {
 
 using SurfaceFieldFn = std::function<float(Vec3Mm global_mm)>;
 using SurfaceMaterialFn = std::function<SurfaceMaterialSample(Vec3Mm global_mm, float nx, float ny, float nz)>;
+using SurfaceFieldRawFn = float (*)(void* ctx, Vec3Mm global_mm);
+using SurfaceMaterialRawFn = SurfaceMaterialSample (*)(void* ctx, Vec3Mm global_mm, float nx, float ny, float nz);
+using SurfaceBoxScopeRawFn = void (*)(void* ctx, const AabbMm* box_mm);
 
 // 12-Step Fixed-Work Hermite Edge Bisection & Symmetric Central-Difference Outward Gradient (§7.2 #2)
 [[nodiscard]] HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::int64_t delta_mm, float d0,
@@ -85,6 +88,13 @@ using SurfaceMaterialFn = std::function<SurfaceMaterialSample(Vec3Mm global_mm, 
                                                   const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn = {},
                                                   bool emit_lod_skirts = false);
 
+[[nodiscard]] SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int cells_per_axis,
+                                                  std::int64_t delta_mm, std::uint8_t lod_tag,
+                                                  SurfaceFieldRawFn field_fn, void* field_ctx,
+                                                  SurfaceMaterialRawFn mat_fn = nullptr, void* mat_ctx = nullptr,
+                                                  bool emit_lod_skirts = false,
+                                                  SurfaceBoxScopeRawFn scope_fn = nullptr);
+
 // 6-Face Haloed QEF Dual-Feature Surface Extraction for standard 32.768 m Chunks (§7.2)
 // Evaluates field_fn(global_mm) in metres (<0 solid rock, 0 surface, >0 open void) on global
 // integer millimetre coordinates p_{i,j,k} = chunk_origin_mm + ((i-2)*delta, (j-2)*delta, (k-2)*delta).
@@ -93,5 +103,10 @@ using SurfaceMaterialFn = std::function<SurfaceMaterialSample(Vec3Mm global_mm, 
 extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
                       std::uint8_t lod, // 0 -> N=32 (1024mm), 1 -> N=16 (2048mm), 2 -> N=8 (4096mm)
                       const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn = {});
+
+[[nodiscard]] SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,
+                                                   SurfaceFieldRawFn field_fn, void* field_ctx,
+                                                   SurfaceMaterialRawFn mat_fn = nullptr, void* mat_ctx = nullptr,
+                                                   SurfaceBoxScopeRawFn scope_fn = nullptr);
 
 } // namespace islwe::geometry

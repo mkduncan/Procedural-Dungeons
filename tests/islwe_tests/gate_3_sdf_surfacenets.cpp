@@ -3507,7 +3507,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             ed_i.kind = (ei % 3 == 0) ? geometry::SdfEditKind::DepositTalus : geometry::SdfEditKind::CarveSphere;
             ed_i.local_center_mm = Vec3Mm{8000LL + (ei % 4) * 512LL, 8000LL + ((ei / 4) % 4) * 512LL, 8000LL};
             ed_i.radius_mm = 384;
-            ed_i.mat_id = static_cast<std::uint16_t>(1u + (ei % 5u));
+            ed_i.mat_id = static_cast<std::uint16_t>(1 + (ei % 5));
             ed_i.tick = ei;
             chain_vol.apply_edit(ed_i, sph_eval);
         }
@@ -3546,7 +3546,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         math::CachedValueNoise3 cv;
         cg.build(wk_nc, 101u, 7142LL, nc_dom);
         cv.build(wk_nc, 202u, 3226LL, nc_dom);
-        CHECK(!cg.grad_idx.empty() && !cv.corner_q16.empty());
+        CHECK(!cg.grad_vec.empty() && !cv.corner_q16.empty());
 
         auto rng_nc = derive_philox_stream(wk_nc, "ISLWE/TEST/CACHE_NOISE", {});
         for (int i = 0; i < 1000; ++i) {

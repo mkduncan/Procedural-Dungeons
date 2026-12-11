@@ -127,6 +127,7 @@ public:
     [[nodiscard]] std::int64_t evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key = nullptr,
                                            std::uint64_t* pruned_count = nullptr,
                                            std::int64_t initial_lower_bound_mm = kSdfBackgroundSolidMm) const noexcept;
+    [[nodiscard]] std::int64_t lower_bound_mm(NodeId id, Vec3Mm p) const noexcept;
 
     [[nodiscard]] std::size_t node_count() const noexcept { return nodes_.size(); }
     [[nodiscard]] std::size_t sweep_frame_count() const noexcept { return sweep_frames_.size(); }

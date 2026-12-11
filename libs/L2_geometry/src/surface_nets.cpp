@@ -152,6 +152,7 @@ inline void jacobi_sym3_12(double a[3][3], double v[3][3]) noexcept {
     v[2][2] = 1.0;
 
     for (int sweep = 0; sweep < 12; ++sweep) {
+        if (std::fabs(a[0][1]) <= 1e-30 && std::fabs(a[0][2]) <= 1e-30 && std::fabs(a[1][2]) <= 1e-30) break;
         constexpr int kPairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
         for (int pi = 0; pi < 3; ++pi) {
             const int p = kPairs[pi][0];
@@ -217,14 +218,31 @@ inline void solve_sym2_truncated(double m00, double m01, double m11, double rhs0
     x1_out = -s * y0 + c * y1;
 }
 
-} // namespace
-
-HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::int64_t delta_mm, float d0, float d1,
-                                             const SurfaceFieldFn& field_fn) {
+HermiteEdgeCrossing bisect_canonical_edge_12_raw(const CanonicalEdgeKey& key, std::int64_t delta_mm, float d0, float d1,
+                                                 SurfaceFieldRawFn field_fn, void* field_ctx,
+                                                 SurfaceBoxScopeRawFn scope_fn = nullptr) {
     HermiteEdgeCrossing out{};
     out.key = key;
 
     const std::int64_t safe_delta = std::max<std::int64_t>(2LL, delta_mm);
+    struct ScopedBoxGuard {
+        SurfaceBoxScopeRawFn fn{nullptr};
+        void* ctx{nullptr};
+        ~ScopedBoxGuard() noexcept {
+            if (fn != nullptr) fn(ctx, nullptr);
+        }
+    };
+    ScopedBoxGuard box_guard{};
+    if (scope_fn != nullptr && field_fn != nullptr) {
+        const std::int64_t h_mm = std::max<std::int64_t>(16LL, safe_delta / 32LL);
+        const Vec3Mm p1 = shift_axis_mm(key.lower_endpoint_mm, key.axis, safe_delta);
+        const AabbMm edge_box{
+            Vec3Mm{key.lower_endpoint_mm.x - h_mm, key.lower_endpoint_mm.y - h_mm, key.lower_endpoint_mm.z - h_mm},
+            Vec3Mm{p1.x + h_mm, p1.y + h_mm, p1.z + h_mm}};
+        scope_fn(field_ctx, &edge_box);
+        box_guard = ScopedBoxGuard{scope_fn, field_ctx};
+    }
+
     EdgeParamQ24 lo_q24 = 0u;
     EdgeParamQ24 hi_q24 = (1u << 24);
     std::int64_t lo_mm = 0LL;
@@ -240,9 +258,9 @@ HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::i
         const EdgeParamQ24 mid_q24 = (lo_q24 + hi_q24) >> 1u;
         const std::int64_t off_mm = static_cast<std::int64_t>(
             (static_cast<std::uint64_t>(safe_delta) * static_cast<std::uint64_t>(mid_q24)) >> 24);
-        if (off_mm > lo_mm && off_mm < hi_mm && field_fn) {
+        if (off_mm > lo_mm && off_mm < hi_mm && field_fn != nullptr) {
             const Vec3Mm p_mid = shift_axis_mm(key.lower_endpoint_mm, key.axis, off_mm);
-            const double d_mid = static_cast<double>(field_fn(p_mid));
+            const double d_mid = static_cast<double>(field_fn(field_ctx, p_mid));
             if ((d_mid > 0.0) == pos0) {
                 lo_q24 = mid_q24;
                 lo_mm = off_mm;
@@ -273,14 +291,17 @@ HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::i
         shift_axis_mm(key.lower_endpoint_mm, key.axis, std::clamp<std::int64_t>(final_off_mm, 0LL, safe_delta));
 
     // Symmetric central-difference outward rock-to-void unit gradient +grad D(p_e) / ||grad D(p_e)||_2 (§7.2 #2)
-    if (field_fn) {
+    if (field_fn != nullptr) {
         const std::int64_t h_mm = std::max<std::int64_t>(16LL, safe_delta / 32LL);
-        const double gx = static_cast<double>(field_fn(Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y, out.pos_mm.z})) -
-                          static_cast<double>(field_fn(Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y, out.pos_mm.z}));
-        const double gy = static_cast<double>(field_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y + h_mm, out.pos_mm.z})) -
-                          static_cast<double>(field_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y - h_mm, out.pos_mm.z}));
-        const double gz = static_cast<double>(field_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z + h_mm})) -
-                          static_cast<double>(field_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z - h_mm}));
+        const double gx =
+            static_cast<double>(field_fn(field_ctx, Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y, out.pos_mm.z})) -
+            static_cast<double>(field_fn(field_ctx, Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y, out.pos_mm.z}));
+        const double gy =
+            static_cast<double>(field_fn(field_ctx, Vec3Mm{out.pos_mm.x, out.pos_mm.y + h_mm, out.pos_mm.z})) -
+            static_cast<double>(field_fn(field_ctx, Vec3Mm{out.pos_mm.x, out.pos_mm.y - h_mm, out.pos_mm.z}));
+        const double gz =
+            static_cast<double>(field_fn(field_ctx, Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z + h_mm})) -
+            static_cast<double>(field_fn(field_ctx, Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z - h_mm}));
         const double len = std::sqrt(gx * gx + gy * gy + gz * gz);
         if (len > 1e-12) {
             out.nx = gx / len;
@@ -297,42 +318,65 @@ HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::i
     return out;
 }
 
-QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
-                                   std::span<const HermiteEdgeCrossing> crossings) {
+} // namespace
+
+HermiteEdgeCrossing bisect_canonical_edge_12(const CanonicalEdgeKey& key, std::int64_t delta_mm, float d0, float d1,
+                                             const SurfaceFieldFn& field_fn) {
+    if (!field_fn) {
+        return bisect_canonical_edge_12_raw(key, delta_mm, d0, d1, nullptr, nullptr);
+    }
+    auto call = [](void* ctx, Vec3Mm p) -> float { return (*static_cast<const SurfaceFieldFn*>(ctx))(p); };
+    return bisect_canonical_edge_12_raw(key, delta_mm, d0, d1, call, const_cast<SurfaceFieldFn*>(&field_fn));
+}
+
+namespace {
+QefSolveResult solve_qef_jacobi_12_ptrs(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
+                                        const HermiteEdgeCrossing* const* ptrs_in, std::size_t n) {
     QefSolveResult res{};
     const std::int64_t safe_delta = std::max<std::int64_t>(4LL, delta_mm);
     const std::int64_t margin_mm = 2LL;
     const std::int64_t max_rel_mm = safe_delta - margin_mm;
-    if (crossings.empty()) {
+    if (n == 0u || ptrs_in == nullptr) {
         res.local_mm = Vec3Mm{safe_delta / 2, safe_delta / 2, safe_delta / 2};
         return res;
     }
 
-    std::array<HermiteEdgeCrossing, 16> stack_buf{};
-    std::vector<HermiteEdgeCrossing> heap_buf;
-    HermiteEdgeCrossing* sorted = nullptr;
-    const std::size_t n = crossings.size();
-    if (n <= stack_buf.size()) {
-        std::copy(crossings.begin(), crossings.end(), stack_buf.begin());
-        sorted = stack_buf.data();
+    const HermiteEdgeCrossing* stack_buf[16];
+    std::vector<const HermiteEdgeCrossing*> heap_buf;
+    const HermiteEdgeCrossing** sorted = nullptr;
+    if (n <= 16u) {
+        std::copy(ptrs_in, ptrs_in + n, stack_buf);
+        sorted = stack_buf;
     } else {
-        heap_buf.assign(crossings.begin(), crossings.end());
+        heap_buf.assign(ptrs_in, ptrs_in + n);
         sorted = heap_buf.data();
     }
     // Canonical accumulation order invariant to chunk coordinates (§7.2 #3)
-    std::sort(sorted, sorted + n,
-              [](const HermiteEdgeCrossing& a, const HermiteEdgeCrossing& b) { return a.key < b.key; });
+    if (n <= 16u) {
+        for (std::size_t i = 1; i < n; ++i) {
+            const HermiteEdgeCrossing* cur = sorted[i];
+            std::size_t j = i;
+            while (j > 0 && cur->key < sorted[j - 1]->key) {
+                sorted[j] = sorted[j - 1];
+                --j;
+            }
+            sorted[j] = cur;
+        }
+    } else {
+        std::sort(sorted, sorted + n,
+                  [](const HermiteEdgeCrossing* a, const HermiteEdgeCrossing* b) { return a->key < b->key; });
+    }
 
     const double delta_m = static_cast<double>(safe_delta) * 0.001;
     constexpr double kQ24Scale = 1.0 / 16777216.0;
 
-    std::array<double, 16> px_buf{};
-    std::array<double, 16> py_buf{};
-    std::array<double, 16> pz_buf{};
+    double px_buf[16];
+    double py_buf[16];
+    double pz_buf[16];
     std::vector<double> px_heap, py_heap, pz_heap;
-    double* px = px_buf.data();
-    double* py = py_buf.data();
-    double* pz = pz_buf.data();
+    double* px = px_buf;
+    double* py = py_buf;
+    double* pz = pz_buf;
     if (n > 16u) {
         px_heap.resize(n);
         py_heap.resize(n);
@@ -344,7 +388,7 @@ QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
 
     double mx = 0.0, my = 0.0, mz = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
-        const auto& c = sorted[i];
+        const auto& c = *sorted[i];
         const double off_m = (static_cast<double>(c.param_q24) * kQ24Scale) * delta_m;
         double lx = static_cast<double>(c.key.lower_endpoint_mm.x - cell_origin_mm.x) * 0.001;
         double ly = static_cast<double>(c.key.lower_endpoint_mm.y - cell_origin_mm.y) * 0.001;
@@ -372,9 +416,9 @@ QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
     double rhs_r[3]{};
     double c0 = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
-        const double nx = sorted[i].nx;
-        const double ny = sorted[i].ny;
-        const double nz = sorted[i].nz;
+        const double nx = sorted[i]->nx;
+        const double ny = sorted[i]->ny;
+        const double nz = sorted[i]->nz;
         const double d_i = nx * (px[i] - mx) + ny * (py[i] - my) + nz * (pz[i] - mz);
         nrm_mat[0][0] += nx * nx;
         nrm_mat[0][1] += nx * ny;
@@ -516,14 +560,35 @@ QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
         std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(best_x[2] * 1000.0)), margin_mm, max_rel_mm)};
     return res;
 }
+} // namespace
+
+QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
+                                   std::span<const HermiteEdgeCrossing> crossings) {
+    if (crossings.empty()) {
+        return solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, nullptr, 0u);
+    }
+    const std::size_t n = crossings.size();
+    const HermiteEdgeCrossing* stack_ptrs[16];
+    std::vector<const HermiteEdgeCrossing*> heap_ptrs;
+    const HermiteEdgeCrossing** ptrs = stack_ptrs;
+    if (n > 16u) {
+        heap_ptrs.resize(n);
+        ptrs = heap_ptrs.data();
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        ptrs[i] = &crossings[i];
+    }
+    return solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, ptrs, n);
+}
 
 SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int cells_per_axis, std::int64_t delta_mm,
-                                    std::uint8_t lod_tag, const SurfaceFieldFn& field_fn,
-                                    const SurfaceMaterialFn& mat_fn, bool emit_lod_skirts) {
+                                    std::uint8_t lod_tag, SurfaceFieldRawFn field_fn, void* field_ctx,
+                                    SurfaceMaterialRawFn mat_fn, void* mat_ctx, bool emit_lod_skirts,
+                                    SurfaceBoxScopeRawFn scope_fn) {
     SurfaceNetMesh mesh{};
     mesh.chunk = chunk;
     mesh.lod = lod_tag;
-    if (!field_fn || cells_per_axis <= 0 || delta_mm < 4LL) return mesh;
+    if (field_fn == nullptr || cells_per_axis <= 0 || delta_mm < 4LL) return mesh;
 
     const int N = cells_per_axis;
     const float delta_m = static_cast<float>(delta_mm) * 0.001f;
@@ -532,23 +597,108 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     const int C = N + 5;
     const int G =
         emit_lod_skirts ? (N + 2) : (N + 1); // Active dual cells ([0, N]^3 on LOD0, [0, N+1]^3 on coarse LODs)
+    const auto cs = static_cast<std::size_t>(C);
+    const std::size_t total_corner_slots = cs * cs * cs;
+    const auto gs = static_cast<std::size_t>(G);
+    const std::size_t total_cell_slots = gs * gs * gs;
 
-    auto cidx = [C](int i, int j, int k) noexcept -> std::size_t {
-        const auto cs = static_cast<std::size_t>(C);
+    auto cidx = [cs](int i, int j, int k) noexcept -> std::size_t {
         return (static_cast<std::size_t>(k) * cs + static_cast<std::size_t>(j)) * cs + static_cast<std::size_t>(i);
     };
-    auto gidx = [G](int x, int y, int z) noexcept -> std::size_t {
-        const auto gs = static_cast<std::size_t>(G);
+    auto gidx = [gs](int x, int y, int z) noexcept -> std::size_t {
         return (static_cast<std::size_t>(z) * gs + static_cast<std::size_t>(y)) * gs + static_cast<std::size_t>(x);
     };
 
-    // 1. Sample SDF on corner lattice [0, C)^3 with conservative interior-only skip
-    //    Boundary/seam skin [0..4] and [C-5..C-1] is ALWAYS directly evaluated so shared seam
-    //    cells & their gradient/AO stencils are bit-identical across all 6 chunk faces.
-    std::vector<float> corners(static_cast<std::size_t>(C * C * C), -16.384f);
-    std::vector<std::uint8_t> sampled(static_cast<std::size_t>(C * C * C), 0u);
+    // 1. Sample SDF on corner lattice [0, C)^3 with conservative interior & outer-skin skip.
+    //    sampled encoding: 0 = unsampled, 1 = skin-skipped (lazily upgraded if read by an active cell),
+    //    2 = directly evaluated, 3 = interior-skipped ([5, C-6]^3 exact legacy behavior).
+    std::vector<float> corners(total_corner_slots, -16.384f);
+    std::vector<std::uint8_t> sampled(total_corner_slots, 0u);
     const float interior_skip_d = 2.68f * delta_m + 0.62f;
     const float macro_skip_d = 4.95f * delta_m + 1.10f;
+    const float skin_interior_skip_d = 4.20f * delta_m + 1.00f;
+    const float skin_macro_skip_d = 6.20f * delta_m + 1.40f;
+    auto is_skin = [C](int i, int j, int k) noexcept -> bool {
+        return i < 5 || i >= C - 5 || j < 5 || j >= C - 5 || k < 5 || k >= C - 5;
+    };
+
+    if (N >= 24) {
+        // Skin Tier-0 4x4x4 probe strictly restricted to filling skin corners (LOD0)
+        for (int pk = 2; pk <= C - 3; pk += 4) {
+            const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(pk - 2) * delta_mm;
+            for (int pj = 2; pj <= C - 3; pj += 4) {
+                const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(pj - 2) * delta_mm;
+                for (int pi = 2; pi <= C - 3; pi += 4) {
+                    if (!is_skin(pi, pj, pk)) continue;
+                    const std::size_t ci = cidx(pi, pj, pk);
+                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(pi - 2) * delta_mm;
+                    const float dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
+                    corners[ci] = dc;
+                    sampled[ci] = 2u;
+                    if (std::fabs(dc) > skin_macro_skip_d) {
+                        const int k_lo = std::max(0, pk - 2);
+                        const int k_hi = std::min(C - 1, pk + 2);
+                        const int j_lo = std::max(0, pj - 2);
+                        const int j_hi = std::min(C - 1, pj + 2);
+                        const int i_lo = std::max(0, pi - 2);
+                        const int i_hi = std::min(C - 1, pi + 2);
+                        for (int kk = k_lo; kk <= k_hi; ++kk) {
+                            for (int jj = j_lo; jj <= j_hi; ++jj) {
+                                for (int ii = i_lo; ii <= i_hi; ++ii) {
+                                    if (!is_skin(ii, jj, kk)) continue;
+                                    const std::size_t si = cidx(ii, jj, kk);
+                                    if (sampled[si] == 0u) {
+                                        corners[si] = dc;
+                                        sampled[si] = 1u;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (N >= 24) {
+        // Skin Tier-1 2x2x2 probe strictly restricted to filling skin corners (LOD0)
+        for (int pk = 1; pk <= C - 2; pk += 2) {
+            const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(pk - 2) * delta_mm;
+            for (int pj = 1; pj <= C - 2; pj += 2) {
+                const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(pj - 2) * delta_mm;
+                for (int pi = 1; pi <= C - 2; pi += 2) {
+                    if (!is_skin(pi, pj, pk)) continue;
+                    const std::size_t center_ci = cidx(pi, pj, pk);
+                    float dc = corners[center_ci];
+                    if (sampled[center_ci] != 0u) continue;
+                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(pi - 2) * delta_mm;
+                    dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
+                    corners[center_ci] = dc;
+                    sampled[center_ci] = 2u;
+                    if (std::fabs(dc) > skin_interior_skip_d) {
+                        const int k_lo = std::max(0, pk - 1);
+                        const int k_hi = std::min(C - 1, pk + 1);
+                        const int j_lo = std::max(0, pj - 1);
+                        const int j_hi = std::min(C - 1, pj + 1);
+                        const int i_lo = std::max(0, pi - 1);
+                        const int i_hi = std::min(C - 1, pi + 1);
+                        for (int kk = k_lo; kk <= k_hi; ++kk) {
+                            for (int jj = j_lo; jj <= j_hi; ++jj) {
+                                for (int ii = i_lo; ii <= i_hi; ++ii) {
+                                    if (!is_skin(ii, jj, kk)) continue;
+                                    const std::size_t si = cidx(ii, jj, kk);
+                                    if (sampled[si] == 0u) {
+                                        corners[si] = dc;
+                                        sampled[si] = 1u;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     if (N >= 16) {
         // Tier-0 coarse 4x4x4 interior-only skip strictly filling [5, C-6]^3 (probes in [7, C-8]^3)
@@ -558,17 +708,17 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
                 for (int i = 7; i <= C - 8; i += 4) {
                     const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                    const float dc = field_fn(Vec3Mm{gx, gy, gz});
+                    const float dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
                     corners[cidx(i, j, k)] = dc;
-                    sampled[cidx(i, j, k)] = 1u;
+                    sampled[cidx(i, j, k)] = 2u;
                     if (std::fabs(dc) > macro_skip_d) {
                         for (int dk = -2; dk <= 2; ++dk) {
                             for (int dj = -2; dj <= 2; ++dj) {
                                 for (int di = -2; di <= 2; ++di) {
                                     const std::size_t si = cidx(i + di, j + dj, k + dk);
-                                    if (!sampled[si]) {
+                                    if (sampled[si] == 0u) {
                                         corners[si] = dc;
-                                        sampled[si] = 1u;
+                                        sampled[si] = 3u;
                                     }
                                 }
                             }
@@ -588,20 +738,20 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 for (int i = 6; i <= C - 7; i += 2) {
                     const std::size_t center_ci = cidx(i, j, k);
                     float dc = corners[center_ci];
-                    if (!sampled[center_ci]) {
+                    if (sampled[center_ci] == 0u) {
                         const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                        dc = field_fn(Vec3Mm{gx, gy, gz});
+                        dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
                         corners[center_ci] = dc;
-                        sampled[center_ci] = 1u;
+                        sampled[center_ci] = 2u;
                     }
                     if (std::fabs(dc) > interior_skip_d) {
                         for (int dk = -1; dk <= 1; ++dk) {
                             for (int dj = -1; dj <= 1; ++dj) {
                                 for (int di = -1; di <= 1; ++di) {
                                     const std::size_t si = cidx(i + di, j + dj, k + dk);
-                                    if (!sampled[si]) {
+                                    if (sampled[si] == 0u) {
                                         corners[si] = dc;
-                                        sampled[si] = 1u;
+                                        sampled[si] = 3u;
                                     }
                                 }
                             }
@@ -618,22 +768,22 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
             const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
             for (int i = 0; i < C; ++i) {
                 const std::size_t ci = cidx(i, j, k);
-                if (!sampled[ci]) {
+                if (sampled[ci] == 0u) {
                     const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                    corners[ci] = field_fn(Vec3Mm{gx, gy, gz});
+                    corners[ci] = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
+                    sampled[ci] = 2u;
                 }
             }
         }
     }
 
     // Dense CanonicalEdgeKey Hermite crossing cache: each unique sign-changing edge is bisected ONCE (§7.2 #2)
-    const std::size_t total_corner_slots = static_cast<std::size_t>(C * C * C);
     std::vector<std::uint32_t> edge_cache_idx(3u * total_corner_slots, 0xFFFFFFFFu);
     std::vector<HermiteEdgeCrossing> edge_cache;
     edge_cache.reserve(N >= 24 ? 8192u : 2048u);
 
-    auto get_or_bisect_edge = [&](int base_bx, int base_by, int base_bz, int local_e, float d0,
-                                  float d1) -> const HermiteEdgeCrossing& {
+    auto get_or_bisect_edge_idx = [&](int base_bx, int base_by, int base_bz, int local_e, float d0,
+                                      float d1) -> std::uint32_t {
         const int lc = kCubeEdgeLowerCorner[local_e];
         const int axis = kCubeEdgeAxis[local_e];
         const int ci = base_bx + kCornerOff[lc][0];
@@ -642,16 +792,20 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
         const std::size_t slot = static_cast<std::size_t>(axis) * total_corner_slots + cidx(ci, cj, ck);
         const std::uint32_t existing = edge_cache_idx[slot];
         if (existing != 0xFFFFFFFFu) {
-            return edge_cache[existing];
+            return existing;
         }
         const CanonicalEdgeKey key{Vec3Mm{origin_mm.x + static_cast<std::int64_t>(ci - 2) * delta_mm,
                                           origin_mm.y + static_cast<std::int64_t>(cj - 2) * delta_mm,
                                           origin_mm.z + static_cast<std::int64_t>(ck - 2) * delta_mm},
                                    static_cast<std::uint8_t>(axis), lod_tag};
         const auto new_idx = static_cast<std::uint32_t>(edge_cache.size());
-        edge_cache.push_back(bisect_canonical_edge_12(key, delta_mm, d0, d1, field_fn));
+        edge_cache.push_back(bisect_canonical_edge_12_raw(key, delta_mm, d0, d1, field_fn, field_ctx, scope_fn));
         edge_cache_idx[slot] = new_idx;
-        return edge_cache[new_idx];
+        return new_idx;
+    };
+    auto get_or_bisect_edge = [&](int base_bx, int base_by, int base_bz, int local_e, float d0,
+                                  float d1) -> const HermiteEdgeCrossing& {
+        return edge_cache[get_or_bisect_edge_idx(base_bx, base_by, base_bz, local_e, d0, d1)];
     };
 
     // Fast O(1) cell-local trilinear SDF & central-difference gradient evaluator over corners[0..C-1]^3
@@ -660,13 +814,20 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     const std::size_t stride_z = stride_y * stride_y;
     auto sample_grid_rel = [&](int bx, int by, int bz, float rx, float ry, float rz) noexcept -> float {
         auto norm_axis = [C](int b, float r, int& out_i, float& out_f) noexcept {
-            while (r < 0.0f) {
+            if (r < 0.0f) {
                 --b;
                 r += 1.0f;
-            }
-            while (r >= 1.0f) {
+                while (r < 0.0f) {
+                    --b;
+                    r += 1.0f;
+                }
+            } else if (r >= 1.0f) {
                 ++b;
                 r -= 1.0f;
+                while (r >= 1.0f) {
+                    ++b;
+                    r -= 1.0f;
+                }
             }
             if (b < 0) {
                 out_i = 0;
@@ -711,7 +872,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     };
 
     // 2. 12-Sweep Jacobi QEF Dual Vertex Placement for active cells [0, N + 1]^3
-    std::vector<std::uint32_t> cell_vert(static_cast<std::size_t>(G * G * G), 0xFFFFFFFFu);
+    std::vector<std::uint32_t> cell_vert(total_cell_slots, 0xFFFFFFFFu);
     std::vector<MultiCellVerts> multi_cells;
     struct CheckerFaceRec {
         int axis{};
@@ -735,16 +896,52 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 }
                 if (mask == 0u || mask == 255u) continue;
 
+                const int base_bx = x + 1;
+                const int base_by = y + 1;
+                const int base_bz = z + 1;
+                if (base_bx <= 5 || base_bx >= C - 7 || base_by <= 5 || base_by >= C - 7 || base_bz <= 5 ||
+                    base_bz >= C - 7) {
+                    bool upgraded = false;
+                    const int k_lo = std::max(0, base_bz - 1);
+                    const int k_hi = std::min(C - 1, base_bz + 2);
+                    const int j_lo = std::max(0, base_by - 1);
+                    const int j_hi = std::min(C - 1, base_by + 2);
+                    const int i_lo = std::max(0, base_bx - 1);
+                    const int i_hi = std::min(C - 1, base_bx + 2);
+                    for (int kk = k_lo; kk <= k_hi; ++kk) {
+                        const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(kk - 2) * delta_mm;
+                        for (int jj = j_lo; jj <= j_hi; ++jj) {
+                            const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(jj - 2) * delta_mm;
+                            for (int ii = i_lo; ii <= i_hi; ++ii) {
+                                const std::size_t ci = cidx(ii, jj, kk);
+                                if (sampled[ci] == 1u) {
+                                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(ii - 2) * delta_mm;
+                                    corners[ci] = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
+                                    sampled[ci] = 2u;
+                                    upgraded = true;
+                                }
+                            }
+                        }
+                    }
+                    if (upgraded) {
+                        mask = 0u;
+                        for (int c = 0; c < 8; ++c) {
+                            const float v = corners[cidx(base_bx + kCornerOff[c][0], base_by + kCornerOff[c][1],
+                                                         base_bz + kCornerOff[c][2])];
+                            vals[c] = v;
+                            if (v > 0.0f) mask |= (1u << c);
+                        }
+                        if (mask == 0u || mask == 255u) continue;
+                    }
+                }
+
                 const Vec3Mm cell_origin_mm{origin_mm.x + static_cast<std::int64_t>(x - 1) * delta_mm,
                                             origin_mm.y + static_cast<std::int64_t>(y - 1) * delta_mm,
                                             origin_mm.z + static_cast<std::int64_t>(z - 1) * delta_mm};
 
-                HermiteEdgeCrossing edge_crossings[12]{};
-                int active_edges[12]{};
+                std::uint32_t edge_crossing_idx[12];
+                int active_edges[12];
                 int n_edges = 0;
-                const int base_bx = x + 1;
-                const int base_by = y + 1;
-                const int base_bz = z + 1;
 
                 for (int e = 0; e < 12; ++e) {
                     const int c0 = kCubeEdges[e][0];
@@ -752,7 +949,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     const float d0 = vals[c0];
                     const float d1 = vals[c1];
                     if ((d0 > 0.0f) == (d1 > 0.0f)) continue;
-                    edge_crossings[e] = get_or_bisect_edge(base_bx, base_by, base_bz, e, d0, d1);
+                    edge_crossing_idx[e] = get_or_bisect_edge_idx(base_bx, base_by, base_bz, e, d0, d1);
                     active_edges[n_edges++] = e;
                 }
                 if (n_edges == 0) continue;
@@ -819,18 +1016,17 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 }
 
                 auto build_component_vertex = [&](int comp_idx) -> std::uint32_t {
-                    std::array<HermiteEdgeCrossing, 12> comp_crossings{};
+                    const HermiteEdgeCrossing* comp_ptrs[12];
                     int c_cnt = 0;
                     for (int ai = 0; ai < n_edges; ++ai) {
                         const int e = active_edges[ai];
                         if (num_comps > 1 && edge_comp_id[e] != comp_idx) continue;
-                        comp_crossings[static_cast<std::size_t>(c_cnt++)] = edge_crossings[e];
+                        comp_ptrs[c_cnt++] = &edge_cache[edge_crossing_idx[e]];
                     }
                     if (c_cnt == 0) return 0xFFFFFFFFu;
 
-                    const QefSolveResult qef = solve_qef_jacobi_12(
-                        cell_origin_mm, delta_mm,
-                        std::span<const HermiteEdgeCrossing>(comp_crossings.data(), static_cast<std::size_t>(c_cnt)));
+                    const QefSolveResult qef =
+                        solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, comp_ptrs, static_cast<std::size_t>(c_cnt));
                     const Vec3Mm v_rel_mm = qef.local_mm;
                     const Vec3Mm v_global_mm{cell_origin_mm.x + v_rel_mm.x, cell_origin_mm.y + v_rel_mm.y,
                                              cell_origin_mm.z + v_rel_mm.z};
@@ -851,9 +1047,9 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     } else {
                         double sx = 0.0, sy = 0.0, sz = 0.0;
                         for (int ci = 0; ci < c_cnt; ++ci) {
-                            sx += comp_crossings[static_cast<std::size_t>(ci)].nx;
-                            sy += comp_crossings[static_cast<std::size_t>(ci)].ny;
-                            sz += comp_crossings[static_cast<std::size_t>(ci)].nz;
+                            sx += comp_ptrs[ci]->nx;
+                            sy += comp_ptrs[ci]->ny;
+                            sz += comp_ptrs[ci]->nz;
                         }
                         nrm = norm3(Vec3f{static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sz)});
                     }
@@ -880,8 +1076,8 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     const float ao = std::clamp(0.18f + 0.82f * (ao_accum / static_cast<float>(n_rays)), 0.18f, 1.0f);
 
                     SurfaceMaterialSample ms{};
-                    if (mat_fn) {
-                        ms = mat_fn(v_global_mm, nrm.x, nrm.y, nrm.z);
+                    if (mat_fn != nullptr) {
+                        ms = mat_fn(mat_ctx, v_global_mm, nrm.x, nrm.y, nrm.z);
                     }
 
                     SurfaceNetVertex vtx{};
@@ -1000,7 +1196,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
             const float g_len = std::max(len3(grad), 1e-5f);
             const Vec3f nrm{grad.x / g_len, grad.y / g_len, grad.z / g_len};
             SurfaceMaterialSample ms{};
-            if (mat_fn) ms = mat_fn(v_global_mm, nrm.x, nrm.y, nrm.z);
+            if (mat_fn != nullptr) ms = mat_fn(mat_ctx, v_global_mm, nrm.x, nrm.y, nrm.z);
             SurfaceNetVertex vtx{};
             vtx.x = static_cast<float>(static_cast<double>(v_global_mm.x - origin_mm.x) * 0.001);
             vtx.y = static_cast<float>(static_cast<double>(v_global_mm.y - origin_mm.y) * 0.001);
@@ -1237,6 +1433,31 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     }
 
     return mesh;
+}
+
+SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int cells_per_axis, std::int64_t delta_mm,
+                                    std::uint8_t lod_tag, const SurfaceFieldFn& field_fn,
+                                    const SurfaceMaterialFn& mat_fn, bool emit_lod_skirts) {
+    if (!field_fn)
+        return extract_surface_grid(chunk, origin_mm, cells_per_axis, delta_mm, lod_tag, nullptr, nullptr, nullptr,
+                                    nullptr, emit_lod_skirts);
+    auto raw_field = [](void* ctx, Vec3Mm p) -> float { return (*static_cast<const SurfaceFieldFn*>(ctx))(p); };
+    auto raw_mat = [](void* ctx, Vec3Mm p, float nx, float ny, float nz) -> SurfaceMaterialSample {
+        return (*static_cast<const SurfaceMaterialFn*>(ctx))(p, nx, ny, nz);
+    };
+    return extract_surface_grid(chunk, origin_mm, cells_per_axis, delta_mm, lod_tag, raw_field,
+                                const_cast<SurfaceFieldFn*>(&field_fn), mat_fn ? raw_mat : nullptr,
+                                mat_fn ? const_cast<SurfaceMaterialFn*>(&mat_fn) : nullptr, emit_lod_skirts);
+}
+
+SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,
+                                     SurfaceFieldRawFn field_fn, void* field_ctx, SurfaceMaterialRawFn mat_fn,
+                                     void* mat_ctx, SurfaceBoxScopeRawFn scope_fn) {
+    const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
+    const std::int64_t delta_mm =
+        (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
+    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, field_ctx, mat_fn, mat_ctx,
+                                lod >= 1u, scope_fn);
 }
 
 SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,

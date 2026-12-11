@@ -295,8 +295,9 @@ void build_hierarchy_from_vertices(ClusterDag& dag,
                     }
                 }
                 for (const std::uint32_t gv : touched_verts) {
-                    vertex_locks[gv] =
-                        (vertex_ext_ref[gv] > 0u || is_seam_vertex[gv] != 0u) ? meshopt_SimplifyVertex_Lock : 0u;
+                    vertex_locks[gv] = (vertex_ext_ref[gv] > 0u || is_seam_vertex[gv] != 0u)
+                                           ? static_cast<unsigned char>(meshopt_SimplifyVertex_Lock)
+                                           : static_cast<unsigned char>(0u);
                 }
                 // Restore frontier reference counts for remaining groups
                 for (const std::uint32_t cid : g_children) {

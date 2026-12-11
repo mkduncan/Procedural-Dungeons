@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 
 namespace islwe::geometry {
@@ -15,6 +16,15 @@ inline std::int64_t iabs64(std::int64_t v) noexcept {
 
 inline std::uint32_t fast_isqrt64(std::uint64_t x) noexcept {
     if (x == 0ull) return 0u;
+    if (x < (1ull << 52)) {
+        auto r = static_cast<std::uint64_t>(std::sqrt(static_cast<double>(x)));
+        if (r * r > x) {
+            --r;
+        } else if ((r + 1ull) * (r + 1ull) <= x) {
+            ++r;
+        }
+        return static_cast<std::uint32_t>(r);
+    }
     std::uint64_t rem = x;
     std::uint64_t res = 0ull;
     const unsigned shift = static_cast<unsigned>(std::bit_width(x) - 1) & ~1u;
@@ -56,6 +66,9 @@ inline std::int64_t fast_aabb_dist_mm(const AabbMm& b, Vec3Mm p) noexcept {
     const std::int64_t dy = (p.y < b.min.y) ? (b.min.y - p.y) : ((p.y > b.max.y) ? (p.y - b.max.y) : 0LL);
     const std::int64_t dz = (p.z < b.min.z) ? (b.min.z - p.z) : ((p.z > b.max.z) ? (p.z - b.max.z) : 0LL);
     if ((dx | dy | dz) == 0LL) return 0LL;
+    if ((dx | dy) == 0LL) return dz;
+    if ((dx | dz) == 0LL) return dy;
+    if ((dy | dz) == 0LL) return dx;
     const std::uint64_t ux = static_cast<std::uint64_t>(dx);
     const std::uint64_t uy = static_cast<std::uint64_t>(dy);
     const std::uint64_t uz = static_cast<std::uint64_t>(dz);
@@ -952,11 +965,17 @@ std::int64_t SdfGraph::lipschitz_bound_q16(NodeId root) const noexcept {
     return math::kOneQ16;
 }
 
+std::int64_t SdfGraph::lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
+    if (id == kInvalidNode || id >= nodes_.size()) return -kSdfBackgroundSolidMm;
+    return node_lower_bound_mm(id, p);
+}
+
 std::int64_t SdfGraph::evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key, std::uint64_t* pruned_count,
                                    std::int64_t initial_lower_bound_mm) const noexcept {
     if (root == kInvalidNode || root >= nodes_.size()) return kSdfBackgroundSolidMm;
     const std::int64_t internal_ub_mm =
         (initial_lower_bound_mm <= -1'000'000'000'000LL) ? 1'000'000'000'000LL : -initial_lower_bound_mm;
+    if (pruned_count == nullptr && node_lower_bound_mm(root, p) >= internal_ub_mm) return -internal_ub_mm;
     return -eval_node(root, p, internal_ub_mm, warp_key, pruned_count);
 }
 
