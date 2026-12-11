@@ -133,9 +133,12 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
 
     WideInt128 best_d2{~0ull, ~0ull};
     MacroCoord best_m = pos.macro;
+    ProvinceId best_id{0xFFFFFFFFFFFFFFFFull, 0xFFFFFFFFFFFFFFFFull};
+    bool best_id_computed = false;
     std::array<std::uint32_t, 4> best_w{};
 
     // Query 3x3x3 = 27 neighboring MacroCoord cells via exact WideInt128 squared distance (§5.1)
+    // Canonical tie-break: (dist_sq_mm ASC, site_id ASC)
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
         for (std::int64_t dy = -1; dy <= 1; ++dy) {
             for (std::int64_t dx = -1; dx <= 1; ++dx) {
@@ -161,26 +164,54 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
                 const std::int64_t rx = sx - loc.x;
                 const std::int64_t ry = sy - loc.y;
                 const std::int64_t rz = sz - loc.z;
-                // Scale down by 1024 mm (~1m) before squaring? Wait: |rx| <= 2*10^9 mm -> rx^2 <= 4*10^18, fits easily
-                // in WideInt128 with ZERO scaling.
                 const WideInt128 d2 =
                     wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)), wide_mul_i64(rz, rz));
-                if (wide_cmp_u(d2, best_d2) < 0) {
+                const int cmp = wide_cmp_u(d2, best_d2);
+                if (cmp < 0) {
                     best_d2 = d2;
                     best_m = m;
+                    best_id_computed = false;
                     best_w = w;
+                } else if (cmp == 0) {
+                    if (!best_id_computed) {
+                        best_id = derive_stable_id(ctx.world_key, "ISLWE/GEO/PROVINCE-ID",
+                                                   encode_3xi64(best_m.x, best_m.y, best_m.z), 0u);
+                        best_id_computed = true;
+                    }
+                    const ProvinceId cand_id =
+                        derive_stable_id(ctx.world_key, "ISLWE/GEO/PROVINCE-ID", encode_3xi64(m.x, m.y, m.z), 0u);
+                    if (cand_id < best_id) {
+                        best_d2 = d2;
+                        best_m = m;
+                        best_id = cand_id;
+                        best_w = w;
+                    }
                 }
             }
         }
     }
 
-    const auto scope = encode_3xi64(best_m.x, best_m.y, best_m.z);
     ProvinceSample out{};
-    out.id = derive_stable_id(ctx.world_key, "ISLWE/GEO/PROVINCE-ID", scope, 0u);
-    out.lithology = static_cast<LithologyClass>(best_w[3] % 4u);
+    out.id = best_id_computed ? best_id
+                              : derive_stable_id(ctx.world_key, "ISLWE/GEO/PROVINCE-ID",
+                                                 encode_3xi64(best_m.x, best_m.y, best_m.z), 0u);
+    out.lithology = static_cast<LithologyClass>(best_w[3] % 5u);
     out.fabric_axis = static_cast<std::uint8_t>((best_w[3] >> 8) % 3u);
     out.geothermal_grad_mK_per_m = std::clamp<std::int32_t>(
-        22 + static_cast<std::int32_t>((best_w[3] >> 16) % 44u) + ctx.geothermal_bias_mK_per_m, 22, 65);
+        18 + static_cast<std::int32_t>((best_w[3] >> 16) % 48u) + ctx.geothermal_bias_mK_per_m, 18, 65);
+    if (out.lithology == LithologyClass::CryoGlacialShelf) {
+        out.surface_datum_temp_mK = 263'150 + static_cast<std::int32_t>(best_w[2] % 8'501u);
+    } else {
+        out.surface_datum_temp_mK = 274'150 + static_cast<std::int32_t>(best_w[2] % 12'001u);
+    }
+    const std::int32_t s3 = 26'214 + static_cast<std::int32_t>((best_w[0] >> 4) % 16'385u);
+    const std::int32_t s2 = s3 + 4'096 + static_cast<std::int32_t>((best_w[1] >> 4) % 16'385u);
+    const std::int32_t s1 = s2 + 8'192 + static_cast<std::int32_t>((best_w[2] >> 4) % 24'577u);
+    out.stress.sigma_1_q16 = s1;
+    out.stress.sigma_2_q16 = s2;
+    out.stress.sigma_3_q16 = s3;
+    out.stress.azimuth_q16 =
+        static_cast<std::int32_t>((static_cast<std::uint64_t>(best_w[3] >> 12) * 411'775ull) >> 20);
     out.province_age_yr = 80'000'000ull + static_cast<std::uint64_t>(best_w[0] % 900u) * 1'000'000ull;
     out.datum_y_mm =
         static_cast<std::int64_t>(best_w[1] % 36'001u) - 18'000LL; // y_prov in [-18 m, +18 m] (§5.3, AP3-B2)
@@ -501,6 +532,11 @@ std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos,
             rock_id = kShield[static_cast<std::size_t>(bed_idx)];
             break;
         }
+        case LithologyClass::CryoGlacialShelf: {
+            static constexpr std::array<std::uint8_t, 12> kCryo = {1, 2, 11, 8, 1, 3, 2, 11, 4, 1, 8, 2};
+            rock_id = kCryo[static_cast<std::size_t>(bed_idx)];
+            break;
+        }
         }
     }
 
@@ -692,8 +728,9 @@ GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos
         std::clamp<std::int32_t>(ru.base_gsi - (g.fault.in_damage_zone ? 25 : 0) + worley_gsi_delta, 15, 90);
 
     const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
-    g.temperature_mK = static_cast<std::int32_t>(284'000LL + depth_m * g.province.geothermal_grad_mK_per_m +
-                                                 g.intrusion.thermal_plume_mK);
+    g.temperature_mK =
+        static_cast<std::int32_t>(static_cast<std::int64_t>(g.province.surface_datum_temp_mK) +
+                                  depth_m * g.province.geothermal_grad_mK_per_m + g.intrusion.thermal_plume_mK);
 
     g.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
         65535LL, static_cast<std::int64_t>(ru.porosity_u16) * (g.fault.in_damage_zone ? 10LL : 1LL)));

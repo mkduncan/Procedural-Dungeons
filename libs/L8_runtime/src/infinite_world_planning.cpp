@@ -494,6 +494,13 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     } else if (plan->cave.process == generation::speleogenesis::CaveProcess::EvaporiteGeode) {
         plan->primary_mat_id = 7u;
         plan->rock_wet = std::max(plan->rock_wet, 0.58f);
+    } else if (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave) {
+        plan->primary_mat_id = 7u;
+        plan->rock_r = 0.74f;
+        plan->rock_g = 0.86f;
+        plan->rock_b = 0.94f;
+        plan->rock_wet = 0.72f;
+        plan->rock_absorption = 0.028f;
     }
 
     switch (plan->archetype) {

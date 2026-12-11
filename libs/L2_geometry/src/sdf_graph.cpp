@@ -527,8 +527,14 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
     case SdfNodeKind::Box:
     case SdfNodeKind::Capsule:
     case SdfNodeKind::Torus:
-    case SdfNodeKind::HexPrism:
-        return n.has_bounds ? fast_aabb_dist_mm(n.bounds, p) : -kSdfBackgroundSolidMm;
+    case SdfNodeKind::HexPrism: {
+        if (!n.has_bounds) return -kSdfBackgroundSolidMm;
+        const std::int64_t ext = fast_aabb_dist_mm(n.bounds, p);
+        if (ext > 0LL) return ext;
+        const std::int64_t min_face = std::min({p.x - n.bounds.min.x, n.bounds.max.x - p.x, p.y - n.bounds.min.y,
+                                                n.bounds.max.y - p.y, p.z - n.bounds.min.z, n.bounds.max.z - p.z});
+        return -min_face;
+    }
     case SdfNodeKind::Ellipsoid:
     case SdfNodeKind::Sweep:
     case SdfNodeKind::Union:
@@ -542,6 +548,14 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
             return -kSdfBackgroundSolidMm;
         }
         const std::int64_t d_box = fast_aabb_dist_mm(n.bounds, p);
+        if (d_box == 0LL) {
+            if (n.kind == SdfNodeKind::Union) {
+                return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
+            }
+            const std::int64_t min_face = std::min({p.x - n.bounds.min.x, n.bounds.max.x - p.x, p.y - n.bounds.min.y,
+                                                    n.bounds.max.y - p.y, p.z - n.bounds.min.z, n.bounds.max.z - p.z});
+            return -(min_face * 4LL) + n.lb_bias_mm;
+        }
         const std::int64_t scaled = (n.lb_scale_q16 == 65536) ? d_box : math::mul_q16(d_box, n.lb_scale_q16);
         return scaled + n.lb_bias_mm;
     }

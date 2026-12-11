@@ -899,4 +899,246 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
     return sp;
 }
 
+MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
+                                   const WorldPosition& center_pos) {
+    MinePlanV3 out{};
+    out.base = plan_mine(geo_ctx, chunk, center_pos);
+
+    std::array<std::uint8_t, 24> scope{};
+    encode_i64_le(scope.data() + 0, chunk.x);
+    encode_i64_le(scope.data() + 8, chunk.y);
+    encode_i64_le(scope.data() + 16, chunk.z);
+    auto st = derive_philox_stream(geo_ctx.world_key, "ISLWE/MINE/HISTORY", scope, 0u);
+
+    out.estimated_blocks.reserve(out.base.blocks.size());
+    for (std::size_t i = 0; i < out.base.blocks.size(); ++i) {
+        const auto& b = out.base.blocks[i];
+        const auto w = philox4x32_10(st.counter, st.key);
+        increment_philox_counter(st.counter);
+
+        MineBlockEstimate est{};
+        est.block = b;
+        est.true_grade_ppm = static_cast<std::int32_t>(b.mineral_value / 4LL);
+        const std::int32_t noise_ppm = static_cast<std::int32_t>(w[0] % 3'001u) - 1'500;
+        est.estimated_grade_ppm = std::max<std::int32_t>(0, est.true_grade_ppm + noise_ppm);
+        // Exploratory prospecting drifts refine imperfect OreEstimate into true grade
+        est.prospected = b.mined || (!out.base.exploratory_crosscuts.empty() && ((w[1] & 1u) == 0u));
+        const std::int64_t dx = b.center_mm.x - 16'384LL;
+        const std::int64_t dz = b.center_mm.z - 16'384LL;
+        const std::int64_t horiz = std::max<std::int64_t>(
+            2'000LL, static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz))));
+        // Rail grade strictly bounded <= 8% (5243 in Q16.16) along each station drift level
+        const std::int64_t level_delta_y = std::abs(b.center_mm.y - ((b.center_mm.y >= 10'000LL) ? 14'000LL : 6'000LL));
+        est.haulage_grade_q16 =
+            std::min<std::int32_t>(5'243, static_cast<std::int32_t>((level_delta_y * 65'536LL) / (horiz * 10LL + 1LL)));
+        out.estimated_blocks.push_back(est);
+    }
+
+    // Canonical block ordering: (j_profit DESC, level_y DESC, block_coord ASC)
+    out.canonical_extraction_order.resize(out.estimated_blocks.size());
+    for (std::size_t i = 0; i < out.canonical_extraction_order.size(); ++i)
+        out.canonical_extraction_order[i] = i;
+    std::sort(out.canonical_extraction_order.begin(), out.canonical_extraction_order.end(),
+              [&](std::size_t ia, std::size_t ib) {
+                  const auto& a = out.estimated_blocks[ia].block;
+                  const auto& b = out.estimated_blocks[ib].block;
+                  if (a.net_profit_j != b.net_profit_j) return a.net_profit_j > b.net_profit_j;
+                  if (a.center_mm.y != b.center_mm.y) return a.center_mm.y > b.center_mm.y;
+                  if (a.center_mm.x != b.center_mm.x) return a.center_mm.x < b.center_mm.x;
+                  return a.center_mm.z < b.center_mm.z;
+              });
+
+    std::uint32_t mined_cnt = 0u;
+    for (const auto& eb : out.estimated_blocks) {
+        if (eb.block.mined) ++mined_cnt;
+    }
+    out.epochs_operated = std::max<std::uint32_t>(1u, mined_cnt + (out.base.abandoned ? 1u : 0u));
+    return out;
+}
+
+CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, ChunkCoord3D chunk, Vec3Mm origin_mm,
+                                  world::CultureId culture, world::SpatialAnchorChannel& anchors, std::uint32_t epochs,
+                                  bool has_river, std::int32_t river_width_mm, Vec3Mm river_dir_q16) {
+    CityPlanV3 city{};
+    city.culture = culture;
+
+    std::array<std::uint8_t, 24> scope{};
+    encode_i64_le(scope.data() + 0, chunk.x);
+    encode_i64_le(scope.data() + 8, chunk.y);
+    encode_i64_le(scope.data() + 16, chunk.z);
+    city.hold_id = derive_stable_id(world_key, "ISLWE/SETTLEMENT/HOLD", scope, 0u);
+
+    auto st = derive_philox_stream(world_key, "ISLWE/SETTLEMENT/GROWTH", scope, 0u);
+    const auto w0 = philox4x32_10(st.counter, st.key);
+    increment_philox_counter(st.counter);
+    const auto& cprof = world::culture_profile(culture);
+    city.name = std::string(cprof.hold_names[w0[0] % cprof.hold_names.size()]);
+
+    const Vec3Mm bridge_dir_q16{-river_dir_q16.z, 0, river_dir_q16.x};
+    city.hydraulics = plan_hydraulic_works(world_key, chunk, has_river, river_width_mm, river_dir_q16, bridge_dir_q16);
+
+    // 1. Generate Bridson 2D surface placement candidates (k=30) inside cavern terrace footprint (no grid lock!)
+    constexpr std::int64_t kRMinMm = 6'400LL;
+    constexpr std::int64_t kFootHalfMm = 28'000LL;
+    const Vec3Mm center{origin_mm.x + 16'384LL, origin_mm.y + 10'600LL, origin_mm.z + 16'384LL};
+    std::vector<Vec3Mm> candidates;
+    std::vector<std::uint32_t> active;
+    candidates.push_back(center);
+    active.push_back(0u);
+
+    auto ok_2d = [&](Vec3Mm cand) {
+        if (std::abs(cand.x - center.x) > kFootHalfMm || std::abs(cand.z - center.z) > kFootHalfMm) return false;
+        for (const auto& ex : candidates) {
+            const std::int64_t dx = cand.x - ex.x;
+            const std::int64_t dz = cand.z - ex.z;
+            if (dx * dx + dz * dz < kRMinMm * kRMinMm) return false;
+        }
+        return true;
+    };
+
+    while (!active.empty() && candidates.size() < 36u) {
+        const std::uint32_t idx = uniform_int(static_cast<std::uint32_t>(active.size()), st.counter, st.key);
+        const Vec3Mm base = candidates[active[idx]];
+        bool placed = false;
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            const auto wa = philox4x32_10(st.counter, st.key);
+            increment_philox_counter(st.counter);
+            const std::int64_t rad = kRMinMm + static_cast<std::int64_t>(wa[0] % static_cast<std::uint32_t>(kRMinMm));
+            const std::int64_t sx = static_cast<std::int64_t>(wa[1] % 2001u) - 1000LL;
+            const std::int64_t sz = static_cast<std::int64_t>(wa[2] % 2001u) - 1000LL;
+            const std::int64_t mag = std::max<std::int64_t>(
+                1LL, static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(sx * sx + sz * sz))));
+            const Vec3Mm cand{base.x + (sx * rad) / mag, center.y, base.z + (sz * rad) / mag};
+            if (ok_2d(cand)) {
+                active.push_back(static_cast<std::uint32_t>(candidates.size()));
+                candidates.push_back(cand);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed) {
+            active.erase(active.begin() + static_cast<std::ptrdiff_t>(idx));
+        }
+    }
+    city.bridson_candidates_generated = candidates.size();
+
+    static constexpr std::array<CityDistrictKind, 8> kDistrictOrder = {{
+        CityDistrictKind::CommonsHall,
+        CityDistrictKind::CisternWaterworks,
+        CityDistrictKind::HydraulicForge,
+        CityDistrictKind::ResidentialTerraces,
+        CityDistrictKind::MushroomFarms,
+        CityDistrictKind::MarketQuay,
+        CityDistrictKind::WatchBastion,
+        CityDistrictKind::LiftHeadframe,
+    }};
+    static constexpr std::array<std::array<std::int64_t, 3>, 8> kSizes = {{
+        {5'200, 4'800, 4'800},
+        {4'000, 4'200, 4'000},
+        {4'600, 4'600, 4'200},
+        {4'800, 4'400, 4'400},
+        {4'800, 3'600, 4'400},
+        {4'400, 4'000, 4'400},
+        {3'800, 5'200, 3'800},
+        {4'200, 6'400, 4'200},
+    }};
+    const auto& motifs = builtin_motif_catalog();
+
+    // 2. Sequential epochal growth: ONE deterministic district action per epoch via normalized utility
+    // Canonical tie-break: (utility_q16 DESC, candidate_id ASC, epoch_idx ASC)
+    const std::uint32_t num_epochs = std::max<std::uint32_t>(8u, epochs);
+    for (std::uint32_t ep = 0u; ep < num_epochs; ++ep) {
+        const CityDistrictKind kind = kDistrictOrder[ep % kDistrictOrder.size()];
+        const auto& sz = kSizes[static_cast<std::size_t>(kind)];
+
+        struct ScoredCand {
+            std::int32_t utility_q16{};
+            std::uint32_t cand_idx{};
+            AabbMm box{};
+        };
+        std::vector<ScoredCand> scored;
+        for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(candidates.size()); ++ci) {
+            const Vec3Mm p = candidates[ci];
+            const std::int64_t river_dist = std::abs(p.z - center.z);
+            const std::int64_t hub_dist = std::abs(p.x - center.x) + river_dist;
+            // Normalized fixed-point utility: hydraulic districts favor river proximity; bastion favors perimeter
+            std::int32_t util = 65'536 - static_cast<std::int32_t>(std::min<std::int64_t>(50'000LL, hub_dist / 2LL));
+            if (has_river && (kind == CityDistrictKind::HydraulicForge || kind == CityDistrictKind::CisternWaterworks ||
+                              kind == CityDistrictKind::MarketQuay)) {
+                util += static_cast<std::int32_t>(std::max<std::int64_t>(0LL, 24'000LL - river_dist));
+            } else if (kind == CityDistrictKind::WatchBastion) {
+                util += static_cast<std::int32_t>(std::min<std::int64_t>(24'000LL, hub_dist / 2LL));
+            }
+            const AabbMm box{Vec3Mm{p.x - sz[0] / 2, p.y, p.z - sz[2] / 2},
+                             Vec3Mm{p.x + sz[0] / 2, p.y + sz[1], p.z + sz[2] / 2}};
+            scored.push_back(ScoredCand{util, ci, box});
+        }
+        std::sort(scored.begin(), scored.end(), [](const ScoredCand& a, const ScoredCand& b) {
+            if (a.utility_q16 != b.utility_q16) return a.utility_q16 > b.utility_q16;
+            return a.cand_idx < b.cand_idx;
+        });
+
+        bool built = false;
+        const StableId pid = derive_stable_id(world_key, "ISLWE/SETTLEMENT/PLOT", scope, ep);
+        for (const auto& sc : scored) {
+            world::SpatialAnchor anc{pid, "settlement_v3", sc.box, 100u};
+            if (anchors.try_reserve(anc)) {
+                MotifInstance mi{};
+                mi.instance_id = pid;
+                mi.motif_id = motifs[(1u + ep) % motifs.size()].id;
+                mi.world_id = world_id;
+                mi.reservation_id = (static_cast<std::uint64_t>(pid.hi) << 32) ^ ep;
+                mi.origin_mm = sc.box.min;
+                mi.world_bounds = sc.box;
+                mi.provenance_epoch = ep + 1u;
+                mi.culture = culture;
+                city.districts.push_back(CityDistrictPlot{pid, kind, sc.box, sc.utility_q16, ep + 1u, mi});
+                built = true;
+                break;
+            }
+        }
+        // Fallback radial search if Bridson set became saturated
+        if (!built) {
+            for (int r = 1; r <= 8 && !built; ++r) {
+                const Vec3Mm p{center.x + static_cast<std::int64_t>(r * 7'200), center.y,
+                               center.z + static_cast<std::int64_t>(((ep & 1u) ? 1 : -1) * (r * 6'800))};
+                const AabbMm box{Vec3Mm{p.x - sz[0] / 2, p.y, p.z - sz[2] / 2},
+                                 Vec3Mm{p.x + sz[0] / 2, p.y + sz[1], p.z + sz[2] / 2}};
+                world::SpatialAnchor anc{pid, "settlement_v3", box, 100u};
+                if (anchors.try_reserve(anc)) {
+                    MotifInstance mi{};
+                    mi.instance_id = pid;
+                    mi.motif_id = motifs[(1u + ep) % motifs.size()].id;
+                    mi.world_id = world_id;
+                    mi.reservation_id = (static_cast<std::uint64_t>(pid.hi) << 32) ^ ep;
+                    mi.origin_mm = box.min;
+                    mi.world_bounds = box;
+                    mi.provenance_epoch = ep + 1u;
+                    mi.culture = culture;
+                    city.districts.push_back(CityDistrictPlot{pid, kind, box, 32'768, ep + 1u, mi});
+                    built = true;
+                }
+            }
+        }
+        ++city.epochs_completed;
+    }
+    return city;
+}
+
+bool reoccupy_settlement_epoch(CityPlanV3& city, const WorldKey& /*world_key*/, world::CultureId new_occupier_culture,
+                               std::uint64_t reoccupy_epoch) {
+    if (city.districts.empty()) return false;
+    const auto& motifs = builtin_motif_catalog();
+    bool any_mutated = false;
+    for (auto& d : city.districts) {
+        const MotifDefinition& def = motifs[d.motif.motif_id % motifs.size()];
+        if (apply_motif_transform(d.motif, def, MotifTransformBit::Reoccupied, reoccupy_epoch)) {
+            d.motif.culture = new_occupier_culture;
+            any_mutated = true;
+        }
+    }
+    city.culture = new_occupier_culture;
+    return any_mutated;
+}
+
 } // namespace islwe::generation::constructed

@@ -16,7 +16,27 @@ enum class LithologyClass : std::uint8_t {
     CarbonateKarstBasin = 1,
     EvaporiteCoalRift = 2,
     VolcanicArc = 3,
+    CryoGlacialShelf = 4,
 };
+
+struct PrincipalStressTensorQ16 {
+    std::int32_t sigma_1_q16{65536}; // Major principal stress ratio (Q16.16, >= sigma_2)
+    std::int32_t sigma_2_q16{49152}; // Intermediate principal stress ratio (Q16.16, >= sigma_3)
+    std::int32_t sigma_3_q16{32768}; // Minor principal stress ratio (Q16.16)
+    std::int32_t azimuth_q16{0};     // Principal horizontal stress azimuth [0, 2*pi) in Q16.16
+};
+
+struct GlacialIceConstants {
+    std::int32_t density_kg_m3{917};
+    std::int32_t ior_milli{1'310};                        // IOR 1.310 (§5.2)
+    std::int64_t latent_heat_fusion_mJ_kg{334'000'000LL}; // 334 kJ/kg
+    std::int32_t friction_mu_q16{5'243};                  // ~0.08 in Q16.16
+    std::int32_t freezing_point_mK{273'150};              // 0.0 C
+};
+
+[[nodiscard]] constexpr GlacialIceConstants glacial_ice_constants() noexcept {
+    return GlacialIceConstants{};
+}
 
 enum class DepthRegime : std::uint8_t {
     EpikarstVadose = 0,       // Y in [+200 m, -180 m]
@@ -66,6 +86,8 @@ struct ProvinceSample {
     LithologyClass lithology{LithologyClass::CarbonateKarstBasin};
     std::uint8_t fabric_axis{0};
     std::int32_t geothermal_grad_mK_per_m{30};
+    std::int32_t surface_datum_temp_mK{284'000}; // [263,150..286,150] mK (§5.1)
+    PrincipalStressTensorQ16 stress{};
     std::uint64_t province_age_yr{320'000'000ull};
     std::int64_t datum_y_mm{0}; // Per-province stratigraphic datum y_prov (§5.3, AP3-B2)
 };
