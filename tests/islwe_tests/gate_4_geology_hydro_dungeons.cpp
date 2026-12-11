@@ -2642,9 +2642,12 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // Region-scale Z^3 spanning backbone: 1,331/1,331 reachability on [-5..5]^3 (explored with [-6..6]^3 halo)
         std::vector<bool> vis(13u * 13u * 13u, false);
         auto idx3 = [](int x, int y, int z) -> std::size_t {
-            const auto ux = static_cast<std::size_t>(x + 6);
-            const auto uy = static_cast<std::size_t>(y + 6);
-            const auto uz = static_cast<std::size_t>(z + 6);
+            const auto dx = static_cast<std::int64_t>(x) + 6LL;
+            const auto dy = static_cast<std::int64_t>(y) + 6LL;
+            const auto dz = static_cast<std::int64_t>(z) + 6LL;
+            const auto ux = static_cast<std::size_t>(dx);
+            const auto uy = static_cast<std::size_t>(dy);
+            const auto uz = static_cast<std::size_t>(dz);
             return (uy * 13u + uz) * 13u + ux;
         };
         std::vector<std::array<int, 3>> bfs;
