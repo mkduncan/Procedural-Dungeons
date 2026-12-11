@@ -2,6 +2,7 @@
 
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/generation/constraint_coordinator.hpp"
 #include "islwe/generation/geology.hpp"
 #include "islwe/world/channels.hpp"
 
@@ -163,5 +164,64 @@ struct SettlementPlan {
                                              world::CultureId culture, world::SpatialAnchorChannel& anchors,
                                              bool has_river = true, std::int32_t river_width_mm = 4'000,
                                              Vec3Mm river_dir_q16 = Vec3Mm{65536, 0, 0});
+
+// 10.3 Historical Mine Optimization v3 (ALG-MINE-HISTORICAL-OPT-v3)
+struct MineBlockEstimate {
+    MineExtractionBlock block{};
+    std::int32_t estimated_grade_ppm{0};
+    std::int32_t true_grade_ppm{0};
+    bool prospected{false};
+    std::int32_t haulage_grade_q16{0}; // <= 5243 (8% max minecart rail grade)
+};
+
+struct MinePlanV3 {
+    MinePlan base{};
+    std::vector<MineBlockEstimate> estimated_blocks;
+    std::vector<std::size_t> canonical_extraction_order; // Sorted by (net_profit_j DESC, center_y DESC, coord ASC)
+    std::uint32_t epochs_operated{0};
+};
+
+[[nodiscard]] MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
+                                                 const WorldPosition& center_pos);
+
+// 10.3 Multi-District Subterranean Cities (ALG-SETTLEMENT-GROWTH-v3)
+enum class CityDistrictKind : std::uint8_t {
+    ResidentialTerraces = 0,
+    CommonsHall = 1,
+    HydraulicForge = 2,
+    MushroomFarms = 3,
+    CisternWaterworks = 4,
+    MarketQuay = 5,
+    WatchBastion = 6,
+    LiftHeadframe = 7,
+};
+
+struct CityDistrictPlot {
+    StableId plot_id{};
+    CityDistrictKind kind{CityDistrictKind::CommonsHall};
+    AabbMm bounds{};
+    std::int32_t utility_q16{0};
+    std::uint32_t built_at_epoch{0};
+    MotifInstance motif{};
+};
+
+struct CityPlanV3 {
+    StableId hold_id{};
+    std::string name;
+    world::CultureId culture{world::CultureId::Delver};
+    HydraulicWorksPlan hydraulics{};
+    std::vector<CityDistrictPlot> districts;
+    std::size_t bridson_candidates_generated{0};
+    std::uint32_t epochs_completed{0};
+};
+
+[[nodiscard]] CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, ChunkCoord3D chunk,
+                                                Vec3Mm origin_mm, world::CultureId culture,
+                                                world::SpatialAnchorChannel& anchors, std::uint32_t epochs = 10u,
+                                                bool has_river = true, std::int32_t river_width_mm = 4'200,
+                                                Vec3Mm river_dir_q16 = Vec3Mm{65536, 0, 0});
+
+[[nodiscard]] bool reoccupy_settlement_epoch(CityPlanV3& city, const WorldKey& world_key,
+                                             world::CultureId new_occupier_culture, std::uint64_t reoccupy_epoch);
 
 } // namespace islwe::generation::constructed

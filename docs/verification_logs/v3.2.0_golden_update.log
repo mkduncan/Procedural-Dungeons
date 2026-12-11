@@ -1,0 +1,107 @@
+# Procedural Dungeons (ISLWE) v3.2.0 — Golden Hash & Gate 8 Reference Before/After Record
+
+Commit baseline (before): main (v3.1.0) @ 260b9bd -> branch feat/v3.2.0-phase-4 (uncommitted working tree prior to commit)
+Build preset: determinism (MSVC 19.52.37029.0 x64, /O2 /fp:strict)
+Reason for update: Phase 4 (LithologyClass::CryoGlacialShelf = 4, surface_datum_temp_mK + [18..65] geothermal gradient, CaveProcess::IceCave = 8, speleothems, constructed spaces) + SdfNodeKind::Union interior lower-bound fix (libs/L2_geometry/src/sdf_graph.cpp)
+Unchanged authoritative hashes: 21/70
+Updated hashes: 49/70 (headless == game 100% verified)
+
+## 1. Golden Hash Diff Table (Before v3.1.0 -> After v3.2.0)
+
+### Seed 42
+  UNCHANGED audio_mix_hash: c303bf1741db756b0bf9dbad19bc39e5c5c4e8d1f1b157dd80d580104f2206dd
+  CHANGED   game_lod0_hash: 740f179529e5134ed209da14622a0b9ed03f96f2665d7400bd1e1f78283ff54a -> bf6c0fecbd98d53ba1720e59271d63babf4e39ab46efc0d9199a9344a4d10fc8
+  CHANGED   game_lod1_hash: 1b886cfa09eb3216d163172c4d679be9b265c342c7a5c1b95f1c40a3160a6e4a -> ff898876e437eb9eef24e9c75d7c38f939d82580f0280d1736bf48f6c6a679a7
+  CHANGED   game_lod2_hash: 31e5ff5902f6e47936631a5809838ed71189e1c076d00ee5b32711b87af205fb -> d94bcc38dd113994c68f5f8132624769a3c88a9cade3f575627acff28927f061
+  UNCHANGED game_sdf_hash: cba214dab95dbae69d4ac93c53056261602ee0df75c4c0ee6e684b23f6d16d20
+  UNCHANGED gameplay_hash: dba6621bc91b3d404e46a3c7c5a3d8acd8ee7a907c50e467f782d1e16ed1bd3b
+  CHANGED   genesis_hash: 7471cc02ff6dfec19dab82380fb6a106222b2ac5f270d55ed6e9e040fc1124f0 -> 920e60b38488810a7ddecbd3d7b45ff4974b343644ff330a060e5c90de61d3fe
+  CHANGED   headless_lod0_hash: 740f179529e5134ed209da14622a0b9ed03f96f2665d7400bd1e1f78283ff54a -> bf6c0fecbd98d53ba1720e59271d63babf4e39ab46efc0d9199a9344a4d10fc8
+  CHANGED   headless_lod1_hash: 1b886cfa09eb3216d163172c4d679be9b265c342c7a5c1b95f1c40a3160a6e4a -> ff898876e437eb9eef24e9c75d7c38f939d82580f0280d1736bf48f6c6a679a7
+  CHANGED   headless_lod2_hash: 31e5ff5902f6e47936631a5809838ed71189e1c076d00ee5b32711b87af205fb -> d94bcc38dd113994c68f5f8132624769a3c88a9cade3f575627acff28927f061
+  UNCHANGED headless_sdf_hash: cba214dab95dbae69d4ac93c53056261602ee0df75c4c0ee6e684b23f6d16d20
+  UNCHANGED identity_hash: 2107f99751a673a227d37a6da7e2eb26ba22d312047099bbfd7a07c2f9eed182
+  CHANGED   simulate_200_hash: fece57b2c938ed43a912bc8e0f73df6d3c321fd301535ef461ca83320a970611 -> e6233224ddf717312cf43030e0cbab7f6382daf17df073c802e3e2fe2bee1f53
+  CHANGED   simulate_heavy_80_hash: b4e48a6b002467d0b37f144a4faf1cd1260f609fb51cd3aeb17758b1dac33e3b -> c7be916971867506f9258dc9a017380256d5374bda9e037418abb00b11aef987
+
+### Seed 108
+  UNCHANGED audio_mix_hash: 365905cc60a7ca4f4ce5c052f0a6a3bdbc112797e498470896fd9be5c7c594a1
+  CHANGED   game_lod0_hash: 55c795da5a3f71ccacd132f1b81177ad9c240f19f78aa61ea3cf9df4296e4d34 -> bc84fd6d4892d4eaa9b797d1e4c7c31e156db81b6ae9a8152b25d8ff73a029fc
+  CHANGED   game_lod1_hash: 8a6dcfb39d77e069b42e976e700c0770990cd57e2d699128a3bd69db730e812e -> 2a3b25aa2e3c12d05c76ae718113fefd3c7ee60f0b4d275f93078d16c29a43c1
+  CHANGED   game_lod2_hash: 4f46823aef998a9189e4b0e67e3843e3de4b399d9d8d43d8f5929360b2a7f648 -> 1c59055b1866f84b3a719d93b9103119bde1dae5bee2bc20b41adc82d652c5bd
+  CHANGED   game_sdf_hash: e4ab369ed4d33091197de29ca5e04d58cccf143463a3b00a834e565688af7428 -> 5368b386ac7161ca4afb6d1e4904e7024ba1e60d775fd5cf38d134e65e3a93de
+  UNCHANGED gameplay_hash: 9d793a2bd03e8debf0f3d23a005a73038df80472a3613bbe05781f76a2269f4a
+  CHANGED   genesis_hash: 3bb6958422b22de6822c87ec004f39d2b873ef97bc1604c1299fccd97e377796 -> 7ab5ea559196db136baf292eecf1eae003017beee9e6e007d1bad9cf2b2e69ed
+  CHANGED   headless_lod0_hash: 55c795da5a3f71ccacd132f1b81177ad9c240f19f78aa61ea3cf9df4296e4d34 -> bc84fd6d4892d4eaa9b797d1e4c7c31e156db81b6ae9a8152b25d8ff73a029fc
+  CHANGED   headless_lod1_hash: 8a6dcfb39d77e069b42e976e700c0770990cd57e2d699128a3bd69db730e812e -> 2a3b25aa2e3c12d05c76ae718113fefd3c7ee60f0b4d275f93078d16c29a43c1
+  CHANGED   headless_lod2_hash: 4f46823aef998a9189e4b0e67e3843e3de4b399d9d8d43d8f5929360b2a7f648 -> 1c59055b1866f84b3a719d93b9103119bde1dae5bee2bc20b41adc82d652c5bd
+  CHANGED   headless_sdf_hash: e4ab369ed4d33091197de29ca5e04d58cccf143463a3b00a834e565688af7428 -> 5368b386ac7161ca4afb6d1e4904e7024ba1e60d775fd5cf38d134e65e3a93de
+  UNCHANGED identity_hash: f6d7d126fb8efcc4aec26896729fde387a3eaad7e29d181dc019e11cdc4e99dc
+  CHANGED   simulate_200_hash: 635f08156d11c6277f5f1b884ec957c54ed5d2ec72965ee525fc5f0ea512b08e -> 06d957a179302ab9e1e040974ed312a789f0b557c0dc6d581165e5cc22a4da54
+  CHANGED   simulate_heavy_80_hash: 32bfcc161e51fcfa402be79b4388cd100b5dff024c64e7ec86524f8ec48a3dfa -> ce90d5b0c839308a1f0041b9bb38d2decacf464ac855b63b9bda7ecb234ffce3
+
+### Seed 777
+  UNCHANGED audio_mix_hash: 2691b73cc07468e11e04c0cb3ada5fec8f154f35325a7bca3d01c33f87fe9e40
+  CHANGED   game_lod0_hash: 17a6ffe88e2e206e2cdece8b5e90575c91436873dff0c16fc70e442cfb894f67 -> 829b2bf5fdf72a152789d94429a1d8c1a46c71945bbe243499487c8f5ca7df24
+  CHANGED   game_lod1_hash: e4314ae2f775e2f964b648553cb111369449e6536d10d5028e11c11d7df5f8e4 -> cb12e58d072ceda609c3af6a8164222722b1429d03f4e1133de36f34cab8df91
+  CHANGED   game_lod2_hash: 99a6f741eca2fac648ca43f467fbb53843dbec8a660cb86bf7199aa5bea23691 -> 093c9c075b9d56ee084ca8c111d162d402cbcb55e4b7e1821989ef3d94872467
+  CHANGED   game_sdf_hash: cb5987ada437f9fbffef8a76c6325a097da7ccf7b4e612a9c8e023aa2884d75f -> 08eaf89204cc24b3065f59ae888bc64a7f7d93704f1b2865682d7d9b92818d7d
+  UNCHANGED gameplay_hash: 59e03aabec6cebc064cde39ed0d641eb9e267cb8edc22eef5cd3c04fcfece3d9
+  CHANGED   genesis_hash: f77ff21990ed19e3f3a55a09513f6ef2c3ab11c8330105c1db639fd3a697e6f5 -> bafccfd061af5d5ad72f786a41deb9ae3a0b8796f86c079f1ea35b702169c29e
+  CHANGED   headless_lod0_hash: 17a6ffe88e2e206e2cdece8b5e90575c91436873dff0c16fc70e442cfb894f67 -> 829b2bf5fdf72a152789d94429a1d8c1a46c71945bbe243499487c8f5ca7df24
+  CHANGED   headless_lod1_hash: e4314ae2f775e2f964b648553cb111369449e6536d10d5028e11c11d7df5f8e4 -> cb12e58d072ceda609c3af6a8164222722b1429d03f4e1133de36f34cab8df91
+  CHANGED   headless_lod2_hash: 99a6f741eca2fac648ca43f467fbb53843dbec8a660cb86bf7199aa5bea23691 -> 093c9c075b9d56ee084ca8c111d162d402cbcb55e4b7e1821989ef3d94872467
+  CHANGED   headless_sdf_hash: cb5987ada437f9fbffef8a76c6325a097da7ccf7b4e612a9c8e023aa2884d75f -> 08eaf89204cc24b3065f59ae888bc64a7f7d93704f1b2865682d7d9b92818d7d
+  UNCHANGED identity_hash: ea436f8711e6786e5aac1a9011851e30582f12001534a8ae725936bf67781065
+  CHANGED   simulate_200_hash: b44dd5c2f708128e891040f2e41a642f488daf7ee6b25f1a28c328af66b34db9 -> 8d9e2321aaa0a27fa77084fd0f1b8f941ae184a05ef419945c6ac749417a5d8b
+  CHANGED   simulate_heavy_80_hash: 2b7a51e2496eaf9b4963a9b8a8f3dd31de0d039d76fd5389bc7baa66ba329483 -> 5cb51ba82a25b55efe75790ff1c5320595a807bab12a2e5937dc7f643c9ab378
+
+### Seed 2026
+  UNCHANGED audio_mix_hash: ad0b0a0115af92570668738b4af8d8ac4bab648314d953ef7a13487153a24b58
+  CHANGED   game_lod0_hash: dcc793b2afdc0eca13991cbecb098cfc61afc1fece8fb7813281550dff28c9e4 -> 0926fbd34c421552696db0964a9aa904f29f903fd593d7e3cd35ecae06a9ce0e
+  CHANGED   game_lod1_hash: f6d79d35a1e500728701e8147574dde57aa12ae4752ac249de7a549331228929 -> 5b5a8fcaaa4a8aa83ecf947cef8059f9182c25da978b2ac33707e03b1edb09fe
+  CHANGED   game_lod2_hash: c45f09531c4f17ebdce97d5547cc2402dc5f559c3540615b8567632d65118127 -> 36884098f7e005bd378a0c6d11509713d69fdd8186cf2d6be7db8b88ca982ded
+  CHANGED   game_sdf_hash: 44804197530c7f2ae9709decf28834da1e9afab5d87ae1a2c08c69fca0739519 -> 857efddfa6b1318f636c8eb9292b42bda1a6f6150438cf92265397c2714a0d1b
+  UNCHANGED gameplay_hash: ac68df07f2ae86eec4348ef64bb9b71a7a8d13d4a389305d6d7a7d8f58307e06
+  CHANGED   genesis_hash: 59ed0781676a1a44b77079744c250a380d7b7ef0f756b17935f260019a5052d1 -> ad0de6cf0f297c83a14d008b6bf7eab7976a3c78189309b42736a0416736886f
+  CHANGED   headless_lod0_hash: dcc793b2afdc0eca13991cbecb098cfc61afc1fece8fb7813281550dff28c9e4 -> 0926fbd34c421552696db0964a9aa904f29f903fd593d7e3cd35ecae06a9ce0e
+  CHANGED   headless_lod1_hash: f6d79d35a1e500728701e8147574dde57aa12ae4752ac249de7a549331228929 -> 5b5a8fcaaa4a8aa83ecf947cef8059f9182c25da978b2ac33707e03b1edb09fe
+  CHANGED   headless_lod2_hash: c45f09531c4f17ebdce97d5547cc2402dc5f559c3540615b8567632d65118127 -> 36884098f7e005bd378a0c6d11509713d69fdd8186cf2d6be7db8b88ca982ded
+  CHANGED   headless_sdf_hash: 44804197530c7f2ae9709decf28834da1e9afab5d87ae1a2c08c69fca0739519 -> 857efddfa6b1318f636c8eb9292b42bda1a6f6150438cf92265397c2714a0d1b
+  UNCHANGED identity_hash: fc96bb40196b048802e8645bbb5680a17bddbfa67f2de75b294d5446ad76e9e5
+  CHANGED   simulate_200_hash: 6a7c881805e49b8cac837906faf83bf93310ecb2c312669dc4d05abbdc0f40f1 -> 9ceec060272beb4942b0d7f2e9b493a47206131f2ae884438eeb1ea21be9bb64
+  CHANGED   simulate_heavy_80_hash: e5f3d322c6373d29706706747b384b149f55fd19a06d668d93211578fc448e53 -> d40ccfb168bbae74ed9892ab7042eaf544e574f5bda3756b9f28a24cb0d366ef
+
+### Seed 99999
+  UNCHANGED audio_mix_hash: 4f34b962dd7ec6332ffddf652d4072ff7c29ff0118143c6bea482d04fae7b254
+  CHANGED   game_lod0_hash: 2915d304724e6dfddf007583626ffa8ab79afae7a13d6776bcea56727a7c6532 -> 5255d618c881d956f00330e51d7893b923ac43876a74bcd0e404f7933e37b299
+  UNCHANGED game_lod1_hash: 533353177e2f09b8a32552d814544075711703569954b0d528ee3aaa2739f95e
+  CHANGED   game_lod2_hash: 006d6ceb4344d1f90dcf02f1b4c461f70ad6c928819afa9aa0dae8d0866a74f2 -> c97cefe3e0532e9f7bfd93bd9e7b2cf0069d33923fff8885eaa2f3866bcabd04
+  UNCHANGED game_sdf_hash: 30a3a264b4d62a6713c837e52f9ef55c2e8e21995414941095d3a907c1f16635
+  UNCHANGED gameplay_hash: 6b531ebab8e3678925d588f7ae57c4ea10b7c89a06296e2e8b189881c4921d71
+  CHANGED   genesis_hash: 0e557c6c416b18ace36e79a3908c54bdafe781975fb038a853ad0226766373e9 -> b9edfdcccee81262f59cfb787c14dfc262510d50178e6ede5ac555d29eed81e4
+  CHANGED   headless_lod0_hash: 2915d304724e6dfddf007583626ffa8ab79afae7a13d6776bcea56727a7c6532 -> 5255d618c881d956f00330e51d7893b923ac43876a74bcd0e404f7933e37b299
+  UNCHANGED headless_lod1_hash: 533353177e2f09b8a32552d814544075711703569954b0d528ee3aaa2739f95e
+  CHANGED   headless_lod2_hash: 006d6ceb4344d1f90dcf02f1b4c461f70ad6c928819afa9aa0dae8d0866a74f2 -> c97cefe3e0532e9f7bfd93bd9e7b2cf0069d33923fff8885eaa2f3866bcabd04
+  UNCHANGED headless_sdf_hash: 30a3a264b4d62a6713c837e52f9ef55c2e8e21995414941095d3a907c1f16635
+  UNCHANGED identity_hash: 65a971dee25b5cca118db5770836637c6dab668076e6dd4b0543ae1d16e90bde
+  CHANGED   simulate_200_hash: 63e116a140cfe156666616b85fd4c22ba9bd7e9af9cb7c02c747cf256ef7fe12 -> 7d693fa55dbd38c125cf0b84d22be2d7a021e704b54702e43910c0822bb5280f
+  CHANGED   simulate_heavy_80_hash: 70c40c7f3edcc13c24f262353c2bfda3dccfc81b2fd1a9beb05e2dd890ac5ec8 -> b04ae1d51a483aa75341411e3ec0c9efb928571a1e89c7b9b5830f23e4c814f8
+
+Summary: 21 unchanged, 49 changed (70 total keys; headless == game 100% verified).
+
+## 2. Gate 8 Vulkan 1.3 GGX Screenshot Drift (Before Regeneration — Local Intel Iris Xe, validation=false)
+
+11 of 19 reference PPMs exceeded the v3.1.0 thresholds due to Phase 4 geology/cave/Union updates (shifted captures visually inspected via read_file cleanly before updating):
+  - 01_chunk_0_0_0_ancient_dungeon_lit: MAE=19.505597 NCC=0.980447 outliers=31.187609%
+  - 03_chunk_0_0_0_albedo: MAE=22.443224 NCC=0.845366 outliers=61.688911%
+  - 05_chunk_1_0_0_delver_mine: MAE=40.608154 NCC=0.797603 outliers=64.067925%
+  - 08_chunk_0_neg3_0_deep_cavern: MAE=15.463162 NCC=0.926521 outliers=32.476128%
+  - 11_vertical_shaft_and_spiral_ramp: MAE=20.295862 NCC=0.985252 outliers=10.283746%
+  - 12_npc_and_first_person_tools: MAE=19.256447 NCC=0.977240 outliers=35.885959%
+  - 13_delver_mine_cart_and_npc: MAE=36.955241 NCC=0.822665 outliers=56.800673%
+  - 15_echo_stalker_and_biolum_flora: MAE=29.242278 NCC=0.963715 outliers=57.666016%
+  - 17_breadcrumb_beacon_glowing_path: MAE=19.009395 NCC=0.976475 outliers=28.439670%
+  - 18_mine_hoist_cage_and_rails: MAE=42.319580 NCC=0.792108 outliers=69.021267%
+  - 19_subterranean_settlement_0_0_1: MAE=10.041160 NCC=0.973317 outliers=19.756402%
+All other reference PPMs (02_normals, 04_depth, 06_crystal_rift, 07_flooded_grotto, 09_asset_pbr_turntable, 10_lod_tiers, 14_underwater_siphon, 16_waterfall) remained within thresholds.
