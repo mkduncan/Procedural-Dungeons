@@ -230,13 +230,49 @@ struct WideDivResult {
     return wide_divmod_u(num, den).quotient;
 }
 
+// 128-step restoring signed division & remainder (div0 -> {0,0}) (§3.2)
+[[nodiscard]] constexpr WideDivResult wide_divmod_s(WideInt128 num, WideInt128 den) noexcept {
+    if (wide_is_zero(den)) return WideDivResult{WideInt128{0, 0}, WideInt128{0, 0}};
+    const bool neg_num = wide_is_neg(num);
+    const bool neg_den = wide_is_neg(den);
+    const WideInt128 un = neg_num ? wide_neg(num) : num;
+    const WideInt128 ud = neg_den ? wide_neg(den) : den;
+    const WideDivResult ures = wide_divmod_u(un, ud);
+    const WideInt128 q = (neg_num != neg_den) ? wide_neg(ures.quotient) : ures.quotient;
+    const WideInt128 r = neg_num ? wide_neg(ures.remainder) : ures.remainder;
+    return WideDivResult{q, r};
+}
+
 [[nodiscard]] constexpr WideInt128 wide_div_s(WideInt128 num, WideInt128 den) noexcept {
-    if (wide_is_zero(den)) return {};
-    const bool neg = wide_is_neg(num) != wide_is_neg(den);
-    const WideInt128 un = wide_is_neg(num) ? wide_neg(num) : num;
-    const WideInt128 ud = wide_is_neg(den) ? wide_neg(den) : den;
-    const WideInt128 q = wide_div_u(un, ud);
-    return neg ? wide_neg(q) : q;
+    return wide_divmod_s(num, den).quotient;
+}
+
+// Little-endian 16-byte serialization for WideInt128 (§3.2)
+constexpr void encode_wide128_le(std::uint8_t* dst, WideInt128 v) noexcept {
+    for (int i = 0; i < 8; ++i) {
+        dst[i] = static_cast<std::uint8_t>((v.lo >> (i * 8)) & 0xFFull);
+        dst[8 + i] = static_cast<std::uint8_t>((v.hi >> (i * 8)) & 0xFFull);
+    }
+}
+
+[[nodiscard]] constexpr WideInt128 decode_wide128_le(const std::uint8_t* src) noexcept {
+    std::uint64_t lo = 0ull;
+    std::uint64_t hi = 0ull;
+    for (int i = 0; i < 8; ++i) {
+        lo |= static_cast<std::uint64_t>(src[i]) << (i * 8);
+        hi |= static_cast<std::uint64_t>(src[8 + i]) << (i * 8);
+    }
+    return WideInt128{lo, hi};
+}
+
+[[nodiscard]] constexpr std::array<std::uint8_t, 16> wide128_to_le_bytes(WideInt128 v) noexcept {
+    std::array<std::uint8_t, 16> out{};
+    encode_wide128_le(out.data(), v);
+    return out;
+}
+
+[[nodiscard]] constexpr WideInt128 wide128_from_le_bytes(const std::array<std::uint8_t, 16>& bytes) noexcept {
+    return decode_wide128_le(bytes.data());
 }
 
 // Checked 64-bit signed arithmetic (§3.2) - never triggers signed UB

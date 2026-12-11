@@ -10,21 +10,34 @@
 namespace islwe {
 
 // Exact Power-of-Two Unbounded 3D Spatial Hierarchy (§3.5)
-inline constexpr std::int32_t kBrickVoxelMm = 128;              // 2^7  mm (0.128 m)
-inline constexpr std::int32_t kSurfaceNetCellMm = 1'024;        // 2^10 mm (1.024 m = 32^3 per chunk)
+inline constexpr std::int32_t kBrickVoxelMm = 128;      // 2^7  mm (0.128 m)
+inline constexpr std::int32_t kHeroContourCellMm = 256; // 2^8  mm (0.256 m near-field hero LOD)
+inline constexpr std::int32_t kContourCellMm = 1'024;   // 2^10 mm (1.024 m = 32^3 per chunk)
+inline constexpr std::int32_t kSurfaceNetCellMm = kContourCellMm;
 inline constexpr std::int32_t kBrickExtentMm = 2'048;           // 2^11 mm (2.048 m = 16^3 voxels)
+inline constexpr std::int32_t kBricksPerChunkAxis = 16;         // 16 * 2048 mm = 32768 mm
 inline constexpr std::int32_t kChunkExtentMm = 32'768;          // 2^15 mm (32.768 m = 16^3 bricks)
 inline constexpr std::int32_t kCellExtentMm = 65'536;           // 2^16 mm (65.536 m = 2^3 chunks)
+inline constexpr std::int32_t kDistrictExtentMm = 524'288;      // 2^19 mm (524.288 m = 16^3 chunks)
+inline constexpr std::int32_t kRegionExtentMm = 4'194'304;      // 2^22 mm (4,194.304 m = 8^3 districts)
 inline constexpr std::int32_t kChunksPerMacroAxis = 32'768;     // 2^15 chunks per macro axis
 inline constexpr std::int32_t kCellsPerMacroAxis = 16'384;      // 2^14 cells per macro axis
+inline constexpr std::int32_t kDistrictsPerMacroAxis = 2'048;   // 2^11 districts per macro axis
+inline constexpr std::int32_t kRegionsPerMacroAxis = 256;       // 2^8 regions per macro axis
 inline constexpr std::int64_t kMacroExtentMm = 1'073'741'824LL; // 2^30 mm (~1,073.74 km province)
+inline constexpr std::int64_t kMaxRebaseMacroDelta = 1LL << 33; // §3.5.1 safe 64-bit mm delta bound
 
 static_assert(kMacroExtentMm == static_cast<std::int64_t>(kChunksPerMacroAxis) * kChunkExtentMm);
 static_assert(kMacroExtentMm == static_cast<std::int64_t>(kCellsPerMacroAxis) * kCellExtentMm);
+static_assert(kMacroExtentMm == static_cast<std::int64_t>(kDistrictsPerMacroAxis) * kDistrictExtentMm);
+static_assert(kMacroExtentMm == static_cast<std::int64_t>(kRegionsPerMacroAxis) * kRegionExtentMm);
+static_assert(kRegionExtentMm == 8 * kDistrictExtentMm);
+static_assert(kDistrictExtentMm == 16 * kChunkExtentMm);
 static_assert(kCellExtentMm == 2 * kChunkExtentMm);
-static_assert(kChunkExtentMm == 32 * kSurfaceNetCellMm);
+static_assert(kChunkExtentMm == 32 * kContourCellMm);
 static_assert(kChunkExtentMm == 16 * kBrickExtentMm);
 static_assert(kBrickExtentMm == 16 * kBrickVoxelMm);
+static_assert(kContourCellMm == 4 * kHeroContourCellMm);
 
 struct MacroCoord {
     std::int64_t x{}, y{}, z{};
@@ -32,10 +45,36 @@ struct MacroCoord {
     friend constexpr auto operator<=>(MacroCoord, MacroCoord) noexcept = default;
 };
 
+struct RegionCoord3D {
+    std::int64_t x{}, y{}, z{};
+    friend constexpr bool operator==(RegionCoord3D, RegionCoord3D) noexcept = default;
+    friend constexpr auto operator<=>(RegionCoord3D, RegionCoord3D) noexcept = default;
+};
+
+struct DistrictCoord3D {
+    std::int64_t x{}, y{}, z{};
+    friend constexpr bool operator==(DistrictCoord3D, DistrictCoord3D) noexcept = default;
+    friend constexpr auto operator<=>(DistrictCoord3D, DistrictCoord3D) noexcept = default;
+};
+
 struct ChunkCoord3D {
     std::int64_t x{}, y{}, z{};
     friend constexpr bool operator==(ChunkCoord3D, ChunkCoord3D) noexcept = default;
     friend constexpr auto operator<=>(ChunkCoord3D, ChunkCoord3D) noexcept = default;
+};
+
+struct BrickKey {
+    ChunkCoord3D chunk{};
+    std::uint8_t bx{}, by{}, bz{};
+    friend constexpr bool operator==(BrickKey, BrickKey) noexcept = default;
+    friend constexpr auto operator<=>(BrickKey, BrickKey) noexcept = default;
+};
+
+struct OriginAnchor {
+    MacroCoord macro{};
+    ChunkCoord3D chunk{};
+    friend constexpr bool operator==(OriginAnchor, OriginAnchor) noexcept = default;
+    friend constexpr auto operator<=>(OriginAnchor, OriginAnchor) noexcept = default;
 };
 
 struct CellCoord {
@@ -186,13 +225,62 @@ namespace detail {
     return out;
 }
 
-// Compute exact millimetre delta (target - origin) when expressible in int64_t mm
+[[nodiscard]] constexpr DistrictCoord3D chunk_to_district(ChunkCoord3D c) noexcept {
+    return DistrictCoord3D{floor_div(c.x, 16LL), floor_div(c.y, 16LL), floor_div(c.z, 16LL)};
+}
+
+[[nodiscard]] constexpr RegionCoord3D district_to_region(DistrictCoord3D d) noexcept {
+    return RegionCoord3D{floor_div(d.x, 8LL), floor_div(d.y, 8LL), floor_div(d.z, 8LL)};
+}
+
+[[nodiscard]] constexpr RegionCoord3D chunk_to_region(ChunkCoord3D c) noexcept {
+    return district_to_region(chunk_to_district(c));
+}
+
+[[nodiscard]] constexpr ChunkCoord3D world_position_to_chunk(const WorldPosition& p) noexcept {
+    return ChunkCoord3D{
+        p.macro.x * kChunksPerMacroAxis + static_cast<std::int64_t>(p.cell.x) * 2LL +
+            floor_div(static_cast<std::int64_t>(p.local_mm.x), static_cast<std::int64_t>(kChunkExtentMm)),
+        p.macro.y * kChunksPerMacroAxis + static_cast<std::int64_t>(p.cell.y) * 2LL +
+            floor_div(static_cast<std::int64_t>(p.local_mm.y), static_cast<std::int64_t>(kChunkExtentMm)),
+        p.macro.z * kChunksPerMacroAxis + static_cast<std::int64_t>(p.cell.z) * 2LL +
+            floor_div(static_cast<std::int64_t>(p.local_mm.z), static_cast<std::int64_t>(kChunkExtentMm)),
+    };
+}
+
+[[nodiscard]] constexpr DistrictCoord3D world_position_to_district(const WorldPosition& p) noexcept {
+    return chunk_to_district(world_position_to_chunk(p));
+}
+
+[[nodiscard]] constexpr RegionCoord3D world_position_to_region(const WorldPosition& p) noexcept {
+    return chunk_to_region(world_position_to_chunk(p));
+}
+
+[[nodiscard]] constexpr BrickKey world_position_to_brick_key(const WorldPosition& p) noexcept {
+    const ChunkCoord3D c = world_position_to_chunk(p);
+    const std::int64_t lx =
+        floor_mod(static_cast<std::int64_t>(p.local_mm.x), static_cast<std::int64_t>(kChunkExtentMm));
+    const std::int64_t ly =
+        floor_mod(static_cast<std::int64_t>(p.local_mm.y), static_cast<std::int64_t>(kChunkExtentMm));
+    const std::int64_t lz =
+        floor_mod(static_cast<std::int64_t>(p.local_mm.z), static_cast<std::int64_t>(kChunkExtentMm));
+    return BrickKey{
+        c,
+        static_cast<std::uint8_t>(floor_div(lx, static_cast<std::int64_t>(kBrickExtentMm))),
+        static_cast<std::uint8_t>(floor_div(ly, static_cast<std::int64_t>(kBrickExtentMm))),
+        static_cast<std::uint8_t>(floor_div(lz, static_cast<std::int64_t>(kBrickExtentMm))),
+    };
+}
+
+// Compute exact millimetre delta (target - origin) failing closed if |delta macro| > 2^33 or on 64-bit overflow
+// (§3.5.1)
 [[nodiscard]] constexpr bool world_position_delta_mm(const WorldPosition& target, const WorldPosition& origin,
                                                      Vec3Mm* out) noexcept {
     auto axis_delta = [](std::int64_t mt, std::int32_t ct, std::int32_t lt, std::int64_t mo, std::int32_t co,
                          std::int32_t lo, std::int64_t* res) -> bool {
         std::int64_t dm = 0;
         if (!checked_sub(mt, mo, &dm)) return false;
+        if (dm > kMaxRebaseMacroDelta || dm < -kMaxRebaseMacroDelta) return false;
         std::int64_t dm_mm = 0;
         if (!checked_mul(dm, kMacroExtentMm, &dm_mm)) return false;
         const std::int64_t dc_mm =
@@ -215,6 +303,15 @@ namespace detail {
     }
     if (out) *out = d;
     return true;
+}
+
+[[nodiscard]] inline Result<Vec3Mm> rebase_origin_mm(const WorldPosition& origin, const WorldPosition& target) {
+    Vec3Mm d{};
+    if (!world_position_delta_mm(target, origin, &d)) {
+        return std::unexpected(Error{FailureKind::Overflow, "rebase_origin_mm",
+                                     "Origin rebase delta exceeds signed 64-bit / 2^33 macro bound"});
+    }
+    return d;
 }
 
 // Convert global integer position within moderate range (|macro| <= 8,000,000) to Vec3Mm

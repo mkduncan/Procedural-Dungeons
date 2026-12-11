@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <vector>
 
@@ -262,6 +263,18 @@ int run_verify_budgets(const tools::CliArgs& args) {
 
     auto rules = config::resolve_rule_stack("default", seed);
     if (!rules) return 2;
+    if (args.has("rules-toml")) {
+        std::ifstream tifs(args.get("rules-toml"), std::ios::binary);
+        if (!tifs) return emit_game_cli_error("failed to open rules-toml file: " + args.get("rules-toml"));
+        std::string ttxt((std::istreambuf_iterator<char>(tifs)), std::istreambuf_iterator<char>());
+        auto tr = config::apply_rule_overrides_toml(*rules, ttxt);
+        if (!tr) return emit_game_cli_error(tr.error().message);
+    }
+    if (args.has("hardware-tier")) {
+        const auto ht = config::parse_hardware_tier(args.get("hardware-tier"));
+        if (!ht) return emit_game_cli_error(ht.error().message);
+        config::apply_hardware_tier(*rules, *ht);
+    }
     if (args.has("quality")) {
         const auto qr = config::parse_quality_tier(args.get("quality"));
         if (!qr) return emit_game_cli_error(qr.error().message);

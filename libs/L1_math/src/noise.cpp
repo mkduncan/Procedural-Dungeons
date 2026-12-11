@@ -8,9 +8,26 @@ namespace islwe::math {
 namespace {
 
 inline PhiloxKey noise_key_from_world(const WorldKey& key, std::uint32_t salt) noexcept {
-    const std::uint32_t k0 = decode_u32_le(key.data() + 0) ^ salt ^ 0xA511E9B3u;
-    const std::uint32_t k1 = decode_u32_le(key.data() + 4) ^ (salt * 0x9E3779B9u);
-    return PhiloxKey{k0, k1};
+    // §3.6.1 verbatim stream keying via derive_philox_stream(world_key, "ISLWE/NOISE", salt)
+    // Pure thread-local 16-slot direct-mapped memo cache (zero shared state, bit-identical to uncached derivation).
+    struct MemoSlot {
+        WorldKey world_key{};
+        std::uint32_t salt{0u};
+        PhiloxKey pk{};
+        bool valid{false};
+    };
+    thread_local std::array<MemoSlot, 16u> cache{};
+    const std::size_t slot_idx = (static_cast<std::size_t>(salt) ^ static_cast<std::size_t>(key[0]) ^
+                                  (static_cast<std::size_t>(key[31]) << 4u)) &
+                                 15u;
+    MemoSlot& slot = cache[slot_idx];
+    if (!slot.valid || slot.salt != salt || slot.world_key != key) {
+        slot.world_key = key;
+        slot.salt = salt;
+        slot.pk = derive_philox_stream(key, "ISLWE/NOISE", {}, static_cast<std::uint64_t>(salt)).key;
+        slot.valid = true;
+    }
+    return slot.pk;
 }
 
 inline std::array<std::uint32_t, 4> lattice_hash(PhiloxKey pk, std::int64_t ix, std::int64_t iy,

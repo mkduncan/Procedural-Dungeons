@@ -20,7 +20,7 @@ enum class QualityTier : std::uint8_t {
 
 struct IdentityConfig {
     std::string preset_id{"default"};
-    std::uint32_t generator_epoch{2};
+    std::uint32_t generator_epoch{3};
     std::uint32_t history_years{250};
     std::int32_t geothermal_bias_mK_per_m{0};
     std::uint16_t karst_solubility_scale_u16{32768};
@@ -105,6 +105,10 @@ struct InputBindings {
 
 struct PresentationConfig {
     QualityTier quality_tier{QualityTier::High};
+    HardwareTier hardware_tier{HardwareTier::A1};
+    std::uint16_t render_scale_q8{256}; // Internal resolution scale in Q8.8 ([128, 256])
+    std::string upscaler{"none"};       // "none", "native", "fsr", "xess", "dlss"
+    std::string audio_device{"default"};
     std::uint32_t shadow_cubemap_size{512};
     bool shadows_enabled{true};
     bool volumetric_dust_enabled{true};
@@ -112,7 +116,7 @@ struct PresentationConfig {
     std::uint32_t max_cached_chunk_meshes{96};
     std::uint32_t pbr_texture_size{128};
     std::string locale{"en"};
-    std::uint16_t ui_scale_q8{256};      // 1.0x (range 256.448 -> 1.0x.1.75x)
+    std::uint16_t ui_scale_q8{256};      // 1.0x (range 256..448 -> 1.0x..1.75x)
     std::uint16_t flicker_cap_u16{5243}; // <= 8% flicker amplitude cap (§15.5)
     InputBindings bindings{};
 };
@@ -139,9 +143,12 @@ void recompute_hashes(RuleStack& stack);
 
 // Mutates ONLY PresentationConfig & presentation_hash; identity_hash and gameplay_hash stay bit-identical (§3.6.2)
 void apply_quality_tier(RuleStack& stack, QualityTier tier);
+void apply_hardware_tier(RuleStack& stack, HardwareTier tier);
 [[nodiscard]] const char* quality_tier_name(QualityTier tier) noexcept;
 [[nodiscard]] Result<QualityTier> parse_quality_tier(std::string_view name);
+[[nodiscard]] Result<HardwareTier> parse_hardware_tier(std::string_view name);
 [[nodiscard]] bool is_supported_locale(std::string_view locale) noexcept;
+[[nodiscard]] bool is_supported_upscaler(std::string_view upscaler) noexcept;
 [[nodiscard]] JsonValue input_bindings_to_json(const InputBindings& b);
 [[nodiscard]] Result<InputBindings> parse_input_bindings_json(std::string_view json_text);
 [[nodiscard]] Result<void> apply_rule_overrides_toml(RuleStack& stack, std::string_view toml_text);

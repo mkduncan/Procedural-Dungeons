@@ -748,9 +748,12 @@ inline bool try_recover_identity_from_records(std::span<const std::uint8_t> byte
         Seed128 cand_seed{};
         std::memcpy(cand_seed.data(), bytes.data() + 0x028, 16u);
         const WorldKey wk = derive_world_key(cand_seed);
-        const WorldId expected_wid_v3 = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
+        const WorldId expected_wid_v3 = derive_stable_id_v3(
+            wk, "ISLWE/WORLD-ID/v3", 1u, std::span<const std::uint8_t, 16>(cand_seed.data(), 16u), 0ull, nullptr);
+        const WorldId expected_wid_v3_legacy = derive_stable_id(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
         const WorldId expected_wid_v2 = derive_stable_id_v2(wk, "ISLWE/WORLD-ID/v1", cand_seed, 0u);
-        if (!cand_wid.is_null() && (cand_wid == expected_wid_v3 || cand_wid == expected_wid_v2)) {
+        if (!cand_wid.is_null() &&
+            (cand_wid == expected_wid_v3 || cand_wid == expected_wid_v3_legacy || cand_wid == expected_wid_v2)) {
             bool matches_dir = true;
             for (const auto& e : dir) {
                 if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::Checkpoint)) {

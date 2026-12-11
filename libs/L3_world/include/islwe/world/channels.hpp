@@ -46,6 +46,7 @@ struct OmegaChannel {
     WorldKey world_key{};
     config::RuleStack rules{};
     WorldTime now{};
+    GeologicAgeYears genesis_age{200};
 };
 
 // 2. Gcal — Geology & Crust Cache (Derivable)
@@ -368,6 +369,10 @@ struct WorldEvent {
     ChunkCoord3D location_chunk{};
     Vec3Mm location_mm{};
     std::string summary;
+
+    [[nodiscard]] constexpr EventId event_id(const OmegaChannel& omega) const noexcept {
+        return EventId{omega.world_id, omega.branch_id, sequence};
+    }
 };
 
 struct ProvenanceRecord {
@@ -804,6 +809,7 @@ struct World {
     CulturalStyleChannel S{};
     RealizationChannel Rcal{};
     TemporalChannel T{};
+    StableIdRegistry id_registry{};
 
     static World create(const Seed128& seed, const config::RuleStack& rules);
 

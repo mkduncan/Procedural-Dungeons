@@ -465,8 +465,14 @@ Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits)
             }
         }
         if (line.empty()) continue;
-        if (line.front() == '[' && line.back() == ']') {
+        if (line.front() == '[') {
+            if (line.back() != ']') {
+                return std::unexpected(Error{FailureKind::InputValidation, "parse_toml", "malformed section header"});
+            }
             section = std::string(trim(line.substr(1, line.size() - 2)));
+            if (section.empty()) {
+                return std::unexpected(Error{FailureKind::InputValidation, "parse_toml", "empty section header"});
+            }
             continue;
         }
         const std::size_t eq = line.find('=');
@@ -479,19 +485,68 @@ Result<TomlTable> parse_toml(std::string_view input, const ParserLimits& limits)
             return std::unexpected(Error{FailureKind::InputValidation, "parse_toml", "empty key or value in toml"});
         }
         const std::string full_key = section.empty() ? std::string(key) : (section + "." + std::string(key));
+        if (table.find(full_key) != table.end()) {
+            return std::unexpected(
+                Error{FailureKind::InputValidation, "parse_toml", "duplicate toml key: " + full_key});
+        }
         if (val_sv == "true") {
-            table[full_key] = JsonValue(true);
+            table.emplace(full_key, JsonValue(true));
         } else if (val_sv == "false") {
-            table[full_key] = JsonValue(false);
+            table.emplace(full_key, JsonValue(false));
         } else if (val_sv.front() == '"' && val_sv.back() == '"' && val_sv.size() >= 2) {
-            table[full_key] = JsonValue(std::string(val_sv.substr(1, val_sv.size() - 2)));
+            const std::string_view raw_str = val_sv.substr(1, val_sv.size() - 2);
+            std::string decoded;
+            decoded.reserve(raw_str.size());
+            for (std::size_t i = 0; i < raw_str.size(); ++i) {
+                const unsigned char ch = static_cast<unsigned char>(raw_str[i]);
+                if (ch < 0x20u && ch != '\t') {
+                    return std::unexpected(
+                        Error{FailureKind::InputValidation, "parse_toml", "unescaped control char in toml string"});
+                }
+                if (ch == '\\') {
+                    if (i + 1u >= raw_str.size()) {
+                        return std::unexpected(
+                            Error{FailureKind::InputValidation, "parse_toml", "truncated escape in toml string"});
+                    }
+                    const char esc = raw_str[++i];
+                    switch (esc) {
+                    case '"':
+                        decoded.push_back('"');
+                        break;
+                    case '\\':
+                        decoded.push_back('\\');
+                        break;
+                    case 'b':
+                        decoded.push_back('\b');
+                        break;
+                    case 'f':
+                        decoded.push_back('\f');
+                        break;
+                    case 'n':
+                        decoded.push_back('\n');
+                        break;
+                    case 'r':
+                        decoded.push_back('\r');
+                        break;
+                    case 't':
+                        decoded.push_back('\t');
+                        break;
+                    default:
+                        return std::unexpected(
+                            Error{FailureKind::InputValidation, "parse_toml", "unsupported escape in toml string"});
+                    }
+                } else {
+                    decoded.push_back(static_cast<char>(ch));
+                }
+            }
+            table.emplace(full_key, JsonValue(std::move(decoded)));
         } else {
             std::int64_t iv = 0;
             const auto res = std::from_chars(val_sv.data(), val_sv.data() + val_sv.size(), iv);
             if (res.ec != std::errc{} || res.ptr != val_sv.data() + val_sv.size()) {
                 return std::unexpected(Error{FailureKind::InputValidation, "parse_toml", "invalid toml value"});
             }
-            table[full_key] = JsonValue(iv);
+            table.emplace(full_key, JsonValue(iv));
         }
     }
     return table;

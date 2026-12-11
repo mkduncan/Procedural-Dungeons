@@ -4,6 +4,7 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/math/predicates.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/rock_mechanics.hpp"
 
@@ -339,6 +340,8 @@ bool schedule_hold_expedition(world::World& w, std::size_t hold_index, std::vect
 void run_world_genesis(world::World& w, std::uint32_t history_years) {
     ScopedDeterministicFp fp_guard;
     const std::uint32_t years = std::clamp<std::uint32_t>(history_years, 100u, 500u);
+    w.Omega.genesis_age = GeologicAgeYears{static_cast<std::int64_t>(years)};
+    const std::span<const std::uint8_t, 16> seed_scope(w.Omega.master_seed.data(), 16u);
     auto st = derive_philox_stream(w.Omega.world_key, "ISLWE/GENESIS/HISTORY", w.Omega.master_seed, 0u);
 
     generation::geology::GeologyContext gctx{};
@@ -399,10 +402,14 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
             cprof.id, w.A, hyd.has_river_channel || (i == 0), hyd.has_river_channel ? hyd.river_width_mm : 3'200);
 
         world::FactionRecord f{};
-        f.id = derive_stable_id(w.Omega.world_key, "ISLWE/FACTION", w.Omega.master_seed, static_cast<std::uint32_t>(i));
+        f.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/FACTION", 3u, seed_scope, static_cast<std::uint64_t>(i),
+                                   &w.id_registry);
         f.name = plan.name + " " + std::string(cprof.guild_suffix);
         f.culture = cprof.id;
         f.home_hold = plan.hold_id;
+        f.relation_to_player = static_cast<std::int32_t>(
+                                   math::sigmoid_u16(static_cast<std::int64_t>(geo.effective_gsi - 50) * 1024LL) >> 8) -
+                               128;
         w.Sigma.factions.push_back(f);
 
         const auto sw = philox4x32_10(st.counter, st.key);
@@ -425,7 +432,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
 
         const auto& ru = generation::geology::rock_unit_by_id(geo.rock_id);
         world::StructuralSpan sp{};
-        sp.id = derive_stable_id(w.Omega.world_key, "ISLWE/SPAN", w.Omega.master_seed, static_cast<std::uint32_t>(i));
+        sp.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/SPAN", 4u, seed_scope, static_cast<std::uint64_t>(i),
+                                    &w.id_registry);
         sp.chunk = hc;
         sp.center_mm =
             Vec3Mm{hc.x * kChunkExtentMm + 16'384, hc.y * kChunkExtentMm + 18'000, hc.z * kChunkExtentMm + 16'384};
@@ -480,7 +488,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     // 2. Seed initial entities: Player + 3 cultural NPCs
     {
         world::EntityRecord player{};
-        player.id = derive_stable_id(w.Omega.world_key, "ISLWE/ENTITY/PLAYER", w.Omega.master_seed, 0u);
+        player.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/ENTITY/PLAYER", 5u, seed_scope, 0ull, &w.id_registry);
         player.kind = world::EntityKind::Player;
         player.tag = "player";
         player.pos = QuantizedWorldPoint{16'384, 12'000, 16'384};
@@ -492,7 +500,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     }
     for (std::uint32_t i = 0; i < 3; ++i) {
         world::EntityRecord npc{};
-        npc.id = derive_stable_id(w.Omega.world_key, "ISLWE/ENTITY/NPC", w.Omega.master_seed, i);
+        npc.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/ENTITY/NPC", 6u, seed_scope,
+                                     static_cast<std::uint64_t>(i), &w.id_registry);
         npc.kind = world::EntityKind::Npc;
         npc.tag = (i == 0) ? "surveyor" : ((i == 1) ? "miner_captain" : "archivist");
         npc.pos =
@@ -523,11 +532,12 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     };
 
     auto carve_stele_for_event = [&](std::uint64_t seq, ChunkCoord3D cc, std::string text) {
-        std::array<std::uint8_t, 8> sb{};
+        std::array<std::uint8_t, 16> sb{};
         encode_u64_le(sb.data(), seq);
+        encode_u64_le(sb.data() + 8, static_cast<std::uint64_t>(cc.x ^ cc.z));
         world::CarvedStele stele{};
-        stele.id =
-            derive_stable_id(w.Omega.world_key, "ISLWE/STELE", sb, static_cast<std::uint32_t>(w.Dcal.stelae.size()));
+        stele.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/STELE", 7u, sb,
+                                       static_cast<std::uint64_t>(w.Dcal.stelae.size()), &w.id_registry);
         stele.chunk = cc;
         stele.local_mm = Vec3Mm{12'000LL + static_cast<std::int64_t>((w.Dcal.stelae.size() % 4u) * 2'200LL), 10'600LL,
                                 12'000LL + static_cast<std::int64_t>((w.Dcal.stelae.size() / 4u) * 2'200LL)};
@@ -559,7 +569,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                     chunk_center_mm(hold_chunks[2]),
                     w.Sigma.factions[2].name + " chartered permanent cistern hold at " + w.Xi.holds[2].name);
 
-    const ObjectId art_id = derive_stable_id(w.Omega.world_key, "ISLWE/ARTIFACT", w.Omega.master_seed, 0u);
+    const ObjectId art_id =
+        derive_stable_id_v3(w.Omega.world_key, "ISLWE/ARTIFACT", 8u, seed_scope, 0ull, &w.id_registry);
     const std::uint64_t ev_forge =
         record_ev(world::WorldEventType::ArtifactForged, f0, art_id, hold_chunks[0], chunk_center_mm(hold_chunks[0]),
                   "Gyroscopic brass survey transit forged at " + w.Xi.holds[0].name + " hydraulic forge");
@@ -680,10 +691,10 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     auto& k0 = w.Kappa.agent_knowledge[npc0];
     k0.agent_id = npc0;
     k0.visited_chunks = {hold_chunks[0], hold_chunks[1], hold_chunks[2]};
-    k0.beliefs.push_back(world::BeliefRecord{art_id, hold_chunks[0],
-                                             "East drift open; " + w.Theta.artifacts[0].name + " stored in " +
-                                                 w.Xi.holds[0].name + " vault",
-                                             52000, WorldTime{-epoch_step * 4}, true});
+    k0.beliefs.push_back(world::BeliefRecord{
+        art_id, hold_chunks[0],
+        "East drift open; " + w.Theta.artifacts[0].name + " stored in " + w.Xi.holds[0].name + " vault",
+        static_cast<std::int32_t>(math::sigmoid_u16(98304LL)), WorldTime{-epoch_step * 4}, true});
     k0.maps.push_back(author_npc_parchment_map(w, npc0));
 
     // Seed an initial finite-speed rumor in flight between Faction 0 and Faction 2 (AP1-A1)
@@ -692,7 +703,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
 
     // Seed an active survey expedition in Sigma
     world::ExpeditionCharter ex{};
-    ex.charter_id = derive_stable_id(w.Omega.world_key, "ISLWE/EXPEDITION", w.Omega.master_seed, 0u);
+    ex.charter_id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/EXPEDITION", 9u, seed_scope, 0ull, &w.id_registry);
     ex.hold_id = w.Xi.holds[0].hold_id;
     ex.members = {npc1};
     ex.filed_route = {hold_chunks[0], hold_chunks[1], ChunkCoord3D{hold_chunks[1].x, -1, hold_chunks[1].z}};
@@ -704,6 +715,45 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     // Initialize Rcal conserved stock summaries: player's starting hold chunk at R4 (active), remote holds at R3
     for (std::size_t i = 0; i < 3; ++i) {
         transition_region_tier(w, hold_chunks[i], (i == 0) ? world::RealizationTier::R4 : world::RealizationTier::R3);
+    }
+
+    // Seed macro Gamma topology skeleton via exact 256-bit SoS 3D Bowyer-Watson Delaunay (§3.6)
+    std::vector<math::DelaunayVertex3D> dverts;
+    for (std::size_t i = 0; i < w.Rho.spans.size(); ++i) {
+        dverts.push_back(math::DelaunayVertex3D{w.Rho.spans[i].center_mm, w.Rho.spans[i].id});
+        w.Gamma.nodes.push_back(
+            world::TopologyNode{w.Rho.spans[i].id, w.Rho.spans[i].chunk, w.Rho.spans[i].center_mm, 2400, 0u});
+    }
+    if (w.Hcal.chambers.size() >= 4u) {
+        const auto& sump = w.Hcal.chambers[3];
+        const Vec3Mm sump_pos{sump.chunk.x * kChunkExtentMm + 16'384LL, sump.chunk.y * kChunkExtentMm - 18'000LL,
+                              sump.chunk.z * kChunkExtentMm + 16'384LL};
+        dverts.push_back(math::DelaunayVertex3D{sump_pos, sump.id});
+        w.Gamma.nodes.push_back(world::TopologyNode{sump.id, sump.chunk, sump_pos, 2400, 2u});
+    }
+    if (dverts.size() >= 4u) {
+        const auto tets = math::delaunay_tetrahedralize_3d(dverts);
+        std::set<std::pair<std::uint32_t, std::uint32_t>> seen_edges;
+        for (const auto& tet : tets) {
+            for (std::size_t a = 0u; a < 4u; ++a) {
+                for (std::size_t b = a + 1u; b < 4u; ++b) {
+                    const std::uint32_t u = std::min(tet.v[a], tet.v[b]);
+                    const std::uint32_t v = std::max(tet.v[a], tet.v[b]);
+                    if (seen_edges.insert({u, v}).second) {
+                        const Vec3Mm dpos{dverts[v].pos.x - dverts[u].pos.x, dverts[v].pos.y - dverts[u].pos.y,
+                                          dverts[v].pos.z - dverts[u].pos.z};
+                        const std::uint64_t dist2 =
+                            static_cast<std::uint64_t>(dpos.x * dpos.x + dpos.y * dpos.y + dpos.z * dpos.z);
+                        const std::int32_t len_mm = static_cast<std::int32_t>(
+                            std::min<std::uint64_t>(static_cast<std::uint64_t>(INT32_MAX), isqrt64(dist2)));
+                        w.Gamma.edges.push_back(world::TopologyEdge{
+                            u, v, len_mm, 2000, 2400, static_cast<std::uint8_t>(world::TraversalCapability::Walk),
+                            false, false, true});
+                    }
+                }
+            }
+        }
+        w.N.cached_portal_edges = w.Gamma.edges.size();
     }
 }
 
@@ -1294,7 +1344,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
     step_economy(w, step_i32);
     step_epistemic_rumors(w, dt_ticks);
     // Advance authoritative world clock at the deterministic 120 kHz tick barrier (§3.1, §4.2)
-    w.Omega.now.ticks += dt_ticks;
+    w.Omega.now = advance_world_time(w.Omega.now, WorldDuration{dt_ticks});
     (void)step_expeditions_and_rescues(w);
 #if defined(ISLWE_BUILD_DETERMINISM)
     if ((w.Omega.now.ticks % (kEnvStepTicks20Hz * 20LL)) == 0LL) {
