@@ -5,5 +5,8 @@ add_library(islwe_geometry STATIC
 )
 add_library(ISLWE::geometry ALIAS islwe_geometry)
 target_include_directories(islwe_geometry PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(islwe_geometry PUBLIC ISLWE::core ISLWE::math)
+target_link_libraries(islwe_geometry
+    PUBLIC ISLWE::core ISLWE::math
+    PRIVATE ISLWE::vendor_meshoptimizer
+)
 islwe_configure_target(islwe_geometry)

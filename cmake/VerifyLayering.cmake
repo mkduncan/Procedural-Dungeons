@@ -94,7 +94,7 @@ function(_islwe_verify_include_boundaries)
         "L7_tools_common:7:tools:normal"
     )
     set(_forbidden_inc_re
-        "^[ \\t]*#[ \\t]*include[ \\t]*[\"<](vulkan(/vulkan)?\\.h|SDL3/|Jolt/|manifold/|Recast\\.h|mysofa\\.h|ft2build\\.h|hb\\.h|alsa/|wayland-client|xcb/xcb\\.h)"
+        "^[ \\t]*#[ \\t]*include[ \\t]*[\"<](vulkan(/vulkan)?\\.h|SDL3/|Jolt/|manifold/|Recast\\.h|meshoptimizer\\.h|mysofa\\.h|ft2build\\.h|hb\\.h|alsa/|wayland-client|xcb/xcb\\.h)"
     )
 
     foreach(_spec IN LISTS _lib_specs)
@@ -170,6 +170,18 @@ function(_islwe_verify_include_boundaries)
         if(_zstd_incs)
             message(FATAL_ERROR
                 "ISLWE Ring-1 zstd isolation violation (§1.4 #8): ${_f} must NOT include zstd headers directly (only libs/L4_persistence/src/zstd_codec.cpp may).")
+        endif()
+    endforeach()
+
+    # Ring-1 meshoptimizer isolation (§1.4 #7): ONLY libs/L2_geometry/src/cluster_dag.cpp may include meshoptimizer.h
+    foreach(_f IN LISTS _all_first_party_files)
+        if(_f MATCHES "libs/L2_geometry/src/cluster_dag\\.cpp$")
+            continue()
+        endif()
+        file(STRINGS "${_f}" _meshopt_incs REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<]meshoptimizer\\.h[\">]")
+        if(_meshopt_incs)
+            message(FATAL_ERROR
+                "ISLWE Ring-1 meshoptimizer isolation violation (§1.4 #7): ${_f} must NOT include meshoptimizer.h directly (only libs/L2_geometry/src/cluster_dag.cpp may).")
         endif()
     endforeach()
 
@@ -252,6 +264,12 @@ function(islwe_verify_target_layering)
             if(_dep STREQUAL "islwe_vendor_zstd" AND NOT _tgt STREQUAL "islwe_persistence")
                 message(FATAL_ERROR
                     "ISLWE Ring-1 zstd linkage violation (§1.4 #8): ${_tgt} must NOT link islwe_vendor_zstd.")
+            endif()
+
+            # Ring-1 meshoptimizer linkage isolation: ONLY islwe_geometry may link islwe_vendor_meshoptimizer
+            if(_dep STREQUAL "islwe_vendor_meshoptimizer" AND NOT _tgt STREQUAL "islwe_geometry")
+                message(FATAL_ERROR
+                    "ISLWE Ring-1 meshoptimizer linkage violation (§1.4 #7): ${_tgt} must NOT link islwe_vendor_meshoptimizer.")
             endif()
         endforeach()
     endforeach()
