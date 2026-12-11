@@ -828,6 +828,15 @@ void InfiniteWorldStreamer::set_max_cached_meshes(std::size_t max_meshes) {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     max_cached_meshes_ = std::max<std::size_t>(16u, max_meshes);
     max_cached_plans_ = std::max(max_cached_plans_, max_cached_meshes_ * 5u);
+    director_.set_budgets(max_cached_meshes_, max_cached_plans_);
+    evict_lru_locked();
+}
+
+void InfiniteWorldStreamer::set_cache_budgets(std::size_t max_meshes, std::size_t max_plans) {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    max_cached_meshes_ = std::max<std::size_t>(16u, max_meshes);
+    max_cached_plans_ = std::max<std::size_t>(64u, std::max(max_plans, max_cached_meshes_));
+    director_.set_budgets(max_cached_meshes_, max_cached_plans_);
     evict_lru_locked();
 }
 

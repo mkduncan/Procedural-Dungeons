@@ -160,6 +160,14 @@ inline void solve_sym2_truncated(double m00, double m01, double m11, double rhs0
     x1_out = -s * y0 + c * y1;
 }
 
+struct ScopedBoxGuard {
+    SurfaceBoxScopeRawFn fn{nullptr};
+    void* ctx{nullptr};
+    ~ScopedBoxGuard() noexcept {
+        if (fn != nullptr) fn(ctx, nullptr);
+    }
+};
+
 HermiteEdgeCrossing bisect_canonical_edge_12_raw(const CanonicalEdgeKey& key, std::int64_t delta_mm, float d0, float d1,
                                                  SurfaceFieldRawFn field_fn, void* field_ctx,
                                                  SurfaceBoxScopeRawFn scope_fn = nullptr) {
@@ -167,13 +175,6 @@ HermiteEdgeCrossing bisect_canonical_edge_12_raw(const CanonicalEdgeKey& key, st
     out.key = key;
 
     const std::int64_t safe_delta = std::max<std::int64_t>(2LL, delta_mm);
-    struct ScopedBoxGuard {
-        SurfaceBoxScopeRawFn fn{nullptr};
-        void* ctx{nullptr};
-        ~ScopedBoxGuard() noexcept {
-            if (fn != nullptr) fn(ctx, nullptr);
-        }
-    };
     ScopedBoxGuard box_guard{};
     if (scope_fn != nullptr && field_fn != nullptr) {
         const std::int64_t h_mm = std::max<std::int64_t>(16LL, safe_delta / 32LL);
@@ -526,11 +527,16 @@ QefSolveResult solve_qef_jacobi_12(Vec3Mm cell_origin_mm, std::int64_t delta_mm,
 SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int cells_per_axis, std::int64_t delta_mm,
                                     std::uint8_t lod_tag, SurfaceFieldRawFn field_fn, void* field_ctx,
                                     SurfaceMaterialRawFn mat_fn, void* mat_ctx, bool emit_lod_skirts,
-                                    SurfaceBoxScopeRawFn scope_fn) {
+                                    SurfaceBoxScopeRawFn scope_fn, SurfaceBoxCertRawFn cert_fn,
+                                    SurfaceExtractionStats* stats_out) {
     SurfaceNetMesh mesh{};
     mesh.chunk = chunk;
     mesh.lod = lod_tag;
-    if (field_fn == nullptr || cells_per_axis <= 0 || delta_mm < 4LL) return mesh;
+    SurfaceExtractionStats stats{};
+    if (field_fn == nullptr || cells_per_axis <= 0 || delta_mm < 4LL) {
+        if (stats_out) *stats_out = stats;
+        return mesh;
+    }
 
     const int N = cells_per_axis;
     const float delta_m = static_cast<float>(delta_mm) * 0.001f;
@@ -551,173 +557,64 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
         return (static_cast<std::size_t>(z) * gs + static_cast<std::size_t>(y)) * gs + static_cast<std::size_t>(x);
     };
 
-    // 1. Sample SDF on corner lattice [0, C)^3 with conservative interior & outer-skin skip.
-    //    sampled encoding: 0 = unsampled, 1 = skin-skipped (lazily upgraded if read by an active cell),
-    //    2 = directly evaluated, 3 = interior-skipped ([5, C-6]^3 exact legacy behavior).
+    // 1. Sample SDF on corner lattice [0, C)^3 using ONLY mathematically certified constant-sign bricks (§7.1 #2, §7.2
+    // #1).
+    //    sampled encoding: 0 = unsampled, 1 = certified constant-sign skipped (lazily upgraded if read by an active
+    //    cell), 2 = directly evaluated.
     std::vector<float> corners(total_corner_slots, -16.384f);
     std::vector<std::uint8_t> sampled(total_corner_slots, 0u);
-    const float interior_skip_d = 2.68f * delta_m + 0.62f;
-    const float macro_skip_d = 4.95f * delta_m + 1.10f;
-    const float skin_interior_skip_d = 4.20f * delta_m + 1.00f;
-    const float skin_macro_skip_d = 6.20f * delta_m + 1.40f;
-    auto is_skin = [C](int i, int j, int k) noexcept -> bool {
-        return i < 5 || i >= C - 5 || j < 5 || j >= C - 5 || k < 5 || k >= C - 5;
+    const int step = (delta_mm <= 256LL) ? 8 : ((delta_mm <= 1024LL) ? 4 : 2);
+    auto for_aligned_ranges = [&](int limit, auto&& fn) {
+        if (limit >= 3) {
+            fn(0, 1);
+            for (int s = 2; s < limit; s += step) {
+                fn(s, std::min(s + step - 1, limit - 1));
+            }
+        } else {
+            fn(0, limit - 1);
+        }
     };
-
-    if (N >= 24) {
-        // Skin Tier-0 4x4x4 probe strictly restricted to filling skin corners (LOD0)
-        for (int pk = 2; pk <= C - 3; pk += 4) {
-            const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(pk - 2) * delta_mm;
-            for (int pj = 2; pj <= C - 3; pj += 4) {
-                const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(pj - 2) * delta_mm;
-                for (int pi = 2; pi <= C - 3; pi += 4) {
-                    if (!is_skin(pi, pj, pk)) continue;
-                    const std::size_t ci = cidx(pi, pj, pk);
-                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(pi - 2) * delta_mm;
-                    const float dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
-                    corners[ci] = dc;
-                    sampled[ci] = 2u;
-                    if (std::fabs(dc) > skin_macro_skip_d) {
-                        const int k_lo = std::max(0, pk - 2);
-                        const int k_hi = std::min(C - 1, pk + 2);
-                        const int j_lo = std::max(0, pj - 2);
-                        const int j_hi = std::min(C - 1, pj + 2);
-                        const int i_lo = std::max(0, pi - 2);
-                        const int i_hi = std::min(C - 1, pi + 2);
-                        for (int kk = k_lo; kk <= k_hi; ++kk) {
-                            for (int jj = j_lo; jj <= j_hi; ++jj) {
-                                for (int ii = i_lo; ii <= i_hi; ++ii) {
-                                    if (!is_skin(ii, jj, kk)) continue;
-                                    const std::size_t si = cidx(ii, jj, kk);
-                                    if (sampled[si] == 0u) {
-                                        corners[si] = dc;
-                                        sampled[si] = 1u;
-                                    }
-                                }
+    for_aligned_ranges(C, [&](int k0, int k1) {
+        for_aligned_ranges(C, [&](int j0, int j1) {
+            for_aligned_ranges(C, [&](int i0, int i1) {
+                const AabbMm box_mm{Vec3Mm{origin_mm.x + static_cast<std::int64_t>(i0 - 2) * delta_mm,
+                                           origin_mm.y + static_cast<std::int64_t>(j0 - 2) * delta_mm,
+                                           origin_mm.z + static_cast<std::int64_t>(k0 - 2) * delta_mm},
+                                    Vec3Mm{origin_mm.x + static_cast<std::int64_t>(i1 - 2) * delta_mm,
+                                           origin_mm.y + static_cast<std::int64_t>(j1 - 2) * delta_mm,
+                                           origin_mm.z + static_cast<std::int64_t>(k1 - 2) * delta_mm}};
+                float cert_val = -16.384f;
+                if (cert_fn != nullptr && cert_fn(field_ctx, &box_mm, &cert_val)) {
+                    for (int k = k0; k <= k1; ++k) {
+                        for (int j = j0; j <= j1; ++j) {
+                            for (int i = i0; i <= i1; ++i) {
+                                const std::size_t ci = cidx(i, j, k);
+                                corners[ci] = cert_val;
+                                sampled[ci] = 1u;
+                                ++stats.certified_skipped_corners;
                             }
                         }
                     }
+                    return;
                 }
-            }
-        }
-    }
-
-    if (N >= 24) {
-        // Skin Tier-1 2x2x2 probe strictly restricted to filling skin corners (LOD0)
-        for (int pk = 1; pk <= C - 2; pk += 2) {
-            const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(pk - 2) * delta_mm;
-            for (int pj = 1; pj <= C - 2; pj += 2) {
-                const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(pj - 2) * delta_mm;
-                for (int pi = 1; pi <= C - 2; pi += 2) {
-                    if (!is_skin(pi, pj, pk)) continue;
-                    const std::size_t center_ci = cidx(pi, pj, pk);
-                    float dc = corners[center_ci];
-                    if (sampled[center_ci] != 0u) continue;
-                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(pi - 2) * delta_mm;
-                    dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
-                    corners[center_ci] = dc;
-                    sampled[center_ci] = 2u;
-                    if (std::fabs(dc) > skin_interior_skip_d) {
-                        const int k_lo = std::max(0, pk - 1);
-                        const int k_hi = std::min(C - 1, pk + 1);
-                        const int j_lo = std::max(0, pj - 1);
-                        const int j_hi = std::min(C - 1, pj + 1);
-                        const int i_lo = std::max(0, pi - 1);
-                        const int i_hi = std::min(C - 1, pi + 1);
-                        for (int kk = k_lo; kk <= k_hi; ++kk) {
-                            for (int jj = j_lo; jj <= j_hi; ++jj) {
-                                for (int ii = i_lo; ii <= i_hi; ++ii) {
-                                    if (!is_skin(ii, jj, kk)) continue;
-                                    const std::size_t si = cidx(ii, jj, kk);
-                                    if (sampled[si] == 0u) {
-                                        corners[si] = dc;
-                                        sampled[si] = 1u;
-                                    }
-                                }
-                            }
+                if (scope_fn != nullptr) scope_fn(field_ctx, &box_mm);
+                const ScopedBoxGuard box_guard{scope_fn, field_ctx};
+                for (int k = k0; k <= k1; ++k) {
+                    const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
+                    for (int j = j0; j <= j1; ++j) {
+                        const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
+                        for (int i = i0; i <= i1; ++i) {
+                            const std::size_t ci = cidx(i, j, k);
+                            const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
+                            corners[ci] = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
+                            sampled[ci] = 2u;
+                            ++stats.evaluated_corners;
                         }
                     }
                 }
-            }
-        }
-    }
-
-    if (N >= 16) {
-        // Tier-0 coarse 4x4x4 interior-only skip strictly filling [5, C-6]^3 (probes in [7, C-8]^3)
-        for (int k = 7; k <= C - 8; k += 4) {
-            const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
-            for (int j = 7; j <= C - 8; j += 4) {
-                const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
-                for (int i = 7; i <= C - 8; i += 4) {
-                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                    const float dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
-                    corners[cidx(i, j, k)] = dc;
-                    sampled[cidx(i, j, k)] = 2u;
-                    if (std::fabs(dc) > macro_skip_d) {
-                        for (int dk = -2; dk <= 2; ++dk) {
-                            for (int dj = -2; dj <= 2; ++dj) {
-                                for (int di = -2; di <= 2; ++di) {
-                                    const std::size_t si = cidx(i + di, j + dj, k + dk);
-                                    if (sampled[si] == 0u) {
-                                        corners[si] = dc;
-                                        sampled[si] = 3u;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (N >= 12) {
-        // Tier-1 2x2x2 interior-only skip strictly filling [5, C-6]^3 (probes in [6, C-7]^3)
-        for (int k = 6; k <= C - 7; k += 2) {
-            const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
-            for (int j = 6; j <= C - 7; j += 2) {
-                const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
-                for (int i = 6; i <= C - 7; i += 2) {
-                    const std::size_t center_ci = cidx(i, j, k);
-                    float dc = corners[center_ci];
-                    if (sampled[center_ci] == 0u) {
-                        const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                        dc = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
-                        corners[center_ci] = dc;
-                        sampled[center_ci] = 2u;
-                    }
-                    if (std::fabs(dc) > interior_skip_d) {
-                        for (int dk = -1; dk <= 1; ++dk) {
-                            for (int dj = -1; dj <= 1; ++dj) {
-                                for (int di = -1; di <= 1; ++di) {
-                                    const std::size_t si = cidx(i + di, j + dj, k + dk);
-                                    if (sampled[si] == 0u) {
-                                        corners[si] = dc;
-                                        sampled[si] = 3u;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    for (int k = 0; k < C; ++k) {
-        const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
-        for (int j = 0; j < C; ++j) {
-            const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
-            for (int i = 0; i < C; ++i) {
-                const std::size_t ci = cidx(i, j, k);
-                if (sampled[ci] == 0u) {
-                    const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
-                    corners[ci] = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
-                    sampled[ci] = 2u;
-                }
-            }
-        }
-    }
+            });
+        });
+    });
 
     // Dense CanonicalEdgeKey Hermite crossing cache: each unique sign-changing edge is bisected ONCE (§7.2 #2)
     std::vector<std::uint32_t> edge_cache_idx(3u * total_corner_slots, 0xFFFFFFFFu);
@@ -841,8 +738,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 const int base_bx = x + 1;
                 const int base_by = y + 1;
                 const int base_bz = z + 1;
-                if (base_bx <= 5 || base_bx >= C - 7 || base_by <= 5 || base_by >= C - 7 || base_bz <= 5 ||
-                    base_bz >= C - 7) {
+                if (cert_fn != nullptr) {
                     bool upgraded = false;
                     const int k_lo = std::max(0, base_bz - 1);
                     const int k_hi = std::min(C - 1, base_bz + 2);
@@ -860,6 +756,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                                     const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(ii - 2) * delta_mm;
                                     corners[ci] = field_fn(field_ctx, Vec3Mm{gx, gy, gz});
                                     sampled[ci] = 2u;
+                                    ++stats.evaluated_corners;
                                     upgraded = true;
                                 }
                             }
@@ -941,6 +838,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                                 unite(kCubeFaces[f].e[3], kCubeFaces[f].e[0]);
                                 unite(kCubeFaces[f].e[1], kCubeFaces[f].e[2]);
                             }
+                            ++stats.checkerboard_faces;
                             if (f == 0 || f == 2 || f == 4) {
                                 const int axis = (f == 4) ? 0 : ((f == 2) ? 1 : 2);
                                 checker_faces.push_back(CheckerFaceRec{axis, x, y, z, isolate_c1_c3});
@@ -967,9 +865,50 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     }
                     if (c_cnt == 0) return 0xFFFFFFFFu;
 
-                    const QefSolveResult qef =
-                        solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, comp_ptrs, static_cast<std::size_t>(c_cnt));
-                    const Vec3Mm v_rel_mm = qef.local_mm;
+                    Vec3Mm v_rel_mm{};
+                    if (num_comps > 1) {
+                        for (int ci = 1; ci < c_cnt; ++ci) {
+                            const HermiteEdgeCrossing* cur = comp_ptrs[ci];
+                            int j = ci;
+                            while (j > 0 && cur->key < comp_ptrs[j - 1]->key) {
+                                comp_ptrs[j] = comp_ptrs[j - 1];
+                                --j;
+                            }
+                            comp_ptrs[j] = cur;
+                        }
+                        constexpr double kQ24Inv = 1.0 / 16777216.0;
+                        double mx = 0.0, my = 0.0, mz = 0.0;
+                        for (int ci = 0; ci < c_cnt; ++ci) {
+                            const HermiteEdgeCrossing* cr = comp_ptrs[ci];
+                            const double off_m = (static_cast<double>(cr->param_q24) * kQ24Inv) * delta_m;
+                            double lx = static_cast<double>(cr->key.lower_endpoint_mm.x - cell_origin_mm.x) * 0.001;
+                            double ly = static_cast<double>(cr->key.lower_endpoint_mm.y - cell_origin_mm.y) * 0.001;
+                            double lz = static_cast<double>(cr->key.lower_endpoint_mm.z - cell_origin_mm.z) * 0.001;
+                            if (cr->key.axis == 0u) {
+                                lx += off_m;
+                            } else if (cr->key.axis == 1u) {
+                                ly += off_m;
+                            } else {
+                                lz += off_m;
+                            }
+                            mx += lx;
+                            my += ly;
+                            mz += lz;
+                        }
+                        const double inv_c = 1.0 / static_cast<double>(c_cnt);
+                        const std::int64_t max_rel = std::max<std::int64_t>(2LL, delta_mm - 2LL);
+                        v_rel_mm = Vec3Mm{
+                            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(mx * inv_c * 1000.0)), 2LL,
+                                                     max_rel),
+                            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(my * inv_c * 1000.0)), 2LL,
+                                                     max_rel),
+                            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(mz * inv_c * 1000.0)), 2LL,
+                                                     max_rel)};
+                    } else {
+                        const QefSolveResult qef = solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, comp_ptrs,
+                                                                            static_cast<std::size_t>(c_cnt));
+                        v_rel_mm = qef.local_mm;
+                    }
                     const Vec3Mm v_global_mm{cell_origin_mm.x + v_rel_mm.x, cell_origin_mm.y + v_rel_mm.y,
                                              cell_origin_mm.z + v_rel_mm.z};
                     const Vec3f v_pos{static_cast<float>(static_cast<double>(v_global_mm.x - origin_mm.x) * 0.001),
@@ -1044,6 +983,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 if (num_comps == 1) {
                     cell_vert[gidx(x, y, z)] = build_component_vertex(0);
                 } else {
+                    ++stats.multi_component_cells;
                     std::uint32_t comp_verts[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
                     for (int ci = 0; ci < num_comps && ci < 4; ++ci) {
                         comp_verts[ci] = build_component_vertex(ci);
@@ -1205,8 +1145,30 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
         const auto& v3 = mesh.vertices[i3];
         const float d02 = v0.nx * v2.nx + v0.ny * v2.ny + v0.nz * v2.nz;
         const float d13 = v1.nx * v3.nx + v1.ny * v3.ny + v1.nz * v3.nz;
+        auto tri_cross = [](const SurfaceNetVertex& a, const SurfaceNetVertex& b, const SurfaceNetVertex& c) noexcept {
+            const double ux = static_cast<double>(b.x) - static_cast<double>(a.x);
+            const double uy = static_cast<double>(b.y) - static_cast<double>(a.y);
+            const double uz = static_cast<double>(b.z) - static_cast<double>(a.z);
+            const double vx = static_cast<double>(c.x) - static_cast<double>(a.x);
+            const double vy = static_cast<double>(c.y) - static_cast<double>(a.y);
+            const double vz = static_cast<double>(c.z) - static_cast<double>(a.z);
+            return std::array<double, 3>{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+        };
+        auto dot3d = [](const std::array<double, 3>& a, const std::array<double, 3>& b) noexcept -> double {
+            return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        };
+        const auto n02a = tri_cross(v0, v1, v2);
+        const auto n02b = tri_cross(v0, v2, v3);
+        const auto n13a = tri_cross(v0, v1, v3);
+        const auto n13b = tri_cross(v1, v2, v3);
+        const std::array<double, 3> qn{n02a[0] + n02b[0], n02a[1] + n02b[1], n02a[2] + n02b[2]};
+        const double qn_len2 = dot3d(qn, qn);
         bool split_02 = (d02 >= d13);
-        if (std::fabs(d02 - d13) < 0.05f) {
+        const bool ok02 = (qn_len2 <= 1e-18) || (dot3d(n02a, qn) >= 0.0 && dot3d(n02b, qn) >= 0.0);
+        const bool ok13 = (qn_len2 <= 1e-18) || (dot3d(n13a, qn) >= 0.0 && dot3d(n13b, qn) >= 0.0);
+        if (ok02 != ok13) {
+            split_02 = ok02;
+        } else if (std::fabs(d02 - d13) < 0.05f) {
             auto to_mm = [](const SurfaceNetVertex& v) noexcept -> Vec3Mm {
                 return Vec3Mm{static_cast<std::int64_t>(std::llround(static_cast<double>(v.x) * 1000.0)),
                               static_cast<std::int64_t>(std::llround(static_cast<double>(v.y) * 1000.0)),
@@ -1250,6 +1212,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
             emit_quad(i0, i1, i2, i3, flip);
             return;
         }
+        ++stats.saddle_pinch_fans;
         std::uint32_t poly[8]{};
         int pn = 0;
         const std::uint32_t corners_q[4] = {i0, i1, i2, i3};
@@ -1374,15 +1337,17 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
         }
     }
 
+    if (stats_out) *stats_out = stats;
     return mesh;
 }
 
 SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int cells_per_axis, std::int64_t delta_mm,
                                     std::uint8_t lod_tag, const SurfaceFieldFn& field_fn,
-                                    const SurfaceMaterialFn& mat_fn, bool emit_lod_skirts) {
+                                    const SurfaceMaterialFn& mat_fn, bool emit_lod_skirts,
+                                    SurfaceExtractionStats* stats_out) {
     if (!field_fn)
         return extract_surface_grid(chunk, origin_mm, cells_per_axis, delta_mm, lod_tag, nullptr, nullptr, nullptr,
-                                    nullptr, emit_lod_skirts);
+                                    nullptr, emit_lod_skirts, nullptr, nullptr, stats_out);
     const SurfaceFieldRawFn raw_field = [](void* ctx, Vec3Mm p) -> float {
         return (*static_cast<const SurfaceFieldFn*>(ctx))(p);
     };
@@ -1392,25 +1357,43 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     };
     return extract_surface_grid(chunk, origin_mm, cells_per_axis, delta_mm, lod_tag, raw_field,
                                 const_cast<SurfaceFieldFn*>(&field_fn), mat_fn ? raw_mat : nullptr,
-                                mat_fn ? const_cast<SurfaceMaterialFn*>(&mat_fn) : nullptr, emit_lod_skirts);
+                                mat_fn ? const_cast<SurfaceMaterialFn*>(&mat_fn) : nullptr, emit_lod_skirts, nullptr,
+                                nullptr, stats_out);
+}
+
+SurfaceNetMesh extract_hero_lod_surface(ChunkCoord3D chunk, Vec3Mm region_origin_mm, int cells_per_axis,
+                                        SurfaceFieldRawFn field_fn, void* field_ctx, SurfaceMaterialRawFn mat_fn,
+                                        void* mat_ctx, SurfaceBoxScopeRawFn scope_fn, SurfaceBoxCertRawFn cert_fn,
+                                        SurfaceExtractionStats* stats_out) {
+    return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 0u, field_fn, field_ctx,
+                                mat_fn, mat_ctx, false, scope_fn, cert_fn, stats_out);
+}
+
+SurfaceNetMesh extract_hero_lod_surface(ChunkCoord3D chunk, Vec3Mm region_origin_mm, int cells_per_axis,
+                                        const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn,
+                                        SurfaceExtractionStats* stats_out) {
+    return extract_surface_grid(chunk, region_origin_mm, cells_per_axis, kHeroLodCellMm, 0u, field_fn, mat_fn, false,
+                                stats_out);
 }
 
 SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,
                                      SurfaceFieldRawFn field_fn, void* field_ctx, SurfaceMaterialRawFn mat_fn,
-                                     void* mat_ctx, SurfaceBoxScopeRawFn scope_fn) {
+                                     void* mat_ctx, SurfaceBoxScopeRawFn scope_fn, SurfaceBoxCertRawFn cert_fn,
+                                     SurfaceExtractionStats* stats_out) {
     const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
     const std::int64_t delta_mm =
         (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
     return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, field_ctx, mat_fn, mat_ctx,
-                                lod >= 1u, scope_fn);
+                                lod >= 1u, scope_fn, cert_fn, stats_out);
 }
 
 SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,
-                                     const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn) {
+                                     const SurfaceFieldFn& field_fn, const SurfaceMaterialFn& mat_fn,
+                                     SurfaceExtractionStats* stats_out) {
     const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
     const std::int64_t delta_mm =
         (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
-    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 1u);
+    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 1u, stats_out);
 }
 
 } // namespace islwe::geometry

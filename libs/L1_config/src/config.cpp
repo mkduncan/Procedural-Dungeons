@@ -103,6 +103,7 @@ Blake3Hash compute_presentation_hash(const RuleStack& stack) {
     j["volumetric_dust_enabled"] = stack.presentation.volumetric_dust_enabled;
     j["max_point_lights"] = static_cast<std::int64_t>(stack.presentation.max_point_lights);
     j["max_cached_chunk_meshes"] = static_cast<std::int64_t>(stack.presentation.max_cached_chunk_meshes);
+    j["max_cached_chunk_plans"] = static_cast<std::int64_t>(stack.presentation.max_cached_chunk_plans);
     j["pbr_texture_size"] = static_cast<std::int64_t>(stack.presentation.pbr_texture_size);
     j["locale"] = stack.presentation.locale;
     j["ui_scale_q8"] = static_cast<std::int64_t>(stack.presentation.ui_scale_q8);
@@ -128,6 +129,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.volumetric_dust_enabled = false;
         stack.presentation.max_point_lights = 8;
         stack.presentation.max_cached_chunk_meshes = 48;
+        stack.presentation.max_cached_chunk_plans = 256;
         stack.presentation.pbr_texture_size = 64;
         break;
     case QualityTier::Medium:
@@ -138,6 +140,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.volumetric_dust_enabled = true;
         stack.presentation.max_point_lights = 12;
         stack.presentation.max_cached_chunk_meshes = 64;
+        stack.presentation.max_cached_chunk_plans = 320;
         stack.presentation.pbr_texture_size = 64;
         break;
     case QualityTier::High:
@@ -148,6 +151,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.volumetric_dust_enabled = true;
         stack.presentation.max_point_lights = 16;
         stack.presentation.max_cached_chunk_meshes = 96;
+        stack.presentation.max_cached_chunk_plans = 320;
         stack.presentation.pbr_texture_size = 128;
         break;
     case QualityTier::Ultra:
@@ -158,6 +162,7 @@ void apply_quality_tier(RuleStack& stack, QualityTier tier) {
         stack.presentation.volumetric_dust_enabled = true;
         stack.presentation.max_point_lights = 16;
         stack.presentation.max_cached_chunk_meshes = 160;
+        stack.presentation.max_cached_chunk_plans = 512;
         stack.presentation.pbr_texture_size = 128;
         break;
     }
@@ -181,6 +186,8 @@ void apply_hardware_tier(RuleStack& stack, HardwareTier tier) {
         break;
     }
     stack.presentation.hardware_tier = tier;
+    stack.presentation.max_cached_chunk_meshes = budget.max_cached_chunk_meshes;
+    stack.presentation.max_cached_chunk_plans = budget.max_cached_chunk_plans;
     stack.presentation.render_scale_q8 = budget.max_scale_q8;
     if (tier == HardwareTier::A3) {
         stack.presentation.render_scale_q8 = budget.min_scale_q8; // 0.50x internal for 4K A3 envelope (§1.3)

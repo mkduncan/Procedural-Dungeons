@@ -1536,8 +1536,9 @@ int run_play(const tools::CliArgs& args) {
 
     JobSystem sim_jobs(sim_threads);
     const std::size_t init_mesh_cap = std::max<std::size_t>(32u, w.Omega.rules.presentation.max_cached_chunk_meshes);
-    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap,
-                                            std::max<std::size_t>(512u, init_mesh_cap * 5u));
+    const std::size_t init_plan_cap =
+        std::max<std::size_t>(w.Omega.rules.presentation.max_cached_chunk_plans, init_mesh_cap);
+    runtime::InfiniteWorldStreamer streamer(w.Omega.master_seed, sim_threads, init_mesh_cap, init_plan_cap);
     streamer.set_attached_world(&w);
     if (recording_replay) {
         streamer.set_world_command_sink(
@@ -1773,7 +1774,8 @@ int run_play(const tools::CliArgs& args) {
         if (st.pause_menu.renderer_dirty) {
             st.pause_menu.renderer_dirty = false;
             game::apply_user_settings_to_rules(st.user_settings, w.Omega.rules);
-            streamer.set_max_cached_meshes(w.Omega.rules.presentation.max_cached_chunk_meshes);
+            streamer.set_cache_budgets(w.Omega.rules.presentation.max_cached_chunk_meshes,
+                                       w.Omega.rules.presentation.max_cached_chunk_plans);
             if (!offscreen) plat.set_fullscreen(st.user_settings.fullscreen);
             if (!no_gpu && vk.initialized()) {
                 const Status sh_st = vk.reconfigure_shadow_cubemap(w.Omega.rules.presentation.shadow_cubemap_size);

@@ -2032,6 +2032,77 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 auto tool_fork = tools::fork_world_container(v3_strict_path, tmp_dir / "tool_fork.v3.islwe");
                 CHECK(tool_fork["ok"].as_bool());
             }
+            // 5. Phase 3 §7.1 (7.1-R3): >64-edit delta compaction -> V3 DeltaArchive ("SBK3") save/load hash fidelity
+            {
+                const Seed128 s_sbk = seed128_from_u64(0x5B430001ull, 713ull);
+                auto sbk_rules = config::resolve_rule_stack("default", s_sbk);
+                CHECK(sbk_rules.has_value());
+                if (sbk_rules) {
+                    const ChunkCoord3D comp_c{0, 0, 0};
+                    world::World w_comp = world::World::create(s_sbk, *sbk_rules);
+                    simulation::run_world_genesis(w_comp, 40u);
+                    simulation::transition_region_tier(w_comp, comp_c, world::RealizationTier::R4);
+                    auto& edits = w_comp.Dcal.sdf_edits[comp_c];
+                    const std::size_t pre_edits = edits.size();
+                    for (int ei = 0; ei < 66; ++ei) {
+                        geometry::SdfEditDelta ed{};
+                        ed.kind =
+                            (ei % 3 == 0) ? geometry::SdfEditKind::DepositTalus : geometry::SdfEditKind::CarveSphere;
+                        ed.local_center_mm =
+                            Vec3Mm{12000LL + (ei % 4) * 512LL, 10500LL + ((ei / 4) % 4) * 512LL, 12000LL};
+                        ed.radius_mm = 320;
+                        ed.mat_id = static_cast<std::uint16_t>(1 + (ei % 5));
+                        ed.tick = static_cast<std::int64_t>(ei) * 1000LL;
+                        edits.push_back(ed);
+                    }
+                    CHECK(edits.size() == pre_edits + 66u);
+
+                    runtime::InfiniteWorldStreamer comp_st(s_sbk, 1u, 16u, 320u);
+                    comp_st.set_attached_world(&w_comp);
+                    CHECK(comp_st.compact_chunk_deltas(w_comp, comp_c));
+                    CHECK(w_comp.Dcal.sdf_edits[comp_c].empty());
+                    CHECK(w_comp.V.chunks.count(comp_c) == 1u && w_comp.V.chunks.at(comp_c)->compaction_count() >= 1u);
+
+                    const Blake3Hash expected_hash = w_comp.compute_authoritative_hash();
+                    const std::int64_t expected_sample =
+                        w_comp.V.chunks.at(comp_c)->sample_mm(Vec3Mm{12512, 11012, 12000}, -1000LL);
+
+                    const auto sbk_path = tmp_dir / "sbk3_compaction.v3.islwe";
+                    {
+                        auto sc_w = persistence::SaveContainer::create_new(sbk_path, w_comp.Omega.world_id, s_sbk);
+                        CHECK(sc_w.has_value());
+                        if (sc_w) {
+                            CHECK(
+                                sc_w->save_world_snapshot(w_comp, false, nullptr, OperatingProfile::ULive).has_value());
+                        }
+                    }
+                    {
+                        auto sc_r = persistence::SaveContainer::open_existing(sbk_path);
+                        CHECK(sc_r.has_value());
+                        if (sc_r) {
+                            std::array<std::uint8_t, 24> scope_buf{};
+                            encode_u64_le(scope_buf.data() + 0, static_cast<std::uint64_t>(comp_c.x));
+                            encode_u64_le(scope_buf.data() + 8, static_cast<std::uint64_t>(comp_c.y));
+                            encode_u64_le(scope_buf.data() + 16, static_cast<std::uint64_t>(comp_c.z));
+                            const StableId da_scope =
+                                derive_stable_id(w_comp.Omega.world_key, "DELTA_BRICK_CHUNK", scope_buf, 0u);
+                            const auto raw_da = sc_r->read_segment(persistence::SegmentTypeV3::DeltaArchive, da_scope);
+                            CHECK(raw_da.has_value() && raw_da->size() >= 4u && (*raw_da)[0] == 'S' &&
+                                  (*raw_da)[1] == 'B' && (*raw_da)[2] == 'K' && (*raw_da)[3] == '3');
+                            auto loaded_comp = sc_r->load_world_snapshot();
+                            CHECK(loaded_comp.has_value());
+                            if (loaded_comp) {
+                                CHECK(loaded_comp->compute_authoritative_hash() == expected_hash);
+                                CHECK(loaded_comp->V.chunks.count(comp_c) == 1u);
+                                if (loaded_comp->V.chunks.count(comp_c) == 1u) {
+                                    CHECK(loaded_comp->V.chunks.at(comp_c)->sample_mm(Vec3Mm{12512, 11012, 12000},
+                                                                                      -1000LL) == expected_sample);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -880,6 +880,21 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 }
             }
 
+            if (best_idx < entities_.size() && !best_is_pred && !excavate_rock) {
+                for (const auto& pp : physics_props_) {
+                    if (!pp.active || pp.home_chunk != cur_origin) continue;
+                    const float pdx = static_cast<float>(pp.body.pos_mm.x - player_mm.x) * 0.001f;
+                    const float pdy = static_cast<float>(pp.body.pos_mm.y - player_mm.y) * 0.001f;
+                    const float pdz = static_cast<float>(pp.body.pos_mm.z - player_mm.z) * 0.001f;
+                    const float pdist = std::sqrt(pdx * pdx + pdy * pdy + pdz * pdz);
+                    if (pdist >= 1e-3f && pdist <= 2.5f && pdist < best_dist &&
+                        ((pdx * ux + pdy * uy + pdz * uz) / pdist) >= 0.85f) {
+                        best_idx = entities_.size();
+                        break;
+                    }
+                }
+            }
+
             if (best_idx < entities_.size()) {
                 auto& e = entities_[best_idx];
                 if (ctrl.hammer_combat_state.phase == physics::CombatPhase::Recovery ||

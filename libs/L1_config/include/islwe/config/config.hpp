@@ -114,6 +114,7 @@ struct PresentationConfig {
     bool volumetric_dust_enabled{true};
     std::uint32_t max_point_lights{16};
     std::uint32_t max_cached_chunk_meshes{96};
+    std::uint32_t max_cached_chunk_plans{320};
     std::uint32_t pbr_texture_size{128};
     std::string locale{"en"};
     std::uint16_t ui_scale_q8{256};      // 1.0x (range 256..448 -> 1.0x..1.75x)

@@ -287,10 +287,13 @@ int run_verify_budgets(const tools::CliArgs& args) {
     std::vector<std::int64_t> gpu_shadow_us;
     std::vector<std::int64_t> gpu_main_us;
     std::vector<std::int64_t> gpu_hud_us;
+    std::vector<std::int64_t> commit_barrier_us;
     std::uint64_t rss_bytes = 0;
     std::uint64_t vram_est = 0;
     std::uint64_t renderer_vram = 0;
     std::uint32_t stalls = 0;
+    std::uint32_t plan_stalls = 0;
+    std::uint64_t max_barrier_us = 0;
     std::uint64_t audio_underflows = 0;
     std::int64_t worker_cnt = 0;
     bool render_ok = true;
@@ -302,9 +305,9 @@ int run_verify_budgets(const tools::CliArgs& args) {
 
         JobSystem sim_jobs(threads);
         worker_cnt = static_cast<std::int64_t>(sim_jobs.worker_count());
-        runtime::InfiniteWorldStreamer streamer(
-            seed, threads, rules->presentation.max_cached_chunk_meshes,
-            std::max<std::size_t>(512u, rules->presentation.max_cached_chunk_meshes * 5u));
+        runtime::InfiniteWorldStreamer streamer(seed, threads, rules->presentation.max_cached_chunk_meshes,
+                                                std::max<std::size_t>(rules->presentation.max_cached_chunk_plans,
+                                                                      rules->presentation.max_cached_chunk_meshes));
         streamer.set_attached_world(&w);
         float lx = 16.384f, ly = 12.32f, lz = 16.384f;
         streamer.teleport_to_chunk(0, 0, 0, lx, ly, lz, true);
@@ -365,6 +368,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
             (void)audio_dev.pump(50000u); // Advance 50 ms on real 48 kHz silent audio clock (AP8-A6)
 
             streamer.update_player(lx, ly, lz, ctrl.vx, ctrl.vy, ctrl.vz, false);
+            commit_barrier_us.push_back(static_cast<std::int64_t>(streamer.last_commit_barrier_us()));
 
             render::RenderFrameDesc rf{};
             runtime::ScenePresentationOptions sopts{};
@@ -419,6 +423,8 @@ int run_verify_budgets(const tools::CliArgs& args) {
         rss_bytes = std::max(rss_bytes, release_support::process_working_set_bytes());
         vram_est = static_cast<std::uint64_t>(streamer.estimated_vram_bytes());
         stalls += streamer.main_thread_mesh_stalls();
+        plan_stalls += streamer.main_thread_plan_stalls();
+        max_barrier_us = std::max(max_barrier_us, streamer.max_commit_barrier_us());
         if (do_render_this_run && vk.initialized()) {
             last_tel = vk.telemetry();
             renderer_vram = last_tel.allocated_vram_bytes;
@@ -427,12 +433,21 @@ int run_verify_budgets(const tools::CliArgs& args) {
     }
 
     const std::int64_t sim_avg_us = percentile_i64(sim_avg_samples, 50.0);
+    const std::int64_t commit_barrier_p99_us = percentile_i64(commit_barrier_us, 99.0);
     const std::uint64_t total_vram = offscreen_render ? renderer_vram : vram_est;
     constexpr std::int64_t kSimBudgetUs = 4000;
+    constexpr std::int64_t kCommitBarrierP99BudgetUs = 2000;
     constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
     constexpr std::uint64_t kVramBudget = 512ull * 1024ull * 1024ull;
+    const bool barrier_ok =
+#ifdef NDEBUG
+        (commit_barrier_p99_us <= kCommitBarrierP99BudgetUs);
+#else
+        true;
+#endif
     const bool ok = (sim_avg_us <= kSimBudgetUs) && (rss_bytes <= kRamBudget) && (total_vram <= kVramBudget) &&
-                    (stalls == 0u) && (audio_underflows == 0u) && (!offscreen_render || render_ok);
+                    (stalls == 0u) && (plan_stalls == 0u) && barrier_ok && (audio_underflows == 0u) &&
+                    (!offscreen_render || render_ok);
 
     JsonValue j = JsonValue::object();
     j["ok"] = ok;
@@ -452,6 +467,10 @@ int run_verify_budgets(const tools::CliArgs& args) {
     j["vram_budget_bytes"] = static_cast<std::int64_t>(kVramBudget);
     j["vram_margin_bytes"] = static_cast<std::int64_t>(kVramBudget) - static_cast<std::int64_t>(total_vram);
     j["main_thread_mesh_stalls"] = static_cast<std::int64_t>(stalls);
+    j["main_thread_plan_stalls"] = static_cast<std::int64_t>(plan_stalls);
+    j["commit_barrier_p99_us"] = commit_barrier_p99_us;
+    j["commit_barrier_max_us"] = static_cast<std::int64_t>(max_barrier_us);
+    j["commit_barrier_budget_us"] = kCommitBarrierP99BudgetUs;
     j["audio_underflows"] = static_cast<std::int64_t>(audio_underflows);
     if (offscreen_render) {
         j["offscreen_render_ok"] = render_ok;

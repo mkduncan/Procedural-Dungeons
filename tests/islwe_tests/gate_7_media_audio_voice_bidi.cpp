@@ -1455,10 +1455,41 @@ void gate_7_media_audio_klatt_bidi() {
         runtime::InfiniteWorldStreamer streamer(seed128_from_u64(0x1517E2026ull, 42ull), 1u, 128u, 256u);
         streamer.reset_template_instance_counts();
 
-        // Build landmark 3x3x3 neighborhood covering AncientDungeon, SubterraneanSettlement, DelverMine, CrystalRift,
-        // FloodedGrotto
-        const std::array<ChunkCoord3D, 7> kLandmarks = {
-            {{0, 0, 0}, {0, 0, -1}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {-1, 0, 0}, {0, -1, 0}}};
+        // Scan causally across archetypes so all 27 canonical recipes & 7 NHPP ambience families are exercised
+        std::vector<ChunkCoord3D> kLandmarks;
+        std::set<ChunkCoord3D> seen_lm;
+        auto add_causal_match = [&](auto&& pred) {
+            for (int r = 0; r <= 6; ++r) {
+                for (std::int64_t dy = -3; dy <= 2; ++dy) {
+                    for (std::int64_t dz = -r; dz <= r; ++dz) {
+                        for (std::int64_t dx = -r; dx <= r; ++dx) {
+                            const ChunkCoord3D c{dx, dy, dz};
+                            const auto p = streamer.ensure_plan(c.x, c.y, c.z);
+                            if (p && pred(*p)) {
+                                if (seen_lm.insert(c).second) kLandmarks.push_back(c);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::AncientDungeon; });
+        add_causal_match([](const auto& p) { return p.has_portcullis_gate; });
+        add_causal_match([](const auto& p) {
+            return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water;
+        });
+        add_causal_match([](const auto& p) {
+            return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && !p.has_water;
+        });
+        add_causal_match(
+            [](const auto& p) { return p.archetype == runtime::ChunkArchetype::DelverMine && p.portal_down; });
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::CrystalRift; });
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::FloodedGrotto; });
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::NaturalCavern; });
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::AbyssalVentChamber; });
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::SeleniteGeode; });
+        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::LavaTubeGallery; });
         std::uint32_t combined_mask = 0u;
         std::uint8_t combined_amb_mask = 0u;
         for (const auto& c : kLandmarks) {
@@ -1466,18 +1497,21 @@ void gate_7_media_audio_klatt_bidi() {
             const auto mesh = streamer.build_chunk_mesh(c.x, c.y, c.z, 0u);
             combined_mask |= mesh.template_mask;
             runtime::LocalEnvironmentSample sim_env{};
-            sim_env.safety_factor = (c.x == 1) ? 1.4f : 2.3f;
-            sim_env.radiant_heat_kw = (c.z == 1) ? 0.8f : 0.1f;
-            sim_env.near_waterfall = (c.y < 0);
+            sim_env.safety_factor = (p->archetype == runtime::ChunkArchetype::DelverMine) ? 1.4f : 2.3f;
+            sim_env.radiant_heat_kw = (p->archetype == runtime::ChunkArchetype::SubterraneanSettlement ||
+                                       p->archetype == runtime::ChunkArchetype::AbyssalVentChamber ||
+                                       p->archetype == runtime::ChunkArchetype::LavaTubeGallery)
+                                          ? 0.8f
+                                          : 0.1f;
+            sim_env.near_waterfall = (p->has_water && (p->coord.y < 0 || p->portal_down));
             combined_amb_mask |= runtime::select_active_ambience_mask(*p, sim_env);
         }
-        // Build live scene around (0,0,0), (0,0,-1), (0,0,1), (1,0,0), (0,-1,0) with viewmodel to instance all dynamic
-        // recipes
+        // Build live scene around collected archetype chunks with viewmodel to instance all dynamic recipes
         runtime::FpsControllerState vm{};
         std::vector<render::GpuPresentationVertex> rv;
         std::vector<std::uint32_t> ri;
         render::SceneLightsUbo rl{};
-        for (const auto& c : std::array<ChunkCoord3D, 5>{{{0, 0, 0}, {0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {0, -1, 0}}}) {
+        for (const auto& c : kLandmarks) {
             float lx = 16.384f, ly = 12.0f, lz = 16.384f;
             streamer.teleport_to_chunk(c.x, c.y, c.z, lx, ly, lz, false);
             streamer.build_render_scene(1.25f, lx, ly, lz, 0.0f, 0.0f, 0.0f, 0.0f, rv, ri, rl, nullptr, nullptr, &vm,
@@ -1495,17 +1529,25 @@ void gate_7_media_audio_klatt_bidi() {
                   "Not all 7 NHPP ambience families were selected across game biomes! mask=" +
                       std::to_string(combined_amb_mask));
 
-        // Portal diffraction test: (a) source across (0,0,-1) closed portcullis vs open, (b) source around multi-chunk
+        // Portal diffraction test: (a) source across closed portcullis vs open, (b) source around multi-chunk
         // bend (AP6-D26)
+        ChunkCoord3D c_gate{0, 0, -1};
+        for (const auto& c : kLandmarks) {
+            const auto p = streamer.ensure_plan(c.x, c.y, c.z);
+            if (p && p->has_portcullis_gate) {
+                c_gate = c;
+                break;
+            }
+        }
         float px = 16.384f, py = 12.2f, pz = 16.384f;
-        streamer.teleport_to_chunk(0, 0, -1, px, py, pz, false);
-        streamer.set_portcullis_open_state({0, 0, -1}, false);
-        const Vec3Mm behind_gate = {16384LL, 12200LL,
-                                    -1LL * kChunkExtentMm + 1200LL}; // North side of (0,0,-1) portcullis
+        streamer.teleport_to_chunk(c_gate.x, c_gate.y, c_gate.z, px, py, pz, false);
+        streamer.set_portcullis_open_state(c_gate, false);
+        const Vec3Mm behind_gate = {c_gate.x * kChunkExtentMm + 16384LL, c_gate.y * kChunkExtentMm + 12200LL,
+                                    c_gate.z * kChunkExtentMm + 1200LL}; // North side of portcullis gate
         const auto ap_closed = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, behind_gate);
         const auto diff_closed = audio::compute_portal_diffraction(76.0f, ap_closed.path_distance_m,
                                                                    ap_closed.portal_bends, ap_closed.closed_doors);
-        streamer.set_portcullis_open_state({0, 0, -1}, true);
+        streamer.set_portcullis_open_state(c_gate, true);
         const auto ap_open = streamer.estimate_portal_acoustic_path(px, py, pz, 0.0f, behind_gate);
         const auto diff_open = audio::compute_portal_diffraction(76.0f, ap_open.path_distance_m, ap_open.portal_bends,
                                                                  ap_open.closed_doors);

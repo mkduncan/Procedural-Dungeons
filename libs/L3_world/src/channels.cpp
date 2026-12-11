@@ -642,6 +642,25 @@ Blake3Hash World::compute_authoritative_hash() const {
             append_i64_le(buf, sp.ceil_y_mm);
         }
     }
+    {
+        std::size_t compacted_chunks = 0u;
+        for (const auto& [cc, vol] : V.chunks) {
+            (void)cc;
+            if (vol && vol->compaction_count() > 0u) ++compacted_chunks;
+        }
+        if (compacted_chunks > 0u) {
+            append_u32_le(buf, 0x53424B33u); // "SBK3"
+            append_u64_le(buf, compacted_chunks);
+            for (const auto& [cc, vol] : V.chunks) {
+                if (!vol || vol->compaction_count() == 0u) continue;
+                append_i64_le(buf, cc.x);
+                append_i64_le(buf, cc.y);
+                append_i64_le(buf, cc.z);
+                const Blake3Hash bh = vol->compute_compacted_hash();
+                buf.insert(buf.end(), bh.begin(), bh.end());
+            }
+        }
+    }
 
     // A (Anchors)
     append_u64_le(buf, A.anchors.size());

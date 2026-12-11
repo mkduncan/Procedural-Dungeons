@@ -74,6 +74,13 @@ public:
     explicit StreamDirector(std::size_t max_meshes = kMaxCachedChunkMeshes,
                             std::size_t max_plans = kMaxCachedChunkPlans);
 
+    void set_budgets(std::size_t max_meshes, std::size_t max_plans) noexcept {
+        max_meshes_ = max_meshes;
+        max_plans_ = max_plans;
+    }
+    [[nodiscard]] std::size_t max_meshes() const noexcept { return max_meshes_; }
+    [[nodiscard]] std::size_t max_plans() const noexcept { return max_plans_; }
+
     void begin_frame(std::uint64_t frame_index) noexcept { frame_ = frame_index; }
     void request(const StreamItemKey& key, bool pin = false);
     void set_pinned(const StreamItemKey& key, bool pin);

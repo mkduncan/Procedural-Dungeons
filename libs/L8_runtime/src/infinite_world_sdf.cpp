@@ -67,14 +67,36 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm) {
     const std::int64_t cy = floor_div(global_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(global_mm.z, kChunkExtentMm);
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
-    double d_mm = eval_world_sdf_mm_exact(global_mm, nb);
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
-        const Vec3Mm loc{floor_mod(global_mm.x, kChunkExtentMm), floor_mod(global_mm.y, kChunkExtentMm),
-                         floor_mod(global_mm.z, kChunkExtentMm)};
-        const std::int64_t mod_mm = it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm)));
-        d_mm = static_cast<double>(mod_mm);
+    std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
+            chunk_edit = it->second;
+        }
     }
+    SdfEditEvalHook edit_hook{};
+    struct SingleEditCtx {
+        const geometry::SparseChunkVolume* vol;
+        std::int64_t cx, cy, cz;
+    } edit_ctx{chunk_edit.get(), cx, cy, cz};
+    if (chunk_edit) {
+        edit_hook.ctx = &edit_ctx;
+        edit_hook.fn = [](void* ctx, Vec3Mm p_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept -> bool {
+            const auto* ec = static_cast<const SingleEditCtx*>(ctx);
+            const std::int64_t px = floor_div(p_mm.x, kChunkExtentMm);
+            const std::int64_t py = floor_div(p_mm.y, kChunkExtentMm);
+            const std::int64_t pz = floor_div(p_mm.z, kChunkExtentMm);
+            if (px != ec->cx || py != ec->cy || pz != ec->cz) return false;
+            const Vec3Mm loc{floor_mod(p_mm.x, kChunkExtentMm), floor_mod(p_mm.y, kChunkExtentMm),
+                             floor_mod(p_mm.z, kChunkExtentMm)};
+            const std::int64_t sampled = ec->vol->sample_mm(loc, base_mm);
+            if (sampled == base_mm) return false;
+            *out_mm = sampled;
+            return true;
+        };
+    }
+    const double d_mm =
+        ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, global_mm, nb, nullptr, edit_hook);
     return static_cast<float>(d_mm * 0.001);
 }
 
@@ -98,8 +120,36 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
     const std::int64_t cz = floor_div(g_mm.z, kChunkExtentMm);
 
     const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
+    std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
+            chunk_edit = it->second;
+        }
+    }
+    SdfEditEvalHook edit_hook{};
+    struct CollEditCtx {
+        const geometry::SparseChunkVolume* vol;
+        std::int64_t cx, cy, cz;
+    } edit_ctx{chunk_edit.get(), cx, cy, cz};
+    if (chunk_edit) {
+        edit_hook.ctx = &edit_ctx;
+        edit_hook.fn = [](void* ctx, Vec3Mm p_mm, std::int64_t base_mm, std::int64_t* out_mm) noexcept -> bool {
+            const auto* ec = static_cast<const CollEditCtx*>(ctx);
+            const std::int64_t px = floor_div(p_mm.x, kChunkExtentMm);
+            const std::int64_t py = floor_div(p_mm.y, kChunkExtentMm);
+            const std::int64_t pz = floor_div(p_mm.z, kChunkExtentMm);
+            if (px != ec->cx || py != ec->cy || pz != ec->cz) return false;
+            const Vec3Mm loc{floor_mod(p_mm.x, kChunkExtentMm), floor_mod(p_mm.y, kChunkExtentMm),
+                             floor_mod(p_mm.z, kChunkExtentMm)};
+            const std::int64_t sampled = ec->vol->sample_mm(loc, base_mm);
+            if (sampled == base_mm) return false;
+            *out_mm = sampled;
+            return true;
+        };
+    }
     std::uint16_t best_mat = 0u;
-    double d_mm = eval_world_sdf_mm_exact(g_mm, nb, &best_mat);
+    double d_mm = ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, g_mm, nb, &best_mat, edit_hook);
 
     auto eval_box_mm_d = [](double px, double py, double pz, double cx_m, double cy_m, double cz_m, double hx,
                             double hy, double hz) noexcept -> double {
@@ -113,11 +163,6 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
     bool near_climb = false;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (auto it = sparse_edits_.find(ChunkCoord3D{cx, cy, cz}); it != sparse_edits_.end()) {
-            const Vec3Mm loc{floor_mod(g_mm.x, kChunkExtentMm), floor_mod(g_mm.y, kChunkExtentMm),
-                             floor_mod(g_mm.z, kChunkExtentMm)};
-            d_mm = static_cast<double>(it->second->sample_mm(loc, static_cast<std::int64_t>(std::llround(d_mm))));
-        }
 
         // Union solid 3D props, columns, timbers, closed gates & ladders in exact integer mm + binary64 (§2.1, AP1-B6)
         for (const auto& plan_ptr : nb) {

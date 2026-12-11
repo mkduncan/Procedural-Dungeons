@@ -528,7 +528,7 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
     case SdfNodeKind::Capsule:
     case SdfNodeKind::Torus:
     case SdfNodeKind::HexPrism: {
-        if (!n.has_bounds) return -kSdfBackgroundSolidMm;
+        if (!n.has_bounds) return -1'000'000'000'000LL;
         const std::int64_t ext = fast_aabb_dist_mm(n.bounds, p);
         if (ext > 0LL) return ext;
         const std::int64_t min_face = std::min({p.x - n.bounds.min.x, n.bounds.max.x - p.x, p.y - n.bounds.min.y,
@@ -538,14 +538,13 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
     case SdfNodeKind::Ellipsoid:
     case SdfNodeKind::Sweep:
     case SdfNodeKind::Union:
-    case SdfNodeKind::Subtract:
     case SdfNodeKind::SmoothMin:
     case SdfNodeKind::Warp: {
         if (!n.has_bounds) {
             if (n.kind == SdfNodeKind::Union) {
                 return std::min(node_lower_bound_mm(n.child_a, p), node_lower_bound_mm(n.child_b, p));
             }
-            return -kSdfBackgroundSolidMm;
+            return -1'000'000'000'000LL;
         }
         const std::int64_t d_box = fast_aabb_dist_mm(n.bounds, p);
         if (d_box == 0LL) {
@@ -559,6 +558,8 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
         const std::int64_t scaled = (n.lb_scale_q16 == 65536) ? d_box : math::mul_q16(d_box, n.lb_scale_q16);
         return scaled + n.lb_bias_mm;
     }
+    case SdfNodeKind::Subtract:
+        return node_lower_bound_mm(n.child_a, p);
     case SdfNodeKind::Intersect:
     case SdfNodeKind::SmoothMax: {
         // Exact O(1) lower bound for scoped-floor Intersect(shell, Plane)
@@ -571,11 +572,12 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
     case SdfNodeKind::ChamferMin: {
         const std::int64_t lba = node_lower_bound_mm(n.child_a, p);
         const std::int64_t lbb = node_lower_bound_mm(n.child_b, p);
+        if (lba <= -100'000'000'000LL || lbb <= -100'000'000'000LL) return -1'000'000'000'000LL;
         const std::int64_t ch = math::mul_q16(lba + lbb - n.p0_mm, 46341LL);
         return std::min({lba, lbb, ch}) - 1LL;
     }
     }
-    return -kSdfBackgroundSolidMm;
+    return -1'000'000'000'000LL;
 }
 
 std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper_bound_mm,
@@ -888,32 +890,105 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
     }
 
     case SdfNodeKind::Subtract: {
+        const std::int64_t lb_a = node_lower_bound_mm(n.child_a, p);
+        if (lb_a >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return lb_a;
+        }
         const std::int64_t da = eval_node(n.child_a, p, upper_bound_mm, warp_key, pruned_count);
-        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        if (da >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return da;
+        }
+        const std::int64_t lb_b = node_lower_bound_mm(n.child_b, p);
+        const std::int64_t neg_da = (da <= -1'000'000'000'000LL) ? 1'000'000'000'000LL : -da;
+        if (lb_b >= neg_da) {
+            if (pruned_count) ++(*pruned_count);
+            return da;
+        }
+        const std::int64_t db = eval_node(n.child_b, p, neg_da, warp_key, pruned_count);
         return std::max(da, -db);
     }
 
     case SdfNodeKind::SmoothMin: {
-        const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
-        // Conservative pruning for SmoothMin: if lb_b >= da + k, smooth_min(da, db, k) == da identically
-        const std::int64_t lb_b = node_lower_bound_mm(n.child_b, p);
-        if (lb_b >= da + n.p0_mm) {
+        const std::int64_t lb_node = node_lower_bound_mm(id, p);
+        if (lb_node >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return lb_node;
+        }
+        NodeId first = n.child_a;
+        NodeId second = n.child_b;
+        std::int64_t lb_first = node_lower_bound_mm(first, p);
+        std::int64_t lb_second = node_lower_bound_mm(second, p);
+        if (lb_second < lb_first) {
+            std::swap(first, second);
+            std::swap(lb_first, lb_second);
+        }
+        const std::int64_t da = eval_node(first, p, 1'000'000'000'000LL, warp_key, pruned_count);
+        // Conservative pruning for SmoothMin: if lb_second >= da + k, smooth_min(da, db, k) == da identically
+        if (lb_second >= da + n.p0_mm) {
             if (pruned_count) ++(*pruned_count);
             return da;
         }
-        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t second_ub =
+            (da >= 900'000'000'000LL) ? 1'000'000'000'000LL : std::min<std::int64_t>(1'000'000'000'000LL, da + n.p0_mm);
+        const std::int64_t db = eval_node(second, p, second_ub, warp_key, pruned_count);
         return smooth_min_mm(da, db, n.p0_mm);
     }
 
     case SdfNodeKind::SmoothMax: {
-        const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
-        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        std::int64_t lb_a = node_lower_bound_mm(n.child_a, p);
+        std::int64_t lb_b = node_lower_bound_mm(n.child_b, p);
+        if (lb_a >= upper_bound_mm || lb_b >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return std::max(lb_a, lb_b);
+        }
+        NodeId first = n.child_a;
+        NodeId second = n.child_b;
+        if (lb_b > lb_a) {
+            std::swap(first, second);
+        }
+        const std::int64_t da = eval_node(first, p, upper_bound_mm, warp_key, pruned_count);
+        if (da >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return da;
+        }
+        const std::int64_t db = eval_node(second, p, upper_bound_mm, warp_key, pruned_count);
         return smooth_max_mm(da, db, n.p0_mm);
     }
 
     case SdfNodeKind::ChamferMin: {
-        const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
-        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        std::int64_t lb_a = node_lower_bound_mm(n.child_a, p);
+        std::int64_t lb_b = node_lower_bound_mm(n.child_b, p);
+        const std::int64_t lb_ch = (lb_a <= -100'000'000'000LL || lb_b <= -100'000'000'000LL)
+                                       ? -1'000'000'000'000LL
+                                       : (math::mul_q16(lb_a + lb_b - n.p0_mm, 46341LL) - 1LL);
+        const std::int64_t lb_node = std::min({lb_a, lb_b, lb_ch});
+        if (lb_node >= upper_bound_mm) {
+            if (pruned_count) ++(*pruned_count);
+            return lb_node;
+        }
+        NodeId first = n.child_a;
+        NodeId second = n.child_b;
+        std::int64_t lb_first = lb_a;
+        std::int64_t lb_second = lb_b;
+        if (lb_second < lb_first) {
+            std::swap(first, second);
+            std::swap(lb_first, lb_second);
+        }
+        const std::int64_t da = eval_node(first, p, 1'000'000'000'000LL, warp_key, pruned_count);
+        if (da > -100'000'000'000LL && lb_second > -100'000'000'000LL) {
+            const std::int64_t ch_lb = math::mul_q16(da + lb_second - n.p0_mm, 46341LL);
+            if (lb_second >= da && ch_lb >= da) {
+                if (pruned_count) ++(*pruned_count);
+                return da;
+            }
+            if (da >= upper_bound_mm && lb_second >= upper_bound_mm && ch_lb >= upper_bound_mm) {
+                if (pruned_count) ++(*pruned_count);
+                return std::min({da, lb_second, ch_lb});
+            }
+        }
+        const std::int64_t db = eval_node(second, p, 1'000'000'000'000LL, warp_key, pruned_count);
         // min(min(a,b), (a + b - k) * sqrt(1/2)) where sqrt(0.5) * 65536 = 46341
         const std::int64_t chamfer = math::mul_q16(da + db - n.p0_mm, 46341LL);
         return std::min({da, db, chamfer});
@@ -980,7 +1055,7 @@ std::int64_t SdfGraph::lipschitz_bound_q16(NodeId root) const noexcept {
 }
 
 std::int64_t SdfGraph::lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
-    if (id == kInvalidNode || id >= nodes_.size()) return -kSdfBackgroundSolidMm;
+    if (id == kInvalidNode || id >= nodes_.size()) return -1'000'000'000'000LL;
     return node_lower_bound_mm(id, p);
 }
 

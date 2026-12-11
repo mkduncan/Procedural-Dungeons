@@ -2,6 +2,9 @@
 #include "islwe/config/config.hpp"
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/mesh_verifier.hpp"
+#include "islwe/geometry/sdf_graph.hpp"
+#include "islwe/geometry/surface_nets.hpp"
 #include "islwe/persistence/lz_block.hpp"
 #include "islwe/release_support/release_support.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -692,10 +695,23 @@ JsonValue run_conformance_audit() {
     }
     const bool single_custodian = simulation::verify_single_custodian_artifacts(w);
 
+    // UNI-MESH-001..004 HeroLOD (256 mm) closed SdfGraph enclosure audit (§7.2 #4)
+    geometry::SdfGraph hero_g;
+    const auto hero_root = hero_g.add_hex_prism(Vec3Mm{4096, 4096, 4096}, 2000, 1800);
+    auto hero_field = [&](Vec3Mm p) -> float { return static_cast<float>(hero_g.evaluate_mm(hero_root, p)) * 0.001f; };
+    const AabbMm hero_dom{Vec3Mm{0, 0, 0}, Vec3Mm{8192, 8192, 8192}};
+    const auto hero_mesh = geometry::extract_hero_lod_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 32, hero_field);
+    auto hero_rep = geometry::verify_mesh_manifold_and_enclosure(hero_mesh, hero_dom, {}, false);
+    geometry::verify_conservative_voxel_enclosure(hero_dom, 256LL, hero_field, Vec3Mm{4096, 4096, 4096}, {}, false,
+                                                  hero_rep);
+    const bool hero_lod_audit_ok = !hero_mesh.vertices.empty() && hero_rep.ok() && hero_rep.open_boundary_edges == 0u;
+
     JsonValue j = JsonValue::object();
-    j["ok"] = all_recipes_balanced && single_custodian;
+    j["ok"] = all_recipes_balanced && single_custodian && hero_lod_audit_ok;
     j["recipes_gram_balanced"] = all_recipes_balanced;
     j["single_custodian_artifacts"] = single_custodian;
+    j["hero_lod_audit_ok"] = hero_lod_audit_ok;
+    j["hero_lod_verts"] = static_cast<std::int64_t>(hero_mesh.vertices.size());
     j["authoritative_hash"] = hex_encode(w.compute_authoritative_hash());
     return j;
 }

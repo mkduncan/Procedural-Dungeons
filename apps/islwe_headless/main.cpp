@@ -4,6 +4,7 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/math/fixed_point.hpp"
@@ -399,7 +400,24 @@ int main(int argc, char** argv) try {
 
     if (cmd == "audit") {
         JsonValue out = tools::run_conformance_audit();
+        runtime::InfiniteWorldStreamer streamer(seed, 1u);
+        const auto lod0_raw = streamer.extract_chunk_raw_surface(ChunkCoord3D{0, 0, 0}, 0u);
+        const AabbMm chunk_dom{Vec3Mm{0, 0, 0}, Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}};
+        const auto lod0_rep = geometry::verify_mesh_manifold_and_enclosure(lod0_raw, chunk_dom, {}, true);
+        const auto hero_world =
+            streamer.extract_hero_lod_region(ChunkCoord3D{0, 0, 0}, Vec3Mm{12'288, 9'216, 12'288}, 32);
+        const AabbMm hero_dom{Vec3Mm{0, 0, 0}, Vec3Mm{32 * geometry::kHeroLodCellMm, 32 * geometry::kHeroLodCellMm,
+                                                      32 * geometry::kHeroLodCellMm}};
+        const auto hero_world_rep = geometry::verify_mesh_manifold_and_enclosure(hero_world, hero_dom, {}, true);
+        const bool world_lod0_ok = !lod0_raw.vertices.empty() && lod0_rep.ok();
+        const bool world_hero_ok = hero_world_rep.ok();
         out["command"] = "audit";
+        out["world_lod0_mesh_ok"] = world_lod0_ok;
+        out["world_lod0_non_manifold_edges"] = static_cast<std::int64_t>(lod0_rep.non_manifold_edges);
+        out["world_lod0_self_intersections"] = static_cast<std::int64_t>(lod0_rep.self_intersecting_pairs);
+        out["world_hero_lod_ok"] = world_hero_ok;
+        out["world_hero_lod_verts"] = static_cast<std::int64_t>(hero_world.vertices.size());
+        out["ok"] = out["ok"].as_bool() && world_lod0_ok && world_hero_ok;
         std::cout << out.to_canonical_json() << "\n";
         return out["ok"].as_bool() ? 0 : 1;
     }
