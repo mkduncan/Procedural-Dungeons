@@ -460,11 +460,13 @@ struct FpsControllerState {
     float stamina{100.0f};
     float breath_o2_s{45.0f};
     float lamp_oil{100.0f};
-    // Authoritative core body temperature (micro-°C; 37000000 nominal, <35000000 chill, <33000000 hypothermia)
-    std::int32_t body_temp_uC{37'000'000};
-    float body_temp_c{37.0f};   // Presentation mirror derived from body_temp_uC
-    float wetness{0.0f};        // [0.100%] clothing water saturation
-    float lantern_sway_x{0.0f}; // 2nd-order handheld lantern pendulum state
+    // Authoritative core body temperature in integer mK + sub-mK uK remainder (§1.2, §12.1)
+    // 310,150 mK (37.0 C) nominal, <308,150 mK (35.0 C) chill, <306,150 mK (33.0 C) hypothermia
+    std::int32_t body_temp_mK{310'150};
+    std::int32_t body_temp_rem_uK{0}; // Sub-milliKelvin remainder [0, 999] uK
+    float body_temp_c{37.0f};         // Presentation mirror derived from body_temp_mK
+    float wetness{0.0f};              // [0.100%] clothing water saturation
+    float lantern_sway_x{0.0f};       // 2nd-order handheld lantern pendulum state
     float lantern_sway_vx{0.0f};
     float lantern_sway_y{0.0f};
     float lantern_sway_vy{0.0f};

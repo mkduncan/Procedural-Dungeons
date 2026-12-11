@@ -24,43 +24,6 @@ namespace islwe::render {
 [[nodiscard]] std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, float lz, float zn,
                                                          float zf) noexcept;
 
-// Pure-CPU testable Vulkan helper functions (memory type selection, resize & screenshot guards)
-struct MemoryTypeProbe {
-    std::uint32_t property_flags{0};
-};
-[[nodiscard]] inline std::uint32_t find_memory_type_host(const MemoryTypeProbe* types, std::uint32_t type_count,
-                                                         std::uint32_t type_bits,
-                                                         std::uint32_t required_flags) noexcept {
-    if (!types) return 0xFFFFFFFFu;
-    const std::uint32_t lim = (type_count < 32u) ? type_count : 32u;
-    for (std::uint32_t i = 0; i < lim; ++i) {
-        if (((type_bits >> i) & 1u) != 0u && (types[i].property_flags & required_flags) == required_flags) {
-            return i;
-        }
-    }
-    return 0xFFFFFFFFu;
-}
-[[nodiscard]] inline Status validate_resize_extent(std::uint32_t width, std::uint32_t height) noexcept {
-    if (width == 0u || height == 0u) {
-        return Status{StatusCode::Unavailable, "window minimized (zero extent)"};
-    }
-    return kStatusOk;
-}
-[[nodiscard]] inline Status validate_screenshot_readback(bool supports_transfer_src, std::uint32_t vk_format) noexcept {
-    if (!supports_transfer_src) {
-        return Status{StatusCode::Unsupported, "render target does not support VK_IMAGE_USAGE_TRANSFER_SRC_BIT"};
-    }
-    switch (vk_format) {
-    case 37u: // VK_FORMAT_R8G8B8A8_UNORM
-    case 43u: // VK_FORMAT_R8G8B8A8_SRGB
-    case 44u: // VK_FORMAT_B8G8R8A8_UNORM
-    case 50u: // VK_FORMAT_B8G8R8A8_SRGB
-        return kStatusOk;
-    default:
-        return Status{StatusCode::Unsupported, "unsupported render target format for 24-bit BMP readback"};
-    }
-}
-
 // Shipping 2D HUD Canvas builder (used by both islwe_game and showcase/editor)
 class HudCanvas {
 public:

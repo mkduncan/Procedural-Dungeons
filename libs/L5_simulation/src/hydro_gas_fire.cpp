@@ -412,6 +412,7 @@ Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid, int cell_x
 }
 
 void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.surge_grids.empty()) return;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
 

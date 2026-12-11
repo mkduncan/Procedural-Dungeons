@@ -5,11 +5,16 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build ISLWE and vendored Ring-1 libraries statically (§1.4)" FORCE)
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 option(ISLWE_HEADLESS_ONLY "Build only headless libraries, CLI tools, and Gates 1-7 (no Vulkan or GUI)" OFF)
 option(ISLWE_SANITIZE "Enable AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) or ASan (MSVC)" OFF)
 option(ISLWE_ENABLE_GPU_TESTS "Register Gate 8 (live Vulkan GPU rendering test) in CTest" ON)
 option(ISLWE_BUILD_FUZZERS "Build libFuzzer targets under tests/fuzz/ (requires Clang with libFuzzer)" OFF)
+option(ISLWE_REQUIRE_PINNED_SHADER_COMPILER "Fail configure unless the pinned offline SPIR-V compiler version is present (§2.3.1)" OFF)
 
 if(ISLWE_HEADLESS_ONLY)
     set(ISLWE_ENABLE_GPU_TESTS OFF CACHE BOOL "" FORCE)
@@ -47,7 +52,7 @@ if(MSVC)
     set(CMAKE_C_FLAGS_DEBUG "/Od /Zi" CACHE STRING "" FORCE)
     set(CMAKE_C_FLAGS_DEV "/Od /Zi" CACHE STRING "" FORCE)
     set(CMAKE_C_FLAGS_RELEASE "/O2 /DNDEBUG" CACHE STRING "" FORCE)
-    set(CMAKE_C_FLAGS_DETERMINISM "/O2 /DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DETERMINISM "/O2 /DNDEBUG /WX" CACHE STRING "" FORCE)
     set(CMAKE_C_FLAGS_SANITIZE "/O1 /Zi" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEBUG "/DEBUG" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEV "/DEBUG" CACHE STRING "" FORCE)
@@ -72,7 +77,7 @@ else()
     set(CMAKE_C_FLAGS_DEBUG "-O0 -g" CACHE STRING "" FORCE)
     set(CMAKE_C_FLAGS_DEV "-O0 -g" CACHE STRING "" FORCE)
     set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG" CACHE STRING "" FORCE)
-    set(CMAKE_C_FLAGS_DETERMINISM "-O2 -DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DETERMINISM "-O2 -DNDEBUG -Werror" CACHE STRING "" FORCE)
     set(CMAKE_C_FLAGS_SANITIZE "-O1 -g" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEBUG "" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_DEV "" CACHE STRING "" FORCE)
@@ -149,6 +154,7 @@ add_subdirectory(third_party)
 
 # Layer 0
 add_subdirectory(libs/L0_core)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateLookupTables.cmake")
 
 # Layer 1
 add_subdirectory(libs/L1_math)
@@ -174,6 +180,12 @@ endforeach()
 foreach(_mod IN ITEMS L6_audio L6_text L6_platform L6_release_support)
     add_subdirectory("libs/${_mod}")
 endforeach()
+
+# Pure-CPU Render Types Interface (shared by headless L8_runtime and Vulkan L7_render_vk; §2.2)
+add_library(islwe_render_types INTERFACE)
+add_library(ISLWE::render_types ALIAS islwe_render_types)
+target_include_directories(islwe_render_types INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/libs/L7_render_vk/types_include")
+target_link_libraries(islwe_render_types INTERFACE ISLWE::core)
 
 # Layer 7 (Renderer & Tools Common — depend strictly on Layers 0..6)
 if(NOT ISLWE_HEADLESS_ONLY)
@@ -203,3 +215,32 @@ endif()
 
 # Configure-time strict layering & isolation check
 islwe_verify_target_layering()
+
+# Emit configure-time provenance manifest build_manifest.json (§2.3.1)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(_islwe_manifest_cfg "${CMAKE_BUILD_TYPE}")
+if(NOT _islwe_manifest_cfg)
+    set(_islwe_manifest_cfg "MultiConfig")
+endif()
+set(_islwe_hl_flag "")
+if(ISLWE_HEADLESS_ONLY)
+    set(_islwe_hl_flag "--headless-only")
+endif()
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/scripts/generate_build_manifest.py"
+        --repo-root "${CMAKE_SOURCE_DIR}"
+        --out "${CMAKE_BINARY_DIR}/build_manifest.json"
+        --engine-version "${PROJECT_VERSION}"
+        --build-config "${_islwe_manifest_cfg}"
+        --compiler-id "${CMAKE_CXX_COMPILER_ID}"
+        --compiler-version "${CMAKE_CXX_COMPILER_VERSION}"
+        --target-arch "${CMAKE_SYSTEM_PROCESSOR}"
+        --shader-compiler-name "${ISLWE_SPIRV_COMPILER_NAME}"
+        --shader-compiler-version "${ISLWE_SPIRV_COMPILER_VERSION}"
+        ${_islwe_hl_flag}
+    RESULT_VARIABLE _islwe_manifest_rc
+    ERROR_VARIABLE _islwe_manifest_err
+)
+if(NOT _islwe_manifest_rc EQUAL 0)
+    message(FATAL_ERROR "Failed to generate build_manifest.json: ${_islwe_manifest_err}")
+endif()

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 CPP_EXTS = {".cpp", ".hpp", ".h"}
-ALLOWED_ROOTS = ("libs/", "apps/", "tests/")
+ALLOWED_ROOTS = ("libs/", "apps/", "tests/", "tools/")
 # Verbatim specification headers checked byte-for-byte by scripts/sync_spec.py
 VERBATIM_EXCLUDED = {"libs/L0_core/include/islwe/core/upg_backend_v1.h"}
 

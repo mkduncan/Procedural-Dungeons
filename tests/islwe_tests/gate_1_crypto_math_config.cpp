@@ -2,6 +2,7 @@
 
 #include "infinite_world.hpp"
 
+#include "islwe/audio/audio_engine.hpp"
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
 #include "islwe/core/crypto.hpp"
@@ -12,15 +13,21 @@
 #include "islwe/math/fixed_point.hpp"
 #include "islwe/math/noise.hpp"
 #include "islwe/math/predicates.hpp"
+#include "islwe/release_support/release_support.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/tables/blue_noise_64.hpp"
+#include "islwe/tables/mc_dc_tables.hpp"
 #include "islwe/tools/tools_common.hpp"
 #include "islwe/world/channels.hpp"
 
 #include <atomic>
+#include <bit>
 #include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -646,22 +653,29 @@ void gate_1_crypto_math_config() {
                       "grad_noise3_q16 analytical derivatives diverged from finite difference");
         }
 
-        // AP1-E12: ScopedDeterministicFp control-word override & restoration
+        // AP1-E12: ScopedDeterministicFp control-word override & restoration (incl. MXCSR FTZ bit 15 + DAZ bit 6)
         {
             const int orig_round = std::fegetround();
             (void)std::fesetround(FE_UPWARD);
+            CHECK(!is_deterministic_fp_env_active());
 #if defined(_M_X64) || defined(__x86_64__)
             const unsigned int orig_mxcsr = _mm_getcsr();
-            _mm_setcsr(orig_mxcsr | (1u << 15)); // Enable FTZ
+            _mm_setcsr(orig_mxcsr | (1u << 15) | (1u << 6)); // Enable both FTZ(15) and DAZ(6)
+            CHECK(!is_deterministic_fp_env_active());
 #elif defined(__aarch64__)
             std::uint64_t orig_fpcr = 0;
             __asm__ volatile("mrs %0, fpcr" : "=r"(orig_fpcr));
             const std::uint64_t fz_fpcr = orig_fpcr | (1ull << 24); // Enable FZ
             __asm__ volatile("msr fpcr, %0" ::"r"(fz_fpcr));
+            CHECK(!is_deterministic_fp_env_active());
 #endif
             {
                 ScopedDeterministicFp guard;
                 CHECK(std::fegetround() == FE_TONEAREST);
+                CHECK(is_deterministic_fp_env_active());
+                volatile float subnormal_in = 1e-40f;
+                volatile float subnormal_out = subnormal_in * 1.0f;
+                CHECK_MSG(subnormal_out > 0.0f, "ScopedDeterministicFp must preserve IEEE subnormals (no FTZ/DAZ)");
 #if defined(_M_X64) || defined(__x86_64__)
                 CHECK((_mm_getcsr() & ((1u << 15) | (1u << 6))) == 0u);
 #elif defined(__aarch64__)
@@ -672,7 +686,7 @@ void gate_1_crypto_math_config() {
             }
             CHECK(std::fegetround() == FE_UPWARD);
 #if defined(_M_X64) || defined(__x86_64__)
-            CHECK((_mm_getcsr() & (1u << 15)) != 0u);
+            CHECK((_mm_getcsr() & ((1u << 15) | (1u << 6))) == ((1u << 15) | (1u << 6)));
             _mm_setcsr(orig_mxcsr);
 #elif defined(__aarch64__)
             std::uint64_t after_fpcr = 0;
@@ -801,6 +815,108 @@ void gate_1_crypto_math_config() {
                 32u, [](std::size_t i) -> std::int64_t { return static_cast<std::int64_t>(i * i + 3u); },
                 [&](std::size_t, std::int64_t v) { out_4.push_back(v); });
             CHECK(out_1.size() == 32u && out_1 == out_4);
+
+            // 1.16 Part 1-2 Conformance: MaturityStage, SpecAmbiguity, DeterminismClass, OperatingProfile,
+            // HardwareTier A0-A4, ISLWE_BUILD_DETERMINISM, & islwe_tablegen MC/DC, blue-noise, 72-dir HRTF (§1-§2,
+            // §15.2.2)
+            static_assert(kCurrentMaturityStage == MaturityStage::SpecificationClosed);
+            CHECK(std::string_view(maturity_stage_name(kCurrentMaturityStage)) == "SpecificationClosed");
+            CHECK(std::string_view(determinism_class_name(DeterminismClass::AuthoritativeBitStable)) ==
+                  "AuthoritativeBitStable");
+            CHECK(std::string_view(operating_profile_name(OperatingProfile::ULive)) == "U-LIVE");
+            CHECK(std::string_view(operating_profile_name(OperatingProfile::ULab)) == "U-LAB");
+            const auto a0 = hardware_tier_budget(HardwareTier::A0);
+            const auto a1 = hardware_tier_budget(HardwareTier::A1);
+            const auto a2 = hardware_tier_budget(HardwareTier::A2);
+            const auto a3 = hardware_tier_budget(HardwareTier::A3);
+            const auto a4 = hardware_tier_budget(HardwareTier::A4);
+            CHECK(a0.output_width == 1280u && a0.output_height == 720u && a0.target_hz == 30u);
+            CHECK(a1.output_width == 1920u && a1.output_height == 1080u && a1.target_hz == 60u && !a1.has_rt_pipeline);
+            CHECK(a2.output_width == 2560u && a2.has_rt_pipeline && a2.has_f3_apic_presentation);
+            CHECK(a3.output_width == 3840u && a3.output_height == 2160u && a3.target_hz == 30u);
+            CHECK(a4.output_width == 3840u && a4.target_hz == 0u);
+
+            const SpecAmbiguity amb{"ISLWE-MONO-SPEC-3.0 (version 3.0.5)",
+                                    "§1.1",
+                                    "Test decision",
+                                    {"Option A", "Option B"},
+                                    {"Hash parity"}};
+            const Error amb_err = make_spec_ambiguity_error(amb);
+            CHECK(amb_err.kind == FailureKind::SpecAmbiguity);
+            const std::string amb_json = spec_ambiguity_to_json(amb).to_canonical_json();
+            CHECK(amb_json.find("\"section_anchor\":\"§1.1\"") != std::string::npos);
+
+            {
+                const auto sb_dir = std::filesystem::temp_directory_path() / "islwe_gate1_support_bundle";
+                std::filesystem::remove_all(sb_dir);
+                release_support::SupportBundleSpec spec_sb{};
+                spec_sb.app_name = "islwe_tests";
+                spec_sb.build_config = "Determinism";
+                spec_sb.diagnostic_note = "gate_1";
+                const auto sb_res = release_support::write_support_bundle(sb_dir, spec_sb);
+                CHECK(sb_res.has_value());
+                if (sb_res) {
+                    std::ifstream ifs(*sb_res, std::ios::binary);
+                    std::string body((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    CHECK(body.find("\"maturity_stage\":\"SpecificationClosed\"") != std::string::npos);
+                    CHECK(body.find("\"spec_version\":\"3.0.5\"") != std::string::npos);
+                    CHECK(release_support::audit_manifest_integrity(*sb_res).ok);
+                }
+                std::filesystem::remove_all(sb_dir);
+            }
+
+            // MC/DC lookup table parity & integrity (§2.3)
+            CHECK(tables::kDcMaskMaySplit[0] == 0u && tables::kDcMaskMaySplit[255] == 0u);
+            CHECK(tables::kDcMaskMaySplit[0b00001001u] == 1u); // Opposite corners checkerboard on z=0 face
+            CHECK(tables::kDcMaskComponentCount[0] == 0u && tables::kDcMaskComponentCount[1] == 1u);
+            bool any_mc_nonzero = false;
+            for (std::uint8_t b : tables::kMcDcTableBlake3)
+                any_mc_nonzero |= (b != 0u);
+            CHECK(any_mc_nonzero);
+
+            // 64-sample Owen-scrambled blue noise & 16x16 tile permutation (§2.3)
+            std::array<bool, 256> seen_rank{};
+            for (std::size_t i = 0; i < 64u; ++i) {
+                CHECK(tables::kOwenSobolBlueNoise64F[i][0] >= 0.0f && tables::kOwenSobolBlueNoise64F[i][0] < 1.0f);
+                CHECK(tables::kOwenSobolBlueNoise64F[i][1] >= 0.0f && tables::kOwenSobolBlueNoise64F[i][1] < 1.0f);
+            }
+            for (std::uint8_t r : tables::kBlueNoiseTile16x16) {
+                CHECK(!seen_rank[r]);
+                seen_rank[r] = true;
+            }
+
+            // §15.2.2 72-direction HRTF FIR table & BLAKE3 digest verification
+            const auto& hrtf = audio::default_hrtf_table();
+            // Right azimuth (+90 deg -> ai=3) on horizon ring (ei=2, -12.5 deg): right ear (ch=1) tau < left ear (ch=0)
+            // tau
+            const std::size_t dir_right = 2u * 12u + 3u;
+            const std::size_t dir_left = 2u * 12u + 9u;
+            CHECK(hrtf.itd_samples[dir_right][1] < hrtf.itd_samples[dir_right][0]);
+            CHECK(std::fabs(hrtf.itd_samples[dir_right][0] - hrtf.itd_samples[dir_left][1]) < 1e-4f);
+            CHECK(std::fabs(hrtf.itd_samples[dir_right][0] - hrtf.itd_samples[dir_right][1]) <= 30.0f);
+            double e0 = 0.0;
+            for (int n = 0; n < 256; ++n) {
+                CHECK(std::isfinite(hrtf.fir[2u * 12u + 0u][0][n]));
+                e0 += static_cast<double>(hrtf.fir[2u * 12u + 0u][0][n]) *
+                      static_cast<double>(hrtf.fir[2u * 12u + 0u][0][n]);
+            }
+            CHECK(e0 > 0.5 && e0 < 1.5);
+            std::vector<std::uint8_t> hrtf_bytes;
+            hrtf_bytes.reserve((72u * 2u * 256u + 72u * 2u) * 4u);
+            for (int d = 0; d < 72; ++d)
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int n = 0; n < 256; ++n)
+                        append_u32_le(hrtf_bytes, std::bit_cast<std::uint32_t>(hrtf.fir[d][ch][n]));
+            for (int d = 0; d < 72; ++d)
+                for (int ch = 0; ch < 2; ++ch)
+                    append_u32_le(hrtf_bytes, std::bit_cast<std::uint32_t>(hrtf.itd_samples[d][ch]));
+            const auto expected_hrtf_digest = blake3_hash(hrtf_bytes);
+            CHECK(std::memcmp(expected_hrtf_digest.data(), hrtf.digest_blake3, 32u) == 0);
+
+#if defined(ISLWE_BUILD_DETERMINISM)
+            CHECK(ISLWE_BUILD_DETERMINISM == 1);
+            CHECK(is_deterministic_fp_env_active());
+#endif
         }
     }
 }

@@ -1,21 +1,10 @@
 # Configure-time enforcement of ISLWE's strict acyclic dependency layers,
-# #include boundaries, and headless / shipping-UI isolation invariants (§2.2).
-#
-# Engine libraries (17 static targets across 8 strict layers, 0..7):
-#   Layer 0: islwe_core             (libs/L0_core)
-#   Layer 1: islwe_math, islwe_config (libs/L1_math, libs/L1_config)
-#   Layer 2: islwe_geometry         (libs/L2_geometry)
-#   Layer 3: islwe_world            (libs/L3_world)
-#   Layer 4: islwe_generation, islwe_persistence, islwe_physics, islwe_navigation (libs/L4_*)
-#   Layer 5: islwe_simulation, islwe_media (libs/L5_*)
-#   Layer 6: islwe_audio, islwe_text, islwe_platform, islwe_release_support (libs/L6_*)
-#   Layer 7: islwe_render_vk, islwe_tools_common (libs/L7_*)
-#
-# Application-support static libraries (2 static targets in Layer 8):
-#   Layer 8: islwe_debug_deck (libs/L7_render_vk), islwe_runtime (libs/L8_runtime)
+# #include boundaries, Ring-0 isolation, and shipping-UI isolation invariants (§1.4, §2.2).
+# Also supports standalone negative self-test mode:
+#   cmake -DISLWE_TEST_LAYERING_NEGATIVE=ON -P cmake/VerifyLayering.cmake
 
 function(_islwe_target_layer target_name out_var)
-    if(target_name STREQUAL "islwe_core")
+    if(target_name MATCHES "^(islwe_core|islwe_generated_tables)$")
         set(_lvl 0)
     elseif(target_name MATCHES "^(islwe_math|islwe_config)$")
         set(_lvl 1)
@@ -29,7 +18,7 @@ function(_islwe_target_layer target_name out_var)
         set(_lvl 5)
     elseif(target_name MATCHES "^(islwe_audio|islwe_text|islwe_platform|islwe_release_support)$")
         set(_lvl 6)
-    elseif(target_name MATCHES "^(islwe_render_vk|islwe_tools_common)$")
+    elseif(target_name MATCHES "^(islwe_render_types|islwe_render_vk|islwe_tools_common)$")
         set(_lvl 7)
     elseif(target_name MATCHES "^(islwe_debug_deck|islwe_runtime)$")
         set(_lvl 8)
@@ -39,8 +28,51 @@ function(_islwe_target_layer target_name out_var)
     set(${out_var} ${_lvl} PARENT_SCOPE)
 endfunction()
 
+function(_islwe_target_own_dir target_name out_var)
+    if(target_name STREQUAL "islwe_core")
+        set(_d "L0_core")
+    elseif(target_name STREQUAL "islwe_math")
+        set(_d "L1_math")
+    elseif(target_name STREQUAL "islwe_config")
+        set(_d "L1_config")
+    elseif(target_name STREQUAL "islwe_geometry")
+        set(_d "L2_geometry")
+    elseif(target_name STREQUAL "islwe_world")
+        set(_d "L3_world")
+    elseif(target_name STREQUAL "islwe_generation")
+        set(_d "L4_generation")
+    elseif(target_name STREQUAL "islwe_persistence")
+        set(_d "L4_persistence")
+    elseif(target_name STREQUAL "islwe_physics")
+        set(_d "L4_physics")
+    elseif(target_name STREQUAL "islwe_navigation")
+        set(_d "L4_navigation")
+    elseif(target_name STREQUAL "islwe_simulation")
+        set(_d "L5_simulation")
+    elseif(target_name STREQUAL "islwe_media")
+        set(_d "L5_media")
+    elseif(target_name STREQUAL "islwe_audio")
+        set(_d "L6_audio")
+    elseif(target_name STREQUAL "islwe_text")
+        set(_d "L6_text")
+    elseif(target_name STREQUAL "islwe_platform")
+        set(_d "L6_platform")
+    elseif(target_name STREQUAL "islwe_release_support")
+        set(_d "L6_release_support")
+    elseif(target_name MATCHES "^(islwe_render_vk|islwe_render_types|islwe_debug_deck)$")
+        set(_d "L7_render_vk")
+    elseif(target_name STREQUAL "islwe_tools_common")
+        set(_d "L7_tools_common")
+    elseif(target_name STREQUAL "islwe_runtime")
+        set(_d "L8_runtime")
+    else()
+        set(_d "")
+    endif()
+    set(${out_var} "${_d}" PARENT_SCOPE)
+endfunction()
+
 function(_islwe_header_layer header_subdir out_var)
-    if(header_subdir STREQUAL "core")
+    if(header_subdir MATCHES "^(core|tables)$")
         set(_lvl 0)
     elseif(header_subdir MATCHES "^(math|config)$")
         set(_lvl 1)
@@ -52,10 +84,12 @@ function(_islwe_header_layer header_subdir out_var)
         set(_lvl 4)
     elseif(header_subdir MATCHES "^(simulation|media)$")
         set(_lvl 5)
-    elseif(header_subdir MATCHES "^(audio|text|platform|release)$")
+    elseif(header_subdir MATCHES "^(audio|text|platform|release_support)$")
         set(_lvl 6)
     elseif(header_subdir MATCHES "^(render|ui|tools)$")
         set(_lvl 7)
+    elseif(header_subdir STREQUAL "runtime")
+        set(_lvl 8)
     else()
         set(_lvl -1)
     endif()
@@ -73,6 +107,110 @@ function(_islwe_normalize_dep raw_dep out_var)
     set(${out_var} "${_norm}" PARENT_SCOPE)
 endfunction()
 
+set(_ISLWE_FORBIDDEN_HEADLESS_INC_RE
+    "^[ \t]*#[ \t]*include[ \t]*[\"<](vulkan(/vulkan)?\\.h|volk\\.h|vk_mem_alloc\\.h|SDL3/|Jolt/|manifold/|Recast\\.h|Detour[A-Za-z0-9_]*\\.h|meshoptimizer\\.h|ktx\\.h|mysofa\\.h|ft2build\\.h|freetype/|hb\\.h|harfbuzz/|alsa/|wayland-client|xcb/xcb\\.h|sapi\\.h|audioclient\\.h|mmdeviceapi\\.h)"
+)
+set(_ISLWE_FORBIDDEN_AUDIO_RING0_INC_RE
+    "^[ \t]*#[ \t]*include[ \t]*[\"<](vulkan(/vulkan)?\\.h|volk\\.h|vk_mem_alloc\\.h|SDL3/|Jolt/|manifold/|Recast\\.h|Detour[A-Za-z0-9_]*\\.h|meshoptimizer\\.h|ktx\\.h|mysofa\\.h|ft2build\\.h|freetype/|hb\\.h|harfbuzz/|wayland-client|xcb/xcb\\.h)"
+)
+
+function(_islwe_check_include_line file_path lib_dir lib_lvl own_sub isolation line out_err)
+    set(_err "")
+    if(line MATCHES "#[ \t]*include[ \t]*[\"<]islwe/([a-z_]+)/")
+        set(_inc_sub "${CMAKE_MATCH_1}")
+        _islwe_header_layer("${_inc_sub}" _inc_lvl)
+        if(_inc_lvl GREATER_EQUAL 0)
+            if(_inc_lvl GREATER lib_lvl)
+                set(_err "ISLWE #include layering violation (§2.2): ${file_path} (Layer ${lib_lvl}) includes 'islwe/${_inc_sub}/' (Layer ${_inc_lvl}).")
+            elseif(_inc_lvl EQUAL lib_lvl AND NOT _inc_sub MATCHES "^(${own_sub})$")
+                set(_err "ISLWE intra-layer #include violation (§2.2): ${file_path} (${lib_dir}, Layer ${lib_lvl}) includes sibling 'islwe/${_inc_sub}/'.")
+            endif()
+        endif()
+    endif()
+    if(_err STREQUAL "")
+        if(isolation STREQUAL "headless" AND line MATCHES "${_ISLWE_FORBIDDEN_HEADLESS_INC_RE}")
+            set(_err "ISLWE headless/Ring-0 #include violation (§2.2 #2): ${file_path} must not include external/platform header in line: ${line}")
+        elseif(isolation STREQUAL "audio_ring0" AND line MATCHES "${_ISLWE_FORBIDDEN_AUDIO_RING0_INC_RE}")
+            # Note: L6_audio retains temporary v2.3.3 ALSA/WASAPI output until Phase 9 moves audio I/O to L6_platform/SDL3.
+            set(_err "ISLWE audio Ring-0 #include violation (§2.2 #2): ${file_path} must not include external/graphics/nav/font header in line: ${line}")
+        elseif(lib_dir STREQUAL "L8_runtime" AND line MATCHES "#[ \t]*include[ \t]*[\"<](islwe/ui/immediate_deck\\.hpp|vulkan(/vulkan)?\\.h)")
+            set(_err "ISLWE L8_runtime isolation violation (§2.2): ${file_path} must not include ImmediateDeck or Vulkan headers in line: ${line}")
+        endif()
+    endif()
+    set(${out_err} "${_err}" PARENT_SCOPE)
+endfunction()
+
+if(DEFINED ISLWE_TEST_LAYERING_NEGATIVE AND ISLWE_TEST_LAYERING_NEGATIVE)
+    _islwe_header_layer("release_support" _rs_lvl)
+    if(NOT _rs_lvl EQUAL 6)
+        message(FATAL_ERROR "Negative test failed: release_support expected Layer 6, got ${_rs_lvl}")
+    endif()
+
+    _islwe_check_include_line("libs/L0_core/foo.cpp" "L0_core" 0 "core" "headless" "#include \"islwe/world/channels.hpp\"" _e1)
+    if(_e1 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: L0_core -> islwe/world/ was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L6_release_support/foo.cpp" "L6_release_support" 6 "release_support" "normal" "#include \"islwe/platform/platform.hpp\"" _e2)
+    if(_e2 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: L6_release_support -> islwe/platform/ sibling include was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L4_persistence/foo.cpp" "L4_persistence" 4 "persistence" "headless" "#include <volk.h>" _e3)
+    if(_e3 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: L4_persistence -> <volk.h> was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L4_persistence/foo.cpp" "L4_persistence" 4 "persistence" "headless" "#include <sapi.h>" _e4)
+    if(_e4 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: L4_persistence -> <sapi.h> was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L8_runtime/foo.cpp" "L8_runtime" 8 "runtime" "normal" "#include \"islwe/ui/immediate_deck.hpp\"" _e5)
+    if(_e5 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: L8_runtime -> immediate_deck.hpp was not rejected")
+    endif()
+
+    _islwe_check_include_line("libs/L8_runtime/foo.cpp" "L8_runtime" 8 "runtime" "normal" "#include \"islwe/render/render_types.hpp\"" _e6)
+    if(NOT _e6 STREQUAL "")
+        message(FATAL_ERROR "Negative test failed: L8_runtime -> islwe/render/render_types.hpp was wrongly rejected: ${_e6}")
+    endif()
+
+    message(STATUS "OK: VerifyLayering negative self-tests passed (6/6 assertions).")
+    return()
+endif()
+
+function(_islwe_collect_transitive_deps root_tgt out_var)
+    set(_visited "")
+    set(_queue "${root_tgt}")
+    while(_queue)
+        list(POP_FRONT _queue _cur)
+        if(NOT TARGET "${_cur}")
+            continue()
+        endif()
+        set(_raw_deps "")
+        get_target_property(_ll "${_cur}" LINK_LIBRARIES)
+        get_target_property(_ill "${_cur}" INTERFACE_LINK_LIBRARIES)
+        if(_ll)
+            list(APPEND _raw_deps ${_ll})
+        endif()
+        if(_ill)
+            list(APPEND _raw_deps ${_ill})
+        endif()
+        foreach(_raw IN LISTS _raw_deps)
+            _islwe_normalize_dep("${_raw}" _dep)
+            list(FIND _visited "${_dep}" _seen_idx)
+            if(_seen_idx EQUAL -1)
+                list(APPEND _visited "${_dep}")
+                if(TARGET "${_dep}")
+                    list(APPEND _queue "${_dep}")
+                endif()
+            endif()
+        endforeach()
+    endwhile()
+    set(${out_var} "${_visited}" PARENT_SCOPE)
+endfunction()
+
 function(_islwe_verify_include_boundaries)
     set(_lib_specs
         "L0_core:0:core:headless"
@@ -81,7 +219,7 @@ function(_islwe_verify_include_boundaries)
         "L2_geometry:2:geometry:normal"
         "L3_world:3:world:headless"
         "L4_generation:4:generation:headless"
-        "L4_persistence:4:persistence:normal"
+        "L4_persistence:4:persistence:headless"
         "L4_physics:4:physics:normal"
         "L4_navigation:4:navigation:normal"
         "L5_simulation:5:simulation:headless"
@@ -89,12 +227,11 @@ function(_islwe_verify_include_boundaries)
         "L6_audio:6:audio:audio_ring0"
         "L6_text:6:text:normal"
         "L6_platform:6:platform:normal"
-        "L6_release_support:6:release:normal"
+        "L6_release_support:6:release_support:normal"
+        "L7_render_vk/types_include:7:render:headless"
         "L7_render_vk:7:render|ui:normal"
         "L7_tools_common:7:tools:normal"
-    )
-    set(_forbidden_inc_re
-        "^[ \\t]*#[ \\t]*include[ \\t]*[\"<](vulkan(/vulkan)?\\.h|SDL3/|Jolt/|manifold/|Recast\\.h|meshoptimizer\\.h|mysofa\\.h|ft2build\\.h|hb\\.h|alsa/|wayland-client|xcb/xcb\\.h)"
+        "L8_runtime:8:runtime:normal"
     )
 
     foreach(_spec IN LISTS _lib_specs)
@@ -110,28 +247,11 @@ function(_islwe_verify_include_boundaries)
             "${CMAKE_SOURCE_DIR}/libs/${_dir}/*.h"
         )
         foreach(_f IN LISTS _files)
-            file(STRINGS "${_f}" _inc_lines REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<]")
+            file(STRINGS "${_f}" _inc_lines REGEX "^[ \t]*#[ \t]*include[ \t]*[\"<]")
             foreach(_line IN LISTS _inc_lines)
-                if(_line MATCHES "#[ \\t]*include[ \\t]*[\"<]islwe/([a-z_]+)/")
-                    set(_inc_sub "${CMAKE_MATCH_1}")
-                    _islwe_header_layer("${_inc_sub}" _inc_lvl)
-                    if(_inc_lvl GREATER_EQUAL 0)
-                        if(_inc_lvl GREATER _lvl)
-                            message(FATAL_ERROR
-                                "ISLWE #include layering violation (§2.2): ${_f} (Layer ${_lvl}) includes 'islwe/${_inc_sub}/' (Layer ${_inc_lvl}).")
-                        elseif(_inc_lvl EQUAL _lvl AND NOT _inc_sub MATCHES "^(${_own_sub})$")
-                            message(FATAL_ERROR
-                                "ISLWE intra-layer #include violation (§2.2): ${_f} (${_dir}, Layer ${_lvl}) includes sibling 'islwe/${_inc_sub}/'.")
-                        endif()
-                    endif()
-                endif()
-                if(_isolation STREQUAL "headless" AND _line MATCHES "${_forbidden_inc_re}")
-                    message(FATAL_ERROR
-                        "ISLWE headless/Ring-0 #include violation (§2.2 #2): ${_f} must not include external/platform header in line: ${_line}")
-                elseif(_isolation STREQUAL "audio_ring0" AND _line MATCHES "^[ \\t]*#[ \\t]*include[ \\t]*[\"<](vulkan(/vulkan)?\\.h|SDL3/|Jolt/|manifold/|Recast\\.h|mysofa\\.h|ft2build\\.h|hb\\.h|wayland-client|xcb/xcb\\.h)")
-                    # Note: L6_audio retains temporary v2.3.3 ALSA output until Phase 9 (3.7.0) moves audio I/O to L6_platform/SDL3.
-                    message(FATAL_ERROR
-                        "ISLWE audio Ring-0 #include violation (§2.2 #2): ${_f} must not include external/graphics/nav/font header in line: ${_line}")
+                _islwe_check_include_line("${_f}" "${_dir}" "${_lvl}" "${_own_sub}" "${_isolation}" "${_line}" _err)
+                if(NOT _err STREQUAL "")
+                    message(FATAL_ERROR "${_err}")
                 endif()
             endforeach()
         endforeach()
@@ -142,9 +262,9 @@ function(_islwe_verify_include_boundaries)
         "${CMAKE_SOURCE_DIR}/apps/islwe_headless/*.cpp"
     )
     foreach(_f IN LISTS _hl_files)
-        file(STRINGS "${_f}" _inc_lines REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<]")
+        file(STRINGS "${_f}" _inc_lines REGEX "^[ \t]*#[ \t]*include[ \t]*[\"<]")
         foreach(_line IN LISTS _inc_lines)
-            if(_line MATCHES "${_forbidden_inc_re}")
+            if(_line MATCHES "${_ISLWE_FORBIDDEN_HEADLESS_INC_RE}")
                 message(FATAL_ERROR
                     "ISLWE headless app #include violation (§2.2 #2): ${_f} must not include: ${_line}")
             endif()
@@ -166,7 +286,7 @@ function(_islwe_verify_include_boundaries)
         if(_f MATCHES "libs/L4_persistence/src/zstd_codec\\.cpp$")
             continue()
         endif()
-        file(STRINGS "${_f}" _zstd_incs REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<](zstd|zstd_errors)\\.h[\">]")
+        file(STRINGS "${_f}" _zstd_incs REGEX "^[ \t]*#[ \t]*include[ \t]*[\"<](zstd|zstd_errors)\\.h[\">]")
         if(_zstd_incs)
             message(FATAL_ERROR
                 "ISLWE Ring-1 zstd isolation violation (§1.4 #8): ${_f} must NOT include zstd headers directly (only libs/L4_persistence/src/zstd_codec.cpp may).")
@@ -178,7 +298,7 @@ function(_islwe_verify_include_boundaries)
         if(_f MATCHES "libs/L2_geometry/src/cluster_dag\\.cpp$")
             continue()
         endif()
-        file(STRINGS "${_f}" _meshopt_incs REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<]meshoptimizer\\.h[\">]")
+        file(STRINGS "${_f}" _meshopt_incs REGEX "^[ \t]*#[ \t]*include[ \t]*[\"<]meshoptimizer\\.h[\">]")
         if(_meshopt_incs)
             message(FATAL_ERROR
                 "ISLWE Ring-1 meshoptimizer isolation violation (§1.4 #7): ${_f} must NOT include meshoptimizer.h directly (only libs/L2_geometry/src/cluster_dag.cpp may).")
@@ -190,7 +310,7 @@ function(_islwe_verify_include_boundaries)
         "${CMAKE_SOURCE_DIR}/apps/islwe_game/*.cpp"
     )
     foreach(_f IN LISTS _game_files)
-        file(STRINGS "${_f}" _inc_lines REGEX "^[ \\t]*#[ \\t]*include[ \\t]*[\"<]islwe/ui/immediate_deck\\.hpp")
+        file(STRINGS "${_f}" _inc_lines REGEX "^[ \t]*#[ \t]*include[ \t]*[\"<]islwe/ui/immediate_deck\\.hpp")
         if(_inc_lines)
             message(FATAL_ERROR
                 "ISLWE shipping UI #include violation (§2.2 #3): ${_f} must NEVER include immediate_deck.hpp.")
@@ -200,15 +320,24 @@ endfunction()
 
 function(islwe_verify_target_layering)
     set(_all_libs
-        islwe_core
+        islwe_core islwe_generated_tables
         islwe_math islwe_config
         islwe_geometry
         islwe_world
         islwe_generation islwe_persistence islwe_physics islwe_navigation
         islwe_simulation islwe_media
         islwe_audio islwe_text islwe_platform islwe_release_support
-        islwe_render_vk islwe_tools_common
+        islwe_render_types islwe_render_vk islwe_tools_common
         islwe_debug_deck islwe_runtime
+    )
+    set(_ring0_targets
+        islwe_core
+        islwe_math
+        islwe_config
+        islwe_world
+        islwe_generation
+        islwe_persistence
+        islwe_simulation
     )
     set(_forbidden_for_headless
         ISLWE::Vulkan
@@ -216,13 +345,38 @@ function(islwe_verify_target_layering)
         islwe_debug_deck
         islwe_platform
         islwe_audio
+        glslang
+        shaderc
     )
+    set(_prohibited_ext_re "(glslang|shaderc|raylib|imgui|icuuc|icui18n|entt|lz4|cgal|avcodec|avformat|cudart|optix|lua|python)")
 
     foreach(_tgt IN LISTS _all_libs)
         if(NOT TARGET ${_tgt})
             continue()
         endif()
         _islwe_target_layer("${_tgt}" _tgt_layer)
+        _islwe_target_own_dir("${_tgt}" _own_dir)
+
+        # Reject cross-module raw include-directory bypasses (§2.2)
+        set(_inc_dirs "")
+        get_target_property(_idirs ${_tgt} INCLUDE_DIRECTORIES)
+        get_target_property(_iidirs ${_tgt} INTERFACE_INCLUDE_DIRECTORIES)
+        if(_idirs)
+            list(APPEND _inc_dirs ${_idirs})
+        endif()
+        if(_iidirs)
+            list(APPEND _inc_dirs ${_iidirs})
+        endif()
+        foreach(_inc IN LISTS _inc_dirs)
+            if(_inc MATCHES "/libs/(L[0-9]_[A-Za-z0-9_]+)/include")
+                set(_inc_owner "${CMAKE_MATCH_1}")
+                if(NOT _inc_owner STREQUAL "${_own_dir}")
+                    message(FATAL_ERROR
+                        "ISLWE include-dir bypass violation (§2.2): ${_tgt} (${_own_dir}) directly adds ${_inc} instead of linking a target.")
+                endif()
+            endif()
+        endforeach()
+
         set(_deps "")
         get_target_property(_ll ${_tgt} LINK_LIBRARIES)
         get_target_property(_ill ${_tgt} INTERFACE_LINK_LIBRARIES)
@@ -234,9 +388,22 @@ function(islwe_verify_target_layering)
         endif()
         list(REMOVE_DUPLICATES _deps)
 
+        list(FIND _ring0_targets "${_tgt}" _ring0_idx)
+
         foreach(_raw IN LISTS _deps)
             _islwe_normalize_dep("${_raw}" _dep)
             _islwe_target_layer("${_dep}" _dep_layer)
+
+            string(TOLOWER "${_dep}" _dep_lower)
+            if(_dep_lower MATCHES "${_prohibited_ext_re}")
+                message(FATAL_ERROR
+                    "ISLWE prohibited external link violation (§1.4, §2.3.1): ${_tgt} links ${_dep}.")
+            endif()
+
+            # Allow Layer-7 islwe_render_vk -> islwe_render_types own-module types split
+            if(_tgt STREQUAL "islwe_render_vk" AND _dep STREQUAL "islwe_render_types")
+                continue()
+            endif()
 
             # Strict acyclic rule: Layer L may depend ONLY on Layers < L
             if(_dep_layer GREATER_EQUAL 0 AND _dep_layer GREATER_EQUAL _tgt_layer)
@@ -251,6 +418,14 @@ function(islwe_verify_target_layering)
                 if(NOT _forb_idx EQUAL -1)
                     message(FATAL_ERROR
                         "ISLWE headless isolation violation: ${_tgt} (Layer ${_tgt_layer}) must not depend on ${_dep}.")
+                endif()
+            endif()
+
+            # Ring-0 zero-external-library rule (§1.4): reject non-ISLWE external libs except OS thread runtime (and zstd on L4_persistence)
+            if(NOT _ring0_idx EQUAL -1)
+                if(NOT _dep MATCHES "^islwe_" AND NOT _dep MATCHES "^(\\$<|pthread$|Threads::Threads$|m$)")
+                    message(FATAL_ERROR
+                        "ISLWE Ring-0 zero-external-link violation (§1.4): ${_tgt} must not link external library '${_dep}'.")
                 endif()
             endif()
 
@@ -274,27 +449,39 @@ function(islwe_verify_target_layering)
         endforeach()
     endforeach()
 
-    # Shipping game UI isolation: islwe_game must NEVER link islwe_debug_deck
-    if(TARGET islwe_game)
-        get_target_property(_game_deps islwe_game LINK_LIBRARIES)
-        foreach(_raw IN LISTS _game_deps)
-            _islwe_normalize_dep("${_raw}" _dep)
-            if(_dep STREQUAL "islwe_debug_deck")
+    # Prohibited external libs check across all 8 applications (transitive)
+    foreach(_app IN ITEMS islwe_game islwe_showcase islwe_editor islwe_headless islwe_worldtool islwe_mediagen islwe_assetc islwe_bench)
+        if(NOT TARGET ${_app})
+            continue()
+        endif()
+        _islwe_collect_transitive_deps(${_app} _app_trans)
+        foreach(_dep IN LISTS _app_trans)
+            string(TOLOWER "${_dep}" _dep_lower)
+            if(_dep_lower MATCHES "${_prohibited_ext_re}")
                 message(FATAL_ERROR
-                    "ISLWE shipping UI violation: islwe_game must NEVER link islwe_debug_deck.")
+                    "ISLWE prohibited external link violation (§1.4, §2.3.1): ${_app} transitively links ${_dep}.")
             endif()
         endforeach()
+    endforeach()
+
+    # Shipping game UI isolation (transitive): islwe_game must NEVER link islwe_debug_deck
+    if(TARGET islwe_game)
+        _islwe_collect_transitive_deps(islwe_game _game_trans)
+        list(FIND _game_trans "islwe_debug_deck" _dbg_idx)
+        if(NOT _dbg_idx EQUAL -1)
+            message(FATAL_ERROR
+                "ISLWE shipping UI violation: islwe_game must NEVER link islwe_debug_deck.")
+        endif()
     endif()
 
-    # Headless CLI isolation: islwe_headless must NEVER link Vulkan, platform, audio, or render targets
+    # Headless CLI isolation (transitive): islwe_headless must NEVER link Vulkan, platform, audio, or render targets
     if(TARGET islwe_headless)
-        get_target_property(_hl_deps islwe_headless LINK_LIBRARIES)
-        foreach(_raw IN LISTS _hl_deps)
-            _islwe_normalize_dep("${_raw}" _dep)
+        _islwe_collect_transitive_deps(islwe_headless _hl_trans)
+        foreach(_dep IN LISTS _hl_trans)
             list(FIND _forbidden_for_headless "${_dep}" _forb_idx)
             if(NOT _forb_idx EQUAL -1)
                 message(FATAL_ERROR
-                    "ISLWE headless executable violation: islwe_headless must not link ${_dep}.")
+                    "ISLWE headless executable violation: islwe_headless transitively links ${_dep}.")
             endif()
         endforeach()
     endif()

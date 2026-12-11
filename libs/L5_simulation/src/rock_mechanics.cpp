@@ -70,6 +70,7 @@ void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int3
 }
 
 RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, std::int32_t dt_ticks) {
+    ScopedDeterministicFp fp_guard;
     RockMechanicsStepReport rep{};
     const std::int64_t eff_dt_ticks = std::max<std::int64_t>(1LL, static_cast<std::int64_t>(dt_ticks));
 

@@ -1,17 +1,22 @@
-# Immutable Ring-1 dependency lock manifest (§1.4, §2.2).
+# Immutable Ring-1 dependency, offline build-tool & data-asset lock manifest (§1.4, §1.4.1, §2.2).
 # Verified offline at CMake configure time by cmake/VerifyDependencyLock.cmake -> scripts/verify_dependency_lock.py.
+
+schema_version = 1
 
 [[dependency]]
 name = "zstd"
-version = "1.5.7"
 spdx_license = "BSD-3-Clause"
 upstream_url = "https://github.com/facebook/zstd"
+upstream_version = "1.5.7"
 git_commit_sha1_40 = "f8745da6ff1ad1e7bab384bd1f9d742439278e99"
+vendor_subdir = "zstd"
 vendor_path = "third_party/vendor/zstd"
 license_file = "third_party/vendor/zstd/LICENSE"
-source_tree_blake3_256 = "bf2d7b5aef0f759922a38df952b4816fd5be8f6591326cf55e63efc04f0dcd26"
+license_file_sha256 = "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
 license_file_blake3_256 = "fd68f7342b6267b4b9ab7843c938fdb73845b97af39983248e31dcc9dd204d10"
-ring1_owner = "L4_persistence"
+source_tree_blake3_256 = "bf2d7b5aef0f759922a38df952b4816fd5be8f6591326cf55e63efc04f0dcd26"
+first_phase = 2
+adapter_owner = "L4_persistence"
 cmake_options = [
   "ZSTD_DISABLE_ASM=1",
   "ZSTD_LEGACY_SUPPORT=0",
@@ -20,25 +25,57 @@ cmake_options = [
 
 [[dependency]]
 name = "meshoptimizer"
-version = "1.3"
 spdx_license = "MIT"
 upstream_url = "https://github.com/zeux/meshoptimizer"
+upstream_version = "1.3"
 git_commit_sha1_40 = "9e1f07b159d3cb777f1c67ed31fc11fd117986f4"
+vendor_subdir = "meshoptimizer"
 vendor_path = "third_party/vendor/meshoptimizer"
 license_file = "third_party/vendor/meshoptimizer/LICENSE.md"
-source_tree_blake3_256 = "2bb7f6ffed9aa94d5d9cb5edf5b022d04fab29fcef59910a366b662adcd28fa9"
+license_file_sha256 = "f03037ca7bad1e3eb7f4a63fa6084a8baabd5ba30d3c239a9a7f35705d873e26"
 license_file_blake3_256 = "de9f8a20e47393f80c66258e3c13a55886026a2e1460a97535188cbf5c2db1e0"
-ring1_owner = "L2_geometry"
+source_tree_blake3_256 = "2bb7f6ffed9aa94d5d9cb5edf5b022d04fab29fcef59910a366b662adcd28fa9"
+first_phase = 3
+adapter_owner = "L2_geometry"
 cmake_options = [
   "BUILD_SHARED_LIBS=OFF",
 ]
 
 [[build_tool]]
-name = "glslang"
-version = "16.7.0"
+name = "glslangValidator"
+role = "offline_spirv_compiler"
+executable = "glslangValidator"
+version_string = "1.4.363.1"
+platform = "windows-x64"
+sdk_or_package_version = "LunarG Vulkan SDK 1.4.363.1"
+spdx_license = "BSD-3-Clause AND Apache-2.0"
+upstream_url = "https://sdk.lunarg.com"
+installer_script = ".github/workflows/ci.yml"
+binary_or_installer_sha256 = "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+linked_at_runtime = false
+
+[[build_tool]]
+name = "glslangValidator"
+role = "offline_spirv_compiler"
+executable = "glslangValidator"
+version_string = "16.7.0"
+platform = "linux-x64"
+sdk_or_package_version = "KhronosGroup/glslang 16.7.0 (glslang-16.7.0-linux-x86_64-release.tar.gz)"
 spdx_license = "BSD-3-Clause AND Apache-2.0"
 upstream_url = "https://github.com/KhronosGroup/glslang"
 installer_script = "scripts/install_pinned_glslang.sh"
-linux_x86_64_release_sha256 = "d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c"
-source_tarball_sha256 = "68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e"
-linked_into_binaries = false
+binary_or_installer_sha256 = "d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c"
+linked_at_runtime = false
+
+[[build_tool]]
+name = "glslangValidator"
+role = "offline_spirv_compiler"
+executable = "glslangValidator"
+version_string = "16.7.0"
+platform = "linux-arm64"
+sdk_or_package_version = "KhronosGroup/glslang 16.7.0 (tags/16.7.0.tar.gz)"
+spdx_license = "BSD-3-Clause AND Apache-2.0"
+upstream_url = "https://github.com/KhronosGroup/glslang"
+installer_script = "scripts/install_pinned_glslang.sh"
+binary_or_installer_sha256 = "68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e"
+linked_at_runtime = false

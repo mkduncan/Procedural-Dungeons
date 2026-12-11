@@ -1,5 +1,6 @@
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/math/predicates.hpp"
+#include "islwe/tables/mc_dc_tables.hpp"
 
 #include <algorithm>
 #include <array>
@@ -38,66 +39,7 @@ inline constexpr CubeFaceDesc kCubeFaces[6] = {
     {{1, 3, 7, 5}, {5, 11, 7, 9}},  // x = 1
 };
 
-// Compile-time table: true iff cube sign mask has >= 2 topological edge components or any checkerboard face.
-constexpr std::array<std::uint8_t, 256> make_mask_may_split_table() noexcept {
-    std::array<std::uint8_t, 256> tbl{};
-    for (std::uint32_t m = 1u; m < 255u; ++m) {
-        bool ambiguous_face = false;
-        std::uint8_t uf[12]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
-        auto find_r = [&](std::uint8_t a) noexcept -> std::uint8_t {
-            while (uf[a] != a)
-                a = uf[a];
-            return a;
-        };
-        auto unite = [&](std::uint8_t a, std::uint8_t b) noexcept {
-            const std::uint8_t ra = find_r(a);
-            const std::uint8_t rb = find_r(b);
-            if (ra != rb) uf[rb] = ra;
-        };
-        for (int f = 0; f < 6; ++f) {
-            const bool n0 = ((m >> kCubeFaces[f].c[0]) & 1u) != 0u;
-            const bool n1 = ((m >> kCubeFaces[f].c[1]) & 1u) != 0u;
-            const bool n2 = ((m >> kCubeFaces[f].c[2]) & 1u) != 0u;
-            const bool n3 = ((m >> kCubeFaces[f].c[3]) & 1u) != 0u;
-            const bool b0 = (n0 != n1), b1 = (n1 != n2), b2 = (n2 != n3), b3 = (n3 != n0);
-            const int cnt = (b0 ? 1 : 0) + (b1 ? 1 : 0) + (b2 ? 1 : 0) + (b3 ? 1 : 0);
-            if (cnt == 4) {
-                ambiguous_face = true;
-                break;
-            }
-            if (cnt == 2) {
-                int pair[2]{};
-                int pi = 0;
-                if (b0) pair[pi++] = kCubeFaces[f].e[0];
-                if (b1) pair[pi++] = kCubeFaces[f].e[1];
-                if (b2) pair[pi++] = kCubeFaces[f].e[2];
-                if (b3) pair[pi++] = kCubeFaces[f].e[3];
-                unite(static_cast<std::uint8_t>(pair[0]), static_cast<std::uint8_t>(pair[1]));
-            }
-        }
-        if (ambiguous_face) {
-            tbl[m] = 1u;
-            continue;
-        }
-        int first_root = -1;
-        bool multi = false;
-        for (int e = 0; e < 12; ++e) {
-            const bool a = ((m >> kCubeEdges[e][0]) & 1u) != 0u;
-            const bool b = ((m >> kCubeEdges[e][1]) & 1u) != 0u;
-            if (a == b) continue;
-            const int r = static_cast<int>(find_r(static_cast<std::uint8_t>(e)));
-            if (first_root < 0) {
-                first_root = r;
-            } else if (r != first_root) {
-                multi = true;
-                break;
-            }
-        }
-        tbl[m] = multi ? 1u : 0u;
-    }
-    return tbl;
-}
-inline constexpr auto kMaskMaySplit = make_mask_may_split_table();
+// Uses build-time generated table tables::kDcMaskMaySplit (islwe_tablegen, §2.3)
 
 struct MultiCellVerts {
     std::array<std::uint32_t, 12> edge_vert{
@@ -957,7 +899,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                 // Determine topological edge components via bilinear Asymptotic Decider (§7.2 #2)
                 int edge_comp_id[12]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
                 int num_comps = 1;
-                if (kMaskMaySplit[mask] != 0u) {
+                if (tables::kDcMaskMaySplit[mask] != 0u) {
                     std::uint8_t uf[12]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
                     auto find_r = [&](std::uint8_t a) noexcept -> std::uint8_t {
                         while (uf[a] != a)

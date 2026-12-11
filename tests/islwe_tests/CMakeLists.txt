@@ -48,6 +48,7 @@ target_link_libraries(islwe_tests PRIVATE
     ISLWE::release_support
     ISLWE::tools_common
     ISLWE::runtime
+    ISLWE::generated_tables
 )
 target_include_directories(islwe_tests PRIVATE "${CMAKE_SOURCE_DIR}/apps/islwe_game")
 target_compile_definitions(islwe_tests PRIVATE
@@ -70,7 +71,7 @@ add_test(NAME gate_7_media_audio_klatt_bidi                COMMAND islwe_tests -
 set(_islwe_gate_timeout 180)
 set(_islwe_gate3_timeout 420)
 set(_islwe_gate8_timeout 300)
-if(CMAKE_BUILD_TYPE STREQUAL "Dev")
+if(CMAKE_BUILD_TYPE STREQUAL "Dev" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     # Unoptimized /Od /RTC1 debug builds with checked STL iterators are 10-15x slower than /O2 (B-11)
     set(_islwe_gate_timeout 480)
     set(_islwe_gate3_timeout 2400)

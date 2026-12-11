@@ -78,7 +78,7 @@ jobs:
       - name: Configure, build, and test Release preset
         shell: pwsh
         run: |
-          cmake --preset release -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --preset release -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset release
           ctest --preset release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -105,13 +105,20 @@ jobs:
             '^kernel32\.dll$', '^user32\.dll$', '^gdi32\.dll$', '^shell32\.dll$',
             '^ole32\.dll$', '^oleaut32\.dll$', '^advapi32\.dll$', '^ws2_32\.dll$',
             '^winmm\.dll$', '^xinput1_4\.dll$', '^xinput9_1_0\.dll$', '^shcore\.dll$',
-            '^dwmapi\.dll$', '^vulkan-1\.dll$', '^vcruntime140(_1)?\.dll$',
+            '^dwmapi\.dll$', '^dbghelp\.dll$', '^psapi\.dll$', '^vulkan-1\.dll$',
+            '^vcruntime140(_1)?\.dll$',
             '^msvcp140(_1|_2|_atomic_wait|_codecvt_ids)?\.dll$',
             '^api-ms-win-crt-.*\.dll$', '^ucrtbase\.dll$', '^ntdll\.dll$'
           )
           foreach ($e in @(
             "build\release\apps\islwe_game\islwe_game.exe",
-            "build\release\apps\islwe_headless\islwe_headless.exe"
+            "build\release\apps\islwe_showcase\islwe_showcase.exe",
+            "build\release\apps\islwe_editor\islwe_editor.exe",
+            "build\release\apps\islwe_headless\islwe_headless.exe",
+            "build\release\apps\islwe_worldtool\islwe_worldtool.exe",
+            "build\release\apps\islwe_mediagen\islwe_mediagen.exe",
+            "build\release\apps\islwe_assetc\islwe_assetc.exe",
+            "build\release\apps\islwe_bench\islwe_bench.exe"
           )) {
             Write-Host "=== DLL imports for $e ==="
             $out = dumpbin /dependents $e
@@ -119,9 +126,13 @@ jobs:
             $out | Write-Host
             $dlls = $out | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[A-Za-z0-9._-]+\.dll$' }
             foreach ($dll in $dlls) {
+              $dlLow = $dll.ToLowerInvariant()
+              if ($dlLow -match 'glslang|shaderc') {
+                throw "Disallowed shader compiler DLL '$dll' in $e"
+              }
               $ok = $false
               foreach ($pat in $allowed) {
-                if ($dll.ToLowerInvariant() -match $pat) { $ok = $true; break }
+                if ($dlLow -match $pat) { $ok = $true; break }
               }
               if (-not $ok) {
                 throw "Disallowed DLL import '$dll' in $e"
@@ -166,6 +177,9 @@ jobs:
           }
           if (Test-Path "third_party\THIRD_PARTY_NOTICES.md") {
             Copy-Item "third_party\THIRD_PARTY_NOTICES.md" -Destination "$stage\THIRD_PARTY_NOTICES.md"
+          }
+          if (Test-Path "build\release\build_manifest.json") {
+            Copy-Item "build\release\build_manifest.json" -Destination "$stage\build_manifest.json"
           }
           foreach ($d in @("docs\ARCHITECTURE.md", "docs\CONTROLS.md", "docs\STATUS.md", "docs\REPLAY_FORMAT.md")) {
             if (Test-Path $d) { Copy-Item $d -Destination "$stage\docs\" }
@@ -239,7 +253,8 @@ jobs:
           cmake --preset release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
-            -DISLWE_ENABLE_GPU_TESTS=ON
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
           cmake --build --preset release
           ctest --preset release --output-on-failure
           python3 scripts/verify_golden_hashes.py --build-dir build/release

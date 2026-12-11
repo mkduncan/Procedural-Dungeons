@@ -84,9 +84,10 @@ SOFTWARE.
 
 ---
 
-## 3. Build-Time Shader Compiler (`KhronosGroup/glslang` `16.7.0`, Never Linked)
+## 3. Build-Time Shader Compiler (`KhronosGroup/glslang` `16.7.0` & LunarG Vulkan SDK `1.4.363.1`, Never Linked)
 
 - **SPDX License:** `BSD-3-Clause AND Apache-2.0`
 - **Upstream Repository:** `https://github.com/KhronosGroup/glslang`
-- **Pinned Version:** `16.7.0` (`scripts/install_pinned_glslang.sh`, verified against `third_party/third_party.lock.toml`)
-- **Linkage Status:** Offline SPIR-V build tool only (`glslangValidator`, `linked_into_binaries = false`); zero runtime/static dependency in engine libraries or shipping binaries.
+- **Pinned Linux x64 / ARM64 Version:** `16.7.0` (`scripts/install_pinned_glslang.sh`, verified against `third_party/third_party.lock.toml`)
+- **Pinned Windows x64 SDK:** `LunarG Vulkan SDK 1.4.363.1` (`linked_at_runtime = false`, verified against `third_party/third_party.lock.toml`)
+- **Linkage Status:** Offline SPIR-V build tool only (`glslangValidator`, `linked_at_runtime = false`); zero runtime/static dependency in engine libraries or shipping binaries.

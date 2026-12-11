@@ -14,7 +14,10 @@
 #include "islwe/media/materials.hpp"
 #include "islwe/media/voice_klatt.hpp"
 #include "islwe/platform/platform.hpp"
+#include "islwe/render/render_types.hpp"
+#ifndef ISLWE_HEADLESS_ONLY
 #include "islwe/render/renderer.hpp"
+#endif
 #include "islwe/text/text_shaper.hpp"
 
 #include <algorithm>
