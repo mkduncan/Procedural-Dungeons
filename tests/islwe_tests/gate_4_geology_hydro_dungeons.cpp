@@ -208,18 +208,27 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     w.Hcal.chambers[1].gas_umol[2] = {720'000, 200'000, 0, 80'000, 0, 0, 0, 0}; // 8.0% CH4 in Zone 2
     w.Rho.fires.clear();
     world::ActiveFire shielded{};
+    shielded.id = StableId{0xF1AE01ull, 1ull};
     shielded.chamber_index = 1;
     shielded.gas_zone = 2;
     shielded.fuel_g = 500;
     shielded.shielded_safety_lamp = true;
     shielded.active = true;
     w.Rho.fires.push_back(shielded);
+    const std::size_t ev_before_fire = w.Theta.events.size();
     auto rep_shielded = simulation::step_fire_and_deflagration(w, 6'000);
     CHECK(rep_shielded.firedamp_deflagrations == 0u);
+    CHECK(w.Theta.events.size() == ev_before_fire);
 
     w.Rho.fires[0].shielded_safety_lamp = false;
     auto rep_boom = simulation::step_fire_and_deflagration(w, 6'000);
     CHECK(rep_boom.firedamp_deflagrations == 1u);
+    CHECK_MSG(w.Theta.events.size() == ev_before_fire + 1u &&
+                  w.Theta.events.back().type == world::WorldEventType::FiredampBlast &&
+                  w.Theta.events.back().actor_id == shielded.id &&
+                  w.Theta.events.back().target_id == w.Hcal.chambers[1].id &&
+                  w.Theta.events.back().location_chunk == w.Hcal.chambers[1].chunk,
+              "Unshielded CH4 deflagration must emit WorldEventType::FiredampBlast (11) into Theta (§4.2)");
 
     // Multi-chamber wind gas & spore/smoke advection across conduits with exact umol conservation (§9.1)
     {

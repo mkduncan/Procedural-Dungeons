@@ -4,6 +4,8 @@
 #include "islwe/world/channels.hpp"
 
 #include <cstdint>
+#include <span>
+#include <vector>
 
 namespace islwe::simulation::structure {
 
@@ -26,10 +28,16 @@ struct RockMechanicsStepReport {
 // Applies excavation span widening / arch thinning to Rho structural spans in a chunk (§9.3.1, AP4-A4)
 void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int32_t radius_mm);
 
-// Steps all Rho spans in parallel (deterministic proposal commit via resolve_proposals_deterministic):
+// Applies Stage-8 accepted roof-collapse StateProposals to Rho, Theta, Dcal, and Psi (§4.2, §9.3)
+void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const world::StateProposal> accepted,
+                                            RockMechanicsStepReport* rep_out = nullptr);
+
+// Steps all Rho spans in parallel (deterministic proposal commit via resolve_proposals_deterministic or deferred
+// to the cross-subsystem Stage-8 barrier when deferred_proposals != nullptr):
 // precursor pops (1.00 <= SF < 1.25), volume-conserved roof collapses (SF < 1.00),
 // and deep-crustal rockbursts (depth > 2500 m in brittle rock).
 // Tectonic fault strain is dt_ticks-scaled (nominal 20 Hz step = 6,000 ticks at 120 kHz, §9.3.2).
-RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs = nullptr, std::int32_t dt_ticks = 6'000);
+RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs = nullptr, std::int32_t dt_ticks = 6'000,
+                                            std::vector<world::StateProposal>* deferred_proposals = nullptr);
 
 } // namespace islwe::simulation::structure

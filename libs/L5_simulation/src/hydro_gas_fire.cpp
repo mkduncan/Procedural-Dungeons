@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 
 namespace islwe::simulation {
 
@@ -184,7 +185,38 @@ inline std::int64_t zone_total_umol(const world::HydroChamberNode& c, std::uint8
     return sum;
 }
 
+inline StableId make_hydro_flux_tx(world::World& w, std::string_view tag, std::uint32_t ci) {
+    std::array<std::uint8_t, 16> scope{};
+    encode_u32_le(scope.data(), ci);
+    encode_i64_le(scope.data() + 4u, w.Omega.now.ticks);
+    return derive_stable_id_v3(w.Omega.world_key, tag, 10u, scope, w.next_flux_tx_ordinal++);
+}
+
+inline bool ensure_water_owner_seeded(world::World& w, StableId oid, std::int64_t pre_water_mL) {
+    if (oid.is_null()) return false;
+    if (!w.flux_gate.has_balance(oid, tx::ConservedQuantity::WaterMilliliters, 0u)) {
+        return w.flux_gate
+            .set_balance(oid, tx::ConservedQuantity::WaterMilliliters, 0u, std::max<std::int64_t>(0LL, pre_water_mL))
+            .has_value();
+    }
+    return true;
+}
+
 } // namespace
+
+StableId hydro_chamber_flux_owner(const world::World& w, std::uint32_t ci) noexcept {
+    if (ci < w.Hcal.chambers.size() && !w.Hcal.chambers[ci].id.is_null()) {
+        return w.Hcal.chambers[ci].id;
+    }
+    return StableId{0x4843414Cull, static_cast<std::uint64_t>(ci) + 1ull};
+}
+
+StableId surge_grid_flux_owner(ChunkCoord3D cc) noexcept {
+    const std::uint64_t h = (static_cast<std::uint64_t>(cc.x) * 0x9E3779B97F4A7C15ull) ^
+                            (static_cast<std::uint64_t>(cc.y) * 0xBF58476D1CE4E5B9ull) ^
+                            (static_cast<std::uint64_t>(cc.z) * 0x94D049BB133111EBull);
+    return StableId{0x53475244ull, h | 1ull};
+}
 
 std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
     std::int64_t total = 0;
@@ -197,8 +229,11 @@ std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
     return total;
 }
 
-void step_hydrology(world::World& w, std::int32_t dt_ticks) {
+void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
+
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
 
     // 1. Update Boyle's-law sealed air-bell pressures & settle suspended underwater silt over 3,000,000 ticks (25 s)
     const std::int32_t silt_settle = static_cast<std::int32_t>(
@@ -212,15 +247,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks) {
     }
 
     // 2. Evaluate hydraulic conductance edges with exact integer mL conservation
-    struct PendingSurge {
-        std::uint32_t donor_idx{0};
-        std::uint32_t recv_idx{0};
-        ChunkCoord3D chunk{};
-        std::int64_t vol_mL{0};
-    };
-    std::vector<PendingSurge> pending_surges;
-
-    for (auto& edge : w.Hcal.conduits) {
+    for (std::size_t ei = 0; ei < w.Hcal.conduits.size(); ++ei) {
+        auto& edge = w.Hcal.conduits[ei];
         if (edge.node_a >= w.Hcal.chambers.size() || edge.node_b >= w.Hcal.chambers.size()) continue;
         auto& a = w.Hcal.chambers[edge.node_a];
         auto& b = w.Hcal.chambers[edge.node_b];
@@ -234,6 +262,8 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks) {
         }
 
         const bool a_to_b = (dh > 0);
+        const std::uint32_t donor_ci = a_to_b ? edge.node_a : edge.node_b;
+        const std::uint32_t recv_ci = a_to_b ? edge.node_b : edge.node_a;
         auto& donor = a_to_b ? a : b;
         auto& recv = a_to_b ? b : a;
         const std::int64_t abs_dh = a_to_b ? dh : -dh;
@@ -293,10 +323,22 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks) {
 
         if (sluice_surge && recv_is_r4) {
             // Route conserved volume through local R4 FlashFloodGrid surge wave into receiving sump (AP4-A1)
-            pending_surges.push_back(PendingSurge{a_to_b ? edge.node_a : edge.node_b,
-                                                  a_to_b ? edge.node_b : edge.node_a, recv.chunk, transfer_mL});
-            edge.last_water_flux_mL = a_to_b ? transfer_mL : -transfer_mL;
+            if (inject_flash_flood_surge(w, donor_ci, recv.chunk, 16, 16, transfer_mL, recv_ci, &flux_vec)) {
+                edge.last_water_flux_mL = a_to_b ? transfer_mL : -transfer_mL;
+            } else {
+                edge.last_water_flux_mL = 0;
+            }
         } else {
+            if (transfer_mL > 0) {
+                const StableId d_oid = hydro_chamber_flux_owner(w, donor_ci);
+                const StableId r_oid = hydro_chamber_flux_owner(w, recv_ci);
+                (void)ensure_water_owner_seeded(w, d_oid, donor.water_mL);
+                (void)ensure_water_owner_seeded(w, r_oid, recv.water_mL);
+                flux_vec.push_back(
+                    tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/HYDRO", static_cast<std::uint32_t>(ei)),
+                                    StableId{0x434F4E44ull, static_cast<std::uint64_t>(ei) + 1ull}, d_oid, r_oid,
+                                    w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, transfer_mL});
+            }
             donor.water_mL -= transfer_mL;
             recv.water_mL += transfer_mL;
             edge.last_water_flux_mL = a_to_b ? transfer_mL : -transfer_mL;
@@ -306,21 +348,33 @@ void step_hydrology(world::World& w, std::int32_t dt_ticks) {
         update_sealed_air_bell_pressure(w, a_to_b ? edge.node_b : edge.node_a, recv);
     }
 
-    for (const auto& ps : pending_surges) {
-        if (inject_flash_flood_surge(w, ps.donor_idx, ps.chunk, 16, 16, ps.vol_mL, ps.recv_idx)) {
-            update_sealed_air_bell_pressure(w, ps.donor_idx, w.Hcal.chambers[ps.donor_idx]);
+    if (out_flux == nullptr && !local_flux.empty()) {
+        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+                w.last_upgx_batch = std::move(*upgx);
+            }
         }
     }
 }
 
 bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, ChunkCoord3D chunk, int cell_x,
-                              int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx) {
+                              int cell_z, std::int64_t volume_mL, std::uint32_t target_sump_idx,
+                              std::vector<tx::FluxReceipt>* out_flux) {
     if (donor_chamber_idx >= w.Hcal.chambers.size() || target_sump_idx >= w.Hcal.chambers.size()) return false;
     auto& donor = w.Hcal.chambers[donor_chamber_idx];
     const std::int64_t take = std::clamp<std::int64_t>(volume_mL, 0LL, donor.water_mL);
     if (take <= 0) return false;
 
     auto& grid = w.Hcal.surge_grids[chunk];
+    std::int64_t pre_grid_mL = 0LL;
+    for (std::int64_t c : grid.water_mL)
+        pre_grid_mL += std::max<std::int64_t>(0LL, c);
+
+    const StableId d_oid = hydro_chamber_flux_owner(w, donor_chamber_idx);
+    const StableId sg_oid = surge_grid_flux_owner(chunk);
+    const bool seeded_ok =
+        ensure_water_owner_seeded(w, d_oid, donor.water_mL) && ensure_water_owner_seeded(w, sg_oid, pre_grid_mL);
+
     grid.chunk = chunk;
     grid.target_sump_node = target_sump_idx;
     grid.active = true;
@@ -328,6 +382,25 @@ bool inject_flash_flood_surge(world::World& w, std::uint32_t donor_chamber_idx, 
     const int cz = std::clamp(cell_z, 0, 31);
     donor.water_mL -= take;
     grid.water_mL[static_cast<std::size_t>(cz) * 32u + static_cast<std::size_t>(cx)] += take;
+
+    const tx::FluxReceipt rc{make_hydro_flux_tx(w, "ISLWE/FLUX/SURGE-IN", donor_chamber_idx),
+                             sg_oid,
+                             d_oid,
+                             sg_oid,
+                             w.Omega.now.ticks,
+                             tx::ConservedQuantity::WaterMilliliters,
+                             0u,
+                             take};
+    if (out_flux != nullptr) {
+        out_flux->push_back(rc);
+    } else if (seeded_ok) {
+        const std::array<tx::FluxReceipt, 1> batch{rc};
+        if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
+            if (auto upgx = tx::serialize_upgx_batch(batch)) {
+                w.last_upgx_batch = std::move(*upgx);
+            }
+        }
+    }
     return true;
 }
 
@@ -355,8 +428,24 @@ bool trigger_aquifer_flood(world::World& w, std::uint32_t donor_chamber_idx, Chu
     auto& recv = w.Hcal.chambers[target_sump_idx];
     const std::int64_t room = std::max<std::int64_t>(0LL, recv.capacity_mL - recv.water_mL);
     const std::int64_t take = std::clamp<std::int64_t>(volume_mL, 0LL, std::min(donor.water_mL, room));
-    donor.water_mL -= take;
-    recv.water_mL += take;
+    if (take > 0) {
+        const StableId d_oid = hydro_chamber_flux_owner(w, donor_chamber_idx);
+        const StableId r_oid = hydro_chamber_flux_owner(w, target_sump_idx);
+        const bool seeded_ok =
+            ensure_water_owner_seeded(w, d_oid, donor.water_mL) && ensure_water_owner_seeded(w, r_oid, recv.water_mL);
+        donor.water_mL -= take;
+        recv.water_mL += take;
+        if (seeded_ok) {
+            const std::array<tx::FluxReceipt, 1> batch{
+                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/AQUIFER", donor_chamber_idx), r_oid, d_oid, r_oid,
+                                w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, take}};
+            if (w.flux_gate.commit_batch(batch, w.flux_gate.revision(), 0u).has_value()) {
+                if (auto upgx = tx::serialize_upgx_batch(batch)) {
+                    w.last_upgx_batch = std::move(*upgx);
+                }
+            }
+        }
+    }
     return take > 0;
 }
 
@@ -411,7 +500,8 @@ Vec3Mm compute_surge_drag_force_mN(const world::FlashFloodGrid& grid, int cell_x
     return Vec3Mm{scale_axis(dv_x), scale_axis(dv_y), scale_axis(dv_z)};
 }
 
-void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs,
+                            std::vector<tx::FluxReceipt>* out_flux) {
     ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.surge_grids.empty()) return;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
@@ -569,6 +659,17 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             eval_grid(gi);
     }
 
+    std::vector<tx::FluxReceipt> local_flux;
+    std::vector<tx::FluxReceipt>& flux_vec = (out_flux != nullptr) ? *out_flux : local_flux;
+
+    // Seed F2 FlashFloodGrid accounts from pre-merge balances before mutating any cells (§4.2)
+    for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+        std::int64_t pre_sum = 0LL;
+        for (std::int64_t v : grids[gi]->water_mL)
+            pre_sum += std::max<std::int64_t>(0LL, v);
+        (void)ensure_water_owner_seeded(w, surge_grid_flux_owner(keys[gi]), pre_sum);
+    }
+
     // Canonical deterministic merge in sorted ChunkCoord3D order
     for (std::size_t gi = 0; gi < grids.size(); ++gi) {
         auto& grid = *grids[gi];
@@ -576,13 +677,24 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         for (std::size_t idx = 0; idx < 32u * 32u; ++idx) {
             grid.water_mL[idx] += sc.self_delta[idx];
         }
+        std::map<ChunkCoord3D, std::int64_t> spill_by_target;
         for (const auto& sp : sc.external_spills) {
             w.Hcal.surge_grids[sp.target_cc].water_mL[sp.target_idx] += sp.amount_mL;
+            if (sp.amount_mL > 0) {
+                spill_by_target[sp.target_cc] += sp.amount_mL;
+            }
+        }
+        const StableId src_sg = surge_grid_flux_owner(keys[gi]);
+        for (const auto& [tcc, amt] : spill_by_target) {
+            if (amt <= 0) continue;
+            const StableId dst_sg = surge_grid_flux_owner(tcc);
+            flux_vec.push_back(
+                tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/F2-SPILL", static_cast<std::uint32_t>(gi)), dst_sg,
+                                src_sg, dst_sg, w.Omega.now.ticks, tx::ConservedQuantity::WaterMilliliters, 0u, amt});
         }
     }
 
     for (auto& [cc, grid] : w.Hcal.surge_grids) {
-        (void)cc;
         auto& nw = grid.water_mL;
         // Drain conservatively from lowest sump corner (31, 31) into receiving HydroGraph sump node
         if (grid.target_sump_node < w.Hcal.chambers.size() && nw[31u * 32u + 31u] > 0) {
@@ -591,8 +703,20 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             const std::int64_t room = std::max<std::int64_t>(0LL, sump.capacity_mL - sump.water_mL);
             const std::int64_t drain =
                 std::min({nw[drain_idx], room, std::max<std::int64_t>(1000LL, nw[drain_idx] / 4)});
-            nw[drain_idx] -= drain;
-            sump.water_mL += drain;
+            if (drain > 0) {
+                std::int64_t pre_grid = 0LL;
+                for (std::int64_t v : nw)
+                    pre_grid += std::max<std::int64_t>(0LL, v);
+                const StableId sg_oid = surge_grid_flux_owner(cc);
+                const StableId sump_oid = hydro_chamber_flux_owner(w, grid.target_sump_node);
+                (void)ensure_water_owner_seeded(w, sg_oid, pre_grid);
+                (void)ensure_water_owner_seeded(w, sump_oid, sump.water_mL);
+                nw[drain_idx] -= drain;
+                sump.water_mL += drain;
+                flux_vec.push_back(tx::FluxReceipt{make_hydro_flux_tx(w, "ISLWE/FLUX/F2-DRAIN", grid.target_sump_node),
+                                                   sump_oid, sg_oid, sump_oid, w.Omega.now.ticks,
+                                                   tx::ConservedQuantity::WaterMilliliters, 0u, drain});
+            }
         }
 
         std::int64_t total_rem = 0;
@@ -607,6 +731,13 @@ void step_flash_flood_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             }
         } else {
             grid.active = false;
+        }
+    }
+    if (out_flux == nullptr && !local_flux.empty()) {
+        if (w.flux_gate.commit_batch(local_flux, w.flux_gate.revision(), 0u).has_value()) {
+            if (auto upgx = tx::serialize_upgx_batch(local_flux)) {
+                w.last_upgx_batch = std::move(*upgx);
+            }
         }
     }
 }
@@ -1360,6 +1491,10 @@ FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks
                     }
                 }
             }
+            const Vec3Mm blast_pos{ch.chunk.x * kChunkExtentMm + 16'384LL, ch.floor_y_mm + 2'000LL,
+                                   ch.chunk.z * kChunkExtentMm + 16'384LL};
+            w.Theta.append_event(w.Omega.now, world::WorldEventType::FiredampBlast, fire.id, ch.id, ch.chunk, blast_pos,
+                                 "Stoichiometric CH4 firedamp deflagration");
             ++rep.firedamp_deflagrations;
             continue;
         }

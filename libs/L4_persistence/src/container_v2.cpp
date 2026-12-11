@@ -2245,6 +2245,13 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         b.insert(b.end(), ev.payload.begin(), ev.payload.end());
     }
 
+    // V3 Snapshot Epochs & Flux Ordinal (§4.2)
+    append_u64_le(b, w.Omega.snapshot.world_rev);
+    append_u64_le(b, w.Omega.snapshot.geom_rev);
+    append_u64_le(b, w.Omega.snapshot.phys_epoch);
+    append_u64_le(b, w.Omega.snapshot.env_epoch);
+    append_u64_le(b, w.next_flux_tx_ordinal);
+
     return b;
 }
 
@@ -2566,7 +2573,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (!rd.read_i64(e.credits)) return fail();
         e.kind = static_cast<world::EntityKind>(k);
     }
-    w.E.active_index.rebuild_from(w.E.entities);
+    w.E.sync_from_entities();
 
     // Theta
     const std::uint8_t max_ev_type = is_wld5 ? static_cast<std::uint8_t>(world::WorldEventType::FiredampBlast)
@@ -2953,6 +2960,15 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             }
             w.T.queue.insert(std::move(ev));
         }
+
+        if (rd.remaining() == 40u) {
+            if (!rd.read_u64(w.Omega.snapshot.world_rev) || !rd.read_u64(w.Omega.snapshot.geom_rev) ||
+                !rd.read_u64(w.Omega.snapshot.phys_epoch) || !rd.read_u64(w.Omega.snapshot.env_epoch) ||
+                !rd.read_u64(w.next_flux_tx_ordinal)) {
+                return fail("corrupt WorldSnapshotHeader tail in WLD5");
+            }
+            w.Omega.snapshot.tick = w.Omega.now;
+        }
     }
 
     if (rd.pos != rd.buf.size()) {
@@ -3022,6 +3038,18 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
         s.state_class = world::StateClass::Irreversible;
         s.codec = CodecIdV2::ZstdFrame;
         s.raw_payload = world::serialize_event_stub_batch(w.Theta.event_stubs);
+        segs.push_back(std::move(s));
+    }
+
+    // 3c. FluxLedgerArchive when latest UPGX batch is present (§4.2, §16.1.3 #3, record_type = 8 / segment_type = 11)
+    if (!w.last_upgx_batch.empty() && header_.container_version == kContainerVersionV3) {
+        SegmentWriteSpec s{};
+        s.segment_type = SegmentTypeV2::FluxLedgerArchive;
+        s.scope_id = w.Omega.world_id;
+        s.logical_sequence = lseq;
+        s.state_class = world::StateClass::Irreversible;
+        s.codec = CodecIdV2::ZstdFrame;
+        s.raw_payload = w.last_upgx_batch;
         segs.push_back(std::move(s));
     }
 
@@ -3124,10 +3152,12 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
     encode_stable_id_le(wid_bytes, wid);
     bool has_rule_seg = false;
     bool has_derived_seg = false;
+    bool has_flux_seg = false;
     for (const auto& e : directory_) {
         if (std::memcmp(e.scope_id, wid_bytes, 16u) != 0) continue;
         if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::RuleConfig)) has_rule_seg = true;
         if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::DerivedCache)) has_derived_seg = true;
+        if (e.segment_type == static_cast<std::uint32_t>(SegmentTypeV2::FluxLedgerArchive)) has_flux_seg = true;
     }
     if (has_rule_seg) {
         auto rc_res = read_segment(SegmentTypeV2::RuleConfig, wid);
@@ -3236,6 +3266,14 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
                     }
                 }
             }
+        }
+    }
+    if (has_flux_seg) {
+        auto fl_res = read_flux_ledger_batch(wid);
+        if (!fl_res) return std::unexpected(fl_res.error());
+        w_res->flux_gate.restore_committed_ledger(std::move(*fl_res), 1u);
+        if (auto upgx = tx::serialize_upgx_batch(w_res->flux_gate.committed_receipts())) {
+            w_res->last_upgx_batch = std::move(*upgx);
         }
     }
     return w_res;

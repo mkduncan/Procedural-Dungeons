@@ -422,14 +422,17 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
         }
     }
     if (!p_ent) {
-        w.E.entities.push_back(world::EntityRecord{StableId{1, 1}, world::EntityKind::Player, "player"});
-        p_ent = &w.E.entities.back();
+        world::EntityRecord p_rec{StableId{1, 1}, world::EntityKind::Player, "player"};
+        if (w.E.spawn(std::move(p_rec)).has_value()) {
+            p_ent = w.E.find_mut(StableId{1, 1});
+        }
     }
     p_ent->pos = QuantizedWorldPoint{oc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lx * 1000.0)),
                                      oc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.ly * 1000.0)),
                                      oc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(st.lz * 1000.0))};
     p_ent->health_hp = static_cast<std::int32_t>(std::llround(st.fps_ctrl.health_hp));
     p_ent->lantern_lit = st.fps_ctrl.lantern_lit;
+    w.E.sync_from_entities();
 
     if (const auto parent = st.save_file_path.parent_path(); !parent.empty()) {
         std::error_code ec;

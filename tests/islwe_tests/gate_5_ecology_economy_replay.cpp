@@ -1032,13 +1032,16 @@ void gate_5_ecology_economy_epistemic_realization() {
             const auto res_hash = tx::deserialize_upgx_batch(bad_hash);
             CHECK(!res_hash.has_value() && res_hash.error().kind == FailureKind::ChecksumMismatch);
 
-            // 7. ConservationGate atomic commit & zero-mutation rejection guarantees
+            // 7. ConservationGate atomic commit, negative balance rejection, & zero-mutation rejection guarantees
             tx::ConservationGate gate;
             const StableId owner_a{10u, 1u};
             const StableId owner_b{20u, 1u};
             constexpr std::int64_t kMaxI64 = std::numeric_limits<std::int64_t>::max();
-            gate.set_balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u, 1000LL);
-            gate.set_balance(owner_b, tx::ConservedQuantity::GoodGrams, 3u, kMaxI64 - 550LL);
+            CHECK(gate.set_balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u, 1000LL).has_value());
+            CHECK(gate.set_balance(owner_b, tx::ConservedQuantity::GoodGrams, 3u, kMaxI64 - 550LL).has_value());
+            const auto neg_set = gate.set_balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u, -1LL);
+            CHECK(!neg_set.has_value() && neg_set.error().kind == FailureKind::InputValidation);
+            CHECK(gate.balance(owner_a, tx::ConservedQuantity::GoodGrams, 3u) == 1000LL);
 
             const auto ok_commit = gate.commit_batch(std::span<const tx::FluxReceipt>(batch), 0u, 0u);
             CHECK(ok_commit.has_value() && gate.revision() == 1u && gate.committed_receipts().size() == 2u);
@@ -1096,6 +1099,191 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(gate.commit_batch(std::span<const tx::FluxReceipt>(&overflow_tx, 1u), 1u, 0u).error().kind ==
                   FailureKind::Overflow);
             verify_unchanged();
+        }
+
+        // L. Part 4 (§4.1 & §4.2): 23-channel registry, V clear on drop_derivable_caches, SoA O(1) index,
+        // runtime H/L/T/EventStub/FluxGate wiring, 9-step Stage-8 barrier & epochs, 5-key tie-break, and 1T==4T==8T
+        {
+            // 1. Verbatim §4.1 23-channel registry classifications & DeterminismClass
+            CHECK(world::kChannelRegistry.size() == 23u);
+            int seen_recon = 0;
+            bool psi_derivable = false;
+            bool all_det_nonzero = true;
+            for (const auto& ch_desc : world::kChannelRegistry) {
+                if (ch_desc.symbol == "Gcal" || ch_desc.symbol == "Gamma" || ch_desc.symbol == "V") {
+                    CHECK(ch_desc.state_class == world::StateClass::Reconstructible);
+                    ++seen_recon;
+                }
+                if (ch_desc.symbol == "Psi") {
+                    psi_derivable = (ch_desc.state_class == world::StateClass::Derivable);
+                }
+                if (static_cast<std::uint8_t>(ch_desc.determinism) == 0u) all_det_nonzero = false;
+            }
+            CHECK(seen_recon == 3 && psi_derivable && all_det_nonzero);
+
+            // drop_derivable_caches clears V alongside Gcal/Phi/Gamma/L/N/M/Psi/S without changing hash
+            const Seed128 p4_seed = seed128_from_u64(0x41424344ull, 4444u);
+            const auto p4_rules = *config::resolve_rule_stack("default", p4_seed);
+            world::World p4_w = world::World::create(p4_seed, p4_rules);
+            simulation::run_world_genesis(p4_w, 150u);
+            p4_w.V.chunks[ChunkCoord3D{0, 0, 0}] = std::make_shared<geometry::SparseChunkVolume>();
+            const Blake3Hash p4_h0 = p4_w.compute_authoritative_hash();
+            p4_w.drop_derivable_caches();
+            CHECK(p4_w.V.chunks.empty() && p4_w.Gcal.chunk_cache.empty() && p4_w.L.chunks.empty());
+            CHECK(p4_w.compute_authoritative_hash() == p4_h0);
+
+            // 2. Runtime genesis populates H, L, T, Theta.event_stubs, E.soa + active_index, & flux_gate
+            CHECK(!p4_w.H.locks.empty());
+            CHECK(!p4_w.T.empty());
+            CHECK(!p4_w.Theta.event_stubs.empty());
+            CHECK(p4_w.E.entities.size() >= 4u && p4_w.E.soa.size() == p4_w.E.entities.size());
+            CHECK(p4_w.E.active_index.size() == p4_w.E.entities.size());
+            const ObjectId p4_player_id = p4_w.E.entities[0].id;
+            CHECK(p4_w.E.find(p4_player_id) == &p4_w.E.entities[0]);
+            simulation::refresh_fidelity_channel(p4_w);
+            CHECK(!p4_w.L.chunks.empty() && p4_w.L.active_geometry_budget > 0u);
+
+            // Dispatch caravan -> O(1) spawn in E.soa/active_index + flux receipt -> run until delivered -> O(1)
+            // despawn
+            const std::size_t pre_caravan_ent_n = p4_w.E.entities.size();
+            const std::size_t pre_flux_n = p4_w.flux_gate.committed_receipts().size();
+            CHECK(simulation::dispatch_trade_caravan(p4_w, 0u, 1u, 8u, 1LL));
+            CHECK(p4_w.E.entities.size() == pre_caravan_ent_n + 1u);
+            CHECK(p4_w.E.soa.size() == p4_w.E.entities.size());
+            const ObjectId p4_car_id = p4_w.Xi.caravans.back().caravan_id;
+            CHECK(p4_w.E.find(p4_car_id) != nullptr);
+            CHECK(p4_w.flux_gate.committed_receipts().size() > pre_flux_n);
+
+            // Hard lock in H blocks locked sluice mutation on command replay path
+            world::ConstraintLock p4_sluice_lock{StableId{0x5101CE99ull, 1u},
+                                                 StableId{0x5101CEull, 1ull},
+                                                 world::LockStrength::Hard,
+                                                 "sluice.locked",
+                                                 "true",
+                                                 p4_w.Omega.now};
+            CHECK(p4_w.H.add_lock(p4_sluice_lock));
+            const std::uint16_t ap_before_lock = p4_w.Hcal.conduits[1].aperture_u16;
+            simulation::apply_recorded_command(
+                p4_w, simulation::RecordedCommand{p4_w.Omega.now, "sluice", 1LL, 0LL, 0LL, 0LL, {}, ""});
+            CHECK(p4_w.Hcal.conduits[1].aperture_u16 == ap_before_lock);
+
+            // 3. Step world ticks -> T.pop_due, snapshot epochs, Stage-8 UPGX FluxReceipts, & geom_rev/N.version bump
+            p4_w.T.schedule(WorldTime{p4_w.Omega.now.ticks + 6'000LL}, 0u, 1u, StableId{0x4444ull, 1u}, 99u, 1ull);
+            const auto snap0 = p4_w.snapshot_header();
+            const std::size_t t_pre = p4_w.T.size();
+            // Force a deterministic roof collapse to verify geom_rev + N.version bump atomically at Stage 8
+            p4_w.Rho.spans[0].gsi = 18;
+            p4_w.Rho.spans[0].sigma_ci_mpa = 15;
+            p4_w.Rho.spans[0].span_mm = 22'000;
+            p4_w.Rho.spans[0].arch_thickness_mm = 400;
+            p4_w.Rho.spans[0].shoring_support_mm = 0;
+            const std::uint64_t n_ver0 = p4_w.N.version;
+            simulation::step_world_tick(p4_w, kEnvStepTicks20Hz, nullptr);
+            const auto snap1 = p4_w.snapshot_header();
+            CHECK(snap1.world_rev == snap0.world_rev + 1u);
+            CHECK(snap1.env_epoch == snap0.env_epoch + 1u);
+            CHECK(snap1.phys_epoch == snap0.phys_epoch + 1u);
+            CHECK(snap1.tick.ticks == snap0.tick.ticks + kEnvStepTicks20Hz);
+            CHECK(snap1.geom_rev == snap0.geom_rev + 1u && p4_w.N.version == n_ver0 + 1u);
+            CHECK(p4_w.T.size() + 1u == t_pre); // custom due event popped cleanly
+            CHECK(!p4_w.last_upgx_batch.empty());
+            const auto upgx_dec = tx::deserialize_upgx_batch(p4_w.last_upgx_batch);
+            CHECK(upgx_dec.has_value() && !upgx_dec->empty());
+
+            // Drive caravan to delivery and verify O(1) despawn keeps E/SoA/ActiveEntityIndex synchronized
+            for (int st = 0; st < 200 && !p4_w.Xi.caravans.empty(); ++st) {
+                simulation::step_world_tick(p4_w, kWorldTicksPerSecond / 2LL, nullptr);
+            }
+            CHECK(p4_w.Xi.caravans.empty());
+            CHECK(p4_w.E.find(p4_car_id) == nullptr);
+            CHECK(p4_w.E.soa.size() == p4_w.E.entities.size());
+            CHECK(p4_w.E.active_index.size() == p4_w.E.entities.size());
+
+            // 4. Full 5-key resolve_proposals_deterministic tie-break order:
+            //    (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC)
+            {
+                world::StateProposal k1{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, {}, false, "beta", {}};
+                world::StateProposal k2{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, {}, false, "alpha", {}};
+                world::StateProposal k3{StableId{10u, 1u}, StableId{20u, 1u}, 100u, 5u, {}, false, "zeta", {}};
+                world::StateProposal k4{StableId{10u, 1u}, StableId{99u, 1u}, 100u, 4u, {}, false, "late", {}};
+                const auto tie_res = world::resolve_proposals_deterministic({k1, k2, k3, k4});
+                CHECK(tie_res.accepted.size() == 4u);
+                CHECK(tie_res.accepted[0].sequence == 4u);
+                CHECK(tie_res.accepted[1].scope_id == (StableId{20u, 1u}));
+                CHECK(tie_res.accepted[2].payload_tag == "alpha");
+                CHECK(tie_res.accepted[3].payload_tag == "beta");
+            }
+
+            // 5. Strict 1T == 4T == 8T bit-identical authoritative hashes & UPGX batch digests (§4.2, GATE-3)
+            auto build_p4_world = [&]() -> world::World {
+                world::World wm = world::World::create(p4_seed, p4_rules);
+                simulation::run_world_genesis(wm, 200u);
+                for (std::int64_t cx = 0; cx < 3; ++cx) {
+                    (void)simulation::enable_coupled_surge_grid(wm, ChunkCoord3D{cx, 0, 0}, 0u);
+                    (void)simulation::enable_spatial_gas_grid(wm, ChunkCoord3D{cx, 0, 0}, 0u, 360, -140);
+                }
+                (void)simulation::inject_flash_flood_surge(wm, 0u, ChunkCoord3D{0, 0, 0}, 16, 16, 4'000'000LL, 0u);
+                for (std::int64_t k = 0; k < 16; ++k) {
+                    world::HydroChamberNode ch = wm.Hcal.chambers[0];
+                    ch.id = StableId{8500ull + static_cast<std::uint64_t>(k), 1};
+                    ch.chunk = ChunkCoord3D{k, 0, 2};
+                    ch.exposes_sulfide = ((k & 1) == 0);
+                    wm.Hcal.chambers.push_back(ch);
+
+                    world::StructuralSpan sp{};
+                    sp.id = StableId{9500ull + static_cast<std::uint64_t>(k), 1};
+                    sp.chunk = ChunkCoord3D{k, -1, 0};
+                    sp.rock_unit_id = 3u;
+                    sp.gsi = (k == 0) ? 30 : 68;
+                    sp.sigma_ci_mpa = (k == 0) ? 18 : 85;
+                    sp.density_kg_m3 = 2450;
+                    sp.span_mm = (k == 0) ? 18'000 : 7'000;
+                    sp.arch_thickness_mm = (k == 0) ? 500 : 2'600;
+                    sp.depth_m = 420;
+                    wm.Rho.spans.push_back(sp);
+
+                    if (!wm.Lambda.regions.empty()) {
+                        world::RegionEcology reg = wm.Lambda.regions.begin()->second;
+                        reg.region_chunk = ChunkCoord3D{k, -1, 2};
+                        wm.Lambda.regions[reg.region_chunk] = reg;
+                    }
+                }
+                simulation::sync_world_flux_gate(wm);
+                return wm;
+            };
+
+            world::World wt1 = build_p4_world();
+            world::World wt4 = build_p4_world();
+            world::World wt8 = build_p4_world();
+            JobSystem pool4_p4(4u);
+            JobSystem pool8_p4(8u);
+            for (int t = 0; t < 24; ++t) {
+                simulation::step_world_tick(wt1, kEnvStepTicks20Hz, nullptr);
+                simulation::step_world_tick(wt4, kEnvStepTicks20Hz, &pool4_p4);
+                simulation::step_world_tick(wt8, kEnvStepTicks20Hz, &pool8_p4);
+            }
+            const Blake3Hash h_wt1 = wt1.compute_authoritative_hash();
+            const Blake3Hash h_wt4 = wt4.compute_authoritative_hash();
+            const Blake3Hash h_wt8 = wt8.compute_authoritative_hash();
+            CHECK_MSG(h_wt1 == h_wt4 && h_wt1 == h_wt8,
+                      "Parallel 1T == 4T == 8T step_world_tick diverged on authoritative hash (§4.2)");
+            CHECK(blake3_hash(wt1.last_upgx_batch) == blake3_hash(wt4.last_upgx_batch) &&
+                  blake3_hash(wt1.last_upgx_batch) == blake3_hash(wt8.last_upgx_batch));
+
+            bool saw_bio_flux = false;
+            bool saw_water_flux = false;
+            for (const auto& rc : wt1.flux_gate.committed_receipts()) {
+                if (rc.quantity == tx::ConservedQuantity::BiomassMg) saw_bio_flux = true;
+                if (rc.quantity == tx::ConservedQuantity::WaterMilliliters) saw_water_flux = true;
+            }
+            CHECK_MSG(saw_bio_flux && saw_water_flux,
+                      "Stage-8 UPGX ledger must commit both BiomassMg and WaterMilliliters FluxReceipts (§4.2)");
+
+            const std::int64_t water_before_demote = simulation::total_hydro_water_mL(wt1);
+            const std::size_t receipts_before_demote = wt1.flux_gate.committed_receipts().size();
+            simulation::transition_region_tier(wt1, ChunkCoord3D{0, 0, 0}, world::RealizationTier::R1);
+            CHECK(simulation::total_hydro_water_mL(wt1) == water_before_demote);
+            CHECK(wt1.flux_gate.committed_receipts().size() > receipts_before_demote);
         }
     }
 }

@@ -7,6 +7,7 @@
 #include "islwe/core/utf8_json.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
+#include "islwe/world/flux_ledger.hpp"
 
 #include <array>
 #include <cstdint>
@@ -30,6 +31,52 @@ enum class StateClass : std::uint8_t {
     Presentation = 4,
 };
 
+struct ChannelDescriptor {
+    std::uint8_t index{};
+    std::string_view symbol;
+    std::string_view member_name;
+    StateClass state_class{StateClass::Authoritative};
+    DeterminismClass determinism{DeterminismClass::AuthoritativeBitStable};
+};
+
+// Verbatim 23-channel single-owner table (§4.1)
+inline constexpr std::array<ChannelDescriptor, 23> kChannelRegistry = {{
+    {1u, "Omega", "context", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {2u, "Gcal", "geology", StateClass::Reconstructible, DeterminismClass::DerivedCache},
+    {3u, "Gamma", "topology", StateClass::Reconstructible, DeterminismClass::DerivedCache},
+    {4u, "A", "anchors", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {5u, "H", "locks", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {6u, "Hcal", "hydro_atmo", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {7u, "V", "volumes", StateClass::Reconstructible, DeterminismClass::DerivedCache},
+    {8u, "Dcal", "deltas", StateClass::Irreversible, DeterminismClass::AuthoritativeBitStable},
+    {9u, "Phi", "fields", StateClass::Derivable, DeterminismClass::DerivedCache},
+    {10u, "Rho", "mechanics", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {11u, "Theta", "history", StateClass::Irreversible, DeterminismClass::AuthoritativeBitStable},
+    {12u, "Kappa", "knowledge", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {13u, "Lambda", "ecology", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {14u, "Xi", "economy", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {15u, "Sigma", "society", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {16u, "Rcal", "realization", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {17u, "E", "entities", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+    {18u, "L", "fidelity", StateClass::Derivable, DeterminismClass::DerivedCache},
+    {19u, "N", "navigation", StateClass::Derivable, DeterminismClass::DerivedCache},
+    {20u, "S", "style", StateClass::Derivable, DeterminismClass::DerivedCache},
+    {21u, "M", "materials", StateClass::Derivable, DeterminismClass::DerivedCache},
+    {22u, "Psi", "acoustics", StateClass::Derivable, DeterminismClass::DerivedCache},
+    {23u, "T", "temporal", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
+}};
+
+// Immutable tick snapshot header (§4.2)
+struct WorldSnapshotHeader {
+    std::uint64_t world_rev{0};
+    std::uint64_t geom_rev{0};
+    std::uint64_t phys_epoch{0};
+    std::uint64_t env_epoch{0};
+    WorldTime tick{};
+
+    friend constexpr bool operator==(const WorldSnapshotHeader&, const WorldSnapshotHeader&) noexcept = default;
+};
+
 enum class RealizationTier : std::uint8_t {
     R0 = 0, // Latent seed + Theta/Dcal
     R1 = 1, // Statistical basin/hold aggregates
@@ -47,9 +94,10 @@ struct OmegaChannel {
     config::RuleStack rules{};
     WorldTime now{};
     GeologicAgeYears genesis_age{200};
+    WorldSnapshotHeader snapshot{};
 };
 
-// 2. Gcal — Geology & Crust Cache (Derivable)
+// 2. Gcal — Geology & Crust Cache (Reconstructible)
 struct GeologySummaryEntry {
     ChunkCoord3D chunk{};
     std::uint8_t primary_rock_id{2};
@@ -75,7 +123,7 @@ struct ImplicitFieldsChannel {
     std::map<ChunkCoord3D, ChunkSdfLayers> chunks;
 };
 
-// 4. Gamma — Topology Graphs (Derivable)
+// 4. Gamma — Topology Graphs (Reconstructible)
 enum class TraversalCapability : std::uint8_t {
     Walk = 1u << 0,
     Crawl = 1u << 1,
@@ -339,9 +387,35 @@ private:
     std::unordered_map<ObjectId, EntityHandle, ObjectIdHash> id_to_handle_;
 };
 
+struct EntitySoaTables {
+    std::vector<ObjectId> ids;
+    std::vector<EntityKind> kinds;
+    std::vector<QuantizedWorldPoint> positions;
+    std::vector<Vec3Mm> velocities;
+    std::vector<std::int32_t> health_hp;
+    std::vector<std::uint8_t> postures;
+    std::vector<std::uint8_t> lantern_lit;
+    std::vector<StableId> faction_ids;
+
+    [[nodiscard]] std::size_t size() const noexcept { return ids.size(); }
+    void clear() noexcept;
+    void push_back_from(const EntityRecord& rec);
+    void update_from(std::size_t idx, const EntityRecord& rec) noexcept;
+    void erase_at(std::size_t idx);
+};
+
 struct EntityChannel {
     std::vector<EntityRecord> entities;
+    EntitySoaTables soa;
     ActiveEntityIndex active_index;
+    std::vector<std::uint32_t> handle_to_dense;
+
+    Result<EntityHandle> spawn(EntityRecord rec);
+    bool despawn(ObjectId id);
+    [[nodiscard]] EntityRecord* find_mut(ObjectId id) noexcept;
+    [[nodiscard]] const EntityRecord* find(ObjectId id) const noexcept;
+    void sync_soa_at(std::size_t dense_idx) noexcept;
+    void sync_from_entities();
 };
 
 // 10. Theta — Immutable Objective World History & Artifact Provenance (Irreversible)
@@ -658,7 +732,7 @@ struct SurfaceStateChannel {
     std::map<ChunkCoord3D, SurfacePatchState> chunks;
 };
 
-// 18. Psi — Cavern Acoustics (Presentation)
+// 18. Psi — Cavern Acoustics (Derivable)
 struct ChamberAcoustics {
     ChunkCoord3D chunk{};
     float volume_m3{1200.0f};
@@ -810,10 +884,15 @@ struct World {
     RealizationChannel Rcal{};
     TemporalChannel T{};
     StableIdRegistry id_registry{};
+    tx::ConservationGate flux_gate{};
+    std::vector<std::uint8_t> last_upgx_batch{};
+    std::uint64_t next_flux_tx_ordinal{1};
 
     static World create(const Seed128& seed, const config::RuleStack& rules);
 
-    // Clears only Derivable & Presentation channels (Gcal, Phi, Gamma, L, N, M, Psi, S)
+    [[nodiscard]] WorldSnapshotHeader snapshot_header() const noexcept;
+
+    // Clears only Derivable & Reconstructible caches (Gcal, Phi, Gamma, V, L, N, M, Psi, S)
     void drop_derivable_caches();
 
     // Canonical authoritative state hash (invariant under dropping derivable/presentation caches & quality tiers)

@@ -169,6 +169,118 @@ void ActiveEntityIndex::clear() noexcept {
     id_to_handle_.clear();
 }
 
+void EntitySoaTables::clear() noexcept {
+    ids.clear();
+    kinds.clear();
+    positions.clear();
+    velocities.clear();
+    health_hp.clear();
+    postures.clear();
+    lantern_lit.clear();
+    faction_ids.clear();
+}
+
+void EntitySoaTables::push_back_from(const EntityRecord& rec) {
+    ids.push_back(rec.id);
+    kinds.push_back(rec.kind);
+    positions.push_back(rec.pos);
+    velocities.push_back(rec.vel_mm_s);
+    health_hp.push_back(rec.health_hp);
+    postures.push_back(rec.posture);
+    lantern_lit.push_back(rec.lantern_lit ? 1u : 0u);
+    faction_ids.push_back(rec.faction_id);
+}
+
+void EntitySoaTables::update_from(std::size_t idx, const EntityRecord& rec) noexcept {
+    if (idx >= ids.size()) return;
+    ids[idx] = rec.id;
+    kinds[idx] = rec.kind;
+    positions[idx] = rec.pos;
+    velocities[idx] = rec.vel_mm_s;
+    health_hp[idx] = rec.health_hp;
+    postures[idx] = rec.posture;
+    lantern_lit[idx] = rec.lantern_lit ? 1u : 0u;
+    faction_ids[idx] = rec.faction_id;
+}
+
+void EntitySoaTables::erase_at(std::size_t idx) {
+    if (idx >= ids.size()) return;
+    const auto off = static_cast<std::ptrdiff_t>(idx);
+    ids.erase(ids.begin() + off);
+    kinds.erase(kinds.begin() + off);
+    positions.erase(positions.begin() + off);
+    velocities.erase(velocities.begin() + off);
+    health_hp.erase(health_hp.begin() + off);
+    postures.erase(postures.begin() + off);
+    lantern_lit.erase(lantern_lit.begin() + off);
+    faction_ids.erase(faction_ids.begin() + off);
+}
+
+Result<EntityHandle> EntityChannel::spawn(EntityRecord rec) {
+    auto hres = active_index.insert(rec.id);
+    if (!hres) return std::unexpected(hres.error());
+    const std::size_t dense = entities.size();
+    entities.push_back(std::move(rec));
+    soa.push_back_from(entities.back());
+    if (hres->index >= handle_to_dense.size()) {
+        handle_to_dense.resize(static_cast<std::size_t>(hres->index) + 1u, 0xFFFFFFFFu);
+    }
+    handle_to_dense[hres->index] = static_cast<std::uint32_t>(dense);
+    return *hres;
+}
+
+bool EntityChannel::despawn(ObjectId id) {
+    const EntityHandle h = active_index.find_handle(id);
+    if (h.is_null() || h.index >= handle_to_dense.size()) return false;
+    const std::uint32_t dense = handle_to_dense[h.index];
+    if (dense >= entities.size()) return false;
+    if (!active_index.remove(h)) return false;
+    handle_to_dense[h.index] = 0xFFFFFFFFu;
+    entities.erase(entities.begin() + static_cast<std::ptrdiff_t>(dense));
+    soa.erase_at(dense);
+    for (std::size_t i = dense; i < entities.size(); ++i) {
+        const EntityHandle eh = active_index.find_handle(entities[i].id);
+        if (!eh.is_null() && eh.index < handle_to_dense.size()) {
+            handle_to_dense[eh.index] = static_cast<std::uint32_t>(i);
+        }
+    }
+    return true;
+}
+
+EntityRecord* EntityChannel::find_mut(ObjectId id) noexcept {
+    const EntityHandle h = active_index.find_handle(id);
+    if (h.is_null() || h.index >= handle_to_dense.size()) return nullptr;
+    const std::uint32_t dense = handle_to_dense[h.index];
+    return (dense < entities.size()) ? &entities[dense] : nullptr;
+}
+
+const EntityRecord* EntityChannel::find(ObjectId id) const noexcept {
+    const EntityHandle h = active_index.find_handle(id);
+    if (h.is_null() || h.index >= handle_to_dense.size()) return nullptr;
+    const std::uint32_t dense = handle_to_dense[h.index];
+    return (dense < entities.size()) ? &entities[dense] : nullptr;
+}
+
+void EntityChannel::sync_soa_at(std::size_t dense_idx) noexcept {
+    if (dense_idx < entities.size()) soa.update_from(dense_idx, entities[dense_idx]);
+}
+
+void EntityChannel::sync_from_entities() {
+    active_index.clear();
+    soa.clear();
+    handle_to_dense.clear();
+    for (std::size_t i = 0; i < entities.size(); ++i) {
+        const auto hres = active_index.insert(entities[i].id);
+        soa.push_back_from(entities[i]);
+        if (hres) {
+            if (hres->index >= handle_to_dense.size()) {
+                handle_to_dense.resize(static_cast<std::size_t>(hres->index) + 1u, 0xFFFFFFFFu);
+            }
+            handle_to_dense[hres->index] = static_cast<std::uint32_t>(i);
+        }
+    }
+}
+
 void ActiveEntityIndex::rebuild_from(std::span<const EntityRecord> records) {
     clear();
     for (const auto& rec : records) {
@@ -333,7 +445,14 @@ World World::create(const Seed128& seed, const config::RuleStack& rules) {
         derive_stable_id_v3(w.Omega.world_key, "ISLWE/BRANCH-ID/v3", 2u, seed_scope, 0ull, &w.id_registry);
     w.Omega.now = WorldTime{0};
     w.Omega.genesis_age = GeologicAgeYears{static_cast<std::int64_t>(w.Omega.rules.identity.history_years)};
+    w.Omega.snapshot = WorldSnapshotHeader{0u, 0u, 0u, 0u, w.Omega.now};
     return w;
+}
+
+WorldSnapshotHeader World::snapshot_header() const noexcept {
+    WorldSnapshotHeader hdr = Omega.snapshot;
+    hdr.tick = Omega.now;
+    return hdr;
 }
 
 void World::drop_derivable_caches() {
@@ -341,6 +460,7 @@ void World::drop_derivable_caches() {
     Phi.chunks.clear();
     Gamma.nodes.clear();
     Gamma.edges.clear();
+    V.chunks.clear();
     L.chunks.clear();
     L.active_geometry_budget = 0u;
     L.active_sim_budget = 0u;
@@ -361,6 +481,11 @@ Blake3Hash World::compute_authoritative_hash() const {
     buf.insert(buf.end(), Omega.rules.identity_hash.begin(), Omega.rules.identity_hash.end());
     buf.insert(buf.end(), Omega.rules.gameplay_hash.begin(), Omega.rules.gameplay_hash.end());
     append_i64_le(buf, Omega.now.ticks);
+    append_u64_le(buf, Omega.snapshot.world_rev);
+    append_u64_le(buf, Omega.snapshot.geom_rev);
+    append_u64_le(buf, Omega.snapshot.phys_epoch);
+    append_u64_le(buf, Omega.snapshot.env_epoch);
+    append_u64_le(buf, next_flux_tx_ordinal);
 
     // Hcal
     append_u64_le(buf, Hcal.chambers.size());

@@ -66,7 +66,9 @@ struct FluxReceipt {
 // Rejects any invalid, negative, overflowing, duplicate, nonzero-flag, or stale batch cleanly without mutating state.
 class ConservationGate {
 public:
-    void set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id, std::int64_t amount);
+    [[nodiscard]] Result<void> set_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id,
+                                           std::int64_t amount);
+    [[nodiscard]] bool has_balance(StableId owner, ConservedQuantity quantity, std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::int64_t balance(StableId owner, ConservedQuantity quantity,
                                        std::uint32_t subtype_id) const noexcept;
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
@@ -74,6 +76,8 @@ public:
 
     [[nodiscard]] Result<void> commit_batch(std::span<const FluxReceipt> receipts, std::uint64_t expected_revision,
                                             std::uint32_t flags = 0u);
+    void restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev);
+    void clear() noexcept;
 
 private:
     struct BalanceKey {
