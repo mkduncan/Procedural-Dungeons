@@ -1,0 +1,20 @@
+# Part 04 Conformance Requirements (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`)
+
+> Audited against [`SPECIFICATION.md`](../../SPECIFICATION.md) (`ISLWE-MONO-SPEC-3.0`, version `3.0.5`).
+
+## §4.1 Single-Owner 23-Channel World State Registry (`L3_world`)
+
+| Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
+|---|---|---|---|---|---|
+| `4.1-R1` | `§4.1` | 23 typed single-owner channels in `World` with exact persistence classifications (`Gcal`/`Gamma`/`V` `Reconstructible`; `Psi` `Derivable`) & `DeterminismClass` annotations | `libs/L3_world/include/islwe/world/channels.hpp`, `src/channels.cpp` | `gate_5`; `Gcal`/`Gamma` tagged `Derivable`, `Psi` tagged `Presentation`, `V` not cleared in `drop_derivable_caches()`, missing `DeterminismClass` tags (`3.2.1` catch-up) | `open` |
+| `4.1-R2` | `§4.1` | Channels `H` (`LockChannel`), `L` (`FidelityChannel`), `T` (`TemporalChannel`), `Theta.event_stubs`, and `E.active_index` active in shipped `islwe_game` / `islwe_headless` normal world paths (and `E` SoA tables) | `libs/L3_world/include/islwe/world/channels.hpp`, `libs/L5_simulation/*`, `libs/L8_runtime/*`, `apps/islwe_*` | **`H`, `L`, `T`, and `Theta.event_stubs` have ZERO runtime callers** in `islwe_game`/`islwe_headless`/`L5`/`L8`; `E` is AoS not SoA; `E.active_index` is never maintained on entity spawn/erase or queried outside `gate_5` (`3.2.1` catch-up) | `open` |
+| `4.1-R3` | `§4.1` | Phase 5–10 channel extensions populated (`Omega.generator_bundle_hash`, `Hcal` ice/contaminants, `Rho` freeze-thaw/Jolt commits, `Theta.frontier_contracts`, `Kappa.interpretations`, `Lambda.succession`, `Xi.order_books`, `Sigma` diplomacy/HTN, `Rcal` `F0–F3`, `N` 4-tier cache, `S` `StyleInfluence`, `M` `MaterialSynthesisDescriptor`, `Psi` 3D FDN graph) | `libs/L3_world/include/islwe/world/channels.hpp` | Open pending Phases 5–10 subsystems (`3.2.1` for `Omega`/`Dcal` baseline items; Phases 5–10 for downstream fields) | `open` |
+
+## §4.2 Deterministic Tick Barrier, Operator Splitting & 56-Byte-Header `UPGX` / 86-Byte `FluxReceipt` Ledger
+
+| Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
+|---|---|---|---|---|---|
+| `4.2-R1` | `§4.2` | 9-step deterministic operator splitting reading immutable revisioned snapshot `(world_rev, geom_rev, phys_epoch, env_epoch, tick)` | `libs/L5_simulation/src/living_world.cpp` (`step_world_tick`) | `gate_5`; `World` lacks snapshot epochs, `step_world_tick()` mutates in place, skips `w.T.pop_due()`, runs `Rho` after `Hcal`, mutates `Sigma`/`E`/`Theta` after `Omega.now` advance, and runs no cross-subsystem Stage-8 barrier (`3.2.1` catch-up; Jolt Step 2 in Phase 5/7) | `open` |
+| `4.2-R2` | `§4.2` | 86-byte `FluxReceipt` wire encoding, 56-byte `UPGX` envelope framing, and 128-bit `ConservationGate` verifying every conserved transfer (`Hcal`, `R0<->R4`, `Xi` recipes, `Lambda`) | `libs/L3_world/include/islwe/world/flux_ledger.hpp`, `src/flux_ledger.cpp` | `gate_5` (`996–1099`), `gate_6` (`1677–1715`); **ZERO production callers** in `L5_simulation`, `L8_runtime`, `islwe_game`, or `islwe_headless`; `set_balance()` clamps negatives instead of rejecting (`3.2.1` catch-up) | `open` |
+| `4.2-R3` | `§4.2` | Deterministic proposal sort key `(priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC)` & `1T == 4T == 8T` parallel tick invariance | `libs/L0_core/src/job_system.cpp`, `libs/L3_world/src/channels.cpp`, `libs/L5_simulation/src/rock_mechanics.cpp` | `gate_5` tests `1T == 4T` only (**no `8T` test**); `StateProposal` field/conflict deltas (`3.2.1` catch-up) | `open` |
+| `4.2-R4` | `§4.2` | Canonical 12-value `WorldEventType` (`0..11`) and `WorldEvent` record layout emitted across simulation subsystems | `libs/L3_world/include/islwe/world/channels.hpp`, `libs/L5_simulation/src/hydro_gas_fire.cpp` | `WorldEventType::FiredampBlast = 11` is **never emitted** by `step_fire_and_deflagration()` (`3.2.1` catch-up) | `open` |

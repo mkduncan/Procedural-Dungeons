@@ -2,8 +2,8 @@
 ## Unified Standalone Monolithic Engineering & Production Specification
 
 **Document Identifier:** `ISLWE-MONO-SPEC-3.0`  
-**Version:** `3.0.4` (Upstream Linux Shader Compiler Pin Amendment)  
-**Date:** `2026-12-10`  
+**Version:** `3.0.5` (Internal Contradiction Reconciliation Amendment)  
+**Date:** `2026-12-11`  
 **Supersedes:** `ISLWE-MONO-SPEC-3.0` (`3.0.0`/`3.0.1`/`3.0.2`), `ISLWE-HYPER-3.0`, `UPG-ISLWE-MONO-2.2.1`, `ISLWE-MONO-SPEC-1.14`, `BIDI-PGCG-SPEC-5.3-CPP-STATIC`, and `ISLWE-UNIFIED-MONOLITHIC-SPEC`  
 **Normative Status:** Single flat-authority standalone engineering, mathematical, simulation, rendering, audio, persistence, security, and commercial-verification specification  
 **Language Baseline:** ISO C++23 (`-std=c++23` / `/std:c++latest`), optional feature-probed ISO C++26; strict ISO C11 (`-std=c11`) compatibility on external C-ABI headers  
@@ -49,6 +49,15 @@
   4. **Appendix A Exhaustive Closure & Empty Appendix B:** Replaced the Appendix A summary table with Table A.1 (all 97 numbered headings of prior `SPECIFICATION.md`) and Table A.2 (all 4 Parts, sections `0`–`98`, and Appendices `A`–`KQ` of `v2.2.1`); removed `OB-03`, leaving Appendix B empty (`0` open items).
 - **`3.0.4` (M1 CI Hardening — Upstream Linux `glslang` Pin Amendment):**
   1. **Pinned Upstream Linux Shader Compiler (§1.4.1, §2.3.1):** Replaced the distro `glslang-tools` package reference on Linux x64 and ARM64 with upstream `KhronosGroup/glslang 16.7.0`, verified by SHA-256 via `scripts/install_pinned_glslang.sh` (`glslang-16.7.0-linux-x86_64-release.tar.gz` SHA-256 `d0b5b4e5c49555481787cbe609dc1852e5b3c2c077d2ff2c1c1286f2d8697b9c` on Linux x64; source archive `16.7.0.tar.gz` SHA-256 `68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e` built standalone on Linux ARM64). Appendix B remains empty (`0` open items).
+- **`3.0.5` (Item 5a Audit — Internal Contradiction Reconciliation under Decision 1):**
+  1. **Lockfile License Digest Field (§1.4 vs. §1.4.1):** Unified `§1.4` on `license_file_sha256` matching the §1.4.1 `third_party.lock.toml` schema and offline verification rule.
+  2. **`ImmediateDeck` Static Target Isolation (§2.2, §15.5.1):** Clarified that `ImmediateDeck` builds as an isolated dev-only static library target (`islwe_debug_deck`, depending only on pure-CPU `HudCanvas` + `L6_text`) separate from Ring-0 `L7_tools_common`, so `islwe_game` may link Ring-0 CLI/mod utilities from `L7_tools_common` while `cmake/VerifyLayering.cmake` strictly forbids `islwe_game` and `islwe_headless` from linking or including `ImmediateDeck`.
+  3. **`ALG-GEO-PROVINCE-VORONOI-v3` Lattice & Jitter (§5.1 vs. §16.6.1):** Unified §16.6.1 with §5.1 (`1,073.74 km` `MacroCoord` lattice `kMacroExtentMm`, central `[0.25, 0.75]` jitter, `3×3×3` stencil).
+  4. **`ALG-GEO-STRATA-IMPLICIT-v3` Fault Dip & Unfaulted Strata (§5.3 vs. §16.6.1):** Unified §16.6.1 with §5.3 (`[48..78 deg]` dip, hanging-wall unfaulting prior to evaluating continuous folded horizons `68 m` + `42 m` fBm, bed thickness `>= 512 mm`).
+  5. **`ALG-GEO-ORE-DISPATCH-v3` Ore Lattice & `grade_ppm` (§5.3 / §5.3.1 vs. §16.6.1):** Unified §16.6.1 with §5.3 and §5.3.1 (`16,384 mm` global ore-block lattice including `MacroCoord`, integer `grade_ppm`).
+  6. **`VerticalMorphologyProfile` Exhaustion `FailureKind` (§6.2.2 vs. §3.1):** Replaced nonexistent `FailureKind::GenerationFailure` in §6.2.2 with `FailureKind::UnsatisfiableConstraint` (error code `"GENERATION_PROFILE_UNSATISFIED"`), preserving §3.1's closed 14-value `FailureKind` enum.
+  7. **`ALG-MESH-DUAL-CONTOUR-v3` Parameters (§7.2 vs. §16.6.1):** Unified §16.6.1 with §7.2 (`SurfaceFieldFn + Chunk16³ SdfBricks`, 2-cell global border halo `[0, N+4]³`, `HeroLOD 256 mm` / `LOD0 1,024 mm` / `LOD1 2,048 mm`, 12-sweep Jacobi eigensolver `rank_eps = 2^-40 * lambda_max`, Tikhonov `lambda = 0.08`, `[2 mm, Delta_mm - 2 mm]³` snap, Nielson asymptotic decider + saddle-through-saddle 2-manifold fan).
+  8. **`PlayerState` V3 Tag (§16.1.3):** Updated `segment_type = 10` native V3 `PlayerState` magic label in §16.1.3 to `PLS4` (`120 kHz` ticks, `mK`; retaining `PLS1`/`PLS2`/`PLS3` V2 import). Appendix B remains empty (`0` open items).
 
 ---
 
@@ -79,7 +88,7 @@
 
 ## 1.1 Product Definition, Flat-Authority Governance & Claim-Honesty Safeguards
 
-The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.4`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
+The **Infinite Subterranean Living-World Engine (`ISLWE-MONO-SPEC-3.0`, Version `3.0.5`)** specifies a complete, deterministic, offline-first, infinitely streamed, hyper-realistic three-dimensional subterranean universe engine, playable first-person underground survival and archaeology simulation, integrated Vulkan QA showcase and 3D causal world editor, offline 4K HDR cinematic exporter, and headless simulation/verification suite written in ISO C++23.
 
 This document is a **flat-authority standalone specification**. All multi-document precedence tables, historical specification appendices, unpromoted 561-entry research catalogs, and unpinned `BLOCKED_UNVERIFIED_PIN` halting gates from predecessor documents are retired. Within this document:
 
@@ -182,7 +191,7 @@ Only the following **11 source-vendored, statically linked, permissively license
   - **Optional Vendor C-ABI Runtime Plugins (`ISLWE_ENABLE_VENDOR_PLUGINS=ON`):** External upscaler/denoiser DLLs/SOs (`DLSS`, `XeSS`, `FSR`, `NRD`) `MAY` load solely through the C11/C++23 64-bit C ABI `UpgBackendV1` (§14.5) using verified absolute paths and BLAKE3/SHA-256 manifest checks, with automatic fallback to native TAAU and SVGF/à-trous shaders.
   - **Optional Local Edge-LLM Process/Plugin (`ISLWE_ENABLE_EDGE_LLM=ON`):** Out-of-process or C-ABI sandboxed local text inference for non-authoritative `CommittedSurface` book/dialogue prose (§15.4 item 3), backed 100% by deterministic cultural grammar templates.
 - **Explicit Exclusions:** `raylib`, `Dear ImGui`, `ICU4C`, `EnTT`, `Shewchuk predicates.c`, `LZ4`, `CGAL`, `FFmpeg`, `CUDA`/`OptiX`, and runtime scripting interpreters are **prohibited**.
-- **`third_party/third_party.lock.toml` Schema:** Every vendored Ring-1 dependency entry `MUST` record `{ name, spdx_license, upstream_url, git_commit_sha1_40, source_tree_blake3_256, license_file_blake3_256, cmake_options[] }`, verified offline at configure time by `cmake/VerifyDependencyLock.cmake`.
+- **`third_party/third_party.lock.toml` Schema:** Every vendored Ring-1 dependency entry `MUST` record `{ name, spdx_license, upstream_url, git_commit_sha1_40, source_tree_blake3_256, license_file_sha256, cmake_options[] }`, verified offline at configure time by `cmake/VerifyDependencyLock.cmake`.
 
 ### 1.4.1 Ring-1 Pin Policy, `third_party.lock.toml` Schema & Offline Lock Verification
 
@@ -310,7 +319,7 @@ islwe/
 │   ├── L6_platform/                  # [Ring 1: SDL3] Window, raw HID mouse, gamepad, Vulkan surface, SPSC 48 kHz audio pump, NDJSON QA socket
 │   ├── L6_release_support/           # [Ring 0] Crash dump handler, redacted support bundle, SBOM/provenance manifest
 │   ├── L7_render_vk/                 # [Ring 1: volk+VMA] Vulkan 1.3 render graph, 64-bit VisBuffer, VSM, ReSTIR/DDGI/PT, SVT, TAAU, HUD
-│   ├── L7_tools_common/              # [Ring 0] CLI parser, .islwepak packager, diff/repair/compact/seedscan, ImmediateDeck (dev-only)
+│   ├── L7_tools_common/              # [Ring 0] CLI parser, .islwepak packager, diff/repair/compact/seedscan (dev-only ImmediateDeck lives in isolated islwe_debug_deck)
 │   └── L8_runtime/                   # [Ring 0+1] InfiniteWorldStreamer, origin rebasing, R0-R4/F0-F3 runtime coordinator, GameSession
 ├── apps/
 │   ├── islwe_game/                   # Shipping playable 3D subterranean game (links HudCanvas; NEVER links ImmediateDeck)
@@ -973,7 +982,7 @@ struct VerticalMorphologyProfile {
 | `4: vertical_mine_ruin` | `[29,491 .. 51,118]` (`0.45..0.78`) | `16,384` (`0.25`) | `13,107` (`0.20`) | `0.45 / 0.32 / 0.28` | `2.40` (`157,286`) | `2,400` | `true` (stopes/levels only) |
 | `5: mega_cavern_network` | `[26,214 .. 49,152]` (`0.40..0.75`) | `13,107` (`0.20`) | `9,830` (`0.15`) | `0.30 / 0.24 / 0.22` | `1.80` (`117,965`) | `3,200` | `false` |
 
-- **Repair & Failure Rule:** Violation of any non-zero hard floor invokes deterministic skeleton regeneration on `"ISLWE/CAVE/SKELETON"` advancing `retry_ordinal` up to `max_profile_retries = 4`; persistent failure returns `FailureKind::GenerationFailure` rather than shipping a collapsed 2D floorplan.
+- **Repair & Failure Rule:** Violation of any non-zero hard floor invokes deterministic skeleton regeneration on `"ISLWE/CAVE/SKELETON"` advancing `retry_ordinal` up to `max_profile_retries = 4`; persistent failure returns `FailureKind::UnsatisfiableConstraint` (error code `"GENERATION_PROFILE_UNSATISFIED"`) rather than shipping a collapsed 2D floorplan.
 
 ## 6.3 Eight-Class Causally Grounded Speleothems (Zero Floating Geometry)
 
@@ -2150,9 +2159,9 @@ To replace the provisional `744`-entry Ring-0 bootstrap table cleanly with fully
 - **Pipeline:** Validated UTF-8 NFC $\to$ first-party **UAX #9 Bidirectional Algorithm** (`P1–P3`, `X1–X10`, `W1–W7`, BD16 paired brackets `N0–N2`, `I1–I2`, `L1–L4` 18-pair bracket mirroring) $\to$ **HarfBuzz** OpenType shaping (full contextual Arabic joining, ligatures, kerning, and diacritic mark attachment) $\to$ **FreeType** vector SDF/grayscale rasterization from embedded permissive fonts into a dynamic `1024 × 1024` `VK_FORMAT_R8_UNORM` GPU glyph atlas (retaining the procedural `5×7` Latin + `8×12` Arabic stroke-grid rasterizer solely as an emergency zero-font boot diagnostic fallback).
 - **Shipping `HudCanvas` & Accessibility:** Renders crisp resolution-independent UI (`1.0x–1.75x` scale) in `en`, `ar` (mirrored RTL layout), and `en-XA` (+35% expansion) across the full commercial application state machine (Boot capability check, Main Menu, New World Genesis with cancel, Save/Local-Branch-Conflict browser, In-Game diegetic HUD & multi-slice 3D radar, Rebindable Keyboard/Mouse/Gamepad controls, High-Contrast & Non-Color-Solely hazard icons, $\le 8\%$ flicker cap, and synchronous directional `[VOICE]`/`[ECHO]`/`[GAS]`/`[ROCK-STRESS]`/`[SURGE]` captions).
 
-### 15.5.1 Developer-Only Immediate-Mode UI Deck (`ImmediateDeck`, `L7_tools_common` Only)
+### 15.5.1 Developer-Only Immediate-Mode UI Deck (`ImmediateDeck`, `islwe_debug_deck` Only)
 
-`islwe::ui::ImmediateDeck` is the self-contained immediate-mode GUI for `islwe_showcase`, `islwe_editor`, and visual `islwe_tests` fixtures. It emits strictly `HudCanvas` rectangles and glyphs with **zero direct Vulkan API calls and zero external IMGUI dependencies**, and is forbidden from `islwe_game` linkage by `cmake/VerifyLayering.cmake` (§2.2):
+`islwe::ui::ImmediateDeck` is the self-contained immediate-mode GUI for `islwe_showcase`, `islwe_editor`, and visual `islwe_tests` fixtures, built as an isolated dev-only static library target (`islwe_debug_deck`, depending only on pure-CPU `HudCanvas` + `L6_text`) separate from Ring-0 `L7_tools_common`. It emits strictly `HudCanvas` rectangles and glyphs with **zero direct Vulkan API calls and zero external IMGUI dependencies**, and is forbidden from `islwe_game` and `islwe_headless` linkage by `cmake/VerifyLayering.cmake` (§2.2):
 
 ```cpp
 namespace islwe::ui {
@@ -2274,7 +2283,7 @@ public:
 1. **116-Byte `DirectoryEntryV3` & `segment_type` Registry:**
    - `Directory` payload: `u32_le entry_count` ($\le 262{,}144$) + `entry_count × 116-byte` `DirectoryEntryV3` records (`0x00 segment_type(u32)` | `0x04 scope_id(16B)` | `0x14 logical_sequence(u64)` | `0x1C record_offset(u64)` | `0x24 record_length(u64)` | `0x2C payload_hash(32B)` | `0x4C state_class(u8)` | `0x4D pad[3]=0` | `0x50 flags(u32)` | `0x54 semantic_hash(32B)`).
    - **Complete `segment_type` Enumeration:**
-     `1 = EventArchive`, `2 = DeltaArchive`, `3 = Checkpoint` (`WLD5` native V3; `WLD3`/`WLD4` V2 import), `4 = DerivedCache`, `5 = PhysicalProjection`, `6 = Provenance`, `7 = MigrationEpoch`, `8 = AutosaveMarker`, `9 = RuleConfig`, `10 = PlayerState` (`PLS3` native; `PLS1`/`PLS2` import), **`11 = FluxLedgerArchive` (`UPGX` 86-byte `FluxReceipt` batches)**, **`12 = EventStubArchive` (compacted `EventStub` summary anchors)**.
+     `1 = EventArchive`, `2 = DeltaArchive`, `3 = Checkpoint` (`WLD5` native V3; `WLD3`/`WLD4` V2 import), `4 = DerivedCache`, `5 = PhysicalProjection`, `6 = Provenance`, `7 = MigrationEpoch`, `8 = AutosaveMarker`, `9 = RuleConfig`, `10 = PlayerState` (`PLS4` native V3 [`120 kHz` ticks, `mK`]; `PLS1`/`PLS2`/`PLS3` V2 import), **`11 = FluxLedgerArchive` (`UPGX` 86-byte `FluxReceipt` batches)**, **`12 = EventStubArchive` (compacted `EventStub` summary anchors)**.
 
 2. **Exact `124-Byte`-Base `EventStub` Wire Layout (`record_type = 7` / `segment_type = 12`):**
    - Payload begins with `u32_le stub_count`, followed by `stub_count` variable-length little-endian `EventStub` records:
@@ -2602,18 +2611,18 @@ An autonomous engineering agent or studio team implementing `ISLWE-MONO-SPEC-3.0
 
 ## 16.6 Canonical Algorithm Contract Registry (All 36 `ALG-*-v3` Identifiers)
 
-Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (version 3.0.4)` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
+Every `ALG-*-v3` identifier normatively referenced in `ISLWE-MONO-SPEC-3.0 (version 3.0.5)` `MUST` satisfy its registered contract below. All candidate sets iterate in ascending stable ID order unless a stricter tie-break key is stated; all stochastic draws address `Philox-4x32-10` using the listed `RNG Domain Tag` (`None` denotes purely deterministic non-stochastic execution).
 
 ### 16.6.1 Geology, Speleogenesis, Meshing & Constructed Spaces (`ALG-*`, `1–10`)
 
 | Algorithm ID | Class & Owner | Inputs | Outputs | Constants & Profile Bounds | Canonical Tie-Break Key | RNG Domain Tag |
 |---|---|---|---|---|---|---|
-| `ALG-GEO-PROVINCE-VORONOI-v3` | `AuthoritativeSemantic`, §5.1 | `(WorldKey, macro_coord, WorldPosition)` | `ProvinceId`, dominant crustal regime, neighbor edges | `16.777 km` lattice cell (`macro_cell`); axis jitter bounded to central `[0.20, 0.80]` cell fraction evaluated over `3×3×3` stencil (`27` neighbors) | `(dist_sq_mm ASC, site_id ASC)` | `"ISLWE/GEO/VORONOI"` |
-| `ALG-GEO-STRATA-IMPLICIT-v3` | `AuthoritativeSemantic`, §5.2 | `(WorldKey, province_profile, dip_faults[], p_mm)` | `RockUnitId (1..12)`, stratum thickness, GSI/Mohs/strength props | Dip angle bounded `[0..45 deg]`; thickness `>= 512 mm`; fault throw discontinuous transform applied post-strata; `6` crustal depth regimes | `(layer_rank ASC, unit_id ASC)` | `"ISLWE/GEO/STRATA"` |
-| `ALG-GEO-ORE-DISPATCH-v3` | `AuthoritativeSemantic`, §5.3, §5.3.1 | `(WorldKey, crust_voxel, RockUnit, plutons[], faults[], p_mm)` | `OreModel (1..6)`, `mineral_id`, grade `Q16.16`, deposit flag | `65,536 mm` (`4` chunks) Poisson lattice (§5.3.1); model thresholds & grades verbatim per §5.3.1; max `grade = 1.0` (`65536`) | `(model_precedence ASC, pluton_or_fault_id ASC)` | `"ISLWE/GEO/ORE"` |
+| `ALG-GEO-PROVINCE-VORONOI-v3` | `AuthoritativeSemantic`, §5.1 | `(WorldKey, macro_coord, WorldPosition)` | `ProvinceId`, dominant crustal regime, neighbor edges | `1,073.74 km` `MacroCoord` lattice cell (`kMacroExtentMm`); axis jitter bounded to central `[0.25, 0.75]` cell fraction evaluated over `3×3×3` stencil (`27` neighbors) | `(dist_sq_mm ASC, site_id ASC)` | `"ISLWE/GEO/VORONOI"` |
+| `ALG-GEO-STRATA-IMPLICIT-v3` | `AuthoritativeSemantic`, §5.2 | `(WorldKey, province_profile, dip_faults[], p_mm)` | `RockUnitId (1..12)`, stratum thickness, GSI/Mohs/strength props | Dip angle bounded `[48..78 deg]`; hanging-wall coordinates unfaulted before evaluating continuous folded horizons (`68 m` strike fold + `42 m` 3-octave fBm, strictly positive bed thickness `>= 512 mm`); `6` crustal depth regimes | `(layer_rank ASC, unit_id ASC)` | `"ISLWE/GEO/STRATA"` |
+| `ALG-GEO-ORE-DISPATCH-v3` | `AuthoritativeSemantic`, §5.3, §5.3.1 | `(WorldKey, crust_voxel, RockUnit, plutons[], faults[], p_mm)` | `OreModel (1..6)`, `mineral_id`, `grade_ppm` (`int32_t`), deposit flag | `16,384 mm` global ore-block lattice (`65,536` blocks per macro axis including `MacroCoord`); model thresholds & `grade_ppm` verbatim per §5.3.1 | `(model_precedence ASC, pluton_or_fault_id ASC)` | `"ISLWE/GEO/ORE"` |
 | `ALG-CAVE-DISPATCH-v3` | `AuthoritativeSemantic`, §6.1, §6.1.1 | `(WorldKey, region_coord, W(x,z), geology, Bridson anchors)` | Classified `9`-process passage conduits (`CaveSkeleton` + radii) | Bridson `k=30`, `2r` scope halo, `5×5×5` hash stencil (`r*37837/65536`); `Q16.16` weights `w_lith=22938, w_perm=16384, w_up=19661, w_joint=9830, w_barrier=65536`; §6.1.1 `9`-process precedence | `(process_priority ASC, f_cost ASC, g_cost ASC, dst_node_id ASC)` | `"ISLWE/CAVE/DISPATCH"` |
 | `ALG-ENCOUNTER-NWAY-v3` | `AuthoritativeSemantic`, §6.2, §6.2.1, §6.2.2 | `(parent_scope, features[], EnvelopeAabb, VerticalMorphologyProfile)` | `EncounterDisposition` (`Intersect \| GradeSeparate \| Reroute \| Reserve`), repair ops | `min_septum_mm >= 2,400 mm`; max `max_profile_retries = 4`; hard predicates never relaxed | `(hard_lock DESC, hydro_commit DESC, res_priority DESC, history_age ASC, FeatureId ASC, local_ordinal ASC)` | `"ISLWE/CAVE/SKELETON"` |
-| `ALG-MESH-DUAL-CONTOUR-v3` | `DerivedCache`, §7.2 | `(Chunk16³ SdfBricks, 1-voxel boundary halo, 4x4x4 octants)` | Watertight manifold indexed triangle mesh (`0 ULP` seams) + cluster inputs | `12`-step exact integer edge bisection; `12`-sweep `QEF` Jacobi SVD solver; singular tolerance `tau_qef = 1e-4`; Nielson asymptotic decider on ambiguous quad faces | `(cell_zyx ASC, feature_slot ASC, corner_mask ASC)` | `None` |
+| `ALG-MESH-DUAL-CONTOUR-v3` | `DerivedCache`, §7.2 | `(SurfaceFieldFn + Chunk16³ SdfBricks, 2-cell global border halo [0, N+4]³, HeroLOD 256 mm / LOD0 1,024 mm / LOD1 2,048 mm)` | Watertight manifold indexed triangle mesh (`0 ULP` seams) + cluster inputs | `12`-step exact canonical-edge bisection; `12`-sweep `QEF` Jacobi eigensolver (`rank_eps = 2^-40 * lambda_max`, Tikhonov `lambda = 0.08`, `[2 mm, Delta_mm - 2 mm]³` snap); Nielson asymptotic decider + saddle-through-saddle 2-manifold fan | `(cell_zyx ASC, feature_slot ASC, corner_mask ASC)` | `None` |
 | `ALG-CONSTRUCT-GRAPH-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.1, §10.1.1 | `(SemanticProgram root, MotifDefinition[], SolveBudget, WorldSnapshot)` | Committed structural nodes/edges, reservations, transformed motifs | Hard predicates never relaxed; `SolveBudget { max_evaluations <= 4096, max_sweeps <= 64, max_candidates <= 256 }`; cycle detection via per-sweep BLAKE3 digest | `(priority_class DESC, production_id ASC, candidate_ordinal ASC)` | `"ISLWE/CONSTRUCT/GRAMMAR"` |
 | `ALG-DUNGEON-GRAMMAR-v3` | `AuthoritativeSemantic`, §10.2, §10.2.1 | `(WorldKey, District AabbMm, builder_culture, gate_count <= 4)` | Non-softlock `3D` BSP room graph, portals, `KeyRing`/sluice DAG, fair traps | `kMinRoom = (6000, 4200, 6000) mm`, walls `800 mm`, slabs `600 mm`, depth `<= 5`, `<= 28` leaves (`8..32` rooms); `verify_no_softlock_states` BFS over `n * 16 * 2` states | `(bsp_node_id ASC, room_id ASC, edge_id ASC)` | `"ISLWE/DUNGEON/BSP"` |
 | `ALG-MINE-HISTORICAL-OPT-v3` | `AuthoritativeSemantic`, §10.3 | `(WorldKey, OreEstimate, RockUnit, hydro_risk, tech_tier)` | Vertical shafts, hoist stations, haulage galleries, soughs, shoring, `abandoned` flag | Positive profitability cutoff `J(b_k) > 0`; grade-constrained A* corridor; `has_counterweight_hoist` iff `profitable_count > 0 && shaft_stations >= 2` | `(j_profit_q16 DESC, level_y DESC, block_coord ASC)` | `"ISLWE/MINE/HISTORY"` |
@@ -2752,7 +2761,7 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 | Part III `34`, `39`–`40`, `89`–`92`, `95`, `JH`–`JO`, `JS` | Sub-mm `Manifold` Props, 12 PBR Classes, SVT, 48 kHz Audio/FDN/HRTF, Music, TTS, i18n/UI | §13.1–§13.2, §15.1–§15.5.2 |
 | Part III `65`–`68`, `80`–`88`, `93`–`98`, `JW`, `KF`, `HA`–`HO` | `S01`–`S18` Scenes, Automated KAT Gates 1–4, SLOs, Human QA Panels, 12-Phase Plan | §16.3–§16.5 |
 | Part III `45`–`46`, `JQ`–`JT`, `JX`, `JZ`, `KB` | Canonical Algorithm Registry (`ALG-*`), Mechanical Profiles, Golden Vectors | §16.6 (consolidated canonical 36-algorithm registry inside monolith; external bundle manifests below retired) |
-| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.4)`, `verify_doc_counts.py`, and `sync_spec.py`) |
+| Appendices `JY`, `KA`, `KC`–`KQ` & Part IV (`BiDi-PGCG v5.3`) | External Specification-Package Python Validators, `REQ-*` JSON Ledgers & Legacy Bidi-PGCG | **Retired** (superseded directly by this self-contained single-file `ISLWE-MONO-SPEC-3.0 (version 3.0.5)`, `verify_doc_counts.py`, and `sync_spec.py`) |
 
 ---
 
@@ -2762,4 +2771,4 @@ This appendix maps **every normative section of prior `SPECIFICATION.md` (`v2.3.
 
 *This open-items register is empty prior to retiring `UPG_ISLWE_Monolithic_Specification_v2.2.1.md` and `islwe_monolithic_specification_v3_0_2.md`.*
 
-<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.4) -->
+<!-- END ISLWE-MONO-SPEC-3.0 (v3.0.5) -->

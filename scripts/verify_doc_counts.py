@@ -33,8 +33,8 @@ BANNED_PHRASES = [
     ("signed replay", "Replays use unkeyed BLAKE3 checksums, not signatures"),
     ("clean-room", "Avoid unverified clean-room claims"),
     ("420+", "Use exact Klatt lexicon entry count verified from voice_klatt.cpp"),
-    ("zero third-party c/c++", "Align dependency claim with README: no third-party engine/middleware libraries"),
-    ("zero external third-party c/c++", "Align dependency claim with README: no third-party engine/middleware libraries"),
+    ("zero third-party c/c++", "Align dependency claim with README: Ring-0 kernel + pinned Ring-1 third_party.lock.toml"),
+    ("zero external third-party c/c++", "Align dependency claim with README: Ring-0 kernel + pinned Ring-1 third_party.lock.toml"),
     ("author-curated", "Klatt lexicon provenance is unconfirmed; use 'provenance unconfirmed'"),
     ("clearing 60 fps on integrated graphics", "Static-scene GPU timestamp is not 60 FPS gameplay"),
     ("clearing `60 fps` on igpu", "Static-scene GPU timestamp is not 60 FPS gameplay"),
@@ -393,6 +393,64 @@ def verify_conformance_rollup(repo_root: Path) -> list[str]:
     return errors
 
 
+def verify_conformance_part_files(repo_root: Path) -> list[str]:
+    errors: list[str] = []
+    conformance_path = repo_root / "docs" / "CONFORMANCE.md"
+    if not conformance_path.is_file():
+        return ["docs/CONFORMANCE.md is missing"]
+
+    conformance_text = conformance_path.read_text(encoding="utf-8")
+    ledger_statuses: dict[str, str] = {}
+    placeholder_re = re.compile(r"(Pending M3|Awaiting Phase 10[–-]12)", re.IGNORECASE)
+    for idx, line in enumerate(conformance_text.splitlines(), start=1):
+        if m := re.match(r"^\|\s*`([^`]+)`\s*\|[^|]+\|[^|]+\|([^|]+)\|\s*`([^`]+)`\s*\|$", line):
+            lid, notes, st = m.group(1).strip(), m.group(2), m.group(3).strip()
+            ledger_statuses[lid] = st
+            if placeholder_re.search(notes):
+                errors.append(f"docs/CONFORMANCE.md:{idx}: placeholder reason in '{lid}'")
+
+    part_dir = repo_root / "docs" / "conformance"
+    allowed_req_statuses = {"verified", "open", "hardware-gated", "deferred"}
+    req_statuses_by_ledger: dict[str, list[str]] = {}
+    for p_idx in range(1, 17):
+        part_path = part_dir / f"part-{p_idx:02d}.md"
+        if not part_path.is_file():
+            errors.append(f"Missing requirement file docs/conformance/part-{p_idx:02d}.md")
+            continue
+        for l_idx, line in enumerate(part_path.read_text(encoding="utf-8").splitlines(), start=1):
+            rm = re.match(r"^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|[^|]+\|[^|]+\|([^|]+)\|\s*`([^`]+)`\s*\|$", line)
+            if not rm:
+                continue
+            req_id, lid, notes, st = rm.group(1).strip(), rm.group(2).strip(), rm.group(3), rm.group(4).strip()
+            if st not in allowed_req_statuses:
+                errors.append(
+                    f"docs/conformance/part-{p_idx:02d}.md:{l_idx}: invalid status `{st}` on `{req_id}`"
+                )
+            if placeholder_re.search(notes):
+                errors.append(
+                    f"docs/conformance/part-{p_idx:02d}.md:{l_idx}: placeholder reason on `{req_id}`"
+                )
+            req_statuses_by_ledger.setdefault(lid, []).append(st)
+
+    for lid, st in ledger_statuses.items():
+        child_statuses = req_statuses_by_ledger.get(lid, [])
+        if not child_statuses:
+            errors.append(f"docs/CONFORMANCE.md ledger ID '{lid}' has no requirement rows in docs/conformance/part-*.md")
+            continue
+        if st == "verified" and any(cs != "verified" for cs in child_statuses):
+            errors.append(
+                f"docs/CONFORMANCE.md ledger ID '{lid}' is `verified` but has non-verified child rows: {child_statuses}"
+            )
+
+    spec_path = active_spec_path(repo_root)
+    if spec_path.is_file():
+        spec_text = spec_path.read_text(encoding="utf-8")
+        if "**Open items: `0`" not in spec_text:
+            errors.append(f"{spec_path.name} Appendix B must report `Open items: \\`0\\``")
+
+    return errors
+
+
 def fmt_int(n: int) -> str:
     return f"{n:,}"
 
@@ -527,6 +585,7 @@ def main() -> int:
     errors.extend(catalog_errors)
     errors.extend(verify_banned_phrases(repo_root))
     errors.extend(verify_conformance_rollup(repo_root))
+    errors.extend(verify_conformance_part_files(repo_root))
     if not args.skip_version_check:
         errors.extend(verify_version_sync(repo_root))
 
