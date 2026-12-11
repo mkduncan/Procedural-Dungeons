@@ -9,6 +9,7 @@
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/cluster_dag.hpp"
 #include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
@@ -3742,6 +3743,87 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                           auth_portals, false, rep_auth);
             CHECK(rep_auth.ok() && rep_auth.flood_fill_agreed && rep_auth.unexpected_leaks == 0u);
         }
+    }
+
+    // 3.31 Phase 3 §7.3 & Gate 2: Hierarchical meshoptimizer Cluster DAGs, Crack-Free Cuts, Region Merge & VisBuffer
+    {
+        // A. Live chunk (0,0,0) LOD0 mesh -> Cluster DAG hierarchy
+        const auto dag_m000 =
+            geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u,
+                                            [&](Vec3Mm p) -> float { return streamer.eval_world_sdf_global_mm(p); });
+        CHECK(!dag_m000.vertices.empty() && !dag_m000.indices.empty());
+
+        const auto dag0 = geometry::build_cluster_dag(dag_m000);
+        CHECK(dag0.leaf_cluster_count > 0u);
+        CHECK(dag0.max_lod_level >= 1u);
+        CHECK(dag0.clusters.size() >= dag0.leaf_cluster_count);
+
+        for (const auto& cn : dag0.clusters) {
+            CHECK(cn.vertex_count > 0u && cn.vertex_count <= geometry::kClusterMaxVertices);
+            CHECK(cn.triangle_count > 0u && cn.triangle_count <= geometry::kClusterMaxTriangles);
+            for (const std::uint32_t pid : cn.parent_cluster_ids) {
+                CHECK(dag0.clusters[pid].self_error_m > cn.self_error_m);
+            }
+        }
+
+        // Deterministic hash repeatability
+        const auto dag0_repeat = geometry::build_cluster_dag(dag_m000);
+        CHECK(dag0.dag_hash == dag0_repeat.dag_hash);
+
+        // Crack-free cut verification across A0 (2.0 px), A1 (1.5 px), A2 (1.0 px) & 5 camera distances
+        std::uint32_t near_tris = 0u;
+        std::uint32_t far_tris = 0u;
+        for (const float thr :
+             {geometry::kDagErrorThresholdPxA0, geometry::kDagErrorThresholdPxA1, geometry::kDagErrorThresholdPxA2}) {
+            for (const double dist_m : {1.0, 15.0, 60.0, 250.0, 1200.0}) {
+                const geometry::DagCutView view{16.384, 12.0, 16.384 + dist_m, 900.0, thr, false};
+                const auto cut = geometry::select_cluster_dag_cut(dag0, view);
+                const auto ver = geometry::verify_cluster_dag_cut(dag0, cut);
+                CHECK_MSG(ver.ok, "Cluster DAG cut invalid at dist=" + std::to_string(dist_m) + " thr=" +
+                                      std::to_string(thr) + " uncovered=" + std::to_string(ver.uncovered_leaves) +
+                                      " overlap=" + std::to_string(ver.overlapping_leaves) +
+                                      " mono=" + std::to_string(ver.monotonicity_violations));
+                if (thr == geometry::kDagErrorThresholdPxA1) {
+                    if (dist_m == 1.0) near_tris = cut.total_triangles;
+                    if (dist_m == 1200.0) far_tris = cut.total_triangles;
+                }
+            }
+        }
+        CHECK(near_tris > 0u && far_tris > 0u && far_tris <= near_tris);
+
+        // B. Multi-chunk Region Macro-Cluster Merge across (0,0,0) and (1,0,0) unlocking interior seam
+        const auto dag_m100 =
+            geometry::extract_chunk_surface(ChunkCoord3D{1, 0, 0}, Vec3Mm{kChunkExtentMm, 0, 0}, 0u,
+                                            [&](Vec3Mm p) -> float { return streamer.eval_world_sdf_global_mm(p); });
+        const auto dag1 = geometry::build_cluster_dag(dag_m100);
+        const std::array<geometry::ClusterDag, 2> pair_dags = {dag0, dag1};
+        const auto region_dag = geometry::merge_chunk_dags_to_region_dag(pair_dags);
+        CHECK(region_dag.leaf_cluster_count > 0u && region_dag.max_lod_level >= 1u);
+        const auto reg_near =
+            geometry::select_cluster_dag_cut(region_dag, geometry::DagCutView{32.768, 12.0, 16.0, 900.0, 1.5f, false});
+        const auto reg_far = geometry::select_cluster_dag_cut(
+            region_dag, geometry::DagCutView{32.768, 12.0, 1000.0, 900.0, 1.5f, false});
+        CHECK(geometry::verify_cluster_dag_cut(region_dag, reg_near).ok);
+        CHECK(geometry::verify_cluster_dag_cut(region_dag, reg_far).ok);
+        CHECK(reg_far.total_triangles < reg_near.total_triangles);
+
+        // C. Gate 2 64-bit Visibility-Buffer Bit-Unpack Accuracy up to > 1,000,000 clusters (§16.4)
+        const std::array<std::uint32_t, 7> test_cids = {
+            0u, 1u, 65535u, 1'000'000u, 1'500'000u, 16'777'215u, geometry::kVisBufferMaxVisibleClusters};
+        const std::array<std::uint8_t, 5> test_tids = {0u, 1u, 63u, 123u, geometry::kVisBufferMaxTriId};
+        const std::array<std::uint32_t, 4> test_depths = {0u, 0x3F800000u, 0x7FFFFFFFu, 0xFFFFFFFFu};
+        for (const auto d32 : test_depths) {
+            for (const auto cid : test_cids) {
+                for (const auto tid : test_tids) {
+                    const std::uint64_t packed = geometry::pack_visbuffer_u64(d32, cid, tid);
+                    const auto unp = geometry::unpack_visbuffer_u64(packed);
+                    CHECK(unp.depth32 == d32 && unp.visible_cluster_id == cid && unp.tri_id == tid);
+                }
+            }
+        }
+        // Reversed-Z monotonicity check
+        CHECK(geometry::pack_visbuffer_u64(0x90000000u, 1'234'567u, 123u) >
+              geometry::pack_visbuffer_u64(0x80000000u, 33'554'431u, 127u));
     }
 }
 

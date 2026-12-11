@@ -1,4 +1,5 @@
 add_library(islwe_geometry STATIC
+    src/cluster_dag.cpp
     src/mesh_verifier.cpp
     src/sdf_graph.cpp
     src/sparse_volume.cpp
