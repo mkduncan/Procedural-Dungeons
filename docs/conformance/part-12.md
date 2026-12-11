@@ -6,7 +6,7 @@
 
 | Req ID | Ledger ID | Clause / Normative Requirement | Code Location | Guarding Test / CI Check | Status |
 |---|---|---|---|---|---|
-| `12.1-R1` | `§12.1` | 6-mode mm controller (`Stand`, `Crouch`, `Crawl` `680 mm` breathing `Zone 0`, `Climb`/`Mantle` `250 ms`, `Swim`, `SubmergedDive` air-bell `O2` & `< 0.6 m` silt-out), `IceCave` `mu = 0.08` sliding, `mK` thermoregulation | `libs/L4_physics/src/physics.cpp`, `libs/L8_runtime/src/infinite_world_physics.cpp` | Baseline 6-mode controller exists; Jolt integration, `mu = 0.08` ice friction, integer `mK` `body_temp_mK` (`body_temp_uC` migration in `3.2.1`), and full siphon air-bell/silt-out coupling open (Phase 5 / Phase 7) | `open` |
+| `12.1-R1` | `§12.1` | 6-mode mm controller (`Stand`, `Crouch`, `Crawl` `680 mm` breathing `Zone 0`, `Climb`/`Mantle` `250 ms`, `Swim`, `SubmergedDive` air-bell `O2` & `< 0.6 m` silt-out), `IceCave` `mu = 0.08` sliding, `mK` thermoregulation | `libs/L4_physics/src/physics.cpp`, `libs/L8_runtime/src/infinite_world_physics.cpp` | Baseline 6-mode controller exists; Jolt integration, `mu = 0.08` ice friction (`IceCave` floor friction is still `0.85` fixed-point in `physics.cpp`), `body_temp_mK` (`body_temp_uC` conversion in `3.2.1`), and full siphon air-bell/silt-out coupling open (Phase 5 / Phase 7) | `open` |
 
 ## §12.2 Living `R4` Character & Creature Animation (Skeletal Skinning, Terrain IK, Motion Blending & Jolt Ragdoll)
 
