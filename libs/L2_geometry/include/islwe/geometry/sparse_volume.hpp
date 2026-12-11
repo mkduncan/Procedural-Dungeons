@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace islwe::geometry {
@@ -15,10 +16,14 @@ inline constexpr int kBricksPerChunkAxis = 16; // 16 * 2048 mm = 32768 mm
 inline constexpr int kVoxelsPerBrickAxis = 16; // 16 * 128 mm = 2048 mm
 inline constexpr std::size_t kBricksPerChunk = 16u * 16u * 16u;
 inline constexpr std::size_t kVoxelsPerBrick = 16u * 16u * 16u;
+inline constexpr std::size_t kMaxDeltaChainLength = 64u;   // §7.1 #2 compact edit chain once length > 64
+inline constexpr std::int64_t kBrickHalfDiagCeilMm = 1774LL; // ceil((sqrt(3)/2) * 2048 mm)
 
 enum class BrickTag : std::uint8_t {
     HomogeneousSolid = 0,
+    ConstantSolid = 0,
     HomogeneousVoid = 1,
+    ConstantVoid = 1,
     ProceduralImplicit = 2,
     Materialized = 3,
 };
@@ -50,15 +55,30 @@ struct SdfEditDelta {
 class SparseChunkVolume {
 public:
     using ProceduralEvalFn = std::function<std::int64_t(Vec3Mm local_mm)>;
+    using BrickIntervalFn = std::function<std::pair<std::int64_t, std::int64_t>(const AabbMm& brick_bounds_mm)>;
 
     SparseChunkVolume();
 
     // Unmodified bricks consume zero heap allocation beyond tag + pointer slot
     [[nodiscard]] BrickTag brick_tag(int bx, int by, int bz) const noexcept;
     [[nodiscard]] std::size_t materialized_brick_count() const noexcept { return materialized_count_; }
+    [[nodiscard]] std::size_t certified_solid_brick_count() const noexcept;
+    [[nodiscard]] std::size_t certified_void_brick_count() const noexcept;
+    [[nodiscard]] std::size_t procedural_brick_count() const noexcept;
+    [[nodiscard]] std::uint32_t compaction_count() const noexcept { return compaction_count_; }
+    [[nodiscard]] std::size_t compacted_edit_count() const noexcept { return compacted_edit_count_; }
+    [[nodiscard]] std::size_t active_delta_chain_length() const noexcept { return edit_log_.size(); }
 
-    // Appends delta and materializes only touched 2048 mm bricks
+    // Certify untouched bricks using Lipschitz center bound |D_c| > L * (sqrt(3)/2 * 2048 mm) (§7.1 #2)
+    void certify_bricks(const ProceduralEvalFn& base_eval, std::int64_t lipschitz_q16 = 65536LL);
+    // Certify untouched bricks using conservative interval bounds [d_min, d_max] over each brick AABB
+    void certify_bricks_interval(const BrickIntervalFn& interval_fn);
+    [[nodiscard]] bool is_brick_certified_constant(Vec3Mm local_mm,
+                                                    std::int64_t* certified_dist_mm = nullptr) const noexcept;
+
+    // Appends delta and materializes only touched 2048 mm bricks; compacts chain when length > 64 (§7.1 #2)
     void apply_edit(const SdfEditDelta& delta, const ProceduralEvalFn& base_eval);
+    void compact_delta_chain();
 
     // Samples SDF with brick overrides (returns procedural_d_mm untouched for ProceduralImplicit bricks)
     [[nodiscard]] std::int64_t sample_mm(Vec3Mm local_mm, std::int64_t procedural_d_mm,
@@ -75,10 +95,14 @@ private:
     static constexpr std::size_t voxel_index(int vx, int vy, int vz) noexcept {
         return static_cast<std::size_t>(vz * 256 + vy * 16 + vx);
     }
+    void try_collapse_brick(std::size_t bi) noexcept;
 
     std::array<BrickTag, kBricksPerChunk> tags_{};
+    std::array<std::uint8_t, kBricksPerChunk> edit_touched_{};
     std::array<std::unique_ptr<VoxelBrick>, kBricksPerChunk> bricks_{};
     std::size_t materialized_count_{0};
+    std::uint32_t compaction_count_{0};
+    std::size_t compacted_edit_count_{0};
     std::vector<SdfEditDelta> edit_log_;
 };
 

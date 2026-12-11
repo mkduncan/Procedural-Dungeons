@@ -5,6 +5,7 @@
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
+#include "islwe/core/crypto.hpp"
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/generation/speleogenesis.hpp"
@@ -3397,6 +3398,136 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
         }
+    }
+
+    // 3.29 Phase 3 §7.1: Certified 128mm Bricks, SmoothMax, WarpOp Lipschitz Step Factor & Delta-Chain Compaction
+    {
+        // A. SmoothMax solid-negative smooth intersection + conservative lower-bound pruning
+        geometry::SdfGraph g3;
+        const auto s_a = g3.add_sphere(Vec3Mm{0, 0, 0}, 4000);
+        const auto s_b = g3.add_sphere(Vec3Mm{3000, 0, 0}, 4000);
+        const auto smx = g3.add_smooth_max(s_a, s_b, 600);
+        // At center of overlap (1500, 0, 0), both spheres are void (>0) -> SmoothMax is void (>0)
+        CHECK(g3.evaluate_mm(smx, Vec3Mm{1500, 0, 0}) > 0);
+        // Far outside either sphere (10000, 0, 0), intersection is deeply solid (<0)
+        CHECK(g3.evaluate_mm(smx, Vec3Mm{10000, 0, 0}) < -5000);
+        // Blend softens corner relative to hard Intersect
+        const auto hard_i = g3.add_intersect(s_a, s_b);
+        CHECK(g3.evaluate_mm(smx, Vec3Mm{1500, 3200, 0}) < g3.evaluate_mm(hard_i, Vec3Mm{1500, 3200, 0}));
+
+        // B. WarpOp Lipschitz step factor <= 1 / (1 + ||grad w||_inf) & global 1-Lipschitz bound
+        const std::int64_t step_q16 = geometry::SdfGraph::warp_lipschitz_step_factor_q16(450, 2400);
+        CHECK(step_q16 > 0 && step_q16 < math::kOneQ16);
+        CHECK(g3.lipschitz_bound_q16(smx) == math::kOneQ16);
+        const auto w_sph = g3.add_sphere(Vec3Mm{0, 0, 0}, 5000);
+        const auto w_node = g3.add_warp(w_sph, 450, 2400, 77u);
+        CHECK(g3.lipschitz_bound_q16(w_node) == math::kOneQ16);
+        const WorldKey wk_lip = derive_world_key(seed128_from_u64(0x71051u, 3u));
+        auto rng_lip = derive_philox_stream(wk_lip, "ISLWE/TEST/LIPSCHITZ", {});
+        for (int s = 0; s < 250; ++s) {
+            const auto w0 = philox4x32_10(rng_lip.counter, rng_lip.key);
+            increment_philox_counter(rng_lip.counter);
+            const auto w1 = philox4x32_10(rng_lip.counter, rng_lip.key);
+            increment_philox_counter(rng_lip.counter);
+            const auto ax = static_cast<std::int64_t>(static_cast<std::int32_t>(w0[0]) % 9000);
+            const auto ay = static_cast<std::int64_t>(static_cast<std::int32_t>(w0[1]) % 9000);
+            const auto az = static_cast<std::int64_t>(static_cast<std::int32_t>(w0[2]) % 9000);
+            const auto dx = static_cast<std::int64_t>(static_cast<std::int32_t>(w1[0]) % 800);
+            const auto dy = static_cast<std::int64_t>(static_cast<std::int32_t>(w1[1]) % 800);
+            const auto dz = static_cast<std::int64_t>(static_cast<std::int32_t>(w1[2]) % 800);
+            const Vec3Mm pa{ax, ay, az};
+            const Vec3Mm pb{ax + dx, ay + dy, az + dz};
+            const std::int64_t da = g3.evaluate_mm(w_node, pa, &wk_lip);
+            const std::int64_t db = g3.evaluate_mm(w_node, pb, &wk_lip);
+            const std::int64_t diff_d = (da > db) ? (da - db) : (db - da);
+            const std::int64_t dist_p = static_cast<std::int64_t>(
+                isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+            CHECK_MSG(diff_d <= dist_p + 4LL, "WarpOp exceeded 1-Lipschitz bound: diff=" + std::to_string(diff_d) +
+                                                   " vs dist=" + std::to_string(dist_p));
+        }
+
+        // C. Certified ConstantSolid / ConstantVoid 16^3 brick tagging (0 false certifications, 0 heap payload)
+        auto sph_eval = [](Vec3Mm p) noexcept -> std::int64_t {
+            const std::int64_t dx = p.x - 16384LL, dy = p.y - 16384LL, dz = p.z - 16384LL;
+            const std::int64_t r = static_cast<std::int64_t>(
+                isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+            return 5000LL - r; // +5000 void at center -> 0 at r=5000 -> -solid outside
+        };
+        geometry::SparseChunkVolume cert_vol;
+        cert_vol.certify_bricks(sph_eval);
+        CHECK(cert_vol.materialized_brick_count() == 0u);
+        CHECK(cert_vol.certified_solid_brick_count() > 2500u);
+        CHECK(cert_vol.certified_void_brick_count() >= 8u);
+        CHECK(cert_vol.procedural_brick_count() > 0u);
+        CHECK(cert_vol.brick_tag(0, 0, 0) == geometry::BrickTag::ConstantSolid);
+        CHECK(cert_vol.brick_tag(7, 7, 7) == geometry::BrickTag::ConstantVoid);
+        CHECK(cert_vol.is_brick_certified_constant(Vec3Mm{1000, 1000, 1000}));
+        // Exhaustively verify zero false certifications: every voxel in ConstantSolid < 0, ConstantVoid > 0
+        for (int bz = 0; bz < geometry::kBricksPerChunkAxis; ++bz) {
+            for (int by = 0; by < geometry::kBricksPerChunkAxis; ++by) {
+                for (int bx = 0; bx < geometry::kBricksPerChunkAxis; ++bx) {
+                    const auto tag = cert_vol.brick_tag(bx, by, bz);
+                    if (tag != geometry::BrickTag::ConstantSolid && tag != geometry::BrickTag::ConstantVoid) continue;
+                    for (int sz : {0, 8, 15}) {
+                        for (int sy : {0, 8, 15}) {
+                            for (int sx : {0, 8, 15}) {
+                                const Vec3Mm vp{static_cast<std::int64_t>(bx * kBrickExtentMm + sx * kBrickVoxelMm + 64),
+                                                static_cast<std::int64_t>(by * kBrickExtentMm + sy * kBrickVoxelMm + 64),
+                                                static_cast<std::int64_t>(bz * kBrickExtentMm + sz * kBrickVoxelMm + 64)};
+                                const std::int64_t d_true = sph_eval(vp);
+                                if (tag == geometry::BrickTag::ConstantSolid) CHECK(d_true < 0LL);
+                                if (tag == geometry::BrickTag::ConstantVoid) CHECK(d_true > 0LL);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Interval certification variant
+        geometry::SparseChunkVolume int_vol;
+        int_vol.certify_bricks_interval([&](const AabbMm& b) -> std::pair<std::int64_t, std::int64_t> {
+            const Vec3Mm c{(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2};
+            const std::int64_t dc = sph_eval(c);
+            return {dc - geometry::kBrickHalfDiagCeilMm, dc + geometry::kBrickHalfDiagCeilMm};
+        });
+        CHECK(int_vol.certified_solid_brick_count() == cert_vol.certified_solid_brick_count());
+        CHECK(int_vol.certified_void_brick_count() == cert_vol.certified_void_brick_count());
+
+        // D. >64 Edit Delta-Chain Automatic Compaction preserving exact voxel state
+        geometry::SparseChunkVolume chain_vol;
+        for (int ei = 0; ei < 64; ++ei) {
+            geometry::SdfEditDelta ed_i{};
+            ed_i.kind = (ei % 3 == 0) ? geometry::SdfEditKind::DepositTalus : geometry::SdfEditKind::CarveSphere;
+            ed_i.local_center_mm = Vec3Mm{8000LL + (ei % 4) * 512LL, 8000LL + ((ei / 4) % 4) * 512LL, 8000LL};
+            ed_i.radius_mm = 384;
+            ed_i.mat_id = static_cast<std::uint16_t>(1u + (ei % 5u));
+            ed_i.tick = ei;
+            chain_vol.apply_edit(ed_i, sph_eval);
+        }
+        CHECK(chain_vol.active_delta_chain_length() == 64u);
+        CHECK(chain_vol.compaction_count() == 0u);
+        // Snapshot voxels before the 65th edit + compaction
+        std::vector<std::int64_t> pre_samples;
+        for (int z = 7000; z <= 9500; z += 512)
+            for (int y = 7000; y <= 9500; y += 512)
+                for (int x = 7000; x <= 9500; x += 512)
+                    pre_samples.push_back(chain_vol.sample_mm(Vec3Mm{x, y, z}, -16384LL));
+        // 65th edit triggers automatic compaction!
+        geometry::SdfEditDelta ed_65{};
+        ed_65.kind = geometry::SdfEditKind::ChalkBlaze;
+        ed_65.local_center_mm = Vec3Mm{12000, 12000, 12000};
+        ed_65.radius_mm = 128;
+        ed_65.mat_id = 12u;
+        ed_65.tick = 65;
+        chain_vol.apply_edit(ed_65, sph_eval);
+        CHECK(chain_vol.compaction_count() == 1u);
+        CHECK(chain_vol.compacted_edit_count() == 65u);
+        CHECK(chain_vol.active_delta_chain_length() == 0u);
+        std::size_t si = 0;
+        for (int z = 7000; z <= 9500; z += 512)
+            for (int y = 7000; y <= 9500; y += 512)
+                for (int x = 7000; x <= 9500; x += 512)
+                    CHECK(chain_vol.sample_mm(Vec3Mm{x, y, z}, -16384LL) == pre_samples[si++]);
     }
 }
 

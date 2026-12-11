@@ -34,20 +34,27 @@ inline std::int64_t eval_edit_primitive_mm(const SdfEditDelta& delta, Vec3Mm p) 
 
 SparseChunkVolume::SparseChunkVolume() {
     tags_.fill(BrickTag::ProceduralImplicit);
+    edit_touched_.fill(0u);
 }
 
 void SparseChunkVolume::clear() {
     tags_.fill(BrickTag::ProceduralImplicit);
+    edit_touched_.fill(0u);
     for (auto& b : bricks_)
         b.reset();
     materialized_count_ = 0;
+    compaction_count_ = 0;
+    compacted_edit_count_ = 0;
     edit_log_.clear();
 }
 
 std::shared_ptr<SparseChunkVolume> SparseChunkVolume::clone() const {
     auto copy = std::make_shared<SparseChunkVolume>();
     copy->tags_ = tags_;
+    copy->edit_touched_ = edit_touched_;
     copy->materialized_count_ = materialized_count_;
+    copy->compaction_count_ = compaction_count_;
+    copy->compacted_edit_count_ = compacted_edit_count_;
     copy->edit_log_ = edit_log_;
     for (std::size_t i = 0; i < kBricksPerChunk; ++i) {
         if (bricks_[i]) {
@@ -55,6 +62,129 @@ std::shared_ptr<SparseChunkVolume> SparseChunkVolume::clone() const {
         }
     }
     return copy;
+}
+
+std::size_t SparseChunkVolume::certified_solid_brick_count() const noexcept {
+    std::size_t count = 0;
+    for (const auto tag : tags_) {
+        if (tag == BrickTag::ConstantSolid) ++count;
+    }
+    return count;
+}
+
+std::size_t SparseChunkVolume::certified_void_brick_count() const noexcept {
+    std::size_t count = 0;
+    for (const auto tag : tags_) {
+        if (tag == BrickTag::ConstantVoid) ++count;
+    }
+    return count;
+}
+
+std::size_t SparseChunkVolume::procedural_brick_count() const noexcept {
+    std::size_t count = 0;
+    for (const auto tag : tags_) {
+        if (tag == BrickTag::ProceduralImplicit) ++count;
+    }
+    return count;
+}
+
+void SparseChunkVolume::certify_bricks(const ProceduralEvalFn& base_eval, std::int64_t lipschitz_q16) {
+    if (!base_eval) return;
+    const std::int64_t l_q16 = std::max<std::int64_t>(lipschitz_q16, 65536LL);
+    const std::int64_t cert_margin_mm = ((kBrickHalfDiagCeilMm * l_q16 + 65535LL) >> 16) + 1LL;
+    for (int bz = 0; bz < kBricksPerChunkAxis; ++bz) {
+        for (int by = 0; by < kBricksPerChunkAxis; ++by) {
+            for (int bx = 0; bx < kBricksPerChunkAxis; ++bx) {
+                const std::size_t bi = brick_index(bx, by, bz);
+                if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u) continue;
+                const Vec3Mm center{static_cast<std::int64_t>(bx * kBrickExtentMm + kBrickExtentMm / 2),
+                                    static_cast<std::int64_t>(by * kBrickExtentMm + kBrickExtentMm / 2),
+                                    static_cast<std::int64_t>(bz * kBrickExtentMm + kBrickExtentMm / 2)};
+                const std::int64_t d_c = base_eval(center);
+                if (d_c < -cert_margin_mm) {
+                    tags_[bi] = BrickTag::ConstantSolid;
+                } else if (d_c > cert_margin_mm) {
+                    tags_[bi] = BrickTag::ConstantVoid;
+                }
+            }
+        }
+    }
+}
+
+void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_fn) {
+    if (!interval_fn) return;
+    for (int bz = 0; bz < kBricksPerChunkAxis; ++bz) {
+        for (int by = 0; by < kBricksPerChunkAxis; ++by) {
+            for (int bx = 0; bx < kBricksPerChunkAxis; ++bx) {
+                const std::size_t bi = brick_index(bx, by, bz);
+                if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u) continue;
+                const Vec3Mm bmin{static_cast<std::int64_t>(bx * kBrickExtentMm),
+                                  static_cast<std::int64_t>(by * kBrickExtentMm),
+                                  static_cast<std::int64_t>(bz * kBrickExtentMm)};
+                const Vec3Mm bmax{bmin.x + kBrickExtentMm, bmin.y + kBrickExtentMm, bmin.z + kBrickExtentMm};
+                const auto [d_min, d_max] = interval_fn(AabbMm{bmin, bmax});
+                if (d_max < 0LL) {
+                    tags_[bi] = BrickTag::ConstantSolid;
+                } else if (d_min > 0LL) {
+                    tags_[bi] = BrickTag::ConstantVoid;
+                }
+            }
+        }
+    }
+}
+
+bool SparseChunkVolume::is_brick_certified_constant(Vec3Mm local_mm,
+                                                     std::int64_t* certified_dist_mm) const noexcept {
+    if (local_mm.x < 0 || local_mm.x >= kChunkExtentMm || local_mm.y < 0 || local_mm.y >= kChunkExtentMm ||
+        local_mm.z < 0 || local_mm.z >= kChunkExtentMm) {
+        return false;
+    }
+    const int bx = static_cast<int>(floor_div(local_mm.x, kBrickExtentMm));
+    const int by = static_cast<int>(floor_div(local_mm.y, kBrickExtentMm));
+    const int bz = static_cast<int>(floor_div(local_mm.z, kBrickExtentMm));
+    const BrickTag t = tags_[brick_index(bx, by, bz)];
+    if (t == BrickTag::ConstantSolid) {
+        if (certified_dist_mm) *certified_dist_mm = -16'384LL;
+        return true;
+    }
+    if (t == BrickTag::ConstantVoid) {
+        if (certified_dist_mm) *certified_dist_mm = 16'384LL;
+        return true;
+    }
+    return false;
+}
+
+void SparseChunkVolume::try_collapse_brick(std::size_t bi) noexcept {
+    if (tags_[bi] != BrickTag::Materialized || !bricks_[bi]) return;
+    const VoxelBrick& br = *bricks_[bi];
+    bool all_solid = true;
+    bool all_void = true;
+    for (std::size_t vi = 0; vi < br.dist_mm.size(); ++vi) {
+        if (br.mat_id[vi] != 0) {
+            all_solid = false;
+            all_void = false;
+            break;
+        }
+        if (br.dist_mm[vi] > -16384) all_solid = false;
+        if (br.dist_mm[vi] < 16384) all_void = false;
+        if (!all_solid && !all_void) break;
+    }
+    if (all_solid || all_void) {
+        bricks_[bi].reset();
+        tags_[bi] = all_solid ? BrickTag::HomogeneousSolid : BrickTag::HomogeneousVoid;
+        if (materialized_count_ > 0) --materialized_count_;
+    }
+}
+
+void SparseChunkVolume::compact_delta_chain() {
+    for (std::size_t bi = 0; bi < kBricksPerChunk; ++bi) {
+        if (tags_[bi] == BrickTag::Materialized) {
+            try_collapse_brick(bi);
+        }
+    }
+    compacted_edit_count_ += edit_log_.size();
+    edit_log_.clear();
+    ++compaction_count_;
 }
 
 BrickTag SparseChunkVolume::brick_tag(int bx, int by, int bz) const noexcept {
@@ -92,9 +222,11 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                 const std::size_t bi = brick_index(bx, by, bz);
                 if (tags_[bi] != BrickTag::Materialized) {
                     const BrickTag prev_tag = tags_[bi];
+                    const bool prev_from_edit = (edit_touched_[bi] != 0u);
                     bricks_[bi] = std::make_unique<VoxelBrick>();
                     VoxelBrick& br = *bricks_[bi];
-                    if (prev_tag == BrickTag::HomogeneousSolid || prev_tag == BrickTag::HomogeneousVoid) {
+                    if ((prev_tag == BrickTag::HomogeneousSolid || prev_tag == BrickTag::HomogeneousVoid) &&
+                        (prev_from_edit || !base_eval)) {
                         const std::int16_t fill_d = (prev_tag == BrickTag::HomogeneousSolid) ? -16384 : 16384;
                         br.dist_mm.fill(fill_d);
                         br.mat_id.fill(0);
@@ -118,6 +250,7 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                     tags_[bi] = BrickTag::Materialized;
                     ++materialized_count_;
                 }
+                edit_touched_[bi] = 1u;
 
                 VoxelBrick& br = *bricks_[bi];
                 for (int vz = 0; vz < kVoxelsPerBrickAxis; ++vz) {
@@ -162,25 +295,13 @@ void SparseChunkVolume::apply_edit(const SdfEditDelta& delta, const ProceduralEv
                 }
 
                 // Collapse uniform far-solid (<= -16384) / far-void (>= +16384) bricks and free RAM (§7.1)
-                bool all_solid = true;
-                bool all_void = true;
-                for (std::size_t vi = 0; vi < br.dist_mm.size(); ++vi) {
-                    if (br.mat_id[vi] != 0) {
-                        all_solid = false;
-                        all_void = false;
-                        break;
-                    }
-                    if (br.dist_mm[vi] > -16384) all_solid = false;
-                    if (br.dist_mm[vi] < 16384) all_void = false;
-                    if (!all_solid && !all_void) break;
-                }
-                if (all_solid || all_void) {
-                    bricks_[bi].reset();
-                    tags_[bi] = all_solid ? BrickTag::HomogeneousSolid : BrickTag::HomogeneousVoid;
-                    if (materialized_count_ > 0) --materialized_count_;
-                }
+                try_collapse_brick(bi);
             }
         }
+    }
+
+    if (edit_log_.size() > kMaxDeltaChainLength) {
+        compact_delta_chain();
     }
 }
 

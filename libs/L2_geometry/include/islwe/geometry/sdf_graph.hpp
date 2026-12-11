@@ -38,6 +38,7 @@ enum class SdfNodeKind : std::uint8_t {
     SmoothMin = 11,
     ChamferMin = 12,
     Warp = 13,
+    SmoothMax = 14,
 };
 
 // Precomputed parallel-transport segment frame (§7.1) — zero heap alloc / recomputation in evaluate()
@@ -81,6 +82,7 @@ struct SdfNode {
     // Precomputed O(1) conservative lower-bound parameters for AABB pruning
     std::int32_t lb_scale_q16{65536};
     std::int64_t lb_bias_mm{0};
+    std::int32_t warp_step_q16{65536};
 };
 
 // Authoritative SdfGraph DAG with conservative AABB lower-bound pruning (§7.1)
@@ -109,8 +111,14 @@ public:
     NodeId add_intersect(NodeId a, NodeId b);
     NodeId add_subtract(NodeId a, NodeId b);
     NodeId add_smooth_min(NodeId a, NodeId b, std::int64_t k_mm);
+    NodeId add_smooth_max(NodeId a, NodeId b, std::int64_t k_mm);
     NodeId add_chamfer_min(NodeId a, NodeId b, std::int64_t k_mm);
     NodeId add_warp(NodeId child, std::int64_t amp_mm, std::int64_t wavelength_mm, std::uint32_t salt);
+
+    // Lipschitz step factor <= 1 / (1 + ||grad w||_inf) in Q16.16 for bounded WarpOp (§7.1)
+    [[nodiscard]] static std::int64_t warp_lipschitz_step_factor_q16(std::int64_t amp_mm,
+                                                                     std::int64_t wavelength_mm) noexcept;
+    [[nodiscard]] std::int64_t lipschitz_bound_q16(NodeId root) const noexcept;
 
     // Scoped Local Floor helper (§7.3): min(d_shell(p), p.y - floor_y_mm)
     NodeId add_scoped_floor(NodeId shell, std::int64_t floor_y_mm);

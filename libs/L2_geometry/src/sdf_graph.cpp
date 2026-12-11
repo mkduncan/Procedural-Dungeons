@@ -437,6 +437,47 @@ SdfGraph::NodeId SdfGraph::add_chamfer_min(NodeId a, NodeId b, std::int64_t k_mm
     return id;
 }
 
+SdfGraph::NodeId SdfGraph::add_smooth_max(NodeId a, NodeId b, std::int64_t k_mm) {
+    SdfNode n{};
+    n.kind = SdfNodeKind::SmoothMax;
+    n.child_a = a;
+    n.child_b = b;
+    n.p0_mm = std::max<std::int64_t>(0LL, k_mm);
+    if (nodes_[a].has_bounds && nodes_[b].has_bounds) {
+        n.has_bounds = true;
+        n.bounds = AabbMm::unite(nodes_[a].bounds, nodes_[b].bounds);
+        n.lb_scale_q16 = std::min(nodes_[a].lb_scale_q16, nodes_[b].lb_scale_q16);
+        n.lb_bias_mm = std::max(nodes_[a].lb_bias_mm, nodes_[b].lb_bias_mm);
+    } else if (nodes_[a].has_bounds) {
+        n.has_bounds = true;
+        n.bounds = nodes_[a].bounds;
+        n.lb_scale_q16 = nodes_[a].lb_scale_q16;
+        n.lb_bias_mm = nodes_[a].lb_bias_mm;
+    } else if (nodes_[b].has_bounds) {
+        n.has_bounds = true;
+        n.bounds = nodes_[b].bounds;
+        n.lb_scale_q16 = nodes_[b].lb_scale_q16;
+        n.lb_bias_mm = nodes_[b].lb_bias_mm;
+    } else {
+        n.has_bounds = false;
+    }
+    const auto id = static_cast<NodeId>(nodes_.size());
+    nodes_.push_back(n);
+    return id;
+}
+
+std::int64_t SdfGraph::warp_lipschitz_step_factor_q16(std::int64_t amp_mm, std::int64_t wavelength_mm) noexcept {
+    const std::int64_t a_mm = std::max<std::int64_t>(0LL, amp_mm);
+    const std::int64_t w_mm = std::max<std::int64_t>(128LL, wavelength_mm);
+    if (a_mm == 0LL) return math::kOneQ16;
+    // grad_noise3_q16 3-axis Jacobian infinity-norm bound: <= 12 * amp / wavelength
+    const WideInt128 num_grad = wide_shl(wide_mul_i64(12LL, a_mm), 16);
+    const std::uint64_t grad_inf_q16 = wide_div_u(num_grad, wide_from_u64(static_cast<std::uint64_t>(w_mm))).lo;
+    const std::uint64_t denom_q16 = static_cast<std::uint64_t>(math::kOneQ16) + grad_inf_q16;
+    const WideInt128 one_q32 = wide_shl(wide_from_u64(static_cast<std::uint64_t>(math::kOneQ16)), 16);
+    return std::max<std::int64_t>(1LL, static_cast<std::int64_t>(wide_div_u(one_q32, wide_from_u64(denom_q16)).lo));
+}
+
 SdfGraph::NodeId SdfGraph::add_warp(NodeId child, std::int64_t amp_mm, std::int64_t wavelength_mm, std::uint32_t salt) {
     SdfNode n{};
     n.kind = SdfNodeKind::Warp;
@@ -444,13 +485,14 @@ SdfGraph::NodeId SdfGraph::add_warp(NodeId child, std::int64_t amp_mm, std::int6
     n.p0_mm = std::max<std::int64_t>(0LL, amp_mm);
     n.p1_mm = std::max<std::int64_t>(128LL, wavelength_mm);
     n.salt = salt;
+    n.warp_step_q16 = static_cast<std::int32_t>(warp_lipschitz_step_factor_q16(n.p0_mm, n.p1_mm));
     n.has_bounds = nodes_[child].has_bounds;
     if (n.has_bounds) {
         // 3D noise warp can displace up to sqrt(3) * amp_mm in Euclidean norm (113512 / 65536 = 1.732056)
         const std::int64_t max_disp = ((n.p0_mm * 113512LL) >> 16) + 2LL;
         n.bounds = nodes_[child].bounds.expand(max_disp);
-        n.lb_scale_q16 = nodes_[child].lb_scale_q16;
-        n.lb_bias_mm = nodes_[child].lb_bias_mm - max_disp;
+        n.lb_scale_q16 = static_cast<std::int32_t>(math::mul_q16(nodes_[child].lb_scale_q16, n.warp_step_q16));
+        n.lb_bias_mm = math::mul_q16(nodes_[child].lb_bias_mm - max_disp, n.warp_step_q16) - 2LL;
     }
     const auto id = static_cast<NodeId>(nodes_.size());
     nodes_.push_back(n);
@@ -490,9 +532,10 @@ std::int64_t SdfGraph::node_lower_bound_mm(NodeId id, Vec3Mm p) const noexcept {
         const std::int64_t scaled = (n.lb_scale_q16 == 65536) ? d_box : math::mul_q16(d_box, n.lb_scale_q16);
         return scaled + n.lb_bias_mm;
     }
-    case SdfNodeKind::Intersect: {
+    case SdfNodeKind::Intersect:
+    case SdfNodeKind::SmoothMax: {
         // Exact O(1) lower bound for scoped-floor Intersect(shell, Plane)
-        if (nodes_[n.child_b].kind == SdfNodeKind::Plane) {
+        if (n.kind == SdfNodeKind::Intersect && nodes_[n.child_b].kind == SdfNodeKind::Plane) {
             const std::int64_t lb_p = dot_mm_q16(p, nodes_[n.child_b].a) - nodes_[n.child_b].p0_mm;
             return std::max(node_lower_bound_mm(n.child_a, p), lb_p);
         }
@@ -835,6 +878,12 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         return smooth_min_mm(da, db, n.p0_mm);
     }
 
+    case SdfNodeKind::SmoothMax: {
+        const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
+        return smooth_max_mm(da, db, n.p0_mm);
+    }
+
     case SdfNodeKind::ChamferMin: {
         const std::int64_t da = eval_node(n.child_a, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
         const std::int64_t db = eval_node(n.child_b, p, -kSdfBackgroundSolidMm, warp_key, pruned_count);
@@ -853,10 +902,54 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
             wp.y += math::mul_q16(gy.value_q16, n.p0_mm);
             wp.z += math::mul_q16(gz.value_q16, n.p0_mm);
         }
-        return eval_node(n.child_a, wp, upper_bound_mm, warp_key, pruned_count);
+        if (n.warp_step_q16 == math::kOneQ16) {
+            return eval_node(n.child_a, wp, upper_bound_mm, warp_key, pruned_count);
+        }
+        const std::int64_t child_ub =
+            (upper_bound_mm >= 100'000'000'000LL)
+                ? upper_bound_mm
+                : (static_cast<std::int64_t>(
+                       wide_div_s(wide_shl(wide_from_i64(upper_bound_mm), 16), wide_from_i64(n.warp_step_q16)).lo) +
+                   1LL);
+        const std::int64_t d_child = eval_node(n.child_a, wp, child_ub, warp_key, pruned_count);
+        return math::mul_q16(d_child, n.warp_step_q16);
     }
     }
     return -kSdfBackgroundSolidMm;
+}
+
+std::int64_t SdfGraph::lipschitz_bound_q16(NodeId root) const noexcept {
+    if (root == kInvalidNode || root >= nodes_.size()) return math::kOneQ16;
+    const SdfNode& n = nodes_[root];
+    switch (n.kind) {
+    case SdfNodeKind::Plane:
+    case SdfNodeKind::Sphere:
+    case SdfNodeKind::Box:
+    case SdfNodeKind::Capsule:
+    case SdfNodeKind::Torus:
+    case SdfNodeKind::HexPrism:
+        return math::kOneQ16;
+    case SdfNodeKind::Ellipsoid: {
+        const std::int64_t r_min = std::max<std::int64_t>(1LL, std::min({n.b.x, n.b.y, n.b.z}));
+        const std::int64_t r_max = std::max({n.b.x, n.b.y, n.b.z});
+        const std::int64_t ratio = (r_max << 16) / r_min;
+        return std::clamp<std::int64_t>(ratio, math::kOneQ16, 4LL * math::kOneQ16);
+    }
+    case SdfNodeKind::Sweep:
+        return (n.profile == PassageProfile::PhreaticTube || n.profile == PassageProfile::PitchShaft)
+                   ? math::kOneQ16
+                   : (2LL * math::kOneQ16);
+    case SdfNodeKind::Union:
+    case SdfNodeKind::Intersect:
+    case SdfNodeKind::Subtract:
+    case SdfNodeKind::SmoothMin:
+    case SdfNodeKind::SmoothMax:
+    case SdfNodeKind::ChamferMin:
+        return std::max(lipschitz_bound_q16(n.child_a), lipschitz_bound_q16(n.child_b));
+    case SdfNodeKind::Warp:
+        return lipschitz_bound_q16(n.child_a);
+    }
+    return math::kOneQ16;
 }
 
 std::int64_t SdfGraph::evaluate_mm(NodeId root, Vec3Mm p, const WorldKey* warp_key, std::uint64_t* pruned_count,
