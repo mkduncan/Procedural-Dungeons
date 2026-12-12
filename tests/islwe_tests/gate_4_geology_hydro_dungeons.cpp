@@ -5321,6 +5321,211 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
         }
     }
+
+    // 4.32 Phase 4 (v3.2.1): §10.3 / ALG-SETTLEMENT-GROWTH-v3 (ALG-10) Conformance, Terracing, Utility & Runtime
+    {
+        using namespace generation::constructed;
+        const auto wk_s = derive_world_key(seed128_from_u64(0x5E771E30ULL, 0ULL));
+        const auto wid_s = derive_stable_id(wk_s, "ISLWE/WORLD", {}, 0u);
+        const ChunkCoord3D chk{2, -1, -3};
+        const Vec3Mm origin_mm{chk.x * kChunkExtentMm, chk.y * kChunkExtentMm, chk.z * kChunkExtentMm};
+
+        // (a) Exact enum-indexed footprints, 3D terracing, utility-driven selection & exact motif reoccupation
+        SettlementGrowthContext ctx{};
+        ctx.district_envelope_mm =
+            AabbMm{Vec3Mm{origin_mm.x + 4'000LL, origin_mm.y + 8'000LL, origin_mm.z + 4'000LL},
+                   Vec3Mm{origin_mm.x + 56'000LL, origin_mm.y + 20'000LL, origin_mm.z + 56'000LL}};
+        ctx.walk_nodes_mm = {Vec3Mm{origin_mm.x + 30'000LL, origin_mm.y + 8'000LL, origin_mm.z + 30'000LL},
+                             Vec3Mm{origin_mm.x + 12'000LL, origin_mm.y + 8'000LL, origin_mm.z + 30'000LL},
+                             Vec3Mm{origin_mm.x + 48'000LL, origin_mm.y + 8'000LL, origin_mm.z + 30'000LL}};
+        ctx.river_arcs_mm = {Vec3Mm{origin_mm.x + 10'000LL, origin_mm.y + 8'000LL, origin_mm.z + 30'000LL},
+                             Vec3Mm{origin_mm.x + 30'000LL, origin_mm.y + 8'000LL, origin_mm.z + 30'000LL},
+                             Vec3Mm{origin_mm.x + 50'000LL, origin_mm.y + 8'000LL, origin_mm.z + 30'000LL}};
+        ctx.enable_terracing = true;
+
+        world::SpatialAnchorChannel a_delver1{}, a_delver2{}, a_deep{}, a_dry{};
+        auto c_delver = grow_settlement_epochs(wk_s, wid_s, chk, origin_mm, world::CultureId::Delver, a_delver1, 10u,
+                                               true, 4'200, Vec3Mm{65536, 0, 0}, &ctx);
+        const auto c_delver_repeat = grow_settlement_epochs(wk_s, wid_s, chk, origin_mm, world::CultureId::Delver,
+                                                            a_delver2, 10u, true, 4'200, Vec3Mm{65536, 0, 0}, &ctx);
+        const auto c_deep = grow_settlement_epochs(wk_s, wid_s, chk, origin_mm, world::CultureId::Deepfolk, a_deep, 10u,
+                                                   true, 4'200, Vec3Mm{65536, 0, 0}, &ctx);
+        const auto c_dry = grow_settlement_epochs(wk_s, wid_s, chk, origin_mm, world::CultureId::Wardens, a_dry, 10u,
+                                                  false, 0, Vec3Mm{65536, 0, 0}, &ctx);
+
+        CHECK(c_delver.hold_id == c_delver_repeat.hold_id && c_delver.districts.size() == 10u &&
+              c_delver_repeat.districts.size() == 10u);
+        CHECK(c_delver.epochs_completed == 10u && c_delver.growth_events.size() == 10u);
+        CHECK(c_delver.bridson_candidates_generated >= 8u);
+        CHECK(c_delver.growth_events[0].action == "founded");
+        for (std::size_t i = 1u; i < c_delver.growth_events.size(); ++i) {
+            CHECK(c_delver.growth_events[i].action == "expanded");
+            CHECK(c_delver.growth_events[i].epoch_index == static_cast<std::uint32_t>(i + 1u));
+        }
+
+        // Exact enum-indexed kDistrictSizes check & repeatable catalog ID lookup + 3D terracing check
+        static constexpr std::array<std::array<std::int64_t, 3>, 8> kExpectedSizes = {{
+            {4'800LL, 4'400LL, 4'400LL}, // ResidentialTerraces
+            {5'200LL, 4'800LL, 4'800LL}, // CommonsHall
+            {4'600LL, 4'600LL, 4'200LL}, // HydraulicForge
+            {4'800LL, 3'600LL, 4'400LL}, // MushroomFarms
+            {4'000LL, 4'200LL, 4'000LL}, // CisternWaterworks
+            {4'400LL, 4'000LL, 4'400LL}, // MarketQuay
+            {3'800LL, 5'200LL, 3'800LL}, // WatchBastion
+            {4'200LL, 6'400LL, 4'200LL}, // LiftHeadframe
+        }};
+        const auto& catalog = builtin_motif_catalog();
+        std::vector<std::int64_t> distinct_y;
+        std::vector<std::uint32_t> orig_motifs;
+        for (std::size_t i = 0; i < c_delver.districts.size(); ++i) {
+            const auto& d = c_delver.districts[i];
+            CHECK(d.kind == c_delver_repeat.districts[i].kind &&
+                  d.bounds.min == c_delver_repeat.districts[i].bounds.min &&
+                  d.bounds.max == c_delver_repeat.districts[i].bounds.max);
+            const auto& exp_sz = kExpectedSizes[static_cast<std::size_t>(d.kind)];
+            CHECK(d.bounds.max.x - d.bounds.min.x == exp_sz[0]);
+            CHECK(d.bounds.max.y - d.bounds.min.y == exp_sz[1]);
+            CHECK(d.bounds.max.z - d.bounds.min.z == exp_sz[2]);
+            CHECK(d.bounds.min.x >= ctx.district_envelope_mm.min.x && d.bounds.max.x <= ctx.district_envelope_mm.max.x);
+            CHECK(d.bounds.min.y >= ctx.district_envelope_mm.min.y && d.bounds.max.y <= ctx.district_envelope_mm.max.y);
+            CHECK(d.bounds.min.z >= ctx.district_envelope_mm.min.z && d.bounds.max.z <= ctx.district_envelope_mm.max.z);
+            for (std::size_t j = i + 1u; j < c_delver.districts.size(); ++j) {
+                CHECK(!d.bounds.intersects(c_delver.districts[j].bounds));
+            }
+            if (std::find(distinct_y.begin(), distinct_y.end(), d.bounds.min.y) == distinct_y.end()) {
+                distinct_y.push_back(d.bounds.min.y);
+            }
+            const MotifDefinition* matched_def = nullptr;
+            for (const auto& def : catalog) {
+                if (def.id == d.motif.motif_id) {
+                    matched_def = &def;
+                    break;
+                }
+            }
+            CHECK(matched_def != nullptr);
+            if (matched_def != nullptr) {
+                CHECK(matched_def->max_global_count == 0u);
+            }
+            orig_motifs.push_back(d.motif.motif_id);
+        }
+        CHECK_MSG(distinct_y.size() >= 2u, "4.32(a): expected multi-elevation 3D terraced district placement");
+
+        // Culture- and hydrology-driven utility must pick different district sequences (never fixed round-robin)
+        bool culture_differs = false;
+        for (std::size_t i = 0; i < 4u; ++i) {
+            if (c_delver.districts[i].kind != c_deep.districts[i].kind) {
+                culture_differs = true;
+                break;
+            }
+        }
+        CHECK_MSG(culture_differs, "4.32(a): utility solver must vary district build order by culture");
+        CHECK(c_delver.districts[0].kind != c_dry.districts[0].kind);
+
+        // Exact motif reoccupation transform & reoccupation event history
+        CHECK(reoccupy_settlement_epoch(c_delver, wk_s, world::CultureId::Wardens, 120u));
+        CHECK(c_delver.reoccupation_count == 1u);
+        CHECK(c_delver.culture == world::CultureId::Wardens);
+        CHECK(c_delver.growth_events.size() == 20u);
+        for (std::size_t i = 0; i < c_delver.districts.size(); ++i) {
+            CHECK(c_delver.districts[i].motif.motif_id == orig_motifs[i]);
+            CHECK(c_delver.districts[i].motif.culture == world::CultureId::Wardens);
+            CHECK((c_delver.districts[i].motif.applied_transform_mask &
+                   static_cast<std::uint32_t>(MotifTransformBit::Reoccupied)) != 0u);
+            CHECK(c_delver.growth_events[10u + i].action == "reoccupied");
+            CHECK(c_delver.growth_events[10u + i].epoch_index == 120u);
+        }
+
+        // (b) run_world_genesis() + sync_chunk_to_world() authoritative wiring into World::A & World::Theta
+        const Seed128 gen_seed = seed128_from_u64(0xCAFE4300ULL, 0ULL);
+        const auto gen_rules = config::resolve_rule_stack("determinism_reference", gen_seed);
+        CHECK(gen_rules.has_value());
+        world::World w_gen = world::World::create(gen_seed, *gen_rules);
+        simulation::run_world_genesis(w_gen, 120u);
+
+        std::vector<world::SpatialAnchor> v3_anchors;
+        for (const auto& anc : w_gen.A.anchors) {
+            if (anc.kind == "settlement_v3") v3_anchors.push_back(anc);
+        }
+        CHECK_MSG(v3_anchors.size() >= 24u,
+                  "4.32(b): expected >= 24 settlement_v3 anchors from 3 founding holds, got " +
+                      std::to_string(v3_anchors.size()));
+        for (std::size_t i = 0; i < v3_anchors.size(); ++i) {
+            for (std::size_t j = i + 1u; j < v3_anchors.size(); ++j) {
+                CHECK(!v3_anchors[i].bounds.intersects(v3_anchors[j].bounds));
+            }
+        }
+        std::size_t v3_theta_events = 0u;
+        WorldTime prev_t{std::numeric_limits<std::int64_t>::min()};
+        bool theta_monotonic_pre_zero = true;
+        for (const auto& ev : w_gen.Theta.events) {
+            if (ev.type == world::WorldEventType::SettlementFounded &&
+                ev.summary.find(" district ") != std::string::npos) {
+                ++v3_theta_events;
+                if (ev.timestamp.ticks >= 0 || ev.timestamp.ticks <= prev_t.ticks) {
+                    theta_monotonic_pre_zero = false;
+                }
+                prev_t = ev.timestamp;
+            }
+        }
+        CHECK_MSG(v3_theta_events >= 24u && theta_monotonic_pre_zero,
+                  "4.32(b): expected >= 24 strictly monotonic <0 SettlementFounded epoch events");
+
+        // (c) Runtime InfiniteWorldStreamer SubterraneanSettlement (role == 2u) + sync_chunk idempotency
+        const Seed128 rt_seed = seed128_from_u64(21004ULL, 0ULL);
+        runtime::InfiniteWorldStreamer st_city(rt_seed, 0u);
+        bool found_role2 = false;
+        ChunkCoord3D sc{};
+        for (std::int64_t cy = -2; cy <= 0 && !found_role2; ++cy) {
+            for (std::int64_t cz = -10; cz <= 10 && !found_role2; ++cz) {
+                for (std::int64_t cx = -10; cx <= 10 && !found_role2; ++cx) {
+                    const auto p = st_city.ensure_plan(cx, cy, cz);
+                    if (p != nullptr && p->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+                        p->settlement_district_role == 2u && p->city_plan_v3.districts.size() >= 8u) {
+                        sc = ChunkCoord3D{cx, cy, cz};
+                        found_role2 = true;
+                    }
+                }
+            }
+        }
+        CHECK_MSG(found_role2,
+                  "4.32(c): expected to locate SubterraneanSettlement chunk with settlement_district_role == 2");
+        if (found_role2) {
+            const auto sp_rt = st_city.ensure_plan(sc.x, sc.y, sc.z);
+            CHECK(sp_rt->has_settlement);
+            CHECK(sp_rt->city_plan_v3.districts.size() == 8u);
+            CHECK(sp_rt->city_plan_v3.growth_events.size() == 8u);
+            CHECK(sp_rt->city_plan_v3.bridson_candidates_generated >= 8u);
+            CHECK(sp_rt->settlement.plots.size() == 8u);
+
+            std::array<bool, 8> seen_rt_kinds{};
+            for (std::size_t i = 0; i < sp_rt->city_plan_v3.districts.size(); ++i) {
+                const auto& d = sp_rt->city_plan_v3.districts[i];
+                seen_rt_kinds[static_cast<std::size_t>(d.kind) % 8u] = true;
+                for (std::size_t j = i + 1u; j < sp_rt->city_plan_v3.districts.size(); ++j) {
+                    CHECK(!d.bounds.intersects(sp_rt->city_plan_v3.districts[j].bounds));
+                }
+            }
+            for (const bool k_ok : seen_rt_kinds)
+                CHECK(k_ok);
+
+            world::World w_sync = world::World::create(rt_seed, *gen_rules);
+            st_city.set_attached_world(&w_sync);
+            st_city.sync_chunk_to_world(w_sync, sc);
+            std::size_t count_after_first = 0u;
+            for (const auto& anc : w_sync.A.anchors) {
+                if (anc.kind == "settlement_v3") ++count_after_first;
+            }
+            st_city.sync_chunk_to_world(w_sync, sc);
+            std::size_t count_after_second = 0u;
+            for (const auto& anc : w_sync.A.anchors) {
+                if (anc.kind == "settlement_v3") ++count_after_second;
+            }
+            CHECK(count_after_first >= 8u && count_after_second == count_after_first);
+
+            const auto city_mesh = st_city.build_chunk_mesh(sc.x, sc.y, sc.z, 0u);
+            CHECK(!city_mesh.vertices.empty() && !city_mesh.indices.empty() && city_mesh.indices.size() % 3u == 0u);
+        }
+    }
 }
 
 } // namespace islwe::tests

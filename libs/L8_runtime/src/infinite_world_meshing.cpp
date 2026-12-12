@@ -478,8 +478,9 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                                 cx_l + 2.4f, loc_fl, cz_l - 6.2f, 0.6f, 0.0f, 1.0f);
                     record_template_instance(kTplDamagedLimestone, &out.template_mask);
                 }
-            } else if (self_plan->settlement_district_role == 2u && !self_plan->settlement.plots.empty()) {
-                // Procedurally planned settlement built directly from SettlementPlan::plots (AP3-D3)
+            } else if (self_plan->settlement_district_role == 2u &&
+                       (!self_plan->city_plan_v3.districts.empty() || !self_plan->settlement.plots.empty())) {
+                // Procedurally planned terraced settlement built directly from CityPlanV3 / SettlementPlan (§10.3)
                 if (self_plan->settlement.hydraulics.has_arched_bridge) {
                     const float bdx = static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.x) / 65536.0f;
                     const float bdz = static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.z) / 65536.0f;
@@ -488,18 +489,39 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
                 const std::int64_t ox_g =
                     (cx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
+                const std::int64_t oy_g =
+                    (cy + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
                 const std::int64_t oz_g =
                     (cz + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
-                for (const auto& pl : self_plan->settlement.plots) {
-                    const std::int64_t mid_x_mm = (pl.bounds.min.x + pl.bounds.max.x) / 2;
-                    const std::int64_t mid_z_mm = (pl.bounds.min.z + pl.bounds.max.z) / 2;
-                    const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
-                    const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
-                    const float hx = static_cast<float>(pl.bounds.max.x - pl.bounds.min.x) * 0.0005f;
-                    const float hz = static_cast<float>(pl.bounds.max.z - pl.bounds.min.z) * 0.0005f;
-                    if (!near_drop_shaft(px, pz, 1.8f)) {
-                        append_settlement_plot_structure(out.vertices, out.indices, pl.kind, px, loc_fl, pz, hx, hz,
-                                                         self_plan->settlement.hydraulics.has_inverted_u_siphon, lod);
+                if (!self_plan->city_plan_v3.districts.empty()) {
+                    for (const auto& d : self_plan->city_plan_v3.districts) {
+                        const std::int64_t mid_x_mm = (d.bounds.min.x + d.bounds.max.x) / 2;
+                        const std::int64_t mid_z_mm = (d.bounds.min.z + d.bounds.max.z) / 2;
+                        const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
+                        const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
+                        const float py =
+                            std::clamp(static_cast<float>(d.bounds.min.y - oy_g) * 0.001f, loc_fl, loc_fl + 3.2f);
+                        const float hx = static_cast<float>(d.bounds.max.x - d.bounds.min.x) * 0.0005f;
+                        const float hz = static_cast<float>(d.bounds.max.z - d.bounds.min.z) * 0.0005f;
+                        if (!near_drop_shaft(px, pz, 1.8f)) {
+                            append_city_district_structure(out.vertices, out.indices, d.kind, px, py, loc_fl, pz, hx,
+                                                           hz, self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon,
+                                                           lod);
+                        }
+                    }
+                } else {
+                    for (const auto& pl : self_plan->settlement.plots) {
+                        const std::int64_t mid_x_mm = (pl.bounds.min.x + pl.bounds.max.x) / 2;
+                        const std::int64_t mid_z_mm = (pl.bounds.min.z + pl.bounds.max.z) / 2;
+                        const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
+                        const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
+                        const float hx = static_cast<float>(pl.bounds.max.x - pl.bounds.min.x) * 0.0005f;
+                        const float hz = static_cast<float>(pl.bounds.max.z - pl.bounds.min.z) * 0.0005f;
+                        if (!near_drop_shaft(px, pz, 1.8f)) {
+                            append_settlement_plot_structure(out.vertices, out.indices, pl.kind, px, loc_fl, pz, hx, hz,
+                                                             self_plan->settlement.hydraulics.has_inverted_u_siphon,
+                                                             lod);
+                        }
                     }
                 }
             } else {

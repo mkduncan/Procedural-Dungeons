@@ -342,6 +342,7 @@ struct ChunkPlan {
     std::uint8_t settlement_district_role{
         0}; // 0=primary hold (bridge/waterwheel), 1=east annex (market/terraces/bastion)
     generation::constructed::SettlementPlan settlement{};
+    generation::constructed::CityPlanV3 city_plan_v3{};
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};

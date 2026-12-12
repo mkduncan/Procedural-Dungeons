@@ -1352,6 +1352,74 @@ inline void append_settlement_plot_structure(std::vector<render::GpuPresentation
     }
 }
 
+// Grounded 3D Terraced CityDistrictPlot Realization (ALG-SETTLEMENT-GROWTH-v3, §10.3).
+inline void append_city_district_structure(std::vector<render::GpuPresentationVertex>& verts,
+                                           std::vector<std::uint32_t>& idx,
+                                           generation::constructed::CityDistrictKind kind, float cx, float py,
+                                           float base_floor_y, float cz, float hx, float hz, bool build_siphon,
+                                           std::uint8_t lod) {
+    const float ux = std::clamp(hx * 0.72f, 1.1f, 2.4f);
+    const float uz = std::clamp(hz * 0.72f, 1.1f, 2.4f);
+    // Retain elevated terrace with solid cut-stone plinth down to local cavern floor so districts never float.
+    if (py > base_floor_y + 0.05f) {
+        const float plinth_h = (py - base_floor_y) + 0.18f;
+        append_box_mesh(verts, idx, cx, base_floor_y - 0.18f + plinth_h * 0.5f, cz, ux * 1.14f, plinth_h * 0.5f,
+                        uz * 1.14f, 1u, 0.42f, 0.40f, 0.37f, 0.25f, lod);
+    }
+    using CK = generation::constructed::CityDistrictKind;
+    using SP = generation::constructed::SettlementPlotKind;
+    switch (kind) {
+    case CK::ResidentialTerraces:
+        // Stepped two-tier ashlar dwelling with parapet & warm ember lintel
+        append_box_mesh(verts, idx, cx, py + 0.22f, cz, ux, 0.22f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.18f, lod);
+        append_box_mesh(verts, idx, cx - ux * 0.15f, py + 1.05f, cz, ux * 0.72f, 0.78f, uz * 0.72f, 1u, 0.62f, 0.58f,
+                        0.50f, 0.16f, lod);
+        append_box_mesh(verts, idx, cx + ux * 0.22f, py + 1.48f, cz + uz * 0.12f, ux * 0.48f, 0.92f, uz * 0.50f, 1u,
+                        0.64f, 0.59f, 0.51f, 0.14f, lod);
+        append_box_mesh(verts, idx, cx, py + 2.45f, cz, ux * 0.80f, 0.12f, uz * 0.78f, 1u, 0.44f, 0.40f, 0.36f, 0.22f,
+                        lod);
+        if (lod == 0) {
+            append_box_mesh(verts, idx, cx - ux * 0.88f, py + 1.05f, cz, 0.06f, 0.18f, 0.34f, 5u, 1.35f, 0.90f, 0.38f,
+                            0.0f, lod);
+        }
+        break;
+    case CK::MarketQuay:
+        // Stone quay apron, twin timber/cloth canopy stalls, cargo crates & quay lantern
+        append_box_mesh(verts, idx, cx, py + 0.12f, cz, ux * 1.04f, 0.14f, uz * 1.04f, 1u, 0.52f, 0.49f, 0.45f, 0.28f,
+                        lod);
+        for (float sx : {-ux * 0.46f, ux * 0.46f}) {
+            append_box_mesh(verts, idx, cx + sx, py + 0.95f, cz - uz * 0.36f, 0.11f, 0.85f, 0.11f, 2u, 0.44f, 0.31f,
+                            0.19f, 0.20f, lod);
+            append_box_mesh(verts, idx, cx + sx, py + 0.95f, cz + uz * 0.36f, 0.11f, 0.85f, 0.11f, 2u, 0.44f, 0.31f,
+                            0.19f, 0.20f, lod);
+            append_box_mesh(verts, idx, cx + sx, py + 1.82f, cz, ux * 0.38f, 0.09f, uz * 0.54f, 3u, 0.74f, 0.48f, 0.24f,
+                            0.15f, lod);
+        }
+        append_box_mesh(verts, idx, cx, py + 0.44f, cz + uz * 0.25f, 0.34f, 0.22f, 0.28f, 2u, 0.48f, 0.34f, 0.21f,
+                        0.20f, lod);
+        if (lod == 0) append_brazier(verts, idx, cx, py + 0.26f, cz - uz * 0.20f, true);
+        break;
+    case CK::CommonsHall:
+        append_settlement_plot_structure(verts, idx, SP::CommonsHall, cx, py, cz, hx, hz, build_siphon, lod);
+        break;
+    case CK::HydraulicForge:
+        append_settlement_plot_structure(verts, idx, SP::HydraulicForge, cx, py, cz, hx, hz, build_siphon, lod);
+        break;
+    case CK::MushroomFarms:
+        append_settlement_plot_structure(verts, idx, SP::MushroomTerrace, cx, py, cz, hx, hz, build_siphon, lod);
+        break;
+    case CK::CisternWaterworks:
+        append_settlement_plot_structure(verts, idx, SP::Cistern, cx, py, cz, hx, hz, build_siphon, lod);
+        break;
+    case CK::WatchBastion:
+        append_settlement_plot_structure(verts, idx, SP::WatchBastion, cx, py, cz, hx, hz, build_siphon, lod);
+        break;
+    case CK::LiftHeadframe:
+        append_settlement_plot_structure(verts, idx, SP::LiftHeadframe, cx, py, cz, hx, hz, build_siphon, lod);
+        break;
+    }
+}
+
 // 3D Wind-Advected Subterranean Dust & Bioluminescent Spore Motes inside Lantern Cone.
 inline void append_lantern_dust_motes(std::vector<render::GpuPresentationVertex>& verts,
                                       std::vector<std::uint32_t>& idx, float cam_x, float cam_y, float cam_z,

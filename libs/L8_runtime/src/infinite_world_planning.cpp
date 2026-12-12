@@ -523,10 +523,69 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                            55ull * 16777215ull)
                               ? world::CultureId::Delver
                               : world::CultureId::Deepfolk;
-        plan->settlement = generation::constructed::plan_settlement(
-            world_key_, ChunkCoord3D{gcx, gcy, gcz},
-            Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm}, cult, local_anchors,
-            settle_has_river, settle_river_w, river_dir_q16);
+        const std::int64_t ox_mm = gcx * kChunkExtentMm;
+        const std::int64_t oy_mm = gcy * kChunkExtentMm;
+        const std::int64_t oz_mm = gcz * kChunkExtentMm;
+        const std::int64_t floor_mm =
+            oy_mm + static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
+        generation::constructed::SettlementGrowthContext gctx{};
+        gctx.district_envelope_mm = AabbMm{Vec3Mm{ox_mm + 4'200LL, floor_mm, oz_mm + 4'200LL},
+                                           Vec3Mm{ox_mm + 28'568LL, floor_mm + 9'600LL, oz_mm + 28'568LL}};
+        gctx.walk_nodes_mm.push_back(Vec3Mm{ox_mm + 16'384LL, floor_mm, oz_mm + 16'384LL});
+        if (plan->portal_w) gctx.walk_nodes_mm.push_back(Vec3Mm{ox_mm + 4'800LL, floor_mm, oz_mm + 16'384LL});
+        if (plan->portal_e) gctx.walk_nodes_mm.push_back(Vec3Mm{ox_mm + 27'968LL, floor_mm, oz_mm + 16'384LL});
+        if (plan->portal_n) gctx.walk_nodes_mm.push_back(Vec3Mm{ox_mm + 16'384LL, floor_mm, oz_mm + 4'800LL});
+        if (plan->portal_s) gctx.walk_nodes_mm.push_back(Vec3Mm{ox_mm + 16'384LL, floor_mm, oz_mm + 27'968LL});
+        if (settle_has_river) {
+            for (std::int64_t s = -2; s <= 2; ++s) {
+                gctx.river_arcs_mm.push_back(Vec3Mm{ox_mm + 16'384LL + (s * 4'800LL * river_dir_q16.x) / 65'536LL,
+                                                    floor_mm,
+                                                    oz_mm + 16'384LL + (s * 4'800LL * river_dir_q16.z) / 65'536LL});
+            }
+        }
+        gctx.enable_terracing = true;
+        plan->city_plan_v3 = generation::constructed::grow_settlement_epochs(
+            world_key_, derive_stable_id(world_key_, "ISLWE/WORLD", {}, 0u), ChunkCoord3D{gcx, gcy, gcz},
+            Vec3Mm{ox_mm, oy_mm, oz_mm}, cult, local_anchors, 8u, settle_has_river, settle_river_w, river_dir_q16,
+            &gctx);
+        plan->settlement.hold_id = plan->city_plan_v3.hold_id;
+        plan->settlement.name = plan->city_plan_v3.name;
+        plan->settlement.culture = plan->city_plan_v3.culture;
+        plan->settlement.hydraulics = plan->city_plan_v3.hydraulics;
+        plan->settlement.plots.clear();
+        plan->settlement.plots.reserve(plan->city_plan_v3.districts.size());
+        for (const auto& d : plan->city_plan_v3.districts) {
+            using CK = generation::constructed::CityDistrictKind;
+            using SP = generation::constructed::SettlementPlotKind;
+            SP pk = SP::CommonsHall;
+            switch (d.kind) {
+            case CK::ResidentialTerraces:
+                pk = SP::CommonsHall;
+                break;
+            case CK::CommonsHall:
+                pk = SP::CommonsHall;
+                break;
+            case CK::HydraulicForge:
+                pk = SP::HydraulicForge;
+                break;
+            case CK::MushroomFarms:
+                pk = SP::MushroomTerrace;
+                break;
+            case CK::CisternWaterworks:
+                pk = SP::Cistern;
+                break;
+            case CK::MarketQuay:
+                pk = SP::DeepObservatory;
+                break;
+            case CK::WatchBastion:
+                pk = SP::WatchBastion;
+                break;
+            case CK::LiftHeadframe:
+                pk = SP::LiftHeadframe;
+                break;
+            }
+            plan->settlement.plots.push_back(generation::constructed::SettlementPlot{d.plot_id, pk, d.bounds});
+        }
     } else {
         plan->has_water =
             (gcy < 0) && ((plan->archetype == ChunkArchetype::FloodedGrotto) ||
@@ -2026,6 +2085,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         if (plan->archetype == ChunkArchetype::DelverMine) flags |= (1ull << 9u);
         if (has_brazier) flags |= (1ull << 10u);
         flags |= (static_cast<std::uint64_t>(anchor_kind) << 11u);
+        if (plan->has_settlement && plan->settlement_district_role == 2u) flags |= (1ull << 13u);
         flags |= (static_cast<std::uint64_t>(hub_lx_cm & 0xFFFFu) << 29u);
         flags |= (static_cast<std::uint64_t>(hub_lz_cm & 0xFFFFu) << 45u);
 

@@ -617,6 +617,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         hold_chunks[2] = pick_best_site(false, hold_chunks[1]);
     }
 
+    std::array<generation::constructed::CityPlanV3, 3> hold_city_plans{};
     for (std::size_t i = 0; i < 3; ++i) {
         const auto& cprof = cprofiles[i];
         const ChunkCoord3D hc = hold_chunks[i];
@@ -625,9 +626,25 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         const auto geo = generation::geology::sample_geology(gctx, wp_val);
         const auto cave = generation::speleogenesis::sample_cave(gctx, wp_val, geo);
         const auto hyd = generation::hydrology::sample_hydrology(gctx, wp_val, geo, cave);
-        const auto plan = generation::constructed::plan_settlement(
-            w.Omega.world_key, hc, Vec3Mm{hc.x * kChunkExtentMm, hc.y * kChunkExtentMm, hc.z * kChunkExtentMm},
-            cprof.id, w.A, hyd.has_river_channel || (i == 0), hyd.has_river_channel ? hyd.river_width_mm : 3'200);
+        const std::int64_t ox_mm = hc.x * kChunkExtentMm;
+        const std::int64_t oy_mm = hc.y * kChunkExtentMm;
+        const std::int64_t oz_mm = hc.z * kChunkExtentMm;
+        const bool hold_has_river = hyd.has_river_channel || (i == 0);
+        const std::int32_t hold_river_w = hyd.has_river_channel ? hyd.river_width_mm : 3'200;
+        generation::constructed::SettlementGrowthContext sctx{};
+        sctx.district_envelope_mm = AabbMm{Vec3Mm{ox_mm + 2'800LL, oy_mm + 8'600LL, oz_mm + 2'800LL},
+                                           Vec3Mm{ox_mm + 29'968LL, oy_mm + 19'800LL, oz_mm + 29'968LL}};
+        sctx.walk_nodes_mm.push_back(Vec3Mm{ox_mm + 16'384LL, oy_mm + 8'600LL, oz_mm + 16'384LL});
+        if (hold_has_river) {
+            sctx.river_arcs_mm.push_back(Vec3Mm{ox_mm + 8'000LL, oy_mm + 8'600LL, oz_mm + 16'384LL});
+            sctx.river_arcs_mm.push_back(Vec3Mm{ox_mm + 16'384LL, oy_mm + 8'600LL, oz_mm + 16'384LL});
+            sctx.river_arcs_mm.push_back(Vec3Mm{ox_mm + 24'768LL, oy_mm + 8'600LL, oz_mm + 16'384LL});
+        }
+        sctx.enable_terracing = true;
+        const auto plan = generation::constructed::grow_settlement_epochs(
+            w.Omega.world_key, w.Omega.world_id, hc, Vec3Mm{ox_mm, oy_mm, oz_mm}, cprof.id, w.A, 8u, hold_has_river,
+            hold_river_w, Vec3Mm{65536, 0, 0}, &sctx);
+        hold_city_plans[i] = plan;
 
         {
             using namespace generation::constructed;
@@ -847,6 +864,22 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
     (void)record_ev(world::WorldEventType::SettlementFounded, f2, StableId{}, hold_chunks[2],
                     chunk_center_mm(hold_chunks[2]),
                     w.Sigma.factions[2].name + " chartered permanent cistern hold at " + w.Xi.holds[2].name);
+    {
+        const std::int64_t sub_step = std::max<std::int64_t>(1LL, epoch_step / 32LL);
+        std::int64_t sub_idx = 0;
+        for (std::size_t hi = 0; hi < 3u; ++hi) {
+            for (const auto& ev : hold_city_plans[hi].growth_events) {
+                const std::int64_t sub_tick = hist_tick + (sub_idx + 1LL) * sub_step;
+                ++sub_idx;
+                if (sub_tick < 0) {
+                    (void)w.Theta.append_event(WorldTime{sub_tick}, world::WorldEventType::SettlementFounded,
+                                               w.Sigma.factions[hi].id, ev.plot_id, hold_chunks[hi], ev.site_mm,
+                                               hold_city_plans[hi].name + " epoch " + std::to_string(ev.epoch_index) +
+                                                   " district " + ev.action);
+                }
+            }
+        }
+    }
 
     const ObjectId art_id =
         derive_stable_id_v3(w.Omega.world_key, "ISLWE/ARTIFACT", 8u, seed_scope, 0ull, &w.id_registry);
@@ -2089,28 +2122,59 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         const std::uint64_t flags = static_cast<std::uint64_t>(cmd.arg3);
         const std::uint32_t anchor_kind = static_cast<std::uint32_t>((flags >> 11u) & 3u);
         if (anchor_kind == 1u) {
-            // Reserve all 7 real non-overlapping settlement plot anchors directly into authoritative World::A (1.11,
-            // AP2-D23)
-            const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/HOLD/PLOT", scope, 0u);
-            bool settlement_present = false;
-            for (const auto& a : w.A.anchors) {
-                if (a.id == plot0_id) {
-                    settlement_present = true;
-                    break;
+            const bool use_settlement_v3 = ((flags >> 13u) & 1u) != 0u;
+            if (use_settlement_v3) {
+                // Reserve all terraced CityPlanV3 district anchors directly into authoritative World::A (§10.3)
+                const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/SETTLEMENT/PLOT", scope, 0u);
+                bool settlement_present = false;
+                for (const auto& a : w.A.anchors) {
+                    if (a.id == plot0_id) {
+                        settlement_present = true;
+                        break;
+                    }
                 }
-            }
-            if (!settlement_present) {
-                const std::int64_t ox = c.x * kChunkExtentMm;
-                const std::int64_t oy = c.y * kChunkExtentMm;
-                const std::int64_t oz = c.z * kChunkExtentMm;
-                const bool has_w = ((flags >> 6u) & 1u) != 0u;
-                const bool e_open = ((flags >> 1u) & 1u) != 0u;
-                const bool w_open = ((flags >> 0u) & 1u) != 0u;
-                const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
-                const auto sp_plan = generation::constructed::plan_settlement(w.Omega.world_key, c, Vec3Mm{ox, oy, oz},
-                                                                              world::CultureId::Delver, w.A, has_w,
-                                                                              has_w ? 4'500 : 0, rdir);
-                (void)sp_plan;
+                if (!settlement_present) {
+                    const std::int64_t ox = c.x * kChunkExtentMm;
+                    const std::int64_t oy = c.y * kChunkExtentMm;
+                    const std::int64_t oz = c.z * kChunkExtentMm;
+                    const bool has_w = ((flags >> 6u) & 1u) != 0u;
+                    const bool e_open = ((flags >> 1u) & 1u) != 0u;
+                    const bool w_open = ((flags >> 0u) & 1u) != 0u;
+                    const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+                    const std::int64_t base_floor_mm = (cmd.arg0 > oy) ? cmd.arg0 : (oy + 8'600LL);
+                    generation::constructed::SettlementGrowthContext gctx{};
+                    gctx.district_envelope_mm = AabbMm{Vec3Mm{ox + 4'200LL, base_floor_mm, oz + 4'200LL},
+                                                       Vec3Mm{ox + 28'568LL, base_floor_mm + 9'600LL, oz + 28'568LL}};
+                    gctx.enable_terracing = true;
+                    const auto city = generation::constructed::grow_settlement_epochs(
+                        w.Omega.world_key, w.Omega.world_id, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, 8u,
+                        has_w, has_w ? 4'500 : 0, rdir, &gctx);
+                    (void)city;
+                }
+            } else {
+                // Reserve all 7 real non-overlapping settlement plot anchors directly into authoritative World::A
+                // (1.11, AP2-D23)
+                const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/HOLD/PLOT", scope, 0u);
+                bool settlement_present = false;
+                for (const auto& a : w.A.anchors) {
+                    if (a.id == plot0_id) {
+                        settlement_present = true;
+                        break;
+                    }
+                }
+                if (!settlement_present) {
+                    const std::int64_t ox = c.x * kChunkExtentMm;
+                    const std::int64_t oy = c.y * kChunkExtentMm;
+                    const std::int64_t oz = c.z * kChunkExtentMm;
+                    const bool has_w = ((flags >> 6u) & 1u) != 0u;
+                    const bool e_open = ((flags >> 1u) & 1u) != 0u;
+                    const bool w_open = ((flags >> 0u) & 1u) != 0u;
+                    const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+                    const auto sp_plan = generation::constructed::plan_settlement(
+                        w.Omega.world_key, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, has_w,
+                        has_w ? 4'500 : 0, rdir);
+                    (void)sp_plan;
+                }
             }
         } else if (anchor_kind != 0u) {
             const StableId aid = derive_stable_id(w.Omega.world_key, "ANCHOR_CHUNK", scope, 0u);
