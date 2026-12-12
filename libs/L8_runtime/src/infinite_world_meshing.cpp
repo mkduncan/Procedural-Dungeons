@@ -491,7 +491,15 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         }
     };
 
-    MeshingFieldCtx fctx{&accel, &nb_edits, self_plan.get(), nullptr, origin_mm, cx, cy, cz, any_edits};
+    MeshingFieldCtx fctx;
+    fctx.accel = &accel;
+    fctx.nb_edits = &nb_edits;
+    fctx.self_plan = self_plan.get();
+    fctx.origin_mm = origin_mm;
+    fctx.cx = cx;
+    fctx.cy = cy;
+    fctx.cz = cz;
+    fctx.any_edits = any_edits;
     const geometry::SurfaceFieldRawFn raw_field_fn =
         any_edits ? &MeshingFieldCtx::eval_with_edits : &MeshingFieldCtx::eval_no_edits;
     auto field_fn = [&](Vec3Mm g_mm) -> float { return raw_field_fn(&fctx, g_mm); };

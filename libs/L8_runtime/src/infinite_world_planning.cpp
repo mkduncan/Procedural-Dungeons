@@ -1727,6 +1727,14 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             double col_gx2{0.0};
             double col_gz2{0.0};
 
+            LocalSpeleoSdfCtx(const WorldKey& wk, MacroCoord ms, Vec3Mm lorg, Vec3Mm moff,
+                              const ChunkEvalAccelerator::TaggedChamber& ch,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& hz,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& rmp,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& sh, const ChunkPlan* p) noexcept
+                : world_key(wk), macro_shift(ms), local_origin_mm(lorg), macro_off_mm(moff), local_ch(ch), local_hz(hz),
+                  local_rmp(rmp), local_sh(sh), plan(p) {}
+
             void ensure_col(std::int64_t gx, std::int64_t gz) noexcept {
                 if (has_col && gx == col_gx && gz == col_gz) return;
                 has_col = true;
@@ -1939,8 +1947,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 return static_cast<LocalSpeleoSdfCtx*>(ctx)->eval_pt(g_mm);
             }
         };
-        LocalSpeleoSdfCtx sdf_ctx{world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch,
-                                  local_hz,   local_rmp,    local_sh,        plan.get()};
+        LocalSpeleoSdfCtx sdf_ctx(world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch, local_hz,
+                                  local_rmp, local_sh, plan.get());
 
         generation::speleogenesis::SpeleothemGrowthContext gctx{};
         const auto& rock = generation::geology::rock_unit_by_id(plan->geo.rock_id);
