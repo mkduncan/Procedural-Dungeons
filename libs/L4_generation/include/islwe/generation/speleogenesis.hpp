@@ -399,12 +399,34 @@ struct SpeleothemInstance {
     bool is_glacial_ice{false};
     std::uint16_t mat_id{7};
     bool emits_drips{false};
-    std::int32_t structural_support_mm{0}; // Joined columns contribute roof support to Rho.
+    std::int32_t structural_support_mm{0};   // Joined columns contribute roof support S_k to Rho.
+    Vec3Mm surface_normal_q16{0, -65536, 0}; // Outward host-rock surface unit normal into void (Q16.16)
+    std::int32_t accumulated_mass_g{0};      // Hydrological integral dm/dt = A k max(S_sat - 1, 0) (§6.3)
+    std::int32_t surface_slope_deg{0};       // Host ceiling/floor slope inclination from horizontal [0..90]
+    bool impounds_rimstone_pool{false};      // True when RimstoneDam impounds a gentle stream micro-pool
 };
 
-// Generates grounded speleothems by ray-marching SDF and verifying solid overburden (§6.3)
+struct SpeleothemGrowthContext {
+    std::int32_t saturation_ratio_q16{98'304}; // S_sat in Q16.16 (<= 65,536 = dry / undersaturated)
+    std::int32_t kinetic_rate_q16{13'107};     // Mineral precipitation / accretion kinetic constant k (Q16.16)
+    std::int32_t hydrological_age_kyr{12};     // Integration duration over regional hydrological history (kyr)
+    std::int32_t temperature_mK{284'150};      // Ambient cavern air temperature (mK); < 273,150 enables freeze-drip
+    std::int32_t draft_speed_mm_s{250};        // Air draft speed in mm/s; <= 450 enables low-draft helictites/hoarfrost
+    bool has_gentle_stream{true};              // Active shallow stream bed supporting RimstoneDam micro-weirs
+    std::int32_t walk_clearance_mm{1'600};     // Lateral clearance around primary Walk corridor centerlines
+    std::vector<std::pair<Vec3Mm, Vec3Mm>> walk_corridor_segments_mm{}; // Primary Walk centerlines in global mm
+};
+
+// Deterministic fixed-point integral of dm/dt = A * k * max(S_sat - 1, 0) (or IceCave freeze-drip accretion) (§6.3)
+[[nodiscard]] std::int32_t integrate_speleothem_mass_g(std::int32_t cross_section_area_cm2,
+                                                       std::int32_t kinetic_rate_q16, std::int32_t saturation_ratio_q16,
+                                                       std::int32_t hydrological_age_kyr, bool ice_freeze_drip,
+                                                       std::int32_t temperature_mK) noexcept;
+
+// Generates grounded speleothems by ray-marching + bisection to D = 0 and verifying solid overburden (§6.3)
 [[nodiscard]] std::vector<SpeleothemInstance>
 generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
-                     const CaveSample& cave_sample, const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn);
+                     const CaveSample& cave_sample, const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn,
+                     const SpeleothemGrowthContext* growth_ctx = nullptr);
 
 } // namespace islwe::generation::speleogenesis

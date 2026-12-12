@@ -681,6 +681,7 @@ struct StructuralSpan {
     std::int32_t span_mm{6000};
     std::int32_t arch_thickness_mm{1800};
     std::int32_t shoring_support_mm{0};
+    std::int32_t column_support_mm{0}; // Permanent natural calcite/ice column roof support S_k (§6.3)
     std::int32_t depth_m{200};
     std::int64_t safety_factor_q16{131072};
     bool collapsed{false};

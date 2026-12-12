@@ -19,9 +19,12 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
                                            static_cast<std::uint64_t>(std::max<std::int64_t>(0LL, exp_val)));
     const std::int64_t sigma_rm_pa = static_cast<std::int64_t>(wide_shr_u(rm_num, 16).lo);
 
-    // Effective unsupported span L_eff = max(0.5m, L_raw - shoring) in mm
+    // Effective unsupported span L_eff = max(0.5m, L_raw - shoring - column_support) in mm (§6.3, §9.3)
+    const std::int64_t total_support_mm =
+        static_cast<std::int64_t>(std::max<std::int32_t>(0, span.shoring_support_mm)) +
+        static_cast<std::int64_t>(std::max<std::int32_t>(0, span.column_support_mm));
     const std::int64_t l_eff_mm =
-        std::max<std::int64_t>(500LL, static_cast<std::int64_t>(span.span_mm) - span.shoring_support_mm);
+        std::max<std::int64_t>(500LL, static_cast<std::int64_t>(span.span_mm) - total_support_mm);
     const std::int64_t t_arch_mm = std::max<std::int64_t>(250LL, static_cast<std::int64_t>(span.arch_thickness_mm));
 
     // rho * g in (Pa / m) = density_kg_m3 * 981 / 100

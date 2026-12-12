@@ -67,6 +67,7 @@ struct SdfCapsule3f {
     float floor_a{0.0f}, floor_b{0.0f};
     bool has_floor{true};
     bool is_arch_vault{false};
+    std::uint16_t mat_id{7u};
     Aabb3f bounds{};
 };
 
@@ -378,6 +379,7 @@ struct ChunkPlan {
     std::vector<SdfCapsule3f> spiral_ramps;
     std::vector<SdfCapsule3f> vertical_shafts;
     std::vector<SdfCapsule3f> solid_speleothems;
+    std::vector<generation::speleogenesis::SpeleothemInstance> speleothems;
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
     std::uint64_t last_used_frame{0};
@@ -647,7 +649,7 @@ public:
     }
 
     // Evaluates global rock SDF at arbitrary global integer millimetre coordinate
-    [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm);
+    [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm, std::uint16_t* mat_id_out = nullptr);
 
     // Evaluates rock SDF at origin-chunk-local coordinates (lx, ly, lz)
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);

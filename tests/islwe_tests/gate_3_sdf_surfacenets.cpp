@@ -3135,28 +3135,40 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                     // 1.6: Exact integer Vec3Mm collision SDF (binary64 terrain + integer-mm SolidColliderMm, §2.1,
                     // AP1-B6)
-                    const auto p0_col = st_auth.ensure_plan(0, 0, 0);
-                    CHECK(p0_col != nullptr && !p0_col->prop_colliders.empty());
+                    std::shared_ptr<const runtime::ChunkPlan> p0_col;
+                    ChunkCoord3D col_c{0, 0, 0};
                     const runtime::SolidColliderMm* pillar_col = nullptr;
-                    for (const auto& col : p0_col->prop_colliders) {
-                        static_assert(std::is_same_v<decltype(col.local_mm), Vec3Mm>);
-                        static_assert(std::is_same_v<decltype(col.half_extents_mm), Vec3Mm>);
-                        static_assert(
-                            std::is_same_v<decltype(runtime::WorldInteractiveEntity::radius_mm), std::int64_t>);
-                        static_assert(
-                            std::is_same_v<decltype(runtime::WorldInteractiveEntity::half_h_mm), std::int64_t>);
-                        if (!col.climbable && !col.is_gate && col.half_extents_mm.y > 1200LL &&
-                            col.half_extents_mm.x > 350LL) {
-                            pillar_col = &col;
-                            break;
+                    for (int r = 0; r <= 5 && pillar_col == nullptr; ++r) {
+                        for (std::int64_t dz = -r; dz <= r && pillar_col == nullptr; ++dz) {
+                            for (std::int64_t dx = -r; dx <= r && pillar_col == nullptr; ++dx) {
+                                const auto cand = st_auth.ensure_plan(dx, 0, dz);
+                                if (!cand) continue;
+                                for (const auto& col : cand->prop_colliders) {
+                                    static_assert(std::is_same_v<decltype(col.local_mm), Vec3Mm>);
+                                    static_assert(std::is_same_v<decltype(col.half_extents_mm), Vec3Mm>);
+                                    static_assert(std::is_same_v<decltype(runtime::WorldInteractiveEntity::radius_mm),
+                                                                 std::int64_t>);
+                                    static_assert(std::is_same_v<decltype(runtime::WorldInteractiveEntity::half_h_mm),
+                                                                 std::int64_t>);
+                                    if (!col.climbable && !col.is_gate &&
+                                        col.shape == runtime::ColliderShape::CylinderY &&
+                                        col.half_extents_mm.y > 1200LL && col.half_extents_mm.x > 350LL) {
+                                        p0_col = cand;
+                                        col_c = ChunkCoord3D{dx, 0, dz};
+                                        pillar_col = &col;
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                     CHECK(pillar_col != nullptr);
                     if (pillar_col != nullptr) {
-                        const Vec3Mm pillar_mm{pillar_col->local_mm.x,
-                                               static_cast<std::int64_t>(
-                                                   std::llround(static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
-                                               pillar_col->local_mm.z};
+                        const Vec3Mm pillar_mm{col_c.x * kChunkExtentMm + pillar_col->local_mm.x,
+                                               col_c.y * kChunkExtentMm +
+                                                   static_cast<std::int64_t>(std::llround(
+                                                       static_cast<double>(p0_col->floor_ly + 1.0f) * 1000.0)),
+                                               col_c.z * kChunkExtentMm + pillar_col->local_mm.z};
                         const std::int64_t d_mm = st_auth.eval_collision_sdf_mm(pillar_mm);
                         const std::int64_t d_mm_off =
                             st_auth.eval_collision_sdf_mm(Vec3Mm{pillar_mm.x + 1LL, pillar_mm.y, pillar_mm.z});

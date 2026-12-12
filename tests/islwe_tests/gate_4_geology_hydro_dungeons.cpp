@@ -1,6 +1,7 @@
 #include "test_harness.hpp"
 
 #include "infinite_world.hpp"
+#include "infinite_world_geom_helpers.hpp"
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/checked_math.hpp"
@@ -18,6 +19,7 @@
 #include "islwe/math/fixed_point.hpp"
 #include "islwe/math/noise.hpp"
 #include "islwe/navigation/navigation.hpp"
+#include "islwe/persistence/container_v2.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -29,9 +31,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
+#include <map>
+#include <queue>
+#include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace islwe::tests {
@@ -1257,7 +1264,12 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     }
                     const std::int64_t d_anc = cavern_sdf(sp.anchor_mm);
                     CHECK_MSG(d_anc <= 250LL, "Floating speleothem anchor! d=" + std::to_string(d_anc));
-                    if (sp.root_burial_mm > 0) {
+                    if (sp.kind == generation::speleogenesis::SpeleothemClass::Helictite &&
+                        std::llabs(sp.surface_normal_q16.y) < 32'768LL) {
+                        CHECK(on_x_wall || on_z_wall);
+                        CHECK(sp.root_burial_mm == 250);
+                        CHECK(cavern_sdf(sp.anchor_mm) < 0);
+                    } else if (sp.root_burial_mm > 0) {
                         // Ceiling overburden must be solid at +900 mm and at root burial depth
                         CHECK(sp.anchor_mm.y + 900LL > 22'000LL);
                         CHECK(sp.anchor_mm.y + sp.root_burial_mm > 22'000LL);
@@ -2980,12 +2992,28 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK(!nav_sealed.found && !flood_reaches(Vec3Mm{0, 6'000, 12'000}, Vec3Mm{-2'000, 17'000, 4'000}));
 
         // --- S03 KARST (seed 21003) ---
-        // 300 m piezometric karst network (vadose canyon -> epiphreatic keyhole -> phreatic tube) + 8 speleothem
-        // classes
+        // Real 300 m piezometric karst network (vadose -> keyhole -> phreatic) + all 8 speleothem classes
+        // realized through runtime InfiniteWorldStreamer SDF + extracted chunk meshes (0 floating geometry)
         const Seed128 s03_seed = seed128_from_u64(21003ull, 0ull);
         const auto s03_wk = derive_world_key(s03_seed);
         generation::geology::GeologyContext s03_gctx{};
         s03_gctx.world_key = s03_wk;
+        const auto s03_rnet = generation::speleogenesis::generate_regional_cave_network(
+            s03_gctx, generation::speleogenesis::RegionCoord{0, -1, 0}, 2u);
+        CHECK_MSG(s03_rnet.has_value() && !s03_rnet->edges.empty(),
+                  "S03: expected regional piezometric karst network at Region(0,-1,0)");
+        if (s03_rnet) {
+            std::int64_t min_x = 1LL << 60, max_x = -(1LL << 60);
+            std::int64_t min_z = 1LL << 60, max_z = -(1LL << 60);
+            for (const auto& nd : s03_rnet->nodes) {
+                min_x = std::min(min_x, nd.region_local_mm.x);
+                max_x = std::max(max_x, nd.region_local_mm.x);
+                min_z = std::min(min_z, nd.region_local_mm.z);
+                max_z = std::max(max_z, nd.region_local_mm.z);
+            }
+            CHECK_MSG((max_x - min_x) >= 300'000LL || (max_z - min_z) >= 300'000LL,
+                      "S03: regional karst network must span >= 300 m");
+        }
         bool saw_vadose = false, saw_keyhole = false, saw_phreatic = false;
         for (int ci = 0; ci < 10; ++ci) {
             const WorldPosition kp_xz = *offset_world_position(WorldPosition{}, Vec3Mm{ci * 32'768LL, 0LL, 0LL});
@@ -3003,36 +3031,115 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK_MSG(saw_vadose && saw_keyhole && saw_phreatic,
                   "S03: 300m corridor must traverse Vadose->Keyhole->Phreatic");
 
-        auto s03_cavern_sdf = [](Vec3Mm p) -> std::int64_t {
-            const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
-            const std::int64_t dy = std::max(10'000LL - p.y, p.y - 18'000LL); // 8 m height <= 10 m column span
-            const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
-            return -std::max({dx, dy, dz});
-        };
+        runtime::InfiniteWorldStreamer s03_streamer(s03_seed, 1u, 16u, 320u);
         std::array<bool, 8> seen_s03_speleo{};
-        int checked_s03_roots = 0;
-        for (int ci = 0; ci < 10; ++ci) {
-            generation::speleogenesis::CaveSample sc_k{};
-            sc_k.process = (ci >= 8) ? generation::speleogenesis::CaveProcess::EvaporiteGeode
-                                     : generation::speleogenesis::CaveProcess::VadoseKarst;
-            const auto sp_list = generation::speleogenesis::generate_speleothems(
-                derive_world_key(seed128_from_u64(21003ull, static_cast<std::uint64_t>(ci))), ChunkCoord3D{ci, -1, 0},
-                Vec3Mm{0, 0, 0}, sc_k, s03_cavern_sdf);
-            for (const auto& sp : sp_list) {
+        std::array<bool, 4> seen_s03_mats{}; // 0:mat4, 1:mat7, 2:mat10, 3:mat12
+        std::size_t checked_s03_roots = 0u;
+        std::size_t verified_s03_meshes = 0u;
+        const std::array<std::int64_t, 2> s03_ys = {-1, -2};
+        auto inspect_s03_chunk = [&](runtime::InfiniteWorldStreamer& st_ref, std::int64_t dx, std::int64_t cy,
+                                     std::int64_t dz) {
+            const auto sp_plan = st_ref.ensure_plan(dx, cy, dz);
+            if (!sp_plan || sp_plan->speleothems.empty()) return;
+            bool added_new_class = false;
+            for (const auto& sp : sp_plan->speleothems) {
                 ++checked_s03_roots;
-                seen_s03_speleo[static_cast<std::size_t>(sp.kind)] = true;
-                CHECK_MSG(s03_cavern_sdf(sp.anchor_mm) < 0,
-                          "S03: speleothem anchor not buried inside solid rock D < 0!");
-                if (sp.dual_socket_grounded) {
-                    CHECK_MSG(s03_cavern_sdf(sp.far_socket_mm) < 0,
-                              "S03: dual-socket speleothem far socket not buried D < 0!");
+                const auto kidx = static_cast<std::size_t>(sp.kind);
+                if (!seen_s03_speleo[kidx]) {
+                    seen_s03_speleo[kidx] = true;
+                    added_new_class = true;
+                }
+            }
+            if (sp_plan->solid_speleothems.empty()) return;
+            if (added_new_class || verified_s03_meshes < 6u) {
+                const auto mesh = st_ref.build_chunk_mesh(dx, cy, dz, 0u);
+                CHECK_MSG(!mesh.vertices.empty() && !mesh.indices.empty(), "S03: speleothem chunk produced empty mesh");
+                for (const auto& v : mesh.vertices) {
+                    CHECK(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z));
+                }
+                ++verified_s03_meshes;
+            }
+            for (const auto& cap : sp_plan->solid_speleothems) {
+                const Vec3Mm p_a{dx * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.ax * 1000.0)),
+                                 cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.ay * 1000.0)),
+                                 dz * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.az * 1000.0))};
+                const Vec3Mm p_m{
+                    dx * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.ax + cap.bx) * 1000.0)),
+                    cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.ay + cap.by) * 1000.0)),
+                    dz * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.az + cap.bz) * 1000.0))};
+                const double t_exp = (cap.mat_id == 4u) ? 0.50 : 0.80;
+                const Vec3Mm p_body{
+                    dx * kChunkExtentMm +
+                        static_cast<std::int64_t>(std::llround((cap.ax + (cap.bx - cap.ax) * t_exp) * 1000.0)),
+                    cy * kChunkExtentMm +
+                        static_cast<std::int64_t>(std::llround((cap.ay + (cap.by - cap.ay) * t_exp) * 1000.0)),
+                    dz * kChunkExtentMm +
+                        static_cast<std::int64_t>(std::llround((cap.az + (cap.bz - cap.az) * t_exp) * 1000.0))};
+                std::uint16_t body_mat = 0u;
+                CHECK_MSG(st_ref.eval_world_sdf_global_mm(p_a) < 0.0f,
+                          "S03: runtime speleothem anchor floats above world SDF!");
+                CHECK_MSG(st_ref.eval_world_sdf_global_mm(p_m) < 0.0f,
+                          "S03: runtime speleothem midpoint must be solid (<0)!");
+                CHECK_MSG(st_ref.eval_world_sdf_global_mm(p_body, &body_mat) < 0.0f,
+                          "S03: runtime speleothem exposed body must be solid (<0)!");
+                if (body_mat == cap.mat_id) {
+                    if (body_mat == 4u) seen_s03_mats[0] = true;
+                    if (body_mat == 7u) seen_s03_mats[1] = true;
+                    if (body_mat == 10u) seen_s03_mats[2] = true;
+                    if (body_mat == 12u) seen_s03_mats[3] = true;
+                }
+            }
+        };
+        for (int r = 0; r <= 6; ++r) {
+            const bool all_eight =
+                std::all_of(seen_s03_speleo.begin(), seen_s03_speleo.end(), [](bool f) { return f; });
+            if (all_eight && seen_s03_mats[0] && seen_s03_mats[1] && seen_s03_mats[2] && checked_s03_roots >= 40u &&
+                verified_s03_meshes >= 4u) {
+                break;
+            }
+            for (const std::int64_t cy : s03_ys) {
+                for (std::int64_t dz = -r; dz <= r; ++dz) {
+                    for (std::int64_t dx = -r; dx <= r; ++dx) {
+                        if (std::max(std::llabs(dx), std::llabs(dz)) != r) continue;
+                        inspect_s03_chunk(s03_streamer, dx, cy, dz);
+                    }
+                }
+            }
+        }
+        // Scan CryoGlacialShelf Epikarst macro for glacial ice speleothems (mat_id=12) under seed 21003
+        if (!seen_s03_mats[3]) {
+            MacroCoord ice_macro{};
+            bool found_ice_m = false;
+            for (std::int64_t mx = -12; mx <= 12 && !found_ice_m; ++mx) {
+                for (std::int64_t mz = -12; mz <= 12 && !found_ice_m; ++mz) {
+                    WorldPosition wp_m{};
+                    wp_m.macro = MacroCoord{mx, 0, mz};
+                    wp_m.cell = CellCoord{0, 0, 0};
+                    if (generation::geology::sample_province(s03_gctx, wp_m).lithology ==
+                        generation::geology::LithologyClass::CryoGlacialShelf) {
+                        ice_macro = MacroCoord{mx, 0, mz};
+                        found_ice_m = true;
+                    }
+                }
+            }
+            if (found_ice_m) {
+                runtime::InfiniteWorldStreamer ice_st(s03_seed, 1u, 16u, 320u);
+                ice_st.shift_macro(ice_macro.x, 0, ice_macro.z, false);
+                for (std::int64_t dz = -4; dz <= 4 && !seen_s03_mats[3]; ++dz) {
+                    for (std::int64_t dx = -4; dx <= 4 && !seen_s03_mats[3]; ++dx) {
+                        inspect_s03_chunk(ice_st, dx, 0LL, dz);
+                    }
                 }
             }
         }
         for (std::size_t c = 0; c < 8u; ++c) {
             CHECK_MSG(seen_s03_speleo[c], "S03 KARST missing speleothem class " + std::to_string(c));
         }
-        CHECK(checked_s03_roots >= 40);
+        CHECK_MSG(seen_s03_mats[0] && seen_s03_mats[1] && seen_s03_mats[2] && seen_s03_mats[3],
+                  "S03: expected all 4 speleothem material IDs (4,7,10,12) on exposed world SDF: m4=" +
+                      std::to_string(seen_s03_mats[0]) + " m7=" + std::to_string(seen_s03_mats[1]) +
+                      " m10=" + std::to_string(seen_s03_mats[2]) + " m12=" + std::to_string(seen_s03_mats[3]));
+        CHECK(checked_s03_roots >= 40u && verified_s03_meshes >= 4u);
     }
 
     // 4.24 Phase 4 Catch-Up (v3.2.1): Part 5 Complete Conformance Suite (5.1-R1..R3, ALG-01..03, Stress Consumers,
@@ -4033,6 +4140,424 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     const auto dnet_rt = rt62.ensure_district_network(chunk_to_district(rt_chunk), *rnet_rt);
                     CHECK(dnet_rt != nullptr && !dnet_rt->edges.empty());
                 }
+            }
+        }
+    }
+
+    // 4.28 Phase 4 Catch-Up (v3.2.1): §6.3 Eight-Class Causally Grounded Speleothems & 6.1-R8 Hoarfrost
+    {
+        using namespace generation::speleogenesis;
+
+        auto verify_closed_manifold_detail = [&](const std::vector<render::GpuPresentationVertex>& verts,
+                                                 const std::vector<std::uint32_t>& idx, const char* label) {
+            CHECK_MSG(!verts.empty() && !idx.empty() && (idx.size() % 3u) == 0u,
+                      std::string(label) + ": empty or non-triangle mesh");
+            using QPos = std::array<std::int64_t, 3>;
+            using QEdge = std::pair<QPos, QPos>;
+            auto qpt = [](const render::GpuPresentationVertex& v) -> QPos {
+                return {static_cast<std::int64_t>(std::llround(v.x * 1000.0)),
+                        static_cast<std::int64_t>(std::llround(v.y * 1000.0)),
+                        static_cast<std::int64_t>(std::llround(v.z * 1000.0))};
+            };
+            std::map<QEdge, int> edge_deg;
+            for (std::size_t ti = 0; ti + 2u < idx.size(); ti += 3u) {
+                const QPos p0 = qpt(verts[idx[ti + 0]]);
+                const QPos p1 = qpt(verts[idx[ti + 1]]);
+                const QPos p2 = qpt(verts[idx[ti + 2]]);
+                CHECK_MSG(p0 != p1 && p1 != p2 && p2 != p0, std::string(label) + ": degenerate triangle");
+                auto add_e = [&](const QPos& a, const QPos& b) { edge_deg[(a < b) ? QEdge{a, b} : QEdge{b, a}] += 1; };
+                add_e(p0, p1);
+                add_e(p1, p2);
+                add_e(p2, p0);
+            }
+            int boundary = 0, non_manifold = 0;
+            for (const auto& [e, deg] : edge_deg) {
+                if (deg == 1)
+                    ++boundary;
+                else if (deg != 2)
+                    ++non_manifold;
+            }
+            CHECK_MSG(boundary == 0 && non_manifold == 0,
+                      std::string(label) + ": not closed 2-manifold (boundary=" + std::to_string(boundary) +
+                          ", non_manifold=" + std::to_string(non_manifold) + ")");
+        };
+
+        // 4.28(a) 6.3-R1: dm/dt = A * k * max(S_sat - 1, 0) & IceCave freeze-drip accretion
+        {
+            const std::int32_t m_base = integrate_speleothem_mass_g(400, 16'384, 98'304, 12, false, 284'150);
+            const std::int32_t m_2a = integrate_speleothem_mass_g(800, 16'384, 98'304, 12, false, 284'150);
+            const std::int32_t m_2t = integrate_speleothem_mass_g(400, 16'384, 98'304, 24, false, 284'150);
+            const std::int32_t m_2s = integrate_speleothem_mass_g(400, 16'384, 131'072, 12, false, 284'150);
+            const std::int32_t m_dry = integrate_speleothem_mass_g(400, 16'384, 65'536, 12, false, 284'150);
+            const std::int32_t m_ice_cold = integrate_speleothem_mass_g(400, 16'384, 65'536, 12, true, 268'150);
+            const std::int32_t m_ice_warm = integrate_speleothem_mass_g(400, 16'384, 65'536, 12, true, 275'150);
+            CHECK(m_base > 0 && m_2a == m_base * 2 && m_2t == m_base * 2 && m_2s == m_base * 2);
+            CHECK(m_dry == 0 && m_ice_cold > 0 && m_ice_warm == 0);
+
+            auto box_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                return -std::max({dx, dy, dz});
+            };
+            CaveSample cs_k{};
+            cs_k.process = CaveProcess::VadoseKarst;
+            SpeleothemGrowthContext dry_ctx{};
+            dry_ctx.saturation_ratio_q16 = 65'536;
+            CHECK(generate_speleothems(wk, ChunkCoord3D{0, -1, 0}, Vec3Mm{0, 0, 0}, cs_k, box_sdf, &dry_ctx).empty());
+
+            CaveSample cs_ice{};
+            cs_ice.process = CaveProcess::IceCave;
+            SpeleothemGrowthContext warm_ctx{};
+            warm_ctx.temperature_mK = 275'150;
+            CHECK(generate_speleothems(wk, ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, cs_ice, box_sdf, &warm_ctx).empty());
+        }
+
+        // 4.28(b) 6.3-R2 & 6.3-R6/R8/R9 runtime SDF union & material IDs + zero fake CylinderY calcite prop_colliders
+        // & 6.3-R7 runtime RimstoneDam pool impoundment mesh check
+        {
+            const Seed128 rt_seed = seed128_from_u64(21003ull, 0ull);
+            runtime::InfiniteWorldStreamer rt(rt_seed, 1u, 16u, 320u);
+            std::array<bool, 4> saw_mats{}; // 0:mat4, 1:mat7, 2:mat10, 3:mat12
+            bool verified_rimstone_pool_mesh = false;
+            auto check_rt_chunk = [&](runtime::InfiniteWorldStreamer& st_r, std::int64_t dx, std::int64_t cy,
+                                      std::int64_t dz) {
+                const auto cp = st_r.ensure_plan(dx, cy, dz);
+                if (!cp || cp->archetype == runtime::ChunkArchetype::AncientDungeon ||
+                    cp->archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
+                    return;
+                }
+                for (const auto& pc : cp->prop_colliders) {
+                    CHECK_MSG(!(pc.shape == runtime::ColliderShape::CylinderY && pc.mat_id == 7u),
+                              "6.3-R2: fake CylinderY stalagmite prop_collider must not exist");
+                }
+                if (!verified_rimstone_pool_mesh) {
+                    for (const auto& sp : cp->speleothems) {
+                        if (sp.kind == SpeleothemClass::RimstoneDam && sp.impounds_rimstone_pool) {
+                            const auto rmesh = st_r.build_chunk_mesh(dx, cy, dz, 0u);
+                            if (!rmesh.water_vertices.empty()) verified_rimstone_pool_mesh = true;
+                            break;
+                        }
+                    }
+                }
+                for (const auto& sc : cp->solid_speleothems) {
+                    const Vec3Mm mid_mm{
+                        dx * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (sc.ax + sc.bx) * 1000.0)),
+                        cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (sc.ay + sc.by) * 1000.0)),
+                        dz * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (sc.az + sc.bz) * 1000.0))};
+                    const double t_exp = (sc.mat_id == 4u) ? 0.50 : 0.80;
+                    const Vec3Mm body_mm{
+                        dx * kChunkExtentMm +
+                            static_cast<std::int64_t>(std::llround((sc.ax + (sc.bx - sc.ax) * t_exp) * 1000.0)),
+                        cy * kChunkExtentMm +
+                            static_cast<std::int64_t>(std::llround((sc.ay + (sc.by - sc.ay) * t_exp) * 1000.0)),
+                        dz * kChunkExtentMm +
+                            static_cast<std::int64_t>(std::llround((sc.az + (sc.bz - sc.az) * t_exp) * 1000.0))};
+                    CHECK(st_r.eval_world_sdf_global_mm(mid_mm) < 0.0f);
+                    std::uint16_t body_mat = 0u;
+                    CHECK(st_r.eval_world_sdf_global_mm(body_mm, &body_mat) < 0.0f);
+                    if (body_mat == sc.mat_id) {
+                        if (body_mat == 4u) saw_mats[0] = true;
+                        if (body_mat == 7u) saw_mats[1] = true;
+                        if (body_mat == 10u) saw_mats[2] = true;
+                        if (body_mat == 12u) saw_mats[3] = true;
+                    }
+                }
+            };
+            const std::array<std::int64_t, 2> ys = {-1, -2};
+            for (int r = 0; r <= 6; ++r) {
+                if (saw_mats[0] && saw_mats[1] && saw_mats[2] && verified_rimstone_pool_mesh) break;
+                for (const std::int64_t cy : ys) {
+                    for (std::int64_t dz = -r; dz <= r; ++dz) {
+                        for (std::int64_t dx = -r; dx <= r; ++dx) {
+                            if (std::max(std::llabs(dx), std::llabs(dz)) != r) continue;
+                            check_rt_chunk(rt, dx, cy, dz);
+                        }
+                    }
+                }
+            }
+            if (!saw_mats[3]) {
+                generation::geology::GeologyContext rt_gctx{};
+                rt_gctx.world_key = derive_world_key(rt_seed);
+                MacroCoord ice_m{};
+                bool found_im = false;
+                for (std::int64_t mx = -12; mx <= 12 && !found_im; ++mx) {
+                    for (std::int64_t mz = -12; mz <= 12 && !found_im; ++mz) {
+                        WorldPosition wp_m{};
+                        wp_m.macro = MacroCoord{mx, 0, mz};
+                        wp_m.cell = CellCoord{0, 0, 0};
+                        if (generation::geology::sample_province(rt_gctx, wp_m).lithology ==
+                            generation::geology::LithologyClass::CryoGlacialShelf) {
+                            ice_m = MacroCoord{mx, 0, mz};
+                            found_im = true;
+                        }
+                    }
+                }
+                if (found_im) {
+                    rt.shift_macro(ice_m.x, 0, ice_m.z, false);
+                    for (std::int64_t dz = -4; dz <= 4 && !saw_mats[3]; ++dz) {
+                        for (std::int64_t dx = -4; dx <= 4 && !saw_mats[3]; ++dx) {
+                            check_rt_chunk(rt, dx, 0LL, dz);
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(saw_mats[0] && saw_mats[1] && saw_mats[2] && saw_mats[3],
+                      "6.3-R2: expected all 4 speleothem shader materials (4,7,10,12) in world SDF: m4=" +
+                          std::to_string(saw_mats[0]) + " m7=" + std::to_string(saw_mats[1]) +
+                          " m10=" + std::to_string(saw_mats[2]) + " m12=" + std::to_string(saw_mats[3]));
+            CHECK_MSG(verified_rimstone_pool_mesh,
+                      "6.3-R7: runtime RimstoneDam chunk must emit calm impounded micro-pool water geometry");
+        }
+
+        // 4.28(c) 6.3-R3 & 6.3-R4: Bisection <= 2 mm, thin ceiling rejection, Walk clearance, & Psi/Hcal drips
+        {
+            auto ellipsoid_sdf = [](Vec3Mm p) -> std::int64_t {
+                const double dx = static_cast<double>(p.x - 16'000LL);
+                const double dy = static_cast<double>(p.y - 16'000LL);
+                const double dz = static_cast<double>(p.z - 16'000LL);
+                return static_cast<std::int64_t>(std::llround(9'500.0 - std::sqrt(dx * dx + dy * dy * 1.6 + dz * dz)));
+            };
+            CaveSample cs_v{};
+            cs_v.process = CaveProcess::VadoseKarst;
+            SpeleothemGrowthContext wctx{};
+            wctx.walk_corridor_segments_mm.emplace_back(Vec3Mm{16'000, 10'000, 6'000}, Vec3Mm{16'000, 10'000, 26'000});
+            const auto ell_sp =
+                generate_speleothems(wk, ChunkCoord3D{1, -1, 1}, Vec3Mm{0, 0, 0}, cs_v, ellipsoid_sdf, &wctx);
+            bool checked_bisection = false;
+            for (const auto& sp : ell_sp) {
+                if (sp.kind == SpeleothemClass::Stalactite) {
+                    const Vec3Mm surf{sp.anchor_mm.x, sp.anchor_mm.y - sp.root_burial_mm, sp.anchor_mm.z};
+                    CHECK_MSG(std::llabs(ellipsoid_sdf(surf)) <= 4LL,
+                              "6.3-R3: bisected ceiling surface must lie within <= 2-4 mm of D=0");
+                    CHECK(ellipsoid_sdf(Vec3Mm{surf.x, surf.y + 900LL, surf.z}) < 0);
+                    CHECK(ellipsoid_sdf(sp.anchor_mm) < 0);
+                    checked_bisection = true;
+                } else if (sp.kind == SpeleothemClass::Stalagmite || sp.kind == SpeleothemClass::CalciteColumn) {
+                    CHECK_MSG(std::llabs(sp.anchor_mm.x - 16'000LL) >= wctx.walk_clearance_mm + sp.base_radius_mm - 5LL,
+                              "6.3-R4: Stalagmite/CalciteColumn must remain clear of Walk corridor");
+                }
+            }
+            CHECK(checked_bisection);
+
+            // Thin ceiling (< 0.90 m overburden) must reject Stalactite placement
+            auto thin_roof_sdf = [](Vec3Mm p) -> std::int64_t {
+                if (p.y > 22'500LL) return 2'000LL; // Second void only 500 mm above ceiling
+                const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                return -std::max({dx, dy, dz});
+            };
+            const auto thin_sp = generate_speleothems(wk, ChunkCoord3D{2, -1, 0}, Vec3Mm{0, 0, 0}, cs_v, thin_roof_sdf);
+            for (const auto& sp : thin_sp) {
+                CHECK_MSG(sp.kind != SpeleothemClass::Stalactite && sp.kind != SpeleothemClass::CalciteColumn &&
+                              sp.kind != SpeleothemClass::Stalagmite,
+                          "6.3-R3/R4: thin < 0.90 m ceiling must reject stalactites/columns/stalagmites");
+            }
+        }
+
+        // 4.28(d) 6.3-R5: column_support_mm -> Hoek-Brown SF, separate from shoring_support_mm, WLD5 round-trip
+        {
+            world::StructuralSpan span{};
+            span.id = StableId{0x6305ull, 1ull};
+            span.chunk = ChunkCoord3D{0, -1, 0};
+            span.rock_unit_id = 1; // Brittle Granite for rockburst test
+            span.gsi = 55;
+            span.sigma_ci_mpa = 85;
+            span.density_kg_m3 = 2700;
+            span.span_mm = 7000;
+            span.arch_thickness_mm = 1500;
+            span.depth_m = 3200;
+            const std::int64_t sf_base = simulation::structure::compute_hoek_brown_sf_q16(span);
+
+            const auto rs63 = *config::resolve_rule_stack("default", seed);
+            world::World rw = world::World::create(seed, rs63);
+            rw.Rho.spans.clear();
+            rw.Rho.spans.push_back(span);
+            simulation::RecordedCommand cmd{};
+            cmd.command_type = "speleothem_sync";
+            cmd.chunk = span.chunk;
+            cmd.arg0 = 1800; // column_support_mm >= 1500
+            cmd.arg1 = 3;
+            rw.Hcal.conserved_vapor_sink_mL = 10'000LL;
+            rw.Hcal.chambers.clear();
+            rw.Hcal.chambers.push_back(world::HydroChamberNode{StableId{0x6305ull, 2ull}, span.chunk, -20'000, -10'000,
+                                                               1'000'000LL, 50'000LL, true});
+            simulation::apply_recorded_command(rw, cmd);
+            CHECK_MSG(rw.Rho.spans[0].column_support_mm == 1800 && rw.Rho.spans[0].shoring_support_mm == 0,
+                      "6.3-R5: speleothem_sync must write column_support_mm without touching shoring_support_mm");
+            CHECK(rw.Rho.spans[0].safety_factor_q16 > sf_base);
+            CHECK_MSG(simulation::structure::check_deep_rockburst_risk(rw.Rho.spans[0]),
+                      "6.3-R5: natural column must not replace yielding iron rockbolts on deep rockbursts");
+            CHECK(rw.Psi.chunks.at(span.chunk).last_drip_rate_hz == 0.75f);
+
+            const auto tmp_wld = std::filesystem::temp_directory_path() / "islwe_63_r5_col.islwe";
+            std::filesystem::remove(tmp_wld);
+            {
+                auto sc = persistence::SaveContainer::create_new(tmp_wld, rw.Omega.world_id, seed);
+                CHECK(sc.has_value() && sc->save_world_snapshot(rw, true).has_value());
+            }
+            {
+                auto op = persistence::SaveContainer::open_existing(tmp_wld);
+                CHECK(op.has_value());
+                auto ld = op->load_world_snapshot();
+                CHECK(ld.has_value() && ld->Rho.spans[0].column_support_mm == 1800 &&
+                      ld->Rho.spans[0].shoring_support_mm == 0);
+            }
+            std::filesystem::remove(tmp_wld);
+        }
+
+        // 4.28(e) 6.3-R6: 15-65 deg CeilingDrapery gating, +450 mm seam, mat_id=10, closed 2-manifold geometry
+        {
+            auto sloped_ceiling_sdf = [](Vec3Mm p) -> std::int64_t {
+                // Ceiling y = 22,000 - (x - 16,000) * 0.70 (~35 deg inclined slope); floor y = 8,000
+                const std::int64_t ceil_y = 22'000LL - ((p.x - 16'000LL) * 7LL) / 10LL;
+                const std::int64_t d_ceil = ceil_y - p.y;
+                const std::int64_t d_floor = p.y - 8'000LL;
+                const std::int64_t d_walls = std::min({p.x - 4'000LL, 28'000LL - p.x, p.z - 4'000LL, 28'000LL - p.z});
+                return std::min({d_ceil, d_floor, d_walls});
+            };
+            CaveSample cs_k{};
+            cs_k.process = CaveProcess::VadoseKarst;
+            int drapery_count = 0;
+            for (int si = 0; si < 4; ++si) {
+                const auto sp_l = generate_speleothems(
+                    derive_world_key(seed128_from_u64(6306ull + static_cast<std::uint64_t>(si), 1ull)),
+                    ChunkCoord3D{si, -1, 0}, Vec3Mm{0, 0, 0}, cs_k, sloped_ceiling_sdf);
+                for (const auto& sp : sp_l) {
+                    if (sp.kind == SpeleothemClass::CeilingDrapery) {
+                        ++drapery_count;
+                        CHECK(sp.surface_slope_deg >= 15 && sp.surface_slope_deg <= 65);
+                        CHECK(sp.root_burial_mm == 450 && sp.mat_id == 10u);
+                        CHECK(sloped_ceiling_sdf(sp.anchor_mm) < 0);
+                    }
+                }
+            }
+            CHECK_MSG(drapery_count >= 1, "6.3-R6: expected CeilingDrapery on 35 deg inclined ceiling");
+
+            auto flat_box_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                return -std::max({dx, dy, dz});
+            };
+            for (int si = 0; si < 4; ++si) {
+                const auto sp_f = generate_speleothems(
+                    derive_world_key(seed128_from_u64(6306ull + static_cast<std::uint64_t>(si), 1ull)),
+                    ChunkCoord3D{si, -1, 0}, Vec3Mm{0, 0, 0}, cs_k, flat_box_sdf);
+                for (const auto& sp : sp_f) {
+                    CHECK_MSG(sp.kind != SpeleothemClass::CeilingDrapery,
+                              "6.3-R6: flat 0 deg box ceiling must not spawn CeilingDrapery");
+                }
+            }
+
+            std::vector<render::GpuPresentationVertex> dv;
+            std::vector<std::uint32_t> di;
+            runtime::detail::append_ceiling_drapery(dv, di, 16.0f, 20.0f, 16.0f, 0.45f, 1.55f, 2.0f, 0.8f, 0.7f, 0.6f);
+            verify_closed_manifold_detail(dv, di, "6.3-R6 CeilingDrapery");
+            float max_y = -1e9f;
+            for (const auto& v : dv) {
+                max_y = std::max(max_y, v.y);
+                CHECK(static_cast<int>(std::llround(v.u)) == 110); // mat_id = 10u
+            }
+            CHECK(std::fabs(max_y - 20.45f) < 1e-4f);
+        }
+
+        // 4.28(f) 6.3-R7: FlowstoneCascade (mat_id=7) & RimstoneDam (-350 mm + calm micro-pool)
+        {
+            auto box_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                return -std::max({dx, dy, dz});
+            };
+            CaveSample cs_k{};
+            cs_k.process = CaveProcess::VadoseKarst;
+            SpeleothemGrowthContext stream_off{};
+            stream_off.has_gentle_stream = false;
+            int rim_on = 0, flow_on = 0;
+            for (int si = 0; si < 4; ++si) {
+                const auto on = generate_speleothems(
+                    derive_world_key(seed128_from_u64(6307ull + static_cast<std::uint64_t>(si), 2ull)),
+                    ChunkCoord3D{si, -1, 0}, Vec3Mm{0, 0, 0}, cs_k, box_sdf);
+                for (const auto& sp : on) {
+                    if (sp.kind == SpeleothemClass::RimstoneDam) {
+                        ++rim_on;
+                        CHECK(sp.root_burial_mm == -350 && sp.impounds_rimstone_pool && sp.mat_id == 7u);
+                    } else if (sp.kind == SpeleothemClass::FlowstoneCascade) {
+                        ++flow_on;
+                        CHECK(sp.mat_id == 7u);
+                    }
+                }
+                const auto off = generate_speleothems(
+                    derive_world_key(seed128_from_u64(6307ull + static_cast<std::uint64_t>(si), 2ull)),
+                    ChunkCoord3D{si, -1, 0}, Vec3Mm{0, 0, 0}, cs_k, box_sdf, &stream_off);
+                for (const auto& sp : off) {
+                    CHECK(sp.kind != SpeleothemClass::RimstoneDam);
+                }
+            }
+            CHECK(rim_on >= 1 && flow_on >= 1);
+        }
+
+        // 4.28(g) 6.3-R8 & 6.1-R8: Wall/ceiling normal-rooted Helictites & IceCave Hoarfrost + low-draft gate
+        {
+            auto box_sdf = [](Vec3Mm p) -> std::int64_t {
+                const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                return -std::max({dx, dy, dz});
+            };
+            CaveSample cs_ice{};
+            cs_ice.process = CaveProcess::IceCave;
+            SpeleothemGrowthContext windy{};
+            windy.temperature_mK = 268'150;
+            windy.draft_speed_mm_s = 900;
+            int wall_hoarfrost = 0, ceil_hoarfrost = 0;
+            for (int si = 0; si < 6; ++si) {
+                const auto low = generate_speleothems(
+                    derive_world_key(seed128_from_u64(6308ull + static_cast<std::uint64_t>(si), 3ull)),
+                    ChunkCoord3D{si, 0, 0}, Vec3Mm{0, 0, 0}, cs_ice, box_sdf);
+                for (const auto& sp : low) {
+                    CHECK(sp.is_glacial_ice && sp.mat_id == 12u);
+                    if (sp.kind == SpeleothemClass::Helictite) {
+                        CHECK(sp.root_burial_mm == 250 && box_sdf(sp.anchor_mm) < 0);
+                        if (std::llabs(sp.surface_normal_q16.y) < 32'768LL)
+                            ++wall_hoarfrost;
+                        else
+                            ++ceil_hoarfrost;
+                    }
+                }
+                const auto hi = generate_speleothems(
+                    derive_world_key(seed128_from_u64(6308ull + static_cast<std::uint64_t>(si), 3ull)),
+                    ChunkCoord3D{si, 0, 0}, Vec3Mm{0, 0, 0}, cs_ice, box_sdf, &windy);
+                for (const auto& sp : hi) {
+                    CHECK(sp.kind != SpeleothemClass::Helictite);
+                }
+            }
+            CHECK_MSG(wall_hoarfrost >= 1 && ceil_hoarfrost >= 1,
+                      "6.3-R8/6.1-R8: IceCave low-draft must spawn wall and ceiling hoarfrost");
+
+            std::vector<render::GpuPresentationVertex> hv;
+            std::vector<std::uint32_t> hi;
+            runtime::detail::append_helictite(hv, hi, 4.0f, 14.0f, 12.0f, 1.0f, 0.0f, 0.0f, 12u, 0.7f, 0.9f, 1.0f);
+            verify_closed_manifold_detail(hv, hi, "6.3-R8 Hoarfrost");
+            float min_x = 1e9f;
+            for (const auto& v : hv) {
+                min_x = std::min(min_x, v.x);
+                CHECK(static_cast<int>(std::llround(v.u)) == 112); // mat_id = 12u glacial ice
+            }
+            CHECK(std::fabs(min_x - 3.75f) < 1e-4f); // +0.25 m buried inward along -wall_normal
+        }
+
+        // 4.28(h) 6.3-R9: SeleniteMegacrystal closed 2-manifold hex prism between anchor & far_socket
+        {
+            std::vector<render::GpuPresentationVertex> sv;
+            std::vector<std::uint32_t> si;
+            runtime::detail::append_selenite_hex_beam(sv, si, 4.0f, 8.0f, 12.0f, 10.0f, 14.0f, 12.0f, 0.40f, 0.88f,
+                                                      0.94f, 1.18f);
+            verify_closed_manifold_detail(sv, si, "6.3-R9 SeleniteHexBeam");
+            for (const auto& v : sv) {
+                CHECK(static_cast<int>(std::llround(v.u)) == 104); // mat_id = 4u (sss = 0.65)
             }
         }
     }

@@ -387,11 +387,137 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
     return sk;
 }
 
+namespace {
+
+std::int32_t integer_cos_q16_to_deg(std::int64_t abs_cos_q16) noexcept {
+    // Monotonic piecewise lookup table for arccos(cos_theta) in degrees [0..90] using Q16.16 cosines
+    static constexpr std::array<std::int32_t, 19> kCosDeg5Q16 = {{
+        65'536, 65'286, 64'540, 63'303, 61'583, 59'396, 56'756, 53'684, 50'203, 46'341,
+        42'126, 37'590, 32'768, 27'697, 22'415, 16'962, 11'380, 5'712,  0,
+    }};
+    const std::int64_t clamped = std::clamp<std::int64_t>(abs_cos_q16, 0LL, 65'536LL);
+    for (std::size_t i = 0; i + 1u < kCosDeg5Q16.size(); ++i) {
+        const std::int64_t hi = kCosDeg5Q16[i];
+        const std::int64_t lo = kCosDeg5Q16[i + 1u];
+        if (clamped >= lo) {
+            const std::int64_t span = std::max<std::int64_t>(1LL, hi - lo);
+            const std::int64_t frac_deg = ((hi - clamped) * 5LL + span / 2LL) / span;
+            return static_cast<std::int32_t>(
+                std::clamp<std::int64_t>(static_cast<std::int64_t>(i) * 5LL + frac_deg, 0LL, 90LL));
+        }
+    }
+    return 90;
+}
+
+Vec3Mm bisect_sdf_surface(const std::function<std::int64_t(Vec3Mm)>& sdf_mm_fn, Vec3Mm p_void, Vec3Mm p_solid) {
+    Vec3Mm lo = p_void;
+    Vec3Mm hi = p_solid;
+    for (int step = 0; step < 10; ++step) {
+        if (std::max({std::llabs(hi.x - lo.x), std::llabs(hi.y - lo.y), std::llabs(hi.z - lo.z)}) <= 2LL) break;
+        const Vec3Mm mid{floor_div(lo.x + hi.x, 2LL), floor_div(lo.y + hi.y, 2LL), floor_div(lo.z + hi.z, 2LL)};
+        if (sdf_mm_fn(mid) <= 0) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    return hi;
+}
+
+Vec3Mm estimate_sdf_normal_q16(const std::function<std::int64_t(Vec3Mm)>& sdf_mm_fn, Vec3Mm p) {
+    constexpr std::int64_t kEpsMm = 160LL;
+    const std::int64_t gx = sdf_mm_fn(Vec3Mm{p.x + kEpsMm, p.y, p.z}) - sdf_mm_fn(Vec3Mm{p.x - kEpsMm, p.y, p.z});
+    const std::int64_t gy = sdf_mm_fn(Vec3Mm{p.x, p.y + kEpsMm, p.z}) - sdf_mm_fn(Vec3Mm{p.x, p.y - kEpsMm, p.z});
+    const std::int64_t gz = sdf_mm_fn(Vec3Mm{p.x, p.y, p.z + kEpsMm}) - sdf_mm_fn(Vec3Mm{p.x, p.y, p.z - kEpsMm});
+    const WideInt128 n2 = wide_add(wide_add(wide_mul_i64(gx, gx), wide_mul_i64(gy, gy)), wide_mul_i64(gz, gz));
+    const std::int64_t n_len = static_cast<std::int64_t>(isqrt128(n2));
+    if (n_len <= 0) return Vec3Mm{0, math::kOneQ16, 0};
+    return Vec3Mm{(gx * math::kOneQ16) / n_len, (gy * math::kOneQ16) / n_len, (gz * math::kOneQ16) / n_len};
+}
+
+bool is_clear_of_walk_corridors(const SpeleothemGrowthContext& ctx, Vec3Mm p_mm, std::int64_t extra_rad_mm) noexcept {
+    if (ctx.walk_corridor_segments_mm.empty()) return true;
+    const std::int64_t min_d =
+        static_cast<std::int64_t>(ctx.walk_clearance_mm) + std::max<std::int64_t>(0LL, extra_rad_mm);
+    const WideInt128 min_d2 = wide_mul_i64(min_d, min_d);
+    for (const auto& [a, b] : ctx.walk_corridor_segments_mm) {
+        const std::int64_t min_y = std::min(a.y, b.y) - 2'800LL;
+        const std::int64_t max_y = std::max(a.y, b.y) + 2'800LL;
+        if (p_mm.y < min_y || p_mm.y > max_y) continue;
+        const std::int64_t abx = b.x - a.x;
+        const std::int64_t abz = b.z - a.z;
+        const std::int64_t apx = p_mm.x - a.x;
+        const std::int64_t apz = p_mm.z - a.z;
+        const WideInt128 ab2 = wide_add(wide_mul_i64(abx, abx), wide_mul_i64(abz, abz));
+        std::int64_t closest_x = a.x;
+        std::int64_t closest_z = a.z;
+        if (ab2.hi != 0 || ab2.lo > 0u) {
+            const WideInt128 dot_num = wide_add(wide_mul_i64(apx, abx), wide_mul_i64(apz, abz));
+            std::int64_t t_q16 = 0;
+            if (static_cast<std::int64_t>(dot_num.hi) >= 0) {
+                if (wide_cmp_u(dot_num, ab2) > 0) {
+                    t_q16 = math::kOneQ16;
+                } else {
+                    t_q16 = static_cast<std::int64_t>(wide_div_u(wide_shl(dot_num, 16), ab2).lo);
+                }
+            }
+            closest_x = a.x + math::mul_q16(abx, t_q16);
+            closest_z = a.z + math::mul_q16(abz, t_q16);
+        }
+        const std::int64_t dx = p_mm.x - closest_x;
+        const std::int64_t dz = p_mm.z - closest_z;
+        const WideInt128 dist2 = wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dz, dz));
+        if (wide_cmp_u(dist2, min_d2) <= 0) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::int32_t integrate_speleothem_mass_g(std::int32_t cross_section_area_cm2, std::int32_t kinetic_rate_q16,
+                                         std::int32_t saturation_ratio_q16, std::int32_t hydrological_age_kyr,
+                                         bool ice_freeze_drip, std::int32_t temperature_mK) noexcept {
+    if (cross_section_area_cm2 <= 0 || kinetic_rate_q16 <= 0 || hydrological_age_kyr <= 0) return 0;
+    std::int64_t excess_q16 = 0;
+    if (ice_freeze_drip) {
+        if (temperature_mK >= 273'150) return 0;
+        excess_q16 = std::clamp<std::int64_t>(
+            ((273'150LL - static_cast<std::int64_t>(temperature_mK)) * 65'536LL) / 10'000LL, 1LL, 196'608LL);
+    } else {
+        excess_q16 = std::max<std::int64_t>(0LL, static_cast<std::int64_t>(saturation_ratio_q16) - 65'536LL);
+        if (excess_q16 <= 0) return 0;
+    }
+    const std::uint64_t ak =
+        static_cast<std::uint64_t>(cross_section_area_cm2) * static_cast<std::uint64_t>(kinetic_rate_q16);
+    const std::uint64_t dt_ex =
+        static_cast<std::uint64_t>(excess_q16) * static_cast<std::uint64_t>(hydrological_age_kyr);
+    const WideInt128 prod = wide_mul_u64(ak, dt_ex);
+    const WideInt128 mass = wide_shr_u(prod, 32);
+    if (mass.hi != 0 || mass.lo >= 100'000'000ull) return 100'000'000;
+    return static_cast<std::int32_t>(std::max<std::uint64_t>(1ull, mass.lo));
+}
+
 std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk,
                                                      Vec3Mm chunk_origin_mm, const CaveSample& cave_sample,
-                                                     const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn) {
+                                                     const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn,
+                                                     const SpeleothemGrowthContext* growth_ctx) {
     std::vector<SpeleothemInstance> out;
     if (!sdf_mm_fn) return out;
+
+    const bool ice_mode = (cave_sample.process == CaveProcess::IceCave);
+    SpeleothemGrowthContext ctx{};
+    if (growth_ctx != nullptr) {
+        ctx = *growth_ctx;
+    } else if (ice_mode) {
+        ctx.temperature_mK = 268'150;
+    }
+
+    const std::int32_t regime_mass_g = integrate_speleothem_mass_g(
+        250, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16, ctx.hydrological_age_kyr, ice_mode, ctx.temperature_mK);
+    if (regime_mass_g <= 0) return out;
+
+    const std::int32_t growth_scale_q16 = std::clamp<std::int32_t>(
+        42'000 + static_cast<std::int32_t>((static_cast<std::int64_t>(regime_mass_g) * 52LL) / 10LL), 42'000, 98'304);
 
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
@@ -399,7 +525,7 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
     encode_i64_le(scope.data() + 16, chunk.z);
     auto st = derive_philox_stream(world_key, "ISLWE/SPELEOTHEM", scope, 0u);
 
-    constexpr int kCandidates = 28;
+    constexpr int kCandidates = 36;
     for (int i = 0; i < kCandidates; ++i) {
         const auto w = philox4x32_10(st.counter, st.key);
         increment_philox_counter(st.counter);
@@ -412,34 +538,54 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
         const std::int64_t d0 = sdf_mm_fn(Vec3Mm{gx, gy0, gz});
         if (d0 <= 200) continue;
 
-        // Sphere-traced upward march to ceiling (D <= 0)
+        // Lazily sphere-traced upward/downward searches to ceiling/floor (D <= 0) + bisection to <= 2 mm of D = 0
         std::int64_t y_ceil = gy0;
-        std::int64_t d_cur = d0;
+        bool ceil_searched = false;
         bool found_ceil = false;
-        for (int step = 0; step < 32 && (y_ceil - gy0) < 20'000LL; ++step) {
-            y_ceil += std::clamp<std::int64_t>(d_cur, 250LL, 1'600LL);
-            d_cur = sdf_mm_fn(Vec3Mm{gx, y_ceil, gz});
-            if (d_cur <= 0) {
-                found_ceil = true;
-                break;
+        auto ensure_ceil = [&]() -> bool {
+            if (ceil_searched) return found_ceil;
+            ceil_searched = true;
+            std::int64_t y_prev = gy0;
+            std::int64_t d_cur = d0;
+            for (int step = 0; step < 32 && (y_ceil - gy0) < 20'000LL; ++step) {
+                y_prev = y_ceil;
+                y_ceil += std::clamp<std::int64_t>(d_cur, 250LL, 1'600LL);
+                d_cur = sdf_mm_fn(Vec3Mm{gx, y_ceil, gz});
+                if (d_cur <= 0) {
+                    const Vec3Mm hit = bisect_sdf_surface(sdf_mm_fn, Vec3Mm{gx, y_prev, gz}, Vec3Mm{gx, y_ceil, gz});
+                    y_ceil = hit.y;
+                    found_ceil = true;
+                    break;
+                }
             }
-        }
-        // Sphere-traced downward march to floor (D <= 0)
+            return found_ceil;
+        };
+
         std::int64_t y_floor = gy0;
-        d_cur = d0;
+        bool floor_searched = false;
         bool found_floor = false;
-        for (int step = 0; step < 32 && (gy0 - y_floor) < 20'000LL; ++step) {
-            y_floor -= std::clamp<std::int64_t>(d_cur, 250LL, 1'600LL);
-            d_cur = sdf_mm_fn(Vec3Mm{gx, y_floor, gz});
-            if (d_cur <= 0) {
-                found_floor = true;
-                break;
+        auto ensure_floor = [&]() -> bool {
+            if (floor_searched) return found_floor;
+            floor_searched = true;
+            std::int64_t y_prev = gy0;
+            std::int64_t d_cur = d0;
+            for (int step = 0; step < 32 && (gy0 - y_floor) < 20'000LL; ++step) {
+                y_prev = y_floor;
+                y_floor -= std::clamp<std::int64_t>(d_cur, 250LL, 1'600LL);
+                d_cur = sdf_mm_fn(Vec3Mm{gx, y_floor, gz});
+                if (d_cur <= 0) {
+                    const Vec3Mm hit = bisect_sdf_surface(sdf_mm_fn, Vec3Mm{gx, y_prev, gz}, Vec3Mm{gx, y_floor, gz});
+                    y_floor = hit.y;
+                    found_floor = true;
+                    break;
+                }
             }
-        }
+            return found_floor;
+        };
 
         // Giant Hydrothermal Selenite Megacrystal in EvaporiteGeode (§6.3 #8, BOTH terminal sockets buried 1,100 mm
         // outward)
-        if (cave_sample.process == CaveProcess::EvaporiteGeode && found_floor && found_ceil) {
+        if (cave_sample.process == CaveProcess::EvaporiteGeode && ensure_floor() && ensure_ceil()) {
             static constexpr std::array<Vec3Mm, 4> kCrystalDirsQ16 = {{
                 {46'341LL, 46'341LL, 0LL},
                 {-46'341LL, 46'341LL, 0LL},
@@ -454,12 +600,14 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
 
                 auto march_hit = [&](std::int64_t sign, Vec3Mm& out_hit) -> bool {
                     Vec3Mm cur = seed_void;
+                    Vec3Mm prev = cur;
                     for (int stp = 0; stp < 28; ++stp) {
                         const std::int64_t dv = sdf_mm_fn(cur);
                         if (dv <= 0) {
-                            out_hit = cur;
+                            out_hit = (stp > 0) ? bisect_sdf_surface(sdf_mm_fn, prev, cur) : cur;
                             return true;
                         }
+                        prev = cur;
                         const std::int64_t step_mm = std::clamp<std::int64_t>(dv, 250LL, 1'400LL) * sign;
                         cur = Vec3Mm{cur.x + math::mul_q16(dir.x, step_mm), cur.y + math::mul_q16(dir.y, step_mm),
                                      cur.z + math::mul_q16(dir.z, step_mm)};
@@ -487,11 +635,17 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                     sp.anchor_mm = p_anchor;
                     sp.tip_mm = p_far;
                     sp.far_socket_mm = p_far;
-                    sp.base_radius_mm = 320 + static_cast<std::int32_t>(w[3] % 280u);
+                    sp.base_radius_mm = static_cast<std::int32_t>(
+                        math::mul_q16(320LL + static_cast<std::int64_t>(w[3] % 280u), growth_scale_q16));
+                    sp.base_radius_mm = std::clamp(sp.base_radius_mm, 240, 620);
                     sp.root_burial_mm = -1'100;
                     sp.far_burial_mm = 1'100;
                     sp.dual_socket_grounded = true;
                     sp.mat_id = 4; // Translucent Crystal/Selenite (sss = 0.65)
+                    sp.surface_normal_q16 = dir;
+                    sp.accumulated_mass_g = integrate_speleothem_mass_g(
+                        (sp.base_radius_mm * sp.base_radius_mm * 314) / 10'000, ctx.kinetic_rate_q16,
+                        ctx.saturation_ratio_q16, ctx.hydrological_age_kyr, false, ctx.temperature_mK);
                     out.push_back(sp);
                     placed_selenite = true;
                 }
@@ -499,76 +653,189 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
             if (placed_selenite) continue;
         }
 
-        const bool ice_mode = (cave_sample.process == CaveProcess::IceCave);
         const std::uint16_t mineral_mat = ice_mode ? 12u : 7u;
         const std::uint32_t sel = w[3] % 100u;
 
-        // 1, 4, 7. Ceiling classes: verify solid overburden (D < 0) at BOTH +0.90 m AND full root burial (§6.3)
-        if (found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0) {
-            if (sel < 30u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) < 0) {
+        // 1, 4, 7. Ceiling & Wall classes
+        if (sel < 56u) {
+            // 4. Inclined Ceiling Drapery ("Bacon-Rind" Curtain, 15-65 deg ceilings, buried +0.45 m, mat_id=10, §6.3
+            // #4)
+            if (!ice_mode && sel >= 30u && sel < 44u && ensure_ceil() && sdf_mm_fn(Vec3Mm{gx, y_ceil + 450, gz}) < 0) {
+                const Vec3Mm ceil_n = estimate_sdf_normal_q16(sdf_mm_fn, Vec3Mm{gx, y_ceil, gz});
+                const std::int32_t ceil_slope = (ceil_n.y < 0) ? integer_cos_q16_to_deg(-ceil_n.y) : 90;
+                if (ceil_n.y < 0 && -ceil_n.y >= 27'697LL && -ceil_n.y <= 63'303LL) {
+                    SpeleothemInstance sp{};
+                    sp.kind = SpeleothemClass::CeilingDrapery;
+                    sp.anchor_mm = Vec3Mm{gx, y_ceil + 450, gz};
+                    sp.tip_mm = Vec3Mm{gx + math::mul_q16(ceil_n.x, 550LL), y_ceil - 1'400LL,
+                                       gz + math::mul_q16(ceil_n.z, 550LL)};
+                    sp.base_radius_mm = 90;
+                    sp.root_burial_mm = 450;
+                    sp.mat_id = 10;
+                    sp.surface_normal_q16 = ceil_n;
+                    sp.surface_slope_deg = ceil_slope;
+                    sp.accumulated_mass_g =
+                        integrate_speleothem_mass_g(180, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                                                    ctx.hydrological_age_kyr, false, ctx.temperature_mK);
+                    out.push_back(sp);
+                    continue;
+                }
+            }
+
+            // 7. Capillary Helictite & IceCave Hoarfrost Needles (low-draft <= 450 mm/s, wall/ceiling fracture normal,
+            // buried +0.25 m along -normal, §6.3 #7 & §6.1 IceCave)
+            const bool helictite_slot = (sel >= 44u && sel < 56u) || (ice_mode && sel >= 20u && sel < 30u);
+            if (helictite_slot && ctx.draft_speed_mm_s <= 450) {
+                bool placed_helictite = false;
+                static constexpr std::array<Vec3Mm, 4> kWallDirs = {{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}};
+                if ((w[2] & 1u) == 0u) {
+                    const Vec3Mm wdir = kWallDirs[w[1] % 4u];
+                    Vec3Mm cur{gx, gy0, gz};
+                    Vec3Mm prev = cur;
+                    for (int ws = 0; ws < 20; ++ws) {
+                        const std::int64_t dw = sdf_mm_fn(cur);
+                        if (dw <= 0 && ws > 0) {
+                            const Vec3Mm surf = bisect_sdf_surface(sdf_mm_fn, prev, cur);
+                            const Vec3Mm wn = estimate_sdf_normal_q16(sdf_mm_fn, surf);
+                            const Vec3Mm anc{surf.x - math::mul_q16(wn.x, 250LL), surf.y - math::mul_q16(wn.y, 250LL),
+                                             surf.z - math::mul_q16(wn.z, 250LL)};
+                            if (sdf_mm_fn(anc) < 0) {
+                                SpeleothemInstance sp{};
+                                sp.kind = SpeleothemClass::Helictite;
+                                sp.anchor_mm = anc;
+                                sp.tip_mm = Vec3Mm{surf.x + math::mul_q16(wn.x, 380LL),
+                                                   surf.y + math::mul_q16(wn.y, 380LL) - 120LL,
+                                                   surf.z + math::mul_q16(wn.z, 380LL)};
+                                sp.base_radius_mm = 45;
+                                sp.root_burial_mm = 250;
+                                sp.is_glacial_ice = ice_mode;
+                                sp.mat_id = mineral_mat;
+                                sp.surface_normal_q16 = wn;
+                                sp.accumulated_mass_g =
+                                    integrate_speleothem_mass_g(65, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                                                                ctx.hydrological_age_kyr, ice_mode, ctx.temperature_mK);
+                                out.push_back(sp);
+                                placed_helictite = true;
+                            }
+                            break;
+                        }
+                        prev = cur;
+                        const std::int64_t step_mm = std::clamp<std::int64_t>(dw, 250LL, 1'200LL);
+                        cur = Vec3Mm{cur.x + wdir.x * step_mm, cur.y, cur.z + wdir.z * step_mm};
+                    }
+                }
+                if (!placed_helictite && ensure_ceil()) {
+                    const Vec3Mm surf{gx, y_ceil, gz};
+                    const Vec3Mm cn = estimate_sdf_normal_q16(sdf_mm_fn, surf);
+                    const Vec3Mm anc{surf.x - math::mul_q16(cn.x, 250LL), surf.y - math::mul_q16(cn.y, 250LL),
+                                     surf.z - math::mul_q16(cn.z, 250LL)};
+                    if (sdf_mm_fn(anc) < 0 && sdf_mm_fn(Vec3Mm{gx, y_ceil + 250, gz}) < 0) {
+                        SpeleothemInstance sp{};
+                        sp.kind = SpeleothemClass::Helictite;
+                        sp.anchor_mm = anc;
+                        sp.tip_mm =
+                            Vec3Mm{surf.x + math::mul_q16(cn.x, 360LL) + 180LL, surf.y + math::mul_q16(cn.y, 360LL),
+                                   surf.z + math::mul_q16(cn.z, 360LL) - 140LL};
+                        sp.base_radius_mm = 45;
+                        sp.root_burial_mm = 250;
+                        sp.is_glacial_ice = ice_mode;
+                        sp.mat_id = mineral_mat;
+                        sp.surface_normal_q16 = cn;
+                        sp.accumulated_mass_g =
+                            integrate_speleothem_mass_g(65, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                                                        ctx.hydrological_age_kyr, ice_mode, ctx.temperature_mK);
+                        out.push_back(sp);
+                        placed_helictite = true;
+                    }
+                }
+                if (placed_helictite) continue;
+            }
+
+            // 1. Conical Stalactite / Soda Straw / Glacial Icicle (§6.3 #1): +0.90 m overburden & +1.45 m root burial
+            if (ensure_ceil() && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0 &&
+                sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) < 0) {
+                const Vec3Mm ceil_n = estimate_sdf_normal_q16(sdf_mm_fn, Vec3Mm{gx, y_ceil, gz});
+                const std::int32_t rad_mm =
+                    std::clamp(static_cast<std::int32_t>(
+                                   math::mul_q16(180LL + static_cast<std::int64_t>(w[0] % 220u), growth_scale_q16)),
+                               140, 460);
+                const std::int64_t len_mm = std::clamp<std::int64_t>(
+                    math::mul_q16(900LL + static_cast<std::int64_t>(w[3] % 1600u), growth_scale_q16), 750LL, 2'800LL);
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::Stalactite;
-                sp.anchor_mm = Vec3Mm{gx, y_ceil + 1450, gz}; // Buried +1.45 m into verified solid ceiling rock
-                sp.tip_mm = Vec3Mm{gx, y_ceil - (900 + static_cast<std::int64_t>(w[3] % 1600u)), gz};
-                sp.base_radius_mm = 180 + static_cast<std::int32_t>(w[0] % 220u);
+                sp.anchor_mm = Vec3Mm{gx, y_ceil + 1450, gz};
+                sp.tip_mm = Vec3Mm{gx, y_ceil - len_mm, gz};
+                sp.base_radius_mm = rad_mm;
                 sp.root_burial_mm = 1450;
                 sp.is_glacial_ice = ice_mode;
                 sp.mat_id = mineral_mat;
                 sp.emits_drips = ((w[3] & 1u) == 0u);
-                out.push_back(sp);
-            } else if (sel < 44u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 450, gz}) < 0) {
-                // 4. Inclined Ceiling Drapery ("Bacon-Rind", buried +0.45 m per §6.3 #4, mat_id=10, sss=0.45)
-                SpeleothemInstance sp{};
-                sp.kind = SpeleothemClass::CeilingDrapery;
-                sp.anchor_mm = Vec3Mm{gx, y_ceil + 450, gz};
-                sp.tip_mm = Vec3Mm{gx + 400, y_ceil - 1400, gz + 300};
-                sp.base_radius_mm = 90;
-                sp.root_burial_mm = 450;
-                sp.mat_id = 10;
-                out.push_back(sp);
-            } else if (sel < 54u && sdf_mm_fn(Vec3Mm{gx, y_ceil + 250, gz}) < 0) {
-                // 7. Capillary Helictite / Hoarfrost Needle (buried +0.25 m per §6.3 #7)
-                SpeleothemInstance sp{};
-                sp.kind = SpeleothemClass::Helictite;
-                sp.anchor_mm = Vec3Mm{gx, y_ceil + 250, gz};
-                sp.tip_mm = Vec3Mm{gx + 260, y_ceil - 320, gz - 180};
-                sp.base_radius_mm = 45;
-                sp.root_burial_mm = 250;
-                sp.is_glacial_ice = ice_mode;
-                sp.mat_id = mineral_mat;
+                sp.surface_normal_q16 = ceil_n;
+                sp.surface_slope_deg = (ceil_n.y < 0) ? integer_cos_q16_to_deg(-ceil_n.y) : 90;
+                sp.accumulated_mass_g = integrate_speleothem_mass_g(
+                    (rad_mm * rad_mm * 314) / 10'000, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                    ctx.hydrological_age_kyr, ice_mode, ctx.temperature_mK);
                 out.push_back(sp);
             }
+            continue;
         }
 
         // 2, 3, 5, 6. Floor classes: verify solid floor overburden (D < 0) at exact root burial depth (§6.3)
-        if (found_floor && sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) < 0) {
-            if (sel >= 54u && sel < 72u) {
+        if (ensure_floor() && sdf_mm_fn(Vec3Mm{gx, y_floor - 650, gz}) < 0) {
+            const Vec3Mm floor_n = estimate_sdf_normal_q16(sdf_mm_fn, Vec3Mm{gx, y_floor, gz});
+            const std::int32_t floor_slope = (floor_n.y > 0) ? integer_cos_q16_to_deg(floor_n.y) : 90;
+            if (sel < 74u) {
+                // 2. Flared Stalagmite aligned under ceiling drip vector & clear of primary Walk corridors (§6.3 #2)
+                if (!ensure_ceil() || sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) >= 0) continue;
+                const std::int32_t rad_mm =
+                    std::clamp(static_cast<std::int32_t>(
+                                   math::mul_q16(260LL + static_cast<std::int64_t>(w[1] % 240u), growth_scale_q16)),
+                               200, 560);
+                if (!is_clear_of_walk_corridors(ctx, Vec3Mm{gx, y_floor, gz}, rad_mm)) continue;
+                const std::int64_t h_mm = std::clamp<std::int64_t>(
+                    math::mul_q16(800LL + static_cast<std::int64_t>(w[2] % 1900u), growth_scale_q16), 700LL, 2'900LL);
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::Stalagmite;
                 sp.anchor_mm = Vec3Mm{gx, y_floor - 650, gz};
-                sp.tip_mm = Vec3Mm{gx, y_floor + (800 + static_cast<std::int64_t>(w[2] % 1900u)), gz};
-                sp.base_radius_mm = 260 + static_cast<std::int32_t>(w[1] % 240u);
+                sp.tip_mm = Vec3Mm{gx, y_floor + h_mm, gz};
+                sp.base_radius_mm = rad_mm;
                 sp.root_burial_mm = -650;
                 sp.is_glacial_ice = ice_mode;
                 sp.mat_id = mineral_mat;
+                sp.surface_normal_q16 = floor_n;
+                sp.surface_slope_deg = floor_slope;
+                sp.accumulated_mass_g = integrate_speleothem_mass_g(
+                    (rad_mm * rad_mm * 314) / 10'000, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                    ctx.hydrological_age_kyr, ice_mode, ctx.temperature_mK);
                 out.push_back(sp);
-            } else if (sel >= 72u && sel < 82u && found_ceil && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0 &&
+            } else if (sel < 84u && ensure_ceil() && sdf_mm_fn(Vec3Mm{gx, y_ceil + 900, gz}) < 0 &&
                        sdf_mm_fn(Vec3Mm{gx, y_ceil + 1450, gz}) < 0 && (y_ceil - y_floor) <= 10'000LL) {
+                // 3. Joined Fluted Calcite / Ice Column (§6.3 #3)
+                const std::int32_t rad_mm =
+                    std::clamp(static_cast<std::int32_t>(
+                                   math::mul_q16(380LL + static_cast<std::int64_t>(w[0] % 260u), growth_scale_q16)),
+                               300, 720);
+                if (!is_clear_of_walk_corridors(ctx, Vec3Mm{gx, y_floor, gz}, rad_mm)) continue;
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::CalciteColumn;
                 sp.anchor_mm = Vec3Mm{gx, y_floor - 650, gz};
                 sp.tip_mm = Vec3Mm{gx, y_ceil + 1450, gz};
-                sp.base_radius_mm = 380 + static_cast<std::int32_t>(w[0] % 260u);
+                sp.base_radius_mm = rad_mm;
                 sp.root_burial_mm = -650;
                 sp.far_socket_mm = Vec3Mm{gx, y_ceil + 1450, gz};
                 sp.far_burial_mm = 1450;
                 sp.dual_socket_grounded = true;
                 sp.is_glacial_ice = ice_mode;
                 sp.mat_id = mineral_mat;
-                sp.structural_support_mm = sp.base_radius_mm * 3; // Contributes structural roof support to Rho.
+                sp.structural_support_mm = sp.base_radius_mm * 3; // Contributes structural roof support S_k to Rho.
+                sp.surface_normal_q16 = floor_n;
+                sp.surface_slope_deg = floor_slope;
+                sp.accumulated_mass_g = integrate_speleothem_mass_g(
+                    (rad_mm * rad_mm * 314) / 10'000, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                    ctx.hydrological_age_kyr, ice_mode, ctx.temperature_mK);
                 out.push_back(sp);
-            } else if (sel >= 82u && sel < 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 400, gz}) < 0) {
-                // 5. Wet Flowstone Cascade (mat_id=7, roughness=0.16)
+            } else if (!ice_mode && sel < 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 400, gz}) < 0) {
+                // 5. Wet Flowstone Cascade (mat_id=7, roughness=0.16, §6.3 #5)
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::FlowstoneCascade;
                 sp.anchor_mm = Vec3Mm{gx, y_floor - 400, gz};
@@ -576,9 +843,15 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.base_radius_mm = 650;
                 sp.root_burial_mm = -400;
                 sp.mat_id = 7;
+                sp.surface_normal_q16 = floor_n;
+                sp.surface_slope_deg = floor_slope;
+                sp.accumulated_mass_g =
+                    integrate_speleothem_mass_g(1'200, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                                                ctx.hydrological_age_kyr, false, ctx.temperature_mK);
                 out.push_back(sp);
-            } else if (sel >= 92u && sdf_mm_fn(Vec3Mm{gx, y_floor - 350, gz}) < 0) {
-                // 6. Terraced Rimstone Dam (Gour, buried -0.35 m per §6.3 #6)
+            } else if (!ice_mode && ctx.has_gentle_stream && floor_n.y >= 56'756LL &&
+                       sdf_mm_fn(Vec3Mm{gx, y_floor - 350, gz}) < 0) {
+                // 6. Terraced Rimstone Dam (Gour, buried -0.35 m per §6.3 #6, impounding calm micro-pool)
                 SpeleothemInstance sp{};
                 sp.kind = SpeleothemClass::RimstoneDam;
                 sp.anchor_mm = Vec3Mm{gx, y_floor - 350, gz};
@@ -586,6 +859,12 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
                 sp.base_radius_mm = 900;
                 sp.root_burial_mm = -350;
                 sp.mat_id = 7;
+                sp.surface_normal_q16 = floor_n;
+                sp.surface_slope_deg = floor_slope;
+                sp.impounds_rimstone_pool = true;
+                sp.accumulated_mass_g =
+                    integrate_speleothem_mass_g(900, ctx.kinetic_rate_q16, ctx.saturation_ratio_q16,
+                                                ctx.hydrological_age_kyr, false, ctx.temperature_mK);
                 out.push_back(sp);
             }
         }

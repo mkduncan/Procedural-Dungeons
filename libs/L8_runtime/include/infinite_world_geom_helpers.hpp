@@ -353,14 +353,120 @@ inline void append_rimstone_dam(std::vector<render::GpuPresentationVertex>& vert
     }
 }
 
-// 7. Capillary Helictite (§6.3 #7, AP3-D5)
+// 7. Capillary Helictite & IceCave Hoarfrost Needle (closed 2-manifold, rooted +0.25 m along fracture normal, §6.3
+// #7)
 inline void append_helictite(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
-                             float bx, float ceil_y, float bz, float r, float g, float b, std::uint8_t lod = 0u) {
-    append_box_mesh(verts, idx, bx, ceil_y + 0.05f, bz, 0.045f, 0.28f, 0.045f, 7u, r * 1.15f, g * 1.12f, b * 1.05f,
-                    0.50f, lod);
-    append_oriented_box_mesh(verts, idx, bx + 0.14f, ceil_y - 0.18f, bz - 0.08f, 0.80f, -0.52f, 0.30f, 0.55f, 0.82f,
-                             0.15f, -0.24f, 0.22f, 0.94f, 0.16f, 0.032f, 0.032f, 7u, r * 1.18f, g * 1.15f, b * 1.08f,
-                             0.48f, lod);
+                             float surf_x, float surf_y, float surf_z, float nx, float ny, float nz,
+                             std::uint16_t mat_id, float r, float g, float b, std::uint8_t lod = 0u) {
+    const float nl = std::max(std::sqrt(nx * nx + ny * ny + nz * nz), 1e-5f);
+    const float wx = nx / nl, wy = ny / nl, wz = nz / nl;
+    const float rx = (std::fabs(wy) < 0.9f) ? 0.0f : 1.0f;
+    const float ry = (std::fabs(wy) < 0.9f) ? 1.0f : 0.0f;
+    const float rz = 0.0f;
+    float ux = ry * wz - rz * wy, uy = rz * wx - rx * wz, uz = rx * wy - ry * wx;
+    const float ul = std::max(std::sqrt(ux * ux + uy * uy + uz * uz), 1e-5f);
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+    const float vx = wy * uz - wz * uy, vy = wz * ux - wx * uz, vz = wx * uy - wy * ux;
+
+    // Root stalk spans [-0.25 m .. +0.28 m] along host outward normal W (center +0.015 m, half-length 0.265 m)
+    const float wet = (mat_id == 12u) ? 0.58f : 0.48f;
+    append_oriented_box_mesh(verts, idx, surf_x + wx * 0.015f, surf_y + wy * 0.015f, surf_z + wz * 0.015f, ux, uy, uz,
+                             vx, vy, vz, wx, wy, wz, 0.042f, 0.042f, 0.265f, mat_id, r * 1.15f, g * 1.12f, b * 1.05f,
+                             wet, lod);
+
+    // Anisotropic lateral crystal twig branching off into void
+    float bw_x = wx * 0.48f + ux * 0.82f + vx * 0.31f;
+    float bw_y = wy * 0.48f + uy * 0.82f + vy * 0.31f;
+    float bw_z = wz * 0.48f + uz * 0.82f + vz * 0.31f;
+    const float bwl = std::max(std::sqrt(bw_x * bw_x + bw_y * bw_y + bw_z * bw_z), 1e-5f);
+    bw_x /= bwl;
+    bw_y /= bwl;
+    bw_z /= bwl;
+    float bu_x = uy * bw_z - uz * bw_y, bu_y = uz * bw_x - ux * bw_z, bu_z = ux * bw_y - uy * bw_x;
+    const float bul = std::max(std::sqrt(bu_x * bu_x + bu_y * bu_y + bu_z * bu_z), 1e-5f);
+    if (bul > 1e-4f) {
+        bu_x /= bul;
+        bu_y /= bul;
+        bu_z /= bul;
+    } else {
+        bu_x = vx;
+        bu_y = vy;
+        bu_z = vz;
+    }
+    const float bv_x = bw_y * bu_z - bw_z * bu_y, bv_y = bw_z * bu_x - bw_x * bu_z, bv_z = bw_x * bu_y - bw_y * bu_x;
+    const float tx = surf_x + wx * 0.24f + bw_x * 0.16f;
+    const float ty = surf_y + wy * 0.24f + bw_y * 0.16f;
+    const float tz = surf_z + wz * 0.24f + bw_z * 0.16f;
+    append_oriented_box_mesh(verts, idx, tx, ty, tz, bu_x, bu_y, bu_z, bv_x, bv_y, bv_z, bw_x, bw_y, bw_z, 0.030f,
+                             0.030f, 0.19f, mat_id, r * 1.18f, g * 1.15f, b * 1.08f, wet, lod);
+}
+
+// 8. Giant Hydrothermal Selenite Megacrystal Hexagonal Beam (closed 2-manifold 6-sided prism between anchor & far
+// socket, mat_id=4, sss=0.65, §6.3 #8)
+inline void append_selenite_hex_beam(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
+                                     float ax, float ay, float az, float bx, float by, float bz, float rad_m, float r,
+                                     float g, float b, std::uint8_t lod = 0u) {
+    float wx = bx - ax, wy = by - ay, wz = bz - az;
+    const float len = std::sqrt(wx * wx + wy * wy + wz * wz);
+    if (len < 0.05f) return;
+    wx /= len;
+    wy /= len;
+    wz /= len;
+    const float rx = (std::fabs(wy) < 0.9f) ? 0.0f : 1.0f;
+    const float ry = (std::fabs(wy) < 0.9f) ? 1.0f : 0.0f;
+    float ux = ry * wz, uy = -rx * wz, uz = rx * wy - ry * wx;
+    const float ul = std::max(std::sqrt(ux * ux + uy * uy + uz * uz), 1e-5f);
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+    const float vx = wy * uz - wz * uy, vy = wz * ux - wx * uz, vz = wx * uy - wy * ux;
+
+    constexpr int kSides = 6;
+    const float tag_u = 100.0f + 4.0f + static_cast<float>(lod) * 20.0f;
+    const auto base = static_cast<std::uint32_t>(verts.size());
+    const float rb = rad_m * 0.92f;
+    for (int s = 0; s < kSides; ++s) {
+        const float ang = (2.0f * kPiF * static_cast<float>(s)) / static_cast<float>(kSides);
+        const float ca = det_cos_f(ang), sa = det_sin_f(ang);
+        const float nx = ux * ca + vx * sa, ny = uy * ca + vy * sa, nz = uz * ca + vz * sa;
+        verts.push_back(render::GpuPresentationVertex{ax + nx * rad_m, ay + ny * rad_m, az + nz * rad_m, nx, ny, nz,
+                                                      tag_u, 0.72f, r, g, b, 0.28f});
+    }
+    for (int s = 0; s < kSides; ++s) {
+        const float ang = (2.0f * kPiF * static_cast<float>(s)) / static_cast<float>(kSides);
+        const float ca = det_cos_f(ang), sa = det_sin_f(ang);
+        const float nx = ux * ca + vx * sa, ny = uy * ca + vy * sa, nz = uz * ca + vz * sa;
+        verts.push_back(render::GpuPresentationVertex{bx + nx * rb, by + ny * rb, bz + nz * rb, nx, ny, nz, tag_u,
+                                                      0.90f, r * 1.04f, g * 1.04f, b * 1.06f, 0.28f});
+    }
+    for (int s = 0; s < kSides; ++s) {
+        const int sn = (s + 1) % kSides;
+        const auto a0 = base + static_cast<std::uint32_t>(s);
+        const auto a1 = base + static_cast<std::uint32_t>(sn);
+        const auto b0 = base + static_cast<std::uint32_t>(kSides + s);
+        const auto b1 = base + static_cast<std::uint32_t>(kSides + sn);
+        idx.push_back(a0);
+        idx.push_back(a1);
+        idx.push_back(b1);
+        idx.push_back(a0);
+        idx.push_back(b1);
+        idx.push_back(b0);
+    }
+    const auto cap_a = static_cast<std::uint32_t>(verts.size());
+    verts.push_back(render::GpuPresentationVertex{ax, ay, az, -wx, -wy, -wz, tag_u, 0.55f, r, g, b, 0.28f});
+    const auto cap_b = static_cast<std::uint32_t>(verts.size());
+    verts.push_back(render::GpuPresentationVertex{bx, by, bz, wx, wy, wz, tag_u, 0.92f, r, g, b, 0.28f});
+    for (int s = 0; s < kSides; ++s) {
+        const int sn = (s + 1) % kSides;
+        idx.push_back(cap_a);
+        idx.push_back(base + static_cast<std::uint32_t>(sn));
+        idx.push_back(base + static_cast<std::uint32_t>(s));
+        idx.push_back(cap_b);
+        idx.push_back(base + static_cast<std::uint32_t>(kSides + s));
+        idx.push_back(base + static_cast<std::uint32_t>(kSides + sn));
+    }
 }
 
 inline void append_biolum_mushroom_cluster(std::vector<render::GpuPresentationVertex>& verts,
@@ -798,12 +904,16 @@ inline void append_vent_tubeworm_colony(std::vector<render::GpuPresentationVerte
     }
 }
 
-// Translucent Inclined Ceiling Calcite Drapery ("Bacon-Rind" Curtain, §6.3 #4)
+// Closed 2-manifold Translucent Inclined Ceiling Calcite Drapery ("Bacon-Rind" Curtain, +0.45 m upper seam,
+// mat_id=10, sss=0.45, §6.3 #4)
 inline void append_ceiling_drapery(std::vector<render::GpuPresentationVertex>& verts, std::vector<std::uint32_t>& idx,
                                    float cx, float ceil_y, float cz, float yaw, float drop_len, float span_w, float r,
-                                   float g, float b) {
+                                   float g, float b, std::uint8_t lod = 0u) {
     const float ca = det_cos_f(yaw), sa = det_sin_f(yaw);
-    constexpr int kCols = 6;
+    const float nx = -sa, nz = ca;
+    constexpr float kHalfThick = 0.035f;
+    const float tag_u = 100.0f + 10.0f + static_cast<float>(lod) * 20.0f;
+    const int kCols = (lod == 0u) ? 6 : 3;
     const auto base = static_cast<std::uint32_t>(verts.size());
     for (int col = 0; col <= kCols; ++col) {
         const float u = static_cast<float>(col) / static_cast<float>(kCols);
@@ -812,27 +922,37 @@ inline void append_ceiling_drapery(std::vector<render::GpuPresentationVertex>& v
         const float h_drop = drop_len * (0.35f + 0.65f * det_sin_f(u * kPiF));
         const float wx = cx + along * ca - wave * sa;
         const float wz = cz + along * sa + wave * ca;
-        const float nx = -sa, nz = ca;
-        verts.push_back({wx, ceil_y + 0.80f, wz, nx, 0.0f, nz, 110.0f, 0.85f, r, g, b, 0.65f});
+        const float y_top = ceil_y + 0.45f; // Upper seam buried exact +0.45 m into inclined ceiling rock (§6.3 #4)
+        const float y_bot = ceil_y - h_drop;
         verts.push_back(
-            {wx, ceil_y - h_drop, wz, nx, -0.15f, nz, 110.0f, 0.95f, r * 1.08f, g * 1.05f, b * 1.02f, 0.75f});
+            {wx + nx * kHalfThick, y_top, wz + nz * kHalfThick, nx, 0.08f, nz, tag_u, 0.72f, r, g, b, 0.65f});
+        verts.push_back({wx + nx * kHalfThick, y_bot, wz + nz * kHalfThick, nx, -0.18f, nz, tag_u, 0.92f, r * 1.08f,
+                         g * 1.05f, b * 1.02f, 0.75f});
+        verts.push_back({wx - nx * kHalfThick, y_bot, wz - nz * kHalfThick, -nx, -0.18f, -nz, tag_u, 0.92f, r * 1.08f,
+                         g * 1.05f, b * 1.02f, 0.75f});
+        verts.push_back(
+            {wx - nx * kHalfThick, y_top, wz - nz * kHalfThick, -nx, 0.08f, -nz, tag_u, 0.72f, r, g, b, 0.65f});
     }
+    auto emit_quad = [&](std::uint32_t a, std::uint32_t b_i, std::uint32_t c_i, std::uint32_t d) {
+        idx.push_back(a);
+        idx.push_back(b_i);
+        idx.push_back(c_i);
+        idx.push_back(a);
+        idx.push_back(c_i);
+        idx.push_back(d);
+    };
     for (int col = 0; col < kCols; ++col) {
-        const auto a = base + static_cast<std::uint32_t>(col * 2);
-        // Double-sided translucent fin
-        idx.push_back(a);
-        idx.push_back(a + 1);
-        idx.push_back(a + 3);
-        idx.push_back(a);
-        idx.push_back(a + 3);
-        idx.push_back(a + 2);
-        idx.push_back(a);
-        idx.push_back(a + 3);
-        idx.push_back(a + 1);
-        idx.push_back(a);
-        idx.push_back(a + 2);
-        idx.push_back(a + 3);
+        const auto c0 = base + static_cast<std::uint32_t>(col * 4);
+        const auto c1 = c0 + 4u;
+        emit_quad(c0 + 0, c0 + 1, c1 + 1, c1 + 0); // Front face
+        emit_quad(c0 + 1, c0 + 2, c1 + 2, c1 + 1); // Bottom crest
+        emit_quad(c0 + 2, c0 + 3, c1 + 3, c1 + 2); // Back face
+        emit_quad(c0 + 3, c0 + 0, c1 + 0, c1 + 3); // Upper ceiling seam (+0.45 m)
     }
+    // Seal left and right end caps into a closed 2-manifold volume (0 boundary edges)
+    emit_quad(base + 0, base + 3, base + 2, base + 1);
+    const auto end = base + static_cast<std::uint32_t>(kCols * 4);
+    emit_quad(end + 0, end + 1, end + 2, end + 3);
 }
 
 // Operable Counterweight Forged-Iron Hoist Cage Lift + Timber Headframe (§10.3)

@@ -1392,81 +1392,208 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
     }
 
-    // Natural stalagmite colliders in non-dungeon / non-settlement caverns
-    if (plan->archetype != ChunkArchetype::AncientDungeon &&
-        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-        for (std::uint32_t si = 1; si < 4u; ++si) {
-            const float ang = keyed_unit(world_key_, macro_shift_, cx, cy, cz, 200u + si) * 2.0f * kPiF;
-            const float dist = 3.2f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 210u + si) * 5.8f;
-            const float lx_p = plan->hub_lx + det_cos_f(ang) * dist;
-            const float lz_p = plan->hub_lz + det_sin_f(ang) * dist;
-            if (!near_shaft_plan(lx_p, lz_p, 1.4f)) {
-                const float sh = 0.9f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 230u + si) * 1.9f;
-                const float fy = eval_chamber_floor_ly(*plan, lx_p, lz_p);
-                plan->prop_colliders.push_back(
-                    SolidColliderMm::from_local_meters(ColliderShape::CylinderY, lx_p, fy + sh * 0.45f, lz_p,
-                                                       0.28f + sh * 0.06f, sh * 0.48f, 0.28f, 7u, false, false));
-            }
-        }
-    }
-
-    // Solid CSG speleothem SDF capsules for grounded stalactites/stalagmites/columns/flowstone/rimstone (§6.3, §7.4 #2)
-    if (plan->archetype != ChunkArchetype::AncientDungeon &&
-        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-        const Vec3Mm local_origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
-        auto local_sdf_mm = [&](Vec3Mm g_mm) -> std::int64_t {
-            const double lx = static_cast<double>(g_mm.x - local_origin_mm.x) * 0.001;
-            const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
-            const double lz = static_cast<double>(g_mm.z - local_origin_mm.z) * 0.001;
-            const double d_ch = -eval_chamber_shell_local_d(*plan, lx, ly, lz);
-            const double d_fl = ly - eval_chamber_floor_ly_d(*plan, lx, lz);
-            return static_cast<std::int64_t>(std::llround(std::min(d_ch, d_fl) * 1000.0));
-        };
-        const auto speleos =
-            generation::speleogenesis::generate_speleothems(world_key_, key, local_origin_mm, plan->cave, local_sdf_mm);
-        for (const auto& sp : speleos) {
-            if (plan->solid_speleothems.size() >= 6u) break;
-            if (sp.kind != generation::speleogenesis::SpeleothemClass::Stalactite &&
-                sp.kind != generation::speleogenesis::SpeleothemClass::Stalagmite &&
-                sp.kind != generation::speleogenesis::SpeleothemClass::CalciteColumn &&
-                sp.kind != generation::speleogenesis::SpeleothemClass::FlowstoneCascade &&
-                sp.kind != generation::speleogenesis::SpeleothemClass::RimstoneDam) {
-                continue;
-            }
-            const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
-            const float ly0 = static_cast<float>(sp.anchor_mm.y - local_origin_mm.y) * 0.001f;
-            const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;
-            const float lx1 = static_cast<float>(sp.tip_mm.x - local_origin_mm.x) * 0.001f;
-            const float ly1 = static_cast<float>(sp.tip_mm.y - local_origin_mm.y) * 0.001f;
-            const float lz1 = static_cast<float>(sp.tip_mm.z - local_origin_mm.z) * 0.001f;
-            if (near_shaft_plan(lx0, lz0, 1.5f)) continue;
-            if (lx0 < 2.0f || lx0 > kChunkM - 2.0f || lz0 < 2.0f || lz0 > kChunkM - 2.0f) continue;
-            const float ra = std::clamp(static_cast<float>(sp.base_radius_mm) * 0.001f, 0.22f, 0.65f);
-            const float rb =
-                (sp.kind == generation::speleogenesis::SpeleothemClass::CalciteColumn) ? (ra * 0.85f) : 0.10f;
-            const float r_pad = std::max(ra, rb) + 0.15f;
-            SdfCapsule3f sc{};
-            sc.ax = lx0;
-            sc.ay = ly0;
-            sc.az = lz0;
-            sc.bx = std::clamp(lx1, 1.5f, kChunkM - 1.5f);
-            sc.by = std::clamp(ly1, 1.5f, kChunkM - 1.5f);
-            sc.bz = std::clamp(lz1, 1.5f, kChunkM - 1.5f);
-            sc.ra = ra;
-            sc.rb = rb;
-            sc.has_floor = false;
-            sc.is_arch_vault = false;
-            sc.bounds =
-                Aabb3f{std::min(sc.ax, sc.bx) - r_pad, std::min(sc.ay, sc.by) - r_pad, std::min(sc.az, sc.bz) - r_pad,
-                       std::max(sc.ax, sc.bx) + r_pad, std::max(sc.ay, sc.by) + r_pad, std::max(sc.az, sc.bz) + r_pad};
-            plan->solid_speleothems.push_back(sc);
-        }
-    }
-
     plan->expanded_bounds_3d = {-10.5f, -10.5f, -10.5f, kChunkM + 10.5f, kChunkM + 10.5f, kChunkM + 10.5f};
     plan->expanded_bounds_mm =
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
+
+    // Grounded eight-class speleothems & world SDF union D_world <- min(D_world, D_spel) (§6.3, §7.4 #2)
+    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+        plan->archetype != ChunkArchetype::SubterraneanSettlement) {
+        const Vec3Mm local_origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
+        const Vec3Mm macro_off_mm{macro_shift_.x * kMacroExtentMm, macro_shift_.y * kMacroExtentMm,
+                                  macro_shift_.z * kMacroExtentMm};
+        math::CachedGradNoise3 local_relief_grad{};
+        math::CachedValueNoise3 local_relief_val{};
+        bool relief_caches_ready = false;
+        auto local_sdf_mm = [&](Vec3Mm g_mm) -> std::int64_t {
+            const double lx = static_cast<double>(g_mm.x - local_origin_mm.x) * 0.001;
+            const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
+            const double lz = static_cast<double>(g_mm.z - local_origin_mm.z) * 0.001;
+            double d_ch = -eval_chamber_shell_local_d(*plan, lx, ly, lz);
+            const double d_fl = ly - eval_chamber_floor_ly_d(*plan, lx, lz);
+            double local_damp = 1.0;
+            if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+                local_damp = 0.22;
+            }
+            d_ch = std::min(d_ch, d_fl);
+            double d_field = smax_d(-16.384, d_ch, 1.25);
+            for (const SdfCapsule3f& cap : plan->horiz_capsules) {
+                if (!aabb3f_contains_d(cap.bounds, lx, ly, lz)) continue;
+                double hp = 0.0;
+                double dc = -eval_capsule_d(cap, lx, ly, lz, hp);
+                if (cap.has_floor) {
+                    const double fa = static_cast<double>(cap.floor_a);
+                    const double fb = static_cast<double>(cap.floor_b);
+                    const double cfl_d = ly - (fa + (fb - fa) * hp);
+                    if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
+                    dc = std::min(dc, cfl_d);
+                }
+                d_field = smax_d(d_field, dc, 1.15);
+            }
+            for (const SdfCapsule3f& ramp : plan->spiral_ramps) {
+                if (!aabb3f_contains_d(ramp.bounds, lx, ly, lz)) continue;
+                double hp = 0.0;
+                double dr = -eval_capsule_d(ramp, lx, ly, lz, hp);
+                if (ramp.has_floor) {
+                    const double fa = static_cast<double>(ramp.floor_a);
+                    const double fb = static_cast<double>(ramp.floor_b);
+                    const double rfl_d = ly - (fa + (fb - fa) * hp);
+                    if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
+                    dr = std::min(dr, rfl_d);
+                }
+                d_field = smax_d(d_field, dr, 0.50);
+            }
+            for (const SdfCapsule3f& sh : plan->vertical_shafts) {
+                if (!aabb3f_contains_d(sh.bounds, lx, ly, lz)) continue;
+                double hp = 0.0;
+                d_field = smax_d(d_field, -eval_capsule_d(sh, lx, ly, lz, hp), 0.85);
+            }
+            if (plan->mega_vault.active) {
+                d_field = std::max(d_field, ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(plan->mega_vault, g_mm));
+            }
+            if (d_field >= -2.4 && d_field <= 3.2) {
+                if (!relief_caches_ready) {
+                    const std::int64_t y_min_l = std::clamp<std::int64_t>(
+                        static_cast<std::int64_t>(std::floor((plan->floor_ly - 2.5f) * 1000.0f)), 0LL,
+                        kChunkExtentMm - 4'000LL);
+                    const std::int64_t y_max_l = std::clamp<std::int64_t>(
+                        static_cast<std::int64_t>(std::ceil((plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0f)),
+                        y_min_l + 4'000LL, kChunkExtentMm);
+                    const AabbMm grad_dom_w_mm{Vec3Mm{local_origin_mm.x + macro_off_mm.x + 3'500LL,
+                                                      local_origin_mm.y + macro_off_mm.y + y_min_l,
+                                                      local_origin_mm.z + macro_off_mm.z + 3'500LL},
+                                               Vec3Mm{local_origin_mm.x + macro_off_mm.x + 29'268LL,
+                                                      local_origin_mm.y + macro_off_mm.y + y_max_l,
+                                                      local_origin_mm.z + macro_off_mm.z + 29'268LL}};
+                    local_relief_grad.build(world_key_, 101u, 7142LL, grad_dom_w_mm);
+                    const AabbMm val_dom_w_mm{Vec3Mm{grad_dom_w_mm.min.x - 4400LL, grad_dom_w_mm.min.y - 1800LL,
+                                                     grad_dom_w_mm.min.z - 4400LL},
+                                              Vec3Mm{grad_dom_w_mm.max.x + 4400LL, grad_dom_w_mm.max.y + 1800LL,
+                                                     grad_dom_w_mm.max.z + 4400LL}};
+                    local_relief_val.build(world_key_, 202u, 3226LL, val_dom_w_mm);
+                    relief_caches_ready = true;
+                }
+                d_field -= rock_geological_relief_cached_m_d(local_relief_grad, local_relief_val, macro_shift_, g_mm,
+                                                             plan->primary_mat_id) *
+                           local_damp;
+            }
+            return static_cast<std::int64_t>(std::llround(d_field * 1000.0));
+        };
+
+        generation::speleogenesis::SpeleothemGrowthContext gctx{};
+        const auto& rock = generation::geology::rock_unit_by_id(plan->geo.rock_id);
+        gctx.saturation_ratio_q16 =
+            (rock.soluble_for_karst || plan->cave.process == generation::speleogenesis::CaveProcess::EvaporiteGeode)
+                ? 114'688
+                : ((plan->has_water || plan->hydro.has_river_channel) ? 98'304 : 85'197);
+        gctx.kinetic_rate_q16 = rock.soluble_for_karst ? 16'384 : 11'469;
+        gctx.hydrological_age_kyr = plan->in_mega_cavern ? 20 : 12;
+        gctx.temperature_mK = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave)
+                                  ? std::min<std::int32_t>(plan->geo.temperature_mK, 268'150)
+                                  : plan->geo.temperature_mK;
+        const float wind_spd =
+            std::sqrt(plan->wind_vx * plan->wind_vx + plan->wind_vy * plan->wind_vy + plan->wind_vz * plan->wind_vz);
+        const std::int32_t raw_draft_mm_s = static_cast<std::int32_t>(std::llround(wind_spd * 1000.0f));
+        const int portal_cnt =
+            (plan->portal_n ? 1 : 0) + (plan->portal_s ? 1 : 0) + (plan->portal_e ? 1 : 0) + (plan->portal_w ? 1 : 0);
+        const bool sheltered = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave) ||
+                               portal_cnt <= 2 || plan->is_quiet_transit ||
+                               ((keyed_u24(world_key_, macro_shift_, cx, cy, cz, 731u) & 1u) == 0u);
+        gctx.draft_speed_mm_s = sheltered ? std::min<std::int32_t>(raw_draft_mm_s, 320) : std::max(raw_draft_mm_s, 220);
+        gctx.has_gentle_stream = plan->has_water || plan->hydro.has_river_channel ||
+                                 plan->cave.process == generation::speleogenesis::CaveProcess::VadoseKarst ||
+                                 plan->cave.process == generation::speleogenesis::CaveProcess::EpiphreaticKeyhole ||
+                                 plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit;
+        gctx.walk_clearance_mm = 1'600;
+        for (const SdfCapsule3f& hc : plan->horiz_capsules) {
+            const Vec3Mm a_mm{local_origin_mm.x + static_cast<std::int64_t>(std::llround(hc.ax * 1000.0f)),
+                              local_origin_mm.y + static_cast<std::int64_t>(std::llround(hc.ay * 1000.0f)),
+                              local_origin_mm.z + static_cast<std::int64_t>(std::llround(hc.az * 1000.0f))};
+            const Vec3Mm b_mm{local_origin_mm.x + static_cast<std::int64_t>(std::llround(hc.bx * 1000.0f)),
+                              local_origin_mm.y + static_cast<std::int64_t>(std::llround(hc.by * 1000.0f)),
+                              local_origin_mm.z + static_cast<std::int64_t>(std::llround(hc.bz * 1000.0f))};
+            gctx.walk_corridor_segments_mm.emplace_back(a_mm, b_mm);
+        }
+
+        generation::speleogenesis::CaveSample speleo_cave = plan->cave;
+        if (plan->archetype == ChunkArchetype::SeleniteGeode) {
+            speleo_cave.process = generation::speleogenesis::CaveProcess::EvaporiteGeode;
+        }
+        const auto speleos = generation::speleogenesis::generate_speleothems(world_key_, key, local_origin_mm,
+                                                                             speleo_cave, local_sdf_mm, &gctx);
+        for (const auto& sp : speleos) {
+            const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
+            const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;
+            if (near_shaft_plan(lx0, lz0, 1.5f)) continue;
+            if (lx0 < 4.5f || lx0 > kChunkM - 4.5f || lz0 < 4.5f || lz0 > kChunkM - 4.5f) continue;
+            plan->speleothems.push_back(sp);
+        }
+
+        // First pass adds one representative per present class, second pass fills up to 12 capsules
+        // (keeps 27-neighbor speleothems <= 64u in ChunkEvalAccelerator for grid-accelerated <= 85 ms meshing).
+        auto push_solid_speleo = [&](const generation::speleogenesis::SpeleothemInstance& sp) {
+            const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
+            const float ly0 = static_cast<float>(sp.anchor_mm.y - local_origin_mm.y) * 0.001f;
+            const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;
+            const Vec3Mm target_mm = sp.dual_socket_grounded ? sp.far_socket_mm : sp.tip_mm;
+            const float lx1 = static_cast<float>(target_mm.x - local_origin_mm.x) * 0.001f;
+            const float ly1 = static_cast<float>(target_mm.y - local_origin_mm.y) * 0.001f;
+            const float lz1 = static_cast<float>(target_mm.z - local_origin_mm.z) * 0.001f;
+
+            float ra = 0.22f, rb = 0.14f;
+            if (sp.kind == generation::speleogenesis::SpeleothemClass::CalciteColumn) {
+                ra = std::clamp(static_cast<float>(sp.base_radius_mm) * 0.001f, 0.28f, 0.65f);
+                rb = ra * 0.85f;
+            } else if (sp.kind == generation::speleogenesis::SpeleothemClass::SeleniteMegacrystal) {
+                ra = std::clamp(static_cast<float>(sp.base_radius_mm) * 0.001f, 0.24f, 0.55f);
+                rb = ra * 0.92f;
+            } else if (sp.kind == generation::speleogenesis::SpeleothemClass::CeilingDrapery) {
+                ra = 0.16f;
+                rb = 0.14f;
+            } else if (sp.kind == generation::speleogenesis::SpeleothemClass::Helictite) {
+                ra = 0.14f;
+                rb = 0.12f;
+            } else if (sp.kind == generation::speleogenesis::SpeleothemClass::RimstoneDam) {
+                ra = std::clamp(static_cast<float>(sp.base_radius_mm) * 0.001f, 0.28f, 0.65f);
+                rb = ra * 0.65f;
+            } else {
+                ra = std::clamp(static_cast<float>(sp.base_radius_mm) * 0.001f, 0.22f, 0.65f);
+                rb = 0.14f;
+            }
+            const float r_pad = std::max(ra, rb) + 0.20f;
+            SdfCapsule3f sc{};
+            sc.ax = lx0;
+            sc.ay = ly0;
+            sc.az = lz0;
+            sc.bx = std::clamp(lx1, -2.0f, kChunkM + 2.0f);
+            sc.by = std::clamp(ly1, -2.0f, kChunkM + 2.0f);
+            sc.bz = std::clamp(lz1, -2.0f, kChunkM + 2.0f);
+            sc.ra = ra;
+            sc.rb = rb;
+            sc.has_floor = false;
+            sc.is_arch_vault = false;
+            sc.mat_id = sp.mat_id;
+            sc.bounds =
+                Aabb3f{std::min(sc.ax, sc.bx) - r_pad, std::min(sc.ay, sc.by) - r_pad, std::min(sc.az, sc.bz) - r_pad,
+                       std::max(sc.ax, sc.bx) + r_pad, std::max(sc.ay, sc.by) + r_pad, std::max(sc.az, sc.bz) + r_pad};
+            plan->solid_speleothems.push_back(sc);
+        };
+        std::array<bool, 8> class_covered{};
+        std::vector<std::size_t> pushed_indices;
+        for (std::size_t si = 0; si < plan->speleothems.size() && plan->solid_speleothems.size() < 12u; ++si) {
+            const auto kidx = static_cast<std::size_t>(plan->speleothems[si].kind);
+            if (!class_covered[kidx]) {
+                class_covered[kidx] = true;
+                pushed_indices.push_back(si);
+                push_solid_speleo(plan->speleothems[si]);
+            }
+        }
+        for (std::size_t si = 0; si < plan->speleothems.size() && plan->solid_speleothems.size() < 12u; ++si) {
+            if (std::find(pushed_indices.begin(), pushed_indices.end(), si) != pushed_indices.end()) continue;
+            push_solid_speleo(plan->speleothems[si]);
+        }
+    }
 
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
         plan->lights.push_back(
@@ -1784,42 +1911,9 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         const auto psi_it = w.Psi.chunks.find(c);
         const bool psi_has_drips = (psi_it != w.Psi.chunks.end() && psi_it->second.last_drip_rate_hz > 0.0f);
         if (!already_synced && !psi_has_drips) {
-            const auto nb = gather_neighbors_3x3x3(c.x, c.y, c.z);
-            const Vec3Mm origin_mm{c.x * kChunkExtentMm, c.y * kChunkExtentMm, c.z * kChunkExtentMm};
-            auto sdf_mm_fn = [&](Vec3Mm g_mm) -> std::int64_t {
-                return static_cast<std::int64_t>(std::llround(eval_world_sdf_mm_exact(g_mm, nb)));
-            };
-            const auto speleos =
-                generation::speleogenesis::generate_speleothems(world_key_, c, origin_mm, plan->cave, sdf_mm_fn);
-            auto near_drop_shaft_mm = [&](std::int64_t lx_mm, std::int64_t lz_mm) -> bool {
-                if (plan->portal_down) {
-                    const std::int64_t dx =
-                        lx_mm -
-                        static_cast<std::int64_t>(std::llround(static_cast<double>(plan->down_shaft_lx) * 1000.0));
-                    const std::int64_t dz =
-                        lz_mm -
-                        static_cast<std::int64_t>(std::llround(static_cast<double>(plan->down_shaft_lz) * 1000.0));
-                    const std::int64_t mr = static_cast<std::int64_t>(
-                        std::llround(static_cast<double>(plan->down_shaft_r + 1.4f) * 1000.0));
-                    if (dx * dx + dz * dz < mr * mr) return true;
-                }
-                if (plan->portal_up) {
-                    const std::int64_t dx = lx_mm - static_cast<std::int64_t>(
-                                                        std::llround(static_cast<double>(plan->up_shaft_lx) * 1000.0));
-                    const std::int64_t dz = lz_mm - static_cast<std::int64_t>(
-                                                        std::llround(static_cast<double>(plan->up_shaft_lz) * 1000.0));
-                    const std::int64_t mr =
-                        static_cast<std::int64_t>(std::llround(static_cast<double>(plan->up_shaft_r + 1.4f) * 1000.0));
-                    if (dx * dx + dz * dz < mr * mr) return true;
-                }
-                return false;
-            };
             std::int32_t col_sup = 0;
             std::int32_t drips = 0;
-            for (const auto& sp : speleos) {
-                const std::int64_t lx_mm = sp.anchor_mm.x - origin_mm.x;
-                const std::int64_t lz_mm = sp.anchor_mm.z - origin_mm.z;
-                if (near_drop_shaft_mm(lx_mm, lz_mm)) continue;
+            for (const auto& sp : plan->speleothems) {
                 if (sp.kind == generation::speleogenesis::SpeleothemClass::Stalactite && sp.emits_drips) {
                     ++drips;
                 } else if (sp.kind == generation::speleogenesis::SpeleothemClass::CalciteColumn) {

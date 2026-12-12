@@ -255,6 +255,7 @@ void gate_6_persistence_crash_recovery_sandbox() {
         w.Rho.spans[0].sigma_ci_mpa = 72;
         w.Rho.spans[0].span_mm = 8400;
         w.Rho.spans[0].shoring_support_mm = 1200;
+        w.Rho.spans[0].column_support_mm = 780;
         w.Rho.spans[0].precursor_pop_emitted = true;
         w.Rho.spans[0].principal_stress_s1_q16 = 81'920;
         w.Rho.spans[0].principal_stress_s3_q16 = 31'200;
