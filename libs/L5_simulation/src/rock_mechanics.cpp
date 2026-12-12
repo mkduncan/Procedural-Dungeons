@@ -45,10 +45,16 @@ std::int64_t compute_hoek_brown_sf_q16(const world::StructuralSpan& span) noexce
 
     const std::int64_t s1 = std::max<std::int64_t>(1LL, span.principal_stress_s1_q16);
     const std::int64_t s3 = std::clamp<std::int64_t>(span.principal_stress_s3_q16, 0LL, s1);
+    const std::int64_t s2 = std::clamp<std::int64_t>(span.principal_stress_s2_q16, s3, s1);
+    const std::int64_t cos_d = math::cos_q16(span.principal_stress_azimuth_q16 - span.span_azimuth_q16);
+    const std::int64_t sin2_q16 = math::kOneQ16 - math::mul_q16(cos_d, cos_d);
     const std::int64_t aniso_q16 = std::clamp<std::int64_t>(((s1 - s3) * 65536LL) / s1, 0LL, 65536LL);
-    // Nominal default (s1=65536, s3=39322) => aniso_q16 == 26214 => stress_mult_q16 == 65536 (1.0x exact)
+    const std::int64_t lode_q16 =
+        (s1 > s3) ? std::clamp<std::int64_t>(((s2 - s3) * 65536LL) / (s1 - s3), 0LL, 65536LL) : 32768LL;
+    const std::int64_t lode_adj = (32768LL - lode_q16) / 8LL;
+    const std::int64_t az_adj = math::mul_q16(sin2_q16, aniso_q16) / 8LL;
     const std::int64_t stress_mult_q16 =
-        std::clamp<std::int64_t>(65536LL + (aniso_q16 - 26214LL) / 2LL, 55706LL, 81920LL);
+        std::clamp<std::int64_t>(65536LL + (aniso_q16 - 26214LL) / 2LL + lode_adj + az_adj, 52429LL, 88474LL);
     const std::int64_t sigma_demand_adj_pa =
         std::max<std::int64_t>(1LL, math::mul_q16(sigma_demand_pa, stress_mult_q16));
 
@@ -69,7 +75,13 @@ bool check_deep_rockburst_risk(const world::StructuralSpan& span) noexcept {
     // Kirsch tangential wall hoop-stress sigma_theta modulated by tectonic PrincipalStressTensorQ16 (§5.1, §9.3)
     const std::int64_t s1 = std::max<std::int64_t>(1LL, span.principal_stress_s1_q16);
     const std::int64_t s3 = std::clamp<std::int64_t>(span.principal_stress_s3_q16, 0LL, s1);
-    const std::int64_t kirsch_q16 = std::clamp<std::int64_t>(3LL * s1 - s3, 98'304LL, 294'912LL);
+    const std::int64_t s2 = std::clamp<std::int64_t>(span.principal_stress_s2_q16, s3, s1);
+    const std::int64_t cos_d = math::cos_q16(span.principal_stress_azimuth_q16 - span.span_azimuth_q16);
+    const std::int64_t sin2_q16 = math::kOneQ16 - math::mul_q16(cos_d, cos_d);
+    const std::int64_t mid_s = (s1 + s3) / 2LL;
+    const std::int64_t s2_adj = (s2 - mid_s) / 4LL;
+    const std::int64_t az_hoop_adj = math::mul_q16(s1 - s3, sin2_q16) / 4LL;
+    const std::int64_t kirsch_q16 = std::clamp<std::int64_t>(3LL * s1 - s3 + s2_adj + az_hoop_adj, 98'304LL, 294'912LL);
     const std::int64_t base_theta_pa = (24LL * span.density_kg_m3 * 981LL * span.depth_m) / 1000LL;
     // Exact base_theta_pa when default (s1=65536, s3=39322 => kirsch_q16 == 157286)
     const std::int64_t sigma_theta_pa =

@@ -80,19 +80,17 @@ inline float game_det_db_to_linear(std::int32_t delta_db) noexcept {
     return static_cast<float>(math::exp2_q16(exp2_arg_q16)) * (1.0f / 65536.0f);
 }
 
-// Synthesizes all 12 Coupled Procedural PBR Material Classes into a 4x3 GPU texture atlas (§13.2, AP6-D28, AP7-A2)
-void upload_game_pbr_atlas_12(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
+// Synthesizes 12 Coupled PBR Material Classes + mat.glacial_ice into a 4x4 GPU texture atlas (§5.2, §13.2, AP6-D28)
+void upload_game_pbr_atlas_13(render::VulkanRenderer& vk, const WorldKey& wk, std::uint32_t req_tile_size) {
     const std::uint32_t tile = (req_tile_size >= 256u) ? 256u : ((req_tile_size >= 128u) ? 128u : 64u);
     const std::uint32_t atlas_w = tile * 4u;
-    const std::uint32_t atlas_h = tile * 3u;
+    const std::uint32_t atlas_h = tile * 4u;
     std::vector<std::uint8_t> albedo_ao(static_cast<std::size_t>(atlas_w) * atlas_h * 4u, 255u);
     std::vector<std::uint8_t> nrm_rm(static_cast<std::size_t>(atlas_w) * atlas_h * 4u, 128u);
 
-    for (std::uint8_t c = 0; c < 12u; ++c) {
-        const auto mc = static_cast<media::materials::MaterialClass>(c);
-        const auto pbr = media::materials::synthesize_pbr_material(wk, mc, tile, 0u);
-        const std::uint32_t ox = (static_cast<std::uint32_t>(c) % 4u) * tile;
-        const std::uint32_t oy = (static_cast<std::uint32_t>(c) / 4u) * tile;
+    auto copy_tile = [&](std::uint8_t slot, const media::materials::PbrMaps& pbr) {
+        const std::uint32_t ox = (static_cast<std::uint32_t>(slot) % 4u) * tile;
+        const std::uint32_t oy = (static_cast<std::uint32_t>(slot) / 4u) * tile;
         for (std::uint32_t y = 0; y < tile; ++y) {
             const std::size_t src_row = static_cast<std::size_t>(y) * tile * 4u;
             const std::size_t dst_row = (static_cast<std::size_t>(oy + y) * atlas_w + ox) * 4u;
@@ -101,6 +99,15 @@ void upload_game_pbr_atlas_12(render::VulkanRenderer& vk, const WorldKey& wk, st
             std::copy_n(pbr.normal_rough_metal_rgba8.data() + src_row, static_cast<std::size_t>(tile) * 4u,
                         nrm_rm.data() + dst_row);
         }
+    };
+
+    for (std::uint8_t c = 0; c < 12u; ++c) {
+        const auto mc = static_cast<media::materials::MaterialClass>(c);
+        copy_tile(c, media::materials::synthesize_pbr_material(wk, mc, tile, 0u));
+    }
+    const auto ice_pbr = media::materials::synthesize_glacial_ice_material(wk, tile, 0u);
+    for (std::uint8_t c = 12u; c < 16u; ++c) {
+        copy_tile(c, ice_pbr);
     }
     (void)vk.upload_pbr_textures(atlas_w, atlas_h, albedo_ao.data(), nrm_rm.data());
 }
@@ -1516,7 +1523,7 @@ int run_play(const tools::CliArgs& args) {
     ropts.window = plat.native_handle();
     if (!no_gpu) {
         if (!vk.init(ropts).ok()) return 1;
-        upload_game_pbr_atlas_12(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
+        upload_game_pbr_atlas_13(vk, w.Omega.world_key, w.Omega.rules.presentation.pbr_texture_size);
     }
 
     audio::Mixer mixer;
@@ -1809,7 +1816,7 @@ int run_play(const tools::CliArgs& args) {
                 }
                 if (w.Omega.rules.presentation.pbr_texture_size != last_pbr_size) {
                     last_pbr_size = w.Omega.rules.presentation.pbr_texture_size;
-                    upload_game_pbr_atlas_12(vk, w.Omega.world_key, last_pbr_size);
+                    upload_game_pbr_atlas_13(vk, w.Omega.world_key, last_pbr_size);
                 }
             }
         }

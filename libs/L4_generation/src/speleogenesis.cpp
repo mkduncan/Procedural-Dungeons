@@ -2020,8 +2020,13 @@ std::int64_t compute_stress_joint_penalty_q16(const geology::PrincipalStressTens
 
     const std::int64_t s1 = std::max<std::int64_t>(1LL, stress.sigma_1_q16);
     const std::int64_t s3 = std::clamp<std::int64_t>(stress.sigma_3_q16, 0LL, s1);
+    const std::int64_t s2 = std::clamp<std::int64_t>(stress.sigma_2_q16, s3, s1);
+    const std::int64_t lode_q16 =
+        (s1 > s3) ? std::clamp<std::int64_t>(((s2 - s3) * 65'536LL) / (s1 - s3), 0LL, 65'536LL) : 32'768LL;
     const std::int64_t aniso_q16 = std::clamp<std::int64_t>(((s1 - s3) * 65'536LL) / s1, 0LL, 65'536LL);
-    return 8'192LL + math::mul_q16(misalign_q16, 16'384LL + math::mul_q16(32'768LL, aniso_q16));
+    const std::int64_t eff_aniso_q16 =
+        std::clamp<std::int64_t>(aniso_q16 + ((32'768LL - lode_q16) / 8LL), 0LL, 65'536LL);
+    return 8'192LL + math::mul_q16(misalign_q16, 16'384LL + math::mul_q16(32'768LL, eff_aniso_q16));
 }
 
 void sort_cave_dispatch_candidates(std::vector<CaveDispatchCandidate>& candidates) {

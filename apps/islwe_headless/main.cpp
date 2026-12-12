@@ -391,6 +391,17 @@ int main(int argc, char** argv) try {
         out["cz"] = cz;
         out["rock"] = std::string(generation::geology::rock_unit_by_id(geo.rock_id).logical_id);
         out["regime"] = generation::geology::depth_regime_name(geo.regime);
+        out["dominant_crustal_regime"] =
+            std::string(generation::geology::depth_regime_name(geo.province.dominant_crustal_regime));
+        out["province_neighbor_count"] = static_cast<std::int64_t>(geo.province.neighbor_edge_count);
+        out["nearest_province_boundary_mm"] =
+            (geo.province.neighbor_edge_count > 0u)
+                ? static_cast<std::int64_t>(geo.province.neighbor_edges[0].boundary_dist_mm)
+                : 0LL;
+        out["stratum_thickness_mm"] = static_cast<std::int64_t>(geo.stratum_thickness_mm);
+        out["stratum_layer_rank"] = static_cast<std::int64_t>(geo.stratum_layer_rank);
+        out["active_intrusions"] = static_cast<std::int64_t>(geo.active_intrusion_count);
+        out["active_faults"] = static_cast<std::int64_t>(geo.active_fault_count);
         out["cave_process"] = cave.component_id;
         out["ore"] = std::string(geo.ore.logical_id);
         out["mag_deflection_mdeg"] = static_cast<std::int64_t>(geo.magnetic_deflection_mdeg);

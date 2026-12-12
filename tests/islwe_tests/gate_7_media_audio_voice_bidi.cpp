@@ -565,6 +565,12 @@ void gate_7_media_audio_klatt_bidi() {
             interior_dx += std::fabs(static_cast<double>(ice_a.height_q16[row + 32u] - ice_a.height_q16[row + 31u]));
         }
         CHECK_MSG(seam_dx <= interior_dx * 2.4 + 65536.0, "GlacialIce height seam discontinuity");
+        const auto ice_128 = media::materials::synthesize_glacial_ice_material(wk, 128u, 0u);
+        const auto ice_256 = media::materials::synthesize_glacial_ice_material(wk, 256u, 0u);
+        CHECK(ice_128.width == 128u && ice_128.height == 128u && ice_128.ior_milli == 1'310 &&
+              ice_128.normal_rough_metal_rgba8[2u] == 17u);
+        CHECK(ice_256.width == 256u && ice_256.height == 256u && ice_256.ior_milli == 1'310 &&
+              ice_256.normal_rough_metal_rgba8[2u] == 17u);
     }
 
     // =========================================================================

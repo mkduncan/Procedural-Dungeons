@@ -69,6 +69,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49015892471` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49015892471) | 2026-12-12 | `7058097` | `main` | `success` | `54,505` | 11,477 | 56 | 133 | 22 |
 | [`49019346810` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49019346810) | 2026-12-12 | `cec3ebf` | PR #52 (`fix/3.2.1-25-phase4-part6-regional-district-alg04`) | `success` | `81,197` | 11,477 | 66 | 165 | 18 |
 | [`49021110004` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49021110004) | 2026-12-12 | `36bd3c1` | `main` | `success` | `47,666` | 11,477 | 45 | 134 | 15 |
+| [`49025282936` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49025282936) | 2026-12-12 | `5dc7b8f` | PR #53 (`fix/3.2.1-26-phase4-part10-dungeon-alg08`) | `success` | `55,188` | 11,477 | 50 | 155 | 19 |
+| [`49026662882` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49026662882) | 2026-12-12 | `031cc78` | `main` | `success` | `55,319` | 11,477 | 44 | 163 | 19 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 

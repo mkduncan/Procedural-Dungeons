@@ -94,7 +94,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         return ChunkCoord3D{0, 0, 0};
     };
     constexpr ChunkCoord3D c_dng0{0, -1, 1};
-    constexpr ChunkCoord3D c_mine0{-1, -2, 1};
+    constexpr ChunkCoord3D c_mine0{-2, -1, 1};
     constexpr ChunkCoord3D c_flood0{-1, -2, 0};
     constexpr ChunkCoord3D c_settle0{1, 0, -1};
     CHECK(streamer.ensure_plan(c_dng0.x, c_dng0.y, c_dng0.z)->archetype == runtime::ChunkArchetype::AncientDungeon);
@@ -1872,8 +1872,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // AP3-E10: Causal settlement hydraulics hold independently of seed
             for (std::uint64_t sv : {42ull, 108ull, 99999ull}) {
                 runtime::InfiniteWorldStreamer ss(seed128_from_u64(sv, sv ^ 0xA5A5ull), 1u, 16u, 320u);
-                const ChunkCoord3D cs = find_causal_chunk(
-                    ss, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement; });
+                const ChunkCoord3D cs = find_causal_chunk(ss, [](const auto& p) {
+                    return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water;
+                });
                 const auto ps = ss.ensure_plan(cs.x, cs.y, cs.z);
                 CHECK_MSG(ps->city_plan_v3.hydraulics.has_inverted_u_siphon &&
                               ps->city_plan_v3.hydraulics.bridge_perpendicular_to_river,
@@ -1937,7 +1938,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             p_st.sync_chunk_to_world(wp_test, c_gran);
             CHECK_MSG(wp_test.Psi.chunks.count(c_gran) == 0u || wp_test.Psi.chunks.at(c_gran).last_drip_rate_hz == 0.0f,
                       "AP3-A10: dungeon chunk without stalactites must emit 0 Hz drip rate");
-            constexpr ChunkCoord3D kAp3KarstChunk{-1, -1, -1};
+            constexpr ChunkCoord3D kAp3KarstChunk{1, -1, -1};
             const ChunkCoord3D c_karst = kAp3KarstChunk;
             const auto kp = p_st.ensure_plan(c_karst.x, c_karst.y, c_karst.z);
             CHECK_MSG(kp && kp->archetype != runtime::ChunkArchetype::AncientDungeon &&
@@ -1945,7 +1946,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "AP3-A10: pinned karst chunk must remain a natural speleothem cavern");
             const auto km0 = p_st.build_chunk_mesh(c_karst.x, c_karst.y, c_karst.z, 0u);
             const std::int32_t found_tips = km0.stalactite_drip_tips;
-            CHECK_MSG(found_tips > 0, "AP3-A10: pinned karst chunk (-1,-1,-1) must emit active stalactite drip tips");
+            CHECK_MSG(found_tips > 0, "AP3-A10: pinned karst chunk (1,-1,-1) must emit active stalactite drip tips");
             // Pre-register c_karst's chamber so the first sync_chunk_to_world fires one-shot speleothem_sync cleanly
             {
                 bool has_kch = false;

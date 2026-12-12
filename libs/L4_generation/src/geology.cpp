@@ -1,5 +1,6 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/math/noise.hpp"
+#include "islwe/math/predicates.hpp"
 
 #include <algorithm>
 #include <array>
@@ -85,7 +86,21 @@ inline std::array<std::uint8_t, 24> encode_3xi64(std::int64_t a, std::int64_t b,
 }
 
 [[nodiscard]] inline PhiloxKey strata_octave_key(const WorldKey& wk, int octave) noexcept {
-    return derive_philox_stream(wk, "ISLWE/GEO/STRATA", {}, static_cast<std::uint64_t>(octave)).key;
+    struct StrataKeyCache {
+        bool valid{false};
+        WorldKey wk{};
+        std::array<PhiloxKey, 8u> keys{};
+    };
+    thread_local StrataKeyCache cache{};
+    if (!cache.valid || cache.wk != wk) {
+        cache.wk = wk;
+        for (int i = 0; i < 8; ++i) {
+            cache.keys[static_cast<std::size_t>(i)] =
+                derive_philox_stream(wk, "ISLWE/GEO/STRATA", {}, static_cast<std::uint64_t>(i)).key;
+        }
+        cache.valid = true;
+    }
+    return cache.keys[static_cast<std::size_t>(octave)];
 }
 
 [[nodiscard]] inline std::int64_t strata_frac_q16(std::int64_t coord_mm, std::int64_t wave_mm,
@@ -101,22 +116,37 @@ inline std::array<std::uint8_t, 24> encode_3xi64(std::int64_t a, std::int64_t b,
     return static_cast<std::int64_t>(wide_div_u(num, wide_from_u64(uwave)).lo);
 }
 
-[[nodiscard]] std::int64_t strata_grad_noise3_q16(const PhiloxKey& pk, Vec3Mm pos_mm,
+[[nodiscard]] inline WideInt128 wide_floor_div_i64(WideInt128 num, std::int64_t pos_den) noexcept {
+    const WideDivResult dm = wide_divmod_s(num, wide_from_i64(pos_den));
+    if (wide_is_neg(dm.remainder)) {
+        return wide_sub(dm.quotient, wide_from_i64(1LL));
+    }
+    return dm.quotient;
+}
+
+[[nodiscard]] std::int64_t strata_grad_noise3_q16(const PhiloxKey& pk, MacroCoord macro, Vec3Mm pos_mm,
                                                   std::int64_t wavelength_mm) noexcept {
     if (wavelength_mm <= 0) return 0;
-    std::int64_t ix = 0, iy = 0, iz = 0;
-    const std::int64_t ux = strata_frac_q16(pos_mm.x, wavelength_mm, ix);
-    const std::int64_t uy = strata_frac_q16(pos_mm.y, wavelength_mm, iy);
-    const std::int64_t uz = strata_frac_q16(pos_mm.z, wavelength_mm, iz);
+    std::int64_t lx = 0, ly = 0, lz = 0;
+    const std::int64_t ux = strata_frac_q16(pos_mm.x, wavelength_mm, lx);
+    const std::int64_t uy = strata_frac_q16(pos_mm.y, wavelength_mm, ly);
+    const std::int64_t uz = strata_frac_q16(pos_mm.z, wavelength_mm, lz);
+    const std::uint64_t cells_per_macro = static_cast<std::uint64_t>(kMacroExtentMm / wavelength_mm);
+    const std::uint64_t base_ix =
+        static_cast<std::uint64_t>(macro.x) * cells_per_macro + static_cast<std::uint64_t>(lx);
+    const std::uint64_t base_iy =
+        static_cast<std::uint64_t>(macro.y) * cells_per_macro + static_cast<std::uint64_t>(ly);
+    const std::uint64_t base_iz =
+        static_cast<std::uint64_t>(macro.z) * cells_per_macro + static_cast<std::uint64_t>(lz);
 
     std::array<std::array<std::int64_t, 3>, 8> g{};
     for (int dz = 0; dz < 2; ++dz) {
         for (int dy = 0; dy < 2; ++dy) {
             for (int dx = 0; dx < 2; ++dx) {
                 const auto uidx = static_cast<std::size_t>((dz << 2) | (dy << 1) | dx);
-                const auto ux_c = static_cast<std::uint64_t>(ix + dx);
-                const auto uy_c = static_cast<std::uint64_t>(iy + dy);
-                const auto uz_c = static_cast<std::uint64_t>(iz + dz);
+                const auto ux_c = base_ix + static_cast<std::uint64_t>(dx);
+                const auto uy_c = base_iy + static_cast<std::uint64_t>(dy);
+                const auto uz_c = base_iz + static_cast<std::uint64_t>(dz);
                 const PhiloxCounter ctr{static_cast<std::uint32_t>(ux_c), static_cast<std::uint32_t>(uy_c),
                                         static_cast<std::uint32_t>(uz_c),
                                         static_cast<std::uint32_t>((ux_c >> 32) ^ ((uy_c >> 32) * 0x85EBCA6Bu) ^
@@ -129,8 +159,9 @@ inline std::array<std::uint8_t, 24> encode_3xi64(std::int64_t a, std::int64_t b,
     return math::detail::eval_grad_noise3_corners(g, ux, uy, uz).value_q16;
 }
 
-[[nodiscard]] std::int64_t strata_fbm_q16(const WorldKey& wk, Vec3Mm pos_mm, std::int64_t base_wavelength_mm,
-                                          int octaves, std::int64_t persistence_q16) noexcept {
+[[nodiscard]] std::int64_t strata_fbm_q16(const WorldKey& wk, MacroCoord macro, Vec3Mm pos_mm,
+                                          std::int64_t base_wavelength_mm, int octaves,
+                                          std::int64_t persistence_q16) noexcept {
     const int k = std::clamp(octaves, 1, 8);
     std::int64_t sum = 0;
     std::int64_t norm = 0;
@@ -139,7 +170,7 @@ inline std::array<std::uint8_t, 24> encode_3xi64(std::int64_t a, std::int64_t b,
 
     for (int i = 0; i < k; ++i) {
         const PhiloxKey pk = strata_octave_key(wk, i);
-        const std::int64_t v = strata_grad_noise3_q16(pk, pos_mm, wave);
+        const std::int64_t v = strata_grad_noise3_q16(pk, macro, pos_mm, wave);
         sum += math::mul_q16(v, amp);
         norm += amp;
         amp = math::mul_q16(amp, persistence_q16);
@@ -164,6 +195,104 @@ inline std::int64_t global_y_mm(const WorldPosition& pos) noexcept {
 
 inline std::int64_t iabs64(std::int64_t v) noexcept {
     return (v < 0) ? -v : v;
+}
+
+struct CachedProvinceCell {
+    MacroCoord macro{};
+    Vec3Mm site_rel_to_center_mm{};
+    ProvinceId id{};
+    std::array<std::uint32_t, 4> w{};
+    std::uint8_t stencil_idx{0};
+};
+
+struct CachedVoronoiFace {
+    std::uint8_t stencil_idx{0};
+    std::uint64_t vlen_mm{1};
+    std::int64_t mid_dist_mm{0};
+};
+
+struct ProvinceMacroCacheEntry {
+    bool valid{false};
+    WorldKey world_key{};
+    MacroCoord center_macro{};
+    std::array<CachedProvinceCell, 27u> stencil{};
+    bool topo_ready{false};
+    std::array<CachedVoronoiFace, 26u> faces{};
+    std::uint8_t face_count{0};
+};
+
+[[nodiscard]] inline std::size_t province_cache_slot(const WorldKey& wk, MacroCoord m) noexcept {
+    const std::uint64_t wk_mix = static_cast<std::uint64_t>(decode_u32_le(wk.data())) ^
+                                 (static_cast<std::uint64_t>(decode_u32_le(wk.data() + 16)) << 32);
+    const std::uint64_t h = wk_mix ^ (static_cast<std::uint64_t>(m.x) * 0x9E3779B97F4A7C15ull) ^
+                            (static_cast<std::uint64_t>(m.y) * 0xBF58476D1CE4E5B9ull) ^
+                            (static_cast<std::uint64_t>(m.z) * 0x94D049BB133111EBull);
+    return static_cast<std::size_t>((h ^ (h >> 29)) & 15ull);
+}
+
+inline ProvinceMacroCacheEntry& get_or_build_macro_stencil(const WorldKey& wk, MacroCoord center_macro) noexcept {
+    thread_local std::array<ProvinceMacroCacheEntry, 16u> cache{};
+    ProvinceMacroCacheEntry& entry = cache[province_cache_slot(wk, center_macro)];
+    if (entry.valid && entry.world_key == wk && entry.center_macro == center_macro) {
+        return entry;
+    }
+
+    entry.world_key = wk;
+    entry.center_macro = center_macro;
+    entry.topo_ready = false;
+    entry.face_count = 0u;
+
+    std::uint8_t idx_counter = 0u;
+    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+        for (std::int64_t dy = -1; dy <= 1; ++dy) {
+            for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                const std::size_t ci = idx_counter;
+                CachedProvinceCell& ce = entry.stencil[ci];
+                ce.stencil_idx = idx_counter++;
+                ce.macro = MacroCoord{center_macro.x + dx, center_macro.y + dy, center_macro.z + dz};
+                const auto scope = encode_3xi64(ce.macro.x, ce.macro.y, ce.macro.z);
+                const auto vst = derive_philox_stream(wk, "ISLWE/GEO/VORONOI", scope, 0u);
+                ce.w = philox4x32_10(vst.counter, vst.key);
+                ce.id = derive_stable_id(wk, "ISLWE/GEO/PROVINCE-ID", scope, 0u);
+                const Vec3Mm local_site = province_site_rel_from_words(ce.w);
+                ce.site_rel_to_center_mm =
+                    Vec3Mm{dx * kMacroExtentMm + local_site.x, dy * kMacroExtentMm + local_site.y,
+                           dz * kMacroExtentMm + local_site.z};
+            }
+        }
+    }
+    entry.valid = true;
+    return entry;
+}
+
+[[nodiscard]] PlutonBlockDescriptor sample_pluton_block_impl(const GeologyContext& ctx, std::int64_t gx_p,
+                                                             std::int64_t gy_p, std::int64_t gz_p,
+                                                             bool compute_id) noexcept {
+    PlutonBlockDescriptor desc{};
+    const auto w0 = fast_geo_hash3(ctx.world_key, 0x504C5554u, gx_p, gy_p, gz_p, 0u);
+    if ((w0[0] % 100u) >= 55u) return desc;
+    const auto w1 = fast_geo_hash3(ctx.world_key, 0x504C5554u, gx_p, gy_p, gz_p, 1u);
+
+    desc.present = true;
+    if (compute_id) {
+        desc.intrusion_id = derive_stable_id(ctx.world_key, "ISLWE/GEO/PLUTON-ID", encode_3xi64(gx_p, gy_p, gz_p), 0u);
+    }
+    desc.center_in_block_mm = Vec3Mm{220'000LL + static_cast<std::int64_t>(w0[1] % 600'000u),
+                                     220'000LL + static_cast<std::int64_t>(w0[2] % 600'000u),
+                                     220'000LL + static_cast<std::int64_t>(w0[3] % 600'000u)};
+    // Radii 120..420 m (§5.3)
+    desc.radii_mm = Vec3Mm{120'000LL + static_cast<std::int64_t>(w1[0] % 300'001u),
+                           120'000LL + static_cast<std::int64_t>(w1[1] % 300'001u),
+                           120'000LL + static_cast<std::int64_t>(w1[2] % 300'001u)};
+    desc.rock_id = ((w1[3] & 1u) == 0u) ? 1u : 7u; // Granite (1) or Basalt (7)
+    desc.dike_count = static_cast<std::uint8_t>(1u + ((w1[3] >> 8) % 3u));
+    for (std::uint8_t dk = 0u; dk < desc.dike_count; ++dk) {
+        const std::int64_t ang = static_cast<std::int64_t>((w1[3] >> (12u + dk * 5u)) & 31u) * (math::kPiQ16 / 32LL);
+        desc.dikes[dk] =
+            PlutonDikeDesc{math::cos_q16(ang), math::sin_q16(ang),
+                           900LL + static_cast<std::int64_t>((w0[0] + static_cast<std::uint32_t>(dk) * 733u) % 2101u)};
+    }
+    return desc;
 }
 
 } // namespace
@@ -193,11 +322,11 @@ const char* depth_regime_name(DepthRegime r) noexcept {
     case DepthRegime::EpiphreaticKarstCoal:
         return "Epiphreatic Karst & Coal Measures";
     case DepthRegime::DeepPhreaticHypogene:
-        return "Deep Phreatic & Hypogene Sulfuric";
+        return "Deep Phreatic & Hypogene Sulfuric Belt";
     case DepthRegime::MesothermalSkarn:
-        return "Mesothermal Metamorphic & Skarn";
+        return "Mesothermal Metamorphic & Skarn Aureole";
     case DepthRegime::CratonicRadiolytic:
-        return "Cratonic High-Stress & Radiolytic";
+        return "Cratonic High-Stress & Radiolytic Basement";
     case DepthRegime::AbyssalUltramafic:
         return "Abyssal Ultramafic & Magmatic Root";
     }
@@ -227,75 +356,49 @@ Vec3Mm sample_province_site_local_mm(const GeologyContext& ctx, MacroCoord macro
     return province_site_rel_from_words(w);
 }
 
-ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
+ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos) {
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
 
-    struct CellEval {
-        MacroCoord macro{};
-        Vec3Mm site_rel_mm{}; // Relative to pos.macro origin
-        WideInt128 d2{};
-        ProvinceId id{};
-        bool id_ready{false};
-        std::array<std::uint32_t, 4> w{};
-        std::uint8_t stencil_idx{0};
-    };
-    std::array<CellEval, 27u> cells{};
+    const ProvinceMacroCacheEntry& pos_entry = get_or_build_macro_stencil(ctx.world_key, pos.macro);
+    std::array<VoronoiCandidate, 27u> candidates{};
 
-    auto ensure_id = [&](CellEval& ce) noexcept -> ProvinceId {
-        if (!ce.id_ready) {
-            ce.id = derive_stable_id(ctx.world_key, "ISLWE/GEO/PROVINCE-ID",
-                                     encode_3xi64(ce.macro.x, ce.macro.y, ce.macro.z), 0u);
-            ce.id_ready = true;
-        }
-        return ce.id;
-    };
-
-    // Query 3x3x3 = 27 neighboring MacroCoord cells via exact WideInt128 squared distance (§5.1, ALG-01)
+    // Query 3x3x3 = 27 neighboring MacroCoord cells via select_nearest_voronoi_site (§5.1, ALG-01)
     // RNG Domain: "ISLWE/GEO/VORONOI"; canonical tie-break: (dist_sq_mm ASC, site_id ASC)
-    std::size_t best_idx = 0u;
-    std::uint8_t idx_counter = 0u;
-    for (std::int64_t dz = -1; dz <= 1; ++dz) {
-        for (std::int64_t dy = -1; dy <= 1; ++dy) {
-            for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                const std::size_t ci = idx_counter;
-                CellEval& ce = cells[ci];
-                ce.stencil_idx = idx_counter++;
-                ce.macro = MacroCoord{pos.macro.x + dx, pos.macro.y + dy, pos.macro.z + dz};
-                const auto vst = derive_philox_stream(ctx.world_key, "ISLWE/GEO/VORONOI",
-                                                      encode_3xi64(ce.macro.x, ce.macro.y, ce.macro.z), 0u);
-                ce.w = philox4x32_10(vst.counter, vst.key);
-
-                const Vec3Mm local_site = province_site_rel_from_words(ce.w);
-                ce.site_rel_mm = Vec3Mm{dx * kMacroExtentMm + local_site.x, dy * kMacroExtentMm + local_site.y,
-                                        dz * kMacroExtentMm + local_site.z};
-
-                const std::int64_t rx = ce.site_rel_mm.x - loc.x;
-                const std::int64_t ry = ce.site_rel_mm.y - loc.y;
-                const std::int64_t rz = ce.site_rel_mm.z - loc.z;
-                ce.d2 = wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)), wide_mul_i64(rz, rz));
-
-                if (ci > 0u) {
-                    const int cmp = wide_cmp_u(ce.d2, cells[best_idx].d2);
-                    if (cmp < 0) {
-                        best_idx = ci;
-                    } else if (cmp == 0) {
-                        const ProvinceId cur_best_id = ensure_id(cells[best_idx]);
-                        const ProvinceId cand_id = ensure_id(ce);
-                        if (cand_id < cur_best_id) {
-                            best_idx = ci;
-                        }
-                    }
-                }
-            }
-        }
+    for (std::size_t ci = 0u; ci < 27u; ++ci) {
+        const CachedProvinceCell& ce = pos_entry.stencil[ci];
+        const std::int64_t rx = ce.site_rel_to_center_mm.x - loc.x;
+        const std::int64_t ry = ce.site_rel_to_center_mm.y - loc.y;
+        const std::int64_t rz = ce.site_rel_to_center_mm.z - loc.z;
+        const WideInt128 d2 = wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)), wide_mul_i64(rz, rz));
+        candidates[ci] = VoronoiCandidate{ce.id, ce.macro, ce.site_rel_to_center_mm, d2};
     }
 
-    CellEval& win = cells[best_idx];
-    const ProvinceId win_id = ensure_id(win);
+    const std::size_t best_idx = select_nearest_voronoi_site(candidates);
+    // Copy winner scalars before another get_or_build_macro_stencil lookup can evict pos_entry's slot
+    const CachedProvinceCell win = pos_entry.stencil[best_idx];
+    const WideInt128 win_d2 = candidates[best_idx].dist_sq_mm;
 
     ProvinceSample out{};
-    out.id = win_id;
+    out.id = win.id;
     out.lithology = static_cast<LithologyClass>(win.w[3] % 5u);
+    switch (out.lithology) {
+    case LithologyClass::CryoGlacialShelf:
+        out.dominant_crustal_regime = DepthRegime::EpikarstVadose;
+        break;
+    case LithologyClass::CarbonateKarstBasin:
+    case LithologyClass::EvaporiteCoalRift:
+        out.dominant_crustal_regime =
+            ((win.w[1] & 1u) == 0u) ? DepthRegime::EpiphreaticKarstCoal : DepthRegime::DeepPhreaticHypogene;
+        break;
+    case LithologyClass::VolcanicArc:
+        out.dominant_crustal_regime =
+            ((win.w[1] & 1u) == 0u) ? DepthRegime::MesothermalSkarn : DepthRegime::AbyssalUltramafic;
+        break;
+    case LithologyClass::CratonicShield:
+        out.dominant_crustal_regime =
+            ((win.w[1] & 1u) == 0u) ? DepthRegime::CratonicRadiolytic : DepthRegime::MesothermalSkarn;
+        break;
+    }
     out.fabric_axis = static_cast<std::uint8_t>((win.w[3] >> 8) % 3u);
     out.geothermal_grad_mK_per_m = std::clamp<std::int32_t>(
         18 + static_cast<std::int32_t>((win.w[3] >> 16) % 48u) + ctx.geothermal_bias_mK_per_m, 18, 65);
@@ -311,42 +414,85 @@ ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& p
     out.stress.sigma_2_q16 = s2;
     out.stress.sigma_3_q16 = s3;
     out.stress.azimuth_q16 = static_cast<std::int32_t>((static_cast<std::uint64_t>(win.w[3] >> 12) * 411'775ull) >> 20);
-    out.province_age_yr = 80'000'000ull + static_cast<std::uint64_t>(win.w[0] % 900u) * 1'000'000ull;
+    out.age = GeologicAgeYears{80'000'000LL + static_cast<std::int64_t>(win.w[0] % 900u) * 1'000'000LL};
     out.datum_y_mm =
         static_cast<std::int64_t>(win.w[1] % 36'001u) - 18'000LL; // y_prov in [-18 m, +18 m] (§5.3, AP3-B2)
 
-    // Populate top Voronoi neighbor edges sorted deterministically by (boundary_dist_mm ASC, neighbor_id ASC)
+    // Exact topological Voronoi face neighbors via cached Delaunay 1-ring around win.macro (vertex 13) (§5.1, ALG-01)
+    ProvinceMacroCacheEntry& win_entry = get_or_build_macro_stencil(ctx.world_key, win.macro);
+    const Vec3Mm win_site = win_entry.stencil[13u].site_rel_to_center_mm;
+    if (!win_entry.topo_ready) {
+        std::array<math::DelaunayVertex3D, 27u> dverts{};
+        for (std::size_t wi = 0u; wi < 27u; ++wi) {
+            const CachedProvinceCell& sv = win_entry.stencil[wi];
+            dverts[wi] = math::DelaunayVertex3D{Vec3Mm{sv.site_rel_to_center_mm.x - win_site.x,
+                                                       sv.site_rel_to_center_mm.y - win_site.y,
+                                                       sv.site_rel_to_center_mm.z - win_site.z},
+                                                sv.id};
+        }
+        const auto tets = math::delaunay_tetrahedralize_3d(dverts);
+        std::array<bool, 27u> is_voronoi_neighbor{};
+        constexpr std::uint32_t kCenterVertex = 13u;
+        for (const auto& t : tets) {
+            if (t.v[0] == kCenterVertex || t.v[1] == kCenterVertex || t.v[2] == kCenterVertex ||
+                t.v[3] == kCenterVertex) {
+                for (const std::uint32_t vi : t.v) {
+                    if (vi != kCenterVertex && vi < 27u) {
+                        is_voronoi_neighbor[vi] = true;
+                    }
+                }
+            }
+        }
+        std::uint8_t fc = 0u;
+        for (std::size_t k = 0u; k < 27u; ++k) {
+            if (!is_voronoi_neighbor[k]) continue;
+            const Vec3Mm v = dverts[k].pos;
+            const WideInt128 v2 =
+                wide_add(wide_add(wide_mul_i64(v.x, v.x), wide_mul_i64(v.y, v.y)), wide_mul_i64(v.z, v.z));
+            const std::uint64_t vlen = std::max<std::uint64_t>(1ull, static_cast<std::uint64_t>(isqrt128(v2)));
+            win_entry.faces[fc++] =
+                CachedVoronoiFace{static_cast<std::uint8_t>(k), vlen, static_cast<std::int64_t>(vlen / 2ull)};
+        }
+        win_entry.face_count = fc;
+        win_entry.topo_ready = true;
+    }
+
+    const Vec3Mm loc_rel_win{loc.x - (win.macro.x - pos.macro.x) * kMacroExtentMm,
+                             loc.y - (win.macro.y - pos.macro.y) * kMacroExtentMm,
+                             loc.z - (win.macro.z - pos.macro.z) * kMacroExtentMm};
+
     struct RawEdge {
-        std::size_t cell_idx{0};
+        std::uint8_t sv_idx{0};
         std::int64_t bdist_mm{0};
+        std::int64_t mid_dist_mm{0};
     };
     std::array<RawEdge, 26u> raw_edges{};
-    std::size_t ne = 0u;
-    for (std::size_t k = 0u; k < cells.size(); ++k) {
-        if (k == best_idx) continue;
-        const std::int64_t vx = cells[k].site_rel_mm.x - win.site_rel_mm.x;
-        const std::int64_t vy = cells[k].site_rel_mm.y - win.site_rel_mm.y;
-        const std::int64_t vz = cells[k].site_rel_mm.z - win.site_rel_mm.z;
-        const WideInt128 v2 = wide_add(wide_add(wide_mul_i64(vx, vx), wide_mul_i64(vy, vy)), wide_mul_i64(vz, vz));
-        const std::uint64_t vlen = std::max<std::uint64_t>(1ull, static_cast<std::uint64_t>(isqrt128(v2)));
-        const WideInt128 diff =
-            (wide_cmp_u(cells[k].d2, win.d2) > 0) ? wide_sub(cells[k].d2, win.d2) : WideInt128{0ull, 0ull};
-        const WideInt128 q = wide_div_u(diff, wide_from_u64(2ull * vlen));
+    const std::size_t ne = win_entry.face_count;
+    for (std::size_t fi = 0u; fi < ne; ++fi) {
+        const CachedVoronoiFace& cf = win_entry.faces[fi];
+        const CachedProvinceCell& nb = win_entry.stencil[cf.stencil_idx];
+        const std::int64_t rx = nb.site_rel_to_center_mm.x - loc_rel_win.x;
+        const std::int64_t ry = nb.site_rel_to_center_mm.y - loc_rel_win.y;
+        const std::int64_t rz = nb.site_rel_to_center_mm.z - loc_rel_win.z;
+        const WideInt128 nb_d2 = wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)), wide_mul_i64(rz, rz));
+        const WideInt128 diff = (wide_cmp_u(nb_d2, win_d2) > 0) ? wide_sub(nb_d2, win_d2) : WideInt128{0ull, 0ull};
+        const WideInt128 q = wide_div_u(diff, wide_from_u64(2ull * cf.vlen_mm));
         const std::int64_t bdist_mm = (q.hi != 0ull || q.lo > static_cast<std::uint64_t>(kMacroExtentMm * 4LL))
                                           ? (kMacroExtentMm * 4LL)
                                           : static_cast<std::int64_t>(q.lo);
-        raw_edges[ne++] = RawEdge{k, bdist_mm};
+        raw_edges[fi] = RawEdge{cf.stencil_idx, bdist_mm, cf.mid_dist_mm};
     }
     std::sort(raw_edges.begin(), raw_edges.begin() + static_cast<std::ptrdiff_t>(ne),
               [&](const RawEdge& a, const RawEdge& b) {
                   if (a.bdist_mm != b.bdist_mm) return a.bdist_mm < b.bdist_mm;
-                  return ensure_id(cells[a.cell_idx]) < ensure_id(cells[b.cell_idx]);
+                  return win_entry.stencil[a.sv_idx].id < win_entry.stencil[b.sv_idx].id;
               });
     const std::size_t keep = std::min<std::size_t>(ProvinceSample::kMaxProvinceNeighbors, ne);
     out.neighbor_edge_count = static_cast<std::uint8_t>(keep);
     for (std::size_t i = 0u; i < keep; ++i) {
-        CellEval& nc = cells[raw_edges[i].cell_idx];
-        out.neighbor_edges[i] = ProvinceNeighborEdge{ensure_id(nc), nc.macro, raw_edges[i].bdist_mm, nc.stencil_idx};
+        const CachedProvinceCell& sv = win_entry.stencil[raw_edges[i].sv_idx];
+        out.neighbor_edges[i] =
+            ProvinceNeighborEdge{sv.id, sv.macro, raw_edges[i].bdist_mm, raw_edges[i].mid_dist_mm, sv.stencil_idx};
     }
     return out;
 }
@@ -374,21 +520,33 @@ bool sample_macro_batholith(const GeologyContext& ctx, MacroCoord macro, Vec3Mm*
     return true;
 }
 
-IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
-    IntrusionSample out{};
+PlutonBlockDescriptor sample_pluton_block(const GeologyContext& ctx, std::int64_t gx_p, std::int64_t gy_p,
+                                          std::int64_t gz_p) noexcept {
+    return sample_pluton_block_impl(ctx, gx_p, gy_p, gz_p, true);
+}
+
+IntrusionSampleSet sample_intrusions_multi(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
+    IntrusionSampleSet out{};
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
     const std::int64_t y_glob = global_y_mm(pos);
-    bool id_is_batholith = false;
-    MacroCoord id_coord{};
-    bool has_id_source = false;
 
-    auto ensure_out_id = [&]() noexcept -> StableId {
-        if (out.intrusion_id.is_null() && has_id_source) {
-            out.intrusion_id =
-                derive_stable_id(ctx.world_key, id_is_batholith ? "ISLWE/GEO/BATHOLITH-ID" : "ISLWE/GEO/PLUTON-ID",
-                                 encode_3xi64(id_coord.x, id_coord.y, id_coord.z), 0u);
+    std::array<IntrusionSample, 40u> active{};
+    std::size_t active_n = 0u;
+    IntrusionSample fallback{};
+    bool has_fallback = false;
+    enum class FallbackSrc : std::uint8_t { None, Batholith, Pluton };
+    FallbackSrc fb_src = FallbackSrc::None;
+    std::int64_t fb_x = 0, fb_y = 0, fb_z = 0;
+
+    auto ensure_fallback_id = [&]() noexcept {
+        if (!has_fallback || !fallback.intrusion_id.is_null()) return;
+        if (fb_src == FallbackSrc::Batholith) {
+            fallback.intrusion_id =
+                derive_stable_id(ctx.world_key, "ISLWE/GEO/BATHOLITH-ID", encode_3xi64(fb_x, 0LL, fb_z), 0u);
+        } else if (fb_src == FallbackSrc::Pluton) {
+            fallback.intrusion_id =
+                derive_stable_id(ctx.world_key, "ISLWE/GEO/PLUTON-ID", encode_3xi64(fb_x, fb_y, fb_z), 0u);
         }
-        return out.intrusion_id;
     };
 
     // 1. Macro Batholith Cores with 25 km contact aureole (§5.3, AP3-A3)
@@ -398,40 +556,49 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
             Vec3Mm b_in_m{};
             std::int64_t b_rad = 0;
             if (!sample_macro_batholith(ctx, bm, &b_in_m, &b_rad)) continue;
-            // Reconstruct exact core global Y in [-6 km, -1.2 km]
             const std::int64_t core_global_y = (b_in_m.y > kMacroExtentMm / 2) ? (b_in_m.y - kMacroExtentMm) : b_in_m.y;
             const std::int64_t rx = loc.x - (dmx * kMacroExtentMm + b_in_m.x);
             const std::int64_t ry = y_glob - core_global_y;
             const std::int64_t rz = loc.z - (dmz * kMacroExtentMm + b_in_m.z);
             const WideInt128 d2 = wide_add(wide_add(wide_mul_i64(rx, rx), wide_mul_i64(ry, ry)), wide_mul_i64(rz, rz));
             const std::int64_t dist_to_core_mm = static_cast<std::int64_t>(isqrt128(d2)) - b_rad;
-            bool take = (dist_to_core_mm < out.dist_to_contact_mm);
-            StableId cand_id{};
-            if (!take && dist_to_core_mm == out.dist_to_contact_mm) {
-                cand_id = derive_stable_id(ctx.world_key, "ISLWE/GEO/BATHOLITH-ID", encode_3xi64(bm.x, 0LL, bm.z), 0u);
-                take = !has_id_source || (cand_id < ensure_out_id());
+            const bool inside_core = (dist_to_core_mm <= 0);
+            const bool inside_aur = (!inside_core && dist_to_core_mm <= kBatholithAureoleMm);
+            if (!inside_core && !inside_aur && has_fallback && dist_to_core_mm > fallback.dist_to_contact_mm) {
+                continue;
             }
-            if (take) {
-                out.dist_to_contact_mm = dist_to_core_mm;
-                id_is_batholith = true;
-                id_coord = MacroCoord{bm.x, 0LL, bm.z};
-                has_id_source = true;
-                out.intrusion_id = cand_id;
-                if (dist_to_core_mm <= 0) {
-                    out.present = true;
-                    out.is_intrusion = true;
-                    out.in_contact_aureole = false;
-                    out.in_batholith_aureole = false;
-                    out.intrusive_rock_id = 1u; // Granitic batholith core
-                    out.thermal_plume_mK = 22'000;
-                } else if (dist_to_core_mm <= kBatholithAureoleMm) {
-                    out.present = true;
-                    out.is_intrusion = false;
-                    out.in_contact_aureole = true;
-                    out.in_batholith_aureole = true;
-                    out.intrusive_rock_id = 1u;
-                    out.thermal_plume_mK = static_cast<std::int32_t>(
-                        (10'000LL * (kBatholithAureoleMm - dist_to_core_mm)) / kBatholithAureoleMm);
+            IntrusionSample cand{};
+            cand.present = inside_core || inside_aur;
+            cand.dist_to_contact_mm = dist_to_core_mm;
+            cand.intrusive_rock_id = 1u;
+            if (inside_core) {
+                cand.is_intrusion = true;
+                cand.thermal_plume_mK = 22'000;
+            } else if (inside_aur) {
+                cand.in_contact_aureole = true;
+                cand.in_batholith_aureole = true;
+                cand.thermal_plume_mK = static_cast<std::int32_t>((10'000LL * (kBatholithAureoleMm - dist_to_core_mm)) /
+                                                                  kBatholithAureoleMm);
+            }
+            if (inside_core || inside_aur) {
+                cand.intrusion_id =
+                    derive_stable_id(ctx.world_key, "ISLWE/GEO/BATHOLITH-ID", encode_3xi64(bm.x, 0LL, bm.z), 0u);
+                if (active_n < active.size()) active[active_n++] = cand;
+            } else {
+                bool take_fb = !has_fallback || (dist_to_core_mm < fallback.dist_to_contact_mm);
+                if (!take_fb && dist_to_core_mm == fallback.dist_to_contact_mm) {
+                    ensure_fallback_id();
+                    cand.intrusion_id =
+                        derive_stable_id(ctx.world_key, "ISLWE/GEO/BATHOLITH-ID", encode_3xi64(bm.x, 0LL, bm.z), 0u);
+                    take_fb = (cand.intrusion_id < fallback.intrusion_id);
+                }
+                if (take_fb) {
+                    fallback = cand;
+                    has_fallback = true;
+                    fb_src = FallbackSrc::Batholith;
+                    fb_x = bm.x;
+                    fb_y = 0LL;
+                    fb_z = bm.z;
                 }
             }
         }
@@ -442,7 +609,13 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
     const std::int64_t by = floor_div(loc.y, kPlutonBlockMm);
     const std::int64_t bz = floor_div(loc.z, kPlutonBlockMm);
 
-    // Check current and immediate neighbor pluton blocks (since radii up to 420m + 85m aureole = 505m)
+    auto div_q16_fast = [](std::int64_t p, std::int64_t r) noexcept -> std::int64_t {
+        if (iabs64(p) < (1LL << 46)) {
+            return (p * 65536LL) / r;
+        }
+        return static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(p), 16), wide_from_i64(r)).lo);
+    };
+
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
         for (std::int64_t dy = -1; dy <= 1; ++dy) {
             for (std::int64_t dx = -1; dx <= 1; ++dx) {
@@ -458,116 +631,122 @@ IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition&
                 const std::int64_t gx_p = (pos.macro.x + dmx) * 1024LL + lbx;
                 const std::int64_t gy_p = (pos.macro.y + dmy) * 1024LL + lby;
                 const std::int64_t gz_p = (pos.macro.z + dmz) * 1024LL + lbz;
-                const auto w0 = fast_geo_hash3(ctx.world_key, 0x504C5554u, gx_p, gy_p, gz_p, 0u);
 
-                // ~55% of 1 km blocks contain a stock/dike complex
-                if ((w0[0] % 100u) >= 55u) continue;
-                const auto w1 = fast_geo_hash3(ctx.world_key, 0x504C5554u, gx_p, gy_p, gz_p, 1u);
+                const PlutonBlockDescriptor desc = sample_pluton_block_impl(ctx, gx_p, gy_p, gz_p, false);
+                if (!desc.present) continue;
 
-                const std::int64_t cx = nbx * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[1] % 600'000u);
-                const std::int64_t cy = nby * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[2] % 600'000u);
-                const std::int64_t cz = nbz * kPlutonBlockMm + 220'000LL + static_cast<std::int64_t>(w0[3] % 600'000u);
-
-                // Radii 120.420 m (§5.3)
-                const std::int64_t rx = 120'000LL + static_cast<std::int64_t>(w1[0] % 300'001u);
-                const std::int64_t ry = 120'000LL + static_cast<std::int64_t>(w1[1] % 300'001u);
-                const std::int64_t rz = 120'000LL + static_cast<std::int64_t>(w1[2] % 300'001u);
-                const std::uint8_t rock_id = ((w1[3] & 1u) == 0u) ? 1u : 7u; // Granite (1) or Basalt (7)
-
+                const std::int64_t cx = nbx * kPlutonBlockMm + desc.center_in_block_mm.x;
+                const std::int64_t cy = nby * kPlutonBlockMm + desc.center_in_block_mm.y;
+                const std::int64_t cz = nbz * kPlutonBlockMm + desc.center_in_block_mm.z;
                 const std::int64_t px = loc.x - cx;
                 const std::int64_t py = loc.y - cy;
                 const std::int64_t pz = loc.z - cz;
 
-                // Normalized ellipsoidal distance in Q16.16 (bit-identical 64-bit fast path when |p| < 2^46)
-                auto div_q16_fast = [](std::int64_t p, std::int64_t r) noexcept -> std::int64_t {
-                    if (iabs64(p) < (1LL << 46)) {
-                        return (p * 65536LL) / r;
-                    }
-                    return static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(p), 16), wide_from_i64(r)).lo);
-                };
-                const std::int64_t qx = div_q16_fast(px, rx);
-                const std::int64_t qy = div_q16_fast(py, ry);
-                const std::int64_t qz = div_q16_fast(pz, rz);
+                const std::int64_t qx = div_q16_fast(px, desc.radii_mm.x);
+                const std::int64_t qy = div_q16_fast(py, desc.radii_mm.y);
+                const std::int64_t qz = div_q16_fast(pz, desc.radii_mm.z);
                 const WideInt128 q_sum =
                     wide_add(wide_add(wide_mul_i64(qx, qx), wide_mul_i64(qy, qy)), wide_mul_i64(qz, qz));
                 const std::int64_t norm_q16 = static_cast<std::int64_t>(
                     (q_sum.hi == 0) ? static_cast<std::uint64_t>(isqrt64(q_sum.lo)) : isqrt128(q_sum));
-                const std::int64_t r_min = std::min({rx, ry, rz});
+                const std::int64_t r_min = std::min({desc.radii_mm.x, desc.radii_mm.y, desc.radii_mm.z});
                 const std::int64_t dist_mm = math::mul_q16(norm_q16 - math::kOneQ16, r_min);
 
-                // Radial feeder dikes (1.3 dikes, thickness 1.8.6.0 m)
                 bool hit_dike = false;
                 std::int64_t dike_dist = dist_mm;
-                const int num_dikes = 1 + static_cast<int>((w1[3] >> 8) % 3u);
-                for (int dk = 0; dk < num_dikes; ++dk) {
-                    const std::int64_t ang =
-                        static_cast<std::int64_t>((w1[3] >> (12 + dk * 5)) & 31u) * (math::kPiQ16 / 32);
-                    const std::int64_t nx_q16 = math::cos_q16(ang);
-                    const std::int64_t nz_q16 = math::sin_q16(ang);
-                    const std::int64_t plane_d = iabs64(math::mul_q16(px, nx_q16) + math::mul_q16(pz, nz_q16));
-                    const std::int64_t half_th =
-                        900LL + static_cast<std::int64_t>((w0[0] + static_cast<std::uint32_t>(dk) * 733u) %
-                                                          2101u); // 0.9.3.0m half-thick
-                    if (dist_mm < 220'000LL && plane_d <= half_th) {
+                for (std::uint8_t dk = 0u; dk < desc.dike_count; ++dk) {
+                    const auto& d = desc.dikes[dk];
+                    const std::int64_t plane_d = iabs64(math::mul_q16(px, d.nx_q16) + math::mul_q16(pz, d.nz_q16));
+                    if (dist_mm < 220'000LL && plane_d <= d.half_thickness_mm) {
                         hit_dike = true;
-                        dike_dist = std::min(dike_dist, plane_d - half_th);
+                        dike_dist = std::min(dike_dist, plane_d - d.half_thickness_mm);
                     }
                 }
 
                 const std::int64_t eff_d = std::min(dist_mm, dike_dist);
-                if (out.in_batholith_aureole && eff_d > kContactAureoleMm) continue;
-                bool take = (eff_d < out.dist_to_contact_mm);
-                StableId cand_id{};
-                if (!take && eff_d == out.dist_to_contact_mm) {
-                    cand_id =
-                        derive_stable_id(ctx.world_key, "ISLWE/GEO/PLUTON-ID", encode_3xi64(gx_p, gy_p, gz_p), 0u);
-                    take = !has_id_source || (cand_id < ensure_out_id());
+                const bool inside_intr = (eff_d <= 0);
+                const bool inside_aur = (!inside_intr && eff_d <= kContactAureoleMm);
+                if (!inside_intr && !inside_aur && has_fallback && eff_d > fallback.dist_to_contact_mm) {
+                    continue;
                 }
-                if (take) {
-                    out.present = true;
-                    out.dist_to_contact_mm = eff_d;
-                    id_is_batholith = false;
-                    id_coord = MacroCoord{gx_p, gy_p, gz_p};
-                    has_id_source = true;
-                    out.intrusion_id = cand_id;
-                    out.intrusive_rock_id = rock_id;
-                    if (eff_d <= 0) {
-                        out.is_intrusion = true;
-                        out.is_dike = hit_dike && (dist_mm > 0);
-                        out.in_contact_aureole = false;
-                        out.in_batholith_aureole = false;
-                        out.thermal_plume_mK = 18'000;
-                    } else if (eff_d <= kContactAureoleMm) {
-                        out.is_intrusion = false;
-                        out.in_contact_aureole = true;
-                        out.in_batholith_aureole = false;
-                        out.thermal_plume_mK = std::max(
-                            out.thermal_plume_mK,
-                            static_cast<std::int32_t>((18'000LL * (kContactAureoleMm - eff_d)) / kContactAureoleMm));
+
+                IntrusionSample cand{};
+                cand.present = true;
+                cand.dist_to_contact_mm = eff_d;
+                cand.intrusive_rock_id = desc.rock_id;
+                if (inside_intr) {
+                    cand.is_intrusion = true;
+                    cand.is_dike = hit_dike && (dist_mm > 0);
+                    cand.thermal_plume_mK = 18'000;
+                } else if (inside_aur) {
+                    cand.in_contact_aureole = true;
+                    cand.thermal_plume_mK =
+                        static_cast<std::int32_t>((18'000LL * (kContactAureoleMm - eff_d)) / kContactAureoleMm);
+                }
+                if (inside_intr || inside_aur) {
+                    cand.intrusion_id =
+                        derive_stable_id(ctx.world_key, "ISLWE/GEO/PLUTON-ID", encode_3xi64(gx_p, gy_p, gz_p), 0u);
+                    if (active_n < active.size()) active[active_n++] = cand;
+                } else {
+                    bool take_fb = !has_fallback || (eff_d < fallback.dist_to_contact_mm);
+                    if (!take_fb && eff_d == fallback.dist_to_contact_mm) {
+                        ensure_fallback_id();
+                        cand.intrusion_id =
+                            derive_stable_id(ctx.world_key, "ISLWE/GEO/PLUTON-ID", encode_3xi64(gx_p, gy_p, gz_p), 0u);
+                        take_fb = (cand.intrusion_id < fallback.intrusion_id);
+                    }
+                    if (take_fb) {
+                        fallback = cand;
+                        has_fallback = true;
+                        fb_src = FallbackSrc::Pluton;
+                        fb_x = gx_p;
+                        fb_y = gy_p;
+                        fb_z = gz_p;
                     }
                 }
             }
         }
     }
-    if (out.present) {
-        (void)ensure_out_id();
+
+    if (active_n > 0u) {
+        std::sort(active.begin(), active.begin() + static_cast<std::ptrdiff_t>(active_n),
+                  [](const IntrusionSample& a, const IntrusionSample& b) noexcept {
+                      if (a.dist_to_contact_mm != b.dist_to_contact_mm) {
+                          return a.dist_to_contact_mm < b.dist_to_contact_mm;
+                      }
+                      return a.intrusion_id < b.intrusion_id;
+                  });
+        out.count = std::min<std::size_t>(IntrusionSampleSet::kMaxIntrusions, active_n);
+        for (std::size_t i = 0u; i < out.count; ++i) {
+            out.items[i] = active[i];
+        }
+    } else if (has_fallback) {
+        ensure_fallback_id();
+        out.items[0] = fallback;
+        out.count = 1u;
     }
     return out;
 }
 
-FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
-    FaultRecord out{};
+IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
+    return sample_intrusions_multi(ctx, pos).primary();
+}
+
+FaultRecordSet sample_faults_multi(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
+    FaultRecordSet out{};
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
     const std::int64_t y_glob = global_y_mm(pos);
 
     const std::int64_t fx = floor_div(loc.x, kFaultGridMm);
     const std::int64_t fz = floor_div(loc.z, kFaultGridMm);
 
-    // Search 7x7 macro-continuous dipping fault tiles anchored at kFaultRefYmm (-3.8 km).
-    // Covers horizontal dip shift up to +/-6.3 km, so every dipping plane [48..78 deg] is
-    // continuous across ALL 6 depth regimes [+3.2 km .. -10.8 km] and all tile/macro boundaries (AP3-B1).
+    // Search 7x7 macro-continuous dipping fault tiles anchored at kFaultRefYmm (-3.8 km, AP3-B1).
+    std::array<FaultRecord, 16u> dmg_list{};
+    std::size_t dmg_n = 0u;
+    FaultRecord closest{};
     std::int64_t best_gx = 0, best_gz = 0;
     std::uint32_t best_slot = 0u;
+
     for (std::int64_t dz = -3; dz <= 3; ++dz) {
         for (std::int64_t dx = -3; dx <= 3; ++dx) {
             const std::int64_t nfx = fx + dx;
@@ -598,7 +777,6 @@ FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) no
                 const std::int64_t sin_dip = math::sin_q16(dip_q16);
                 const std::int64_t cos_dip = math::cos_q16(dip_q16);
 
-                // 3D dipping plane normal: (snx * sin_dip, cos_dip, snz * sin_dip)
                 const std::int64_t pnx = math::mul_q16(snx, sin_dip);
                 const std::int64_t pny = cos_dip;
                 const std::int64_t pnz = math::mul_q16(snz, sin_dip);
@@ -607,40 +785,90 @@ FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) no
                                               math::mul_q16(y_glob - kFaultRefYmm, pny) +
                                               math::mul_q16(loc.z - oz, pnz);
                 const std::int64_t abs_d = iabs64(signed_d);
-                bool take_fault = (abs_d < out.dist_to_fault_mm);
-                StableId cand_fid{};
-                if (!take_fault && out.present && abs_d == out.dist_to_fault_mm) {
-                    const StableId best_fid = derive_stable_id(ctx.world_key, "ISLWE/GEO/FAULT-ID",
-                                                               encode_3xi64(best_gx, 0LL, best_gz), best_slot);
-                    cand_fid =
-                        derive_stable_id(ctx.world_key, "ISLWE/GEO/FAULT-ID", encode_3xi64(gx_f, 0LL, gz_f), slot);
-                    take_fault = (cand_fid < best_fid);
+                const std::int64_t slip_mm = 8'000LL + static_cast<std::int64_t>((w[3] >> 12) % 24'001u); // 8..32 m
+                const std::int64_t dmg_hw = std::max<std::int64_t>(1'500LL, (slip_mm * 8LL) / 100LL);
+                const bool in_dmg = (abs_d <= dmg_hw);
+
+                FaultRecord cand{};
+                if (in_dmg || !closest.present || abs_d <= closest.dist_to_fault_mm) {
+                    cand.present = true;
+                    if (in_dmg || (closest.present && abs_d == closest.dist_to_fault_mm)) {
+                        cand.fault_id =
+                            derive_stable_id(ctx.world_key, "ISLWE/GEO/FAULT-ID", encode_3xi64(gx_f, 0LL, gz_f), slot);
+                    }
+                    cand.strike_nx_q16 = snx;
+                    cand.strike_nz_q16 = snz;
+                    cand.dip_q16 = dip_q16;
+                    cand.slip_mm = slip_mm;
+                    cand.damage_half_width_mm = dmg_hw;
+                    cand.dist_to_fault_mm = abs_d;
+                    cand.hanging_wall = (signed_d > 0);
+                    cand.in_damage_zone = in_dmg;
+                    cand.aperture_mm = in_dmg ? static_cast<std::int32_t>(80 + ((w[0] >> 16) % 260u)) : 0;
+                    cand.fracture_accepted = in_dmg && (cand.aperture_mm > 120);
                 }
-                if (take_fault) {
-                    out.present = true;
-                    best_gx = gx_f;
-                    best_gz = gz_f;
-                    best_slot = slot;
-                    out.fault_id = cand_fid;
-                    out.strike_nx_q16 = snx;
-                    out.strike_nz_q16 = snz;
-                    out.dip_q16 = dip_q16;
-                    out.slip_mm = 8'000LL + static_cast<std::int64_t>((w[3] >> 12) % 24'001u); // 8..32 m
-                    out.damage_half_width_mm = std::max<std::int64_t>(1'500LL, (out.slip_mm * 8LL) / 100LL);
-                    out.dist_to_fault_mm = abs_d;
-                    out.hanging_wall = (signed_d > 0);
-                    out.in_damage_zone = (abs_d <= out.damage_half_width_mm);
-                    out.aperture_mm = out.in_damage_zone ? static_cast<std::int32_t>(80 + ((w[0] >> 16) % 260u)) : 0;
-                    out.fracture_accepted = out.in_damage_zone && (out.aperture_mm > 120);
+
+                if (in_dmg && dmg_n < dmg_list.size()) {
+                    dmg_list[dmg_n++] = cand;
+                }
+                if (cand.present) {
+                    bool take_closest = !closest.present || (abs_d < closest.dist_to_fault_mm);
+                    if (!take_closest && abs_d == closest.dist_to_fault_mm) {
+                        if (closest.fault_id.is_null()) {
+                            closest.fault_id = derive_stable_id(ctx.world_key, "ISLWE/GEO/FAULT-ID",
+                                                                encode_3xi64(best_gx, 0LL, best_gz), best_slot);
+                        }
+                        take_closest = (cand.fault_id < closest.fault_id);
+                    }
+                    if (take_closest) {
+                        closest = cand;
+                        best_gx = gx_f;
+                        best_gz = gz_f;
+                        best_slot = slot;
+                    }
                 }
             }
         }
     }
-    if (out.present && out.fault_id.is_null()) {
-        const auto scope = encode_3xi64(best_gx, 0LL, best_gz);
-        out.fault_id = derive_stable_id(ctx.world_key, "ISLWE/GEO/FAULT-ID", scope, best_slot);
+
+    if (closest.present && closest.fault_id.is_null()) {
+        closest.fault_id =
+            derive_stable_id(ctx.world_key, "ISLWE/GEO/FAULT-ID", encode_3xi64(best_gx, 0LL, best_gz), best_slot);
+    }
+
+    if (dmg_n > 0u) {
+        std::array<FaultRecord, 17u> combined{};
+        std::size_t comb_n = 0u;
+        for (std::size_t i = 0u; i < dmg_n; ++i) {
+            combined[comb_n++] = dmg_list[i];
+        }
+        if (closest.present && !closest.in_damage_zone) {
+            combined[comb_n++] = closest;
+        }
+        std::sort(combined.begin(), combined.begin() + static_cast<std::ptrdiff_t>(comb_n),
+                  [](const FaultRecord& a, const FaultRecord& b) noexcept {
+                      if (a.dist_to_fault_mm != b.dist_to_fault_mm) {
+                          return a.dist_to_fault_mm < b.dist_to_fault_mm;
+                      }
+                      return a.fault_id < b.fault_id;
+                  });
+        out.count = std::min<std::size_t>(FaultRecordSet::kMaxFaults, comb_n);
+        for (std::size_t i = 0u; i < out.count; ++i) {
+            out.items[i] = combined[i];
+        }
+    } else if (closest.present) {
+        out.items[0] = closest;
+        out.count = 1u;
     }
     return out;
+}
+
+FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) noexcept {
+    return sample_faults_multi(ctx, pos).primary();
+}
+
+std::int64_t sample_strata_fbm_q16(const WorldKey& wk, MacroCoord macro, Vec3Mm local_mm) noexcept {
+    return strata_fbm_q16(wk, macro, Vec3Mm{local_mm.x, 0LL, local_mm.z}, 262'144LL, 3, 32'768LL);
 }
 
 StratumLayerCandidate select_stratum_layer(std::span<const StratumLayerCandidate> candidates) noexcept {
@@ -659,7 +887,7 @@ StratumLayerCandidate select_stratum_layer(std::span<const StratumLayerCandidate
 }
 
 StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosition& pos, const ProvinceSample& prov,
-                                      const IntrusionSample& intr, const FaultRecord& fault) noexcept {
+                                      const IntrusionSample& intr, std::span<const FaultRecord> dip_faults) noexcept {
     std::array<StratumLayerCandidate, 4u> candidates{};
     std::size_t cand_count = 0u;
 
@@ -680,30 +908,51 @@ StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosi
         return StratumSample{win.unit_id, win.layer_rank, win.thickness_mm};
     }
 
-    // Unfault hanging wall by slip_mm along BOTH horizontal dip direction and vertical throw (§5.3, AP3-B2)
+    // Unfault hanging wall across all active dip_faults[] in order-invariant vector sum (§5.3, AP3-B2, ALG-02)
     Vec3Mm u_loc = local_pos_in_macro_mm(pos);
     std::int64_t y_unfaulted = y_global;
-    if (fault.present && fault.hanging_wall) {
-        const std::int64_t sin_dip = math::sin_q16(fault.dip_q16);
-        const std::int64_t cos_dip = math::cos_q16(fault.dip_q16);
-        const std::int64_t h_slip = math::mul_q16(fault.slip_mm, cos_dip);
-        u_loc.x += math::mul_q16(h_slip, fault.strike_nx_q16);
-        u_loc.z += math::mul_q16(h_slip, fault.strike_nz_q16);
-        y_unfaulted -= math::mul_q16(fault.slip_mm, sin_dip);
+    for (const auto& fault : dip_faults) {
+        if (fault.present && fault.hanging_wall) {
+            const std::int64_t sin_dip = math::sin_q16(fault.dip_q16);
+            const std::int64_t cos_dip = math::cos_q16(fault.dip_q16);
+            const std::int64_t h_slip = math::mul_q16(fault.slip_mm, cos_dip);
+            u_loc.x += math::mul_q16(h_slip, fault.strike_nx_q16);
+            u_loc.z += math::mul_q16(h_slip, fault.strike_nz_q16);
+            y_unfaulted -= math::mul_q16(fault.slip_mm, sin_dip);
+        }
     }
 
-    // 3D folded stratigraphic elevation y_base(x,z) = y_prov + tilt + fold + fbm (amplitude 35..110 m, §5.3, ALG-02)
-    // RNG Domain: "ISLWE/GEO/STRATA"; horizons compacted/ordered by GeologicAgeYears with strict bed thickness >= 512
-    // mm.
-    const std::int64_t tilt_mm = (u_loc.x / 18) + (u_loc.z / 24);
-    const std::int64_t fold_phase = floor_div((u_loc.x * 3 + u_loc.z * 2) * 32LL, 1000LL);
+    MacroCoord eff_macro = pos.macro;
+    if (u_loc.x < 0 || u_loc.x >= kMacroExtentMm) {
+        eff_macro.x += floor_div(u_loc.x, kMacroExtentMm);
+        u_loc.x = floor_mod(u_loc.x, kMacroExtentMm);
+    }
+    if (u_loc.z < 0 || u_loc.z >= kMacroExtentMm) {
+        eff_macro.z += floor_div(u_loc.z, kMacroExtentMm);
+        u_loc.z = floor_mod(u_loc.z, kMacroExtentMm);
+    }
+
+    // Macro-continuous 3D folded stratigraphic elevation y_base(x,z) (§5.3, ALG-02, RNG Domain: "ISLWE/GEO/STRATA")
+    const WideInt128 gx_mm = wide_add(wide_mul_i64(eff_macro.x, kMacroExtentMm), wide_from_i64(u_loc.x));
+    const WideInt128 gz_mm = wide_add(wide_mul_i64(eff_macro.z, kMacroExtentMm), wide_from_i64(u_loc.z));
+    const WideInt128 tilt_128 = wide_add(wide_floor_div_i64(gx_mm, 18LL), wide_floor_div_i64(gz_mm, 24LL));
+    const std::int64_t tilt_mm = static_cast<std::int64_t>(tilt_128.lo);
+
+    const WideInt128 comb_128 = wide_add(wide_mul(gx_mm, wide_from_i64(3LL)), wide_mul(gz_mm, wide_from_i64(2LL)));
+    const WideInt128 fold_phase_128 = wide_floor_div_i64(wide_shl(comb_128, 5u), 1000LL);
+    WideInt128 phase_mod =
+        wide_divmod_s(wide_add(fold_phase_128, wide_from_i64(math::kPiQ16)), wide_from_i64(math::kTwoPiQ16)).remainder;
+    if (wide_is_neg(phase_mod)) {
+        phase_mod = wide_add(phase_mod, wide_from_i64(math::kTwoPiQ16));
+    }
+    const std::int64_t fold_phase = static_cast<std::int64_t>(phase_mod.lo) - math::kPiQ16;
     const std::int64_t fold_mm = math::mul_q16(math::sin_q16(fold_phase), 68'000LL);
-    const std::int64_t fbm_q16 = strata_fbm_q16(ctx.world_key, Vec3Mm{u_loc.x, 0, u_loc.z}, 262'144LL, 3, 32'768LL);
+
+    const std::int64_t fbm_q16 = sample_strata_fbm_q16(ctx.world_key, eff_macro, Vec3Mm{u_loc.x, 0, u_loc.z});
     const std::int64_t fbm_mm = math::mul_q16(fbm_q16, 42'000LL);
     const std::int64_t strat_y = y_unfaulted - (prov.datum_y_mm + tilt_mm + fold_mm + fbm_mm);
 
-    const std::int64_t age_ma =
-        std::clamp<std::int64_t>(static_cast<std::int64_t>(prov.province_age_yr / 1'000'000ull), 50LL, 1'000LL);
+    const std::int64_t age_ma = std::clamp<std::int64_t>(prov.age.years_before_present / 1'000'000LL, 50LL, 1'000LL);
     // Exact 24,000 mm nominal bed thickness at 320 Ma; older cratons compact beds while preserving >= 512 mm floor.
     const std::int64_t bed_thickness_mm = std::clamp<std::int64_t>(24'000LL + (320LL - age_ma) * 12LL, 512LL, 36'000LL);
     const std::int64_t age_horizon_shift = floor_div(age_ma - 320LL, 120LL);
@@ -774,6 +1023,12 @@ StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosi
 
     const auto win = select_stratum_layer(std::span<const StratumLayerCandidate>(candidates.data(), cand_count));
     return StratumSample{win.unit_id, win.layer_rank, win.thickness_mm};
+}
+
+StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosition& pos, const ProvinceSample& prov,
+                                      const IntrusionSample& intr, const FaultRecord& fault) noexcept {
+    const std::span<const FaultRecord> one(&fault, fault.present ? 1u : 0u);
+    return sample_stratum_detailed(ctx, pos, prov, intr, one);
 }
 
 std::uint8_t sample_stratum(const GeologyContext& ctx, const WorldPosition& pos, const ProvinceSample& prov,
@@ -932,9 +1187,23 @@ std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm, std::int
     return neg ? -mag : mag;
 }
 
-std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos, const RockUnit& rock,
+std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos,
+                                          const ProvinceSample& prov, const RockUnit& rock,
                                           const IntrusionSample& intr) noexcept {
-    // True 3D dipole sum over nearby magnetite skarn / peridotite bodies falling strictly as r^-3 (§5.3, AP3-B3)
+    // True 3D dipole sum strictly gated to magnetite skarn / peridotite hosts & aureoles falling as r^-3 (§5.3,
+    // AP3-B3)
+    const std::int64_t y_glob = global_y_mm(pos);
+    const std::int64_t min_y = y_glob - kMagBlockMm;
+    const std::int64_t max_y = y_glob + kMagBlockMm;
+    const bool strata_can_be_magnetic = (min_y < -7'500'000LL) || (min_y < -1'800'000LL && max_y >= -4'000'000LL) ||
+                                        (prov.lithology == LithologyClass::VolcanicArc) ||
+                                        (prov.lithology == LithologyClass::CratonicShield);
+    const bool near_any_aureole =
+        intr.in_contact_aureole || (intr.present && intr.dist_to_contact_mm <= kContactAureoleMm + 350'000LL);
+    if (!rock.magnetic_suscept && !near_any_aureole && !strata_can_be_magnetic) {
+        return 0;
+    }
+
     const Vec3Mm loc = local_pos_in_macro_mm(pos);
     const std::int64_t bx = floor_div(loc.x, kMagBlockMm);
     const std::int64_t by = floor_div(loc.y, kMagBlockMm);
@@ -950,21 +1219,53 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
                 const std::int64_t dmx = floor_div(nbx, kMagBlocksPerMacro);
                 const std::int64_t dmy = floor_div(nby, kMagBlocksPerMacro);
                 const std::int64_t dmz = floor_div(nbz, kMagBlocksPerMacro);
-                const std::int64_t gx_m = (pos.macro.x + dmx) * kMagBlocksPerMacro + floor_mod(nbx, kMagBlocksPerMacro);
-                const std::int64_t gy_m = (pos.macro.y + dmy) * kMagBlocksPerMacro + floor_mod(nby, kMagBlocksPerMacro);
-                const std::int64_t gz_m = (pos.macro.z + dmz) * kMagBlocksPerMacro + floor_mod(nbz, kMagBlocksPerMacro);
+                const std::int64_t lbx = floor_mod(nbx, kMagBlocksPerMacro);
+                const std::int64_t lby = floor_mod(nby, kMagBlocksPerMacro);
+                const std::int64_t lbz = floor_mod(nbz, kMagBlocksPerMacro);
+                const std::int64_t gx_m = (pos.macro.x + dmx) * kMagBlocksPerMacro + lbx;
+                const std::int64_t gy_m = (pos.macro.y + dmy) * kMagBlocksPerMacro + lby;
+                const std::int64_t gz_m = (pos.macro.z + dmz) * kMagBlocksPerMacro + lbz;
                 const auto w = fast_geo_hash3(ctx.world_key, 0x4D414744u, gx_m, gy_m, gz_m, 0u);
 
-                // ~22% of 131 m cells contain a localized magnetite skarn/peridotite lens
                 const bool host_here =
                     (dx == 0 && dy == 0 && dz == 0) && (rock.magnetic_suscept || intr.in_contact_aureole);
                 if (!host_here && (w[0] % 100u) >= 22u) continue;
 
-                const Vec3Mm body_mm{nbx * kMagBlockMm + 16'000LL + static_cast<std::int64_t>(w[1] % 98'000u),
-                                     nby * kMagBlockMm + 16'000LL + static_cast<std::int64_t>(w[2] % 98'000u),
-                                     nbz * kMagBlockMm + 16'000LL + static_cast<std::int64_t>(w[3] % 98'000u)};
+                const std::int64_t off_x = 16'000LL + static_cast<std::int64_t>(w[1] % 98'000u);
+                const std::int64_t off_y = 16'000LL + static_cast<std::int64_t>(w[2] % 98'000u);
+                const std::int64_t off_z = 16'000LL + static_cast<std::int64_t>(w[3] % 98'000u);
+                const Vec3Mm body_mm{nbx * kMagBlockMm + off_x, nby * kMagBlockMm + off_y, nbz * kMagBlockMm + off_z};
+
+                bool cell_is_mag = host_here;
+                if (!cell_is_mag) {
+                    const std::int64_t body_loc_x = lbx * kMagBlockMm + off_x;
+                    const std::int64_t body_loc_y = lby * kMagBlockMm + off_y;
+                    const std::int64_t body_loc_z = lbz * kMagBlockMm + off_z;
+                    WorldPosition body_wp{};
+                    body_wp.macro = MacroCoord{pos.macro.x + dmx, pos.macro.y + dmy, pos.macro.z + dmz};
+                    body_wp.cell = CellCoord{static_cast<std::int32_t>(body_loc_x / kCellExtentMm),
+                                             static_cast<std::int32_t>(body_loc_y / kCellExtentMm),
+                                             static_cast<std::int32_t>(body_loc_z / kCellExtentMm)};
+                    body_wp.local_mm = LocalMillimeters{body_loc_x % kCellExtentMm, body_loc_y % kCellExtentMm,
+                                                        body_loc_z % kCellExtentMm};
+                    if (global_y_mm(body_wp) < -7'500'000LL) {
+                        cell_is_mag = true; // AbyssalUltramafic Peridotite (12)
+                    } else {
+                        const IntrusionSample body_intr =
+                            near_any_aureole ? sample_intrusion(ctx, body_wp) : IntrusionSample{};
+                        if (body_intr.in_contact_aureole) {
+                            cell_is_mag = true;
+                        } else if (strata_can_be_magnetic) {
+                            const auto body_strat =
+                                sample_stratum_detailed(ctx, body_wp, prov, body_intr, std::span<const FaultRecord>{});
+                            cell_is_mag = rock_unit_by_id(body_strat.rock_id).magnetic_suscept;
+                        }
+                    }
+                }
+                if (!cell_is_mag) continue;
+
                 const std::int64_t base_moment =
-                    (rock.magnetic_suscept && host_here) ? 380'000'000LL : 160'000'000LL; // mdeg * m^3
+                    ((host_here && rock.magnetic_suscept) || cell_is_mag) ? 380'000'000LL : 220'000'000LL;
                 const std::int64_t moment = ((w[0] & 256u) != 0u) ? base_moment : -base_moment;
                 sum_mdeg += eval_magnetic_dipole_mdeg(loc, body_mm, moment);
             }
@@ -973,16 +1274,40 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(sum_mdeg, -65'000LL, 65'000LL));
 }
 
+std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos, const RockUnit& rock,
+                                          const IntrusionSample& intr) {
+    return sample_magnetic_anomaly_mdeg(ctx, pos, sample_province(ctx, pos), rock, intr);
+}
+
 GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPosition& pos, const ProvinceSample& prov,
-                                        const IntrusionSample& intr, const FaultRecord& fault,
+                                        std::span<const IntrusionSample> plutons, std::span<const FaultRecord> faults,
                                         bool in_river_channel) noexcept {
     GeologySample g{};
     g.province = prov;
     const std::int64_t y_mm = global_y_mm(pos);
     g.regime = depth_regime_from_y_mm(y_mm);
-    g.intrusion = intr;
-    g.fault = fault;
-    const StratumSample strat = sample_stratum_detailed(ctx, pos, g.province, g.intrusion, g.fault);
+    g.intrusion = plutons.empty() ? IntrusionSample{} : plutons[0];
+    g.fault = faults.empty() ? FaultRecord{} : faults[0];
+
+    std::int32_t max_plume_mK = g.intrusion.thermal_plume_mK;
+    std::uint8_t act_intr = 0u;
+    for (const auto& p : plutons) {
+        if (p.is_intrusion || p.in_contact_aureole) {
+            ++act_intr;
+        }
+        max_plume_mK = std::max(max_plume_mK, p.thermal_plume_mK);
+    }
+    std::uint8_t act_flt = 0u;
+    for (const auto& f : faults) {
+        if (f.present && f.in_damage_zone) {
+            ++act_flt;
+        }
+    }
+    g.active_intrusion_count = act_intr;
+    g.active_fault_count = act_flt;
+    g.intrusion.thermal_plume_mK = max_plume_mK;
+
+    const StratumSample strat = sample_stratum_detailed(ctx, pos, g.province, g.intrusion, faults);
     g.rock_id = strat.rock_id;
     g.stratum_thickness_mm = strat.thickness_mm;
     g.stratum_layer_rank = strat.layer_rank;
@@ -1002,24 +1327,33 @@ GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPo
         std::clamp<std::int32_t>(ru.base_gsi - (g.fault.in_damage_zone ? 25 : 0) + worley_gsi_delta, 15, 90);
 
     const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
-    g.temperature_mK =
-        static_cast<std::int32_t>(static_cast<std::int64_t>(g.province.surface_datum_temp_mK) +
-                                  depth_m * g.province.geothermal_grad_mK_per_m + g.intrusion.thermal_plume_mK);
+    g.temperature_mK = static_cast<std::int32_t>(static_cast<std::int64_t>(g.province.surface_datum_temp_mK) +
+                                                 depth_m * g.province.geothermal_grad_mK_per_m + max_plume_mK);
 
     g.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
         65535LL, static_cast<std::int64_t>(ru.porosity_u16) * (g.fault.in_damage_zone ? 10LL : 1LL)));
 
-    g.magnetic_deflection_mdeg = sample_magnetic_anomaly_mdeg(ctx, pos, ru, g.intrusion);
+    g.magnetic_deflection_mdeg = sample_magnetic_anomaly_mdeg(ctx, pos, g.province, ru, g.intrusion);
     g.piezo_active = ru.piezo_quartz && (g.fault.in_damage_zone || g.regime >= DepthRegime::CratonicRadiolytic);
     g.h2s_upwelling = (g.regime == DepthRegime::DeepPhreaticHypogene || g.regime == DepthRegime::AbyssalUltramafic ||
-                       g.intrusion.thermal_plume_mK > 6000);
-    g.ore = dispatch_ore(ctx, pos, g.regime, ru, g.intrusion, g.fault, in_river_channel);
+                       max_plume_mK > 6000);
+    g.ore = dispatch_ore_multi(ctx, pos, g.regime, ru, plutons, faults, in_river_channel);
     return g;
 }
 
-GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos, bool in_river_channel) noexcept {
-    return sample_geology_with_macro(ctx, pos, sample_province(ctx, pos), sample_intrusion(ctx, pos),
-                                     sample_fault(ctx, pos), in_river_channel);
+GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPosition& pos, const ProvinceSample& prov,
+                                        const IntrusionSample& intr, const FaultRecord& fault,
+                                        bool in_river_channel) noexcept {
+    const std::span<const IntrusionSample> plutons(&intr, intr.present ? 1u : 0u);
+    const std::span<const FaultRecord> faults(&fault, fault.present ? 1u : 0u);
+    return sample_geology_with_macro(ctx, pos, prov, plutons, faults, in_river_channel);
+}
+
+GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos, bool in_river_channel) {
+    const auto prov = sample_province(ctx, pos);
+    const auto plutons = sample_intrusions_multi(ctx, pos);
+    const auto faults = sample_faults_multi(ctx, pos);
+    return sample_geology_with_macro(ctx, pos, prov, plutons.span(), faults.span(), in_river_channel);
 }
 
 } // namespace islwe::generation::geology

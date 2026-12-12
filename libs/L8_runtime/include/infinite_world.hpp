@@ -334,6 +334,11 @@ struct ChunkPlan {
     MacroCoord macro_shift{};
     ChunkArchetype archetype{ChunkArchetype::NaturalCavern};
     generation::geology::GeologySample geo{};
+    generation::geology::DepthRegime province_dominant_regime{generation::geology::DepthRegime::EpiphreaticKarstCoal};
+    std::uint8_t province_neighbor_count{0};
+    std::int64_t nearest_province_boundary_mm{0};
+    std::int32_t stratum_thickness_mm{24'000};
+    std::uint16_t stratum_layer_rank{0};
     generation::speleogenesis::CaveSample cave{};
     generation::hydrology::HydrologySample hydro{};
 

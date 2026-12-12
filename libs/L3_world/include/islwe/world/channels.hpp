@@ -106,6 +106,11 @@ struct GeologySummaryEntry {
     bool has_fault{false};
     bool has_ore{false};
     std::int32_t mag_deflection_mdeg{0};
+    std::uint8_t dominant_crustal_regime{0};
+    std::uint8_t province_neighbor_count{0};
+    std::int64_t nearest_province_boundary_mm{0};
+    std::int32_t stratum_thickness_mm{24'000};
+    std::uint16_t stratum_layer_rank{0};
 };
 struct GeologyChannel {
     std::map<ChunkCoord3D, GeologySummaryEntry> chunk_cache;
@@ -689,8 +694,10 @@ struct StructuralSpan {
     bool rockburst_triggered{false};
     std::int32_t iron_corrosion_u16{0};
     std::int32_t principal_stress_s1_q16{65536};  // Province sigma_1 (Q16.16) (§5.1)
+    std::int32_t principal_stress_s2_q16{52429};  // Province sigma_2 (Q16.16) (§5.1)
     std::int32_t principal_stress_s3_q16{39322};  // Province sigma_3 (Q16.16) (§5.1)
     std::int32_t principal_stress_azimuth_q16{0}; // Province horizontal stress azimuth [0, 2*pi)
+    std::int32_t span_azimuth_q16{0};             // Excavation long-axis azimuth [0, 2*pi) (Q16.16)
 };
 
 struct ActiveFire {

@@ -375,7 +375,7 @@ PbrMaps synthesize_pbr_material(const WorldKey& key, MaterialClass mc, std::uint
 }
 
 PbrMaps synthesize_glacial_ice_material(const WorldKey& key, std::uint32_t resolution, std::uint32_t variant) {
-    const std::uint32_t res = (resolution >= 128u) ? 128u : 64u;
+    const std::uint32_t res = (resolution >= 256u) ? 256u : ((resolution >= 128u) ? 128u : 64u);
     const std::size_t texel_count = static_cast<std::size_t>(res) * static_cast<std::size_t>(res);
     PbrMaps out{};
     out.material_class = MaterialClass::EvaporiteSelenite;

@@ -731,12 +731,17 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         sp.sigma_ci_mpa = ru.sigma_ci_mpa;
         sp.density_kg_m3 = ru.density_kg_m3;
         sp.span_mm = 6'400;
-        sp.arch_thickness_mm = 2'400;
+        sp.arch_thickness_mm = std::clamp<std::int32_t>(
+            std::min<std::int32_t>(2'400 + (geo.stratum_thickness_mm - 24'000) / 20, geo.stratum_thickness_mm), 600,
+            3'200);
         sp.shoring_support_mm = 800;
         sp.depth_m = 160 + static_cast<std::int32_t>(i) * 80;
         sp.principal_stress_s1_q16 = geo.province.stress.sigma_1_q16;
+        sp.principal_stress_s2_q16 = geo.province.stress.sigma_2_q16;
         sp.principal_stress_s3_q16 = geo.province.stress.sigma_3_q16;
         sp.principal_stress_azimuth_q16 = geo.province.stress.azimuth_q16;
+        sp.span_azimuth_q16 =
+            static_cast<std::int32_t>((static_cast<std::int64_t>(geo.province.fabric_axis) * math::kPiQ16) / 3LL);
         sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
         w.Rho.spans.push_back(sp);
 
@@ -2321,13 +2326,18 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             sp.sigma_ci_mpa = ru.sigma_ci_mpa;
             sp.density_kg_m3 = ru.density_kg_m3;
             sp.span_mm = span_mm;
-            sp.arch_thickness_mm = 2'400;
+            sp.arch_thickness_mm = std::clamp<std::int32_t>(
+                std::min<std::int32_t>(2'400 + (geo.stratum_thickness_mm - 24'000) / 20, geo.stratum_thickness_mm), 600,
+                3'200);
             sp.shoring_support_mm = is_delver_mine ? 1'200 : 600;
             const std::int64_t depth_mm = std::max<std::int64_t>(0LL, -sp.center_mm.y);
             sp.depth_m = static_cast<std::int32_t>(std::max<std::int64_t>(80LL, depth_mm / 1000LL));
             sp.principal_stress_s1_q16 = geo.province.stress.sigma_1_q16;
+            sp.principal_stress_s2_q16 = geo.province.stress.sigma_2_q16;
             sp.principal_stress_s3_q16 = geo.province.stress.sigma_3_q16;
             sp.principal_stress_azimuth_q16 = geo.province.stress.azimuth_q16;
+            sp.span_azimuth_q16 =
+                static_cast<std::int32_t>((static_cast<std::int64_t>(geo.province.fabric_axis) * math::kPiQ16) / 3LL);
             sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
             w.Rho.spans.push_back(sp);
         }

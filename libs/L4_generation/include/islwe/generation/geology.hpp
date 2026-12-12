@@ -86,6 +86,7 @@ struct ProvinceNeighborEdge {
     ProvinceId neighbor_id{};
     MacroCoord neighbor_macro{};
     std::int64_t boundary_dist_mm{0};
+    std::int64_t face_midpoint_dist_mm{0};
     std::uint8_t stencil_idx{0};
 };
 
@@ -109,15 +110,16 @@ struct StratumSample {
 };
 
 struct ProvinceSample {
-    static constexpr std::size_t kMaxProvinceNeighbors = 6u;
+    static constexpr std::size_t kMaxProvinceNeighbors = 26u;
 
     ProvinceId id{};
     LithologyClass lithology{LithologyClass::CarbonateKarstBasin};
+    DepthRegime dominant_crustal_regime{DepthRegime::EpiphreaticKarstCoal};
     std::uint8_t fabric_axis{0};
     std::int32_t geothermal_grad_mK_per_m{30};
     std::int32_t surface_datum_temp_mK{284'000}; // [263,150..286,150] mK (§5.1)
     PrincipalStressTensorQ16 stress{};
-    std::uint64_t province_age_yr{320'000'000ull};
+    GeologicAgeYears age{320'000'000LL};
     std::int64_t datum_y_mm{0}; // Per-province stratigraphic datum y_prov (§5.3, AP3-B2)
     std::array<ProvinceNeighborEdge, kMaxProvinceNeighbors> neighbor_edges{};
     std::uint8_t neighbor_edge_count{0};
@@ -135,6 +137,33 @@ struct IntrusionSample {
     std::int32_t thermal_plume_mK{0};
 };
 
+struct PlutonDikeDesc {
+    std::int64_t nx_q16{65536};
+    std::int64_t nz_q16{0};
+    std::int64_t half_thickness_mm{1500};
+};
+
+struct PlutonBlockDescriptor {
+    bool present{false};
+    StableId intrusion_id{};
+    std::uint8_t rock_id{1}; // 1=Granite, 7=Basalt
+    Vec3Mm center_in_block_mm{};
+    Vec3Mm radii_mm{};
+    std::uint8_t dike_count{0};
+    std::array<PlutonDikeDesc, 3u> dikes{};
+};
+
+struct IntrusionSampleSet {
+    static constexpr std::size_t kMaxIntrusions = 8u;
+    std::array<IntrusionSample, kMaxIntrusions> items{};
+    std::size_t count{0u};
+
+    [[nodiscard]] std::span<const IntrusionSample> span() const noexcept {
+        return std::span<const IntrusionSample>(items.data(), count);
+    }
+    [[nodiscard]] IntrusionSample primary() const noexcept { return (count > 0u) ? items[0] : IntrusionSample{}; }
+};
+
 struct FaultRecord {
     bool present{false};
     StableId fault_id{};
@@ -148,6 +177,17 @@ struct FaultRecord {
     bool hanging_wall{false};
     bool in_damage_zone{false};
     bool fracture_accepted{false};
+};
+
+struct FaultRecordSet {
+    static constexpr std::size_t kMaxFaults = 8u;
+    std::array<FaultRecord, kMaxFaults> items{};
+    std::size_t count{0u};
+
+    [[nodiscard]] std::span<const FaultRecord> span() const noexcept {
+        return std::span<const FaultRecord>(items.data(), count);
+    }
+    [[nodiscard]] FaultRecord primary() const noexcept { return (count > 0u) ? items[0] : FaultRecord{}; }
 };
 
 enum class OreModel : std::uint8_t {
@@ -187,17 +227,27 @@ struct GeologySample {
     bool piezo_active{false};
     bool h2s_upwelling{false};
     OreSample ore{};
+    std::uint8_t active_intrusion_count{0};
+    std::uint8_t active_fault_count{0};
 };
 
 [[nodiscard]] std::size_t select_nearest_voronoi_site(std::span<const VoronoiCandidate> candidates) noexcept;
 [[nodiscard]] Vec3Mm sample_province_site_local_mm(const GeologyContext& ctx, MacroCoord macro,
                                                    ProvinceId* site_id_out = nullptr) noexcept;
-[[nodiscard]] ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
+[[nodiscard]] ProvinceSample sample_province(const GeologyContext& ctx, const WorldPosition& pos);
 [[nodiscard]] bool sample_macro_batholith(const GeologyContext& ctx, MacroCoord macro, Vec3Mm* center_in_macro_mm,
                                           std::int64_t* radius_mm) noexcept;
+[[nodiscard]] PlutonBlockDescriptor sample_pluton_block(const GeologyContext& ctx, std::int64_t gx_p, std::int64_t gy_p,
+                                                        std::int64_t gz_p) noexcept;
+[[nodiscard]] IntrusionSampleSet sample_intrusions_multi(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] IntrusionSample sample_intrusion(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
+[[nodiscard]] FaultRecordSet sample_faults_multi(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
 [[nodiscard]] FaultRecord sample_fault(const GeologyContext& ctx, const WorldPosition& pos) noexcept;
+[[nodiscard]] std::int64_t sample_strata_fbm_q16(const WorldKey& wk, MacroCoord macro, Vec3Mm local_mm) noexcept;
 [[nodiscard]] StratumLayerCandidate select_stratum_layer(std::span<const StratumLayerCandidate> candidates) noexcept;
+[[nodiscard]] StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosition& pos,
+                                                    const ProvinceSample& prov, const IntrusionSample& intr,
+                                                    std::span<const FaultRecord> dip_faults) noexcept;
 [[nodiscard]] StratumSample sample_stratum_detailed(const GeologyContext& ctx, const WorldPosition& pos,
                                                     const ProvinceSample& prov, const IntrusionSample& intr,
                                                     const FaultRecord& fault) noexcept;
@@ -213,11 +263,19 @@ struct GeologySample {
 [[nodiscard]] std::int64_t eval_magnetic_dipole_mdeg(Vec3Mm query_mm, Vec3Mm body_mm,
                                                      std::int64_t moment_mdeg_m3) noexcept;
 [[nodiscard]] std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos,
-                                                        const RockUnit& rock, const IntrusionSample& intr) noexcept;
+                                                        const ProvinceSample& prov, const RockUnit& rock,
+                                                        const IntrusionSample& intr) noexcept;
+[[nodiscard]] std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos,
+                                                        const RockUnit& rock, const IntrusionSample& intr);
+[[nodiscard]] GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPosition& pos,
+                                                      const ProvinceSample& prov,
+                                                      std::span<const IntrusionSample> plutons,
+                                                      std::span<const FaultRecord> faults,
+                                                      bool in_river_channel = false) noexcept;
 [[nodiscard]] GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPosition& pos,
                                                       const ProvinceSample& prov, const IntrusionSample& intr,
                                                       const FaultRecord& fault, bool in_river_channel = false) noexcept;
 [[nodiscard]] GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos,
-                                           bool in_river_channel = false) noexcept;
+                                           bool in_river_channel = false);
 
 } // namespace islwe::generation::geology

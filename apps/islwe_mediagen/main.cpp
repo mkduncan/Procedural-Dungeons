@@ -116,9 +116,19 @@ int main(int argc, char** argv) try {
                                   pbr.normal_rough_metal_rgba8.data());
         }
     }
+    {
+        const auto ice_pbr = media::materials::synthesize_glacial_ice_material(wk, 64u, 0u);
+        ++compiled_mats;
+        if (!out_dir.empty()) {
+            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / "glacial_ice_albedo.bmp", ice_pbr.width,
+                                  ice_pbr.height, ice_pbr.albedo_ao_rgba8.data());
+            (void)write_rgba8_bmp(std::filesystem::path(out_dir) / "glacial_ice_nrm.bmp", ice_pbr.width, ice_pbr.height,
+                                  ice_pbr.normal_rough_metal_rgba8.data());
+        }
+    }
 
     JsonValue j = JsonValue::object();
-    j["ok"] = (compiled_meshes == recipes.size() && compiled_mats == 12u && all_bones_ok);
+    j["ok"] = (compiled_meshes == recipes.size() && compiled_mats == 13u && all_bones_ok);
     j["subjects_compiled"] = static_cast<std::int64_t>(compiled_meshes);
     j["materials_compiled"] = static_cast<std::int64_t>(compiled_mats);
     j["total_vertices"] = static_cast<std::int64_t>(total_verts);

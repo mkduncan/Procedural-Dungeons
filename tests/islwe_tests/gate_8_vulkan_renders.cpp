@@ -1183,6 +1183,46 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         }
         CHECK_MSG(ice_b > ice_r && np_m > 0u, "mat.glacial_ice (mat_id=12) render must exhibit cyan-blue transmission");
         CHECK_MSG(ice_diff > 10'000u, "mat_id=12 glacial ice render must visually differ from mat_id=7 flowstone");
+
+        // 4. Synthesized mat.glacial_ice PBR texture upload & UV-mode live Vulkan render (5.2-R2c)
+        {
+            const auto ice_pbr = media::materials::synthesize_glacial_ice_material(derive_world_key(seed), 128u, 0u);
+            CHECK(vk.upload_pbr_textures(ice_pbr.width, ice_pbr.height, ice_pbr.albedo_ao_rgba8.data(),
+                                         ice_pbr.normal_rough_metal_rgba8.data())
+                      .ok());
+            render::RenderFrameDesc mf{};
+            mf.world_vertices = {
+                {-4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f},
+                {4.0f, -3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f},
+                {4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
+                {-4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
+            };
+            mf.world_indices = {0u, 1u, 2u, 0u, 2u, 3u};
+            mf.shadow_index_count = 6u;
+            const auto mp =
+                render::make_vulkan_perspective(1.0f, static_cast<float>(kW) / static_cast<float>(kH), 0.1f, 64.0f);
+            const auto mv = render::make_look_at(0.0f, 0.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+            mf.push.mvp = render::mul_mat4(mp, mv);
+            mf.push.camera_pos_mode = {0.0f, 0.0f, 3.2f, 0.0f};
+            mf.push.light_pos_radius = {0.6f, 0.4f, 2.8f, 12.0f};
+            mf.push.fog_color_density = {0.005f, 0.008f, 0.012f, 0.015f};
+            mf.push.key_color_shade = {1.0f, 0.96f, 0.92f, 0.0f};
+            mf.lights.meta = {1.0f, 1.0f, -99.0f, 1.0f};
+            mf.lights.pos_rad[0] = {-0.8f, 0.3f, 2.4f, 10.0f};
+            mf.lights.col_int[0] = {0.85f, 0.92f, 1.00f, 2.5f};
+            mf.render_shadows = false;
+            CHECK(vk.render_frame(mf).ok());
+            const auto p_uv_ice = capture_dir / "mat_check_glacial_ice_pbr_uv.bmp";
+            CHECK(vk.capture_screenshot_bmp(p_uv_ice).ok());
+            const auto st_uv_ice = inspect_bmp_file(p_uv_ice, kW, kH);
+            std::filesystem::remove(p_uv_ice, ec);
+            double uv_r = 0.0, uv_b = 0.0;
+            for (std::size_t i = 0; i + 2u < st_uv_ice.rgb.size(); i += 3u) {
+                uv_r += static_cast<double>(st_uv_ice.rgb[i]);
+                uv_b += static_cast<double>(st_uv_ice.rgb[i + 2u]);
+            }
+            CHECK(st_uv_ice.valid_header && st_uv_ice.mean_luma > 8.0 && uv_b > uv_r);
+        }
         CHECK(vk.telemetry().validation_errors == 0u);
     }
 
