@@ -260,6 +260,19 @@ struct GlobalRegionCache {
     std::vector<GlobalRegionKey> lru;
 };
 
+struct GlobalDistrictKey {
+    WorldKey wk{};
+    DistrictCoord3D district{};
+    std::uint32_t profile_id{2u};
+    auto operator<=>(const GlobalDistrictKey&) const noexcept = default;
+};
+
+struct GlobalDistrictCache {
+    std::mutex mtx;
+    std::map<GlobalDistrictKey, std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>> map;
+    std::vector<GlobalDistrictKey> lru;
+};
+
 } // namespace
 
 std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
@@ -358,6 +371,8 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
 std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
 InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
                                                const generation::speleogenesis::RegionCaveNetwork& region_net) {
+    static GlobalDistrictCache g_dist_cache;
+
     const std::pair<DistrictCoord3D, std::uint32_t> key{district, region_net.profile_id};
     {
         std::lock_guard<std::mutex> lk(district_net_mtx_);
@@ -365,11 +380,42 @@ InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
             return it->second;
         }
     }
-    auto built = std::make_shared<const generation::speleogenesis::DistrictCaveNetwork>(
-        generation::speleogenesis::synthesize_district_network(world_key_, region_net, district));
+
+    const GlobalDistrictKey gk{world_key_, district, region_net.profile_id};
+    std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> shared_net;
+    {
+        std::lock_guard<std::mutex> glk(g_dist_cache.mtx);
+        if (auto git = g_dist_cache.map.find(gk); git != g_dist_cache.map.end()) {
+            shared_net = git->second;
+        }
+    }
+    if (!shared_net) {
+        auto candidate = std::make_shared<const generation::speleogenesis::DistrictCaveNetwork>(
+            generation::speleogenesis::synthesize_district_network(world_key_, region_net, district));
+        std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> global_retired;
+        {
+            std::lock_guard<std::mutex> glk(g_dist_cache.mtx);
+            if (auto git = g_dist_cache.map.find(gk); git != g_dist_cache.map.end()) {
+                shared_net = git->second;
+            } else {
+                shared_net = std::move(candidate);
+                g_dist_cache.map[gk] = shared_net;
+                g_dist_cache.lru.push_back(gk);
+                if (g_dist_cache.lru.size() > 32u) {
+                    const GlobalDistrictKey vic = g_dist_cache.lru.front();
+                    g_dist_cache.lru.erase(g_dist_cache.lru.begin());
+                    if (auto vit = g_dist_cache.map.find(vic); vit != g_dist_cache.map.end()) {
+                        global_retired = std::move(vit->second);
+                        g_dist_cache.map.erase(vit);
+                    }
+                }
+            }
+        }
+    }
+
     std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> retired;
     std::lock_guard<std::mutex> lk(district_net_mtx_);
-    auto [it, inserted] = district_net_cache_.emplace(key, std::move(built));
+    auto [it, inserted] = district_net_cache_.emplace(key, std::move(shared_net));
     if (inserted) {
         district_net_lru_.push_back(key);
         if (district_net_lru_.size() > 32u) {
@@ -1664,7 +1710,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             const ChunkPlan* plan{nullptr};
             math::CachedGradNoise3 local_relief_grad{};
             math::CachedValueNoise3 local_relief_val{};
-            ReliefAxisMemo relief_memo{};
+            ReliefAxisMemo relief_memo;
             bool relief_caches_ready{false};
             bool has_col{false};
             std::int64_t col_gx{0};
@@ -1675,6 +1721,19 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             std::uint64_t col_hz_mask{0ull};
             std::uint64_t col_rmp_mask{0ull};
             std::uint32_t col_sh_mask{0u};
+            std::uint8_t col_lobe_mask{0u};
+            double col_dx2{0.0};
+            double col_dz2{0.0};
+            double col_gx2{0.0};
+            double col_gz2{0.0};
+
+            LocalSpeleoSdfCtx(const WorldKey& wk, MacroCoord ms, Vec3Mm lorg, Vec3Mm moff,
+                              const ChunkEvalAccelerator::TaggedChamber& ch,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& hz,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& rmp,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& sh, const ChunkPlan* p) noexcept
+                : world_key(wk), macro_shift(ms), local_origin_mm(lorg), macro_off_mm(moff), local_ch(ch), local_hz(hz),
+                  local_rmp(rmp), local_sh(sh), plan(p) {}
 
             void ensure_col(std::int64_t gx, std::int64_t gz) noexcept {
                 if (has_col && gx == col_gx && gz == col_gz) return;
@@ -1684,6 +1743,23 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 col_lx = static_cast<double>(gx - local_origin_mm.x) * 0.001;
                 col_lz = static_cast<double>(gz - local_origin_mm.z) * 0.001;
                 col_y_fl = ChunkEvalAccelerator::eval_chamber_floor_precomp_d(local_ch, col_lx, col_lz);
+                if (local_ch.shell_kind == 0u && !local_ch.has_extra_lobes) {
+                    const double dx = (col_lx - local_ch.hub_lx) * local_ch.ell_irx;
+                    const double dz = (col_lz - local_ch.hub_lz) * local_ch.ell_irz;
+                    col_dx2 = dx * dx;
+                    col_dz2 = dz * dz;
+                    const double gxo = dx * local_ch.ell_irx;
+                    const double gzo = dz * local_ch.ell_irz;
+                    col_gx2 = gxo * gxo;
+                    col_gz2 = gzo * gzo;
+                    col_lobe_mask = 0u;
+                    for (std::uint8_t li = 0u; li < local_ch.num_lobes; ++li) {
+                        const auto& lb = local_ch.lobes[li];
+                        if (col_lx >= lb.bmin_x && col_lx <= lb.bmax_x && col_lz >= lb.bmin_z && col_lz <= lb.bmax_z) {
+                            col_lobe_mask |= static_cast<std::uint8_t>(1u << li);
+                        }
+                    }
+                }
                 col_hz_mask = 0ull;
                 if (local_hz.size() <= 64u) {
                     for (std::size_t i = 0; i < local_hz.size(); ++i) {
@@ -1718,7 +1794,48 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 const double lx = col_lx;
                 const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
                 const double lz = col_lz;
-                double d_ch = -ChunkEvalAccelerator::eval_chamber_shell_precomp_d(local_ch, lx, ly, lz);
+                double d_ch = 0.0;
+                if (local_ch.shell_kind == 0u && !local_ch.has_extra_lobes) {
+                    const double dy = (ly - local_ch.hub_ly) * local_ch.ell_iry;
+                    const double k0 = math::fast_sqrt_d((col_dx2 + dy * dy) + col_dz2);
+                    double d_shell = -local_ch.ell_min_r;
+                    if (k0 >= 1e-9) {
+                        const double gy = dy * local_ch.ell_iry;
+                        const double k1 = std::max(math::fast_sqrt_d((col_gx2 + gy * gy) + col_gz2), 1e-9);
+                        d_shell = k0 * (k0 - 1.0) / k1;
+                    }
+                    for (std::uint8_t lm = col_lobe_mask; lm != 0u; lm &= static_cast<std::uint8_t>(lm - 1u)) {
+                        const auto& lb = local_ch.lobes[static_cast<std::uint8_t>(std::countr_zero(lm))];
+                        if (ly < lb.bmin_y || ly > lb.bmax_y) continue;
+                        const double dl =
+                            eval_ellipsoid_precomp_d(lx, ly, lz, lb.cx, lb.cy, lb.cz, lb.irx, lb.iry, lb.irz, lb.min_r);
+                        d_shell = smin_pos_d(d_shell, dl, 2.2);
+                    }
+                    if (local_ch.has_secret_vault) {
+                        const double sv_qx = math::fast_fabs_d(lx - local_ch.sv_lx) - local_ch.sv_r;
+                        if (sv_qx < d_shell) {
+                            const double sv_qy = math::fast_fabs_d(ly - local_ch.sv_ly) - 1.95;
+                            if (sv_qy < d_shell) {
+                                const double sv_qz = math::fast_fabs_d(lz - local_ch.sv_lz) - local_ch.sv_r;
+                                if (sv_qz < d_shell) {
+                                    const double qmax = std::max({sv_qx, sv_qy, sv_qz});
+                                    double d_sv = qmax;
+                                    if (qmax == 0.0) {
+                                        d_sv = 0.0;
+                                    } else if (qmax > 0.0) {
+                                        const double ox = std::max(sv_qx, 0.0), oy = std::max(sv_qy, 0.0),
+                                                     oz = std::max(sv_qz, 0.0);
+                                        d_sv = math::fast_sqrt_d(ox * ox + oy * oy + oz * oz);
+                                    }
+                                    d_shell = std::min(d_shell, d_sv);
+                                }
+                            }
+                        }
+                    }
+                    d_ch = -d_shell;
+                } else {
+                    d_ch = -ChunkEvalAccelerator::eval_chamber_shell_precomp_d(local_ch, lx, ly, lz);
+                }
                 const double d_fl = ly - col_y_fl;
                 double local_damp = 1.0;
                 if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
@@ -1800,10 +1917,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 if (d_field >= -2.4 && d_field <= 3.2) {
                     if (!relief_caches_ready) {
                         const std::int64_t y_min_l = std::clamp<std::int64_t>(
-                            static_cast<std::int64_t>(std::floor((plan->floor_ly - 2.5f) * 1000.0f)), 0LL,
+                            math::fast_floor_i64(static_cast<double>(plan->floor_ly - 2.5f) * 1000.0), 0LL,
                             kChunkExtentMm - 4'000LL);
                         const std::int64_t y_max_l = std::clamp<std::int64_t>(
-                            static_cast<std::int64_t>(std::ceil((plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0f)),
+                            math::fast_ceil_i64(static_cast<double>(plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0),
                             y_min_l + 4'000LL, kChunkExtentMm);
                         const AabbMm grad_dom_w_mm{Vec3Mm{local_origin_mm.x + macro_off_mm.x + 3'500LL,
                                                           local_origin_mm.y + macro_off_mm.y + y_min_l,
@@ -1823,15 +1940,15 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                                                     g_mm, plan->primary_mat_id, relief_memo) *
                                local_damp;
                 }
-                return static_cast<std::int64_t>(std::llround(d_field * 1000.0));
+                return math::fast_llround_i64(d_field * 1000.0);
             }
 
             static std::int64_t eval(void* ctx, Vec3Mm g_mm) {
                 return static_cast<LocalSpeleoSdfCtx*>(ctx)->eval_pt(g_mm);
             }
         };
-        LocalSpeleoSdfCtx sdf_ctx{world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch,
-                                  local_hz,   local_rmp,    local_sh,        plan.get()};
+        LocalSpeleoSdfCtx sdf_ctx(world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch, local_hz,
+                                  local_rmp, local_sh, plan.get());
 
         generation::speleogenesis::SpeleothemGrowthContext gctx{};
         const auto& rock = generation::geology::rock_unit_by_id(plan->geo.rock_id);
@@ -1844,9 +1961,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         gctx.temperature_mK = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave)
                                   ? std::min<std::int32_t>(plan->geo.temperature_mK, 268'150)
                                   : plan->geo.temperature_mK;
-        const float wind_spd =
-            std::sqrt(plan->wind_vx * plan->wind_vx + plan->wind_vy * plan->wind_vy + plan->wind_vz * plan->wind_vz);
-        const std::int32_t raw_draft_mm_s = static_cast<std::int32_t>(std::llround(wind_spd * 1000.0f));
+        const float wind_spd = math::fast_sqrt_f(plan->wind_vx * plan->wind_vx + plan->wind_vy * plan->wind_vy +
+                                                 plan->wind_vz * plan->wind_vz);
+        const std::int32_t raw_draft_mm_s =
+            static_cast<std::int32_t>(math::fast_llround_i64(static_cast<double>(wind_spd) * 1000.0));
         const int portal_cnt =
             (plan->portal_n ? 1 : 0) + (plan->portal_s ? 1 : 0) + (plan->portal_e ? 1 : 0) + (plan->portal_w ? 1 : 0);
         const bool sheltered = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave) ||
@@ -1859,12 +1977,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                  plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit;
         gctx.walk_clearance_mm = 1'600;
         for (const SdfCapsule3f& hc : plan->horiz_capsules) {
-            const Vec3Mm a_mm{local_origin_mm.x + static_cast<std::int64_t>(std::llround(hc.ax * 1000.0f)),
-                              local_origin_mm.y + static_cast<std::int64_t>(std::llround(hc.ay * 1000.0f)),
-                              local_origin_mm.z + static_cast<std::int64_t>(std::llround(hc.az * 1000.0f))};
-            const Vec3Mm b_mm{local_origin_mm.x + static_cast<std::int64_t>(std::llround(hc.bx * 1000.0f)),
-                              local_origin_mm.y + static_cast<std::int64_t>(std::llround(hc.by * 1000.0f)),
-                              local_origin_mm.z + static_cast<std::int64_t>(std::llround(hc.bz * 1000.0f))};
+            const Vec3Mm a_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(hc.ax) * 1000.0),
+                              local_origin_mm.y + math::fast_llround_i64(static_cast<double>(hc.ay) * 1000.0),
+                              local_origin_mm.z + math::fast_llround_i64(static_cast<double>(hc.az) * 1000.0)};
+            const Vec3Mm b_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(hc.bx) * 1000.0),
+                              local_origin_mm.y + math::fast_llround_i64(static_cast<double>(hc.by) * 1000.0),
+                              local_origin_mm.z + math::fast_llround_i64(static_cast<double>(hc.bz) * 1000.0)};
             gctx.walk_corridor_segments_mm.emplace_back(a_mm, b_mm);
         }
 

@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Performance (`v3.2.1` — PR #47)
+- **Hardware Inline Math, 1D-Line Noise Memoization & Sign-Only Edge Bisection (`libs/L1_math`, `libs/L2_geometry`, `libs/L8_runtime`, PR #47):** Added bit-identical hardware-inlined `fast_sqrt_d`/`fast_sqrt_f`/`fast_fabs_d`/`fast_fabs_f`/`fast_floor_i64`/`fast_ceil_i64`/`fast_llround_i64` helpers in `fixed_point.hpp`, 1D-line invariant factorization in `GradNoise3AxisMemo` (`eval_grad_noise3_memo`) & `noise.hpp`, `eval_mm_sign_no_edits` sign-only bisection with exact-endpoint backfill in `infinite_world_meshing.cpp`, and streamlined `prune_box_masks` / `SurfaceNets` fast paths with **0/70 golden hash changes**.
+
 ### Performance (`v3.2.1` — PR #46)
 - **Domain-Cached Noise, SurfaceNets Block Evaluation & 3-Level Brick Certification (`libs/L1_math`, `libs/L2_geometry`, `libs/L4_generation`, `libs/L8_runtime`, PR #46):** Added bit-identical domain-cached `CachedGradNoise3` and `CachedValueNoise3` (`sample_memo`/`sample_lazy_memo` + `GradNoise3AxisMemo`/`ValueNoise3CellMemo`), batched `SurfaceEvalBlockRawFn` (`eval_block_no_edits`) and inline `SurfaceBisectEdgeRawFn` (`bisect_edge_no_edits` + `eval_mm_fast_no_edits`) across `SurfaceNets`, 3-level `8192 mm` -> `4096 mm` -> `2048 mm` octree short-circuiting in `SparseChunkVolume::certify_bricks_interval_hierarchical`, raw `SpeleothemSdfRawFn` callback + lazy relief cache for speleogenesis, and `CellMasks::ch_hits_damp` pre-filtering with **0/70 golden hash changes**.
 
