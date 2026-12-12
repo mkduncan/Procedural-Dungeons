@@ -4903,6 +4903,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             std::size_t max_found_gates = 0u;
             bool saw_multi_gate_seed = false;
             bool saw_water_seed = false;
+            bool saw_lever = false;
+            bool saw_emblem = false;
             for (int si = 0; si < 16; ++si) {
                 const auto lwk = derive_world_key(seed128_from_u64(43020ull + static_cast<std::uint64_t>(si), 5ull));
                 auto dp = generate_dungeon(lwk, ChunkCoord3D{si, -2, si}, large_env, world::CultureId::Wardens, 4u);
@@ -4921,15 +4923,20 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     CHECK(dp.lock_plan.sluice_wheel_room != dp.secret_vault_room);
                 }
                 for (const auto& lkp : dp.lock_plan.placements) {
+                    if (lkp.mechanism == GateMechanismKind::CounterweightLever) saw_lever = true;
+                    if (lkp.mechanism == GateMechanismKind::KeyRingEmblem) saw_emblem = true;
                     CHECK(lkp.gate_bit < 4u && lkp.placed_in_room != dp.secret_vault_room &&
                           lkp.placed_in_room != dp.sanctum_room);
                 }
             }
-            CHECK(saw_multi_gate_seed && max_found_gates >= 3u && saw_water_seed);
+            CHECK(saw_multi_gate_seed && max_found_gates >= 3u && saw_water_seed && saw_lever && saw_emblem);
 
             const auto dp_cap1 = generate_dungeon(dwk, ChunkCoord3D{0, -2, 0}, large_env, world::CultureId::Delver, 1u);
             CHECK(dp_cap1.max_gate_count == 1u && dp_cap1.lock_plan.placements.size() <= 1u &&
                   dp_cap1.verified_no_softlock);
+            const auto dp_cap7 = generate_dungeon(dwk, ChunkCoord3D{1, -2, 1}, large_env, world::CultureId::Delver, 7u);
+            CHECK(dp_cap7.max_gate_count == 4u && dp_cap7.lock_plan.placements.size() <= 4u &&
+                  dp_cap7.verified_no_softlock);
         }
 
         // 4.30(c) 10.2-R3: Trap builder provenance/age/decay/35 mm telegraph & good.climb_piton guard
@@ -4996,10 +5003,12 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     if (cp && cp->archetype == runtime::ChunkArchetype::AncientDungeon && cp->has_dungeon_plan &&
                         cp->dungeon_plan.rooms.size() >= 8u && !cp->dungeon_plan.lock_plan.placements.empty()) {
                         bool has_emblem = false;
+                        bool has_lever = false;
                         for (const auto& lkp : cp->dungeon_plan.lock_plan.placements) {
                             if (lkp.mechanism == GateMechanismKind::KeyRingEmblem) has_emblem = true;
+                            if (lkp.mechanism == GateMechanismKind::CounterweightLever) has_lever = true;
                         }
-                        if (has_emblem) {
+                        if (has_emblem && has_lever) {
                             dc = ChunkCoord3D{dx, 0, dz};
                             dp_rt = cp;
                         }
@@ -5031,22 +5040,72 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(void_rooms_past6 >= 1);
 
                 Vec3Mm emb_pos{};
+                std::uint8_t emb_subtype = 0u;
                 bool found_emb = false;
+                Vec3Mm lev_pos{};
+                std::uint8_t lev_subtype = 0u;
+                bool found_lev = false;
                 for (const auto& e : dng_st.snapshot_entities()) {
-                    if (e.active && e.home_chunk == dc && e.kind == runtime::InteractiveKind::CollectibleArtifact &&
-                        e.id.hi == 0xD0C0ull) {
+                    if (!e.active || !(e.home_chunk == dc)) continue;
+                    if (!found_emb && e.kind == runtime::InteractiveKind::CollectibleArtifact && e.id.hi == 0xD0C0ull) {
                         emb_pos = e.pos_mm;
+                        emb_subtype = e.subtype;
                         found_emb = true;
-                        break;
+                    } else if (!found_lev && e.kind == runtime::InteractiveKind::PortcullisLever &&
+                               e.id.hi == 0xC0C0ull) {
+                        lev_pos = e.pos_mm;
+                        lev_subtype = e.subtype;
+                        found_lev = true;
                     }
                 }
-                CHECK(found_emb && dng_st.dungeon_unlocked_gate_mask(dc) == 0u);
+                CHECK(found_emb && found_lev && dng_st.dungeon_unlocked_gate_mask(dc) == 0u);
                 const float ex = static_cast<float>(emb_pos.x - dc.x * kChunkExtentMm) * 0.001f;
                 const float ey = static_cast<float>(emb_pos.y - dc.y * kChunkExtentMm) * 0.001f;
                 const float ez = static_cast<float>(emb_pos.z - dc.z * kChunkExtentMm) * 0.001f;
                 runtime::FpsControllerState pctrl{};
                 const auto r_emb = dng_st.try_interact(ex, ey + 0.8f, ez - 0.8f, 0.0f, -0.5f, 0.86f, &pctrl);
-                CHECK(r_emb.item_collected && r_emb.gate_toggled && dng_st.dungeon_unlocked_gate_mask(dc) != 0u);
+                const std::uint8_t emb_bit = static_cast<std::uint8_t>(1u << (emb_subtype & 3u));
+                CHECK(r_emb.item_collected && r_emb.gate_toggled &&
+                      (dng_st.dungeon_unlocked_gate_mask(dc) & emb_bit) == emb_bit);
+
+                const float lx = static_cast<float>(lev_pos.x - dc.x * kChunkExtentMm) * 0.001f;
+                const float ly = static_cast<float>(lev_pos.y - dc.y * kChunkExtentMm) * 0.001f;
+                const float lz = static_cast<float>(lev_pos.z - dc.z * kChunkExtentMm) * 0.001f;
+                const auto r_lev = dng_st.try_interact(lx, ly + 1.0f, lz - 0.9f, 0.0f, -0.4f, 0.9f, &pctrl);
+                const std::uint8_t lev_bit = static_cast<std::uint8_t>(1u << (lev_subtype & 3u));
+                CHECK(r_lev.gate_toggled && (dng_st.dungeon_unlocked_gate_mask(dc) & lev_bit) == lev_bit);
+
+                // Also verify runtime HydraulicSluiceWheel spawn on an AncientDungeon chunk with has_water_puzzle
+                ChunkCoord3D wc = dc;
+                std::shared_ptr<const runtime::ChunkPlan> wp_rt =
+                    dp_rt->dungeon_plan.lock_plan.has_water_puzzle ? dp_rt : nullptr;
+                for (std::int64_t dz = -10; dz <= 10 && !wp_rt; ++dz) {
+                    for (std::int64_t dx = -10; dx <= 10 && !wp_rt; ++dx) {
+                        const auto cp = dng_st.ensure_plan(dx, 0, dz);
+                        if (cp && cp->archetype == runtime::ChunkArchetype::AncientDungeon && cp->has_dungeon_plan &&
+                            cp->dungeon_plan.lock_plan.has_water_puzzle) {
+                            wc = ChunkCoord3D{dx, 0, dz};
+                            wp_rt = cp;
+                        }
+                    }
+                }
+                CHECK(wp_rt != nullptr);
+                if (wp_rt) {
+                    if (!(wc == dc)) {
+                        float wpx = wp_rt->hub_lx, wpy = wp_rt->floor_ly + 1.0f, wpz = wp_rt->hub_lz;
+                        dng_st.teleport_to_chunk(wc.x, wc.y, wc.z, wpx, wpy, wpz, false);
+                        dng_st.flush_streaming();
+                    }
+                    bool found_sluice = false;
+                    for (const auto& e : dng_st.snapshot_entities()) {
+                        if (e.active && e.home_chunk == wc && e.kind == runtime::InteractiveKind::SluiceWheel &&
+                            e.id.hi == 0xC0D0ull) {
+                            found_sluice = true;
+                            break;
+                        }
+                    }
+                    CHECK(found_sluice);
+                }
             }
         }
     }
