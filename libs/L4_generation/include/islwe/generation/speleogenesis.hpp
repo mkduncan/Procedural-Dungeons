@@ -423,10 +423,18 @@ struct SpeleothemGrowthContext {
                                                        std::int32_t hydrological_age_kyr, bool ice_freeze_drip,
                                                        std::int32_t temperature_mK) noexcept;
 
+using SpeleothemSdfRawFn = std::int64_t (*)(void* ctx, Vec3Mm global_mm);
+
 // Generates grounded speleothems by ray-marching + bisection to D = 0 and verifying solid overburden (§6.3)
 [[nodiscard]] std::vector<SpeleothemInstance>
 generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
                      const CaveSample& cave_sample, const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn,
                      const SpeleothemGrowthContext* growth_ctx = nullptr);
+
+[[nodiscard]] std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk,
+                                                                   Vec3Mm chunk_origin_mm,
+                                                                   const CaveSample& cave_sample,
+                                                                   SpeleothemSdfRawFn sdf_mm_fn, void* sdf_ctx,
+                                                                   const SpeleothemGrowthContext* growth_ctx = nullptr);
 
 } // namespace islwe::generation::speleogenesis

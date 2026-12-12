@@ -1652,86 +1652,186 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         for (const SdfCapsule3f& sh : plan->vertical_shafts) {
             local_sh.push_back(ChunkEvalAccelerator::make_tagged_capsule(key, sh, AabbMm{}, plan->primary_mat_id));
         }
-        math::CachedGradNoise3 local_relief_grad{};
-        math::CachedValueNoise3 local_relief_val{};
-        bool relief_caches_ready = false;
-        auto local_sdf_mm = [&](Vec3Mm g_mm) -> std::int64_t {
-            const double lx = static_cast<double>(g_mm.x - local_origin_mm.x) * 0.001;
-            const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
-            const double lz = static_cast<double>(g_mm.z - local_origin_mm.z) * 0.001;
-            double d_ch = -ChunkEvalAccelerator::eval_chamber_shell_precomp_d(local_ch, lx, ly, lz);
-            const double d_fl = ly - ChunkEvalAccelerator::eval_chamber_floor_precomp_d(local_ch, lx, lz);
-            double local_damp = 1.0;
-            if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
-                local_damp = 0.22;
-            }
-            d_ch = std::min(d_ch, d_fl);
-            double d_field = smax_d(-16.384, d_ch, 1.25);
-            for (const auto& tc : local_hz) {
-                if (!ChunkEvalAccelerator::capsule_aabb_contains(tc, lx, ly, lz)) continue;
-                const double need = tc.has_floor ? std::min(d_field - 1.15, -1.2) : (d_field - 1.15);
-                double hp = 0.0;
-                double dc = 0.0;
-                if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, hp, dc)) continue;
-                if (tc.has_floor) {
-                    const double cfl_d = ly - (tc.floor_a + (tc.floor_b - tc.floor_a) * hp);
-                    if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
-                    dc = std::min(dc, cfl_d);
+        struct LocalSpeleoSdfCtx {
+            const WorldKey& world_key;
+            MacroCoord macro_shift{};
+            Vec3Mm local_origin_mm{};
+            Vec3Mm macro_off_mm{};
+            const ChunkEvalAccelerator::TaggedChamber& local_ch;
+            const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_hz;
+            const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_rmp;
+            const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_sh;
+            const ChunkPlan* plan{nullptr};
+            math::CachedGradNoise3 local_relief_grad{};
+            math::CachedValueNoise3 local_relief_val{};
+            ReliefAxisMemo relief_memo{};
+            bool relief_caches_ready{false};
+            bool has_col{false};
+            std::int64_t col_gx{0};
+            std::int64_t col_gz{0};
+            double col_lx{0.0};
+            double col_lz{0.0};
+            double col_y_fl{0.0};
+            std::uint64_t col_hz_mask{0ull};
+            std::uint64_t col_rmp_mask{0ull};
+            std::uint32_t col_sh_mask{0u};
+
+            void ensure_col(std::int64_t gx, std::int64_t gz) noexcept {
+                if (has_col && gx == col_gx && gz == col_gz) return;
+                has_col = true;
+                col_gx = gx;
+                col_gz = gz;
+                col_lx = static_cast<double>(gx - local_origin_mm.x) * 0.001;
+                col_lz = static_cast<double>(gz - local_origin_mm.z) * 0.001;
+                col_y_fl = ChunkEvalAccelerator::eval_chamber_floor_precomp_d(local_ch, col_lx, col_lz);
+                col_hz_mask = 0ull;
+                if (local_hz.size() <= 64u) {
+                    for (std::size_t i = 0; i < local_hz.size(); ++i) {
+                        const auto& tc = local_hz[i];
+                        if (col_lx >= tc.bmin_x && col_lx <= tc.bmax_x && col_lz >= tc.bmin_z && col_lz <= tc.bmax_z) {
+                            col_hz_mask |= (1ull << i);
+                        }
+                    }
                 }
-                d_field = smax_d(d_field, dc, 1.15);
-            }
-            for (const auto& tr : local_rmp) {
-                if (!ChunkEvalAccelerator::capsule_aabb_contains(tr, lx, ly, lz)) continue;
-                const double need = tr.has_floor ? std::min(d_field - 0.50, -1.2) : (d_field - 0.50);
-                double hp = 0.0;
-                double dr = 0.0;
-                if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, hp, dr)) continue;
-                if (tr.has_floor) {
-                    const double rfl_d = ly - (tr.floor_a + (tr.floor_b - tr.floor_a) * hp);
-                    if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
-                    dr = std::min(dr, rfl_d);
+                col_rmp_mask = 0ull;
+                if (local_rmp.size() <= 64u) {
+                    for (std::size_t i = 0; i < local_rmp.size(); ++i) {
+                        const auto& tr = local_rmp[i];
+                        if (col_lx >= tr.bmin_x && col_lx <= tr.bmax_x && col_lz >= tr.bmin_z && col_lz <= tr.bmax_z) {
+                            col_rmp_mask |= (1ull << i);
+                        }
+                    }
                 }
-                d_field = smax_d(d_field, dr, 0.50);
-            }
-            for (const auto& ts : local_sh) {
-                if (!ChunkEvalAccelerator::capsule_aabb_contains(ts, lx, ly, lz)) continue;
-                double hp = 0.0;
-                double ds = 0.0;
-                if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_field - 0.85, hp, ds))
-                    continue;
-                d_field = smax_d(d_field, ds, 0.85);
-            }
-            if (plan->mega_vault.active) {
-                d_field = std::max(d_field, ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(plan->mega_vault, g_mm));
-            }
-            if (d_field >= -2.4 && d_field <= 3.2) {
-                if (!relief_caches_ready) {
-                    const std::int64_t y_min_l = std::clamp<std::int64_t>(
-                        static_cast<std::int64_t>(std::floor((plan->floor_ly - 2.5f) * 1000.0f)), 0LL,
-                        kChunkExtentMm - 4'000LL);
-                    const std::int64_t y_max_l = std::clamp<std::int64_t>(
-                        static_cast<std::int64_t>(std::ceil((plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0f)),
-                        y_min_l + 4'000LL, kChunkExtentMm);
-                    const AabbMm grad_dom_w_mm{Vec3Mm{local_origin_mm.x + macro_off_mm.x + 3'500LL,
-                                                      local_origin_mm.y + macro_off_mm.y + y_min_l,
-                                                      local_origin_mm.z + macro_off_mm.z + 3'500LL},
-                                               Vec3Mm{local_origin_mm.x + macro_off_mm.x + 29'268LL,
-                                                      local_origin_mm.y + macro_off_mm.y + y_max_l,
-                                                      local_origin_mm.z + macro_off_mm.z + 29'268LL}};
-                    local_relief_grad.build(world_key_, 101u, 7142LL, grad_dom_w_mm);
-                    const AabbMm val_dom_w_mm{Vec3Mm{grad_dom_w_mm.min.x - 4400LL, grad_dom_w_mm.min.y - 1800LL,
-                                                     grad_dom_w_mm.min.z - 4400LL},
-                                              Vec3Mm{grad_dom_w_mm.max.x + 4400LL, grad_dom_w_mm.max.y + 1800LL,
-                                                     grad_dom_w_mm.max.z + 4400LL}};
-                    local_relief_val.build(world_key_, 202u, 3226LL, val_dom_w_mm);
-                    relief_caches_ready = true;
+                col_sh_mask = 0u;
+                if (local_sh.size() <= 32u) {
+                    for (std::size_t i = 0; i < local_sh.size(); ++i) {
+                        const auto& ts = local_sh[i];
+                        if (col_lx >= ts.bmin_x && col_lx <= ts.bmax_x && col_lz >= ts.bmin_z && col_lz <= ts.bmax_z) {
+                            col_sh_mask |= (1u << i);
+                        }
+                    }
                 }
-                d_field -= rock_geological_relief_cached_m_d(local_relief_grad, local_relief_val, macro_shift_, g_mm,
-                                                             plan->primary_mat_id) *
-                           local_damp;
             }
-            return static_cast<std::int64_t>(std::llround(d_field * 1000.0));
+
+            std::int64_t eval_pt(Vec3Mm g_mm) noexcept {
+                ensure_col(g_mm.x, g_mm.z);
+                const double lx = col_lx;
+                const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
+                const double lz = col_lz;
+                double d_ch = -ChunkEvalAccelerator::eval_chamber_shell_precomp_d(local_ch, lx, ly, lz);
+                const double d_fl = ly - col_y_fl;
+                double local_damp = 1.0;
+                if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+                    local_damp = 0.22;
+                }
+                d_ch = std::min(d_ch, d_fl);
+                double d_field = smax_pos_d(-16.384, d_ch, 1.25);
+
+                auto eval_hz = [&](const ChunkEvalAccelerator::TaggedCapsule& tc) noexcept {
+                    const bool can_damp = tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
+                    const double need = can_damp ? std::min(d_field - 1.15, -1.2) : (d_field - 1.15);
+                    double hp = 0.0;
+                    double dc = 0.0;
+                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, hp, dc)) return;
+                    if (tc.has_floor) {
+                        const double cfl_d = ly - (tc.floor_a + (tc.floor_b - tc.floor_a) * hp);
+                        if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
+                        dc = std::min(dc, cfl_d);
+                    }
+                    d_field = smax_pos_d(d_field, dc, 1.15);
+                };
+                if (local_hz.size() <= 64u) {
+                    for (std::uint64_t m = col_hz_mask; m != 0ull; m &= (m - 1ull)) {
+                        const auto& tc = local_hz[static_cast<std::size_t>(std::countr_zero(m))];
+                        if (ly >= tc.bmin_y && ly <= tc.bmax_y) eval_hz(tc);
+                    }
+                } else {
+                    for (const auto& tc : local_hz) {
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(tc, lx, ly, lz)) eval_hz(tc);
+                    }
+                }
+
+                auto eval_rmp = [&](const ChunkEvalAccelerator::TaggedCapsule& tr) noexcept {
+                    const bool can_damp = tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
+                    const double need = can_damp ? std::min(d_field - 0.50, -1.2) : (d_field - 0.50);
+                    double hp = 0.0;
+                    double dr = 0.0;
+                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, hp, dr)) return;
+                    if (tr.has_floor) {
+                        const double rfl_d = ly - (tr.floor_a + (tr.floor_b - tr.floor_a) * hp);
+                        if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
+                        dr = std::min(dr, rfl_d);
+                    }
+                    d_field = smax_050_d(d_field, dr);
+                };
+                if (local_rmp.size() <= 64u) {
+                    for (std::uint64_t m = col_rmp_mask; m != 0ull; m &= (m - 1ull)) {
+                        const auto& tr = local_rmp[static_cast<std::size_t>(std::countr_zero(m))];
+                        if (ly >= tr.bmin_y && ly <= tr.bmax_y) eval_rmp(tr);
+                    }
+                } else {
+                    for (const auto& tr : local_rmp) {
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(tr, lx, ly, lz)) eval_rmp(tr);
+                    }
+                }
+
+                auto eval_sh = [&](const ChunkEvalAccelerator::TaggedCapsule& ts) noexcept {
+                    double hp = 0.0;
+                    double ds = 0.0;
+                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_field - 0.85, hp, ds))
+                        return;
+                    d_field = smax_pos_d(d_field, ds, 0.85);
+                };
+                if (local_sh.size() <= 32u) {
+                    for (std::uint32_t m = col_sh_mask; m != 0u; m &= (m - 1u)) {
+                        const auto& ts = local_sh[static_cast<std::size_t>(std::countr_zero(m))];
+                        if (ly >= ts.bmin_y && ly <= ts.bmax_y) eval_sh(ts);
+                    }
+                } else {
+                    for (const auto& ts : local_sh) {
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(ts, lx, ly, lz)) eval_sh(ts);
+                    }
+                }
+
+                if (plan->mega_vault.active) {
+                    d_field =
+                        std::max(d_field, ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(plan->mega_vault, g_mm));
+                }
+                if (d_field >= -2.4 && d_field <= 3.2) {
+                    if (!relief_caches_ready) {
+                        const std::int64_t y_min_l = std::clamp<std::int64_t>(
+                            static_cast<std::int64_t>(std::floor((plan->floor_ly - 2.5f) * 1000.0f)), 0LL,
+                            kChunkExtentMm - 4'000LL);
+                        const std::int64_t y_max_l = std::clamp<std::int64_t>(
+                            static_cast<std::int64_t>(std::ceil((plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0f)),
+                            y_min_l + 4'000LL, kChunkExtentMm);
+                        const AabbMm grad_dom_w_mm{Vec3Mm{local_origin_mm.x + macro_off_mm.x + 3'500LL,
+                                                          local_origin_mm.y + macro_off_mm.y + y_min_l,
+                                                          local_origin_mm.z + macro_off_mm.z + 3'500LL},
+                                                   Vec3Mm{local_origin_mm.x + macro_off_mm.x + 29'268LL,
+                                                          local_origin_mm.y + macro_off_mm.y + y_max_l,
+                                                          local_origin_mm.z + macro_off_mm.z + 29'268LL}};
+                        local_relief_grad.init_lazy(world_key, 101u, 7142LL, grad_dom_w_mm);
+                        const AabbMm val_dom_w_mm{Vec3Mm{grad_dom_w_mm.min.x - 4400LL, grad_dom_w_mm.min.y - 1800LL,
+                                                         grad_dom_w_mm.min.z - 4400LL},
+                                                  Vec3Mm{grad_dom_w_mm.max.x + 4400LL, grad_dom_w_mm.max.y + 1800LL,
+                                                         grad_dom_w_mm.max.z + 4400LL}};
+                        local_relief_val.init_lazy(world_key, 202u, 3226LL, val_dom_w_mm);
+                        relief_caches_ready = true;
+                    }
+                    d_field -= rock_geological_relief_lazy_memo_m_d(local_relief_grad, local_relief_val, macro_shift,
+                                                                    g_mm, plan->primary_mat_id, relief_memo) *
+                               local_damp;
+                }
+                return static_cast<std::int64_t>(std::llround(d_field * 1000.0));
+            }
+
+            static std::int64_t eval(void* ctx, Vec3Mm g_mm) {
+                return static_cast<LocalSpeleoSdfCtx*>(ctx)->eval_pt(g_mm);
+            }
         };
+        LocalSpeleoSdfCtx sdf_ctx{world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch,
+                                  local_hz,   local_rmp,    local_sh,        plan.get()};
 
         generation::speleogenesis::SpeleothemGrowthContext gctx{};
         const auto& rock = generation::geology::rock_unit_by_id(plan->geo.rock_id);
@@ -1772,8 +1872,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         if (plan->archetype == ChunkArchetype::SeleniteGeode) {
             speleo_cave.process = generation::speleogenesis::CaveProcess::EvaporiteGeode;
         }
-        const auto speleos = generation::speleogenesis::generate_speleothems(world_key_, key, local_origin_mm,
-                                                                             speleo_cave, local_sdf_mm, &gctx);
+        const auto speleos = generation::speleogenesis::generate_speleothems(
+            world_key_, key, local_origin_mm, speleo_cave, &LocalSpeleoSdfCtx::eval, &sdf_ctx, &gctx);
         for (const auto& sp : speleos) {
             const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
             const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;
