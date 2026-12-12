@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <queue>
 #include <set>
 
@@ -241,87 +242,160 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     const std::size_t n = plan.rooms.size();
     if (n == 0 || plan.entry_room >= n || plan.sanctum_room >= n) return false;
 
-    // State tuple: (room, gate_bitmask [0..15], water_drained [0..1])
-    constexpr int kMaxMask = 16;
-    const std::size_t total_states = n * kMaxMask * 2u;
-    auto encode = [n](std::uint32_t room, int mask, int drained) -> std::size_t {
-        return (static_cast<std::size_t>(drained) * kMaxMask + static_cast<std::size_t>(mask)) * n + room;
+    std::uint8_t max_bits = 0u;
+    std::vector<std::uint8_t> room_gate_bits(n, 0u);
+    for (const auto& p : plan.lock_plan.placements) {
+        if (p.placed_in_room < n && p.gate_bit < 4u) {
+            room_gate_bits[p.placed_in_room] |= static_cast<std::uint8_t>(1u << p.gate_bit);
+            max_bits = std::max<std::uint8_t>(max_bits, static_cast<std::uint8_t>(p.gate_bit + 1u));
+        }
+    }
+    for (const auto& e : plan.edges) {
+        if (!e.concealed_secret_wall && e.gated && e.gate_bit < 4u) {
+            max_bits = std::max<std::uint8_t>(max_bits, static_cast<std::uint8_t>(e.gate_bit + 1u));
+        }
+    }
+    const int mask_count = 1 << std::min<std::uint8_t>(max_bits, 4u);
+    const int drain_count = plan.lock_plan.has_water_puzzle ? 2 : 1;
+    const std::size_t total_states = n * static_cast<std::size_t>(mask_count) * static_cast<std::size_t>(drain_count);
+    auto encode = [n, mask_count](std::uint32_t room, int mask, int drained) -> std::size_t {
+        return (static_cast<std::size_t>(drained) * static_cast<std::size_t>(mask_count) +
+                static_cast<std::size_t>(mask)) *
+                   n +
+               room;
     };
 
-    // Build adjacency in state space
-    std::vector<std::vector<std::size_t>> adj(total_states);
-    for (std::uint32_t r = 0; r < n; ++r) {
-        for (int mask = 0; mask < kMaxMask; ++mask) {
-            for (int dr = 0; dr < 2; ++dr) {
-                const std::size_t s = encode(r, mask, dr);
-                // 1. Acquire any non-consumable emblem / toggle counterweight lever in room r
-                for (const auto& p : plan.lock_plan.placements) {
-                    if (p.placed_in_room == r && p.gate_bit < 4u) {
-                        const int next_mask = mask | (1 << p.gate_bit);
-                        if (next_mask != mask) adj[s].push_back(encode(r, next_mask, dr));
-                    }
-                }
-                // 2. Operate reversible hydraulic sluice wheel in sluice room
-                if (plan.lock_plan.has_water_puzzle && plan.lock_plan.sluice_wheel_room == r) {
-                    adj[s].push_back(encode(r, mask, 1 - dr));
-                }
-                // 3. Traverse open dungeon edges permitted by (mask, dr) — never cross concealed secret walls
-                for (const auto& e : plan.edges) {
-                    if (e.concealed_secret_wall) continue;
-                    const bool gate_ok = !e.gated || (e.gate_bit < 4u &&
-                                                      ((static_cast<std::uint32_t>(mask) & (1u << e.gate_bit)) != 0u));
-                    const bool water_ok = !e.requires_drained_water || (dr == 1);
-                    if (!gate_ok || !water_ok) continue;
-                    if (e.from == r) adj[s].push_back(encode(e.to, mask, dr));
-                    if (!e.one_way_shortcut && e.to == r) adj[s].push_back(encode(e.from, mask, dr));
-                }
-            }
+    struct GraphEdge {
+        std::uint32_t target{};
+        std::uint8_t gate_bit{};
+        bool gated{false};
+        bool requires_drained{false};
+    };
+    std::vector<std::uint32_t> fwd_cnt(n, 0u), rev_cnt(n, 0u);
+    for (const auto& e : plan.edges) {
+        if (e.concealed_secret_wall || e.from >= n || e.to >= n) continue;
+        if (e.gated && e.gate_bit >= 4u) continue;
+        ++fwd_cnt[e.from];
+        ++rev_cnt[e.to];
+        if (!e.one_way_shortcut) {
+            ++fwd_cnt[e.to];
+            ++rev_cnt[e.from];
+        }
+    }
+    std::vector<std::uint32_t> fwd_off(n + 1u, 0u), rev_off(n + 1u, 0u);
+    for (std::size_t i = 0; i < n; ++i) {
+        fwd_off[i + 1u] = fwd_off[i] + fwd_cnt[i];
+        rev_off[i + 1u] = rev_off[i] + rev_cnt[i];
+    }
+    std::vector<GraphEdge> fwd_edges(fwd_off[n]), rev_edges(rev_off[n]);
+    std::vector<std::uint32_t> fwd_cur = fwd_off, rev_cur = rev_off;
+    for (const auto& e : plan.edges) {
+        if (e.concealed_secret_wall || e.from >= n || e.to >= n) continue;
+        if (e.gated && e.gate_bit >= 4u) continue;
+        const std::uint8_t gbit = static_cast<std::uint8_t>(e.gate_bit);
+        fwd_edges[fwd_cur[e.from]++] = GraphEdge{e.to, gbit, e.gated, e.requires_drained_water};
+        rev_edges[rev_cur[e.to]++] = GraphEdge{e.from, gbit, e.gated, e.requires_drained_water};
+        if (!e.one_way_shortcut) {
+            fwd_edges[fwd_cur[e.to]++] = GraphEdge{e.from, gbit, e.gated, e.requires_drained_water};
+            rev_edges[rev_cur[e.from]++] = GraphEdge{e.to, gbit, e.gated, e.requires_drained_water};
         }
     }
 
     // Forward BFS from initial state (entry, 0, 0)
-    std::vector<bool> reachable(total_states, false);
-    std::queue<std::size_t> q;
+    std::vector<std::uint8_t> reachable(total_states, 0u);
+    std::vector<std::uint32_t> q;
+    q.reserve(total_states);
     const std::size_t start_state = encode(plan.entry_room, 0, 0);
-    reachable[start_state] = true;
-    q.push(start_state);
-    while (!q.empty()) {
-        const std::size_t u = q.front();
-        q.pop();
-        for (std::size_t v : adj[u]) {
-            if (!reachable[v]) {
-                reachable[v] = true;
-                q.push(v);
+    reachable[start_state] = 1u;
+    q.push_back(static_cast<std::uint32_t>(start_state));
+    const std::size_t stride_dr = n * static_cast<std::size_t>(mask_count);
+    for (std::size_t qi = 0u; qi < q.size(); ++qi) {
+        const std::size_t u = q[qi];
+        const int dr = static_cast<int>(u / stride_dr);
+        const std::size_t rem = u % stride_dr;
+        const int mask = static_cast<int>(rem / n);
+        const std::uint32_t r = static_cast<std::uint32_t>(rem % n);
+
+        // 1. Acquire any non-consumable emblem / toggle counterweight lever in room r
+        const std::uint8_t add_bits = static_cast<std::uint8_t>(room_gate_bits[r] & ~static_cast<std::uint8_t>(mask));
+        for (std::uint8_t bm = add_bits; bm != 0u; bm &= static_cast<std::uint8_t>(bm - 1u)) {
+            const int bit = std::countr_zero(bm);
+            const std::size_t ns = encode(r, mask | (1 << bit), dr);
+            if (reachable[ns] == 0u) {
+                reachable[ns] = 1u;
+                q.push_back(static_cast<std::uint32_t>(ns));
+            }
+        }
+        // 2. Operate reversible hydraulic sluice wheel in sluice room
+        if (plan.lock_plan.has_water_puzzle && plan.lock_plan.sluice_wheel_room == r) {
+            const std::size_t ns = encode(r, mask, 1 - dr);
+            if (reachable[ns] == 0u) {
+                reachable[ns] = 1u;
+                q.push_back(static_cast<std::uint32_t>(ns));
+            }
+        }
+        // 3. Traverse open dungeon edges permitted by (mask, dr)
+        const std::size_t dr_mask_base =
+            (static_cast<std::size_t>(dr) * static_cast<std::size_t>(mask_count) + static_cast<std::size_t>(mask)) * n;
+        for (std::uint32_t ei = fwd_off[r]; ei < fwd_off[r + 1u]; ++ei) {
+            const auto& ed = fwd_edges[ei];
+            if (ed.gated && ((mask & (1 << ed.gate_bit)) == 0)) continue;
+            if (ed.requires_drained && dr != 1) continue;
+            const std::size_t ns = dr_mask_base + ed.target;
+            if (reachable[ns] == 0u) {
+                reachable[ns] = 1u;
+                q.push_back(static_cast<std::uint32_t>(ns));
             }
         }
     }
 
-    // Build reverse graph to check that from EVERY reachable state, BOTH sanctum and entry remain reachable.
-    std::vector<std::vector<std::size_t>> radj(total_states);
-    for (std::size_t u = 0; u < total_states; ++u) {
-        for (std::size_t v : adj[u])
-            radj[v].push_back(u);
-    }
-
-    auto can_reach_room = [&](std::uint32_t target_room) -> std::vector<bool> {
-        std::vector<bool> can(total_states, false);
-        std::queue<std::size_t> rq;
-        for (int mask = 0; mask < kMaxMask; ++mask) {
-            for (int dr = 0; dr < 2; ++dr) {
+    auto can_reach_room = [&](std::uint32_t target_room) -> std::vector<std::uint8_t> {
+        std::vector<std::uint8_t> can(total_states, 0u);
+        q.clear();
+        for (int dr = 0; dr < drain_count; ++dr) {
+            for (int mask = 0; mask < mask_count; ++mask) {
                 const std::size_t ts = encode(target_room, mask, dr);
-                if (reachable[ts]) {
-                    can[ts] = true;
-                    rq.push(ts);
+                if (reachable[ts] != 0u) {
+                    can[ts] = 1u;
+                    q.push_back(static_cast<std::uint32_t>(ts));
                 }
             }
         }
-        while (!rq.empty()) {
-            const std::size_t u = rq.front();
-            rq.pop();
-            for (std::size_t p : radj[u]) {
-                if (!can[p]) {
-                    can[p] = true;
-                    rq.push(p);
+        for (std::size_t qi = 0u; qi < q.size(); ++qi) {
+            const std::size_t u = q[qi];
+            const int dr = static_cast<int>(u / stride_dr);
+            const std::size_t rem = u % stride_dr;
+            const int mask = static_cast<int>(rem / n);
+            const std::uint32_t r = static_cast<std::uint32_t>(rem % n);
+
+            const std::uint8_t clear_bits =
+                static_cast<std::uint8_t>(room_gate_bits[r] & static_cast<std::uint8_t>(mask));
+            for (std::uint8_t bm = clear_bits; bm != 0u; bm &= static_cast<std::uint8_t>(bm - 1u)) {
+                const int bit = std::countr_zero(bm);
+                const std::size_t ps = encode(r, mask & ~(1 << bit), dr);
+                if (reachable[ps] != 0u && can[ps] == 0u) {
+                    can[ps] = 1u;
+                    q.push_back(static_cast<std::uint32_t>(ps));
+                }
+            }
+            if (plan.lock_plan.has_water_puzzle && plan.lock_plan.sluice_wheel_room == r) {
+                const std::size_t ps = encode(r, mask, 1 - dr);
+                if (reachable[ps] != 0u && can[ps] == 0u) {
+                    can[ps] = 1u;
+                    q.push_back(static_cast<std::uint32_t>(ps));
+                }
+            }
+            const std::size_t dr_mask_base =
+                (static_cast<std::size_t>(dr) * static_cast<std::size_t>(mask_count) + static_cast<std::size_t>(mask)) *
+                n;
+            for (std::uint32_t ei = rev_off[r]; ei < rev_off[r + 1u]; ++ei) {
+                const auto& ed = rev_edges[ei];
+                if (ed.gated && ((mask & (1 << ed.gate_bit)) == 0)) continue;
+                if (ed.requires_drained && dr != 1) continue;
+                const std::size_t ps = dr_mask_base + ed.target;
+                if (reachable[ps] != 0u && can[ps] == 0u) {
+                    can[ps] = 1u;
+                    q.push_back(static_cast<std::uint32_t>(ps));
                 }
             }
         }
@@ -333,11 +407,11 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
 
     // Every reachable state MUST be able to reach both sanctum and exit (zero softlocks)
     for (std::size_t s = 0; s < total_states; ++s) {
-        if (reachable[s] && (!can_sanctum[s] || !can_exit[s])) {
+        if (reachable[s] != 0u && (can_sanctum[s] == 0u || can_exit[s] == 0u)) {
             return false;
         }
     }
-    return can_sanctum[start_state] && can_exit[start_state];
+    return (can_sanctum[start_state] != 0u) && (can_exit[start_state] != 0u);
 }
 
 DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds,
