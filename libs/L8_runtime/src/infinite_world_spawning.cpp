@@ -384,14 +384,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                                               float def_lz) -> std::array<float, 3> {
                 for (const auto& rm : plan.dungeon_plan.rooms) {
                     if (rm.id != rid) continue;
-                    const float rx = std::clamp(
-                        static_cast<float>((rm.bounds.min.x + rm.bounds.max.x) / 2 - c.x * kChunkExtentMm) * 0.001f,
-                        4.5f, kChunkM - 4.5f);
+                    const std::int64_t mid_x = (rm.bounds.min.x + rm.bounds.max.x) / 2;
+                    const std::int64_t mid_z = (rm.bounds.min.z + rm.bounds.max.z) / 2;
+                    const float rx =
+                        std::clamp(static_cast<float>(mid_x - c.x * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
                     const float ry = std::clamp(static_cast<float>(rm.bounds.min.y - c.y * kChunkExtentMm) * 0.001f,
                                                 2.6f, kChunkM - 6.0f);
-                    const float rz = std::clamp(
-                        static_cast<float>((rm.bounds.min.z + rm.bounds.max.z) / 2 - c.z * kChunkExtentMm) * 0.001f,
-                        4.5f, kChunkM - 4.5f);
+                    const float rz =
+                        std::clamp(static_cast<float>(mid_z - c.z * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
                     return {rx, ry, rz};
                 }
                 return {def_lx, def_ly, def_lz};
@@ -477,14 +477,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
                 tr2.speech_or_lore = std::string(world::culture_profile(rm.trap_builder_culture).name) + " (age " +
                                      std::to_string(rm.trap_age_years) +
                                      " yr): 35 mm bronze telegraph; crouch or disarm with good.climb_piton (E)!";
-                const float tx_l = std::clamp(
-                    static_cast<float>((rm.bounds.min.x + rm.bounds.max.x) / 2 - c.x * kChunkExtentMm) * 0.001f, 4.5f,
-                    kChunkM - 4.5f);
+                const std::int64_t mid_x = (rm.bounds.min.x + rm.bounds.max.x) / 2;
+                const std::int64_t mid_z = (rm.bounds.min.z + rm.bounds.max.z) / 2;
+                const float tx_l =
+                    std::clamp(static_cast<float>(mid_x - c.x * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
                 const float ty_l = std::clamp(static_cast<float>(rm.bounds.min.y - c.y * kChunkExtentMm) * 0.001f, 2.6f,
                                               kChunkM - 6.0f);
-                const float tz_l = std::clamp(
-                    static_cast<float>((rm.bounds.min.z + rm.bounds.max.z) / 2 - c.z * kChunkExtentMm) * 0.001f, 4.5f,
-                    kChunkM - 4.5f);
+                const float tz_l =
+                    std::clamp(static_cast<float>(mid_z - c.z * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
                 tr2.pos_mm = tr2.base_mm = chunk_local_f_to_mm(c, tx_l, ty_l, tz_l);
                 tr2.radius_mm = 620;
                 tr2.half_h_mm = 280;

@@ -5026,15 +5026,15 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 for (std::size_t ri = 6u; ri < dp_rt->dungeon_plan.rooms.size(); ++ri) {
                     const auto& rm = dp_rt->dungeon_plan.rooms[ri];
                     if (rm.id == dp_rt->dungeon_plan.secret_vault_room) continue;
-                    const float rx = std::clamp(
-                        static_cast<float>((rm.bounds.min.x + rm.bounds.max.x) / 2 - dc.x * kChunkExtentMm) * 0.001f,
-                        5.8f, kChunkExtentMm * 0.001f - 5.8f);
-                    const float ry = std::clamp(
-                        static_cast<float>((rm.bounds.min.y + rm.bounds.max.y) / 2 - dc.y * kChunkExtentMm) * 0.001f,
-                        4.2f, kChunkExtentMm * 0.001f - 4.2f);
-                    const float rz = std::clamp(
-                        static_cast<float>((rm.bounds.min.z + rm.bounds.max.z) / 2 - dc.z * kChunkExtentMm) * 0.001f,
-                        5.8f, kChunkExtentMm * 0.001f - 5.8f);
+                    const std::int64_t mid_x = (rm.bounds.min.x + rm.bounds.max.x) / 2;
+                    const std::int64_t mid_y = (rm.bounds.min.y + rm.bounds.max.y) / 2;
+                    const std::int64_t mid_z = (rm.bounds.min.z + rm.bounds.max.z) / 2;
+                    const float rx = std::clamp(static_cast<float>(mid_x - dc.x * kChunkExtentMm) * 0.001f, 5.8f,
+                                                kChunkExtentMm * 0.001f - 5.8f);
+                    const float ry = std::clamp(static_cast<float>(mid_y - dc.y * kChunkExtentMm) * 0.001f, 4.2f,
+                                                kChunkExtentMm * 0.001f - 4.2f);
+                    const float rz = std::clamp(static_cast<float>(mid_z - dc.z * kChunkExtentMm) * 0.001f, 5.8f,
+                                                kChunkExtentMm * 0.001f - 5.8f);
                     if (dng_st.eval_local_sdf(rx, ry, rz) > 0.05f) ++void_rooms_past6;
                 }
                 CHECK(void_rooms_past6 >= 1);
