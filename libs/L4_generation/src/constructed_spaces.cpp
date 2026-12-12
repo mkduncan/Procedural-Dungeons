@@ -1428,9 +1428,81 @@ MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, Chunk
     return out;
 }
 
+namespace {
+
+[[nodiscard]] constexpr std::array<std::int64_t, 3> district_footprint_mm(CityDistrictKind kind) noexcept {
+    // Enum-indexed footprints matching CityDistrictKind [0..7] (§10.3 / ALG-SETTLEMENT-GROWTH-v3)
+    static constexpr std::array<std::array<std::int64_t, 3>, 8> kDistrictSizes = {{
+        {4'800LL, 4'400LL, 4'400LL}, // 0: ResidentialTerraces
+        {5'200LL, 4'800LL, 4'800LL}, // 1: CommonsHall
+        {4'600LL, 4'600LL, 4'200LL}, // 2: HydraulicForge
+        {4'800LL, 3'600LL, 4'400LL}, // 3: MushroomFarms
+        {4'000LL, 4'200LL, 4'000LL}, // 4: CisternWaterworks
+        {4'400LL, 4'000LL, 4'400LL}, // 5: MarketQuay
+        {3'800LL, 5'200LL, 3'800LL}, // 6: WatchBastion
+        {4'200LL, 6'400LL, 4'200LL}, // 7: LiftHeadframe
+    }};
+    return kDistrictSizes[static_cast<std::size_t>(kind) % kDistrictSizes.size()];
+}
+
+[[nodiscard]] constexpr std::uint32_t district_motif_id(CityDistrictKind kind) noexcept {
+    // Repeatable MotifCatalog IDs (max_global_count == 0u, all_transforms_mask()) for each municipal function.
+    switch (kind) {
+    case CityDistrictKind::ResidentialTerraces:
+        return 105u;
+    case CityDistrictKind::CommonsHall:
+        return 102u;
+    case CityDistrictKind::HydraulicForge:
+        return 111u;
+    case CityDistrictKind::MushroomFarms:
+        return 113u;
+    case CityDistrictKind::CisternWaterworks:
+        return 110u;
+    case CityDistrictKind::MarketQuay:
+        return 112u;
+    case CityDistrictKind::WatchBastion:
+        return 104u;
+    case CityDistrictKind::LiftHeadframe:
+        return 101u;
+    }
+    return 102u;
+}
+
+[[nodiscard]] const MotifDefinition* find_motif_by_id(const std::vector<MotifDefinition>& catalog,
+                                                      std::uint32_t motif_id) noexcept {
+    for (const auto& def : catalog) {
+        if (def.id == motif_id) return &def;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] constexpr std::int32_t culture_district_affinity(world::CultureId culture,
+                                                               CityDistrictKind kind) noexcept {
+    const auto idx = static_cast<std::size_t>(kind) % 8u;
+    switch (culture) {
+    case world::CultureId::Delver: {
+        static constexpr std::array<std::int32_t, 8> kDelver = {5'000, 12'000, 18'000, 0, 3'000, 2'000, 8'000, 15'000};
+        return kDelver[idx];
+    }
+    case world::CultureId::Deepfolk: {
+        static constexpr std::array<std::int32_t, 8> kDeepfolk = {9'000,  6'000,  3'000, 15'000,
+                                                                  18'000, 12'000, 0,     1'000};
+        return kDeepfolk[idx];
+    }
+    case world::CultureId::Wardens: {
+        static constexpr std::array<std::int32_t, 8> kWardens = {12'000, 15'000, 3'000, 0, 9'000, 2'000, 18'000, 6'000};
+        return kWardens[idx];
+    }
+    }
+    return 0;
+}
+
+} // namespace
+
 CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, ChunkCoord3D chunk, Vec3Mm origin_mm,
                                   world::CultureId culture, world::SpatialAnchorChannel& anchors, std::uint32_t epochs,
-                                  bool has_river, std::int32_t river_width_mm, Vec3Mm river_dir_q16) {
+                                  bool has_river, std::int32_t river_width_mm, Vec3Mm river_dir_q16,
+                                  const SettlementGrowthContext* growth_ctx) {
     CityPlanV3 city{};
     city.culture = culture;
 
@@ -1449,39 +1521,79 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
     const Vec3Mm bridge_dir_q16{-river_dir_q16.z, 0, river_dir_q16.x};
     city.hydraulics = plan_hydraulic_works(world_key, chunk, has_river, river_width_mm, river_dir_q16, bridge_dir_q16);
 
-    // 1. Generate Bridson 2D surface placement candidates (k=30) inside cavern terrace footprint (no grid lock!)
-    constexpr std::int64_t kRMinMm = 6'400LL;
-    constexpr std::int64_t kFootHalfMm = 28'000LL;
-    const Vec3Mm center{origin_mm.x + 16'384LL, origin_mm.y + 10'600LL, origin_mm.z + 16'384LL};
+    // 1. Resolve 3D terraced cavernous envelope + substrate terracing
+    const bool has_custom_env = growth_ctx != nullptr &&
+                                growth_ctx->district_envelope_mm.max.x > growth_ctx->district_envelope_mm.min.x &&
+                                growth_ctx->district_envelope_mm.max.y > growth_ctx->district_envelope_mm.min.y &&
+                                growth_ctx->district_envelope_mm.max.z > growth_ctx->district_envelope_mm.min.z;
+    const AabbMm env =
+        has_custom_env
+            ? growth_ctx->district_envelope_mm
+            : AabbMm{
+                  Vec3Mm{origin_mm.x + 16'384LL - 28'000LL, origin_mm.y + 8'600LL, origin_mm.z + 16'384LL - 28'000LL},
+                  Vec3Mm{origin_mm.x + 16'384LL + 28'000LL, origin_mm.y + 19'800LL, origin_mm.z + 16'384LL + 28'000LL}};
+    city.district_envelope_mm = env;
+
+    const std::int64_t env_w = env.max.x - env.min.x;
+    const std::int64_t env_h = env.max.y - env.min.y;
+    const std::int64_t env_d = env.max.z - env.min.z;
+    const std::int64_t cx_env = (env.min.x + env.max.x) / 2LL;
+    const std::int64_t cz_env = (env.min.z + env.max.z) / 2LL;
+    const bool enable_terracing = (growth_ctx != nullptr) ? growth_ctx->enable_terracing : true;
+
+    auto terrace_y_mm = [&](std::int64_t x, std::int64_t z, std::int64_t height_mm) -> std::int64_t {
+        const std::int64_t max_y0 = std::max(env.min.y, env.max.y - height_mm);
+        if (!enable_terracing || env_h < 2'400LL || max_y0 <= env.min.y) return env.min.y;
+        const std::int64_t radial_m = std::abs(z - cz_env) + std::abs(x - cx_env) / 2LL;
+        const std::int64_t band = std::clamp<std::int64_t>(radial_m / 6'400LL, 0LL, 2LL);
+        const std::int64_t step_mm =
+            std::min<std::int64_t>(2'200LL, std::max<std::int64_t>(400LL, (max_y0 - env.min.y) / 2LL));
+        return std::clamp(env.min.y + band * step_mm, env.min.y, max_y0);
+    };
+
+    const Vec3Mm founding_site{cx_env, terrace_y_mm(cx_env, cz_env, 4'800LL), cz_env};
+    city.founding_site_mm = founding_site;
+
+    // 2. Generate Bridson Poisson-disc surface placement candidates (k=30) inside terraced envelope (no grid lock!)
+    const std::int64_t margin_x = std::min<std::int64_t>(2'800LL, std::max<std::int64_t>(400LL, env_w / 6LL));
+    const std::int64_t margin_z = std::min<std::int64_t>(2'800LL, std::max<std::int64_t>(400LL, env_d / 6LL));
+    const std::int64_t min_cx = env.min.x + margin_x;
+    const std::int64_t max_cx = env.max.x - margin_x;
+    const std::int64_t min_cz = env.min.z + margin_z;
+    const std::int64_t max_cz = env.max.z - margin_z;
+    const std::int64_t r_min_mm = std::clamp<std::int64_t>(std::min(env_w, env_d) / 6LL, 4'200LL, 6'400LL);
+
     std::vector<Vec3Mm> candidates;
     std::vector<std::uint32_t> active;
-    candidates.push_back(center);
+    candidates.push_back(founding_site);
     active.push_back(0u);
 
-    auto ok_2d = [&](Vec3Mm cand) {
-        if (std::abs(cand.x - center.x) > kFootHalfMm || std::abs(cand.z - center.z) > kFootHalfMm) return false;
+    auto ok_bridson = [&](Vec3Mm cand) {
+        if (cand.x < min_cx || cand.x > max_cx || cand.z < min_cz || cand.z > max_cz) return false;
         for (const auto& ex : candidates) {
             const std::int64_t dx = cand.x - ex.x;
             const std::int64_t dz = cand.z - ex.z;
-            if (dx * dx + dz * dz < kRMinMm * kRMinMm) return false;
+            if (dx * dx + dz * dz < r_min_mm * r_min_mm) return false;
         }
         return true;
     };
 
-    while (!active.empty() && candidates.size() < 36u) {
+    while (!active.empty() && candidates.size() < 40u) {
         const std::uint32_t idx = uniform_int(static_cast<std::uint32_t>(active.size()), st.counter, st.key);
         const Vec3Mm base = candidates[active[idx]];
         bool placed = false;
         for (int attempt = 0; attempt < 30; ++attempt) {
             const auto wa = philox4x32_10(st.counter, st.key);
             increment_philox_counter(st.counter);
-            const std::int64_t rad = kRMinMm + static_cast<std::int64_t>(wa[0] % static_cast<std::uint32_t>(kRMinMm));
+            const std::int64_t rad = r_min_mm + static_cast<std::int64_t>(wa[0] % static_cast<std::uint32_t>(r_min_mm));
             const std::int64_t sx = static_cast<std::int64_t>(wa[1] % 2001u) - 1000LL;
             const std::int64_t sz = static_cast<std::int64_t>(wa[2] % 2001u) - 1000LL;
             const std::int64_t mag = std::max<std::int64_t>(
                 1LL, static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(sx * sx + sz * sz))));
-            const Vec3Mm cand{base.x + (sx * rad) / mag, center.y, base.z + (sz * rad) / mag};
-            if (ok_2d(cand)) {
+            const std::int64_t nx = base.x + (sx * rad) / mag;
+            const std::int64_t nz = base.z + (sz * rad) / mag;
+            const Vec3Mm cand{nx, terrace_y_mm(nx, nz, 4'400LL), nz};
+            if (ok_bridson(cand)) {
                 active.push_back(static_cast<std::uint32_t>(candidates.size()));
                 candidates.push_back(cand);
                 placed = true;
@@ -1492,106 +1604,196 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
             active.erase(active.begin() + static_cast<std::ptrdiff_t>(idx));
         }
     }
+
+    // Top up dense organic candidate coverage on tight cavern envelopes so utility solver never starves.
+    for (int extra = 0; extra < 48 && candidates.size() < 16u; ++extra) {
+        const auto we = philox4x32_10(st.counter, st.key);
+        increment_philox_counter(st.counter);
+        const std::int64_t span_x = std::max<std::int64_t>(1LL, max_cx - min_cx);
+        const std::int64_t span_z = std::max<std::int64_t>(1LL, max_cz - min_cz);
+        const std::int64_t nx = min_cx + static_cast<std::int64_t>(we[0] % static_cast<std::uint32_t>(span_x));
+        const std::int64_t nz = min_cz + static_cast<std::int64_t>(we[1] % static_cast<std::uint32_t>(span_z));
+        bool too_close = false;
+        for (const auto& ex : candidates) {
+            const std::int64_t dx = nx - ex.x;
+            const std::int64_t dz = nz - ex.z;
+            if (dx * dx + dz * dz < (r_min_mm * r_min_mm) / 2LL) {
+                too_close = true;
+                break;
+            }
+        }
+        if (!too_close) {
+            candidates.push_back(Vec3Mm{nx, terrace_y_mm(nx, nz, 4'400LL), nz});
+        }
+    }
     city.bridson_candidates_generated = candidates.size();
 
-    static constexpr std::array<CityDistrictKind, 8> kDistrictOrder = {{
-        CityDistrictKind::CommonsHall,
-        CityDistrictKind::CisternWaterworks,
-        CityDistrictKind::HydraulicForge,
-        CityDistrictKind::ResidentialTerraces,
-        CityDistrictKind::MushroomFarms,
-        CityDistrictKind::MarketQuay,
-        CityDistrictKind::WatchBastion,
-        CityDistrictKind::LiftHeadframe,
-    }};
-    static constexpr std::array<std::array<std::int64_t, 3>, 8> kSizes = {{
-        {5'200, 4'800, 4'800},
-        {4'000, 4'200, 4'000},
-        {4'600, 4'600, 4'200},
-        {4'800, 4'400, 4'400},
-        {4'800, 3'600, 4'400},
-        {4'400, 4'000, 4'400},
-        {3'800, 5'200, 3'800},
-        {4'200, 6'400, 4'200},
-    }};
+    auto dist_walk_mm = [&](Vec3Mm p) -> std::int64_t {
+        if (growth_ctx != nullptr && !growth_ctx->walk_nodes_mm.empty()) {
+            std::int64_t best = std::numeric_limits<std::int64_t>::max();
+            for (const auto& wn : growth_ctx->walk_nodes_mm) {
+                best = std::min(best, std::abs(p.x - wn.x) + std::abs(p.z - wn.z));
+            }
+            return best;
+        }
+        return std::abs(p.x - cx_env) + std::abs(p.z - cz_env);
+    };
+
+    auto dist_river_mm = [&](Vec3Mm p) -> std::int64_t {
+        if (growth_ctx != nullptr && !growth_ctx->river_arcs_mm.empty()) {
+            std::int64_t best = std::numeric_limits<std::int64_t>::max();
+            for (const auto& rn : growth_ctx->river_arcs_mm) {
+                best = std::min(best, std::abs(p.x - rn.x) + std::abs(p.z - rn.z));
+            }
+            return best;
+        }
+        const std::int64_t rx = river_dir_q16.x;
+        const std::int64_t rz = river_dir_q16.z;
+        const std::int64_t cross = std::abs((p.z - cz_env) * rx - (p.x - cx_env) * rz);
+        const std::int64_t norm = std::max<std::int64_t>(1LL, std::abs(rx) + std::abs(rz));
+        return cross / norm;
+    };
+
+    auto build_box_in_env = [&](Vec3Mm p, const std::array<std::int64_t, 3>& sz) -> AabbMm {
+        const std::int64_t max_bx = std::max(env.min.x, env.max.x - sz[0]);
+        const std::int64_t max_bz = std::max(env.min.z, env.max.z - sz[2]);
+        const std::int64_t bx = std::clamp(p.x - sz[0] / 2LL, env.min.x, max_bx);
+        const std::int64_t bz = std::clamp(p.z - sz[2] / 2LL, env.min.z, max_bz);
+        const std::int64_t by = terrace_y_mm(bx + sz[0] / 2LL, bz + sz[2] / 2LL, sz[1]);
+        const std::int64_t bx1 = std::min(env.max.x, bx + sz[0]);
+        const std::int64_t by1 = std::min(env.max.y, by + sz[1]);
+        const std::int64_t bz1 = std::min(env.max.z, bz + sz[2]);
+        return AabbMm{Vec3Mm{bx, by, bz}, Vec3Mm{bx1, by1, bz1}};
+    };
+
+    // 3. Sequential epochal growth: ONE deterministic utility-driven district action per epoch
+    // Canonical tie-break: (utility_q16 DESC, candidate_id ASC, kind ASC, epoch_idx ASC)
     const auto& motifs = builtin_motif_catalog();
-
-    // 2. Sequential epochal growth: ONE deterministic district action per epoch via normalized utility
-    // Canonical tie-break: (utility_q16 DESC, candidate_id ASC, epoch_idx ASC)
     const std::uint32_t num_epochs = std::max<std::uint32_t>(8u, epochs);
-    for (std::uint32_t ep = 0u; ep < num_epochs; ++ep) {
-        const CityDistrictKind kind = kDistrictOrder[ep % kDistrictOrder.size()];
-        const auto& sz = kSizes[static_cast<std::size_t>(kind)];
+    std::array<std::uint32_t, 8> built_counts{};
 
-        struct ScoredCand {
+    auto score_pair = [&](CityDistrictKind kind, Vec3Mm cand_pt, const AabbMm& box) -> std::int32_t {
+        const std::int64_t walk_dist = dist_walk_mm(cand_pt);
+        const std::int64_t river_dist = dist_river_mm(cand_pt);
+        const std::int64_t hub_dist = std::abs(cand_pt.x - cx_env) + std::abs(cand_pt.z - cz_env);
+        std::int32_t util = 48'000 - static_cast<std::int32_t>(std::min<std::int64_t>(28'000LL, walk_dist / 2LL));
+        util += culture_district_affinity(culture, kind);
+
+        const std::int64_t elev_mm = std::max<std::int64_t>(0LL, box.min.y - env.min.y);
+        if (has_river) {
+            if (kind == CityDistrictKind::HydraulicForge || kind == CityDistrictKind::CisternWaterworks ||
+                kind == CityDistrictKind::MarketQuay) {
+                util += static_cast<std::int32_t>(std::max<std::int64_t>(0LL, 22'000LL - river_dist));
+                if (elev_mm == 0LL) util += 4'000;
+            }
+        } else {
+            if (kind == CityDistrictKind::MushroomFarms || kind == CityDistrictKind::ResidentialTerraces ||
+                kind == CityDistrictKind::CommonsHall) {
+                util += 6'000;
+            } else if (kind == CityDistrictKind::CisternWaterworks || kind == CityDistrictKind::MarketQuay) {
+                util -= 6'000;
+            }
+        }
+        if (kind == CityDistrictKind::ResidentialTerraces || kind == CityDistrictKind::WatchBastion) {
+            util += static_cast<std::int32_t>(std::min<std::int64_t>(14'000LL, elev_mm * 3LL));
+        }
+        if (kind == CityDistrictKind::WatchBastion) {
+            util += static_cast<std::int32_t>(std::min<std::int64_t>(16'000LL, hub_dist / 2LL));
+        } else if (kind == CityDistrictKind::LiftHeadframe && walk_dist < 10'000LL) {
+            util += 6'000;
+        }
+        const auto kind_idx = static_cast<std::size_t>(kind) % 8u;
+        util -= 14'000 * static_cast<std::int32_t>(built_counts[kind_idx]);
+        return util;
+    };
+
+    for (std::uint32_t ep = 0u; ep < num_epochs; ++ep) {
+        bool any_unbuilt = false;
+        for (const std::uint32_t c : built_counts) {
+            if (c == 0u) {
+                any_unbuilt = true;
+                break;
+            }
+        }
+
+        struct ScoredOption {
             std::int32_t utility_q16{};
-            std::uint32_t cand_idx{};
+            std::uint32_t candidate_id{};
+            CityDistrictKind kind{CityDistrictKind::CommonsHall};
             AabbMm box{};
         };
-        std::vector<ScoredCand> scored;
-        for (std::uint32_t ci = 0; ci < static_cast<std::uint32_t>(candidates.size()); ++ci) {
-            const Vec3Mm p = candidates[ci];
-            const std::int64_t river_dist = std::abs(p.z - center.z);
-            const std::int64_t hub_dist = std::abs(p.x - center.x) + river_dist;
-            // Normalized fixed-point utility: hydraulic districts favor river proximity; bastion favors perimeter
-            std::int32_t util = 65'536 - static_cast<std::int32_t>(std::min<std::int64_t>(50'000LL, hub_dist / 2LL));
-            if (has_river && (kind == CityDistrictKind::HydraulicForge || kind == CityDistrictKind::CisternWaterworks ||
-                              kind == CityDistrictKind::MarketQuay)) {
-                util += static_cast<std::int32_t>(std::max<std::int64_t>(0LL, 24'000LL - river_dist));
-            } else if (kind == CityDistrictKind::WatchBastion) {
-                util += static_cast<std::int32_t>(std::min<std::int64_t>(24'000LL, hub_dist / 2LL));
+        std::vector<ScoredOption> scored;
+        scored.reserve(candidates.size() * 8u);
+
+        for (std::uint8_t k = 0u; k < 8u; ++k) {
+            if (any_unbuilt && built_counts[k] > 0u) continue;
+            const auto kind = static_cast<CityDistrictKind>(k);
+            const auto sz = district_footprint_mm(kind);
+            for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(candidates.size()); ++ci) {
+                const AabbMm box = build_box_in_env(candidates[ci], sz);
+                const std::int32_t util = score_pair(kind, candidates[ci], box);
+                scored.push_back(ScoredOption{util, ci, kind, box});
             }
-            const AabbMm box{Vec3Mm{p.x - sz[0] / 2, p.y, p.z - sz[2] / 2},
-                             Vec3Mm{p.x + sz[0] / 2, p.y + sz[1], p.z + sz[2] / 2}};
-            scored.push_back(ScoredCand{util, ci, box});
         }
-        std::sort(scored.begin(), scored.end(), [](const ScoredCand& a, const ScoredCand& b) {
+
+        std::sort(scored.begin(), scored.end(), [](const ScoredOption& a, const ScoredOption& b) {
             if (a.utility_q16 != b.utility_q16) return a.utility_q16 > b.utility_q16;
-            return a.cand_idx < b.cand_idx;
+            if (a.candidate_id != b.candidate_id) return a.candidate_id < b.candidate_id;
+            return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
         });
 
         bool built = false;
         const StableId pid = derive_stable_id(world_key, "ISLWE/SETTLEMENT/PLOT", scope, ep);
+
+        auto record_placed = [&](CityDistrictKind chosen_kind, std::uint32_t cand_id, std::int32_t util_q16,
+                                 const AabbMm& box) {
+            const std::uint32_t mid = district_motif_id(chosen_kind);
+            MotifInstance mi{};
+            mi.instance_id = pid;
+            mi.motif_id = mid;
+            mi.world_id = world_id;
+            mi.reservation_id = (static_cast<std::uint64_t>(pid.hi) << 32) ^ ep;
+            mi.origin_mm = box.min;
+            mi.world_bounds = box;
+            mi.provenance_epoch = ep + 1u;
+            mi.culture = culture;
+            city.districts.push_back(CityDistrictPlot{pid, chosen_kind, box, util_q16, ep + 1u, cand_id, mi});
+            city.growth_events.push_back(SettlementGrowthEvent{ep + 1u, chosen_kind, pid, mid, util_q16, cand_id,
+                                                               box.min, (ep == 0u) ? "founded" : "expanded"});
+            ++built_counts[static_cast<std::size_t>(chosen_kind) % 8u];
+            built = true;
+        };
+
         for (const auto& sc : scored) {
             world::SpatialAnchor anc{pid, "settlement_v3", sc.box, 100u};
             if (anchors.try_reserve(anc)) {
-                MotifInstance mi{};
-                mi.instance_id = pid;
-                mi.motif_id = motifs[(1u + ep) % motifs.size()].id;
-                mi.world_id = world_id;
-                mi.reservation_id = (static_cast<std::uint64_t>(pid.hi) << 32) ^ ep;
-                mi.origin_mm = sc.box.min;
-                mi.world_bounds = sc.box;
-                mi.provenance_epoch = ep + 1u;
-                mi.culture = culture;
-                city.districts.push_back(CityDistrictPlot{pid, kind, sc.box, sc.utility_q16, ep + 1u, mi});
-                built = true;
+                record_placed(sc.kind, sc.candidate_id, sc.utility_q16, sc.box);
                 break;
             }
         }
-        // Fallback radial search if Bridson set became saturated
-        if (!built) {
-            for (int r = 1; r <= 8 && !built; ++r) {
-                const Vec3Mm p{center.x + static_cast<std::int64_t>(r * 7'200), center.y,
-                               center.z + static_cast<std::int64_t>(((ep & 1u) ? 1 : -1) * (r * 6'800))};
-                const AabbMm box{Vec3Mm{p.x - sz[0] / 2, p.y, p.z - sz[2] / 2},
-                                 Vec3Mm{p.x + sz[0] / 2, p.y + sz[1], p.z + sz[2] / 2}};
-                world::SpatialAnchor anc{pid, "settlement_v3", box, 100u};
-                if (anchors.try_reserve(anc)) {
-                    MotifInstance mi{};
-                    mi.instance_id = pid;
-                    mi.motif_id = motifs[(1u + ep) % motifs.size()].id;
-                    mi.world_id = world_id;
-                    mi.reservation_id = (static_cast<std::uint64_t>(pid.hi) << 32) ^ ep;
-                    mi.origin_mm = box.min;
-                    mi.world_bounds = box;
-                    mi.provenance_epoch = ep + 1u;
-                    mi.culture = culture;
-                    city.districts.push_back(CityDistrictPlot{pid, kind, box, 32'768, ep + 1u, mi});
-                    built = true;
+
+        // Fallback deterministic interior scan if Bridson candidates saturated
+        if (!built && !scored.empty()) {
+            const CityDistrictKind fallback_kind = scored.front().kind;
+            const auto sz = district_footprint_mm(fallback_kind);
+            const std::int64_t step_x = std::max<std::int64_t>(3'600LL, env_w / 7LL);
+            const std::int64_t step_z = std::max<std::int64_t>(3'600LL, env_d / 7LL);
+            for (std::int64_t iz = -3; iz <= 3 && !built; ++iz) {
+                for (std::int64_t ix = -3; ix <= 3 && !built; ++ix) {
+                    const std::int64_t px = cx_env + ix * step_x;
+                    const std::int64_t pz = cz_env + iz * step_z;
+                    const Vec3Mm pt{px, terrace_y_mm(px, pz, sz[1]), pz};
+                    const AabbMm box = build_box_in_env(pt, sz);
+                    world::SpatialAnchor anc{pid, "settlement_v3", box, 100u};
+                    if (anchors.try_reserve(anc)) {
+                        const std::uint32_t fb_cid = static_cast<std::uint32_t>(
+                            candidates.size() + static_cast<std::size_t>((iz + 3) * 7 + (ix + 3)));
+                        record_placed(fallback_kind, fb_cid, score_pair(fallback_kind, pt, box), box);
+                    }
                 }
             }
         }
+        (void)motifs;
         ++city.epochs_completed;
     }
     return city;
@@ -1603,11 +1805,17 @@ bool reoccupy_settlement_epoch(CityPlanV3& city, const WorldKey& /*world_key*/, 
     const auto& motifs = builtin_motif_catalog();
     bool any_mutated = false;
     for (auto& d : city.districts) {
-        const MotifDefinition& def = motifs[d.motif.motif_id % motifs.size()];
-        if (apply_motif_transform(d.motif, def, MotifTransformBit::Reoccupied, reoccupy_epoch)) {
+        const MotifDefinition* def = find_motif_by_id(motifs, d.motif.motif_id);
+        if (def != nullptr && apply_motif_transform(d.motif, *def, MotifTransformBit::Reoccupied, reoccupy_epoch)) {
             d.motif.culture = new_occupier_culture;
+            city.growth_events.push_back(SettlementGrowthEvent{static_cast<std::uint32_t>(reoccupy_epoch), d.kind,
+                                                               d.plot_id, d.motif.motif_id, d.utility_q16,
+                                                               d.candidate_id, d.bounds.min, "reoccupied"});
             any_mutated = true;
         }
+    }
+    if (any_mutated) {
+        ++city.reoccupation_count;
     }
     city.culture = new_occupier_culture;
     return any_mutated;

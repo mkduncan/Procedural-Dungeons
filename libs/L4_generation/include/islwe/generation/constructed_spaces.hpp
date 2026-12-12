@@ -224,12 +224,31 @@ enum class CityDistrictKind : std::uint8_t {
     LiftHeadframe = 7,
 };
 
+struct SettlementGrowthEvent {
+    std::uint32_t epoch_index{0};
+    CityDistrictKind kind{CityDistrictKind::CommonsHall};
+    StableId plot_id{};
+    std::uint32_t motif_id{0};
+    std::int32_t utility_q16{0};
+    std::uint32_t candidate_id{0};
+    Vec3Mm site_mm{};
+    std::string action; // "founded" | "expanded" | "reoccupied"
+};
+
+struct SettlementGrowthContext {
+    AabbMm district_envelope_mm{};     // 3D terraced cavern envelope (empty => default terraced chunk envelope)
+    std::vector<Vec3Mm> walk_nodes_mm; // Reachable walk-graph anchors for terrace connectivity scoring
+    std::vector<Vec3Mm> river_arcs_mm; // Subterranean river/channel samples for hydraulic utility scoring
+    bool enable_terracing{true};       // Assign multi-elevation terrace heights across the 3D envelope
+};
+
 struct CityDistrictPlot {
     StableId plot_id{};
     CityDistrictKind kind{CityDistrictKind::CommonsHall};
     AabbMm bounds{};
     std::int32_t utility_q16{0};
     std::uint32_t built_at_epoch{0};
+    std::uint32_t candidate_id{0};
     MotifInstance motif{};
 };
 
@@ -239,6 +258,10 @@ struct CityPlanV3 {
     world::CultureId culture{world::CultureId::Delver};
     HydraulicWorksPlan hydraulics{};
     std::vector<CityDistrictPlot> districts;
+    AabbMm district_envelope_mm{};
+    Vec3Mm founding_site_mm{};
+    std::vector<SettlementGrowthEvent> growth_events;
+    std::uint32_t reoccupation_count{0};
     std::size_t bridson_candidates_generated{0};
     std::uint32_t epochs_completed{0};
 };
@@ -247,7 +270,8 @@ struct CityPlanV3 {
                                                 Vec3Mm origin_mm, world::CultureId culture,
                                                 world::SpatialAnchorChannel& anchors, std::uint32_t epochs = 10u,
                                                 bool has_river = true, std::int32_t river_width_mm = 4'200,
-                                                Vec3Mm river_dir_q16 = Vec3Mm{65536, 0, 0});
+                                                Vec3Mm river_dir_q16 = Vec3Mm{65536, 0, 0},
+                                                const SettlementGrowthContext* growth_ctx = nullptr);
 
 [[nodiscard]] bool reoccupy_settlement_epoch(CityPlanV3& city, const WorldKey& world_key,
                                              world::CultureId new_occupier_culture, std::uint64_t reoccupy_epoch);
