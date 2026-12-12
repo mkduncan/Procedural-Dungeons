@@ -65,6 +65,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49009260421` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49009260421) | 2026-12-12 | `32a0acb` | PR #50 (`fix/3.2.1-23-phase4-mine-retirement-alg09`) | `success` | `39,914` | — | 45 | 105 | 12 |
 | [`49010994049` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49010994049) | 2026-12-12 | `fcbb6f0` | `main` | `failure` | `85,766` **(>85k)** | — | 68 | 178 | 28 |
 | [`49012905898` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49012905898) | 2026-12-12 | `f28fdd4` | PR #51 (`fix/3.2.1-24-phase4-settlement-retirement-alg10`) | `success` *(Win; tidy failed)* | `67,399` | 11,477 | 34 | 158 | 28 |
+| [`49014209817` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49014209817) | 2026-12-12 | `6859e87` | PR #51 (`fix/3.2.1-24-phase4-settlement-retirement-alg10`) | `success` | `38,851` | 11,477 | 55 | 121 | 11 |
+| [`49015892471` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49015892471) | 2026-12-12 | `7058097` | `main` | `success` | `54,505` | 11,477 | 56 | 133 | 22 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 

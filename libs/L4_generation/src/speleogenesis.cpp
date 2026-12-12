@@ -1877,6 +1877,20 @@ namespace {
     bp.radius_mm = radius_mm;
     bp.required_capabilities = caps;
     bp.flow_q_mL_s = flow_q_mL_s;
+    bp.flow_contract.water_flow_mL_s = flow_q_mL_s;
+    const bool submerged_only = ((caps & static_cast<std::uint16_t>(world::TraversalCapability::Swim)) != 0u) &&
+                                ((caps & static_cast<std::uint16_t>(world::TraversalCapability::Walk)) == 0u) &&
+                                ((caps & static_cast<std::uint16_t>(world::TraversalCapability::Climb)) == 0u);
+    if (submerged_only) {
+        bp.flow_contract.draft_velocity_mm_s = 0;
+        bp.flow_contract.air_flow_mL_s = 0;
+    } else {
+        bp.flow_contract.draft_velocity_mm_s = std::clamp<std::int32_t>(
+            180 + static_cast<std::int32_t>((std::abs(dy) * 420LL) / len) + (radius_mm / 32), 120, 2'400);
+        const std::int64_t r64 = static_cast<std::int64_t>(std::max<std::int32_t>(500, radius_mm));
+        bp.flow_contract.air_flow_mL_s =
+            ((r64 * r64 * 3LL) / 1'000LL) * static_cast<std::int64_t>(bp.flow_contract.draft_velocity_mm_s);
+    }
     bp.rock_id = rock_id;
     bp.source_feature_id = feature_id;
     return bp;
@@ -1932,6 +1946,13 @@ void populate_region_face_portals(const WorldKey& wk, RegionCoord region, std::u
                                                                           : world::TraversalCapability::Walk) |
                                    static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
         if (axis == 1) bp.required_capabilities |= static_cast<std::uint16_t>(world::TraversalCapability::Hoist);
+        bp.flow_q_mL_s = (axis == 1) ? 2'500LL : 4'000LL;
+        bp.flow_contract.water_flow_mL_s = bp.flow_q_mL_s;
+        bp.flow_contract.draft_velocity_mm_s =
+            std::clamp<std::int32_t>(180 + ((axis == 1) ? 420 : 0) + (sp.radius_mm / 32), 120, 2'400);
+        const std::int64_t r64 = static_cast<std::int64_t>(std::max<std::int32_t>(500, sp.radius_mm));
+        bp.flow_contract.air_flow_mL_s =
+            ((r64 * r64 * 3LL) / 1'000LL) * static_cast<std::int64_t>(bp.flow_contract.draft_velocity_mm_s);
         bp.rock_id = default_rock;
         bp.source_feature_id = (0x52464143ull << 32) | static_cast<std::uint64_t>(f + 1);
         out[static_cast<std::size_t>(f)] = bp;
@@ -2003,21 +2024,19 @@ std::int64_t compute_stress_joint_penalty_q16(const geology::PrincipalStressTens
     return 8'192LL + math::mul_q16(misalign_q16, 16'384LL + math::mul_q16(32'768LL, aniso_q16));
 }
 
-namespace {
+void sort_cave_dispatch_candidates(std::vector<CaveDispatchCandidate>& candidates) {
+    std::sort(candidates.begin(), candidates.end(), [](const CaveDispatchCandidate& a, const CaveDispatchCandidate& b) {
+        if (a.process_priority != b.process_priority) return a.process_priority < b.process_priority;
+        if (a.f_cost_q16 != b.f_cost_q16) return a.f_cost_q16 < b.f_cost_q16;
+        if (a.g_cost_q16 != b.g_cost_q16) return a.g_cost_q16 < b.g_cost_q16;
+        return a.dst_node_id < b.dst_node_id;
+    });
+}
 
-RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyContext& geo_ctx, RegionCoord region,
-                                                      const VerticalMorphologyProfile& profile,
-                                                      std::uint16_t retry_idx) {
-    const std::int32_t target_vz = (profile.v_z_min_q16 + profile.v_z_max_q16) / 2;
+BridsonSampleResult sample_regional_bridson_3d(const WorldKey& world_key, RegionCoord region,
+                                               const VerticalMorphologyProfile& profile, std::uint16_t retry_idx,
+                                               std::uint32_t k_attempts) {
     const bool planar_strata = (profile.v_z_max_q16 <= 20'000);
-    RegionCaveNetwork net{};
-    net.region = region;
-    net.profile_id = profile.profile_id;
-    net.bridson_r_min_mm = kRegionalPoissonRMinMm;
-    net.bridson_cell_mm = kRegionalPoissonCellMm;
-    net.bridson_halo_mm = kRegionalPoissonHaloMm;
-    net.retries_used = retry_idx;
-
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, region.x);
     encode_i64_le(scope.data() + 8, region.y);
@@ -2026,12 +2045,11 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
     std::copy(scope.begin(), scope.end(), scope28.begin());
     encode_u32_le(scope28.data() + 24, static_cast<std::uint32_t>(retry_idx));
 
-    auto st = (retry_idx == 0u) ? derive_philox_stream(geo_ctx.world_key, "ISLWE/CAVE/DISPATCH", scope, 0u)
-                                : derive_philox_stream(geo_ctx.world_key, "ISLWE/CAVE/SKELETON", scope28, 0u);
-    auto st_pace = derive_philox_stream(geo_ctx.world_key, "ISLWE/CAVE/PACING", scope, 0u);
+    auto st = (retry_idx == 0u) ? derive_philox_stream(world_key, "ISLWE/CAVE/DISPATCH", scope, 0u)
+                                : derive_philox_stream(world_key, "ISLWE/CAVE/SKELETON", scope28, 0u);
 
-    // 1. Bridson 3D Poisson-disc sampling (k=30, 5x5x5 spatial hash stencil, cell_mm = r*37837/65536, 2*r halo)
-    // (§6.1)
+    // Untruncated Bridson 3D Poisson-disc sampling (k=30, 5x5x5 spatial hash stencil, cell_mm = r*37837/65536, 2*r
+    // scope halo) (§6.1, §16.6 ALG-CAVE-DISPATCH-v3)
     constexpr std::int64_t kRMinMm = kRegionalPoissonRMinMm;
     constexpr std::int64_t kCellMm = kRegionalPoissonCellMm;
     constexpr std::int64_t kHaloMm = kRegionalPoissonHaloMm;
@@ -2039,7 +2057,10 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
     constexpr std::int64_t kGridMinMm = -kHaloMm;
     constexpr std::int64_t kGridMaxMm = kRegionExtentMm + kHaloMm;
     constexpr std::int64_t kGridN = ((kGridMaxMm - kGridMinMm) / kCellMm) + 1LL;
+    const std::int64_t core_ymin = planar_strata ? 1'300'000LL : 0LL;
+    const std::int64_t core_ymax = planar_strata ? 2'894'304LL : kRegionExtentMm;
     const WideInt128 rmin_sq = wide_mul_i64(kRMinMm, kRMinMm);
+    const WideInt128 halo_sq = wide_mul_i64(kHaloMm, kHaloMm);
 
     struct SpatialHashGrid3D {
         std::int64_t dim{0};
@@ -2057,28 +2078,30 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
     };
 
     std::vector<Vec3Mm> all_pts;
-    std::vector<bool> is_halo;
     std::vector<std::uint32_t> active;
-    all_pts.reserve(64u);
-    is_halo.reserve(64u);
-    active.reserve(48u);
+    all_pts.reserve(384u);
+    active.reserve(256u);
 
-    auto fits_poisson = [&](Vec3Mm cand, bool allow_halo) -> bool {
-        if (allow_halo) {
-            if (cand.x < kGridMinMm || cand.x >= kGridMaxMm || cand.y < kGridMinMm || cand.y >= kGridMaxMm ||
-                cand.z < kGridMinMm || cand.z >= kGridMaxMm) {
-                return false;
-            }
-            if (cand.x >= 0 && cand.x < kRegionExtentMm && cand.y >= 0 && cand.y < kRegionExtentMm && cand.z >= 0 &&
-                cand.z < kRegionExtentMm) {
-                return false;
-            }
-        } else {
-            if (cand.x < kMarginMm || cand.x >= kRegionExtentMm - kMarginMm || cand.y < kMarginMm ||
-                cand.y >= kRegionExtentMm - kMarginMm || cand.z < kMarginMm || cand.z >= kRegionExtentMm - kMarginMm) {
-                return false;
-            }
+    auto fits_poisson = [&](Vec3Mm cand) -> bool {
+        if (cand.x < kGridMinMm || cand.x >= kGridMaxMm || cand.z < kGridMinMm || cand.z >= kGridMaxMm) {
+            return false;
         }
+        if (planar_strata) {
+            if (cand.y < core_ymin || cand.y >= core_ymax) return false;
+        } else {
+            if (cand.y < kGridMinMm || cand.y >= kGridMaxMm) return false;
+        }
+        const std::int64_t ox =
+            (cand.x < 0) ? -cand.x : ((cand.x > kRegionExtentMm) ? (cand.x - kRegionExtentMm) : 0LL);
+        const std::int64_t oy =
+            planar_strata ? 0LL
+                          : ((cand.y < 0) ? -cand.y : ((cand.y > kRegionExtentMm) ? (cand.y - kRegionExtentMm) : 0LL));
+        const std::int64_t oz =
+            (cand.z < 0) ? -cand.z : ((cand.z > kRegionExtentMm) ? (cand.z - kRegionExtentMm) : 0LL);
+        const WideInt128 halo_dist_sq =
+            wide_add(wide_add(wide_mul_i64(ox, ox), wide_mul_i64(oy, oy)), wide_mul_i64(oz, oz));
+        if (wide_cmp_u(halo_dist_sq, halo_sq) > 0) return false;
+
         const std::int64_t cx = cell_coord(cand.x);
         const std::int64_t cy = cell_coord(cand.y);
         const std::int64_t cz = cell_coord(cand.z);
@@ -2106,30 +2129,26 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         return true;
     };
 
-    auto push_point = [&](Vec3Mm pt, bool halo) {
+    auto push_point = [&](Vec3Mm pt) {
         const std::uint32_t idx = static_cast<std::uint32_t>(all_pts.size());
         all_pts.push_back(pt);
-        is_halo.push_back(halo);
-        if (!halo) active.push_back(idx);
+        active.push_back(idx);
         grid.buckets[grid.index_of(cell_coord(pt.x), cell_coord(pt.y), cell_coord(pt.z))].push_back(idx);
     };
 
-    // Initial interior regional seed inside [1.4 .. 2.79 km] (or planar horizon [1.88 .. 2.22 km])
     const auto w0 = philox4x32_10(st.counter, st.key);
     increment_philox_counter(st.counter);
     const std::int64_t seed_y = planar_strata ? (1'880'000LL + static_cast<std::int64_t>(w0[1] % 340'000u))
                                               : (1'400'000LL + static_cast<std::int64_t>(w0[1] % 1'390'000u));
-    push_point(Vec3Mm{1'600'000LL + static_cast<std::int64_t>(w0[0] % 990'000u), seed_y,
-                      1'600'000LL + static_cast<std::int64_t>(w0[2] % 990'000u)},
-               false);
+    push_point(Vec3Mm{kMarginMm + static_cast<std::int64_t>(w0[0] % (kRegionExtentMm - 2LL * kMarginMm)), seed_y,
+                      kMarginMm + static_cast<std::int64_t>(w0[2] % (kRegionExtentMm - 2LL * kMarginMm))});
 
-    // Bridson active-list expansion with calibrated spherical annulus (k = 30)
-    constexpr std::size_t kTargetCorePts = 40u;
-    while (!active.empty() && all_pts.size() < kTargetCorePts) {
+    const std::uint32_t attempts = std::max<std::uint32_t>(1u, k_attempts);
+    while (!active.empty()) {
         const std::uint32_t act_pos = uniform_int(static_cast<std::uint32_t>(active.size()), st.counter, st.key);
         const Vec3Mm origin = all_pts[active[act_pos]];
         bool placed = false;
-        for (std::uint32_t attempt = 0u; attempt < kRegionalBridsonK; ++attempt) {
+        for (std::uint32_t attempt = 0u; attempt < attempts; ++attempt) {
             const auto wa = philox4x32_10(st.counter, st.key);
             increment_philox_counter(st.counter);
             const std::int64_t rad = kRMinMm + static_cast<std::int64_t>(wa[0] % static_cast<std::uint32_t>(kRMinMm));
@@ -2152,10 +2171,10 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
             const std::int64_t mag = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(mag_sq)));
             Vec3Mm cand{origin.x + (sx * rad) / mag, origin.y + (sy * rad) / mag, origin.z + (sz * rad) / mag};
             if (planar_strata) {
-                cand.y = std::clamp<std::int64_t>(cand.y, 1'780'000LL, 2'320'000LL);
+                cand.y = std::clamp<std::int64_t>(cand.y, core_ymin, core_ymax - 1LL);
             }
-            if (fits_poisson(cand, false)) {
-                push_point(cand, false);
+            if (fits_poisson(cand)) {
+                push_point(cand);
                 placed = true;
                 break;
             }
@@ -2165,48 +2184,61 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         }
     }
 
-    // Extra multi-band interior seeds strictly via fits_poisson if active list drained before 24 core points
-    for (int extra = 0; all_pts.size() < 24u && extra < 96; ++extra) {
-        const auto we = philox4x32_10(st.counter, st.key);
-        increment_philox_counter(st.counter);
-        const std::int64_t cy_ext = planar_strata ? (1'820'000LL + static_cast<std::int64_t>(we[1] % 480'000u))
-                                                  : (kMarginMm + static_cast<std::int64_t>(we[1] % 3'950'000u));
-        const Vec3Mm cand{kMarginMm + static_cast<std::int64_t>(we[0] % 3'950'000u), cy_ext,
-                          kMarginMm + static_cast<std::int64_t>(we[2] % 3'950'000u)};
-        if (fits_poisson(cand, false)) push_point(cand, false);
-    }
-    const std::size_t core_count = all_pts.size();
-
-    // Place deterministic 2*r halo anchors around the 6 external boundary slabs of [-2r .. R+2r]^3 \ [0 .. R)^3
-    constexpr std::uint32_t kMaxHaloPts = 12u;
-    std::size_t halo_placed = 0u;
-    for (int face_try = 0; halo_placed < kMaxHaloPts && face_try < 160; ++face_try) {
-        const auto wh = philox4x32_10(st.counter, st.key);
-        increment_philox_counter(st.counter);
-        const std::uint32_t face = static_cast<std::uint32_t>(face_try % 6);
-        const std::int64_t u = static_cast<std::int64_t>(wh[0] % static_cast<std::uint32_t>(kRegionExtentMm));
-        const std::int64_t v = static_cast<std::int64_t>(wh[1] % static_cast<std::uint32_t>(kRegionExtentMm));
-        const std::int64_t depth =
-            60'000LL + static_cast<std::int64_t>(wh[2] % static_cast<std::uint32_t>(kHaloMm - 120'000LL));
-        Vec3Mm hpt{};
-        if (face == 0u)
-            hpt = Vec3Mm{-depth, u, v};
-        else if (face == 1u)
-            hpt = Vec3Mm{kRegionExtentMm + depth, u, v};
-        else if (face == 2u)
-            hpt = Vec3Mm{u, -depth, v};
-        else if (face == 3u)
-            hpt = Vec3Mm{u, kRegionExtentMm + depth, v};
-        else if (face == 4u)
-            hpt = Vec3Mm{u, v, -depth};
-        else
-            hpt = Vec3Mm{u, v, kRegionExtentMm + depth};
-        if (fits_poisson(hpt, true)) {
-            push_point(hpt, true);
-            ++halo_placed;
+    BridsonSampleResult out{};
+    out.exhausted_active_list = true;
+    for (const Vec3Mm pt : all_pts) {
+        const bool in_core = (pt.x >= 0 && pt.x < kRegionExtentMm && pt.y >= core_ymin && pt.y < core_ymax &&
+                              pt.z >= 0 && pt.z < kRegionExtentMm);
+        if (in_core) {
+            out.core_pts.push_back(pt);
+        } else {
+            out.halo_pts.push_back(pt);
+            if (pt.x < 0) out.halo_face_coverage_mask |= (1u << 0u);
+            if (pt.x >= kRegionExtentMm) out.halo_face_coverage_mask |= (1u << 1u);
+            if (pt.y < core_ymin) out.halo_face_coverage_mask |= (1u << 2u);
+            if (pt.y >= core_ymax) out.halo_face_coverage_mask |= (1u << 3u);
+            if (pt.z < 0) out.halo_face_coverage_mask |= (1u << 4u);
+            if (pt.z >= kRegionExtentMm) out.halo_face_coverage_mask |= (1u << 5u);
         }
     }
-    net.halo_anchor_count = halo_placed;
+    return out;
+}
+
+namespace {
+
+RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyContext& geo_ctx, RegionCoord region,
+                                                      const VerticalMorphologyProfile& profile,
+                                                      std::uint16_t retry_idx) {
+    const std::int32_t target_vz = (profile.v_z_min_q16 + profile.v_z_max_q16) / 2;
+    RegionCaveNetwork net{};
+    net.region = region;
+    net.profile_id = profile.profile_id;
+    net.bridson_r_min_mm = kRegionalPoissonRMinMm;
+    net.bridson_cell_mm = kRegionalPoissonCellMm;
+    net.bridson_halo_mm = kRegionalPoissonHaloMm;
+    net.bridson_k_attempts = kRegionalBridsonK;
+    net.retries_used = retry_idx;
+
+    std::array<std::uint8_t, 24> scope{};
+    encode_i64_le(scope.data() + 0, region.x);
+    encode_i64_le(scope.data() + 8, region.y);
+    encode_i64_le(scope.data() + 16, region.z);
+    auto st_disp = derive_philox_stream(geo_ctx.world_key, "ISLWE/CAVE/DISPATCH", scope, retry_idx);
+    const auto w0 = philox4x32_10(st_disp.counter, st_disp.key);
+    auto st_pace = derive_philox_stream(geo_ctx.world_key, "ISLWE/CAVE/PACING", scope, 0u);
+
+    // 1. Untruncated Bridson 3D Poisson-disc sampling (k=30, 5x5x5 spatial hash stencil, 2*r scope halo) (§6.1)
+    const BridsonSampleResult bres =
+        sample_regional_bridson_3d(geo_ctx.world_key, region, profile, retry_idx, kRegionalBridsonK);
+    net.bridson_exhausted_active_list = bres.exhausted_active_list;
+    net.halo_face_coverage_mask = bres.halo_face_coverage_mask;
+    net.halo_anchor_count = bres.halo_pts.size();
+
+    const std::size_t core_count = bres.core_pts.size();
+    std::vector<Vec3Mm> all_pts;
+    all_pts.reserve(core_count + bres.halo_pts.size());
+    all_pts.insert(all_pts.end(), bres.core_pts.begin(), bres.core_pts.end());
+    all_pts.insert(all_pts.end(), bres.halo_pts.begin(), bres.halo_pts.end());
 
     // 2. Build Region-scoped SoS Bowyer-Watson 3D Delaunay candidate graph across core + halo anchors (§6.1 #1)
     std::vector<math::DelaunayVertex3D> dverts;
@@ -2433,24 +2465,45 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         rn.radius_mm = std::max(rn.radius_mm, size_conduit_radius_mm(rn.flow_q_mL_s));
     }
 
-    // Build RegionalCaveEdges (all drainage trunks + profile-calibrated loop & overpass chords)
+    // Build RegionalCaveEdges (all drainage trunks sorted by ALG-CAVE-DISPATCH-v3 + loop & overpass chords)
     struct SelectedPair {
         std::uint32_t raw_u{};
         std::uint32_t raw_v{};
         bool is_trunk{};
     };
-    std::vector<SelectedPair> trunk_edges;
+    struct TrunkRanked {
+        CaveDispatchCandidate cand{};
+        SelectedPair pair{};
+    };
+    std::vector<TrunkRanked> ranked_trunks;
     std::vector<SelectedPair> loop_candidates;
-    trunk_edges.reserve(cand_pairs.size());
+    ranked_trunks.reserve(cand_pairs.size());
     loop_candidates.reserve(cand_pairs.size());
     for (const auto& [raw_u, raw_v] : cand_pairs) {
-        const bool is_tr = (next_downstream[raw_u] == static_cast<std::int32_t>(raw_v) ||
-                            next_downstream[raw_v] == static_cast<std::int32_t>(raw_u));
-        if (is_tr) {
-            trunk_edges.push_back(SelectedPair{raw_u, raw_v, true});
+        const bool u_to_v = (next_downstream[raw_u] == static_cast<std::int32_t>(raw_v));
+        const bool v_to_u = (next_downstream[raw_v] == static_cast<std::int32_t>(raw_u));
+        if (u_to_v || v_to_u) {
+            const std::uint32_t up = v_to_u ? raw_v : raw_u;
+            const std::uint32_t dn = v_to_u ? raw_u : raw_v;
+            ranked_trunks.push_back(TrunkRanked{CaveDispatchCandidate{process_routing_priority(net.nodes[up].process),
+                                                                      best_g[up], edge_cost_q16(up, dn), dn},
+                                                SelectedPair{raw_u, raw_v, true}});
         } else {
             loop_candidates.push_back(SelectedPair{raw_u, raw_v, false});
         }
+    }
+    std::sort(ranked_trunks.begin(), ranked_trunks.end(), [](const TrunkRanked& a, const TrunkRanked& b) {
+        if (a.cand.process_priority != b.cand.process_priority)
+            return a.cand.process_priority < b.cand.process_priority;
+        if (a.cand.f_cost_q16 != b.cand.f_cost_q16) return a.cand.f_cost_q16 < b.cand.f_cost_q16;
+        if (a.cand.g_cost_q16 != b.cand.g_cost_q16) return a.cand.g_cost_q16 < b.cand.g_cost_q16;
+        if (a.cand.dst_node_id != b.cand.dst_node_id) return a.cand.dst_node_id < b.cand.dst_node_id;
+        return a.pair.raw_u < b.pair.raw_u;
+    });
+    std::vector<SelectedPair> trunk_edges;
+    trunk_edges.reserve(ranked_trunks.size());
+    for (const auto& rt : ranked_trunks) {
+        trunk_edges.push_back(rt.pair);
     }
 
     // Augment with deterministic XZ-crossing overpass chords from node pairs if Delaunay loops need higher
@@ -2693,6 +2746,13 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         mc.lake_level_mm = global_y_mm(mc.center) - half_v + 4'500LL;
         mc.waterfall_drop_mm = static_cast<std::int32_t>(std::min<std::int64_t>(half_v, 42'000LL));
         mc.arch_safety_factor_q16 = 98'304; // 1.50 Q16.16
+        mc.arch_support_envelope_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(mc.vault_height_mm / 25LL, 3'600LL, 10'000LL));
+        mc.waterfall_origin_mm =
+            Vec3Mm{local_cx + half_x / 3LL, mc.lake_level_mm + mc.waterfall_drop_mm, local_cz - half_z / 3LL};
+        mc.watershed_discharge_mL_s = 18'000 + static_cast<std::int32_t>(w0[3] % 48'000u);
+        mc.mist_layer_top_y_mm = mc.lake_level_mm + std::min<std::int64_t>(half_v / 2LL, 28'000LL);
+        mc.mist_density_u16 = static_cast<std::uint16_t>(14'000u + (w0[0] % 16'000u));
         net.mega_caverns.push_back(mc);
         mega_vol_proxy = (mc.span_x_mm / 1000LL) * (mc.span_z_mm / 1000LL) * (mc.vault_height_mm / 1000LL) / 2LL;
     }
@@ -2763,13 +2823,21 @@ DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const
     const Vec3Mm dmax{dmin.x + kDistrictExtentMm, dmin.y + kDistrictExtentMm, dmin.z + kDistrictExtentMm};
     const AabbMm dist_box{dmin, dmax};
 
-    std::array<std::uint8_t, 24> dscope{};
-    encode_i64_le(dscope.data() + 0, district.x);
-    encode_i64_le(dscope.data() + 8, district.y);
-    encode_i64_le(dscope.data() + 16, district.z);
-    auto st = derive_philox_stream(world_key, "ISLWE/CAVE/DISTRICT", dscope, 0u);
+    // Derive child District portals, nodes, and edges strictly from the committed parent Region skeleton (§6.2)
+    for (int f = 0; f < 6; ++f) {
+        const auto& rfp = net.region_face_portals[static_cast<std::size_t>(f)];
+        if (rfp.source_feature_id == 0ull) continue;
+        const DistrictCoord3D pd = world_position_to_district(rfp.center);
+        const bool match = (f == 0 && rel_dx == 0 && pd.y == district.y && pd.z == district.z) ||
+                           (f == 1 && rel_dx == kDistsPerReg - 1 && pd.y == district.y && pd.z == district.z) ||
+                           (f == 2 && rel_dy == 0 && pd.x == district.x && pd.z == district.z) ||
+                           (f == 3 && rel_dy == kDistsPerReg - 1 && pd.x == district.x && pd.z == district.z) ||
+                           (f == 4 && rel_dz == 0 && pd.x == district.x && pd.y == district.y) ||
+                           (f == 5 && rel_dz == kDistsPerReg - 1 && pd.x == district.x && pd.y == district.y);
+        if (match) dist.incoming_portals.push_back(rfp);
+    }
 
-    // Clip parent Region edges cleanly into this 524.288 m District AABB
+    std::vector<PassageFeature3D> dfeats;
     for (const auto& e : net.edges) {
         const Vec3Mm a = (e.resolved_p0_mm == Vec3Mm{} && e.resolved_p1_mm == Vec3Mm{} && e.a < net.nodes.size())
                              ? net.nodes[e.a].region_local_mm
@@ -2810,72 +2878,28 @@ DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const
         de.resolved_p0_mm = ca;
         de.resolved_p1_mm = cb;
         dist.edges.push_back(de);
-    }
-
-    // Deterministic 524.288 m District hub & multi-band secondary conduits resolved by ALG-ENCOUNTER-NWAY-v3
-    const std::uint8_t hub_rock = net.nodes.empty() ? std::uint8_t{2} : net.nodes[0].rock_id;
-    const CaveProcess hub_proc = net.nodes.empty() ? CaveProcess::VadoseKarst : net.nodes[0].process;
-    const std::uint32_t hub_id = static_cast<std::uint32_t>(dist.nodes.size());
-    {
-        const Vec3Mm hub_loc{dmin.x + kDistrictExtentMm / 2LL, dmin.y + kDistrictExtentMm / 2LL,
-                             dmin.z + kDistrictExtentMm / 2LL};
-        RegionalCaveNode hn{};
-        hn.id = hub_id;
-        hn.pos = region_local_to_world_pos(net.region, hub_loc);
-        hn.region_local_mm = hub_loc;
-        hn.process = hub_proc;
-        hn.radius_mm = 3'400;
-        hn.rock_id = hub_rock;
-        dist.nodes.push_back(hn);
-    }
-    constexpr std::uint32_t kDistAnchors = 6u;
-    std::vector<PassageFeature3D> dfeats;
-    for (std::uint32_t i = 0u; i < kDistAnchors; ++i) {
-        const auto dw = philox4x32_10(st.counter, st.key);
-        increment_philox_counter(st.counter);
-        const Vec3Mm aloc{dmin.x + 64'000LL + static_cast<std::int64_t>(dw[0] % (kDistrictExtentMm - 128'000LL)),
-                          dmin.y + 64'000LL + static_cast<std::int64_t>(dw[1] % (kDistrictExtentMm - 128'000LL)),
-                          dmin.z + 64'000LL + static_cast<std::int64_t>(dw[2] % (kDistrictExtentMm - 128'000LL))};
-        const std::uint32_t aid = static_cast<std::uint32_t>(dist.nodes.size());
-        RegionalCaveNode an{};
-        an.id = aid;
-        an.pos = region_local_to_world_pos(net.region, aloc);
-        an.region_local_mm = aloc;
-        an.process = hub_proc;
-        an.radius_mm = 2'600;
-        an.rock_id = hub_rock;
-        dist.nodes.push_back(an);
-
-        const std::uint32_t prev = (i == 0u || dist.edges.empty()) ? hub_id : (aid - 1u);
-        RegionalCaveEdge de{};
-        de.a = prev;
-        de.b = aid;
-        de.process = hub_proc;
-        de.profile = geometry::PassageProfile::Canyon;
-        de.radius_mm = 2'600;
-        de.flow_q_mL_s = 3'200LL;
-        de.required_capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
-                                   static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
-        de.feature_id = 0x4449535400000000ull + static_cast<std::uint64_t>(i);
-        de.resolved_p0_mm = dist.nodes[prev].region_local_mm;
-        de.resolved_p1_mm = aloc;
-        dist.edges.push_back(de);
 
         PassageFeature3D pf{};
         pf.feature_id = de.feature_id;
         pf.local_ordinal = static_cast<std::uint32_t>(dist.edges.size() - 1u);
-        pf.p0_mm = de.resolved_p0_mm;
-        pf.p1_mm = de.resolved_p1_mm;
+        pf.p0_mm = ca;
+        pf.p1_mm = cb;
         pf.radius_mm = de.radius_mm;
+        pf.hydro_committed = de.is_drainage_trunk;
+        pf.allows_intersection = de.is_drainage_trunk;
+        pf.rock_gsi = 70;
         dfeats.push_back(pf);
     }
-    const auto dnway = resolve_nway_encounters(world_key, std::move(dfeats), dist_box,
-                                               canonical_vertical_profile(net.profile_id), kBrickVoxelMm, 8);
-    dist.encounter_resolutions = dnway.resolutions;
-    for (const auto& rf : dnway.resolved_features) {
-        if (rf.local_ordinal < dist.edges.size()) {
-            dist.edges[rf.local_ordinal].resolved_p0_mm = rf.p0_mm;
-            dist.edges[rf.local_ordinal].resolved_p1_mm = rf.p1_mm;
+
+    if (dfeats.size() >= 2u) {
+        const auto dnway = resolve_nway_encounters(world_key, std::move(dfeats), dist_box,
+                                                   canonical_vertical_profile(net.profile_id), kBrickVoxelMm, 8);
+        dist.encounter_resolutions = dnway.resolutions;
+        for (const auto& rf : dnway.resolved_features) {
+            if (rf.local_ordinal < dist.edges.size()) {
+                dist.edges[rf.local_ordinal].resolved_p0_mm = rf.p0_mm;
+                dist.edges[rf.local_ordinal].resolved_p1_mm = rf.p1_mm;
+            }
         }
     }
     return dist;

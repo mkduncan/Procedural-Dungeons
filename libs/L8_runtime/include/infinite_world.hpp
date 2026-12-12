@@ -305,6 +305,11 @@ struct MegaCavernVaultSpec {
     std::int32_t waterfall_drop_mm{0};
     std::int32_t arch_safety_factor_q16{98'304};
     bool has_internal_watershed{false};
+    std::int32_t arch_support_envelope_mm{4'500};
+    Vec3Mm waterfall_origin_mm{};
+    std::int32_t watershed_discharge_mL_s{25'000};
+    std::int64_t mist_layer_top_y_mm{0};
+    std::uint16_t mist_density_u16{18'000};
 };
 
 struct ChunkPlan {

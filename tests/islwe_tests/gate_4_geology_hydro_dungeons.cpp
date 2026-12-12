@@ -2612,11 +2612,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                               static_cast<std::uint16_t>(world::TraversalCapability::Dive));
                 CHECK(gs.edges.size() >= gg.edges.size() && gn_all.edges.size() >= gn_walk.edges.size());
                 static constexpr std::array<ChunkCoord3D, 5> kFixedSliceChunks = {{
-                    {192, 58, -83},
-                    {316, 45, -82},
-                    {449, 72, -78},
-                    {585, 87, -67},
-                    {701, 53, -64},
+                    {147, 51, -52},
+                    {343, 68, -76},
+                    {475, 31, -35},
+                    {570, 97, -99},
+                    {653, 32, -25},
                 }};
                 const ChunkCoord3D edge_chunk = kFixedSliceChunks[static_cast<std::size_t>(pid - 1u)];
                 const ChunkCoord3D old_corner_chunk{static_cast<std::int64_t>(pid) * 128LL, 0LL, -128LL};
@@ -3579,14 +3579,18 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 const auto& rep = *net0_rep;
                 const auto& net1 = *net1_res;
 
-                // 6.1-R3: Bridson parameters, halo count, and strict r_min separation across ALL pairs
+                // 6.1-R3: Untruncated Bridson (k=30, full 2*r halo, 5x5x5 stencil) & strict r_min separation
+                CHECK(speleogenesis::kRegionalBridsonK == 30u);
                 CHECK(net0.bridson_r_min_mm == speleogenesis::kRegionalPoissonRMinMm);
-                CHECK(net0.bridson_r_min_mm == 420'000LL);
-                CHECK(net0.bridson_cell_mm == (420'000LL * 37'837LL) / 65'536LL);
-                CHECK(net0.bridson_halo_mm == 840'000LL);
-                CHECK(net0.halo_anchor_count >= 4u);
+                CHECK(net0.bridson_r_min_mm == 1'048'576LL);
+                CHECK(net0.bridson_cell_mm == (1'048'576LL * 37'837LL) / 65'536LL);
+                CHECK(net0.bridson_halo_mm == 2'097'152LL);
+                CHECK(net0.bridson_k_attempts == 30u);
+                CHECK(net0.bridson_exhausted_active_list);
+                CHECK(net0.halo_face_coverage_mask == 0x3Fu);
+                CHECK(net0.halo_anchor_count >= 100u);
                 CHECK(net0.nodes.size() >= 16u);
-                const WideInt128 rmin_sq = wide_mul_i64(420'000LL, 420'000LL);
+                const WideInt128 rmin_sq = wide_mul_i64(1'048'576LL, 1'048'576LL);
                 bool all_pairs_ok = true;
                 for (std::size_t i = 0; i < net0.nodes.size(); ++i) {
                     CHECK(!net0.nodes[i].is_halo_anchor);
@@ -3600,6 +3604,50 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     }
                 }
                 CHECK(all_pairs_ok);
+
+                // Direct Bridson k=30 vs k=1 saturation & full core+halo pairwise spacing + 2*r Euclidean halo proof
+                const auto& prof2_ref = speleogenesis::canonical_vertical_profile(2u);
+                const auto b30 = speleogenesis::sample_regional_bridson_3d(s61_key, r0, prof2_ref, 0u, 30u);
+                const auto b1 = speleogenesis::sample_regional_bridson_3d(s61_key, r0, prof2_ref, 0u, 1u);
+                CHECK(b30.exhausted_active_list && b30.halo_face_coverage_mask == 0x3Fu);
+                CHECK(b30.core_pts.size() + b30.halo_pts.size() > b1.core_pts.size() + b1.halo_pts.size());
+                std::vector<Vec3Mm> combined_pts = b30.core_pts;
+                combined_pts.insert(combined_pts.end(), b30.halo_pts.begin(), b30.halo_pts.end());
+                const WideInt128 halo_sq =
+                    wide_mul_i64(speleogenesis::kRegionalPoissonHaloMm, speleogenesis::kRegionalPoissonHaloMm);
+                bool full_bridson_ok = true;
+                for (std::size_t i = 0; i < b30.halo_pts.size(); ++i) {
+                    const Vec3Mm hp = b30.halo_pts[i];
+                    const std::int64_t ox =
+                        (hp.x < 0)
+                            ? -hp.x
+                            : ((hp.x > speleogenesis::kRegionExtentMm) ? (hp.x - speleogenesis::kRegionExtentMm) : 0LL);
+                    const std::int64_t oy =
+                        (hp.y < 0)
+                            ? -hp.y
+                            : ((hp.y > speleogenesis::kRegionExtentMm) ? (hp.y - speleogenesis::kRegionExtentMm) : 0LL);
+                    const std::int64_t oz =
+                        (hp.z < 0)
+                            ? -hp.z
+                            : ((hp.z > speleogenesis::kRegionExtentMm) ? (hp.z - speleogenesis::kRegionExtentMm) : 0LL);
+                    const WideInt128 hd2 =
+                        wide_add(wide_add(wide_mul_i64(ox, ox), wide_mul_i64(oy, oy)), wide_mul_i64(oz, oz));
+                    if (wide_cmp_u(hd2, halo_sq) > 0) full_bridson_ok = false;
+                }
+                for (std::size_t i = 0; i < combined_pts.size() && full_bridson_ok; ++i) {
+                    for (std::size_t j = i + 1u; j < combined_pts.size(); ++j) {
+                        const std::int64_t dx = combined_pts[j].x - combined_pts[i].x;
+                        const std::int64_t dy = combined_pts[j].y - combined_pts[i].y;
+                        const std::int64_t dz = combined_pts[j].z - combined_pts[i].z;
+                        const WideInt128 d2 =
+                            wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz));
+                        if (wide_cmp_u(d2, rmin_sq) < 0) {
+                            full_bridson_ok = false;
+                            break;
+                        }
+                    }
+                }
+                CHECK(full_bridson_ok);
 
                 // 6.1-R4: SoS Bowyer-Watson 3D Delaunay tetrahedra + connected graph + adjacent region distinctness
                 CHECK(net0.delaunay_tet_count > 0u);
@@ -3697,6 +3745,29 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             auto c_double = c_lith;
             c_double.length_mm = 200'000LL;
             CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_double) == math::mul_q16(200'000LL, 22'938LL));
+
+            // Canonical ALG-CAVE-DISPATCH-v3 4-key tie-break permutation invariance:
+            // (process_priority ASC, f_cost_q16 ASC, g_cost_q16 ASC, dst_node_id ASC)
+            const std::array<speleogenesis::CaveDispatchCandidate, 5> expected_disp = {{
+                {1u, 1'000'000LL, 200'000LL, 99u},
+                {2u, 500'000LL, 300'000LL, 50u},
+                {2u, 700'000LL, 100'000LL, 20u},
+                {2u, 700'000LL, 150'000LL, 5u},
+                {2u, 700'000LL, 150'000LL, 12u},
+            }};
+            auto check_disp_perm = [&](std::vector<speleogenesis::CaveDispatchCandidate> v) {
+                speleogenesis::sort_cave_dispatch_candidates(v);
+                CHECK(v.size() == expected_disp.size());
+                for (std::size_t i = 0u; i < expected_disp.size(); ++i) {
+                    CHECK(v[i].process_priority == expected_disp[i].process_priority &&
+                          v[i].f_cost_q16 == expected_disp[i].f_cost_q16 &&
+                          v[i].g_cost_q16 == expected_disp[i].g_cost_q16 &&
+                          v[i].dst_node_id == expected_disp[i].dst_node_id);
+                }
+            };
+            check_disp_perm({expected_disp[0], expected_disp[1], expected_disp[2], expected_disp[3], expected_disp[4]});
+            check_disp_perm({expected_disp[4], expected_disp[3], expected_disp[2], expected_disp[1], expected_disp[0]});
+            check_disp_perm({expected_disp[2], expected_disp[4], expected_disp[0], expected_disp[3], expected_disp[1]});
         }
 
         // (d) 6.1-R7: Complete §6.1.1 9-process precedence table, boundary conditions & karst scaling
@@ -3794,20 +3865,12 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             rt_seed[0] = 0x5Au;
             runtime::InfiniteWorldStreamer rt_streamer(rt_seed, 0u);
 
-            std::shared_ptr<const speleogenesis::RegionCaveNetwork> mega_net;
-            for (std::int64_t rx = -4; rx <= 4 && !mega_net; ++rx) {
-                for (std::int64_t rz = -1; rz <= 2 && !mega_net; ++rz) {
-                    const std::int64_t test_cx = rx * (kRegionExtentMm / kChunkExtentMm) + 64LL;
-                    const std::int64_t test_cy = -64LL;
-                    const std::int64_t test_cz = rz * (kRegionExtentMm / kChunkExtentMm) + 64LL;
-                    const auto probe_plan = rt_streamer.ensure_plan(test_cx, test_cy, test_cz);
-                    const auto candidate_net = rt_streamer.ensure_region_network(speleogenesis::RegionCoord{rx, -1, rz},
-                                                                                 probe_plan->region_profile_id);
-                    if (candidate_net && !candidate_net->mega_caverns.empty()) {
-                        mega_net = candidate_net;
-                    }
-                }
-            }
+            constexpr speleogenesis::RegionCoord kMegaRegion{-4, -1, -1};
+            const auto probe_plan =
+                rt_streamer.ensure_plan(kMegaRegion.x * (kRegionExtentMm / kChunkExtentMm) + 64LL, -64LL,
+                                        kMegaRegion.z * (kRegionExtentMm / kChunkExtentMm) + 64LL);
+            const std::shared_ptr<const speleogenesis::RegionCaveNetwork> mega_net =
+                rt_streamer.ensure_region_network(kMegaRegion, probe_plan->region_profile_id);
             CHECK(mega_net && !mega_net->mega_caverns.empty());
             if (mega_net && !mega_net->mega_caverns.empty()) {
                 const auto& mc = mega_net->mega_caverns[0];
@@ -3816,17 +3879,23 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(mc.vault_height_mm >= 80'000LL && mc.vault_height_mm <= 320'000LL);
                 CHECK(mc.ceiling_overburden_mm >= 45'000LL);
                 CHECK(mc.arch_safety_factor_q16 >= 98'304);
+                CHECK(mc.arch_support_envelope_mm >= 3'600 && mc.watershed_discharge_mL_s > 0 &&
+                      mc.mist_layer_top_y_mm > mc.lake_level_mm && mc.mist_density_u16 > 0u);
 
                 const ChunkCoord3D mc_chunk = world_position_to_chunk(mc.center);
                 std::size_t mega_chunk_hits = 0u;
                 std::size_t mega_water_hits = 0u;
                 std::shared_ptr<const runtime::ChunkPlan> hit_plan;
+                ChunkCoord3D hit_chunk{};
                 for (std::int64_t dx = -2; dx <= 2; ++dx) {
                     for (std::int64_t dz = -2; dz <= 2; ++dz) {
                         const auto cp = rt_streamer.ensure_plan(mc_chunk.x + dx, mc_chunk.y, mc_chunk.z + dz);
                         if (cp->in_mega_cavern) {
                             ++mega_chunk_hits;
-                            if (!hit_plan) hit_plan = cp;
+                            if (!hit_plan) {
+                                hit_plan = cp;
+                                hit_chunk = ChunkCoord3D{mc_chunk.x + dx, mc_chunk.y, mc_chunk.z + dz};
+                            }
                         }
                     }
                 }
@@ -3840,12 +3909,31 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(mega_chunk_hits >= 4u);
                 CHECK(mega_water_hits >= 1u);
                 if (hit_plan) {
+                    CHECK(hit_plan->mega_vault.arch_support_envelope_mm == mc.arch_support_envelope_mm &&
+                          hit_plan->mega_vault.watershed_discharge_mL_s == mc.watershed_discharge_mL_s &&
+                          hit_plan->mega_vault.mist_layer_top_y_mm == mc.mist_layer_top_y_mm &&
+                          hit_plan->mega_vault.mist_density_u16 == mc.mist_density_u16);
                     const float d_inside = rt_streamer.eval_world_sdf_global_mm(hit_plan->mega_vault.center_mm);
                     const float d_above_ceil = rt_streamer.eval_world_sdf_global_mm(
                         Vec3Mm{hit_plan->mega_vault.center_mm.x, hit_plan->mega_vault.ceiling_y_mm + 24'000LL,
                                hit_plan->mega_vault.center_mm.z});
                     CHECK(d_inside > 15.0f);
                     CHECK(d_above_ceil < d_inside);
+
+                    const auto mega_rules = config::resolve_rule_stack("determinism_reference", rt_seed);
+                    CHECK(mega_rules.has_value());
+                    if (mega_rules) {
+                        world::World w_mega = world::World::create(rt_seed, *mega_rules);
+                        rt_streamer.sync_chunk_to_world(w_mega, hit_chunk);
+                        bool saw_arch_support = false;
+                        for (const auto& sp : w_mega.Rho.spans) {
+                            if (sp.chunk == hit_chunk && sp.column_support_mm > 0 && sp.safety_factor_q16 > 0) {
+                                saw_arch_support = true;
+                            }
+                        }
+                        CHECK_MSG(saw_arch_support,
+                                  "6.1-R9: MegaCavern chunk sync must couple arch_support_envelope_mm into Rho");
+                    }
                 }
             }
 
@@ -4053,23 +4141,73 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 };
                 CHECK(has_rface(bc_hit) && !has_rface(bc_miss));
 
-                // District refinement (524.288 m) -> BoundaryContract slicing at fixed chunk (tangent/up orthonormal,
-                // rock_id valid)
-                constexpr ChunkCoord3D reg_chunk{64, 38, 84};
-                const DistrictCoord3D dist_c = chunk_to_district(reg_chunk);
-                const auto dnet = speleogenesis::synthesize_district_network(wk, *rn0, dist_c);
-                CHECK(!dnet.nodes.empty() && !dnet.edges.empty());
-                const auto d_bc = speleogenesis::slice_boundary_contract(dnet, reg_chunk);
-                CHECK(!d_bc.portals.empty());
-                for (const auto& bp : d_bc.portals) {
+                // 6.2-R3: District & Chunk BoundaryPortal slicing strictly from committed parent Region skeleton
+                auto verify_parent_portal_slice = [&](const speleogenesis::RegionCaveNetwork& parent,
+                                                      ChunkCoord3D chunk_c, const speleogenesis::BoundaryPortal& bp) {
                     CHECK(bp.rock_id >= 1u && bp.rock_id <= 12u);
+                    CHECK(bp.radius_mm >= 2'000 && bp.radius_mm <= 14'000);
+                    CHECK((bp.required_capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Fluid)) !=
+                          0u);
+                    CHECK(bp.flow_contract.water_flow_mL_s == bp.flow_q_mL_s && bp.flow_contract.water_flow_mL_s > 0LL);
+                    const bool sub_only =
+                        ((bp.required_capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Swim)) !=
+                         0u) &&
+                        ((bp.required_capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Walk)) ==
+                         0u) &&
+                        ((bp.required_capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Climb)) ==
+                         0u);
+                    if (sub_only) {
+                        CHECK(bp.flow_contract.air_flow_mL_s == 0LL && bp.flow_contract.draft_velocity_mm_s == 0);
+                    } else {
+                        CHECK(bp.flow_contract.air_flow_mL_s > 0LL && bp.flow_contract.draft_velocity_mm_s > 0);
+                    }
                     const std::int64_t t_sq = bp.tangent_q16.x * bp.tangent_q16.x +
                                               bp.tangent_q16.y * bp.tangent_q16.y + bp.tangent_q16.z * bp.tangent_q16.z;
                     const std::int64_t dot = (bp.tangent_q16.x * bp.up_q16.x + bp.tangent_q16.y * bp.up_q16.y +
                                               bp.tangent_q16.z * bp.up_q16.z) >>
                                              16;
                     CHECK(t_sq >= (60'000LL * 60'000LL) && t_sq <= (69'000LL * 69'000LL) && std::abs(dot) <= 128LL);
+                    const std::int64_t pad = static_cast<std::int64_t>(bp.radius_mm);
+                    const std::int64_t gx = bp.center.macro.x * kMacroExtentMm +
+                                            static_cast<std::int64_t>(bp.center.cell.x) * kCellExtentMm +
+                                            bp.center.local_mm.x;
+                    const std::int64_t gy = bp.center.macro.y * kMacroExtentMm +
+                                            static_cast<std::int64_t>(bp.center.cell.y) * kCellExtentMm +
+                                            bp.center.local_mm.y;
+                    const std::int64_t gz = bp.center.macro.z * kMacroExtentMm +
+                                            static_cast<std::int64_t>(bp.center.cell.z) * kCellExtentMm +
+                                            bp.center.local_mm.z;
+                    CHECK(gx >= chunk_c.x * kChunkExtentMm - pad && gx <= (chunk_c.x + 1LL) * kChunkExtentMm + pad);
+                    CHECK(gy >= chunk_c.y * kChunkExtentMm - pad && gy <= (chunk_c.y + 1LL) * kChunkExtentMm + pad);
+                    CHECK(gz >= chunk_c.z * kChunkExtentMm - pad && gz <= (chunk_c.z + 1LL) * kChunkExtentMm + pad);
+                    bool from_parent = false;
+                    for (const auto& pe : parent.edges) {
+                        if (pe.feature_id == bp.source_feature_id) {
+                            from_parent = true;
+                            break;
+                        }
+                    }
+                    for (const auto& rfp : parent.region_face_portals) {
+                        if (rfp.source_feature_id != 0ull && rfp.source_feature_id == bp.source_feature_id) {
+                            from_parent = true;
+                            break;
+                        }
+                    }
+                    CHECK_MSG(from_parent, "6.2-R3: BoundaryPortal source_feature_id must come from parent Region");
+                };
+
+                constexpr ChunkCoord3D reg_chunk{13, 19, 11};
+                const DistrictCoord3D dist_c = chunk_to_district(reg_chunk);
+                const auto dnet = speleogenesis::synthesize_district_network(wk, *rn0, dist_c);
+                CHECK(!dnet.nodes.empty() && !dnet.edges.empty());
+                const auto d_bc = speleogenesis::slice_boundary_contract(dnet, reg_chunk);
+                CHECK(!d_bc.portals.empty());
+                for (const auto& bp : d_bc.portals) {
+                    verify_parent_portal_slice(*rn0, reg_chunk, bp);
                 }
+                const auto dnet_quiet = speleogenesis::synthesize_district_network(wk, *rn0, DistrictCoord3D{7, 7, 7});
+                CHECK_MSG(dnet_quiet.edges.empty(),
+                          "6.2-R3: District with zero intersecting parent edges must not fabricate anchors");
 
                 // 6.2-R6: Minecart/Hoist bits & distinct Gamma_S/Gamma_G/Gamma_N filtering
                 CHECK(static_cast<std::uint16_t>(world::TraversalCapability::Minecart) == (1u << 7) &&
@@ -4127,11 +4265,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     rt62.ensure_region_network(speleogenesis::RegionCoord{0, -1, 0}, p_probe->region_profile_id);
                 CHECK(rnet_rt != nullptr);
                 if (rnet_rt) {
-                    constexpr ChunkCoord3D rt_chunk{53, -48, 54};
+                    constexpr ChunkCoord3D rt_chunk{74, -71, 73};
                     const auto cp = rt62.ensure_plan(rt_chunk.x, rt_chunk.y, rt_chunk.z);
                     CHECK(cp != nullptr && cp->gamma_s_edges > 0u && cp->gamma_s_edges >= cp->gamma_g_edges &&
                           cp->gamma_g_edges >= cp->gamma_n_walk_edges && cp->has_cave_skeleton &&
                           cp->has_boundary_contract && !cp->boundary_contract.portals.empty());
+                    for (const auto& bp : cp->boundary_contract.portals) {
+                        verify_parent_portal_slice(*rnet_rt, rt_chunk, bp);
+                    }
                     const auto dnet_rt = rt62.ensure_district_network(chunk_to_district(rt_chunk), *rnet_rt);
                     CHECK(dnet_rt != nullptr && !dnet_rt->edges.empty());
                 }

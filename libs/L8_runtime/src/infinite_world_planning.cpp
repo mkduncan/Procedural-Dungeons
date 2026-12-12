@@ -864,6 +864,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                     plan->mega_vault.waterfall_drop_mm = mc.waterfall_drop_mm;
                     plan->mega_vault.arch_safety_factor_q16 = mc.arch_safety_factor_q16;
                     plan->mega_vault.has_internal_watershed = mc.has_internal_watershed;
+                    plan->mega_vault.arch_support_envelope_mm = mc.arch_support_envelope_mm;
+                    plan->mega_vault.waterfall_origin_mm = mc.waterfall_origin_mm;
+                    plan->mega_vault.watershed_discharge_mL_s = mc.watershed_discharge_mL_s;
+                    plan->mega_vault.mist_layer_top_y_mm = mc.mist_layer_top_y_mm;
+                    plan->mega_vault.mist_density_u16 = mc.mist_density_u16;
                     if (mc.has_internal_watershed && plan->mega_vault.lake_level_mm >= ch_y0 - 4'000LL &&
                         plan->mega_vault.lake_level_mm <= ch_y1) {
                         plan->has_water = true;
@@ -2452,6 +2457,9 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
                 } else if (sp.kind == generation::speleogenesis::SpeleothemClass::CalciteColumn) {
                     col_sup = std::max(col_sup, sp.structural_support_mm);
                 }
+            }
+            if (plan->in_mega_cavern && plan->mega_vault.active) {
+                col_sup = std::max(col_sup, plan->mega_vault.arch_support_envelope_mm);
             }
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);
