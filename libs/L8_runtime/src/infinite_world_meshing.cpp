@@ -49,6 +49,7 @@ struct ScopedAsyncJobFlag {
 
 [[nodiscard]] std::uint64_t combined_27_epoch(const std::map<ChunkCoord3D, std::uint64_t>& epochs,
                                               ChunkCoord3D c) noexcept {
+    if (epochs.empty()) return 0ull;
     std::uint64_t acc = 0ull;
     std::uint64_t idx = 1ull;
     for (std::int64_t dz = -1; dz <= 1; ++dz) {
@@ -96,22 +97,26 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     float water_delta = 0.0f;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        int ei = 0;
-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    const ChunkCoord3D nc{cx + dx, cy + dy, cz + dz};
-                    if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
-                        nb_edits[static_cast<std::size_t>(ei)] = it->second;
-                        any_edits = true;
+        if (!sparse_edits_.empty()) {
+            int ei = 0;
+            for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                    for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                        const ChunkCoord3D nc{cx + dx, cy + dy, cz + dz};
+                        if (auto it = sparse_edits_.find(nc); it != sparse_edits_.end() && it->second) {
+                            nb_edits[static_cast<std::size_t>(ei)] = it->second;
+                            any_edits = true;
+                        }
+                        ++ei;
                     }
-                    ++ei;
                 }
             }
         }
         edit_epoch = combined_27_epoch(chunk_edit_epoch_, self_c);
-        if (auto wit = sluice_water_deltas_.find(self_c); wit != sluice_water_deltas_.end()) {
-            water_delta = wit->second;
+        if (!sluice_water_deltas_.empty()) {
+            if (auto wit = sluice_water_deltas_.find(self_c); wit != sluice_water_deltas_.end()) {
+                water_delta = wit->second;
+            }
         }
     }
 
@@ -264,8 +269,11 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}};
             return accel.brick_interval_mm(g_box);
         });
+        std::shared_ptr<const geometry::SparseChunkVolume> prev_cert;
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        certified_volumes_[self_c] = std::move(cert);
+        auto& slot = certified_volumes_[self_c];
+        prev_cert = std::move(slot);
+        slot = std::move(cert);
     }
 
     const auto sn =
@@ -868,7 +876,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     return out;
 }
 
-void InfiniteWorldStreamer::evict_lru_locked() {
+void InfiniteWorldStreamer::evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes,
+                                             std::vector<std::shared_ptr<ChunkPlan>>* deferred_plans) {
     auto is_protected = [&](const MeshKey& mk) -> bool {
         const std::int64_t adx = std::llabs(mk.c.x - origin_chunk_.x);
         const std::int64_t ady = std::llabs(mk.c.y - origin_chunk_.y);
@@ -906,6 +915,7 @@ void InfiniteWorldStreamer::evict_lru_locked() {
             pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y, macro_shift_.z,
                                                                         vk.c.x, vk.c.y, vk.c.z, vk.lod});
         }
+        if (deferred_meshes != nullptr) deferred_meshes->push_back(std::move(victim->second));
         meshes_.erase(victim);
         evicted_meshes_.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -927,6 +937,7 @@ void InfiniteWorldStreamer::evict_lru_locked() {
         if (victim == plans_.end()) break;
         director_.invalidate(world::streaming::StreamItemKey{world::streaming::StreamableKind::ChunkPlan, StableId{},
                                                              victim->first, 0u});
+        if (deferred_plans != nullptr) deferred_plans->push_back(std::move(victim->second));
         plans_.erase(victim);
     }
 }
@@ -1022,6 +1033,7 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
     // 1. Commit any worker-finished meshes & plans through StreamDirector barrier
     {
+        std::vector<std::shared_ptr<ChunkMeshEntry>> retired_meshes;
         const std::uint64_t barrier_t0 = steady_monotonic_us();
         std::lock_guard<std::mutex> lk(cache_mtx_);
         director_.begin_frame(fnum);
@@ -1045,12 +1057,16 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
             if (m->edit_epoch == cur_ep) {
                 const auto bytes = mesh_entry_bytes(*m);
                 const auto skey = mesh_stream_key(m->coord, m->lod);
-                meshes_[mk] = std::move(m);
+                auto& slot = meshes_[mk];
+                if (slot) retired_meshes.push_back(std::move(slot));
+                slot = std::move(m);
                 if (director_.state_of(skey) == world::streaming::StreamState::Loading) {
                     director_.mark_ready_to_commit(skey, bytes);
                 } else {
                     director_.mark_resident(skey, bytes, mk.lod == 0u);
                 }
+            } else {
+                retired_meshes.push_back(std::move(m));
             }
         }
         ready_queue_.clear();
@@ -1284,13 +1300,17 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
 
     // 3. Apply StreamDirector budget eviction directly to meshes_ & plans_
     {
+        std::vector<std::shared_ptr<ChunkMeshEntry>> retired_meshes;
+        std::vector<std::shared_ptr<ChunkPlan>> retired_plans;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         const auto evicted = director_.evict_to_budget();
         for (const auto& ek : evicted) {
             if (ek.kind == world::streaming::StreamableKind::ChunkMeshLod0 ||
                 ek.kind == world::streaming::StreamableKind::ChunkMeshLod1 ||
                 ek.kind == world::streaming::StreamableKind::ChunkMeshLod2) {
-                if (meshes_.erase(MeshKey{ek.chunk, ek.lod}) > 0u) {
+                if (auto mit = meshes_.find(MeshKey{ek.chunk, ek.lod}); mit != meshes_.end()) {
+                    retired_meshes.push_back(std::move(mit->second));
+                    meshes_.erase(mit);
                     if (!pending_gpu_clear_all_) {
                         pending_gpu_evictions_.push_back(render::RenderChunkMeshKey{macro_shift_.x, macro_shift_.y,
                                                                                     macro_shift_.z, ek.chunk.x,
@@ -1302,10 +1322,15 @@ bool InfiniteWorldStreamer::update_player(float& lx_m, float& ly_m, float& lz_m,
                 const std::int64_t r =
                     std::max({std::llabs(ek.chunk.x - cur_origin.x), std::llabs(ek.chunk.y - cur_origin.y),
                               std::llabs(ek.chunk.z - cur_origin.z)});
-                if (r > 1) plans_.erase(ek.chunk);
+                if (r > 1) {
+                    if (auto pit = plans_.find(ek.chunk); pit != plans_.end()) {
+                        retired_plans.push_back(std::move(pit->second));
+                        plans_.erase(pit);
+                    }
+                }
             }
         }
-        evict_lru_locked();
+        evict_lru_locked(&retired_meshes, &retired_plans);
     }
 
     return reb.rebased;

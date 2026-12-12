@@ -63,6 +63,10 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked() {
     });
     // Drain nearest chunks first in deterministic order on the main/tick thread (thread-count invariant & race-free)
     for (const auto& cc : ordered) {
+        const std::int64_t r = radius_from_origin(cc);
+        if (r > 2LL && (entities_.size() > 512u || physics_props_.size() > 384u)) {
+            break;
+        }
         if (spawned_entity_chunks_.count(cc)) continue;
         if (auto it = plans_.find(cc); it != plans_.end() && it->second) {
             spawn_chunk_entities_locked(*it->second);
@@ -81,6 +85,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
     }
     if (r > 1LL && entities_.size() > 768u) return;
     spawned_entity_chunks_[plan.coord] = true;
+    const std::size_t first_new_entity = entities_.size();
 
     const auto c = plan.coord;
     const std::int64_t gcx = c.x + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
@@ -681,7 +686,8 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
 
     // Reconcile newly spawned chunk entities with persisted World::Dcal & World::E state (AP2-D24)
     if (attached_world_ != nullptr) {
-        for (auto& e : entities_) {
+        for (std::size_t ei = first_new_entity; ei < entities_.size(); ++ei) {
+            auto& e = entities_[ei];
             if (e.home_chunk != c) continue;
             if (auto dit = attached_world_->Dcal.door_states.find(e.id);
                 dit != attached_world_->Dcal.door_states.end()) {
