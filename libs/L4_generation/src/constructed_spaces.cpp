@@ -1062,7 +1062,7 @@ std::vector<Vec3Mm> route_mine_haulage_astar(Vec3Mm start_mm, Vec3Mm goal_mm,
             break;
         }
         ++expansions;
-        for (const auto [dx, dz] : kHorizDirs) {
+        for (const auto& [dx, dz] : kHorizDirs) {
             const std::int64_t nx = cur.gx + dx;
             const std::int64_t nz = cur.gz + dz;
             const std::int64_t h_step_mm = (dx != 0LL && dz != 0LL) ? 2'828LL : 2'000LL;
