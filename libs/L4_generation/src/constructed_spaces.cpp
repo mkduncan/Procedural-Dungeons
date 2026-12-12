@@ -1655,14 +1655,14 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
     };
 
     auto build_box_in_env = [&](Vec3Mm p, const std::array<std::int64_t, 3>& sz) -> AabbMm {
-        const std::int64_t max_bx = std::max(env.min.x, env.max.x - sz[0]);
-        const std::int64_t max_bz = std::max(env.min.z, env.max.z - sz[2]);
-        const std::int64_t bx = std::clamp(p.x - sz[0] / 2LL, env.min.x, max_bx);
-        const std::int64_t bz = std::clamp(p.z - sz[2] / 2LL, env.min.z, max_bz);
-        const std::int64_t by = terrace_y_mm(bx + sz[0] / 2LL, bz + sz[2] / 2LL, sz[1]);
-        const std::int64_t bx1 = std::min(env.max.x, bx + sz[0]);
-        const std::int64_t by1 = std::min(env.max.y, by + sz[1]);
-        const std::int64_t bz1 = std::min(env.max.z, bz + sz[2]);
+        const std::int64_t max_bx = std::max<std::int64_t>(env.min.x, env.max.x - sz[0]);
+        const std::int64_t max_bz = std::max<std::int64_t>(env.min.z, env.max.z - sz[2]);
+        const std::int64_t bx = std::clamp<std::int64_t>(p.x - sz[0] / 2, env.min.x, max_bx);
+        const std::int64_t bz = std::clamp<std::int64_t>(p.z - sz[2] / 2, env.min.z, max_bz);
+        const std::int64_t by = terrace_y_mm(bx + sz[0] / 2, bz + sz[2] / 2, sz[1]);
+        const std::int64_t bx1 = std::min<std::int64_t>(env.max.x, bx + sz[0]);
+        const std::int64_t by1 = std::min<std::int64_t>(env.max.y, by + sz[1]);
+        const std::int64_t bz1 = std::min<std::int64_t>(env.max.z, bz + sz[2]);
         return AabbMm{Vec3Mm{bx, by, bz}, Vec3Mm{bx1, by1, bz1}};
     };
 
