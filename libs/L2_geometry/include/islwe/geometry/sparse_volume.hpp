@@ -75,6 +75,8 @@ public:
     void certify_bricks(const ProceduralEvalFn& base_eval, std::int64_t lipschitz_q16 = 65536LL);
     // Certify untouched bricks using conservative interval bounds [d_min, d_max] over each brick AABB
     void certify_bricks_interval(const BrickIntervalFn& interval_fn);
+    // Hierarchical 8192 mm -> 4096 mm -> 2048 mm interval certification for callbacks honoring arbitrary AabbMm bounds
+    void certify_bricks_interval_hierarchical(const BrickIntervalFn& interval_fn);
     [[nodiscard]] bool is_brick_certified_constant(Vec3Mm local_mm,
                                                    std::int64_t* certified_dist_mm = nullptr) const noexcept;
 

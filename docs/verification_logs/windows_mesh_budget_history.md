@@ -2,9 +2,9 @@
 
 Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI-29`, 2026-12-11), including failed initial attempts before re-runs.
 
-- **Measured Windows runs:** `32` (`4` exceeded `85,000 us` budget)
-- **`chunk_lod0_mesh_us` summary:** min `41,708 us`, median `68,955 us`, max `118,932 us`
-- **PR #45+ Acceptance Target:** `20` consecutive Windows runs `< 85,000 us` and median `< 65,000 us`.
+- **Pre-optimization baseline runs (`6c11570`..PR #44 `48962470545`):** `33` measured Windows runs (`5` exceeded `85,000 us` budget: min `41,708 us`, median `69,793 us`, max `118,932 us`).
+- **PR #45–#47 Optimization Series (`e4350b4`..`74be0e1`):** `9` CI runs on PRs #45–#47 & `main` (`min = 33,743 us`, `max = 73,090 us` after PR #47).
+- **Acceptance Target (`WIN-20` on `main @ 74be0e1`):** **`20/20` consecutive Windows trials `< 85,000 us` (`max = 56,909 us`) and median `44,103.5 us < 65,000 us` — ACCEPTED** ([`48986630744`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986630744), [`windows_mesh_budget_20runs.json`](windows_mesh_budget_20runs.json)).
 
 | Run / Attempt | Date (UTC) | Commit | Branch / PR | Result | `chunk_lod0_mesh_us` | Verts | `commit_barrier_p99_us` | `sim_tick_avg_us` | `audio_block_avg_us` |
 |---|---|---|---|---|---:|---:|---:|---:|---:|
@@ -44,3 +44,43 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`48956252557` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48956252557) | 2026-12-12 09:10:54 | `09057e2` | `main` | `success` | `63,815` | 11,477 | 38 | 138 | 13 |
 | [`48958582184` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48958582184) | 2026-12-12 09:36:18 | `e0e4475` | PR #43 (`feat/3.2.1-18-phase4-gen7-settlements-alg10`) | `success` | `73,761` | 11,477 | 77 | 162 | 19 |
 | [`48960527535` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48960527535) | 2026-12-12 09:57:50 | `a5434b2` | `main` | `success` | `71,099` | 11,477 | 57 | 166 | 19 |
+| [`48962470545` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48962470545) | 2026-12-12 10:19:08 | `a2f652b` | PR #44 (`docs/3.2.1-19-records-audit-cleanup`) | `failure` | `86,415` **(>85k)** | 11,477 | 42 | 147 | 22 |
+| [`48976525179` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48976525179) | 2026-12-12 12:52:54 | `e4350b4` | PR #45 (`perf/3.2.1-20a-meshing-plan-brick-cert`) | `success` | `51,173` | 11,477 | 39 | 99 | 11 |
+| [`48978085347` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48978085347) | 2026-12-12 13:09:41 | `29900e9` | `main` | `success` | `66,764` | 11,477 | 57 | 136 | 15 |
+| [`48978609201` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48978609201) | 2026-12-12 13:15:14 | `329e0e9` | PR #46 (`perf/3.2.1-20b-noise-cache-block-eval`) | `success` | `48,464` | 11,477 | 86 | 131 | 15 |
+| [`48980522982` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48980522982) | 2026-12-12 13:35:23 | `06abd2b` | `main` | `failure` | `86,952` **(>85k)** | 11,477 | 33 | 159 | 28 |
+| [`48981034091` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48981034091) | 2026-12-12 13:40:50 | `7dd640e` | PR #47 (`perf/3.2.1-20c-inline-math-sign-bisect`) | `success` *(Win; GCC/tidy failed)* | `41,266` | 11,477 | 39 | 135 | 15 |
+| [`48982319645` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48982319645) | 2026-12-12 13:54:39 | `c2bc2e2` | PR #47 (`perf/3.2.1-20c-inline-math-sign-bisect`) | `success` *(Win; GCC/Clang failed)* | `37,001` | 11,477 | 47 | 98 | 11 |
+| [`48984014989` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48984014989) | 2026-12-12 14:12:16 | `c979e89` | PR #47 (`perf/3.2.1-20c-inline-math-sign-bisect`) | `failure` *(`sim_tick=283 > 182`; mesh passed)* | `66,922` | 11,477 | 61 | 283 | 19 |
+| [`48984014989` (att 2)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48984014989) | 2026-12-12 14:31:13 | `c979e89` | PR #47 (`perf/3.2.1-20c-inline-math-sign-bisect`) | `success` | `33,743` | 11,477 | 51 | 103 | 11 |
+| [`48986615282` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986615282) | 2026-12-12 14:38:47 | `74be0e1` | `main` | `success` | `73,090` | 11,477 | 40 | 169 | 17 |
+
+## 20-Trial Acceptance Gate (`WIN-20`)
+
+Triggered via `.github/workflows/verify-windows-mesh-budget.yml` ([run `48986630744`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986630744)) on `main` commit `74be0e12847147e93ed7b0bb6e34f6c5694cb375`, running `islwe_bench.exe --runs 3` across `20` separate `windows-2025` runner jobs (`11,477` LOD0 vertices, `/O2 /fp:strict`). Full JSON archived in [`windows_mesh_budget_20runs.json`](windows_mesh_budget_20runs.json).
+
+- **`count`:** `20/20` (`all_ok_under_85000 = true`, `median_under_65000 = true`)
+- **`chunk_lod0_mesh_us` distribution:** `min = 31,905 us`, `median = 44,103.5 us`, `p95 (19th/20) = 53,711 us`, `max = 56,909 us`
+
+| Trial | UTC | Runner Name | CPU SKU | `chunk_lod0_mesh_us` | `sim_tick_avg_us` | `audio_block_avg_us` | `ok` |
+|---:|---|---|---|---:|---:|---:|---|
+| T01 | 2026-12-12T14:42:44Z | `GitHub Actions 1000005355` | `INTEL(R) XEON(R) PLATINUM 8573C` | `47,805` | 154 | `17` | `true` |
+| T02 | 2026-12-12T14:42:42Z | `GitHub Actions 1000005356` | `AMD EPYC 9V45 96-Core Processor` | `37,940` | 103 | `11` | `true` |
+| T03 | 2026-12-12T14:42:43Z | `GitHub Actions 1000005353` | `INTEL(R) XEON(R) PLATINUM 8573C` | `47,021` | 159 | `17` | `true` |
+| T04 | 2026-12-12T14:42:44Z | `GitHub Actions 1000005354` | `AMD EPYC 9V74 80-Core Processor` | `41,186` | 137 | `15` | `true` |
+| T05 | 2026-12-12T14:42:55Z | `GitHub Actions 1000005357` | `AMD EPYC 9V45 96-Core Processor` | `34,140` | 100 | `11` | `true` |
+| T06 | 2026-12-12T14:42:51Z | `GitHub Actions 1000005358` | `AMD EPYC 7763 64-Core Processor` | `51,604` | 158 | `28` | `true` |
+| T07 | 2026-12-12T14:42:56Z | `GitHub Actions 1000005359` | `AMD EPYC 7763 64-Core Processor` | `48,958` | 162 | `19` | `true` |
+| T08 | 2026-12-12T14:42:52Z | `GitHub Actions 1000005360` | `AMD EPYC 9V45 96-Core Processor` | `33,325` | 103 | `11` | `true` |
+| T09 | 2026-12-12T14:43:06Z | `GitHub Actions 1000005361` | `AMD EPYC 9V45 96-Core Processor` | `31,905` | 93 | `10` | `true` |
+| T10 | 2026-12-12T14:43:05Z | `GitHub Actions 1000005362` | `Intel(R) Xeon(R) 6973P-C` | `38,958` | 146 | `12` | `true` |
+| T11 | 2026-12-12T14:43:07Z | `GitHub Actions 1000005363` | `AMD EPYC 7763 64-Core Processor` | `49,040` | 167 | `19` | `true` |
+| T12 | 2026-12-12T14:43:12Z | `GitHub Actions 1000005364` | `AMD EPYC 7763 64-Core Processor` | `48,794` | 172 | `19` | `true` |
+| T13 | 2026-12-12T14:43:15Z | `GitHub Actions 1000005365` | `AMD EPYC 9V74 80-Core Processor` | `41,063` | 134 | `15` | `true` |
+| T14 | 2026-12-12T14:43:18Z | `GitHub Actions 1000005366` | `Intel(R) Xeon(R) 6973P-C` | `40,245` | 130 | `12` | `true` |
+| T15 | 2026-12-12T14:43:21Z | `GitHub Actions 1000005367` | `Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz` | `48,030` | 162 | `17` | `true` |
+| T16 | 2026-12-12T14:43:24Z | `GitHub Actions 1000005368` | `AMD EPYC 7763 64-Core Processor` | `56,909` | 155 | `19` | `true` |
+| T17 | 2026-12-12T14:43:26Z | `GitHub Actions 1000005369` | `AMD EPYC 9V45 96-Core Processor` | `34,711` | 105 | `11` | `true` |
+| T18 | 2026-12-12T14:43:30Z | `GitHub Actions 1000005370` | `AMD EPYC 9V74 80-Core Processor` | `40,921` | 132 | `15` | `true` |
+| T19 | 2026-12-12T14:43:30Z | `GitHub Actions 1000005371` | `INTEL(R) XEON(R) PLATINUM 8573C` | `53,711` | 171 | `17` | `true` |
+| T20 | 2026-12-12T14:43:39Z | `GitHub Actions 1000005372` | `Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz` | `47,789` | 169 | `17` | `true` |

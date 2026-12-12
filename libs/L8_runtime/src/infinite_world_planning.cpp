@@ -97,7 +97,7 @@ void InfiniteWorldStreamer::init_subject_templates() {
             }
         }
         if (found) {
-            subject_templates_ = *found;
+            subject_templates_.ptr = std::move(found);
             return;
         }
 
@@ -160,7 +160,7 @@ void InfiniteWorldStreamer::init_subject_templates() {
             (*built)[ri] = std::move(out);
         }
 
-        subject_templates_ = *built;
+        subject_templates_.ptr = built;
         {
             std::lock_guard<std::mutex> lk(g_tpl_cache_mtx);
             bool present = false;
@@ -247,10 +247,30 @@ struct GlobalRegionKey {
     auto operator<=>(const GlobalRegionKey&) const noexcept = default;
 };
 
+struct CachedGlobalRegionEntry {
+    std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> net;
+    std::size_t gamma_s_edges{0};
+    std::size_t gamma_g_edges{0};
+    std::size_t gamma_n_walk_edges{0};
+};
+
 struct GlobalRegionCache {
     std::mutex mtx;
-    std::map<GlobalRegionKey, std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>> map;
+    std::map<GlobalRegionKey, CachedGlobalRegionEntry> map;
     std::vector<GlobalRegionKey> lru;
+};
+
+struct GlobalDistrictKey {
+    WorldKey wk{};
+    DistrictCoord3D district{};
+    std::uint32_t profile_id{2u};
+    auto operator<=>(const GlobalDistrictKey&) const noexcept = default;
+};
+
+struct GlobalDistrictCache {
+    std::mutex mtx;
+    std::map<GlobalDistrictKey, std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>> map;
+    std::vector<GlobalDistrictKey> lru;
 };
 
 } // namespace
@@ -258,13 +278,25 @@ struct GlobalRegionCache {
 std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
 InfiniteWorldStreamer::ensure_region_network(generation::speleogenesis::RegionCoord region,
                                              std::uint32_t vertical_profile_id) {
+    std::size_t gs = 0, gg = 0, gn = 0;
+    return ensure_region_network_with_counts(region, vertical_profile_id, gs, gg, gn);
+}
+
+std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
+InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenesis::RegionCoord region,
+                                                         std::uint32_t vertical_profile_id,
+                                                         std::size_t& gamma_s_edges_out, std::size_t& gamma_g_edges_out,
+                                                         std::size_t& gamma_n_walk_edges_out) {
     static GlobalRegionCache g_reg_cache;
 
     const std::pair<generation::speleogenesis::RegionCoord, std::uint32_t> local_key{region, vertical_profile_id};
     {
         std::lock_guard<std::mutex> lk(region_net_mtx_);
         if (auto it = region_net_cache_.find(local_key); it != region_net_cache_.end()) {
-            return it->second;
+            gamma_s_edges_out = it->second.gamma_s_edges;
+            gamma_g_edges_out = it->second.gamma_g_edges;
+            gamma_n_walk_edges_out = it->second.gamma_n_walk_edges;
+            return it->second.net;
         }
     }
 
@@ -274,31 +306,37 @@ InfiniteWorldStreamer::ensure_region_network(generation::speleogenesis::RegionCo
                              geo_ctx_.ore_richness_u16,
                              region,
                              vertical_profile_id};
-    std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> shared_net;
+    CachedGlobalRegionEntry shared_entry{};
     {
         std::lock_guard<std::mutex> glk(g_reg_cache.mtx);
         if (auto git = g_reg_cache.map.find(gk); git != g_reg_cache.map.end()) {
-            shared_net = git->second;
+            shared_entry = git->second;
         }
     }
-    if (!shared_net) {
+    if (!shared_entry.net) {
         auto built = generation::speleogenesis::generate_regional_cave_network(geo_ctx_, region, vertical_profile_id);
         if (!built) return nullptr;
-        auto candidate = std::make_shared<const generation::speleogenesis::RegionCaveNetwork>(std::move(*built));
+        CachedGlobalRegionEntry candidate{};
+        candidate.gamma_s_edges = generation::speleogenesis::extract_semantic_graph_gamma_s(*built).edges.size();
+        candidate.gamma_g_edges = generation::speleogenesis::extract_geometric_graph_gamma_g(*built).edges.size();
+        candidate.gamma_n_walk_edges = generation::speleogenesis::extract_nav_graph_gamma_n(
+                                           *built, static_cast<std::uint16_t>(world::TraversalCapability::Walk))
+                                           .edges.size();
+        candidate.net = std::make_shared<const generation::speleogenesis::RegionCaveNetwork>(std::move(*built));
         std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> retired;
         {
             std::lock_guard<std::mutex> glk(g_reg_cache.mtx);
             if (auto git = g_reg_cache.map.find(gk); git != g_reg_cache.map.end()) {
-                shared_net = git->second;
+                shared_entry = git->second;
             } else {
-                shared_net = std::move(candidate);
-                g_reg_cache.map[gk] = shared_net;
+                shared_entry = std::move(candidate);
+                g_reg_cache.map[gk] = shared_entry;
                 g_reg_cache.lru.push_back(gk);
                 if (g_reg_cache.lru.size() > 32u) {
                     const GlobalRegionKey vic = g_reg_cache.lru.front();
                     g_reg_cache.lru.erase(g_reg_cache.lru.begin());
                     if (auto vit = g_reg_cache.map.find(vic); vit != g_reg_cache.map.end()) {
-                        retired = std::move(vit->second);
+                        retired = std::move(vit->second.net);
                         g_reg_cache.map.erase(vit);
                     }
                 }
@@ -309,25 +347,32 @@ InfiniteWorldStreamer::ensure_region_network(generation::speleogenesis::RegionCo
     std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> local_retired;
     {
         std::lock_guard<std::mutex> lk(region_net_mtx_);
-        auto [it, inserted] = region_net_cache_.emplace(local_key, shared_net);
+        auto [it, inserted] = region_net_cache_.emplace(
+            local_key, CachedRegionEntry{shared_entry.net, shared_entry.gamma_s_edges, shared_entry.gamma_g_edges,
+                                         shared_entry.gamma_n_walk_edges});
         if (inserted) {
             region_net_lru_.push_back(local_key);
             if (region_net_lru_.size() > 16u) {
                 const auto vic = region_net_lru_.front();
                 region_net_lru_.erase(region_net_lru_.begin());
                 if (auto vit = region_net_cache_.find(vic); vit != region_net_cache_.end()) {
-                    local_retired = std::move(vit->second);
+                    local_retired = std::move(vit->second.net);
                     region_net_cache_.erase(vit);
                 }
             }
         }
-        return it->second;
+        gamma_s_edges_out = it->second.gamma_s_edges;
+        gamma_g_edges_out = it->second.gamma_g_edges;
+        gamma_n_walk_edges_out = it->second.gamma_n_walk_edges;
+        return it->second.net;
     }
 }
 
 std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
 InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
                                                const generation::speleogenesis::RegionCaveNetwork& region_net) {
+    static GlobalDistrictCache g_dist_cache;
+
     const std::pair<DistrictCoord3D, std::uint32_t> key{district, region_net.profile_id};
     {
         std::lock_guard<std::mutex> lk(district_net_mtx_);
@@ -335,11 +380,42 @@ InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
             return it->second;
         }
     }
-    auto built = std::make_shared<const generation::speleogenesis::DistrictCaveNetwork>(
-        generation::speleogenesis::synthesize_district_network(world_key_, region_net, district));
+
+    const GlobalDistrictKey gk{world_key_, district, region_net.profile_id};
+    std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> shared_net;
+    {
+        std::lock_guard<std::mutex> glk(g_dist_cache.mtx);
+        if (auto git = g_dist_cache.map.find(gk); git != g_dist_cache.map.end()) {
+            shared_net = git->second;
+        }
+    }
+    if (!shared_net) {
+        auto candidate = std::make_shared<const generation::speleogenesis::DistrictCaveNetwork>(
+            generation::speleogenesis::synthesize_district_network(world_key_, region_net, district));
+        std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> global_retired;
+        {
+            std::lock_guard<std::mutex> glk(g_dist_cache.mtx);
+            if (auto git = g_dist_cache.map.find(gk); git != g_dist_cache.map.end()) {
+                shared_net = git->second;
+            } else {
+                shared_net = std::move(candidate);
+                g_dist_cache.map[gk] = shared_net;
+                g_dist_cache.lru.push_back(gk);
+                if (g_dist_cache.lru.size() > 32u) {
+                    const GlobalDistrictKey vic = g_dist_cache.lru.front();
+                    g_dist_cache.lru.erase(g_dist_cache.lru.begin());
+                    if (auto vit = g_dist_cache.map.find(vic); vit != g_dist_cache.map.end()) {
+                        global_retired = std::move(vit->second);
+                        g_dist_cache.map.erase(vit);
+                    }
+                }
+            }
+        }
+    }
+
     std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> retired;
     std::lock_guard<std::mutex> lk(district_net_mtx_);
-    auto [it, inserted] = district_net_cache_.emplace(key, std::move(built));
+    auto [it, inserted] = district_net_cache_.emplace(key, std::move(shared_net));
     if (inserted) {
         district_net_lru_.push_back(key);
         if (district_net_lru_.size() > 32u) {
@@ -714,35 +790,47 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         const RegionCoord parent_region{macro_shift_.x * kRegionsPerMacro + floor_div(cx, kChunksPerRegion),
                                         macro_shift_.y * kRegionsPerMacro + floor_div(cy, kChunksPerRegion),
                                         macro_shift_.z * kRegionsPerMacro + floor_div(cz, kChunksPerRegion)};
-        const WorldPosition reg_base_wp{
-            MacroCoord{floor_div(parent_region.x, kRegionsPerMacro), floor_div(parent_region.y, kRegionsPerMacro),
-                       floor_div(parent_region.z, kRegionsPerMacro)},
-            CellCoord{static_cast<std::int32_t>(floor_mod(parent_region.x, kRegionsPerMacro) * kCellsPerRegion),
-                      static_cast<std::int32_t>(floor_mod(parent_region.y, kRegionsPerMacro) * kCellsPerRegion),
-                      static_cast<std::int32_t>(floor_mod(parent_region.z, kRegionsPerMacro) * kCellsPerRegion)},
-            LocalMillimeters{0, 0, 0}};
-        const auto reg_center_res = offset_world_position(
-            reg_base_wp, Vec3Mm{kRegionExtentMm / 2LL, kRegionExtentMm / 2LL, kRegionExtentMm / 2LL});
-        const WorldPosition reg_center_wp = reg_center_res ? *reg_center_res : reg_base_wp;
-        const auto rgeo = generation::geology::sample_geology(geo_ctx_, reg_center_wp, false);
-        const auto rcave = generation::speleogenesis::sample_cave(geo_ctx_, reg_center_wp, rgeo);
-        std::uint32_t reg_profile = 2u;
-        if (rgeo.regime == generation::geology::DepthRegime::AbyssalUltramafic || rgeo.fault.in_damage_zone) {
-            reg_profile = 3u;
-        } else if (rcave.process == CaveProcess::HypogeneSulfuric || rcave.process == CaveProcess::EvaporiteGeode) {
-            reg_profile = 5u;
-        } else if (rgeo.rock_id == 3u || rgeo.rock_id == 4u || rgeo.rock_id == 5u) {
-            reg_profile = 1u;
-        } else if (rgeo.ore.present) {
-            reg_profile = 4u;
+        std::uint32_t reg_profile = 0u;
+        {
+            std::lock_guard<std::mutex> lk(region_net_mtx_);
+            if (auto pit = region_profile_cache_.find(parent_region); pit != region_profile_cache_.end()) {
+                reg_profile = pit->second;
+            }
+        }
+        if (reg_profile == 0u) {
+            const WorldPosition reg_base_wp{
+                MacroCoord{floor_div(parent_region.x, kRegionsPerMacro), floor_div(parent_region.y, kRegionsPerMacro),
+                           floor_div(parent_region.z, kRegionsPerMacro)},
+                CellCoord{static_cast<std::int32_t>(floor_mod(parent_region.x, kRegionsPerMacro) * kCellsPerRegion),
+                          static_cast<std::int32_t>(floor_mod(parent_region.y, kRegionsPerMacro) * kCellsPerRegion),
+                          static_cast<std::int32_t>(floor_mod(parent_region.z, kRegionsPerMacro) * kCellsPerRegion)},
+                LocalMillimeters{0, 0, 0}};
+            const auto reg_center_res = offset_world_position(
+                reg_base_wp, Vec3Mm{kRegionExtentMm / 2LL, kRegionExtentMm / 2LL, kRegionExtentMm / 2LL});
+            const WorldPosition reg_center_wp = reg_center_res ? *reg_center_res : reg_base_wp;
+            const auto rgeo = generation::geology::sample_geology(geo_ctx_, reg_center_wp, false);
+            const auto rcave = generation::speleogenesis::sample_cave(geo_ctx_, reg_center_wp, rgeo);
+            reg_profile = 2u;
+            if (rgeo.regime == generation::geology::DepthRegime::AbyssalUltramafic || rgeo.fault.in_damage_zone) {
+                reg_profile = 3u;
+            } else if (rcave.process == CaveProcess::HypogeneSulfuric || rcave.process == CaveProcess::EvaporiteGeode) {
+                reg_profile = 5u;
+            } else if (rgeo.rock_id == 3u || rgeo.rock_id == 4u || rgeo.rock_id == 5u) {
+                reg_profile = 1u;
+            } else if (rgeo.ore.present) {
+                reg_profile = 4u;
+            }
+            std::lock_guard<std::mutex> lk(region_net_mtx_);
+            if (region_profile_cache_.size() >= 64u) region_profile_cache_.clear();
+            region_profile_cache_.emplace(parent_region, reg_profile);
         }
         plan->region_profile_id = reg_profile;
-        if (const auto reg_net = ensure_region_network(parent_region, reg_profile)) {
-            plan->gamma_s_edges = generation::speleogenesis::extract_semantic_graph_gamma_s(*reg_net).edges.size();
-            plan->gamma_g_edges = generation::speleogenesis::extract_geometric_graph_gamma_g(*reg_net).edges.size();
-            plan->gamma_n_walk_edges = generation::speleogenesis::extract_nav_graph_gamma_n(
-                                           *reg_net, static_cast<std::uint16_t>(world::TraversalCapability::Walk))
-                                           .edges.size();
+        std::size_t gs_cnt = 0u, gg_cnt = 0u, gn_cnt = 0u;
+        if (const auto reg_net =
+                ensure_region_network_with_counts(parent_region, reg_profile, gs_cnt, gg_cnt, gn_cnt)) {
+            plan->gamma_s_edges = gs_cnt;
+            plan->gamma_g_edges = gg_cnt;
+            plan->gamma_n_walk_edges = gn_cnt;
 
             constexpr std::int64_t kChunksPerDistrict = kDistrictExtentMm / kChunkExtentMm; // 16
             constexpr std::int64_t kDistrictsPerMacro = kMacroExtentMm / kDistrictExtentMm; // 2,048
@@ -1594,83 +1682,273 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         const Vec3Mm local_origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
         const Vec3Mm macro_off_mm{macro_shift_.x * kMacroExtentMm, macro_shift_.y * kMacroExtentMm,
                                   macro_shift_.z * kMacroExtentMm};
-        math::CachedGradNoise3 local_relief_grad{};
-        math::CachedValueNoise3 local_relief_val{};
-        bool relief_caches_ready = false;
-        auto local_sdf_mm = [&](Vec3Mm g_mm) -> std::int64_t {
-            const double lx = static_cast<double>(g_mm.x - local_origin_mm.x) * 0.001;
-            const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
-            const double lz = static_cast<double>(g_mm.z - local_origin_mm.z) * 0.001;
-            double d_ch = -eval_chamber_shell_local_d(*plan, lx, ly, lz);
-            const double d_fl = ly - eval_chamber_floor_ly_d(*plan, lx, lz);
-            double local_damp = 1.0;
-            if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
-                local_damp = 0.22;
-            }
-            d_ch = std::min(d_ch, d_fl);
-            double d_field = smax_d(-16.384, d_ch, 1.25);
-            for (const SdfCapsule3f& cap : plan->horiz_capsules) {
-                if (!aabb3f_contains_d(cap.bounds, lx, ly, lz)) continue;
-                double hp = 0.0;
-                double dc = -eval_capsule_d(cap, lx, ly, lz, hp);
-                if (cap.has_floor) {
-                    const double fa = static_cast<double>(cap.floor_a);
-                    const double fb = static_cast<double>(cap.floor_b);
-                    const double cfl_d = ly - (fa + (fb - fa) * hp);
-                    if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
-                    dc = std::min(dc, cfl_d);
+        const auto local_ch = ChunkEvalAccelerator::make_tagged_chamber(plan.get(), local_origin_mm, AabbMm{});
+        std::vector<ChunkEvalAccelerator::TaggedCapsule> local_hz;
+        local_hz.reserve(plan->horiz_capsules.size());
+        for (const SdfCapsule3f& cap : plan->horiz_capsules) {
+            local_hz.push_back(ChunkEvalAccelerator::make_tagged_capsule(key, cap, AabbMm{}, plan->primary_mat_id));
+        }
+        std::vector<ChunkEvalAccelerator::TaggedCapsule> local_rmp;
+        local_rmp.reserve(plan->spiral_ramps.size());
+        for (const SdfCapsule3f& ramp : plan->spiral_ramps) {
+            local_rmp.push_back(ChunkEvalAccelerator::make_tagged_capsule(key, ramp, AabbMm{}, plan->primary_mat_id));
+        }
+        std::vector<ChunkEvalAccelerator::TaggedCapsule> local_sh;
+        local_sh.reserve(plan->vertical_shafts.size());
+        for (const SdfCapsule3f& sh : plan->vertical_shafts) {
+            local_sh.push_back(ChunkEvalAccelerator::make_tagged_capsule(key, sh, AabbMm{}, plan->primary_mat_id));
+        }
+        struct LocalSpeleoSdfCtx {
+            const WorldKey& world_key;
+            MacroCoord macro_shift{};
+            Vec3Mm local_origin_mm{};
+            Vec3Mm macro_off_mm{};
+            const ChunkEvalAccelerator::TaggedChamber& local_ch;
+            const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_hz;
+            const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_rmp;
+            const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_sh;
+            const ChunkPlan* plan{nullptr};
+            math::CachedGradNoise3 local_relief_grad{};
+            math::CachedValueNoise3 local_relief_val{};
+            ReliefAxisMemo relief_memo;
+            bool relief_caches_ready{false};
+            bool has_col{false};
+            std::int64_t col_gx{0};
+            std::int64_t col_gz{0};
+            double col_lx{0.0};
+            double col_lz{0.0};
+            double col_y_fl{0.0};
+            std::uint64_t col_hz_mask{0ull};
+            std::uint64_t col_rmp_mask{0ull};
+            std::uint32_t col_sh_mask{0u};
+            std::uint8_t col_lobe_mask{0u};
+            double col_dx2{0.0};
+            double col_dz2{0.0};
+            double col_gx2{0.0};
+            double col_gz2{0.0};
+
+            LocalSpeleoSdfCtx(const WorldKey& wk, MacroCoord ms, Vec3Mm lorg, Vec3Mm moff,
+                              const ChunkEvalAccelerator::TaggedChamber& ch,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& hz,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& rmp,
+                              const std::vector<ChunkEvalAccelerator::TaggedCapsule>& sh, const ChunkPlan* p) noexcept
+                : world_key(wk), macro_shift(ms), local_origin_mm(lorg), macro_off_mm(moff), local_ch(ch), local_hz(hz),
+                  local_rmp(rmp), local_sh(sh), plan(p) {}
+
+            void ensure_col(std::int64_t gx, std::int64_t gz) noexcept {
+                if (has_col && gx == col_gx && gz == col_gz) return;
+                has_col = true;
+                col_gx = gx;
+                col_gz = gz;
+                col_lx = static_cast<double>(gx - local_origin_mm.x) * 0.001;
+                col_lz = static_cast<double>(gz - local_origin_mm.z) * 0.001;
+                col_y_fl = ChunkEvalAccelerator::eval_chamber_floor_precomp_d(local_ch, col_lx, col_lz);
+                if (local_ch.shell_kind == 0u && !local_ch.has_extra_lobes) {
+                    const double dx = (col_lx - local_ch.hub_lx) * local_ch.ell_irx;
+                    const double dz = (col_lz - local_ch.hub_lz) * local_ch.ell_irz;
+                    col_dx2 = dx * dx;
+                    col_dz2 = dz * dz;
+                    const double gxo = dx * local_ch.ell_irx;
+                    const double gzo = dz * local_ch.ell_irz;
+                    col_gx2 = gxo * gxo;
+                    col_gz2 = gzo * gzo;
+                    col_lobe_mask = 0u;
+                    for (std::uint8_t li = 0u; li < local_ch.num_lobes; ++li) {
+                        const auto& lb = local_ch.lobes[li];
+                        if (col_lx >= lb.bmin_x && col_lx <= lb.bmax_x && col_lz >= lb.bmin_z && col_lz <= lb.bmax_z) {
+                            col_lobe_mask |= static_cast<std::uint8_t>(1u << li);
+                        }
+                    }
                 }
-                d_field = smax_d(d_field, dc, 1.15);
-            }
-            for (const SdfCapsule3f& ramp : plan->spiral_ramps) {
-                if (!aabb3f_contains_d(ramp.bounds, lx, ly, lz)) continue;
-                double hp = 0.0;
-                double dr = -eval_capsule_d(ramp, lx, ly, lz, hp);
-                if (ramp.has_floor) {
-                    const double fa = static_cast<double>(ramp.floor_a);
-                    const double fb = static_cast<double>(ramp.floor_b);
-                    const double rfl_d = ly - (fa + (fb - fa) * hp);
-                    if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
-                    dr = std::min(dr, rfl_d);
+                col_hz_mask = 0ull;
+                if (local_hz.size() <= 64u) {
+                    for (std::size_t i = 0; i < local_hz.size(); ++i) {
+                        const auto& tc = local_hz[i];
+                        if (col_lx >= tc.bmin_x && col_lx <= tc.bmax_x && col_lz >= tc.bmin_z && col_lz <= tc.bmax_z) {
+                            col_hz_mask |= (1ull << i);
+                        }
+                    }
                 }
-                d_field = smax_d(d_field, dr, 0.50);
-            }
-            for (const SdfCapsule3f& sh : plan->vertical_shafts) {
-                if (!aabb3f_contains_d(sh.bounds, lx, ly, lz)) continue;
-                double hp = 0.0;
-                d_field = smax_d(d_field, -eval_capsule_d(sh, lx, ly, lz, hp), 0.85);
-            }
-            if (plan->mega_vault.active) {
-                d_field = std::max(d_field, ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(plan->mega_vault, g_mm));
-            }
-            if (d_field >= -2.4 && d_field <= 3.2) {
-                if (!relief_caches_ready) {
-                    const std::int64_t y_min_l = std::clamp<std::int64_t>(
-                        static_cast<std::int64_t>(std::floor((plan->floor_ly - 2.5f) * 1000.0f)), 0LL,
-                        kChunkExtentMm - 4'000LL);
-                    const std::int64_t y_max_l = std::clamp<std::int64_t>(
-                        static_cast<std::int64_t>(std::ceil((plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0f)),
-                        y_min_l + 4'000LL, kChunkExtentMm);
-                    const AabbMm grad_dom_w_mm{Vec3Mm{local_origin_mm.x + macro_off_mm.x + 3'500LL,
-                                                      local_origin_mm.y + macro_off_mm.y + y_min_l,
-                                                      local_origin_mm.z + macro_off_mm.z + 3'500LL},
-                                               Vec3Mm{local_origin_mm.x + macro_off_mm.x + 29'268LL,
-                                                      local_origin_mm.y + macro_off_mm.y + y_max_l,
-                                                      local_origin_mm.z + macro_off_mm.z + 29'268LL}};
-                    local_relief_grad.build(world_key_, 101u, 7142LL, grad_dom_w_mm);
-                    const AabbMm val_dom_w_mm{Vec3Mm{grad_dom_w_mm.min.x - 4400LL, grad_dom_w_mm.min.y - 1800LL,
-                                                     grad_dom_w_mm.min.z - 4400LL},
-                                              Vec3Mm{grad_dom_w_mm.max.x + 4400LL, grad_dom_w_mm.max.y + 1800LL,
-                                                     grad_dom_w_mm.max.z + 4400LL}};
-                    local_relief_val.build(world_key_, 202u, 3226LL, val_dom_w_mm);
-                    relief_caches_ready = true;
+                col_rmp_mask = 0ull;
+                if (local_rmp.size() <= 64u) {
+                    for (std::size_t i = 0; i < local_rmp.size(); ++i) {
+                        const auto& tr = local_rmp[i];
+                        if (col_lx >= tr.bmin_x && col_lx <= tr.bmax_x && col_lz >= tr.bmin_z && col_lz <= tr.bmax_z) {
+                            col_rmp_mask |= (1ull << i);
+                        }
+                    }
                 }
-                d_field -= rock_geological_relief_cached_m_d(local_relief_grad, local_relief_val, macro_shift_, g_mm,
-                                                             plan->primary_mat_id) *
-                           local_damp;
+                col_sh_mask = 0u;
+                if (local_sh.size() <= 32u) {
+                    for (std::size_t i = 0; i < local_sh.size(); ++i) {
+                        const auto& ts = local_sh[i];
+                        if (col_lx >= ts.bmin_x && col_lx <= ts.bmax_x && col_lz >= ts.bmin_z && col_lz <= ts.bmax_z) {
+                            col_sh_mask |= (1u << i);
+                        }
+                    }
+                }
             }
-            return static_cast<std::int64_t>(std::llround(d_field * 1000.0));
+
+            std::int64_t eval_pt(Vec3Mm g_mm) noexcept {
+                ensure_col(g_mm.x, g_mm.z);
+                const double lx = col_lx;
+                const double ly = static_cast<double>(g_mm.y - local_origin_mm.y) * 0.001;
+                const double lz = col_lz;
+                double d_ch = 0.0;
+                if (local_ch.shell_kind == 0u && !local_ch.has_extra_lobes) {
+                    const double dy = (ly - local_ch.hub_ly) * local_ch.ell_iry;
+                    const double k0 = math::fast_sqrt_d((col_dx2 + dy * dy) + col_dz2);
+                    double d_shell = -local_ch.ell_min_r;
+                    if (k0 >= 1e-9) {
+                        const double gy = dy * local_ch.ell_iry;
+                        const double k1 = std::max(math::fast_sqrt_d((col_gx2 + gy * gy) + col_gz2), 1e-9);
+                        d_shell = k0 * (k0 - 1.0) / k1;
+                    }
+                    for (std::uint8_t lm = col_lobe_mask; lm != 0u; lm &= static_cast<std::uint8_t>(lm - 1u)) {
+                        const auto& lb = local_ch.lobes[static_cast<std::uint8_t>(std::countr_zero(lm))];
+                        if (ly < lb.bmin_y || ly > lb.bmax_y) continue;
+                        const double dl =
+                            eval_ellipsoid_precomp_d(lx, ly, lz, lb.cx, lb.cy, lb.cz, lb.irx, lb.iry, lb.irz, lb.min_r);
+                        d_shell = smin_pos_d(d_shell, dl, 2.2);
+                    }
+                    if (local_ch.has_secret_vault) {
+                        const double sv_qx = math::fast_fabs_d(lx - local_ch.sv_lx) - local_ch.sv_r;
+                        if (sv_qx < d_shell) {
+                            const double sv_qy = math::fast_fabs_d(ly - local_ch.sv_ly) - 1.95;
+                            if (sv_qy < d_shell) {
+                                const double sv_qz = math::fast_fabs_d(lz - local_ch.sv_lz) - local_ch.sv_r;
+                                if (sv_qz < d_shell) {
+                                    const double qmax = std::max({sv_qx, sv_qy, sv_qz});
+                                    double d_sv = qmax;
+                                    if (qmax == 0.0) {
+                                        d_sv = 0.0;
+                                    } else if (qmax > 0.0) {
+                                        const double ox = std::max(sv_qx, 0.0), oy = std::max(sv_qy, 0.0),
+                                                     oz = std::max(sv_qz, 0.0);
+                                        d_sv = math::fast_sqrt_d(ox * ox + oy * oy + oz * oz);
+                                    }
+                                    d_shell = std::min(d_shell, d_sv);
+                                }
+                            }
+                        }
+                    }
+                    d_ch = -d_shell;
+                } else {
+                    d_ch = -ChunkEvalAccelerator::eval_chamber_shell_precomp_d(local_ch, lx, ly, lz);
+                }
+                const double d_fl = ly - col_y_fl;
+                double local_damp = 1.0;
+                if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
+                    local_damp = 0.22;
+                }
+                d_ch = std::min(d_ch, d_fl);
+                double d_field = smax_pos_d(-16.384, d_ch, 1.25);
+
+                auto eval_hz = [&](const ChunkEvalAccelerator::TaggedCapsule& tc) noexcept {
+                    const bool can_damp = tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
+                    const double need = can_damp ? std::min(d_field - 1.15, -1.2) : (d_field - 1.15);
+                    double hp = 0.0;
+                    double dc = 0.0;
+                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, hp, dc)) return;
+                    if (tc.has_floor) {
+                        const double cfl_d = ly - (tc.floor_a + (tc.floor_b - tc.floor_a) * hp);
+                        if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
+                        dc = std::min(dc, cfl_d);
+                    }
+                    d_field = smax_pos_d(d_field, dc, 1.15);
+                };
+                if (local_hz.size() <= 64u) {
+                    for (std::uint64_t m = col_hz_mask; m != 0ull; m &= (m - 1ull)) {
+                        const auto& tc = local_hz[static_cast<std::size_t>(std::countr_zero(m))];
+                        if (ly >= tc.bmin_y && ly <= tc.bmax_y) eval_hz(tc);
+                    }
+                } else {
+                    for (const auto& tc : local_hz) {
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(tc, lx, ly, lz)) eval_hz(tc);
+                    }
+                }
+
+                auto eval_rmp = [&](const ChunkEvalAccelerator::TaggedCapsule& tr) noexcept {
+                    const bool can_damp = tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
+                    const double need = can_damp ? std::min(d_field - 0.50, -1.2) : (d_field - 0.50);
+                    double hp = 0.0;
+                    double dr = 0.0;
+                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, hp, dr)) return;
+                    if (tr.has_floor) {
+                        const double rfl_d = ly - (tr.floor_a + (tr.floor_b - tr.floor_a) * hp);
+                        if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
+                        dr = std::min(dr, rfl_d);
+                    }
+                    d_field = smax_050_d(d_field, dr);
+                };
+                if (local_rmp.size() <= 64u) {
+                    for (std::uint64_t m = col_rmp_mask; m != 0ull; m &= (m - 1ull)) {
+                        const auto& tr = local_rmp[static_cast<std::size_t>(std::countr_zero(m))];
+                        if (ly >= tr.bmin_y && ly <= tr.bmax_y) eval_rmp(tr);
+                    }
+                } else {
+                    for (const auto& tr : local_rmp) {
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(tr, lx, ly, lz)) eval_rmp(tr);
+                    }
+                }
+
+                auto eval_sh = [&](const ChunkEvalAccelerator::TaggedCapsule& ts) noexcept {
+                    double hp = 0.0;
+                    double ds = 0.0;
+                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_field - 0.85, hp, ds))
+                        return;
+                    d_field = smax_pos_d(d_field, ds, 0.85);
+                };
+                if (local_sh.size() <= 32u) {
+                    for (std::uint32_t m = col_sh_mask; m != 0u; m &= (m - 1u)) {
+                        const auto& ts = local_sh[static_cast<std::size_t>(std::countr_zero(m))];
+                        if (ly >= ts.bmin_y && ly <= ts.bmax_y) eval_sh(ts);
+                    }
+                } else {
+                    for (const auto& ts : local_sh) {
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(ts, lx, ly, lz)) eval_sh(ts);
+                    }
+                }
+
+                if (plan->mega_vault.active) {
+                    d_field =
+                        std::max(d_field, ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(plan->mega_vault, g_mm));
+                }
+                if (d_field >= -2.4 && d_field <= 3.2) {
+                    if (!relief_caches_ready) {
+                        const std::int64_t y_min_l = std::clamp<std::int64_t>(
+                            math::fast_floor_i64(static_cast<double>(plan->floor_ly - 2.5f) * 1000.0), 0LL,
+                            kChunkExtentMm - 4'000LL);
+                        const std::int64_t y_max_l = std::clamp<std::int64_t>(
+                            math::fast_ceil_i64(static_cast<double>(plan->hub_ly + plan->hub_ry + 4.5f) * 1000.0),
+                            y_min_l + 4'000LL, kChunkExtentMm);
+                        const AabbMm grad_dom_w_mm{Vec3Mm{local_origin_mm.x + macro_off_mm.x + 3'500LL,
+                                                          local_origin_mm.y + macro_off_mm.y + y_min_l,
+                                                          local_origin_mm.z + macro_off_mm.z + 3'500LL},
+                                                   Vec3Mm{local_origin_mm.x + macro_off_mm.x + 29'268LL,
+                                                          local_origin_mm.y + macro_off_mm.y + y_max_l,
+                                                          local_origin_mm.z + macro_off_mm.z + 29'268LL}};
+                        local_relief_grad.init_lazy(world_key, 101u, 7142LL, grad_dom_w_mm);
+                        const AabbMm val_dom_w_mm{Vec3Mm{grad_dom_w_mm.min.x - 4400LL, grad_dom_w_mm.min.y - 1800LL,
+                                                         grad_dom_w_mm.min.z - 4400LL},
+                                                  Vec3Mm{grad_dom_w_mm.max.x + 4400LL, grad_dom_w_mm.max.y + 1800LL,
+                                                         grad_dom_w_mm.max.z + 4400LL}};
+                        local_relief_val.init_lazy(world_key, 202u, 3226LL, val_dom_w_mm);
+                        relief_caches_ready = true;
+                    }
+                    d_field -= rock_geological_relief_lazy_memo_m_d(local_relief_grad, local_relief_val, macro_shift,
+                                                                    g_mm, plan->primary_mat_id, relief_memo) *
+                               local_damp;
+                }
+                return math::fast_llround_i64(d_field * 1000.0);
+            }
+
+            static std::int64_t eval(void* ctx, Vec3Mm g_mm) {
+                return static_cast<LocalSpeleoSdfCtx*>(ctx)->eval_pt(g_mm);
+            }
         };
+        LocalSpeleoSdfCtx sdf_ctx(world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch, local_hz,
+                                  local_rmp, local_sh, plan.get());
 
         generation::speleogenesis::SpeleothemGrowthContext gctx{};
         const auto& rock = generation::geology::rock_unit_by_id(plan->geo.rock_id);
@@ -1683,9 +1961,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         gctx.temperature_mK = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave)
                                   ? std::min<std::int32_t>(plan->geo.temperature_mK, 268'150)
                                   : plan->geo.temperature_mK;
-        const float wind_spd =
-            std::sqrt(plan->wind_vx * plan->wind_vx + plan->wind_vy * plan->wind_vy + plan->wind_vz * plan->wind_vz);
-        const std::int32_t raw_draft_mm_s = static_cast<std::int32_t>(std::llround(wind_spd * 1000.0f));
+        const float wind_spd = math::fast_sqrt_f(plan->wind_vx * plan->wind_vx + plan->wind_vy * plan->wind_vy +
+                                                 plan->wind_vz * plan->wind_vz);
+        const std::int32_t raw_draft_mm_s =
+            static_cast<std::int32_t>(math::fast_llround_i64(static_cast<double>(wind_spd) * 1000.0));
         const int portal_cnt =
             (plan->portal_n ? 1 : 0) + (plan->portal_s ? 1 : 0) + (plan->portal_e ? 1 : 0) + (plan->portal_w ? 1 : 0);
         const bool sheltered = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave) ||
@@ -1698,12 +1977,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                  plan->cave.process == generation::speleogenesis::CaveProcess::PhreaticConduit;
         gctx.walk_clearance_mm = 1'600;
         for (const SdfCapsule3f& hc : plan->horiz_capsules) {
-            const Vec3Mm a_mm{local_origin_mm.x + static_cast<std::int64_t>(std::llround(hc.ax * 1000.0f)),
-                              local_origin_mm.y + static_cast<std::int64_t>(std::llround(hc.ay * 1000.0f)),
-                              local_origin_mm.z + static_cast<std::int64_t>(std::llround(hc.az * 1000.0f))};
-            const Vec3Mm b_mm{local_origin_mm.x + static_cast<std::int64_t>(std::llround(hc.bx * 1000.0f)),
-                              local_origin_mm.y + static_cast<std::int64_t>(std::llround(hc.by * 1000.0f)),
-                              local_origin_mm.z + static_cast<std::int64_t>(std::llround(hc.bz * 1000.0f))};
+            const Vec3Mm a_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(hc.ax) * 1000.0),
+                              local_origin_mm.y + math::fast_llround_i64(static_cast<double>(hc.ay) * 1000.0),
+                              local_origin_mm.z + math::fast_llround_i64(static_cast<double>(hc.az) * 1000.0)};
+            const Vec3Mm b_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(hc.bx) * 1000.0),
+                              local_origin_mm.y + math::fast_llround_i64(static_cast<double>(hc.by) * 1000.0),
+                              local_origin_mm.z + math::fast_llround_i64(static_cast<double>(hc.bz) * 1000.0)};
             gctx.walk_corridor_segments_mm.emplace_back(a_mm, b_mm);
         }
 
@@ -1711,8 +1990,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         if (plan->archetype == ChunkArchetype::SeleniteGeode) {
             speleo_cave.process = generation::speleogenesis::CaveProcess::EvaporiteGeode;
         }
-        const auto speleos = generation::speleogenesis::generate_speleothems(world_key_, key, local_origin_mm,
-                                                                             speleo_cave, local_sdf_mm, &gctx);
+        const auto speleos = generation::speleogenesis::generate_speleothems(
+            world_key_, key, local_origin_mm, speleo_cave, &LocalSpeleoSdfCtx::eval, &sdf_ctx, &gctx);
         for (const auto& sp : speleos) {
             const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
             const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;

@@ -6,7 +6,20 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
+
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86))
+#include <emmintrin.h>
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#define ISLWE_FORCEINLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define ISLWE_FORCEINLINE __attribute__((always_inline)) inline
+#else
+#define ISLWE_FORCEINLINE inline
+#endif
 
 namespace islwe::math {
 
@@ -146,5 +159,54 @@ inline constexpr std::int64_t kCordicAtanQ16[16] = {51472, 30386, 16055, 8150, 4
 
 // Single-formula canonical Bernoulli (§3.4.3)
 using islwe::bernoulli;
+
+// Exact 0-ULP IEEE-754 hardware inline math helpers avoiding MSVC /fp:strict CRT calls
+[[nodiscard]] ISLWE_FORCEINLINE double fast_sqrt_d(double x) noexcept {
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86))
+    return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(x)));
+#else
+    return std::sqrt(x);
+#endif
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE float fast_sqrt_f(float x) noexcept {
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86))
+    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x)));
+#else
+    return std::sqrt(x);
+#endif
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE double fast_fabs_d(double x) noexcept {
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86))
+    return _mm_cvtsd_f64(_mm_andnot_pd(_mm_set_sd(-0.0), _mm_set_sd(x)));
+#else
+    return std::fabs(x);
+#endif
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE float fast_fabs_f(float x) noexcept {
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86))
+    return _mm_cvtss_f32(_mm_andnot_ps(_mm_set_ss(-0.0f), _mm_set_ss(x)));
+#else
+    return std::fabs(x);
+#endif
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t fast_floor_i64(double x) noexcept {
+    const auto t = static_cast<std::int64_t>(x);
+    return (static_cast<double>(t) > x) ? (t - 1LL) : t;
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t fast_ceil_i64(double x) noexcept {
+    const auto t = static_cast<std::int64_t>(x);
+    return (static_cast<double>(t) < x) ? (t + 1LL) : t;
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t fast_llround_i64(double x) noexcept {
+    const auto t = static_cast<std::int64_t>(x);
+    const double frac = x - static_cast<double>(t);
+    return (frac >= 0.5) ? (t + 1LL) : ((frac <= -0.5) ? (t - 1LL) : t);
+}
 
 } // namespace islwe::math

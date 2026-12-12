@@ -867,6 +867,10 @@ public:
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
     ensure_region_network(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id = 2u);
+    [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
+    ensure_region_network_with_counts(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id,
+                                      std::size_t& gamma_s_edges_out, std::size_t& gamma_g_edges_out,
+                                      std::size_t& gamma_n_walk_edges_out);
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
     ensure_district_network(DistrictCoord3D district, const generation::speleogenesis::RegionCaveNetwork& region_net);
 
@@ -958,8 +962,15 @@ private:
     std::size_t max_cached_plans_{kDefaultInteractivePlanCache};
 
     // All 27 pre-compiled canonical procedural 3D meshes (§13.1) with 12-class PBR atlas UVs, skinning & anchors
+    struct SharedSubjectTemplates {
+        std::shared_ptr<const std::array<SubjectGpuTemplate, 27>> ptr;
+        [[nodiscard]] const SubjectGpuTemplate& operator[](std::size_t idx) const noexcept {
+            static const SubjectGpuTemplate kEmpty{};
+            return ptr ? (*ptr)[idx] : kEmpty;
+        }
+    };
     mutable std::once_flag subject_tpl_once_{};
-    std::array<SubjectGpuTemplate, 27> subject_templates_{};
+    SharedSubjectTemplates subject_templates_{};
     mutable std::array<std::atomic<std::uint32_t>, 27> template_inst_counts_{};
     std::uint32_t last_scene_template_mask_{0};
 
@@ -973,10 +984,15 @@ private:
     std::function<void(const simulation::RecordedCommand&)> world_command_sink_{};
 
     mutable std::mutex region_net_mtx_;
-    std::map<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>,
-             std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>>
-        region_net_cache_;
+    struct CachedRegionEntry {
+        std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> net;
+        std::size_t gamma_s_edges{0};
+        std::size_t gamma_g_edges{0};
+        std::size_t gamma_n_walk_edges{0};
+    };
+    std::map<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>, CachedRegionEntry> region_net_cache_;
     std::vector<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>> region_net_lru_;
+    std::map<generation::speleogenesis::RegionCoord, std::uint32_t> region_profile_cache_;
 
     mutable std::mutex district_net_mtx_;
     std::map<std::pair<DistrictCoord3D, std::uint32_t>,

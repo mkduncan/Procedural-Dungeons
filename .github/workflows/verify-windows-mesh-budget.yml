@@ -1,0 +1,189 @@
+name: Verify Windows LOD0 Meshing Budget (20 Trials)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-mesh-budget-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+
+env:
+  VULKAN_SDK_VERSION: "1.4.363.1"
+  VULKAN_SDK_SHA256: "c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a"
+
+jobs:
+  build-windows:
+    name: Build Windows islwe_bench (MSVC Determinism)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        id: vkcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-win64-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install and verify pinned LunarG Vulkan SDK (${{ env.VULKAN_SDK_VERSION }})
+        if: steps.vkcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:VULKAN_SDK_VERSION
+          $url = "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkansdk-windows-X64-$ver.exe"
+          $installer = "$env:RUNNER_TEMP\vulkansdk-windows-X64-$ver.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          if ($actual -ne $env:VULKAN_SDK_SHA256) {
+            throw "Vulkan SDK SHA256 mismatch: expected $($env:VULKAN_SDK_SHA256), got $actual"
+          }
+          $proc = Start-Process -FilePath $installer -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+          Remove-Item -Force $installer
+
+      - name: Configure Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $sdk = "C:\VulkanSDK\$($env:VULKAN_SDK_VERSION)"
+          if (-not (Test-Path "$sdk\Include\vulkan\vulkan.h")) {
+            throw "Expected pinned Vulkan SDK headers at $sdk\Include\vulkan\vulkan.h"
+          }
+          Write-Output "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          Write-Output "$sdk\Bin" >> $env:GITHUB_PATH
+
+      - name: Setup MSVC x64 Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Ensure Ninja is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+
+      - name: Configure and build islwe_bench (Determinism preset)
+        shell: pwsh
+        run: |
+          cmake --preset determinism -DISLWE_ENABLE_GPU_TESTS=OFF -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build --preset determinism --target islwe_bench
+
+      - name: Upload islwe_bench binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-islwe-bench
+          retention-days: 1
+          path: build/determinism/apps/islwe_bench/islwe_bench.exe
+
+  trial-windows:
+    name: Windows Trial ${{ matrix.trial }}
+    needs: build-windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - name: Download islwe_bench binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: win-islwe-bench
+
+      - name: Run islwe_bench --runs 3 (Trial ${{ matrix.trial }})
+        shell: pwsh
+        run: |
+          $cpu = ((Get-CimInstance Win32_Processor | Select-Object -First 1).Name).Trim()
+          $raw = & .\islwe_bench.exe --runs 3
+          if ($LASTEXITCODE -ne 0) { throw "islwe_bench exited with $LASTEXITCODE" }
+          $obj = $raw | ConvertFrom-Json
+          $rec = [ordered]@{
+            trial = [int]${{ matrix.trial }}
+            utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            runner_name = $env:RUNNER_NAME
+            cpu = $cpu
+            commit = $env:GITHUB_SHA
+            run_id = $env:GITHUB_RUN_ID
+            bench = $obj
+          }
+          $outFile = "trial-${{ matrix.trial }}.json"
+          $rec | ConvertTo-Json -Depth 6 | Out-File -FilePath $outFile -Encoding utf8
+          Get-Content $outFile
+          if (-not $obj.ok -or [int64]$obj.chunk_lod0_mesh_us -ge 85000) {
+            throw "Trial ${{ matrix.trial }} failed budget: ok=$($obj.ok) chunk_lod0_mesh_us=$($obj.chunk_lod0_mesh_us)"
+          }
+
+      - name: Upload trial result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-bench-trial-${{ matrix.trial }}
+          retention-days: 7
+          path: trial-${{ matrix.trial }}.json
+
+  summarize:
+    name: Summarize 20 Windows Meshing Trials
+    needs: trial-windows
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download all trial results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: win-bench-trial-*
+          path: trials
+          merge-multiple: true
+
+      - name: Aggregate and enforce 20-trial acceptance criteria
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json, statistics, sys
+          files = sorted(glob.glob("trials/trial-*.json"), key=lambda p: int(p.rsplit("-", 1)[1].split(".")[0]))
+          records = [json.load(open(f, encoding="utf-8-sig")) for f in files]
+          records.sort(key=lambda r: int(r["trial"]))
+          print(f"| Trial | CPU | chunk_lod0_mesh_us | Verts | sim_tick_avg_us | audio_block_avg_us | ok |")
+          print(f"|---:|---|---:|---:|---:|---:|:---:|")
+          vals = []
+          all_ok = (len(records) == 20)
+          for r in records:
+              b = r["bench"]
+              us = int(b["chunk_lod0_mesh_us"])
+              ok = bool(b["ok"]) and us < 85000
+              if not ok:
+                  all_ok = False
+              vals.append(us)
+              print(f"| {r['trial']} | {r.get('cpu','')} | {us} | {b['chunk_lod0_verts']} | {b['sim_tick_avg_us']} | {b['audio_block_avg_us']} | {ok} |")
+          med = statistics.median(vals) if vals else 0
+          mn = min(vals) if vals else 0
+          mx = max(vals) if vals else 0
+          print(f"\nCount: {len(records)}/20 | min={mn} us | median={med} us | max={mx} us | all_under_85k={all_ok}")
+          summary = {
+              "count": len(records),
+              "min_us": mn,
+              "median_us": med,
+              "max_us": mx,
+              "all_ok_under_85000": all_ok,
+              "median_under_65000": med < 65000,
+              "trials": records,
+          }
+          json.dump(summary, open("windows_mesh_budget_20runs.json", "w"), indent=2)
+          if len(records) != 20 or not all_ok or med >= 65000:
+              sys.exit(1)
+          PY
+
+      - name: Upload 20-trial summary JSON
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-mesh-budget-20runs
+          retention-days: 7
+          path: windows_mesh_budget_20runs.json
