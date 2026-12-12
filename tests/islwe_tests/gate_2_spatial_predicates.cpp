@@ -258,7 +258,8 @@ void gate_2_spatial_and_predicates() {
     // 7. Binary64 filter boundary (+/- 5e13 mm), near-degenerate fallback, & sign agreement with exact Int256/Int512
     {
         constexpr std::int64_t kMaxF = 50'000'000'000'000LL;
-        for (const std::int64_t off : {std::int64_t{0}, kMaxF - 10'000LL, kMaxF + 1LL}) {
+        const std::array<std::int64_t, 3> offs{std::int64_t{0}, kMaxF - std::int64_t{10'000}, kMaxF + std::int64_t{1}};
+        for (const std::int64_t off : offs) {
             const Vec3Mm p0{off, off, off};
             const Vec3Mm p1{off + 10'000, off, off};
             const Vec3Mm p2{off, off + 10'000, off};
