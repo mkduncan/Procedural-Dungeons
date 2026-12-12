@@ -132,9 +132,6 @@ struct MinePlan {
     std::string abandonment_reason;
 };
 
-[[nodiscard]] MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
-                                 const WorldPosition& center_pos);
-
 // 9.3 Hydraulic Infrastructure & Subterranean Settlements
 struct HydraulicWorksPlan {
     bool has_arched_bridge{false};
@@ -207,6 +204,9 @@ struct MinePlanV3 {
 
 [[nodiscard]] std::vector<Vec3Mm> route_mine_haulage_astar(Vec3Mm start_mm, Vec3Mm goal_mm,
                                                            const std::vector<AabbMm>& hazard_boxes_mm = {});
+
+[[nodiscard]] std::vector<std::size_t>
+sort_mine_extraction_order(const std::vector<MineBlockEstimate>& estimated_blocks);
 
 [[nodiscard]] MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
                                                  const WorldPosition& center_pos, std::uint8_t tech_tier = 1u,

@@ -777,145 +777,6 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
     return plan;
 }
 
-MinePlan plan_mine(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk, const WorldPosition& center_pos) {
-    MinePlan mp{};
-    mp.chunk = chunk;
-    std::array<std::uint8_t, 24> scope{};
-    encode_i64_le(scope.data() + 0, chunk.x);
-    encode_i64_le(scope.data() + 8, chunk.y);
-    encode_i64_le(scope.data() + 16, chunk.z);
-    mp.mine_id = derive_stable_id(geo_ctx.world_key, "ISLWE/MINE/ID", scope, 0u);
-    mp.collar_mm = Vec3Mm{16'384, 24'000, 16'384};
-
-    // Sample a 3x2x3 grid of candidate extraction blocks across real 3D Gcal ore/coal grades (§10.3, AP3-A6, AP3-C1)
-    int profitable_count = 0;
-    int ch4_mined_blocks = 0;
-    bool hit_aquifer_breach = false;
-    bool hit_haulage_collapse = false;
-    bool any_wet_mined = false;
-    bool any_weak_gsi_mined = false;
-    bool any_gassy_mined = false;
-    std::set<std::int64_t> active_station_ys;
-    active_station_ys.insert(mp.collar_mm.y);
-
-    // Precompute macro-scale tectonic context once per 32 m chunk, then sample per-block stratum, ore & hydrology
-    const auto base_prov = geology::sample_province(geo_ctx, center_pos);
-    const auto base_intr = geology::sample_intrusion(geo_ctx, center_pos);
-    const auto base_fault = geology::sample_fault(geo_ctx, center_pos);
-
-    std::vector<Vec3Mm> crosscut_candidates;
-    for (int by = 0; by < 2; ++by) {
-        for (int bz = 0; bz < 3; ++bz) {
-            for (int bx = 0; bx < 3; ++bx) {
-                const Vec3Mm off{static_cast<std::int64_t>((bx - 1) * 9'000),
-                                 static_cast<std::int64_t>(-by * 8'000 - 4'000),
-                                 static_cast<std::int64_t>((bz - 1) * 9'000)};
-                auto p_res = offset_world_position(center_pos, off);
-                const WorldPosition sample_pos = p_res ? *p_res : center_pos;
-                geology::GeologySample geo{};
-                geo.province = base_prov;
-                const std::int64_t y_mm = sample_pos.macro.y * kMacroExtentMm +
-                                          static_cast<std::int64_t>(sample_pos.cell.y) * kCellExtentMm +
-                                          static_cast<std::int64_t>(sample_pos.local_mm.y);
-                geo.regime = geology::depth_regime_from_y_mm(y_mm);
-                geo.intrusion = base_intr;
-                geo.fault = base_fault;
-                geo.rock_id = geology::sample_stratum(geo_ctx, sample_pos, geo.province, geo.intrusion, geo.fault);
-                const auto& rock = geology::rock_unit_by_id(geo.rock_id);
-                geo.effective_gsi =
-                    std::clamp<std::int32_t>(rock.base_gsi - (geo.fault.in_damage_zone ? 25 : 0), 15, 90);
-                const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
-                geo.temperature_mK = static_cast<std::int32_t>(
-                    284'000LL + depth_m * geo.province.geothermal_grad_mK_per_m + geo.intrusion.thermal_plume_mK);
-                geo.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
-                    65535LL, static_cast<std::int64_t>(rock.porosity_u16) * (geo.fault.in_damage_zone ? 10LL : 1LL)));
-                geo.h2s_upwelling =
-                    (geo.regime == geology::DepthRegime::DeepPhreaticHypogene ||
-                     geo.regime == geology::DepthRegime::AbyssalUltramafic || geo.intrusion.thermal_plume_mK > 6000);
-                geo.ore = geology::dispatch_ore(geo_ctx, sample_pos, geo.regime, rock, geo.intrusion, geo.fault, false);
-                const auto cave = speleogenesis::sample_cave(geo_ctx, sample_pos, geo);
-                const auto hydro = hydrology::sample_hydrology(geo_ctx, sample_pos, geo, cave);
-
-                MineExtractionBlock blk{};
-                blk.center_mm = Vec3Mm{16'384 + off.x, 18'000 + off.y, 16'384 + off.z};
-                // J(b_k) = V_mineral - C_excavate(Mohs) - C_hoist(dist, lift) - C_shoring(GSI, span) - C_drainage(Q,
-                // AMD)
-                blk.mineral_value = geo.ore.present ? static_cast<std::int64_t>(geo.ore.grade_ppm) * 4LL : 0LL;
-                blk.excavate_cost = (rock.mohs_q16 * 1200LL) >> 16;
-                const std::int64_t lift_m = std::max<std::int64_t>(4LL, (mp.collar_mm.y - blk.center_mm.y) / 1000LL);
-                const std::int64_t hdist_m = std::max<std::int64_t>(2LL, (std::abs(off.x) + std::abs(off.z)) / 1000LL);
-                blk.hoist_cost = lift_m * 110LL + hdist_m * 45LL;
-                const std::int64_t span_m = 4LL + (hdist_m / 6LL);
-                blk.shoring_cost = std::max<std::int64_t>(
-                    200LL, span_m * std::max<std::int64_t>(50LL, (90 - geo.effective_gsi) * 18LL));
-                const std::int64_t q_water_cost = (hydro.has_standing_water ? 500LL : 0LL) +
-                                                  (hydro.has_river_channel ? 650LL : 0LL) +
-                                                  (hydro.is_phreatic_siphon ? 1600LL : 0LL);
-                blk.drainage_cost =
-                    q_water_cost + (geo.ore.amd_reactive ? 1400LL : 200LL) + (geo.permeability_u16 / 16);
-                blk.net_profit_j =
-                    blk.mineral_value - blk.excavate_cost - blk.hoist_cost - blk.shoring_cost - blk.drainage_cost;
-                blk.mined = (blk.net_profit_j > 0);
-                if (blk.mined) {
-                    ++profitable_count;
-                    mp.haulage_drifts.emplace_back(Vec3Mm{16'384, blk.center_mm.y, 16'384}, blk.center_mm);
-                    active_station_ys.insert(blk.center_mm.y);
-                    if (hydro.has_standing_water || geo.permeability_u16 > 12'000) any_wet_mined = true;
-                    if (geo.effective_gsi < 72) any_weak_gsi_mined = true;
-                    if (geo.ore.emits_ch4 || geo.h2s_upwelling) {
-                        any_gassy_mined = true;
-                        if (geo.ore.emits_ch4) ++ch4_mined_blocks;
-                    }
-                    if (geo.effective_gsi < 42) hit_haulage_collapse = true;
-                } else if (geo.fault.in_damage_zone || geo.intrusion.in_contact_aureole ||
-                           (bx == 1 && bz != 1 && by == 0)) {
-                    crosscut_candidates.push_back(blk.center_mm);
-                }
-                if ((geo.permeability_u16 > 40'000 || hydro.is_phreatic_siphon) && by == 1 && blk.mined) {
-                    hit_aquifer_breach = true;
-                }
-                mp.blocks.push_back(blk);
-            }
-        }
-    }
-
-    // Bounded exploratory crosscuts (1..3 short drifts probing barren/faulted faces, §10.3, AP3-A6)
-    const std::size_t max_cc = std::min<std::size_t>(3u, crosscut_candidates.size());
-    for (std::size_t i = 0; i < max_cc; ++i) {
-        const Vec3Mm target = crosscut_candidates[i];
-        const Vec3Mm mid{(16'384 + target.x) / 2, target.y, (16'384 + target.z) / 2};
-        mp.exploratory_crosscuts.emplace_back(Vec3Mm{16'384, target.y, 16'384}, mid);
-        active_station_ys.insert(target.y);
-    }
-
-    // Causal hoist stations from actually mined/probed vertical levels (descending from collar, AP3-C1)
-    for (auto it = active_station_ys.rbegin(); it != active_station_ys.rend(); ++it) {
-        mp.hoist_shaft_stations.push_back(Vec3Mm{16'384, *it, 16'384});
-    }
-    mp.has_counterweight_hoist = (profitable_count > 0 && mp.hoist_shaft_stations.size() >= 2u);
-    mp.has_minecart_rails = (profitable_count >= 2);
-    mp.has_gravity_sough = any_wet_mined;
-    mp.has_oak_shoring = any_weak_gsi_mined;
-    mp.has_ventilation_brattices = any_gassy_mined;
-
-    // All 4 causal historical abandonment transitions (§10.3, AP3-A6)
-    if (profitable_count == 0) {
-        mp.abandoned = true;
-        mp.abandonment_reason = "ore_depletion";
-    } else if (hit_aquifer_breach) {
-        mp.abandoned = true;
-        mp.abandonment_reason = "unpumpable_aquifer_breach";
-    } else if (ch4_mined_blocks >= 2) {
-        mp.abandoned = true;
-        mp.abandonment_reason = "firedamp_blast";
-    } else if (hit_haulage_collapse) {
-        mp.abandoned = true;
-        mp.abandonment_reason = "haulage_collapse";
-    }
-    mp.has_abandoned_remains = mp.abandoned;
-    return mp;
-}
-
 HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D chunk, bool has_river,
                                         std::int32_t river_width_mm, Vec3Mm river_dir_q16, Vec3Mm bridge_dir_q16) {
     HydraulicWorksPlan h{};
@@ -1203,6 +1064,21 @@ std::vector<Vec3Mm> route_mine_haulage_astar(Vec3Mm start_mm, Vec3Mm goal_mm,
     return path;
 }
 
+std::vector<std::size_t> sort_mine_extraction_order(const std::vector<MineBlockEstimate>& estimated_blocks) {
+    std::vector<std::size_t> order(estimated_blocks.size());
+    for (std::size_t i = 0u; i < order.size(); ++i)
+        order[i] = i;
+    std::sort(order.begin(), order.end(), [&](std::size_t ia, std::size_t ib) {
+        const auto& ea = estimated_blocks[ia];
+        const auto& eb = estimated_blocks[ib];
+        if (ea.j_profit_q16 != eb.j_profit_q16) return ea.j_profit_q16 > eb.j_profit_q16;
+        if (ea.block.center_mm.y != eb.block.center_mm.y) return ea.block.center_mm.y > eb.block.center_mm.y;
+        if (ea.block.center_mm.x != eb.block.center_mm.x) return ea.block.center_mm.x < eb.block.center_mm.x;
+        return ea.block.center_mm.z < eb.block.center_mm.z;
+    });
+    return order;
+}
+
 MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
                                    const WorldPosition& center_pos, std::uint8_t tech_tier,
                                    std::uint16_t hydro_risk_u16) {
@@ -1259,27 +1135,9 @@ MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, Chunk
                 auto p_res = offset_world_position(center_pos, off);
                 const WorldPosition sample_pos = p_res ? *p_res : center_pos;
 
-                geology::GeologySample geo{};
-                geo.province = base_prov;
-                const std::int64_t y_mm = sample_pos.macro.y * kMacroExtentMm +
-                                          static_cast<std::int64_t>(sample_pos.cell.y) * kCellExtentMm +
-                                          static_cast<std::int64_t>(sample_pos.local_mm.y);
-                geo.regime = geology::depth_regime_from_y_mm(y_mm);
-                geo.intrusion = base_intr;
-                geo.fault = base_fault;
-                geo.rock_id = geology::sample_stratum(geo_ctx, sample_pos, geo.province, geo.intrusion, geo.fault);
+                const auto geo =
+                    geology::sample_geology_with_macro(geo_ctx, sample_pos, base_prov, base_intr, base_fault, false);
                 const auto& rock = geology::rock_unit_by_id(geo.rock_id);
-                geo.effective_gsi =
-                    std::clamp<std::int32_t>(rock.base_gsi - (geo.fault.in_damage_zone ? 25 : 0), 15, 90);
-                const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
-                geo.temperature_mK = static_cast<std::int32_t>(
-                    284'000LL + depth_m * geo.province.geothermal_grad_mK_per_m + geo.intrusion.thermal_plume_mK);
-                geo.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
-                    65'535LL, static_cast<std::int64_t>(rock.porosity_u16) * (geo.fault.in_damage_zone ? 10LL : 1LL)));
-                geo.h2s_upwelling =
-                    (geo.regime == geology::DepthRegime::DeepPhreaticHypogene ||
-                     geo.regime == geology::DepthRegime::AbyssalUltramafic || geo.intrusion.thermal_plume_mK > 6000);
-                geo.ore = geology::dispatch_ore(geo_ctx, sample_pos, geo.regime, rock, geo.intrusion, geo.fault, false);
                 const auto cave = speleogenesis::sample_cave(geo_ctx, sample_pos, geo);
                 const auto hydro = hydrology::sample_hydrology(geo_ctx, sample_pos, geo, cave);
 
@@ -1484,18 +1342,7 @@ MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, Chunk
     out.base.has_abandoned_remains = out.base.abandoned;
 
     // Canonical ALG-MINE-HISTORICAL-OPT-v3 ordering: (j_profit_q16 DESC, level_y DESC, block_coord ASC)
-    out.canonical_extraction_order.resize(out.estimated_blocks.size());
-    for (std::size_t i = 0u; i < out.canonical_extraction_order.size(); ++i)
-        out.canonical_extraction_order[i] = i;
-    std::sort(out.canonical_extraction_order.begin(), out.canonical_extraction_order.end(),
-              [&](std::size_t ia, std::size_t ib) {
-                  const auto& ea = out.estimated_blocks[ia];
-                  const auto& eb = out.estimated_blocks[ib];
-                  if (ea.j_profit_q16 != eb.j_profit_q16) return ea.j_profit_q16 > eb.j_profit_q16;
-                  if (ea.block.center_mm.y != eb.block.center_mm.y) return ea.block.center_mm.y > eb.block.center_mm.y;
-                  if (ea.block.center_mm.x != eb.block.center_mm.x) return ea.block.center_mm.x < eb.block.center_mm.x;
-                  return ea.block.center_mm.z < eb.block.center_mm.z;
-              });
+    out.canonical_extraction_order = sort_mine_extraction_order(out.estimated_blocks);
 
     out.epochs_operated =
         std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(profitable_count) + (out.base.abandoned ? 1u : 0u));
