@@ -58,6 +58,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`48989723296` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48989723296) | 2026-12-12 15:18:59 | `c84a216` | `main` | `success` | `68,448` | 11,477 | — | 163 | 20 |
 | [`48993839534` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48993839534) | 2026-12-12 15:59:44 | `d56c181` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `failure` | `86,997` **(>85k)** | 11,477 | — | 167 | 28 |
 | [`48996258834` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48996258834) | 2026-12-12 16:25:19 | `025901b` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `failure` *(`sim_tick=225 > 182`; mesh passed)* | `79,899` | 11,477 | 34 | 225 | 18 |
+| [`48999309084` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48999309084) | 2026-12-12 | `aece4c2` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `success` | `60,186` | — | — | 158 | 30 |
+| [`49000594069` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49000594069) | 2026-12-12 | `0a8dd54` | `main` | `success` | `45,091` | — | — | 146 | 14 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 

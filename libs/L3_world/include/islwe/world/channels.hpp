@@ -782,15 +782,15 @@ struct RealizationChannel {
     std::map<ChunkCoord3D, RegionRealizationRecord> regions;
 };
 
-// Deterministic Concurrent Proposal & Tick Barrier Protocol (§4.2)
+// Deterministic Concurrent Proposal & Tick Barrier Protocol (§4.2, §4.2.1)
 struct StateProposal {
     StableId proposer_id{};
     StableId scope_id{};
     std::uint32_t priority{0};
     std::uint64_t sequence{0};
+    bool exclusive{false};
     AabbMm conflict_aabb{};
-    bool exclusive_spatial{false};
-    std::string payload_tag;
+    std::string payload;
     std::vector<std::uint8_t> payload_bytes;
 };
 
