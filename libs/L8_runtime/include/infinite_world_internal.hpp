@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace islwe::runtime::detail {
 
@@ -54,8 +55,32 @@ inline double smin_d(double a, double b, double k) noexcept {
     return m - h * h * k * 0.25;
 }
 
+inline double smin_pos_d(double a, double b, double k) noexcept {
+    const double m = std::min(a, b);
+    const double diff = k - std::fabs(a - b);
+    if (diff <= 0.0) return m;
+    const double h = diff / k;
+    return m - h * h * k * 0.25;
+}
+
 inline double smax_d(double a, double b, double k) noexcept {
     return -smin_d(-a, -b, k);
+}
+
+inline double smax_pos_d(double a, double b, double k) noexcept {
+    const double m = std::min(-a, -b);
+    const double diff = k - std::fabs(b - a);
+    if (diff <= 0.0) return -m;
+    const double h = diff / k;
+    return -(m - h * h * k * 0.25);
+}
+
+inline double smax_050_d(double a, double b) noexcept {
+    const double m = std::min(-a, -b);
+    const double diff = 0.50 - std::fabs(b - a);
+    if (diff <= 0.0) return -m;
+    const double h = diff * 2.0;
+    return -(m - h * h * 0.50 * 0.25);
 }
 
 inline float wrap_angle_pi(float a) noexcept {
@@ -169,8 +194,11 @@ inline double eval_box_d(double wx, double wy, double wz, double cx, double cy, 
     const double qx = std::fabs(wx - cx) - hx;
     const double qy = std::fabs(wy - cy) - hy;
     const double qz = std::fabs(wz - cz) - hz;
+    const double qmax = std::max({qx, qy, qz});
+    if (qmax == 0.0) return 0.0;
+    if (qmax < 0.0) return qmax;
     const double ox = std::max(qx, 0.0), oy = std::max(qy, 0.0), oz = std::max(qz, 0.0);
-    return std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(std::max({qx, qy, qz}), 0.0);
+    return std::sqrt(ox * ox + oy * oy + oz * oz);
 }
 
 // Exact integer-millimetre + binary64 solid prop collider evaluation (§2.1, AP1-B6)
@@ -314,6 +342,14 @@ template <std::int64_t Divisor> [[nodiscard]] inline std::int64_t fast_floor_mod
     return (x >= 0LL) ? (x % Divisor) : floor_mod(x, Divisor);
 }
 
+struct ReliefAxisMemo {
+    math::GradNoise3AxisMemo grad{};
+    bool has_xz{false};
+    std::int64_t last_wx{0};
+    std::int64_t last_wz{0};
+    std::int64_t last_warp_q{0};
+};
+
 // WorldKey-keyed integer-millimetre geological rock relief in binary64 meters (zero float coordinate drift, AP1-B4/B6)
 inline double rock_geological_relief_from_samples_m_d(Vec3Mm w_mm, const math::GradNoise3Sample& g1, std::int64_t n2_q,
                                                       std::uint16_t mat_id) noexcept {
@@ -340,6 +376,66 @@ inline double rock_geological_relief_from_samples_m_d(Vec3Mm w_mm, const math::G
     const double shelf =
         static_cast<double>(math::sin_q16(shelf_y_q + math::mul_q16(g1.value_q16, 58982LL))) * (0.22 / 65536.0);
     return n1 * 0.44 + (ridge - 0.50) * 0.42 + strata * 0.24 + shelf;
+}
+
+inline double rock_geological_relief_from_samples_memo_m_d(Vec3Mm w_mm, const math::GradNoise3Sample& g1,
+                                                           std::int64_t n2_q, std::uint16_t mat_id,
+                                                           ReliefAxisMemo& memo) noexcept {
+    const double n1 = static_cast<double>(g1.value_q16) * (1.0 / 65536.0);
+    const double n2 = static_cast<double>(n2_q) * (1.0 / 65536.0);
+
+    if (mat_id == 1) {
+        return n1 * 0.10 + n2 * 0.05;
+    }
+    const double ridge = 1.0 - std::fabs(n2);
+    std::int64_t warp_q = memo.last_warp_q;
+    if (!memo.has_xz || w_mm.x != memo.last_wx || w_mm.z != memo.last_wz) {
+        const std::int64_t horiz_phase =
+            (fast_floor_mod_const<78'540LL>(w_mm.x) * 80LL + fast_floor_mod_const<69'813LL>(w_mm.z) * 90LL) / 1000LL;
+        const std::int64_t horiz_q = (horiz_phase * 65536LL) / 1000LL;
+        warp_q = math::mul_q16(math::sin_q16(horiz_q), 78643LL);
+        memo.has_xz = true;
+        memo.last_wx = w_mm.x;
+        memo.last_wz = w_mm.z;
+        memo.last_warp_q = warp_q;
+    }
+    const std::int64_t y_mod = fast_floor_mod_const<100'000LL>(w_mm.y);
+    const std::int64_t y_q = (y_mod * 108134LL) / 1000LL;
+    const double strata =
+        static_cast<double>(math::sin_q16(y_q + math::mul_q16(g1.value_q16, 121242LL) + warp_q)) * (1.0 / 65536.0);
+    if (mat_id == 7) {
+        return n1 * 0.40 + (ridge - 0.55) * 0.48 + strata * 0.20;
+    }
+    const std::int64_t shelf_y_q = (y_mod * 47186LL) / 1000LL;
+    const double shelf =
+        static_cast<double>(math::sin_q16(shelf_y_q + math::mul_q16(g1.value_q16, 58982LL))) * (0.22 / 65536.0);
+    return n1 * 0.44 + (ridge - 0.50) * 0.42 + strata * 0.24 + shelf;
+}
+
+inline double rock_geological_relief_cached_memo_m_d(const math::CachedGradNoise3& g_cache,
+                                                     const math::CachedValueNoise3& v_cache, MacroCoord macro,
+                                                     Vec3Mm p_mm, std::uint16_t mat_id, ReliefAxisMemo& memo) noexcept {
+    const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
+                      p_mm.z + macro.z * kMacroExtentMm};
+    const auto g1 = g_cache.sample_memo(w_mm, memo.grad);
+    const Vec3Mm w2_mm{w_mm.x + math::mul_q16(g1.dx_q16, 480LL) + math::mul_q16(g1.value_q16, 2200LL),
+                       w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                       w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+    const std::int64_t n2_q = v_cache.sample(w2_mm);
+    return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, memo);
+}
+
+inline double rock_geological_relief_lazy_memo_m_d(math::CachedGradNoise3& g_cache, math::CachedValueNoise3& v_cache,
+                                                   MacroCoord macro, Vec3Mm p_mm, std::uint16_t mat_id,
+                                                   ReliefAxisMemo& memo) noexcept {
+    const Vec3Mm w_mm{p_mm.x + macro.x * kMacroExtentMm, p_mm.y + macro.y * kMacroExtentMm,
+                      p_mm.z + macro.z * kMacroExtentMm};
+    const auto g1 = g_cache.sample_lazy_memo(w_mm, memo.grad);
+    const Vec3Mm w2_mm{w_mm.x + math::mul_q16(g1.dx_q16, 480LL) + math::mul_q16(g1.value_q16, 2200LL),
+                       w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                       w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+    const std::int64_t n2_q = v_cache.sample_lazy(w2_mm);
+    return rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, mat_id, memo);
 }
 
 inline double rock_geological_relief_m_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
@@ -376,6 +472,7 @@ struct ChunkEvalAccelerator {
     struct LobePrecomp {
         double cx{}, cy{}, cz{};
         double irx{}, iry{}, irz{}, min_r{};
+        double rx{}, ry{}, rz{}, min_r_ax{}, max_r_ax{}, inv_min_r_ax{};
         double bmin_x{}, bmin_y{}, bmin_z{};
         double bmax_x{}, bmax_y{}, bmax_z{};
     };
@@ -390,7 +487,8 @@ struct ChunkEvalAccelerator {
         double shell_lb_slope{1.0};
         double shell_lb_bias{0.01};
         double box_cy{}, box_hx{}, box_hy{}, box_hz{}, smin_k{};
-        double ell_cy{}, ell_irx{}, ell_iry{}, ell_irz{}, ell_min_r{}, ell_max_r{1.0};
+        double ell_cy{}, ell_irx{}, ell_iry{}, ell_irz{}, ell_min_r{}, ell_rx{1.0}, ell_ry{1.0}, ell_rz{1.0},
+            ell_min_r_ax{1.0}, ell_max_r{1.0}, ell_inv_min_r_ax{1.0};
         std::array<LobePrecomp, 2> lobes{};
         std::uint8_t num_lobes{0};
         std::uint8_t shell_kind{0};
@@ -418,7 +516,8 @@ struct ChunkEvalAccelerator {
         double ax{}, ay{}, az{};
         double bax{}, bay{}, baz{}, baba{};
         double ra{}, rb{}, r_max{}, floor_a{}, floor_b{}, min_fl{}, max_fl{};
-        double seg_len{}, tx{}, tz{};
+        double seg_len{}, half_seg_len{}, qa_ext{}, tx{}, tz{};
+        double r_max_94{};
         double lip{1.0};
         std::uint16_t mat_id{0};
         bool has_floor{false};
@@ -473,6 +572,7 @@ struct ChunkEvalAccelerator {
     math::CachedValueNoise3 relief_val_{};
     struct CellMasks {
         std::uint32_t chambers{};
+        std::uint32_t ch_hits_damp{0xFFFFFFFFu};
         std::uint32_t shafts{};
         std::uint32_t csgs{};
         std::uint64_t horiz{};
@@ -544,13 +644,18 @@ struct ChunkEvalAccelerator {
             const double erx = std::max(rx, 1.0);
             const double ery = std::max(ry, 1.0);
             const double erz = std::max(rz, 1.0);
+            ch.ell_rx = erx;
+            ch.ell_ry = ery;
+            ch.ell_rz = erz;
             ch.ell_cy = cy;
             ch.ell_irx = 1.0 / erx;
             ch.ell_iry = 1.0 / ery;
             ch.ell_irz = 1.0 / erz;
             ch.ell_min_r = std::min({rx, ry, rz});
+            ch.ell_min_r_ax = std::min({erx, ery, erz});
             ch.ell_max_r = std::max({erx, ery, erz});
-            min_slope = std::min(min_slope, std::min({erx, ery, erz}) / std::max({erx, ery, erz}));
+            ch.ell_inv_min_r_ax = 1.0 / ch.ell_min_r_ax;
+            min_slope = std::min(min_slope, ch.ell_min_r_ax / ch.ell_max_r);
             include_aabb(ch.hub_lx - erx, cy - ery, ch.hub_lz - erz, ch.hub_lx + erx, cy + ery, ch.hub_lz + erz, first);
         };
 
@@ -621,6 +726,12 @@ struct ChunkEvalAccelerator {
                     dst.iry = 1.0 / ery;
                     dst.irz = 1.0 / erz;
                     dst.min_r = std::min({rx, ry, rz});
+                    dst.rx = erx;
+                    dst.ry = ery;
+                    dst.rz = erz;
+                    dst.min_r_ax = std::min({erx, ery, erz});
+                    dst.max_r_ax = std::max({erx, ery, erz});
+                    dst.inv_min_r_ax = 1.0 / dst.min_r_ax;
                     dst.bmin_x = static_cast<double>(lb.bounds.min_x);
                     dst.bmin_y = static_cast<double>(lb.bounds.min_y);
                     dst.bmin_z = static_cast<double>(lb.bounds.min_z);
@@ -689,9 +800,28 @@ struct ChunkEvalAccelerator {
         double d = 0.0;
         if (ch.shell_kind != 0u) {
             const double bx = eval_box_d(lx, ly, lz, ch.hub_lx, ch.box_cy, ch.hub_lz, ch.box_hx, ch.box_hy, ch.box_hz);
-            const double dome = eval_ellipsoid_precomp_d(lx, ly, lz, ch.hub_lx, ch.ell_cy, ch.hub_lz, ch.ell_irx,
-                                                         ch.ell_iry, ch.ell_irz, ch.ell_min_r);
-            d = smin_d(bx, dome, ch.smin_k);
+            const double dx = (lx - ch.hub_lx) * ch.ell_irx;
+            const double dy = (ly - ch.ell_cy) * ch.ell_iry;
+            const double dz = (lz - ch.hub_lz) * ch.ell_irz;
+            const double u2 = dx * dx + dy * dy + dz * dz;
+            const double req_val = bx + ch.smin_k;
+            bool skip_dome = false;
+            if (req_val >= 0.0) {
+                const double req_k0 = 1.0 + req_val * ch.ell_inv_min_r_ax + 1e-4;
+                skip_dome = (u2 >= req_k0 * req_k0);
+            }
+            if (skip_dome) {
+                d = bx;
+            } else {
+                const double k0 = std::sqrt(u2);
+                double dome = -ch.ell_min_r;
+                if (k0 >= 1e-9) {
+                    const double gx = dx * ch.ell_irx, gy = dy * ch.ell_iry, gz = dz * ch.ell_irz;
+                    const double k1 = std::max(std::sqrt(gx * gx + gy * gy + gz * gz), 1e-9);
+                    dome = k0 * (k0 - 1.0) / k1;
+                }
+                d = smin_pos_d(bx, dome, ch.smin_k);
+            }
         } else {
             d = eval_ellipsoid_precomp_d(lx, ly, lz, ch.hub_lx, ch.hub_ly, ch.hub_lz, ch.ell_irx, ch.ell_iry,
                                          ch.ell_irz, ch.ell_min_r);
@@ -704,7 +834,7 @@ struct ChunkEvalAccelerator {
                     }
                     const double dl =
                         eval_ellipsoid_precomp_d(lx, ly, lz, lb.cx, lb.cy, lb.cz, lb.irx, lb.iry, lb.irz, lb.min_r);
-                    d = smin_d(d, dl, 2.2);
+                    d = smin_pos_d(d, dl, 2.2);
                 }
             } else {
                 for (const auto& lobe : ch.plan->secondary_lobes) {
@@ -713,13 +843,30 @@ struct ChunkEvalAccelerator {
                         eval_ellipsoid_d(lx, ly, lz, static_cast<double>(lobe.cx), static_cast<double>(lobe.cy),
                                          static_cast<double>(lobe.cz), static_cast<double>(lobe.rx),
                                          static_cast<double>(lobe.ry), static_cast<double>(lobe.rz));
-                    d = smin_d(d, dl, 2.2);
+                    d = smin_pos_d(d, dl, 2.2);
                 }
             }
         }
         if (ch.has_secret_vault) {
-            const double d_sv = eval_box_d(lx, ly, lz, ch.sv_lx, ch.sv_ly, ch.sv_lz, ch.sv_r, 1.95, ch.sv_r);
-            d = std::min(d, d_sv);
+            const double sv_qx = std::fabs(lx - ch.sv_lx) - ch.sv_r;
+            if (sv_qx < d) {
+                const double sv_qy = std::fabs(ly - ch.sv_ly) - 1.95;
+                if (sv_qy < d) {
+                    const double sv_qz = std::fabs(lz - ch.sv_lz) - ch.sv_r;
+                    if (sv_qz < d) {
+                        const double qmax = std::max({sv_qx, sv_qy, sv_qz});
+                        double d_sv = qmax;
+                        if (qmax == 0.0) {
+                            d_sv = 0.0;
+                        } else if (qmax > 0.0) {
+                            const double ox = std::max(sv_qx, 0.0), oy = std::max(sv_qy, 0.0),
+                                         oz = std::max(sv_qz, 0.0);
+                            d_sv = std::sqrt(ox * ox + oy * oy + oz * oz);
+                        }
+                        d = std::min(d, d_sv);
+                    }
+                }
+            }
         }
         return d;
     }
@@ -821,6 +968,9 @@ struct ChunkEvalAccelerator {
         tc.min_fl = std::min(tc.floor_a, tc.floor_b);
         tc.max_fl = std::max(tc.floor_a, tc.floor_b);
         tc.seg_len = std::sqrt(tc.bax * tc.bax + tc.baz * tc.baz);
+        tc.half_seg_len = tc.seg_len * 0.5;
+        tc.qa_ext = tc.half_seg_len + 0.45;
+        tc.r_max_94 = tc.r_max * 0.94;
         if (tc.seg_len > 1e-3) {
             tc.tx = tc.bax / tc.seg_len;
             tc.tz = tc.baz / tc.seg_len;
@@ -880,15 +1030,10 @@ struct ChunkEvalAccelerator {
         return std::sqrt(dx * dx + dy * dy + dz * dz) - r;
     }
 
-    [[nodiscard]] static std::pair<double, double> ellipsoid_interval(double lmin_x, double lmin_y, double lmin_z,
-                                                                      double lmax_x, double lmax_y, double lmax_z,
-                                                                      double cx, double cy, double cz, double irx,
-                                                                      double iry, double irz, double min_r) noexcept {
-        const double rx = 1.0 / irx;
-        const double ry = 1.0 / iry;
-        const double rz = 1.0 / irz;
-        const double min_r_ax = std::min({rx, ry, rz});
-        const double max_r_ax = std::max({rx, ry, rz});
+    [[nodiscard]] static std::pair<double, double>
+    ellipsoid_interval_precomp(double lmin_x, double lmin_y, double lmin_z, double lmax_x, double lmax_y, double lmax_z,
+                               double cx, double cy, double cz, double irx, double iry, double irz, double min_r_ax,
+                               double max_r_ax, double min_r) noexcept {
         auto abs_range = [](double a, double b, double c) noexcept -> std::pair<double, double> {
             const double lo = (a <= c && c <= b) ? 0.0 : std::min(std::fabs(a - c), std::fabs(b - c));
             const double hi = std::max(std::fabs(a - c), std::fabs(b - c));
@@ -910,9 +1055,21 @@ struct ChunkEvalAccelerator {
         return {lo - 1e-4, hi + 1e-4};
     }
 
+    [[nodiscard]] static std::pair<double, double> ellipsoid_interval(double lmin_x, double lmin_y, double lmin_z,
+                                                                      double lmax_x, double lmax_y, double lmax_z,
+                                                                      double cx, double cy, double cz, double irx,
+                                                                      double iry, double irz, double min_r) noexcept {
+        const double rx = 1.0 / irx;
+        const double ry = 1.0 / iry;
+        const double rz = 1.0 / irz;
+        return ellipsoid_interval_precomp(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, cx, cy, cz, irx, iry, irz,
+                                          std::min({rx, ry, rz}), std::max({rx, ry, rz}), min_r);
+    }
+
     void prune_box_masks(const AabbMm& box_mm, CellMasks& masks) const noexcept {
         if ((masks.chambers | masks.shafts | masks.csgs) == 0u &&
             (masks.horiz | masks.sloped_ramps | masks.all_ramps | masks.speleothems) == 0ull) {
+            masks.ch_hits_damp = 0u;
             return;
         }
         const Vec3Mm mid_mm{(box_mm.min.x + box_mm.max.x) / 2, (box_mm.min.y + box_mm.max.y) / 2,
@@ -923,65 +1080,26 @@ struct ChunkEvalAccelerator {
         const double R_m = 0.5 * std::sqrt(bx_m * bx_m + by_m * by_m + bz_m * bz_m) + 1e-4;
 
         double L_ch_arr[32];
-        for (int i = 0; i < 32; ++i)
-            L_ch_arr[i] = -16.384;
+        double ub_s_cheb[32];
+        double el_lo_arr[32];
+        double bx_mid_arr[32];
+        bool hits_damp[32];
         double L_ch = -16.384;
         int best_ch_idx = -1;
+        std::uint32_t damp_bits = 0u;
         for (std::uint32_t m = masks.chambers; m != 0u; m &= (m - 1u)) {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
             const TaggedChamber& ch = chambers[idx];
-            if (!ch.global_bounds_mm.contains(box_mm.min) || !ch.global_bounds_mm.contains(box_mm.max)) continue;
             const double lmin_x = static_cast<double>(box_mm.min.x - ch.origin_mm.x) * 0.001 - 1e-6;
             const double lmax_x = static_cast<double>(box_mm.max.x - ch.origin_mm.x) * 0.001 + 1e-6;
             const double lmin_y = static_cast<double>(box_mm.min.y - ch.origin_mm.y) * 0.001 - 1e-6;
             const double lmax_y = static_cast<double>(box_mm.max.y - ch.origin_mm.y) * 0.001 + 1e-6;
             const double lmin_z = static_cast<double>(box_mm.min.z - ch.origin_mm.z) * 0.001 - 1e-6;
             const double lmax_z = static_cast<double>(box_mm.max.z - ch.origin_mm.z) * 0.001 + 1e-6;
-            const double lmid_x = static_cast<double>(mid_mm.x - ch.origin_mm.x) * 0.001;
-            const double lmid_y = static_cast<double>(mid_mm.y - ch.origin_mm.y) * 0.001;
-            const double lmid_z = static_cast<double>(mid_mm.z - ch.origin_mm.z) * 0.001;
-            const double y_fl_max =
-                !ch.has_water ? ch.floor_ly
-                              : (ch.is_settlement ? std::max(ch.floor_ly, ch.water_ly - 0.16) : (ch.floor_ly + 0.24));
-            double d_shell_ub = 0.0;
-            if (ch.shell_kind != 0u) {
-                const double bx_ub = eval_box_d(lmid_x, lmid_y, lmid_z, ch.hub_lx, ch.box_cy, ch.hub_lz, ch.box_hx,
-                                                ch.box_hy, ch.box_hz) +
-                                     R_m;
-                const auto [el_lo, el_hi] =
-                    ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.ell_cy, ch.hub_lz,
-                                       ch.ell_irx, ch.ell_iry, ch.ell_irz, ch.ell_min_r);
-                (void)el_lo;
-                d_shell_ub = std::min(bx_ub, el_hi);
-            } else {
-                const auto [el_lo, el_hi] =
-                    ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.hub_ly, ch.hub_lz,
-                                       ch.ell_irx, ch.ell_iry, ch.ell_irz, ch.ell_min_r);
-                (void)el_lo;
-                d_shell_ub = el_hi;
-            }
-            const double d_ch_lb = std::min(-d_shell_ub, lmin_y - y_fl_max);
-            L_ch_arr[idx] = d_ch_lb;
-            if (d_ch_lb > L_ch) {
-                L_ch = d_ch_lb;
-                best_ch_idx = static_cast<int>(idx);
-            }
-        }
 
-        double ub_shell[32]{};
-        double ub_ch[32]{};
-        bool hits_damp[32]{};
-        const double early_skip_lim = std::min(L_ch - 1.25 - 1e-4, -1.2 - 1e-4);
-        for (std::uint32_t m = masks.chambers; m != 0u; m &= (m - 1u)) {
-            const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
-            const TaggedChamber& ch = chambers[idx];
-            const double lmin_x = static_cast<double>(box_mm.min.x - ch.origin_mm.x) * 0.001 - 1e-6;
-            const double lmax_x = static_cast<double>(box_mm.max.x - ch.origin_mm.x) * 0.001 + 1e-6;
-            const double lmin_y = static_cast<double>(box_mm.min.y - ch.origin_mm.y) * 0.001 - 1e-6;
-            const double lmax_y = static_cast<double>(box_mm.max.y - ch.origin_mm.y) * 0.001 + 1e-6;
-            const double lmin_z = static_cast<double>(box_mm.min.z - ch.origin_mm.z) * 0.001 - 1e-6;
-            const double lmax_z = static_cast<double>(box_mm.max.z - ch.origin_mm.z) * 0.001 + 1e-6;
-            hits_damp[idx] = box_hits_damp_zones(ch, lmin_x, lmax_x, lmin_z, lmax_z);
+            const bool hd = box_hits_damp_zones(ch, lmin_x, lmax_x, lmin_z, lmax_z);
+            hits_damp[idx] = hd;
+            if (hd) damp_bits |= (1u << idx);
 
             const double cdx = (lmax_x < ch.shell_min_x)
                                    ? (ch.shell_min_x - lmax_x)
@@ -993,25 +1111,59 @@ struct ChunkEvalAccelerator {
                                    ? (ch.shell_min_z - lmax_z)
                                    : ((lmin_z > ch.shell_max_z) ? (lmin_z - ch.shell_max_z) : 0.0);
             const double cheb_box = std::max({cdx, cdy, cdz});
-            double ub_s = (cheb_box > 0.0) ? (ch.shell_lb_bias - cheb_box * ch.shell_lb_slope) : 1e9;
+            const double ub_s_c = (cheb_box > 0.0) ? (ch.shell_lb_bias - cheb_box * ch.shell_lb_slope) : 1e9;
+            ub_s_cheb[idx] = ub_s_c;
+            if (ub_s_c <= -17.634 - 1e-4 && !hd) {
+                masks.chambers &= ~(1u << idx);
+                continue;
+            }
+
+            const double ell_y = (ch.shell_kind != 0u) ? ch.ell_cy : ch.hub_ly;
+            const auto [el_lo, el_hi] = ellipsoid_interval_precomp(
+                lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ell_y, ch.hub_lz, ch.ell_irx, ch.ell_iry,
+                ch.ell_irz, ch.ell_min_r_ax, ch.ell_max_r, ch.ell_min_r);
+            el_lo_arr[idx] = el_lo;
+            if (ch.shell_kind != 0u) {
+                const double lmid_x = static_cast<double>(mid_mm.x - ch.origin_mm.x) * 0.001;
+                const double lmid_y = static_cast<double>(mid_mm.y - ch.origin_mm.y) * 0.001;
+                const double lmid_z = static_cast<double>(mid_mm.z - ch.origin_mm.z) * 0.001;
+                bx_mid_arr[idx] = eval_box_d(lmid_x, lmid_y, lmid_z, ch.hub_lx, ch.box_cy, ch.hub_lz, ch.box_hx,
+                                             ch.box_hy, ch.box_hz);
+            }
+
+            L_ch_arr[idx] = -16.384;
+            if (ch.global_bounds_mm.contains(box_mm.min) && ch.global_bounds_mm.contains(box_mm.max)) {
+                const double y_fl_max = !ch.has_water ? ch.floor_ly
+                                                      : (ch.is_settlement ? std::max(ch.floor_ly, ch.water_ly - 0.16)
+                                                                          : (ch.floor_ly + 0.24));
+                const double d_shell_ub = (ch.shell_kind != 0u) ? std::min(bx_mid_arr[idx] + R_m, el_hi) : el_hi;
+                const double d_ch_lb = std::min(-d_shell_ub, lmin_y - y_fl_max);
+                L_ch_arr[idx] = d_ch_lb;
+                if (d_ch_lb > L_ch) {
+                    L_ch = d_ch_lb;
+                    best_ch_idx = static_cast<int>(idx);
+                }
+            }
+        }
+
+        double ub_shell[32];
+        double ub_ch[32];
+        const double early_skip_lim = std::min(L_ch - 1.25 - 1e-4, -1.2 - 1e-4);
+        for (std::uint32_t m = masks.chambers; m != 0u; m &= (m - 1u)) {
+            const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
+            const TaggedChamber& ch = chambers[idx];
+            const double lmax_y = static_cast<double>(box_mm.max.y - ch.origin_mm.y) * 0.001 + 1e-6;
+            double ub_s = ub_s_cheb[idx];
             if (ub_s > early_skip_lim) {
-                double shell_neg_lo = 0.0;
+                double shell_neg_lo = el_lo_arr[idx];
                 if (ch.shell_kind != 0u) {
-                    const double lmid_x = static_cast<double>(mid_mm.x - ch.origin_mm.x) * 0.001;
-                    const double lmid_y = static_cast<double>(mid_mm.y - ch.origin_mm.y) * 0.001;
-                    const double lmid_z = static_cast<double>(mid_mm.z - ch.origin_mm.z) * 0.001;
-                    const double bx_mid = eval_box_d(lmid_x, lmid_y, lmid_z, ch.hub_lx, ch.box_cy, ch.hub_lz, ch.box_hx,
-                                                     ch.box_hy, ch.box_hz);
-                    const auto [el_lo, el_hi] =
-                        ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.ell_cy,
-                                           ch.hub_lz, ch.ell_irx, ch.ell_iry, ch.ell_irz, ch.ell_min_r);
-                    (void)el_hi;
-                    shell_neg_lo = smin_d(bx_mid - R_m, el_lo, ch.smin_k);
+                    shell_neg_lo = smin_d(bx_mid_arr[idx] - R_m, shell_neg_lo, ch.smin_k);
                 } else {
-                    auto [cur_lo, cur_hi] =
-                        ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.hub_ly,
-                                           ch.hub_lz, ch.ell_irx, ch.ell_iry, ch.ell_irz, ch.ell_min_r);
-                    (void)cur_hi;
+                    const double lmin_x = static_cast<double>(box_mm.min.x - ch.origin_mm.x) * 0.001 - 1e-6;
+                    const double lmax_x = static_cast<double>(box_mm.max.x - ch.origin_mm.x) * 0.001 + 1e-6;
+                    const double lmin_y = static_cast<double>(box_mm.min.y - ch.origin_mm.y) * 0.001 - 1e-6;
+                    const double lmin_z = static_cast<double>(box_mm.min.z - ch.origin_mm.z) * 0.001 - 1e-6;
+                    const double lmax_z = static_cast<double>(box_mm.max.z - ch.origin_mm.z) * 0.001 + 1e-6;
                     if (!ch.has_extra_lobes) {
                         for (std::uint8_t li = 0u; li < ch.num_lobes; ++li) {
                             const LobePrecomp& lb = ch.lobes[li];
@@ -1019,11 +1171,11 @@ struct ChunkEvalAccelerator {
                                 lmax_z < lb.bmin_z || lmin_z > lb.bmax_z) {
                                 continue;
                             }
-                            const auto [dl_lo, dl_hi] =
-                                ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, lb.cx, lb.cy, lb.cz,
-                                                   lb.irx, lb.iry, lb.irz, lb.min_r);
+                            const auto [dl_lo, dl_hi] = ellipsoid_interval_precomp(
+                                lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, lb.cx, lb.cy, lb.cz, lb.irx, lb.iry,
+                                lb.irz, lb.min_r_ax, lb.max_r_ax, lb.min_r);
                             (void)dl_hi;
-                            cur_lo = smin_d(cur_lo, dl_lo, 2.2);
+                            shell_neg_lo = smin_d(shell_neg_lo, dl_lo, 2.2);
                         }
                     } else {
                         for (const auto& lb : ch.plan->secondary_lobes) {
@@ -1040,10 +1192,9 @@ struct ChunkEvalAccelerator {
                                 std::min({static_cast<double>(lb.rx), static_cast<double>(lb.ry),
                                           static_cast<double>(lb.rz)}));
                             (void)dl_hi;
-                            cur_lo = smin_d(cur_lo, dl_lo, 2.2);
+                            shell_neg_lo = smin_d(shell_neg_lo, dl_lo, 2.2);
                         }
                     }
-                    shell_neg_lo = cur_lo;
                 }
                 if (ch.has_secret_vault) {
                     const double lmid_x = static_cast<double>(mid_mm.x - ch.origin_mm.x) * 0.001;
@@ -1071,7 +1222,7 @@ struct ChunkEvalAccelerator {
                 if (L_ch_arr[idx] > -16.383 && u_run <= L_ch_arr[idx] - 1.25 - 1e-4) {
                     dom_before = static_cast<int>(idx);
                 }
-                u_run = smax_d(u_run, ub_ch[idx], 1.25);
+                u_run = smax_pos_d(u_run, ub_ch[idx], 1.25);
             }
             if (dom_before > 0) {
                 for (std::uint32_t m = masks.chambers & ((1u << static_cast<unsigned>(dom_before)) - 1u); m != 0u;
@@ -1099,7 +1250,7 @@ struct ChunkEvalAccelerator {
         double U_world = -16.384;
         for (std::uint32_t m = masks.chambers; m != 0u; m &= (m - 1u)) {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
-            U_world = smax_d(U_world, ub_ch[idx], 1.25);
+            U_world = smax_pos_d(U_world, ub_ch[idx], 1.25);
         }
 
         double L_after_horiz = L_ch;
@@ -1114,7 +1265,8 @@ struct ChunkEvalAccelerator {
             const double lmax_y = static_cast<double>(box_mm.max.y - tc.origin_mm.y) * 0.001 + 1e-6;
             const double lmin_z = static_cast<double>(box_mm.min.z - tc.origin_mm.z) * 0.001 - 1e-6;
             const double lmax_z = static_cast<double>(box_mm.max.z - tc.origin_mm.z) * 0.001 + 1e-6;
-            const double need_h = tc.has_floor ? std::min(L_ch - 1.15, -1.2) : (L_ch - 1.15);
+            const bool can_damp = tc.has_floor && (lmin_y < tc.max_fl + tc.r_max + 0.6 + 1e-4);
+            const double need_h = can_damp ? std::min(L_ch - 1.15, -1.2) : (L_ch - 1.15);
             const double max_d = tc.r_max - need_h + 1e-3;
             const double seg_lb_sq = capsule_box_seg_lb_sq(tc, lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z);
             if (need_h >= tc.r_max + 1e-3 || (max_d > 0.0 && seg_lb_sq > max_d * max_d)) {
@@ -1125,7 +1277,7 @@ struct ChunkEvalAccelerator {
             if (tc.has_floor) {
                 dc_ub = std::min(dc_ub, lmax_y - tc.min_fl);
             }
-            U_world = smax_d(U_world, dc_ub, 1.15);
+            U_world = smax_pos_d(U_world, dc_ub, 1.15);
             if (need_L_after_horiz && tc.global_bounds_mm.contains(box_mm.min) &&
                 tc.global_bounds_mm.contains(box_mm.max) && lmin_x >= tc.bmin_x && lmax_x <= tc.bmax_x &&
                 lmin_y >= tc.bmin_y && lmax_y <= tc.bmax_y && lmin_z >= tc.bmin_z && lmax_z <= tc.bmax_z) {
@@ -1162,12 +1314,12 @@ struct ChunkEvalAccelerator {
                 const double az_hi = (tr.tz >= 0.0) ? (lmax_z - tr.az) * tr.tz : (lmin_z - tr.az) * tr.tz;
                 const double along_lo = ax_lo + az_lo;
                 const double along_hi = ax_hi + az_hi;
-                const double half_sl = tr.seg_len * 0.5;
+                const double half_sl = tr.half_seg_len;
                 const double abs_along_lo =
                     (along_lo <= half_sl && half_sl <= along_hi)
                         ? 0.0
                         : std::min(std::fabs(along_lo - half_sl), std::fabs(along_hi - half_sl));
-                if (abs_along_lo - (half_sl + 0.45) >= sr_thresh) {
+                if (abs_along_lo - tr.qa_ext >= sr_thresh) {
                     masks.sloped_ramps &= ~(1ull << idx);
                     continue;
                 }
@@ -1180,7 +1332,7 @@ struct ChunkEvalAccelerator {
                 const double p_lo = px_lo + pz_lo;
                 const double p_hi = px_hi + pz_hi;
                 const double perp_lb = (p_lo <= 0.0 && 0.0 <= p_hi) ? 0.0 : std::min(std::fabs(p_lo), std::fabs(p_hi));
-                if (perp_lb - (tr.r_max * 0.94) >= sr_thresh) {
+                if (perp_lb - tr.r_max_94 >= sr_thresh) {
                     masks.sloped_ramps &= ~(1ull << idx);
                 }
             }
@@ -1197,7 +1349,8 @@ struct ChunkEvalAccelerator {
             const double lmax_y = static_cast<double>(box_mm.max.y - tr.origin_mm.y) * 0.001 + 1e-6;
             const double lmin_z = static_cast<double>(box_mm.min.z - tr.origin_mm.z) * 0.001 - 1e-6;
             const double lmax_z = static_cast<double>(box_mm.max.z - tr.origin_mm.z) * 0.001 + 1e-6;
-            const double need_r = tr.has_floor ? std::min(L_after_sr - 0.50, -1.2) : (L_after_sr - 0.50);
+            const bool can_damp = tr.has_floor && (lmin_y < tr.max_fl + tr.r_max + 0.7 + 1e-4);
+            const double need_r = can_damp ? std::min(L_after_sr - 0.50, -1.2) : (L_after_sr - 0.50);
             const double max_d = tr.r_max - need_r + 1e-3;
             const double seg_lb_sq = capsule_box_seg_lb_sq(tr, lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z);
             if (need_r >= tr.r_max + 1e-3 || (max_d > 0.0 && seg_lb_sq > max_d * max_d)) {
@@ -1205,7 +1358,7 @@ struct ChunkEvalAccelerator {
             } else if (masks.speleothems != 0ull) {
                 double dr_ub = tr.r_max - std::sqrt(seg_lb_sq) + 1e-3;
                 if (tr.has_floor) dr_ub = std::min(dr_ub, lmax_y - tr.min_fl);
-                U_after_all = smax_d(U_after_all, dr_ub, 0.50);
+                U_after_all = smax_050_d(U_after_all, dr_ub);
             }
         }
 
@@ -1225,7 +1378,7 @@ struct ChunkEvalAccelerator {
                 masks.shafts &= ~(1u << idx);
             } else if (masks.speleothems != 0ull) {
                 const double ds_ub = ts.r_max - std::sqrt(seg_lb_sq) + 1e-3;
-                U_after_all = smax_d(U_after_all, ds_ub, 0.85);
+                U_after_all = smax_pos_d(U_after_all, ds_ub, 0.85);
             }
         }
 
@@ -1269,6 +1422,7 @@ struct ChunkEvalAccelerator {
                 }
             }
         }
+        masks.ch_hits_damp = damp_bits & masks.chambers;
     }
 
     void ensure_cell_pruned(std::size_t cell_idx, int bx, int by, int bz) const noexcept {
@@ -1803,22 +1957,24 @@ struct ChunkEvalAccelerator {
         return static_cast<float>(eval_plans_mm_d(wk, macro, p_mm, neighbors, mat_id_out) * 0.001);
     }
 
-    template <bool NeedRelief>
+    template <bool NeedRelief, bool WantMat = true, bool HasEdits = true>
     [[nodiscard]] double eval_mm_d_with_masks(Vec3Mm p_mm, const CellMasks& cm, std::uint16_t* mat_id_out = nullptr,
-                                              SdfEditEvalHook edit_hook = {}) const noexcept {
+                                              SdfEditEvalHook edit_hook = {},
+                                              ReliefAxisMemo* relief_memo = nullptr) const noexcept {
         double d_world = -16.384;
         std::uint16_t best_mat = 0;
         double near_floor_damp = 1.0;
 
-        auto eval_chamber_item = [&](const TaggedChamber& ch) noexcept {
+        auto eval_chamber_item = [&](const TaggedChamber& ch, bool may_hit_damp) noexcept {
             if (!ch.global_bounds_mm.contains(p_mm)) return;
             const double lx = static_cast<double>(p_mm.x - ch.origin_mm.x) * 0.001;
             const double ly = static_cast<double>(p_mm.y - ch.origin_mm.y) * 0.001;
             const double lz = static_cast<double>(p_mm.z - ch.origin_mm.z) * 0.001;
 
             auto check_damp_zones = [&]() noexcept {
+                (void)may_hit_damp;
                 if constexpr (NeedRelief) {
-                    if (ch.has_damp_zones) {
+                    if (may_hit_damp && ch.has_damp_zones) {
                         if (ch.has_secret_vault) {
                             const double svdx = lx - ch.sv_lx;
                             const double svdz = lz - ch.sv_lz;
@@ -1857,6 +2013,29 @@ struct ChunkEvalAccelerator {
                 return;
             }
 
+            if (ch.shell_kind == 0u && !ch.has_secret_vault && !ch.has_extra_lobes && need < 0.0) {
+                bool hits_lobe = false;
+                for (std::uint8_t li = 0u; li < ch.num_lobes; ++li) {
+                    const LobePrecomp& lb = ch.lobes[li];
+                    if (lx >= lb.bmin_x && lx <= lb.bmax_x && ly >= lb.bmin_y && ly <= lb.bmax_y && lz >= lb.bmin_z &&
+                        lz <= lb.bmax_z) {
+                        hits_lobe = true;
+                        break;
+                    }
+                }
+                if (!hits_lobe) {
+                    const double dx = (lx - ch.hub_lx) * ch.ell_irx;
+                    const double dy = (ly - ch.hub_ly) * ch.ell_iry;
+                    const double dz = (lz - ch.hub_lz) * ch.ell_irz;
+                    const double u2 = dx * dx + dy * dy + dz * dz;
+                    const double req_k0 = 1.0 + (-need) * ch.ell_inv_min_r_ax + 1e-4;
+                    if (u2 >= req_k0 * req_k0) {
+                        check_damp_zones();
+                        return;
+                    }
+                }
+            }
+
             double d_ch = -eval_chamber_shell_precomp_d(ch, lx, ly, lz);
             check_damp_zones();
             if (d_ch <= need) {
@@ -1872,7 +2051,7 @@ struct ChunkEvalAccelerator {
             }
             d_ch = std::min(d_ch, d_fl);
             if (d_ch > d_world) best_mat = ch.mat_id;
-            d_world = smax_d(d_world, d_ch, 1.25);
+            d_world = smax_pos_d(d_world, d_ch, 1.25);
         };
 
         auto eval_horiz_item = [&](const TaggedCapsule& tc) noexcept {
@@ -1881,7 +2060,8 @@ struct ChunkEvalAccelerator {
             const double ly = static_cast<double>(p_mm.y - tc.origin_mm.y) * 0.001;
             const double lz = static_cast<double>(p_mm.z - tc.origin_mm.z) * 0.001;
             if (!capsule_aabb_contains(tc, lx, ly, lz)) return;
-            const double need = (NeedRelief && tc.has_floor) ? std::min(d_world - 1.15, -1.2) : (d_world - 1.15);
+            const bool can_damp = NeedRelief && tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
+            const double need = can_damp ? std::min(d_world - 1.15, -1.2) : (d_world - 1.15);
             double h_param = 0.0;
             double dc = 0.0;
             if (!eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, h_param, dc)) return;
@@ -1894,7 +2074,7 @@ struct ChunkEvalAccelerator {
                 dc = std::min(dc, cfl_d);
             }
             if (dc > d_world) best_mat = tc.mat_id;
-            d_world = smax_d(d_world, dc, 1.15);
+            d_world = smax_pos_d(d_world, dc, 1.15);
         };
 
         auto eval_sloped_ramp_item = [&](const TaggedCapsule& tr) noexcept {
@@ -1907,10 +2087,10 @@ struct ChunkEvalAccelerator {
             if (ly < tr.min_fl - 1.44 - thresh || ly > tr.max_fl + thresh) return;
             const double pax = lx - tr.ax, paz = lz - tr.az;
             const double along = pax * tr.tx + paz * tr.tz;
-            const double qa = std::fabs(along - tr.seg_len * 0.5) - (tr.seg_len * 0.5 + 0.45);
+            const double qa = std::fabs(along - tr.half_seg_len) - tr.qa_ext;
             if (qa >= thresh) return;
             const double perp = std::fabs(pax * (-tr.tz) + paz * tr.tx);
-            if (perp - (tr.r_max * 0.94) >= thresh + 1e-9) return;
+            if (perp - tr.r_max_94 >= thresh + 1e-9) return;
             const double h2 = std::clamp(along / tr.seg_len, 0.0, 1.0);
             const double rfl = tr.floor_a + (tr.floor_b - tr.floor_a) * h2;
             const double r_use = tr.ra + (tr.rb - tr.ra) * h2;
@@ -1938,7 +2118,8 @@ struct ChunkEvalAccelerator {
             const double ly = static_cast<double>(p_mm.y - tr.origin_mm.y) * 0.001;
             const double lz = static_cast<double>(p_mm.z - tr.origin_mm.z) * 0.001;
             if (!capsule_aabb_contains(tr, lx, ly, lz)) return;
-            const double need = (NeedRelief && tr.has_floor) ? std::min(d_world - 0.50, -1.2) : (d_world - 0.50);
+            const bool can_damp = NeedRelief && tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
+            const double need = can_damp ? std::min(d_world - 0.50, -1.2) : (d_world - 0.50);
             double h_param = 0.0;
             double dr = 0.0;
             if (!eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, h_param, dr)) return;
@@ -1951,7 +2132,7 @@ struct ChunkEvalAccelerator {
                 dr = std::min(dr, rfl_d);
             }
             if (dr > d_world) best_mat = tr.mat_id;
-            d_world = smax_d(d_world, dr, 0.50);
+            d_world = smax_050_d(d_world, dr);
         };
 
         auto eval_shaft_item = [&](const TaggedCapsule& ts) noexcept {
@@ -1964,7 +2145,7 @@ struct ChunkEvalAccelerator {
             double ds = 0.0;
             if (!eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_world - 0.85, h_unused, ds)) return;
             if (ds > d_world) best_mat = ts.mat_id;
-            d_world = smax_d(d_world, ds, 0.85);
+            d_world = smax_pos_d(d_world, ds, 0.85);
         };
 
         auto eval_csg_item = [&](const TaggedCsg& tc) noexcept {
@@ -1994,7 +2175,8 @@ struct ChunkEvalAccelerator {
         };
 
         for (std::uint32_t m = cm.chambers; m != 0u; m &= (m - 1u)) {
-            eval_chamber_item(chambers[static_cast<std::size_t>(std::countr_zero(m))]);
+            const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
+            eval_chamber_item(chambers[idx], (cm.ch_hits_damp & (1u << idx)) != 0u);
         }
         for (std::uint64_t m = cm.horiz; m != 0ull; m &= (m - 1ull)) {
             eval_horiz_item(horiz[static_cast<std::size_t>(std::countr_zero(m))]);
@@ -2022,56 +2204,36 @@ struct ChunkEvalAccelerator {
             eval_speleothem_item(speleothems[static_cast<std::size_t>(std::countr_zero(m))]);
         }
 
-        if (edit_hook.fn != nullptr) {
-            const auto base_mm = static_cast<std::int64_t>(std::llround(d_world * 1000.0));
-            std::int64_t edited_mm = base_mm;
-            if (edit_hook.fn(edit_hook.ctx, p_mm, base_mm, &edited_mm)) {
-                const double edit_delta = std::fabs(static_cast<double>(edited_mm - base_mm) * 0.001);
-                const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
-                d_world = static_cast<double>(edited_mm) * 0.001;
-                near_floor_damp = std::min(near_floor_damp, edit_damp);
+        if constexpr (HasEdits) {
+            if (edit_hook.fn != nullptr) {
+                const auto base_mm = static_cast<std::int64_t>(std::llround(d_world * 1000.0));
+                std::int64_t edited_mm = base_mm;
+                if (edit_hook.fn(edit_hook.ctx, p_mm, base_mm, &edited_mm)) {
+                    const double edit_delta = std::fabs(static_cast<double>(edited_mm - base_mm) * 0.001);
+                    const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
+                    d_world = static_cast<double>(edited_mm) * 0.001;
+                    near_floor_damp = std::min(near_floor_damp, edit_damp);
+                }
             }
         }
 
-        if (mat_id_out) *mat_id_out = best_mat;
+        if constexpr (WantMat) {
+            if (mat_id_out) *mat_id_out = best_mat;
+        }
         if constexpr (!NeedRelief) {
             return d_world * 1000.0;
         } else {
             if (d_world < -2.4 || d_world > 3.2) return d_world * 1000.0;
-            return (d_world -
-                    rock_geological_relief_cached_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, best_mat) *
-                        near_floor_damp) *
-                   1000.0;
+            const double rel_m =
+                (relief_memo != nullptr)
+                    ? rock_geological_relief_cached_memo_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, best_mat,
+                                                             *relief_memo)
+                    : rock_geological_relief_cached_m_d(relief_grad_, relief_val_, macro_shift_, p_mm, best_mat);
+            return (d_world - rel_m * near_floor_damp) * 1000.0;
         }
     }
 
-    [[nodiscard]] bool build_box_masks(const AabbMm& box_mm, CellMasks& out) const noexcept {
-        if (!use_grid_masks_ || !grid_domain_mm_.contains(box_mm.min) || !grid_domain_mm_.contains(box_mm.max)) {
-            return false;
-        }
-        const int x0 = grid_cell_16(box_mm.min.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
-        const int y0 = grid_cell_16(box_mm.min.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
-        const int z0 = grid_cell_16(box_mm.min.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
-        const int x1 = grid_cell_16(box_mm.max.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
-        const int y1 = grid_cell_16(box_mm.max.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
-        const int z1 = grid_cell_16(box_mm.max.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
-        CellMasks cand{};
-        for (int gz = z0; gz <= z1; ++gz) {
-            for (int gy = y0; gy <= y1; ++gy) {
-                for (int gx = x0; gx <= x1; ++gx) {
-                    const auto cell_idx = static_cast<std::size_t>((gz * 16 + gy) * 16 + gx);
-                    ensure_cell_pruned(cell_idx, gx, gy, gz);
-                    const CellMasks& cm = cell_masks_[cell_idx];
-                    cand.chambers |= cm.chambers;
-                    cand.horiz |= cm.horiz;
-                    cand.sloped_ramps |= cm.sloped_ramps;
-                    cand.all_ramps |= cm.all_ramps;
-                    cand.shafts |= cm.shafts;
-                    cand.csgs |= cm.csgs;
-                    cand.speleothems |= cm.speleothems;
-                }
-            }
-        }
+    void filter_masks_for_box(const AabbMm& box_mm, const CellMasks& cand, CellMasks& out) const noexcept {
         out = CellMasks{};
         for (std::uint32_t m = cand.chambers; m != 0u; m &= (m - 1u)) {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
@@ -2117,6 +2279,66 @@ struct ChunkEvalAccelerator {
             const unsigned idx = static_cast<unsigned>(std::countr_zero(m));
             if (capsule_overlaps(speleothems[idx])) out.speleothems |= (1ull << idx);
         }
+    }
+
+    [[nodiscard]] bool gather_raw_box_masks(const AabbMm& box_mm, CellMasks& out) const noexcept {
+        if (!use_grid_masks_ || !grid_domain_mm_.contains(box_mm.min) || !grid_domain_mm_.contains(box_mm.max)) {
+            return false;
+        }
+        const int x0 = grid_cell_16(box_mm.min.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int y0 = grid_cell_16(box_mm.min.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int z0 = grid_cell_16(box_mm.min.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        const int x1 = grid_cell_16(box_mm.max.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int y1 = grid_cell_16(box_mm.max.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int z1 = grid_cell_16(box_mm.max.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        CellMasks cand{};
+        for (int gz = z0; gz <= z1; ++gz) {
+            for (int gy = y0; gy <= y1; ++gy) {
+                for (int gx = x0; gx <= x1; ++gx) {
+                    const auto cell_idx = static_cast<std::size_t>((gz * 16 + gy) * 16 + gx);
+                    const CellMasks& cm = cell_masks_[cell_idx];
+                    cand.chambers |= cm.chambers;
+                    cand.horiz |= cm.horiz;
+                    cand.sloped_ramps |= cm.sloped_ramps;
+                    cand.all_ramps |= cm.all_ramps;
+                    cand.shafts |= cm.shafts;
+                    cand.csgs |= cm.csgs;
+                    cand.speleothems |= cm.speleothems;
+                }
+            }
+        }
+        filter_masks_for_box(box_mm, cand, out);
+        return true;
+    }
+
+    [[nodiscard]] bool build_box_masks(const AabbMm& box_mm, CellMasks& out) const noexcept {
+        if (!use_grid_masks_ || !grid_domain_mm_.contains(box_mm.min) || !grid_domain_mm_.contains(box_mm.max)) {
+            return false;
+        }
+        const int x0 = grid_cell_16(box_mm.min.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int y0 = grid_cell_16(box_mm.min.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int z0 = grid_cell_16(box_mm.min.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        const int x1 = grid_cell_16(box_mm.max.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
+        const int y1 = grid_cell_16(box_mm.max.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
+        const int z1 = grid_cell_16(box_mm.max.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
+        CellMasks cand{};
+        for (int gz = z0; gz <= z1; ++gz) {
+            for (int gy = y0; gy <= y1; ++gy) {
+                for (int gx = x0; gx <= x1; ++gx) {
+                    const auto cell_idx = static_cast<std::size_t>((gz * 16 + gy) * 16 + gx);
+                    ensure_cell_pruned(cell_idx, gx, gy, gz);
+                    const CellMasks& cm = cell_masks_[cell_idx];
+                    cand.chambers |= cm.chambers;
+                    cand.horiz |= cm.horiz;
+                    cand.sloped_ramps |= cm.sloped_ramps;
+                    cand.all_ramps |= cm.all_ramps;
+                    cand.shafts |= cm.shafts;
+                    cand.csgs |= cm.csgs;
+                    cand.speleothems |= cm.speleothems;
+                }
+            }
+        }
+        filter_masks_for_box(box_mm, cand, out);
         prune_box_masks(box_mm, out);
         return true;
     }
@@ -2291,7 +2513,7 @@ struct ChunkEvalAccelerator {
             double ds = 0.0;
             if (!eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_world - 0.85, h_unused, ds)) return;
             if (ds > d_world) best_mat = ts.mat_id;
-            d_world = smax_d(d_world, ds, 0.85);
+            d_world = smax_pos_d(d_world, ds, 0.85);
         };
 
         auto eval_csg_item = [&](const TaggedCsg& tc) noexcept {
@@ -2367,7 +2589,7 @@ struct ChunkEvalAccelerator {
 
     [[nodiscard]] std::pair<std::int64_t, std::int64_t> brick_interval_mm(const AabbMm& box_mm) const noexcept {
         CellMasks masks{};
-        const bool have_masks = build_box_masks(box_mm, masks);
+        const bool have_masks = gather_raw_box_masks(box_mm, masks);
 
         const Vec3Mm mid_mm{(box_mm.min.x + box_mm.max.x) / 2, (box_mm.min.y + box_mm.max.y) / 2,
                             (box_mm.min.z + box_mm.max.z) / 2};
@@ -2401,6 +2623,21 @@ struct ChunkEvalAccelerator {
             const double lmax_x = static_cast<double>(box_mm.max.x - ch.origin_mm.x) * 0.001;
             const double lmax_y = static_cast<double>(box_mm.max.y - ch.origin_mm.y) * 0.001;
             const double lmax_z = static_cast<double>(box_mm.max.z - ch.origin_mm.z) * 0.001;
+
+            const double cdx = (lmax_x < ch.shell_min_x)
+                                   ? (ch.shell_min_x - lmax_x)
+                                   : ((lmin_x > ch.shell_max_x) ? (lmin_x - ch.shell_max_x) : 0.0);
+            const double cdy = (lmax_y < ch.shell_min_y)
+                                   ? (ch.shell_min_y - lmax_y)
+                                   : ((lmin_y > ch.shell_max_y) ? (lmin_y - ch.shell_max_y) : 0.0);
+            const double cdz = (lmax_z < ch.shell_min_z)
+                                   ? (ch.shell_min_z - lmax_z)
+                                   : ((lmin_z > ch.shell_max_z) ? (lmin_z - ch.shell_max_z) : 0.0);
+            const double cheb_box = std::max({cdx, cdy, cdz});
+            if (cheb_box > 0.0 && (ch.shell_lb_bias - cheb_box * ch.shell_lb_slope) <= d_lo - 1.25 - 1e-4) {
+                return;
+            }
+
             const double lmid_x = static_cast<double>(mid_mm.x - ch.origin_mm.x) * 0.001;
             const double lmid_y = static_cast<double>(mid_mm.y - ch.origin_mm.y) * 0.001;
             const double lmid_z = static_cast<double>(mid_mm.z - ch.origin_mm.z) * 0.001;
@@ -2410,15 +2647,15 @@ struct ChunkEvalAccelerator {
             if (ch.shell_kind != 0u) {
                 const double bx_mid = eval_box_d(lmid_x, lmid_y, lmid_z, ch.hub_lx, ch.box_cy, ch.hub_lz, ch.box_hx,
                                                  ch.box_hy, ch.box_hz);
-                const auto [el_lo, el_hi] =
-                    ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.ell_cy, ch.hub_lz,
-                                       ch.ell_irx, ch.ell_iry, ch.ell_irz, ch.ell_min_r);
+                const auto [el_lo, el_hi] = ellipsoid_interval_precomp(
+                    lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.ell_cy, ch.hub_lz, ch.ell_irx,
+                    ch.ell_iry, ch.ell_irz, ch.ell_min_r_ax, ch.ell_max_r, ch.ell_min_r);
                 shell_neg_lo = smin_d(bx_mid - R_m, el_lo, ch.smin_k);
                 shell_neg_hi = smin_d(bx_mid + R_m, el_hi, ch.smin_k);
             } else {
-                auto [cur_lo, cur_hi] =
-                    ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.hub_ly, ch.hub_lz,
-                                       ch.ell_irx, ch.ell_iry, ch.ell_irz, ch.ell_min_r);
+                auto [cur_lo, cur_hi] = ellipsoid_interval_precomp(
+                    lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, ch.hub_lx, ch.hub_ly, ch.hub_lz, ch.ell_irx,
+                    ch.ell_iry, ch.ell_irz, ch.ell_min_r_ax, ch.ell_max_r, ch.ell_min_r);
                 if (!ch.has_extra_lobes) {
                     for (std::uint8_t li = 0u; li < ch.num_lobes; ++li) {
                         const LobePrecomp& lb = ch.lobes[li];
@@ -2426,9 +2663,9 @@ struct ChunkEvalAccelerator {
                             lmax_z < lb.bmin_z || lmin_z > lb.bmax_z) {
                             continue;
                         }
-                        const auto [dl_lo, dl_hi] =
-                            ellipsoid_interval(lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, lb.cx, lb.cy, lb.cz,
-                                               lb.irx, lb.iry, lb.irz, lb.min_r);
+                        const auto [dl_lo, dl_hi] = ellipsoid_interval_precomp(
+                            lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z, lb.cx, lb.cy, lb.cz, lb.irx, lb.iry, lb.irz,
+                            lb.min_r_ax, lb.max_r_ax, lb.min_r);
                         cur_lo = smin_d(cur_lo, dl_lo, 2.2);
                         if (lmin_x >= lb.bmin_x && lmax_x <= lb.bmax_x && lmin_y >= lb.bmin_y && lmax_y <= lb.bmax_y &&
                             lmin_z >= lb.bmin_z && lmax_z <= lb.bmax_z) {
@@ -2474,17 +2711,28 @@ struct ChunkEvalAccelerator {
             const double ch_hi = std::min(d_shell_hi, d_fl_hi);
             const bool full_cov = ch.global_bounds_mm.contains(box_mm.min) && ch.global_bounds_mm.contains(box_mm.max);
             const double ch_lo = full_cov ? std::min(d_shell_lo, d_fl_lo) : -16.384;
-            d_lo = smax_d(d_lo, ch_lo, 1.25);
-            d_hi = smax_d(d_hi, ch_hi, 1.25);
+            d_lo = smax_pos_d(d_lo, ch_lo, 1.25);
+            d_hi = smax_pos_d(d_hi, ch_hi, 1.25);
         };
 
         auto accum_void_capsule = [&](const TaggedCapsule& tc, double smax_k) noexcept {
             any_prim = true;
+            const double lmin_x = static_cast<double>(box_mm.min.x - tc.origin_mm.x) * 0.001 - 1e-6;
+            const double lmax_x = static_cast<double>(box_mm.max.x - tc.origin_mm.x) * 0.001 + 1e-6;
+            const double lmin_y = static_cast<double>(box_mm.min.y - tc.origin_mm.y) * 0.001;
+            const double lmax_y = static_cast<double>(box_mm.max.y - tc.origin_mm.y) * 0.001;
+            const double lmin_z = static_cast<double>(box_mm.min.z - tc.origin_mm.z) * 0.001 - 1e-6;
+            const double lmax_z = static_cast<double>(box_mm.max.z - tc.origin_mm.z) * 0.001 + 1e-6;
+            const double need = d_lo - smax_k - 1e-3;
+            const double max_d = tc.r_max - need;
+            const double seg_lb_sq =
+                capsule_box_seg_lb_sq(tc, lmin_x, lmin_y - 1e-6, lmin_z, lmax_x, lmax_y + 1e-6, lmax_z);
+            if (need >= tc.r_max || (max_d > 0.0 && seg_lb_sq > max_d * max_d)) {
+                return;
+            }
             const double lmid_x = static_cast<double>(mid_mm.x - tc.origin_mm.x) * 0.001;
             const double lmid_y = static_cast<double>(mid_mm.y - tc.origin_mm.y) * 0.001;
             const double lmid_z = static_cast<double>(mid_mm.z - tc.origin_mm.z) * 0.001;
-            const double lmin_y = static_cast<double>(box_mm.min.y - tc.origin_mm.y) * 0.001;
-            const double lmax_y = static_cast<double>(box_mm.max.y - tc.origin_mm.y) * 0.001;
             const double dc_mid = -eval_tagged_capsule_raw_d(tc, lmid_x, lmid_y, lmid_z);
             double hi = dc_mid + tc.lip * R_m;
             double lo = dc_mid - tc.lip * R_m;
@@ -2493,8 +2741,8 @@ struct ChunkEvalAccelerator {
                 lo = std::min(lo, lmin_y - tc.max_fl);
             }
             if (!capsule_full_contained(tc)) lo = -16.384;
-            d_lo = smax_d(d_lo, lo, smax_k);
-            d_hi = smax_d(d_hi, hi, smax_k);
+            d_lo = smax_pos_d(d_lo, lo, smax_k);
+            d_hi = smax_pos_d(d_hi, hi, smax_k);
         };
 
         auto accum_csg = [&](const TaggedCsg& tc) noexcept {
@@ -2510,11 +2758,30 @@ struct ChunkEvalAccelerator {
         auto accum_speleo = [&](const TaggedCapsule& sp) noexcept {
             if (!sp.global_bounds_mm.intersects(box_mm)) return;
             any_prim = true;
+            const double lmin_x = static_cast<double>(box_mm.min.x - sp.origin_mm.x) * 0.001 - 1e-6;
+            const double lmax_x = static_cast<double>(box_mm.max.x - sp.origin_mm.x) * 0.001 + 1e-6;
+            const double lmin_y = static_cast<double>(box_mm.min.y - sp.origin_mm.y) * 0.001 - 1e-6;
+            const double lmax_y = static_cast<double>(box_mm.max.y - sp.origin_mm.y) * 0.001 + 1e-6;
+            const double lmin_z = static_cast<double>(box_mm.min.z - sp.origin_mm.z) * 0.001 - 1e-6;
+            const double lmax_z = static_cast<double>(box_mm.max.z - sp.origin_mm.z) * 0.001 + 1e-6;
+            const double max_d = d_lo + sp.r_max;
+            const double seg_lb_sq = capsule_box_seg_lb_sq(sp, lmin_x, lmin_y, lmin_z, lmax_x, lmax_y, lmax_z);
+            if (max_d <= 0.0 || seg_lb_sq >= max_d * max_d) {
+                return;
+            }
             const double lmid_x = static_cast<double>(mid_mm.x - sp.origin_mm.x) * 0.001;
             const double lmid_y = static_cast<double>(mid_mm.y - sp.origin_mm.y) * 0.001;
             const double lmid_z = static_cast<double>(mid_mm.z - sp.origin_mm.z) * 0.001;
             const double d_sp_lo = eval_tagged_capsule_raw_d(sp, lmid_x, lmid_y, lmid_z) - sp.lip * R_m;
             d_lo = std::min(d_lo, d_sp_lo);
+        };
+
+        auto sloped_ramp_may_hit = [&](const TaggedCapsule& tr) noexcept -> bool {
+            if (!tr.global_bounds_mm.intersects(box_mm)) return false;
+            const double lmin_y = static_cast<double>(box_mm.min.y - tr.origin_mm.y) * 0.001 - 1e-6;
+            const double lmax_y = static_cast<double>(box_mm.max.y - tr.origin_mm.y) * 0.001 + 1e-6;
+            const double sr_thresh = std::max(d_hi, 0.0) + 1e-3;
+            return !(lmax_y < tr.min_fl - 1.44 - sr_thresh || lmin_y > tr.max_fl + sr_thresh);
         };
 
         if (have_masks) {
@@ -2526,8 +2793,7 @@ struct ChunkEvalAccelerator {
             }
             if (masks.sloped_ramps != 0ull) {
                 for (std::uint64_t m = masks.sloped_ramps; m != 0ull; m &= (m - 1ull)) {
-                    if (sloped_ramps[static_cast<std::size_t>(std::countr_zero(m))].global_bounds_mm.intersects(
-                            box_mm)) {
+                    if (sloped_ramp_may_hit(sloped_ramps[static_cast<std::size_t>(std::countr_zero(m))])) {
                         any_prim = true;
                         d_lo = std::min(d_lo, -16.384);
                         break;
@@ -2551,7 +2817,7 @@ struct ChunkEvalAccelerator {
                 if (tc.global_bounds_mm.intersects(box_mm)) accum_void_capsule(tc, 1.15);
             }
             for (const auto& tr : sloped_ramps) {
-                if (tr.global_bounds_mm.intersects(box_mm)) {
+                if (sloped_ramp_may_hit(tr)) {
                     any_prim = true;
                     d_lo = std::min(d_lo, -16.384);
                     break;
@@ -2603,6 +2869,10 @@ struct ChunkEvalAccelerator {
     [[nodiscard]] float eval_mm_scoped(Vec3Mm p_mm, const CellMasks& cm,
                                        SdfEditEvalHook edit_hook = {}) const noexcept {
         return static_cast<float>(eval_mm_d_with_masks<true>(p_mm, cm, nullptr, edit_hook) * 0.001);
+    }
+
+    [[nodiscard]] float eval_mm_fast_no_edits(Vec3Mm p_mm, const CellMasks& cm, ReliefAxisMemo& memo) const noexcept {
+        return static_cast<float>(eval_mm_d_with_masks<true, false, false>(p_mm, cm, nullptr, {}, &memo) * 0.001);
     }
 
     [[nodiscard]] std::uint16_t eval_mat_id_only(Vec3Mm p_mm) const noexcept {

@@ -136,58 +136,98 @@ void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_
 
 void SparseChunkVolume::certify_bricks_interval_hierarchical(const BrickIntervalFn& interval_fn) {
     if (!interval_fn) return;
+    constexpr int kOctExtentMm = kBrickExtentMm * 4;
     constexpr int kSuperExtentMm = kBrickExtentMm * 2;
-    for (int sbz = 0; sbz < kBricksPerChunkAxis; sbz += 2) {
-        for (int sby = 0; sby < kBricksPerChunkAxis; sby += 2) {
-            for (int sbx = 0; sbx < kBricksPerChunkAxis; sbx += 2) {
-                bool all_candidate = true;
-                for (int dz = 0; dz < 2 && all_candidate; ++dz) {
-                    for (int dy = 0; dy < 2 && all_candidate; ++dy) {
-                        for (int dx = 0; dx < 2; ++dx) {
-                            const std::size_t bi = brick_index(sbx + dx, sby + dy, sbz + dz);
+    for (int obz = 0; obz < kBricksPerChunkAxis; obz += 4) {
+        for (int oby = 0; oby < kBricksPerChunkAxis; oby += 4) {
+            for (int obx = 0; obx < kBricksPerChunkAxis; obx += 4) {
+                bool oct_candidate = true;
+                for (int dz = 0; dz < 4 && oct_candidate; ++dz) {
+                    for (int dy = 0; dy < 4 && oct_candidate; ++dy) {
+                        for (int dx = 0; dx < 4; ++dx) {
+                            const std::size_t bi = brick_index(obx + dx, oby + dy, obz + dz);
                             if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u) {
-                                all_candidate = false;
+                                oct_candidate = false;
                                 break;
                             }
                         }
                     }
                 }
-                if (all_candidate) {
-                    const Vec3Mm smin{static_cast<std::int64_t>(sbx * kBrickExtentMm),
-                                      static_cast<std::int64_t>(sby * kBrickExtentMm),
-                                      static_cast<std::int64_t>(sbz * kBrickExtentMm)};
-                    const Vec3Mm smax{smin.x + kSuperExtentMm, smin.y + kSuperExtentMm, smin.z + kSuperExtentMm};
-                    const auto [sd_min, sd_max] = interval_fn(AabbMm{smin, smax});
-                    if (sd_max < 0LL || sd_min > 0LL) {
-                        const BrickTag tag = (sd_max < 0LL) ? BrickTag::ConstantSolid : BrickTag::ConstantVoid;
-                        for (int dz = 0; dz < 2; ++dz) {
-                            for (int dy = 0; dy < 2; ++dy) {
-                                for (int dx = 0; dx < 2; ++dx) {
-                                    tags_[brick_index(sbx + dx, sby + dy, sbz + dz)] = tag;
+                if (oct_candidate) {
+                    const Vec3Mm omin{static_cast<std::int64_t>(obx * kBrickExtentMm),
+                                      static_cast<std::int64_t>(oby * kBrickExtentMm),
+                                      static_cast<std::int64_t>(obz * kBrickExtentMm)};
+                    const Vec3Mm omax{omin.x + kOctExtentMm, omin.y + kOctExtentMm, omin.z + kOctExtentMm};
+                    const auto [od_min, od_max] = interval_fn(AabbMm{omin, omax});
+                    if (od_max < 0LL || od_min > 0LL) {
+                        const BrickTag tag = (od_max < 0LL) ? BrickTag::ConstantSolid : BrickTag::ConstantVoid;
+                        for (int dz = 0; dz < 4; ++dz) {
+                            for (int dy = 0; dy < 4; ++dy) {
+                                for (int dx = 0; dx < 4; ++dx) {
+                                    tags_[brick_index(obx + dx, oby + dy, obz + dz)] = tag;
                                 }
                             }
                         }
                         continue;
                     }
                 }
-                for (int dz = 0; dz < 2; ++dz) {
-                    for (int dy = 0; dy < 2; ++dy) {
-                        for (int dx = 0; dx < 2; ++dx) {
-                            const int bx = sbx + dx;
-                            const int by = sby + dy;
-                            const int bz = sbz + dz;
-                            const std::size_t bi = brick_index(bx, by, bz);
-                            if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u) continue;
-                            const Vec3Mm bmin{static_cast<std::int64_t>(bx * kBrickExtentMm),
-                                              static_cast<std::int64_t>(by * kBrickExtentMm),
-                                              static_cast<std::int64_t>(bz * kBrickExtentMm)};
-                            const Vec3Mm bmax{bmin.x + kBrickExtentMm, bmin.y + kBrickExtentMm,
-                                              bmin.z + kBrickExtentMm};
-                            const auto [d_min, d_max] = interval_fn(AabbMm{bmin, bmax});
-                            if (d_max < 0LL) {
-                                tags_[bi] = BrickTag::ConstantSolid;
-                            } else if (d_min > 0LL) {
-                                tags_[bi] = BrickTag::ConstantVoid;
+                for (int sbz = obz; sbz < obz + 4; sbz += 2) {
+                    for (int sby = oby; sby < oby + 4; sby += 2) {
+                        for (int sbx = obx; sbx < obx + 4; sbx += 2) {
+                            bool all_candidate = true;
+                            for (int dz = 0; dz < 2 && all_candidate; ++dz) {
+                                for (int dy = 0; dy < 2 && all_candidate; ++dy) {
+                                    for (int dx = 0; dx < 2; ++dx) {
+                                        const std::size_t bi = brick_index(sbx + dx, sby + dy, sbz + dz);
+                                        if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u) {
+                                            all_candidate = false;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if (all_candidate) {
+                                const Vec3Mm smin{static_cast<std::int64_t>(sbx * kBrickExtentMm),
+                                                  static_cast<std::int64_t>(sby * kBrickExtentMm),
+                                                  static_cast<std::int64_t>(sbz * kBrickExtentMm)};
+                                const Vec3Mm smax{smin.x + kSuperExtentMm, smin.y + kSuperExtentMm,
+                                                  smin.z + kSuperExtentMm};
+                                const auto [sd_min, sd_max] = interval_fn(AabbMm{smin, smax});
+                                if (sd_max < 0LL || sd_min > 0LL) {
+                                    const BrickTag tag =
+                                        (sd_max < 0LL) ? BrickTag::ConstantSolid : BrickTag::ConstantVoid;
+                                    for (int dz = 0; dz < 2; ++dz) {
+                                        for (int dy = 0; dy < 2; ++dy) {
+                                            for (int dx = 0; dx < 2; ++dx) {
+                                                tags_[brick_index(sbx + dx, sby + dy, sbz + dz)] = tag;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                            }
+                            for (int dz = 0; dz < 2; ++dz) {
+                                for (int dy = 0; dy < 2; ++dy) {
+                                    for (int dx = 0; dx < 2; ++dx) {
+                                        const int bx = sbx + dx;
+                                        const int by = sby + dy;
+                                        const int bz = sbz + dz;
+                                        const std::size_t bi = brick_index(bx, by, bz);
+                                        if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u)
+                                            continue;
+                                        const Vec3Mm bmin{static_cast<std::int64_t>(bx * kBrickExtentMm),
+                                                          static_cast<std::int64_t>(by * kBrickExtentMm),
+                                                          static_cast<std::int64_t>(bz * kBrickExtentMm)};
+                                        const Vec3Mm bmax{bmin.x + kBrickExtentMm, bmin.y + kBrickExtentMm,
+                                                          bmin.z + kBrickExtentMm};
+                                        const auto [d_min, d_max] = interval_fn(AabbMm{bmin, bmax});
+                                        if (d_max < 0LL) {
+                                            tags_[bi] = BrickTag::ConstantSolid;
+                                        } else if (d_min > 0LL) {
+                                            tags_[bi] = BrickTag::ConstantVoid;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

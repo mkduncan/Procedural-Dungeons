@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace islwe::math {
 
@@ -32,13 +33,48 @@ inline PhiloxKey noise_key_from_world(const WorldKey& key, std::uint32_t salt) n
 
 inline std::array<std::uint32_t, 4> lattice_hash(PhiloxKey pk, std::int64_t ix, std::int64_t iy,
                                                  std::int64_t iz) noexcept {
-    const auto ux = static_cast<std::uint64_t>(ix);
-    const auto uy = static_cast<std::uint64_t>(iy);
-    const auto uz = static_cast<std::uint64_t>(iz);
-    const PhiloxCounter ctr{
-        static_cast<std::uint32_t>(ux), static_cast<std::uint32_t>(uy), static_cast<std::uint32_t>(uz),
-        static_cast<std::uint32_t>((ux >> 32) ^ ((uy >> 32) * 0x85EBCA6Bu) ^ ((uz >> 32) * 0xC2B2AE35u))};
-    return philox4x32_10(ctr, pk);
+    return detail::noise_lattice_hash(pk, ix, iy, iz);
+}
+
+template <class GridT>
+bool setup_cached_grid(GridT& g, const WorldKey& wk, std::uint32_t salt_in, std::int64_t wave_mm,
+                       const AabbMm& domain_mm, PhiloxKey (*key_fn)(const WorldKey&, std::uint32_t),
+                       std::int64_t& total_out) noexcept {
+    g.key = wk;
+    g.salt = salt_in;
+    g.wavelength_mm = wave_mm;
+    g.pk = PhiloxKey{};
+    g.nx = g.ny = g.nz = 0;
+    g.base_x_mm = g.base_y_mm = g.base_z_mm = 0;
+    g.span_x_mm = g.span_y_mm = g.span_z_mm = 0;
+    g.inv_wave_q32 = g.inv_wave_q48 = 0;
+    total_out = 0;
+    if (wave_mm <= 0 || wave_mm >= 65536LL) return false;
+
+    g.ix0 = floor_div(domain_mm.min.x, wave_mm);
+    g.iy0 = floor_div(domain_mm.min.y, wave_mm);
+    g.iz0 = floor_div(domain_mm.min.z, wave_mm);
+    const std::int64_t cnx = (floor_div(domain_mm.max.x, wave_mm) + 1LL) - g.ix0 + 1LL;
+    const std::int64_t cny = (floor_div(domain_mm.max.y, wave_mm) + 1LL) - g.iy0 + 1LL;
+    const std::int64_t cnz = (floor_div(domain_mm.max.z, wave_mm) + 1LL) - g.iz0 + 1LL;
+    if (cnx <= 1 || cny <= 1 || cnz <= 1 || cnx > 128 || cny > 128 || cnz > 128) return false;
+    const std::int64_t total = cnx * cny * cnz;
+    if (total > 65536LL) return false;
+
+    g.nx = static_cast<int>(cnx);
+    g.ny = static_cast<int>(cny);
+    g.nz = static_cast<int>(cnz);
+    g.base_x_mm = g.ix0 * wave_mm;
+    g.base_y_mm = g.iy0 * wave_mm;
+    g.base_z_mm = g.iz0 * wave_mm;
+    g.span_x_mm = static_cast<std::uint64_t>(cnx - 1LL) * static_cast<std::uint64_t>(wave_mm);
+    g.span_y_mm = static_cast<std::uint64_t>(cny - 1LL) * static_cast<std::uint64_t>(wave_mm);
+    g.span_z_mm = static_cast<std::uint64_t>(cnz - 1LL) * static_cast<std::uint64_t>(wave_mm);
+    g.inv_wave_q32 = (1ull << 32) / static_cast<std::uint64_t>(wave_mm);
+    g.inv_wave_q48 = (1ull << 48) / static_cast<std::uint64_t>(wave_mm);
+    g.pk = key_fn(wk, salt_in);
+    total_out = total;
+    return true;
 }
 
 constexpr std::int64_t frac_q16(std::int64_t coord_mm, std::int64_t wave_mm, std::int64_t& cell_out) noexcept {
@@ -178,39 +214,11 @@ Worley3Sample worley3_q16(const WorldKey& key, std::uint32_t salt, Vec3Mm pos_mm
 }
 
 void CachedGradNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::int64_t wave_mm, const AabbMm& domain_mm) {
-    key = wk;
-    salt = salt_in;
-    wavelength_mm = wave_mm;
     grad_vec.clear();
-    nx = ny = nz = 0;
-    base_x_mm = base_y_mm = base_z_mm = 0;
-    span_x_mm = span_y_mm = span_z_mm = 0;
-    inv_wave_q32 = inv_wave_q48 = 0;
-    if (wave_mm <= 0 || wave_mm >= 65536LL) return;
-
-    ix0 = floor_div(domain_mm.min.x, wave_mm);
-    iy0 = floor_div(domain_mm.min.y, wave_mm);
-    iz0 = floor_div(domain_mm.min.z, wave_mm);
-    const std::int64_t cnx = (floor_div(domain_mm.max.x, wave_mm) + 1LL) - ix0 + 1LL;
-    const std::int64_t cny = (floor_div(domain_mm.max.y, wave_mm) + 1LL) - iy0 + 1LL;
-    const std::int64_t cnz = (floor_div(domain_mm.max.z, wave_mm) + 1LL) - iz0 + 1LL;
-    if (cnx <= 1 || cny <= 1 || cnz <= 1 || cnx > 128 || cny > 128 || cnz > 128) return;
-    const std::int64_t total = cnx * cny * cnz;
-    if (total > 65536LL) return;
-
-    nx = static_cast<int>(cnx);
-    ny = static_cast<int>(cny);
-    nz = static_cast<int>(cnz);
-    base_x_mm = ix0 * wave_mm;
-    base_y_mm = iy0 * wave_mm;
-    base_z_mm = iz0 * wave_mm;
-    span_x_mm = static_cast<std::uint64_t>(cnx - 1LL) * static_cast<std::uint64_t>(wave_mm);
-    span_y_mm = static_cast<std::uint64_t>(cny - 1LL) * static_cast<std::uint64_t>(wave_mm);
-    span_z_mm = static_cast<std::uint64_t>(cnz - 1LL) * static_cast<std::uint64_t>(wave_mm);
-    inv_wave_q32 = (1ull << 32) / static_cast<std::uint64_t>(wave_mm);
-    inv_wave_q48 = (1ull << 48) / static_cast<std::uint64_t>(wave_mm);
+    is_lazy = false;
+    std::int64_t total = 0;
+    if (!setup_cached_grid(*this, wk, salt_in, wave_mm, domain_mm, &noise_key_from_world, total)) return;
     grad_vec.resize(static_cast<std::size_t>(total));
-    const PhiloxKey pk = noise_key_from_world(key, salt);
     for (int z = 0; z < nz; ++z) {
         for (int y = 0; y < ny; ++y) {
             const std::size_t row =
@@ -224,41 +232,21 @@ void CachedGradNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::int
     }
 }
 
+void CachedGradNoise3::init_lazy(const WorldKey& wk, std::uint32_t salt_in, std::int64_t wave_mm,
+                                 const AabbMm& domain_mm) {
+    grad_vec.clear();
+    is_lazy = true;
+    std::int64_t total = 0;
+    if (!setup_cached_grid(*this, wk, salt_in, wave_mm, domain_mm, &noise_key_from_world, total)) return;
+    grad_vec.assign(static_cast<std::size_t>(total), detail::Grad12Vec{0, 0, 0, 1});
+}
+
 void CachedValueNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::int64_t wave_mm,
                               const AabbMm& domain_mm) {
-    key = wk;
-    salt = salt_in;
-    wavelength_mm = wave_mm;
     corner_q16.clear();
-    nx = ny = nz = 0;
-    base_x_mm = base_y_mm = base_z_mm = 0;
-    span_x_mm = span_y_mm = span_z_mm = 0;
-    inv_wave_q32 = inv_wave_q48 = 0;
-    if (wave_mm <= 0 || wave_mm >= 65536LL) return;
-
-    ix0 = floor_div(domain_mm.min.x, wave_mm);
-    iy0 = floor_div(domain_mm.min.y, wave_mm);
-    iz0 = floor_div(domain_mm.min.z, wave_mm);
-    const std::int64_t cnx = (floor_div(domain_mm.max.x, wave_mm) + 1LL) - ix0 + 1LL;
-    const std::int64_t cny = (floor_div(domain_mm.max.y, wave_mm) + 1LL) - iy0 + 1LL;
-    const std::int64_t cnz = (floor_div(domain_mm.max.z, wave_mm) + 1LL) - iz0 + 1LL;
-    if (cnx <= 1 || cny <= 1 || cnz <= 1 || cnx > 128 || cny > 128 || cnz > 128) return;
-    const std::int64_t total = cnx * cny * cnz;
-    if (total > 65536LL) return;
-
-    nx = static_cast<int>(cnx);
-    ny = static_cast<int>(cny);
-    nz = static_cast<int>(cnz);
-    base_x_mm = ix0 * wave_mm;
-    base_y_mm = iy0 * wave_mm;
-    base_z_mm = iz0 * wave_mm;
-    span_x_mm = static_cast<std::uint64_t>(cnx - 1LL) * static_cast<std::uint64_t>(wave_mm);
-    span_y_mm = static_cast<std::uint64_t>(cny - 1LL) * static_cast<std::uint64_t>(wave_mm);
-    span_z_mm = static_cast<std::uint64_t>(cnz - 1LL) * static_cast<std::uint64_t>(wave_mm);
-    inv_wave_q32 = (1ull << 32) / static_cast<std::uint64_t>(wave_mm);
-    inv_wave_q48 = (1ull << 48) / static_cast<std::uint64_t>(wave_mm);
+    std::int64_t total = 0;
+    if (!setup_cached_grid(*this, wk, salt_in, wave_mm, domain_mm, &noise_key_from_world, total)) return;
     corner_q16.resize(static_cast<std::size_t>(total));
-    const PhiloxKey pk = noise_key_from_world(key, salt);
     for (int z = 0; z < nz; ++z) {
         for (int y = 0; y < ny; ++y) {
             const std::size_t row =
@@ -272,6 +260,14 @@ void CachedValueNoise3::build(const WorldKey& wk, std::uint32_t salt_in, std::in
             }
         }
     }
+}
+
+void CachedValueNoise3::init_lazy(const WorldKey& wk, std::uint32_t salt_in, std::int64_t wave_mm,
+                                  const AabbMm& domain_mm) {
+    corner_q16.clear();
+    std::int64_t total = 0;
+    if (!setup_cached_grid(*this, wk, salt_in, wave_mm, domain_mm, &noise_key_from_world, total)) return;
+    corner_q16.assign(static_cast<std::size_t>(total), std::numeric_limits<std::int32_t>::min());
 }
 
 } // namespace islwe::math
