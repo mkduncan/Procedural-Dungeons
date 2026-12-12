@@ -57,6 +57,7 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`48988444505` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48988444505) | 2026-12-12 15:04:56 | `8a6df9e` | PR #44 (`docs/3.2.1-19-records-audit-cleanup`) | `success` | `41,293` | 11,477 | — | 177 | 15 |
 | [`48989723296` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48989723296) | 2026-12-12 15:18:59 | `c84a216` | `main` | `success` | `68,448` | 11,477 | — | 163 | 20 |
 | [`48993839534` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48993839534) | 2026-12-12 15:59:44 | `d56c181` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `failure` | `86,997` **(>85k)** | 11,477 | — | 167 | 28 |
+| [`48996258834` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48996258834) | 2026-12-12 16:25:19 | `025901b` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `failure` *(`sim_tick=225 > 182`; mesh passed)* | `79,899` | 11,477 | 34 | 225 | 18 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 
@@ -64,6 +65,7 @@ Triggered via `.github/workflows/verify-windows-mesh-budget.yml` ([run `48986630
 
 - **`count`:** `20/20` (`all_ok_under_85000 = true`, `median_under_65000 = true`)
 - **`chunk_lod0_mesh_us` distribution:** `min = 31,905 us`, `median = 44,103.5 us`, `p95 (19th/20) = 53,711 us`, `max = 56,909 us`
+- **PR #48 20-Trial Re-check (`WIN-20-PR48` on `025901b`, [`48998549015`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48998549015)):** `20/20 < 85,000 us` (`all_ok_under_85000 = true`), `min = 37,160 us`, `median = 49,932.5 us < 65,000 us` (`median_under_65000 = true`), `max = 58,103 us` (`11,477` verts); `sim_tick_avg_us` `<= 182 us` on `17/20` trials (`96..161 us`; 3 noisy runners `188/235/236 us`).
 
 | Trial | UTC | Runner Name | CPU SKU | `chunk_lod0_mesh_us` | `sim_tick_avg_us` | `audio_block_avg_us` | `ok` |
 |---:|---|---|---|---:|---:|---:|---|
