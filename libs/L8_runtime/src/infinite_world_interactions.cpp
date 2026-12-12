@@ -69,6 +69,10 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
                 out.o2_pct = 20.1f;
             }
         }
+        if (cp->archetype == ChunkArchetype::DelverMine && cp->has_mine_plan &&
+            cp->mine_plan.has_ventilation_brattices && !cp->mine_plan.abandoned) {
+            out.ch4_pct *= 0.55f;
+        }
         out.ch4_halo = std::clamp(out.ch4_pct / 5.0f, 0.0f, 0.95f);
         out.lamp_choked = (out.o2_pct < 12.5f);
     }
@@ -499,10 +503,18 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                 res.prompt_or_status = "[TRAP] Pressure plate is already safely wedged flush.";
             }
         } else if (best->kind == InteractiveKind::Minecart) {
-            const float push_sign = (dir_z >= 0.0f) ? 1.0f : -1.0f;
-            best->vz = push_sign * 4.6f;
-            res.minecart_pushed = true;
-            res.prompt_or_status = "[HAULAGE] Shoved riveted ore minecart along iron rails!";
+            if (std::fabs(best->vz) > 0.25f || (ctrl != nullptr && ctrl->crouching)) {
+                best->toggled = true;
+                best->vz = 0.0f;
+                res.minecart_pushed = false;
+                res.prompt_or_status = "[HAULAGE] Mechanical shoe brake engaged — minecart locked on iron rails.";
+            } else {
+                best->toggled = false;
+                const float push_sign = (dir_z >= 0.0f) ? 1.0f : -1.0f;
+                best->vz = push_sign * 4.6f;
+                res.minecart_pushed = true;
+                res.prompt_or_status = "[HAULAGE] Released brake & shoved riveted ore minecart along iron rails!";
+            }
         } else if (best->kind == InteractiveKind::CollectibleArtifact ||
                    best->kind == InteractiveKind::CollectibleMap || best->kind == InteractiveKind::CollectibleOre ||
                    best->kind == InteractiveKind::CollectibleOil) {

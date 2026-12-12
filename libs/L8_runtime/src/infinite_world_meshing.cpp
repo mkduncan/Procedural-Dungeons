@@ -570,6 +570,22 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     record_template_instance(kTplLampOil, &out.template_mask);
                 }
             }
+            // Wooden ventilation brattices & timber-lined gravity drainage sough gutters (§10.3)
+            if (self_plan->has_mine_plan && self_plan->mine_plan.has_ventilation_brattices) {
+                const float bx = cx_l + 2.65f;
+                const float bz = cz_l - 1.2f;
+                if (!near_drop_shaft(bx, bz, 1.2f)) {
+                    append_box_mesh(out.vertices, out.indices, bx, loc_fl + 1.25f, bz, 0.10f, 1.25f, 1.45f, 2u, 0.42f,
+                                    0.30f, 0.18f, 0.28f, lod);
+                }
+            }
+            if (lod <= 1 && self_plan->has_mine_plan && self_plan->mine_plan.has_gravity_sough) {
+                const float sx = cx_l - 1.45f;
+                if (!near_drop_shaft(sx, cz_l, 1.2f)) {
+                    append_box_mesh(out.vertices, out.indices, sx, loc_fl + 0.09f, cz_l, 0.18f, 0.12f, 5.2f, 2u, 0.34f,
+                                    0.25f, 0.16f, 0.32f, lod);
+                }
+            }
         } else if (self_plan->archetype == ChunkArchetype::CrystalRift ||
                    self_plan->archetype == ChunkArchetype::SeleniteGeode) {
             // Use canonical compiled material.crystal & material.selenite_beam + material.basalt recipes (AP6-D29)
