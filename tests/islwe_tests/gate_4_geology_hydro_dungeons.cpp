@@ -16,6 +16,7 @@
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/math/fixed_point.hpp"
+#include "islwe/math/noise.hpp"
 #include "islwe/navigation/navigation.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
@@ -3396,6 +3397,347 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                   ")");
                 }
             }
+        }
+    }
+
+    // 4.26 Part 6.1 Conformance Verification: Water-table Formula, Bridson 2*r Halo, SoS Bowyer-Watson Delaunay,
+    // Reversed Dijkstra Cost/Tie-Break, Monotonic Flow Sizing, 9-Process Precedence, MegaCavern & Pacing (§6.1)
+    {
+        using namespace islwe::generation;
+        WorldKey s61_key{};
+        s61_key[0] = 0x61u;
+        s61_key[7] = 0xC4u;
+        geology::GeologyContext s61_ctx{};
+        s61_ctx.world_key = s61_key;
+
+        // (a) 6.1-R2: sample_water_table_y_mm exact Q16.16 formula, Y-invariance, and macro-seam continuity
+        {
+            const WorldPosition p_ref{MacroCoord{0, 0, 0}, CellCoord{3, -2, 5},
+                                      LocalMillimeters{12'345, 7'890, 44'321}};
+            const WorldPosition p_y_shift{MacroCoord{0, -4, 0}, CellCoord{3, 19, 5},
+                                          LocalMillimeters{12'345, -18'110, 44'321}};
+            const std::int64_t gx = p_ref.macro.x * kMacroExtentMm +
+                                    static_cast<std::int64_t>(p_ref.cell.x) * kCellExtentMm + p_ref.local_mm.x;
+            const std::int64_t gz = p_ref.macro.z * kMacroExtentMm +
+                                    static_cast<std::int64_t>(p_ref.cell.z) * kCellExtentMm + p_ref.local_mm.z;
+            const std::int64_t exp_wt =
+                -185'000LL +
+                math::mul_q16(math::fbm_gradient_noise3(s61_key, 0xA901u, Vec3Mm{gx, 0LL, gz}, 524'288LL, 3),
+                              120'000LL) +
+                math::mul_q16(math::grad_noise3_q16(s61_key, 0xA902u, Vec3Mm{gx, 0LL, gz}, 131'072LL).value_q16,
+                              24'000LL);
+            const std::int64_t got_wt = speleogenesis::sample_water_table_y_mm(s61_ctx, p_ref);
+            CHECK(got_wt == exp_wt);
+            CHECK(speleogenesis::sample_water_table_y_mm(s61_ctx, p_y_shift) == got_wt);
+
+            // Macro seam continuity across macro boundary X = kMacroExtentMm
+            const WorldPosition p_seam_a{MacroCoord{0, 0, 0}, CellCoord{kCellsPerMacroAxis - 1, 0, 4},
+                                         LocalMillimeters{kCellExtentMm - 10, 0, 2'000}};
+            const WorldPosition p_seam_b{MacroCoord{1, 0, 0}, CellCoord{0, 0, 4}, LocalMillimeters{10, 0, 2'000}};
+            CHECK(std::llabs(speleogenesis::sample_water_table_y_mm(s61_ctx, p_seam_a) -
+                             speleogenesis::sample_water_table_y_mm(s61_ctx, p_seam_b)) < 50LL);
+        }
+
+        // (b) 6.1-R3, 6.1-R4, 6.1-R5, 6.1-R6: Regional network pipeline invariants
+        {
+            const speleogenesis::RegionCoord r0{1, -1, 0};
+            const speleogenesis::RegionCoord r1{2, -1, 0};
+            const auto net0_res = speleogenesis::generate_regional_cave_network(s61_ctx, r0, 2u);
+            const auto net0_rep = speleogenesis::generate_regional_cave_network(s61_ctx, r0, 2u);
+            const auto net1_res = speleogenesis::generate_regional_cave_network(s61_ctx, r1, 2u);
+            CHECK(net0_res.has_value() && net0_rep.has_value() && net1_res.has_value());
+            if (net0_res && net0_rep && net1_res) {
+                const auto& net0 = *net0_res;
+                const auto& rep = *net0_rep;
+                const auto& net1 = *net1_res;
+
+                // 6.1-R3: Bridson parameters, halo count, and strict r_min separation across ALL pairs
+                CHECK(net0.bridson_r_min_mm == speleogenesis::kRegionalPoissonRMinMm);
+                CHECK(net0.bridson_r_min_mm == 420'000LL);
+                CHECK(net0.bridson_cell_mm == (420'000LL * 37'837LL) / 65'536LL);
+                CHECK(net0.bridson_halo_mm == 840'000LL);
+                CHECK(net0.halo_anchor_count >= 4u);
+                CHECK(net0.nodes.size() >= 16u);
+                const WideInt128 rmin_sq = wide_mul_i64(420'000LL, 420'000LL);
+                bool all_pairs_ok = true;
+                for (std::size_t i = 0; i < net0.nodes.size(); ++i) {
+                    CHECK(!net0.nodes[i].is_halo_anchor);
+                    for (std::size_t j = i + 1u; j < net0.nodes.size(); ++j) {
+                        const std::int64_t dx = net0.nodes[j].region_local_mm.x - net0.nodes[i].region_local_mm.x;
+                        const std::int64_t dy = net0.nodes[j].region_local_mm.y - net0.nodes[i].region_local_mm.y;
+                        const std::int64_t dz = net0.nodes[j].region_local_mm.z - net0.nodes[i].region_local_mm.z;
+                        const WideInt128 d2 =
+                            wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz));
+                        if (wide_cmp_u(d2, rmin_sq) < 0) all_pairs_ok = false;
+                    }
+                }
+                CHECK(all_pairs_ok);
+
+                // 6.1-R4: SoS Bowyer-Watson 3D Delaunay tetrahedra + connected graph + adjacent region distinctness
+                CHECK(net0.delaunay_tet_count > 0u);
+                CHECK(net0.edges.size() == rep.edges.size());
+                CHECK(net0.delaunay_tet_count == rep.delaunay_tet_count);
+                CHECK(!net0.edges.empty() && !net1.edges.empty());
+                if (!net0.nodes.empty() && !net1.nodes.empty()) {
+                    CHECK(net0.nodes[0].pos != net1.nodes[0].pos);
+                }
+                const auto g_sem = speleogenesis::extract_semantic_graph_gamma_s(net0);
+                std::vector<bool> vis(net0.nodes.size(), false);
+                std::vector<std::vector<std::uint32_t>> adj_u(net0.nodes.size());
+                for (const auto& [u, v] : g_sem.edges) {
+                    if (u < net0.nodes.size() && v < net0.nodes.size()) {
+                        adj_u[u].push_back(v);
+                        adj_u[v].push_back(u);
+                    }
+                }
+                std::vector<std::uint32_t> bfs{0u};
+                vis[0] = true;
+                for (std::size_t q = 0; q < bfs.size(); ++q) {
+                    for (const std::uint32_t nb : adj_u[bfs[q]]) {
+                        if (!vis[nb]) {
+                            vis[nb] = true;
+                            bfs.push_back(nb);
+                        }
+                    }
+                }
+                CHECK(bfs.size() == net0.nodes.size());
+
+                // 6.1-R6: Downstream topological Q_e accumulation & monotonic conduit radius sizing
+                CHECK(speleogenesis::size_conduit_radius_mm(0LL) == 2'000);
+                CHECK(speleogenesis::size_conduit_radius_mm(40'000LL) <
+                      speleogenesis::size_conduit_radius_mm(400'000LL));
+                CHECK(speleogenesis::size_conduit_radius_mm(400'000LL) <= 14'000);
+                std::int64_t total_source_q = 0;
+                std::int64_t max_sink_q = 0;
+                for (const auto& rn : net0.nodes) {
+                    if (rn.is_infiltration_source) total_source_q += rn.flow_q_mL_s;
+                    if (rn.is_spring_or_sump) max_sink_q = std::max(max_sink_q, rn.flow_q_mL_s);
+                }
+                CHECK(total_source_q > 0 && max_sink_q >= total_source_q / 8LL);
+                bool trunks_monotonic = true;
+                for (const auto& e : net0.edges) {
+                    if (e.is_drainage_trunk && e.a < net0.nodes.size() && e.b < net0.nodes.size()) {
+                        if (net0.nodes[e.b].flow_q_mL_s < net0.nodes[e.a].flow_q_mL_s) {
+                            trunks_monotonic = false;
+                        }
+                        CHECK(e.radius_mm == speleogenesis::size_conduit_radius_mm(e.flow_q_mL_s));
+                    }
+                }
+                CHECK(trunks_monotonic);
+
+                // 6.1-R10: Decoupled non-zero pacing metrics
+                CHECK(net0.pacing.void_volume_fraction_q16 > 0);
+                CHECK(net0.pacing.traversable_network_density_q16 > 0);
+                CHECK(net0.pacing.landmark_content_density_q16 > 0);
+            }
+        }
+
+        // (c) 6.1-R5: Explicit §6.1.1 conduit cost weights in Q16.16 (22938, 16384, 19661, 9830, 65536)
+        {
+            speleogenesis::ConduitCostInputs base{};
+            base.length_mm = 100'000LL;
+            base.dy_mm = 0LL;
+            base.solubility_u16 = 65'536LL;
+            base.permeability_u16 = 65'536LL;
+            base.joint_misalign_q16 = 0LL;
+            base.aquiclude_barrier = false;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(base) == math::mul_q16(100'000LL, 1LL));
+
+            auto c_lith = base;
+            c_lith.solubility_u16 = 0LL;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_lith) == math::mul_q16(100'000LL, 22'938LL));
+
+            auto c_perm = base;
+            c_perm.permeability_u16 = 0LL;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_perm) == math::mul_q16(100'000LL, 16'384LL));
+
+            auto c_up = base;
+            c_up.dy_mm = 100'000LL;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_up) == math::mul_q16(100'000LL, 19'661LL));
+            auto c_down = base;
+            c_down.dy_mm = -100'000LL;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_down) == math::mul_q16(100'000LL, 1LL));
+
+            auto c_joint = base;
+            c_joint.joint_misalign_q16 = 65'536LL;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_joint) == math::mul_q16(100'000LL, 9'830LL));
+
+            auto c_bar = base;
+            c_bar.aquiclude_barrier = true;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_bar) == math::mul_q16(100'000LL, 65'536LL));
+
+            auto c_double = c_lith;
+            c_double.length_mm = 200'000LL;
+            CHECK(speleogenesis::compute_regional_conduit_cost_q16(c_double) == math::mul_q16(200'000LL, 22'938LL));
+        }
+
+        // (d) 6.1-R7: Complete §6.1.1 9-process precedence table, boundary conditions & karst scaling
+        {
+            const WorldPosition p_wt{MacroCoord{0, 0, 0}, CellCoord{2, -3, 2}, LocalMillimeters{4'000, 0, 4'000}};
+            const std::int64_t wt = speleogenesis::sample_water_table_y_mm(s61_ctx, p_wt);
+            auto wp_at_dy = [&](std::int64_t desired_dy_mm) -> WorldPosition {
+                const std::int64_t gy = wt + desired_dy_mm;
+                const std::int64_t base_y = static_cast<std::int64_t>(p_wt.cell.y) * kCellExtentMm + p_wt.local_mm.y;
+                return *offset_world_position(p_wt, Vec3Mm{0LL, gy - base_y, 0LL});
+            };
+
+            geology::GeologySample g{};
+            g.province.lithology = geology::LithologyClass::CryoGlacialShelf;
+            g.regime = geology::DepthRegime::EpikarstVadose;
+            g.temperature_mK = 273'149;
+            g.rock_id = 9u;
+            g.intrusion.thermal_plume_mK = 5'000;
+            g.h2s_upwelling = true;
+            g.fault.in_damage_zone = true;
+            // Overlap 1 > 2/4/5/7 -> IceCave
+            auto cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(-20'000), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::IceCave && cs.suggested_radius_mm == 3'600);
+            // T == 273,150 mK does NOT trigger IceCave -> falls through to EvaporiteGeode (#2)
+            g.temperature_mK = 273'150;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(-20'000), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::EvaporiteGeode && cs.suggested_radius_mm == 7'800);
+            // regime != EpikarstVadose does NOT trigger IceCave even with T < 273,150
+            g.temperature_mK = 260'000;
+            g.regime = geology::DepthRegime::EpiphreaticKarstCoal;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(-20'000), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::EvaporiteGeode);
+
+            // thermal_plume == 2000 boundary -> falls through to #3 LavaTube when rock=7 (basalt)
+            g.rock_id = 7u;
+            g.intrusion.thermal_plume_mK = 2'000;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(-20'000), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::LavaTube && cs.suggested_radius_mm == 4'200);
+
+            // #2 > #3 priority when rock=9 + plume=2001 vs #4 Hypogene at dy == -12001 vs -12000
+            g.rock_id = 1u;
+            g.effective_gsi = 78;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(-12'001), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::HypogeneSulfuric && cs.suggested_radius_mm == 16'000 &&
+                  cs.is_megachamber);
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(-12'000), g);
+            CHECK(cs.process != speleogenesis::CaveProcess::HypogeneSulfuric);
+
+            // #5 Soluble Karst (limestone id=2) bands + karst_solubility_scale_u16 clamp [0.70, 1.30]
+            g.h2s_upwelling = false;
+            g.rock_id = 2u;
+            auto k_low = s61_ctx;
+            k_low.karst_solubility_scale_u16 = 0u; // clamp 45875
+            auto k_mid = s61_ctx;
+            k_mid.karst_solubility_scale_u16 = 32'768u; // exact 65536
+            auto k_hi = s61_ctx;
+            k_hi.karst_solubility_scale_u16 = 65'535u; // clamp 85196
+            CHECK(speleogenesis::sample_cave(k_mid, wp_at_dy(4'001), g).process ==
+                      speleogenesis::CaveProcess::VadoseKarst &&
+                  speleogenesis::sample_cave(k_mid, wp_at_dy(4'001), g).suggested_radius_mm == 3'400);
+            CHECK(speleogenesis::sample_cave(k_mid, wp_at_dy(4'000), g).process ==
+                      speleogenesis::CaveProcess::EpiphreaticKeyhole &&
+                  speleogenesis::sample_cave(k_mid, wp_at_dy(-4'000), g).suggested_radius_mm == 3'800);
+            CHECK(speleogenesis::sample_cave(k_mid, wp_at_dy(-4'001), g).process ==
+                      speleogenesis::CaveProcess::PhreaticConduit &&
+                  speleogenesis::sample_cave(k_mid, wp_at_dy(-4'001), g).suggested_radius_mm == 3'600);
+            CHECK(speleogenesis::sample_cave(k_low, wp_at_dy(5'000), g).suggested_radius_mm ==
+                  static_cast<std::int32_t>(math::mul_q16(3'400LL, 45'875LL)));
+            CHECK(speleogenesis::sample_cave(k_hi, wp_at_dy(5'000), g).suggested_radius_mm ==
+                  static_cast<std::int32_t>(math::mul_q16(3'400LL, 85'196LL)));
+
+            // #6 TalusCollapse (base_gsi < 45 & effective_gsi < 45), #7 TectonicFissure, #8 Intact
+            g.rock_id = 3u; // shale base_gsi=42
+            g.effective_gsi = 68;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(0), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::TalusCollapse && cs.suggested_radius_mm == 4'800);
+            g.rock_id = 1u; // granite base_gsi=78
+            g.effective_gsi = 44;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(0), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::TalusCollapse && cs.suggested_radius_mm == 4'800);
+            g.effective_gsi = 78;
+            g.fault.in_damage_zone = false;
+            g.fault.fracture_accepted = true;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(0), g);
+            CHECK(cs.process == speleogenesis::CaveProcess::TectonicFissure && cs.suggested_radius_mm == 2'600 &&
+                  cs.causal_cave_present);
+            g.fault.fracture_accepted = false;
+            cs = speleogenesis::sample_cave(s61_ctx, wp_at_dy(0), g);
+            CHECK(!cs.causal_cave_present && cs.suggested_radius_mm == 1'900);
+        }
+
+        // (e) 6.1-R9 & 6.1-R10: Runtime connection via InfiniteWorldStreamer (multi-chunk MegaCavern + Quiet Transit)
+        {
+            Seed128 rt_seed{};
+            rt_seed[0] = 0x5Au;
+            runtime::InfiniteWorldStreamer rt_streamer(rt_seed, 0u);
+
+            std::shared_ptr<const speleogenesis::RegionCaveNetwork> mega_net;
+            for (std::int64_t rx = -4; rx <= 4 && !mega_net; ++rx) {
+                for (std::int64_t rz = -1; rz <= 2 && !mega_net; ++rz) {
+                    const std::int64_t test_cx = rx * (kRegionExtentMm / kChunkExtentMm) + 64LL;
+                    const std::int64_t test_cy = -64LL;
+                    const std::int64_t test_cz = rz * (kRegionExtentMm / kChunkExtentMm) + 64LL;
+                    const auto probe_plan = rt_streamer.ensure_plan(test_cx, test_cy, test_cz);
+                    const auto candidate_net = rt_streamer.ensure_region_network(speleogenesis::RegionCoord{rx, -1, rz},
+                                                                                 probe_plan->region_profile_id);
+                    if (candidate_net && !candidate_net->mega_caverns.empty()) {
+                        mega_net = candidate_net;
+                    }
+                }
+            }
+            CHECK(mega_net && !mega_net->mega_caverns.empty());
+            if (mega_net && !mega_net->mega_caverns.empty()) {
+                const auto& mc = mega_net->mega_caverns[0];
+                CHECK(mc.span_x_mm >= 350'000LL && mc.span_x_mm <= 2'400'000LL);
+                CHECK(mc.span_z_mm >= 350'000LL && mc.span_z_mm <= 2'400'000LL);
+                CHECK(mc.vault_height_mm >= 80'000LL && mc.vault_height_mm <= 320'000LL);
+                CHECK(mc.ceiling_overburden_mm >= 45'000LL);
+                CHECK(mc.arch_safety_factor_q16 >= 98'304);
+
+                const ChunkCoord3D mc_chunk = world_position_to_chunk(mc.center);
+                std::size_t mega_chunk_hits = 0u;
+                std::size_t mega_water_hits = 0u;
+                std::shared_ptr<const runtime::ChunkPlan> hit_plan;
+                for (std::int64_t dx = -2; dx <= 2; ++dx) {
+                    for (std::int64_t dz = -2; dz <= 2; ++dz) {
+                        const auto cp = rt_streamer.ensure_plan(mc_chunk.x + dx, mc_chunk.y, mc_chunk.z + dz);
+                        if (cp->in_mega_cavern) {
+                            ++mega_chunk_hits;
+                            if (!hit_plan) hit_plan = cp;
+                        }
+                    }
+                }
+                const std::int64_t lake_cy = floor_div(mc.lake_level_mm, kChunkExtentMm);
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                        const auto wp_lake = rt_streamer.ensure_plan(mc_chunk.x + dx, lake_cy, mc_chunk.z + dz);
+                        if (wp_lake->in_mega_cavern && wp_lake->has_water) ++mega_water_hits;
+                    }
+                }
+                CHECK(mega_chunk_hits >= 4u);
+                CHECK(mega_water_hits >= 1u);
+                if (hit_plan) {
+                    const float d_inside = rt_streamer.eval_world_sdf_global_mm(hit_plan->mega_vault.center_mm);
+                    const float d_above_ceil = rt_streamer.eval_world_sdf_global_mm(
+                        Vec3Mm{hit_plan->mega_vault.center_mm.x, hit_plan->mega_vault.ceiling_y_mm + 24'000LL,
+                               hit_plan->mega_vault.center_mm.z});
+                    CHECK(d_inside > 15.0f);
+                    CHECK(d_above_ceil < d_inside);
+                }
+            }
+
+            // 6.1-R10: Quiet transit vs populated NaturalCavern runtime pacing segregation
+            std::size_t quiet_chunks = 0u;
+            std::size_t landmark_chunks = 0u;
+            for (std::int64_t cx = 0; cx < 8; ++cx) {
+                for (std::int64_t cz = 0; cz < 8; ++cz) {
+                    const auto np = rt_streamer.ensure_plan(cx, -4, cz);
+                    if (np->archetype == runtime::ChunkArchetype::NaturalCavern && !np->in_mega_cavern) {
+                        if (np->is_quiet_transit) {
+                            ++quiet_chunks;
+                            CHECK(np->secondary_lobes.empty());
+                        } else {
+                            ++landmark_chunks;
+                        }
+                    }
+                }
+            }
+            CHECK(quiet_chunks >= 1u && landmark_chunks >= 1u);
         }
     }
 }

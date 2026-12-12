@@ -8,6 +8,17 @@ namespace islwe::math {
 
 namespace {
 
+constexpr std::int64_t kMaxBinary64FilterAbs = 50'000'000'000'000LL; // 5e13 mm -> diffs <= 1e14 mm < 2^53
+
+[[nodiscard]] constexpr bool in_binary64_filter_range(Vec3Mm p) noexcept {
+    return p.x >= -kMaxBinary64FilterAbs && p.x <= kMaxBinary64FilterAbs && p.y >= -kMaxBinary64FilterAbs &&
+           p.y <= kMaxBinary64FilterAbs && p.z >= -kMaxBinary64FilterAbs && p.z <= kMaxBinary64FilterAbs;
+}
+
+[[nodiscard]] constexpr double abs_binary64(double v) noexcept {
+    return (v < 0.0) ? -v : v;
+}
+
 // Exact 8-limb (512-bit) signed two's-complement integer for exact lifted 3D insphere determinants
 struct Int512 {
     std::array<std::uint64_t, 8> limb{};
@@ -247,6 +258,30 @@ int orient2d_mm(std::int64_t ax, std::int64_t ay, std::int64_t bx, std::int64_t 
 }
 
 int orient3d_mm(Vec3Mm a, Vec3Mm b, Vec3Mm c, Vec3Mm d) noexcept {
+    // Shewchuk-style error-bounded binary64 fast filter before exact Int256 fallback (1e-10 * perm bound provides
+    // >1e5x IEEE-754 safety margin). Bounds checked before subtracting to avoid signed int64 overflow UB.
+    if (in_binary64_filter_range(a) && in_binary64_filter_range(b) && in_binary64_filter_range(c) &&
+        in_binary64_filter_range(d)) {
+        const double bdx = static_cast<double>(b.x - a.x);
+        const double bdy = static_cast<double>(b.y - a.y);
+        const double bdz = static_cast<double>(b.z - a.z);
+        const double cdx = static_cast<double>(c.x - a.x);
+        const double cdy = static_cast<double>(c.y - a.y);
+        const double cdz = static_cast<double>(c.z - a.z);
+        const double ddx = static_cast<double>(d.x - a.x);
+        const double ddy = static_cast<double>(d.y - a.y);
+        const double ddz = static_cast<double>(d.z - a.z);
+        const double p00 = cdy * ddz, p01 = cdz * ddy;
+        const double p10 = cdx * ddz, p11 = cdz * ddx;
+        const double p20 = cdx * ddy, p21 = cdy * ddx;
+        const double det = bdx * (p00 - p01) - bdy * (p10 - p11) + bdz * (p20 - p21);
+        const double perm = abs_binary64(bdx) * (abs_binary64(p00) + abs_binary64(p01)) +
+                            abs_binary64(bdy) * (abs_binary64(p10) + abs_binary64(p11)) +
+                            abs_binary64(bdz) * (abs_binary64(p20) + abs_binary64(p21));
+        if (det > 1e-10 * perm) return 1;
+        if (det < -1e-10 * perm) return -1;
+    }
+
     const Int256 bx = int256_sub(int256_from_i64(b.x), int256_from_i64(a.x));
     const Int256 by = int256_sub(int256_from_i64(b.y), int256_from_i64(a.y));
     const Int256 bz = int256_sub(int256_from_i64(b.z), int256_from_i64(a.z));
@@ -272,6 +307,46 @@ int orient3d_mm(Vec3Mm a, Vec3Mm b, Vec3Mm c, Vec3Mm d) noexcept {
 }
 
 int insphere_mm(Vec3Mm a, Vec3Mm b, Vec3Mm c, Vec3Mm d, Vec3Mm e) noexcept {
+    // Shewchuk-style error-bounded binary64 fast filter before exact Int512 fallback.
+    if (in_binary64_filter_range(a) && in_binary64_filter_range(b) && in_binary64_filter_range(c) &&
+        in_binary64_filter_range(d) && in_binary64_filter_range(e)) {
+        const std::array<Vec3Mm, 4> pts_f{a, b, c, d};
+        double mf[4][4]{};
+        for (std::size_t i = 0u; i < 4u; ++i) {
+            const double dx = static_cast<double>(pts_f[i].x - e.x);
+            const double dy = static_cast<double>(pts_f[i].y - e.y);
+            const double dz = static_cast<double>(pts_f[i].z - e.z);
+            mf[i][0] = dx;
+            mf[i][1] = dy;
+            mf[i][2] = dz;
+            mf[i][3] = dx * dx + dy * dy + dz * dz;
+        }
+        double det_sum = 0.0;
+        double perm_sum = 0.0;
+        for (std::size_t col = 0u; col < 4u; ++col) {
+            double s[3][3]{};
+            for (std::size_t r = 1u; r < 4u; ++r) {
+                std::size_t sc = 0u;
+                for (std::size_t cc = 0u; cc < 4u; ++cc) {
+                    if (cc != col) s[r - 1u][sc++] = mf[r][cc];
+                }
+            }
+            const double t0 = s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]);
+            const double t1 = s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0]);
+            const double t2 = s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0]);
+            const double minor_det = t0 - t1 + t2;
+            const double minor_perm =
+                abs_binary64(s[0][0]) * (abs_binary64(s[1][1] * s[2][2]) + abs_binary64(s[1][2] * s[2][1])) +
+                abs_binary64(s[0][1]) * (abs_binary64(s[1][0] * s[2][2]) + abs_binary64(s[1][2] * s[2][0])) +
+                abs_binary64(s[0][2]) * (abs_binary64(s[1][0] * s[2][1]) + abs_binary64(s[1][1] * s[2][0]));
+            const double term = mf[0][col] * minor_det;
+            det_sum = ((col & 1u) == 0u) ? (det_sum + term) : (det_sum - term);
+            perm_sum += abs_binary64(mf[0][col]) * minor_perm;
+        }
+        if (det_sum > 1e-10 * perm_sum) return -1;
+        if (det_sum < -1e-10 * perm_sum) return 1;
+    }
+
     const std::array<Vec3Mm, 4> pts{a, b, c, d};
     Int512 m[4][4]{};
     const Int512 ex = int512_from_i64(e.x);
