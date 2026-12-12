@@ -243,9 +243,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         if (auto it = plans_.find(key); it != plans_.end()) {
             it->second->last_used_frame = cur_frame;
             it->second->last_access_seq = ++plan_access_seq_;
+            const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
+                                             std::llabs(key.z - origin_chunk_.z)});
             if (!spawned_entity_chunks_.count(key) &&
-                std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
-                          std::llabs(key.z - origin_chunk_.z)}) <= 4LL) {
+                (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
                 pending_spawn_chunks_.insert(key);
             }
             return it->second;
@@ -1196,15 +1197,25 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     }
 
     {
+        std::shared_ptr<ChunkPlan> prev_plan;
+        std::vector<std::shared_ptr<ChunkMeshEntry>> evicted_meshes;
+        std::vector<std::shared_ptr<ChunkPlan>> evicted_plans;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         plan->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
         plan->last_access_seq = ++plan_access_seq_;
-        plans_[key] = plan;
-        if (!spawned_entity_chunks_.count(key)) {
+        auto& slot = plans_[key];
+        prev_plan = std::move(slot);
+        slot = plan;
+        const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
+                                         std::llabs(key.z - origin_chunk_.z)});
+        if (!spawned_entity_chunks_.count(key) &&
+            (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
             pending_spawn_chunks_.insert(key);
         }
         total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
-        evict_lru_locked();
+        if (!detail::g_in_async_job_dispatch) {
+            evict_lru_locked(&evicted_meshes, &evicted_plans);
+        }
     }
     return plan;
 }

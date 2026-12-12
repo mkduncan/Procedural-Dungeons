@@ -903,7 +903,8 @@ private:
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
     void evict_distant_entities_locked();
     void flush_pending_spawns_locked();
-    void evict_lru_locked();
+    void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
+                          std::vector<std::shared_ptr<ChunkPlan>>* deferred_plans = nullptr);
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);

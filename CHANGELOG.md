@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Performance
+- **Streaming `commit_barrier` Contention & Spawn Hysteresis (`libs/L8_runtime`, PR #35):** Eliminated 4-thread `cache_mtx_` lock stalls and `r = 3, 4` spawn-evict thrashing by deferring `SparseChunkVolume`/`ChunkMeshEntry`/`ChunkPlan` destructions outside `cache_mtx_`, skipping worker-thread `evict_lru_locked()`, fast-pathing empty `sparse_edits_`/`sluice_water_deltas_`/`chunk_edit_epoch_`, bounding post-spawn world reconciliation to newly pushed entities, and gating outer `r > 2` spawns when entity/prop soft caps are exceeded (with zero golden hash changes).
+
 ### CI & Verification Infrastructure (PR #34)
 - **CI Lavapipe Gate 8 Reference Regeneration (`.github/workflows/regen-gate8-refs.yml`, `.github/workflows/ci.yml`):** Added `workflow_dispatch` CI workflow running on `ubuntu-24.04` Mesa Lavapipe (`LP_NUM_THREADS=2`) to regenerate all 19 Gate 8 reference PPMs + `metadata.json` (`driver_note` with exact `mesa-vulkan-drivers` version, device/driver summary, commit SHA, and run ID) and immediately validate them under Khronos Vulkan Validation Layers; updated `.github/workflows/ci.yml` Windows `--verify-budgets` step to print JSON diagnostics before exiting non-zero; recorded `CI-33f2` and `CI-33` (`83688ed`) in `docs/VERIFICATION.md`.
 
