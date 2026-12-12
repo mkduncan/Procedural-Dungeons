@@ -244,6 +244,23 @@ struct LocalEnvironmentSample;
 [[nodiscard]] std::uint8_t select_active_ambience_mask(const ChunkPlan& plan,
                                                        const LocalEnvironmentSample& env) noexcept;
 
+struct StalactiteDripAudioSpec {
+    bool active{false};
+    bool has_tip_pos{false};
+    float rate_hz{0.0f};
+    float next_interval_s{3.2f};
+    float gain{0.0f};
+    std::size_t bubble_clip_index{0u};
+    Vec3Mm tip_pos_mm{};
+};
+
+// Maps World::Psi last_drip_rate_hz / LOD0 stalactite_drip_tips and ChunkPlan tip anchors into Minnaert drip audio
+// (§6.3, §15.1, 6.3-R3).
+[[nodiscard]] StalactiteDripAudioSpec compute_stalactite_drip_audio(const world::World& w, ChunkCoord3D chunk,
+                                                                    const ChunkPlan* plan, std::uint32_t ordinal,
+                                                                    float u01_jitter,
+                                                                    std::int32_t fallback_drip_tips = 0) noexcept;
+
 struct ScenePresentationOptions {
     std::uint32_t max_point_lights{16};
     bool volumetric_dust_enabled{true};
@@ -708,6 +725,7 @@ public:
     [[nodiscard]] std::uint64_t max_commit_barrier_us() const noexcept {
         return max_commit_barrier_us_.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] std::int32_t chunk_stalactite_drip_tips(ChunkCoord3D c) const;
 
     // Applies uncapped survival/combat/hazard damage and triggers death when health_hp <= 0.
     void apply_player_damage(FpsControllerState& ctrl, float dmg_hp, std::string_view cause);
