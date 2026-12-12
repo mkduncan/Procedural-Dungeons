@@ -409,7 +409,7 @@ std::int32_t integer_cos_q16_to_deg(std::int64_t abs_cos_q16) noexcept {
     return 90;
 }
 
-Vec3Mm bisect_sdf_surface(const std::function<std::int64_t(Vec3Mm)>& sdf_mm_fn, Vec3Mm p_void, Vec3Mm p_solid) {
+template <class SdfFn> Vec3Mm bisect_sdf_surface(const SdfFn& sdf_mm_fn, Vec3Mm p_void, Vec3Mm p_solid) {
     Vec3Mm lo = p_void;
     Vec3Mm hi = p_solid;
     for (int step = 0; step < 10; ++step) {
@@ -424,7 +424,7 @@ Vec3Mm bisect_sdf_surface(const std::function<std::int64_t(Vec3Mm)>& sdf_mm_fn, 
     return hi;
 }
 
-Vec3Mm estimate_sdf_normal_q16(const std::function<std::int64_t(Vec3Mm)>& sdf_mm_fn, Vec3Mm p) {
+template <class SdfFn> Vec3Mm estimate_sdf_normal_q16(const SdfFn& sdf_mm_fn, Vec3Mm p) {
     constexpr std::int64_t kEpsMm = 160LL;
     const std::int64_t gx = sdf_mm_fn(Vec3Mm{p.x + kEpsMm, p.y, p.z}) - sdf_mm_fn(Vec3Mm{p.x - kEpsMm, p.y, p.z});
     const std::int64_t gy = sdf_mm_fn(Vec3Mm{p.x, p.y + kEpsMm, p.z}) - sdf_mm_fn(Vec3Mm{p.x, p.y - kEpsMm, p.z});
@@ -497,12 +497,12 @@ std::int32_t integrate_speleothem_mass_g(std::int32_t cross_section_area_cm2, st
     return static_cast<std::int32_t>(std::max<std::uint64_t>(1ull, mass.lo));
 }
 
-std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk,
-                                                     Vec3Mm chunk_origin_mm, const CaveSample& cave_sample,
-                                                     const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn,
-                                                     const SpeleothemGrowthContext* growth_ctx) {
+template <class SdfFn>
+std::vector<SpeleothemInstance> generate_speleothems_impl(const WorldKey& world_key, ChunkCoord3D chunk,
+                                                          Vec3Mm chunk_origin_mm, const CaveSample& cave_sample,
+                                                          const SdfFn& sdf_mm_fn,
+                                                          const SpeleothemGrowthContext* growth_ctx) {
     std::vector<SpeleothemInstance> out;
-    if (!sdf_mm_fn) return out;
 
     const bool ice_mode = (cave_sample.process == CaveProcess::IceCave);
     SpeleothemGrowthContext ctx{};
@@ -871,6 +871,23 @@ std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, 
     }
 
     return out;
+}
+
+std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk,
+                                                     Vec3Mm chunk_origin_mm, const CaveSample& cave_sample,
+                                                     const std::function<std::int64_t(Vec3Mm global_mm)>& sdf_mm_fn,
+                                                     const SpeleothemGrowthContext* growth_ctx) {
+    if (!sdf_mm_fn) return {};
+    return generate_speleothems_impl(world_key, chunk, chunk_origin_mm, cave_sample, sdf_mm_fn, growth_ctx);
+}
+
+std::vector<SpeleothemInstance> generate_speleothems(const WorldKey& world_key, ChunkCoord3D chunk,
+                                                     Vec3Mm chunk_origin_mm, const CaveSample& cave_sample,
+                                                     SpeleothemSdfRawFn sdf_mm_fn, void* sdf_ctx,
+                                                     const SpeleothemGrowthContext* growth_ctx) {
+    if (sdf_mm_fn == nullptr) return {};
+    auto raw_wrap = [sdf_mm_fn, sdf_ctx](Vec3Mm p) -> std::int64_t { return sdf_mm_fn(sdf_ctx, p); };
+    return generate_speleothems_impl(world_key, chunk, chunk_origin_mm, cave_sample, raw_wrap, growth_ctx);
 }
 
 // =============================================================================

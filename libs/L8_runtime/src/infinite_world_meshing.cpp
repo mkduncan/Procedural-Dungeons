@@ -217,13 +217,23 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                      kBricksPerChunkAxis - 1);
                 bool all_solid = true;
                 bool all_void = true;
-                for (int bz = bz0; bz <= bz1 && (all_solid || all_void); ++bz) {
-                    for (int by = by0; by <= by1 && (all_solid || all_void); ++by) {
+                bool has_solid = false;
+                bool has_void = false;
+                for (int bz = bz0; bz <= bz1; ++bz) {
+                    for (int by = by0; by <= by1; ++by) {
                         for (int bx = bx0; bx <= bx1; ++bx) {
                             const auto tag = c->self_cert->brick_tag(bx, by, bz);
-                            if (tag != geometry::BrickTag::ConstantSolid) all_solid = false;
-                            if (tag != geometry::BrickTag::ConstantVoid) all_void = false;
-                            if (!all_solid && !all_void) break;
+                            if (tag == geometry::BrickTag::ConstantSolid) {
+                                has_solid = true;
+                                all_void = false;
+                            } else if (tag == geometry::BrickTag::ConstantVoid) {
+                                has_void = true;
+                                all_solid = false;
+                            } else {
+                                all_solid = false;
+                                all_void = false;
+                            }
+                            if (has_solid && has_void) return false;
                         }
                     }
                 }
@@ -274,6 +284,80 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         static float eval_no_edits(void* ctx, Vec3Mm g_mm) {
             const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
             return c->has_scope_ ? c->accel->eval_mm_scoped(g_mm, c->scope_masks_) : c->accel->eval_mm(g_mm);
+        }
+
+        static void eval_block_no_edits(void* ctx, Vec3Mm origin_mm, std::int64_t delta_mm, int i0, int i1, int j0,
+                                        int j1, int k0, int k1, int C, float* corners, std::uint8_t* sampled,
+                                        std::uint32_t* eval_count_out) {
+            const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
+            const AabbMm box_mm{Vec3Mm{origin_mm.x + static_cast<std::int64_t>(i0 - 2) * delta_mm,
+                                       origin_mm.y + static_cast<std::int64_t>(j0 - 2) * delta_mm,
+                                       origin_mm.z + static_cast<std::int64_t>(k0 - 2) * delta_mm},
+                                Vec3Mm{origin_mm.x + static_cast<std::int64_t>(i1 - 2) * delta_mm,
+                                       origin_mm.y + static_cast<std::int64_t>(j1 - 2) * delta_mm,
+                                       origin_mm.z + static_cast<std::int64_t>(k1 - 2) * delta_mm}};
+            detail::ChunkEvalAccelerator::CellMasks local_masks{};
+            const bool have_scope = c->accel->build_box_masks(box_mm, local_masks);
+            detail::ReliefAxisMemo memo{};
+            const auto stride_y = static_cast<std::size_t>(C);
+            const auto stride_z = stride_y * stride_y;
+            std::uint32_t evals = 0u;
+            if (have_scope) {
+                for (int k = k0; k <= k1; ++k) {
+                    const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
+                    const std::size_t z_off = static_cast<std::size_t>(k) * stride_z;
+                    for (int j = j0; j <= j1; ++j) {
+                        const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
+                        const std::size_t yz_off = z_off + static_cast<std::size_t>(j) * stride_y;
+                        for (int i = i0; i <= i1; ++i) {
+                            const std::size_t ci = yz_off + static_cast<std::size_t>(i);
+                            const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
+                            corners[ci] = c->accel->eval_mm_fast_no_edits(Vec3Mm{gx, gy, gz}, local_masks, memo);
+                            sampled[ci] = 2u;
+                            ++evals;
+                        }
+                    }
+                }
+            } else {
+                for (int k = k0; k <= k1; ++k) {
+                    const std::int64_t gz = origin_mm.z + static_cast<std::int64_t>(k - 2) * delta_mm;
+                    const std::size_t z_off = static_cast<std::size_t>(k) * stride_z;
+                    for (int j = j0; j <= j1; ++j) {
+                        const std::int64_t gy = origin_mm.y + static_cast<std::int64_t>(j - 2) * delta_mm;
+                        const std::size_t yz_off = z_off + static_cast<std::size_t>(j) * stride_y;
+                        for (int i = i0; i <= i1; ++i) {
+                            const std::size_t ci = yz_off + static_cast<std::size_t>(i);
+                            const std::int64_t gx = origin_mm.x + static_cast<std::int64_t>(i - 2) * delta_mm;
+                            corners[ci] = c->accel->eval_mm(Vec3Mm{gx, gy, gz});
+                            sampled[ci] = 2u;
+                            ++evals;
+                        }
+                    }
+                }
+            }
+            if (eval_count_out != nullptr) *eval_count_out += evals;
+        }
+
+        static geometry::HermiteEdgeCrossing bisect_edge_no_edits(void* ctx, const geometry::CanonicalEdgeKey& key,
+                                                                  std::int64_t delta_mm, float d0, float d1) {
+            const auto* c = static_cast<const MeshingFieldCtx*>(ctx);
+            const std::int64_t safe_delta = std::max<std::int64_t>(2LL, delta_mm);
+            const std::int64_t h_mm = std::max<std::int64_t>(16LL, safe_delta / 32LL);
+            const Vec3Mm p0 = key.lower_endpoint_mm;
+            const Vec3Mm p1 = geometry::detail::shift_axis_mm(p0, key.axis, safe_delta);
+            const AabbMm edge_box{Vec3Mm{p0.x - h_mm, p0.y - h_mm, p0.z - h_mm},
+                                  Vec3Mm{p1.x + h_mm, p1.y + h_mm, p1.z + h_mm}};
+            detail::ChunkEvalAccelerator::CellMasks local_masks{};
+            const bool have_scope = c->accel->build_box_masks(edge_box, local_masks);
+            detail::ReliefAxisMemo memo{};
+            if (have_scope) {
+                return geometry::bisect_canonical_edge_12_inline<true>(
+                    key, delta_mm, d0, d1, [&](Vec3Mm p_mid) noexcept -> float {
+                        return c->accel->eval_mm_fast_no_edits(p_mid, local_masks, memo);
+                    });
+            }
+            return geometry::bisect_canonical_edge_12_inline<true>(
+                key, delta_mm, d0, d1, [&](Vec3Mm p_mid) noexcept -> float { return c->accel->eval_mm(p_mid); });
         }
 
         static float eval_with_edits(void* ctx, Vec3Mm g_mm) {
@@ -327,9 +411,10 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         slot = std::move(cert);
     }
 
-    const auto sn =
-        geometry::extract_chunk_surface(self_c, origin_mm, lod, raw_field_fn, &fctx, &MeshingFieldCtx::eval_mat, &fctx,
-                                        &MeshingFieldCtx::set_box_scope, &MeshingFieldCtx::cert_box);
+    const auto sn = geometry::extract_chunk_surface(
+        self_c, origin_mm, lod, raw_field_fn, &fctx, &MeshingFieldCtx::eval_mat, &fctx, &MeshingFieldCtx::set_box_scope,
+        &MeshingFieldCtx::cert_box, nullptr, any_edits ? nullptr : &MeshingFieldCtx::eval_block_no_edits,
+        any_edits ? nullptr : &MeshingFieldCtx::bisect_edge_no_edits);
 
     ChunkMeshEntry out{};
     out.coord = self_c;
