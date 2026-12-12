@@ -952,7 +952,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                 w.Sigma.factions[h_idx].culture != hold_city_plans[h_other].culture) {
                 if (generation::constructed::reoccupy_settlement_epoch(hold_city_plans[h_other], w.Omega.world_key,
                                                                        w.Sigma.factions[h_idx].culture,
-                                                                       static_cast<std::uint64_t>(ep + 9u)) &&
+                                                                       static_cast<std::uint64_t>(ep) + 9ull) &&
                     (hist_tick + 1LL < 0)) {
                     (void)w.Theta.append_event(WorldTime{hist_tick + 1LL}, world::WorldEventType::SettlementFounded,
                                                w.Sigma.factions[h_idx].id, hold_city_plans[h_other].hold_id,
