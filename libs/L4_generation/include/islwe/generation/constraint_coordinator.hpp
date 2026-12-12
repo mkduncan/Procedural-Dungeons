@@ -37,7 +37,7 @@ struct SemanticSocket {
     std::int16_t outward_dir_oct[2]{}; // Pinned octahedral quantized outward normal
     std::int32_t width_mm{1'200};      // Clear opening width (Walk >= 900 mm, Crawl >= 680 mm)
     std::int32_t height_mm{2'200};     // Clear opening height (Walk >= 1,800 mm)
-    std::uint8_t capability_mask{1u};  // TraversalCapabilityMask bits permitted across socket
+    std::uint16_t capability_mask{1u}; // TraversalCapabilityMask bits permitted across socket
     bool mandatory{false};             // True if socket must connect to parent route graph
 };
 

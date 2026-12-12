@@ -325,6 +325,35 @@ InfiniteWorldStreamer::ensure_region_network(generation::speleogenesis::RegionCo
     }
 }
 
+std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
+InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
+                                               const generation::speleogenesis::RegionCaveNetwork& region_net) {
+    const std::pair<DistrictCoord3D, std::uint32_t> key{district, region_net.profile_id};
+    {
+        std::lock_guard<std::mutex> lk(district_net_mtx_);
+        if (auto it = district_net_cache_.find(key); it != district_net_cache_.end()) {
+            return it->second;
+        }
+    }
+    auto built = std::make_shared<const generation::speleogenesis::DistrictCaveNetwork>(
+        generation::speleogenesis::synthesize_district_network(world_key_, region_net, district));
+    std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork> retired;
+    std::lock_guard<std::mutex> lk(district_net_mtx_);
+    auto [it, inserted] = district_net_cache_.emplace(key, std::move(built));
+    if (inserted) {
+        district_net_lru_.push_back(key);
+        if (district_net_lru_.size() > 32u) {
+            const auto vic = district_net_lru_.front();
+            district_net_lru_.erase(district_net_lru_.begin());
+            if (auto vit = district_net_cache_.find(vic); vit != district_net_cache_.end()) {
+                retired = std::move(vit->second);
+                district_net_cache_.erase(vit);
+            }
+        }
+    }
+    return it->second;
+}
+
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
@@ -514,11 +543,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     } else if (plan->archetype == ChunkArchetype::DelverMine) {
         plan->mine_plan = generation::constructed::plan_mine(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp);
         plan->has_mine_plan = !plan->mine_plan.blocks.empty();
-    } else if (plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-        // Synthesize 3D B-spline CaveSkeleton for natural cavern chunks (§6.2, AP3-D4)
-        plan->cave_skeleton =
-            generation::speleogenesis::generate_cave_skeleton(world_key_, ChunkCoord3D{gcx, gcy, gcz}, plan->cave);
-        plan->has_cave_skeleton = !plan->cave_skeleton.edges.empty();
     }
 
     // (csg_graph is constructed below after secret vault & shaft placement so room carvings preserve the 0.85 m secret
@@ -583,6 +607,41 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
         plan->region_profile_id = reg_profile;
         if (const auto reg_net = ensure_region_network(parent_region, reg_profile)) {
+            plan->gamma_s_edges = generation::speleogenesis::extract_semantic_graph_gamma_s(*reg_net).edges.size();
+            plan->gamma_g_edges = generation::speleogenesis::extract_geometric_graph_gamma_g(*reg_net).edges.size();
+            plan->gamma_n_walk_edges = generation::speleogenesis::extract_nav_graph_gamma_n(
+                                           *reg_net, static_cast<std::uint16_t>(world::TraversalCapability::Walk))
+                                           .edges.size();
+
+            constexpr std::int64_t kChunksPerDistrict = kDistrictExtentMm / kChunkExtentMm; // 16
+            constexpr std::int64_t kDistrictsPerMacro = kMacroExtentMm / kDistrictExtentMm; // 2,048
+            const DistrictCoord3D parent_district{
+                macro_shift_.x * kDistrictsPerMacro + floor_div(cx, kChunksPerDistrict),
+                macro_shift_.y * kDistrictsPerMacro + floor_div(cy, kChunksPerDistrict),
+                macro_shift_.z * kDistrictsPerMacro + floor_div(cz, kChunksPerDistrict)};
+            const auto dist_net = ensure_district_network(parent_district, *reg_net);
+            const auto reg_bc =
+                generation::speleogenesis::slice_boundary_contract(*reg_net, ChunkCoord3D{gcx, gcy, gcz});
+            if (dist_net) {
+                plan->boundary_contract =
+                    generation::speleogenesis::slice_boundary_contract(*dist_net, ChunkCoord3D{gcx, gcy, gcz});
+                for (const auto& rbp : reg_bc.portals) {
+                    if ((rbp.source_feature_id >> 32) == 0x52464143ull) {
+                        plan->boundary_contract.portals.push_back(rbp);
+                    }
+                }
+            } else {
+                plan->boundary_contract = reg_bc;
+            }
+            plan->has_boundary_contract = !plan->boundary_contract.portals.empty();
+            if (const auto profiled_sk = generation::speleogenesis::generate_cave_skeleton_with_profile(
+                    world_key_, ChunkCoord3D{gcx, gcy, gcz}, plan->cave,
+                    generation::speleogenesis::canonical_vertical_profile(reg_profile),
+                    generation::speleogenesis::kMaxProfileRetries, &plan->boundary_contract)) {
+                plan->cave_skeleton = *profiled_sk;
+                plan->has_cave_skeleton = !plan->cave_skeleton.edges.empty();
+            }
+
             const std::int64_t ch_x0 = cx * kChunkExtentMm, ch_x1 = (cx + 1) * kChunkExtentMm;
             const std::int64_t ch_y0 = cy * kChunkExtentMm, ch_y1 = (cy + 1) * kChunkExtentMm;
             const std::int64_t ch_z0 = cz * kChunkExtentMm, ch_z1 = (cz + 1) * kChunkExtentMm;
@@ -642,6 +701,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                     plan->hub_rz *= 0.80f;
                 }
             }
+        }
+        if (!plan->has_cave_skeleton) {
+            plan->cave_skeleton =
+                generation::speleogenesis::generate_cave_skeleton(world_key_, ChunkCoord3D{gcx, gcy, gcz}, plan->cave);
+            plan->has_cave_skeleton = !plan->cave_skeleton.edges.empty();
         }
     }
 
@@ -1108,8 +1172,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             }
         } else if (plan->has_cave_skeleton) {
             // Sweep CaveSkeleton B-spline passages using dispatched PassageProfile into chunk SdfGraph (AP3-D4),
-            // strictly floored at floor_mm and clear of vertical shafts / helical ramps.
-            const std::size_t max_edges = std::min<std::size_t>(2u, plan->cave_skeleton.edges.size());
+            // strictly floored at floor_mm and clear of vertical shafts / helical ramps without overlapping sweeps.
+            const std::size_t max_edges = std::min<std::size_t>(3u, plan->cave_skeleton.edges.size());
+            std::vector<std::pair<Vec3Mm, std::int32_t>> accepted_mids;
             for (std::size_t ei = 0; ei < max_edges; ++ei) {
                 const auto& e = plan->cave_skeleton.edges[ei];
                 if (e.control_points.size() < 2u) continue;
@@ -1118,7 +1183,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 std::vector<std::int32_t> rads;
                 rads.reserve(e.control_points.size());
                 AabbMm eb{Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}, Vec3Mm{0, 0, 0}};
-                const std::int32_t r_clamped = std::clamp<std::int32_t>(e.radius_mm, 1'200, 2'800);
+                const std::int32_t r_clamped = std::clamp<std::int32_t>(e.radius_mm, 1'600, 2'800);
                 bool hit_vertical = false;
                 for (const auto& pt : e.control_points) {
                     const Vec3Mm cp{std::clamp<std::int64_t>(pt.x, 4'800LL, kChunkExtentMm - 4'800LL),
@@ -1137,7 +1202,22 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                     eb.max.y = std::max(eb.max.y, cp.y + r_clamped * 2);
                     eb.max.z = std::max(eb.max.z, cp.z + r_clamped * 2);
                 }
-                if (hit_vertical) continue;
+                if (hit_vertical || clamped_pts.size() < 2u) continue;
+                const Vec3Mm mid{(clamped_pts.front().x + clamped_pts.back().x) / 2,
+                                 (clamped_pts.front().y + clamped_pts.back().y) / 2,
+                                 (clamped_pts.front().z + clamped_pts.back().z) / 2};
+                bool overlaps_existing = false;
+                for (const auto& [am, ar] : accepted_mids) {
+                    const std::int64_t dx = mid.x - am.x, dy = mid.y - am.y, dz = mid.z - am.z;
+                    const std::int64_t min_d = static_cast<std::int64_t>(r_clamped) + 1'600LL;
+                    if (dx * dx + dy * dy + dz * dz < min_d * min_d) {
+                        overlaps_existing = true;
+                        break;
+                    }
+                    (void)ar;
+                }
+                if (overlaps_existing) continue;
+                accepted_mids.emplace_back(mid, r_clamped);
                 const auto raw_sw =
                     sg->add_scoped_floor(sg->add_sweep(clamped_pts, rads, e.profile, false, 0LL), floor_mm);
                 const auto sw = sg->add_warp(raw_sw, 180LL, 2'400LL, 701u);
@@ -1523,10 +1603,10 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             ed.length_mm = static_cast<std::int32_t>(kChunkExtentMm);
             ed.min_width_mm = 2400;
             ed.min_height_mm = 2800;
-            ed.capabilities = static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-                              static_cast<std::uint8_t>(world::TraversalCapability::Fluid);
-            if (pi == 2u || pi == 3u) ed.capabilities |= static_cast<std::uint8_t>(world::TraversalCapability::Climb);
-            if (plan->has_water) ed.capabilities |= static_cast<std::uint8_t>(world::TraversalCapability::Swim);
+            ed.capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+            if (pi == 2u || pi == 3u) ed.capabilities |= static_cast<std::uint16_t>(world::TraversalCapability::Climb);
+            if (plan->has_water) ed.capabilities |= static_cast<std::uint16_t>(world::TraversalCapability::Swim);
             ed.has_door = (pi == 4u && plan->has_portcullis_gate);
             {
                 std::lock_guard<std::mutex> lk(cache_mtx_);

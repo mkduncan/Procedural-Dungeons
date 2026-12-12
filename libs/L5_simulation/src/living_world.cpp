@@ -981,7 +981,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                         const std::int32_t len_mm = static_cast<std::int32_t>(
                             std::min<std::uint64_t>(static_cast<std::uint64_t>(INT32_MAX), isqrt64(dist2)));
                         w.Gamma.edges.push_back(world::TopologyEdge{
-                            u, v, len_mm, 2000, 2400, static_cast<std::uint8_t>(world::TraversalCapability::Walk),
+                            u, v, len_mm, 2000, 2400, static_cast<std::uint16_t>(world::TraversalCapability::Walk),
                             false, false, true});
                     }
                 }
