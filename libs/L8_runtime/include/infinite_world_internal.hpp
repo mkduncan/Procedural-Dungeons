@@ -1425,7 +1425,10 @@ struct ChunkEvalAccelerator {
             const auto base_mm = static_cast<std::int64_t>(std::llround(d_world * 1000.0));
             std::int64_t edited_mm = base_mm;
             if (edit_hook.fn(edit_hook.ctx, p_mm, base_mm, &edited_mm)) {
+                const double edit_delta = std::fabs(static_cast<double>(edited_mm - base_mm) * 0.001);
+                const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
                 d_world = static_cast<double>(edited_mm) * 0.001;
+                near_floor_damp = std::min(near_floor_damp, edit_damp);
             }
         }
 
@@ -1656,7 +1659,10 @@ struct ChunkEvalAccelerator {
             const auto base_mm = static_cast<std::int64_t>(std::llround(d_world * 1000.0));
             std::int64_t edited_mm = base_mm;
             if (edit_hook.fn(edit_hook.ctx, p_mm, base_mm, &edited_mm)) {
+                const double edit_delta = std::fabs(static_cast<double>(edited_mm - base_mm) * 0.001);
+                const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
                 d_world = static_cast<double>(edited_mm) * 0.001;
+                near_floor_damp = std::min(near_floor_damp, edit_damp);
             }
         }
 
@@ -1979,7 +1985,10 @@ struct ChunkEvalAccelerator {
             const auto base_mm = static_cast<std::int64_t>(std::llround(d_world * 1000.0));
             std::int64_t edited_mm = base_mm;
             if (edit_hook.fn(edit_hook.ctx, p_mm, base_mm, &edited_mm)) {
+                const double edit_delta = std::fabs(static_cast<double>(edited_mm - base_mm) * 0.001);
+                const double edit_damp = 1.0 - 0.85 * std::clamp(edit_delta * 2.0, 0.0, 1.0);
                 d_world = static_cast<double>(edited_mm) * 0.001;
+                near_floor_damp = std::min(near_floor_damp, edit_damp);
             }
         }
 
