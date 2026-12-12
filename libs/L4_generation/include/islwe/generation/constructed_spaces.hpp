@@ -12,12 +12,12 @@
 
 namespace islwe::generation::constructed {
 
-// 9.1 Multi-Story Ancient Subterranean Dungeon (ALG-DUNGEON-GRAMMAR-v2)
+// 9.1 Multi-Story Ancient Subterranean Dungeon (§10.2, ALG-DUNGEON-GRAMMAR-v3)
 enum class DungeonRoomRole : std::uint8_t {
     EntryVestibule = 0,
     PillaredNave = 1,
     SpiralStepwellShaft = 2,
-    BridgeCrossing = 3,
+    ChasmBridge = 3,
     Guardroom = 4,
     CatacombCrypt = 5,
     HydraulicSluiceChamber = 6,
@@ -39,15 +39,25 @@ struct DungeonRoom {
     bool has_fair_trap{false};
     std::string trap_telegraph;               // "protruding_35mm_plate" | "visible_dart_embrasure" | "audible_tripwire"
     std::int32_t secret_wall_thickness_mm{0}; // 850 mm for SecretHollowVault
+    std::uint32_t bsp_node_id{0};
+    world::CultureId trap_builder_culture{world::CultureId::Wardens};
+    std::uint32_t trap_age_years{0u};
+    std::uint16_t trap_maintenance_decay_q16{0u};
+    std::int32_t trap_plate_protrusion_mm{35};
+    bool trap_crouch_safe{true};
+    bool trap_wedgeable_with_piton{true};
 };
 
 struct DungeonEdge {
     std::uint32_t from{0};
     std::uint32_t to{0};
     bool gated{false};
-    std::uint8_t gate_bit{0}; // 0.3
+    std::uint8_t gate_bit{0}; // 0..3
     bool one_way_shortcut{false};
     bool requires_drained_water{false};
+    std::uint32_t edge_id{0};
+    bool concealed_secret_wall{false};
+    std::int32_t secret_wall_thickness_mm{0};
 };
 
 struct LockKeyPlacement {
@@ -73,9 +83,14 @@ struct DungeonPlan {
     std::vector<DungeonEdge> edges;
     LockKeyPlan lock_plan{};
     bool verified_no_softlock{false};
+    world::CultureId builder_culture{world::CultureId::Wardens};
+    std::uint8_t max_gate_count{4u};
+    std::uint32_t secret_vault_neighbor_room{0};
 };
 
-[[nodiscard]] DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds);
+[[nodiscard]] DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds,
+                                           world::CultureId builder_culture = world::CultureId::Wardens,
+                                           std::uint8_t gate_count = 2u);
 
 // Computes immediate dominator idom[v] from entry on a directed/undirected room graph (Cooper-Harvey-Kennedy, §10.2.1)
 [[nodiscard]] std::vector<std::int32_t> compute_dominator_tree(std::size_t node_count, std::uint32_t entry,

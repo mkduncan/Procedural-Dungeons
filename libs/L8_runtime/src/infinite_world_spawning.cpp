@@ -377,31 +377,74 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             entities_.push_back(relic);
         }
 
-        // Spawn LockKeyPlan mechanisms (CounterweightLever, KeyRingEmblem, HydraulicSluiceWheel) from DungeonPlan
-        // (AP3-D1)
+        // Spawn LockKeyPlan mechanisms (CounterweightLever, KeyRingEmblem, HydraulicSluiceWheel) inside their
+        // planned placed_in_room / sluice_wheel_room coordinates (§10.2, AP3-D1)
         if (plan.has_dungeon_plan) {
+            const auto room_floor_local = [&](std::uint32_t rid, float def_lx, float def_ly,
+                                              float def_lz) -> std::array<float, 3> {
+                for (const auto& rm : plan.dungeon_plan.rooms) {
+                    if (rm.id != rid) continue;
+                    const std::int64_t mid_x = (rm.bounds.min.x + rm.bounds.max.x) / 2;
+                    const std::int64_t mid_z = (rm.bounds.min.z + rm.bounds.max.z) / 2;
+                    const float rx =
+                        std::clamp(static_cast<float>(mid_x - c.x * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
+                    const float ry = std::clamp(static_cast<float>(rm.bounds.min.y - c.y * kChunkExtentMm) * 0.001f,
+                                                2.6f, kChunkM - 6.0f);
+                    const float rz =
+                        std::clamp(static_cast<float>(mid_z - c.z * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
+                    return {rx, ry, rz};
+                }
+                return {def_lx, def_ly, def_lz};
+            };
+            const std::uint8_t cur_mask = dungeon_unlocked_gate_mask_.count(c) ? dungeon_unlocked_gate_mask_[c] : 0u;
             for (std::size_t li = 0; li < plan.dungeon_plan.lock_plan.placements.size(); ++li) {
                 const auto& lkp = plan.dungeon_plan.lock_plan.placements[li];
+                const auto rp = room_floor_local(lkp.placed_in_room, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f,
+                                                 plan.floor_ly, plan.hub_lz + 2.2f);
                 if (lkp.mechanism == generation::constructed::GateMechanismKind::KeyRingEmblem) {
                     WorldInteractiveEntity emb{};
                     emb.id = StableId{0xD0C0ull, id_base + 46u + li};
                     emb.home_chunk = c;
                     emb.kind = InteractiveKind::CollectibleArtifact;
+                    emb.subtype = lkp.gate_bit;
                     emb.name = "Warden Gate Key-Ring Emblem (Bit " + std::to_string(lkp.gate_bit) + ")";
-                    emb.speech_or_lore = "Non-consumable lock-and-key emblem placed inside the dominator pre-cut zone.";
-                    emb.pos_mm = emb.base_mm =
-                        chunk_local_f_to_mm(c, plan.hub_lx - 3.6f + static_cast<float>(li) * 1.4f,
-                                            plan.floor_ly + 0.42f, plan.hub_lz + 2.2f);
+                    emb.speech_or_lore =
+                        "Non-consumable lock-and-key emblem placed in room " + std::to_string(lkp.placed_in_room) + ".";
+                    emb.pos_mm = emb.base_mm = chunk_local_f_to_mm(c, rp[0], rp[1] + 0.42f, rp[2]);
                     emb.radius_mm = 350;
                     emb.half_h_mm = 300;
                     entities_.push_back(emb);
+                } else if (lkp.mechanism == generation::constructed::GateMechanismKind::CounterweightLever) {
+                    WorldInteractiveEntity lev{};
+                    lev.id = StableId{0xC0C0ull, id_base + 60u + li};
+                    lev.home_chunk = c;
+                    lev.kind = InteractiveKind::PortcullisLever;
+                    lev.subtype = lkp.gate_bit;
+                    lev.name = "Counterweight Gate Lever (Bit " + std::to_string(lkp.gate_bit) + ")";
+                    lev.speech_or_lore =
+                        "Non-consumable counterweight lever placed in room " + std::to_string(lkp.placed_in_room) + ".";
+                    lev.pos_mm = lev.base_mm = chunk_local_f_to_mm(c, rp[0] + 0.8f, rp[1], rp[2]);
+                    lev.toggled = (cur_mask & static_cast<std::uint8_t>(1u << (lkp.gate_bit & 3u))) != 0u;
+                    entities_.push_back(lev);
                 }
+            }
+            if (plan.dungeon_plan.lock_plan.has_water_puzzle) {
+                const auto sp = room_floor_local(plan.dungeon_plan.lock_plan.sluice_wheel_room, plan.hub_lx,
+                                                 plan.floor_ly, plan.hub_lz);
+                WorldInteractiveEntity sw{};
+                sw.id = StableId{0xC0D0ull, id_base + 70u};
+                sw.home_chunk = c;
+                sw.kind = InteractiveKind::SluiceWheel;
+                sw.name = "Dungeon Hydraulic Sluice Capstan";
+                sw.speech_or_lore = "Reversible sluice wheel draining flooded dungeon cut edge in room " +
+                                    std::to_string(plan.dungeon_plan.lock_plan.sluice_wheel_room) + ".";
+                sw.pos_mm = sw.base_mm = chunk_local_f_to_mm(c, sp[0], sp[1], sp[2]);
+                entities_.push_back(sw);
             }
         }
 
         if (keyed_u24(world_key_, macro_shift_, c.x, c.y, c.z, 835u) % 3u != 0u) {
-            // Spawn fair telegraphed traps matching DungeonPlan::rooms[].trap_telegraph (plate, dart embrasure,
-            // tripwire; AP3-A7)
+            // Spawn primary hub fair trap (floor_ly) + planned room fair traps at planned coordinates (§10.2, AP3-A7)
             WorldInteractiveEntity trap{};
             trap.id = StableId{0xC300ull, id_base + 48u};
             trap.home_chunk = c;
@@ -417,27 +460,32 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
 
             std::uint8_t extra_traps = 0u;
             for (const auto& rm : plan.dungeon_plan.rooms) {
-                if (!rm.has_fair_trap || extra_traps >= 2u) continue;
+                if (!rm.has_fair_trap || extra_traps >= 4u) continue;
                 std::uint8_t st_trap = 0u;
                 if (rm.trap_telegraph == "visible_dart_embrasure")
                     st_trap = 1u;
                 else if (rm.trap_telegraph == "audible_tripwire")
                     st_trap = 2u;
-                if (st_trap == 0u) continue;
                 WorldInteractiveEntity tr2{};
                 tr2.id = StableId{0xC300ull, id_base + 148u + extra_traps};
                 tr2.home_chunk = c;
                 tr2.kind = InteractiveKind::PressureTrap;
                 tr2.subtype = st_trap;
-                tr2.name =
-                    (st_trap == 1u) ? "Visible Bronze Wall Dart Embrasure Trap" : "Audible Taut Tripwire Snare Trap";
-                tr2.speech_or_lore =
-                    (st_trap == 1u)
-                        ? "Recessed bronze firing slits with scorch/acid wear decals; crouch or disarm (E)!"
-                        : "Glinting taut bronze tripwire humming in draft; crouch beneath or cut/wedge (E)!";
-                tr2.pos_mm = tr2.base_mm =
-                    chunk_local_f_to_mm(c, plan.hub_lx + (st_trap == 1u ? 3.2f : -3.4f), plan.floor_ly,
-                                        plan.hub_lz + (st_trap == 1u ? 3.8f : -3.8f));
+                tr2.name = (st_trap == 0u) ? "Bronze-Rimmed 35mm Pressure Plate Trap"
+                                           : ((st_trap == 1u) ? "Visible Bronze Wall Dart Embrasure Trap"
+                                                              : "Audible Taut Tripwire Snare Trap");
+                tr2.speech_or_lore = std::string(world::culture_profile(rm.trap_builder_culture).name) + " (age " +
+                                     std::to_string(rm.trap_age_years) +
+                                     " yr): 35 mm bronze telegraph; crouch or disarm with good.climb_piton (E)!";
+                const std::int64_t mid_x = (rm.bounds.min.x + rm.bounds.max.x) / 2;
+                const std::int64_t mid_z = (rm.bounds.min.z + rm.bounds.max.z) / 2;
+                const float tx_l =
+                    std::clamp(static_cast<float>(mid_x - c.x * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
+                const float ty_l = std::clamp(static_cast<float>(rm.bounds.min.y - c.y * kChunkExtentMm) * 0.001f, 2.6f,
+                                              kChunkM - 6.0f);
+                const float tz_l =
+                    std::clamp(static_cast<float>(mid_z - c.z * kChunkExtentMm) * 0.001f, 4.5f, kChunkM - 4.5f);
+                tr2.pos_mm = tr2.base_mm = chunk_local_f_to_mm(c, tx_l, ty_l, tz_l);
                 tr2.radius_mm = 620;
                 tr2.half_h_mm = 280;
                 entities_.push_back(tr2);

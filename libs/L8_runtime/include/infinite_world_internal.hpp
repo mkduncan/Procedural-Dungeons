@@ -1162,7 +1162,46 @@ struct ChunkEvalAccelerator {
                                    Vec3Mm{orig_mm.x + nb->csg_bounds_mm.max.x, orig_mm.y + nb->csg_bounds_mm.max.y,
                                           orig_mm.z + nb->csg_bounds_mm.max.z}};
                 if (csg_g.intersects(domain_mm)) {
-                    csgs.push_back(TaggedCsg{orig_mm, csg_g, nb->csg_graph.get(), nb->csg_root, nb->primary_mat_id});
+                    // Expand top-level SdfNodeKind::Union BVH nodes into tight per-subtree TaggedCsg entries
+                    // (capped at <= 32 total csgs across the neighborhood) so 16^3 cell_masks_ and brick pruning
+                    // skip disjoint dungeon rooms in O(1) without changing the bit-identical CSG union value.
+                    const std::size_t base_idx = csgs.size();
+                    std::vector<geometry::SdfGraph::NodeId> work{nb->csg_root};
+                    auto node_global_box = [&](geometry::SdfGraph::NodeId nid) noexcept -> AabbMm {
+                        const auto& nd = nb->csg_graph->node(nid);
+                        if (!nd.has_bounds) return csg_g;
+                        return AabbMm{Vec3Mm{orig_mm.x + nd.bounds.min.x - 16LL, orig_mm.y + nd.bounds.min.y - 16LL,
+                                             orig_mm.z + nd.bounds.min.z - 16LL},
+                                      Vec3Mm{orig_mm.x + nd.bounds.max.x + 16LL, orig_mm.y + nd.bounds.max.y + 16LL,
+                                             orig_mm.z + nd.bounds.max.z + 16LL}};
+                    };
+                    std::size_t wi = 0u;
+                    while (wi < work.size() && (work.size() + csgs.size() < 28u)) {
+                        const auto nid = work[wi];
+                        const auto& nd = nb->csg_graph->node(nid);
+                        if (nd.kind == geometry::SdfNodeKind::Union && nd.child_a != geometry::SdfGraph::kInvalidNode &&
+                            nd.child_b != geometry::SdfGraph::kInvalidNode) {
+                            const AabbMm ba = node_global_box(nd.child_a);
+                            const AabbMm bb = node_global_box(nd.child_b);
+                            work[wi] = work.back();
+                            work.pop_back();
+                            if (ba.intersects(domain_mm)) work.push_back(nd.child_a);
+                            if (bb.intersects(domain_mm)) work.push_back(nd.child_b);
+                        } else {
+                            ++wi;
+                        }
+                    }
+                    if (work.size() + base_idx <= 32u) {
+                        for (const auto nid : work) {
+                            const AabbMm gb = node_global_box(nid);
+                            if (gb.intersects(domain_mm)) {
+                                csgs.push_back(TaggedCsg{orig_mm, gb, nb->csg_graph.get(), nid, nb->primary_mat_id});
+                            }
+                        }
+                    } else {
+                        csgs.push_back(
+                            TaggedCsg{orig_mm, csg_g, nb->csg_graph.get(), nb->csg_root, nb->primary_mat_id});
+                    }
                 }
             }
             if (nb->mega_vault.active) {
