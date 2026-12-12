@@ -364,7 +364,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         find_chunk_by(streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::AncientDungeon; });
     const ChunkCoord3D c_mine = find_chunk_by(streamer, [](const auto& p) {
         return p.archetype == runtime::ChunkArchetype::DelverMine &&
-               (!p.has_mine_plan || p.mine_plan.has_minecart_rails);
+               (!p.has_mine_plan || p.mine_plan_v3.base.has_minecart_rails);
     });
     const ChunkCoord3D c_rift =
         find_chunk_by(streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::CrystalRift; });
@@ -815,7 +815,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         runtime::InfiniteWorldStreamer hoist_vis(seed, 0u);
         const ChunkCoord3D c_hoist = find_chunk_by(hoist_vis, [](const auto& p) {
             return p.archetype == runtime::ChunkArchetype::DelverMine && p.portal_down &&
-                   (!p.has_mine_plan || p.mine_plan.has_counterweight_hoist);
+                   (!p.has_mine_plan || p.mine_plan_v3.base.has_counterweight_hoist);
         });
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         hoist_vis.teleport_to_chunk(c_hoist.x, c_hoist.y, c_hoist.z, lx, ly, lz, true);

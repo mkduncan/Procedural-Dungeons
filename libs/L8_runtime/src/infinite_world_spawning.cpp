@@ -498,7 +498,7 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             rail_lx = plan.down_shaft_lx +
                       ((plan.hub_lx >= plan.down_shaft_lx) ? (plan.down_shaft_r + 1.5f) : -(plan.down_shaft_r + 1.5f));
         }
-        if (!plan.has_mine_plan || plan.mine_plan.has_minecart_rails) {
+        if (!plan.has_mine_plan || plan.mine_plan_v3.base.has_minecart_rails) {
             WorldInteractiveEntity cart{};
             cart.id = StableId{0xC100ull, id_base + 50u};
             cart.home_chunk = c;
@@ -535,14 +535,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         entities_.push_back(ore);
 
         // Abandoned mine archaeology: discarded tools & secondary ore pile (§10.3, AP3-A6, AP3-D2)
-        if (plan.has_mine_plan && plan.mine_plan.abandoned && plan.mine_plan.has_abandoned_remains) {
+        if (plan.has_mine_plan && plan.mine_plan_v3.base.abandoned && plan.mine_plan_v3.base.has_abandoned_remains) {
             WorldInteractiveEntity tool_rem{};
             tool_rem.id = StableId{0xD180ull, id_base + 52u};
             tool_rem.home_chunk = c;
             tool_rem.kind = InteractiveKind::CollectibleOil;
             tool_rem.name = "Abandoned Delver Lamp & Survey Kit";
             tool_rem.speech_or_lore =
-                "Left behind when this mine was abandoned (" + plan.mine_plan.abandonment_reason + ").";
+                "Left behind when this mine was abandoned (" + plan.mine_plan_v3.base.abandonment_reason + ").";
             tool_rem.pos_mm = tool_rem.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx + 2.6f, plan.floor_ly + 0.18f, plan.hub_lz + 2.2f);
             tool_rem.radius_mm = 340;
@@ -554,14 +554,14 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
             ore_pile.kind = InteractiveKind::CollectibleOre;
             ore_pile.name = "Abandoned Ore Pile (" + assemblage_name + ")";
             ore_pile.speech_or_lore =
-                "Stacked near the drift collar before abandonment (" + plan.mine_plan.abandonment_reason + ").";
+                "Stacked near the drift collar before abandonment (" + plan.mine_plan_v3.base.abandonment_reason + ").";
             ore_pile.pos_mm = ore_pile.base_mm =
                 chunk_local_f_to_mm(c, plan.hub_lx - 2.9f, plan.floor_ly + 0.18f, plan.hub_lz - 2.4f);
             ore_pile.radius_mm = 380;
             entities_.push_back(ore_pile);
         }
 
-        if (plan.portal_down && (!plan.has_mine_plan || plan.mine_plan.has_counterweight_hoist)) {
+        if (plan.portal_down && (!plan.has_mine_plan || plan.mine_plan_v3.base.has_counterweight_hoist)) {
             WorldInteractiveEntity hoist{};
             hoist.id = StableId{0xC400ull, id_base + 55u};
             hoist.home_chunk = c;

@@ -346,7 +346,6 @@ struct ChunkPlan {
     bool has_dungeon_plan{false};
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};
-    generation::constructed::MinePlan mine_plan{};
     generation::constructed::MinePlanV3 mine_plan_v3{};
     bool has_grammar_expansion{false};
     generation::constructed::GrammarExpansionResult grammar_plan{};

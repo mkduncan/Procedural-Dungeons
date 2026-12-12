@@ -973,13 +973,15 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(sum_mdeg, -65'000LL, 65'000LL));
 }
 
-GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos, bool in_river_channel) noexcept {
+GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPosition& pos, const ProvinceSample& prov,
+                                        const IntrusionSample& intr, const FaultRecord& fault,
+                                        bool in_river_channel) noexcept {
     GeologySample g{};
-    g.province = sample_province(ctx, pos);
+    g.province = prov;
     const std::int64_t y_mm = global_y_mm(pos);
     g.regime = depth_regime_from_y_mm(y_mm);
-    g.intrusion = sample_intrusion(ctx, pos);
-    g.fault = sample_fault(ctx, pos);
+    g.intrusion = intr;
+    g.fault = fault;
     const StratumSample strat = sample_stratum_detailed(ctx, pos, g.province, g.intrusion, g.fault);
     g.rock_id = strat.rock_id;
     g.stratum_thickness_mm = strat.thickness_mm;
@@ -1013,6 +1015,11 @@ GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos
                        g.intrusion.thermal_plume_mK > 6000);
     g.ore = dispatch_ore(ctx, pos, g.regime, ru, g.intrusion, g.fault, in_river_channel);
     return g;
+}
+
+GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos, bool in_river_channel) noexcept {
+    return sample_geology_with_macro(ctx, pos, sample_province(ctx, pos), sample_intrusion(ctx, pos),
+                                     sample_fault(ctx, pos), in_river_channel);
 }
 
 } // namespace islwe::generation::geology

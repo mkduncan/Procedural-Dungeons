@@ -686,8 +686,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             8'000, 65'535));
         plan->mine_plan_v3 = generation::constructed::plan_historical_mine_v3(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp,
                                                                               mine_tech_tier, mine_hydro_risk);
-        plan->mine_plan = plan->mine_plan_v3.base;
-        plan->has_mine_plan = !plan->mine_plan.blocks.empty();
+        plan->has_mine_plan = !plan->mine_plan_v3.base.blocks.empty();
     }
 
     if (plan->archetype == ChunkArchetype::AncientDungeon || plan->archetype == ChunkArchetype::DelverMine ||
@@ -735,7 +734,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 hev = HistoricalMotifEvent::SettlementGrowth;
             } else if (plan->archetype == ChunkArchetype::AncientDungeon && plan->has_water) {
                 hev = HistoricalMotifEvent::Flood;
-            } else if (plan->archetype == ChunkArchetype::DelverMine && plan->mine_plan.abandoned) {
+            } else if (plan->archetype == ChunkArchetype::DelverMine && plan->mine_plan_v3.base.abandoned) {
                 hev = HistoricalMotifEvent::RoofCollapse;
             }
             (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, hev, gsite.epoch + 1u, nullptr,
@@ -775,7 +774,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->wind_vy = draft_y;
     plan->wind_vz = draft_z;
     if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan &&
-        plan->mine_plan.has_ventilation_brattices && !plan->mine_plan.abandoned) {
+        plan->mine_plan_v3.base.has_ventilation_brattices && !plan->mine_plan_v3.base.abandoned) {
         plan->wind_vz += (plan->wind_vz >= 0.0f) ? 0.45f : -0.45f;
     }
     plan->compass_deviation_deg = static_cast<float>(plan->geo.magnetic_deflection_mdeg) * 0.001f;
@@ -1371,7 +1370,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             }
         } else if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan) {
             // Carve mined MineExtractionBlocks, haulage drifts & exploratory crosscuts into SdfGraph (AP3-D2, AP2-D22)
-            for (const auto& blk : plan->mine_plan.blocks) {
+            for (const auto& blk : plan->mine_plan_v3.base.blocks) {
                 if (!blk.mined) continue;
                 const Vec3Mm c_mm{
                     std::clamp<std::int64_t>(blk.center_mm.x, 4'500LL, kChunkExtentMm - 4'500LL),
@@ -1384,7 +1383,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                          Vec3Mm{c_mm.x + 3'400, c_mm.y + 2'600, c_mm.z + 3'400}});
             }
             std::size_t carved_drifts = 0u;
-            for (const auto& [a, b] : plan->mine_plan.haulage_drifts) {
+            for (const auto& [a, b] : plan->mine_plan_v3.base.haulage_drifts) {
                 if (carved_drifts >= 16u) break;
                 const Vec3Mm pa{std::clamp<std::int64_t>(a.x, 4'500LL, kChunkExtentMm - 4'500LL),
                                 std::clamp<std::int64_t>(a.y, floor_mm + 1'800LL, kChunkExtentMm - 4'500LL),
@@ -1409,7 +1408,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             const std::int64_t m_hub_z =
                 static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz) * 1000.0));
             std::size_t carved_soughs = 0u;
-            for (const auto& [sa, sb] : plan->mine_plan.drainage_soughs) {
+            for (const auto& [sa, sb] : plan->mine_plan_v3.base.drainage_soughs) {
                 if (carved_soughs >= 2u) break;
                 const Vec3Mm pa{std::clamp<std::int64_t>(sa.x, 4'500LL, kChunkExtentMm - 4'500LL),
                                 std::clamp<std::int64_t>(sa.y, floor_mm + 900LL, kChunkExtentMm - 4'500LL),
@@ -1431,7 +1430,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                          std::max(pa.z, pb.z) + 1'400}});
                 ++carved_soughs;
             }
-            for (const auto& [a, b] : plan->mine_plan.exploratory_crosscuts) {
+            for (const auto& [a, b] : plan->mine_plan_v3.base.exploratory_crosscuts) {
                 const Vec3Mm pa{std::clamp<std::int64_t>(a.x, 4'500LL, kChunkExtentMm - 4'500LL),
                                 std::clamp<std::int64_t>(a.y, floor_mm + 1'600LL, kChunkExtentMm - 4'500LL),
                                 std::clamp<std::int64_t>(a.z, 4'500LL, kChunkExtentMm - 4'500LL)};

@@ -311,8 +311,8 @@ int main(int argc, char** argv) try {
                                    std::to_string(cp->dungeon_plan.edges.size()) + " edges",
                                0.72f, 0.92f, 0.85f);
             } else if (cp->has_mine_plan) {
-                deck.text_line("Mine Plan: " + std::to_string(cp->mine_plan.haulage_drifts.size()) + " drifts / " +
-                                   std::to_string(cp->mine_plan.blocks.size()) + " blocks",
+                deck.text_line("Mine Plan: " + std::to_string(cp->mine_plan_v3.base.haulage_drifts.size()) +
+                                   " drifts / " + std::to_string(cp->mine_plan_v3.base.blocks.size()) + " blocks",
                                0.96f, 0.78f, 0.48f);
             } else if (cp->has_settlement) {
                 deck.text_line(std::string("Settlement: ") +

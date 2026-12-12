@@ -794,8 +794,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
         } else if (self_plan->archetype == ChunkArchetype::DelverMine) {
-            const bool draw_shoring = !self_plan->has_mine_plan || self_plan->mine_plan.has_oak_shoring;
-            const bool draw_rails = !self_plan->has_mine_plan || self_plan->mine_plan.has_minecart_rails;
+            const bool draw_shoring = !self_plan->has_mine_plan || self_plan->mine_plan_v3.base.has_oak_shoring;
+            const bool draw_rails = !self_plan->has_mine_plan || self_plan->mine_plan_v3.base.has_minecart_rails;
             if (draw_shoring) {
                 for (float dz : {-4.6f, 0.0f, 4.6f}) {
                     const float z = cz_l + dz;
@@ -840,7 +840,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                 }
             }
             // Wooden ventilation brattices & timber-lined gravity drainage sough gutters (§10.3)
-            if (self_plan->has_mine_plan && self_plan->mine_plan.has_ventilation_brattices) {
+            if (self_plan->has_mine_plan && self_plan->mine_plan_v3.base.has_ventilation_brattices) {
                 const float bx = cx_l + 2.65f;
                 const float bz = cz_l - 1.2f;
                 if (!near_drop_shaft(bx, bz, 1.2f)) {
@@ -848,7 +848,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                     0.30f, 0.18f, 0.28f, lod);
                 }
             }
-            if (lod <= 1 && self_plan->has_mine_plan && self_plan->mine_plan.has_gravity_sough) {
+            if (lod <= 1 && self_plan->has_mine_plan && self_plan->mine_plan_v3.base.has_gravity_sough) {
                 const float sx = cx_l - 1.45f;
                 if (!near_drop_shaft(sx, cz_l, 1.2f)) {
                     append_box_mesh(out.vertices, out.indices, sx, loc_fl + 0.09f, cz_l, 0.18f, 0.12f, 5.2f, 2u, 0.34f,

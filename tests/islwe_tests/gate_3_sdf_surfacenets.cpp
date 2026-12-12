@@ -101,7 +101,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     {
         const auto pm0 = streamer.ensure_plan(c_mine0.x, c_mine0.y, c_mine0.z);
         CHECK(pm0->archetype == runtime::ChunkArchetype::DelverMine &&
-              (!pm0->has_mine_plan || pm0->mine_plan.has_minecart_rails));
+              (!pm0->has_mine_plan || pm0->mine_plan_v3.base.has_minecart_rails));
     }
     {
         const auto pf0 = streamer.ensure_plan(c_flood0.x, c_flood0.y, c_flood0.z);
@@ -997,7 +997,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 runtime::InfiniteWorldStreamer h_stream(seed, 1u, 16u, 320u);
                 const ChunkCoord3D c_hoist = find_causal_chunk(h_stream, [](const auto& p) {
                     return p.archetype == runtime::ChunkArchetype::DelverMine && p.portal_down &&
-                           (!p.has_mine_plan || p.mine_plan.has_counterweight_hoist);
+                           (!p.has_mine_plan || p.mine_plan_v3.base.has_counterweight_hoist);
                 });
                 float hx = 16.384f, hy = 12.4f, hz = 16.384f;
                 h_stream.teleport_to_chunk(c_hoist.x, c_hoist.y, c_hoist.z, hx, hy, hz, false);
@@ -1390,7 +1390,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(p_dng->has_dungeon_plan && p_dng->dungeon_plan.verified_no_softlock);
         CHECK(p_dng->csg_graph != nullptr && p_dng->csg_root != geometry::SdfGraph::kInvalidNode);
         const auto p_mine = st1.ensure_plan(c_mine0.x, c_mine0.y, c_mine0.z);
-        CHECK(p_mine->has_mine_plan && !p_mine->mine_plan.blocks.empty());
+        CHECK(p_mine->has_mine_plan && !p_mine->mine_plan_v3.base.blocks.empty());
         const ChunkCoord3D c_annex{c_settle0.x + 1, c_settle0.y, c_settle0.z};
         const auto p_annex = st1.ensure_plan(c_annex.x, c_annex.y, c_annex.z);
         CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());

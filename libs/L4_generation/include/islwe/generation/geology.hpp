@@ -214,6 +214,9 @@ struct GeologySample {
                                                      std::int64_t moment_mdeg_m3) noexcept;
 [[nodiscard]] std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const WorldPosition& pos,
                                                         const RockUnit& rock, const IntrusionSample& intr) noexcept;
+[[nodiscard]] GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPosition& pos,
+                                                      const ProvinceSample& prov, const IntrusionSample& intr,
+                                                      const FaultRecord& fault, bool in_river_channel = false) noexcept;
 [[nodiscard]] GeologySample sample_geology(const GeologyContext& ctx, const WorldPosition& pos,
                                            bool in_river_channel = false) noexcept;
 

@@ -70,7 +70,7 @@ LocalEnvironmentSample InfiniteWorldStreamer::sample_local_environment(float cam
             }
         }
         if (cp->archetype == ChunkArchetype::DelverMine && cp->has_mine_plan &&
-            cp->mine_plan.has_ventilation_brattices && !cp->mine_plan.abandoned) {
+            cp->mine_plan_v3.base.has_ventilation_brattices && !cp->mine_plan_v3.base.abandoned) {
             out.ch4_pct *= 0.55f;
         }
         out.ch4_halo = std::clamp(out.ch4_pct / 5.0f, 0.0f, 0.95f);
