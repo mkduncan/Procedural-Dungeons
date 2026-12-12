@@ -830,7 +830,9 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 }
             }
         } else if (e.kind == InteractiveKind::Minecart) {
-            if (std::fabs(e.vz) > 0.02f) {
+            if (e.toggled) {
+                e.vz = 0.0f;
+            } else if (std::fabs(e.vz) > 0.02f) {
                 e.pos_mm.z += static_cast<std::int64_t>(std::llround(static_cast<double>(e.vz * dt) * 1000.0));
                 e.vz *= std::max(0.0f, 1.0f - dt * 0.85f);
                 if (e.pos_mm.z < e.rail_min_mm) {

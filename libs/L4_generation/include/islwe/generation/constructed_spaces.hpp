@@ -120,6 +120,8 @@ struct MinePlan {
     std::vector<Vec3Mm> hoist_shaft_stations;
     std::vector<std::pair<Vec3Mm, Vec3Mm>> haulage_drifts;
     std::vector<std::pair<Vec3Mm, Vec3Mm>> exploratory_crosscuts; // Bounded negative-J probes (§10.3, AP3-A6)
+    std::vector<std::pair<Vec3Mm, Vec3Mm>> drainage_soughs;
+    std::vector<Vec3Mm> brattice_positions_mm;
     bool has_counterweight_hoist{false};
     bool has_minecart_rails{false};
     bool has_gravity_sough{false};
@@ -184,20 +186,31 @@ struct SettlementPlan {
 struct MineBlockEstimate {
     MineExtractionBlock block{};
     std::int32_t estimated_grade_ppm{0};
+    std::int32_t refined_grade_ppm{0};
     std::int32_t true_grade_ppm{0};
     bool prospected{false};
     std::int32_t haulage_grade_q16{0}; // <= 5243 (8% max minecart rail grade)
+    std::int64_t j_profit_q16{0};
+    std::vector<Vec3Mm> haulage_path_mm;
 };
 
 struct MinePlanV3 {
     MinePlan base{};
     std::vector<MineBlockEstimate> estimated_blocks;
-    std::vector<std::size_t> canonical_extraction_order; // Sorted by (net_profit_j DESC, center_y DESC, coord ASC)
+    std::vector<std::size_t> canonical_extraction_order; // Sorted by (j_profit_q16 DESC, level_y DESC, coord ASC)
     std::uint32_t epochs_operated{0};
+    std::uint8_t tech_tier{1u};
+    std::uint16_t hydro_risk_u16{32'768u};
+    std::uint32_t prospected_count{0u};
+    std::uint32_t astar_corridor_count{0u};
 };
 
+[[nodiscard]] std::vector<Vec3Mm> route_mine_haulage_astar(Vec3Mm start_mm, Vec3Mm goal_mm,
+                                                           const std::vector<AabbMm>& hazard_boxes_mm = {});
+
 [[nodiscard]] MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
-                                                 const WorldPosition& center_pos);
+                                                 const WorldPosition& center_pos, std::uint8_t tech_tier = 1u,
+                                                 std::uint16_t hydro_risk_u16 = 32'768u);
 
 // 10.3 Multi-District Subterranean Cities (ALG-SETTLEMENT-GROWTH-v3)
 enum class CityDistrictKind : std::uint8_t {

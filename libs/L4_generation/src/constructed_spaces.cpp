@@ -966,60 +966,465 @@ SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Ve
     return sp;
 }
 
-MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
-                                   const WorldPosition& center_pos) {
-    MinePlanV3 out{};
-    out.base = plan_mine(geo_ctx, chunk, center_pos);
+std::vector<Vec3Mm> route_mine_haulage_astar(Vec3Mm start_mm, Vec3Mm goal_mm,
+                                             const std::vector<AabbMm>& hazard_boxes_mm) {
+    if (start_mm == goal_mm) {
+        return {start_mm};
+    }
+    constexpr std::int64_t kGridXZ = 2'000LL;
+    constexpr std::int64_t kGridY = 160LL; // 160 / 2000 = 8.0% <= 5243 in Q16.16
 
+    auto snap_axis = [](std::int64_t delta, std::int64_t step) noexcept -> std::int64_t {
+        if (delta >= 0LL) return (delta + step / 2LL) / step;
+        return -((-delta + step / 2LL) / step);
+    };
+    const std::int64_t gx_t = snap_axis(goal_mm.x - start_mm.x, kGridXZ);
+    const std::int64_t gy_t = snap_axis(goal_mm.y - start_mm.y, kGridY);
+    const std::int64_t gz_t = snap_axis(goal_mm.z - start_mm.z, kGridXZ);
+
+    const std::int64_t min_gx = std::min<std::int64_t>(0LL, gx_t) - 4LL;
+    const std::int64_t max_gx = std::max<std::int64_t>(0LL, gx_t) + 4LL;
+    const std::int64_t min_gz = std::min<std::int64_t>(0LL, gz_t) - 4LL;
+    const std::int64_t max_gz = std::max<std::int64_t>(0LL, gz_t) + 4LL;
+    const std::int64_t min_gy = std::min<std::int64_t>(0LL, gy_t) - 4LL;
+    const std::int64_t max_gy = std::max<std::int64_t>(0LL, gy_t) + 4LL;
+
+    const std::int64_t sx = max_gx - min_gx + 1LL;
+    const std::int64_t sy = max_gy - min_gy + 1LL;
+    const std::int64_t sz = max_gz - min_gz + 1LL;
+    const std::size_t total_nodes = static_cast<std::size_t>(sx * sy * sz);
+
+    auto encode = [&](std::int64_t gx, std::int64_t gy, std::int64_t gz) noexcept -> std::size_t {
+        return static_cast<std::size_t>(((gz - min_gz) * sy + (gy - min_gy)) * sx + (gx - min_gx));
+    };
+    auto in_bounds = [&](std::int64_t gx, std::int64_t gy, std::int64_t gz) noexcept -> bool {
+        return gx >= min_gx && gx <= max_gx && gy >= min_gy && gy <= max_gy && gz >= min_gz && gz <= max_gz;
+    };
+    auto to_world = [&](std::int64_t gx, std::int64_t gy, std::int64_t gz) noexcept -> Vec3Mm {
+        return Vec3Mm{start_mm.x + gx * kGridXZ, start_mm.y + gy * kGridY, start_mm.z + gz * kGridXZ};
+    };
+    auto heuristic = [&](std::int64_t gx, std::int64_t gy, std::int64_t gz) noexcept -> std::int64_t {
+        const std::int64_t adx = std::llabs(gx - gx_t) * kGridXZ;
+        const std::int64_t adz = std::llabs(gz - gz_t) * kGridXZ;
+        const std::int64_t ady = std::llabs(gy - gy_t) * kGridY;
+        const std::int64_t d_max = std::max(adx, adz);
+        const std::int64_t d_min = std::min(adx, adz);
+        const std::int64_t h_mm = (d_max - d_min) + (d_min * 1414LL) / 1000LL;
+        return std::max<std::int64_t>(h_mm, ady * 12LL);
+    };
+
+    struct OpenEntry {
+        std::int64_t f_cost{0};
+        std::int64_t g_cost{0};
+        std::int64_t gx{0};
+        std::int64_t gy{0};
+        std::int64_t gz{0};
+        bool operator>(const OpenEntry& o) const noexcept {
+            if (f_cost != o.f_cost) return f_cost > o.f_cost;
+            if (g_cost != o.g_cost) return g_cost > o.g_cost;
+            if (gx != o.gx) return gx > o.gx;
+            if (gy != o.gy) return gy > o.gy;
+            return gz > o.gz;
+        }
+    };
+
+    constexpr std::int64_t kInf = 1'000'000'000LL;
+    std::vector<std::int64_t> g_best(total_nodes, kInf);
+    std::vector<std::size_t> came_from(total_nodes, SIZE_MAX);
+    std::vector<Vec3Mm> node_coord(total_nodes);
+    for (std::int64_t gz = min_gz; gz <= max_gz; ++gz) {
+        for (std::int64_t gy = min_gy; gy <= max_gy; ++gy) {
+            for (std::int64_t gx = min_gx; gx <= max_gx; ++gx) {
+                node_coord[encode(gx, gy, gz)] = to_world(gx, gy, gz);
+            }
+        }
+    }
+
+    const std::size_t start_idx = encode(0LL, 0LL, 0LL);
+    const std::size_t goal_idx = encode(gx_t, gy_t, gz_t);
+    g_best[start_idx] = 0LL;
+
+    std::priority_queue<OpenEntry, std::vector<OpenEntry>, std::greater<OpenEntry>> pq;
+    pq.push(OpenEntry{heuristic(0LL, 0LL, 0LL), 0LL, 0LL, 0LL, 0LL});
+
+    static constexpr std::array<std::pair<std::int64_t, std::int64_t>, 8> kHorizDirs = {
+        {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}}};
+
+    bool reached_snap = false;
+    std::size_t expansions = 0u;
+    while (!pq.empty() && expansions < 16'384u) {
+        const OpenEntry cur = pq.top();
+        pq.pop();
+        const std::size_t cidx = encode(cur.gx, cur.gy, cur.gz);
+        if (cur.g_cost > g_best[cidx]) continue;
+        if (cidx == goal_idx) {
+            reached_snap = true;
+            break;
+        }
+        ++expansions;
+        for (const auto [dx, dz] : kHorizDirs) {
+            const std::int64_t nx = cur.gx + dx;
+            const std::int64_t nz = cur.gz + dz;
+            const std::int64_t h_step_mm = (dx != 0LL && dz != 0LL) ? 2'828LL : 2'000LL;
+            for (std::int64_t dy = -1LL; dy <= 1LL; ++dy) {
+                const std::int64_t ny = cur.gy + dy;
+                if (!in_bounds(nx, ny, nz)) continue;
+                const std::int64_t step_dy_mm = std::llabs(dy * kGridY);
+                if (step_dy_mm * 65'536LL > 5'243LL * h_step_mm) continue;
+
+                const std::size_t nidx = encode(nx, ny, nz);
+                const Vec3Mm np = node_coord[nidx];
+                std::int64_t penalty = 0LL;
+                for (const auto& hb : hazard_boxes_mm) {
+                    if (hb.contains(np)) {
+                        penalty = 3'000LL;
+                        break;
+                    }
+                }
+                const std::int64_t ng = cur.g_cost + h_step_mm + ((dy != 0LL) ? 180LL : 0LL) + penalty;
+                if (ng < g_best[nidx]) {
+                    g_best[nidx] = ng;
+                    came_from[nidx] = cidx;
+                    pq.push(OpenEntry{ng + heuristic(nx, ny, nz), ng, nx, ny, nz});
+                }
+            }
+        }
+    }
+
+    auto legal_grade = [](Vec3Mm a, Vec3Mm b) noexcept -> bool {
+        const std::int64_t dx = b.x - a.x;
+        const std::int64_t dz = b.z - a.z;
+        const std::int64_t dy = std::llabs(b.y - a.y);
+        const std::int64_t h = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz)));
+        if (h == 0LL) return dy == 0LL;
+        return (dy * 65'536LL) / h <= 5'243LL;
+    };
+
+    std::vector<Vec3Mm> path;
+    if (reached_snap) {
+        for (std::size_t cur = goal_idx; cur != SIZE_MAX; cur = came_from[cur]) {
+            path.push_back(node_coord[cur]);
+            if (cur == start_idx) break;
+        }
+        std::reverse(path.begin(), path.end());
+    } else {
+        path.push_back(start_mm);
+    }
+
+    // Append exact goal_mm while guaranteeing 100% of polyline segments obey grade <= 8% (5243 in Q16.16)
+    const Vec3Mm tail = path.back();
+    if (!(tail == goal_mm)) {
+        if (!legal_grade(tail, goal_mm)) {
+            const std::int64_t min_h =
+                std::max<std::int64_t>(2'000LL, (std::llabs(goal_mm.y - tail.y) * 65'536LL) / 5'240LL + 64LL);
+            const Vec3Mm elbow{tail.x + min_h, tail.y, tail.z};
+            if (legal_grade(tail, elbow) && legal_grade(elbow, goal_mm)) {
+                path.push_back(elbow);
+            } else {
+                path.push_back(Vec3Mm{goal_mm.x, tail.y, goal_mm.z});
+            }
+        }
+        path.push_back(goal_mm);
+    }
+    return path;
+}
+
+MinePlanV3 plan_historical_mine_v3(const geology::GeologyContext& geo_ctx, ChunkCoord3D chunk,
+                                   const WorldPosition& center_pos, std::uint8_t tech_tier,
+                                   std::uint16_t hydro_risk_u16) {
+    MinePlanV3 out{};
+    out.tech_tier = std::min<std::uint8_t>(tech_tier, 2u);
+    out.hydro_risk_u16 = hydro_risk_u16;
+
+    out.base.chunk = chunk;
+    out.base.collar_mm = Vec3Mm{16'384, 24'000, 16'384};
     std::array<std::uint8_t, 24> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
     encode_i64_le(scope.data() + 8, chunk.y);
     encode_i64_le(scope.data() + 16, chunk.z);
+    out.base.mine_id = derive_stable_id(geo_ctx.world_key, "ISLWE/MINE/ID", scope, 0u);
     auto st = derive_philox_stream(geo_ctx.world_key, "ISLWE/MINE/HISTORY", scope, 0u);
 
-    out.estimated_blocks.reserve(out.base.blocks.size());
-    for (std::size_t i = 0; i < out.base.blocks.size(); ++i) {
-        const auto& b = out.base.blocks[i];
-        const auto w = philox4x32_10(st.counter, st.key);
-        increment_philox_counter(st.counter);
+    const auto base_prov = geology::sample_province(geo_ctx, center_pos);
+    const auto base_intr = geology::sample_intrusion(geo_ctx, center_pos);
+    const auto base_fault = geology::sample_fault(geo_ctx, center_pos);
 
-        MineBlockEstimate est{};
-        est.block = b;
-        est.true_grade_ppm = static_cast<std::int32_t>(b.mineral_value / 4LL);
-        const std::int32_t noise_ppm = static_cast<std::int32_t>(w[0] % 3'001u) - 1'500;
-        est.estimated_grade_ppm = std::max<std::int32_t>(0, est.true_grade_ppm + noise_ppm);
-        // Exploratory prospecting drifts refine imperfect OreEstimate into true grade
-        est.prospected = b.mined || (!out.base.exploratory_crosscuts.empty() && ((w[1] & 1u) == 0u));
-        const std::int64_t dx = b.center_mm.x - 16'384LL;
-        const std::int64_t dz = b.center_mm.z - 16'384LL;
-        const std::int64_t horiz = std::max<std::int64_t>(
-            2'000LL, static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz))));
-        // Rail grade strictly bounded <= 8% (5243 in Q16.16) along each station drift level
-        const std::int64_t level_delta_y = std::abs(b.center_mm.y - ((b.center_mm.y >= 10'000LL) ? 14'000LL : 6'000LL));
-        est.haulage_grade_q16 =
-            std::min<std::int32_t>(5'243, static_cast<std::int32_t>((level_delta_y * 65'536LL) / (horiz * 10LL + 1LL)));
-        out.estimated_blocks.push_back(est);
+    // Tech tier multipliers (0=primitive, 1=standard, 2=hydraulic-mechanized)
+    const std::int64_t dig_pct = (out.tech_tier == 0u) ? 130LL : ((out.tech_tier == 2u) ? 75LL : 100LL);
+    const std::int64_t hoist_pct = (out.tech_tier == 0u) ? 135LL : ((out.tech_tier == 2u) ? 80LL : 100LL);
+    const std::int64_t drain_pct = (out.tech_tier == 0u) ? 140LL : ((out.tech_tier == 2u) ? 70LL : 100LL);
+
+    struct BlockMeta {
+        std::int32_t by{0};
+        std::int32_t bx{0};
+        std::int32_t bz{0};
+        std::int32_t effective_gsi{65};
+        std::int32_t perm_u16{0};
+        bool has_water{false};
+        bool is_siphon{false};
+        bool emits_ch4{false};
+        bool h2s_upwelling{false};
+        bool anomaly{false};
+        std::int64_t est_profit_j{0};
+    };
+    std::vector<BlockMeta> meta(18u);
+    out.estimated_blocks.reserve(18u);
+
+    // Stage 1: Evaluate 3x2x3 rock/ore/hydrology lattice with imperfect prior OreEstimate
+    std::size_t idx_blk = 0u;
+    for (int by = 0; by < 2; ++by) {
+        for (int bz = 0; bz < 3; ++bz) {
+            for (int bx = 0; bx < 3; ++bx) {
+                const auto w = philox4x32_10(st.counter, st.key);
+                increment_philox_counter(st.counter);
+
+                const std::int64_t seam_dy = static_cast<std::int64_t>(w[2] % 1'101u) - 550LL;
+                const Vec3Mm off{static_cast<std::int64_t>((bx - 1) * 9'000),
+                                 static_cast<std::int64_t>(-by * 8'000 - 4'000) + seam_dy,
+                                 static_cast<std::int64_t>((bz - 1) * 9'000)};
+                auto p_res = offset_world_position(center_pos, off);
+                const WorldPosition sample_pos = p_res ? *p_res : center_pos;
+
+                geology::GeologySample geo{};
+                geo.province = base_prov;
+                const std::int64_t y_mm = sample_pos.macro.y * kMacroExtentMm +
+                                          static_cast<std::int64_t>(sample_pos.cell.y) * kCellExtentMm +
+                                          static_cast<std::int64_t>(sample_pos.local_mm.y);
+                geo.regime = geology::depth_regime_from_y_mm(y_mm);
+                geo.intrusion = base_intr;
+                geo.fault = base_fault;
+                geo.rock_id = geology::sample_stratum(geo_ctx, sample_pos, geo.province, geo.intrusion, geo.fault);
+                const auto& rock = geology::rock_unit_by_id(geo.rock_id);
+                geo.effective_gsi =
+                    std::clamp<std::int32_t>(rock.base_gsi - (geo.fault.in_damage_zone ? 25 : 0), 15, 90);
+                const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
+                geo.temperature_mK = static_cast<std::int32_t>(
+                    284'000LL + depth_m * geo.province.geothermal_grad_mK_per_m + geo.intrusion.thermal_plume_mK);
+                geo.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
+                    65'535LL, static_cast<std::int64_t>(rock.porosity_u16) * (geo.fault.in_damage_zone ? 10LL : 1LL)));
+                geo.h2s_upwelling =
+                    (geo.regime == geology::DepthRegime::DeepPhreaticHypogene ||
+                     geo.regime == geology::DepthRegime::AbyssalUltramafic || geo.intrusion.thermal_plume_mK > 6000);
+                geo.ore = geology::dispatch_ore(geo_ctx, sample_pos, geo.regime, rock, geo.intrusion, geo.fault, false);
+                const auto cave = speleogenesis::sample_cave(geo_ctx, sample_pos, geo);
+                const auto hydro = hydrology::sample_hydrology(geo_ctx, sample_pos, geo, cave);
+
+                MineExtractionBlock blk{};
+                blk.center_mm = Vec3Mm{16'384 + off.x, 18'000 + off.y, 16'384 + off.z};
+                const std::int32_t true_grade = geo.ore.present ? geo.ore.grade_ppm : 0;
+                const std::int32_t noise_ppm = static_cast<std::int32_t>(w[0] % 3'001u) - 1'500;
+                const std::int32_t est_grade = std::max<std::int32_t>(0, true_grade + noise_ppm);
+
+                blk.excavate_cost = ((rock.mohs_q16 * 1200LL) >> 16) * dig_pct / 100LL;
+                const std::int64_t lift_m =
+                    std::max<std::int64_t>(4LL, (out.base.collar_mm.y - blk.center_mm.y) / 1000LL);
+                const std::int64_t hdist_m = std::max<std::int64_t>(2LL, (std::abs(off.x) + std::abs(off.z)) / 1000LL);
+                blk.hoist_cost = (lift_m * 110LL + hdist_m * 45LL) * hoist_pct / 100LL;
+                const std::int64_t span_m = 4LL + (hdist_m / 6LL);
+                blk.shoring_cost = std::max<std::int64_t>(
+                    200LL, span_m * std::max<std::int64_t>(50LL, (90 - geo.effective_gsi) * 18LL));
+                const std::int64_t q_water_cost = (hydro.has_standing_water ? 500LL : 0LL) +
+                                                  (hydro.has_river_channel ? 650LL : 0LL) +
+                                                  (hydro.is_phreatic_siphon ? 1600LL : 0LL);
+                const std::int64_t base_drain =
+                    q_water_cost + (geo.ore.amd_reactive ? 1400LL : 200LL) + (geo.permeability_u16 / 16);
+                blk.drainage_cost =
+                    (((base_drain * (32'768LL + static_cast<std::int64_t>(hydro_risk_u16))) >> 16) * drain_pct) / 100LL;
+
+                MineBlockEstimate est{};
+                est.block = blk;
+                est.true_grade_ppm = true_grade;
+                est.estimated_grade_ppm = est_grade;
+                est.refined_grade_ppm = est_grade;
+
+                BlockMeta bm{};
+                bm.by = by;
+                bm.bx = bx;
+                bm.bz = bz;
+                bm.effective_gsi = geo.effective_gsi;
+                bm.perm_u16 = geo.permeability_u16;
+                bm.has_water = hydro.has_standing_water || hydro.has_river_channel;
+                bm.is_siphon = hydro.is_phreatic_siphon;
+                bm.emits_ch4 = geo.ore.emits_ch4;
+                bm.h2s_upwelling = geo.h2s_upwelling;
+                bm.anomaly =
+                    geo.fault.in_damage_zone || geo.intrusion.in_contact_aureole || (bx == 1 && bz != 1 && by == 0);
+                bm.est_profit_j = static_cast<std::int64_t>(est_grade) * 4LL - blk.excavate_cost - blk.hoist_cost -
+                                  blk.shoring_cost - blk.drainage_cost;
+
+                meta[idx_blk] = bm;
+                out.estimated_blocks.push_back(est);
+                ++idx_blk;
+            }
+        }
     }
 
-    // Canonical block ordering: (j_profit DESC, level_y DESC, block_coord ASC)
+    // Stage 2: Exploratory prospecting drifts refine OreEstimate -> true_grade_ppm on probed sites & neighbors
+    std::vector<std::size_t> probe_order(18u);
+    for (std::size_t i = 0u; i < 18u; ++i)
+        probe_order[i] = i;
+    std::sort(probe_order.begin(), probe_order.end(), [&](std::size_t ia, std::size_t ib) {
+        if (meta[ia].anomaly != meta[ib].anomaly) return meta[ia].anomaly > meta[ib].anomaly;
+        if (meta[ia].est_profit_j != meta[ib].est_profit_j) return meta[ia].est_profit_j > meta[ib].est_profit_j;
+        const auto& a = out.estimated_blocks[ia].block.center_mm;
+        const auto& b = out.estimated_blocks[ib].block.center_mm;
+        if (a.y != b.y) return a.y > b.y;
+        if (a.x != b.x) return a.x < b.x;
+        return a.z < b.z;
+    });
+
+    std::set<std::int64_t> active_station_ys;
+    active_station_ys.insert(out.base.collar_mm.y);
+    std::vector<std::size_t> probed_indices;
+    for (std::size_t i = 0u; i < 18u && probed_indices.size() < 3u; ++i) {
+        const std::size_t bi = probe_order[i];
+        auto& eb = out.estimated_blocks[bi];
+        eb.prospected = true;
+        eb.refined_grade_ppm = eb.true_grade_ppm;
+        probed_indices.push_back(bi);
+        const std::int64_t station_y = (meta[bi].by == 0) ? 14'000LL : 6'000LL;
+        active_station_ys.insert(station_y);
+        const Vec3Mm mid{(16'384LL + eb.block.center_mm.x) / 2, eb.block.center_mm.y,
+                         (16'384LL + eb.block.center_mm.z) / 2};
+        out.base.exploratory_crosscuts.emplace_back(Vec3Mm{16'384LL, station_y, 16'384LL}, mid);
+    }
+    out.prospected_count = static_cast<std::uint32_t>(probed_indices.size());
+
+    for (std::size_t i = 0u; i < 18u; ++i) {
+        auto& eb = out.estimated_blocks[i];
+        if (eb.prospected) continue;
+        for (const std::size_t pi : probed_indices) {
+            if (meta[pi].by != meta[i].by) continue;
+            const std::int64_t mdist = std::llabs(eb.block.center_mm.x - out.estimated_blocks[pi].block.center_mm.x) +
+                                       std::llabs(eb.block.center_mm.z - out.estimated_blocks[pi].block.center_mm.z);
+            if (mdist <= 10'000LL) {
+                eb.refined_grade_ppm = (eb.estimated_grade_ppm + eb.true_grade_ppm) / 2;
+                break;
+            }
+        }
+    }
+
+    // Stage 3: Excavate blocks with J(b_k) > 0, route <= 8% A* haulage, soughs, brattices & hoist stations
+    int profitable_count = 0;
+    int ch4_mined_blocks = 0;
+    bool hit_aquifer_breach = false;
+    bool hit_haulage_collapse = false;
+    bool any_wet_mined = false;
+    bool any_weak_gsi_mined = false;
+    bool any_gassy_mined = false;
+
+    std::vector<AabbMm> hazard_boxes;
+    for (std::size_t i = 0u; i < 18u; ++i) {
+        auto& eb = out.estimated_blocks[i];
+        eb.block.mineral_value = static_cast<std::int64_t>(eb.refined_grade_ppm) * 4LL;
+        eb.block.net_profit_j = eb.block.mineral_value - eb.block.excavate_cost - eb.block.hoist_cost -
+                                eb.block.shoring_cost - eb.block.drainage_cost;
+        eb.j_profit_q16 = eb.block.net_profit_j * 65'536LL;
+        eb.block.mined = (eb.block.net_profit_j > 0LL);
+        if (!eb.block.mined && (meta[i].is_siphon || meta[i].perm_u16 > 40'000)) {
+            const Vec3Mm c = eb.block.center_mm;
+            hazard_boxes.push_back(AabbMm{Vec3Mm{c.x - 2'500LL, c.y - 2'500LL, c.z - 2'500LL},
+                                          Vec3Mm{c.x + 2'500LL, c.y + 2'500LL, c.z + 2'500LL}});
+        }
+    }
+
+    for (std::size_t i = 0u; i < 18u; ++i) {
+        auto& eb = out.estimated_blocks[i];
+        if (!eb.block.mined) continue;
+        ++profitable_count;
+        const std::int64_t station_y = (meta[i].by == 0) ? 14'000LL : 6'000LL;
+        active_station_ys.insert(station_y);
+
+        eb.haulage_path_mm =
+            route_mine_haulage_astar(Vec3Mm{16'384LL, station_y, 16'384LL}, eb.block.center_mm, hazard_boxes);
+        std::int32_t max_grade = 0;
+        for (std::size_t si = 1u; si < eb.haulage_path_mm.size(); ++si) {
+            const Vec3Mm a = eb.haulage_path_mm[si - 1u];
+            const Vec3Mm b = eb.haulage_path_mm[si];
+            out.base.haulage_drifts.emplace_back(a, b);
+            const std::int64_t dx = b.x - a.x;
+            const std::int64_t dz = b.z - a.z;
+            const std::int64_t h = std::max<std::int64_t>(
+                1LL, static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz))));
+            const std::int32_t seg_g = static_cast<std::int32_t>((std::llabs(b.y - a.y) * 65'536LL) / h);
+            if (seg_g > max_grade) max_grade = seg_g;
+        }
+        eb.haulage_grade_q16 = max_grade;
+        ++out.astar_corridor_count;
+
+        if (meta[i].has_water || meta[i].perm_u16 > 12'000) {
+            any_wet_mined = true;
+            if (out.base.drainage_soughs.size() < 2u) {
+                // 2% gravity drainage sough sloping downward toward shaft sump
+                out.base.drainage_soughs.emplace_back(eb.block.center_mm,
+                                                      Vec3Mm{16'384LL, station_y - 240LL, 16'384LL});
+            }
+        }
+        if (meta[i].effective_gsi < 72) any_weak_gsi_mined = true;
+        if (meta[i].emits_ch4 || meta[i].h2s_upwelling) {
+            any_gassy_mined = true;
+            if (meta[i].emits_ch4) ++ch4_mined_blocks;
+            if (out.base.brattice_positions_mm.size() < 3u) {
+                out.base.brattice_positions_mm.push_back(Vec3Mm{(16'384LL + eb.block.center_mm.x) / 2,
+                                                                eb.block.center_mm.y,
+                                                                (16'384LL + eb.block.center_mm.z) / 2});
+            }
+        }
+        if (meta[i].effective_gsi < 42) hit_haulage_collapse = true;
+        if (((meta[i].perm_u16 > 40'000 || meta[i].is_siphon) ||
+             (out.hydro_risk_u16 >= 55'000u && meta[i].has_water)) &&
+            meta[i].by == 1) {
+            hit_aquifer_breach = true;
+        }
+        out.base.blocks.push_back(eb.block);
+    }
+    if (out.base.blocks.size() < 18u) {
+        out.base.blocks.reserve(18u);
+        for (const auto& eb : out.estimated_blocks) {
+            if (!eb.block.mined) out.base.blocks.push_back(eb.block);
+        }
+    }
+
+    for (auto it = active_station_ys.rbegin(); it != active_station_ys.rend(); ++it) {
+        out.base.hoist_shaft_stations.push_back(Vec3Mm{16'384LL, *it, 16'384LL});
+    }
+    out.base.has_counterweight_hoist = (profitable_count > 0 && out.base.hoist_shaft_stations.size() >= 2u);
+    out.base.has_minecart_rails = (profitable_count >= 2);
+    out.base.has_gravity_sough = any_wet_mined;
+    out.base.has_oak_shoring = any_weak_gsi_mined;
+    out.base.has_ventilation_brattices = any_gassy_mined;
+
+    if (profitable_count == 0) {
+        out.base.abandoned = true;
+        out.base.abandonment_reason = "ore_depletion";
+    } else if (hit_aquifer_breach) {
+        out.base.abandoned = true;
+        out.base.abandonment_reason = "unpumpable_aquifer_breach";
+    } else if (ch4_mined_blocks >= 2) {
+        out.base.abandoned = true;
+        out.base.abandonment_reason = "firedamp_blast";
+    } else if (hit_haulage_collapse) {
+        out.base.abandoned = true;
+        out.base.abandonment_reason = "haulage_collapse";
+    }
+    out.base.has_abandoned_remains = out.base.abandoned;
+
+    // Canonical ALG-MINE-HISTORICAL-OPT-v3 ordering: (j_profit_q16 DESC, level_y DESC, block_coord ASC)
     out.canonical_extraction_order.resize(out.estimated_blocks.size());
-    for (std::size_t i = 0; i < out.canonical_extraction_order.size(); ++i)
+    for (std::size_t i = 0u; i < out.canonical_extraction_order.size(); ++i)
         out.canonical_extraction_order[i] = i;
     std::sort(out.canonical_extraction_order.begin(), out.canonical_extraction_order.end(),
               [&](std::size_t ia, std::size_t ib) {
-                  const auto& a = out.estimated_blocks[ia].block;
-                  const auto& b = out.estimated_blocks[ib].block;
-                  if (a.net_profit_j != b.net_profit_j) return a.net_profit_j > b.net_profit_j;
-                  if (a.center_mm.y != b.center_mm.y) return a.center_mm.y > b.center_mm.y;
-                  if (a.center_mm.x != b.center_mm.x) return a.center_mm.x < b.center_mm.x;
-                  return a.center_mm.z < b.center_mm.z;
+                  const auto& ea = out.estimated_blocks[ia];
+                  const auto& eb = out.estimated_blocks[ib];
+                  if (ea.j_profit_q16 != eb.j_profit_q16) return ea.j_profit_q16 > eb.j_profit_q16;
+                  if (ea.block.center_mm.y != eb.block.center_mm.y) return ea.block.center_mm.y > eb.block.center_mm.y;
+                  if (ea.block.center_mm.x != eb.block.center_mm.x) return ea.block.center_mm.x < eb.block.center_mm.x;
+                  return ea.block.center_mm.z < eb.block.center_mm.z;
               });
 
-    std::uint32_t mined_cnt = 0u;
-    for (const auto& eb : out.estimated_blocks) {
-        if (eb.block.mined) ++mined_cnt;
-    }
-    out.epochs_operated = std::max<std::uint32_t>(1u, mined_cnt + (out.base.abandoned ? 1u : 0u));
+    out.epochs_operated =
+        std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(profitable_count) + (out.base.abandoned ? 1u : 0u));
     return out;
 }
 

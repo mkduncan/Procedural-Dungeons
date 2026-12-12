@@ -543,7 +543,15 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                                                        chunk_box, dng_culture, 4u);
         plan->has_dungeon_plan = plan->dungeon_plan.verified_no_softlock;
     } else if (plan->archetype == ChunkArchetype::DelverMine) {
-        plan->mine_plan = generation::constructed::plan_mine(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp);
+        const std::uint8_t mine_tech_tier =
+            static_cast<std::uint8_t>(std::clamp<std::int64_t>(1LL + (-gcy) / 3LL, 0LL, 2LL));
+        const std::uint16_t mine_hydro_risk = static_cast<std::uint16_t>(std::clamp<std::int32_t>(
+            24'000 + (plan->hydro.has_standing_water ? 16'000 : 0) + (plan->hydro.is_phreatic_siphon ? 20'000 : 0) +
+                (plan->geo.permeability_u16 / 4),
+            8'000, 65'535));
+        plan->mine_plan_v3 = generation::constructed::plan_historical_mine_v3(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp,
+                                                                              mine_tech_tier, mine_hydro_risk);
+        plan->mine_plan = plan->mine_plan_v3.base;
         plan->has_mine_plan = !plan->mine_plan.blocks.empty();
     }
 
@@ -631,6 +639,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->wind_vx = draft_x;
     plan->wind_vy = draft_y;
     plan->wind_vz = draft_z;
+    if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan &&
+        plan->mine_plan.has_ventilation_brattices && !plan->mine_plan.abandoned) {
+        plan->wind_vz += (plan->wind_vz >= 0.0f) ? 0.45f : -0.45f;
+    }
     plan->compass_deviation_deg = static_cast<float>(plan->geo.magnetic_deflection_mdeg) * 0.001f;
 
     if (plan->archetype != ChunkArchetype::AncientDungeon && plan->archetype != ChunkArchetype::DelverMine &&
@@ -1224,7 +1236,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 unite_node(stope, AabbMm{Vec3Mm{c_mm.x - 3'400, floor_mm - 1'200, c_mm.z - 3'400},
                                          Vec3Mm{c_mm.x + 3'400, c_mm.y + 2'600, c_mm.z + 3'400}});
             }
+            std::size_t carved_drifts = 0u;
             for (const auto& [a, b] : plan->mine_plan.haulage_drifts) {
+                if (carved_drifts >= 16u) break;
                 const Vec3Mm pa{std::clamp<std::int64_t>(a.x, 4'500LL, kChunkExtentMm - 4'500LL),
                                 std::clamp<std::int64_t>(a.y, floor_mm + 1'800LL, kChunkExtentMm - 4'500LL),
                                 std::clamp<std::int64_t>(a.z, 4'500LL, kChunkExtentMm - 4'500LL)};
@@ -1241,6 +1255,34 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                            AabbMm{Vec3Mm{std::min(pa.x, pb.x) - 2'200, floor_mm - 1'200, std::min(pa.z, pb.z) - 2'200},
                                   Vec3Mm{std::max(pa.x, pb.x) + 2'200, std::max(pa.y, pb.y) + 2'200,
                                          std::max(pa.z, pb.z) + 2'200}});
+                ++carved_drifts;
+            }
+            const std::int64_t m_hub_x =
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx) * 1000.0));
+            const std::int64_t m_hub_z =
+                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz) * 1000.0));
+            std::size_t carved_soughs = 0u;
+            for (const auto& [sa, sb] : plan->mine_plan.drainage_soughs) {
+                if (carved_soughs >= 2u) break;
+                const Vec3Mm pa{std::clamp<std::int64_t>(sa.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(sa.y, floor_mm + 900LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(sa.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                const Vec3Mm pb{std::clamp<std::int64_t>(sb.x, 4'500LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(sb.y, floor_mm + 900LL, kChunkExtentMm - 4'500LL),
+                                std::clamp<std::int64_t>(sb.z, 4'500LL, kChunkExtentMm - 4'500LL)};
+                const Vec3Mm smid{(pa.x + pb.x) / 2, (pa.y + pb.y) / 2, (pa.z + pb.z) / 2};
+                if (conflicts_with_vertical_access(smid, 1'200LL)) continue;
+                const bool near_hub =
+                    (std::llabs(smid.x - m_hub_x) < 5'000LL) && (std::llabs(smid.z - m_hub_z) < 5'000LL);
+                const std::int64_t sfloor = near_hub ? floor_mm : 2'400LL;
+                const auto sough =
+                    sg->add_capsule(pa, pb, 850LL, 850LL, true, std::max<std::int64_t>(sfloor, pa.y - 850LL),
+                                    std::max<std::int64_t>(sfloor, pb.y - 850LL));
+                unite_node(sough,
+                           AabbMm{Vec3Mm{std::min(pa.x, pb.x) - 1'400, sfloor - 1'000, std::min(pa.z, pb.z) - 1'400},
+                                  Vec3Mm{std::max(pa.x, pb.x) + 1'400, std::max(pa.y, pb.y) + 1'400,
+                                         std::max(pa.z, pb.z) + 1'400}});
+                ++carved_soughs;
             }
             for (const auto& [a, b] : plan->mine_plan.exploratory_crosscuts) {
                 const Vec3Mm pa{std::clamp<std::int64_t>(a.x, 4'500LL, kChunkExtentMm - 4'500LL),

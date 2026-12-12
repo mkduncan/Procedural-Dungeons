@@ -1,0 +1,15 @@
+PR #42 Golden Hash Diff (Phase 4 Generator 6: §10.3 Historical Mine Optimization & Infrastructure / ALG-09)
+===================================================================================================================
+CHANGED   seed=42    headless_lod2_hash     : 86ce61a1cdbd49a2ba78b44bf2fe77c0d4db00bab99100b959e9e05c69a5971e -> 66fa19cb308ac791beb4410a2a007ac336086c965d1cd7eced611c5613439329
+CHANGED   seed=42    game_lod2_hash         : 86ce61a1cdbd49a2ba78b44bf2fe77c0d4db00bab99100b959e9e05c69a5971e -> 66fa19cb308ac791beb4410a2a007ac336086c965d1cd7eced611c5613439329
+CHANGED   seed=777   headless_lod0_hash     : 3f711733ab336e590f5c18a0f00108d49a481eacac7c9f83fc71490a09f7165f -> bd6098fe5a6bbe7127248e59d34d616e03eb9823dfe3f7933b94df9a4e8bf084
+CHANGED   seed=777   headless_lod1_hash     : caab9e80f3ca2046e99f03b098568df39f21a19fe31c9e3b0ef040bbb818282f -> f3515e3b51b4a5b5d24c6f47ce717743a14a4ecbc43c04a1eb6dab0b6a1c93f6
+CHANGED   seed=777   headless_lod2_hash     : 6399c392863d6f8f86c61a884154b47275a25ce6f8c847ad2e6fac9ad3721b12 -> 3e452a38245228a377cd82ad63a0e869f799d0f636f700d28699d2ced5f7b4ab
+CHANGED   seed=777   game_lod0_hash         : 3f711733ab336e590f5c18a0f00108d49a481eacac7c9f83fc71490a09f7165f -> bd6098fe5a6bbe7127248e59d34d616e03eb9823dfe3f7933b94df9a4e8bf084
+CHANGED   seed=777   game_lod1_hash         : caab9e80f3ca2046e99f03b098568df39f21a19fe31c9e3b0ef040bbb818282f -> f3515e3b51b4a5b5d24c6f47ce717743a14a4ecbc43c04a1eb6dab0b6a1c93f6
+CHANGED   seed=777   game_lod2_hash         : 6399c392863d6f8f86c61a884154b47275a25ce6f8c847ad2e6fac9ad3721b12 -> 3e452a38245228a377cd82ad63a0e869f799d0f636f700d28699d2ced5f7b4ab
+
+Summary:
+- 8/70 keys changed (`seed=42` `lod2_hash` and `seed=777` `lod0_hash`/`lod1_hash`/`lod2_hash` headless & game pairs, due to `DelverMine` chunks calling `plan_historical_mine_v3`, carving A* haulage drifts & gravity drainage soughs, and meshing wooden ventilation brattices & sough gutters).
+- 62/70 keys UNCHANGED (`genesis_hash`, `simulate_200_hash`, `simulate_1t_hash`, `simulate_heavy_80_hash`, `sdf_hash`, `audio_hash` across all 5 seeds, `seed=42` `lod0`/`lod1`, and `seed=108`/`2026`/`99999` `lod0`–`lod2`; all `headless == game` parity hashes match 100% bit-for-bit).
+- All 70/70 keys pass bit-identical `islwe_headless` == `islwe_game` verification.

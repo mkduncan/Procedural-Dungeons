@@ -5109,6 +5109,207 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
         }
     }
+
+    // 4.31 Phase 4 Gen 6 (v3.2.1): §10.3 Historical Mine Optimization & Infrastructure (10.3-R1, 10.3-R2, ALG-09)
+    {
+        using namespace generation::constructed;
+        const WorldPosition mc_wp = *offset_world_position(WorldPosition{}, Vec3Mm{32'768, -140'000, 65'536});
+
+        // 4.31(a) 10.3-R1 / ALG-09: Imperfect OreEstimate -> prospecting refinement, exact J(b_k) accounting,
+        // tech_tier & hydro_risk sensitivity, & canonical (j_profit_q16 DESC, level_y DESC, block_coord ASC) tie-break
+        {
+            const auto mp_t0 = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 0u, 60'000u);
+            const auto mp_t2 = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 2u, 8'000u);
+            CHECK(mp_t0.tech_tier == 0u && mp_t0.hydro_risk_u16 == 60'000u);
+            CHECK(mp_t2.tech_tier == 2u && mp_t2.hydro_risk_u16 == 8'000u);
+            CHECK(mp_t2.prospected_count >= 1u && !mp_t2.base.exploratory_crosscuts.empty());
+
+            bool saw_imperfect_est = false;
+            bool saw_prospected_refined = false;
+            std::int64_t sum_cost_t0 = 0, sum_cost_t2 = 0;
+            for (std::size_t i = 0u; i < 18u; ++i) {
+                const auto& eb0 = mp_t0.estimated_blocks[i];
+                const auto& eb2 = mp_t2.estimated_blocks[i];
+                if (eb2.estimated_grade_ppm != eb2.true_grade_ppm) saw_imperfect_est = true;
+                if (eb2.prospected) {
+                    CHECK(eb2.refined_grade_ppm == eb2.true_grade_ppm);
+                    saw_prospected_refined = true;
+                }
+                const std::int64_t j_check = eb2.block.mineral_value - eb2.block.excavate_cost - eb2.block.hoist_cost -
+                                             eb2.block.shoring_cost - eb2.block.drainage_cost;
+                CHECK(eb2.block.net_profit_j == j_check && eb2.j_profit_q16 == j_check * 65'536LL);
+                CHECK(eb2.block.mined == (j_check > 0LL));
+                sum_cost_t0 += eb0.block.excavate_cost + eb0.block.hoist_cost + eb0.block.drainage_cost;
+                sum_cost_t2 += eb2.block.excavate_cost + eb2.block.hoist_cost + eb2.block.drainage_cost;
+            }
+            CHECK(saw_imperfect_est && saw_prospected_refined && sum_cost_t0 > sum_cost_t2);
+
+            for (std::size_t k = 1u; k < mp_t2.canonical_extraction_order.size(); ++k) {
+                const auto& a = mp_t2.estimated_blocks[mp_t2.canonical_extraction_order[k - 1u]];
+                const auto& b = mp_t2.estimated_blocks[mp_t2.canonical_extraction_order[k]];
+                CHECK(a.j_profit_q16 >= b.j_profit_q16);
+                if (a.j_profit_q16 == b.j_profit_q16) {
+                    const bool tie_ok =
+                        (a.block.center_mm.y > b.block.center_mm.y) ||
+                        (a.block.center_mm.y == b.block.center_mm.y &&
+                         (a.block.center_mm.x < b.block.center_mm.x ||
+                          (a.block.center_mm.x == b.block.center_mm.x && a.block.center_mm.z <= b.block.center_mm.z)));
+                    CHECK(tie_ok);
+                }
+            }
+        }
+
+        // 4.31(b) 10.3-R2: Grade-constrained 3D A* (<= 8% = 5243 Q16.16) around hazards + hoist/rails/soughs/brattices/
+        // shoring & historical abandonment transitions
+        {
+            const std::vector<AabbMm> hazards{AabbMm{Vec3Mm{20'000, 13'500, 14'500}, Vec3Mm{24'000, 16'000, 18'500}}};
+            const Vec3Mm a_start{16'384, 14'000, 16'384};
+            const Vec3Mm a_goal{26'400, 15'440, 16'384}; // +1,440 mm climb -> > 8% if straight, forces switchback
+            const auto path = route_mine_haulage_astar(a_start, a_goal, hazards);
+            CHECK(path.size() >= 3u && path.front() == a_start && path.back() == a_goal);
+            std::int32_t peak_grade = 0;
+            for (std::size_t si = 1u; si < path.size(); ++si) {
+                const std::int64_t dx = path[si].x - path[si - 1u].x;
+                const std::int64_t dz = path[si].z - path[si - 1u].z;
+                const std::int64_t h =
+                    static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz)));
+                if (h == 0LL) {
+                    CHECK(path[si].y == path[si - 1u].y);
+                } else {
+                    const std::int32_t g_q16 =
+                        static_cast<std::int32_t>((std::llabs(path[si].y - path[si - 1u].y) * 65'536LL) / h);
+                    CHECK(g_q16 <= 5'243);
+                    peak_grade = std::max(peak_grade, g_q16);
+                }
+            }
+            CHECK(peak_grade > 0);
+
+            bool saw_hoist = false, saw_sough = false, saw_brattice = false, saw_shoring = false, saw_abandoned = false;
+            for (int c = 0; c < 18; ++c) {
+                const WorldPosition cwp = *offset_world_position(
+                    WorldPosition{}, Vec3Mm{c * 32'768LL, -(4 + (c % 5)) * 32'768LL, c * 32'768LL});
+                const auto mp3 = plan_historical_mine_v3(gctx, ChunkCoord3D{c, -(4 + (c % 5)), c}, cwp,
+                                                         static_cast<std::uint8_t>(c % 3), 48'000u);
+                int prof = 0;
+                for (const auto& eb : mp3.estimated_blocks) {
+                    if (eb.block.mined) {
+                        ++prof;
+                        CHECK(eb.haulage_path_mm.size() >= 2u && eb.haulage_grade_q16 <= 5'243);
+                    }
+                }
+                CHECK(mp3.base.has_counterweight_hoist == (prof > 0 && mp3.base.hoist_shaft_stations.size() >= 2u));
+                if (mp3.base.has_counterweight_hoist) saw_hoist = true;
+                if (mp3.base.has_gravity_sough && !mp3.base.drainage_soughs.empty()) saw_sough = true;
+                if (mp3.base.has_ventilation_brattices && !mp3.base.brattice_positions_mm.empty()) saw_brattice = true;
+                if (mp3.base.has_oak_shoring) saw_shoring = true;
+                if (mp3.base.abandoned && mp3.base.has_abandoned_remains && !mp3.base.abandonment_reason.empty()) {
+                    saw_abandoned = true;
+                }
+            }
+            CHECK(saw_hoist && saw_sough && saw_brattice && saw_shoring && saw_abandoned);
+        }
+
+        // 4.31(c) 10.3-R1 / 10.3-R2 Runtime: DelverMine calls plan_historical_mine_v3, builds mesh, brakes minecart,
+        // & reduces standalone CH4 with active ventilation brattices
+        {
+            runtime::InfiniteWorldStreamer mine_st(seed128_from_u64(43100ull, 7ull), 0u);
+            ChunkCoord3D mc{};
+            std::shared_ptr<const runtime::ChunkPlan> mp_rt;
+            for (std::int64_t cy = -4; cy <= 0 && !mp_rt; ++cy) {
+                for (std::int64_t dz = -8; dz <= 8 && !mp_rt; ++dz) {
+                    for (std::int64_t dx = -8; dx <= 8 && !mp_rt; ++dx) {
+                        const auto cp = mine_st.ensure_plan(dx, cy, dz);
+                        if (cp && cp->archetype == runtime::ChunkArchetype::DelverMine && cp->has_mine_plan &&
+                            cp->mine_plan_v3.estimated_blocks.size() == 18u && cp->mine_plan.has_minecart_rails) {
+                            mc = ChunkCoord3D{dx, cy, dz};
+                            mp_rt = cp;
+                        }
+                    }
+                }
+            }
+            CHECK(mp_rt != nullptr && mp_rt->mine_plan_v3.prospected_count >= 1u);
+            if (mp_rt) {
+                float px = mp_rt->hub_lx, py = mp_rt->floor_ly + 1.0f, pz = mp_rt->hub_lz;
+                mine_st.teleport_to_chunk(mc.x, mc.y, mc.z, px, py, pz, false);
+                mine_st.flush_streaming();
+                const auto mesh = mine_st.build_chunk_mesh(mc.x, mc.y, mc.z, 0u);
+                CHECK(!mesh.vertices.empty() && !mesh.indices.empty());
+
+                Vec3Mm cart_pos{};
+                bool found_cart = false;
+                for (const auto& e : mine_st.snapshot_entities()) {
+                    if (e.active && e.home_chunk == mc && e.kind == runtime::InteractiveKind::Minecart) {
+                        cart_pos = e.pos_mm;
+                        found_cart = true;
+                        break;
+                    }
+                }
+                CHECK(found_cart);
+                if (found_cart) {
+                    const float cx_l = static_cast<float>(cart_pos.x - mc.x * kChunkExtentMm) * 0.001f;
+                    const float cy_l = static_cast<float>(cart_pos.y - mc.y * kChunkExtentMm) * 0.001f;
+                    const float cz_l = static_cast<float>(cart_pos.z - mc.z * kChunkExtentMm) * 0.001f;
+                    runtime::FpsControllerState pctrl{};
+                    const auto r_push =
+                        mine_st.try_interact(cx_l, cy_l + 0.9f, cz_l - 0.9f, 0.0f, -0.3f, 0.95f, &pctrl);
+                    CHECK(r_push.minecart_pushed);
+                    mine_st.step_living_entities(cx_l, cy_l + 0.9f, cz_l, pctrl, 0.2f);
+                    Vec3Mm rolled_pos{};
+                    for (const auto& e : mine_st.snapshot_entities()) {
+                        if (e.active && e.home_chunk == mc && e.kind == runtime::InteractiveKind::Minecart) {
+                            rolled_pos = e.pos_mm;
+                            break;
+                        }
+                    }
+                    CHECK(rolled_pos.z > cart_pos.z);
+
+                    // Engaging mechanical brake while moving stops & locks minecart
+                    const float r_x = static_cast<float>(rolled_pos.x - mc.x * kChunkExtentMm) * 0.001f;
+                    const float r_y = static_cast<float>(rolled_pos.y - mc.y * kChunkExtentMm) * 0.001f;
+                    const float r_z = static_cast<float>(rolled_pos.z - mc.z * kChunkExtentMm) * 0.001f;
+                    const auto r_brake = mine_st.try_interact(r_x, r_y + 0.9f, r_z - 0.9f, 0.0f, -0.3f, 0.95f, &pctrl);
+                    CHECK(!r_brake.minecart_pushed);
+                    mine_st.step_living_entities(r_x, r_y + 0.9f, r_z, pctrl, 0.25f);
+                    for (const auto& e : mine_st.snapshot_entities()) {
+                        if (e.active && e.home_chunk == mc && e.kind == runtime::InteractiveKind::Minecart) {
+                            CHECK(e.toggled && std::fabs(e.vz) < 1e-4f && e.pos_mm.z == rolled_pos.z);
+                            break;
+                        }
+                    }
+
+                    // Crouching on stationary braked minecart keeps mechanical brake locked
+                    pctrl.crouching = true;
+                    const auto r_cb = mine_st.try_interact(r_x, r_y + 0.9f, r_z - 0.9f, 0.0f, -0.3f, 0.95f, &pctrl);
+                    CHECK(!r_cb.minecart_pushed);
+                }
+            }
+
+            // Active brattices suppress Zone 1 standalone CH4 & boost ventilation airflow
+            std::shared_ptr<const runtime::ChunkPlan> vb_rt;
+            ChunkCoord3D vc{};
+            for (std::int64_t cy = -5; cy <= 0 && !vb_rt; ++cy) {
+                for (std::int64_t dz = -10; dz <= 10 && !vb_rt; ++dz) {
+                    for (std::int64_t dx = -10; dx <= 10 && !vb_rt; ++dx) {
+                        const auto cp = mine_st.ensure_plan(dx, cy, dz);
+                        if (cp && cp->archetype == runtime::ChunkArchetype::DelverMine && cp->has_mine_plan &&
+                            cp->mine_plan.has_ventilation_brattices && !cp->mine_plan.abandoned) {
+                            vc = ChunkCoord3D{dx, cy, dz};
+                            vb_rt = cp;
+                        }
+                    }
+                }
+            }
+            if (vb_rt) {
+                float vx = vb_rt->hub_lx, vy = vb_rt->floor_ly + 1.0f, vz = vb_rt->hub_lz;
+                mine_st.teleport_to_chunk(vc.x, vc.y, vc.z, vx, vy, vz, false);
+                mine_st.flush_streaming();
+                runtime::FpsControllerState env_ctrl{};
+                const auto lenv =
+                    mine_st.sample_local_environment(vb_rt->hub_lx, vb_rt->floor_ly + 1.4f, vb_rt->hub_lz, env_ctrl);
+                CHECK(lenv.ch4_pct <= (vb_rt->gas_hazard ? 1.4f : 0.7f));
+            }
+        }
+    }
 }
 
 } // namespace islwe::tests
