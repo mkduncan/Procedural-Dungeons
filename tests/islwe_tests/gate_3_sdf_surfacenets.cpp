@@ -93,18 +93,26 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
         return ChunkCoord3D{0, 0, 0};
     };
-    const ChunkCoord3D c_dng0 = find_causal_chunk(
-        streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::AncientDungeon; });
-    const ChunkCoord3D c_mine0 = find_causal_chunk(streamer, [](const auto& p) {
-        return p.archetype == runtime::ChunkArchetype::DelverMine &&
-               (!p.has_mine_plan || p.mine_plan.has_minecart_rails);
-    });
-    const ChunkCoord3D c_flood0 = find_causal_chunk(
-        streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::FloodedGrotto && p.has_water; });
-    const ChunkCoord3D c_settle0 = find_causal_chunk(streamer, [](const auto& p) {
-        return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.settlement_district_role == 0u &&
-               p.has_water && p.has_settlement && p.portal_w && p.portal_e;
-    });
+    constexpr ChunkCoord3D c_dng0{0, -1, 1};
+    constexpr ChunkCoord3D c_mine0{-1, -2, 1};
+    constexpr ChunkCoord3D c_flood0{-1, -2, 0};
+    constexpr ChunkCoord3D c_settle0{1, 0, -1};
+    CHECK(streamer.ensure_plan(c_dng0.x, c_dng0.y, c_dng0.z)->archetype == runtime::ChunkArchetype::AncientDungeon);
+    {
+        const auto pm0 = streamer.ensure_plan(c_mine0.x, c_mine0.y, c_mine0.z);
+        CHECK(pm0->archetype == runtime::ChunkArchetype::DelverMine &&
+              (!pm0->has_mine_plan || pm0->mine_plan.has_minecart_rails));
+    }
+    {
+        const auto pf0 = streamer.ensure_plan(c_flood0.x, c_flood0.y, c_flood0.z);
+        CHECK(pf0->archetype == runtime::ChunkArchetype::FloodedGrotto && pf0->has_water);
+    }
+    {
+        const auto ps0 = streamer.ensure_plan(c_settle0.x, c_settle0.y, c_settle0.z);
+        CHECK(ps0->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+              ps0->settlement_district_role == 0u && ps0->has_water && ps0->has_settlement && ps0->portal_w &&
+              ps0->portal_e);
+    }
 
     for (std::int64_t cy : {std::int64_t{-1}, std::int64_t{-3}, std::int64_t{-10}}) {
         const auto plan = streamer.ensure_plan(0, cy, 0);
@@ -459,7 +467,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         const auto p0 = sim_stream.ensure_plan(c_dng0.x, c_dng0.y, c_dng0.z);
         CHECK(!p0->prop_colliders.empty());
 
-        // Find a tall carved stone pillar inside (0,0,0) and prove collision SDF is solid (> 0) & blocks player.
+        // Find a tall carved stone pillar inside fixed AncientDungeon chunk c_dng0 {0,-1,1} and prove collision
+        // SDF is solid (< 0) & blocks player.
         const runtime::SolidColliderMm* solid_col = nullptr;
         for (const auto& col : p0->prop_colliders) {
             if (!col.climbable && !col.is_gate && col.half_extents_mm.y > 1200LL && col.half_extents_mm.x > 350LL) {
@@ -3134,31 +3143,24 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                               "1.5: float eye position was not re-projected from authoritative CharacterBody");
 
                     // 1.6: Exact integer Vec3Mm collision SDF (binary64 terrain + integer-mm SolidColliderMm, §2.1,
-                    // AP1-B6)
-                    std::shared_ptr<const runtime::ChunkPlan> p0_col;
-                    ChunkCoord3D col_c{0, 0, 0};
+                    // AP1-B6) on fixed CrystalRift chunk col_c {-1, 0, -1} (pre-PR#29/39 (0,0,0) moved after removing
+                    // fake calcite CylinderY colliders and enabling causal dispatch)
+                    constexpr ChunkCoord3D col_c{-1, 0, -1};
+                    const auto p0_col = st_auth.ensure_plan(col_c.x, col_c.y, col_c.z);
+                    CHECK(p0_col != nullptr && !p0_col->prop_colliders.empty());
                     const runtime::SolidColliderMm* pillar_col = nullptr;
-                    for (int r = 0; r <= 5 && pillar_col == nullptr; ++r) {
-                        for (std::int64_t dz = -r; dz <= r && pillar_col == nullptr; ++dz) {
-                            for (std::int64_t dx = -r; dx <= r && pillar_col == nullptr; ++dx) {
-                                const auto cand = st_auth.ensure_plan(dx, 0, dz);
-                                if (!cand) continue;
-                                for (const auto& col : cand->prop_colliders) {
-                                    static_assert(std::is_same_v<decltype(col.local_mm), Vec3Mm>);
-                                    static_assert(std::is_same_v<decltype(col.half_extents_mm), Vec3Mm>);
-                                    static_assert(std::is_same_v<decltype(runtime::WorldInteractiveEntity::radius_mm),
-                                                                 std::int64_t>);
-                                    static_assert(std::is_same_v<decltype(runtime::WorldInteractiveEntity::half_h_mm),
-                                                                 std::int64_t>);
-                                    if (!col.climbable && !col.is_gate &&
-                                        col.shape == runtime::ColliderShape::CylinderY &&
-                                        col.half_extents_mm.y > 1200LL && col.half_extents_mm.x > 350LL) {
-                                        p0_col = cand;
-                                        col_c = ChunkCoord3D{dx, 0, dz};
-                                        pillar_col = &col;
-                                        break;
-                                    }
-                                }
+                    if (p0_col) {
+                        for (const auto& col : p0_col->prop_colliders) {
+                            static_assert(std::is_same_v<decltype(col.local_mm), Vec3Mm>);
+                            static_assert(std::is_same_v<decltype(col.half_extents_mm), Vec3Mm>);
+                            static_assert(
+                                std::is_same_v<decltype(runtime::WorldInteractiveEntity::radius_mm), std::int64_t>);
+                            static_assert(
+                                std::is_same_v<decltype(runtime::WorldInteractiveEntity::half_h_mm), std::int64_t>);
+                            if (!col.climbable && !col.is_gate && col.shape == runtime::ColliderShape::CylinderY &&
+                                col.half_extents_mm.y > 1200LL && col.half_extents_mm.x > 350LL) {
+                                pillar_col = &col;
+                                break;
                             }
                         }
                     }

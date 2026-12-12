@@ -655,7 +655,8 @@ public:
     }
 
     // Evaluates global rock SDF at arbitrary global integer millimetre coordinate
-    [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm, std::uint16_t* mat_id_out = nullptr);
+    [[nodiscard]] float eval_world_sdf_global_mm(Vec3Mm global_mm, std::uint16_t* mat_id_out = nullptr,
+                                                 bool include_speleothems = true);
 
     // Evaluates rock SDF at origin-chunk-local coordinates (lx, ly, lz)
     [[nodiscard]] float eval_local_sdf(float lx_m, float ly_m, float lz_m);
