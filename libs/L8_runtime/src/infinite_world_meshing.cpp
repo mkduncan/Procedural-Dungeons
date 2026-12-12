@@ -124,6 +124,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         const detail::ChunkEvalAccelerator* accel{nullptr};
         const std::array<std::shared_ptr<const geometry::SparseChunkVolume>, 27>* nb_edits{nullptr};
         const ChunkPlan* self_plan{nullptr};
+        const geometry::SparseChunkVolume* self_cert{nullptr};
+        Vec3Mm origin_mm{};
         std::int64_t cx{0};
         std::int64_t cy{0};
         std::int64_t cz{0};
@@ -186,6 +188,52 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                             }
                         }
                     }
+                }
+            }
+            if (!c->any_edits && c->self_cert != nullptr && box_mm->min.x >= c->origin_mm.x &&
+                box_mm->min.y >= c->origin_mm.y && box_mm->min.z >= c->origin_mm.z &&
+                box_mm->max.x <= c->origin_mm.x + kChunkExtentMm && box_mm->max.y <= c->origin_mm.y + kChunkExtentMm &&
+                box_mm->max.z <= c->origin_mm.z + kChunkExtentMm) {
+                const int bx0 = std::clamp(static_cast<int>((box_mm->min.x - c->origin_mm.x) / kBrickExtentMm), 0,
+                                           kBricksPerChunkAxis - 1);
+                const int by0 = std::clamp(static_cast<int>((box_mm->min.y - c->origin_mm.y) / kBrickExtentMm), 0,
+                                           kBricksPerChunkAxis - 1);
+                const int bz0 = std::clamp(static_cast<int>((box_mm->min.z - c->origin_mm.z) / kBrickExtentMm), 0,
+                                           kBricksPerChunkAxis - 1);
+                const int bx1 =
+                    (box_mm->max.x <= c->origin_mm.x)
+                        ? bx0
+                        : std::clamp(static_cast<int>((box_mm->max.x - c->origin_mm.x - 1LL) / kBrickExtentMm), bx0,
+                                     kBricksPerChunkAxis - 1);
+                const int by1 =
+                    (box_mm->max.y <= c->origin_mm.y)
+                        ? by0
+                        : std::clamp(static_cast<int>((box_mm->max.y - c->origin_mm.y - 1LL) / kBrickExtentMm), by0,
+                                     kBricksPerChunkAxis - 1);
+                const int bz1 =
+                    (box_mm->max.z <= c->origin_mm.z)
+                        ? bz0
+                        : std::clamp(static_cast<int>((box_mm->max.z - c->origin_mm.z - 1LL) / kBrickExtentMm), bz0,
+                                     kBricksPerChunkAxis - 1);
+                bool all_solid = true;
+                bool all_void = true;
+                for (int bz = bz0; bz <= bz1 && (all_solid || all_void); ++bz) {
+                    for (int by = by0; by <= by1 && (all_solid || all_void); ++by) {
+                        for (int bx = bx0; bx <= bx1; ++bx) {
+                            const auto tag = c->self_cert->brick_tag(bx, by, bz);
+                            if (tag != geometry::BrickTag::ConstantSolid) all_solid = false;
+                            if (tag != geometry::BrickTag::ConstantVoid) all_void = false;
+                            if (!all_solid && !all_void) break;
+                        }
+                    }
+                }
+                if (all_solid) {
+                    *out_val = -16.384f;
+                    return true;
+                }
+                if (all_void) {
+                    *out_val = 16.384f;
+                    return true;
                 }
             }
             const auto [lo_mm, hi_mm] = c->accel->brick_interval_mm(*box_mm);
@@ -256,19 +304,22 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         }
     };
 
-    MeshingFieldCtx fctx{&accel, &nb_edits, self_plan.get(), cx, cy, cz, any_edits};
+    MeshingFieldCtx fctx{&accel, &nb_edits, self_plan.get(), nullptr, origin_mm, cx, cy, cz, any_edits};
     const geometry::SurfaceFieldRawFn raw_field_fn =
         any_edits ? &MeshingFieldCtx::eval_with_edits : &MeshingFieldCtx::eval_no_edits;
     auto field_fn = [&](Vec3Mm g_mm) -> float { return raw_field_fn(&fctx, g_mm); };
 
+    std::shared_ptr<const geometry::SparseChunkVolume> held_cert;
     if (lod == 0u) {
         auto cert = std::make_shared<geometry::SparseChunkVolume>();
-        cert->certify_bricks_interval([&](const AabbMm& local_box) {
+        cert->certify_bricks_interval_hierarchical([&](const AabbMm& local_box) {
             const AabbMm g_box{
                 Vec3Mm{origin_mm.x + local_box.min.x, origin_mm.y + local_box.min.y, origin_mm.z + local_box.min.z},
                 Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}};
             return accel.brick_interval_mm(g_box);
         });
+        held_cert = cert;
+        fctx.self_cert = cert.get();
         std::shared_ptr<const geometry::SparseChunkVolume> prev_cert;
         std::lock_guard<std::mutex> lk(cache_mtx_);
         auto& slot = certified_volumes_[self_c];
@@ -2380,7 +2431,7 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
     }
     if (!vol) {
         vol = std::make_shared<geometry::SparseChunkVolume>();
-        vol->certify_bricks_interval([&](const AabbMm& local_box) {
+        vol->certify_bricks_interval_hierarchical([&](const AabbMm& local_box) {
             return accel.brick_interval_mm(AabbMm{
                 Vec3Mm{origin_mm.x + local_box.min.x, origin_mm.y + local_box.min.y, origin_mm.z + local_box.min.z},
                 Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}});

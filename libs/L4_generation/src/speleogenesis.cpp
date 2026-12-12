@@ -999,6 +999,10 @@ namespace {
 
 [[nodiscard]] bool segs_cross_xz_exact(Vec3Mm a0, Vec3Mm a1, Vec3Mm b0, Vec3Mm b1, std::int64_t& ay_at_cross,
                                        std::int64_t& by_at_cross) noexcept {
+    if (std::max(a0.x, a1.x) <= std::min(b0.x, b1.x) || std::max(b0.x, b1.x) <= std::min(a0.x, a1.x) ||
+        std::max(a0.z, a1.z) <= std::min(b0.z, b1.z) || std::max(b0.z, b1.z) <= std::min(a0.z, a1.z)) {
+        return false;
+    }
     const int o1 = math::orient2d_mm(a0.x, a0.z, a1.x, a1.z, b0.x, b0.z);
     const int o2 = math::orient2d_mm(a0.x, a0.z, a1.x, a1.z, b1.x, b1.z);
     const int o3 = math::orient2d_mm(b0.x, b0.z, b1.x, b1.z, a0.x, a0.z);
@@ -1026,11 +1030,16 @@ template <typename NodePosFn, typename EdgeFn>
     VerticalMorphologyMetrics m{};
     if (node_count == 0u || edge_count == 0u) return m;
 
-    std::int64_t min_x = node_pos(0).x, max_x = min_x;
-    std::int64_t min_y = node_pos(0).y, max_y = min_y;
-    std::int64_t min_z = node_pos(0).z, max_z = min_z;
+    std::vector<Vec3Mm> pos(node_count);
+    for (std::size_t i = 0; i < node_count; ++i) {
+        pos[i] = node_pos(i);
+    }
+
+    std::int64_t min_x = pos[0].x, max_x = min_x;
+    std::int64_t min_y = pos[0].y, max_y = min_y;
+    std::int64_t min_z = pos[0].z, max_z = min_z;
     for (std::size_t i = 1; i < node_count; ++i) {
-        const Vec3Mm np = node_pos(i);
+        const Vec3Mm np = pos[i];
         min_x = std::min(min_x, np.x);
         max_x = std::max(max_x, np.x);
         min_y = std::min(min_y, np.y);
@@ -1046,7 +1055,7 @@ template <typename NodePosFn, typename EdgeFn>
     std::uint32_t band_mask = 0u;
     const std::int64_t span = std::max<std::int64_t>(1LL, max_y - min_y);
     for (std::size_t i = 0; i < node_count; ++i) {
-        const std::int64_t b = ((node_pos(i).y - min_y) * 8LL) / (span + 1LL);
+        const std::int64_t b = ((pos[i].y - min_y) * 8LL) / (span + 1LL);
         band_mask |= (1u << static_cast<unsigned>(std::clamp<std::int64_t>(b, 0LL, 7LL)));
     }
     std::uint16_t bands = 0u;
@@ -1063,14 +1072,16 @@ template <typename NodePosFn, typename EdgeFn>
         std::uint32_t v{};
         std::int32_t radius_mm{};
         bool is_shaft{};
+        std::int64_t min_y{};
+        std::int64_t max_y{};
     };
     std::vector<SimpleEdge> edges;
     edges.reserve(edge_count);
     for (std::size_t ei = 0; ei < edge_count; ++ei) {
         const auto ed = edge_at(ei);
-        edges.push_back(SimpleEdge{ed.u, ed.v, ed.radius_mm, ed.is_shaft});
-        const Vec3Mm pa = node_pos(ed.u);
-        const Vec3Mm pb = node_pos(ed.v);
+        const Vec3Mm pa = pos[ed.u];
+        const Vec3Mm pb = pos[ed.v];
+        edges.push_back(SimpleEdge{ed.u, ed.v, ed.radius_mm, ed.is_shaft, std::min(pa.y, pb.y), std::max(pa.y, pb.y)});
         const std::int64_t dx = pb.x - pa.x;
         const std::int64_t dy = pb.y - pa.y;
         const std::int64_t dz = pb.z - pa.z;
@@ -1095,35 +1106,34 @@ template <typename NodePosFn, typename EdgeFn>
         std::min<std::int64_t>(10'000'000LL, ((static_cast<std::int64_t>(shaft_count) * 1'000'000LL) << 16) /
                                                  std::max<std::int64_t>(1LL, sum_len)));
 
-    // Overpass overlap ratio R_overlap
+    // Overpass overlap ratio R_overlap (symmetric i < j check)
     std::size_t non_shaft_count = 0u;
     std::size_t overlap_count = 0u;
+    std::vector<std::uint8_t> has_overpass(edges.size(), 0u);
     for (std::size_t i = 0; i < edges.size(); ++i) {
         if (edges[i].is_shaft) continue;
         ++non_shaft_count;
-        const Vec3Mm a0 = node_pos(edges[i].u);
-        const Vec3Mm a1 = node_pos(edges[i].v);
-        bool has_overpass = false;
-        for (std::size_t j = 0; j < edges.size(); ++j) {
-            if (i == j || edges[j].is_shaft) continue;
+        const Vec3Mm a0 = pos[edges[i].u];
+        const Vec3Mm a1 = pos[edges[i].v];
+        for (std::size_t j = i + 1u; j < edges.size(); ++j) {
+            if (edges[j].is_shaft || (has_overpass[i] != 0u && has_overpass[j] != 0u)) continue;
             if (edges[i].u == edges[j].u || edges[i].u == edges[j].v || edges[i].v == edges[j].u ||
                 edges[i].v == edges[j].v)
                 continue;
-            const Vec3Mm b0 = node_pos(edges[j].u);
-            const Vec3Mm b1 = node_pos(edges[j].v);
+            const std::int64_t req = static_cast<std::int64_t>(edges[i].radius_mm) +
+                                     static_cast<std::int64_t>(edges[j].radius_mm) +
+                                     static_cast<std::int64_t>(profile.min_septum_mm);
+            if (std::max(edges[i].max_y - edges[j].min_y, edges[j].max_y - edges[i].min_y) < req) continue;
             std::int64_t ay = 0, by = 0;
-            if (segs_cross_xz_exact(a0, a1, b0, b1, ay, by)) {
+            if (segs_cross_xz_exact(a0, a1, pos[edges[j].u], pos[edges[j].v], ay, by)) {
                 const std::int64_t vsep = (ay > by) ? (ay - by) : (by - ay);
-                const std::int64_t req = static_cast<std::int64_t>(edges[i].radius_mm) +
-                                         static_cast<std::int64_t>(edges[j].radius_mm) +
-                                         static_cast<std::int64_t>(profile.min_septum_mm);
                 if (vsep >= req) {
-                    has_overpass = true;
-                    break;
+                    has_overpass[i] = 1u;
+                    has_overpass[j] = 1u;
                 }
             }
         }
-        if (has_overpass) ++overlap_count;
+        if (has_overpass[i] != 0u) ++overlap_count;
     }
     if (non_shaft_count > 0u) {
         m.stacked_overlap_ratio_q16 = static_cast<std::int32_t>((static_cast<std::int64_t>(overlap_count) << 16) /
@@ -1131,32 +1141,46 @@ template <typename NodePosFn, typename EdgeFn>
     }
 
     // Fundamental cycle-basis ratio R_vcycle (loop vertical span >= 8,000 mm)
-    std::vector<std::vector<std::pair<std::uint32_t, std::size_t>>> adj(node_count);
-    for (std::size_t ei = 0; ei < edges.size(); ++ei) {
-        if (edges[ei].u < node_count && edges[ei].v < node_count) {
-            adj[edges[ei].u].emplace_back(edges[ei].v, ei);
-            adj[edges[ei].v].emplace_back(edges[ei].u, ei);
+    std::vector<std::uint32_t> deg(node_count, 0u);
+    for (const auto& ed : edges) {
+        if (ed.u < node_count && ed.v < node_count) {
+            ++deg[ed.u];
+            ++deg[ed.v];
         }
     }
-    std::vector<bool> visited(node_count, false);
+    std::vector<std::uint32_t> off(node_count + 1u, 0u);
+    for (std::size_t i = 0; i < node_count; ++i) {
+        off[i + 1u] = off[i] + deg[i];
+    }
+    std::vector<std::pair<std::uint32_t, std::size_t>> flat_adj(off[node_count]);
+    std::vector<std::uint32_t> cur = off;
+    for (std::size_t ei = 0; ei < edges.size(); ++ei) {
+        const auto& ed = edges[ei];
+        if (ed.u < node_count && ed.v < node_count) {
+            flat_adj[cur[ed.u]++] = {ed.v, ei};
+            flat_adj[cur[ed.v]++] = {ed.u, ei};
+        }
+    }
+    std::vector<std::uint8_t> visited(node_count, 0u);
     std::vector<std::int32_t> parent(node_count, -1);
     std::vector<std::int32_t> depth(node_count, 0);
-    std::vector<bool> tree_edge(edges.size(), false);
+    std::vector<std::uint8_t> tree_edge(edges.size(), 0u);
     std::vector<std::uint32_t> q;
     q.reserve(node_count);
     for (std::uint32_t root = 0; root < static_cast<std::uint32_t>(node_count); ++root) {
-        if (visited[root]) continue;
-        visited[root] = true;
+        if (visited[root] != 0u) continue;
+        visited[root] = 1u;
         q.clear();
         q.push_back(root);
         for (std::size_t qi = 0; qi < q.size(); ++qi) {
             const std::uint32_t u = q[qi];
-            for (const auto& [v, ei] : adj[u]) {
-                if (!visited[v]) {
-                    visited[v] = true;
+            for (std::uint32_t ai = off[u]; ai < off[u + 1u]; ++ai) {
+                const auto [v, ei] = flat_adj[ai];
+                if (visited[v] == 0u) {
+                    visited[v] = 1u;
                     parent[v] = static_cast<std::int32_t>(u);
                     depth[v] = depth[u] + 1;
-                    tree_edge[ei] = true;
+                    tree_edge[ei] = 1u;
                     q.push_back(v);
                 }
             }
@@ -1165,27 +1189,27 @@ template <typename NodePosFn, typename EdgeFn>
     std::size_t total_cycles = 0u;
     std::size_t vert_cycles = 0u;
     for (std::size_t ei = 0; ei < edges.size(); ++ei) {
-        if (tree_edge[ei] || edges[ei].u == edges[ei].v) continue;
+        if (tree_edge[ei] != 0u || edges[ei].u == edges[ei].v) continue;
         ++total_cycles;
         std::uint32_t a = edges[ei].u;
         std::uint32_t b = edges[ei].v;
-        std::int64_t cy_min = std::min(node_pos(a).y, node_pos(b).y);
-        std::int64_t cy_max = std::max(node_pos(a).y, node_pos(b).y);
+        std::int64_t cy_min = std::min(pos[a].y, pos[b].y);
+        std::int64_t cy_max = std::max(pos[a].y, pos[b].y);
         while (depth[a] > depth[b] && parent[a] >= 0) {
             a = static_cast<std::uint32_t>(parent[a]);
-            cy_min = std::min(cy_min, node_pos(a).y);
-            cy_max = std::max(cy_max, node_pos(a).y);
+            cy_min = std::min(cy_min, pos[a].y);
+            cy_max = std::max(cy_max, pos[a].y);
         }
         while (depth[b] > depth[a] && parent[b] >= 0) {
             b = static_cast<std::uint32_t>(parent[b]);
-            cy_min = std::min(cy_min, node_pos(b).y);
-            cy_max = std::max(cy_max, node_pos(b).y);
+            cy_min = std::min(cy_min, pos[b].y);
+            cy_max = std::max(cy_max, pos[b].y);
         }
         while (a != b && parent[a] >= 0 && parent[b] >= 0) {
             a = static_cast<std::uint32_t>(parent[a]);
             b = static_cast<std::uint32_t>(parent[b]);
-            cy_min = std::min({cy_min, node_pos(a).y, node_pos(b).y});
-            cy_max = std::max({cy_max, node_pos(a).y, node_pos(b).y});
+            cy_min = std::min({cy_min, pos[a].y, pos[b].y});
+            cy_max = std::max({cy_max, pos[a].y, pos[b].y});
         }
         if ((cy_max - cy_min) >= 8'000LL) ++vert_cycles;
     }
@@ -1293,6 +1317,8 @@ Result<CaveSkeleton> generate_cave_skeleton_with_profile(const WorldKey& world_k
     for (std::uint16_t attempt = 0; attempt < tries; ++attempt) {
         CaveSkeleton sk{};
         sk.chunk = chunk;
+        sk.nodes.reserve(36u);
+        sk.edges.reserve(48u);
 
         std::array<std::uint8_t, 28> scope{};
         encode_i64_le(scope.data() + 0, chunk.x);
@@ -1431,12 +1457,19 @@ Result<CaveSkeleton> generate_cave_skeleton_with_profile(const WorldKey& world_k
             const std::int64_t ady = (dy < 0) ? -dy : dy;
 
             if (!is_shaft) {
+                const std::int64_t a_min_y = std::min(a.y, b.y);
+                const std::int64_t a_max_y = std::max(a.y, b.y);
                 for (const auto& prev : sk.edges) {
                     if (prev.from == u || prev.to == u || prev.from == v || prev.to == v) continue;
+                    const std::int64_t req =
+                        static_cast<std::int64_t>(e.radius_mm) + prev.radius_mm + profile.min_septum_mm;
+                    const Vec3Mm pa = sk.nodes[prev.from].pos_mm;
+                    const Vec3Mm pb = sk.nodes[prev.to].pos_mm;
+                    if (std::max(a_max_y - std::min(pa.y, pb.y), std::max(pa.y, pb.y) - a_min_y) < req) continue;
                     std::int64_t ay = 0, by = 0;
-                    if (segs_cross_xz_exact(a, b, sk.nodes[prev.from].pos_mm, sk.nodes[prev.to].pos_mm, ay, by)) {
+                    if (segs_cross_xz_exact(a, b, pa, pb, ay, by)) {
                         const std::int64_t vsep = (ay > by) ? (ay - by) : (by - ay);
-                        if (vsep >= static_cast<std::int64_t>(e.radius_mm) + prev.radius_mm + profile.min_septum_mm) {
+                        if (vsep >= req) {
                             e.grade_separated_overpass = true;
                             break;
                         }
