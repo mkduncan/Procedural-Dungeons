@@ -235,6 +235,96 @@ WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::
     return res ? *res : WorldPosition{};
 }
 
+namespace {
+
+struct GlobalRegionKey {
+    WorldKey wk{};
+    std::int32_t geothermal_bias_mK_per_m{0};
+    std::uint16_t karst_solubility_scale_u16{32'768u};
+    std::uint16_t ore_richness_u16{32'768u};
+    generation::speleogenesis::RegionCoord region{};
+    std::uint32_t profile_id{2u};
+    auto operator<=>(const GlobalRegionKey&) const noexcept = default;
+};
+
+struct GlobalRegionCache {
+    std::mutex mtx;
+    std::map<GlobalRegionKey, std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>> map;
+    std::vector<GlobalRegionKey> lru;
+};
+
+} // namespace
+
+std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
+InfiniteWorldStreamer::ensure_region_network(generation::speleogenesis::RegionCoord region,
+                                             std::uint32_t vertical_profile_id) {
+    static GlobalRegionCache g_reg_cache;
+
+    const std::pair<generation::speleogenesis::RegionCoord, std::uint32_t> local_key{region, vertical_profile_id};
+    {
+        std::lock_guard<std::mutex> lk(region_net_mtx_);
+        if (auto it = region_net_cache_.find(local_key); it != region_net_cache_.end()) {
+            return it->second;
+        }
+    }
+
+    const GlobalRegionKey gk{world_key_,
+                             geo_ctx_.geothermal_bias_mK_per_m,
+                             geo_ctx_.karst_solubility_scale_u16,
+                             geo_ctx_.ore_richness_u16,
+                             region,
+                             vertical_profile_id};
+    std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> shared_net;
+    {
+        std::lock_guard<std::mutex> glk(g_reg_cache.mtx);
+        if (auto git = g_reg_cache.map.find(gk); git != g_reg_cache.map.end()) {
+            shared_net = git->second;
+        }
+    }
+    if (!shared_net) {
+        auto built = generation::speleogenesis::generate_regional_cave_network(geo_ctx_, region, vertical_profile_id);
+        if (!built) return nullptr;
+        auto candidate = std::make_shared<const generation::speleogenesis::RegionCaveNetwork>(std::move(*built));
+        std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> retired;
+        {
+            std::lock_guard<std::mutex> glk(g_reg_cache.mtx);
+            if (auto git = g_reg_cache.map.find(gk); git != g_reg_cache.map.end()) {
+                shared_net = git->second;
+            } else {
+                shared_net = std::move(candidate);
+                g_reg_cache.map[gk] = shared_net;
+                g_reg_cache.lru.push_back(gk);
+                if (g_reg_cache.lru.size() > 32u) {
+                    const GlobalRegionKey vic = g_reg_cache.lru.front();
+                    g_reg_cache.lru.erase(g_reg_cache.lru.begin());
+                    if (auto vit = g_reg_cache.map.find(vic); vit != g_reg_cache.map.end()) {
+                        retired = std::move(vit->second);
+                        g_reg_cache.map.erase(vit);
+                    }
+                }
+            }
+        }
+    }
+
+    std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> local_retired;
+    {
+        std::lock_guard<std::mutex> lk(region_net_mtx_);
+        auto [it, inserted] = region_net_cache_.emplace(local_key, shared_net);
+        if (inserted) {
+            region_net_lru_.push_back(local_key);
+            if (region_net_lru_.size() > 16u) {
+                const auto vic = region_net_lru_.front();
+                region_net_lru_.erase(region_net_lru_.begin());
+                if (auto vit = region_net_cache_.find(vic); vit != region_net_cache_.end()) {
+                    local_retired = std::move(vit->second);
+                    region_net_cache_.erase(vit);
+                }
+            }
+        }
+        return it->second;
+    }
+}
+
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
@@ -459,8 +549,104 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->wind_vz = draft_z;
     plan->compass_deviation_deg = static_cast<float>(plan->geo.magnetic_deflection_mdeg) * 0.001f;
 
-    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+    if (plan->archetype != ChunkArchetype::AncientDungeon && plan->archetype != ChunkArchetype::DelverMine &&
         plan->archetype != ChunkArchetype::SubterraneanSettlement) {
+        using generation::speleogenesis::CaveProcess;
+        using generation::speleogenesis::RegionCoord;
+        constexpr std::int64_t kRegionsPerMacro = kRegionsPerMacroAxis;
+        constexpr std::int64_t kCellsPerRegion = kRegionExtentMm / kCellExtentMm;
+        constexpr std::int64_t kChunksPerRegion = kRegionExtentMm / kChunkExtentMm;
+        const RegionCoord parent_region{macro_shift_.x * kRegionsPerMacro + floor_div(cx, kChunksPerRegion),
+                                        macro_shift_.y * kRegionsPerMacro + floor_div(cy, kChunksPerRegion),
+                                        macro_shift_.z * kRegionsPerMacro + floor_div(cz, kChunksPerRegion)};
+        const WorldPosition reg_base_wp{
+            MacroCoord{floor_div(parent_region.x, kRegionsPerMacro), floor_div(parent_region.y, kRegionsPerMacro),
+                       floor_div(parent_region.z, kRegionsPerMacro)},
+            CellCoord{static_cast<std::int32_t>(floor_mod(parent_region.x, kRegionsPerMacro) * kCellsPerRegion),
+                      static_cast<std::int32_t>(floor_mod(parent_region.y, kRegionsPerMacro) * kCellsPerRegion),
+                      static_cast<std::int32_t>(floor_mod(parent_region.z, kRegionsPerMacro) * kCellsPerRegion)},
+            LocalMillimeters{0, 0, 0}};
+        const auto reg_center_res = offset_world_position(
+            reg_base_wp, Vec3Mm{kRegionExtentMm / 2LL, kRegionExtentMm / 2LL, kRegionExtentMm / 2LL});
+        const WorldPosition reg_center_wp = reg_center_res ? *reg_center_res : reg_base_wp;
+        const auto rgeo = generation::geology::sample_geology(geo_ctx_, reg_center_wp, false);
+        const auto rcave = generation::speleogenesis::sample_cave(geo_ctx_, reg_center_wp, rgeo);
+        std::uint32_t reg_profile = 2u;
+        if (rgeo.regime == generation::geology::DepthRegime::AbyssalUltramafic || rgeo.fault.in_damage_zone) {
+            reg_profile = 3u;
+        } else if (rcave.process == CaveProcess::HypogeneSulfuric || rcave.process == CaveProcess::EvaporiteGeode) {
+            reg_profile = 5u;
+        } else if (rgeo.rock_id == 3u || rgeo.rock_id == 4u || rgeo.rock_id == 5u) {
+            reg_profile = 1u;
+        } else if (rgeo.ore.present) {
+            reg_profile = 4u;
+        }
+        plan->region_profile_id = reg_profile;
+        if (const auto reg_net = ensure_region_network(parent_region, reg_profile)) {
+            const std::int64_t ch_x0 = cx * kChunkExtentMm, ch_x1 = (cx + 1) * kChunkExtentMm;
+            const std::int64_t ch_y0 = cy * kChunkExtentMm, ch_y1 = (cy + 1) * kChunkExtentMm;
+            const std::int64_t ch_z0 = cz * kChunkExtentMm, ch_z1 = (cz + 1) * kChunkExtentMm;
+            for (const auto& mc : reg_net->mega_caverns) {
+                const std::int64_t rel_mx = mc.center.macro.x - macro_shift_.x;
+                const std::int64_t rel_my = mc.center.macro.y - macro_shift_.y;
+                const std::int64_t rel_mz = mc.center.macro.z - macro_shift_.z;
+                if (std::llabs(rel_mx) > 4LL || std::llabs(rel_my) > 4LL || std::llabs(rel_mz) > 4LL) continue;
+                const Vec3Mm mc_rel_mm{
+                    rel_mx * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.x) * kCellExtentMm +
+                        mc.center.local_mm.x,
+                    rel_my * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.y) * kCellExtentMm +
+                        mc.center.local_mm.y,
+                    rel_mz * kMacroExtentMm + static_cast<std::int64_t>(mc.center.cell.z) * kCellExtentMm +
+                        mc.center.local_mm.z};
+                const std::int64_t rx = mc.span_x_mm / 2LL;
+                const std::int64_t ry = mc.vault_height_mm / 2LL;
+                const std::int64_t rz = mc.span_z_mm / 2LL;
+                constexpr std::int64_t kMargin = 16'000LL;
+                if (mc_rel_mm.x + rx + kMargin >= ch_x0 && mc_rel_mm.x - rx - kMargin <= ch_x1 &&
+                    mc_rel_mm.y + ry + kMargin >= ch_y0 && mc_rel_mm.y - ry - kMargin <= ch_y1 &&
+                    mc_rel_mm.z + rz + kMargin >= ch_z0 && mc_rel_mm.z - rz - kMargin <= ch_z1) {
+                    plan->in_mega_cavern = true;
+                    plan->mega_vault.active = true;
+                    plan->mega_vault.center_mm = mc_rel_mm;
+                    plan->mega_vault.rx_mm = rx;
+                    plan->mega_vault.ry_mm = ry;
+                    plan->mega_vault.rz_mm = rz;
+                    plan->mega_vault.floor_y_mm = mc_rel_mm.y - ry + 6'000LL;
+                    plan->mega_vault.ceiling_y_mm = mc_rel_mm.y + ry;
+                    std::int64_t shift_y_mm = 0;
+                    plan->mega_vault.lake_level_mm = checked_mul(macro_shift_.y, kMacroExtentMm, &shift_y_mm)
+                                                         ? (mc.lake_level_mm - shift_y_mm)
+                                                         : (mc_rel_mm.y - ry + 4'500LL);
+                    plan->mega_vault.waterfall_drop_mm = mc.waterfall_drop_mm;
+                    plan->mega_vault.arch_safety_factor_q16 = mc.arch_safety_factor_q16;
+                    plan->mega_vault.has_internal_watershed = mc.has_internal_watershed;
+                    if (mc.has_internal_watershed && plan->mega_vault.lake_level_mm >= ch_y0 - 4'000LL &&
+                        plan->mega_vault.lake_level_mm <= ch_y1) {
+                        plan->has_water = true;
+                        plan->water_ly = std::clamp(static_cast<float>(plan->mega_vault.lake_level_mm - ch_y0) * 0.001f,
+                                                    0.5f, 31.5f);
+                    }
+                    break;
+                }
+            }
+            if (plan->archetype == ChunkArchetype::NaturalCavern && !plan->in_mega_cavern) {
+                const std::int64_t landmark_thresh =
+                    static_cast<std::int64_t>(reg_net->pacing.landmark_content_density_q16);
+                const std::int64_t roll_q16 =
+                    (static_cast<std::int64_t>(keyed_u24(world_key_, macro_shift_, cx, cy, cz, 610u)) * 65'536LL) /
+                    16'777'215LL;
+                if (roll_q16 >= landmark_thresh) {
+                    plan->is_quiet_transit = true;
+                    plan->hub_rx *= 0.80f;
+                    plan->hub_ry *= 0.85f;
+                    plan->hub_rz *= 0.80f;
+                }
+            }
+        }
+    }
+
+    if (plan->archetype != ChunkArchetype::AncientDungeon &&
+        plan->archetype != ChunkArchetype::SubterraneanSettlement && !plan->is_quiet_transit) {
         for (std::uint32_t li = 0; li < 2u; ++li) {
             const float ang = keyed_unit(world_key_, macro_shift_, cx, cy, cz, 20u + li) * 2.0f * kPiF;
             const float dist = 5.5f + keyed_unit(world_key_, macro_shift_, cx, cy, cz, 30u + li) * 3.5f;

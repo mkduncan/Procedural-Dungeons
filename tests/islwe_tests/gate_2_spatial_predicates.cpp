@@ -254,6 +254,48 @@ void gate_2_spatial_and_predicates() {
         std::reverse(pts_rot.begin(), pts_rot.begin() + 10);
         CHECK(extract_id_tets(pts_rot, math::delaunay_tetrahedralize_3d(pts_rot)) == sig0);
     }
+
+    // 7. Binary64 filter boundary (+/- 5e13 mm), near-degenerate fallback, & sign agreement with exact Int256/Int512
+    {
+        constexpr std::int64_t kMaxF = 50'000'000'000'000LL;
+        const std::array<std::int64_t, 3> offs{std::int64_t{0}, kMaxF - std::int64_t{10'000}, kMaxF + std::int64_t{1}};
+        for (const std::int64_t off : offs) {
+            const Vec3Mm p0{off, off, off};
+            const Vec3Mm p1{off + 10'000, off, off};
+            const Vec3Mm p2{off, off + 10'000, off};
+            const Vec3Mm p3{off, off, off + 10'000};
+            const Vec3Mm pe_in{off + 2'500, off + 2'500, off + 2'500};
+            const Vec3Mm pe_out{off + 25'000, off + 25'000, off + 25'000};
+            const Vec3Mm pe_on{off + 10'000, off + 10'000, off + 10'000};
+
+            CHECK(math::orient3d_mm(p0, p1, p2, p3) == 1);
+            CHECK(math::orient3d_mm(p1, p0, p2, p3) == -1);
+            CHECK(math::orient3d_mm(p0, p1, p2, pe_in) == 1);
+            CHECK(math::orient3d_mm(p0, p1, p2, Vec3Mm{off + 3'000, off + 4'000, off}) == 0);
+            CHECK(math::insphere_mm(p0, p1, p2, p3, pe_in) == 1);
+            CHECK(math::insphere_mm(p0, p1, p2, p3, pe_out) == -1);
+            CHECK(math::insphere_mm(p0, p1, p2, p3, pe_on) == 0);
+        }
+
+        // Near-degenerate configurations where |det| << 1e-10 * perm force exact Int256 / Int512 fallback
+        constexpr std::int64_t kHuge = 10'000'000'000'000LL; // 1e13 mm
+        const Vec3Mm na{0, 0, 0};
+        const Vec3Mm nb{kHuge, 0, 0};
+        const Vec3Mm nc{kHuge, 1, 0};
+        const Vec3Mm nd{0, 0, kHuge};
+        CHECK(math::orient3d_mm(na, nb, nc, nd) == 1);
+        CHECK(math::orient3d_mm(nb, na, nc, nd) == -1);
+        CHECK(math::orient3d_mm(na, nb, nc, Vec3Mm{0, 0, 0}) == 0);
+
+        const Vec3Mm sa{0, 0, 0};
+        const Vec3Mm sb{1'000'000LL, 0, 0};
+        const Vec3Mm sc{0, 1'000'000LL, 0};
+        const Vec3Mm sd{0, 0, 1'000'000LL};
+        const Vec3Mm se_on{1'000'000LL, 1'000'000LL, 1'000'000LL};
+        CHECK(math::insphere_mm(sa, sb, sc, sd, se_on) == 0);
+        CHECK(math::insphere_mm(sa, sb, sc, sd, Vec3Mm{999'999LL, 1'000'000LL, 1'000'000LL}) == 1);
+        CHECK(math::insphere_mm(sa, sb, sc, sd, Vec3Mm{1'000'001LL, 1'000'000LL, 1'000'000LL}) == -1);
+    }
 }
 
 } // namespace islwe::tests

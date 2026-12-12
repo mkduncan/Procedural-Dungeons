@@ -431,6 +431,30 @@ struct ChunkEvalAccelerator {
         geometry::SdfGraph::NodeId root{geometry::SdfGraph::kInvalidNode};
         std::uint16_t mat_id{0};
     };
+    struct TaggedMegaVault {
+        MegaCavernVaultSpec spec{};
+        std::uint16_t mat_id{0};
+    };
+
+    [[nodiscard]] static double eval_mega_cavern_vault_m_d(const MegaCavernVaultSpec& mv, Vec3Mm p_mm) noexcept {
+        if (!mv.active) return -16.384;
+        const double cx = static_cast<double>(mv.center_mm.x) * 0.001;
+        const double cy = static_cast<double>(mv.center_mm.y) * 0.001;
+        const double cz = static_cast<double>(mv.center_mm.z) * 0.001;
+        const double px = static_cast<double>(p_mm.x) * 0.001;
+        const double py = static_cast<double>(p_mm.y) * 0.001;
+        const double pz = static_cast<double>(p_mm.z) * 0.001;
+        const double rx = std::max(1.0, static_cast<double>(mv.rx_mm) * 0.001);
+        const double ry = std::max(1.0, static_cast<double>(mv.ry_mm) * 0.001);
+        const double rz = std::max(1.0, static_cast<double>(mv.rz_mm) * 0.001);
+        const double min_r = std::min({rx, ry, rz});
+        const double ux = (px - cx) / rx, uy = (py - cy) / ry, uz = (pz - cz) / rz;
+        const double k0 = std::sqrt(ux * ux + uy * uy + uz * uz);
+        const double d_vault = -(k0 - 1.0) * min_r;
+        const double d_floor = py - static_cast<double>(mv.floor_y_mm) * 0.001;
+        const double d_ceil = static_cast<double>(mv.ceiling_y_mm) * 0.001 - py;
+        return std::min({d_vault, d_floor, d_ceil});
+    }
 
     WorldKey world_key_{};
     MacroCoord macro_shift_{};
@@ -440,6 +464,7 @@ struct ChunkEvalAccelerator {
     std::vector<TaggedCapsule> all_ramps;
     std::vector<TaggedCapsule> shafts;
     std::vector<TaggedCsg> csgs;
+    std::vector<TaggedMegaVault> mega_vaults;
     std::vector<TaggedCapsule> speleothems;
     std::vector<std::shared_ptr<const ChunkPlan>> held_plans;
     bool uniform_mat{true};
@@ -1078,6 +1103,7 @@ struct ChunkEvalAccelerator {
         all_ramps.clear();
         shafts.clear();
         csgs.clear();
+        mega_vaults.clear();
         speleothems.clear();
         held_plans.clear();
         use_grid_masks_ = false;
@@ -1138,6 +1164,13 @@ struct ChunkEvalAccelerator {
                 if (csg_g.intersects(domain_mm)) {
                     csgs.push_back(TaggedCsg{orig_mm, csg_g, nb->csg_graph.get(), nb->csg_root, nb->primary_mat_id});
                 }
+            }
+            if (nb->mega_vault.active) {
+                const bool dup =
+                    std::any_of(mega_vaults.begin(), mega_vaults.end(), [&](const TaggedMegaVault& existing) {
+                        return existing.spec.center_mm == nb->mega_vault.center_mm;
+                    });
+                if (!dup) mega_vaults.push_back(TaggedMegaVault{nb->mega_vault, nb->primary_mat_id});
             }
             for (const auto& sp : nb->solid_speleothems) {
                 const AabbMm sp_g = local_aabb_to_global_mm(nb->coord, sp.bounds);
@@ -1402,6 +1435,15 @@ struct ChunkEvalAccelerator {
         }
 
         for (const auto& nb : neighbors) {
+            if (!nb || !nb->mega_vault.active) continue;
+            const double d_mv = eval_mega_cavern_vault_m_d(nb->mega_vault, p_mm);
+            if (d_mv > d_world) {
+                d_world = d_mv;
+                best_mat = nb->primary_mat_id;
+            }
+        }
+
+        for (const auto& nb : neighbors) {
             if (!nb || nb->solid_speleothems.empty()) continue;
             const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
                                 p_mm.z - nb->coord.z * kChunkExtentMm};
@@ -1650,6 +1692,13 @@ struct ChunkEvalAccelerator {
         }
         for (std::uint32_t m = cm.csgs; m != 0u; m &= (m - 1u)) {
             eval_csg_item(csgs[static_cast<std::size_t>(std::countr_zero(m))]);
+        }
+        for (const auto& mv : mega_vaults) {
+            const double d_mv = eval_mega_cavern_vault_m_d(mv.spec, p_mm);
+            if (d_mv > d_world) {
+                d_world = d_mv;
+                best_mat = mv.mat_id;
+            }
         }
         for (std::uint64_t m = cm.speleothems; m != 0ull; m &= (m - 1ull)) {
             eval_speleothem_item(speleothems[static_cast<std::size_t>(std::countr_zero(m))]);
@@ -1978,6 +2027,13 @@ struct ChunkEvalAccelerator {
             eval_shaft_item(ts);
         for (const auto& tc : csgs)
             eval_csg_item(tc);
+        for (const auto& mv : mega_vaults) {
+            const double d_mv = eval_mega_cavern_vault_m_d(mv.spec, p_mm);
+            if (d_mv > d_world) {
+                d_world = d_mv;
+                best_mat = mv.mat_id;
+            }
+        }
         for (const auto& sp : speleothems)
             eval_speleothem_item(sp);
 
@@ -2210,6 +2266,14 @@ struct ChunkEvalAccelerator {
             const double lb_mid = static_cast<double>(tc.graph->lower_bound_mm(tc.root, rel_mid)) * 0.001;
             const double csg_hi = -lb_mid + lip * R_m;
             d_hi = std::max(d_hi, csg_hi);
+        }
+        for (const auto& mv : mega_vaults) {
+            any_prim = true;
+            const double mv_mid = eval_mega_cavern_vault_m_d(mv.spec, mid_mm);
+            d_hi = std::max(d_hi, mv_mid + R_m);
+            if (mv_mid - R_m > 0.0) {
+                d_lo = std::max(d_lo, mv_mid - R_m);
+            }
         }
         for (std::size_t i = 0; i < speleothems.size(); ++i) {
             if (!check_mask_sp(i) || !speleothems[i].global_bounds_mm.intersects(box_mm)) continue;

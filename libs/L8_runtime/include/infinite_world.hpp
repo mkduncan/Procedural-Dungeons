@@ -291,6 +291,20 @@ struct ChalkBlazeMark {
     std::string symbol_tag{"ARROW_N"};
 };
 
+struct MegaCavernVaultSpec {
+    bool active{false};
+    Vec3Mm center_mm{};
+    std::int64_t rx_mm{0};
+    std::int64_t ry_mm{0};
+    std::int64_t rz_mm{0};
+    std::int64_t floor_y_mm{0};
+    std::int64_t ceiling_y_mm{0};
+    std::int64_t lake_level_mm{0};
+    std::int32_t waterfall_drop_mm{0};
+    std::int32_t arch_safety_factor_q16{98'304};
+    bool has_internal_watershed{false};
+};
+
 struct ChunkPlan {
     ChunkCoord3D coord{};
     MacroCoord macro_shift{};
@@ -332,6 +346,10 @@ struct ChunkPlan {
     generation::constructed::MinePlan mine_plan{};
     bool has_cave_skeleton{false};
     generation::speleogenesis::CaveSkeleton cave_skeleton{};
+    bool in_mega_cavern{false};
+    bool is_quiet_transit{false};
+    std::uint32_t region_profile_id{2u};
+    MegaCavernVaultSpec mega_vault{};
     std::shared_ptr<geometry::SdfGraph> csg_graph;
     std::uint32_t csg_root{geometry::SdfGraph::kInvalidNode};
     AabbMm csg_bounds_mm{};
@@ -833,6 +851,8 @@ public:
 
     [[nodiscard]] const Seed128& master_seed() const noexcept { return master_seed_; }
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
+    [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
+    ensure_region_network(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id = 2u);
 
 private:
     struct ExploredNavNode {
@@ -935,6 +955,12 @@ private:
 
     world::World* attached_world_{nullptr};
     std::function<void(const simulation::RecordedCommand&)> world_command_sink_{};
+
+    mutable std::mutex region_net_mtx_;
+    std::map<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>,
+             std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>>
+        region_net_cache_;
+    std::vector<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>> region_net_lru_;
 
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;

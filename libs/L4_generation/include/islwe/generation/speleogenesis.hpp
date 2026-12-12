@@ -214,6 +214,22 @@ struct NWayEncounterResult {
 inline constexpr std::int64_t kDistrictExtentMm = 524'288LL; // 2^19 mm (16 chunks per axis)
 inline constexpr std::int64_t kRegionExtentMm = 4'194'304LL; // 2^22 mm (128 chunks per axis = 4.194304 km)
 inline constexpr std::int64_t kChunksPerRegionAxis = 128LL;  // kRegionExtentMm / kChunkExtentMm
+inline constexpr std::int64_t kRegionalPoissonRMinMm = 420'000LL;
+inline constexpr std::int64_t kRegionalPoissonCellMm = (kRegionalPoissonRMinMm * 37'837LL) / 65'536LL; // r / sqrt(3)
+inline constexpr std::int64_t kRegionalPoissonHaloMm = 2LL * kRegionalPoissonRMinMm;
+inline constexpr std::uint32_t kRegionalBridsonK = 30u;
+
+struct ConduitCostInputs {
+    std::int64_t length_mm{1};
+    std::int64_t dy_mm{0}; // Positive = uphill (dst.y - src.y)
+    std::int64_t solubility_u16{32'768};
+    std::int64_t permeability_u16{32'768};
+    std::int64_t joint_misalign_q16{8'192};
+    bool aquiclude_barrier{false};
+};
+
+[[nodiscard]] std::int64_t compute_regional_conduit_cost_q16(const ConduitCostInputs& in) noexcept;
+[[nodiscard]] std::int32_t size_conduit_radius_mm(std::int64_t flow_q_mL_s) noexcept;
 
 struct RegionCoord {
     std::int64_t x{}, y{}, z{};
@@ -245,6 +261,9 @@ struct RegionalCaveNode {
     bool is_infiltration_source{false};
     bool is_spring_or_sump{false};
     std::uint8_t vertical_band{0};
+    std::uint8_t rock_id{2};
+    bool is_halo_anchor{false};
+    bool is_landmark{false};
 };
 
 struct RegionalCaveEdge {
@@ -295,6 +314,11 @@ struct RegionCaveNetwork {
     std::vector<EncounterResolution> encounter_resolutions;
     NegativeSpaceMetrics pacing{};
     VerticalMorphologyMetrics morphology{};
+    std::int64_t bridson_r_min_mm{kRegionalPoissonRMinMm};
+    std::int64_t bridson_cell_mm{kRegionalPoissonCellMm};
+    std::int64_t bridson_halo_mm{kRegionalPoissonHaloMm};
+    std::size_t halo_anchor_count{0};
+    std::size_t delaunay_tet_count{0};
 };
 
 struct ConnectivityGraphView {
