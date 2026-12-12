@@ -703,7 +703,8 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         } else if (self_plan->archetype == ChunkArchetype::SubterraneanSettlement) {
             if (self_plan->settlement_district_role == 0u) {
                 append_settlement_districts(out.vertices, out.indices, cx_l, loc_fl, cz_l, lod,
-                                            self_plan->settlement.hydraulics.has_inverted_u_siphon);
+                                            self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon,
+                                            self_plan->city_plan_v3.hydraulics.has_undershot_waterwheel);
                 if (lod == 0 && !subject_templates_[kTplSurveyTransit].verts.empty()) {
                     const auto& tpl_tr = subject_templates_[kTplSurveyTransit];
                     append_transformed_template(out.vertices, out.indices, tpl_tr.verts, tpl_tr.indices, cx_l + 4.15f,
@@ -725,14 +726,29 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                                 cx_l + 2.4f, loc_fl, cz_l - 6.2f, 0.6f, 0.0f, 1.0f);
                     record_template_instance(kTplDamagedLimestone, &out.template_mask);
                 }
-            } else if (self_plan->settlement_district_role == 2u &&
-                       (!self_plan->city_plan_v3.districts.empty() || !self_plan->settlement.plots.empty())) {
-                // Procedurally planned terraced settlement built directly from CityPlanV3 / SettlementPlan (§10.3)
-                if (self_plan->settlement.hydraulics.has_arched_bridge) {
-                    const float bdx = static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.x) / 65536.0f;
-                    const float bdz = static_cast<float>(self_plan->settlement.hydraulics.bridge_dir_q16.z) / 65536.0f;
+            } else if (self_plan->settlement_district_role == 2u && !self_plan->city_plan_v3.districts.empty()) {
+                // Procedurally planned terraced settlement built directly from CityPlanV3 (§10.3)
+                if (self_plan->city_plan_v3.hydraulics.has_arched_bridge) {
+                    const float bdx =
+                        static_cast<float>(self_plan->city_plan_v3.hydraulics.bridge_dir_q16.x) / 65536.0f;
+                    const float bdz =
+                        static_cast<float>(self_plan->city_plan_v3.hydraulics.bridge_dir_q16.z) / 65536.0f;
                     append_parabolic_arched_bridge(out.vertices, out.indices, cx_l, loc_fl, cz_l, 3.55f, 1.70f, 0.56f,
                                                    lod, bdx, bdz);
+                }
+                if (self_plan->city_plan_v3.hydraulics.has_undershot_waterwheel &&
+                    !near_drop_shaft(cx_l + 5.8f, cz_l + 0.90f, 1.4f)) {
+                    for (float sx : {-0.76f, 0.76f}) {
+                        append_box_mesh(out.vertices, out.indices, cx_l + 5.8f + sx, loc_fl - 0.10f, cz_l + 0.90f,
+                                        0.20f, 1.35f, 0.42f, 1u, 0.58f, 0.54f, 0.48f, 0.52f, lod);
+                    }
+                }
+                if (self_plan->city_plan_v3.hydraulics.has_sluice_gate &&
+                    !near_drop_shaft(cx_l + 3.6f, cz_l - 4.2f, 1.2f)) {
+                    for (float sx : {-0.52f, 0.52f}) {
+                        append_box_mesh(out.vertices, out.indices, cx_l + 3.6f + sx, loc_fl + 0.52f, cz_l - 4.2f, 0.16f,
+                                        0.62f, 0.46f, 1u, 0.56f, 0.52f, 0.46f, 0.36f, lod);
+                    }
                 }
                 const std::int64_t ox_g =
                     (cx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
@@ -740,35 +756,18 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     (cy + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
                 const std::int64_t oz_g =
                     (cz + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis)) * kChunkExtentMm;
-                if (!self_plan->city_plan_v3.districts.empty()) {
-                    for (const auto& d : self_plan->city_plan_v3.districts) {
-                        const std::int64_t mid_x_mm = (d.bounds.min.x + d.bounds.max.x) / 2;
-                        const std::int64_t mid_z_mm = (d.bounds.min.z + d.bounds.max.z) / 2;
-                        const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
-                        const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
-                        const float py =
-                            std::clamp(static_cast<float>(d.bounds.min.y - oy_g) * 0.001f, loc_fl, loc_fl + 3.2f);
-                        const float hx = static_cast<float>(d.bounds.max.x - d.bounds.min.x) * 0.0005f;
-                        const float hz = static_cast<float>(d.bounds.max.z - d.bounds.min.z) * 0.0005f;
-                        if (!near_drop_shaft(px, pz, 1.8f)) {
-                            append_city_district_structure(out.vertices, out.indices, d.kind, px, py, loc_fl, pz, hx,
-                                                           hz, self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon,
-                                                           lod);
-                        }
-                    }
-                } else {
-                    for (const auto& pl : self_plan->settlement.plots) {
-                        const std::int64_t mid_x_mm = (pl.bounds.min.x + pl.bounds.max.x) / 2;
-                        const std::int64_t mid_z_mm = (pl.bounds.min.z + pl.bounds.max.z) / 2;
-                        const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
-                        const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
-                        const float hx = static_cast<float>(pl.bounds.max.x - pl.bounds.min.x) * 0.0005f;
-                        const float hz = static_cast<float>(pl.bounds.max.z - pl.bounds.min.z) * 0.0005f;
-                        if (!near_drop_shaft(px, pz, 1.8f)) {
-                            append_settlement_plot_structure(out.vertices, out.indices, pl.kind, px, loc_fl, pz, hx, hz,
-                                                             self_plan->settlement.hydraulics.has_inverted_u_siphon,
-                                                             lod);
-                        }
+                for (const auto& d : self_plan->city_plan_v3.districts) {
+                    const std::int64_t mid_x_mm = (d.bounds.min.x + d.bounds.max.x) / 2;
+                    const std::int64_t mid_z_mm = (d.bounds.min.z + d.bounds.max.z) / 2;
+                    const float px = std::clamp(static_cast<float>(mid_x_mm - ox_g) * 0.001f, 4.5f, 28.2f);
+                    const float pz = std::clamp(static_cast<float>(mid_z_mm - oz_g) * 0.001f, 4.5f, 28.2f);
+                    const float py =
+                        std::clamp(static_cast<float>(d.bounds.min.y - oy_g) * 0.001f, loc_fl, loc_fl + 3.2f);
+                    const float hx = static_cast<float>(d.bounds.max.x - d.bounds.min.x) * 0.0005f;
+                    const float hz = static_cast<float>(d.bounds.max.z - d.bounds.min.z) * 0.0005f;
+                    if (!near_drop_shaft(px, pz, 1.8f)) {
+                        append_city_district_structure(out.vertices, out.indices, d.kind, px, py, loc_fl, pz, hx, hz,
+                                                       self_plan->city_plan_v3.hydraulics.has_inverted_u_siphon, lod);
                     }
                 }
             } else {

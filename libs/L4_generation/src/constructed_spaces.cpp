@@ -817,90 +817,6 @@ HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D 
     return h;
 }
 
-SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm origin_mm,
-                               world::CultureId culture, world::SpatialAnchorChannel& anchors, bool has_river,
-                               std::int32_t river_width_mm, Vec3Mm river_dir_q16) {
-    SettlementPlan sp{};
-    sp.culture = culture;
-    std::array<std::uint8_t, 24> scope{};
-    encode_i64_le(scope.data() + 0, chunk.x);
-    encode_i64_le(scope.data() + 8, chunk.y);
-    encode_i64_le(scope.data() + 16, chunk.z);
-    sp.hold_id = derive_stable_id(world_key, "ISLWE/HOLD/ID", scope, 0u);
-    auto st = derive_philox_stream(world_key, "ISLWE/HOLD/NAME", scope, 0u);
-    const auto w = philox4x32_10(st.counter, st.key);
-    increment_philox_counter(st.counter);
-
-    // Derive settlement hold name directly from canonical kReferenceCultures profile (§11.4, AP4-A9)
-    const auto& cprof = world::culture_profile(culture);
-    sp.name = std::string(cprof.hold_names[w[0] % cprof.hold_names.size()]);
-
-    // Bridge crosses perpendicular to actual river channel tangent
-    const Vec3Mm bridge_dir_q16{-river_dir_q16.z, 0, river_dir_q16.x};
-    sp.hydraulics = plan_hydraulic_works(world_key, chunk, has_river, river_width_mm, river_dir_q16, bridge_dir_q16);
-
-    static constexpr std::array<SettlementPlotKind, 7> kAllPlots = {
-        SettlementPlotKind::CommonsHall,     SettlementPlotKind::HydraulicForge, SettlementPlotKind::MushroomTerrace,
-        SettlementPlotKind::Cistern,         SettlementPlotKind::WatchBastion,   SettlementPlotKind::LiftHeadframe,
-        SettlementPlotKind::DeepObservatory,
-    };
-    // Characteristic footprints (width_x, height_y, depth_z in mm) for each district kind
-    static constexpr std::array<std::array<std::int64_t, 3>, 7> kPlotSizes = {{
-        {5'200LL, 4'800LL, 4'800LL}, // CommonsHall
-        {4'600LL, 4'600LL, 4'200LL}, // HydraulicForge
-        {4'800LL, 3'600LL, 4'400LL}, // MushroomTerrace
-        {4'000LL, 4'200LL, 4'000LL}, // Cistern
-        {3'800LL, 5'200LL, 3'800LL}, // WatchBastion
-        {4'200LL, 6'400LL, 4'200LL}, // LiftHeadframe
-        {3'600LL, 4'800LL, 3'600LL}, // DeepObservatory
-    }};
-
-    // Organic walk-graph plot growth anchored from central water/ore hub (NOT a fixed 4x2 grid, §10.3, AP3-C2)
-    std::vector<Vec3Mm> frontier;
-    frontier.push_back(Vec3Mm{origin_mm.x + 16'384LL, origin_mm.y + 10'600LL, origin_mm.z + 16'384LL});
-
-    static constexpr std::array<std::pair<std::int64_t, std::int64_t>, 8> kWalkDirs = {
-        {{-1, -1}, {1, 1}, {-1, 1}, {1, -1}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-
-    for (std::size_t i = 0; i < kAllPlots.size(); ++i) {
-        const auto pw = philox4x32_10(st.counter, st.key);
-        increment_philox_counter(st.counter);
-        const auto& sz = kPlotSizes[i];
-        const StableId pid = derive_stable_id(world_key, "ISLWE/HOLD/PLOT", scope, static_cast<std::uint32_t>(i));
-
-        // Walk outward along G_walk candidate spokes from existing settlement nodes until non-overlapping AabbMm fits
-        bool placed = false;
-        const std::size_t start_dir = pw[0] % kWalkDirs.size();
-        for (int ring = 0; ring < 6 && !placed; ++ring) {
-            const std::int64_t step_mm =
-                5'600LL + static_cast<std::int64_t>(ring) * 2'600LL + static_cast<std::int64_t>(pw[1] % 1'400u);
-            for (std::size_t d = 0; d < kWalkDirs.size() && !placed; ++d) {
-                const auto [dx, dz] = kWalkDirs[(start_dir + d) % kWalkDirs.size()];
-                const Vec3Mm anchor_pt = frontier[(pw[2] + static_cast<std::uint32_t>(d)) % frontier.size()];
-                std::int64_t cx = anchor_pt.x + dx * step_mm;
-                std::int64_t cz = anchor_pt.z + dz * step_mm;
-                // Keep HydraulicForge & Cistern near the river canal corridor when a river is present
-                if (has_river && (kAllPlots[i] == SettlementPlotKind::HydraulicForge ||
-                                  kAllPlots[i] == SettlementPlotKind::Cistern)) {
-                    const std::int64_t river_z = origin_mm.z + 16'384LL;
-                    cz = river_z + ((kAllPlots[i] == SettlementPlotKind::HydraulicForge) ? 4'200LL : -4'600LL) +
-                         static_cast<std::int64_t>((pw[3] % 1'200u)) - 600LL;
-                }
-                const std::int64_t cy = origin_mm.y + 10'600LL;
-                const AabbMm box{Vec3Mm{cx - sz[0] / 2, cy, cz - sz[2] / 2},
-                                 Vec3Mm{cx + sz[0] / 2, cy + sz[1], cz + sz[2] / 2}};
-                world::SpatialAnchor anc{pid, "settlement", box, 100u};
-                if (anchors.try_reserve(anc)) {
-                    sp.plots.push_back(SettlementPlot{pid, kAllPlots[i], box});
-                    frontier.push_back(Vec3Mm{cx, cy, cz});
-                    placed = true;
-                }
-            }
-        }
-    }
-    return sp;
-}
-
 std::vector<Vec3Mm> route_mine_haulage_astar(Vec3Mm start_mm, Vec3Mm goal_mm,
                                              const std::vector<AabbMm>& hazard_boxes_mm) {
     if (start_mm == goal_mm) {
@@ -1420,6 +1336,15 @@ namespace {
 
 } // namespace
 
+void sort_settlement_candidates(std::vector<SettlementGrowthCandidate>& scored) {
+    std::sort(scored.begin(), scored.end(), [](const SettlementGrowthCandidate& a, const SettlementGrowthCandidate& b) {
+        if (a.utility_q16 != b.utility_q16) return a.utility_q16 > b.utility_q16;
+        if (a.candidate_id != b.candidate_id) return a.candidate_id < b.candidate_id;
+        if (a.epoch_idx != b.epoch_idx) return a.epoch_idx < b.epoch_idx;
+        return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
+    });
+}
+
 CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, ChunkCoord3D chunk, Vec3Mm origin_mm,
                                   world::CultureId culture, world::SpatialAnchorChannel& anchors, std::uint32_t epochs,
                                   bool has_river, std::int32_t river_width_mm, Vec3Mm river_dir_q16,
@@ -1588,9 +1513,9 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
     };
 
     // 3. Sequential epochal growth: ONE deterministic utility-driven district action per epoch
-    // Canonical tie-break: (utility_q16 DESC, candidate_id ASC, kind ASC, epoch_idx ASC)
+    // Canonical tie-break (§16.6 ALG-SETTLEMENT-GROWTH-v3): (utility_q16 DESC, candidate_id ASC, epoch_idx ASC)
     const auto& motifs = builtin_motif_catalog();
-    const std::uint32_t num_epochs = std::max<std::uint32_t>(8u, epochs);
+    const std::uint32_t num_epochs = std::max<std::uint32_t>(1u, epochs);
     std::array<std::uint32_t, 8> built_counts{};
 
     auto score_pair = [&](CityDistrictKind kind, Vec3Mm cand_pt, const AabbMm& box) -> std::int32_t {
@@ -1610,9 +1535,9 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
         } else {
             if (kind == CityDistrictKind::MushroomFarms || kind == CityDistrictKind::ResidentialTerraces ||
                 kind == CityDistrictKind::CommonsHall) {
-                util += 6'000;
+                util += 8'000;
             } else if (kind == CityDistrictKind::CisternWaterworks || kind == CityDistrictKind::MarketQuay) {
-                util -= 6'000;
+                util -= 26'000;
             }
         }
         if (kind == CityDistrictKind::ResidentialTerraces || kind == CityDistrictKind::WatchBastion) {
@@ -1624,44 +1549,25 @@ CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, C
             util += 6'000;
         }
         const auto kind_idx = static_cast<std::size_t>(kind) % 8u;
-        util -= 14'000 * static_cast<std::int32_t>(built_counts[kind_idx]);
+        util -= 44'000 * static_cast<std::int32_t>(built_counts[kind_idx]);
         return util;
     };
 
     for (std::uint32_t ep = 0u; ep < num_epochs; ++ep) {
-        bool any_unbuilt = false;
-        for (const std::uint32_t c : built_counts) {
-            if (c == 0u) {
-                any_unbuilt = true;
-                break;
-            }
-        }
-
-        struct ScoredOption {
-            std::int32_t utility_q16{};
-            std::uint32_t candidate_id{};
-            CityDistrictKind kind{CityDistrictKind::CommonsHall};
-            AabbMm box{};
-        };
-        std::vector<ScoredOption> scored;
+        std::vector<SettlementGrowthCandidate> scored;
         scored.reserve(candidates.size() * 8u);
 
         for (std::uint8_t k = 0u; k < 8u; ++k) {
-            if (any_unbuilt && built_counts[k] > 0u) continue;
             const auto kind = static_cast<CityDistrictKind>(k);
             const auto sz = district_footprint_mm(kind);
             for (std::uint32_t ci = 0u; ci < static_cast<std::uint32_t>(candidates.size()); ++ci) {
                 const AabbMm box = build_box_in_env(candidates[ci], sz);
                 const std::int32_t util = score_pair(kind, candidates[ci], box);
-                scored.push_back(ScoredOption{util, ci, kind, box});
+                scored.push_back(SettlementGrowthCandidate{util, ci, ep, kind, box});
             }
         }
 
-        std::sort(scored.begin(), scored.end(), [](const ScoredOption& a, const ScoredOption& b) {
-            if (a.utility_q16 != b.utility_q16) return a.utility_q16 > b.utility_q16;
-            if (a.candidate_id != b.candidate_id) return a.candidate_id < b.candidate_id;
-            return static_cast<std::uint8_t>(a.kind) < static_cast<std::uint8_t>(b.kind);
-        });
+        sort_settlement_candidates(scored);
 
         bool built = false;
         const StableId pid = derive_stable_id(world_key, "ISLWE/SETTLEMENT/PLOT", scope, ep);

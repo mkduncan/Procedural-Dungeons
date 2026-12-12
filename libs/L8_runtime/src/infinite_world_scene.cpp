@@ -379,10 +379,11 @@ void InfiniteWorldStreamer::build_render_scene(
                                     0.0f, 1.25f, 0.88f, 0.32f, 0.24f, anc_rod);
             record_template_instance(kTplXpbdBanner, &scene_tpl_mask);
         }
-        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary Settlement Hold
+        // Live Rotating Undershot Cavern Waterwheel & Oscillating Hydraulic Trip-Hammer in Primary/V3 Settlement Hold
         // (§10.3).
-        if (plan->archetype == ChunkArchetype::SubterraneanSettlement && plan->settlement_district_role == 0u &&
-            sc.r <= 1) {
+        if (plan->archetype == ChunkArchetype::SubterraneanSettlement &&
+            (plan->settlement_district_role == 0u || plan->settlement_district_role == 2u) && plan->has_settlement &&
+            plan->city_plan_v3.hydraulics.has_undershot_waterwheel && sc.r <= 1) {
             const float hc_x = ch_ox + plan->hub_lx;
             const float hc_z = ch_oz + plan->hub_lz;
             const float fl_y = ch_oy + plan->floor_ly;

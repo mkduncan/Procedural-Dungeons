@@ -861,7 +861,7 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         runtime::InfiniteWorldStreamer set_vis(seed, 0u);
         const ChunkCoord3D c_set = find_chunk_by(set_vis, [](const auto& p) {
             return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water && p.has_settlement &&
-                   p.settlement.hydraulics.has_arched_bridge;
+                   p.city_plan_v3.hydraulics.has_arched_bridge;
         });
         float sx = 16.384f, sy = 12.4f, sz = 16.384f;
         set_vis.teleport_to_chunk(c_set.x, c_set.y, c_set.z, sx, sy, sz, true);

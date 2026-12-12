@@ -589,17 +589,20 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         smith.yaw = -1.2f;
         entities_.push_back(smith);
 
-        WorldInteractiveEntity sluice{};
-        sluice.id = StableId{0xC200ull, id_base + 62u};
-        sluice.home_chunk = c;
-        sluice.kind = InteractiveKind::SluiceWheel;
-        sluice.name = "Settlement Mill-Race & Siphon Sluice Capstan";
-        sluice.speech_or_lore =
-            "Regulates river weir head feeding the Undershot Waterwheel and Inverted-U Cistern Siphon.";
-        sluice.pos_mm = sluice.base_mm = chunk_local_f_to_mm(c, plan.hub_lx + 3.6f, plan.floor_ly, plan.hub_lz - 4.2f);
-        sluice.radius_mm = 450;
-        sluice.half_h_mm = 650;
-        entities_.push_back(sluice);
+        if (!plan.has_settlement || plan.city_plan_v3.hydraulics.has_sluice_gate) {
+            WorldInteractiveEntity sluice{};
+            sluice.id = StableId{0xC200ull, id_base + 62u};
+            sluice.home_chunk = c;
+            sluice.kind = InteractiveKind::SluiceWheel;
+            sluice.name = "Settlement Mill-Race & Siphon Sluice Capstan";
+            sluice.speech_or_lore =
+                "Regulates river weir head feeding the Undershot Waterwheel and Inverted-U Cistern Siphon.";
+            sluice.pos_mm = sluice.base_mm =
+                chunk_local_f_to_mm(c, plan.hub_lx + 3.6f, plan.floor_ly, plan.hub_lz - 4.2f);
+            sluice.radius_mm = 450;
+            sluice.half_h_mm = 650;
+            entities_.push_back(sluice);
+        }
 
         WorldInteractiveEntity ingot{};
         ingot.id = StableId{0xD100ull, id_base + 63u};

@@ -1337,12 +1337,12 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // 3.16 SubterraneanSettlement Architectural Districts, Non-Degeneracy & Parabolic Bridge Walkability (§10.3)
         const auto p_settle = st1.ensure_plan(c_settle0.x, c_settle0.y, c_settle0.z);
         CHECK(p_settle->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
-        CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());
-        CHECK(p_settle->settlement.hydraulics.has_arched_bridge);
-        CHECK(p_settle->settlement.hydraulics.bridge_perpendicular_to_river);
-        CHECK(p_settle->settlement.hydraulics.bridge_approach_clearance_mm >= 3200);
-        CHECK(p_settle->settlement.hydraulics.has_inverted_u_siphon);
-        CHECK(p_settle->settlement.hydraulics.has_undershot_waterwheel);
+        CHECK(p_settle->has_settlement && !p_settle->city_plan_v3.districts.empty());
+        CHECK(p_settle->city_plan_v3.hydraulics.has_arched_bridge);
+        CHECK(p_settle->city_plan_v3.hydraulics.bridge_perpendicular_to_river);
+        CHECK(p_settle->city_plan_v3.hydraulics.bridge_approach_clearance_mm >= 3200);
+        CHECK(p_settle->city_plan_v3.hydraulics.has_inverted_u_siphon);
+        CHECK(p_settle->city_plan_v3.hydraulics.has_undershot_waterwheel);
 
         const auto m_settle = st1.build_chunk_mesh(c_settle0.x, c_settle0.y, c_settle0.z, 0u);
         CHECK(!m_settle.vertices.empty() && !m_settle.water_vertices.empty());
@@ -1393,7 +1393,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(p_mine->has_mine_plan && !p_mine->mine_plan_v3.base.blocks.empty());
         const ChunkCoord3D c_annex{c_settle0.x + 1, c_settle0.y, c_settle0.z};
         const auto p_annex = st1.ensure_plan(c_annex.x, c_annex.y, c_annex.z);
-        CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());
+        CHECK(p_settle->has_settlement && !p_settle->city_plan_v3.districts.empty());
         CHECK(p_settle->settlement_district_role == 0u && p_settle->portal_e);
         CHECK(p_annex->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
         CHECK(p_annex->settlement_district_role == 1u && p_annex->portal_w && p_annex->has_settlement);
@@ -1875,8 +1875,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const ChunkCoord3D cs = find_causal_chunk(
                     ss, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement; });
                 const auto ps = ss.ensure_plan(cs.x, cs.y, cs.z);
-                CHECK_MSG(ps->settlement.hydraulics.has_inverted_u_siphon &&
-                              ps->settlement.hydraulics.bridge_perpendicular_to_river,
+                CHECK_MSG(ps->city_plan_v3.hydraulics.has_inverted_u_siphon &&
+                              ps->city_plan_v3.hydraulics.bridge_perpendicular_to_river,
                           "Seed-independent settlement hydraulics failed on seed " + std::to_string(sv));
             }
 
@@ -3209,8 +3209,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                   "1.6: far-chunk eval_collision_sdf_mm lost terrain binary64 precision");
                     }
 
-                    // 1.11: Settlement chunk sync populates all 7 non-overlapping plot anchors in World::A
-                    // (idempotently)
+                    // 1.11: Settlement chunk sync populates all 8 non-overlapping CityPlanV3 district anchors in
+                    // World::A (idempotently)
                     auto rules_set = config::resolve_rule_stack("determinism_reference", seed);
                     CHECK(rules_set.has_value());
                     world::World w_set = world::World::create(seed, *rules_set);
@@ -3219,10 +3219,10 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                     st_auth.sync_chunk_to_world(w_set, c_settle0); // Idempotent second call
                     std::vector<world::SpatialAnchor> set_anchors;
                     for (const auto& a : w_set.A.anchors) {
-                        if (a.kind == "settlement") set_anchors.push_back(a);
+                        if (a.kind == "settlement_v3") set_anchors.push_back(a);
                     }
-                    CHECK_MSG(set_anchors.size() == 7u,
-                              "1.11: expected 7 settlement plot anchors reserved in World::A, got " +
+                    CHECK_MSG(set_anchors.size() == 8u,
+                              "1.11: expected 8 settlement_v3 district anchors reserved in World::A, got " +
                                   std::to_string(set_anchors.size()));
                     bool anchors_overlap = false;
                     for (std::size_t i = 0; i < set_anchors.size(); ++i) {

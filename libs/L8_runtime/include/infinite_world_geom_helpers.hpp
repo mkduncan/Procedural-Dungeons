@@ -1162,7 +1162,7 @@ inline void append_undershot_waterwheel_dynamic(std::vector<render::GpuPresentat
 // WatchBastion & DeepObservatory (§10.3)
 inline void append_settlement_districts(std::vector<render::GpuPresentationVertex>& verts,
                                         std::vector<std::uint32_t>& idx, float cx_l, float floor_y, float cz_l,
-                                        std::uint8_t lod, bool build_siphon = true) {
+                                        std::uint8_t lod, bool build_siphon = true, bool build_waterwheel = true) {
     // 1. Central Parabolic Arched Stone Bridge perpendicular across E-W river canal
     append_parabolic_arched_bridge(verts, idx, cx_l, floor_y, cz_l, 3.55f, 1.70f, 0.56f, lod);
 
@@ -1192,9 +1192,11 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
         const float fx = cx_l + 5.8f, fz = cz_l + 3.8f;
         const float wz = cz_l + 0.90f;
         // Twin mill-race stone bearing piers flanking the Undershot Waterwheel
-        for (float sx : {-0.76f, 0.76f}) {
-            append_box_mesh(verts, idx, fx + sx, floor_y - 0.10f, wz, 0.20f, 1.35f, 0.42f, 1u, 0.58f, 0.54f, 0.48f,
-                            0.52f, lod);
+        if (build_waterwheel) {
+            for (float sx : {-0.76f, 0.76f}) {
+                append_box_mesh(verts, idx, fx + sx, floor_y - 0.10f, wz, 0.20f, 1.35f, 0.42f, 1u, 0.58f, 0.54f, 0.48f,
+                                0.52f, lod);
+            }
         }
         // Forge plinth, glowing coal furnace hood & chimney stack, and anvil block
         append_box_mesh(verts, idx, fx, floor_y + 0.12f, fz, 1.95f, 0.18f, 1.75f, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
@@ -1275,83 +1277,6 @@ inline void append_settlement_districts(std::vector<render::GpuPresentationVerte
     }
 }
 
-// Per-Plot Settlement Structure Builder driven directly by SettlementPlan::plots (AP3-D3)
-inline void append_settlement_plot_structure(std::vector<render::GpuPresentationVertex>& verts,
-                                             std::vector<std::uint32_t>& idx,
-                                             generation::constructed::SettlementPlotKind kind, float cx, float floor_y,
-                                             float cz, float hx, float hz, bool build_siphon, std::uint8_t lod) {
-    const float ux = std::clamp(hx * 0.72f, 1.1f, 2.4f);
-    const float uz = std::clamp(hz * 0.72f, 1.1f, 2.4f);
-    switch (kind) {
-    case generation::constructed::SettlementPlotKind::CommonsHall:
-        append_box_mesh(verts, idx, cx, floor_y + 0.14f, cz, ux, 0.18f, uz, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
-        for (float sx : {-ux * 0.78f, ux * 0.78f}) {
-            for (float sz : {-uz * 0.78f, uz * 0.78f}) {
-                append_box_mesh(verts, idx, cx + sx, floor_y + 1.45f, cz + sz, 0.24f, 1.30f, 0.24f, 1u, 0.66f, 0.62f,
-                                0.54f, 0.18f, lod);
-            }
-        }
-        append_box_mesh(verts, idx, cx, floor_y + 2.85f, cz, ux * 1.05f, 0.16f, uz * 1.05f, 1u, 0.54f, 0.50f, 0.45f,
-                        0.24f, lod);
-        if (lod == 0) append_brazier(verts, idx, cx, floor_y + 0.32f, cz, true);
-        break;
-    case generation::constructed::SettlementPlotKind::HydraulicForge:
-        append_box_mesh(verts, idx, cx, floor_y + 0.12f, cz, ux, 0.16f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
-        append_box_mesh(verts, idx, cx + ux * 0.42f, floor_y + 1.15f, cz, 0.60f, 1.05f, 0.55f, 1u, 0.46f, 0.42f, 0.38f,
-                        0.18f, lod);
-        append_box_mesh(verts, idx, cx + ux * 0.22f, floor_y + 0.92f, cz, 0.32f, 0.14f, 0.32f, 6u, 2.10f, 0.80f, 0.22f,
-                        0.75f, lod);
-        append_box_mesh(verts, idx, cx - ux * 0.25f, floor_y + 0.65f, cz, 0.24f, 0.26f, 0.38f, 3u, 0.52f, 0.54f, 0.58f,
-                        0.12f, lod);
-        break;
-    case generation::constructed::SettlementPlotKind::MushroomTerrace:
-        for (int tier = 0; tier < 3; ++tier) {
-            const float ft = static_cast<float>(tier);
-            append_box_mesh(verts, idx, cx, floor_y + 0.14f + ft * 0.24f, cz - uz * 0.5f + ft * (uz * 0.5f),
-                            ux * (1.0f - ft * 0.1f), 0.16f + ft * 0.10f, uz * 0.28f, 1u, 0.56f, 0.53f, 0.46f, 0.42f,
-                            lod);
-            if (lod == 0)
-                append_biolum_mushroom_cluster(verts, idx, cx, floor_y + 0.30f + ft * 0.34f,
-                                               cz - uz * 0.5f + ft * (uz * 0.5f));
-        }
-        break;
-    case generation::constructed::SettlementPlotKind::Cistern:
-        append_box_mesh(verts, idx, cx, floor_y + 0.42f, cz - uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f,
-                        0.48f, lod);
-        append_box_mesh(verts, idx, cx, floor_y + 0.42f, cz + uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f,
-                        0.48f, lod);
-        append_box_mesh(verts, idx, cx, floor_y + 0.30f, cz, ux * 0.80f, 0.32f, uz * 0.68f, 7u, 0.14f, 0.40f, 0.48f,
-                        0.92f, lod);
-        if (build_siphon) {
-            append_box_mesh(verts, idx, cx, floor_y + 2.65f, cz, 0.16f, 0.16f, uz * 0.90f, 3u, 0.48f, 0.50f, 0.54f,
-                            0.32f, lod);
-        }
-        break;
-    case generation::constructed::SettlementPlotKind::WatchBastion:
-        append_box_mesh(verts, idx, cx, floor_y + 0.72f, cz, ux * 0.82f, 0.76f, uz * 0.82f, 1u, 0.62f, 0.58f, 0.50f,
-                        0.20f, lod);
-        for (float sx : {-ux * 0.66f, ux * 0.66f}) {
-            for (float sz : {-uz * 0.66f, uz * 0.66f}) {
-                append_box_mesh(verts, idx, cx + sx, floor_y + 1.70f, cz + sz, 0.22f, 0.26f, 0.22f, 1u, 0.66f, 0.61f,
-                                0.53f, 0.18f, lod);
-            }
-        }
-        break;
-    case generation::constructed::SettlementPlotKind::LiftHeadframe:
-        for (float sx : {-ux * 0.55f, ux * 0.55f}) {
-            append_box_mesh(verts, idx, cx + sx, floor_y + 1.85f, cz, 0.18f, 1.90f, 0.18f, 2u, 0.46f, 0.32f, 0.21f,
-                            0.25f, lod);
-        }
-        append_box_mesh(verts, idx, cx, floor_y + 3.65f, cz, ux * 0.75f, 0.18f, 0.22f, 3u, 0.48f, 0.50f, 0.54f, 0.18f,
-                        lod);
-        break;
-    case generation::constructed::SettlementPlotKind::DeepObservatory:
-        append_octagonal_stepped_dais(verts, idx, cx, floor_y, cz, lod);
-        append_box_mesh(verts, idx, cx, floor_y + 0.92f, cz, 0.24f, 0.36f, 0.24f, 3u, 0.78f, 0.64f, 0.30f, 0.14f, lod);
-        break;
-    }
-}
-
 // Grounded 3D Terraced CityDistrictPlot Realization (ALG-SETTLEMENT-GROWTH-v3, §10.3).
 inline void append_city_district_structure(std::vector<render::GpuPresentationVertex>& verts,
                                            std::vector<std::uint32_t>& idx,
@@ -1367,7 +1292,6 @@ inline void append_city_district_structure(std::vector<render::GpuPresentationVe
                         uz * 1.14f, 1u, 0.42f, 0.40f, 0.37f, 0.25f, lod);
     }
     using CK = generation::constructed::CityDistrictKind;
-    using SP = generation::constructed::SettlementPlotKind;
     switch (kind) {
     case CK::ResidentialTerraces:
         // Stepped two-tier ashlar dwelling with parapet & warm ember lintel
@@ -1400,22 +1324,65 @@ inline void append_city_district_structure(std::vector<render::GpuPresentationVe
         if (lod == 0) append_brazier(verts, idx, cx, py + 0.26f, cz - uz * 0.20f, true);
         break;
     case CK::CommonsHall:
-        append_settlement_plot_structure(verts, idx, SP::CommonsHall, cx, py, cz, hx, hz, build_siphon, lod);
+        append_box_mesh(verts, idx, cx, py + 0.14f, cz, ux, 0.18f, uz, 1u, 0.64f, 0.60f, 0.52f, 0.22f, lod);
+        for (float sx : {-ux * 0.78f, ux * 0.78f}) {
+            for (float sz : {-uz * 0.78f, uz * 0.78f}) {
+                append_box_mesh(verts, idx, cx + sx, py + 1.45f, cz + sz, 0.24f, 1.30f, 0.24f, 1u, 0.66f, 0.62f, 0.54f,
+                                0.18f, lod);
+            }
+        }
+        append_box_mesh(verts, idx, cx, py + 2.85f, cz, ux * 1.05f, 0.16f, uz * 1.05f, 1u, 0.54f, 0.50f, 0.45f, 0.24f,
+                        lod);
+        if (lod == 0) append_brazier(verts, idx, cx, py + 0.32f, cz, true);
         break;
     case CK::HydraulicForge:
-        append_settlement_plot_structure(verts, idx, SP::HydraulicForge, cx, py, cz, hx, hz, build_siphon, lod);
+        append_box_mesh(verts, idx, cx, py + 0.12f, cz, ux, 0.16f, uz, 1u, 0.56f, 0.52f, 0.46f, 0.22f, lod);
+        append_box_mesh(verts, idx, cx + ux * 0.42f, py + 1.15f, cz, 0.60f, 1.05f, 0.55f, 1u, 0.46f, 0.42f, 0.38f,
+                        0.18f, lod);
+        append_box_mesh(verts, idx, cx + ux * 0.22f, py + 0.92f, cz, 0.32f, 0.14f, 0.32f, 6u, 2.10f, 0.80f, 0.22f,
+                        0.75f, lod);
+        append_box_mesh(verts, idx, cx - ux * 0.25f, py + 0.65f, cz, 0.24f, 0.26f, 0.38f, 3u, 0.52f, 0.54f, 0.58f,
+                        0.12f, lod);
         break;
     case CK::MushroomFarms:
-        append_settlement_plot_structure(verts, idx, SP::MushroomTerrace, cx, py, cz, hx, hz, build_siphon, lod);
+        for (int tier = 0; tier < 3; ++tier) {
+            const float ft = static_cast<float>(tier);
+            append_box_mesh(verts, idx, cx, py + 0.14f + ft * 0.24f, cz - uz * 0.5f + ft * (uz * 0.5f),
+                            ux * (1.0f - ft * 0.1f), 0.16f + ft * 0.10f, uz * 0.28f, 1u, 0.56f, 0.53f, 0.46f, 0.42f,
+                            lod);
+            if (lod == 0)
+                append_biolum_mushroom_cluster(verts, idx, cx, py + 0.30f + ft * 0.34f,
+                                               cz - uz * 0.5f + ft * (uz * 0.5f));
+        }
         break;
     case CK::CisternWaterworks:
-        append_settlement_plot_structure(verts, idx, SP::Cistern, cx, py, cz, hx, hz, build_siphon, lod);
+        append_box_mesh(verts, idx, cx, py + 0.42f, cz - uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f, 0.48f,
+                        lod);
+        append_box_mesh(verts, idx, cx, py + 0.42f, cz + uz * 0.8f, ux, 0.48f, 0.18f, 1u, 0.58f, 0.55f, 0.49f, 0.48f,
+                        lod);
+        append_box_mesh(verts, idx, cx, py + 0.30f, cz, ux * 0.80f, 0.32f, uz * 0.68f, 7u, 0.14f, 0.40f, 0.48f, 0.92f,
+                        lod);
+        if (build_siphon) {
+            append_box_mesh(verts, idx, cx, py + 2.65f, cz, 0.16f, 0.16f, uz * 0.90f, 3u, 0.48f, 0.50f, 0.54f, 0.32f,
+                            lod);
+        }
         break;
     case CK::WatchBastion:
-        append_settlement_plot_structure(verts, idx, SP::WatchBastion, cx, py, cz, hx, hz, build_siphon, lod);
+        append_box_mesh(verts, idx, cx, py + 0.72f, cz, ux * 0.82f, 0.76f, uz * 0.82f, 1u, 0.62f, 0.58f, 0.50f, 0.20f,
+                        lod);
+        for (float sx : {-ux * 0.66f, ux * 0.66f}) {
+            for (float sz : {-uz * 0.66f, uz * 0.66f}) {
+                append_box_mesh(verts, idx, cx + sx, py + 1.70f, cz + sz, 0.22f, 0.26f, 0.22f, 1u, 0.66f, 0.61f, 0.53f,
+                                0.18f, lod);
+            }
+        }
         break;
     case CK::LiftHeadframe:
-        append_settlement_plot_structure(verts, idx, SP::LiftHeadframe, cx, py, cz, hx, hz, build_siphon, lod);
+        for (float sx : {-ux * 0.55f, ux * 0.55f}) {
+            append_box_mesh(verts, idx, cx + sx, py + 1.85f, cz, 0.18f, 1.90f, 0.18f, 2u, 0.46f, 0.32f, 0.21f, 0.25f,
+                            lod);
+        }
+        append_box_mesh(verts, idx, cx, py + 3.65f, cz, ux * 0.75f, 0.18f, 0.22f, 3u, 0.48f, 0.50f, 0.54f, 0.18f, lod);
         break;
     }
 }

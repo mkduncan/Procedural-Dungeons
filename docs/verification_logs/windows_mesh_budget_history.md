@@ -62,6 +62,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49000594069` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49000594069) | 2026-12-12 | `0a8dd54` | `main` | `success` | `45,091` | — | — | 146 | 14 |
 | [`49004593770` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49004593770) | 2026-12-12 | `1a65862` | PR #49 (`fix/3.2.1-22-phase4-constraint-coordinator-alg07`) | `success` | `57,443` | — | 36 | 136 | 22 |
 | [`49006558387` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49006558387) | 2026-12-12 | `1e1cf4b` | `main` | `success` | `59,873` | — | 35 | 179 | 17 |
+| [`49009260421` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49009260421) | 2026-12-12 | `32a0acb` | PR #50 (`fix/3.2.1-23-phase4-mine-retirement-alg09`) | `success` | `39,914` | — | 45 | 105 | 12 |
+| [`49010994049` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49010994049) | 2026-12-12 | `fcbb6f0` | `main` | `failure` | `85,766` **(>85k)** | — | 68 | 178 | 28 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 

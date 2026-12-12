@@ -325,9 +325,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     const auto mine = generation::constructed::plan_historical_mine_v3(gctx, ChunkCoord3D{1, 0, 0}, wp_ref);
     CHECK(!mine.base.blocks.empty());
     world::SpatialAnchorChannel anchors{};
-    const auto settle = generation::constructed::plan_settlement(wk, ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0},
-                                                                 world::CultureId::Delver, anchors);
-    CHECK(!settle.plots.empty());
+    const auto wid_46 = derive_stable_id(wk, "ISLWE/WORLD", {}, 0u);
+    const auto settle = generation::constructed::grow_settlement_epochs(
+        wk, wid_46, ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, world::CultureId::Delver, anchors);
+    CHECK(!settle.districts.empty());
 
     // 4.7 6-Mode Millimetre Physics & 2-Tier 3D A* Navigation
     physics::CharacterBody body{};
@@ -1405,42 +1406,45 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       "AP3-E7: pinned hazard mine chunk must abandon due to geological/hydrological hazard");
         }
 
-        // J. AP3-C2, AP3-C3, AP3-E8, AP3-E9: Settlement disjoint 7 plots, perpendicular bridge check, siphon seed
+        // J. AP3-C2, AP3-C3, AP3-E8, AP3-E9: Settlement disjoint districts, perpendicular bridge check, siphon seed
         // invariance, portal symmetry & open rates
         {
             world::SpatialAnchorChannel sa1{}, sa2{};
             const auto wk_a = derive_world_key(seed128_from_u64(1111ull, 2222ull));
             const auto wk_b = derive_world_key(seed128_from_u64(3333ull, 4444ull));
-            const auto sp1 = generation::constructed::plan_settlement(wk_a, ChunkCoord3D{2, 0, 1}, Vec3Mm{0, 0, 0},
-                                                                      world::CultureId::Delver, sa1, true, 4'200,
-                                                                      Vec3Mm{65536, 0, 0});
-            const auto sp2 = generation::constructed::plan_settlement(wk_b, ChunkCoord3D{2, 0, 1}, Vec3Mm{0, 0, 0},
-                                                                      world::CultureId::Deepfolk, sa2, false, 0,
-                                                                      Vec3Mm{65536, 0, 0});
-            CHECK(sp1.plots.size() == 7u && sp2.plots.size() == 7u);
+            const auto wid_a = derive_stable_id(wk_a, "ISLWE/WORLD", {}, 0u);
+            const auto wid_b = derive_stable_id(wk_b, "ISLWE/WORLD", {}, 0u);
+            const auto sp1 = generation::constructed::grow_settlement_epochs(wk_a, wid_a, ChunkCoord3D{2, 0, 1},
+                                                                             Vec3Mm{0, 0, 0}, world::CultureId::Delver,
+                                                                             sa1, 8u, true, 4'200, Vec3Mm{65536, 0, 0});
+            const auto sp2 = generation::constructed::grow_settlement_epochs(
+                wk_b, wid_b, ChunkCoord3D{2, 0, 1}, Vec3Mm{0, 0, 0}, world::CultureId::Deepfolk, sa2, 8u, false, 0,
+                Vec3Mm{65536, 0, 0});
+            CHECK(sp1.districts.size() == 8u && sp2.districts.size() == 8u);
             CHECK(sp1.hydraulics.has_arched_bridge && sp1.hydraulics.bridge_perpendicular_to_river &&
-                  sp1.hydraulics.has_inverted_u_siphon);
-            CHECK(!sp2.hydraulics.has_arched_bridge && !sp2.hydraulics.has_inverted_u_siphon);
-            // All 7 SettlementPlotKinds present & pairwise disjoint
-            std::array<bool, 7> seen_pk{};
+                  sp1.hydraulics.has_inverted_u_siphon && sp1.hydraulics.has_sluice_gate &&
+                  sp1.hydraulics.has_undershot_waterwheel);
+            CHECK(!sp2.hydraulics.has_arched_bridge && !sp2.hydraulics.has_inverted_u_siphon &&
+                  !sp2.hydraulics.has_sluice_gate && !sp2.hydraulics.has_undershot_waterwheel);
+            // Wet settlement realizes all 8 CityDistrictKinds and all districts remain pairwise disjoint
+            std::array<bool, 8> seen_pk{};
             bool pos_differs = false;
-            for (std::size_t i = 0; i < sp1.plots.size(); ++i) {
-                seen_pk[static_cast<std::size_t>(sp1.plots[i].kind)] = true;
-                if (sp1.plots[i].bounds.min.x != sp2.plots[i].bounds.min.x ||
-                    sp1.plots[i].bounds.min.z != sp2.plots[i].bounds.min.z) {
+            for (std::size_t i = 0; i < sp1.districts.size(); ++i) {
+                seen_pk[static_cast<std::size_t>(sp1.districts[i].kind)] = true;
+                if (sp1.districts[i].bounds.min.x != sp2.districts[i].bounds.min.x ||
+                    sp1.districts[i].bounds.min.z != sp2.districts[i].bounds.min.z) {
                     pos_differs = true;
                 }
-                for (std::size_t j = i + 1; j < sp1.plots.size(); ++j) {
-                    const auto& a = sp1.plots[i].bounds;
-                    const auto& b = sp1.plots[j].bounds;
-                    const bool overlap_x = (a.min.x < b.max.x) && (b.min.x < a.max.x);
-                    const bool overlap_z = (a.min.z < b.max.z) && (b.min.z < a.max.z);
-                    CHECK_MSG(!(overlap_x && overlap_z), "Settlement plots overlapped in XZ!");
+                for (std::size_t j = i + 1; j < sp1.districts.size(); ++j) {
+                    CHECK_MSG(!sp1.districts[i].bounds.intersects(sp1.districts[j].bounds),
+                              "Settlement districts overlapped!");
+                    CHECK_MSG(!sp2.districts[i].bounds.intersects(sp2.districts[j].bounds),
+                              "Dry settlement districts overlapped!");
                 }
             }
             for (bool p : seen_pk)
                 CHECK(p);
-            CHECK_MSG(pos_differs, "Settlement organic plots did not vary across seeds!");
+            CHECK_MSG(pos_differs, "Settlement organic districts did not vary across seeds!");
 
             // Bridge perpendicularity orient2d_mm test: perpendicular true, parallel false (AP3-C3)
             const auto hw_perp = generation::constructed::plan_hydraulic_works(
@@ -5569,6 +5573,50 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         CHECK_MSG(culture_differs, "4.32(a): utility solver must vary district build order by culture");
         CHECK(c_delver.districts[0].kind != c_dry.districts[0].kind);
 
+        // Exact epoch-count honoring (epochs = 3u -> 3 districts, never clamped up to 8) + non-hard-gated dry growth
+        {
+            world::SpatialAnchorChannel a_short{};
+            const auto c_short = grow_settlement_epochs(wk_s, wid_s, chk, origin_mm, world::CultureId::Delver, a_short,
+                                                        3u, true, 4'200, Vec3Mm{65536, 0, 0}, &ctx);
+            CHECK(c_short.epochs_completed == 3u && c_short.districts.size() == 3u &&
+                  c_short.growth_events.size() == 3u);
+
+            std::array<std::uint32_t, 8> dry_early_counts{};
+            bool dry_repeated_early = false;
+            for (std::size_t i = 0u; i < 8u && i < c_dry.districts.size(); ++i) {
+                const auto kidx = static_cast<std::size_t>(c_dry.districts[i].kind) % 8u;
+                if (++dry_early_counts[kidx] >= 2u) dry_repeated_early = true;
+            }
+            CHECK_MSG(
+                dry_repeated_early &&
+                    dry_early_counts[static_cast<std::size_t>(CityDistrictKind::CisternWaterworks)] == 0u &&
+                    dry_early_counts[static_cast<std::size_t>(CityDistrictKind::MarketQuay)] == 0u,
+                "4.32(a): dry settlement must grow organically without hard-gating wet CisternWaterworks/MarketQuay");
+        }
+
+        // Canonical ALG-SETTLEMENT-GROWTH-v3 tie-break permutation invariance:
+        // (utility_q16 DESC, candidate_id ASC, epoch_idx ASC)
+        {
+            const std::array<SettlementGrowthCandidate, 4> expected_ord = {{
+                SettlementGrowthCandidate{200, 5u, 3u, CityDistrictKind::CommonsHall, AabbMm{}},
+                SettlementGrowthCandidate{100, 2u, 4u, CityDistrictKind::WatchBastion, AabbMm{}},
+                SettlementGrowthCandidate{100, 4u, 1u, CityDistrictKind::MushroomFarms, AabbMm{}},
+                SettlementGrowthCandidate{100, 4u, 6u, CityDistrictKind::ResidentialTerraces, AabbMm{}},
+            }};
+            auto same_ord = [&](std::vector<SettlementGrowthCandidate> v) {
+                sort_settlement_candidates(v);
+                CHECK(v.size() == 4u);
+                for (std::size_t i = 0u; i < 4u; ++i) {
+                    CHECK(v[i].utility_q16 == expected_ord[i].utility_q16 &&
+                          v[i].candidate_id == expected_ord[i].candidate_id &&
+                          v[i].epoch_idx == expected_ord[i].epoch_idx);
+                }
+            };
+            same_ord({expected_ord[0], expected_ord[1], expected_ord[2], expected_ord[3]});
+            same_ord({expected_ord[3], expected_ord[2], expected_ord[1], expected_ord[0]});
+            same_ord({expected_ord[2], expected_ord[0], expected_ord[3], expected_ord[1]});
+        }
+
         // Exact motif reoccupation transform & reoccupation event history
         CHECK(reoccupy_settlement_epoch(c_delver, wk_s, world::CultureId::Wardens, 120u));
         CHECK(c_delver.reoccupation_count == 1u);
@@ -5603,6 +5651,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
         }
         std::size_t v3_theta_events = 0u;
+        std::size_t reocc_theta_events = 0u;
         WorldTime prev_t{std::numeric_limits<std::int64_t>::min()};
         bool theta_monotonic_pre_zero = true;
         for (const auto& ev : w_gen.Theta.events) {
@@ -5614,36 +5663,32 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
                 prev_t = ev.timestamp;
             }
-        }
-        CHECK_MSG(v3_theta_events >= 24u && theta_monotonic_pre_zero,
-                  "4.32(b): expected >= 24 strictly monotonic <0 SettlementFounded epoch events");
-
-        // (c) Runtime InfiniteWorldStreamer SubterraneanSettlement (role == 2u) + sync_chunk idempotency
-        const Seed128 rt_seed = seed128_from_u64(21004ULL, 0ULL);
-        runtime::InfiniteWorldStreamer st_city(rt_seed, 0u);
-        bool found_role2 = false;
-        ChunkCoord3D sc{};
-        for (std::int64_t cy = -2; cy <= 0 && !found_role2; ++cy) {
-            for (std::int64_t cz = -10; cz <= 10 && !found_role2; ++cz) {
-                for (std::int64_t cx = -10; cx <= 10 && !found_role2; ++cx) {
-                    const auto p = st_city.ensure_plan(cx, cy, cz);
-                    if (p != nullptr && p->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
-                        p->settlement_district_role == 2u && p->city_plan_v3.districts.size() >= 8u) {
-                        sc = ChunkCoord3D{cx, cy, cz};
-                        found_role2 = true;
-                    }
-                }
+            if (ev.type == world::WorldEventType::SettlementFounded &&
+                ev.summary.find("district reoccupied") != std::string::npos) {
+                ++reocc_theta_events;
             }
         }
-        CHECK_MSG(found_role2,
-                  "4.32(c): expected to locate SubterraneanSettlement chunk with settlement_district_role == 2");
-        if (found_role2) {
-            const auto sp_rt = st_city.ensure_plan(sc.x, sc.y, sc.z);
-            CHECK(sp_rt->has_settlement);
+        CHECK_MSG(v3_theta_events >= 24u && theta_monotonic_pre_zero && reocc_theta_events >= 1u,
+                  "4.32(b): expected >= 24 monotonic SettlementFounded epoch events + >= 1 district reoccupied event");
+
+        // (c) Runtime InfiniteWorldStreamer SubterraneanSettlement (role == 2u) + sync_chunk idempotency (pinned
+        // coordinates, PR #51)
+        const Seed128 rt_seed = seed128_from_u64(21004ULL, 0ULL);
+        runtime::InfiniteWorldStreamer st_city(rt_seed, 0u);
+        constexpr ChunkCoord3D kWetRole2Chunk{16, -4, -16};
+        constexpr ChunkCoord3D kDryRole2Chunk{-7, -4, -3};
+        constexpr ChunkCoord3D kReoccRole2Chunk{13, -4, -14};
+
+        {
+            const auto sp_rt = st_city.ensure_plan(kWetRole2Chunk.x, kWetRole2Chunk.y, kWetRole2Chunk.z);
+            CHECK(sp_rt != nullptr && sp_rt->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+                  sp_rt->settlement_district_role == 2u && sp_rt->has_settlement && sp_rt->has_water &&
+                  sp_rt->city_plan_v3.hydraulics.has_sluice_gate &&
+                  sp_rt->city_plan_v3.hydraulics.has_undershot_waterwheel &&
+                  sp_rt->city_plan_v3.reoccupation_count == 0u);
             CHECK(sp_rt->city_plan_v3.districts.size() == 8u);
             CHECK(sp_rt->city_plan_v3.growth_events.size() == 8u);
             CHECK(sp_rt->city_plan_v3.bridson_candidates_generated >= 8u);
-            CHECK(sp_rt->settlement.plots.size() == 8u);
 
             std::array<bool, 8> seen_rt_kinds{};
             for (std::size_t i = 0; i < sp_rt->city_plan_v3.districts.size(); ++i) {
@@ -5656,22 +5701,91 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             for (const bool k_ok : seen_rt_kinds)
                 CHECK(k_ok);
 
+            float wlx = sp_rt->hub_lx, wly = sp_rt->floor_ly + 1.6f, wlz = sp_rt->hub_lz;
+            st_city.teleport_to_chunk(kWetRole2Chunk.x, kWetRole2Chunk.y, kWetRole2Chunk.z, wlx, wly, wlz, false);
+            st_city.flush_streaming();
+            bool found_wet_sluice = false;
+            for (const auto& e : st_city.snapshot_entities()) {
+                if (e.active && e.home_chunk == kWetRole2Chunk && e.kind == runtime::InteractiveKind::SluiceWheel) {
+                    found_wet_sluice = true;
+                    break;
+                }
+            }
+            CHECK_MSG(found_wet_sluice, "4.32(c): wet role==2 settlement must spawn SluiceWheel capstan");
+
+            const auto city_mesh = st_city.build_chunk_mesh(kWetRole2Chunk.x, kWetRole2Chunk.y, kWetRole2Chunk.z, 0u);
+            CHECK(!city_mesh.vertices.empty() && !city_mesh.indices.empty() && city_mesh.indices.size() % 3u == 0u);
+
+            std::vector<render::GpuPresentationVertex> scene_v0, scene_v1;
+            std::vector<std::uint32_t> scene_i0, scene_i1;
+            render::SceneLightsUbo lights0{}, lights1{};
+            st_city.build_render_scene(0.0f, wlx, wly, wlz, 0.0f, 0.0f, 0.0f, 0.0f, scene_v0, scene_i0, lights0);
+            st_city.build_render_scene(1.0f, wlx, wly, wlz, 0.0f, 0.0f, 0.0f, 0.0f, scene_v1, scene_i1, lights1);
+            CHECK(!scene_v0.empty() && scene_v0.size() == scene_v1.size());
+            bool animated_waterwheel_moved = false;
+            for (std::size_t vi = 0u; vi < scene_v0.size(); ++vi) {
+                if (std::fabs(scene_v0[vi].x - scene_v1[vi].x) > 1e-4f ||
+                    std::fabs(scene_v0[vi].y - scene_v1[vi].y) > 1e-4f ||
+                    std::fabs(scene_v0[vi].z - scene_v1[vi].z) > 1e-4f) {
+                    animated_waterwheel_moved = true;
+                    break;
+                }
+            }
+            CHECK_MSG(animated_waterwheel_moved,
+                      "4.32(c): wet role==2 dynamic render scene must animate undershot waterwheel across time_s");
+
             world::World w_sync = world::World::create(rt_seed, *gen_rules);
             st_city.set_attached_world(&w_sync);
-            st_city.sync_chunk_to_world(w_sync, sc);
+            st_city.sync_chunk_to_world(w_sync, kWetRole2Chunk);
             std::size_t count_after_first = 0u;
             for (const auto& anc : w_sync.A.anchors) {
                 if (anc.kind == "settlement_v3") ++count_after_first;
             }
-            st_city.sync_chunk_to_world(w_sync, sc);
+            st_city.sync_chunk_to_world(w_sync, kWetRole2Chunk);
             std::size_t count_after_second = 0u;
             for (const auto& anc : w_sync.A.anchors) {
                 if (anc.kind == "settlement_v3") ++count_after_second;
             }
             CHECK(count_after_first >= 8u && count_after_second == count_after_first);
+        }
 
-            const auto city_mesh = st_city.build_chunk_mesh(sc.x, sc.y, sc.z, 0u);
-            CHECK(!city_mesh.vertices.empty() && !city_mesh.indices.empty() && city_mesh.indices.size() % 3u == 0u);
+        {
+            runtime::InfiniteWorldStreamer st_dry(rt_seed, 0u);
+            const auto sp_dry = st_dry.ensure_plan(kDryRole2Chunk.x, kDryRole2Chunk.y, kDryRole2Chunk.z);
+            CHECK(sp_dry != nullptr && sp_dry->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+                  sp_dry->settlement_district_role == 2u && sp_dry->has_settlement && !sp_dry->has_water &&
+                  !sp_dry->city_plan_v3.hydraulics.has_sluice_gate &&
+                  !sp_dry->city_plan_v3.hydraulics.has_undershot_waterwheel &&
+                  sp_dry->city_plan_v3.districts.size() == 8u);
+            for (std::size_t i = 0; i < sp_dry->city_plan_v3.districts.size(); ++i) {
+                for (std::size_t j = i + 1u; j < sp_dry->city_plan_v3.districts.size(); ++j) {
+                    CHECK(
+                        !sp_dry->city_plan_v3.districts[i].bounds.intersects(sp_dry->city_plan_v3.districts[j].bounds));
+                }
+            }
+            float dlx = sp_dry->hub_lx, dly = sp_dry->floor_ly + 1.6f, dlz = sp_dry->hub_lz;
+            st_dry.teleport_to_chunk(kDryRole2Chunk.x, kDryRole2Chunk.y, kDryRole2Chunk.z, dlx, dly, dlz, false);
+            st_dry.flush_streaming();
+            std::size_t dry_sluice_count = 0u;
+            for (const auto& e : st_dry.snapshot_entities()) {
+                if (e.active && e.home_chunk == kDryRole2Chunk && e.kind == runtime::InteractiveKind::SluiceWheel) {
+                    ++dry_sluice_count;
+                }
+            }
+            CHECK_MSG(dry_sluice_count == 0u,
+                      "4.32(c): dry role==2 settlement without sluice gate must spawn zero SluiceWheel capstans");
+        }
+
+        {
+            const auto sp_reocc = st_city.ensure_plan(kReoccRole2Chunk.x, kReoccRole2Chunk.y, kReoccRole2Chunk.z);
+            CHECK(sp_reocc != nullptr && sp_reocc->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+                  sp_reocc->settlement_district_role == 2u && sp_reocc->has_settlement &&
+                  sp_reocc->city_plan_v3.reoccupation_count == 1u &&
+                  sp_reocc->city_plan_v3.growth_events.size() == 16u);
+            for (const auto& d : sp_reocc->city_plan_v3.districts) {
+                CHECK((d.motif.applied_transform_mask & static_cast<std::uint32_t>(MotifTransformBit::Reoccupied)) !=
+                      0u);
+            }
         }
     }
 }
