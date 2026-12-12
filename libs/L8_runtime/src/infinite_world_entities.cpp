@@ -326,11 +326,11 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
             return fast_collision_sdf_mm(pos_mm, e.id);
         };
 
-        const std::uint8_t cap =
-            static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-            static_cast<std::uint8_t>(world::TraversalCapability::Crawl) |
-            ((e.kind == InteractiveKind::HostilePredator) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
-                                                          : std::uint8_t{0u});
+        const std::uint16_t cap = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                  static_cast<std::uint16_t>(world::TraversalCapability::Crawl) |
+                                  ((e.kind == InteractiveKind::HostilePredator)
+                                       ? static_cast<std::uint16_t>(world::TraversalCapability::Climb)
+                                       : std::uint16_t{0u});
         const std::int64_t wy_mm = home_p.has_water ? effective_chunk_water_mm(home_p) : -1'000'000'000LL;
         const ChunkCoord3D s_chunk{floor_div(s_mm.x, kChunkExtentMm), floor_div(s_mm.y, kChunkExtentMm),
                                    floor_div(s_mm.z, kChunkExtentMm)};
@@ -339,7 +339,7 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
         auto resident_fn = [&](ChunkCoord3D cc) -> bool { return resident_chunks_snap.count(cc) > 0u; };
         std::vector<ChunkCoord3D> corridor{s_chunk};
         if (!(s_chunk == g_chunk)) {
-            auto portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
+            auto portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
                 if (!resident_fn(from)) return 0u;
                 const auto fp = ensure_plan(from.x, from.y, from.z);
                 bool open = false;
@@ -350,8 +350,8 @@ void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, flo
                 else
                     open = (dir > 0) ? fp->portal_s : fp->portal_n;
                 if (!open) return 0u;
-                return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
-                                   : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+                return (axis == 1) ? static_cast<std::uint16_t>(world::TraversalCapability::Climb)
+                                   : static_cast<std::uint16_t>(world::TraversalCapability::Walk);
             };
             const auto macro = navigation::NavigationRuntime::find_macro_path_3d(s_chunk, g_chunk, cap, portal_fn, 4);
             if (macro.found)

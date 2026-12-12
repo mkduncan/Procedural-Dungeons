@@ -931,7 +931,7 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                                                 floor_div(nd.pos_mm.y, kChunkExtentMm),
                                                 floor_div(nd.pos_mm.z, kChunkExtentMm)});
         }
-        auto explored_portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
+        auto explored_portal_fn = [&](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
             ChunkCoord3D to = from;
             if (axis == 0)
                 to.x += dir;
@@ -948,15 +948,15 @@ BeaconStatus InfiniteWorldStreamer::recompute_beacon_path(Vec3Mm player_mm) {
                 open = (dir > 0) ? p->portal_up : p->portal_down;
             else
                 open = (dir > 0) ? p->portal_s : p->portal_n;
-            if (!open) return 0u;
-            std::uint8_t mask = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
-            if (axis == 1) mask |= static_cast<std::uint8_t>(world::TraversalCapability::Climb);
-            if (p->has_water) mask |= static_cast<std::uint8_t>(world::TraversalCapability::Swim);
+            if (!open) return std::uint16_t{0u};
+            std::uint16_t mask = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+            if (axis == 1) mask |= static_cast<std::uint16_t>(world::TraversalCapability::Climb);
+            if (p->has_water) mask |= static_cast<std::uint16_t>(world::TraversalCapability::Swim);
             return mask;
         };
-        const std::uint8_t player_caps = static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-                                         static_cast<std::uint8_t>(world::TraversalCapability::Climb) |
-                                         static_cast<std::uint8_t>(world::TraversalCapability::Swim);
+        const std::uint16_t player_caps = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                          static_cast<std::uint16_t>(world::TraversalCapability::Climb) |
+                                          static_cast<std::uint16_t>(world::TraversalCapability::Swim);
         const auto macro = navigation::NavigationRuntime::find_macro_path_3d(start_chunk, goal_chunk, player_caps,
                                                                              explored_portal_fn, 16);
         if (!macro.found) {

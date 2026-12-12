@@ -365,19 +365,19 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     CHECK(echo_res.drumminess_pitch_ratio < 0.99f);
 
     // 2-tier 3D A* Navigation across forced spanning portal lattice & local 512 mm voxel A*
-    const auto portal_pred = [](ChunkCoord3D from, int axis, int dir) -> std::uint8_t {
+    const auto portal_pred = [](ChunkCoord3D from, int axis, int dir) -> std::uint16_t {
         const std::int64_t ix = from.x + ((axis == 0 && dir > 0) ? 1 : 0);
         const std::int64_t iy = from.y + ((axis == 1 && dir > 0) ? 1 : 0);
         const std::int64_t iz = from.z + ((axis == 2 && dir > 0) ? 1 : 0);
         if (!generation::speleogenesis::is_forced_spanning_portal_3d(ix, iy, iz, axis)) return 0u;
-        return (axis == 1) ? static_cast<std::uint8_t>(world::TraversalCapability::Climb)
-                           : static_cast<std::uint8_t>(world::TraversalCapability::Walk);
+        return (axis == 1) ? static_cast<std::uint16_t>(world::TraversalCapability::Climb)
+                           : static_cast<std::uint16_t>(world::TraversalCapability::Walk);
     };
-    const std::uint8_t cap_walk = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
-    const std::uint8_t cap_climb = static_cast<std::uint8_t>(world::TraversalCapability::Climb);
-    const std::uint8_t cap_swim = static_cast<std::uint8_t>(world::TraversalCapability::Swim);
-    const std::uint8_t cap_dive = static_cast<std::uint8_t>(world::TraversalCapability::Dive);
-    const std::uint8_t cap_fly = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
+    const std::uint16_t cap_walk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+    const std::uint16_t cap_climb = static_cast<std::uint16_t>(world::TraversalCapability::Climb);
+    const std::uint16_t cap_swim = static_cast<std::uint16_t>(world::TraversalCapability::Swim);
+    const std::uint16_t cap_dive = static_cast<std::uint16_t>(world::TraversalCapability::Dive);
+    const std::uint16_t cap_fly = static_cast<std::uint16_t>(world::TraversalCapability::Fly);
 
     const auto mpath = navigation::NavigationRuntime::find_macro_path_3d(ChunkCoord3D{0, 0, 0}, ChunkCoord3D{2, -1, 2},
                                                                          cap_walk | cap_climb, portal_pred, 8);
@@ -2222,13 +2222,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // C. AP5-B10 & AP5-D4: Tier 2 navigation staircase, 2m chasm, 600mm crawl tube, resident predicate & Tier 1
         // corridor
         {
-            const std::uint8_t c_walk = static_cast<std::uint8_t>(world::TraversalCapability::Walk);
-            const std::uint8_t c_crawl = static_cast<std::uint8_t>(world::TraversalCapability::Crawl);
-            const std::uint8_t c_fly = static_cast<std::uint8_t>(world::TraversalCapability::Fly);
+            const std::uint16_t c_walk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+            const std::uint16_t c_crawl = static_cast<std::uint16_t>(world::TraversalCapability::Crawl);
+            const std::uint16_t c_fly = static_cast<std::uint16_t>(world::TraversalCapability::Fly);
 
             // 1. Staircase step-up parity with PhysicsWorld::move_character 450 mm limit (AP5-B10, 2.13):
             //    440 mm steps MUST succeed for Walk-only; 512 mm sheer steps MUST fail Walk-only and succeed for Climb!
-            const std::uint8_t c_climb = static_cast<std::uint8_t>(world::TraversalCapability::Climb);
+            const std::uint16_t c_climb = static_cast<std::uint16_t>(world::TraversalCapability::Climb);
             auto stair_440_sdf = [](Vec3Mm p) -> std::int64_t {
                 if (p.z < 0 || p.z > 2048 || p.x < 0 || p.x > 6144 || p.y > 5120) return -1000LL;
                 const std::int64_t step_idx = std::clamp<std::int64_t>((p.x - 1024LL) / 512LL, 0LL, 4LL);
@@ -2591,15 +2591,25 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 const auto gs = generation::speleogenesis::extract_semantic_graph_gamma_s(*reg);
                 const auto gg = generation::speleogenesis::extract_geometric_graph_gamma_g(*reg);
                 const auto gn_walk = generation::speleogenesis::extract_nav_graph_gamma_n(
-                    *reg, static_cast<std::uint8_t>(world::TraversalCapability::Walk));
+                    *reg, static_cast<std::uint16_t>(world::TraversalCapability::Walk));
                 const auto gn_all = generation::speleogenesis::extract_nav_graph_gamma_n(
-                    *reg, static_cast<std::uint8_t>(world::TraversalCapability::Walk) |
-                              static_cast<std::uint8_t>(world::TraversalCapability::Climb) |
-                              static_cast<std::uint8_t>(world::TraversalCapability::Swim) |
-                              static_cast<std::uint8_t>(world::TraversalCapability::Dive));
+                    *reg, static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Climb) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Swim) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Dive));
                 CHECK(gs.edges.size() >= gg.edges.size() && gn_all.edges.size() >= gn_walk.edges.size());
-                const auto bc = generation::speleogenesis::slice_boundary_contract(
-                    *reg, ChunkCoord3D{static_cast<std::int64_t>(pid) * 128LL, 0LL, -128LL});
+                const auto& e0 = reg->edges[0];
+                const Vec3Mm ep0 = (e0.resolved_p0_mm == Vec3Mm{} && e0.resolved_p1_mm == Vec3Mm{})
+                                       ? reg->nodes[e0.a].region_local_mm
+                                       : e0.resolved_p0_mm;
+                const Vec3Mm ep1 = (e0.resolved_p0_mm == Vec3Mm{} && e0.resolved_p1_mm == Vec3Mm{})
+                                       ? reg->nodes[e0.b].region_local_mm
+                                       : e0.resolved_p1_mm;
+                const Vec3Mm emid{(ep0.x + ep1.x) / 2LL, (ep0.y + ep1.y) / 2LL, (ep0.z + ep1.z) / 2LL};
+                const ChunkCoord3D edge_chunk{reg->region.x * 128LL + floor_div(emid.x, kChunkExtentMm),
+                                              reg->region.y * 128LL + floor_div(emid.y, kChunkExtentMm),
+                                              reg->region.z * 128LL + floor_div(emid.z, kChunkExtentMm)};
+                const auto bc = generation::speleogenesis::slice_boundary_contract(*reg, edge_chunk);
                 CHECK(!bc.portals.empty());
             }
         }
@@ -3738,6 +3748,268 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
             CHECK(quiet_chunks >= 1u && landmark_chunks >= 1u);
+        }
+    }
+
+    // 4.27 Phase 4 Catch-Up (v3.2.1 PR #38): §6.2 N-Way 3D Weaving, District/BoundaryContract Slicing,
+    // 4.194 km Spanning Lattice, VerticalMorphologyProfile (1..5), CaveSkeleton & Gamma_{S,G,N}
+    {
+        using namespace islwe::generation;
+
+        // (a) 6.2-R1: ALG-ENCOUNTER-NWAY-v3 all 4 dispositions, envelope clamping, hard_lock conflict & resolved edges
+        {
+            const AabbMm env_62{Vec3Mm{0, 8'000, 0}, Vec3Mm{40'000, 16'000, 40'000}};
+            const auto prof2 = speleogenesis::canonical_vertical_profile(2u);
+            const std::vector<speleogenesis::PassageFeature3D> nway_cases = {
+                {101u, 0u, Vec3Mm{10'000, 12'000, 5'000}, Vec3Mm{10'000, 12'000, 15'000}, 2'000, true, true, 5u, 10u,
+                 true, false, 70},
+                {102u, 1u, Vec3Mm{5'000, 12'000, 10'000}, Vec3Mm{15'000, 12'000, 10'000}, 2'000, false, false, 4u, 20u,
+                 true, false, 70},
+                {103u, 2u, Vec3Mm{25'000, 12'000, 20'000}, Vec3Mm{25'000, 12'000, 32'000}, 2'000, false, false, 3u, 30u,
+                 false, true, 65},
+            };
+            const auto res_ir = speleogenesis::resolve_nway_encounters(wk, nway_cases, env_62, prof2, 128, 8, 8u);
+            CHECK(res_ir.converged && res_ir.resolutions.size() >= 1u);
+            bool saw_intersect = false;
+            bool saw_breach = false;
+            for (const auto& er : res_ir.resolutions) {
+                if (er.disposition == speleogenesis::EncounterDisposition::Intersect) saw_intersect = true;
+                if (er.disposition == speleogenesis::EncounterDisposition::ReserveForHistoricalBreach)
+                    saw_breach = true;
+            }
+            CHECK(saw_intersect && !saw_breach);
+
+            const std::vector<speleogenesis::PassageFeature3D> breach_pair = {
+                {201u, 0u, Vec3Mm{10'000, 12'000, 10'000}, Vec3Mm{20'000, 12'000, 10'000}, 2'000, true, false, 2u, 5u,
+                 false, false, 70},
+                {202u, 1u, Vec3Mm{15'000, 12'000, 5'000}, Vec3Mm{15'000, 12'000, 15'000}, 2'000, false, false, 1u, 9u,
+                 false, true, 70},
+            };
+            const auto res_br = speleogenesis::resolve_nway_encounters(wk, breach_pair, env_62, prof2, 128, 0, 8u);
+            CHECK(res_br.converged && res_br.resolutions.size() == 1u &&
+                  res_br.resolutions[0].disposition == speleogenesis::EncounterDisposition::ReserveForHistoricalBreach);
+
+            // Reroute under tight vertical ceiling so Y GradeSeparate cannot fit inside envelope
+            const AabbMm flat_env{Vec3Mm{0, 9'500, 0}, Vec3Mm{60'000, 14'500, 60'000}};
+            const std::vector<speleogenesis::PassageFeature3D> reroute_pair = {
+                {301u, 0u, Vec3Mm{15'000, 12'000, 20'000}, Vec3Mm{35'000, 12'000, 20'000}, 2'000, true, false, 3u, 10u,
+                 false, false, 70},
+                {302u, 1u, Vec3Mm{25'000, 12'000, 15'000}, Vec3Mm{25'000, 12'000, 25'000}, 2'000, false, false, 1u, 20u,
+                 false, false, 70},
+            };
+            const auto res_rr = speleogenesis::resolve_nway_encounters(wk, reroute_pair, flat_env, prof2, 128, 0, 8u);
+            CHECK(res_rr.converged && !res_rr.resolutions.empty() &&
+                  res_rr.resolutions[0].disposition == speleogenesis::EncounterDisposition::Reroute &&
+                  res_rr.resolutions[0].resolved_clearance_mm >= res_rr.resolutions[0].required_septum_mm);
+
+            // Overlapping hard-locked pair must return converged == false rather than silent pass
+            const std::vector<speleogenesis::PassageFeature3D> hl_pair = {
+                {401u, 0u, Vec3Mm{10'000, 12'000, 10'000}, Vec3Mm{20'000, 12'000, 10'000}, 2'000, true, false, 2u, 10u,
+                 false, false, 70},
+                {402u, 1u, Vec3Mm{15'000, 12'000, 5'000}, Vec3Mm{15'000, 12'000, 15'000}, 2'000, true, false, 1u, 20u,
+                 false, false, 70},
+            };
+            const auto res_hl = speleogenesis::resolve_nway_encounters(wk, hl_pair, env_62, prof2, 128, 0, 8u);
+            CHECK(!res_hl.converged);
+        }
+
+        // (b) 6.2-R2 & 6.2-R8: VerticalMorphologyProfile bounds, clamping & unsatisfiable rejection
+        {
+            speleogenesis::VerticalMorphologyProfile rogue = speleogenesis::canonical_vertical_profile(2u);
+            rogue.v_z_min_q16 = 0;
+            rogue.v_z_max_q16 = 65'536; // Attempted ceiling raise above archetype upper bound
+            rogue.chamber_aspect_min_q16 = 0;
+            rogue.chamber_aspect_max_q16 = 300'000;
+            rogue.shaft_freq_per_km_q16 = 0;
+            rogue.chimney_pit_ramp_weights_u16[0] = 0u;
+            rogue.chimney_pit_ramp_weights_u16[1] = 0u;
+            rogue.chimney_pit_ramp_weights_u16[2] = 0u;
+            rogue.min_septum_mm = 0;
+            rogue.local_planar_allowed = true; // Disallowed for mixed_karst (pid=2)
+            const auto& arch2 = speleogenesis::canonical_vertical_profile(2u);
+            const auto clamped = speleogenesis::clamp_profile_to_archetype_floors(rogue);
+            CHECK(clamped.v_z_min_q16 == arch2.v_z_min_q16 && clamped.v_z_max_q16 == arch2.v_z_max_q16 &&
+                  clamped.chamber_aspect_max_q16 == arch2.chamber_aspect_max_q16 &&
+                  clamped.shaft_freq_per_km_q16 == arch2.shaft_freq_per_km_q16 && !clamped.local_planar_allowed &&
+                  clamped.min_septum_mm >= arch2.min_septum_mm);
+            const std::uint32_t wsum = static_cast<std::uint32_t>(clamped.chimney_pit_ramp_weights_u16[0]) +
+                                       static_cast<std::uint32_t>(clamped.chimney_pit_ramp_weights_u16[1]) +
+                                       static_cast<std::uint32_t>(clamped.chimney_pit_ramp_weights_u16[2]);
+            CHECK(wsum > 0u);
+
+            // All 5 archetypes satisfy RegionCaveNetwork morphology + resolve edges
+            for (std::uint32_t pid = 1u; pid <= 5u; ++pid) {
+                const auto rn = speleogenesis::generate_regional_cave_network(
+                    gctx, speleogenesis::RegionCoord{0, -1, static_cast<std::int64_t>(pid)}, pid);
+                CHECK_MSG(rn.has_value(), "RegionCaveNetwork morphology failed pid=" + std::to_string(pid));
+                if (rn) {
+                    CHECK(rn->morphology.passes_profile && rn->morphology.chamber_aspect_q16 > 0 &&
+                          !rn->edges.empty() && rn->edges[0].resolved_p0_mm != rn->edges[0].resolved_p1_mm);
+                }
+            }
+
+            // Unsatisfiable override returns UnsatisfiableConstraint + GENERATION_PROFILE_UNSATISFIED
+            auto bad_prof = speleogenesis::canonical_vertical_profile(2u);
+            bad_prof.r_overlap_min_q16 = 65'536;
+            const auto fail_reg = speleogenesis::generate_regional_cave_network(
+                gctx, speleogenesis::RegionCoord{2, -1, 0}, 2u, &bad_prof, 2u);
+            CHECK(!fail_reg.has_value() && fail_reg.error().kind == FailureKind::UnsatisfiableConstraint &&
+                  fail_reg.error().code == "GENERATION_PROFILE_UNSATISFIED");
+
+            speleogenesis::CaveSample cs2{};
+            cs2.process = speleogenesis::CaveProcess::VadoseKarst;
+            cs2.profile = geometry::PassageProfile::Canyon;
+            const auto fail_sk =
+                speleogenesis::generate_cave_skeleton_with_profile(wk, ChunkCoord3D{11, -2, 7}, cs2, bad_prof, 2u);
+            CHECK(!fail_sk.has_value() && fail_sk.error().kind == FailureKind::UnsatisfiableConstraint &&
+                  fail_sk.error().code == "GENERATION_PROFILE_UNSATISFIED");
+        }
+
+        // (c)-(e) 6.1-R1, 6.2-R3, 6.2-R5, 6.2-R6, 6.2-R7: Region->District->BoundaryContract, 4.194 km Lattice,
+        // Gamma_{S,G,N}, CaveSkeleton B-splines & overpass/jumpable-chasm invariants
+        {
+            const auto rn0 =
+                speleogenesis::generate_regional_cave_network(gctx, speleogenesis::RegionCoord{0, 0, 0}, 2u);
+            const auto rnx =
+                speleogenesis::generate_regional_cave_network(gctx, speleogenesis::RegionCoord{1, 0, 0}, 2u);
+            CHECK(rn0.has_value() && rnx.has_value());
+            if (rn0 && rnx) {
+                for (int axis = 0; axis < 3; ++axis) {
+                    const auto rfp =
+                        speleogenesis::compute_region_face_portal_3d(wk, speleogenesis::RegionCoord{1, 0, 0}, axis);
+                    if (speleogenesis::is_forced_spanning_portal_3d(1LL, 0LL, 0LL, axis)) {
+                        CHECK(rfp.open && rfp.forced_spanning);
+                    }
+                }
+                // Shared +X face of Region (0,0,0) and -X face of Region (1,0,0) share identical forced portal center
+                CHECK(rn0->region_face_portals[1].source_feature_id != 0ull &&
+                      rnx->region_face_portals[0].source_feature_id != 0ull &&
+                      rn0->region_face_portals[1].center == rnx->region_face_portals[0].center);
+
+                // Face portal attaches only to its intersecting chunk, never off-portal corner chunk
+                const ChunkCoord3D face_hit = world_position_to_chunk(rn0->region_face_portals[1].center);
+                const ChunkCoord3D left_face_chunk{127LL, face_hit.y, face_hit.z};
+                const auto bc_hit = speleogenesis::slice_boundary_contract(*rn0, left_face_chunk);
+                const auto bc_miss = speleogenesis::slice_boundary_contract(*rn0, ChunkCoord3D{127LL, 127LL, 127LL});
+                auto has_rface = [](const speleogenesis::BoundaryContract& bc) {
+                    return std::any_of(bc.portals.begin(), bc.portals.end(),
+                                       [](const auto& p) { return (p.source_feature_id >> 32) == 0x52464143ull; });
+                };
+                CHECK(has_rface(bc_hit) && !has_rface(bc_miss));
+
+                // District refinement (524.288 m) -> BoundaryContract slicing (tangent/up orthonormal, rock_id valid)
+                const auto& edge0 = rn0->edges[0];
+                const Vec3Mm ep0 = (edge0.resolved_p0_mm == Vec3Mm{} && edge0.resolved_p1_mm == Vec3Mm{})
+                                       ? rn0->nodes[edge0.a].region_local_mm
+                                       : edge0.resolved_p0_mm;
+                const Vec3Mm ep1 = (edge0.resolved_p0_mm == Vec3Mm{} && edge0.resolved_p1_mm == Vec3Mm{})
+                                       ? rn0->nodes[edge0.b].region_local_mm
+                                       : edge0.resolved_p1_mm;
+                const Vec3Mm emid{(ep0.x + ep1.x) / 2LL, (ep0.y + ep1.y) / 2LL, (ep0.z + ep1.z) / 2LL};
+                const ChunkCoord3D reg_chunk{floor_div(emid.x, kChunkExtentMm), floor_div(emid.y, kChunkExtentMm),
+                                             floor_div(emid.z, kChunkExtentMm)};
+                const DistrictCoord3D dist_c = chunk_to_district(reg_chunk);
+                const auto dnet = speleogenesis::synthesize_district_network(wk, *rn0, dist_c);
+                CHECK(!dnet.nodes.empty() && !dnet.edges.empty());
+                const auto d_bc = speleogenesis::slice_boundary_contract(dnet, reg_chunk);
+                CHECK(!d_bc.portals.empty());
+                for (const auto& bp : d_bc.portals) {
+                    CHECK(bp.rock_id >= 1u && bp.rock_id <= 12u);
+                    const std::int64_t t_sq = bp.tangent_q16.x * bp.tangent_q16.x +
+                                              bp.tangent_q16.y * bp.tangent_q16.y + bp.tangent_q16.z * bp.tangent_q16.z;
+                    const std::int64_t dot = (bp.tangent_q16.x * bp.up_q16.x + bp.tangent_q16.y * bp.up_q16.y +
+                                              bp.tangent_q16.z * bp.up_q16.z) >>
+                                             16;
+                    CHECK(t_sq >= (60'000LL * 60'000LL) && t_sq <= (69'000LL * 69'000LL) && std::abs(dot) <= 128LL);
+                }
+
+                // 6.2-R6: Minecart/Hoist bits & distinct Gamma_S/Gamma_G/Gamma_N filtering
+                CHECK(static_cast<std::uint16_t>(world::TraversalCapability::Minecart) == (1u << 7) &&
+                      static_cast<std::uint16_t>(world::TraversalCapability::Hoist) == (1u << 8));
+                const auto gs = speleogenesis::extract_semantic_graph_gamma_s(*rn0);
+                const auto gg = speleogenesis::extract_geometric_graph_gamma_g(*rn0);
+                const auto gn_walk = speleogenesis::extract_nav_graph_gamma_n(
+                    *rn0, static_cast<std::uint16_t>(world::TraversalCapability::Walk));
+                const auto gn_full = speleogenesis::extract_nav_graph_gamma_n(
+                    *rn0, static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Climb) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Swim) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Dive) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Minecart) |
+                              static_cast<std::uint16_t>(world::TraversalCapability::Hoist));
+                CHECK(gs.edges.size() >= gg.edges.size() && gg.edges.size() >= gn_full.edges.size() &&
+                      gn_full.edges.size() >= gn_walk.edges.size());
+
+                // 6.2-R7: CaveSkeleton 12..36 nodes, bounds, 4-pt B-splines, overpass & jumpable chasm <= 3.2 m
+                speleogenesis::CaveSample cs_ok{};
+                cs_ok.process = speleogenesis::CaveProcess::VadoseKarst;
+                cs_ok.profile = geometry::PassageProfile::Canyon;
+                cs_ok.suggested_radius_mm = 2'600;
+                const auto sk_ok = speleogenesis::generate_cave_skeleton_with_profile(
+                    wk, reg_chunk, cs_ok, speleogenesis::canonical_vertical_profile(2u),
+                    speleogenesis::kMaxProfileRetries, &d_bc);
+                CHECK(sk_ok.has_value());
+                if (sk_ok) {
+                    const Vec3Mm expected_hub{16'384LL, 14'000LL, 16'384LL};
+                    CHECK(sk_ok->nodes.size() >= 12u && sk_ok->nodes.size() <= 36u &&
+                          sk_ok->nodes[0].pos_mm == expected_hub && sk_ok->jumpable_chasm_edges >= 1u);
+                    bool saw_overpass = false;
+                    bool saw_chasm = false;
+                    for (const auto& ed : sk_ok->edges) {
+                        CHECK(ed.control_points.size() == 4u);
+                        if (ed.grade_separated_overpass) saw_overpass = true;
+                        if (ed.is_jumpable_chasm) {
+                            saw_chasm = true;
+                            CHECK(ed.chasm_gap_mm > 0 && ed.chasm_gap_mm <= speleogenesis::kMaxJumpableChasmMm);
+                        }
+                    }
+                    CHECK(saw_overpass && saw_chasm);
+                    const auto morph = speleogenesis::evaluate_vertical_morphology(
+                        *sk_ok, speleogenesis::canonical_vertical_profile(2u));
+                    CHECK(morph.passes_profile && morph.shaft_freq_per_km_q16 > 0 &&
+                          (morph.chimney_count + morph.pit_count + morph.ramp_count) > 0u);
+                }
+
+                // Runtime InfiniteWorldStreamer wiring check (DistrictCache, BoundaryContract, Gamma metrics)
+                Seed128 rt62_seed{};
+                rt62_seed[0] = 0x62u;
+                runtime::InfiniteWorldStreamer rt62(rt62_seed, 0u);
+                const auto p_probe = rt62.ensure_plan(10, -20, 10);
+                const auto rnet_rt =
+                    rt62.ensure_region_network(speleogenesis::RegionCoord{0, -1, 0}, p_probe->region_profile_id);
+                CHECK(rnet_rt != nullptr);
+                if (rnet_rt) {
+                    std::size_t bc_hits = 0u;
+                    bool saw_gamma = false;
+                    ChunkCoord3D rt_chunk{10, -20, 10};
+                    for (const auto& re : rnet_rt->edges) {
+                        const Vec3Mm rp0 = (re.resolved_p0_mm == Vec3Mm{} && re.resolved_p1_mm == Vec3Mm{})
+                                               ? rnet_rt->nodes[re.a].region_local_mm
+                                               : re.resolved_p0_mm;
+                        const Vec3Mm rp1 = (re.resolved_p0_mm == Vec3Mm{} && re.resolved_p1_mm == Vec3Mm{})
+                                               ? rnet_rt->nodes[re.b].region_local_mm
+                                               : re.resolved_p1_mm;
+                        const Vec3Mm rmid{(rp0.x + rp1.x) / 2LL, (rp0.y + rp1.y) / 2LL, (rp0.z + rp1.z) / 2LL};
+                        const ChunkCoord3D cand{floor_div(rmid.x, kChunkExtentMm),
+                                                -128LL + floor_div(rmid.y, kChunkExtentMm),
+                                                floor_div(rmid.z, kChunkExtentMm)};
+                        const auto cp = rt62.ensure_plan(cand.x, cand.y, cand.z);
+                        if (cp->gamma_s_edges > 0u) {
+                            rt_chunk = cand;
+                            CHECK(cp->gamma_s_edges >= cp->gamma_g_edges &&
+                                  cp->gamma_g_edges >= cp->gamma_n_walk_edges && cp->has_cave_skeleton);
+                            saw_gamma = true;
+                            if (cp->has_boundary_contract && !cp->boundary_contract.portals.empty()) {
+                                ++bc_hits;
+                                break;
+                            }
+                        }
+                    }
+                    CHECK(saw_gamma && bc_hits >= 1u);
+                    const auto dnet_rt = rt62.ensure_district_network(chunk_to_district(rt_chunk), *rnet_rt);
+                    CHECK(dnet_rt != nullptr && !dnet_rt->edges.empty());
+                }
+            }
         }
     }
 }

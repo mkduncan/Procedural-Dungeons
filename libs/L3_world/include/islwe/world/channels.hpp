@@ -124,7 +124,7 @@ struct ImplicitFieldsChannel {
 };
 
 // 4. Gamma — Topology Graphs (Reconstructible)
-enum class TraversalCapability : std::uint8_t {
+enum class TraversalCapability : std::uint16_t {
     Walk = 1u << 0,
     Crawl = 1u << 1,
     Climb = 1u << 2,
@@ -132,6 +132,8 @@ enum class TraversalCapability : std::uint8_t {
     Dive = 1u << 4,
     Fluid = 1u << 5,
     Fly = 1u << 6,
+    Minecart = 1u << 7,
+    Hoist = 1u << 8,
 };
 
 struct TopologyNode {
@@ -148,7 +150,7 @@ struct TopologyEdge {
     std::int32_t length_mm{0};
     std::int32_t min_width_mm{2000};
     std::int32_t min_height_mm{2400};
-    std::uint8_t capabilities{0}; // bitmask of TraversalCapability
+    std::uint16_t capabilities{0}; // bitmask of TraversalCapability
     bool blocked{false};
     bool has_door{false};
     bool door_open{true};

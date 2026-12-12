@@ -346,6 +346,11 @@ struct ChunkPlan {
     generation::constructed::MinePlan mine_plan{};
     bool has_cave_skeleton{false};
     generation::speleogenesis::CaveSkeleton cave_skeleton{};
+    bool has_boundary_contract{false};
+    generation::speleogenesis::BoundaryContract boundary_contract{};
+    std::size_t gamma_s_edges{0};
+    std::size_t gamma_g_edges{0};
+    std::size_t gamma_n_walk_edges{0};
     bool in_mega_cavern{false};
     bool is_quiet_transit{false};
     std::uint32_t region_profile_id{2u};
@@ -853,6 +858,8 @@ public:
     [[nodiscard]] const WorldKey& world_key() const noexcept { return world_key_; }
     [[nodiscard]] std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>
     ensure_region_network(generation::speleogenesis::RegionCoord region, std::uint32_t vertical_profile_id = 2u);
+    [[nodiscard]] std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>
+    ensure_district_network(DistrictCoord3D district, const generation::speleogenesis::RegionCaveNetwork& region_net);
 
 private:
     struct ExploredNavNode {
@@ -961,6 +968,12 @@ private:
              std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork>>
         region_net_cache_;
     std::vector<std::pair<generation::speleogenesis::RegionCoord, std::uint32_t>> region_net_lru_;
+
+    mutable std::mutex district_net_mtx_;
+    std::map<std::pair<DistrictCoord3D, std::uint32_t>,
+             std::shared_ptr<const generation::speleogenesis::DistrictCaveNetwork>>
+        district_net_cache_;
+    std::vector<std::pair<DistrictCoord3D, std::uint32_t>> district_net_lru_;
 
     mutable std::mutex cache_mtx_;
     std::map<ChunkCoord3D, std::shared_ptr<ChunkPlan>> plans_;

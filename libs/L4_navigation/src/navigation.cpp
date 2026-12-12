@@ -23,7 +23,8 @@ struct GridCell {
 } // namespace
 
 MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkCoord3D goal,
-                                                      std::uint8_t agent_capability_mask, const PortalMaskFn& portal_fn,
+                                                      std::uint16_t agent_capability_mask,
+                                                      const PortalMaskFn& portal_fn,
                                                       std::int64_t search_radius_chunks) {
     MacroPathResult res{};
     if (!portal_fn) return res;
@@ -81,7 +82,7 @@ MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkC
                 continue;
             }
             const int sign = d[0] + d[1] + d[2];
-            const std::uint8_t edge_mask = portal_fn(cur.c, d[3], sign);
+            const std::uint16_t edge_mask = portal_fn(cur.c, d[3], sign);
             if ((edge_mask & agent_capability_mask) == 0u) continue;
 
             const std::int64_t step_cost = (d[3] == 1) ? 14 : 10; // Vertical shafts slightly pricier than flat drifts
@@ -98,8 +99,9 @@ MacroPathResult NavigationRuntime::find_macro_path_3d(ChunkCoord3D start, ChunkC
 }
 
 LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm goal_mm,
-                                                      std::uint8_t agent_capability_mask, const LocalSdfMmFn& sdf_mm_fn,
-                                                      std::int64_t water_y_mm, std::size_t max_expansions,
+                                                      std::uint16_t agent_capability_mask,
+                                                      const LocalSdfMmFn& sdf_mm_fn, std::int64_t water_y_mm,
+                                                      std::size_t max_expansions,
                                                       const ResidentChunkFn& is_chunk_resident,
                                                       const std::vector<ChunkCoord3D>* macro_corridor) {
     LocalPathResult res{};
@@ -138,12 +140,14 @@ LocalPathResult NavigationRuntime::find_local_path_3d(Vec3Mm start_mm, Vec3Mm go
         return res;
     }
 
-    const bool can_walk = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Walk)) != 0u;
-    const bool can_crawl = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Crawl)) != 0u;
-    const bool can_climb = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Climb)) != 0u;
-    const bool can_swim = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Swim)) != 0u;
-    const bool can_dive = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Dive)) != 0u;
-    const bool can_fly = (agent_capability_mask & static_cast<std::uint8_t>(world::TraversalCapability::Fly)) != 0u;
+    const bool can_walk = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Walk)) != 0u;
+    const bool can_crawl =
+        (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Crawl)) != 0u;
+    const bool can_climb =
+        (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Climb)) != 0u;
+    const bool can_swim = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Swim)) != 0u;
+    const bool can_dive = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Dive)) != 0u;
+    const bool can_fly = (agent_capability_mask & static_cast<std::uint16_t>(world::TraversalCapability::Fly)) != 0u;
 
     // Memoize SDF evaluations per discrete 512 mm GridCell (15-20x speedup on expensive 3D world SDFs)
     struct GridCellHash {

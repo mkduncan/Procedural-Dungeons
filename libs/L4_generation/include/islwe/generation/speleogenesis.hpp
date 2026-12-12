@@ -100,14 +100,18 @@ struct CaveNode {
     bool is_vertical_shaft{false};
 };
 
+inline constexpr std::int32_t kMaxJumpableChasmMm = 3'200;
+
 struct CaveEdge {
     std::uint32_t from{0};
     std::uint32_t to{0};
     std::vector<Vec3Mm> control_points;
     std::int32_t radius_mm{2400};
     geometry::PassageProfile profile{geometry::PassageProfile::Canyon};
-    std::uint8_t capability_mask{0}; // TraversalCapability bits: G_walk, G_traverse, G_fluid
+    std::uint16_t capability_mask{0}; // TraversalCapability bits: G_walk, G_traverse, G_fluid, Minecart, Hoist
     bool grade_separated_overpass{false};
+    bool is_jumpable_chasm{false};
+    std::int32_t chasm_gap_mm{0};
 };
 
 struct CaveSkeleton {
@@ -117,7 +121,10 @@ struct CaveSkeleton {
     std::size_t g_walk_edges{0};
     std::size_t g_traverse_edges{0};
     std::size_t g_fluid_edges{0};
+    std::size_t jumpable_chasm_edges{0};
 };
+
+struct BoundaryContract;
 
 [[nodiscard]] CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chunk,
                                                   const CaveSample& cave_sample);
@@ -147,8 +154,13 @@ struct VerticalMorphologyMetrics {
     std::int32_t verticality_ratio_q16{0};
     std::int32_t stacked_overlap_ratio_q16{0};
     std::int32_t vertical_cycle_ratio_q16{0};
+    std::int32_t shaft_freq_per_km_q16{0};
+    std::int32_t chamber_aspect_q16{0};
     std::int32_t max_vertical_span_mm{0};
     std::uint16_t distinct_vertical_bands{0};
+    std::size_t chimney_count{0};
+    std::size_t pit_count{0};
+    std::size_t ramp_count{0};
     bool passes_profile{false};
 };
 
@@ -157,10 +169,11 @@ struct VerticalMorphologyMetrics {
 clamp_profile_to_archetype_floors(const VerticalMorphologyProfile& candidate) noexcept;
 [[nodiscard]] VerticalMorphologyMetrics evaluate_vertical_morphology(const CaveSkeleton& sk,
                                                                      const VerticalMorphologyProfile& profile);
-[[nodiscard]] Result<CaveSkeleton> generate_cave_skeleton_with_profile(const WorldKey& world_key, ChunkCoord3D chunk,
-                                                                       const CaveSample& cave_sample,
-                                                                       const VerticalMorphologyProfile& profile,
-                                                                       std::uint16_t max_retries = kMaxProfileRetries);
+[[nodiscard]] Result<CaveSkeleton>
+generate_cave_skeleton_with_profile(const WorldKey& world_key, ChunkCoord3D chunk, const CaveSample& cave_sample,
+                                    const VerticalMorphologyProfile& profile,
+                                    std::uint16_t max_retries = kMaxProfileRetries,
+                                    const BoundaryContract* boundary_contract = nullptr);
 
 // Common-Parent N-Way Encounter Resolver (ALG-ENCOUNTER-NWAY-v3, §6.2)
 enum class EncounterDisposition : std::uint8_t {
@@ -204,6 +217,11 @@ struct NWayEncounterResult {
 
 [[nodiscard]] std::int64_t compute_required_septum_mm(std::int32_t voxel_mm, std::int32_t min_gsi,
                                                       std::int32_t hydraulic_head_m) noexcept;
+
+[[nodiscard]] NWayEncounterResult
+resolve_nway_encounters(const WorldKey& world_key, std::vector<PassageFeature3D> features, const AabbMm& envelope_mm,
+                        const VerticalMorphologyProfile& profile, std::int32_t voxel_mm = 128,
+                        std::int32_t hydraulic_head_m = 0, std::uint32_t max_passes = 8u);
 
 [[nodiscard]] NWayEncounterResult resolve_nway_encounters(std::vector<PassageFeature3D> features,
                                                           std::int32_t voxel_mm = 128,
@@ -274,11 +292,13 @@ struct RegionalCaveEdge {
     std::int32_t radius_mm{2'800};
     std::int64_t edge_cost_q16{0};
     std::int64_t flow_q_mL_s{0};
-    std::uint8_t required_capabilities{0};
+    std::uint16_t required_capabilities{0};
     bool is_drainage_trunk{false};
     bool semantic_connected{true};
     bool geometric_open{true};
     std::uint64_t feature_id{0};
+    Vec3Mm resolved_p0_mm{};
+    Vec3Mm resolved_p1_mm{};
 };
 
 struct NegativeSpaceMetrics {
@@ -293,7 +313,7 @@ struct BoundaryPortal {
     Vec3Mm up_q16{0, 65536, 0};
     geometry::PassageProfile profile{geometry::PassageProfile::Canyon};
     std::int32_t radius_mm{2'800};
-    std::uint8_t required_capabilities{0};
+    std::uint16_t required_capabilities{0};
     std::int64_t flow_q_mL_s{0};
     std::uint8_t rock_id{2};
     std::uint64_t source_feature_id{0};
@@ -314,11 +334,23 @@ struct RegionCaveNetwork {
     std::vector<EncounterResolution> encounter_resolutions;
     NegativeSpaceMetrics pacing{};
     VerticalMorphologyMetrics morphology{};
+    std::array<BoundaryPortal, 6> region_face_portals{}; // -X, +X, -Y, +Y, -Z, +Z Region-scale spanning portals
     std::int64_t bridson_r_min_mm{kRegionalPoissonRMinMm};
     std::int64_t bridson_cell_mm{kRegionalPoissonCellMm};
     std::int64_t bridson_halo_mm{kRegionalPoissonHaloMm};
     std::size_t halo_anchor_count{0};
     std::size_t delaunay_tet_count{0};
+    std::uint16_t retries_used{0};
+};
+
+struct DistrictCaveNetwork {
+    DistrictCoord3D district{};
+    RegionCoord parent_region{};
+    std::uint32_t profile_id{2u};
+    std::vector<BoundaryPortal> incoming_portals;
+    std::vector<RegionalCaveNode> nodes;
+    std::vector<RegionalCaveEdge> edges;
+    std::vector<EncounterResolution> encounter_resolutions;
 };
 
 struct ConnectivityGraphView {
@@ -326,14 +358,21 @@ struct ConnectivityGraphView {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
 };
 
-[[nodiscard]] Result<RegionCaveNetwork> generate_regional_cave_network(const geology::GeologyContext& geo_ctx,
-                                                                       RegionCoord region,
-                                                                       std::uint32_t vertical_profile_id = 2u);
+// Region-scale (4.194 km lattice) shared portal evaluation on Region boundary faces (§6.2)
+[[nodiscard]] SharedPortal3D compute_region_face_portal_3d(const WorldKey& world_key, RegionCoord region,
+                                                           int axis) noexcept;
+
+[[nodiscard]] Result<RegionCaveNetwork> generate_regional_cave_network(
+    const geology::GeologyContext& geo_ctx, RegionCoord region, std::uint32_t vertical_profile_id = 2u,
+    const VerticalMorphologyProfile* profile_override = nullptr, std::uint16_t max_retries = kMaxProfileRetries);
+[[nodiscard]] DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const RegionCaveNetwork& net,
+                                                              DistrictCoord3D district);
 [[nodiscard]] BoundaryContract slice_boundary_contract(const RegionCaveNetwork& net, ChunkCoord3D child_chunk);
+[[nodiscard]] BoundaryContract slice_boundary_contract(const DistrictCaveNetwork& dist_net, ChunkCoord3D child_chunk);
 [[nodiscard]] ConnectivityGraphView extract_semantic_graph_gamma_s(const RegionCaveNetwork& net);
 [[nodiscard]] ConnectivityGraphView extract_geometric_graph_gamma_g(const RegionCaveNetwork& net);
 [[nodiscard]] ConnectivityGraphView extract_nav_graph_gamma_n(const RegionCaveNetwork& net,
-                                                              std::uint8_t agent_capability_mask);
+                                                              std::uint16_t agent_capability_mask);
 
 // Eight-Class Grounded Speleothem Mineralogy (§6.3)
 enum class SpeleothemClass : std::uint8_t {
