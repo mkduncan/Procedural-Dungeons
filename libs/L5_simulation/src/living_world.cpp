@@ -1,5 +1,6 @@
 #include "islwe/simulation/living_world.hpp"
 #include "islwe/core/crypto.hpp"
+#include "islwe/generation/constraint_coordinator.hpp"
 #include "islwe/generation/constructed_spaces.hpp"
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
@@ -627,6 +628,50 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         const auto plan = generation::constructed::plan_settlement(
             w.Omega.world_key, hc, Vec3Mm{hc.x * kChunkExtentMm, hc.y * kChunkExtentMm, hc.z * kChunkExtentMm},
             cprof.id, w.A, hyd.has_river_channel || (i == 0), hyd.has_river_channel ? hyd.river_width_mm : 3'200);
+
+        {
+            using namespace generation::constructed;
+            GrammarSiteContext gsite{};
+            gsite.world_key = w.Omega.world_key;
+            gsite.world_id = w.Omega.world_id;
+            gsite.chunk = hc;
+            gsite.origin_mm = Vec3Mm{hc.x * kChunkExtentMm + 16'384LL, hc.y * kChunkExtentMm + 22'000LL,
+                                     hc.z * kChunkExtentMm + 16'384LL};
+            gsite.culture = cprof.id;
+            gsite.depth_regime = geo.regime;
+            gsite.rock_id = static_cast<std::uint8_t>(std::clamp<std::int32_t>(geo.rock_id, 1, 12));
+            gsite.rock_gsi = std::max<std::int32_t>(56, geo.effective_gsi);
+            gsite.slope_q16 = 12'000;
+            gsite.water_state = (hyd.has_river_channel || i == 2u) ? 0x02u : 0x01u;
+            gsite.has_ventilation = true;
+            gsite.tech_tier = 3u;
+            gsite.epoch = static_cast<std::uint64_t>(i + 1u);
+            const CulturalProgramKind prog =
+                (i == 1u) ? CulturalProgramKind::MiningColony
+                          : ((i == 2u) ? CulturalProgramKind::AqueductLock : CulturalProgramKind::SubterraneanHold);
+            auto gr = expand_attributed_grammar(gsite, prog, builtin_motif_catalog(), w.H, w.A,
+                                                static_cast<std::uint64_t>(w.Omega.now.ticks),
+                                                static_cast<std::uint64_t>(w.Omega.now.ticks), SolveBudget{});
+            if (gr.has_value()) {
+                (void)commit_constraint_proposals(gr->constraint_report, w, false);
+                if (!gr->nodes.empty()) {
+                    const auto& catalog = builtin_motif_catalog();
+                    const MotifDefinition* root_def = &catalog[0];
+                    for (const auto& def : catalog) {
+                        if (def.id == gr->nodes[0].motif.motif_id) {
+                            root_def = &def;
+                            break;
+                        }
+                    }
+                    const HistoricalMotifEvent hev =
+                        (i == 1u) ? HistoricalMotifEvent::Abandonment
+                                  : ((i == 2u) ? HistoricalMotifEvent::Flood : HistoricalMotifEvent::SettlementGrowth);
+                    world::World* target_w = (i == 0u) ? nullptr : &w;
+                    (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, hev,
+                                                       static_cast<std::uint64_t>(i + 2u), target_w, hc);
+                }
+            }
+        }
 
         world::FactionRecord f{};
         f.id = derive_stable_id_v3(w.Omega.world_key, "ISLWE/FACTION", 3u, seed_scope, static_cast<std::uint64_t>(i),
@@ -2082,10 +2127,32 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
                 anc.kind = (anchor_kind == 2u) ? "dungeon" : "mine";
                 anc.bounds = AabbMm{
                     Vec3Mm{c.x * kChunkExtentMm + 2000LL, c.y * kChunkExtentMm + 2000LL, c.z * kChunkExtentMm + 2000LL},
-                    Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, (c.y + 1) * kChunkExtentMm - 2000LL,
+                    Vec3Mm{(c.x + 1) * kChunkExtentMm - 2000LL, c.y * kChunkExtentMm + 18'000LL,
                            (c.z + 1) * kChunkExtentMm - 2000LL}};
                 anc.priority = 120u;
                 (void)w.A.try_reserve(anc);
+
+                using namespace generation::constructed;
+                GrammarSiteContext gsite{};
+                gsite.world_key = w.Omega.world_key;
+                gsite.world_id = w.Omega.world_id;
+                gsite.chunk = c;
+                gsite.origin_mm = Vec3Mm{c.x * kChunkExtentMm + 16'384LL, c.y * kChunkExtentMm + 20'000LL,
+                                         c.z * kChunkExtentMm + 16'384LL};
+                gsite.rock_gsi = 68;
+                gsite.slope_q16 = 12'000;
+                gsite.water_state = 0x02u;
+                gsite.has_ventilation = true;
+                gsite.tech_tier = 3u;
+                gsite.epoch = static_cast<std::uint64_t>(w.Omega.now.ticks + 1LL);
+                const CulturalProgramKind prog =
+                    (anchor_kind == 2u) ? CulturalProgramKind::WardenFortress : CulturalProgramKind::MiningColony;
+                auto gr = expand_attributed_grammar(gsite, prog, builtin_motif_catalog(), w.H, w.A,
+                                                    static_cast<std::uint64_t>(w.Omega.now.ticks),
+                                                    static_cast<std::uint64_t>(w.Omega.now.ticks), SolveBudget{});
+                if (gr.has_value()) {
+                    (void)commit_constraint_proposals(gr->constraint_report, w, false);
+                }
             }
         }
         generation::geology::GeologyContext gctx{};

@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+namespace islwe::world {
+struct World;
+}
+
 namespace islwe::generation::constructed {
 
 // §10.1.1 Authored Motif Schema (verbatim fields & historical transformations)
@@ -39,6 +43,21 @@ struct SemanticSocket {
     std::int32_t height_mm{2'200};     // Clear opening height (Walk >= 1,800 mm)
     std::uint16_t capability_mask{1u}; // TraversalCapabilityMask bits permitted across socket
     bool mandatory{false};             // True if socket must connect to parent route graph
+};
+
+struct MotifSocketState {
+    SemanticSocket socket{};
+    bool blocked{false};
+    std::uint16_t effective_capability_mask{0u};
+};
+
+enum class HistoricalMotifEvent : std::uint8_t {
+    Fire = 0,
+    RoofCollapse = 1,
+    Flood = 2,
+    Freeze = 3,
+    Abandonment = 4,
+    SettlementGrowth = 5,
 };
 
 struct MotifPreconditions {
@@ -78,6 +97,14 @@ struct MotifInstance {
     std::uint64_t provenance_epoch{0};
     world::CultureId culture{world::CultureId::Delver};
     StableId owner_faction_id{};
+    std::uint32_t semantic_graph_id{0};
+    std::uint32_t effective_recipe_id{0};
+    std::vector<MotifSocketState> sockets;
+    std::uint16_t soot_deposit_u16{0};
+    std::uint16_t talus_deposit_u16{0};
+    std::uint16_t corrosion_deposit_u16{0};
+    std::uint16_t wetness_deposit_u16{0};
+    std::uint16_t overgrowth_u16{0};
 };
 
 [[nodiscard]] bool check_motif_preconditions(const MotifPreconditions& pre, geology::DepthRegime regime,
@@ -86,6 +113,17 @@ struct MotifInstance {
 
 [[nodiscard]] bool apply_motif_transform(MotifInstance& inst, const MotifDefinition& def, MotifTransformBit bit,
                                          std::uint64_t epoch) noexcept;
+
+[[nodiscard]] bool apply_motif_transform(MotifInstance& inst, const MotifDefinition& def, MotifTransformBit bit,
+                                         std::uint64_t epoch, world::World* world, ChunkCoord3D chunk = {});
+
+[[nodiscard]] bool apply_historical_motif_event(MotifInstance& inst, const MotifDefinition& def,
+                                                HistoricalMotifEvent event, std::uint64_t epoch,
+                                                world::World* world = nullptr, ChunkCoord3D chunk = {});
+
+[[nodiscard]] std::uint64_t derive_unique_motif_reservation_id(WorldId world_id, std::uint32_t motif_id) noexcept;
+[[nodiscard]] bool is_unique_motif_reserved(const world::SpatialAnchorChannel& anchors, WorldId world_id,
+                                            std::uint32_t motif_id);
 
 // Attributed Architectural Graph Grammar (ALG-CONSTRUCT-GRAPH-GRAMMAR-v3, §10.1)
 enum class CulturalProgramKind : std::uint8_t {
@@ -111,6 +149,18 @@ struct GrammarSiteContext {
     bool has_ventilation{true};
     std::uint8_t tech_tier{2u};
     std::uint64_t epoch{1u};
+    bool allow_deliberate_maze{false};
+    std::uint8_t channel_id{1u};
+};
+
+struct GrammarProduction {
+    std::uint32_t production_id{0};
+    std::uint8_t priority_class{1u};
+    std::uint32_t candidate_ordinal{0u};
+    CulturalProgramKind program{CulturalProgramKind::MiningColony};
+    std::uint32_t root_motif_id{0};
+    bool requires_ventilation{false};
+    bool deliberate_maze{false};
 };
 
 struct GrammarNode {
@@ -126,20 +176,6 @@ struct GrammarEdge {
     std::uint32_t socket_id{0};
     std::uint8_t required_capabilities{0};
 };
-
-struct GrammarExpansionResult {
-    CulturalProgramKind program{CulturalProgramKind::MiningColony};
-    std::vector<GrammarNode> nodes;
-    std::vector<GrammarEdge> edges;
-    std::vector<std::uint64_t> reserved_ids;
-    bool deliberate_maze_tag{false};
-    bool all_preconditions_met{false};
-};
-
-[[nodiscard]] const std::vector<MotifDefinition>& builtin_motif_catalog();
-[[nodiscard]] Result<GrammarExpansionResult> expand_attributed_grammar(const GrammarSiteContext& site,
-                                                                       CulturalProgramKind program,
-                                                                       world::SpatialAnchorChannel& anchors);
 
 // Deterministic Bidirectional ConstraintCoordinator (§10.1)
 struct SolveBudget {
@@ -177,6 +213,10 @@ struct HardConstraint {
     std::int64_t min_delta{0};
     std::int64_t max_delta{0};
     bool is_equality{false};
+    std::uint8_t channel_id{0u};
+    StableId target_id{};
+    std::uint32_t algorithm_id{0u};
+    std::uint64_t edge_id{0u};
 };
 
 struct SoftObjective {
@@ -184,6 +224,10 @@ struct SoftObjective {
     std::uint8_t priority_class{1};
     std::uint64_t var_id{0};
     std::int64_t target_value{0};
+    std::uint8_t channel_id{0u};
+    StableId target_id{};
+    std::uint32_t algorithm_id{0u};
+    std::uint64_t edge_id{0u};
 };
 
 struct SolveReport {
@@ -194,11 +238,36 @@ struct SolveReport {
     std::vector<ConstraintVar> solved_vars;
     std::vector<world::StateProposal> proposals;
     std::vector<std::uint64_t> violated_hard_constraints;
+    std::vector<world::StateProposal> rejected_proposals;
+    bool barrier_committed{false};
 };
+
+struct GrammarExpansionResult {
+    CulturalProgramKind program{CulturalProgramKind::MiningColony};
+    std::vector<GrammarNode> nodes;
+    std::vector<GrammarEdge> edges;
+    std::vector<std::uint64_t> reserved_ids;
+    bool deliberate_maze_tag{false};
+    bool all_preconditions_met{false};
+    SolveReport constraint_report{};
+};
+
+[[nodiscard]] const std::vector<MotifDefinition>& builtin_motif_catalog();
+[[nodiscard]] Result<GrammarExpansionResult>
+expand_attributed_grammar(const GrammarSiteContext& site, CulturalProgramKind program,
+                          const std::vector<MotifDefinition>& catalog, const world::LockChannel& locks,
+                          world::SpatialAnchorChannel& anchors, std::uint64_t expected_snapshot_gen,
+                          std::uint64_t current_snapshot_gen, SolveBudget budget = {});
+[[nodiscard]] Result<GrammarExpansionResult> expand_attributed_grammar(const GrammarSiteContext& site,
+                                                                       CulturalProgramKind program,
+                                                                       world::SpatialAnchorChannel& anchors);
 
 [[nodiscard]] SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardConstraint> hard,
                                             std::vector<SoftObjective> soft, const world::LockChannel& locks,
                                             std::uint64_t expected_snapshot_gen, std::uint64_t current_snapshot_gen,
                                             SolveBudget budget = {}, std::uint32_t algorithm_id = 1001u);
+
+[[nodiscard]] bool commit_constraint_proposals(SolveReport& report, world::World& world,
+                                               bool exclusive_spatial = false);
 
 } // namespace islwe::generation::constructed

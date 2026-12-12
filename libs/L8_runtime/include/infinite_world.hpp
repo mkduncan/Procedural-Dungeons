@@ -3,6 +3,7 @@
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/job_system.hpp"
 #include "islwe/core/spatial.hpp"
+#include "islwe/generation/constraint_coordinator.hpp"
 #include "islwe/generation/constructed_spaces.hpp"
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
@@ -345,6 +346,9 @@ struct ChunkPlan {
     generation::constructed::DungeonPlan dungeon_plan{};
     bool has_mine_plan{false};
     generation::constructed::MinePlan mine_plan{};
+    bool has_grammar_expansion{false};
+    generation::constructed::GrammarExpansionResult grammar_plan{};
+    generation::constructed::SolveOutcome constraint_outcome{generation::constructed::SolveOutcome::Converged};
     bool has_cave_skeleton{false};
     generation::speleogenesis::CaveSkeleton cave_skeleton{};
     bool has_boundary_contract{false};
