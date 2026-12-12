@@ -91,7 +91,7 @@ void degrade_span_from_excavation(world::World& w, ChunkCoord3D chunk, std::int3
 void apply_accepted_roof_collapse_proposals(world::World& w, std::span<const world::StateProposal> accepted,
                                             RockMechanicsStepReport* rep_out) {
     for (const auto& acc : accepted) {
-        if (acc.payload_tag != "Dcal.RoofCollapse") continue;
+        if (acc.payload != "Dcal.RoofCollapse") continue;
         const std::size_t idx = static_cast<std::size_t>(acc.sequence);
         if (idx >= w.Rho.spans.size()) continue;
         auto& sp = w.Rho.spans[idx];
@@ -245,8 +245,8 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
             prop.sequence = static_cast<std::uint64_t>(i);
             prop.conflict_aabb = AabbMm{Vec3Mm{sp.center_mm.x - r_mm, sp.center_mm.y - r_mm, sp.center_mm.z - r_mm},
                                         Vec3Mm{sp.center_mm.x + r_mm, sp.center_mm.y + r_mm, sp.center_mm.z + r_mm}};
-            prop.exclusive_spatial = true;
-            prop.payload_tag = "Dcal.RoofCollapse";
+            prop.exclusive = true;
+            prop.payload = "Dcal.RoofCollapse";
             proposals.push_back(std::move(prop));
         }
         if (ev.rockburst) {

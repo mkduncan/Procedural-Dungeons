@@ -4688,25 +4688,69 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(lex_rep.outcome == SolveOutcome::Converged && lex_rep.solved_vars[0].value == 180);
         }
 
-        // 4.29(c) 10.1-R3: Secondary tie-break sort tuple invariance & Part 4 barrier commit
+        // 4.29(c) 10.1-R3: Non-commuting secondary sort tuple (channel_id, target_id, algorithm_id, edge_id),
+        // SolveBudget::max_candidates BudgetExceeded, & Part 4 barrier commit
         {
             const StableId ta{1u, 10u};
             const StableId tb{1u, 20u};
-            std::vector<ConstraintVar> vars = {{1u, 50, 0, 100, 10, false, 1u, ta}};
-            std::vector<HardConstraint> hc_a = {
-                {1u, 2u, 1u, 1u, 40, 80, false, 1u, ta, 100u, 1u},
-                {1u, 2u, 1u, 1u, 50, 60, false, 2u, tb, 200u, 2u},
-            };
-            std::vector<HardConstraint> hc_b = {hc_a[1], hc_a[0]};
-            auto ra = solve_constraints(vars, hc_a, {}, {}, 1u, 1u);
-            auto rb = solve_constraints(vars, hc_b, {}, {}, 1u, 1u);
-            CHECK(ra.outcome == SolveOutcome::Converged && rb.outcome == SolveOutcome::Converged);
-            CHECK(ra.final_state_digest == rb.final_state_digest && ra.solved_vars[0].value == rb.solved_vars[0].value);
 
+            // 1. Non-commuting HardConstraint tie-breaks across all 4 secondary keys
+            for (int key_idx = 0; key_idx < 4; ++key_idx) {
+                std::vector<ConstraintVar> vars = {{1u, 0, 0, 100, 10, false, 1u, ta},
+                                                   {2u, 100, 0, 100, 10, false, 1u, tb}};
+                HardConstraint hc_a{1u, 2u, 1u, 2u, 0, 0, true, 1u, ta, 100u, 1u};
+                HardConstraint hc_b{1u, 2u, 2u, 1u, 0, 0, true, 1u, ta, 100u, 1u};
+                if (key_idx == 0) hc_b.channel_id = 2u;
+                if (key_idx == 1) hc_b.target_id = tb;
+                if (key_idx == 2) hc_b.algorithm_id = 200u;
+                if (key_idx == 3) hc_b.edge_id = 2u;
+
+                const auto ra = solve_constraints(vars, {hc_a, hc_b}, {}, {}, 1u, 1u);
+                const auto rb = solve_constraints(vars, {hc_b, hc_a}, {}, {}, 1u, 1u);
+                CHECK(ra.outcome == SolveOutcome::Converged && rb.outcome == SolveOutcome::Converged);
+                CHECK(ra.final_state_digest == rb.final_state_digest);
+                CHECK(ra.solved_vars[0].value == 0 && ra.solved_vars[1].value == 0);
+                CHECK(rb.solved_vars[0].value == 0 && rb.solved_vars[1].value == 0);
+            }
+
+            // 2. Non-commuting SoftObjective tie-breaks across all 4 secondary keys (v2 - v1 in [-5, 5])
+            for (int key_idx = 0; key_idx < 4; ++key_idx) {
+                std::vector<ConstraintVar> svars = {{1u, 5, 0, 10, 5, false, 1u, ta}, {2u, 5, 0, 10, 5, false, 1u, tb}};
+                const std::vector<HardConstraint> shc = {{10u, 2u, 1u, 2u, -5, 5, false, 1u, ta, 100u, 1u}};
+                SoftObjective so_a{1u, 2u, 1u, 0, 1u, ta, 100u, 1u};
+                SoftObjective so_b{1u, 2u, 2u, 10, 1u, ta, 100u, 1u};
+                if (key_idx == 0) so_b.channel_id = 2u;
+                if (key_idx == 1) so_b.target_id = tb;
+                if (key_idx == 2) so_b.algorithm_id = 200u;
+                if (key_idx == 3) so_b.edge_id = 2u;
+
+                const auto sa = solve_constraints(svars, shc, {so_a, so_b}, {}, 1u, 1u);
+                const auto sb = solve_constraints(svars, shc, {so_b, so_a}, {}, 1u, 1u);
+                CHECK(sa.outcome == SolveOutcome::Converged && sb.outcome == SolveOutcome::Converged);
+                CHECK(sa.final_state_digest == sb.final_state_digest);
+                CHECK(sa.solved_vars[0].value == 0 && sa.solved_vars[1].value == 5);
+                CHECK(sb.solved_vars[0].value == 0 && sb.solved_vars[1].value == 5);
+            }
+
+            // 3. SolveBudget::max_candidates returns BudgetExceeded cleanly
+            {
+                const std::vector<ConstraintVar> bvars = {{1u, 0, 0, 100, 5, false, 1u, ta}};
+                const std::vector<SoftObjective> bsoft = {{1u, 2u, 1u, 20, 1u, ta, 100u, 1u}};
+                const auto rb_ex = solve_constraints(bvars, {}, bsoft, {}, 1u, 1u, SolveBudget{4096u, 64u, 1u});
+                CHECK(rb_ex.outcome == SolveOutcome::BudgetExceeded && rb_ex.candidates_used == 1u);
+                const auto rb_ok = solve_constraints(bvars, {}, bsoft, {}, 1u, 1u, SolveBudget{4096u, 64u, 8u});
+                CHECK(rb_ok.outcome == SolveOutcome::Converged && rb_ok.solved_vars[0].value == 20 &&
+                      rb_ok.candidates_used == 4u);
+            }
+
+            // 4. Part 4 resolve_proposals_deterministic + commit_constraint_proposals lock commit
             world::World barrier_w = world::World::create(seed128_from_u64(42902ull, 1ull), config::RuleStack{});
+            auto ra = solve_constraints({{1u, 50, 0, 100, 10, false, 1u, ta}},
+                                        {{1u, 2u, 1u, 1u, 40, 80, false, 1u, ta, 100u, 1u}}, {}, {}, 1u, 1u);
             CHECK(commit_constraint_proposals(ra, barrier_w, false) && ra.barrier_committed &&
                   barrier_w.H.locks.size() == 1u);
-            auto rc = solve_constraints({{1u, 60, 0, 100, 10, false, 1u, tb}}, hc_a, {}, {}, 1u, 1u);
+            auto rc = solve_constraints({{1u, 60, 0, 100, 10, false, 1u, tb}},
+                                        {{1u, 2u, 1u, 1u, 50, 60, false, 2u, tb, 200u, 2u}}, {}, {}, 1u, 1u);
             CHECK(commit_constraint_proposals(rc, barrier_w, false) && barrier_w.H.locks.size() == 2u);
         }
 
@@ -4803,26 +4847,54 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(saw_grammar_anchor && saw_solver_lock && gw.Dcal.shoring_posts.empty());
 
             runtime::InfiniteWorldStreamer streamer(seed128_from_u64(42905ull, 3ull), 0u);
-            bool saw_runtime_grammar = false;
-            const auto cp0 = streamer.ensure_plan(0, 0, 0);
-            if (cp0 && cp0->has_grammar_expansion) {
-                CHECK(cp0->grammar_plan.nodes.size() == 4u && cp0->grammar_plan.edges.size() == 3u &&
-                      cp0->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
-                      cp0->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
-                saw_runtime_grammar = true;
-            }
-            for (std::int64_t cz = -6; cz <= 6 && !saw_runtime_grammar; ++cz) {
-                for (std::int64_t cx = -6; cx <= 6 && !saw_runtime_grammar; ++cx) {
-                    const auto cp = streamer.ensure_plan(cx, -1, cz);
-                    if (cp && cp->has_grammar_expansion) {
-                        CHECK(cp->grammar_plan.nodes.size() == 4u && cp->grammar_plan.edges.size() == 3u &&
-                              cp->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
-                              cp->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
-                        saw_runtime_grammar = true;
-                    }
+            constexpr ChunkCoord3D kFixedGrammarSettlement0{0, 0, 0};
+            constexpr ChunkCoord3D kFixedGrammarSettlementSync{-6, -1, -5};
+            constexpr ChunkCoord3D kFixedGrammarDungeon{-4, -1, -6};
+            const auto cp0 = streamer.ensure_plan(kFixedGrammarSettlement0.x, kFixedGrammarSettlement0.y,
+                                                  kFixedGrammarSettlement0.z);
+            CHECK(cp0 && cp0->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+                  cp0->has_grammar_expansion && cp0->grammar_plan.nodes.size() == 4u &&
+                  cp0->grammar_plan.edges.size() == 3u && cp0->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
+                  cp0->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
+
+            const auto cp_set_sync = streamer.ensure_plan(kFixedGrammarSettlementSync.x, kFixedGrammarSettlementSync.y,
+                                                          kFixedGrammarSettlementSync.z);
+            CHECK(cp_set_sync && cp_set_sync->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
+                  cp_set_sync->has_grammar_expansion && cp_set_sync->grammar_plan.nodes.size() == 4u &&
+                  cp_set_sync->grammar_plan.edges.size() == 3u);
+
+            const auto cp_dng =
+                streamer.ensure_plan(kFixedGrammarDungeon.x, kFixedGrammarDungeon.y, kFixedGrammarDungeon.z);
+            CHECK(cp_dng && cp_dng->archetype == runtime::ChunkArchetype::AncientDungeon &&
+                  cp_dng->has_grammar_expansion && cp_dng->grammar_plan.nodes.size() == 4u &&
+                  cp_dng->grammar_plan.edges.size() == 3u &&
+                  cp_dng->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
+                  cp_dng->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
+
+            // Authoritative RecordedCommand("sync_chunk") barrier commit on un-synced SubterraneanHold & AncientDungeon
+            // (using real chunk geology rather than hardcoded synthetic placeholder geology)
+            auto count_solver_locks = [](const world::World& w) -> std::size_t {
+                std::size_t n = 0u;
+                for (const auto& lk : w.H.locks) {
+                    if (lk.fact_key == "constraint_solver_var") ++n;
                 }
-            }
-            CHECK(saw_runtime_grammar);
+                return n;
+            };
+            auto count_grammar_anchors = [](const world::World& w) -> std::size_t {
+                std::size_t n = 0u;
+                for (const auto& a : w.A.anchors) {
+                    if (a.kind.rfind("grammar:", 0) == 0u) ++n;
+                }
+                return n;
+            };
+            const std::size_t locks_before = count_solver_locks(gw);
+            const std::size_t anchors_before = count_grammar_anchors(gw);
+            streamer.sync_chunk_to_world(gw, kFixedGrammarSettlementSync);
+            const std::size_t locks_after_settle = count_solver_locks(gw);
+            const std::size_t anchors_after_settle = count_grammar_anchors(gw);
+            CHECK(locks_after_settle > locks_before && anchors_after_settle > anchors_before);
+            streamer.sync_chunk_to_world(gw, kFixedGrammarDungeon);
+            CHECK(count_solver_locks(gw) > locks_after_settle && count_grammar_anchors(gw) > anchors_after_settle);
         }
     }
 

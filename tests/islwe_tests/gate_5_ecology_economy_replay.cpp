@@ -247,25 +247,25 @@ void gate_5_ecology_economy_epistemic_realization() {
         p_hi.proposer_id = StableId{1, 1};
         p_hi.priority = 200u;
         p_hi.sequence = 1u;
+        p_hi.exclusive = true;
         p_hi.conflict_aabb = AabbMm{{0, 0, 0}, {1000, 1000, 1000}};
-        p_hi.exclusive_spatial = true;
-        p_hi.payload_tag = "roof_a";
+        p_hi.payload = "roof_a";
 
         world::StateProposal p_lo{};
         p_lo.proposer_id = StableId{2, 1};
         p_lo.priority = 100u;
         p_lo.sequence = 2u;
+        p_lo.exclusive = true;
         p_lo.conflict_aabb = AabbMm{{500, 500, 500}, {1500, 1500, 1500}};
-        p_lo.exclusive_spatial = true;
-        p_lo.payload_tag = "roof_b";
+        p_lo.payload = "roof_b";
 
         world::StateProposal p_ok{};
         p_ok.proposer_id = StableId{3, 1};
         p_ok.priority = 150u;
         p_ok.sequence = 3u;
+        p_ok.exclusive = true;
         p_ok.conflict_aabb = AabbMm{{3000, 0, 0}, {4000, 1000, 1000}};
-        p_ok.exclusive_spatial = true;
-        p_ok.payload_tag = "roof_c";
+        p_ok.payload = "roof_c";
 
         std::vector<world::StateProposal> order_a{p_lo, p_ok, p_hi};
         std::vector<world::StateProposal> order_b{p_hi, p_lo, p_ok};
@@ -277,14 +277,14 @@ void gate_5_ecology_economy_epistemic_realization() {
         CHECK(res_a.accepted.size() == res_b.accepted.size() && res_a.rejected.size() == res_b.rejected.size());
         CHECK(res_a.accepted[0].proposer_id == res_b.accepted[0].proposer_id);
 
-        // Non-exclusive proposal overlapping accepted exclusive spatial AABB must be rejected (AP2-B10)
+        // Non-exclusive proposal overlapping accepted exclusive spatial AABB must be rejected (§4.2.1)
         world::StateProposal p_non_excl{};
         p_non_excl.proposer_id = StableId{4, 1};
         p_non_excl.priority = 120u;
         p_non_excl.sequence = 1u;
+        p_non_excl.exclusive = false;
         p_non_excl.conflict_aabb = AabbMm{{200, 200, 200}, {800, 800, 800}};
-        p_non_excl.exclusive_spatial = false;
-        p_non_excl.payload_tag = "overlap_non_excl";
+        p_non_excl.payload = "overlap_non_excl";
         const auto res_ne = world::resolve_proposals_deterministic({p_non_excl, p_hi});
         CHECK(res_ne.accepted.size() == 1u && res_ne.accepted[0].proposer_id == p_hi.proposer_id);
         CHECK(res_ne.rejected.size() == 1u && res_ne.rejected[0].proposer_id == p_non_excl.proposer_id);
@@ -1215,19 +1215,39 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(p4_w.E.soa.size() == p4_w.E.entities.size());
             CHECK(p4_w.E.active_index.size() == p4_w.E.entities.size());
 
-            // 4. Full 5-key resolve_proposals_deterministic tie-break order:
-            //    (priority DESC, proposer_id ASC, sequence ASC, scope_id ASC, payload_tag ASC)
+            // 4. Strict §4.2.1 3-key resolve_proposals_deterministic sort + exclusive-only conflict resolution:
+            //    (priority DESC, proposer_id ASC, sequence ASC); 3-key ties preserve input order!
             {
-                world::StateProposal k1{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, {}, false, "beta", {}};
-                world::StateProposal k2{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, {}, false, "alpha", {}};
-                world::StateProposal k3{StableId{10u, 1u}, StableId{20u, 1u}, 100u, 5u, {}, false, "zeta", {}};
-                world::StateProposal k4{StableId{10u, 1u}, StableId{99u, 1u}, 100u, 4u, {}, false, "late", {}};
-                const auto tie_res = world::resolve_proposals_deterministic({k1, k2, k3, k4});
-                CHECK(tie_res.accepted.size() == 4u);
-                CHECK(tie_res.accepted[0].sequence == 4u);
-                CHECK(tie_res.accepted[1].scope_id == (StableId{20u, 1u}));
-                CHECK(tie_res.accepted[2].payload_tag == "alpha");
-                CHECK(tie_res.accepted[3].payload_tag == "beta");
+                world::StateProposal p_prio{StableId{99u, 1u}, StableId{1u, 1u}, 200u, 9u, false, {}, "p200", {}};
+                world::StateProposal p_id0{StableId{10u, 1u}, StableId{99u, 9u}, 100u, 5u, false, {}, "id10_1", {}};
+                world::StateProposal p_id1{StableId{10u, 2u}, StableId{1u, 1u}, 100u, 4u, false, {}, "id10_2", {}};
+                world::StateProposal p_seq{StableId{10u, 1u}, StableId{1u, 1u}, 100u, 4u, false, {}, "seq4", {}};
+                const auto ord_res = world::resolve_proposals_deterministic({p_id1, p_id0, p_prio, p_seq});
+                CHECK(ord_res.accepted.size() == 4u);
+                CHECK(ord_res.accepted[0].payload == "p200");
+                CHECK(ord_res.accepted[1].payload == "seq4");
+                CHECK(ord_res.accepted[2].payload == "id10_1");
+                CHECK(ord_res.accepted[3].payload == "id10_2");
+
+                // Exact 3-key tie must preserve input order rather than breaking ties by scope_id or payload
+                world::StateProposal tie_first{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, false, {}, "beta", {}};
+                world::StateProposal tie_second{StableId{10u, 1u}, StableId{20u, 1u}, 100u, 5u, false, {}, "alpha", {}};
+                const auto tie_res = world::resolve_proposals_deterministic({tie_first, tie_second});
+                CHECK(tie_res.accepted.size() == 2u && tie_res.accepted[0].payload == "beta" &&
+                      tie_res.accepted[1].payload == "alpha");
+
+                // Non-exclusive reservation must NOT block later overlapping exclusive == true proposal,
+                // whereas accepted exclusive == true MUST block later overlapping proposals (§4.2.1)
+                world::StateProposal hi_non_excl{
+                    StableId{1u, 1u}, {}, 300u, 1u, false, AabbMm{{0, 0, 0}, {1000, 1000, 1000}}, "hi_ne", {}};
+                world::StateProposal mid_excl{
+                    StableId{2u, 1u}, {}, 200u, 1u, true, AabbMm{{200, 200, 200}, {800, 800, 800}}, "mid_ex", {}};
+                world::StateProposal lo_blocked{
+                    StableId{3u, 1u}, {}, 100u, 1u, false, AabbMm{{400, 400, 400}, {600, 600, 600}}, "lo_blk", {}};
+                const auto excl_res = world::resolve_proposals_deterministic({lo_blocked, mid_excl, hi_non_excl});
+                CHECK(excl_res.accepted.size() == 2u && excl_res.rejected.size() == 1u);
+                CHECK(excl_res.accepted[0].payload == "hi_ne" && excl_res.accepted[1].payload == "mid_ex");
+                CHECK(excl_res.rejected[0].payload == "lo_blk");
             }
 
             // 5. Strict 1T == 4T == 8T bit-identical authoritative hashes & UPGX batch digests (§4.2, GATE-3)

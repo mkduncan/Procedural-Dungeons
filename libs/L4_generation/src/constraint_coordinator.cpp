@@ -836,6 +836,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
     std::vector<Blake3Hash> seen_digests;
     Blake3Hash prev_digest = hash_solver_state(vars);
     seen_digests.push_back(prev_digest);
+    std::uint32_t total_candidates = 0u;
 
     for (std::uint32_t sweep = 0; sweep < budget.max_sweeps; ++sweep) {
         ++rep.sweeps_used;
@@ -960,9 +961,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
 
         // 2. Quantized lexicographic soft objective refinement preserving ALL hard constraints & higher priorities
         if (all_hard_ok) {
-            std::uint32_t cand_count = 0u;
             for (const auto& so : soft_objectives) {
-                if (cand_count >= budget.max_candidates || rep.evaluations_used >= budget.max_evaluations) break;
                 const auto it = idx_map.find(so.var_id);
                 if (it == idx_map.end()) continue;
                 const std::size_t v_idx = it->second;
@@ -976,7 +975,15 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
                 const std::int64_t cand_v = std::clamp<std::int64_t>(old_v + delta, fe_min[v_idx], fe_max[v_idx]);
                 if (cand_v == old_v) continue;
 
-                ++cand_count;
+                if (total_candidates >= budget.max_candidates || rep.evaluations_used >= budget.max_evaluations) {
+                    rep.outcome = SolveOutcome::BudgetExceeded;
+                    rep.candidates_used = total_candidates;
+                    rep.final_state_digest = hash_solver_state(vars);
+                    rep.solved_vars = std::move(vars);
+                    return rep;
+                }
+
+                ++total_candidates;
                 ++rep.evaluations_used;
                 bool ok = true;
                 for (const auto& higher_so : soft_objectives) {
@@ -1008,6 +1015,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
         const Blake3Hash cur_digest = hash_solver_state(vars);
         if (all_hard_ok && !hard_changed && !soft_changed) {
             rep.outcome = SolveOutcome::Converged;
+            rep.candidates_used = total_candidates;
             rep.final_state_digest = cur_digest;
             rep.solved_vars = std::move(vars);
             std::vector<world::StateProposal> raw_proposals;
@@ -1019,7 +1027,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
                 prop.scope_id = sv.target_id.is_null() ? StableId{sv.channel_id, sv.var_id} : sv.target_id;
                 prop.priority = 100u;
                 prop.sequence = i + 1u;
-                prop.payload_tag = "constraint_solver_var";
+                prop.payload = "constraint_solver_var";
                 prop.payload_bytes.resize(16u);
                 encode_u64_le(prop.payload_bytes.data() + 0u, sv.var_id);
                 encode_i64_le(prop.payload_bytes.data() + 8u, sv.value);
@@ -1034,6 +1042,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
         // Cycle check via per-sweep BLAKE3 state digest (§10.1 #2)
         if (cur_digest == prev_digest && !all_hard_ok) {
             rep.outcome = SolveOutcome::Unsatisfiable;
+            rep.candidates_used = total_candidates;
             rep.final_state_digest = cur_digest;
             rep.solved_vars = std::move(vars);
             return rep;
@@ -1041,6 +1050,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
         for (std::size_t i = 0; i + 1u < seen_digests.size(); ++i) {
             if (seen_digests[i] == cur_digest) {
                 rep.outcome = SolveOutcome::CycleDetected;
+                rep.candidates_used = total_candidates;
                 rep.final_state_digest = cur_digest;
                 rep.solved_vars = std::move(vars);
                 return rep;
@@ -1051,6 +1061,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
 
         if (rep.evaluations_used >= budget.max_evaluations) {
             rep.outcome = SolveOutcome::BudgetExceeded;
+            rep.candidates_used = total_candidates;
             rep.final_state_digest = cur_digest;
             rep.solved_vars = std::move(vars);
             return rep;
@@ -1058,6 +1069,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
     }
 
     rep.outcome = SolveOutcome::BudgetExceeded;
+    rep.candidates_used = total_candidates;
     rep.final_state_digest = hash_solver_state(vars);
     rep.solved_vars = std::move(vars);
     return rep;
@@ -1067,7 +1079,7 @@ bool commit_constraint_proposals(SolveReport& report, world::World& world, bool 
     if (report.outcome != SolveOutcome::Converged) return false;
     std::vector<world::StateProposal> pending = report.proposals;
     for (auto& p : pending) {
-        if (exclusive_spatial && !p.conflict_aabb.empty()) p.exclusive_spatial = true;
+        if (exclusive_spatial && !p.conflict_aabb.empty()) p.exclusive = true;
     }
     auto resolved = world::resolve_proposals_deterministic(std::move(pending));
     report.proposals = std::move(resolved.accepted);
@@ -1091,7 +1103,7 @@ bool commit_constraint_proposals(SolveReport& report, world::World& world, bool 
         lk.lock_id = StableId{p.proposer_id.hi ^ p.scope_id.hi, p.proposer_id.lo ^ p.scope_id.lo};
         lk.scope_id = p.scope_id;
         lk.strength = world::LockStrength::Soft;
-        lk.fact_key = p.payload_tag;
+        lk.fact_key = p.payload;
         lk.canonical_value_json = std::move(val_json);
         lk.created_at = world.Omega.now;
         (void)world.H.add_lock(std::move(lk));

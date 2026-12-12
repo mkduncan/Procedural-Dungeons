@@ -234,6 +234,7 @@ struct SolveReport {
     SolveOutcome outcome{SolveOutcome::Converged};
     std::uint32_t sweeps_used{0};
     std::uint32_t evaluations_used{0};
+    std::uint32_t candidates_used{0};
     Blake3Hash final_state_digest{};
     std::vector<ConstraintVar> solved_vars;
     std::vector<world::StateProposal> proposals;
