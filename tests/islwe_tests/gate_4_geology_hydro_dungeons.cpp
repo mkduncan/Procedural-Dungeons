@@ -5118,15 +5118,19 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // 4.31(a) 10.3-R1 / ALG-09: Imperfect OreEstimate -> prospecting refinement, exact J(b_k) accounting,
         // tech_tier & hydro_risk sensitivity, & canonical (j_profit_q16 DESC, level_y DESC, block_coord ASC) tie-break
         {
-            const auto mp_t0 = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 0u, 60'000u);
-            const auto mp_t2 = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 2u, 8'000u);
-            CHECK(mp_t0.tech_tier == 0u && mp_t0.hydro_risk_u16 == 60'000u);
-            CHECK(mp_t2.tech_tier == 2u && mp_t2.hydro_risk_u16 == 8'000u);
+            const auto mp_t0 = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 0u, 32'768u);
+            const auto mp_t2 = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 2u, 32'768u);
+            const auto mp_hlo = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 1u, 8'000u);
+            const auto mp_hhi = plan_historical_mine_v3(gctx, ChunkCoord3D{1, -4, 2}, mc_wp, 1u, 60'000u);
+            CHECK(mp_t0.tech_tier == 0u && mp_t0.hydro_risk_u16 == 32'768u);
+            CHECK(mp_t2.tech_tier == 2u && mp_t2.hydro_risk_u16 == 32'768u);
+            CHECK(mp_hlo.tech_tier == 1u && mp_hlo.hydro_risk_u16 == 8'000u && mp_hhi.hydro_risk_u16 == 60'000u);
             CHECK(mp_t2.prospected_count >= 1u && !mp_t2.base.exploratory_crosscuts.empty());
 
             bool saw_imperfect_est = false;
             bool saw_prospected_refined = false;
-            std::int64_t sum_cost_t0 = 0, sum_cost_t2 = 0;
+            std::int64_t sum_dig_hoist_t0 = 0, sum_dig_hoist_t2 = 0;
+            std::int64_t sum_drain_lo = 0, sum_drain_hi = 0;
             for (std::size_t i = 0u; i < 18u; ++i) {
                 const auto& eb0 = mp_t0.estimated_blocks[i];
                 const auto& eb2 = mp_t2.estimated_blocks[i];
@@ -5139,10 +5143,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                              eb2.block.shoring_cost - eb2.block.drainage_cost;
                 CHECK(eb2.block.net_profit_j == j_check && eb2.j_profit_q16 == j_check * 65'536LL);
                 CHECK(eb2.block.mined == (j_check > 0LL));
-                sum_cost_t0 += eb0.block.excavate_cost + eb0.block.hoist_cost + eb0.block.drainage_cost;
-                sum_cost_t2 += eb2.block.excavate_cost + eb2.block.hoist_cost + eb2.block.drainage_cost;
+                sum_dig_hoist_t0 += eb0.block.excavate_cost + eb0.block.hoist_cost;
+                sum_dig_hoist_t2 += eb2.block.excavate_cost + eb2.block.hoist_cost;
+                sum_drain_lo += mp_hlo.estimated_blocks[i].block.drainage_cost;
+                sum_drain_hi += mp_hhi.estimated_blocks[i].block.drainage_cost;
             }
-            CHECK(saw_imperfect_est && saw_prospected_refined && sum_cost_t0 > sum_cost_t2);
+            CHECK(saw_imperfect_est && saw_prospected_refined && sum_dig_hoist_t0 > sum_dig_hoist_t2 &&
+                  sum_drain_hi > sum_drain_lo);
 
             for (std::size_t k = 1u; k < mp_t2.canonical_extraction_order.size(); ++k) {
                 const auto& a = mp_t2.estimated_blocks[mp_t2.canonical_extraction_order[k - 1u]];
@@ -5185,6 +5192,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(peak_grade > 0);
 
             bool saw_hoist = false, saw_sough = false, saw_brattice = false, saw_shoring = false, saw_abandoned = false;
+            bool saw_nonzero_mine_grade = false;
             for (int c = 0; c < 18; ++c) {
                 const WorldPosition cwp = *offset_world_position(
                     WorldPosition{}, Vec3Mm{c * 32'768LL, -(4 + (c % 5)) * 32'768LL, c * 32'768LL});
@@ -5195,6 +5203,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     if (eb.block.mined) {
                         ++prof;
                         CHECK(eb.haulage_path_mm.size() >= 2u && eb.haulage_grade_q16 <= 5'243);
+                        if (eb.haulage_grade_q16 > 0) saw_nonzero_mine_grade = true;
                     }
                 }
                 CHECK(mp3.base.has_counterweight_hoist == (prof > 0 && mp3.base.hoist_shaft_stations.size() >= 2u));
@@ -5206,7 +5215,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     saw_abandoned = true;
                 }
             }
-            CHECK(saw_hoist && saw_sough && saw_brattice && saw_shoring && saw_abandoned);
+            CHECK(saw_hoist && saw_sough && saw_brattice && saw_shoring && saw_abandoned && saw_nonzero_mine_grade);
         }
 
         // 4.31(c) 10.3-R1 / 10.3-R2 Runtime: DelverMine calls plan_historical_mine_v3, builds mesh, brakes minecart,
@@ -5284,10 +5293,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
 
-            // Active brattices suppress Zone 1 standalone CH4 & boost ventilation airflow
+            // Active brattices suppress Zone 1 standalone CH4 & boost ventilation airflow (DeepPhreaticHypogene depth)
             std::shared_ptr<const runtime::ChunkPlan> vb_rt;
             ChunkCoord3D vc{};
-            for (std::int64_t cy = -5; cy <= 0 && !vb_rt; ++cy) {
+            for (std::int64_t cy = -26; cy <= -20 && !vb_rt; ++cy) {
                 for (std::int64_t dz = -10; dz <= 10 && !vb_rt; ++dz) {
                     for (std::int64_t dx = -10; dx <= 10 && !vb_rt; ++dx) {
                         const auto cp = mine_st.ensure_plan(dx, cy, dz);
@@ -5299,14 +5308,16 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     }
                 }
             }
+            CHECK(vb_rt != nullptr);
             if (vb_rt) {
+                CHECK(vb_rt->mine_plan_v3.tech_tier == 2u);
                 float vx = vb_rt->hub_lx, vy = vb_rt->floor_ly + 1.0f, vz = vb_rt->hub_lz;
                 mine_st.teleport_to_chunk(vc.x, vc.y, vc.z, vx, vy, vz, false);
                 mine_st.flush_streaming();
                 runtime::FpsControllerState env_ctrl{};
                 const auto lenv =
                     mine_st.sample_local_environment(vb_rt->hub_lx, vb_rt->floor_ly + 1.4f, vb_rt->hub_lz, env_ctrl);
-                CHECK(lenv.ch4_pct <= (vb_rt->gas_hazard ? 1.4f : 0.7f));
+                CHECK(lenv.gas_zone == 1 && lenv.ch4_pct > 0.5f && lenv.ch4_pct <= (vb_rt->gas_hazard ? 1.4f : 0.7f));
             }
         }
     }
