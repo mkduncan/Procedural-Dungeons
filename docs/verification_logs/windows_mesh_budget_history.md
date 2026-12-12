@@ -54,6 +54,9 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`48984014989` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48984014989) | 2026-12-12 14:12:16 | `c979e89` | PR #47 (`perf/3.2.1-20c-inline-math-sign-bisect`) | `failure` *(`sim_tick=283 > 182`; mesh passed)* | `66,922` | 11,477 | 61 | 283 | 19 |
 | [`48984014989` (att 2)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48984014989) | 2026-12-12 14:31:13 | `c979e89` | PR #47 (`perf/3.2.1-20c-inline-math-sign-bisect`) | `success` | `33,743` | 11,477 | 51 | 103 | 11 |
 | [`48986615282` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986615282) | 2026-12-12 14:38:47 | `74be0e1` | `main` | `success` | `73,090` | 11,477 | 40 | 169 | 17 |
+| [`48988444505` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48988444505) | 2026-12-12 15:04:56 | `8a6df9e` | PR #44 (`docs/3.2.1-19-records-audit-cleanup`) | `success` | `41,293` | 11,477 | — | 177 | 15 |
+| [`48989723296` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48989723296) | 2026-12-12 15:18:59 | `c84a216` | `main` | `success` | `68,448` | 11,477 | — | 163 | 20 |
+| [`48993839534` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48993839534) | 2026-12-12 15:59:44 | `d56c181` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `failure` | `86,997` **(>85k)** | 11,477 | — | 167 | 28 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 
