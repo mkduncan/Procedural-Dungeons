@@ -1,0 +1,19 @@
+GOLDEN HASH MISMATCHES (14/70 moved; 70/70 headless == game):
+  - seed=108 headless_sdf_hash: expected 37c68407a1223b47c3dbb38e0e812c3ad787eee1334c8f94adc6158eadc346c5, got ba7de50514bfcb216de2e6e2f372e393cabd6ef0c0e117df794a99515c443999
+  - seed=108 headless_lod1_hash: expected cc3386f5d61cfb20e873976cd9a4f056776fff3128f8ff219a70c57f141cd708, got bfeff4fc2a0f45d0d3dd853522ea1ae8a225f6118339cf0268402875a0eb3e78
+  - seed=108 headless_lod2_hash: expected 417adb877029c3f6b22d6e0cd0dff7bb6da590a974ec7d8f73e21f1de1014b0d, got 567886b8dd1e3390f558e282b950c3056217ddd0a789ab010c1bf43bd4494344
+  - seed=108 game_sdf_hash: expected 37c68407a1223b47c3dbb38e0e812c3ad787eee1334c8f94adc6158eadc346c5, got ba7de50514bfcb216de2e6e2f372e393cabd6ef0c0e117df794a99515c443999
+  - seed=108 game_lod1_hash: expected cc3386f5d61cfb20e873976cd9a4f056776fff3128f8ff219a70c57f141cd708, got bfeff4fc2a0f45d0d3dd853522ea1ae8a225f6118339cf0268402875a0eb3e78
+  - seed=108 game_lod2_hash: expected 417adb877029c3f6b22d6e0cd0dff7bb6da590a974ec7d8f73e21f1de1014b0d, got 567886b8dd1e3390f558e282b950c3056217ddd0a789ab010c1bf43bd4494344
+  - seed=99999 headless_sdf_hash: expected 445c59ed0724e3d523ed618c59fd1c3dd22b88c3fe3899efc0e006661343a935, got 1da7eda597041ce2f65c47b9b0353f62fda9d71b8edc4947856cc7cdeaf23cb
+  - seed=99999 headless_lod0_hash: expected a80c4d8f4c9eb4c36ca19e37682a071e6cd43ac8b4be37c1270f80193f3f6dbe, got 14c3cd13c4bdcbe49340eb1ccb0b2f5ce44c121960e03192cbfbb14154867d64
+  - seed=99999 headless_lod1_hash: expected f2b5419bfe8ff1212802998a9d8bd9940c6e93101b8df995aed1a31c94e48a3f, got 8e64c0bb500a3f39ede1cb1437b9659ad84f2f22bdf95a0f27dbfb7e415e760c
+  - seed=99999 headless_lod2_hash: expected 783544fa7fc6635e3936c6a7b44d42c3555afa5ed760565fa9a8537109d71bd6, got c2ab8c487c118d9c22b0033d86b04450551b5f5d41e68b39e4d10f2fe8231494
+  - seed=99999 game_sdf_hash: expected 445c59ed0724e3d523ed618c59fd1c3dd22b88c3fe3899efc0e006661343a935, got 1da7eda597041ce2f65c47b9b0353f62fda9d71b8edc4947856cc7cdeaf23cb
+  - seed=99999 game_lod0_hash: expected a80c4d8f4c9eb4c36ca19e37682a071e6cd43ac8b4be37c1270f80193f3f6dbe, got 14c3cd13c4bdcbe49340eb1ccb0b2f5ce44c121960e03192cbfbb14154867d64
+  - seed=99999 game_lod1_hash: expected f2b5419bfe8ff1212802998a9d8bd9940c6e93101b8df995aed1a31c94e48a3f, got 8e64c0bb500a3f39ede1cb1437b9659ad84f2f22bdf95a0f27dbfb7e415e760c
+  - seed=99999 game_lod2_hash: expected 783544fa7fc6635e3936c6a7b44d42c3555afa5ed760565fa9a8537109d71bd6, got c2ab8c487c118d9c22b0033d86b04450551b5f5d41e68b39e4d10f2fe8231494
+
+Reason:
+  1. `seed=108` (`sdf`, `lod1`, `lod2` x headless/game, 6 keys) and `seed=99999` (`sdf`, `lod0`, `lod1`, `lod2` x headless/game, 8 keys): `RegionCaveNetwork` now runs untruncated Bridson 3D Poisson sampling (`k = 30`, `r = 1,048,576 mm`, full `2*r` Euclidean halo) and `DistrictCaveNetwork` slices portals/edges purely from the committed parent `RegionCaveNetwork` (removing invented district anchors), changing the `BoundaryContract` portal slices feeding `hash-geometry`'s deep `NaturalCavern` chunks on seeds `108` and `99999`.
+  2. All 56 remaining keys (all `seed=42`, `seed=777`, `seed=2026` keys plus all `genesis_hash`, `identity_hash`, `gameplay_hash`, `simulate_200_hash`, `simulate_heavy_80_hash`, `audio_hash` keys across all 5 seeds, and `seed=108` `lod0_hash`) are bit-for-bit unchanged, and `headless == game` holds 70/70.

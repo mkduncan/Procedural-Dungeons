@@ -228,14 +228,23 @@ resolve_nway_encounters(const WorldKey& world_key, std::vector<PassageFeature3D>
                                                           std::int32_t hydraulic_head_m = 0,
                                                           std::uint32_t max_passes = 8u);
 
-// Regional (4.194 km) 9-Process Speleogenesis, Mega-Caverns & BoundaryContract Slicing (§6.1, §6.2)
-inline constexpr std::int64_t kDistrictExtentMm = 524'288LL; // 2^19 mm (16 chunks per axis)
-inline constexpr std::int64_t kRegionExtentMm = 4'194'304LL; // 2^22 mm (128 chunks per axis = 4.194304 km)
-inline constexpr std::int64_t kChunksPerRegionAxis = 128LL;  // kRegionExtentMm / kChunkExtentMm
-inline constexpr std::int64_t kRegionalPoissonRMinMm = 420'000LL;
+// Canonical Region->Chunk Bridson 3D Poisson & Conduit Dispatch (§6.1, §16.6 ALG-CAVE-DISPATCH-v3)
+inline constexpr std::int64_t kDistrictExtentMm = 524'288LL;        // 2^19 mm (16 chunks per axis)
+inline constexpr std::int64_t kRegionExtentMm = 4'194'304LL;        // 2^22 mm (128 chunks per axis = 4.194304 km)
+inline constexpr std::int64_t kChunksPerRegionAxis = 128LL;         // kRegionExtentMm / kChunkExtentMm
+inline constexpr std::int64_t kRegionalPoissonRMinMm = 1'048'576LL; // 2^20 mm (kRegionExtentMm / 4)
 inline constexpr std::int64_t kRegionalPoissonCellMm = (kRegionalPoissonRMinMm * 37'837LL) / 65'536LL; // r / sqrt(3)
 inline constexpr std::int64_t kRegionalPoissonHaloMm = 2LL * kRegionalPoissonRMinMm;
 inline constexpr std::uint32_t kRegionalBridsonK = 30u;
+
+struct CaveDispatchCandidate {
+    std::uint8_t process_priority{0};
+    std::int64_t f_cost_q16{0};
+    std::int64_t g_cost_q16{0};
+    std::uint32_t dst_node_id{0};
+};
+
+void sort_cave_dispatch_candidates(std::vector<CaveDispatchCandidate>& candidates);
 
 struct ConduitCostInputs {
     std::int64_t length_mm{1};
@@ -255,6 +264,18 @@ struct RegionCoord {
     friend constexpr auto operator<=>(RegionCoord, RegionCoord) noexcept = default;
 };
 
+struct BridsonSampleResult {
+    std::vector<Vec3Mm> core_pts;
+    std::vector<Vec3Mm> halo_pts;
+    std::uint8_t halo_face_coverage_mask{0u}; // bits 0..5: -X, +X, -Y, +Y, -Z, +Z halo slabs
+    bool exhausted_active_list{false};
+};
+
+[[nodiscard]] BridsonSampleResult sample_regional_bridson_3d(const WorldKey& world_key, RegionCoord region,
+                                                             const VerticalMorphologyProfile& profile,
+                                                             std::uint16_t retry_idx = 0u,
+                                                             std::uint32_t k_attempts = kRegionalBridsonK);
+
 struct MegaCavernDescriptor {
     StableId id{};
     WorldPosition center{};
@@ -266,6 +287,11 @@ struct MegaCavernDescriptor {
     std::int64_t lake_level_mm{0};
     std::int32_t waterfall_drop_mm{0};
     std::int32_t arch_safety_factor_q16{98'304}; // >= 1.50
+    std::int32_t arch_support_envelope_mm{4'500};
+    Vec3Mm waterfall_origin_mm{};
+    std::int32_t watershed_discharge_mL_s{25'000};
+    std::int64_t mist_layer_top_y_mm{0};
+    std::uint16_t mist_density_u16{18'000};
 };
 
 struct RegionalCaveNode {
@@ -307,6 +333,12 @@ struct NegativeSpaceMetrics {
     std::int32_t landmark_content_density_q16{0};
 };
 
+struct FlowBoundaryContract {
+    std::int64_t water_flow_mL_s{0};
+    std::int64_t air_flow_mL_s{0};
+    std::int32_t draft_velocity_mm_s{0};
+};
+
 struct BoundaryPortal {
     WorldPosition center{};
     Vec3Mm tangent_q16{65536, 0, 0};
@@ -315,6 +347,7 @@ struct BoundaryPortal {
     std::int32_t radius_mm{2'800};
     std::uint16_t required_capabilities{0};
     std::int64_t flow_q_mL_s{0};
+    FlowBoundaryContract flow_contract{};
     std::uint8_t rock_id{2};
     std::uint64_t source_feature_id{0};
 };
@@ -338,6 +371,9 @@ struct RegionCaveNetwork {
     std::int64_t bridson_r_min_mm{kRegionalPoissonRMinMm};
     std::int64_t bridson_cell_mm{kRegionalPoissonCellMm};
     std::int64_t bridson_halo_mm{kRegionalPoissonHaloMm};
+    std::uint32_t bridson_k_attempts{kRegionalBridsonK};
+    bool bridson_exhausted_active_list{false};
+    std::uint8_t halo_face_coverage_mask{0u};
     std::size_t halo_anchor_count{0};
     std::size_t delaunay_tet_count{0};
     std::uint16_t retries_used{0};

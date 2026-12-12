@@ -2560,9 +2560,10 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             subj, cmd.chunk, cmd.tag.empty() ? std::string("Gyroscopic transit chunk survey") : cmd.tag, 65536,
             w.Omega.now, false});
     } else if (cmd.command_type == "speleothem_sync") {
-        // Apply joined CalciteColumn roof support into Rho and active stalactite tip drips into Psi & Hcal (§6.3,
-        // AP3-A10)
-        const std::int32_t col_support_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 4000LL));
+        // Apply joined CalciteColumn & MegaCavern arch roof support into Rho and active stalactite tip drips into Psi
+        // & Hcal (§6.1, §6.3, AP3-A10)
+        const std::int32_t col_support_mm =
+            static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg0, 0LL, 12'000LL));
         const std::int32_t drip_tips = static_cast<std::int32_t>(std::clamp<std::int64_t>(cmd.arg1, 0LL, 32LL));
         if (col_support_mm > 0) {
             for (auto& sp : w.Rho.spans) {
