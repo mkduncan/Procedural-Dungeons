@@ -10,14 +10,14 @@ namespace islwe::geometry {
 
 namespace {
 
-inline std::int64_t iabs64(std::int64_t v) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t iabs64(std::int64_t v) noexcept {
     return (v < 0) ? -v : v;
 }
 
-inline std::uint32_t fast_isqrt64(std::uint64_t x) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE std::uint32_t fast_isqrt64(std::uint64_t x) noexcept {
     if (x == 0ull) return 0u;
     if (x < (1ull << 52)) {
-        auto r = static_cast<std::uint64_t>(std::sqrt(static_cast<double>(x)));
+        auto r = static_cast<std::uint64_t>(math::fast_sqrt_d(static_cast<double>(x)));
         if (r * r > x) {
             --r;
         } else if ((r + 1ull) * (r + 1ull) <= x) {
@@ -41,7 +41,7 @@ inline std::uint32_t fast_isqrt64(std::uint64_t x) noexcept {
     return static_cast<std::uint32_t>(res);
 }
 
-inline std::int64_t hypot2_mm(std::int64_t a, std::int64_t b) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t hypot2_mm(std::int64_t a, std::int64_t b) noexcept {
     const std::uint64_t ua = static_cast<std::uint64_t>(iabs64(a));
     const std::uint64_t ub = static_cast<std::uint64_t>(iabs64(b));
     if ((ua | ub) <= 2'000'000'000ull) {
@@ -50,7 +50,7 @@ inline std::int64_t hypot2_mm(std::int64_t a, std::int64_t b) noexcept {
     return static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(a, a), wide_mul_i64(b, b))));
 }
 
-inline std::int64_t vec_len_mm(Vec3Mm v) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t vec_len_mm(Vec3Mm v) noexcept {
     const std::uint64_t ax = static_cast<std::uint64_t>(iabs64(v.x));
     const std::uint64_t ay = static_cast<std::uint64_t>(iabs64(v.y));
     const std::uint64_t az = static_cast<std::uint64_t>(iabs64(v.z));
@@ -61,7 +61,7 @@ inline std::int64_t vec_len_mm(Vec3Mm v) noexcept {
     return static_cast<std::int64_t>(isqrt128(sq));
 }
 
-inline std::int64_t fast_aabb_dist_mm(const AabbMm& b, Vec3Mm p) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t fast_aabb_dist_mm(const AabbMm& b, Vec3Mm p) noexcept {
     const std::int64_t dx = (p.x < b.min.x) ? (b.min.x - p.x) : ((p.x > b.max.x) ? (p.x - b.max.x) : 0LL);
     const std::int64_t dy = (p.y < b.min.y) ? (b.min.y - p.y) : ((p.y > b.max.y) ? (p.y - b.max.y) : 0LL);
     const std::int64_t dz = (p.z < b.min.z) ? (b.min.z - p.z) : ((p.z > b.max.z) ? (p.z - b.max.z) : 0LL);
@@ -91,7 +91,7 @@ inline Vec3Mm cross_q16(Vec3Mm a, Vec3Mm b) noexcept {
                   math::mul_q16(a.x, b.y) - math::mul_q16(a.y, b.x)};
 }
 
-inline std::int64_t dot_mm_q16(Vec3Mm mm, Vec3Mm q16) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t dot_mm_q16(Vec3Mm mm, Vec3Mm q16) noexcept {
     const std::uint64_t m_max = static_cast<std::uint64_t>(iabs64(mm.x)) | static_cast<std::uint64_t>(iabs64(mm.y)) |
                                 static_cast<std::uint64_t>(iabs64(mm.z));
     if (m_max <= 10'000'000'000ull) {
@@ -620,11 +620,15 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
                                  .lo))
                 : 0LL;
 
-        const Vec3Mm closest{f.p0.x + math::mul_q16(f.tan_q16.x, clamped_axial),
-                             f.p0.y + math::mul_q16(f.tan_q16.y, clamped_axial),
-                             f.p0.z + math::mul_q16(f.tan_q16.z, clamped_axial)};
+        const Vec3Mm closest = (clamped_axial <= 1'000'000'000LL)
+                                   ? Vec3Mm{f.p0.x + math::mul_q16_bounded(f.tan_q16.x, clamped_axial),
+                                            f.p0.y + math::mul_q16_bounded(f.tan_q16.y, clamped_axial),
+                                            f.p0.z + math::mul_q16_bounded(f.tan_q16.z, clamped_axial)}
+                                   : Vec3Mm{f.p0.x + math::mul_q16(f.tan_q16.x, clamped_axial),
+                                            f.p0.y + math::mul_q16(f.tan_q16.y, clamped_axial),
+                                            f.p0.z + math::mul_q16(f.tan_q16.z, clamped_axial)};
         const Vec3Mm off{p.x - closest.x, p.y - closest.y, p.z - closest.z};
-        const std::int64_t r = f.r0_mm + math::mul_q16(static_cast<std::int64_t>(f.r1_mm) - f.r0_mm, h_q16);
+        const std::int64_t r = f.r0_mm + math::mul_q16_bounded(static_cast<std::int64_t>(f.r1_mm) - f.r0_mm, h_q16);
         const std::int64_t u_loc = dot_mm_q16(off, f.bin_q16);
         const std::int64_t v_loc = dot_mm_q16(off, f.nrm_q16);
         const std::int64_t ax_out = (axial < 0) ? (-axial) : ((axial > f.seg_len_mm) ? (axial - f.seg_len_mm) : 0LL);
@@ -700,7 +704,9 @@ std::int64_t SdfGraph::eval_sweep(const SdfNode& n, Vec3Mm p, std::int64_t upper
         }
 
         if (n.has_local_floor) {
-            const std::int64_t fl = f.floor0_mm + math::mul_q16(f.floor1_mm - f.floor0_mm, h_q16);
+            const std::int64_t df = f.floor1_mm - f.floor0_mm;
+            const std::int64_t fl = f.floor0_mm + ((iabs64(df) <= 10'000'000'000LL) ? math::mul_q16_bounded(df, h_q16)
+                                                                                    : math::mul_q16(df, h_q16));
             d_prof = std::max(d_prof, fl - p.y);
         }
         best = std::min(best, d_prof);
@@ -724,35 +730,61 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         const std::int64_t qx = iabs64(p.x - n.a.x) - n.b.x;
         const std::int64_t qy = iabs64(p.y - n.a.y) - n.b.y;
         const std::int64_t qz = iabs64(p.z - n.a.z) - n.b.z;
+        if (qx <= 0LL && qy <= 0LL && qz <= 0LL) {
+            return std::max({qx, qy, qz});
+        }
         const Vec3Mm out{std::max<std::int64_t>(qx, 0LL), std::max<std::int64_t>(qy, 0LL),
                          std::max<std::int64_t>(qz, 0LL)};
-        const std::int64_t inside = std::min<std::int64_t>(std::max({qx, qy, qz}), 0LL);
-        return vec_len_mm(out) + inside;
+        return vec_len_mm(out);
     }
 
     case SdfNodeKind::Ellipsoid: {
         const Vec3Mm rel{p.x - n.a.x, p.y - n.a.y, p.z - n.a.z};
         const std::int64_t rx = n.b.x, ry = n.b.y, rz = n.b.z;
         // Scaled Q16.16 distance approximation (exact at surface and axis-aligned radii)
+        const bool small_in = (static_cast<std::uint64_t>(iabs64(rel.x)) | static_cast<std::uint64_t>(iabs64(rel.y)) |
+                               static_cast<std::uint64_t>(iabs64(rel.z)) | static_cast<std::uint64_t>(rx) |
+                               static_cast<std::uint64_t>(ry) | static_cast<std::uint64_t>(rz)) <= 10'000'000ull;
         const std::int64_t nx =
-            static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(rel.x), 16), wide_from_i64(rx)).lo);
+            small_in ? ((rel.x * math::kOneQ16) / rx)
+                     : static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(rel.x), 16), wide_from_i64(rx)).lo);
         const std::int64_t ny =
-            static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(rel.y), 16), wide_from_i64(ry)).lo);
+            small_in ? ((rel.y * math::kOneQ16) / ry)
+                     : static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(rel.y), 16), wide_from_i64(ry)).lo);
         const std::int64_t nz =
-            static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(rel.z), 16), wide_from_i64(rz)).lo);
-        const std::int64_t k0 = static_cast<std::int64_t>(
-            isqrt128(wide_add(wide_add(wide_mul_i64(nx, nx), wide_mul_i64(ny, ny)), wide_mul_i64(nz, nz))));
+            small_in ? ((rel.z * math::kOneQ16) / rz)
+                     : static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(rel.z), 16), wide_from_i64(rz)).lo);
+        const std::uint64_t unx = static_cast<std::uint64_t>(iabs64(nx));
+        const std::uint64_t uny = static_cast<std::uint64_t>(iabs64(ny));
+        const std::uint64_t unz = static_cast<std::uint64_t>(iabs64(nz));
+        const bool small_n = (unx | uny | unz) <= 20'000'000ull;
+        const std::int64_t k0 =
+            small_n ? static_cast<std::int64_t>(fast_isqrt64(unx * unx + uny * uny + unz * unz))
+                    : static_cast<std::int64_t>(isqrt128(
+                          wide_add(wide_add(wide_mul_i64(nx, nx), wide_mul_i64(ny, ny)), wide_mul_i64(nz, nz))));
         if (k0 == 0) return -std::min({rx, ry, rz});
         const std::int64_t gx =
-            static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(nx), 16), wide_from_i64(rx)).lo);
+            small_n ? ((nx * math::kOneQ16) / rx)
+                    : static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(nx), 16), wide_from_i64(rx)).lo);
         const std::int64_t gy =
-            static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(ny), 16), wide_from_i64(ry)).lo);
+            small_n ? ((ny * math::kOneQ16) / ry)
+                    : static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(ny), 16), wide_from_i64(ry)).lo);
         const std::int64_t gz =
-            static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(nz), 16), wide_from_i64(rz)).lo);
-        const std::int64_t k1 = static_cast<std::int64_t>(
-            isqrt128(wide_add(wide_add(wide_mul_i64(gx, gx), wide_mul_i64(gy, gy)), wide_mul_i64(gz, gz))));
+            small_n ? ((nz * math::kOneQ16) / rz)
+                    : static_cast<std::int64_t>(wide_div_s(wide_shl(wide_from_i64(nz), 16), wide_from_i64(rz)).lo);
+        const std::uint64_t ugx = static_cast<std::uint64_t>(iabs64(gx));
+        const std::uint64_t ugy = static_cast<std::uint64_t>(iabs64(gy));
+        const std::uint64_t ugz = static_cast<std::uint64_t>(iabs64(gz));
+        const std::int64_t k1 =
+            ((ugx | ugy | ugz) <= 20'000'000ull)
+                ? static_cast<std::int64_t>(fast_isqrt64(ugx * ugx + ugy * ugy + ugz * ugz))
+                : static_cast<std::int64_t>(
+                      isqrt128(wide_add(wide_add(wide_mul_i64(gx, gx), wide_mul_i64(gy, gy)), wide_mul_i64(gz, gz))));
         if (k1 <= 0) return -std::min({rx, ry, rz});
         // k0*(k0 - 1)/k1 in mm
+        if (k0 <= 100'000'000LL) {
+            return (k0 * (k0 - math::kOneQ16)) / k1;
+        }
         const WideInt128 num = wide_mul_i64(k0, k0 - math::kOneQ16);
         return static_cast<std::int64_t>(wide_div_s(num, wide_from_i64(k1)).lo);
     }
@@ -777,6 +809,20 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
                     h_q16 = (paba64 << 16) / baba64;
                 }
             }
+            const Vec3Mm closest{n.a.x + math::mul_q16_bounded(ba.x, h_q16), n.a.y + math::mul_q16_bounded(ba.y, h_q16),
+                                 n.a.z + math::mul_q16_bounded(ba.z, h_q16)};
+            const std::int64_t dr = n.p1_mm - n.p0_mm;
+            const std::int64_t r =
+                n.p0_mm + ((iabs64(dr) <= 100'000'000LL) ? math::mul_q16_bounded(dr, h_q16) : math::mul_q16(dr, h_q16));
+            std::int64_t d = vec_len_mm(Vec3Mm{p.x - closest.x, p.y - closest.y, p.z - closest.z}) - r;
+            if (n.has_local_floor) {
+                const std::int64_t d_fl = n.floor_b_mm - n.floor_a_mm;
+                const std::int64_t fl =
+                    n.floor_a_mm +
+                    ((iabs64(d_fl) <= 100'000'000LL) ? math::mul_q16_bounded(d_fl, h_q16) : math::mul_q16(d_fl, h_q16));
+                d = std::max(d, fl - p.y);
+            }
+            return d;
         } else {
             const WideInt128 baba =
                 wide_add(wide_add(wide_mul_i64(ba.x, ba.x), wide_mul_i64(ba.y, ba.y)), wide_mul_i64(ba.z, ba.z));
@@ -787,27 +833,25 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
                 h_q16 =
                     std::clamp<std::int64_t>(static_cast<std::int64_t>(wide_div_s(num, baba).lo), 0LL, math::kOneQ16);
             }
+            const Vec3Mm closest{n.a.x + math::mul_q16(ba.x, h_q16), n.a.y + math::mul_q16(ba.y, h_q16),
+                                 n.a.z + math::mul_q16(ba.z, h_q16)};
+            const std::int64_t r = n.p0_mm + math::mul_q16(n.p1_mm - n.p0_mm, h_q16);
+            std::int64_t d = vec_len_mm(Vec3Mm{p.x - closest.x, p.y - closest.y, p.z - closest.z}) - r;
+            if (n.has_local_floor) {
+                const std::int64_t fl = n.floor_a_mm + math::mul_q16(n.floor_b_mm - n.floor_a_mm, h_q16);
+                d = std::max(d, fl - p.y);
+            }
+            return d;
         }
-        const Vec3Mm closest{n.a.x + math::mul_q16(ba.x, h_q16), n.a.y + math::mul_q16(ba.y, h_q16),
-                             n.a.z + math::mul_q16(ba.z, h_q16)};
-        const std::int64_t r = n.p0_mm + math::mul_q16(n.p1_mm - n.p0_mm, h_q16);
-        std::int64_t d = vec_len_mm(Vec3Mm{p.x - closest.x, p.y - closest.y, p.z - closest.z}) - r;
-        if (n.has_local_floor) {
-            const std::int64_t fl = n.floor_a_mm + math::mul_q16(n.floor_b_mm - n.floor_a_mm, h_q16);
-            d = std::max(d, fl - p.y);
-        }
-        return d;
     }
 
     case SdfNodeKind::Torus: {
         const std::int64_t dx = p.x - n.a.x;
         const std::int64_t dy = p.y - n.a.y;
         const std::int64_t dz = p.z - n.a.z;
-        const std::int64_t rxz =
-            static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dz, dz))));
+        const std::int64_t rxz = hypot2_mm(dx, dz);
         const std::int64_t qx = rxz - n.p0_mm;
-        const std::int64_t dist =
-            static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(qx, qx), wide_mul_i64(dy, dy))));
+        const std::int64_t dist = hypot2_mm(qx, dy);
         return dist - n.p1_mm;
     }
 
@@ -832,13 +876,12 @@ std::int64_t SdfGraph::eval_node(NodeId id, Vec3Mm p, std::int64_t upper_bound_m
         std::int64_t d_rad = dx_h;
         if (dx_h > 0) {
             const std::int64_t dz_h = std::max<std::int64_t>(0LL, pz - half_edge);
-            d_rad = static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(dx_h, dx_h), wide_mul_i64(dz_h, dz_h))));
+            d_rad = hypot2_mm(dx_h, dz_h);
         }
         const std::int64_t d_y = ay - n.p1_mm;
         const std::int64_t ox = std::max<std::int64_t>(d_rad, 0LL);
         const std::int64_t oy = std::max<std::int64_t>(d_y, 0LL);
-        return static_cast<std::int64_t>(isqrt128(wide_add(wide_mul_i64(ox, ox), wide_mul_i64(oy, oy)))) +
-               std::min<std::int64_t>(std::max(d_rad, d_y), 0LL);
+        return hypot2_mm(ox, oy) + std::min<std::int64_t>(std::max(d_rad, d_y), 0LL);
     }
 
     case SdfNodeKind::Sweep:

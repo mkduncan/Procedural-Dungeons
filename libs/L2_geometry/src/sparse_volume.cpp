@@ -114,6 +114,28 @@ void SparseChunkVolume::certify_bricks(const ProceduralEvalFn& base_eval, std::i
 
 void SparseChunkVolume::certify_bricks_interval(const BrickIntervalFn& interval_fn) {
     if (!interval_fn) return;
+    for (int bz = 0; bz < kBricksPerChunkAxis; ++bz) {
+        for (int by = 0; by < kBricksPerChunkAxis; ++by) {
+            for (int bx = 0; bx < kBricksPerChunkAxis; ++bx) {
+                const std::size_t bi = brick_index(bx, by, bz);
+                if (tags_[bi] != BrickTag::ProceduralImplicit || edit_touched_[bi] != 0u) continue;
+                const Vec3Mm bmin{static_cast<std::int64_t>(bx * kBrickExtentMm),
+                                  static_cast<std::int64_t>(by * kBrickExtentMm),
+                                  static_cast<std::int64_t>(bz * kBrickExtentMm)};
+                const Vec3Mm bmax{bmin.x + kBrickExtentMm, bmin.y + kBrickExtentMm, bmin.z + kBrickExtentMm};
+                const auto [d_min, d_max] = interval_fn(AabbMm{bmin, bmax});
+                if (d_max < 0LL) {
+                    tags_[bi] = BrickTag::ConstantSolid;
+                } else if (d_min > 0LL) {
+                    tags_[bi] = BrickTag::ConstantVoid;
+                }
+            }
+        }
+    }
+}
+
+void SparseChunkVolume::certify_bricks_interval_hierarchical(const BrickIntervalFn& interval_fn) {
+    if (!interval_fn) return;
     constexpr int kOctExtentMm = kBrickExtentMm * 4;
     constexpr int kSuperExtentMm = kBrickExtentMm * 2;
     for (int obz = 0; obz < kBricksPerChunkAxis; obz += 4) {

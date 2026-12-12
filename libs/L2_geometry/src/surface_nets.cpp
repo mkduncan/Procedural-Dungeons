@@ -104,64 +104,81 @@ HermiteEdgeCrossing bisect_canonical_edge_12_raw(const CanonicalEdgeKey& key, st
     auto noop = [](Vec3Mm) noexcept -> float { return 0.0f; };
     return bisect_canonical_edge_12_inline<false>(key, delta_mm, d0, d1, noop);
 }
-inline void jacobi_sym3_12(double a[3][3], double v[3][3]) noexcept {
-    v[0][0] = 1.0;
-    v[0][1] = 0.0;
-    v[0][2] = 0.0;
-    v[1][0] = 0.0;
-    v[1][1] = 1.0;
-    v[1][2] = 0.0;
-    v[2][0] = 0.0;
-    v[2][1] = 0.0;
-    v[2][2] = 1.0;
+ISLWE_FORCEINLINE void rot_jacobi_pair(double& app, double& aqq, double& apq, double& arp, double& arq, double& v0p,
+                                       double& v1p, double& v2p, double& v0q, double& v1q, double& v2q) noexcept {
+    if (math::fast_fabs_d(apq) <= 1e-30) return;
+
+    const double tau = (aqq - app) / (2.0 * apq);
+    const double abs_tau = math::fast_fabs_d(tau);
+    const double t = (tau >= 0.0) ? (1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)))
+                                  : (-1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)));
+    const double c = 1.0 / math::fast_sqrt_d(1.0 + t * t);
+    const double s = t * c;
+    const double tau_rot = s / (1.0 + c);
+
+    const double cur_app = app;
+    const double cur_aqq = aqq;
+    app = cur_app - t * apq;
+    aqq = cur_aqq + t * apq;
+    apq = 0.0;
+
+    const double cur_arp = arp;
+    const double cur_arq = arq;
+    arp = cur_arp - s * (cur_arq + tau_rot * cur_arp);
+    arq = cur_arq + s * (cur_arp - tau_rot * cur_arq);
+
+    const double v0p_c = v0p, v0q_c = v0q;
+    v0p = v0p_c - s * (v0q_c + tau_rot * v0p_c);
+    v0q = v0q_c + s * (v0p_c - tau_rot * v0q_c);
+
+    const double v1p_c = v1p, v1q_c = v1q;
+    v1p = v1p_c - s * (v1q_c + tau_rot * v1p_c);
+    v1q = v1q_c + s * (v1p_c - tau_rot * v1q_c);
+
+    const double v2p_c = v2p, v2q_c = v2q;
+    v2p = v2p_c - s * (v2q_c + tau_rot * v2p_c);
+    v2q = v2q_c + s * (v2p_c - tau_rot * v2q_c);
+}
+
+ISLWE_FORCEINLINE void jacobi_sym3_12(double a[3][3], double v[3][3]) noexcept {
+    double a00 = a[0][0], a01 = a[0][1], a02 = a[0][2];
+    double a11 = a[1][1], a12 = a[1][2], a22 = a[2][2];
+    double v00 = 1.0, v01 = 0.0, v02 = 0.0;
+    double v10 = 0.0, v11 = 1.0, v12 = 0.0;
+    double v20 = 0.0, v21 = 0.0, v22 = 1.0;
 
     for (int sweep = 0; sweep < 12; ++sweep) {
-        if (math::fast_fabs_d(a[0][1]) <= 1e-30 && math::fast_fabs_d(a[0][2]) <= 1e-30 &&
-            math::fast_fabs_d(a[1][2]) <= 1e-30)
+        if (math::fast_fabs_d(a01) <= 1e-30 && math::fast_fabs_d(a02) <= 1e-30 && math::fast_fabs_d(a12) <= 1e-30) {
             break;
-        constexpr int kPairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
-        for (int pi = 0; pi < 3; ++pi) {
-            const int p = kPairs[pi][0];
-            const int q = kPairs[pi][1];
-            const double apq = a[p][q];
-            if (math::fast_fabs_d(apq) <= 1e-30) continue;
-
-            const double tau = (a[q][q] - a[p][p]) / (2.0 * apq);
-            const double abs_tau = math::fast_fabs_d(tau);
-            const double t = (tau >= 0.0) ? (1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)))
-                                          : (-1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)));
-            const double c = 1.0 / math::fast_sqrt_d(1.0 + t * t);
-            const double s = t * c;
-            const double tau_rot = s / (1.0 + c);
-
-            const double app = a[p][p];
-            const double aqq = a[q][q];
-            a[p][p] = app - t * apq;
-            a[q][q] = aqq + t * apq;
-            a[p][q] = 0.0;
-            a[q][p] = 0.0;
-
-            const int r = 3 - p - q;
-            const double arp = a[r][p];
-            const double arq = a[r][q];
-            a[r][p] = arp - s * (arq + tau_rot * arp);
-            a[p][r] = a[r][p];
-            a[r][q] = arq + s * (arp - tau_rot * arq);
-            a[q][r] = a[r][q];
-
-            for (int k = 0; k < 3; ++k) {
-                const double vkp = v[k][p];
-                const double vkq = v[k][q];
-                v[k][p] = vkp - s * (vkq + tau_rot * vkp);
-                v[k][q] = vkq + s * (vkp - tau_rot * vkq);
-            }
         }
+        rot_jacobi_pair(a00, a11, a01, a02, a12, v00, v10, v20, v01, v11, v21);
+        rot_jacobi_pair(a00, a22, a02, a01, a12, v00, v10, v20, v02, v12, v22);
+        rot_jacobi_pair(a11, a22, a12, a01, a02, v01, v11, v21, v02, v12, v22);
     }
+
+    a[0][0] = a00;
+    a[0][1] = a01;
+    a[0][2] = a02;
+    a[1][0] = a01;
+    a[1][1] = a11;
+    a[1][2] = a12;
+    a[2][0] = a02;
+    a[2][1] = a12;
+    a[2][2] = a22;
+    v[0][0] = v00;
+    v[0][1] = v01;
+    v[0][2] = v02;
+    v[1][0] = v10;
+    v[1][1] = v11;
+    v[1][2] = v12;
+    v[2][0] = v20;
+    v[2][1] = v21;
+    v[2][2] = v22;
 }
 
 // Exact algebraic 2x2 symmetric Jacobi solve with singular truncation rank_eps
-inline void solve_sym2_truncated(double m00, double m01, double m11, double rhs0, double rhs1, double rank_eps,
-                                 double& x0_out, double& x1_out) noexcept {
+ISLWE_FORCEINLINE void solve_sym2_truncated(double m00, double m01, double m11, double rhs0, double rhs1,
+                                            double rank_eps, double& x0_out, double& x1_out) noexcept {
     double d0 = m00;
     double d1 = m11;
     double c = 1.0;
@@ -936,10 +953,49 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     const float step_g = 0.88f;
                     const float step_m = step_g * delta_m;
                     float ao_accum = 0.0f;
-                    for (int r = 0; r < n_rays; ++r) {
-                        const float d_samp = sample_grid_rel(base_bx, base_by, base_bz, vrx + rays[r].x * step_g,
-                                                             vry + rays[r].y * step_g, vrz + rays[r].z * step_g);
-                        ao_accum += std::clamp(d_samp / step_m, 0.0f, 1.0f);
+                    if (base_bx >= 1 && base_bx <= C - 3 && base_by >= 1 && base_by <= C - 3 && base_bz >= 1 &&
+                        base_bz <= C - 3 && vrx >= 0.0f && vrx < 1.0f && vry >= 0.0f && vry < 1.0f && vrz >= 0.0f &&
+                        vrz < 1.0f) {
+                        auto interp_cell_ao = [&](int ix, int iy, int iz, float fx, float fy,
+                                                  float fz) noexcept -> float {
+                            const float* const p = c_ptr + static_cast<std::size_t>(ix) +
+                                                   static_cast<std::size_t>(iy) * stride_y +
+                                                   static_cast<std::size_t>(iz) * stride_z;
+                            const float c00 = p[0] + (p[1] - p[0]) * fx;
+                            const float c10 = p[stride_y] + (p[stride_y + 1] - p[stride_y]) * fx;
+                            const float c01 = p[stride_z] + (p[stride_z + 1] - p[stride_z]) * fx;
+                            const float c11 =
+                                p[stride_z + stride_y] + (p[stride_z + stride_y + 1] - p[stride_z + stride_y]) * fx;
+                            const float c0 = c00 + (c10 - c00) * fy;
+                            const float c1 = c01 + (c11 - c01) * fy;
+                            return c0 + (c1 - c0) * fz;
+                        };
+                        auto shift1_ao = [](int b, float r, int& oi, float& of) noexcept {
+                            if (r < 0.0f) {
+                                --b;
+                                r += 1.0f;
+                            } else if (r >= 1.0f) {
+                                ++b;
+                                r -= 1.0f;
+                            }
+                            oi = b;
+                            of = r;
+                        };
+                        for (int r = 0; r < n_rays; ++r) {
+                            int ix = 0, iy = 0, iz = 0;
+                            float fx = 0.0f, fy = 0.0f, fz = 0.0f;
+                            shift1_ao(base_bx, vrx + rays[r].x * step_g, ix, fx);
+                            shift1_ao(base_by, vry + rays[r].y * step_g, iy, fy);
+                            shift1_ao(base_bz, vrz + rays[r].z * step_g, iz, fz);
+                            const float d_samp = interp_cell_ao(ix, iy, iz, fx, fy, fz);
+                            ao_accum += std::clamp(d_samp / step_m, 0.0f, 1.0f);
+                        }
+                    } else {
+                        for (int r = 0; r < n_rays; ++r) {
+                            const float d_samp = sample_grid_rel(base_bx, base_by, base_bz, vrx + rays[r].x * step_g,
+                                                                 vry + rays[r].y * step_g, vrz + rays[r].z * step_g);
+                            ao_accum += std::clamp(d_samp / step_m, 0.0f, 1.0f);
+                        }
                     }
                     const float ao = std::clamp(0.18f + 0.82f * (ao_accum / static_cast<float>(n_rays)), 0.18f, 1.0f);
 

@@ -351,116 +351,178 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                   Vec3Mm{p1.x + h_mm, p1.y + h_mm, p1.z + h_mm}};
             detail::ChunkEvalAccelerator::CellMasks local_masks{};
             const bool have_scope = c->accel->build_box_masks(edge_box, local_masks);
-            detail::ReliefAxisMemo memo{};
             if (!have_scope) {
                 return geometry::bisect_canonical_edge_12_inline<true>(
                     key, delta_mm, d0, d1, [&](Vec3Mm p_mid) noexcept -> float { return c->accel->eval_mm(p_mid); });
             }
+            struct AxisTag0 {
+                enum { value = 0 };
+            };
+            struct AxisTag1 {
+                enum { value = 1 };
+            };
+            struct AxisTag2 {
+                enum { value = 2 };
+            };
+            auto run_axis = [&](auto axis_tag) noexcept -> geometry::HermiteEdgeCrossing {
+                constexpr int Axis = decltype(axis_tag)::value;
+                const std::int64_t base_coord = (Axis == 0) ? p0.x : ((Axis == 1) ? p0.y : p0.z);
+                const detail::ChunkEvalAccelerator::EdgeAxisLine<Axis> line(*c->accel, p0, local_masks);
+                detail::ReliefAxisMemo memo{};
 
-            geometry::HermiteEdgeCrossing out{};
-            out.key = key;
+                geometry::HermiteEdgeCrossing out{};
+                out.key = key;
 
-            geometry::EdgeParamQ24 lo_q24 = 0u;
-            geometry::EdgeParamQ24 hi_q24 = (1u << 24);
-            std::int64_t lo_mm = 0LL;
-            std::int64_t hi_mm = safe_delta;
-            geometry::EdgeParamQ24 lo_eval_q24 = 0u;
-            geometry::EdgeParamQ24 hi_eval_q24 = (1u << 24);
-            double d_lo = static_cast<double>(d0);
-            double d_hi = static_cast<double>(d1);
-            bool lo_exact = true;
-            bool hi_exact = true;
-            const bool pos0 = (d0 > 0.0f);
-            const double max_rel_any = c->accel->max_relief_bound_for_masks(local_masks);
+                geometry::EdgeParamQ24 lo_q24 = 0u;
+                geometry::EdgeParamQ24 hi_q24 = (1u << 24);
+                std::int64_t lo_mm = 0LL;
+                std::int64_t hi_mm = safe_delta;
+                geometry::EdgeParamQ24 lo_eval_q24 = 0u;
+                geometry::EdgeParamQ24 hi_eval_q24 = (1u << 24);
+                double d_lo = static_cast<double>(d0);
+                double d_hi = static_cast<double>(d1);
+                bool lo_exact = true;
+                bool hi_exact = true;
+                const bool pos0 = (d0 > 0.0f);
+                const double max_rel_any = c->accel->max_relief_bound_for_masks(local_masks);
 
-            for (int step = 0; step < 12; ++step) {
-                const geometry::EdgeParamQ24 mid_q24 = (lo_q24 + hi_q24) >> 1u;
-                const std::int64_t off_mm = static_cast<std::int64_t>(
-                    (static_cast<std::uint64_t>(safe_delta) * static_cast<std::uint64_t>(mid_q24)) >> 24);
-                if (off_mm > lo_mm && off_mm < hi_mm) {
-                    const Vec3Mm p_mid = geometry::detail::shift_axis_mm(key.lower_endpoint_mm, key.axis, off_mm);
-                    bool is_exact = false;
-                    const double d_mid = static_cast<double>(
-                        c->accel->eval_mm_sign_no_edits(p_mid, local_masks, memo, max_rel_any, is_exact));
+                for (int step = 0; step < 12; ++step) {
+                    const geometry::EdgeParamQ24 mid_q24 = (lo_q24 + hi_q24) >> 1u;
+                    const std::int64_t off_mm = static_cast<std::int64_t>(
+                        (static_cast<std::uint64_t>(safe_delta) * static_cast<std::uint64_t>(mid_q24)) >> 24);
+                    if (off_mm > lo_mm && off_mm < hi_mm) {
+                        bool is_exact = false;
+                        const double d_mid =
+                            !line.overflowed
+                                ? static_cast<double>(
+                                      static_cast<float>(line.template eval_line_mm<true>(base_coord + off_mm, memo,
+                                                                                          &is_exact, max_rel_any) *
+                                                         0.001))
+                                : static_cast<double>(
+                                      c->accel->eval_mm_sign_no_edits(geometry::detail::shift_axis_mm(p0, Axis, off_mm),
+                                                                      local_masks, memo, max_rel_any, is_exact));
+                        if ((d_mid > 0.0) == pos0) {
+                            lo_q24 = mid_q24;
+                            lo_mm = off_mm;
+                            lo_eval_q24 = mid_q24;
+                            d_lo = d_mid;
+                            lo_exact = is_exact;
+                        } else {
+                            hi_q24 = mid_q24;
+                            hi_mm = off_mm;
+                            hi_eval_q24 = mid_q24;
+                            d_hi = d_mid;
+                            hi_exact = is_exact;
+                        }
+                        continue;
+                    }
+                    struct EndRef {
+                        bool* exact;
+                        std::int64_t mm;
+                        double* d;
+                    };
+                    const EndRef ends[2] = {{&lo_exact, lo_mm, &d_lo}, {&hi_exact, hi_mm, &d_hi}};
+                    for (const auto& er : ends) {
+                        if (!*er.exact) {
+                            *er.d = !line.overflowed
+                                        ? static_cast<double>(static_cast<float>(
+                                              line.template eval_line_mm<false>(base_coord + er.mm, memo) * 0.001))
+                                        : static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                                              geometry::detail::shift_axis_mm(p0, Axis, er.mm), local_masks, memo));
+                            *er.exact = true;
+                        }
+                    }
+                    const geometry::EdgeParamQ24 span = std::max<geometry::EdgeParamQ24>(1u, hi_eval_q24 - lo_eval_q24);
+                    const double frac = static_cast<double>(mid_q24 - lo_eval_q24) / static_cast<double>(span);
+                    const double d_mid = d_lo + (d_hi - d_lo) * frac;
                     if ((d_mid > 0.0) == pos0) {
                         lo_q24 = mid_q24;
-                        lo_mm = off_mm;
-                        lo_eval_q24 = mid_q24;
-                        d_lo = d_mid;
-                        lo_exact = is_exact;
                     } else {
                         hi_q24 = mid_q24;
-                        hi_mm = off_mm;
-                        hi_eval_q24 = mid_q24;
-                        d_hi = d_mid;
-                        hi_exact = is_exact;
                     }
-                    continue;
                 }
-                if (!lo_exact) {
-                    d_lo = static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                        geometry::detail::shift_axis_mm(key.lower_endpoint_mm, key.axis, lo_mm), local_masks, memo));
-                    lo_exact = true;
+
+                out.param_q24 = (lo_q24 + hi_q24) >> 1u;
+                const std::int64_t final_off_mm = static_cast<std::int64_t>(
+                    (static_cast<std::uint64_t>(safe_delta) * static_cast<std::uint64_t>(out.param_q24) +
+                     (1ull << 23)) >>
+                    24);
+                const std::int64_t clamped_off_mm = std::clamp<std::int64_t>(final_off_mm, 0LL, safe_delta);
+                out.pos_mm = geometry::detail::shift_axis_mm(p0, Axis, clamped_off_mm);
+
+                detail::ChunkEvalAccelerator::CellMasks grad_masks = local_masks;
+                const int active_prims = std::popcount(local_masks.chambers) + std::popcount(local_masks.horiz) +
+                                         std::popcount(local_masks.sloped_ramps) +
+                                         std::popcount(local_masks.all_ramps) + std::popcount(local_masks.shafts) +
+                                         std::popcount(local_masks.csgs) + std::popcount(local_masks.speleothems);
+                if (active_prims > 1) {
+                    const AabbMm grad_box{Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y - h_mm, out.pos_mm.z - h_mm},
+                                          Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y + h_mm, out.pos_mm.z + h_mm}};
+                    c->accel->filter_masks_for_box(grad_box, local_masks, grad_masks);
                 }
-                if (!hi_exact) {
-                    d_hi = static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                        geometry::detail::shift_axis_mm(key.lower_endpoint_mm, key.axis, hi_mm), local_masks, memo));
-                    hi_exact = true;
-                }
-                const geometry::EdgeParamQ24 span = std::max<geometry::EdgeParamQ24>(1u, hi_eval_q24 - lo_eval_q24);
-                const double frac = static_cast<double>(mid_q24 - lo_eval_q24) / static_cast<double>(span);
-                const double d_mid = d_lo + (d_hi - d_lo) * frac;
-                if ((d_mid > 0.0) == pos0) {
-                    lo_q24 = mid_q24;
+
+                double gx = 0.0;
+                double gy = 0.0;
+                double gz = 0.0;
+                const std::int64_t c_pos = base_coord + clamped_off_mm;
+                const double g_axis =
+                    !line.overflowed
+                        ? (static_cast<double>(
+                               static_cast<float>(line.template eval_line_mm<false>(c_pos + h_mm, memo) * 0.001)) -
+                           static_cast<double>(
+                               static_cast<float>(line.template eval_line_mm<false>(c_pos - h_mm, memo) * 0.001)))
+                        : (static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                               geometry::detail::shift_axis_mm(p0, Axis, clamped_off_mm + h_mm), grad_masks, memo)) -
+                           static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                               geometry::detail::shift_axis_mm(p0, Axis, clamped_off_mm - h_mm), grad_masks, memo)));
+                if constexpr (Axis == 0) {
+                    gx = g_axis;
+                    gy = static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y + h_mm, out.pos_mm.z}, grad_masks, memo)) -
+                         static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y - h_mm, out.pos_mm.z}, grad_masks, memo));
+                    gz = static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z + h_mm}, grad_masks, memo)) -
+                         static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z - h_mm}, grad_masks, memo));
+                } else if constexpr (Axis == 1) {
+                    gy = g_axis;
+                    gx = static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y, out.pos_mm.z}, grad_masks, memo)) -
+                         static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y, out.pos_mm.z}, grad_masks, memo));
+                    gz = static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z + h_mm}, grad_masks, memo)) -
+                         static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z - h_mm}, grad_masks, memo));
                 } else {
-                    hi_q24 = mid_q24;
+                    gz = g_axis;
+                    gx = static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y, out.pos_mm.z}, grad_masks, memo)) -
+                         static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y, out.pos_mm.z}, grad_masks, memo));
+                    gy = static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y + h_mm, out.pos_mm.z}, grad_masks, memo)) -
+                         static_cast<double>(c->accel->eval_mm_fast_no_edits(
+                             Vec3Mm{out.pos_mm.x, out.pos_mm.y - h_mm, out.pos_mm.z}, grad_masks, memo));
                 }
-            }
+                const double len = math::fast_sqrt_d(gx * gx + gy * gy + gz * gz);
+                if (len > 1e-12) {
+                    out.nx = gx / len;
+                    out.ny = gy / len;
+                    out.nz = gz / len;
+                    return out;
+                }
 
-            out.param_q24 = (lo_q24 + hi_q24) >> 1u;
-            const std::int64_t final_off_mm = static_cast<std::int64_t>(
-                (static_cast<std::uint64_t>(safe_delta) * static_cast<std::uint64_t>(out.param_q24) + (1ull << 23)) >>
-                24);
-            out.pos_mm = geometry::detail::shift_axis_mm(key.lower_endpoint_mm, key.axis,
-                                                         std::clamp<std::int64_t>(final_off_mm, 0LL, safe_delta));
-
-            detail::ChunkEvalAccelerator::CellMasks grad_masks = local_masks;
-            const int active_prims = std::popcount(local_masks.chambers) + std::popcount(local_masks.horiz) +
-                                     std::popcount(local_masks.sloped_ramps) + std::popcount(local_masks.all_ramps) +
-                                     std::popcount(local_masks.shafts) + std::popcount(local_masks.csgs) +
-                                     std::popcount(local_masks.speleothems);
-            if (active_prims > 1) {
-                const AabbMm grad_box{Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y - h_mm, out.pos_mm.z - h_mm},
-                                      Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y + h_mm, out.pos_mm.z + h_mm}};
-                c->accel->filter_masks_for_box(grad_box, local_masks, grad_masks);
-                c->accel->prune_box_masks(grad_box, grad_masks);
-            }
-
-            const double gx = static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                                  Vec3Mm{out.pos_mm.x + h_mm, out.pos_mm.y, out.pos_mm.z}, grad_masks, memo)) -
-                              static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                                  Vec3Mm{out.pos_mm.x - h_mm, out.pos_mm.y, out.pos_mm.z}, grad_masks, memo));
-            const double gy = static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                                  Vec3Mm{out.pos_mm.x, out.pos_mm.y + h_mm, out.pos_mm.z}, grad_masks, memo)) -
-                              static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                                  Vec3Mm{out.pos_mm.x, out.pos_mm.y - h_mm, out.pos_mm.z}, grad_masks, memo));
-            const double gz = static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                                  Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z + h_mm}, grad_masks, memo)) -
-                              static_cast<double>(c->accel->eval_mm_fast_no_edits(
-                                  Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z - h_mm}, grad_masks, memo));
-            const double len = math::fast_sqrt_d(gx * gx + gy * gy + gz * gz);
-            if (len > 1e-12) {
-                out.nx = gx / len;
-                out.ny = gy / len;
-                out.nz = gz / len;
+                const double sgn = pos0 ? -1.0 : 1.0;
+                out.nx = (Axis == 0) ? sgn : 0.0;
+                out.ny = (Axis == 1) ? sgn : 0.0;
+                out.nz = (Axis == 2) ? sgn : 0.0;
                 return out;
-            }
-
-            const double sgn = pos0 ? -1.0 : 1.0;
-            out.nx = (key.axis == 0u) ? sgn : 0.0;
-            out.ny = (key.axis == 1u) ? sgn : 0.0;
-            out.nz = (key.axis == 2u) ? sgn : 0.0;
-            return out;
+            };
+            if (key.axis == 0u) return run_axis(AxisTag0{});
+            if (key.axis == 1u) return run_axis(AxisTag1{});
+            return run_axis(AxisTag2{});
         }
 
         static float eval_with_edits(void* ctx, Vec3Mm g_mm) {
@@ -499,7 +561,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     std::shared_ptr<const geometry::SparseChunkVolume> held_cert;
     if (lod == 0u) {
         auto cert = std::make_shared<geometry::SparseChunkVolume>();
-        cert->certify_bricks_interval([&](const AabbMm& local_box) {
+        cert->certify_bricks_interval_hierarchical([&](const AabbMm& local_box) {
             const AabbMm g_box{
                 Vec3Mm{origin_mm.x + local_box.min.x, origin_mm.y + local_box.min.y, origin_mm.z + local_box.min.z},
                 Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}};
@@ -2619,7 +2681,7 @@ bool InfiniteWorldStreamer::compact_chunk_deltas(world::World& w, ChunkCoord3D c
     }
     if (!vol) {
         vol = std::make_shared<geometry::SparseChunkVolume>();
-        vol->certify_bricks_interval([&](const AabbMm& local_box) {
+        vol->certify_bricks_interval_hierarchical([&](const AabbMm& local_box) {
             return accel.brick_interval_mm(AabbMm{
                 Vec3Mm{origin_mm.x + local_box.min.x, origin_mm.y + local_box.min.y, origin_mm.z + local_box.min.z},
                 Vec3Mm{origin_mm.x + local_box.max.x, origin_mm.y + local_box.max.y, origin_mm.z + local_box.max.z}});

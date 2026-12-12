@@ -602,8 +602,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         const std::int64_t ox_mm = gcx * kChunkExtentMm;
         const std::int64_t oy_mm = gcy * kChunkExtentMm;
         const std::int64_t oz_mm = gcz * kChunkExtentMm;
-        const std::int64_t floor_mm =
-            oy_mm + static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
+        const std::int64_t floor_mm = oy_mm + math::fast_llround_i64(static_cast<double>(plan->floor_ly) * 1000.0);
         generation::constructed::SettlementGrowthContext gctx{};
         gctx.district_envelope_mm = AabbMm{Vec3Mm{ox_mm + 4'200LL, floor_mm, oz_mm + 4'200LL},
                                            Vec3Mm{ox_mm + 28'568LL, floor_mm + 9'600LL, oz_mm + 28'568LL}};
@@ -1239,8 +1238,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             csg_box = csg_items.empty() ? nb : AabbMm::unite(csg_box, nb);
             csg_items.push_back(nid);
         };
-        const std::int64_t floor_mm =
-            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
+        const std::int64_t floor_mm = math::fast_llround_i64(static_cast<double>(plan->floor_ly) * 1000.0);
         auto conflicts_with_vertical_access = [&](Vec3Mm ctr_mm, std::int64_t rad_xz_mm) -> bool {
             const float cx_m = static_cast<float>(ctr_mm.x) * 0.001f;
             const float cz_m = static_cast<float>(ctr_mm.z) * 0.001f;
@@ -1263,12 +1261,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
 
         if (plan->archetype == ChunkArchetype::AncientDungeon ||
             plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-            const std::int64_t ax =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx - 7.8f) * 1000.0));
-            const std::int64_t ay =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly + 1.85f) * 1000.0));
-            const std::int64_t az =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz + 7.6f) * 1000.0));
+            const std::int64_t ax = math::fast_llround_i64(static_cast<double>(plan->hub_lx - 7.8f) * 1000.0);
+            const std::int64_t ay = math::fast_llround_i64(static_cast<double>(plan->floor_ly + 1.85f) * 1000.0);
+            const std::int64_t az = math::fast_llround_i64(static_cast<double>(plan->hub_lz + 7.6f) * 1000.0);
             const std::array<Vec3Mm, 3> pts = {Vec3Mm{ax, ay, az - 1400LL}, Vec3Mm{ax - 600LL, ay + 150LL, az},
                                                Vec3Mm{ax, ay, az + 1400LL}};
             const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
@@ -1286,14 +1281,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 const std::int64_t ox_g = gcx * kChunkExtentMm;
                 const std::int64_t oy_g = gcy * kChunkExtentMm;
                 const std::int64_t oz_g = gcz * kChunkExtentMm;
-                const std::int64_t hub_x_mm =
-                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx) * 1000.0));
-                const std::int64_t hub_z_mm =
-                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz) * 1000.0));
-                const std::int64_t svx_mm =
-                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lx) * 1000.0));
-                const std::int64_t svz_mm =
-                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lz) * 1000.0));
+                const std::int64_t hub_x_mm = math::fast_llround_i64(static_cast<double>(plan->hub_lx) * 1000.0);
+                const std::int64_t hub_z_mm = math::fast_llround_i64(static_cast<double>(plan->hub_lz) * 1000.0);
+                const std::int64_t svx_mm = math::fast_llround_i64(static_cast<double>(plan->secret_vault_lx) * 1000.0);
+                const std::int64_t svz_mm = math::fast_llround_i64(static_cast<double>(plan->secret_vault_lz) * 1000.0);
                 std::vector<std::pair<std::uint32_t, Vec3Mm>> carved_centers;
                 carved_centers.reserve(plan->dungeon_plan.rooms.size());
                 for (std::size_t ri = 0; ri < plan->dungeon_plan.rooms.size(); ++ri) {
@@ -1404,10 +1395,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                          std::max(pa.z, pb.z) + 2'200}});
                 ++carved_drifts;
             }
-            const std::int64_t m_hub_x =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx) * 1000.0));
-            const std::int64_t m_hub_z =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz) * 1000.0));
+            const std::int64_t m_hub_x = math::fast_llround_i64(static_cast<double>(plan->hub_lx) * 1000.0);
+            const std::int64_t m_hub_z = math::fast_llround_i64(static_cast<double>(plan->hub_lz) * 1000.0);
             std::size_t carved_soughs = 0u;
             for (const auto& [sa, sb] : plan->mine_plan.drainage_soughs) {
                 if (carved_soughs >= 2u) break;
@@ -1708,8 +1697,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_rmp;
             const std::vector<ChunkEvalAccelerator::TaggedCapsule>& local_sh;
             const ChunkPlan* plan{nullptr};
-            math::CachedGradNoise3 local_relief_grad{};
-            math::CachedValueNoise3 local_relief_val{};
             ReliefAxisMemo relief_memo{};
             bool relief_caches_ready{false};
             bool has_col{false};
@@ -1726,6 +1713,47 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             double col_dz2{0.0};
             double col_gx2{0.0};
             double col_gz2{0.0};
+
+            static ISLWE_FORCEINLINE void eval_hz_one(const ChunkEvalAccelerator::TaggedCapsule& tc, double lx,
+                                                      double ly, double lz, double& d_field,
+                                                      double& local_damp) noexcept {
+                const bool can_damp = tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
+                const double need = can_damp ? std::min(d_field - 1.15, -1.2) : (d_field - 1.15);
+                double hp = 0.0;
+                double dc = 0.0;
+                if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, hp, dc)) return;
+                if (tc.has_floor) {
+                    const double cfl_d = ly - (tc.floor_a + (tc.floor_b - tc.floor_a) * hp);
+                    if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
+                    dc = std::min(dc, cfl_d);
+                }
+                d_field = smax_pos_d(d_field, dc, 1.15);
+            }
+
+            static ISLWE_FORCEINLINE void eval_rmp_one(const ChunkEvalAccelerator::TaggedCapsule& tr, double lx,
+                                                       double ly, double lz, double& d_field,
+                                                       double& local_damp) noexcept {
+                const bool can_damp = tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
+                const double need = can_damp ? std::min(d_field - 0.50, -1.2) : (d_field - 0.50);
+                double hp = 0.0;
+                double dr = 0.0;
+                if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, hp, dr)) return;
+                if (tr.has_floor) {
+                    const double rfl_d = ly - (tr.floor_a + (tr.floor_b - tr.floor_a) * hp);
+                    if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
+                    dr = std::min(dr, rfl_d);
+                }
+                d_field = smax_050_d(d_field, dr);
+            }
+
+            static ISLWE_FORCEINLINE void eval_sh_one(const ChunkEvalAccelerator::TaggedCapsule& ts, double lx,
+                                                      double ly, double lz, double& d_field) noexcept {
+                double hp = 0.0;
+                double ds = 0.0;
+                if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_field - 0.85, hp, ds))
+                    return;
+                d_field = smax_pos_d(d_field, ds, 0.85);
+            }
 
             void ensure_col(std::int64_t gx, std::int64_t gz) noexcept {
                 if (has_col && gx == col_gx && gz == col_gz) return;
@@ -1836,69 +1864,42 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 d_ch = std::min(d_ch, d_fl);
                 double d_field = smax_pos_d(-16.384, d_ch, 1.25);
 
-                auto eval_hz = [&](const ChunkEvalAccelerator::TaggedCapsule& tc) noexcept {
-                    const bool can_damp = tc.has_floor && (ly < tc.max_fl + tc.r_max + 0.6 + 1e-4);
-                    const double need = can_damp ? std::min(d_field - 1.15, -1.2) : (d_field - 1.15);
-                    double hp = 0.0;
-                    double dc = 0.0;
-                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tc, lx, ly, lz, need, hp, dc)) return;
-                    if (tc.has_floor) {
-                        const double cfl_d = ly - (tc.floor_a + (tc.floor_b - tc.floor_a) * hp);
-                        if (cfl_d < dc + 0.6 && dc > -1.2) local_damp = std::min(local_damp, 0.18);
-                        dc = std::min(dc, cfl_d);
-                    }
-                    d_field = smax_pos_d(d_field, dc, 1.15);
-                };
                 if (local_hz.size() <= 64u) {
                     for (std::uint64_t m = col_hz_mask; m != 0ull; m &= (m - 1ull)) {
                         const auto& tc = local_hz[static_cast<std::size_t>(std::countr_zero(m))];
-                        if (ly >= tc.bmin_y && ly <= tc.bmax_y) eval_hz(tc);
+                        if (ly >= tc.bmin_y && ly <= tc.bmax_y) eval_hz_one(tc, lx, ly, lz, d_field, local_damp);
                     }
                 } else {
                     for (const auto& tc : local_hz) {
-                        if (ChunkEvalAccelerator::capsule_aabb_contains(tc, lx, ly, lz)) eval_hz(tc);
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(tc, lx, ly, lz)) {
+                            eval_hz_one(tc, lx, ly, lz, d_field, local_damp);
+                        }
                     }
                 }
 
-                auto eval_rmp = [&](const ChunkEvalAccelerator::TaggedCapsule& tr) noexcept {
-                    const bool can_damp = tr.has_floor && (ly < tr.max_fl + tr.r_max + 0.7 + 1e-4);
-                    const double need = can_damp ? std::min(d_field - 0.50, -1.2) : (d_field - 0.50);
-                    double hp = 0.0;
-                    double dr = 0.0;
-                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(tr, lx, ly, lz, need, hp, dr)) return;
-                    if (tr.has_floor) {
-                        const double rfl_d = ly - (tr.floor_a + (tr.floor_b - tr.floor_a) * hp);
-                        if (rfl_d < dr + 0.7 && dr > -1.2) local_damp = std::min(local_damp, 0.10);
-                        dr = std::min(dr, rfl_d);
-                    }
-                    d_field = smax_050_d(d_field, dr);
-                };
                 if (local_rmp.size() <= 64u) {
                     for (std::uint64_t m = col_rmp_mask; m != 0ull; m &= (m - 1ull)) {
                         const auto& tr = local_rmp[static_cast<std::size_t>(std::countr_zero(m))];
-                        if (ly >= tr.bmin_y && ly <= tr.bmax_y) eval_rmp(tr);
+                        if (ly >= tr.bmin_y && ly <= tr.bmax_y) eval_rmp_one(tr, lx, ly, lz, d_field, local_damp);
                     }
                 } else {
                     for (const auto& tr : local_rmp) {
-                        if (ChunkEvalAccelerator::capsule_aabb_contains(tr, lx, ly, lz)) eval_rmp(tr);
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(tr, lx, ly, lz)) {
+                            eval_rmp_one(tr, lx, ly, lz, d_field, local_damp);
+                        }
                     }
                 }
 
-                auto eval_sh = [&](const ChunkEvalAccelerator::TaggedCapsule& ts) noexcept {
-                    double hp = 0.0;
-                    double ds = 0.0;
-                    if (!ChunkEvalAccelerator::eval_tagged_capsule_if_above_d(ts, lx, ly, lz, d_field - 0.85, hp, ds))
-                        return;
-                    d_field = smax_pos_d(d_field, ds, 0.85);
-                };
                 if (local_sh.size() <= 32u) {
                     for (std::uint32_t m = col_sh_mask; m != 0u; m &= (m - 1u)) {
                         const auto& ts = local_sh[static_cast<std::size_t>(std::countr_zero(m))];
-                        if (ly >= ts.bmin_y && ly <= ts.bmax_y) eval_sh(ts);
+                        if (ly >= ts.bmin_y && ly <= ts.bmax_y) eval_sh_one(ts, lx, ly, lz, d_field);
                     }
                 } else {
                     for (const auto& ts : local_sh) {
-                        if (ChunkEvalAccelerator::capsule_aabb_contains(ts, lx, ly, lz)) eval_sh(ts);
+                        if (ChunkEvalAccelerator::capsule_aabb_contains(ts, lx, ly, lz)) {
+                            eval_sh_one(ts, lx, ly, lz, d_field);
+                        }
                     }
                 }
 
@@ -1907,6 +1908,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                         std::max(d_field, ChunkEvalAccelerator::eval_mega_cavern_vault_m_d(plan->mega_vault, g_mm));
                 }
                 if (d_field >= -2.4 && d_field <= 3.2) {
+                    thread_local math::CachedGradNoise3 tl_relief_grad{};
+                    thread_local math::CachedValueNoise3 tl_relief_val{};
                     if (!relief_caches_ready) {
                         const std::int64_t y_min_l = std::clamp<std::int64_t>(
                             math::fast_floor_i64(static_cast<double>(plan->floor_ly - 2.5f) * 1000.0), 0LL,
@@ -1920,16 +1923,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                                    Vec3Mm{local_origin_mm.x + macro_off_mm.x + 29'268LL,
                                                           local_origin_mm.y + macro_off_mm.y + y_max_l,
                                                           local_origin_mm.z + macro_off_mm.z + 29'268LL}};
-                        local_relief_grad.init_lazy(world_key, 101u, 7142LL, grad_dom_w_mm);
+                        tl_relief_grad.init_lazy(world_key, 101u, 7142LL, grad_dom_w_mm);
                         const AabbMm val_dom_w_mm{Vec3Mm{grad_dom_w_mm.min.x - 4400LL, grad_dom_w_mm.min.y - 1800LL,
                                                          grad_dom_w_mm.min.z - 4400LL},
                                                   Vec3Mm{grad_dom_w_mm.max.x + 4400LL, grad_dom_w_mm.max.y + 1800LL,
                                                          grad_dom_w_mm.max.z + 4400LL}};
-                        local_relief_val.init_lazy(world_key, 202u, 3226LL, val_dom_w_mm);
+                        tl_relief_val.init_lazy(world_key, 202u, 3226LL, val_dom_w_mm);
                         relief_caches_ready = true;
                     }
-                    d_field -= rock_geological_relief_lazy_memo_m_d(local_relief_grad, local_relief_val, macro_shift,
-                                                                    g_mm, plan->primary_mat_id, relief_memo) *
+                    d_field -= rock_geological_relief_lazy_memo_m_d<1>(tl_relief_grad, tl_relief_val, macro_shift, g_mm,
+                                                                       plan->primary_mat_id, relief_memo) *
                                local_damp;
                 }
                 return math::fast_llround_i64(d_field * 1000.0);
@@ -2152,7 +2155,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         tn.id = derive_stable_id(world_key_, "GAMMA_NODE", scope, 0u);
         tn.chunk = nc;
         tn.pos_mm = chunk_local_f_to_mm(nc, np.hub_lx, np.floor_ly + 1.5f, np.hub_lz);
-        tn.radius_mm = static_cast<std::int32_t>(std::llround(static_cast<double>(np.hub_rx) * 1000.0));
+        tn.radius_mm = static_cast<std::int32_t>(math::fast_llround_i64(static_cast<double>(np.hub_rx) * 1000.0));
         tn.kind = (np.portal_up || np.portal_down) ? 2u : 0u;
         const auto idx = static_cast<std::uint32_t>(w.Gamma.nodes.size());
         w.Gamma.nodes.push_back(tn);
@@ -2329,19 +2332,17 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
 
     if (need_auth_sync) {
         const std::int64_t floor_mm =
-            c.y * kChunkExtentMm +
-            static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly) * 1000.0));
+            c.y * kChunkExtentMm + math::fast_llround_i64(static_cast<double>(plan->floor_ly) * 1000.0);
         const std::int64_t ceil_mm =
-            floor_mm +
-            static_cast<std::int64_t>(std::llround(std::max(4.5, static_cast<double>(plan->hub_ry) * 2.0) * 1000.0));
-        const std::uint64_t rad_mm = static_cast<std::uint64_t>(
-            std::clamp(std::llround(static_cast<double>(plan->hub_rx) * 1000.0), 4000LL, 14000LL));
-        const std::uint64_t span_mm = static_cast<std::uint64_t>(
-            std::clamp(std::llround(static_cast<double>(plan->hub_rx) * 650.0), 5200LL, 9200LL));
+            floor_mm + math::fast_llround_i64(std::max(4.5, static_cast<double>(plan->hub_ry) * 2.0) * 1000.0);
+        const std::uint64_t rad_mm = static_cast<std::uint64_t>(std::clamp<std::int64_t>(
+            math::fast_llround_i64(static_cast<double>(plan->hub_rx) * 1000.0), 4000LL, 14000LL));
+        const std::uint64_t span_mm = static_cast<std::uint64_t>(std::clamp<std::int64_t>(
+            math::fast_llround_i64(static_cast<double>(plan->hub_rx) * 650.0), 5200LL, 9200LL));
         const std::uint64_t hub_lx_cm = static_cast<std::uint64_t>(
-            std::clamp(std::llround(static_cast<double>(plan->hub_lx) * 100.0), 0LL, 3276LL));
+            std::clamp<std::int64_t>(math::fast_llround_i64(static_cast<double>(plan->hub_lx) * 100.0), 0LL, 3276LL));
         const std::uint64_t hub_lz_cm = static_cast<std::uint64_t>(
-            std::clamp(std::llround(static_cast<double>(plan->hub_lz) * 100.0), 0LL, 3276LL));
+            std::clamp<std::int64_t>(math::fast_llround_i64(static_cast<double>(plan->hub_lz) * 100.0), 0LL, 3276LL));
 
         std::uint64_t flags = 0u;
         if (plan->portal_w) flags |= (1ull << 0u);

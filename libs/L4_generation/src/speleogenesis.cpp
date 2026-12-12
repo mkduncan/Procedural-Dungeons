@@ -389,6 +389,24 @@ CaveSkeleton generate_cave_skeleton(const WorldKey& world_key, ChunkCoord3D chun
 
 namespace {
 
+[[nodiscard]] ISLWE_FORCEINLINE std::int64_t iabs64_sp(std::int64_t v) noexcept {
+    return (v < 0) ? -v : v;
+}
+
+[[nodiscard]] ISLWE_FORCEINLINE std::uint32_t fast_isqrt64_sp(std::uint64_t x) noexcept {
+    if (x == 0ull) return 0u;
+    if (x < (1ull << 52)) {
+        auto r = static_cast<std::uint64_t>(math::fast_sqrt_d(static_cast<double>(x)));
+        if (r * r > x) {
+            --r;
+        } else if ((r + 1ull) * (r + 1ull) <= x) {
+            ++r;
+        }
+        return static_cast<std::uint32_t>(r);
+    }
+    return static_cast<std::uint32_t>(isqrt128(wide_from_u64(x)));
+}
+
 std::int32_t integer_cos_q16_to_deg(std::int64_t abs_cos_q16) noexcept {
     // Monotonic piecewise lookup table for arccos(cos_theta) in degrees [0..90] using Q16.16 cosines
     static constexpr std::array<std::int32_t, 19> kCosDeg5Q16 = {{
@@ -429,8 +447,14 @@ template <class SdfFn> Vec3Mm estimate_sdf_normal_q16(const SdfFn& sdf_mm_fn, Ve
     const std::int64_t gx = sdf_mm_fn(Vec3Mm{p.x + kEpsMm, p.y, p.z}) - sdf_mm_fn(Vec3Mm{p.x - kEpsMm, p.y, p.z});
     const std::int64_t gy = sdf_mm_fn(Vec3Mm{p.x, p.y + kEpsMm, p.z}) - sdf_mm_fn(Vec3Mm{p.x, p.y - kEpsMm, p.z});
     const std::int64_t gz = sdf_mm_fn(Vec3Mm{p.x, p.y, p.z + kEpsMm}) - sdf_mm_fn(Vec3Mm{p.x, p.y, p.z - kEpsMm});
-    const WideInt128 n2 = wide_add(wide_add(wide_mul_i64(gx, gx), wide_mul_i64(gy, gy)), wide_mul_i64(gz, gz));
-    const std::int64_t n_len = static_cast<std::int64_t>(isqrt128(n2));
+    const std::uint64_t ux = static_cast<std::uint64_t>(iabs64_sp(gx));
+    const std::uint64_t uy = static_cast<std::uint64_t>(iabs64_sp(gy));
+    const std::uint64_t uz = static_cast<std::uint64_t>(iabs64_sp(gz));
+    const std::int64_t n_len =
+        ((ux | uy | uz) <= 20'000'000ull)
+            ? static_cast<std::int64_t>(fast_isqrt64_sp(ux * ux + uy * uy + uz * uz))
+            : static_cast<std::int64_t>(
+                  isqrt128(wide_add(wide_add(wide_mul_i64(gx, gx), wide_mul_i64(gy, gy)), wide_mul_i64(gz, gz))));
     if (n_len <= 0) return Vec3Mm{0, math::kOneQ16, 0};
     return Vec3Mm{(gx * math::kOneQ16) / n_len, (gy * math::kOneQ16) / n_len, (gz * math::kOneQ16) / n_len};
 }
@@ -439,6 +463,56 @@ bool is_clear_of_walk_corridors(const SpeleothemGrowthContext& ctx, Vec3Mm p_mm,
     if (ctx.walk_corridor_segments_mm.empty()) return true;
     const std::int64_t min_d =
         static_cast<std::int64_t>(ctx.walk_clearance_mm) + std::max<std::int64_t>(0LL, extra_rad_mm);
+    if (min_d <= 20'000'000LL) {
+        const std::uint64_t min_d2_64 = static_cast<std::uint64_t>(min_d) * static_cast<std::uint64_t>(min_d);
+        bool all_small = true;
+        for (const auto& [a, b] : ctx.walk_corridor_segments_mm) {
+            const std::int64_t min_y = std::min(a.y, b.y) - 2'800LL;
+            const std::int64_t max_y = std::max(a.y, b.y) + 2'800LL;
+            if (p_mm.y < min_y || p_mm.y > max_y) continue;
+            const std::int64_t abx = b.x - a.x;
+            const std::int64_t abz = b.z - a.z;
+            const std::int64_t apx = p_mm.x - a.x;
+            const std::int64_t apz = p_mm.z - a.z;
+            if ((static_cast<std::uint64_t>(iabs64_sp(abx)) | static_cast<std::uint64_t>(iabs64_sp(abz)) |
+                 static_cast<std::uint64_t>(iabs64_sp(apx)) | static_cast<std::uint64_t>(iabs64_sp(apz))) >
+                20'000'000ull) {
+                all_small = false;
+                break;
+            }
+            const std::uint64_t ab2 = static_cast<std::uint64_t>(abx * abx + abz * abz);
+            std::int64_t closest_x = a.x;
+            std::int64_t closest_z = a.z;
+            if (ab2 > 0ull) {
+                const std::int64_t dot_num = apx * abx + apz * abz;
+                std::int64_t t_q16 = 0;
+                if (dot_num >= 0) {
+                    const std::uint64_t udot = static_cast<std::uint64_t>(dot_num);
+                    if (udot > ab2) {
+                        t_q16 = math::kOneQ16;
+                    } else if (udot < (1ull << 47)) {
+                        t_q16 = static_cast<std::int64_t>((udot << 16) / ab2);
+                    } else {
+                        t_q16 = static_cast<std::int64_t>(
+                            wide_div_u(wide_shl(wide_from_u64(udot), 16), wide_from_u64(ab2)).lo);
+                    }
+                }
+                closest_x = a.x + math::mul_q16_bounded(abx, t_q16);
+                closest_z = a.z + math::mul_q16_bounded(abz, t_q16);
+            }
+            const std::int64_t dx = p_mm.x - closest_x;
+            const std::int64_t dz = p_mm.z - closest_z;
+            const std::uint64_t ux = static_cast<std::uint64_t>(iabs64_sp(dx));
+            const std::uint64_t uz = static_cast<std::uint64_t>(iabs64_sp(dz));
+            if ((ux | uz) <= 2'000'000'000ull) {
+                if (ux * ux + uz * uz <= min_d2_64) return false;
+            } else {
+                const WideInt128 dist2 = wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dz, dz));
+                if (wide_cmp_u(dist2, wide_from_u64(min_d2_64)) <= 0) return false;
+            }
+        }
+        if (all_small) return true;
+    }
     const WideInt128 min_d2 = wide_mul_i64(min_d, min_d);
     for (const auto& [a, b] : ctx.walk_corridor_segments_mm) {
         const std::int64_t min_y = std::min(a.y, b.y) - 2'800LL;
@@ -620,8 +694,14 @@ std::vector<SpeleothemInstance> generate_speleothems_impl(const WorldKey& world_
                 const std::int64_t bdx = p_end.x - p_start.x;
                 const std::int64_t bdy = p_end.y - p_start.y;
                 const std::int64_t bdz = p_end.z - p_start.z;
-                const std::int64_t span_mm = static_cast<std::int64_t>(isqrt128(
-                    wide_add(wide_add(wide_mul_i64(bdx, bdx), wide_mul_i64(bdy, bdy)), wide_mul_i64(bdz, bdz))));
+                const std::uint64_t ubx = static_cast<std::uint64_t>(iabs64_sp(bdx));
+                const std::uint64_t uby = static_cast<std::uint64_t>(iabs64_sp(bdy));
+                const std::uint64_t ubz = static_cast<std::uint64_t>(iabs64_sp(bdz));
+                const std::int64_t span_mm =
+                    ((ubx | uby | ubz) <= 20'000'000ull)
+                        ? static_cast<std::int64_t>(fast_isqrt64_sp(ubx * ubx + uby * uby + ubz * ubz))
+                        : static_cast<std::int64_t>(isqrt128(wide_add(
+                              wide_add(wide_mul_i64(bdx, bdx), wide_mul_i64(bdy, bdy)), wide_mul_i64(bdz, bdz))));
                 if (span_mm < 2'200LL || span_mm > 11'000LL) continue;
 
                 const Vec3Mm p_anchor{p_start.x - math::mul_q16(dir.x, 1'100LL),

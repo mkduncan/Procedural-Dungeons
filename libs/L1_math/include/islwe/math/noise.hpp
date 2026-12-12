@@ -81,29 +81,30 @@ inline constexpr std::array<Grad12Vec, 12> kGrad12Vec = {{
     {0, -1, -1, 0},
 }};
 
-constexpr std::int64_t mul_q16_fast(std::int64_t a, std::int64_t b) noexcept {
+ISLWE_FORCEINLINE constexpr std::int64_t mul_q16_fast(std::int64_t a, std::int64_t b) noexcept {
     return (a * b + 32768LL) >> 16;
 }
 
-constexpr std::int64_t lerp_q16_fast(std::int64_t a, std::int64_t b, std::int64_t t_q16) noexcept {
+ISLWE_FORCEINLINE constexpr std::int64_t lerp_q16_fast(std::int64_t a, std::int64_t b, std::int64_t t_q16) noexcept {
     return a + mul_q16_fast(b - a, t_q16);
 }
 
-constexpr std::int64_t fade_q16(std::int64_t u) noexcept {
+ISLWE_FORCEINLINE constexpr std::int64_t fade_q16(std::int64_t u) noexcept {
     const std::int64_t u2 = mul_q16_fast(u, u);
     const std::int64_t u3 = mul_q16_fast(u2, u);
     const std::int64_t inner = mul_q16_fast(u, mul_q16_fast(u, 6LL * kOneQ16) - 15LL * kOneQ16) + 10LL * kOneQ16;
     return mul_q16_fast(u3, inner);
 }
 
-constexpr std::int64_t fade_deriv_q16(std::int64_t u) noexcept {
+ISLWE_FORCEINLINE constexpr std::int64_t fade_deriv_q16(std::int64_t u) noexcept {
     const std::int64_t um1 = u - kOneQ16;
     const std::int64_t u2 = mul_q16_fast(u, u);
     const std::int64_t um1_2 = mul_q16_fast(um1, um1);
     return 30LL * mul_q16_fast(u2, um1_2);
 }
 
-constexpr void fade_and_deriv_q16(std::int64_t u, std::int64_t& s_out, std::int64_t& ds_out) noexcept {
+ISLWE_FORCEINLINE constexpr void fade_and_deriv_q16(std::int64_t u, std::int64_t& s_out,
+                                                    std::int64_t& ds_out) noexcept {
     const std::int64_t u2 = mul_q16_fast(u, u);
     const std::int64_t u3 = mul_q16_fast(u2, u);
     const std::int64_t inner = mul_q16_fast(u, mul_q16_fast(u, 6LL * kOneQ16) - 15LL * kOneQ16) + 10LL * kOneQ16;
@@ -255,8 +256,8 @@ inline GradNoise3Sample eval_grad_noise3_corners(const std::array<std::array<std
 }
 
 // Zero-IDIV exact cell + Q16.16 fraction decomposition for rel < span < 2^32 and wave < 65536
-inline std::int64_t fast_cell_frac(std::uint64_t rel, std::uint64_t w, std::uint64_t inv32, std::uint64_t inv48,
-                                   std::size_t& cell_out) noexcept {
+ISLWE_FORCEINLINE std::int64_t fast_cell_frac(std::uint64_t rel, std::uint64_t w, std::uint64_t inv32,
+                                              std::uint64_t inv48, std::size_t& cell_out) noexcept {
     std::uint64_t q = (rel * inv32) >> 32;
     std::uint64_t r = rel - q * w;
     if (r >= w) {
@@ -277,58 +278,114 @@ inline std::int64_t fast_cell_frac(std::uint64_t rel, std::uint64_t w, std::uint
 struct GradNoise3AxisMemo {
     std::int64_t last_x, last_y, last_z;
     bool has_x, has_y, has_z, has_cell;
-    bool has_yz;
+    std::uint8_t c2_axis;
     std::size_t lx, ly, lz;
     std::int64_t ux, sx, dsx;
     std::int64_t uy, sy, dsy;
     std::int64_t uz, sz, dsz;
-    std::int64_t sysz;
+    std::int64_t s_const_prod;
     std::size_t cell_lx, cell_ly, cell_lz;
     detail::Grad12Vec g[8];
-    std::int64_t by[8];
+    std::int64_t b2[8];
 
-    GradNoise3AxisMemo() noexcept : has_x(false), has_y(false), has_z(false), has_cell(false), has_yz(false) {}
+    GradNoise3AxisMemo() noexcept : has_x(false), has_y(false), has_z(false), has_cell(false), c2_axis(255u) {}
 };
 
 // Stack-local 8-corner cell memo for CachedValueNoise3 (0 ULP bit-identical).
 struct ValueNoise3CellMemo {
     bool has_cell;
     std::size_t lx, ly, lz;
-    std::int64_t c[8];
+    std::int32_t c[8];
 
     ValueNoise3CellMemo() noexcept : has_cell(false) {}
 };
 
 namespace detail {
 
+template <int VaryAxis = 0>
 [[nodiscard]] ISLWE_FORCEINLINE GradNoise3Sample eval_grad_noise3_memo(GradNoise3AxisMemo& memo) noexcept {
-    if (!memo.has_yz) {
-        const std::int64_t uy0 = memo.uy;
-        const std::int64_t uy1 = memo.uy - kOneQ16;
-        const std::int64_t uz0 = memo.uz;
-        const std::int64_t uz1 = memo.uz - kOneQ16;
-        memo.by[0] = static_cast<std::int64_t>(memo.g[0].y) * uy0 + static_cast<std::int64_t>(memo.g[0].z) * uz0;
-        memo.by[1] = static_cast<std::int64_t>(memo.g[1].y) * uy0 + static_cast<std::int64_t>(memo.g[1].z) * uz0;
-        memo.by[2] = static_cast<std::int64_t>(memo.g[2].y) * uy1 + static_cast<std::int64_t>(memo.g[2].z) * uz0;
-        memo.by[3] = static_cast<std::int64_t>(memo.g[3].y) * uy1 + static_cast<std::int64_t>(memo.g[3].z) * uz0;
-        memo.by[4] = static_cast<std::int64_t>(memo.g[4].y) * uy0 + static_cast<std::int64_t>(memo.g[4].z) * uz1;
-        memo.by[5] = static_cast<std::int64_t>(memo.g[5].y) * uy0 + static_cast<std::int64_t>(memo.g[5].z) * uz1;
-        memo.by[6] = static_cast<std::int64_t>(memo.g[6].y) * uy1 + static_cast<std::int64_t>(memo.g[6].z) * uz1;
-        memo.by[7] = static_cast<std::int64_t>(memo.g[7].y) * uy1 + static_cast<std::int64_t>(memo.g[7].z) * uz1;
-        memo.sysz = mul_q16_fast(memo.sy, memo.sz);
-        memo.has_yz = true;
+    if (memo.c2_axis != static_cast<std::uint8_t>(VaryAxis)) {
+        if constexpr (VaryAxis == 0) {
+            const std::int64_t uy0 = memo.uy;
+            const std::int64_t uy1 = memo.uy - kOneQ16;
+            const std::int64_t uz0 = memo.uz;
+            const std::int64_t uz1 = memo.uz - kOneQ16;
+            memo.b2[0] = static_cast<std::int64_t>(memo.g[0].y) * uy0 + static_cast<std::int64_t>(memo.g[0].z) * uz0;
+            memo.b2[1] = static_cast<std::int64_t>(memo.g[1].y) * uy0 + static_cast<std::int64_t>(memo.g[1].z) * uz0;
+            memo.b2[2] = static_cast<std::int64_t>(memo.g[2].y) * uy1 + static_cast<std::int64_t>(memo.g[2].z) * uz0;
+            memo.b2[3] = static_cast<std::int64_t>(memo.g[3].y) * uy1 + static_cast<std::int64_t>(memo.g[3].z) * uz0;
+            memo.b2[4] = static_cast<std::int64_t>(memo.g[4].y) * uy0 + static_cast<std::int64_t>(memo.g[4].z) * uz1;
+            memo.b2[5] = static_cast<std::int64_t>(memo.g[5].y) * uy0 + static_cast<std::int64_t>(memo.g[5].z) * uz1;
+            memo.b2[6] = static_cast<std::int64_t>(memo.g[6].y) * uy1 + static_cast<std::int64_t>(memo.g[6].z) * uz1;
+            memo.b2[7] = static_cast<std::int64_t>(memo.g[7].y) * uy1 + static_cast<std::int64_t>(memo.g[7].z) * uz1;
+            memo.s_const_prod = mul_q16_fast(memo.sy, memo.sz);
+        } else if constexpr (VaryAxis == 1) {
+            const std::int64_t ux0 = memo.ux;
+            const std::int64_t ux1 = memo.ux - kOneQ16;
+            const std::int64_t uz0 = memo.uz;
+            const std::int64_t uz1 = memo.uz - kOneQ16;
+            memo.b2[0] = static_cast<std::int64_t>(memo.g[0].x) * ux0 + static_cast<std::int64_t>(memo.g[0].z) * uz0;
+            memo.b2[1] = static_cast<std::int64_t>(memo.g[1].x) * ux1 + static_cast<std::int64_t>(memo.g[1].z) * uz0;
+            memo.b2[2] = static_cast<std::int64_t>(memo.g[2].x) * ux0 + static_cast<std::int64_t>(memo.g[2].z) * uz0;
+            memo.b2[3] = static_cast<std::int64_t>(memo.g[3].x) * ux1 + static_cast<std::int64_t>(memo.g[3].z) * uz0;
+            memo.b2[4] = static_cast<std::int64_t>(memo.g[4].x) * ux0 + static_cast<std::int64_t>(memo.g[4].z) * uz1;
+            memo.b2[5] = static_cast<std::int64_t>(memo.g[5].x) * ux1 + static_cast<std::int64_t>(memo.g[5].z) * uz1;
+            memo.b2[6] = static_cast<std::int64_t>(memo.g[6].x) * ux0 + static_cast<std::int64_t>(memo.g[6].z) * uz1;
+            memo.b2[7] = static_cast<std::int64_t>(memo.g[7].x) * ux1 + static_cast<std::int64_t>(memo.g[7].z) * uz1;
+            memo.s_const_prod = mul_q16_fast(memo.sx, memo.sz);
+        } else {
+            const std::int64_t ux0 = memo.ux;
+            const std::int64_t ux1 = memo.ux - kOneQ16;
+            const std::int64_t uy0 = memo.uy;
+            const std::int64_t uy1 = memo.uy - kOneQ16;
+            memo.b2[0] = static_cast<std::int64_t>(memo.g[0].x) * ux0 + static_cast<std::int64_t>(memo.g[0].y) * uy0;
+            memo.b2[1] = static_cast<std::int64_t>(memo.g[1].x) * ux1 + static_cast<std::int64_t>(memo.g[1].y) * uy0;
+            memo.b2[2] = static_cast<std::int64_t>(memo.g[2].x) * ux0 + static_cast<std::int64_t>(memo.g[2].y) * uy1;
+            memo.b2[3] = static_cast<std::int64_t>(memo.g[3].x) * ux1 + static_cast<std::int64_t>(memo.g[3].y) * uy1;
+            memo.b2[4] = static_cast<std::int64_t>(memo.g[4].x) * ux0 + static_cast<std::int64_t>(memo.g[4].y) * uy0;
+            memo.b2[5] = static_cast<std::int64_t>(memo.g[5].x) * ux1 + static_cast<std::int64_t>(memo.g[5].y) * uy0;
+            memo.b2[6] = static_cast<std::int64_t>(memo.g[6].x) * ux0 + static_cast<std::int64_t>(memo.g[6].y) * uy1;
+            memo.b2[7] = static_cast<std::int64_t>(memo.g[7].x) * ux1 + static_cast<std::int64_t>(memo.g[7].y) * uy1;
+            memo.s_const_prod = mul_q16_fast(memo.sx, memo.sy);
+        }
+        memo.c2_axis = static_cast<std::uint8_t>(VaryAxis);
     }
 
-    const std::int64_t ux = memo.ux;
-    const std::int64_t ux1 = ux - kOneQ16;
-    const std::int64_t n0 = static_cast<std::int64_t>(memo.g[0].x) * ux + memo.by[0];
-    const std::int64_t n1 = static_cast<std::int64_t>(memo.g[1].x) * ux1 + memo.by[1];
-    const std::int64_t n2 = static_cast<std::int64_t>(memo.g[2].x) * ux + memo.by[2];
-    const std::int64_t n3 = static_cast<std::int64_t>(memo.g[3].x) * ux1 + memo.by[3];
-    const std::int64_t n4 = static_cast<std::int64_t>(memo.g[4].x) * ux + memo.by[4];
-    const std::int64_t n5 = static_cast<std::int64_t>(memo.g[5].x) * ux1 + memo.by[5];
-    const std::int64_t n6 = static_cast<std::int64_t>(memo.g[6].x) * ux + memo.by[6];
-    const std::int64_t n7 = static_cast<std::int64_t>(memo.g[7].x) * ux1 + memo.by[7];
+    std::int64_t n0, n1, n2, n3, n4, n5, n6, n7;
+    if constexpr (VaryAxis == 0) {
+        const std::int64_t ux0 = memo.ux;
+        const std::int64_t ux1 = ux0 - kOneQ16;
+        n0 = static_cast<std::int64_t>(memo.g[0].x) * ux0 + memo.b2[0];
+        n1 = static_cast<std::int64_t>(memo.g[1].x) * ux1 + memo.b2[1];
+        n2 = static_cast<std::int64_t>(memo.g[2].x) * ux0 + memo.b2[2];
+        n3 = static_cast<std::int64_t>(memo.g[3].x) * ux1 + memo.b2[3];
+        n4 = static_cast<std::int64_t>(memo.g[4].x) * ux0 + memo.b2[4];
+        n5 = static_cast<std::int64_t>(memo.g[5].x) * ux1 + memo.b2[5];
+        n6 = static_cast<std::int64_t>(memo.g[6].x) * ux0 + memo.b2[6];
+        n7 = static_cast<std::int64_t>(memo.g[7].x) * ux1 + memo.b2[7];
+    } else if constexpr (VaryAxis == 1) {
+        const std::int64_t uy0 = memo.uy;
+        const std::int64_t uy1 = uy0 - kOneQ16;
+        n0 = static_cast<std::int64_t>(memo.g[0].y) * uy0 + memo.b2[0];
+        n1 = static_cast<std::int64_t>(memo.g[1].y) * uy0 + memo.b2[1];
+        n2 = static_cast<std::int64_t>(memo.g[2].y) * uy1 + memo.b2[2];
+        n3 = static_cast<std::int64_t>(memo.g[3].y) * uy1 + memo.b2[3];
+        n4 = static_cast<std::int64_t>(memo.g[4].y) * uy0 + memo.b2[4];
+        n5 = static_cast<std::int64_t>(memo.g[5].y) * uy0 + memo.b2[5];
+        n6 = static_cast<std::int64_t>(memo.g[6].y) * uy1 + memo.b2[6];
+        n7 = static_cast<std::int64_t>(memo.g[7].y) * uy1 + memo.b2[7];
+    } else {
+        const std::int64_t uz0 = memo.uz;
+        const std::int64_t uz1 = uz0 - kOneQ16;
+        n0 = static_cast<std::int64_t>(memo.g[0].z) * uz0 + memo.b2[0];
+        n1 = static_cast<std::int64_t>(memo.g[1].z) * uz0 + memo.b2[1];
+        n2 = static_cast<std::int64_t>(memo.g[2].z) * uz0 + memo.b2[2];
+        n3 = static_cast<std::int64_t>(memo.g[3].z) * uz0 + memo.b2[3];
+        n4 = static_cast<std::int64_t>(memo.g[4].z) * uz1 + memo.b2[4];
+        n5 = static_cast<std::int64_t>(memo.g[5].z) * uz1 + memo.b2[5];
+        n6 = static_cast<std::int64_t>(memo.g[6].z) * uz1 + memo.b2[6];
+        n7 = static_cast<std::int64_t>(memo.g[7].z) * uz1 + memo.b2[7];
+    }
 
     const std::int64_t sx = memo.sx;
     const std::int64_t sy = memo.sy;
@@ -342,9 +399,9 @@ namespace detail {
     const std::int64_t k6 = n0 - n1 - n4 + n5;
     const std::int64_t k7 = -n0 + n1 + n2 - n3 + n4 - n5 - n6 + n7;
 
-    const std::int64_t sxsy = mul_q16_fast(sx, sy);
-    const std::int64_t sysz = memo.sysz;
-    const std::int64_t sxsz = mul_q16_fast(sx, sz);
+    const std::int64_t sxsy = (VaryAxis == 2) ? memo.s_const_prod : mul_q16_fast(sx, sy);
+    const std::int64_t sysz = (VaryAxis == 0) ? memo.s_const_prod : mul_q16_fast(sy, sz);
+    const std::int64_t sxsz = (VaryAxis == 1) ? memo.s_const_prod : mul_q16_fast(sx, sz);
     const std::int64_t sxsysz = mul_q16_fast(sxsy, sz);
 
     const std::int64_t val = k0 + mul_q16_fast(k1, sx) + mul_q16_fast(k2, sy) + mul_q16_fast(k3, sz) +
@@ -434,7 +491,9 @@ struct CachedGradNoise3 {
         return detail::eval_grad_noise3_vecs(g, ux, uy, uz);
     }
 
-    [[nodiscard]] inline GradNoise3Sample sample_memo(Vec3Mm pos_mm, GradNoise3AxisMemo& memo) const noexcept {
+    template <int VaryAxis = 0>
+    [[nodiscard]] ISLWE_FORCEINLINE GradNoise3Sample sample_memo(Vec3Mm pos_mm,
+                                                                 GradNoise3AxisMemo& memo) const noexcept {
         if (wavelength_mm <= 0) return {};
         const auto rx = static_cast<std::uint64_t>(pos_mm.x) - static_cast<std::uint64_t>(base_x_mm);
         const auto ry = static_cast<std::uint64_t>(pos_mm.y) - static_cast<std::uint64_t>(base_y_mm);
@@ -448,27 +507,28 @@ struct CachedGradNoise3 {
             memo.last_x = pos_mm.x;
             memo.ux = detail::fast_cell_frac(rx, w, inv_wave_q32, inv_wave_q48, memo.lx);
             detail::fade_and_deriv_q16(memo.ux, memo.sx, memo.dsx);
+            if constexpr (VaryAxis != 0) memo.c2_axis = 255u;
         }
         if (!memo.has_y || pos_mm.y != memo.last_y) {
             memo.has_y = true;
             memo.last_y = pos_mm.y;
             memo.uy = detail::fast_cell_frac(ry, w, inv_wave_q32, inv_wave_q48, memo.ly);
             detail::fade_and_deriv_q16(memo.uy, memo.sy, memo.dsy);
-            memo.has_yz = false;
+            if constexpr (VaryAxis != 1) memo.c2_axis = 255u;
         }
         if (!memo.has_z || pos_mm.z != memo.last_z) {
             memo.has_z = true;
             memo.last_z = pos_mm.z;
             memo.uz = detail::fast_cell_frac(rz, w, inv_wave_q32, inv_wave_q48, memo.lz);
             detail::fade_and_deriv_q16(memo.uz, memo.sz, memo.dsz);
-            memo.has_yz = false;
+            if constexpr (VaryAxis != 2) memo.c2_axis = 255u;
         }
         if (!memo.has_cell || memo.lx != memo.cell_lx || memo.ly != memo.cell_ly || memo.lz != memo.cell_lz) {
             memo.has_cell = true;
             memo.cell_lx = memo.lx;
             memo.cell_ly = memo.ly;
             memo.cell_lz = memo.lz;
-            memo.has_yz = false;
+            memo.c2_axis = 255u;
             const auto sy_stride = static_cast<std::size_t>(nx);
             const auto sz_stride = sy_stride * static_cast<std::size_t>(ny);
             const detail::Grad12Vec* base = grad_vec.data() + memo.lz * sz_stride + memo.ly * sy_stride + memo.lx;
@@ -481,10 +541,24 @@ struct CachedGradNoise3 {
             memo.g[6] = base[sz_stride + sy_stride];
             memo.g[7] = base[sz_stride + sy_stride + 1u];
         }
-        return detail::eval_grad_noise3_memo(memo);
+        return detail::eval_grad_noise3_memo<VaryAxis>(memo);
     }
 
-    [[nodiscard]] inline GradNoise3Sample sample_lazy_memo(Vec3Mm pos_mm, GradNoise3AxisMemo& memo) noexcept {
+    [[nodiscard]] ISLWE_FORCEINLINE detail::Grad12Vec fetch_lazy_corner(detail::Grad12Vec* base, std::size_t off,
+                                                                        std::int64_t gx, std::int64_t gy,
+                                                                        std::int64_t gz) const noexcept {
+        detail::Grad12Vec v = base[off];
+        if (v.pad != 0) {
+            const auto h = detail::noise_lattice_hash(pk, gx, gy, gz);
+            v = detail::kGrad12Vec[h[0] % 12u];
+            base[off] = v;
+        }
+        return v;
+    }
+
+    template <int VaryAxis = 0>
+    [[nodiscard]] ISLWE_FORCEINLINE GradNoise3Sample sample_lazy_memo(Vec3Mm pos_mm,
+                                                                      GradNoise3AxisMemo& memo) noexcept {
         if (wavelength_mm <= 0) return {};
         const auto rx = static_cast<std::uint64_t>(pos_mm.x) - static_cast<std::uint64_t>(base_x_mm);
         const auto ry = static_cast<std::uint64_t>(pos_mm.y) - static_cast<std::uint64_t>(base_y_mm);
@@ -498,53 +572,44 @@ struct CachedGradNoise3 {
             memo.last_x = pos_mm.x;
             memo.ux = detail::fast_cell_frac(rx, w, inv_wave_q32, inv_wave_q48, memo.lx);
             detail::fade_and_deriv_q16(memo.ux, memo.sx, memo.dsx);
+            if constexpr (VaryAxis != 0) memo.c2_axis = 255u;
         }
         if (!memo.has_y || pos_mm.y != memo.last_y) {
             memo.has_y = true;
             memo.last_y = pos_mm.y;
             memo.uy = detail::fast_cell_frac(ry, w, inv_wave_q32, inv_wave_q48, memo.ly);
             detail::fade_and_deriv_q16(memo.uy, memo.sy, memo.dsy);
-            memo.has_yz = false;
+            if constexpr (VaryAxis != 1) memo.c2_axis = 255u;
         }
         if (!memo.has_z || pos_mm.z != memo.last_z) {
             memo.has_z = true;
             memo.last_z = pos_mm.z;
             memo.uz = detail::fast_cell_frac(rz, w, inv_wave_q32, inv_wave_q48, memo.lz);
             detail::fade_and_deriv_q16(memo.uz, memo.sz, memo.dsz);
-            memo.has_yz = false;
+            if constexpr (VaryAxis != 2) memo.c2_axis = 255u;
         }
         if (!memo.has_cell || memo.lx != memo.cell_lx || memo.ly != memo.cell_ly || memo.lz != memo.cell_lz) {
             memo.has_cell = true;
             memo.cell_lx = memo.lx;
             memo.cell_ly = memo.ly;
             memo.cell_lz = memo.lz;
-            memo.has_yz = false;
+            memo.c2_axis = 255u;
             const auto sy_stride = static_cast<std::size_t>(nx);
             const auto sz_stride = sy_stride * static_cast<std::size_t>(ny);
             detail::Grad12Vec* base = grad_vec.data() + memo.lz * sz_stride + memo.ly * sy_stride + memo.lx;
             const std::int64_t gx0 = ix0 + static_cast<std::int64_t>(memo.lx);
             const std::int64_t gy0 = iy0 + static_cast<std::int64_t>(memo.ly);
             const std::int64_t gz0 = iz0 + static_cast<std::int64_t>(memo.lz);
-            auto fetch = [&](std::size_t off, std::int64_t dx, std::int64_t dy,
-                             std::int64_t dz) noexcept -> detail::Grad12Vec {
-                detail::Grad12Vec v = base[off];
-                if (v.pad != 0) {
-                    const auto h = detail::noise_lattice_hash(pk, gx0 + dx, gy0 + dy, gz0 + dz);
-                    v = detail::kGrad12Vec[h[0] % 12u];
-                    base[off] = v;
-                }
-                return v;
-            };
-            memo.g[0] = fetch(0u, 0, 0, 0);
-            memo.g[1] = fetch(1u, 1, 0, 0);
-            memo.g[2] = fetch(sy_stride, 0, 1, 0);
-            memo.g[3] = fetch(sy_stride + 1u, 1, 1, 0);
-            memo.g[4] = fetch(sz_stride, 0, 0, 1);
-            memo.g[5] = fetch(sz_stride + 1u, 1, 0, 1);
-            memo.g[6] = fetch(sz_stride + sy_stride, 0, 1, 1);
-            memo.g[7] = fetch(sz_stride + sy_stride + 1u, 1, 1, 1);
+            memo.g[0] = fetch_lazy_corner(base, 0u, gx0, gy0, gz0);
+            memo.g[1] = fetch_lazy_corner(base, 1u, gx0 + 1, gy0, gz0);
+            memo.g[2] = fetch_lazy_corner(base, sy_stride, gx0, gy0 + 1, gz0);
+            memo.g[3] = fetch_lazy_corner(base, sy_stride + 1u, gx0 + 1, gy0 + 1, gz0);
+            memo.g[4] = fetch_lazy_corner(base, sz_stride, gx0, gy0, gz0 + 1);
+            memo.g[5] = fetch_lazy_corner(base, sz_stride + 1u, gx0 + 1, gy0, gz0 + 1);
+            memo.g[6] = fetch_lazy_corner(base, sz_stride + sy_stride, gx0, gy0 + 1, gz0 + 1);
+            memo.g[7] = fetch_lazy_corner(base, sz_stride + sy_stride + 1u, gx0 + 1, gy0 + 1, gz0 + 1);
         }
-        return detail::eval_grad_noise3_memo(memo);
+        return detail::eval_grad_noise3_memo<VaryAxis>(memo);
     }
 };
 
@@ -638,7 +703,7 @@ struct CachedValueNoise3 {
         return detail::lerp_q16_fast(detail::lerp_q16_fast(x00, x10, sy), detail::lerp_q16_fast(x01, x11, sy), sz);
     }
 
-    [[nodiscard]] inline std::int64_t sample_memo(Vec3Mm pos_mm, ValueNoise3CellMemo& memo) const noexcept {
+    [[nodiscard]] ISLWE_FORCEINLINE std::int64_t sample_memo(Vec3Mm pos_mm, ValueNoise3CellMemo& memo) const noexcept {
         if (wavelength_mm <= 0) return 0;
         const auto rx = static_cast<std::uint64_t>(pos_mm.x) - static_cast<std::uint64_t>(base_x_mm);
         const auto ry = static_cast<std::uint64_t>(pos_mm.y) - static_cast<std::uint64_t>(base_y_mm);
@@ -675,7 +740,20 @@ struct CachedValueNoise3 {
         return detail::lerp_q16_fast(detail::lerp_q16_fast(x00, x10, sy), detail::lerp_q16_fast(x01, x11, sy), sz);
     }
 
-    [[nodiscard]] inline std::int64_t sample_lazy_memo(Vec3Mm pos_mm, ValueNoise3CellMemo& memo) noexcept {
+    [[nodiscard]] ISLWE_FORCEINLINE std::int32_t fetch_lazy_corner(std::int32_t* base, std::size_t off, std::int64_t gx,
+                                                                   std::int64_t gy, std::int64_t gz) const noexcept {
+        std::int32_t v = base[off];
+        if (v == std::numeric_limits<std::int32_t>::min()) {
+            const auto h = detail::noise_lattice_hash(pk, gx, gy, gz);
+            const std::int64_t nv =
+                std::clamp<std::int64_t>(static_cast<std::int64_t>(h[0] >> 15) - kOneQ16, -kOneQ16, kOneQ16);
+            v = static_cast<std::int32_t>(nv);
+            base[off] = v;
+        }
+        return v;
+    }
+
+    [[nodiscard]] ISLWE_FORCEINLINE std::int64_t sample_lazy_memo(Vec3Mm pos_mm, ValueNoise3CellMemo& memo) noexcept {
         if (wavelength_mm <= 0) return 0;
         const auto rx = static_cast<std::uint64_t>(pos_mm.x) - static_cast<std::uint64_t>(base_x_mm);
         const auto ry = static_cast<std::uint64_t>(pos_mm.y) - static_cast<std::uint64_t>(base_y_mm);
@@ -699,26 +777,14 @@ struct CachedValueNoise3 {
             const std::int64_t gx0 = ix0 + static_cast<std::int64_t>(lx);
             const std::int64_t gy0 = iy0 + static_cast<std::int64_t>(ly);
             const std::int64_t gz0 = iz0 + static_cast<std::int64_t>(lz);
-            auto fetch = [&](std::size_t off, std::int64_t dx, std::int64_t dy,
-                             std::int64_t dz) noexcept -> std::int64_t {
-                std::int32_t v = base[off];
-                if (v == std::numeric_limits<std::int32_t>::min()) {
-                    const auto h = detail::noise_lattice_hash(pk, gx0 + dx, gy0 + dy, gz0 + dz);
-                    const std::int64_t nv =
-                        std::clamp<std::int64_t>(static_cast<std::int64_t>(h[0] >> 15) - kOneQ16, -kOneQ16, kOneQ16);
-                    v = static_cast<std::int32_t>(nv);
-                    base[off] = v;
-                }
-                return static_cast<std::int64_t>(v);
-            };
-            memo.c[0] = fetch(0u, 0, 0, 0);
-            memo.c[1] = fetch(1u, 1, 0, 0);
-            memo.c[2] = fetch(sy_stride, 0, 1, 0);
-            memo.c[3] = fetch(sy_stride + 1u, 1, 1, 0);
-            memo.c[4] = fetch(sz_stride, 0, 0, 1);
-            memo.c[5] = fetch(sz_stride + 1u, 1, 0, 1);
-            memo.c[6] = fetch(sz_stride + sy_stride, 0, 1, 1);
-            memo.c[7] = fetch(sz_stride + sy_stride + 1u, 1, 1, 1);
+            memo.c[0] = fetch_lazy_corner(base, 0u, gx0, gy0, gz0);
+            memo.c[1] = fetch_lazy_corner(base, 1u, gx0 + 1, gy0, gz0);
+            memo.c[2] = fetch_lazy_corner(base, sy_stride, gx0, gy0 + 1, gz0);
+            memo.c[3] = fetch_lazy_corner(base, sy_stride + 1u, gx0 + 1, gy0 + 1, gz0);
+            memo.c[4] = fetch_lazy_corner(base, sz_stride, gx0, gy0, gz0 + 1);
+            memo.c[5] = fetch_lazy_corner(base, sz_stride + 1u, gx0 + 1, gy0, gz0 + 1);
+            memo.c[6] = fetch_lazy_corner(base, sz_stride + sy_stride, gx0, gy0 + 1, gz0 + 1);
+            memo.c[7] = fetch_lazy_corner(base, sz_stride + sy_stride + 1u, gx0 + 1, gy0 + 1, gz0 + 1);
         }
         const std::int64_t x00 = detail::lerp_q16_fast(memo.c[0], memo.c[1], sx);
         const std::int64_t x10 = detail::lerp_q16_fast(memo.c[2], memo.c[3], sx);

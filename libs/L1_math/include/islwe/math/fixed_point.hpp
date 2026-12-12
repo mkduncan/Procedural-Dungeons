@@ -42,6 +42,10 @@ struct FixedRatioQ16_16 {
 using islwe::UnitRatioU16;
 
 // Overflow-free rounded Q16.16 multiplication, bit-identical to floor_div(a * b + 32768LL, 65536LL)
+[[nodiscard]] ISLWE_FORCEINLINE constexpr std::int64_t mul_q16_bounded(std::int64_t a, std::int64_t b) noexcept {
+    return (a * b + 32768LL) >> 16;
+}
+
 [[nodiscard]] constexpr std::int64_t mul_q16(std::int64_t a, std::int64_t b) noexcept {
     constexpr std::uint64_t kFastBias = 1ull << 30;
     if ((((static_cast<std::uint64_t>(a) + kFastBias) | (static_cast<std::uint64_t>(b) + kFastBias)) >> 31) == 0ull) {
@@ -81,7 +85,7 @@ using islwe::UnitRatioU16;
 }
 
 // Overflow-free Minimax Horner sin_q16 & cos_q16 (§3.3)
-[[nodiscard]] constexpr std::int64_t sin_q16(std::int64_t angle_q16) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE constexpr std::int64_t sin_q16(std::int64_t angle_q16) noexcept {
     std::int64_t a = angle_q16;
     if (a < -205887LL || a > 205887LL) {
         a = floor_mod(angle_q16 + 205887LL, 411775LL) - 205887LL;
@@ -90,14 +94,14 @@ using islwe::UnitRatioU16;
         a = 205887LL - a;
     else if (a < -102944LL)
         a = -205887LL - a;
-    const std::int64_t x2 = mul_q16(a, a);
-    std::int64_t p = 542LL - mul_q16(x2, 11LL);
-    p = 10922LL - mul_q16(x2, p);
-    p = 65536LL - mul_q16(x2, p);
-    return std::clamp<std::int64_t>(mul_q16(a, p), -65536LL, 65536LL);
+    const std::int64_t x2 = mul_q16_bounded(a, a);
+    std::int64_t p = 542LL - mul_q16_bounded(x2, 11LL);
+    p = 10922LL - mul_q16_bounded(x2, p);
+    p = 65536LL - mul_q16_bounded(x2, p);
+    return std::clamp<std::int64_t>(mul_q16_bounded(a, p), -65536LL, 65536LL);
 }
 
-[[nodiscard]] constexpr std::int64_t cos_q16(std::int64_t angle_q16) noexcept {
+[[nodiscard]] ISLWE_FORCEINLINE constexpr std::int64_t cos_q16(std::int64_t angle_q16) noexcept {
     return sin_q16(angle_q16 + 102944LL);
 }
 
