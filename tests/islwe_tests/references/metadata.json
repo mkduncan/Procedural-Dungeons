@@ -1,8 +1,8 @@
 {
-  "driver_note": "",
-  "generated_utc": "2026-12-11T13:35:45Z",
-  "gpu_telemetry": "GPU: Intel(R) Iris(R) Xe Graphics (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
-  "platform": "Windows-10-10.0.19045-SP0",
+  "driver_note": "GitHub Actions ubuntu-24.04 Mesa Lavapipe (mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.5; deviceName         = llvmpipe (LLVM 20.1.2, 256 bits);driverName         = llvmpipe driverInfo         = Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2); commit=3e8fece4084a9cf7257d9d8306fd0ac65cd1a8fe; run_id=48914215210)",
+  "generated_utc": "2026-12-12T01:42:09Z",
+  "gpu_telemetry": "GPU: llvmpipe (LLVM 20.1.2, 256 bits) (dynamicRendering=true, sync2=true, queueSubmit2=true, validation=false)",
+  "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
   "reference_count": 19,
   "references": [
     "01_ancient_dungeon_256x144.ppm",

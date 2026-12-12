@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Conformance & Verification (`v3.2.1` — PR #36)
+- **PR #29 Gate 3 Check Restoration & `L8_runtime` Fixes (`tests/islwe_tests/gate_3_sdf_surfacenets.cpp`, `libs/L8_runtime`, PR #36):** Restored all 3 checks loosened in PR #29 (`c_settle0` `settlement_district_role == 0u`, `3.17` 3 settlement-annex checks + unconditional seam check + non-empty annex mesh, and `3.23` `d_pos_side > 0.5f && d_neg_side > 0.5f`; Gate 3 now `110,784/110,784` across `449` sites, 8-gate total `118,933/2,251`), fixed C0-continuous rock-relief edit-hook damping (`libs/L8_runtime/include/infinite_world_internal.hpp`) and causal Settlement Core (`role == 0u`) `<->` East Annex (`role == 1u`) parity (`libs/L8_runtime/src/infinite_world_planning.cpp`), regenerated all `19/19` Gate 8 references on CI Mesa Lavapipe (`REF-01` run `48914215210`, Validation Layers `195/195`), and updated `28/70` moved golden hashes (`70/70` `headless == game` verified, logged in [`docs/verification_logs/pr36_golden_diff.txt`](docs/verification_logs/pr36_golden_diff.txt)) plus `CI-35` in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+
 ### Performance
 - **Streaming `commit_barrier` Contention & Spawn Hysteresis (`libs/L8_runtime`, PR #35):** Eliminated 4-thread `cache_mtx_` lock stalls and `r = 3, 4` spawn-evict thrashing by deferring `SparseChunkVolume`/`ChunkMeshEntry`/`ChunkPlan` destructions outside `cache_mtx_`, skipping worker-thread `evict_lru_locked()`, fast-pathing empty `sparse_edits_`/`sluice_water_deltas_`/`chunk_edit_epoch_`, bounding post-spawn world reconciliation to newly pushed entities, and gating outer `r > 2` spawns when entity/prop soft caps are exceeded (with zero golden hash changes).
 

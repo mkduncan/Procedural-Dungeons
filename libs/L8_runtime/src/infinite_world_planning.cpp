@@ -310,10 +310,46 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     const std::uint32_t roll_arch = keyed_u24(world_key_, macro_shift_, cx, cy, cz, 913u) % 100u;
     const bool settlement_causal =
         open_horiz_portals >= 3 && (plan->hydro.has_river_channel || plan->geo.ore.present) && roll_settle < 24u;
+    auto is_raw_settlement_core = [&](std::int64_t ncx, std::int64_t ncy, std::int64_t ncz) -> bool {
+        if ((keyed_u24(world_key_, macro_shift_, ncx, ncy, ncz, 909u) % 100u) >= 24u) return false;
+        if (((keyed_u24(world_key_, macro_shift_, ncx, ncy, ncz, 913u) % 100u) % 3u) != 0u) return false;
+        const std::int64_t ngcx = ncx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        const std::int64_t ngcy = ncy + macro_shift_.y * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        const std::int64_t ngcz = ncz + macro_shift_.z * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        const int n_open =
+            (generation::speleogenesis::compute_shared_portal_3d(world_key_, ngcx, ngcy, ngcz, 0).open ? 1 : 0) +
+            (generation::speleogenesis::compute_shared_portal_3d(world_key_, ngcx + 1, ngcy, ngcz, 0).open ? 1 : 0) +
+            (generation::speleogenesis::compute_shared_portal_3d(world_key_, ngcx, ngcy, ngcz, 2).open ? 1 : 0) +
+            (generation::speleogenesis::compute_shared_portal_3d(world_key_, ngcx, ngcy, ngcz + 1, 2).open ? 1 : 0);
+        if (n_open < 3) return false;
+        const WorldPosition nwp = chunk_world_position(ncx, ncy, ncz);
+        const auto ngeo = generation::geology::sample_geology(geo_ctx_, nwp, false);
+        if (ngeo.ore.present) return true;
+        const auto ncave = generation::speleogenesis::sample_cave(geo_ctx_, nwp, ngeo);
+        const auto nhydro = generation::hydrology::sample_hydrology(geo_ctx_, nwp, ngeo, ncave);
+        return nhydro.has_river_channel;
+    };
+    int run_w = 0;
+    for (std::int64_t k = cx; run_w < 16; --k) {
+        const std::int64_t kgcx = k + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
+        if (!generation::speleogenesis::compute_shared_portal_3d(world_key_, kgcx, gcy, gcz, 0).open ||
+            !is_raw_settlement_core(k - 1, cy, cz)) {
+            break;
+        }
+        ++run_w;
+    }
+    const bool west_is_core = (run_w > 0) && ((run_w % 2) == 1);
+    const bool self_is_core = settlement_causal && ((roll_arch % 3u) == 0u) && !west_is_core;
 
-    if (settlement_causal) {
+    if (self_is_core) {
         plan->archetype = ChunkArchetype::SubterraneanSettlement;
-        plan->settlement_district_role = static_cast<std::uint8_t>(roll_arch % 3u);
+        plan->settlement_district_role = 0u;
+    } else if (west_is_core) {
+        plan->archetype = ChunkArchetype::SubterraneanSettlement;
+        plan->settlement_district_role = 1u;
+    } else if (settlement_causal) {
+        plan->archetype = ChunkArchetype::SubterraneanSettlement;
+        plan->settlement_district_role = 2u;
     } else if (open_horiz_portals >= 2 && roll_arch < 18u) {
         plan->archetype = ChunkArchetype::AncientDungeon;
     } else if (plan->geo.ore.present) {

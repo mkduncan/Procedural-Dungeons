@@ -102,8 +102,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     const ChunkCoord3D c_flood0 = find_causal_chunk(
         streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::FloodedGrotto && p.has_water; });
     const ChunkCoord3D c_settle0 = find_causal_chunk(streamer, [](const auto& p) {
-        return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water && p.has_settlement &&
-               p.portal_w && p.portal_e;
+        return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.settlement_district_role == 0u &&
+               p.has_water && p.has_settlement && p.portal_w && p.portal_e;
     });
 
     for (std::int64_t cy : {std::int64_t{-1}, std::int64_t{-3}, std::int64_t{-10}}) {
@@ -1382,12 +1382,17 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(p_dng->csg_graph != nullptr && p_dng->csg_root != geometry::SdfGraph::kInvalidNode);
         const auto p_mine = st1.ensure_plan(c_mine0.x, c_mine0.y, c_mine0.z);
         CHECK(p_mine->has_mine_plan && !p_mine->mine_plan.blocks.empty());
+        const ChunkCoord3D c_annex{c_settle0.x + 1, c_settle0.y, c_settle0.z};
+        const auto p_annex = st1.ensure_plan(c_annex.x, c_annex.y, c_annex.z);
         CHECK(p_settle->has_settlement && !p_settle->settlement.plots.empty());
-        if (p_settle->portal_e) {
-            const auto m_settle_sn = extract_raw_sn(c_settle0);
-            const auto m_annex_sn = extract_raw_sn(ChunkCoord3D{c_settle0.x + 1, c_settle0.y, c_settle0.z});
-            check_seam(m_settle_sn, m_annex_sn, 0, +32.768, "+X settlement neighbor seam");
-        }
+        CHECK(p_settle->settlement_district_role == 0u && p_settle->portal_e);
+        CHECK(p_annex->archetype == runtime::ChunkArchetype::SubterraneanSettlement);
+        CHECK(p_annex->settlement_district_role == 1u && p_annex->portal_w && p_annex->has_settlement);
+        const auto m_settle_sn = extract_raw_sn(c_settle0);
+        const auto m_annex_sn = extract_raw_sn(c_annex);
+        check_seam(m_settle_sn, m_annex_sn, 0, +32.768, "+X settlement seam (core <-> east annex)");
+        const auto m_annex = st1.build_chunk_mesh(c_annex.x, c_annex.y, c_annex.z, 0u);
+        CHECK(!m_annex.vertices.empty() && !m_annex.indices.empty());
         // Non-vacuous VRAM accounting & breathing gas zone elevation assertions (AP8-E15)
         const std::size_t settle_mesh_bytes = m_settle.vertices.size() * sizeof(render::GpuPresentationVertex) +
                                               m_settle.indices.size() * sizeof(std::uint32_t);
@@ -1697,7 +1702,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // Both sides of the chunk boundary must be carved open void (and modulated by pre-relief rock relief §7.4)
         const float d_pos_side = cb_stream.eval_world_sdf_global_mm(Vec3Mm{250, 12000, 16384});
         const float d_neg_side = cb_stream.eval_world_sdf_global_mm(Vec3Mm{-250, 12000, 16384});
-        CHECK_MSG(d_pos_side > 0.10f && d_neg_side > 0.10f,
+        CHECK_MSG(d_pos_side > 0.5f && d_neg_side > 0.5f,
                   "Cross-border carve failed on neighbor side! d+ = " + std::to_string(d_pos_side) +
                       " d- = " + std::to_string(d_neg_side));
 
