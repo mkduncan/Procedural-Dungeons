@@ -1841,6 +1841,30 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 if (d_fl < d_ch + 0.6 && d_ch > -1.2) {
                     local_damp = 0.22;
                 }
+                if (plan->has_secret_vault) {
+                    const double svdx = lx - static_cast<double>(plan->secret_vault_lx);
+                    const double svdz = lz - static_cast<double>(plan->secret_vault_lz);
+                    const double svr = static_cast<double>(plan->secret_vault_r) + 1.5;
+                    if (svdx * svdx + svdz * svdz < svr * svr) {
+                        local_damp = std::min(local_damp, 0.08);
+                    }
+                }
+                if (plan->has_water && plan->portal_down) {
+                    const double fdx = lx - static_cast<double>(plan->down_shaft_lx);
+                    const double fdz = lz - static_cast<double>(plan->down_shaft_lz);
+                    const double fr = static_cast<double>(plan->down_shaft_r) + 2.4;
+                    if (fdx * fdx + fdz * fdz < fr * fr) {
+                        local_damp = std::min(local_damp, 0.05);
+                    }
+                }
+                if (plan->has_water && plan->portal_up) {
+                    const double fdx = lx - static_cast<double>(plan->up_shaft_lx);
+                    const double fdz = lz - static_cast<double>(plan->up_shaft_lz);
+                    const double fr = static_cast<double>(plan->up_shaft_r) + 1.8;
+                    if (fdx * fdx + fdz * fdz < fr * fr) {
+                        local_damp = std::min(local_damp, 0.05);
+                    }
+                }
                 d_ch = std::min(d_ch, d_fl);
                 double d_field = smax_pos_d(-16.384, d_ch, 1.25);
 
@@ -1866,6 +1890,33 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                     for (const auto& tc : local_hz) {
                         if (ChunkEvalAccelerator::capsule_aabb_contains(tc, lx, ly, lz)) eval_hz(tc);
                     }
+                }
+
+                for (const SdfCapsule3f& ramp : plan->spiral_ramps) {
+                    if (!ramp.has_floor || std::fabs(ramp.floor_b - ramp.floor_a) <= 0.05f) continue;
+                    if (!aabb3f_contains_d(ramp.bounds, lx, ly, lz)) continue;
+                    const double rax = static_cast<double>(ramp.ax), raz = static_cast<double>(ramp.az);
+                    const double rbx = static_cast<double>(ramp.bx), rbz = static_cast<double>(ramp.bz);
+                    const double bax = rbx - rax, baz = rbz - raz;
+                    const double seg_len = math::fast_sqrt_d(bax * bax + baz * baz);
+                    if (seg_len <= 1e-3) continue;
+                    const double tx = bax / seg_len, tz = baz / seg_len;
+                    const double pax = lx - rax, paz = lz - raz;
+                    const double along = pax * tx + paz * tz;
+                    const double perp = math::fast_fabs_d(pax * (-tz) + paz * tx);
+                    const double h2 = std::clamp(along / seg_len, 0.0, 1.0);
+                    const double fa = static_cast<double>(ramp.floor_a), fb = static_cast<double>(ramp.floor_b);
+                    const double rfl = fa + (fb - fa) * h2;
+                    const double ra = static_cast<double>(ramp.ra), rb = static_cast<double>(ramp.rb);
+                    const double r_use = ra + (rb - ra) * h2;
+                    const double qa = math::fast_fabs_d(along - seg_len * 0.5) - (seg_len * 0.5 + 0.45);
+                    const double qp = perp - (r_use * 0.94);
+                    const double qv = math::fast_fabs_d(ly - (rfl - 0.72)) - 0.72;
+                    const double oa = std::max(qa, 0.0), op = std::max(qp, 0.0), ov = std::max(qv, 0.0);
+                    const double d_deck =
+                        math::fast_sqrt_d(oa * oa + op * op + ov * ov) + std::min(std::max({qa, qp, qv}), 0.0);
+                    if (d_deck < d_field) d_field = d_deck;
+                    if (math::fast_fabs_d(d_deck) < 0.60) local_damp = std::min(local_damp, 0.10);
                 }
 
                 auto eval_rmp = [&](const ChunkEvalAccelerator::TaggedCapsule& tr) noexcept {
@@ -1907,6 +1958,18 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 } else {
                     for (const auto& ts : local_sh) {
                         if (ChunkEvalAccelerator::capsule_aabb_contains(ts, lx, ly, lz)) eval_sh(ts);
+                    }
+                }
+
+                if (plan->csg_graph && plan->csg_root != geometry::SdfGraph::kInvalidNode) {
+                    const Vec3Mm rel_mm{g_mm.x - local_origin_mm.x, g_mm.y - local_origin_mm.y,
+                                        g_mm.z - local_origin_mm.z};
+                    if (plan->csg_bounds_mm.contains(rel_mm)) {
+                        const std::int64_t lb_mm = math::fast_floor_i64(d_field * 1000.0) - 2LL;
+                        const double d_csg = static_cast<double>(plan->csg_graph->evaluate_mm(
+                                                 plan->csg_root, rel_mm, &world_key, nullptr, lb_mm)) *
+                                             0.001;
+                        d_field = std::max(d_field, d_csg);
                     }
                 }
 
@@ -1992,11 +2055,36 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
         const auto speleos = generation::speleogenesis::generate_speleothems(
             world_key_, key, local_origin_mm, speleo_cave, &LocalSpeleoSdfCtx::eval, &sdf_ctx, &gctx);
+        auto speleo_socket_safe = [&](Vec3Mm pt_mm) -> bool {
+            const float lx = static_cast<float>(pt_mm.x - local_origin_mm.x) * 0.001f;
+            const float ly = static_cast<float>(pt_mm.y - local_origin_mm.y) * 0.001f;
+            const float lz = static_cast<float>(pt_mm.z - local_origin_mm.z) * 0.001f;
+            if (near_shaft_plan(lx, lz, 1.5f)) return false;
+            if (lx < 4.5f || lx > kChunkM - 4.5f || lz < 4.5f || lz > kChunkM - 4.5f || ly < 3.5f ||
+                ly > kChunkM - 3.5f) {
+                return false;
+            }
+            // Reject sockets inside a neighboring chunk's symmetric +3.2 m horizontal portal stub + smooth-max blend
+            auto hits_nb_portal = [&](bool open, float px, float py, float pz, float pr) -> bool {
+                if (!open) return false;
+                const float r_use = std::max(3.3f, pr);
+                const float end_y = std::max(plan->floor_ly + 2.2f, py);
+                if (ly < plan->floor_ly - 1.5f || ly > end_y + r_use + 2.5f) return false;
+                return det_hypot_f(lx - px, lz - pz) < (r_use + 3.5f);
+            };
+            if (hits_nb_portal(plan->portal_w, 3.2f, plan->portal_w_v, plan->portal_w_u, plan->portal_w_r))
+                return false;
+            if (hits_nb_portal(plan->portal_e, kChunkM - 3.2f, plan->portal_e_v, plan->portal_e_u, plan->portal_e_r))
+                return false;
+            if (hits_nb_portal(plan->portal_n, plan->portal_n_u, plan->portal_n_v, 3.2f, plan->portal_n_r))
+                return false;
+            if (hits_nb_portal(plan->portal_s, plan->portal_s_u, plan->portal_s_v, kChunkM - 3.2f, plan->portal_s_r))
+                return false;
+            return true;
+        };
         for (const auto& sp : speleos) {
-            const float lx0 = static_cast<float>(sp.anchor_mm.x - local_origin_mm.x) * 0.001f;
-            const float lz0 = static_cast<float>(sp.anchor_mm.z - local_origin_mm.z) * 0.001f;
-            if (near_shaft_plan(lx0, lz0, 1.5f)) continue;
-            if (lx0 < 4.5f || lx0 > kChunkM - 4.5f || lz0 < 4.5f || lz0 > kChunkM - 4.5f) continue;
+            if (!speleo_socket_safe(sp.anchor_mm)) continue;
+            if (sp.dual_socket_grounded && !speleo_socket_safe(sp.far_socket_mm)) continue;
             plan->speleothems.push_back(sp);
         }
 

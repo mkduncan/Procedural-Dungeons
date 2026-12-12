@@ -1852,8 +1852,8 @@ struct ChunkEvalAccelerator {
     // >0 void, §7.3)
     [[nodiscard]] static double eval_plans_mm_d(const WorldKey& wk, MacroCoord macro, Vec3Mm p_mm,
                                                 const std::array<std::shared_ptr<const ChunkPlan>, 27>& neighbors,
-                                                std::uint16_t* mat_id_out = nullptr,
-                                                SdfEditEvalHook edit_hook = {}) noexcept {
+                                                std::uint16_t* mat_id_out = nullptr, SdfEditEvalHook edit_hook = {},
+                                                bool include_speleothems = true) noexcept {
         double d_world = -16.384;
         std::uint16_t best_mat = 0;
         double near_floor_damp = 1.0;
@@ -2026,24 +2026,26 @@ struct ChunkEvalAccelerator {
             }
         }
 
-        for (const auto& nb : neighbors) {
-            if (!nb || nb->solid_speleothems.empty()) continue;
-            const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
-                                p_mm.z - nb->coord.z * kChunkExtentMm};
-            if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
-            const double lx = static_cast<double>(rel_mm.x) * 0.001;
-            const double ly = static_cast<double>(rel_mm.y) * 0.001;
-            const double lz = static_cast<double>(rel_mm.z) * 0.001;
-            for (const SdfCapsule3f& sp : nb->solid_speleothems) {
-                if (!aabb3f_contains_d(sp.bounds, lx, ly, lz)) continue;
-                double h_unused = 0.0;
-                const double d_sp = eval_capsule_d(sp, lx, ly, lz, h_unused);
-                if (d_sp < 0.60) {
-                    near_floor_damp = std::min(near_floor_damp, 0.08);
-                }
-                if (d_sp < d_world) {
-                    d_world = d_sp;
-                    if (d_sp <= 0.12) best_mat = sp.mat_id;
+        if (include_speleothems) {
+            for (const auto& nb : neighbors) {
+                if (!nb || nb->solid_speleothems.empty()) continue;
+                const Vec3Mm rel_mm{p_mm.x - nb->coord.x * kChunkExtentMm, p_mm.y - nb->coord.y * kChunkExtentMm,
+                                    p_mm.z - nb->coord.z * kChunkExtentMm};
+                if (!nb->expanded_bounds_mm.contains(rel_mm)) continue;
+                const double lx = static_cast<double>(rel_mm.x) * 0.001;
+                const double ly = static_cast<double>(rel_mm.y) * 0.001;
+                const double lz = static_cast<double>(rel_mm.z) * 0.001;
+                for (const SdfCapsule3f& sp : nb->solid_speleothems) {
+                    if (!aabb3f_contains_d(sp.bounds, lx, ly, lz)) continue;
+                    double h_unused = 0.0;
+                    const double d_sp = eval_capsule_d(sp, lx, ly, lz, h_unused);
+                    if (d_sp < 0.60) {
+                        near_floor_damp = std::min(near_floor_damp, 0.08);
+                    }
+                    if (d_sp < d_world) {
+                        d_world = d_sp;
+                        if (d_sp <= 0.12) best_mat = sp.mat_id;
+                    }
                 }
             }
         }
