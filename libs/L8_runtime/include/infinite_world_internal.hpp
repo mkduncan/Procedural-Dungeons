@@ -1184,7 +1184,6 @@ struct ChunkEvalAccelerator {
             }
         }
 
-        double ub_shell[32];
         double ub_ch[32];
         bool can_fl_damp[32];
         const double early_skip_lim = std::min(L_ch - 1.25 - 1e-4, -1.2 - 1e-4);
@@ -1244,7 +1243,6 @@ struct ChunkEvalAccelerator {
                 ub_s = std::min(ub_s, -shell_neg_lo);
             }
             const double y_fl_lo = !ch.has_water ? ch.floor_ly : (ch.floor_ly - 1.40);
-            ub_shell[idx] = ub_s;
             ub_ch[idx] = std::min(ub_s, lmax_y - y_fl_lo);
             can_fl_damp[idx] = (ub_s > -1.2 - 1e-4) && (lmin_y_arr[idx] - y_fl_max_arr[idx] < ub_s + 0.6 + 1e-4);
             if (ub_s <= -17.634 - 1e-4 && !hits_damp[idx]) {

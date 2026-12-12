@@ -132,7 +132,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         bool any_edits{false};
         detail::ChunkEvalAccelerator::CellMasks scope_masks_{};
         bool has_scope_{false};
-        mutable detail::ReliefAxisMemo upgrade_memo_{};
+        mutable detail::ReliefAxisMemo upgrade_memo_;
 
         static void set_box_scope(void* ctx, const AabbMm* box_mm) {
             auto* c = static_cast<MeshingFieldCtx*>(ctx);

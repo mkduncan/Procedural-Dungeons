@@ -1710,7 +1710,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             const ChunkPlan* plan{nullptr};
             math::CachedGradNoise3 local_relief_grad{};
             math::CachedValueNoise3 local_relief_val{};
-            ReliefAxisMemo relief_memo{};
+            ReliefAxisMemo relief_memo;
             bool relief_caches_ready{false};
             bool has_col{false};
             std::int64_t col_gx{0};
