@@ -145,39 +145,10 @@ struct HydraulicWorksPlan {
     std::string driven_machine{"ore_stamp_mill"};
 };
 
-enum class SettlementPlotKind : std::uint8_t {
-    CommonsHall = 0,
-    HydraulicForge = 1,
-    MushroomTerrace = 2,
-    Cistern = 3,
-    WatchBastion = 4,
-    LiftHeadframe = 5,
-    DeepObservatory = 6,
-};
-
-struct SettlementPlot {
-    StableId plot_id{};
-    SettlementPlotKind kind{SettlementPlotKind::CommonsHall};
-    AabbMm bounds{};
-};
-
-struct SettlementPlan {
-    StableId hold_id{};
-    std::string name;
-    world::CultureId culture{world::CultureId::Delver};
-    HydraulicWorksPlan hydraulics{};
-    std::vector<SettlementPlot> plots;
-};
-
 [[nodiscard]] HydraulicWorksPlan plan_hydraulic_works(const WorldKey& world_key, ChunkCoord3D chunk, bool has_river,
                                                       std::int32_t river_width_mm,
                                                       Vec3Mm river_dir_q16 = Vec3Mm{65536, 0, 0},
                                                       Vec3Mm bridge_dir_q16 = Vec3Mm{0, 0, 65536});
-
-[[nodiscard]] SettlementPlan plan_settlement(const WorldKey& world_key, ChunkCoord3D chunk, Vec3Mm origin_mm,
-                                             world::CultureId culture, world::SpatialAnchorChannel& anchors,
-                                             bool has_river = true, std::int32_t river_width_mm = 4'000,
-                                             Vec3Mm river_dir_q16 = Vec3Mm{65536, 0, 0});
 
 // 10.3 Historical Mine Optimization v3 (ALG-MINE-HISTORICAL-OPT-v3)
 struct MineBlockEstimate {
@@ -265,6 +236,16 @@ struct CityPlanV3 {
     std::size_t bridson_candidates_generated{0};
     std::uint32_t epochs_completed{0};
 };
+
+struct SettlementGrowthCandidate {
+    std::int32_t utility_q16{};
+    std::uint32_t candidate_id{};
+    std::uint32_t epoch_idx{};
+    CityDistrictKind kind{CityDistrictKind::CommonsHall};
+    AabbMm box{};
+};
+
+void sort_settlement_candidates(std::vector<SettlementGrowthCandidate>& scored);
 
 [[nodiscard]] CityPlanV3 grow_settlement_epochs(const WorldKey& world_key, WorldId world_id, ChunkCoord3D chunk,
                                                 Vec3Mm origin_mm, world::CultureId culture,

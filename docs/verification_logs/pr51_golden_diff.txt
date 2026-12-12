@@ -1,0 +1,25 @@
+GOLDEN HASH MISMATCHES (19/70 moved; 70/70 headless == game):
+  - seed=42 genesis_hash: expected 084d6959606ce22ddae1ece17f9946b1c4150b1d60f487f2c82fbed56928ce7b, got fd223072b7fc049e5fc1d1901e51a4538232a0be0b24ff3f02ab9083e55d4468
+  - seed=42 simulate_200_hash: expected 28c1d14e726fea37f1ea7e58d44f879e4260b9f90f6ea21c51ff18aa75503d92, got 89acea7372b1a8a596b0e023bea8fc26a35313a238085508c653c0a230264c54
+  - seed=42 simulate_heavy_80_hash: expected 8b88898f7a2a8050c30615fa3a0a22e33141a661429eb52565ff6894445a820b, got 6f5bb32c5d68c0e4e250fe3adf7e8e89e464762357f4d79c904b8d2520afabe9
+  - seed=108 genesis_hash: expected f032bb7ed4057e57b92d008f8c54923b43c6cd751ca883b6b0351f396ad44b34, got 1999d9b0565ab53dc3a3731717fb8748ec71c3294810acb17f1cdb8e27a7ff8a
+  - seed=108 simulate_200_hash: expected d140065a425483d0742ed397b6cedf00326e3faf737d95d1fc4369f7ce5ad9c9, got bf559d6d9c627c0f9fb710ff2977b540569396ed3d64265f9c02435ca0c4c7b5
+  - seed=108 simulate_heavy_80_hash: expected 9b0df2b94b85c97e47ebf3313640414a1a532732f68304fe8193164dbb7a945d, got 071e89bdef508acf63109739d00b14c4edbe4a0676e6a486905f66725616bba8
+  - seed=777 genesis_hash: expected 1e305e81508dafc9a75ad57e1eea19835b91e063bddf536821973bfb1dcb95ec, got 758ed6de68e9ad504fc6451497e92f93332e85473e6a093b1f71d6cac6282f4b
+  - seed=777 simulate_200_hash: expected dc245d4ebebd5786bf631d0d404e8e262b84b6db4dae6fd9f2a72a697b1b8e8b, got 98826c7205c17884a16522ec6bb017e3894269656f2514b0b7603e2f23a2c895
+  - seed=777 simulate_heavy_80_hash: expected 2a067b013b0f26d4e61ff3ec38fbf278ea92864fb20330d3206e9b0b7ecea7a3, got f19fd757dbf1d1c5107e939e13287d0d1bc8c3238a050b7a9b3c8ec3163283a5
+  - seed=777 headless_lod0_hash: expected 7d625bc4a5043edf4faab6c984d299ac0b31c2fcf3d9cbdb7d80470b96e48f4b, got 46f02802387a575103b0e2104d297c24898ab4b59373f8206ecc3f87c783b4cd
+  - seed=777 headless_lod1_hash: expected 4697a8f6c5940fd6da0f026c359cf5f9892ccf799fd629cac2269c34accce05c, got 0c5dfe0bc8bfec8b90b593ef3b755a29a046a7b8b11d5f82a71a4c545b94ff75
+  - seed=777 game_lod0_hash: expected 7d625bc4a5043edf4faab6c984d299ac0b31c2fcf3d9cbdb7d80470b96e48f4b, got 46f02802387a575103b0e2104d297c24898ab4b59373f8206ecc3f87c783b4cd
+  - seed=777 game_lod1_hash: expected 4697a8f6c5940fd6da0f026c359cf5f9892ccf799fd629cac2269c34accce05c, got 0c5dfe0bc8bfec8b90b593ef3b755a29a046a7b8b11d5f82a71a4c545b94ff75
+  - seed=2026 genesis_hash: expected f54c4d3fc838ddd39b434c0d8a1a5df97a7626e7b845911a6bb70366aad44252, got 5f30053ca85ced9be959726ee443298105e523d518380bbb200b28929c2c402d
+  - seed=2026 simulate_200_hash: expected 3933f28a753f33a888192e0257ca2926fc80f5e555aeccff10e486684c017e66, got bd9207214f0456fce08dc29fc95802085a9327e88f2c642278c0b69d6d49dd5f
+  - seed=2026 simulate_heavy_80_hash: expected 2bf86cb1b0e9428f73a22fb01c58efd5b39bf961fb35ac68dd02571e087d34ae, got 129d173af231e1b3f23cd7610d084a2b5ee57e34ccca0b0877c3f1817a7bf7dc
+  - seed=99999 genesis_hash: expected baeb21002bd343641b43036d362960197cda182013626519543b4d0caed631bf, got ac7cb66b41a574cf90ecafe3fb6708080fd05754a2f16141e2061f99e35e48c1
+  - seed=99999 simulate_200_hash: expected edf1b162946a506903eb7e61506230aa309c804e3dfa81af07ef24c84b58a85b, got b5af9350c239ae27d645f04176e6247e7a8199e329274fcbcda44b2b06ebaa37
+  - seed=99999 simulate_heavy_80_hash: expected 0f66de9ff5c69b9300347709819c2f660e78cd303daad7fe791a55affdd3712a, got bc165d78c26a789d4c593dde40b1beadef50cf2d2ab56a041df0bd4714a641a9
+
+Reason:
+  1. `genesis_hash`, `simulate_200_hash`, and `simulate_heavy_80_hash` (all 5 seeds, 15 keys): `run_world_genesis()` now invokes `reoccupy_settlement_epoch()` during historical `SiegeOrSkirmish` epochs (appending a `"district reoccupied"` `SettlementFounded` event to `World::Theta.events`) and uses the un-hard-gated dry/repeat utility scoring (`score_pair`) in `grow_settlement_epochs()`.
+  2. `seed=777` `headless_lod0_hash`, `headless_lod1_hash`, `game_lod0_hash`, `game_lod1_hash` (4 keys; `headless == game` preserved bit-for-bit across all 5 seeds): `seed=777` `hash-geometry` samples a `SubterraneanSettlement` chunk whose `LOD0`/`LOD1` mesh reflects `role == 2u` hydraulic masonry (twin mill-race waterwheel piers & sluice weir cheek-walls) / `ensure_plan` reoccupation / dry-site district ordering.
+  3. All 51 remaining keys (`headless_sdf`, `game_sdf`, `headless_lod2`, `game_lod2`, `audio_hash` on all 5 seeds, plus `lod0`/`lod1` on seeds `42`, `108`, `2026`, `99999`) are bit-for-bit unchanged.

@@ -624,43 +624,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             world_key_, derive_stable_id(world_key_, "ISLWE/WORLD", {}, 0u), ChunkCoord3D{gcx, gcy, gcz},
             Vec3Mm{ox_mm, oy_mm, oz_mm}, cult, local_anchors, 8u, settle_has_river, settle_river_w, river_dir_q16,
             &gctx);
-        plan->settlement.hold_id = plan->city_plan_v3.hold_id;
-        plan->settlement.name = plan->city_plan_v3.name;
-        plan->settlement.culture = plan->city_plan_v3.culture;
-        plan->settlement.hydraulics = plan->city_plan_v3.hydraulics;
-        plan->settlement.plots.clear();
-        plan->settlement.plots.reserve(plan->city_plan_v3.districts.size());
-        for (const auto& d : plan->city_plan_v3.districts) {
-            using CK = generation::constructed::CityDistrictKind;
-            using SP = generation::constructed::SettlementPlotKind;
-            SP pk = SP::CommonsHall;
-            switch (d.kind) {
-            case CK::ResidentialTerraces:
-                pk = SP::CommonsHall;
-                break;
-            case CK::CommonsHall:
-                pk = SP::CommonsHall;
-                break;
-            case CK::HydraulicForge:
-                pk = SP::HydraulicForge;
-                break;
-            case CK::MushroomFarms:
-                pk = SP::MushroomTerrace;
-                break;
-            case CK::CisternWaterworks:
-                pk = SP::Cistern;
-                break;
-            case CK::MarketQuay:
-                pk = SP::DeepObservatory;
-                break;
-            case CK::WatchBastion:
-                pk = SP::WatchBastion;
-                break;
-            case CK::LiftHeadframe:
-                pk = SP::LiftHeadframe;
-                break;
-            }
-            plan->settlement.plots.push_back(generation::constructed::SettlementPlot{d.plot_id, pk, d.bounds});
+        if (plan->settlement_district_role == 2u &&
+            (keyed_u24(world_key_, macro_shift_, cx, cy, cz, 912u) & 3u) == 0u) {
+            const auto reocc_cult = static_cast<world::CultureId>((static_cast<std::uint8_t>(cult) + 1u) % 3u);
+            (void)generation::constructed::reoccupy_settlement_epoch(plan->city_plan_v3, world_key_, reocc_cult, 9u);
         }
     } else {
         plan->has_water =
@@ -698,7 +665,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         gsite.chunk = ChunkCoord3D{gcx, gcy, gcz};
         gsite.origin_mm =
             Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 16'000LL, gcz * kChunkExtentMm + 16'384LL};
-        gsite.culture = plan->has_settlement ? plan->settlement.culture : world::CultureId::Delver;
+        gsite.culture = plan->has_settlement ? plan->city_plan_v3.culture : world::CultureId::Delver;
         gsite.depth_regime =
             static_cast<generation::geology::DepthRegime>(std::clamp<int>(static_cast<int>(plan->geo.regime), 0, 5));
         gsite.rock_id = static_cast<std::uint8_t>(std::clamp<std::int32_t>(plan->geo.rock_id, 1, 12));
@@ -2360,7 +2327,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         cs.masonry_motif = 0u;
         cs.musical_mode = 0u;
     } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        cs.culture = plan->settlement.culture;
+        cs.culture = plan->city_plan_v3.culture;
         cs.masonry_motif = static_cast<std::uint8_t>(cs.culture);
         cs.musical_mode = static_cast<std::uint8_t>(cs.culture);
     } else {

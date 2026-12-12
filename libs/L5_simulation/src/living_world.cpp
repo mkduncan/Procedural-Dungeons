@@ -948,6 +948,18 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                                                 w.Sigma.factions[h_other].id, hold_chunks[h_other],
                                                 chunk_center_mm(hold_chunks[h_other]), desc);
             carve_stele_for_event(seq, hold_chunks[h_other], "BATTLE STELE: " + desc);
+            if (hold_city_plans[h_other].reoccupation_count == 0u &&
+                w.Sigma.factions[h_idx].culture != hold_city_plans[h_other].culture) {
+                if (generation::constructed::reoccupy_settlement_epoch(hold_city_plans[h_other], w.Omega.world_key,
+                                                                       w.Sigma.factions[h_idx].culture,
+                                                                       static_cast<std::uint64_t>(ep) + 9ull) &&
+                    (hist_tick + 1LL < 0)) {
+                    (void)w.Theta.append_event(WorldTime{hist_tick + 1LL}, world::WorldEventType::SettlementFounded,
+                                               w.Sigma.factions[h_idx].id, hold_city_plans[h_other].hold_id,
+                                               hold_chunks[h_other], chunk_center_mm(hold_chunks[h_other]),
+                                               hold_city_plans[h_other].name + " district reoccupied");
+                }
+            }
             // Project retrospective archaeology: soot fan + masonry barricade into M & Dcal (AP4-A6)
             w.M.chunks[hold_chunks[h_other]].chunk = hold_chunks[h_other];
             w.M.chunks[hold_chunks[h_other]].soot_u16 = static_cast<std::uint16_t>(
@@ -2154,61 +2166,33 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             }
         };
         if (anchor_kind == 1u) {
-            const bool use_settlement_v3 = ((flags >> 13u) & 1u) != 0u;
-            if (use_settlement_v3) {
-                // Reserve all terraced CityPlanV3 district anchors directly into authoritative World::A (§10.3)
-                const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/SETTLEMENT/PLOT", scope, 0u);
-                bool settlement_present = false;
-                for (const auto& a : w.A.anchors) {
-                    if (a.id == plot0_id) {
-                        settlement_present = true;
-                        break;
-                    }
+            // Reserve all terraced CityPlanV3 district anchors directly into authoritative World::A (§10.3)
+            const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/SETTLEMENT/PLOT", scope, 0u);
+            bool settlement_present = false;
+            for (const auto& a : w.A.anchors) {
+                if (a.id == plot0_id) {
+                    settlement_present = true;
+                    break;
                 }
-                if (!settlement_present) {
-                    const std::int64_t ox = c.x * kChunkExtentMm;
-                    const std::int64_t oy = c.y * kChunkExtentMm;
-                    const std::int64_t oz = c.z * kChunkExtentMm;
-                    const bool has_w = ((flags >> 6u) & 1u) != 0u;
-                    const bool e_open = ((flags >> 1u) & 1u) != 0u;
-                    const bool w_open = ((flags >> 0u) & 1u) != 0u;
-                    const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
-                    const std::int64_t base_floor_mm = (cmd.arg0 > oy) ? cmd.arg0 : (oy + 8'600LL);
-                    generation::constructed::SettlementGrowthContext gctx_s{};
-                    gctx_s.district_envelope_mm = AabbMm{Vec3Mm{ox + 4'200LL, base_floor_mm, oz + 4'200LL},
-                                                         Vec3Mm{ox + 28'568LL, base_floor_mm + 9'600LL, oz + 28'568LL}};
-                    gctx_s.enable_terracing = true;
-                    const auto city = generation::constructed::grow_settlement_epochs(
-                        w.Omega.world_key, w.Omega.world_id, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, 8u,
-                        has_w, has_w ? 4'500 : 0, rdir, &gctx_s);
-                    (void)city;
-                    run_sync_grammar(generation::constructed::CulturalProgramKind::SubterraneanHold);
-                }
-            } else {
-                // Reserve all 7 real non-overlapping settlement plot anchors directly into authoritative World::A
-                // (1.11, AP2-D23)
-                const StableId plot0_id = derive_stable_id(w.Omega.world_key, "ISLWE/HOLD/PLOT", scope, 0u);
-                bool settlement_present = false;
-                for (const auto& a : w.A.anchors) {
-                    if (a.id == plot0_id) {
-                        settlement_present = true;
-                        break;
-                    }
-                }
-                if (!settlement_present) {
-                    const std::int64_t ox = c.x * kChunkExtentMm;
-                    const std::int64_t oy = c.y * kChunkExtentMm;
-                    const std::int64_t oz = c.z * kChunkExtentMm;
-                    const bool has_w = ((flags >> 6u) & 1u) != 0u;
-                    const bool e_open = ((flags >> 1u) & 1u) != 0u;
-                    const bool w_open = ((flags >> 0u) & 1u) != 0u;
-                    const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
-                    const auto sp_plan = generation::constructed::plan_settlement(
-                        w.Omega.world_key, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, has_w,
-                        has_w ? 4'500 : 0, rdir);
-                    (void)sp_plan;
-                    run_sync_grammar(generation::constructed::CulturalProgramKind::SubterraneanHold);
-                }
+            }
+            if (!settlement_present) {
+                const std::int64_t ox = c.x * kChunkExtentMm;
+                const std::int64_t oy = c.y * kChunkExtentMm;
+                const std::int64_t oz = c.z * kChunkExtentMm;
+                const bool has_w = ((flags >> 6u) & 1u) != 0u;
+                const bool e_open = ((flags >> 1u) & 1u) != 0u;
+                const bool w_open = ((flags >> 0u) & 1u) != 0u;
+                const Vec3Mm rdir = (w_open && e_open) ? Vec3Mm{65536, 0, 0} : Vec3Mm{0, 0, 65536};
+                const std::int64_t base_floor_mm = (cmd.arg0 > oy) ? cmd.arg0 : (oy + 8'600LL);
+                generation::constructed::SettlementGrowthContext gctx_s{};
+                gctx_s.district_envelope_mm = AabbMm{Vec3Mm{ox + 4'200LL, base_floor_mm, oz + 4'200LL},
+                                                     Vec3Mm{ox + 28'568LL, base_floor_mm + 9'600LL, oz + 28'568LL}};
+                gctx_s.enable_terracing = true;
+                const auto city = generation::constructed::grow_settlement_epochs(
+                    w.Omega.world_key, w.Omega.world_id, c, Vec3Mm{ox, oy, oz}, world::CultureId::Delver, w.A, 8u,
+                    has_w, has_w ? 4'500 : 0, rdir, &gctx_s);
+                (void)city;
+                run_sync_grammar(generation::constructed::CulturalProgramKind::SubterraneanHold);
             }
         } else if (anchor_kind != 0u) {
             const StableId aid = derive_stable_id(w.Omega.world_key, "ANCHOR_CHUNK", scope, 0u);
