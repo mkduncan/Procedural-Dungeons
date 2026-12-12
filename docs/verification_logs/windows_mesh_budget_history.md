@@ -71,6 +71,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49021110004` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49021110004) | 2026-12-12 | `36bd3c1` | `main` | `success` | `47,666` | 11,477 | 45 | 134 | 15 |
 | [`49025282936` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49025282936) | 2026-12-12 | `5dc7b8f` | PR #53 (`fix/3.2.1-26-phase4-part10-dungeon-alg08`) | `success` | `55,188` | 11,477 | 50 | 155 | 19 |
 | [`49026662882` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49026662882) | 2026-12-12 | `031cc78` | `main` | `success` | `55,319` | 11,477 | 44 | 163 | 19 |
+| [`49033902691` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49033902691) | 2026-12-12 | `57fd38f` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `success` *(Win; Linux LP64 failed)* | `43,094` | 11,477 | 40 | 91 | 11 |
+| [`49035677635` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49035677635) | 2026-12-12 | `a23b9f6` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `failure` *(`sim1=246 > 182`; mesh `73,699` OK)* | `73,699` | 11,477 | 55 | 246 | 28 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 
