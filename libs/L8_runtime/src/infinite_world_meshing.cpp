@@ -23,6 +23,16 @@ namespace {
     return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
 }
 
+inline void remap_uv_to_atlas_tile_12(std::vector<render::GpuPresentationVertex>& verts,
+                                      std::size_t first_vert) noexcept {
+    for (std::size_t i = first_vert; i < verts.size(); ++i) {
+        const float u = verts[i].u;
+        const float v = verts[i].v;
+        verts[i].u = u - std::floor(u * 4.0f) * 0.25f;
+        verts[i].v = 0.75f + (v - std::floor(v * 4.0f) * 0.25f);
+    }
+}
+
 struct ScopedAsyncJobFlag {
     bool prev;
     ScopedAsyncJobFlag() noexcept : prev(detail::g_in_async_job_dispatch) { detail::g_in_async_job_dispatch = true; }
@@ -893,23 +903,31 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
             record_template_instance(kTplBasalt, &out.template_mask);
         }
 
-        // Columnar basalt & cross-bedded sandstone slabs in natural/flooded/volcanic caverns (AP6-D29)
+        // Columnar basalt & cross-bedded sandstone slabs in natural/flooded/volcanic caverns (AP6-D29, 5.2-R2c)
         if (lod == 0 && (self_plan->archetype == ChunkArchetype::FloodedGrotto ||
                          self_plan->archetype == ChunkArchetype::LavaTubeGallery ||
                          self_plan->archetype == ChunkArchetype::AbyssalVentChamber ||
-                         self_plan->archetype == ChunkArchetype::NaturalCavern)) {
+                         self_plan->archetype == ChunkArchetype::NaturalCavern || self_plan->primary_mat_id == 12u)) {
             const auto& tpl_bas = subject_templates_[kTplBasalt];
             float fy_b = loc_fl;
             if (find_surface_y(cx_l - 3.8f, cz_l + 2.4f, loc_fl + 2.5f, -1.0f, 4.5f, fy_b)) {
+                const std::size_t v0 = out.vertices.size();
                 append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l - 3.8f,
                                             fy_b, cz_l + 2.4f, 0.35f, 0.0f, 1.15f);
+                if (self_plan->primary_mat_id == 12u) {
+                    remap_uv_to_atlas_tile_12(out.vertices, v0);
+                }
                 record_template_instance(kTplBasalt, &out.template_mask);
             }
             const auto& tpl_sand = subject_templates_[kTplSandstone];
             float fy_s = loc_fl;
             if (find_surface_y(cx_l + 3.6f, cz_l - 2.6f, loc_fl + 2.5f, -1.0f, 4.5f, fy_s)) {
+                const std::size_t v0 = out.vertices.size();
                 append_transformed_template(out.vertices, out.indices, tpl_sand.verts, tpl_sand.indices, cx_l + 3.6f,
                                             fy_s, cz_l - 2.6f, -0.4f, 0.0f, 1.1f);
+                if (self_plan->primary_mat_id == 12u) {
+                    remap_uv_to_atlas_tile_12(out.vertices, v0);
+                }
                 record_template_instance(kTplSandstone, &out.template_mask);
             }
         }

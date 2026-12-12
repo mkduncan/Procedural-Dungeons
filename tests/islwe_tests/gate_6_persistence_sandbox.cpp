@@ -258,8 +258,10 @@ void gate_6_persistence_crash_recovery_sandbox() {
         w.Rho.spans[0].column_support_mm = 780;
         w.Rho.spans[0].precursor_pop_emitted = true;
         w.Rho.spans[0].principal_stress_s1_q16 = 81'920;
+        w.Rho.spans[0].principal_stress_s2_q16 = 54'400;
         w.Rho.spans[0].principal_stress_s3_q16 = 31'200;
         w.Rho.spans[0].principal_stress_azimuth_q16 = 102'944;
+        w.Rho.spans[0].span_azimuth_q16 = 51'472;
     }
     w.Rho.fires.push_back(world::ActiveFire{StableId{910, 1}, 0u, 1u, 12000, 980000, true, true});
 
@@ -322,6 +324,12 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(reopened->world_checkpoint_hash() == hash1);
                 const auto lw = reopened->load_world_snapshot();
                 CHECK(lw.has_value() && lw->compute_authoritative_hash() == expected_world_hash);
+                if (lw && !lw->Rho.spans.empty()) {
+                    const auto& sp0 = lw->Rho.spans[0];
+                    CHECK(sp0.principal_stress_s1_q16 == 81'920 && sp0.principal_stress_s2_q16 == 54'400 &&
+                          sp0.principal_stress_s3_q16 == 31'200 && sp0.principal_stress_azimuth_q16 == 102'944 &&
+                          sp0.span_azimuth_q16 == 51'472 && sp0.column_support_mm == 780);
+                }
                 CHECK(lw.has_value() && simulation::verify_single_custodian_artifacts(*lw));
                 const auto lps = reopened->load_player_state();
                 CHECK(lps.has_value() && lps->health_hp == 87 && lps->lamp_oil_mL == 640 && !lps->lantern_lit &&

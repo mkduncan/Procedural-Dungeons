@@ -304,6 +304,11 @@ int main(int argc, char** argv) try {
             deck.text_line(std::string("Rock: ") +
                            std::string(generation::geology::rock_unit_by_id(cp->geo.rock_id).logical_id));
             deck.text_line(std::string("Regime: ") + generation::geology::depth_regime_name(cp->geo.regime));
+            deck.text_line(std::string("Dominant Regime: ") +
+                           generation::geology::depth_regime_name(cp->province_dominant_regime));
+            deck.text_line("Province Neighbors: " + std::to_string(cp->province_neighbor_count) + " | Bed " +
+                           std::to_string(cp->stratum_thickness_mm) + " mm (rank " +
+                           std::to_string(cp->stratum_layer_rank) + ")");
             deck.text_line(std::string("Speleogenesis: ") + cp->cave.component_id);
             deck.text_line(std::string("Ore: ") + std::string(cp->geo.ore.logical_id));
             if (cp->has_dungeon_plan) {

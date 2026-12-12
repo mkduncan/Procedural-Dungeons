@@ -2309,8 +2309,10 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
                                               (sp.rockburst_triggered ? 4u : 0u)));
         append_i32_le(b, sp.iron_corrosion_u16);
         append_i32_le(b, sp.principal_stress_s1_q16);
+        append_i32_le(b, sp.principal_stress_s2_q16);
         append_i32_le(b, sp.principal_stress_s3_q16);
         append_i32_le(b, sp.principal_stress_azimuth_q16);
+        append_i32_le(b, sp.span_azimuth_q16);
         append_i32_le(b, sp.column_support_mm);
     }
     append_u64_le(b, w.Rho.fires.size());
@@ -2989,7 +2991,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     }
 
     // Rho
-    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 122u : (is_wld3 ? 106u : 53u))) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 130u : (is_wld3 ? 106u : 53u))) return fail();
     w.Rho.spans.resize(static_cast<std::size_t>(n));
     for (auto& sp : w.Rho.spans) {
         std::uint8_t fl = 0;
@@ -3005,8 +3007,9 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         }
         if (!rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(fl) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
         if (is_wld5) {
-            if (!rd.read_i32(sp.principal_stress_s1_q16) || !rd.read_i32(sp.principal_stress_s3_q16) ||
-                !rd.read_i32(sp.principal_stress_azimuth_q16) || !rd.read_i32(sp.column_support_mm)) {
+            if (!rd.read_i32(sp.principal_stress_s1_q16) || !rd.read_i32(sp.principal_stress_s2_q16) ||
+                !rd.read_i32(sp.principal_stress_s3_q16) || !rd.read_i32(sp.principal_stress_azimuth_q16) ||
+                !rd.read_i32(sp.span_azimuth_q16) || !rd.read_i32(sp.column_support_mm)) {
                 return fail();
             }
         }
@@ -3227,6 +3230,11 @@ Result<SuperblockPayloadV2> SaveContainer::save_world_snapshot(const world::Worl
             e["fault"] = gs.has_fault;
             e["ore"] = gs.has_ore;
             e["mag_mdeg"] = static_cast<std::int64_t>(gs.mag_deflection_mdeg);
+            e["dom_regime"] = static_cast<std::int64_t>(gs.dominant_crustal_regime);
+            e["prov_neighbors"] = static_cast<std::int64_t>(gs.province_neighbor_count);
+            e["prov_bdist_mm"] = gs.nearest_province_boundary_mm;
+            e["strat_thick_mm"] = static_cast<std::int64_t>(gs.stratum_thickness_mm);
+            e["strat_rank"] = static_cast<std::int64_t>(gs.stratum_layer_rank);
             g_arr.mutable_array().push_back(std::move(e));
         }
         dc["geology_chunks"] = std::move(g_arr);
@@ -3374,6 +3382,20 @@ Result<world::World> SaveContainer::load_world_snapshot(bool allow_incompatible_
                         if (o.count("ore") && o.at("ore").is_bool()) gs.has_ore = o.at("ore").as_bool();
                         if (o.count("mag_mdeg") && o.at("mag_mdeg").is_int())
                             gs.mag_deflection_mdeg = static_cast<std::int32_t>(o.at("mag_mdeg").as_int());
+                        if (o.count("dom_regime") && o.at("dom_regime").is_int())
+                            gs.dominant_crustal_regime =
+                                static_cast<std::uint8_t>(std::clamp<std::int64_t>(o.at("dom_regime").as_int(), 0, 5));
+                        if (o.count("prov_neighbors") && o.at("prov_neighbors").is_int())
+                            gs.province_neighbor_count = static_cast<std::uint8_t>(
+                                std::clamp<std::int64_t>(o.at("prov_neighbors").as_int(), 0, 26));
+                        if (o.count("prov_bdist_mm") && o.at("prov_bdist_mm").is_int())
+                            gs.nearest_province_boundary_mm = o.at("prov_bdist_mm").as_int();
+                        if (o.count("strat_thick_mm") && o.at("strat_thick_mm").is_int())
+                            gs.stratum_thickness_mm = static_cast<std::int32_t>(
+                                std::clamp<std::int64_t>(o.at("strat_thick_mm").as_int(), 512, 1'000'000));
+                        if (o.count("strat_rank") && o.at("strat_rank").is_int())
+                            gs.stratum_layer_rank = static_cast<std::uint16_t>(
+                                std::clamp<std::int64_t>(o.at("strat_rank").as_int(), 0, 65535));
                         w_res->Gcal.chunk_cache[cc] = gs;
                     }
                 }

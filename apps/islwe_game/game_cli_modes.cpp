@@ -144,6 +144,11 @@ int run_slice(const tools::CliArgs& args) {
     out["archetype"] = std::string(runtime::chunk_archetype_display_name(plan->archetype, "en"));
     out["rock_unit"] = std::string(generation::geology::rock_unit_by_id(plan->geo.rock_id).logical_id);
     out["depth_regime"] = std::string(generation::geology::depth_regime_name(plan->geo.regime));
+    out["dominant_crustal_regime"] =
+        std::string(generation::geology::depth_regime_name(plan->province_dominant_regime));
+    out["province_neighbor_count"] = static_cast<std::int64_t>(plan->province_neighbor_count);
+    out["stratum_thickness_mm"] = static_cast<std::int64_t>(plan->stratum_thickness_mm);
+    out["stratum_layer_rank"] = static_cast<std::int64_t>(plan->stratum_layer_rank);
     out["slice_y_mm"] = slice_y_mm;
     out["has_water"] = plan->has_water;
     out["gas_hazard"] = plan->gas_hazard;

@@ -112,7 +112,7 @@ void InfiniteWorldStreamer::init_subject_templates() {
 
             out.indices = res->indices;
             out.material_class = static_cast<std::uint8_t>(res->default_material_class);
-            // Map real LSCM+Skyline UVs [0, 1]^2 into the 4x3 12-class synthesized PBR texture atlas (AP6-D28)
+            // Map real LSCM+Skyline UVs [0, 1]^2 into the 4x4 13-class synthesized PBR texture atlas (AP6-D28, 5.2-R2c)
             const std::uint8_t mc = static_cast<std::uint8_t>(out.material_class % 12u);
             const std::uint8_t col_idx = static_cast<std::uint8_t>(mc % 4u);
             const std::uint8_t row_idx = static_cast<std::uint8_t>(mc / 4u);
@@ -127,7 +127,7 @@ void InfiniteWorldStreamer::init_subject_templates() {
                 const float u01 = std::clamp(static_cast<float>(v.u_q16) / 65536.0f, 0.0f, 1.0f);
                 const float v01 = std::clamp(static_cast<float>(v.v_q16) / 65536.0f, 0.0f, 1.0f);
                 const float atlas_u = (tile_col + 0.02f + 0.96f * u01) * 0.25f;
-                const float atlas_v = (tile_row + 0.02f + 0.96f * v01) * (1.0f / 3.0f);
+                const float atlas_v = (tile_row + 0.02f + 0.96f * v01) * 0.25f;
                 out.verts.push_back(render::GpuPresentationVertex{
                     static_cast<float>(v.p.x) * 0.001f, static_cast<float>(v.p.y) * 0.001f,
                     static_cast<float>(v.p.z) * 0.001f, static_cast<float>(v.nx_q16) / 65536.0f,
@@ -513,14 +513,24 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
     plan->last_used_frame = cur_frame;
 
     const WorldPosition wp = chunk_world_position(cx, cy, cz);
-    plan->geo = generation::geology::sample_geology(geo_ctx_, wp, false);
+    const auto prov = generation::geology::sample_province(geo_ctx_, wp);
+    const auto plutons = generation::geology::sample_intrusions_multi(geo_ctx_, wp);
+    const auto faults = generation::geology::sample_faults_multi(geo_ctx_, wp);
+    plan->geo =
+        generation::geology::sample_geology_with_macro(geo_ctx_, wp, prov, plutons.span(), faults.span(), false);
+    plan->province_dominant_regime = plan->geo.province.dominant_crustal_regime;
+    plan->province_neighbor_count = plan->geo.province.neighbor_edge_count;
+    plan->nearest_province_boundary_mm =
+        (plan->geo.province.neighbor_edge_count > 0u) ? plan->geo.province.neighbor_edges[0].boundary_dist_mm : 0LL;
+    plan->stratum_thickness_mm = plan->geo.stratum_thickness_mm;
+    plan->stratum_layer_rank = plan->geo.stratum_layer_rank;
     plan->cave = generation::speleogenesis::sample_cave(geo_ctx_, wp, plan->geo);
     plan->hydro = generation::hydrology::sample_hydrology(geo_ctx_, wp, plan->geo, plan->cave);
-    // Re-evaluate ore dispatcher with real hydro.has_river_channel so riverbed PlacerHeavy can fire (AP3-D6)
+    // Re-evaluate ore dispatcher with real hydro.has_river_channel and full pluton/fault candidates (AP3-D6, ALG-03)
     if (plan->hydro.has_river_channel && !plan->geo.ore.present) {
-        plan->geo.ore = generation::geology::dispatch_ore(geo_ctx_, wp, plan->geo.regime,
-                                                          generation::geology::rock_unit_by_id(plan->geo.rock_id),
-                                                          plan->geo.intrusion, plan->geo.fault, true);
+        plan->geo.ore = generation::geology::dispatch_ore_multi(geo_ctx_, wp, plan->geo.regime,
+                                                                generation::geology::rock_unit_by_id(plan->geo.rock_id),
+                                                                plutons.span(), faults.span(), true);
     }
 
     const std::int64_t gcx = cx + macro_shift_.x * static_cast<std::int64_t>(kChunksPerMacroAxis);
@@ -2241,6 +2251,11 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     g.chunk = c;
     g.primary_rock_id = plan->geo.rock_id;
     g.depth_regime = static_cast<std::uint8_t>(plan->geo.regime);
+    g.dominant_crustal_regime = static_cast<std::uint8_t>(plan->province_dominant_regime);
+    g.province_neighbor_count = plan->province_neighbor_count;
+    g.nearest_province_boundary_mm = plan->nearest_province_boundary_mm;
+    g.stratum_thickness_mm = plan->stratum_thickness_mm;
+    g.stratum_layer_rank = plan->stratum_layer_rank;
     g.has_intrusion = plan->geo.intrusion.is_intrusion;
     g.has_fault = plan->geo.fault.present || plan->geo.fault.in_damage_zone;
     g.has_ore = plan->geo.ore.present;

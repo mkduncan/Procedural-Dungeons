@@ -273,8 +273,10 @@ int main(int argc, char** argv) try {
     const auto& recipes = media::geometry::canonical_subject_recipes();
     auto upload_active_pbr = [&](int material_index) {
         const std::uint32_t pbr_sz = std::clamp(rules.presentation.pbr_texture_size, 64u, 256u);
-        auto pbr = media::materials::synthesize_pbr_material(
-            wk, static_cast<media::materials::MaterialClass>(material_index % 12), pbr_sz);
+        const int idx = material_index % 13;
+        auto pbr = (idx == 12) ? media::materials::synthesize_glacial_ice_material(wk, pbr_sz, 0u)
+                               : media::materials::synthesize_pbr_material(
+                                     wk, static_cast<media::materials::MaterialClass>(idx), pbr_sz);
         (void)vk.upload_pbr_textures(pbr.width, pbr.height, pbr.albedo_ao_rgba8.data(),
                                      pbr.normal_rough_metal_rgba8.data());
     };
@@ -799,14 +801,16 @@ int main(int argc, char** argv) try {
                 }
                 deck.text_line(recipes[static_cast<std::size_t>(asset_idx)].display_name);
                 if (deck.button("Cycle PBR Material")) {
-                    mat_idx = (mat_idx + 1) % 12;
+                    mat_idx = (mat_idx + 1) % 13;
                     upload_active_pbr(mat_idx);
                 }
                 char pbuf[96];
-                std::snprintf(
-                    pbuf, sizeof(pbuf), "%s (%ux%u PBR, 3-Pt GGX)",
-                    media::materials::material_class_name(static_cast<media::materials::MaterialClass>(mat_idx)),
-                    rules.presentation.pbr_texture_size, rules.presentation.pbr_texture_size);
+                const char* mat_label =
+                    (mat_idx == 12)
+                        ? "mat.glacial_ice"
+                        : media::materials::material_class_name(static_cast<media::materials::MaterialClass>(mat_idx));
+                std::snprintf(pbuf, sizeof(pbuf), "%s (%ux%u PBR, 3-Pt GGX)", mat_label,
+                              rules.presentation.pbr_texture_size, rules.presentation.pbr_texture_size);
                 deck.text_line(pbuf);
                 if (deck.button("Export .OBJ") && cur_asset) {
                     std::ofstream ofs("showcase_asset.obj", std::ios::binary | std::ios::trunc);
