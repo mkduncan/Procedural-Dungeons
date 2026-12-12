@@ -537,8 +537,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         const AabbMm chunk_box{
             Vec3Mm{gcx * kChunkExtentMm, gcy * kChunkExtentMm, gcz * kChunkExtentMm},
             Vec3Mm{(gcx + 1) * kChunkExtentMm, (gcy + 1) * kChunkExtentMm, (gcz + 1) * kChunkExtentMm}};
-        plan->dungeon_plan =
-            generation::constructed::generate_dungeon(world_key_, ChunkCoord3D{gcx, gcy, gcz}, chunk_box);
+        const auto dng_culture =
+            static_cast<world::CultureId>(keyed_u24(world_key_, macro_shift_, cx, cy, cz, 540u) % 3u);
+        plan->dungeon_plan = generation::constructed::generate_dungeon(world_key_, ChunkCoord3D{gcx, gcy, gcz},
+                                                                       chunk_box, dng_culture, 4u);
         plan->has_dungeon_plan = plan->dungeon_plan.verified_no_softlock;
     } else if (plan->archetype == ChunkArchetype::DelverMine) {
         plan->mine_plan = generation::constructed::plan_mine(geo_ctx_, ChunkCoord3D{gcx, gcy, gcz}, wp);
@@ -1118,45 +1120,69 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             unite_node(alcove, AabbMm{Vec3Mm{ax - 3200LL, floor_mm - 2600LL, az - 3600LL},
                                       Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}});
 
-            // Carve planned DungeonPlan side rooms & connecting doorways directly into SdfGraph (AP3-D1, AP2-D22),
-            // strictly preserving the 0.85 m sealed ashlar wall around SecretHollowVault & spiral ramp floors.
+            // Carve ALL planned DungeonPlan non-secret chambers at their multi-elevation bounds & open edges
+            // directly into SdfGraph (§10.2, AP3-D1, AP2-D22), strictly preserving the 0.85 m sealed ashlar wall
+            // around SecretHollowVault & spiral ramp floors.
             if (plan->archetype == ChunkArchetype::AncientDungeon && plan->has_dungeon_plan) {
                 const std::int64_t ox_g = gcx * kChunkExtentMm;
                 const std::int64_t oy_g = gcy * kChunkExtentMm;
                 const std::int64_t oz_g = gcz * kChunkExtentMm;
+                const std::int64_t hub_x_mm =
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx) * 1000.0));
+                const std::int64_t hub_z_mm =
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz) * 1000.0));
                 const std::int64_t svx_mm =
                     static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lx) * 1000.0));
                 const std::int64_t svz_mm =
                     static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lz) * 1000.0));
                 std::vector<std::pair<std::uint32_t, Vec3Mm>> carved_centers;
-                const std::size_t max_carved = std::min<std::size_t>(6u, plan->dungeon_plan.rooms.size());
-                for (std::size_t ri = 0; ri < max_carved; ++ri) {
+                carved_centers.reserve(plan->dungeon_plan.rooms.size());
+                for (std::size_t ri = 0; ri < plan->dungeon_plan.rooms.size(); ++ri) {
                     const auto& rm = plan->dungeon_plan.rooms[ri];
-                    if (rm.id == plan->dungeon_plan.secret_vault_room) continue;
+                    if (rm.id == plan->dungeon_plan.secret_vault_room ||
+                        rm.role == generation::constructed::DungeonRoomRole::SecretHollowVault) {
+                        continue;
+                    }
+                    const std::int64_t raw_min_x =
+                        std::clamp<std::int64_t>(rm.bounds.min.x - ox_g, 4'200LL, kChunkExtentMm - 7'200LL);
+                    const std::int64_t raw_max_x =
+                        std::clamp<std::int64_t>(rm.bounds.max.x - ox_g, raw_min_x + 2'600LL, kChunkExtentMm - 4'200LL);
+                    const std::int64_t raw_min_z =
+                        std::clamp<std::int64_t>(rm.bounds.min.z - oz_g, 4'200LL, kChunkExtentMm - 7'200LL);
+                    const std::int64_t raw_max_z =
+                        std::clamp<std::int64_t>(rm.bounds.max.z - oz_g, raw_min_z + 2'600LL, kChunkExtentMm - 4'200LL);
+                    const std::int64_t mid_x = (raw_min_x + raw_max_x) / 2;
+                    const std::int64_t mid_z = (raw_min_z + raw_max_z) / 2;
+                    const std::int64_t hx = std::min<std::int64_t>(3'000LL, (raw_max_x - raw_min_x) / 2);
+                    const std::int64_t hz = std::min<std::int64_t>(3'000LL, (raw_max_z - raw_min_z) / 2);
+                    const bool overlaps_hub =
+                        (std::llabs(mid_x - hub_x_mm) < hx + 7'500LL) && (std::llabs(mid_z - hub_z_mm) < hz + 7'500LL);
+                    const std::int64_t min_y_clamp = overlaps_hub ? floor_mm : 2'600LL;
+                    const std::int64_t max_y_clamp =
+                        overlaps_hub ? std::min<std::int64_t>(kChunkExtentMm - 3'000LL, floor_mm + 5'800LL)
+                                     : (kChunkExtentMm - 3'000LL);
+                    const std::int64_t max_y_lo = overlaps_hub ? floor_mm : (kChunkExtentMm - 6'400LL);
                     const Vec3Mm rmin{
-                        std::clamp<std::int64_t>(rm.bounds.min.x - ox_g, 4'200LL, kChunkExtentMm - 7'200LL),
-                        std::clamp<std::int64_t>(rm.bounds.min.y - oy_g, floor_mm, floor_mm + 6'000LL),
-                        std::clamp<std::int64_t>(rm.bounds.min.z - oz_g, 4'200LL, kChunkExtentMm - 7'200LL)};
-                    const Vec3Mm rmax{
-                        std::clamp<std::int64_t>(rm.bounds.max.x - ox_g, rmin.x + 2'600LL, kChunkExtentMm - 4'200LL),
-                        std::clamp<std::int64_t>(rm.bounds.max.y - oy_g, rmin.y + 3'200LL, kChunkExtentMm - 4'200LL),
-                        std::clamp<std::int64_t>(rm.bounds.max.z - oz_g, rmin.z + 2'600LL, kChunkExtentMm - 4'200LL)};
+                        raw_min_x, std::clamp<std::int64_t>(rm.bounds.min.y - oy_g, min_y_clamp, max_y_lo), raw_min_z};
+                    const Vec3Mm rmax{raw_max_x,
+                                      std::clamp<std::int64_t>(rm.bounds.max.y - oy_g, rmin.y + 3'200LL, max_y_clamp),
+                                      raw_max_z};
                     const Vec3Mm ctr{(rmin.x + rmax.x) / 2, (rmin.y + rmax.y) / 2, (rmin.z + rmax.z) / 2};
-                    const Vec3Mm he{std::min<std::int64_t>(3'000LL, (rmax.x - rmin.x) / 2),
-                                    std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2),
-                                    std::min<std::int64_t>(3'000LL, (rmax.z - rmin.z) / 2)};
+                    const Vec3Mm he{hx, std::min<std::int64_t>(2'200LL, (rmax.y - rmin.y) / 2), hz};
                     if (plan->has_secret_vault) {
                         const std::int64_t dx_sv = std::llabs(ctr.x - svx_mm);
                         const std::int64_t dz_sv = std::llabs(ctr.z - svz_mm);
                         if (dx_sv < he.x + 4'200LL && dz_sv < he.z + 4'200LL) continue;
                     }
                     if (conflicts_with_vertical_access(ctr, std::max(he.x, he.z))) continue;
-                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), std::max(floor_mm, rmin.y));
-                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, floor_mm - 1200, ctr.z - he.z - 800},
+                    const std::int64_t room_floor = std::max<std::int64_t>(overlaps_hub ? floor_mm : 2'400LL, rmin.y);
+                    const auto rbox = sg->add_scoped_floor(sg->add_box(ctr, he), room_floor);
+                    unite_node(rbox, AabbMm{Vec3Mm{ctr.x - he.x - 800, room_floor - 1200, ctr.z - he.z - 800},
                                             Vec3Mm{ctr.x + he.x + 800, ctr.y + he.y + 800, ctr.z + he.z + 800}});
                     carved_centers.emplace_back(rm.id, ctr);
                 }
                 for (const auto& ed : plan->dungeon_plan.edges) {
+                    if (ed.concealed_secret_wall) continue;
                     const Vec3Mm *ca = nullptr, *cb = nullptr;
                     for (const auto& [rid, rctr] : carved_centers) {
                         if (rid == ed.from) ca = &rctr;
@@ -1168,11 +1194,17 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                         std::llabs(mid.z - svz_mm) < 4'500LL) {
                         continue;
                     }
+                    const bool door_overlaps_hub =
+                        (std::llabs(mid.x - hub_x_mm) < 6'500LL) && (std::llabs(mid.z - hub_z_mm) < 6'500LL);
+                    if (door_overlaps_hub && (mid.y > floor_mm + 5'400LL || mid.y < floor_mm + 600LL)) {
+                        continue;
+                    }
                     if (conflicts_with_vertical_access(mid, 1'800LL)) continue;
+                    const std::int64_t min_df = door_overlaps_hub ? floor_mm : 2'400LL;
                     const auto door = sg->add_capsule(*ca, *cb, 1'450LL, 1'450LL, true,
-                                                      std::max<std::int64_t>(floor_mm, ca->y - 1'450LL),
-                                                      std::max<std::int64_t>(floor_mm, cb->y - 1'450LL));
-                    unite_node(door, AabbMm{Vec3Mm{std::min(ca->x, cb->x) - 2'000, floor_mm - 1'200,
+                                                      std::max<std::int64_t>(min_df, ca->y - 1'450LL),
+                                                      std::max<std::int64_t>(min_df, cb->y - 1'450LL));
+                    unite_node(door, AabbMm{Vec3Mm{std::min(ca->x, cb->x) - 2'000, std::min(ca->y, cb->y) - 2'000,
                                                    std::min(ca->z, cb->z) - 2'000},
                                             Vec3Mm{std::max(ca->x, cb->x) + 2'000, std::max(ca->y, cb->y) + 2'000,
                                                    std::max(ca->z, cb->z) + 2'000}});

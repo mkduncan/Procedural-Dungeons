@@ -19,7 +19,13 @@ inline constexpr std::int64_t kMinRoomZMm = 6'000LL;
 inline constexpr std::int64_t kWallHalfXZMm = 400LL;
 inline constexpr std::int64_t kSlabHalfYMm = 300LL;
 
-void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey key, std::vector<AabbMm>& leaves) {
+struct BspLeaf {
+    AabbMm box{};
+    std::uint32_t bsp_node_id{1u};
+};
+
+void bsp_split_3d(const AabbMm& box, int depth, std::uint32_t bsp_node_id, PhiloxCounter& ctr, PhiloxKey key,
+                  std::vector<BspLeaf>& leaves) {
     const std::int64_t sx = box.max.x - box.min.x;
     const std::int64_t sy = box.max.y - box.min.y;
     const std::int64_t sz = box.max.z - box.min.z;
@@ -30,7 +36,7 @@ void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey ke
     const bool can_z = (sz >= 2LL * (kMinRoomZMm + kWallHalfXZMm)); // >= 12,800 mm
 
     if (depth >= 5 || leaves.size() >= 28u || (!can_x && !can_y && !can_z)) {
-        leaves.push_back(box);
+        leaves.push_back(BspLeaf{box, bsp_node_id});
         return;
     }
 
@@ -66,8 +72,10 @@ void bsp_split_3d(const AabbMm& box, int depth, PhiloxCounter& ctr, PhiloxKey ke
         right.min.z = split + kWallHalfXZMm;
     }
 
-    bsp_split_3d(left, depth + 1, ctr, key, leaves);
-    bsp_split_3d(right, depth + 1, ctr, key, leaves);
+    const std::uint32_t left_id = bsp_node_id * 2u;
+    const std::uint32_t right_id = bsp_node_id * 2u + 1u;
+    bsp_split_3d(left, depth + 1, left_id, ctr, key, leaves);
+    bsp_split_3d(right, depth + 1, right_id, ctr, key, leaves);
 }
 
 // True BSP leaf face-contact predicate (§10.2.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0
@@ -99,6 +107,7 @@ std::vector<bool> reachable_without_edge(const DungeonPlan& plan, std::uint32_t 
         for (std::size_t ei = 0; ei < plan.edges.size(); ++ei) {
             if (ei == forbidden_edge_idx) continue;
             const auto& e = plan.edges[ei];
+            if (e.concealed_secret_wall) continue;
             if (e.from == u && !vis[e.to]) {
                 vis[e.to] = true;
                 q.push(e.to);
@@ -123,7 +132,7 @@ std::vector<std::int32_t> compute_dominator_tree(std::size_t node_count, std::ui
     std::vector<std::vector<std::uint32_t>> succ(node_count);
     std::vector<std::vector<std::uint32_t>> pred(node_count);
     for (const auto& e : edges) {
-        if (e.from >= node_count || e.to >= node_count) continue;
+        if (e.concealed_secret_wall || e.from >= node_count || e.to >= node_count) continue;
         succ[e.from].push_back(e.to);
         pred[e.to].push_back(e.from);
         if (!e.one_way_shortcut) {
@@ -256,8 +265,9 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
                 if (plan.lock_plan.has_water_puzzle && plan.lock_plan.sluice_wheel_room == r) {
                     adj[s].push_back(encode(r, mask, 1 - dr));
                 }
-                // 3. Traverse dungeon edges permitted by (mask, dr)
+                // 3. Traverse open dungeon edges permitted by (mask, dr) — never cross concealed secret walls
                 for (const auto& e : plan.edges) {
+                    if (e.concealed_secret_wall) continue;
                     const bool gate_ok = !e.gated || (e.gate_bit < 4u &&
                                                       ((static_cast<std::uint32_t>(mask) & (1u << e.gate_bit)) != 0u));
                     const bool water_ok = !e.requires_drained_water || (dr == 1);
@@ -330,32 +340,39 @@ bool verify_no_softlock_states(const DungeonPlan& plan) {
     return can_sanctum[start_state] && can_exit[start_state];
 }
 
-DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds) {
+DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, AabbMm volume_bounds,
+                             world::CultureId builder_culture, std::uint8_t gate_count) {
     DungeonPlan plan{};
     // Guarantee volume accommodates >= 8 rooms meeting exact 6.0 x 4.2 x 6.0 m minimum after wall gaps (AP3-B5)
     if (volume_bounds.max.x - volume_bounds.min.x < 30'000LL) volume_bounds.max.x = volume_bounds.min.x + 32'768LL;
     if (volume_bounds.max.y - volume_bounds.min.y < 18'400LL) volume_bounds.max.y = volume_bounds.min.y + 20'000LL;
     if (volume_bounds.max.z - volume_bounds.min.z < 30'000LL) volume_bounds.max.z = volume_bounds.min.z + 32'768LL;
     plan.bounds = volume_bounds;
+    plan.builder_culture = builder_culture;
+    const std::uint8_t max_gates = std::min<std::uint8_t>(gate_count, 4u);
+    plan.max_gate_count = max_gates;
 
-    std::array<std::uint8_t, 24> scope{};
+    std::array<std::uint8_t, 28> scope{};
     encode_i64_le(scope.data() + 0, chunk.x);
     encode_i64_le(scope.data() + 8, chunk.y);
     encode_i64_le(scope.data() + 16, chunk.z);
-    plan.dungeon_id = derive_stable_id(world_key, "ISLWE/DUNGEON/ID", scope, 0u);
-    auto st = derive_philox_stream(world_key, "ISLWE/DUNGEON/BSP", scope, 0u);
+    encode_u32_le(scope.data() + 24, static_cast<std::uint32_t>(builder_culture));
+    const std::size_t scope_len = (builder_culture == world::CultureId::Wardens) ? 24u : 28u;
+    const std::span<const std::uint8_t> scope_span(scope.data(), scope_len);
+    plan.dungeon_id = derive_stable_id(world_key, "ISLWE/DUNGEON/ID", scope_span, 0u);
+    auto st = derive_philox_stream(world_key, "ISLWE/DUNGEON/BSP", scope_span, 0u);
 
-    std::vector<AabbMm> leaves;
-    bsp_split_3d(volume_bounds, 0, st.counter, st.key, leaves);
+    std::vector<BspLeaf> leaves;
+    bsp_split_3d(volume_bounds, 0, 1u, st.counter, st.key, leaves);
     // Only split leaves that preserve the strict 6.0 x 4.2 x 6.0 m minimum after wall gaps (AP3-B5)
     while (leaves.size() < 8u) {
         std::size_t best_idx = leaves.size();
         int best_axis = -1;
         std::int64_t best_span = 0;
         for (std::size_t li = 0; li < leaves.size(); ++li) {
-            const std::int64_t sx = leaves[li].max.x - leaves[li].min.x;
-            const std::int64_t sy = leaves[li].max.y - leaves[li].min.y;
-            const std::int64_t sz = leaves[li].max.z - leaves[li].min.z;
+            const std::int64_t sx = leaves[li].box.max.x - leaves[li].box.min.x;
+            const std::int64_t sy = leaves[li].box.max.y - leaves[li].box.min.y;
+            const std::int64_t sz = leaves[li].box.max.z - leaves[li].box.min.z;
             if (sx >= 2LL * (kMinRoomXMm + kWallHalfXZMm) && sx > best_span) {
                 best_span = sx;
                 best_idx = li;
@@ -373,7 +390,8 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
             }
         }
         if (best_axis < 0) break;
-        AabbMm b = leaves[best_idx];
+        const BspLeaf b_leaf = leaves[best_idx];
+        const AabbMm b = b_leaf.box;
         leaves.erase(leaves.begin() + static_cast<std::ptrdiff_t>(best_idx));
         AabbMm a = b;
         AabbMm c = b;
@@ -390,18 +408,27 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
             a.max.z = mid - kWallHalfXZMm;
             c.min.z = mid + kWallHalfXZMm;
         }
-        leaves.push_back(a);
-        leaves.push_back(c);
+        leaves.push_back(BspLeaf{a, b_leaf.bsp_node_id * 2u});
+        leaves.push_back(BspLeaf{c, b_leaf.bsp_node_id * 2u + 1u});
     }
     if (leaves.size() > 32u) leaves.resize(32u);
+
+    // Canonical ALG-DUNGEON-GRAMMAR-v3 tie-break order: (bsp_node_id ASC, room_id ASC)
+    std::stable_sort(leaves.begin(), leaves.end(), [](const BspLeaf& l, const BspLeaf& r) {
+        if (l.bsp_node_id != r.bsp_node_id) return l.bsp_node_id < r.bsp_node_id;
+        if (l.box.min.z != r.box.min.z) return l.box.min.z < r.box.min.z;
+        if (l.box.min.y != r.box.min.y) return l.box.min.y < r.box.min.y;
+        return l.box.min.x < r.box.min.x;
+    });
 
     const std::uint32_t n = static_cast<std::uint32_t>(leaves.size());
     plan.rooms.reserve(n);
     for (std::uint32_t i = 0; i < n; ++i) {
         DungeonRoom r{};
         r.id = i;
-        r.bounds = leaves[i];
-        r.story_level = static_cast<std::int32_t>(floor_div(leaves[i].min.y - volume_bounds.min.y, 4'800LL));
+        r.bsp_node_id = leaves[i].bsp_node_id;
+        r.bounds = leaves[i].box;
+        r.story_level = static_cast<std::int32_t>(floor_div(leaves[i].box.min.y - volume_bounds.min.y, 4'800LL));
         plan.rooms.push_back(r);
     }
 
@@ -480,14 +507,32 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         if (cur == static_cast<std::int32_t>(plan.entry_room)) break;
     }
 
-    // Pick secret_vault_room as a reachable leaf off the spine (or closest non-entry/non-sanctum leaf)
+    // Count spanning-tree children so SecretHollowVault is strictly a non-spine, zero-child leaf (never an
+    // articulation vertex on the open portal graph!)
+    std::vector<std::uint32_t> tree_children(n, 0u);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (parent[i] >= 0 && static_cast<std::uint32_t>(parent[i]) < n) {
+            ++tree_children[static_cast<std::size_t>(parent[i])];
+        }
+    }
+
+    // Pick secret_vault_room as a zero-child leaf off the spine (or closest non-entry/non-sanctum zero-child leaf)
     plan.secret_vault_room = (plan.entry_room == 0u && plan.sanctum_room != n - 1u) ? (n - 1u) : 0u;
     bool found_vault = false;
     for (std::uint32_t i = 0; i < n; ++i) {
-        if (dist[i] > 0 && !on_spine[i] && i != plan.entry_room && i != plan.sanctum_room) {
+        if (dist[i] > 0 && !on_spine[i] && tree_children[i] == 0u && i != plan.entry_room && i != plan.sanctum_room) {
             plan.secret_vault_room = i;
             found_vault = true;
             break;
+        }
+    }
+    if (!found_vault) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (dist[i] > 0 && tree_children[i] == 0u && i != plan.entry_room && i != plan.sanctum_room) {
+                plan.secret_vault_room = i;
+                found_vault = true;
+                break;
+            }
         }
     }
     if (!found_vault) {
@@ -498,9 +543,19 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
             }
         }
     }
+    plan.secret_vault_neighbor_room = (parent[plan.secret_vault_room] >= 0)
+                                          ? static_cast<std::uint32_t>(parent[plan.secret_vault_room])
+                                          : plan.entry_room;
 
-    // Add 1..2 face-adjacent cycle edges strictly on the same side of the spine (creating a real branching graph
-    // while preserving non-trivial dominator bottlenecks to sanctum_room!)
+    // Seal all edges incident to SecretHollowVault behind the 850 mm concealed stone wall (§10.2)
+    for (auto& e : plan.edges) {
+        if (e.from == plan.secret_vault_room || e.to == plan.secret_vault_room) {
+            e.concealed_secret_wall = true;
+            e.secret_wall_thickness_mm = 850;
+        }
+    }
+
+    // Add face-adjacent cycle edges strictly within the same depth tier (keeping dominator cut gates)
     auto has_edge_pair = [&](std::uint32_t a, std::uint32_t b) {
         for (const auto& e : plan.edges) {
             if ((e.from == a && e.to == b) || (e.from == b && e.to == a)) return true;
@@ -508,15 +563,16 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         return false;
     };
     const std::int32_t mid_depth = std::max<std::int32_t>(1, max_dist / 2);
+    const int max_cycles = (max_gates >= 3u) ? 1 : 2;
     int added_cycles = 0;
     for (const auto& fc : all_contacts) {
-        if (added_cycles >= 2) break;
+        if (added_cycles >= max_cycles) break;
         if (dist[fc.a] < 0 || dist[fc.b] < 0) continue;
         if (fc.a == plan.secret_vault_room || fc.b == plan.secret_vault_room) continue;
         if (fc.a == plan.sanctum_room || fc.b == plan.sanctum_room) continue;
         if (has_edge_pair(fc.a, fc.b)) continue;
-        // Keep early subgraph and late subgraph separated across mid_depth so dominator tree has genuine cut gates
-        const bool same_tier = ((dist[fc.a] <= mid_depth) == (dist[fc.b] <= mid_depth));
+        const bool same_tier =
+            (max_gates >= 3u) ? (dist[fc.a] == dist[fc.b]) : ((dist[fc.a] <= mid_depth) == (dist[fc.b] <= mid_depth));
         if (!same_tier) continue;
         plan.edges.push_back(DungeonEdge{fc.a, fc.b, false, 0u, false, false});
         if (fc.contact_kind == 2) {
@@ -535,7 +591,11 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         }
     }
 
-    // Assign causal architectural roles by BFS depth tier & verticality (§10.2.1)
+    for (std::uint32_t ei = 0; ei < static_cast<std::uint32_t>(plan.edges.size()); ++ei) {
+        plan.edges[ei].edge_id = ei;
+    }
+
+    // Assign causal architectural roles & historical trap provenance by BFS depth tier & verticality (§10.2, §10.2.1)
     plan.rooms[plan.entry_room].role = DungeonRoomRole::EntryVestibule;
     plan.rooms[plan.sanctum_room].role = DungeonRoomRole::SanctumAltar;
     plan.rooms[plan.secret_vault_room].role = DungeonRoomRole::SecretHollowVault;
@@ -550,7 +610,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         if (has_vert_edge[i]) {
             plan.rooms[i].role = DungeonRoomRole::SpiralStepwellShaft;
         } else if (dist[i] <= mid_depth) {
-            plan.rooms[i].role = ((i & 1u) == 0u) ? DungeonRoomRole::PillaredNave : DungeonRoomRole::BridgeCrossing;
+            plan.rooms[i].role = ((i & 1u) == 0u) ? DungeonRoomRole::PillaredNave : DungeonRoomRole::ChasmBridge;
         } else {
             static constexpr std::array<DungeonRoomRole, 3> kLateRoles = {
                 DungeonRoomRole::Guardroom, DungeonRoomRole::CatacombCrypt, DungeonRoomRole::HydraulicSluiceChamber};
@@ -562,6 +622,13 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         if (dist[i] > 0 && (i % 3u) == 1u) {
             plan.rooms[i].has_fair_trap = true;
             plan.rooms[i].trap_telegraph = kTrapTelegraphs[trap_seq % kTrapTelegraphs.size()];
+            plan.rooms[i].trap_builder_culture = builder_culture;
+            plan.rooms[i].trap_age_years = 65u + uniform_int(400u, st.counter, st.key);
+            plan.rooms[i].trap_maintenance_decay_q16 =
+                static_cast<std::uint16_t>(8'192u + uniform_int(40'960u, st.counter, st.key));
+            plan.rooms[i].trap_plate_protrusion_mm = 35;
+            plan.rooms[i].trap_crouch_safe = true;
+            plan.rooms[i].trap_wedgeable_with_piton = true;
             ++trap_seq;
         }
     }
@@ -573,10 +640,10 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
          v != -1 && v != static_cast<std::int32_t>(plan.entry_room); v = idom[static_cast<std::size_t>(v)]) {
         const std::int32_t u = idom[static_cast<std::size_t>(v)];
         if (u < 0 || u == v) break;
-        // Find a unique bidirectional edge directly connecting dominator u to v that cuts v off from entry
+        // Find a unique bidirectional open edge directly connecting dominator u to v that cuts v off from entry
         for (std::size_t ei = 0; ei < plan.edges.size(); ++ei) {
             const auto& e = plan.edges[ei];
-            if (e.one_way_shortcut) continue;
+            if (e.concealed_secret_wall || e.one_way_shortcut) continue;
             if ((e.from == static_cast<std::uint32_t>(u) && e.to == static_cast<std::uint32_t>(v)) ||
                 (e.from == static_cast<std::uint32_t>(v) && e.to == static_cast<std::uint32_t>(u))) {
                 const auto vis_wo = reachable_without_edge(plan, plan.entry_room, ei);
@@ -589,13 +656,13 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
     }
     std::reverse(dom_cut_edges.begin(), dom_cut_edges.end()); // Order from entry toward sanctum
 
-    // Place up to 2 non-consumable lock/lever gates strictly on computed dominator cut edges,
+    // Place up to gate_count <= 4 non-consumable lock/lever gates strictly on computed dominator cut edges,
     // NEVER placing mandatory keys inside SecretHollowVault or SanctumAltar!
     std::uint8_t next_gate_bit = 0u;
     std::size_t water_edge_idx = plan.edges.size();
     for (std::size_t ci = 0; ci < dom_cut_edges.size(); ++ci) {
         const std::size_t ei = dom_cut_edges[ci];
-        if (plan.edges[ei].gated || plan.edges[ei].one_way_shortcut) continue;
+        if (plan.edges[ei].concealed_secret_wall || plan.edges[ei].gated || plan.edges[ei].one_way_shortcut) continue;
         const auto vis = reachable_without_edge(plan, plan.entry_room, ei);
         // Find a non-secret, non-sanctum room strictly inside visited_without_edge(entry, ei)
         std::uint32_t place_room = plan.entry_room;
@@ -606,13 +673,13 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
                 place_room = r;
             }
         }
-        if (next_gate_bit < 2u) {
+        if (next_gate_bit < max_gates) {
             plan.edges[ei].gated = true;
             plan.edges[ei].gate_bit = next_gate_bit;
             LockKeyPlacement lkp{};
             lkp.gate_bit = next_gate_bit;
             lkp.mechanism =
-                (next_gate_bit == 0u) ? GateMechanismKind::CounterweightLever : GateMechanismKind::KeyRingEmblem;
+                ((next_gate_bit & 1u) == 0u) ? GateMechanismKind::CounterweightLever : GateMechanismKind::KeyRingEmblem;
             lkp.placed_in_room = place_room;
             lkp.unlocks_edge_index = static_cast<std::uint32_t>(ei);
             plan.lock_plan.placements.push_back(lkp);

@@ -1,0 +1,41 @@
+PR #41 Golden Hash Diff (Phase 4 Generator 5: §10.2 Constructed Spaces & Multi-Elevation BSP Dungeons / ALG-08)
+===================================================================================================================
+CHANGED   seed=42    headless_lod0_hash     : 198e409228c4d59ebbc31f5a294ae7d49c63dfc680446365c6f679330ed03272 -> faef0d64b9ef432a0faffec162e781da59c02ddc59dd3f8a3637dbd1d9719189
+CHANGED   seed=42    headless_lod1_hash     : ef54cf4e44fa4a224ce7d292f680fea5b986e99c4a1b53b51550fb43fec091b2 -> bf2d99e9f9139538ebacc9d4134277d256fdaecef158b91b8a82a0a4174c09b2
+CHANGED   seed=42    headless_lod2_hash     : 9ea94ae0f2d91f838636f83a90365e18d1db83b4de1d875c7827fd17472ec63e -> 86ce61a1cdbd49a2ba78b44bf2fe77c0d4db00bab99100b959e9e05c69a5971e
+CHANGED   seed=42    game_lod0_hash         : 198e409228c4d59ebbc31f5a294ae7d49c63dfc680446365c6f679330ed03272 -> faef0d64b9ef432a0faffec162e781da59c02ddc59dd3f8a3637dbd1d9719189
+CHANGED   seed=42    game_lod1_hash         : ef54cf4e44fa4a224ce7d292f680fea5b986e99c4a1b53b51550fb43fec091b2 -> bf2d99e9f9139538ebacc9d4134277d256fdaecef158b91b8a82a0a4174c09b2
+CHANGED   seed=42    game_lod2_hash         : 9ea94ae0f2d91f838636f83a90365e18d1db83b4de1d875c7827fd17472ec63e -> 86ce61a1cdbd49a2ba78b44bf2fe77c0d4db00bab99100b959e9e05c69a5971e
+CHANGED   seed=108   headless_lod0_hash     : f37a621edfa8298e3e243e30362455abf2e50153173fe18bfffebb1f9eb8599d -> aa745450721e8fa90e0ea8e21eeac9b8eef32197c00860f746a131cfafee8d5b
+CHANGED   seed=108   headless_lod1_hash     : a7b88217ca6395e2e1a0f2dd9a283f02bb9000e812d4f5035f329e2d14eccc30 -> e223013a050d964966723da4d913d7de1fabb01ab069acbc9bc377a5756871ff
+CHANGED   seed=108   headless_lod2_hash     : bcb79a8721735b65a9fb2d9992d2c96b123e4bbaa7acadc9ceafdda69c7650ae -> 9b074f0fec1982a8ee38dbe03bbd1d831c842bb09dec89c94e78604ea39341e4
+CHANGED   seed=108   game_lod0_hash         : f37a621edfa8298e3e243e30362455abf2e50153173fe18bfffebb1f9eb8599d -> aa745450721e8fa90e0ea8e21eeac9b8eef32197c00860f746a131cfafee8d5b
+CHANGED   seed=108   game_lod1_hash         : a7b88217ca6395e2e1a0f2dd9a283f02bb9000e812d4f5035f329e2d14eccc30 -> e223013a050d964966723da4d913d7de1fabb01ab069acbc9bc377a5756871ff
+CHANGED   seed=108   game_lod2_hash         : bcb79a8721735b65a9fb2d9992d2c96b123e4bbaa7acadc9ceafdda69c7650ae -> 9b074f0fec1982a8ee38dbe03bbd1d831c842bb09dec89c94e78604ea39341e4
+CHANGED   seed=777   headless_sdf_hash      : c50fe4603d909dd76e0051c2160868a54c2bf3e1ffacdc2d5b700af273cf4b04 -> 7d964e0eab2bb6aba2ef5e101ae73cf555e56a388d70d6c45cea6bfd47367086
+CHANGED   seed=777   headless_lod0_hash     : e496585551b4ca0cb006dc1b0b5b133c6697cbb5c8f7dd24a587f054752d7ee2 -> 3f711733ab336e590f5c18a0f00108d49a481eacac7c9f83fc71490a09f7165f
+CHANGED   seed=777   headless_lod1_hash     : eaa75ee24af1e06a228764fdca16fa4402c5596e50dcf0de5d09f2681e476389 -> caab9e80f3ca2046e99f03b098568df39f21a19fe31c9e3b0ef040bbb818282f
+CHANGED   seed=777   headless_lod2_hash     : 54831e8bbc3d27bf6947fb39517115db4382c5acdf9708cbef7595f958cf1fa3 -> 6399c392863d6f8f86c61a884154b47275a25ce6f8c847ad2e6fac9ad3721b12
+CHANGED   seed=777   game_sdf_hash          : c50fe4603d909dd76e0051c2160868a54c2bf3e1ffacdc2d5b700af273cf4b04 -> 7d964e0eab2bb6aba2ef5e101ae73cf555e56a388d70d6c45cea6bfd47367086
+CHANGED   seed=777   game_lod0_hash         : e496585551b4ca0cb006dc1b0b5b133c6697cbb5c8f7dd24a587f054752d7ee2 -> 3f711733ab336e590f5c18a0f00108d49a481eacac7c9f83fc71490a09f7165f
+CHANGED   seed=777   game_lod1_hash         : eaa75ee24af1e06a228764fdca16fa4402c5596e50dcf0de5d09f2681e476389 -> caab9e80f3ca2046e99f03b098568df39f21a19fe31c9e3b0ef040bbb818282f
+CHANGED   seed=777   game_lod2_hash         : 54831e8bbc3d27bf6947fb39517115db4382c5acdf9708cbef7595f958cf1fa3 -> 6399c392863d6f8f86c61a884154b47275a25ce6f8c847ad2e6fac9ad3721b12
+CHANGED   seed=2026  headless_sdf_hash      : 972f9a9d938542342485aca65c967e7054e2b8764fa241e5546d227638217a89 -> ea7d2606511108f928805ced7021c5a2ae9eb65fa68740674c7c93a0c806adc3
+CHANGED   seed=2026  headless_lod0_hash     : 6c2ad7c0cfc1878dcdae8716a10e049f6bc2706fc043284183243cee7caa07af -> 922a279c98164d25b5740c5fbe53a19ff31878b5d2190663e4a3b329e54380d7
+CHANGED   seed=2026  headless_lod1_hash     : deab7eeb3ec5323afd91460bd95d05360f98ae57333348270ef7a2b789b0d836 -> f3054ecd87a493a58d4fc00da25517120254f2bda8d7494199215f1390cce423
+CHANGED   seed=2026  headless_lod2_hash     : 12ce2b64812b812e786f1b772c513b8d26e5572b3e1fbc57ed7297e9ac011e3a -> b02ff89a62a50f3c52f6046dac4a2e51928c118ce2ef83f94d30a123efdba0fe
+CHANGED   seed=2026  game_sdf_hash          : 972f9a9d938542342485aca65c967e7054e2b8764fa241e5546d227638217a89 -> ea7d2606511108f928805ced7021c5a2ae9eb65fa68740674c7c93a0c806adc3
+CHANGED   seed=2026  game_lod0_hash         : 6c2ad7c0cfc1878dcdae8716a10e049f6bc2706fc043284183243cee7caa07af -> 922a279c98164d25b5740c5fbe53a19ff31878b5d2190663e4a3b329e54380d7
+CHANGED   seed=2026  game_lod1_hash         : deab7eeb3ec5323afd91460bd95d05360f98ae57333348270ef7a2b789b0d836 -> f3054ecd87a493a58d4fc00da25517120254f2bda8d7494199215f1390cce423
+CHANGED   seed=2026  game_lod2_hash         : 12ce2b64812b812e786f1b772c513b8d26e5572b3e1fbc57ed7297e9ac011e3a -> b02ff89a62a50f3c52f6046dac4a2e51928c118ce2ef83f94d30a123efdba0fe
+CHANGED   seed=99999 headless_lod0_hash     : 803fe5b869fe5cf4dd07f161af99397cd241ddc798e8dd9b7f536fcdc0e6c9fd -> 5467062d2c69e315f8ceb90b66f4265cc2333667ab42c2cdf8ecfb7754ea5baf
+CHANGED   seed=99999 headless_lod1_hash     : c228d571bfc707b75e1db8104ddba449ab530fd35f400aa0231ee4bb7cfdc7f7 -> 9c1e26aed906111279da3d5f6d1a4210c8e737ab2e3b5c33ed81cfe75789dcce
+CHANGED   seed=99999 headless_lod2_hash     : efeaefd42ba3056c4ea03f680427903602a1f661e34ee53778c767fc31a5496e -> 9b3211ba3f5842aa087c2a4c9b070e33c3e4d9c8a16d8a8a292518a4d9c66aa5
+CHANGED   seed=99999 game_lod0_hash         : 803fe5b869fe5cf4dd07f161af99397cd241ddc798e8dd9b7f536fcdc0e6c9fd -> 5467062d2c69e315f8ceb90b66f4265cc2333667ab42c2cdf8ecfb7754ea5baf
+CHANGED   seed=99999 game_lod1_hash         : c228d571bfc707b75e1db8104ddba449ab530fd35f400aa0231ee4bb7cfdc7f7 -> 9c1e26aed906111279da3d5f6d1a4210c8e737ab2e3b5c33ed81cfe75789dcce
+CHANGED   seed=99999 game_lod2_hash         : efeaefd42ba3056c4ea03f680427903602a1f661e34ee53778c767fc31a5496e -> 9b3211ba3f5842aa087c2a4c9b070e33c3e4d9c8a16d8a8a292518a4d9c66aa5
+
+Summary:
+- 34/70 keys changed (`lod0_hash`, `lod1_hash`, `lod2_hash` across seeds 42, 108, 777, 2026, 99999 and `sdf_hash` for seeds 777 and 2026, due to carving all non-secret `DungeonPlan` multi-elevation BSP rooms and connector portals while leaving concealed `secret_vault_room` edges uncarved in chunk SDFs).
+- 36/70 keys UNCHANGED (`genesis_hash`, `simulate_200_hash`, `simulate_1t_hash`, `simulate_heavy_80_hash`, `audio_hash` across all 5 seeds, plus `sdf_hash` for seeds 42, 108, and 99999 — all `headless == game` parity hashes match 100% bit-for-bit).
+- All 70/70 keys pass bit-identical `islwe_headless` == `islwe_game` verification.

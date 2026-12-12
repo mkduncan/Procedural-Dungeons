@@ -4831,6 +4831,225 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(saw_runtime_grammar);
         }
     }
+
+    // 4.30 Phase 4 Gen 5 (v3.2.1): §10.2 & ALG-DUNGEON-GRAMMAR-v3 Multi-Story Non-Softlockable Dungeons
+    {
+        using namespace generation::constructed;
+        const WorldKey dwk = derive_world_key(seed128_from_u64(43001ull, 9ull));
+
+        // 4.30(a) 10.2-R1 / ALG-08: builder_culture variation, ChasmBridge role, §10.2.1 constants,
+        // canonical (bsp_node_id ASC, room_id ASC, edge_id ASC) sorting & sealed 850 mm SecretHollowVault
+        {
+            const AabbMm bounds{{0, 0, 0}, {32'768, 32'768, 32'768}};
+            const auto dp_delver = generate_dungeon(dwk, ChunkCoord3D{1, -1, 2}, bounds, world::CultureId::Delver, 4u);
+            const auto dp_deep = generate_dungeon(dwk, ChunkCoord3D{1, -1, 2}, bounds, world::CultureId::Deepfolk, 4u);
+            const auto dp_ward = generate_dungeon(dwk, ChunkCoord3D{1, -1, 2}, bounds, world::CultureId::Wardens, 4u);
+            CHECK(dp_delver.builder_culture == world::CultureId::Delver &&
+                  dp_deep.builder_culture == world::CultureId::Deepfolk &&
+                  dp_ward.builder_culture == world::CultureId::Wardens);
+            CHECK(dp_delver.dungeon_id != dp_deep.dungeon_id && dp_delver.dungeon_id != dp_ward.dungeon_id);
+
+            bool saw_chasm_bridge = false;
+            for (int c = 0; c < 6; ++c) {
+                const auto dp =
+                    generate_dungeon(dwk, ChunkCoord3D{c, -1, c * 2}, bounds, static_cast<world::CultureId>(c % 3), 4u);
+                CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 32u);
+                for (std::size_t ri = 0; ri < dp.rooms.size(); ++ri) {
+                    const auto& rm = dp.rooms[ri];
+                    CHECK(rm.id == ri);
+                    if (ri > 0u) {
+                        CHECK(dp.rooms[ri - 1u].bsp_node_id <= rm.bsp_node_id);
+                    }
+                    if (rm.role == DungeonRoomRole::ChasmBridge) saw_chasm_bridge = true;
+                    CHECK(rm.bounds.max.x - rm.bounds.min.x >= 6'000LL &&
+                          rm.bounds.max.y - rm.bounds.min.y >= 4'200LL && rm.bounds.max.z - rm.bounds.min.z >= 6'000LL);
+                }
+                for (std::size_t ei = 0; ei < dp.edges.size(); ++ei) {
+                    CHECK(dp.edges[ei].edge_id == ei);
+                    const bool touches_vault =
+                        (dp.edges[ei].from == dp.secret_vault_room || dp.edges[ei].to == dp.secret_vault_room);
+                    CHECK(dp.edges[ei].concealed_secret_wall == touches_vault);
+                    if (touches_vault) CHECK(dp.edges[ei].secret_wall_thickness_mm == 850);
+                }
+
+                // Open-edge BFS from entry_room must NOT reach SecretHollowVault without wall breach
+                std::vector<bool> vis(dp.rooms.size(), false);
+                std::queue<std::uint32_t> q;
+                vis[dp.entry_room] = true;
+                q.push(dp.entry_room);
+                while (!q.empty()) {
+                    const std::uint32_t u = q.front();
+                    q.pop();
+                    for (const auto& ed : dp.edges) {
+                        if (ed.concealed_secret_wall) continue;
+                        if (ed.from == u && !vis[ed.to]) {
+                            vis[ed.to] = true;
+                            q.push(ed.to);
+                        }
+                        if (!ed.one_way_shortcut && ed.to == u && !vis[ed.from]) {
+                            vis[ed.from] = true;
+                            q.push(ed.from);
+                        }
+                    }
+                }
+                CHECK(!vis[dp.secret_vault_room] && vis[dp.sanctum_room]);
+            }
+            CHECK(saw_chasm_bridge);
+        }
+
+        // 4.30(b) 10.2-R2: gate_count <= 4 across bits 0..3, sluice puzzle, & negative n*16*2 state proofs
+        {
+            const AabbMm large_env{{0, 0, 0}, {65'536, 28'000, 65'536}};
+            std::size_t max_found_gates = 0u;
+            bool saw_multi_gate_seed = false;
+            bool saw_water_seed = false;
+            for (int si = 0; si < 16; ++si) {
+                const auto lwk = derive_world_key(seed128_from_u64(43020ull + static_cast<std::uint64_t>(si), 5ull));
+                auto dp = generate_dungeon(lwk, ChunkCoord3D{si, -2, si}, large_env, world::CultureId::Wardens, 4u);
+                CHECK(dp.max_gate_count == 4u && dp.verified_no_softlock && verify_no_softlock_states(dp));
+                CHECK(dp.lock_plan.placements.size() <= 4u);
+                max_found_gates = std::max(max_found_gates, dp.lock_plan.placements.size());
+                if (dp.lock_plan.placements.size() >= 3u) {
+                    saw_multi_gate_seed = true;
+                    // Deleting any single LockKeyPlacement on a gated cut edge must fail verify_no_softlock_states
+                    DungeonPlan broken = dp;
+                    broken.lock_plan.placements.pop_back();
+                    CHECK(!verify_no_softlock_states(broken));
+                }
+                if (dp.lock_plan.has_water_puzzle) {
+                    saw_water_seed = true;
+                    CHECK(dp.lock_plan.sluice_wheel_room != dp.secret_vault_room);
+                }
+                for (const auto& lkp : dp.lock_plan.placements) {
+                    CHECK(lkp.gate_bit < 4u && lkp.placed_in_room != dp.secret_vault_room &&
+                          lkp.placed_in_room != dp.sanctum_room);
+                }
+            }
+            CHECK(saw_multi_gate_seed && max_found_gates >= 3u && saw_water_seed);
+
+            const auto dp_cap1 = generate_dungeon(dwk, ChunkCoord3D{0, -2, 0}, large_env, world::CultureId::Delver, 1u);
+            CHECK(dp_cap1.max_gate_count == 1u && dp_cap1.lock_plan.placements.size() <= 1u &&
+                  dp_cap1.verified_no_softlock);
+        }
+
+        // 4.30(c) 10.2-R3: Trap builder provenance/age/decay/35 mm telegraph & good.climb_piton guard
+        {
+            const AabbMm bounds{{0, 0, 0}, {32'768, 32'768, 32'768}};
+            const auto dp = generate_dungeon(dwk, ChunkCoord3D{2, -1, 3}, bounds, world::CultureId::Deepfolk, 4u);
+            bool saw_trap_prov = false;
+            for (const auto& rm : dp.rooms) {
+                if (!rm.has_fair_trap) continue;
+                CHECK(rm.trap_builder_culture == world::CultureId::Deepfolk && rm.trap_age_years > 0u &&
+                      rm.trap_maintenance_decay_q16 > 0u && rm.trap_plate_protrusion_mm == 35 && rm.trap_crouch_safe &&
+                      rm.trap_wedgeable_with_piton);
+                saw_trap_prov = true;
+            }
+            CHECK(saw_trap_prov);
+
+            // Runtime PressureTrap must reject wedging when piton_count == 0, and succeed when piton_count > 0
+            runtime::InfiniteWorldStreamer trap_st(seed128_from_u64(42ull, 0ull), 0u);
+            ChunkCoord3D tc{};
+            Vec3Mm tpos{};
+            bool found_t = false;
+            for (std::int64_t dz = -6; dz <= 6 && !found_t; ++dz) {
+                for (std::int64_t dx = -6; dx <= 6 && !found_t; ++dx) {
+                    const auto cp = trap_st.ensure_plan(dx, 0, dz);
+                    if (!cp || cp->archetype != runtime::ChunkArchetype::AncientDungeon) continue;
+                    float px = 16.0f, py = cp->floor_ly + 1.0f, pz = 16.0f;
+                    trap_st.teleport_to_chunk(dx, 0, dz, px, py, pz, false);
+                    trap_st.flush_streaming();
+                    for (const auto& e : trap_st.snapshot_entities()) {
+                        if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
+                            e.kind == runtime::InteractiveKind::PressureTrap) {
+                            tc = e.home_chunk;
+                            tpos = e.pos_mm;
+                            found_t = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            CHECK(found_t);
+            const float lx = static_cast<float>(tpos.x - tc.x * kChunkExtentMm) * 0.001f;
+            const float ly = static_cast<float>(tpos.y - tc.y * kChunkExtentMm) * 0.001f;
+            const float lz = static_cast<float>(tpos.z - tc.z * kChunkExtentMm) * 0.001f;
+            runtime::FpsControllerState zero_pitons{};
+            zero_pitons.piton_count = 0u;
+            const auto r_fail = trap_st.try_interact(lx, ly + 1.6f, lz - 1.0f, 0.0f, -0.6f, 0.8f, &zero_pitons);
+            CHECK(!r_fail.item_collected && zero_pitons.piton_count == 0u);
+
+            runtime::FpsControllerState has_pitons{};
+            has_pitons.piton_count = 2u;
+            const auto r_ok = trap_st.try_interact(lx, ly + 1.6f, lz - 1.0f, 0.0f, -0.6f, 0.8f, &has_pitons);
+            CHECK(r_ok.item_collected && has_pitons.piton_count == 1u);
+        }
+
+        // 4.30(d) 10.2-R4: Runtime realizes > 6 rooms at planned bounds, spawns KeyRingEmblem/Lever/SluiceWheel
+        // in placed_in_room, & unlocks chunk gate on KeyRingEmblem collection
+        {
+            runtime::InfiniteWorldStreamer dng_st(seed128_from_u64(43040ull, 3ull), 0u);
+            ChunkCoord3D dc{};
+            std::shared_ptr<const runtime::ChunkPlan> dp_rt;
+            for (std::int64_t dz = -8; dz <= 8 && !dp_rt; ++dz) {
+                for (std::int64_t dx = -8; dx <= 8 && !dp_rt; ++dx) {
+                    const auto cp = dng_st.ensure_plan(dx, 0, dz);
+                    if (cp && cp->archetype == runtime::ChunkArchetype::AncientDungeon && cp->has_dungeon_plan &&
+                        cp->dungeon_plan.rooms.size() >= 8u && !cp->dungeon_plan.lock_plan.placements.empty()) {
+                        bool has_emblem = false;
+                        for (const auto& lkp : cp->dungeon_plan.lock_plan.placements) {
+                            if (lkp.mechanism == GateMechanismKind::KeyRingEmblem) has_emblem = true;
+                        }
+                        if (has_emblem) {
+                            dc = ChunkCoord3D{dx, 0, dz};
+                            dp_rt = cp;
+                        }
+                    }
+                }
+            }
+            CHECK(dp_rt != nullptr && dp_rt->csg_graph != nullptr);
+            if (dp_rt) {
+                dng_st.set_portcullis_open_state(dc, false);
+                float dpx = dp_rt->hub_lx, dpy = dp_rt->floor_ly + 1.0f, dpz = dp_rt->hub_lz;
+                dng_st.teleport_to_chunk(dc.x, dc.y, dc.z, dpx, dpy, dpz, false);
+                dng_st.flush_streaming();
+                // Room index >= 7 (beyond old cap of 6) must carve open void if away from hub/secret-vault/shaft
+                int void_rooms_past6 = 0;
+                for (std::size_t ri = 6u; ri < dp_rt->dungeon_plan.rooms.size(); ++ri) {
+                    const auto& rm = dp_rt->dungeon_plan.rooms[ri];
+                    if (rm.id == dp_rt->dungeon_plan.secret_vault_room) continue;
+                    const float rx = std::clamp(
+                        static_cast<float>((rm.bounds.min.x + rm.bounds.max.x) / 2 - dc.x * kChunkExtentMm) * 0.001f,
+                        5.8f, kChunkExtentMm * 0.001f - 5.8f);
+                    const float ry = std::clamp(
+                        static_cast<float>((rm.bounds.min.y + rm.bounds.max.y) / 2 - dc.y * kChunkExtentMm) * 0.001f,
+                        4.2f, kChunkExtentMm * 0.001f - 4.2f);
+                    const float rz = std::clamp(
+                        static_cast<float>((rm.bounds.min.z + rm.bounds.max.z) / 2 - dc.z * kChunkExtentMm) * 0.001f,
+                        5.8f, kChunkExtentMm * 0.001f - 5.8f);
+                    if (dng_st.eval_local_sdf(rx, ry, rz) > 0.05f) ++void_rooms_past6;
+                }
+                CHECK(void_rooms_past6 >= 1);
+
+                Vec3Mm emb_pos{};
+                bool found_emb = false;
+                for (const auto& e : dng_st.snapshot_entities()) {
+                    if (e.active && e.home_chunk == dc && e.kind == runtime::InteractiveKind::CollectibleArtifact &&
+                        e.id.hi == 0xD0C0ull) {
+                        emb_pos = e.pos_mm;
+                        found_emb = true;
+                        break;
+                    }
+                }
+                CHECK(found_emb && dng_st.dungeon_unlocked_gate_mask(dc) == 0u);
+                const float ex = static_cast<float>(emb_pos.x - dc.x * kChunkExtentMm) * 0.001f;
+                const float ey = static_cast<float>(emb_pos.y - dc.y * kChunkExtentMm) * 0.001f;
+                const float ez = static_cast<float>(emb_pos.z - dc.z * kChunkExtentMm) * 0.001f;
+                runtime::FpsControllerState pctrl{};
+                const auto r_emb = dng_st.try_interact(ex, ey + 0.8f, ez - 0.8f, 0.0f, -0.5f, 0.86f, &pctrl);
+                CHECK(r_emb.item_collected && r_emb.gate_toggled && dng_st.dungeon_unlocked_gate_mask(dc) != 0u);
+            }
+        }
+    }
 }
 
 } // namespace islwe::tests

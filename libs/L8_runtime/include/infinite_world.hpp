@@ -767,6 +767,7 @@ public:
 
     [[nodiscard]] std::vector<LivePhysicsProp> snapshot_physics_props() const;
     [[nodiscard]] std::size_t shoring_post_count(ChunkCoord3D c) const;
+    [[nodiscard]] std::uint8_t dungeon_unlocked_gate_mask(ChunkCoord3D c) const;
     [[nodiscard]] std::vector<TimberShoringPost> snapshot_shoring_posts() const;
 
     // Extracts watertight 6-face LOD0/LOD1/LOD2 chunk mesh + closed 2-manifold props + shoreline-welded water
@@ -986,6 +987,7 @@ private:
     std::uint64_t plan_access_seq_{0};
     std::map<ChunkCoord3D, bool> spawned_entity_chunks_;
     std::map<ChunkCoord3D, bool> gate_open_states_;
+    std::map<ChunkCoord3D, std::uint8_t> dungeon_unlocked_gate_mask_;
     std::map<ChunkCoord3D, float> sluice_water_deltas_;
     std::map<ChunkCoord3D, float> sluice_target_deltas_;
     std::map<ChunkCoord3D, float> sluice_built_deltas_;

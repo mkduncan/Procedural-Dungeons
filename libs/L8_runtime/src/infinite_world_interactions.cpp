@@ -436,6 +436,11 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
         } else if (best->kind == InteractiveKind::PortcullisLever) {
             best->toggled = !best->toggled;
             gate_open_states_[best->home_chunk] = best->toggled;
+            const std::uint8_t bit_mask = static_cast<std::uint8_t>(1u << (best->subtype & 3u));
+            if (best->toggled)
+                dungeon_unlocked_gate_mask_[best->home_chunk] |= bit_mask;
+            else
+                dungeon_unlocked_gate_mask_[best->home_chunk] &= static_cast<std::uint8_t>(~bit_mask);
             simulation::RecordedCommand dcmd{};
             dcmd.command_type = "door";
             dcmd.chunk = best->home_chunk;
@@ -471,19 +476,25 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                               : "[HOIST] Counterweight engaged — iron hoist cage ascending 32.8 m to collar!";
         } else if (best->kind == InteractiveKind::PressureTrap) {
             if (!best->toggled) {
-                best->toggled = true;
-                deferred_cmds.push_back(simulation::RecordedCommand{{},
-                                                                    "door",
-                                                                    static_cast<std::int64_t>(best->id.hi),
-                                                                    static_cast<std::int64_t>(best->id.lo),
-                                                                    1LL,
-                                                                    0,
-                                                                    best->home_chunk,
-                                                                    "trap_wedged"});
-                res.item_collected = true;
-                if (ctrl && ctrl->piton_count > 0u) --ctrl->piton_count;
-                res.prompt_or_status =
-                    "[DISARMED] Wedged bronze-rimmed pressure plate flush with a forged steel piton!";
+                if (ctrl != nullptr && ctrl->piton_count == 0u) {
+                    res.item_collected = false;
+                    res.prompt_or_status =
+                        "[TRAP] Disarming failed: requires 1 forged steel piton (good.climb_piton) to wedge flush.";
+                } else {
+                    best->toggled = true;
+                    deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                        "door",
+                                                                        static_cast<std::int64_t>(best->id.hi),
+                                                                        static_cast<std::int64_t>(best->id.lo),
+                                                                        1LL,
+                                                                        0,
+                                                                        best->home_chunk,
+                                                                        "trap_wedged"});
+                    res.item_collected = true;
+                    if (ctrl) --ctrl->piton_count;
+                    res.prompt_or_status =
+                        "[DISARMED] Wedged bronze-rimmed pressure plate flush with a forged steel piton!";
+                }
             } else {
                 res.prompt_or_status = "[TRAP] Pressure plate is already safely wedged flush.";
             }
@@ -508,6 +519,20 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                                                                     std::to_string(best->pos_mm.z)});
             res.item_collected = true;
             res.prompt_or_status = "[ACQUIRED] " + best->name + " — " + best->speech_or_lore;
+            if (best->kind == InteractiveKind::CollectibleArtifact && best->id.hi == 0xD0C0ull) {
+                const std::uint8_t bit_mask = static_cast<std::uint8_t>(1u << (best->subtype & 3u));
+                dungeon_unlocked_gate_mask_[best->home_chunk] |= bit_mask;
+                gate_open_states_[best->home_chunk] = true;
+                deferred_cmds.push_back(simulation::RecordedCommand{{},
+                                                                    "door",
+                                                                    static_cast<std::int64_t>(best->id.hi),
+                                                                    static_cast<std::int64_t>(best->id.lo),
+                                                                    1LL,
+                                                                    0,
+                                                                    best->home_chunk,
+                                                                    "keyring_emblem"});
+                res.gate_toggled = true;
+            }
             if (ctrl) {
                 if (best->kind == InteractiveKind::CollectibleArtifact)
                     ++ctrl->collected_artifacts;
@@ -1550,6 +1575,12 @@ std::size_t InfiniteWorldStreamer::shoring_post_count(ChunkCoord3D c) const {
 void InfiniteWorldStreamer::set_portcullis_open_state(ChunkCoord3D c, bool open) {
     std::lock_guard<std::mutex> lk(cache_mtx_);
     gate_open_states_[c] = open;
+}
+
+std::uint8_t InfiniteWorldStreamer::dungeon_unlocked_gate_mask(ChunkCoord3D c) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    const auto it = dungeon_unlocked_gate_mask_.find(c);
+    return (it != dungeon_unlocked_gate_mask_.end()) ? it->second : 0u;
 }
 
 PortalAcousticPath InfiniteWorldStreamer::estimate_portal_acoustic_path(float listener_lx, float listener_ly,
