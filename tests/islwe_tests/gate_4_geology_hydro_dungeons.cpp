@@ -4561,6 +4561,276 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
         }
     }
+
+    // 4.29 Phase 4 Gen 4 (v3.2.1): §10.1 & ALG-CONSTRUCT-GRAPH-GRAMMAR-v3 Attributed Grammars, Motifs &
+    // ConstraintCoordinator
+    {
+        using namespace generation::constructed;
+        const WorldKey gwk = derive_world_key(seed128_from_u64(42901ull, 7ull));
+        const WorldId wid_a = derive_stable_id(gwk, "ISLWE/WORLD", {}, 0u);
+        const WorldId wid_b = derive_stable_id(gwk, "ISLWE/WORLD", {}, 1u);
+
+        // 4.29(a) 10.1-R1 / ALG-07: Precondition bounds, distinct 6 cultural programs, atomic rollback,
+        // socket clearances, ventilation gate & DeliberateMaze opt-in rule
+        {
+            const MotifPreconditions base_pre{0x3Fu, 0xFFFu, 32'768, 0x07u, 35, 1u};
+            CHECK(!check_motif_preconditions(base_pre, static_cast<generation::geology::DepthRegime>(6u), 2u, 10'000,
+                                             0x02u, 60, 2u));
+            CHECK(!check_motif_preconditions(base_pre, generation::geology::DepthRegime::EpiphreaticKarstCoal, 0u,
+                                             10'000, 0x02u, 60, 2u));
+            CHECK(!check_motif_preconditions(base_pre, generation::geology::DepthRegime::EpiphreaticKarstCoal, 13u,
+                                             10'000, 0x02u, 60, 2u));
+            CHECK(!check_motif_preconditions(base_pre, generation::geology::DepthRegime::EpiphreaticKarstCoal, 2u,
+                                             10'000, 0u, 60, 2u));
+            CHECK(!check_motif_preconditions(base_pre, generation::geology::DepthRegime::EpiphreaticKarstCoal, 2u, -1,
+                                             0x02u, 60, 2u));
+
+            world::SpatialAnchorChannel anc{};
+            std::vector<std::string> child1_roles;
+            for (int p = 0; p < 6; ++p) {
+                GrammarSiteContext ctx{};
+                ctx.world_key = gwk;
+                ctx.world_id = wid_a;
+                ctx.chunk = ChunkCoord3D{p * 4, 0, 0};
+                ctx.origin_mm = Vec3Mm{p * 64'000LL, 0LL, 0LL};
+                ctx.rock_gsi = 72;
+                ctx.slope_q16 = 12'000;
+                ctx.water_state = 0x02u;
+                ctx.has_ventilation = true;
+                ctx.tech_tier = 3u;
+                const auto gr = expand_attributed_grammar(ctx, static_cast<CulturalProgramKind>(p), anc);
+                CHECK(gr.has_value() && gr->all_preconditions_met && !gr->deliberate_maze_tag);
+                CHECK(gr->nodes.size() == 4u && gr->edges.size() == 3u);
+                child1_roles.push_back(gr->nodes[1].role);
+            }
+            CHECK(child1_roles[0] == "haulage_gallery" && child1_roles[1] == "cistern_vault" &&
+                  child1_roles[2] == "cloister_arcade" && child1_roles[3] == "casemate_gallery" &&
+                  child1_roles[4] == "ossuary_apse" && child1_roles[5] == "cistern_basin");
+
+            // Child precondition failure must fail cleanly and leave anchors unmodified
+            std::vector<MotifDefinition> tight_catalog = builtin_motif_catalog();
+            for (auto& m : tight_catalog) {
+                if (m.id == 107u) m.preconditions.min_gsi = 88;
+            }
+            const std::size_t anchors_before = anc.anchors.size();
+            GrammarSiteContext fail_ctx{};
+            fail_ctx.world_key = gwk;
+            fail_ctx.world_id = wid_a;
+            fail_ctx.chunk = ChunkCoord3D{40, 0, 0};
+            fail_ctx.origin_mm = Vec3Mm{640'000LL, 0LL, 0LL};
+            fail_ctx.rock_gsi = 70;
+            const auto child_fail =
+                expand_attributed_grammar(fail_ctx, CulturalProgramKind::MiningColony, tight_catalog, {}, anc, 1u, 1u);
+            CHECK(!child_fail.has_value() && anc.anchors.size() == anchors_before);
+
+            // Mandatory socket clearance failure must also reject atomically
+            std::vector<MotifDefinition> narrow_catalog = builtin_motif_catalog();
+            for (auto& m : narrow_catalog) {
+                if (m.id == 101u) m.sockets[0].width_mm = 700; // below Walk 900 mm & root min_clearance 1600 mm
+            }
+            CHECK(
+                !expand_attributed_grammar(fail_ctx, CulturalProgramKind::MiningColony, narrow_catalog, {}, anc, 1u, 1u)
+                     .has_value());
+            CHECK(anc.anchors.size() == anchors_before);
+
+            // Ventilation hard gate & DeliberateMaze explicit opt-in
+            fail_ctx.has_ventilation = false;
+            CHECK(!expand_attributed_grammar(fail_ctx, CulturalProgramKind::MiningColony, anc).has_value());
+            CHECK(!expand_attributed_grammar(fail_ctx, CulturalProgramKind::SubterraneanHold, anc).has_value());
+            fail_ctx.has_ventilation = true;
+            fail_ctx.allow_deliberate_maze = true;
+            fail_ctx.chunk = ChunkCoord3D{44, 0, 0};
+            fail_ctx.origin_mm = Vec3Mm{704'000LL, 0LL, 0LL};
+            const auto maze_gr = expand_attributed_grammar(fail_ctx, CulturalProgramKind::BurialCatacomb, anc);
+            CHECK(maze_gr.has_value() && maze_gr->deliberate_maze_tag && maze_gr->nodes[1].motif.motif_id == 118u);
+        }
+
+        // 4.29(b) 10.1-R2: Inverted bounds UB guards, multi-hop hard chain, Soft vs Hard locks & lexicographic
+        // soft objectives
+        {
+            const auto ub_var = solve_constraints({{1u, 50, 200, 100, 10, false, 1u, {}}}, {}, {}, {}, 1u, 1u);
+            CHECK(ub_var.outcome == SolveOutcome::Unsatisfiable);
+            const auto ub_hc = solve_constraints({{1u, 50, 0, 100, 10, false, 1u, {}}},
+                                                 {{1u, 1u, 1u, 1u, 80, 20, false}}, {}, {}, 1u, 1u);
+            CHECK(ub_hc.outcome == SolveOutcome::Unsatisfiable);
+
+            // 3-variable multi-hop hard chain with Hard LockChannel JSON object " { \"value\": 100 }"
+            world::LockChannel lk_ch{};
+            CHECK(lk_ch.add_lock(world::ConstraintLock{
+                StableId{10u, 1u}, StableId{50u, 1u}, world::LockStrength::Hard, "pin.v1", " { \"value\": 100 }", {}}));
+            CHECK(lk_ch.add_lock(world::ConstraintLock{
+                StableId{10u, 2u}, StableId{50u, 3u}, world::LockStrength::Soft, "pref.v3", "320", {}}));
+
+            std::vector<ConstraintVar> chain_vars = {
+                {1u, 0, 0, 1000, 10, false, 1u, StableId{50u, 1u}}, // Pinned to 100 via Hard JSON lock
+                {2u, 0, 0, 1000, 10, false, 1u, StableId{50u, 2u}},
+                {3u, 0, 0, 260, 10, false, 1u, StableId{50u, 3u}}, // Capped at 260 despite Soft lock wanting 320!
+            };
+            std::vector<HardConstraint> chain_hc = {
+                {1u, 2u, 1u, 2u, 100, 100, true},
+                {2u, 2u, 2u, 3u, 50, 150, false},
+            };
+            const auto chain_rep = solve_constraints(chain_vars, chain_hc, {}, lk_ch, 2u, 2u);
+            CHECK(chain_rep.outcome == SolveOutcome::Converged);
+            CHECK(chain_rep.solved_vars[0].value == 100 && chain_rep.solved_vars[1].value == 200 &&
+                  chain_rep.solved_vars[2].value == 260);
+
+            // Soft lock steers freely when compatible with hard bounds
+            std::vector<ConstraintVar> soft_free_vars = {
+                {1u, 100, 0, 1000, 10, true, 1u, StableId{50u, 1u}},
+                {2u, 200, 0, 1000, 10, true, 1u, StableId{50u, 2u}},
+                {3u, 250, 0, 500, 10, false, 1u, StableId{50u, 3u}},
+            };
+            const auto free_rep = solve_constraints(soft_free_vars, chain_hc, {}, lk_ch, 2u, 2u);
+            CHECK(free_rep.outcome == SolveOutcome::Converged && free_rep.solved_vars[2].value == 320);
+
+            // Quantized lexicographic dominance: high priority_class=5 holds 180 over low priority_class=1
+            std::vector<ConstraintVar> lex_vars = {{1u, 150, 0, 1000, 10, false, 1u, {}}};
+            std::vector<SoftObjective> lex_so = {
+                {2u, 1u, 1u, 900},
+                {1u, 5u, 1u, 180},
+            };
+            const auto lex_rep = solve_constraints(lex_vars, {}, lex_so, {}, 3u, 3u);
+            CHECK(lex_rep.outcome == SolveOutcome::Converged && lex_rep.solved_vars[0].value == 180);
+        }
+
+        // 4.29(c) 10.1-R3: Secondary tie-break sort tuple invariance & Part 4 barrier commit
+        {
+            const StableId ta{1u, 10u};
+            const StableId tb{1u, 20u};
+            std::vector<ConstraintVar> vars = {{1u, 50, 0, 100, 10, false, 1u, ta}};
+            std::vector<HardConstraint> hc_a = {
+                {1u, 2u, 1u, 1u, 40, 80, false, 1u, ta, 100u, 1u},
+                {1u, 2u, 1u, 1u, 50, 60, false, 2u, tb, 200u, 2u},
+            };
+            std::vector<HardConstraint> hc_b = {hc_a[1], hc_a[0]};
+            auto ra = solve_constraints(vars, hc_a, {}, {}, 1u, 1u);
+            auto rb = solve_constraints(vars, hc_b, {}, {}, 1u, 1u);
+            CHECK(ra.outcome == SolveOutcome::Converged && rb.outcome == SolveOutcome::Converged);
+            CHECK(ra.final_state_digest == rb.final_state_digest && ra.solved_vars[0].value == rb.solved_vars[0].value);
+
+            world::World barrier_w = world::World::create(seed128_from_u64(42902ull, 1ull), config::RuleStack{});
+            CHECK(commit_constraint_proposals(ra, barrier_w, false) && ra.barrier_committed &&
+                  barrier_w.H.locks.size() == 1u);
+            auto rc = solve_constraints({{1u, 60, 0, 100, 10, false, 1u, tb}}, hc_a, {}, {}, 1u, 1u);
+            CHECK(commit_constraint_proposals(rc, barrier_w, false) && barrier_w.H.locks.size() == 2u);
+        }
+
+        // 4.29(d) 10.1-R4: All 6 HistoricalMotifEvents mutate sockets/recipe/M/Dcal preserving MotifId & ReservationId
+        {
+            const auto& cat = builtin_motif_catalog();
+            const MotifDefinition& def = cat[0];
+            world::World mw = world::World::create(seed128_from_u64(42903ull, 1ull), config::RuleStack{});
+            const ChunkCoord3D mc{2, -1, 3};
+            MotifInstance mi{};
+            mi.instance_id = StableId{42u, 1u};
+            mi.motif_id = def.id;
+            mi.reservation_id = 987654321ull;
+            mi.effective_recipe_id = def.geometry_recipe_id;
+
+            CHECK(apply_historical_motif_event(mi, def, HistoricalMotifEvent::Fire, 10u, &mw, mc));
+            CHECK(mi.soot_deposit_u16 >= 40'960u && mw.M.chunks[mc].soot_u16 >= 40'960u);
+            CHECK(apply_historical_motif_event(mi, def, HistoricalMotifEvent::RoofCollapse, 20u, &mw, mc));
+            CHECK(mi.sockets.size() == 2u && !mi.sockets[0].blocked && mi.sockets[1].blocked &&
+                  mi.sockets[1].effective_capability_mask == 0u);
+            CHECK(apply_historical_motif_event(mi, def, HistoricalMotifEvent::Flood, 30u, &mw, mc));
+            CHECK(apply_historical_motif_event(mi, def, HistoricalMotifEvent::Freeze, 40u, &mw, mc));
+            CHECK(apply_historical_motif_event(mi, def, HistoricalMotifEvent::Abandonment, 50u, &mw, mc));
+            CHECK(apply_historical_motif_event(mi, def, HistoricalMotifEvent::SettlementGrowth, 60u, &mw, mc));
+            CHECK(mi.motif_id == def.id && mi.reservation_id == 987654321ull && mi.provenance_epoch == 60u &&
+                  mi.effective_recipe_id != def.geometry_recipe_id && !mw.Dcal.sdf_edits[mc].empty() &&
+                  mw.Dcal.shoring_posts.empty());
+        }
+
+        // 4.29(e) 10.1-R5: max_global_count == 1 (WorldId, ReservationId) uniqueness across chunks & WLD5 reload
+        {
+            const Seed128 uniq_seed = seed128_from_u64(42904ull, 5ull);
+            world::World uw = world::World::create(uniq_seed, config::RuleStack{});
+            GrammarSiteContext uctx{};
+            uctx.world_key = uw.Omega.world_key;
+            uctx.world_id = uw.Omega.world_id;
+            uctx.chunk = ChunkCoord3D{10, -1, 10};
+            uctx.origin_mm = Vec3Mm{327'680LL, -32'768LL, 327'680LL};
+            uctx.rock_gsi = 70;
+            uctx.water_state = 0x02u;
+            uctx.tech_tier = 3u;
+
+            const auto u1 = expand_attributed_grammar(uctx, CulturalProgramKind::SunkenSanctuary, uw.A);
+            CHECK(u1.has_value() && is_unique_motif_reserved(uw.A, uw.Omega.world_id, 103u));
+
+            // Second SunkenSanctuary in DIFFERENT chunk of SAME WorldId must fail without leaking anchors
+            const std::size_t anc_before_dup = uw.A.anchors.size();
+            uctx.chunk = ChunkCoord3D{18, -1, 18};
+            uctx.origin_mm = Vec3Mm{589'824LL, -32'768LL, 589'824LL};
+            const auto u2 = expand_attributed_grammar(uctx, CulturalProgramKind::SunkenSanctuary, uw.A);
+            CHECK(!u2.has_value() && uw.A.anchors.size() == anc_before_dup);
+
+            // Persist & reload WLD5 snapshot: reloaded world preserves unique reservation for same WorldId
+            const auto tmp_dir = std::filesystem::temp_directory_path() / "islwe_pr40_unique_motif_test";
+            std::filesystem::create_directories(tmp_dir);
+            const auto save_path = tmp_dir / "uniq_motif.islwe";
+            std::error_code ec;
+            std::filesystem::remove(save_path, ec);
+            {
+                auto sc = persistence::SaveContainer::create_new(save_path, uw.Omega.world_id, uniq_seed);
+                CHECK(sc.has_value() && sc->save_world_snapshot(uw, false).has_value());
+            }
+            const auto sc_load = persistence::SaveContainer::open_existing(save_path);
+            CHECK(sc_load.has_value());
+            const auto uw_reloaded = sc_load->load_world_snapshot();
+            CHECK(uw_reloaded.has_value() && is_unique_motif_reserved(uw_reloaded->A, uw.Omega.world_id, 103u));
+            world::SpatialAnchorChannel reloaded_a = uw_reloaded->A;
+            CHECK(!expand_attributed_grammar(uctx, CulturalProgramKind::SunkenSanctuary, reloaded_a).has_value());
+
+            // Different WorldId succeeds cleanly even on cloned anchor set
+            uctx.world_id = wid_b;
+            CHECK(expand_attributed_grammar(uctx, CulturalProgramKind::SunkenSanctuary, reloaded_a).has_value());
+            std::filesystem::remove_all(tmp_dir, ec);
+        }
+
+        // 4.29(f) Runtime InfiniteWorldStreamer::ensure_plan & simulation::run_world_genesis reachability
+        {
+            world::World gw = world::World::create(seed128_from_u64(42905ull, 3ull), config::RuleStack{});
+            simulation::run_world_genesis(gw, 120u);
+            bool saw_grammar_anchor = false;
+            bool saw_solver_lock = false;
+            for (const auto& a : gw.A.anchors) {
+                if (a.kind.rfind("grammar:", 0) == 0u) {
+                    saw_grammar_anchor = true;
+                    break;
+                }
+            }
+            for (const auto& lk : gw.H.locks) {
+                if (lk.fact_key == "constraint_solver_var") {
+                    saw_solver_lock = true;
+                    break;
+                }
+            }
+            CHECK(saw_grammar_anchor && saw_solver_lock && gw.Dcal.shoring_posts.empty());
+
+            runtime::InfiniteWorldStreamer streamer(seed128_from_u64(42905ull, 3ull), 0u);
+            bool saw_runtime_grammar = false;
+            const auto cp0 = streamer.ensure_plan(0, 0, 0);
+            if (cp0 && cp0->has_grammar_expansion) {
+                CHECK(cp0->grammar_plan.nodes.size() == 4u && cp0->grammar_plan.edges.size() == 3u &&
+                      cp0->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
+                      cp0->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
+                saw_runtime_grammar = true;
+            }
+            for (std::int64_t cz = -6; cz <= 6 && !saw_runtime_grammar; ++cz) {
+                for (std::int64_t cx = -6; cx <= 6 && !saw_runtime_grammar; ++cx) {
+                    const auto cp = streamer.ensure_plan(cx, -1, cz);
+                    if (cp && cp->has_grammar_expansion) {
+                        CHECK(cp->grammar_plan.nodes.size() == 4u && cp->grammar_plan.edges.size() == 3u &&
+                              cp->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
+                              cp->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
+                        saw_runtime_grammar = true;
+                    }
+                }
+            }
+            CHECK(saw_runtime_grammar);
+        }
+    }
 }
 
 } // namespace islwe::tests

@@ -545,6 +545,64 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         plan->has_mine_plan = !plan->mine_plan.blocks.empty();
     }
 
+    if (plan->archetype == ChunkArchetype::AncientDungeon || plan->archetype == ChunkArchetype::DelverMine ||
+        plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        using namespace generation::constructed;
+        GrammarSiteContext gsite{};
+        gsite.world_key = world_key_;
+        gsite.world_id = derive_stable_id(world_key_, "ISLWE/WORLD", {}, 0u);
+        gsite.chunk = ChunkCoord3D{gcx, gcy, gcz};
+        gsite.origin_mm =
+            Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 16'000LL, gcz * kChunkExtentMm + 16'384LL};
+        gsite.culture = plan->has_settlement ? plan->settlement.culture : world::CultureId::Delver;
+        gsite.depth_regime =
+            static_cast<generation::geology::DepthRegime>(std::clamp<int>(static_cast<int>(plan->geo.regime), 0, 5));
+        gsite.rock_id = static_cast<std::uint8_t>(std::clamp<std::int32_t>(plan->geo.rock_id, 1, 12));
+        gsite.rock_gsi = std::clamp<std::int32_t>(plan->geo.effective_gsi, 15, 90);
+        gsite.slope_q16 = 12'000;
+        gsite.water_state = plan->has_water ? 0x02u : 0x01u;
+        gsite.has_ventilation = true;
+        gsite.tech_tier = 3u;
+        gsite.epoch = 1u;
+
+        CulturalProgramKind prog = CulturalProgramKind::MiningColony;
+        if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+            prog = CulturalProgramKind::SubterraneanHold;
+        } else if (plan->archetype == ChunkArchetype::AncientDungeon) {
+            prog = (plan->geo.effective_gsi >= 55) ? CulturalProgramKind::WardenFortress
+                                                   : CulturalProgramKind::BurialCatacomb;
+        }
+        world::SpatialAnchorChannel local_grammar_anchors{};
+        world::LockChannel empty_locks{};
+        auto gr = expand_attributed_grammar(gsite, prog, builtin_motif_catalog(), empty_locks, local_grammar_anchors,
+                                            gsite.epoch, gsite.epoch, SolveBudget{});
+        if (gr.has_value() && !gr->nodes.empty()) {
+            const auto& catalog = builtin_motif_catalog();
+            const MotifDefinition* root_def = &catalog[0];
+            for (const auto& def : catalog) {
+                if (def.id == gr->nodes[0].motif.motif_id) {
+                    root_def = &def;
+                    break;
+                }
+            }
+            HistoricalMotifEvent hev = HistoricalMotifEvent::Abandonment;
+            if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+                hev = HistoricalMotifEvent::SettlementGrowth;
+            } else if (plan->archetype == ChunkArchetype::AncientDungeon && plan->has_water) {
+                hev = HistoricalMotifEvent::Flood;
+            } else if (plan->archetype == ChunkArchetype::DelverMine && plan->mine_plan.abandoned) {
+                hev = HistoricalMotifEvent::RoofCollapse;
+            }
+            (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, hev, gsite.epoch + 1u, nullptr,
+                                               gsite.chunk);
+            plan->has_grammar_expansion = true;
+            plan->constraint_outcome = gr->constraint_report.outcome;
+            plan->grammar_plan = std::move(*gr);
+        } else if (!gr.has_value()) {
+            plan->constraint_outcome = SolveOutcome::Unsatisfiable;
+        }
+    }
+
     // (csg_graph is constructed below after secret vault & shaft placement so room carvings preserve the 0.85 m secret
     // wall.)
     plan->gas_hazard = (plan->archetype != ChunkArchetype::SubterraneanSettlement) &&
@@ -1773,6 +1831,14 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     dst_m.soot_u16 = std::max(dst_m.soot_u16, base_soot);
     dst_m.oxidation_u16 = std::max(dst_m.oxidation_u16, base_oxid);
     dst_m.flowstone_sheen_u16 = std::max(dst_m.flowstone_sheen_u16, base_flow);
+    if (plan->has_grammar_expansion && !plan->grammar_plan.nodes.empty()) {
+        const auto& gm = plan->grammar_plan.nodes[0].motif;
+        dst_m.wetness_u16 = std::max(dst_m.wetness_u16, gm.wetness_deposit_u16);
+        dst_m.soot_u16 = std::max(dst_m.soot_u16, gm.soot_deposit_u16);
+        dst_m.oxidation_u16 = std::max(dst_m.oxidation_u16, gm.corrosion_deposit_u16);
+        dst_m.flowstone_sheen_u16 =
+            std::max<std::uint16_t>(dst_m.flowstone_sheen_u16, static_cast<std::uint16_t>(gm.overgrowth_u16 / 2u));
+    }
 
     // 6. Psi — Sabine Cavern Acoustics (preserve transient impulse/drip fields when already populated)
     auto& dst_psi = w.Psi.chunks[c];
