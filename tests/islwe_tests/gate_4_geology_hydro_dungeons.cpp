@@ -3811,6 +3811,30 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             };
             const auto res_hl = speleogenesis::resolve_nway_encounters(wk, hl_pair, env_62, prof2, 128, 0, 8u);
             CHECK(!res_hl.converged);
+
+            // All 6 ALG-ENCOUNTER-NWAY-v3 tie-break keys:
+            // (hard_lock DESC, hydro_committed DESC, res_priority DESC, history_age ASC, feature_id ASC, ordinal ASC)
+            auto check_tie_winner = [&](speleogenesis::PassageFeature3D loser_first,
+                                        speleogenesis::PassageFeature3D winner_second) {
+                const auto tr =
+                    speleogenesis::resolve_nway_encounters(wk, {loser_first, winner_second}, env_62, prof2, 128, 0, 8u);
+                CHECK(tr.resolved_features.size() == 2u &&
+                      tr.resolved_features[0].feature_id == winner_second.feature_id &&
+                      tr.resolved_features[0].local_ordinal == winner_second.local_ordinal);
+            };
+            using PF = speleogenesis::PassageFeature3D;
+            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, true, 9u, 1u},
+                             PF{2u, 1u, {}, {}, 2'000, true, false, 1u, 99u});
+            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, false, 9u, 1u},
+                             PF{2u, 1u, {}, {}, 2'000, false, true, 1u, 99u});
+            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, false, 4u, 1u},
+                             PF{2u, 1u, {}, {}, 2'000, false, false, 7u, 99u});
+            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, false, 4u, 50u},
+                             PF{2u, 1u, {}, {}, 2'000, false, false, 4u, 10u});
+            check_tie_winner(PF{20u, 0u, {}, {}, 2'000, false, false, 4u, 10u},
+                             PF{10u, 9u, {}, {}, 2'000, false, false, 4u, 10u});
+            check_tie_winner(PF{10u, 2u, {}, {}, 2'000, false, false, 4u, 10u},
+                             PF{10u, 1u, {}, {}, 2'000, false, false, 4u, 10u});
         }
 
         // (b) 6.2-R2 & 6.2-R8: VerticalMorphologyProfile bounds, clamping & unsatisfiable rejection
