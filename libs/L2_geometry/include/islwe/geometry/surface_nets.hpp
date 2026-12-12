@@ -1,6 +1,7 @@
 #pragma once
 
 #include "islwe/core/spatial.hpp"
+#include "islwe/math/fixed_point.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -158,7 +159,7 @@ template <bool HasEval = true, class EvalFn>
                           static_cast<double>(eval_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y - h_mm, out.pos_mm.z}));
         const double gz = static_cast<double>(eval_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z + h_mm})) -
                           static_cast<double>(eval_fn(Vec3Mm{out.pos_mm.x, out.pos_mm.y, out.pos_mm.z - h_mm}));
-        const double len = std::sqrt(gx * gx + gy * gy + gz * gz);
+        const double len = math::fast_sqrt_d(gx * gx + gy * gy + gz * gz);
         if (len > 1e-12) {
             out.nx = gx / len;
             out.ny = gy / len;

@@ -68,7 +68,7 @@ inline Vec3f cross3(Vec3f a, Vec3f b) noexcept {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
 inline float len3(Vec3f a) noexcept {
-    return std::sqrt(dot3(a, a));
+    return math::fast_sqrt_f(dot3(a, a));
 }
 inline Vec3f norm3(Vec3f a) noexcept {
     const float l = len3(a);
@@ -116,19 +116,21 @@ inline void jacobi_sym3_12(double a[3][3], double v[3][3]) noexcept {
     v[2][2] = 1.0;
 
     for (int sweep = 0; sweep < 12; ++sweep) {
-        if (std::fabs(a[0][1]) <= 1e-30 && std::fabs(a[0][2]) <= 1e-30 && std::fabs(a[1][2]) <= 1e-30) break;
+        if (math::fast_fabs_d(a[0][1]) <= 1e-30 && math::fast_fabs_d(a[0][2]) <= 1e-30 &&
+            math::fast_fabs_d(a[1][2]) <= 1e-30)
+            break;
         constexpr int kPairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
         for (int pi = 0; pi < 3; ++pi) {
             const int p = kPairs[pi][0];
             const int q = kPairs[pi][1];
             const double apq = a[p][q];
-            if (std::fabs(apq) <= 1e-30) continue;
+            if (math::fast_fabs_d(apq) <= 1e-30) continue;
 
             const double tau = (a[q][q] - a[p][p]) / (2.0 * apq);
-            const double abs_tau = std::fabs(tau);
-            const double t = (tau >= 0.0) ? (1.0 / (abs_tau + std::sqrt(1.0 + tau * tau)))
-                                          : (-1.0 / (abs_tau + std::sqrt(1.0 + tau * tau)));
-            const double c = 1.0 / std::sqrt(1.0 + t * t);
+            const double abs_tau = math::fast_fabs_d(tau);
+            const double t = (tau >= 0.0) ? (1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)))
+                                          : (-1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)));
+            const double c = 1.0 / math::fast_sqrt_d(1.0 + t * t);
             const double s = t * c;
             const double tau_rot = s / (1.0 + c);
 
@@ -164,12 +166,12 @@ inline void solve_sym2_truncated(double m00, double m01, double m11, double rhs0
     double d1 = m11;
     double c = 1.0;
     double s = 0.0;
-    if (std::fabs(m01) > 1e-30) {
+    if (math::fast_fabs_d(m01) > 1e-30) {
         const double tau = (m11 - m00) / (2.0 * m01);
-        const double abs_tau = std::fabs(tau);
-        const double t = (tau >= 0.0) ? (1.0 / (abs_tau + std::sqrt(1.0 + tau * tau)))
-                                      : (-1.0 / (abs_tau + std::sqrt(1.0 + tau * tau)));
-        c = 1.0 / std::sqrt(1.0 + t * t);
+        const double abs_tau = math::fast_fabs_d(tau);
+        const double t = (tau >= 0.0) ? (1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)))
+                                      : (-1.0 / (abs_tau + math::fast_sqrt_d(1.0 + tau * tau)));
+        c = 1.0 / math::fast_sqrt_d(1.0 + t * t);
         s = t * c;
         d0 = m00 - t * m01;
         d1 = m11 + t * m01;
@@ -372,10 +374,9 @@ QefSolveResult solve_qef_jacobi_12_core(Vec3Mm cell_origin_mm, std::int64_t safe
 
     const double y_final[3]{best_x[0] - mx, best_x[1] - my, best_x[2] - mz};
     res.residual = std::max(0.0, eval_qef_rel(y_final));
-    res.local_mm = Vec3Mm{
-        std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(best_x[0] * 1000.0)), margin_mm, max_rel_mm),
-        std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(best_x[1] * 1000.0)), margin_mm, max_rel_mm),
-        std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(best_x[2] * 1000.0)), margin_mm, max_rel_mm)};
+    res.local_mm = Vec3Mm{std::clamp<std::int64_t>(math::fast_llround_i64(best_x[0] * 1000.0), margin_mm, max_rel_mm),
+                          std::clamp<std::int64_t>(math::fast_llround_i64(best_x[1] * 1000.0), margin_mm, max_rel_mm),
+                          std::clamp<std::int64_t>(math::fast_llround_i64(best_x[2] * 1000.0), margin_mm, max_rel_mm)};
     return res;
 }
 
@@ -635,6 +636,43 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
 
     auto grad_grid_rel = [&](int bx, int by, int bz, float rx, float ry, float rz) noexcept -> Vec3f {
         constexpr float h = 0.45f;
+        if (bx >= 1 && bx <= C - 3 && by >= 1 && by <= C - 3 && bz >= 1 && bz <= C - 3 && rx >= 0.0f && rx < 1.0f &&
+            ry >= 0.0f && ry < 1.0f && rz >= 0.0f && rz < 1.0f) {
+            auto interp_cell = [&](int ix, int iy, int iz, float fx, float fy, float fz) noexcept -> float {
+                const float* const p = c_ptr + static_cast<std::size_t>(ix) + static_cast<std::size_t>(iy) * stride_y +
+                                       static_cast<std::size_t>(iz) * stride_z;
+                const float c00 = p[0] + (p[1] - p[0]) * fx;
+                const float c10 = p[stride_y] + (p[stride_y + 1] - p[stride_y]) * fx;
+                const float c01 = p[stride_z] + (p[stride_z + 1] - p[stride_z]) * fx;
+                const float c11 = p[stride_z + stride_y] + (p[stride_z + stride_y + 1] - p[stride_z + stride_y]) * fx;
+                const float c0 = c00 + (c10 - c00) * fy;
+                const float c1 = c01 + (c11 - c01) * fy;
+                return c0 + (c1 - c0) * fz;
+            };
+            auto shift1 = [](int b, float r, float delta, int& oi, float& of) noexcept {
+                float nr = r + delta;
+                if (nr < 0.0f) {
+                    --b;
+                    nr += 1.0f;
+                } else if (nr >= 1.0f) {
+                    ++b;
+                    nr -= 1.0f;
+                }
+                oi = b;
+                of = nr;
+            };
+            int ix_p = bx, ix_m = bx, iy_p = by, iy_m = by, iz_p = bz, iz_m = bz;
+            float fx_p = rx, fx_m = rx, fy_p = ry, fy_m = ry, fz_p = rz, fz_m = rz;
+            shift1(bx, rx, +h, ix_p, fx_p);
+            shift1(bx, rx, -h, ix_m, fx_m);
+            shift1(by, ry, +h, iy_p, fy_p);
+            shift1(by, ry, -h, iy_m, fy_m);
+            shift1(bz, rz, +h, iz_p, fz_p);
+            shift1(bz, rz, -h, iz_m, fz_m);
+            return Vec3f{interp_cell(ix_p, by, bz, fx_p, ry, rz) - interp_cell(ix_m, by, bz, fx_m, ry, rz),
+                         interp_cell(bx, iy_p, bz, rx, fy_p, rz) - interp_cell(bx, iy_m, bz, rx, fy_m, rz),
+                         interp_cell(bx, by, iz_p, rx, ry, fz_p) - interp_cell(bx, by, iz_m, rx, ry, fz_m)};
+        }
         return Vec3f{sample_grid_rel(bx, by, bz, rx + h, ry, rz) - sample_grid_rel(bx, by, bz, rx - h, ry, rz),
                      sample_grid_rel(bx, by, bz, rx, ry + h, rz) - sample_grid_rel(bx, by, bz, rx, ry - h, rz),
                      sample_grid_rel(bx, by, bz, rx, ry, rz + h) - sample_grid_rel(bx, by, bz, rx, ry, rz - h)};
@@ -848,13 +886,10 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                         }
                         const double inv_c = 1.0 / static_cast<double>(c_cnt);
                         const std::int64_t max_rel = std::max<std::int64_t>(2LL, delta_mm - 2LL);
-                        v_rel_mm = Vec3Mm{
-                            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(mx * inv_c * 1000.0)), 2LL,
-                                                     max_rel),
-                            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(my * inv_c * 1000.0)), 2LL,
-                                                     max_rel),
-                            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(mz * inv_c * 1000.0)), 2LL,
-                                                     max_rel)};
+                        v_rel_mm =
+                            Vec3Mm{std::clamp<std::int64_t>(math::fast_llround_i64(mx * inv_c * 1000.0), 2LL, max_rel),
+                                   std::clamp<std::int64_t>(math::fast_llround_i64(my * inv_c * 1000.0), 2LL, max_rel),
+                                   std::clamp<std::int64_t>(math::fast_llround_i64(mz * inv_c * 1000.0), 2LL, max_rel)};
                     } else {
                         const QefSolveResult qef = solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, comp_ptrs,
                                                                             static_cast<std::size_t>(c_cnt));
@@ -887,7 +922,8 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     }
 
                     // Fast grid-interpolated hemispherical SDF ambient occlusion in [0.18, 1.0]
-                    const Vec3f ref_up = (std::fabs(nrm.y) < 0.9f) ? Vec3f{0.0f, 1.0f, 0.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+                    const Vec3f ref_up =
+                        (math::fast_fabs_f(nrm.y) < 0.9f) ? Vec3f{0.0f, 1.0f, 0.0f} : Vec3f{1.0f, 0.0f, 0.0f};
                     const Vec3f t1 = norm3(cross3(nrm, ref_up));
                     const Vec3f t2 = norm3(cross3(nrm, t1));
                     const Vec3f rays[4] = {
@@ -1001,7 +1037,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                              static_cast<float>(cr.pos_mm.z - cell_origin_mm.z) * 0.001f};
             }
             const float denom = d0 - d1;
-            const float t = (std::fabs(denom) > 1e-7f) ? std::clamp(d0 / denom, 0.0f, 1.0f) : 0.5f;
+            const float t = (math::fast_fabs_f(denom) > 1e-7f) ? std::clamp(d0 / denom, 0.0f, 1.0f) : 0.5f;
             return Vec3f{(static_cast<float>(kCornerOff[c0][0]) +
                           static_cast<float>(kCornerOff[c1][0] - kCornerOff[c0][0]) * t) *
                              delta_m,
@@ -1017,8 +1053,8 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
             const std::int64_t max_rel_mm = delta_mm - 2LL;
             const auto clamp_or_zero = [&](float meters, bool is_normal_axis) -> std::int64_t {
                 if (is_normal_axis) return 0LL;
-                return std::clamp<std::int64_t>(
-                    static_cast<std::int64_t>(std::llround(static_cast<double>(meters) * 1000.0)), 2LL, max_rel_mm);
+                return std::clamp<std::int64_t>(math::fast_llround_i64(static_cast<double>(meters) * 1000.0), 2LL,
+                                                max_rel_mm);
             };
             const Vec3Mm v_rel_mm{clamp_or_zero(p_rel.x, cf.axis == 0), clamp_or_zero(p_rel.y, cf.axis == 1),
                                   clamp_or_zero(p_rel.z, cf.axis == 2)};
@@ -1119,11 +1155,11 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
         const bool ok13 = (qn_len2 <= 1e-18) || (dot3d(n13a, qn) >= 0.0 && dot3d(n13b, qn) >= 0.0);
         if (ok02 != ok13) {
             split_02 = ok02;
-        } else if (std::fabs(d02 - d13) < 0.05f) {
+        } else if (math::fast_fabs_f(d02 - d13) < 0.05f) {
             auto to_mm = [](const SurfaceNetVertex& v) noexcept -> Vec3Mm {
-                return Vec3Mm{static_cast<std::int64_t>(std::llround(static_cast<double>(v.x) * 1000.0)),
-                              static_cast<std::int64_t>(std::llround(static_cast<double>(v.y) * 1000.0)),
-                              static_cast<std::int64_t>(std::llround(static_cast<double>(v.z) * 1000.0))};
+                return Vec3Mm{math::fast_llround_i64(static_cast<double>(v.x) * 1000.0),
+                              math::fast_llround_i64(static_cast<double>(v.y) * 1000.0),
+                              math::fast_llround_i64(static_cast<double>(v.z) * 1000.0)};
             };
             split_02 = (math::orient3d_mm(to_mm(v0), to_mm(v1), to_mm(v2), to_mm(v3)) >= 0);
         }
