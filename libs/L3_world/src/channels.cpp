@@ -988,6 +988,7 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, sp.principal_stress_s1_q16);
         append_i32_le(buf, sp.principal_stress_s3_q16);
         append_i32_le(buf, sp.principal_stress_azimuth_q16);
+        append_i32_le(buf, sp.column_support_mm);
     }
     append_u64_le(buf, Rho.fires.size());
     for (const auto& fi : Rho.fires) {

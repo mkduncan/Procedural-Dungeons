@@ -2441,8 +2441,8 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         if (col_support_mm > 0) {
             for (auto& sp : w.Rho.spans) {
                 if (sp.chunk == cmd.chunk) {
-                    sp.shoring_support_mm = std::min<std::int32_t>(std::max(0, sp.span_mm - 500),
-                                                                   std::max(sp.shoring_support_mm, col_support_mm));
+                    sp.column_support_mm = std::min<std::int32_t>(std::max(0, sp.span_mm - 500),
+                                                                  std::max(sp.column_support_mm, col_support_mm));
                     sp.safety_factor_q16 = structure::compute_hoek_brown_sf_q16(sp);
                     break;
                 }

@@ -590,12 +590,18 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                     record_template_instance(kTplCrystal, &out.template_mask);
                 }
             }
-            const auto& tpl_sel = subject_templates_[kTplSeleniteBeam];
-            append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, cx_l - 3.2f,
-                                        loc_fl - 0.1f, cz_l - 1.8f, 0.55f, 0.18f, 1.25f, 0.92f, 0.96f, 1.18f);
-            append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, cx_l + 3.0f,
-                                        loc_fl - 0.1f, cz_l + 2.2f, -0.48f, -0.16f, 1.15f, 0.88f, 0.94f, 1.15f);
-            record_template_instance(kTplSeleniteBeam, &out.template_mask);
+            const bool has_causal_selenite =
+                std::any_of(self_plan->speleothems.begin(), self_plan->speleothems.end(), [](const auto& sp) noexcept {
+                    return sp.kind == generation::speleogenesis::SpeleothemClass::SeleniteMegacrystal;
+                });
+            if (!has_causal_selenite) {
+                const auto& tpl_sel = subject_templates_[kTplSeleniteBeam];
+                append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, cx_l - 3.2f,
+                                            loc_fl - 0.1f, cz_l - 1.8f, 0.55f, 0.18f, 1.25f, 0.92f, 0.96f, 1.18f);
+                append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, cx_l + 3.0f,
+                                            loc_fl - 0.1f, cz_l + 2.2f, -0.48f, -0.16f, 1.15f, 0.88f, 0.94f, 1.15f);
+                record_template_instance(kTplSeleniteBeam, &out.template_mask);
+            }
 
             const auto& tpl_bas = subject_templates_[kTplBasalt];
             append_transformed_template(out.vertices, out.indices, tpl_bas.verts, tpl_bas.indices, cx_l + 4.4f, loc_fl,
@@ -642,85 +648,89 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
 
         if (self_plan->archetype != ChunkArchetype::AncientDungeon &&
             self_plan->archetype != ChunkArchetype::SubterraneanSettlement) {
-            // Eight-Class Grounded Speleothems via generate_speleothems with verified solid overburden (§6.3, AP3-D5)
-            auto sdf_mm_fn = [&](Vec3Mm g_mm) -> std::int64_t {
-                return static_cast<std::int64_t>(std::llround(static_cast<double>(field_fn(g_mm)) * 1000.0));
-            };
-            const auto speleos = generation::speleogenesis::generate_speleothems(world_key_, self_c, origin_mm,
-                                                                                 self_plan->cave, sdf_mm_fn);
-            for (const auto& sp : speleos) {
+            // Large speleothem classes are meshed directly via D_world <- min(D_world, D_spel) Surface Nets;
+            // only fine sub-voxel detail classes emit closed-manifold detail geometry here (zero duplicate props,
+            // §6.3).
+            for (const auto& sp : self_plan->speleothems) {
                 const float lx = static_cast<float>(sp.anchor_mm.x - origin_mm.x) * 0.001f;
                 const float lz = static_cast<float>(sp.anchor_mm.z - origin_mm.z) * 0.001f;
                 if (near_drop_shaft(lx, lz, 1.4f)) continue;
                 const float anchor_ly = static_cast<float>(sp.anchor_mm.y - origin_mm.y) * 0.001f;
-                const float tip_ly = static_cast<float>(sp.tip_mm.y - origin_mm.y) * 0.001f;
                 const float rad_m = static_cast<float>(sp.base_radius_mm) * 0.001f;
 
                 switch (sp.kind) {
-                case generation::speleogenesis::SpeleothemClass::Stalactite: {
-                    const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                    const float slen = std::clamp(ceil_ly - tip_ly, 0.75f, 2.8f);
-                    append_stalactite(out.vertices, out.indices, lx, ceil_ly, lz, slen, rad_m,
-                                      self_plan->rock_r * 1.06f, self_plan->rock_g * 1.04f, self_plan->rock_b * 0.98f,
-                                      lod);
+                case generation::speleogenesis::SpeleothemClass::Stalactite:
                     if (sp.emits_drips) ++out.stalactite_drip_tips;
                     break;
-                }
-                case generation::speleogenesis::SpeleothemClass::Stalagmite: {
-                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                    const float sh = std::clamp(tip_ly - fl_ly, 0.70f, 2.8f);
-                    append_stalagmite(out.vertices, out.indices, lx, fl_ly, lz, sh, rad_m, self_plan->rock_r * 1.04f,
-                                      self_plan->rock_g * 1.00f, self_plan->rock_b * 0.94f, lod);
+                case generation::speleogenesis::SpeleothemClass::Stalagmite:
+                case generation::speleogenesis::SpeleothemClass::FlowstoneCascade:
                     break;
-                }
-                case generation::speleogenesis::SpeleothemClass::CalciteColumn: {
-                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                    const float cl_ly = tip_ly - 1.45f;
-                    append_fluted_column(out.vertices, out.indices, lx, fl_ly - 0.65f, cl_ly + 1.45f, lz,
-                                         self_plan->rock_r * 1.08f, self_plan->rock_g * 1.06f, self_plan->rock_b, lod);
+                case generation::speleogenesis::SpeleothemClass::CalciteColumn:
                     out.calcite_column_support_mm = std::max(out.calcite_column_support_mm, sp.structural_support_mm);
                     break;
-                }
-                case generation::speleogenesis::SpeleothemClass::CeilingDrapery: {
-                    if (lod == 0) {
-                        const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                        append_ceiling_drapery(out.vertices, out.indices, lx, ceil_ly, lz, 0.45f, 1.65f, 2.2f,
-                                               self_plan->rock_r * 1.15f, self_plan->rock_g * 1.12f,
-                                               self_plan->rock_b * 1.05f);
+                case generation::speleogenesis::SpeleothemClass::RimstoneDam: {
+                    if (sp.impounds_rimstone_pool && lod == 0u) {
+                        const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                        const float pw = std::clamp(rad_m * 0.72f, 0.35f, 0.85f);
+                        const float py = fl_ly + 0.14f;
+                        const float w_tag = 200.0f;
+                        const auto wb = static_cast<std::uint32_t>(out.water_vertices.size());
+                        out.water_vertices.push_back(
+                            {lx - pw, py, lz - pw, 0.0f, 1.0f, 0.0f, w_tag, 0.95f, 0.14f, 0.42f, 0.48f, 0.06f});
+                        out.water_vertices.push_back(
+                            {lx + pw, py, lz - pw, 0.0f, 1.0f, 0.0f, w_tag, 0.95f, 0.14f, 0.42f, 0.48f, 0.06f});
+                        out.water_vertices.push_back(
+                            {lx + pw, py, lz + pw, 0.0f, 1.0f, 0.0f, w_tag, 0.95f, 0.14f, 0.42f, 0.48f, 0.06f});
+                        out.water_vertices.push_back(
+                            {lx - pw, py, lz + pw, 0.0f, 1.0f, 0.0f, w_tag, 0.95f, 0.14f, 0.42f, 0.48f, 0.06f});
+                        out.water_indices.push_back(wb + 0);
+                        out.water_indices.push_back(wb + 1);
+                        out.water_indices.push_back(wb + 2);
+                        out.water_indices.push_back(wb + 0);
+                        out.water_indices.push_back(wb + 2);
+                        out.water_indices.push_back(wb + 3);
                     }
                     break;
                 }
-                case generation::speleogenesis::SpeleothemClass::FlowstoneCascade: {
-                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                    append_flowstone_cascade(out.vertices, out.indices, lx, fl_ly, lz, rad_m, 2.2f,
-                                             self_plan->rock_r * 1.05f, self_plan->rock_g * 1.02f,
-                                             self_plan->rock_b * 0.98f, lod);
-                    break;
-                }
-                case generation::speleogenesis::SpeleothemClass::RimstoneDam: {
-                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                    append_rimstone_dam(out.vertices, out.indices, lx, fl_ly, lz, rad_m, self_plan->rock_r * 1.06f,
-                                        self_plan->rock_g * 1.03f, self_plan->rock_b * 0.96f, lod);
+                case generation::speleogenesis::SpeleothemClass::CeilingDrapery: {
+                    if (lod == 0u) {
+                        const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
+                        const float nx_c = static_cast<float>(sp.surface_normal_q16.x) * (1.0f / 65536.0f);
+                        const float nz_c = static_cast<float>(sp.surface_normal_q16.z) * (1.0f / 65536.0f);
+                        const float yaw = det_atan2_f(nz_c, nx_c);
+                        append_ceiling_drapery(out.vertices, out.indices, lx, ceil_ly, lz, yaw, 1.55f, 2.0f,
+                                               self_plan->rock_r * 1.15f, self_plan->rock_g * 1.12f,
+                                               self_plan->rock_b * 1.05f, lod);
+                    }
                     break;
                 }
                 case generation::speleogenesis::SpeleothemClass::Helictite: {
-                    if (lod == 0) {
-                        const float ceil_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                        append_helictite(out.vertices, out.indices, lx, ceil_ly, lz, self_plan->rock_r * 1.12f,
-                                         self_plan->rock_g * 1.10f, self_plan->rock_b * 1.04f, lod);
+                    if (lod == 0u) {
+                        const Vec3Mm surf_mm{sp.anchor_mm.x + math::mul_q16(sp.surface_normal_q16.x, 250LL),
+                                             sp.anchor_mm.y + math::mul_q16(sp.surface_normal_q16.y, 250LL),
+                                             sp.anchor_mm.z + math::mul_q16(sp.surface_normal_q16.z, 250LL)};
+                        const float sx = static_cast<float>(surf_mm.x - origin_mm.x) * 0.001f;
+                        const float sy = static_cast<float>(surf_mm.y - origin_mm.y) * 0.001f;
+                        const float sz = static_cast<float>(surf_mm.z - origin_mm.z) * 0.001f;
+                        const float nx_h = static_cast<float>(sp.surface_normal_q16.x) * (1.0f / 65536.0f);
+                        const float ny_h = static_cast<float>(sp.surface_normal_q16.y) * (1.0f / 65536.0f);
+                        const float nz_h = static_cast<float>(sp.surface_normal_q16.z) * (1.0f / 65536.0f);
+                        const float tint = (sp.mat_id == 12u) ? 1.00f : 1.10f;
+                        append_helictite(out.vertices, out.indices, sx, sy, sz, nx_h, ny_h, nz_h, sp.mat_id,
+                                         self_plan->rock_r * tint, self_plan->rock_g * tint, self_plan->rock_b * 1.04f,
+                                         lod);
                     }
                     break;
                 }
                 case generation::speleogenesis::SpeleothemClass::SeleniteMegacrystal: {
-                    const float fl_ly = anchor_ly - static_cast<float>(sp.root_burial_mm) * 0.001f;
-                    const float dx_t = static_cast<float>(sp.tip_mm.x - sp.anchor_mm.x) * 0.001f;
-                    const float dy_t = std::max(2.0f, static_cast<float>(sp.tip_mm.y - sp.anchor_mm.y) * 0.001f);
-                    const float dz_t = static_cast<float>(sp.tip_mm.z - sp.anchor_mm.z) * 0.001f;
-                    const float len_m = std::clamp(std::sqrt(dx_t * dx_t + dy_t * dy_t + dz_t * dz_t), 3.0f, 11.0f);
-                    const auto& tpl_sel = subject_templates_[kTplSeleniteBeam];
-                    append_transformed_template(out.vertices, out.indices, tpl_sel.verts, tpl_sel.indices, lx,
-                                                fl_ly - 0.35f, lz, det_atan2_f(dx_t, dz_t), 0.16f, len_m * 0.28f, 0.88f,
-                                                0.94f, 1.18f);
+                    const float ax_s = lx;
+                    const float ay_s = anchor_ly;
+                    const float az_s = lz;
+                    const float bx_s = static_cast<float>(sp.far_socket_mm.x - origin_mm.x) * 0.001f;
+                    const float by_s = static_cast<float>(sp.far_socket_mm.y - origin_mm.y) * 0.001f;
+                    const float bz_s = static_cast<float>(sp.far_socket_mm.z - origin_mm.z) * 0.001f;
+                    append_selenite_hex_beam(out.vertices, out.indices, ax_s, ay_s, az_s, bx_s, by_s, bz_s,
+                                             std::clamp(rad_m, 0.24f, 0.52f), 0.88f, 0.94f, 1.18f, lod);
                     record_template_instance(kTplSeleniteBeam, &out.template_mask);
                     break;
                 }

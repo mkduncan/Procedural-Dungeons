@@ -62,7 +62,7 @@ float InfiniteWorldStreamer::eval_world_sdf_3d(double gx_m, double gy_m, double 
     return eval_world_sdf_mm(global_mm, neighbors, mat_id_out);
 }
 
-float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm) {
+float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm, std::uint16_t* mat_id_out) {
     const std::int64_t cx = floor_div(global_mm.x, kChunkExtentMm);
     const std::int64_t cy = floor_div(global_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(global_mm.z, kChunkExtentMm);
@@ -96,7 +96,7 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm) {
         };
     }
     const double d_mm =
-        ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, global_mm, nb, nullptr, edit_hook);
+        ChunkEvalAccelerator::eval_plans_mm_d(world_key_, macro_shift_, global_mm, nb, mat_id_out, edit_hook);
     return static_cast<float>(d_mm * 0.001);
 }
 

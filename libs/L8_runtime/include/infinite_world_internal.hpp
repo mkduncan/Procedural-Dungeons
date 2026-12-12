@@ -1175,7 +1175,13 @@ struct ChunkEvalAccelerator {
             for (const auto& sp : nb->solid_speleothems) {
                 const AabbMm sp_g = local_aabb_to_global_mm(nb->coord, sp.bounds);
                 if (sp_g.intersects(domain_mm)) {
-                    speleothems.push_back(make_tagged_capsule(nb->coord, sp, sp_g, 7u));
+                    speleothems.push_back(make_tagged_capsule(nb->coord, sp, sp_g, sp.mat_id));
+                    if (first_m) {
+                        single_mat_id = sp.mat_id;
+                        first_m = false;
+                    } else if (sp.mat_id != single_mat_id) {
+                        uniform_mat = false;
+                    }
                 }
             }
         }
@@ -1455,10 +1461,12 @@ struct ChunkEvalAccelerator {
                 if (!aabb3f_contains_d(sp.bounds, lx, ly, lz)) continue;
                 double h_unused = 0.0;
                 const double d_sp = eval_capsule_d(sp, lx, ly, lz, h_unused);
+                if (d_sp < 0.60) {
+                    near_floor_damp = std::min(near_floor_damp, 0.08);
+                }
                 if (d_sp < d_world) {
                     d_world = d_sp;
-                    if (d_sp < 0.0) best_mat = 7u;
-                    if (std::fabs(d_sp) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.25);
+                    if (d_sp <= 0.12) best_mat = sp.mat_id;
                 }
             }
         }
@@ -1666,12 +1674,12 @@ struct ChunkEvalAccelerator {
             const double lz = static_cast<double>(p_mm.z - sp.origin_mm.z) * 0.001;
             if (!capsule_aabb_contains(sp, lx, ly, lz)) return;
             const double d_sp = eval_tagged_capsule_raw_d(sp, lx, ly, lz);
+            if constexpr (NeedRelief) {
+                if (d_sp < 0.60) near_floor_damp = std::min(near_floor_damp, 0.08);
+            }
             if (d_sp < d_world) {
                 d_world = d_sp;
-                if (d_sp < 0.0) best_mat = sp.mat_id;
-                if constexpr (NeedRelief) {
-                    if (std::fabs(d_sp) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.25);
-                }
+                if (d_sp <= 0.12) best_mat = sp.mat_id;
             }
         };
 
@@ -2006,12 +2014,12 @@ struct ChunkEvalAccelerator {
             const double lz = static_cast<double>(p_mm.z - sp.origin_mm.z) * 0.001;
             if (!capsule_aabb_contains(sp, lx, ly, lz)) return;
             const double d_sp = eval_tagged_capsule_raw_d(sp, lx, ly, lz);
+            if constexpr (NeedRelief) {
+                if (d_sp < 0.60) near_floor_damp = std::min(near_floor_damp, 0.08);
+            }
             if (d_sp < d_world) {
                 d_world = d_sp;
-                if (d_sp < 0.0) best_mat = sp.mat_id;
-                if constexpr (NeedRelief) {
-                    if (std::fabs(d_sp) < 0.60) near_floor_damp = std::min(near_floor_damp, 0.25);
-                }
+                if (d_sp <= 0.12) best_mat = sp.mat_id;
             }
         };
 
@@ -2311,14 +2319,16 @@ struct ChunkEvalAccelerator {
 
     [[nodiscard]] std::uint16_t eval_mat_id_only(Vec3Mm p_mm) const noexcept {
         if (uniform_mat) return single_mat_id;
+        std::uint16_t mid = 0;
         if (use_grid_masks_ && grid_domain_mm_.contains(p_mm)) {
             const int bx = grid_cell_16(p_mm.x - grid_domain_mm_.min.x, cell_step_x_, inv_step_x_q32_);
             const int by = grid_cell_16(p_mm.y - grid_domain_mm_.min.y, cell_step_y_, inv_step_y_q32_);
             const int bz = grid_cell_16(p_mm.z - grid_domain_mm_.min.z, cell_step_z_, inv_step_z_q32_);
             const CellMasks& cm = cell_masks_[static_cast<std::size_t>((bz * 16 + by) * 16 + bx)];
             if (cm.uniform_mat_id >= 0) return static_cast<std::uint16_t>(cm.uniform_mat_id);
+            (void)eval_mm_d_with_masks<false>(p_mm, cm, &mid);
+            return mid;
         }
-        std::uint16_t mid = 0;
         (void)eval_mm_d_impl<false>(p_mm, &mid);
         return mid;
     }

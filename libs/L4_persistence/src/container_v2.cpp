@@ -2311,6 +2311,7 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
         append_i32_le(b, sp.principal_stress_s1_q16);
         append_i32_le(b, sp.principal_stress_s3_q16);
         append_i32_le(b, sp.principal_stress_azimuth_q16);
+        append_i32_le(b, sp.column_support_mm);
     }
     append_u64_le(b, w.Rho.fires.size());
     for (const auto& fi : w.Rho.fires) {
@@ -2988,7 +2989,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     }
 
     // Rho
-    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 118u : (is_wld3 ? 106u : 53u))) return fail();
+    if (!rd.read_u64(n) || !rd.check_count(n, is_wld5 ? 122u : (is_wld3 ? 106u : 53u))) return fail();
     w.Rho.spans.resize(static_cast<std::size_t>(n));
     for (auto& sp : w.Rho.spans) {
         std::uint8_t fl = 0;
@@ -3005,7 +3006,7 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (!rd.read_i64(sp.safety_factor_q16) || !rd.read_u8(fl) || !rd.read_i32(sp.iron_corrosion_u16)) return fail();
         if (is_wld5) {
             if (!rd.read_i32(sp.principal_stress_s1_q16) || !rd.read_i32(sp.principal_stress_s3_q16) ||
-                !rd.read_i32(sp.principal_stress_azimuth_q16)) {
+                !rd.read_i32(sp.principal_stress_azimuth_q16) || !rd.read_i32(sp.column_support_mm)) {
                 return fail();
             }
         }
