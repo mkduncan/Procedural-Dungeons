@@ -1,0 +1,80 @@
+name: Regenerate Gate 8 References (Mesa Lavapipe)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regen-gate8-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+
+env:
+  GLSLANG_VERSION: "16.7.0"
+
+jobs:
+  regen-gate8-lavapipe:
+    name: Regenerate Gate 8 References (ubuntu-24.04 Mesa Lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, Vulkan 1.3 Lavapipe, Validation Layers, Wayland, XCB, ALSA, and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-14 g++-14 ninja-build cmake curl ca-certificates libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools \
+            libwayland-dev libwayland-bin wayland-protocols libxcb1-dev libasound2-dev python3
+
+      - name: Cache pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        id: glslangcache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/glslang-${{ env.GLSLANG_VERSION }}
+          key: glslang-${{ env.GLSLANG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install and verify pinned upstream glslang (${{ env.GLSLANG_VERSION }})
+        run: |
+          GLSLANG_PREFIX="$HOME/.local/glslang-${GLSLANG_VERSION}"
+          if [ "${{ steps.glslangcache.outputs.cache-hit }}" != "true" ] || [ ! -x "$GLSLANG_PREFIX/bin/glslangValidator" ]; then
+            bash scripts/install_pinned_glslang.sh "$GLSLANG_PREFIX"
+          fi
+          echo "$GLSLANG_PREFIX/bin" >> "$GITHUB_PATH"
+          "$GLSLANG_PREFIX/bin/glslangValidator" --version
+
+      - name: Configure and build islwe_tests (Determinism preset)
+        run: |
+          cmake --preset determinism \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_ENABLE_GPU_TESTS=ON \
+            -DISLWE_REQUIRE_PINNED_SHADER_COMPILER=ON
+          cmake --build build/determinism --target islwe_tests
+
+      - name: Regenerate Gate 8 reference PPMs and record Lavapipe driver_note
+        env:
+          LP_NUM_THREADS: "2"
+        run: |
+          MESA_PKG="$(dpkg-query -W -f='${Package}=${Version}' mesa-vulkan-drivers)"
+          VK_SUMMARY="$(vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverName|driverInfo' | sed 's/^[[:space:]]*//' | paste -sd '; ' - || true)"
+          DRIVER_NOTE="GitHub Actions ubuntu-24.04 Mesa Lavapipe (${MESA_PKG}; ${VK_SUMMARY}; commit=${GITHUB_SHA}; run_id=${GITHUB_RUN_ID})"
+          python3 scripts/regenerate_gate8_references.py --build-dir build/determinism --driver-note "$DRIVER_NOTE"
+          cat tests/islwe_tests/references/metadata.json
+
+      - name: Verify regenerated Gate 8 references under Khronos Vulkan Validation Layers
+        env:
+          LP_NUM_THREADS: "2"
+          ISLWE_VK_VALIDATION: "1"
+          ISLWE_REQUIRE_VK_VALIDATION: "1"
+        run: |
+          ./build/determinism/tests/islwe_tests/islwe_tests --gate 8
+
+      - name: Upload regenerated Gate 8 references artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate8-lavapipe-references
+          retention-days: 7
+          path: tests/islwe_tests/references/

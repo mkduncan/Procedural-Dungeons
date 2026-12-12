@@ -245,8 +245,9 @@ jobs:
             throw "--determinism-check ignored --seed (identical digests for 42 and 2026)"
           }
           $budJson = & "$bin\islwe_game\islwe_game.exe" --verify-budgets --runs 3 --frames 20 --threads 4
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $budRc = $LASTEXITCODE
           Write-Host $budJson
+          if ($budRc -ne 0) { exit $budRc }
           [System.IO.File]::WriteAllText("$PWD\budgets-windows-msvc.json", $budJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
           $benchJson = & "$bin\islwe_bench\islwe_bench.exe" --runs 3

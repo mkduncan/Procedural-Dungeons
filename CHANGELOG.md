@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### CI & Verification Infrastructure (PR #34)
+- **CI Lavapipe Gate 8 Reference Regeneration (`.github/workflows/regen-gate8-refs.yml`, `.github/workflows/ci.yml`):** Added `workflow_dispatch` CI workflow running on `ubuntu-24.04` Mesa Lavapipe (`LP_NUM_THREADS=2`) to regenerate all 19 Gate 8 reference PPMs + `metadata.json` (`driver_note` with exact `mesa-vulkan-drivers` version, device/driver summary, commit SHA, and run ID) and immediately validate them under Khronos Vulkan Validation Layers; updated `.github/workflows/ci.yml` Windows `--verify-budgets` step to print JSON diagnostics before exiting non-zero; recorded `CI-33f2` and `CI-33` (`83688ed`) in `docs/VERIFICATION.md`.
+
 ### Specification & Layering (`3.0.6` — PR #33)
 - **`SPECIFICATION.md` `3.0.6` (`ImmediateDeck` Placement & Pure-CPU Layering):** Restored `ImmediateDeck` (`immediate_deck.{hpp,cpp}`) physically to `libs/L7_tools_common/` (`debug_deck_include/`, `debug_deck_src/`) as isolated pure-CPU `ISLWE::debug_deck` separate from Ring-0 `ISLWE::tools_common` (`include/`, `src/`), extracted pure-CPU `HudCanvas` (`ISLWE::hud_canvas`, `libs/L7_render_vk/hud_include/`, `src/hud_canvas.cpp`) so `ISLWE::debug_deck` links **zero** `ISLWE::render_vk` and includes **zero** `vulkan.h`, expanded `cmake/VerifyLayering.cmake` (`_ring0_targets` incl. `islwe_release_support`/`islwe_tools_common`, transitive `islwe_debug_deck` Vulkan check, `10/10` negative self-tests), synced `SPECIFICATION.md` / `scripts/generate_build_manifest.py` / docs to `3.0.6`, and recorded `CI-32` (`PR #31` / `main` `1009065`) in `docs/VERIFICATION.md`.
 
