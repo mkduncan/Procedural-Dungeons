@@ -397,7 +397,7 @@ int main(int argc, char** argv) try {
         out["nearest_province_boundary_mm"] =
             (geo.province.neighbor_edge_count > 0u)
                 ? static_cast<std::int64_t>(geo.province.neighbor_edges[0].boundary_dist_mm)
-                : 0LL;
+                : std::int64_t{0};
         out["stratum_thickness_mm"] = static_cast<std::int64_t>(geo.stratum_thickness_mm);
         out["stratum_layer_rank"] = static_cast<std::int64_t>(geo.stratum_layer_rank);
         out["active_intrusions"] = static_cast<std::int64_t>(geo.active_intrusion_count);

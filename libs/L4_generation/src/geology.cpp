@@ -1246,8 +1246,9 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
                     body_wp.cell = CellCoord{static_cast<std::int32_t>(body_loc_x / kCellExtentMm),
                                              static_cast<std::int32_t>(body_loc_y / kCellExtentMm),
                                              static_cast<std::int32_t>(body_loc_z / kCellExtentMm)};
-                    body_wp.local_mm = LocalMillimeters{body_loc_x % kCellExtentMm, body_loc_y % kCellExtentMm,
-                                                        body_loc_z % kCellExtentMm};
+                    body_wp.local_mm = LocalMillimeters{static_cast<std::int32_t>(body_loc_x % kCellExtentMm),
+                                                        static_cast<std::int32_t>(body_loc_y % kCellExtentMm),
+                                                        static_cast<std::int32_t>(body_loc_z % kCellExtentMm)};
                     if (global_y_mm(body_wp) < -7'500'000LL) {
                         cell_is_mag = true; // AbyssalUltramafic Peridotite (12)
                     } else {

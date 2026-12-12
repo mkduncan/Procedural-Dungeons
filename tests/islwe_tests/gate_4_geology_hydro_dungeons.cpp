@@ -3274,12 +3274,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // Reciprocal topological Voronoi face adjacency: nearest Voronoi face neighbor lists prov0.id back
             const auto nb_macro = prov0.neighbor_edges[0].neighbor_macro;
             const Vec3Mm nb_site = sample_province_site_local_mm(gctx, nb_macro, nullptr);
-            const WorldPosition wp_nb{
-                nb_macro,
-                CellCoord{static_cast<std::int32_t>(nb_site.x / kCellExtentMm),
-                          static_cast<std::int32_t>(nb_site.y / kCellExtentMm),
-                          static_cast<std::int32_t>(nb_site.z / kCellExtentMm)},
-                LocalMillimeters{nb_site.x % kCellExtentMm, nb_site.y % kCellExtentMm, nb_site.z % kCellExtentMm}};
+            const WorldPosition wp_nb{nb_macro,
+                                      CellCoord{static_cast<std::int32_t>(nb_site.x / kCellExtentMm),
+                                                static_cast<std::int32_t>(nb_site.y / kCellExtentMm),
+                                                static_cast<std::int32_t>(nb_site.z / kCellExtentMm)},
+                                      LocalMillimeters{static_cast<std::int32_t>(nb_site.x % kCellExtentMm),
+                                                       static_cast<std::int32_t>(nb_site.y % kCellExtentMm),
+                                                       static_cast<std::int32_t>(nb_site.z % kCellExtentMm)}};
             const auto prov_nb = sample_province(gctx, wp_nb);
             CHECK(prov_nb.id == prov0.neighbor_edges[0].neighbor_id);
             bool recip_found = false;
@@ -3293,12 +3294,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             // Province-level invariance inside a single Voronoi cell (dominant_crustal_regime & neighbor topology)
             const Vec3Mm s0_site = sample_province_site_local_mm(gctx, MacroCoord{0, 0, 0}, nullptr);
-            const WorldPosition wp_s0{
-                MacroCoord{},
-                CellCoord{static_cast<std::int32_t>(s0_site.x / kCellExtentMm),
-                          static_cast<std::int32_t>(s0_site.y / kCellExtentMm),
-                          static_cast<std::int32_t>(s0_site.z / kCellExtentMm)},
-                LocalMillimeters{s0_site.x % kCellExtentMm, s0_site.y % kCellExtentMm, s0_site.z % kCellExtentMm}};
+            const WorldPosition wp_s0{MacroCoord{},
+                                      CellCoord{static_cast<std::int32_t>(s0_site.x / kCellExtentMm),
+                                                static_cast<std::int32_t>(s0_site.y / kCellExtentMm),
+                                                static_cast<std::int32_t>(s0_site.z / kCellExtentMm)},
+                                      LocalMillimeters{static_cast<std::int32_t>(s0_site.x % kCellExtentMm),
+                                                       static_cast<std::int32_t>(s0_site.y % kCellExtentMm),
+                                                       static_cast<std::int32_t>(s0_site.z % kCellExtentMm)}};
             const auto prov_c = sample_province(gctx, wp_s0);
             const auto wp_c2 = *offset_world_position(wp_s0, Vec3Mm{32'000LL, -45'000LL, 21'000LL});
             const auto prov_c2 = sample_province(gctx, wp_c2);
@@ -3653,7 +3655,6 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                             const std::int64_t tx_q16 = -dk0.nz_q16;
                             const std::int64_t tz_q16 = dk0.nx_q16;
                             bool hit_dike_pt = false;
-                            std::int64_t dike_tip_l = 0;
                             for (std::int64_t l = 120'000LL; l <= 460'000LL; l += 10'000LL) {
                                 const auto wp_d = *offset_world_position(
                                     WorldPosition{}, Vec3Mm{c_mm.x + math::mul_q16(l, tx_q16), c_mm.y,
@@ -3661,7 +3662,6 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                 const auto id_s = sample_intrusion(gctx, wp_d);
                                 if (id_s.intrusion_id == d.intrusion_id && id_s.is_intrusion && id_s.is_dike) {
                                     hit_dike_pt = true;
-                                    dike_tip_l = l;
                                     break;
                                 }
                             }
