@@ -2881,44 +2881,98 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     {
         // --- S02 WEAVE (seed 21002) ---
         // Three 3 m (r = 1,500 mm) tunnels at elevations 0 m, +5 m, +10 m; 2 grade-separated crossings,
-        // vertical shaft, ramp, 1 m arched bridge, spanning negative Region/Macro seam (-1 <-> 0).
+        // vertical shaft, ramp, genuine 1 m arched bridge via SdfGraph::add_subtract, crossing the
+        // negative-coordinate x = 0 Macro/Region seam with 0 ULP SurfaceNet continuity.
         const Seed128 s02_seed = seed128_from_u64(21002ull, 0ull);
-        (void)s02_seed;
+        const auto s02_wk = derive_world_key(s02_seed);
+        {
+            generation::geology::GeologyContext s02_gctx{};
+            s02_gctx.world_key = s02_wk;
+            const auto s02_rneg = generation::speleogenesis::generate_regional_cave_network(
+                s02_gctx, generation::speleogenesis::RegionCoord{-1, -1, 0}, 2u);
+            const auto s02_rpos = generation::speleogenesis::generate_regional_cave_network(
+                s02_gctx, generation::speleogenesis::RegionCoord{0, -1, 0}, 2u);
+            CHECK_MSG(s02_rneg.has_value() && s02_rpos.has_value(),
+                      "S02: adjacent Regions (-1,-1,0) and (0,-1,0) must generate under seed 21002");
+            if (s02_rneg && s02_rpos) {
+                const auto& p_neg = s02_rneg->region_face_portals[1];
+                const auto& p_pos = s02_rpos->region_face_portals[0];
+                CHECK_MSG(p_neg.center == p_pos.center && p_neg.radius_mm == p_pos.radius_mm &&
+                              p_neg.flow_contract.water_flow_mL_s == p_pos.flow_contract.water_flow_mL_s &&
+                              p_neg.flow_contract.air_flow_mL_s == p_pos.flow_contract.air_flow_mL_s,
+                          "S02: x=0 Region(-1,-1,0)+X vs Region(0,-1,0)-X portals and flow contracts must match");
+            }
+        }
+        {
+            std::vector<generation::speleogenesis::PassageFeature3D> s02_nway_in(2);
+            s02_nway_in[0].feature_id = 1u;
+            s02_nway_in[0].p0_mm = Vec3Mm{0, 0, 12'000};
+            s02_nway_in[0].p1_mm = Vec3Mm{20'000, 0, 12'000};
+            s02_nway_in[0].radius_mm = 1'500;
+            s02_nway_in[0].res_priority = 2u;
+            s02_nway_in[1].feature_id = 2u;
+            s02_nway_in[1].p0_mm = Vec3Mm{10'000, 1'000, 2'000};
+            s02_nway_in[1].p1_mm = Vec3Mm{10'000, 1'000, 22'000};
+            s02_nway_in[1].radius_mm = 1'500;
+            s02_nway_in[1].res_priority = 1u;
+            const auto s02_nw = generation::speleogenesis::resolve_nway_encounters(
+                s02_wk, s02_nway_in, AabbMm{Vec3Mm{-10'000, -4'000, 0}, Vec3Mm{26'000, 14'000, 24'000}},
+                generation::speleogenesis::canonical_vertical_profile(2u), 128, 0, 8u);
+            CHECK_MSG(s02_nw.converged && !s02_nw.resolutions.empty() &&
+                          s02_nw.resolutions[0].disposition ==
+                              generation::speleogenesis::EncounterDisposition::GradeSeparate &&
+                          s02_nw.resolutions[0].resolved_clearance_mm >= 2'400LL,
+                      "S02: ALG-05 must enforce >= 2,400 mm grade separation on crossing");
+        }
+
         geometry::SdfGraph g_s02;
         std::vector<std::uint32_t> voids;
         auto add_cyl = [&](Vec3Mm a, Vec3Mm b, std::int32_t rad_mm) {
             voids.push_back(g_s02.add_capsule(a, b, rad_mm, rad_mm));
         };
-        // Level 0 m (y = 6,000 mm): E-W tunnel across negative seam x in [-4000, +4000]
-        add_cyl(Vec3Mm{-4'000, 6'000, 12'000}, Vec3Mm{24'000, 6'000, 12'000}, 1'500);
-        // Level +5 m (y = 11,500 mm -> septum 5500 - 3000 = 2500 mm >= 2400 mm): N-S tunnel crossing above Level 0 m!
-        add_cyl(Vec3Mm{10'000, 11'500, 2'000}, Vec3Mm{10'000, 11'500, 22'000}, 1'500);
-        // Level +10 m (y = 17,000 mm -> septum 5500 - 3000 = 2500 mm >= 2400 mm): E-W tunnel crossing above Level +5 m!
-        add_cyl(Vec3Mm{2'000, 17'000, 12'000}, Vec3Mm{24'000, 17'000, 12'000}, 1'500);
+        // Level 0 m (y = 0 mm): E-W tunnel crossing negative seam x = 0 (-8,000 .. +24,000 mm)
+        add_cyl(Vec3Mm{-8'000, 0, 12'000}, Vec3Mm{24'000, 0, 12'000}, 1'500);
+        // Level +5 m (y = 5,000 mm -> septum 5000 - 3000 = 2000 mm solid): N-S tunnel crossing above Level 0 m
+        add_cyl(Vec3Mm{10'000, 5'000, 2'000}, Vec3Mm{10'000, 5'000, 22'000}, 1'500);
+        // Level +10 m (y = 10,000 mm -> septum 5000 - 3000 = 2000 mm solid): E-W tunnel crossing above Level +5 m
+        add_cyl(Vec3Mm{2'000, 10'000, 12'000}, Vec3Mm{24'000, 10'000, 12'000}, 1'500);
         // Vertical PitchShaft connecting all three elevations cleanly at x=22,000, z=12,000 (radius 1,500 mm)
-        add_cyl(Vec3Mm{22'000, 6'000, 12'000}, Vec3Mm{22'000, 17'000, 12'000}, 1'500);
-        // Sloped ramp connecting Level 0 m (4,000, 6,000, 12,000) to Level +5 m at z=16,000..20,000 via junction arm
-        add_cyl(Vec3Mm{4'000, 6'000, 12'000}, Vec3Mm{10'000, 11'500, 19'000}, 1'500);
-        // 1 m-wide arched bridge chamber span between x=2,000 and x=10,000 at y=11,500, z=4,000 (clearance void + solid
-        // arch deck)
-        add_cyl(Vec3Mm{4'000, 11'500, 4'000}, Vec3Mm{10'000, 11'500, 4'000}, 1'500);
+        add_cyl(Vec3Mm{22'000, 0, 12'000}, Vec3Mm{22'000, 10'000, 12'000}, 1'500);
+        // Sloped ramp connecting Level 0 m (4,000, 0, 12,000) to Level +5 m (10,000, 5,000, 19,000)
+        add_cyl(Vec3Mm{4'000, 0, 12'000}, Vec3Mm{10'000, 5'000, 19'000}, 1'500);
+        // Side chamber housing genuine 1 m-wide arched bridge connected to Level +5 m at (10,000, 5,000, 4,000)
+        {
+            const std::uint32_t bridge_chamber =
+                g_s02.add_box(Vec3Mm{6'800, 4'850, 4'000}, Vec3Mm{3'600, 2'350, 2'200});
+            const std::uint32_t bridge_block =
+                g_s02.add_box(Vec3Mm{6'500, 3'400, 4'000}, Vec3Mm{3'200, 900, 500}); // 1,000 mm wide (z in 3500..4500)
+            const std::uint32_t arch_under =
+                g_s02.add_ellipsoid(Vec3Mm{6'500, 2'500, 4'000}, Vec3Mm{2'300, 1'100, 800});
+            const std::uint32_t bridge_solid = g_s02.add_subtract(bridge_block, arch_under);
+            voids.push_back(g_s02.add_subtract(bridge_chamber, bridge_solid));
+        }
 
         std::uint32_t root_s02 = voids[0];
         for (std::size_t vi = 1u; vi < voids.size(); ++vi) {
             root_s02 = g_s02.add_union(root_s02, voids[vi]);
         }
         auto s02_sdf_mm = [&](Vec3Mm p) -> std::int64_t {
-            // Domain outer walls at x in [-6000, 26000], y in [2000, 21000], z in [0, 24000]
-            if (p.x < -4'000LL || p.x > 24'000LL || p.y < 3'000LL || p.y > 20'000LL || p.z < 1'000LL ||
+            // Domain outer walls at x in [-8000, 24000], y in [-2500, 12500], z in [0, 24000]
+            if (p.x < -8'000LL || p.x > 24'000LL || p.y < -2'500LL || p.y > 12'500LL || p.z < 1'000LL ||
                 p.z > 23'000LL) {
                 return -2'000LL;
             }
             return g_s02.evaluate_mm(root_s02, p);
         };
 
-        // 1) Verify N-way encounter separation on the two crossings >= 2,400 mm septum & zero accidental SDF leaks!
-        CHECK_MSG(s02_sdf_mm(Vec3Mm{10'000, 8'750, 12'000}) < -800LL, "S02: 0m/5m crossing septum breached!");
-        CHECK_MSG(s02_sdf_mm(Vec3Mm{10'000, 14'250, 12'000}) < -800LL, "S02: 5m/10m crossing septum breached!");
+        // 1) Verify N-way separation septa, 1 m arched bridge geometry, & zero accidental SDF leaks!
+        CHECK_MSG(s02_sdf_mm(Vec3Mm{10'000, 2'500, 12'000}) < -800LL, "S02: 0m/5m crossing septum breached!");
+        CHECK_MSG(s02_sdf_mm(Vec3Mm{10'000, 7'500, 12'000}) < -800LL, "S02: 5m/10m crossing septum breached!");
+        CHECK_MSG(s02_sdf_mm(Vec3Mm{6'500, 3'950, 4'000}) < -200LL, "S02: 1 m arched bridge deck must be solid (<0)!");
+        CHECK_MSG(s02_sdf_mm(Vec3Mm{6'500, 5'200, 4'000}) > 500LL, "S02: walkway above 1 m bridge must be open void!");
+        CHECK_MSG(s02_sdf_mm(Vec3Mm{6'500, 3'950, 5'200}) > 500LL, "S02: side chamber beside 1 m bridge must be void!");
+        CHECK_MSG(s02_sdf_mm(Vec3Mm{6'500, 2'900, 4'000}) > 200LL,
+                  "S02: arch opening underneath 1 m bridge must be open void!");
         // Negative-coordinate Region/Macro seam rebasing continuity check
         WorldPosition wp_neg{};
         wp_neg.macro = MacroCoord{-1, -1, -1};
@@ -2927,33 +2981,50 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         const auto wp_pos_cross = *offset_world_position(wp_neg, Vec3Mm{2'000, 2'000, 2'000});
         CHECK(wp_pos_cross.macro == (MacroCoord{0, 0, 0}));
 
-        // SurfaceNetMesh 2-manifold enclosure check over S02 domain
+        // Integrated x = 0 seam SurfaceNet extraction across Chunk(-1,0,0) and Chunk(0,0,0) + full-domain enclosure
         auto s02_field_m = [&](Vec3Mm p) -> float { return static_cast<float>(s02_sdf_mm(p)) * 0.001f; };
-        const AabbMm s02_dom{Vec3Mm{-6'000, 2'000, 0}, Vec3Mm{26'000, 21'000, 24'000}};
-        const auto s02_mesh = geometry::extract_surface_grid(ChunkCoord3D{0, 0, 0}, Vec3Mm{-6'000, 2'000, 0}, 32,
-                                                             1'000LL, 0u, s02_field_m);
-        const auto s02_rep = geometry::verify_mesh_manifold_and_enclosure(s02_mesh, s02_dom, {}, true);
+        const AabbMm s02_dom{Vec3Mm{-10'240, -4'096, -2'048}, Vec3Mm{26'624, 14'336, 26'624}};
+        const auto s02_mesh_neg = geometry::extract_surface_grid(
+            ChunkCoord3D{-1, 0, 0}, Vec3Mm{-32'768, -4'096, -4'096}, 32, 1'024LL, 0u, s02_field_m);
+        const auto s02_mesh_pos = geometry::extract_surface_grid(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, -4'096, -4'096}, 32,
+                                                                 1'024LL, 0u, s02_field_m);
+        CHECK(!s02_mesh_neg.vertices.empty() && !s02_mesh_pos.vertices.empty());
+        {
+            using SeamVertKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
+            std::vector<SeamVertKey> b_neg, b_pos;
+            for (const auto& v : s02_mesh_neg.vertices) {
+                if (v.x >= 31.743f && v.x <= 32.769f) {
+                    b_neg.emplace_back(std::bit_cast<std::uint32_t>(v.x), std::bit_cast<std::uint32_t>(v.y),
+                                       std::bit_cast<std::uint32_t>(v.z));
+                }
+            }
+            for (const auto& v : s02_mesh_pos.vertices) {
+                if (v.x >= -1.025f && v.x <= 0.001f) {
+                    b_pos.emplace_back(std::bit_cast<std::uint32_t>(v.x + 32.768f), std::bit_cast<std::uint32_t>(v.y),
+                                       std::bit_cast<std::uint32_t>(v.z));
+                }
+            }
+            std::sort(b_neg.begin(), b_neg.end());
+            std::sort(b_pos.begin(), b_pos.end());
+            CHECK_MSG(!b_neg.empty() && b_neg == b_pos,
+                      "S02: x=0 negative-coordinate seam vertices must match with 0 ULP");
+        }
+        const auto s02_mesh_full = geometry::extract_surface_grid(
+            ChunkCoord3D{0, 0, 0}, Vec3Mm{-10'240, -4'096, -2'048}, 36, 1'024LL, 0u, s02_field_m);
+        const auto s02_rep = geometry::verify_mesh_manifold_and_enclosure(s02_mesh_full, s02_dom, {}, true);
         CHECK_MSG(s02_rep.ok() && s02_rep.unexpected_leaks == 0u, "S02 WEAVE mesh enclosure reported unexpected leak!");
 
-        // 2) Compare sparse 3D nav (NavigationRuntime::find_local_path_3d) with conservative 3D BFS flood-fill (512 mm
-        // cells)
+        // 2) Exhaustive multi-pair 3D nav vs conservative 512 mm BFS flood-fill parity matrix
         const std::uint8_t s02_caps = cap_walk | cap_climb;
-        const auto nav_0_to_10 = navigation::NavigationRuntime::find_local_path_3d(
-            Vec3Mm{0, 6'000, 12'000}, Vec3Mm{12'000, 17'000, 12'000}, s02_caps, s02_sdf_mm, -1'000'000LL, 4096u);
-        const auto nav_0_to_bridge = navigation::NavigationRuntime::find_local_path_3d(
-            Vec3Mm{0, 6'000, 12'000}, Vec3Mm{6'000, 11'500, 4'000}, s02_caps, s02_sdf_mm, -1'000'000LL, 4096u);
-        CHECK_MSG(nav_0_to_10.found && nav_0_to_bridge.found, "S02: sparse 3D nav failed across 3-level weave");
-
-        // Conservative voxel flood-fill aligned to exact 512 mm navigation grid confirms identical reachability
         auto flood_reaches = [&](Vec3Mm start_mm, Vec3Mm goal_mm) -> bool {
             constexpr std::int64_t kCell = 512LL;
-            constexpr std::int64_t kBaseX = -6'144LL; // -12 * 512
-            constexpr std::int64_t kBaseY = 2'048LL;  // +4 * 512
+            constexpr std::int64_t kBaseX = -10'240LL; // -20 * 512
+            constexpr std::int64_t kBaseY = -4'096LL;  //  -8 * 512
             auto to_idx = [](Vec3Mm p) -> std::array<int, 3> {
                 return {static_cast<int>(floor_div(p.x - kBaseX, kCell)),
                         static_cast<int>(floor_div(p.y - kBaseY, kCell)), static_cast<int>(floor_div(p.z, kCell))};
             };
-            const int nx = 64, ny = 38, nz = 48;
+            const int nx = 72, ny = 36, nz = 48;
             const auto unx = static_cast<std::size_t>(nx);
             const auto uny = static_cast<std::size_t>(ny);
             const auto unz = static_cast<std::size_t>(nz);
@@ -2964,6 +3035,15 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             std::vector<bool> seen(unx * uny * unz, false);
             const auto st_i = to_idx(start_mm);
             const auto gl_i = to_idx(goal_mm);
+            if (st_i[0] < 0 || st_i[0] >= nx || st_i[1] < 0 || st_i[1] >= ny || st_i[2] < 0 || st_i[2] >= nz ||
+                gl_i[0] < 0 || gl_i[0] >= nx || gl_i[1] < 0 || gl_i[1] >= ny || gl_i[2] < 0 || gl_i[2] >= nz) {
+                return false;
+            }
+            const Vec3Mm st_c{kBaseX + st_i[0] * kCell + kCell / 2, kBaseY + st_i[1] * kCell + kCell / 2,
+                              st_i[2] * kCell + kCell / 2};
+            const Vec3Mm gl_c{kBaseX + gl_i[0] * kCell + kCell / 2, kBaseY + gl_i[1] * kCell + kCell / 2,
+                              gl_i[2] * kCell + kCell / 2};
+            if (s02_sdf_mm(st_c) <= 200LL || s02_sdf_mm(gl_c) <= 200LL) return false;
             std::vector<std::array<int, 3>> q;
             q.push_back(st_i);
             seen[lin(st_i[0], st_i[1], st_i[2])] = true;
@@ -2986,12 +3066,30 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             return false;
         };
-        CHECK(flood_reaches(Vec3Mm{0, 6'000, 12'000}, Vec3Mm{12'000, 17'000, 12'000}) == nav_0_to_10.found);
-        CHECK(flood_reaches(Vec3Mm{0, 6'000, 12'000}, Vec3Mm{6'000, 11'500, 4'000}) == nav_0_to_bridge.found);
-        // Uncarved exterior point must be unreachable by both nav and flood-fill
-        const auto nav_sealed = navigation::NavigationRuntime::find_local_path_3d(
-            Vec3Mm{0, 6'000, 12'000}, Vec3Mm{-2'000, 17'000, 4'000}, s02_caps, s02_sdf_mm, -1'000'000LL, 512u);
-        CHECK(!nav_sealed.found && !flood_reaches(Vec3Mm{0, 6'000, 12'000}, Vec3Mm{-2'000, 17'000, 4'000}));
+        const std::array<Vec3Mm, 6> s02_open_pts = {
+            Vec3Mm{-4'000, 0, 12'000},      Vec3Mm{4'000, 0, 12'000},      Vec3Mm{10'000, 5'000, 12'000},
+            Vec3Mm{12'000, 10'000, 12'000}, Vec3Mm{22'000, 5'000, 12'000}, Vec3Mm{6'500, 5'200, 4'000},
+        };
+        for (std::size_t ia = 0; ia < s02_open_pts.size(); ++ia) {
+            for (std::size_t ib = ia + 1; ib < s02_open_pts.size(); ++ib) {
+                const auto np = navigation::NavigationRuntime::find_local_path_3d(
+                    s02_open_pts[ia], s02_open_pts[ib], s02_caps, s02_sdf_mm, -1'000'000LL, 4096u);
+                const bool fl = flood_reaches(s02_open_pts[ia], s02_open_pts[ib]);
+                CHECK_MSG(np.found && fl && np.found == fl,
+                          "S02: 3D nav and flood-fill disagree on reachable weave pair");
+            }
+        }
+        const std::array<Vec3Mm, 3> s02_sealed_pts = {
+            Vec3Mm{-2'000, 10'000, 4'000},
+            Vec3Mm{10'000, 2'500, 12'000},
+            Vec3Mm{6'500, 3'950, 4'000},
+        };
+        for (const auto& sp_pt : s02_sealed_pts) {
+            const auto np = navigation::NavigationRuntime::find_local_path_3d(s02_open_pts[1], sp_pt, s02_caps,
+                                                                              s02_sdf_mm, -1'000'000LL, 512u);
+            const bool fl = flood_reaches(s02_open_pts[1], sp_pt);
+            CHECK_MSG(!np.found && !fl, "S02: sealed exterior/septum/solid-deck point must be unreachable");
+        }
 
         // --- S03 KARST (seed 21003) ---
         // Real 300 m piezometric karst network (vadose -> keyhole -> phreatic) + all 8 speleothem classes
@@ -3000,11 +3098,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         const auto s03_wk = derive_world_key(s03_seed);
         generation::geology::GeologyContext s03_gctx{};
         s03_gctx.world_key = s03_wk;
-        const auto s03_rnet = generation::speleogenesis::generate_regional_cave_network(
-            s03_gctx, generation::speleogenesis::RegionCoord{0, -1, 0}, 2u);
-        CHECK_MSG(s03_rnet.has_value() && !s03_rnet->edges.empty(),
-                  "S03: expected regional piezometric karst network at Region(0,-1,0)");
-        if (s03_rnet) {
+        constexpr generation::speleogenesis::RegionCoord kS03KarstRegion{0, -1, 1};
+        constexpr std::size_t kS03VadosePhreaticEdgeIdx = 66u;
+        const auto s03_rnet = generation::speleogenesis::generate_regional_cave_network(s03_gctx, kS03KarstRegion, 2u);
+        CHECK_MSG(s03_rnet.has_value() && s03_rnet->edges.size() > kS03VadosePhreaticEdgeIdx,
+                  "S03: expected regional piezometric karst network at pinned Region(0,-1,1)");
+        bool saw_vadose = false, saw_keyhole = false, saw_phreatic = false;
+        if (s03_rnet && s03_rnet->edges.size() > kS03VadosePhreaticEdgeIdx) {
             std::int64_t min_x = 1LL << 60, max_x = -(1LL << 60);
             std::int64_t min_z = 1LL << 60, max_z = -(1LL << 60);
             for (const auto& nd : s03_rnet->nodes) {
@@ -3015,35 +3115,30 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK_MSG((max_x - min_x) >= 300'000LL || (max_z - min_z) >= 300'000LL,
                       "S03: regional karst network must span >= 300 m");
-        }
-        bool saw_vadose = false, saw_keyhole = false, saw_phreatic = false;
-        for (int ci = 0; ci < 10; ++ci) {
-            const WorldPosition kp_xz = *offset_world_position(WorldPosition{}, Vec3Mm{ci * 32'768LL, 0LL, 0LL});
-            const std::int64_t wt_here = generation::speleogenesis::sample_water_table_y_mm(s03_gctx, kp_xz);
-            const std::int64_t y_elev = wt_here + 10'000LL - static_cast<std::int64_t>(ci) * 2'200LL;
-            const WorldPosition kp = *offset_world_position(WorldPosition{}, Vec3Mm{ci * 32'768LL, y_elev, 0LL});
-            generation::geology::GeologySample kgeo{};
-            kgeo.rock_id = 2u;
-            kgeo.effective_gsi = 70;
-            const auto kcs = generation::speleogenesis::sample_cave(s03_gctx, kp, kgeo);
-            if (kcs.process == generation::speleogenesis::CaveProcess::VadoseKarst) saw_vadose = true;
-            if (kcs.process == generation::speleogenesis::CaveProcess::EpiphreaticKeyhole) saw_keyhole = true;
-            if (kcs.process == generation::speleogenesis::CaveProcess::PhreaticConduit) saw_phreatic = true;
+            const auto& ed = s03_rnet->edges[kS03VadosePhreaticEdgeIdx];
+            const Vec3Mm pa = s03_rnet->nodes[ed.a].region_local_mm;
+            const Vec3Mm pb = s03_rnet->nodes[ed.b].region_local_mm;
+            for (int s = 0; s <= 16; ++s) {
+                const Vec3Mm delta{((pb.x - pa.x) * s) / 16, ((pb.y - pa.y) * s) / 16, ((pb.z - pa.z) * s) / 16};
+                const WorldPosition wp = *offset_world_position(s03_rnet->nodes[ed.a].pos, delta);
+                const auto gs = generation::geology::sample_geology(s03_gctx, wp, false);
+                const auto kcs = generation::speleogenesis::sample_cave(s03_gctx, wp, gs);
+                if (kcs.process == generation::speleogenesis::CaveProcess::VadoseKarst) saw_vadose = true;
+                if (kcs.process == generation::speleogenesis::CaveProcess::EpiphreaticKeyhole) saw_keyhole = true;
+                if (kcs.process == generation::speleogenesis::CaveProcess::PhreaticConduit) saw_phreatic = true;
+            }
         }
         CHECK_MSG(saw_vadose && saw_keyhole && saw_phreatic,
-                  "S03: 300m corridor must traverse Vadose->Keyhole->Phreatic");
+                  "S03: real s03_rnet corridor sampled with sample_geology must traverse Vadose->Keyhole->Phreatic");
 
         runtime::InfiniteWorldStreamer s03_streamer(s03_seed, 1u, 16u, 320u);
         std::array<bool, 8> seen_s03_speleo{};
         std::array<bool, 4> seen_s03_mats{}; // 0:mat4, 1:mat7, 2:mat10, 3:mat12
         std::size_t checked_s03_roots = 0u;
         std::size_t verified_s03_meshes = 0u;
-        const std::array<std::int64_t, 2> s03_ys = {-1, -2};
-        auto inspect_s03_chunk = [&](runtime::InfiniteWorldStreamer& st_ref, std::int64_t dx, std::int64_t cy,
-                                     std::int64_t dz) {
-            const auto sp_plan = st_ref.ensure_plan(dx, cy, dz);
+        auto inspect_s03_chunk = [&](runtime::InfiniteWorldStreamer& st_ref, const ChunkCoord3D& cc) {
+            const auto sp_plan = st_ref.ensure_plan(cc.x, cc.y, cc.z);
             if (!sp_plan || sp_plan->speleothems.empty()) return;
-            bool added_new_class = false;
             for (const auto& sp : sp_plan->speleothems) {
                 ++checked_s03_roots;
                 const float d_anchor_host = st_ref.eval_world_sdf_global_mm(sp.anchor_mm, nullptr, false);
@@ -3055,15 +3150,11 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                               "S03: dual-socket speleothem far_socket_mm floats outside host rock (no-speleo SDF=" +
                                   std::to_string(d_far_host) + ")!");
                 }
-                const auto kidx = static_cast<std::size_t>(sp.kind);
-                if (!seen_s03_speleo[kidx]) {
-                    seen_s03_speleo[kidx] = true;
-                    added_new_class = true;
-                }
+                seen_s03_speleo[static_cast<std::size_t>(sp.kind)] = true;
             }
             if (sp_plan->solid_speleothems.empty()) return;
-            if (added_new_class || verified_s03_meshes < 6u) {
-                const auto mesh = st_ref.build_chunk_mesh(dx, cy, dz, 0u);
+            {
+                const auto mesh = st_ref.build_chunk_mesh(cc.x, cc.y, cc.z, 0u);
                 CHECK_MSG(!mesh.vertices.empty() && !mesh.indices.empty(), "S03: speleothem chunk produced empty mesh");
                 for (const auto& v : mesh.vertices) {
                     CHECK(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z));
@@ -3071,20 +3162,20 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 ++verified_s03_meshes;
             }
             for (const auto& cap : sp_plan->solid_speleothems) {
-                const Vec3Mm p_a{dx * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.ax * 1000.0)),
-                                 cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.ay * 1000.0)),
-                                 dz * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.az * 1000.0))};
+                const Vec3Mm p_a{cc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.ax * 1000.0)),
+                                 cc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.ay * 1000.0)),
+                                 cc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(cap.az * 1000.0))};
                 const Vec3Mm p_m{
-                    dx * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.ax + cap.bx) * 1000.0)),
-                    cy * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.ay + cap.by) * 1000.0)),
-                    dz * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.az + cap.bz) * 1000.0))};
+                    cc.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.ax + cap.bx) * 1000.0)),
+                    cc.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.ay + cap.by) * 1000.0)),
+                    cc.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(0.5 * (cap.az + cap.bz) * 1000.0))};
                 const double t_exp = (cap.mat_id == 4u) ? 0.50 : 0.80;
                 const Vec3Mm p_body{
-                    dx * kChunkExtentMm +
+                    cc.x * kChunkExtentMm +
                         static_cast<std::int64_t>(std::llround((cap.ax + (cap.bx - cap.ax) * t_exp) * 1000.0)),
-                    cy * kChunkExtentMm +
+                    cc.y * kChunkExtentMm +
                         static_cast<std::int64_t>(std::llround((cap.ay + (cap.by - cap.ay) * t_exp) * 1000.0)),
-                    dz * kChunkExtentMm +
+                    cc.z * kChunkExtentMm +
                         static_cast<std::int64_t>(std::llround((cap.az + (cap.bz - cap.az) * t_exp) * 1000.0))};
                 std::uint16_t body_mat = 0u;
                 CHECK_MSG(st_ref.eval_world_sdf_global_mm(p_a, nullptr, false) < 0.0f,
@@ -3101,47 +3192,25 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
         };
-        for (int r = 0; r <= 6; ++r) {
-            const bool all_eight =
-                std::all_of(seen_s03_speleo.begin(), seen_s03_speleo.end(), [](bool f) { return f; });
-            if (all_eight && seen_s03_mats[0] && seen_s03_mats[1] && seen_s03_mats[2] && checked_s03_roots >= 40u &&
-                verified_s03_meshes >= 4u) {
-                break;
-            }
-            for (const std::int64_t cy : s03_ys) {
-                for (std::int64_t dz = -r; dz <= r; ++dz) {
-                    for (std::int64_t dx = -r; dx <= r; ++dx) {
-                        if (std::max(std::llabs(dx), std::llabs(dz)) != r) continue;
-                        inspect_s03_chunk(s03_streamer, dx, cy, dz);
-                    }
-                }
-            }
+        static constexpr std::array<ChunkCoord3D, 8> kS03KarstChunks = {
+            ChunkCoord3D{-1, -1, -1}, ChunkCoord3D{0, -1, -1}, ChunkCoord3D{1, -1, -1}, ChunkCoord3D{-1, -1, 0},
+            ChunkCoord3D{0, -1, 0},   ChunkCoord3D{1, -1, 0},  ChunkCoord3D{0, -1, 1},  ChunkCoord3D{0, -2, 1},
+        };
+        for (const auto& cc : kS03KarstChunks) {
+            inspect_s03_chunk(s03_streamer, cc);
         }
-        // Scan CryoGlacialShelf Epikarst macro for glacial ice speleothems (mat_id=12) under seed 21003
-        if (!seen_s03_mats[3]) {
-            MacroCoord ice_macro{};
-            bool found_ice_m = false;
-            for (std::int64_t mx = -12; mx <= 12 && !found_ice_m; ++mx) {
-                for (std::int64_t mz = -12; mz <= 12 && !found_ice_m; ++mz) {
-                    WorldPosition wp_m{};
-                    wp_m.macro = MacroCoord{mx, 0, mz};
-                    wp_m.cell = CellCoord{0, 0, 0};
-                    if (generation::geology::sample_province(s03_gctx, wp_m).lithology ==
-                        generation::geology::LithologyClass::CryoGlacialShelf) {
-                        ice_macro = MacroCoord{mx, 0, mz};
-                        found_ice_m = true;
-                    }
-                }
-            }
-            if (found_ice_m) {
-                runtime::InfiniteWorldStreamer ice_st(s03_seed, 1u, 16u, 320u);
-                ice_st.shift_macro(ice_macro.x, 0, ice_macro.z, false);
-                for (std::int64_t dz = -4; dz <= 4 && !seen_s03_mats[3]; ++dz) {
-                    for (std::int64_t dx = -4; dx <= 4 && !seen_s03_mats[3]; ++dx) {
-                        inspect_s03_chunk(ice_st, dx, 0LL, dz);
-                    }
-                }
-            }
+        static constexpr MacroCoord kS03IceMacro{-12, 0, 0};
+        static constexpr ChunkCoord3D kS03IceChunk{-4, 0, -4};
+        {
+            WorldPosition wp_ice{};
+            wp_ice.macro = kS03IceMacro;
+            wp_ice.cell = CellCoord{0, 0, 0};
+            CHECK_MSG(generation::geology::sample_province(s03_gctx, wp_ice).lithology ==
+                          generation::geology::LithologyClass::CryoGlacialShelf,
+                      "S03: pinned CryoGlacialShelf macro (-12,0,0) must classify as CryoGlacialShelf");
+            runtime::InfiniteWorldStreamer ice_st(s03_seed, 1u, 16u, 320u);
+            ice_st.shift_macro(kS03IceMacro.x, kS03IceMacro.y, kS03IceMacro.z, false);
+            inspect_s03_chunk(ice_st, kS03IceChunk);
         }
         for (std::size_t c = 0; c < 8u; ++c) {
             CHECK_MSG(seen_s03_speleo[c], "S03 KARST missing speleothem class " + std::to_string(c));
@@ -4526,6 +4595,41 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(simulation::structure::check_deep_rockburst_risk(rw.Rho.spans[0]),
                       "6.3-R5: natural column must not replace yielding iron rockbolts on deep rockbursts");
             CHECK(rw.Psi.chunks.at(span.chunk).last_drip_rate_hz == 0.75f);
+            CHECK_MSG(rw.Hcal.chambers[0].water_mL == 50'015LL && rw.Hcal.conserved_vapor_sink_mL == 9'985LL,
+                      "6.3-R3: speleothem_sync must conserve 3 * 5 mL drip transfer into Hcal");
+
+            // 6.3-R3: Minnaert bubble drip consumer (Psi.last_drip_rate_hz, tip selection, dry silence, fallback)
+            {
+                runtime::ChunkPlan drip_plan{};
+                generation::speleogenesis::SpeleothemInstance tip_sp{};
+                tip_sp.kind = generation::speleogenesis::SpeleothemClass::Stalactite;
+                tip_sp.emits_drips = true;
+                tip_sp.tip_mm = Vec3Mm{12'000, -14'000, 18'000};
+                drip_plan.speleothems.push_back(tip_sp);
+
+                const auto drip_active =
+                    runtime::compute_stalactite_drip_audio(rw, span.chunk, &drip_plan, 2u, 0.5f, 0);
+                CHECK_MSG(drip_active.active && drip_active.rate_hz == 0.75f && drip_active.has_tip_pos &&
+                              drip_active.tip_pos_mm == tip_sp.tip_mm && drip_active.bubble_clip_index == 2u &&
+                              drip_active.gain > 0.16f,
+                          "6.3-R3: Minnaert drip consumer must read Psi.last_drip_rate_hz and tip coordinates");
+
+                const ChunkCoord3D slow_chunk{0, -2, 0};
+                rw.Psi.chunks[slow_chunk].chunk = slow_chunk;
+                rw.Psi.chunks[slow_chunk].last_drip_rate_hz = 0.25f;
+                const auto drip_slow = runtime::compute_stalactite_drip_audio(rw, slow_chunk, nullptr, 1u, 0.5f, 0);
+                CHECK_MSG(drip_slow.active && drip_active.next_interval_s < drip_slow.next_interval_s,
+                          "6.3-R3: higher Psi.last_drip_rate_hz must shorten Minnaert drip intervals");
+
+                const auto drip_dry =
+                    runtime::compute_stalactite_drip_audio(rw, ChunkCoord3D{99, 0, 99}, nullptr, 0u, 0.5f, 0);
+                CHECK_MSG(!drip_dry.active, "6.3-R3: dry chunk without Psi drip rate must stay silent");
+
+                const auto drip_fb =
+                    runtime::compute_stalactite_drip_audio(rw, ChunkCoord3D{99, 0, 99}, nullptr, 3u, 0.5f, 4);
+                CHECK_MSG(drip_fb.active && drip_fb.rate_hz == 1.0f && drip_fb.bubble_clip_index == 3u,
+                          "6.3-R3: stalactite_drip_tips fallback must drive 0.25 Hz/tip Minnaert drips");
+            }
 
             const auto tmp_wld = std::filesystem::temp_directory_path() / "islwe_63_r5_col.islwe";
             std::filesystem::remove(tmp_wld);

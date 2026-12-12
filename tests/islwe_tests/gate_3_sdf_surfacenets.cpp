@@ -1932,30 +1932,20 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             runtime::detail::append_audible_tripwire(gv, gi, 0.0f, 10.6f, 0.0f, false);
             CHECK(!gv.empty() && !gi.empty());
 
-            // AP3-A10: Speleothem sync on dungeon (0 tips -> 0 Hz) vs karst cavern (>0 tips -> exact rate + 1 mL
+            // AP3-A10: Speleothem sync on dungeon (0 tips -> 0 Hz) vs pinned karst cavern (>0 tips -> exact rate + 1 mL
             // conservation)
             p_st.sync_chunk_to_world(wp_test, c_gran);
             CHECK_MSG(wp_test.Psi.chunks.count(c_gran) == 0u || wp_test.Psi.chunks.at(c_gran).last_drip_rate_hz == 0.0f,
                       "AP3-A10: dungeon chunk without stalactites must emit 0 Hz drip rate");
-            ChunkCoord3D c_karst{0, -1, 0};
-            std::int32_t found_tips = 0;
-            for (std::int64_t ky = -1; ky >= -2 && found_tips == 0; --ky) {
-                for (std::int64_t kz = -1; kz <= 1 && found_tips == 0; ++kz) {
-                    for (std::int64_t kx = -1; kx <= 1 && found_tips == 0; ++kx) {
-                        const auto kp = p_st.ensure_plan(kx, ky, kz);
-                        if (kp->archetype == runtime::ChunkArchetype::AncientDungeon ||
-                            kp->archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
-                            continue;
-                        }
-                        const auto km0 = p_st.build_chunk_mesh(kx, ky, kz, 0u);
-                        if (km0.stalactite_drip_tips > 0) {
-                            c_karst = ChunkCoord3D{kx, ky, kz};
-                            found_tips = km0.stalactite_drip_tips;
-                        }
-                    }
-                }
-            }
-            CHECK_MSG(found_tips > 0, "AP3-A10: expected a real karst/cavern chunk with active stalactite drip tips");
+            constexpr ChunkCoord3D kAp3KarstChunk{-1, -1, -1};
+            const ChunkCoord3D c_karst = kAp3KarstChunk;
+            const auto kp = p_st.ensure_plan(c_karst.x, c_karst.y, c_karst.z);
+            CHECK_MSG(kp && kp->archetype != runtime::ChunkArchetype::AncientDungeon &&
+                          kp->archetype != runtime::ChunkArchetype::SubterraneanSettlement,
+                      "AP3-A10: pinned karst chunk must remain a natural speleothem cavern");
+            const auto km0 = p_st.build_chunk_mesh(c_karst.x, c_karst.y, c_karst.z, 0u);
+            const std::int32_t found_tips = km0.stalactite_drip_tips;
+            CHECK_MSG(found_tips > 0, "AP3-A10: pinned karst chunk (-1,-1,-1) must emit active stalactite drip tips");
             // Pre-register c_karst's chamber so the first sync_chunk_to_world fires one-shot speleothem_sync cleanly
             {
                 bool has_kch = false;

@@ -1192,11 +1192,30 @@ runtime::LocalEnvironmentSample step_play_world_and_audio(world::World& w, runti
         }
         st.drip_timer_s -= fixed_dt_s;
         if (st.drip_timer_s <= 0.0f) {
-            const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
-            const std::size_t di = static_cast<std::size_t>(st.nhpp_rng & 3u);
-            mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.drips[di],
-                            0.18f + 0.16f * st.next_nhpp_u01(), az, lp_cut);
-            st.drip_timer_s = 1.4f + st.next_nhpp_u01() * 4.2f;
+            const auto drip_plan = streamer.ensure_plan(cur_c.x, cur_c.y, cur_c.z);
+            const float drip_u = st.next_nhpp_u01();
+            const auto drip = runtime::compute_stalactite_drip_audio(w, cur_c, drip_plan.get(), st.nhpp_rng, drip_u,
+                                                                     streamer.chunk_stalactite_drip_tips(cur_c));
+            if (drip.active) {
+                if (drip.has_tip_pos) {
+                    play_diffracted_positional(streamer, mixer, st, audio::BusId::Ambience,
+                                               audio::VoicePriority::Ambient, sfx.drips[drip.bubble_clip_index],
+                                               drip.gain, 66.0f, drip.tip_pos_mm, lp_cut);
+                } else {
+                    const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
+                    mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient,
+                                    sfx.drips[drip.bubble_clip_index], drip.gain, az, lp_cut);
+                }
+                st.drip_timer_s = drip.next_interval_s;
+            } else if (env.near_waterfall || (drip_plan && drip_plan->has_water)) {
+                const float az = (st.next_nhpp_u01() * 2.0f - 1.0f) * 2.8f;
+                const std::size_t di = static_cast<std::size_t>(st.nhpp_rng & 3u);
+                mixer.play_mono(audio::BusId::Ambience, audio::VoicePriority::Ambient, sfx.drips[di], 0.14f, az,
+                                lp_cut);
+                st.drip_timer_s = 2.6f + st.next_nhpp_u01() * 4.0f;
+            } else {
+                st.drip_timer_s = 1.5f;
+            }
         }
         st.geology_timer_s -= fixed_dt_s;
         if (st.geology_timer_s <= 0.0f) {

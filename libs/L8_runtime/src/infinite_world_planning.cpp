@@ -230,6 +230,61 @@ std::uint8_t select_active_ambience_mask(const ChunkPlan& plan, const LocalEnvir
     return mask;
 }
 
+StalactiteDripAudioSpec compute_stalactite_drip_audio(const world::World& w, ChunkCoord3D chunk, const ChunkPlan* plan,
+                                                      std::uint32_t ordinal, float u01_jitter,
+                                                      std::int32_t fallback_drip_tips) noexcept {
+    StalactiteDripAudioSpec spec{};
+    float rate_hz = 0.0f;
+    if (const auto it = w.Psi.chunks.find(chunk); it != w.Psi.chunks.end()) {
+        rate_hz = it->second.last_drip_rate_hz;
+    }
+    if (rate_hz <= 0.0f && fallback_drip_tips > 0) {
+        rate_hz = static_cast<float>(fallback_drip_tips) * 0.25f;
+    }
+    if (rate_hz <= 0.0f) {
+        spec.next_interval_s = 1.5f;
+        return spec;
+    }
+    const float u = std::clamp(u01_jitter, 0.0f, 1.0f);
+    spec.active = true;
+    spec.rate_hz = rate_hz;
+    const float mean_dt = std::clamp(1.0f / std::max(0.25f, rate_hz), 0.22f, 4.0f);
+    spec.next_interval_s = mean_dt * (0.65f + 0.70f * u);
+    spec.gain = std::clamp(0.16f + 0.08f * rate_hz + 0.08f * u, 0.16f, 0.42f);
+    spec.bubble_clip_index = static_cast<std::size_t>(ordinal & 3u);
+    if (plan != nullptr) {
+        std::size_t tip_count = 0u;
+        for (const auto& sp : plan->speleothems) {
+            if (sp.kind == generation::speleogenesis::SpeleothemClass::Stalactite && sp.emits_drips) {
+                ++tip_count;
+            }
+        }
+        if (tip_count > 0u) {
+            const std::size_t target = static_cast<std::size_t>(ordinal) % tip_count;
+            std::size_t seen = 0u;
+            for (const auto& sp : plan->speleothems) {
+                if (sp.kind == generation::speleogenesis::SpeleothemClass::Stalactite && sp.emits_drips) {
+                    if (seen == target) {
+                        spec.has_tip_pos = true;
+                        spec.tip_pos_mm = sp.tip_mm;
+                        break;
+                    }
+                    ++seen;
+                }
+            }
+        }
+    }
+    return spec;
+}
+
+std::int32_t InfiniteWorldStreamer::chunk_stalactite_drip_tips(ChunkCoord3D c) const {
+    std::lock_guard<std::mutex> lk(cache_mtx_);
+    if (const auto it = meshes_.find(MeshKey{c, 0u}); it != meshes_.end() && it->second != nullptr) {
+        return it->second->stalactite_drip_tips;
+    }
+    return 0;
+}
+
 WorldPosition InfiniteWorldStreamer::chunk_world_position(std::int64_t cx, std::int64_t cy, std::int64_t cz) const {
     auto res = chunk_to_world_center(macro_shift_, ChunkCoord3D{cx, cy, cz});
     return res ? *res : WorldPosition{};
