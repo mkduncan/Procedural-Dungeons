@@ -73,6 +73,10 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49026662882` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49026662882) | 2026-12-12 | `031cc78` | `main` | `success` | `55,319` | 11,477 | 44 | 163 | 19 |
 | [`49033902691` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49033902691) | 2026-12-12 | `57fd38f` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `success` *(Win; Linux LP64 failed)* | `43,094` | 11,477 | 40 | 91 | 11 |
 | [`49035677635` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49035677635) | 2026-12-12 | `a23b9f6` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `failure` *(`sim1=246 > 182`; mesh `73,699` OK)* | `73,699` | 11,477 | 55 | 246 | 28 |
+| [`49037515821` (att 3)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49037515821) | 2026-12-12 | `9d81b1f` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `success` *(Win OK; Linux doc drift)* | `50,034` | 11,477 | 45 | 104 | 13 |
+| [`49040049854`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49040049854) | 2026-12-12 | `df2a7ad` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `success` *(11/11 PASS)* | `43,170` | 11,477 | 53 | 100 | 12 |
+| [`49042064823`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49042064823) | 2026-12-12 | `0ab17fe` | `main` (PR #54 merge) | `success` *(11/11 PASS)* | `60,194` | 11,477 | 43 | 159 | 19 |
+| [`49049357474` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49049357474) | 2026-12-13 | `4ff82ae` | PR #55 (`fix/3.2.1-28-phase4-part7-meshing-streamer-alg06`) | `success` *(Win/TSan OK; Gate 8 regen)* | `62,004` | 11,481 | 68 | 153 | 19 |
 
 ## 20-Trial Acceptance Gate (`WIN-20`)
 

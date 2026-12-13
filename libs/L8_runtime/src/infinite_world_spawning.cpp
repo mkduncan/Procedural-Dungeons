@@ -39,7 +39,7 @@ void InfiniteWorldStreamer::evict_distant_entities_locked() {
     if (entities_.size() > 512u || physics_props_.size() > 384u) evict_beyond(2LL);
 }
 
-void InfiniteWorldStreamer::flush_pending_spawns_locked() {
+void InfiniteWorldStreamer::flush_pending_spawns_locked(bool drain_all) {
     if (pending_spawn_chunks_.empty()) return;
     if (entities_.size() > 512u || physics_props_.size() > 384u) {
         evict_distant_entities_locked();
@@ -50,9 +50,13 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked() {
     };
     std::vector<ChunkCoord3D> ordered;
     ordered.reserve(pending_spawn_chunks_.size());
-    for (const auto& cc : pending_spawn_chunks_) {
-        if (!spawned_entity_chunks_.count(cc) && radius_from_origin(cc) <= 4LL) {
+    for (auto it = pending_spawn_chunks_.begin(); it != pending_spawn_chunks_.end();) {
+        const ChunkCoord3D cc = *it;
+        if (spawned_entity_chunks_.count(cc) || radius_from_origin(cc) > 4LL) {
+            it = pending_spawn_chunks_.erase(it);
+        } else {
             ordered.push_back(cc);
+            ++it;
         }
     }
     std::sort(ordered.begin(), ordered.end(), [&](const ChunkCoord3D& a, const ChunkCoord3D& b) {
@@ -61,18 +65,26 @@ void InfiniteWorldStreamer::flush_pending_spawns_locked() {
         if (ra != rb) return ra < rb;
         return a < b;
     });
-    // Drain nearest chunks first in deterministic order on the main/tick thread (thread-count invariant & race-free)
+    const bool limit_distant = in_async_frame_loop_.load(std::memory_order_relaxed) && !drain_all;
+    std::size_t distant_spawned = 0u;
+    // Drain nearest inner-cube (r <= 1) chunks immediately; amortize r >= 2 spawns on async barrier frames (§7.4 #2)
     for (const auto& cc : ordered) {
         const std::int64_t r = radius_from_origin(cc);
         if (r > 2LL && (entities_.size() > 512u || physics_props_.size() > 384u)) {
-            break;
+            pending_spawn_chunks_.erase(cc);
+            continue;
         }
-        if (spawned_entity_chunks_.count(cc)) continue;
-        if (auto it = plans_.find(cc); it != plans_.end() && it->second) {
-            spawn_chunk_entities_locked(*it->second);
+        if (limit_distant && r >= 2LL && distant_spawned >= 4u) {
+            continue;
         }
+        if (!spawned_entity_chunks_.count(cc)) {
+            if (auto it = plans_.find(cc); it != plans_.end() && it->second) {
+                spawn_chunk_entities_locked(*it->second);
+                if (r >= 2LL) ++distant_spawned;
+            }
+        }
+        pending_spawn_chunks_.erase(cc);
     }
-    pending_spawn_chunks_.clear();
 }
 
 void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {

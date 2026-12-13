@@ -2,6 +2,7 @@
 
 #include "islwe/audio/audio_engine.hpp"
 #include "islwe/config/config.hpp"
+#include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/media/audio_synth.hpp"
 #include "islwe/platform/platform.hpp"
 #include "islwe/release_support/release_support.hpp"
@@ -444,15 +445,42 @@ int run_verify_budgets(const tools::CliArgs& args) {
     constexpr std::int64_t kCommitBarrierP99BudgetUs = 2000;
     constexpr std::uint64_t kRamBudget = 640ull * 1024ull * 1024ull;
     constexpr std::uint64_t kVramBudget = 512ull * 1024ull * 1024ull;
-    const bool barrier_ok =
-#ifdef NDEBUG
-        (commit_barrier_p99_us <= kCommitBarrierP99BudgetUs);
-#else
-        true;
-#endif
+    const bool barrier_ok = (commit_barrier_p99_us <= kCommitBarrierP99BudgetUs);
+
+    // Run conservative enclosure & manifold verifier (UNI-MESH-001..004) in shipped islwe_game (§7.2 #4, 7.2-R7)
+    bool mesh_verifier_ok = true;
+    {
+        runtime::InfiniteWorldStreamer mv_streamer(seed, 1u, 32u, 128u);
+        const auto mv_raw = mv_streamer.extract_chunk_raw_surface(ChunkCoord3D{0, 0, 0}, 0u);
+        const AabbMm mv_dom{Vec3Mm{0, 0, 0}, Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}};
+        auto mv_rep = geometry::verify_mesh_manifold_and_enclosure(mv_raw, mv_dom, {}, true);
+        Vec3Mm void_seed{16'384LL, 12'800LL, 16'384LL};
+        bool found_void = false;
+        for (int ky = 2; ky < 30 && !found_void; ++ky) {
+            for (int kz = 2; kz < 30 && !found_void; ++kz) {
+                for (int kx = 2; kx < 30 && !found_void; ++kx) {
+                    const Vec3Mm cand{static_cast<std::int64_t>(kx) * 1024LL + 512LL,
+                                      static_cast<std::int64_t>(ky) * 1024LL + 512LL,
+                                      static_cast<std::int64_t>(kz) * 1024LL + 512LL};
+                    if (mv_streamer.eval_world_sdf_global_mm(cand) > 0.25f) {
+                        void_seed = cand;
+                        found_void = true;
+                    }
+                }
+            }
+        }
+        if (found_void) {
+            geometry::verify_conservative_voxel_enclosure(
+                mv_dom, 1024LL, [&](Vec3Mm p) -> float { return mv_streamer.eval_world_sdf_global_mm(p); }, void_seed,
+                {}, true, mv_rep);
+        }
+        mesh_verifier_ok = !mv_raw.vertices.empty() && mv_rep.ok() &&
+                           (!found_void || (mv_rep.flood_fill_checked && mv_rep.flood_fill_agreed));
+    }
+
     const bool ok = (sim_avg_us <= kSimBudgetUs) && (rss_bytes <= kRamBudget) && (total_vram <= kVramBudget) &&
                     (stalls == 0u) && (plan_stalls == 0u) && barrier_ok && (audio_underflows == 0u) &&
-                    (!offscreen_render || render_ok);
+                    mesh_verifier_ok && (!offscreen_render || render_ok);
 
     JsonValue j = JsonValue::object();
     j["ok"] = ok;
@@ -476,6 +504,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
     j["commit_barrier_p99_us"] = commit_barrier_p99_us;
     j["commit_barrier_max_us"] = static_cast<std::int64_t>(max_barrier_us);
     j["commit_barrier_budget_us"] = kCommitBarrierP99BudgetUs;
+    j["mesh_verifier_ok"] = mesh_verifier_ok;
     j["audio_underflows"] = static_cast<std::int64_t>(audio_underflows);
     if (offscreen_render) {
         j["offscreen_render_ok"] = render_ok;

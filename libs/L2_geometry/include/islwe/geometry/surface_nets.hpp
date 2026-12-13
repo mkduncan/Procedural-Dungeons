@@ -63,6 +63,8 @@ struct SurfaceNetMesh {
     std::vector<SurfaceNetVertex> vertices;
     std::vector<std::uint32_t> indices;
     ChunkCoord3D chunk{};
+    Vec3Mm origin_mm{};
+    bool has_origin_mm{false};
     std::uint8_t lod{0};
 };
 

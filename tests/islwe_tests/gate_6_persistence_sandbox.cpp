@@ -2113,6 +2113,100 @@ void gate_6_persistence_crash_recovery_sandbox() {
                             }
                         }
                     }
+
+                    // 7.1-R6 regression: sync_chunk + multi-wave compaction MUST NOT double-apply Dcal edits!
+                    world::World w_live = world::World::create(s_sbk, *sbk_rules);
+                    simulation::run_world_genesis(w_live, 40u);
+                    simulation::transition_region_tier(w_live, comp_c, world::RealizationTier::R4);
+                    const std::size_t genesis_edits_n = w_live.Dcal.sdf_edits[comp_c].size();
+                    auto append_wave_edits = [&](int start_ei, int count) {
+                        auto& edits = w_live.Dcal.sdf_edits[comp_c];
+                        for (int k = 0; k < count; ++k) {
+                            const int ei = start_ei + k;
+                            geometry::SdfEditDelta ed{};
+                            ed.kind = (ei % 3 == 0) ? geometry::SdfEditKind::DepositTalus
+                                                    : geometry::SdfEditKind::CarveSphere;
+                            ed.local_center_mm =
+                                Vec3Mm{12000LL + (ei % 4) * 512LL, 10500LL + ((ei / 4) % 4) * 512LL, 12000LL};
+                            ed.radius_mm = 320;
+                            ed.mat_id = static_cast<std::uint16_t>(1 + (ei % 5));
+                            ed.tick = static_cast<std::int64_t>(ei) * 1000LL;
+                            edits.push_back(ed);
+                        }
+                    };
+                    auto verify_save_reload_parity = [&](const char* fname, float exp_a, float exp_b, std::size_t exp_v,
+                                                         std::size_t exp_i) {
+                        const auto p = tmp_dir / fname;
+                        {
+                            auto lw = persistence::SaveContainer::create_new(p, w_live.Omega.world_id, s_sbk);
+                            CHECK(lw.has_value());
+                            if (lw) {
+                                CHECK(lw->save_world_snapshot(w_live, false, nullptr, OperatingProfile::ULive)
+                                          .has_value());
+                            }
+                        }
+                        {
+                            auto lr = persistence::SaveContainer::open_existing(p);
+                            CHECK(lr.has_value());
+                            if (lr) {
+                                auto reloaded = lr->load_world_snapshot();
+                                CHECK(reloaded.has_value());
+                                if (reloaded) {
+                                    runtime::InfiniteWorldStreamer reload_st(s_sbk, 1u, 16u, 320u);
+                                    reload_st.sync_world_edits_from_dcal(*reloaded, true);
+                                    CHECK(reload_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000}) == exp_a);
+                                    CHECK(reload_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000}) == exp_b);
+                                    const auto mesh_post = reload_st.extract_chunk_raw_surface(comp_c, 0u);
+                                    CHECK(mesh_post.vertices.size() == exp_v && mesh_post.indices.size() == exp_i);
+                                }
+                            }
+                        }
+                    };
+
+                    // (a) 30 edits + sync_world_edits_from_dcal + sync_chunk_to_world -> V stays uncompacted, 0
+                    // double-apply
+                    append_wave_edits(0, 30);
+                    runtime::InfiniteWorldStreamer live_st(s_sbk, 1u, 16u, 320u);
+                    live_st.set_attached_world(&w_live);
+                    live_st.sync_world_edits_from_dcal(w_live, true);
+                    live_st.sync_chunk_to_world(w_live, comp_c);
+                    CHECK(w_live.Dcal.sdf_edits[comp_c].size() == genesis_edits_n + 30u);
+                    CHECK(w_live.V.chunks.find(comp_c) == w_live.V.chunks.end() ||
+                          w_live.V.chunks[comp_c]->compaction_count() == 0u);
+                    const float sdf_a1 = live_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000});
+                    const float sdf_b1 = live_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000});
+                    const auto mesh_1 = live_st.extract_chunk_raw_surface(comp_c, 0u);
+                    verify_save_reload_parity("sbk3_wave1_sync_chunk.v3.islwe", sdf_a1, sdf_b1, mesh_1.vertices.size(),
+                                              mesh_1.indices.size());
+
+                    // (b) +36 more edits (= 66 > 64) + sync_world_edits_from_dcal + compact_overflowing_dcal_chunks
+                    append_wave_edits(30, 36);
+                    live_st.sync_world_edits_from_dcal(w_live, true);
+                    const float sdf_a2 = live_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000});
+                    const float sdf_b2 = live_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000});
+                    const auto mesh_2 = live_st.extract_chunk_raw_surface(comp_c, 0u);
+                    CHECK(live_st.compact_overflowing_dcal_chunks(w_live));
+                    CHECK(w_live.Dcal.sdf_edits[comp_c].empty() && w_live.V.chunks.count(comp_c) == 1u &&
+                          w_live.V.chunks[comp_c]->compaction_count() >= 1u);
+                    CHECK(live_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000}) == sdf_a2);
+                    CHECK(live_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000}) == sdf_b2);
+                    verify_save_reload_parity("sbk3_wave2_compacted.v3.islwe", sdf_a2, sdf_b2, mesh_2.vertices.size(),
+                                              mesh_2.indices.size());
+
+                    // (c) Second wave (+66 edits) + sync_world_edits_from_dcal + sync_chunk_to_world -> auto-compacts
+                    // cleanly
+                    append_wave_edits(66, 66);
+                    live_st.sync_world_edits_from_dcal(w_live, true);
+                    const float sdf_a3 = live_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000});
+                    const float sdf_b3 = live_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000});
+                    const auto mesh_3 = live_st.extract_chunk_raw_surface(comp_c, 0u);
+                    live_st.sync_chunk_to_world(w_live, comp_c);
+                    CHECK(w_live.Dcal.sdf_edits[comp_c].empty() && w_live.V.chunks.count(comp_c) == 1u &&
+                          w_live.V.chunks[comp_c]->compaction_count() >= 2u);
+                    CHECK(live_st.eval_world_sdf_global_mm(Vec3Mm{12512, 11012, 12000}) == sdf_a3);
+                    CHECK(live_st.eval_world_sdf_global_mm(Vec3Mm{13024, 11524, 12000}) == sdf_b3);
+                    verify_save_reload_parity("sbk3_wave3_sync_autocompact.v3.islwe", sdf_a3, sdf_b3,
+                                              mesh_3.vertices.size(), mesh_3.indices.size());
                 }
             }
         }
