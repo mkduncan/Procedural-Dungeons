@@ -57,10 +57,11 @@ void InfiniteWorldStreamer::build_render_scene(
     float water_y_local = -100.0f;
 
     const ChunkCoord3D cur_origin = origin_chunk();
-    const int max_shell = (max_cached_meshes_ >= 96u) ? 3 : ((max_cached_meshes_ >= 48u) ? 2 : 1);
+    const int max_shell = (max_cached_meshes_ >= 48u) ? 3 : 1;
     MacroCoord macro_snap{};
     bool drain_gpu_clear = false;
     std::vector<render::RenderChunkMeshKey> drain_gpu_evictions;
+    std::shared_ptr<HeroLodMeshEntry> hero_snap;
 
     struct SelectedChunk {
         int dx{}, dy{}, dz{}, r{};
@@ -98,6 +99,9 @@ void InfiniteWorldStreamer::build_render_scene(
         }
         stats.pending_jobs = static_cast<std::uint32_t>(in_flight_.size());
         gate_states_snap = gate_open_states_;
+        if (hero_lod_mesh_ && hero_lod_mesh_->coord == origin_chunk_ && !hero_lod_mesh_->indices.empty()) {
+            hero_snap = hero_lod_mesh_;
+        }
 
         for (int dz = -max_shell; dz <= max_shell; ++dz) {
             for (int dy = -max_shell; dy <= max_shell; ++dy) {
@@ -336,6 +340,16 @@ void InfiniteWorldStreamer::build_render_scene(
                 indices_out.push_back(cb + ci);
         }
     };
+
+    // Render near-field 256 mm HeroLOD surface patch for active origin chunk (§7.2 #1)
+    if (hero_snap && !hero_snap->indices.empty()) {
+        const auto hbase = static_cast<std::uint32_t>(verts_out.size());
+        verts_out.insert(verts_out.end(), hero_snap->vertices.begin(), hero_snap->vertices.end());
+        for (std::uint32_t idx : hero_snap->indices) {
+            indices_out.push_back(hbase + idx);
+        }
+        stats.hero_lod_verts = static_cast<std::uint32_t>(hero_snap->vertices.size());
+    }
 
     // PASS A: Near LOD0 Solid Terrain + Shadow-Casting 3D Entities/Gates/Hoists/Minecarts.
     for (const auto& sc : near_chunks) {

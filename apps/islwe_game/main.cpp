@@ -478,6 +478,7 @@ void execute_quicksave(world::World& w, runtime::InfiniteWorldStreamer& streamer
             return;
         }
     }
+    (void)streamer.compact_overflowing_dcal_chunks(w);
     const auto ps = build_player_state_snapshot(w, streamer, st);
     auto sb = sc->save_world_snapshot(w, true, &ps, st.operating_profile);
     if (!sb) {

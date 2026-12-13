@@ -16,6 +16,7 @@
 #include "islwe/geometry/sparse_volume.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/math/noise.hpp"
+#include "islwe/math/predicates.hpp"
 #include "islwe/persistence/container_v2.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -35,6 +36,7 @@
 #include <queue>
 #include <set>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -3821,6 +3823,80 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(qef_clamp.local_mm.z >= 2LL && qef_clamp.local_mm.z <= 1022LL);
         CHECK(qef_clamp.rank >= 1u);
 
+        // 7.2-R5: Tikhonov lambda = 0.08 pull toward mass point, rank_eps = 2^-40 * lambda_max, & face/edge/corner
+        // clamps
+        {
+            // Single-plane crossing shifted 0.3m from cell mass point along normal (1,0,0):
+            // A^T A = n n^T => eig = 1; dx = (0.35) / (1 + 0.08) = 0.324074m instead of 0.35m
+            const std::vector<geometry::HermiteEdgeCrossing> tik2 = {
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u},
+                 static_cast<geometry::EdgeParamQ24>((700ull << 24) / 1024ull), Vec3Mm{700, 0, 0}, 1.0, 0.0, 0.0},
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 1u, 0u},
+                 static_cast<geometry::EdgeParamQ24>((300ull << 24) / 1024ull), Vec3Mm{0, 300, 0}, 0.0, 0.0, 0.0},
+            };
+            const auto q_tik = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, tik2);
+            // mx = 350mm, plane0 at x=700 (diff=+0.35m => 0.35/(1+0.08)=0.324074m => x=674mm vs 700mm without
+            // lambda=0.08)
+            CHECK_MSG(q_tik.rank == 1u && q_tik.local_mm.x >= 668LL && q_tik.local_mm.x <= 682LL,
+                      "7.2-R5: Tikhonov lambda=0.08 expected x~674 mm, got " + std::to_string(q_tik.local_mm.x));
+
+            // rank_eps = 2^-40 * lambda_max boundary test: secondary eigenvalue <= 2^-41 is truncated (rank==1)
+            const std::vector<geometry::HermiteEdgeCrossing> rk_lo = {
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u}, (1u << 23), Vec3Mm{512, 0, 0}, 1.0, 0.0, 0.0},
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 0u, 0u}, (1u << 23), Vec3Mm{512, 1024, 0}, 0.0, 1e-7,
+                 0.0},
+            };
+            const auto q_rk1 = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, rk_lo);
+            CHECK_MSG(q_rk1.rank == 1u, "7.2-R5: Near-zero eigenvalue 1e-14 should truncate under 2^-40*lambda_max");
+
+            const std::vector<geometry::HermiteEdgeCrossing> rk_hi = {
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u}, (1u << 23), Vec3Mm{512, 0, 0}, 1.0, 0.0, 0.0},
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 0u, 0u}, (1u << 23), Vec3Mm{512, 1024, 0}, 0.0, 1e-4,
+                 0.0},
+            };
+            const auto q_rk2 = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, rk_hi);
+            CHECK_MSG(q_rk2.rank == 2u, "7.2-R5: Eigenvalue 1e-8 > 2^-40*lambda_max should keep rank == 2");
+
+            // Constrained clamping across face, edge, and corner cases
+            const std::vector<geometry::HermiteEdgeCrossing> face_oob = {
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 0, 0}, 0u, 0u}, (1u << 21), Vec3Mm{128, 0, 0}, -1.0, -0.35, 0.0},
+                {geometry::CanonicalEdgeKey{Vec3Mm{0, 1024, 0}, 0u, 0u}, (1u << 21), Vec3Mm{128, 1024, 0}, -1.0, 0.35,
+                 0.0},
+            };
+            const auto q_face = geometry::solve_qef_jacobi_12(Vec3Mm{0, 0, 0}, 1024LL, face_oob);
+            CHECK(q_face.clamped && q_face.local_mm.x >= 2LL && q_face.local_mm.x <= 1022LL &&
+                  q_face.local_mm.y >= 2LL && q_face.local_mm.y <= 1022LL);
+
+            // Multi-component cell QEF crease test: sharp corner in component A + disjoint spherical corner in
+            // component B (prod_02 < prod_13 guarantees Asymptotic Decider separates both void corners into 2
+            // components)
+            auto multi_comp_crease = [](Vec3Mm p) noexcept -> float {
+                const double x = static_cast<double>(p.x - 1024LL) * 0.001;
+                const double y = static_cast<double>(p.y - 1024LL) * 0.001;
+                const double z = static_cast<double>(p.z - 1024LL) * 0.001;
+                const double d_corner = std::min(0.35 - x, 0.35 - y);
+                const double d_island =
+                    0.25 * (0.20 - std::sqrt((x - 1.0) * (x - 1.0) + (y - 1.0) * (y - 1.0) + (z - 1.0) * (z - 1.0)));
+                return static_cast<float>(std::max(d_corner, d_island));
+            };
+            geometry::SurfaceExtractionStats mc_stats{};
+            const auto mc_mesh = geometry::extract_surface_grid(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 4, 1024LL, 0u,
+                                                                multi_comp_crease, nullptr, {}, &mc_stats);
+            CHECK(mc_stats.multi_component_cells >= 1u);
+            // With QEF active on multi-component cells, component A places vertices sharply near (1.35, 1.35)
+            bool saw_sharp_comp_vtx = false;
+            for (const auto& v : mc_mesh.vertices) {
+                if (std::fabs(v.x - 1.35f) < 0.08f && std::fabs(v.y - 1.35f) < 0.08f) {
+                    saw_sharp_comp_vtx = true;
+                    break;
+                }
+            }
+            CHECK_MSG(saw_sharp_comp_vtx, "7.2-R5: Multi-component cell QEF failed to solve sharp crease vertex");
+            const auto mc_rep = geometry::verify_mesh_manifold_and_enclosure(
+                mc_mesh, AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{4096, 4096, 4096}}, {}, true);
+            CHECK_MSG(mc_rep.ok(), "7.2-R5: Multi-component QEF mesh failed manifold/self-intersection check");
+        }
+
         // C. HeroLOD (256 mm) HexPrism & Box sharp crease extraction + UNI-MESH-001..004 manifold/enclosure check
         geometry::SdfGraph g_hex;
         const auto hex_id = g_hex.add_hex_prism(Vec3Mm{4096, 4096, 4096}, 2100, 1900);
@@ -3940,6 +4016,63 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                           auth_portals, false, rep_auth);
             CHECK(rep_auth.ok() && rep_auth.flood_fill_agreed && rep_auth.unexpected_leaks == 0u);
         }
+        // 7.2-R6: Direct orient3d_mm quad diagonal tie-break verification & LOD1 skirtless [1, N]^3 grid
+        {
+            auto make_saddle_surface = [](double twist) {
+                return geometry::extract_surface_grid(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 4, 1024LL, 0u,
+                                                      [twist](Vec3Mm p) noexcept -> float {
+                                                          const double x = static_cast<double>(p.x) * 0.001 - 2.0;
+                                                          const double y = static_cast<double>(p.y) * 0.001 - 2.15;
+                                                          const double z = static_cast<double>(p.z) * 0.001 - 2.0;
+                                                          return static_cast<float>(y + twist * x * z);
+                                                      });
+            };
+            const auto sp_pos = make_saddle_surface(+0.025);
+            const auto sp_neg = make_saddle_surface(-0.025);
+            auto verify_orient_split = [](const geometry::SurfaceNetMesh& m) {
+                CHECK(!m.indices.empty() && (m.indices.size() % 6u) == 0u);
+                bool checked_any = false;
+                for (std::size_t q = 0; q + 5u < m.indices.size(); q += 6u) {
+                    const std::uint32_t a0 = m.indices[q + 0u];
+                    const std::uint32_t a1 = m.indices[q + 1u];
+                    const std::uint32_t a2 = m.indices[q + 2u];
+                    const std::uint32_t b0 = m.indices[q + 3u];
+                    const std::uint32_t b1 = m.indices[q + 4u];
+                    const std::uint32_t b2 = m.indices[q + 5u];
+                    const bool is_split02 = (a0 == b0 && a2 == b1);
+                    const bool is_split13 = (a0 != b0 && a1 == b0 && a2 == b2);
+                    CHECK(is_split02 || is_split13);
+                    const std::uint32_t i0 = a0;
+                    const std::uint32_t i1 = a1;
+                    const std::uint32_t i2 = is_split02 ? a2 : b1;
+                    const std::uint32_t i3 = b2;
+                    auto to_mm = [](const geometry::SurfaceNetVertex& v) noexcept -> Vec3Mm {
+                        return Vec3Mm{math::fast_llround_i64(static_cast<double>(v.x) * 1000.0),
+                                      math::fast_llround_i64(static_cast<double>(v.y) * 1000.0),
+                                      math::fast_llround_i64(static_cast<double>(v.z) * 1000.0)};
+                    };
+                    const auto o = math::orient3d_mm(to_mm(m.vertices[i0]), to_mm(m.vertices[i1]),
+                                                     to_mm(m.vertices[i2]), to_mm(m.vertices[i3]));
+                    if (o != 0) {
+                        CHECK((o >= 0) == is_split02);
+                        checked_any = true;
+                    }
+                }
+                CHECK(checked_any);
+            };
+            verify_orient_split(sp_pos);
+            verify_orient_split(sp_neg);
+            CHECK(sp_pos.indices != sp_neg.indices);
+
+            const auto lod1_box = geometry::extract_chunk_surface(
+                ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 1u, [](Vec3Mm p) noexcept -> float {
+                    return static_cast<float>(static_cast<double>(p.y - 10'000LL) * 0.001);
+                });
+            // Flat planar slab in LOD1 emits strictly N*N quads (16*16*6 = 1536 indices) with 0 flange skirt tris
+            CHECK_MSG(lod1_box.indices.size() == 16u * 16u * 6u,
+                      "7.2-R6: Expected skirtless LOD1 plane to emit 1536 indices, got " +
+                          std::to_string(lod1_box.indices.size()));
+        }
     }
 
     // 3.31 Phase 3 §7.3 & Gate 2: Hierarchical meshoptimizer Cluster DAGs, Crack-Free Cuts, Region Merge & VisBuffer
@@ -4055,24 +4188,33 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "7.1-R2: SdfGraph pruning mismatch inside far op");
             }
 
-            // Live ChunkPlan::csg_graph reaches both SmoothMax and WarpOp
-            bool saw_smax_in_plan = false;
-            bool saw_warp_in_plan = false;
-            for (int r = 0; r <= 6 && (!saw_smax_in_plan || !saw_warp_in_plan); ++r) {
-                for (std::int64_t dz = -r; dz <= r && (!saw_smax_in_plan || !saw_warp_in_plan); ++dz) {
-                    for (std::int64_t dx = -r; dx <= r && (!saw_smax_in_plan || !saw_warp_in_plan); ++dx) {
-                        const auto pl = streamer.ensure_plan(dx, -1, dz);
-                        if (!pl || !pl->csg_graph) continue;
-                        for (std::size_t ni = 0; ni < pl->csg_graph->node_count(); ++ni) {
-                            const auto k = pl->csg_graph->node(static_cast<std::uint32_t>(ni)).kind;
-                            if (k == geometry::SdfNodeKind::SmoothMax) saw_smax_in_plan = true;
-                            if (k == geometry::SdfNodeKind::Warp) saw_warp_in_plan = true;
+            // Live ChunkPlan::csg_graph reaches ALL 7 analytic primitives & ALL 8 combinators/ops (7.1-R1, 7.1-R3)
+            std::uint32_t seen_kinds_mask = 0u;
+            for (int r = 0; r <= 6; ++r) {
+                for (const std::int64_t cy : {std::int64_t{0}, std::int64_t{-1}, std::int64_t{-2}}) {
+                    for (std::int64_t dz = -r; dz <= r; ++dz) {
+                        for (std::int64_t dx = -r; dx <= r; ++dx) {
+                            const auto pl = streamer.ensure_plan(dx, cy, dz);
+                            if (!pl || !pl->csg_graph) continue;
+                            for (std::size_t ni = 0; ni < pl->csg_graph->node_count(); ++ni) {
+                                const auto k = pl->csg_graph->node(static_cast<std::uint32_t>(ni)).kind;
+                                seen_kinds_mask |= (1u << static_cast<std::uint32_t>(k));
+                            }
                         }
                     }
                 }
             }
-            CHECK_MSG(saw_smax_in_plan && saw_warp_in_plan,
-                      "7.1-R2: ChunkPlan::csg_graph failed to reach both SmoothMax and WarpOp");
+            const std::array<geometry::SdfNodeKind, 15> required_kinds = {
+                geometry::SdfNodeKind::Plane,     geometry::SdfNodeKind::Sphere,     geometry::SdfNodeKind::Box,
+                geometry::SdfNodeKind::Ellipsoid, geometry::SdfNodeKind::Capsule,    geometry::SdfNodeKind::Torus,
+                geometry::SdfNodeKind::HexPrism,  geometry::SdfNodeKind::Sweep,      geometry::SdfNodeKind::Union,
+                geometry::SdfNodeKind::Intersect, geometry::SdfNodeKind::Subtract,   geometry::SdfNodeKind::SmoothMin,
+                geometry::SdfNodeKind::SmoothMax, geometry::SdfNodeKind::ChamferMin, geometry::SdfNodeKind::Warp};
+            for (const auto rk : required_kinds) {
+                CHECK_MSG((seen_kinds_mask & (1u << static_cast<std::uint32_t>(rk))) != 0u,
+                          "7.1-R1/7.1-R3: ChunkPlan::csg_graph failed to reach SdfNodeKind=" +
+                              std::to_string(static_cast<int>(rk)));
+            }
         }
 
         // B. 7.1-R3: Untouched certified SparseChunkVolume bricks leave World::compute_authoritative_hash() unchanged
@@ -4112,49 +4254,77 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const std::uint64_t uz = std::bit_cast<std::uint32_t>(z);
                 return (ux * 0x9E3779B97F4A7C15ull) ^ (uy * 0xBF58476D1CE4E5B9ull) ^ (uz * 0x94D049BB133111EBull);
             };
-            auto verify_exact_seam = [&](const ChunkCoord3D& ca, const ChunkCoord3D& cb, int axis, double shift_m) {
-                const auto& ma = raw_cache.at(ca);
-                const auto& mb = raw_cache.at(cb);
+            auto verify_exact_seam = [&](const geometry::SurfaceNetMesh& ma, const geometry::SurfaceNetMesh& mb,
+                                         int axis, double shift_m, std::uint64_t& bit_exact_transverse,
+                                         std::uint64_t& bit_exact_norm_ao) {
                 constexpr double kChunkM = 32.768;
-                auto snap_mm_m = [](float v) noexcept -> double {
-                    return static_cast<double>(std::llround(static_cast<double>(v) * 1000.0)) * 0.001;
+                auto same_bits = [](float a, float b) noexcept -> bool {
+                    return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
                 };
-                std::vector<std::array<double, 3>> b_pts;
+                const double cell_m = (ma.lod == 0u) ? 1.024 : ((ma.lod == 1u) ? 2.048 : 4.096);
+                std::vector<const geometry::SurfaceNetVertex*> b_pts;
                 b_pts.reserve(mb.vertices.size() / 4u + 16u);
                 for (const auto& vb : mb.vertices) {
-                    std::array<double, 3> gp{snap_mm_m(vb.x), snap_mm_m(vb.y), snap_mm_m(vb.z)};
-                    gp[static_cast<std::size_t>(axis)] += shift_m;
-                    const double c = gp[static_cast<std::size_t>(axis)];
-                    const bool near =
-                        (shift_m > 0.0) ? (c >= kChunkM - 2.1 && c <= kChunkM + 1.1) : (c >= -2.1 && c <= 1.1);
-                    if (near) b_pts.push_back(gp);
+                    const float coords[3] = {vb.x, vb.y, vb.z};
+                    const double c = static_cast<double>(coords[axis]) + shift_m;
+                    const bool near = (shift_m > 0.0) ? (c >= kChunkM - (cell_m + 1.1) && c <= kChunkM + 1.1)
+                                                      : (c >= -(cell_m + 1.1) && c <= 1.1);
+                    if (near) b_pts.push_back(&vb);
                 }
                 double worst_err = 0.0;
                 for (const auto& va : ma.vertices) {
-                    const std::array<double, 3> ga{snap_mm_m(va.x), snap_mm_m(va.y), snap_mm_m(va.z)};
-                    const double coord = ga[static_cast<std::size_t>(axis)];
-                    const bool on_seam = (shift_m > 0.0) ? (coord >= kChunkM - 1.0241 && coord <= kChunkM + 0.0001)
-                                                         : (coord >= -1.0241 && coord <= 0.0001);
+                    const float ca_f[3] = {va.x, va.y, va.z};
+                    const double coord = static_cast<double>(ca_f[axis]);
+                    const bool on_seam = (shift_m > 0.0)
+                                             ? (coord >= kChunkM - (cell_m + 0.0001) && coord <= kChunkM + 0.0001)
+                                             : (coord >= -(cell_m + 0.0001) && coord <= 0.0001);
                     bool inside = true;
                     for (int k = 0; k < 3; ++k) {
-                        if (k != axis &&
-                            (ga[static_cast<std::size_t>(k)] < 0.0 || ga[static_cast<std::size_t>(k)] > kChunkM)) {
+                        if (k != axis && (ca_f[k] < 0.0f || ca_f[k] > static_cast<float>(kChunkM))) {
                             inside = false;
                         }
                     }
                     if (!on_seam || !inside) continue;
                     double best_d2 = 1e18;
-                    for (const auto& sp : b_pts) {
-                        const double dx = ga[0] - sp[0];
-                        const double dy = ga[1] - sp[1];
-                        const double dz = ga[2] - sp[2];
-                        best_d2 = std::min(best_d2, dx * dx + dy * dy + dz * dz);
+                    const geometry::SurfaceNetVertex* best_b = nullptr;
+                    for (const auto* vb : b_pts) {
+                        const double dx =
+                            static_cast<double>(va.x) - (static_cast<double>(vb->x) + (axis == 0 ? shift_m : 0.0));
+                        const double dy =
+                            static_cast<double>(va.y) - (static_cast<double>(vb->y) + (axis == 1 ? shift_m : 0.0));
+                        const double dz =
+                            static_cast<double>(va.z) - (static_cast<double>(vb->z) + (axis == 2 ? shift_m : 0.0));
+                        const double d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 < best_d2) {
+                            best_d2 = d2;
+                            best_b = vb;
+                        }
                     }
                     worst_err = std::max(worst_err, std::sqrt(best_d2));
+                    if (best_b && best_d2 < 1e-10) {
+                        const float cb_f[3] = {best_b->x, best_b->y, best_b->z};
+                        bool trans_ok = true;
+                        for (int k = 0; k < 3; ++k) {
+                            if (k != axis && !same_bits(ca_f[k], cb_f[k])) trans_ok = false;
+                        }
+                        const bool axis_mm_ok = std::llround(static_cast<double>(ca_f[axis]) * 1000.0) ==
+                                                (std::llround(static_cast<double>(cb_f[axis]) * 1000.0) +
+                                                 static_cast<std::int64_t>(std::llround(shift_m * 1000.0)));
+                        const bool norm_ao_ok = same_bits(va.nx, best_b->nx) && same_bits(va.ny, best_b->ny) &&
+                                                same_bits(va.nz, best_b->nz) && same_bits(va.ao, best_b->ao);
+                        if (trans_ok) ++bit_exact_transverse;
+                        if (norm_ao_ok) ++bit_exact_norm_ao;
+                        CHECK_MSG(trans_ok && axis_mm_ok && norm_ao_ok,
+                                  "7.2-R1: Seam drift detected (trans=" + std::to_string(trans_ok ? 1 : 0) +
+                                      " axis_mm=" + std::to_string(axis_mm_ok ? 1 : 0) +
+                                      " norm_ao=" + std::to_string(norm_ao_ok ? 1 : 0) + ")");
+                    }
                 }
                 return worst_err;
             };
 
+            std::uint64_t seam_trans_exact = 0u;
+            std::uint64_t seam_norm_exact = 0u;
             int pairs_checked = 0;
             double max_seam_err_m = 0.0;
             for (int dir = 0; dir < 6; ++dir) {
@@ -4192,7 +4362,9 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                 shift = -32.768;
                             }
                             if (!raw_cache.count(cb)) continue;
-                            max_seam_err_m = std::max(max_seam_err_m, verify_exact_seam(ca, cb, axis, shift));
+                            max_seam_err_m =
+                                std::max(max_seam_err_m, verify_exact_seam(raw_cache.at(ca), raw_cache.at(cb), axis,
+                                                                           shift, seam_trans_exact, seam_norm_exact));
                             ++dir_count;
                             ++pairs_checked;
                         }
@@ -4200,9 +4372,42 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
                 CHECK_MSG(dir_count == 20, "Expected 20 pairs for direction " + std::to_string(dir));
             }
-            CHECK_MSG(pairs_checked == 120 && max_seam_err_m < 1e-6,
+            // Float32 representation at 32.768 m has ULP 2^-18 = 3.815e-6 m, so shifted-axis match is <= 4e-6 m while
+            // transverse coords & normals/AO remain 0-ULP bit-identical!
+            CHECK_MSG(pairs_checked == 120 && max_seam_err_m < 4e-6 && seam_trans_exact > 0u && seam_norm_exact > 0u,
                       "7.2-R1: 120x chunk seam check failed: pairs=" + std::to_string(pairs_checked) +
                           " worst=" + std::to_string(max_seam_err_m));
+
+            // 20-seed x 6-face x (LOD0 + LOD1) exact 0-ULP seam verification (7.2-R1, GATE-2-R1)
+            {
+                double worst_20seed_err_m = 0.0;
+                int multi_pairs = 0;
+                const std::array<std::pair<ChunkCoord3D, std::pair<int, double>>, 6> kDirs6 = {{
+                    {{1, 0, 0}, {0, 32.768}},
+                    {{-1, 0, 0}, {0, -32.768}},
+                    {{0, 1, 0}, {1, 32.768}},
+                    {{0, -1, 0}, {1, -32.768}},
+                    {{0, 0, 1}, {2, 32.768}},
+                    {{0, 0, -1}, {2, -32.768}},
+                }};
+                for (std::uint64_t si = 0; si < 20u; ++si) {
+                    const Seed128 s_i = seed128_from_u64(0x5EED'0702ull, 1000ull + si * 37ull);
+                    runtime::InfiniteWorldStreamer st_i(s_i, 1u, 16u, 64u);
+                    for (const std::uint8_t lod : {std::uint8_t{0u}, std::uint8_t{1u}}) {
+                        const auto m_center = st_i.extract_chunk_raw_surface(ChunkCoord3D{0, 0, 0}, lod);
+                        for (const auto& [off, ax_sh] : kDirs6) {
+                            const auto m_nb = st_i.extract_chunk_raw_surface(off, lod);
+                            worst_20seed_err_m = std::max(worst_20seed_err_m,
+                                                          verify_exact_seam(m_center, m_nb, ax_sh.first, ax_sh.second,
+                                                                            seam_trans_exact, seam_norm_exact));
+                            ++multi_pairs;
+                        }
+                    }
+                }
+                CHECK_MSG(multi_pairs == 240 && worst_20seed_err_m < 4e-6,
+                          "7.2-R1: 20-seed LOD0+LOD1 6-face seam failed: pairs=" + std::to_string(multi_pairs) +
+                              " worst=" + std::to_string(worst_20seed_err_m));
+            }
 
             // 0-ULP vertex identity between certified-skipped extract_chunk_raw_surface and unskipped
             // extract_chunk_surface
@@ -4224,16 +4429,16 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "7.2-R1: Certified brick skip drifted vertex ULPs: " + std::to_string(ulp_diffs));
             }
 
-            // HeroLOD (256 mm) region extraction manifoldness & self-intersection check
+            // HeroLOD (256 mm) region extraction manifoldness, self-intersection & enclosure check (7.2-R1, 7.2-R7)
             geometry::SurfaceExtractionStats hero_st{};
             const auto hero_m =
                 streamer.extract_hero_lod_region(ChunkCoord3D{0, 0, 0}, Vec3Mm{8192, 8192, 8192}, 32, &hero_st);
             CHECK(!hero_m.vertices.empty() && !hero_m.indices.empty());
             const AabbMm hero_box{Vec3Mm{8192, 8192, 8192}, Vec3Mm{16384, 16384, 16384}};
             const auto hero_rep = geometry::verify_mesh_manifold_and_enclosure(hero_m, hero_box, {}, true);
-            CHECK_MSG(hero_rep.non_manifold_edges == 0u && hero_rep.non_manifold_vertices == 0u &&
-                          hero_rep.self_intersecting_pairs == 0u,
-                      "7.2-R1: HeroLOD region failed manifold/self-intersection check");
+            CHECK_MSG(hero_rep.ok() && hero_rep.non_manifold_edges == 0u && hero_rep.non_manifold_vertices == 0u &&
+                          hero_rep.self_intersecting_pairs == 0u && hero_rep.unexpected_leaks == 0u,
+                      "7.2-R1/7.2-R7: HeroLOD region failed manifold/enclosure check");
 
             // Direct soundness check of ChunkEvalAccelerator::brick_interval_mm()
             std::size_t interval_checks = 0u;
@@ -4506,33 +4711,187 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "7.4-R1: Second eviction must pick non-pinned LOD1 over older out-of-cube LOD0");
             CHECK(sd_ev.state_of(k_pin0) == world::streaming::StreamState::Resident);
 
-            // Async off-main-thread ChunkPlan generation: 0 main_thread_plan_stalls, 0 mesh stalls, commit barrier <= 2
-            // ms
+            // Live A0 (48 meshes) InfiniteWorldStreamer schedules LOD2, never pins r==2 LOD1, & evicts LOD2 -> LOD1
+            {
+                runtime::InfiniteWorldStreamer a0_st(seed, 1u, b0.max_cached_chunk_meshes, b0.max_cached_chunk_plans);
+                float a0x = 16.384f, a0y = 12.4f, a0z = 16.384f;
+                a0_st.teleport_to_chunk(0, 0, 0, a0x, a0y, a0z, true);
+                CHECK(a0_st.cached_mesh_count() <= 48u);
+                render::SceneLightsUbo l_a0{};
+                std::vector<render::GpuPresentationVertex> v_a0;
+                std::vector<std::uint32_t> i_a0;
+                a0_st.build_render_scene(0.1f, a0x, a0y, a0z, 0.0f, 0.0f, 0.0f, 0.0f, v_a0, i_a0, l_a0);
+                CHECK_MSG(a0_st.last_lod_stats().lod2_chunks > 0u,
+                          "7.4-R3: Expected A0 (48 meshes) to schedule & render LOD2 horizon chunks");
+                CHECK_MSG(a0_st.last_lod_stats().hero_lod_verts > 0u && a0_st.resident_hero_lod_vertex_count() > 0u,
+                          "7.2-R1: Expected live build_render_scene to emit near-field HeroLOD vertices");
+            }
+
+            // Multi-frame async traversal without per-frame flush_streaming():
+            // 0 main_thread_plan_stalls, 0 mesh stalls, nearest-rank p99 commit barrier <= 2 ms, Gamma_G prefetch hits
             runtime::InfiniteWorldStreamer async_plan_st(seed, 2u, 48u, 256u);
             async_plan_st.set_cache_budgets(b0.max_cached_chunk_meshes, b0.max_cached_chunk_plans);
             float alx = 16.384f, aly = 12.4f, alz = 16.384f;
             async_plan_st.teleport_to_chunk(0, 0, 0, alx, aly, alz, true);
-            for (int f = 0; f < 24; ++f) {
-                alx += 3.5f;
+            std::vector<std::uint64_t> cb_samples;
+            cb_samples.reserve(100u);
+            for (int f = 0; f < 100; ++f) {
+                alx += 0.65f;
                 (void)async_plan_st.update_player(alx, aly, alz, 8.0f, 0.0f, 0.0f, false);
-                async_plan_st.flush_streaming();
+                cb_samples.push_back(async_plan_st.last_commit_barrier_us());
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
+            async_plan_st.flush_streaming();
+            std::sort(cb_samples.begin(), cb_samples.end());
+            const std::size_t p99_idx = std::min(cb_samples.size() - 1u, (99u * (cb_samples.size() - 1u) + 50u) / 100u);
+            const std::uint64_t p99_cb_us = cb_samples[p99_idx];
             CHECK_MSG(async_plan_st.main_thread_plan_stalls() == 0u && async_plan_st.main_thread_mesh_stalls() == 0u,
-                      "7.4-R1: Async streaming stalled on main thread! plan_stalls=" +
+                      "7.4-R6: Async streaming stalled on main thread! plan_stalls=" +
                           std::to_string(async_plan_st.main_thread_plan_stalls()) +
                           " mesh_stalls=" + std::to_string(async_plan_st.main_thread_mesh_stalls()));
-            CHECK_MSG(async_plan_st.max_commit_barrier_us() <= 2000u,
-                      "7.4-R1: Async commit barrier exceeded 2.0 ms: " +
-                          std::to_string(async_plan_st.max_commit_barrier_us()));
+            CHECK_MSG(p99_cb_us <= 2000u, "7.4-R6: Async commit barrier p99=" + std::to_string(p99_cb_us) +
+                                              " max=" + std::to_string(async_plan_st.max_commit_barrier_us()));
+            CHECK_MSG(async_plan_st.prefetch_gamma_g_hits() > 0u,
+                      "7.4-R6: Expected prefetch portal_fn to consult cached Gamma_G edges");
         }
 
-        // G. 7.4-R2: All 9 ChunkArchetypes emergent causally, pre-relief carve & solid speleothem SDF
+        // G. 7.4-R8 & 7.4-R9: 3x3x3 ChunkPlan SDF constants, 9 archetypes, TalusCollapse & IceCave/8-class speleothems
         {
+            // Unit check of eval_plans_mm_d background -16384 mm, smax (1250/1150/850 mm), +3.2 m halo, [-2400,+3200]
+            {
+                std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> empty_nb{};
+                const double bg_mm = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                    streamer.world_key(), streamer.macro_shift(), Vec3Mm{16'384, 16'384, 16'384}, empty_nb);
+                CHECK_MSG(std::fabs(bg_mm - (-16384.0)) < 1e-6,
+                          "7.4-R8: Expected empty plans background -16384 mm, got " + std::to_string(bg_mm));
+
+                auto nb0 = empty_nb;
+                auto p_halo = std::make_shared<runtime::ChunkPlan>();
+                p_halo->coord = ChunkCoord3D{1, 0, 0};
+                p_halo->expanded_bounds_mm = AabbMm{Vec3Mm{-4000, -4000, -4000}, Vec3Mm{36768, 36768, 36768}};
+                p_halo->hub_lx = 26.0f;
+                p_halo->hub_ly = 16.0f;
+                p_halo->hub_lz = 16.0f;
+                p_halo->hub_rx = 2.0f;
+                p_halo->hub_ry = 2.0f;
+                p_halo->hub_rz = 2.0f;
+                p_halo->floor_ly = 14.0f;
+                runtime::SdfCapsule3f cap{};
+                cap.ax = 3.2f;
+                cap.ay = 16.0f;
+                cap.az = 16.0f;
+                cap.bx = -3.2f;
+                cap.by = 16.0f;
+                cap.bz = 16.0f;
+                cap.ra = 3.0f;
+                cap.rb = 3.0f;
+                cap.bounds = runtime::Aabb3f{-6.5f, 12.5f, 12.5f, 6.5f, 19.5f, 19.5f};
+                p_halo->horiz_capsules.push_back(cap);
+                runtime::SdfCapsule3f sh{};
+                sh.ax = 16.0f;
+                sh.ay = 0.0f;
+                sh.az = 16.0f;
+                sh.bx = 16.0f;
+                sh.by = 32.768f;
+                sh.bz = 16.0f;
+                sh.ra = 3.0f;
+                sh.rb = 3.0f;
+                sh.bounds = runtime::Aabb3f{12.5f, -3.5f, 12.5f, 19.5f, 36.5f, 19.5f};
+                p_halo->vertical_shafts.push_back(sh);
+                nb0[14] = p_halo;
+                // Sample inside +3.2m horizontal halo inside chunk (0,0,0) at x=31.0m -> -1.768m into chunk (0,0,0)
+                const double d_halo_mm = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                    streamer.world_key(), streamer.macro_shift(), Vec3Mm{31'000, 16'000, 16'000}, nb0);
+                CHECK_MSG(d_halo_mm > 0.0, "7.4-R8: Expected +3.2m neighbor halo capsule to carve into chunk (0,0,0)");
+                // Outside [-2400, +3200] mm early-out -> zero relief variance relative to pure analytic background/void
+                const double d_far_solid = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                    streamer.world_key(), streamer.macro_shift(), Vec3Mm{16'384, 2'000, 16'384}, nb0);
+                CHECK_MSG(std::fabs(d_far_solid - (-16384.0)) < 1e-6,
+                          "7.4-R8: Expected early-out < -2400 mm to bypass relief");
+
+                // Exact §7.4 #3 smax constants (1250 mm chamber, 1150 mm capsule, 850 mm shaft) + >+3200 mm early-out
+                auto make_sph_plan = [](ChunkCoord3D c, float rx, float fl) {
+                    auto p = std::make_shared<runtime::ChunkPlan>();
+                    p->coord = c;
+                    p->expanded_bounds_mm = AabbMm{Vec3Mm{-40000, -40000, -40000}, Vec3Mm{72768, 72768, 72768}};
+                    p->hub_lx = 16.0f;
+                    p->hub_ly = 16.0f;
+                    p->hub_lz = 16.0f;
+                    p->hub_rx = rx;
+                    p->hub_ry = rx;
+                    p->hub_rz = rx;
+                    p->floor_ly = fl;
+                    return p;
+                };
+                {
+                    auto nb_ch = empty_nb;
+                    nb_ch[13] = make_sph_plan(ChunkCoord3D{0, 0, 0}, 3.4f, 0.0f);
+                    auto p2 = make_sph_plan(ChunkCoord3D{1, 0, 0}, 3.4f, 0.0f);
+                    p2->hub_lx = -16.768f; // aligns identical center at (16, 16, 16) in chunk (0,0,0) -> +3.4m
+                    nb_ch[14] = p2;
+                    const double mm_ch = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                        streamer.world_key(), streamer.macro_shift(), Vec3Mm{16'000, 16'000, 16'000}, nb_ch);
+                    // smax(3.4, 3.4, 1.25) * 1000 = (3.4 + 0.25 * 1.25) * 1000 = 3712.5 mm (> +3200 early-out ->
+                    // exact!)
+                    CHECK_MSG(std::fabs(mm_ch - 3712.5) < 2.0,
+                              "7.4-R8: Chamber smax(1250 mm) mismatch: " + std::to_string(mm_ch));
+                }
+                {
+                    auto nb_cap = empty_nb;
+                    auto p = make_sph_plan(ChunkCoord3D{0, 0, 0}, 3.4f, 0.0f);
+                    runtime::SdfCapsule3f cp{};
+                    cp.ax = 16.0f;
+                    cp.ay = 16.0f;
+                    cp.az = 16.0f;
+                    cp.bx = 16.0f;
+                    cp.by = 16.0f;
+                    cp.bz = 16.0f;
+                    cp.ra = 3.4f;
+                    cp.rb = 3.4f;
+                    cp.bounds = runtime::Aabb3f{12.0f, 12.0f, 12.0f, 20.0f, 20.0f, 20.0f};
+                    p->horiz_capsules.push_back(cp);
+                    nb_cap[13] = p;
+                    const double mm_cap = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                        streamer.world_key(), streamer.macro_shift(), Vec3Mm{16'000, 16'000, 16'000}, nb_cap);
+                    // smax(3.4, 3.4, 1.15) * 1000 = (3.4 + 0.25 * 1.15) * 1000 = 3687.5 mm
+                    CHECK_MSG(std::fabs(mm_cap - 3687.5) < 2.0,
+                              "7.4-R8: Horizontal capsule smax(1150 mm) mismatch: " + std::to_string(mm_cap));
+                }
+                {
+                    auto nb_sh = empty_nb;
+                    auto p = make_sph_plan(ChunkCoord3D{0, 0, 0}, 3.4f, 10.0f);
+                    runtime::SdfCapsule3f vs{};
+                    vs.ax = 16.0f;
+                    vs.ay = 0.0f;
+                    vs.az = 16.0f;
+                    vs.bx = 16.0f;
+                    vs.by = 20.0f;
+                    vs.bz = 16.0f;
+                    vs.ra = 3.4f;
+                    vs.rb = 3.4f;
+                    vs.bounds = runtime::Aabb3f{12.0f, -4.0f, 12.0f, 20.0f, 24.0f, 20.0f};
+                    p->vertical_shafts.push_back(vs);
+                    nb_sh[13] = p;
+                    const double mm_sh = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                        streamer.world_key(), streamer.macro_shift(), Vec3Mm{16'000, 16'000, 16'000}, nb_sh);
+                    // smax(3.4, 3.4, 0.85) * 1000 = (3.4 + 0.25 * 0.85) * 1000 = 3612.5 mm
+                    CHECK_MSG(std::fabs(mm_sh - 3612.5) < 2.0,
+                              "7.4-R8: Vertical shaft smax(850 mm) mismatch: " + std::to_string(mm_sh));
+                    // Below chamber floor (y = 5.0 < floor_ly = 10.0), shaft still punches open void (> 0)
+                    const double mm_below = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(
+                        streamer.world_key(), streamer.macro_shift(), Vec3Mm{16'000, 5'000, 16'000}, nb_sh);
+                    CHECK_MSG(mm_below > 0.0,
+                              "7.4-R8: Vertical shaft must punch void below floor_ly, got " + std::to_string(mm_below));
+                }
+            }
+
             std::uint16_t arch_mask = 0u;
             ChunkCoord3D speleo_c{0, 0, 0};
+            ChunkCoord3D talus_c{0, 0, 0};
             bool found_speleo = false;
+            bool found_talus = false;
             const std::array<std::int64_t, 5> scan_ys = {0, -1, -3, -12, -26};
-            for (int r = 0; r <= 6 && (arch_mask != 0x1FFu || !found_speleo); ++r) {
+            for (int r = 0; r <= 8 && (arch_mask != 0x1FFu || !found_speleo || !found_talus); ++r) {
                 for (const std::int64_t cy : scan_ys) {
                     for (std::int64_t dz = -r; dz <= r; ++dz) {
                         for (std::int64_t dx = -r; dx <= r; ++dx) {
@@ -4543,13 +4902,61 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                 speleo_c = pl->coord;
                                 found_speleo = true;
                             }
+                            if (!found_talus && pl->geological_talus_count > 0u) {
+                                talus_c = pl->coord;
+                                found_talus = true;
+                            }
                         }
                     }
                 }
             }
             CHECK_MSG(arch_mask == 0x1FFu,
-                      "7.4-R2: Expected all 9 causal ChunkArchetypes, mask=" + std::to_string(arch_mask));
-            CHECK_MSG(found_speleo, "7.4-R2: Expected causal chunk with solid_speleothems");
+                      "7.4-R7: Expected all 9 causal ChunkArchetypes, mask=" + std::to_string(arch_mask));
+            CHECK_MSG(found_speleo, "7.4-R9: Expected causal chunk with solid_speleothems");
+            CHECK_MSG(found_talus, "7.4-R9: Expected causal CaveProcess::TalusCollapse chunk with geological talus");
+            if (found_talus) {
+                const auto tpl = streamer.ensure_plan(talus_c.x, talus_c.y, talus_c.z);
+                const auto& tm = tpl->solid_speleothems.back();
+                const Vec3Mm tmid{talus_c.x * kChunkExtentMm +
+                                      static_cast<std::int64_t>(std::llround(0.5 * (tm.ax + tm.bx) * 1000.0)),
+                                  talus_c.y * kChunkExtentMm +
+                                      static_cast<std::int64_t>(std::llround(0.5 * (tm.ay + tm.by) * 1000.0)),
+                                  talus_c.z * kChunkExtentMm +
+                                      static_cast<std::int64_t>(std::llround(0.5 * (tm.az + tm.bz) * 1000.0))};
+                CHECK(streamer.eval_world_sdf_global_mm(tmid) < 0.0f);
+            }
+            // Unconditional pinned IceCave speleothem SDF union & mat_id==12 check (7.4-R9)
+            {
+                const Seed128 s03_seed = seed128_from_u64(21003ull, 0ull);
+                runtime::InfiniteWorldStreamer ice_st(s03_seed, 1u, 16u, 320u);
+                ice_st.shift_macro(-12, 0, 0, false);
+                const auto ipl = ice_st.ensure_plan(-4, 0, -4);
+                CHECK_MSG(ipl && !ipl->solid_speleothems.empty(),
+                          "7.4-R9: Expected pinned IceCave chunk (-12,0,0)/(-4,0,-4) with solid_speleothems");
+                if (ipl && !ipl->solid_speleothems.empty()) {
+                    bool has_ice_mat_sp = false;
+                    Vec3Mm ice_sp_mid{};
+                    for (const auto& sp : ipl->solid_speleothems) {
+                        if (sp.mat_id == 12u) {
+                            if (!has_ice_mat_sp) {
+                                ice_sp_mid =
+                                    Vec3Mm{ipl->coord.x * kChunkExtentMm +
+                                               static_cast<std::int64_t>(std::llround(0.5 * (sp.ax + sp.bx) * 1000.0)),
+                                           ipl->coord.y * kChunkExtentMm +
+                                               static_cast<std::int64_t>(std::llround(0.5 * (sp.ay + sp.by) * 1000.0)),
+                                           ipl->coord.z * kChunkExtentMm +
+                                               static_cast<std::int64_t>(std::llround(0.5 * (sp.az + sp.bz) * 1000.0))};
+                            }
+                            has_ice_mat_sp = true;
+                        }
+                    }
+                    CHECK_MSG(has_ice_mat_sp, "7.4-R9: IceCave speleothems must preserve mat_id==12");
+                    if (has_ice_mat_sp) {
+                        CHECK_MSG(ice_st.eval_world_sdf_global_mm(ice_sp_mid) < 0.0f,
+                                  "7.4-R9: IceCave speleothem midpoint must evaluate solid (D < 0)");
+                    }
+                }
+            }
             if (found_speleo) {
                 const auto spl = streamer.ensure_plan(speleo_c.x, speleo_c.y, speleo_c.z);
                 const auto& sp0 = spl->solid_speleothems.front();
@@ -4583,6 +4990,16 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
             CHECK_MSG(max_shell - min_shell > 0.02f, "7.4-R2: Carved wall showed zero rock relief variance: diff=" +
                                                          std::to_string(max_shell - min_shell));
+
+            // 7.4-R9: DepositTalus Dcal edit unites solid (< 0) inside carved void (> 0)
+            CHECK(edit_st.eval_world_sdf_global_mm(carve_loc) > 0.5f);
+            geometry::SdfEditDelta te{};
+            te.kind = geometry::SdfEditKind::DepositTalus;
+            te.local_center_mm = carve_loc;
+            te.radius_mm = 1100;
+            edit_st.apply_chunk_edit(ChunkCoord3D{0, 0, 0}, te);
+            CHECK_MSG(edit_st.eval_world_sdf_global_mm(carve_loc) < 0.0f,
+                      "7.4-R9: Expected DepositTalus Dcal edit to solidify carved void");
         }
     }
 }

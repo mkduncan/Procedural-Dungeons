@@ -414,19 +414,56 @@ int main(int argc, char** argv) try {
         runtime::InfiniteWorldStreamer streamer(seed, 1u);
         const auto lod0_raw = streamer.extract_chunk_raw_surface(ChunkCoord3D{0, 0, 0}, 0u);
         const AabbMm chunk_dom{Vec3Mm{0, 0, 0}, Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}};
-        const auto lod0_rep = geometry::verify_mesh_manifold_and_enclosure(lod0_raw, chunk_dom, {}, true);
-        const auto hero_world =
-            streamer.extract_hero_lod_region(ChunkCoord3D{0, 0, 0}, Vec3Mm{12'288, 9'216, 12'288}, 32);
-        const AabbMm hero_dom{Vec3Mm{0, 0, 0}, Vec3Mm{32 * geometry::kHeroLodCellMm, 32 * geometry::kHeroLodCellMm,
-                                                      32 * geometry::kHeroLodCellMm}};
-        const auto hero_world_rep = geometry::verify_mesh_manifold_and_enclosure(hero_world, hero_dom, {}, true);
-        const bool world_lod0_ok = !lod0_raw.vertices.empty() && lod0_rep.ok();
-        const bool world_hero_ok = hero_world_rep.ok();
+        auto lod0_rep = geometry::verify_mesh_manifold_and_enclosure(lod0_raw, chunk_dom, {}, true);
+        auto find_void_seed = [&](const AabbMm& dom, std::int64_t step_mm, Vec3Mm& out_seed) -> bool {
+            for (std::int64_t z = dom.min.z + step_mm / 2; z < dom.max.z; z += step_mm) {
+                for (std::int64_t y = dom.min.y + step_mm / 2; y < dom.max.y; y += step_mm) {
+                    for (std::int64_t x = dom.min.x + step_mm / 2; x < dom.max.x; x += step_mm) {
+                        const Vec3Mm cand{x, y, z};
+                        if (streamer.eval_world_sdf_global_mm(cand) > 0.25f) {
+                            out_seed = cand;
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        };
+        Vec3Mm lod0_void_seed{};
+        const bool has_lod0_void = find_void_seed(chunk_dom, 1024LL, lod0_void_seed);
+        if (has_lod0_void) {
+            geometry::verify_conservative_voxel_enclosure(
+                chunk_dom, 1024LL, [&](Vec3Mm p) -> float { return streamer.eval_world_sdf_global_mm(p); },
+                lod0_void_seed, {}, true, lod0_rep);
+        }
+        constexpr Vec3Mm kHeroOriginMm{12'288, 9'216, 12'288};
+        const auto hero_world = streamer.extract_hero_lod_region(ChunkCoord3D{0, 0, 0}, kHeroOriginMm, 32);
+        const AabbMm hero_dom{kHeroOriginMm, Vec3Mm{kHeroOriginMm.x + 32 * geometry::kHeroLodCellMm,
+                                                    kHeroOriginMm.y + 32 * geometry::kHeroLodCellMm,
+                                                    kHeroOriginMm.z + 32 * geometry::kHeroLodCellMm}};
+        auto hero_world_rep = geometry::verify_mesh_manifold_and_enclosure(hero_world, hero_dom, {}, true);
+        Vec3Mm hero_void_seed{};
+        const bool has_hero_void =
+            !hero_world.vertices.empty() && find_void_seed(hero_dom, geometry::kHeroLodCellMm, hero_void_seed);
+        if (has_hero_void) {
+            geometry::verify_conservative_voxel_enclosure(
+                hero_dom, geometry::kHeroLodCellMm,
+                [&](Vec3Mm p) -> float { return streamer.eval_world_sdf_global_mm(p); }, hero_void_seed, {}, true,
+                hero_world_rep);
+        }
+        const bool world_lod0_enc_ok = has_lod0_void && lod0_rep.flood_fill_checked && lod0_rep.flood_fill_agreed;
+        const bool world_hero_enc_ok =
+            hero_world.vertices.empty() ||
+            (has_hero_void && hero_world_rep.flood_fill_checked && hero_world_rep.flood_fill_agreed);
+        const bool world_lod0_ok = !lod0_raw.vertices.empty() && lod0_rep.ok() && world_lod0_enc_ok;
+        const bool world_hero_ok = hero_world_rep.ok() && world_hero_enc_ok;
         out["command"] = "audit";
         out["world_lod0_mesh_ok"] = world_lod0_ok;
+        out["world_lod0_enclosure_ok"] = world_lod0_enc_ok;
         out["world_lod0_non_manifold_edges"] = static_cast<std::int64_t>(lod0_rep.non_manifold_edges);
         out["world_lod0_self_intersections"] = static_cast<std::int64_t>(lod0_rep.self_intersecting_pairs);
         out["world_hero_lod_ok"] = world_hero_ok;
+        out["world_hero_lod_enclosure_ok"] = world_hero_enc_ok;
         out["world_hero_lod_verts"] = static_cast<std::int64_t>(hero_world.vertices.size());
         out["ok"] = out["ok"].as_bool() && world_lod0_ok && world_hero_ok;
         std::cout << out.to_canonical_json() << "\n";

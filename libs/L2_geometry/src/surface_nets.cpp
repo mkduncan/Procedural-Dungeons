@@ -451,6 +451,8 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                                     SurfaceBisectEdgeRawFn bisect_edge_fn) {
     SurfaceNetMesh mesh{};
     mesh.chunk = chunk;
+    mesh.origin_mm = origin_mm;
+    mesh.has_origin_mm = true;
     mesh.lod = lod_tag;
     SurfaceExtractionStats stats{};
     if (field_fn == nullptr || cells_per_axis <= 0 || delta_mm < 4LL) {
@@ -844,6 +846,55 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     }
                 }
 
+                // For multi-component cells, precompute per-component crossing mass point & AABB in local meters
+                // so unconstrained QEF vertices remain strictly inside their component's separating half-space.
+                double comp_mass[4][3]{};
+                double comp_bmin[4][3]{};
+                double comp_bmax[4][3]{};
+                int comp_cnt[4]{};
+                if (num_comps > 1) {
+                    const int max_mc = std::min(num_comps, 4);
+                    for (int ci = 0; ci < max_mc; ++ci) {
+                        comp_bmin[ci][0] = comp_bmin[ci][1] = comp_bmin[ci][2] = static_cast<double>(delta_m);
+                        comp_bmax[ci][0] = comp_bmax[ci][1] = comp_bmax[ci][2] = 0.0;
+                    }
+                    constexpr double kQ24InvMc = 1.0 / 16777216.0;
+                    for (int ai = 0; ai < n_edges; ++ai) {
+                        const int e = active_edges[ai];
+                        const int cid = edge_comp_id[e];
+                        if (cid < 0 || cid >= max_mc) continue;
+                        const HermiteEdgeCrossing& cr = edge_cache[edge_crossing_idx[e]];
+                        const double off_m = (static_cast<double>(cr.param_q24) * kQ24InvMc) * delta_m;
+                        double lx = static_cast<double>(cr.key.lower_endpoint_mm.x - cell_origin_mm.x) * 0.001;
+                        double ly = static_cast<double>(cr.key.lower_endpoint_mm.y - cell_origin_mm.y) * 0.001;
+                        double lz = static_cast<double>(cr.key.lower_endpoint_mm.z - cell_origin_mm.z) * 0.001;
+                        if (cr.key.axis == 0u)
+                            lx += off_m;
+                        else if (cr.key.axis == 1u)
+                            ly += off_m;
+                        else
+                            lz += off_m;
+                        comp_mass[cid][0] += lx;
+                        comp_mass[cid][1] += ly;
+                        comp_mass[cid][2] += lz;
+                        comp_bmin[cid][0] = std::min(comp_bmin[cid][0], lx);
+                        comp_bmin[cid][1] = std::min(comp_bmin[cid][1], ly);
+                        comp_bmin[cid][2] = std::min(comp_bmin[cid][2], lz);
+                        comp_bmax[cid][0] = std::max(comp_bmax[cid][0], lx);
+                        comp_bmax[cid][1] = std::max(comp_bmax[cid][1], ly);
+                        comp_bmax[cid][2] = std::max(comp_bmax[cid][2], lz);
+                        ++comp_cnt[cid];
+                    }
+                    for (int ci = 0; ci < max_mc; ++ci) {
+                        if (comp_cnt[ci] > 0) {
+                            const double inv_n = 1.0 / static_cast<double>(comp_cnt[ci]);
+                            comp_mass[ci][0] *= inv_n;
+                            comp_mass[ci][1] *= inv_n;
+                            comp_mass[ci][2] *= inv_n;
+                        }
+                    }
+                }
+
                 auto build_component_vertex = [&](int comp_idx) -> std::uint32_t {
                     const HermiteEdgeCrossing* comp_ptrs[12];
                     int c_cnt = 0;
@@ -854,46 +905,44 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
                     }
                     if (c_cnt == 0) return 0xFFFFFFFFu;
 
-                    Vec3Mm v_rel_mm{};
-                    if (num_comps > 1) {
-                        for (int ci = 1; ci < c_cnt; ++ci) {
-                            const HermiteEdgeCrossing* cur = comp_ptrs[ci];
-                            int j = ci;
-                            while (j > 0 && cur->key < comp_ptrs[j - 1]->key) {
-                                comp_ptrs[j] = comp_ptrs[j - 1];
-                                --j;
+                    // Solve QEF for every component (single and multi-component cells alike) using CanonicalEdgeKey
+                    // order (§7.2 #3, 7.2-R5).
+                    const QefSolveResult qef =
+                        solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, comp_ptrs, static_cast<std::size_t>(c_cnt));
+                    Vec3Mm v_rel_mm = qef.local_mm;
+                    if (num_comps > 1 && comp_idx >= 0 && comp_idx < 4 && comp_cnt[comp_idx] > 0) {
+                        double qx = std::clamp(static_cast<double>(qef.local_mm.x) * 0.001, comp_bmin[comp_idx][0],
+                                               comp_bmax[comp_idx][0]);
+                        double qy = std::clamp(static_cast<double>(qef.local_mm.y) * 0.001, comp_bmin[comp_idx][1],
+                                               comp_bmax[comp_idx][1]);
+                        double qz = std::clamp(static_cast<double>(qef.local_mm.z) * 0.001, comp_bmin[comp_idx][2],
+                                               comp_bmax[comp_idx][2]);
+                        const double mx = comp_mass[comp_idx][0];
+                        const double my = comp_mass[comp_idx][1];
+                        const double mz = comp_mass[comp_idx][2];
+                        const int max_mc = std::min(num_comps, 4);
+                        for (int ji = 0; ji < max_mc; ++ji) {
+                            if (ji == comp_idx || comp_cnt[ji] == 0) continue;
+                            const double sx = comp_mass[ji][0] - mx;
+                            const double sy = comp_mass[ji][1] - my;
+                            const double sz = comp_mass[ji][2] - mz;
+                            const double sep2 = sx * sx + sy * sy + sz * sz;
+                            if (sep2 <= 1e-12) continue;
+                            const double vx = qx - mx;
+                            const double vy = qy - my;
+                            const double vz = qz - mz;
+                            const double proj = (vx * sx + vy * sy + vz * sz) / sep2;
+                            if (proj > 0.42) {
+                                const double t = 0.42 / proj;
+                                qx = mx + vx * t;
+                                qy = my + vy * t;
+                                qz = mz + vz * t;
                             }
-                            comp_ptrs[j] = cur;
                         }
-                        constexpr double kQ24Inv = 1.0 / 16777216.0;
-                        double mx = 0.0, my = 0.0, mz = 0.0;
-                        for (int ci = 0; ci < c_cnt; ++ci) {
-                            const HermiteEdgeCrossing* cr = comp_ptrs[ci];
-                            const double off_m = (static_cast<double>(cr->param_q24) * kQ24Inv) * delta_m;
-                            double lx = static_cast<double>(cr->key.lower_endpoint_mm.x - cell_origin_mm.x) * 0.001;
-                            double ly = static_cast<double>(cr->key.lower_endpoint_mm.y - cell_origin_mm.y) * 0.001;
-                            double lz = static_cast<double>(cr->key.lower_endpoint_mm.z - cell_origin_mm.z) * 0.001;
-                            if (cr->key.axis == 0u) {
-                                lx += off_m;
-                            } else if (cr->key.axis == 1u) {
-                                ly += off_m;
-                            } else {
-                                lz += off_m;
-                            }
-                            mx += lx;
-                            my += ly;
-                            mz += lz;
-                        }
-                        const double inv_c = 1.0 / static_cast<double>(c_cnt);
                         const std::int64_t max_rel = std::max<std::int64_t>(2LL, delta_mm - 2LL);
-                        v_rel_mm =
-                            Vec3Mm{std::clamp<std::int64_t>(math::fast_llround_i64(mx * inv_c * 1000.0), 2LL, max_rel),
-                                   std::clamp<std::int64_t>(math::fast_llround_i64(my * inv_c * 1000.0), 2LL, max_rel),
-                                   std::clamp<std::int64_t>(math::fast_llround_i64(mz * inv_c * 1000.0), 2LL, max_rel)};
-                    } else {
-                        const QefSolveResult qef = solve_qef_jacobi_12_ptrs(cell_origin_mm, delta_mm, comp_ptrs,
-                                                                            static_cast<std::size_t>(c_cnt));
-                        v_rel_mm = qef.local_mm;
+                        v_rel_mm = Vec3Mm{std::clamp<std::int64_t>(math::fast_llround_i64(qx * 1000.0), 2LL, max_rel),
+                                          std::clamp<std::int64_t>(math::fast_llround_i64(qy * 1000.0), 2LL, max_rel),
+                                          std::clamp<std::int64_t>(math::fast_llround_i64(qz * 1000.0), 2LL, max_rel)};
                     }
                     const Vec3Mm v_global_mm{cell_origin_mm.x + v_rel_mm.x, cell_origin_mm.y + v_rel_mm.y,
                                              cell_origin_mm.z + v_rel_mm.z};
@@ -1374,7 +1423,7 @@ SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
     const std::int64_t delta_mm =
         (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
     return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, field_ctx, mat_fn, mat_ctx,
-                                lod >= 1u, scope_fn, cert_fn, stats_out, eval_block_fn, bisect_edge_fn);
+                                lod >= 2u, scope_fn, cert_fn, stats_out, eval_block_fn, bisect_edge_fn);
 }
 
 SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm, std::uint8_t lod,
@@ -1383,7 +1432,7 @@ SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
     const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
     const std::int64_t delta_mm =
         (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
-    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 1u, stats_out);
+    return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 2u, stats_out);
 }
 
 } // namespace islwe::geometry

@@ -304,6 +304,7 @@ struct GlobalRegionKey {
 
 struct CachedGlobalRegionEntry {
     std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> net;
+    std::shared_ptr<const generation::speleogenesis::ConnectivityGraphView> gamma_g;
     std::size_t gamma_s_edges{0};
     std::size_t gamma_g_edges{0};
     std::size_t gamma_n_walk_edges{0};
@@ -373,7 +374,10 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
         if (!built) return nullptr;
         CachedGlobalRegionEntry candidate{};
         candidate.gamma_s_edges = generation::speleogenesis::extract_semantic_graph_gamma_s(*built).edges.size();
-        candidate.gamma_g_edges = generation::speleogenesis::extract_geometric_graph_gamma_g(*built).edges.size();
+        auto gg = std::make_shared<const generation::speleogenesis::ConnectivityGraphView>(
+            generation::speleogenesis::extract_geometric_graph_gamma_g(*built));
+        candidate.gamma_g_edges = gg->edges.size();
+        candidate.gamma_g = std::move(gg);
         candidate.gamma_n_walk_edges = generation::speleogenesis::extract_nav_graph_gamma_n(
                                            *built, static_cast<std::uint16_t>(world::TraversalCapability::Walk))
                                            .edges.size();
@@ -403,8 +407,8 @@ InfiniteWorldStreamer::ensure_region_network_with_counts(generation::speleogenes
     {
         std::lock_guard<std::mutex> lk(region_net_mtx_);
         auto [it, inserted] = region_net_cache_.emplace(
-            local_key, CachedRegionEntry{shared_entry.net, shared_entry.gamma_s_edges, shared_entry.gamma_g_edges,
-                                         shared_entry.gamma_n_walk_edges});
+            local_key, CachedRegionEntry{shared_entry.net, shared_entry.gamma_g, shared_entry.gamma_s_edges,
+                                         shared_entry.gamma_g_edges, shared_entry.gamma_n_walk_edges});
         if (inserted) {
             region_net_lru_.push_back(local_key);
             if (region_net_lru_.size() > 16u) {
@@ -1309,9 +1313,16 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                                                Vec3Mm{ax, ay, az + 1400LL}};
             const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
             const auto sw = sg->add_sweep(pts, rads, geometry::PassageProfile::AshlarVault, false, 0LL);
+            const auto cupola = sg->add_ellipsoid(Vec3Mm{ax - 300LL, ay + 400LL, az}, Vec3Mm{1650LL, 1450LL, 1550LL});
             const auto dome = sg->add_sphere(Vec3Mm{ax - 300LL, ay + 400LL, az}, 1550);
-            const auto alcove = sg->add_smooth_max(sg->add_union(sw, dome),
-                                                   sg->add_plane(Vec3Mm{0, math::kOneQ16, 0}, floor_mm), 200LL);
+            const auto blended = sg->add_chamfer_min(sw, cupola, 220LL);
+            const auto merged = sg->add_union(blended, dome);
+            const auto ring = sg->add_torus(Vec3Mm{ax - 300LL, ay + 1150LL, az}, 950LL, 260LL);
+            const auto alcove_void = sg->add_smooth_min(merged, ring, 180LL);
+            const auto pilaster = sg->add_hex_prism(Vec3Mm{ax + 950LL, ay + 400LL, az}, 320LL, 1800LL);
+            const auto alcove_carved = sg->add_subtract(alcove_void, pilaster);
+            const auto alcove =
+                sg->add_smooth_max(alcove_carved, sg->add_plane(Vec3Mm{0, math::kOneQ16, 0}, floor_mm), 200LL);
             unite_node(alcove, AabbMm{Vec3Mm{ax - 3200LL, floor_mm - 2600LL, az - 3600LL},
                                       Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}});
 
@@ -2187,6 +2198,54 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             if (std::find(pushed_indices.begin(), pushed_indices.end(), si) != pushed_indices.end()) continue;
             push_solid_speleo(plan->speleothems[si]);
         }
+
+        // Unify geological CaveProcess::TalusCollapse breakdown talus mounds into world SDF (§7.4 #3, 7.4-R9)
+        if (plan->cave.process == generation::speleogenesis::CaveProcess::TalusCollapse) {
+            constexpr std::size_t kMaxTalus = 3u;
+            if (plan->solid_speleothems.size() > 12u - kMaxTalus) {
+                plan->solid_speleothems.resize(12u - kMaxTalus);
+            }
+            const float fl_m = plan->floor_ly;
+            for (std::size_t ti = 0; ti < kMaxTalus && plan->solid_speleothems.size() < 12u; ++ti) {
+                const float ang =
+                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 810u + static_cast<std::uint32_t>(ti)) * 2.0f *
+                    kPiF;
+                const float rad =
+                    4.2f +
+                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 820u + static_cast<std::uint32_t>(ti)) * 3.4f;
+                const float tx = std::clamp(plan->hub_lx + det_cos_f(ang) * rad, 5.5f, kChunkM - 5.5f);
+                const float tz = std::clamp(plan->hub_lz + det_sin_f(ang) * rad, 5.5f, kChunkM - 5.5f);
+                const Vec3Mm anchor_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(tx) * 1000.0),
+                                       local_origin_mm.y + math::fast_llround_i64(static_cast<double>(fl_m) * 1000.0),
+                                       local_origin_mm.z + math::fast_llround_i64(static_cast<double>(tz) * 1000.0)};
+                if (!speleo_socket_safe(anchor_mm) || near_shaft_plan(tx, tz, 2.0f)) continue;
+                const float ra =
+                    1.15f +
+                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 830u + static_cast<std::uint32_t>(ti)) * 0.40f;
+                const float rb =
+                    0.45f +
+                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 840u + static_cast<std::uint32_t>(ti)) * 0.25f;
+                const float top_h =
+                    0.85f +
+                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 850u + static_cast<std::uint32_t>(ti)) * 0.40f;
+                const float r_pad = std::max(ra, rb) + 0.20f;
+                SdfCapsule3f tc{};
+                tc.ax = tx;
+                tc.ay = fl_m - 0.15f;
+                tc.az = tz;
+                tc.bx = tx;
+                tc.by = std::clamp(fl_m + top_h, 2.0f, kChunkM - 2.0f);
+                tc.bz = tz;
+                tc.ra = ra;
+                tc.rb = rb;
+                tc.has_floor = false;
+                tc.is_arch_vault = false;
+                tc.mat_id = plan->primary_mat_id;
+                tc.bounds = Aabb3f{tx - r_pad, tc.ay - r_pad, tz - r_pad, tx + r_pad, tc.by + r_pad, tz + r_pad};
+                plan->solid_speleothems.push_back(tc);
+                ++plan->geological_talus_count;
+            }
+        }
     }
 
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
@@ -2237,6 +2296,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         }
         total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
         if (!detail::g_in_async_job_dispatch) {
+            const world::streaming::StreamItemKey plan_skey{world::streaming::StreamableKind::ChunkPlan, StableId{},
+                                                            key, 0u};
+            const auto pst = director_.state_of(plan_skey);
+            if (pst != world::streaming::StreamState::Loading && pst != world::streaming::StreamState::ReadyToCommit) {
+                director_.mark_resident(plan_skey, sizeof(ChunkPlan), r <= 1);
+            }
             evict_lru_locked(&evicted_meshes, &evicted_plans);
         }
     }
@@ -2344,13 +2409,26 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     }
     w.N.cached_portal_edges = w.Gamma.edges.size();
 
-    // 4. V — Sparse Volumes
+    // 4. V — Sparse Volumes (compact overflowing Dcal chains before syncing; never mirror live uncompacted deltas
+    // into W.V so W.Dcal + W.V never double-apply on reload, §7.1 #2 / 7.1-R6)
+    auto dit_v = w.Dcal.sdf_edits.find(c);
+    if (dit_v != w.Dcal.sdf_edits.end() && dit_v->second.size() > geometry::kMaxDeltaChainLength) {
+        (void)compact_chunk_deltas(w, c);
+        dit_v = w.Dcal.sdf_edits.find(c);
+    }
+    const bool has_live_dcal = (dit_v != w.Dcal.sdf_edits.end() && !dit_v->second.empty());
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
-        if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
-            w.V.chunks[c] = sit->second->clone();
-        } else if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
-            w.V.chunks[c] = cit->second->clone();
+        if (!has_live_dcal) {
+            if (auto sit = sparse_edits_.find(c); sit != sparse_edits_.end() && sit->second) {
+                w.V.chunks[c] = sit->second->clone();
+            } else if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
+                w.V.chunks[c] = cit->second->clone();
+            }
+        } else if (w.V.chunks.find(c) == w.V.chunks.end()) {
+            if (auto cit = certified_volumes_.find(c); cit != certified_volumes_.end() && cit->second) {
+                w.V.chunks[c] = cit->second->clone();
+            }
         }
     }
 

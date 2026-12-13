@@ -410,6 +410,7 @@ struct ChunkPlan {
     std::vector<SdfCapsule3f> spiral_ramps;
     std::vector<SdfCapsule3f> vertical_shafts;
     std::vector<SdfCapsule3f> solid_speleothems;
+    std::uint32_t geological_talus_count{0};
     std::vector<generation::speleogenesis::SpeleothemInstance> speleothems;
     std::vector<SolidColliderMm> prop_colliders;
     std::vector<WorldLightPoint> lights;
@@ -460,6 +461,7 @@ struct LodRenderStats {
     std::uint32_t total_triangles{0};
     std::uint32_t shadow_triangles{0};
     std::uint32_t active_entities{0};
+    std::uint32_t hero_lod_verts{0};
     float last_lod0_mesh_ms{0.0f};
 };
 
@@ -811,8 +813,20 @@ public:
     extract_hero_lod_region(ChunkCoord3D chunk, Vec3Mm local_origin_mm, int cells_per_axis = 16,
                             geometry::SurfaceExtractionStats* stats_out = nullptr);
 
+    // Near-field 256 mm HeroLOD extracted presentation mesh for active origin chunk (§7.2 #1)
+    struct HeroLodMeshEntry {
+        ChunkCoord3D coord{};
+        Vec3Mm local_origin_mm{};
+        std::uint64_t edit_epoch{0};
+        std::vector<render::GpuPresentationVertex> vertices;
+        std::vector<std::uint32_t> indices;
+    };
+
     // Compacts a chunk's Dcal edit chain into authoritative SparseChunkVolume bricks when chain length > 64 (§7.1 #2)
     bool compact_chunk_deltas(world::World& w, ChunkCoord3D c);
+    bool compact_overflowing_dcal_chunks(world::World& w);
+    [[nodiscard]] HeroLodMeshEntry build_hero_lod_mesh_entry(ChunkCoord3D c);
+    [[nodiscard]] std::size_t resident_hero_lod_vertex_count() const;
 
     // Updates player position with seamless 3D (X, Y, Z) floating-origin rebasing & 3-tier async LOD streaming (§3.5.1)
     bool update_player(float& lx_m, float& ly_m, float& lz_m, float vx_mps = 0.0f, float vy_mps = 0.0f,
@@ -866,6 +880,9 @@ public:
     }
     [[nodiscard]] std::uint64_t evicted_meshes() const noexcept {
         return evicted_meshes_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t prefetch_gamma_g_hits() const noexcept {
+        return prefetch_gamma_g_hits_.load(std::memory_order_relaxed);
     }
     [[nodiscard]] LodRenderStats last_lod_stats() const noexcept { return last_lod_stats_; }
     [[nodiscard]] std::size_t cached_mesh_count() const;
@@ -969,7 +986,7 @@ private:
     void init_subject_templates();
     void spawn_chunk_entities_locked(const ChunkPlan& plan);
     void evict_distant_entities_locked();
-    void flush_pending_spawns_locked();
+    void flush_pending_spawns_locked(bool drain_all = false);
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<ChunkPlan>>* deferred_plans = nullptr);
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
@@ -1013,6 +1030,7 @@ private:
     mutable std::mutex region_net_mtx_;
     struct CachedRegionEntry {
         std::shared_ptr<const generation::speleogenesis::RegionCaveNetwork> net;
+        std::shared_ptr<const generation::speleogenesis::ConnectivityGraphView> gamma_g;
         std::size_t gamma_s_edges{0};
         std::size_t gamma_g_edges{0};
         std::size_t gamma_n_walk_edges{0};
@@ -1073,12 +1091,18 @@ private:
     std::set<ChunkCoord3D> pending_spawn_chunks_;
     std::vector<std::shared_ptr<ChunkMeshEntry>> ready_queue_;
     std::vector<ChunkCoord3D> ready_plan_queue_;
+    std::shared_ptr<HeroLodMeshEntry> hero_lod_mesh_;
+    std::shared_ptr<HeroLodMeshEntry> ready_hero_lod_mesh_;
+    bool hero_lod_in_flight_{false};
+    ChunkCoord3D hero_lod_requested_chunk_{};
+    std::uint64_t hero_lod_requested_epoch_{0};
     std::shared_ptr<CancellationToken> cancel_token_{std::make_shared<CancellationToken>()};
 
     std::atomic<std::uint64_t> frame_counter_{1};
     std::atomic<std::uint64_t> rebase_events_{0};
     std::atomic<std::uint64_t> total_chunks_generated_{0};
     std::atomic<std::uint64_t> evicted_meshes_{0};
+    std::atomic<std::uint64_t> prefetch_gamma_g_hits_{0};
     std::atomic<float> last_lod0_mesh_ms_{0.0f};
     std::atomic<std::uint32_t> main_thread_mesh_stalls_{0};
     std::atomic<std::uint32_t> main_thread_plan_stalls_{0};

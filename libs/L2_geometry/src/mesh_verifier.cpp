@@ -196,9 +196,9 @@ MeshVerificationReport verify_mesh_manifold_and_enclosure(const SurfaceNetMesh& 
     report.triangle_count = static_cast<std::uint32_t>(mesh.indices.size() / 3u);
     if (mesh.vertices.empty() || mesh.indices.size() < 3u) return report;
 
-    const std::int64_t origin_x_mm = mesh.chunk.x * kChunkExtentMm;
-    const std::int64_t origin_y_mm = mesh.chunk.y * kChunkExtentMm;
-    const std::int64_t origin_z_mm = mesh.chunk.z * kChunkExtentMm;
+    const std::int64_t origin_x_mm = mesh.has_origin_mm ? mesh.origin_mm.x : (mesh.chunk.x * kChunkExtentMm);
+    const std::int64_t origin_y_mm = mesh.has_origin_mm ? mesh.origin_mm.y : (mesh.chunk.y * kChunkExtentMm);
+    const std::int64_t origin_z_mm = mesh.has_origin_mm ? mesh.origin_mm.z : (mesh.chunk.z * kChunkExtentMm);
 
     // 1. Weld identically positioned vertices for strict topological edge/fan inspection
     std::unordered_map<WeldKey, std::uint32_t, WeldKeyHash> weld_map;

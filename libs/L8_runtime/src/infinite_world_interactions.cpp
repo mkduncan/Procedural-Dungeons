@@ -1237,6 +1237,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 std::lock_guard<std::mutex> lk(cache_mtx_);
                 applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
             }
+            if (attached_world_->Dcal.sdf_edits[hc].size() > geometry::kMaxDeltaChainLength) {
+                (void)compact_chunk_deltas(*attached_world_, hc);
+            }
         }
 
         const auto hplan = ensure_plan(hc.x, hc.y, hc.z);
@@ -1321,6 +1324,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 {
                     std::lock_guard<std::mutex> lk(cache_mtx_);
                     applied_dcal_counts_[hc] = attached_world_->Dcal.sdf_edits[hc].size();
+                }
+                if (attached_world_->Dcal.sdf_edits[hc].size() > geometry::kMaxDeltaChainLength) {
+                    (void)compact_chunk_deltas(*attached_world_, hc);
                 }
             }
             const std::int64_t breakout_world_y_mm = hc.y * kChunkExtentMm + breakout.local_center_mm.y;
