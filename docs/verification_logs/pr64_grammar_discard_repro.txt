@@ -9,3 +9,16 @@
 [pr64-sync-grammar-null-world] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5787: masonry_s == 2u && saw_reocc && saw_fort (4.29(f): SettlementGrowth historical PlaceMasonry Dcal edits not applied)
 OK: all 3/3 targeted mutations killed by Gate 4.
 ```
+
+## CI-of-Record Targeted Revert Proof (`MUT-02b`)
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50379742572 (`ubuntu-24.04`, GCC 14 Release headless, `fdc8389`, 2026-12-18, attempt 1)
+- Workflow: `.github/workflows/probe-pr72-grammar-world.yml` (temporary; deleted in PR #73)
+- Baseline: Gate 4 `118,028/900`
+
+```text
+[pr72-discard-grammar-plan] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5958: sd > 0u && cd > 0u && md (4.29(f) world terrain: SettlementSync grammar_plan edit must alter terrain SDF, collision SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=0, coll_diffs=0, verts=3615->3615))
+[pr72-sync-grammar-null-world] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5958: sd > 0u && cd > 0u && md (4.29(f) world terrain: SettlementSync grammar_plan edit must alter terrain SDF, collision SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=0, coll_diffs=0, verts=3615->3615))
+[pr72-genesis-null-world] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5992: sd > 0u && cd > 0u && md (4.29(f) world terrain: run_world_genesis i==0u SettlementGrowth edit must alter terrain SDF, collision SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=0, coll_diffs=0, verts=4222->4222))
+[pr72-drop-dcal-sync-in-sync-chunk] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5958: sd > 0u && cd > 0u && md (4.29(f) world terrain: SettlementSync grammar_plan edit must alter terrain SDF, collision SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=0, coll_diffs=0, verts=3615->3615))
+OK: all 4/4 targeted reverts killed (first failure = world terrain).
+```
