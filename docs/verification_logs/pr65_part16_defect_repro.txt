@@ -1,0 +1,29 @@
+# PR #69 (originally drafted as PR #65, 3.2.1) — Part 16 Pre-Fix Defect Reproduction Log
+
+- Date: 2026-12-18 UTC
+- Base commit: 2a1fd38 (PR #68 tip, stacked on 57739fc)
+- Branch: fix/3.2.1-part16-persistence-replay (Gate 6 tests added; production fixes NOT yet applied)
+- Preset: headless (MSVC x64, /O2 /DNDEBUG /fp:strict /DISLWE_BUILD_DETERMINISM=1)
+- Command: `.\build\headless\tests\islwe_tests\islwe_tests.exe --gate 6 --skip-gpu`
+
+## Observed Pre-Fix Output
+
+```text
+[Gate 6] V2 Persistence (128B Superblock), LzBlock, 7-Phase Crash Recovery, Hardening & Loopback...
+[FAIL] tests\islwe_tests\gate_6_persistence_sandbox.cpp:1889: !z_w24_rej.has_value() && z_w24_rej.error().kind == FailureKind::ParserBound
+[FAIL] tests\islwe_tests\gate_6_persistence_sandbox.cpp:1946: !sc_rlim.has_value() && sc_rlim.error().kind == FailureKind::ParserBound
+[FAIL] tests\islwe_tests\gate_6_persistence_sandbox.cpp:1951: !sc_dlim.has_value() && sc_dlim.error().kind == FailureKind::ParserBound
+[FAIL] tests\islwe_tests\gate_6_persistence_sandbox.cpp:2130: nz_res.has_value() && nz_res->Omega.now.ticks == 12'345LL * 120LL
+[FAIL] tests\islwe_tests\gate_6_persistence_sandbox.cpp:2133: !ovf_res.has_value() && ovf_res.error().kind == FailureKind::Overflow
+  -> Gate 6 (persistence_crash_recovery_sandbox): 536/541 assertions passed across 415 distinct check sites (5 failures)
+
+========================================
+ISLWE Verification Suite: 536/541 assertions passed across 415 distinct check sites (5 failures)
+========================================
+```
+
+## Mapping to Defects
+
+1. `gate_6:1889` (`16.1-R9`): `zstd_decompress` (`zstd_codec.cpp`) checked `ZSTD_d_windowLogMax` only inside `ZSTD_decompressDCtx` *after* allocating `out`, returning `FailureKind::ChecksumMismatch` instead of `FailureKind::ParserBound` for the valid 12-byte RFC 8878 `windowLog=24` (`16 MiB > 8 MiB`) RLE frame.
+2. `gate_6:1946` & `gate_6:1951` (`16.1-R10`): `SaveContainer::open_from_bytes` (`container_v2.cpp:990, 1042`) preserved only `FailureKind::SchemaMismatch` when every superblock candidate failed `validate_superblock_at`, swallowing `FailureKind::ParserBound` from `max_record_raw_bytes` and `max_directory_entries` into generic `ChecksumMismatch` ("no valid superblock found").
+3. *(Test harness typo, not a production defect)* `gate_6:2130` & `gate_6:2133`: the initial test helper called `sc->load_world_snapshot()` without `allow_incompatible_generator = true` on a raw V2 `2.3.3` fixture copy (`container_v2.cpp:3301` correctly requires `allow_incompatible_generator = true` for unmigrated V2 bundles). Corrected to `sc->load_world_snapshot(true)`.

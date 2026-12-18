@@ -1870,6 +1870,40 @@ void gate_6_persistence_crash_recovery_sandbox() {
             const auto z_rej = persistence::zstd_decompress(z_unknown_fcs, 5u);
             CHECK(!z_rej.has_value() && z_rej.error().kind == FailureKind::ChecksumMismatch);
 
+            // 1b. RFC 8878 RLE Zstd frame with windowLog=24 (16 MiB > 8 MiB kZstdMaxWindowLog), fcs=256 (16.1-R9)
+            const std::array<std::uint8_t, 12> z_win24 = {{
+                0x28u,
+                0xB5u,
+                0x2Fu,
+                0xFDu,
+                0x40u, // FHD: FCS_Field_Size=1 (2B + 256), Single_Segment=0, Checksum=0
+                0x70u, // Window_Descriptor: Exponent=14 -> windowLog = 10 + 14 = 24 (16 MiB)
+                0x00u,
+                0x00u, // FCS = 0 + 256 = 256 bytes (ratio 256/12 = 21.3 <= 64)
+                0x03u,
+                0x08u,
+                0x00u, // Block header: Last=1, Type=1 (RLE), Size=256 ((256<<3)|2|1 = 0x0803)
+                'A',
+            }};
+            const auto z_w24_rej = persistence::zstd_decompress(z_win24, 256u);
+            CHECK(!z_w24_rej.has_value() && z_w24_rej.error().kind == FailureKind::ParserBound);
+
+            // 1c. Zstd ratio bomb (4096 zeros > 64:1) & max_record_raw_bytes (16.1-R9, 16.1-R10)
+            {
+                const std::vector<std::uint8_t> zeros(4096u, 0u);
+                const auto z_bomb = persistence::zstd_compress(zeros);
+                CHECK(z_bomb.has_value() && z_bomb->size() * 64u < zeros.size());
+                if (z_bomb) {
+                    const auto z_bomb_rej = persistence::zstd_decompress(*z_bomb, zeros.size());
+                    CHECK(!z_bomb_rej.has_value() && z_bomb_rej.error().kind == FailureKind::ParserBound);
+                    ParserLimits raw_lim{};
+                    raw_lim.max_record_raw_bytes = 128u;
+                    raw_lim.max_decompression_ratio = 10'000u;
+                    const auto z_raw_rej = persistence::zstd_decompress(*z_bomb, zeros.size(), raw_lim);
+                    CHECK(!z_raw_rej.has_value() && z_raw_rej.error().kind == FailureKind::ParserBound);
+                }
+            }
+
             // 2. Strict "IWR2"-in-V3 magic rejection (SchemaMismatch), TxCommit chain validation,
             //    ParserLimits::max_file_bytes / max_tx_raw_bytes bounds, and OperatingProfile::Lab write-guard
             const auto v3_strict_path = tmp_dir / "strict_v3.v3.islwe";
@@ -1902,6 +1936,19 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK(!bf.has_value() && bf.error().kind == FailureKind::ParserBound);
                 const auto ef = persistence::SaveContainer::open_existing(v3_strict_path, lim);
                 CHECK(!ef.has_value() && ef.error().kind == FailureKind::ParserBound);
+            }
+
+            // ParserLimits::max_record_raw_bytes & max_directory_entries on SaveContainer (16.1-R10)
+            {
+                ParserLimits rlim{};
+                rlim.max_record_raw_bytes = 16u;
+                const auto sc_rlim = persistence::SaveContainer::open_from_bytes(v3_bytes, rlim);
+                CHECK(!sc_rlim.has_value() && sc_rlim.error().kind == FailureKind::ParserBound);
+
+                ParserLimits dlim{};
+                dlim.max_directory_entries = 1u;
+                const auto sc_dlim = persistence::SaveContainer::open_from_bytes(v3_bytes, dlim);
+                CHECK(!sc_dlim.has_value() && sc_dlim.error().kind == FailureKind::ParserBound);
             }
 
             // ParserLimits::max_tx_raw_bytes on read_all_live_segments and commit_transaction (§16.1.2)
@@ -1958,6 +2005,17 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 std::memcpy(b_txc_bad.data() + txc_off + 0x30u, txc_h.data(), 16u);
                 const auto r_txc = persistence::SaveContainer::open_from_bytes(b_txc_bad);
                 CHECK(!r_txc.has_value() && r_txc.error().kind == FailureKind::ChecksumMismatch);
+
+                // "IWR2" record magic on Directory & TxCommit inside V3 must fail with SchemaMismatch (16.1-R3)
+                auto b_dir_iwr2 = v3_bytes;
+                b_dir_iwr2[static_cast<std::size_t>(dir_off + 3u)] = '2';
+                const auto r_dir_m = persistence::SaveContainer::open_from_bytes(b_dir_iwr2);
+                CHECK(!r_dir_m.has_value() && r_dir_m.error().kind == FailureKind::SchemaMismatch);
+
+                auto b_txc_iwr2 = v3_bytes;
+                b_txc_iwr2[static_cast<std::size_t>(txc_off + 3u)] = '2';
+                const auto r_txc_m = persistence::SaveContainer::open_from_bytes(b_txc_iwr2);
+                CHECK(!r_txc_m.has_value() && r_txc_m.error().kind == FailureKind::SchemaMismatch);
             }
 
             // 3. Auto-migration (open_or_migrate_world_container) + BRK2 -> BRK3 SDF sample polarity inversion
@@ -2017,6 +2075,64 @@ void gate_6_persistence_crash_recovery_sandbox() {
                             return static_cast<std::int16_t>(u);
                         };
                         CHECK(read_i16(0) == 32767 && read_i16(1) == 500 && read_i16(2) == 0 && read_i16(3) == -1200);
+                    }
+
+                    // 3b. Verify emitted MigrationEpoch segment (7) & exact V2 ms * 120 -> V3 ticks (16.1-R12)
+                    const WorldId v2_wid = decode_stable_id_le(sc_auto->header().world_id);
+                    const auto mig_res = sc_auto->read_segment(persistence::SegmentTypeV3::MigrationEpoch, v2_wid);
+                    const auto w_v3 = sc_auto->load_world_snapshot();
+                    CHECK(mig_res.has_value() && w_v3.has_value());
+                    if (mig_res && w_v3) {
+                        const std::string mig_str(reinterpret_cast<const char*>(mig_res->data()), mig_res->size());
+                        auto mig_j = parse_json(mig_str);
+                        CHECK(mig_j.has_value() && (*mig_j)["schema"].as_string() == "MIGE_V2_TO_V3" &&
+                              (*mig_j)["source_container_version"].as_int() == 2 &&
+                              (*mig_j)["target_container_version"].as_int() == 3 &&
+                              (*mig_j)["pinned_generator_bundle_hash"].as_string().size() == 64u &&
+                              (*mig_j)["pre_migration_checkpoint_hash"].as_string().size() == 64u &&
+                              (*mig_j)["post_migration_authoritative_hash"].as_string() ==
+                                  hex_encode(w_v3->compute_authoritative_hash()));
+                    }
+                    auto sc_v2_orig = persistence::SaveContainer::open_existing(src_v2);
+                    CHECK(sc_v2_orig.has_value());
+                    if (sc_v2_orig && w_v3) {
+                        auto v2_ck = sc_v2_orig->read_segment(persistence::SegmentTypeV2::Checkpoint, v2_wid);
+                        CHECK(v2_ck.has_value() && v2_ck->size() > 140u);
+                        if (v2_ck && v2_ck->size() > 140u) {
+                            const std::uint32_t preset_len = decode_u32_le(v2_ck->data() + 100u);
+                            const std::size_t off = 104u + static_cast<std::size_t>(preset_len);
+                            CHECK(v2_ck->size() >= off + 37u);
+                            const std::uint32_t step_ms = decode_u32_le(v2_ck->data() + off + 16u);
+                            const std::int64_t v2_now_ms = decode_i64_le(v2_ck->data() + off + 29u);
+                            CHECK(w_v3->Omega.rules.gameplay.fixed_step_ticks == step_ms * 120u);
+                            CHECK(w_v3->Omega.now.ticks == v2_now_ms * 120LL);
+
+                            // Non-zero V2 Omega.now (12,345 ms -> 1,481,400 ticks) & overflow (INT64_MAX/120 + 1)
+                            auto commit_v2_now = [&](const char* fname, std::int64_t new_ms) -> Result<world::World> {
+                                const auto p = tmp_dir / fname;
+                                std::filesystem::copy_file(src_v2, p,
+                                                           std::filesystem::copy_options::overwrite_existing);
+                                auto sc = persistence::SaveContainer::open_existing(p);
+                                if (!sc) return std::unexpected(sc.error());
+                                std::vector<std::uint8_t> ck_mut = *v2_ck;
+                                encode_i64_le(ck_mut.data() + off + 29u, new_ms);
+                                persistence::SegmentWriteSpec cs{};
+                                cs.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                                cs.scope_id = v2_wid;
+                                cs.logical_sequence = 99u;
+                                cs.state_class = world::StateClass::Authoritative;
+                                cs.codec = persistence::CodecIdV2::None;
+                                cs.raw_payload = std::move(ck_mut);
+                                auto cmt = sc->commit_transaction({cs});
+                                if (!cmt) return std::unexpected(cmt.error());
+                                return sc->load_world_snapshot(true);
+                            };
+                            const auto nz_res = commit_v2_now("v2_now_nonzero.islwe", 12'345LL);
+                            CHECK(nz_res.has_value() && nz_res->Omega.now.ticks == 12'345LL * 120LL);
+                            const std::int64_t ovf_ms = (std::numeric_limits<std::int64_t>::max() / 120LL) + 1LL;
+                            const auto ovf_res = commit_v2_now("v2_now_overflow.islwe", ovf_ms);
+                            CHECK(!ovf_res.has_value() && ovf_res.error().kind == FailureKind::Overflow);
+                        }
                     }
                 }
             }
