@@ -22,46 +22,6 @@ std::array<float, 16> make_vulkan_perspective(float fov_y_rad, float aspect, flo
     return m;
 }
 
-std::array<float, 16> make_look_at(float ex, float ey, float ez, float cx, float cy, float cz, float ux, float uy,
-                                   float uz) noexcept {
-    float fx = cx - ex, fy = cy - ey, fz = cz - ez;
-    const float fl = std::max(std::sqrt(fx * fx + fy * fy + fz * fz), 1e-6f);
-    fx /= fl;
-    fy /= fl;
-    fz /= fl;
-
-    float sx = fy * uz - fz * uy;
-    float sy = fz * ux - fx * uz;
-    float sz = fx * uy - fy * ux;
-    const float sl = std::max(std::sqrt(sx * sx + sy * sy + sz * sz), 1e-6f);
-    sx /= sl;
-    sy /= sl;
-    sz /= sl;
-
-    const float vx = sy * fz - sz * fy;
-    const float vy = sz * fx - sx * fz;
-    const float vz = sx * fy - sy * fx;
-
-    std::array<float, 16> m{};
-    m[0] = sx;
-    m[4] = sy;
-    m[8] = sz;
-    m[12] = -(sx * ex + sy * ey + sz * ez);
-    m[1] = vx;
-    m[5] = vy;
-    m[9] = vz;
-    m[13] = -(vx * ex + vy * ey + vz * ez);
-    m[2] = -fx;
-    m[6] = -fy;
-    m[10] = -fz;
-    m[14] = (fx * ex + fy * ey + fz * ez);
-    m[3] = 0.0f;
-    m[7] = 0.0f;
-    m[11] = 0.0f;
-    m[15] = 1.0f;
-    return m;
-}
-
 std::array<float, 16> mul_mat4(const std::array<float, 16>& a, const std::array<float, 16>& b) noexcept {
     std::array<float, 16> r{};
     for (std::size_t c = 0; c < 4u; ++c) {

@@ -23,3 +23,11 @@
 
 # Post-fix (with ScopedDeterministicFp fp_guard in both PhysicsWorld entry points):
   -> Gate 4 (geology_hydro_gas_structure_dungeons): 117866/117866 assertions passed across 842 distinct check sites (0 failures)
+
+## 3. CI-of-Record Targeted Revert Proof (`MUT-03`)
+# Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50321560132 (ubuntu-24.04, GCC 14 Release headless, cfe668d, 2026-12-18)
+# Baseline: Gate 1 1101/1101 (357 sites), Gate 4 117844/117844 (863 sites)
+[pr66-2.1-R3b-job-system-fp] gate=1 rc=1 | 1100/1101 assertions passed (1 failure)
+[pr66-2.1-R3c-move-character-fp] gate=4 rc=1 | 117843/117844 assertions passed (1 failure)
+[pr66-2.1-R3c-rigid-bodies-fp] gate=4 rc=1 | 117843/117844 assertions passed (1 failure)
+OK: all 3/3 targeted reverts killed.

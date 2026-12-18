@@ -5024,6 +5024,93 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       "7.4-R9: Expected DepositTalus Dcal edit to solidify carved void");
         }
     }
+
+    // 1.2-R1c / 1.2-R2b / 1.2-R3c / 1.2-R4a: Camera yaw=0 basis, extracted SurfaceNetVertex outward normals,
+    // smax(a,b,k) == -smin(-a,-b,k) duality, and kSdfBackgroundSolidMm == -16,384 mm pinning.
+    {
+        // 1.2-R1c: At yaw=0, pitch=0, forward = (0, 0, -1), right = (+1, 0, 0)
+        const float fwd_x = runtime::detail::det_sin_f(0.0f) * runtime::detail::det_cos_f(0.0f);
+        const float fwd_y = runtime::detail::det_sin_f(0.0f);
+        const float fwd_z = -runtime::detail::det_cos_f(0.0f) * runtime::detail::det_cos_f(0.0f);
+        const float right_x = runtime::detail::det_cos_f(0.0f);
+        const float right_z = runtime::detail::det_sin_f(0.0f);
+        CHECK(std::fabs(fwd_x) < 1e-5f && std::fabs(fwd_y) < 1e-5f && std::fabs(fwd_z + 1.0f) < 1e-5f);
+        CHECK(std::fabs(right_x - 1.0f) < 1e-5f && std::fabs(right_z) < 1e-5f);
+
+        // 1.2-R2b: Extracted SurfaceNetVertex normals point from solid (D < 0) into void (D > 0)
+        auto solid_sph = [](Vec3Mm p) -> float {
+            const float dx = static_cast<float>(p.x - 16'384LL) * 0.001f;
+            const float dy = static_cast<float>(p.y - 16'384LL) * 0.001f;
+            const float dz = static_cast<float>(p.z - 16'384LL) * 0.001f;
+            return std::sqrt(dx * dx + dy * dy + dz * dz) - 6.0f; // D < 0 inside, D > 0 outside
+        };
+        auto void_sph = [](Vec3Mm p) -> float {
+            const float dx = static_cast<float>(p.x - 16'384LL) * 0.001f;
+            const float dy = static_cast<float>(p.y - 16'384LL) * 0.001f;
+            const float dz = static_cast<float>(p.z - 16'384LL) * 0.001f;
+            return 6.0f - std::sqrt(dx * dx + dy * dy + dz * dz); // D > 0 inside, D < 0 outside
+        };
+        auto floor_pl = [](Vec3Mm p) -> float { return static_cast<float>(p.y - 16'384LL) * 0.001f; };
+        const auto m_sol = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, solid_sph);
+        const auto m_vid = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, void_sph);
+        const auto m_flr = geometry::extract_chunk_surface(ChunkCoord3D{0, 0, 0}, Vec3Mm{0, 0, 0}, 0u, floor_pl);
+        bool sol_n_ok = !m_sol.vertices.empty();
+        for (const auto& v : m_sol.vertices) {
+            const float rx = v.x - 16.384f, ry = v.y - 16.384f, rz = v.z - 16.384f;
+            const float rl = std::sqrt(rx * rx + ry * ry + rz * rz);
+            if (rl > 0.1f && (v.nx * rx + v.ny * ry + v.nz * rz) / rl <= 0.85f) sol_n_ok = false;
+        }
+        bool vid_n_ok = !m_vid.vertices.empty();
+        for (const auto& v : m_vid.vertices) {
+            const float rx = 16.384f - v.x, ry = 16.384f - v.y, rz = 16.384f - v.z;
+            const float rl = std::sqrt(rx * rx + ry * ry + rz * rz);
+            if (rl > 0.1f && (v.nx * rx + v.ny * ry + v.nz * rz) / rl <= 0.85f) vid_n_ok = false;
+        }
+        bool flr_n_ok = !m_flr.vertices.empty();
+        for (const auto& v : m_flr.vertices) {
+            if (v.ny <= 0.99f) flr_n_ok = false;
+        }
+        CHECK_MSG(sol_n_ok && vid_n_ok && flr_n_ok, "1.2-R2b: SurfaceNetVertex normal must point into D > 0 void");
+
+        // 1.2-R3c: smax(a, b, k) == -smin(-a, -b, k) across scalar helper and SdfGraph nodes
+        constexpr std::array<std::array<std::int64_t, 3>, 6> kPairs = {{
+            {0, 0, 1000},
+            {200, -100, 1000},
+            {-500, -300, 800},
+            {3000, -3000, 500},
+            {120, 120, 0},
+            {-2000, 1500, 4000},
+        }};
+        bool smax_dual_ok = (geometry::smooth_max_mm(0, 0, 1000) == 250LL);
+        for (const auto& t : kPairs) {
+            const std::int64_t a = t[0], b = t[1], k = t[2];
+            if (geometry::smooth_max_mm(a, b, k) != -geometry::smooth_min_mm(-a, -b, k)) smax_dual_ok = false;
+        }
+        geometry::SdfGraph g_sm;
+        const auto sp_a = g_sm.add_sphere(Vec3Mm{0, 0, 0}, 2000);
+        const auto sp_b = g_sm.add_sphere(Vec3Mm{1000, 0, 0}, 2000);
+        const auto op_smax = g_sm.add_smooth_max(sp_a, sp_b, 1000);
+        const auto op_smin = g_sm.add_smooth_min(sp_a, sp_b, 1000);
+        const std::int64_t da = g_sm.evaluate_mm(sp_a, Vec3Mm{500, 0, 0});
+        const std::int64_t db = g_sm.evaluate_mm(sp_b, Vec3Mm{500, 0, 0});
+        // SdfGraph evaluates void volumes internally with D_int = -D_world and negates in evaluate_mm,
+        // so add_smooth_min computes smooth void carve smax(da, db, k) = -smin(-da, -db, k) and
+        // add_smooth_max computes smooth void intersect smin(da, db, k) in external solid-negative coordinates.
+        CHECK(smax_dual_ok);
+        CHECK(g_sm.evaluate_mm(op_smin, Vec3Mm{500, 0, 0}) == geometry::smooth_max_mm(da, db, 1000));
+        CHECK(g_sm.evaluate_mm(op_smax, Vec3Mm{500, 0, 0}) == geometry::smooth_min_mm(da, db, 1000));
+
+        // 1.2-R4a: Solid bedrock background field initialized to D_bg = -16,384 mm
+        static_assert(geometry::kSdfBackgroundSolidMm == -16'384LL);
+        const WorldKey bg_wk = derive_world_key(seed);
+        const std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> null_nb{};
+        bool bg_ok = true;
+        for (const Vec3Mm bp : {Vec3Mm{0, 0, 0}, Vec3Mm{16'384, -32'768, 16'384}, Vec3Mm{-100'000, 50'000, 200'000}}) {
+            const double d = runtime::detail::ChunkEvalAccelerator::eval_plans_mm_d(bg_wk, MacroCoord{}, bp, null_nb);
+            if (d != -16384.0) bg_ok = false;
+        }
+        CHECK_MSG(bg_ok, "1.2-R4a: empty-plan eval_plans_mm_d must equal -16384.0 mm");
+    }
 }
 
 } // namespace islwe::tests

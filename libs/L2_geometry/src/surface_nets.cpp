@@ -485,7 +485,7 @@ SurfaceNetMesh extract_surface_grid(ChunkCoord3D chunk, Vec3Mm origin_mm, int ce
     //    cell), 2 = directly evaluated.
     std::vector<float> corners(total_corner_slots, -16.384f);
     std::vector<std::uint8_t> sampled(total_corner_slots, 0u);
-    const int step = (delta_mm <= 256LL) ? 8 : ((delta_mm <= 1024LL) ? 4 : 2);
+    const int step = (delta_mm <= kHeroContourCellMm) ? 8 : ((delta_mm <= kContourCellMm) ? 4 : 2);
     auto for_aligned_ranges = [&](int limit, auto&& fn) {
         if (limit >= 3) {
             fn(0, 1);
@@ -1421,7 +1421,7 @@ SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
                                      SurfaceBisectEdgeRawFn bisect_edge_fn) {
     const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
     const std::int64_t delta_mm =
-        (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
+        (lod == 0u) ? kContourCellMm : ((lod == 1u) ? (kContourCellMm * 2LL) : (kContourCellMm * 4LL));
     return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, field_ctx, mat_fn, mat_ctx,
                                 lod >= 2u, scope_fn, cert_fn, stats_out, eval_block_fn, bisect_edge_fn);
 }
@@ -1431,7 +1431,7 @@ SurfaceNetMesh extract_chunk_surface(ChunkCoord3D chunk, Vec3Mm chunk_origin_mm,
                                      SurfaceExtractionStats* stats_out) {
     const int n = (lod == 0u) ? 32 : ((lod == 1u) ? 16 : 8);
     const std::int64_t delta_mm =
-        (lod == 0u) ? kSurfaceNetCellMm : ((lod == 1u) ? (kSurfaceNetCellMm * 2) : (kSurfaceNetCellMm * 4));
+        (lod == 0u) ? kContourCellMm : ((lod == 1u) ? (kContourCellMm * 2LL) : (kContourCellMm * 4LL));
     return extract_surface_grid(chunk, chunk_origin_mm, n, delta_mm, lod, field_fn, mat_fn, lod >= 2u, stats_out);
 }
 

@@ -3,9 +3,11 @@
 #include "islwe/core/spatial.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/math/predicates.hpp"
+#include "islwe/render/render_types.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -89,12 +91,14 @@ void gate_2_spatial_and_predicates() {
         WorldPosition p_ovf{};
         p_ovf.macro = MacroCoord{std::numeric_limits<std::int64_t>::max(), 0, 0};
         p_ovf.cell = CellCoord{kCellsPerMacroAxis, 0, 0}; // Triggers +1 carry onto INT64_MAX macro.x!
-        CHECK(!normalize_world_position(p_ovf).has_value());
+        const auto n_ovf = normalize_world_position(p_ovf);
+        CHECK(!n_ovf.has_value() && n_ovf.error().kind == FailureKind::Overflow);
 
         WorldPosition p_und{};
         p_und.macro = MacroCoord{std::numeric_limits<std::int64_t>::min(), 0, 0};
         p_und.cell = CellCoord{-1, 0, 0}; // Triggers -1 borrow onto INT64_MIN macro.x!
-        CHECK(!normalize_world_position(p_und).has_value());
+        const auto n_und = normalize_world_position(p_und);
+        CHECK(!n_und.has_value() && n_und.error().kind == FailureKind::Overflow);
 
         // Full-range orient2d_mm (> 2^40 mm breaking IEEE-754 double precision)
         constexpr std::int64_t kBig2 = 1'000'000'000'000'000LL; // 10^15 mm
@@ -295,6 +299,24 @@ void gate_2_spatial_and_predicates() {
         CHECK(math::insphere_mm(sa, sb, sc, sd, se_on) == 0);
         CHECK(math::insphere_mm(sa, sb, sc, sd, Vec3Mm{999'999LL, 1'000'000LL, 1'000'000LL}) == 1);
         CHECK(math::insphere_mm(sa, sb, sc, sd, Vec3Mm{1'000'001LL, 1'000'000LL, 1'000'000LL}) == -1);
+    }
+
+    // 1.2-R1c: Right-handed camera basis: forward = -Z (North), right = +X (East), up = +Y at yaw=0, pitch=0
+    {
+        const auto id_v = render::make_look_at(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f);
+        CHECK(std::fabs(id_v[0] - 1.0f) < 1e-6f && std::fabs(id_v[4]) < 1e-6f && std::fabs(id_v[8]) < 1e-6f);
+        CHECK(std::fabs(id_v[1]) < 1e-6f && std::fabs(id_v[5] - 1.0f) < 1e-6f && std::fabs(id_v[9]) < 1e-6f);
+        CHECK(std::fabs(id_v[2]) < 1e-6f && std::fabs(id_v[6]) < 1e-6f && std::fabs(id_v[10] - 1.0f) < 1e-6f);
+        CHECK(std::fabs(id_v[12]) < 1e-6f && std::fabs(id_v[13]) < 1e-6f && std::fabs(id_v[14]) < 1e-6f &&
+              std::fabs(id_v[15] - 1.0f) < 1e-6f);
+        // Facing +X (East) -> right = +Z (South), -forward = -X
+        const auto east_v = render::make_look_at(0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+        CHECK(std::fabs(east_v[0]) < 1e-6f && std::fabs(east_v[8] - 1.0f) < 1e-6f &&
+              std::fabs(east_v[2] + 1.0f) < 1e-6f && std::fabs(east_v[10]) < 1e-6f);
+        // Non-zero eye translation (-2, -3, -4)
+        const auto tr_v = render::make_look_at(2.0f, 3.0f, 4.0f, 2.0f, 3.0f, 3.0f, 0.0f, 1.0f, 0.0f);
+        CHECK(std::fabs(tr_v[12] + 2.0f) < 1e-6f && std::fabs(tr_v[13] + 3.0f) < 1e-6f &&
+              std::fabs(tr_v[14] + 4.0f) < 1e-6f);
     }
 }
 

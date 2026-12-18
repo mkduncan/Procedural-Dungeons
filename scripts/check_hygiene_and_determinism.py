@@ -23,6 +23,8 @@ AUTHORITATIVE_PREFIXES = (
     "libs/L4_physics/",
     "libs/L4_navigation/",
     "libs/L5_simulation/",
+    "libs/L6_release_support/",
+    "libs/L7_tools_common/",
 )
 
 AUTHORITATIVE_EXACT_FILES = {
@@ -43,8 +45,9 @@ AUTHORITATIVE_EXACT_FILES = {
 }
 
 CMATH_TRANSCENDENTAL_RE = re.compile(
-    r"\bstd::(sin|cos|tan|asin|acos|atan|atan2|pow|exp|exp2|expm1|log|log1p|log2|log10|tanh|cbrt|hypot)f?\s*\("
+    r"(?<![.>A-Za-z0-9_])(?:std::)?(sin|cos|tan|asin|acos|atan|atan2|pow|exp|exp2|expm1|log|log1p|log2|log10|tanh|cbrt|hypot)f?\s*\("
 )
+STRING_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 STABLE_ID_REINTERPRET_RE = re.compile(
     r"reinterpret_cast\s*<[^>]*>\s*\([^)]*(StableId|stable_id|world_id|\.id\b)"
 )
@@ -67,7 +70,8 @@ def is_authoritative_cpp(rel: str) -> bool:
 
 def strip_line_comment(line: str) -> str:
     idx = line.find("//")
-    return line if idx < 0 else line[:idx]
+    head = line if idx < 0 else line[:idx]
+    return STRING_LIT_RE.sub('""', head)
 
 
 def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
@@ -101,6 +105,8 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
                 for flag in ("/fp:strict", "/utf-8", "/W4", "/permissive-"):
                     if flag not in cmd:
                         errors.append(f"{rel}: missing required MSVC flag '{flag}' in compile_commands.json")
+                if not any(s in cmd for s in ("/std:c++latest", "-std:c++latest", "/std:c++23", "-std:c++23")):
+                    errors.append(f"{rel}: missing required MSVC C++23 flag '/std:c++latest' in compile_commands.json")
             elif is_c and is_first_party:
                 for flag in ("/W4", "/utf-8", "/fp:strict"):
                     if flag not in cmd:
@@ -116,6 +122,10 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
                 for flag in ("/fp:strict", "/utf-8", "-clang:-ffp-contract=off"):
                     if flag not in cmd:
                         errors.append(f"{rel}: missing required clang-cl flag '{flag}' in compile_commands.json")
+                if is_cpp and is_first_party and not any(
+                    s in cmd for s in ("/std:c++23", "-std:c++23", "/std:c++latest", "-std:c++latest")
+                ):
+                    errors.append(f"{rel}: missing required clang-cl C++23 flag in compile_commands.json")
             else:
                 for flag in required_fp:
                     if flag not in cmd:
@@ -123,6 +133,10 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
                 if "-fvisibility=hidden" not in cmd:
                     errors.append(f"{rel}: missing '-fvisibility=hidden' in compile_commands.json")
                 if is_cpp and is_first_party:
+                    if "-std=c++23" not in cmd:
+                        errors.append(f"{rel}: missing required ISO C++23 flag '-std=c++23' in compile_commands.json")
+                    if "-std=gnu++" in cmd:
+                        errors.append(f"{rel}: forbidden GNU C++ extension flag '-std=gnu++*' in compile_commands.json")
                     if "-fvisibility-inlines-hidden" not in cmd:
                         errors.append(f"{rel}: missing '-fvisibility-inlines-hidden' in compile_commands.json")
                     for flag in required_warn:
@@ -141,9 +155,16 @@ def self_test() -> None:
     assert CMATH_TRANSCENDENTAL_RE.search("auto x = std::sin(1.0);")
     assert CMATH_TRANSCENDENTAL_RE.search("auto x = std::exp2f(1.0f);")
     assert CMATH_TRANSCENDENTAL_RE.search("auto x = std::cbrt(8.0);")
+    assert CMATH_TRANSCENDENTAL_RE.search("auto x = sin(1.0);")
+    assert CMATH_TRANSCENDENTAL_RE.search("auto x = powf(2.0f, 3.0f);")
     assert not CMATH_TRANSCENDENTAL_RE.search("auto x = math::sin_q16(1);")
+    assert not CMATH_TRANSCENDENTAL_RE.search("auto x = det_sin_f(1.0f);")
+    assert not CMATH_TRANSCENDENTAL_RE.search("auto x = obj.log(1);")
+    assert not CMATH_TRANSCENDENTAL_RE.search(strip_line_comment('const char* s = "sin(x)";'))
     assert STABLE_ID_REINTERPRET_RE.search("reinterpret_cast<const uint8_t*>(&world_id)")
     assert is_authoritative_cpp("apps/islwe_game/game_cli_modes.cpp")
+    assert is_authoritative_cpp("libs/L6_release_support/src/release_support.cpp")
+    assert is_authoritative_cpp("libs/L7_tools_common/src/tools_common.cpp")
     assert not is_authoritative_cpp("tests/islwe_tests/gate_1.cpp")
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -165,6 +186,11 @@ def self_test() -> None:
         ]), encoding="utf-8")
         errs = check_compile_commands(cc, root)
         assert any("-Wconversion" in e for e in errs), errs
+        cc.write_text(json.dumps([
+            {"file": str(root / "libs/L0_core/src/a.cpp"), "command": "g++ -std=gnu++23 -Wall -Wextra -Wpedantic -Wconversion -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math a.cpp"},
+        ]), encoding="utf-8")
+        errs = check_compile_commands(cc, root)
+        assert any("-std=c++23" in e for e in errs) and any("gnu++" in e for e in errs), errs
     print("OK: check_hygiene_and_determinism self-test passed.")
 
 
@@ -236,7 +262,7 @@ def main() -> int:
                     m_math = CMATH_TRANSCENDENTAL_RE.search(code)
                     if m_math:
                         errors.append(
-                            f"{rel}:{lineno}: authoritative code calls std::{m_math.group(1)} "
+                            f"{rel}:{lineno}: authoritative code calls {m_math.group(0).strip()} "
                             "(use §3.3 Q16.16 deterministic evaluator)"
                         )
                     if rel.startswith(AUTHORITATIVE_PREFIXES) and STABLE_ID_REINTERPRET_RE.search(code):
