@@ -4991,6 +4991,75 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK_MSG(max_shell - min_shell > 0.02f, "7.4-R2: Carved wall showed zero rock relief variance: diff=" +
                                                          std::to_string(max_shell - min_shell));
 
+            // Deferred vs eager neighbor speleothem population parity & conservative speleothem_bounds_mm invariant
+            {
+                const Seed128 s_def = seed128_from_u64(42ull, 0ull);
+                runtime::InfiniteWorldStreamer st_def(s_def, 0u);
+                const auto m_def = st_def.build_chunk_mesh(0, 0, 0, 0u);
+                runtime::InfiniteWorldStreamer st_eag(s_def, 0u);
+                for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                            (void)st_eag.ensure_plan(dx, dy, dz);
+                        }
+                    }
+                }
+                const auto m_eag = st_eag.build_chunk_mesh(0, 0, 0, 0u);
+                CHECK_MSG(runtime::hash_chunk_mesh_entry(m_def) == runtime::hash_chunk_mesh_entry(m_eag),
+                          "Lazy neighbor speleothem population altered build_chunk_mesh(0,0,0,0) hash!");
+                std::size_t upgrade_mismatches = 0u;
+                std::size_t bounds_escapes = 0u;
+                std::size_t speleo_checked = 0u;
+                for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                            const auto pu = st_def.ensure_plan(dx, dy, dz);
+                            const auto pe = st_eag.ensure_plan(dx, dy, dz);
+                            if (!pu || !pe || !pu->speleothems_ready || !pe->speleothems_ready ||
+                                pu->solid_speleothems.size() != pe->solid_speleothems.size() ||
+                                pu->speleothems.size() != pe->speleothems.size() ||
+                                pu->geological_talus_count != pe->geological_talus_count) {
+                                ++upgrade_mismatches;
+                            }
+                            if (pe) {
+                                for (const auto& sp : pe->solid_speleothems) {
+                                    ++speleo_checked;
+                                    const AabbMm sg = runtime::detail::ChunkEvalAccelerator::local_aabb_to_global_mm(
+                                        pe->coord, sp.bounds);
+                                    if (!pe->speleothem_bounds_mm.contains(sg.min) ||
+                                        !pe->speleothem_bounds_mm.contains(sg.max)) {
+                                        ++bounds_escapes;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (std::uint64_t sv : {108ull, 777ull, 2026ull, 99999ull}) {
+                    runtime::InfiniteWorldStreamer st_k(seed128_from_u64(sv, 0ull), 0u);
+                    for (const ChunkCoord3D kc :
+                         {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{1, 0, 0}, ChunkCoord3D{-1, 0, 0}, ChunkCoord3D{0, -1, 0},
+                          ChunkCoord3D{0, -2, 0}, ChunkCoord3D{1, -1, -1}, ChunkCoord3D{-1, -1, -1}}) {
+                        const auto pk = st_k.ensure_plan(kc.x, kc.y, kc.z);
+                        if (!pk) continue;
+                        for (const auto& sp : pk->solid_speleothems) {
+                            ++speleo_checked;
+                            const AabbMm sg =
+                                runtime::detail::ChunkEvalAccelerator::local_aabb_to_global_mm(pk->coord, sp.bounds);
+                            if (!pk->speleothem_bounds_mm.contains(sg.min) ||
+                                !pk->speleothem_bounds_mm.contains(sg.max)) {
+                                ++bounds_escapes;
+                            }
+                        }
+                    }
+                }
+                CHECK_MSG(upgrade_mismatches == 0u, "Deferred->eager ChunkPlan speleothem upgrade mismatch count=" +
+                                                        std::to_string(upgrade_mismatches));
+                CHECK_MSG(speleo_checked > 0u && bounds_escapes == 0u,
+                          "ChunkPlan::solid_speleothems escaped speleothem_bounds_mm: checked=" +
+                              std::to_string(speleo_checked) + " escapes=" + std::to_string(bounds_escapes));
+            }
+
             // 7.4-R9: DepositTalus Dcal edit unites solid (< 0) inside carved void (> 0)
             CHECK(edit_st.eval_world_sdf_global_mm(carve_loc) > 0.5f);
             geometry::SdfEditDelta te{};

@@ -7,8 +7,23 @@ namespace islwe::runtime {
 
 using namespace detail;
 
-std::array<std::shared_ptr<const ChunkPlan>, 27>
-InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
+namespace {
+
+[[nodiscard]] inline bool speleo_domain_hits_plan(const ChunkPlan& plan, const AabbMm* domain_mm) noexcept {
+    if (domain_mm == nullptr) return true;
+    const AabbMm& b = plan.speleothem_bounds_mm;
+    if (b.min.x > b.max.x || b.min.y > b.max.y || b.min.z > b.max.z) return false;
+    if (domain_mm->min.x > domain_mm->max.x || domain_mm->min.y > domain_mm->max.y ||
+        domain_mm->min.z > domain_mm->max.z) {
+        return false;
+    }
+    return b.intersects(*domain_mm);
+}
+
+} // namespace
+
+std::array<std::shared_ptr<const ChunkPlan>, 27> InfiniteWorldStreamer::gather_neighbors_3x3x3_for_domain(
+    std::int64_t cx, std::int64_t cy, std::int64_t cz, const AabbMm* speleo_domain_mm, bool require_self_speleothems) {
     std::array<std::shared_ptr<const ChunkPlan>, 27> out{};
     std::array<ChunkCoord3D, 27> coords{};
     std::uint32_t missing_mask = 0u;
@@ -21,7 +36,12 @@ InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, 
                     const ChunkCoord3D c{cx + dx, cy + dy, cz + dz};
                     coords[static_cast<std::size_t>(idx)] = c;
                     if (auto it = plans_.find(c); it != plans_.end() && it->second) {
-                        out[static_cast<std::size_t>(idx)] = it->second;
+                        const AabbMm* need_dom = (require_self_speleothems && idx == 13) ? nullptr : speleo_domain_mm;
+                        if (it->second->speleothems_ready || !speleo_domain_hits_plan(*it->second, need_dom)) {
+                            out[static_cast<std::size_t>(idx)] = it->second;
+                        } else {
+                            missing_mask |= (1u << static_cast<unsigned>(idx));
+                        }
                     } else {
                         missing_mask |= (1u << static_cast<unsigned>(idx));
                     }
@@ -34,11 +54,17 @@ InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, 
         for (int idx = 0; idx < 27; ++idx) {
             if ((missing_mask & (1u << static_cast<unsigned>(idx))) != 0u) {
                 const auto c = coords[static_cast<std::size_t>(idx)];
-                out[static_cast<std::size_t>(idx)] = ensure_plan(c.x, c.y, c.z);
+                const AabbMm* need_dom = (require_self_speleothems && idx == 13) ? nullptr : speleo_domain_mm;
+                out[static_cast<std::size_t>(idx)] = ensure_plan_impl(c.x, c.y, c.z, need_dom);
             }
         }
     }
     return out;
+}
+
+std::array<std::shared_ptr<const ChunkPlan>, 27>
+InfiniteWorldStreamer::gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
+    return gather_neighbors_3x3x3_for_domain(cx, cy, cz, nullptr, true);
 }
 
 double InfiniteWorldStreamer::eval_world_sdf_mm_exact(Vec3Mm global_mm,
@@ -67,7 +93,9 @@ float InfiniteWorldStreamer::eval_world_sdf_global_mm(Vec3Mm global_mm, std::uin
     const std::int64_t cx = floor_div(global_mm.x, kChunkExtentMm);
     const std::int64_t cy = floor_div(global_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(global_mm.z, kChunkExtentMm);
-    const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
+    const AabbMm probe_dom =
+        include_speleothems ? AabbMm{global_mm, global_mm} : AabbMm{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+    const auto nb = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
     std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -120,7 +148,8 @@ std::int64_t InfiniteWorldStreamer::eval_collision_sdf_mm(Vec3Mm g_mm, std::uint
     const std::int64_t cy = floor_div(g_mm.y, kChunkExtentMm);
     const std::int64_t cz = floor_div(g_mm.z, kChunkExtentMm);
 
-    const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
+    const AabbMm probe_dom{g_mm, g_mm};
+    const auto nb = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &probe_dom, false);
     std::shared_ptr<const geometry::SparseChunkVolume> chunk_edit;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);

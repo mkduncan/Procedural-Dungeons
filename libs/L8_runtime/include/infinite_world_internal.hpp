@@ -2428,6 +2428,46 @@ struct ChunkEvalAccelerator {
                     if (is_exact_out) *is_exact_out = false;
                     return -1000.0;
                 }
+                if (relief_memo != nullptr) {
+                    const Vec3Mm w_mm{p_mm.x + macro_shift_.x * kMacroExtentMm,
+                                      p_mm.y + macro_shift_.y * kMacroExtentMm,
+                                      p_mm.z + macro_shift_.z * kMacroExtentMm};
+                    const auto g_st = relief_grad_.sample_val_only_memo(w_mm, relief_memo->grad);
+                    const double n1 = static_cast<double>(g_st.val) * (1.0 / 65536.0);
+                    double base_rel = 0.0;
+                    double rem_lo = 0.0;
+                    double rem_hi = 0.0;
+                    if (best_mat == 1u) {
+                        base_rel = n1 * 0.10;
+                        rem_lo = -0.0505;
+                        rem_hi = 0.0505;
+                    } else if (best_mat == 7u) {
+                        base_rel = n1 * 0.40;
+                        rem_lo = -0.465;
+                        rem_hi = 0.417;
+                    } else {
+                        base_rel = n1 * 0.44;
+                        rem_lo = -0.671;
+                        rem_hi = 0.671;
+                    }
+                    if (d_world > (base_rel + rem_hi) * near_floor_damp + 1e-6) {
+                        if (is_exact_out) *is_exact_out = false;
+                        return 1000.0;
+                    }
+                    if (d_world < (base_rel + rem_lo) * near_floor_damp - 1e-6) {
+                        if (is_exact_out) *is_exact_out = false;
+                        return -1000.0;
+                    }
+                    const auto g1 = math::detail::complete_grad_noise3_memo(relief_memo->grad, g_st);
+                    const Vec3Mm w2_mm{w_mm.x + math::mul_q16(g1.dx_q16, 480LL) + math::mul_q16(g1.value_q16, 2200LL),
+                                       w_mm.y + math::mul_q16(g1.dy_q16, 360LL),
+                                       w_mm.z + math::mul_q16(g1.dz_q16, 480LL) - math::mul_q16(g1.value_q16, 1900LL)};
+                    const std::int64_t n2_q = relief_val_.sample_memo(w2_mm, relief_memo->val);
+                    const double rel_m =
+                        rock_geological_relief_from_samples_memo_m_d(w_mm, g1, n2_q, best_mat, *relief_memo);
+                    if (is_exact_out) *is_exact_out = true;
+                    return (d_world - rel_m * near_floor_damp) * 1000.0;
+                }
                 if (is_exact_out) *is_exact_out = true;
             }
             const double rel_m =
