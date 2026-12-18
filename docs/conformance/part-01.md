@@ -9,7 +9,7 @@
 | `1.1-R1a` | `§1.1` | Standalone playable subterranean survival game (`islwe_game`) | `apps/islwe_game/` | `ci.yml` (`islwe_game --verify-budgets`) | `open` |
 | `1.1-R1b` | `§1.1` | 6-tab interactive Vulkan QA showcase (`islwe_showcase`) | `apps/islwe_showcase/` | `ci.yml` build + smoke test (currently 5 tabs, not 6) | `open` |
 | `1.1-R1c` | `§1.1` | 3D causal world editor (`islwe_editor`) | `apps/islwe_editor/` | `ci.yml` build + smoke test (causal queries Phases 5–12) | `open` |
-| `1.1-R1d` | `§1.1` | Offline 4K HDR cinematic exporter (`U-CINE` via `islwe_mediagen`) | `apps/islwe_mediagen/` | None (`--ucine` absent; deferred under Decision 5) | `open` |
+| `1.1-R1d` | `§1.1` | Offline 4K HDR cinematic exporter (`U-CINE` via `islwe_mediagen`) | `apps/islwe_mediagen/` | Deferred optional `U-CINE` extension under Decision 5 | `deferred` |
 | `1.1-R1e` | `§1.1` | Headless determinism, conformance, and fuzzing suite (`islwe_headless`, `islwe_tests`, `tests/fuzz/`) | `apps/islwe_headless/`, `tests/islwe_tests/`, `tests/fuzz/` | `ci.yml` `ctest`, `fuzz.yml` (7 targets); Phase 5–12 gates & `S01`–`S18` pending | `open` |
 | `1.1-R2a` | `§1.1` | Flat-authority spec: zero unresolved Appendix B items (`0` items) | `SPECIFICATION.md` (Appendix B), `scripts/sync_spec.py` | `scripts/sync_spec.py --check` | `verified` |
 | `1.1-R2b` | `§1.1` | Optional `MAY` extensions MUST NOT alter authoritative hashes when disabled or absent | `libs/L1_config/src/config.cpp`, `libs/L0_core/include/islwe/core/upg_backend_v1.h` | `gate_1_crypto_math_config` (optional `MAY` extensions Phases 8–11 unimplemented) | `open` |
@@ -72,7 +72,7 @@
 | `1.3-R1d` | `§1.3` | `F3` APIC / `Jolt` / `Recast` / `Manifold` `LocalPhysical` one-way consumer isolation | `libs/L4_physics/`, `libs/L4_navigation/`, `libs/L5_simulation/` | `F3` APIC & Ring-1 consumers absent (Phases 5–11) | `open` |
 | `1.3-R2a` | `§1.3` | `OperatingProfile` enum (`U-LIVE`, `U-BOUNDED`, `U-CINE`, `U-LAB`) & `U-LAB` save write-guard returning `PolicyDenied` | `libs/L0_core/include/islwe/core/types.hpp`, `libs/L4_persistence/src/container_v2.cpp`, `apps/islwe_game/main.cpp` | `gate_1`, `gate_6`, `islwe_game --profile lab` | `verified` |
 | `1.3-R2b` | `§1.3` | `U-BOUNDED` profile with glTF / `.obj` bounded export | `apps/islwe_mediagen/`, `libs/L5_media/` | glTF/`.obj` bounded export absent (Phase 8) | `open` |
-| `1.3-R2c` | `§1.3` | `U-CINE` offline 4K HDR cinematic profile | `apps/islwe_mediagen/` | Absent (deferred under Decision 5) | `open` |
+| `1.3-R2c` | `§1.3` | `U-CINE` offline 4K HDR cinematic profile | `apps/islwe_mediagen/` | Deferred optional `U-CINE` extension under Decision 5 | `deferred` |
 | `1.3-R3a` | `§1.3` | `HardwareTier` `A0`–`A4` enum, `HardwareTierBudget` table, `L1_config` mapping, & `--hardware-tier` CLI selection | `libs/L0_core/include/islwe/core/types.hpp`, `libs/L1_config/src/config.cpp`, `apps/islwe_game/main.cpp` | `open` (`gate_1_crypto_math_config` never asserts RAM/VRAM soft caps, `min_scale_q8`/`max_scale_q8`, `target_frame_us`, `a2.output_height`/`a2.target_hz`/`a3.has_rt_pipeline`, positive `parse_hardware_tier("A0".."A4")`, or mutated `apply_hardware_tier` fields; `--hardware-tier` untested) | `open` |
 | `1.3-R3b` | `§1.3` | Active tier-specific render/physics pipelines for `A0`, `A1`, `A2`, `A3`, `A4` | `libs/L7_render_vk/`, `libs/L4_physics/` | VisBuffer/GI/RT/path-tracer pipelines absent (Phases 10–11) | `open` |
 
@@ -88,7 +88,7 @@
 | `1.4-R2d` | `§1.4` | Remaining 9 Ring-1 libraries vendored behind adapter owners (`SDL3`, `volk`, `Vulkan-Headers`, `VMA`, `JoltPhysics`, `Manifold`, `RecastDetour`, `KTX-Software`, `freetype`+`harfbuzz`) | `third_party/vendor/` | `9/11` pending Phases 5–10 | `open` |
 | `1.4-R3a` | `§1.4` | Optional `ISLWE_ENABLE_MYSOFA_HRTF` (`L6_audio_sofa`) | Absent | Phase 9 (optional under Decision 5) | `open` |
 | `1.4-R3b` | `§1.4` | Optional `ISLWE_ENABLE_GLTF_IO` (`cgltf`) | Absent | Phase 8 (optional under Decision 5) | `open` |
-| `1.4-R3c` | `§1.4` | Optional `ISLWE_ENABLE_VENDOR_PLUGINS` (`UpgBackendV1` runtime loader) | `libs/L0_core/include/islwe/core/upg_backend_v1.h` | `islwe_upg_c11_abi` (header only; runtime loader deferred under Decision 5) | `open` |
+| `1.4-R3c` | `§1.4` | Optional `ISLWE_ENABLE_VENDOR_PLUGINS` (`UpgBackendV1` runtime loader) | `libs/L0_core/include/islwe/core/upg_backend_v1.h` | `islwe_upg_c11_abi` (header & C11 compile test verified; runtime loader deferred under Decision 5) | `deferred` |
 | `1.4-R3d` | `§1.4` | Optional `ISLWE_ENABLE_EDGE_LLM` | Absent | Phase 11 (optional under Decision 5) | `open` |
 | `1.4-R4a` | `§1.4` | Lockfile/vendor banlist rejects all 10 excluded families in `third_party/vendor/` & `third_party.lock.toml` | `scripts/verify_dependency_lock.py` | `open` (`verify_dependency_lock.py --self-test` tests only `third_party/vendor/raylib` alongside an empty `[[dependency]]` list and never exercises a banned `[[dependency]]` entry or the remaining 9/10 `PROHIBITED_LIBS` families) | `open` |
 | `1.4-R4b` | `§1.4` | Configure-time link & `#include` check rejects all 10 excluded families across `libs/` & `apps/` | `cmake/VerifyLayering.cmake` | `_prohibited_ext_re` misses `predicates.c`, `ffmpeg`, & script VMs; no `#include` scan or negative self-test | `open` |

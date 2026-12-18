@@ -91,6 +91,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50247693039` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50247693039) | 2026-12-18 07:23:18 | `d00e686` | `main` (PR #59 merge) | `success` *(11/11 PASS)* | `54,802` | 11,481 | 59 | 95 | 19 |
 | [`50250453481` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50250453481) | 2026-12-18 07:43:22 | `5214602` | PR #60 (`fix/3.2.1-remove-alcove`) | `success` *(11/11 PASS)* | `51,889` | 11,475 | 60 | 93 | 19 |
 | [`50256092439` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50256092439) | 2026-12-18 08:21:54 | `e529746` | `main` (PR #60 merge) | `success` *(11/11 PASS)* | `38,098` | 11,475 | 58 | 53 | 10 |
+| [`50258934315` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50258934315) | 2026-12-18 08:40:36 | `601f03a` | PR #61 (`fix/3.2.1-generate-dungeon`) | `success` *(11/11 PASS)* | `68,557` | 11,585 | 69 | 91 | 16 |
+| [`50262427036` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50262427036) | 2026-12-18 09:03:26 | `f792cde` | `main` (PR #61 merge) | `success` *(11/11 PASS)* | `51,899` | 11,585 | 56 | 100 | 19 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 
