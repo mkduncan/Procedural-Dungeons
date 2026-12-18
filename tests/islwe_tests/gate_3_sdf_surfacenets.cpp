@@ -1641,7 +1641,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(sd.state_of(batch.front()) == world::streaming::StreamState::Unloaded);
     }
 
-    // 3.22 Far-Coordinate Precision (cx=30,000), Seed Sensitivity & Unified SDF+CSG Alcove (AP1-B1/B4, AP2-B5/B8)
+    // 3.22 Far-Coordinate Precision (cx=30,000), Seed Sensitivity & Unified SDF+CSG Dungeon Room (AP1-B1/B4, AP2-B5/B8)
     {
         // A. Far-coordinate 0-ULP seam match at cx = 30,000 (~983 km from origin)
         const auto m_far_a = extract_raw_sn(ChunkCoord3D{30000, 0, 0});
@@ -1666,27 +1666,48 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                                 ms1.vertices.size() * sizeof(render::GpuPresentationVertex)) != 0);
         CHECK_MSG(meshes_differ, "Chunk meshes did not vary across different seeds!");
 
-        // C. Unified SDF + SdfGraph AshlarVault alcove in (0,0,0): alcove interior MUST be open void (not buried!)
-        const auto p0_csg = st_s1.ensure_plan(0, 0, 0);
-        const Vec3Mm alcove_pt{static_cast<std::int64_t>(std::llround((p0_csg->hub_lx - 7.8f) * 1000.0)),
-                               static_cast<std::int64_t>(std::llround((p0_csg->floor_ly + 1.85f) * 1000.0)),
-                               static_cast<std::int64_t>(std::llround((p0_csg->hub_lz + 7.6f) * 1000.0))};
-        const float d_alcove_world = st_s1.eval_world_sdf_global_mm(alcove_pt);
-        CHECK_MSG(d_alcove_world > 0.5f,
-                  "SdfGraph AshlarVault alcove was buried/solid! d=" + std::to_string(d_alcove_world));
+        // C. Unified SDF + SdfGraph carved DungeonPlan room in fixed c_dng0 {0,-1,1}: interior MUST be open void and
+        //    match ChunkEvalAccelerator (replaces the removed non-spec AshlarVault alcove; see 3.2.1 PR #59).
+        const auto p0_csg = st_s1.ensure_plan(c_dng0.x, c_dng0.y, c_dng0.z);
+        bool found_room_box = false;
+        Vec3Mm csg_local_pt{};
+        if (p0_csg && p0_csg->csg_graph && p0_csg->csg_root != geometry::SdfGraph::kInvalidNode) {
+            std::vector<geometry::SdfGraph::NodeId> stk{p0_csg->csg_root};
+            while (!stk.empty()) {
+                const auto nid = stk.back();
+                stk.pop_back();
+                if (nid >= p0_csg->csg_graph->node_count()) continue;
+                const auto& nd = p0_csg->csg_graph->node(nid);
+                if (nd.kind == geometry::SdfNodeKind::Box) {
+                    csg_local_pt = nd.a;
+                    found_room_box = true;
+                    break;
+                }
+                if (nd.child_b != geometry::SdfGraph::kInvalidNode) stk.push_back(nd.child_b);
+                if (nd.child_a != geometry::SdfGraph::kInvalidNode) stk.push_back(nd.child_a);
+            }
+        }
+        CHECK_MSG(found_room_box, "Expected fixed c_dng0 {0,-1,1} SdfGraph to contain a carved DungeonPlan Box room");
+        const Vec3Mm csg_orig{c_dng0.x * kChunkExtentMm, c_dng0.y * kChunkExtentMm, c_dng0.z * kChunkExtentMm};
+        const Vec3Mm csg_pt{csg_orig.x + csg_local_pt.x, csg_orig.y + csg_local_pt.y, csg_orig.z + csg_local_pt.z};
+        const float d_csg_world = st_s1.eval_world_sdf_global_mm(csg_pt);
+        CHECK_MSG(d_csg_world > 0.5f,
+                  "SdfGraph DungeonPlan room interior was buried/solid! d=" + std::to_string(d_csg_world));
 
         std::array<std::shared_ptr<const runtime::ChunkPlan>, 27> nb0{};
         int ni = 0;
         for (std::int64_t dz = -1; dz <= 1; ++dz)
             for (std::int64_t dy = -1; dy <= 1; ++dy)
                 for (std::int64_t dx = -1; dx <= 1; ++dx)
-                    nb0[static_cast<std::size_t>(ni++)] = st_s1.ensure_plan(dx, dy, dz);
+                    nb0[static_cast<std::size_t>(ni++)] =
+                        st_s1.ensure_plan(c_dng0.x + dx, c_dng0.y + dy, c_dng0.z + dz);
         runtime::detail::ChunkEvalAccelerator accel_chk;
         accel_chk.build(st_s1.world_key(), st_s1.macro_shift(), nb0,
-                        AabbMm{Vec3Mm{-4000, -4000, -4000}, Vec3Mm{36768, 36768, 36768}});
-        const float d_alcove_accel = accel_chk.eval_mm(alcove_pt);
-        CHECK_MSG(d_alcove_world == d_alcove_accel,
-                  "Meshing accelerator and eval_world_sdf_mm diverged inside SdfGraph alcove!");
+                        AabbMm{Vec3Mm{csg_orig.x - 4000, csg_orig.y - 4000, csg_orig.z - 4000},
+                               Vec3Mm{csg_orig.x + 36768, csg_orig.y + 36768, csg_orig.z + 36768}});
+        const float d_csg_accel = accel_chk.eval_mm(csg_pt);
+        CHECK_MSG(d_csg_world == d_csg_accel,
+                  "Meshing accelerator and eval_world_sdf_mm diverged inside SdfGraph DungeonPlan room!");
     }
 
     // 3.23 Cross-Border & Halo Dcal Carve + Real Main-Thread Stall Counter + 35mm Trap Plate (AP2-B6/B15, AP2-C19/C20)
@@ -4184,28 +4205,30 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                           "7.1-R2: SdfGraph pruning mismatch inside far op");
             }
 
-            // Live ChunkPlan::csg_graph reaches ALL 7 analytic primitives & ALL 8 combinators/ops (7.1-R1, 7.1-R3)
+            // Live ChunkPlan::csg_graph reaches the 7 SdfNodeKinds used by real Phase 1-4 content from csg_root on
+            // fixed chunks (the non-spec alcove covering Sphere/Ellipsoid/Torus/HexPrism/Subtract/SmoothMin/SmoothMax/
+            // ChamferMin was removed; those 8 node kinds remain open under 7.1-R1/7.1-R3 for Phases 5 and 8).
             std::uint32_t seen_kinds_mask = 0u;
-            for (int r = 0; r <= 6; ++r) {
-                for (const std::int64_t cy : {std::int64_t{0}, std::int64_t{-1}, std::int64_t{-2}}) {
-                    for (std::int64_t dz = -r; dz <= r; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r; ++dx) {
-                            const auto pl = streamer.ensure_plan(dx, cy, dz);
-                            if (!pl || !pl->csg_graph) continue;
-                            for (std::size_t ni = 0; ni < pl->csg_graph->node_count(); ++ni) {
-                                const auto k = pl->csg_graph->node(static_cast<std::uint32_t>(ni)).kind;
-                                seen_kinds_mask |= (1u << static_cast<std::uint32_t>(k));
-                            }
-                        }
-                    }
+            constexpr std::array<ChunkCoord3D, 5> kCsgFixedChunks = {c_dng0, c_mine0, c_flood0, ChunkCoord3D{0, 0, 0},
+                                                                     ChunkCoord3D{1, 0, 0}};
+            for (const ChunkCoord3D cc : kCsgFixedChunks) {
+                const auto pl = streamer.ensure_plan(cc.x, cc.y, cc.z);
+                if (!pl || !pl->csg_graph || pl->csg_root == geometry::SdfGraph::kInvalidNode) continue;
+                std::vector<geometry::SdfGraph::NodeId> stk{pl->csg_root};
+                while (!stk.empty()) {
+                    const auto nid = stk.back();
+                    stk.pop_back();
+                    if (nid >= pl->csg_graph->node_count()) continue;
+                    const auto& nd = pl->csg_graph->node(nid);
+                    seen_kinds_mask |= (1u << static_cast<std::uint32_t>(nd.kind));
+                    if (nd.child_b != geometry::SdfGraph::kInvalidNode) stk.push_back(nd.child_b);
+                    if (nd.child_a != geometry::SdfGraph::kInvalidNode) stk.push_back(nd.child_a);
                 }
             }
-            const std::array<geometry::SdfNodeKind, 15> required_kinds = {
-                geometry::SdfNodeKind::Plane,     geometry::SdfNodeKind::Sphere,     geometry::SdfNodeKind::Box,
-                geometry::SdfNodeKind::Ellipsoid, geometry::SdfNodeKind::Capsule,    geometry::SdfNodeKind::Torus,
-                geometry::SdfNodeKind::HexPrism,  geometry::SdfNodeKind::Sweep,      geometry::SdfNodeKind::Union,
-                geometry::SdfNodeKind::Intersect, geometry::SdfNodeKind::Subtract,   geometry::SdfNodeKind::SmoothMin,
-                geometry::SdfNodeKind::SmoothMax, geometry::SdfNodeKind::ChamferMin, geometry::SdfNodeKind::Warp};
+            constexpr std::array<geometry::SdfNodeKind, 7> required_kinds = {
+                geometry::SdfNodeKind::Plane, geometry::SdfNodeKind::Box,   geometry::SdfNodeKind::Capsule,
+                geometry::SdfNodeKind::Sweep, geometry::SdfNodeKind::Union, geometry::SdfNodeKind::Intersect,
+                geometry::SdfNodeKind::Warp};
             for (const auto rk : required_kinds) {
                 CHECK_MSG((seen_kinds_mask & (1u << static_cast<std::uint32_t>(rk))) != 0u,
                           "7.1-R1/7.1-R3: ChunkPlan::csg_graph failed to reach SdfNodeKind=" +
