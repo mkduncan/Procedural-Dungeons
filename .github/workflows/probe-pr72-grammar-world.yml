@@ -1,0 +1,121 @@
+name: "Probe PR #72 Grammar Terrain Effect (Temporary)"
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: probe-pr72-grammar-world-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate-grammar-world:
+    name: "Targeted Negative Proof (PR #72 MUT-02b grammar world terrain)"
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'test/3.2.1-grammar-terrain-effect'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: "Install GCC 14, Ninja, CMake, and Python 3"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake python3
+
+      - name: "Configure and build baseline headless islwe_tests"
+        run: |
+          cmake -B build/mut-pr72 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/mut-pr72 --target islwe_tests
+          ./build/mut-pr72/tests/islwe_tests/islwe_tests --gate 4
+
+      - name: "Assert Gate 4 first failure is a world-terrain check for each grammar mutation"
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys
+
+          MUTATIONS = [
+              (
+                  "pr72-discard-grammar-plan",
+                  "libs/L8_runtime/src/infinite_world_planning.cpp",
+                  "plan->has_grammar_expansion = true;",
+                  "plan->has_grammar_expansion = false;",
+                  "4.29(f) world terrain: SettlementSync",
+              ),
+              (
+                  "pr72-sync-grammar-null-world",
+                  "libs/L5_simulation/src/living_world.cpp",
+                  "apply_historical_motif_event(gr->nodes[0].motif, *root_def, grammar_hev, gsite.epoch + 1u, &w,",
+                  "apply_historical_motif_event(gr->nodes[0].motif, *root_def, grammar_hev, gsite.epoch + 1u, nullptr,",
+                  "4.29(f) world terrain: SettlementSync",
+              ),
+              (
+                  "pr72-genesis-null-world",
+                  "libs/L5_simulation/src/living_world.cpp",
+                  "static_cast<std::uint64_t>(i + 2u), &w, hc);",
+                  "static_cast<std::uint64_t>(i + 2u), (i == 0u) ? nullptr : &w, hc);",
+                  "4.29(f) world terrain: run_world_genesis",
+              ),
+              (
+                  "pr72-drop-dcal-sync-in-sync-chunk",
+                  "libs/L8_runtime/src/infinite_world_planning.cpp",
+                  "sync_world_edits_from_dcal(w, false);",
+                  "(void)dcal_after;",
+                  "4.29(f) world terrain: SettlementSync",
+              ),
+          ]
+
+          summary = [
+              "### PR #72 Targeted Negative Proof (`MUT-02b`: grammar terrain SDF & mesh)",
+              "",
+              "| Mutation | File | Exit Code | First Failing Line |",
+              "|---|---|---:|---|",
+          ]
+          failed = []
+          for name, rel, old, new, want_first in MUTATIONS:
+              p = pathlib.Path(rel)
+              orig = p.read_text(encoding="utf-8")
+              assert orig.count(old) == 1, f"{name}: expected 1 match in {rel}, got {orig.count(old)}"
+              try:
+                  p.write_text(orig.replace(old, new, 1), encoding="utf-8")
+                  subprocess.check_call(["cmake", "--build", "build/mut-pr72", "--target", "islwe_tests"])
+                  res = subprocess.run(
+                      ["./build/mut-pr72/tests/islwe_tests/islwe_tests", "--gate", "4"],
+                      capture_output=True, text=True, check=False,
+                  )
+                  out = (res.stderr + "\n" + res.stdout).splitlines()
+                  fail_lines = [l for l in out if "[FAIL]" in l]
+                  first_fail = fail_lines[0] if fail_lines else next((l for l in out if "FAIL" in l or "failures" in l), "(no FAIL line)")
+                  # Note: CHECK_MSG prints the message on the same [FAIL] line or immediately next line
+                  first_ctx = " | ".join(fail_lines[:1])
+                  print(f"[{name}] rc={res.returncode} | {first_fail}", flush=True)
+                  if res.returncode == 0 or not fail_lines:
+                      failed.append((name, "SURVIVED"))
+                      summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (**SURVIVED**) | `{first_fail[:140].replace('|', '/')}` |")
+                  elif want_first not in first_fail:
+                      # Check also next line after first_fail in case CHECK_MSG splits across lines
+                      idx = out.index(first_fail)
+                      pair = first_fail + " " + (out[idx + 1] if idx + 1 < len(out) else "")
+                      if want_first not in pair:
+                          failed.append((name, f"WRONG_FIRST_FAIL: expected {want_first!r}, got {pair!r}"))
+                          summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (**WRONG FIRST**) | `{first_fail[:140].replace('|', '/')}` |")
+                      else:
+                          summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (KILLED, world-first) | `{first_fail[:140].replace('|', '/')}` |")
+                  else:
+                      summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (KILLED, world-first) | `{first_fail[:140].replace('|', '/')}` |")
+              finally:
+                  p.write_text(orig, encoding="utf-8")
+
+          sp = os.environ.get("GITHUB_STEP_SUMMARY")
+          if sp:
+              pathlib.Path(sp).write_text("\n".join(summary) + "\n", encoding="utf-8")
+          if failed:
+              print(f"ERROR: mutations failed check: {failed}", file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: all {len(MUTATIONS)}/{len(MUTATIONS)} targeted reverts killed (first failure = world terrain).", flush=True)
+          PY

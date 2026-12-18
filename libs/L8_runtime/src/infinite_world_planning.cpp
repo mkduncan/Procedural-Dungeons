@@ -898,6 +898,10 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             } else if (plan->archetype == ChunkArchetype::DelverMine && plan->mine_plan_v3.base.abandoned) {
                 hev = HistoricalMotifEvent::RoofCollapse;
             }
+            // Worker-thread deferral: ensure_plan_impl runs without World& so planning stays pure and lock-free.
+            // Passing nullptr mutates only gr->nodes[0].motif (epoch, transform mask, deposits); sync_chunk_to_world
+            // packs (has_grammar_expansion, grammar_historical_event, culture) into RecordedCommand("sync_chunk")
+            // flags bits 14..19, and run_sync_grammar (living_world.cpp) replays apply_historical_motif_event with &w.
             (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, hev, gsite.epoch + 1u, nullptr,
                                                gsite.chunk);
             plan->has_grammar_expansion = true;
