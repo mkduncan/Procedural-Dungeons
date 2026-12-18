@@ -5503,7 +5503,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             auto ra = solve_constraints({{1u, 50, 0, 100, 10, false, 1u, ta}},
                                         {{1u, 2u, 1u, 1u, 40, 80, false, 1u, ta, 100u, 1u}}, {}, {}, 1u, 1u);
             CHECK(commit_constraint_proposals(ra, barrier_w, false) && ra.barrier_committed &&
-                  barrier_w.H.locks.size() == 1u);
+                  barrier_w.H.locks.size() == 1u && barrier_w.H.locks[0].fact_key == "constraint_solver_var" &&
+                  barrier_w.H.locks[0].canonical_value_json == "50");
             auto rc = solve_constraints({{1u, 60, 0, 100, 10, false, 1u, tb}},
                                         {{1u, 2u, 1u, 1u, 50, 60, false, 2u, tb, 200u, 2u}}, {}, {}, 1u, 1u);
             CHECK(commit_constraint_proposals(rc, barrier_w, false) && barrier_w.H.locks.size() == 2u);
@@ -5704,12 +5705,23 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     CHECK_MSG(found_e, std::string("4.29(f) ") + tag + ": missing grammar World::Gamma edge");
                 }
                 CHECK(w.N.cached_portal_edges == w.Gamma.edges.size());
-                // Every solved constraint proposal committed as World::H lock
+                // Every solved constraint proposal committed as World::H lock (decoding encoded
+                // "constraint_solver_var:<var_id>:<value>" payloads into fact_key + canonical_value_json, 4.2-R3b)
                 for (const auto& p : cp.grammar_plan.constraint_report.proposals) {
                     const StableId want{p.proposer_id.hi ^ p.scope_id.hi, p.proposer_id.lo ^ p.scope_id.lo};
+                    std::string_view want_key = p.payload;
+                    std::string_view want_val = "{}";
+                    constexpr std::string_view kSolverPrefix = "constraint_solver_var:";
+                    if (std::string_view(p.payload).starts_with(kSolverPrefix)) {
+                        const std::size_t sep = p.payload.find(':', kSolverPrefix.size());
+                        if (sep != std::string::npos) {
+                            want_key = "constraint_solver_var";
+                            want_val = std::string_view(p.payload).substr(sep + 1u);
+                        }
+                    }
                     bool found_l = false;
                     for (const auto& lk : w.H.locks) {
-                        if (lk.lock_id == want && lk.fact_key == p.payload) {
+                        if (lk.lock_id == want && lk.fact_key == want_key && lk.canonical_value_json == want_val) {
                             found_l = true;
                             break;
                         }

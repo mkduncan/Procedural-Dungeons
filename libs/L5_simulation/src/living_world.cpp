@@ -849,7 +849,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
 
     // Founding phase (causal sequence: Expedition -> Ore Strike -> Mine -> Settlement -> Forged Artifact -> Custody
     // Transfer)
-    std::array<bool, 10> seen_type{};
+    std::array<bool, 12> seen_type{};
     auto record_ev = [&](world::WorldEventType tp, StableId actor, StableId target, ChunkCoord3D cc, Vec3Mm pos,
                          std::string summary) -> std::uint64_t {
         hist_tick += epoch_step;

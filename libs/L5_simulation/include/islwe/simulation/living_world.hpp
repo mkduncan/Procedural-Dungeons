@@ -83,7 +83,7 @@ void step_epistemic_rumors(world::World& w, std::int64_t dt_ticks);
 [[nodiscard]] bool schedule_hold_expedition(world::World& w, std::size_t hold_index, std::vector<ChunkCoord3D> route,
                                             std::int64_t duration_ticks = 7'200'000);
 
-// 10.1 Epochal Pre-Play World History Genesis (100.500 years across all 10 WorldEventTypes)
+// 10.1 Epochal Pre-Play World History Genesis (100..500 years across the 12-value WorldEventType enum; 0..9 in genesis)
 void run_world_genesis(world::World& w, std::uint32_t history_years = 250);
 
 // Synchronizes ConservationGate balances & refreshes Stage-1/Stage-9 Theta stubs and L fidelity channel (§4.1, §4.2)

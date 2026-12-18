@@ -2210,6 +2210,73 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 }
             }
         }
+
+        // 6.X Part 4 (§4.2.2 / 4.2-R4): WLD5 round-trips all 12 WorldEventType ordinals (0..11) and rejects > 11
+        {
+            const Seed128 ev_seed = seed128_from_u64(0x42204220ull, 12u);
+            const auto ev_rules = *config::resolve_rule_stack("default", ev_seed);
+            world::World ew = world::World::create(ev_seed, ev_rules);
+            ew.Theta.events.clear();
+            ew.Theta.next_seq = 0u;
+            const StableId sentinel_actor{0xDEADBEEF12345678ull, 0xCAFEBABE87654321ull};
+            for (std::uint8_t ord = 0u; ord < 12u; ++ord) {
+                const StableId actor = (ord == 11u) ? sentinel_actor : StableId{0x100u + ord, 1u};
+                (void)ew.Theta.append_event(WorldTime{static_cast<std::int64_t>(ord) * 120'000LL},
+                                            static_cast<world::WorldEventType>(ord), actor, StableId{},
+                                            ChunkCoord3D{0, 0, 0}, Vec3Mm{1, 2, 3}, "ev");
+            }
+            const auto ev_path = tmp_dir / "world_event_types_0_11.v3.islwe";
+            {
+                auto sc = persistence::SaveContainer::create_new(ev_path, ew.Omega.world_id, ev_seed);
+                CHECK(sc.has_value());
+                if (sc) CHECK(sc->save_world_snapshot(ew, false).has_value());
+            }
+            {
+                auto sc = persistence::SaveContainer::open_existing(ev_path);
+                CHECK(sc.has_value());
+                if (sc) {
+                    auto loaded = sc->load_world_snapshot();
+                    CHECK(loaded.has_value() && loaded->Theta.events.size() == 12u);
+                    if (loaded && loaded->Theta.events.size() == 12u) {
+                        bool all_match = true;
+                        for (std::uint8_t ord = 0u; ord < 12u; ++ord) {
+                            if (static_cast<std::uint8_t>(loaded->Theta.events[ord].type) != ord) all_match = false;
+                        }
+                        CHECK(all_match);
+                    }
+                    // Mutate sentinel event's type byte from 11 to 12 in WLD5 Checkpoint segment -> must fail closed
+                    auto ck = sc->read_segment(persistence::SegmentTypeV2::Checkpoint, ew.Omega.world_id);
+                    CHECK(ck.has_value());
+                    if (ck) {
+                        std::array<std::uint8_t, 16u> needle{};
+                        encode_stable_id_le(needle.data(), sentinel_actor);
+                        auto it = std::search(ck->begin(), ck->end(), needle.begin(), needle.end());
+                        CHECK(it != ck->end() && it != ck->begin() && *(it - 1) == 11u);
+                        if (it != ck->end() && it != ck->begin()) {
+                            *(it - 1) = 12u;
+                            persistence::SegmentWriteSpec bad_seg{};
+                            bad_seg.segment_type = persistence::SegmentTypeV2::Checkpoint;
+                            bad_seg.scope_id = ew.Omega.world_id;
+                            bad_seg.logical_sequence = 99u;
+                            bad_seg.state_class = world::StateClass::Authoritative;
+                            bad_seg.codec = persistence::CodecIdV2::None;
+                            bad_seg.raw_payload = *ck;
+                            const auto bad_path = tmp_dir / "world_event_type_12_bad.v3.islwe";
+                            auto bsc = persistence::SaveContainer::create_new(bad_path, ew.Omega.world_id, ev_seed);
+                            CHECK(bsc.has_value());
+                            if (bsc && bsc->commit_transaction({bad_seg}).has_value()) {
+                                auto bopen = persistence::SaveContainer::open_existing(bad_path);
+                                CHECK(bopen.has_value());
+                                if (bopen) {
+                                    const auto bload = bopen->load_world_snapshot();
+                                    CHECK(!bload.has_value());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     std::filesystem::remove_all(tmp_dir, ec);

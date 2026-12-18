@@ -935,8 +935,46 @@ void gate_5_ecology_economy_epistemic_realization() {
             const Blake3Hash h_after_t = w2.compute_authoritative_hash();
             CHECK(h_after_t != h_after_h);
 
-            // 4. EventStub (124 + 8*p + 16*l bytes), FiredampBlast == 11 & FrontierContract
+            // 4. EventStub (124 + 8*p + 16*l bytes), all 12 WorldEventType ordinals (0..11) & FrontierContract (§4.2.2)
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::ExpeditionFounded) == 0u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::OreVeinDiscovered) == 1u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::MineExcavated) == 2u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::SettlementFounded) == 3u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::ArtifactForged) == 4u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::CustodyTransferred) == 5u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::TreatyOrTrade) == 6u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::SiegeOrSkirmish) == 7u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::AquiferFlood) == 8u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::RoofCollapse) == 9u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::MicroTremor) == 10u);
+            static_assert(static_cast<std::uint8_t>(world::WorldEventType::FiredampBlast) == 11u);
             CHECK(static_cast<std::uint8_t>(world::WorldEventType::FiredampBlast) == 11u);
+            {
+                const world::WorldEvent sample_ev{77ull,
+                                                  WorldTime{120'000LL},
+                                                  world::WorldEventType::MicroTremor,
+                                                  StableId{1u, 2u},
+                                                  StableId{3u, 4u},
+                                                  ChunkCoord3D{1, -2, 3},
+                                                  Vec3Mm{100, 200, 300},
+                                                  "tremor"};
+                const auto& [ev_seq, ev_ts, ev_tp, ev_act, ev_tgt, ev_cc, ev_mm, ev_sum] = sample_ev;
+                CHECK(ev_seq == 77ull && ev_ts.ticks == 120'000LL && ev_tp == world::WorldEventType::MicroTremor &&
+                      ev_act == (StableId{1u, 2u}) && ev_tgt == (StableId{3u, 4u}) &&
+                      ev_cc == (ChunkCoord3D{1, -2, 3}) && ev_mm.z == 300 && ev_sum == "tremor");
+                const auto eid = sample_ev.event_id(w2.Omega);
+                CHECK(eid.world == w2.Omega.world_id && eid.branch == w2.Omega.branch_id && eid.sequence == 77ull);
+
+                std::array<bool, 12> genesis_seen{};
+                for (const auto& ev : w.Theta.events) {
+                    const auto idx = static_cast<std::size_t>(ev.type);
+                    CHECK(idx < 12u);
+                    if (idx < 12u) genesis_seen[idx] = true;
+                }
+                for (std::size_t idx = 0u; idx < 10u; ++idx) {
+                    CHECK(genesis_seen[idx]); // ordinals 0..9 from run_world_genesis; 10..11 in gate_4
+                }
+            }
             world::EventStub es{};
             es.world_id = w2.Omega.world_id;
             es.branch_id = w2.Omega.branch_id;
@@ -1017,6 +1055,81 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK(wire86.size() == 86u);
             const auto fr1_rt = tx::deserialize_flux_receipt(wire86);
             CHECK(fr1_rt.has_value() && *fr1_rt == fr1);
+
+            // 6b. Exact 8-value ConservedQuantity (1..8), field-by-field LE wire offsets, & negative tests (§4.2-R2a)
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::MassMg) == 1u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::EnergyMilliJ) == 2u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::WaterMilliliters) == 3u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::GasMicromoles) == 4u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::GoodGrams) == 5u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::BiomassMg) == 6u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::CurrencyUnits) == 7u);
+            static_assert(static_cast<std::uint16_t>(tx::ConservedQuantity::UniqueArtifactCustody) == 8u);
+            CHECK(!tx::is_valid_conserved_quantity(static_cast<tx::ConservedQuantity>(0u)));
+            CHECK(!tx::is_valid_conserved_quantity(static_cast<tx::ConservedQuantity>(9u)));
+            for (std::uint16_t q = 1u; q <= 8u; ++q) {
+                CHECK(tx::is_valid_conserved_quantity(static_cast<tx::ConservedQuantity>(q)));
+            }
+            {
+                const tx::FluxReceipt exact_fr{StableId{0x0807060504030201ull, 0x100F0E0D0C0B0A09ull},
+                                               StableId{0x1817161514131211ull, 0x201F1E1D1C1B1A19ull},
+                                               StableId{0x2827262524232221ull, 0x302F2E2D2C2B2A29ull},
+                                               StableId{0x3837363534333231ull, 0x403F3E3D3C3B3A39ull},
+                                               static_cast<std::int64_t>(0x4847464544434241ull),
+                                               tx::ConservedQuantity::UniqueArtifactCustody,
+                                               0x4E4D4C4Bu,
+                                               static_cast<std::int64_t>(0x565554535251504Full)};
+                const auto ew = tx::serialize_flux_receipt(exact_fr);
+                CHECK(ew[0u] == 0x01u && ew[7u] == 0x08u && ew[8u] == 0x09u && ew[15u] == 0x10u);
+                CHECK(ew[16u] == 0x11u && ew[31u] == 0x20u && ew[32u] == 0x21u && ew[47u] == 0x30u);
+                CHECK(ew[48u] == 0x31u && ew[63u] == 0x40u && ew[64u] == 0x41u && ew[71u] == 0x48u);
+                CHECK(ew[72u] == 0x08u && ew[73u] == 0x00u);
+                CHECK(ew[74u] == 0x4Bu && ew[77u] == 0x4Eu);
+                CHECK(ew[78u] == 0x4Fu && ew[85u] == 0x56u);
+                const auto exact_rt = tx::deserialize_flux_receipt(ew);
+                CHECK(exact_rt.has_value() && *exact_rt == exact_fr);
+
+                // Single-null ExternalSource / ExternalSink round-trips cleanly
+                tx::FluxReceipt ext_src = fr1;
+                ext_src.from_owner = StableId{};
+                CHECK(tx::deserialize_flux_receipt(tx::serialize_flux_receipt(ext_src)).has_value());
+                tx::FluxReceipt ext_sink = fr1;
+                ext_sink.to_owner = StableId{};
+                CHECK(tx::deserialize_flux_receipt(tx::serialize_flux_receipt(ext_sink)).has_value());
+
+                // Wrong length (85 and 87 bytes)
+                const std::array<std::uint8_t, 87u> long_wire{};
+                const auto r85 = tx::deserialize_flux_receipt(std::span<const std::uint8_t>(wire86.data(), 85u));
+                const auto r87 = tx::deserialize_flux_receipt(long_wire);
+                CHECK(!r85.has_value() && r85.error().kind == FailureKind::ParserBound);
+                CHECK(!r87.has_value() && r87.error().kind == FailureKind::ParserBound);
+
+                // Invalid ConservedQuantity (0 and 9)
+                for (std::uint16_t bad_q : {std::uint16_t{0u}, std::uint16_t{9u}}) {
+                    auto bw = wire86;
+                    encode_u16_le(bw.data() + 72u, bad_q);
+                    const auto rq = tx::deserialize_flux_receipt(bw);
+                    CHECK(!rq.has_value() && rq.error().kind == FailureKind::InputValidation);
+                }
+
+                // Negative amount (-1 and INT64_MIN)
+                for (std::int64_t bad_amt : {std::int64_t{-1LL}, std::numeric_limits<std::int64_t>::min()}) {
+                    auto bw = wire86;
+                    encode_i64_le(bw.data() + 78u, bad_amt);
+                    const auto ra = tx::deserialize_flux_receipt(bw);
+                    CHECK(!ra.has_value() && ra.error().kind == FailureKind::InputValidation);
+                }
+
+                // Both from_owner and to_owner null must be rejected in deserialize & serialize_upgx_batch
+                tx::FluxReceipt both_null = fr1;
+                both_null.from_owner = StableId{};
+                both_null.to_owner = StableId{};
+                const auto bn_wire = tx::serialize_flux_receipt(both_null);
+                const auto bn_dec = tx::deserialize_flux_receipt(bn_wire);
+                CHECK(!bn_dec.has_value() && bn_dec.error().kind == FailureKind::InputValidation);
+                const auto bn_enc = tx::serialize_upgx_batch(std::span<const tx::FluxReceipt>(&both_null, 1u));
+                CHECK(!bn_enc.has_value() && bn_enc.error().kind == FailureKind::InputValidation);
+            }
 
             const std::array<tx::FluxReceipt, 2> batch = {{fr1, fr2}};
             const auto upgx_res = tx::serialize_upgx_batch(batch);
@@ -1123,6 +1236,41 @@ void gate_5_ecology_economy_epistemic_realization() {
                 if (static_cast<std::uint8_t>(ch_desc.determinism) == 0u) all_det_nonzero = false;
             }
             CHECK(seen_recon == 3 && psi_derivable && all_det_nonzero);
+            {
+                using SC = world::StateClass;
+                using DC = DeterminismClass;
+                const std::array<world::ChannelDescriptor, 23> kExpectedChannels = {{
+                    {1u, "Omega", "context", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {2u, "Gcal", "geology", SC::Reconstructible, DC::AuthoritativeSemantic},
+                    {3u, "Gamma", "topology", SC::Reconstructible, DC::AuthoritativeSemantic},
+                    {4u, "A", "anchors", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {5u, "H", "locks", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {6u, "Hcal", "hydro_atmo", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {7u, "V", "volumes", SC::Reconstructible, DC::DerivedCache},
+                    {8u, "Dcal", "deltas", SC::Irreversible, DC::AuthoritativeBitStable},
+                    {9u, "Phi", "fields", SC::Derivable, DC::DerivedCache},
+                    {10u, "Rho", "mechanics", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {11u, "Theta", "history", SC::Irreversible, DC::AuthoritativeBitStable},
+                    {12u, "Kappa", "knowledge", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {13u, "Lambda", "ecology", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {14u, "Xi", "economy", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {15u, "Sigma", "society", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {16u, "Rcal", "realization", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {17u, "E", "entities", SC::Authoritative, DC::AuthoritativeBitStable},
+                    {18u, "L", "fidelity", SC::Derivable, DC::DerivedCache},
+                    {19u, "N", "navigation", SC::Derivable, DC::DerivedCache},
+                    {20u, "S", "style", SC::Derivable, DC::DerivedCache},
+                    {21u, "M", "materials", SC::Derivable, DC::DerivedCache},
+                    {22u, "Psi", "acoustics", SC::Derivable, DC::DerivedCache},
+                    {23u, "T", "temporal", SC::Authoritative, DC::AuthoritativeBitStable},
+                }};
+                for (std::size_t ci = 0u; ci < 23u; ++ci) {
+                    const auto& got = world::kChannelRegistry[ci];
+                    const auto& exp = kExpectedChannels[ci];
+                    CHECK(got.index == exp.index && got.symbol == exp.symbol && got.member_name == exp.member_name &&
+                          got.state_class == exp.state_class && got.determinism == exp.determinism);
+                }
+            }
 
             // drop_derivable_caches clears V alongside Gcal/Phi/Gamma/L/N/M/Psi/S without changing hash
             const Seed128 p4_seed = seed128_from_u64(0x41424344ull, 4444u);
@@ -1134,6 +1282,22 @@ void gate_5_ecology_economy_epistemic_realization() {
             p4_w.drop_derivable_caches();
             CHECK(p4_w.V.chunks.empty() && p4_w.Gcal.chunk_cache.empty() && p4_w.L.chunks.empty());
             CHECK(p4_w.compute_authoritative_hash() == p4_h0);
+
+            // drop_derivable_caches preserves compacted SBK3 bricks while dropping uncompacted V.chunks (§4.1-R1b)
+            {
+                auto compacted_vol = std::make_shared<geometry::SparseChunkVolume>();
+                compacted_vol->compact_delta_chain();
+                CHECK(compacted_vol->compaction_count() == 1u);
+                p4_w.V.chunks[ChunkCoord3D{1, 0, 0}] = compacted_vol;
+                p4_w.V.chunks[ChunkCoord3D{2, 0, 0}] = std::make_shared<geometry::SparseChunkVolume>();
+                const Blake3Hash p4_h_comp = p4_w.compute_authoritative_hash();
+                CHECK(p4_h_comp != p4_h0);
+                p4_w.drop_derivable_caches();
+                CHECK(p4_w.V.chunks.size() == 1u && p4_w.V.chunks.contains(ChunkCoord3D{1, 0, 0}) &&
+                      !p4_w.V.chunks.contains(ChunkCoord3D{2, 0, 0}));
+                CHECK(p4_w.compute_authoritative_hash() == p4_h_comp);
+                p4_w.V.chunks.clear();
+            }
 
             // 2. Runtime genesis populates H, L, T, Theta.event_stubs, E.soa + active_index, & flux_gate
             CHECK(!p4_w.H.locks.empty());
@@ -1205,10 +1369,10 @@ void gate_5_ecology_economy_epistemic_realization() {
             // 4. Strict §4.2.1 3-key resolve_proposals_deterministic sort + exclusive-only conflict resolution:
             //    (priority DESC, proposer_id ASC, sequence ASC); 3-key ties preserve input order!
             {
-                world::StateProposal p_prio{StableId{99u, 1u}, StableId{1u, 1u}, 200u, 9u, false, {}, "p200", {}};
-                world::StateProposal p_id0{StableId{10u, 1u}, StableId{99u, 9u}, 100u, 5u, false, {}, "id10_1", {}};
-                world::StateProposal p_id1{StableId{10u, 2u}, StableId{1u, 1u}, 100u, 4u, false, {}, "id10_2", {}};
-                world::StateProposal p_seq{StableId{10u, 1u}, StableId{1u, 1u}, 100u, 4u, false, {}, "seq4", {}};
+                world::StateProposal p_prio{StableId{99u, 1u}, StableId{1u, 1u}, 200u, 9u, false, {}, "p200"};
+                world::StateProposal p_id0{StableId{10u, 1u}, StableId{99u, 9u}, 100u, 5u, false, {}, "id10_1"};
+                world::StateProposal p_id1{StableId{10u, 2u}, StableId{1u, 1u}, 100u, 4u, false, {}, "id10_2"};
+                world::StateProposal p_seq{StableId{10u, 1u}, StableId{1u, 1u}, 100u, 4u, false, {}, "seq4"};
                 const auto ord_res = world::resolve_proposals_deterministic({p_id1, p_id0, p_prio, p_seq});
                 CHECK(ord_res.accepted.size() == 4u);
                 CHECK(ord_res.accepted[0].payload == "p200");
@@ -1217,8 +1381,8 @@ void gate_5_ecology_economy_epistemic_realization() {
                 CHECK(ord_res.accepted[3].payload == "id10_2");
 
                 // Exact 3-key tie must preserve input order rather than breaking ties by scope_id or payload
-                world::StateProposal tie_first{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, false, {}, "beta", {}};
-                world::StateProposal tie_second{StableId{10u, 1u}, StableId{20u, 1u}, 100u, 5u, false, {}, "alpha", {}};
+                world::StateProposal tie_first{StableId{10u, 1u}, StableId{20u, 2u}, 100u, 5u, false, {}, "beta"};
+                world::StateProposal tie_second{StableId{10u, 1u}, StableId{20u, 1u}, 100u, 5u, false, {}, "alpha"};
                 const auto tie_res = world::resolve_proposals_deterministic({tie_first, tie_second});
                 CHECK(tie_res.accepted.size() == 2u && tie_res.accepted[0].payload == "beta" &&
                       tie_res.accepted[1].payload == "alpha");
@@ -1226,15 +1390,118 @@ void gate_5_ecology_economy_epistemic_realization() {
                 // Non-exclusive reservation must NOT block later overlapping exclusive == true proposal,
                 // whereas accepted exclusive == true MUST block later overlapping proposals (§4.2.1)
                 world::StateProposal hi_non_excl{
-                    StableId{1u, 1u}, {}, 300u, 1u, false, AabbMm{{0, 0, 0}, {1000, 1000, 1000}}, "hi_ne", {}};
+                    StableId{1u, 1u}, {}, 300u, 1u, false, AabbMm{{0, 0, 0}, {1000, 1000, 1000}}, "hi_ne"};
                 world::StateProposal mid_excl{
-                    StableId{2u, 1u}, {}, 200u, 1u, true, AabbMm{{200, 200, 200}, {800, 800, 800}}, "mid_ex", {}};
+                    StableId{2u, 1u}, {}, 200u, 1u, true, AabbMm{{200, 200, 200}, {800, 800, 800}}, "mid_ex"};
                 world::StateProposal lo_blocked{
-                    StableId{3u, 1u}, {}, 100u, 1u, false, AabbMm{{400, 400, 400}, {600, 600, 600}}, "lo_blk", {}};
+                    StableId{3u, 1u}, {}, 100u, 1u, false, AabbMm{{400, 400, 400}, {600, 600, 600}}, "lo_blk"};
                 const auto excl_res = world::resolve_proposals_deterministic({lo_blocked, mid_excl, hi_non_excl});
                 CHECK(excl_res.accepted.size() == 2u && excl_res.rejected.size() == 1u);
                 CHECK(excl_res.accepted[0].payload == "hi_ne" && excl_res.accepted[1].payload == "mid_ex");
                 CHECK(excl_res.rejected[0].payload == "lo_blk");
+
+                // Exact 7-field §4.2.1 schema (no unspecified payload_bytes), proposer_id.hi ordering,
+                // 20-element 3-key tie-stability (exclusive=false/true), empty AabbMm, & step_world_tick Rho counts
+                constexpr auto has_payload_bytes = []<class T>(const T&) {
+                    return requires(const T& p) { p.payload_bytes; };
+                };
+                CHECK(!has_payload_bytes(world::StateProposal{}));
+                {
+                    const auto& [sp_prop, sp_scope, sp_prio, sp_seq, sp_excl, sp_aabb, sp_pay] = p_prio;
+                    CHECK(sp_prop == (StableId{99u, 1u}) && sp_scope == (StableId{1u, 1u}) && sp_prio == 200u &&
+                          sp_seq == 9u && !sp_excl && !sp_aabb.empty() && sp_pay == "p200");
+                }
+
+                {
+                    world::StateProposal hi_small{};
+                    hi_small.proposer_id = StableId{2u, 999u};
+                    hi_small.priority = 100u;
+                    hi_small.sequence = 9u;
+                    hi_small.payload = "hi2";
+                    world::StateProposal hi_large{};
+                    hi_large.proposer_id = StableId{10u, 1u};
+                    hi_large.priority = 100u;
+                    hi_large.sequence = 1u;
+                    hi_large.payload = "hi10";
+                    const auto hi_res = world::resolve_proposals_deterministic({hi_large, hi_small});
+                    CHECK(hi_res.accepted.size() == 2u && hi_res.accepted[0].payload == "hi2" &&
+                          hi_res.accepted[1].payload == "hi10");
+                }
+
+                for (bool is_excl : {false, true}) {
+                    std::vector<world::StateProposal> ties;
+                    ties.reserve(20u);
+                    for (std::size_t ti = 0u; ti < 20u; ++ti) {
+                        world::StateProposal tp{};
+                        tp.proposer_id = StableId{42u, 7u};
+                        tp.scope_id = StableId{100u - ti, ti * 3u}; // reversed to catch accidental scope_id sort
+                        tp.priority = 500u;
+                        tp.sequence = 11u;
+                        tp.exclusive = is_excl;
+                        tp.conflict_aabb = AabbMm{{0, 0, 0}, {500, 500, 500}};
+                        tp.payload = "item_" + std::to_string(ti);
+                        ties.push_back(std::move(tp));
+                    }
+                    const auto tr = world::resolve_proposals_deterministic(std::move(ties));
+                    if (!is_excl) {
+                        CHECK(tr.accepted.size() == 20u && tr.rejected.empty());
+                        bool order_ok = (tr.accepted.size() == 20u);
+                        for (std::size_t ti = 0u; ti < 20u && order_ok; ++ti) {
+                            order_ok = (tr.accepted[ti].payload == "item_" + std::to_string(ti));
+                        }
+                        CHECK(order_ok);
+                    } else {
+                        CHECK(tr.accepted.size() == 1u && tr.rejected.size() == 19u &&
+                              tr.accepted[0].payload == "item_0");
+                        bool rej_ok = (tr.rejected.size() == 19u);
+                        for (std::size_t ti = 1u; ti < 20u && rej_ok; ++ti) {
+                            rej_ok = (tr.rejected[ti - 1u].payload == "item_" + std::to_string(ti));
+                        }
+                        CHECK(rej_ok);
+                    }
+                }
+
+                {
+                    const AabbMm empty_box{{100, 100, 100}, {-100, -100, -100}};
+                    CHECK(empty_box.empty());
+                    world::StateProposal e0{};
+                    e0.proposer_id = StableId{1u, 1u};
+                    e0.priority = 300u;
+                    e0.exclusive = true;
+                    e0.conflict_aabb = empty_box;
+                    e0.payload = "e0";
+                    world::StateProposal e1 = e0;
+                    e1.proposer_id = StableId{2u, 1u};
+                    e1.priority = 200u;
+                    e1.payload = "e1";
+                    world::StateProposal solid{};
+                    solid.proposer_id = StableId{3u, 1u};
+                    solid.priority = 100u;
+                    solid.exclusive = true;
+                    solid.conflict_aabb = AabbMm{{0, 0, 0}, {50, 50, 50}};
+                    solid.payload = "solid";
+                    const auto er = world::resolve_proposals_deterministic({e0, e1, solid});
+                    CHECK(er.accepted.size() == 3u && er.rejected.empty());
+                }
+
+                {
+                    world::World prop_w = world::World::create(p4_seed, p4_rules);
+                    simulation::run_world_genesis(prop_w, 100u);
+                    world::StructuralSpan sp_a = prop_w.Rho.spans[0];
+                    sp_a.collapsed = false;
+                    sp_a.gsi = 18;
+                    sp_a.sigma_ci_mpa = 15;
+                    sp_a.span_mm = 22'000;
+                    sp_a.arch_thickness_mm = 400;
+                    sp_a.shoring_support_mm = 0;
+                    sp_a.id = StableId{0x1111ull, 1u};
+                    world::StructuralSpan sp_b = sp_a;
+                    sp_b.id = StableId{0x2222ull, 2u};
+                    prop_w.Rho.spans = {sp_a, sp_b};
+                    simulation::step_world_tick(prop_w, kEnvStepTicks20Hz, nullptr);
+                    CHECK(prop_w.Rho.last_tick_accepted_proposals == 1u &&
+                          prop_w.Rho.last_tick_rejected_proposals == 1u);
+                }
             }
 
             // 5. Strict 1T == 4T == 8T bit-identical authoritative hashes & UPGX batch digests (§4.2, GATE-3)

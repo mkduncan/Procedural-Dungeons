@@ -59,14 +59,19 @@ Result<FluxReceipt> deserialize_flux_receipt(std::span<const std::uint8_t> bytes
         return std::unexpected(
             Error{FailureKind::InputValidation, "E_FLUX_NEG_AMOUNT", "FluxReceipt amount must be non-negative"});
     }
+    if (r.from_owner.is_null() && r.to_owner.is_null()) {
+        return std::unexpected(Error{FailureKind::InputValidation, "E_FLUX_BOTH_NULL",
+                                     "FluxReceipt cannot have both from_owner and to_owner null"});
+    }
     return r;
 }
 
 Result<std::vector<std::uint8_t>> serialize_upgx_batch(std::span<const FluxReceipt> receipts) {
     for (const auto& r : receipts) {
-        if (!is_valid_conserved_quantity(r.quantity) || r.amount < 0LL) {
+        if (!is_valid_conserved_quantity(r.quantity) || r.amount < 0LL ||
+            (r.from_owner.is_null() && r.to_owner.is_null())) {
             return std::unexpected(Error{FailureKind::InputValidation, "E_UPGX_INVALID_RECEIPT",
-                                         "Invalid ConservedQuantity or negative amount in UPGX batch"});
+                                         "Invalid ConservedQuantity, negative amount, or both-null owners in UPGX"});
         }
     }
 

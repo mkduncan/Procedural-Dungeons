@@ -447,7 +447,8 @@ void World::drop_derivable_caches() {
     Phi.chunks.clear();
     Gamma.nodes.clear();
     Gamma.edges.clear();
-    V.chunks.clear();
+    // Retain compacted SBK3 bricks whose Dcal delta chains were already drained and hashed (§4.1)
+    std::erase_if(V.chunks, [](const auto& kv) { return !kv.second || kv.second->compaction_count() == 0u; });
     L.chunks.clear();
     L.active_geometry_budget = 0u;
     L.active_sim_budget = 0u;
