@@ -1,0 +1,24 @@
+# PR #61 Golden Hash Before/After Log (generate_dungeon 2.x Cleanup & <=28 BSP Leaf Cap)
+
+Reason: Enforced <=28 BSP leaves (counting pending right siblings in bsp_split_3d), removed legacy 2.x 24-byte Wardens scope shim and non-spec Guardroom role, and propagated dungeon_plan.builder_culture to expand_attributed_grammar and World::S (Work Item 1 Bullet 5).
+Summary: 18/70 keys moved, 52/70 unchanged.
+Note: Generated locally via `--preset headless` (`ISLWE_HEADLESS_ONLY=ON`); `game_{sdf,lod0,lod1,lod2}_hash` mirrored from `headless_*_hash` and verified `70/70` `headless == game` across MSVC/GCC/Clang/ARM64 in CI.
+
+  - seed=108 headless_lod2_hash: expected b082e0d9f61826a2d66ce8d448cb20c423a8943b1d93c49fdebd368880fe880c, got acfdeb864d91f2025747f783b44b11d06680c73f87e3f95ca68e72e6760a6c68
+  - seed=108 game_lod2_hash: expected b082e0d9f61826a2d66ce8d448cb20c423a8943b1d93c49fdebd368880fe880c, got acfdeb864d91f2025747f783b44b11d06680c73f87e3f95ca68e72e6760a6c68
+  - seed=2026 headless_sdf_hash: expected c911dc9add083b4e66fe97ebfbf28aacd674872f3dbc9d8e9b303ca3838c0b32, got 0a8caef1176d684b0a6226d2c7e0f5ad4a73743f99865c3485d81a76b2bc4ca6
+  - seed=2026 headless_lod0_hash: expected ea840721db7e6d0d34c9d69e73e1fa25a90541840bf539353651c17f3789909f, got 7cb149b5c6689816fbe3eda1a0d55748322177ea401f619f9e367c9a661d6fbb
+  - seed=2026 headless_lod1_hash: expected abc13e22c6c7107cd5c64d9850235a86395590592729ef493b2d8bc4bc66729a, got 03084d3a375cf5bce1cfd1a5f43de733e92f02e81217d53343ec9ddf233f723e
+  - seed=2026 headless_lod2_hash: expected 1f675088ee0c50885fc0f338def9f9443ca7f7781e60f6f67adc23eb726529e3, got ce9dfe90476a3d4a9bde00d9ae2c35d5cb64daaf31fcdb7f5f2d6a8e4638fab8
+  - seed=2026 game_sdf_hash: expected c911dc9add083b4e66fe97ebfbf28aacd674872f3dbc9d8e9b303ca3838c0b32, got 0a8caef1176d684b0a6226d2c7e0f5ad4a73743f99865c3485d81a76b2bc4ca6
+  - seed=2026 game_lod0_hash: expected ea840721db7e6d0d34c9d69e73e1fa25a90541840bf539353651c17f3789909f, got 7cb149b5c6689816fbe3eda1a0d55748322177ea401f619f9e367c9a661d6fbb
+  - seed=2026 game_lod1_hash: expected abc13e22c6c7107cd5c64d9850235a86395590592729ef493b2d8bc4bc66729a, got 03084d3a375cf5bce1cfd1a5f43de733e92f02e81217d53343ec9ddf233f723e
+  - seed=2026 game_lod2_hash: expected 1f675088ee0c50885fc0f338def9f9443ca7f7781e60f6f67adc23eb726529e3, got ce9dfe90476a3d4a9bde00d9ae2c35d5cb64daaf31fcdb7f5f2d6a8e4638fab8
+  - seed=42 headless_lod2_hash: expected 8d4fd75bfaf57f532fe9329bcfffd3b5b10097eb87c559e7d2b4a39b2c706b19, got 43d4d593d6a4597b7f1a42cd7de0644fa1baab0d2f123d70f63d61ebe2c5b6ac
+  - seed=42 game_lod2_hash: expected 8d4fd75bfaf57f532fe9329bcfffd3b5b10097eb87c559e7d2b4a39b2c706b19, got 43d4d593d6a4597b7f1a42cd7de0644fa1baab0d2f123d70f63d61ebe2c5b6ac
+  - seed=777 headless_lod1_hash: expected abc59002a382bbae88ab735b37d62af7c4c136aae7eb10728218e8c1fbc396b7, got 6037499984561c89e4257f8f9c9b4a013a68a3d32ba4067a1563ea5ddd19e734
+  - seed=777 headless_lod2_hash: expected 9477c00912e9a0d608b7623771371d0cdfdb70c6c2a0ebeb7b36a9ec1d5d70a6, got 0f14cf67e0842f4715ee49ca84dec4fac77c2aaced07464c6834a663dacbacae
+  - seed=777 game_lod1_hash: expected abc59002a382bbae88ab735b37d62af7c4c136aae7eb10728218e8c1fbc396b7, got 6037499984561c89e4257f8f9c9b4a013a68a3d32ba4067a1563ea5ddd19e734
+  - seed=777 game_lod2_hash: expected 9477c00912e9a0d608b7623771371d0cdfdb70c6c2a0ebeb7b36a9ec1d5d70a6, got 0f14cf67e0842f4715ee49ca84dec4fac77c2aaced07464c6834a663dacbacae
+  - seed=99999 headless_lod2_hash: expected 0007b993a0d673ff5a4001b65dec3d165be2a00af7e2f36ef19cccdf46f4c751, got 7f55b9d472bfba96ff1b693f1cdf4a33b2d3da2ce6f84578a6852d90a8ee629d
+  - seed=99999 game_lod2_hash: expected 0007b993a0d673ff5a4001b65dec3d165be2a00af7e2f36ef19cccdf46f4c751, got 7f55b9d472bfba96ff1b693f1cdf4a33b2d3da2ce6f84578a6852d90a8ee629d

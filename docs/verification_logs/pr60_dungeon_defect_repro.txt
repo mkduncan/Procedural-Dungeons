@@ -1,0 +1,15 @@
+# PR #61 Defect Reproduction Log (`generate_dungeon` — Work Item 1 Bullet 5)
+
+Baseline (pre-fix `constructed_spaces.{hpp,cpp}` and `infinite_world_planning.cpp` at `3d83af1`, with strengthened `gate_4` `4.29(f)` / `4.30(a)` / `Section H` checks applied):
+- Command: `cmake --build build/headless --target islwe_tests -j 4 && ctest --test-dir build/headless -R gate_4 --output-on-failure`
+- Result: **FAIL** (`118,148 / 118,211` assertions passed across `834` distinct check sites; **`63` failures**):
+  - `gate_4_geology_hydro_dungeons.cpp:1304` (`Section H`, 8/8 seeds on `32,768^3` mm cube): `dp.rooms.size() >= 8u && dp.rooms.size() <= 28u` failed (uncounted pending right-sibling stack slots in `bsp_split_3d` allowed up to 32 leaves).
+  - `gate_4_geology_hydro_dungeons.cpp:5666` (`4.29(f)`, `kFixedGrammarDungeon{-4,-1,-6}`): `cp_dng->grammar_plan.nodes[0].motif.culture == cp_dng->dungeon_plan.builder_culture` failed (`ensure_plan_impl` hardcoded `CultureId::Delver` for `AncientDungeon`).
+  - `gate_4_geology_hydro_dungeons.cpp:5722` (`4.30(a)`): `dp_ward.dungeon_id == expected_ward_id && dp_ward.dungeon_id != legacy_ward_id` failed (legacy 2.x 24-byte `Wardens` scope shim at `constructed_spaces.cpp:434`).
+  - `gate_4_geology_hydro_dungeons.cpp:5738` (`4.30(a)`, 6 `32,768^3` cubes + 4 `262,144 x 131,072 x 262,144` envelopes): `dp.rooms.size() <= 28u` failed.
+  - `gate_4_geology_hydro_dungeons.cpp:5745` (`4.30(a)`): `rbit != 0u (Unexpected non-spec DungeonRoomRole)` failed across rooms assigned the 2.x carryover `DungeonRoomRole::Guardroom`.
+
+Post-fix (after enforcing `planned_leaves <= 28`, `bsp_node_id < 32u` guard, canonical 28-byte scope, exact 8 §10.2 `DungeonRoomRole`s, and `builder_culture` propagation; updating `gate_3:1811` to check `p_dng_sync->dungeon_plan.builder_culture`):
+- `gate_4`: **PASS** (`117,858 / 117,858` assertions passed across `834` distinct check sites; `0` failures).
+- `gate_3`: **PASS** (`121,499 / 121,499` assertions passed across `495` distinct check sites; `0` failures).
+- `verify_golden_hashes.py --headless-only`: **PASS** (`50 / 50` after updating `18/70` moved keys logged in `docs/verification_logs/pr60_dungeon_golden_diff.txt`).

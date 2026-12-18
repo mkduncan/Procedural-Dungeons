@@ -1301,7 +1301,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 const auto dwk = derive_world_key(seed128_from_u64(5000ull + static_cast<std::uint64_t>(ds), 777ull));
                 const auto dp = generation::constructed::generate_dungeon(dwk, ChunkCoord3D{ds, -1, ds},
                                                                           AabbMm{{0, 0, 0}, {32'768, 32'768, 32'768}});
-                CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 32u);
+                CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 28u);
                 int n_entry = 0, n_sanctum = 0, n_vault = 0;
                 for (const auto& rm : dp.rooms) {
                     const std::int64_t dx = rm.bounds.max.x - rm.bounds.min.x;
@@ -5658,11 +5658,12 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             const auto cp_dng =
                 streamer.ensure_plan(kFixedGrammarDungeon.x, kFixedGrammarDungeon.y, kFixedGrammarDungeon.z);
-            CHECK(cp_dng && cp_dng->archetype == runtime::ChunkArchetype::AncientDungeon &&
+            CHECK(cp_dng && cp_dng->archetype == runtime::ChunkArchetype::AncientDungeon && cp_dng->has_dungeon_plan &&
                   cp_dng->has_grammar_expansion && cp_dng->grammar_plan.nodes.size() == 4u &&
                   cp_dng->grammar_plan.edges.size() == 3u &&
                   cp_dng->grammar_plan.nodes[0].motif.provenance_epoch > 1u &&
-                  cp_dng->grammar_plan.nodes[0].motif.applied_transform_mask != 0u);
+                  cp_dng->grammar_plan.nodes[0].motif.applied_transform_mask != 0u &&
+                  cp_dng->grammar_plan.nodes[0].motif.culture == cp_dng->dungeon_plan.builder_culture);
 
             // Authoritative RecordedCommand("sync_chunk") barrier commit on un-synced SubterraneanHold & AncientDungeon
             // (using real chunk geology rather than hardcoded synthetic placeholder geology)
@@ -5688,6 +5689,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(locks_after_settle > locks_before && anchors_after_settle > anchors_before);
             streamer.sync_chunk_to_world(gw, kFixedGrammarDungeon);
             CHECK(count_solver_locks(gw) > locks_after_settle && count_grammar_anchors(gw) > anchors_after_settle);
+            CHECK(gw.S.chunks.contains(kFixedGrammarDungeon) &&
+                  gw.S.chunks.at(kFixedGrammarDungeon).culture == cp_dng->dungeon_plan.builder_culture);
         }
     }
 
@@ -5707,19 +5710,88 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                   dp_deep.builder_culture == world::CultureId::Deepfolk &&
                   dp_ward.builder_culture == world::CultureId::Wardens);
             CHECK(dp_delver.dungeon_id != dp_deep.dungeon_id && dp_delver.dungeon_id != dp_ward.dungeon_id);
+            // Canonical 28-byte scope includes builder_culture for Wardens (no 2.x 24-byte compat shim)
+            std::array<std::uint8_t, 28> ward_scope{};
+            encode_i64_le(ward_scope.data() + 0, 1LL);
+            encode_i64_le(ward_scope.data() + 8, -1LL);
+            encode_i64_le(ward_scope.data() + 16, 2LL);
+            encode_u32_le(ward_scope.data() + 24, static_cast<std::uint32_t>(world::CultureId::Wardens));
+            const StableId expected_ward_id = derive_stable_id(dwk, "ISLWE/DUNGEON/ID", ward_scope, 0u);
+            const StableId legacy_ward_id =
+                derive_stable_id(dwk, "ISLWE/DUNGEON/ID", std::span<const std::uint8_t>(ward_scope.data(), 24u), 0u);
+            CHECK(dp_ward.dungeon_id == expected_ward_id && dp_ward.dungeon_id != legacy_ward_id);
 
-            bool saw_chasm_bridge = false;
+            auto spec_role_bit = [](DungeonRoomRole r) -> std::uint32_t {
+                switch (r) {
+                case DungeonRoomRole::EntryVestibule:
+                    return 1u << 0;
+                case DungeonRoomRole::PillaredNave:
+                    return 1u << 1;
+                case DungeonRoomRole::SpiralStepwellShaft:
+                    return 1u << 2;
+                case DungeonRoomRole::ChasmBridge:
+                    return 1u << 3;
+                case DungeonRoomRole::HydraulicSluiceChamber:
+                    return 1u << 4;
+                case DungeonRoomRole::CatacombCrypt:
+                    return 1u << 5;
+                case DungeonRoomRole::SanctumAltar:
+                    return 1u << 6;
+                case DungeonRoomRole::SecretHollowVault:
+                    return 1u << 7;
+                default:
+                    return 0u;
+                }
+            };
+            auto check_bsp_invariants = [&](const DungeonPlan& dp, std::uint32_t& seen_roles_mask) {
+                CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 28u);
+                std::int32_t min_story = dp.rooms[0].story_level;
+                std::int32_t max_story = dp.rooms[0].story_level;
+                for (std::size_t ri = 0; ri < dp.rooms.size(); ++ri) {
+                    const auto& rm = dp.rooms[ri];
+                    CHECK(rm.bsp_node_id >= 1u && rm.bsp_node_id < 64u); // depth <= 5
+                    const std::uint32_t rbit = spec_role_bit(rm.role);
+                    CHECK_MSG(rbit != 0u, "Unexpected non-spec DungeonRoomRole");
+                    seen_roles_mask |= rbit;
+                    min_story = std::min(min_story, rm.story_level);
+                    max_story = std::max(max_story, rm.story_level);
+                    for (std::size_t rj = ri + 1u; rj < dp.rooms.size(); ++rj) {
+                        const auto& a = rm.bounds;
+                        const auto& b = dp.rooms[rj].bounds;
+                        const std::int64_t gx = std::max(b.min.x - a.max.x, a.min.x - b.max.x);
+                        const std::int64_t gy = std::max(b.min.y - a.max.y, a.min.y - b.max.y);
+                        const std::int64_t gz = std::max(b.min.z - a.max.z, a.min.z - b.max.z);
+                        CHECK(gx >= 800LL || gz >= 800LL || gy >= 600LL);
+                    }
+                }
+                CHECK(max_story > min_story); // multi-elevation (>= 2 story levels)
+                for (const auto& ed : dp.edges) {
+                    const auto& a = dp.rooms[ed.from].bounds;
+                    const auto& b = dp.rooms[ed.to].bounds;
+                    const std::int64_t ox = std::min(a.max.x, b.max.x) - std::max(a.min.x, b.min.x);
+                    const std::int64_t oy = std::min(a.max.y, b.max.y) - std::max(a.min.y, b.min.y);
+                    const std::int64_t oz = std::min(a.max.z, b.max.z) - std::max(a.min.z, b.min.z);
+                    const std::int64_t gx = std::min(std::llabs(a.max.x - b.min.x), std::llabs(b.max.x - a.min.x));
+                    const std::int64_t gy = std::min(std::llabs(a.max.y - b.min.y), std::llabs(b.max.y - a.min.y));
+                    const std::int64_t gz = std::min(std::llabs(a.max.z - b.min.z), std::llabs(b.max.z - a.min.z));
+                    const bool horiz_ok = (gx <= 900LL && oy >= 2'200LL && oz >= 1'600LL) ||
+                                          (gz <= 900LL && oy >= 2'200LL && ox >= 1'600LL);
+                    const bool vert_ok = (gy <= 700LL && ox >= 2'000LL && oz >= 2'000LL);
+                    CHECK(horiz_ok || vert_ok);
+                }
+            };
+
+            std::uint32_t seen_roles_mask = 0u;
             for (int c = 0; c < 6; ++c) {
                 const auto dp =
                     generate_dungeon(dwk, ChunkCoord3D{c, -1, c * 2}, bounds, static_cast<world::CultureId>(c % 3), 4u);
-                CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 32u);
+                check_bsp_invariants(dp, seen_roles_mask);
                 for (std::size_t ri = 0; ri < dp.rooms.size(); ++ri) {
                     const auto& rm = dp.rooms[ri];
                     CHECK(rm.id == ri);
                     if (ri > 0u) {
                         CHECK(dp.rooms[ri - 1u].bsp_node_id <= rm.bsp_node_id);
                     }
-                    if (rm.role == DungeonRoomRole::ChasmBridge) saw_chasm_bridge = true;
                     CHECK(rm.bounds.max.x - rm.bounds.min.x >= 6'000LL &&
                           rm.bounds.max.y - rm.bounds.min.y >= 4'200LL && rm.bounds.max.z - rm.bounds.min.z >= 6'000LL);
                 }
@@ -5753,7 +5825,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
                 CHECK(!vis[dp.secret_vault_room] && vis[dp.sanctum_room]);
             }
-            CHECK(saw_chasm_bridge);
+            // Large envelope that triggers the <= 28 BSP leaf & depth <= 5 caps (§10.2.1)
+            const AabbMm huge_bounds{{0, 0, 0}, {262'144, 131'072, 262'144}};
+            for (int c = 0; c < 4; ++c) {
+                const auto dp_big = generate_dungeon(dwk, ChunkCoord3D{10 + c, -2, c}, huge_bounds,
+                                                     static_cast<world::CultureId>(c % 3), 4u);
+                check_bsp_invariants(dp_big, seen_roles_mask);
+            }
+            CHECK_MSG(seen_roles_mask == 0xFFu, "Expected all 8 §10.2 DungeonRoomRoles across test seeds");
         }
 
         // 4.30(b) 10.2-R2: gate_count <= 4 across bits 0..3, sluice puzzle, & negative n*16*2 state proofs

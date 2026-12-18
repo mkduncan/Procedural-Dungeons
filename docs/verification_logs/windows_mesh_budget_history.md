@@ -89,6 +89,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50240798880` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50240798880) | 2026-12-18 06:32:27 | `e2bc2fd` | PR #59 (`perf/3.2.1-sim-tick-hot-path`) | `success` *(10/11; `clang-tidy-18` failed)* | `56,683` | 11,481 | 72 | 96 | 19 |
 | [`50243659672` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50243659672) | 2026-12-18 06:53:49 | `a7b9202` | PR #59 (`perf/3.2.1-sim-tick-hot-path`) | `success` *(11/11 PASS)* | `48,239` | 11,481 | 63 | 77 | 23 |
 | [`50247693039` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50247693039) | 2026-12-18 07:23:18 | `d00e686` | `main` (PR #59 merge) | `success` *(11/11 PASS)* | `54,802` | 11,481 | 59 | 95 | 19 |
+| [`50250453481` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50250453481) | 2026-12-18 07:43:22 | `5214602` | PR #60 (`fix/3.2.1-remove-alcove`) | `success` *(11/11 PASS)* | `51,889` | 11,475 | 60 | 93 | 19 |
+| [`50256092439` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50256092439) | 2026-12-18 08:21:54 | `e529746` | `main` (PR #60 merge) | `success` *(11/11 PASS)* | `38,098` | 11,475 | 58 | 53 | 10 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

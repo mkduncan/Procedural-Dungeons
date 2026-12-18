@@ -26,17 +26,18 @@ struct BspLeaf {
 };
 
 void bsp_split_3d(const AabbMm& box, int depth, std::uint32_t bsp_node_id, PhiloxCounter& ctr, PhiloxKey key,
-                  std::vector<BspLeaf>& leaves) {
+                  std::size_t& planned_leaves, std::vector<BspLeaf>& leaves) {
     const std::int64_t sx = box.max.x - box.min.x;
     const std::int64_t sy = box.max.y - box.min.y;
     const std::int64_t sz = box.max.z - box.min.z;
 
-    // Enforce strict 6.0 m x 4.2 m x 6.0 m minimum room extents AFTER wall/slab half-gaps (§10.2.1, AP3-B5)
+    // Enforce strict 6.0 m x 4.2 m x 6.0 m minimum room extents AFTER wall/slab half-gaps (§10.2.1, AP3-B5).
+    // Track planned_leaves (including pending right siblings on the recursion stack) so total leaves stay <= 28.
     const bool can_x = (sx >= 2LL * (kMinRoomXMm + kWallHalfXZMm)); // >= 12,800 mm
     const bool can_y = (sy >= 2LL * (kMinRoomYMm + kSlabHalfYMm));  // >= 9,000 mm
     const bool can_z = (sz >= 2LL * (kMinRoomZMm + kWallHalfXZMm)); // >= 12,800 mm
 
-    if (depth >= 5 || leaves.size() >= 28u || (!can_x && !can_y && !can_z)) {
+    if (depth >= 5 || planned_leaves >= 28u || (!can_x && !can_y && !can_z)) {
         leaves.push_back(BspLeaf{box, bsp_node_id});
         return;
     }
@@ -75,8 +76,9 @@ void bsp_split_3d(const AabbMm& box, int depth, std::uint32_t bsp_node_id, Philo
 
     const std::uint32_t left_id = bsp_node_id * 2u;
     const std::uint32_t right_id = bsp_node_id * 2u + 1u;
-    bsp_split_3d(left, depth + 1, left_id, ctr, key, leaves);
-    bsp_split_3d(right, depth + 1, right_id, ctr, key, leaves);
+    ++planned_leaves;
+    bsp_split_3d(left, depth + 1, left_id, ctr, key, planned_leaves, leaves);
+    bsp_split_3d(right, depth + 1, right_id, ctr, key, planned_leaves, leaves);
 }
 
 // True BSP leaf face-contact predicate (§10.2.1, AP3-A5): returns 1 for horizontal contact, 2 for vertical contact, 0
@@ -431,19 +433,20 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
     encode_i64_le(scope.data() + 8, chunk.y);
     encode_i64_le(scope.data() + 16, chunk.z);
     encode_u32_le(scope.data() + 24, static_cast<std::uint32_t>(builder_culture));
-    const std::size_t scope_len = (builder_culture == world::CultureId::Wardens) ? 24u : 28u;
-    const std::span<const std::uint8_t> scope_span(scope.data(), scope_len);
+    const std::span<const std::uint8_t> scope_span(scope.data(), scope.size());
     plan.dungeon_id = derive_stable_id(world_key, "ISLWE/DUNGEON/ID", scope_span, 0u);
     auto st = derive_philox_stream(world_key, "ISLWE/DUNGEON/BSP", scope_span, 0u);
 
     std::vector<BspLeaf> leaves;
-    bsp_split_3d(volume_bounds, 0, 1u, st.counter, st.key, leaves);
-    // Only split leaves that preserve the strict 6.0 x 4.2 x 6.0 m minimum after wall gaps (AP3-B5)
+    std::size_t planned_leaves = 1u;
+    bsp_split_3d(volume_bounds, 0, 1u, st.counter, st.key, planned_leaves, leaves);
+    // Only split leaves at depth < 5 that preserve the strict 6.0 x 4.2 x 6.0 m minimum after wall gaps (§10.2.1)
     while (leaves.size() < 8u) {
         std::size_t best_idx = leaves.size();
         int best_axis = -1;
         std::int64_t best_span = 0;
         for (std::size_t li = 0; li < leaves.size(); ++li) {
+            if (leaves[li].bsp_node_id >= 32u) continue;
             const std::int64_t sx = leaves[li].box.max.x - leaves[li].box.min.x;
             const std::int64_t sy = leaves[li].box.max.y - leaves[li].box.min.y;
             const std::int64_t sz = leaves[li].box.max.z - leaves[li].box.min.z;
@@ -485,7 +488,7 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         leaves.push_back(BspLeaf{a, b_leaf.bsp_node_id * 2u});
         leaves.push_back(BspLeaf{c, b_leaf.bsp_node_id * 2u + 1u});
     }
-    if (leaves.size() > 32u) leaves.resize(32u);
+    if (leaves.size() > 28u) leaves.resize(28u);
 
     // Canonical ALG-DUNGEON-GRAMMAR-v3 tie-break order: (bsp_node_id ASC, room_id ASC)
     std::stable_sort(leaves.begin(), leaves.end(), [](const BspLeaf& l, const BspLeaf& r) {
@@ -686,9 +689,9 @@ DungeonPlan generate_dungeon(const WorldKey& world_key, ChunkCoord3D chunk, Aabb
         } else if (dist[i] <= mid_depth) {
             plan.rooms[i].role = ((i & 1u) == 0u) ? DungeonRoomRole::PillaredNave : DungeonRoomRole::ChasmBridge;
         } else {
-            static constexpr std::array<DungeonRoomRole, 3> kLateRoles = {
-                DungeonRoomRole::Guardroom, DungeonRoomRole::CatacombCrypt, DungeonRoomRole::HydraulicSluiceChamber};
-            plan.rooms[i].role = kLateRoles[i % 3u];
+            static constexpr std::array<DungeonRoomRole, 2> kLateRoles = {DungeonRoomRole::CatacombCrypt,
+                                                                          DungeonRoomRole::HydraulicSluiceChamber};
+            plan.rooms[i].role = kLateRoles[i & 1u];
         }
         if (plan.rooms[i].role == DungeonRoomRole::HydraulicSluiceChamber && dist[i] > 0 && dist[i] < max_dist) {
             sluice_room_candidate = i;
