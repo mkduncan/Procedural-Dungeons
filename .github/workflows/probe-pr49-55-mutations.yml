@@ -1,0 +1,137 @@
+name: Probe PR #49-55 Targeted Mutations (Temporary)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: probe-pr49-55-mutations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate-51-verified:
+    name: Targeted Mutation Proof (5.1-R2a, 5.1-R2b, 5.1-R3a)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'docs/3.2.1-sample-audit-40'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, CMake, and Python 3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake python3
+
+      - name: Configure and build baseline headless islwe_tests
+        run: |
+          cmake -B build/mut-check -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/mut-check --target islwe_tests
+          ./build/mut-check/tests/islwe_tests/islwe_tests --gate 4
+
+      - name: Run targeted mutations and assert Gate 4 fails on every one
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+
+          MUTATIONS = [
+              (
+                  "5.1-R2a-lith",
+                  "libs/L4_generation/src/geology.cpp",
+                  "static_cast<LithologyClass>(win.w[3] % 5u);",
+                  "static_cast<LithologyClass>(win.w[3] % 4u);",
+              ),
+              (
+                  "5.1-R2a-cryo-temp",
+                  "libs/L4_generation/src/geology.cpp",
+                  "out.surface_datum_temp_mK = 263'150 + static_cast<std::int32_t>(win.w[2] % 8'501u);",
+                  "out.surface_datum_temp_mK = 273'150 + static_cast<std::int32_t>(win.w[2] % 8'501u);",
+              ),
+              (
+                  "5.1-R2a-grad-clamp",
+                  "libs/L4_generation/src/geology.cpp",
+                  "18 + static_cast<std::int32_t>((win.w[3] >> 16) % 48u) + ctx.geothermal_bias_mK_per_m, 18, 65);",
+                  "66 + static_cast<std::int32_t>((win.w[3] >> 16) % 48u) + ctx.geothermal_bias_mK_per_m, 18, 120);",
+              ),
+              (
+                  "5.1-R2b-stress-order",
+                  "libs/L4_generation/src/geology.cpp",
+                  "out.stress.sigma_2_q16 = s2;",
+                  "out.stress.sigma_2_q16 = s1 + 1;",
+              ),
+              (
+                  "5.1-R2b-azimuth-range",
+                  "libs/L4_generation/src/geology.cpp",
+                  "out.stress.azimuth_q16 = static_cast<std::int32_t>((static_cast<std::uint64_t>(win.w[3] >> 12) * 411'775ull) >> 20);",
+                  "out.stress.azimuth_q16 = 411'775;",
+              ),
+              (
+                  "5.1-R2b-hb-s2-consumer",
+                  "libs/L5_simulation/src/rock_mechanics.cpp",
+                  "const std::int64_t lode_adj = (32768LL - lode_q16) / 8LL;",
+                  "const std::int64_t lode_adj = 0LL * lode_q16;",
+              ),
+              (
+                  "5.1-R2b-rb-az-consumer",
+                  "libs/L5_simulation/src/rock_mechanics.cpp",
+                  "const std::int64_t az_hoop_adj = math::mul_q16(s1 - s3, sin2_q16) / 4LL;",
+                  "const std::int64_t az_hoop_adj = 0LL * sin2_q16;",
+              ),
+              (
+                  "5.1-R2b-spel-s2-consumer",
+                  "libs/L4_generation/src/speleogenesis.cpp",
+                  "aniso_q16 + ((32'768LL - lode_q16) / 8LL), 0LL, 65'536LL);",
+                  "aniso_q16 + (0LL * lode_q16), 0LL, 65'536LL);",
+              ),
+              (
+                  "5.1-R3a-cutoff-180m",
+                  "libs/L4_generation/src/geology.cpp",
+                  "if (y_mm >= -180'000LL) return DepthRegime::EpikarstVadose;",
+                  "if (y_mm >= -180'001LL) return DepthRegime::EpikarstVadose;",
+              ),
+              (
+                  "5.1-R3a-name-verbatim",
+                  "libs/L4_generation/src/geology.cpp",
+                  'return "Epikarst, Cryo-Permafrost & Vadose Threshold";',
+                  'return "Epikarst";',
+              ),
+          ]
+
+          summary = ["### PR #49-55 Targeted Mutation Proof (`5.1-R2a`, `5.1-R2b`, `5.1-R3a`)", "", "| Mutation | File | Exit Code | First Failing Line |", "|---|---|---:|---|"]
+          survived = []
+          for name, rel, old, new in MUTATIONS:
+              p = pathlib.Path(rel)
+              orig = p.read_text(encoding="utf-8")
+              assert orig.count(old) == 1, f"{name}: expected 1 match in {rel}, got {orig.count(old)}"
+              try:
+                  p.write_text(orig.replace(old, new, 1), encoding="utf-8")
+                  subprocess.check_call(["cmake", "--build", "build/mut-check", "--target", "islwe_tests"])
+                  res = subprocess.run(
+                      ["./build/mut-check/tests/islwe_tests/islwe_tests", "--gate", "4"],
+                      capture_output=True, text=True, check=False,
+                  )
+                  out = (res.stdout + "\n" + res.stderr).splitlines()
+                  first_fail = next((l for l in out if "FAIL" in l or "failures" in l), "(no FAIL line)")
+                  print(f"[{name}] rc={res.returncode} | {first_fail}")
+                  if res.returncode == 0:
+                      survived.append(name)
+                      summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (**SURVIVED**) | `{first_fail[:120]}` |")
+                  else:
+                      summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (KILLED) | `{first_fail[:120].replace('|', '/')}` |")
+              finally:
+                  p.write_text(orig, encoding="utf-8")
+
+          import os
+          sp = os.environ.get("GITHUB_STEP_SUMMARY")
+          if sp:
+              pathlib.Path(sp).write_text("\n".join(summary) + "\n", encoding="utf-8")
+          if survived:
+              print(f"ERROR: mutations survived: {survived}", file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: all {len(MUTATIONS)}/{len(MUTATIONS)} targeted mutations killed by Gate 4.")
+          PY
