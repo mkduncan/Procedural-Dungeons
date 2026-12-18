@@ -591,7 +591,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                                                                          const AabbMm* speleo_domain_mm) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
-    std::shared_ptr<const ChunkPlan> upgrade_base;
+    std::shared_ptr<ChunkPlan> upgraded;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto it = plans_.find(key); it != plans_.end()) {
@@ -606,11 +606,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             if (it->second->speleothems_ready || !speleo_domain_intersects(*it->second, speleo_domain_mm)) {
                 return it->second;
             }
-            upgrade_base = it->second;
+            // Copy under cache_mtx_ so we never race with concurrent last_used_frame/last_access_seq writes.
+            upgraded = std::make_shared<ChunkPlan>(*it->second);
         }
     }
-    if (upgrade_base) {
-        auto upgraded = std::make_shared<ChunkPlan>(*upgrade_base);
+    if (upgraded) {
         populate_plan_speleothems(*upgraded);
         std::shared_ptr<ChunkPlan> prev_plan;
         std::lock_guard<std::mutex> lk(cache_mtx_);
@@ -2419,28 +2419,20 @@ void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const
                 plan->solid_speleothems.resize(12u - kMaxTalus);
             }
             const float fl_m = plan->floor_ly;
+            const MacroCoord ms = plan->macro_shift;
             for (std::size_t ti = 0; ti < kMaxTalus && plan->solid_speleothems.size() < 12u; ++ti) {
-                const float ang =
-                    keyed_unit(world_key_, plan->macro_shift, cx, cy, cz, 810u + static_cast<std::uint32_t>(ti)) * 2.0f *
-                    kPiF;
-                const float rad =
-                    4.2f +
-                    keyed_unit(world_key_, plan->macro_shift, cx, cy, cz, 820u + static_cast<std::uint32_t>(ti)) * 3.4f;
+                const std::uint32_t ti_u = static_cast<std::uint32_t>(ti);
+                const float ang = keyed_unit(world_key_, ms, cx, cy, cz, 810u + ti_u) * 2.0f * kPiF;
+                const float rad = 4.2f + keyed_unit(world_key_, ms, cx, cy, cz, 820u + ti_u) * 3.4f;
                 const float tx = std::clamp(plan->hub_lx + det_cos_f(ang) * rad, 5.5f, kChunkM - 5.5f);
                 const float tz = std::clamp(plan->hub_lz + det_sin_f(ang) * rad, 5.5f, kChunkM - 5.5f);
                 const Vec3Mm anchor_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(tx) * 1000.0),
                                        local_origin_mm.y + math::fast_llround_i64(static_cast<double>(fl_m) * 1000.0),
                                        local_origin_mm.z + math::fast_llround_i64(static_cast<double>(tz) * 1000.0)};
                 if (!speleo_socket_safe(anchor_mm) || near_shaft_plan(tx, tz, 2.0f)) continue;
-                const float ra =
-                    1.15f +
-                    keyed_unit(world_key_, plan->macro_shift, cx, cy, cz, 830u + static_cast<std::uint32_t>(ti)) * 0.40f;
-                const float rb =
-                    0.45f +
-                    keyed_unit(world_key_, plan->macro_shift, cx, cy, cz, 840u + static_cast<std::uint32_t>(ti)) * 0.25f;
-                const float top_h =
-                    0.85f +
-                    keyed_unit(world_key_, plan->macro_shift, cx, cy, cz, 850u + static_cast<std::uint32_t>(ti)) * 0.40f;
+                const float ra = 1.15f + keyed_unit(world_key_, ms, cx, cy, cz, 830u + ti_u) * 0.40f;
+                const float rb = 0.45f + keyed_unit(world_key_, ms, cx, cy, cz, 840u + ti_u) * 0.25f;
+                const float top_h = 0.85f + keyed_unit(world_key_, ms, cx, cy, cz, 850u + ti_u) * 0.40f;
                 const float r_pad = std::max(ra, rb) + 0.20f;
                 SdfCapsule3f tc{};
                 tc.ax = tx;
