@@ -51,13 +51,30 @@ inline world::SpatialGasGrid* find_active_gas_grid_for_chamber(world::World& w, 
     return nullptr;
 }
 
+inline std::array<std::int64_t, 8> sum_grid_layer_all(const world::SpatialGasGrid& g, int y) noexcept {
+    std::array<std::int64_t, 8> sums{};
+    if (y < 0 || y >= world::SpatialGasGrid::kDimY) return sums;
+    constexpr std::size_t count =
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
+    const std::size_t base = static_cast<std::size_t>(y) * count;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& cell = g.gas_umol[base + i];
+        for (std::size_t s = 0; s < 8u; ++s) {
+            if (cell[s] > 0) sums[s] += cell[s];
+        }
+    }
+    return sums;
+}
+
 inline std::int64_t sum_grid_layer_umol(const world::SpatialGasGrid& g, int y, std::size_t s) noexcept {
     if (y < 0 || y >= world::SpatialGasGrid::kDimY || s >= 8u) return 0LL;
+    constexpr std::size_t count =
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
+    const std::size_t base = static_cast<std::size_t>(y) * count;
     std::int64_t sum = 0;
-    for (int z = 0; z < world::SpatialGasGrid::kDimZ; ++z) {
-        for (int x = 0; x < world::SpatialGasGrid::kDimX; ++x) {
-            sum += std::max<std::int64_t>(0LL, g.gas_umol[world::SpatialGasGrid::cell_index(x, y, z)][s]);
-        }
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::int64_t v = g.gas_umol[base + i][s];
+        if (v > 0) sum += v;
     }
     return sum;
 }
@@ -76,51 +93,60 @@ inline std::int64_t sum_grid_zone_total(const world::SpatialGasGrid& g, int y) n
     return sum;
 }
 
-inline std::int64_t add_umol_to_grid_layer(world::SpatialGasGrid& g, int y, std::size_t s,
-                                           std::int64_t delta) noexcept {
+inline std::int64_t add_umol_to_grid_layer(world::SpatialGasGrid& g, int y, std::size_t s, std::int64_t delta,
+                                           std::int64_t known_layer_sum = -1LL) noexcept {
     if (delta == 0 || y < 0 || y >= world::SpatialGasGrid::kDimY || s >= 8u) return 0LL;
-    constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(world::SpatialGasGrid::kDimX) *
-                                         static_cast<std::int64_t>(world::SpatialGasGrid::kDimZ);
+    constexpr std::size_t kHorizCount =
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
+    constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(kHorizCount);
+    const std::size_t base = static_cast<std::size_t>(y) * kHorizCount;
     if (delta > 0) {
         const std::int64_t per = delta / kHorizCells;
         const std::int64_t rem = delta - per * kHorizCells;
-        for (int z = 0; z < world::SpatialGasGrid::kDimZ; ++z) {
-            for (int x = 0; x < world::SpatialGasGrid::kDimX; ++x) {
-                g.gas_umol[world::SpatialGasGrid::cell_index(x, y, z)][s] += per + ((x == 0 && z == 0) ? rem : 0LL);
+        if (per > 0) {
+            for (std::size_t i = 0; i < kHorizCount; ++i) {
+                g.gas_umol[base + i][s] += per;
             }
         }
+        g.gas_umol[base][s] += rem;
         return delta;
     }
 
     const std::int64_t want = -delta;
-    const std::int64_t layer_sum = sum_grid_layer_umol(g, y, s);
+    const std::int64_t layer_sum = (known_layer_sum >= 0LL) ? known_layer_sum : sum_grid_layer_umol(g, y, s);
     const std::int64_t take = std::min<std::int64_t>(want, layer_sum);
     if (take <= 0) return 0LL;
 
+    const std::uint64_t u_take = static_cast<std::uint64_t>(take);
+    const std::uint64_t u_lsum = static_cast<std::uint64_t>(layer_sum);
+    const WideInt128 w_lsum = wide_from_u64(u_lsum);
     std::int64_t removed = 0;
-    for (int z = 0; z < world::SpatialGasGrid::kDimZ; ++z) {
-        for (int x = 0; x < world::SpatialGasGrid::kDimX; ++x) {
-            auto& cv = g.gas_umol[world::SpatialGasGrid::cell_index(x, y, z)][s];
-            if (cv <= 0) continue;
-            const std::int64_t d = static_cast<std::int64_t>(
-                wide_div_u(wide_mul_u64(static_cast<std::uint64_t>(cv), static_cast<std::uint64_t>(take)),
-                           wide_from_u64(static_cast<std::uint64_t>(layer_sum)))
-                    .lo);
-            const std::int64_t clamped = std::min<std::int64_t>(cv, d);
-            cv -= clamped;
-            removed += clamped;
+    std::int64_t prev_cv = -1LL;
+    std::int64_t prev_clamped = 0LL;
+    for (std::size_t i = 0; i < kHorizCount; ++i) {
+        auto& cv = g.gas_umol[base + i][s];
+        if (cv <= 0) continue;
+        std::int64_t clamped = 0;
+        if (cv == prev_cv) {
+            clamped = prev_clamped;
+        } else {
+            const WideInt128 prod = wide_mul_u64(static_cast<std::uint64_t>(cv), u_take);
+            const std::uint64_t q = (prod.hi == 0ull) ? (prod.lo / u_lsum) : wide_div_u(prod, w_lsum).lo;
+            clamped = (q < static_cast<std::uint64_t>(cv)) ? static_cast<std::int64_t>(q) : cv;
+            prev_cv = cv;
+            prev_clamped = clamped;
         }
+        cv -= clamped;
+        removed += clamped;
     }
     std::int64_t rem = take - removed;
-    for (int z = 0; z < world::SpatialGasGrid::kDimZ && rem > 0; ++z) {
-        for (int x = 0; x < world::SpatialGasGrid::kDimX && rem > 0; ++x) {
-            auto& cv = g.gas_umol[world::SpatialGasGrid::cell_index(x, y, z)][s];
-            if (cv <= 0) continue;
-            const std::int64_t step = std::min<std::int64_t>(cv, rem);
-            cv -= step;
-            rem -= step;
-            removed += step;
-        }
+    for (std::size_t i = 0; i < kHorizCount && rem > 0; ++i) {
+        auto& cv = g.gas_umol[base + i][s];
+        if (cv <= 0) continue;
+        const std::int64_t step = std::min<std::int64_t>(cv, rem);
+        cv -= step;
+        rem -= step;
+        removed += step;
     }
     return -removed;
 }
@@ -826,17 +852,70 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
         std::array<std::array<std::int64_t, 8>, world::SpatialGasGrid::kCellCount> self_delta{};
         std::vector<GasBoundarySpill> external_spills;
     };
-    std::vector<GasGridScratch> scratches(grids.size());
+    // Stack-allocate scratch when only one grid is resident (avoids a 49 KiB heap alloc/free every tick).
+    GasGridScratch single_scratch{};
+    std::vector<GasGridScratch> multi_scratches;
+    GasGridScratch* scratches_ptr = &single_scratch;
+    if (grids.size() > 1u) {
+        multi_scratches.resize(grids.size());
+        scratches_ptr = multi_scratches.data();
+    }
 
     constexpr int kDX = world::SpatialGasGrid::kDimX;
     constexpr int kDY = world::SpatialGasGrid::kDimY;
     constexpr int kDZ = world::SpatialGasGrid::kDimZ;
+    constexpr std::size_t kLayerStride = static_cast<std::size_t>(kDX) * static_cast<std::size_t>(kDZ);
+
+    // Precompute vertical buoyancy constants once per tick (exempt bulk air N2/O2, AP4-B2).
+    std::array<std::int64_t, 8> buoy_bp_tbl{};
+    std::array<int, 8> buoy_dy_tbl{};
+    for (std::size_t si = 0; si < 8u; ++si) {
+        const bool is_bulk_air = (si == static_cast<std::size_t>(world::GasSpecies::N2) ||
+                                  si == static_cast<std::size_t>(world::GasSpecies::O2));
+        const std::int32_t dm = kMolarMassCenti[si] - 2897;
+        const std::int32_t abs_dm = (dm < 0) ? -dm : dm;
+        if (!is_bulk_air && abs_dm >= 50) {
+            buoy_bp_tbl[si] = std::min<std::int64_t>(1600LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 80LL);
+            buoy_dy_tbl[si] = (dm > 0) ? -1 : 1;
+        }
+    }
+
+    auto find_active_nb = [&](ChunkCoord3D tcc) noexcept -> const world::SpatialGasGrid* {
+        if (grids.size() == 1u) return nullptr;
+        const auto it = w.Hcal.gas_grids.find(tcc);
+        return (it != w.Hcal.gas_grids.end() && it->second.active) ? &it->second : nullptr;
+    };
+
+    // Pre-fetch the 4 horizontal chunk neighbors once per grid (avoids per-cell std::map lookups).
+    struct GridNeighbors {
+        std::array<ChunkCoord3D, 4> tcc{};
+        std::array<const world::SpatialGasGrid*, 4> gptr{};
+    };
+    GridNeighbors single_nb{};
+    std::vector<GridNeighbors> multi_nbs;
+    GridNeighbors* nbs_ptr = &single_nb;
+    if (grids.size() > 1u) {
+        multi_nbs.resize(grids.size());
+        nbs_ptr = multi_nbs.data();
+        for (std::size_t gi = 0; gi < grids.size(); ++gi) {
+            const ChunkCoord3D cc = keys[gi];
+            nbs_ptr[gi].tcc = {{ChunkCoord3D{cc.x + 1, cc.y, cc.z}, ChunkCoord3D{cc.x - 1, cc.y, cc.z},
+                                ChunkCoord3D{cc.x, cc.y, cc.z + 1}, ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
+            for (std::size_t d = 0; d < 4u; ++d) {
+                nbs_ptr[gi].gptr[d] = find_active_nb(nbs_ptr[gi].tcc[d]);
+            }
+        }
+    } else {
+        const ChunkCoord3D cc = keys[0];
+        single_nb.tcc = {{ChunkCoord3D{cc.x + 1, cc.y, cc.z}, ChunkCoord3D{cc.x - 1, cc.y, cc.z},
+                          ChunkCoord3D{cc.x, cc.y, cc.z + 1}, ChunkCoord3D{cc.x, cc.y, cc.z - 1}}};
+    }
 
     auto eval_gas_grid = [&](std::size_t gi) {
-        const ChunkCoord3D cc = keys[gi];
         const auto& grid = *grids[gi];
-        auto& sc = scratches[gi];
+        auto& sc = scratches_ptr[gi];
         if (!grid.active) return;
+        const auto& gnb = nbs_ptr[gi];
 
         // Horizontal upwind draft fraction (in basis points / 10000) + isotropic diffusion
         const std::int64_t diff_bp = std::min<std::int64_t>(250LL, std::max<std::int64_t>(20LL, (dt_ms * 2LL)));
@@ -844,113 +923,172 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
             std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vx_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
         const std::int64_t adv_z_bp =
             std::clamp<std::int64_t>((static_cast<std::int64_t>(grid.draft_vz_mm_s) * dt_ms) / 205LL, -1200LL, 1200LL);
+        const std::array<std::int64_t, 4> adv_bp = {{
+            adv_x_bp > 0 ? adv_x_bp : 0LL,
+            adv_x_bp < 0 ? -adv_x_bp : 0LL,
+            adv_z_bp > 0 ? adv_z_bp : 0LL,
+            adv_z_bp < 0 ? -adv_z_bp : 0LL,
+        }};
+
+        const bool has_adv = (adv_x_bp != 0LL || adv_z_bp != 0LL);
 
         for (int y = 0; y < kDY; ++y) {
+            std::array<std::int64_t, 8> v_bp_y{};
+            for (std::size_t si = 0; si < 8u; ++si) {
+                const int dy = buoy_dy_tbl[si];
+                if ((dy < 0 && y > 0) || (dy > 0 && y + 1 < kDY)) v_bp_y[si] = buoy_bp_tbl[si];
+            }
             for (int z = 0; z < kDZ; ++z) {
+                const bool z_int = (z > 0 && z + 1 < kDZ);
                 for (int x = 0; x < kDX; ++x) {
                     const std::size_t ci = world::SpatialGasGrid::cell_index(x, y, z);
+                    const auto& cell_gas = grid.gas_umol[ci];
+                    if (z_int && x > 0 && x + 1 < kDX && !has_adv) {
+                        const auto& c_px = grid.gas_umol[ci + 1u];
+                        const auto& c_nx = grid.gas_umol[ci - 1u];
+                        const auto& c_pz = grid.gas_umol[ci + static_cast<std::size_t>(kDX)];
+                        const auto& c_nz = grid.gas_umol[ci - static_cast<std::size_t>(kDX)];
+                        for (std::size_t si = 0; si < 8u; ++si) {
+                            const std::int64_t cur = cell_gas[si];
+                            if (cur <= 0) continue;
+                            const std::int64_t px = c_px[si];
+                            const std::int64_t nx = c_nx[si];
+                            const std::int64_t pz = c_pz[si];
+                            const std::int64_t nz = c_nz[si];
+                            const std::int64_t vbp = v_bp_y[si];
+                            const bool h_uniform = (((cur ^ px) | (cur ^ nx) | (cur ^ pz) | (cur ^ nz)) == 0LL);
+                            if (h_uniform && vbp == 0LL) continue;
+                            // When !has_adv, 4 * diff_bp + max_buoy_bp <= 4*250 + 1600 = 2600 <= 10000, so sum_out <=
+                            // cur.
+                            std::int64_t sum_out = 0LL;
+                            if (!h_uniform) {
+                                if (cur > px) {
+                                    const std::int64_t r0 = ((cur - px) * diff_bp) / 10000LL;
+                                    if (r0 > 0) {
+                                        sc.self_delta[ci + 1u][si] += r0;
+                                        sum_out += r0;
+                                    }
+                                }
+                                if (cur > nx) {
+                                    const std::int64_t r1 = ((cur - nx) * diff_bp) / 10000LL;
+                                    if (r1 > 0) {
+                                        sc.self_delta[ci - 1u][si] += r1;
+                                        sum_out += r1;
+                                    }
+                                }
+                                if (cur > pz) {
+                                    const std::int64_t r2 = ((cur - pz) * diff_bp) / 10000LL;
+                                    if (r2 > 0) {
+                                        sc.self_delta[ci + static_cast<std::size_t>(kDX)][si] += r2;
+                                        sum_out += r2;
+                                    }
+                                }
+                                if (cur > nz) {
+                                    const std::int64_t r3 = ((cur - nz) * diff_bp) / 10000LL;
+                                    if (r3 > 0) {
+                                        sc.self_delta[ci - static_cast<std::size_t>(kDX)][si] += r3;
+                                        sum_out += r3;
+                                    }
+                                }
+                            }
+                            if (vbp > 0LL) {
+                                const std::int64_t rv = (cur * vbp) / 10000LL;
+                                if (rv > 0) {
+                                    sc.self_delta[(buoy_dy_tbl[si] < 0) ? (ci - kLayerStride) : (ci + kLayerStride)]
+                                                 [si] += rv;
+                                    sum_out += rv;
+                                }
+                            }
+                            if (sum_out > 0) sc.self_delta[ci][si] -= sum_out;
+                        }
+                        continue;
+                    }
+                    std::array<const std::array<std::int64_t, 8>*, 4> nb_cells{};
+                    std::array<std::size_t, 4> nb_tidx{};
+                    std::array<bool, 4> nb_local{};
 
-                    // 4 horizontal neighbors (+X, -X, +Z, -Z) with cross-chunk spillover support
-                    struct HNb {
-                        ChunkCoord3D tcc{};
-                        std::size_t tidx{0};
-                        const world::SpatialGasGrid* gptr{nullptr};
-                        std::int64_t adv_bp{0};
-                    };
-                    auto resolve_h = [&](int nx, int nz, std::int64_t abp) -> HNb {
-                        HNb out{};
-                        out.tcc = cc;
-                        int tx = nx, tz = nz;
-                        if (tx < 0) {
-                            --out.tcc.x;
-                            tx = kDX - 1;
-                        } else if (tx >= kDX) {
-                            ++out.tcc.x;
-                            tx = 0;
-                        }
-                        if (tz < 0) {
-                            --out.tcc.z;
-                            tz = kDZ - 1;
-                        } else if (tz >= kDZ) {
-                            ++out.tcc.z;
-                            tz = 0;
-                        }
-                        if (out.tcc == cc) {
-                            out.gptr = &grid;
-                        } else {
-                            auto it = w.Hcal.gas_grids.find(out.tcc);
-                            if (it == w.Hcal.gas_grids.end() || !it->second.active) return out;
-                            out.gptr = &it->second;
-                        }
-                        out.tidx = world::SpatialGasGrid::cell_index(tx, y, tz);
-                        out.adv_bp = abp;
-                        return out;
-                    };
-                    const std::array<HNb, 4> nbs = {{
-                        resolve_h(x + 1, z, adv_x_bp > 0 ? adv_x_bp : 0LL),
-                        resolve_h(x - 1, z, adv_x_bp < 0 ? -adv_x_bp : 0LL),
-                        resolve_h(x, z + 1, adv_z_bp > 0 ? adv_z_bp : 0LL),
-                        resolve_h(x, z - 1, adv_z_bp < 0 ? -adv_z_bp : 0LL),
-                    }};
+                    if (x + 1 < kDX) {
+                        nb_local[0] = true;
+                        nb_tidx[0] = ci + 1u;
+                        nb_cells[0] = &grid.gas_umol[ci + 1u];
+                    } else if (gnb.gptr[0]) {
+                        nb_tidx[0] = world::SpatialGasGrid::cell_index(0, y, z);
+                        nb_cells[0] = &gnb.gptr[0]->gas_umol[nb_tidx[0]];
+                    }
+                    if (x > 0) {
+                        nb_local[1] = true;
+                        nb_tidx[1] = ci - 1u;
+                        nb_cells[1] = &grid.gas_umol[ci - 1u];
+                    } else if (gnb.gptr[1]) {
+                        nb_tidx[1] = world::SpatialGasGrid::cell_index(kDX - 1, y, z);
+                        nb_cells[1] = &gnb.gptr[1]->gas_umol[nb_tidx[1]];
+                    }
+                    if (z + 1 < kDZ) {
+                        nb_local[2] = true;
+                        nb_tidx[2] = ci + static_cast<std::size_t>(kDX);
+                        nb_cells[2] = &grid.gas_umol[nb_tidx[2]];
+                    } else if (gnb.gptr[2]) {
+                        nb_tidx[2] = world::SpatialGasGrid::cell_index(x, y, 0);
+                        nb_cells[2] = &gnb.gptr[2]->gas_umol[nb_tidx[2]];
+                    }
+                    if (z > 0) {
+                        nb_local[3] = true;
+                        nb_tidx[3] = ci - static_cast<std::size_t>(kDX);
+                        nb_cells[3] = &grid.gas_umol[nb_tidx[3]];
+                    } else if (gnb.gptr[3]) {
+                        nb_tidx[3] = world::SpatialGasGrid::cell_index(x, y, kDZ - 1);
+                        nb_cells[3] = &gnb.gptr[3]->gas_umol[nb_tidx[3]];
+                    }
 
-                    for (int s = 0; s < 8; ++s) {
-                        const std::size_t si = static_cast<std::size_t>(s);
-                        const std::int64_t cur = grid.gas_umol[ci][si];
+                    for (std::size_t si = 0; si < 8u; ++si) {
+                        const std::int64_t cur = cell_gas[si];
                         if (cur <= 0) continue;
 
                         std::array<std::int64_t, 4> raw_h{};
                         std::int64_t sum_out = 0;
                         for (std::size_t d = 0; d < 4u; ++d) {
-                            if (!nbs[d].gptr) continue;
-                            const std::int64_t nb_val = nbs[d].gptr->gas_umol[nbs[d].tidx][si];
+                            if (!nb_cells[d]) continue;
+                            const std::int64_t nb_val = (*nb_cells[d])[si];
                             const std::int64_t diff_out = (cur > nb_val) ? (((cur - nb_val) * diff_bp) / 10000LL) : 0LL;
-                            const std::int64_t adv_out = (nbs[d].adv_bp > 0) ? ((cur * nbs[d].adv_bp) / 10000LL) : 0LL;
+                            const std::int64_t adv_out = (adv_bp[d] > 0) ? ((cur * adv_bp[d]) / 10000LL) : 0LL;
                             raw_h[d] = diff_out + adv_out;
                             sum_out += raw_h[d];
                         }
 
-                        // Vertical buoyancy exchange (exempt bulk air N2/O2 to prevent unphysical air separation,
-                        // AP4-B2; heavy CO2/H2S/Radon -> y-1; light CH4/CO -> y+1)
-                        const bool is_bulk_air = (si == static_cast<std::size_t>(world::GasSpecies::N2) ||
-                                                  si == static_cast<std::size_t>(world::GasSpecies::O2));
-                        const std::int32_t dm = kMolarMassCenti[si] - 2897;
-                        const std::int32_t abs_dm = (dm < 0) ? -dm : dm;
                         std::int64_t raw_v = 0;
                         int vy = y;
-                        if (!is_bulk_air && abs_dm >= 50) {
-                            // Physical buoyant stratification (~8% per 50 ms tick for CH4 / ~9% for CO2)
-                            const std::int64_t buoy_bp =
-                                std::min<std::int64_t>(1600LL, (static_cast<std::int64_t>(abs_dm) * dt_ms) / 80LL);
-                            if (dm > 0 && y > 0) {
-                                vy = y - 1;
-                                raw_v = (cur * buoy_bp) / 10000LL;
-                            } else if (dm < 0 && y + 1 < kDY) {
-                                vy = y + 1;
-                                raw_v = (cur * buoy_bp) / 10000LL;
-                            }
+                        const int dy = buoy_dy_tbl[si];
+                        if (dy < 0 && y > 0) {
+                            vy = y - 1;
+                            raw_v = (cur * buoy_bp_tbl[si]) / 10000LL;
+                            sum_out += raw_v;
+                        } else if (dy > 0 && y + 1 < kDY) {
+                            vy = y + 1;
+                            raw_v = (cur * buoy_bp_tbl[si]) / 10000LL;
                             sum_out += raw_v;
                         }
 
                         if (sum_out <= 0) continue;
-                        const std::int64_t cap = std::min<std::int64_t>(cur, sum_out);
+                        const bool exact_unscaled = (sum_out <= cur);
                         std::int64_t sent = 0;
                         for (std::size_t d = 0; d < 4u; ++d) {
-                            if (raw_h[d] <= 0 || !nbs[d].gptr) continue;
-                            const std::int64_t amt = (raw_h[d] * cap) / sum_out;
+                            if (raw_h[d] <= 0 || !nb_cells[d]) continue;
+                            const std::int64_t amt = exact_unscaled ? raw_h[d] : ((raw_h[d] * cur) / sum_out);
                             if (amt <= 0) continue;
                             sent += amt;
-                            if (nbs[d].tcc == cc) {
-                                sc.self_delta[nbs[d].tidx][si] += amt;
+                            if (nb_local[d]) {
+                                sc.self_delta[nb_tidx[d]][si] += amt;
                             } else {
                                 sc.external_spills.push_back(
-                                    GasBoundarySpill{nbs[d].tcc, nbs[d].tidx, static_cast<std::uint8_t>(s), amt});
+                                    GasBoundarySpill{gnb.tcc[d], nb_tidx[d], static_cast<std::uint8_t>(si), amt});
                             }
                         }
                         if (raw_v > 0 && vy != y) {
-                            const std::int64_t vamt = (raw_v * cap) / sum_out;
+                            const std::int64_t vamt = exact_unscaled ? raw_v : ((raw_v * cur) / sum_out);
                             if (vamt > 0) {
                                 sent += vamt;
-                                sc.self_delta[world::SpatialGasGrid::cell_index(x, vy, z)][si] += vamt;
+                                const std::size_t vidx = (dy < 0) ? (ci - kLayerStride) : (ci + kLayerStride);
+                                sc.self_delta[vidx][si] += vamt;
                             }
                         }
                         sc.self_delta[ci][si] -= sent;
@@ -969,7 +1107,7 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
 
     for (std::size_t gi = 0; gi < grids.size(); ++gi) {
         auto& grid = *grids[gi];
-        const auto& sc = scratches[gi];
+        const auto& sc = scratches_ptr[gi];
         for (std::size_t ci = 0; ci < world::SpatialGasGrid::kCellCount; ++ci) {
             for (std::size_t s = 0; s < 8u; ++s) {
                 grid.gas_umol[ci][s] += sc.self_delta[ci][s];
@@ -1252,14 +1390,16 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             const std::int64_t adv_ppm =
                 std::clamp<std::int64_t>((air_vol_mL * 1'000'000LL) / donor_gas_vol_mL, 0LL, 250'000LL);
             if (adv_ppm > 0) {
+                const std::array<std::int64_t, 8> donor_sums =
+                    (g_donor != nullptr) ? sum_grid_layer_all(*g_donor, 1) : std::array<std::int64_t, 8>{};
                 for (std::size_t s = 0; s < 8u; ++s) {
-                    const std::int64_t avail = (g_donor != nullptr) ? sum_grid_layer_umol(*g_donor, 1, s)
-                                                                    : std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
+                    const std::int64_t avail =
+                        (g_donor != nullptr) ? donor_sums[s] : std::max<std::int64_t>(0LL, donor.gas_umol[1][s]);
                     const std::int64_t adv_umol = (avail * adv_ppm) / 1'000'000LL;
                     if (adv_umol <= 0) continue;
                     std::int64_t moved = 0;
                     if (g_donor != nullptr) {
-                        moved = -add_umol_to_grid_layer(*g_donor, 1, s, -adv_umol);
+                        moved = -add_umol_to_grid_layer(*g_donor, 1, s, -adv_umol, avail);
                     } else {
                         moved = std::min<std::int64_t>(donor.gas_umol[1][s], adv_umol);
                         donor.gas_umol[1][s] -= moved;
@@ -1299,19 +1439,19 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
             const std::int64_t re_ratio_q16 = std::min<std::int64_t>((reynolds * 65536LL) / 2'300LL, 65536LL * 256LL);
             const std::int64_t shear_q16 = math::sqrt_q16(re_ratio_q16);
             auto mix_chamber = [&](world::HydroChamberNode& ch, world::SpatialGasGrid* cg) {
-                auto zone_molar_centi = [&](int z) noexcept -> std::int64_t {
+                const std::array<std::int64_t, 8> s0 = (cg != nullptr) ? sum_grid_layer_all(*cg, 0) : ch.gas_umol[0];
+                const std::array<std::int64_t, 8> s2 = (cg != nullptr) ? sum_grid_layer_all(*cg, 2) : ch.gas_umol[2];
+                auto zone_molar_centi = [](const std::array<std::int64_t, 8>& vals) noexcept -> std::int64_t {
                     std::int64_t tot = 0, weighted = 0;
                     for (std::size_t s = 0; s < 8u; ++s) {
-                        const std::int64_t m =
-                            (cg != nullptr) ? sum_grid_layer_umol(*cg, z, s)
-                                            : std::max<std::int64_t>(0LL, ch.gas_umol[static_cast<std::size_t>(z)][s]);
+                        const std::int64_t m = std::max<std::int64_t>(0LL, vals[s]);
                         tot += m;
                         weighted += m * kMolarMassCenti[s];
                     }
                     return (tot > 0) ? (weighted / tot) : 2897LL;
                 };
-                const std::int64_t m0 = zone_molar_centi(0);
-                const std::int64_t m2 = zone_molar_centi(2);
+                const std::int64_t m0 = zone_molar_centi(s0);
+                const std::int64_t m2 = zone_molar_centi(s2);
                 const std::int64_t delta_m = std::max<std::int64_t>(0LL, m0 - m2); // Positive when stably stratified
                 const std::int64_t h_m = std::clamp<std::int64_t>((ch.ceil_y_mm - ch.floor_y_mm) / 1000LL, 2LL, 40LL);
                 const std::int64_t v2_scaled = std::max<std::int64_t>(100LL, (v_air_mm_s * v_air_mm_s) / 1000LL);
@@ -1324,10 +1464,11 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                 const std::int64_t mix_bp = std::clamp<std::int64_t>(
                     (eff_shear_q16 * static_cast<std::int64_t>(dt_ms)) / 120'000LL, 0LL, 500LL);
                 if (mix_bp <= 0) return;
+                const std::array<std::int64_t, 8> s1 = (cg != nullptr) ? sum_grid_layer_all(*cg, 1) : ch.gas_umol[1];
                 for (std::size_t s = 0; s < 8u; ++s) {
-                    const std::int64_t g0 = (cg != nullptr) ? sum_grid_layer_umol(*cg, 0, s) : ch.gas_umol[0][s];
-                    const std::int64_t g1 = (cg != nullptr) ? sum_grid_layer_umol(*cg, 1, s) : ch.gas_umol[1][s];
-                    const std::int64_t g2 = (cg != nullptr) ? sum_grid_layer_umol(*cg, 2, s) : ch.gas_umol[2][s];
+                    const std::int64_t g0 = s0[s];
+                    const std::int64_t g1 = s1[s];
+                    const std::int64_t g2 = s2[s];
                     const std::int64_t avg = (g0 + g1 + g2) / 3LL;
                     std::int64_t d0 = ((avg - g0) * mix_bp) / 10000LL;
                     std::int64_t d2 = ((avg - g2) * mix_bp) / 10000LL;
@@ -1343,9 +1484,9 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
                         }
                     }
                     if (cg != nullptr) {
-                        const std::int64_t applied0 = add_umol_to_grid_layer(*cg, 0, s, d0);
-                        const std::int64_t applied2 = add_umol_to_grid_layer(*cg, 2, s, d2);
-                        (void)add_umol_to_grid_layer(*cg, 1, s, -(applied0 + applied2));
+                        const std::int64_t applied0 = add_umol_to_grid_layer(*cg, 0, s, d0, g0);
+                        const std::int64_t applied2 = add_umol_to_grid_layer(*cg, 2, s, d2, g2);
+                        (void)add_umol_to_grid_layer(*cg, 1, s, -(applied0 + applied2), g1);
                     } else {
                         ch.gas_umol[0][s] += d0;
                         ch.gas_umol[2][s] += d2;

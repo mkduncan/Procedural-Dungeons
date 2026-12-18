@@ -1,7 +1,9 @@
 #include "islwe/world/flux_ledger.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
+#include <utility>
 
 namespace islwe::tx {
 
@@ -68,28 +70,35 @@ Result<std::vector<std::uint8_t>> serialize_upgx_batch(std::span<const FluxRecei
         }
     }
 
+    const std::size_t payload_size = 8u + receipts.size() * kFluxReceiptWireBytes;
     const std::uint64_t receipt_count = static_cast<std::uint64_t>(receipts.size());
-    std::vector<std::uint8_t> payload;
-    payload.reserve(8u + receipts.size() * kFluxReceiptWireBytes);
-    append_u64_le(payload, receipt_count);
+    const std::uint64_t payload_bytes = static_cast<std::uint64_t>(payload_size);
+
+    std::vector<std::uint8_t> out(kUpgxHeaderBytes + payload_size);
+    std::uint8_t* const hdr = out.data();
+    std::uint8_t* const pay = hdr + kUpgxHeaderBytes;
+    encode_u64_le(pay, receipt_count);
+    std::uint8_t* dst = pay + 8u;
     for (const auto& r : receipts) {
-        const auto wire = serialize_flux_receipt(r);
-        payload.insert(payload.end(), wire.begin(), wire.end());
+        encode_stable_id_le(dst + 0u, r.transaction_id);
+        encode_stable_id_le(dst + 16u, r.interface_id);
+        encode_stable_id_le(dst + 32u, r.from_owner);
+        encode_stable_id_le(dst + 48u, r.to_owner);
+        encode_i64_le(dst + 64u, r.tick);
+        encode_u16_le(dst + 72u, static_cast<std::uint16_t>(r.quantity));
+        encode_u32_le(dst + 74u, r.subtype_id);
+        encode_i64_le(dst + 78u, r.amount);
+        dst += kFluxReceiptWireBytes;
     }
 
-    const std::uint64_t payload_bytes = static_cast<std::uint64_t>(payload.size());
-    const Blake3Hash payload_hash = blake3_hash(payload);
-
-    std::vector<std::uint8_t> out;
-    out.reserve(kUpgxHeaderBytes + payload.size());
-    append_u32_le(out, kUpgxMagic);
-    append_u16_le(out, kUpgxMajor);
-    append_u16_le(out, kUpgxMinor);
-    append_u32_le(out, kUpgxKindReceiptBatch);
-    append_u32_le(out, 0u); // flags MUST be 0
-    append_u64_le(out, payload_bytes);
-    out.insert(out.end(), payload_hash.begin(), payload_hash.end());
-    out.insert(out.end(), payload.begin(), payload.end());
+    const Blake3Hash payload_hash = blake3_hash(std::span<const std::uint8_t>(pay, payload_size));
+    encode_u32_le(hdr + 0x00u, kUpgxMagic);
+    encode_u16_le(hdr + 0x04u, kUpgxMajor);
+    encode_u16_le(hdr + 0x06u, kUpgxMinor);
+    encode_u32_le(hdr + 0x08u, kUpgxKindReceiptBatch);
+    encode_u32_le(hdr + 0x0Cu, 0u); // flags MUST be 0
+    encode_u64_le(hdr + 0x10u, payload_bytes);
+    std::copy_n(payload_hash.data(), payload_hash.size(), hdr + 0x18u);
     return out;
 }
 
@@ -194,35 +203,116 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             Error{FailureKind::StaleSnapshot, "E_GATE_STALE_REV", "Stale expected_revision rejected without mutation"});
     }
 
-    std::map<BalanceKey, std::int64_t> staged_balances;
-    auto read_staged = [&](const BalanceKey& k) -> std::int64_t {
-        if (auto it = staged_balances.find(k); it != staged_balances.end()) return it->second;
-        if (auto it = balances_.find(k); it != balances_.end()) return it->second;
-        return 0LL;
-    };
+    if (receipts.empty()) {
+        ++revision_;
+        return {};
+    }
 
-    std::set<StableId> batch_tx_ids;
-    std::map<StockGroupKey, WideInt128> ext_sources;
-    std::map<StockGroupKey, WideInt128> ext_sinks;
-    std::set<StockGroupKey> touched_groups;
-
-    for (const auto& r : receipts) {
+    // Validate receipt fields & detect duplicates (against committed_tx_ids_ and within batch) without tree/heap
+    // allocs.
+    constexpr std::size_t kFlatCap = 128u;
+    const bool use_flat = receipts.size() <= kFlatCap;
+    std::array<StableId, kFlatCap> flat_tx_buf;
+    std::vector<StableId> heap_tx_buf;
+    StableId* tx_ptr = flat_tx_buf.data();
+    if (!use_flat) {
+        heap_tx_buf.resize(receipts.size());
+        tx_ptr = heap_tx_buf.data();
+    }
+    const std::size_t n_receipts = receipts.size();
+    for (std::size_t i = 0; i < n_receipts; ++i) {
+        const auto& r = receipts[i];
         if (r.transaction_id.is_null() || !is_valid_conserved_quantity(r.quantity) || r.amount < 0LL ||
             (r.from_owner.is_null() && r.to_owner.is_null())) {
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_BAD_RECEIPT", "Invalid FluxReceipt fields"});
         }
-        if (committed_tx_ids_.contains(r.transaction_id) || !batch_tx_ids.insert(r.transaction_id).second) {
+        if (committed_tx_ids_.contains(r.transaction_id)) {
             return std::unexpected(
                 Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
         }
+        tx_ptr[i] = r.transaction_id;
+    }
+    std::sort(tx_ptr, tx_ptr + n_receipts);
+    if (std::adjacent_find(tx_ptr, tx_ptr + n_receipts) != tx_ptr + n_receipts) {
+        return std::unexpected(
+            Error{FailureKind::InputValidation, "E_GATE_DUP_TX", "Duplicate FluxReceipt transaction_id"});
+    }
 
+    struct GroupBalanceDelta {
+        StockGroupKey key{};
+        WideInt128 ext_source{};
+        WideInt128 ext_sink{};
+        WideInt128 net_delta{};
+    };
+    struct StagedEntry {
+        BalanceKey key{};
+        std::map<BalanceKey, std::int64_t>::iterator it;
+        std::int64_t init_val{0};
+        std::int64_t cur_val{0};
+    };
+
+    std::array<StagedEntry, kFlatCap * 2u> flat_staged;
+    std::size_t flat_staged_n = 0u;
+    std::array<GroupBalanceDelta, kFlatCap> flat_groups;
+    std::size_t flat_groups_n = 0u;
+    std::map<BalanceKey, std::pair<std::int64_t, std::int64_t>> map_staged;
+    std::map<StockGroupKey, std::array<WideInt128, 3>> map_groups;
+
+    auto get_staged = [&](const BalanceKey& k) -> std::int64_t& {
+        if (use_flat) {
+            for (std::size_t i = 0; i < flat_staged_n; ++i) {
+                if (flat_staged[i].key == k) return flat_staged[i].cur_val;
+            }
+            const auto it = balances_.find(k);
+            const std::int64_t init_v = (it != balances_.end()) ? it->second : 0LL;
+            flat_staged[flat_staged_n] = StagedEntry{k, it, init_v, init_v};
+            return flat_staged[flat_staged_n++].cur_val;
+        }
+        auto [it, inserted] = map_staged.emplace(k, std::pair<std::int64_t, std::int64_t>{0LL, 0LL});
+        if (inserted) {
+            const auto bit = balances_.find(k);
+            const std::int64_t init_v = (bit != balances_.end()) ? bit->second : 0LL;
+            it->second = {init_v, init_v};
+        }
+        return it->second.second;
+    };
+
+    auto add_ext = [&](const StockGroupKey& grp, WideInt128 amt, bool is_source) {
+        if (use_flat) {
+            for (std::size_t i = 0; i < flat_groups_n; ++i) {
+                auto& g = flat_groups[i];
+                if (g.key.quantity == grp.quantity && g.key.subtype_id == grp.subtype_id) {
+                    if (is_source) {
+                        g.ext_source = wide_add(g.ext_source, amt);
+                    } else {
+                        g.ext_sink = wide_add(g.ext_sink, amt);
+                    }
+                    return;
+                }
+            }
+            GroupBalanceDelta g{grp, {}, {}, {}};
+            if (is_source) {
+                g.ext_source = amt;
+            } else {
+                g.ext_sink = amt;
+            }
+            flat_groups[flat_groups_n++] = g;
+            return;
+        }
+        auto& arr = map_groups[grp];
+        if (is_source) {
+            arr[0] = wide_add(arr[0], amt);
+        } else {
+            arr[1] = wide_add(arr[1], amt);
+        }
+    };
+
+    for (const auto& r : receipts) {
         const StockGroupKey grp{r.quantity, r.subtype_id};
-        touched_groups.insert(grp);
-
         if (!r.from_owner.is_null()) {
             const BalanceKey fk{r.from_owner, r.quantity, r.subtype_id};
-            const std::int64_t cur = read_staged(fk);
+            std::int64_t& cur = get_staged(fk);
             if (cur < r.amount) {
                 return std::unexpected(Error{FailureKind::UnsatisfiableConstraint, "E_GATE_NEG_BAL",
                                              "Donor balance insufficient for FluxReceipt debit"});
@@ -231,54 +321,81 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
             if (!checked_sub_i64(cur, r.amount, &next) || next < 0LL) {
                 return std::unexpected(Error{FailureKind::Overflow, "E_GATE_SUB_OVERFLOW", "Donor balance underflow"});
             }
-            staged_balances[fk] = next;
+            cur = next;
         } else {
-            ext_sources[grp] = wide_add(ext_sources[grp], wide_from_i64(r.amount));
+            add_ext(grp, wide_from_i64(r.amount), true);
         }
 
         if (!r.to_owner.is_null()) {
             const BalanceKey tk{r.to_owner, r.quantity, r.subtype_id};
-            const std::int64_t cur = read_staged(tk);
+            std::int64_t& cur = get_staged(tk);
             std::int64_t next = 0LL;
             if (!checked_add_i64(cur, r.amount, &next)) {
                 return std::unexpected(
                     Error{FailureKind::Overflow, "E_GATE_ADD_OVERFLOW", "Recipient balance overflow"});
             }
-            staged_balances[tk] = next;
+            cur = next;
         } else {
-            ext_sinks[grp] = wide_add(ext_sinks[grp], wide_from_i64(r.amount));
+            add_ext(grp, wide_from_i64(r.amount), false);
         }
     }
 
-    // 128-bit exact conservation verification per touched (ConservedQuantity, subtype_id)
-    for (const auto& grp : touched_groups) {
-        WideInt128 init_sum{};
-        WideInt128 final_sum{};
-        for (const auto& [k, init_val] : balances_) {
-            if (k.quantity == grp.quantity && k.subtype_id == grp.subtype_id) {
-                init_sum = wide_add(init_sum, wide_from_i64(init_val));
-                const auto sit = staged_balances.find(k);
-                const std::int64_t fin_val = (sit != staged_balances.end()) ? sit->second : init_val;
-                final_sum = wide_add(final_sum, wide_from_i64(fin_val));
+    // 128-bit exact conservation verification per touched (ConservedQuantity, subtype_id):
+    // sum(fin_val - init_val) over all modified keys == ext_sources - ext_sinks (untouched keys contribute 0).
+    if (use_flat) {
+        for (std::size_t i = 0; i < flat_staged_n; ++i) {
+            const auto& e = flat_staged[i];
+            const WideInt128 delta = wide_sub(wide_from_i64(e.cur_val), wide_from_i64(e.init_val));
+            bool found = false;
+            for (std::size_t gi = 0; gi < flat_groups_n; ++gi) {
+                auto& g = flat_groups[gi];
+                if (g.key.quantity == e.key.quantity && g.key.subtype_id == e.key.subtype_id) {
+                    g.net_delta = wide_add(g.net_delta, delta);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                flat_groups[flat_groups_n++] =
+                    GroupBalanceDelta{StockGroupKey{e.key.quantity, e.key.subtype_id}, {}, {}, delta};
             }
         }
-        for (const auto& [k, fin_val] : staged_balances) {
-            if (k.quantity == grp.quantity && k.subtype_id == grp.subtype_id && !balances_.contains(k)) {
-                final_sum = wide_add(final_sum, wide_from_i64(fin_val));
+        for (std::size_t gi = 0; gi < flat_groups_n; ++gi) {
+            const auto& g = flat_groups[gi];
+            const WideInt128 expected_delta = wide_sub(g.ext_source, g.ext_sink);
+            if (!wide_is_zero(wide_sub(expected_delta, g.net_delta))) {
+                return std::unexpected(Error{FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
+                                             "128-bit zero-sum conservation check failed"});
             }
         }
-        const WideInt128 expected = wide_sub(wide_add(init_sum, ext_sources[grp]), ext_sinks[grp]);
-        const WideInt128 diff = wide_sub(expected, final_sum);
-        if (!wide_is_zero(diff)) {
-            return std::unexpected(Error{FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
-                                         "128-bit zero-sum conservation check failed"});
+        for (std::size_t i = 0; i < flat_staged_n; ++i) {
+            const auto& e = flat_staged[i];
+            if (e.it != balances_.end()) {
+                e.it->second = e.cur_val;
+            } else {
+                balances_.emplace(e.key, e.cur_val);
+            }
+        }
+    } else {
+        for (const auto& [k, vals] : map_staged) {
+            auto& arr = map_groups[StockGroupKey{k.quantity, k.subtype_id}];
+            arr[2] = wide_add(arr[2], wide_sub(wide_from_i64(vals.second), wide_from_i64(vals.first)));
+        }
+        for (const auto& [grp, arr] : map_groups) {
+            (void)grp;
+            if (!wide_is_zero(wide_sub(wide_sub(arr[0], arr[1]), arr[2]))) {
+                return std::unexpected(Error{FailureKind::InternalInvariant, "E_GATE_CONSERVATION",
+                                             "128-bit zero-sum conservation check failed"});
+            }
+        }
+        for (const auto& [k, vals] : map_staged) {
+            balances_[k] = vals.second;
         }
     }
-
-    for (const auto& [k, val] : staged_balances) {
-        balances_[k] = val;
+    committed_tx_ids_.reserve_for(committed_tx_ids_.count + n_receipts);
+    for (std::size_t i = 0; i < n_receipts; ++i) {
+        committed_tx_ids_.insert_unchecked(tx_ptr[i]);
     }
-    committed_tx_ids_.insert(batch_tx_ids.begin(), batch_tx_ids.end());
     ledger_.insert(ledger_.end(), receipts.begin(), receipts.end());
     ++revision_;
     return {};
@@ -286,8 +403,9 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
 
 void ConservationGate::restore_committed_ledger(std::vector<FluxReceipt> receipts, std::uint64_t rev) {
     committed_tx_ids_.clear();
+    committed_tx_ids_.reserve_for(receipts.size());
     for (const auto& r : receipts) {
-        if (!r.transaction_id.is_null()) committed_tx_ids_.insert(r.transaction_id);
+        if (!r.transaction_id.is_null()) committed_tx_ids_.insert_unchecked(r.transaction_id);
     }
     ledger_ = std::move(receipts);
     revision_ = rev;

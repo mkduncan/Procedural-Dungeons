@@ -27,66 +27,72 @@ inline constexpr std::uint32_t kFlagDeriveKeyMaterial = 64u;
 inline constexpr std::size_t kBlockLen = 64;
 inline constexpr std::size_t kChunkLen = 1024;
 
-inline constexpr std::array<std::size_t, 16> kMsgPerm = {2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8};
-
-inline void g_round(std::array<std::uint32_t, 16>& v, std::size_t a, std::size_t b, std::size_t c, std::size_t d,
-                    std::uint32_t mx, std::uint32_t my) noexcept {
-    v[a] = v[a] + v[b] + mx;
-    v[d] = std::rotr(v[d] ^ v[a], 16);
-    v[c] = v[c] + v[d];
-    v[b] = std::rotr(v[b] ^ v[c], 12);
-    v[a] = v[a] + v[b] + my;
-    v[d] = std::rotr(v[d] ^ v[a], 8);
-    v[c] = v[c] + v[d];
-    v[b] = std::rotr(v[b] ^ v[c], 7);
+inline void g_scalar(std::uint32_t& a, std::uint32_t& b, std::uint32_t& c, std::uint32_t& d, std::uint32_t mx,
+                     std::uint32_t my) noexcept {
+    a = a + b + mx;
+    d = std::rotr(d ^ a, 16);
+    c = c + d;
+    b = std::rotr(b ^ c, 12);
+    a = a + b + my;
+    d = std::rotr(d ^ a, 8);
+    c = c + d;
+    b = std::rotr(b ^ c, 7);
 }
 
-std::array<std::uint32_t, 8> compress(const std::array<std::uint32_t, 8>& cv,
-                                      const std::array<std::uint32_t, 16>& block_words, std::uint64_t counter,
-                                      std::uint32_t block_len, std::uint32_t flags) noexcept {
-    std::array<std::uint32_t, 16> v = {cv[0],
-                                       cv[1],
-                                       cv[2],
-                                       cv[3],
-                                       cv[4],
-                                       cv[5],
-                                       cv[6],
-                                       cv[7],
-                                       kBlake3IV[0],
-                                       kBlake3IV[1],
-                                       kBlake3IV[2],
-                                       kBlake3IV[3],
-                                       static_cast<std::uint32_t>(counter),
-                                       static_cast<std::uint32_t>(counter >> 32),
-                                       block_len,
-                                       flags};
+#define ISLWE_B3_ROUND(s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15)                           \
+    do {                                                                                                               \
+        g_scalar(v0, v4, v8, v12, m[s0], m[s1]);                                                                       \
+        g_scalar(v1, v5, v9, v13, m[s2], m[s3]);                                                                       \
+        g_scalar(v2, v6, v10, v14, m[s4], m[s5]);                                                                      \
+        g_scalar(v3, v7, v11, v15, m[s6], m[s7]);                                                                      \
+        g_scalar(v0, v5, v10, v15, m[s8], m[s9]);                                                                      \
+        g_scalar(v1, v6, v11, v12, m[s10], m[s11]);                                                                    \
+        g_scalar(v2, v7, v8, v13, m[s12], m[s13]);                                                                     \
+        g_scalar(v3, v4, v9, v14, m[s14], m[s15]);                                                                     \
+    } while (false)
 
-    std::array<std::uint32_t, 16> m = block_words;
-    for (int r = 0; r < 7; ++r) {
-        g_round(v, 0, 4, 8, 12, m[0], m[1]);
-        g_round(v, 1, 5, 9, 13, m[2], m[3]);
-        g_round(v, 2, 6, 10, 14, m[4], m[5]);
-        g_round(v, 3, 7, 11, 15, m[6], m[7]);
+inline std::array<std::uint32_t, 8> compress(const std::array<std::uint32_t, 8>& cv,
+                                             const std::array<std::uint32_t, 16>& m, std::uint64_t counter,
+                                             std::uint32_t block_len, std::uint32_t flags) noexcept {
+    std::uint32_t v0 = cv[0];
+    std::uint32_t v1 = cv[1];
+    std::uint32_t v2 = cv[2];
+    std::uint32_t v3 = cv[3];
+    std::uint32_t v4 = cv[4];
+    std::uint32_t v5 = cv[5];
+    std::uint32_t v6 = cv[6];
+    std::uint32_t v7 = cv[7];
+    std::uint32_t v8 = kBlake3IV[0];
+    std::uint32_t v9 = kBlake3IV[1];
+    std::uint32_t v10 = kBlake3IV[2];
+    std::uint32_t v11 = kBlake3IV[3];
+    std::uint32_t v12 = static_cast<std::uint32_t>(counter);
+    std::uint32_t v13 = static_cast<std::uint32_t>(counter >> 32);
+    std::uint32_t v14 = block_len;
+    std::uint32_t v15 = flags;
 
-        g_round(v, 0, 5, 10, 15, m[8], m[9]);
-        g_round(v, 1, 6, 11, 12, m[10], m[11]);
-        g_round(v, 2, 7, 8, 13, m[12], m[13]);
-        g_round(v, 3, 4, 9, 14, m[14], m[15]);
+    ISLWE_B3_ROUND(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    ISLWE_B3_ROUND(2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8);
+    ISLWE_B3_ROUND(3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1);
+    ISLWE_B3_ROUND(10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6);
+    ISLWE_B3_ROUND(12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4);
+    ISLWE_B3_ROUND(9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7);
+    ISLWE_B3_ROUND(11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13);
 
-        if (r < 6) {
-            std::array<std::uint32_t, 16> m_next{};
-            for (std::size_t i = 0; i < 16; ++i) {
-                m_next[i] = m[kMsgPerm[i]];
-            }
-            m = m_next;
+    return {v0 ^ v8, v1 ^ v9, v2 ^ v10, v3 ^ v11, v4 ^ v12, v5 ^ v13, v6 ^ v14, v7 ^ v15};
+}
+#undef ISLWE_B3_ROUND
+
+inline std::array<std::uint32_t, 16> words_from_full_block(const std::uint8_t* ptr) noexcept {
+    std::array<std::uint32_t, 16> words{};
+    if constexpr (std::endian::native == std::endian::little) {
+        std::memcpy(words.data(), ptr, kBlockLen);
+    } else {
+        for (std::size_t i = 0; i < 16u; ++i) {
+            words[i] = decode_u32_le(ptr + i * 4u);
         }
     }
-
-    std::array<std::uint32_t, 8> out{};
-    for (std::size_t i = 0; i < 8; ++i) {
-        out[i] = v[i] ^ v[i + 8];
-    }
-    return out;
+    return words;
 }
 
 std::array<std::uint32_t, 16> words_from_padded_block(std::span<const std::uint8_t> block) noexcept {
@@ -116,7 +122,8 @@ std::array<std::uint32_t, 8> hash_chunk(const std::array<std::uint32_t, 8>& key_
     for (std::size_t b = 0; b < num_blocks; ++b) {
         const std::size_t off = b * kBlockLen;
         const std::size_t len = std::min<std::size_t>(kBlockLen, chunk.size() - off);
-        const auto words = words_from_padded_block(chunk.subspan(off, len));
+        const auto words = (len == kBlockLen) ? words_from_full_block(chunk.data() + off)
+                                              : words_from_padded_block(chunk.subspan(off, len));
         std::uint32_t fl = base_flags;
         if (b == 0) fl |= kFlagChunkStart;
         if (b + 1 == num_blocks) {

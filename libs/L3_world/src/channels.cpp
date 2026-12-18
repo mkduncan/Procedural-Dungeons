@@ -1,6 +1,7 @@
 #include "islwe/world/channels.hpp"
 
 #include <algorithm>
+#include <bit>
 
 namespace islwe::world {
 
@@ -458,7 +459,8 @@ void World::drop_derivable_caches() {
 
 Blake3Hash World::compute_authoritative_hash() const {
     std::vector<std::uint8_t> buf;
-    buf.reserve(4096);
+    buf.reserve(4096u + Hcal.chambers.size() * 320u + Hcal.gas_grids.size() * 49200u +
+                Hcal.surge_grids.size() * 28700u + Theta.events.size() * 128u + E.entities.size() * 256u);
 
     // Omega (uses identity_hash + gameplay_hash, NEVER presentation_hash)
     append_stable_id_le(buf, Omega.world_id);
@@ -540,9 +542,15 @@ Blake3Hash World::compute_authoritative_hash() const {
         append_i32_le(buf, gg.draft_vx_mm_s);
         append_i32_le(buf, gg.draft_vz_mm_s);
         buf.push_back(gg.active ? 1u : 0u);
-        for (const auto& cell : gg.gas_umol) {
-            for (std::int64_t m : cell)
-                append_i64_le(buf, m);
+        static_assert(sizeof(gg.gas_umol) == world::SpatialGasGrid::kCellCount * 8u * sizeof(std::int64_t));
+        if constexpr (std::endian::native == std::endian::little) {
+            const auto* raw = reinterpret_cast<const std::uint8_t*>(gg.gas_umol.data());
+            buf.insert(buf.end(), raw, raw + sizeof(gg.gas_umol));
+        } else {
+            for (const auto& cell : gg.gas_umol) {
+                for (std::int64_t m : cell)
+                    append_i64_le(buf, m);
+            }
         }
     }
 
