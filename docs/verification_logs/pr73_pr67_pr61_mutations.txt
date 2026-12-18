@@ -1,0 +1,35 @@
+# CI-of-Record Targeted Mutation Proof (`MUT-09b`: PR #67 11 Lines + PR #61 Fixes)
+
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50400358280 (`ubuntu-24.04`, GCC 14 Release headless, commit `940db36`, PR #73 head, 2026-12-18, attempt 1)
+- Workflow: `.github/workflows/probe-pr73-pr67-mutations.yml` (temporary; deleted in PR #74)
+- Supersedes prior failed `MUT-09a` run (recorded in `docs/VERIFICATION.md`), which killed 18/21 and surfaced 2 missing guards (`pr67-1.2-R4a-bg-empty-graph` and `pr61-planned-leaves-cap`) plus 1 shadowed fallback (`libs/L8_runtime/src/infinite_world_planning.cpp:2679` from PR #61 `dd5a9fe` is shadowed by line 2696 from `da22b6f` whenever grammar expansion succeeds, so reverting line 2679 alone is not distinguished by live-world tests while line 2696 holds; the live line 2696 `World::S` write is probed as `pr61-world-s-culture-write`).
+- Also replaces the removed unpushed-commit local MSVC log `pr60_dungeon_defect_repro.txt` (deleted in PR #71) with a pushed-commit CI revert proof for PR #61.
+
+```text
+ISLWE Verification Suite: 1104/1104 assertions passed across 360 distinct check sites (0 failures)
+ISLWE Verification Suite: 722/722 assertions passed across 84 distinct check sites (0 failures)
+ISLWE Verification Suite: 121519/121519 assertions passed across 507 distinct check sites (0 failures)
+ISLWE Verification Suite: 118038/118038 assertions passed across 901 distinct check sites (0 failures)
+[pr67-1.4-R6a-readme-zstd] rc=1 | Documentation drift / truthfulness check FAILED:
+[pr67-1.4-R6b-contrib-zstd] rc=1 | Documentation drift / truthfulness check FAILED:
+[pr67-1.4-R6c-changelog-zstd] rc=1 | Documentation drift / truthfulness check FAILED:
+[pr67-2.1-R1a-gnucxx23] rc=1 |   - tools/islwe_tablegen/main.cpp: missing required ISO C++23 flag '-std=c++23' in compile_commands.json
+[pr67-2.1-R4a-unqual-cmath-L6] rc=1 |   - libs/L6_release_support/src/release_support.cpp:153: authoritative code calls sin( (use §3.3 Q16.16 deterministic evaluator)
+[pr67-1.2-R2b-outward-normal] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:5073: sol_n_ok && vid_n_ok && flr_n_ok (1.2-R2b: SurfaceNetVertex normal must point into D > 0 void)
+[pr67-1.2-R3c-smax-graph] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:3570: g3.evaluate_mm(smx, Vec3Mm{10000, 0, 0}) < -5000
+[pr67-1.2-R4a-bg-empty-graph] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:5114: empty_bg_g.evaluate_mm(geometry::SdfGraph::kInvalidNode, Vec3Mm{0, 0, 0}) == geometry::kSdfBackgroundSolidMm && empty_bg_g.evaluate_mm(0u, Vec3Mm{16'384, -32'768, 16'384}) == geometry::kSdfBackgroundSolidMm (1.2-R4a: empty/invalid-root SdfGraph::evaluate_mm must equal kSdfBackgroundSolidMm (-16384 mm))
+[pr67-3.5-R2-contour-lod0] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:2312: seam_nm == 0u && seam_unpaired == 0u (Merged & welded 27-chunk neighborhood failed 2-manifold check across chunk seams: non_manifold=148481 unpaired_seam_interior=4921 per_chunk:[] [cnt=2 (-8383,5871,-30827)->(-6807,5015,-31514)] [cnt=2 (-8383,5871,-30827)->(-8325,6382,-30823)] [cnt=2 (-8383,5871,-30827)->(-6615,6956,-31798)] [cnt=2 (-8383,5871,-30827)->(-9418,6040,-30463)])
+[pr67-3.6-R5-worley-jitter] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_1_crypto_math_config.cpp:1266: oracle_all_ok (3.6-R5: worley3_q16 diverged from 27-neighbor oracle)
+[pr67-3.6-R5-worley-hash] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_1_crypto_math_config.cpp:1266: oracle_all_ok (3.6-R5: worley3_q16 diverged from 27-neighbor oracle)
+[pr61-planned-leaves-cap] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6316: kraft_sum == 32u (10.2-R1: BSP leaves must form a complete binary tree without resize truncation)
+[pr61-wardens-24b-scope-shim] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6263: dp_ward.dungeon_id == expected_ward_id && dp_ward.dungeon_id != legacy_ward_id
+[pr61-guardroom-nonspec-role] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6303: rbit != 0u (Unexpected non-spec DungeonRoomRole)
+[pr61-builder-culture-grammar] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6031: cp_dng && cp_dng->archetype == runtime::ChunkArchetype::AncientDungeon && cp_dng->has_dungeon_plan && cp_dng->has_grammar_expansion && cp_dng->grammar_plan.nodes.size() == 4u && cp_dng->grammar_plan.edges.size() == 3u && cp_dng->grammar_plan.nodes[0].motif.provenance_epoch > 1u && cp_dng->grammar_plan.nodes[0].motif.applied_transform_mask != 0u && cp_dng->grammar_plan.nodes[0].motif.culture == cp_dng->dungeon_plan.builder_culture
+[pr61-world-s-culture-write] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6147: w.S.chunks.at(cc).culture == cp.grammar_plan.nodes[0].motif.culture
+[pr67-1.2-R1c-lookat-forward] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_2_spatial_predicates.cpp:309: std::fabs(id_v[2]) < 1e-6f && std::fabs(id_v[6]) < 1e-6f && std::fabs(id_v[10] - 1.0f) < 1e-6f
+[pr67-3.5-R2-hero-lod-alias] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:4393: hero_rep.ok() && hero_rep.non_manifold_edges == 0u && hero_rep.non_manifold_vertices == 0u && hero_rep.self_intersecting_pairs == 0u && hero_rep.unexpected_leaks == 0u (7.2-R1/7.2-R7: HeroLOD region failed manifold/enclosure check)
+[pr67-1.2-R4a-bg-eval-plans] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:4719: std::fabs(bg_mm - (-16384.0)) < 1e-6 (7.4-R8: Expected empty plans background -16384 mm, got -16000.000000)
+[pr67-1.2-R3c-smax-fn] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:3570: g3.evaluate_mm(smx, Vec3Mm{10000, 0, 0}) < -5000
+[pr67-1.2-R4a-bg-const-static] rc=1 | compile-time kill: /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:5104:55: error: static assertion failed
+OK: all 21/21 targeted reverts killed.
+```

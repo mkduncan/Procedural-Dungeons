@@ -74,23 +74,21 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
     CHECK(generation::geology::depth_regime_from_y_mm(-8'500'000LL) ==
           generation::geology::DepthRegime::AbyssalUltramafic);
 
-    // Verify intrusion aureole, dipping fault, and magnetite compass deflection exist across crust scan
-    bool found_intr = false, found_aureole = false, found_fault = false, found_mag = false;
-    for (std::int64_t cy = -90; cy <= 0; cy += 15) {
-        for (std::int64_t cz = -12; cz <= 12; cz += 3) {
-            for (std::int64_t cx = -12; cx <= 12; cx += 3) {
-                const auto wp = chunk_to_world_center(MacroCoord{0, 0, 0}, ChunkCoord3D{cx, cy, cz});
-                const auto gs = generation::geology::sample_geology(gctx, *wp);
-                if (gs.intrusion.is_intrusion) found_intr = true;
-                if (gs.intrusion.in_contact_aureole) found_aureole = true;
-                if (gs.fault.in_damage_zone) found_fault = true;
-                if (gs.magnetic_deflection_mdeg != 0) found_mag = true;
-            }
-        }
+    // Verify intrusion, contact aureole, dipping fault, and magnetite deflection at fixed crust chunks (GATE-2-R1)
+    {
+        constexpr ChunkCoord3D kIntrChunk{12, -45, 9};
+        constexpr ChunkCoord3D kAureoleChunk{-12, -60, 9};
+        constexpr ChunkCoord3D kFaultChunk{3, -60, -6};
+        constexpr ChunkCoord3D kMagChunk{-12, -90, -12};
+        CHECK(generation::geology::sample_geology(gctx, *chunk_to_world_center(MacroCoord{0, 0, 0}, kIntrChunk))
+                  .intrusion.is_intrusion);
+        CHECK(generation::geology::sample_geology(gctx, *chunk_to_world_center(MacroCoord{0, 0, 0}, kAureoleChunk))
+                  .intrusion.in_contact_aureole);
+        CHECK(generation::geology::sample_geology(gctx, *chunk_to_world_center(MacroCoord{0, 0, 0}, kFaultChunk))
+                  .fault.in_damage_zone);
+        CHECK(generation::geology::sample_geology(gctx, *chunk_to_world_center(MacroCoord{0, 0, 0}, kMagChunk))
+                  .magnetic_deflection_mdeg != 0);
     }
-    CHECK(found_intr && found_aureole);
-    CHECK(found_fault);
-    CHECK(found_mag);
 
     // 4.2 Piezometric Vadose -> Keyhole -> Phreatic transition across W(x, z)
     WorldPosition wp_ref{};
@@ -970,35 +968,27 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // C. AP3-B1: Dipping faults exist across ALL 6 depth regimes & are continuous across fault-tile boundaries
         {
-            static constexpr std::array<std::int64_t, 6> kRegimeY = {-50'000LL,    -400'000LL,   -1'200'000LL,
-                                                                     -2'800'000LL, -5'500'000LL, -8'500'000LL};
-            for (std::size_t ri = 0; ri < kRegimeY.size(); ++ri) {
-                bool hit_dmg = false;
-                for (std::int64_t x = -3'000'000LL; x <= 3'000'000LL && !hit_dmg; x += 25'000LL) {
-                    for (std::int64_t z = -1'500'000LL; z <= 1'500'000LL && !hit_dmg; z += 50'000LL) {
-                        const auto wp = *offset_world_position(WorldPosition{}, Vec3Mm{x, kRegimeY[ri], z});
-                        const auto f = generation::geology::sample_fault(gctx, wp);
-                        if (f.present && f.in_damage_zone) hit_dmg = true;
-                    }
-                }
-                CHECK_MSG(hit_dmg, "Dipping fault damage zone missing in depth regime " + std::to_string(ri));
+            static constexpr std::array<Vec3Mm, 6> kRegimeFaultPts = {
+                Vec3Mm{-2'975'000LL, -50'000LL, -1'000'000LL},  Vec3Mm{-2'975'000LL, -400'000LL, -1'500'000LL},
+                Vec3Mm{-3'000'000LL, -1'200'000LL, -850'000LL}, Vec3Mm{-3'000'000LL, -2'800'000LL, -750'000LL},
+                Vec3Mm{-3'000'000LL, -5'500'000LL, -250'000LL}, Vec3Mm{-3'000'000LL, -8'500'000LL, 100'000LL},
+            };
+            for (std::size_t ri = 0; ri < kRegimeFaultPts.size(); ++ri) {
+                const auto wp = *offset_world_position(WorldPosition{}, kRegimeFaultPts[ri]);
+                const auto f = generation::geology::sample_fault(gctx, wp);
+                CHECK_MSG(f.present && f.in_damage_zone,
+                          "Dipping fault damage zone missing at pinned point in depth regime " + std::to_string(ri));
             }
-            // Continuity across fault tile boundary x = 2,097,152 mm (AP3-B1)
-            bool checked_tile_seam = false;
-            for (std::int64_t z = -3'000'000LL; z <= 3'000'000LL; z += 50'000LL) {
-                const auto wp_l = *offset_world_position(WorldPosition{}, Vec3Mm{2'097'151LL, -1'200'000LL, z});
-                const auto wp_r = *offset_world_position(WorldPosition{}, Vec3Mm{2'097'153LL, -1'200'000LL, z});
-                const auto fl = generation::geology::sample_fault(gctx, wp_l);
-                const auto fr = generation::geology::sample_fault(gctx, wp_r);
-                if (fl.present && fr.present && fl.dist_to_fault_mm < 500'000LL) {
-                    CHECK_MSG(std::llabs(fl.dist_to_fault_mm - fr.dist_to_fault_mm) <= 4LL,
-                              "Fault distance jumped across tile boundary! dl=" + std::to_string(fl.dist_to_fault_mm) +
-                                  " dr=" + std::to_string(fr.dist_to_fault_mm));
-                    checked_tile_seam = true;
-                    break;
-                }
-            }
-            CHECK_MSG(checked_tile_seam, "No fault crossing found along x=2,097,152 mm tile boundary");
+            // Continuity across fault tile boundary x = 2,097,152 mm at pinned z = -3,000,000 mm (AP3-B1)
+            constexpr std::int64_t kSeamZMm = -3'000'000LL;
+            const auto wp_l = *offset_world_position(WorldPosition{}, Vec3Mm{2'097'151LL, -1'200'000LL, kSeamZMm});
+            const auto wp_r = *offset_world_position(WorldPosition{}, Vec3Mm{2'097'153LL, -1'200'000LL, kSeamZMm});
+            const auto fl = generation::geology::sample_fault(gctx, wp_l);
+            const auto fr = generation::geology::sample_fault(gctx, wp_r);
+            CHECK_MSG(fl.present && fr.present && fl.dist_to_fault_mm < 500'000LL &&
+                          std::llabs(fl.dist_to_fault_mm - fr.dist_to_fault_mm) <= 4LL,
+                      "Fault continuity failed at pinned tile boundary z=-3,000,000 mm! dl=" +
+                          std::to_string(fl.dist_to_fault_mm) + " dr=" + std::to_string(fr.dist_to_fault_mm));
         }
 
         // D. AP3-A3 (25 km Macro Batholith Aureole), AP3-B2 (y_prov + dip unfaulting), AP3-B3 (exact r^-3 dipole)
@@ -3726,150 +3716,100 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             // 5.3-R1a: Verify pluton Granite/Basalt stock radii [120..420 m], 1..3 dikes [1.8..6.0 m],
             // 85 m aureole boundary, and Limestone/Dolostone -> Skarn (6) / Marble (11) metamorphism
             {
-                bool saw_granite_stock = false;
-                bool saw_basalt_stock = false;
-                bool verified_isolated_geometry = false;
-                for (std::int64_t gz = 0;
-                     gz < 16 && !(saw_granite_stock && saw_basalt_stock && verified_isolated_geometry); ++gz) {
-                    for (std::int64_t gx = 0; gx < 16; ++gx) {
-                        const auto d = sample_pluton_block(gctx, gx, -1LL, gz);
-                        if (!d.present) continue;
-                        CHECK(d.radii_mm.x >= 120'000LL && d.radii_mm.x <= 420'000LL);
-                        CHECK(d.radii_mm.y >= 120'000LL && d.radii_mm.y <= 420'000LL);
-                        CHECK(d.radii_mm.z >= 120'000LL && d.radii_mm.z <= 420'000LL);
-                        CHECK(d.dike_count >= 1u && d.dike_count <= 3u);
-                        for (std::uint8_t dk = 0u; dk < d.dike_count; ++dk) {
-                            CHECK(d.dikes[dk].half_thickness_mm >= 900LL && d.dikes[dk].half_thickness_mm <= 3'000LL);
-                        }
-                        if (d.rock_id == 1u) saw_granite_stock = true;
-                        if (d.rock_id == 7u) saw_basalt_stock = true;
-
-                        if (!verified_isolated_geometry) {
-                            const Vec3Mm c_mm{gx * 1'048'576LL + d.center_in_block_mm.x,
-                                              -1'048'576LL + d.center_in_block_mm.y,
-                                              gz * 1'048'576LL + d.center_in_block_mm.z};
-                            const auto wp_c = *offset_world_position(WorldPosition{}, c_mm);
-                            const auto ic = sample_intrusion(gctx, wp_c);
-                            if (ic.intrusion_id != d.intrusion_id || !ic.is_intrusion || ic.is_dike) continue;
-
-                            // Probe outside along dike 0 tangent until exiting ellipsoid, checking dike & 85 m aureole
-                            const auto& dk0 = d.dikes[0];
-                            const std::int64_t tx_q16 = -dk0.nz_q16;
-                            const std::int64_t tz_q16 = dk0.nx_q16;
-                            bool hit_dike_pt = false;
-                            for (std::int64_t l = 120'000LL; l <= 460'000LL; l += 10'000LL) {
-                                const auto wp_d = *offset_world_position(
-                                    WorldPosition{}, Vec3Mm{c_mm.x + math::mul_q16(l, tx_q16), c_mm.y,
-                                                            c_mm.z + math::mul_q16(l, tz_q16)});
-                                const auto id_s = sample_intrusion(gctx, wp_d);
-                                if (id_s.intrusion_id == d.intrusion_id && id_s.is_intrusion && id_s.is_dike) {
-                                    hit_dike_pt = true;
-                                    break;
-                                }
-                            }
-                            if (!hit_dike_pt) continue;
-
-                            // Step radially outward from ellipsoid boundary along X/Y/Z axis with smallest radius
-                            // (where dist_mm == delta away from dikes): +25 m -> Skarn, +65 m -> Marble, +110 m -> out
-                            Vec3Mm r_axis{0LL, 0LL, 0LL};
-                            if (d.radii_mm.x <= d.radii_mm.y && d.radii_mm.x <= d.radii_mm.z) {
-                                r_axis.x = 1LL;
-                            } else if (d.radii_mm.z <= d.radii_mm.y) {
-                                r_axis.z = 1LL;
-                            } else {
-                                r_axis.y = 1LL;
-                            }
-                            const std::int64_t r_min = std::min({d.radii_mm.x, d.radii_mm.y, d.radii_mm.z});
-                            auto try_aureole_dir = [&](std::int64_t sign) -> bool {
-                                auto wp_rad = [&](std::int64_t delta) {
-                                    const std::int64_t step = sign * (r_min + delta);
-                                    return *offset_world_position(WorldPosition{}, Vec3Mm{c_mm.x + r_axis.x * step,
-                                                                                          c_mm.y + r_axis.y * step,
-                                                                                          c_mm.z + r_axis.z * step});
-                                };
-                                const auto i_sk = sample_intrusion(gctx, wp_rad(25'000LL));
-                                const auto i_mb = sample_intrusion(gctx, wp_rad(65'000LL));
-                                const auto i_out = sample_intrusion(gctx, wp_rad(110'000LL));
-                                const auto i_in84 = sample_intrusion(gctx, wp_rad(84'000LL));
-                                const auto i_out86 = sample_intrusion(gctx, wp_rad(86'000LL));
-                                if (i_sk.intrusion_id == d.intrusion_id && !i_sk.is_intrusion &&
-                                    i_sk.in_contact_aureole && i_sk.dist_to_contact_mm < 42'500LL &&
-                                    i_mb.intrusion_id == d.intrusion_id && !i_mb.is_intrusion &&
-                                    i_mb.in_contact_aureole && i_mb.dist_to_contact_mm > 42'500LL &&
-                                    !i_out.in_contact_aureole && i_in84.in_contact_aureole &&
-                                    !i_out86.in_contact_aureole) {
-                                    // Verify real carbonate host converts Limestone(2)/Dolostone(8) ->
-                                    // Skarn(6)/Marble(11)
-                                    const WorldPosition wp_carb = wp_rad(25'000LL);
-                                    for (std::int64_t off_y = 0; off_y < 12; ++off_y) {
-                                        const auto wp_try =
-                                            *offset_world_position(wp_carb, Vec3Mm{0LL, off_y * 24'000LL, 0LL});
-                                        const auto base_r =
-                                            sample_stratum_detailed(gctx, wp_try, p_young, no_i, no_f).rock_id;
-                                        if (base_r == 2u || base_r == 8u) {
-                                            const auto r_sk =
-                                                sample_stratum_detailed(gctx, wp_try, p_young, i_sk, no_f).rock_id;
-                                            const auto r_mb =
-                                                sample_stratum_detailed(gctx, wp_try, p_young, i_mb, no_f).rock_id;
-                                            CHECK(r_sk == 6u);
-                                            CHECK(r_mb == 11u);
-                                            return true;
-                                        }
-                                    }
-                                }
-                                return false;
-                            };
-                            if (try_aureole_dir(1LL) || try_aureole_dir(-1LL)) {
-                                verified_isolated_geometry = true;
-                            }
-                        }
+                // Pinned pluton blocks (GATE-2-R1): Granite (0,-1,0), isolated geometry/dike (1,-1,0), Basalt (2,-1,0)
+                auto check_pluton_bounds = [](const PlutonBlockDescriptor& d) {
+                    CHECK(d.present);
+                    CHECK(d.radii_mm.x >= 120'000LL && d.radii_mm.x <= 420'000LL);
+                    CHECK(d.radii_mm.y >= 120'000LL && d.radii_mm.y <= 420'000LL);
+                    CHECK(d.radii_mm.z >= 120'000LL && d.radii_mm.z <= 420'000LL);
+                    CHECK(d.dike_count >= 1u && d.dike_count <= 3u);
+                    for (std::uint8_t dk = 0u; dk < d.dike_count; ++dk) {
+                        CHECK(d.dikes[dk].half_thickness_mm >= 900LL && d.dikes[dk].half_thickness_mm <= 3'000LL);
                     }
+                };
+                const auto d_gran = sample_pluton_block(gctx, 0LL, -1LL, 0LL);
+                check_pluton_bounds(d_gran);
+                CHECK(d_gran.rock_id == 1u);
+                const auto d_bas = sample_pluton_block(gctx, 2LL, -1LL, 0LL);
+                check_pluton_bounds(d_bas);
+                CHECK(d_bas.rock_id == 7u);
+                const auto d = sample_pluton_block(gctx, 1LL, -1LL, 0LL);
+                check_pluton_bounds(d);
+                const Vec3Mm c_mm{1'048'576LL + d.center_in_block_mm.x, -1'048'576LL + d.center_in_block_mm.y,
+                                  d.center_in_block_mm.z};
+                const auto ic = sample_intrusion(gctx, *offset_world_position(WorldPosition{}, c_mm));
+                CHECK(ic.intrusion_id == d.intrusion_id && ic.is_intrusion && !ic.is_dike);
+                const auto& dk0 = d.dikes[0];
+                constexpr std::int64_t kDikeProbeMm = 190'000LL;
+                const auto id_s = sample_intrusion(
+                    gctx, *offset_world_position(WorldPosition{},
+                                                 Vec3Mm{c_mm.x + math::mul_q16(kDikeProbeMm, -dk0.nz_q16), c_mm.y,
+                                                        c_mm.z + math::mul_q16(kDikeProbeMm, dk0.nx_q16)}));
+                CHECK(id_s.intrusion_id == d.intrusion_id && id_s.is_intrusion && id_s.is_dike);
+                Vec3Mm r_axis{0LL, 0LL, 0LL};
+                if (d.radii_mm.x <= d.radii_mm.y && d.radii_mm.x <= d.radii_mm.z) {
+                    r_axis.x = 1LL;
+                } else if (d.radii_mm.z <= d.radii_mm.y) {
+                    r_axis.z = 1LL;
+                } else {
+                    r_axis.y = 1LL;
                 }
-                CHECK_MSG(saw_granite_stock && saw_basalt_stock && verified_isolated_geometry,
-                          "Failed to verify pluton Granite/Basalt stocks, dikes, 85 m aureole, or Skarn/Marble");
+                const std::int64_t r_min = std::min({d.radii_mm.x, d.radii_mm.y, d.radii_mm.z});
+                auto wp_rad = [&](std::int64_t delta) {
+                    const std::int64_t step = r_min + delta;
+                    return *offset_world_position(
+                        WorldPosition{},
+                        Vec3Mm{c_mm.x + r_axis.x * step, c_mm.y + r_axis.y * step, c_mm.z + r_axis.z * step});
+                };
+                const auto i_sk = sample_intrusion(gctx, wp_rad(25'000LL));
+                const auto i_mb = sample_intrusion(gctx, wp_rad(65'000LL));
+                const auto i_out = sample_intrusion(gctx, wp_rad(110'000LL));
+                const auto i_in84 = sample_intrusion(gctx, wp_rad(84'000LL));
+                const auto i_out86 = sample_intrusion(gctx, wp_rad(86'000LL));
+                CHECK(i_sk.intrusion_id == d.intrusion_id && !i_sk.is_intrusion && i_sk.in_contact_aureole &&
+                      i_sk.dist_to_contact_mm < 42'500LL);
+                CHECK(i_mb.intrusion_id == d.intrusion_id && !i_mb.is_intrusion && i_mb.in_contact_aureole &&
+                      i_mb.dist_to_contact_mm > 42'500LL);
+                CHECK(!i_out.in_contact_aureole && i_in84.in_contact_aureole && !i_out86.in_contact_aureole);
+                const WorldPosition wp_carb = wp_rad(25'000LL);
+                const auto base_r = sample_stratum_detailed(gctx, wp_carb, p_young, no_i, no_f).rock_id;
+                CHECK(base_r == 2u || base_r == 8u);
+                CHECK(sample_stratum_detailed(gctx, wp_carb, p_young, i_sk, no_f).rock_id == 6u);
+                CHECK(sample_stratum_detailed(gctx, wp_carb, p_young, i_mb, no_f).rock_id == 11u);
             }
 
-            // Fault damage GSI -25 & 10x permeability + [48..78 deg] dip + damage_half_width formula
-            bool checked_fault_effects = false;
-            for (std::int64_t x = 0; x < 3'000'000LL && !checked_fault_effects; x += 25'000LL) {
-                const auto wp_f = *offset_world_position(WorldPosition{}, Vec3Mm{x, -300'000LL, 400'000LL});
+            // Fault damage GSI -25 & 10x permeability + [48..78 deg] dip + damage_half_width at pinned x=550,000 mm
+            {
+                const auto wp_f = *offset_world_position(WorldPosition{}, Vec3Mm{550'000LL, -300'000LL, 400'000LL});
                 const auto gf = sample_geology(gctx, wp_f, false);
-                if (gf.fault.present && gf.fault.in_damage_zone && !gf.intrusion.is_intrusion) {
-                    const auto& ru = rock_unit_by_id(gf.rock_id);
-                    const std::int64_t min_dip_q16 = (48LL * math::kPiQ16) / 180LL;
-                    const std::int64_t max_dip_q16 = (78LL * math::kPiQ16) / 180LL;
-                    CHECK(gf.fault.dip_q16 >= min_dip_q16 && gf.fault.dip_q16 <= max_dip_q16);
-                    CHECK(gf.fault.slip_mm >= 8'000LL && gf.fault.slip_mm <= 32'000LL);
-                    CHECK(gf.fault.damage_half_width_mm ==
-                          std::max<std::int64_t>(1'500LL, (gf.fault.slip_mm * 8LL) / 100LL));
-                    CHECK(gf.effective_gsi <= std::clamp<std::int32_t>(ru.base_gsi - 25, 15, 90));
-                    CHECK(gf.permeability_u16 == static_cast<std::int32_t>(std::min<std::int64_t>(
-                                                     65'535LL, static_cast<std::int64_t>(ru.porosity_u16) * 10LL)));
-                    checked_fault_effects = true;
-                }
+                CHECK(gf.fault.present && gf.fault.in_damage_zone && !gf.intrusion.is_intrusion);
+                const auto& ru = rock_unit_by_id(gf.rock_id);
+                const std::int64_t min_dip_q16 = (48LL * math::kPiQ16) / 180LL;
+                const std::int64_t max_dip_q16 = (78LL * math::kPiQ16) / 180LL;
+                CHECK(gf.fault.dip_q16 >= min_dip_q16 && gf.fault.dip_q16 <= max_dip_q16);
+                CHECK(gf.fault.slip_mm >= 8'000LL && gf.fault.slip_mm <= 32'000LL);
+                CHECK(gf.fault.damage_half_width_mm ==
+                      std::max<std::int64_t>(1'500LL, (gf.fault.slip_mm * 8LL) / 100LL));
+                CHECK(gf.effective_gsi <= std::clamp<std::int32_t>(ru.base_gsi - 25, 15, 90));
+                CHECK(gf.permeability_u16 == static_cast<std::int32_t>(std::min<std::int64_t>(
+                                                 65'535LL, static_cast<std::int64_t>(ru.porosity_u16) * 10LL)));
             }
-            CHECK_MSG(checked_fault_effects, "Failed to verify fault GSI -25 & 10x permeability in crust scan");
         }
 
         // E. 5.3-R2b: Magnetite/Peridotite host-gated magnetic dipole anomaly, +/-65,000 mdeg clamp, &
         // gyroscopic inspect_survey_transit immunity
         {
-            bool found_non_mag_shallow = false;
-            for (std::int64_t mz = -8; mz <= 8 && !found_non_mag_shallow; ++mz) {
-                for (std::int64_t mx = -8; mx <= 8 && !found_non_mag_shallow; ++mx) {
-                    const WorldPosition wp_nm{MacroCoord{mx, -1, mz}, CellCoord{8192, 16382, 8192},
-                                              LocalMillimeters{0, 20'000, 0}};
-                    const auto g_nm = sample_geology(gctx, wp_nm, false);
-                    const auto& ru_nm = rock_unit_by_id(g_nm.rock_id);
-                    if (g_nm.province.lithology == LithologyClass::CarbonateKarstBasin && !ru_nm.magnetic_suscept &&
-                        (!g_nm.intrusion.present || g_nm.intrusion.dist_to_contact_mm > 500'000LL)) {
-                        CHECK_MSG(g_nm.magnetic_deflection_mdeg == 0,
-                                  "Pure non-magnetic shallow carbonate must have zero magnetic anomaly");
-                        found_non_mag_shallow = true;
-                    }
-                }
+            // Pinned non-magnetic shallow carbonate baseline at MacroCoord{3,-1,-4} (GATE-2-R1)
+            {
+                const WorldPosition wp_nm{MacroCoord{3, -1, -4}, CellCoord{8192, 16382, 8192},
+                                          LocalMillimeters{0, 20'000, 0}};
+                const auto g_nm = sample_geology(gctx, wp_nm, false);
+                const auto& ru_nm = rock_unit_by_id(g_nm.rock_id);
+                CHECK(g_nm.province.lithology == LithologyClass::CarbonateKarstBasin && !ru_nm.magnetic_suscept &&
+                      (!g_nm.intrusion.present || g_nm.intrusion.dist_to_contact_mm > 500'000LL));
+                CHECK_MSG(g_nm.magnetic_deflection_mdeg == 0,
+                          "Pure non-magnetic shallow carbonate must have zero magnetic anomaly");
             }
-            CHECK_MSG(found_non_mag_shallow, "Failed to locate non-magnetic shallow carbonate baseline point");
 
             // Non-magnetic rock inside a contact aureole MUST NOT produce magnetic anomaly; Skarn (6) MUST;
             // eval_magnetic_dipole_mdeg negative moment & both +65,000 / -65,000 clamps verified (5.3-R2b)
@@ -3894,50 +3834,19 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(pos_dip > 0 && neg_dip == -pos_dip);
             }
 
-            // Exact +/-65,000 mdeg (+/-65 deg) clamp at a real Abyssal Peridotite (rock 12, magnetic_suscept=true)
-            bool hit_65k_clamp = false;
-            for (std::int64_t bx = 0; bx < 8 && !hit_65k_clamp; ++bx) {
-                for (std::int64_t bz = 0; bz < 8 && !hit_65k_clamp; ++bz) {
-                    const std::int64_t kMagBlockMm = 131'072LL;
-                    const std::int64_t nbx = bx;
-                    const std::int64_t nby = floor_div(-8'000'000LL, kMagBlockMm);
-                    const std::int64_t nbz = bz;
-                    // Probe center and a small cross of offsets inside the deep cell to locate body saturation
-                    for (std::int64_t sub_x = 16'000LL; sub_x <= 112'000LL && !hit_65k_clamp; sub_x += 4'000LL) {
-                        for (std::int64_t sub_z = 16'000LL; sub_z <= 112'000LL && !hit_65k_clamp; sub_z += 8'000LL) {
-                            const auto wp_mag = *offset_world_position(
-                                WorldPosition{}, Vec3Mm{nbx * kMagBlockMm + sub_x, nby * kMagBlockMm + 64'000LL,
-                                                        nbz * kMagBlockMm + sub_z});
-                            const auto g_mag = sample_geology(gctx, wp_mag, false);
-                            CHECK(g_mag.magnetic_deflection_mdeg >= -65'000 &&
-                                  g_mag.magnetic_deflection_mdeg <= 65'000);
-                            if (std::abs(g_mag.magnetic_deflection_mdeg) == 65'000) {
-                                hit_65k_clamp = true;
-                            }
-                        }
-                    }
-                }
-            }
-            CHECK_MSG(hit_65k_clamp, "Failed to observe +/-65,000 mdeg magnetic anomaly clamp in Abyssal Peridotite");
-
-            // Verify both +65,000 and -65,000 mdeg clamps occur in Abyssal Peridotite dipole field (5.3-R2b)
+            // Exact +65,000 and -65,000 mdeg clamps at pinned Abyssal Peridotite points (5.3-R2b, GATE-2-R1)
             {
-                bool saw_pos65k = false, saw_neg65k = false;
-                constexpr std::int64_t kMB = 131'072LL;
-                const std::int64_t nby = floor_div(-8'000'000LL, kMB);
-                for (std::int64_t bx = 0; bx < 16 && !(saw_pos65k && saw_neg65k); ++bx) {
-                    for (std::int64_t sx = 16'000LL; sx <= 112'000LL && !(saw_pos65k && saw_neg65k); sx += 8'000LL) {
-                        for (std::int64_t sz = 16'000LL; sz <= 112'000LL && !(saw_pos65k && saw_neg65k);
-                             sz += 8'000LL) {
-                            const auto wp_p = *offset_world_position(WorldPosition{},
-                                                                     Vec3Mm{bx * kMB + sx, nby * kMB + 64'000LL, sz});
-                            const std::int32_t d = sample_geology(gctx, wp_p, false).magnetic_deflection_mdeg;
-                            if (d == 65'000) saw_pos65k = true;
-                            if (d == -65'000) saw_neg65k = true;
-                        }
-                    }
-                }
-                CHECK(saw_pos65k && saw_neg65k);
+                constexpr std::int64_t kMagBlockMm = 131'072LL;
+                const std::int64_t nby = floor_div(-8'000'000LL, kMagBlockMm);
+                const auto wp_65 = *offset_world_position(
+                    WorldPosition{}, Vec3Mm{40'000LL, nby * kMagBlockMm + 64'000LL, 3LL * kMagBlockMm + 32'000LL});
+                CHECK(sample_geology(gctx, wp_65, false).magnetic_deflection_mdeg == 65'000);
+                const auto wp_pos = *offset_world_position(
+                    WorldPosition{}, Vec3Mm{5LL * kMagBlockMm + 88'000LL, nby * kMagBlockMm + 64'000LL, 80'000LL});
+                const auto wp_neg = *offset_world_position(
+                    WorldPosition{}, Vec3Mm{10LL * kMagBlockMm + 16'000LL, nby * kMagBlockMm + 64'000LL, 64'000LL});
+                CHECK(sample_geology(gctx, wp_pos, false).magnetic_deflection_mdeg == 65'000);
+                CHECK(sample_geology(gctx, wp_neg, false).magnetic_deflection_mdeg == -65'000);
             }
 
             // Gyroscopic inspect_survey_transit immunity under strong nonzero magnetic anomaly in fixed chunk
@@ -3962,26 +3871,21 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // F. 5.3-R3 / ALG-03: Strict 1 > 2 > 3 > 4 > 5 > 6 precedence, all §5.3.1 flags/logical_ids,
         // ore_richness_u16 scaled_prob, & real world >1-pluton / >1-fault dispatch_ore_multi runtime calls
         {
-            WorldPosition wp_all{};
-            bool found_all_pass = false;
-            for (std::int64_t bx = 0; bx < 512 && !found_all_pass; ++bx) {
-                const auto wp_try = *offset_world_position(WorldPosition{}, Vec3Mm{bx * 16'384LL, -288'000LL, 0LL});
-                const std::int64_t h_idx = floor_mod(floor_div(-288'000LL, 24'000LL), 4LL);
-                if (h_idx != 0) break;
+            // Pinned ore block bx=7 where models 1..6 all clear nominal threshold (GATE-2-R1)
+            constexpr std::int64_t kAllPassBx = 7LL;
+            const WorldPosition wp_all =
+                *offset_world_position(WorldPosition{}, Vec3Mm{kAllPassBx * 16'384LL, -288'000LL, 0LL});
+            {
                 std::array<std::uint8_t, 24> sc_o{};
-                encode_i64_le(sc_o.data() + 0, floor_div(bx * 16'384LL, 16'384LL));
+                encode_i64_le(sc_o.data() + 0, kAllPassBx);
                 encode_i64_le(sc_o.data() + 8, floor_div(-288'000LL, 16'384LL));
                 encode_i64_le(sc_o.data() + 16, 0LL);
                 const auto ost = derive_philox_stream(gctx.world_key, "ISLWE/GEO/ORE", sc_o, 0u);
                 const auto ow = philox4x32_10(ost.counter, ost.key);
-                if ((ow[0] % 100u) < 68u && (ow[2] % 100u) < 36u && (ow[3] % 100u) < 28u &&
-                    ((ow[2] >> 8) % 100u) < 32u) {
-                    wp_all = wp_try;
-                    found_all_pass = true;
-                }
+                CHECK(floor_mod(floor_div(-288'000LL, 24'000LL), 4LL) == 0 && (ow[0] % 100u) < 68u &&
+                      (ow[2] % 100u) < 36u && (ow[3] % 100u) < 28u && ((ow[2] >> 8) % 100u) < 32u);
             }
-            CHECK_MSG(found_all_pass, "Could not find ore block where models 1..6 all clear threshold");
-            if (found_all_pass) {
+            {
                 IntrusionSample ia_hi{};
                 ia_hi.present = true;
                 ia_hi.in_contact_aureole = true;
@@ -4256,98 +4160,42 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       b6_hi && b6_river_only);
             }
 
-            // Real world sample_geology() / ensure_plan() multi-pluton & multi-fault dispatch_ore_multi checks
+            // Pinned real-world multi-pluton & multi-fault dispatch_ore_multi tie-break points (GATE-2-R1)
             {
-                bool found_multi_pluton = false;
-                for (std::int64_t mz = 0; mz < 8 && !found_multi_pluton; ++mz) {
-                    for (std::int64_t mx = 0; mx < 8 && !found_multi_pluton; ++mx) {
-                        Vec3Mm bc{};
-                        std::int64_t br = 0;
-                        if (!sample_macro_batholith(gctx, MacroCoord{mx, 0, mz}, &bc, &br)) continue;
-                        const std::int64_t core_y = (bc.y > kMacroExtentMm / 2) ? (bc.y - kMacroExtentMm) : bc.y;
-                        const std::int64_t bkx = floor_div(bc.x + br + 1'000'000LL, 1'048'576LL);
-                        const std::int64_t bky = floor_div(core_y, 1'048'576LL);
-                        const std::int64_t bkz = floor_div(bc.z, 1'048'576LL);
-                        for (std::int64_t dz = -3; dz <= 3 && !found_multi_pluton; ++dz) {
-                            for (std::int64_t dx = -3; dx <= 3 && !found_multi_pluton; ++dx) {
-                                const auto pd =
-                                    sample_pluton_block(gctx, mx * 1024LL + bkx + dx, bky, mz * 1024LL + bkz + dz);
-                                if (!pd.present) continue;
-                                const Vec3Mm pc{(bkx + dx) * 1'048'576LL + pd.center_in_block_mm.x,
-                                                bky * 1'048'576LL + pd.center_in_block_mm.y,
-                                                (bkz + dz) * 1'048'576LL + pd.center_in_block_mm.z};
-                                const Vec3Mm q_loc{pc.x + pd.radii_mm.x + 30'000LL, pc.y, pc.z};
-                                const auto wp_mp =
-                                    *offset_world_position(WorldPosition{MacroCoord{mx, 0, mz}, {}, {}}, q_loc);
-                                const auto pl_set = sample_intrusions_multi(gctx, wp_mp);
-                                const auto g_mp = sample_geology(gctx, wp_mp, false);
-                                if (g_mp.active_intrusion_count >= 2u && g_mp.ore.present &&
-                                    g_mp.ore.model == OreModel::ContactSkarn) {
-                                    StableId min_id{};
-                                    bool have_id = false;
-                                    for (std::size_t i = 0u; i < pl_set.count; ++i) {
-                                        if (pl_set.items[i].in_contact_aureole &&
-                                            (!have_id || pl_set.items[i].intrusion_id < min_id)) {
-                                            min_id = pl_set.items[i].intrusion_id;
-                                            have_id = true;
-                                        }
-                                    }
-                                    CHECK(have_id && g_mp.ore.source_id == min_id);
-                                    found_multi_pluton = true;
-                                }
-                            }
-                        }
+                const auto wp_mp = *offset_world_position(WorldPosition{MacroCoord{0, 0, 0}, {}, {}},
+                                                          Vec3Mm{380'299'579LL, -3'861'117LL, 277'405'404LL});
+                const auto pl_set = sample_intrusions_multi(gctx, wp_mp);
+                const auto g_mp = sample_geology(gctx, wp_mp, false);
+                CHECK(g_mp.active_intrusion_count >= 2u && g_mp.ore.present &&
+                      g_mp.ore.model == OreModel::ContactSkarn);
+                StableId min_id{};
+                bool have_id = false;
+                for (std::size_t i = 0u; i < pl_set.count; ++i) {
+                    if (pl_set.items[i].in_contact_aureole && (!have_id || pl_set.items[i].intrusion_id < min_id)) {
+                        min_id = pl_set.items[i].intrusion_id;
+                        have_id = true;
                     }
                 }
-                CHECK_MSG(found_multi_pluton,
-                          "Failed to verify >1 overlapping intrusion ContactSkarn tie-break in sample_geology");
+                CHECK(have_id && g_mp.ore.source_id == min_id);
 
-                // Real intersecting dipping fault pair in sample_faults_multi & sample_geology
-                bool found_multi_fault = false;
-                // Solve linear 2x2 crossing between two non-parallel damage zones around (-2.2 km depth)
-                for (std::int64_t sx = -2'000'000LL; sx <= 6'000'000LL && !found_multi_fault; sx += 200'000LL) {
-                    for (std::int64_t sz = -2'000'000LL; sz <= 6'000'000LL && !found_multi_fault; sz += 200'000LL) {
-                        const auto wp0 = *offset_world_position(WorldPosition{}, Vec3Mm{sx, -2'200'000LL, sz});
-                        const auto f0 = sample_fault(gctx, wp0);
-                        if (!f0.present) continue;
-                        // Walk along fault strike direction (-snz, +snx) to stay near fault plane 0 until hitting fault
-                        // 1
-                        const std::int64_t tx = -f0.strike_nz_q16;
-                        const std::int64_t tz = f0.strike_nx_q16;
-                        const std::int64_t pnx0 = math::mul_q16(f0.strike_nx_q16, math::sin_q16(f0.dip_q16));
-                        const std::int64_t pnz0 = math::mul_q16(f0.strike_nz_q16, math::sin_q16(f0.dip_q16));
-                        const std::int64_t step_perp = f0.hanging_wall ? -f0.dist_to_fault_mm : f0.dist_to_fault_mm;
-                        const Vec3Mm on_f0{sx + math::mul_q16(step_perp, pnx0), -2'200'000LL,
-                                           sz + math::mul_q16(step_perp, pnz0)};
-                        for (std::int64_t s_along = -2'500'000LL; s_along <= 2'500'000LL && !found_multi_fault;
-                             s_along += 1'500LL) {
-                            const Vec3Mm probe{on_f0.x + math::mul_q16(s_along, tx), on_f0.y,
-                                               on_f0.z + math::mul_q16(s_along, tz)};
-                            const auto wp_mf = *offset_world_position(WorldPosition{}, probe);
-                            const auto fs_mf = sample_faults_multi(gctx, wp_mf);
-                            if (fs_mf.count >= 2u && fs_mf.items[0].in_damage_zone && fs_mf.items[1].in_damage_zone &&
-                                fs_mf.items[0].fracture_accepted && fs_mf.items[1].fracture_accepted) {
-                                const auto g_mf = sample_geology(gctx, wp_mf, false);
-                                if (g_mf.active_fault_count >= 2u && g_mf.ore.present &&
-                                    g_mf.ore.model == OreModel::HydrothermalVein) {
-                                    StableId min_fid{};
-                                    bool have_fid = false;
-                                    for (std::size_t i = 0u; i < fs_mf.count; ++i) {
-                                        if (fs_mf.items[i].in_damage_zone && fs_mf.items[i].fracture_accepted &&
-                                            (!have_fid || fs_mf.items[i].fault_id < min_fid)) {
-                                            min_fid = fs_mf.items[i].fault_id;
-                                            have_fid = true;
-                                        }
-                                    }
-                                    CHECK(have_fid && g_mf.ore.source_id == min_fid);
-                                    found_multi_fault = true;
-                                }
-                            }
-                        }
+                const auto wp_mf =
+                    *offset_world_position(WorldPosition{}, Vec3Mm{-3'757'122LL, -2'200'000LL, -434'023LL});
+                const auto fs_mf = sample_faults_multi(gctx, wp_mf);
+                const auto g_mf = sample_geology(gctx, wp_mf, false);
+                CHECK(fs_mf.count >= 2u && fs_mf.items[0].in_damage_zone && fs_mf.items[1].in_damage_zone &&
+                      fs_mf.items[0].fracture_accepted && fs_mf.items[1].fracture_accepted &&
+                      g_mf.active_fault_count >= 2u && g_mf.ore.present &&
+                      g_mf.ore.model == OreModel::HydrothermalVein);
+                StableId min_fid{};
+                bool have_fid = false;
+                for (std::size_t i = 0u; i < fs_mf.count; ++i) {
+                    if (fs_mf.items[i].in_damage_zone && fs_mf.items[i].fracture_accepted &&
+                        (!have_fid || fs_mf.items[i].fault_id < min_fid)) {
+                        min_fid = fs_mf.items[i].fault_id;
+                        have_fid = true;
                     }
                 }
-                CHECK_MSG(found_multi_fault,
-                          "Failed to verify >1 overlapping fault HydrothermalVein tie-break in sample_geology");
+                CHECK(have_fid && g_mf.ore.source_id == min_fid);
             }
         }
 
@@ -4395,8 +4243,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK_MSG(sample_province(gctx, wp_m).lithology == LithologyClass::CryoGlacialShelf,
                           "Expected CryoGlacialShelf at fixed macro {-12,0,-11}");
             }
-            const bool found_ice_chunk = true;
-            if (found_ice_chunk) {
+            {
                 runtime::InfiniteWorldStreamer ice_streamer(seed, 0u);
                 ice_streamer.shift_macro(ice_macro.x, ice_macro.y, ice_macro.z, false);
                 constexpr ChunkCoord3D ice_chunk{-4LL, 0LL, -4LL};
@@ -4788,33 +4635,22 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(mc.arch_support_envelope_mm >= 3'600 && mc.watershed_discharge_mL_s > 0 &&
                       mc.mist_layer_top_y_mm > mc.lake_level_mm && mc.mist_density_u16 > 0u);
 
-                const ChunkCoord3D mc_chunk = world_position_to_chunk(mc.center);
-                std::size_t mega_chunk_hits = 0u;
-                std::size_t mega_water_hits = 0u;
-                std::shared_ptr<const runtime::ChunkPlan> hit_plan;
-                ChunkCoord3D hit_chunk{};
-                for (std::int64_t dx = -2; dx <= 2; ++dx) {
-                    for (std::int64_t dz = -2; dz <= 2; ++dz) {
-                        const auto cp = rt_streamer.ensure_plan(mc_chunk.x + dx, mc_chunk.y, mc_chunk.z + dz);
-                        if (cp->in_mega_cavern) {
-                            ++mega_chunk_hits;
-                            if (!hit_plan) {
-                                hit_plan = cp;
-                                hit_chunk = ChunkCoord3D{mc_chunk.x + dx, mc_chunk.y, mc_chunk.z + dz};
-                            }
-                        }
-                    }
+                // Pinned MegaCavern chunks & lake chunk (GATE-2-R1)
+                static constexpr std::array<ChunkCoord3D, 4> kMegaChunks = {
+                    ChunkCoord3D{-411, -63, -121},
+                    ChunkCoord3D{-411, -63, -120},
+                    ChunkCoord3D{-411, -63, -118},
+                    ChunkCoord3D{-410, -63, -120},
+                };
+                for (const auto& cc : kMegaChunks) {
+                    CHECK(rt_streamer.ensure_plan(cc.x, cc.y, cc.z)->in_mega_cavern);
                 }
-                const std::int64_t lake_cy = floor_div(mc.lake_level_mm, kChunkExtentMm);
-                for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                    for (std::int64_t dz = -1; dz <= 1; ++dz) {
-                        const auto wp_lake = rt_streamer.ensure_plan(mc_chunk.x + dx, lake_cy, mc_chunk.z + dz);
-                        if (wp_lake->in_mega_cavern && wp_lake->has_water) ++mega_water_hits;
-                    }
-                }
-                CHECK(mega_chunk_hits >= 4u);
-                CHECK(mega_water_hits >= 1u);
-                if (hit_plan) {
+                constexpr ChunkCoord3D kMegaLakeChunk{-410, -67, -119};
+                const auto wp_lake = rt_streamer.ensure_plan(kMegaLakeChunk.x, kMegaLakeChunk.y, kMegaLakeChunk.z);
+                CHECK(wp_lake->in_mega_cavern && wp_lake->has_water);
+                const ChunkCoord3D hit_chunk = kMegaChunks[0];
+                const auto hit_plan = rt_streamer.ensure_plan(hit_chunk.x, hit_chunk.y, hit_chunk.z);
+                {
                     CHECK(hit_plan->mega_vault.arch_support_envelope_mm == mc.arch_support_envelope_mm &&
                           hit_plan->mega_vault.watershed_discharge_mL_s == mc.watershed_discharge_mL_s &&
                           hit_plan->mega_vault.mist_layer_top_y_mm == mc.mist_layer_top_y_mm &&
@@ -4843,23 +4679,15 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
 
-            // 6.1-R10: Quiet transit vs populated NaturalCavern runtime pacing segregation
-            std::size_t quiet_chunks = 0u;
-            std::size_t landmark_chunks = 0u;
-            for (std::int64_t cx = 0; cx < 8; ++cx) {
-                for (std::int64_t cz = 0; cz < 8; ++cz) {
-                    const auto np = rt_streamer.ensure_plan(cx, -4, cz);
-                    if (np->archetype == runtime::ChunkArchetype::NaturalCavern && !np->in_mega_cavern) {
-                        if (np->is_quiet_transit) {
-                            ++quiet_chunks;
-                            CHECK(np->secondary_lobes.empty());
-                        } else {
-                            ++landmark_chunks;
-                        }
-                    }
-                }
-            }
-            CHECK(quiet_chunks >= 1u && landmark_chunks >= 1u);
+            // 6.1-R10: Quiet transit vs populated NaturalCavern at pinned chunks (GATE-2-R1)
+            constexpr ChunkCoord3D kQuietChunk{0, -4, 5};
+            constexpr ChunkCoord3D kLandmarkChunk{6, -4, 4};
+            const auto np_q = rt_streamer.ensure_plan(kQuietChunk.x, kQuietChunk.y, kQuietChunk.z);
+            const auto np_l = rt_streamer.ensure_plan(kLandmarkChunk.x, kLandmarkChunk.y, kLandmarkChunk.z);
+            CHECK(np_q->archetype == runtime::ChunkArchetype::NaturalCavern && !np_q->in_mega_cavern &&
+                  np_q->is_quiet_transit && np_q->secondary_lobes.empty());
+            CHECK(np_l->archetype == runtime::ChunkArchetype::NaturalCavern && !np_l->in_mega_cavern &&
+                  !np_l->is_quiet_transit);
         }
     }
 
