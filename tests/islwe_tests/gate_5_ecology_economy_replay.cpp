@@ -814,22 +814,9 @@ void gate_5_ecology_economy_epistemic_realization() {
             simulation::run_world_genesis(w_qa, 80u);
             runtime::InfiniteWorldStreamer qa_st(s1, 1u, 16u, 320u);
             qa_st.set_attached_world(&w_qa);
-            ChunkCoord3D c_qa_fl{0, -1, 0};
-            bool found_qa_fl = false;
-            for (int r = 0; r <= 6 && !found_qa_fl; ++r) {
-                for (std::int64_t dy = -3; dy <= 1 && !found_qa_fl; ++dy) {
-                    for (std::int64_t dz = -r; dz <= r && !found_qa_fl; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r && !found_qa_fl; ++dx) {
-                            const auto pc = qa_st.ensure_plan(dx, dy, dz);
-                            if (pc && pc->archetype == runtime::ChunkArchetype::FloodedGrotto && pc->has_water) {
-                                c_qa_fl = ChunkCoord3D{dx, dy, dz};
-                                found_qa_fl = true;
-                            }
-                        }
-                    }
-                }
-            }
-            CHECK(found_qa_fl);
+            constexpr ChunkCoord3D c_qa_fl{-1, -3, -1};
+            const auto pc_qa = qa_st.ensure_plan(c_qa_fl.x, c_qa_fl.y, c_qa_fl.z);
+            CHECK(pc_qa && pc_qa->archetype == runtime::ChunkArchetype::FloodedGrotto && pc_qa->has_water);
             float qlx = 16.384f, qly = 12.4f, qlz = 16.384f;
             qa_st.teleport_to_chunk(c_qa_fl.x, c_qa_fl.y, c_qa_fl.z, qlx, qly, qlz, false);
             qa_st.flush_streaming();

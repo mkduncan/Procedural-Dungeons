@@ -3792,29 +3792,23 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK_MSG(hit_65k_clamp, "Failed to observe +/-65,000 mdeg magnetic anomaly clamp in Abyssal Peridotite");
 
-            // Gyroscopic inspect_survey_transit immunity under strong nonzero magnetic anomaly in live streamer
+            // Gyroscopic inspect_survey_transit immunity under strong nonzero magnetic anomaly in fixed chunk
             runtime::InfiniteWorldStreamer mag_st(seed, 0u);
-            bool verified_transit_immunity = false;
-            for (std::int64_t cz = 0; cz < 8 && !verified_transit_immunity; ++cz) {
-                for (std::int64_t cx = 0; cx < 8 && !verified_transit_immunity; ++cx) {
-                    const auto cp_m = mag_st.ensure_plan(cx, -245LL, cz); // AbyssalUltramafic (~-8.0 km)
-                    if (cp_m && std::abs(cp_m->geo.magnetic_deflection_mdeg) >= 5'000) {
-                        float lx = 16.384f, ly = 12.0f, lz = 16.384f;
-                        mag_st.teleport_to_chunk(cx, -245LL, cz, lx, ly, lz, false);
-                        const runtime::FpsControllerState dummy_ctrl{};
-                        const auto env_m = mag_st.sample_local_environment(lx, ly, lz, dummy_ctrl, 1.234f);
-                        CHECK(std::fabs(env_m.compass_dev_deg) >= 5.0f);
-                        const std::string t_str = mag_st.inspect_survey_transit(lx, ly, lz, 1.234f, -0.15f);
-                        const float exp_az_deg = 1.234f * (180.0f / 3.14159265f);
-                        char exp_buf[32];
-                        std::snprintf(exp_buf, sizeof(exp_buf), "Gyro Az %.1f deg", exp_az_deg);
-                        CHECK_MSG(t_str.find(exp_buf) != std::string::npos,
-                                  "inspect_survey_transit must stay immune to compass deviation: " + t_str);
-                        verified_transit_immunity = true;
-                    }
-                }
-            }
-            CHECK_MSG(verified_transit_immunity, "Failed to verify inspect_survey_transit magnetic immunity");
+            constexpr ChunkCoord3D kMagTransitChunk{0, -245, 0}; // AbyssalUltramafic (~-8.0 km)
+            const auto cp_m = mag_st.ensure_plan(kMagTransitChunk.x, kMagTransitChunk.y, kMagTransitChunk.z);
+            CHECK_MSG(cp_m && std::abs(cp_m->geo.magnetic_deflection_mdeg) >= 5'000,
+                      "Expected strong magnetic anomaly (>= 5000 mdeg) at fixed chunk {0,-245,0}");
+            float lx = 16.384f, ly = 12.0f, lz = 16.384f;
+            mag_st.teleport_to_chunk(kMagTransitChunk.x, kMagTransitChunk.y, kMagTransitChunk.z, lx, ly, lz, false);
+            const runtime::FpsControllerState dummy_ctrl{};
+            const auto env_m = mag_st.sample_local_environment(lx, ly, lz, dummy_ctrl, 1.234f);
+            CHECK(std::fabs(env_m.compass_dev_deg) >= 5.0f);
+            const std::string t_str = mag_st.inspect_survey_transit(lx, ly, lz, 1.234f, -0.15f);
+            const float exp_az_deg = 1.234f * (180.0f / 3.14159265f);
+            char exp_buf[32];
+            std::snprintf(exp_buf, sizeof(exp_buf), "Gyro Az %.1f deg", exp_az_deg);
+            CHECK_MSG(t_str.find(exp_buf) != std::string::npos,
+                      "inspect_survey_transit must stay immune to compass deviation: " + t_str);
         }
 
         // F. 5.3-R3 / ALG-03: Strict 1 > 2 > 3 > 4 > 5 > 6 precedence, all §5.3.1 flags/logical_ids,
@@ -4084,38 +4078,26 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK_MSG(ice_slide_mm > 2'500LL,
                       "Expected > 2.5 m mu=0.08 ice glide after releasing input, got " + std::to_string(ice_slide_mm));
 
-            // Runtime CryoGlacialShelf IceCave chunk lookup + mat_id = 12 + player ice sliding
-            bool found_ice_chunk = false;
-            MacroCoord ice_macro{};
-            for (std::int64_t mx = -12; mx <= 12 && !found_ice_chunk; ++mx) {
-                for (std::int64_t mz = -12; mz <= 12 && !found_ice_chunk; ++mz) {
-                    WorldPosition wp_m{};
-                    wp_m.macro = MacroCoord{mx, 0, mz};
-                    wp_m.cell = CellCoord{8192, 0, 8192};
-                    const auto ps_m = sample_province(gctx, wp_m);
-                    if (ps_m.lithology == LithologyClass::CryoGlacialShelf) {
-                        ice_macro = MacroCoord{mx, 0, mz};
-                        found_ice_chunk = true;
-                    }
-                }
+            // Runtime CryoGlacialShelf IceCave fixed chunk + mat_id = 12 + player ice sliding
+            constexpr MacroCoord ice_macro{-12, 0, -11};
+            {
+                WorldPosition wp_m{};
+                wp_m.macro = ice_macro;
+                wp_m.cell = CellCoord{8192, 0, 8192};
+                CHECK_MSG(sample_province(gctx, wp_m).lithology == LithologyClass::CryoGlacialShelf,
+                          "Expected CryoGlacialShelf at fixed macro {-12,0,-11}");
             }
-            CHECK_MSG(found_ice_chunk, "Failed to find CryoGlacialShelf province in 25x25 macro scan");
+            const bool found_ice_chunk = true;
             if (found_ice_chunk) {
                 runtime::InfiniteWorldStreamer ice_streamer(seed, 0u);
                 ice_streamer.shift_macro(ice_macro.x, ice_macro.y, ice_macro.z, false);
-                ChunkCoord3D ice_chunk{4LL, 0LL, 4LL};
-                bool found_dry_ice_chunk = false;
-                for (std::int64_t cz_i = -4LL; cz_i <= 4LL && !found_dry_ice_chunk; ++cz_i) {
-                    for (std::int64_t cx_i = -4LL; cx_i <= 4LL && !found_dry_ice_chunk; ++cx_i) {
-                        const auto p_cand = ice_streamer.ensure_plan(cx_i, 0LL, cz_i);
-                        if (p_cand && p_cand->cave.process == CaveProcess::IceCave && p_cand->primary_mat_id == 12u &&
-                            !p_cand->has_water && !p_cand->portal_down) {
-                            ice_chunk = ChunkCoord3D{cx_i, 0LL, cz_i};
-                            found_dry_ice_chunk = true;
-                        }
-                    }
-                }
-                CHECK_MSG(found_dry_ice_chunk, "Failed to find dry IceCave primary_mat_id=12 chunk in Regime 0");
+                constexpr ChunkCoord3D ice_chunk{-4LL, 0LL, -4LL};
+                const auto p_cand = ice_streamer.ensure_plan(ice_chunk.x, ice_chunk.y, ice_chunk.z);
+                const bool found_dry_ice_chunk =
+                    (p_cand && p_cand->cave.process == CaveProcess::IceCave && p_cand->primary_mat_id == 12u &&
+                     !p_cand->has_water && !p_cand->portal_down);
+                CHECK_MSG(found_dry_ice_chunk,
+                          "Expected dry IceCave primary_mat_id=12 at fixed chunk {-4,0,-4} in macro {-12,0,-11}");
                 if (found_dry_ice_chunk) {
                     float px = 16.384f, py = 12.0f, pz = 16.384f;
                     ice_streamer.teleport_to_chunk(ice_chunk.x, ice_chunk.y, ice_chunk.z, px, py, pz, true);
@@ -5016,43 +4998,22 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     }
                 }
             };
-            const std::array<std::int64_t, 2> ys = {-1, -2};
-            for (int r = 0; r <= 6; ++r) {
-                if (saw_mats[0] && saw_mats[1] && saw_mats[2] && verified_rimstone_pool_mesh) break;
-                for (const std::int64_t cy : ys) {
-                    for (std::int64_t dz = -r; dz <= r; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r; ++dx) {
-                            if (std::max(std::llabs(dx), std::llabs(dz)) != r) continue;
-                            check_rt_chunk(rt, dx, cy, dz);
-                        }
-                    }
-                }
+            constexpr std::array<ChunkCoord3D, 2> kSpeleoRtChunks = {{{0, -1, 0}, {0, -2, 1}}};
+            for (const auto& sc : kSpeleoRtChunks) {
+                check_rt_chunk(rt, sc.x, sc.y, sc.z);
             }
-            if (!saw_mats[3]) {
+            {
                 generation::geology::GeologyContext rt_gctx{};
                 rt_gctx.world_key = derive_world_key(rt_seed);
-                MacroCoord ice_m{};
-                bool found_im = false;
-                for (std::int64_t mx = -12; mx <= 12 && !found_im; ++mx) {
-                    for (std::int64_t mz = -12; mz <= 12 && !found_im; ++mz) {
-                        WorldPosition wp_m{};
-                        wp_m.macro = MacroCoord{mx, 0, mz};
-                        wp_m.cell = CellCoord{0, 0, 0};
-                        if (generation::geology::sample_province(rt_gctx, wp_m).lithology ==
-                            generation::geology::LithologyClass::CryoGlacialShelf) {
-                            ice_m = MacroCoord{mx, 0, mz};
-                            found_im = true;
-                        }
-                    }
-                }
-                if (found_im) {
-                    rt.shift_macro(ice_m.x, 0, ice_m.z, false);
-                    for (std::int64_t dz = -4; dz <= 4 && !saw_mats[3]; ++dz) {
-                        for (std::int64_t dx = -4; dx <= 4 && !saw_mats[3]; ++dx) {
-                            check_rt_chunk(rt, dx, 0LL, dz);
-                        }
-                    }
-                }
+                constexpr MacroCoord ice_m{-12, 0, 0};
+                WorldPosition wp_m{};
+                wp_m.macro = ice_m;
+                wp_m.cell = CellCoord{0, 0, 0};
+                CHECK(generation::geology::sample_province(rt_gctx, wp_m).lithology ==
+                      generation::geology::LithologyClass::CryoGlacialShelf);
+                rt.shift_macro(ice_m.x, 0, ice_m.z, false);
+                constexpr ChunkCoord3D ice_sc{-4, 0, -4};
+                check_rt_chunk(rt, ice_sc.x, ice_sc.y, ice_sc.z);
             }
             CHECK_MSG(saw_mats[0] && saw_mats[1] && saw_mats[2] && saw_mats[3],
                       "6.3-R2: expected all 4 speleothem shader materials (4,7,10,12) in world SDF: m4=" +
@@ -6054,25 +6015,19 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
             // Runtime PressureTrap must reject wedging when piton_count == 0, and succeed when piton_count > 0
             runtime::InfiniteWorldStreamer trap_st(seed128_from_u64(42ull, 0ull), 0u);
-            ChunkCoord3D tc{};
+            constexpr ChunkCoord3D tc{5, 0, -4};
+            const auto cp_tr = trap_st.ensure_plan(tc.x, tc.y, tc.z);
+            CHECK(cp_tr && cp_tr->archetype == runtime::ChunkArchetype::AncientDungeon);
+            float px = 16.0f, py = cp_tr->floor_ly + 1.0f, pz = 16.0f;
+            trap_st.teleport_to_chunk(tc.x, tc.y, tc.z, px, py, pz, false);
+            trap_st.flush_streaming();
             Vec3Mm tpos{};
             bool found_t = false;
-            for (std::int64_t dz = -6; dz <= 6 && !found_t; ++dz) {
-                for (std::int64_t dx = -6; dx <= 6 && !found_t; ++dx) {
-                    const auto cp = trap_st.ensure_plan(dx, 0, dz);
-                    if (!cp || cp->archetype != runtime::ChunkArchetype::AncientDungeon) continue;
-                    float px = 16.0f, py = cp->floor_ly + 1.0f, pz = 16.0f;
-                    trap_st.teleport_to_chunk(dx, 0, dz, px, py, pz, false);
-                    trap_st.flush_streaming();
-                    for (const auto& e : trap_st.snapshot_entities()) {
-                        if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                            e.kind == runtime::InteractiveKind::PressureTrap) {
-                            tc = e.home_chunk;
-                            tpos = e.pos_mm;
-                            found_t = true;
-                            break;
-                        }
-                    }
+            for (const auto& e : trap_st.snapshot_entities()) {
+                if (e.active && e.home_chunk == tc && e.kind == runtime::InteractiveKind::PressureTrap) {
+                    tpos = e.pos_mm;
+                    found_t = true;
+                    break;
                 }
             }
             CHECK(found_t);
@@ -6094,27 +6049,19 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         // in placed_in_room, & unlocks chunk gate on KeyRingEmblem collection
         {
             runtime::InfiniteWorldStreamer dng_st(seed128_from_u64(43040ull, 3ull), 0u);
-            ChunkCoord3D dc{};
-            std::shared_ptr<const runtime::ChunkPlan> dp_rt;
-            for (std::int64_t dz = -8; dz <= 8 && !dp_rt; ++dz) {
-                for (std::int64_t dx = -8; dx <= 8 && !dp_rt; ++dx) {
-                    const auto cp = dng_st.ensure_plan(dx, 0, dz);
-                    if (cp && cp->archetype == runtime::ChunkArchetype::AncientDungeon && cp->has_dungeon_plan &&
-                        cp->dungeon_plan.rooms.size() >= 8u && !cp->dungeon_plan.lock_plan.placements.empty()) {
-                        bool has_emblem = false;
-                        bool has_lever = false;
-                        for (const auto& lkp : cp->dungeon_plan.lock_plan.placements) {
-                            if (lkp.mechanism == GateMechanismKind::KeyRingEmblem) has_emblem = true;
-                            if (lkp.mechanism == GateMechanismKind::CounterweightLever) has_lever = true;
-                        }
-                        if (has_emblem && has_lever) {
-                            dc = ChunkCoord3D{dx, 0, dz};
-                            dp_rt = cp;
-                        }
-                    }
+            constexpr ChunkCoord3D dc{5, 0, -8};
+            const auto dp_rt = dng_st.ensure_plan(dc.x, dc.y, dc.z);
+            bool has_emblem = false;
+            bool has_lever = false;
+            if (dp_rt && dp_rt->has_dungeon_plan) {
+                for (const auto& lkp : dp_rt->dungeon_plan.lock_plan.placements) {
+                    if (lkp.mechanism == GateMechanismKind::KeyRingEmblem) has_emblem = true;
+                    if (lkp.mechanism == GateMechanismKind::CounterweightLever) has_lever = true;
                 }
             }
-            CHECK(dp_rt != nullptr && dp_rt->csg_graph != nullptr);
+            CHECK(dp_rt != nullptr && dp_rt->archetype == runtime::ChunkArchetype::AncientDungeon &&
+                  dp_rt->has_dungeon_plan && dp_rt->dungeon_plan.rooms.size() >= 8u && has_emblem && has_lever &&
+                  dp_rt->csg_graph != nullptr);
             if (dp_rt) {
                 dng_st.set_portcullis_open_state(dc, false);
                 float dpx = dp_rt->hub_lx, dpy = dp_rt->floor_ly + 1.0f, dpz = dp_rt->hub_lz;
@@ -6175,20 +6122,10 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(r_lev.gate_toggled && (dng_st.dungeon_unlocked_gate_mask(dc) & lev_bit) == lev_bit);
 
                 // Also verify runtime HydraulicSluiceWheel spawn on an AncientDungeon chunk with has_water_puzzle
-                ChunkCoord3D wc = dc;
-                std::shared_ptr<const runtime::ChunkPlan> wp_rt =
-                    dp_rt->dungeon_plan.lock_plan.has_water_puzzle ? dp_rt : nullptr;
-                for (std::int64_t dz = -10; dz <= 10 && !wp_rt; ++dz) {
-                    for (std::int64_t dx = -10; dx <= 10 && !wp_rt; ++dx) {
-                        const auto cp = dng_st.ensure_plan(dx, 0, dz);
-                        if (cp && cp->archetype == runtime::ChunkArchetype::AncientDungeon && cp->has_dungeon_plan &&
-                            cp->dungeon_plan.lock_plan.has_water_puzzle) {
-                            wc = ChunkCoord3D{dx, 0, dz};
-                            wp_rt = cp;
-                        }
-                    }
-                }
-                CHECK(wp_rt != nullptr);
+                constexpr ChunkCoord3D wc{0, 0, -10};
+                const auto wp_rt = dng_st.ensure_plan(wc.x, wc.y, wc.z);
+                CHECK(wp_rt != nullptr && wp_rt->archetype == runtime::ChunkArchetype::AncientDungeon &&
+                      wp_rt->has_dungeon_plan && wp_rt->dungeon_plan.lock_plan.has_water_puzzle);
                 if (wp_rt) {
                     if (!(wc == dc)) {
                         float wpx = wp_rt->hub_lx, wpy = wp_rt->floor_ly + 1.0f, wpz = wp_rt->hub_lz;
