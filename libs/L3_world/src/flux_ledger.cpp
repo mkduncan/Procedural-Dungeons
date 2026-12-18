@@ -247,7 +247,7 @@ Result<void> ConservationGate::commit_batch(std::span<const FluxReceipt> receipt
     };
     struct StagedEntry {
         BalanceKey key{};
-        std::map<BalanceKey, std::int64_t>::iterator it{};
+        std::map<BalanceKey, std::int64_t>::iterator it;
         std::int64_t init_val{0};
         std::int64_t cur_val{0};
     };

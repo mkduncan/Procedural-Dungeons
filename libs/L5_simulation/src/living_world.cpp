@@ -1959,7 +1959,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
     }
     if (!tick_flux.empty()) {
         const auto gate_res = w.flux_gate.commit_batch(tick_flux, w.flux_gate.revision(), 0u);
-        const auto upgx_res = tx::serialize_upgx_batch(tick_flux);
+        auto upgx_res = tx::serialize_upgx_batch(tick_flux);
 #if defined(ISLWE_BUILD_DETERMINISM)
         if (!gate_res.has_value() || !upgx_res.has_value()) {
             std::fprintf(stderr, "ISLWE_BUILD_DETERMINISM: Stage-8 ConservationGate/UPGX failure: %s\n",

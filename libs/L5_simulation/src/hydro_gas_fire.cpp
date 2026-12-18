@@ -54,9 +54,9 @@ inline world::SpatialGasGrid* find_active_gas_grid_for_chamber(world::World& w, 
 inline std::array<std::int64_t, 8> sum_grid_layer_all(const world::SpatialGasGrid& g, int y) noexcept {
     std::array<std::int64_t, 8> sums{};
     if (y < 0 || y >= world::SpatialGasGrid::kDimY) return sums;
-    const std::size_t base = static_cast<std::size_t>(y) *
-                             static_cast<std::size_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
-    const std::size_t count = static_cast<std::size_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
+    constexpr std::size_t count =
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
+    const std::size_t base = static_cast<std::size_t>(y) * count;
     for (std::size_t i = 0; i < count; ++i) {
         const auto& cell = g.gas_umol[base + i];
         for (std::size_t s = 0; s < 8u; ++s) {
@@ -68,9 +68,9 @@ inline std::array<std::int64_t, 8> sum_grid_layer_all(const world::SpatialGasGri
 
 inline std::int64_t sum_grid_layer_umol(const world::SpatialGasGrid& g, int y, std::size_t s) noexcept {
     if (y < 0 || y >= world::SpatialGasGrid::kDimY || s >= 8u) return 0LL;
-    const std::size_t base = static_cast<std::size_t>(y) *
-                             static_cast<std::size_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
-    const std::size_t count = static_cast<std::size_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
+    constexpr std::size_t count =
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
+    const std::size_t base = static_cast<std::size_t>(y) * count;
     std::int64_t sum = 0;
     for (std::size_t i = 0; i < count; ++i) {
         const std::int64_t v = g.gas_umol[base + i][s];
@@ -97,7 +97,7 @@ inline std::int64_t add_umol_to_grid_layer(world::SpatialGasGrid& g, int y, std:
                                            std::int64_t known_layer_sum = -1LL) noexcept {
     if (delta == 0 || y < 0 || y >= world::SpatialGasGrid::kDimY || s >= 8u) return 0LL;
     constexpr std::size_t kHorizCount =
-        static_cast<std::size_t>(world::SpatialGasGrid::kDimX * world::SpatialGasGrid::kDimZ);
+        static_cast<std::size_t>(world::SpatialGasGrid::kDimX) * static_cast<std::size_t>(world::SpatialGasGrid::kDimZ);
     constexpr std::int64_t kHorizCells = static_cast<std::int64_t>(kHorizCount);
     const std::size_t base = static_cast<std::size_t>(y) * kHorizCount;
     if (delta > 0) {
@@ -864,7 +864,7 @@ void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* j
     constexpr int kDX = world::SpatialGasGrid::kDimX;
     constexpr int kDY = world::SpatialGasGrid::kDimY;
     constexpr int kDZ = world::SpatialGasGrid::kDimZ;
-    constexpr std::size_t kLayerStride = static_cast<std::size_t>(kDX * kDZ);
+    constexpr std::size_t kLayerStride = static_cast<std::size_t>(kDX) * static_cast<std::size_t>(kDZ);
 
     // Precompute vertical buoyancy constants once per tick (exempt bulk air N2/O2, AP4-B2).
     std::array<std::int64_t, 8> buoy_bp_tbl{};
