@@ -495,8 +495,10 @@ jobs:
           [ "$D42" != "$D2026" ]
 
           "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
-          HT_A0="$("$BIN/islwe_game/islwe_game" --verify-budgets --runs 1 --frames 20 --threads 4 --hardware-tier A0)"
-          python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["ok"] and d["hardware_tier"]=="A0", d' "$HT_A0"
+          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 2 --hardware-tier A0 > budgets-linux-gcc-a0.json || A0_RC=$?
+          cat budgets-linux-gcc-a0.json
+          test "${A0_RC:-0}" -eq 0
+          python3 -c 'import json; d=json.load(open("budgets-linux-gcc-a0.json")); assert d["ok"] and d["hardware_tier"]=="A0" and d["quality_tier"]=="Low", d'
           if "$BIN/islwe_game/islwe_game" --verify-budgets --runs 1 --frames 1 --hardware-tier A9 >/dev/null 2>&1; then exit 1; fi
           "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-gcc.json --runner-key linux_gcc --tolerance 3.0
