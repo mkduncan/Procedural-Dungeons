@@ -1227,8 +1227,7 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
                 const std::int64_t gz_m = (pos.macro.z + dmz) * kMagBlocksPerMacro + lbz;
                 const auto w = fast_geo_hash3(ctx.world_key, 0x4D414744u, gx_m, gy_m, gz_m, 0u);
 
-                const bool host_here =
-                    (dx == 0 && dy == 0 && dz == 0) && (rock.magnetic_suscept || intr.in_contact_aureole);
+                const bool host_here = (dx == 0 && dy == 0 && dz == 0) && rock.magnetic_suscept;
                 if (!host_here && (w[0] % 100u) >= 22u) continue;
 
                 const std::int64_t off_x = 16'000LL + static_cast<std::int64_t>(w[1] % 98'000u);
@@ -1254,9 +1253,7 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
                     } else {
                         const IntrusionSample body_intr =
                             near_any_aureole ? sample_intrusion(ctx, body_wp) : IntrusionSample{};
-                        if (body_intr.in_contact_aureole) {
-                            cell_is_mag = true;
-                        } else if (strata_can_be_magnetic) {
+                        if (body_intr.in_contact_aureole || strata_can_be_magnetic) {
                             const auto body_strat =
                                 sample_stratum_detailed(ctx, body_wp, prov, body_intr, std::span<const FaultRecord>{});
                             cell_is_mag = rock_unit_by_id(body_strat.rock_id).magnetic_suscept;
@@ -1265,9 +1262,8 @@ std::int32_t sample_magnetic_anomaly_mdeg(const GeologyContext& ctx, const World
                 }
                 if (!cell_is_mag) continue;
 
-                const std::int64_t base_moment =
-                    ((host_here && rock.magnetic_suscept) || cell_is_mag) ? 380'000'000LL : 220'000'000LL;
-                const std::int64_t moment = ((w[0] & 256u) != 0u) ? base_moment : -base_moment;
+                constexpr std::int64_t kBaseMoment = 380'000'000LL;
+                const std::int64_t moment = ((w[0] & 256u) != 0u) ? kBaseMoment : -kBaseMoment;
                 sum_mdeg += eval_magnetic_dipole_mdeg(loc, body_mm, moment);
             }
         }
@@ -1327,9 +1323,19 @@ GeologySample sample_geology_with_macro(const GeologyContext& ctx, const WorldPo
     g.effective_gsi =
         std::clamp<std::int32_t>(ru.base_gsi - (g.fault.in_damage_zone ? 25 : 0) + worley_gsi_delta, 15, 90);
 
-    const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);
-    g.temperature_mK = static_cast<std::int32_t>(static_cast<std::int64_t>(g.province.surface_datum_temp_mK) +
-                                                 depth_m * g.province.geothermal_grad_mK_per_m + max_plume_mK);
+    const std::int64_t neg_y =
+        (y_mm == std::numeric_limits<std::int64_t>::min()) ? std::numeric_limits<std::int64_t>::max() : -y_mm;
+    const std::int64_t depth_m = std::max<std::int64_t>(0LL, neg_y / 1000LL);
+    std::int64_t grad_mK = 0LL;
+    std::int64_t temp_mK = std::numeric_limits<std::int32_t>::max();
+    if (checked_mul_i64(depth_m, static_cast<std::int64_t>(g.province.geothermal_grad_mK_per_m), &grad_mK) &&
+        checked_add_i64(static_cast<std::int64_t>(g.province.surface_datum_temp_mK), grad_mK, &temp_mK) &&
+        checked_add_i64(temp_mK, static_cast<std::int64_t>(max_plume_mK), &temp_mK)) {
+        g.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(
+            temp_mK, 0LL, static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())));
+    } else {
+        g.temperature_mK = std::numeric_limits<std::int32_t>::max();
+    }
 
     g.permeability_u16 = static_cast<std::int32_t>(std::min<std::int64_t>(
         65535LL, static_cast<std::int64_t>(ru.porosity_u16) * (g.fault.in_damage_zone ? 10LL : 1LL)));

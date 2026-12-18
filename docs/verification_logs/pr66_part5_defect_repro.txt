@@ -1,0 +1,25 @@
+# PR #70 (originally drafted as PR #66, 3.2.1) — Part 5 Pre-Fix Defect Reproduction Log
+
+- Date: 2026-12-18 UTC
+- Base commit: fdb5f45 (PR #69 tip, stacked on 57739fc)
+- Branch: fix/3.2.1-part5-geology-audit (Gate 4 & Gate 6 tests added; production fixes NOT yet applied)
+- Preset: headless (MSVC x64, /O2 /DNDEBUG /fp:strict /DISLWE_BUILD_DETERMINISM=1)
+- Command: `.\build\headless\tests\islwe_tests\islwe_tests.exe --gate 4 --skip-gpu`
+
+## Observed Pre-Fix Output (2 expected failures across 2 defects)
+
+```text
+[Gate 4] Causal Geology, Caves, Surge Hydrology, 3-Zone Gas, Hoek-Brown & Dungeons...
+[FAIL] tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:3283: g_deep.temperature_mK == std::numeric_limits<std::int32_t>::max()
+[FAIL] tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:3884: sample_magnetic_anomaly_mdeg(gctx, wp_shal, karst_p, r_sand, fake_aur) == 0
+  -> Gate 4 (geology_hydro_gas_structure_dungeons): 118045/118047 assertions passed across 876 distinct check sites (2 failures)
+
+========================================
+ISLWE Verification Suite: 118045/118047 assertions passed across 876 distinct check sites (2 failures)
+========================================
+```
+
+## Mapping to Defects
+
+1. `gate_4:3283` (`5.1-R3b`): `sample_geology_with_macro` (`geology.cpp:1331-1332`) cast `int64_t` `surface_datum_temp_mK + depth_m * geothermal_grad_mK_per_m + max_plume_mK` directly to `int32_t` without saturation, wrapping `temperature_mK` at extreme depth `MacroCoord{0, -40, 0}` (`depth_m ≈ 42.9M m`).
+2. `gate_4:3884` (`5.3-R2b`): `sample_magnetic_anomaly_mdeg` (`geology.cpp:1230-1231, 1257-1258`) set `host_here` / `cell_is_mag = true` for any `in_contact_aureole` rock without checking `rock.magnetic_suscept`, producing nonzero magnetic dipole deflection in non-magnetic `Sandstone` (`rock_id == 4`).

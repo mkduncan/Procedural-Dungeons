@@ -1393,23 +1393,34 @@ void gate_6_persistence_crash_recovery_sandbox() {
                                                                                    cc.y * kChunkExtentMm + 16'384LL,
                                                                                    cc.z * kChunkExtentMm + 16'384LL});
                     const auto gs = generation::geology::sample_geology(gc, wp);
+                    const std::int64_t near_b =
+                        (gs.province.neighbor_edge_count > 0u) ? gs.province.neighbor_edges[0].boundary_dist_mm : 0LL;
                     return world::GeologySummaryEntry{cc,
                                                       gs.rock_id,
                                                       static_cast<std::uint8_t>(gs.regime),
                                                       gs.intrusion.in_contact_aureole,
                                                       gs.fault.present,
                                                       gs.ore.present,
-                                                      gs.magnetic_deflection_mdeg};
+                                                      gs.magnetic_deflection_mdeg,
+                                                      static_cast<std::uint8_t>(gs.province.dominant_crustal_regime),
+                                                      gs.province.neighbor_edge_count,
+                                                      near_b,
+                                                      gs.stratum_thickness_mm,
+                                                      gs.stratum_layer_rank};
                 };
                 const auto exp_g0 = build_gcal_entry(wfull.Omega.world_key, ChunkCoord3D{0, 0, 0});
                 const auto reb_g0 = build_gcal_entry(wdropped->Omega.world_key, ChunkCoord3D{0, 0, 0});
                 wdropped->Gcal.chunk_cache[ChunkCoord3D{0, 0, 0}] = reb_g0;
-                CHECK_MSG(reb_g0.primary_rock_id == exp_g0.primary_rock_id &&
-                              reb_g0.depth_regime == exp_g0.depth_regime &&
-                              reb_g0.has_intrusion == exp_g0.has_intrusion && reb_g0.has_fault == exp_g0.has_fault &&
-                              reb_g0.has_ore == exp_g0.has_ore &&
-                              reb_g0.mag_deflection_mdeg == exp_g0.mag_deflection_mdeg && reb_g0.primary_rock_id != 0u,
-                          "AP2-A4: rebuilt Gcal DerivedCache must match original seed derivation field-for-field");
+                CHECK_MSG(
+                    reb_g0.primary_rock_id == exp_g0.primary_rock_id && reb_g0.depth_regime == exp_g0.depth_regime &&
+                        reb_g0.has_intrusion == exp_g0.has_intrusion && reb_g0.has_fault == exp_g0.has_fault &&
+                        reb_g0.has_ore == exp_g0.has_ore && reb_g0.mag_deflection_mdeg == exp_g0.mag_deflection_mdeg &&
+                        reb_g0.dominant_crustal_regime == exp_g0.dominant_crustal_regime &&
+                        reb_g0.province_neighbor_count == exp_g0.province_neighbor_count &&
+                        reb_g0.nearest_province_boundary_mm == exp_g0.nearest_province_boundary_mm &&
+                        reb_g0.stratum_thickness_mm == exp_g0.stratum_thickness_mm &&
+                        reb_g0.stratum_layer_rank == exp_g0.stratum_layer_rank && reb_g0.primary_rock_id != 0u,
+                    "AP2-A4: rebuilt Gcal DerivedCache must match original seed derivation field-for-field");
                 CHECK_MSG(wdropped->compute_authoritative_hash() == wfull.compute_authoritative_hash(),
                           "AP2-A4: rebuilding Gcal DerivedCache must preserve exact authoritative World hash");
                 const auto reb_path = tmp_dir / "rebuilt_derived_verify.islwe";
@@ -1417,6 +1428,19 @@ void gate_6_persistence_crash_recovery_sandbox() {
                 CHECK_MSG(rsc.has_value() && rsc->save_world_snapshot(*wdropped, true).has_value() &&
                               rsc->world_checkpoint_hash() == hash_with_dc,
                           "AP2-A4: re-saved container with rebuilt DerivedCache must preserve world_checkpoint_hash");
+                if (rsc) {
+                    auto rsc_re = persistence::SaveContainer::open_existing(reb_path);
+                    auto wre = rsc_re ? rsc_re->load_world_snapshot() : Result<world::World>{};
+                    CHECK(wre.has_value() && wre->Gcal.chunk_cache.contains(ChunkCoord3D{0, 0, 0}));
+                    if (wre && wre->Gcal.chunk_cache.contains(ChunkCoord3D{0, 0, 0})) {
+                        const auto& rt_g = wre->Gcal.chunk_cache.at(ChunkCoord3D{0, 0, 0});
+                        CHECK(rt_g.dominant_crustal_regime == exp_g0.dominant_crustal_regime &&
+                              rt_g.province_neighbor_count == exp_g0.province_neighbor_count &&
+                              rt_g.nearest_province_boundary_mm == exp_g0.nearest_province_boundary_mm &&
+                              rt_g.stratum_thickness_mm == exp_g0.stratum_thickness_mm &&
+                              rt_g.stratum_layer_rank == exp_g0.stratum_layer_rank);
+                    }
+                }
             }
 
             // AP5-C3: Tampered RuleConfig segment (wrong preset_id) MUST be rejected by load_world_snapshot
