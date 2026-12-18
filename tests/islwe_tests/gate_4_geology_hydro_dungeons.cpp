@@ -3260,7 +3260,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         {
             const std::array<IntrusionSample, 0> no_pl{};
             const std::array<FaultRecord, 0> no_fl{};
-            for (const auto [y_mm, exp_dm] : std::array<std::pair<std::int64_t, std::int64_t>, 4>{
+            for (const auto& [y_mm, exp_dm] : std::array<std::pair<std::int64_t, std::int64_t>, 4>{
                      {{+999LL, 0LL}, {-999LL, 0LL}, {-1'000LL, 1LL}, {-1'001LL, 1LL}}}) {
                 const auto wp_f = *offset_world_position(WorldPosition{}, Vec3Mm{0LL, y_mm, 0LL});
                 const auto gf = sample_geology_with_macro(gctx, wp_f, prov0, no_pl, no_fl, false);
