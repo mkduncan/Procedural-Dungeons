@@ -1,0 +1,32 @@
+# PR #68 (originally drafted as PR #64, 3.2.1) — Part 4 Pre-Fix Defect Reproduction Log
+
+- Date: 2026-12-18 UTC
+- Base commit: 640eaad (PR #67 tip, stacked on 9b32dd5 / PR #66)
+- Branch: fix/3.2.1-part4-world-flux (tests added; production fixes NOT yet applied)
+- Preset: headless (MSVC x64, /O2 /DNDEBUG /fp:strict /DISLWE_BUILD_DETERMINISM=1)
+- Command: `.\build\headless\tests\islwe_tests\islwe_tests.exe --gate 5 --skip-gpu`
+
+## Observed Pre-Fix Output (7 expected failures across 4 defects)
+
+```text
+[Gate 5] 12-Species Ecology, 18-Good/12-Recipe Gram Balance & Epistemic Separation...
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1143: !bn_dec.has_value() && bn_dec.error().kind == FailureKind::InputValidation
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1145: !bn_enc.has_value() && bn_enc.error().kind == FailureKind::InputValidation
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1285: got.index == exp.index && got.symbol == exp.symbol && got.member_name == exp.member_name && got.state_class == exp.state_class && got.determinism == exp.determinism
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1285: got.index == exp.index && got.symbol == exp.symbol && got.member_name == exp.member_name && got.state_class == exp.state_class && got.determinism == exp.determinism
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1311: p4_w.V.chunks.size() == 1u && p4_w.V.chunks.contains(ChunkCoord3D{1, 0, 0}) && !p4_w.V.chunks.contains(ChunkCoord3D{2, 0, 0})
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1312: p4_w.compute_authoritative_hash() == p4_h_comp
+[FAIL] tests\islwe_tests\gate_5_ecology_economy_replay.cpp:1422: !has_payload_bytes(world::StateProposal{})
+  -> Gate 5 (ecology_economy_epistemic_realization): 462/469 assertions passed across 241 distinct check sites (7 failures)
+
+========================================
+ISLWE Verification Suite: 462/469 assertions passed across 241 distinct check sites (7 failures)
+========================================
+```
+
+## Mapping to Defects
+
+1. `gate_5:1143`, `gate_5:1145` (`4.2-R2a`): `deserialize_flux_receipt` and `serialize_upgx_batch` accepted a `FluxReceipt` with both `from_owner` and `to_owner` null (`flux_ledger.cpp`).
+2. `gate_5:1285` (2 hits, `4.1-R1a`): `kChannelRegistry[1]` (`Gcal`) and `kChannelRegistry[2]` (`Gamma`) were tagged `DeterminismClass::DerivedCache` instead of `DeterminismClass::AuthoritativeSemantic` (contradicting §16.6.1 `ALG-GEO-*` and `ALG-CAVE-*`).
+3. `gate_5:1311`, `gate_5:1312` (`4.1-R1b`): `World::drop_derivable_caches()` unconditionally called `V.chunks.clear()`, wiping compacted `SBK3` bricks (`compaction_count() > 0u`) and altering `World::compute_authoritative_hash()`.
+4. `gate_5:1422` (`4.2-R3b`): `world::StateProposal` carried an unspecified 8th field `payload_bytes` absent from §4.2.1.

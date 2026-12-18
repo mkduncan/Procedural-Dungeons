@@ -1037,10 +1037,7 @@ SolveReport solve_constraints(std::vector<ConstraintVar> vars, std::vector<HardC
                 prop.scope_id = sv.target_id.is_null() ? StableId{sv.channel_id, sv.var_id} : sv.target_id;
                 prop.priority = 100u;
                 prop.sequence = i + 1u;
-                prop.payload = "constraint_solver_var";
-                prop.payload_bytes.resize(16u);
-                encode_u64_le(prop.payload_bytes.data() + 0u, sv.var_id);
-                encode_i64_le(prop.payload_bytes.data() + 8u, sv.value);
+                prop.payload = "constraint_solver_var:" + std::to_string(sv.var_id) + ":" + std::to_string(sv.value);
                 raw_proposals.push_back(std::move(prop));
             }
             auto resolved = world::resolve_proposals_deterministic(std::move(raw_proposals));
@@ -1096,24 +1093,27 @@ bool commit_constraint_proposals(SolveReport& report, world::World& world, bool 
     report.rejected_proposals = std::move(resolved.rejected);
 
     for (const auto& p : report.proposals) {
+        std::string fact_key = p.payload;
         std::string val_json = "{}";
-        if (p.payload_bytes.size() >= 16u) {
-            const std::uint64_t raw = static_cast<std::uint64_t>(p.payload_bytes[8u]) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[9u]) << 8u) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[10u]) << 16u) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[11u]) << 24u) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[12u]) << 32u) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[13u]) << 40u) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[14u]) << 48u) |
-                                      (static_cast<std::uint64_t>(p.payload_bytes[15u]) << 56u);
-            const auto signed_val = static_cast<std::int64_t>(raw);
-            val_json = std::to_string(signed_val);
+        constexpr std::string_view kPrefix = "constraint_solver_var:";
+        if (std::string_view(p.payload).starts_with(kPrefix)) {
+            const std::size_t second_colon = p.payload.find(':', kPrefix.size());
+            if (second_colon != std::string::npos) {
+                const char* val_begin = p.payload.data() + second_colon + 1u;
+                const char* val_end = p.payload.data() + p.payload.size();
+                std::int64_t signed_val = 0LL;
+                const auto [ptr, ec] = std::from_chars(val_begin, val_end, signed_val);
+                if (ec == std::errc{} && ptr == val_end) {
+                    fact_key = "constraint_solver_var";
+                    val_json = std::to_string(signed_val);
+                }
+            }
         }
         world::ConstraintLock lk{};
         lk.lock_id = StableId{p.proposer_id.hi ^ p.scope_id.hi, p.proposer_id.lo ^ p.scope_id.lo};
         lk.scope_id = p.scope_id;
         lk.strength = world::LockStrength::Soft;
-        lk.fact_key = p.payload;
+        lk.fact_key = std::move(fact_key);
         lk.canonical_value_json = std::move(val_json);
         lk.created_at = world.Omega.now;
         (void)world.H.add_lock(std::move(lk));

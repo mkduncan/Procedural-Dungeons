@@ -42,8 +42,8 @@ struct ChannelDescriptor {
 // Verbatim 23-channel single-owner table (§4.1)
 inline constexpr std::array<ChannelDescriptor, 23> kChannelRegistry = {{
     {1u, "Omega", "context", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
-    {2u, "Gcal", "geology", StateClass::Reconstructible, DeterminismClass::DerivedCache},
-    {3u, "Gamma", "topology", StateClass::Reconstructible, DeterminismClass::DerivedCache},
+    {2u, "Gcal", "geology", StateClass::Reconstructible, DeterminismClass::AuthoritativeSemantic},
+    {3u, "Gamma", "topology", StateClass::Reconstructible, DeterminismClass::AuthoritativeSemantic},
     {4u, "A", "anchors", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
     {5u, "H", "locks", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
     {6u, "Hcal", "hydro_atmo", StateClass::Authoritative, DeterminismClass::AuthoritativeBitStable},
@@ -798,7 +798,6 @@ struct StateProposal {
     bool exclusive{false};
     AabbMm conflict_aabb{};
     std::string payload;
-    std::vector<std::uint8_t> payload_bytes;
 };
 
 struct ProposalResolution {
