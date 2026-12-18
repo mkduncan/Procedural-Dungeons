@@ -5683,14 +5683,175 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             };
             const std::size_t locks_before = count_solver_locks(gw);
             const std::size_t anchors_before = count_grammar_anchors(gw);
+            // run_world_genesis i==0u applies SettlementGrowth onto kFixedGrammarSettlement0 (no longer nullptr)
+            {
+                const auto it0 = gw.Dcal.sdf_edits.find(kFixedGrammarSettlement0);
+                std::size_t masonry0 = 0u;
+                if (it0 != gw.Dcal.sdf_edits.end()) {
+                    for (const auto& ed : it0->second) {
+                        if (ed.kind == geometry::SdfEditKind::PlaceMasonry && ed.mat_id == 5u) ++masonry0;
+                    }
+                }
+                CHECK_MSG(masonry0 >= 2u, "4.29(f): run_world_genesis discarded i==0u SettlementGrowth Dcal edits");
+            }
+            auto check_grammar_world_effects = [&](const world::World& w, ChunkCoord3D cc, const runtime::ChunkPlan& cp,
+                                                   const char* tag) {
+                CHECK_MSG(cp.has_grammar_expansion && !cp.grammar_plan.nodes.empty(),
+                          std::string("4.29(f) ") + tag + ": missing grammar_plan");
+                // Every grammar node committed to World::A (exact bounds) & World::Gamma (kind==3u, exact pos)
+                for (const auto& gn : cp.grammar_plan.nodes) {
+                    bool found_a = false;
+                    for (const auto& a : w.A.anchors) {
+                        if (a.id == gn.motif.instance_id) {
+                            found_a = (a.bounds.min.x == gn.motif.world_bounds.min.x &&
+                                       a.bounds.min.y == gn.motif.world_bounds.min.y &&
+                                       a.bounds.min.z == gn.motif.world_bounds.min.z &&
+                                       a.bounds.max.x == gn.motif.world_bounds.max.x &&
+                                       a.bounds.max.y == gn.motif.world_bounds.max.y &&
+                                       a.bounds.max.z == gn.motif.world_bounds.max.z);
+                            break;
+                        }
+                    }
+                    CHECK_MSG(found_a, std::string("4.29(f) ") + tag + ": missing/mismatched grammar World::A anchor");
+                    bool found_g = false;
+                    for (const auto& tn : w.Gamma.nodes) {
+                        if (tn.id == gn.motif.instance_id && tn.kind == 3u) {
+                            found_g = (tn.chunk == cc && tn.pos_mm.x == gn.motif.origin_mm.x &&
+                                       tn.pos_mm.y == gn.motif.origin_mm.y && tn.pos_mm.z == gn.motif.origin_mm.z);
+                            break;
+                        }
+                    }
+                    CHECK_MSG(found_g,
+                              std::string("4.29(f) ") + tag + ": missing/mismatched grammar World::Gamma node");
+                }
+                // Every grammar edge committed to World::Gamma
+                for (const auto& ge : cp.grammar_plan.edges) {
+                    const StableId uid = cp.grammar_plan.nodes[ge.from].motif.instance_id;
+                    const StableId vid = cp.grammar_plan.nodes[ge.to].motif.instance_id;
+                    bool found_e = false;
+                    for (const auto& ed : w.Gamma.edges) {
+                        if (ed.from < w.Gamma.nodes.size() && ed.to < w.Gamma.nodes.size()) {
+                            const StableId a = w.Gamma.nodes[ed.from].id;
+                            const StableId b = w.Gamma.nodes[ed.to].id;
+                            if ((a == uid && b == vid) || (a == vid && b == uid)) {
+                                found_e = true;
+                                break;
+                            }
+                        }
+                    }
+                    CHECK_MSG(found_e, std::string("4.29(f) ") + tag + ": missing grammar World::Gamma edge");
+                }
+                CHECK(w.N.cached_portal_edges == w.Gamma.edges.size());
+                // Every solved constraint proposal committed as World::H lock
+                for (const auto& p : cp.grammar_plan.constraint_report.proposals) {
+                    const StableId want{p.proposer_id.hi ^ p.scope_id.hi, p.proposer_id.lo ^ p.scope_id.lo};
+                    bool found_l = false;
+                    for (const auto& lk : w.H.locks) {
+                        if (lk.lock_id == want && lk.fact_key == p.payload) {
+                            found_l = true;
+                            break;
+                        }
+                    }
+                    CHECK_MSG(found_l, std::string("4.29(f) ") + tag + ": missing grammar World::H lock");
+                }
+                // World::M holds at least each node's motif deposits, and World::S matches root culture
+                CHECK(w.M.chunks.contains(cc) && w.S.chunks.contains(cc));
+                const auto& mc = w.M.chunks.at(cc);
+                for (const auto& gn : cp.grammar_plan.nodes) {
+                    CHECK(mc.wetness_u16 >= gn.motif.wetness_deposit_u16);
+                    CHECK(mc.soot_u16 >= gn.motif.soot_deposit_u16);
+                    CHECK(mc.oxidation_u16 >= gn.motif.corrosion_deposit_u16);
+                    CHECK(mc.flowstone_sheen_u16 >= static_cast<std::uint16_t>(gn.motif.overgrowth_u16 / 2u));
+                }
+                CHECK(w.S.chunks.at(cc).culture == cp.grammar_plan.nodes[0].motif.culture);
+            };
             streamer.sync_chunk_to_world(gw, kFixedGrammarSettlementSync);
             const std::size_t locks_after_settle = count_solver_locks(gw);
             const std::size_t anchors_after_settle = count_grammar_anchors(gw);
             CHECK(locks_after_settle > locks_before && anchors_after_settle > anchors_before);
+            check_grammar_world_effects(gw, kFixedGrammarSettlementSync, *cp_set_sync, "settlement");
+            {
+                const auto its = gw.Dcal.sdf_edits.find(kFixedGrammarSettlementSync);
+                std::size_t masonry_s = 0u;
+                bool saw_reocc = false, saw_fort = false;
+                if (its != gw.Dcal.sdf_edits.end()) {
+                    for (const auto& ed : its->second) {
+                        if (ed.kind == geometry::SdfEditKind::PlaceMasonry && ed.mat_id == 5u && ed.tick == 2 &&
+                            ed.local_center_mm.y == 22'000LL) {
+                            ++masonry_s;
+                            if (ed.flags == static_cast<std::uint32_t>(MotifTransformBit::Reoccupied)) saw_reocc = true;
+                            if (ed.flags == static_cast<std::uint32_t>(MotifTransformBit::Fortified)) saw_fort = true;
+                        }
+                    }
+                }
+                CHECK_MSG(masonry_s == 2u && saw_reocc && saw_fort,
+                          "4.29(f): SettlementGrowth historical PlaceMasonry Dcal edits not applied");
+            }
+            // Idempotent re-sync + drop_derivable_caches rebuild parity
+            const std::size_t gn_n = gw.Gamma.nodes.size();
+            const std::size_t ge_n = gw.Gamma.edges.size();
+            const std::size_t dc_n = gw.Dcal.sdf_edits.at(kFixedGrammarSettlementSync).size();
+            const Blake3Hash auth_before_resync = gw.compute_authoritative_hash();
+            streamer.sync_chunk_to_world(gw, kFixedGrammarSettlementSync);
+            CHECK(gw.Gamma.nodes.size() == gn_n && gw.Gamma.edges.size() == ge_n &&
+                  gw.Dcal.sdf_edits.at(kFixedGrammarSettlementSync).size() == dc_n &&
+                  count_solver_locks(gw) == locks_after_settle && count_grammar_anchors(gw) == anchors_after_settle &&
+                  gw.compute_authoritative_hash() == auth_before_resync);
+            gw.drop_derivable_caches();
+            streamer.sync_chunk_to_world(gw, kFixedGrammarSettlementSync);
+            CHECK(gw.compute_authoritative_hash() == auth_before_resync);
+            check_grammar_world_effects(gw, kFixedGrammarSettlementSync, *cp_set_sync, "settlement_post_drop");
+
             streamer.sync_chunk_to_world(gw, kFixedGrammarDungeon);
             CHECK(count_solver_locks(gw) > locks_after_settle && count_grammar_anchors(gw) > anchors_after_settle);
+            check_grammar_world_effects(gw, kFixedGrammarDungeon, *cp_dng, "dungeon");
             CHECK(gw.S.chunks.contains(kFixedGrammarDungeon) &&
                   gw.S.chunks.at(kFixedGrammarDungeon).culture == cp_dng->dungeon_plan.builder_culture);
+            // Fixed abandoned DelverMine: RoofCollapse applies DepositTalus Dcal edits & blocks secondary socket edges
+            constexpr ChunkCoord3D kFixedGrammarAbandonedMine{0, -1, 0};
+            const auto cp_mine = streamer.ensure_plan(kFixedGrammarAbandonedMine.x, kFixedGrammarAbandonedMine.y,
+                                                      kFixedGrammarAbandonedMine.z);
+            CHECK(cp_mine && cp_mine->archetype == runtime::ChunkArchetype::DelverMine && cp_mine->has_mine_plan &&
+                  cp_mine->mine_plan_v3.base.abandoned && cp_mine->has_grammar_expansion &&
+                  cp_mine->grammar_historical_event == HistoricalMotifEvent::RoofCollapse &&
+                  cp_mine->grammar_historical_epoch == 2u);
+            streamer.sync_chunk_to_world(gw, kFixedGrammarAbandonedMine);
+            check_grammar_world_effects(gw, kFixedGrammarAbandonedMine, *cp_mine, "abandoned_mine");
+            {
+                const auto itm = gw.Dcal.sdf_edits.find(kFixedGrammarAbandonedMine);
+                std::size_t talus_m = 0u;
+                bool saw_coll = false, saw_buried = false;
+                if (itm != gw.Dcal.sdf_edits.end()) {
+                    for (const auto& ed : itm->second) {
+                        if (ed.kind == geometry::SdfEditKind::DepositTalus && ed.mat_id == 2u && ed.tick == 2 &&
+                            ed.local_center_mm.y == 22'000LL) {
+                            ++talus_m;
+                            if (ed.flags == static_cast<std::uint32_t>(MotifTransformBit::Collapsed)) saw_coll = true;
+                            if (ed.flags == static_cast<std::uint32_t>(MotifTransformBit::PartiallyBuried))
+                                saw_buried = true;
+                        }
+                    }
+                }
+                CHECK_MSG(talus_m == 2u && saw_coll && saw_buried,
+                          "4.29(f): RoofCollapse historical DepositTalus Dcal edits not applied");
+                bool saw_open_primary = false, saw_blocked_secondary = false;
+                for (const auto& ge : cp_mine->grammar_plan.edges) {
+                    const StableId uid = cp_mine->grammar_plan.nodes[ge.from].motif.instance_id;
+                    const StableId vid = cp_mine->grammar_plan.nodes[ge.to].motif.instance_id;
+                    for (const auto& ed : gw.Gamma.edges) {
+                        const StableId a = gw.Gamma.nodes[ed.from].id;
+                        const StableId b = gw.Gamma.nodes[ed.to].id;
+                        if ((a == uid && b == vid) || (a == vid && b == uid)) {
+                            if (ge.socket_id == 1u && !ed.has_door && ed.door_open && ed.capabilities != 0u)
+                                saw_open_primary = true;
+                            if (ge.socket_id >= 2u && ed.has_door && !ed.door_open && ed.capabilities == 0u)
+                                saw_blocked_secondary = true;
+                        }
+                    }
+                }
+                CHECK_MSG(saw_open_primary && saw_blocked_secondary,
+                          "4.29(f): RoofCollapse must keep primary socket open and block secondary socket edge");
+            }
         }
     }
 

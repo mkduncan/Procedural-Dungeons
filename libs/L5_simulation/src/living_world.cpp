@@ -683,9 +683,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
                     const HistoricalMotifEvent hev =
                         (i == 1u) ? HistoricalMotifEvent::Abandonment
                                   : ((i == 2u) ? HistoricalMotifEvent::Flood : HistoricalMotifEvent::SettlementGrowth);
-                    world::World* target_w = (i == 0u) ? nullptr : &w;
                     (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, hev,
-                                                       static_cast<std::uint64_t>(i + 2u), target_w, hc);
+                                                       static_cast<std::uint64_t>(i + 2u), &w, hc);
                 }
             }
         }
@@ -2166,7 +2165,13 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         auto wp = chunk_to_world_center(MacroCoord{}, c);
         const auto geo = generation::geology::sample_geology(gctx, wp ? *wp : WorldPosition{});
         const bool has_water = ((flags >> 6u) & 1u) != 0u;
+        const bool has_grammar_flag = ((flags >> 14u) & 1u) != 0u;
+        const auto grammar_hev = static_cast<generation::constructed::HistoricalMotifEvent>(
+            std::min<std::uint64_t>((flags >> 15u) & 0x7ull, 5ull));
+        const auto grammar_culture =
+            static_cast<world::CultureId>(std::min<std::uint64_t>((flags >> 18u) & 0x3ull, 2ull));
         auto run_sync_grammar = [&](generation::constructed::CulturalProgramKind prog) {
+            if (!has_grammar_flag) return;
             using namespace generation::constructed;
             GrammarSiteContext gsite{};
             gsite.world_key = w.Omega.world_key;
@@ -2174,6 +2179,7 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             gsite.chunk = c;
             gsite.origin_mm = Vec3Mm{c.x * kChunkExtentMm + 16'384LL, c.y * kChunkExtentMm + 22'000LL,
                                      c.z * kChunkExtentMm + 16'384LL};
+            gsite.culture = grammar_culture;
             gsite.depth_regime =
                 static_cast<generation::geology::DepthRegime>(std::clamp<int>(static_cast<int>(geo.regime), 0, 5));
             gsite.rock_id = static_cast<std::uint8_t>(std::clamp<std::int32_t>(geo.rock_id, 1, 12));
@@ -2182,12 +2188,22 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
             gsite.water_state = has_water ? 0x02u : 0x01u;
             gsite.has_ventilation = true;
             gsite.tech_tier = 3u;
-            gsite.epoch = static_cast<std::uint64_t>(w.Omega.now.ticks + 1LL);
-            auto gr = expand_attributed_grammar(gsite, prog, builtin_motif_catalog(), w.H, w.A,
-                                                static_cast<std::uint64_t>(w.Omega.now.ticks),
-                                                static_cast<std::uint64_t>(w.Omega.now.ticks), SolveBudget{});
+            gsite.epoch = 1u;
+            auto gr = expand_attributed_grammar(gsite, prog, builtin_motif_catalog(), w.H, w.A, 1u, 1u, SolveBudget{});
             if (gr.has_value()) {
                 (void)commit_constraint_proposals(gr->constraint_report, w, false);
+                if (!gr->nodes.empty()) {
+                    const auto& catalog = builtin_motif_catalog();
+                    const MotifDefinition* root_def = &catalog[0];
+                    for (const auto& def : catalog) {
+                        if (def.id == gr->nodes[0].motif.motif_id) {
+                            root_def = &def;
+                            break;
+                        }
+                    }
+                    (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, grammar_hev, gsite.epoch + 1u, &w,
+                                                       c);
+                }
             }
         };
         if (anchor_kind == 1u) {

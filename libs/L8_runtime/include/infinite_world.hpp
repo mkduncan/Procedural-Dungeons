@@ -375,6 +375,9 @@ struct ChunkPlan {
     generation::constructed::MinePlanV3 mine_plan_v3{};
     bool has_grammar_expansion{false};
     generation::constructed::GrammarExpansionResult grammar_plan{};
+    generation::constructed::HistoricalMotifEvent grammar_historical_event{
+        generation::constructed::HistoricalMotifEvent::Abandonment};
+    std::uint64_t grammar_historical_epoch{0u};
     generation::constructed::SolveOutcome constraint_outcome{generation::constructed::SolveOutcome::Converged};
     bool has_cave_skeleton{false};
     generation::speleogenesis::CaveSkeleton cave_skeleton{};
