@@ -200,11 +200,15 @@ jobs:
                   None,
               ),
               (
-                  "pr61-builder-culture-sync-world",
+                  # Note: PR #61's line-2679 fallback (`cs.culture = plan->has_dungeon_plan ? ... : Wardens`) is
+                  # shadowed by line 2696 (`cs.culture = plan->grammar_plan.nodes[0].motif.culture`, added in da22b6f)
+                  # whenever grammar expansion succeeds, so reverting line 2679 alone is not distinguished by live-world
+                  # tests (confirmed in MUT-09a 50395532200 & local Gate 4). Guard the live World::S write instead.
+                  "pr61-world-s-culture-write",
                   "libs/L8_runtime/src/infinite_world_planning.cpp",
-                  3,
-                  "cs.culture = plan->has_dungeon_plan ? plan->dungeon_plan.builder_culture : world::CultureId::Wardens;",
-                  "cs.culture = world::CultureId::Wardens;",
+                  4,
+                  "cs.culture = plan->grammar_plan.nodes[0].motif.culture;",
+                  "cs.culture = world::CultureId::Delver;",
                   False,
                   None,
               ),

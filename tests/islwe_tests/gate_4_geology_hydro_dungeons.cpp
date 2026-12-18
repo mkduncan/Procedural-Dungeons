@@ -6288,9 +6288,17 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 CHECK(dp.rooms.size() >= 8u && dp.rooms.size() <= 28u);
                 std::int32_t min_story = dp.rooms[0].story_level;
                 std::int32_t max_story = dp.rooms[0].story_level;
+                std::uint32_t kraft_sum = 0u;
                 for (std::size_t ri = 0; ri < dp.rooms.size(); ++ri) {
                     const auto& rm = dp.rooms[ri];
                     CHECK(rm.bsp_node_id >= 1u && rm.bsp_node_id < 64u); // depth <= 5
+                    if (rm.bsp_node_id >= 1u && rm.bsp_node_id < 64u) {
+                        unsigned d = 0u;
+                        for (std::uint32_t tmp = rm.bsp_node_id; tmp > 1u; tmp >>= 1u) {
+                            ++d;
+                        }
+                        kraft_sum += (32u >> d);
+                    }
                     const std::uint32_t rbit = spec_role_bit(rm.role);
                     CHECK_MSG(rbit != 0u, "Unexpected non-spec DungeonRoomRole");
                     seen_roles_mask |= rbit;
@@ -6305,6 +6313,8 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                         CHECK(gx >= 800LL || gz >= 800LL || gy >= 600LL);
                     }
                 }
+                CHECK_MSG(kraft_sum == 32u,
+                          "10.2-R1: BSP leaves must form a complete binary tree without resize truncation");
                 CHECK(max_story > min_story); // multi-elevation (>= 2 story levels)
                 for (const auto& ed : dp.edges) {
                     const auto& a = dp.rooms[ed.from].bounds;
