@@ -12,17 +12,16 @@
 
 namespace islwe::generation::constructed {
 
-// 9.1 Multi-Story Ancient Subterranean Dungeon (§10.2, ALG-DUNGEON-GRAMMAR-v3)
+// Multi-Story Ancient Subterranean Dungeon (§10.2, §10.2.1, ALG-DUNGEON-GRAMMAR-v3)
 enum class DungeonRoomRole : std::uint8_t {
     EntryVestibule = 0,
     PillaredNave = 1,
     SpiralStepwellShaft = 2,
     ChasmBridge = 3,
-    Guardroom = 4,
-    CatacombCrypt = 5,
-    HydraulicSluiceChamber = 6,
-    SanctumAltar = 7,
-    SecretHollowVault = 8, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess)
+    CatacombCrypt = 4,
+    HydraulicSluiceChamber = 5,
+    SanctumAltar = 6,
+    SecretHollowVault = 7, // Concealed behind 0.85 m ashlar wall (hammer-tap drumminess)
 };
 
 enum class GateMechanismKind : std::uint8_t {

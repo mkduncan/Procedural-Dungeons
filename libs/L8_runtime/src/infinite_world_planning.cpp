@@ -855,7 +855,9 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         gsite.chunk = ChunkCoord3D{gcx, gcy, gcz};
         gsite.origin_mm =
             Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 16'000LL, gcz * kChunkExtentMm + 16'384LL};
-        gsite.culture = plan->has_settlement ? plan->city_plan_v3.culture : world::CultureId::Delver;
+        gsite.culture = plan->has_settlement
+                            ? plan->city_plan_v3.culture
+                            : (plan->has_dungeon_plan ? plan->dungeon_plan.builder_culture : world::CultureId::Delver);
         gsite.depth_regime =
             static_cast<generation::geology::DepthRegime>(std::clamp<int>(static_cast<int>(plan->geo.regime), 0, 5));
         gsite.rock_id = static_cast<std::uint8_t>(std::clamp<std::int32_t>(plan->geo.rock_id, 1, 12));
@@ -2596,7 +2598,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     world::CulturalStyleEntry cs{};
     cs.chunk = c;
     if (plan->archetype == ChunkArchetype::AncientDungeon) {
-        cs.culture = world::CultureId::Wardens;
+        cs.culture = plan->has_dungeon_plan ? plan->dungeon_plan.builder_culture : world::CultureId::Wardens;
         cs.masonry_motif = 2u;
         cs.musical_mode = 2u;
     } else if (plan->archetype == ChunkArchetype::DelverMine) {

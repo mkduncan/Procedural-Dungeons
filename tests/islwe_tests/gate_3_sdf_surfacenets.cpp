@@ -1808,7 +1808,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK(w.V.chunks.count(c_dng0) == 1u);
         CHECK(w.M.chunks.count(c_dng0) == 1u);
         CHECK(w.Psi.chunks.count(c_dng0) == 1u && w.Psi.chunks.at(c_dng0).rt60_s > 0.3f);
-        CHECK(w.S.chunks.count(c_dng0) == 1u && w.S.chunks.at(c_dng0).culture == world::CultureId::Wardens);
+        CHECK(w.S.chunks.count(c_dng0) == 1u && p_dng_sync->has_dungeon_plan &&
+              w.S.chunks.at(c_dng0).culture == p_dng_sync->dungeon_plan.builder_culture);
         CHECK(w.S.chunks.count(c_mine0) == 1u && w.S.chunks.at(c_mine0).culture == world::CultureId::Delver);
         CHECK(!w.A.anchors.empty());
         CHECK(w.Hcal.chambers.size() >= 3u);
