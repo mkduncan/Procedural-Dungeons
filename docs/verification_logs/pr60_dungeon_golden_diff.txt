@@ -1,4 +1,4 @@
-# PR #60 Golden Hash Before/After Log (generate_dungeon 2.x Cleanup & <=28 BSP Leaf Cap)
+# PR #61 Golden Hash Before/After Log (generate_dungeon 2.x Cleanup & <=28 BSP Leaf Cap)
 
 Reason: Enforced <=28 BSP leaves (counting pending right siblings in bsp_split_3d), removed legacy 2.x 24-byte Wardens scope shim and non-spec Guardroom role, and propagated dungeon_plan.builder_culture to expand_attributed_grammar and World::S (Work Item 1 Bullet 5).
 Summary: 18/70 keys moved, 52/70 unchanged.

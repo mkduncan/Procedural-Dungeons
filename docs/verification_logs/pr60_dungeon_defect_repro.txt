@@ -1,4 +1,4 @@
-# PR #60 Defect Reproduction Log (`generate_dungeon` — Work Item 1 Bullet 5)
+# PR #61 Defect Reproduction Log (`generate_dungeon` — Work Item 1 Bullet 5)
 
 Baseline (pre-fix `constructed_spaces.{hpp,cpp}` and `infinite_world_planning.cpp` at `3d83af1`, with strengthened `gate_4` `4.29(f)` / `4.30(a)` / `Section H` checks applied):
 - Command: `cmake --build build/headless --target islwe_tests -j 4 && ctest --test-dir build/headless -R gate_4 --output-on-failure`
