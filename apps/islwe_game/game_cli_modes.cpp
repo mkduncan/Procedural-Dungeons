@@ -486,6 +486,7 @@ int run_verify_budgets(const tools::CliArgs& args) {
     j["ok"] = ok;
     j["mode"] = "verify-budgets";
     j["quality_tier"] = std::string(config::quality_tier_name(rules->presentation.quality_tier));
+    j["hardware_tier"] = std::string(hardware_tier_name(rules->presentation.hardware_tier));
     j["runs"] = runs;
     j["frames"] = frames;
     j["sim_threads"] = worker_cnt;

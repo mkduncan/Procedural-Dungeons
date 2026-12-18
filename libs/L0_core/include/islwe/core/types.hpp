@@ -299,21 +299,23 @@ struct EventId {
     friend constexpr auto operator<=>(EventId, EventId) noexcept = default;
 };
 
-// RAII hardware FP determinism guard (§2.1): forces FE_TONEAREST and clears FTZ/DAZ.
-class ScopedDeterministicFp {
-public:
+// RAII hardware FP determinism guard (§2.1): forces FE_TONEAREST and clears FTZ/DAZ/FZ.
+struct ScopedDeterministicFp {
+    int prev_round{FE_TONEAREST};
+    std::uint32_t prev_arch_fp_ctrl{};
+
     ScopedDeterministicFp() noexcept {
-        prev_round_ = std::fegetround();
+        prev_round = std::fegetround();
         (void)std::fesetround(FE_TONEAREST);
 #if defined(_M_X64) || defined(__x86_64__)
-        prev_mxcsr_ = _mm_getcsr();
+        prev_arch_fp_ctrl = static_cast<std::uint32_t>(_mm_getcsr());
         // Clear bit 15 (FTZ) and bit 6 (DAZ), keep rounding bits 14:13 = 00 (round-to-nearest-even)
         constexpr unsigned int kClearMask = (1u << 15) | (1u << 6) | (3u << 13);
-        _mm_setcsr(prev_mxcsr_ & ~kClearMask);
+        _mm_setcsr(static_cast<unsigned int>(prev_arch_fp_ctrl) & ~kClearMask);
 #elif defined(__aarch64__)
         std::uint64_t fpcr = 0;
         __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
-        prev_fpcr_ = fpcr;
+        prev_arch_fp_ctrl = static_cast<std::uint32_t>(fpcr & 0xFFFFFFFFull);
         // Clear bit 24 (FZ) and bits 23:22 (RMode = 00 RN)
         fpcr &= ~((1ull << 24) | (3ull << 22));
         __asm__ volatile("msr fpcr, %0" ::"r"(fpcr));
@@ -322,25 +324,21 @@ public:
 
     ~ScopedDeterministicFp() noexcept {
 #if defined(_M_X64) || defined(__x86_64__)
-        _mm_setcsr(prev_mxcsr_);
+        _mm_setcsr(static_cast<unsigned int>(prev_arch_fp_ctrl));
 #elif defined(__aarch64__)
-        __asm__ volatile("msr fpcr, %0" ::"r"(prev_fpcr_));
+        std::uint64_t fpcr = 0;
+        __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+        constexpr std::uint64_t kMask = (1ull << 24) | (3ull << 22);
+        fpcr = (fpcr & ~kMask) | (static_cast<std::uint64_t>(prev_arch_fp_ctrl) & kMask);
+        __asm__ volatile("msr fpcr, %0" ::"r"(fpcr));
 #endif
-        if (prev_round_ >= 0) {
-            (void)std::fesetround(prev_round_);
+        if (prev_round >= 0) {
+            (void)std::fesetround(prev_round);
         }
     }
 
     ScopedDeterministicFp(const ScopedDeterministicFp&) = delete;
     ScopedDeterministicFp& operator=(const ScopedDeterministicFp&) = delete;
-
-private:
-    int prev_round_{FE_TONEAREST};
-#if defined(_M_X64) || defined(__x86_64__)
-    unsigned int prev_mxcsr_{0};
-#elif defined(__aarch64__)
-    std::uint64_t prev_fpcr_{0};
-#endif
 };
 
 // Returns true iff FE_TONEAREST is active and hardware FTZ/DAZ/FZ bits are cleared (§2.1, §2.3)

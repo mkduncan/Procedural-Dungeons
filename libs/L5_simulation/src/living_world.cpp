@@ -402,6 +402,7 @@ void emit_rumor(world::World& w, StableId origin_agent, StableId origin_faction,
 }
 
 void step_epistemic_rumors(world::World& w, std::int64_t dt_ticks) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Kappa.in_flight_rumors.empty()) return;
     for (auto it = w.Kappa.in_flight_rumors.begin(); it != w.Kappa.in_flight_rumors.end();) {
         it->transit_ticks_remaining -= dt_ticks;
@@ -1101,6 +1102,7 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
 }
 
 void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::vector<tx::FluxReceipt>* out_flux) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Lambda.regions.empty()) return;
     // Zero solar photosynthesis; exact integer biomass ledger + DepthRegime filtering + bounded predators (AP1-B14,
     // AP4-A7, AP4-E8)
@@ -1370,6 +1372,7 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::
 }
 
 void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0) return;
 
     // 1. Advance queued duration_ticks recipe jobs conserving 100% mass across Xi + Hcal (AP4-A8)
@@ -1517,6 +1520,7 @@ SensoryResult evaluate_sensory_detection(const SensoryQuery& q) noexcept {
 namespace {
 
 std::uint32_t step_expeditions_and_rescues_at(world::World& w, WorldTime eval_now) {
+    ScopedDeterministicFp fp_guard;
     if (!w.Omega.rules.gameplay.enable_rescue_expeditions) return 0u;
     std::uint32_t dispatched = 0u;
     std::vector<world::ExpeditionCharter> new_rescues;

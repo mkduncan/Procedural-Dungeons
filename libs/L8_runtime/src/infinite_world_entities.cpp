@@ -17,6 +17,7 @@ using namespace detail;
 void InfiniteWorldStreamer::step_living_entities(float cam_lx, float cam_ly, float cam_lz, FpsControllerState& ctrl,
                                                  float dt_s, float* out_proj_impact_mps, bool* out_proj_water_splash,
                                                  LivingWorldAudioEvents* out_events, float cam_yaw) {
+    ScopedDeterministicFp fp_guard;
     const float dt = std::clamp(dt_s, 0.001f, 0.05f);
     const ChunkCoord3D cur_origin = origin_chunk();
     const Vec3Mm player_mm = chunk_local_f_to_mm(cur_origin, cam_lx, cam_ly, cam_lz);

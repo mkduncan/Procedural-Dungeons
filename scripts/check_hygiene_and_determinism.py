@@ -38,11 +38,12 @@ AUTHORITATIVE_EXACT_FILES = {
     "libs/L8_runtime/src/infinite_world_interactions.cpp",
     "libs/L8_runtime/src/infinite_world_spawning.cpp",
     "apps/islwe_game/main.cpp",
+    "apps/islwe_game/game_cli_modes.cpp",
     "apps/islwe_headless/main.cpp",
 }
 
 CMATH_TRANSCENDENTAL_RE = re.compile(
-    r"\bstd::(sin|cos|tan|asin|acos|atan|atan2|pow|exp|log|log2|log10|hypot)\s*\("
+    r"\bstd::(sin|cos|tan|asin|acos|atan|atan2|pow|exp|exp2|expm1|log|log1p|log2|log10|tanh|cbrt|hypot)f?\s*\("
 )
 STABLE_ID_REINTERPRET_RE = re.compile(
     r"reinterpret_cast\s*<[^>]*>\s*\([^)]*(StableId|stable_id|world_id|\.id\b)"
@@ -75,6 +76,7 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
     entries = json.loads(cc_path.read_text(encoding="utf-8"))
     errors: list[str] = []
     required_fp = ("-ffp-contract=off", "-fno-fast-math", "-fno-associative-math", "-fno-reciprocal-math")
+    required_warn = ("-Wall", "-Wextra", "-Wpedantic", "-Wconversion")
     for entry in entries:
         src = Path(entry["file"])
         try:
@@ -84,25 +86,98 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
         cmd = entry.get("command", "")
         if not cmd:
             cmd = " ".join(entry.get("arguments", []))
-        if not rel.endswith(".cpp"):
+        is_cpp = rel.endswith(".cpp")
+        is_c = rel.endswith(".c")
+        if not (is_cpp or is_c):
             continue
         is_first_party = rel.startswith(("libs/", "apps/", "tests/", "tools/"))
-        is_meshopt = rel.startswith("third_party/vendor/meshoptimizer/")
-        if (is_first_party or is_meshopt) and "cl.exe" not in cmd.lower():
-            for flag in required_fp:
-                if flag not in cmd:
-                    errors.append(f"{rel}: missing required deterministic FP flag '{flag}' in compile_commands.json")
-        if is_first_party and "cl.exe" not in cmd.lower() and "-fvisibility=hidden" not in cmd:
-            errors.append(f"{rel}: missing '-fvisibility=hidden' in compile_commands.json")
+        is_vendor = rel.startswith(("third_party/vendor/meshoptimizer/", "third_party/vendor/zstd/"))
+        if not (is_first_party or is_vendor):
+            continue
+        cmd_low = cmd.lower()
+        is_cl = "cl.exe" in cmd_low and "clang-cl" not in cmd_low
+        if is_cl:
+            if is_cpp and is_first_party:
+                for flag in ("/fp:strict", "/utf-8", "/W4", "/permissive-"):
+                    if flag not in cmd:
+                        errors.append(f"{rel}: missing required MSVC flag '{flag}' in compile_commands.json")
+            elif is_c and is_first_party:
+                for flag in ("/W4", "/utf-8", "/fp:strict"):
+                    if flag not in cmd:
+                        errors.append(f"{rel}: missing required MSVC C flag '{flag}' in compile_commands.json")
+                if "-std:c11" not in cmd and "/std:c11" not in cmd:
+                    errors.append(f"{rel}: missing required C11 flag '-std:c11' in compile_commands.json")
+            elif is_vendor:
+                for flag in ("/fp:strict", "/utf-8"):
+                    if flag not in cmd:
+                        errors.append(f"{rel}: missing required MSVC vendor flag '{flag}' in compile_commands.json")
+        else:
+            if "clang-cl" in cmd_low:
+                for flag in ("/fp:strict", "/utf-8", "-clang:-ffp-contract=off"):
+                    if flag not in cmd:
+                        errors.append(f"{rel}: missing required clang-cl flag '{flag}' in compile_commands.json")
+            else:
+                for flag in required_fp:
+                    if flag not in cmd:
+                        errors.append(f"{rel}: missing required deterministic FP flag '{flag}' in compile_commands.json")
+                if "-fvisibility=hidden" not in cmd:
+                    errors.append(f"{rel}: missing '-fvisibility=hidden' in compile_commands.json")
+                if is_cpp and is_first_party:
+                    if "-fvisibility-inlines-hidden" not in cmd:
+                        errors.append(f"{rel}: missing '-fvisibility-inlines-hidden' in compile_commands.json")
+                    for flag in required_warn:
+                        if flag not in cmd:
+                            errors.append(f"{rel}: missing required warning flag '{flag}' in compile_commands.json")
+                elif is_c and is_first_party:
+                    if "-std=c11" not in cmd:
+                        errors.append(f"{rel}: missing required C11 flag '-std=c11' in compile_commands.json")
+                    for flag in required_warn:
+                        if flag not in cmd:
+                            errors.append(f"{rel}: missing required C warning flag '{flag}' in compile_commands.json")
     return errors
+
+
+def self_test() -> None:
+    assert CMATH_TRANSCENDENTAL_RE.search("auto x = std::sin(1.0);")
+    assert CMATH_TRANSCENDENTAL_RE.search("auto x = std::exp2f(1.0f);")
+    assert CMATH_TRANSCENDENTAL_RE.search("auto x = std::cbrt(8.0);")
+    assert not CMATH_TRANSCENDENTAL_RE.search("auto x = math::sin_q16(1);")
+    assert STABLE_ID_REINTERPRET_RE.search("reinterpret_cast<const uint8_t*>(&world_id)")
+    assert is_authoritative_cpp("apps/islwe_game/game_cli_modes.cpp")
+    assert not is_authoritative_cpp("tests/islwe_tests/gate_1.cpp")
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cc = root / "compile_commands.json"
+        cc.write_text(json.dumps([
+            {"file": str(root / "libs/L0_core/src/a.cpp"), "command": "clang++ -std=c++23 -Wall -Wextra -Wpedantic -Wconversion -fvisibility=hidden -fvisibility-inlines-hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math a.cpp"},
+            {"file": str(root / "tests/islwe_tests/u.c"), "command": "clang -std=c11 -Wall -Wextra -Wpedantic -Wconversion -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math u.c"},
+            {"file": str(root / "third_party/vendor/zstd/lib/z.c"), "command": "clang -std=c11 -w -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math z.c"},
+        ]), encoding="utf-8")
+        assert check_compile_commands(cc, root) == [], check_compile_commands(cc, root)
+        cc.write_text(json.dumps([
+            {"file": str(root / "libs/L0_core/src/a.cpp"), "command": "C:\\cl.exe /O2 /W4 /utf-8 /permissive- a.cpp"},
+        ]), encoding="utf-8")
+        errs = check_compile_commands(cc, root)
+        assert any("/fp:strict" in e for e in errs), errs
+        cc.write_text(json.dumps([
+            {"file": str(root / "tests/islwe_tests/u.c"), "command": "clang -std=c11 -Wall -Wextra -Wpedantic -fvisibility=hidden -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math u.c"},
+        ]), encoding="utf-8")
+        errs = check_compile_commands(cc, root)
+        assert any("-Wconversion" in e for e in errs), errs
+    print("OK: check_hygiene_and_determinism self-test passed.")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
-    ap.add_argument("--check-compile-commands", type=Path, default=None, help="Verify FP/visibility flags in compile_commands.json")
+    ap.add_argument("--check-compile-commands", type=Path, default=None, help="Verify FP/visibility/warning flags in compile_commands.json")
+    ap.add_argument("--self-test", action="store_true", help="Run built-in lint self-tests")
     args = ap.parse_args()
     repo_root = args.repo_root.resolve()
+
+    if args.self_test:
+        self_test()
 
     if args.check_compile_commands is not None:
         cc_errors = check_compile_commands(args.check_compile_commands.resolve(), repo_root)

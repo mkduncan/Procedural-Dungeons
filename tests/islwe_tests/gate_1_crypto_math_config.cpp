@@ -670,6 +670,8 @@ void gate_1_crypto_math_config() {
             __asm__ volatile("msr fpcr, %0" ::"r"(fz_fpcr));
             CHECK(!is_deterministic_fp_env_active());
 #endif
+            static_assert(std::is_same_v<decltype(ScopedDeterministicFp::prev_round), int>);
+            static_assert(std::is_same_v<decltype(ScopedDeterministicFp::prev_arch_fp_ctrl), std::uint32_t>);
             {
                 ScopedDeterministicFp guard;
                 CHECK(std::fegetround() == FE_TONEAREST);
@@ -848,11 +850,42 @@ void gate_1_crypto_math_config() {
             const auto a2 = hardware_tier_budget(HardwareTier::A2);
             const auto a3 = hardware_tier_budget(HardwareTier::A3);
             const auto a4 = hardware_tier_budget(HardwareTier::A4);
-            CHECK(a0.output_width == 1280u && a0.output_height == 720u && a0.target_hz == 30u);
-            CHECK(a1.output_width == 1920u && a1.output_height == 1080u && a1.target_hz == 60u && !a1.has_rt_pipeline);
-            CHECK(a2.output_width == 2560u && a2.has_rt_pipeline && a2.has_f3_apic_presentation);
-            CHECK(a3.output_width == 3840u && a3.output_height == 2160u && a3.target_hz == 30u);
-            CHECK(a4.output_width == 3840u && a4.target_hz == 0u);
+            CHECK(a0.output_width == 1280u && a0.output_height == 720u && a0.min_scale_q8 == 172u &&
+                  a0.max_scale_q8 == 256u && a0.target_hz == 30u && a0.target_frame_us == 33333u &&
+                  a0.ram_soft_cap_mib == 4096ull && a0.vram_soft_cap_mib == 1536ull && !a0.has_rt_pipeline &&
+                  !a0.has_f3_apic_presentation && a0.max_cached_chunk_meshes == 48u &&
+                  a0.max_cached_chunk_plans == 256u);
+            CHECK(a1.output_width == 1920u && a1.output_height == 1080u && a1.min_scale_q8 == 172u &&
+                  a1.max_scale_q8 == 256u && a1.target_hz == 60u && a1.target_frame_us == 16667u &&
+                  a1.ram_soft_cap_mib == 8192ull && a1.vram_soft_cap_mib == 5120ull && !a1.has_rt_pipeline &&
+                  !a1.has_f3_apic_presentation && a1.max_cached_chunk_meshes == 96u &&
+                  a1.max_cached_chunk_plans == 320u);
+            CHECK(a2.output_width == 2560u && a2.output_height == 1440u && a2.min_scale_q8 == 172u &&
+                  a2.max_scale_q8 == 256u && a2.target_hz == 60u && a2.target_frame_us == 16667u &&
+                  a2.ram_soft_cap_mib == 12288ull && a2.vram_soft_cap_mib == 8192ull && a2.has_rt_pipeline &&
+                  a2.has_f3_apic_presentation && a2.max_cached_chunk_meshes == 160u &&
+                  a2.max_cached_chunk_plans == 512u);
+            CHECK(a3.output_width == 3840u && a3.output_height == 2160u && a3.min_scale_q8 == 128u &&
+                  a3.max_scale_q8 == 192u && a3.target_hz == 30u && a3.target_frame_us == 33333u &&
+                  a3.ram_soft_cap_mib == 20480ull && a3.vram_soft_cap_mib == 14336ull && a3.has_rt_pipeline &&
+                  a3.has_f3_apic_presentation && a3.max_cached_chunk_meshes == 256u &&
+                  a3.max_cached_chunk_plans == 768u);
+            CHECK(a4.output_width == 3840u && a4.output_height == 2160u && a4.min_scale_q8 == 256u &&
+                  a4.max_scale_q8 == 256u && a4.target_hz == 0u && a4.target_frame_us == 0u &&
+                  a4.ram_soft_cap_mib == 0ull && a4.vram_soft_cap_mib == 0ull && a4.has_rt_pipeline &&
+                  a4.has_f3_apic_presentation && a4.max_cached_chunk_meshes == 256u &&
+                  a4.max_cached_chunk_plans == 768u);
+            for (const auto& [tname, expected_t] :
+                 std::array<std::pair<std::string_view, HardwareTier>, 5>{{{"A0", HardwareTier::A0},
+                                                                           {"A1", HardwareTier::A1},
+                                                                           {"A2", HardwareTier::A2},
+                                                                           {"A3", HardwareTier::A3},
+                                                                           {"A4", HardwareTier::A4}}}) {
+                const auto parsed_tier = config::parse_hardware_tier(tname);
+                CHECK(parsed_tier.has_value() && *parsed_tier == expected_t &&
+                      std::string_view(hardware_tier_name(*parsed_tier)) == tname);
+            }
+            CHECK(!config::parse_hardware_tier("A9").has_value());
 
             const SpecAmbiguity amb{"ISLWE-MONO-SPEC-3.0 (version 3.0.6)",
                                     "§1.1",
@@ -862,7 +895,11 @@ void gate_1_crypto_math_config() {
             const Error amb_err = make_spec_ambiguity_error(amb);
             CHECK(amb_err.kind == FailureKind::SpecAmbiguity);
             const std::string amb_json = spec_ambiguity_to_json(amb).to_canonical_json();
+            CHECK(amb_json.find("\"spec_id\":\"ISLWE-MONO-SPEC-3.0 (version 3.0.6)\"") != std::string::npos);
             CHECK(amb_json.find("\"section_anchor\":\"§1.1\"") != std::string::npos);
+            CHECK(amb_json.find("\"unresolved_decision\":\"Test decision\"") != std::string::npos);
+            CHECK(amb_json.find("\"candidate_interpretations\":[\"Option A\",\"Option B\"]") != std::string::npos);
+            CHECK(amb_json.find("\"invariants_at_risk\":[\"Hash parity\"]") != std::string::npos);
 
             {
                 const auto sb_dir = std::filesystem::temp_directory_path() / "islwe_gate1_support_bundle";
@@ -1001,17 +1038,22 @@ void gate_1_crypto_math_config() {
                 for (std::uint32_t tc : {1u, 2u, 4u, 8u}) {
                     JobSystem js(tc);
                     std::uint64_t sum = 0ull;
-                    bool fp_eval_ok = true;
+                    std::atomic<bool> fp_eval_ok{true};
                     bool fp_commit_ok = true;
                     (void)std::fesetround(FE_TOWARDZERO);
 #if defined(_M_X64) || defined(__x86_64__)
                     const unsigned int saved_mxcsr = _mm_getcsr();
                     _mm_setcsr(saved_mxcsr | (1u << 15) | (1u << 6));
+#elif defined(__aarch64__)
+                    std::uint64_t saved_fpcr = 0;
+                    __asm__ volatile("mrs %0, fpcr" : "=r"(saved_fpcr));
+                    const std::uint64_t dirty_fpcr = saved_fpcr | (1ull << 24);
+                    __asm__ volatile("msr fpcr, %0" ::"r"(dirty_fpcr));
 #endif
                     js.parallel_for_deterministic(
                         32u,
                         [&](std::size_t idx) -> std::uint64_t {
-                            if (!is_deterministic_fp_env_active()) fp_eval_ok = false;
+                            if (!is_deterministic_fp_env_active()) fp_eval_ok.store(false, std::memory_order_relaxed);
                             return static_cast<std::uint64_t>(idx * 37u + 11u);
                         },
                         [&](std::size_t idx, std::uint64_t v) {
@@ -1020,14 +1062,68 @@ void gate_1_crypto_math_config() {
                         });
 #if defined(_M_X64) || defined(__x86_64__)
                     _mm_setcsr(saved_mxcsr);
+#elif defined(__aarch64__)
+                    __asm__ volatile("msr fpcr, %0" ::"r"(saved_fpcr));
 #endif
                     (void)std::fesetround(FE_TONEAREST);
-                    CHECK(fp_eval_ok && fp_commit_ok);
+                    CHECK(fp_eval_ok.load(std::memory_order_relaxed) && fp_commit_ok);
                     if (tc == 1u) {
                         ref_sum = sum;
                     } else {
                         CHECK(sum == ref_sum);
                     }
+                }
+
+                // 2.1-R3b: Every enqueue() task on a worker thread must enter/exit under ScopedDeterministicFp.
+                // Poison both worker threads of a 2-worker pool behind a rendezvous, then verify both next tasks
+                // observe a clean FE_TONEAREST / no-FTZ / no-DAZ / no-FZ environment.
+                {
+                    JobSystem js_enq(2u);
+                    std::mutex b_mtx;
+                    std::condition_variable b_cv;
+                    int arrived_poison = 0;
+                    for (int w = 0; w < 2; ++w) {
+                        js_enq.enqueue([&]() {
+                            {
+                                std::unique_lock<std::mutex> lk(b_mtx);
+                                if (++arrived_poison == 2) {
+                                    b_cv.notify_all();
+                                } else {
+                                    b_cv.wait(lk, [&]() { return arrived_poison == 2; });
+                                }
+                            }
+                            (void)std::fesetround(FE_TOWARDZERO);
+#if defined(_M_X64) || defined(__x86_64__)
+                            _mm_setcsr(_mm_getcsr() | (1u << 15) | (1u << 6));
+#elif defined(__aarch64__)
+                            std::uint64_t fpcr = 0;
+                            __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+                            fpcr |= (1ull << 24);
+                            __asm__ volatile("msr fpcr, %0" ::"r"(fpcr));
+#endif
+                        });
+                    }
+                    js_enq.wait_idle();
+                    int arrived_probe = 0;
+                    std::atomic<int> clean_count{0};
+                    for (int w = 0; w < 2; ++w) {
+                        js_enq.enqueue([&]() {
+                            {
+                                std::unique_lock<std::mutex> lk(b_mtx);
+                                if (++arrived_probe == 2) {
+                                    b_cv.notify_all();
+                                } else {
+                                    b_cv.wait(lk, [&]() { return arrived_probe == 2; });
+                                }
+                            }
+                            if (is_deterministic_fp_env_active()) {
+                                clean_count.fetch_add(1, std::memory_order_relaxed);
+                            }
+                        });
+                    }
+                    js_enq.wait_idle();
+                    CHECK_MSG(clean_count.load(std::memory_order_relaxed) == 2,
+                              "2.1-R3b: JobSystem::enqueue task leaked mutated FP state onto next worker task");
                 }
             }
 
@@ -1144,8 +1240,14 @@ void gate_1_crypto_math_config() {
 
                 for (HardwareTier ht :
                      {HardwareTier::A0, HardwareTier::A1, HardwareTier::A2, HardwareTier::A3, HardwareTier::A4}) {
+                    const auto b = hardware_tier_budget(ht);
                     config::apply_hardware_tier(st, ht);
                     CHECK(st.identity_hash == id0 && st.gameplay_hash == gp0);
+                    CHECK(st.presentation.hardware_tier == ht &&
+                          st.presentation.max_cached_chunk_meshes == b.max_cached_chunk_meshes &&
+                          st.presentation.max_cached_chunk_plans == b.max_cached_chunk_plans &&
+                          st.presentation.render_scale_q8 ==
+                              ((ht == HardwareTier::A3) ? b.min_scale_q8 : b.max_scale_q8));
                 }
                 CHECK(st.presentation_hash != pr0);
 
