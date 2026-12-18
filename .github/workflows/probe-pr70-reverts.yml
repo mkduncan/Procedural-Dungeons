@@ -1,17 +1,17 @@
-name: "Probe PR #69 Part 16 Reverts (Temporary)"
+name: "Probe PR #70 Part 5 Reverts (Temporary)"
 
 on:
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: probe-pr69-reverts-${{ github.ref }}
+  group: probe-pr70-reverts-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  revert-part16-fixes:
-    name: "Targeted Revert Proof (PR #69 Part 16)"
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/3.2.1-part16-persistence-replay'
+  revert-part5-fixes:
+    name: "Targeted Revert Proof (PR #70 Part 5)"
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/3.2.1-part5-geology-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -25,47 +25,39 @@ jobs:
 
       - name: Configure and build baseline headless islwe_tests
         run: |
-          cmake -B build/mut-pr69 -G Ninja \
+          cmake -B build/mut-pr70 -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
             -DISLWE_HEADLESS_ONLY=ON \
             -DISLWE_ENABLE_GPU_TESTS=OFF
-          cmake --build build/mut-pr69 --target islwe_tests
-          ./build/mut-pr69/tests/islwe_tests/islwe_tests --gate 5
-          ./build/mut-pr69/tests/islwe_tests/islwe_tests --gate 6
+          cmake --build build/mut-pr70 --target islwe_tests
+          ./build/mut-pr70/tests/islwe_tests/islwe_tests --gate 4
 
-      - name: "Assert gate fails when each PR #69 defect fix is reverted"
+      - name: "Assert gate fails when each PR #70 defect fix is reverted"
         run: |
           python3 - <<'PY'
           import os, pathlib, shlex, subprocess, sys
 
           MUTATIONS = [
               (
-                  'pr69-zstd-windowlog-bound',
-                  'libs/L4_persistence/src/zstd_codec.cpp',
-                  '--gate 6',
-                  'if (hdr_rc == 0u && fh.frameType == ZSTD_frame && fh.windowSize > (1ull << kZstdMaxWindowLog)) {',
-                  'if (false && hdr_rc == 0u && fh.frameType == ZSTD_frame && fh.windowSize > (1ull << kZstdMaxWindowLog)) {',
+                  'pr70-geology-magnetic-aureole-host',
+                  'libs/L4_generation/src/geology.cpp',
+                  '--gate 4',
+                  'const bool host_here = (dx == 0 && dy == 0 && dz == 0) && rock.magnetic_suscept;',
+                  'const bool host_here = (dx == 0 && dy == 0 && dz == 0) && (rock.magnetic_suscept || intr.in_contact_aureole);',
               ),
               (
-                  'pr69-container-preserve-parser-bound',
-                  'libs/L4_persistence/src/container_v2.cpp',
-                  '--gate 6',
-                  'if (first_bound_err) {\n            return std::unexpected(*first_bound_err);\n        }',
-                  'if (false && first_bound_err) {\n            return std::unexpected(*first_bound_err);\n        }',
-              ),
-              (
-                  'pr69-replay-forward-parser-limits',
-                  'libs/L5_simulation/src/living_world.cpp',
-                  '--gate 5',
-                  'Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_text, const ParserLimits& limits) {\n    auto parsed = parse_json(json_text, limits);',
-                  'Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_text, const ParserLimits& limits) {\n    (void)limits;\n    auto parsed = parse_json(json_text);',
+                  'pr70-geology-temp-saturation',
+                  'libs/L4_generation/src/geology.cpp',
+                  '--gate 4',
+                  '    const std::int64_t neg_y =\n        (y_mm == std::numeric_limits<std::int64_t>::min()) ? std::numeric_limits<std::int64_t>::max() : -y_mm;\n    const std::int64_t depth_m = std::max<std::int64_t>(0LL, neg_y / 1000LL);\n    std::int64_t grad_mK = 0LL;\n    std::int64_t temp_mK = std::numeric_limits<std::int32_t>::max();\n    if (checked_mul_i64(depth_m, static_cast<std::int64_t>(g.province.geothermal_grad_mK_per_m), &grad_mK) &&\n        checked_add_i64(static_cast<std::int64_t>(g.province.surface_datum_temp_mK), grad_mK, &temp_mK) &&\n        checked_add_i64(temp_mK, static_cast<std::int64_t>(max_plume_mK), &temp_mK)) {\n        g.temperature_mK = static_cast<std::int32_t>(std::clamp<std::int64_t>(\n            temp_mK, 0LL, static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())));\n    } else {\n        g.temperature_mK = std::numeric_limits<std::int32_t>::max();\n    }',
+                  '    const std::int64_t depth_m = std::max<std::int64_t>(0LL, -y_mm / 1000LL);\n    g.temperature_mK = static_cast<std::int32_t>(static_cast<std::int64_t>(g.province.surface_datum_temp_mK) +\n                                                 depth_m * g.province.geothermal_grad_mK_per_m + max_plume_mK);',
               ),
           ]
 
           summary = [
-              "### PR #69 Targeted Revert Proof (Part 16)",
+              "### PR #70 Targeted Revert Proof (Part 5)",
               "",
               "| Revert | File | Gate | Exit Code | First Failing Line |",
               "|---|---|---|---:|---|",
@@ -77,9 +69,9 @@ jobs:
               assert orig.count(old) == 1, f"{name}: expected 1 match in {rel}, got {orig.count(old)}"
               try:
                   p.write_text(orig.replace(old, new, 1), encoding="utf-8")
-                  subprocess.check_call(["cmake", "--build", "build/mut-pr69", "--target", "islwe_tests"])
+                  subprocess.check_call(["cmake", "--build", "build/mut-pr70", "--target", "islwe_tests"])
                   res = subprocess.run(
-                      ["./build/mut-pr69/tests/islwe_tests/islwe_tests"] + shlex.split(gate_arg),
+                      ["./build/mut-pr70/tests/islwe_tests/islwe_tests"] + shlex.split(gate_arg),
                       capture_output=True, text=True, check=False,
                   )
                   out = (res.stderr + "\n" + res.stdout).splitlines()

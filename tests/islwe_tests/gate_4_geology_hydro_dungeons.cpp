@@ -3255,6 +3255,35 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(static_cast<std::int64_t>(g_t.temperature_mK) == expected_mK);
         }
 
+        // Fractional-meter floor(-Y_mm / 1000), explicit nonzero plume / multi-pluton max, & extreme-depth clamp
+        // (5.1-R3b)
+        {
+            const std::array<IntrusionSample, 0> no_pl{};
+            const std::array<FaultRecord, 0> no_fl{};
+            for (const auto [y_mm, exp_dm] : std::array<std::pair<std::int64_t, std::int64_t>, 4>{
+                     {{+999LL, 0LL}, {-999LL, 0LL}, {-1'000LL, 1LL}, {-1'001LL, 1LL}}}) {
+                const auto wp_f = *offset_world_position(WorldPosition{}, Vec3Mm{0LL, y_mm, 0LL});
+                const auto gf = sample_geology_with_macro(gctx, wp_f, prov0, no_pl, no_fl, false);
+                const std::int64_t exp_t = static_cast<std::int64_t>(prov0.surface_datum_temp_mK) +
+                                           exp_dm * static_cast<std::int64_t>(prov0.geothermal_grad_mK_per_m);
+                CHECK(static_cast<std::int64_t>(gf.temperature_mK) == exp_t);
+            }
+            const auto wp_1k = *offset_world_position(WorldPosition{}, Vec3Mm{0LL, -10'000LL, 0LL});
+            const auto g_base = sample_geology_with_macro(gctx, wp_1k, prov0, no_pl, no_fl, false);
+            IntrusionSample p1{}, p2{}, p3{};
+            p1.present = p2.present = p3.present = true;
+            p1.thermal_plume_mK = 3'000;
+            p2.thermal_plume_mK = 18'000;
+            p3.thermal_plume_mK = 9'000;
+            const std::array<IntrusionSample, 3> pls{{p1, p2, p3}};
+            const auto g_pl = sample_geology_with_macro(gctx, wp_1k, prov0, pls, no_fl, false);
+            CHECK(g_pl.temperature_mK == g_base.temperature_mK + 18'000);
+
+            const WorldPosition wp_deep{MacroCoord{0, -40, 0}, CellCoord{0, 0, 0}, LocalMillimeters{0, 0, 0}};
+            const auto g_deep = sample_geology_with_macro(gctx, wp_deep, prov0, no_pl, no_fl, false);
+            CHECK(g_deep.temperature_mK == std::numeric_limits<std::int32_t>::max());
+        }
+
         // B. 5.1-R1 / ALG-01: "ISLWE/GEO/VORONOI", topological Voronoi neighbor_edges, dominant_crustal_regime,
         // reciprocal adjacency, runtime propagation & (dist_sq_mm ASC, site_id ASC) tie-break
         {
@@ -3292,6 +3321,34 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
             CHECK_MSG(recip_found, "Topological Voronoi adjacency must be reciprocal across shared face");
+
+            // Full reciprocity across ALL neighbor_edges (not just [0]) & neighbor_id ASC tie-break on equal dist
+            // (5.1-R1b)
+            bool all_recip = true;
+            for (std::size_t ei = 1u; ei < prov0.neighbor_edge_count; ++ei) {
+                const auto& nb_edge = prov0.neighbor_edges[ei];
+                if (nb_edge.boundary_dist_mm == prov0.neighbor_edges[ei - 1u].boundary_dist_mm) {
+                    CHECK(prov0.neighbor_edges[ei - 1u].neighbor_id < nb_edge.neighbor_id);
+                }
+                const Vec3Mm ns = sample_province_site_local_mm(gctx, nb_edge.neighbor_macro, nullptr);
+                const WorldPosition wpn{nb_edge.neighbor_macro,
+                                        CellCoord{static_cast<std::int32_t>(ns.x / kCellExtentMm),
+                                                  static_cast<std::int32_t>(ns.y / kCellExtentMm),
+                                                  static_cast<std::int32_t>(ns.z / kCellExtentMm)},
+                                        LocalMillimeters{static_cast<std::int32_t>(ns.x % kCellExtentMm),
+                                                         static_cast<std::int32_t>(ns.y % kCellExtentMm),
+                                                         static_cast<std::int32_t>(ns.z % kCellExtentMm)}};
+                const auto pn = sample_province(gctx, wpn);
+                bool back = false;
+                for (std::size_t j = 0u; j < pn.neighbor_edge_count; ++j) {
+                    if (pn.neighbor_edges[j].neighbor_id == prov0.id) {
+                        back = true;
+                        break;
+                    }
+                }
+                if (!back) all_recip = false;
+            }
+            CHECK_MSG(all_recip, "Every Voronoi neighbor_edge must be reciprocal");
 
             // Province-level invariance inside a single Voronoi cell (dominant_crustal_regime & neighbor topology)
             const Vec3Mm s0_site = sample_province_site_local_mm(gctx, MacroCoord{0, 0, 0}, nullptr);
@@ -3379,6 +3436,28 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(vc_fwd[select_nearest_voronoi_site(vc_fwd)].site_id == id_lo);
             CHECK(vc_rev[select_nearest_voronoi_site(vc_rev)].site_id == id_lo);
 
+            // Primary dist_sq_mm precedence, WideInt128.hi limb (d2 > INT64_MAX), & site_id.hi tie-break (5.1-R1a)
+            {
+                const std::array<VoronoiCandidate, 2> vc_dist = {{
+                    {ProvinceId{0ull, 1ull}, MacroCoord{0, 0, 0}, Vec3Mm{}, WideInt128{200ull, 0ull}},
+                    {ProvinceId{99ull, 99ull}, MacroCoord{1, 0, 0}, Vec3Mm{}, WideInt128{100ull, 0ull}},
+                }};
+                CHECK(vc_dist[select_nearest_voronoi_site(vc_dist)].site_id == (ProvinceId{99ull, 99ull}));
+
+                const std::array<VoronoiCandidate, 2> vc_w128_hi = {{
+                    {ProvinceId{0ull, 1ull}, MacroCoord{0, 0, 0}, Vec3Mm{}, WideInt128{0ull, 2ull}},
+                    {ProvinceId{0ull, 2ull}, MacroCoord{1, 0, 0}, Vec3Mm{},
+                     WideInt128{std::numeric_limits<std::uint64_t>::max(), 1ull}},
+                }};
+                CHECK(vc_w128_hi[select_nearest_voronoi_site(vc_w128_hi)].site_id == (ProvinceId{0ull, 2ull}));
+
+                const std::array<VoronoiCandidate, 2> vc_id_hi = {{
+                    {ProvinceId{10ull, 1ull}, MacroCoord{0, 0, 0}, Vec3Mm{}, WideInt128{500ull, 3ull}},
+                    {ProvinceId{2ull, 999ull}, MacroCoord{1, 0, 0}, Vec3Mm{}, WideInt128{500ull, 3ull}},
+                }};
+                CHECK(vc_id_hi[select_nearest_voronoi_site(vc_id_hi)].site_id == (ProvinceId{2ull, 999ull}));
+            }
+
             // Real world equidistant bisector probe in sample_province between macro (0,0,0) and (1,0,0)
             // Find a world seed where s0.x + s1.x + kMacroExtentMm and Y/Z midpoints have even sum so integer mm hits
             // exact equidistant sphere!
@@ -3402,6 +3481,21 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK_MSG(verified_real_midpoint,
                       "Failed to verify exact equidistant Voronoi tie-break in sample_province");
+
+            // Verify sample_province lets a neighboring macro win over the containing macro's own site (5.1-R1a)
+            bool neighbor_beat_home = false;
+            for (std::uint64_t try_s = 1ull; try_s <= 64ull && !neighbor_beat_home; ++try_s) {
+                GeologyContext tc{};
+                tc.world_key = derive_world_key(seed128_from_u64(0x9002ull, try_s));
+                ProvinceId home_id{};
+                (void)sample_province_site_local_mm(tc, MacroCoord{0, 0, 0}, &home_id);
+                const WorldPosition corner_wp{MacroCoord{0, 0, 0}, CellCoord{0, 0, 0}, LocalMillimeters{1, 1, 1}};
+                const auto pc = sample_province(tc, corner_wp);
+                if (pc.id != home_id) {
+                    neighbor_beat_home = true;
+                }
+            }
+            CHECK_MSG(neighbor_beat_home, "3x3x3 Voronoi neighbor must beat containing macro site near corner");
         }
 
         // C. 5.1-R2: PrincipalStressTensorQ16 (s1, s2, s3, azimuth_q16) consumers in Hoek-Brown, Rockburst, &
@@ -3522,6 +3616,13 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const auto win_b = select_stratum_layer(sc_b);
             CHECK(win_a.layer_rank == 2u && win_a.unit_id == 6u && win_a.thickness_mm >= 512);
             CHECK(win_b.layer_rank == 2u && win_b.unit_id == 6u && win_b.thickness_mm >= 512);
+
+            // Unmasked >= 512 mm clamp when thin candidate actually wins tie-break (5.3-R1c / ALG-02)
+            {
+                const std::array<StratumLayerCandidate, 2> sc_thin = {{{1u, 11u, 400}, {2u, 6u, 24'000}}};
+                const auto win_thin = select_stratum_layer(sc_thin);
+                CHECK(win_thin.layer_rank == 1u && win_thin.unit_id == 11u && win_thin.thickness_mm == 512);
+            }
 
             // Direct "ISLWE/GEO/STRATA" Philox stream verification (ALG-02)
             {
@@ -3689,11 +3790,14 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                                 const auto i_sk = sample_intrusion(gctx, wp_rad(25'000LL));
                                 const auto i_mb = sample_intrusion(gctx, wp_rad(65'000LL));
                                 const auto i_out = sample_intrusion(gctx, wp_rad(110'000LL));
+                                const auto i_in84 = sample_intrusion(gctx, wp_rad(84'000LL));
+                                const auto i_out86 = sample_intrusion(gctx, wp_rad(86'000LL));
                                 if (i_sk.intrusion_id == d.intrusion_id && !i_sk.is_intrusion &&
                                     i_sk.in_contact_aureole && i_sk.dist_to_contact_mm < 42'500LL &&
                                     i_mb.intrusion_id == d.intrusion_id && !i_mb.is_intrusion &&
                                     i_mb.in_contact_aureole && i_mb.dist_to_contact_mm > 42'500LL &&
-                                    !i_out.in_contact_aureole) {
+                                    !i_out.in_contact_aureole && i_in84.in_contact_aureole &&
+                                    !i_out86.in_contact_aureole) {
                                     // Verify real carbonate host converts Limestone(2)/Dolostone(8) ->
                                     // Skarn(6)/Marble(11)
                                     const WorldPosition wp_carb = wp_rad(25'000LL);
@@ -3767,6 +3871,29 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK_MSG(found_non_mag_shallow, "Failed to locate non-magnetic shallow carbonate baseline point");
 
+            // Non-magnetic rock inside a contact aureole MUST NOT produce magnetic anomaly; Skarn (6) MUST;
+            // eval_magnetic_dipole_mdeg negative moment & both +65,000 / -65,000 clamps verified (5.3-R2b)
+            {
+                ProvinceSample karst_p = prov0;
+                karst_p.lithology = LithologyClass::CarbonateKarstBasin;
+                IntrusionSample fake_aur{};
+                fake_aur.present = false;
+                fake_aur.in_contact_aureole = true;
+                const WorldPosition wp_shal{MacroCoord{0, 0, 0}, CellCoord{16, 0, 16},
+                                            LocalMillimeters{32'768, 0, 32'768}};
+                const auto& r_sand = rock_unit_by_id(4);  // magnetic_suscept == false
+                const auto& r_skarn = rock_unit_by_id(6); // magnetic_suscept == true
+                CHECK(!r_sand.magnetic_suscept && r_skarn.magnetic_suscept);
+                CHECK(sample_magnetic_anomaly_mdeg(gctx, wp_shal, karst_p, r_sand, fake_aur) == 0);
+                CHECK(sample_magnetic_anomaly_mdeg(gctx, wp_shal, karst_p, r_skarn, fake_aur) != 0);
+
+                const std::int64_t pos_dip =
+                    eval_magnetic_dipole_mdeg(Vec3Mm{0, 0, 0}, Vec3Mm{10'000, 0, 0}, 380'000'000LL);
+                const std::int64_t neg_dip =
+                    eval_magnetic_dipole_mdeg(Vec3Mm{0, 0, 0}, Vec3Mm{10'000, 0, 0}, -380'000'000LL);
+                CHECK(pos_dip > 0 && neg_dip == -pos_dip);
+            }
+
             // Exact +/-65,000 mdeg (+/-65 deg) clamp at a real Abyssal Peridotite (rock 12, magnetic_suscept=true)
             bool hit_65k_clamp = false;
             for (std::int64_t bx = 0; bx < 8 && !hit_65k_clamp; ++bx) {
@@ -3792,6 +3919,26 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
             }
             CHECK_MSG(hit_65k_clamp, "Failed to observe +/-65,000 mdeg magnetic anomaly clamp in Abyssal Peridotite");
+
+            // Verify both +65,000 and -65,000 mdeg clamps occur in Abyssal Peridotite dipole field (5.3-R2b)
+            {
+                bool saw_pos65k = false, saw_neg65k = false;
+                constexpr std::int64_t kMB = 131'072LL;
+                const std::int64_t nby = floor_div(-8'000'000LL, kMB);
+                for (std::int64_t bx = 0; bx < 16 && !(saw_pos65k && saw_neg65k); ++bx) {
+                    for (std::int64_t sx = 16'000LL; sx <= 112'000LL && !(saw_pos65k && saw_neg65k); sx += 8'000LL) {
+                        for (std::int64_t sz = 16'000LL; sz <= 112'000LL && !(saw_pos65k && saw_neg65k);
+                             sz += 8'000LL) {
+                            const auto wp_p = *offset_world_position(WorldPosition{},
+                                                                     Vec3Mm{bx * kMB + sx, nby * kMB + 64'000LL, sz});
+                            const std::int32_t d = sample_geology(gctx, wp_p, false).magnetic_deflection_mdeg;
+                            if (d == 65'000) saw_pos65k = true;
+                            if (d == -65'000) saw_neg65k = true;
+                        }
+                    }
+                }
+                CHECK(saw_pos65k && saw_neg65k);
+            }
 
             // Gyroscopic inspect_survey_transit immunity under strong nonzero magnetic anomaly in fixed chunk
             runtime::InfiniteWorldStreamer mag_st(seed, 0u);
@@ -3947,6 +4094,166 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 }
                 CHECK(saw_r0 && saw_r1 && saw_r94 && saw_r95);
                 CHECK(hits_lo < hits_mid && hits_mid < hits_hi);
+
+                // Exact base_pct cutoffs (70/68/36/28/32) at nominal ore_richness_u16 = 32768 + exact grade_ppm
+                // formulas + negative/boundary preconditions for Models 1..6 (5.3-R3 / ALG-03)
+                GeologyContext r_nom = gctx;
+                r_nom.ore_richness_u16 = 32768u;
+                const auto& r_coal = rock_unit_by_id(10);
+                const auto& r_gran = rock_unit_by_id(1);
+                const auto& r_lime = rock_unit_by_id(2);
+                const auto& r_dolo = rock_unit_by_id(8);
+                const auto& r_sand = rock_unit_by_id(4);
+                const auto& r_shale = rock_unit_by_id(3);
+                const std::array<IntrusionSample, 0> empty_pl{};
+                const std::array<FaultRecord, 0> empty_fl{};
+                const auto wp_h0 = *offset_world_position(WorldPosition{}, Vec3Mm{0LL, -288'000LL, 0LL}); // h_idx=0
+                const auto wp_h1 = *offset_world_position(WorldPosition{}, Vec3Mm{0LL, -264'000LL, 0LL}); // h_idx=1
+                // Model 1: Coal only in Regime 1, 100% even at ore_richness_u16 = 0
+                CHECK(!dispatch_ore_multi(r_nom, wp_h0, DepthRegime::EpikarstVadose, r_coal, empty_pl, empty_fl, false)
+                           .present);
+                const auto c_r0 = dispatch_ore_multi(r_lo, wp_h0, DepthRegime::EpiphreaticKarstCoal, r_coal, empty_pl,
+                                                     empty_fl, false);
+                CHECK(c_r0.present && c_r0.model == OreModel::CoalSeamMeasure);
+                // Model 2: Granite (!is_intrusion) rejected even in aureole
+                CHECK(!dispatch_ore_multi(r_nom, wp_h0, DepthRegime::EpikarstVadose, r_gran, aur_arr, empty_fl, false)
+                           .present);
+                // Model 3: aperture == 120, !fracture_accepted, dist > damage_half_width rejected
+                FaultRecord f_bad{};
+                f_bad.present = true;
+                f_bad.damage_half_width_mm = 2'000;
+                f_bad.dist_to_fault_mm = 1'000;
+                f_bad.aperture_mm = 120;
+                f_bad.fracture_accepted = true;
+                const std::array<FaultRecord, 1> fb_arr1{{f_bad}};
+                CHECK(!dispatch_ore_multi(r_nom, wp_h0, DepthRegime::EpikarstVadose, r_shale, empty_pl, fb_arr1, false)
+                           .present);
+                f_bad.aperture_mm = 121;
+                f_bad.fracture_accepted = false;
+                const std::array<FaultRecord, 1> fb_arr2{{f_bad}};
+                CHECK(!dispatch_ore_multi(r_nom, wp_h0, DepthRegime::EpikarstVadose, r_shale, empty_pl, fb_arr2, false)
+                           .present);
+                f_bad.fracture_accepted = true;
+                f_bad.dist_to_fault_mm = 2'001;
+                const std::array<FaultRecord, 1> fb_arr3{{f_bad}};
+                CHECK(!dispatch_ore_multi(r_nom, wp_h0, DepthRegime::EpikarstVadose, r_shale, empty_pl, fb_arr3, false)
+                           .present);
+                // Model 5: Limestone in Regime 0, horizon 1, no plume/river -> not present
+                CHECK(!dispatch_ore_multi(r_nom, wp_h1, DepthRegime::EpikarstVadose, r_lime, empty_pl, empty_fl, false)
+                           .present);
+                // Exact nominal base_pct boundaries & grade_ppm across deterministic block stream
+                FaultRecord f_ok{};
+                f_ok.present = true;
+                f_ok.damage_half_width_mm = 2'000;
+                f_ok.dist_to_fault_mm = 1'000;
+                f_ok.aperture_mm = 121;
+                f_ok.fracture_accepted = true;
+                f_ok.fault_id = StableId{0ull, 77ull};
+                const std::array<FaultRecord, 1> fok_arr{{f_ok}};
+                IntrusionSample plume_only{};
+                plume_only.present = true;
+                plume_only.thermal_plume_mK = 100;
+                const std::array<IntrusionSample, 1> po_arr{{plume_only}};
+                bool b2_lo = false, b2_hi = false, b3_lo = false, b3_hi = false;
+                bool b4_lo = false, b4_hi = false, b5_lo = false, b5_hi = false;
+                bool b6_lo = false, b6_hi = false, b5_river = false, b6_river_only = false;
+                for (std::int64_t bx = 0; bx < 1200; ++bx) {
+                    const auto wp_0 = *offset_world_position(WorldPosition{}, Vec3Mm{bx * 16'384LL, -288'000LL, 0LL});
+                    const auto wp_1 = *offset_world_position(WorldPosition{}, Vec3Mm{bx * 16'384LL, -264'000LL, 0LL});
+                    std::array<std::uint8_t, 24> sc_0{};
+                    encode_i64_le(sc_0.data() + 0, bx);
+                    encode_i64_le(sc_0.data() + 8, floor_div(-288'000LL, 16'384LL));
+                    encode_i64_le(sc_0.data() + 16, 0LL);
+                    const auto s0_st = derive_philox_stream(r_nom.world_key, "ISLWE/GEO/ORE", sc_0, 0u);
+                    const auto w0 = philox4x32_10(s0_st.counter, s0_st.key);
+                    const std::uint32_t rw0 = w0[0] % 100u;
+                    const std::uint32_t rw2 = w0[2] % 100u;
+                    const std::uint32_t rwp = (w0[2] >> 8) % 100u;
+                    if (rw0 == 69u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_dolo, aur_arr,
+                                                          empty_fl, false);
+                        CHECK(o.present && o.model == OreModel::ContactSkarn &&
+                              o.grade_ppm == 2'500 + static_cast<std::int32_t>(w0[1] % 21'501u));
+                        b2_lo = true;
+                    }
+                    if (rw0 == 70u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_skarn, aur_arr,
+                                                          empty_fl, false);
+                        CHECK(!o.present);
+                        b2_hi = true;
+                    }
+                    if (rw0 == 67u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_shale, empty_pl,
+                                                          fok_arr, false);
+                        CHECK(o.present && o.model == OreModel::HydrothermalVein &&
+                              o.grade_ppm == 1'200 + static_cast<std::int32_t>(w0[1] % 16'801u));
+                        b3_lo = true;
+                    }
+                    if (rw0 == 68u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_shale, empty_pl,
+                                                          fok_arr, false);
+                        CHECK(!o.present);
+                        b3_hi = true;
+                    }
+                    if (rw2 == 35u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_lime, empty_pl,
+                                                          empty_fl, false);
+                        CHECK(o.present && o.model == OreModel::BeddedSulfide &&
+                              o.grade_ppm == 3'000 + static_cast<std::int32_t>(w0[1] % 13'001u));
+                        b4_lo = true;
+                    }
+                    if (rw2 == 36u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_lime, empty_pl,
+                                                          empty_fl, false);
+                        CHECK(!o.present);
+                        b4_hi = true;
+                    }
+                    if (rwp == 31u) {
+                        // Model 6: Sandstone alone (in_river = false)
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_sand, empty_pl,
+                                                          empty_fl, false);
+                        CHECK(o.present && o.model == OreModel::PlacerHeavy &&
+                              o.grade_ppm == 800 + static_cast<std::int32_t>(w0[1] % 5'701u));
+                        // Model 6: in_river = true alone (non-sandstone, non-soluble shale)
+                        const auto orv = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_shale, empty_pl,
+                                                            empty_fl, true);
+                        CHECK(orv.present && orv.model == OreModel::PlacerHeavy);
+                        b6_lo = true;
+                        b6_river_only = true;
+                    }
+                    if (rwp == 32u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_0, DepthRegime::EpikarstVadose, r_sand, empty_pl,
+                                                          empty_fl, false);
+                        CHECK(!o.present);
+                        b6_hi = true;
+                    }
+                    std::array<std::uint8_t, 24> sc_1{};
+                    encode_i64_le(sc_1.data() + 0, bx);
+                    encode_i64_le(sc_1.data() + 8, floor_div(-264'000LL, 16'384LL));
+                    encode_i64_le(sc_1.data() + 16, 0LL);
+                    const auto s1_st = derive_philox_stream(r_nom.world_key, "ISLWE/GEO/ORE", sc_1, 0u);
+                    const auto w1 = philox4x32_10(s1_st.counter, s1_st.key);
+                    const std::uint32_t rk = w1[3] % 100u;
+                    if (rk == 27u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_1, DepthRegime::EpikarstVadose, r_lime, po_arr,
+                                                          empty_fl, false);
+                        CHECK(o.present && o.model == OreModel::KarstPrecipitate &&
+                              o.grade_ppm == 1'500 + static_cast<std::int32_t>(w1[1] % 10'501u));
+                        const auto orv = dispatch_ore_multi(r_nom, wp_1, DepthRegime::EpikarstVadose, r_lime, empty_pl,
+                                                            empty_fl, true);
+                        CHECK(orv.present && orv.model == OreModel::KarstPrecipitate);
+                        b5_lo = true;
+                        b5_river = true;
+                    }
+                    if (rk == 28u) {
+                        const auto o = dispatch_ore_multi(r_nom, wp_1, DepthRegime::EpikarstVadose, r_lime, po_arr,
+                                                          empty_fl, false);
+                        CHECK(!o.present);
+                        b5_hi = true;
+                    }
+                }
+                CHECK(b2_lo && b2_hi && b3_lo && b3_hi && b4_lo && b4_hi && b5_lo && b5_hi && b5_river && b6_lo &&
+                      b6_hi && b6_river_only);
             }
 
             // Real world sample_geology() / ensure_plan() multi-pluton & multi-fault dispatch_ore_multi checks

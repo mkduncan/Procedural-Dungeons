@@ -27,3 +27,15 @@ ISLWE Verification Suite: 536/541 assertions passed across 415 distinct check si
 1. `gate_6:1889` (`16.1-R9`): `zstd_decompress` (`zstd_codec.cpp`) checked `ZSTD_d_windowLogMax` only inside `ZSTD_decompressDCtx` *after* allocating `out`, returning `FailureKind::ChecksumMismatch` instead of `FailureKind::ParserBound` for the valid 12-byte RFC 8878 `windowLog=24` (`16 MiB > 8 MiB`) RLE frame.
 2. `gate_6:1946` & `gate_6:1951` (`16.1-R10`): `SaveContainer::open_from_bytes` (`container_v2.cpp:990, 1042`) preserved only `FailureKind::SchemaMismatch` when every superblock candidate failed `validate_superblock_at`, swallowing `FailureKind::ParserBound` from `max_record_raw_bytes` and `max_directory_entries` into generic `ChecksumMismatch` ("no valid superblock found").
 3. *(Test harness typo, not a production defect)* `gate_6:2130` & `gate_6:2133`: the initial test helper called `sc->load_world_snapshot()` without `allow_incompatible_generator = true` on a raw V2 `2.3.3` fixture copy (`container_v2.cpp:3301` correctly requires `allow_incompatible_generator = true` for unmigrated V2 bundles). Corrected to `sc->load_world_snapshot(true)`.
+
+## CI-of-Record Targeted Revert Proof (`MUT-05`)
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50351407678 (`ubuntu-24.04`, GCC 14 Release headless, `360b7e8`, 2026-12-18, attempt 1)
+- Workflow: `.github/workflows/probe-pr69-reverts.yml` (temporary; deleted in PR #70)
+- Baseline: Gate 5 `480/246`, Gate 6 `541/415`
+
+```text
+[pr69-zstd-windowlog-bound] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_6_persistence_sandbox.cpp:1889: !z_w24_rej.has_value() && z_w24_rej.error().kind == FailureKind::ParserBound
+[pr69-container-preserve-parser-bound] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_6_persistence_sandbox.cpp:1946: !sc_rlim.has_value() && sc_rlim.error().kind == FailureKind::ParserBound
+[pr69-replay-forward-parser-limits] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1679: !rb.has_value() && rb.error().kind == FailureKind::ParserBound
+OK: all 3/3 targeted reverts killed.
+```
