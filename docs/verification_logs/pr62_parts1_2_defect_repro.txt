@@ -1,33 +1,21 @@
-# PR #66 (originally drafted as PR #62) Pre-Fix Defect Reproduction Log (Parts 1 & 2 — 2.1-R3b & 2.1-R3c)
-# Preset: headless (CMAKE_BUILD_TYPE=Determinism, ISLWE_HEADLESS_ONLY=ON, MSVC x64)
-# Date: 2026-12-18 UTC
-# Branch: fix/3.2.1-parts1-2-build-fp-lock (stacked on 6f9ad96)
+# PR #66 CI Targeted Revert Proof (`MUT-03`): Parts 1 & 2 (`2.1-R3b` & `2.1-R3c`)
 
-## 1. 2.1-R3b — JobSystem::enqueue() per-task ScopedDeterministicFp missing (libs/L0_core/src/job_system.cpp)
-# Run with gate_1 2-worker rendezvous poison-then-probe test added, BEFORE adding
-# `ScopedDeterministicFp task_fp_guard;` inside `JobSystem::worker_loop`:
-[Gate 1] Cryptographic, PRNG & Fixed-Point Transcendental Oracles...
-[FAIL] tests/islwe_tests/gate_1_crypto_math_config.cpp:1124: clean_count.load(std::memory_order_relaxed) == 2 (2.1-R3b: JobSystem::enqueue task leaked mutated FP state onto next worker task)
-  -> Gate 1 (crypto_math_config): 1102/1103 assertions passed across 359 distinct check sites (1 failures)
+- **CI Run:** [`50321560132`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50321560132) (`ubuntu-24.04`, GCC 14 Release headless, PR #66 head `cfe668d`, 2026-12-18, attempt 1, `1/1` PASS).
+- **Workflow:** `.github/workflows/probe-pr66-reverts.yml` (temporary; deleted in PR #67).
+- **Baseline:** Gate 1 `1,101/357`, Gate 4 `117,844/863` (`0` failures).
+- **Note:** Prior local MSVC pre-fix lines from unpushed local commits were removed in PR #71; CI-of-record run `50321560132` on pushed commit `cfe668d` is the sole evidence for these reverts.
 
-# Post-fix (with ScopedDeterministicFp task_fp_guard in JobSystem::worker_loop):
-  -> Gate 1 (crypto_math_config): 1103/1103 assertions passed across 359 distinct check sites (0 failures)
+## Observed CI Output (3/3 reverts killed)
 
-## 2. 2.1-R3c — PhysicsWorld::{move_character, step_rigid_bodies_and_constraints} FP guard missing (libs/L4_physics/src/physics.cpp)
-# Run with gate_4 poisoned-FP callback test added, with libs/L4_physics/src/physics.cpp reverted
-# to 6f9ad96 (before adding `ScopedDeterministicFp fp_guard;` at entry to both functions):
-[Gate 4] Causal Geology, Caves, Surge Hydrology, 3-Zone Gas, Hoek-Brown & Dungeons...
-[FAIL] tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6712: move_sdf_called && move_fp_ok (2.1-R3c: move_character did not enforce ScopedDeterministicFp)
-[FAIL] tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:6731: rb_sdf_called && rb_fp_ok (2.1-R3c: step_rigid_bodies_and_constraints did not enforce ScopedDeterministicFp)
-  -> Gate 4 (geology_hydro_gas_structure_dungeons): 117864/117866 assertions passed across 842 distinct check sites (2 failures)
-
-# Post-fix (with ScopedDeterministicFp fp_guard in both PhysicsWorld entry points):
-  -> Gate 4 (geology_hydro_gas_structure_dungeons): 117866/117866 assertions passed across 842 distinct check sites (0 failures)
-
-## 3. CI-of-Record Targeted Revert Proof (`MUT-03`)
-# Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50321560132 (ubuntu-24.04, GCC 14 Release headless, cfe668d, 2026-12-18)
-# Baseline: Gate 1 1101/1101 (357 sites), Gate 4 117844/117844 (863 sites)
-[pr66-2.1-R3b-job-system-fp] gate=1 rc=1 | 1100/1101 assertions passed (1 failure)
-[pr66-2.1-R3c-move-character-fp] gate=4 rc=1 | 117843/117844 assertions passed (1 failure)
-[pr66-2.1-R3c-rigid-bodies-fp] gate=4 rc=1 | 117843/117844 assertions passed (1 failure)
+```text
+[pr66-2.1-R3b-job-system-fp] gate=1 rc=1 |   -> Gate 1 (crypto_math_config): 1100/1101 assertions passed across 357 distinct check sites (1 failures)
+[pr66-2.1-R3c-move-character-fp] gate=4 rc=1 |   -> Gate 4 (geology_hydro_gas_structure_dungeons): 117843/117844 assertions passed across 863 distinct check sites (1 failures)
+[pr66-2.1-R3c-rigid-bodies-fp] gate=4 rc=1 |   -> Gate 4 (geology_hydro_gas_structure_dungeons): 117843/117844 assertions passed across 863 distinct check sites (1 failures)
 OK: all 3/3 targeted reverts killed.
+```
+
+## Mapping to Defects
+
+1. `pr66-2.1-R3b-job-system-fp`: removing `ScopedDeterministicFp` from `JobSystem::worker_loop` (`libs/L0_core/src/job_system.cpp`) fails Gate 1's 2-worker rendezvous poison-then-probe check (`1100/1101`).
+2. `pr66-2.1-R3c-move-character-fp`: removing `ScopedDeterministicFp` from `PhysicsWorld::move_character` (`libs/L4_physics/src/physics.cpp`) fails Gate 4 (`117843/117844`).
+3. `pr66-2.1-R3c-rigid-bodies-fp`: removing `ScopedDeterministicFp` from `PhysicsWorld::step_rigid_bodies_and_constraints` (`libs/L4_physics/src/physics.cpp`) fails Gate 4 (`117843/117844`).

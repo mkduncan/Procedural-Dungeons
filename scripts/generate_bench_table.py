@@ -51,7 +51,7 @@ def render_table(data: dict) -> str:
     lines = [
         f"Generated from [`docs/benchmarks/ci_benchmarks.json`](docs/benchmarks/ci_benchmarks.json) via [`scripts/generate_bench_table.py`](scripts/generate_bench_table.py).",
         "",
-        f"- **CI Source (`v{ci_ver}`):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
+        f"- **CI Source (`v{ci_ver}`, commit `{ci_meta['commit']}`):** [GitHub Actions run `{ci_meta['run_id']}`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/{ci_meta['run_id']}) on commit `{ci_meta['commit']}` ({ci_meta['date']}); median of `3` runs per runner.",
     ]
     if local:
         rf = local.get("bench", {}).get("render_frames", 12)
@@ -93,7 +93,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "20 Hz sim tick 1T / NT (`islwe_bench`)",
         "`<= 4.00 ms`",
-        "Yes",
+        "Win / Linux x64",
         f"{fmt_us(mb['sim_tick_avg_us'])} / {fmt_us(mb['sim_parallel_tick_avg_us'])}",
         f"{fmt_us(gb['sim_tick_avg_us'])} / {fmt_us(gb['sim_parallel_tick_avg_us'])}",
         f"{fmt_us(cb['sim_tick_avg_us'])} / {fmt_us(cb['sim_parallel_tick_avg_us'])}",
@@ -109,7 +109,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids)",
         "`<= 4.00 ms`",
-        "Yes",
+        "Win only *(Linux logs)*",
         fmt_vb_sim(mv),
         fmt_vb_sim(gv),
         fmt_vb_sim(cv),
@@ -132,7 +132,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Cold chunk `(0,0,0)` LOD0 Surface Nets",
         "`<= 85.00 ms` (`NDEBUG`)",
-        "Yes (`NDEBUG`)",
+        "Win / Linux x64 (`NDEBUG`)",
         fmt_lod0(mb),
         fmt_lod0(gb),
         fmt_lod0(cb),
@@ -142,7 +142,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "48 kHz Early Reflections + 8-line FDN block (`islwe_bench`)",
         "`<= 600 µs`",
-        "Yes",
+        "Win / Linux x64",
         fmt_us(mb["audio_block_avg_us"]),
         fmt_us(gb["audio_block_avg_us"]),
         fmt_us(cb["audio_block_avg_us"]),
@@ -152,7 +152,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Full-world working-set RAM (`--verify-budgets`)",
         "`<= 640 MiB`",
-        "Yes",
+        "Win only *(Linux logs)*",
         fmt_mib(mv["working_set_bytes"]),
         fmt_mib(gv["working_set_bytes"]),
         fmt_mib(cv["working_set_bytes"]),
@@ -162,7 +162,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Streamer estimated VRAM (`estimated_vram_bytes`, estimate)",
         "`<= 512 MiB`",
-        "Yes",
+        "Win only *(Linux logs)*",
         fmt_mib(mv["estimated_vram_bytes"]),
         fmt_mib(gv["estimated_vram_bytes"]),
         fmt_mib(cv["estimated_vram_bytes"]),
@@ -190,7 +190,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Main-thread synchronous mesh stalls (`--verify-budgets`)",
         "`0`",
-        "Yes",
+        "Win only *(Linux logs)*",
         f"`{mv['main_thread_mesh_stalls']}`",
         f"`{gv['main_thread_mesh_stalls']}`",
         f"`{cv['main_thread_mesh_stalls']}`",
@@ -266,8 +266,14 @@ def render_table(data: dict) -> str:
         if vb_fail_notes
         else "all hard CPU, cold LOD0 Surface Nets (`<= 85 ms`), audio, RAM, estimated-VRAM, and mesh-stall budgets pass (`ok=true`)"
     )
+    if local:
+        local_clause = " Local hardware figures are provisional captures; see `docs/VERIFICATION.md`."
+        title = "Caveat on CI Software Rasterizer & Provisional Local Measurements"
+    else:
+        local_clause = " Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately)."
+        title = "Caveat on CI Software Rasterizer & Budget Enforcement"
     lines.append(
-        f"> **Caveat on CI Software Rasterizer & Provisional Local Measurements:** The {ci_col_desc} are **v{ci_ver}** GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. Local Intel Iris Xe figures are **provisional** single-laptop captures (`i5-1135G7`, Windows 10 Pro x64, `v2.3.0` commit `8a9ec7d`, 2026-12-07): `islwe_bench --offscreen-render` re-submits a single pre-built chunk `(0,0,0)` static frame 300 times (`High` static GPU `p50 = 23.98 ms`; `Low` static GPU `p50 = 12.06 ms`, `p95 = 14.70 ms`, CPU `p95 = 30.83 ms`), whereas the live game-loop `--verify-budgets` `High` run measured CPU `p50 = 84.02 ms` (`~12 FPS`, `p95 = 169.57 ms`, GPU `p50 = 27.20 ms`), and `8a9ec7d` local `islwe_bench` runs reported `ok=false` on throttled cold LOD0 meshing (`117.06–148.68 ms` vs `85.00 ms`; `78.5 ms` `ok=true` on `v2.3.2` `c191864`; see `docs/VERIFICATION.md`). The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
+        f"> **{title}:** The {ci_col_desc} are **v{ci_ver}** (commit `{ci_meta['commit']}`) GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **Current CI enforcement:** only `Windows x64 (MSVC Determinism)` currently fails the job on a non-zero `--verify-budgets` exit code; `Linux x64 (GCC 14 Determinism)` enforces the separate `A0` `--verify-budgets` check and (along with `Clang 18` and `Windows MSVC`) checks `islwe_bench` via `generate_bench_table.py --compare-current`, while the Linux x64 and ARM64 4-thread `--verify-budgets` steps (and ARM64 `islwe_bench`) currently pipe output through `tee` without enforcing `ok=true` (tracked for enforcement after ARM64 per-stage tick measurement). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`.{local_clause} The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
     )
     return "\n".join(lines)
 

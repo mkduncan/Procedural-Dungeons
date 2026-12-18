@@ -109,6 +109,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50346880458` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50346880458) | 2026-12-18 17:13:32 | `e321684` | `main` (PR #68 merge) | `success` *(11/11 PASS)* | `52,047` | 11,585 | 61 | 94 | 29 |
 | [`50351407744` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50351407744) | 2026-12-18 17:37:28 | `360b7e8` | PR #69 (`fix/3.2.1-part16-persistence-replay`) | `success` *(11/11 PASS)* | `36,063` | 11,585 | 58 | 106 | 16 |
 | [`50354835724` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50354835724) | 2026-12-18 17:56:11 | `dbedc26` | `main` (PR #69 merge) | `success` *(11/11 PASS)* | `52,201` | 11,585 | 80 | 96 | 19 |
+| [`50363020939` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50363020939) | 2026-12-18 18:40:35 | `bf9e6a7` | PR #70 (`fix/3.2.1-part5-geology-audit`) | `success` *(11/11 PASS)* | `43,514` | 11,585 | 58 | 78 | 15 |
+| [`50367240535` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50367240535) | 2026-12-18 19:03:58 | `dc9593f` | `main` (PR #70 merge) | `success` *(11/11 PASS)* | `53,461` | 11,585 | 109 | 57 | 12 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

@@ -1,25 +1,19 @@
-# PR #70 (originally drafted as PR #66, 3.2.1) — Part 5 Pre-Fix Defect Reproduction Log
+# PR #70 CI Targeted Revert Proof (`MUT-06`): Part 5 Temperature Saturation & Magnetic Aureoles
 
-- Date: 2026-12-18 UTC
-- Base commit: fdb5f45 (PR #69 tip, stacked on 57739fc)
-- Branch: fix/3.2.1-part5-geology-audit (Gate 4 & Gate 6 tests added; production fixes NOT yet applied)
-- Preset: headless (MSVC x64, /O2 /DNDEBUG /fp:strict /DISLWE_BUILD_DETERMINISM=1)
-- Command: `.\build\headless\tests\islwe_tests\islwe_tests.exe --gate 4 --skip-gpu`
+- **CI Run:** [`50363020930`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50363020930) (`ubuntu-24.04`, GCC 14 Release headless, PR #70 head `bf9e6a7`, 2026-12-18, attempt 1, `1/1` PASS).
+- **Workflow:** `.github/workflows/probe-pr70-reverts.yml` (temporary; deleted in PR #71).
+- **Baseline:** Gate 4 `118,025/897` (`0` failures).
+- **Note:** Prior local MSVC pre-fix lines from unpushed local commits were removed in PR #71; CI-of-record run `50363020930` on pushed commit `bf9e6a7` is the sole evidence for these reverts.
 
-## Observed Pre-Fix Output (2 expected failures across 2 defects)
+## Observed CI Output (2/2 reverts killed)
 
 ```text
-[Gate 4] Causal Geology, Caves, Surge Hydrology, 3-Zone Gas, Hoek-Brown & Dungeons...
-[FAIL] tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:3283: g_deep.temperature_mK == std::numeric_limits<std::int32_t>::max()
-[FAIL] tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:3884: sample_magnetic_anomaly_mdeg(gctx, wp_shal, karst_p, r_sand, fake_aur) == 0
-  -> Gate 4 (geology_hydro_gas_structure_dungeons): 118045/118047 assertions passed across 876 distinct check sites (2 failures)
-
-========================================
-ISLWE Verification Suite: 118045/118047 assertions passed across 876 distinct check sites (2 failures)
-========================================
+[pr70-geology-magnetic-aureole-host] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:3887: sample_magnetic_anomaly_mdeg(gctx, wp_shal, karst_p, r_sand, fake_aur) == 0
+[pr70-geology-temp-saturation] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:3284: g_deep.temperature_mK == std::numeric_limits<std::int32_t>::max()
+OK: all 2/2 targeted reverts killed.
 ```
 
 ## Mapping to Defects
 
-1. `gate_4:3283` (`5.1-R3b`): `sample_geology_with_macro` (`geology.cpp:1331-1332`) cast `int64_t` `surface_datum_temp_mK + depth_m * geothermal_grad_mK_per_m + max_plume_mK` directly to `int32_t` without saturation, wrapping `temperature_mK` at extreme depth `MacroCoord{0, -40, 0}` (`depth_m ≈ 42.9M m`).
-2. `gate_4:3884` (`5.3-R2b`): `sample_magnetic_anomaly_mdeg` (`geology.cpp:1230-1231, 1257-1258`) set `host_here` / `cell_is_mag = true` for any `in_contact_aureole` rock without checking `rock.magnetic_suscept`, producing nonzero magnetic dipole deflection in non-magnetic `Sandstone` (`rock_id == 4`).
+1. `pr70-geology-magnetic-aureole-host` (`5.3-R2b`): omitting `rock.magnetic_suscept` gating inside `sample_magnetic_anomaly_mdeg` fails `gate_4:3887`.
+2. `pr70-geology-temp-saturation` (`5.1-R3b`): restoring the unchecked `int32_t` cast in `sample_geology_with_macro` fails `gate_4:3284`.
