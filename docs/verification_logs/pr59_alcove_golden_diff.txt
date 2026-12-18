@@ -1,4 +1,4 @@
-# PR #59 Golden Hash Before/After Log (Remove Non-Spec AshlarVault Alcove)
+# PR #60 Golden Hash Before/After Log (Remove Non-Spec AshlarVault Alcove)
 
 Reason: Removed the non-spec `AshlarVault` + PR #55 6-node alcove from `InfiniteWorldStreamer::ensure_plan_impl` (`libs/L8_runtime/src/infinite_world_planning.cpp`, Work Item 1 Bullet 4).
 Summary: 16/70 keys moved, 54/70 unchanged.

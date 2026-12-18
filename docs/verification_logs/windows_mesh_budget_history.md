@@ -86,6 +86,9 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50224671468` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50224671468) | 2026-12-18 04:26:27 | `57739fc` | `main` (PR #57 merge) | `success` *(11/11 PASS)* | `37,652` | 11,481 | 112 | 96 | 12 |
 | [`50229532226` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50229532226) | 2026-12-18 05:05:39 | `728a8e4` | PR #58 (`fix/3.2.1-gate3-fixed-chunks`) | `success` *(11/11 PASS)* | `49,416` | 11,481 | 51 | 94 | 12 |
 | [`50233331313` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50233331313) | 2026-12-18 05:35:00 | `9c91393` | `main` (PR #58 merge) | `failure` *(mesh OK; `--compare-current` `sim1=233 > 182`)* | `72,830` | 11,481 | 65 | 233 | 16 |
+| [`50240798880` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50240798880) | 2026-12-18 06:32:27 | `e2bc2fd` | PR #59 (`perf/3.2.1-sim-tick-hot-path`) | `success` *(10/11; `clang-tidy-18` failed)* | `56,683` | 11,481 | 72 | 96 | 19 |
+| [`50243659672` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50243659672) | 2026-12-18 06:53:49 | `a7b9202` | PR #59 (`perf/3.2.1-sim-tick-hot-path`) | `success` *(11/11 PASS)* | `48,239` | 11,481 | 63 | 77 | 23 |
+| [`50247693039` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50247693039) | 2026-12-18 07:23:18 | `d00e686` | `main` (PR #59 merge) | `success` *(11/11 PASS)* | `54,802` | 11,481 | 59 | 95 | 19 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Removed — Non-Spec `AshlarVault` Alcove (`v3.2.1` — PR #59)
+### Removed — Non-Spec `AshlarVault` Alcove (`v3.2.1` — PR #60)
 - **Removed non-spec `SdfGraph` alcove (`libs/L8_runtime/src/infinite_world_planning.cpp`, `tests/islwe_tests/gate_3_sdf_surfacenets.cpp`, `docs/`):** Deleted the 23-line un-specified `AshlarVault` + PR #55 6-node alcove from `ensure_plan_impl` (keeping the enclosing `AncientDungeon || SubterraneanSettlement` guard so settlements do not fall through to `CaveSkeleton` sweeps). Replaced Gate 3 `3.22.C`'s alcove probe with a check on a real carved `DungeonPlan` `Box` room inside fixed `c_dng0` `{0,-1,1}` (`d_world > 0.5f` and `d_world == accel.eval_mm`), and updated `3.32.A` from a 507-chunk 15-kind scan to a `csg_root`-reachable DFS across 5 fixed chunks verifying the 7 `SdfNodeKind`s actively used by real Phase 1–4 content (`Plane`, `Box`, `Capsule`, `Sweep`, `Union`, `Intersect`, `Warp`; Gate 3 `121,499/495`). Reverted `7.1-R1`, `7.1-R3` ([`docs/conformance/part-07.md`](docs/conformance/part-07.md)), and `§7.1` ([`docs/CONFORMANCE.md`](docs/CONFORMANCE.md), rollup `22 verified / 93 open / 3 hardware-gated / 3 deferred`) to `open`, assigning the 8 unused node kinds to Phases 5 and 8 (`Sphere`, `Ellipsoid`, `Torus`, `HexPrism`, `Subtract`, `SmoothMin`, `SmoothMax`, `ChamferMin`). Updated `16/70` moved mesh golden hashes (`54/70` unchanged; logged in [`docs/verification_logs/pr59_alcove_golden_diff.txt`](docs/verification_logs/pr59_alcove_golden_diff.txt)) in their own commit (`chunk_lod0_verts` `11,481 -> 11,475`).
 
 ### Performance — Simulation Tick Hot Path (`v3.2.1` — PR #59)

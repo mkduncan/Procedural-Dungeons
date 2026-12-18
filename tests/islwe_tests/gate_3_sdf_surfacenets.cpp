@@ -1667,7 +1667,7 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         CHECK_MSG(meshes_differ, "Chunk meshes did not vary across different seeds!");
 
         // C. Unified SDF + SdfGraph carved DungeonPlan room in fixed c_dng0 {0,-1,1}: interior MUST be open void and
-        //    match ChunkEvalAccelerator (replaces the removed non-spec AshlarVault alcove; see 3.2.1 PR #59).
+        //    match ChunkEvalAccelerator (replaces the removed non-spec AshlarVault alcove; see 3.2.1 PR #60).
         const auto p0_csg = st_s1.ensure_plan(c_dng0.x, c_dng0.y, c_dng0.z);
         bool found_room_box = false;
         Vec3Mm csg_local_pt{};
