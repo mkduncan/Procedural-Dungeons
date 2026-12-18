@@ -4,7 +4,7 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 
 - **Pre-optimization baseline runs (`6c11570`..PR #44 `48962470545`):** `33` measured Windows runs (`5` exceeded `85,000 us` budget: min `41,708 us`, median `69,793 us`, max `118,932 us`).
 - **PR #45–#47 Optimization Series (`e4350b4`..`74be0e1`):** `9` CI runs on PRs #45–#47 & `main` (`min = 33,743 us`, `max = 73,090 us` after PR #47).
-- **Acceptance Target (`WIN-20` on `main @ 74be0e1`):** **`20/20` consecutive Windows trials `< 85,000 us` (`max = 56,909 us`) and median `44,103.5 us < 65,000 us` — ACCEPTED** ([`48986630744`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986630744), [`windows_mesh_budget_20runs.json`](windows_mesh_budget_20runs.json)).
+- **Parallel-matrix trial runs (`WIN-20` on `74be0e1`, `WIN-20-PR48` on `025901b`):** **Do not count as budget acceptance.** Parallel trials on a single commit do not substitute for `20` consecutive push runs on `main` `< 85,000 us` with median `< 65,000 us`. Acceptance remains **open** after `fcbb6f0` (`49010994049`, `85,766 us`).
 
 | Run / Attempt | Date (UTC) | Commit | Branch / PR | Result | `chunk_lod0_mesh_us` | Verts | `commit_barrier_p99_us` | `sim_tick_avg_us` | `audio_block_avg_us` |
 |---|---|---|---|---|---:|---:|---:|---:|---:|
@@ -61,15 +61,15 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`48999309084` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48999309084) | 2026-12-12 | `aece4c2` | PR #48 (`fix/3.2.1-21-repair-assertions-and-audit-sample`) | `success` | `60,186` | — | — | 158 | 30 |
 | [`49000594069` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49000594069) | 2026-12-12 | `0a8dd54` | `main` | `success` | `45,091` | — | — | 146 | 14 |
 | [`49004593770` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49004593770) | 2026-12-12 | `1a65862` | PR #49 (`fix/3.2.1-22-phase4-constraint-coordinator-alg07`) | `success` | `57,443` | — | 36 | 136 | 22 |
-| [`49006558387` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49006558387) | 2026-12-12 | `1e1cf4b` | `main` | `success` | `59,873` | — | 35 | 179 | 17 |
-| [`49009260421` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49009260421) | 2026-12-12 | `32a0acb` | PR #50 (`fix/3.2.1-23-phase4-mine-retirement-alg09`) | `success` | `39,914` | — | 45 | 105 | 12 |
-| [`49010994049` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49010994049) | 2026-12-12 | `fcbb6f0` | `main` | `failure` | `85,766` **(>85k)** | — | 68 | 178 | 28 |
+| [`49006558387` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49006558387) | 2026-12-12 17:53:48 | `1e1cf4b` | `main` | `success` | `59,873` | 11,477 | 35 | 179 | 17 |
+| [`49009260421` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49009260421) | 2026-12-12 18:20:07 | `32a0acb` | PR #50 (`fix/3.2.1-23-phase4-mine-retirement-alg09`) | `success` | `39,914` | 11,477 | 45 | 105 | 12 |
+| [`49010994049` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49010994049) | 2026-12-12 18:36:33 | `fcbb6f0` | `main` | `failure` | `85,766` **(>85k)** | 11,477 | 68 | 178 | 28 |
 | [`49012905898` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49012905898) | 2026-12-12 | `f28fdd4` | PR #51 (`fix/3.2.1-24-phase4-settlement-retirement-alg10`) | `success` *(Win; tidy failed)* | `67,399` | 11,477 | 34 | 158 | 28 |
 | [`49014209817` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49014209817) | 2026-12-12 | `6859e87` | PR #51 (`fix/3.2.1-24-phase4-settlement-retirement-alg10`) | `success` | `38,851` | 11,477 | 55 | 121 | 11 |
 | [`49015892471` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49015892471) | 2026-12-12 | `7058097` | `main` | `success` | `54,505` | 11,477 | 56 | 133 | 22 |
 | [`49019346810` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49019346810) | 2026-12-12 | `cec3ebf` | PR #52 (`fix/3.2.1-25-phase4-part6-regional-district-alg04`) | `success` | `81,197` | 11,477 | 66 | 165 | 18 |
 | [`49021110004` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49021110004) | 2026-12-12 | `36bd3c1` | `main` | `success` | `47,666` | 11,477 | 45 | 134 | 15 |
-| [`49025282936` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49025282936) | 2026-12-12 | `5dc7b8f` | PR #53 (`fix/3.2.1-26-phase4-part10-dungeon-alg08`) | `success` | `55,188` | 11,477 | 50 | 155 | 19 |
+| [`49025282936` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49025282936) | 2026-12-12 | `5dc7b8f` | PR #53 (`fix/3.2.1-26-phase4-part6-speleothems-s02-s03`) | `success` | `55,188` | 11,477 | 50 | 155 | 19 |
 | [`49026662882` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49026662882) | 2026-12-12 | `031cc78` | `main` | `success` | `55,319` | 11,477 | 44 | 163 | 19 |
 | [`49033902691` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49033902691) | 2026-12-12 | `57fd38f` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `success` *(Win; Linux LP64 failed)* | `43,094` | 11,477 | 40 | 91 | 11 |
 | [`49035677635` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49035677635) | 2026-12-12 | `a23b9f6` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `failure` *(`sim1=246 > 182`; mesh `73,699` OK)* | `73,699` | 11,477 | 55 | 246 | 28 |
@@ -77,14 +77,16 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49040049854`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49040049854) | 2026-12-12 | `df2a7ad` | PR #54 (`fix/3.2.1-27-phase4-part5-geology-alg01-02-03`) | `success` *(11/11 PASS)* | `43,170` | 11,477 | 53 | 100 | 12 |
 | [`49042064823`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49042064823) | 2026-12-12 | `0ab17fe` | `main` (PR #54 merge) | `success` *(11/11 PASS)* | `60,194` | 11,477 | 43 | 159 | 19 |
 | [`49049357474` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49049357474) | 2026-12-13 | `4ff82ae` | PR #55 (`fix/3.2.1-28-phase4-part7-meshing-streamer-alg06`) | `success` *(Win/TSan OK; Gate 8 regen)* | `62,004` | 11,481 | 68 | 153 | 19 |
+| [`49051662515` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49051662515) | 2026-12-13 01:32:50 | `31cc377` | PR #55 (`fix/3.2.1-28-phase4-part7-meshing-streamer-alg06`) | `success` *(11/11 PASS)* | `47,718` | 11,481 | 74 | 116 | 13 |
+| [`49053793310` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49053793310) | 2026-12-13 01:57:21 | `418ff1f` | `main` (PR #55 merge) | `success` *(11/11 PASS)* | `61,695` | 11,481 | 57 | 152 | 19 |
 
-## 20-Trial Acceptance Gate (`WIN-20`)
+## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 
-Triggered via `.github/workflows/verify-windows-mesh-budget.yml` ([run `48986630744`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986630744)) on `main` commit `74be0e12847147e93ed7b0bb6e34f6c5694cb375`, running `islwe_bench.exe --runs 3` across `20` separate `windows-2025` runner jobs (`11,477` LOD0 vertices, `/O2 /fp:strict`). Full JSON archived in [`windows_mesh_budget_20runs.json`](windows_mesh_budget_20runs.json).
+Triggered via `.github/workflows/verify-windows-mesh-budget.yml` ([run `48986630744`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48986630744)) on `main` commit `74be0e12847147e93ed7b0bb6e34f6c5694cb375`, running `islwe_bench.exe --runs 3` across `20` separate parallel-matrix `windows-2025` runner jobs (`11,477` LOD0 vertices, `/O2 /fp:strict`). Full JSON archived in [`windows_mesh_budget_20runs.json`](windows_mesh_budget_20runs.json). **Note:** parallel trials on one commit do **not** count as acceptance.
 
 - **`count`:** `20/20` (`all_ok_under_85000 = true`, `median_under_65000 = true`)
 - **`chunk_lod0_mesh_us` distribution:** `min = 31,905 us`, `median = 44,103.5 us`, `p95 (19th/20) = 53,711 us`, `max = 56,909 us`
-- **PR #48 20-Trial Re-check (`WIN-20-PR48` on `025901b`, [`48998549015`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48998549015)):** `20/20 < 85,000 us` (`all_ok_under_85000 = true`), `min = 37,160 us`, `median = 49,932.5 us < 65,000 us` (`median_under_65000 = true`), `max = 58,103 us` (`11,477` verts); `sim_tick_avg_us` `<= 182 us` on `17/20` trials (`96..161 us`; 3 noisy runners `188/235/236 us`).
+- **PR #48 20-Trial Re-check (`WIN-20-PR48` on `025901b`, [`48998549015`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/48998549015)):** `20/20 < 85,000 us` (`all_ok_under_85000 = true`), `min = 37,160 us`, `median = 49,932.5 us < 65,000 us` (`median_under_65000 = true`), `max = 58,103 us` (`11,477` verts); `sim_tick_avg_us` `<= 182 us` on `17/20` trials (`96..161 us`; `3` trials measured `188/235/236 us`).
 
 | Trial | UTC | Runner Name | CPU SKU | `chunk_lod0_mesh_us` | `sim_tick_avg_us` | `audio_block_avg_us` | `ok` |
 |---:|---|---|---|---:|---:|---:|---|
