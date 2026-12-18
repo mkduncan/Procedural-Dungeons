@@ -1,0 +1,22 @@
+# PR #59 Golden Hash Before/After Log (Remove Non-Spec AshlarVault Alcove)
+
+Reason: Removed the non-spec `AshlarVault` + PR #55 6-node alcove from `InfiniteWorldStreamer::ensure_plan_impl` (`libs/L8_runtime/src/infinite_world_planning.cpp`, Work Item 1 Bullet 4).
+Summary: 16/70 keys moved, 54/70 unchanged.
+Note: Generated locally via `--preset headless` (`ISLWE_HEADLESS_ONLY=ON`); `game_{sdf,lod0,lod1,lod2}_hash` mirrored from `headless_*_hash` and verified `70/70` `headless == game` across MSVC/GCC/Clang/ARM64 in CI.
+
+  - seed=108 headless_lod2_hash: expected 618f6d7e9a4bc9e6a2db004f7878f84564171a185d69669e339d30537921abfb, got b082e0d9f61826a2d66ce8d448cb20c423a8943b1d93c49fdebd368880fe880c
+  - seed=108 game_lod2_hash: expected 618f6d7e9a4bc9e6a2db004f7878f84564171a185d69669e339d30537921abfb, got b082e0d9f61826a2d66ce8d448cb20c423a8943b1d93c49fdebd368880fe880c
+  - seed=2026 headless_lod0_hash: expected 7d6c203a4ca84872502a138e25f5e3d7d774c25c4c98de7bc3a6e773fd7f19e2, got ea840721db7e6d0d34c9d69e73e1fa25a90541840bf539353651c17f3789909f
+  - seed=2026 headless_lod1_hash: expected b8df8d0b365a2963417cb64fe21450738e78b7b3acb66c1deda0f0d325dfc3d4, got abc13e22c6c7107cd5c64d9850235a86395590592729ef493b2d8bc4bc66729a
+  - seed=2026 headless_lod2_hash: expected 1d9a5a6eb4daa9857b4a2a40a8618a11a0ac9f909e2f7e1c9d81210477775cbd, got 1f675088ee0c50885fc0f338def9f9443ca7f7781e60f6f67adc23eb726529e3
+  - seed=2026 game_lod0_hash: expected 7d6c203a4ca84872502a138e25f5e3d7d774c25c4c98de7bc3a6e773fd7f19e2, got ea840721db7e6d0d34c9d69e73e1fa25a90541840bf539353651c17f3789909f
+  - seed=2026 game_lod1_hash: expected b8df8d0b365a2963417cb64fe21450738e78b7b3acb66c1deda0f0d325dfc3d4, got abc13e22c6c7107cd5c64d9850235a86395590592729ef493b2d8bc4bc66729a
+  - seed=2026 game_lod2_hash: expected 1d9a5a6eb4daa9857b4a2a40a8618a11a0ac9f909e2f7e1c9d81210477775cbd, got 1f675088ee0c50885fc0f338def9f9443ca7f7781e60f6f67adc23eb726529e3
+  - seed=42 headless_lod0_hash: expected b5c816bc0c0694600b102e976ffcb041218b5a2825aaa4b1898cd447eddaff0a, got 6f9766704089141dec0e2e50157b67af0b5688344ac523ae94c5973e86917bd5
+  - seed=42 game_lod0_hash: expected b5c816bc0c0694600b102e976ffcb041218b5a2825aaa4b1898cd447eddaff0a, got 6f9766704089141dec0e2e50157b67af0b5688344ac523ae94c5973e86917bd5
+  - seed=777 headless_lod0_hash: expected 9763ab6f5c25a0e02f0d1105ab42857df208f0d39ca3e5005ba8ee6cf45ca3f3, got 0dae91f1fe32dc7790c2cf527dcdcc3fb350d372bf3a5179b45bbd99948cccfb
+  - seed=777 headless_lod1_hash: expected 651aaa0b8f5cf2218eabebfe88c2801e8f9eb12c91e745f2709983dd85bd35bf, got abc59002a382bbae88ab735b37d62af7c4c136aae7eb10728218e8c1fbc396b7
+  - seed=777 headless_lod2_hash: expected 4cfb2ee60adaf22276a296a4b23e0aa83954b5f4ec38dde1407ea514b69f806b, got 9477c00912e9a0d608b7623771371d0cdfdb70c6c2a0ebeb7b36a9ec1d5d70a6
+  - seed=777 game_lod0_hash: expected 9763ab6f5c25a0e02f0d1105ab42857df208f0d39ca3e5005ba8ee6cf45ca3f3, got 0dae91f1fe32dc7790c2cf527dcdcc3fb350d372bf3a5179b45bbd99948cccfb
+  - seed=777 game_lod1_hash: expected 651aaa0b8f5cf2218eabebfe88c2801e8f9eb12c91e745f2709983dd85bd35bf, got abc59002a382bbae88ab735b37d62af7c4c136aae7eb10728218e8c1fbc396b7
+  - seed=777 game_lod2_hash: expected 4cfb2ee60adaf22276a296a4b23e0aa83954b5f4ec38dde1407ea514b69f806b, got 9477c00912e9a0d608b7623771371d0cdfdb70c6c2a0ebeb7b36a9ec1d5d70a6
