@@ -1,31 +1,11 @@
-# PR #64 Negative Proof: Discarding `grammar_plan` in `ensure_plan_impl`
+# PR #64 CI Negative Proof (`MUT-02`): Discarding `grammar_plan` & Historical World Edits
 
-- **Mutation:** `libs/L8_runtime/src/infinite_world_planning.cpp`: `plan->has_grammar_expansion = true;` -> `plan->has_grammar_expansion = false;` (discarding `grammar_plan` output before `sync_chunk_to_world`).
-- **Command:** `islwe_tests --gate 4` (exit code `1`).
-- **Note:** Functional pass/fail assertion log only (no timing evidence).
+- **CI Run:** [`50291490114`](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50291490114) (`ubuntu-24.04`, GCC 14 Release headless, PR #64 head `7fba941`, `2026-12-18`, `1/1` PASS).
+- **Baseline:** `ISLWE Verification Suite: 118005/118005 assertions passed across 853 distinct check sites (0 failures)`.
 
 ```text
-[Gate 4] Causal Geology, Caves, Surge Hydrology, 3-Zone Gas, Hoek-Brown & Dungeons...
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5651: cp0 && cp0->archetype == runtime::ChunkArchetype::SubterraneanSettlement && cp0->has_grammar_expansion && cp0->grammar_plan.nodes.size() == 4u && cp0->grammar_plan.edges.size() == 3u && cp0->grammar_plan.nodes[0].motif.provenance_epoch > 1u && cp0->grammar_plan.nodes[0].motif.applied_transform_mask != 0u
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5657: cp_set_sync && cp_set_sync->archetype == runtime::ChunkArchetype::SubterraneanSettlement && cp_set_sync->has_grammar_expansion && cp_set_sync->grammar_plan.nodes.size() == 4u && cp_set_sync->grammar_plan.edges.size() == 3u
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5666: cp_dng && cp_dng->archetype == runtime::ChunkArchetype::AncientDungeon && cp_dng->has_dungeon_plan && cp_dng->has_grammar_expansion && cp_dng->grammar_plan.nodes.size() == 4u && cp_dng->grammar_plan.edges.size() == 3u && cp_dng->grammar_plan.nodes[0].motif.provenance_epoch > 1u && cp_dng->grammar_plan.nodes[0].motif.applied_transform_mask != 0u && cp_dng->grammar_plan.nodes[0].motif.culture == cp_dng->dungeon_plan.builder_culture
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5771: locks_after_settle > locks_before && anchors_after_settle > anchors_before
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5700: cp.has_grammar_expansion && !cp.grammar_plan.nodes.empty() (4.29(f) settlement: missing grammar_plan)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5715: found_a (4.29(f) settlement: missing/mismatched grammar World::A anchor)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5725: found_g (4.29(f) settlement: missing/mismatched grammar World::Gamma node)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5715: found_a (4.29(f) settlement: missing/mismatched grammar World::A anchor)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5725: found_g (4.29(f) settlement: missing/mismatched grammar World::Gamma node)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5715: found_a (4.29(f) settlement: missing/mismatched grammar World::A anchor)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5725: found_g (4.29(f) settlement: missing/mismatched grammar World::Gamma node)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5715: found_a (4.29(f) settlement: missing/mismatched grammar World::A anchor)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5725: found_g (4.29(f) settlement: missing/mismatched grammar World::Gamma node)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5742: found_e (4.29(f) settlement: missing grammar World::Gamma edge)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5742: found_e (4.29(f) settlement: missing grammar World::Gamma edge)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5742: found_e (4.29(f) settlement: missing grammar World::Gamma edge)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5755: found_l (4.29(f) settlement: missing grammar World::H lock)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5755: found_l (4.29(f) settlement: missing grammar World::H lock)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5755: found_l (4.29(f) settlement: missing grammar World::H lock)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5755: found_l (4.29(f) settlement: missing grammar World::H lock)
-[FAIL] C:\Users\Mike\Downloads\ISLWE\ISLWE-wt\tests\islwe_tests\gate_4_geology_hydro_dungeons.cpp:5788: masonry_s == 2u && saw_reocc && saw_fort (4.29(f): SettlementGrowth historical PlaceMasonry Dcal edits not applied)
-fatal: invalid map<K, T> key
+[pr64-discard-grammar-plan] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5648: cp0 && cp0->archetype == runtime::ChunkArchetype::SubterraneanSettlement && cp0->has_grammar_expansion && cp0->grammar_plan.nodes.size() == 4u && cp0->grammar_plan.edges.size() == 3u && cp0->grammar_plan.nodes[0].motif.provenance_epoch > 1u && cp0->grammar_plan.nodes[0].motif.applied_transform_mask != 0u
+[pr64-genesis-null-world] rc=1 |   -> Gate 4 (geology_hydro_gas_structure_dungeons): 118004/118005 assertions passed across 853 distinct check sites (1 failures)
+[pr64-sync-grammar-null-world] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_4_geology_hydro_dungeons.cpp:5787: masonry_s == 2u && saw_reocc && saw_fort (4.29(f): SettlementGrowth historical PlaceMasonry Dcal edits not applied)
+OK: all 3/3 targeted mutations killed by Gate 4.
 ```
