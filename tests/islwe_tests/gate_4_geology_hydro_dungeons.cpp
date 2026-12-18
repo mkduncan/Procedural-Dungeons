@@ -5890,9 +5890,112 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
         }
 
         // 4.29(f) Runtime InfiniteWorldStreamer::ensure_plan & simulation::run_world_genesis reachability
+        // World-observable terrain SDF & extracted SurfaceNetMesh checks run FIRST (before plan-record assertions)
+        // so discarding grammar_plan or passing a null world fails on the world itself, not on a plan record.
         {
-            world::World gw = world::World::create(seed128_from_u64(42905ull, 3ull), config::RuleStack{});
+            const Seed128 gseed = seed128_from_u64(42905ull, 3ull);
+            constexpr ChunkCoord3D kFixedGrammarSettlement0{0, 0, 0};
+            constexpr ChunkCoord3D kFixedGrammarSettlementSync{-6, -1, -5};
+            constexpr ChunkCoord3D kFixedGrammarDungeon{-4, -1, -6};
+            constexpr ChunkCoord3D kFixedGrammarAbandonedMine{0, -1, 0};
+
+            auto surface_meshes_equal = [](const geometry::SurfaceNetMesh& a,
+                                           const geometry::SurfaceNetMesh& b) -> bool {
+                if (a.vertices.size() != b.vertices.size() || a.indices != b.indices) return false;
+                for (std::size_t i = 0; i < a.vertices.size(); ++i) {
+                    const auto& va = a.vertices[i];
+                    const auto& vb = b.vertices[i];
+                    if (va.x != vb.x || va.y != vb.y || va.z != vb.z || va.nx != vb.nx || va.ny != vb.ny ||
+                        va.nz != vb.nz || va.mat_id != vb.mat_id) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            auto measure_world_delta = [&](runtime::InfiniteWorldStreamer& s_without,
+                                           runtime::InfiniteWorldStreamer& s_with, ChunkCoord3D c,
+                                           std::size_t& sdf_diffs_out, std::size_t& coll_diffs_out, bool& mesh_diff_out,
+                                           std::size_t& v0_out, std::size_t& v1_out) {
+                sdf_diffs_out = 0u;
+                coll_diffs_out = 0u;
+                const std::int64_t ox = c.x * kChunkExtentMm;
+                const std::int64_t oy = c.y * kChunkExtentMm;
+                const std::int64_t oz = c.z * kChunkExtentMm;
+                for (std::int64_t dy = -2'048LL; dy <= 2'048LL; dy += 512LL) {
+                    for (std::int64_t dz = -2'048LL; dz <= 2'048LL; dz += 512LL) {
+                        for (std::int64_t dx = -2'048LL; dx <= 2'048LL; dx += 512LL) {
+                            const Vec3Mm p{ox + 16'384LL + dx, oy + 22'000LL + dy, oz + 16'384LL + dz};
+                            const float f0 = s_without.eval_world_sdf_global_mm(p);
+                            const float f1 = s_with.eval_world_sdf_global_mm(p);
+                            if (f0 != f1) ++sdf_diffs_out;
+                            if (s_without.eval_collision_sdf_mm(p) != s_with.eval_collision_sdf_mm(p)) {
+                                ++coll_diffs_out;
+                            }
+                        }
+                    }
+                }
+                const auto m0 = s_without.extract_chunk_raw_surface(c, 0u);
+                const auto m1 = s_with.extract_chunk_raw_surface(c, 0u);
+                v0_out = m0.vertices.size();
+                v1_out = m1.vertices.size();
+                mesh_diff_out = !surface_meshes_equal(m0, m1);
+            };
+
+            world::World gw = world::World::create(gseed, config::RuleStack{});
             simulation::run_world_genesis(gw, 120u);
+
+            runtime::InfiniteWorldStreamer streamer_raw(gseed, 0u);
+            runtime::InfiniteWorldStreamer streamer_terrain(gseed, 0u);
+            world::World gw_terrain = gw;
+
+            // 1. Live sync_chunk_to_world grammar_plan -> terrain SDF & mesh delta on fixed settlement & mine chunks
+            // (checked before genesis anchor/plan-record assertions so discarding grammar_plan fails on terrain first)
+            streamer_terrain.sync_chunk_to_world(gw_terrain, kFixedGrammarSettlementSync);
+            {
+                std::size_t sd = 0u, cd = 0u, v0 = 0u, v1 = 0u;
+                bool md = false;
+                measure_world_delta(streamer_raw, streamer_terrain, kFixedGrammarSettlementSync, sd, cd, md, v0, v1);
+                CHECK_MSG(sd > 0u && cd > 0u && md,
+                          "4.29(f) world terrain: SettlementSync grammar_plan edit must alter terrain SDF, collision "
+                          "SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=" +
+                              std::to_string(sd) + ", coll_diffs=" + std::to_string(cd) +
+                              ", verts=" + std::to_string(v0) + "->" + std::to_string(v1) + ")");
+            }
+            streamer_terrain.sync_chunk_to_world(gw_terrain, kFixedGrammarAbandonedMine);
+            {
+                std::size_t sd = 0u, cd = 0u, v0 = 0u, v1 = 0u;
+                bool md = false;
+                measure_world_delta(streamer_raw, streamer_terrain, kFixedGrammarAbandonedMine, sd, cd, md, v0, v1);
+                CHECK_MSG(sd > 0u && cd > 0u && md,
+                          "4.29(f) world terrain: AbandonedMine grammar_plan edit must alter terrain SDF, collision "
+                          "SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=" +
+                              std::to_string(sd) + ", coll_diffs=" + std::to_string(cd) +
+                              ", verts=" + std::to_string(v0) + "->" + std::to_string(v1) + ")");
+            }
+            // 2. Genesis i==0u SettlementGrowth -> terrain SDF & mesh delta on fixed hold chunk (0,0,0)
+            // (isolate against a world with only SettlementGrowth edits on (0,0,0) applied via normal Dcal sync)
+            {
+                runtime::InfiniteWorldStreamer streamer_gen(gseed, 0u);
+                world::World gw_no_gen_masonry = gw;
+                if (auto it = gw_no_gen_masonry.Dcal.sdf_edits.find(kFixedGrammarSettlement0);
+                    it != gw_no_gen_masonry.Dcal.sdf_edits.end()) {
+                    std::erase_if(it->second, [](const geometry::SdfEditDelta& e) {
+                        return e.kind == geometry::SdfEditKind::PlaceMasonry;
+                    });
+                }
+                runtime::InfiniteWorldStreamer streamer_gen_base(gseed, 0u);
+                streamer_gen_base.sync_world_edits_from_dcal(gw_no_gen_masonry, false);
+                streamer_gen.sync_world_edits_from_dcal(gw, false);
+                std::size_t sd = 0u, cd = 0u, v0 = 0u, v1 = 0u;
+                bool md = false;
+                measure_world_delta(streamer_gen_base, streamer_gen, kFixedGrammarSettlement0, sd, cd, md, v0, v1);
+                CHECK_MSG(sd > 0u && cd > 0u && md,
+                          "4.29(f) world terrain: run_world_genesis i==0u SettlementGrowth edit must alter terrain "
+                          "SDF, collision SDF, and extracted LOD0 SurfaceNetMesh (sdf_diffs=" +
+                              std::to_string(sd) + ", coll_diffs=" + std::to_string(cd) +
+                              ", verts=" + std::to_string(v0) + "->" + std::to_string(v1) + ")");
+            }
+
             bool saw_grammar_anchor = false;
             bool saw_solver_lock = false;
             for (const auto& a : gw.A.anchors) {
@@ -5909,10 +6012,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
             CHECK(saw_grammar_anchor && saw_solver_lock && gw.Dcal.shoring_posts.empty());
 
-            runtime::InfiniteWorldStreamer streamer(seed128_from_u64(42905ull, 3ull), 0u);
-            constexpr ChunkCoord3D kFixedGrammarSettlement0{0, 0, 0};
-            constexpr ChunkCoord3D kFixedGrammarSettlementSync{-6, -1, -5};
-            constexpr ChunkCoord3D kFixedGrammarDungeon{-4, -1, -6};
+            runtime::InfiniteWorldStreamer streamer(gseed, 0u);
             const auto cp0 = streamer.ensure_plan(kFixedGrammarSettlement0.x, kFixedGrammarSettlement0.y,
                                                   kFixedGrammarSettlement0.z);
             CHECK(cp0 && cp0->archetype == runtime::ChunkArchetype::SubterraneanSettlement &&
@@ -6089,7 +6189,6 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             CHECK(gw.S.chunks.contains(kFixedGrammarDungeon) &&
                   gw.S.chunks.at(kFixedGrammarDungeon).culture == cp_dng->dungeon_plan.builder_culture);
             // Fixed abandoned DelverMine: RoofCollapse applies DepositTalus Dcal edits & blocks secondary socket edges
-            constexpr ChunkCoord3D kFixedGrammarAbandonedMine{0, -1, 0};
             const auto cp_mine = streamer.ensure_plan(kFixedGrammarAbandonedMine.x, kFixedGrammarAbandonedMine.y,
                                                       kFixedGrammarAbandonedMine.z);
             CHECK(cp_mine && cp_mine->archetype == runtime::ChunkArchetype::DelverMine && cp_mine->has_mine_plan &&
