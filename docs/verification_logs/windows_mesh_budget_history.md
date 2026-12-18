@@ -84,6 +84,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50217257926` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50217257926) | 2026-12-18 03:27:11 | `85cacfe` | PR #57 (`perf/3.2.1-windows-mesh-budget`) | `success` *(Win OK; TSan/fmt failed, cancelled)* | `54,540` | 11,481 | 62 | 154 | 19 |
 | [`50220262148` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50220262148) | 2026-12-18 03:51:16 | `2a569e4` | PR #57 (`perf/3.2.1-windows-mesh-budget`) | `success` *(11/11 PASS)* | `54,764` | 11,481 | 60 | 157 | 19 |
 | [`50224671468` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50224671468) | 2026-12-18 04:26:27 | `57739fc` | `main` (PR #57 merge) | `success` *(11/11 PASS)* | `37,652` | 11,481 | 112 | 96 | 12 |
+| [`50229532226` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50229532226) | 2026-12-18 05:05:39 | `728a8e4` | PR #58 (`fix/3.2.1-gate3-fixed-chunks`) | `success` *(11/11 PASS)* | `49,416` | 11,481 | 51 | 94 | 12 |
+| [`50233331313` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50233331313) | 2026-12-18 05:35:00 | `9c91393` | `main` (PR #58 merge) | `failure` *(mesh OK; `--compare-current` `sim1=233 > 182`)* | `72,830` | 11,481 | 65 | 233 | 16 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

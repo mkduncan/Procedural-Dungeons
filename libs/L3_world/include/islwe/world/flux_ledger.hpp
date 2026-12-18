@@ -8,9 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <set>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace islwe::tx {
@@ -93,8 +93,59 @@ private:
         friend bool operator==(const BalanceKey&, const BalanceKey&) noexcept = default;
     };
 
+    // Deterministic flat open-addressed set for non-null StableId deduplication (never iterated; empty == is_null()).
+    struct FlatTxIdSet {
+        std::vector<StableId> slots;
+        std::size_t count{0};
+
+        [[nodiscard]] static std::size_t hash_id(StableId id) noexcept {
+            const std::uint64_t x = (id.hi * 0x9E3779B97F4A7C15ull) ^ (id.lo * 0xBF58476D1CE4E5B9ull);
+            return static_cast<std::size_t>(x ^ (x >> 32));
+        }
+        [[nodiscard]] bool contains(StableId id) const noexcept {
+            if (slots.empty()) return false;
+            const std::size_t mask = slots.size() - 1u;
+            std::size_t idx = hash_id(id) & mask;
+            while (!slots[idx].is_null()) {
+                if (slots[idx] == id) return true;
+                idx = (idx + 1u) & mask;
+            }
+            return false;
+        }
+        void reserve_for(std::size_t needed) {
+            if (slots.size() >= needed * 2u) return;
+            std::size_t cap = slots.empty() ? 256u : slots.size() * 2u;
+            while (cap < needed * 2u)
+                cap *= 2u;
+            std::vector<StableId> next(cap);
+            const std::size_t mask = cap - 1u;
+            for (const StableId s : slots) {
+                if (s.is_null()) continue;
+                std::size_t idx = hash_id(s) & mask;
+                while (!next[idx].is_null())
+                    idx = (idx + 1u) & mask;
+                next[idx] = s;
+            }
+            slots = std::move(next);
+        }
+        void insert_unchecked(StableId id) noexcept {
+            const std::size_t mask = slots.size() - 1u;
+            std::size_t idx = hash_id(id) & mask;
+            while (!slots[idx].is_null()) {
+                if (slots[idx] == id) return;
+                idx = (idx + 1u) & mask;
+            }
+            slots[idx] = id;
+            ++count;
+        }
+        void clear() noexcept {
+            slots.clear();
+            count = 0u;
+        }
+    };
+
     std::map<BalanceKey, std::int64_t> balances_;
-    std::set<StableId> committed_tx_ids_;
+    FlatTxIdSet committed_tx_ids_;
     std::vector<FluxReceipt> ledger_;
     std::uint64_t revision_{0};
 };

@@ -1105,11 +1105,20 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::
     if (dt_ticks <= 0 || w.Lambda.regions.empty()) return;
     // Zero solar photosynthesis; exact integer biomass ledger + DepthRegime filtering + bounded predators (AP1-B14,
     // AP4-A7, AP4-E8)
-    std::vector<world::RegionEcology*> regs;
-    regs.reserve(w.Lambda.regions.size());
-    for (auto& [cc, reg] : w.Lambda.regions) {
-        (void)cc;
-        regs.push_back(&reg);
+    const std::size_t n_regs = w.Lambda.regions.size();
+    std::array<world::RegionEcology*, 8> stack_regs{};
+    std::vector<world::RegionEcology*> heap_regs;
+    world::RegionEcology** regs = stack_regs.data();
+    if (n_regs > stack_regs.size()) {
+        heap_regs.resize(n_regs);
+        regs = heap_regs.data();
+    }
+    {
+        std::size_t ri = 0u;
+        for (auto& [cc, reg] : w.Lambda.regions) {
+            (void)cc;
+            regs[ri++] = &reg;
+        }
     }
 
     struct EcoFluxScratch {
@@ -1126,9 +1135,15 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::
         std::int64_t pred_detritus{0};
         std::array<std::int64_t, 12> mort_to_detritus{};
     };
-    std::vector<EcoFluxScratch> scratches(regs.size());
+    std::array<EcoFluxScratch, 8> stack_scratches{};
+    std::vector<EcoFluxScratch> heap_scratches;
+    EcoFluxScratch* scratches = stack_scratches.data();
+    if (n_regs > stack_scratches.size()) {
+        heap_scratches.resize(n_regs);
+        scratches = heap_scratches.data();
+    }
 
-    auto update_region = [dt_ticks, &regs, &scratches](std::size_t idx) {
+    auto update_region = [dt_ticks, regs, scratches](std::size_t idx) {
         auto& reg = *regs[idx];
         auto& sc = scratches[idx];
         sc.chunk = reg.region_chunk;
@@ -1252,16 +1267,19 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::
         }
     };
 
-    if (jobs && jobs->worker_count() > 1u && regs.size() >= 2u) {
-        jobs->parallel_for_deterministic(regs.size(), update_region);
+    if (jobs && jobs->worker_count() > 1u && n_regs >= 2u) {
+        jobs->parallel_for_deterministic(n_regs, update_region);
     } else {
-        for (std::size_t i = 0; i < regs.size(); ++i)
+        for (std::size_t i = 0; i < n_regs; ++i)
             update_region(i);
     }
 
     // Emit conserved Lambda BiomassMg FluxReceipts in canonical sorted region order (§4.2)
-    std::vector<tx::FluxReceipt> eco_receipts;
-    for (const auto& sc : scratches) {
+    std::vector<tx::FluxReceipt> local_receipts;
+    std::vector<tx::FluxReceipt>& eco_receipts = (out_flux != nullptr) ? *out_flux : local_receipts;
+    eco_receipts.reserve(eco_receipts.size() + n_regs * 24u);
+    for (std::size_t ri = 0; ri < n_regs; ++ri) {
+        const auto& sc = scratches[ri];
         const StableId det_id = eco_biomass_owner(sc.chunk, 12u);
         const StableId pool_id = eco_biomass_owner(sc.chunk, 13u);
         bool any_flow = (sc.prod_detritus > 0 || sc.graze_detritus > 0 || sc.pred_detritus > 0);
@@ -1347,7 +1365,9 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::
             }
         }
     }
-    commit_or_append_flux(w, eco_receipts, out_flux);
+    if (out_flux == nullptr) {
+        commit_or_append_flux(w, local_receipts, nullptr);
+    }
 }
 
 void step_economy(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
@@ -1948,7 +1968,7 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs) {
         }
 #endif
         if (gate_res.has_value() && upgx_res.has_value()) {
-            w.last_upgx_batch = *upgx_res;
+            w.last_upgx_batch = std::move(*upgx_res);
         }
     }
 
