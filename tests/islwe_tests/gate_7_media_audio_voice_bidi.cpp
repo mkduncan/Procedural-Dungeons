@@ -1481,41 +1481,19 @@ void gate_7_media_audio_klatt_bidi() {
         runtime::InfiniteWorldStreamer streamer(seed128_from_u64(0x1517E2026ull, 42ull), 1u, 128u, 256u);
         streamer.reset_template_instance_counts();
 
-        // Scan causally across archetypes so all 27 canonical recipes & 7 NHPP ambience families are exercised
-        std::vector<ChunkCoord3D> kLandmarks;
-        std::set<ChunkCoord3D> seen_lm;
-        auto add_causal_match = [&](auto&& pred) {
-            for (int r = 0; r <= 6; ++r) {
-                for (std::int64_t dy = -3; dy <= 2; ++dy) {
-                    for (std::int64_t dz = -r; dz <= r; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r; ++dx) {
-                            const ChunkCoord3D c{dx, dy, dz};
-                            const auto p = streamer.ensure_plan(c.x, c.y, c.z);
-                            if (p && pred(*p)) {
-                                if (seen_lm.insert(c).second) kLandmarks.push_back(c);
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::AncientDungeon; });
-        add_causal_match([](const auto& p) { return p.has_portcullis_gate; });
-        add_causal_match([](const auto& p) {
-            return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water;
-        });
-        add_causal_match([](const auto& p) {
-            return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && !p.has_water;
-        });
-        add_causal_match(
-            [](const auto& p) { return p.archetype == runtime::ChunkArchetype::DelverMine && p.portal_down; });
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::CrystalRift; });
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::FloodedGrotto; });
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::NaturalCavern; });
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::AbyssalVentChamber; });
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::SeleniteGeode; });
-        add_causal_match([](const auto& p) { return p.archetype == runtime::ChunkArchetype::LavaTubeGallery; });
+        // Fixed causal landmark chunks covering all 27 canonical recipes & 7 NHPP ambience families
+        constexpr std::array<ChunkCoord3D, 10> kLandmarks = {{
+            {-1, -3, -1},
+            {-1, -1, 0},
+            {0, -3, 0},
+            {1, 0, 0},
+            {0, 1, 0},
+            {0, -2, 0},
+            {0, -1, 0},
+            {0, 2, 0},
+            {1, -3, -1},
+            {-1, -3, 1},
+        }};
         std::uint32_t combined_mask = 0u;
         std::uint8_t combined_amb_mask = 0u;
         for (const auto& c : kLandmarks) {

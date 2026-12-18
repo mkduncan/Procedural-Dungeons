@@ -347,29 +347,22 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
         return st;
     };
 
-    auto find_chunk_by = [](runtime::InfiniteWorldStreamer& st, auto&& pred) -> ChunkCoord3D {
-        for (int r = 0; r <= 6; ++r) {
-            for (std::int64_t dy = -3; dy <= 2; ++dy) {
-                for (std::int64_t dz = -r; dz <= r; ++dz) {
-                    for (std::int64_t dx = -r; dx <= r; ++dx) {
-                        const auto p = st.ensure_plan(dx, dy, dz);
-                        if (p && pred(*p)) return ChunkCoord3D{dx, dy, dz};
-                    }
-                }
-            }
-        }
-        return ChunkCoord3D{0, 0, 0};
-    };
-    const ChunkCoord3D c_dng =
-        find_chunk_by(streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::AncientDungeon; });
-    const ChunkCoord3D c_mine = find_chunk_by(streamer, [](const auto& p) {
-        return p.archetype == runtime::ChunkArchetype::DelverMine &&
-               (!p.has_mine_plan || p.mine_plan_v3.base.has_minecart_rails);
-    });
-    const ChunkCoord3D c_rift =
-        find_chunk_by(streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::CrystalRift; });
-    const ChunkCoord3D c_flood = find_chunk_by(
-        streamer, [](const auto& p) { return p.archetype == runtime::ChunkArchetype::FloodedGrotto && p.has_water; });
+    // Fixed causal chunks (pinned from prior spiral scan; relocations recorded in GATE-2-R1)
+    constexpr ChunkCoord3D c_dng{-1, -2, -1};
+    constexpr ChunkCoord3D c_mine{-2, -1, 1};
+    constexpr ChunkCoord3D c_rift{0, -3, 1};
+    constexpr ChunkCoord3D c_flood{0, -3, -1};
+    {
+        const auto pd = streamer.ensure_plan(c_dng.x, c_dng.y, c_dng.z);
+        const auto pm = streamer.ensure_plan(c_mine.x, c_mine.y, c_mine.z);
+        const auto pr = streamer.ensure_plan(c_rift.x, c_rift.y, c_rift.z);
+        const auto pf = streamer.ensure_plan(c_flood.x, c_flood.y, c_flood.z);
+        CHECK(pd && pd->archetype == runtime::ChunkArchetype::AncientDungeon);
+        CHECK(pm && pm->archetype == runtime::ChunkArchetype::DelverMine && pm->has_mine_plan &&
+              pm->mine_plan_v3.base.has_minecart_rails);
+        CHECK(pr && pr->archetype == runtime::ChunkArchetype::CrystalRift);
+        CHECK(pf && pf->archetype == runtime::ChunkArchetype::FloodedGrotto && pf->has_water);
+    }
 
     // 1.8: Multi-chunk, multi-depth, multi-mode subterranean captures + Shadow ON vs OFF proof.
     const auto shot_lit = render_chunk_shot("01_chunk_0_0_0_ancient_dungeon_lit.bmp", c_dng, 0.0f, true, 0.0f,
@@ -625,30 +618,24 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 
     // 15: Hostile Blind Chitinous Echo Stalker + Bioluminescent Glow-Fungus Grove + Mycelial Webs
     {
-        ChunkCoord3D c_stalk = c_dng;
+        constexpr ChunkCoord3D c_stalk{1, 0, 0};
         float st_x = 14.8f, st_z = 14.9f;
         {
             runtime::InfiniteWorldStreamer probe_st(seed, 0u);
             bool found_stalk = false;
-            for (int r = 0; r <= 4 && !found_stalk; ++r) {
-                for (std::int64_t dz = -r; dz <= r && !found_stalk; ++dz) {
-                    for (std::int64_t dx = -r; dx <= r && !found_stalk; ++dx) {
-                        float plx = 16.384f, ply = 12.4f, plz = 16.384f;
-                        probe_st.teleport_to_chunk(dx, 0, dz, plx, ply, plz, false);
-                        probe_st.flush_streaming();
-                        for (const auto& e : probe_st.snapshot_entities()) {
-                            if (e.active && e.kind == runtime::InteractiveKind::HostilePredator && e.subtype == 0u &&
-                                e.home_chunk == ChunkCoord3D{dx, 0, dz}) {
-                                c_stalk = e.home_chunk;
-                                st_x = static_cast<float>(e.pos_mm.x) * 0.001f;
-                                st_z = static_cast<float>(e.pos_mm.z) * 0.001f;
-                                found_stalk = true;
-                                break;
-                            }
-                        }
-                    }
+            float plx = 16.384f, ply = 12.4f, plz = 16.384f;
+            probe_st.teleport_to_chunk(c_stalk.x, c_stalk.y, c_stalk.z, plx, ply, plz, false);
+            probe_st.flush_streaming();
+            for (const auto& e : probe_st.snapshot_entities()) {
+                if (e.active && e.kind == runtime::InteractiveKind::HostilePredator && e.subtype == 0u &&
+                    e.home_chunk == c_stalk) {
+                    st_x = static_cast<float>(e.pos_mm.x) * 0.001f;
+                    st_z = static_cast<float>(e.pos_mm.z) * 0.001f;
+                    found_stalk = true;
+                    break;
                 }
             }
+            CHECK(found_stalk);
         }
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(c_stalk.x, c_stalk.y, c_stalk.z, lx, ly, lz, true);
@@ -813,10 +800,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     // 18: DelverMine Vertical Hoist Cage Lift + Graded Forged-Steel Haulage Rails & Timber Shoring
     {
         runtime::InfiniteWorldStreamer hoist_vis(seed, 0u);
-        const ChunkCoord3D c_hoist = find_chunk_by(hoist_vis, [](const auto& p) {
-            return p.archetype == runtime::ChunkArchetype::DelverMine && p.portal_down &&
-                   (!p.has_mine_plan || p.mine_plan_v3.base.has_counterweight_hoist);
-        });
+        constexpr ChunkCoord3D c_hoist{3, -3, -1};
+        {
+            const auto ph_chk = hoist_vis.ensure_plan(c_hoist.x, c_hoist.y, c_hoist.z);
+            CHECK(ph_chk && ph_chk->archetype == runtime::ChunkArchetype::DelverMine && ph_chk->portal_down &&
+                  ph_chk->has_mine_plan && ph_chk->mine_plan_v3.base.has_counterweight_hoist);
+        }
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         hoist_vis.teleport_to_chunk(c_hoist.x, c_hoist.y, c_hoist.z, lx, ly, lz, true);
         const auto p4 = hoist_vis.ensure_plan(c_hoist.x, c_hoist.y, c_hoist.z);
@@ -859,10 +848,12 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
     // Forge (§10.3) + Live Offscreen Resize.
     {
         runtime::InfiniteWorldStreamer set_vis(seed, 0u);
-        const ChunkCoord3D c_set = find_chunk_by(set_vis, [](const auto& p) {
-            return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water && p.has_settlement &&
-                   p.city_plan_v3.hydraulics.has_arched_bridge;
-        });
+        constexpr ChunkCoord3D c_set{-1, -3, 0};
+        {
+            const auto ps_chk = set_vis.ensure_plan(c_set.x, c_set.y, c_set.z);
+            CHECK(ps_chk && ps_chk->archetype == runtime::ChunkArchetype::SubterraneanSettlement && ps_chk->has_water &&
+                  ps_chk->has_settlement && ps_chk->city_plan_v3.hydraulics.has_arched_bridge);
+        }
         float sx = 16.384f, sy = 12.4f, sz = 16.384f;
         set_vis.teleport_to_chunk(c_set.x, c_set.y, c_set.z, sx, sy, sz, true);
         const auto ps = set_vis.ensure_plan(c_set.x, c_set.y, c_set.z);

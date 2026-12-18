@@ -575,30 +575,22 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             CHECK(ir.triggered && !ir.klatt_speech_text.empty());
         }
 
-        // 2. Locate causal CollectibleMap entity and collect it
+        // 2. Locate causal CollectibleMap entity in fixed chunk and collect it
         {
-            ChunkCoord3D c_map = c_dng0;
+            constexpr ChunkCoord3D c_map{1, 0, -2};
+            const auto cand_p = live_stream.ensure_plan(c_map.x, c_map.y, c_map.z);
+            CHECK(cand_p && cand_p->archetype == runtime::ChunkArchetype::AncientDungeon);
+            live_stream.teleport_to_chunk(c_map.x, c_map.y, c_map.z, px, py, pz, false);
+            live_stream.flush_streaming();
             bool found_map = false;
             float mx = p0->hub_lx + 3.4f, my = p0->floor_ly + 0.82f, mz = p0->hub_lz - 3.2f;
-            for (int r = 0; r <= 6 && !found_map; ++r) {
-                for (std::int64_t dz = -r; dz <= r && !found_map; ++dz) {
-                    for (std::int64_t dx = -r; dx <= r && !found_map; ++dx) {
-                        const auto cand_p = live_stream.ensure_plan(dx, 0, dz);
-                        if (!cand_p || cand_p->archetype != runtime::ChunkArchetype::AncientDungeon) continue;
-                        live_stream.teleport_to_chunk(dx, 0, dz, px, py, pz, false);
-                        live_stream.flush_streaming();
-                        for (const auto& e : live_stream.snapshot_entities()) {
-                            if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                                e.kind == runtime::InteractiveKind::CollectibleMap) {
-                                c_map = ChunkCoord3D{dx, 0, dz};
-                                mx = static_cast<float>(e.pos_mm.x - c_map.x * kChunkExtentMm) * 0.001f;
-                                my = static_cast<float>(e.pos_mm.y - c_map.y * kChunkExtentMm) * 0.001f + 0.30f;
-                                mz = static_cast<float>(e.pos_mm.z - c_map.z * kChunkExtentMm) * 0.001f;
-                                found_map = true;
-                                break;
-                            }
-                        }
-                    }
+            for (const auto& e : live_stream.snapshot_entities()) {
+                if (e.active && e.home_chunk == c_map && e.kind == runtime::InteractiveKind::CollectibleMap) {
+                    mx = static_cast<float>(e.pos_mm.x - c_map.x * kChunkExtentMm) * 0.001f;
+                    my = static_cast<float>(e.pos_mm.y - c_map.y * kChunkExtentMm) * 0.001f + 0.30f;
+                    mz = static_cast<float>(e.pos_mm.z - c_map.z * kChunkExtentMm) * 0.001f;
+                    found_map = true;
+                    break;
                 }
             }
             CHECK(found_map);
@@ -683,65 +675,48 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // 3.12 Flooded-Hole 3D Waterfall Continuity, Hostile Predators & Combat, Flora, Secret Vault, Piton & Transit
         {
-            // A. Scan for a flooded chunk with an open downward drop hole (has_water && portal_down) and prove
+            // A. Fixed flooded chunk with an open downward drop hole (has_water && portal_down) proving
             //    seamless 3D waterfall curtain plunging across the -Y seam into the receiving chamber below.
-            bool found_flooded_hole = false;
-            for (std::int64_t wy_c = -1; wy_c >= -3 && !found_flooded_hole; --wy_c) {
-                for (std::int64_t wz_c = -3; wz_c <= 3 && !found_flooded_hole; ++wz_c) {
-                    for (std::int64_t wx_c = -3; wx_c <= 3 && !found_flooded_hole; ++wx_c) {
-                        const auto wp = live_stream.ensure_plan(wx_c, wy_c, wz_c);
-                        if (wp->has_water && wp->portal_down) {
-                            found_flooded_hole = true;
-                            const auto m_top = live_stream.build_chunk_mesh(wx_c, wy_c, wz_c, 0u);
-                            const auto m_bot = live_stream.build_chunk_mesh(wx_c, wy_c - 1, wz_c, 0u);
-                            CHECK(!m_top.water_vertices.empty() && !m_top.water_indices.empty());
-                            CHECK(!m_bot.water_vertices.empty() && !m_bot.water_indices.empty());
-                            float min_wy_top = 100.0f;
-                            for (const auto& wv : m_top.water_vertices)
-                                min_wy_top = std::min(min_wy_top, wv.y);
-                            float max_wy_bot = -100.0f;
-                            for (const auto& wv : m_bot.water_vertices)
-                                max_wy_bot = std::max(max_wy_bot, wv.y);
-                            CHECK_MSG(min_wy_top <= -0.25f,
-                                      "Flooded hole missing plunging 3D waterfall curtain! min_wy_top=" +
-                                          std::to_string(min_wy_top));
-                            CHECK_MSG(
-                                max_wy_bot >= 32.7f,
-                                "Lower chunk below flooded hole missing incoming 3D waterfall column! max_wy_bot=" +
-                                    std::to_string(max_wy_bot));
-                        }
-                    }
-                }
+            {
+                constexpr ChunkCoord3D c_flood_hole{-3, -1, -3};
+                const auto wp = live_stream.ensure_plan(c_flood_hole.x, c_flood_hole.y, c_flood_hole.z);
+                CHECK_MSG(wp && wp->has_water && wp->portal_down,
+                          "Expected fixed chunk {-3,-1,-3} to have (has_water && portal_down)");
+                const auto m_top = live_stream.build_chunk_mesh(c_flood_hole.x, c_flood_hole.y, c_flood_hole.z, 0u);
+                const auto m_bot = live_stream.build_chunk_mesh(c_flood_hole.x, c_flood_hole.y - 1, c_flood_hole.z, 0u);
+                CHECK(!m_top.water_vertices.empty() && !m_top.water_indices.empty());
+                CHECK(!m_bot.water_vertices.empty() && !m_bot.water_indices.empty());
+                float min_wy_top = 100.0f;
+                for (const auto& wv : m_top.water_vertices)
+                    min_wy_top = std::min(min_wy_top, wv.y);
+                float max_wy_bot = -100.0f;
+                for (const auto& wv : m_bot.water_vertices)
+                    max_wy_bot = std::max(max_wy_bot, wv.y);
+                CHECK_MSG(min_wy_top <= -0.25f, "Flooded hole missing plunging 3D waterfall curtain! min_wy_top=" +
+                                                    std::to_string(min_wy_top));
+                CHECK_MSG(max_wy_bot >= 32.7f,
+                          "Lower chunk below flooded hole missing incoming 3D waterfall column! max_wy_bot=" +
+                              std::to_string(max_wy_bot));
             }
-            CHECK_MSG(found_flooded_hole,
-                      "Expected at least one chunk with (has_water && portal_down) in [-3,3]x[-3,-1]x[-3,3]");
 
             // B. Hostile Predator (Blind Echo Stalker) melee combat & Bioluminescent Flora harvest in (0, 0, -1)
             {
                 runtime::InfiniteWorldStreamer pred_stream(seed, 1u, 16u, 320u);
                 float ppx = 16.384f, ppy = 12.4f, ppz = 16.384f;
-                ChunkCoord3D c_fl{0, 0, -1};
+                constexpr ChunkCoord3D c_fl{0, 0, 0};
+                const auto pp_fl = pred_stream.ensure_plan(c_fl.x, c_fl.y, c_fl.z);
+                CHECK(pp_fl && pp_fl->archetype != runtime::ChunkArchetype::SubterraneanSettlement);
+                pred_stream.teleport_to_chunk(c_fl.x, c_fl.y, c_fl.z, ppx, ppy, ppz, false);
+                pred_stream.flush_streaming();
                 float fl_lx = 10.5f, fl_ly = 11.15f, fl_lz = 11.7f;
                 bool found_fl = false;
-                for (int r = 0; r <= 5 && !found_fl; ++r) {
-                    for (std::int64_t dz = -r; dz <= r && !found_fl; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r && !found_fl; ++dx) {
-                            const auto pp = pred_stream.ensure_plan(dx, 0, dz);
-                            if (pp->archetype == runtime::ChunkArchetype::SubterraneanSettlement) continue;
-                            pred_stream.teleport_to_chunk(dx, 0, dz, ppx, ppy, ppz, false);
-                            pred_stream.flush_streaming();
-                            for (const auto& e : pred_stream.snapshot_entities()) {
-                                if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                                    e.kind == runtime::InteractiveKind::HarvestableFlora) {
-                                    c_fl = e.home_chunk;
-                                    fl_lx = static_cast<float>(e.pos_mm.x - c_fl.x * kChunkExtentMm) * 0.001f;
-                                    fl_ly = static_cast<float>(e.pos_mm.y - c_fl.y * kChunkExtentMm) * 0.001f + 0.55f;
-                                    fl_lz = static_cast<float>(e.pos_mm.z - c_fl.z * kChunkExtentMm) * 0.001f;
-                                    found_fl = true;
-                                    break;
-                                }
-                            }
-                        }
+                for (const auto& e : pred_stream.snapshot_entities()) {
+                    if (e.active && e.home_chunk == c_fl && e.kind == runtime::InteractiveKind::HarvestableFlora) {
+                        fl_lx = static_cast<float>(e.pos_mm.x - c_fl.x * kChunkExtentMm) * 0.001f;
+                        fl_ly = static_cast<float>(e.pos_mm.y - c_fl.y * kChunkExtentMm) * 0.001f + 0.55f;
+                        fl_lz = static_cast<float>(e.pos_mm.z - c_fl.z * kChunkExtentMm) * 0.001f;
+                        found_fl = true;
+                        break;
                     }
                 }
                 CHECK(found_fl);
@@ -752,26 +727,19 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 CHECK_MSG(ir_fl.triggered && ir_fl.item_collected && fctrl.collected_flora == 1u,
                           "Failed to harvest Bioluminescent Glow-Fungus Grove");
 
-                ChunkCoord3D c_st{0, 0, -1};
+                constexpr ChunkCoord3D c_st{1, 0, 0};
+                pred_stream.teleport_to_chunk(c_st.x, c_st.y, c_st.z, ppx, ppy, ppz, false);
+                pred_stream.flush_streaming();
                 float st_lx = 14.8f, st_ly = 11.3f, st_lz = 14.9f;
                 bool found_st = false;
-                for (int r = 0; r <= 5 && !found_st; ++r) {
-                    for (std::int64_t dz = -r; dz <= r && !found_st; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r && !found_st; ++dx) {
-                            pred_stream.teleport_to_chunk(dx, 0, dz, ppx, ppy, ppz, false);
-                            pred_stream.flush_streaming();
-                            for (const auto& e : pred_stream.snapshot_entities()) {
-                                if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                                    e.kind == runtime::InteractiveKind::HostilePredator && e.subtype == 0u) {
-                                    c_st = e.home_chunk;
-                                    st_lx = static_cast<float>(e.pos_mm.x - c_st.x * kChunkExtentMm) * 0.001f;
-                                    st_ly = static_cast<float>(e.pos_mm.y - c_st.y * kChunkExtentMm) * 0.001f + 0.72f;
-                                    st_lz = static_cast<float>(e.pos_mm.z - c_st.z * kChunkExtentMm) * 0.001f;
-                                    found_st = true;
-                                    break;
-                                }
-                            }
-                        }
+                for (const auto& e : pred_stream.snapshot_entities()) {
+                    if (e.active && e.home_chunk == c_st && e.kind == runtime::InteractiveKind::HostilePredator &&
+                        e.subtype == 0u) {
+                        st_lx = static_cast<float>(e.pos_mm.x - c_st.x * kChunkExtentMm) * 0.001f;
+                        st_ly = static_cast<float>(e.pos_mm.y - c_st.y * kChunkExtentMm) * 0.001f + 0.72f;
+                        st_lz = static_cast<float>(e.pos_mm.z - c_st.z * kChunkExtentMm) * 0.001f;
+                        found_st = true;
+                        break;
                     }
                 }
                 CHECK(found_st);
@@ -989,8 +957,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 h_stream.teleport_to_chunk(c_hoist.x, c_hoist.y, c_hoist.z, hx, hy, hz, false);
                 h_stream.flush_streaming();
                 const auto p4 = h_stream.ensure_plan(c_hoist.x, c_hoist.y, c_hoist.z);
-                CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down &&
-                      (!p4->has_mine_plan || p4->mine_plan_v3.base.has_counterweight_hoist));
+                CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down && p4->has_mine_plan &&
+                      p4->mine_plan_v3.base.has_counterweight_hoist);
                 float h_lx = p4->down_shaft_lx + 1.4f;
                 float h_lz = p4->down_shaft_lz;
                 float h_ly = p4->floor_ly + 1.10f;
@@ -1027,28 +995,20 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             {
                 runtime::InfiniteWorldStreamer t_stream(seed, 1u, 16u, 320u);
                 float tx = 16.384f, ty = 12.4f, tz = 16.384f;
-                ChunkCoord3D c_tr = c_dng0;
+                constexpr ChunkCoord3D c_tr{1, 0, -2};
+                const auto pt_tr = t_stream.ensure_plan(c_tr.x, c_tr.y, c_tr.z);
+                CHECK(pt_tr && pt_tr->archetype == runtime::ChunkArchetype::AncientDungeon);
+                t_stream.teleport_to_chunk(c_tr.x, c_tr.y, c_tr.z, tx, ty, tz, false);
+                t_stream.flush_streaming();
                 float trap_lx = 13.5f, trap_ly = 11.7f, trap_lz = 19.9f;
                 bool found_tr = false;
-                for (int r = 0; r <= 5 && !found_tr; ++r) {
-                    for (std::int64_t dz = -r; dz <= r && !found_tr; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r && !found_tr; ++dx) {
-                            const auto pt = t_stream.ensure_plan(dx, 0, dz);
-                            if (pt->archetype != runtime::ChunkArchetype::AncientDungeon) continue;
-                            t_stream.teleport_to_chunk(dx, 0, dz, tx, ty, tz, false);
-                            t_stream.flush_streaming();
-                            for (const auto& e : t_stream.snapshot_entities()) {
-                                if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                                    e.kind == runtime::InteractiveKind::PressureTrap) {
-                                    c_tr = e.home_chunk;
-                                    trap_lx = static_cast<float>(e.pos_mm.x - c_tr.x * kChunkExtentMm) * 0.001f;
-                                    trap_ly = static_cast<float>(e.pos_mm.y - c_tr.y * kChunkExtentMm) * 0.001f;
-                                    trap_lz = static_cast<float>(e.pos_mm.z - c_tr.z * kChunkExtentMm) * 0.001f;
-                                    found_tr = true;
-                                    break;
-                                }
-                            }
-                        }
+                for (const auto& e : t_stream.snapshot_entities()) {
+                    if (e.active && e.home_chunk == c_tr && e.kind == runtime::InteractiveKind::PressureTrap) {
+                        trap_lx = static_cast<float>(e.pos_mm.x - c_tr.x * kChunkExtentMm) * 0.001f;
+                        trap_ly = static_cast<float>(e.pos_mm.y - c_tr.y * kChunkExtentMm) * 0.001f;
+                        trap_lz = static_cast<float>(e.pos_mm.z - c_tr.z * kChunkExtentMm) * 0.001f;
+                        found_tr = true;
+                        break;
                     }
                 }
                 CHECK(found_tr);
@@ -2764,25 +2724,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
                     runtime::InfiniteWorldStreamer st_nomesh(s_sp, 1u, 16u, 320u);
                     runtime::InfiniteWorldStreamer st_premesh(s_sp, 1u, 16u, 320u);
-                    // Pick a non-dungeon, non-settlement chunk that genuinely emits speleothem drips/columns
-                    ChunkCoord3D target_c{0, -1, 0};
-                    bool found_speleo_chunk = false;
-                    for (std::int64_t dz = -2; dz <= 2 && !found_speleo_chunk; ++dz) {
-                        for (std::int64_t dx = -2; dx <= 2 && !found_speleo_chunk; ++dx) {
-                            const ChunkCoord3D cand{dx, -1, dz};
-                            const auto pl = st_premesh.ensure_plan(cand.x, cand.y, cand.z);
-                            if (pl->archetype == runtime::ChunkArchetype::AncientDungeon ||
-                                pl->archetype == runtime::ChunkArchetype::SubterraneanSettlement) {
-                                continue;
-                            }
-                            const auto m0 = st_premesh.build_chunk_mesh(cand.x, cand.y, cand.z, 0u);
-                            if (m0.stalactite_drip_tips > 0 || m0.calcite_column_support_mm > 0) {
-                                target_c = cand;
-                                found_speleo_chunk = true;
-                            }
-                        }
-                    }
-                    CHECK_MSG(found_speleo_chunk, "2.18 test expected at least one non-dungeon speleothem chunk");
+                    // Fixed non-dungeon, non-settlement chunk that genuinely emits speleothem drips/columns
+                    constexpr ChunkCoord3D target_c{-1, -1, -2};
+                    const auto pl_sp218 = st_premesh.ensure_plan(target_c.x, target_c.y, target_c.z);
+                    const auto m0_sp218 = st_premesh.build_chunk_mesh(target_c.x, target_c.y, target_c.z, 0u);
+                    CHECK_MSG(pl_sp218 && pl_sp218->archetype != runtime::ChunkArchetype::AncientDungeon &&
+                                  pl_sp218->archetype != runtime::ChunkArchetype::SubterraneanSettlement &&
+                                  (m0_sp218.stalactite_drip_tips > 0 || m0_sp218.calcite_column_support_mm > 0),
+                              "2.18 test expected fixed chunk {-1,-1,-2} to emit speleothem drips/columns");
                     // Populate LOD0 mesh cache ONLY in st_premesh (via synchronous update_player), leave st_nomesh
                     // unmeshed
                     float px = 16.384f, py = 12.0f, pz = 16.384f;
@@ -3476,26 +3425,18 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 runtime::InfiniteWorldStreamer st_cb(seed, 1u, 16u, 320u);
                 float blx = 16.384f, bly = 12.4f, blz = 16.384f;
                 runtime::WorldInteractiveEntity lurker{};
-                ChunkCoord3D c_pred{1, 0, 0};
+                constexpr ChunkCoord3D c_pred{-1, 0, 0};
+                st_cb.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+                st_cb.flush_streaming();
                 bool found_lurker = false;
-                for (int r = 0; r <= 6 && !found_lurker; ++r) {
-                    for (std::int64_t dz = -r; dz <= r && !found_lurker; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r && !found_lurker; ++dx) {
-                            st_cb.teleport_to_chunk(dx, 0, dz, blx, bly, blz, false);
-                            st_cb.flush_streaming();
-                            for (const auto& e : st_cb.snapshot_entities()) {
-                                if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                                    e.kind == runtime::InteractiveKind::HostilePredator) {
-                                    c_pred = e.home_chunk;
-                                    lurker = e;
-                                    found_lurker = true;
-                                    break;
-                                }
-                            }
-                        }
+                for (const auto& e : st_cb.snapshot_entities()) {
+                    if (e.active && e.home_chunk == c_pred && e.kind == runtime::InteractiveKind::HostilePredator) {
+                        lurker = e;
+                        found_lurker = true;
+                        break;
                     }
                 }
-                CHECK_MSG(found_lurker, "3.28C: Expected Abyssal Rock-Lurker spider in causal scan");
+                CHECK_MSG(found_lurker, "3.28C: Expected Abyssal Rock-Lurker spider in fixed chunk {-1,0,0}");
                 st_cb.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
                 st_cb.flush_streaming();
                 if (found_lurker) {
@@ -3572,28 +3513,21 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                                   ")! queued_hit=" + std::to_string(queued_followup_hit ? 1 : 0));
                 }
 
-                // Cave Fauna (Troglomorphic Cave Cricket) found causally
+                // Cave Fauna (Troglomorphic Cave Cricket) in fixed chunk
                 runtime::WorldInteractiveEntity fauna{};
                 bool found_fauna = false;
-                ChunkCoord3D c_fauna{0, 0, 0};
-                for (int r = 0; r <= 5 && !found_fauna; ++r) {
-                    for (std::int64_t dz = -r; dz <= r && !found_fauna; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r && !found_fauna; ++dx) {
-                            st_cb.teleport_to_chunk(dx, 0, dz, blx, bly, blz, false);
-                            st_cb.flush_streaming();
-                            for (const auto& e : st_cb.snapshot_entities()) {
-                                if (e.active && e.home_chunk == ChunkCoord3D{dx, 0, dz} &&
-                                    e.kind == runtime::InteractiveKind::FaunaCreature && e.subtype == 3u) {
-                                    fauna = e;
-                                    c_fauna = e.home_chunk;
-                                    found_fauna = true;
-                                    break;
-                                }
-                            }
-                        }
+                constexpr ChunkCoord3D c_fauna{0, 0, 0};
+                st_cb.teleport_to_chunk(c_fauna.x, c_fauna.y, c_fauna.z, blx, bly, blz, false);
+                st_cb.flush_streaming();
+                for (const auto& e : st_cb.snapshot_entities()) {
+                    if (e.active && e.home_chunk == c_fauna && e.kind == runtime::InteractiveKind::FaunaCreature &&
+                        e.subtype == 3u) {
+                        fauna = e;
+                        found_fauna = true;
+                        break;
                     }
                 }
-                CHECK_MSG(found_fauna, "3.28C: Expected Troglomorphic Cave Cricket in causal scan");
+                CHECK_MSG(found_fauna, "3.28C: Expected Troglomorphic Cave Cricket in fixed chunk {0,0,0}");
                 st_cb.teleport_to_chunk(c_fauna.x, c_fauna.y, c_fauna.z, blx, bly, blz, false);
                 st_cb.flush_streaming();
                 if (found_fauna) {
@@ -4905,31 +4839,30 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
 
+            constexpr std::array<ChunkCoord3D, 9> kFixedArchetypeChunks = {{
+                {0, -1, 0},
+                {0, -1, 1},
+                {-1, 0, 0},
+                {0, -3, 1},
+                {-1, 0, -1},
+                {0, -12, 0},
+                {0, 0, 0},
+                {0, -26, 0},
+                {0, -3, 0},
+            }};
             std::uint16_t arch_mask = 0u;
-            ChunkCoord3D speleo_c{0, 0, 0};
-            ChunkCoord3D talus_c{0, 0, 0};
-            bool found_speleo = false;
-            bool found_talus = false;
-            const std::array<std::int64_t, 5> scan_ys = {0, -1, -3, -12, -26};
-            for (int r = 0; r <= 8 && (arch_mask != 0x1FFu || !found_speleo || !found_talus); ++r) {
-                for (const std::int64_t cy : scan_ys) {
-                    for (std::int64_t dz = -r; dz <= r; ++dz) {
-                        for (std::int64_t dx = -r; dx <= r; ++dx) {
-                            const auto pl = streamer.ensure_plan(dx, cy, dz);
-                            if (!pl) continue;
-                            arch_mask |= static_cast<std::uint16_t>(1u << static_cast<std::uint8_t>(pl->archetype));
-                            if (!found_speleo && !pl->solid_speleothems.empty()) {
-                                speleo_c = pl->coord;
-                                found_speleo = true;
-                            }
-                            if (!found_talus && pl->geological_talus_count > 0u) {
-                                talus_c = pl->coord;
-                                found_talus = true;
-                            }
-                        }
-                    }
-                }
+            for (std::size_t ai = 0u; ai < kFixedArchetypeChunks.size(); ++ai) {
+                const auto& ac = kFixedArchetypeChunks[ai];
+                const auto pl = streamer.ensure_plan(ac.x, ac.y, ac.z);
+                CHECK(pl && static_cast<std::size_t>(pl->archetype) == ai);
+                if (pl) arch_mask |= static_cast<std::uint16_t>(1u << static_cast<std::uint8_t>(pl->archetype));
             }
+            constexpr ChunkCoord3D speleo_c{0, 0, 0};
+            constexpr ChunkCoord3D talus_c{0, -12, 0};
+            const auto spl0 = streamer.ensure_plan(speleo_c.x, speleo_c.y, speleo_c.z);
+            const auto tpl0 = streamer.ensure_plan(talus_c.x, talus_c.y, talus_c.z);
+            const bool found_speleo = (spl0 && !spl0->solid_speleothems.empty());
+            const bool found_talus = (tpl0 && tpl0->geological_talus_count > 0u);
             CHECK_MSG(arch_mask == 0x1FFu,
                       "7.4-R7: Expected all 9 causal ChunkArchetypes, mask=" + std::to_string(arch_mask));
             CHECK_MSG(found_speleo, "7.4-R9: Expected causal chunk with solid_speleothems");
