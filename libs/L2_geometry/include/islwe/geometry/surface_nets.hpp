@@ -12,7 +12,7 @@
 
 namespace islwe::geometry {
 
-inline constexpr std::int64_t kHeroLodCellMm = 256LL; // Near-field architecture / speleothem HeroLOD (§7.2 #1)
+inline constexpr std::int64_t kHeroLodCellMm = kHeroContourCellMm; // Near-field HeroLOD (§3.5, §7.2 #1)
 
 struct CanonicalEdgeKey {
     Vec3Mm lower_endpoint_mm{};

@@ -19,8 +19,6 @@ namespace islwe::render {
 // Right-handed Vulkan [0, 1] Y-flipped Perspective Matrix & LookAt (§14.1)
 [[nodiscard]] std::array<float, 16> make_vulkan_perspective(float fov_y_rad, float aspect, float zn = 0.10f,
                                                             float zf = 256.0f) noexcept;
-[[nodiscard]] std::array<float, 16> make_look_at(float ex, float ey, float ez, float cx, float cy, float cz, float ux,
-                                                 float uy, float uz) noexcept;
 [[nodiscard]] std::array<float, 16> mul_mat4(const std::array<float, 16>& a, const std::array<float, 16>& b) noexcept;
 [[nodiscard]] std::array<float, 16> make_cubemap_face_vp(int face_index, float lx, float ly, float lz, float zn,
                                                          float zf) noexcept;

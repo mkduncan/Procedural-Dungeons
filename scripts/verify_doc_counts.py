@@ -7,6 +7,7 @@ import argparse
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -541,6 +542,28 @@ def verify_banned_phrases(repo_root: Path) -> list[str]:
     return errors
 
 
+def verify_lockfile_disclosures(repo_root: Path) -> list[str]:
+    """Verify every active Ring-1 [[dependency]] in third_party.lock.toml is disclosed in README/CONTRIBUTING/CHANGELOG (§1.4)."""
+    lock_path = repo_root / "third_party" / "third_party.lock.toml"
+    if not lock_path.is_file():
+        return ["third_party/third_party.lock.toml is missing"]
+    data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    deps = data.get("dependency", [])
+    errors: list[str] = []
+    for doc_name in ("README.md", "CONTRIBUTING.md", "CHANGELOG.md"):
+        doc_path = repo_root / doc_name
+        if not doc_path.is_file():
+            errors.append(f"{doc_name} is missing (required for §1.4 Ring-1 disclosure)")
+            continue
+        text_low = doc_path.read_text(encoding="utf-8").lower()
+        for dep in deps:
+            name = str(dep.get("name", ""))
+            ver = str(dep.get("upstream_version", ""))
+            if name.lower() not in text_low or (ver and ver.lower() not in text_low):
+                errors.append(f"{doc_name} must disclose vendored Ring-1 dependency '{name}' version '{ver}' (§1.4)")
+    return errors
+
+
 def verify_version_sync(repo_root: Path) -> list[str]:
     errors: list[str] = []
     cmake = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -586,6 +609,7 @@ def main() -> int:
     errors.extend(verify_banned_phrases(repo_root))
     errors.extend(verify_conformance_rollup(repo_root))
     errors.extend(verify_conformance_part_files(repo_root))
+    errors.extend(verify_lockfile_disclosures(repo_root))
     if not args.skip_version_check:
         errors.extend(verify_version_sync(repo_root))
 

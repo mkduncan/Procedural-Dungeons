@@ -849,6 +849,12 @@ void gate_1_crypto_math_config() {
             const auto a1 = hardware_tier_budget(HardwareTier::A1);
             const auto a2 = hardware_tier_budget(HardwareTier::A2);
             const auto a3 = hardware_tier_budget(HardwareTier::A3);
+            static_assert(static_cast<std::uint8_t>(MaturityStage::SpecificationClosed) <
+                          static_cast<std::uint8_t>(MaturityStage::ImplementationComplete));
+            static_assert(static_cast<std::uint8_t>(MaturityStage::ImplementationComplete) <
+                          static_cast<std::uint8_t>(MaturityStage::ConformancePassing));
+            static_assert(static_cast<std::uint8_t>(MaturityStage::ConformancePassing) <
+                          static_cast<std::uint8_t>(MaturityStage::CommercialAccepted));
             const auto a4 = hardware_tier_budget(HardwareTier::A4);
             CHECK(a0.output_width == 1280u && a0.output_height == 720u && a0.min_scale_q8 == 172u &&
                   a0.max_scale_q8 == 256u && a0.target_hz == 30u && a0.target_frame_us == 33333u &&
@@ -1194,6 +1200,72 @@ void gate_1_crypto_math_config() {
                 CHECK(va != vb);
                 CHECK(fa != fb);
                 CHECK(wa.cell_hash != wb.cell_hash || wa.f1_q16 != wb.f1_q16);
+
+                // 3.6-R5: Independent 27-neighbor [-1,+1]^3 Worley oracle verifying [8192, 57344] jitter,
+                // isqrt64(best1_sq), positive f2_minus_f1_q16, cell_hash == h[3], and strict neighbor-cell win.
+                const std::int64_t w_cell = 65'536LL;
+                const PhiloxKey w_pk = derive_philox_stream(wk_a, "ISLWE/NOISE", {}, 29ull).key;
+                bool saw_neighbor_win = false;
+                bool saw_pos_f2_minus_f1 = false;
+                bool oracle_all_ok = true;
+                for (const Vec3Mm wp :
+                     {Vec3Mm{1'000, 2'000, 3'000}, Vec3Mm{64'000, 1'000, 64'000}, Vec3Mm{-1'000, -1'000, -1'000},
+                      Vec3Mm{32'768, 32'768, 32'768}, Vec3Mm{65'535, 65'535, 65'535}, Vec3Mm{0, 0, 0}}) {
+                    const std::int64_t cx = floor_div(wp.x, w_cell);
+                    const std::int64_t cy = floor_div(wp.y, w_cell);
+                    const std::int64_t cz = floor_div(wp.z, w_cell);
+                    const std::int64_t fx = floor_mod(wp.x, w_cell);
+                    const std::int64_t fy = floor_mod(wp.y, w_cell);
+                    const std::int64_t fz = floor_mod(wp.z, w_cell);
+                    std::uint64_t b1 = ~0ull;
+                    std::uint64_t b2 = ~0ull;
+                    std::uint32_t bh = 0u;
+                    int win_dx = 0, win_dy = 0, win_dz = 0;
+                    for (int dz = -1; dz <= 1; ++dz) {
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                const auto h = math::detail::noise_lattice_hash(w_pk, cx + dx, cy + dy, cz + dz);
+                                const std::int64_t jx =
+                                    8192LL + static_cast<std::int64_t>((h[0] >> 16) * 49152ull / 65536ull);
+                                const std::int64_t jy =
+                                    8192LL + static_cast<std::int64_t>((h[1] >> 16) * 49152ull / 65536ull);
+                                const std::int64_t jz =
+                                    8192LL + static_cast<std::int64_t>((h[2] >> 16) * 49152ull / 65536ull);
+                                if (jx < 8192LL || jx > 57344LL || jy < 8192LL || jy > 57344LL || jz < 8192LL ||
+                                    jz > 57344LL) {
+                                    oracle_all_ok = false;
+                                }
+                                const std::int64_t ddx = static_cast<std::int64_t>(dx) * 65536LL + jx - fx;
+                                const std::int64_t ddy = static_cast<std::int64_t>(dy) * 65536LL + jy - fy;
+                                const std::int64_t ddz = static_cast<std::int64_t>(dz) * 65536LL + jz - fz;
+                                const std::uint64_t dsq = static_cast<std::uint64_t>(ddx * ddx) +
+                                                          static_cast<std::uint64_t>(ddy * ddy) +
+                                                          static_cast<std::uint64_t>(ddz * ddz);
+                                if (dsq < b1) {
+                                    b2 = b1;
+                                    b1 = dsq;
+                                    bh = h[3];
+                                    win_dx = dx;
+                                    win_dy = dy;
+                                    win_dz = dz;
+                                } else if (dsq < b2) {
+                                    b2 = dsq;
+                                }
+                            }
+                        }
+                    }
+                    const std::int64_t ef1 = static_cast<std::int64_t>(isqrt64(b1));
+                    const std::int64_t ef2 = static_cast<std::int64_t>(isqrt64(b2));
+                    const auto got = math::worley3_q16(wk_a, 29u, wp, w_cell);
+                    if (got.f1_q16 != ef1 || got.f2_minus_f1_q16 != (ef2 - ef1) || got.cell_hash != bh) {
+                        oracle_all_ok = false;
+                    }
+                    if (win_dx != 0 || win_dy != 0 || win_dz != 0) saw_neighbor_win = true;
+                    if (got.f2_minus_f1_q16 > 0LL) saw_pos_f2_minus_f1 = true;
+                }
+                CHECK_MSG(oracle_all_ok, "3.6-R5: worley3_q16 diverged from 27-neighbor oracle");
+                CHECK_MSG(saw_neighbor_win, "3.6-R5: expected at least one probe to pick a strict neighbor cell");
+                CHECK_MSG(saw_pos_f2_minus_f1, "3.6-R5: expected positive f2_minus_f1_q16");
             }
 
             // §3.6.2 Strict ParserLimits, malformed UTF-8 / unpaired surrogates, '/' non-escaping, strict TOML

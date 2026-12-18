@@ -88,7 +88,9 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     const ChunkCoord3D self_c{cx, cy, cz};
     const Vec3Mm origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
 
-    const std::int64_t delta_mm = (lod == 0u) ? 1024LL : ((lod == 1u) ? 2048LL : 4096LL);
+    const std::int64_t delta_mm = (lod == 0u) ? static_cast<std::int64_t>(kContourCellMm)
+                                              : ((lod == 1u) ? (static_cast<std::int64_t>(kContourCellMm) * 2LL)
+                                                             : (static_cast<std::int64_t>(kContourCellMm) * 4LL));
     const std::int64_t halo_mm = delta_mm * 3LL;
     const AabbMm domain_mm{Vec3Mm{origin_mm.x - halo_mm, origin_mm.y - halo_mm, origin_mm.z - halo_mm},
                            Vec3Mm{origin_mm.x + kChunkExtentMm + halo_mm, origin_mm.y + kChunkExtentMm + halo_mm,
@@ -2518,7 +2520,9 @@ Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh) {
 geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkCoord3D chunk, std::uint8_t lod,
                                                                           geometry::SurfaceExtractionStats* stats_out) {
     const Vec3Mm origin_mm{chunk.x * kChunkExtentMm, chunk.y * kChunkExtentMm, chunk.z * kChunkExtentMm};
-    const std::int64_t delta_mm = (lod == 0u) ? 1024LL : ((lod == 1u) ? 2048LL : 4096LL);
+    const std::int64_t delta_mm = (lod == 0u) ? static_cast<std::int64_t>(kContourCellMm)
+                                              : ((lod == 1u) ? (static_cast<std::int64_t>(kContourCellMm) * 2LL)
+                                                             : (static_cast<std::int64_t>(kContourCellMm) * 4LL));
     const std::int64_t halo_mm = delta_mm * 3LL;
     const AabbMm domain_mm{Vec3Mm{origin_mm.x - halo_mm, origin_mm.y - halo_mm, origin_mm.z - halo_mm},
                            Vec3Mm{origin_mm.x + kChunkExtentMm + halo_mm, origin_mm.y + kChunkExtentMm + halo_mm,
