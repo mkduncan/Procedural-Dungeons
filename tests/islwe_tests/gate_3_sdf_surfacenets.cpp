@@ -80,21 +80,6 @@ void gate_3_sdf_surfacenets_portal_lattice() {
     const Seed128 seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
     runtime::InfiniteWorldStreamer streamer(seed, 0u);
 
-    auto find_causal_chunk = [](runtime::InfiniteWorldStreamer& st, auto&& pred, int max_r = 8) -> ChunkCoord3D {
-        for (int r = 0; r <= max_r; ++r) {
-            for (std::int64_t dy = -std::min(r, 4); dy <= std::min(r, 2); ++dy) {
-                for (std::int64_t dz = -r; dz <= r; ++dz) {
-                    for (std::int64_t dx = -r; dx <= r; ++dx) {
-                        if (std::max({std::llabs(dx), std::llabs(dy), std::llabs(dz)}) != r) continue;
-                        const ChunkCoord3D c{dx, dy, dz};
-                        const auto p = st.ensure_plan(c.x, c.y, c.z);
-                        if (p && pred(*p)) return c;
-                    }
-                }
-            }
-        }
-        return ChunkCoord3D{0, 0, 0};
-    };
     constexpr ChunkCoord3D c_dng0{0, -1, 1};
     constexpr ChunkCoord3D c_mine0{-2, -1, 1};
     constexpr ChunkCoord3D c_flood0{-1, -2, 0};
@@ -822,7 +807,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             }
 
             // C. Concealed SecretHollowVault (< 1.8m acoustic hollow-wall probe + live excavation breach)
-            const ChunkCoord3D c_sv = find_causal_chunk(live_stream, [](const auto& p) { return p.has_secret_vault; });
+            // Fixed chunk (pre-PR #29 was {0,0,0} before causal archetype placement; see 3.2.1 PR #58).
+            constexpr ChunkCoord3D c_sv{0, -1, 1};
             live_stream.teleport_to_chunk(c_sv.x, c_sv.y, c_sv.z, px, py, pz, false);
             live_stream.flush_streaming();
             const auto p_sv = live_stream.ensure_plan(c_sv.x, c_sv.y, c_sv.z);
@@ -997,15 +983,14 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             // D. Operable Counterweight Hoist Cage Lift in causal DelverMine vertical shaft (§10.3)
             {
                 runtime::InfiniteWorldStreamer h_stream(seed, 1u, 16u, 320u);
-                const ChunkCoord3D c_hoist = find_causal_chunk(h_stream, [](const auto& p) {
-                    return p.archetype == runtime::ChunkArchetype::DelverMine && p.portal_down &&
-                           (!p.has_mine_plan || p.mine_plan_v3.base.has_counterweight_hoist);
-                });
+                // Fixed chunk (pre-PR #29 was {2,0,3} before causal archetype placement; see 3.2.1 PR #58).
+                constexpr ChunkCoord3D c_hoist{3, -3, -1};
                 float hx = 16.384f, hy = 12.4f, hz = 16.384f;
                 h_stream.teleport_to_chunk(c_hoist.x, c_hoist.y, c_hoist.z, hx, hy, hz, false);
                 h_stream.flush_streaming();
                 const auto p4 = h_stream.ensure_plan(c_hoist.x, c_hoist.y, c_hoist.z);
-                CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down);
+                CHECK(p4->archetype == runtime::ChunkArchetype::DelverMine && p4->portal_down &&
+                      (!p4->has_mine_plan || p4->mine_plan_v3.base.has_counterweight_hoist));
                 float h_lx = p4->down_shaft_lx + 1.4f;
                 float h_lz = p4->down_shaft_lz;
                 float h_ly = p4->floor_ly + 1.10f;
@@ -1117,11 +1102,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 const float mid_wy = m_stream.effective_chunk_water_ly(*pgrotto);
                 CHECK(mid_wy > base_wy + 0.005f && mid_wy < base_wy + 0.40f); // Smooth progressive surge wave.
 
-                // Over-excavate rock floor in causal dry DelverMine until Hoek-Brown SF drops < 1.0 -> collapse &
-                // talus.
-                const ChunkCoord3D c_mine_dry = find_causal_chunk(m_stream, [](const auto& p) {
-                    return p.archetype == runtime::ChunkArchetype::DelverMine && !p.has_water;
-                });
+                // Over-excavate rock floor in fixed dry DelverMine until Hoek-Brown SF drops < 1.0 -> collapse &
+                // talus (pre-PR #30 was c_mine0 {-2,-1,1}, which became wet after Part 5 geology; see 3.2.1 PR #58).
+                constexpr ChunkCoord3D c_mine_dry{-1, 0, 0};
+                const auto pmine_dry = m_stream.ensure_plan(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z);
+                CHECK_MSG(pmine_dry && pmine_dry->archetype == runtime::ChunkArchetype::DelverMine &&
+                              !pmine_dry->has_water,
+                          "Expected fixed chunk {-1,0,0} to be a dry DelverMine");
                 m_stream.teleport_to_chunk(c_mine_dry.x, c_mine_dry.y, c_mine_dry.z, mx, my, mz, false);
                 m_stream.flush_streaming();
                 bool saw_collapse = false;
@@ -1837,10 +1824,12 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         // Commit E verification: timber shoring updates World::Rho StructuralSpan & footstep_db reflects crouch (-12
         // dB) (AP5-D7, AP5-B17)
         {
-            const ChunkCoord3D c_floor = find_causal_chunk(sync_stream, [](const auto& p) {
-                return p.archetype == runtime::ChunkArchetype::AncientDungeon && !p.portal_down && !p.portal_up;
-            });
+            // Fixed chunk (pre-PR #29 was {0,0,0} before causal archetype placement; see 3.2.1 PR #58).
+            constexpr ChunkCoord3D c_floor{0, -1, 1};
             const auto p_fl_db = sync_stream.ensure_plan(c_floor.x, c_floor.y, c_floor.z);
+            CHECK_MSG(p_fl_db && p_fl_db->archetype == runtime::ChunkArchetype::AncientDungeon &&
+                          !p_fl_db->portal_down && !p_fl_db->portal_up,
+                      "Expected fixed chunk {0,-1,1} to be an AncientDungeon without vertical portals");
             float tlx = p_fl_db->hub_lx, tly = p_fl_db->floor_ly + 1.68f, tlz = p_fl_db->hub_lz;
             sync_stream.teleport_to_chunk(c_floor.x, c_floor.y, c_floor.z, tlx, tly, tlz, false);
             std::int64_t sf_before = 0;
@@ -1871,13 +1860,19 @@ void gate_3_sdf_surfacenets_portal_lattice() {
 
         // 3.25 Commit F Verification (AP3-A2/A7/A8/A10, AP3-B6/B11, AP3-D1..D7, AP3-E10)
         {
-            // AP3-E10: Causal settlement hydraulics hold independently of seed
-            for (std::uint64_t sv : {42ull, 108ull, 99999ull}) {
+            // AP3-E10: Fixed settlement hydraulics chunks per seed (pre-PR #29 was {0,0,1}; see 3.2.1 PR #58)
+            struct SeedSettlementCase {
+                std::uint64_t sv;
+                ChunkCoord3D coord;
+            };
+            constexpr std::array<SeedSettlementCase, 3> kSettlementCases = {{{42ull, ChunkCoord3D{1, -2, -2}},
+                                                                             {108ull, ChunkCoord3D{0, -1, -1}},
+                                                                             {99999ull, ChunkCoord3D{0, 0, 0}}}};
+            for (const auto& [sv, cs] : kSettlementCases) {
                 runtime::InfiniteWorldStreamer ss(seed128_from_u64(sv, sv ^ 0xA5A5ull), 1u, 16u, 320u);
-                const ChunkCoord3D cs = find_causal_chunk(ss, [](const auto& p) {
-                    return p.archetype == runtime::ChunkArchetype::SubterraneanSettlement && p.has_water;
-                });
                 const auto ps = ss.ensure_plan(cs.x, cs.y, cs.z);
+                CHECK_MSG(ps && ps->archetype == runtime::ChunkArchetype::SubterraneanSettlement && ps->has_water,
+                          "Expected fixed SubterraneanSettlement with water on seed " + std::to_string(sv));
                 CHECK_MSG(ps->city_plan_v3.hydraulics.has_inverted_u_siphon &&
                               ps->city_plan_v3.hydraulics.bridge_perpendicular_to_river,
                           "Seed-independent settlement hydraulics failed on seed " + std::to_string(sv));
@@ -3407,12 +3402,13 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             {
                 runtime::InfiniteWorldStreamer st_ceil(seed, 1u, 16u, 320u);
                 float clx = 16.384f, cly = 12.4f, clz = 16.384f;
-                const ChunkCoord3D c_ceil = find_causal_chunk(st_ceil, [](const auto& p) {
-                    return p.archetype == runtime::ChunkArchetype::AncientDungeon && !p.gas_hazard;
-                });
+                // Fixed chunk (pre-PR #29 was {1,0,0} before causal archetype placement; see 3.2.1 PR #58).
+                constexpr ChunkCoord3D c_ceil{0, -1, 1};
                 st_ceil.teleport_to_chunk(c_ceil.x, c_ceil.y, c_ceil.z, clx, cly, clz, false);
                 st_ceil.flush_streaming();
                 const auto pc = st_ceil.ensure_plan(c_ceil.x, c_ceil.y, c_ceil.z);
+                CHECK_MSG(pc && pc->archetype == runtime::ChunkArchetype::AncientDungeon && !pc->gas_hazard,
+                          "Expected fixed chunk {0,-1,1} to be a gas-free AncientDungeon");
                 // Scan upward from chamber center to find actual solid ceiling height
                 float ceil_y = pc->floor_ly + 3.0f;
                 for (float dy = 1.5f; dy <= 14.0f; dy += 0.15f) {
