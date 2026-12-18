@@ -103,6 +103,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50311461959` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50311461959) | 2026-12-18 14:05:36 | `d4562bc` | `main` (PR #65 merge) | `success` *(11/11 PASS)* | `36,101` | 11,585 | 71 | 58 | 11 |
 | [`50321560351` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50321560351) | 2026-12-18 15:00:57 | `cfe668d` | PR #66 (`fix/3.2.1-parts1-2-build-fp-lock`) | `success` *(11/11 PASS)* | `35,561` | 11,585 | 73 | 58 | 11 |
 | [`50325842285` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50325842285) | 2026-12-18 15:23:14 | `ba0443d` | `main` (PR #66 merge) | `success` *(11/11 PASS)* | `34,865` | 11,585 | 62 | 58 | 10 |
+| [`50330293239` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50330293239) | 2026-12-18 15:46:28 | `f955b82` | PR #67 (`fix/3.2.1-parts1-3-math-camera`) | `success` *(11/11 PASS)* | `52,765` | 11,585 | 62 | 97 | 19 |
+| [`50334586885` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50334586885) | 2026-12-18 16:09:11 | `c309082` | `main` (PR #67 merge) | `success` *(11/11 PASS)* | `51,706` | 11,585 | 87 | 97 | 19 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

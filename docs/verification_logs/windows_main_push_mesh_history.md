@@ -3,9 +3,9 @@
 Every `Windows x64 (MSVC Determinism)` `push`-event workflow run on `main` since `6c11570` (`CI-29`, 2026-12-11), extracted directly from GitHub Actions job logs. Parallel-matrix trials (`WIN-20`, `WIN-20-PR48`) and pull-request runs are excluded from this acceptance table (see [`windows_mesh_budget_history.md`](windows_mesh_budget_history.md) for the full combined PR + `main` log).
 
 - **Acceptance criterion:** `20` consecutive `push` runs on `main` with `chunk_lod0_mesh_us < 85,000 us` (`ok: true`) and median `< 65,000 us`. Budget and measurement (`islwe_bench.exe --runs 3`) are unchanged.
-- **All distinct measured `main` push runs since `6c11570` (`n = 37`):** `min = 33,977 us`, `median = 61,695.0 us`, `max = 95,037 us` (`3` exceeded `85,000 us`: `489f45f` att 1 `95,037`, `06abd2b` `86,952`, `fcbb6f0` `85,766`). Note `d1f6161` (`48905999826` att 1 & 2) failed `--verify-budgets` `commit_barrier_p99_us` before reaching `islwe_bench`.
-- **Post-PR #47 `main` push runs (`74be0e1`..`ba0443d`, `n = 21`):** `min = 33,977 us`, `median = 54,505.0 us`, `max = 85,766 us` (`1` exceeded `85,000 us`: `fcbb6f0` `85,766`).
-- **Current consecutive streak `< 85,000 us` (since `fcbb6f0`):** **`16 / 20`** (`7058097`..`ba0443d`; `min = 33,977 us`, `median = 50,794.0 us`, `max = 72,830 us`). **Acceptance remains open.**
+- **All distinct measured `main` push runs since `6c11570` (`n = 38`):** `min = 33,977 us`, `median = 60,944.5 us`, `max = 95,037 us` (`3` exceeded `85,000 us`: `489f45f` att 1 `95,037`, `06abd2b` `86,952`, `fcbb6f0` `85,766`). Note `d1f6161` (`48905999826` att 1 & 2) failed `--verify-budgets` `commit_barrier_p99_us` before reaching `islwe_bench`.
+- **Post-PR #47 `main` push runs (`74be0e1`..`c309082`, `n = 22`):** `min = 33,977 us`, `median = 53,202.0 us`, `max = 85,766 us` (`1` exceeded `85,000 us`: `fcbb6f0` `85,766`).
+- **Current consecutive streak `< 85,000 us` (since `fcbb6f0`):** **`17 / 20`** (`7058097`..`c309082`; `min = 33,977 us`, `median = 51,706.0 us`, `max = 72,830 us`). **Acceptance remains open.**
 
 | # | Run / Attempt | Created (UTC) | Commit | Job ID | Result | `chunk_lod0_mesh_us` | Verts | `sim1` | `simP` | `aud` | `cb_p99` | Build (s) | Notes |
 |---:|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
@@ -49,6 +49,7 @@ Every `Windows x64 (MSVC Determinism)` `push`-event workflow run on `main` since
 | 37 | [`50298146399` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50298146399/attempts/1) | 2026-12-18 12:46:02 | `8144315` | `155145044966` | `success` | `49,689` | 11,585 | 78 | 130 | 22 | 78 | 200 |  |
 | 38 | [`50311461959` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50311461959/attempts/1) | 2026-12-18 14:05:36 | `d4562bc` | `155190519853` | `success` | `36,101` | 11,585 | 58 | 109 | 11 | 71 | 172 |  |
 | 39 | [`50325842285` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50325842285/attempts/1) | 2026-12-18 15:23:14 | `ba0443d` | `155240379541` | `success` | `34,865` | 11,585 | 58 | 106 | 10 | 62 | 207 |  |
+| 40 | [`50334586885` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50334586885/attempts/1) | 2026-12-18 16:09:11 | `c309082` | `155270926985` | `success` | `51,706` | 11,585 | 97 | 189 | 19 | 87 | 277 |  |
 
 ## Root-Cause Analysis: `fcbb6f0` (`85,766 us`) vs. Neighbors and `WIN-20` (`44,103.5 us`)
 
