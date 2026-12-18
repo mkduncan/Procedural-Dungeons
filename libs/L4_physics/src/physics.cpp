@@ -51,6 +51,7 @@ inline std::int64_t find_floor_y_mm(const PhysicsWorld::SdfMmFn& sdf, std::int64
 
 void PhysicsWorld::move_character(CharacterBody& body, const MoveInput& input, const EnvironmentProbe& env,
                                   const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ms <= 0) return;
     const std::int64_t dt_ticks = static_cast<std::int64_t>(dt_ms) * kTicksPerMillisecond;
     body.mantled_this_step = false;
@@ -644,6 +645,7 @@ void PhysicsWorld::step_rigid_bodies_and_constraints(std::span<RigidBodyMm> bodi
                                                      std::span<XpbdDistanceConstraintMm> constraints,
                                                      const SdfMmFn& sdf_mm_fn, std::int32_t dt_ms,
                                                      Vec3Mm flood_vel_mm_s, std::int64_t water_y_mm) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ms <= 0 || bodies.empty()) return;
 
     // Integrate internally in exact integer micrometres (1 mm = 1,000 um) across 4 substeps

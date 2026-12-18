@@ -68,6 +68,7 @@ void JobSystem::worker_loop() {
             ++active_tasks_;
         }
         try {
+            ScopedDeterministicFp task_fp_guard;
             if (task) task();
         } catch (...) {
             // Unhandled background task exception must never terminate the worker thread or wedge wait_idle()

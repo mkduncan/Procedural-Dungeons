@@ -62,7 +62,7 @@ jobs:
         run: |
           python3 scripts/verify_dependency_lock.py --self-test
           cmake -DISLWE_TEST_LAYERING_NEGATIVE=ON -P cmake/VerifyLayering.cmake
-          python3 scripts/check_hygiene_and_determinism.py
+          python3 scripts/check_hygiene_and_determinism.py --self-test
           python3 scripts/sync_spec.py --check
           python3 scripts/verify_doc_counts.py
 
@@ -232,6 +232,8 @@ jobs:
           if ($bm.maturity_stage -ne "SpecificationClosed" -or $bm.shader_compiler.linked_at_runtime -ne $false) {
             throw "Invalid build_manifest.json metadata"
           }
+          python scripts/check_hygiene_and_determinism.py --check-compile-commands build/determinism/compile_commands.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/verify_golden_hashes.py --build-dir build/determinism
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -483,6 +485,8 @@ jobs:
             "$BIN/$exe" --version
             "$BIN/$exe" --help >/dev/null
           done
+          python3 scripts/check_hygiene_and_determinism.py --check-compile-commands build/determinism/compile_commands.json
+          python3 -c 'import json; b=json.load(open("build/determinism/build_manifest.json")); assert b["maturity_stage"]=="SpecificationClosed" and b["shader_compiler"]["linked_at_runtime"] is False, b'
           python3 scripts/verify_golden_hashes.py --build-dir build/determinism
           D42="$("$BIN/islwe_game/islwe_game" --determinism-check --seed 42 --threads 4)"
           D2026="$("$BIN/islwe_game/islwe_game" --determinism-check --seed 2026 --threads 4)"
@@ -491,6 +495,11 @@ jobs:
           [ "$D42" != "$D2026" ]
 
           "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-gcc.json
+          "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 2 --hardware-tier A0 > budgets-linux-gcc-a0.json || A0_RC=$?
+          cat budgets-linux-gcc-a0.json
+          test "${A0_RC:-0}" -eq 0
+          python3 -c 'import json; d=json.load(open("budgets-linux-gcc-a0.json")); assert d["ok"] and d["hardware_tier"]=="A0" and d["quality_tier"]=="Low", d'
+          if "$BIN/islwe_game/islwe_game" --verify-budgets --runs 1 --frames 1 --hardware-tier A9 >/dev/null 2>&1; then exit 1; fi
           "$BIN/islwe_bench/islwe_bench" --runs 3 --offscreen-render --frames 12 | tee bench-linux-gcc.json
           python3 scripts/generate_bench_table.py --compare-current bench-linux-gcc.json --runner-key linux_gcc --tolerance 3.0
           "$BIN/islwe_game/islwe_game" --smoke
@@ -712,6 +721,8 @@ jobs:
             "$BIN/$exe" --version
             "$BIN/$exe" --help >/dev/null
           done
+          python3 scripts/check_hygiene_and_determinism.py --check-compile-commands build/determinism/compile_commands.json
+          python3 -c 'import json; b=json.load(open("build/determinism/build_manifest.json")); assert b["maturity_stage"]=="SpecificationClosed" and b["shader_compiler"]["linked_at_runtime"] is False, b'
           python3 scripts/verify_golden_hashes.py --build-dir build/determinism
           "$BIN/islwe_game/islwe_game" --determinism-check --seed 42 --threads 4
           "$BIN/islwe_game/islwe_game" --verify-budgets --runs 3 --frames 20 --threads 4 --offscreen-render | tee budgets-linux-clang.json
@@ -1131,6 +1142,8 @@ jobs:
           ctest --preset determinism --output-on-failure
           ./build/determinism/tests/islwe_tests/islwe_tests | tee test_counts_arm64.log
           python3 scripts/verify_doc_counts.py --test-log test_counts_arm64.log
+          python3 scripts/check_hygiene_and_determinism.py --check-compile-commands build/determinism/compile_commands.json
+          python3 -c 'import json; b=json.load(open("build/determinism/build_manifest.json")); assert b["maturity_stage"]=="SpecificationClosed" and b["shader_compiler"]["linked_at_runtime"] is False, b'
           python3 scripts/verify_golden_hashes.py --build-dir build/determinism
 
       - name: Run verified-budget and benchmark probes on Linux ARM64

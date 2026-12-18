@@ -256,6 +256,7 @@ std::int64_t total_hydro_water_mL(const world::World& w) noexcept {
 }
 
 void step_hydrology(world::World& w, std::int32_t dt_ticks, std::vector<tx::FluxReceipt>* out_flux) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
 
     std::vector<tx::FluxReceipt> local_flux;
@@ -830,6 +831,7 @@ std::int64_t total_world_gas_umol(const world::World& w, world::GasSpecies sp) n
 }
 
 void step_spatial_gas_grids(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.gas_grids.empty()) return;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
 
@@ -1130,6 +1132,7 @@ SafetyLampReading sample_spatial_gas_lamp(const world::SpatialGasGrid& grid, flo
 }
 
 void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
     const std::size_t n = w.Hcal.chambers.size();
     struct AmdMark {
@@ -1261,6 +1264,7 @@ std::int32_t sample_advected_scent_q16(const world::World& w, ChunkCoord3D obser
 }
 
 void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobSystem* jobs) {
+    ScopedDeterministicFp fp_guard;
     if (dt_ticks <= 0 || w.Hcal.chambers.empty()) return;
     w.Hcal.barometric_phase_ticks += dt_ticks;
     const std::int64_t dt_ms = std::max<std::int64_t>(1LL, floor_div(dt_ticks, kTicksPerMillisecond));
@@ -1537,6 +1541,7 @@ SafetyLampReading evaluate_safety_lamp(const world::HydroChamberNode& chamber, s
 }
 
 FireStepReport step_fire_and_deflagration(world::World& w, std::int32_t dt_ticks) {
+    ScopedDeterministicFp fp_guard;
     FireStepReport rep{};
     if (dt_ticks <= 0) return rep;
 

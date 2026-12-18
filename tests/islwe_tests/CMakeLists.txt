@@ -13,6 +13,7 @@ if(NOT ISLWE_HEADLESS_ONLY)
 endif()
 
 add_library(islwe_upg_c11_abi STATIC upg_backend_c11_test.c)
+target_compile_features(islwe_upg_c11_abi PRIVATE c_std_11)
 set_target_properties(islwe_upg_c11_abi PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
@@ -20,9 +21,32 @@ set_target_properties(islwe_upg_c11_abi PROPERTIES
 )
 target_link_libraries(islwe_upg_c11_abi PRIVATE ISLWE::core)
 if(MSVC)
-    target_compile_options(islwe_upg_c11_abi PRIVATE /W4 /WX /utf-8)
+    if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(islwe_upg_c11_abi PRIVATE /W4 /WX /utf-8 /fp:strict -clang:-ffp-contract=off)
+    else()
+        target_compile_options(islwe_upg_c11_abi PRIVATE /W4 /WX /utf-8 /fp:strict)
+    endif()
+    if(_islwe_sanitize_active)
+        target_compile_options(islwe_upg_c11_abi PRIVATE /fsanitize=address)
+    else()
+        target_compile_options(islwe_upg_c11_abi PRIVATE $<$<CONFIG:Sanitize>:/fsanitize=address>)
+    endif()
 else()
-    target_compile_options(islwe_upg_c11_abi PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(islwe_upg_c11_abi PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Werror
+        -ffp-contract=off -fno-fast-math -fno-associative-math -fno-reciprocal-math
+    )
+    if(_islwe_sanitize_active)
+        target_compile_options(islwe_upg_c11_abi PRIVATE
+            -fsanitize=address,undefined
+            -fno-sanitize-recover=all
+            -fno-omit-frame-pointer
+        )
+    else()
+        target_compile_options(islwe_upg_c11_abi PRIVATE
+            $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all;-fno-omit-frame-pointer>
+        )
+    endif()
 endif()
 
 add_executable(islwe_tests ${ISLWE_TEST_SOURCES})

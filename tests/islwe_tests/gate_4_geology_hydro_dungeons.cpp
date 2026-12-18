@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -6756,6 +6757,91 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                       0u);
             }
         }
+    }
+
+    // 2.1-R3c: PhysicsWorld::move_character, step_rigid_bodies_and_constraints, & step_hydrology
+    // must enforce ScopedDeterministicFp at entry and restore caller FP control state on exit.
+    {
+        const int orig_round = std::fegetround();
+#if defined(_M_X64) || defined(__x86_64__)
+        const unsigned int orig_mxcsr = _mm_getcsr();
+#elif defined(__aarch64__)
+        std::uint64_t orig_fpcr = 0;
+        __asm__ volatile("mrs %0, fpcr" : "=r"(orig_fpcr));
+#endif
+        auto poison_fp = [&]() {
+            (void)std::fesetround(FE_UPWARD);
+#if defined(_M_X64) || defined(__x86_64__)
+            _mm_setcsr(_mm_getcsr() | (1u << 15) | (1u << 6));
+#elif defined(__aarch64__)
+            std::uint64_t cur_fpcr = 0;
+            __asm__ volatile("mrs %0, fpcr" : "=r"(cur_fpcr));
+            cur_fpcr |= (1ull << 24);
+            __asm__ volatile("msr fpcr, %0" ::"r"(cur_fpcr));
+#endif
+        };
+        auto restore_fp = [&]() {
+#if defined(_M_X64) || defined(__x86_64__)
+            _mm_setcsr(orig_mxcsr);
+#elif defined(__aarch64__)
+            __asm__ volatile("msr fpcr, %0" ::"r"(orig_fpcr));
+#endif
+            (void)std::fesetround(orig_round);
+        };
+
+        poison_fp();
+        CHECK(!is_deterministic_fp_env_active());
+
+        physics::CharacterBody fp_body{};
+        fp_body.pos = QuantizedWorldPoint{16'000, 2'000, 16'000};
+        physics::MoveInput fp_inp{};
+        fp_inp.wish_dir_x_q16 = 65536;
+        physics::EnvironmentProbe fp_env{};
+        bool move_sdf_called = false;
+        bool move_fp_ok = true;
+        physics::PhysicsWorld::move_character(
+            fp_body, fp_inp, fp_env,
+            [&](Vec3Mm p) -> std::int64_t {
+                move_sdf_called = true;
+                if (!is_deterministic_fp_env_active()) move_fp_ok = false;
+                return p.y;
+            },
+            16);
+        CHECK_MSG(move_sdf_called && move_fp_ok, "2.1-R3c: move_character did not enforce ScopedDeterministicFp");
+        CHECK(!is_deterministic_fp_env_active() && std::fegetround() == FE_UPWARD);
+
+        std::array<physics::RigidBodyMm, 1> fp_rbs{};
+        fp_rbs[0].id = 1u;
+        fp_rbs[0].pos_mm = Vec3Mm{0, 500, 0};
+        fp_rbs[0].prev_pos_mm = fp_rbs[0].pos_mm;
+        std::array<physics::XpbdDistanceConstraintMm, 0> fp_no_c{};
+        bool rb_sdf_called = false;
+        bool rb_fp_ok = true;
+        physics::PhysicsWorld::step_rigid_bodies_and_constraints(
+            fp_rbs, fp_no_c,
+            [&](Vec3Mm p) -> std::int64_t {
+                rb_sdf_called = true;
+                if (!is_deterministic_fp_env_active()) rb_fp_ok = false;
+                return p.y;
+            },
+            16);
+        CHECK_MSG(rb_sdf_called && rb_fp_ok,
+                  "2.1-R3c: step_rigid_bodies_and_constraints did not enforce ScopedDeterministicFp");
+        CHECK(!is_deterministic_fp_env_active() && std::fegetround() == FE_UPWARD);
+
+        restore_fp();
+        const auto h_rules = config::resolve_rule_stack("default", seed128_from_u64(4201ull, 7ull));
+        CHECK(h_rules.has_value());
+        world::World w_poison = world::World::create(seed128_from_u64(4201ull, 7ull), *h_rules);
+        simulation::run_world_genesis(w_poison, 40u);
+        world::World w_clean = world::World::create(seed128_from_u64(4201ull, 7ull), *h_rules);
+        simulation::run_world_genesis(w_clean, 40u);
+        poison_fp();
+        simulation::step_hydrology(w_poison, kEnvStepTicks20Hz, nullptr);
+        CHECK(!is_deterministic_fp_env_active() && std::fegetround() == FE_UPWARD);
+        restore_fp();
+        simulation::step_hydrology(w_clean, kEnvStepTicks20Hz, nullptr);
+        CHECK(w_poison.compute_authoritative_hash() == w_clean.compute_authoritative_hash());
     }
 }
 

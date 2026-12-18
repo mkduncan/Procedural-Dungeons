@@ -28,17 +28,34 @@ target_compile_definitions(islwe_vendor_zstd PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(islwe_vendor_zstd PRIVATE /w /WX-)
+    if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(islwe_vendor_zstd PRIVATE /fp:strict /utf-8 /w /WX- -clang:-ffp-contract=off)
+    else()
+        target_compile_options(islwe_vendor_zstd PRIVATE /fp:strict /utf-8 /w /WX-)
+    endif()
     if(_islwe_sanitize_active)
         target_compile_options(islwe_vendor_zstd PRIVATE /fsanitize=address)
+    else()
+        target_compile_options(islwe_vendor_zstd PRIVATE $<$<CONFIG:Sanitize>:/fsanitize=address>)
     endif()
 else()
-    target_compile_options(islwe_vendor_zstd PRIVATE -w -Wno-error)
+    target_compile_options(islwe_vendor_zstd PRIVATE
+        -ffp-contract=off
+        -fno-fast-math
+        -fno-associative-math
+        -fno-reciprocal-math
+        -w
+        -Wno-error
+    )
     if(_islwe_sanitize_active)
         target_compile_options(islwe_vendor_zstd PRIVATE
             -fsanitize=address,undefined
             -fno-sanitize-recover=all
             -fno-omit-frame-pointer
+        )
+    else()
+        target_compile_options(islwe_vendor_zstd PRIVATE
+            $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all;-fno-omit-frame-pointer>
         )
     endif()
 endif()
@@ -62,9 +79,15 @@ target_include_directories(islwe_vendor_meshoptimizer
 )
 
 if(MSVC)
-    target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fp:strict /w /WX- /utf-8)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fp:strict /w /WX- /utf-8 -clang:-ffp-contract=off)
+    else()
+        target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fp:strict /w /WX- /utf-8)
+    endif()
     if(_islwe_sanitize_active)
         target_compile_options(islwe_vendor_meshoptimizer PRIVATE /fsanitize=address)
+    else()
+        target_compile_options(islwe_vendor_meshoptimizer PRIVATE $<$<CONFIG:Sanitize>:/fsanitize=address>)
     endif()
 else()
     target_compile_options(islwe_vendor_meshoptimizer PRIVATE
@@ -80,6 +103,10 @@ else()
             -fsanitize=address,undefined
             -fno-sanitize-recover=all
             -fno-omit-frame-pointer
+        )
+    else()
+        target_compile_options(islwe_vendor_meshoptimizer PRIVATE
+            $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all;-fno-omit-frame-pointer>
         )
     endif()
 endif()

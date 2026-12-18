@@ -124,6 +124,9 @@ function(islwe_configure_target target_name)
         if(_islwe_sanitize_active)
             target_compile_options(${target_name} PRIVATE /fsanitize=address)
             target_compile_definitions(${target_name} PRIVATE ISLWE_SANITIZED_BUILD=1)
+        else()
+            target_compile_options(${target_name} PRIVATE $<$<CONFIG:Sanitize>:/fsanitize=address>)
+            target_compile_definitions(${target_name} PRIVATE $<$<CONFIG:Sanitize>:ISLWE_SANITIZED_BUILD=1>)
         endif()
     else()
         target_compile_options(${target_name} PRIVATE
@@ -142,6 +145,14 @@ function(islwe_configure_target target_name)
             target_link_options(${target_name} PRIVATE
                 -fsanitize=address,undefined
                 -fno-sanitize-recover=all
+            )
+        else()
+            target_compile_options(${target_name} PRIVATE
+                $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all;-fno-omit-frame-pointer>
+            )
+            target_compile_definitions(${target_name} PRIVATE $<$<CONFIG:Sanitize>:ISLWE_SANITIZED_BUILD=1>)
+            target_link_options(${target_name} PRIVATE
+                $<$<CONFIG:Sanitize>:-fsanitize=address,undefined;-fno-sanitize-recover=all>
             )
         endif()
     endif()

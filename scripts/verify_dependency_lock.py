@@ -273,7 +273,88 @@ def self_test() -> None:
         if verify_lockfile(root, False, quiet=True) == 0:
             raise AssertionError("Expected verify_lockfile to reject linked_at_runtime = true and banned raylib")
 
-    print(f"OK: BLAKE3 self-test passed (empty={empty_got[:16]}..., 5121B={got_5121[:16]}...) + negative lock tests passed.")
+    # 1.4-R4a: Verify every §1.4 prohibited family (all 10 excluded families) is rejected both as a vendor dir
+    # and as a declared [[dependency]] entry.
+    for banned in ("raylib", "imgui", "icu4c", "entt", "predicates.c", "lz4", "cgal", "ffmpeg", "cuda", "lua"):
+        assert banned in PROHIBITED_LIBS, f"{banned} missing from PROHIBITED_LIBS"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            vdir = root / "third_party" / "vendor" / banned
+            vdir.mkdir(parents=True)
+            lic = vdir / "LICENSE"
+            lic.write_bytes(b"MIT License\n")
+            (root / "third_party" / "THIRD_PARTY_NOTICES.md").write_text("# Notices\nMIT License\n", encoding="utf-8")
+            (root / "third_party" / "third_party.lock.toml").write_text("schema_version = 1\n", encoding="utf-8")
+            if verify_lockfile(root, False, quiet=True) == 0:
+                raise AssertionError(f"Expected verify_lockfile to reject banned vendor dir '{banned}'")
+            tree_h = compute_tree_blake3_hex(vdir)
+            lic_h = hashlib.sha256(lic.read_bytes()).hexdigest()
+            (root / "third_party" / "third_party.lock.toml").write_text(
+                f'schema_version = 1\n[[dependency]]\nname = "{banned}"\nupstream_version = "1.0"\n'
+                f'spdx_license = "MIT"\nupstream_url = "https://example.invalid"\n'
+                f'git_commit_sha1_40 = "{"a" * 40}"\nvendor_subdir = "{banned}"\n'
+                f'vendor_path = "third_party/vendor/{banned}"\nlicense_file = "third_party/vendor/{banned}/LICENSE"\n'
+                f'license_file_sha256 = "{lic_h}"\nsource_tree_blake3_256 = "{tree_h}"\n'
+                f'first_phase = 1\nadapter_owner = "L0"\ncmake_options = []\n',
+                encoding="utf-8",
+            )
+            if verify_lockfile(root, False, quiet=True) == 0:
+                raise AssertionError(f"Expected verify_lockfile to reject banned [[dependency]] '{banned}'")
+
+    # 1.4-R5d: Verbatim license text check (truncated license body must fail even when copyright line is present)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        vdir = root / "third_party" / "vendor" / "zstd"
+        vdir.mkdir(parents=True)
+        lic = vdir / "LICENSE"
+        full_lic = b"BSD License\nCopyright (c) Test\nFull verbatim clause text required.\n"
+        lic.write_bytes(full_lic)
+        tree_h = compute_tree_blake3_hex(vdir)
+        lic_h = hashlib.sha256(full_lic).hexdigest()
+        sha1 = "b" * 40
+        base_lock = (
+            f'schema_version = 1\n[[dependency]]\nname = "zstd"\nupstream_version = "1.0"\n'
+            f'spdx_license = "BSD-3-Clause"\nupstream_url = "https://example.invalid"\n'
+            f'git_commit_sha1_40 = "{sha1}"\nvendor_subdir = "zstd"\n'
+            f'vendor_path = "third_party/vendor/zstd"\nlicense_file = "third_party/vendor/zstd/LICENSE"\n'
+            f'license_file_sha256 = "{lic_h}"\nsource_tree_blake3_256 = "{tree_h}"\n'
+            f'first_phase = 1\nadapter_owner = "L4"\ncmake_options = []\n'
+        )
+        lock = root / "third_party" / "third_party.lock.toml"
+        lock.write_text(base_lock, encoding="utf-8")
+        notices = root / "third_party" / "THIRD_PARTY_NOTICES.md"
+        notices.write_text(f"zstd BSD-3-Clause {sha1} third_party/vendor/zstd/LICENSE\nCopyright (c) Test\n", encoding="utf-8")
+        if verify_lockfile(root, False, quiet=True) == 0:
+            raise AssertionError("Expected verify_lockfile to reject missing verbatim license text in THIRD_PARTY_NOTICES.md")
+        valid_notices = f"zstd BSD-3-Clause {sha1} third_party/vendor/zstd/LICENSE\n" + full_lic.decode("utf-8")
+        notices.write_text(valid_notices, encoding="utf-8")
+        if verify_lockfile(root, False, quiet=True) != 0:
+            raise AssertionError("Expected verify_lockfile to accept verbatim license text in THIRD_PARTY_NOTICES.md")
+
+        # 1.4-R5c: [[data_asset]] positive, mismatched SHA-256, and missing notice checks
+        (root / "third_party" / "data").mkdir(parents=True)
+        asset = root / "third_party" / "data" / "sample.dat"
+        asset.write_bytes(b"islwe-data-asset\n")
+        alic = root / "third_party" / "data" / "LICENSE"
+        alic.write_bytes(b"CC0-1.0\n")
+        asha = compute_path_sha256_hex(asset)
+        da_tpl = (
+            '\n[[data_asset]]\nname = "sample_asset"\ncategory = "lexicon"\n'
+            'spdx_license = "CC0-1.0"\nupstream_url = "https://example.invalid"\n'
+            'upstream_version_or_commit = "1.0"\nrepo_path = "third_party/data/sample.dat"\n'
+            'license_file = "third_party/data/LICENSE"\nsha256 = "{sha}"\n'
+        )
+        lock.write_text(base_lock + da_tpl.format(sha=asha), encoding="utf-8")
+        if verify_lockfile(root, False, quiet=True) == 0:
+            raise AssertionError("Expected verify_lockfile to reject [[data_asset]] missing from THIRD_PARTY_NOTICES.md")
+        notices.write_text(valid_notices + "\nsample_asset\n", encoding="utf-8")
+        if verify_lockfile(root, False, quiet=True) != 0:
+            raise AssertionError("Expected verify_lockfile to accept valid [[data_asset]]")
+        lock.write_text(base_lock + da_tpl.format(sha="0" * 64), encoding="utf-8")
+        if verify_lockfile(root, False, quiet=True) == 0:
+            raise AssertionError("Expected verify_lockfile to reject [[data_asset]] SHA-256 mismatch")
+
+    print(f"OK: BLAKE3 self-test passed (empty={empty_got[:16]}..., 5121B={got_5121[:16]}...) + 10-family banlist, verbatim notice & data_asset tests passed.")
 
 
 def verify_lockfile(repo_root: pathlib.Path, compute_only: bool, quiet: bool = False) -> int:
@@ -369,12 +450,13 @@ def verify_lockfile(repo_root: pathlib.Path, compute_only: bool, quiet: bool = F
                 f"{name}: license_file_blake3_256 mismatch (expected {dep['license_file_blake3_256']}, got {actual_lic_b3})"
             )
         if notices_txt:
+            notices_norm = notices_txt.replace("\r\n", "\n")
             for needle in (name, str(dep["spdx_license"]), str(dep["git_commit_sha1_40"]), str(dep["license_file"])):
-                if needle not in notices_txt:
+                if needle not in notices_norm:
                     errors.append(f"{name}: '{needle}' missing from third_party/THIRD_PARTY_NOTICES.md")
-            lic_lines = [ln.strip() for ln in lic_bytes.decode("utf-8", errors="replace").splitlines() if "copyright" in ln.lower()]
-            if lic_lines and lic_lines[0] not in notices_txt:
-                errors.append(f"{name}: copyright notice line '{lic_lines[0]}' not mirrored in THIRD_PARTY_NOTICES.md")
+            lic_text = lic_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
+            if lic_text and lic_text not in notices_norm:
+                errors.append(f"{name}: verbatim license text from '{dep['license_file']}' not mirrored in THIRD_PARTY_NOTICES.md")
 
     # Scan third_party/vendor/* for undeclared or banned vendor directories (§1.4.1)
     vendor_root = repo_root / "third_party" / "vendor"
