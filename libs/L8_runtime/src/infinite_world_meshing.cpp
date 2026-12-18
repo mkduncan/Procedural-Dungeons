@@ -85,10 +85,6 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
         main_thread_mesh_stalls_.fetch_add(1u, std::memory_order_relaxed);
     }
 
-    init_subject_templates();
-    const std::uint64_t t_start_us = (lod == 0) ? steady_monotonic_us() : 0u;
-    const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
-    const auto& self_plan = nb[13];
     const ChunkCoord3D self_c{cx, cy, cz};
     const Vec3Mm origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
 
@@ -97,6 +93,11 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
     const AabbMm domain_mm{Vec3Mm{origin_mm.x - halo_mm, origin_mm.y - halo_mm, origin_mm.z - halo_mm},
                            Vec3Mm{origin_mm.x + kChunkExtentMm + halo_mm, origin_mm.y + kChunkExtentMm + halo_mm,
                                   origin_mm.z + kChunkExtentMm + halo_mm}};
+
+    init_subject_templates();
+    const std::uint64_t t_start_us = (lod == 0) ? steady_monotonic_us() : 0u;
+    const auto nb = gather_neighbors_3x3x3_for_domain(cx, cy, cz, &domain_mm, true);
+    const auto& self_plan = nb[13];
 
     ChunkEvalAccelerator accel;
     accel.build(world_key_, macro_shift_, nb, domain_mm);
@@ -310,7 +311,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                        origin_mm.z + static_cast<std::int64_t>(k1 - 2) * delta_mm}};
             detail::ChunkEvalAccelerator::CellMasks local_masks{};
             const bool have_scope = c->accel->build_box_masks(box_mm, local_masks);
-            detail::ReliefAxisMemo memo{};
+            detail::ReliefAxisMemo& memo = c->upgrade_memo_;
             const auto stride_y = static_cast<std::size_t>(C);
             const auto stride_z = stride_y * stride_y;
             std::uint32_t evals = 0u;
@@ -361,7 +362,7 @@ ChunkMeshEntry InfiniteWorldStreamer::build_chunk_mesh(std::int64_t cx, std::int
                                   Vec3Mm{p1.x + h_mm, p1.y + h_mm, p1.z + h_mm}};
             detail::ChunkEvalAccelerator::CellMasks local_masks{};
             const bool have_scope = c->accel->build_box_masks(edge_box, local_masks);
-            detail::ReliefAxisMemo memo{};
+            detail::ReliefAxisMemo& memo = c->upgrade_memo_;
             if (!have_scope) {
                 return geometry::bisect_canonical_edge_12_inline<true>(
                     key, delta_mm, d0, d1, [&](Vec3Mm p_mid) noexcept -> float { return c->accel->eval_mm(p_mid); });
@@ -2516,14 +2517,14 @@ Blake3Hash hash_chunk_mesh_entry(const ChunkMeshEntry& mesh) {
 
 geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkCoord3D chunk, std::uint8_t lod,
                                                                           geometry::SurfaceExtractionStats* stats_out) {
-    const auto nb = gather_neighbors_3x3x3(chunk.x, chunk.y, chunk.z);
-    const auto& self_plan = nb[13];
     const Vec3Mm origin_mm{chunk.x * kChunkExtentMm, chunk.y * kChunkExtentMm, chunk.z * kChunkExtentMm};
     const std::int64_t delta_mm = (lod == 0u) ? 1024LL : ((lod == 1u) ? 2048LL : 4096LL);
     const std::int64_t halo_mm = delta_mm * 3LL;
     const AabbMm domain_mm{Vec3Mm{origin_mm.x - halo_mm, origin_mm.y - halo_mm, origin_mm.z - halo_mm},
                            Vec3Mm{origin_mm.x + kChunkExtentMm + halo_mm, origin_mm.y + kChunkExtentMm + halo_mm,
                                   origin_mm.z + kChunkExtentMm + halo_mm}};
+    const auto nb = gather_neighbors_3x3x3_for_domain(chunk.x, chunk.y, chunk.z, &domain_mm, false);
+    const auto& self_plan = nb[13];
     ChunkEvalAccelerator accel;
     accel.build(world_key_, macro_shift_, nb, domain_mm);
 
@@ -2642,8 +2643,6 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_chunk_raw_surface(ChunkC
 geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoord3D chunk, Vec3Mm local_origin_mm,
                                                                         int cells_per_axis,
                                                                         geometry::SurfaceExtractionStats* stats_out) {
-    const auto nb = gather_neighbors_3x3x3(chunk.x, chunk.y, chunk.z);
-    const auto& self_plan = nb[13];
     const Vec3Mm chunk_origin_mm{chunk.x * kChunkExtentMm, chunk.y * kChunkExtentMm, chunk.z * kChunkExtentMm};
     const Vec3Mm region_origin_mm{chunk_origin_mm.x + local_origin_mm.x, chunk_origin_mm.y + local_origin_mm.y,
                                   chunk_origin_mm.z + local_origin_mm.z};
@@ -2653,6 +2652,8 @@ geometry::SurfaceNetMesh InfiniteWorldStreamer::extract_hero_lod_region(ChunkCoo
         Vec3Mm{region_origin_mm.x - halo_mm, region_origin_mm.y - halo_mm, region_origin_mm.z - halo_mm},
         Vec3Mm{region_origin_mm.x + span_mm + halo_mm, region_origin_mm.y + span_mm + halo_mm,
                region_origin_mm.z + span_mm + halo_mm}};
+    const auto nb = gather_neighbors_3x3x3_for_domain(chunk.x, chunk.y, chunk.z, &domain_mm, false);
+    const auto& self_plan = nb[13];
     ChunkEvalAccelerator accel;
     accel.build(world_key_, macro_shift_, nb, domain_mm);
 

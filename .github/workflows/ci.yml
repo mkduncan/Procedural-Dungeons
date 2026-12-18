@@ -250,6 +250,10 @@ jobs:
           if ($budRc -ne 0) { exit $budRc }
           [System.IO.File]::WriteAllText("$PWD\budgets-windows-msvc.json", $budJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
+          $cpuName = ((Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Name)
+          $vctipCnt = @(Get-Process -Name vctip -ErrorAction SilentlyContinue).Count
+          $mspdbsrvCnt = @(Get-Process -Name mspdbsrv -ErrorAction SilentlyContinue).Count
+          Write-Host "PRE_BENCH_HOST runner=$($env:RUNNER_NAME) cpu=$($cpuName.Trim()) vctip=$vctipCnt mspdbsrv=$mspdbsrvCnt"
           $benchJson = & "$bin\islwe_bench\islwe_bench.exe" --runs 3
           $benchRc = $LASTEXITCODE
           Write-Host $benchJson

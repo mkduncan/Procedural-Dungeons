@@ -4,7 +4,7 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 
 - **Pre-optimization baseline runs (`6c11570`..PR #44 `48962470545`):** `33` measured Windows runs (`5` exceeded `85,000 us` budget: min `41,708 us`, median `69,793 us`, max `118,932 us`).
 - **PR #45–#47 Optimization Series (`e4350b4`..`74be0e1`):** `9` CI runs on PRs #45–#47 & `main` (`min = 33,743 us`, `max = 73,090 us` after PR #47).
-- **Parallel-matrix trial runs (`WIN-20` on `74be0e1`, `WIN-20-PR48` on `025901b`):** **Do not count as budget acceptance.** Parallel trials on a single commit do not substitute for `20` consecutive push runs on `main` `< 85,000 us` with median `< 65,000 us`. Acceptance remains **open** after `fcbb6f0` (`49010994049`, `85,766 us`).
+- **Parallel-matrix trial runs (`WIN-20` on `74be0e1`, `WIN-20-PR48` on `025901b`):** **Do not count as budget acceptance.** Parallel trials on a single commit do not substitute for `20` consecutive push runs on `main` `< 85,000 us` with median `< 65,000 us`. Acceptance remains **open** after `fcbb6f0` (`49010994049`, `85,766 us`). See [`windows_main_push_mesh_history.md`](windows_main_push_mesh_history.md) for the dedicated `main`-push-only acceptance table (`6/20` consecutive `< 85,000 us` as of `acd04b2`) and root-cause analysis.
 
 | Run / Attempt | Date (UTC) | Commit | Branch / PR | Result | `chunk_lod0_mesh_us` | Verts | `commit_barrier_p99_us` | `sim_tick_avg_us` | `audio_block_avg_us` |
 |---|---|---|---|---|---:|---:|---:|---:|---:|
@@ -79,6 +79,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`49049357474` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49049357474) | 2026-12-13 | `4ff82ae` | PR #55 (`fix/3.2.1-28-phase4-part7-meshing-streamer-alg06`) | `success` *(Win/TSan OK; Gate 8 regen)* | `62,004` | 11,481 | 68 | 153 | 19 |
 | [`49051662515` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49051662515) | 2026-12-13 01:32:50 | `31cc377` | PR #55 (`fix/3.2.1-28-phase4-part7-meshing-streamer-alg06`) | `success` *(11/11 PASS)* | `47,718` | 11,481 | 74 | 116 | 13 |
 | [`49053793310` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/49053793310) | 2026-12-13 01:57:21 | `418ff1f` | `main` (PR #55 merge) | `success` *(11/11 PASS)* | `61,695` | 11,481 | 57 | 152 | 19 |
+| [`50208194267` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50208194267) | 2026-12-18 02:17:35 | `8fb658b` | PR #56 (`docs/3.2.1-records-reconciliation`) | `success` *(11/11 PASS)* | `61,061` | 11,481 | 52 | 152 | 19 |
+| [`50210946781` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50210946781) | 2026-12-18 02:38:12 | `acd04b2` | `main` (PR #56 merge) | `success` *(11/11 PASS)* | `61,928` | 11,481 | 86 | 158 | 19 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 

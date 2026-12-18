@@ -489,9 +489,109 @@ InfiniteWorldStreamer::ensure_district_network(DistrictCoord3D district,
     return it->second;
 }
 
+namespace {
+
+[[nodiscard]] bool speleo_domain_intersects(const ChunkPlan& plan, const AabbMm* domain_mm) noexcept {
+    if (domain_mm == nullptr) return true;
+    const AabbMm& b = plan.speleothem_bounds_mm;
+    if (b.min.x > b.max.x || b.min.y > b.max.y || b.min.z > b.max.z) return false;
+    if (domain_mm->min.x > domain_mm->max.x || domain_mm->min.y > domain_mm->max.y ||
+        domain_mm->min.z > domain_mm->max.z) {
+        return false;
+    }
+    return b.intersects(*domain_mm);
+}
+
+[[nodiscard]] AabbMm compute_conservative_speleothem_bounds_mm(const ChunkPlan& plan) noexcept {
+    const AabbMm empty{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+    if (plan.archetype == ChunkArchetype::AncientDungeon || plan.archetype == ChunkArchetype::SubterraneanSettlement) {
+        return empty;
+    }
+    const Vec3Mm orig{plan.coord.x * kChunkExtentMm, plan.coord.y * kChunkExtentMm, plan.coord.z * kChunkExtentMm};
+    // Exact outer local bounds of every accepted SpeleothemInstance + r_pad <= 0.85 m under speleo_socket_safe().
+    std::int64_t lx0 = std::int64_t{3'300};
+    std::int64_t ly0 = std::int64_t{2'350};
+    std::int64_t lz0 = std::int64_t{3'300};
+    std::int64_t lx1 = std::int64_t{30'750};
+    std::int64_t ly1 = std::int64_t{30'400};
+    std::int64_t lz1 = std::int64_t{29'750};
+    if (!plan.mega_vault.active) {
+        const auto local_ch = ChunkEvalAccelerator::make_tagged_chamber(&plan, orig, AabbMm{});
+        const double ch_pad = (local_ch.shell_lb_bias + 2.5) / std::max(local_ch.shell_lb_slope, 0.1) + 4.0;
+        double vx0 = local_ch.shell_min_x - ch_pad;
+        double vy0 = local_ch.shell_min_y - ch_pad;
+        double vz0 = local_ch.shell_min_z - ch_pad;
+        double vx1 = local_ch.shell_max_x + ch_pad;
+        double vy1 = local_ch.shell_max_y + ch_pad;
+        double vz1 = local_ch.shell_max_z + ch_pad;
+        auto include_cap = [&](const SdfCapsule3f& c) noexcept {
+            vx0 = std::min(vx0, static_cast<double>(c.bounds.min_x) - 5.0);
+            vy0 = std::min(vy0, static_cast<double>(c.bounds.min_y) - 5.0);
+            vz0 = std::min(vz0, static_cast<double>(c.bounds.min_z) - 5.0);
+            vx1 = std::max(vx1, static_cast<double>(c.bounds.max_x) + 5.0);
+            vy1 = std::max(vy1, static_cast<double>(c.bounds.max_y) + 5.0);
+            vz1 = std::max(vz1, static_cast<double>(c.bounds.max_z) + 5.0);
+        };
+        for (const auto& c : plan.horiz_capsules)
+            include_cap(c);
+        for (const auto& c : plan.spiral_ramps)
+            include_cap(c);
+        for (const auto& c : plan.vertical_shafts)
+            include_cap(c);
+        if (plan.csg_graph && plan.csg_root != geometry::SdfGraph::kInvalidNode) {
+            vx0 = std::min(vx0, static_cast<double>(plan.csg_bounds_mm.min.x) * 0.001 - 5.0);
+            vy0 = std::min(vy0, static_cast<double>(plan.csg_bounds_mm.min.y) * 0.001 - 5.0);
+            vz0 = std::min(vz0, static_cast<double>(plan.csg_bounds_mm.min.z) * 0.001 - 5.0);
+            vx1 = std::max(vx1, static_cast<double>(plan.csg_bounds_mm.max.x) * 0.001 + 5.0);
+            vy1 = std::max(vy1, static_cast<double>(plan.csg_bounds_mm.max.y) * 0.001 + 5.0);
+            vz1 = std::max(vz1, static_cast<double>(plan.csg_bounds_mm.max.z) * 0.001 + 5.0);
+        }
+        lx0 = std::max<std::int64_t>(lx0, math::fast_floor_i64(vx0 * 1000.0));
+        ly0 = std::max<std::int64_t>(ly0, math::fast_floor_i64(vy0 * 1000.0));
+        lz0 = std::max<std::int64_t>(lz0, math::fast_floor_i64(vz0 * 1000.0));
+        lx1 = std::min<std::int64_t>(lx1, math::fast_ceil_i64(vx1 * 1000.0));
+        ly1 = std::min<std::int64_t>(ly1, math::fast_ceil_i64(vy1 * 1000.0));
+        lz1 = std::min<std::int64_t>(lz1, math::fast_ceil_i64(vz1 * 1000.0));
+    }
+    bool have = (lx0 <= lx1 && ly0 <= ly1 && lz0 <= lz1);
+    if (plan.cave.process == generation::speleogenesis::CaveProcess::TalusCollapse) {
+        const std::int64_t ty0 = math::fast_floor_i64((static_cast<double>(plan.floor_ly) - 2.0) * 1000.0);
+        const std::int64_t ty1 = math::fast_ceil_i64(
+            (std::clamp(static_cast<double>(plan.floor_ly) + 1.25, 2.0, static_cast<double>(kChunkM) - 2.0) + 1.8) *
+            1000.0);
+        if (!have) {
+            lx0 = std::int64_t{3'700};
+            ly0 = ty0;
+            lz0 = std::int64_t{3'700};
+            lx1 = std::int64_t{29'100};
+            ly1 = ty1;
+            lz1 = std::int64_t{29'100};
+            have = true;
+        } else {
+            lx0 = std::min<std::int64_t>(lx0, 3'700);
+            ly0 = std::min<std::int64_t>(ly0, ty0);
+            lz0 = std::min<std::int64_t>(lz0, 3'700);
+            lx1 = std::max<std::int64_t>(lx1, 29'100);
+            ly1 = std::max<std::int64_t>(ly1, ty1);
+            lz1 = std::max<std::int64_t>(lz1, 29'100);
+        }
+    }
+    if (!have) return empty;
+    return AabbMm{Vec3Mm{orig.x + lx0, orig.y + ly0, orig.z + lz0}, Vec3Mm{orig.x + lx1, orig.y + ly1, orig.z + lz1}};
+}
+
+} // namespace
+
 std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t cx, std::int64_t cy, std::int64_t cz) {
+    return ensure_plan_impl(cx, cy, cz, nullptr);
+}
+
+std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::int64_t cx, std::int64_t cy,
+                                                                         std::int64_t cz,
+                                                                         const AabbMm* speleo_domain_mm) {
     const ChunkCoord3D key{cx, cy, cz};
     const std::uint64_t cur_frame = frame_counter_.load(std::memory_order_relaxed);
+    std::shared_ptr<ChunkPlan> upgraded;
     {
         std::lock_guard<std::mutex> lk(cache_mtx_);
         if (auto it = plans_.find(key); it != plans_.end()) {
@@ -503,8 +603,29 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
                 pending_spawn_chunks_.insert(key);
             }
-            return it->second;
+            if (it->second->speleothems_ready || !speleo_domain_intersects(*it->second, speleo_domain_mm)) {
+                return it->second;
+            }
+            // Copy under cache_mtx_ so we never race with concurrent last_used_frame/last_access_seq writes.
+            upgraded = std::make_shared<ChunkPlan>(*it->second);
         }
+    }
+    if (upgraded) {
+        populate_plan_speleothems(*upgraded);
+        std::shared_ptr<ChunkPlan> prev_plan;
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        if (macro_shift_ != upgraded->macro_shift) {
+            return upgraded;
+        }
+        auto& slot = plans_[key];
+        if (slot && slot->speleothems_ready) {
+            return slot;
+        }
+        upgraded->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
+        upgraded->last_access_seq = ++plan_access_seq_;
+        prev_plan = std::move(slot);
+        slot = upgraded;
+        return upgraded;
     }
     if (in_async_frame_loop_.load(std::memory_order_relaxed) && !detail::g_in_async_job_dispatch &&
         std::this_thread::get_id() == owner_thread_id_) {
@@ -1723,13 +1844,105 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
         AabbMm{Vec3Mm{-10'500LL, -10'500LL, -10'500LL},
                Vec3Mm{kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL, kChunkExtentMm + 10'500LL}};
 
+    plan->speleothem_bounds_mm = compute_conservative_speleothem_bounds_mm(*plan);
+    const bool has_speleo_env = (plan->speleothem_bounds_mm.min.x <= plan->speleothem_bounds_mm.max.x &&
+                                 plan->speleothem_bounds_mm.min.y <= plan->speleothem_bounds_mm.max.y &&
+                                 plan->speleothem_bounds_mm.min.z <= plan->speleothem_bounds_mm.max.z);
+    if (!has_speleo_env) {
+        plan->speleothems_ready = true;
+    } else if (speleo_domain_intersects(*plan, speleo_domain_mm)) {
+        populate_plan_speleothems(*plan);
+    } else {
+        plan->speleothems_ready = false;
+    }
+
+    if (plan->archetype == ChunkArchetype::AncientDungeon) {
+        plan->lights.push_back(
+            {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f});
+        plan->lights.push_back(
+            {plan->hub_lx + 3.4f, plan->floor_ly + 2.2f, plan->hub_lz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f});
+    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+        plan->lights.push_back(
+            {plan->hub_lx - 6.0f, plan->floor_ly + 2.1f, plan->hub_lz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f});
+        plan->lights.push_back(
+            {plan->hub_lx + 5.8f, plan->floor_ly + 2.0f, plan->hub_lz + 3.8f, 18.0f, 1.00f, 0.48f, 0.18f, 2.45f});
+        plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.6f, plan->hub_lz, 17.0f, 0.98f, 0.78f, 0.46f, 2.05f});
+        plan->lights.push_back(
+            {plan->hub_lx - 6.0f, plan->floor_ly + 2.0f, plan->hub_lz + 5.8f, 15.0f, 0.22f, 0.96f, 0.80f, 1.95f});
+    } else if (plan->archetype == ChunkArchetype::CrystalRift || plan->archetype == ChunkArchetype::SeleniteGeode) {
+        plan->lights.push_back(
+            {plan->hub_lx + 3.0f, plan->floor_ly + 2.4f, plan->hub_lz - 2.5f, 19.0f, 0.30f, 0.80f, 1.00f, 2.5f});
+        plan->lights.push_back(
+            {plan->hub_lx - 3.8f, plan->floor_ly + 2.8f, plan->hub_lz + 2.8f, 16.0f, 0.62f, 0.44f, 1.00f, 2.0f});
+    } else if (plan->archetype == ChunkArchetype::DelverMine) {
+        plan->lights.push_back(
+            {plan->hub_lx, plan->floor_ly + 3.4f, plan->hub_lz - 3.2f, 17.0f, 1.00f, 0.66f, 0.28f, 2.2f});
+        plan->lights.push_back(
+            {plan->hub_lx, plan->floor_ly + 3.4f, plan->hub_lz + 4.0f, 15.0f, 0.96f, 0.62f, 0.26f, 1.8f});
+    } else if (plan->archetype == ChunkArchetype::AbyssalVentChamber) {
+        plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.0f, plan->hub_lz, 19.0f, 1.00f, 0.34f, 0.12f, 2.7f});
+    } else {
+        plan->lights.push_back(
+            {plan->hub_lx + 3.2f, plan->floor_ly + 2.0f, plan->hub_lz + 2.4f, 16.0f, 0.18f, 0.94f, 0.76f, 2.0f});
+    }
+
+    {
+        std::shared_ptr<ChunkPlan> prev_plan;
+        std::vector<std::shared_ptr<ChunkMeshEntry>> evicted_meshes;
+        std::vector<std::shared_ptr<ChunkPlan>> evicted_plans;
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        plan->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
+        plan->last_access_seq = ++plan_access_seq_;
+        auto& slot = plans_[key];
+        if (slot && slot->speleothems_ready && !plan->speleothems_ready) {
+            return slot;
+        }
+        prev_plan = std::move(slot);
+        slot = plan;
+        const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
+                                         std::llabs(key.z - origin_chunk_.z)});
+        if (!spawned_entity_chunks_.count(key) &&
+            (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
+            pending_spawn_chunks_.insert(key);
+        }
+        total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
+        if (!detail::g_in_async_job_dispatch) {
+            const world::streaming::StreamItemKey plan_skey{world::streaming::StreamableKind::ChunkPlan, StableId{},
+                                                            key, 0u};
+            const auto pst = director_.state_of(plan_skey);
+            if (pst != world::streaming::StreamState::Loading && pst != world::streaming::StreamState::ReadyToCommit) {
+                director_.mark_resident(plan_skey, sizeof(ChunkPlan), r <= 1);
+            }
+            evict_lru_locked(&evicted_meshes, &evicted_plans);
+        }
+    }
+    return plan;
+}
+
+void InfiniteWorldStreamer::populate_plan_speleothems(ChunkPlan& plan_ref) const {
+    ChunkPlan* plan = &plan_ref;
+    const ChunkCoord3D key = plan->coord;
+    const std::int64_t cx = key.x;
+    const std::int64_t cy = key.y;
+    const std::int64_t cz = key.z;
+    auto near_shaft_plan = [&](float lx_p, float lz_p, float margin) -> bool {
+        if (plan->portal_down) {
+            const float dx = lx_p - plan->down_shaft_lx, dz = lz_p - plan->down_shaft_lz;
+            if (dx * dx + dz * dz < (plan->down_shaft_r + margin) * (plan->down_shaft_r + margin)) return true;
+        }
+        if (plan->portal_up) {
+            const float dx = lx_p - plan->up_shaft_lx, dz = lz_p - plan->up_shaft_lz;
+            if (dx * dx + dz * dz < (plan->up_shaft_r + margin) * (plan->up_shaft_r + margin)) return true;
+        }
+        return false;
+    };
     // Grounded eight-class speleothems & world SDF union D_world <- min(D_world, D_spel) (§6.3, §7.4 #2)
     if (plan->archetype != ChunkArchetype::AncientDungeon &&
         plan->archetype != ChunkArchetype::SubterraneanSettlement) {
         const Vec3Mm local_origin_mm{cx * kChunkExtentMm, cy * kChunkExtentMm, cz * kChunkExtentMm};
-        const Vec3Mm macro_off_mm{macro_shift_.x * kMacroExtentMm, macro_shift_.y * kMacroExtentMm,
-                                  macro_shift_.z * kMacroExtentMm};
-        const auto local_ch = ChunkEvalAccelerator::make_tagged_chamber(plan.get(), local_origin_mm, AabbMm{});
+        const Vec3Mm macro_off_mm{plan->macro_shift.x * kMacroExtentMm, plan->macro_shift.y * kMacroExtentMm,
+                                  plan->macro_shift.z * kMacroExtentMm};
+        const auto local_ch = ChunkEvalAccelerator::make_tagged_chamber(plan, local_origin_mm, AabbMm{});
         std::vector<ChunkEvalAccelerator::TaggedCapsule> local_hz;
         local_hz.reserve(plan->horiz_capsules.size());
         for (const SdfCapsule3f& cap : plan->horiz_capsules) {
@@ -2057,8 +2270,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 return static_cast<LocalSpeleoSdfCtx*>(ctx)->eval_pt(g_mm);
             }
         };
-        LocalSpeleoSdfCtx sdf_ctx(world_key_, macro_shift_, local_origin_mm, macro_off_mm, local_ch, local_hz,
-                                  local_rmp, local_sh, plan.get());
+        LocalSpeleoSdfCtx sdf_ctx(world_key_, plan->macro_shift, local_origin_mm, macro_off_mm, local_ch, local_hz,
+                                  local_rmp, local_sh, plan);
 
         generation::speleogenesis::SpeleothemGrowthContext gctx{};
         const auto& rock = generation::geology::rock_unit_by_id(plan->geo.rock_id);
@@ -2079,7 +2292,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             (plan->portal_n ? 1 : 0) + (plan->portal_s ? 1 : 0) + (plan->portal_e ? 1 : 0) + (plan->portal_w ? 1 : 0);
         const bool sheltered = (plan->cave.process == generation::speleogenesis::CaveProcess::IceCave) ||
                                portal_cnt <= 2 || plan->is_quiet_transit ||
-                               ((keyed_u24(world_key_, macro_shift_, cx, cy, cz, 731u) & 1u) == 0u);
+                               ((keyed_u24(world_key_, plan->macro_shift, cx, cy, cz, 731u) & 1u) == 0u);
         gctx.draft_speed_mm_s = sheltered ? std::min<std::int32_t>(raw_draft_mm_s, 320) : std::max(raw_draft_mm_s, 220);
         gctx.has_gentle_stream = plan->has_water || plan->hydro.has_river_channel ||
                                  plan->cave.process == generation::speleogenesis::CaveProcess::VadoseKarst ||
@@ -2206,28 +2419,20 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
                 plan->solid_speleothems.resize(12u - kMaxTalus);
             }
             const float fl_m = plan->floor_ly;
+            const MacroCoord ms = plan->macro_shift;
             for (std::size_t ti = 0; ti < kMaxTalus && plan->solid_speleothems.size() < 12u; ++ti) {
-                const float ang =
-                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 810u + static_cast<std::uint32_t>(ti)) * 2.0f *
-                    kPiF;
-                const float rad =
-                    4.2f +
-                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 820u + static_cast<std::uint32_t>(ti)) * 3.4f;
+                const std::uint32_t ti_u = static_cast<std::uint32_t>(ti);
+                const float ang = keyed_unit(world_key_, ms, cx, cy, cz, 810u + ti_u) * 2.0f * kPiF;
+                const float rad = 4.2f + keyed_unit(world_key_, ms, cx, cy, cz, 820u + ti_u) * 3.4f;
                 const float tx = std::clamp(plan->hub_lx + det_cos_f(ang) * rad, 5.5f, kChunkM - 5.5f);
                 const float tz = std::clamp(plan->hub_lz + det_sin_f(ang) * rad, 5.5f, kChunkM - 5.5f);
                 const Vec3Mm anchor_mm{local_origin_mm.x + math::fast_llround_i64(static_cast<double>(tx) * 1000.0),
                                        local_origin_mm.y + math::fast_llround_i64(static_cast<double>(fl_m) * 1000.0),
                                        local_origin_mm.z + math::fast_llround_i64(static_cast<double>(tz) * 1000.0)};
                 if (!speleo_socket_safe(anchor_mm) || near_shaft_plan(tx, tz, 2.0f)) continue;
-                const float ra =
-                    1.15f +
-                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 830u + static_cast<std::uint32_t>(ti)) * 0.40f;
-                const float rb =
-                    0.45f +
-                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 840u + static_cast<std::uint32_t>(ti)) * 0.25f;
-                const float top_h =
-                    0.85f +
-                    keyed_unit(world_key_, macro_shift_, cx, cy, cz, 850u + static_cast<std::uint32_t>(ti)) * 0.40f;
+                const float ra = 1.15f + keyed_unit(world_key_, ms, cx, cy, cz, 830u + ti_u) * 0.40f;
+                const float rb = 0.45f + keyed_unit(world_key_, ms, cx, cy, cz, 840u + ti_u) * 0.25f;
+                const float top_h = 0.85f + keyed_unit(world_key_, ms, cx, cy, cz, 850u + ti_u) * 0.40f;
                 const float r_pad = std::max(ra, rb) + 0.20f;
                 SdfCapsule3f tc{};
                 tc.ax = tx;
@@ -2247,65 +2452,7 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan(std::int64_t
             }
         }
     }
-
-    if (plan->archetype == ChunkArchetype::AncientDungeon) {
-        plan->lights.push_back(
-            {plan->hub_lx - 3.4f, plan->floor_ly + 2.2f, plan->hub_lz - 3.2f, 18.0f, 1.00f, 0.56f, 0.22f, 2.5f});
-        plan->lights.push_back(
-            {plan->hub_lx + 3.4f, plan->floor_ly + 2.2f, plan->hub_lz + 3.2f, 18.0f, 1.00f, 0.52f, 0.20f, 2.3f});
-    } else if (plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-        plan->lights.push_back(
-            {plan->hub_lx - 6.0f, plan->floor_ly + 2.1f, plan->hub_lz - 5.8f, 18.0f, 1.00f, 0.62f, 0.26f, 2.35f});
-        plan->lights.push_back(
-            {plan->hub_lx + 5.8f, plan->floor_ly + 2.0f, plan->hub_lz + 3.8f, 18.0f, 1.00f, 0.48f, 0.18f, 2.45f});
-        plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.6f, plan->hub_lz, 17.0f, 0.98f, 0.78f, 0.46f, 2.05f});
-        plan->lights.push_back(
-            {plan->hub_lx - 6.0f, plan->floor_ly + 2.0f, plan->hub_lz + 5.8f, 15.0f, 0.22f, 0.96f, 0.80f, 1.95f});
-    } else if (plan->archetype == ChunkArchetype::CrystalRift || plan->archetype == ChunkArchetype::SeleniteGeode) {
-        plan->lights.push_back(
-            {plan->hub_lx + 3.0f, plan->floor_ly + 2.4f, plan->hub_lz - 2.5f, 19.0f, 0.30f, 0.80f, 1.00f, 2.5f});
-        plan->lights.push_back(
-            {plan->hub_lx - 3.8f, plan->floor_ly + 2.8f, plan->hub_lz + 2.8f, 16.0f, 0.62f, 0.44f, 1.00f, 2.0f});
-    } else if (plan->archetype == ChunkArchetype::DelverMine) {
-        plan->lights.push_back(
-            {plan->hub_lx, plan->floor_ly + 3.4f, plan->hub_lz - 3.2f, 17.0f, 1.00f, 0.66f, 0.28f, 2.2f});
-        plan->lights.push_back(
-            {plan->hub_lx, plan->floor_ly + 3.4f, plan->hub_lz + 4.0f, 15.0f, 0.96f, 0.62f, 0.26f, 1.8f});
-    } else if (plan->archetype == ChunkArchetype::AbyssalVentChamber) {
-        plan->lights.push_back({plan->hub_lx, plan->floor_ly + 2.0f, plan->hub_lz, 19.0f, 1.00f, 0.34f, 0.12f, 2.7f});
-    } else {
-        plan->lights.push_back(
-            {plan->hub_lx + 3.2f, plan->floor_ly + 2.0f, plan->hub_lz + 2.4f, 16.0f, 0.18f, 0.94f, 0.76f, 2.0f});
-    }
-
-    {
-        std::shared_ptr<ChunkPlan> prev_plan;
-        std::vector<std::shared_ptr<ChunkMeshEntry>> evicted_meshes;
-        std::vector<std::shared_ptr<ChunkPlan>> evicted_plans;
-        std::lock_guard<std::mutex> lk(cache_mtx_);
-        plan->last_used_frame = frame_counter_.load(std::memory_order_relaxed);
-        plan->last_access_seq = ++plan_access_seq_;
-        auto& slot = plans_[key];
-        prev_plan = std::move(slot);
-        slot = plan;
-        const std::int64_t r = std::max({std::llabs(key.x - origin_chunk_.x), std::llabs(key.y - origin_chunk_.y),
-                                         std::llabs(key.z - origin_chunk_.z)});
-        if (!spawned_entity_chunks_.count(key) &&
-            (r <= 2LL || (r <= 4LL && entities_.size() <= 512u && physics_props_.size() <= 384u))) {
-            pending_spawn_chunks_.insert(key);
-        }
-        total_chunks_generated_.fetch_add(1u, std::memory_order_relaxed);
-        if (!detail::g_in_async_job_dispatch) {
-            const world::streaming::StreamItemKey plan_skey{world::streaming::StreamableKind::ChunkPlan, StableId{},
-                                                            key, 0u};
-            const auto pst = director_.state_of(plan_skey);
-            if (pst != world::streaming::StreamState::Loading && pst != world::streaming::StreamState::ReadyToCommit) {
-                director_.mark_resident(plan_skey, sizeof(ChunkPlan), r <= 1);
-            }
-            evict_lru_locked(&evicted_meshes, &evicted_plans);
-        }
-    }
-    return plan;
+    plan->speleothems_ready = true;
 }
 
 void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c) {

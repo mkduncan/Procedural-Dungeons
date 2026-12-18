@@ -410,6 +410,8 @@ struct ChunkPlan {
     std::vector<SdfCapsule3f> spiral_ramps;
     std::vector<SdfCapsule3f> vertical_shafts;
     std::vector<SdfCapsule3f> solid_speleothems;
+    AabbMm speleothem_bounds_mm{Vec3Mm{1, 1, 1}, Vec3Mm{0, 0, 0}};
+    bool speleothems_ready{true};
     std::uint32_t geological_talus_count{0};
     std::vector<generation::speleogenesis::SpeleothemInstance> speleothems;
     std::vector<SolidColliderMm> prop_colliders;
@@ -989,8 +991,15 @@ private:
     void flush_pending_spawns_locked(bool drain_all = false);
     void evict_lru_locked(std::vector<std::shared_ptr<ChunkMeshEntry>>* deferred_meshes = nullptr,
                           std::vector<std::shared_ptr<ChunkPlan>>* deferred_plans = nullptr);
+    std::shared_ptr<const ChunkPlan> ensure_plan_impl(std::int64_t cx, std::int64_t cy, std::int64_t cz,
+                                                      const AabbMm* speleo_domain_mm);
+    void populate_plan_speleothems(ChunkPlan& plan) const;
     std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3(std::int64_t cx, std::int64_t cy,
                                                                             std::int64_t cz);
+    std::array<std::shared_ptr<const ChunkPlan>, 27> gather_neighbors_3x3x3_for_domain(std::int64_t cx, std::int64_t cy,
+                                                                                       std::int64_t cz,
+                                                                                       const AabbMm* speleo_domain_mm,
+                                                                                       bool require_self_speleothems);
     std::uint32_t insert_explored_node(Vec3Mm pos_mm, bool climb_or_swim);
     BeaconStatus recompute_beacon_path(Vec3Mm player_mm);
 
