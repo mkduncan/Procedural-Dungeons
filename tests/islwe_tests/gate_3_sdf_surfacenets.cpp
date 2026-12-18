@@ -5110,6 +5110,11 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             if (d != -16384.0) bg_ok = false;
         }
         CHECK_MSG(bg_ok, "1.2-R4a: empty-plan eval_plans_mm_d must equal -16384.0 mm");
+        const geometry::SdfGraph empty_bg_g;
+        CHECK_MSG(empty_bg_g.evaluate_mm(geometry::SdfGraph::kInvalidNode, Vec3Mm{0, 0, 0}) ==
+                          geometry::kSdfBackgroundSolidMm &&
+                      empty_bg_g.evaluate_mm(0u, Vec3Mm{16'384, -32'768, 16'384}) == geometry::kSdfBackgroundSolidMm,
+                  "1.2-R4a: empty/invalid-root SdfGraph::evaluate_mm must equal kSdfBackgroundSolidMm (-16384 mm)");
     }
 }
 
