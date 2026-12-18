@@ -1,0 +1,99 @@
+name: "Probe PR #64 Grammar Discard (Temporary)"
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: probe-pr64-grammar-discard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate-grammar-discard:
+    name: Targeted Negative Proof (PR #64 grammar_plan & historical edits)
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/3.2.1-grammar-solver-world'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GCC 14, Ninja, CMake, and Python 3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake python3
+
+      - name: Configure and build baseline headless islwe_tests
+        run: |
+          cmake -B build/mut-pr64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DISLWE_HEADLESS_ONLY=ON \
+            -DISLWE_ENABLE_GPU_TESTS=OFF
+          cmake --build build/mut-pr64 --target islwe_tests
+          ./build/mut-pr64/tests/islwe_tests/islwe_tests --gate 4
+
+      - name: Assert Gate 4 fails when grammar_plan or historical world edits are discarded
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys
+
+          MUTATIONS = [
+              (
+                  "pr64-discard-grammar-plan",
+                  "libs/L8_runtime/src/infinite_world_planning.cpp",
+                  "plan->has_grammar_expansion = true;",
+                  "plan->has_grammar_expansion = false;",
+              ),
+              (
+                  "pr64-genesis-null-world",
+                  "libs/L5_simulation/src/living_world.cpp",
+                  "static_cast<std::uint64_t>(i + 2u), &w, hc);",
+                  "static_cast<std::uint64_t>(i + 2u), (i == 0u) ? nullptr : &w, hc);",
+              ),
+              (
+                  "pr64-sync-grammar-null-world",
+                  "libs/L5_simulation/src/living_world.cpp",
+                  "apply_historical_motif_event(gr->nodes[0].motif, *root_def, grammar_hev, gsite.epoch + 1u, &w,",
+                  "apply_historical_motif_event(gr->nodes[0].motif, *root_def, grammar_hev, gsite.epoch + 1u, nullptr,",
+              ),
+          ]
+
+          summary = [
+              "### PR #64 Targeted Negative Proof (`grammar_plan` & historical motif edits)",
+              "",
+              "| Mutation | File | Exit Code | First Failing Line |",
+              "|---|---|---:|---|",
+          ]
+          survived = []
+          for name, rel, old, new in MUTATIONS:
+              p = pathlib.Path(rel)
+              orig = p.read_text(encoding="utf-8")
+              assert orig.count(old) == 1, f"{name}: expected 1 match in {rel}, got {orig.count(old)}"
+              try:
+                  p.write_text(orig.replace(old, new, 1), encoding="utf-8")
+                  subprocess.check_call(["cmake", "--build", "build/mut-pr64", "--target", "islwe_tests"])
+                  res = subprocess.run(
+                      ["./build/mut-pr64/tests/islwe_tests/islwe_tests", "--gate", "4"],
+                      capture_output=True, text=True, check=False,
+                  )
+                  out = (res.stdout + "\n" + res.stderr).splitlines()
+                  first_fail = next((l for l in out if "FAIL" in l or "failures" in l), "(no FAIL line)")
+                  print(f"[{name}] rc={res.returncode} | {first_fail}")
+                  if res.returncode == 0 or "FAIL" not in "\n".join(out):
+                      survived.append(name)
+                      summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (**SURVIVED**) | `{first_fail[:120].replace('|', '/')}` |")
+                  else:
+                      summary.append(f"| `{name}` | `{rel}` | `{res.returncode}` (KILLED) | `{first_fail[:120].replace('|', '/')}` |")
+              finally:
+                  p.write_text(orig, encoding="utf-8")
+
+          sp = os.environ.get("GITHUB_STEP_SUMMARY")
+          if sp:
+              pathlib.Path(sp).write_text("\n".join(summary) + "\n", encoding="utf-8")
+          if survived:
+              print(f"ERROR: mutations survived: {survived}", file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: all {len(MUTATIONS)}/{len(MUTATIONS)} targeted mutations killed by Gate 4.")
+          PY
