@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <memory>
+#define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
 
 namespace islwe::persistence {
@@ -63,6 +64,16 @@ Result<std::vector<std::uint8_t>> zstd_decompress(std::span<const std::uint8_t> 
     if (ZSTD_isError(frame_sz) || frame_sz != stored.size()) {
         return std::unexpected(
             Error{FailureKind::ChecksumMismatch, "zstd_codec", "truncated or trailing-garbage zstd frame"});
+    }
+
+    ZSTD_frameHeader fh{};
+    const std::size_t hdr_rc = ZSTD_getFrameHeader(&fh, stored.data(), stored.size());
+    if (ZSTD_isError(hdr_rc)) {
+        return std::unexpected(Error{FailureKind::ChecksumMismatch, "zstd_codec", "corrupt zstd frame header"});
+    }
+    if (hdr_rc == 0u && fh.frameType == ZSTD_frame && fh.windowSize > (1ull << kZstdMaxWindowLog)) {
+        return std::unexpected(Error{FailureKind::ParserBound, "zstd_codec",
+                                     "zstd frame windowSize exceeds kZstdMaxWindowLog (8 MiB) cap"});
     }
 
     const unsigned long long fcs = ZSTD_getFrameContentSize(stored.data(), stored.size());

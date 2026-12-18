@@ -30,3 +30,18 @@ ISLWE Verification Suite: 462/469 assertions passed across 241 distinct check si
 2. `gate_5:1285` (2 hits, `4.1-R1a`): `kChannelRegistry[1]` (`Gcal`) and `kChannelRegistry[2]` (`Gamma`) were tagged `DeterminismClass::DerivedCache` instead of `DeterminismClass::AuthoritativeSemantic` (contradicting §16.6.1 `ALG-GEO-*` and `ALG-CAVE-*`).
 3. `gate_5:1311`, `gate_5:1312` (`4.1-R1b`): `World::drop_derivable_caches()` unconditionally called `V.chunks.clear()`, wiping compacted `SBK3` bricks (`compaction_count() > 0u`) and altering `World::compute_authoritative_hash()`.
 4. `gate_5:1422` (`4.2-R3b`): `world::StateProposal` carried an unspecified 8th field `payload_bytes` absent from §4.2.1.
+
+## CI-of-Record Targeted Revert Proof (`MUT-04`)
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50341722819 (`ubuntu-24.04`, GCC 14 Release headless, `da44998`, 2026-12-18, attempt 1)
+- Workflow: `.github/workflows/probe-pr68-reverts.yml` (temporary; deleted in PR #69)
+- Baseline: Gate 5 `470/242`
+
+```text
+[pr68-kChannelRegistry-gcal] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1270: got.index == exp.index && got.symbol == exp.symbol && got.member_name == exp.member_name && got.state_class == exp.state_class && got.determinism == exp.determinism
+[pr68-kChannelRegistry-gamma] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1270: got.index == exp.index && got.symbol == exp.symbol && got.member_name == exp.member_name && got.state_class == exp.state_class && got.determinism == exp.determinism
+[pr68-state-proposal-payload-bytes] rc=1 | /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1410:33: error: only 7 names provided for structured binding
+[pr68-drop-derivable-v-clear] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1296: p4_w.V.chunks.size() == 1u && p4_w.V.chunks.contains(ChunkCoord3D{1, 0, 0}) && !p4_w.V.chunks.contains(ChunkCoord3D{2, 0, 0})
+[pr68-flux-both-null-deser] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1129: !bn_dec.has_value() && bn_dec.error().kind == FailureKind::InputValidation
+[pr68-flux-both-null-upgx] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1131: !bn_enc.has_value() && bn_enc.error().kind == FailureKind::InputValidation
+OK: all 6/6 targeted reverts killed.
+```

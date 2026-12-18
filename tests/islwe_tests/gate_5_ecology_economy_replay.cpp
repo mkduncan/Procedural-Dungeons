@@ -1655,6 +1655,35 @@ void gate_5_ecology_economy_epistemic_realization() {
                 CHECK(!bad_upper.has_value() && bad_upper.error().kind == FailureKind::SchemaMismatch);
             }
 
+            // Negative: ReplaySession::from_json_verified bounds & ParserLimits (16.1-R14)
+            {
+                auto check_resigned_bound = [&](const char* field, std::int64_t bad_val) {
+                    auto env = parse_json(json);
+                    CHECK(env.has_value() && env->is_object());
+                    if (env && env->is_object()) {
+                        auto& po = (*env)["payload"];
+                        po[field] = bad_val;
+                        (*env)["session_blake3"] = hex_encode(blake3_hash(po.to_canonical_json()));
+                        const auto r = simulation::ReplaySession::from_json_verified(env->to_canonical_json());
+                        CHECK(!r.has_value() && r.error().kind == FailureKind::ParserBound);
+                    }
+                };
+                check_resigned_bound("history_years", 0LL);
+                check_resigned_bound("history_years", 5001LL);
+                check_resigned_bound("fixed_step_ticks", 119LL);
+                check_resigned_bound("fixed_step_ticks", 1'200'001LL);
+
+                ParserLimits tight_bytes{};
+                tight_bytes.max_json_bytes = 64u;
+                const auto rb = simulation::ReplaySession::from_json_verified(json, tight_bytes);
+                CHECK(!rb.has_value() && rb.error().kind == FailureKind::ParserBound);
+
+                ParserLimits tight_depth{};
+                tight_depth.max_json_depth = 1u;
+                const auto rd = simulation::ReplaySession::from_json_verified(json, tight_depth);
+                CHECK(!rd.has_value() && rd.error().kind == FailureKind::ParserBound);
+            }
+
             // Negative: single-bit tampering in expected_final_hash fails closed
             auto parsed_bad = parsed;
             CHECK(parsed_bad.has_value());

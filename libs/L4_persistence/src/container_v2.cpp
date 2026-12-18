@@ -970,6 +970,7 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     bool have_valid_sb = false;
     std::uint64_t max_seen_seq = 0ull;
     std::optional<Error> first_schema_err;
+    std::optional<Error> first_bound_err;
 
     if (hdr_res) {
         sc.header_ = *hdr_res;
@@ -989,6 +990,8 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
             if (!val) {
                 if (!first_schema_err && val.error().kind == FailureKind::SchemaMismatch) {
                     first_schema_err = val.error();
+                } else if (!first_bound_err && val.error().kind == FailureKind::ParserBound) {
+                    first_bound_err = val.error();
                 }
                 continue;
             }
@@ -1041,6 +1044,8 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
                         }
                     } else if (!first_schema_err && val.error().kind == FailureKind::SchemaMismatch) {
                         first_schema_err = val.error();
+                    } else if (!first_bound_err && val.error().kind == FailureKind::ParserBound) {
+                        first_bound_err = val.error();
                     }
                 }
                 // Never absorb record_sequence from unvalidated tail bytes (prevents UINT64_MAX wrap, 2.22).
@@ -1104,6 +1109,9 @@ Result<SaveContainer> SaveContainer::open_from_bytes(std::span<const std::uint8_
     if (!have_valid_sb) {
         if (first_schema_err) {
             return std::unexpected(*first_schema_err);
+        }
+        if (first_bound_err) {
+            return std::unexpected(*first_bound_err);
         }
         if (seen_ver != 0u && seen_ver != kContainerVersionV2 && seen_ver != kContainerVersionV3) {
             return std::unexpected(
@@ -2461,7 +2469,12 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
         if (step_val < 1u || step_val > 10'000u) {
             return fail("invalid fixed_step_ms");
         }
-        rules->gameplay.fixed_step_ticks = step_val * static_cast<std::uint32_t>(kTicksPerMillisecond);
+        std::int64_t step_ticks = 0LL;
+        if (!v2_ms_to_v3_ticks(static_cast<std::int64_t>(step_val), step_ticks) || step_ticks < 120LL ||
+            step_ticks > 1'200'000LL) {
+            return std::unexpected(Error{FailureKind::Overflow, "container_v2", "V2->V3 fixed_step_ms overflow"});
+        }
+        rules->gameplay.fixed_step_ticks = static_cast<std::uint32_t>(step_ticks);
     }
     rules->gameplay.enable_firedamp_deflagration = (b0 != 0);
     rules->gameplay.enable_silt_out = (b1 != 0);

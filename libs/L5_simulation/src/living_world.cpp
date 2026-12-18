@@ -2985,8 +2985,8 @@ std::string ReplaySession::to_canonical_json_checksummed(Blake3Hash* out_session
     return env.to_canonical_json();
 }
 
-Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_text) {
-    auto parsed = parse_json(json_text);
+Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_text, const ParserLimits& limits) {
+    auto parsed = parse_json(json_text, limits);
     if (!parsed) return std::unexpected(parsed.error());
     if (!parsed->is_object()) {
         return std::unexpected(
@@ -3102,8 +3102,11 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
         std::int64_t step_ms = 50, end_ms = 0;
         if (auto r = read_bounded_int("fixed_step_ms", 50, 1, 10000, step_ms); !r) return std::unexpected(r.error());
         if (auto r = read_bounded_int("end_tick", 0, 0, 86'400'000LL, end_ms); !r) return std::unexpected(r.error());
-        step_v = step_ms * kTicksPerMillisecond;
-        end_v = end_ms * kTicksPerMillisecond;
+        if (!checked_mul_i64(step_ms, kTicksPerMillisecond, &step_v) ||
+            !checked_mul_i64(end_ms, kTicksPerMillisecond, &end_v)) {
+            return std::unexpected(Error{FailureKind::Overflow, "ReplaySession::from_json_verified",
+                                         "V2->V3 replay timestamp multiplication overflow"});
+        }
     }
     if (end_v / step_v > kMaxReplaySteps) {
         return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
@@ -3148,7 +3151,11 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                 return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
                                              "command at_tick out of range"});
             }
-            const std::int64_t cmd_tick = is_v3 ? raw_cmd_tick : (raw_cmd_tick * kTicksPerMillisecond);
+            std::int64_t cmd_tick = raw_cmd_tick;
+            if (!is_v3 && !checked_mul_i64(raw_cmd_tick, kTicksPerMillisecond, &cmd_tick)) {
+                return std::unexpected(Error{FailureKind::Overflow, "ReplaySession::from_json_verified",
+                                             "V2->V3 command at_tick overflow"});
+            }
             rc.at_tick = WorldTime{cmd_tick};
             auto it_ty = co.find("type");
             if (it_ty == co.end() || !it_ty->second.is_string() || it_ty->second.as_string().empty()) {
@@ -3211,7 +3218,11 @@ Result<ReplaySession> ReplaySession::from_json_verified(std::string_view json_te
                 return std::unexpected(Error{FailureKind::ParserBound, "ReplaySession::from_json_verified",
                                              "checkpoint at_tick out of range"});
             }
-            const std::int64_t cp_tick = is_v3 ? raw_cp_tick : (raw_cp_tick * kTicksPerMillisecond);
+            std::int64_t cp_tick = raw_cp_tick;
+            if (!is_v3 && !checked_mul_i64(raw_cp_tick, kTicksPerMillisecond, &cp_tick)) {
+                return std::unexpected(Error{FailureKind::Overflow, "ReplaySession::from_json_verified",
+                                             "V2->V3 checkpoint at_tick overflow"});
+            }
             ReplayCheckpoint cp{};
             cp.at_tick = WorldTime{cp_tick};
             std::copy(hb->begin(), hb->end(), cp.state_hash.begin());
@@ -3251,7 +3262,7 @@ Result<ReplaySession> ReplaySession::load_from_file(const std::filesystem::path&
         return std::unexpected(
             Error{FailureKind::InternalInvariant, "ReplaySession::load_from_file", "failed to read replay file"});
     }
-    return from_json_verified(text);
+    return from_json_verified(text, limits);
 }
 
 ReplayVerificationResult run_verified_replay(const ReplaySession& session) {

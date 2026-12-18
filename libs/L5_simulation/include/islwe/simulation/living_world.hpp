@@ -211,7 +211,8 @@ struct ReplaySession {
     std::vector<ReplayCheckpoint> checkpoints;
 
     [[nodiscard]] std::string to_canonical_json_checksummed(Blake3Hash* out_session_hash = nullptr) const;
-    [[nodiscard]] static Result<ReplaySession> from_json_verified(std::string_view json_text);
+    [[nodiscard]] static Result<ReplaySession> from_json_verified(std::string_view json_text,
+                                                                  const ParserLimits& limits = {});
     [[nodiscard]] bool save_to_file(const std::filesystem::path& path, Blake3Hash* out_session_hash = nullptr) const;
     [[nodiscard]] static Result<ReplaySession> load_from_file(const std::filesystem::path& path);
 };

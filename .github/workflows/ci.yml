@@ -340,6 +340,11 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing replay, got $LASTEXITCODE" }
           & "$bin\islwe_headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\does_not_exist_replay.json" | Out-Null
           if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for missing headless replay, got $LASTEXITCODE" }
+          Set-Content -Path "$env:RUNNER_TEMP\corrupt_replay.json" -Value '{"bad' -NoNewline
+          & "$bin\islwe_game\islwe_game.exe" --replay-file "$env:RUNNER_TEMP\corrupt_replay.json" | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for corrupt replay JSON, got $LASTEXITCODE" }
+          & "$bin\islwe_headless\islwe_headless.exe" replay --file "$env:RUNNER_TEMP\corrupt_replay.json" | Out-Null
+          if ($LASTEXITCODE -ne 2) { throw "Expected exit 2 for corrupt headless replay JSON, got $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
 
       - name: Record fixed-seed simulation (1T & 4T, standard & heavy), geometry, and audio hashes (MSVC)
@@ -534,12 +539,15 @@ jobs:
           "$BIN/islwe_game/islwe_game" --replay-file /tmp/ci_game_gcc.replay.json
 
           # Negative CLI validation checks (must exit 2)
+          printf '{"bad' > /tmp/corrupt_replay.json
           for bad in \
             "$BIN/islwe_headless/islwe_headless genesis --seed abc" \
             "$BIN/islwe_headless/islwe_headless genesis --preset invalid_preset" \
             "$BIN/islwe_game/islwe_game --verify-budgets --quality invalid_tier" \
             "$BIN/islwe_game/islwe_game --replay-file /tmp/does_not_exist_replay.json" \
-            "$BIN/islwe_headless/islwe_headless replay --file /tmp/does_not_exist_replay.json"; do
+            "$BIN/islwe_headless/islwe_headless replay --file /tmp/does_not_exist_replay.json" \
+            "$BIN/islwe_game/islwe_game --replay-file /tmp/corrupt_replay.json" \
+            "$BIN/islwe_headless/islwe_headless replay --file /tmp/corrupt_replay.json"; do
             set +e
             # shellcheck disable=SC2086
             $bad >/dev/null 2>&1

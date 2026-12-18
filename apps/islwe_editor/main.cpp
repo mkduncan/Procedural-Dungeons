@@ -64,8 +64,12 @@ int main(int argc, char** argv) try {
     world::World w{};
     bool loaded_from_file = false;
     if (!world_in_path.empty()) {
-        auto sc = persistence::SaveContainer::open_existing(world_in_path);
+        std::filesystem::path migrated_path;
+        auto sc = persistence::open_or_migrate_world_container(world_in_path, ParserLimits{}, nullptr, &migrated_path);
         if (!sc) return fail_cli("failed to open world: " + sc.error().message);
+        if (!migrated_path.empty() && save_out_arg.empty()) {
+            active_save_path = migrated_path;
+        }
         auto loaded = sc->load_world_snapshot();
         if (!loaded) return fail_cli("failed to load world snapshot: " + loaded.error().message);
         w = std::move(*loaded);
