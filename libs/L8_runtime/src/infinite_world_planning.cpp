@@ -1424,29 +1424,6 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
 
         if (plan->archetype == ChunkArchetype::AncientDungeon ||
             plan->archetype == ChunkArchetype::SubterraneanSettlement) {
-            const std::int64_t ax =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lx - 7.8f) * 1000.0));
-            const std::int64_t ay =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->floor_ly + 1.85f) * 1000.0));
-            const std::int64_t az =
-                static_cast<std::int64_t>(std::llround(static_cast<double>(plan->hub_lz + 7.6f) * 1000.0));
-            const std::array<Vec3Mm, 3> pts = {Vec3Mm{ax, ay, az - 1400LL}, Vec3Mm{ax - 600LL, ay + 150LL, az},
-                                               Vec3Mm{ax, ay, az + 1400LL}};
-            const std::array<std::int32_t, 3> rads = {1300, 1450, 1300};
-            const auto sw = sg->add_sweep(pts, rads, geometry::PassageProfile::AshlarVault, false, 0LL);
-            const auto cupola = sg->add_ellipsoid(Vec3Mm{ax - 300LL, ay + 400LL, az}, Vec3Mm{1650LL, 1450LL, 1550LL});
-            const auto dome = sg->add_sphere(Vec3Mm{ax - 300LL, ay + 400LL, az}, 1550);
-            const auto blended = sg->add_chamfer_min(sw, cupola, 220LL);
-            const auto merged = sg->add_union(blended, dome);
-            const auto ring = sg->add_torus(Vec3Mm{ax - 300LL, ay + 1150LL, az}, 950LL, 260LL);
-            const auto alcove_void = sg->add_smooth_min(merged, ring, 180LL);
-            const auto pilaster = sg->add_hex_prism(Vec3Mm{ax + 950LL, ay + 400LL, az}, 320LL, 1800LL);
-            const auto alcove_carved = sg->add_subtract(alcove_void, pilaster);
-            const auto alcove =
-                sg->add_smooth_max(alcove_carved, sg->add_plane(Vec3Mm{0, math::kOneQ16, 0}, floor_mm), 200LL);
-            unite_node(alcove, AabbMm{Vec3Mm{ax - 3200LL, floor_mm - 2600LL, az - 3600LL},
-                                      Vec3Mm{ax + 3200LL, ay + 3200LL, az + 3600LL}});
-
             // Carve ALL planned DungeonPlan non-secret chambers at their multi-elevation bounds & open edges
             // directly into SdfGraph (§10.2, AP3-D1, AP2-D22), strictly preserving the 0.85 m sealed ashlar wall
             // around SecretHollowVault & spiral ramp floors.
