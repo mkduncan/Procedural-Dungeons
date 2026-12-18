@@ -266,6 +266,16 @@ bool apply_motif_transform(MotifInstance& inst, const MotifDefinition& def, Moti
             std::max<std::uint16_t>(patch.flowstone_sheen_u16, static_cast<std::uint16_t>(inst.overgrowth_u16 / 2u));
 
         const std::uint32_t mask = static_cast<std::uint32_t>(bit);
+        const Vec3Mm chunk_orig{chunk.x * kChunkExtentMm, chunk.y * kChunkExtentMm, chunk.z * kChunkExtentMm};
+        Vec3Mm edit_local_center{16'384LL, 12'000LL, 16'384LL};
+        if (inst.origin_mm.x != 0LL || inst.origin_mm.y != 0LL || inst.origin_mm.z != 0LL) {
+            edit_local_center.x =
+                std::clamp<std::int64_t>(inst.origin_mm.x - chunk_orig.x, 2'048LL, kChunkExtentMm - 2'048LL);
+            edit_local_center.y =
+                std::clamp<std::int64_t>(inst.origin_mm.y - chunk_orig.y, 2'048LL, kChunkExtentMm - 2'048LL);
+            edit_local_center.z =
+                std::clamp<std::int64_t>(inst.origin_mm.z - chunk_orig.z, 2'048LL, kChunkExtentMm - 2'048LL);
+        }
         auto append_edit = [&](geometry::SdfEditKind kind, std::uint16_t mat_id, Vec3Mm half_extents) {
             auto& vec = world->Dcal.sdf_edits[chunk];
             for (const auto& e : vec) {
@@ -273,7 +283,7 @@ bool apply_motif_transform(MotifInstance& inst, const MotifDefinition& def, Moti
             }
             geometry::SdfEditDelta ed{};
             ed.kind = kind;
-            ed.local_center_mm = Vec3Mm{16'384LL, 12'000LL, 16'384LL};
+            ed.local_center_mm = edit_local_center;
             ed.half_extents_mm = half_extents;
             ed.radius_mm = 1'600;
             ed.mat_id = mat_id;

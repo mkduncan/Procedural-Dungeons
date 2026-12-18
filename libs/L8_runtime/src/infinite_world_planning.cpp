@@ -851,10 +851,12 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
         using namespace generation::constructed;
         GrammarSiteContext gsite{};
         gsite.world_key = world_key_;
-        gsite.world_id = derive_stable_id(world_key_, "ISLWE/WORLD", {}, 0u);
+        gsite.world_id =
+            derive_stable_id_v3(world_key_, "ISLWE/WORLD-ID/v3", 1u,
+                                std::span<const std::uint8_t, 16>(master_seed_.data(), master_seed_.size()), 0ull);
         gsite.chunk = ChunkCoord3D{gcx, gcy, gcz};
         gsite.origin_mm =
-            Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 16'000LL, gcz * kChunkExtentMm + 16'384LL};
+            Vec3Mm{gcx * kChunkExtentMm + 16'384LL, gcy * kChunkExtentMm + 22'000LL, gcz * kChunkExtentMm + 16'384LL};
         gsite.culture = plan->has_settlement
                             ? plan->city_plan_v3.culture
                             : (plan->has_dungeon_plan ? plan->dungeon_plan.builder_culture : world::CultureId::Delver);
@@ -899,6 +901,8 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
             (void)apply_historical_motif_event(gr->nodes[0].motif, *root_def, hev, gsite.epoch + 1u, nullptr,
                                                gsite.chunk);
             plan->has_grammar_expansion = true;
+            plan->grammar_historical_event = hev;
+            plan->grammar_historical_epoch = gsite.epoch + 1u;
             plan->constraint_outcome = gr->constraint_report.outcome;
             plan->grammar_plan = std::move(*gr);
         } else if (!gr.has_value()) {
@@ -2473,7 +2477,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     // 3. Gamma & N — Topology Graph + Navigation Cache
     auto find_or_add_node = [&](ChunkCoord3D nc, const ChunkPlan& np) -> std::uint32_t {
         for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Gamma.nodes.size()); ++i) {
-            if (w.Gamma.nodes[i].chunk == nc) return i;
+            if (w.Gamma.nodes[i].chunk == nc && w.Gamma.nodes[i].kind != 3u) return i;
         }
         world::TopologyNode tn{};
         const auto scope = chunk_scope_bytes(nc);
@@ -2533,6 +2537,74 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
             ++w.N.version;
         }
     }
+    // Commit §10.1 / ALG-07 structural grammar nodes & edges into derivable World::Gamma (kind == 3u)
+    if (plan->has_grammar_expansion && !plan->grammar_plan.nodes.empty()) {
+        std::vector<std::uint32_t> gnode_indices;
+        gnode_indices.reserve(plan->grammar_plan.nodes.size());
+        for (const auto& gn : plan->grammar_plan.nodes) {
+            std::uint32_t found_idx = 0xFFFFFFFFu;
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Gamma.nodes.size()); ++i) {
+                if (w.Gamma.nodes[i].id == gn.motif.instance_id) {
+                    found_idx = i;
+                    break;
+                }
+            }
+            if (found_idx == 0xFFFFFFFFu) {
+                world::TopologyNode tn{};
+                tn.id = gn.motif.instance_id;
+                tn.chunk = c;
+                tn.pos_mm = gn.motif.origin_mm;
+                const std::int64_t half_x = (gn.motif.world_bounds.max.x - gn.motif.world_bounds.min.x) / 2LL;
+                tn.radius_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(half_x, 500LL, 8'000LL));
+                tn.kind = 3u;
+                found_idx = static_cast<std::uint32_t>(w.Gamma.nodes.size());
+                w.Gamma.nodes.push_back(tn);
+                ++w.N.version;
+            }
+            gnode_indices.push_back(found_idx);
+        }
+        bool root_secondary_blocked = false;
+        for (const auto& sk : plan->grammar_plan.nodes[0].motif.sockets) {
+            if (!sk.socket.mandatory && sk.blocked) {
+                root_secondary_blocked = true;
+                break;
+            }
+        }
+        for (const auto& ge : plan->grammar_plan.edges) {
+            if (ge.from >= gnode_indices.size() || ge.to >= gnode_indices.size()) continue;
+            const std::uint32_t gu = gnode_indices[ge.from];
+            const std::uint32_t gv = gnode_indices[ge.to];
+            bool exists = false;
+            for (const auto& ed : w.Gamma.edges) {
+                if ((ed.from == gu && ed.to == gv) || (ed.from == gv && ed.to == gu)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                const auto& pa = plan->grammar_plan.nodes[ge.from].motif.origin_mm;
+                const auto& pb = plan->grammar_plan.nodes[ge.to].motif.origin_mm;
+                const std::int64_t dx = pb.x - pa.x;
+                const std::int64_t dy = pb.y - pa.y;
+                const std::int64_t dz = pb.z - pa.z;
+                const WideInt128 d2 =
+                    wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz));
+                const std::int64_t dist = static_cast<std::int64_t>(isqrt128(d2));
+                const bool blocked = root_secondary_blocked && (ge.socket_id >= 2u);
+                world::TopologyEdge ed{};
+                ed.from = gu;
+                ed.to = gv;
+                ed.length_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(dist, 1'000LL, 65'536LL));
+                ed.min_width_mm = 1'600;
+                ed.min_height_mm = 2'600;
+                ed.capabilities = blocked ? std::uint16_t{0u} : static_cast<std::uint16_t>(ge.required_capabilities);
+                ed.has_door = blocked;
+                ed.door_open = !blocked;
+                w.Gamma.edges.push_back(ed);
+                ++w.N.version;
+            }
+        }
+    }
     w.N.cached_portal_edges = w.Gamma.edges.size();
 
     // 4. V — Sparse Volumes (compact overflowing Dcal chains before syncing; never mirror live uncompacted deltas
@@ -2577,12 +2649,14 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     dst_m.oxidation_u16 = std::max(dst_m.oxidation_u16, base_oxid);
     dst_m.flowstone_sheen_u16 = std::max(dst_m.flowstone_sheen_u16, base_flow);
     if (plan->has_grammar_expansion && !plan->grammar_plan.nodes.empty()) {
-        const auto& gm = plan->grammar_plan.nodes[0].motif;
-        dst_m.wetness_u16 = std::max(dst_m.wetness_u16, gm.wetness_deposit_u16);
-        dst_m.soot_u16 = std::max(dst_m.soot_u16, gm.soot_deposit_u16);
-        dst_m.oxidation_u16 = std::max(dst_m.oxidation_u16, gm.corrosion_deposit_u16);
-        dst_m.flowstone_sheen_u16 =
-            std::max<std::uint16_t>(dst_m.flowstone_sheen_u16, static_cast<std::uint16_t>(gm.overgrowth_u16 / 2u));
+        for (const auto& gn : plan->grammar_plan.nodes) {
+            const auto& gm = gn.motif;
+            dst_m.wetness_u16 = std::max(dst_m.wetness_u16, gm.wetness_deposit_u16);
+            dst_m.soot_u16 = std::max(dst_m.soot_u16, gm.soot_deposit_u16);
+            dst_m.oxidation_u16 = std::max(dst_m.oxidation_u16, gm.corrosion_deposit_u16);
+            dst_m.flowstone_sheen_u16 =
+                std::max<std::uint16_t>(dst_m.flowstone_sheen_u16, static_cast<std::uint16_t>(gm.overgrowth_u16 / 2u));
+        }
     }
 
     // 6. Psi — Sabine Cavern Acoustics (preserve transient impulse/drip fields when already populated)
@@ -2613,6 +2687,9 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         cs.culture = world::CultureId::Deepfolk;
         cs.masonry_motif = 1u;
         cs.musical_mode = 1u;
+    }
+    if (plan->has_grammar_expansion && !plan->grammar_plan.nodes.empty()) {
+        cs.culture = plan->grammar_plan.nodes[0].motif.culture;
     }
     w.S.chunks[c] = cs;
 
@@ -2698,6 +2775,11 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         if (has_brazier) flags |= (1ull << 10u);
         flags |= (static_cast<std::uint64_t>(anchor_kind) << 11u);
         if (plan->has_settlement && plan->settlement_district_role == 2u) flags |= (1ull << 13u);
+        if (plan->has_grammar_expansion && !plan->grammar_plan.nodes.empty()) {
+            flags |= (1ull << 14u);
+            flags |= (static_cast<std::uint64_t>(plan->grammar_historical_event) & 0x7ull) << 15u;
+            flags |= (static_cast<std::uint64_t>(plan->grammar_plan.nodes[0].motif.culture) & 0x3ull) << 18u;
+        }
         flags |= (static_cast<std::uint64_t>(hub_lx_cm & 0xFFFFu) << 29u);
         flags |= (static_cast<std::uint64_t>(hub_lz_cm & 0xFFFFu) << 45u);
 
@@ -2708,7 +2790,12 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
         scmd.arg1 = ceil_mm;
         scmd.arg2 = static_cast<std::int64_t>(rad_mm | (span_mm << 32u));
         scmd.arg3 = static_cast<std::int64_t>(flags);
+        const std::size_t dcal_before = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
         dispatch_world_command(w, std::move(scmd));
+        const std::size_t dcal_after = w.Dcal.sdf_edits.contains(c) ? w.Dcal.sdf_edits.at(c).size() : 0u;
+        if (dcal_after > dcal_before) {
+            sync_world_edits_from_dcal(w, false);
+        }
     }
 
     // Emit speleothem roof support & active stalactite drip events into Rho/Psi/Hcal (§6.3, AP3-A10)
