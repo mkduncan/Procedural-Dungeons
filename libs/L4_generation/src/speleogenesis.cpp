@@ -769,7 +769,7 @@ std::vector<SpeleothemInstance> generate_speleothems_impl(const WorldKey& world_
                 sp.root_burial_mm = 1450;
                 sp.is_glacial_ice = ice_mode;
                 sp.mat_id = mineral_mat;
-                sp.emits_drips = ((w[3] & 1u) == 0u);
+                sp.emits_drips = ((w[3] & 1u) == 0u) && !ice_mode;
                 sp.surface_normal_q16 = ceil_n;
                 sp.surface_slope_deg = (ceil_n.y < 0) ? integer_cos_q16_to_deg(-ceil_n.y) : 90;
                 sp.accumulated_mass_g = integrate_speleothem_mass_g(
@@ -2498,17 +2498,29 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         }
     }
     std::sort(ranked_trunks.begin(), ranked_trunks.end(), [](const TrunkRanked& a, const TrunkRanked& b) {
-        if (a.cand.process_priority != b.cand.process_priority)
-            return a.cand.process_priority < b.cand.process_priority;
-        if (a.cand.f_cost_q16 != b.cand.f_cost_q16) return a.cand.f_cost_q16 < b.cand.f_cost_q16;
-        if (a.cand.g_cost_q16 != b.cand.g_cost_q16) return a.cand.g_cost_q16 < b.cand.g_cost_q16;
-        if (a.cand.dst_node_id != b.cand.dst_node_id) return a.cand.dst_node_id < b.cand.dst_node_id;
-        return a.pair.raw_u < b.pair.raw_u;
+        if (a.pair.raw_u != b.pair.raw_u) return a.pair.raw_u < b.pair.raw_u;
+        return a.pair.raw_v < b.pair.raw_v;
     });
+    std::vector<CaveDispatchCandidate> sorted_cands;
+    sorted_cands.reserve(ranked_trunks.size());
+    for (const auto& rt : ranked_trunks) {
+        sorted_cands.push_back(rt.cand);
+    }
+    sort_cave_dispatch_candidates(sorted_cands);
+    std::vector<std::uint8_t> used_trunk(ranked_trunks.size(), 0u);
     std::vector<SelectedPair> trunk_edges;
     trunk_edges.reserve(ranked_trunks.size());
-    for (const auto& rt : ranked_trunks) {
-        trunk_edges.push_back(rt.pair);
+    for (const auto& sc : sorted_cands) {
+        for (std::size_t i = 0u; i < ranked_trunks.size(); ++i) {
+            if (used_trunk[i] != 0u) continue;
+            const auto& rc = ranked_trunks[i].cand;
+            if (rc.process_priority == sc.process_priority && rc.f_cost_q16 == sc.f_cost_q16 &&
+                rc.g_cost_q16 == sc.g_cost_q16 && rc.dst_node_id == sc.dst_node_id) {
+                used_trunk[i] = 1u;
+                trunk_edges.push_back(ranked_trunks[i].pair);
+                break;
+            }
+        }
     }
 
     // Augment with deterministic XZ-crossing overpass chords from node pairs if Delaunay loops need higher
