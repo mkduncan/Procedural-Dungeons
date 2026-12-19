@@ -4,10 +4,12 @@
 
 #include "islwe/config/config.hpp"
 #include "islwe/core/crypto.hpp"
+#include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
+#include "islwe/simulation/rock_mechanics.hpp"
 #include "islwe/world/channels.hpp"
 #include "islwe/world/flux_ledger.hpp"
 
@@ -1712,6 +1714,137 @@ void gate_5_ecology_economy_epistemic_realization() {
                 const auto ver_bad = simulation::run_verified_replay(*parsed_bad);
                 CHECK(!ver_bad.ok);
             }
+        }
+    }
+
+    // 5.15 PR #78 micro-dispatch >= 64 threshold guards & 1T == 4T hash parity across all 4 simulation loops
+    {
+        JobSystem js4(4u);
+        JobSystem js1(1u);
+
+        auto make_span = [](std::int64_t i) {
+            world::StructuralSpan sp{};
+            sp.id = StableId{0x1501ull, static_cast<std::uint64_t>(i + 1)};
+            sp.chunk = ChunkCoord3D{i, -1, 0};
+            sp.center_mm = Vec3Mm{i * kChunkExtentMm + 16'384LL, -16'384LL, 16'384LL};
+            sp.span_mm = 6000;
+            sp.arch_thickness_mm = 1800;
+            sp.depth_m = 200;
+            sp.collapsed = false;
+            return sp;
+        };
+
+        auto make_chamber = [](std::int64_t i) {
+            world::HydroChamberNode ch{};
+            ch.id = StableId{0x1502ull, static_cast<std::uint64_t>(i + 1)};
+            ch.chunk = ChunkCoord3D{i, -1, 0};
+            ch.exposes_sulfide = true;
+            ch.exposes_coal = true;
+            ch.water_mL = 50'000LL;
+            ch.pH_q8 = 1894;
+            ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::O2)] = 209'000LL;
+            ch.gas_umol[0][static_cast<std::size_t>(world::GasSpecies::CH4)] = 50'000LL;
+            ch.gas_umol[2][static_cast<std::size_t>(world::GasSpecies::CO2)] = 30'000LL;
+            return ch;
+        };
+
+        auto make_region = [](std::int64_t i) {
+            world::RegionEcology reg{};
+            reg.region_chunk = ChunkCoord3D{i, -1, 0};
+            reg.e_sulfide_iron = 1000LL;
+            reg.biomass_mg[0] = 5000LL;
+            reg.biomass_mg[4] = 2000LL;
+            return reg;
+        };
+
+        // 1. step_rock_mechanics (w.Rho.spans >= 64u)
+        {
+            world::World w63 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 63; ++i)
+                w63.Rho.spans.push_back(make_span(i));
+            const std::uint64_t d0 = js4.parallel_dispatches();
+            (void)simulation::structure::step_rock_mechanics(w63, &js4);
+            CHECK_MSG(js4.parallel_dispatches() == d0, "5.15: step_rock_mechanics must stay inline for n=63 < 64");
+
+            world::World w64 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 64; ++i)
+                w64.Rho.spans.push_back(make_span(i));
+            world::World w64_1t = w64;
+            const std::uint64_t d1 = js4.parallel_dispatches();
+            (void)simulation::structure::step_rock_mechanics(w64, &js4);
+            (void)simulation::structure::step_rock_mechanics(w64_1t, &js1);
+            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u, "5.15: step_rock_mechanics must dispatch for n=64");
+            CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
+                      "5.15: step_rock_mechanics 1T vs 4T hash mismatch at n=64");
+        }
+
+        // 2. step_acid_mine_drainage (w.Hcal.chambers >= 64u)
+        {
+            world::World w63 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 63; ++i)
+                w63.Hcal.chambers.push_back(make_chamber(i));
+            const std::uint64_t d0 = js4.parallel_dispatches();
+            simulation::step_acid_mine_drainage(w63, kEnvStepTicks20Hz, &js4);
+            CHECK_MSG(js4.parallel_dispatches() == d0, "5.15: step_acid_mine_drainage must stay inline for n=63 < 64");
+
+            world::World w64 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 64; ++i)
+                w64.Hcal.chambers.push_back(make_chamber(i));
+            world::World w64_1t = w64;
+            const std::uint64_t d1 = js4.parallel_dispatches();
+            simulation::step_acid_mine_drainage(w64, kEnvStepTicks20Hz, &js4);
+            simulation::step_acid_mine_drainage(w64_1t, kEnvStepTicks20Hz, &js1);
+            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u, "5.15: step_acid_mine_drainage must dispatch for n=64");
+            CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
+                      "5.15: step_acid_mine_drainage 1T vs 4T hash mismatch at n=64");
+        }
+
+        // 3. step_three_zone_gases_and_wind (w.Hcal.chambers >= 64u)
+        {
+            world::World w63 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 63; ++i)
+                w63.Hcal.chambers.push_back(make_chamber(i));
+            const std::uint64_t d0 = js4.parallel_dispatches();
+            simulation::step_three_zone_gases_and_wind(w63, kEnvStepTicks20Hz, &js4);
+            CHECK_MSG(js4.parallel_dispatches() == d0,
+                      "5.15: step_three_zone_gases_and_wind must stay inline for nc=63 < 64");
+
+            world::World w64 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 64; ++i)
+                w64.Hcal.chambers.push_back(make_chamber(i));
+            world::World w64_1t = w64;
+            const std::uint64_t d1 = js4.parallel_dispatches();
+            simulation::step_three_zone_gases_and_wind(w64, kEnvStepTicks20Hz, &js4);
+            simulation::step_three_zone_gases_and_wind(w64_1t, kEnvStepTicks20Hz, &js1);
+            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u,
+                      "5.15: step_three_zone_gases_and_wind must dispatch for nc=64");
+            CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
+                      "5.15: step_three_zone_gases_and_wind 1T vs 4T hash mismatch at nc=64");
+        }
+
+        // 4. step_ecology (w.Lambda.regions >= 64u)
+        {
+            world::World w63 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 63; ++i) {
+                const ChunkCoord3D cc{i, -1, 0};
+                w63.Lambda.regions[cc] = make_region(i);
+            }
+            const std::uint64_t d0 = js4.parallel_dispatches();
+            simulation::step_ecology(w63, kEnvStepTicks20Hz, &js4);
+            CHECK_MSG(js4.parallel_dispatches() == d0, "5.15: step_ecology must stay inline for n_regs=63 < 64");
+
+            world::World w64 = world::World::create(seed, rs);
+            for (std::int64_t i = 0; i < 64; ++i) {
+                const ChunkCoord3D cc{i, -1, 0};
+                w64.Lambda.regions[cc] = make_region(i);
+            }
+            world::World w64_1t = w64;
+            const std::uint64_t d1 = js4.parallel_dispatches();
+            simulation::step_ecology(w64, kEnvStepTicks20Hz, &js4);
+            simulation::step_ecology(w64_1t, kEnvStepTicks20Hz, &js1);
+            CHECK_MSG(js4.parallel_dispatches() == d1 + 1u, "5.15: step_ecology must dispatch for n_regs=64");
+            CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
+                      "5.15: step_ecology 1T vs 4T hash mismatch at n_regs=64");
         }
     }
 }
