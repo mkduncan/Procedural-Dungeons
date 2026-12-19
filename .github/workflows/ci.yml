@@ -67,6 +67,8 @@ jobs:
           python3 scripts/extract_release_notes.py --check-backticks CHANGELOG.md
           python3 scripts/verify_release_gate.py --self-test
           python3 scripts/compute_windows_mesh_streak.py --self-test
+          python3 scripts/check_test_search_loops.py --self-test
+          python3 scripts/check_test_search_loops.py
           python3 scripts/compute_windows_mesh_streak.py --check
           python3 scripts/verify_doc_counts.py --self-test
           python3 scripts/sync_spec.py --check

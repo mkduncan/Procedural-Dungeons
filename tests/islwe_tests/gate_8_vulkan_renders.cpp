@@ -678,25 +678,15 @@ void gate_8_vulkan_shadowed_ggx_screenshots(const std::filesystem::path& capture
 
     // 16: Flooded Hole Seamless Rimstone Collar + Plunging 3D Waterfall Curtain (Zero Water Gaps)
     {
-        std::int64_t fcx = 0, fcy = -1, fcz = 0;
-        for (std::int64_t wy_c = -1; wy_c >= -3; --wy_c) {
-            bool done = false;
-            for (std::int64_t wz_c = -3; wz_c <= 3 && !done; ++wz_c) {
-                for (std::int64_t wx_c = -3; wx_c <= 3 && !done; ++wx_c) {
-                    const auto wp = streamer.ensure_plan(wx_c, wy_c, wz_c);
-                    if (wp->has_water && wp->portal_down) {
-                        fcx = wx_c;
-                        fcy = wy_c;
-                        fcz = wz_c;
-                        done = true;
-                    }
-                }
-            }
-            if (done) break;
-        }
+        constexpr ChunkCoord3D kWaterfallChunk{-3, -1, -3};
+        const std::int64_t fcx = kWaterfallChunk.x;
+        const std::int64_t fcy = kWaterfallChunk.y;
+        const std::int64_t fcz = kWaterfallChunk.z;
         float lx = 16.384f, ly = 12.4f, lz = 16.384f;
         streamer.teleport_to_chunk(fcx, fcy, fcz, lx, ly, lz, true);
         const auto pfh = streamer.ensure_plan(fcx, fcy, fcz);
+        CHECK_MSG(pfh != nullptr && pfh->has_water && pfh->portal_down,
+                  "Gate 8 shot 16 named chunk {-3,-1,-3} must have water and downward shaft");
         const float sx_l = pfh->down_shaft_lx;
         const float sz_l = pfh->down_shaft_lz;
         const float wy_l = pfh->water_ly;

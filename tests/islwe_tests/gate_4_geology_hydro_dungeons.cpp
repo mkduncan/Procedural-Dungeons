@@ -993,30 +993,27 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // D. AP3-A3 (25 km Macro Batholith Aureole), AP3-B2 (y_prov + dip unfaulting), AP3-B3 (exact r^-3 dipole)
         {
-            bool verified_batholith = false;
-            for (std::int64_t mx = 0; mx < 8 && !verified_batholith; ++mx) {
-                for (std::int64_t mz = 0; mz < 8 && !verified_batholith; ++mz) {
-                    Vec3Mm b_center{};
-                    std::int64_t b_rad = 0;
-                    if (!generation::geology::sample_macro_batholith(gctx, MacroCoord{mx, 0, mz}, &b_center, &b_rad))
-                        continue;
-                    const std::int64_t core_global_y =
-                        (b_center.y > kMacroExtentMm / 2) ? (b_center.y - kMacroExtentMm) : b_center.y;
-                    WorldPosition base{};
-                    base.macro = MacroCoord{mx, 0, mz};
-                    const auto wp_in = *offset_world_position(
-                        base, Vec3Mm{b_center.x + b_rad + 20'000'000LL, core_global_y, b_center.z});
-                    const auto wp_out = *offset_world_position(
-                        base, Vec3Mm{b_center.x + b_rad + 26'000'000LL, core_global_y, b_center.z});
-                    const auto intr_in = generation::geology::sample_intrusion(gctx, wp_in);
-                    const auto intr_out = generation::geology::sample_intrusion(gctx, wp_out);
-                    CHECK_MSG(intr_in.in_contact_aureole && intr_in.in_batholith_aureole,
-                              "Expected batholith aureole at +20 km from core");
-                    CHECK_MSG(!intr_out.in_batholith_aureole, "Expected outside batholith aureole at +26 km from core");
-                    verified_batholith = true;
-                }
+            constexpr MacroCoord kBatholithMacro{0, 0, 0};
+            Vec3Mm b_center{};
+            std::int64_t b_rad = 0;
+            const bool has_batholith =
+                generation::geology::sample_macro_batholith(gctx, kBatholithMacro, &b_center, &b_rad);
+            CHECK_MSG(has_batholith, "Expected macro batholith core at pinned MacroCoord{0, 0, 0}");
+            if (has_batholith) {
+                const std::int64_t core_global_y =
+                    (b_center.y > kMacroExtentMm / 2) ? (b_center.y - kMacroExtentMm) : b_center.y;
+                WorldPosition base{};
+                base.macro = kBatholithMacro;
+                const auto wp_in =
+                    *offset_world_position(base, Vec3Mm{b_center.x + b_rad + 20'000'000LL, core_global_y, b_center.z});
+                const auto wp_out =
+                    *offset_world_position(base, Vec3Mm{b_center.x + b_rad + 26'000'000LL, core_global_y, b_center.z});
+                const auto intr_in = generation::geology::sample_intrusion(gctx, wp_in);
+                const auto intr_out = generation::geology::sample_intrusion(gctx, wp_out);
+                CHECK_MSG(intr_in.in_contact_aureole && intr_in.in_batholith_aureole,
+                          "Expected batholith aureole at +20 km from core");
+                CHECK_MSG(!intr_out.in_batholith_aureole, "Expected outside batholith aureole at +26 km from core");
             }
-            CHECK_MSG(verified_batholith, "Failed to locate macro batholith core in 8x8 macro scan");
 
             // Province datum y_prov varies across provinces (AP3-B2)
             std::int64_t prov_min_y = 1'000'000'000LL, prov_max_y = -1'000'000'000LL;
@@ -3449,43 +3446,38 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             }
 
             // Real world equidistant bisector probe in sample_province between macro (0,0,0) and (1,0,0)
-            // Find a world seed where s0.x + s1.x + kMacroExtentMm and Y/Z midpoints have even sum so integer mm hits
-            // exact equidistant sphere!
-            bool verified_real_midpoint = false;
-            for (std::uint64_t try_s = 1ull; try_s <= 64ull && !verified_real_midpoint; ++try_s) {
+            // using pinned seed (0x9001, 13) whose midpoint sums are even so integer mm hits exact bisector.
+            {
+                constexpr std::uint64_t kMidpointSeedLo = 13ull;
                 GeologyContext tc{};
-                tc.world_key = derive_world_key(seed128_from_u64(0x9001ull, try_s));
+                tc.world_key = derive_world_key(seed128_from_u64(0x9001ull, kMidpointSeedLo));
                 ProvinceId id0{}, id1{};
                 const Vec3Mm s0 = sample_province_site_local_mm(tc, MacroCoord{0, 0, 0}, &id0);
                 const Vec3Mm s1_local = sample_province_site_local_mm(tc, MacroCoord{1, 0, 0}, &id1);
                 const Vec3Mm s1{s1_local.x + kMacroExtentMm, s1_local.y, s1_local.z};
-                if (((s0.x + s1.x) & 1LL) != 0 || ((s0.y + s1.y) & 1LL) != 0 || ((s0.z + s1.z) & 1LL) != 0) continue;
+                const bool even_sums =
+                    ((s0.x + s1.x) & 1LL) == 0 && ((s0.y + s1.y) & 1LL) == 0 && ((s0.z + s1.z) & 1LL) == 0;
                 const Vec3Mm mid{(s0.x + s1.x) / 2LL, (s0.y + s1.y) / 2LL, (s0.z + s1.z) / 2LL};
                 const auto wp_mid = *offset_world_position(WorldPosition{}, mid);
                 const auto p_mid = sample_province(tc, wp_mid);
                 const ProvinceId expected_min = (id0 < id1) ? id0 : id1;
-                if (p_mid.id == id0 || p_mid.id == id1) {
-                    CHECK(p_mid.id == expected_min);
-                    verified_real_midpoint = true;
-                }
+                CHECK_MSG(even_sums && (p_mid.id == id0 || p_mid.id == id1),
+                          "Pinned seed (0x9001, 13) must hit exact equidistant Voronoi bisector in sample_province");
+                CHECK(p_mid.id == expected_min);
             }
-            CHECK_MSG(verified_real_midpoint,
-                      "Failed to verify exact equidistant Voronoi tie-break in sample_province");
 
             // Verify sample_province lets a neighboring macro win over the containing macro's own site (5.1-R1a)
-            bool neighbor_beat_home = false;
-            for (std::uint64_t try_s = 1ull; try_s <= 64ull && !neighbor_beat_home; ++try_s) {
+            // using pinned seed (0x9002, 1).
+            {
+                constexpr std::uint64_t kCornerNeighborSeedLo = 1ull;
                 GeologyContext tc{};
-                tc.world_key = derive_world_key(seed128_from_u64(0x9002ull, try_s));
+                tc.world_key = derive_world_key(seed128_from_u64(0x9002ull, kCornerNeighborSeedLo));
                 ProvinceId home_id{};
                 (void)sample_province_site_local_mm(tc, MacroCoord{0, 0, 0}, &home_id);
                 const WorldPosition corner_wp{MacroCoord{0, 0, 0}, CellCoord{0, 0, 0}, LocalMillimeters{1, 1, 1}};
                 const auto pc = sample_province(tc, corner_wp);
-                if (pc.id != home_id) {
-                    neighbor_beat_home = true;
-                }
+                CHECK_MSG(pc.id != home_id, "3x3x3 Voronoi neighbor must beat containing macro site near corner");
             }
-            CHECK_MSG(neighbor_beat_home, "3x3x3 Voronoi neighbor must beat containing macro site near corner");
         }
 
         // C. 5.1-R2: PrincipalStressTensorQ16 (s1, s2, s3, azimuth_q16) consumers in Hoek-Brown, Rockburst, &
