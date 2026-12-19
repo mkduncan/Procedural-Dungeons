@@ -6,6 +6,8 @@
 #include "islwe/core/crypto.hpp"
 #include "islwe/core/job_system.hpp"
 #include "islwe/core/types.hpp"
+#include "islwe/geometry/manifold_adapter.hpp"
+#include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -15,10 +17,12 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <span>
 #include <string>
+#include <tuple>
 
 namespace islwe::tests {
 
@@ -1846,6 +1850,115 @@ void gate_5_ecology_economy_epistemic_realization() {
             CHECK_MSG(w64.compute_authoritative_hash() == w64_1t.compute_authoritative_hash(),
                       "5.15: step_ecology 1T vs 4T hash mismatch at n_regs=64");
         }
+    }
+
+    // 5.16 Phase 5 PR 5A (§1.4 #4, §9.3, §9.3.2): Ring-1 JoltPhysics v5.7.0 deterministic debris &
+    // PhysicsSemanticCommit
+    {
+        const auto jver = physics::jolt_library_version();
+        CHECK_MSG(jver[0] == 5 && jver[1] == 7 && jver[2] == 0, "Expected vendored JoltPhysics v5.7.0");
+
+        // Verify §9.3.2 canonical sort key: (tick, phase, kind, min(a,b), max(a,b), contact, local_ordinal)
+        {
+            std::vector<physics::PhysicsSemanticCommit> commits;
+            physics::PhysicsSemanticCommit c1{};
+            c1.tick = WorldTime{12'000};
+            c1.phase = 3u;
+            c1.kind = physics::SemanticEventKind::ImpactDamage;
+            c1.a = StableId{0u, 20u};
+            c1.b = StableId{0u, 10u}; // min=10, max=20
+            c1.local_ordinal = 2u;
+
+            physics::PhysicsSemanticCommit c2 = c1;
+            c2.a = StableId{0u, 10u};
+            c2.b = StableId{0u, 20u}; // identical unordered pair (10,20), earlier local_ordinal=1
+            c2.local_ordinal = 1u;
+
+            physics::PhysicsSemanticCommit c3 = c1;
+            c3.tick = WorldTime{6'000};
+            c3.local_ordinal = 9u;
+
+            physics::PhysicsSemanticCommit c4 = c1;
+            c4.kind = physics::SemanticEventKind::DebrisTalusBake;
+            c4.local_ordinal = 0u;
+
+            commits.push_back(c4);
+            commits.push_back(c1);
+            commits.push_back(c3);
+            commits.push_back(c2);
+            physics::sort_physics_semantic_commits(commits);
+            CHECK(commits[0].tick.ticks == 6'000 && commits[1].local_ordinal == 1u && commits[2].local_ordinal == 2u &&
+                  commits[3].kind == physics::SemanticEventKind::DebrisTalusBake);
+        }
+
+        // End-to-end Manifold Voronoi fracture -> JoltDebrisWorld fall -> ImpactDamage -> settle -> DebrisTalusBake
+        auto run_jolt_fall = []() {
+            const AabbMm slab{Vec3Mm{-600, 2'200, -600}, Vec3Mm{600, 2'800, 600}};
+            const std::array<Vec3Mm, 4> sites{{
+                Vec3Mm{-300, 2'500, -300},
+                Vec3Mm{300, 2'500, -300},
+                Vec3Mm{-300, 2'500, 300},
+                Vec3Mm{300, 2'500, 300},
+            }};
+            const auto frac = geometry::manifold_voronoi_fracture_box(slab, sites, 24u);
+
+            physics::JoltDebrisWorld jw;
+            jw.add_static_box_mm(StableId{0x100ull, 1u},
+                                 AabbMm{Vec3Mm{-10'000, -1'000, -10'000}, Vec3Mm{10'000, 0, 10'000}});
+            for (std::size_t i = 0; i < frac.shards.size(); ++i) {
+                physics::JoltShardDesc sd{};
+                sd.object_id = StableId{0x200ull, static_cast<std::uint64_t>(i + 1u)};
+                sd.mesh = frac.shards[i].mesh;
+                sd.density_kg_m3 = 2'600;
+                (void)jw.add_dynamic_shard(sd);
+            }
+            std::vector<physics::PhysicsSemanticCommit> all_commits;
+            for (std::int64_t step_i = 1; step_i <= 140; ++step_i) {
+                std::vector<physics::PhysicsSemanticCommit> step_commits;
+                jw.step(WorldTime{step_i * 6'000LL}, 3u, 6'000, step_commits);
+                all_commits.insert(all_commits.end(), step_commits.begin(), step_commits.end());
+            }
+            const Blake3Hash settled_hash = jw.compute_state_hash();
+            const bool ready = jw.ready_for_talus_bake();
+            const std::int64_t settled_t = jw.settled_ticks();
+            const std::int64_t vol_sum = frac.shard_volume_sum_mm3;
+
+            // Blast impulse wakes settled shards and clears settle counter
+            jw.apply_blast_impulse_mm(Vec3Mm{0, 200, 0}, 5'000, 250'000);
+            std::vector<physics::PhysicsSemanticCommit> post_blast;
+            jw.step(WorldTime{141LL * 6'000LL}, 3u, 6'000, post_blast);
+            const std::int64_t post_ke = jw.peak_kinetic_energy_mJ();
+            const std::int64_t post_settled = jw.settled_ticks();
+            return std::tuple{settled_hash, ready,   settled_t,    vol_sum,
+                              all_commits,  post_ke, post_settled, jw.dynamic_shard_count()};
+        };
+
+        const auto [h1, ready1, st1, vol1, commits1, blast_ke1, blast_st1, n_shards1] = run_jolt_fall();
+        const auto [h2, ready2, st2, vol2, commits2, blast_ke2, blast_st2, n_shards2] = run_jolt_fall();
+
+        bool saw_impact = false;
+        bool saw_bake = false;
+        std::int32_t bake_vol_mL = 0;
+        for (const auto& c : commits1) {
+            if (c.kind == physics::SemanticEventKind::ImpactDamage &&
+                c.impulse_mNs >= physics::kImpactDamageImpulseMinMNs) {
+                saw_impact = true;
+            }
+            if (c.kind == physics::SemanticEventKind::DebrisTalusBake) {
+                saw_bake = true;
+                bake_vol_mL = c.magnitude_q16;
+            }
+        }
+        CHECK_MSG(n_shards1 == 4u && ready1 && st1 >= physics::kTalusSettleTicksMin,
+                  "4 Jolt fracture shards must settle below 50 mJ for >= 60,000 ticks");
+        CHECK_MSG(saw_impact, "Falling Jolt rock shards must emit >= 18,000 mN*s ImpactDamage PhysicsSemanticCommit");
+        CHECK_MSG(saw_bake && std::abs(static_cast<std::int64_t>(bake_vol_mL) - (vol1 / 1000LL)) <= 1LL,
+                  "Settled Jolt shards must emit DebrisTalusBake with conserved shard volume in mL");
+        CHECK_MSG(blast_ke1 > physics::kTalusSettleEnergyMaxMJ && blast_st1 == 0,
+                  "Blast impulse must wake settled Jolt shards and reset settle timer");
+        CHECK_MSG(h1 == h2 && ready1 == ready2 && st1 == st2 && vol1 == vol2 && commits1.size() == commits2.size() &&
+                      blast_ke1 == blast_ke2 && blast_st1 == blast_st2 && n_shards1 == n_shards2,
+                  "JoltDebrisWorld must be bit-identical across repeated runs");
     }
 }
 
