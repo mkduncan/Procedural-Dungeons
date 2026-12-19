@@ -1,0 +1,51 @@
+# Golden Hash Update Log — v3.2.2 Item 5 (ALG-05 / ALG-ENCOUNTER-NWAY-v3)
+
+- **Reason:** Chunk-level incremental `ALG-ENCOUNTER-NWAY-v3` admission (`ensure_plan_impl`), exact §6.2.1 7-point clamped uniform cubic B-spline sweep evaluation (`sample_spline_pts`), pure-integer `WideInt128` `segment_distance_mm`, adjacent vertex-sharing skip, valid `Intersect` junction `BoundaryPortal` slicing, and `Intersect` junction lobe carving in `libs/L4_generation/src/speleogenesis.cpp` and `libs/L8_runtime/src/infinite_world_planning.cpp`.
+- **Scope:** Only SDF/LOD geometry keys move (`game_*` keys mirror `headless_*` identically per `scripts/verify_golden_hashes.py:103`; all 30 simulation/genesis/identity/gameplay/audio keys are unchanged).
+- **Toolchain (local before/after):** MSVC x64 `build/headless` (`--headless-only`, 50/50 verified locally; full 70/70 `headless_* == game_*` across all 4 targets verified on PR #89 CI).
+
+## Moved Keys (Before -> After)
+
+- seed=42 `game_lod0_hash`: `6f9766704089141dec0e2e50157b67af0b5688344ac523ae94c5973e86917bd5` -> `59e1e0b85dd2b3afc0248dd4ba3efc250fa5849d6331cc075ce1179a4b1fa0be`
+- seed=42 `game_lod1_hash`: `23e6420fa3f2d8c0d75da93d0ec6f64ab6aa269813f756856e6f039ed26ed81d` -> `644a35c64a90f256a25c7a737079403de8a69534cff171db4beb5365c250055d`
+- seed=42 `game_lod2_hash`: `43d4d593d6a4597b7f1a42cd7de0644fa1baab0d2f123d70f63d61ebe2c5b6ac` -> `c514387ab8377206b5ba0ba9b3eadb569bb62c509baddd61a89c2d1774055468`
+- seed=42 `game_sdf_hash`: `ead274dce5afc5a8e069b44de637eabd82cf2ad445bb1b2adf7b5d79d9bbe66b` -> `cfa43c05879f694acc4bfe07c6dc477503f5f514c0e35cb32b200319ee10f19a`
+- seed=42 `headless_lod0_hash`: `6f9766704089141dec0e2e50157b67af0b5688344ac523ae94c5973e86917bd5` -> `59e1e0b85dd2b3afc0248dd4ba3efc250fa5849d6331cc075ce1179a4b1fa0be`
+- seed=42 `headless_lod1_hash`: `23e6420fa3f2d8c0d75da93d0ec6f64ab6aa269813f756856e6f039ed26ed81d` -> `644a35c64a90f256a25c7a737079403de8a69534cff171db4beb5365c250055d`
+- seed=42 `headless_lod2_hash`: `43d4d593d6a4597b7f1a42cd7de0644fa1baab0d2f123d70f63d61ebe2c5b6ac` -> `c514387ab8377206b5ba0ba9b3eadb569bb62c509baddd61a89c2d1774055468`
+- seed=42 `headless_sdf_hash`: `ead274dce5afc5a8e069b44de637eabd82cf2ad445bb1b2adf7b5d79d9bbe66b` -> `cfa43c05879f694acc4bfe07c6dc477503f5f514c0e35cb32b200319ee10f19a`
+- seed=108 `game_lod0_hash`: `92e17ade0e0e2ba17efd4fb3211604277bab1b2b60f86be5b1952a11734ef8f5` -> `0ece71b2ee1d11d29c973ce2a73e0c84c0e9768604af39f5cc1ce13d83efa635`
+- seed=108 `game_lod1_hash`: `085ca37581defb65742beb69aef7156e6518f8e73e0a4ce99e5aad5b93b38442` -> `3e0115a04a25802d4865793141c91934d47ccbb722b928b052374a6d43ec1973`
+- seed=108 `game_lod2_hash`: `acfdeb864d91f2025747f783b44b11d06680c73f87e3f95ca68e72e6760a6c68` -> `703d82e7cf6b197d6edb5c09489da547fd6ec5fbca861323bcd965d7cbba6098`
+- seed=108 `game_sdf_hash`: `37c68407a1223b47c3dbb38e0e812c3ad787eee1334c8f94adc6158eadc346c5` -> `8309dca57d288ab594dbe9b636d48efa33701770eb021c1abd52263db24a0bbd`
+- seed=108 `headless_lod0_hash`: `92e17ade0e0e2ba17efd4fb3211604277bab1b2b60f86be5b1952a11734ef8f5` -> `0ece71b2ee1d11d29c973ce2a73e0c84c0e9768604af39f5cc1ce13d83efa635`
+- seed=108 `headless_lod1_hash`: `085ca37581defb65742beb69aef7156e6518f8e73e0a4ce99e5aad5b93b38442` -> `3e0115a04a25802d4865793141c91934d47ccbb722b928b052374a6d43ec1973`
+- seed=108 `headless_lod2_hash`: `acfdeb864d91f2025747f783b44b11d06680c73f87e3f95ca68e72e6760a6c68` -> `703d82e7cf6b197d6edb5c09489da547fd6ec5fbca861323bcd965d7cbba6098`
+- seed=108 `headless_sdf_hash`: `37c68407a1223b47c3dbb38e0e812c3ad787eee1334c8f94adc6158eadc346c5` -> `8309dca57d288ab594dbe9b636d48efa33701770eb021c1abd52263db24a0bbd`
+- seed=777 `game_lod0_hash`: `0dae91f1fe32dc7790c2cf527dcdcc3fb350d372bf3a5179b45bbd99948cccfb` -> `77df7ade763c9ee83cedf2a43685e530ca620d72d870ee7ad5fde637d04a7adf`
+- seed=777 `game_lod1_hash`: `6037499984561c89e4257f8f9c9b4a013a68a3d32ba4067a1563ea5ddd19e734` -> `abc59002a382bbae88ab735b37d62af7c4c136aae7eb10728218e8c1fbc396b7`
+- seed=777 `game_lod2_hash`: `0f14cf67e0842f4715ee49ca84dec4fac77c2aaced07464c6834a663dacbacae` -> `e6cbaff16420fcae1bcc17b72588a69afd274af43bdfe179ab8c39eff8e0577e`
+- seed=777 `headless_lod0_hash`: `0dae91f1fe32dc7790c2cf527dcdcc3fb350d372bf3a5179b45bbd99948cccfb` -> `77df7ade763c9ee83cedf2a43685e530ca620d72d870ee7ad5fde637d04a7adf`
+- seed=777 `headless_lod1_hash`: `6037499984561c89e4257f8f9c9b4a013a68a3d32ba4067a1563ea5ddd19e734` -> `abc59002a382bbae88ab735b37d62af7c4c136aae7eb10728218e8c1fbc396b7`
+- seed=777 `headless_lod2_hash`: `0f14cf67e0842f4715ee49ca84dec4fac77c2aaced07464c6834a663dacbacae` -> `e6cbaff16420fcae1bcc17b72588a69afd274af43bdfe179ab8c39eff8e0577e`
+- seed=2026 `game_lod0_hash`: `7cb149b5c6689816fbe3eda1a0d55748322177ea401f619f9e367c9a661d6fbb` -> `7c944ee096977942e2219da4d990f0c2911444262e7a5d0c31db506222574a93`
+- seed=2026 `game_lod1_hash`: `03084d3a375cf5bce1cfd1a5f43de733e92f02e81217d53343ec9ddf233f723e` -> `c5c2a7d8cc653bef0f0edd6f3f099e4411dcba96fd91c1ee87260be0ac13331d`
+- seed=2026 `game_lod2_hash`: `ce9dfe90476a3d4a9bde00d9ae2c35d5cb64daaf31fcdb7f5f2d6a8e4638fab8` -> `850593cf9a68249c9d86b45f3dc38aa6645bbefe684a213a41f9da3713f3eecd`
+- seed=2026 `game_sdf_hash`: `0a8caef1176d684b0a6226d2c7e0f5ad4a73743f99865c3485d81a76b2bc4ca6` -> `e84a0b4f92dc1ee9b97650636c0d1fd4dab9bdf82e61ffc269e35d9a1dd34230`
+- seed=2026 `headless_lod0_hash`: `7cb149b5c6689816fbe3eda1a0d55748322177ea401f619f9e367c9a661d6fbb` -> `7c944ee096977942e2219da4d990f0c2911444262e7a5d0c31db506222574a93`
+- seed=2026 `headless_lod1_hash`: `03084d3a375cf5bce1cfd1a5f43de733e92f02e81217d53343ec9ddf233f723e` -> `c5c2a7d8cc653bef0f0edd6f3f099e4411dcba96fd91c1ee87260be0ac13331d`
+- seed=2026 `headless_lod2_hash`: `ce9dfe90476a3d4a9bde00d9ae2c35d5cb64daaf31fcdb7f5f2d6a8e4638fab8` -> `850593cf9a68249c9d86b45f3dc38aa6645bbefe684a213a41f9da3713f3eecd`
+- seed=2026 `headless_sdf_hash`: `0a8caef1176d684b0a6226d2c7e0f5ad4a73743f99865c3485d81a76b2bc4ca6` -> `e84a0b4f92dc1ee9b97650636c0d1fd4dab9bdf82e61ffc269e35d9a1dd34230`
+- seed=99999 `game_lod0_hash`: `a2cb129f7df8d386ee36fec7e866001fc44337a91a96218e354b18a2b67e7d59` -> `8a9551db6f55db0fcd39809b000f6e85b537b36f285b44b9dd81f899c5495bee`
+- seed=99999 `game_lod1_hash`: `da8ef9b95abe53942062a9afa8322d124065524ae9cdc0bdda5995467a773799` -> `0d694b850969c72ced4e0533f26a20f593c4914631d9e7acbc0a435e1cf76c3b`
+- seed=99999 `game_lod2_hash`: `7f55b9d472bfba96ff1b693f1cdf4a33b2d3da2ce6f84578a6852d90a8ee629d` -> `53108bb46de163b7e10b22aa656a950411f97e96b0e9d24234fe19c1a17445ec`
+- seed=99999 `game_sdf_hash`: `1da7eda597041ce2f65c47b9b0353f62fda9d71b8edc4947856cc7cdeaf23cb1` -> `8adfbe116fc6b6b6b951a1ac12d5454230b47f016533e348d23f01c4edb391f6`
+- seed=99999 `headless_lod0_hash`: `a2cb129f7df8d386ee36fec7e866001fc44337a91a96218e354b18a2b67e7d59` -> `8a9551db6f55db0fcd39809b000f6e85b537b36f285b44b9dd81f899c5495bee`
+- seed=99999 `headless_lod1_hash`: `da8ef9b95abe53942062a9afa8322d124065524ae9cdc0bdda5995467a773799` -> `0d694b850969c72ced4e0533f26a20f593c4914631d9e7acbc0a435e1cf76c3b`
+- seed=99999 `headless_lod2_hash`: `7f55b9d472bfba96ff1b693f1cdf4a33b2d3da2ce6f84578a6852d90a8ee629d` -> `53108bb46de163b7e10b22aa656a950411f97e96b0e9d24234fe19c1a17445ec`
+- seed=99999 `headless_sdf_hash`: `1da7eda597041ce2f65c47b9b0353f62fda9d71b8edc4947856cc7cdeaf23cb1` -> `8adfbe116fc6b6b6b951a1ac12d5454230b47f016533e348d23f01c4edb391f6`
+
+## Summary
+- Total keys: `70` (`5` seeds x `14` keys)
+- Moved: `38` (`19` headless geometry + `19` mirrored game geometry)
+- Unchanged: `32` (`30` sim/genesis/identity/gameplay/audio + `seed=777` `headless_sdf_hash`/`game_sdf_hash`)
