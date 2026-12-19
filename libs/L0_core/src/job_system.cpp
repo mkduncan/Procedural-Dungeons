@@ -139,7 +139,7 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
     state->cancel = cancel;
 
     for (std::size_t w = 0; w < helper_tasks; ++w) {
-        enqueue([state, kClosed]() {
+        enqueue([state]() {
             std::uint64_t g = state->gate.load(std::memory_order_acquire);
             for (;;) {
                 if ((g & kClosed) != 0u) return;
