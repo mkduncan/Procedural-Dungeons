@@ -289,6 +289,12 @@ int run_verify_budgets(const tools::CliArgs& args) {
     }
 
     std::vector<std::int64_t> sim_avg_samples;
+    std::array<std::uint64_t, 9> stage_sum_us{};
+    std::array<std::uint64_t, 9> stage_max_us{};
+    std::uint64_t det_hash_sum_us = 0u;
+    std::uint64_t det_hash_max_us = 0u;
+    std::uint64_t det_hash_calls = 0u;
+    std::uint64_t sim_tick_max_us = 0u;
     std::vector<std::int64_t> cpu_frame_us;
     std::vector<std::int64_t> gpu_frame_us;
     std::vector<std::int64_t> gpu_shadow_us;
@@ -368,10 +374,21 @@ int run_verify_budgets(const tools::CliArgs& args) {
                                          0.0f, drag);
             streamer.step_living_entities(lx, ly, lz, ctrl, 0.05f, nullptr, nullptr, nullptr, 0.0f);
 
+            simulation::TickStageTimings tick_timings{};
+            tick_timings.now_us = &platform::Platform::monotonic_time_us;
             const std::uint64_t t0 = platform::Platform::monotonic_time_us();
-            simulation::step_world_tick(w, kEnvStepTicks20Hz, &sim_jobs);
+            simulation::step_world_tick(w, kEnvStepTicks20Hz, &sim_jobs, &tick_timings);
             const std::uint64_t t1 = platform::Platform::monotonic_time_us();
-            total_sim_us += (t1 >= t0) ? (t1 - t0) : 0u;
+            const std::uint64_t tick_dt = (t1 >= t0) ? (t1 - t0) : 0u;
+            total_sim_us += tick_dt;
+            sim_tick_max_us = std::max(sim_tick_max_us, tick_dt);
+            for (std::size_t si = 0u; si < 9u; ++si) {
+                stage_sum_us[si] += tick_timings.stage_us[si];
+                stage_max_us[si] = std::max(stage_max_us[si], tick_timings.stage_us[si]);
+            }
+            det_hash_sum_us += tick_timings.determinism_hash_us;
+            det_hash_max_us = std::max(det_hash_max_us, tick_timings.determinism_hash_us);
+            det_hash_calls += tick_timings.determinism_hash_calls;
             (void)audio_dev.pump(50000u); // Advance 50 ms on real 48 kHz silent audio clock (AP8-A6)
 
             streamer.update_player(lx, ly, lz, ctrl.vx, ctrl.vy, ctrl.vz, false);
@@ -492,6 +509,31 @@ int run_verify_budgets(const tools::CliArgs& args) {
     j["frames"] = frames;
     j["sim_threads"] = worker_cnt;
     j["sim_tick_avg_us"] = sim_avg_us;
+    j["sim_tick_max_us"] = static_cast<std::int64_t>(sim_tick_max_us);
+    {
+        JsonValue::Array run_avgs;
+        run_avgs.reserve(sim_avg_samples.size());
+        for (const std::int64_t s : sim_avg_samples) {
+            run_avgs.emplace_back(s);
+        }
+        j["sim_run_avg_us"] = JsonValue(std::move(run_avgs));
+        const std::uint64_t total_ticks = static_cast<std::uint64_t>(runs) * static_cast<std::uint64_t>(frames);
+        static constexpr std::array<const char*, 9> kStageNames = {
+            "s1_events",   "s2_entity_soa", "s3_rock_mech", "s4_conduits", "s5_hydrology",
+            "s6_gas_fire", "s7_eco_econ",   "s8_barrier",   "s9_fidelity",
+        };
+        JsonValue st_avg = JsonValue::object();
+        JsonValue st_max = JsonValue::object();
+        for (std::size_t si = 0u; si < 9u; ++si) {
+            st_avg[kStageNames[si]] = static_cast<std::int64_t>(stage_sum_us[si] / total_ticks);
+            st_max[kStageNames[si]] = static_cast<std::int64_t>(stage_max_us[si]);
+        }
+        j["sim_stage_avg_us"] = std::move(st_avg);
+        j["sim_stage_max_us"] = std::move(st_max);
+        j["sim_det_hash_avg_us"] = static_cast<std::int64_t>(det_hash_sum_us / total_ticks);
+        j["sim_det_hash_max_us"] = static_cast<std::int64_t>(det_hash_max_us);
+        j["sim_det_hash_calls"] = static_cast<std::int64_t>(det_hash_calls);
+    }
     j["sim_budget_us"] = kSimBudgetUs;
     j["sim_margin_us"] = kSimBudgetUs - sim_avg_us;
     j["working_set_bytes"] = static_cast<std::int64_t>(rss_bytes);

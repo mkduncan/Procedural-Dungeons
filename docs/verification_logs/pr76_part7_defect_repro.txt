@@ -1,0 +1,14 @@
+# CI-of-Record Targeted Revert Proof (`MUT-08`: PR #76 Part 7)
+
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50428091880 (`ubuntu-24.04`, GCC 14 Release headless, commit `afeb2d0`, PR #76 head, 2026-12-19, attempt 1)
+- Workflow: `.github/workflows/probe-pr76-reverts.yml` (temporary; deleted in PR #77)
+- Baseline: Gate 3 `121,535/519`
+
+```text
+ISLWE Verification Suite: 121535/121535 assertions passed across 519 distinct check sites (0 failures)
+[pr76-herolod-tag-3-fn] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:4554: tw_hero.lod == 3u (7.2-R1: HeroLOD surface must carry distinct lod_tag=3 (not collide with LOD0=0/1/2), got 0)
+[pr76-stream-director-bfs-depth-6] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:4711: queued_r2 == 98 (7.4-R2: all-open portal BFS must reach all 98 outer 5x5x5 shell slots (got 66/98))
+[pr76-gamma-g-unconditional-hit] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:4789: hits_origin == 0u (7.4-R6: non-intersecting origin walk must not inflate prefetch_gamma_g_hits (got 7851))
+[pr76-gamma-g-no-traversal] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_3_sdf_surfacenets.cpp:4815: async_plan_st.prefetch_gamma_g_hits() > hits_origin (7.4-R6: expected prefetch portal_fn to record a Gamma_G hit on traversing midpoint chunk (24,32,15) prof=2)
+OK: all 4/4 targeted reverts killed.
+```
