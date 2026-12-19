@@ -1864,36 +1864,123 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         origin_chunk_ = ChunkCoord3D{cx, cy, cz};
     }
     const auto p = ensure_plan(cx, cy, cz);
+    {
+        // Flush pending chunk spawns BEFORE computing spawn clearance so eval_collision_sdf_mm
+        // includes spawned solid entities (minecarts, NPCs, predators, sluice wheels, hoists)
+        // and physics props (supply crates, spall boulders).
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        flush_pending_spawns_locked(true);
+    }
 
-    const auto nb = gather_neighbors_3x3x3(cx, cy, cz);
     const ChunkCoord3D dest_c{cx, cy, cz};
-    auto find_ground_y_for = [&](float tx, float tz) -> float {
-        float gy = p->floor_ly;
-        for (int step = 0; step <= 62; ++step) {
-            const float y_try = (gy + 3.2f) - static_cast<float>(step) * 0.10f;
-            if (y_try < gy - 3.0f) break;
-            if (eval_world_sdf_mm(chunk_local_f_to_mm(dest_c, tx, y_try, tz), nb) <= 0.0f) {
-                gy = y_try;
-                break;
+    std::vector<std::pair<float, float>> predator_xz;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& e : entities_) {
+            if (e.active && e.kind == InteractiveKind::HostilePredator && e.home_chunk == dest_c) {
+                predator_xz.emplace_back(static_cast<float>(e.pos_mm.x - dest_c.x * kChunkExtentMm) * 0.001f,
+                                         static_cast<float>(e.pos_mm.z - dest_c.z * kChunkExtentMm) * 0.001f);
             }
         }
-        if (p->has_water) {
-            gy = std::max(gy, effective_chunk_water_ly(*p) - 0.35f);
+    }
+
+    auto near_shaft = [&](float tx, float tz) noexcept -> bool {
+        if (!p->portal_down) return false;
+        const float dx = tx - p->down_shaft_lx;
+        const float dz = tz - p->down_shaft_lz;
+        return (dx * dx + dz * dz) < (p->down_shaft_r + 2.4f) * (p->down_shaft_r + 2.4f);
+    };
+    auto near_predator = [&](float tx, float tz) noexcept -> bool {
+        for (const auto& [px, pz] : predator_xz) {
+            const float dx = tx - px;
+            const float dz = tz - pz;
+            if (dx * dx + dz * dz < 1.25f * 1.25f) return true;
         }
-        return gy;
+        return false;
+    };
+    auto has_standing_clearance = [&](float tx, float gy, float tz, std::int64_t min_clear_mm) -> bool {
+        bool near_ladder = false;
+        const std::int64_t d_sup = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, gy - 0.12f, tz));
+        if (d_sup > 50LL) return false;
+        // On a flat horizontal floor (D(y) = y - gy), gy + 0.35 m is at most 350 mm from the floor itself,
+        // so cap the shin check at 280 mm while enforcing full min_clear_mm at torso/chest/head height.
+        const std::int64_t low_clear_mm = std::min<std::int64_t>(min_clear_mm, 280LL);
+        const std::int64_t d_low =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, gy + 0.35f, tz), nullptr, &near_ladder);
+        if (near_ladder || d_low < low_clear_mm) return false;
+        const std::int64_t d_mid =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, gy + 0.90f, tz), nullptr, &near_ladder);
+        if (near_ladder || d_mid < min_clear_mm) return false;
+        const std::int64_t d_chest =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, gy + 1.45f, tz), nullptr, &near_ladder);
+        if (near_ladder || d_chest < min_clear_mm) return false;
+        const std::int64_t d_head =
+            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, gy + 1.72f, tz), nullptr, &near_ladder);
+        return !near_ladder && d_head >= min_clear_mm;
     };
 
-    float best_lx = p->hub_lx;
-    float best_lz = p->hub_lz;
-    if (p->portal_down) {
-        const float dx = best_lx - p->down_shaft_lx;
-        const float dz = best_lz - p->down_shaft_lz;
-        if (dx * dx + dz * dz < (p->down_shaft_r + 2.4f) * (p->down_shaft_r + 2.4f)) {
-            best_lx = std::clamp(best_lx + ((dx >= 0.0f) ? 4.2f : -4.2f), 9.0f, 23.0f);
-            best_lz = std::clamp(best_lz + ((dz >= 0.0f) ? 4.2f : -4.2f), 9.0f, 23.0f);
+    // Scan downward in coarse 0.20 m steps requiring a genuine air -> solid (prev_d > 0 && cur_d <= 0)
+    // transition, then refine with 0.05 m substeps so low ceilings, overhangs, and stalactites are NEVER
+    // mistaken for walkable floors.
+    auto find_valid_ground_y = [&](float tx, float tz, std::int64_t min_clear_mm, bool allow_water,
+                                   float& out_gy) -> bool {
+        const float y_top = std::min(kChunkM - 2.4f, p->floor_ly + 5.2f);
+        const float y_bot = std::max(1.5f, p->floor_ly - 3.6f);
+        const float eff_wy = p->has_water ? effective_chunk_water_ly(*p) : -10000.0f;
+        constexpr float kCoarseStep = 0.20f;
+        constexpr float kFineStep = 0.05f;
+        const int n_steps = std::max(1, static_cast<int>(std::ceil((y_top - y_bot) / kCoarseStep)));
+        float prev_y = y_top;
+        std::int64_t prev_d = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, y_top, tz));
+        for (int step = 1; step <= n_steps; ++step) {
+            const float y_cur = std::max(y_bot, y_top - static_cast<float>(step) * kCoarseStep);
+            const std::int64_t cur_d = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, y_cur, tz));
+            if (prev_d > 0LL && cur_d <= 0LL) {
+                float ref_prev_y = prev_y;
+                std::int64_t ref_prev_d = prev_d;
+                float cand_gy = y_cur;
+                for (int sub = 1; sub <= 4; ++sub) {
+                    const float ry = std::max(y_cur, prev_y - static_cast<float>(sub) * kFineStep);
+                    const std::int64_t rd = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, ry, tz));
+                    if (ref_prev_d > 0LL && rd <= 0LL) {
+                        const float span = static_cast<float>(ref_prev_d - rd);
+                        const float frac = (span > 0.0f) ? (static_cast<float>(-rd) / span) : 0.5f;
+                        cand_gy = ry + frac * (ref_prev_y - ry);
+                        break;
+                    }
+                    ref_prev_y = ry;
+                    ref_prev_d = rd;
+                }
+                if (!allow_water && p->has_water && cand_gy < eff_wy - 0.12f) {
+                    prev_y = y_cur;
+                    prev_d = cur_d;
+                    continue;
+                }
+                if (has_standing_clearance(tx, cand_gy, tz, min_clear_mm)) {
+                    out_gy = cand_gy;
+                    return true;
+                }
+            }
+            prev_y = y_cur;
+            prev_d = cur_d;
         }
-    }
-    float ground_y = find_ground_y_for(best_lx, best_lz);
+        if (allow_water && p->has_water) {
+            const float water_gy = eff_wy - 0.35f;
+            const std::int64_t low_clear_mm = std::min<std::int64_t>(min_clear_mm, 280LL);
+            bool near_ladder = false;
+            const std::int64_t d_low =
+                eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, water_gy + 0.35f, tz), nullptr, &near_ladder);
+            const std::int64_t d_mid =
+                eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, water_gy + 0.90f, tz), nullptr, &near_ladder);
+            const std::int64_t d_head =
+                eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, tx, water_gy + 1.72f, tz), nullptr, &near_ladder);
+            if (!near_ladder && d_low >= low_clear_mm && d_mid >= min_clear_mm && d_head >= min_clear_mm) {
+                out_gy = water_gy;
+                return true;
+            }
+        }
+        return false;
+    };
 
     static constexpr std::array<std::pair<float, float>, 13> kTeleportOffsets = {{
         {0.0f, 0.0f},
@@ -1910,29 +1997,94 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
         {-4.2f, 4.2f},
         {4.2f, 4.2f},
     }};
-    for (const auto& [ox, oz] : kTeleportOffsets) {
-        const float cand_x = std::clamp(p->hub_lx + ox, 9.0f, 23.0f);
-        const float cand_z = std::clamp(p->hub_lz + oz, 9.0f, 23.0f);
-        if (p->portal_down) {
-            const float dx = cand_x - p->down_shaft_lx;
-            const float dz = cand_z - p->down_shaft_lz;
-            if (dx * dx + dz * dz < (p->down_shaft_r + 2.4f) * (p->down_shaft_r + 2.4f)) {
-                continue;
+    std::vector<std::pair<float, float>> grid_candidates;
+    auto ensure_grid_candidates = [&]() {
+        if (!grid_candidates.empty()) return;
+        for (float gz = 5.0f; gz <= kChunkM - 5.0f; gz += 2.0f) {
+            for (float gx = 5.0f; gx <= kChunkM - 5.0f; gx += 2.0f) {
+                grid_candidates.emplace_back(gx, gz);
             }
         }
-        const float cand_gy = find_ground_y_for(cand_x, cand_z);
-        bool near_ladder = false;
-        const std::int64_t d_low = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.35f, cand_z));
-        const std::int64_t d_mid =
-            eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 0.85f, cand_z), nullptr, &near_ladder);
-        const std::int64_t d_head = eval_collision_sdf_mm(chunk_local_f_to_mm(dest_c, cand_x, cand_gy + 1.68f, cand_z));
-        if (!near_ladder && d_low >= 280LL && d_mid >= 280LL && d_head >= 280LL) {
-            best_lx = cand_x;
-            best_lz = cand_z;
-            ground_y = cand_gy;
-            break;
+        std::sort(grid_candidates.begin(), grid_candidates.end(), [&](const auto& a, const auto& b) {
+            const float dax = a.first - p->hub_lx, daz = a.second - p->hub_lz;
+            const float dbx = b.first - p->hub_lx, dbz = b.second - p->hub_lz;
+            const float da = dax * dax + daz * daz;
+            const float db = dbx * dbx + dbz * dbz;
+            if (da != db) return da < db;
+            if (a.first != b.first) return a.first < b.first;
+            return a.second < b.second;
+        });
+    };
+
+    auto pick_safe_spawn = [&](float& out_lx, float& out_gy, float& out_lz) -> bool {
+        struct SearchPass {
+            std::int64_t min_clear_mm;
+            bool allow_water;
+            bool avoid_predators;
+        };
+        static constexpr std::array<SearchPass, 4> kPasses = {{
+            {360LL, false, true},
+            {360LL, true, true},
+            {280LL, true, false},
+            {180LL, true, false},
+        }};
+        // First try hub-local offsets across preferred passes (dry, then shallow water) so players stay near
+        // the designed chamber hub instead of drifting to a remote corner wall on flooded/river hubs.
+        for (std::size_t pi = 0; pi < 2u; ++pi) {
+            const auto& pass = kPasses[pi];
+            for (const auto& [ox, oz] : kTeleportOffsets) {
+                const float cand_x = std::clamp(p->hub_lx + ox, 5.0f, kChunkM - 5.0f);
+                const float cand_z = std::clamp(p->hub_lz + oz, 5.0f, kChunkM - 5.0f);
+                if (near_shaft(cand_x, cand_z)) continue;
+                if (pass.avoid_predators && near_predator(cand_x, cand_z)) continue;
+                float cand_gy = 0.0f;
+                if (find_valid_ground_y(cand_x, cand_z, pass.min_clear_mm, pass.allow_water, cand_gy)) {
+                    out_lx = cand_x;
+                    out_gy = cand_gy;
+                    out_lz = cand_z;
+                    return true;
+                }
+            }
         }
-    }
+        // If no hub-local offset is clear, fall back to concentric grid search across all 4 passes.
+        for (std::size_t pi = 0; pi < kPasses.size(); ++pi) {
+            const auto& pass = kPasses[pi];
+            if (pi >= 2u) {
+                for (const auto& [ox, oz] : kTeleportOffsets) {
+                    const float cand_x = std::clamp(p->hub_lx + ox, 5.0f, kChunkM - 5.0f);
+                    const float cand_z = std::clamp(p->hub_lz + oz, 5.0f, kChunkM - 5.0f);
+                    if (near_shaft(cand_x, cand_z)) continue;
+                    if (pass.avoid_predators && near_predator(cand_x, cand_z)) continue;
+                    float cand_gy = 0.0f;
+                    if (find_valid_ground_y(cand_x, cand_z, pass.min_clear_mm, pass.allow_water, cand_gy)) {
+                        out_lx = cand_x;
+                        out_gy = cand_gy;
+                        out_lz = cand_z;
+                        return true;
+                    }
+                }
+            }
+            ensure_grid_candidates();
+            for (const auto& [cand_x, cand_z] : grid_candidates) {
+                if (near_shaft(cand_x, cand_z)) continue;
+                if (pass.avoid_predators && near_predator(cand_x, cand_z)) continue;
+                float cand_gy = 0.0f;
+                if (find_valid_ground_y(cand_x, cand_z, pass.min_clear_mm, pass.allow_water, cand_gy)) {
+                    out_lx = cand_x;
+                    out_gy = cand_gy;
+                    out_lz = cand_z;
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    float best_lx = p->hub_lx;
+    float best_lz = p->hub_lz;
+    float ground_y = p->floor_ly;
+    (void)pick_safe_spawn(best_lx, ground_y, best_lz);
+
     lx_m = best_lx;
     lz_m = best_lz;
     ly_m = ground_y + 1.68f;
@@ -1941,8 +2093,35 @@ void InfiniteWorldStreamer::teleport_to_chunk(std::int64_t cx, std::int64_t cy, 
     auth_char_body_.vel_mm_s = Vec3Mm{};
     auth_char_body_.eye_offset_mm = 1'680;
     auth_char_body_.grounded = true;
+    auth_char_body_.mode = physics::LocomotionMode::Stand;
     auth_body_synced_ = false;
     update_player(lx_m, ly_m, lz_m, 0.0f, 0.0f, 0.0f, synchronous_fill);
+
+    // Post-update re-check: if newly flushed neighbor entities overlapped the chosen spawn, re-pick once.
+    {
+        predator_xz.clear();
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            for (const auto& e : entities_) {
+                if (e.active && e.kind == InteractiveKind::HostilePredator && e.home_chunk == dest_c) {
+                    predator_xz.emplace_back(static_cast<float>(e.pos_mm.x - dest_c.x * kChunkExtentMm) * 0.001f,
+                                             static_cast<float>(e.pos_mm.z - dest_c.z * kChunkExtentMm) * 0.001f);
+                }
+            }
+        }
+        if (!has_standing_clearance(lx_m, ground_y, lz_m, 280LL)) {
+            if (pick_safe_spawn(best_lx, ground_y, best_lz)) {
+                lx_m = best_lx;
+                lz_m = best_lz;
+                ly_m = ground_y + 1.68f;
+                const Vec3Mm fixed_feet_mm = chunk_local_f_to_mm(dest_c, lx_m, ground_y, lz_m);
+                auth_char_body_.pos = QuantizedWorldPoint{fixed_feet_mm.x, fixed_feet_mm.y, fixed_feet_mm.z};
+                auth_char_body_.grounded = true;
+                auth_char_body_.mode = physics::LocomotionMode::Stand;
+                auth_body_synced_ = false;
+            }
+        }
+    }
 }
 
 void InfiniteWorldStreamer::shift_macro(std::int64_t dmx, std::int64_t dmy, std::int64_t dmz, bool preserve_state) {

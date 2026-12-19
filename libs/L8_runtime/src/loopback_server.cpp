@@ -322,6 +322,9 @@ JsonValue dispatch_qa_command(const JsonValue& cmd, QaDispatchContext& ctx) {
         if (ctx.on_caption) ctx.on_caption(hr.report);
         rep["hammer_echo_mm"] = static_cast<std::int64_t>(hr.echo_distance_m * 1000.0f);
         rep["hollow_behind"] = hr.hollow_behind;
+        rep["hit_enemy"] = hr.hit_enemy;
+        rep["defeated_enemy"] = hr.defeated_enemy;
+        rep["pending_windup"] = hr.pending_windup;
     } else if (op == "sluice") {
         // Distinct sluice-gate actuation (AP7-C15)
         std::string s_msg;

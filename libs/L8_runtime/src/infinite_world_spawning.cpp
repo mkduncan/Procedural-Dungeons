@@ -177,11 +177,54 @@ void InfiniteWorldStreamer::spawn_chunk_entities_locked(const ChunkPlan& plan) {
         npc.yaw = keyed_unit(world_key_, macro_shift_, c.x, c.y, c.z, 702u) * 2.0f * kPiF;
         entities_.push_back(npc);
 
-        // NPC Surveyors leave deterministic mineral chalk blazes in Dcal (§12.3, AP3-A8)
+        // NPC Surveyors leave deterministic mineral chalk blazes on nearby solid prop surfaces in Dcal (§12.3, AP3-A8).
+        // Never float mid-air blazes or invoke locking SDF queries while holding cache_mtx_.
         if (chalk_blazes_.size() < 64u) {
-            const std::uint8_t npc_sym = plan.gas_hazard ? 1u : (plan.has_water ? 2u : (npc.subtype == 0u ? 4u : 0u));
-            chalk_blazes_.push_back(ChalkBlazeMark{c, nx_l + 0.65f, ny_l + 1.25f, nz_l, 0.0f, 0.0f, 1.0f, npc_sym,
-                                                   chalk_blaze_symbol_name(npc_sym)});
+            const float blaze_y = ny_l + 1.25f;
+            float best_d = 3.0f;
+            bool found_wall = false;
+            float bx = 0.0f, bz = 0.0f, bnx = 0.0f, bnz = 1.0f;
+            for (const auto& col : plan.prop_colliders) {
+                if (col.climbable || col.is_gate) continue;
+                const float cy = static_cast<float>(col.local_mm.y) * 0.001f;
+                const float hy = static_cast<float>(col.half_extents_mm.y) * 0.001f;
+                if (blaze_y < cy - hy + 0.10f || blaze_y > cy + hy - 0.10f) continue;
+                const float cx = static_cast<float>(col.local_mm.x) * 0.001f;
+                const float cz = static_cast<float>(col.local_mm.z) * 0.001f;
+                const float dx = nx_l - cx;
+                const float dz = nz_l - cz;
+                const float d = det_hypot_f(dx, dz);
+                if (d < 0.05f || d >= best_d) continue;
+                best_d = d;
+                if (col.shape == ColliderShape::Box) {
+                    const float hx = static_cast<float>(col.half_extents_mm.x) * 0.001f;
+                    const float hz = static_cast<float>(col.half_extents_mm.z) * 0.001f;
+                    if (std::fabs(dx) * hz >= std::fabs(dz) * hx) {
+                        bnx = (dx >= 0.0f) ? 1.0f : -1.0f;
+                        bnz = 0.0f;
+                        bx = cx + bnx * (hx + 0.05f);
+                        bz = std::clamp(nz_l, cz - std::max(0.0f, hz - 0.12f), cz + std::max(0.0f, hz - 0.12f));
+                    } else {
+                        bnx = 0.0f;
+                        bnz = (dz >= 0.0f) ? 1.0f : -1.0f;
+                        bx = std::clamp(nx_l, cx - std::max(0.0f, hx - 0.12f), cx + std::max(0.0f, hx - 0.12f));
+                        bz = cz + bnz * (hz + 0.05f);
+                    }
+                } else {
+                    const float rad = static_cast<float>(col.half_extents_mm.x) * 0.001f;
+                    bnx = dx / d;
+                    bnz = dz / d;
+                    bx = cx + bnx * (rad + 0.05f);
+                    bz = cz + bnz * (rad + 0.05f);
+                }
+                found_wall = true;
+            }
+            if (found_wall) {
+                const std::uint8_t npc_sym =
+                    plan.gas_hazard ? 1u : (plan.has_water ? 2u : (npc.subtype == 0u ? 4u : 0u));
+                chalk_blazes_.push_back(
+                    ChalkBlazeMark{c, bx, blaze_y, bz, bnx, 0.0f, bnz, npc_sym, chalk_blaze_symbol_name(npc_sym)});
+            }
         }
     }
 

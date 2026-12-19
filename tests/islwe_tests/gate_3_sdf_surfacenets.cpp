@@ -5229,6 +5229,280 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                       empty_bg_g.evaluate_mm(0u, Vec3Mm{16'384, -32'768, 16'384}) == geometry::kSdfBackgroundSolidMm,
                   "1.2-R4a: empty/invalid-root SdfGraph::evaluate_mm must equal kSdfBackgroundSolidMm (-16384 mm)");
     }
+
+    // 3.32 Gameplay Regressions (v3.2.2): Safe Spawn Clearance, ActiveArc/Walk-In/Turn Melee, Direct LOS,
+    //      Prompt-to-Melee Parity & Walker Grounding
+    {
+        // (a) Safe spawn clearance across BOTH default seeds on fixed showcase/start chunks.
+        auto local_f_to_mm = [](ChunkCoord3D c, float lx, float ly, float lz) -> Vec3Mm {
+            return Vec3Mm{
+                c.x * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lx) * 1000.0)),
+                c.y * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(ly) * 1000.0)),
+                c.z * kChunkExtentMm + static_cast<std::int64_t>(std::llround(static_cast<double>(lz) * 1000.0))};
+        };
+        const std::array<Seed128, 2> kDefaultSeeds = {{
+            seed128_from_u64(0x1517E5C0ull, 42ull),
+            seed128_from_u64(0x1517E2026ull, 42ull),
+        }};
+        static constexpr std::array<ChunkCoord3D, 5> kSpawnChunks = {{
+            ChunkCoord3D{0, 0, 0},
+            ChunkCoord3D{-1, 0, 0},
+            ChunkCoord3D{0, -1, 0},
+            ChunkCoord3D{1, 0, 0},
+            ChunkCoord3D{0, 0, -1},
+        }};
+        for (std::size_t si = 0; si < kDefaultSeeds.size(); ++si) {
+            runtime::InfiniteWorldStreamer st_sp(kDefaultSeeds[si], 1u, 16u, 320u);
+            for (const auto& cc : kSpawnChunks) {
+                float slx = 16.384f, sly = 12.32f, slz = 16.384f;
+                const bool sync_fill = (si == 0u && cc == ChunkCoord3D{-1, 0, 0});
+                st_sp.teleport_to_chunk(cc.x, cc.y, cc.z, slx, sly, slz, sync_fill);
+                if (!sync_fill) st_sp.flush_streaming();
+                const float feet_y = sly - 1.68f;
+                const auto cp = st_sp.ensure_plan(cc.x, cc.y, cc.z);
+                CHECK_MSG(cp != nullptr, "3.32a: missing ChunkPlan after teleport");
+                const std::int64_t d_low = st_sp.eval_collision_sdf_mm(local_f_to_mm(cc, slx, feet_y + 0.35f, slz));
+                const std::int64_t d_mid = st_sp.eval_collision_sdf_mm(local_f_to_mm(cc, slx, feet_y + 0.90f, slz));
+                const std::int64_t d_chest = st_sp.eval_collision_sdf_mm(local_f_to_mm(cc, slx, feet_y + 1.45f, slz));
+                const std::int64_t d_head = st_sp.eval_collision_sdf_mm(local_f_to_mm(cc, slx, feet_y + 1.72f, slz));
+                const std::int64_t d_sup = st_sp.eval_collision_sdf_mm(local_f_to_mm(cc, slx, feet_y - 0.12f, slz));
+                const float eff_wy = (cp && cp->has_water) ? st_sp.effective_chunk_water_ly(*cp) : -10000.0f;
+                const bool submerged = cp && cp->has_water && (feet_y < eff_wy - 0.05f);
+                const std::string tag = "seed_idx=" + std::to_string(si) + " chunk=(" + std::to_string(cc.x) + "," +
+                                        std::to_string(cc.y) + "," + std::to_string(cc.z) + ") pos=(" +
+                                        std::to_string(slx) + "," + std::to_string(feet_y) + "," + std::to_string(slz) +
+                                        ") water=" + std::to_string(eff_wy);
+                CHECK_MSG(d_low >= 280LL && d_mid >= 280LL && d_chest >= 280LL && d_head >= 280LL,
+                          "3.32a: Spawn clipped into solid object (" + tag + "): d_low=" + std::to_string(d_low) +
+                              " d_mid=" + std::to_string(d_mid) + " d_chest=" + std::to_string(d_chest) +
+                              " d_head=" + std::to_string(d_head));
+                if (!submerged) {
+                    CHECK_MSG(d_sup <= 50LL,
+                              "3.32a: Dry spawn lacks floor support (" + tag + "): d_sup=" + std::to_string(d_sup));
+                }
+            }
+        }
+
+        // Helper: load fixed chunk {-1,0,0} with Abyssal Rock-Lurker spider for melee tests (b)-(e).
+        constexpr ChunkCoord3D c_pred{-1, 0, 0};
+        auto find_lurker = [&](runtime::InfiniteWorldStreamer& st, runtime::WorldInteractiveEntity& out_e) -> bool {
+            for (const auto& e : st.snapshot_entities()) {
+                if (e.active && e.home_chunk == c_pred && e.kind == runtime::InteractiveKind::HostilePredator) {
+                    out_e = e;
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto get_lurker_hp = [&](runtime::InfiniteWorldStreamer& st, StableId id) -> float {
+            for (const auto& e : st.snapshot_entities()) {
+                if (e.id == id) return e.hp;
+            }
+            return -1.0f;
+        };
+
+        // (b) Walk-in swing: start swing at 3.8 m (outside 3.50 m reach), step in to 2.2 m during Windup -> must hit!
+        {
+            runtime::InfiniteWorldStreamer st_wi(seed, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_wi.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_wi.flush_streaming();
+            runtime::WorldInteractiveEntity lurker{};
+            CHECK_MSG(find_lurker(st_wi, lurker), "3.32b: expected HostilePredator in {-1,0,0}");
+            if (lurker.active) {
+                const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
+                const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
+                const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
+                float px = lkx - 3.80f, py = lky + 1.68f, pz = lkz;
+                const float adx = lkx - px, ady = (lky + 0.35f) - py, adz = lkz - pz;
+                const float ay = std::atan2(adx, -adz);
+                const float ap = std::atan2(ady, std::hypot(adx, adz));
+                runtime::FpsControllerState ctrl{};
+                const auto hr0 = st_wi.strike_survey_hammer(px, py, pz, adx, ady, adz, false, ctrl);
+                CHECK_MSG(!hr0.hit_enemy && ctrl.pending_melee_strike,
+                          "3.32b: Out-of-reach swing must arm pending_melee_strike for Windup->ActiveArc");
+                // Walk inside melee reach during Windup.
+                px = lkx - 2.20f;
+                st_wi.sync_authoritative_body_from_local(px, py, pz, ctrl);
+                bool hit = false;
+                for (int t = 0; t < 8; ++t) {
+                    st_wi.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f, ap,
+                                              ay);
+                    if (ctrl.has_completed_melee_result && ctrl.completed_melee_hit_enemy) {
+                        hit = true;
+                        ctrl.has_completed_melee_result = false;
+                        break;
+                    }
+                }
+                const float hp_after = get_lurker_hp(st_wi, lurker.id);
+                CHECK_MSG(hit && hp_after <= lurker.max_hp - 41.0f,
+                          "3.32b: Walk-in swing failed to hit predator! hit=" + std::to_string(hit ? 1 : 0) +
+                              " hp=" + std::to_string(hp_after));
+            }
+        }
+
+        // (c) Mid-ActiveArc turn-on-target: enter ActiveArc facing 90 deg away, miss on tick 1, turn onto spider next
+        //     tick while still in ActiveArc -> must connect!
+        {
+            runtime::InfiniteWorldStreamer st_tn(seed, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_tn.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_tn.flush_streaming();
+            runtime::WorldInteractiveEntity lurker{};
+            CHECK_MSG(find_lurker(st_tn, lurker), "3.32c: expected HostilePredator in {-1,0,0}");
+            if (lurker.active) {
+                const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
+                const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
+                const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
+                float px = lkx - 2.20f, py = lky + 1.68f, pz = lkz;
+                const float adx = lkx - px, ady = (lky + 0.35f) - py, adz = lkz - pz;
+                const float ay = std::atan2(adx, -adz);
+                const float ap = std::atan2(ady, std::hypot(adx, adz));
+                const float away_yaw = ay + 1.5707963f;
+                runtime::FpsControllerState ctrl{};
+                st_tn.sync_authoritative_body_from_local(px, py, pz, ctrl);
+                (void)st_tn.strike_survey_hammer(px, py, pz, std::sin(away_yaw), 0.0f, -std::cos(away_yaw), false,
+                                                 ctrl);
+                // Advance in small 0.02s steps until we observe the first tick inside ActiveArc (miss while facing
+                // away).
+                bool saw_active_miss = false;
+                bool hit_after_turn = false;
+                for (int t = 0; t < 25; ++t) {
+                    const float cur_yaw = saw_active_miss ? ay : away_yaw;
+                    const float cur_pitch = saw_active_miss ? ap : 0.0f;
+                    st_tn.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.02f,
+                                              cur_pitch, cur_yaw);
+                    if (!saw_active_miss && ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc) {
+                        CHECK_MSG(!ctrl.pending_strike_hit_delivered && ctrl.pending_melee_strike,
+                                  "3.32c: ActiveArc miss prematurely consumed pending_melee_strike");
+                        saw_active_miss = true;
+                    } else if (ctrl.has_completed_melee_result && ctrl.completed_melee_hit_enemy) {
+                        hit_after_turn = true;
+                        ctrl.has_completed_melee_result = false;
+                        break;
+                    }
+                }
+                CHECK_MSG(saw_active_miss && hit_after_turn, "3.32c: Mid-ActiveArc turn-on-target failed! saw_miss=" +
+                                                                 std::to_string(saw_active_miss ? 1 : 0) +
+                                                                 " hit=" + std::to_string(hit_after_turn ? 1 : 0));
+            }
+        }
+
+        // (d) Low spider aim over floor + solid-wall occlusion (both prompt and melee)
+        {
+            runtime::InfiniteWorldStreamer st_los(seed, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_los.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_los.flush_streaming();
+            runtime::WorldInteractiveEntity lurker{};
+            CHECK_MSG(find_lurker(st_los, lurker), "3.32d: expected HostilePredator in {-1,0,0}");
+            if (lurker.active) {
+                const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
+                const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
+                const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
+                // Aim slightly into floor in front of spider while eye->center LOS stays clear.
+                float px = lkx - 2.10f, py = lky + 1.68f, pz = lkz;
+                const float low_dx = (lkx - 0.55f) - px;
+                const float low_dy = (lky - 0.15f) - py;
+                const float low_dz = lkz - pz;
+                runtime::FpsControllerState ctrl{};
+                st_los.sync_authoritative_body_from_local(px, py, pz, ctrl);
+                (void)st_los.strike_survey_hammer(px, py, pz, low_dx, low_dy, low_dz, false, ctrl);
+                bool hit_low = false;
+                for (int t = 0; t < 8; ++t) {
+                    st_los.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f,
+                                               std::atan2(low_dy, std::hypot(low_dx, low_dz)),
+                                               std::atan2(low_dx, -low_dz));
+                    if (ctrl.has_completed_melee_result && ctrl.completed_melee_hit_enemy) {
+                        hit_low = true;
+                        ctrl.has_completed_melee_result = false;
+                        break;
+                    }
+                }
+                CHECK_MSG(hit_low, "3.32d: Low aim toward floor ahead of spider failed to connect with open LOS");
+
+                // Occlusion: place player below the solid floor slab directly beneath the spider (guaranteed rock
+                // between eye and spider center) — verify BOTH prompt and melee refuse to pass through solid rock.
+                const float occ_px = lkx, occ_py = lky - 2.20f, occ_pz = lkz;
+                const float mid_d = st_los.eval_world_sdf_global_mm(local_f_to_mm(c_pred, lkx, lky - 1.10f, lkz));
+                CHECK_MSG(mid_d <= -0.05f,
+                          "3.32d: Expected solid rock under floor for occlusion probe, got " + std::to_string(mid_d));
+                const std::string occ_prompt = st_los.peek_interaction_prompt(occ_px, occ_py, occ_pz, 0.0f, 1.0f, 0.0f);
+                CHECK_MSG(occ_prompt.find("[H/LMB] Strike") == std::string::npos,
+                          "3.32d: Prompt must not show strike through solid rock! prompt=" + occ_prompt);
+                runtime::FpsControllerState occ_ctrl{};
+                const auto hr_occ =
+                    st_los.strike_survey_hammer(occ_px, occ_py, occ_pz, 0.0f, 1.0f, 0.0f, false, occ_ctrl);
+                occ_ctrl.combat_clock_ms += 200;
+                const auto hr_occ2 =
+                    st_los.strike_survey_hammer(occ_px, occ_py, occ_pz, 0.0f, 1.0f, 0.0f, false, occ_ctrl);
+                CHECK_MSG(!hr_occ.hit_enemy && !hr_occ2.hit_enemy,
+                          "3.32d: Melee strike penetrated solid rock wall/floor!");
+            }
+        }
+
+        // (e) Prompt-to-melee parity: whenever peek_interaction_prompt displays "[H/LMB] Strike ...", swinging must
+        // hit.
+        {
+            runtime::InfiniteWorldStreamer st_pm(seed, 1u, 16u, 320u);
+            float blx = 16.384f, bly = 12.4f, blz = 16.384f;
+            st_pm.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_pm.flush_streaming();
+            runtime::WorldInteractiveEntity lurker{};
+            CHECK_MSG(find_lurker(st_pm, lurker), "3.32e: expected HostilePredator in {-1,0,0}");
+            if (lurker.active) {
+                const float lkx = static_cast<float>(lurker.pos_mm.x - c_pred.x * kChunkExtentMm) * 0.001f;
+                const float lky = static_cast<float>(lurker.pos_mm.y - c_pred.y * kChunkExtentMm) * 0.001f;
+                const float lkz = static_cast<float>(lurker.pos_mm.z - c_pred.z * kChunkExtentMm) * 0.001f;
+                float px = lkx - 2.35f, py = lky + 1.68f, pz = lkz;
+                const float adx = lkx - px, ady = (lky + 0.35f) - py, adz = lkz - pz;
+                const float al = std::sqrt(adx * adx + ady * ady + adz * adz);
+                const float ux = adx / al, uy = ady / al, uz = adz / al;
+                const std::string prompt = st_pm.peek_interaction_prompt(px, py, pz, ux, uy, uz);
+                CHECK_MSG(prompt.find("[H/LMB] Strike") != std::string::npos,
+                          "3.32e: Expected strike prompt at 2.35m, got '" + prompt + "'");
+                runtime::FpsControllerState ctrl{};
+                st_pm.sync_authoritative_body_from_local(px, py, pz, ctrl);
+                (void)st_pm.strike_survey_hammer(px, py, pz, ux, uy, uz, false, ctrl);
+                bool hit = false;
+                for (int t = 0; t < 8; ++t) {
+                    st_pm.step_fps_controller(px, py, pz, ctrl, 0.0f, 0.0f, 0.0f, false, false, false, false, 0.05f,
+                                              std::atan2(uy, std::hypot(ux, uz)), std::atan2(ux, -uz));
+                    if (ctrl.has_completed_melee_result && ctrl.completed_melee_hit_enemy) {
+                        hit = true;
+                        ctrl.has_completed_melee_result = false;
+                        break;
+                    }
+                }
+                CHECK_MSG(hit, "3.32e: Prompt promised strike but melee swing missed!");
+            }
+        }
+
+        // (f) Walker grounding: active ground walkers must stay in open void and never snap up into ceilings.
+        {
+            runtime::InfiniteWorldStreamer st_wk(seed, 1u, 16u, 320u);
+            for (const auto& cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{-1, 0, 0}}) {
+                float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+                st_wk.teleport_to_chunk(cc.x, cc.y, cc.z, lx, ly, lz, false);
+                st_wk.flush_streaming();
+                runtime::FpsControllerState ctrl{};
+                for (int f = 0; f < 30; ++f) {
+                    st_wk.step_living_entities(lx, ly, lz, ctrl, 0.025f);
+                }
+                for (const auto& e : st_wk.snapshot_entities()) {
+                    if (!e.active || e.home_chunk != cc) continue;
+                    if (e.kind != runtime::InteractiveKind::HostilePredator &&
+                        e.kind != runtime::InteractiveKind::NpcExplorer) {
+                        continue;
+                    }
+                    const float d_mid =
+                        st_wk.eval_world_sdf_global_mm(Vec3Mm{e.pos_mm.x, e.pos_mm.y + 500LL, e.pos_mm.z});
+                    CHECK_MSG(d_mid > 0.0f, "3.32f: Ground walker " + e.name +
+                                                " embedded in solid rock (d_mid=" + std::to_string(d_mid) + ")");
+                }
+            }
+        }
+    }
 }
 
 } // namespace islwe::tests

@@ -543,6 +543,7 @@ struct FpsControllerState {
     std::int64_t combat_clock_ms{0};
     bool pending_melee_strike{false};
     bool pending_strike_hit_delivered{false};
+    bool pending_strike_had_target{false};
     bool queued_melee_swing{false};
     float pending_strike_dx{0.0f}, pending_strike_dy{0.0f}, pending_strike_dz{-1.0f};
     bool has_completed_melee_result{false};
@@ -786,7 +787,8 @@ public:
 
     // Survey hammer acoustic hollow-wall probe (< 1.8m) & live 128mm SparseChunkVolume rock/ore excavation.
     HammerStrikeResult strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y,
-                                            float dir_z, bool excavate_rock, FpsControllerState& ctrl);
+                                            float dir_z, bool excavate_rock, FpsControllerState& ctrl,
+                                            bool active_arc_sweep = false);
 
     // Launches a physical rigid-body stone or glowing magnesium flare into the cavern.
     void throw_flare_or_stone(float cam_lx, float cam_ly, float cam_lz, float dir_x, float dir_y, float dir_z,
