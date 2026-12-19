@@ -5176,6 +5176,7 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             bool checked_bisection = false;
             for (const auto& sp : ell_sp) {
                 if (sp.kind == SpeleothemClass::Stalactite) {
+                    CHECK_MSG(sp.root_burial_mm == 1450, "6.3-R3: Stalactite root_burial_mm must equal +1,450 mm");
                     const Vec3Mm surf{sp.anchor_mm.x, sp.anchor_mm.y - sp.root_burial_mm, sp.anchor_mm.z};
                     CHECK_MSG(std::llabs(ellipsoid_sdf(surf)) <= 4LL,
                               "6.3-R3: bisected ceiling surface must lie within <= 2-4 mm of D=0");
@@ -5183,6 +5184,9 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     CHECK(ellipsoid_sdf(sp.anchor_mm) < 0);
                     checked_bisection = true;
                 } else if (sp.kind == SpeleothemClass::Stalagmite || sp.kind == SpeleothemClass::CalciteColumn) {
+                    if (sp.kind == SpeleothemClass::Stalagmite) {
+                        CHECK_MSG(sp.root_burial_mm == -650, "6.3-R4: Stalagmite root_burial_mm must equal -650 mm");
+                    }
                     CHECK_MSG(std::llabs(sp.anchor_mm.x - 16'000LL) >= wctx.walk_clearance_mm + sp.base_radius_mm - 5LL,
                               "6.3-R4: Stalagmite/CalciteColumn must remain clear of Walk corridor");
                 }
@@ -5203,6 +5207,56 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                               sp.kind != SpeleothemClass::Stalagmite,
                           "6.3-R3/R4: thin < 0.90 m ceiling must reject stalactites/columns/stalagmites");
             }
+
+            // 1,100 mm roof passes +900 mm overburden gate but must still fail +1,450 mm Stalactite root burial
+            // (contrast with a 2,000 mm roof on the same chunk so the rejection cannot be vacuous)
+            auto make_slab_roof_sdf = [](std::int64_t roof_thickness_mm) {
+                return [roof_thickness_mm](Vec3Mm p) -> std::int64_t {
+                    if (p.y > 22'000LL + roof_thickness_mm) return 2'000LL;
+                    const std::int64_t dx = std::max(4'000LL - p.x, p.x - 28'000LL);
+                    const std::int64_t dy = std::max(8'000LL - p.y, p.y - 22'000LL);
+                    const std::int64_t dz = std::max(4'000LL - p.z, p.z - 28'000LL);
+                    return -std::max({dx, dy, dz});
+                };
+            };
+            const auto thick_sp =
+                generate_speleothems(wk, ChunkCoord3D{2, -1, 0}, Vec3Mm{0, 0, 0}, cs_v, make_slab_roof_sdf(2'000LL));
+            bool saw_thick_stalactite = false;
+            for (const auto& sp : thick_sp) {
+                if (sp.kind == SpeleothemClass::Stalactite) saw_thick_stalactite = true;
+            }
+            CHECK_MSG(saw_thick_stalactite,
+                      "6.3-R3: 2,000 mm control roof must place >= 1 Stalactite so the 1,100 mm check is non-vacuous");
+            const auto mid_sp =
+                generate_speleothems(wk, ChunkCoord3D{2, -1, 0}, Vec3Mm{0, 0, 0}, cs_v, make_slab_roof_sdf(1'100LL));
+            bool saw_mid_stalactite = false;
+            for (const auto& sp : mid_sp) {
+                if (sp.kind == SpeleothemClass::Stalactite) saw_mid_stalactite = true;
+            }
+            CHECK_MSG(
+                !saw_mid_stalactite,
+                "6.3-R3: 1,100 mm roof (> 900 mm overburden, < 1,450 mm burial) must reject Stalactite placement");
+
+            // Frozen IceCave (T < 273,150 mK) glacial icicles must never emit liquid water drips
+            CaveSample cs_ice{};
+            cs_ice.process = CaveProcess::IceCave;
+            SpeleothemGrowthContext ictx = wctx;
+            ictx.temperature_mK = 268'150;
+            const auto ice_sp =
+                generate_speleothems(wk, ChunkCoord3D{1, -1, 1}, Vec3Mm{0, 0, 0}, cs_ice, ellipsoid_sdf, &ictx);
+            int ice_stalactites = 0;
+            int ice_dripping = 0;
+            for (const auto& sp : ice_sp) {
+                if (sp.kind == SpeleothemClass::Stalactite) {
+                    ++ice_stalactites;
+                    CHECK(sp.is_glacial_ice);
+                    if (sp.emits_drips) ++ice_dripping;
+                }
+            }
+            CHECK_MSG(ice_stalactites > 0, "6.3-R3: IceCave ellipsoid must generate >= 1 glacial icicle");
+            CHECK_MSG(ice_dripping == 0,
+                      "6.3-R3: frozen IceCave glacial icicles must not emit liquid water drips (dripping=" +
+                          std::to_string(ice_dripping) + "/" + std::to_string(ice_stalactites) + ")");
         }
 
         // 4.28(d) 6.3-R5: column_support_mm -> Hoek-Brown SF, separate from shoring_support_mm, WLD5 round-trip
@@ -6291,15 +6345,28 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const float lx = static_cast<float>(tpos.x - tc.x * kChunkExtentMm) * 0.001f;
             const float ly = static_cast<float>(tpos.y - tc.y * kChunkExtentMm) * 0.001f;
             const float lz = static_cast<float>(tpos.z - tc.z * kChunkExtentMm) * 0.001f;
+            auto is_trap_toggled = [&]() -> bool {
+                for (const auto& e : trap_st.snapshot_entities()) {
+                    if (e.active && e.home_chunk == tc && e.kind == runtime::InteractiveKind::PressureTrap &&
+                        e.pos_mm.x == tpos.x && e.pos_mm.y == tpos.y && e.pos_mm.z == tpos.z) {
+                        return e.toggled;
+                    }
+                }
+                return false;
+            };
+            const auto r_null = trap_st.try_interact(lx, ly + 1.6f, lz - 1.0f, 0.0f, -0.6f, 0.8f, nullptr);
+            CHECK_MSG(!r_null.item_collected && !is_trap_toggled(),
+                      "10.2-R3: PressureTrap wedging must fail closed when ctrl == nullptr (no piton inventory)");
+
             runtime::FpsControllerState zero_pitons{};
             zero_pitons.piton_count = 0u;
             const auto r_fail = trap_st.try_interact(lx, ly + 1.6f, lz - 1.0f, 0.0f, -0.6f, 0.8f, &zero_pitons);
-            CHECK(!r_fail.item_collected && zero_pitons.piton_count == 0u);
+            CHECK(!r_fail.item_collected && zero_pitons.piton_count == 0u && !is_trap_toggled());
 
             runtime::FpsControllerState has_pitons{};
             has_pitons.piton_count = 2u;
             const auto r_ok = trap_st.try_interact(lx, ly + 1.6f, lz - 1.0f, 0.0f, -0.6f, 0.8f, &has_pitons);
-            CHECK(r_ok.item_collected && has_pitons.piton_count == 1u);
+            CHECK(r_ok.item_collected && has_pitons.piton_count == 1u && is_trap_toggled());
         }
 
         // 4.30(d) 10.2-R4: Runtime realizes > 6 rooms at planned bounds, spawns KeyRingEmblem/Lever/SluiceWheel

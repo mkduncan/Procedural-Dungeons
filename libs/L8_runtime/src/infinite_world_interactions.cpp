@@ -480,7 +480,7 @@ InteractionResult InfiniteWorldStreamer::try_interact(float cam_lx, float cam_ly
                               : "[HOIST] Counterweight engaged — iron hoist cage ascending 32.8 m to collar!";
         } else if (best->kind == InteractiveKind::PressureTrap) {
             if (!best->toggled) {
-                if (ctrl != nullptr && ctrl->piton_count == 0u) {
+                if (ctrl == nullptr || ctrl->piton_count == 0u) {
                     res.item_collected = false;
                     res.prompt_or_status =
                         "[TRAP] Disarming failed: requires 1 forged steel piton (good.climb_piton) to wedge flush.";
