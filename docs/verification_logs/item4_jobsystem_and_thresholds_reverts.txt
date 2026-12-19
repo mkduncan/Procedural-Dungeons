@@ -1,0 +1,32 @@
+# v3.2.2 Work Item 4 — Targeted Revert Proof Logs (MUT-11 & MUT-12b)
+
+Extracted verbatim from GitHub Actions job logs (timestamps and ANSI codes stripped).
+
+## MUT-11 (PR #86 — 5/5 Targeted Reverts Killed)
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50493243041
+- Job: 155800373436 (ubuntu-24.04, commit 5737f65)
+- Workflow: .github/workflows/probe-item4-reverts.yml (temporary; deleted in PR #88)
+
+-> Gate 1 (crypto_math_config): 1105/1105 assertions passed across 361 distinct check sites (0 failures)
+-> Gate 5 (ecology_economy_epistemic_realization): 494/494 assertions passed across 260 distinct check sites (0 failures)
+[item4-job-system-kclosed-gate] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_1_crypto_math_config.cpp:365: completed_while_pinned && busy_sum.load() == 28 (JobSystem::parallel_for_deterministic must not stall waiting on unstarted queued helpers)
+[item4-rock-mechanics-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1767: js4.parallel_dispatches() == d0 (5.15: step_rock_mechanics must stay inline for n=63 < 64)
+[item4-amd-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1788: js4.parallel_dispatches() == d0 (5.15: step_acid_mine_drainage must stay inline for n=63 < 64)
+[item4-gas-wind-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1809: js4.parallel_dispatches() == d0 (5.15: step_three_zone_gases_and_wind must stay inline for nc=63 < 64)
+[item4-ecology-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1834: js4.parallel_dispatches() == d0 (5.15: step_ecology must stay inline for n_regs=63 < 64)
+OK: all 5/5 targeted reverts killed.
+
+## MUT-12b (PR #87 — 6/6 Targeted Reverts Killed)
+- Run: https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50502143101
+- Job: 155827732889 (ubuntu-24.04, commit 3f3ec7f)
+- Workflow: .github/workflows/probe-item4-reverts.yml (temporary; deleted in PR #88)
+
+-> Gate 1 (crypto_math_config): 1106/1106 assertions passed across 362 distinct check sites (0 failures)
+-> Gate 5 (ecology_economy_epistemic_realization): 494/494 assertions passed across 260 distinct check sites (0 failures)
+[item4-job-system-kclosed-gate] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_1_crypto_math_config.cpp:379: completed_while_pinned && busy_sum.load() == 28 (JobSystem::parallel_for_deterministic must not stall waiting on unstarted queued helpers)
+[item4-bg-worker-low-priority] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_1_crypto_math_config.cpp:424: ran_on_worker.load(std::memory_order_relaxed) && worker_low_prio.load(std::memory_order_relaxed) && main_unchanged (JobSystem low_priority_workers must lower worker OS priority without affecting main thread)
+[item4-rock-mechanics-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1767: js4.parallel_dispatches() == d0 (5.15: step_rock_mechanics must stay inline for n=63 < 64)
+[item4-amd-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1788: js4.parallel_dispatches() == d0 (5.15: step_acid_mine_drainage must stay inline for n=63 < 64)
+[item4-gas-wind-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1809: js4.parallel_dispatches() == d0 (5.15: step_three_zone_gases_and_wind must stay inline for nc=63 < 64)
+[item4-ecology-threshold-64] rc=1 | [FAIL] /home/runner/work/Procedural-Dungeons/Procedural-Dungeons/tests/islwe_tests/gate_5_ecology_economy_replay.cpp:1834: js4.parallel_dispatches() == d0 (5.15: step_ecology must stay inline for n_regs=63 < 64)
+OK: all 6/6 targeted reverts killed.
