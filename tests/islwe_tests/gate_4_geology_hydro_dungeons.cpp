@@ -2646,17 +2646,46 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
 
         // N-Way Encounter Resolver (ALG-ENCOUNTER-NWAY-v3)
         std::vector<generation::speleogenesis::PassageFeature3D> feats = {
-            {10u, 0u, Vec3Mm{0, 10'000, 10'000}, Vec3Mm{20'000, 10'000, 10'000}, 2'400, true, false, 1u, 100u, false,
-             false, 70},
-            {20u, 1u, Vec3Mm{10'000, 10'000, 0}, Vec3Mm{10'000, 10'000, 20'000}, 2'400, false, false, 1u, 200u, false,
-             false, 42},
+            {10u, 0u, Vec3Mm{2'500, 10'000, 10'000}, Vec3Mm{22'500, 10'000, 10'000}, 2'400, true, false, 1u, 100u,
+             false, false, 70},
+            {20u, 1u, Vec3Mm{10'000, 10'000, 2'500}, Vec3Mm{10'000, 10'000, 22'500}, 2'400, false, false, 1u, 200u,
+             false, false, 42},
             {30u, 2u, Vec3Mm{5'000, 10'500, 5'000}, Vec3Mm{15'000, 10'500, 15'000}, 2'400, false, false, 1u, 300u,
              false, false, 70},
         };
-        const auto nw = generation::speleogenesis::resolve_nway_encounters(feats, 128, 10);
+        const auto nw = generation::speleogenesis::resolve_nway_encounters(
+            wk, feats, AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{30'000, 30'000, 30'000}},
+            generation::speleogenesis::canonical_vertical_profile(2u), 128, 10, 8u);
         CHECK(nw.converged && !nw.resolutions.empty());
-        // Hard-locked winner feature 10u must remain unmoved
+        // Hard-locked winner feature 10u must remain unmoved, and all resolved features stay inside envelope
         CHECK(nw.resolved_features[0].feature_id == 10u && nw.resolved_features[0].p0_mm.y == 10'000LL);
+        for (const auto& rf : nw.resolved_features) {
+            CHECK(rf.p0_mm.x >= rf.radius_mm && rf.p0_mm.x <= 30'000LL - rf.radius_mm && rf.p0_mm.y >= rf.radius_mm &&
+                  rf.p0_mm.y <= 30'000LL - rf.radius_mm && rf.p0_mm.z >= rf.radius_mm &&
+                  rf.p0_mm.z <= 30'000LL - rf.radius_mm && rf.p1_mm.x >= rf.radius_mm &&
+                  rf.p1_mm.x <= 30'000LL - rf.radius_mm && rf.p1_mm.y >= rf.radius_mm &&
+                  rf.p1_mm.y <= 30'000LL - rf.radius_mm && rf.p1_mm.z >= rf.radius_mm &&
+                  rf.p1_mm.z <= 30'000LL - rf.radius_mm);
+        }
+        // Verify clamp_to_env actively clamps a colliding non-hard_lock feature starting outside the Y envelope
+        // boundary
+        {
+            std::vector<generation::speleogenesis::PassageFeature3D> near_top = {
+                {10u, 0u, Vec3Mm{10'000, 26'500, 2'500}, Vec3Mm{10'000, 26'500, 22'500}, 2'400, true, false, 2u, 100u,
+                 false, false, 70},
+                {11u, 1u, Vec3Mm{5'000, 29'500, 10'000}, Vec3Mm{25'000, 29'500, 10'000}, 2'400, false, false, 1u, 200u,
+                 false, false, 70},
+            };
+            const auto nw_top = generation::speleogenesis::resolve_nway_encounters(
+                wk, near_top, AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{30'000, 30'000, 30'000}},
+                generation::speleogenesis::canonical_vertical_profile(2u), 128, 0, 8u);
+            CHECK_MSG(!nw_top.resolutions.empty() && nw_top.resolved_features.size() == 2u &&
+                          nw_top.resolved_features[1].p0_mm.y <= 30'000LL - 2'400LL &&
+                          nw_top.resolved_features[1].p1_mm.y <= 30'000LL - 2'400LL &&
+                          nw_top.resolved_features[1].p0_mm.y >= 2'400LL,
+                      "nw_top p0.y=" + std::to_string(nw_top.resolved_features[1].p0_mm.y) +
+                          " res=" + std::to_string(nw_top.resolutions.size()));
+        }
         CHECK(nw.resolutions[0].required_septum_mm ==
               generation::speleogenesis::compute_required_septum_mm(128, 42, 10));
         CHECK(nw.resolutions[0].disposition == generation::speleogenesis::EncounterDisposition::GradeSeparate);
@@ -4758,29 +4787,207 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             const auto res_hl = speleogenesis::resolve_nway_encounters(wk, hl_pair, env_62, prof2, 128, 0, 8u);
             CHECK(!res_hl.converged);
 
-            // All 6 ALG-ENCOUNTER-NWAY-v3 tie-break keys:
-            // (hard_lock DESC, hydro_committed DESC, res_priority DESC, history_age ASC, feature_id ASC, ordinal ASC)
+            // All 6 ALG-ENCOUNTER-NWAY-v3 tie-break keys with colliding 3D segments & 128-bit StableId:
+            // (hard_lock DESC, hydro_committed DESC, res_priority DESC, history_age ASC, FeatureId ASC, ordinal ASC)
             auto check_tie_winner = [&](speleogenesis::PassageFeature3D loser_first,
                                         speleogenesis::PassageFeature3D winner_second) {
                 const auto tr =
                     speleogenesis::resolve_nway_encounters(wk, {loser_first, winner_second}, env_62, prof2, 128, 0, 8u);
-                CHECK(tr.resolved_features.size() == 2u &&
+                CHECK(tr.converged && !tr.resolutions.empty() && tr.resolved_features.size() == 2u &&
                       tr.resolved_features[0].feature_id == winner_second.feature_id &&
-                      tr.resolved_features[0].local_ordinal == winner_second.local_ordinal);
+                      tr.resolved_features[0].local_ordinal == winner_second.local_ordinal &&
+                      tr.resolved_features[0].p0_mm == winner_second.p0_mm &&
+                      tr.resolved_features[0].p1_mm == winner_second.p1_mm &&
+                      tr.resolved_features[1].p0_mm != loser_first.p0_mm &&
+                      tr.resolutions[0].winner_feature_id == winner_second.feature_id &&
+                      tr.resolutions[0].loser_feature_id == loser_first.feature_id);
             };
             using PF = speleogenesis::PassageFeature3D;
-            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, true, 9u, 1u},
-                             PF{2u, 1u, {}, {}, 2'000, true, false, 1u, 99u});
-            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, false, 9u, 1u},
-                             PF{2u, 1u, {}, {}, 2'000, false, true, 1u, 99u});
-            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, false, 4u, 1u},
-                             PF{2u, 1u, {}, {}, 2'000, false, false, 7u, 99u});
-            check_tie_winner(PF{1u, 0u, {}, {}, 2'000, false, false, 4u, 50u},
-                             PF{2u, 1u, {}, {}, 2'000, false, false, 4u, 10u});
-            check_tie_winner(PF{20u, 0u, {}, {}, 2'000, false, false, 4u, 10u},
-                             PF{10u, 9u, {}, {}, 2'000, false, false, 4u, 10u});
-            check_tie_winner(PF{10u, 2u, {}, {}, 2'000, false, false, 4u, 10u},
-                             PF{10u, 1u, {}, {}, 2'000, false, false, 4u, 10u});
+            const Vec3Mm ca0{10'000, 11'500, 10'000}, ca1{20'000, 11'500, 10'000};
+            const Vec3Mm cb0{15'000, 11'500, 5'000}, cb1{15'000, 11'500, 15'000};
+            check_tie_winner(PF{1u, 0u, ca0, ca1, 1'000, false, true, 9u, 1u},
+                             PF{2u, 1u, cb0, cb1, 1'000, true, false, 1u, 99u});
+            check_tie_winner(PF{1u, 0u, ca0, ca1, 1'000, false, false, 9u, 1u},
+                             PF{2u, 1u, cb0, cb1, 1'000, false, true, 1u, 99u});
+            check_tie_winner(PF{1u, 0u, ca0, ca1, 1'000, false, false, 4u, 1u},
+                             PF{2u, 1u, cb0, cb1, 1'000, false, false, 7u, 99u});
+            check_tie_winner(PF{1u, 0u, ca0, ca1, 1'000, false, false, 4u, 50u},
+                             PF{2u, 1u, cb0, cb1, 1'000, false, false, 4u, 10u});
+            check_tie_winner(PF{20u, 0u, ca0, ca1, 1'000, false, false, 4u, 10u},
+                             PF{10u, 9u, cb0, cb1, 1'000, false, false, 4u, 10u});
+            check_tie_winner(PF{10u, 2u, ca0, ca1, 1'000, false, false, 4u, 10u},
+                             PF{10u, 1u, cb0, cb1, 1'000, false, false, 4u, 10u});
+            {
+                // 128-bit StableId hi/lo comparison
+                PF hi_lose{10u, 0u, ca0, ca1, 1'000, false, false, 4u, 10u};
+                hi_lose.stable_feature_id = StableId{2ull, 1ull};
+                PF hi_win{20u, 1u, cb0, cb1, 1'000, false, false, 4u, 10u};
+                hi_win.stable_feature_id = StableId{1ull, 999ull};
+                const auto tr128 =
+                    speleogenesis::resolve_nway_encounters(wk, {hi_lose, hi_win}, env_62, prof2, 128, 0, 8u);
+                const StableId exp_win_sid{1ull, 999ull};
+                const StableId exp_lose_sid{2ull, 1ull};
+                CHECK(tr128.converged && !tr128.resolutions.empty() &&
+                      tr128.resolutions[0].winner_stable_id == exp_win_sid &&
+                      tr128.resolutions[0].loser_stable_id == exp_lose_sid);
+            }
+
+            // Isolate all 5 terms of required_septum_mm (base, d_sampling, d_structural, d_hydraulic, min_septum_mm)
+            CHECK(speleogenesis::compute_required_septum_mm(128, 70, 0) == 2'400LL);
+            CHECK(speleogenesis::compute_required_septum_mm(256, 70, 0) == 4'096LL);
+            CHECK(speleogenesis::compute_required_septum_mm(128, 40, 0) == 3'200LL);
+            CHECK(speleogenesis::compute_required_septum_mm(128, 70, 20) == 4'800LL);
+            {
+                const auto prof5 = speleogenesis::canonical_vertical_profile(5u);
+                const auto rs5 = speleogenesis::resolve_nway_encounters(wk, gs_pair, env_62, prof5, 128, 0, 8u);
+                CHECK(!rs5.resolutions.empty() && rs5.resolutions[0].required_septum_mm == 3'200LL);
+            }
+
+            // Isolate needed_shift > 18,000 mm triggering Reroute inside a tall vertical envelope
+            {
+                const AabbMm tall_env{Vec3Mm{0, 0, 0}, Vec3Mm{120'000, 120'000, 120'000}};
+                const std::vector<speleogenesis::PassageFeature3D> huge_pair = {
+                    {501u, 0u, Vec3Mm{40'000, 60'000, 50'000}, Vec3Mm{80'000, 60'000, 50'000}, 10'000, true, false, 3u,
+                     1u, false, false, 70},
+                    {502u, 1u, Vec3Mm{60'000, 60'000, 40'000}, Vec3Mm{60'000, 60'000, 60'000}, 10'000, false, false, 1u,
+                     2u, false, false, 70},
+                };
+                const auto res_huge =
+                    speleogenesis::resolve_nway_encounters(wk, huge_pair, tall_env, prof2, 128, 0, 8u);
+                CHECK(!res_huge.resolutions.empty() &&
+                      res_huge.resolutions[0].disposition == speleogenesis::EncounterDisposition::Reroute);
+            }
+
+            // Isolate Philox "ISLWE/CAVE/SKELETON" vertical-segment Reroute (dx==0 && dz==0) & retry_ordinal
+            // sensitivity
+            {
+                const AabbMm vflat_env{Vec3Mm{0, 8'000, 0}, Vec3Mm{40'000, 16'000, 40'000}};
+                const std::vector<speleogenesis::PassageFeature3D> vert_pair = {
+                    {601u, 0u, Vec3Mm{20'000, 10'000, 20'000}, Vec3Mm{20'000, 14'000, 20'000}, 1'500, true, false, 3u,
+                     1u, false, false, 70},
+                    {602u, 1u, Vec3Mm{20'000, 10'000, 20'000}, Vec3Mm{20'000, 14'000, 20'000}, 1'500, false, false, 1u,
+                     2u, false, false, 70},
+                };
+                const auto vr_a =
+                    speleogenesis::resolve_nway_encounters(wk, vert_pair, vflat_env, prof2, 128, 0, 8u, 0u);
+                const auto vr_b =
+                    speleogenesis::resolve_nway_encounters(wk, vert_pair, vflat_env, prof2, 128, 0, 8u, 0u);
+                CHECK(
+                    vr_a.converged && !vr_a.resolutions.empty() &&
+                    vr_a.resolutions[0].disposition == speleogenesis::EncounterDisposition::Reroute &&
+                    vr_a.resolutions[0].applied_offset_mm == vr_b.resolutions[0].applied_offset_mm &&
+                    (vr_a.resolutions[0].applied_offset_mm.x != 0LL || vr_a.resolutions[0].applied_offset_mm.z != 0LL));
+                bool differs_by_key_or_retry = false;
+                const WorldKey wk_alt = derive_world_key(seed128_from_u64(99999ull, 7ull));
+                const auto vr_k =
+                    speleogenesis::resolve_nway_encounters(wk_alt, vert_pair, vflat_env, prof2, 128, 0, 8u, 0u);
+                const auto vr_r =
+                    speleogenesis::resolve_nway_encounters(wk, vert_pair, vflat_env, prof2, 128, 0, 8u, 1u);
+                if (vr_k.resolutions[0].applied_offset_mm != vr_a.resolutions[0].applied_offset_mm ||
+                    vr_r.resolutions[0].applied_offset_mm != vr_a.resolutions[0].applied_offset_mm) {
+                    differs_by_key_or_retry = true;
+                }
+                CHECK(differs_by_key_or_retry);
+            }
+
+            // 3D cubic B-spline sweep collision (endpoints far apart > req_sep, mid-spline bows into collision)
+            {
+                PF sp_w{701u,
+                        0u,
+                        Vec3Mm{5'000, 12'000, 10'000},
+                        Vec3Mm{35'000, 12'000, 10'000},
+                        1'000,
+                        true,
+                        false,
+                        3u,
+                        1u,
+                        false,
+                        false,
+                        70};
+                sp_w.has_spline = true;
+                sp_w.spline_cps = {sp_w.p0_mm, Vec3Mm{15'000, 12'000, 10'000}, Vec3Mm{25'000, 12'000, 10'000},
+                                   sp_w.p1_mm};
+                PF sp_l{702u,
+                        1u,
+                        Vec3Mm{5'000, 12'000, 22'000},
+                        Vec3Mm{35'000, 12'000, 22'000},
+                        1'000,
+                        false,
+                        false,
+                        1u,
+                        2u,
+                        false,
+                        false,
+                        70};
+                sp_l.has_spline = true;
+                sp_l.spline_cps = {sp_l.p0_mm, Vec3Mm{15'000, 12'000, 6'000}, Vec3Mm{25'000, 12'000, 6'000},
+                                   sp_l.p1_mm};
+                const auto sp_res = speleogenesis::resolve_nway_encounters(wk, {sp_w, sp_l}, env_62, prof2, 128, 0, 8u);
+                CHECK_MSG(
+                    sp_res.converged && !sp_res.resolutions.empty() &&
+                        sp_res.resolutions.back().resolved_clearance_mm >= sp_res.resolutions.back().required_septum_mm,
+                    "sp_res conv=" + std::to_string(sp_res.converged) +
+                        " n=" + std::to_string(sp_res.resolutions.size()) + " last_clr=" +
+                        (sp_res.resolutions.empty() ? std::string("none")
+                                                    : std::to_string(sp_res.resolutions.back().resolved_clearance_mm)) +
+                        " req=" +
+                        (sp_res.resolutions.empty() ? std::string("none")
+                                                    : std::to_string(sp_res.resolutions.back().required_septum_mm)));
+                for (const auto& cp : sp_res.resolved_features[1].spline_cps) {
+                    CHECK(cp.y >= env_62.min.y + 1'000LL && cp.y <= env_62.max.y - 1'000LL);
+                }
+            }
+
+            // Adjacent vertex-sharing edges must be skipped (unmoved); non-adjacent 3rd edge still resolves
+            {
+                PF adj0{801u,
+                        0u,
+                        Vec3Mm{10'000, 11'000, 10'000},
+                        Vec3Mm{20'000, 11'000, 10'000},
+                        1'000,
+                        true,
+                        false,
+                        3u,
+                        1u,
+                        false,
+                        false,
+                        70};
+                adj0.node_a = 1u;
+                adj0.node_b = 2u;
+                PF adj1{802u,
+                        1u,
+                        Vec3Mm{20'000, 11'000, 10'000},
+                        Vec3Mm{20'000, 11'000, 20'000},
+                        1'000,
+                        false,
+                        false,
+                        2u,
+                        2u,
+                        false,
+                        false,
+                        70};
+                adj1.node_a = 2u;
+                adj1.node_b = 3u;
+                PF nonadj{803u,
+                          2u,
+                          Vec3Mm{15'000, 11'000, 5'000},
+                          Vec3Mm{15'000, 11'000, 15'000},
+                          1'000,
+                          false,
+                          false,
+                          1u,
+                          3u,
+                          false,
+                          false,
+                          70};
+                nonadj.node_a = 4u;
+                nonadj.node_b = 5u;
+                const auto adj_res =
+                    speleogenesis::resolve_nway_encounters(wk, {adj0, adj1, nonadj}, env_62, prof2, 128, 0, 8u);
+                CHECK(adj_res.converged && adj_res.resolved_features[1].p0_mm == adj1.p0_mm &&
+                      adj_res.resolved_features[1].p1_mm == adj1.p1_mm &&
+                      adj_res.resolved_features[2].p0_mm != nonadj.p0_mm);
+            }
         }
 
         // (b) 6.2-R2 & 6.2-R8: VerticalMorphologyProfile bounds, clamping & unsatisfiable rejection
@@ -4790,47 +4997,161 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
             rogue.v_z_max_q16 = 65'536; // Attempted ceiling raise above archetype upper bound
             rogue.chamber_aspect_min_q16 = 0;
             rogue.chamber_aspect_max_q16 = 300'000;
+            rogue.r_overlap_min_q16 = 0;
+            rogue.r_vcycle_min_q16 = 0;
+            rogue.stacked_route_prob_u16 = 0u;
+            rogue.non_intersecting_cross_u16 = 0u;
+            rogue.reascending_prob_u16 = 0u;
             rogue.shaft_freq_per_km_q16 = 0;
             rogue.chimney_pit_ramp_weights_u16[0] = 0u;
             rogue.chimney_pit_ramp_weights_u16[1] = 0u;
             rogue.chimney_pit_ramp_weights_u16[2] = 0u;
             rogue.min_septum_mm = 0;
+            rogue.layer_correlation_q16 = 99'999;
             rogue.local_planar_allowed = true; // Disallowed for mixed_karst (pid=2)
             const auto& arch2 = speleogenesis::canonical_vertical_profile(2u);
             const auto clamped = speleogenesis::clamp_profile_to_archetype_floors(rogue);
             CHECK(clamped.v_z_min_q16 == arch2.v_z_min_q16 && clamped.v_z_max_q16 == arch2.v_z_max_q16 &&
+                  clamped.r_overlap_min_q16 == arch2.r_overlap_min_q16 &&
+                  clamped.r_vcycle_min_q16 == arch2.r_vcycle_min_q16 &&
+                  clamped.stacked_route_prob_u16 == arch2.stacked_route_prob_u16 &&
+                  clamped.non_intersecting_cross_u16 == arch2.non_intersecting_cross_u16 &&
+                  clamped.reascending_prob_u16 == arch2.reascending_prob_u16 &&
+                  clamped.chamber_aspect_min_q16 == arch2.chamber_aspect_min_q16 &&
                   clamped.chamber_aspect_max_q16 == arch2.chamber_aspect_max_q16 &&
-                  clamped.shaft_freq_per_km_q16 == arch2.shaft_freq_per_km_q16 && !clamped.local_planar_allowed &&
+                  clamped.shaft_freq_per_km_q16 == arch2.shaft_freq_per_km_q16 &&
+                  clamped.layer_correlation_q16 == 65'536 && !clamped.local_planar_allowed &&
                   clamped.min_septum_mm >= arch2.min_septum_mm);
             const std::uint32_t wsum = static_cast<std::uint32_t>(clamped.chimney_pit_ramp_weights_u16[0]) +
                                        static_cast<std::uint32_t>(clamped.chimney_pit_ramp_weights_u16[1]) +
                                        static_cast<std::uint32_t>(clamped.chimney_pit_ramp_weights_u16[2]);
             CHECK(wsum > 0u);
 
-            // All 5 archetypes satisfy RegionCaveNetwork morphology + resolve edges
+            // Verify verbatim §6.2.2 canonical constants for all 5 archetypes (1..5) and kMaxProfileRetries == 4
+            CHECK(speleogenesis::kMaxProfileRetries == 4u);
+            const auto p1 = speleogenesis::canonical_vertical_profile(1u);
+            const auto p3 = speleogenesis::canonical_vertical_profile(3u);
+            const auto p4 = speleogenesis::canonical_vertical_profile(4u);
+            const auto p5 = speleogenesis::canonical_vertical_profile(5u);
+            CHECK(p1.v_z_min_q16 == 3'277 && p1.v_z_max_q16 == 16'384 && p1.r_overlap_min_q16 == 0 &&
+                  p1.shaft_freq_per_km_q16 == 39'322 && p1.min_septum_mm == 2'400 && p1.local_planar_allowed);
+            CHECK(p3.v_z_min_q16 == 36'045 && p3.v_z_max_q16 == 58'982 && p3.r_overlap_min_q16 == 9'830 &&
+                  p3.r_vcycle_min_q16 == 9'830 && p3.shaft_freq_per_km_q16 == 209'715 && p3.min_septum_mm == 2'800 &&
+                  !p3.local_planar_allowed);
+            CHECK(p4.v_z_min_q16 == 29'491 && p4.v_z_max_q16 == 51'118 && p4.r_overlap_min_q16 == 16'384 &&
+                  p4.r_vcycle_min_q16 == 13'107 && p4.shaft_freq_per_km_q16 == 157'286 && p4.min_septum_mm == 2'400 &&
+                  p4.local_planar_allowed);
+            CHECK(p5.v_z_min_q16 == 26'214 && p5.v_z_max_q16 == 49'152 && p5.r_overlap_min_q16 == 13'107 &&
+                  p5.r_vcycle_min_q16 == 9'830 && p5.shaft_freq_per_km_q16 == 117'965 && p5.min_septum_mm == 3'200 &&
+                  !p5.local_planar_allowed);
+
+            // All 5 archetypes satisfy RegionCaveNetwork morphology + resolve edges + honour encounters_converged
             for (std::uint32_t pid = 1u; pid <= 5u; ++pid) {
                 const auto rn = speleogenesis::generate_regional_cave_network(
                     gctx, speleogenesis::RegionCoord{0, -1, static_cast<std::int64_t>(pid)}, pid);
                 CHECK_MSG(rn.has_value(), "RegionCaveNetwork morphology failed pid=" + std::to_string(pid));
                 if (rn) {
-                    CHECK(rn->morphology.passes_profile && rn->morphology.chamber_aspect_q16 > 0 &&
-                          !rn->edges.empty() && rn->edges[0].resolved_p0_mm != rn->edges[0].resolved_p1_mm);
+                    CHECK(rn->morphology.passes_profile && rn->encounters_converged &&
+                          rn->morphology.chamber_aspect_q16 > 0 && !rn->edges.empty() &&
+                          rn->edges[0].resolved_p0_mm != rn->edges[0].resolved_p1_mm &&
+                          rn->edges[0].has_resolved_spline);
                 }
+            }
+
+            // eval_morph_generic must reflect resolved edge coordinates (not raw node coordinates)
+            {
+                auto rn_ok =
+                    speleogenesis::generate_regional_cave_network(gctx, speleogenesis::RegionCoord{0, -1, 0}, 2u);
+                CHECK(rn_ok.has_value());
+                if (rn_ok) {
+                    // Pick the edge with maximum Y (if non-drainage/non-breach) and shift it upward via a hard_lock
+                    // obstacle so resolved max_vertical_span_mm strictly differs from raw node span.
+                    std::size_t best_ei = 0u;
+                    std::int64_t best_max_y = std::numeric_limits<std::int64_t>::min();
+                    for (std::size_t ei = 0; ei < rn_ok->edges.size(); ++ei) {
+                        const auto& e = rn_ok->edges[ei];
+                        if (e.is_drainage_trunk || e.a >= rn_ok->nodes.size() || e.b >= rn_ok->nodes.size()) continue;
+                        const std::int64_t emy =
+                            std::max(rn_ok->nodes[e.a].region_local_mm.y, rn_ok->nodes[e.b].region_local_mm.y);
+                        if (emy > best_max_y) {
+                            best_max_y = emy;
+                            best_ei = ei;
+                        }
+                    }
+                    const auto& te = rn_ok->edges[best_ei];
+                    const Vec3Mm mid{(te.resolved_p0_mm.x + te.resolved_p1_mm.x) / 2,
+                                     (te.resolved_p0_mm.y + te.resolved_p1_mm.y) / 2 - 500LL,
+                                     (te.resolved_p0_mm.z + te.resolved_p1_mm.z) / 2};
+                    const std::vector<speleogenesis::PassageFeature3D> shift_obs = {
+                        {0xCAFE0001ull, 9500u, Vec3Mm{mid.x - 10'000LL, mid.y, mid.z},
+                         Vec3Mm{mid.x + 10'000LL, mid.y, mid.z}, 10'000, true, true, 9u, 1u, false, false, 70},
+                    };
+                    const auto rn_shifted = speleogenesis::generate_regional_cave_network(
+                        gctx, speleogenesis::RegionCoord{0, -1, 0}, 2u, nullptr, speleogenesis::kMaxProfileRetries,
+                        &shift_obs);
+                    CHECK(rn_shifted.has_value());
+                    if (rn_shifted) {
+                        std::int64_t sum_dy = 0, sum_len = 0;
+                        std::int64_t res_min_y = std::numeric_limits<std::int64_t>::max();
+                        std::int64_t res_max_y = std::numeric_limits<std::int64_t>::min();
+                        std::int64_t raw_min_y = std::numeric_limits<std::int64_t>::max();
+                        std::int64_t raw_max_y = std::numeric_limits<std::int64_t>::min();
+                        for (const auto& nd : rn_shifted->nodes) {
+                            raw_min_y = std::min(raw_min_y, nd.region_local_mm.y);
+                            raw_max_y = std::max(raw_max_y, nd.region_local_mm.y);
+                        }
+                        for (const auto& e : rn_shifted->edges) {
+                            res_min_y = std::min({res_min_y, e.resolved_p0_mm.y, e.resolved_p1_mm.y});
+                            res_max_y = std::max({res_max_y, e.resolved_p0_mm.y, e.resolved_p1_mm.y});
+                            const std::int64_t dx = e.resolved_p1_mm.x - e.resolved_p0_mm.x;
+                            const std::int64_t dy = e.resolved_p1_mm.y - e.resolved_p0_mm.y;
+                            const std::int64_t dz = e.resolved_p1_mm.z - e.resolved_p0_mm.z;
+                            sum_dy += std::abs(dy);
+                            sum_len += std::max<std::int64_t>(
+                                1LL, static_cast<std::int64_t>(isqrt128(wide_add(
+                                         wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz)))));
+                        }
+                        const auto exp_vz =
+                            static_cast<std::int32_t>((sum_dy << 16) / std::max<std::int64_t>(1LL, sum_len));
+                        const auto exp_span = static_cast<std::int32_t>(
+                            std::clamp<std::int64_t>(res_max_y - res_min_y, 0LL, 2'000'000'000LL));
+                        const auto raw_span = static_cast<std::int32_t>(
+                            std::clamp<std::int64_t>(raw_max_y - raw_min_y, 0LL, 2'000'000'000LL));
+                        CHECK(rn_shifted->morphology.verticality_ratio_q16 == exp_vz);
+                        CHECK(rn_shifted->morphology.max_vertical_span_mm == exp_span);
+                        CHECK(exp_span != raw_span);
+                    }
+                }
+            }
+
+            // generate_regional_cave_network must honour nway.converged == false (reject overlapping hard_lock pair)
+            {
+                const std::vector<speleogenesis::PassageFeature3D> hl_extra = {
+                    {0xDEAD0001ull, 9000u, Vec3Mm{200'000, 200'000, 200'000}, Vec3Mm{220'000, 200'000, 200'000}, 2'000,
+                     true, false, 9u, 1u, false, false, 70},
+                    {0xDEAD0002ull, 9001u, Vec3Mm{210'000, 200'000, 190'000}, Vec3Mm{210'000, 200'000, 210'000}, 2'000,
+                     true, false, 8u, 2u, false, false, 70},
+                };
+                const auto fail_conv = speleogenesis::generate_regional_cave_network(
+                    gctx, speleogenesis::RegionCoord{0, -1, 0}, 2u, nullptr, speleogenesis::kMaxProfileRetries,
+                    &hl_extra);
+                CHECK(!fail_conv.has_value() && fail_conv.error().kind == FailureKind::UnsatisfiableConstraint &&
+                      fail_conv.error().code == "GENERATION_PROFILE_UNSATISFIED");
             }
 
             // Unsatisfiable override returns UnsatisfiableConstraint + GENERATION_PROFILE_UNSATISFIED
             auto bad_prof = speleogenesis::canonical_vertical_profile(2u);
             bad_prof.r_overlap_min_q16 = 65'536;
             const auto fail_reg = speleogenesis::generate_regional_cave_network(
-                gctx, speleogenesis::RegionCoord{2, -1, 0}, 2u, &bad_prof, 2u);
+                gctx, speleogenesis::RegionCoord{2, -1, 0}, 2u, &bad_prof, speleogenesis::kMaxProfileRetries);
             CHECK(!fail_reg.has_value() && fail_reg.error().kind == FailureKind::UnsatisfiableConstraint &&
                   fail_reg.error().code == "GENERATION_PROFILE_UNSATISFIED");
 
             speleogenesis::CaveSample cs2{};
             cs2.process = speleogenesis::CaveProcess::VadoseKarst;
             cs2.profile = geometry::PassageProfile::Canyon;
-            const auto fail_sk =
-                speleogenesis::generate_cave_skeleton_with_profile(wk, ChunkCoord3D{11, -2, 7}, cs2, bad_prof, 2u);
+            const auto fail_sk = speleogenesis::generate_cave_skeleton_with_profile(
+                wk, ChunkCoord3D{11, -2, 7}, cs2, bad_prof, speleogenesis::kMaxProfileRetries);
             CHECK(!fail_sk.has_value() && fail_sk.error().kind == FailureKind::UnsatisfiableConstraint &&
                   fail_sk.error().code == "GENERATION_PROFILE_UNSATISFIED");
         }
@@ -5002,6 +5323,163 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                     const auto dnet_rt = rt62.ensure_district_network(chunk_to_district(rt_chunk), *rnet_rt);
                     CHECK(dnet_rt != nullptr && !dnet_rt->edges.empty());
                 }
+            }
+        }
+
+        // (f) ALG-05 runtime integration: District preserves parent edges & streamer reads encounter_resolutions
+        {
+            const auto rnet_f =
+                speleogenesis::generate_regional_cave_network(gctx, speleogenesis::RegionCoord{0, 0, 0}, 2u);
+            CHECK(rnet_f.has_value() && rnet_f->encounters_converged);
+            if (rnet_f) {
+                constexpr ChunkCoord3D kAlg05Chunk{13, 19, 11};
+                const auto dnet_f =
+                    speleogenesis::synthesize_district_network(wk, *rnet_f, chunk_to_district(kAlg05Chunk));
+                CHECK(dnet_f.encounters_converged == rnet_f->encounters_converged && !dnet_f.edges.empty());
+                for (const auto& de : dnet_f.edges) {
+                    const auto rit = std::find_if(rnet_f->edges.begin(), rnet_f->edges.end(),
+                                                  [&](const auto& re) { return re.feature_id == de.feature_id; });
+                    CHECK(rit != rnet_f->edges.end());
+                    if (rit != rnet_f->edges.end()) {
+                        // Clipped district edge endpoints must lie collinearly on parent Region resolved segment
+                        const Vec3Mm pa = rit->resolved_p0_mm;
+                        const Vec3Mm pb = rit->resolved_p1_mm;
+                        const Vec3Mm dx_p{pb.x - pa.x, pb.y - pa.y, pb.z - pa.z};
+                        auto on_parent = [&](Vec3Mm pt) -> bool {
+                            const Vec3Mm dp{pt.x - pa.x, pt.y - pa.y, pt.z - pa.z};
+                            const WideInt128 cx = wide_sub(wide_mul_i64(dp.y, dx_p.z), wide_mul_i64(dp.z, dx_p.y));
+                            const WideInt128 cy = wide_sub(wide_mul_i64(dp.z, dx_p.x), wide_mul_i64(dp.x, dx_p.z));
+                            const WideInt128 cz = wide_sub(wide_mul_i64(dp.x, dx_p.y), wide_mul_i64(dp.y, dx_p.x));
+                            const std::int64_t plen = std::max<std::int64_t>(
+                                1LL, static_cast<std::int64_t>(isqrt128(
+                                         wide_add(wide_add(wide_mul_i64(dx_p.x, dx_p.x), wide_mul_i64(dx_p.y, dx_p.y)),
+                                                  wide_mul_i64(dx_p.z, dx_p.z)))));
+                            const auto tol = wide_mul_i64(plen, 128LL);
+                            auto abs_le = [&](WideInt128 v) {
+                                const WideInt128 av = wide_is_neg(v) ? wide_neg(v) : v;
+                                return wide_cmp_u(av, tol) <= 0;
+                            };
+                            return abs_le(cx) && abs_le(cy) && abs_le(cz);
+                        };
+                        CHECK(on_parent(de.resolved_p0_mm) && on_parent(de.resolved_p1_mm));
+                    }
+                }
+
+                // Deterministic District non-overwrite fixture: 2 close non-adjacent parent edges must NOT be moved
+                {
+                    speleogenesis::RegionCaveNetwork synth{};
+                    synth.region = speleogenesis::RegionCoord{0, 0, 0};
+                    synth.profile_id = 2u;
+                    synth.encounters_converged = true;
+                    auto add_nd = [&](std::uint32_t id, Vec3Mm loc) {
+                        speleogenesis::RegionalCaveNode n{};
+                        n.id = id;
+                        n.region_local_mm = loc;
+                        n.rock_id = 2u;
+                        synth.nodes.push_back(n);
+                    };
+                    add_nd(0u, Vec3Mm{100'000, 100'000, 120'000});
+                    add_nd(1u, Vec3Mm{200'000, 100'000, 120'000});
+                    add_nd(2u, Vec3Mm{150'000, 102'000, 70'000});
+                    add_nd(3u, Vec3Mm{150'000, 102'000, 170'000});
+                    speleogenesis::RegionalCaveEdge e0{};
+                    e0.a = 0u;
+                    e0.b = 1u;
+                    e0.feature_id = 0xAA01ull;
+                    e0.radius_mm = 2'000;
+                    e0.resolved_p0_mm = synth.nodes[0].region_local_mm;
+                    e0.resolved_p1_mm = synth.nodes[1].region_local_mm;
+                    speleogenesis::RegionalCaveEdge e1{};
+                    e1.a = 2u;
+                    e1.b = 3u;
+                    e1.feature_id = 0xAA02ull;
+                    e1.radius_mm = 2'000;
+                    e1.resolved_p0_mm = synth.nodes[2].region_local_mm;
+                    e1.resolved_p1_mm = synth.nodes[3].region_local_mm;
+                    synth.edges = {e0, e1};
+                    speleogenesis::EncounterResolution parent_er{};
+                    parent_er.winner_feature_id = 0xAA01ull;
+                    parent_er.loser_feature_id = 0xAA02ull;
+                    parent_er.disposition = speleogenesis::EncounterDisposition::ReserveForHistoricalBreach;
+                    parent_er.encounter_pos_mm = Vec3Mm{150'000, 101'000, 120'000};
+                    synth.encounter_resolutions = {parent_er};
+
+                    const auto dsynth = speleogenesis::synthesize_district_network(wk, synth, DistrictCoord3D{0, 0, 0});
+                    CHECK(dsynth.edges.size() == 2u && dsynth.encounter_resolutions.size() == 1u &&
+                          dsynth.edges[0].resolved_p0_mm == e0.resolved_p0_mm &&
+                          dsynth.edges[0].resolved_p1_mm == e0.resolved_p1_mm &&
+                          dsynth.edges[1].resolved_p0_mm == e1.resolved_p0_mm &&
+                          dsynth.edges[1].resolved_p1_mm == e1.resolved_p1_mm &&
+                          dsynth.encounter_resolutions[0].disposition ==
+                              speleogenesis::EncounterDisposition::ReserveForHistoricalBreach &&
+                          dsynth.encounter_resolutions[0].winner_feature_id == 0xAA01ull &&
+                          dsynth.encounter_resolutions[0].loser_feature_id == 0xAA02ull);
+                }
+
+                // Streamer consumes ALG-05 encounter resolutions in ensure_plan + sync_chunk_to_world (idempotent)
+                Seed128 rt62_seed{};
+                rt62_seed[0] = 0x62u;
+                runtime::InfiniteWorldStreamer rt_alg05(rt62_seed, 0u);
+                world::World w_alg05{};
+                w_alg05.Omega.world_key = derive_world_key(rt62_seed);
+                constexpr ChunkCoord3D kRtAlg05Chunk{8, -41, 124};
+                const auto p_a5 = rt_alg05.ensure_plan(kRtAlg05Chunk.x, kRtAlg05Chunk.y, kRtAlg05Chunk.z);
+                CHECK_MSG(p_a5 != nullptr && p_a5->encounters_converged && !p_a5->encounter_resolutions.empty(),
+                          "p_a5 conv=" + std::to_string(p_a5 ? p_a5->encounters_converged : false) +
+                              " res=" + std::to_string(p_a5 ? p_a5->encounter_resolutions.size() : 0u));
+                rt_alg05.sync_chunk_to_world(w_alg05, kRtAlg05Chunk);
+                const std::size_t ev_after_1 = w_alg05.Theta.events.size();
+                const std::size_t gn_after_1 = w_alg05.Gamma.nodes.size();
+                const std::size_t ge_after_1 = w_alg05.Gamma.edges.size();
+                // Idempotent re-sync must not duplicate Gamma nodes/edges or Theta events
+                rt_alg05.sync_chunk_to_world(w_alg05, kRtAlg05Chunk);
+                CHECK(w_alg05.Theta.events.size() == ev_after_1 && w_alg05.Gamma.nodes.size() == gn_after_1 &&
+                      w_alg05.Gamma.edges.size() == ge_after_1);
+
+                // Pinned wet SubterraneanSettlement chunk (same coordinate as Gate 3 c_settle0): Road x River Intersect
+                const Seed128 g3_seed = seed128_from_u64(0xCAFEBABE12345678ull, 0xDEADBEEF87654321ull);
+                runtime::InfiniteWorldStreamer rt_set(g3_seed, 0u);
+                world::World w_set{};
+                w_set.Omega.world_key = derive_world_key(g3_seed);
+                constexpr ChunkCoord3D kSettleAlg05Chunk{1, 0, -1};
+                const auto p_set = rt_set.ensure_plan(kSettleAlg05Chunk.x, kSettleAlg05Chunk.y, kSettleAlg05Chunk.z);
+                CHECK_MSG(p_set != nullptr && p_set->encounters_converged && !p_set->encounter_resolutions.empty(),
+                          "p_set conv=" + std::to_string(p_set ? p_set->encounters_converged : false) +
+                              " res=" + std::to_string(p_set ? p_set->encounter_resolutions.size() : 0u));
+                std::size_t expected_intersects = 0u;
+                std::size_t expected_breaches = 0u;
+                if (p_set) {
+                    for (const auto& er : p_set->encounter_resolutions) {
+                        if (er.disposition == speleogenesis::EncounterDisposition::Intersect) ++expected_intersects;
+                        if (er.disposition == speleogenesis::EncounterDisposition::ReserveForHistoricalBreach)
+                            ++expected_breaches;
+                    }
+                    CHECK(expected_intersects > 0u);
+                    CHECK(p_set->encounter_junction_lobes_mm.size() >= expected_intersects);
+                    CHECK(p_set->reserved_breach_loci_mm.size() >= expected_breaches);
+                }
+                rt_set.sync_chunk_to_world(w_set, kSettleAlg05Chunk);
+                const std::size_t set_ev_1 = w_set.Theta.events.size();
+                const std::size_t set_gn_1 = w_set.Gamma.nodes.size();
+                const std::size_t set_ge_1 = w_set.Gamma.edges.size();
+                CHECK(set_ev_1 > 0u);
+                bool saw_alg05_ev = false;
+                for (const auto& ev : w_set.Theta.events) {
+                    if (ev.summary == "ALG-ENCOUNTER-NWAY-v3 Intersect junction" &&
+                        ev.type == world::WorldEventType::AquiferFlood) {
+                        saw_alg05_ev = true;
+                    }
+                }
+                CHECK(saw_alg05_ev);
+                bool saw_kind3 = false;
+                for (const auto& gn : w_set.Gamma.nodes) {
+                    if (gn.kind == 3u) saw_kind3 = true;
+                }
+                CHECK(saw_kind3 && set_ge_1 > 0u);
+                // Idempotent re-sync must not duplicate Gamma nodes/edges or Theta events
+                rt_set.sync_chunk_to_world(w_set, kSettleAlg05Chunk);
+                CHECK(w_set.Theta.events.size() == set_ev_1 && w_set.Gamma.nodes.size() == set_gn_1 &&
+                      w_set.Gamma.edges.size() == set_ge_1);
             }
         }
     }

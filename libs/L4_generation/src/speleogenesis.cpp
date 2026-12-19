@@ -1008,6 +1008,7 @@ VerticalMorphologyProfile clamp_profile_to_archetype_floors(const VerticalMorpho
                                      ? std::min(candidate.chamber_aspect_max_q16, arch.chamber_aspect_max_q16)
                                      : arch.chamber_aspect_max_q16;
     out.min_septum_mm = std::max<std::int32_t>({2'400, arch.min_septum_mm, candidate.min_septum_mm});
+    out.layer_correlation_q16 = std::clamp<std::int32_t>(candidate.layer_correlation_q16, -65'536, 65'536);
     out.local_planar_allowed = arch.local_planar_allowed && candidate.local_planar_allowed;
     return out;
 }
@@ -1052,34 +1053,10 @@ template <typename NodePosFn, typename EdgeFn>
         pos[i] = node_pos(i);
     }
 
-    std::int64_t min_x = pos[0].x, max_x = min_x;
-    std::int64_t min_y = pos[0].y, max_y = min_y;
-    std::int64_t min_z = pos[0].z, max_z = min_z;
-    for (std::size_t i = 1; i < node_count; ++i) {
-        const Vec3Mm np = pos[i];
-        min_x = std::min(min_x, np.x);
-        max_x = std::max(max_x, np.x);
-        min_y = std::min(min_y, np.y);
-        max_y = std::max(max_y, np.y);
-        min_z = std::min(min_z, np.z);
-        max_z = std::max(max_z, np.z);
-    }
-    m.max_vertical_span_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(max_y - min_y, 0LL, 2'000'000'000LL));
-    const std::int64_t h_span_mm = std::max<std::int64_t>({1LL, max_x - min_x, max_z - min_z});
-    m.chamber_aspect_q16 =
-        static_cast<std::int32_t>(std::min<std::int64_t>(1'000'000LL, ((max_y - min_y) << 16) / h_span_mm));
-
+    std::int64_t min_x = 0, max_x = 0;
+    std::int64_t min_y = 0, max_y = 0;
+    std::int64_t min_z = 0, max_z = 0;
     std::uint32_t band_mask = 0u;
-    const std::int64_t span = std::max<std::int64_t>(1LL, max_y - min_y);
-    for (std::size_t i = 0; i < node_count; ++i) {
-        const std::int64_t b = ((pos[i].y - min_y) * 8LL) / (span + 1LL);
-        band_mask |= (1u << static_cast<unsigned>(std::clamp<std::int64_t>(b, 0LL, 7LL)));
-    }
-    std::uint16_t bands = 0u;
-    for (unsigned bit = 0; bit < 8u; ++bit) {
-        if ((band_mask & (1u << bit)) != 0u) ++bands;
-    }
-    m.distinct_vertical_bands = bands;
 
     std::int64_t sum_dy = 0;
     std::int64_t sum_len = 0;
@@ -1087,6 +1064,8 @@ template <typename NodePosFn, typename EdgeFn>
     struct SimpleEdge {
         std::uint32_t u{};
         std::uint32_t v{};
+        Vec3Mm p0_mm{};
+        Vec3Mm p1_mm{};
         std::int32_t radius_mm{};
         bool is_shaft{};
         std::int64_t min_y{};
@@ -1096,9 +1075,25 @@ template <typename NodePosFn, typename EdgeFn>
     edges.reserve(edge_count);
     for (std::size_t ei = 0; ei < edge_count; ++ei) {
         const auto ed = edge_at(ei);
-        const Vec3Mm pa = pos[ed.u];
-        const Vec3Mm pb = pos[ed.v];
-        edges.push_back(SimpleEdge{ed.u, ed.v, ed.radius_mm, ed.is_shaft, std::min(pa.y, pb.y), std::max(pa.y, pb.y)});
+        const Vec3Mm pa = ed.p0_mm;
+        const Vec3Mm pb = ed.p1_mm;
+        if (ei == 0u) {
+            min_x = std::min(pa.x, pb.x);
+            max_x = std::max(pa.x, pb.x);
+            min_y = std::min(pa.y, pb.y);
+            max_y = std::max(pa.y, pb.y);
+            min_z = std::min(pa.z, pb.z);
+            max_z = std::max(pa.z, pb.z);
+        } else {
+            min_x = std::min({min_x, pa.x, pb.x});
+            max_x = std::max({max_x, pa.x, pb.x});
+            min_y = std::min({min_y, pa.y, pb.y});
+            max_y = std::max({max_y, pa.y, pb.y});
+            min_z = std::min({min_z, pa.z, pb.z});
+            max_z = std::max({max_z, pa.z, pb.z});
+        }
+        edges.push_back(
+            SimpleEdge{ed.u, ed.v, pa, pb, ed.radius_mm, ed.is_shaft, std::min(pa.y, pb.y), std::max(pa.y, pb.y)});
         const std::int64_t dx = pb.x - pa.x;
         const std::int64_t dy = pb.y - pa.y;
         const std::int64_t dz = pb.z - pa.z;
@@ -1118,20 +1113,51 @@ template <typename NodePosFn, typename EdgeFn>
             ++m.ramp_count;
         }
     }
+    m.max_vertical_span_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(max_y - min_y, 0LL, 2'000'000'000LL));
+    const std::int64_t h_span_mm = std::max<std::int64_t>({1LL, max_x - min_x, max_z - min_z});
+    m.chamber_aspect_q16 =
+        static_cast<std::int32_t>(std::min<std::int64_t>(1'000'000LL, ((max_y - min_y) << 16) / h_span_mm));
+
+    const std::int64_t span = std::max<std::int64_t>(1LL, max_y - min_y);
+    std::vector<std::int64_t> eff_y(node_count, 0LL);
+    std::vector<std::uint8_t> has_eff_y(node_count, 0u);
+    for (const auto& ed : edges) {
+        if (ed.u < node_count) {
+            if (has_eff_y[ed.u] == 0u) {
+                eff_y[ed.u] = ed.p0_mm.y;
+                has_eff_y[ed.u] = 1u;
+            }
+        }
+        if (ed.v < node_count) {
+            if (has_eff_y[ed.v] == 0u) {
+                eff_y[ed.v] = ed.p1_mm.y;
+                has_eff_y[ed.v] = 1u;
+            }
+        }
+        const std::int64_t b0 = ((ed.p0_mm.y - min_y) * 8LL) / (span + 1LL);
+        const std::int64_t b1 = ((ed.p1_mm.y - min_y) * 8LL) / (span + 1LL);
+        band_mask |= (1u << static_cast<unsigned>(std::clamp<std::int64_t>(b0, 0LL, 7LL)));
+        band_mask |= (1u << static_cast<unsigned>(std::clamp<std::int64_t>(b1, 0LL, 7LL)));
+    }
+    std::uint16_t bands = 0u;
+    for (unsigned bit = 0; bit < 8u; ++bit) {
+        if ((band_mask & (1u << bit)) != 0u) ++bands;
+    }
+    m.distinct_vertical_bands = bands;
     m.verticality_ratio_q16 = static_cast<std::int32_t>((sum_dy << 16) / std::max<std::int64_t>(1LL, sum_len));
     m.shaft_freq_per_km_q16 = static_cast<std::int32_t>(
         std::min<std::int64_t>(10'000'000LL, ((static_cast<std::int64_t>(shaft_count) * 1'000'000LL) << 16) /
                                                  std::max<std::int64_t>(1LL, sum_len)));
 
-    // Overpass overlap ratio R_overlap (symmetric i < j check)
+    // Overpass overlap ratio R_overlap (symmetric i < j check on resolved edge endpoints)
     std::size_t non_shaft_count = 0u;
     std::size_t overlap_count = 0u;
     std::vector<std::uint8_t> has_overpass(edges.size(), 0u);
     for (std::size_t i = 0; i < edges.size(); ++i) {
         if (edges[i].is_shaft) continue;
         ++non_shaft_count;
-        const Vec3Mm a0 = pos[edges[i].u];
-        const Vec3Mm a1 = pos[edges[i].v];
+        const Vec3Mm a0 = edges[i].p0_mm;
+        const Vec3Mm a1 = edges[i].p1_mm;
         for (std::size_t j = i + 1u; j < edges.size(); ++j) {
             if (edges[j].is_shaft || (has_overpass[i] != 0u && has_overpass[j] != 0u)) continue;
             if (edges[i].u == edges[j].u || edges[i].u == edges[j].v || edges[i].v == edges[j].u ||
@@ -1142,7 +1168,7 @@ template <typename NodePosFn, typename EdgeFn>
                                      static_cast<std::int64_t>(profile.min_septum_mm);
             if (std::max(edges[i].max_y - edges[j].min_y, edges[j].max_y - edges[i].min_y) < req) continue;
             std::int64_t ay = 0, by = 0;
-            if (segs_cross_xz_exact(a0, a1, pos[edges[j].u], pos[edges[j].v], ay, by)) {
+            if (segs_cross_xz_exact(a0, a1, edges[j].p0_mm, edges[j].p1_mm, ay, by)) {
                 const std::int64_t vsep = (ay > by) ? (ay - by) : (by - ay);
                 if (vsep >= req) {
                     has_overpass[i] = 1u;
@@ -1210,23 +1236,26 @@ template <typename NodePosFn, typename EdgeFn>
         ++total_cycles;
         std::uint32_t a = edges[ei].u;
         std::uint32_t b = edges[ei].v;
-        std::int64_t cy_min = std::min(pos[a].y, pos[b].y);
-        std::int64_t cy_max = std::max(pos[a].y, pos[b].y);
+        std::int64_t cy_min = edges[ei].min_y;
+        std::int64_t cy_max = edges[ei].max_y;
+        auto node_eff_y = [&](std::uint32_t nid) noexcept -> std::int64_t {
+            return (has_eff_y[nid] != 0u) ? eff_y[nid] : pos[nid].y;
+        };
         while (depth[a] > depth[b] && parent[a] >= 0) {
             a = static_cast<std::uint32_t>(parent[a]);
-            cy_min = std::min(cy_min, pos[a].y);
-            cy_max = std::max(cy_max, pos[a].y);
+            cy_min = std::min(cy_min, node_eff_y(a));
+            cy_max = std::max(cy_max, node_eff_y(a));
         }
         while (depth[b] > depth[a] && parent[b] >= 0) {
             b = static_cast<std::uint32_t>(parent[b]);
-            cy_min = std::min(cy_min, pos[b].y);
-            cy_max = std::max(cy_max, pos[b].y);
+            cy_min = std::min(cy_min, node_eff_y(b));
+            cy_max = std::max(cy_max, node_eff_y(b));
         }
         while (a != b && parent[a] >= 0 && parent[b] >= 0) {
             a = static_cast<std::uint32_t>(parent[a]);
             b = static_cast<std::uint32_t>(parent[b]);
-            cy_min = std::min({cy_min, pos[a].y, pos[b].y});
-            cy_max = std::max({cy_max, pos[a].y, pos[b].y});
+            cy_min = std::min({cy_min, node_eff_y(a), node_eff_y(b)});
+            cy_max = std::max({cy_max, node_eff_y(a), node_eff_y(b)});
         }
         if ((cy_max - cy_min) >= 8'000LL) ++vert_cycles;
     }
@@ -1243,65 +1272,157 @@ template <typename NodePosFn, typename EdgeFn>
     return m;
 }
 
-[[nodiscard]] std::int64_t segment_distance_mm(Vec3Mm p0, Vec3Mm p1, Vec3Mm q0, Vec3Mm q1) noexcept {
-    // Overflow-free IEEE-754 deterministic parameter solve followed by exact integer mm distance.
+[[nodiscard]] std::int64_t clamp_unit_q16_div(WideInt128 num, WideInt128 den) noexcept {
+    if (wide_is_zero(den)) return 0LL;
+    if (wide_is_neg(den)) {
+        num = wide_neg(num);
+        den = wide_neg(den);
+    }
+    if (wide_is_neg(num)) return 0LL;
+    if (wide_cmp_s(num, den) >= 0) return 65'536LL;
+    const WideInt128 q = wide_div_s(wide_shl(num, 16), den);
+    return std::clamp<std::int64_t>(static_cast<std::int64_t>(q.lo), 0LL, 65'536LL);
+}
+
+[[nodiscard]] std::int64_t segment_distance_mm(Vec3Mm p0, Vec3Mm p1, Vec3Mm q0, Vec3Mm q1,
+                                               Vec3Mm* out_mid_mm = nullptr) noexcept {
+    // Pure integer WideInt128 solve for closest-point parameters (s_q16, t_q16) — zero floating-point (§2.1).
     const Vec3Mm d1{p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
     const Vec3Mm d2{q1.x - q0.x, q1.y - q0.y, q1.z - q0.z};
     const Vec3Mm r{p0.x - q0.x, p0.y - q0.y, p0.z - q0.z};
 
-    const double d1x = static_cast<double>(d1.x), d1y = static_cast<double>(d1.y), d1z = static_cast<double>(d1.z);
-    const double d2x = static_cast<double>(d2.x), d2y = static_cast<double>(d2.y), d2z = static_cast<double>(d2.z);
-    const double rx = static_cast<double>(r.x), ry = static_cast<double>(r.y), rz = static_cast<double>(r.z);
+    auto abs64 = [](std::int64_t v) noexcept -> std::int64_t { return (v < 0) ? -v : v; };
+    const std::int64_t max_c = std::max({abs64(d1.x), abs64(d1.y), abs64(d1.z), abs64(d2.x), abs64(d2.y), abs64(d2.z),
+                                         abs64(r.x), abs64(r.y), abs64(r.z)});
+    unsigned sh = 0u;
+    while ((max_c >> sh) > 16'777'216LL && sh < 32u) {
+        ++sh;
+    }
+    const std::int64_t d1x = d1.x >> sh, d1y = d1.y >> sh, d1z = d1.z >> sh;
+    const std::int64_t d2x = d2.x >> sh, d2y = d2.y >> sh, d2z = d2.z >> sh;
+    const std::int64_t rx = r.x >> sh, ry = r.y >> sh, rz = r.z >> sh;
 
-    const double a = d1x * d1x + d1y * d1y + d1z * d1z;
-    const double e = d2x * d2x + d2y * d2y + d2z * d2z;
-    const double f = d2x * rx + d2y * ry + d2z * rz;
+    const std::int64_t a = d1x * d1x + d1y * d1y + d1z * d1z;
+    const std::int64_t e = d2x * d2x + d2y * d2y + d2z * d2z;
+    const std::int64_t b = d1x * d2x + d1y * d2y + d1z * d2z;
+    const std::int64_t c = d1x * rx + d1y * ry + d1z * rz;
+    const std::int64_t f = d2x * rx + d2y * ry + d2z * rz;
 
-    double s = 0.0;
-    double t = 0.0;
-    if (a <= 1e-6 && e <= 1e-6) {
-        s = 0.0;
-        t = 0.0;
-    } else if (a <= 1e-6) {
-        s = 0.0;
-        t = std::clamp(f / e, 0.0, 1.0);
+    std::int64_t s_q16 = 0LL;
+    std::int64_t t_q16 = 0LL;
+    if (a == 0LL && e == 0LL) {
+        s_q16 = 0LL;
+        t_q16 = 0LL;
+    } else if (a == 0LL) {
+        s_q16 = 0LL;
+        t_q16 = clamp_unit_q16_div(wide_from_i64(f), wide_from_i64(e));
+    } else if (e == 0LL) {
+        t_q16 = 0LL;
+        s_q16 = clamp_unit_q16_div(wide_from_i64(-c), wide_from_i64(a));
     } else {
-        const double c = d1x * rx + d1y * ry + d1z * rz;
-        if (e <= 1e-6) {
-            t = 0.0;
-            s = std::clamp(-c / a, 0.0, 1.0);
+        const WideInt128 denom = wide_sub(wide_mul_i64(a, e), wide_mul_i64(b, b));
+        if (!wide_is_zero(denom) && !wide_is_neg(denom)) {
+            const WideInt128 num_s = wide_sub(wide_mul_i64(b, f), wide_mul_i64(c, e));
+            s_q16 = clamp_unit_q16_div(num_s, denom);
+        }
+        const WideInt128 t_num =
+            wide_add(wide_mul(wide_from_i64(b), wide_from_i64(s_q16)), wide_shl(wide_from_i64(f), 16));
+        const WideInt128 e_q16 = wide_shl(wide_from_i64(e), 16);
+        if (wide_is_neg(t_num)) {
+            t_q16 = 0LL;
+            s_q16 = clamp_unit_q16_div(wide_from_i64(-c), wide_from_i64(a));
+        } else if (wide_cmp_s(t_num, e_q16) > 0) {
+            t_q16 = 65'536LL;
+            s_q16 = clamp_unit_q16_div(wide_from_i64(b - c), wide_from_i64(a));
         } else {
-            const double b = d1x * d2x + d1y * d2y + d1z * d2z;
-            const double denom = a * e - b * b;
-            if (denom > 1e-9) {
-                s = std::clamp((b * f - c * e) / denom, 0.0, 1.0);
-            }
-            t = (b * s + f) / e;
-            if (t < 0.0) {
-                t = 0.0;
-                s = std::clamp(-c / a, 0.0, 1.0);
-            } else if (t > 1.0) {
-                t = 1.0;
-                s = std::clamp((b - c) / a, 0.0, 1.0);
-            }
+            t_q16 = std::clamp<std::int64_t>(static_cast<std::int64_t>(wide_div_s(t_num, wide_from_i64(e)).lo), 0LL,
+                                             65'536LL);
         }
     }
 
-    auto round_unit_q16 = [](double v) noexcept -> std::int64_t {
-        const double scaled = std::clamp(v, 0.0, 1.0) * 65536.0;
-        const auto whole = static_cast<std::int64_t>(scaled);
-        const std::int64_t rounded = whole + ((scaled - static_cast<double>(whole) >= 0.5) ? 1LL : 0LL);
-        return std::clamp<std::int64_t>(rounded, 0LL, 65536LL);
-    };
-    const std::int64_t s_q16 = round_unit_q16(s);
-    const std::int64_t t_q16 = round_unit_q16(t);
     const Vec3Mm c1{p0.x + math::mul_q16(d1.x, s_q16), p0.y + math::mul_q16(d1.y, s_q16),
                     p0.z + math::mul_q16(d1.z, s_q16)};
     const Vec3Mm c2{q0.x + math::mul_q16(d2.x, t_q16), q0.y + math::mul_q16(d2.y, t_q16),
                     q0.z + math::mul_q16(d2.z, t_q16)};
+    if (out_mid_mm != nullptr) {
+        *out_mid_mm = Vec3Mm{(c1.x + c2.x) / 2LL, (c1.y + c2.y) / 2LL, (c1.z + c2.z) / 2LL};
+    }
     const std::int64_t dx = c1.x - c2.x, dy = c1.y - c2.y, dz = c1.z - c2.z;
     return static_cast<std::int64_t>(
         isqrt128(wide_add(wide_add(wide_mul_i64(dx, dx), wide_mul_i64(dy, dy)), wide_mul_i64(dz, dz))));
+}
+
+[[nodiscard]] std::int64_t sample_spline_pts(const PassageFeature3D& f, Vec3Mm out_pts[7]) noexcept {
+    if (!f.has_spline) {
+        out_pts[0] = f.p0_mm;
+        out_pts[1] = f.p1_mm;
+        return 2LL;
+    }
+    // Match §6.2.1 / SdfGraph::eval_bspline_pt clamped uniform cubic B-spline basis (pure integer math)
+    const auto& c0 = f.spline_cps[0];
+    const auto& c1 = f.spline_cps[1];
+    const auto& c2 = f.spline_cps[2];
+    const auto& c3 = f.spline_cps[3];
+    auto blend = [&](std::int64_t w0, std::int64_t w1, std::int64_t w2, std::int64_t w3,
+                     std::int64_t den) noexcept -> Vec3Mm {
+        return Vec3Mm{(w0 * c0.x + w1 * c1.x + w2 * c2.x + w3 * c3.x) / den,
+                      (w0 * c0.y + w1 * c1.y + w2 * c2.y + w3 * c3.y) / den,
+                      (w0 * c0.z + w1 * c1.z + w2 * c2.z + w3 * c3.z) / den};
+    };
+    out_pts[0] = c0;
+    out_pts[1] = blend(5LL, 1LL, 0LL, 0LL, 6LL);
+    out_pts[2] = blend(1LL, 4LL, 1LL, 0LL, 6LL);
+    out_pts[3] = blend(1LL, 23LL, 23LL, 1LL, 48LL);
+    out_pts[4] = blend(0LL, 1LL, 4LL, 1LL, 6LL);
+    out_pts[5] = blend(0LL, 0LL, 1LL, 5LL, 6LL);
+    out_pts[6] = c3;
+    return 7LL;
+}
+
+[[nodiscard]] std::int64_t sweep_distance_mm(const PassageFeature3D& a, const PassageFeature3D& b,
+                                             Vec3Mm* out_mid_mm = nullptr) noexcept {
+    if (!a.has_spline && !b.has_spline) {
+        return segment_distance_mm(a.p0_mm, a.p1_mm, b.p0_mm, b.p1_mm, out_mid_mm);
+    }
+    Vec3Mm pa[7]{};
+    Vec3Mm pb[7]{};
+    const std::int64_t na = sample_spline_pts(a, pa);
+    const std::int64_t nb = sample_spline_pts(b, pb);
+    std::int64_t best = std::numeric_limits<std::int64_t>::max();
+    Vec3Mm best_mid{};
+    for (std::int64_t i = 0; i + 1 < na; ++i) {
+        for (std::int64_t j = 0; j + 1 < nb; ++j) {
+            Vec3Mm mid{};
+            const std::int64_t d = segment_distance_mm(pa[i], pa[i + 1], pb[j], pb[j + 1], &mid);
+            if (d < best) {
+                best = d;
+                best_mid = mid;
+            }
+        }
+    }
+    if (out_mid_mm != nullptr) *out_mid_mm = best_mid;
+    return best;
+}
+
+[[nodiscard]] AabbMm feature_bounds_mm(const PassageFeature3D& f) noexcept {
+    AabbMm b{Vec3Mm{std::min(f.p0_mm.x, f.p1_mm.x), std::min(f.p0_mm.y, f.p1_mm.y), std::min(f.p0_mm.z, f.p1_mm.z)},
+             Vec3Mm{std::max(f.p0_mm.x, f.p1_mm.x), std::max(f.p0_mm.y, f.p1_mm.y), std::max(f.p0_mm.z, f.p1_mm.z)}};
+    if (f.has_spline) {
+        for (const auto& cp : f.spline_cps) {
+            b.min.x = std::min(b.min.x, cp.x);
+            b.min.y = std::min(b.min.y, cp.y);
+            b.min.z = std::min(b.min.z, cp.z);
+            b.max.x = std::max(b.max.x, cp.x);
+            b.max.y = std::max(b.max.y, cp.y);
+            b.max.z = std::max(b.max.z, cp.z);
+        }
+    }
+    return b;
+}
+
+[[nodiscard]] StableId effective_stable_id(const PassageFeature3D& f) noexcept {
+    if (f.stable_feature_id.hi != 0ull || f.stable_feature_id.lo != 0ull) return f.stable_feature_id;
+    return StableId{0ull, f.feature_id};
 }
 
 } // namespace
@@ -1311,6 +1432,8 @@ VerticalMorphologyMetrics evaluate_vertical_morphology(const CaveSkeleton& sk,
     struct EdgeView {
         std::uint32_t u{};
         std::uint32_t v{};
+        Vec3Mm p0_mm{};
+        Vec3Mm p1_mm{};
         std::int32_t radius_mm{};
         bool is_shaft{};
     };
@@ -1318,7 +1441,12 @@ VerticalMorphologyMetrics evaluate_vertical_morphology(const CaveSkeleton& sk,
         sk.nodes.size(), [&](std::size_t idx) { return sk.nodes[idx].pos_mm; }, sk.edges.size(),
         [&](std::size_t idx) {
             const auto& e = sk.edges[idx];
-            return EdgeView{e.from, e.to, e.radius_mm, e.profile == geometry::PassageProfile::PitchShaft};
+            return EdgeView{e.from,
+                            e.to,
+                            sk.nodes[e.from].pos_mm,
+                            sk.nodes[e.to].pos_mm,
+                            e.radius_mm,
+                            e.profile == geometry::PassageProfile::PitchShaft};
         },
         profile);
 }
@@ -1599,16 +1727,18 @@ std::int64_t compute_required_septum_mm(std::int32_t voxel_mm, std::int32_t min_
 NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vector<PassageFeature3D> features,
                                             const AabbMm& envelope_mm, const VerticalMorphologyProfile& profile,
                                             std::int32_t voxel_mm, std::int32_t hydraulic_head_m,
-                                            std::uint32_t max_passes) {
+                                            std::uint32_t max_passes, std::uint32_t retry_ordinal) {
     NWayEncounterResult out{};
     // Canonical precedence order (§6.2):
-    // (hard_lock DESC, hydro_committed DESC, res_priority DESC, history_age ASC, feature_id ASC, local_ordinal ASC)
+    // (hard_lock DESC, hydro_committed DESC, res_priority DESC, history_age ASC, FeatureId ASC, local_ordinal ASC)
     std::sort(features.begin(), features.end(), [](const PassageFeature3D& a, const PassageFeature3D& b) {
         if (a.hard_lock != b.hard_lock) return a.hard_lock > b.hard_lock;
         if (a.hydro_committed != b.hydro_committed) return a.hydro_committed > b.hydro_committed;
         if (a.res_priority != b.res_priority) return a.res_priority > b.res_priority;
         if (a.history_age != b.history_age) return a.history_age < b.history_age;
-        if (a.feature_id != b.feature_id) return a.feature_id < b.feature_id;
+        const StableId sa = effective_stable_id(a);
+        const StableId sb = effective_stable_id(b);
+        if (sa != sb) return sa < sb;
         return a.local_ordinal < b.local_ordinal;
     });
 
@@ -1620,18 +1750,25 @@ NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vect
         const Vec3Mm lo{envelope_mm.min.x + pad, envelope_mm.min.y + pad, envelope_mm.min.z + pad};
         const Vec3Mm hi{std::max(lo.x, envelope_mm.max.x - pad), std::max(lo.y, envelope_mm.max.y - pad),
                         std::max(lo.z, envelope_mm.max.z - pad)};
-        f.p0_mm.x = std::clamp(f.p0_mm.x, lo.x, hi.x);
-        f.p0_mm.y = std::clamp(f.p0_mm.y, lo.y, hi.y);
-        f.p0_mm.z = std::clamp(f.p0_mm.z, lo.z, hi.z);
-        f.p1_mm.x = std::clamp(f.p1_mm.x, lo.x, hi.x);
-        f.p1_mm.y = std::clamp(f.p1_mm.y, lo.y, hi.y);
-        f.p1_mm.z = std::clamp(f.p1_mm.z, lo.z, hi.z);
+        auto clamp_pt = [&](Vec3Mm& p) noexcept {
+            p.x = std::clamp(p.x, lo.x, hi.x);
+            p.y = std::clamp(p.y, lo.y, hi.y);
+            p.z = std::clamp(p.z, lo.z, hi.z);
+        };
+        clamp_pt(f.p0_mm);
+        clamp_pt(f.p1_mm);
+        if (f.has_spline) {
+            for (auto& cp : f.spline_cps) {
+                clamp_pt(cp);
+            }
+        }
     };
 
-    std::array<std::uint8_t, 8> rscope{};
+    std::array<std::uint8_t, 12> rscope{};
     encode_u32_le(rscope.data() + 0, profile.profile_id);
     encode_u32_le(rscope.data() + 4, static_cast<std::uint32_t>(features.size()));
-    auto reroute_st = derive_philox_stream(world_key, "ISLWE/CAVE/SKELETON", rscope, 0u);
+    encode_u32_le(rscope.data() + 8, retry_ordinal);
+    auto reroute_st = derive_philox_stream(world_key, "ISLWE/CAVE/SKELETON", rscope, retry_ordinal);
     const std::uint32_t passes = std::max<std::uint32_t>(1u, max_passes);
     bool has_unresolved_hard_conflict = false;
 
@@ -1642,29 +1779,50 @@ NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vect
             for (std::size_t j = i + 1u; j < features.size(); ++j) {
                 auto& win = features[i];
                 auto& lose = features[j];
+                // Adjacent edges sharing a valid graph vertex meet intentionally at their common node (§6.2)
+                if (win.node_a != 0xFFFFFFFFu && lose.node_a != 0xFFFFFFFFu) {
+                    if (win.node_a == lose.node_a || win.node_a == lose.node_b || win.node_b == lose.node_a ||
+                        win.node_b == lose.node_b) {
+                        continue;
+                    }
+                }
                 const std::int32_t min_gsi = std::min(win.rock_gsi, lose.rock_gsi);
                 const std::int64_t req_sep =
                     std::max<std::int64_t>(static_cast<std::int64_t>(profile.min_septum_mm),
                                            compute_required_septum_mm(voxel_mm, min_gsi, hydraulic_head_m));
-                const std::int64_t dist = segment_distance_mm(win.p0_mm, win.p1_mm, lose.p0_mm, lose.p1_mm);
+                const std::int64_t pad_sum =
+                    req_sep + static_cast<std::int64_t>(win.radius_mm) + static_cast<std::int64_t>(lose.radius_mm);
+                const AabbMm wb = feature_bounds_mm(win);
+                const AabbMm lb = feature_bounds_mm(lose);
+                if (wb.max.x + pad_sum < lb.min.x || lb.max.x + pad_sum < wb.min.x || wb.max.y + pad_sum < lb.min.y ||
+                    lb.max.y + pad_sum < wb.min.y || wb.max.z + pad_sum < lb.min.z || lb.max.z + pad_sum < wb.min.z) {
+                    continue;
+                }
+                Vec3Mm enc_pos{};
+                const std::int64_t dist = sweep_distance_mm(win, lose, &enc_pos);
                 const std::int64_t init_clr =
                     dist - static_cast<std::int64_t>(win.radius_mm) - static_cast<std::int64_t>(lose.radius_mm);
                 if (init_clr >= req_sep) continue;
 
+                const StableId wsid = effective_stable_id(win);
+                const StableId lsid = effective_stable_id(lose);
+                auto make_res = [&](EncounterDisposition d, std::int64_t res_clr, Vec3Mm off) noexcept {
+                    return EncounterResolution{win.feature_id, lose.feature_id, d,         init_clr,
+                                               req_sep,        res_clr,         off,       wsid,
+                                               lsid,           win.kind,        lose.kind, enc_pos};
+                };
+
                 if (win.allows_intersection && lose.allows_intersection) {
                     if (pass == 0u) {
-                        out.resolutions.push_back(EncounterResolution{win.feature_id, lose.feature_id,
-                                                                      EncounterDisposition::Intersect, init_clr,
-                                                                      req_sep, init_clr, Vec3Mm{}});
+                        out.resolutions.push_back(make_res(EncounterDisposition::Intersect, init_clr, Vec3Mm{}));
                     }
                     continue;
                 }
 
                 if (lose.historical_breach_candidate || win.historical_breach_candidate) {
                     if (pass == 0u) {
-                        out.resolutions.push_back(EncounterResolution{win.feature_id, lose.feature_id,
-                                                                      EncounterDisposition::ReserveForHistoricalBreach,
-                                                                      init_clr, req_sep, init_clr, Vec3Mm{}});
+                        out.resolutions.push_back(
+                            make_res(EncounterDisposition::ReserveForHistoricalBreach, init_clr, Vec3Mm{}));
                     }
                     continue;
                 }
@@ -1672,9 +1830,7 @@ NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vect
                 if (lose.hard_lock) {
                     has_unresolved_hard_conflict = true;
                     if (pass == 0u) {
-                        out.resolutions.push_back(EncounterResolution{win.feature_id, lose.feature_id,
-                                                                      EncounterDisposition::GradeSeparate, init_clr,
-                                                                      req_sep, init_clr, Vec3Mm{}});
+                        out.resolutions.push_back(make_res(EncounterDisposition::GradeSeparate, init_clr, Vec3Mm{}));
                     }
                     continue;
                 }
@@ -1684,16 +1840,26 @@ NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vect
                 const std::int64_t wy = (win.p0_mm.y + win.p1_mm.y) / 2;
                 const std::int64_t ly = (lose.p0_mm.y + lose.p1_mm.y) / 2;
                 const std::int64_t dy_sign = (ly < wy) ? -1LL : +1LL;
-                const bool vert_fits =
-                    !has_env || ((lose.p0_mm.y + dy_sign * needed_shift >= envelope_mm.min.y + lose.radius_mm) &&
-                                 (lose.p0_mm.y + dy_sign * needed_shift <= envelope_mm.max.y - lose.radius_mm) &&
-                                 (lose.p1_mm.y + dy_sign * needed_shift >= envelope_mm.min.y + lose.radius_mm) &&
-                                 (lose.p1_mm.y + dy_sign * needed_shift <= envelope_mm.max.y - lose.radius_mm));
+                auto y_fits = [&](std::int64_t y_val) noexcept -> bool {
+                    return !has_env || ((y_val >= envelope_mm.min.y + lose.radius_mm) &&
+                                        (y_val <= envelope_mm.max.y - lose.radius_mm));
+                };
+                bool vert_fits =
+                    y_fits(lose.p0_mm.y + dy_sign * needed_shift) && y_fits(lose.p1_mm.y + dy_sign * needed_shift);
+                if (vert_fits && lose.has_spline) {
+                    for (const auto& cp : lose.spline_cps) {
+                        if (!y_fits(cp.y + dy_sign * needed_shift)) {
+                            vert_fits = false;
+                            break;
+                        }
+                    }
+                }
 
                 EncounterDisposition disp = EncounterDisposition::GradeSeparate;
                 Vec3Mm delta{0LL, dy_sign * needed_shift, 0LL};
                 const Vec3Mm orig_p0 = lose.p0_mm;
                 const Vec3Mm orig_p1 = lose.p1_mm;
+                const std::array<Vec3Mm, 4> orig_cps = lose.spline_cps;
                 if (!vert_fits || needed_shift > 18'000LL) {
                     disp = EncounterDisposition::Reroute;
                     const std::int64_t dx = lose.p1_mm.x - lose.p0_mm.x;
@@ -1735,8 +1901,13 @@ NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vect
                         PassageFeature3D probe = lose;
                         probe.p0_mm = Vec3Mm{orig_p0.x + cd.x, orig_p0.y, orig_p0.z + cd.z};
                         probe.p1_mm = Vec3Mm{orig_p1.x + cd.x, orig_p1.y, orig_p1.z + cd.z};
+                        if (probe.has_spline) {
+                            for (std::size_t k = 0; k < 4u; ++k) {
+                                probe.spline_cps[k] = Vec3Mm{orig_cps[k].x + cd.x, orig_cps[k].y, orig_cps[k].z + cd.z};
+                            }
+                        }
                         clamp_to_env(probe);
-                        const std::int64_t cdist = segment_distance_mm(win.p0_mm, win.p1_mm, probe.p0_mm, probe.p1_mm);
+                        const std::int64_t cdist = sweep_distance_mm(win, probe, nullptr);
                         const std::int64_t cclr = cdist - static_cast<std::int64_t>(win.radius_mm) -
                                                   static_cast<std::int64_t>(probe.radius_mm);
                         if (cclr > best_clr) {
@@ -1753,13 +1924,18 @@ NWayEncounterResult resolve_nway_encounters(const WorldKey& world_key, std::vect
                 lose.p1_mm.x = orig_p1.x + delta.x;
                 lose.p1_mm.y = orig_p1.y + delta.y;
                 lose.p1_mm.z = orig_p1.z + delta.z;
+                if (lose.has_spline) {
+                    for (std::size_t k = 0; k < 4u; ++k) {
+                        lose.spline_cps[k] =
+                            Vec3Mm{orig_cps[k].x + delta.x, orig_cps[k].y + delta.y, orig_cps[k].z + delta.z};
+                    }
+                }
                 clamp_to_env(lose);
 
-                const std::int64_t new_dist = segment_distance_mm(win.p0_mm, win.p1_mm, lose.p0_mm, lose.p1_mm);
+                const std::int64_t new_dist = sweep_distance_mm(win, lose, nullptr);
                 const std::int64_t res_clr =
                     new_dist - static_cast<std::int64_t>(win.radius_mm) - static_cast<std::int64_t>(lose.radius_mm);
-                out.resolutions.push_back(
-                    EncounterResolution{win.feature_id, lose.feature_id, disp, init_clr, req_sep, res_clr, delta});
+                out.resolutions.push_back(make_res(disp, res_clr, delta));
             }
         }
         if (!any_collision) {
@@ -2212,8 +2388,8 @@ BridsonSampleResult sample_regional_bridson_3d(const WorldKey& world_key, Region
 namespace {
 
 RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyContext& geo_ctx, RegionCoord region,
-                                                      const VerticalMorphologyProfile& profile,
-                                                      std::uint16_t retry_idx) {
+                                                      const VerticalMorphologyProfile& profile, std::uint16_t retry_idx,
+                                                      const std::vector<PassageFeature3D>* extra_features = nullptr) {
     const std::int32_t target_vz = (profile.v_z_min_q16 + profile.v_z_max_q16) / 2;
     RegionCaveNetwork net{};
     net.region = region;
@@ -2712,6 +2888,30 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
 
         e.resolved_p0_mm = net.nodes[u].region_local_mm;
         e.resolved_p1_mm = net.nodes[v].region_local_mm;
+        e.resolved_cps = {e.resolved_p0_mm,
+                          Vec3Mm{e.resolved_p0_mm.x + (e.resolved_p1_mm.x - e.resolved_p0_mm.x) / 3LL,
+                                 e.resolved_p0_mm.y + (e.resolved_p1_mm.y - e.resolved_p0_mm.y) / 3LL,
+                                 e.resolved_p0_mm.z + (e.resolved_p1_mm.z - e.resolved_p0_mm.z) / 3LL},
+                          Vec3Mm{e.resolved_p0_mm.x + (2LL * (e.resolved_p1_mm.x - e.resolved_p0_mm.x)) / 3LL,
+                                 e.resolved_p0_mm.y + (2LL * (e.resolved_p1_mm.y - e.resolved_p0_mm.y)) / 3LL,
+                                 e.resolved_p0_mm.z + (2LL * (e.resolved_p1_mm.z - e.resolved_p0_mm.z)) / 3LL},
+                          e.resolved_p1_mm};
+        e.has_resolved_spline = true;
+        e.stable_feature_id = derive_stable_id(geo_ctx.world_key, "ISLWE/CAVE/SKELETON", scope, ei);
+        const bool is_mine_edge =
+            ((e.required_capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Minecart)) != 0u) ||
+            ((e.required_capabilities & static_cast<std::uint16_t>(world::TraversalCapability::Hoist)) != 0u) ||
+            (profile.profile_id == 4u);
+        if (e.is_drainage_trunk && e.flow_q_mL_s > 0LL) {
+            e.kind = PassageFeatureKind::River;
+        } else if (is_mine_edge) {
+            e.kind = PassageFeatureKind::Mine;
+        } else if (!e.is_drainage_trunk && ady * 1000LL <= std::max<std::int64_t>(1LL, horiz) * 180LL &&
+                   (ei % 5u) == 0u) {
+            e.kind = PassageFeatureKind::Road;
+        } else {
+            e.kind = PassageFeatureKind::Cave;
+        }
 
         PassageFeature3D pf{};
         pf.feature_id = e.feature_id;
@@ -2720,20 +2920,44 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         pf.p1_mm = e.resolved_p1_mm;
         pf.radius_mm = e.radius_mm;
         pf.hydro_committed = e.is_drainage_trunk;
+        pf.res_priority = e.is_drainage_trunk
+                              ? std::uint8_t{3u}
+                              : (e.kind == PassageFeatureKind::Mine ? std::uint8_t{2u} : std::uint8_t{1u});
+        pf.history_age = static_cast<std::uint64_t>(node_geos[u].stratum_layer_rank) * 1'000ull + ei;
         pf.allows_intersection = e.is_drainage_trunk;
         pf.rock_gsi = std::min(node_geos[u].effective_gsi, node_geos[v].effective_gsi);
+        pf.historical_breach_candidate =
+            !e.is_drainage_trunk && pf.rock_gsi < 55 &&
+            (e.process == CaveProcess::TectonicFissure || e.process == CaveProcess::TalusCollapse);
+        pf.stable_feature_id = e.stable_feature_id;
+        pf.kind = e.kind;
+        pf.node_a = u;
+        pf.node_b = v;
+        pf.spline_cps = e.resolved_cps;
+        pf.has_spline = true;
         nway_feats.push_back(pf);
         net.edges.push_back(e);
     }
 
+    if (extra_features != nullptr) {
+        for (const auto& ef : *extra_features) {
+            nway_feats.push_back(ef);
+        }
+    }
+
     const AabbMm region_env{Vec3Mm{0LL, 0LL, 0LL}, Vec3Mm{kRegionExtentMm, kRegionExtentMm, kRegionExtentMm}};
-    const auto nway =
-        resolve_nway_encounters(geo_ctx.world_key, std::move(nway_feats), region_env, profile, kBrickVoxelMm, 12);
+    const auto nway = resolve_nway_encounters(geo_ctx.world_key, std::move(nway_feats), region_env, profile,
+                                              kBrickVoxelMm, 12, 8u, retry_idx);
+    net.encounters_converged = nway.converged;
     net.encounter_resolutions = nway.resolutions;
     for (const auto& rf : nway.resolved_features) {
-        if (rf.local_ordinal < net.edges.size()) {
+        if (rf.local_ordinal < net.edges.size() && net.edges[rf.local_ordinal].feature_id == rf.feature_id) {
             net.edges[rf.local_ordinal].resolved_p0_mm = rf.p0_mm;
             net.edges[rf.local_ordinal].resolved_p1_mm = rf.p1_mm;
+            if (rf.has_spline) {
+                net.edges[rf.local_ordinal].resolved_cps = rf.spline_cps;
+                net.edges[rf.local_ordinal].has_resolved_spline = true;
+            }
         }
     }
     populate_region_face_portals(geo_ctx.world_key, region, net.nodes.empty() ? std::uint8_t{2} : net.nodes[0].rock_id,
@@ -2792,6 +3016,8 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
     struct RegEdgeView {
         std::uint32_t u{};
         std::uint32_t v{};
+        Vec3Mm p0_mm{};
+        Vec3Mm p1_mm{};
         std::int32_t radius_mm{};
         bool is_shaft{};
     };
@@ -2799,7 +3025,12 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
         net.nodes.size(), [&](std::size_t idx) { return net.nodes[idx].region_local_mm; }, net.edges.size(),
         [&](std::size_t idx) {
             const auto& e = net.edges[idx];
-            return RegEdgeView{e.a, e.b, e.radius_mm, e.profile == geometry::PassageProfile::PitchShaft};
+            return RegEdgeView{e.a,
+                               e.b,
+                               e.resolved_p0_mm,
+                               e.resolved_p1_mm,
+                               e.radius_mm,
+                               e.profile == geometry::PassageProfile::PitchShaft};
         },
         profile);
     return net;
@@ -2810,19 +3041,21 @@ RegionCaveNetwork build_regional_cave_network_attempt(const geology::GeologyCont
 Result<RegionCaveNetwork> generate_regional_cave_network(const geology::GeologyContext& geo_ctx, RegionCoord region,
                                                          std::uint32_t vertical_profile_id,
                                                          const VerticalMorphologyProfile* profile_override,
-                                                         std::uint16_t max_retries) {
+                                                         std::uint16_t max_retries,
+                                                         const std::vector<PassageFeature3D>* extra_features) {
     const VerticalMorphologyProfile profile = clamp_profile_to_archetype_floors(
         (profile_override != nullptr) ? *profile_override : canonical_vertical_profile(vertical_profile_id));
     const std::uint16_t tries = std::max<std::uint16_t>(1u, max_retries);
     for (std::uint16_t retry_idx = 0u; retry_idx < tries; ++retry_idx) {
-        auto net = build_regional_cave_network_attempt(geo_ctx, region, profile, retry_idx);
-        if (net.morphology.passes_profile) {
+        auto net = build_regional_cave_network_attempt(geo_ctx, region, profile, retry_idx, extra_features);
+        if (net.morphology.passes_profile && net.encounters_converged) {
             return net;
         }
     }
     return std::unexpected(
         Error{FailureKind::UnsatisfiableConstraint, "GENERATION_PROFILE_UNSATISFIED",
-              "RegionCaveNetwork failed VerticalMorphologyProfile bounds after max_profile_retries"});
+              "RegionCaveNetwork failed VerticalMorphologyProfile bounds or ALG-05 encounter convergence after "
+              "max_profile_retries"});
 }
 
 DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const RegionCaveNetwork& net,
@@ -2854,7 +3087,9 @@ DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const
         if (match) dist.incoming_portals.push_back(rfp);
     }
 
-    std::vector<PassageFeature3D> dfeats;
+    (void)world_key;
+    dist.encounters_converged = net.encounters_converged;
+    std::vector<std::uint64_t> dist_fids;
     for (const auto& e : net.edges) {
         const Vec3Mm a = (e.resolved_p0_mm == Vec3Mm{} && e.resolved_p1_mm == Vec3Mm{} && e.a < net.nodes.size())
                              ? net.nodes[e.a].region_local_mm
@@ -2894,29 +3129,30 @@ DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const
         de.b = v;
         de.resolved_p0_mm = ca;
         de.resolved_p1_mm = cb;
+        de.resolved_cps = {ca,
+                           Vec3Mm{ca.x + (cb.x - ca.x) / 3LL, ca.y + (cb.y - ca.y) / 3LL, ca.z + (cb.z - ca.z) / 3LL},
+                           Vec3Mm{ca.x + (2LL * (cb.x - ca.x)) / 3LL, ca.y + (2LL * (cb.y - ca.y)) / 3LL,
+                                  ca.z + (2LL * (cb.z - ca.z)) / 3LL},
+                           cb};
+        de.has_resolved_spline = true;
+        dist_fids.push_back(de.feature_id);
         dist.edges.push_back(de);
-
-        PassageFeature3D pf{};
-        pf.feature_id = de.feature_id;
-        pf.local_ordinal = static_cast<std::uint32_t>(dist.edges.size() - 1u);
-        pf.p0_mm = ca;
-        pf.p1_mm = cb;
-        pf.radius_mm = de.radius_mm;
-        pf.hydro_committed = de.is_drainage_trunk;
-        pf.allows_intersection = de.is_drainage_trunk;
-        pf.rock_gsi = 70;
-        dfeats.push_back(pf);
     }
 
-    if (dfeats.size() >= 2u) {
-        const auto dnway = resolve_nway_encounters(world_key, std::move(dfeats), dist_box,
-                                                   canonical_vertical_profile(net.profile_id), kBrickVoxelMm, 8);
-        dist.encounter_resolutions = dnway.resolutions;
-        for (const auto& rf : dnway.resolved_features) {
-            if (rf.local_ordinal < dist.edges.size()) {
-                dist.edges[rf.local_ordinal].resolved_p0_mm = rf.p0_mm;
-                dist.edges[rf.local_ordinal].resolved_p1_mm = rf.p1_mm;
-            }
+    // Inherit committed parent Region ALG-05 encounter resolutions without re-solving or mutating parent edges (§6.2)
+    constexpr std::int64_t kDistEncPadMm = 8'000LL;
+    for (const auto& er : net.encounter_resolutions) {
+        const bool in_box = (er.encounter_pos_mm.x >= dist_box.min.x - kDistEncPadMm &&
+                             er.encounter_pos_mm.x <= dist_box.max.x + kDistEncPadMm &&
+                             er.encounter_pos_mm.y >= dist_box.min.y - kDistEncPadMm &&
+                             er.encounter_pos_mm.y <= dist_box.max.y + kDistEncPadMm &&
+                             er.encounter_pos_mm.z >= dist_box.min.z - kDistEncPadMm &&
+                             er.encounter_pos_mm.z <= dist_box.max.z + kDistEncPadMm);
+        const bool touches_edge = std::any_of(dist_fids.begin(), dist_fids.end(), [&](std::uint64_t fid) {
+            return fid == er.winner_feature_id || fid == er.loser_feature_id;
+        });
+        if (in_box || touches_edge) {
+            dist.encounter_resolutions.push_back(er);
         }
     }
     return dist;
@@ -2950,6 +3186,44 @@ BoundaryContract slice_boundary_contract(const RegionCaveNetwork& net, ChunkCoor
             (f == 5 && rel_cz == kChunksPerRegionAxis - 1 && pc.x == child_chunk.x && pc.y == child_chunk.y);
         if (match) bc.portals.push_back(rfp);
     }
+    constexpr std::int64_t kChunkEncPadMm = 4'000LL;
+    for (const auto& er : net.encounter_resolutions) {
+        if (er.encounter_pos_mm.x >= chunk_local.min.x - kChunkEncPadMm &&
+            er.encounter_pos_mm.x <= chunk_local.max.x + kChunkEncPadMm &&
+            er.encounter_pos_mm.y >= chunk_local.min.y - kChunkEncPadMm &&
+            er.encounter_pos_mm.y <= chunk_local.max.y + kChunkEncPadMm &&
+            er.encounter_pos_mm.z >= chunk_local.min.z - kChunkEncPadMm &&
+            er.encounter_pos_mm.z <= chunk_local.max.z + kChunkEncPadMm) {
+            bc.encounters.push_back(er);
+            if (er.disposition == EncounterDisposition::Intersect) {
+                BoundaryPortal jp{};
+                jp.center = region_local_to_world_pos(net.region, er.encounter_pos_mm);
+                jp.tangent_q16 = Vec3Mm{65'536, 0, 0};
+                jp.up_q16 = Vec3Mm{0, 65'536, 0};
+                jp.radius_mm = 2'400;
+                jp.required_capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                           static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+                jp.rock_id = 2u;
+                jp.flow_q_mL_s = 1'000LL;
+                jp.flow_contract.water_flow_mL_s = 1'000LL;
+                jp.flow_contract.air_flow_mL_s = 1'000LL;
+                jp.flow_contract.draft_velocity_mm_s = 500;
+                for (const auto& pe : net.edges) {
+                    if (pe.feature_id == er.winner_feature_id) {
+                        if (pe.a < net.nodes.size()) jp.rock_id = net.nodes[pe.a].rock_id;
+                        if (pe.flow_q_mL_s > 0LL) {
+                            jp.flow_q_mL_s = pe.flow_q_mL_s;
+                            jp.flow_contract.water_flow_mL_s = pe.flow_q_mL_s;
+                        }
+                        break;
+                    }
+                }
+                jp.source_feature_id = er.winner_feature_id;
+                jp.is_encounter_junction = true;
+                bc.portals.push_back(jp);
+            }
+        }
+    }
     return bc;
 }
 
@@ -2969,6 +3243,44 @@ BoundaryContract slice_boundary_contract(const DistrictCaveNetwork& dist_net, Ch
     for (const auto& ip : dist_net.incoming_portals) {
         if (world_position_to_chunk(ip.center) == child_chunk) {
             bc.portals.push_back(ip);
+        }
+    }
+    constexpr std::int64_t kChunkEncPadMm = 4'000LL;
+    for (const auto& er : dist_net.encounter_resolutions) {
+        if (er.encounter_pos_mm.x >= chunk_local.min.x - kChunkEncPadMm &&
+            er.encounter_pos_mm.x <= chunk_local.max.x + kChunkEncPadMm &&
+            er.encounter_pos_mm.y >= chunk_local.min.y - kChunkEncPadMm &&
+            er.encounter_pos_mm.y <= chunk_local.max.y + kChunkEncPadMm &&
+            er.encounter_pos_mm.z >= chunk_local.min.z - kChunkEncPadMm &&
+            er.encounter_pos_mm.z <= chunk_local.max.z + kChunkEncPadMm) {
+            bc.encounters.push_back(er);
+            if (er.disposition == EncounterDisposition::Intersect) {
+                BoundaryPortal jp{};
+                jp.center = region_local_to_world_pos(dist_net.parent_region, er.encounter_pos_mm);
+                jp.tangent_q16 = Vec3Mm{65'536, 0, 0};
+                jp.up_q16 = Vec3Mm{0, 65'536, 0};
+                jp.radius_mm = 2'400;
+                jp.required_capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                           static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+                jp.rock_id = 2u;
+                jp.flow_q_mL_s = 1'000LL;
+                jp.flow_contract.water_flow_mL_s = 1'000LL;
+                jp.flow_contract.air_flow_mL_s = 1'000LL;
+                jp.flow_contract.draft_velocity_mm_s = 500;
+                for (const auto& pe : dist_net.edges) {
+                    if (pe.feature_id == er.winner_feature_id) {
+                        if (pe.a < dist_net.nodes.size()) jp.rock_id = dist_net.nodes[pe.a].rock_id;
+                        if (pe.flow_q_mL_s > 0LL) {
+                            jp.flow_q_mL_s = pe.flow_q_mL_s;
+                            jp.flow_contract.water_flow_mL_s = pe.flow_q_mL_s;
+                        }
+                        break;
+                    }
+                }
+                jp.source_feature_id = er.winner_feature_id;
+                jp.is_encounter_junction = true;
+                bc.portals.push_back(jp);
+            }
         }
     }
     return bc;

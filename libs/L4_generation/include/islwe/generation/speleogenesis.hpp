@@ -183,6 +183,14 @@ enum class EncounterDisposition : std::uint8_t {
     ReserveForHistoricalBreach = 3,
 };
 
+enum class PassageFeatureKind : std::uint8_t {
+    Cave = 0,
+    River = 1,
+    Mine = 2,
+    Dungeon = 3,
+    Road = 4,
+};
+
 struct PassageFeature3D {
     std::uint64_t feature_id{0};
     std::uint32_t local_ordinal{0};
@@ -196,6 +204,12 @@ struct PassageFeature3D {
     bool allows_intersection{false};
     bool historical_breach_candidate{false};
     std::int32_t rock_gsi{70};
+    StableId stable_feature_id{};
+    PassageFeatureKind kind{PassageFeatureKind::Cave};
+    std::uint32_t node_a{0xFFFFFFFFu};
+    std::uint32_t node_b{0xFFFFFFFFu};
+    std::array<Vec3Mm, 4> spline_cps{};
+    bool has_spline{false};
 };
 
 struct EncounterResolution {
@@ -206,6 +220,11 @@ struct EncounterResolution {
     std::int64_t required_septum_mm{2'400};
     std::int64_t resolved_clearance_mm{0};
     Vec3Mm applied_offset_mm{};
+    StableId winner_stable_id{};
+    StableId loser_stable_id{};
+    PassageFeatureKind winner_kind{PassageFeatureKind::Cave};
+    PassageFeatureKind loser_kind{PassageFeatureKind::Cave};
+    Vec3Mm encounter_pos_mm{};
 };
 
 struct NWayEncounterResult {
@@ -221,7 +240,8 @@ struct NWayEncounterResult {
 [[nodiscard]] NWayEncounterResult
 resolve_nway_encounters(const WorldKey& world_key, std::vector<PassageFeature3D> features, const AabbMm& envelope_mm,
                         const VerticalMorphologyProfile& profile, std::int32_t voxel_mm = 128,
-                        std::int32_t hydraulic_head_m = 0, std::uint32_t max_passes = 8u);
+                        std::int32_t hydraulic_head_m = 0, std::uint32_t max_passes = 8u,
+                        std::uint32_t retry_ordinal = 0u);
 
 [[nodiscard]] NWayEncounterResult resolve_nway_encounters(std::vector<PassageFeature3D> features,
                                                           std::int32_t voxel_mm = 128,
@@ -325,6 +345,10 @@ struct RegionalCaveEdge {
     std::uint64_t feature_id{0};
     Vec3Mm resolved_p0_mm{};
     Vec3Mm resolved_p1_mm{};
+    std::array<Vec3Mm, 4> resolved_cps{};
+    bool has_resolved_spline{false};
+    PassageFeatureKind kind{PassageFeatureKind::Cave};
+    StableId stable_feature_id{};
 };
 
 struct NegativeSpaceMetrics {
@@ -350,12 +374,14 @@ struct BoundaryPortal {
     FlowBoundaryContract flow_contract{};
     std::uint8_t rock_id{2};
     std::uint64_t source_feature_id{0};
+    bool is_encounter_junction{false};
 };
 
 struct BoundaryContract {
     RegionCoord parent_region{};
     ChunkCoord3D child_chunk{};
     std::vector<BoundaryPortal> portals;
+    std::vector<EncounterResolution> encounters;
 };
 
 struct RegionCaveNetwork {
@@ -365,6 +391,7 @@ struct RegionCaveNetwork {
     std::vector<RegionalCaveEdge> edges;
     std::vector<MegaCavernDescriptor> mega_caverns;
     std::vector<EncounterResolution> encounter_resolutions;
+    bool encounters_converged{true};
     NegativeSpaceMetrics pacing{};
     VerticalMorphologyMetrics morphology{};
     std::array<BoundaryPortal, 6> region_face_portals{}; // -X, +X, -Y, +Y, -Z, +Z Region-scale spanning portals
@@ -387,6 +414,7 @@ struct DistrictCaveNetwork {
     std::vector<RegionalCaveNode> nodes;
     std::vector<RegionalCaveEdge> edges;
     std::vector<EncounterResolution> encounter_resolutions;
+    bool encounters_converged{true};
 };
 
 struct ConnectivityGraphView {
@@ -400,7 +428,8 @@ struct ConnectivityGraphView {
 
 [[nodiscard]] Result<RegionCaveNetwork> generate_regional_cave_network(
     const geology::GeologyContext& geo_ctx, RegionCoord region, std::uint32_t vertical_profile_id = 2u,
-    const VerticalMorphologyProfile* profile_override = nullptr, std::uint16_t max_retries = kMaxProfileRetries);
+    const VerticalMorphologyProfile* profile_override = nullptr, std::uint16_t max_retries = kMaxProfileRetries,
+    const std::vector<PassageFeature3D>* extra_features = nullptr);
 [[nodiscard]] DistrictCaveNetwork synthesize_district_network(const WorldKey& world_key, const RegionCaveNetwork& net,
                                                               DistrictCoord3D district);
 [[nodiscard]] BoundaryContract slice_boundary_contract(const RegionCaveNetwork& net, ChunkCoord3D child_chunk);

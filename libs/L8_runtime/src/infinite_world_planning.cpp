@@ -1018,6 +1018,11 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                 plan->boundary_contract = reg_bc;
             }
             plan->has_boundary_contract = !plan->boundary_contract.portals.empty();
+            plan->encounter_resolutions = plan->boundary_contract.encounters;
+            plan->encounters_converged = reg_net->encounters_converged;
+            if (dist_net) {
+                plan->encounters_converged = plan->encounters_converged && dist_net->encounters_converged;
+            }
             if (const auto profiled_sk = generation::speleogenesis::generate_cave_skeleton_with_profile(
                     world_key_, ChunkCoord3D{gcx, gcy, gcz}, plan->cave,
                     generation::speleogenesis::canonical_vertical_profile(reg_profile),
@@ -1604,18 +1609,52 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                                          std::max(pa.z, pb.z) + 1'800}});
             }
         } else if (plan->has_cave_skeleton) {
-            // Sweep CaveSkeleton B-spline passages using dispatched PassageProfile into chunk SdfGraph (AP3-D4),
-            // strictly floored at floor_mm and clear of vertical shafts / helical ramps without overlapping sweeps.
-            const std::size_t max_edges = std::min<std::size_t>(3u, plan->cave_skeleton.edges.size());
-            std::vector<std::pair<Vec3Mm, std::int32_t>> accepted_mids;
-            for (std::size_t ei = 0; ei < max_edges; ++ei) {
+            // Sweep CaveSkeleton B-spline passages resolved by incremental ALG-ENCOUNTER-NWAY-v3 admission (§6.2)
+            // alongside chunk-level River features, strictly floored at floor_mm and clear of vertical access.
+            const std::size_t max_edges = std::min<std::size_t>(6u, plan->cave_skeleton.edges.size());
+            struct PendingSweep {
+                std::size_t feat_idx{};
+                std::int32_t r_clamped{};
+                geometry::PassageProfile profile{};
+            };
+            std::vector<PendingSweep> admitted_sweeps;
+            std::vector<generation::speleogenesis::PassageFeature3D> admitted_feats;
+            std::array<std::uint8_t, 24> cscope{};
+            encode_i64_le(cscope.data() + 0, gcx);
+            encode_i64_le(cscope.data() + 8, gcy);
+            encode_i64_le(cscope.data() + 16, gcz);
+
+            if (plan->has_water) {
+                generation::speleogenesis::PassageFeature3D rf{};
+                rf.feature_id = 0x52495645ull << 32;
+                rf.local_ordinal = 0u;
+                rf.p0_mm = Vec3Mm{4'800LL, std::max<std::int64_t>(floor_mm + 1'200LL, 8'000LL), 16'384LL};
+                rf.p1_mm =
+                    Vec3Mm{kChunkExtentMm - 4'800LL, std::max<std::int64_t>(floor_mm + 1'200LL, 8'000LL), 16'384LL};
+                rf.radius_mm = 1'600;
+                rf.hydro_committed = true;
+                rf.res_priority = 4u;
+                rf.history_age = 10ull;
+                rf.allows_intersection = true;
+                rf.rock_gsi = plan->geo.effective_gsi;
+                rf.stable_feature_id = derive_stable_id(world_key_, "ISLWE/CAVE/SKELETON", cscope, 100u);
+                rf.kind = generation::speleogenesis::PassageFeatureKind::River;
+                admitted_feats.push_back(rf);
+            }
+
+            const AabbMm chunk_env{
+                Vec3Mm{4'800LL, std::min<std::int64_t>(floor_mm, kChunkExtentMm - 8'000LL), 4'800LL},
+                Vec3Mm{kChunkExtentMm - 4'800LL, kChunkExtentMm - 4'800LL, kChunkExtentMm - 4'800LL}};
+            const std::int32_t hyd_head_m = plan->has_water ? 8 : 0;
+            const auto prof = generation::speleogenesis::canonical_vertical_profile(plan->region_profile_id);
+            generation::speleogenesis::NWayEncounterResult final_nway{};
+            final_nway.converged = true;
+
+            for (std::size_t ei = 0; ei < max_edges && admitted_sweeps.size() < 3u; ++ei) {
                 const auto& e = plan->cave_skeleton.edges[ei];
                 if (e.control_points.size() < 2u) continue;
                 std::vector<Vec3Mm> clamped_pts;
                 clamped_pts.reserve(e.control_points.size());
-                std::vector<std::int32_t> rads;
-                rads.reserve(e.control_points.size());
-                AabbMm eb{Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}, Vec3Mm{0, 0, 0}};
                 const std::int32_t r_clamped = std::clamp<std::int32_t>(e.radius_mm, 1'600, 2'800);
                 bool hit_vertical = false;
                 for (const auto& pt : e.control_points) {
@@ -1627,22 +1666,94 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                         break;
                     }
                     clamped_pts.push_back(cp);
-                    rads.push_back(r_clamped);
-                    eb.min.x = std::min(eb.min.x, cp.x - r_clamped * 2);
-                    eb.min.y = std::min<std::int64_t>(eb.min.y, floor_mm - 1'200LL);
-                    eb.min.z = std::min(eb.min.z, cp.z - r_clamped * 2);
-                    eb.max.x = std::max(eb.max.x, cp.x + r_clamped * 2);
-                    eb.max.y = std::max(eb.max.y, cp.y + r_clamped * 2);
-                    eb.max.z = std::max(eb.max.z, cp.z + r_clamped * 2);
                 }
                 if (hit_vertical || clamped_pts.size() < 2u) continue;
-                const Vec3Mm mid{(clamped_pts.front().x + clamped_pts.back().x) / 2,
-                                 (clamped_pts.front().y + clamped_pts.back().y) / 2,
-                                 (clamped_pts.front().z + clamped_pts.back().z) / 2};
+                generation::speleogenesis::PassageFeature3D pf{};
+                pf.feature_id = (0x43415645ull << 32) | static_cast<std::uint64_t>(ei);
+                pf.p0_mm = clamped_pts.front();
+                pf.p1_mm = clamped_pts.back();
+                pf.radius_mm = r_clamped;
+                pf.res_priority = 1u;
+                pf.history_age = 100ull + ei;
+                pf.allows_intersection = (e.profile == geometry::PassageProfile::Canyon) || e.is_jumpable_chasm;
+                pf.rock_gsi = plan->geo.effective_gsi;
+                pf.historical_breach_candidate = (plan->geo.effective_gsi < 55 && ei >= 1u);
+                pf.stable_feature_id = derive_stable_id(world_key_, "ISLWE/CAVE/SKELETON", cscope, ei);
+                pf.kind = generation::speleogenesis::PassageFeatureKind::Cave;
+                pf.node_a = e.from;
+                pf.node_b = e.to;
+                if (clamped_pts.size() >= 4u) {
+                    pf.spline_cps = {clamped_pts[0], clamped_pts[1], clamped_pts[2], clamped_pts[3]};
+                } else {
+                    pf.spline_cps = {clamped_pts.front(), clamped_pts.front(), clamped_pts.back(), clamped_pts.back()};
+                }
+                pf.has_spline = true;
+
+                auto trial = admitted_feats;
+                trial.push_back(pf);
+                for (std::size_t k = 0; k < trial.size(); ++k) {
+                    trial[k].local_ordinal = static_cast<std::uint32_t>(k);
+                }
+                if (trial.size() >= 2u) {
+                    const auto trial_nway = generation::speleogenesis::resolve_nway_encounters(
+                        world_key_, trial, chunk_env, prof, kBrickVoxelMm, hyd_head_m, 8u, 0u);
+                    // Strictly honour converged: never admit or carve an un-converged candidate sweep (§6.2).
+                    if (!trial_nway.converged) continue;
+                    for (const auto& rf : trial_nway.resolved_features) {
+                        if (rf.local_ordinal < trial.size()) {
+                            trial[rf.local_ordinal] = rf;
+                        }
+                    }
+                    final_nway = trial_nway;
+                }
+                admitted_sweeps.push_back(PendingSweep{trial.size() - 1u, r_clamped, e.profile});
+                admitted_feats = std::move(trial);
+            }
+
+            plan->encounters_converged = plan->encounters_converged && final_nway.converged;
+            for (const auto& er : final_nway.resolutions) {
+                plan->encounter_resolutions.push_back(er);
+                if (er.disposition == generation::speleogenesis::EncounterDisposition::Intersect) {
+                    plan->encounter_junction_lobes_mm.push_back(er.encounter_pos_mm);
+                    const Vec3Mm jp{
+                        std::clamp<std::int64_t>(er.encounter_pos_mm.x, 4'800LL, kChunkExtentMm - 4'800LL),
+                        std::clamp<std::int64_t>(er.encounter_pos_mm.y, floor_mm + 1'600LL, kChunkExtentMm - 4'800LL),
+                        std::clamp<std::int64_t>(er.encounter_pos_mm.z, 4'800LL, kChunkExtentMm - 4'800LL)};
+                    if (!conflicts_with_vertical_access(jp, 1'600LL)) {
+                        const auto jcap = sg->add_capsule(jp, Vec3Mm{jp.x, jp.y + 400LL, jp.z}, 1'600LL, 1'600LL, true,
+                                                          std::max<std::int64_t>(floor_mm, jp.y - 1'600LL),
+                                                          std::max<std::int64_t>(floor_mm, jp.y - 1'600LL));
+                        unite_node(jcap, AabbMm{Vec3Mm{jp.x - 2'000LL, floor_mm - 1'200LL, jp.z - 2'000LL},
+                                                Vec3Mm{jp.x + 2'000LL, jp.y + 2'400LL, jp.z + 2'000LL}});
+                    }
+                } else if (er.disposition ==
+                           generation::speleogenesis::EncounterDisposition::ReserveForHistoricalBreach) {
+                    // Preserve solid septum without breaching; record locus for Gamma/Theta (§6.2).
+                    plan->reserved_breach_loci_mm.push_back(er.encounter_pos_mm);
+                }
+            }
+
+            std::vector<std::pair<Vec3Mm, std::int32_t>> accepted_mids;
+            for (const auto& psw : admitted_sweeps) {
+                const auto& f = admitted_feats[psw.feat_idx];
+                std::vector<Vec3Mm> resolved_pts = {f.spline_cps[0], f.spline_cps[1], f.spline_cps[2], f.spline_cps[3]};
+                std::vector<std::int32_t> rads(4u, psw.r_clamped);
+                AabbMm eb{Vec3Mm{kChunkExtentMm, kChunkExtentMm, kChunkExtentMm}, Vec3Mm{0, 0, 0}};
+                for (const auto& cp : resolved_pts) {
+                    eb.min.x = std::min(eb.min.x, cp.x - psw.r_clamped * 2);
+                    eb.min.y = std::min<std::int64_t>(eb.min.y, floor_mm - 1'200LL);
+                    eb.min.z = std::min(eb.min.z, cp.z - psw.r_clamped * 2);
+                    eb.max.x = std::max(eb.max.x, cp.x + psw.r_clamped * 2);
+                    eb.max.y = std::max(eb.max.y, cp.y + psw.r_clamped * 2);
+                    eb.max.z = std::max(eb.max.z, cp.z + psw.r_clamped * 2);
+                }
+                const Vec3Mm mid{(resolved_pts.front().x + resolved_pts.back().x) / 2,
+                                 (resolved_pts.front().y + resolved_pts.back().y) / 2,
+                                 (resolved_pts.front().z + resolved_pts.back().z) / 2};
                 bool overlaps_existing = false;
                 for (const auto& [am, ar] : accepted_mids) {
                     const std::int64_t dx = mid.x - am.x, dy = mid.y - am.y, dz = mid.z - am.z;
-                    const std::int64_t min_d = static_cast<std::int64_t>(r_clamped) + 1'600LL;
+                    const std::int64_t min_d = static_cast<std::int64_t>(psw.r_clamped) + 1'600LL;
                     if (dx * dx + dy * dy + dz * dz < min_d * min_d) {
                         overlaps_existing = true;
                         break;
@@ -1650,11 +1761,173 @@ std::shared_ptr<const ChunkPlan> InfiniteWorldStreamer::ensure_plan_impl(std::in
                     (void)ar;
                 }
                 if (overlaps_existing) continue;
-                accepted_mids.emplace_back(mid, r_clamped);
+                accepted_mids.emplace_back(mid, psw.r_clamped);
                 const auto raw_sw =
-                    sg->add_scoped_floor(sg->add_sweep(clamped_pts, rads, e.profile, false, 0LL), floor_mm);
+                    sg->add_scoped_floor(sg->add_sweep(resolved_pts, rads, psw.profile, false, 0LL), floor_mm);
                 const auto sw = sg->add_warp(raw_sw, 180LL, 2'400LL, 701u);
                 unite_node(sw, eb.expand(320LL));
+            }
+        }
+
+        // Incremental ALG-ENCOUNTER-NWAY-v3 (§6.2) admission for constructed archetypes (Mine / Dungeon / Settlement
+        // Road) interacting with chunk-local River and CaveSkeleton features without moving hard_lock corridors or
+        // breaching SecretHollowVault.
+        if (plan->archetype == ChunkArchetype::AncientDungeon || plan->archetype == ChunkArchetype::DelverMine ||
+            plan->archetype == ChunkArchetype::SubterraneanSettlement) {
+            std::vector<generation::speleogenesis::PassageFeature3D> admitted_arch;
+            std::array<std::uint8_t, 24> cscope{};
+            encode_i64_le(cscope.data() + 0, gcx);
+            encode_i64_le(cscope.data() + 8, gcy);
+            encode_i64_le(cscope.data() + 16, gcz);
+
+            generation::speleogenesis::PassageFeature3D af{};
+            af.feature_id = 0x41524348ull << 32;
+            af.local_ordinal = 0u;
+            af.p0_mm = Vec3Mm{16'384LL, std::max<std::int64_t>(floor_mm + 1'800LL, 9'000LL), 4'800LL};
+            af.p1_mm = Vec3Mm{16'384LL, std::max<std::int64_t>(floor_mm + 1'800LL, 9'000LL), kChunkExtentMm - 4'800LL};
+            if (plan->archetype == ChunkArchetype::DelverMine && plan->has_mine_plan &&
+                !plan->mine_plan_v3.base.haulage_drifts.empty()) {
+                const auto& [da, db] = plan->mine_plan_v3.base.haulage_drifts.front();
+                af.p0_mm = Vec3Mm{std::clamp<std::int64_t>(da.x, 4'800LL, kChunkExtentMm - 4'800LL),
+                                  std::clamp<std::int64_t>(da.y, floor_mm + 1'800LL, kChunkExtentMm - 4'800LL),
+                                  std::clamp<std::int64_t>(da.z, 4'800LL, kChunkExtentMm - 4'800LL)};
+                af.p1_mm = Vec3Mm{std::clamp<std::int64_t>(db.x, 4'800LL, kChunkExtentMm - 4'800LL),
+                                  std::clamp<std::int64_t>(db.y, floor_mm + 1'800LL, kChunkExtentMm - 4'800LL),
+                                  std::clamp<std::int64_t>(db.z, 4'800LL, kChunkExtentMm - 4'800LL)};
+            } else if (plan->archetype == ChunkArchetype::AncientDungeon && plan->has_dungeon_plan &&
+                       !plan->dungeon_plan.rooms.empty()) {
+                const auto& r0 = plan->dungeon_plan.rooms.front();
+                const std::int64_t ox_g = gcx * kChunkExtentMm;
+                const std::int64_t oz_g = gcz * kChunkExtentMm;
+                const std::int64_t rx = std::clamp<std::int64_t>((r0.bounds.min.x + r0.bounds.max.x) / 2 - ox_g,
+                                                                 4'800LL, kChunkExtentMm - 4'800LL);
+                const std::int64_t rz = std::clamp<std::int64_t>((r0.bounds.min.z + r0.bounds.max.z) / 2 - oz_g,
+                                                                 4'800LL, kChunkExtentMm - 4'800LL);
+                const std::int64_t ry = std::max<std::int64_t>(floor_mm + 1'800LL, 9'000LL);
+                af.p0_mm = Vec3Mm{rx, ry, 4'800LL};
+                af.p1_mm = Vec3Mm{rx, ry, std::max<std::int64_t>(rz, kChunkExtentMm - 4'800LL)};
+            }
+            af.radius_mm = 1'600;
+            af.hard_lock = true;
+            af.res_priority = 2u;
+            af.history_age = 500ull;
+            af.allows_intersection = true;
+            af.rock_gsi = plan->geo.effective_gsi;
+            af.stable_feature_id = derive_stable_id(world_key_, "ISLWE/CAVE/SKELETON", cscope, 101u);
+            af.kind = (plan->archetype == ChunkArchetype::DelverMine)
+                          ? generation::speleogenesis::PassageFeatureKind::Mine
+                          : (plan->archetype == ChunkArchetype::AncientDungeon
+                                 ? generation::speleogenesis::PassageFeatureKind::Dungeon
+                                 : generation::speleogenesis::PassageFeatureKind::Road);
+            admitted_arch.push_back(af);
+
+            const AabbMm chunk_env{
+                Vec3Mm{4'800LL, std::min<std::int64_t>(floor_mm, kChunkExtentMm - 8'000LL), 4'800LL},
+                Vec3Mm{kChunkExtentMm - 4'800LL, kChunkExtentMm - 4'800LL, kChunkExtentMm - 4'800LL}};
+            const std::int32_t hyd_head_m = plan->has_water ? 8 : 0;
+            const auto prof = generation::speleogenesis::canonical_vertical_profile(plan->region_profile_id);
+            generation::speleogenesis::NWayEncounterResult final_arch_nway{};
+            final_arch_nway.converged = true;
+
+            auto try_admit_arch = [&](const generation::speleogenesis::PassageFeature3D& cand) -> bool {
+                auto trial = admitted_arch;
+                trial.push_back(cand);
+                for (std::size_t k = 0; k < trial.size(); ++k) {
+                    trial[k].local_ordinal = static_cast<std::uint32_t>(k);
+                }
+                const auto trial_nway = generation::speleogenesis::resolve_nway_encounters(
+                    world_key_, trial, chunk_env, prof, kBrickVoxelMm, hyd_head_m, 8u, 0u);
+                if (!trial_nway.converged) return false;
+                for (const auto& rf : trial_nway.resolved_features) {
+                    if (rf.local_ordinal < trial.size()) {
+                        trial[rf.local_ordinal] = rf;
+                    }
+                }
+                final_arch_nway = trial_nway;
+                admitted_arch = std::move(trial);
+                return true;
+            };
+
+            if (plan->has_water) {
+                generation::speleogenesis::PassageFeature3D rf{};
+                rf.feature_id = 0x52495645ull << 32;
+                rf.p0_mm = Vec3Mm{4'800LL, std::max<std::int64_t>(floor_mm + 1'200LL, 8'000LL), 16'384LL};
+                rf.p1_mm =
+                    Vec3Mm{kChunkExtentMm - 4'800LL, std::max<std::int64_t>(floor_mm + 1'200LL, 8'000LL), 16'384LL};
+                rf.radius_mm = 1'600;
+                rf.hydro_committed = true;
+                rf.res_priority = 4u;
+                rf.history_age = 10ull;
+                rf.allows_intersection = true;
+                rf.rock_gsi = plan->geo.effective_gsi;
+                rf.stable_feature_id = derive_stable_id(world_key_, "ISLWE/CAVE/SKELETON", cscope, 100u);
+                rf.kind = generation::speleogenesis::PassageFeatureKind::River;
+                (void)try_admit_arch(rf);
+            }
+            if (plan->has_cave_skeleton) {
+                const std::size_t max_ce = std::min<std::size_t>(3u, plan->cave_skeleton.edges.size());
+                for (std::size_t ei = 0; ei < max_ce; ++ei) {
+                    const auto& e = plan->cave_skeleton.edges[ei];
+                    if (e.control_points.size() < 2u) continue;
+                    const std::int32_t r_clamped = std::clamp<std::int32_t>(e.radius_mm, 1'600, 2'800);
+                    auto clamp_cp = [&](Vec3Mm pt) noexcept -> Vec3Mm {
+                        return Vec3Mm{std::clamp<std::int64_t>(pt.x, 4'800LL, kChunkExtentMm - 4'800LL),
+                                      std::clamp<std::int64_t>(pt.y, floor_mm + r_clamped, kChunkExtentMm - 4'800LL),
+                                      std::clamp<std::int64_t>(pt.z, 4'800LL, kChunkExtentMm - 4'800LL)};
+                    };
+                    generation::speleogenesis::PassageFeature3D pf{};
+                    pf.feature_id = (0x43415645ull << 32) | static_cast<std::uint64_t>(ei);
+                    pf.p0_mm = clamp_cp(e.control_points.front());
+                    pf.p1_mm = clamp_cp(e.control_points.back());
+                    pf.radius_mm = r_clamped;
+                    pf.res_priority = 1u;
+                    pf.history_age = 100ull + ei;
+                    pf.allows_intersection = (e.profile == geometry::PassageProfile::Canyon) || e.is_jumpable_chasm;
+                    pf.rock_gsi = plan->geo.effective_gsi;
+                    pf.historical_breach_candidate = (plan->geo.effective_gsi < 55 && ei >= 1u);
+                    pf.stable_feature_id = derive_stable_id(world_key_, "ISLWE/CAVE/SKELETON", cscope, ei);
+                    pf.kind = generation::speleogenesis::PassageFeatureKind::Cave;
+                    pf.node_a = e.from;
+                    pf.node_b = e.to;
+                    if (e.control_points.size() >= 4u) {
+                        pf.spline_cps = {clamp_cp(e.control_points[0]), clamp_cp(e.control_points[1]),
+                                         clamp_cp(e.control_points[2]), clamp_cp(e.control_points[3])};
+                    } else {
+                        pf.spline_cps = {pf.p0_mm, pf.p0_mm, pf.p1_mm, pf.p1_mm};
+                    }
+                    pf.has_spline = true;
+                    (void)try_admit_arch(pf);
+                }
+            }
+            if (!final_arch_nway.resolutions.empty()) {
+                plan->encounters_converged = plan->encounters_converged && final_arch_nway.converged;
+                const std::int64_t svx_mm =
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lx) * 1000.0));
+                const std::int64_t svz_mm =
+                    static_cast<std::int64_t>(std::llround(static_cast<double>(plan->secret_vault_lz) * 1000.0));
+                for (const auto& er : final_arch_nway.resolutions) {
+                    plan->encounter_resolutions.push_back(er);
+                    if (er.disposition == generation::speleogenesis::EncounterDisposition::Intersect) {
+                        plan->encounter_junction_lobes_mm.push_back(er.encounter_pos_mm);
+                        const Vec3Mm jp{
+                            std::clamp<std::int64_t>(er.encounter_pos_mm.x, 4'800LL, kChunkExtentMm - 4'800LL),
+                            std::clamp<std::int64_t>(er.encounter_pos_mm.y, floor_mm + 1'600LL,
+                                                     kChunkExtentMm - 4'800LL),
+                            std::clamp<std::int64_t>(er.encounter_pos_mm.z, 4'800LL, kChunkExtentMm - 4'800LL)};
+                        const bool near_secret = plan->has_secret_vault && std::llabs(jp.x - svx_mm) < 4'500LL &&
+                                                 std::llabs(jp.z - svz_mm) < 4'500LL;
+                        if (!near_secret && !conflicts_with_vertical_access(jp, 1'600LL)) {
+                            const auto jcap = sg->add_capsule(jp, Vec3Mm{jp.x, jp.y + 400LL, jp.z}, 1'600LL, 1'600LL,
+                                                              true, std::max<std::int64_t>(floor_mm, jp.y - 1'600LL),
+                                                              std::max<std::int64_t>(floor_mm, jp.y - 1'600LL));
+                            unite_node(jcap, AabbMm{Vec3Mm{jp.x - 2'000LL, floor_mm - 1'200LL, jp.z - 2'000LL},
+                                                    Vec3Mm{jp.x + 2'000LL, jp.y + 2'400LL, jp.z + 2'000LL}});
+                        }
+                    } else if (er.disposition ==
+                               generation::speleogenesis::EncounterDisposition::ReserveForHistoricalBreach) {
+                        plan->reserved_breach_loci_mm.push_back(er.encounter_pos_mm);
+                    }
+                }
             }
         }
 
@@ -2481,7 +2754,7 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
     // 3. Gamma & N — Topology Graph + Navigation Cache
     auto find_or_add_node = [&](ChunkCoord3D nc, const ChunkPlan& np) -> std::uint32_t {
         for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Gamma.nodes.size()); ++i) {
-            if (w.Gamma.nodes[i].chunk == nc && w.Gamma.nodes[i].kind != 3u) return i;
+            if (w.Gamma.nodes[i].chunk == nc && (w.Gamma.nodes[i].kind == 0u || w.Gamma.nodes[i].kind == 2u)) return i;
         }
         world::TopologyNode tn{};
         const auto scope = chunk_scope_bytes(nc);
@@ -2606,6 +2879,92 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
                 ed.door_open = !blocked;
                 w.Gamma.edges.push_back(ed);
                 ++w.N.version;
+            }
+        }
+    }
+    // Commit §6.2 / ALG-ENCOUNTER-NWAY-v3 encounter resolutions into Gamma and Theta
+    if (!plan->encounter_resolutions.empty()) {
+        const auto escope = chunk_scope_bytes(c);
+        for (std::size_t ei = 0; ei < plan->encounter_resolutions.size(); ++ei) {
+            const auto& er = plan->encounter_resolutions[ei];
+            const bool is_intersect = (er.disposition == generation::speleogenesis::EncounterDisposition::Intersect);
+            const bool is_breach =
+                (er.disposition == generation::speleogenesis::EncounterDisposition::ReserveForHistoricalBreach);
+            if (!is_intersect && !is_breach) continue;
+
+            const StableId eid =
+                derive_stable_id(world_key_, "ISLWE/CAVE/SKELETON", escope,
+                                 (er.winner_feature_id ^ (er.loser_feature_id * 0x9E3779B97F4A7C15ull)) +
+                                     static_cast<std::uint64_t>(ei));
+            std::uint32_t e_idx = 0xFFFFFFFFu;
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(w.Gamma.nodes.size()); ++i) {
+                if (w.Gamma.nodes[i].id == eid) {
+                    e_idx = i;
+                    break;
+                }
+            }
+            if (e_idx == 0xFFFFFFFFu) {
+                world::TopologyNode tn{};
+                tn.id = eid;
+                tn.chunk = c;
+                tn.pos_mm = er.encounter_pos_mm;
+                tn.radius_mm = 2'400;
+                tn.kind = is_intersect ? std::uint8_t{3u} : std::uint8_t{1u};
+                e_idx = static_cast<std::uint32_t>(w.Gamma.nodes.size());
+                w.Gamma.nodes.push_back(tn);
+                ++w.N.version;
+            }
+            bool edge_exists = false;
+            for (const auto& ed : w.Gamma.edges) {
+                if ((ed.from == u_idx && ed.to == e_idx) || (ed.from == e_idx && ed.to == u_idx)) {
+                    edge_exists = true;
+                    break;
+                }
+            }
+            if (!edge_exists) {
+                world::TopologyEdge ed{};
+                ed.from = u_idx;
+                ed.to = e_idx;
+                ed.length_mm = 2'400;
+                ed.min_width_mm = 2'400;
+                ed.min_height_mm = 2'400;
+                if (is_intersect) {
+                    ed.capabilities = static_cast<std::uint16_t>(world::TraversalCapability::Walk) |
+                                      static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+                    ed.blocked = false;
+                    ed.has_door = false;
+                    ed.door_open = true;
+                } else {
+                    ed.capabilities = 0u;
+                    ed.blocked = true;
+                    ed.has_door = true;
+                    ed.door_open = false;
+                }
+                w.Gamma.edges.push_back(ed);
+                ++w.N.version;
+            }
+            if (is_intersect) {
+                bool ev_exists = false;
+                for (const auto& ev : w.Theta.events) {
+                    if (ev.actor_id == er.winner_stable_id && ev.target_id == er.loser_stable_id &&
+                        ev.location_chunk == c) {
+                        ev_exists = true;
+                        break;
+                    }
+                }
+                if (!ev_exists) {
+                    using PFK = generation::speleogenesis::PassageFeatureKind;
+                    world::WorldEventType et = world::WorldEventType::RoofCollapse;
+                    if (er.winner_kind == PFK::River || er.loser_kind == PFK::River) {
+                        et = world::WorldEventType::AquiferFlood;
+                    } else if (er.winner_kind == PFK::Mine || er.loser_kind == PFK::Mine ||
+                               er.winner_kind == PFK::Dungeon || er.loser_kind == PFK::Dungeon ||
+                               er.winner_kind == PFK::Road || er.loser_kind == PFK::Road) {
+                        et = world::WorldEventType::MineExcavated;
+                    }
+                    (void)w.Theta.append_event(w.Omega.now, et, er.winner_stable_id, er.loser_stable_id, c,
+                                               er.encounter_pos_mm, "ALG-ENCOUNTER-NWAY-v3 Intersect junction");
+                }
             }
         }
     }

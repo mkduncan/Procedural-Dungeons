@@ -383,6 +383,10 @@ struct ChunkPlan {
     generation::speleogenesis::CaveSkeleton cave_skeleton{};
     bool has_boundary_contract{false};
     generation::speleogenesis::BoundaryContract boundary_contract{};
+    std::vector<generation::speleogenesis::EncounterResolution> encounter_resolutions;
+    std::vector<Vec3Mm> encounter_junction_lobes_mm;
+    std::vector<Vec3Mm> reserved_breach_loci_mm;
+    bool encounters_converged{true};
     std::size_t gamma_s_edges{0};
     std::size_t gamma_g_edges{0};
     std::size_t gamma_n_walk_edges{0};
