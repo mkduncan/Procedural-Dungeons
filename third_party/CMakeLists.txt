@@ -143,10 +143,12 @@ target_include_directories(islwe_vendor_manifold
         "${CMAKE_CURRENT_SOURCE_DIR}/vendor/Manifold/src"
 )
 
-target_compile_definitions(islwe_vendor_manifold PUBLIC
-    MANIFOLD_PAR=-1
-    MANIFOLD_NO_IOSTREAM=1
-    MANIFOLD_NO_FILESYSTEM=1
+target_compile_definitions(islwe_vendor_manifold
+    PUBLIC
+        MANIFOLD_NO_IOSTREAM=1
+        MANIFOLD_NO_FILESYSTEM=1
+    PRIVATE
+        MANIFOLD_PAR=-1
 )
 
 if(MSVC)
