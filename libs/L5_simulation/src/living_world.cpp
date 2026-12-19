@@ -1268,7 +1268,7 @@ void step_ecology(world::World& w, std::int32_t dt_ticks, JobSystem* jobs, std::
         }
     };
 
-    if (jobs && jobs->worker_count() > 1u && n_regs >= 2u) {
+    if (jobs && jobs->worker_count() > 1u && n_regs >= 64u) {
         jobs->parallel_for_deterministic(n_regs, update_region);
     } else {
         for (std::size_t i = 0; i < n_regs; ++i)

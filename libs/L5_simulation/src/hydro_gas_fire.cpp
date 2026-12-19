@@ -1182,7 +1182,7 @@ void step_acid_mine_drainage(world::World& w, std::int32_t dt_ticks, JobSystem* 
         marks[i] = AmdMark{true, true, ch.pH_q8 < 1152, ch.chunk};
     };
 
-    if (jobs && jobs->worker_count() > 1u && n >= 2u) {
+    if (jobs && jobs->worker_count() > 1u && n >= 64u) {
         jobs->parallel_for_deterministic(n, eval_ch);
     } else {
         for (std::size_t i = 0; i < n; ++i)
@@ -1335,7 +1335,7 @@ void step_three_zone_gases_and_wind(world::World& w, std::int32_t dt_ticks, JobS
         }
     };
 
-    if (jobs && jobs->worker_count() > 1u && nc >= 2u) {
+    if (jobs && jobs->worker_count() > 1u && nc >= 64u) {
         jobs->parallel_for_deterministic(nc, stratify_ch);
     } else {
         for (std::size_t ci = 0; ci < nc; ++ci)

@@ -285,7 +285,7 @@ RockMechanicsStepReport step_rock_mechanics(world::World& w, JobSystem* jobs, st
         }
     };
 
-    if (jobs) {
+    if (jobs && jobs->worker_count() > 1u && n >= 64u) {
         jobs->parallel_for_deterministic(n, eval_one, commit_one);
     } else {
         for (std::size_t i = 0; i < n; ++i)

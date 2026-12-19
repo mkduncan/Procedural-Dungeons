@@ -23,15 +23,19 @@
 #include <atomic>
 #include <bit>
 #include <cfenv>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -313,6 +317,53 @@ void gate_1_crypto_math_config() {
             std::atomic<int> ran{0};
             js.parallel_for_deterministic(64u, [&](std::size_t) { ran.fetch_add(1, std::memory_order_relaxed); }, &tok);
             CHECK(ran.load() == 0);
+        }
+
+        // Caller completing all items must not block waiting for unstarted queued helper lambdas
+        // when worker threads are preempted or occupied (ARM64-10 50435462633 stall fix).
+        {
+            JobSystem js_busy(2u);
+            std::mutex bm;
+            std::condition_variable bcv;
+            int arrived = 0;
+            bool release = false;
+            bool pfor_done = false;
+            bool timed_out = false;
+            for (int w = 0; w < 2; ++w) {
+                js_busy.enqueue([&]() {
+                    std::unique_lock<std::mutex> lk(bm);
+                    ++arrived;
+                    bcv.notify_all();
+                    bcv.wait(lk, [&]() { return release; });
+                });
+            }
+            {
+                std::unique_lock<std::mutex> lk(bm);
+                bcv.wait(lk, [&]() { return arrived == 2; });
+            }
+            std::thread watchdog([&]() {
+                std::unique_lock<std::mutex> lk(bm);
+                if (!bcv.wait_for(lk, std::chrono::seconds(2), [&]() { return pfor_done; })) {
+                    timed_out = true;
+                    release = true;
+                    bcv.notify_all();
+                }
+            });
+            std::atomic<int> busy_sum{0};
+            js_busy.parallel_for_deterministic(
+                8u, [&](std::size_t idx) { busy_sum.fetch_add(static_cast<int>(idx), std::memory_order_relaxed); });
+            bool completed_while_pinned = false;
+            {
+                std::lock_guard<std::mutex> lk(bm);
+                pfor_done = true;
+                completed_while_pinned = !timed_out;
+                release = true;
+                bcv.notify_all();
+            }
+            watchdog.join();
+            js_busy.wait_idle();
+            CHECK_MSG(completed_while_pinned && busy_sum.load() == 28,
+                      "JobSystem::parallel_for_deterministic must not stall waiting on unstarted queued helpers");
         }
     }
 

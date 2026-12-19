@@ -99,15 +99,17 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
     const std::size_t num_workers = std::min<std::size_t>(worker_count_, count);
     const std::size_t helper_tasks = (num_workers > 1u) ? (num_workers - 1u) : 0u;
 
-    // Heap-owned batch state prevents dangling stack references on exception unwinding (Part A §2)
+    // Heap-owned batch state prevents dangling stack references on exception unwinding and lets the
+    // caller return immediately without waiting for unstarted queued helper lambdas (Part A §2).
+    constexpr std::uint64_t kClosed = 1ull << 63u;
     struct BatchState {
+        std::atomic<std::uint64_t> gate{0u}; // bit 63 = closed; bits 0..62 = active helper count
         std::atomic<std::size_t> next_index{0};
         std::atomic<bool> failed{false};
         std::mutex exc_mtx;
         std::exception_ptr first_exc;
         std::mutex done_mtx;
         std::condition_variable done_cv;
-        std::size_t remaining{0};
         std::size_t count{0};
         const std::function<void(std::size_t)>* fn{nullptr};
         const CancellationToken* cancel{nullptr};
@@ -132,16 +134,22 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
     };
 
     auto state = std::make_shared<BatchState>();
-    state->remaining = helper_tasks;
     state->count = count;
     state->fn = &fn;
     state->cancel = cancel;
 
     for (std::size_t w = 0; w < helper_tasks; ++w) {
         enqueue([state]() {
+            std::uint64_t g = state->gate.load(std::memory_order_acquire);
+            for (;;) {
+                if ((g & kClosed) != 0u) return;
+                if (state->gate.compare_exchange_weak(g, g + 1u, std::memory_order_acq_rel, std::memory_order_acquire))
+                    break;
+            }
             state->run_slice();
-            std::lock_guard<std::mutex> lk(state->done_mtx);
-            if (--state->remaining == 0u) {
+            const std::uint64_t prev = state->gate.fetch_sub(1u, std::memory_order_acq_rel);
+            if ((prev & kClosed) != 0u && (prev & ~kClosed) == 1u) {
+                std::lock_guard<std::mutex> lk(state->done_mtx);
                 state->done_cv.notify_one();
             }
         });
@@ -150,10 +158,14 @@ void JobSystem::parallel_for_deterministic(std::size_t count, const std::functio
     // Calling thread participates directly in work-stealing loop
     state->run_slice();
 
-    // Always wait for all helper tasks to exit before unwinding or rethrowing
+    // Seal gate so queued-but-unstarted helpers return immediately without stalling the caller,
+    // while still waiting for any helper that already entered run_slice() before kClosed.
     if (helper_tasks > 0u) {
-        std::unique_lock<std::mutex> lk(state->done_mtx);
-        state->done_cv.wait(lk, [&]() { return state->remaining == 0u; });
+        const std::uint64_t prev = state->gate.fetch_or(kClosed, std::memory_order_acq_rel);
+        if ((prev & ~kClosed) != 0u) {
+            std::unique_lock<std::mutex> lk(state->done_mtx);
+            state->done_cv.wait(lk, [&]() { return (state->gate.load(std::memory_order_acquire) & ~kClosed) == 0u; });
+        }
     }
 
     if (state->first_exc) {

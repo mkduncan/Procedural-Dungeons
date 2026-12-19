@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 START_MARKER = "<!-- BENCH_TABLE_START -->"
@@ -93,7 +94,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "20 Hz sim tick 1T / NT (`islwe_bench`)",
         "`<= 4.00 ms`",
-        "Win / Linux x64",
+        "Yes (all 4)",
         f"{fmt_us(mb['sim_tick_avg_us'])} / {fmt_us(mb['sim_parallel_tick_avg_us'])}",
         f"{fmt_us(gb['sim_tick_avg_us'])} / {fmt_us(gb['sim_parallel_tick_avg_us'])}",
         f"{fmt_us(cb['sim_tick_avg_us'])} / {fmt_us(cb['sim_parallel_tick_avg_us'])}",
@@ -109,7 +110,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Full-world 20 Hz tick (`--verify-budgets`, 4T + `R4` grids)",
         "`<= 4.00 ms`",
-        "Win only *(Linux logs)*",
+        "Yes (all 4)",
         fmt_vb_sim(mv),
         fmt_vb_sim(gv),
         fmt_vb_sim(cv),
@@ -132,7 +133,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Cold chunk `(0,0,0)` LOD0 Surface Nets",
         "`<= 85.00 ms` (`NDEBUG`)",
-        "Win / Linux x64 (`NDEBUG`)",
+        "Yes (all 4, `NDEBUG`)",
         fmt_lod0(mb),
         fmt_lod0(gb),
         fmt_lod0(cb),
@@ -142,7 +143,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "48 kHz Early Reflections + 8-line FDN block (`islwe_bench`)",
         "`<= 600 µs`",
-        "Win / Linux x64",
+        "Yes (all 4)",
         fmt_us(mb["audio_block_avg_us"]),
         fmt_us(gb["audio_block_avg_us"]),
         fmt_us(cb["audio_block_avg_us"]),
@@ -152,7 +153,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Full-world working-set RAM (`--verify-budgets`)",
         "`<= 640 MiB`",
-        "Win only *(Linux logs)*",
+        "Yes (all 4)",
         fmt_mib(mv["working_set_bytes"]),
         fmt_mib(gv["working_set_bytes"]),
         fmt_mib(cv["working_set_bytes"]),
@@ -162,7 +163,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Streamer estimated VRAM (`estimated_vram_bytes`, estimate)",
         "`<= 512 MiB`",
-        "Win only *(Linux logs)*",
+        "Yes (all 4)",
         fmt_mib(mv["estimated_vram_bytes"]),
         fmt_mib(gv["estimated_vram_bytes"]),
         fmt_mib(cv["estimated_vram_bytes"]),
@@ -190,7 +191,7 @@ def render_table(data: dict) -> str:
     lines.append(row(
         "Main-thread synchronous mesh stalls (`--verify-budgets`)",
         "`0`",
-        "Win only *(Linux logs)*",
+        "Yes (all 4)",
         f"`{mv['main_thread_mesh_stalls']}`",
         f"`{gv['main_thread_mesh_stalls']}`",
         f"`{cv['main_thread_mesh_stalls']}`",
@@ -273,7 +274,7 @@ def render_table(data: dict) -> str:
         local_clause = " Local laptop measurements are excluded from this table; CI runs are the evidence of record (Phase 10 A0 GPU timing is covered separately)."
         title = "Caveat on CI Software Rasterizer & Budget Enforcement"
     lines.append(
-        f"> **{title}:** The {ci_col_desc} are **v{ci_ver}** (commit `{ci_meta['commit']}`) GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **Current CI enforcement:** only `Windows x64 (MSVC Determinism)` currently fails the job on a non-zero `--verify-budgets` exit code; `Linux x64 (GCC 14 Determinism)` enforces the separate `A0` `--verify-budgets` check and (along with `Clang 18` and `Windows MSVC`) checks `islwe_bench` via `generate_bench_table.py --compare-current`, while the Linux x64 and ARM64 4-thread `--verify-budgets` steps (and ARM64 `islwe_bench`) currently pipe output through `tee` without enforcing `ok=true` (tracked for enforcement after ARM64 per-stage tick measurement). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`.{local_clause} The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
+        f"> **{title}:** The {ci_col_desc} are **v{ci_ver}** (commit `{ci_meta['commit']}`) GitHub Actions runs on standard free runners, where {vb_clause}. Linux CI executes offscreen Vulkan 1.3 rendering on **Mesa Lavapipe** (CPU software rasterizer), so CI frame times and `VK_EXT_memory_budget` (host RAM) do not represent discrete GPU performance. **CI budget enforcement:** all four determinism jobs (`Windows x64`, `Linux GCC 14`, `Linux Clang 18`, and `Linux ARM64`) enforce both `--verify-budgets` (including the separate `A0` `Low` check on `Linux GCC 14`) and `islwe_bench` with `set -o pipefail`, explicit boolean `ok == true` validation via `scripts/check_budget_json.py`, and `scripts/generate_bench_table.py --compare-current --tolerance 3.0` (both checkers run `--self-test` against failing inputs in CI). `Linux ARM64 (GCC 14 Determinism)` is not a required branch-protection check on `main`.{local_clause} The §1.3 / §16.3.1 `60 FPS` `High`-tier target on mid-range discrete desktop GPUs is **not verified**."
     )
     return "\n".join(lines)
 
@@ -303,9 +304,52 @@ def compare_current_bench(baseline_data: dict, current_path: Path, runner_key: s
             errors.append(
                 f"{runner_key}.{key}={c_val:.0f} regressed beyond {tolerance:.1f}x baseline ({r_val:.0f}; limit {limit:.0f})"
             )
+    if cur.get("ok") is not True:
+        errors.append(f"{runner_key}.ok={cur.get('ok')!r} (must be boolean true)")
     if cur.get("audio_underflows", 0) != 0:
         errors.append(f"{runner_key}.audio_underflows={cur.get('audio_underflows')} (must be 0)")
     return errors
+
+
+def run_self_test() -> int:
+    base = {
+        "ci": {
+            "test_runner": {
+                "bench": {
+                    "sim_tick_avg_us": 100,
+                    "audio_block_avg_us": 20,
+                    "chunk_lod0_mesh_us": 40000,
+                    "working_set_bytes": 100000000,
+                    "audio_underflows": 0,
+                    "ok": True,
+                }
+            }
+        }
+    }
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "cur.json"
+        good = dict(base["ci"]["test_runner"]["bench"])
+        p.write_text(json.dumps(good), encoding="utf-8")
+        assert compare_current_bench(base, p, "test_runner", 3.0) == []
+
+        for label, mutate in [
+            ("hard_budget", lambda d: d.update(chunk_lod0_mesh_us=90000)),
+            ("regression", lambda d: d.update(sim_tick_avg_us=500)),
+            ("underflow", lambda d: d.update(audio_underflows=1)),
+            ("ok_false", lambda d: d.update(ok=False)),
+            ("ok_missing", lambda d: d.pop("ok", None)),
+        ]:
+            bad = dict(good)
+            mutate(bad)
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            errs = compare_current_bench(base, p, "test_runner", 3.0)
+            assert errs, f"expected failure for {label}"
+
+        p.write_text(json.dumps(good), encoding="utf-8")
+        assert compare_current_bench(base, p, "missing_runner", 3.0), "expected failure for missing_runner"
+
+    print("OK: generate_bench_table.py --self-test passed (1 positive, 6 negative checks).")
+    return 0
 
 
 def main() -> int:
@@ -316,7 +360,11 @@ def main() -> int:
     ap.add_argument("--compare-current", type=Path, default=None, help="Compare a fresh islwe_bench JSON against baseline")
     ap.add_argument("--runner-key", default="windows_msvc", help="CI baseline runner key for --compare-current")
     ap.add_argument("--tolerance", type=float, default=3.0, help="Allowed regression multiplier vs baseline")
+    ap.add_argument("--self-test", action="store_true", help="Run built-in self-test with failing benchmark inputs")
     args = ap.parse_args()
+
+    if args.self_test:
+        return run_self_test()
 
     data = json.loads(args.data.read_text(encoding="utf-8"))
     if args.compare_current is not None:
