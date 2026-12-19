@@ -1,8 +1,8 @@
 # Controls & Workbench Reference
 
-> **Platform Support:** Interactive windowed execution (`islwe_game --play`, `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 Per-Monitor V2 DPI + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — native **`xdg-shell` Wayland** with `pointer-constraints-unstable-v1`/`relative-pointer-unstable-v1` + **XCB** fallback selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb` + modern `evdev` `/dev/input/event*` and legacy `/dev/input/js0` gamepad + ALSA `48 kHz` with `ISLWE_ALSA_DEVICE` override).
+> **Platform Support:** Interactive windowed execution (`islwe_game` [playable by default; `--smoke` runs the JSON smoke probe], `islwe_showcase`, `islwe_editor --ui`) runs on **Windows x64** (`launch_game.cmd`, `launch_qa_showcase.cmd`, `launch_editor.cmd` — Win32 Per-Monitor V2 DPI + HID raw mouse + XInput + WASAPI) and **Linux x64** (`./launch_game.sh`, `./launch_qa_showcase.sh`, `./launch_editor.sh` — native **`xdg-shell` Wayland** with `pointer-constraints-unstable-v1`/`relative-pointer-unstable-v1` + **XCB** fallback selectable via `ISLWE_PLATFORM_BACKEND=wayland|xcb` + modern `evdev` `/dev/input/event*` and legacy `/dev/input/js0` gamepad + ALSA `48 kHz` with `ISLWE_ALSA_DEVICE` override).
 
-## 1. Shipping First-Person Game (`islwe_game --play`)
+## 1. Shipping First-Person Game (`islwe_game`, `--play` optional, `--smoke` for JSON probe)
 
 ### Pause, Settings & In-Game Key Rebinding
 - Press **`Esc`** at any time to open/close the **Pause & Settings Menu**:
@@ -54,7 +54,7 @@
 
 ## 2. Visual & Audio QA Workbench (`islwe_showcase`)
 
-Opens a resizable `1440×900` interactive Vulkan 1.3 + 48 kHz Audio workbench (`Tab` / `F1` toggles UI; `--smoke` verifies stepped vertical shaft traversal and eviction) with five diagnostic tabs:
+Opens a resizable `1440×900` interactive Vulkan 1.3 + 48 kHz Audio workbench (`Tab` / `F1` toggles UI; `--smoke` verifies stepped vertical shaft traversal and eviction; `LMB` clicks on the 3D viewport swing the Survey Hammer directly on the `Universe` tab or with UI hidden without needing mouse capture) with five diagnostic tabs:
 
 1. **`Universe`:** Live infinite $\mathbb{Z}^3$ cavern streaming, 7×7 click-to-teleport multi-slice radar (`dCY = -2..+2`), `--chunk` / `--chunk3` jumps, `Macro ±1024 km`, Depth Regime & Piezometric Water-Table readouts, live `make_hydro_chamber` + `evaluate_safety_lamp` gas/silt simulator, lighting rigs, and shading modes (`Lit GGX PBR`, `Normals`, `Albedo`, `Depth`, `LOD Tiers`).
 2. **`Assets`:** Orbiting 3-point GGX studio turntable for all **27 canonical procedural 3D recipes** and **12 coupled PBR material classes** (`uAlbedoAo` + `uNormalRoughMetal`), plus one-click `.OBJ` export.

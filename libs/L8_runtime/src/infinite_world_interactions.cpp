@@ -342,27 +342,71 @@ std::string InfiniteWorldStreamer::inspect_survey_transit(float cam_lx, float ca
     return buf;
 }
 
+namespace {
+
+template <typename EvalFn> bool has_direct_los_5pt(EvalFn&& eval_sdf_mm, Vec3Mm player_mm, Vec3Mm target_mm) {
+    static constexpr std::array<double, 5> kLosSamples = {{0.20, 0.35, 0.50, 0.65, 0.80}};
+    for (double t : kLosSamples) {
+        const Vec3Mm p_mm{
+            player_mm.x + static_cast<std::int64_t>(std::llround(static_cast<double>(target_mm.x - player_mm.x) * t)),
+            player_mm.y + static_cast<std::int64_t>(std::llround(static_cast<double>(target_mm.y - player_mm.y) * t)),
+            player_mm.z + static_cast<std::int64_t>(std::llround(static_cast<double>(target_mm.z - player_mm.z) * t))};
+        if (eval_sdf_mm(p_mm) <= -0.05f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 std::string InfiniteWorldStreamer::peek_interaction_prompt(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                            float dir_y, float dir_z) {
     const Vec3Mm player_mm = chunk_local_f_to_mm(origin_chunk(), cam_lx, cam_ly, cam_lz);
 
-    std::lock_guard<std::mutex> lk(cache_mtx_);
-    float best_score = 4.2f;
-    const WorldInteractiveEntity* best = nullptr;
-    for (const auto& e : entities_) {
-        if (!e.active) continue;
-        const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
-        const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
-        const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
-        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (dist > 3.8f || dist < 1e-3f) continue;
-        const float cos_a = (dx * dir_x + dy * dir_y + dz * dir_z) / dist;
-        if (cos_a < 0.55f) continue;
-        const float score = dist * (1.35f - cos_a);
-        if (score < best_score) {
-            best_score = score;
-            best = &e;
+    constexpr float kMeleeReachM = 3.50f;
+    struct PromptCandidate {
+        float score{0.0f};
+        InteractiveKind kind{InteractiveKind::NpcExplorer};
+        std::string name;
+        bool toggled{false};
+        float hp{0.0f};
+        Vec3Mm pos_mm{};
+        std::int64_t half_h_mm{0};
+    };
+    std::vector<PromptCandidate> candidates;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx_);
+        for (const auto& e : entities_) {
+            if (!e.active) continue;
+            const float dx = static_cast<float>(e.pos_mm.x - player_mm.x) * 0.001f;
+            const float dy = static_cast<float>(e.pos_mm.y + e.half_h_mm - player_mm.y) * 0.001f;
+            const float dz = static_cast<float>(e.pos_mm.z - player_mm.z) * 0.001f;
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float max_dist = (e.kind == InteractiveKind::HostilePredator) ? kMeleeReachM : 3.8f;
+            if (dist > max_dist || dist < 1e-3f) continue;
+            const float cos_a = (dx * dir_x + dy * dir_y + dz * dir_z) / dist;
+            if (cos_a < 0.55f) continue;
+            const float score = dist * (1.35f - cos_a);
+            if (score >= 4.2f) continue;
+            candidates.push_back(PromptCandidate{score, e.kind, e.name, e.toggled, e.hp, e.pos_mm, e.half_h_mm});
         }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const PromptCandidate& a, const PromptCandidate& b) { return a.score < b.score; });
+
+    const PromptCandidate* best = nullptr;
+    for (const auto& cand : candidates) {
+        if (cand.kind == InteractiveKind::HostilePredator) {
+            const std::int64_t center_h_mm = std::max<std::int64_t>(cand.half_h_mm, 350LL);
+            const Vec3Mm enemy_center_mm{cand.pos_mm.x, cand.pos_mm.y + center_h_mm, cand.pos_mm.z};
+            if (!has_direct_los_5pt([this](Vec3Mm p) { return eval_world_sdf_global_mm(p); }, player_mm,
+                                    enemy_center_mm)) {
+                continue;
+            }
+        }
+        best = &cand;
+        break;
     }
     if (!best) return {};
     switch (best->kind) {
@@ -795,7 +839,7 @@ bool InfiniteWorldStreamer::toggle_nearest_sluice(float cam_lx, float cam_ly, fl
 
 HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, float cam_ly, float cam_lz, float dir_x,
                                                                float dir_y, float dir_z, bool excavate_rock,
-                                                               FpsControllerState& ctrl) {
+                                                               FpsControllerState& ctrl, bool active_arc_sweep) {
     HammerStrikeResult out{};
     if (attached_world_ != nullptr) {
         ctrl.combat_clock_ms = attached_world_->Omega.now.ticks / kTicksPerMillisecond;
@@ -835,7 +879,11 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
     // 1. Close-quarters melee combat strike against HostilePredator & FaunaCreature — strictly gated on
     //    CombatPhase::ActiveArc (AP5-B7). Evaluated BEFORE rock excavation so aiming at a spider/creature
     //    (even when pressing R) strikes the creature instead of mining the cave wall behind it.
+    //    Candidates are snapshotted under cache_mtx_, then direct 5-point LOS is tested lock-free via
+    //    eval_world_sdf_global_mm (which acquires cache_mtx_) to prevent deadlock and avoid both false floor
+    //    occlusion on low spiders and corner-wall hits.
     {
+        constexpr float kMeleeReachM = 3.50f;
         bool melee_done = false;
         bool record_defeated = false;
         StableId defeated_id{};
@@ -845,16 +893,21 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
         StableId kb_id{};
         Vec3Mm kb_start_mm{};
         float kb_ux = 0.0f, kb_uz = 0.0f, kb_total_mm = 0.0f, kb_clear_m = 0.45f;
+
+        struct MeleeCandidate {
+            StableId id{};
+            std::string name;
+            Vec3Mm pos_mm{};
+            std::int64_t half_h_mm{0};
+            bool is_pred{false};
+            float eff_t{0.0f};
+            float score{0.0f};
+        };
+        std::vector<MeleeCandidate> candidates;
         {
             std::lock_guard<std::mutex> lk(cache_mtx_);
-            const float max_melee_reach = excavate_rock ? 2.65f : 3.25f;
-            std::size_t best_idx = entities_.size();
-            float best_score = 1e9f;
-            float best_dist = 0.0f;
-            bool best_is_pred = false;
-
-            for (std::size_t ei = 0; ei < entities_.size(); ++ei) {
-                const auto& e = entities_[ei];
+            const float max_melee_reach = excavate_rock ? 2.65f : kMeleeReachM;
+            for (const auto& e : entities_) {
                 if (!e.active) continue;
                 const bool is_pred = (e.kind == InteractiveKind::HostilePredator);
                 const bool is_fauna = (e.kind == InteractiveKind::FaunaCreature);
@@ -900,20 +953,49 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 const float cdot = (cdist > 1e-3f) ? ((cdx * ux + cdy * uy + cdz * uz) / cdist) : -1.0f;
 
                 const bool ray_hit = (hit_t > 0.05f && hit_t <= max_melee_reach && seg_dist <= r_hit);
-                const bool arc_hit = (!excavate_rock && is_pred && cdist >= 1e-3f && cdist <= 3.25f && cdot >= 0.45f);
+                const bool arc_hit =
+                    (!excavate_rock && is_pred && cdist >= 1e-3f && cdist <= kMeleeReachM && cdot >= 0.45f);
                 if (!ray_hit && !arc_hit) continue;
 
                 const float eff_t = ray_hit ? hit_t : cdist;
-                // Never strike through solid intervening rock walls, but always strike creatures in front of walls
-                if (first_hit_t >= 0.0f && eff_t > first_hit_t + (excavate_rock ? 0.15f : 0.40f)) continue;
-
                 const float score = eff_t + seg_dist * 0.35f;
-                if (best_idx == entities_.size() || (is_pred && !best_is_pred) ||
-                    (is_pred == best_is_pred && score < best_score)) {
-                    best_idx = ei;
-                    best_score = score;
-                    best_dist = eff_t;
-                    best_is_pred = is_pred;
+                candidates.push_back(MeleeCandidate{e.id, e.name, e.pos_mm, e.half_h_mm, is_pred, eff_t, score});
+            }
+        }
+
+        // Order candidates: HostilePredator before FaunaCreature, then lowest score.
+        std::sort(candidates.begin(), candidates.end(), [](const MeleeCandidate& a, const MeleeCandidate& b) {
+            if (a.is_pred != b.is_pred) return a.is_pred;
+            return a.score < b.score;
+        });
+
+        // Direct 5-point LOS check outside cache_mtx_ (eval_world_sdf_global_mm locks cache_mtx_).
+        std::size_t best_cand_idx = candidates.size();
+        for (std::size_t ci = 0; ci < candidates.size(); ++ci) {
+            const auto& cand = candidates[ci];
+            const std::int64_t center_h_mm = std::max<std::int64_t>(cand.half_h_mm, cand.is_pred ? 350LL : 250LL);
+            const Vec3Mm enemy_center_mm{cand.pos_mm.x, cand.pos_mm.y + center_h_mm, cand.pos_mm.z};
+            if (has_direct_los_5pt([this](Vec3Mm p) { return eval_world_sdf_global_mm(p); }, player_mm,
+                                   enemy_center_mm)) {
+                best_cand_idx = ci;
+                break;
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(cache_mtx_);
+            std::size_t best_idx = entities_.size();
+            float best_dist = 0.0f;
+            bool best_is_pred = false;
+            if (best_cand_idx < candidates.size()) {
+                const auto& win = candidates[best_cand_idx];
+                for (std::size_t ei = 0; ei < entities_.size(); ++ei) {
+                    if (entities_[ei].active && entities_[ei].id == win.id) {
+                        best_idx = ei;
+                        best_dist = win.eff_t;
+                        best_is_pred = win.is_pred;
+                        break;
+                    }
                 }
             }
 
@@ -938,6 +1020,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                     (ctrl.hammer_combat_state.phase == physics::CombatPhase::ActiveArc &&
                      ctrl.pending_strike_hit_delivered)) {
                     ctrl.queued_melee_swing = true;
+                    ctrl.pending_strike_had_target = true;
                     ctrl.pending_strike_dx = ux;
                     ctrl.pending_strike_dy = uy;
                     ctrl.pending_strike_dz = uz;
@@ -950,6 +1033,7 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                 if (ctrl.hammer_combat_state.phase != physics::CombatPhase::ActiveArc) {
                     ctrl.pending_melee_strike = true;
                     ctrl.pending_strike_hit_delivered = false;
+                    ctrl.pending_strike_had_target = true;
                     ctrl.pending_strike_dx = ux;
                     ctrl.pending_strike_dy = uy;
                     ctrl.pending_strike_dz = uz;
@@ -1065,6 +1149,9 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                                                                    std::to_string(defeated_pos_mm.z)});
         }
         if (melee_done) return out;
+        // During ActiveArc sweep retries, never fall through to LivePhysicsProp (prevents crate double-hit)
+        // or rock echo/sparks (prevents per-frame spark spam).
+        if (active_arc_sweep) return out;
     }
 
     // 1b. Check direct kinetic hammer strike against LivePhysicsProp (§12.1)
@@ -1113,6 +1200,18 @@ HammerStrikeResult InfiniteWorldStreamer::strike_survey_hammer(float cam_lx, flo
                            : "[PHYSICS] Struck Loose Karst Spall Boulder — rolling on millimetre SDF floor!");
             return out;
         }
+    }
+
+    // Unconditional melee intent on Idle -> Windup for !excavate_rock so walk-in/turn-on-target swings connect
+    // without double-hitting LivePhysicsProps handled in 1b above.
+    if (!excavate_rock && ctrl.hammer_combat_state.phase == physics::CombatPhase::Windup &&
+        !ctrl.pending_melee_strike) {
+        ctrl.pending_melee_strike = true;
+        ctrl.pending_strike_hit_delivered = false;
+        ctrl.pending_strike_had_target = false;
+        ctrl.pending_strike_dx = ux;
+        ctrl.pending_strike_dy = uy;
+        ctrl.pending_strike_dz = uz;
     }
 
     if (first_hit_t < 0.0f) {
