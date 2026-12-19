@@ -186,6 +186,7 @@ enum class HydraulicEdgeModelId : std::uint8_t {
     SubmergedOrifice = 1,
     PressurizedPipe = 2,
     SluiceGate = 3,
+    DarcySeepage = 4,
 };
 
 struct HydroChamberNode {
@@ -221,7 +222,7 @@ struct HydroConduitEdge {
     std::int64_t last_air_flux_mL{0};
 };
 
-// Local 32x32 hydrostatic pipe-model shallow-water surge grid (§8.1)
+// Local 32x32 well-balanced Audusse/HLL shallow-water finite-volume surge grid (§8.1)
 struct FlashFloodGrid {
     ChunkCoord3D chunk{};
     std::uint32_t target_sump_node{0};
@@ -231,6 +232,8 @@ struct FlashFloodGrid {
     std::array<std::int32_t, 32 * 32> flux_s_mL{};
     std::array<std::int32_t, 32 * 32> flux_e_mL{};
     std::array<std::int32_t, 32 * 32> flux_w_mL{};
+    std::array<std::int64_t, 32 * 32> hu_mm2_s{}; // conservative X discharge (h * u) in mm^2/s
+    std::array<std::int64_t, 32 * 32> hv_mm2_s{}; // conservative Z discharge (h * v) in mm^2/s
     bool active{false};
 };
 
@@ -758,6 +761,7 @@ struct ChamberAcoustics {
     bool last_tremor_active{false};
     bool precursor_pop_this_tick{false};
     bool rockburst_this_tick{false};
+    bool steam_hiss_this_tick{false};
 };
 struct AcousticsChannel {
     std::map<ChunkCoord3D, ChamberAcoustics> chunks;

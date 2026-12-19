@@ -386,6 +386,27 @@ void JoltDebrisWorld::apply_blast_impulse_mm(Vec3Mm origin_mm, std::int64_t radi
     impl_->talus_baked_emitted = false;
 }
 
+bool JoltDebrisWorld::apply_linear_impulse_mNs(ObjectId object_id, Vec3Mm impulse_mNs) {
+    const ScopedDeterministicFp fp_guard;
+    for (const auto& rec : impl_->bodies) {
+        if (!rec.dynamic || rec.object_id != object_id) {
+            continue;
+        }
+        if (impulse_mNs.x != 0 || impulse_mNs.y != 0 || impulse_mNs.z != 0) {
+            auto& bi = impl_->physics_system.GetBodyInterface();
+            const float ix = static_cast<float>(static_cast<double>(impulse_mNs.x) * 0.001);
+            const float iy = static_cast<float>(static_cast<double>(impulse_mNs.y) * 0.001);
+            const float iz = static_cast<float>(static_cast<double>(impulse_mNs.z) * 0.001);
+            bi.ActivateBody(rec.body_id);
+            bi.AddImpulse(rec.body_id, JPH::Vec3(ix, iy, iz));
+            impl_->settled_ticks = 0;
+            impl_->talus_baked_emitted = false;
+        }
+        return true;
+    }
+    return false;
+}
+
 void JoltDebrisWorld::step(WorldTime now_tick, std::uint8_t sim_phase, std::int32_t dt_ticks,
                            std::vector<PhysicsSemanticCommit>& out_commits) {
     const ScopedDeterministicFp fp_guard;

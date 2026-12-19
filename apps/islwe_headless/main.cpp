@@ -4,12 +4,14 @@
 #include "islwe/generation/geology.hpp"
 #include "islwe/generation/hydrology.hpp"
 #include "islwe/generation/speleogenesis.hpp"
+#include "islwe/geometry/manifold_adapter.hpp"
 #include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/surface_nets.hpp"
 #include "islwe/math/fixed_point.hpp"
 #include "islwe/math/noise.hpp"
 #include "islwe/persistence/container_v2.hpp"
+#include "islwe/physics/jolt_adapter.hpp"
 #include "islwe/physics/physics.hpp"
 #include "islwe/simulation/hydro_gas_fire.hpp"
 #include "islwe/simulation/living_world.hpp"
@@ -273,6 +275,20 @@ int main(int argc, char** argv) try {
         physics::PhysicsWorld::apply_impulse_at_offset_mm(bodies[0], Vec3Mm{42'000, 12'000, -18'000},
                                                           Vec3Mm{180, 220, -140});
 
+        // Coupled Ring-1 JoltPhysics debris shard sitting in the (30, 16) surge path (§8.1)
+        physics::JoltDebrisWorld jolt_debris;
+        jolt_debris.add_static_box_mm(StableId{0x57A71C00ull, 1u},
+                                      AabbMm{Vec3Mm{-32'768, -1'000, -32'768}, Vec3Mm{65'536, 0, 65'536}});
+        {
+            physics::JoltShardDesc sdesc{};
+            sdesc.object_id = StableId{0xD3B21500ull, 1u};
+            sdesc.mesh =
+                geometry::manifold_make_box_mm(AabbMm{Vec3Mm{30'470, 50, 16'134}, Vec3Mm{30'970, 550, 16'634}});
+            sdesc.density_kg_m3 = 2'400;
+            (void)jolt_debris.add_dynamic_shard(sdesc);
+        }
+        std::vector<physics::PhysicsSemanticCommit> jolt_commits;
+
         // Floor plane SDF at y == 0 mm (d > 0 open air above y=0, d < 0 solid rock below y=0)
         auto flat_floor_sdf = [](Vec3Mm p) -> std::int64_t { return p.y; };
 
@@ -280,6 +296,8 @@ int main(int argc, char** argv) try {
         JobSystem* sim_pool = (threads > 1u) ? &sim_jobs : nullptr;
         for (std::int64_t i = 0; i < ticks; ++i) {
             simulation::step_world_tick(w, kEnvStepTicks20Hz, sim_pool);
+            (void)simulation::apply_surge_drag_to_jolt_bodies(w, jolt_debris, kEnvStepTicks20Hz);
+            jolt_debris.step(w.Omega.now, 2u, kEnvStepTicks20Hz, jolt_commits);
             physics::PhysicsWorld::step_rigid_bodies_and_constraints(bodies, tethers, flat_floor_sdf, 50,
                                                                      Vec3Mm{120, 0, -40}, -500LL);
         }
@@ -311,6 +329,7 @@ int main(int argc, char** argv) try {
         out["spatial_gas_grids"] = static_cast<std::int64_t>(w.Hcal.gas_grids.size());
         out["physics_bodies"] = static_cast<std::int64_t>(bodies.size());
         out["physics_6dof_hash"] = hex_encode(blake3_hash(phys_bytes));
+        out["jolt_debris_hash"] = hex_encode(jolt_debris.compute_state_hash());
         std::cout << out.to_canonical_json() << "\n";
         return 0;
     }

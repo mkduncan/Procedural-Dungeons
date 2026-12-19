@@ -770,9 +770,9 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         w.Hcal.chambers.push_back(ch_s);
     }
 
-    // Instantiate all 4 canonical hydraulic conduit models (§8.1, AP4-D2):
+    // Instantiate all 5 canonical hydraulic conduit models (§8.1, AP4-D2):
     // 0: FreeSurfaceWeir (0 <-> 1), 1: SluiceGate (1 <-> 2), 2: SubmergedOrifice (0 <-> 3), 3: PressurizedPipe (2 <->
-    // 3)
+    // 3), 4: DarcySeepage (1 <-> 3)
     w.Hcal.conduits.push_back(
         world::HydroConduitEdge{0, 1, world::HydraulicEdgeModelId::FreeSurfaceWeir, 11'000, 160, 65535, 120, 0, 0});
     w.Hcal.conduits.push_back(
@@ -781,6 +781,8 @@ void run_world_genesis(world::World& w, std::uint32_t history_years) {
         world::HydroConduitEdge{0, 3, world::HydraulicEdgeModelId::SubmergedOrifice, -14'000, 110, 65535, 40, 0, 0});
     w.Hcal.conduits.push_back(
         world::HydroConduitEdge{2, 3, world::HydraulicEdgeModelId::PressurizedPipe, -18'000, 95, 65535, 25, 0, 0});
+    w.Hcal.conduits.push_back(
+        world::HydroConduitEdge{1, 3, world::HydraulicEdgeModelId::DarcySeepage, -16'000, 35, 65535, 0, 0, 0});
 
     // 2. Seed initial entities: Player + 3 cultural NPCs
     {
@@ -1939,13 +1941,157 @@ void step_world_tick(world::World& w, std::int64_t dt_ticks, JobSystem* jobs, Ti
     st_t1 = stamp();
     record_stage(2u, st_t0, st_t1);
 
-    // Stage 4: Portal / sluice / breach conductance update -> Hcal
-    for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
-        auto& edge = w.Hcal.conduits[ei];
-        if (edge.model == world::HydraulicEdgeModelId::SluiceGate) {
-            const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
-            if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end()) {
-                edge.aperture_u16 = it->second;
+    // Stage 4: Portal / sluice / door / collapse / breach conductance update -> Hcal & Gamma_G (§4.2, 4.2-R1e)
+    {
+        constexpr std::uint16_t kCapWalk = static_cast<std::uint16_t>(world::TraversalCapability::Walk);
+        constexpr std::uint16_t kCapFluid = static_cast<std::uint16_t>(world::TraversalCapability::Fluid);
+        constexpr std::uint16_t kCapMinecart = static_cast<std::uint16_t>(world::TraversalCapability::Minecart);
+        const std::size_t n_ch = w.Hcal.chambers.size();
+        const std::size_t n_gn = w.Gamma.nodes.size();
+
+        auto edge_touches_chunk = [&](const world::TopologyEdge& ge, ChunkCoord3D cc) noexcept -> bool {
+            return (ge.from < n_gn && w.Gamma.nodes[ge.from].chunk == cc) ||
+                   (ge.to < n_gn && w.Gamma.nodes[ge.to].chunk == cc);
+        };
+        auto conduit_touches_chunk = [&](const world::HydroConduitEdge& cd, ChunkCoord3D cc) noexcept -> bool {
+            return (cd.node_a < n_ch && w.Hcal.chambers[cd.node_a].chunk == cc) ||
+                   (cd.node_b < n_ch && w.Hcal.chambers[cd.node_b].chunk == cc);
+        };
+        auto conduit_matches_gamma = [&](const world::HydroConduitEdge& cd,
+                                         const world::TopologyEdge& ge) noexcept -> bool {
+            if (cd.node_a >= n_ch || cd.node_b >= n_ch || ge.from >= n_gn || ge.to >= n_gn) return false;
+            const ChunkCoord3D ca = w.Hcal.chambers[cd.node_a].chunk;
+            const ChunkCoord3D cb = w.Hcal.chambers[cd.node_b].chunk;
+            const ChunkCoord3D ga = w.Gamma.nodes[ge.from].chunk;
+            const ChunkCoord3D gb = w.Gamma.nodes[ge.to].chunk;
+            return (ca == ga && cb == gb) || (ca == gb && cb == ga);
+        };
+
+        // 4a. Sync Dcal.sluice_apertures -> Hcal.conduits & matching Gamma_G Fluid capability bit
+        for (std::size_t ei = 0u; ei < w.Hcal.conduits.size(); ++ei) {
+            auto& edge = w.Hcal.conduits[ei];
+            if (edge.model == world::HydraulicEdgeModelId::SluiceGate) {
+                const StableId sid{0x5101CEull, static_cast<std::uint64_t>(ei)};
+                if (auto it = w.Dcal.sluice_apertures.find(sid); it != w.Dcal.sluice_apertures.end()) {
+                    edge.aperture_u16 = it->second;
+                }
+                for (auto& ge : w.Gamma.edges) {
+                    if (!conduit_matches_gamma(edge, ge)) continue;
+                    if (edge.aperture_u16 > 0u) {
+                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
+                    } else {
+                        ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~kCapFluid);
+                    }
+                }
+            }
+        }
+
+        // 4b. Sync Dcal.door_states -> Gamma_G edges & non-sluice/non-Darcy Hcal.conduits
+        if (!w.Dcal.door_states.empty()) {
+            for (std::size_t gi = 0u; gi < w.Gamma.edges.size(); ++gi) {
+                auto& ge = w.Gamma.edges[gi];
+                bool matched = false;
+                bool open_val = ge.door_open;
+                const StableId edge_door_id{0xD002ED6Eull, static_cast<std::uint64_t>(gi)};
+                if (auto it = w.Dcal.door_states.find(edge_door_id); it != w.Dcal.door_states.end()) {
+                    matched = true;
+                    open_val = it->second;
+                }
+                if (!matched && ge.from < n_gn) {
+                    if (auto it = w.Dcal.door_states.find(w.Gamma.nodes[ge.from].id); it != w.Dcal.door_states.end()) {
+                        matched = true;
+                        open_val = it->second;
+                    }
+                }
+                if (!matched && ge.to < n_gn) {
+                    if (auto it = w.Dcal.door_states.find(w.Gamma.nodes[ge.to].id); it != w.Dcal.door_states.end()) {
+                        matched = true;
+                        open_val = it->second;
+                    }
+                }
+                if (!matched && ge.has_door) {
+                    for (const auto& ent : w.E.entities) {
+                        auto it = w.Dcal.door_states.find(ent.id);
+                        if (it == w.Dcal.door_states.end()) continue;
+                        const ChunkCoord3D ec{floor_div(ent.pos.x_mm, kChunkExtentMm),
+                                              floor_div(ent.pos.y_mm, kChunkExtentMm),
+                                              floor_div(ent.pos.z_mm, kChunkExtentMm)};
+                        if (edge_touches_chunk(ge, ec)) {
+                            matched = true;
+                            open_val = it->second;
+                            break;
+                        }
+                    }
+                }
+                if (!matched) continue;
+                ge.has_door = true;
+                ge.door_open = open_val;
+                ge.blocked = !open_val;
+                if (open_val) {
+                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapWalk | kCapFluid);
+                } else {
+                    ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapFluid));
+                }
+                for (auto& cd : w.Hcal.conduits) {
+                    if (cd.model == world::HydraulicEdgeModelId::SluiceGate ||
+                        cd.model == world::HydraulicEdgeModelId::DarcySeepage) {
+                        continue;
+                    }
+                    if (conduit_matches_gamma(cd, ge)) {
+                        cd.aperture_u16 = open_val ? 65535u : 0u;
+                    }
+                }
+            }
+        }
+
+        // 4c. Collapsed Rho.spans block incident Gamma_G edges & choke incident non-Darcy Hcal.conduits
+        for (const auto& sp : w.Rho.spans) {
+            if (!sp.collapsed) continue;
+            for (auto& ge : w.Gamma.edges) {
+                if (!edge_touches_chunk(ge, sp.chunk)) continue;
+                ge.blocked = true;
+                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities & ~(kCapWalk | kCapMinecart));
+            }
+            for (auto& cd : w.Hcal.conduits) {
+                if (cd.model == world::HydraulicEdgeModelId::DarcySeepage) continue;
+                if (conduit_touches_chunk(cd, sp.chunk)) {
+                    cd.aperture_u16 = std::min<std::uint16_t>(cd.aperture_u16, 6'554u); // ~10% residual seepage opening
+                }
+            }
+        }
+
+        // 4d. Live mining breaches (Dcal.sdf_edits with tick > 0) breach DarcySeepage & open Gamma_G fluid links
+        for (const auto& [cc, edits] : w.Dcal.sdf_edits) {
+            bool has_live_carve = false;
+            for (const auto& ed : edits) {
+                if (ed.tick <= 0) continue;
+                if (ed.kind == geometry::SdfEditKind::CarveSphere || ed.kind == geometry::SdfEditKind::CarveBox) {
+                    has_live_carve = true;
+                    break;
+                }
+            }
+            if (!has_live_carve) continue;
+            for (auto& cd : w.Hcal.conduits) {
+                if (cd.model == world::HydraulicEdgeModelId::DarcySeepage && conduit_touches_chunk(cd, cc)) {
+                    cd.model = world::HydraulicEdgeModelId::SubmergedOrifice;
+                    cd.conductance = std::max<std::int64_t>(120LL, cd.conductance * 4LL);
+                    cd.air_conductance = std::max<std::int64_t>(40LL, cd.air_conductance);
+                    cd.aperture_u16 = 65535u;
+                }
+            }
+            for (auto& ge : w.Gamma.edges) {
+                if (!edge_touches_chunk(ge, cc)) continue;
+                if (ge.has_door && !ge.door_open) continue;
+                bool chunk_collapsed = false;
+                for (const auto& sp : w.Rho.spans) {
+                    if (sp.collapsed && edge_touches_chunk(ge, sp.chunk)) {
+                        chunk_collapsed = true;
+                        break;
+                    }
+                }
+                if (chunk_collapsed) continue;
+                ge.blocked = false;
+                ge.capabilities = static_cast<std::uint16_t>(ge.capabilities | kCapFluid);
             }
         }
     }

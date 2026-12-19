@@ -45,10 +45,12 @@ Blake3Hash default_generator_bundle_hash() noexcept {
 namespace {
 
 inline constexpr std::uint32_t kIdentityBlockMagic = 0x44495749u; // ASCII "IWID"
-inline constexpr std::uint32_t kWld2Magic = 0x574C4432u; // ASCII "WLD2" (v2.2.0 legacy — refused by default, 1.3)
-inline constexpr std::uint32_t kWld3Magic = 0x574C4433u; // ASCII "WLD3" (v2.3.0 read)
-inline constexpr std::uint32_t kWld4Magic = 0x574C4434u; // ASCII "WLD4" (v2.3.1-v2.3.3 V2 read)
-inline constexpr std::uint32_t kWld5Magic = 0x574C4435u; // ASCII "WLD5" (v3.0.0+ 23-channel native)
+inline constexpr std::uint32_t kWld2Magic = 0x574C4432u;    // ASCII "WLD2" (v2.2.0 legacy — refused by default, 1.3)
+inline constexpr std::uint32_t kWld3Magic = 0x574C4433u;    // ASCII "WLD3" (v2.3.0 read)
+inline constexpr std::uint32_t kWld4Magic = 0x574C4434u;    // ASCII "WLD4" (v2.3.1-v2.3.3 V2 read)
+inline constexpr std::uint32_t kWld5Magic = 0x574C4435u;    // ASCII "WLD5" (v3.0.0+ 23-channel native)
+inline constexpr std::uint32_t kWld5ExtMagic = 0x58453557u; // ASCII "W5EX" (optional WLD5 tagged extension tail)
+inline constexpr std::uint16_t kW5ExtSurgeMomentum = 1u;
 inline constexpr std::uint32_t kPlayerStateMagic = 0x31534C50u; // ASCII "PLS1" (legacy read)
 inline constexpr std::uint32_t kPlayerStateV2Magic =
     0x32534C50u; // ASCII "PLS2" (v2.3.0 read: macro_shift + breadcrumb)
@@ -2392,6 +2394,26 @@ std::vector<std::uint8_t> serialize_authoritative_channels(const world::World& w
     append_u64_le(b, w.Omega.snapshot.env_epoch);
     append_u64_le(b, w.next_flux_tx_ordinal);
 
+    // Optional tagged WLD5 extension block ("W5EX"): backward-compatible with pre-5B WLD5 saves
+    if (!w.Hcal.surge_grids.empty()) {
+        append_u32_le(b, kWld5ExtMagic);
+        append_u32_le(b, 1u); // section_count
+        const std::uint32_t sec_bytes =
+            static_cast<std::uint32_t>(8u + w.Hcal.surge_grids.size() * (24u + 1024u * 16u));
+        append_u16_le(b, kW5ExtSurgeMomentum);
+        append_u32_le(b, sec_bytes);
+        append_u64_le(b, w.Hcal.surge_grids.size());
+        for (const auto& [cc, sg] : w.Hcal.surge_grids) {
+            append_i64_le(b, cc.x);
+            append_i64_le(b, cc.y);
+            append_i64_le(b, cc.z);
+            for (std::size_t i = 0u; i < 32u * 32u; ++i) {
+                append_i64_le(b, sg.hu_mm2_s[i]);
+                append_i64_le(b, sg.hv_mm2_s[i]);
+            }
+        }
+    }
+
     return b;
 }
 
@@ -2522,9 +2544,10 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
     if (is_wld3) {
         if (!rd.read_u64(n) || !rd.check_count(n, 51u)) return fail();
         w.Hcal.conduits.resize(static_cast<std::size_t>(n));
+        const std::uint8_t max_mid = is_wld5 ? 4u : 3u;
         for (auto& cd : w.Hcal.conduits) {
             std::uint8_t mid = 0;
-            if (!rd.read_u32(cd.node_a) || !rd.read_u32(cd.node_b) || !rd.read_u8(mid) || mid > 3u ||
+            if (!rd.read_u32(cd.node_a) || !rd.read_u32(cd.node_b) || !rd.read_u8(mid) || mid > max_mid ||
                 !rd.read_i64(cd.crest_y_mm) || !rd.read_i64(cd.conductance) || !rd.read_u16(cd.aperture_u16) ||
                 !rd.read_i64(cd.air_conductance) || !rd.read_i64(cd.last_water_flux_mL) ||
                 !rd.read_i64(cd.last_air_flux_mL))
@@ -3113,13 +3136,56 @@ Result<world::World> deserialize_authoritative_channels(const Seed128& seed, Wor
             w.T.queue.insert(std::move(ev));
         }
 
-        if (rd.remaining() == 40u) {
+        if (rd.remaining() >= 40u) {
             if (!rd.read_u64(w.Omega.snapshot.world_rev) || !rd.read_u64(w.Omega.snapshot.geom_rev) ||
                 !rd.read_u64(w.Omega.snapshot.phys_epoch) || !rd.read_u64(w.Omega.snapshot.env_epoch) ||
                 !rd.read_u64(w.next_flux_tx_ordinal)) {
                 return fail("corrupt WorldSnapshotHeader tail in WLD5");
             }
             w.Omega.snapshot.tick = w.Omega.now;
+            if (rd.remaining() > 0u) {
+                std::uint32_t ext_magic = 0u;
+                std::uint32_t ext_sections = 0u;
+                if (!rd.read_u32(ext_magic) || ext_magic != kWld5ExtMagic || !rd.read_u32(ext_sections) ||
+                    ext_sections > 64u) {
+                    return fail("invalid W5EX extension header in WLD5");
+                }
+                for (std::uint32_t si = 0u; si < ext_sections; ++si) {
+                    std::uint16_t tag = 0u;
+                    std::uint32_t byte_len = 0u;
+                    if (!rd.read_u16(tag) || !rd.read_u32(byte_len) || byte_len > rd.remaining()) {
+                        return fail("truncated W5EX extension section in WLD5");
+                    }
+                    const std::size_t sec_end = rd.pos + byte_len;
+                    if (tag == kW5ExtSurgeMomentum) {
+                        std::uint64_t gn = 0u;
+                        if (!rd.read_u64(gn) || gn > 4096ull || gn != w.Hcal.surge_grids.size()) {
+                            return fail("corrupt W5EX surge momentum count in WLD5");
+                        }
+                        for (std::uint64_t gi = 0u; gi < gn; ++gi) {
+                            ChunkCoord3D cc{};
+                            if (!rd.read_i64(cc.x) || !rd.read_i64(cc.y) || !rd.read_i64(cc.z)) {
+                                return fail("truncated W5EX surge momentum chunk key in WLD5");
+                            }
+                            auto sit = w.Hcal.surge_grids.find(cc);
+                            if (sit == w.Hcal.surge_grids.end()) {
+                                return fail("orphan W5EX surge momentum chunk in WLD5");
+                            }
+                            for (std::size_t ci = 0u; ci < 32u * 32u; ++ci) {
+                                if (!rd.read_i64(sit->second.hu_mm2_s[ci]) || !rd.read_i64(sit->second.hv_mm2_s[ci])) {
+                                    return fail("truncated W5EX surge momentum payload in WLD5");
+                                }
+                            }
+                        }
+                        if (rd.pos != sec_end) {
+                            return fail("W5EX surge momentum section length mismatch in WLD5");
+                        }
+                    } else {
+                        return std::unexpected(
+                            Error{FailureKind::SchemaMismatch, "container_v2", "unknown W5EX extension tag in WLD5"});
+                    }
+                }
+            }
         }
     }
 

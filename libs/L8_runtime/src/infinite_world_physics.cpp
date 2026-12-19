@@ -427,16 +427,29 @@ void InfiniteWorldStreamer::step_fps_controller(float& lx_m, float& ly_m, float&
             const int gz = std::clamp(static_cast<int>(floor_div(lz_c_mm, 1024LL)), 0, 31);
             const std::size_t idx = static_cast<std::size_t>(gz) * 32u + static_cast<std::size_t>(gx);
             const std::int64_t cell_mL = sg.water_mL[idx];
-            if (cell_mL > 1049LL) {
-                const std::int64_t depth_mm = std::max<std::int64_t>(50LL, cell_mL / 1049LL);
-                const std::int64_t net_fx =
-                    static_cast<std::int64_t>(sg.flux_e_mL[idx]) - static_cast<std::int64_t>(sg.flux_w_mL[idx]);
-                const std::int64_t net_fz =
-                    static_cast<std::int64_t>(sg.flux_s_mL[idx]) - static_cast<std::int64_t>(sg.flux_n_mL[idx]);
-                eprobe.water_current_mm_s.x +=
-                    std::clamp<std::int64_t>((net_fx * 20LL) / depth_mm, -12'000LL, 12'000LL);
-                eprobe.water_current_mm_s.z +=
-                    std::clamp<std::int64_t>((net_fz * 20LL) / depth_mm, -12'000LL, 12'000LL);
+            const std::int64_t h_um = simulation::surge_volume_mL_to_h_um(cell_mL);
+            if (h_um > 1'000LL) {
+                if (sg.hu_mm2_s[idx] != 0LL || sg.hv_mm2_s[idx] != 0LL) {
+                    const WideInt128 wx = wide_mul_i64(sg.hu_mm2_s[idx], 1'000LL);
+                    const WideInt128 wz = wide_mul_i64(sg.hv_mm2_s[idx], 1'000LL);
+                    const WideInt128 h_den = wide_from_u64(static_cast<std::uint64_t>(h_um));
+                    const bool nx = wide_is_neg(wx);
+                    const bool nz = wide_is_neg(wz);
+                    const std::int64_t vx = static_cast<std::int64_t>(wide_div_u(nx ? wide_neg(wx) : wx, h_den).lo);
+                    const std::int64_t vz = static_cast<std::int64_t>(wide_div_u(nz ? wide_neg(wz) : wz, h_den).lo);
+                    eprobe.water_current_mm_s.x += std::clamp<std::int64_t>(nx ? -vx : vx, -12'000LL, 12'000LL);
+                    eprobe.water_current_mm_s.z += std::clamp<std::int64_t>(nz ? -vz : vz, -12'000LL, 12'000LL);
+                } else {
+                    const std::int64_t depth_mm = std::max<std::int64_t>(50LL, h_um / 1'000LL);
+                    const std::int64_t net_fx =
+                        static_cast<std::int64_t>(sg.flux_e_mL[idx]) - static_cast<std::int64_t>(sg.flux_w_mL[idx]);
+                    const std::int64_t net_fz =
+                        static_cast<std::int64_t>(sg.flux_s_mL[idx]) - static_cast<std::int64_t>(sg.flux_n_mL[idx]);
+                    eprobe.water_current_mm_s.x +=
+                        std::clamp<std::int64_t>((net_fx * 20LL) / depth_mm, -12'000LL, 12'000LL);
+                    eprobe.water_current_mm_s.z +=
+                        std::clamp<std::int64_t>((net_fz * 20LL) / depth_mm, -12'000LL, 12'000LL);
+                }
             }
         }
     }

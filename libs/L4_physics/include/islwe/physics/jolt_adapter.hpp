@@ -93,6 +93,10 @@ public:
     // Applies an impulsive blast vector (mN*s) radially from origin_mm within radius_mm.
     void apply_blast_impulse_mm(Vec3Mm origin_mm, std::int64_t radius_mm, std::int64_t peak_impulse_mNs);
 
+    // Applies an exact linear impulse (mN*s) to the dynamic shard matching object_id.
+    // Returns true if the matching dynamic shard was found.
+    bool apply_linear_impulse_mNs(ObjectId object_id, Vec3Mm impulse_mNs);
+
     // Advances deterministic fixed-step Jolt simulation by dt_ticks (120 kHz), collecting quantized
     // PhysicsSemanticCommit records (sorted per §9.3.2) and tracking < 50 mJ settle hysteresis (60,000 ticks).
     void step(WorldTime now_tick, std::uint8_t sim_phase, std::int32_t dt_ticks,
