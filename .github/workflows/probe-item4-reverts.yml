@@ -10,8 +10,8 @@ concurrency:
 
 jobs:
   revert-item4:
-    name: "Targeted Revert Proof (kClosed gate + 4 >=64 loop thresholds)"
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'test/3.2.2-item4-arm64-probe-and-thresholds'
+    name: "Targeted Revert Proof (kClosed gate + bg priority + 4 >=64 loop thresholds)"
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'perf/3.2.2-item4-commit-barrier-contention-and-priority'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -35,7 +35,7 @@ jobs:
           ./build/mut-item4/tests/islwe_tests/islwe_tests --gate 1
           ./build/mut-item4/tests/islwe_tests/islwe_tests --gate 5
 
-      - name: "Assert all 5/5 targeted reverts fail Gate 1 / Gate 5"
+      - name: "Assert all 6/6 targeted reverts fail Gate 1 / Gate 5"
         run: |
           git fetch --depth=1 origin e0b3b8d10f2492cf188076ec5cc01f82b8d4ce68
           python3 - <<'PY'
@@ -78,9 +78,22 @@ jobs:
               text=True, encoding="utf-8",
           )
 
+          def splice_e0b3b8d_pfor(src: str) -> str:
+              start_tok = "void JobSystem::parallel_for_deterministic("
+              end_tok = "\nvoid JobSystem::enqueue("
+              os_ = reverted_js.index(start_tok)
+              oe_ = reverted_js.index(end_tok, os_)
+              ns_ = src.index(start_tok)
+              ne_ = src.index(end_tok, ns_)
+              return src[:ns_] + reverted_js[os_:oe_] + src[ne_:]
+
           cases = [
               ("item4-job-system-kclosed-gate", "libs/L0_core/src/job_system.cpp",
-               lambda _: reverted_js, "1", 60),
+               splice_e0b3b8d_pfor, "1", 60),
+              ("item4-bg-worker-low-priority", "libs/L0_core/src/job_system.cpp",
+               lambda s: replace_once(s, "low_priority_workers_(low_priority_workers)",
+                                      "low_priority_workers_(false)"),
+               "1", 60),
               ("item4-rock-mechanics-threshold-64", "libs/L5_simulation/src/rock_mechanics.cpp",
                lambda s: replace_once(s, "if (jobs && jobs->worker_count() > 1u && n >= 64u)", "if (jobs)"),
                "5", 120),
@@ -100,5 +113,5 @@ jobs:
 
           for c in cases:
               run_revert(*c)
-          print("OK: all 5/5 targeted reverts killed.")
+          print("OK: all 6/6 targeted reverts killed.")
           PY

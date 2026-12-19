@@ -28,14 +28,17 @@ def main() -> int:
     replace_exact(
         "libs/L8_runtime/src/infinite_world_meshing.cpp",
         """            if (r <= 1) continue;
-            if (victim == plans_.end() || r > victim_r ||
-                (r == victim_r && it->second->last_access_seq < victim->second->last_access_seq)) {
+            const std::uint64_t seq = plan_seq_of(it->first);
+            if (victim == plans_.end() || r > victim_r || (r == victim_r && seq < victim_seq)) {
                 victim = it;
                 victim_r = r;
+                victim_seq = seq;
             }""",
         """            if (victim == plans_.end()) {
                 victim = it;
                 victim_r = r;
+                (void)plan_seq_of(it->first);
+                (void)victim_seq;
             }""",
     )
 

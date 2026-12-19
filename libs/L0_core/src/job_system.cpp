@@ -3,6 +3,19 @@
 #include <algorithm>
 #include <memory>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <sys/resource.h>
+#endif
+
 namespace islwe {
 
 std::uint32_t JobSystem::default_worker_count() noexcept {
@@ -11,7 +24,8 @@ std::uint32_t JobSystem::default_worker_count() noexcept {
     return std::max<std::uint32_t>(1u, std::min<std::uint32_t>(8u, hw - 1u));
 }
 
-JobSystem::JobSystem(std::uint32_t thread_count) {
+JobSystem::JobSystem(std::uint32_t thread_count, bool low_priority_workers)
+    : low_priority_workers_(low_priority_workers) {
     worker_count_ =
         (thread_count == 0u) ? default_worker_count() : std::clamp<std::uint32_t>(thread_count, 1u, kMaxWorkers);
     if (worker_count_ > 1u) {
@@ -54,6 +68,17 @@ void JobSystem::worker_loop() {
     auto stop_requested = [this]() noexcept { return stopping_; };
 #endif
     ScopedDeterministicFp fp_guard;
+    if (low_priority_workers_) {
+#if defined(_WIN32)
+        ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__linux__)
+        errno = 0;
+        const int cur_nice = ::getpriority(PRIO_PROCESS, 0);
+        const int base_nice = (cur_nice == -1 && errno != 0) ? 0 : cur_nice;
+        const int target_nice = std::min(19, base_nice + 10);
+        (void)::setpriority(PRIO_PROCESS, 0, target_nice);
+#endif
+    }
     for (;;) {
         std::function<void()> task;
         {
