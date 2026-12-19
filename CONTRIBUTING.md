@@ -1,6 +1,6 @@
 # Contributing to Procedural Dungeons (ISLWE)
 
-Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.6)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, a zero-third-party Ring-0 kernel, a surgical pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `zstd 1.5.7` in `v3.0.0`, `meshoptimizer v1.3` in `v3.1.0`, locked in `third_party/third_party.lock.toml`), and clean acyclic library boundaries.
+Thank you for your interest in contributing. This codebase targets **`ISLWE-MONO-SPEC-3.0 (version 3.0.6)`** ([`SPECIFICATION.md`](SPECIFICATION.md)) with strict bit-identical determinism, a zero-third-party Ring-0 kernel, a surgical pinned Ring-1 library policy (`§1.4`, `§1.4.1`; `zstd 1.5.7` in `v3.0.0`, `meshoptimizer v1.3` in `v3.1.0`, `manifold 4.0.0` and `joltphysics 5.7.0` in `v3.3.0` Phase 5, locked in `third_party/third_party.lock.toml`), and clean acyclic library boundaries.
 
 ## Core Engineering Rules
 

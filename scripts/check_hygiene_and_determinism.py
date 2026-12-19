@@ -95,7 +95,12 @@ def check_compile_commands(cc_path: Path, repo_root: Path) -> list[str]:
         if not (is_cpp or is_c):
             continue
         is_first_party = rel.startswith(("libs/", "apps/", "tests/", "tools/"))
-        is_vendor = rel.startswith(("third_party/vendor/meshoptimizer/", "third_party/vendor/zstd/"))
+        is_vendor = rel.startswith((
+            "third_party/vendor/meshoptimizer/",
+            "third_party/vendor/zstd/",
+            "third_party/vendor/Manifold/",
+            "third_party/vendor/JoltPhysics/",
+        ))
         if not (is_first_party or is_vendor):
             continue
         cmd_low = cmd.lower()

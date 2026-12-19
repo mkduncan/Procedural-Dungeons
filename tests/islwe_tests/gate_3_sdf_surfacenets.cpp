@@ -11,6 +11,7 @@
 #include "islwe/core/types.hpp"
 #include "islwe/generation/speleogenesis.hpp"
 #include "islwe/geometry/cluster_dag.hpp"
+#include "islwe/geometry/manifold_adapter.hpp"
 #include "islwe/geometry/mesh_verifier.hpp"
 #include "islwe/geometry/sdf_graph.hpp"
 #include "islwe/geometry/sparse_volume.hpp"
@@ -5502,6 +5503,65 @@ void gate_3_sdf_surfacenets_portal_lattice() {
                 }
             }
         }
+    }
+
+    // 3.33 Phase 5 PR 5A (§1.4 #5, §9.3): Ring-1 Manifold v4.0.0 CSG, watertight verification & Voronoi fracture
+    {
+        const auto mver = geometry::manifold_library_version();
+        CHECK_MSG(mver[0] == 4 && mver[1] == 0 && mver[2] == 0, "Expected vendored Manifold v4.0.0");
+
+        const auto outer = geometry::manifold_make_box_mm(AabbMm{Vec3Mm{0, 0, 0}, Vec3Mm{1'000, 1'000, 1'000}});
+        const auto inner = geometry::manifold_make_box_mm(AabbMm{Vec3Mm{200, 200, 200}, Vec3Mm{800, 800, 800}});
+        CHECK(outer.watertight && outer.volume_mm3 == 1'000'000'000LL);
+        CHECK(inner.watertight && inner.volume_mm3 == 216'000'000LL);
+        CHECK(geometry::manifold_verify_watertight(outer));
+
+        const auto hollowed = geometry::manifold_boolean_csg(outer, inner, geometry::ManifoldBoolOp::Difference);
+        CHECK_MSG(hollowed.watertight && std::abs(hollowed.volume_mm3 - 784'000'000LL) <= 1'000LL,
+                  "Manifold Difference must yield exact hollowed volume (784,000,000 mm^3)");
+
+        const auto overlap = geometry::manifold_boolean_csg(outer, inner, geometry::ManifoldBoolOp::Intersect);
+        CHECK(overlap.watertight && std::abs(overlap.volume_mm3 - 216'000'000LL) <= 1'000LL);
+
+        const auto cyl = geometry::manifold_make_cylinder_mm(Vec3Mm{0, 0, 0}, 500, 200, 150, 16u);
+        CHECK(cyl.watertight && cyl.volume_mm3 > 40'000'000LL && cyl.volume_mm3 < 60'000'000LL);
+
+        const AabbMm slab{Vec3Mm{-1'000, 2'000, -1'000}, Vec3Mm{1'000, 3'000, 1'000}};
+        const std::array<Vec3Mm, 8> sites{{
+            Vec3Mm{-550, 2'250, -520},
+            Vec3Mm{480, 2'300, -490},
+            Vec3Mm{-490, 2'750, -510},
+            Vec3Mm{520, 2'720, -460},
+            Vec3Mm{-510, 2'280, 530},
+            Vec3Mm{470, 2'260, 510},
+            Vec3Mm{-460, 2'740, 490},
+            Vec3Mm{540, 2'760, 520},
+        }};
+        const auto frac_a = geometry::manifold_voronoi_fracture_box(slab, sites, 24u);
+        const auto frac_b = geometry::manifold_voronoi_fracture_box(slab, sites, 24u);
+        CHECK_MSG(frac_a.all_watertight && frac_a.shards.size() == 8u,
+                  "Voronoi fracture must produce 8 watertight shards");
+        CHECK_MSG(frac_a.source_volume_mm3 == 4'000'000'000LL &&
+                      std::abs(frac_a.shard_volume_sum_mm3 - frac_a.source_volume_mm3) <= 1'000LL,
+                  "Voronoi shard volumes must sum to exact source slab volume");
+        bool hashes_match = (frac_a.shards.size() == frac_b.shards.size());
+        for (std::size_t i = 0; i < frac_a.shards.size() && hashes_match; ++i) {
+            if (geometry::hash_manifold_mesh(frac_a.shards[i].mesh) !=
+                geometry::hash_manifold_mesh(frac_b.shards[i].mesh)) {
+                hashes_match = false;
+            }
+        }
+        CHECK_MSG(hashes_match, "Manifold Voronoi fracture must be bit-identical across repeated runs");
+
+        // Enforce <= 24 shard cap even when > 24 sites are supplied (§9.3)
+        std::vector<Vec3Mm> many_sites;
+        many_sites.reserve(30u);
+        for (int i = 0; i < 30; ++i) {
+            const Vec3Mm site{-900 + (i % 6) * 340, 2'150 + ((i / 6) % 5) * 180, -800 + (i % 5) * 380};
+            many_sites.push_back(site);
+        }
+        const auto frac_cap = geometry::manifold_voronoi_fracture_box(slab, many_sites, 30u);
+        CHECK(frac_cap.all_watertight && !frac_cap.shards.empty() && frac_cap.shards.size() <= 24u);
     }
 }
 
