@@ -115,6 +115,8 @@ Compiled from every `Windows x64 (MSVC Determinism)` CI job since `6c11570` (`CI
 | [`50375748100` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50375748100) | 2026-12-18 19:51:24 | `9fbe201` | `main` (PR #71 merge) | `success` *(11/11 PASS)* | `56,595` | 11,585 | 73 | 95 | 19 |
 | [`50379742227` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50379742227) | 2026-12-18 20:15:31 | `fdc8389` | PR #72 (`test/3.2.1-grammar-terrain-effect`) | `success` *(11/11 PASS)* | `43,497` | 11,585 | 37 | 88 | 14 |
 | [`50386552287` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50386552287) | 2026-12-18 20:55:32 | `b4d9881` | `main` (PR #72 merge) | `success` *(11/11 PASS)* | `56,444` | 11,585 | 84 | 101 | 19 |
+| [`50400358382` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50400358382) | 2026-12-18 22:19:21 | `940db36` | PR #73 (`test/3.2.1-probe-pr67-11-lines`) | `success` *(11/11 PASS)* | `34,903` | 11,585 | 47 | 58 | 11 |
+| [`50407692805` (att 1)](https://github.com/mkduncan/Procedural-Dungeons/actions/runs/50407692805) | 2026-12-18 23:08:22 | `61f274e` | `main` (PR #73 merge) | `success` *(11/11 PASS)* | `35,041` | 11,585 | 70 | 57 | 11 |
 
 ## 20-Trial Parallel-Matrix Runs (`WIN-20`, Non-Acceptance)
 
