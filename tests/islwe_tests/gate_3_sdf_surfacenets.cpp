@@ -5252,10 +5252,12 @@ void gate_3_sdf_surfacenets_portal_lattice() {
             ChunkCoord3D{0, 0, -1},
         }};
         for (std::size_t si = 0; si < kDefaultSeeds.size(); ++si) {
+            runtime::InfiniteWorldStreamer st_sp(kDefaultSeeds[si], 1u, 16u, 320u);
             for (const auto& cc : kSpawnChunks) {
-                runtime::InfiniteWorldStreamer st_sp(kDefaultSeeds[si], 1u, 16u, 320u);
                 float slx = 16.384f, sly = 12.32f, slz = 16.384f;
-                st_sp.teleport_to_chunk(cc.x, cc.y, cc.z, slx, sly, slz, true);
+                const bool sync_fill = (si == 0u && cc == ChunkCoord3D{-1, 0, 0});
+                st_sp.teleport_to_chunk(cc.x, cc.y, cc.z, slx, sly, slz, sync_fill);
+                if (!sync_fill) st_sp.flush_streaming();
                 const float feet_y = sly - 1.68f;
                 const auto cp = st_sp.ensure_plan(cc.x, cc.y, cc.z);
                 CHECK_MSG(cp != nullptr, "3.32a: missing ChunkPlan after teleport");
@@ -5303,7 +5305,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             runtime::InfiniteWorldStreamer st_wi(seed, 1u, 16u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
-            st_wi.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, true);
+            st_wi.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_wi.flush_streaming();
             runtime::WorldInteractiveEntity lurker{};
             CHECK_MSG(find_lurker(st_wi, lurker), "3.32b: expected HostilePredator in {-1,0,0}");
             if (lurker.active) {
@@ -5343,7 +5346,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             runtime::InfiniteWorldStreamer st_tn(seed, 1u, 16u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
-            st_tn.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, true);
+            st_tn.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_tn.flush_streaming();
             runtime::WorldInteractiveEntity lurker{};
             CHECK_MSG(find_lurker(st_tn, lurker), "3.32c: expected HostilePredator in {-1,0,0}");
             if (lurker.active) {
@@ -5388,7 +5392,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             runtime::InfiniteWorldStreamer st_los(seed, 1u, 16u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
-            st_los.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, true);
+            st_los.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_los.flush_streaming();
             runtime::WorldInteractiveEntity lurker{};
             CHECK_MSG(find_lurker(st_los, lurker), "3.32d: expected HostilePredator in {-1,0,0}");
             if (lurker.active) {
@@ -5441,7 +5446,8 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         {
             runtime::InfiniteWorldStreamer st_pm(seed, 1u, 16u, 320u);
             float blx = 16.384f, bly = 12.4f, blz = 16.384f;
-            st_pm.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, true);
+            st_pm.teleport_to_chunk(c_pred.x, c_pred.y, c_pred.z, blx, bly, blz, false);
+            st_pm.flush_streaming();
             runtime::WorldInteractiveEntity lurker{};
             CHECK_MSG(find_lurker(st_pm, lurker), "3.32e: expected HostilePredator in {-1,0,0}");
             if (lurker.active) {
@@ -5473,23 +5479,27 @@ void gate_3_sdf_surfacenets_portal_lattice() {
         }
 
         // (f) Walker grounding: active ground walkers must stay in open void and never snap up into ceilings.
-        for (const auto& cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{-1, 0, 0}}) {
+        {
             runtime::InfiniteWorldStreamer st_wk(seed, 1u, 16u, 320u);
-            float lx = 16.384f, ly = 12.32f, lz = 16.384f;
-            st_wk.teleport_to_chunk(cc.x, cc.y, cc.z, lx, ly, lz, true);
-            runtime::FpsControllerState ctrl{};
-            for (int f = 0; f < 30; ++f) {
-                st_wk.step_living_entities(lx, ly, lz, ctrl, 0.025f);
-            }
-            for (const auto& e : st_wk.snapshot_entities()) {
-                if (!e.active || e.home_chunk != cc) continue;
-                if (e.kind != runtime::InteractiveKind::HostilePredator &&
-                    e.kind != runtime::InteractiveKind::NpcExplorer) {
-                    continue;
+            for (const auto& cc : {ChunkCoord3D{0, 0, 0}, ChunkCoord3D{-1, 0, 0}}) {
+                float lx = 16.384f, ly = 12.32f, lz = 16.384f;
+                st_wk.teleport_to_chunk(cc.x, cc.y, cc.z, lx, ly, lz, false);
+                st_wk.flush_streaming();
+                runtime::FpsControllerState ctrl{};
+                for (int f = 0; f < 30; ++f) {
+                    st_wk.step_living_entities(lx, ly, lz, ctrl, 0.025f);
                 }
-                const float d_mid = st_wk.eval_world_sdf_global_mm(Vec3Mm{e.pos_mm.x, e.pos_mm.y + 500LL, e.pos_mm.z});
-                CHECK_MSG(d_mid > 0.0f, "3.32f: Ground walker " + e.name +
-                                            " embedded in solid rock (d_mid=" + std::to_string(d_mid) + ")");
+                for (const auto& e : st_wk.snapshot_entities()) {
+                    if (!e.active || e.home_chunk != cc) continue;
+                    if (e.kind != runtime::InteractiveKind::HostilePredator &&
+                        e.kind != runtime::InteractiveKind::NpcExplorer) {
+                        continue;
+                    }
+                    const float d_mid =
+                        st_wk.eval_world_sdf_global_mm(Vec3Mm{e.pos_mm.x, e.pos_mm.y + 500LL, e.pos_mm.z});
+                    CHECK_MSG(d_mid > 0.0f, "3.32f: Ground walker " + e.name +
+                                                " embedded in solid rock (d_mid=" + std::to_string(d_mid) + ")");
+                }
             }
         }
     }
