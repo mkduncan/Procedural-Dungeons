@@ -2962,8 +2962,17 @@ void InfiniteWorldStreamer::sync_chunk_to_world(world::World& w, ChunkCoord3D c)
                                er.winner_kind == PFK::Road || er.loser_kind == PFK::Road) {
                         et = world::WorldEventType::MineExcavated;
                     }
-                    (void)w.Theta.append_event(w.Omega.now, et, er.winner_stable_id, er.loser_stable_id, c,
-                                               er.encounter_pos_mm, "ALG-ENCOUNTER-NWAY-v3 Intersect junction");
+                    simulation::RecordedCommand ecmd{};
+                    ecmd.command_type = "encounter_event";
+                    ecmd.chunk = c;
+                    ecmd.arg0 = static_cast<std::int64_t>(er.winner_stable_id.hi);
+                    ecmd.arg1 = static_cast<std::int64_t>(er.winner_stable_id.lo);
+                    ecmd.arg2 = static_cast<std::int64_t>(er.loser_stable_id.hi);
+                    ecmd.arg3 = static_cast<std::int64_t>(er.loser_stable_id.lo);
+                    ecmd.tag = std::to_string(static_cast<unsigned>(et)) + "," + std::to_string(er.encounter_pos_mm.x) +
+                               "," + std::to_string(er.encounter_pos_mm.y) + "," +
+                               std::to_string(er.encounter_pos_mm.z);
+                    dispatch_world_command(w, std::move(ecmd));
                 }
             }
         }

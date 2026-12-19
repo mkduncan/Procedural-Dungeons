@@ -5480,6 +5480,57 @@ void gate_4_geology_hydro_gas_structure_dungeons() {
                 rt_set.sync_chunk_to_world(w_set, kSettleAlg05Chunk);
                 CHECK(w_set.Theta.events.size() == set_ev_1 && w_set.Gamma.nodes.size() == set_gn_1 &&
                       w_set.Gamma.edges.size() == set_ge_1);
+
+                // Deterministic ReplaySession round-trip regression check: sync_chunk_to_world ALG-05 Theta events
+                // must travel through dispatch_world_command("encounter_event") so --replay-file matches exactly.
+                const auto rep_rules = config::resolve_rule_stack("default", g3_seed);
+                CHECK(rep_rules.has_value());
+                if (rep_rules.has_value()) {
+                    world::World w_rec = world::World::create(g3_seed, *rep_rules);
+                    simulation::run_world_genesis(w_rec, rep_rules->identity.history_years);
+                    simulation::ReplaySession rep_sess{};
+                    rep_sess.master_seed = g3_seed;
+                    rep_sess.preset_id = "default";
+                    rep_sess.history_years = rep_rules->identity.history_years;
+                    rep_sess.fixed_step_ticks = static_cast<std::int32_t>(kEnvStepTicks20Hz);
+                    rep_sess.identity_hash = rep_rules->identity_hash;
+                    rep_sess.gameplay_hash = rep_rules->gameplay_hash;
+
+                    runtime::InfiniteWorldStreamer rt_rep(g3_seed, 0u);
+                    rt_rep.set_world_command_sink(
+                        [&](const simulation::RecordedCommand& cmd) { rep_sess.commands.push_back(cmd); });
+                    rt_rep.sync_chunk_to_world(w_rec, kSettleAlg05Chunk);
+                    simulation::step_world_tick(w_rec, kEnvStepTicks20Hz, nullptr);
+                    rep_sess.checkpoints.push_back(
+                        simulation::ReplayCheckpoint{w_rec.Omega.now, w_rec.compute_authoritative_hash()});
+                    simulation::step_world_tick(w_rec, kEnvStepTicks20Hz, nullptr);
+                    rep_sess.end_tick = w_rec.Omega.now;
+                    rep_sess.expected_final_hash = w_rec.compute_authoritative_hash();
+
+                    bool saw_enc_cmd = false;
+                    for (const auto& cmd : rep_sess.commands) {
+                        if (cmd.command_type == "encounter_event") saw_enc_cmd = true;
+                    }
+                    CHECK(saw_enc_cmd);
+
+                    const std::string rep_json = rep_sess.to_canonical_json_checksummed();
+                    const auto rep_parsed = simulation::ReplaySession::from_json_verified(rep_json);
+                    CHECK(rep_parsed.has_value());
+                    if (rep_parsed.has_value()) {
+                        const auto vr = simulation::run_verified_replay(*rep_parsed);
+                        CHECK_MSG(vr.ok && vr.checkpoints_verified == 1u &&
+                                      vr.actual_final_hash == rep_sess.expected_final_hash,
+                                  "ALG-05 replay mismatch: " + vr.error);
+                        bool saw_rep_alg05_ev = false;
+                        for (const auto& ev : vr.final_world.Theta.events) {
+                            if (ev.summary == "ALG-ENCOUNTER-NWAY-v3 Intersect junction" &&
+                                ev.type == world::WorldEventType::AquiferFlood) {
+                                saw_rep_alg05_ev = true;
+                            }
+                        }
+                        CHECK(saw_rep_alg05_ev);
+                    }
+                }
             }
         }
     }

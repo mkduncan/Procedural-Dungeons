@@ -2905,6 +2905,44 @@ void apply_recorded_command(world::World& w, const RecordedCommand& cmd) {
         if (!updated) {
             pak.beliefs.push_back(world::BeliefRecord{kBeaconId, cmd.chunk, beacon_claim, 65536, w.Omega.now, false});
         }
+    } else if (cmd.command_type == "encounter_event") {
+        // Deterministically record §6.2 / ALG-ENCOUNTER-NWAY-v3 Intersect junction events into Theta (§11.4)
+        const StableId winner_id{static_cast<std::uint64_t>(cmd.arg0), static_cast<std::uint64_t>(cmd.arg1)};
+        const StableId loser_id{static_cast<std::uint64_t>(cmd.arg2), static_cast<std::uint64_t>(cmd.arg3)};
+        world::WorldEventType et = world::WorldEventType::RoofCollapse;
+        Vec3Mm pos_mm{cmd.chunk.x * kChunkExtentMm + 16'384LL, cmd.chunk.y * kChunkExtentMm + 12'000LL,
+                      cmd.chunk.z * kChunkExtentMm + 16'384LL};
+        if (!cmd.tag.empty()) {
+            const std::size_t c1 = cmd.tag.find(',');
+            const std::size_t c2 = (c1 != std::string::npos) ? cmd.tag.find(',', c1 + 1u) : std::string::npos;
+            const std::size_t c3 = (c2 != std::string::npos) ? cmd.tag.find(',', c2 + 1u) : std::string::npos;
+            if (c1 != std::string::npos && c2 != std::string::npos && c3 != std::string::npos) {
+                std::uint32_t et_raw = static_cast<std::uint32_t>(world::WorldEventType::RoofCollapse);
+                std::int64_t px = pos_mm.x, py = pos_mm.y, pz = pos_mm.z;
+                auto r0 = std::from_chars(cmd.tag.data(), cmd.tag.data() + c1, et_raw);
+                auto r1 = std::from_chars(cmd.tag.data() + c1 + 1u, cmd.tag.data() + c2, px);
+                auto r2 = std::from_chars(cmd.tag.data() + c2 + 1u, cmd.tag.data() + c3, py);
+                auto r3 = std::from_chars(cmd.tag.data() + c3 + 1u, cmd.tag.data() + cmd.tag.size(), pz);
+                if (r0.ec == std::errc{} && r0.ptr == cmd.tag.data() + c1 && r1.ec == std::errc{} &&
+                    r1.ptr == cmd.tag.data() + c2 && r2.ec == std::errc{} && r2.ptr == cmd.tag.data() + c3 &&
+                    r3.ec == std::errc{} && r3.ptr == cmd.tag.data() + cmd.tag.size()) {
+                    et = static_cast<world::WorldEventType>(std::min<std::uint32_t>(
+                        et_raw, static_cast<std::uint32_t>(world::WorldEventType::FiredampBlast)));
+                    pos_mm = Vec3Mm{px, py, pz};
+                }
+            }
+        }
+        bool ev_exists = false;
+        for (const auto& ev : w.Theta.events) {
+            if (ev.actor_id == winner_id && ev.target_id == loser_id && ev.location_chunk == cmd.chunk) {
+                ev_exists = true;
+                break;
+            }
+        }
+        if (!ev_exists) {
+            (void)w.Theta.append_event(w.Omega.now, et, winner_id, loser_id, cmd.chunk, pos_mm,
+                                       "ALG-ENCOUNTER-NWAY-v3 Intersect junction");
+        }
     }
 }
 
